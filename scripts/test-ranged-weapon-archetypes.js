@@ -642,6 +642,7 @@ assert.strictEqual(windowObject.HobunjiRangedWeaponArchetypes.activeThrownCharge
   const aimContext=vm.createContext({
     THREE:{Vector3:TorchVector3,MathUtils:{clamp:(value,min,max)=>Math.max(min,Math.min(max,value))}},
     AIM_EPSILON:1e-6,
+    window:{}, // Allows the explicit shared surface resolver to be installed below.
     deps:{player:{},hostileObjects:[],getCurrentArea:()=>'cave',getPlayerInteractionRay:()=>centeredAvailable?{
       origin:cameraPosition,direction:centeredDirection,
     }:null,getPlayerAimRay:()=>({origin:cameraPosition,direction:{x:-1,y:0,z:0}}),
@@ -671,6 +672,16 @@ assert.strictEqual(windowObject.HobunjiRangedWeaponArchetypes.activeThrownCharge
   }
   centeredDirection={x:0,y:.6,z:.8};
   assert(aimContext.solveTorchAim('torch',heldPosition).direction.y>.4,'a raised camera pitch changes the torch elevation');
+  centeredDirection={x:0,y:0,z:1};
+  const surface=new TorchVector3(.25,2,2); // Nearby elevated puzzle fixture, not the far range point.
+  aimContext.window.HobunjiRangedCameraFocus={rangedInteractionAimTarget:(key,origin)=>{
+    assert.equal(key,'torch'); assert.equal(origin.x,.25);
+    return {point:surface,direction:surface.clone().sub(origin).normalize()};
+  }};
+  const focused=aimContext.solveTorchAim('torch',heldPosition);
+  assert.equal(focused.cameraRaySource,'shared-ranged-surface');
+  assert.equal(focused.targetPoint.z,2,'near surface is used instead of far camera point');
+  assert.ok(focused.direction.y>.4,'actual hand-to-surface elevation is respected');
   centeredAvailable=false;
   const fallback=aimContext.solveTorchAim('torch',heldPosition);
   assert.equal(fallback.cameraRaySource,'facing-fallback','a missing camera ray falls back to player facing, never the stale ranged-slot ray');
