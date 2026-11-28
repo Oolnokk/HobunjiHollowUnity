@@ -116,8 +116,9 @@ const ropePart=glyph(32),brush=glyph(32);ropePart.name='rope';brush.name='brush'
 scene.add(ropePart);brush.parent=ropePart;
 win.DevRandomRuinSimplePuzzles={getIlluminableRopes:()=>[{mesh:ropePart}]};
 const mote=new Sprite({visible:true,depthTest:true});mote.parent=anchor;
-win.RuinRopeTorch={lightSources:()=>[{flameAnchor:anchor,active:true,particleEmitters:[{particles:[{sprite:mote}]}]}]};
-assert.equal(frame(2035),true);assert.equal(calls[1].length,3,'both rope meshes and the real brazier sprite pierce darkness');
+const bowl=glyph(32);bowl.name='brazier head';bowl.parent=anchor;
+win.RuinRopeTorch={lightSources:()=>[{flameAnchor:anchor,active:true,ropeHeadParts:[bowl],particleEmitters:[{particles:[{sprite:mote}]}]}]};
+assert.equal(frame(2035),true);assert.equal(calls[1].length,4,'both rope meshes, the brazier head and its real fire sprite pierce darkness');
 assert(calls[1].some(p=>p.isSprite));assert(ropePart.visible&&brush.visible&&mote.visible,'all original visibility is restored');
 const firstProxy=calls[1].find(p=>p.isSprite);mote.parent=null;win.RuinRopeTorch={lightSources:()=>[]};
 assert.equal(frame(2036),true);assert.equal(calls[1].length,2,'rope stays visible after fire is removed');
