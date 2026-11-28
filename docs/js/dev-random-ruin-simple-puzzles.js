@@ -975,7 +975,7 @@
     marker.name='dev_ruin_swing_rope_grip_'+room.id+suffix;
     marker.material.colorWrite=false;marker.material.depthWrite=false; // Invisible raycast/prompt target: the PNG brush tip is the only visible rope end.
     marker.userData.interactive3D=false;state.group.add(marker); // Visible brush tip and attached brazier are not an Action 1 interaction target.
-    const torch=window.RuinRopeTorch?.attach?.(marker)||null; // Keep the brazier as decoration on the moving rope.
+    const torch=window.RuinRopeTorch?.attach?.(marker,ropeMesh)||null; // Keep the brazier as decoration on the moving rope.
     const torchEndOffset=shaftRopeId&&ropeMesh.ropeBrushTip?gripRadius:0; // Hang its chain contact at the brush tip's far edge, below the grip.
     return {
       id:'rope-'+room.id+(idSuffix?'-'+idSuffix:''),
