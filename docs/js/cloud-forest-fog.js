@@ -1212,11 +1212,15 @@
     for(const part of kanthicFlameHidden)part.visible=true;
     kanthicFlameHidden.length=0;
   }
+  function attachedToScene(part,scene){ // Ignore intentional visibility flags (e.g. lich face hidden outside emission), but release retired actor graphs.
+    for(let node=part;node;node=node.parent)if(node===scene)return true;
+    return false;
+  }
   function prepareKanthicFlames(scene,bounds,cull){
     ruinGlowStats.flamesDrawn=ruinGlowStats.flamesCulled=0;
     kanthicFlameSeen.clear();
     for(const [part,proxy] of kanthicFlameProxies){
-      if(!part.parent?.parent||!glyphAttachedAndVisible(part,scene)){proxy.parent?.remove(proxy);kanthicFlameProxies.delete(part);continue;} // Retire pooled sprites and detached actor graphs.
+      if(!part.parent?.parent||!attachedToScene(part,scene)){proxy.parent?.remove(proxy);kanthicFlameProxies.delete(part);continue;} // Retire pooled sprites and detached actor graphs.
       proxy.visible=false;
     }
     if(!bounds||!kanthicProxyScene||Number(lightingDeps.getSceneTransAlpha?.())>0)return;
