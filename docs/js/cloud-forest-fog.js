@@ -1202,7 +1202,7 @@
   const kanthicFlameProxies=new Map(); // Canonical particle draw objects, cached until region/index rebuild.
   const kanthicFlameHidden=[]; // Original particle/halo visibility restored at the end of the render frame.
   const kanthicFlameSeen=new Set(); // A shared fixture may be exposed by more than one owner.
-  const kanthicBrazierProviders=['RuinMultifloorV50Style','RuinCheckpointTravel','DevRandomRuinSanctum']; // Existing live source registries; no scene traversal for flames.
+  const kanthicBrazierProviders=['RuinMultifloorV50Style','RuinCheckpointTravel','DevRandomRuinSanctum','PersistentGroundFire']; // Existing live source registries; no scene traversal for flames.
   function hideKanthicFlamePart(part){
     if(part&&part.visible!==false){kanthicFlameHidden.push(part);part.visible=false;}
   }
@@ -1215,7 +1215,7 @@
     ruinGlowStats.flamesDrawn=ruinGlowStats.flamesCulled=0;
     kanthicFlameSeen.clear();
     for(const [part,proxy] of kanthicFlameProxies){
-      if(part.name==='kanthic_lich_face_emission'&&!part.parent?.parent){proxy.parent?.remove(proxy);kanthicFlameProxies.delete(part);continue;}
+      if(!part.parent?.parent){proxy.parent?.remove(proxy);kanthicFlameProxies.delete(part);continue;}
       proxy.visible=false;
     }
     if(!bounds||!kanthicProxyScene||Number(lightingDeps.getSceneTransAlpha?.())>0)return;
@@ -1803,6 +1803,7 @@
         if (ruinTradition !== 'kanthic' && ruinTradition !== 'tothal') drawFurnitureLightMasksCompat(); // The pure-black Kanthic room and cold Tothal room have no generic warm furniture pools.
         if (ruinTradition === 'hronal' || ruinTradition === 'tothal') drawRuinTraditionLightMasks();
         if (ruinTradition === 'kanthic') drawRuinTraditionLightMasks(window.RuinMultifloorV50Style?.lightSources?.() || []); // Dedicated Kanthic braziers reveal only a tiny player-near pool.
+        if (ruinTradition === 'kanthic') drawRuinTraditionLightMasks(window.PersistentGroundFire?.lightSources?.() || EMPTY_LIGHT_LIST); // Small puzzle braziers share the same proximity policy.
         if (ruinTradition === 'kanthic') drawRuinTraditionLightMasks(window.RuinRopeTorch?.lightSources?.() || EMPTY_LIGHT_LIST); // Rope-end flames light less than one tile.
         if (ruinTradition) drawRuinTraditionLightMasks(window.RuinLayerPlayable?.roomLights?.() || []); // A solved puzzle room fills with light.
         if (ruinTradition) drawRuinTraditionLightMasks(window.DevRandomRuinSanctum?.lightSources?.() || []); // Lit arena braziers and the temporary boss reveal brighten their sealed chamber.
@@ -1834,6 +1835,7 @@
       drawLanternMasksCompat(undergroundFog ? 1 : currentOutdoorLanternActivation(), !undergroundFog);
       if (!(undergroundFog && activeRuinTradition() === 'kanthic')) drawFurnitureLightMasksCompat(!undergroundFog); // The pure-black Kanthic room has no generic warm furniture pools.
       if (undergroundFog && activeRuinTradition() === 'kanthic') drawRuinTraditionLightMasks(window.RuinMultifloorV50Style?.lightSources?.() || []);
+      if (undergroundFog && activeRuinTradition() === 'kanthic') drawRuinTraditionLightMasks(window.PersistentGroundFire?.lightSources?.() || EMPTY_LIGHT_LIST);
       if (undergroundFog && activeRuinTradition() === 'kanthic') drawRuinTraditionLightMasks(window.RuinRopeTorch?.lightSources?.() || EMPTY_LIGHT_LIST);
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.RuinLayerPlayable?.roomLights?.() || []); // Solved rooms are lit in the fog path too.
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.DevRandomRuinSanctum?.lightSources?.() || []); // Fog-backed Kanthic light masks include the sanctum.
