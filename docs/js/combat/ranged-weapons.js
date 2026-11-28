@@ -74,6 +74,7 @@
   let wouldHitCacheAt = -Infinity;
   let wouldHitCacheValue = false;
   let wouldHitCacheKey = null; // Prevents a torch from reusing the previous equipped weapon's hit color.
+  let wouldHitCacheArea = null; // Area changes must not inherit a hit color from a different scene.
   let projectileSerial = 0; // Monotonic launch order used only to choose the oldest embedded copy when a per-weapon visual cap is exceeded.
   let lastTerrainImpact = null; // Recent blocked projectile and its world-space height; displayed in mobile ranged diagnostics.
   let lastTorchThrow = null; // Mobile Pixel Probe can inspect the actual camera-ray direction, launch pose, and flight artwork size.
@@ -169,6 +170,7 @@
 
   function init(injectedDeps) {
     deps = injectedDeps;
+    wouldHitCacheAt = -Infinity; wouldHitCacheKey = null; wouldHitCacheArea = null;
     ensureAmmoState();
     // Sticky and Disorient come from the existing ranged-ammo state; this
     // provider displays both without introducing a second status-effect owner.
@@ -1423,7 +1425,7 @@
     const sampledOrigin = projectileOriginFromPosition(sourcePosition); // Reuses the exact release-frame position later handed to spawnProjectile.
     if (sampledOrigin) return sampledOrigin;
     try {
-      const heldPosition = deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // Keeps non-release aim queries on the live held projectile origin when available.
+      const heldPosition = itemKey === 'torch' ? null : deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // A missing torch mesh must not sample the still-equipped ranged slot.
       const heldOrigin = projectileOriginFromPosition(heldPosition); // Converts the held plane's world position into the Vector3 language used by trajectory math.
       if (heldOrigin) return heldOrigin;
     } catch (_) { /* Fall through to the legacy center-height origin when the held visual is unavailable. */ }
@@ -2395,11 +2397,13 @@
   function wouldHitTarget(){
     const now=performance.now();
     const key = window.AdventuringTools?.isThrowAiming?.() ? 'torch' : deps?.getEquippedRangedKey?.(); // Same active item as the HUD, independent of the combat slot.
-    if(key===wouldHitCacheKey && now-wouldHitCacheAt<WOULD_HIT_CACHE_MS){
+    const area = deps?.getCurrentArea?.(); // Same scene identity used by projectile collision.
+    if(key===wouldHitCacheKey && area===wouldHitCacheArea && now-wouldHitCacheAt<WOULD_HIT_CACHE_MS){
       wouldHitCacheHits++;return wouldHitCacheValue;
     }
     wouldHitCacheAt=now;
     wouldHitCacheKey=key;
+    wouldHitCacheArea=area;
     wouldHitCacheValue=computeWouldHitTarget(key);
     return wouldHitCacheValue;
   }
@@ -2453,6 +2457,7 @@
     devBumpMastery: itemKey => deps?.devBumpToolMasteryLevel?.(itemKey),
     getLoadoutView: itemKey => ({ itemKey, mastery: rangedMastery(itemKey), loadout: JSON.parse(JSON.stringify(ammoLoadout(itemKey))), unlockedSpecialAmmo: [...(ensureAmmoState()?.unlockedSpecialAmmo || [])], specialAmmo: specialAmmoCount(), specialAmmoMax: SPECIAL_AMMO_MAX }),
     BASIC_AMMO_EFFECTS, SPECIAL_AMMO_TYPES,
+    get lastTorchThrow() { return lastTorchThrow ? { ...lastTorchThrow } : null; }, // Public launch snapshot consumed by AdventuringTools' mobile debug report.
     get config() { return CONFIG; },
   };
   window.__rangedDebug = {
