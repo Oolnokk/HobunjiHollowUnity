@@ -101,8 +101,9 @@
     let part = authored?.name || authored?.id || String(mesh.name || '') || `${owner || context || 'unnamed'} (part)`;
     if (!piece) part = part.replace(/(_[a-z]{1,2})?(_\d+)+$/i, '').replace(/_\d+(?= \(part\))/, '') || part; // ruin_wall_wn_0 -> ruin_wall
     if (housing && !piece) part = 'false pillar (part)'; // Hidden-target pillar housings read as their own type, not the generic ruin bucket.
-    const key = piece ? `${piece} › ${part}` : part;
-    return { key, piece, part, context, housing, nameExcluded: NAME_EXCLUDED.test(key) || NAME_EXCLUDED.test(path) };
+    const orientationWall=mesh.userData?.ruinOrientationWall===true; // Explicitly generated, planar Kanthic landmarks only.
+    const key = orientationWall ? 'kanthic orientation wall' : piece ? `${piece} › ${part}` : part;
+    return { key, piece, part, context, housing, nameExcluded: !orientationWall&&(NAME_EXCLUDED.test(key) || NAME_EXCLUDED.test(path)) };
   }
 
   // Groups a mesh's triangles into flat regions (same key surfaceGeometry
@@ -170,7 +171,7 @@
       classes: [...new Set(regions.map(region => region.cls))],
       enabled: sideRegions.length + topRegions.length > 0,
       sideRegions, topRegions,
-      scale: Number(rule.scale) > 0 ? Number(rule.scale) : null,
+      scale: Number(rule.scale) > 0 ? Number(rule.scale) : mesh.userData?.ruinOrientationWall ? 1.5 : null,
       partScale,
       defaultScale: setting('defaultScale'),
       maxAtlasPx: setting('maxAtlasPx'),
