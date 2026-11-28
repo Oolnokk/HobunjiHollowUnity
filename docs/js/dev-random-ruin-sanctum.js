@@ -1107,7 +1107,8 @@
       if (index >= 0) owner.sanctumLights.splice(index,1);
       owner.introLight = null;
     }
-    if (window.CinematicCameraRuntime?.activeRecord?.()?.reason === 'ruin-sanctum-boss-intro') window.CinematicCameraRuntime.deactivate();
+    const camera = window.CinematicCameraRuntime; // Release only the exact shot acquired by this intro, not a replacement cinematic.
+    if (camera?.activeRecord?.() === intro.cameraRecord) camera.deactivate();
     if (intro.lock) window.CharacterActionLocks?.release?.(intro.lock);
     if (beginCombat && s === owner && owner.inSanctum && owner.boss === intro.boss && Number(intro.boss.health) > 0) {
       window.CombatVocalizations?.suppressSkeletonCoffinSpawnAlert?.(intro.boss); // The skeleton-voiced lich already screamed for the reveal; suppress only its immediate duplicate combat-detection alert.
@@ -1149,16 +1150,23 @@
 
   function beginBossIntro(owner, boss, label) {
     const camera = window.CinematicCameraRuntime; // The same blended cinematic-camera owner used by dialogue and puzzle reveals.
-    const arena = owner.layout.arena, floor = Number(owner.context.meta?.floorSurfaceY) || 0;
+    const floor = Number(owner.context.meta?.floorSurfaceY) || 0;
     const height = Math.max(1, Number(boss.avatarRef?.modelHeight) || 1.7);
     const x = boss.x / (deps?.TILE || 64), z = boss.y / (deps?.TILE || 64);
-    const shot = {
-      id:'sanctum_boss_reveal', shotKey:'sanctum-'+owner.encounterRevision,
-      position:{x:Math.max(arena.minX+2.8,x-4.8),y:floor+Math.max(1.55,height*.95),z:z+.55},
-      target:{x,y:floor+Math.max(1,height*.75),z},
-      fovDeg:34,blendSeconds:.95,dialogueFraming:false,
-    }; // Look back across the arena toward the solitary boss instead of moving the player camera itself.
-    if (!camera?.activate?.(MAP_ID,shot,{reason:'ruin-sanctum-boss-intro'})) {
+    const target = {x,y:floor+Math.max(1,height*.75),z}; // Keep the existing torso-centered reveal rather than drifting toward the player.
+    const startHeight = floor+Math.max(1.55,height*.95); // Preserve the original vertical framing and approach angle, not its custom zoom.
+    const shotId = 'sanctum_boss_reveal', shotKey = 'sanctum-'+owner.encounterRevision; // A fresh blend/orbit clock for every encounter.
+    const shot = camera?.createActorOrbitShot?.([{
+      id:String(boss.id || 'sanctum-lich'), root:{position:{x,y:floor,z}}, walker:{avatarHeight:height},
+      faceWorldPosition:()=>target, // Frozen combat actor: use the original authored world anchor, not the sprite's varying root height.
+    }], {
+      singleSubject:true,id:shotId,shotKey,
+      startAzimuthDeg:Math.atan2(-4.8,.55)*180/Math.PI, // Retain the original arena-side approach direction; the shared orbit owns distance and zoom.
+      heightMode:'focusFaceOffset',faceHeightOffset:startHeight-target.y,
+      blendSeconds:.95,horizontalCameraCollision:true,
+    }); // No custom distance, FOV, zoom or speed: inherit the ordinary cutscene orbit defaults.
+    const cameraRecord = shot && camera?.activate?.(MAP_ID,shot,{reason:'ruin-sanctum-boss-intro'}); // Retain the exact ownership token for cleanup.
+    if (!cameraRecord) {
       owner.lastEncounterEvent='camera-unavailable';
       deps?.hostileObjects?.add?.(boss);
       wakeCoffins(); // Camera failure must never trap the player in an unwinnable sanctum.
@@ -1169,7 +1177,7 @@
     const playerBearing = Number.isFinite(toPlayerX) && Number.isFinite(toPlayerZ) && Math.hypot(toPlayerX,toPlayerZ) > 1
       ? Math.atan2(toPlayerZ,toPlayerX) : Math.atan2(shot.position.z-z,shot.position.x-x);
     const intro = {
-      boss, lock, title:null, titleTimer:null, endTimer:null, soundTimers:[], startedAtMs:performance.now(),
+      boss, lock, cameraRecord, title:null, titleTimer:null, endTimer:null, soundTimers:[], startedAtMs:performance.now(),
       turnTo:playerBearing, turnFrom:playerBearing+Math.PI*.84, // Start mostly facing away to guarantee a visible turn for every boss.
       soundX:x, soundZ:z, soundY:floor+Math.max(1,height*.7), shriekPlayed:false, echoesPlayed:0,
     }; // All turn and audio state belongs to this one cancellable cinematic, never the combat entity definition.
@@ -1494,7 +1502,7 @@
         boss:s.boss ? { id:s.boss.id, health:s.boss.health, maxHealth:s.boss.maxHealth, x:+(s.boss.x / (deps?.TILE || 64)).toFixed(2), z:+(s.boss.y / (deps?.TILE || 64)).toFixed(2) } : null,
         bossDefeated:s.bossDefeated, specialBoss:s.isSpecialBoss, lichHeart:s.heart ? { furnitureKey:s.heart.furnitureKey, position:p(s.heart.group) } : null, lichHeartAcquired:!!window.LichHeartSystem?.has?.(s.bossType), roomGuards:(s.roomCoffins||[]).map(g=>({room:g.index,spawned:g.spawned,pending:g.spawnPending,alive:Number(g.skeleton?.health)>0})), rearDoor:s.rearDoor ? { open:s.rearDoor.open, progress:+s.rearDoor.progress.toFixed(3) } : null,
         vaultChests:(s.vaultChests || []).map(c => ({ id:c.id, tier:c.tier, opened:c.opened })),
-        inSanctum:s.inSanctum, enteringSanctum:!!s.enteringSanctum, leavingSanctum:!!s.leavingSanctum, bossIntro:!!s.intro, introFacing:s.intro ? +s.intro.boss.facing.toFixed(3) : null, introShriekPlayed:!!s.intro?.shriekPlayed, introEchoesPlayed:s.intro?.echoesPlayed || 0, introLightActive:!!s.introLight?.active, sanctumLightsLit:(s.sanctumLights||[]).filter(light=>light.active).length, encounterRevision:s.encounterRevision, lastEncounterEvent:s.lastEncounterEvent,
+        inSanctum:s.inSanctum, enteringSanctum:!!s.enteringSanctum, leavingSanctum:!!s.leavingSanctum, bossIntro:!!s.intro, introFacing:s.intro ? +s.intro.boss.facing.toFixed(3) : null, introOrbit:s.intro?.cameraRecord?.camera?.orbitDebug || null, introShriekPlayed:!!s.intro?.shriekPlayed, introEchoesPlayed:s.intro?.echoesPlayed || 0, introLightActive:!!s.introLight?.active, sanctumLightsLit:(s.sanctumLights||[]).filter(light=>light.active).length, encounterRevision:s.encounterRevision, lastEncounterEvent:s.lastEncounterEvent,
         coffins:(s.coffins || []).map(c => ({ index:c.index, open:c.open, raised:c.raised || 0, skeleton:c.skeleton ? { health:c.skeleton.health, state:c.skeleton.state || null, looted:!!c.skeleton.corpseLooted, keep:!!c.skeleton.keepCorpseAfterLoot } : null })),
       };
     },
