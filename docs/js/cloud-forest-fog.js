@@ -1454,7 +1454,16 @@
       record.hidden=record.mesh.visible!==false;
       if(record.hidden)record.mesh.visible=false; // No base-pass emissive draw, including every off-room glyph.
     }
-    prepareKanthicFlames(scene,bounds,cull,camera);
+    try{prepareKanthicFlames(scene,bounds,cull,camera);}
+    catch(error){
+      // Optional emission must never prevent the first native gameplay draw. Restore originals and retire partial proxies.
+      const message=String(error?.stack||error?.message||error);
+      if(ruinGlowStats.flamePrepareError!==message)console.warn('[Kanthic flame replay]',error);
+      ruinGlowStats.flamePrepareError=message;
+      restoreKanthicFlameParts();
+      for(const proxy of kanthicFlameProxies.values())proxy.visible=false;
+      ruinGlowStats.flamesDrawn=0;
+    }
     if(kanthicProxyScene)kanthicProxyScene.fog=null; // Room-local depth-tested runes and existing emissive flames pierce the black mist.
     if(!hasKanthicEmission()||Number(lightingDeps.getSceneTransAlpha?.())>0){
       restoreKanthicCanvas();
