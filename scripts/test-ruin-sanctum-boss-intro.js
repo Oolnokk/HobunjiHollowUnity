@@ -41,9 +41,14 @@ class OrbitVec { // Minimal vector operations used by the actual shared camera o
   add(v){return this.set(this.x+v.x,this.y+v.y,this.z+v.z);}
   multiplyScalar(n){return this.set(this.x*n,this.y*n,this.z*n);}
   lerp(v,n){return this.set(this.x+(v.x-this.x)*n,this.y+(v.y-this.y)*n,this.z+(v.z-this.z)*n);}
+  lerpVectors(a,b,n){return this.copy(a).lerp(b,n);}
 }
 const orbitWindow={THREE:{Vector3:OrbitVec}}; // Run the real orbit math under the same deterministic clock as the intro.
 vm.runInNewContext(fs.readFileSync('docs/js/cinematic-camera-runtime.js','utf8'),{window:orbitWindow,performance:{now:()=>clock}});
+const realCameraRuntime=orbitWindow.CinematicCameraRuntime; // Use the real selection, normalization and applied-camera ownership rather than mocking them.
+const view={position:new OrbitVec(12,2,12),fov:65,lookAt(v){this.aim=v.clone();},updateProjectionMatrix(){}};
+const lookPoint=new OrbitVec(18.5,1,12);
+const blend=realCameraRuntime.createBlendController({camera:view,lookPoint}); // Actual game camera blend controller under the intro's fake clock.
 const win={
   THREE:{},DynamicSurfaces:{},DevRandomRuinSimplePuzzles:{registerComposer:next=>composer=next},
   AudioSystem:{playObjectSfxKeyAt(key,x,z,area,y,opts){introSounds.push({key,x,z,area,y,opts,at:clock});}},
@@ -63,8 +68,8 @@ const win={
     clearBossEffects(){effects++;}},
   SpecialHarlyaoLiches:{defFor:()=>({name:'Imlao the Sightless'}),applyPlasmSkin(){},releaseWarhammer(){warhammers++;},clear(){}}, 
   DevRandomRuinLichThemes:{resetBossHazards(){hazards++;}},
-  CinematicCameraRuntime:{createActorOrbitShot:orbitWindow.CinematicCameraRuntime.createActorOrbitShot,activate:(area,shot,options)=>active={area,shot,reason:options.reason},
-    activeRecord:()=>active,deactivate(){active=null;}},
+  CinematicCameraRuntime:{...realCameraRuntime,activate:(area,shot,options)=>(active=realCameraRuntime.activate(area,shot,options)),
+    deactivate(){realCameraRuntime.deactivate();active=null;}},
   CharacterActionLocks:{acquire(){locks++;return {};},release(){releases++;}},
 };
 vm.runInNewContext(source,{window:win,document,setTimeout:timeout,clearTimeout:clear,
@@ -128,22 +133,33 @@ async function run(){
   assert.equal(state.coffins[0].open,false,'coffins must remain closed during reveal');
   assert.equal(skeletons,0,'intro may not summon coffin skeletons');
   assert.equal(active.reason,'ruin-sanctum-boss-intro');
-  assert.equal(active.shot.blendSeconds,.95);
-  assert.equal(active.shot.fovDeg,40,'slightly wider view than the original 34-degree reveal');
-  assert.equal(active.shot.orbitDebug.speedDegPerSec,6,'reuse ordinary cutscene orbit speed');
-  assert.equal(active.shot.orbitDebug.actors.length,1,'only the lich is the focus');
-  assert.equal(active.shot.horizontalCameraCollision,true,'arena camera uses the shared collision squeeze');
-  const orbitStart=active.shot.positionProvider().clone(), orbitAim=active.shot.targetProvider().clone();
+  assert.equal(active.camera.blendSeconds,.95);
+  const regularOrbit=realCameraRuntime.createStageOrbitShot({id:'ordinary'},[
+    {id:'a',root:{position:new OrbitVec(10,0,12)}},{id:'b',root:{position:new OrbitVec(11,0,12)}}
+  ],1); // Compare the actual stage defaults, not a copied magic number.
+  assert.equal(active.camera.fovDeg,regularOrbit.fovDeg,'lich inherits the standard orbit field of view');
+  assert.equal(active.camera.orbitDebug.radius,regularOrbit.orbitDebug.radius,'lich inherits the standard orbit camera distance');
+  assert.equal(active.camera.orbitDebug.zoomPercent,regularOrbit.orbitDebug.zoomPercent,'lich inherits the standard orbit zoom');
+  assert.equal(realCameraRuntime.appliedRecordFor(view,active.areaId),null,'a selected reveal does not claim the lantern before the camera applies');
+  assert(blend.apply());
+  assert.equal(realCameraRuntime.appliedRecordFor(view,active.areaId),active,'the actual camera override owns the reveal');
+  assert.equal(realCameraRuntime.appliedRecordFor({},active.areaId),null,'a different render camera cannot claim the light');
+  assert.equal(active.camera.orbitDebug.speedDegPerSec,6,'reuse ordinary cutscene orbit speed');
+  assert.equal(active.camera.orbitDebug.actors.length,1,'only the lich is the focus');
+  assert.equal(active.camera.horizontalCameraCollision,true,'arena camera uses the shared collision squeeze');
+  const orbitStart=active.camera.positionProvider().clone(), orbitAim=active.camera.targetProvider().clone();
   assert(Math.abs(orbitAim.x-state.boss.x/64)<1e-8&&Math.abs(orbitAim.z-state.boss.y/64)<1e-8,'orbit looks at the boss instead of the player/boss midpoint');
-  assert(Math.abs(orbitStart.x-(state.boss.x/64-4.8))<1e-8&&Math.abs(orbitStart.z-(state.boss.y/64+.55))<1e-8,'shot begins at the original camera position');
+  const dx=orbitStart.x-orbitAim.x,dz=orbitStart.z-orbitAim.z;
+  assert(Math.abs(Math.hypot(dx,dz)-regularOrbit.orbitDebug.radius)<1e-8,'camera starts at ordinary distance');
+  assert(Math.abs(Math.atan2(dx,dz)-Math.atan2(-4.8,.55))<1e-8,'camera retains the original approach angle');
   const initialFacing=state.boss.facing; // The boss starts mostly turned away before the reveal's face-to-face beat.
   const initialYaw=state.boss.avatarRef.group.rotation.y;
   const initialWeaponPoseUpdates=weaponPoseUpdates;
   const bearingToPlayer=Math.atan2(deps.player.y-state.boss.y,deps.player.x-state.boss.x); // Facing angles are world-relative; starting angle itself need not be large.
   assert(Math.abs(initialFacing-bearingToPlayer)>2,'lich should enter the shot turned away from the player');
   await advance(850);
-  const orbitNext=active.shot.positionProvider().clone(), orbitNextAim=active.shot.targetProvider().clone();
-  const orbitRadius=active.shot.orbitDebug.radius; // Exact arc chord verifies movement and a stable boom during the existing title delay.
+  const orbitNext=active.camera.positionProvider().clone(), orbitNextAim=active.camera.targetProvider().clone();
+  const orbitRadius=active.camera.orbitDebug.radius; // Exact arc chord verifies movement and a stable boom during the existing title delay.
   assert(Math.abs(Math.hypot(orbitNext.x-orbitStart.x,orbitNext.z-orbitStart.z)-2*orbitRadius*Math.sin(.85*6*Math.PI/360))<1e-8,'camera continuously orbits as the title enters');
   assert(Math.hypot(orbitNextAim.x-orbitAim.x,orbitNextAim.y-orbitAim.y,orbitNextAim.z-orbitAim.z)<1e-8,'focus does not drift off the lich');
   const title=nodes.find(node=>node.id==='ruin-sanctum-boss-title');
@@ -161,6 +177,9 @@ async function run(){
   assert(weaponPoseUpdates>initialWeaponPoseUpdates,'the shared hostile weapon renderer must update while the boss turns');
   assert.equal(state.boss._banditToolHolder.rotation.y,state.boss.groupRot,'the independent warhammer follows the boss yaw');
   await advance(100);
+  assert(blend.apply());
+  assert.equal(view.fov,regularOrbit.fovDeg,'the actual blended camera reaches the standard orbit FOV');
+  assert(Math.hypot(view.position.x-active.camera.positionProvider().x,view.position.y-active.camera.positionProvider().y,view.position.z-active.camera.positionProvider().z)<1e-8,'the real controller follows the live orbit after the blend');
   win.DevRandomRuinSanctum.debugUpdateIntro(clock);
   assert.equal(introSounds.length,1,'scream fires once when the turn finishes');
   assert.equal(introSounds[0].key,'ruinCoffinShriek','the sound reuses the existing skeleton recording');
@@ -188,6 +207,8 @@ async function run(){
   assert.equal(skeletons,1,'the first coffin guard spawns only when combat starts');
   assert(enemies.has(state.coffins[0].skeleton),'coffin guard participates in real combat');
   assert.equal(active,null);
+  assert.equal(realCameraRuntime.appliedRecordFor(view,'map_i_dev_random_ruin'),null,'combat handoff releases the lantern immediately even before another camera tick');
+  assert.equal(blend.apply(),false,'camera returns to normal gameplay after the introduction');
   composer.onPlayerDeath();
   assert.equal(state.boss,null);
   assert.equal(arenaLight.active,false,'death resets arena lighting rather than leaking light to an empty room');
@@ -271,6 +292,21 @@ async function run(){
   assert.equal(playerTeleports,teleportsBeforeExitDeath,'a delayed exit may not move the player after their checkpoint respawn');
   assert.equal(state.leavingSanctum,false);
   assert.equal(state.intro,null);
+  // An old intro's cleanup must not deactivate another camera record, even with the same reason.
+  win.DevRandomRuinSanctum.enter();await advance(1750);
+  assert(state.intro);
+  const replacement=win.CinematicCameraRuntime.activate('map_i_dev_random_ruin',{id:'replacement',position:{x:12,y:2,z:12},target:{x:13,y:1,z:12}},{reason:'ruin-sanctum-boss-intro'});
+  composer.onPlayerDeath();
+  assert.equal(realCameraRuntime.activeRecord(),replacement,'old reveal cleanup preserves a replacement shot');
+  win.CinematicCameraRuntime.deactivate();
+  // If a stale loader lacks the shared orbit helper, the existing combat fallback remains playable.
+  const orbitHelper=win.CinematicCameraRuntime.createActorOrbitShot;
+  win.CinematicCameraRuntime.createActorOrbitShot=undefined;
+  win.DevRandomRuinSanctum.enter();await advance(1750);
+  assert.equal(state.intro,null);assert.equal(state.lastEncounterEvent,'camera-unavailable');
+  assert(enemies.has(state.boss),'missing orbit support cannot lock out combat');
+  assert.equal(locks,releases,'camera failure does not acquire a player lock');
+  win.CinematicCameraRuntime.createActorOrbitShot=orbitHelper;composer.onPlayerDeath();
   const fogSource=fs.readFileSync('docs/js/cloud-forest-fog.js','utf8'); // Both darkness paths must draw sanctum sources.
   assert.equal(fogSource.split('DevRandomRuinSanctum?.lightSources?.()').length-1,2,'fog and enclosed lighting both use the sanctum mask');
   const roomSource=fs.readFileSync('docs/js/ruin-room-system.js','utf8'); // Occupied-room illumination uses the same authoritative source.
