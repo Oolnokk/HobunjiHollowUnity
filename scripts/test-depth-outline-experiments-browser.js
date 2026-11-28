@@ -28,7 +28,7 @@ const { chromium } = require('playwright');
       };
       const color = makeDepthTarget(), mask = makeDepthTarget();
       const output = new T.WebGLRenderTarget(size,size,{depthBuffer:false});
-      const camera = new T.OrthographicCamera(-2,2,2,-2,.1,80);
+      let camera = new T.OrthographicCamera(-2,2,2,-2,.1,80); // The same composite also runs with a perspective gameplay camera.
       const scene = new T.Scene();
       scene.background = new T.Color(0xffffff);
       const white = new T.MeshBasicMaterial({color:0xffffff});
@@ -48,6 +48,7 @@ const { chromium } = require('playwright');
       u.uOrthographic.value = 1; u.uDepthOutlinesOn.value = 1;
       function draw({depth=4,taper=false,wobble=false,pan=0,covered=false,enabled=true}={}) {
         plane.position.z=-depth; cover.visible=covered;
+        plane.scale.setScalar(camera.isPerspectiveCamera ? depth/4 : 1); // Match projected footprint so only the depth differs.
         camera.position.x=pan; camera.updateMatrixWorld(true);
         renderer.setRenderTarget(color); renderer.render(scene,camera);
         cover.visible=false;
@@ -72,8 +73,15 @@ const { chromium } = require('playwright');
       for(let y=34;y<94;y++)for(let x=34;x<94;x++){
         panDiff+=at(wobble,x,y)!==at(panned,x-8,y)?1:0;panSamples++;
       }
+      camera = new T.PerspectiveCamera(2*Math.atan(.5)*180/Math.PI,1,.1,80);
+      u.uOrthographic.value=0;
+      const perspectiveNear=draw(), perspectiveNearTaper=draw({taper:true}), perspectiveFar=draw({depth:35}), perspectiveFarTaper=draw({depth:35,taper:true});
+      const perspectiveWobble=draw({wobble:true});
+      const glError=renderer.getContext().getError();
       renderer.dispose();
-      return { near:dark(near,64), nearTaper:dark(nearTaper,64), far:dark(far,64), farTaper:dark(farTaper,64),
+      return { perspectiveNear:dark(perspectiveNear,64), perspectiveNearTaper:dark(perspectiveNearTaper,64),
+        perspectiveFar:dark(perspectiveFar,64), perspectiveFarTaper:dark(perspectiveFarTaper,64),
+        perspectiveChanged:differs(perspectiveNear,perspectiveWobble), glError, near:dark(near,64), nearTaper:dark(nearTaper,64), far:dark(far,64), farTaper:dark(farTaper,64),
         changed:differs(near,wobble), repeat:differs(wobble,repeated), farNoise:differs(far,farWobble),
         combinedChanged:differs(combined,middleTaper), panDiff, panSamples,
         covered:at(occluded,35,64), uncovered:at(wobble,35,64), disabled:dark(disabled,64) };
@@ -90,6 +98,12 @@ const { chromium } = require('playwright');
     assert.equal(result.covered,255,'foreground untagged geometry keeps its original color');
     assert.equal(result.uncovered,0,'the same pixel is ink without the foreground occluder');
     assert.equal(result.disabled,0,'master screen-ink toggle bypasses both experiments');
+    assert.equal(result.glError,0,'no GL error during the composite');
+    assert.ok(result.perspectiveNear>=20 && result.perspectiveNear<=26,JSON.stringify(result));
+    assert.equal(result.perspectiveNearTaper,result.perspectiveNear);
+    assert.equal(result.perspectiveFar,result.perspectiveNear);
+    assert.ok(result.perspectiveFarTaper>0 && result.perspectiveFarTaper<result.perspectiveFar/2);
+    assert.ok(result.perspectiveChanged>0,'perspective world reconstruction also affects ink');
     console.log('Depth outline WebGL pixels:',result);
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

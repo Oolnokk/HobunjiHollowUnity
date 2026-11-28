@@ -374,6 +374,8 @@ console.log('PASS world render pipeline: pass order, scopes, frame hooks, failur
   p.setDepthOutlineDistanceTaper(true); // Settings load before game init.
   h.init(); p.resize(640,360);
   const u = p.materials.composite.uniforms;
+  h.frame();
+  assert.equal(u.uDepthOutlineDistanceTaper.value,1,'setting restored before init survives first render');
   p.setDepthOutlineDistanceTaper(false);
   const baseline = h.renders(h.frame()).length; // Real both-off reference.
   assert.equal(u.uDepthOutlineDistanceTaper.value,0);

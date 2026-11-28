@@ -155,7 +155,7 @@ const done = window.RenderABBenchmark.run({ rounds: 2, framesPerWindow: 20, vari
   assert.deepEqual(outlineHistory.filter(v => v === false).length, 2, 'outlines are turned off once per round');
   assert.equal(window.__hobunjiFurnitureDebug.outlinesSetting, true, 'outlines restored');
   assert.equal(pipeline.renderFrame, originalRenderFrame, 'the timing wrapper is removed');
-  assert.deepEqual(Object.keys(report.variants), ['default', 'frameScopeOff', 'outlinesOff', 'painterlyOff', 'nearForest', 'fadedTreesDrawn', 'treeInstancingOff', 'propBatchesOff', 'staticWallMatricesOn', 'denCollisionEveryTile', 'wheelListEveryFrame', 'dualWieldFullSync', 'mixedWaterPruneOn', 'replayRegistryMemoOn', 'slowClassificationFallbackOn', 'gearParticlesEveryPass', 'npcWeaponsXray', 'skinnedScissorOff', 'rainOff', 'depthOutlineTaperOn', 'depthOutlineWobbleOn', 'depthOutlineBothOn']);
+  assert.deepEqual(Object.keys(report.variants), ['default', 'frameScopeOff', 'outlinesOff', 'painterlyOff', 'nearForest', 'fadedTreesDrawn', 'treeInstancingOff', 'propBatchesOff', 'staticWallMatricesOn', 'denCollisionEveryTile', 'wheelListEveryFrame', 'dualWieldFullSync', 'depthOutlineTaperOn', 'depthOutlineWobbleOn', 'depthOutlineBothOn', 'mixedWaterPruneOn', 'replayRegistryMemoOn', 'slowClassificationFallbackOn', 'gearParticlesEveryPass', 'npcWeaponsXray', 'skinnedScissorOff', 'rainOff']);
   assert.deepEqual(taperHistory,[true,false,true,false,true,false,true,false]);
   assert.deepEqual(wobbleHistory,[true,false,true,false,true,false,true,false]);
   assert.equal(taper,false); assert.equal(wobble,false);
