@@ -29,7 +29,7 @@ class Material{
 }
 class Geometry{}
 const THREE={
-  Group:Object3D,Mesh,BoxGeometry:Geometry,CylinderGeometry:Geometry,ConeGeometry:Geometry,
+  Group:Object3D,Mesh,BoxGeometry:Geometry,CylinderGeometry:Geometry,ConeGeometry:Geometry,Vector3:class{},
   MeshBasicMaterial:Material,MeshStandardMaterial:Material
 }; // Stand-ins only for construction, not graphics output.
 const source=fs.readFileSync(path.join(__dirname,'../docs/js/dev-ruin-find-blocks.js'),'utf8');
@@ -41,6 +41,7 @@ function test(seed,size=24){
   const soloGroup=new Object3D(); // Parent scene has the same lifetime as one Puzzle Lab reroll.
   const subpuzzles=[]; // Every nested melody/glyph/rail challenge must be solved and disposed through its real callback seam.
   let solved=0,playerFloor=16,dispenseCount=0; // Count external glyph activations separately from legacy Action 1 prompts. // Simulates transitions between independently stacked dungeon stories for height-aware blockers.
+  let soloSolids; // The actual entry footprint set, not just a captured registration, is exercised below.
   let flameUpdates=0,flameDisposals=0; // Verifies the permanent bowl emitter advances in revisited completed rooms and is released on teardown.
   const env={
     THREE,
@@ -51,8 +52,8 @@ function test(seed,size=24){
       isSlidingPushBlock(){return false;}
     },
     DevRandomRuinTileOccupancy:{
-      addSolidBox(id,box,enabled){barriers.push({id,box,enabled});return true;},
-      clearSolids(tag){cleared.push(tag);}
+      addSolidBox(id,box,enabled,tag){barriers.push({id,box,enabled});return soloSolids.addBox(id,box,enabled,tag);},
+      clearSolids(tag){cleared.push(tag);soloSolids.removeTag(tag);}
     },
     DynamicSurfaces:{
       sampleSupport(x,z){
@@ -111,6 +112,8 @@ function test(seed,size=24){
   }; // Each seed gets fresh services, so a previous variant cannot leak state into the next one.
   env.window=env;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/area-footprint-blockers.js'),'utf8'),env);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/dev-random-ruin-solid-footprints.js'),'utf8'),env);
+  soloSolids=env.DevRandomRuinSolidFootprints.createSet();
   vm.runInNewContext(source,env,{filename:'dev-ruin-find-blocks.js'});
   const state={controls:[]}; // The test ensures controls are removed rather than accumulating between lab rerolls.
   const kit={
@@ -155,6 +158,11 @@ function test(seed,size=24){
   assert.equal(room.blocks[2].mesh.userData.findBlocksCanDrop,true);
   assert.equal(surfaces.length,9,'Seven stairs, their dais and tower support are registered');
   assert.equal(room.solved,false);
+  const column=named.get('find-blocks-blocker-0').position,tower=named.get('find-blocks-tall-pillar').position;
+  assert(soloSolids.blocksBox(column.x,column.z,.2),'solo lab has physical stone cover');
+  assert(soloSolids.blocksBox(column.x,column.z,.1,1),'solo lab blocks shots through the visible column');
+  assert(!soloSolids.blocksBox(column.x,column.z,.1,2.3),'solo shots clear the actual column top');
+  assert(soloSolids.blocksBox(tower.x,tower.z,.1,room.snapshot().initialPillarHeight-.2),'tower blocks shots below its live top');
 
   const net=fireTargets.find(item=>item.id.endsWith('-net'));
   if(room.netVariant==='fire'){
@@ -212,6 +220,7 @@ function test(seed,size=24){
     for(let i=0;i<100;i++)room.tick(.05);
     assert.equal(room.blocks[3].phase,'ready','A witch-bomb blast frees the fourth block');
   }
+  assert(!soloSolids.blocksBox(tower.x,tower.z,.1,1),'lowered or destroyed tower no longer blocks the released block');
   assert.equal(room.solved,false,'Release subpuzzles never bypass the final four plates');
   const free=(x,z)=>{
     if(x<.5||x>size-.5||z<.5||z>size-.5)return false;
@@ -264,6 +273,7 @@ function test(seed,size=24){
   assert.equal(solved,1);
   room.dispose();
   assert.equal(flameDisposals,1,'teardown disposes the permanent bowl emitter exactly once');
+  assert.equal(soloSolids.count(),0,'solo static footprints are removed from the actual registry');
   assert.equal(unregisteredBlocks.length,4,'Every movable block unregisters from the native pusher and V50 occupancy');
   assert.equal(state.controls.length,0,'No ghost interaction controls remain after reroll');
   assert(cleared.some(id=>id.startsWith('find-the-blocks:')),'The specific chamber-owned blocker footprints are released');
@@ -282,7 +292,7 @@ function test(seed,size=24){
   tight.dispose();
   assert.equal(unregisteredBlocks.length,8,'A short-roof reroll releases its own four native push blocks');
   assert.equal(state.controls.length,0,'A short-roof reroll must also release every control');
-  if(seed===0){
+  {
     const elevated=[]; // Test both collision authorities used by layered dungeon stories.
     let wingActive=true; // Completed/inactive rooms must retain their permanent stone.
     const footprint=env.AreaFootprintBlockers,area='map_i_dev_random_ruin';
@@ -312,7 +322,9 @@ function test(seed,size=24){
     assert.equal(footprint.blocksBox(area,mx,mz,.2),false,'lower-story movement is unaffected');
     assert.equal(footprint.blocksBox(area,mx,mz,.1,17),true,'explicit shot height is independent of player story');
     assert.equal(footprint.blocksBox(area,mx,mz,.1,1),false,'lower-story shots are unaffected');
-    assert.equal(permanent.enabled(),false,'Upper-story stone does not block actors exploring below');
+    assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{}),false,'unqualified dynamic probes use the lower story');
+    assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{worldY:16}),true,'explicit dynamic height is independent of player story');
+    assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{worldY:18.05}),false,'a walker at the top is not blocked by its own support');
     playerFloor=16;
     upper.blocks.forEach((block,i)=>{
       block.phase='ready';block.mesh.position.set(upper.plates[i].x,16+.41,upper.plates[i].z);
@@ -322,10 +334,13 @@ function test(seed,size=24){
     assert.equal(permanent.enabled(),true,'Visible permanent stone remains solid after the wing progression gate opens');
     wingActive=false;
     assert.equal(footprint.blocksBox(area,mx,mz,.2),true,'inactive completed room retains solid stone');
+    const stair=surfaces.find(surface=>surface.id.includes('floor1-N-room1-winding-step-0'));
+    assert(stair?.enabled(),'completed wing retains its walkable stone stairs');
     upper.dispose();
     assert.equal(footprint.providerIds().length,0,'wing footprint unregisters on disposal');
     assert.equal(unregisteredBlocks.length,12,'An elevated chamber unregisters its four native push blocks');
     assert.equal(state.controls.length,0,'Elevated chamber cleanup removes all interactive controls');
+    if(seed!==0)return room.variant+'/'+room.netVariant; // The injected late failure is identical for every variant.
     const partialBefore=unregisteredBlocks.length; // A construction failure must roll back partially attached blocks and controls.
     assert.throws(()=>env.DevRuinFindBlocks.create({
       THREE,kit:{...kit,registerSurface(){throw new Error('injected-surface-failure');}},
