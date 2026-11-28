@@ -518,12 +518,7 @@
       const rangeTiles = Number(def?.rangeTiles);
       const origin = vectorFrom(launchOrigin) || playerProjectileOrigin(rangedAimDeps || combatDeps(), itemKey); // Explicit torch/weapon release origin avoids a stale equipped slot.
       if (!itemKey || !origin || !Number.isFinite(rangeTiles) || rangeTiles <= 0) return null;
-      // Ranged shots must hit the first real surface under the center reticle,
-      // not merely converge toward the far perspective point used for stable
-      // head/body/lunge facing. Re-root that camera-ray surface point at the
-      // exact held projectile origin; if scene targeting is unavailable, fall
-      // back to the shared horizon point so non-world/bootstrap callers still
-      // receive a deterministic aim ray.
+      // Both hatchets and torches converge from their own hand to the first reticle surface; use the shared horizon only when surface resolution fails.
       const reticleTarget = resolveInteractionAimTarget(rangeTiles, origin, { mode: 'ranged', itemKey, rangeTiles });
       if (reticleTarget) return reticleTarget;
       return sharedPerspectiveAimTarget(origin, { mode: 'ranged', itemKey, rangeTiles });
