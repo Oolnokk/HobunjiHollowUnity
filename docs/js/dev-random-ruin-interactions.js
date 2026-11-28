@@ -301,6 +301,11 @@
     return fallbackPoint && player ? Math.hypot(fallbackPoint.x - player.x, fallbackPoint.z - player.z) : Infinity;
   }
 
+  const DOOR_INTERACTION_REACH = 1.5; // Maximum player-to-door surface reach for manual ruin doors, in tiles.
+  function isManualDoor(kind) {
+    return kind.includes('door') || kind === 'sanctumreturn' || kind === 'hachutuenter' || kind === 'hachutureturn';
+  }
+
   function providerRows(now = performance.now()) {
     const player = playerWorldPosition();
     if (!player) return [];
@@ -312,6 +317,15 @@
     ];
     const rows = [];
     const seen = new Set();
+    let supportY; // Resolve supported feet once per provider pass, only when a floor-local control needs it.
+    const onFloor = floorY => {
+      if (supportY === undefined) {
+        const physicalY=window.DevRandomRuin?.getPlayerGroundSupportY?.();
+        const presentedY=window.DevRandomRuin?.getPlayerSupportY?.();
+        supportY=Number.isFinite(physicalY)?physicalY:Number.isFinite(presentedY)?presentedY:NaN;
+      }
+      return Number.isFinite(supportY)&&Math.abs(supportY-floorY)<=.9;
+    };
     for (const [source, provider] of providers) {
       const controls = provider?.getInteractionControls?.() || [];
       for (let index = 0; index < controls.length; index++) {
@@ -322,10 +336,7 @@
         // an upper deck or trigger a different story's brazier from below.
         // Older V50 controls have no floorY and retain their legacy range.
         if(Number.isFinite(Number(control.floorY))&&control.floorY!==null&&control.floorY!==undefined){
-          const physicalY=window.DevRandomRuin?.getPlayerGroundSupportY?.(); // Floor checks use real supported feet, not the landing/sinking animation's presentation Y.
-          const presentedY=window.DevRandomRuin?.getPlayerSupportY?.();
-          const supportY=typeof physicalY==='number'&&Number.isFinite(physicalY)?physicalY:presentedY;
-          if(!Number.isFinite(supportY)||Math.abs(supportY-Number(control.floorY))>.9)continue;
+          if(!onFloor(Number(control.floorY)))continue;
         }
         const kind = String(control.kind || 'interactive').toLowerCase();
         // Glyphs and ignition props are intentionally hit-driven. Never leak
@@ -333,11 +344,17 @@
         if (kind.includes('glyph') || kind === 'brazier' || kind === 'torch') continue;
         const owner = control.promptRoot || control.object || (control.point ? null : nearestOwnerForKind(kind)); // Towers can explicitly anchor prompts to the cube/top segment players are looking at.
         const point = controlWorldPoint(control, owner);
-        const distance = control.point
-          ? (point ? Math.hypot(point.x - player.x, point.z - player.z) : Infinity)
-          : horizontalDistanceToOwner(owner, player, point);
-        const range = Math.max(.1, Number(control.range) || LADDER_RANGE);
+        const manualDoor = isManualDoor(kind);
+        const focusTarget = control.focusTarget || owner; // Doorway aperture can be independent of animated leaf/decorative owner.
+        const range = Math.min(manualDoor ? DOOR_INTERACTION_REACH : Infinity, Math.max(.1, Number(control.range) || LADDER_RANGE));
+        const focusBox = manualDoor ? (control.focusBox || ownerBox(focusTarget, true)) : null; // One tight, shared doorway box for reach and ray; no second hierarchy scan.
+        const distance = manualDoor
+          ? (focusBox ? Math.hypot(Math.max(focusBox.min.x-player.x,0,player.x-focusBox.max.x),Math.max(focusBox.min.z-player.z,0,player.z-focusBox.max.z)) : Infinity)
+          : control.point
+            ? (point ? Math.hypot(point.x - player.x, point.z - player.z) : Infinity)
+            : horizontalDistanceToOwner(owner, player, point);
         if (distance > range) continue;
+        if (manualDoor && control.floorY==null && !onFloor(focusBox.min.y)) continue; // Legacy markers without an explicit floor cannot claim a stacked story.
         if (!owner && point && Math.abs(player.y-point.y)>.9) continue; // Point-only exits must not activate from a stacked floor.
         const labelValue = typeof control.label === 'function' ? control.label() : control.label;
         const label = String(labelValue || 'Interact');
@@ -351,6 +368,7 @@
           touchIcon:control.touchIcon || '✋',
           owner,
           point, // Local aim volume for controls that specify a position rather than a mesh.
+          focusTarget, focusBox, manualDoor, range, // Used by live ray selection to recheck the actual hit against player reach.
           distance,
           priority:Number(control.priority)||0,
           inputAction:control.claimAction1===true?'action1':(control.inputAction || null), // claimAction1 is an opt-in contextual override: the shared registry suppresses weapon Action 1 while this visible interaction owns it.
@@ -445,23 +463,25 @@
   // most every OWNER_BOX_MAX_AGE_MS for animated children (doors, cubes).
   const OWNER_BOX_MAX_AGE_MS = 400;
   const ownerBoxes = new WeakMap(); // owner -> { box, at, matrix:Float64Array(16) }
-  function ownerBox(owner) {
+  function ownerBox(owner, tight = false) {
     if (!owner) return null;
+    owner.updateWorldMatrix?.(true, false); // Refresh the owner's transform before comparing cached bounds; do not walk children on a cache hit.
     const now = performance.now(), cached = ownerBoxes.get(owner), m = owner.matrixWorld?.elements;
     if (cached && now - cached.at < OWNER_BOX_MAX_AGE_MS && m) {
       let same = true;
       for (let i = 0; i < 16; i++) if (cached.matrix[i] !== m[i]) { same = false; break; }
-      if (same) return cached.box;
+      if (same) return tight ? cached.tightBox : cached.box;
     }
     try {
       owner.updateWorldMatrix?.(true, true);
       const box = new THREE.Box3().setFromObject(owner);
-      const result = box.isEmpty() ? null : box.expandByScalar(.12);
+      const tightBox = box.isEmpty() ? null : box; // Manual doors use the real bounds without the generic interaction padding.
+      const result = tightBox ? tightBox.clone().expandByScalar(.12) : null;
       const entry = cached || { matrix: new Float64Array(16) }; // Float64: matrixWorld elements are doubles, so a Float32 copy would never compare equal.
-      entry.box = result; entry.at = now;
+      entry.box = result; entry.tightBox = tightBox; entry.at = now;
       if (owner.matrixWorld) entry.matrix.set(owner.matrixWorld.elements);
       ownerBoxes.set(owner, entry);
-      return result;
+      return tight ? tightBox : result;
     } catch (_) { return null; }
   }
 
@@ -475,20 +495,49 @@
       const target = row.owner || row.key;
       if (targets.has(target)) continue;
       // Position-only exits must not use the entire ruin's bounding box.
-      const box = row.owner ? ownerBox(row.owner) : row.point
+      const box = row.focusBox || (row.owner ? ownerBox(row.focusTarget || row.owner, row.manualDoor) : row.point
         ? new THREE.Box3(
           new THREE.Vector3(row.point.x-.55,row.point.y-.15,row.point.z-.55),
           new THREE.Vector3(row.point.x+.55,row.point.y+2,row.point.z+.55))
-        : null;
-      if (box) targets.set(target,{type:'devRuinInteraction',id:row.owner?.uuid || row.owner?.id || row.key,data:target,box});
+        : null);
+      if (box) targets.set(target,{type:'devRuinInteraction',id:row.owner?.uuid || row.owner?.id || row.key,data:target,box,manualDoor:row.manualDoor,range:row.range});
     }
     const candidates = [...targets.values()];
-    let focus = candidates.length ? window.RangedWeapons?.focusCandidates?.(candidates, 6) || null : null;
+    const player = candidates.some(candidate => candidate.manualDoor) ? playerWorldPosition() : null;
+    let hostileFocus; // Lazy, reused if several door candidates need the same enemy-precedence query.
+    let hostileChecked = false;
+    // A camera ray can cross a door behind the player (or skim a distant edge
+    // while the player stands near another edge). Such a hit must not claim an attack.
+    const doorHitAllowed = hit => {
+      if (!hit?.candidate?.manualDoor) return true;
+      const point = hit.point, direction = hit.rayDirection;
+      if (!player || !point || !direction) return false;
+      const dx = point.x - player.x, dz = point.z - player.z;
+      if (Math.hypot(dx,dz) > hit.candidate.range) return false;
+      const horizontal = Math.hypot(direction.x,direction.z);
+      if (horizontal > 1e-4 && dx*direction.x + dz*direction.z < -.08*horizontal) return false;
+      // A focused enemy in front of the door owns the intended attack.
+      if (!hostileChecked) {
+        hostileFocus = window.RangedWeapons?.focusedHostile?.(6);
+        hostileChecked = true;
+      }
+      return !hostileFocus || hostileFocus.distanceWorld >= hit.distanceWorld;
+    };
+    const select = list => {
+      let remaining = list;
+      while (remaining.length) {
+        const hit = window.RangedWeapons?.focusCandidates?.(remaining, 6) || null;
+        if (!hit || doorHitAllowed(hit)) return hit;
+        remaining = remaining.filter(candidate => candidate !== hit.candidate);
+      }
+      return null;
+    };
+    let focus = select(candidates);
     // Prefer an aimed nested control (such as a brazier on its pedestal).
     if (focus?.candidate?.box) {
       const outer = focus.candidate.box;
       const nested = candidates.filter(candidate => candidate !== focus.candidate && outer.containsBox(candidate.box));
-      const inner = nested.length ? window.RangedWeapons.focusCandidates(nested, 6) : null;
+      const inner = select(nested);
       if (inner) focus = inner;
     }
     const target = focus?.candidate?.data || null; // No ray hit means no manual world interaction.

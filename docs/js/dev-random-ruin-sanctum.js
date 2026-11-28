@@ -606,7 +606,7 @@
       cx:door.group.position.x, cz:door.group.position.z, halfX:DOOR_WIDTH / 2 + .36, halfZ:.34, yaw:door.group.rotation.y, // Deep enough to cover any wall-display footprint it replaced.
     }, null, kit.SCOPE);
     door.control = {
-      kind:'greatDoor', object:door.group, promptRoot:door.group, range:2.3, priority:24, claimAction1:true, touchIcon:'🚪',
+      kind:'greatDoor', object:door.group, promptRoot:door.group, focusTarget:door.passage, floorY, range:2.3, priority:24, claimAction1:true, touchIcon:'🚪',
       label:() => door.state === 'sealed' ? sealedDoorLabel()
         : door.state === 'awake' ? awakeDoorLabel()
         : door.state === 'opening' ? 'The Great Door is opening…'
@@ -854,7 +854,7 @@
     returnDoor.leaf.visible = false; // Stands open: the way back to the ruin.
     returnDoor.progress = 1;
     returnDoor.control = {
-      kind:'sanctumReturn', object:returnDoor.group, promptRoot:returnDoor.group, range:2.3, priority:20, claimAction1:true, touchIcon:'🚪',
+      kind:'sanctumReturn', object:returnDoor.group, promptRoot:returnDoor.group, focusTarget:returnDoor.passage, floorY:y0, range:2.3, priority:20, claimAction1:true, touchIcon:'🚪',
       label:'Return to the Ruin', onPress:() => leaveSanctum(),
     };
     s.entry = { x:arena.minX + 2.1, z:zc };

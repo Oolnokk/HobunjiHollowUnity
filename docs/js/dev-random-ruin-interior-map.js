@@ -584,7 +584,7 @@
       ruin.transitDoorStates.push(state);
       // No separate DynamicSurfaces blocker here: DevRandomRuinTileOccupancy reads state.open and folds this panel into the ruin's one aggregate gameplay blocker.
       ruin.controls.push({
-        kind:'transitDoor',object:door,promptRoot:door,range:1.9,touchIcon:'✋',priority:24,claimAction1:true,
+        kind:'transitDoor',object:door,promptRoot:door,focusBox:box,floorY:state.floorY,range:1.9,touchIcon:'✋',priority:24,claimAction1:true, // Keep the closed slab's doorway target even when it retracts.
         available:()=>!window.RuinRoomSystem?.mounted?.(), // Active room doors open automatically; manual fallback stays usable in standalone V50 previews.
         label:()=>state.target>.5?'Close Hallway Door':'Open Hallway Door',
         onPress:()=>{
@@ -627,10 +627,12 @@
       }
       if(gated)continue;
       if(m.type==='stoneDoor'){
+        const panel=(m.root.children||[]).find(child=>child?.isMesh&&child.geometry)||m.root; // Capture the closed slab, not the subsequently animated root bounds.
+        const focusBox=boxFor(panel);
         m.root.userData.interactive3D=true;
         m.root.userData.devRuinInteractionType='stoneDoor';
         ruin.controls.push({
-          kind:'stoneDoor',object:m.root,promptRoot:m.root,range:1.9,touchIcon:'✋',priority:18,claimAction1:true,
+          kind:'stoneDoor',object:m.root,promptRoot:m.root,focusBox,floorY:focusBox?.min.y,range:1.9,touchIcon:'✋',priority:18,claimAction1:true,
           label:()=>m.lockReason?'Stone Door (Sealed)':m.target>.5?'Close Stone Door':'Open Stone Door',
           onPress:()=>{if(m.lockReason){deps.showToast?.(m.lockReason,false);return;}m.target=m.target>.5?0:1;},
         });
