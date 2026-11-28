@@ -1241,6 +1241,7 @@
       const faceOpacity=light.faceGlow?kanthicBrazierProximity(ruinGlowProjection,KANTHIC_FACE_GLOW_FULL,KANTHIC_FACE_GLOW_END):1;
       if(light.faceGlow&&faceOpacity<=.002)continue;
       if(x<bounds.minX-.5||x>bounds.maxX+.5||y<bounds.minY-.5||y>bounds.maxY+.5||z<bounds.minZ-.5||z>bounds.maxZ+.5)continue;
+      for(const part of light.ropeHeadParts||EMPTY_LIGHT_LIST)prepareKanthicRopePart(part,scene,bounds,cull); // Keep the recognizable brazier head, not just its free-floating flames.
       // The authored emitter attaches its live Points directly to this anchor.
       // The geometry is borrowed, not copied; inactive particle sentinel coordinates
       // deliberately make ordinary geometry-bound culling unsuitable for Points.
