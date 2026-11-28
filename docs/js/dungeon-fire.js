@@ -10,6 +10,7 @@
   const FLAME_HEIGHT = 1.65; // Tall world-space plume reaches ceiling-hung targets from an ordinary ranged-shot height.
   const FLAME_RADIUS = .34; // Used to widen fire contacts beyond the projectile's physical collider.
   const TARGETS = new Map(); // Registered fire-reactive ruin mechanisms, removed by each composer on teardown.
+  const projectileTorchLights=[]; // Only live thrown torches use the Kanthic emission registry.
   const ACTIVE_VISUALS = new Set(); // Live per-projectile visual records; each is disposed with its ranged projectile.
   const WORLD_POINT = new THREE.Vector3(); // Reused world position for the non-thrown projectile's alpha anchor.
   const HIT_START = new THREE.Vector3(); // Reused start anchor for the alpha-pixel flame's swept contact volume.
@@ -129,6 +130,10 @@
     state.worldFlame = createWorldFlame();
     state.worldFlame.position.copy(state.anchorWorld); // Avoid a one-frame flame flash at scene origin before the source-pixel anchor resolves.
     scene.add(state.worldFlame);
+    if(projectile.itemKey==='torch'){
+      state.kanthicLight={flameAnchor:state.worldFlame,radius:.95,strength:.72,color:[255,155,73],active:true,requireScene:true};
+      projectileTorchLights.push(state.kanthicLight);
+    }
     resolveProjectileAnchor(projectile,state).then(anchor => {
       if (state.disposed || projectile.dead) return;
       const resolved = anchor || (plane?.geometry?.parameters
@@ -157,6 +162,7 @@
     const state = projectile?._dungeonFire;
     if (!state || state.disposed) return false;
     state.disposed = true;
+    if(state.kanthicLight){state.kanthicLight.active=false;const index=projectileTorchLights.indexOf(state.kanthicLight);if(index>=0)projectileTorchLights.splice(index,1);}
     disposeWorldFlame(state.worldFlame);
 
     ACTIVE_VISUALS.delete(state);
@@ -351,6 +357,7 @@
     armNextProjectile,
     consumeNextProjectile,
     attachProjectile,
+    lightSources:()=>projectileTorchLights,
     updateHeldVisual,
     updateProjectile,
     disposeProjectile,
