@@ -12,7 +12,8 @@
   let deps = null;
   const camerasByArea = new Map(); // areaId -> normalized authored cameras used by dialogue/cutscene camera lookup.
   let active = null; // { areaId, camera, reason } consumed by game.js's camera override.
-  const appliedShots = new WeakMap(); // Last successfully applied authored record per real camera, for render effects that need actual ownership.
+  const appliedShots = new WeakMap();
+  const appliedFocusPoints = new WeakMap(); // Reused blended look point per camera; atmosphere must follow the presented focus, not the future shot target. // Last successfully applied authored record per real camera, for render effects that need actual ownership.
   let dialogueContext = null; // Current NPC conversation, used by node-level camera swaps.
   let petFade = 0; // 0 = ordinary pet visibility, 1 = fully faded for the current cinematic shot.
   const fadedMaterials = new Map(); // mesh -> { originalMaterial, states }; temporary fade clones are restored/disposed when the shot ends.
@@ -282,11 +283,11 @@
     let blend = null; // One transition record per actual activated shot.
     let transitions = 0; // Exposed to mobile/editor diagnostics for detecting unintended restarts.
     return {
-      reset() { blend = null; appliedShots.delete(camera); },
+      reset() { blend = null; appliedShots.delete(camera); appliedFocusPoints.delete(camera); },
       snapshot: () => ({ transitions, cameraId: blend?.record?.camera?.id || null, startedAt: blend?.startedAt ?? null }),
       apply(record = activeRecord()) {
         const shot = record?.camera; // Current authored/live shot resolved by the shared selection owner.
-        appliedShots.delete(camera); // Failed/aborted applications must not leave a camera marked cinematic.
+        appliedShots.delete(camera); appliedFocusPoints.delete(camera); // Failed/aborted applications must not leave a camera marked cinematic.
         if (!shot) { blend = null; return false; }
         if (!blend || blend.record !== record) {
           blend = { record, startedAt: performance.now(), position: camera.position.clone(), target: lookPoint.clone(), fov: camera.fov };
@@ -311,6 +312,7 @@
         camera.updateProjectionMatrix();
         framing?.(camera, shot);
         appliedShots.set(camera, record);
+        appliedFocusPoints.set(camera, target); // The controller owns this scratch vector until its next apply.
         return true;
       },
     };
@@ -595,6 +597,7 @@
     activeCamera,
     activeRecord,
     appliedRecordFor,
+    appliedFocusFor: (camera, areaId) => appliedRecordFor(camera, areaId) ? appliedFocusPoints.get(camera) || null : null, // Read-only borrowed focus for the current applied shot.
     resolvedTarget,
     resolvedPosition: () => active?.camera?.positionProvider?.() || active?.camera?.position,
     shouldStagePlayer,

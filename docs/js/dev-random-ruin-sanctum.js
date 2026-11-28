@@ -1191,7 +1191,7 @@
     for (const tap of INTRO_ECHO_TAPS) {
       intro.soundTimers.push(setTimeout(() => playBossIntroShriek(owner,intro,tap.volume,tap.pitch,true),INTRO_SHRIEK_MS+tap.afterMs));
     }
-    const revealLight = {x,y:floor+Math.max(1,height*.75),z,floorY:floor,floorTolerance:3,radius:8.5,strength:1,color:[245,228,207],active:true}; // Center the one-time illumination on the lich's torso so the Kanthic blackness cannot swallow the reveal.
+    const revealLight = {x,y:floor+Math.max(1,height*.75),z,floorY:floor,floorTolerance:3,radius:8.5,strength:1,color:[245,228,207],active:true,cinematicShotId:shotId}; // Center the one-time illumination on the lich's torso so the Kanthic blackness cannot swallow the reveal.
     owner.introLight = revealLight;
     (owner.sanctumLights ||= []).push(revealLight);
     owner.lastEncounterEvent = 'reveal';

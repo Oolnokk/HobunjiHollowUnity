@@ -103,7 +103,8 @@ const {chromium}=require('playwright');
       window.__glyphTest(portraitDeps,()=>{});
       const shotRecord={areaId:'map_i_dev_random_ruin',camera:{id:'test-shot'},reason:'ruin-reveal'};
       let selectedOnly=false;
-      window.CinematicCameraRuntime={isActive:()=>cinematic||selectedOnly,activeRecord:()=>cinematic||selectedOnly?shotRecord:null,appliedRecordFor:(view,area)=>cinematic&&view===camera&&area===shotRecord.areaId?shotRecord:null};
+      const shotFocus=new T.Vector3(); // Actual blended focus of the simulated camera.
+      window.CinematicCameraRuntime={isActive:()=>cinematic||selectedOnly,activeRecord:()=>cinematic||selectedOnly?shotRecord:null,appliedRecordFor:(view,area)=>cinematic&&view===camera&&area===shotRecord.areaId?shotRecord:null,appliedFocusFor:()=>cinematic?shotFocus:null};
       window.RuinRoomSystem.glyphRegionAt=x=>x>10?'room:shot':region;
       bounds['room:shot']={minX:10,maxX:20,minZ:0,maxZ:10,minY:0,maxY:10};
       function cameraSample(x,y,z,tx,ty,tz,shot,playerX,playerZ,portraitOffset=.35,detached=false,selected=false){
@@ -111,14 +112,13 @@ const {chromium}=require('playwright');
         portraitRoot.position.set(playerX,0,playerZ);
         portrait.position.set(Math.sign(playerX)*.22,portraitOffset,.2); // Rendered pose differs from the logical floor anchor.
         if(detached)portraitRoot.remove(portrait);else if(portrait.parent!==portraitRoot)portraitRoot.add(portrait);
-        camera.position.set(x,y,z);camera.lookAt(tx,ty,tz);camera.updateMatrixWorld(true);
+        shotFocus.set(tx,ty,tz);camera.position.set(x,y,z);camera.lookAt(tx,ty,tz);camera.updateMatrixWorld(true);
         api.update(.016); // Simulate ordinary gameplay mist placement before final render-camera sync.
         api.prepareKanthicGlyphFrame(voidScene,clock+=20,camera);
         try{
           const diag=api.getDebugState(),anchor=diag.kanthicCameraAtmosphere;
-          const dir=camera.getWorldDirection(new T.Vector3());
-          const expected=camera.position.clone().addScaledVector(dir,.75);
-          const expectedLight=shot?camera.position.clone().addScaledVector(dir,2.25):detached?new T.Vector3(fixedPlayer.x,.5,fixedPlayer.y):portrait.getWorldPosition(new T.Vector3());
+          const expectedLight=shot?shotFocus.clone():detached?new T.Vector3(fixedPlayer.x,.5,fixedPlayer.y):portrait.getWorldPosition(new T.Vector3());
+          const expected=expectedLight; // Both atmosphere and light use the same presented subject depth.
           const exact=mistGroup.children.every(m=>m.position.distanceTo(expected)<1e-8);
           const lightExact=new T.Vector3(anchor.lantern.x,anchor.lantern.y,anchor.lantern.z).distanceTo(expectedLight)<1e-8;
           ctx.globalCompositeOperation='source-over';ctx.clearRect(0,0,1024,1024);ctx.fillStyle='black';ctx.fillRect(0,0,1024,1024);
@@ -137,7 +137,8 @@ const {chromium}=require('playwright');
         cameraSample(0,1,3,0,1,0,false,-1.5,0,1.25), // Portrait alone moves vertically while the player and camera stay still.
         cameraSample(0,1,3,0,1,0,false,-1.5,0,.35,true), // Detached rig safely falls back to logical player coordinates.
         cameraSample(0,1,3,0,1,0,false,-1.5,0), // Reattached portrait takes ownership again.
-        cameraSample(0,1,3,0,1,0,false,-1.5,0,.35,false,true)]; // Selected but unapplied cinematic must never move the light to screen center.
+        cameraSample(0,1,3,0,1,0,false,-1.5,0,.35,false,true),
+        cameraSample(0,1,9,0,1,0,true,-100,-100)]; // Selected but unapplied cinematic must never move the light to screen center.
       // A real rendered pose is changed after preparation, then undone like the body compositor does.
       // The final mask must use the captured pose in both GPU and DOM paths, with no surface repair during the late pass.
       window.__useRealLighting(portraitDeps);
@@ -152,11 +153,12 @@ const {chromium}=require('playwright');
         try{
           worldTargetBound=true;renderer.setRenderTarget(rt);
           portrait.position.y=1.15;portrait.position.x=-.4;
-          renderer.render(voidScene,camera);
           const hookCtx={scene:voidScene,camera,worldScene:true};
           if(!window.__kanthicPoseHook.appliesTo(hookCtx))throw Error('pose hook did not own first world draw');
-          window.__kanthicPoseHook.afterRender(hookCtx);
+          window.__kanthicPoseHook.before(hookCtx);
           renderedCenter=portrait.getWorldPosition(new T.Vector3());
+          if(!mistGroup.children.every(m=>m.position.distanceTo(renderedCenter)<1e-8))throw Error('mist must be positioned before native world draw');
+          renderer.render(voidScene,camera);
           portrait.position.set(-.22,.35,.2); // Rollback before the glyph pass also exercises render-scope debug mode.
           api.renderKanthicGlyphFrame(renderer,camera,voidScene,false);
           anchor=api.getDebugState().kanthicCameraAtmosphere.lantern;
@@ -192,7 +194,7 @@ const {chromium}=require('playwright');
       assert(x.rune[1]>150,'the distant rune pierces the same outer cylinder: '+JSON.stringify(x));
     }
     for(const sample of results.cameraSamples){
-      assert(sample.exact&&sample.lightExact,'mist follows the camera and lantern follows the correct owner: '+JSON.stringify(sample));
+      assert(sample.exact&&sample.lightExact,'mist and lantern follow the presented subject rather than a fixed lens offset: '+JSON.stringify(sample));
       assert.equal(sample.mode,sample.shot?'camera':'player');
       assert.equal(sample.radius,2,'debug reports the 2-tile default');
       assert.equal(sample.apiRadius,2,'rope and other light consumers receive the same radius');
@@ -204,7 +206,7 @@ const {chromium}=require('playwright');
     }
     assert.equal(results.cameraSamples[4].region,'room:shot','cinematic glyph ownership follows the rendered view');
     assert.equal(results.cameraSamples[6].region,'room:void','returning to gameplay restores player-room ownership');
-    const selectedOnlySample=results.cameraSamples.at(-1);
+    const selectedOnlySample=results.cameraSamples.at(-2);
     assert.equal(selectedOnlySample.selectedShot,'test-shot');
     assert.equal(selectedOnlySample.appliedShot,null);
     assert.equal(selectedOnlySample.mode,'player','an unapplied record cannot own the lantern');
