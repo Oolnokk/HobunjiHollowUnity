@@ -317,6 +317,15 @@
     ];
     const rows = [];
     const seen = new Set();
+    let supportY; // Resolve supported feet once per provider pass, only when a floor-local control needs it.
+    const onFloor = floorY => {
+      if (supportY === undefined) {
+        const physicalY=window.DevRandomRuin?.getPlayerGroundSupportY?.();
+        const presentedY=window.DevRandomRuin?.getPlayerSupportY?.();
+        supportY=Number.isFinite(physicalY)?physicalY:Number.isFinite(presentedY)?presentedY:NaN;
+      }
+      return Number.isFinite(supportY)&&Math.abs(supportY-floorY)<=.9;
+    };
     for (const [source, provider] of providers) {
       const controls = provider?.getInteractionControls?.() || [];
       for (let index = 0; index < controls.length; index++) {
@@ -327,10 +336,7 @@
         // an upper deck or trigger a different story's brazier from below.
         // Older V50 controls have no floorY and retain their legacy range.
         if(Number.isFinite(Number(control.floorY))&&control.floorY!==null&&control.floorY!==undefined){
-          const physicalY=window.DevRandomRuin?.getPlayerGroundSupportY?.(); // Floor checks use real supported feet, not the landing/sinking animation's presentation Y.
-          const presentedY=window.DevRandomRuin?.getPlayerSupportY?.();
-          const supportY=typeof physicalY==='number'&&Number.isFinite(physicalY)?physicalY:presentedY;
-          if(!Number.isFinite(supportY)||Math.abs(supportY-Number(control.floorY))>.9)continue;
+          if(!onFloor(Number(control.floorY)))continue;
         }
         const kind = String(control.kind || 'interactive').toLowerCase();
         // Glyphs and ignition props are intentionally hit-driven. Never leak
@@ -348,6 +354,7 @@
             ? (point ? Math.hypot(point.x - player.x, point.z - player.z) : Infinity)
             : horizontalDistanceToOwner(owner, player, point);
         if (distance > range) continue;
+        if (manualDoor && control.floorY==null && !onFloor(focusBox.min.y)) continue; // Legacy markers without an explicit floor cannot claim a stacked story.
         if (!owner && point && Math.abs(player.y-point.y)>.9) continue; // Point-only exits must not activate from a stacked floor.
         const labelValue = typeof control.label === 'function' ? control.label() : control.label;
         const label = String(labelValue || 'Interact');
@@ -458,6 +465,7 @@
   const ownerBoxes = new WeakMap(); // owner -> { box, at, matrix:Float64Array(16) }
   function ownerBox(owner, tight = false) {
     if (!owner) return null;
+    owner.updateWorldMatrix?.(true, false); // Refresh the owner's transform before comparing cached bounds; do not walk children on a cache hit.
     const now = performance.now(), cached = ownerBoxes.get(owner), m = owner.matrixWorld?.elements;
     if (cached && now - cached.at < OWNER_BOX_MAX_AGE_MS && m) {
       let same = true;
@@ -496,6 +504,8 @@
     }
     const candidates = [...targets.values()];
     const player = candidates.some(candidate => candidate.manualDoor) ? playerWorldPosition() : null;
+    let hostileFocus; // Lazy, reused if several door candidates need the same enemy-precedence query.
+    let hostileChecked = false;
     // A camera ray can cross a door behind the player (or skim a distant edge
     // while the player stands near another edge). Such a hit must not claim an attack.
     const doorHitAllowed = hit => {
@@ -507,8 +517,11 @@
       const horizontal = Math.hypot(direction.x,direction.z);
       if (horizontal > 1e-4 && dx*direction.x + dz*direction.z < -.08*horizontal) return false;
       // A focused enemy in front of the door owns the intended attack.
-      const hostile = window.RangedWeapons?.focusedHostile?.(6);
-      return !hostile || hostile.distanceWorld >= hit.distanceWorld;
+      if (!hostileChecked) {
+        hostileFocus = window.RangedWeapons?.focusedHostile?.(6);
+        hostileChecked = true;
+      }
+      return !hostileFocus || hostileFocus.distanceWorld >= hit.distanceWorld;
     };
     const select = list => {
       let remaining = list;
