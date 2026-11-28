@@ -72,7 +72,7 @@
           const kit={
             state:{controls:[]},group:()=>parent,
             deps:{showToast:(message,ok)=>options.showToast?.(message,ok)},
-            playerWorld:getPlayerPosition,
+            playerWorld:getPlayerPosition,playerY:getPlayerY,
             addControl:control=>options.addControl?.(control),
             removeControl:control=>options.removeControl?.(control),
             registerSurface:surface=>DS.registerSurface({...surface,scope}),
@@ -560,7 +560,7 @@
       for(let i=slots.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[slots[i],slots[j]]=[slots[j],slots[i]];}
       const hidden=Math.min(3,Math.max(1,slots.length-1));
       const clearance=options.glyphClearance; // Compound chambers supply their real outer room and pre-existing solid columns.
-      const solidActive=()=>!rec.disposed&&(clearance||isActive()); // Nested pillars remain physical after the compound room is completed.
+      const solidActive=()=>!rec.disposed&&(!!clearance||isActive()); // Nested pillars remain physical after the compound room is completed.
       const directions=[[0,1],[1,0],[0,-1],[-1,0]]; // Same cardinal order as target().
       const approachClear=(slot,side)=>{
         if(!clearance)return true;
