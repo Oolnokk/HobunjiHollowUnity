@@ -73,6 +73,8 @@
   let actorHitboxReuses = 0; // Counts avoided matrix/geometry work across reticle, melee and hostile LOS callers.
   let wouldHitCacheAt = -Infinity;
   let wouldHitCacheValue = false;
+  let wouldHitCacheKey = null; // Prevents a torch from reusing the previous equipped weapon's hit color.
+  let wouldHitCacheArea = null; // Area changes must not inherit a hit color from a different scene.
   let projectileSerial = 0; // Monotonic launch order used only to choose the oldest embedded copy when a per-weapon visual cap is exceeded.
   let lastTerrainImpact = null; // Recent blocked projectile and its world-space height; displayed in mobile ranged diagnostics.
   let lastTorchThrow = null; // Mobile Pixel Probe can inspect the actual camera-ray direction, launch pose, and flight artwork size.
@@ -168,6 +170,7 @@
 
   function init(injectedDeps) {
     deps = injectedDeps;
+    wouldHitCacheAt = -Infinity; wouldHitCacheKey = null; wouldHitCacheArea = null;
     ensureAmmoState();
     // Sticky and Disorient come from the existing ranged-ammo state; this
     // provider displays both without introducing a second status-effect owner.
@@ -1206,7 +1209,7 @@
     const heldTransform = visual?.sourceTransform || null; // Release-frame hand position remains authoritative for spawn, not for projectile artwork size/orientation.
     const sourceTransform = heldTransform?.position ? { position: heldTransform.position } : null; // Never copy the held throw's enlarged scale or world-space quaternion onto a flying torch.
     const textureSource = visual?.textureSource || null; // Keep the precise colored torch PNG.
-    // The torch is an adventuring tool, not the equipped ranged slot: the solver reads the live camera ray directly.
+    window.HobunjiRangedCameraFocus?.invalidateAimTarget?.('torch-release', true); // Same fresh surface resolution as ordinary ranged release.
     const aim = playerAimSolution('torch',sourceTransform?.position); // Reuses the normal reticle/launch solver for fallback and valid muzzle coordinates.
     if (!aim?.origin || !aim?.direction) return null;
     const dir = aim.direction; // The shared reticle solver converges the camera ray on the held hand's release position, including close-up parallax.
@@ -1422,7 +1425,7 @@
     const sampledOrigin = projectileOriginFromPosition(sourcePosition); // Reuses the exact release-frame position later handed to spawnProjectile.
     if (sampledOrigin) return sampledOrigin;
     try {
-      const heldPosition = deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // Keeps non-release aim queries on the live held projectile origin when available.
+      const heldPosition = itemKey === 'torch' ? null : deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // A missing torch mesh must not sample the still-equipped ranged slot.
       const heldOrigin = projectileOriginFromPosition(heldPosition); // Converts the held plane's world position into the Vector3 language used by trajectory math.
       if (heldOrigin) return heldOrigin;
     } catch (_) { /* Fall through to the legacy center-height origin when the held visual is unavailable. */ }
@@ -1506,8 +1509,10 @@
     let direction = null;
     let targetPoint = null;
     let reticleTarget = null;
-    const centeredRay = itemKey === 'torch' ? normalizedAimRay(deps.getPlayerInteractionRay?.()) : null; // Adventuring torches must never inherit a stale ranged-slot camera/focus wrapper.
-    const cameraRay = itemKey === 'torch' ? centeredRay : normalizedAimRay(deps.getPlayerAimRay?.()); // A torch never falls through to a stale equipped-ranged ray; when camera data is missing it uses the normal facing fallback.
+    const centeredRay = itemKey === 'torch' ? normalizedAimRay(deps.getPlayerInteractionRay?.()) : null; // Torch never inherits a stale equipped-slot ray.
+    const focused = centeredRay && typeof window !== 'undefined' ? window.HobunjiRangedCameraFocus?.rangedInteractionAimTarget?.(itemKey, origin) : null; // Same first-surface resolver as a hatchet, with the actual torch launch origin.
+    const focusedRay = focused ? normalizedAimRay({ origin, direction: focused.direction }) : null; // Match the ordinary weapon's muzzle-converged ray before hostile-volume refinement.
+    const cameraRay = itemKey === 'torch' ? focusedRay || centeredRay : normalizedAimRay(deps.getPlayerAimRay?.());
     const aimRadius = projectileAimRadiusWorld(def); // Reticle prediction shares the decoded opaque hitbox once the projectile art has loaded.
     if (cameraRay) {
       const cameraToMuzzle = origin.clone().sub(cameraRay.origin);
@@ -1526,7 +1531,7 @@
         reticleTarget = nearest.hostile;
       } else {
         const alongMuzzle = cameraToMuzzle.dot(cameraRay.direction);
-        targetPoint = cameraRay.origin.clone().addScaledVector(cameraRay.direction, Math.max(1, alongMuzzle + def.rangeTiles));
+        targetPoint = focusedRay && focused.point ? focused.point.clone() : cameraRay.origin.clone().addScaledVector(cameraRay.direction, Math.max(1, alongMuzzle + def.rangeTiles));
       }
       direction = targetPoint.clone().sub(origin);
       if (direction.lengthSq() < AIM_EPSILON) direction = cameraRay.direction.clone();
@@ -1540,7 +1545,7 @@
     }
     return {
       itemKey, origin, direction, targetPoint, reticleTarget,
-      cameraRaySource: centeredRay ? 'camera-centered-interaction' : cameraRay ? 'ranged-aim-fallback' : 'facing-fallback', // Mobile torch diagnostics distinguish the actual input ray.
+      cameraRaySource: focusedRay ? 'shared-ranged-surface' : centeredRay ? 'camera-centered-interaction' : cameraRay ? 'ranged-aim-fallback' : 'facing-fallback', // Mobile torch diagnostics distinguish the actual input ray.
       angle: Math.atan2(direction.z, direction.x),
       pitch: Math.asin(THREE.MathUtils.clamp(direction.y, -1, 1)),
       aimRadiusPx: aimRadius * deps.TILE,
@@ -2358,10 +2363,11 @@
   }
   function disposeOwner(c) { cancelBanditAction(c); if (c?._banditRangedToolHolder) c._banditRangedToolHolder.parent?.remove(c._banditRangedToolHolder); }
 
-  function computeWouldHitTarget() {
-    const key = deps?.getEquippedRangedKey?.(), def = defFor(key);
-    if (!def || !isLoaded(key)) return null;
-    const solution = playerAimSolution(key);
+  function computeWouldHitTarget(key = deps?.getEquippedRangedKey?.()) {
+    const def = defFor(key); // The held torch is ready without a ranged magazine or load state.
+    if (!def || (key !== 'torch' && !isLoaded(key))) return null;
+    const origin = key === 'torch' ? window.AdventuringTools?.getThrowAimOrigin?.() : null; // Sample only at the existing throttled HUD cadence.
+    const solution = playerAimSolution(key, origin);
     if (!solution) return null;
     const { start, end } = shotSegment(solution, def);
     const radiusWorld = projectileAimRadiusWorld(def); // Same alpha-tight radius as live thrown projectiles after their PNG decodes.
@@ -2390,11 +2396,15 @@
   }
   function wouldHitTarget(){
     const now=performance.now();
-    if(now-wouldHitCacheAt<WOULD_HIT_CACHE_MS){
+    const key = window.AdventuringTools?.isThrowAiming?.() ? 'torch' : deps?.getEquippedRangedKey?.(); // Same active item as the HUD, independent of the combat slot.
+    const area = deps?.getCurrentArea?.(); // Same scene identity used by projectile collision.
+    if(key===wouldHitCacheKey && area===wouldHitCacheArea && now-wouldHitCacheAt<WOULD_HIT_CACHE_MS){
       wouldHitCacheHits++;return wouldHitCacheValue;
     }
     wouldHitCacheAt=now;
-    wouldHitCacheValue=computeWouldHitTarget();
+    wouldHitCacheKey=key;
+    wouldHitCacheArea=area;
+    wouldHitCacheValue=computeWouldHitTarget(key);
     return wouldHitCacheValue;
   }
   function wouldHitHostile(){return wouldHitTarget()==='hostile';}
@@ -2447,6 +2457,7 @@
     devBumpMastery: itemKey => deps?.devBumpToolMasteryLevel?.(itemKey),
     getLoadoutView: itemKey => ({ itemKey, mastery: rangedMastery(itemKey), loadout: JSON.parse(JSON.stringify(ammoLoadout(itemKey))), unlockedSpecialAmmo: [...(ensureAmmoState()?.unlockedSpecialAmmo || [])], specialAmmo: specialAmmoCount(), specialAmmoMax: SPECIAL_AMMO_MAX }),
     BASIC_AMMO_EFFECTS, SPECIAL_AMMO_TYPES,
+    get lastTorchThrow() { return lastTorchThrow ? { ...lastTorchThrow } : null; }, // Public launch snapshot consumed by AdventuringTools' mobile debug report.
     get config() { return CONFIG; },
   };
   window.__rangedDebug = {
