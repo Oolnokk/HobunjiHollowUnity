@@ -416,7 +416,7 @@
     if (!THREE?.MeshBasicMaterial || !THREE?.Mesh) return null;
     const material = new THREE.MeshBasicMaterial({
       map:texture, color:record.glowColor, transparent:true, opacity:0,
-      depthWrite:false, depthTest:true, side:THREE.DoubleSide,
+      depthWrite:false, depthTest:true, side:sourceMesh.userData?.ruinCeilingPattern?THREE.FrontSide:THREE.DoubleSide,
       blending:THREE.AdditiveBlending, polygonOffset:true,
       polygonOffsetFactor:-2, polygonOffsetUnits:-2,
     }); // Uses the already-carved engraving alpha; the opaque stone never enters this pass.
@@ -581,8 +581,9 @@
       const complete = surfaceGeometry(mesh, record, part);
       if (!complete) continue;
       for(const {geometry,index:materialIndex} of splitSurfaceMaterials(complete)) {
-      const material = png?.makeMaterial?.(THREE, null, 'furniture-pattern', { side: THREE.DoubleSide, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() })
-        || new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() });
+      const side=mesh.userData?.ruinCeilingPattern?THREE.FrontSide:THREE.DoubleSide; // Preserve the roof's overhead-camera backface culling.
+      const material = png?.makeMaterial?.(THREE, null, 'furniture-pattern', { side, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() })
+        || new THREE.MeshBasicMaterial({ side, transparent: record.mode === 'engraving' || record.opacity < 1, depthWrite: record.mode !== 'engraving' && record.opacity >= 1, opacity: record.mode === 'engraving' ? 1 : record.opacity, alphaTest: record.mode === 'engraving' ? .001 : png?.alphaTest?.() });
       const overlay = new THREE.Mesh(geometry, material); // Surface child inherits furniture transforms and existing disposal lifecycle.
       overlay.name = `pattern:${record.slot}`;
       overlay.visible = false; // Keep the furniture's authored base visible until its composed tile is ready.
@@ -730,12 +731,13 @@
       const mesh = meshes[index];
       let node = mesh, role = ''; // Walk ancestors only once at generation to find renderer-owned structural semantics.
       while (node && node !== root) { role += ` ${node.name || ''} ${node.userData?.interiorRuinRole || ''} ${node.userData?.ruinFurnitureKey || ''}`; if (node.userData?.ruinInteriorWall) role += ' wall'; node = node.parent; }
-      const structural = /wall|pillar|pedestal|platform/i.test(role) && !/seal|glyph|decal|fire|ceiling/i.test(mesh.name || '');
+      const ceiling=mesh.userData?.ruinCeilingPattern===true; // The explicit structural flag works even when decorating a single mesh root.
+      const structural = ceiling || /wall|pillar|pedestal|platform/i.test(role) && !/seal|glyph|decal|fire|ceiling/i.test(mesh.name || '');
       const namedWall = !!special?.specialBoss && /wall/i.test(role) && !/seal|glyph|decal|fire|ceiling/i.test(mesh.name || ''); // Only the named tomb's walls glow with the guardian's own glyph. // Built-in eligibility when no rules module is loaded.
       const traditionWall = !namedWall && !!special?.tradition && !!special.patternId && /wall/i.test(role) && !/seal|glyph|decal|fire|ceiling/i.test(mesh.name || ''); // Ordinary ruins: the tradition's own glyph and lich colour on their walls, never a random catalog glyph.
       const thematicSurface = /wall|pillar|column|pedestal|plinth|platform|dais|balcony|furniture|obelisk|statue|door|plate|puzzle|table|chair|shelf|cabinet|chest|altar|brazier/i.test(role)
         && !/seal|glyph|decal|fire|ceiling|flame|light|rope|ladder/i.test(mesh.name || ''); // Use the ruin's tradition on actual decorative/puzzle stone, not functional signal decals.
-      const ownGlyph = (namedWall || traditionWall || thematicSurface) && !!special?.patternId; // The same Harlyao motif now covers eligible walls, pillars, furniture and puzzle masonry.
+      const ownGlyph = (ceiling || namedWall || traditionWall || thematicSurface) && !!special?.patternId; // The same Harlyao motif now covers eligible walls, pillars, furniture and puzzle masonry.
       if ((!rules && !structural) || !catalog.length) continue;
       for (const child of [...mesh.children]) if (child.userData?.furniturePattern?.mode === 'engraving') { mesh.remove(child); child.geometry?.dispose(); child.material?.map?.dispose(); child.material?.dispose(); } // Re-decoration (rule edits) starts clean, including types now switched off.
       const rule = rules?.resolve?.(mesh, root, structural) || null; // { key, label, context, enabled, scale, partScale, defaultScale, maxAtlasPx, minSurfaceTiles, tilePx }; every ruin mesh gets a type so the Dev Companion can list it.
@@ -745,12 +747,13 @@
       const authoredSlots = mesh.userData?.authoredPart?.patternSurfaces?.filter(record => record.mode === 'engraving'); // Explicit author slots replace the generic structural defaults.
       let templates;
       if (authoredSlots?.length) templates = authoredSlots;
-      else if (rule?.sideRegions || rule?.topRegions) { // Rules pick exact face regions: broad sides by default, tops/narrow faces only when enabled.
+      else if (rule?.sideRegions || rule?.topRegions || rule?.bottomRegions) { // Rules pick exact face regions: broad sides by default, tops/narrow faces only when enabled.
         templates = [];
         if (rule.sideRegions?.length) templates.push({slot:'sides',selector:'sides',mode:'engraving',random:true,allowRegions:rule.sideRegions});
         if (rule.topRegions?.length) templates.push({slot:'top',selector:'top',mode:'engraving',random:true,allowRegions:rule.topRegions});
+        if (rule.bottomRegions?.length) templates.push({slot:'bottom',selector:'bottom',mode:'engraving',random:true,allowRegions:rule.bottomRegions});
       } else {
-        const slots = /pedestal|platform/i.test(role) ? ['sides', 'top'] : ['sides']; // Bases and tops roll separately, alongside walls and pillars.
+        const slots = ceiling ? ['bottom'] : /pedestal|platform/i.test(role) ? ['sides', 'top'] : ['sides']; // Bases and tops roll separately, alongside walls and pillars.
         templates = slots.map(slot => ({slot,selector:slot,mode:'engraving',random:true})); // No mutation of shared part recipes.
       }
       if (!templates.length) continue;
