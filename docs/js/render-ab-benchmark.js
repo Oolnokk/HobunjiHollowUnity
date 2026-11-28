@@ -394,6 +394,20 @@
         variants.push({ id, apply: () => pipeline.setGeneratedOutlineMode(mode), undo: () => pipeline.setGeneratedOutlineMode(outlineBefore) });
       }
     }
+    // Compare against the player's actual current screen-ink configuration.
+    // Never persist temporary variants or benchmark them in shell/none mode.
+    if (outlinesBefore === true && pipeline.getGeneratedOutlineMode?.() === 'screen'
+        && typeof pipeline.setDepthOutlineDistanceTaper === 'function' && typeof pipeline.setDepthOutlineWobble === 'function') {
+      const taperBefore = pipeline.getDepthOutlineDistanceTaper(); // Independent baseline.
+      const wobbleBefore = pipeline.getDepthOutlineWobble();
+      variants.push(
+        { id: taperBefore ? 'depthOutlineTaperOff' : 'depthOutlineTaperOn', apply: () => pipeline.setDepthOutlineDistanceTaper(!taperBefore), undo: () => pipeline.setDepthOutlineDistanceTaper(taperBefore) },
+        { id: wobbleBefore ? 'depthOutlineWobbleOff' : 'depthOutlineWobbleOn', apply: () => pipeline.setDepthOutlineWobble(!wobbleBefore), undo: () => pipeline.setDepthOutlineWobble(wobbleBefore) },
+        { id: taperBefore === wobbleBefore ? (taperBefore ? 'depthOutlineBothOff' : 'depthOutlineBothOn') : 'depthOutlineSwapExperiments',
+          apply: () => { pipeline.setDepthOutlineDistanceTaper(!taperBefore); pipeline.setDepthOutlineWobble(!wobbleBefore); },
+          undo: () => { pipeline.setDepthOutlineDistanceTaper(taperBefore); pipeline.setDepthOutlineWobble(wobbleBefore); } }
+      );
+    }
     const waterHierarchy = window.XrayHierarchy; // Preserve exact bounds/wet-tile authoring choice after A/B.
     if (typeof waterHierarchy?.set === 'function') {
       const before = waterHierarchy.get('portrait.waterTint');

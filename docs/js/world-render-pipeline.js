@@ -633,7 +633,10 @@
       }
       pass('idle');
       stats.frames++;
-      stats.lastFrame = { area, outlines, generatedOutlineMode: outlines ? generatedOutlineMode : 'master-off', screenInkBeforeAtmosphere, seamOutlines: seamOn, targetHighlights: targetMeshes.length, nativeRenders, scopes: scopes.filter(s => s.enabled).length };
+      stats.lastFrame = { area, outlines, generatedOutlineMode: outlines ? generatedOutlineMode : 'master-off', screenInkBeforeAtmosphere,
+        depthOutlineDistanceTaper: outlines && _postMat.uniforms.uDepthOutlineDistanceTaper.value === 1,
+        depthOutlineWobble: outlines && _postMat.uniforms.uDepthOutlineWobble.value === 1,
+        seamOutlines: seamOn, targetHighlights: targetMeshes.length, nativeRenders, scopes: scopes.filter(s => s.enabled).length };
     }
     PerfProfiler?.end(renderPassPerf);
     window.MobileRenderBudget?.sample(now, !deps.isPaused() && !window.PixelProbe?.armed);

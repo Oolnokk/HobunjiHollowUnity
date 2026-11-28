@@ -1150,6 +1150,11 @@
     if (maoAoSkeletonDebugLine) lines.push(maoAoSkeletonDebugLine);
     const harlyaoLichDebugLine = window.HarlyaoLichCombat?.formatDebug?.(); // Keeps live lich type/projectile/puddle/summon/Entranced state copyable on mobile without DevTools.
     if (harlyaoLichDebugLine) lines.push(harlyaoLichDebugLine);
+    const inkDebug = window.WorldRenderPipeline?.snapshot?.(); // On-demand, not per-frame, mobile-readable experiment state.
+    if (inkDebug?.lastFrame) {
+      const ink = inkDebug.lastFrame;
+      lines.push(`Depth outlines: mode=${ink.generatedOutlineMode}; taper=${ink.depthOutlineDistanceTaper ? 'active' : inkDebug.depthOutlineDistanceTaper ? 'requested/inactive' : 'off'}; wobble=${ink.depthOutlineWobble ? 'active' : inkDebug.depthOutlineWobble ? 'requested/inactive' : 'off'}; beforeAtmosphere=${!!ink.screenInkBeforeAtmosphere}`);
+    }
     const painterlyDebug = window.PainterlyPostprocess?.snapshot?.(); // Makes the live painterly stage/tier state copyable from mobile without a console.
     if (painterlyDebug) lines.push(`Paint filter: mode=${painterlyDebug.mode} effectiveSamples≈${painterlyDebug.sampleCount} internal=${painterlyDebug.internalSize || 'waiting'} pipeline=${painterlyDebug.pipelineMode || 'off'}/${painterlyDebug.pipelineFrames || 0}f order=${painterlyDebug.outlineFirst == null ? '?' : painterlyDebug.outlineFirst ? 'outline-first' : 'paint-first'} outlinedFrames=${painterlyDebug.outlinedFrames ?? 0} renderer=${painterlyDebug.rendererAttached ? 'attached' : 'MISSING'} composite=${painterlyDebug.compositePatched ? 'patched' : 'waiting'} outlines=${painterlyDebug.outlinesEnabled == null ? '?' : (painterlyDebug.outlinesEnabled ? 'on' : 'OFF')} error=${painterlyDebug.lastError || 'none'} latest="${painterlyDebug.latestChange || 'n/a'}"`);
     if (painterlyDebug?.gpuTiming) { // Real GPU cost of the three full-screen painterly passes (not CPU submission time).

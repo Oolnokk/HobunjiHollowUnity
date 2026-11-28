@@ -113,7 +113,7 @@
           return 1.0 - 0.65 * smoothstep(5.0, 30.0, depth);
         }
         float outlineWobbleAmplitude(float depth) {
-          return 0.32 * (1.0 - 0.85 * smoothstep(8.0, 30.0, depth));
+          return 0.32 * (1.0 - smoothstep(8.0, 30.0, depth));
         }
         // Smooth triangle wave: no trig, texture reads or time-dependent seed.
         float inkWave(float phase) {
@@ -139,7 +139,10 @@
           if (uDepthOutlineWobble > 0.5) {
             // Modulate only the inward ink reach, not the visible center/depth
             // mask. Opposite taps stay symmetric for planar-slope rejection.
-            stroke *= 1.0 + outlineWobbleAmplitude(centerDepth) * worldInkVariation(centerRaw);
+            float amplitude = outlineWobbleAmplitude(centerDepth);
+            // Distant subpixel noise is both invisible and prone to shimmer;
+            // don't reconstruct world coordinates at all when faded out.
+            if (amplitude > 0.0) stroke *= 1.0 + amplitude * worldInkVariation(centerRaw);
           }
           float low = rawGapThreshold(centerDepth, max(0.105, centerDepth * 0.009));
           float high = rawGapThreshold(centerDepth, max(0.225, centerDepth * 0.018));

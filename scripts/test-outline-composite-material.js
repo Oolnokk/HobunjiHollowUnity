@@ -71,7 +71,8 @@ assert.equal(distanceScale(5), 1);
 assert.ok(Math.abs(distanceScale(30) - 0.35) < 1e-12);
 assert.equal(distanceScale(100), distanceScale(30));
 assert.equal(wobbleAmplitude(5), 0.32);
-assert.ok(wobbleAmplitude(30) < wobbleAmplitude(8));
+assert.equal(wobbleAmplitude(30), 0, 'distant ink never pays world reconstruction or shimmers from subpixel wobble');
+assert.equal(wobbleAmplitude(100), 0);
 for (let depth = 0; depth < 100; depth += 0.25) {
   assert.ok(distanceScale(depth + 0.25) <= distanceScale(depth));
   assert.ok(wobbleAmplitude(depth + 0.25) <= wobbleAmplitude(depth));
@@ -116,6 +117,7 @@ assert.match(frag, /vec2 stroke = uTexel \* 12\.0/, 'retain existing silhouette 
 assert.equal((frag.match(/curveSample\(vUv/g) || []).length, 4, 'no additional neighbor taps');
 assert.match(frag, /if \(uDepthOutlineDistanceTaper > 0\.5\) stroke \*= outlineDistanceScale\(centerDepth\)/);
 assert.match(frag, /if \(uDepthOutlineWobble > 0\.5\)/);
+assert.match(frag, /if \(amplitude > 0\.0\) stroke \*= 1\.0 \+ amplitude \* worldInkVariation\(centerRaw\)/);
 assert.match(frag, /uOutlineClipToWorld \* vec4\(vUv \* 2\.0 - 1\.0, rawDepth \* 2\.0 - 1\.0, 1\.0\)/);
 const variationBody = frag.slice(frag.indexOf('float worldInkVariation('), frag.indexOf('vec3 applyScreenOutline('));
 assert.ok(!variationBody.includes('texture2D'), 'world-space wobble adds no texture lookup');

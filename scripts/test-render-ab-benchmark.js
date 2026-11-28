@@ -42,7 +42,14 @@ function endFrame() {
   for (const hook of registered.filter(h => h.scope === 'frame' && h.__state)) { hook.after?.({}, hook.__state); hook.__state = null; }
 }
 let heldFullscreen = 0;
+let taper = false, wobble = false; // A/B variants must restore the exact live values.
+const taperHistory = [], wobbleHistory = [];
 const pipeline = {
+  getGeneratedOutlineMode: () => 'screen',
+  getDepthOutlineDistanceTaper: () => taper,
+  setDepthOutlineDistanceTaper: v => { taper = v; taperHistory.push(v); },
+  getDepthOutlineWobble: () => wobble,
+  setDepthOutlineWobble: v => { wobble = v; wobbleHistory.push(v); },
   renderFrame() {
     clock += renderCostMs;
     heldFullscreen++; // One unscissored held replay per frame in this fixture.
@@ -131,7 +138,7 @@ nativeRender = function (passName, draws, sceneName) {
   rainSeenDuringRender.push(rainGroup.visible);
   return originalNative(passName, draws, sceneName);
 };
-const done = window.RenderABBenchmark.run({ rounds: 2, framesPerWindow: 20, variants: ['frameScopeOff', 'outlinesOff', 'painterlyOff', 'nearForest', 'fadedTreesDrawn', 'treeInstancingOff', 'propBatchesOff', 'staticWallMatricesOn', 'denCollisionEveryTile', 'wheelListEveryFrame', 'dualWieldFullSync', 'mixedWaterPruneOn', 'replayRegistryMemoOn', 'slowClassificationFallbackOn', 'gearParticlesEveryPass', 'npcWeaponsXray', 'skinnedScissorOff', 'rainOff'] });
+const done = window.RenderABBenchmark.run({ rounds: 2, framesPerWindow: 20, variants: ['frameScopeOff', 'outlinesOff', 'painterlyOff', 'nearForest', 'fadedTreesDrawn', 'treeInstancingOff', 'propBatchesOff', 'staticWallMatricesOn', 'denCollisionEveryTile', 'wheelListEveryFrame', 'dualWieldFullSync', 'mixedWaterPruneOn', 'replayRegistryMemoOn', 'slowClassificationFallbackOn', 'gearParticlesEveryPass', 'npcWeaponsXray', 'skinnedScissorOff', 'rainOff', 'depthOutlineTaperOn', 'depthOutlineWobbleOn', 'depthOutlineBothOn'] });
 (async function pump() {
   // Each animation frame: the game renders once, then the frame's callbacks run.
   await new Promise(resolve => setImmediate(resolve));
@@ -148,7 +155,10 @@ const done = window.RenderABBenchmark.run({ rounds: 2, framesPerWindow: 20, vari
   assert.deepEqual(outlineHistory.filter(v => v === false).length, 2, 'outlines are turned off once per round');
   assert.equal(window.__hobunjiFurnitureDebug.outlinesSetting, true, 'outlines restored');
   assert.equal(pipeline.renderFrame, originalRenderFrame, 'the timing wrapper is removed');
-  assert.deepEqual(Object.keys(report.variants), ['default', 'frameScopeOff', 'outlinesOff', 'painterlyOff', 'nearForest', 'fadedTreesDrawn', 'treeInstancingOff', 'propBatchesOff', 'staticWallMatricesOn', 'denCollisionEveryTile', 'wheelListEveryFrame', 'dualWieldFullSync', 'mixedWaterPruneOn', 'replayRegistryMemoOn', 'slowClassificationFallbackOn', 'gearParticlesEveryPass', 'npcWeaponsXray', 'skinnedScissorOff', 'rainOff']);
+  assert.deepEqual(Object.keys(report.variants), ['default', 'frameScopeOff', 'outlinesOff', 'painterlyOff', 'nearForest', 'fadedTreesDrawn', 'treeInstancingOff', 'propBatchesOff', 'staticWallMatricesOn', 'denCollisionEveryTile', 'wheelListEveryFrame', 'dualWieldFullSync', 'mixedWaterPruneOn', 'replayRegistryMemoOn', 'slowClassificationFallbackOn', 'gearParticlesEveryPass', 'npcWeaponsXray', 'skinnedScissorOff', 'rainOff', 'depthOutlineTaperOn', 'depthOutlineWobbleOn', 'depthOutlineBothOn']);
+  assert.deepEqual(taperHistory,[true,false,true,false,true,false,true,false]);
+  assert.deepEqual(wobbleHistory,[true,false,true,false,true,false,true,false]);
+  assert.equal(taper,false); assert.equal(wobble,false);
   assert.equal(denMemoHistory.join(' '), 'false true false true', 'denCollisionEveryTile restores the per-task memo after each window');
   assert.equal(wheelListHistory.join(' '), 'false true false true', 'wheelListEveryFrame restores the cross-frame list after each window');
   assert.equal(dualSyncHistory.join(' '), 'false true false true', 'dualWieldFullSync restores lean sync after each window');
