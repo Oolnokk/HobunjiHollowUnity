@@ -35,9 +35,12 @@
     }
     return campfireTemplatePromise;
   }
-  function attachCampfireFlame(anchor,{scale=1,rateScale=1,colorA=null,colorB=null}={}) {
+  const puzzleBrazierLights=[]; // Live authored puzzle flames; registration is tied to the emitter's existing disposal lifecycle.
+  function attachCampfireFlame(anchor,{scale=1,rateScale=1,colorA=null,colorB=null,kanthicPuzzleBrazier=false}={}) {
     if(!anchor?.add)return null;
     const state={anchor,visual:null,disposed:false}; // One independent renderer for each attached patch location or stone sconce.
+    const light=kanthicPuzzleBrazier?{flameAnchor:anchor,radius:.95,strength:.72,color:/^#[0-9a-f]{6}$/i.test(colorA||'')?[1,3,5].map(i=>parseInt(colorA.slice(i,i+2),16)):[255,155,73],active:anchor.visible!==false}:null; // The compositor resolves the actual world position, room and proximity.
+    if(light)puzzleBrazierLights.push(light);
     ensureCampfireTemplate().then(source=>{
       if(state.disposed||!source||!window.AuthoredFurniture?.createEmitterVisual)return;
       const emitter=JSON.parse(JSON.stringify(source)); // Do not mutate the campfire authoring shared with the player's campfire.
@@ -62,8 +65,8 @@
       state.visual?.update?.(Math.min(.05,1/emitter.rate),true); // Show particles promptly even immediately after the torch is lit.
     }).catch(error=>window.__farmLog?.('[puzzle-fire] flame renderer failed: '+String(error?.message||error),'warn'));
     return {
-      update(dt,lit=true){if(!state.disposed)state.visual?.update?.(dt,lit!==false&&anchor.visible!==false);}, // Outdoor wall torches and festival fires must honor their ambient scheduler's rain-extinguish state.
-      dispose(){state.disposed=true;state.visual?.dispose?.();state.visual=null;},
+      update(dt,lit=true){if(!state.disposed){const burning=lit!==false&&anchor.visible!==false;if(light)light.active=burning;state.visual?.update?.(dt,burning);}}, // Outdoor wall torches and festival fires must honor their ambient scheduler's rain-extinguish state.
+      dispose(){if(state.disposed)return;state.disposed=true;if(light){light.active=false;const i=puzzleBrazierLights.indexOf(light);if(i>=0)puzzleBrazierLights.splice(i,1);}state.visual?.dispose?.();state.visual=null;},
     };
   }
   function dispose(zone) {
@@ -197,7 +200,7 @@
     }
   }
   window.PersistentGroundFire=Object.freeze({
-    init(injected){deps=injected||null;},ignite,intersects,update,clear,attachCampfireFlame,plasmFireSources,
+    init(injected){deps=injected||null;},ignite,intersects,update,clear,attachCampfireFlame,plasmFireSources,lightSources:()=>puzzleBrazierLights,
     debugSnapshot:()=>({count:zones.length,campfireTemplateReady:!!campfireTemplate,lastIgnition,zones:zones.map(z=>({
       area:z.area,x:z.x,y:z.y,z:z.z,remaining:+(z.seconds-z.age).toFixed(1),source:z.source
     }))}),
