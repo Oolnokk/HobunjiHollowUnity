@@ -759,8 +759,10 @@
     const ceiling = stone(kit, kit.sharedBoxGeometry(w + WALL_T * 2, .3, d + WALL_T * 2), 0x5d5a55);
     ceiling.position.set(cx, y0 + WALL_H + .15, cz);
     ceiling.userData.devRuinFootprintIgnore = true;
+    ceiling.name='ruin-sanctum-ceiling-'+id;
     root.add(floor, ceiling);
     kit.registerSurface({ id:'devruin-sanctum-floor-' + id, bounds:{ minX:rect.minX, maxX:rect.maxX, minZ:rect.minZ, maxZ:rect.maxZ }, topY:y0, priority:2 });
+    return ceiling;
   }
 
   function standingBrazier(kit, root, x, z, y0, shortOrdinary = false) {
@@ -843,9 +845,16 @@
     root.name = 'dev_ruin_sanctum';
     kit.group().add(root);
     const { arena, passage, vault, zc } = layout;
-    floorAndCeiling(kit, root, arena, y0, 'arena');
-    floorAndCeiling(kit, root, passage, y0, 'passage');
-    floorAndCeiling(kit, root, vault, y0, 'vault');
+    const roofs=[floorAndCeiling(kit, root, arena, y0, 'arena'),floorAndCeiling(kit, root, passage, y0, 'passage'),floorAndCeiling(kit, root, vault, y0, 'vault')]; // Only actual ceiling slabs receive the underside engraving.
+    if(context.theme==='kanthic'){
+      const glyph=window.SpecialHarlyaoLiches?.defFor?.(context.theme)?.glyph;
+      const special=glyph?{tradition:true,patternId:glyph,ink:context.lichColor||'#b47bff'}:null;
+      for(const roof of roofs){
+        roof.userData.ruinCeilingPattern=true;
+        window.FurniturePatternSurfaces?.setRuinAwardTarget?.(roof,context.root||kit.group());
+        window.FurniturePatternSurfaces?.decorateRuin?.(roof,context.seed,special);
+      }
+    }
     wallRect(kit, root, arena, y0, { east:[[passage.minZ, passage.maxZ]] });
     addWallBox(kit, root, (passage.minX + passage.maxX) / 2, passage.minZ - WALL_T / 2, passage.maxX - passage.minX, WALL_T, y0);
     addWallBox(kit, root, (passage.minX + passage.maxX) / 2, passage.maxZ + WALL_T / 2, passage.maxX - passage.minX, WALL_T, y0);
