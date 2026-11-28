@@ -271,6 +271,8 @@ async function run(){
   assert.equal(locks,releases,'death during reveal releases player controls');
   assert.equal(enemies.size,0);
   state.bossDefeated=true;
+  state.inSanctum=true;assert.equal(win.DevRandomRuinSanctum.isFullyLit(),true,'cleared Kanthic sanctum removes all darkness');
+  state.inSanctum=false;assert.equal(win.DevRandomRuinSanctum.isFullyLit(),false,'victory does not illuminate the surrounding ruin');
   state.rearDoor={open:true,progress:1,closedY:1,panel:{position:{y:0},visible:true}};
   win.DevRandomRuinSanctum.resetEncounter('completed-tomb');
   assert.equal(state.bossDefeated,true,'permanent authored-victory progress cannot be undone');

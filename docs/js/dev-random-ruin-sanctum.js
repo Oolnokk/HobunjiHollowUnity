@@ -216,6 +216,7 @@
 
   function rotateKanthicFires(owner,dt) {
     if(!owner?.inSanctum||owner.context?.theme!=='kanthic'||!owner.arenaFires?.length)return;
+    if(owner.bossDefeated){for(const fire of owner.arenaFires)igniteFire(fire);return;} // Victory permanently stops the rotating darkness ritual.
     owner.cornerFireClock=(owner.cornerFireClock||0)+Math.max(0,dt);
     const next=Math.floor(owner.cornerFireClock/30)%owner.arenaFires.length; // One active corner, cycling every thirty simulation seconds.
     if(owner.cornerFireIndex===next)return;
@@ -1228,6 +1229,7 @@
       deps?.corpseObjects?.delete?.(boss);
       disposeActor(boss);
     }
+    if(owner.faceLight){const i=owner.sanctumLights.indexOf(owner.faceLight);if(i>=0)owner.sanctumLights.splice(i,1);owner.faceLight.active=false;owner.faceLight=null;}
     owner.boss = null;
     for (const coffin of owner.coffins || []) {
       if (coffin.skeleton) { deps?.corpseObjects?.delete?.(coffin.skeleton); disposeActor(coffin.skeleton); }
@@ -1309,6 +1311,8 @@
     creature.health = max;
     creature.isRuinSanctumBoss = true;
     creature.lichRaiseDead = { canRaise:() => deadSkeletons().length > 0, raise:lich => raiseDead(lich) }; // Instead of summoning new minions.
+    s.faceLight=creature.avatarRef?.group?.userData?.kanthicFaceLight||null; // Same source for depth-tested emission and proximity light.
+    if(s.faceLight)s.sanctumLights.push(s.faceLight);
     s.boss = creature; // Keep the prepared avatar visible without enrolling its AI until the introduction finishes.
     window.SpecialHarlyaoLiches?.tick?.(creature,0); // Establish head flames/weapon visuals for the frozen cinematic without running the hostile AI.
     const label = (s.isSpecialBoss && window.SpecialHarlyaoLiches?.defFor?.(s.bossType)?.name) || ruinLich || combat.TYPE_DEFS?.[s.bossType]?.label || 'Lich';
@@ -1390,6 +1394,11 @@
     const dead = !(Number(boss.health) > 0) || boss.dead === true || !deps?.hostileObjects?.has?.(boss);
     if (!dead) return;
     s.bossDefeated = true;
+    if(s.faceLight)s.faceLight.active=false;
+    if(s.context?.theme==='kanthic'){
+      for(const fire of [...(s.arenaFires||[]),...(s.vaultFires||[])])igniteFire(fire);
+      window.CloudForestFog?.refreshLightingOverlay?.(); // Immediate clear, not a gradual ambient ramp.
+    }
     if (s.isSpecialBoss) window.SpecialHarlyaoLiches?.onDefeat?.(boss); // Single canonical Key-Stone grant; repeats and old saves cannot duplicate the quest reward.
     if(window.RuinSites?.isInSite?.()&&!window.RuinSites?.markActiveRuinBossDefeated?.(window.DevRandomRuin?.getSeed?.())){
       deps?.showToast?.('The lich is defeated, but its progress could not be saved.',false);
@@ -1560,6 +1569,7 @@
     reserve,
     planLayout,
     glyphRegionAt:sanctumGlyphRegionAt,glyphRegionBounds:sanctumGlyphRegionBounds,
+    isFullyLit:()=>!!(s?.context?.theme==='kanthic'&&s.inSanctum&&s.bossDefeated), // Saved victory is authoritative; leaving the sanctum restores shaft darkness.
     igniteAll:() => { for (const brazier of s?.braziers || []) igniteBrazier(brazier); return !!s; }, // Diagnostics.
     enter:() => enterSanctum(),
     isGreatDoorUnlocked:() => !!s?.door && s.door.state !== 'sealed', // The unlocked Great Door's positional music replaces the ruin soundtrack until this ruin is cleared.
