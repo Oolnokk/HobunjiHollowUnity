@@ -28,7 +28,7 @@
 
   function rangedWeaponDrawn() {
     const itemKey = equippedRangedKey();
-    if (!itemKey) return false;
+    if (!itemKey || window.AdventuringTools?.isHoldingTorch?.()) return false; // Ignore a stale combat-switch indicator while the torch is equipped.
 
     const switchButton = document.getElementById('btnWeaponSwitch');
     const combatWeaponOut = !!switchButton?.classList.contains('active');
