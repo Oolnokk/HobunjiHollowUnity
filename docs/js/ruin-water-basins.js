@@ -32,7 +32,7 @@
   function oppositeDoorPoint(site,width,sign,clear){
     if(!site?.normal||!site?.tangent||!Number.isFinite(site.floorY))return null;
     // Try the mirror of the real checkpoint, then nearby supported positions on that same flank.
-    for(const extra of [0,.55,1.1,-.35])for(const depth of [1.35,.85,1.9,2.45]){
+    for(const extra of [0,.55,1.1,-.35,1.65,2.2])for(const depth of [1.35,.85,1.9,2.45,3]){
       const d=width/2+.8+extra,n=site.normal,t=site.tangent;
       const p={x:site.x-t.x*sign*d+n.x*depth,z:site.z-t.z*sign*d+n.z*depth,y:site.floorY};
       if(clear(p.x,p.z,p.y))return p;
@@ -43,31 +43,38 @@
   // puzzle plates that the movement footprint authority intentionally ignores.
   // Large structural batches are handled by the floor/solid queries instead.
   function reservations(scene,THREE,controls=[]){
-    const boxes=[]; // Generation-only 3D bounds, shared across all candidate checks.
+    const cells=new Map(); // Generation-only spatial index, bounded by each small prop's actual footprint.
+    function insert(b){
+      for(let z=Math.floor(b.minZ-.5);z<=Math.floor(b.maxZ+.5);z++)for(let x=Math.floor(b.minX-.5);x<=Math.floor(b.maxX+.5);x++){
+        const k=x+','+z;let list=cells.get(k);if(!list)cells.set(k,list=[]);list.push(b);
+      }
+    }
     if(!scene?.traverse||!THREE?.Box3)return ()=>true;
     scene.updateMatrixWorld?.(true);
     scene.traverse(mesh=>{
       if(!mesh.isMesh||mesh.isInstancedMesh||!mesh.geometry)return;
       let semantic=false;
       for(let o=mesh;o&&o!==scene;o=o.parent){
-        if(/chest|coffin|sarcophag|brazier|pillar|statue|pedestal|plinth|secret|puzzle|activator|block|switch|plate|socket|ladder|door|lever|vessel|basin/i.test([o.name,o.userData?.key,o.userData?.furnitureKey,o.userData?.interiorRuinRole].filter(Boolean).join(' ')))semantic=true;
+        if(/chest|coffin|sarcophag|brazier|pillar|statue|pedestal|plinth|secret|activator|pushblock|push_block|switch|pressure.?plate|chord.?plate|socket|ladder|door|lever|vessel|basin/i.test([o.name,o.userData?.key,o.userData?.furnitureKey,o.userData?.interiorRuinRole].filter(Boolean).join(' ')))semantic=true;
       }
       if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox?.();
       const source=mesh.geometry.boundingBox;if(!source||!mesh.matrixWorld)return;
       const b=source.clone().applyMatrix4(mesh.matrixWorld);
       const w=b.max.x-b.min.x,d=b.max.z-b.min.z,h=b.max.y-b.min.y;
       if(![w,d,h,b.min.y].every(Number.isFinite)||w<.035||d<.035) return;
-      if(w>8||d>8||(!semantic&&h<.045))return; // Avoid floor, ceiling and giant terrain slabs.
-      boxes.push({minX:b.min.x,maxX:b.max.x,minY:b.min.y,maxY:b.max.y,minZ:b.min.z,maxZ:b.max.z,semantic});
+      const name=String(mesh.name||'');
+      if(/(?:^|[-_ ])(?:floor|ceiling|walkway|ground|roof|slab)(?:$|[-_ ])/i.test(name)&&!/(plate|glyph|socket|secret)/i.test(name))return; // Do not reserve the actual supporting surface even inside a named puzzle root.
+      if(w>8||d>8||(!semantic&&h<.045))return;
+      insert({minX:b.min.x,maxX:b.max.x,minY:b.min.y,maxY:b.max.y,minZ:b.min.z,maxZ:b.max.z,semantic});
     });
     for(const c of controls||[]){
       const o=c?.object;if(!o)continue;
       const p=o.getWorldPosition&&THREE.Vector3?o.getWorldPosition(new THREE.Vector3()):o.position;
       if(!p||![p.x,p.y,p.z].every(Number.isFinite))continue;
       const y=Number.isFinite(c.floorY)?c.floorY:p.y;
-      boxes.push({minX:p.x-.6,maxX:p.x+.6,minZ:p.z-.6,maxZ:p.z+.6,minY:y-.1,maxY:y+.8,semantic:true});
+      insert({minX:p.x-.6,maxX:p.x+.6,minZ:p.z-.6,maxZ:p.z+.6,minY:y-.1,maxY:y+.8,semantic:true});
     }
-    return (x,z,y)=>!boxes.some(b=>b.maxY>y+(b.semantic?-.015:.045)&&b.minY<y+.85&&
+    return (x,z,y)=>!(cells.get(Math.floor(x)+','+Math.floor(z))||[]).some(b=>b.maxY>y+(b.semantic?-.015:.045)&&b.minY<y+.85&&
       x+RADIUS+.12>b.minX&&x-RADIUS-.12<b.maxX&&z+RADIUS+.12>b.minZ&&z-RADIUS-.12<b.maxZ);
   }
   function createOwner(THREE){
@@ -104,7 +111,7 @@
       for(const r of records)r.holder.parent?.remove(r.holder);
       records.length=0;if(assets){for(const asset of Object.values(assets))asset.dispose?.();assets=null;}
     }
-    return {add,room,dispose,clear,snapshot:()=>records.map(({id,x,y,z})=>({id,x,y,z})),visibility:y=>{for(const r of records)r.holder.visible=r.y<=y+.8;}};
+    return {add,room,dispose,clear,snapshot:()=>records.map(({id,x,y,z})=>({id,x,y,z})),visibility:y=>{for(const r of records){const show=r.y<=y+.8;if(r.holder.visible!==show)r.holder.visible=show;}}};
   }
   const roomBounds=r=>({minX:r.x,maxX:r.x+r.w,minZ:r.z,maxZ:r.z+r.d});
   return Object.freeze({enabled,cornerCandidates,selectRoomPoint,oppositeDoorPoint,reservations,createOwner,roomBounds,MAP_ID,RADIUS});

@@ -305,10 +305,17 @@
       if(disposed||records.has('sanctum-door')||!site?.shaft)return false;
       const n=site.normal,t=site.tangent,y=Number(site.floorY);
       if(!n||!t||!Number.isFinite(y))return false;
+      const free=waterBasins?waterApi.reservations(rec.scene,THREE,ruin.controls):null;
+      const choices=[];
       for(const sign of [1,-1]){
         const x=site.x+t.x*sign*(width/2+.8),z=site.z+t.z*sign*(width/2+.8);
         const at=point(x+n.x*1.35,z+n.z*1.35,y);
         if(!floorCanStand(at.x,at.z,y))continue;
+        const basinAt=waterBasins?waterApi.oppositeDoorPoint(site,width,sign,(x,z,y)=>floorCanStand(x,z,y)&&free(x,z,y)&&waterBasins.clear(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.49,y+.35)):null;
+        choices.push({x,z,at,basinAt}); // Evaluate both sides before committing the wall fixture.
+      }
+      if(waterBasins)choices.sort((a,b)=>Number(!!b.basinAt)-Number(!!a.basinAt));
+      for(const {x,z,at,basinAt} of choices){
         const record=fixture('sanctum-door','small',at,.65);
         if(!record)return false;
         record.doorGated=true;
@@ -316,11 +323,7 @@
         record.holder.children[0].visible=false; // No standing pedestal on the wall.
         const bracket=new THREE.Mesh(foot,stone);bracket.scale.set(.45,.35,.45);bracket.rotation.x=Math.PI/2;bracket.position.set(-n.x*.20,.10,-n.z*.20);bracket.rotation.z=n.x?Math.PI/2:0;record.holder.add(bracket); // Reuse the shared stone geometry for a wall support.
         record.light.x=record.holder.position.x;record.light.z=record.holder.position.z;
-        if(waterBasins){
-          const free=waterApi.reservations(rec.scene,THREE,ruin.controls);
-          const basinAt=waterApi.oppositeDoorPoint(site,width,sign,(x,z,y)=>floorCanStand(x,z,y)&&free(x,z,y)&&waterBasins.clear(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.49,y+.35));
-          if(basinAt)waterBasins.add(group,basinAt,'sanctum-door'); // Always try the actual opposite flank; never overwrite another prop.
-        }
+        if(basinAt)waterBasins.add(group,basinAt,'sanctum-door'); // Keep the real checkpoint and refill source opposite one another.
         holdAction(record,null,()=>toShaft(false));
         restoreDeferredDoorCheckpoint();
         return true;

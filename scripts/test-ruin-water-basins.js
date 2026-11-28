@@ -17,4 +17,16 @@ assert.deepEqual(B.oppositeDoorPoint(site,3.2,1,()=>true),{x:7.6,z:21.35,y:4});
 assert.deepEqual(B.oppositeDoorPoint(site,3.2,-1,()=>true),{x:12.4,z:21.35,y:4});
 assert.equal(B.oppositeDoorPoint(site,3.2,1,()=>false),null);
 assert(B.oppositeDoorPoint(site,3.2,1,(x,z)=>x<10&&z>21.5).x<10,'fallback stays on opposite flank');
+// Hidden chests and wafer-thin pressure plates reserve their real world-space footprint.
+function mesh(name,min,max,parent=null){return {name,parent,isMesh:true,matrixWorld:{},visible:false,geometry:{boundingBox:{clone:()=>({min,max,applyMatrix4(){return this;}})}}};}
+const floor=mesh('ruin-floor',{x:0,y:-.1,z:0},{x:8,y:0,z:8},{name:'chest-puzzle'});
+const chest=mesh('closed_chest',{x:1,y:0,z:1},{x:2,y:.6,z:2});
+const plate=mesh('pressure_plate',{x:4,y:0,z:4},{x:5,y:.02,z:5});
+const upstairs=mesh('sarcophagus',{x:6,y:4,z:6},{x:7,y:5,z:7});
+const free=B.reservations({traverse(fn){for(const o of [floor,chest,plate,upstairs])fn(o);}},{Box3:function(){}});
+assert(!free(1.5,1.5,0),'hidden chest keeps its corner');
+assert(!free(4.5,4.5,0),'non-solid puzzle plate keeps its tile');
+assert(free(3,3,0),'supporting floor is not a reserved prop');
+assert(free(6.5,6.5,0),'upstairs furniture does not reserve downstairs');
+assert(!free(6.5,6.5,4));
 console.log('PASS Hronal water basin corner priority, occupancy, floor and mirrored door placement');

@@ -51,6 +51,11 @@ function perform(action){
   jug.advancePose(10); // Return to neutral; projectiles remain independent.
   return result;
 }
+// A ruin basin's tagged water surface is a real source even without river terrain.
+water=false;const waterBasin=new Obj();waterBasin.userData.adventuringLiquidSource='water';waterBasin.testY=.8;scene.add(waterBasin);
+assert(perform('jug_pour'),'marked basin surface fills ordinary water');
+assert.equal(jug.debug().liquid,'water');assert.equal(jug.debug().units,12);
+scene.remove(waterBasin);jug.restore(p,{liquid:null,units:0});water=true;
 assert(perform('jug_pour'),'ordinary source fills jug');
 assert.equal(jug.debug().units,12);
 assert.equal(perform('jug_pour'),false,'full refill is not a pour');
