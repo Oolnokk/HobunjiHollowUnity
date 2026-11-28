@@ -188,8 +188,8 @@
     }
     // A wing's stone as real faces (js/ruin-wall-faces.js) instead of one-unit instanced boxes: the floor merges into
     // big rectangles and each wall line into runs, all cut into stretch-to-fit patches of at most 6 units. The few
-    // longest runs of each wing are feature walls, one mesh each in a flagged group the style pass engraves (one
-    // engraving atlas per mesh, so each must be a connected wall, and the count is capped to bound GPU memory). Atlases
+    // longest runs of each wing are feature walls; Kanthic additionally distributes orientation landmarks.
+    // Each uses a flagged, connected planar mesh; the count and added atlas sizes are capped for mobile. Atlases
     // are capped at 512 px, so a long corridor wall is cut into pieces of at most WING_FEATURE_MAX units first: one
     // engraving over 86 units would get a few pixels per unit and read as mush.
     const WALL_HEIGHT=RoomSystem.WALL_HEIGHT,WALL_THICKNESS=.14,PATCH={h:6,v:6};
@@ -234,7 +234,7 @@
         const group=new THREE.Group();group.name='ruin-wing-feature-walls';group.userData.ruinFeatureWalls=true;activeRoot.add(group);
         for(const [index,run] of features.entries()){
           const wall=add('wing-feature-wall',Faces.buildEdgeWallQuads([run],wallOptions),group,wallMaterial);
-          if(kanthic&&wall&&index>=WING_FEATURES_PER_WING)wall.userData.ruinOrientationWall=true; // Extra landmarks use compact atlases, unlike the original feature walls.
+          if(kanthic&&wall&&(index>=WING_FEATURES_PER_WING||run.to-run.from<WING_FEATURE_RUN))wall.userData.ruinOrientationWall=true; // Extra landmarks use compact atlases, unlike the original feature walls.
         }
       }
       add(wingName+'-walls',Faces.buildEdgeWallQuads(pieces.filter(piece=>!featured.has(piece)),wallOptions),activeRoot,wallMaterial);
