@@ -15,10 +15,10 @@ const Challenges = require(path.join(__dirname, '..', 'docs/js/ruin-layer-challe
 const footprints = new Map();
 const Footprint = { register: (id, p) => { footprints.set(id, p); return () => footprints.delete(id); } };
 const bus = { registerExternalProjectileTarget: () => () => {}, hasActiveRuinState: () => true };
-const composeHall = (id, y) => Challenges.compose({
+const composeHall = (id, y, options = {}) => Challenges.compose({
   THREE, parent: new Obj(), room: { x: 10, z: 10, w: 16, d: 16 }, id, kind: 'glyphObelisk', y,
   isActive: () => true, onSolved: () => {}, getPlayerPosition: () => ({ x: 18, z: 18 }), getPlayerY: () => y,
-  projectileBus: bus, DynamicSurfaces: DS, AreaFootprintBlockers: Footprint,
+  projectileBus: bus, DynamicSurfaces: DS, AreaFootprintBlockers: Footprint, ...options,
 });
 const rec = composeHall('room-a', 0);
 assert.equal(rec.targets.length, 3, 'three hidden glyph targets');
@@ -65,4 +65,41 @@ for (const id of ['upper-a', 'upper-b', 'upper-c', 'upper-d']) {
   hall.dispose();
 }
 assert.equal(openings.size, 4, 'fixtures exercise all four opening orientations');
+// Use the compound Find the Blocks layout and its real external stone boxes, not V50's separate generator.
+let rotated=0; // Count authored faces actually corrected because the outer compound room has solid obstacles.
+for(const size of [18,24])for(let seed=0;seed<32;seed++){
+  const center=Math.floor(size*.5)+.5,offset=5;
+  const outer={x:0,z:0,w:size,d:size};
+  const room={x:center-offset-2.75,z:center-3.5,w:3,d:3};
+  const obstacles=[[center-3,center-.5],[center+3,center-.5],[center+.5,center+4]].map(([x,z])=>
+    ({minX:x-.47,maxX:x+.47,minZ:z-.47,maxZ:z+.47}));
+  const id='find-blocks-compound-'+size+'-'+seed;
+  const original=composeHall(id,16,{room});
+  const originalFaces=original.targets.map(t=>Math.round(t.rune.rotation.y/(Math.PI/2)+4)%4);
+  original.dispose();
+  let active=true;
+  const compound=composeHall(id,16,{room,glyphClearance:{room:outer,obstacles},isActive:()=>active});
+  assert.equal(compound.targets.length,3,'compound keeps all three recessed targets');
+  for(const [index,glyph] of compound.targets.entries()){
+    const face=Math.round(glyph.rune.rotation.y/(Math.PI/2)+4)%4;
+    if(face!==originalFaces[index])rotated++;
+    const [dx,dz]=sides[face],{x,z}=glyph.origin;
+    for(let d=0;d<=1.2;d+=.025){
+      const px=x+dx*d,pz=z+dz*d;
+      assert(px>=.15&&px<=size-.15&&pz>=.15&&pz<=size-.15,'approach stays inside the real room');
+      assert(!obstacles.some(b=>px+.15>=b.minX&&px-.15<=b.maxX&&pz+.15>=b.minZ&&pz-.15<=b.maxZ),'solid columns never obstruct the exposed face');
+    }
+  }
+  for(const b of blockers.values()){
+    const a=b.bounds;
+    assert(!obstacles.some(o=>a.maxX>o.minX&&a.minX<o.maxX&&a.maxZ>o.minZ&&a.minZ<o.maxZ),'nested pillar never overlaps an ordinary stone box');
+  }
+  active=false;
+  const cover=[...footprints.values()][0],{x,z}=compound.targets[0].origin;
+  assert(cover.enabled()&&cover.blocksBox(x,z,.2,null),'completed compound retains pillar collision');
+  compound.dispose();
+  assert.equal(footprints.size,0);
+  assert.equal(blockers.size,0);
+}
+assert(rotated>0,'fixture seeds exercise obstruction-driven rotation');
 console.log('glyph pillar hall: all four opening faces, solid sides, movement, and floor isolation passed');
