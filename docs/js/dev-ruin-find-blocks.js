@@ -71,7 +71,7 @@
     const playerFeet=()=>{
       const height=game.getPlayerGroundSupportY?.();
       if(Number.isFinite(height))return height;
-      const y=kit.playerWorld?.()?.y;
+      const y=kit.playerY?.()??kit.playerWorld?.()?.y;
       return Number.isFinite(y)?y:null;
     }; // Unqualified movement probes use the current actor's story, never another stacked floor.
     const overlapsStone=(stone,x,z,pad)=>Math.abs(x-stone.x)<=stone.halfX+pad&&Math.abs(z-stone.z)<=stone.halfZ+pad;
@@ -84,7 +84,7 @@
         kit.registerBlocker({
           id:id+'-'+name,
           bounds:{minX:x-halfX,maxX:x+halfX,minZ:z-halfZ,maxZ:z+halfZ},
-          enabled:()=>enabled()&&(playerFeet()==null||Math.abs(playerFeet()-floorY)<4.5),
+          enabled:()=>{const feet=playerFeet();return enabled()&&(feet==null||Math.abs(feet-floorY)<4.5);},
           blocksAt:(px,pz,_actorHeight,_record,radius,query)=>{
             const worldY=query?.worldY??query?.y??query?.floorY;
             const pad=Math.max(0,Number(radius)||0);
@@ -278,7 +278,7 @@
       block.mesh.userData.findBlocksCanDrop=false;
       const stone=cube('find-blocks-tall-pillar',x,z,floorY,1.9,pillarHeight,1.9,
         variant==='witchBomb'?0x5f554c:COLOR.stone,variant==='witchBomb'?0x622600:0);
-      solid('tower',x,z,.95,.95,()=>pillarHeight,()=>alive()&&!pillarBroken&&pillarHeight>.16);
+      solid('tower',x,z,.95,.95,()=>pillarHeight,()=>!disposed&&!pillarBroken&&pillarHeight>.16);
       support('tower-top',x,z,1.9,1.9,()=>floorY+pillarHeight,()=>alive()&&!pillarBroken&&pillarHeight>.1);
       const triggerSink=()=>{
         if(!alive()||sinking||pillarLowered||pillarBroken)return false;
