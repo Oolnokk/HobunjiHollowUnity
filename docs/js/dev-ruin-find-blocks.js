@@ -143,7 +143,7 @@
       const flameRoot=new THREE.Group(); // Campfire emitter replaces the old solid flame cone.
       flameRoot.name='find-blocks-brazier-campfire';
       flameRoot.position.y=.32;source.add(flameRoot);
-      sourceFlameVisual=root.PersistentGroundFire?.attachCampfireFlame?.(flameRoot,{scale:.84,rateScale:.68})||null;
+      sourceFlameVisual=root.PersistentGroundFire?.attachCampfireFlame?.(flameRoot,{scale:.84,rateScale:.68,kanthicPuzzleBrazier:true})||null;
       sourceBowl=source;
       return {bowl:source,flame:flameRoot};
     }
