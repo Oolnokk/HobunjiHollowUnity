@@ -510,12 +510,13 @@
     }
   }
 
-  function rangedInteractionAimTarget(itemKey = window.RangedWeapons?.equippedRangedKey?.()) {
+  function rangedInteractionAimTarget(itemKey = window.RangedWeapons?.equippedRangedKey?.(), launchOrigin = null) {
     try {
-      if (!heldState().rangedOut) return null;
+      if (itemKey !== 'torch' && !heldState().rangedOut) return null;
+      if (itemKey === 'torch' && !launchOrigin && !window.AdventuringTools?.isThrowAiming?.()) return null;
       const def = itemKey ? window.RangedWeapons?.config?.[itemKey] : null;
       const rangeTiles = Number(def?.rangeTiles);
-      const origin = playerProjectileOrigin(rangedAimDeps || combatDeps(), itemKey);
+      const origin = vectorFrom(launchOrigin) || playerProjectileOrigin(rangedAimDeps || combatDeps(), itemKey); // Explicit torch/weapon release origin avoids a stale equipped slot.
       if (!itemKey || !origin || !Number.isFinite(rangeTiles) || rangeTiles <= 0) return null;
       // Ranged shots must hit the first real surface under the center reticle,
       // not merely converge toward the far perspective point used for stable
@@ -759,19 +760,20 @@
   function focusState() {
     const ranged = window.RangedWeapons;
     const held = heldState();
-    const itemKey = ranged?.equippedRangedKey?.() || null;
+    const torchAiming = window.AdventuringTools?.isThrowAiming?.() === true; // Uses the same FOV easing as a charged thrown weapon.
+    const itemKey = torchAiming ? 'torch' : ranged?.equippedRangedKey?.() || null;
     const def = itemKey ? ranged?.config?.[itemKey] : null;
     const rangedType = def?.rangedType || 'load-fire';
-    const charging = rangedType === 'thrown' && !!thrownCharge(itemKey);
+    const charging = torchAiming || (rangedType === 'thrown' && !!thrownCharge(itemKey));
     const loaded = rangedType !== 'thrown' && !!itemKey && ranged?.isLoaded?.(itemKey) === true;
     const spyglass = window.Spyglass?.isAiming?.() === true; // Used to arbitrate the exclusive spyglass and weapon-focus camera targets.
     const spyglassCloser = window.Spyglass?.isLookingCloser?.() === true; // Adds the small secondary zoom only during the Look Closer state.
-    const active = spyglass || (held.rangedOut && !!itemKey && (charging || loaded));
+    const active = spyglass || ((torchAiming || held.rangedOut) && !!itemKey && (charging || loaded));
     return {
       active,
       spyglass,
       spyglassCloser,
-      reason: spyglass ? (spyglassCloser ? 'spyglass-look-closer' : 'spyglass-lens') : !held.rangedOut ? 'ranged-not-out' : !itemKey ? 'no-ranged-item' : charging ? 'thrown-windup' : loaded ? 'loaded' : 'not-ready',
+      reason: spyglass ? (spyglassCloser ? 'spyglass-look-closer' : 'spyglass-lens') : !torchAiming && !held.rangedOut ? 'ranged-not-out' : !itemKey ? 'no-ranged-item' : charging ? 'thrown-windup' : loaded ? 'loaded' : 'not-ready',
       itemKey,
       rangedType,
       charging,
@@ -909,6 +911,7 @@
 
   function currentInteractionAimTarget() {
     const state = heldState();
+    if (window.AdventuringTools?.isThrowAiming?.()) return plainAimTarget(rangedInteractionAimTarget('torch', window.AdventuringTools.getThrowAimOrigin?.()));
     if (state.rangedOut) return plainAimTarget(rangedInteractionAimTarget());
     if (state.meleeOut) return plainAimTarget(meleeInteractionAimTarget());
     return null;
@@ -921,6 +924,7 @@
     restoreAuthoredCamera,
     invalidateAimTarget,
     rangedInteractionAimRay,
+    rangedInteractionAimTarget, // Explicit item and launch origin for adventuring throws; uses the same cached world-surface resolver.
     interactionAimTarget: currentInteractionAimTarget,
     attackCameraTarget: currentInteractionAimTarget,
     captureMeleeRange,
