@@ -65,6 +65,10 @@ assert.equal(jug.releasePose(),false,'No early strike');
 held=false;jug.update(.01);held=true;
 assert.equal(jug.releasePose(),false,'Stowing cancels a pending pour');
 assert.equal(jug.debug().units,12);
+assert(jug.use('jug_pour'));jug.advancePose(10); // Strike pose exists, but the mouth has not been committed.
+jug.cancelGesture('tool-switch');
+assert.equal(jug.releasePose(),false,'Switching tools between sample and commit spends nothing');
+assert.equal(jug.debug().units,12);
 assert(perform('jug_pour'));
 assert.equal(jug.debug().units,11);
 assert.equal(wet.length,0,'no effect before droplet impact');

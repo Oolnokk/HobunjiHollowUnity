@@ -27621,7 +27621,14 @@
 
       function setActiveTool(tool, opts = {}) {
         if (!toolActions[tool]) return;
-        if(tool!=='adventuring'||equipmentSlots.adventuring!=='jug')window.AdventuringJug?.cancelGesture?.('tool-switch');
+        const selectingJug=tool==='adventuring'&&equipmentSlots.adventuring==='jug'; // Separates the liquid pose owner from all legacy attack/charge clocks.
+        if(!selectingJug)window.AdventuringJug?.cancelGesture?.('tool-switch');
+        else if(activeTool!==tool||heldMode!=='tool'||opts.resetJugPose){
+          cancelChargeAction('jug-equipped');
+          (window.Combat?.deps?.cancelWeaponSwingHold||cancelWeaponSwingHold)(); // Clears the shared visual and procedural grip owner too.
+          cancelPlayerToolAnimationForInteraction();
+          combatSwingCone=null;chargeAnimOverride=null;heldChargeInputId=null;actionHeldDown=false;
+        }
         releaseManualClothingForEquipmentSwitch(); // Tool and weapon selection relinquish an explicit clothing Hold.
         if (activeTool === 'adventuring' && tool !== 'adventuring') {
           if (pendingAction?.tool === 'adventuring') pendingAction = null;
@@ -31456,7 +31463,7 @@
         getThreeRect: () => _threeRect,
         setActiveItemIndex: (v) => { activeItemIndex = v; },
         setPlayerFacing: (v) => { playerFacing = v; },
-        setHeldMode: (v) => { if(v !== 'tool') window.AdventuringTools?.stow?.(); heldMode = v; },
+        setHeldMode: (v) => { if(v !== 'tool'){window.AdventuringTools?.stow?.();window.AdventuringJug?.cancelGesture?.('stowed');} heldMode = v; },
         setActiveTool: (v) => { activeTool = v; },
         setLastActionMessage: (v) => { lastActionMessage = v; },
         getCameraMode: () => activeCameraMode,
@@ -32720,7 +32727,11 @@
         },
         refreshActionBar,
         selectTorch: () => {if(equipmentSlots.adventuring!=='torch'){equipmentSlots.adventuring='torch';rebuildToolMeshes();}setActiveTool('adventuring');},
-        selectJug: () => {if(equipmentSlots.adventuring!=='jug'){window.AdventuringTools?.stow?.();equipmentSlots.adventuring='jug';rebuildToolMeshes();}setActiveTool('adventuring');},
+        selectJug: () => {
+          const changed=equipmentSlots.adventuring!=='jug';
+          if(changed){window.AdventuringTools?.stow?.();equipmentSlots.adventuring='jug';rebuildToolMeshes();}
+          setActiveTool('adventuring',{resetJugPose:changed});
+        },
       };
       window.AdventuringTools?.init?.(adventuringToolDeps);
       window.AdventuringJug?.init?.({
@@ -32778,7 +32789,7 @@
         applyItemSpriteIcon,
         clearItemSpriteIcon,
         getHeldMode: () => heldMode,
-        setHeldMode: (v) => { if (v !== 'item') releaseManualClothingForEquipmentSwitch(); if(v !== 'tool') window.AdventuringTools?.stow?.(); heldMode = v; },
+        setHeldMode: (v) => { if (v !== 'item') releaseManualClothingForEquipmentSwitch(); if(v !== 'tool'){window.AdventuringTools?.stow?.();window.AdventuringJug?.cancelGesture?.('stowed');} heldMode = v; },
         getLastHeldFarmTool: () => lastHeldFarmTool,
         setLastHeldFarmTool: (v) => { lastHeldFarmTool = v; },
         setActiveTool,

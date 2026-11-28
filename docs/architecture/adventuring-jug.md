@@ -28,3 +28,5 @@ Finite projectile radius may contact shaft floor voxels before the center crosse
 ## Jug gesture animation
 
 The jug has a dedicated upright idle and three smooth holder poses. Pour tips forward (0.34 s strike), Splash flicks across the body (0.29 s strike), Empty fully inverts (0.46 s strike). The gameplay held-tool owner samples the gesture, applies species-relative positioning, then releases from the animated aperture. Stow, locks, dodge, death and scene changes cancel pending gestures; spent liquid and airborne droplets survive tool switches. No weapon idle fit may overwrite the jug pose. Pixel Probe exposes gesture phase, elapsed time, release status and sampled transform.
+
+Switching into the jug also retires any previous weapon/torch swing, held-charge and procedural grip state; both stow adapters cancel pending liquid release immediately. The regression exercises cancellation even between strike sampling and release.
