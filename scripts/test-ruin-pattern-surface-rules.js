@@ -35,7 +35,7 @@ class Mesh {
   traverse(fn){fn(this);for(const c of [...this.children])c.traverse?.(fn);}
   getWorldPosition(v){const e=this.matrixWorld.elements;return v.set(e[12],e[13],e[14]);}
 }
-const THREE={Matrix3,Vector2,Vector3,BufferGeometry:Geometry,Float32BufferAttribute:Attribute,Mesh,MeshBasicMaterial:Material,DoubleSide:2};
+const THREE={Matrix3,Vector2,Vector3,BufferGeometry:Geometry,Float32BufferAttribute:Attribute,Mesh,MeshBasicMaterial:Material,DoubleSide:2,FrontSide:0};
 
 // Quad facing +z (or -z) of the given width (x) and height (y) at depth z.
 function quad(width,height,z=0,facing=1){const w=width/2,h=height/2;return facing<0?[-w,-h,z, w,h,z, w,-h,z, -w,-h,z, -w,h,z, w,h,z]:[-w,-h,z, w,-h,z, w,h,z, -w,-h,z, w,h,z, -w,h,z];}
@@ -86,7 +86,16 @@ const engravings=mesh=>mesh.children.filter(c=>c.userData.furniturePattern);
   assert.equal(R.analyze(shaft,root)[0].cls,'broad');
   assert.deepEqual(R.analyze(westWall,root).map(r=>r.cls).sort(),['broad','inner'],'false pillar walls: outer face broad, inside face inner');
 
+  // A slab with two horizontal faces, rendered by the actual decorator rather than only rule metadata.
+  const roof=meshOf('ruin-room-ceiling-test',[-4,2,-3, 4,2,-3, 4,2,3, -4,2,-3, 4,2,3, -4,2,3, -4,2.3,-3, 4,2.3,3, 4,2.3,-3, -4,2.3,-3, -4,2.3,3, 4,2.3,3]);
+  roof.userData.ruinCeilingPattern=true;root.add(roof);
+  const plainRoof=meshOf('ruin-room-ceiling-ordinary',Array.from(roof.geometry.getAttribute('position').array));root.add(plainRoof);
   S.decorateRuin(root,7);
+  assert.equal(engravings(roof).length,1,'Kanthic ceiling has a real engraving');
+  assert.equal(engravings(roof)[0].geometry.getAttribute('position').count,6,'only the underside triangles are engraved');
+  assert.equal(engravings(roof)[0].material.side,THREE.FrontSide,'no ceiling artwork is visible through the back');
+  assert.equal(engravings(roof)[0].userData.furniturePattern.scale,6,'ceiling tile is 1.5 times the wall tile');
+  assert.equal(engravings(plainRoof).length,0,'non-Kanthic roofs remain plain');
   const types=root.userData.ruinPatternTypes;
   assert.equal(engravings(wall).length,1,'flat wall face is patterned');
   assert.equal(engravings(wall)[0].userData.furniturePattern.scale,4,'default tile 4');
@@ -130,6 +139,7 @@ const engravings=mesh=>mesh.children.filter(c=>c.userData.furniturePattern);
   // Tile for all.
   panel.onAction('scale-all',{scale:2});
   assert.equal(engravings(westWall)[0].userData.furniturePattern.scale,2);
+  assert.equal(engravings(roof)[0].userData.furniturePattern.scale,3,'ceiling follows a changed wall tile size');
   assert.equal(engravings(shaft)[0].userData.furniturePattern.scale,3,'piece scale still wins over the all-types default');
   panel.onAction('scale-all',{scale:4});
   // Pick: a fake raycaster hit identifies the wall's face.
