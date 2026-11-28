@@ -109,6 +109,8 @@ function test(seed,size=24){
       }
     }
   }; // Each seed gets fresh services, so a previous variant cannot leak state into the next one.
+  env.window=env;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/area-footprint-blockers.js'),'utf8'),env);
   vm.runInNewContext(source,env,{filename:'dev-ruin-find-blocks.js'});
   const state={controls:[]}; // The test ensures controls are removed rather than accumulating between lab rerolls.
   const kit={
@@ -281,11 +283,13 @@ function test(seed,size=24){
   assert.equal(unregisteredBlocks.length,8,'A short-roof reroll releases its own four native push blocks');
   assert.equal(state.controls.length,0,'A short-roof reroll must also release every control');
   if(seed===0){
-    const elevated=[]; // Test the separate collision authority used only in layered dungeon stories.
+    const elevated=[]; // Test both collision authorities used by layered dungeon stories.
+    let wingActive=true; // Completed/inactive rooms must retain their permanent stone.
+    const footprint=env.AreaFootprintBlockers,area='map_i_dev_random_ruin';
     const wingKit={...kit,registerBlocker:blocker=>elevated.push(blocker)};
     const upper=env.DevRuinFindBlocks.create({
       THREE,kit:wingKit,context:{seed,ceilingY:20.5},room:{id:'floor1-N-room1',x:0,z:0,w:18,d:18},y:16,
-      showGate:false,isActive:()=>true,onSolved:()=>{}
+      showGate:false,isActive:()=>wingActive,onSolved:()=>{}
     });
     assert(elevated.length>=3,'Pillars and block obstacles use height-aware collision in upper stories');
     const permanent=elevated.find(item=>item.id.endsWith('normal-pillar-0')); // Must remain solid even after the external progress gate opens.
@@ -298,7 +302,16 @@ function test(seed,size=24){
       assert.equal(obstacle.blocksAt(mx,mz,1,null,0,{worldY:0}),false,
         'Raised stone obstacles never produce invisible blockers at ground level');
     }
+    const b=permanent.bounds,mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2;
+    assert.equal(upper.snapshot().stoneCover.wingRegistered,true);
+    assert.equal(footprint.blocksBox(area,mx,mz,.2),true,'ordinary movement cannot walk inside the column');
+    assert.equal(footprint.blocksBox(area,mx,mz,.1,17),true,'projectiles collide with stone at glyph height');
+    assert.equal(footprint.blocksBox(area,mx,mz,.1,18.5),false,'projectiles clear the actual column top');
+    assert.equal(footprint.blocksBox(area,mx+1,mz,.2),false,'adjacent walkable space remains open');
     playerFloor=0;
+    assert.equal(footprint.blocksBox(area,mx,mz,.2),false,'lower-story movement is unaffected');
+    assert.equal(footprint.blocksBox(area,mx,mz,.1,17),true,'explicit shot height is independent of player story');
+    assert.equal(footprint.blocksBox(area,mx,mz,.1,1),false,'lower-story shots are unaffected');
     assert.equal(permanent.enabled(),false,'Upper-story stone does not block actors exploring below');
     playerFloor=16;
     upper.blocks.forEach((block,i)=>{
@@ -307,7 +320,10 @@ function test(seed,size=24){
     upper.tick(.05);
     assert.equal(upper.solved,true,'Four filled plates can complete an elevated chamber');
     assert.equal(permanent.enabled(),true,'Visible permanent stone remains solid after the wing progression gate opens');
+    wingActive=false;
+    assert.equal(footprint.blocksBox(area,mx,mz,.2),true,'inactive completed room retains solid stone');
     upper.dispose();
+    assert.equal(footprint.providerIds().length,0,'wing footprint unregisters on disposal');
     assert.equal(unregisteredBlocks.length,12,'An elevated chamber unregisters its four native push blocks');
     assert.equal(state.controls.length,0,'Elevated chamber cleanup removes all interactive controls');
     const partialBefore=unregisteredBlocks.length; // A construction failure must roll back partially attached blocks and controls.
