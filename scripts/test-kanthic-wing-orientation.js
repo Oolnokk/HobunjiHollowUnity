@@ -47,6 +47,8 @@ assert.equal(rules.classesFor('kanthic ceiling',false).bottom,true);
 assert.equal(rules.classesFor('kanthic ceiling',false).top,false);
 assert.ok(!rules.classesFor('ordinary wall',false).bottom);
 assert.ok(!rules.classesFor('ordinary ceiling',true).broad);
+const orientation={name:'wing-feature-wall',userData:{ruinOrientationWall:true}};
+assert.equal(rules.resolve(orientation,orientation).scale,null,'orientation walls use the same default tile size as all walls');
 class V {
   constructor(x=0,y=0,z=0){this.set(x,y,z);}
   set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}
@@ -78,6 +80,6 @@ assert.equal(projectileLights.length,0,'unrelated charged ammo does not acquire 
 projectileFire.clear();
 const read=p=>fs.readFileSync('docs/js/'+p,'utf8');
 assert.ok(read('weapon-layer-effects.js').includes('particles:fx.particles'),'held and stowed emitters share live sprite particles');
-assert.ok(read('cloud-forest-fog.js').includes('part.isSprite?new Type(part.material)'),'sprite replay preserves billboard material');
+assert.ok(read('cloud-forest-fog.js').includes('kanthicPooledSpriteProxies.get(part)'),'sprite replay preserves billboard material');
 assert.ok(read('furniture-pattern-surfaces.js').includes("selector:'bottom'"),'actual decorator consumes downward regions');
 console.log('Kanthic ceiling rule and thrown torch lifecycle: passed');
