@@ -615,6 +615,7 @@
   let lastUnifiedLightingDraw = 0;
   let unifiedLightingPaintRevision=0; // GPU upload follows actual canvas paints, including forced same-timestamp room refreshes.
   let lastUnifiedLightingArea = null; // Forces a new darkness frame as soon as the player area changes.
+  let lastClearedSanctum = false; // Bypass the overlay throttle on both victory and return to the shaft.
   let lastUnifiedLightingScene = null; // Detects activation of a farmhouse scene even if its area identifier has not switched yet.
   let lastInteriorDarknessDraw = null; // Mobile diagnostics of the shared compositor's actual enclosed base fill.
   const lightCamRight = new window.THREE.Vector3(); // Reused camera-right axis for stable screen-space light radii.
@@ -1096,7 +1097,7 @@
       ctx.fillRect(0,0,rect.width,rect.height);
     }finally{ctx.restore();}
   }
-  const ruinFireMaskStats={sources:0,lit:0,projected:0,drawn:0,nearbyBraziers:0}; // Distinguishes local illumination from darkness-piercing flame pixels.
+  const ruinFireMaskStats={sources:0,lit:0,projected:0,drawn:0,nearbyBraziers:0,faceLight:0}; // Distinguishes local illumination from darkness-piercing flame pixels.
   const KANTHIC_BRAZIER_RADIUS=0.95; // Maximum local pool, in world tiles.
   const KANTHIC_BRAZIER_FULL_DISTANCE=1.1, KANTHIC_BRAZIER_FADE_DISTANCE=3.2; // Smooth player-relative fade, including elevation.
   const kanthicBrazierPosition=new window.THREE.Vector3(); // Reused actual flame center for proximity and projection.
@@ -1146,6 +1147,7 @@
       const projected = projectLightMask(light.x, light.y, light.z, radiusTiles, ctx);
       if (!projected) continue;
       if(brazier)ruinFireMaskStats.nearbyBraziers++;
+      if(source.faceGlow)ruinFireMaskStats.faceLight=proximity; // Pixel Probe: actual local light fade, independent of visible emission.
       visible.push({light,brazier,center:projected.center,radius:projected.radius,transmission:transmission*projected.coverage*proximity,shadows:ruinShadowPolygons(light,radiusTiles)});
     }
     ruinFireMaskStats.projected+=visible.length; // Count sources actually in view across all fixture owners.
@@ -1753,8 +1755,10 @@
     const activeScene = lightingDeps.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.() || null; // The rendered scene is authoritative if the area-id update trails a transition.
     const farmhouseSceneActive = activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true; // Keeps the farmhouse dark even during a temporarily stale outdoor area id.
     if(isKanthicGlyphArea()&&!kanthicLateCanvasPaint)syncKanthicCameraAtmosphere(activeScene, kanthicFrame ? kanthicRenderCamera || lightingDeps.camera : lightingDeps.camera, kanthicPresentedPortrait); // Keep the exact rendered pose after the body compositor restores gameplay transforms.
+    const clearedSanctum=isClearedKanthicSanctum(currentArea); // Same decision used for the clear and redraw gate.
     if (now - lastUnifiedLightingDraw < LIGHTING_OVERLAY_MIN_INTERVAL_MS && lightningAlpha <= 0 && sceneTransAlpha <= 0
-        && currentArea === lastUnifiedLightingArea && activeScene === lastUnifiedLightingScene) return;
+        && currentArea === lastUnifiedLightingArea && activeScene === lastUnifiedLightingScene && clearedSanctum===lastClearedSanctum) return;
+    lastClearedSanctum=clearedSanctum;
     lastUnifiedLightingDraw = now;
     lastUnifiedLightingArea = currentArea;
     lastUnifiedLightingScene = activeScene;
@@ -1764,13 +1768,13 @@
     const surface = kanthicLateCanvasPaint ? null : window.WeatherFX?.ensurePresentationSurface?.({ reason: 'unified-lighting-draw' }); // Never repair/resize WebGL while the world depth target is bound.
     const rect = (kanthicLateCanvasPaint ? kanthicPreparedRect : surface?.rect) || lightingDeps.getThreeRect();
     ctx.clearRect(0, 0, rect.width, rect.height);unifiedLightingPaintRevision++;
-    if(isClearedKanthicSanctum(currentArea)){
+    if(clearedSanctum){
       lastInteriorDarknessDraw=null; // Fully clear, except for the existing transition fade.
       if(sceneTransAlpha>0){ctx.globalCompositeOperation='source-over';ctx.fillStyle='rgba(0,0,0,'+sceneTransAlpha+')';ctx.fillRect(0,0,rect.width,rect.height);}
       return;
     }
     outdoorLightStats.considered = outdoorLightStats.drawn = outdoorLightStats.fading = outdoorLightStats.culled = 0; // Count only lights in the latest frame for mobile debugging.
-    ruinFireMaskStats.sources=ruinFireMaskStats.lit=ruinFireMaskStats.projected=ruinFireMaskStats.drawn=ruinFireMaskStats.nearbyBraziers=0; // Reset once per frame so mobile diagnostics include every light owner.
+    ruinFireMaskStats.sources=ruinFireMaskStats.lit=ruinFireMaskStats.projected=ruinFireMaskStats.drawn=ruinFireMaskStats.nearbyBraziers=ruinFireMaskStats.faceLight=0; // Reset once per frame so mobile diagnostics include every light owner.
     const enclosed = farmhouseSceneActive || currentArea === 'interior'
       || lightingDeps._isBuildingArea(currentArea)
       || (isNoSkyArea(currentArea) && !isCloudForestMap(currentArea));

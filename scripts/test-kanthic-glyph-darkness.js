@@ -116,6 +116,10 @@ fade=0;frame(2060);
 const normalRender=renderer.render;renderer.render=function(s,c){if(s.name==='kanthic_room_glyph_depth')throw Error('injected depth failure');normalRender.call(this,s,c);};
 assert.equal(frame(2065),false);assert.equal(api.getDebugState().ruinEngravingGlowMasks.lastError,'injected depth failure');
 renderer.render=normalRender;assert.equal(frame(2066),true);
+win.DevRandomRuinSanctum={isFullyLit:()=>true};
+assert.equal(api.prepareKanthicGlyphFrame(scene,2067),false,'cleared sanctum disables Kanthic GPU darkness');
+assert.equal(canvas.style.visibility,'','cleared sanctum does not leave a hidden overlay owner');
+win.DevRandomRuinSanctum=null;
 area='farm';assert.equal(api.prepareKanthicGlyphFrame(scene,2070),false);assert.equal(canvas.style.visibility,'');
 area='map_i_dev_random_ruin';tradition='hronal';assert.equal(api.prepareKanthicGlyphFrame(scene,2080),false);
 // The real player's named avatar must win over a carried child's valid neck rig.
