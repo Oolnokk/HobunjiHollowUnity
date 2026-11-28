@@ -177,7 +177,7 @@
       contact.position.set(0,.33,0);contact.userData.fireHazard=true;
       contact.userData.devRuinFootprintIgnore=true;sourceBase.add(contact);
       rec.ignitionSource=source; // Pixel Probe reports the available flame's coordinates.
-      rec.sourceFlame=root.PersistentGroundFire?.attachCampfireFlame?.(flame,{scale:.9,rateScale:.8})||null;
+      rec.sourceFlame=root.PersistentGroundFire?.attachCampfireFlame?.(flame,{scale:.9,rateScale:.8,kanthicPuzzleBrazier:true})||null;
       blocker('fire-source',source.x,source.z,.70,.70,.60);
       blocker('brazier',x,z,.82,.82,.90);
       box('secret-brazier-grounded-base-'+rec.id,.82,.54,.82,x,floor+.27,z);
