@@ -1423,8 +1423,25 @@
     if (!site) { s.rejects.push(context.shaftHub?'no safe wall on the main shaft for the Great Door':'no clear wall for the Great Door'); return; }
     if(site.shaft)s.doorSiteStats={shaft:true,side:site.side,x:site.x,z:site.z}; // In-game/mobile debug confirms where the door is actually mounted.
     s.door = buildGreatDoor(kit, context, site, s.braziers.length);
-    if(context.theme==='kanthic')s.doorCheckpointRegistered=window.RuinCheckpointTravel?.registerDoorCheckpoint?.(site,DOOR_WIDTH)===true;
+    if(context.theme==='kanthic'||context.theme==='hronal')s.doorCheckpointRegistered=window.RuinCheckpointTravel?.registerDoorCheckpoint?.(site,DOOR_WIDTH)===true;
     buildSanctum(kit, context, s.braziers.length, s.rng);
+    // The sanctum builds after the room composers. Place the ordinary vestibule
+    // basins only now, after their chests, coffins, pillars and puzzles exist.
+    const basins=window.RuinWaterBasins;
+    if(basins?.enabled(context)){
+      s.waterBasins=basins.createOwner(THREE);
+      const free=basins.reservations(context.scene,THREE);
+      const nominal=Number(context.meta?.floorSurfaceY)||0;
+      for(const room of context.meta?.rooms||[]){
+        s.waterBasins?.room(kit.group(),{bounds:kit.roomBounds(context.meta,room),seed:context.seed,id:'base-'+room.id,
+          supportY:(x,z)=>{
+            if(!context.floorSet?.has(Math.floor(x)+','+Math.floor(z)))return null;
+            const y=window.DynamicSurfaces?.sampleSupport?.(x,z,{minY:nominal-.25,maxY:nominal+.25,pad:.02})?.y;
+            return Number.isFinite(y)?y:null; // No unsupported pit, elevated moving deck, or overlapping story.
+          },
+          clear:(x,z,y)=>free(x,z,y)&&!window.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.49,y+.35)});
+      }
+    }
     if(s.bossDefeated&&s.rearDoor){
       s.rearDoor.open=true;s.rearDoor.progress=1;
       updateRearDoor(0); // Restore the real vault opening immediately, not a sealed door protecting a permanently dead lich.
@@ -1490,7 +1507,7 @@
         built:s.built, rejects:s.rejects.slice(), doorSiteStats:s.doorSiteStats || null,
         braziers:s.braziers.map(b => ({ id:b.id, label:b.label, lit:b.lit, at:p(b.holder) })),
         door:s.door ? { state:s.door.state, progress:+s.door.progress.toFixed(3), at:p(s.door.group), front:s.door.front, attachedToShaft:!!s.door.attachedToShaft, shaftSide:s.door.site?.side||null, decals:s.door.decals.length } : null,
-        bgs:!!s.bgs, doorCheckpointRegistered:!!s.doorCheckpointRegistered, cornerFireIndex:s.cornerFireIndex??null, cornerFireClock:s.cornerFireClock||0, cornerFires:(s.arenaFires||[]).map(f=>({lit:f.lit,scale:f.holder?.scale?.x})), layout:s.layout, entry:s.entry || null, bossType:s.bossType || null,
+        bgs:!!s.bgs, waterBasins:s.waterBasins?.snapshot()||[], doorCheckpointRegistered:!!s.doorCheckpointRegistered, cornerFireIndex:s.cornerFireIndex??null, cornerFireClock:s.cornerFireClock||0, cornerFires:(s.arenaFires||[]).map(f=>({lit:f.lit,scale:f.holder?.scale?.x})), layout:s.layout, entry:s.entry || null, bossType:s.bossType || null,
         boss:s.boss ? { id:s.boss.id, health:s.boss.health, maxHealth:s.boss.maxHealth, x:+(s.boss.x / (deps?.TILE || 64)).toFixed(2), z:+(s.boss.y / (deps?.TILE || 64)).toFixed(2) } : null,
         bossDefeated:s.bossDefeated, specialBoss:s.isSpecialBoss, lichHeart:s.heart ? { furnitureKey:s.heart.furnitureKey, position:p(s.heart.group) } : null, lichHeartAcquired:!!window.LichHeartSystem?.has?.(s.bossType), roomGuards:(s.roomCoffins||[]).map(g=>({room:g.index,spawned:g.spawned,pending:g.spawnPending,alive:Number(g.skeleton?.health)>0})), rearDoor:s.rearDoor ? { open:s.rearDoor.open, progress:+s.rearDoor.progress.toFixed(3) } : null,
         vaultChests:(s.vaultChests || []).map(c => ({ id:c.id, tier:c.tier, opened:c.opened })),
@@ -1500,6 +1517,7 @@
     },
     clear() {
       if (!s) return;
+      s.waterBasins?.dispose();
       resetSanctumEncounter('ruin-teardown'); // Cancel all delayed reveals/spawns before the larger ruin detaches.
       for(const fire of [...(s.arenaFires||[]),...(s.vaultFires||[])]){fire.emitter?.dispose?.();fire.contact?.geometry?.dispose?.();fire.contact?.material?.dispose?.();} // Dispose independent particle buffers, not shared furniture assets.
       if (s.bgs) window.Music?.unregisterFurnitureSfxSource?.(s.bgs);

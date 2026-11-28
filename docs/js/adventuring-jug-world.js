@@ -86,7 +86,8 @@
     }
     // Only on a release, never in HUD refresh or idle frames. Use the authored liquid surface, not the whole tree/basin.
     if(includeSources)scene?.traverse?.(root=>{
-      if(root.userData?.lifeTotemAuthoritativeLiquidMaterial&&visibleInScene(root))result.push({root,liquid:'lifeWater'});
+      const liquid=root.userData?.lifeTotemAuthoritativeLiquidMaterial?'lifeWater':root.userData?.adventuringLiquidSource;
+      if((liquid==='water'||liquid==='lifeWater')&&visibleInScene(root))result.push({root,liquid});
     });
     return result;
   }

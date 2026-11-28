@@ -29,6 +29,7 @@
     })||new THREE.MeshBasicMaterial({color:0x6a6965}); // Preserve the ruin's carved-stone material.
     const bowl=new THREE.CylinderGeometry(.4,.34,.24,9); // Shared small checkpoint/shaft bowl.
     const foot=new THREE.CylinderGeometry(.25,.36,.59,8); // Shared narrow pedestal, non-colliding.
+    const waterApi=root.RuinWaterBasins,waterBasins=waterApi?.enabled(ruin)?waterApi.createOwner(THREE):null; // Static refill furniture follows this ruin's lifetime.
     const records=new Map(),controls=[],flames=[],lights=[],shaftBraziers=[]; // Session-owned destinations, input controls, particles, and light records.
     const unlockedShaftIds=new Set(); // Saved floor identities; only personally discovered shaft braziers may receive teleports.
     let disposed=false,activeId=null,shaftLit=false; // Existing floor-zero ignition and checkpoint save fields remain compatible.
@@ -155,6 +156,29 @@
       const first=record.analysis?.stages?.[0];
       const loc=first&&root.RuinV50NativeFloors?.nativeRoom?.(first,record.place);
       if(loc)roomCheckpoint(loc,record.floorY??(plan.floors[record.floor]?.y||0),'native:'+record.floor,record.supportYAt);
+    }
+    if(waterBasins){
+      // Checkpoints and existing wing/native challenges are all mounted first.
+      const free=waterApi.reservations(rec.scene,THREE,ruin.controls);
+      const clear=(x,z,y)=>free(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.49,y+.35)
+        &&![...records.values()].some(r=>Math.abs(r.at.y-y)<.8&&Math.hypot(r.at.x-x,r.at.z-z)<1.35);
+      for(const floor of plan.floors)for(const wing of floor.wings||[]){
+        for(const room of wing.rooms||[]){
+          waterBasins.room(group,{bounds:waterApi.roomBounds(room),seed:ruin.seed,id:'wing-'+wing.id+'-'+room.id,
+            supportY:(x,z)=>floorCanStand(x,z,floor.y)?floor.y:null,clear});
+        }
+      }
+      for(const record of ruin.nativeV50Runtime?.records||[]){
+        const rooms=[...(record.analysis?.stages||[]),record.analysis?.goalRoom].filter(Boolean);
+        for(const native of rooms){
+          const room=root.RuinV50NativeFloors?.nativeRoom?.(native,record.place);if(!room)continue;
+          waterBasins.room(group,{bounds:waterApi.roomBounds(room),seed:ruin.seed,id:'native-'+record.floor+'-'+room.id,
+            supportY:(x,z)=>{
+              const y=record.supportYAt?.(x,z);
+              return Number.isFinite(y)&&floorCanStand(x,z,y)?y:null;
+            },clear});
+        }
+      }
     }
     function igniteShaft(record){
       if(disposed||!record||unlockedShaftIds.has(record.id))return false;
@@ -292,6 +316,11 @@
         record.holder.children[0].visible=false; // No standing pedestal on the wall.
         const bracket=new THREE.Mesh(foot,stone);bracket.scale.set(.45,.35,.45);bracket.rotation.x=Math.PI/2;bracket.position.set(-n.x*.20,.10,-n.z*.20);bracket.rotation.z=n.x?Math.PI/2:0;record.holder.add(bracket); // Reuse the shared stone geometry for a wall support.
         record.light.x=record.holder.position.x;record.light.z=record.holder.position.z;
+        if(waterBasins){
+          const free=waterApi.reservations(rec.scene,THREE,ruin.controls);
+          const basinAt=waterApi.oppositeDoorPoint(site,width,sign,(x,z,y)=>floorCanStand(x,z,y)&&free(x,z,y)&&waterBasins.clear(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.49,y+.35));
+          if(basinAt)waterBasins.add(group,basinAt,'sanctum-door'); // Always try the actual opposite flank; never overwrite another prop.
+        }
         holdAction(record,null,()=>toShaft(false));
         restoreDeferredDoorCheckpoint();
         return true;
@@ -332,6 +361,7 @@
       if(disposed)return;
       restoreDeferredDoorCheckpoint();
       const p=player();if(!p)return;
+      waterBasins?.visibility(p.y); // Same upper-story visibility gate as existing checkpoint props.
       for(const record of records.values()){
         const visible=record.at.y<=p.y+.8; // Match wing meshes: never render an upper-floor checkpoint through the floor below.
         if(record.holder.visible!==visible)record.holder.visible=visible;
@@ -366,6 +396,7 @@
       for(const c of controls){const index=ruin.controls.indexOf(c);if(index>=0)ruin.controls.splice(index,1);}
       for(const f of flames)f.dispose?.();
       for(const source of ignitionSources)source.holder.parent?.remove(source.holder); // Platform props have parents outside the checkpoint group's render tree.
+      waterBasins?.dispose();
       bowl.dispose();foot.dispose();stone.dispose?.();
       group.parent?.remove(group);
     }
@@ -374,6 +405,7 @@
       getState:()=>({shaftLit,activeCheckpoint:activeId,
        shaftTravel:{wheelOpen:!!activeTravelWheel,unlocked:[...unlockedShaftIds],
          floors:shaftBraziers.map(r=>({id:r.id,floor:r.story+1,unlocked:unlockedShaftIds.has(r.id),x:r.at.x,z:r.at.z,y:r.at.y}))},
+       waterBasins:waterBasins?.snapshot()||[],
        ignitionSources:ignitionSources.map(r=>({id:r.id,x:r.at.x,z:r.at.z,y:r.at.y})),
        shaftIgnitionAvailable:false,shaftTorchFireAvailable:ignitionSources.length>0,checkpoints:[...records.values()].filter(r=>r.kind!=='source').map(r=>({id:r.id,lit:r.lit,x:r.at.x,z:r.at.z,y:r.at.y}))})};
     liveOwner=owner;
