@@ -916,30 +916,7 @@
           kanthicMaskProjected = true; // Report only a mask that actually reached the canvas.
           kanthicMaskProjection.x=center.x;kanthicMaskProjection.y=center.y;kanthicMaskProjection.radiusPx=shineR;kanthicMaskProjection.coverage=coverage;
         }
-        if(ruinTradition!=='kanthic')return; // Tothal's suppression and Hronal's original lantern behavior are deliberately untouched.
-        // A rope's projected top and bottom can lie outside the floor-height lantern disk even
-        // when its fibers are near the player in 3D. Clear darkness *on those fibers only*.
-        const ropes=window.DevRandomRuinSimplePuzzles?.getIlluminableRopes?.()||EMPTY_LIGHT_LIST;
-        const localRadius=(window.RopeCore?.COLLISION_RADIUS||.24)+(window.RopeCore?.BODY_RADIUS||.045);
-        for(const rope of ropes){
-          const anchor=rope.anchor,bob=rope.bob||window.RopeCore?.bobAt?.(rope);
-          if(!anchor||!bob)continue;
-          if(Math.min(Math.hypot(anchor.x-carrier.x,anchor.z-carrier.z),
-             Math.hypot(bob.x-carrier.x,bob.z-carrier.z))>lanternTuning.radiusTiles*ruinLanternScale+localRadius)continue;
-          for(let segment=1;segment<=6;segment++){
-            const t=segment/6,x=anchor.x+(bob.x-anchor.x)*t,y=anchor.y+(bob.y-anchor.y)*t,z=anchor.z+(bob.z-anchor.z)*t;
-            const distance=Math.hypot(x-carrier.x,y-carrier.y,z-carrier.z);
-            if(distance>=lanternTuning.radiusTiles*ruinLanternScale)continue;
-            const projected=lightingDeps.worldToOverlay(x,y,z);
-            const radius=lightScreenRadius(x,z,y,localRadius);
-            if(!(radius>0)&&radius!==0)continue;
-            const alpha=lanternTuning.centerMaskAlpha*effectiveStrength*(1-distance/(lanternTuning.radiusTiles*ruinLanternScale));
-            const glow=ctx.createRadialGradient(projected.x,projected.y,0,projected.x,projected.y,Math.max(.01,radius));
-            glow.addColorStop(0,'rgba(0,0,0,'+alpha+')');
-            glow.addColorStop(1,'rgba(0,0,0,0)');
-            ctx.fillStyle=glow;ctx.beginPath();ctx.arc(projected.x,projected.y,Math.max(.01,radius),0,Math.PI*2);ctx.fill();
-          }
-        }
+        // Rope fibers now use the actual depth-tested emission pass; no projected light blobs on nearby platforms.
       }));
     }
 
@@ -1217,7 +1194,23 @@
     for(let node=part;node;node=node.parent)if(node===scene)return true;
     return false;
   }
-  function prepareKanthicFlames(scene,bounds,cull){
+  let kanthicRopeBounds=null; // Reused world bounds, no per-frame Box3 allocations for swinging ropes.
+  function prepareKanthicRopePart(part,scene,bounds,cull){
+    if(!part||!glyphAttachedAndVisible(part,scene)||!part.geometry||!part.material)return;
+    const THREE=window.THREE;
+    part.updateWorldMatrix?.(true,false);
+    if(!part.geometry.boundingBox)part.geometry.computeBoundingBox?.();
+    if(!part.geometry.boundingBox)return;
+    kanthicRopeBounds||=new THREE.Box3();
+    kanthicRopeBounds.copy(part.geometry.boundingBox).applyMatrix4(part.matrixWorld);
+    if(!glyphIntersectsRegion(kanthicRopeBounds,bounds)||(cull&&!kanthicFrustum.intersectsObject(part)))return;
+    let proxy=kanthicFlameProxies.get(part);
+    if(!proxy){proxy=new THREE.Mesh(part.geometry,part.material);proxy.matrixAutoUpdate=false;proxy.frustumCulled=false;proxy.layers.set(KANTHIC_GLYPH_LAYER);kanthicFlameProxies.set(part,proxy);kanthicProxyScene.add(proxy);}
+    proxy.geometry=part.geometry;proxy.material=part.material;proxy.renderOrder=part.renderOrder;
+    proxy.matrix.copy(part.matrixWorld);proxy.matrixWorldNeedsUpdate=true;proxy.visible=true;
+    hideKanthicFlamePart(part);ruinGlowStats.flamesDrawn++;
+  }
+  function prepareKanthicFlames(scene,bounds,cull,camera){
     ruinGlowStats.flamesDrawn=ruinGlowStats.flamesCulled=0;
     kanthicFlameSeen.clear();
     for(const [part,proxy] of kanthicFlameProxies){
@@ -1228,21 +1221,16 @@
     const canvas=lightingDeps.lctx?.canvas;
     if(!canvas?.style||!canvas.width||!canvas.height)return; // Without the GPU darkness target leave original flames visible.
     const THREE=window.THREE;
+    // Reuse the rope simulation's authoritative records, even when brazier art fails to load.
+    for(const rope of window.DevRandomRuinSimplePuzzles?.getIlluminableRopes?.()||EMPTY_LIGHT_LIST){
+      const part=rope.mesh;
+      if(!part||!glyphAttachedAndVisible(part,scene))continue;
+      if(camera&&part.userData?.dungeonRopeSprite&&rope.anchor&&rope.bob)window.DungeonRopeArt?.updateRopePlane?.(part,rope.anchor,rope.bob,camera);
+      prepareKanthicRopePart(part.ropeBrushTip,scene,bounds,cull); // Child first: hiding the shaft would otherwise hide the tip before capture.
+      prepareKanthicRopePart(part,scene,bounds,cull);
+    }
     for(const owner of kanthicBrazierProviders)for(const light of window[owner]?.lightSources?.()||EMPTY_LIGHT_LIST){
       const anchor=light.flameAnchor;
-      // Rope art is independent of the brazier's ignition, asset readiness and distance cull.
-      if(light.ropeArt?.length){
-        for(const part of light.ropeArt){
-          if(!glyphAttachedAndVisible(part,scene)||!part.geometry||!part.material)continue;
-          part.updateWorldMatrix?.(true,false);
-          if(!glyphIntersectsRegion(glyphBounds(part),bounds)||(cull&&!kanthicFrustum.intersectsObject(part)))continue;
-          let proxy=kanthicFlameProxies.get(part);
-          if(!proxy){proxy=new THREE.Mesh(part.geometry,part.material);proxy.matrixAutoUpdate=false;proxy.frustumCulled=false;proxy.layers.set(KANTHIC_GLYPH_LAYER);kanthicFlameProxies.set(part,proxy);kanthicProxyScene.add(proxy);}
-          proxy.geometry=part.geometry;proxy.material=part.material;proxy.renderOrder=part.renderOrder;
-          proxy.matrix.copy(part.matrixWorld);proxy.matrixWorldNeedsUpdate=true;proxy.visible=true;
-          hideKanthicFlamePart(part);ruinGlowStats.flamesDrawn++;
-        }
-      }
       if(!anchor||kanthicFlameSeen.has(anchor)||light.active===false||!glyphAttachedAndVisible(anchor,scene))continue;
       kanthicFlameSeen.add(anchor);
       if(light.faceGlow)light.sync?.(); // Only the active lich: no scene traversal or per-frame texture work.
@@ -1465,7 +1453,7 @@
       record.hidden=record.mesh.visible!==false;
       if(record.hidden)record.mesh.visible=false; // No base-pass emissive draw, including every off-room glyph.
     }
-    prepareKanthicFlames(scene,bounds,cull);
+    prepareKanthicFlames(scene,bounds,cull,camera);
     if(kanthicProxyScene)kanthicProxyScene.fog=null; // Room-local depth-tested runes and existing emissive flames pierce the black mist.
     if(!hasKanthicEmission()||Number(lightingDeps.getSceneTransAlpha?.())>0){
       restoreKanthicCanvas();
