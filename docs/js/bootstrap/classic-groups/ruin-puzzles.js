@@ -6,7 +6,7 @@
     "js/puzzle-cave-melody.js?v=20261115tierMelody1",
     "js/puzzle-cave-plate-art.js?v=20261110tankanring1",
     "js/ruin-melody-glyph-decal.js?v=20261114ruinCaveParity1",
-    "js/ruin-layer-challenges.js?v=20261126h2b46879",
+    "js/ruin-layer-challenges.js?v=20261128findBlocksCover1",
     "js/ruin-hidden-secrets.js?v=20261122h5fef1bb",
     "js/ruin-room-system.js?v=20261127brazierGlow3",
     "js/ruin-layer-playable.js?v=20261127brazierGlow1",
