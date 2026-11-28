@@ -372,10 +372,9 @@
       flameRoot.name='ruin-fire-flame-'+id;
       flameRoot.position.set(cx-2.3,y+.42,cz);group.add(flameRoot);
       const flameVisual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flameRoot,{
-        scale:.94,rateScale:.8,
+        scale:.94,rateScale:.8,kanthicPuzzleBrazier:true,
       }); // AuthoredFurniture loads campfire_fire from the exact campfire furniture JSON.
       if(flameVisual)flameVisuals.push(flameVisual); // Shared update/dispose lifecycle below remains authoritative.
-      if(options.theme==='kanthic')rec.brazierLights=[{x:cx-2.3,y:y+.42,z:cz,floorY:y,radius:.95,strength:.72,color:[255,155,73],flameAnchor:flameRoot,active:true}]; // Original particles pierce darkness; existing compositor limits real light.
       const frozen=basic(0x9fdaed);
       const ice=body('ruin-fire-ice-seal-'+id,
         new THREE.BoxGeometry(2.3,2.1,.75),frozen,cx+2.1,y+1.18,cz);
@@ -437,7 +436,7 @@
         flame.position.set(px,y+1.42,pz);
         flame.visible=false;
         group.add(flame);
-        const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65}); // Shared campfire emitter palette, lifetime and rise speed.
+        const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65,kanthicPuzzleBrazier:true}); // Shared campfire emitter palette, lifetime and rise speed.
         if(visual)flameVisuals.push(visual); // The cave's existing lifecycle ticks and disposes each torch's authored particles.
         bracket.userData.puzzleCaveSconce=true;
         rec.sconces.push({index,x:px,z:pz,bracket,flame,lit:false}); // The real stone cup is the shared melee/projectile contact surface.
@@ -924,7 +923,6 @@
     rec.dispose=()=>{
       if(rec.disposed)return;
       rec.disposed=true;
-      for(const light of rec.brazierLights||[])light.active=false; // No light survives puzzle teardown.
       rec.releaseMelodyCamera?.(); // Dispose the clue-camera source before its meshes and puzzle are removed.
       for(const remove of linkDisposers)remove();
       if(fireTargetId)fire?.unregisterTarget?.(fireTargetId);
