@@ -75,6 +75,34 @@ transit.manualDoor=true;transit.range=1.5;
 transit.focusBox=transit.owner.box;
 transit.owner.box=new Box3(new Vector3(-.25,3,1.75),new Vector3(.25,5,2.25));
 assert.equal(focusRows([transit]).map(row=>row.kind).join(','),'transitdoor','open doorway retains its closed-slab interaction target');
+// Run the production provider as well as the selector to exercise real range/floor filtering.
+const providerRows=new Function('window','playerWorldPosition','controlWorldPoint','ownerBox','horizontalDistanceToOwner','LADDER_RANGE','nearestOwnerForKind',
+  ruin.slice(ruin.indexOf('  const DOOR_INTERACTION_REACH'),ruin.indexOf('  // Only controls of an already attached rope'))+'return providerRows;')(
+  window,()=>player,(_control,owner)=>owner?.box?.min,owner=>owner.box,()=>0,1.7,()=>null);
+let floor=0, pressed=0;
+const control={kind:'sanctumReturn',object:returnDoor.owner,focusTarget:returnDoor.focusTarget,floorY:0,range:2.3,claimAction1:true,label:'Return to the Ruin',onPress:()=>pressed++};
+window.DevRandomRuin={getInteractionControls:()=>[control],getPlayerGroundSupportY:()=>floor};
+player=new Vector3(0,0,1);
+let offered=providerRows(0);
+assert.equal(offered.length,1,'nearby same-floor door is offered');
+assert.equal(offered[0].inputAction,'action1','existing binding stays intact');
+assert.equal(offered[0].range,1.5,'shared cap applied to actual provider');
+floor=4;
+assert.equal(providerRows(0).length,0,'explicit floor gate prevents stacked-floor activation');
+delete control.floorY;
+assert.equal(providerRows(0).length,0,'legacy door floor inferred from stable bounds');
+floor=0;player=new Vector3(0,0,-1);
+assert.equal(providerRows(0).length,0,'far door is never offered');
+player=new Vector3(0,0,1);
+const liveClaimHandlers=new Function('inRuin','currentRows',extract(ruin,'liveClaimHandlers','syncInputClaims')+'return liveClaimHandlers;')(
+  ()=>true,()=>focusRows(providerRows(0)));
+const handler=liveClaimHandlers(offered[0]);
+ray={origin:new Vector3(1,1,0),direction:new Vector3(0,0,1)};
+handler.onPress();
+assert.equal(pressed,0,'moving ray off the door before dispatch cannot exit');
+ray={origin:new Vector3(0,1,0),direction:new Vector3(0,0,1)};
+handler.onPress();
+assert.equal(pressed,1,'valid original binding activates door once');
 delete window.RangedWeapons;
 assert.equal(kinds(),'ropebrake','missing focus API must fail closed, not fall back to proximity');
 console.log('Ruin manual interaction camera-ray selection: PASS');
