@@ -58,6 +58,18 @@ const nuhongan={speciesId:'nuhongan',gender:'male'};
 near(grips.effectiveToolScaleForTool('kylie','nuhongan','male'),.896);
 near(grips.effectiveToolScaleForTool('kylie','mao-ao','male'),1);
 near(grips.effectiveToolScaleForTool('kylie','engh-sho','male'),1.2);
+near(grips.effectiveToolScaleForTool('kylie_nativeCopper','nuhongan','male'),.896);
+near(grips.effectiveToolScaleForTool('kylie','unknown','male'),1,'unmeasured height uses authored base');
+const kylieGeometry=JSON.stringify(grips.lengthProfileForTool('kylie')); // Scaling must not edit authored shortening geometry.
+const rigScale=windowObject.HobunjiCharacterRigScale;
+windowObject.HobunjiCharacterRigScale={scaleFor:()=>({y:1})};
+near(grips.effectiveToolScaleForTool('kylie','nuhongan','male',.5),.848);
+windowObject.HobunjiCharacterRigScale=rigScale;
+for(const context of ['melee','ranged']){
+  const anchor=grips.authoredPrimaryGripForTool('kylie',context).position;
+  const placed=grips.itemPointToHolder('kylie',anchor,context,nuhongan);
+  for(const axis of ['x','y','z'])near(placed[axis],anchor[axis]);
+}
 const kylieGrip=grips.authoredPrimaryGripForTool('kylie','melee').position;
 for(const axis of ['x','y','z'])near(grips.itemPointToHolder('kylie',kylieGrip,'melee',nuhongan)[axis],kylieGrip[axis]);
 const legacyKylie=grips.clone();
@@ -73,6 +85,7 @@ grips.mutate(d=>{d.tools.kylie.toolScale=.95;d.tools.kylie.heightMultiplier=.1;}
 near(grips.toolScaleForTool('kylie'),.95);
 near(grips.heightMultiplierForTool('kylie'),.1);
 grips.mutate(d=>{d.tools.kylie.toolScale=1;d.tools.kylie.heightMultiplier=.2;});
+assert.equal(JSON.stringify(grips.lengthProfileForTool('kylie')),kylieGeometry,'Kylie migration preserves shortening bands');
 grips.mutate(data=>{delete data.tools.hatchet.lengthProfile;data.tools.hatchet.toolScale=1.2;data.tools.hatchet.heightMultiplier=0;});
 assert.equal(grips.lengthProfileForTool('hatchet'),null,'removing geometry survives migration');
 near(grips.effectiveToolScaleForTool('hatchet','engh-sho','male'),1.2);
@@ -138,3 +151,9 @@ assert.ok(!initial.shafts.bgungku.shorteningBands?.length,'no donor band to copy
 const legacy=JSON.parse(JSON.stringify(initial));delete legacy.donorBandPreset;legacy.shafts.hatchet.shorteningBands=[];foundry.replace(legacy);assert.equal(foundry.getConfig().shafts.hatchet.shorteningBands.length,1);
 const cleared=JSON.parse(JSON.stringify(foundry.getConfig()));cleared.shafts.hatchet.shorteningBands=[];foundry.replace(cleared);assert.equal(foundry.getConfig().shafts.hatchet.shorteningBands.length,0);
 console.log('fixed weapon sizing and matching donor shaft bands: ok');
+// All public game/editor entry points must fetch the same updated shared hand bootstrap.
+const gameVersion=/js\/held-action-animations\.js\?v=([A-Za-z0-9_-]+)/.exec(fs.readFileSync('docs/index.html','utf8'))?.[1];
+assert.ok(gameVersion);
+for(const entry of ['docs/tools/animation-author/index.html','docs/tools/attack-animation-editor/index.html','docs/tools/enemy-loadout-editor/preview.js','docs/tools/omgurku-calibration/index.html']){
+  assert.ok(fs.readFileSync(entry,'utf8').includes('held-action-animations.js?v='+gameVersion),entry+' hand cache parity');
+}
