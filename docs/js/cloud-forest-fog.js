@@ -1127,7 +1127,7 @@
         let visible=true; // Match actual holder/story visibility before creating any light mask.
         for(let node=source.flameAnchor;node;node=node.parent)if(node.visible===false){visible=false;break;}
         if(!visible)continue;
-        if(source.requireScene&&!glyphAttachedAndVisible(source.flameAnchor,lightingDeps.getActiveScene?.()||window.GridTileAccessors?.getActiveScene?.()))continue; // Cached equipment in other scenes must not leave light behind.
+        if(source.requireScene&&!attachedToScene(source.flameAnchor,lightingDeps.getActiveScene?.()||window.GridTileAccessors?.getActiveScene?.()))continue; // Cached equipment in other scenes must not leave light behind.
         const position=source.flameAnchor.getWorldPosition?.(kanthicBrazierPosition);
         const center=position||source; // Legacy/test records can still supply scalar coordinates.
         proximity=source.faceGlow?kanthicBrazierProximity(center,KANTHIC_FACE_LIGHT_FULL,KANTHIC_FACE_LIGHT_END):kanthicBrazierProximity(center);
@@ -1200,6 +1200,7 @@
   let kanthicProxyScene=null,kanthicQuadScene=null,kanthicQuadCamera=null,kanthicTexture=null; // Borrowed geometry/materials and one reusable darkness quad.
   let kanthicCanvas=null,kanthicCanvasVisibility='',kanthicUploadAt=-Infinity,kanthicWidth=0,kanthicHeight=0,kanthicUploadCanvas=null; // Restore the DOM darkness canvas on exit and upload only new paints.
   const kanthicProxyCache=new WeakMap(); // Reuse proxy meshes across room transitions without retaining removed sources.
+  const kanthicPooledSpriteProxies=new WeakMap(); // A recycled mote can reuse its proxy without retaining detached actor graphs.
   const kanthicFlameProxies=new Map(); // Canonical particle draw objects, cached until region/index rebuild.
   const kanthicFlameHidden=[]; // Original particle/halo visibility restored at the end of the render frame.
   const kanthicFlameSeen=new Set(); // A shared fixture may be exposed by more than one owner.
@@ -1258,11 +1259,15 @@
             continue;
           }
         }
+        if(cull&&part.isSprite&&kanthicFrustum.intersectsSprite&&!kanthicFrustum.intersectsSprite(part)){
+          hideKanthicFlamePart(part);ruinGlowStats.flamesCulled++;continue;
+        }
         let proxy=kanthicFlameProxies.get(part);
         if(!proxy){
           const Type=part.isSprite?THREE.Sprite:part.isPoints?THREE.Points:THREE.Mesh;
           if(!Type)continue;
-          proxy=part.isSprite?new Type(part.material):new Type(part.geometry,part.material);
+          proxy=part.isSprite?(kanthicPooledSpriteProxies.get(part)||new Type(part.material)):new Type(part.geometry,part.material);
+          if(part.isSprite)kanthicPooledSpriteProxies.set(part,proxy);
           proxy.matrixAutoUpdate=false;proxy.frustumCulled=false;proxy.layers.set(KANTHIC_GLYPH_LAYER);
           kanthicFlameProxies.set(part,proxy);kanthicProxyScene.add(proxy);
         }
