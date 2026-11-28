@@ -214,6 +214,9 @@
     if(fire.ordinaryFire&&fire.contact?.userData)fire.contact.userData.fireHazard=false;
   }
 
+  function bossFightMusicActive(){
+    return !!(s?.inSanctum&&!s.leavingSanctum&&!s.bossDefeated&&!s.intro&&Number(s.boss?.health)>0&&!s.boss.dead); // Actual encounter ownership, not aggro or reveal.
+  }
   function rotateKanthicFires(owner,dt) {
     if(!owner?.inSanctum||owner.context?.theme!=='kanthic'||!owner.arenaFires?.length)return;
     if(owner.bossDefeated){for(const fire of owner.arenaFires)igniteFire(fire);return;} // Victory permanently stops the rotating darkness ritual.
@@ -607,7 +610,7 @@
       cx:door.group.position.x, cz:door.group.position.z, halfX:DOOR_WIDTH / 2 + .36, halfZ:.34, yaw:door.group.rotation.y, // Deep enough to cover any wall-display footprint it replaced.
     }, null, kit.SCOPE);
     door.control = {
-      kind:'greatDoor', object:door.group, promptRoot:door.group, range:2.3, priority:24, claimAction1:true, touchIcon:'🚪',
+      kind:'greatDoor', object:door.group, promptRoot:door.group, focusTarget:door.passage, floorY, range:2.3, priority:24, claimAction1:true, touchIcon:'🚪',
       label:() => door.state === 'sealed' ? sealedDoorLabel()
         : door.state === 'awake' ? awakeDoorLabel()
         : door.state === 'opening' ? 'The Great Door is opening…'
@@ -643,6 +646,7 @@
     if (!s.bgs && window.Music?.registerFurnitureSfxSource) {
       s.bgs = window.Music.registerFurnitureSfxSource(MAP_ID, door.group.position.x, door.group.position.z, { url:BGS_URL, rangeTiles:16, volume:.8, semitones:DOOR_SEMITONES,
         volumeAt:dist=>{
+          if(bossFightMusicActive())return 0; // The Great Door yields to boss music.
           if(!window.DevRandomRuin?.isPlayerInShaft?.())return Math.max(0,1-dist/16);
           const dy=(Number(window.DevRandomRuin?.getPlayerGroundSupportY?.())||0)-door.group.position.y;
           return Math.max(.014,1/(1+(Math.hypot(dist,dy)/6)**2)); // Quiet but audible anywhere in the shaft, including its upper stories.
@@ -855,7 +859,7 @@
     returnDoor.leaf.visible = false; // Stands open: the way back to the ruin.
     returnDoor.progress = 1;
     returnDoor.control = {
-      kind:'sanctumReturn', object:returnDoor.group, promptRoot:returnDoor.group, range:2.3, priority:20, claimAction1:true, touchIcon:'🚪',
+      kind:'sanctumReturn', object:returnDoor.group, promptRoot:returnDoor.group, focusTarget:returnDoor.passage, floorY:y0, range:2.3, priority:20, claimAction1:true, touchIcon:'🚪',
       label:'Return to the Ruin', onPress:() => leaveSanctum(),
     };
     s.entry = { x:arena.minX + 2.1, z:zc };
@@ -1569,6 +1573,7 @@
     reserve,
     planLayout,
     glyphRegionAt:sanctumGlyphRegionAt,glyphRegionBounds:sanctumGlyphRegionBounds,
+    bossFightMusicActive,
     isFullyLit:()=>!!(s?.context?.theme==='kanthic'&&s.inSanctum&&s.bossDefeated), // Saved victory is authoritative; leaving the sanctum restores shaft darkness.
     igniteAll:() => { for (const brazier of s?.braziers || []) igniteBrazier(brazier); return !!s; }, // Diagnostics.
     enter:() => enterSanctum(),

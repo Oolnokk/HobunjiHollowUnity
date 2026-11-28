@@ -291,7 +291,7 @@
       state.proximityDoor={x:state.center.x,z:state.center.z,y:state.floorY}; // The authored slab's cached threshold drives proximity without Box3 allocations.
       trackBlocker(scope+'-transit-door-'+door.id,panel,()=>state.open<.88);
       solids?.scan(panel,'door',{force:true,enabled:()=>state.open<.88});
-      control({kind:'v50NativeTransitDoor',object:door,promptRoot:door,range:1.9,
+      control({kind:'v50NativeTransitDoor',object:door,promptRoot:door,focusBox:box,range:1.9, // Fixed doorway bounds remain targetable when the slab retracts.
         priority:24,claimAction1:true,touchIcon:'✋',
         available:()=>!host.RuinRoomSystem?.mounted?.(), // Automatic doors need no action prompt, but standalone V50 retains its legacy manual control.
         label:()=>state.target?'Close Stone Door':'Open Stone Door',

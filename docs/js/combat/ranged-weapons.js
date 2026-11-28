@@ -1465,6 +1465,7 @@
       const middle = (interval.enter + interval.exit) / 2;
       nearest = {
         candidate, interval,
+        rayDirection: cameraRay.direction, // Reuse the actual interaction ray for player-relative reach/facing checks.
         distanceWorld: interval.enter * distance,
         point: cameraRay.origin.clone().lerp(rayEnd, middle),
       };

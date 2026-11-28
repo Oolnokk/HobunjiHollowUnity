@@ -10,7 +10,7 @@
     "js/ruin-hidden-secrets.js?v=20261122h5fef1bb",
     "js/ruin-room-system.js?v=20261127brazierGlow3",
     "js/ruin-layer-playable.js?v=20261127brazierGlow1",
-    "js/ruin-v50-native-mechanisms.js?v=20261122hbc5c6e2",
+    "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
     "js/ruin-v50-native-floors.js?v=20261127brazierGlow1",
     "js/ruin-shaft-connector.js?v=20261122hdc72cb7",
     "js/ruin-v50-vestibule.js?v=20261122hbaa8809",

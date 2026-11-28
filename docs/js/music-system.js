@@ -1301,7 +1301,11 @@
     audioDebug('ambient cue stage complete area=' + _ambientCueState.area + ' reason=' + reason, 'cue-stage-end-' + _ambientCueState.area, 0, 'cue');
   }
 
+  function lichFightMusicRequested(area=deps.getCurrentArea()) {
+    return area==='map_i_dev_random_ruin' && window.DevRandomRuinSanctum?.bossFightMusicActive?.()===true;
+  }
   function isCombatMusicRequested() {
+    if(lichFightMusicRequested())return true; // Encounter ownership is authoritative even between aggro ticks.
     // Spearhead's session includes explanations, practice, and the reward choice.
     if (window.CombatTutorial?.active?.()) return true;
     const now = performance.now();
@@ -1348,7 +1352,8 @@
       }
     }
 
-    if (ruinVaultSilencesAmbient(currentArea) || ruinShaftSilencesAmbient(currentArea)) {
+    const lichFight=lichFightMusicRequested(currentArea); // Live fight overrides mechanical silence.
+    if (!lichFight && (ruinVaultSilencesAmbient(currentArea) || ruinShaftSilencesAmbient(currentArea))) {
       const shaftRhythm = ruinShaftSilencesAmbient(currentArea); // Selects the longer musical fade only for the automatic shaft.
       const reason = shaftRhythm ? 'automatic shaft rhythm' : 'Great Door unlocked';
       const fadeMs = shaftRhythm ? musicFadeConfig().songFadeOutMs : musicFadeConfig().interruptFadeMs;
@@ -1376,7 +1381,7 @@
     }
 
     const combatMusicRequested = isCombatMusicRequested(); // Shared music demand keeps tutorial dialogue and pauses on the combat soundtrack.
-    const combatOverrideSuppressed = combatMusicRequested && ambientMusicOwnsSoundtrack(); // Existing exclusiveSoundtrack metadata keeps authored special music authoritative without a second exemption system.
+    const combatOverrideSuppressed = combatMusicRequested && !lichFight && ambientMusicOwnsSoundtrack(); // Existing exclusiveSoundtrack metadata keeps authored special music authoritative without a second exemption system.
     const combatOverrideActive = combatMusicRequested && !combatOverrideSuppressed; // Drives only the music override; gameplay combat state itself is untouched.
     if (combatOverrideActive !== _ambientCueState.combatOverrideActive) {
       _ambientCueState.combatOverrideActive = combatOverrideActive;
@@ -1398,10 +1403,13 @@
     }
 
     if (combatOverrideActive) {
-      if (_ambientCueState.currentCombatBgm && !isAudioEntryEligible(_ambientCueState.currentCombatBgm._musicEntry, currentArea)) {
+      const currentCombatEntry=_ambientCueState.currentCombatBgm?._musicEntry; // Retire previous track when encounter ownership changes.
+      if (_ambientCueState.currentCombatBgm && (!isAudioEntryEligible(currentCombatEntry, currentArea) || (!!currentCombatEntry?.lichFight!==lichFight))) {
         stopMusicSlot('currentCombatBgm', 'combat music conditions expired');
       }
-      const combatTracks = (audioCfg.combatBgm || []).filter(t => t?.url && isAudioEntryEligible(t, currentArea) && !audioUrlFailed(t.url));
+      const bossUrl='assets/audio/music/bgm/bgm_lichfight.m4a'; // User-authored replacement, with existing failed-URL fallback.
+      const combatTracks = lichFight && !audioUrlFailed(bossUrl) ? [{url:bossUrl,loop:true,lichFight:true}]
+        : (audioCfg.combatBgm || []).filter(t => t?.url && isAudioEntryEligible(t, currentArea) && !audioUrlFailed(t.url)).map(t=>lichFight?{...t,lichFight:true}:t);
       if (!_ambientCueState.currentCombatBgm && combatTracks.length && performance.now() >= _ambientCueState.blockUntil) {
         const track = combatTracks[Math.floor(Math.random() * combatTracks.length)];
         const fade = musicFadeConfig();
@@ -1423,7 +1431,8 @@
               && repeatWhileCombat
               && ownsSlot
               && isCombatMusicRequested()
-              && !ambientMusicOwnsSoundtrack()
+              && (!ambientMusicOwnsSoundtrack() || lichFightMusicRequested(liveArea))
+              && (!!track.lichFight===lichFightMusicRequested(liveArea))
               && isAudioEntryEligible(track, liveArea)
               && !audioUrlFailed(track.url)) {
             try { snd.currentTime = 0; } catch {}
