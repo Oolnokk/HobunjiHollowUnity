@@ -1230,6 +1230,19 @@
     const THREE=window.THREE;
     for(const owner of kanthicBrazierProviders)for(const light of window[owner]?.lightSources?.()||EMPTY_LIGHT_LIST){
       const anchor=light.flameAnchor;
+      // Rope art is independent of the brazier's ignition, asset readiness and distance cull.
+      if(light.ropeArt?.length){
+        for(const part of light.ropeArt){
+          if(!glyphAttachedAndVisible(part,scene)||!part.geometry||!part.material)continue;
+          part.updateWorldMatrix?.(true,false);
+          if(!glyphIntersectsRegion(glyphBounds(part),bounds)||(cull&&!kanthicFrustum.intersectsObject(part)))continue;
+          let proxy=kanthicFlameProxies.get(part);
+          if(!proxy){proxy=new THREE.Mesh(part.geometry,part.material);proxy.matrixAutoUpdate=false;proxy.frustumCulled=false;proxy.layers.set(KANTHIC_GLYPH_LAYER);kanthicFlameProxies.set(part,proxy);kanthicProxyScene.add(proxy);}
+          proxy.geometry=part.geometry;proxy.material=part.material;proxy.renderOrder=part.renderOrder;
+          proxy.matrix.copy(part.matrixWorld);proxy.matrixWorldNeedsUpdate=true;proxy.visible=true;
+          hideKanthicFlamePart(part);ruinGlowStats.flamesDrawn++;
+        }
+      }
       if(!anchor||kanthicFlameSeen.has(anchor)||light.active===false||!glyphAttachedAndVisible(anchor,scene))continue;
       kanthicFlameSeen.add(anchor);
       if(light.faceGlow)light.sync?.(); // Only the active lich: no scene traversal or per-frame texture work.
