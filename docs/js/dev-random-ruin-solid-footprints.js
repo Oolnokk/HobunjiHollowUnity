@@ -207,13 +207,16 @@
     }
 
     function addBox(id, box, enabled = null, tag = 'dynamic') {
-      // box: { cx, cz, halfX, halfZ, yaw? } in world units.
+      // box: { cx, cz, halfX, halfZ, yaw?, minY?, maxY? } in world units; the top limit may be a callback for a moving prop.
       const yaw = Number(box.yaw) || 0;
       const fp = {
         cx:Number(box.cx), cz:Number(box.cz),
         ux:Math.cos(yaw), uz:-Math.sin(yaw), vx:Math.sin(yaw), vz:Math.cos(yaw),
         halfU:Math.max(MIN_HALF, Number(box.halfX) || 0), halfV:Math.max(MIN_HALF, Number(box.halfZ) || 0),
-        minY:-Infinity, maxY:Infinity, tag, source:String(id), enabled,
+        minY:Number.isFinite(box.minY)?box.minY:-Infinity,
+        maxY:Number.isFinite(box.maxY)?box.maxY:Infinity,
+        liveMaxY:typeof box.maxY==='function'?box.maxY:null, // Only moving authored boxes need a live top height during explicit-Y queries.
+        tag, source:String(id), enabled,
       };
       return add(fp);
     }
@@ -233,8 +236,8 @@
         if (!bucket) continue;
         for (const fp of bucket) {
           if (!active(fp)) continue;
-          if (worldY != null && (worldY > fp.maxY + half || worldY < fp.minY - half)) continue; // Projectile passing over/under this prop.
           if (x + half < fp.minX || x - half > fp.maxX || z + half < fp.minZ || z - half > fp.maxZ) continue;
+          if (worldY != null && (worldY > (fp.liveMaxY ? fp.liveMaxY() : fp.maxY) + half || worldY < fp.minY - half)) continue; // Explicit height queries clear the current stone top.
           if (boxOverlaps(fp, x, z, half)) return fp;
         }
       }

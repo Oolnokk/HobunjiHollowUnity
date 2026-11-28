@@ -114,7 +114,7 @@
     const anchor=new THREE.Group(); // Reuses the player's campfire_fire emitter, attached to the physical bronze bowl.
     anchor.name='dungeon_fire_authored_campfire';anchor.position.y=.48;anchor.visible=lit;group.add(anchor);
     const flame=window.PersistentGroundFire?.attachCampfireFlame?.(anchor,{
-      scale:.78,rateScale:.62,colorA,colorB,
+      scale:.78,rateScale:.62,colorA,colorB,kanthicPuzzleBrazier:true,
     }); // Theme recolors affect particles but never replace the campfire's authored speed, size or shape.
     if(flame)world?.flames?.push(flame);
     return anchor; // Cleansing braziers keep this hidden until their plasm is burned away.

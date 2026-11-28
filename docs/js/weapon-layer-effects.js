@@ -13,6 +13,13 @@
   const pixelsByImage = new WeakMap(); // Read-only source RGBA scans cached once per PNG.
   const ragCanvases = new WeakMap(); // Source image -> palette-keyed recoloring canvases.
   const sourceMaskCache = new WeakMap(); // Marker/metal pixel matches are read once per PNG+hex, including the editor's animated preview.
+  const torchLights=new Set(),torchLightScratch=[]; // Weak emitter registry avoids retaining cached/dropped weapon roots; reused list for the Kanthic compositor.
+  const weakTorchLights=typeof WeakRef==='function';
+  function lightSources(){
+    torchLightScratch.length=0;
+    for(const entry of torchLights){const light=weakTorchLights?entry.deref():entry;if(!light){torchLights.delete(entry);continue;}if(light.active)torchLightScratch.push(light);}
+    return torchLightScratch;
+  }
   let fireTexture = null; // Shared transparent emitter texture, created only for a head that emits fire.
 
   function hexRgb(hex) {
@@ -346,7 +353,7 @@
       const above = layers[index + 1]?.mesh;
       const renderOrder = spec.frontOfSource === true ? layer.mesh.renderOrder + 0.01
         : layer.mesh.renderOrder + ((above?.renderOrder || layer.mesh.renderOrder + 0.001) - layer.mesh.renderOrder) / 2; // Torch flame over the sprite; flail fire stays behind front hardware.
-      emitters.push({
+      const fx={
         config: spec, sourceLayer: layer.config, sourceMesh: layer.mesh, image: pix, sources,
         sourceFallback: !markedSources.length, // Mobile diagnostics distinguish a rescued torch emitter from its marker-driven staff counterpart.
         clusters, anchors, visualScale, // Geometric per-tip parent scaling matches the flail-head transform.
@@ -357,7 +364,15 @@
         inverseWorld: spec.worldRise === true ? new THREE.Matrix4() : null, // Reprojects motes through the rendered, stance-corrected matrix.
         worldScale: spec.worldRise === true ? new THREE.Vector3() : null, // Capture parent/visual scale at emission, without changing world-up direction.
         texture: createFireTexture(THREE),
-      });
+      };
+      if(state.itemKey==='torch'||spec.litOnly){
+        const tip=new THREE.Group(); // Real authored wick centroid, not the grip or actor center.
+        tip.position.set((sources.reduce((sum,p)=>sum+p%pix.width,0)/sources.length+.5-pix.width/2+off.x)*unit,(pix.height/2-sources.reduce((sum,p)=>sum+Math.floor(p/pix.width),0)/sources.length-.5-off.y)*unit,0);
+        group.add(tip);
+        fx.kanthicLight={flameAnchor:tip,particles:fx.particles,radius:.95,strength:.72,color:[255,155,73],active:false,requireScene:true};
+        fx.kanthicLightRef=weakTorchLights?new WeakRef(fx.kanthicLight):fx.kanthicLight;torchLights.add(fx.kanthicLightRef);
+      }
+      emitters.push(fx);
     });
     state.fireEmitters = [...(state.fireEmitters || []), ...emitters]; // Keep emitters belonging to earlier rigid-weapon or flail-head stacks alive until shared teardown.
   }
@@ -388,7 +403,8 @@
     if (!state.fireEmitters?.length) return;
     const THREE = state.THREE;
     for (const fx of state.fireEmitters) {
-      const torchLit = !fx.config.litOnly || window.AdventuringTools?.isLit?.() === true;
+      const torchLit = !fx.config.litOnly || (typeof state.originalOptions?.isTorchLit==='function'?state.originalOptions.isTorchLit()===true:window.AdventuringTools?.isLit?.() === true); // Actor-specific providers can supply their own ignition state.
+      if(fx.kanthicLight)fx.kanthicLight.active=torchLit;
       if (fx.config.litOnly) updateIgnitionCloth(fx, torchLit, dt);
       if (!torchLit) {
         for (const particle of fx.particles) {
@@ -493,6 +509,7 @@
   function dispose(state) {
     if (!state.fireEmitters) return;
     for (const fx of state.fireEmitters) {
+      if(fx.kanthicLight){fx.kanthicLight.active=false;torchLights.delete(fx.kanthicLightRef);} // Explicit teardown also works on browsers without WeakRef.
       for (const particle of fx.particles) particle.sprite.material?.dispose?.(); // Per-tip child groups must not hide materials from teardown.
       for (const sprite of fx.pool) sprite.material?.dispose?.();
       fx.group.parent?.remove?.(fx.group);
@@ -503,7 +520,7 @@
   }
 
   global.HobunjiLayeredWeaponEffects = Object.freeze({
-    registerLayer, activateHead, activateStatic, refreshMetal, stepFire, dispose,
+    registerLayer, activateHead, activateStatic, refreshMetal, stepFire, dispose, lightSources,
     visibleMetalTargets, sourcePixels, recolorMarker, coveredByUpperLayers, fireClusters,
   });
 })(window);

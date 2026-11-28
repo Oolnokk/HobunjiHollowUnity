@@ -120,7 +120,7 @@
     }
     return {roomId:room.id,exposedWallEdges:exposed,missingWallEdges:missing,ok:missing===0};
   }
-  function makeShell({room,THREE,Faces,parent,material,supportedCells,grid,CG}){
+  function makeShell({room,THREE,Faces,parent,material,supportedCells,grid,CG,partitionRoot=null,wallMaterial=material}){
     const audit=floorAudit(room,supportedCells); // Published by the owner; missing walkable support is a hard generation error.
     if(!audit.ok)throw new Error('Ruin room '+room.id+' has '+audit.missingFloorTiles+' missing floor tiles');
     if(!THREE?.Mesh||!Faces?.buildQuads||!Faces?.toGeometry)return {audit,meshes:[]}; // Headless fixtures can audit without a renderer.
@@ -140,15 +140,23 @@
     const runs=[{along:e.across,line:e.line,from:e.lo,to:e.centre-1},
       {along:e.across,line:e.line,from:e.centre+2,to:e.hi}]
       .filter(run=>run.to>run.from);
-    const wall=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildEdgeWallQuads(runs,{
-      y0:room.y,y1:room.y+WALL_HEIGHT,thickness:.14,patch:{h:6,v:6},
-    })),material);
-    wall.name='ruin-room-entry-partition-'+room.id;
-    wall.userData.ruinRoomId=room.id;
-    parent.add(wall);
+    const wallOptions={y0:room.y,y1:room.y+WALL_HEIGHT,thickness:.14,patch:{h:6,v:6}};
+    // A pattern atlas must have one facing direction; opposite sides of a thin partition cannot share it.
+    const faces=partitionRoot?runs.flatMap(run=>[1,-1].map(side=>[{...run,side}])):[runs];
+    if(!faces.length)faces.push([]); // Retain the shell's original partition handle even for an empty opening.
+    const walls=faces.map((face,index)=>{
+      const mesh=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildEdgeWallQuads(face,wallOptions)),wallMaterial);
+      mesh.name=index===0?'ruin-room-entry-partition-'+room.id:'ruin-wing-partition-wall';
+      mesh.userData.ruinRoomId=room.id;
+      if(partitionRoot)mesh.userData.ruinOrientationWall=true; // Explicit structural eligibility overrides the floor ID in the name.
+      (partitionRoot||parent).add(mesh);
+      return mesh;
+    });
+    const wall=walls[0]; // Preserve the existing shell/door/collision contract.
     if(Faces.buildEdgeCapQuads&&runs.length){ // The partition's ends are its doorway jambs: cap them so they are not open slits.
       const ends=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildEdgeCapQuads(runs,{y0:room.y,y1:room.y+WALL_HEIGHT,thickness:.14})),material);
       ends.name='ruin-room-partition-jambs-'+room.id;ends.userData.ruinRoomId=room.id;
+      if(partitionRoot)ends.userData.ruinNoPattern=true; // Thin end caps remain plain; only navigable wall faces get atlases.
       wall.add(ends); // Child of the partition: shares its material, visibility and disposal.
     }
     if(grid?.set&&CG?.KIND){
@@ -157,7 +165,7 @@
         for(let level=0;level<Math.min(4,grid.levels||4);level++)grid.set(c,r,level,CG.KIND.SOLID);
       }
     }
-    return {audit,meshes:[roof,wall]};
+    return {audit,meshes:[roof,wall],patternFaces:partitionRoot?walls.length:0};
   }
 
   function doorNear(player,door,wasOpen=false,playerY=player?.y){

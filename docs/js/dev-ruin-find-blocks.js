@@ -44,6 +44,8 @@
     let bombTargetSignal=null,bombTargetFlash=0; // The reusable projectile switch briefly glows when it requests a bomb.
     let sourceFlameVisual=null,sourceBowl=null,sourceFireContact=null; // The emitter, bowl and collision-only ignition target are scoped to this room.
     const fire=root.DungeonFire,bombs=root.HronalWitchBombs;
+    const solidRecords=[]; // Shared authored stone dimensions for wing movement, projectile cover and glyph placement.
+    let removeWingCover=null; // Chamber-owned AreaFootprintBlockers registration, removed on every teardown.
     const alive=()=>!disposed&&isActive();
     const mat=(color,emissive=0,surface='carved')=>{
       // All block bodies, pressure plates, stairs, stone pillars, gates and rune insets use the same carved_smooth.png material as the rest of the dungeon.
@@ -66,29 +68,55 @@
       newMesh(name,new THREE.BoxGeometry(w,h,d),mat(color,emissive,surface),x,bottom+h*.5,z,parent);
     const cylinder=(name,x,z,bottom,rad,h,color)=>
       newMesh(name,new THREE.CylinderGeometry(rad,rad,h,12),mat(color),x,bottom+h*.5,z);
-    const stonePresent=()=>{
-      if(disposed)return false;
-      const height=Number(game.getPlayerGroundSupportY?.()); // Unqualified blocker probes must not project an upper-story column into an inactive lower story.
-      return !kit.registerBlocker||!Number.isFinite(height)||Math.abs(height-floorY)<4.5;
-    }; // Structural stone remains physically present even after its associated stage is solved.
-    const solid=(name,x,z,halfX,halfZ,enabled=stonePresent)=>{
+    const playerFeet=()=>{
+      const height=game.getPlayerGroundSupportY?.();
+      if(Number.isFinite(height))return height;
+      const y=kit.playerY?.()??kit.playerWorld?.()?.y;
+      return Number.isFinite(y)?y:null;
+    }; // Unqualified movement probes use the current actor's story, never another stacked floor.
+    const overlapsStone=(stone,x,z,pad)=>Math.abs(x-stone.x)<=stone.halfX+pad&&Math.abs(z-stone.z)<=stone.halfZ+pad;
+    const stoneTop=stone=>floorY+(typeof stone.height==='function'?stone.height():stone.height);
+    const solid=(name,x,z,halfX,halfZ,height,enabled=()=>!disposed)=>{
+      const stone={name,x,z,halfX,halfZ,height,enabled}; // Single authored bounds record; the sinking tower supplies its live height.
+      solidRecords.push(stone);
       if(kit.registerBlocker){
-        // Stacked wing stories need height-aware obstacles. V50's ordinary footprint registry samples only the entry level.
+        // DynamicSurfaces still owns sliding-block and support-related queries in the wing.
         kit.registerBlocker({
           id:id+'-'+name,
           bounds:{minX:x-halfX,maxX:x+halfX,minZ:z-halfZ,maxZ:z+halfZ},
           enabled,
           blocksAt:(px,pz,_actorHeight,_record,radius,query)=>{
-            const worldY=Number(query?.worldY??query?.y??query?.floorY);
-            if(Number.isFinite(worldY)&&(worldY<floorY-.35||worldY>floorY+3.5))return false;
+            const worldY=query?.worldY??query?.y??query?.floorY??playerFeet();
             const pad=Math.max(0,Number(radius)||0);
-            return Math.abs(px-x)<=halfX+pad&&Math.abs(pz-z)<=halfZ+pad;
+            if(!Number.isFinite(worldY)||worldY<floorY-.35||worldY>=stoneTop(stone)-.05)return false; // Foot-height queries clear a tower's walkable top and never depend on another actor's story.
+            return overlapsStone(stone,px,pz,pad);
           }
         });
         return true;
       }
-      return occupancy.addSolidBox(id+'-'+name,{cx:x,cz:z,halfX,halfZ},enabled,solidOwner);
-    }; // Solo still uses its canonical footprint registry; layered stories use per-floor DynamicSurfaces blockers.
+      return occupancy.addSolidBox(id+'-'+name,{cx:x,cz:z,halfX,halfZ,minY:floorY,
+        maxY:typeof height==='function'?()=>stoneTop(stone):floorY+height},enabled,solidOwner);
+    };
+    function registerWingCover(){
+      if(!kit.registerBlocker)return; // The standalone lab already uses the entry occupancy's footprint provider.
+      const footprint=root.AreaFootprintBlockers;
+      if(!footprint?.register)throw new Error('Find the Blocks wing requires physical area footprints.');
+      const minX=Math.min(...solidRecords.map(s=>s.x-s.halfX)),maxX=Math.max(...solidRecords.map(s=>s.x+s.halfX));
+      const minZ=Math.min(...solidRecords.map(s=>s.z-s.halfZ)),maxZ=Math.max(...solidRecords.map(s=>s.z+s.halfZ)); // Bake a chamber broad phase; distant probes do not inspect any stone or sample player height.
+      removeWingCover=footprint.register(solidOwner,{area:MAP_ID,enabled:()=>!disposed,
+        blocksBox:(x,z,half,worldY)=>{
+          if(x+half<minX||x-half>maxX||z+half<minZ||z-half>maxZ)return false;
+          const shot=Number.isFinite(worldY);
+          const feet=shot?worldY:playerFeet(); // Explicit projectile heights must not depend on the player's current floor.
+          if(!Number.isFinite(feet))return false;
+          for(const stone of solidRecords){
+            if(!stone.enabled()||!overlapsStone(stone,x,z,half))continue;
+            const top=stoneTop(stone);
+            if(shot?feet+half>=floorY-.01&&feet-half<=top:feet>=floorY-.35&&feet<top-.05)return true;
+          }
+          return false;
+        }});
+    } // Ordinary player movement, dodges and ranged sweeps all consult this exact, height-aware provider.
     const control=record=>{controls.push(record);if(kit.addControl)kit.addControl(record);else kit.state.controls.push(record);return record;};
     const support=(name,x,z,w,d,topY,enabled=()=>alive())=>kit.registerSurface({
       id:id+'-'+name,bounds:{minX:x-w*.5,maxX:x+w*.5,minZ:z-d*.5,maxZ:z+d*.5},
@@ -143,7 +171,7 @@
       const flameRoot=new THREE.Group(); // Campfire emitter replaces the old solid flame cone.
       flameRoot.name='find-blocks-brazier-campfire';
       flameRoot.position.y=.32;source.add(flameRoot);
-      sourceFlameVisual=root.PersistentGroundFire?.attachCampfireFlame?.(flameRoot,{scale:.84,rateScale:.68})||null;
+      sourceFlameVisual=root.PersistentGroundFire?.attachCampfireFlame?.(flameRoot,{scale:.84,rateScale:.68,kanthicPuzzleBrazier:true})||null;
       sourceBowl=source;
       return {bowl:source,flame:flameRoot};
     }
@@ -179,7 +207,11 @@
       if(netVariant==='fire')registerBurn('net',hit,release);
       else{
         netChallenge=root.RuinLayerChallenges?.compose?.({
-          THREE,parent:group,room:{x:cx-offset-1.5,z:cz-3.5,w:3,d:3},y:floorY,
+          THREE,parent:group,room:{x:cx-offset-1.5-(netVariant==='glyphs'?1.25:0),z:cz-3.5,w:3,d:3},y:floorY,
+          glyphClearance:netVariant==='glyphs'?{
+            room,obstacles:solidRecords.map(stone=>({minX:stone.x-stone.halfX,maxX:stone.x+stone.halfX,
+              minZ:stone.z-stone.halfZ,maxZ:stone.z+stone.halfZ}))
+          }:null, // Reserve a clear shooting approach around the nested niche pillars, outside ordinary stone columns.
           id:id+'-net-challenge',kind:netVariant==='glyphs'?'glyphObelisk'
             :netVariant==='movingTargets'?'ceilingRailTargets':'timedMelody',
           mapId:MAP_ID,isActive:alive,onSolved:release,
@@ -238,10 +270,10 @@
       path.forEach(([sx,sz],i)=>{
         const topY=floorY+stairRise*(i+1);
         cube('find-blocks-winding-step-'+i,sx,sz,floorY,.92,topY-floorY,.92,COLOR.stone);
-        support('winding-step-'+i,sx,sz,.92,.92,topY);
+        support('winding-step-'+i,sx,sz,.92,.92,topY,()=>!disposed);
       });
       cube('find-blocks-high-platform',x,z,floorY,2.2,top-floorY,2.2,COLOR.stone);
-      support('climb-dais',x,z,2.2,2.2,top);
+      support('climb-dais',x,z,2.2,2.2,top,()=>!disposed);
       return block;
     }
     function pillarSource(){
@@ -250,8 +282,8 @@
       block.mesh.userData.findBlocksCanDrop=false;
       const stone=cube('find-blocks-tall-pillar',x,z,floorY,1.9,pillarHeight,1.9,
         variant==='witchBomb'?0x5f554c:COLOR.stone,variant==='witchBomb'?0x622600:0);
-      solid('tower',x,z,.95,.95,()=>alive()&&!pillarBroken&&pillarHeight>.16);
-      support('tower-top',x,z,1.9,1.9,()=>floorY+pillarHeight,()=>alive()&&!pillarBroken&&pillarHeight>.1);
+      solid('tower',x,z,.95,.95,()=>pillarHeight,()=>!disposed&&!pillarBroken&&pillarHeight>.16);
+      support('tower-top',x,z,1.9,1.9,()=>floorY+pillarHeight,()=>!disposed&&!pillarBroken&&pillarHeight>.1);
       const triggerSink=()=>{
         if(!alive()||sinking||pillarLowered||pillarBroken)return false;
         sinking=true;
@@ -277,7 +309,7 @@
         const locations=[[cx+1,cz+3],[cx+3,cz+1],[cx+5,cz+1]];
         locations.forEach(([px,pz],index)=>{
           const column=cube('find-blocks-target-pillar-'+index,px,pz,floorY,.95,1.75,.95,COLOR.stone);
-          solid('target-pillar-'+index,px,pz,.47,.47);
+          solid('target-pillar-'+index,px,pz,.475,.475,1.75);
           const alongX=Math.abs(px-cx)>=Math.abs(pz-cz); // Aimable face points toward the central floor, not into the opaque stone column.
           const faceX=alongX?px+Math.sign(cx-px)*.535:px;
           const faceZ=alongX?pz:pz+Math.sign(cz-pz)*.535;
@@ -337,7 +369,7 @@
         disposers.push(()=>bombs.unregisterDispenser(MAP_ID,tubeId));
         const targetX=bx+1.25,targetZ=bz-.65; // Separate switch beside the tube, aimed toward the open chamber.
         cube('find-blocks-bomb-target-pedestal',targetX,targetZ,floorY,.66,.95,.66,COLOR.stone);
-        solid('bomb-target-pedestal',targetX,targetZ,.31,.31);
+        solid('bomb-target-pedestal',targetX,targetZ,.33,.33,.95);
         const marker=cube('find-blocks-bomb-projectile-target',targetX,targetZ-.375,floorY+.61,
           .56,.56,.12,COLOR.stone);
         bombTargetSignal=root.FurniturePatternSurfaces?.attachStoneSignal?.(marker,{
@@ -375,7 +407,7 @@
     function ordinaryPillars(){
       for(const [n,x,z] of [[0,cx-3,cz-.5],[1,cx+3,cz-.5],[2,cx+.5,cz+4]]){
         cube('find-blocks-blocker-'+n,x,z,floorY,.94,2.05,.94,COLOR.stone);
-        solid('normal-pillar-'+n,x,z,.46,.46);
+        solid('normal-pillar-'+n,x,z,.47,.47,2.05);
       }
     }
     function releaseControls(){
@@ -394,7 +426,7 @@
     const gateX=cx,gateZ=room.z+room.d-1.1; // The far-side sealed doorway visibly rises on completion.
     const gate=options.showGate===false?null:cube('find-blocks-gate',gateX,gateZ,floorY,2.2,2.9,.3,COLOR.stone);
     const gateStart=gate?.position.y??0; // Layered wings already own a progression gate; never add a duplicate slab.
-    if(gate)solid('gate',gateX,gateZ,1.1,.18,()=>alive()&&!solved);
+    if(gate)solid('gate',gateX,gateZ,1.1,.18,2.9,()=>alive()&&!solved);
 
     function teardown(){
       if(disposed)return;
@@ -406,6 +438,7 @@
       sourceFlameVisual?.dispose?.();sourceFlameVisual=null;sourceBowl=null;sourceFireContact=null; // Release every owned source reference on exit or partial failure.
       releaseControls();
       for(const block of blocks)game.unregisterLabPushBlock?.(block.mesh); // Release native V50 block collision and interactions, including partially installed rooms.
+      removeWingCover?.();removeWingCover=null;
       occupancy?.clearSolids?.(solidOwner);
       kit.disposeObject(group);
     }
@@ -417,6 +450,7 @@
       iceSource();
       climbingSource();
       pillarSource();
+      registerWingCover();
     }catch(error){
       try{teardown();}catch(cleanupError){root.console?.warn?.('[Find the Blocks] partial setup cleanup failed',cleanupError);}
       throw error; // Never leave a half-generated chamber registered as a playable stage.
@@ -507,6 +541,7 @@
         blocks:blocks.map(b=>({name:b.name,phase:b.phase,x:b.mesh.position.x,z:b.mesh.position.z,
           y:b.mesh.position.y,available:b.mesh.userData.findBlocksAvailable})),
         targets:targets.map(t=>({id:t.id,hit:t.active})),pillarHeight,
+        stoneCover:{count:solidRecords.length,wingRegistered:!!removeWingCover}, // Copyable mobile diagnostics for the actual collision registration.
         melody:melody?{notes:melody.notes?.slice(),attempts:melody.attempts,
           heardNotes:melody.heardNotes?.slice(),inscription:melody.inscription?.diagnostics?.()}:null, // Mobile snapshot reveals manual input and plate-visible carved notes.
         iceMelt,fireReady:!!fire,sourceFireHazard:sourceFireContact?.userData?.fireHazard===true,witchBombReady:!!bombs,

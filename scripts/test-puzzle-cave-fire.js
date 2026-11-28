@@ -60,6 +60,26 @@ assert.equal(fire.debugSnapshot().tileCount,17);
 assert(fire.extinguishTile({area,x:5,z:7,y:3}));
 assert(fire.isBurningTile({area,x:5,z:7,y:0}));
 fire.clear();
+
+// Both ignition orders must share damage without extending ordinary plasm cleansing.
+const overlapTile={area,x:5.5,z:7.5,y:0,radius:.3};
+const ordinary={...overlapTile,seconds:.6,source:'adventuringTorch'};
+const magical={...overlapTile,seconds:1.4,source:'lich-magic'};
+target.physicalFeetY=0;
+for(const pair of [[ordinary,magical],[magical,ordinary]]){
+  const start=burnCount;
+  for(const ignition of pair)assert(fire.ignite(ignition));
+  assert.equal(fire.debugSnapshot().tileCount,1,'overlapping fire owns one cell');
+  assert.equal(fire.plasmFireSources(area,null,null,64,0).length,1,'ordinary flame still cleanses plasm');
+  fire.update(.36);
+  assert.equal(burnCount,start+1,'one damage tick for overlapping ordinary and magical fire');
+  fire.update(.36);
+  assert.equal(burnCount,start+2,'magical fire keeps dealing damage after ordinary expiry');
+  assert.equal(fire.plasmFireSources(area,null,null,64,0).length,0,'cleansing stops at ordinary expiry');
+  assert(!fire.extinguishTile({...overlapTile,y:3}),'water on a different story must not extinguish the cell');
+  assert(fire.extinguishTile(overlapTile),'water can extinguish the remaining tile fire');
+}
+
 // Visual regression: the same authored campfire particle definition must drive a broad
 // flame-shattercask patch, not the old cone meshes and translucent cylinder.
 class Group {
