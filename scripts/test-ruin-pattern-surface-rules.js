@@ -96,6 +96,11 @@ const engravings=mesh=>mesh.children.filter(c=>c.userData.furniturePattern);
   assert.equal(engravings(roof)[0].material.side,THREE.FrontSide,'no ceiling artwork is visible through the back');
   assert.equal(engravings(roof)[0].userData.furniturePattern.scale,6,'ceiling tile is 1.5 times the wall tile');
   assert.equal(engravings(plainRoof).length,0,'non-Kanthic roofs remain plain');
+  const ROT_X_90=[1,0,0,0, 0,0,1,0, 0,-1,0,0, 0,3,0,1]; // V50 plane faces +Z locally, -Y after rotation.
+  const rotatedRoof=meshOf('ruin-room-ceiling-rotated',quad(8,6),ROT_X_90);rotatedRoof.userData.ruinCeilingPattern=true;root.add(rotatedRoof);
+  S.decorateRuin(rotatedRoof,7);
+  assert.equal(engravings(rotatedRoof).length,1,'rotated XY roof uses its world-space underside region');
+  assert.equal(engravings(rotatedRoof)[0].geometry.getAttribute('position').count,6);
   const types=root.userData.ruinPatternTypes;
   assert.equal(engravings(wall).length,1,'flat wall face is patterned');
   assert.equal(engravings(wall)[0].userData.furniturePattern.scale,4,'default tile 4');
