@@ -88,7 +88,7 @@
       THREE, headRoot, headParts: [], itemKey: 'ruinRopeTorch', materialLayers: [],
       resolveAsset: path => path, masteryLevel: () => 5,
     }; // The existing fire runtime only needs these fields; no tool inventory or combat assembly is created.
-    const light={x:0,y:0,z:0,floorY:0,floorTolerance:2,radius:0.78,strength:0.32,color:[255,154,82],active:false,flameAnchor:headRoot,flameHalo:aura,requireScene:true,particleEmitters:[]}; // The head illuminates its own grip, never the whole shaft.
+    const light={x:0,y:0,z:0,floorY:0,floorTolerance:2,radius:0.78,strength:0.32,color:[255,154,82],active:false,flameAnchor:headRoot,flameHalo:aura,requireScene:true,particleEmitters:[],ropeHeadParts:state.headParts}; // Replay only authored head planes and live fire, never the broad aura. // The head illuminates its own grip, never the whole shaft.
     activeLights.push(light);
     const torch = { root, marker, aura, facingRoot, headRoot, state, light, ready: false, disposed: false, wasVisible: false, phase: Math.random() * Math.PI * 2 };
     active.add(torch);
