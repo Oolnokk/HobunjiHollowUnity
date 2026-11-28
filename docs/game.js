@@ -32746,6 +32746,7 @@
           return plane.localToWorld(new THREE.Vector3(0,(Number(plane.geometry?.parameters?.height)||.4)*.48,0)); // Upper mouth of the temporary jar PNG.
         },
         getAim:origin=>origin&&currentPlayerPerspectiveDirection(origin),
+        getAimRay:()=>currentPlayerAimRay()||currentPlayerInteractionRay(), // Exact reticle ray for small exposed liquid surfaces.
         isWaterTile:t=>WATERWAY_TYPES.has(window.GridTileAccessors.getActiveGrid()?.[t.z]?.[t.x]?.type)&&Math.abs(activeSurfaceYAtWorld(t.x+.5,t.z+.5)-t.y)<=.35, // A bridge over a river is not a water source.
         saveState:state=>window.CharacterMetaSave?.update?.(ch=>{ch.adventuringJug=state;}),
         refresh:refreshActionBar,toast:showToast,

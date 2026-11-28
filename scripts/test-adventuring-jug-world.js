@@ -26,6 +26,7 @@ class Raycaster{
 }
 const p={health:50,dodging:false},enemy={health:50},undead={health:50,isMinion:true},upper={health:50},outside={health:50};
 let area='ruin',scene=new Obj(),held=true,water=true,wall=false,mouth=new V(.5,1,.5),floor=0,save=[],wet=[],plasm=[],heal=[],hurt=[],doused=0,accepted=0;
+let aimRay=null;
 let aim=new V(0,-1,0); // Mutable direction exercises both vertical and angled reticle targeting.
 const actors=[p,enemy,undead,upper,outside];
 const position=a=>({area:a===outside?'farm':area,x:.5,z:.5,y:a===upper?3:floor});
@@ -41,7 +42,7 @@ const window={
 const context=vm.createContext({window,console});
 for(const file of ['adventuring-jug.js','adventuring-jug-world.js'])vm.runInContext(fs.readFileSync('docs/js/'+file,'utf8'),context);
 const jug=window.AdventuringJug;
-jug.init({tileSize:64,getPlayer:()=>p,getArea:()=>area,getScene:()=>scene,isHolding:()=>held,getMouth:()=>mouth,getAim:()=>aim,isWaterTile:()=>water,
+jug.init({tileSize:64,getPlayer:()=>p,getArea:()=>area,getScene:()=>scene,isHolding:()=>held,getMouth:()=>mouth,getAim:()=>aim,getAimRay:()=>aimRay,isWaterTile:()=>water,
   saveState:s=>save.push(s),actorsInArea:()=>actors,actorTile:position,actorArea:a=>position(a).area,dodgeSupportY:()=>floor,canEscape:()=>true});
 function perform(action){
   if(!jug.use(action))return false;
@@ -53,9 +54,10 @@ function perform(action){
 }
 // A ruin basin's tagged water surface is a real source even without river terrain.
 water=false;const waterBasin=new Obj();waterBasin.userData.adventuringLiquidSource='water';waterBasin.testY=.8;scene.add(waterBasin);
+aim=new V(1,0,0);aimRay={origin:new V(.5,3,.5),direction:new V(0,-1,0)}; // Fixed-distance aim misses; exact reticle ray selects the water opening.
 assert(perform('jug_pour'),'marked basin surface fills ordinary water');
 assert.equal(jug.debug().liquid,'water');assert.equal(jug.debug().units,12);
-scene.remove(waterBasin);jug.restore(p,{liquid:null,units:0});water=true;
+scene.remove(waterBasin);aimRay=null;aim=new V(0,-1,0);jug.restore(p,{liquid:null,units:0});water=true;
 assert(perform('jug_pour'),'ordinary source fills jug');
 assert.equal(jug.debug().units,12);
 assert.equal(perform('jug_pour'),false,'full refill is not a pour');

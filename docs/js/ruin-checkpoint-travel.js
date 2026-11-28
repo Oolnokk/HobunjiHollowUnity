@@ -160,7 +160,7 @@
     if(waterBasins){
       // Checkpoints and existing wing/native challenges are all mounted first.
       const free=waterApi.reservations(rec.scene,THREE,ruin.controls);
-      const clear=(x,z,y)=>free(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.49,y+.35)
+      const clear=(x,z,y)=>free(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.42,y+.35)
         &&![...records.values()].some(r=>Math.abs(r.at.y-y)<.8&&Math.hypot(r.at.x-x,r.at.z-z)<1.35);
       for(const floor of plan.floors)for(const wing of floor.wings||[]){
         for(const room of wing.rooms||[]){
@@ -169,7 +169,7 @@
         }
       }
       for(const record of ruin.nativeV50Runtime?.records||[]){
-        const rooms=[...(record.analysis?.stages||[]),record.analysis?.goalRoom].filter(Boolean);
+        const rooms=record.meta?.rooms?.length?record.meta.rooms:[...(record.analysis?.stages||[]),record.analysis?.goalRoom].filter(Boolean);
         for(const native of rooms){
           const room=root.RuinV50NativeFloors?.nativeRoom?.(native,record.place);if(!room)continue;
           waterBasins.room(group,{bounds:waterApi.roomBounds(room),seed:ruin.seed,id:'native-'+record.floor+'-'+room.id,
@@ -311,7 +311,7 @@
         const x=site.x+t.x*sign*(width/2+.8),z=site.z+t.z*sign*(width/2+.8);
         const at=point(x+n.x*1.35,z+n.z*1.35,y);
         if(!floorCanStand(at.x,at.z,y))continue;
-        const basinAt=waterBasins?waterApi.oppositeDoorPoint(site,width,sign,(x,z,y)=>floorCanStand(x,z,y)&&free(x,z,y)&&waterBasins.clear(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.49,y+.35)):null;
+        const basinAt=waterBasins?waterApi.oppositeDoorPoint(site,width,sign,(x,z,y)=>waterApi.supportedFootprint(x,z,y,(px,pz)=>floorCanStand(px,pz,y)?y:null)&&free(x,z,y)&&waterBasins.clear(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.42,y+.35)):null;
         choices.push({x,z,at,basinAt}); // Evaluate both sides before committing the wall fixture.
       }
       if(waterBasins)choices.sort((a,b)=>Number(!!b.basinAt)-Number(!!a.basinAt));

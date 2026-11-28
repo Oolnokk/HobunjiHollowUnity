@@ -1436,10 +1436,11 @@
         s.waterBasins?.room(kit.group(),{bounds:kit.roomBounds(context.meta,room),seed:context.seed,id:'base-'+room.id,
           supportY:(x,z)=>{
             if(!context.floorSet?.has(Math.floor(x)+','+Math.floor(z)))return null;
-            const y=window.DynamicSurfaces?.sampleSupport?.(x,z,{minY:nominal-.25,maxY:nominal+.25,pad:.02})?.y;
+            const sample=window.DynamicSurfaces?.sampleSupport?.(x,z,{scope:context.floorScope,minY:nominal-8,maxY:nominal+8,pad:0});
+            const y=String(sample?.id||'').startsWith('devruin-floor-')?sample.y:null; // Only the actual static native floor, not moving mechanisms or another story.
             return Number.isFinite(y)?y:null; // No unsupported pit, elevated moving deck, or overlapping story.
           },
-          clear:(x,z,y)=>free(x,z,y)&&!window.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.49,y+.35)});
+          clear:(x,z,y)=>free(x,z,y)&&!window.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.42,y+.35)});
       }
     }
     if(s.bossDefeated&&s.rearDoor){

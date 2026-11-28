@@ -4,8 +4,8 @@
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RuinWaterBasins=api;
 })(typeof self!=='undefined'?self:globalThis,function(root){
   'use strict';
-  const RADIUS=.38,MAP_ID='map_i_dev_random_ruin'; // Basin fits within one floor tile.
-  const enabled=ruin=>ruin?.theme==='hronal'&&ruin.hachutu!==true;
+  const RADIUS=.38,CLEARANCE=.42,MAP_ID='map_i_dev_random_ruin'; // Basin fits within one floor tile.
+  const enabled=ruin=>ruin?.theme==='hronal'&&ruin.hachutu!==true&&ruin.storyVault!==true;
   function hash(seed,id){let h=(Number(seed)||0)^0x6bc3a91;for(const c of String(id))h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;}
   function cornerCandidates(b,seed,id){
     if(!b||![b.minX,b.maxX,b.minZ,b.maxZ].every(Number.isFinite)||b.maxX-b.minX<2.5||b.maxZ-b.minZ<2.5)return [];
@@ -25,7 +25,7 @@
     if(!force&&hash(seed,id+'-water')%100>=67)return null; // Roughly two thirds of eligible chambers.
     for(const at of cornerCandidates(bounds,seed,id)){
       const y=supportY?.(at.x,at.z);
-      if(Number.isFinite(y)&&clear?.(at.x,at.z,y)!==false)return {...at,y};
+      if(Number.isFinite(y)&&supportedFootprint(at.x,at.z,y,supportY)&&clear?.(at.x,at.z,y)!==false)return {...at,y};
     }
     return null;
   }
@@ -52,21 +52,33 @@
     if(!scene?.traverse||!THREE?.Box3)return ()=>true;
     scene.updateMatrixWorld?.(true);
     scene.traverse(mesh=>{
-      if(!mesh.isMesh||mesh.isInstancedMesh||!mesh.geometry)return;
+      if(!mesh.isMesh||!mesh.geometry)return;
       let semantic=false;
       for(let o=mesh;o&&o!==scene;o=o.parent){
         if(/chest|coffin|sarcophag|brazier|pillar|statue|pedestal|plinth|secret|activator|pushblock|push_block|switch|pressure.?plate|chord.?plate|socket|ladder|door|lever|vessel|basin/i.test([o.name,o.userData?.key,o.userData?.furnitureKey,o.userData?.interiorRuinRole].filter(Boolean).join(' ')))semantic=true;
       }
       if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox?.();
       const source=mesh.geometry.boundingBox;if(!source||!mesh.matrixWorld)return;
-      const b=source.clone().applyMatrix4(mesh.matrixWorld);
+      if(mesh.isInstancedMesh){
+        // Only semantic furniture instances; never enumerate batched masonry or floor tiles.
+        if(!semantic||!THREE.Matrix4||typeof mesh.getMatrixAt!=='function')return;
+        const matrix=new THREE.Matrix4(),world=new THREE.Matrix4();
+        for(let i=0;i<mesh.count;i++){
+          mesh.getMatrixAt(i,matrix);world.multiplyMatrices(mesh.matrixWorld,matrix);
+          reserve(source.clone().applyMatrix4(world),mesh,semantic);
+        }
+        return;
+      }
+      reserve(source.clone().applyMatrix4(mesh.matrixWorld),mesh,semantic);
+    });
+    function reserve(b,mesh,semantic){
       const w=b.max.x-b.min.x,d=b.max.z-b.min.z,h=b.max.y-b.min.y;
       if(![w,d,h,b.min.y].every(Number.isFinite)||w<.035||d<.035) return;
       const name=String(mesh.name||'');
       if(/(?:^|[-_ ])(?:floor|ceiling|walkway|ground|roof|slab)(?:$|[-_ ])/i.test(name)&&!/(plate|glyph|socket|secret)/i.test(name))return; // Do not reserve the actual supporting surface even inside a named puzzle root.
       if(w>8||d>8||(!semantic&&h<.045))return;
       insert({minX:b.min.x,maxX:b.max.x,minY:b.min.y,maxY:b.max.y,minZ:b.min.z,maxZ:b.max.z,semantic});
-    });
+    }
     for(const c of controls||[]){
       const o=c?.object;if(!o)continue;
       const p=o.getWorldPosition&&THREE.Vector3?o.getWorldPosition(new THREE.Vector3()):o.position;
@@ -75,7 +87,17 @@
       insert({minX:p.x-.6,maxX:p.x+.6,minZ:p.z-.6,maxZ:p.z+.6,minY:y-.1,maxY:y+.8,semantic:true});
     }
     return (x,z,y)=>!(cells.get(Math.floor(x)+','+Math.floor(z))||[]).some(b=>b.maxY>y+(b.semantic?-.015:.045)&&b.minY<y+.85&&
-      x+RADIUS+.12>b.minX&&x-RADIUS-.12<b.maxX&&z+RADIUS+.12>b.minZ&&z-RADIUS-.12<b.maxZ);
+      x+CLEARANCE>b.minX&&x-CLEARANCE<b.maxX&&z+CLEARANCE>b.minZ&&z-CLEARANCE<b.maxZ);
+  }
+  // All four feet of the footprint must have the same static floor support.
+  // The center alone cannot distinguish a ledge from a safe bowl position.
+  function supportedFootprint(x,z,y,support){
+    if(!Number.isFinite(y)||typeof support!=='function')return false;
+    for(const [dx,dz] of [[0,0],[-.28,-.28],[-.28,.28],[.28,-.28],[.28,.28]]){
+      const h=support(x+dx,z+dz,y);
+      if(!Number.isFinite(h)||Math.abs(h-y)>.09)return false;
+    }
+    return true;
   }
   function createOwner(THREE){
     if(!THREE?.CylinderGeometry||!THREE?.RingGeometry||!THREE?.CircleGeometry||!THREE?.MeshBasicMaterial)return null;
@@ -114,5 +136,5 @@
     return {add,room,dispose,clear,snapshot:()=>records.map(({id,x,y,z})=>({id,x,y,z})),visibility:y=>{for(const r of records){const show=r.y<=y+.8;if(r.holder.visible!==show)r.holder.visible=show;}}};
   }
   const roomBounds=r=>({minX:r.x,maxX:r.x+r.w,minZ:r.z,maxZ:r.z+r.d});
-  return Object.freeze({enabled,cornerCandidates,selectRoomPoint,oppositeDoorPoint,reservations,createOwner,roomBounds,MAP_ID,RADIUS});
+  return Object.freeze({enabled,cornerCandidates,selectRoomPoint,oppositeDoorPoint,reservations,createOwner,roomBounds,supportedFootprint,MAP_ID,RADIUS});
 });

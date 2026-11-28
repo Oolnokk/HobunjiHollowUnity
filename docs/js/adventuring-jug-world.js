@@ -141,6 +141,28 @@
     }
     return trace(origin,direction,3,candidates);
   }
+  // Screen-space selection must resolve the actual small opening instead of a
+  // fixed-distance camera convergence point. The subsequent physical sweep
+  // still rejects walls or floors between the animated mouth and the target.
+  function openingDirection(origin,fallback,candidates){
+    if(!candidates.length)return fallback;
+    const ray=deps.getAimRay?.(),THREE=window.THREE;
+    if(!finite(ray?.origin)||!finite(ray?.direction))return fallback;
+    const length=Math.hypot(ray.direction.x,ray.direction.y,ray.direction.z);
+    if(length<1e-7)return fallback;
+    const start=new THREE.Vector3(ray.origin.x,ray.origin.y,ray.origin.z);
+    const dir=new THREE.Vector3(ray.direction.x/length,ray.direction.y/length,ray.direction.z/length);
+    const caster=new THREE.Raycaster();caster.set(start,dir);caster.near=0;caster.far=Math.hypot(start.x-origin.x,start.y-origin.y,start.z-origin.z)+5;
+    let nearest=null,dist=Infinity;
+    for(const c of candidates){
+      const hit=caster.intersectObject(c.root,true)[0];if(!hit||hit.distance>=dist)continue;
+      const p=hit.point||{x:start.x+dir.x*hit.distance,y:start.y+dir.y*hit.distance,z:start.z+dir.z*hit.distance};
+      const dx=p.x-origin.x,dy=p.y-origin.y,dz=p.z-origin.z,d=Math.hypot(dx,dy,dz);
+      if(d<1e-6||d>(c.liquid?2.7:4))continue;
+      nearest={x:dx/d,y:dy/d,z:dz/d};dist=hit.distance;
+    }
+    return nearest||fallback;
+  }
   function makeFlight(ticket,paths){
     const THREE=window.THREE;
     const count=paths.length*5; // Five small motes per stream, one GPU draw per action.
@@ -190,7 +212,8 @@
     while(i<keys.length-1&&elapsed>keys[i][0])i++;
     const [a,from]=keys[i-1],[b,to]=keys[i];
     const t=Math.max(0,Math.min(1,(elapsed-a)/(b-a))),smooth=t*t*(3-2*t);
-    for(const field of ['x','y','z','pitch','yaw','roll'])sampledPose[field]=from[field]+(to[field]-from[field])*smooth;
+    sampledPose.x=from.x+(to.x-from.x)*smooth;sampledPose.y=from.y+(to.y-from.y)*smooth;sampledPose.z=from.z+(to.z-from.z)*smooth;
+    sampledPose.pitch=from.pitch+(to.pitch-from.pitch)*smooth;sampledPose.yaw=from.yaw+(to.yaw-from.yaw)*smooth;sampledPose.roll=from.roll+(to.roll-from.roll)*smooth;
     return sampledPose;
   }
   function advancePose(dt){
@@ -215,10 +238,11 @@
     if(!canAnimate()||gesture.area!==getArea()||gesture.actor!==local()||scene!==getScene()){
       cancelGesture('lost-before-release');return false;
     }
-    gesture.releaseDue=false;gesture.released=true; // Guard before invoking any callbacks (save/HUD).
-    gesture.result=release(gesture.action);
-    lastGesture={action:gesture.action,phase:'released',released:true,result:gesture.result};
-    return gesture.result;
+    const active=gesture; // Save/HUD callbacks may cancel the active gesture synchronously.
+    active.releaseDue=false;active.released=true;
+    active.result=release(active.action);
+    if(gesture===active)lastGesture={action:active.action,phase:'released',released:true,result:active.result};
+    return active.result;
   }
   function release(action){
     if(!rules||!held()||!ACTIONS.includes(action))return false;
@@ -227,7 +251,7 @@
     const actor=local(),origin=deps.getMouth?.(),direction=deps.getAim?.(origin);
     if(!actor||!scene||!finite(origin)||!finite(direction)||!window.RangedWeapons?.traceLiquidSegment)return false;
     const state=rules.getState(actor), candidates=action==='jug_splash'?[]:targetCandidates(action==='jug_pour');
-    const primary=action==='jug_splash'?null:aimedPour(origin,direction,candidates);
+    const primary=action==='jug_splash'?null:aimedPour(origin,openingDirection(origin,direction,candidates),candidates);
     // Action 1 doubles as fill when the first hit is a liquid source in reach; no charge is spent.
     if(action==='jug_pour'&&primary?.liquid){
       const p=primary.points.at(-1);
