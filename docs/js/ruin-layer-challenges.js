@@ -559,18 +559,42 @@
       }
       for(let i=slots.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[slots[i],slots[j]]=[slots[j],slots[i]];}
       const hidden=Math.min(3,Math.max(1,slots.length-1));
+      const clearance=options.glyphClearance; // Compound chambers supply their real outer room and pre-existing solid columns.
+      const solidActive=()=>!rec.disposed&&(clearance||isActive()); // Nested pillars remain physical after the compound room is completed.
+      const directions=[[0,1],[1,0],[0,-1],[-1,0]]; // Same cardinal order as target().
+      const approachClear=(slot,side)=>{
+        if(!clearance)return true;
+        const [dx,dz]=directions[side],reach=1.2,pad=.15; // Shooter-sized corridor outside the .78-wide pillar.
+        const endX=slot.x+dx*reach,endZ=slot.z+dz*reach;
+        const minX=Math.min(slot.x,endX)-pad,maxX=Math.max(slot.x,endX)+pad;
+        const minZ=Math.min(slot.z,endZ)-pad,maxZ=Math.max(slot.z,endZ)+pad;
+        const outer=clearance.room;
+        if(minX<outer.x||maxX>outer.x+outer.w||minZ<outer.z||maxZ>outer.z+outer.d)return false;
+        return !clearance.obstacles.some(b=>maxX>=b.minX&&minX<=b.maxX&&maxZ>=b.minZ&&minZ<=b.maxZ);
+      };
+      const faces=slots.slice(0,hidden).map(slot=>{
+        const preferred=Math.floor(rnd()*4);
+        for(let offset=0;offset<4;offset++){
+          const side=(preferred+offset)%4;
+          if(approachClear(slot,side))return side;
+        }
+        throw new Error('No exposed glyph approach in '+id);
+      }); // Resolve every target before registering any colliders.
+      if(clearance&&slots.some(slot=>clearance.obstacles.some(b=>
+        slot.x+.4>b.minX&&slot.x-.4<b.maxX&&slot.z+.4>b.minZ&&slot.z-.4<b.maxZ)))
+        throw new Error('Overlapping compound glyph pillar in '+id);
       const footprintBoxes=[]; // Same boxes for ground movement (AreaFootprintBlockers): walking, dodges and lunges query THAT registry, not DynamicSurfaces.
       let blockerSerial=0;
       const block=(px,pz,height,stoneBoxes)=>{footprintBoxes.push({minX:px-.4,maxX:px+.4,minZ:pz-.4,maxZ:pz+.4,top:y+height,stoneBoxes});return DS?.registerBlocker?.({id:scope+'-pillar-'+(blockerSerial++),scope,
         bounds:{minX:px-.4,maxX:px+.4,minZ:px-.4,maxZ:px+.4}, // DynamicSurfaces reads the footprint from `bounds`; bare minX/maxX meant an infinite, map-wide wall.
-        enabled:()=>!rec.disposed&&isActive(),
+        enabled:solidActive,
         blocksAt:(_x,_z,_h,_r,_radius,query)=>{ // Solid only from the floor up to the pillar top, and only on this story.
           const elevation=Number(query?.y??query?.floorY??query?.worldY);
           return !Number.isFinite(elevation)||(elevation>=y-.4&&elevation<=y+height);
         }});};
       slots.forEach((slot,index)=>{
         if(index<hidden){
-          const t=target(id+'-glyph'+index,slot.x,y+.95,slot.z,false,Math.floor(rnd()*4));
+          const t=target(id+'-glyph'+index,slot.x,y+.95,slot.z,false,faces[index]);
           block(slot.x,slot.z,2.4,t.stoneBoxes);
           return;
         }
@@ -582,7 +606,7 @@
       const footprint=options.AreaFootprintBlockers||root.AreaFootprintBlockers;
       const footprintArea=options.area||options.mapId||'map_i_dev_random_ruin';
       rec.removePillarFootprints=footprint?.register?.(scope,{area:footprintArea,
-        enabled:()=>!rec.disposed&&isActive(),
+        enabled:solidActive,
         blocksBox:(bx,bz,half,worldY)=>{
           const feet=Number(getPlayerY?.());
           for(const b of footprintBoxes){
