@@ -165,7 +165,7 @@
     const tile = Number(deps?.TILE) || 64;
     if (!THREE?.Vector3 || !player) return null;
     try {
-      const heldPosition = deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // Uses the same live held-plane origin that the real projectile spawn samples at release.
+      const heldPosition = itemKey === 'torch' ? null : deps?.getHeldRangedWorldTransform?.(itemKey)?.position; // Never use the stowed ranged mesh for an adventuring torch.
       const x = Number(heldPosition?.x), y = Number(heldPosition?.y), z = Number(heldPosition?.z);
       if ([x, y, z].every(Number.isFinite)) return new THREE.Vector3(x, y, z);
     } catch (error) {
@@ -516,7 +516,7 @@
       if (itemKey === 'torch' && !launchOrigin && !window.AdventuringTools?.isThrowAiming?.()) return null;
       const def = itemKey ? window.RangedWeapons?.config?.[itemKey] : null;
       const rangeTiles = Number(def?.rangeTiles);
-      const origin = vectorFrom(launchOrigin) || playerProjectileOrigin(rangedAimDeps || combatDeps(), itemKey); // Explicit torch/weapon release origin avoids a stale equipped slot.
+      const origin = vectorFrom(launchOrigin) || (itemKey === 'torch' ? window.RangedWeapons?.actorHitbox?.((rangedAimDeps || combatDeps())?.player)?.center : null) || playerProjectileOrigin(rangedAimDeps || combatDeps(), itemKey); // Prefer actual torch or actor center.
       if (!itemKey || !origin || !Number.isFinite(rangeTiles) || rangeTiles <= 0) return null;
       // Both hatchets and torches converge from their own hand to the first reticle surface; use the shared horizon only when surface resolution fails.
       const reticleTarget = resolveInteractionAimTarget(rangeTiles, origin, { mode: 'ranged', itemKey, rangeTiles });
@@ -760,7 +760,7 @@
     const def = itemKey ? ranged?.config?.[itemKey] : null;
     const rangedType = def?.rangedType || 'load-fire';
     const charging = torchAiming || (rangedType === 'thrown' && !!thrownCharge(itemKey));
-    const loaded = rangedType !== 'thrown' && !!itemKey && ranged?.isLoaded?.(itemKey) === true;
+    const loaded = !torchAiming && rangedType !== 'thrown' && !!itemKey && ranged?.isLoaded?.(itemKey) === true;
     const spyglass = window.Spyglass?.isAiming?.() === true; // Used to arbitrate the exclusive spyglass and weapon-focus camera targets.
     const spyglassCloser = window.Spyglass?.isLookingCloser?.() === true; // Adds the small secondary zoom only during the Look Closer state.
     const active = spyglass || ((torchAiming || held.rangedOut) && !!itemKey && (charging || loaded));
@@ -907,6 +907,7 @@
   function currentInteractionAimTarget() {
     const state = heldState();
     if (window.AdventuringTools?.isThrowAiming?.()) return plainAimTarget(rangedInteractionAimTarget('torch', window.AdventuringTools.getThrowAimOrigin?.()));
+    if (window.AdventuringTools?.isHoldingTorch?.()) return null; // A stowed combat slot cannot supply a torch's aim after release.
     if (state.rangedOut) return plainAimTarget(rangedInteractionAimTarget());
     if (state.meleeOut) return plainAimTarget(meleeInteractionAimTarget());
     return null;
