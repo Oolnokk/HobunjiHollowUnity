@@ -60,7 +60,7 @@
     return auraTexture;
   }
 
-  function attach(marker,ropeMesh=null) {
+  function attach(marker) {
     const spec = recipe();
     const effects = window.HobunjiLayeredWeaponEffects;
     if (!marker?.add || !spec?.layers?.length || !effects?.activateHead) return null;
@@ -88,7 +88,7 @@
       THREE, headRoot, headParts: [], itemKey: 'ruinRopeTorch', materialLayers: [],
       resolveAsset: path => path, masteryLevel: () => 5,
     }; // The existing fire runtime only needs these fields; no tool inventory or combat assembly is created.
-    const light={x:0,y:0,z:0,floorY:0,floorTolerance:2,radius:0.78,strength:0.32,color:[255,154,82],active:false,flameAnchor:headRoot,flameHalo:aura,requireScene:true,particleEmitters:[],ropeArt:ropeMesh?[...(ropeMesh.ropeBrushTip?[ropeMesh.ropeBrushTip]:[]),ropeMesh]:[]}; // The head illuminates its own grip, never the whole shaft.
+    const light={x:0,y:0,z:0,floorY:0,floorTolerance:2,radius:0.78,strength:0.32,color:[255,154,82],active:false,flameAnchor:headRoot,flameHalo:aura,requireScene:true,particleEmitters:[]}; // The head illuminates its own grip, never the whole shaft.
     activeLights.push(light);
     const torch = { root, marker, aura, facingRoot, headRoot, state, light, ready: false, disposed: false, wasVisible: false, phase: Math.random() * Math.PI * 2 };
     active.add(torch);
@@ -190,7 +190,7 @@
     torch.disposed = true;
     torch.state.dead = true; // Late bronze recolor/image promises cannot reattach materials after a ruin reroll.
     active.delete(torch);
-    torch.light.active=false;torch.light.particleEmitters=[];torch.light.ropeArt=[];
+    torch.light.active=false;torch.light.particleEmitters=[];
     const lightIndex=activeLights.indexOf(torch.light);if(lightIndex!==-1)activeLights.splice(lightIndex,1);
     window.HobunjiLayeredWeaponEffects?.dispose?.(torch.state); // Retires pooled and live flame sprite materials.
     torch.headRoot.traverse(node => {
