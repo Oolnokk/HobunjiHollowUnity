@@ -69,6 +69,12 @@ assert.equal(returnKinds(),'ropebrake','enemy in front of the doorway takes prec
 hostile={distanceWorld:3};
 assert.equal(returnKinds(),'sanctumreturn,ropebrake','enemy behind doorway does not block it');
 hostile=null;
+// A retracted transit slab still uses the original doorway bounds.
+const transit=row('transitdoor',0,2);
+transit.manualDoor=true;transit.range=1.5;
+transit.focusBox=transit.owner.box;
+transit.owner.box=new Box3(new Vector3(-.25,3,1.75),new Vector3(.25,5,2.25));
+assert.equal(focusRows([transit]).map(row=>row.kind).join(','),'transitdoor','open doorway retains its closed-slab interaction target');
 delete window.RangedWeapons;
 assert.equal(kinds(),'ropebrake','missing focus API must fail closed, not fall back to proximity');
 console.log('Ruin manual interaction camera-ray selection: PASS');
