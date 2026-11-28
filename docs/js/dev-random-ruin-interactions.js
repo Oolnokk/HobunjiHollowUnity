@@ -341,9 +341,12 @@
         const manualDoor = isManualDoor(kind);
         const focusTarget = control.focusTarget || owner; // Doorway aperture can be independent of animated leaf/decorative owner.
         const range = Math.min(manualDoor ? DOOR_INTERACTION_REACH : Infinity, Math.max(.1, Number(control.range) || LADDER_RANGE));
-        const distance = control.point && !manualDoor
-          ? (point ? Math.hypot(point.x - player.x, point.z - player.z) : Infinity)
-          : horizontalDistanceToOwner(focusTarget, player, point);
+        const focusBox = manualDoor ? (control.focusBox || ownerBox(focusTarget, true)) : null; // One tight, shared doorway box for reach and ray; no second hierarchy scan.
+        const distance = manualDoor
+          ? (focusBox ? Math.hypot(Math.max(focusBox.min.x-player.x,0,player.x-focusBox.max.x),Math.max(focusBox.min.z-player.z,0,player.z-focusBox.max.z)) : Infinity)
+          : control.point
+            ? (point ? Math.hypot(point.x - player.x, point.z - player.z) : Infinity)
+            : horizontalDistanceToOwner(owner, player, point);
         if (distance > range) continue;
         if (!owner && point && Math.abs(player.y-point.y)>.9) continue; // Point-only exits must not activate from a stacked floor.
         const labelValue = typeof control.label === 'function' ? control.label() : control.label;
@@ -358,7 +361,7 @@
           touchIcon:control.touchIcon || '✋',
           owner,
           point, // Local aim volume for controls that specify a position rather than a mesh.
-          focusTarget, manualDoor, range, // Used by live ray selection to recheck the actual hit against player reach.
+          focusTarget, focusBox, manualDoor, range, // Used by live ray selection to recheck the actual hit against player reach.
           distance,
           priority:Number(control.priority)||0,
           inputAction:control.claimAction1===true?'action1':(control.inputAction || null), // claimAction1 is an opt-in contextual override: the shared registry suppresses weapon Action 1 while this visible interaction owns it.
@@ -453,23 +456,24 @@
   // most every OWNER_BOX_MAX_AGE_MS for animated children (doors, cubes).
   const OWNER_BOX_MAX_AGE_MS = 400;
   const ownerBoxes = new WeakMap(); // owner -> { box, at, matrix:Float64Array(16) }
-  function ownerBox(owner) {
+  function ownerBox(owner, tight = false) {
     if (!owner) return null;
     const now = performance.now(), cached = ownerBoxes.get(owner), m = owner.matrixWorld?.elements;
     if (cached && now - cached.at < OWNER_BOX_MAX_AGE_MS && m) {
       let same = true;
       for (let i = 0; i < 16; i++) if (cached.matrix[i] !== m[i]) { same = false; break; }
-      if (same) return cached.box;
+      if (same) return tight ? cached.tightBox : cached.box;
     }
     try {
       owner.updateWorldMatrix?.(true, true);
       const box = new THREE.Box3().setFromObject(owner);
-      const result = box.isEmpty() ? null : box.expandByScalar(.12);
+      const tightBox = box.isEmpty() ? null : box; // Manual doors use the real bounds without the generic interaction padding.
+      const result = tightBox ? tightBox.clone().expandByScalar(.12) : null;
       const entry = cached || { matrix: new Float64Array(16) }; // Float64: matrixWorld elements are doubles, so a Float32 copy would never compare equal.
-      entry.box = result; entry.at = now;
+      entry.box = result; entry.tightBox = tightBox; entry.at = now;
       if (owner.matrixWorld) entry.matrix.set(owner.matrixWorld.elements);
       ownerBoxes.set(owner, entry);
-      return result;
+      return tight ? tightBox : result;
     } catch (_) { return null; }
   }
 
@@ -483,11 +487,11 @@
       const target = row.owner || row.key;
       if (targets.has(target)) continue;
       // Position-only exits must not use the entire ruin's bounding box.
-      const box = row.owner ? ownerBox(row.focusTarget || row.owner) : row.point
+      const box = row.focusBox || (row.owner ? ownerBox(row.focusTarget || row.owner, row.manualDoor) : row.point
         ? new THREE.Box3(
           new THREE.Vector3(row.point.x-.55,row.point.y-.15,row.point.z-.55),
           new THREE.Vector3(row.point.x+.55,row.point.y+2,row.point.z+.55))
-        : null;
+        : null);
       if (box) targets.set(target,{type:'devRuinInteraction',id:row.owner?.uuid || row.owner?.id || row.key,data:target,box,manualDoor:row.manualDoor,range:row.range});
     }
     const candidates = [...targets.values()];
