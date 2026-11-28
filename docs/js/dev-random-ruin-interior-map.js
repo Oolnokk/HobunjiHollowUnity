@@ -627,10 +627,12 @@
       }
       if(gated)continue;
       if(m.type==='stoneDoor'){
+        const panel=(m.root.children||[]).find(child=>child?.isMesh&&child.geometry)||m.root; // Capture the closed slab, not the subsequently animated root bounds.
+        const focusBox=boxFor(panel);
         m.root.userData.interactive3D=true;
         m.root.userData.devRuinInteractionType='stoneDoor';
         ruin.controls.push({
-          kind:'stoneDoor',object:m.root,promptRoot:m.root,range:1.9,touchIcon:'✋',priority:18,claimAction1:true,
+          kind:'stoneDoor',object:m.root,promptRoot:m.root,focusBox,floorY:focusBox?.min.y,range:1.9,touchIcon:'✋',priority:18,claimAction1:true,
           label:()=>m.lockReason?'Stone Door (Sealed)':m.target>.5?'Close Stone Door':'Open Stone Door',
           onPress:()=>{if(m.lockReason){deps.showToast?.(m.lockReason,false);return;}m.target=m.target>.5?0:1;},
         });
