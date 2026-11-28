@@ -193,6 +193,8 @@
     return true;
   }
 
+  function isThrowAiming() { return !!torchThrowHold && isHoldingTorch(); } // Cheap held-input predicate for shared ranged focus and HUD.
+  function getThrowAimOrigin() { return deps?.getTorchProjectileVisual?.()?.sourceTransform?.position || null; } // Sample only when the shared ranged solver needs a live muzzle.
   function isThrowSequenceActive() {
     return !!torchThrowHold || !!torchThrowPending || torchThrowRecovering;
   }
@@ -263,7 +265,7 @@
   }
   window.AdventuringTools=Object.freeze({
     init,register,unlock,entries,isLit,isHoldingTorch,canThrow,stow,light,updateBurn,forehandSwingVisual,swingAtAim,
-    beginThrow,releaseThrow,cancelThrow,throwLit,updateThrow,isThrowSequenceActive,
+    beginThrow,releaseThrow,cancelThrow,throwLit,updateThrow,isThrowSequenceActive,isThrowAiming,getThrowAimOrigin,
     get debug() {
       updateBurn(); // Pixel Probe reports the true clock even on a slow or resumed frame.
       const held = isHoldingTorch(); // Pixel Probe only samples the stance renderer when the adventuring torch is actually equipped.
@@ -274,7 +276,7 @@
         throwCharging: !!torchThrowHold, throwPending:!!torchThrowPending, throwRecovering:torchThrowRecovering, throwHeldHidden:torchThrowHeldHidden, throwSource: torchThrowHold?.source || torchThrowPending?.source || null, throwLaunchOrigin:lastThrowOrigin,
         unlocked: [...unlocked], lastEvent, lastStrike,
         belt: window.AdventuringTorchBelt?.debug || null, // Pixel Probe includes actual belt attachment, texture and flame visibility on mobile.
-        lastProjectile: window.RangedWeapons?.lastTorchThrow || null, // Expose the actual reticle target, converged launch vector and sprite scale in the existing mobile Pixel Probe torch section.
+        lastProjectile: window.__rangedDebug?.lastTorchThrow || null, // Expose the actual reticle target, converged launch vector and sprite scale in the existing mobile Pixel Probe torch section.
         torchFire: held ? window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.()
           .find(entry => entry.itemKey === 'torch' && entry.attached)?.fire?.[0] || null : null,
         torchStance: stance ? {
