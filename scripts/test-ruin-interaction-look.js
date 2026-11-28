@@ -24,10 +24,11 @@ let ray=null; // Same centered interaction ray that the real slab selector consu
 const focusCandidates=new Function('interactionAimRay','AIM_EPSILON',
   extract(ranged,'segmentHitboxInterval','actorDebugHitbox')+extract(ranged,'focusCandidates','focusedHostile')+'return focusCandidates;')(()=>ray,1e-8);
 const ambientLine=ruin.match(/const AMBIENT_KINDS = new Set\([^\n]+/)[0];
-const window={RangedWeapons:{focusCandidates}};
-const focusRows=new Function('window','THREE','ownerBox','placePromptAnchor',
+let player=new Vector3(0,0,0), hostile=null;
+const window={RangedWeapons:{focusCandidates,focusedHostile:()=>hostile}};
+const focusRows=new Function('window','THREE','ownerBox','placePromptAnchor','playerWorldPosition',
   ambientLine+'\nlet focusDebug=null;\n'+extract(ruin,'focusRows','placePromptAnchor')+'return focusRows;')(
-  window,THREE,owner=>owner.box,()=>{});
+  window,THREE,owner=>owner.box,()=>{},()=>player);
 const object=(name,x,z)=>({name,uuid:name,box:new Box3(new Vector3(x-.25,0,z-.25),new Vector3(x+.25,2,z+.25))});
 const row=(kind,x,z)=>({kind,key:kind,owner:object(kind,x,z)});
 const doors=[row('transitdoor',0,2),row('v50nativetransitdoor',2,0)];
@@ -46,6 +47,62 @@ for(const [target,x,z] of [[doors[0],0,2],[doors[1],2,0],[brazier,0,-2],[checkpo
 }
 pointAt(1,2);
 assert.equal(kinds(),'ropebrake','nearby doors/braziers cannot claim off-ray inputs');
+// Sanctum doors use the doorway aperture, not the larger visual group.
+const returnDoor=row('sanctumreturn',0,2);
+returnDoor.manualDoor=true;returnDoor.range=1.5;
+returnDoor.owner.box=new Box3(new Vector3(-2,0,.5),new Vector3(2,4,2.3));
+returnDoor.focusTarget=object('aperture',0,2);
+const returnKinds=()=>focusRows([returnDoor,rope]).map(row=>row.kind).join(',');
+player=new Vector3(0,0,1);
+ray={origin:new Vector3(0,1,0),direction:new Vector3(0,0,1)};
+assert.equal(returnKinds(),'sanctumreturn,ropebrake','close and aimed at actual doorway');
+ray={origin:new Vector3(1,1,0),direction:new Vector3(0,0,1)};
+assert.equal(returnKinds(),'ropebrake','decorative group bounds must not activate return door');
+ray={origin:new Vector3(0,1,0),direction:new Vector3(0,0,1)};
+player=new Vector3(0,0,0);
+assert.equal(returnKinds(),'ropebrake','ray hit beyond player reach');
+player=new Vector3(0,0,2.8);
+assert.equal(returnKinds(),'ropebrake','camera ray crossing a doorway behind player must not activate it');
+player=new Vector3(0,0,1);
+hostile={distanceWorld:1.2};
+assert.equal(returnKinds(),'ropebrake','enemy in front of the doorway takes precedence');
+hostile={distanceWorld:3};
+assert.equal(returnKinds(),'sanctumreturn,ropebrake','enemy behind doorway does not block it');
+hostile=null;
+// A retracted transit slab still uses the original doorway bounds.
+const transit=row('transitdoor',0,2);
+transit.manualDoor=true;transit.range=1.5;
+transit.focusBox=transit.owner.box;
+transit.owner.box=new Box3(new Vector3(-.25,3,1.75),new Vector3(.25,5,2.25));
+assert.equal(focusRows([transit]).map(row=>row.kind).join(','),'transitdoor','open doorway retains its closed-slab interaction target');
+// Run the production provider as well as the selector to exercise real range/floor filtering.
+const providerRows=new Function('window','playerWorldPosition','controlWorldPoint','ownerBox','horizontalDistanceToOwner','LADDER_RANGE','nearestOwnerForKind',
+  ruin.slice(ruin.indexOf('  const DOOR_INTERACTION_REACH'),ruin.indexOf('  // Only controls of an already attached rope'))+'return providerRows;')(
+  window,()=>player,(_control,owner)=>owner?.box?.min,owner=>owner.box,()=>0,1.7,()=>null);
+let floor=0, pressed=0;
+const control={kind:'sanctumReturn',object:returnDoor.owner,focusTarget:returnDoor.focusTarget,floorY:0,range:2.3,claimAction1:true,label:'Return to the Ruin',onPress:()=>pressed++};
+window.DevRandomRuin={getInteractionControls:()=>[control],getPlayerGroundSupportY:()=>floor};
+player=new Vector3(0,0,1);
+let offered=providerRows(0);
+assert.equal(offered.length,1,'nearby same-floor door is offered');
+assert.equal(offered[0].inputAction,'action1','existing binding stays intact');
+assert.equal(offered[0].range,1.5,'shared cap applied to actual provider');
+floor=4;
+assert.equal(providerRows(0).length,0,'explicit floor gate prevents stacked-floor activation');
+delete control.floorY;
+assert.equal(providerRows(0).length,0,'legacy door floor inferred from stable bounds');
+floor=0;player=new Vector3(0,0,-1);
+assert.equal(providerRows(0).length,0,'far door is never offered');
+player=new Vector3(0,0,1);
+const liveClaimHandlers=new Function('inRuin','currentRows',extract(ruin,'liveClaimHandlers','syncInputClaims')+'return liveClaimHandlers;')(
+  ()=>true,()=>focusRows(providerRows(0)));
+const handler=liveClaimHandlers(offered[0]);
+ray={origin:new Vector3(1,1,0),direction:new Vector3(0,0,1)};
+handler.onPress();
+assert.equal(pressed,0,'moving ray off the door before dispatch cannot exit');
+ray={origin:new Vector3(0,1,0),direction:new Vector3(0,0,1)};
+handler.onPress();
+assert.equal(pressed,1,'valid original binding activates door once');
 delete window.RangedWeapons;
 assert.equal(kinds(),'ropebrake','missing focus API must fail closed, not fall back to proximity');
 console.log('Ruin manual interaction camera-ray selection: PASS');

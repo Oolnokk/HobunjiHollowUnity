@@ -2130,6 +2130,15 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     return;
   }
 
+  // One-off hostile face emission bake: identical fitted front cosmetic transforms,
+  // with no rear hood, body, skull or other opaque pixels mixed into the mask.
+  if (renderOptions?.kanthicFaceMask === 'hood' || renderOptions?.kanthicFaceMask === 'eyes') {
+    if(renderOptions.kanthicFaceMask==='hood') drawBreathingLayers(hoodLayers);
+    else drawEmoteLayers(eyesLayers.filter(entry=>entry.layer.pixelDyeOnly));
+    if (_needsScale) ctx.restore();
+    return;
+  }
+
   if (onlyTorsoSprite) {
     drawBreathingLayers(baseTorsoLayers); // Identical rear sprite transform and authored scale; no subtraction of head pixels.
     if (_needsScale) ctx.restore();

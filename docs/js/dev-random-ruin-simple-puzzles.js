@@ -2078,7 +2078,9 @@
         const doorway={x:center.x,z:center.z,axis:'x',width:2.2}; // Freestanding doorway leaves the arena exit clear.
         fixture=buildLockableDoorModule(context,source,{doorway,startOpen:false,standalone:true});
         if(fixture){
-          const control={kind:'labStoneDoor',object:fixture.panel,promptRoot:fixture.panel,point:{...center,y:Number(context.meta.floorSurfaceY)||0},range:2,priority:30,claimAction1:true,touchIcon:'🚪',
+          fixture.panel.updateWorldMatrix?.(true,true);
+          const focusBox=new THREE.Box3().setFromObject(fixture.panel); // Preserve the lab door's closed position even after opening.
+          const control={kind:'labStoneDoor',object:fixture.panel,promptRoot:fixture.panel,focusBox,floorY:fixture.baseY-fixture.height*.5,point:{...center,y:Number(context.meta.floorSurfaceY)||0},range:2,priority:30,claimAction1:true,touchIcon:'🚪',
             label:'Toggle Stone Door',onPress:()=>{setLockDoorOpen(fixture,!fixture.targetOpen);complete();}};
           state.controls.push(control);
         }

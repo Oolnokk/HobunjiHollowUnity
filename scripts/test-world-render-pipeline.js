@@ -365,11 +365,69 @@ console.log('PASS world render pipeline: pass order, scopes, frame hooks, failur
 }
 
 
+// Experiments survive pre-init setting restoration and never add a render pass.
+{
+  const h = createWorldRenderPipelineHarness({outlineMode:'default'});
+  const p = h.pipeline;
+  assert.equal(p.getDepthOutlineDistanceTaper(),false);
+  assert.equal(p.getDepthOutlineWobble(),false);
+  p.setDepthOutlineDistanceTaper(true); // Settings load before game init.
+  h.init(); p.resize(640,360);
+  const u = p.materials.composite.uniforms;
+  h.frame();
+  assert.equal(u.uDepthOutlineDistanceTaper.value,1,'setting restored before init survives first render');
+  p.setDepthOutlineDistanceTaper(false);
+  const baseline = h.renders(h.frame()).length; // Real both-off reference.
+  assert.equal(u.uDepthOutlineDistanceTaper.value,0);
+  assert.equal(u.uDepthOutlineWobble.value,0);
+  p.setDepthOutlineDistanceTaper(true);
+  assert.equal(h.renders(h.frame()).length,baseline);
+  assert.equal(u.uDepthOutlineDistanceTaper.value,1);
+  assert.equal(u.uDepthOutlineWobble.value,0);
+  p.setDepthOutlineDistanceTaper(false);
+  p.setDepthOutlineWobble(true);
+  assert.equal(h.renders(h.frame()).length,baseline);
+  assert.equal(u.uDepthOutlineDistanceTaper.value,0);
+  assert.equal(u.uDepthOutlineWobble.value,1);
+  const matrix = u.uOutlineClipToWorld.value;
+  assert.equal(matrix.a,h.camera.matrixWorld);
+  assert.equal(matrix.b,h.camera.projectionMatrixInverse);
+  const updates = matrix.updates;
+  p.setDepthOutlineDistanceTaper(true);
+  assert.equal(h.renders(h.frame()).length,baseline);
+  assert.equal(u.uDepthOutlineDistanceTaper.value,1);
+  assert.equal(u.uOutlineClipToWorld.value,matrix);
+  assert.ok(matrix.updates>updates);
+  p.setGeneratedOutlineMode('shell'); h.frame();
+  assert.equal(u.uDepthOutlineDistanceTaper.value,0);
+  assert.equal(u.uDepthOutlineWobble.value,0);
+  p.setGeneratedOutlineMode('screen'); h.frame();
+  assert.equal(u.uDepthOutlineDistanceTaper.value,1);
+  assert.equal(u.uDepthOutlineWobble.value,1);
+  assert.equal(p.snapshot().depthOutlineWobble,true);
+  assert.equal(p.snapshot().lastFrame.depthOutlineWobble,true);
+  h.settings.outlines=false; h.frame();
+  assert.equal(p.snapshot().lastFrame.depthOutlineDistanceTaper,false);
+  assert.equal(p.snapshot().lastFrame.depthOutlineWobble,false);
+  assert.equal(p.getDepthOutlineWobble(),true,'master toggle does not erase experiment preferences');
+  h.settings.outlines=true;
+  const inverse = h.camera.projectionMatrixInverse;
+  h.camera.projectionMatrixInverse=null; h.frame();
+  assert.equal(u.uDepthOutlineWobble.value,0,'unavailable camera matrix safely disables world reconstruction');
+  assert.equal(p.snapshot().lastFrame.depthOutlineWobble,false);
+  h.camera.projectionMatrixInverse=inverse; h.frame();
+  assert.equal(u.uDepthOutlineWobble.value,1,'valid camera restores requested wobble');
+  p.setDepthOutlineWobble(false); h.frame();
+  assert.equal(u.uDepthOutlineWobble.value,0);
+}
+
 // Screen ink must receive the same atmosphere as authored PNG ink.
 {
   const h = createWorldRenderPipelineHarness({outlineMode:'default'}).init();
   const p = h.pipeline, u = p.materials.composite.uniforms;
   p.resize(640,360);
+  p.setDepthOutlineDistanceTaper(true);
+  p.setDepthOutlineWobble(true);
   let kanthic = true, paintFirst = false;
   h.window.PainterlyPostprocess = {getOutlineFirst:()=>!paintFirst};
   h.window.CloudForestFog.hasKanthicLightingPass = ()=>kanthic;
@@ -385,6 +443,9 @@ console.log('PASS world render pipeline: pass order, scopes, frame hooks, failur
       assert.equal(u.tHobunjiPaint.value,p.targets.main.texture,'disabled painterly sampler must remain safe');
       assert.equal(u.uSeamOutlinesOn.value,0);
       assert.equal(u.uDepthOutlinesOn.value,1);
+      assert.equal(u.uDepthOutlineDistanceTaper.value,1);
+      assert.equal(u.uDepthOutlineWobble.value,1);
+      assert.equal(u.uOutlineClipToWorld.value.a,h.camera.matrixWorld);
       assert.equal(u.tColor.value,p.targets.main.texture);
       assert.equal(u.tSceneDepth.value,p.targets.main.depthTexture);
       assert.notEqual(h.renderer.getRenderTarget(),p.targets.main);
@@ -403,6 +464,8 @@ console.log('PASS world render pipeline: pass order, scopes, frame hooks, failur
       assert.equal(u.uHobunjiPaintMode.value,2);
       const early = !paintFirst && (kanthic || (h.settings.cloudForestFog && h.fogActive));
       assert.equal(u.uDepthOutlinesOn.value,p.getGeneratedOutlineMode()==='screen'&&!early?1:0);
+      assert.equal(u.uDepthOutlineDistanceTaper.value,p.getGeneratedOutlineMode()==='screen'?1:0);
+      assert.equal(u.uDepthOutlineWobble.value,p.getGeneratedOutlineMode()==='screen'?1:0);
       assert.equal(p.materials.composite.userData.hobunjiScreenInkBeforeAtmosphere,p.getGeneratedOutlineMode()==='screen'&&early);
       assert.equal(u.tHobunjiPaint.value,paintTexture);
     }
