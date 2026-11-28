@@ -285,7 +285,9 @@
       b.fromBufferAttribute(position, indices ? indices.getX(first + 1) : first + 1);
       c.fromBufferAttribute(position, indices ? indices.getX(first + 2) : first + 2);
       edge.subVectors(b, a); normal.subVectors(c, a).cross(edge).negate().normalize();
-      if (!matches(record, normal.x, normal.y, normal.z)) continue;
+      // Ruin ceiling region keys were measured in world space; a rotated XY roof has a local +Z normal.
+      // The explicit whitelist is authoritative for that underside, while authored furniture selectors remain local.
+      if (!(allowRegions&&record.selector==='bottom')&&!matches(record, normal.x, normal.y, normal.z)) continue;
       if (allowRegions && !allowRegions.has(regionKey(normal.x, normal.y, normal.z, normal.dot(a)))) continue;
       if (record.localCentroid && record.dimensions) {
         const center = record.localCentroid.map((value, axis) => value * finite(part.transform?.[['sx','sy','sz'][axis]], record.dimensions[axis]) / Math.max(.001, record.dimensions[axis])); // Keep the authored face plane attached during piece resizing.
