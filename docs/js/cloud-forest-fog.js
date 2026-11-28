@@ -56,8 +56,8 @@
     Object.freeze({ radius: 2.25, opacity: 0.78 }),
     Object.freeze({ radius: 4.5, opacity: 1 }),
   ]); // Used by the existing three player-centered meshes only.
-  const KANTHIC_CAMERA_MIST_LEAD = 0.75; // Keep the lens inside the inner shell while centering its view just ahead of it.
-  const KANTHIC_CAMERA_LANTERN_DEPTH = 2.25; // Project the lantern from a stable point along the active camera's view ray.
+  const KANTHIC_CAMERA_MIST_LEAD = 0.75; // Fallback only when neither the live player nor an applied shot focus is available.
+  const KANTHIC_CAMERA_LANTERN_DEPTH = 2.25; // Fallback for legacy cinematic hosts without an applied focus point.
   const KANTHIC_LANTERN_RADIUS_SCALE = 2 / 2.4; // Default 2-tile radius; shared by the reveal, rope lighting and diagnostics.
   const KANTHIC_VOID_HEIGHT = 128; // Span the shaft above and below the player without adding cylinder segments.
   const KANTHIC_STANDARD_DARKNESS_ALPHA = 0.95; // Kanthic uses the same unified mist/night darkness pass at higher opacity, never a second vignette.
@@ -550,9 +550,12 @@
     return window.DevRandomRuinLichThemes?.activeTheme?.() || window.DevRandomRuin?.getRuntimeContext?.()?.theme || null;
   }
 
+  function isClearedKanthicSanctum(area) {
+    return area==='map_i_dev_random_ruin' && window.DevRandomRuinSanctum?.isFullyLit?.()===true;
+  }
   function isUndergroundFogArea(area) {
     const id = String(area || '').toLowerCase();
-    if (id === 'map_i_dev_random_ruin') return activeRuinTradition() === 'kanthic';
+    if (id === 'map_i_dev_random_ruin') return activeRuinTradition() === 'kanthic' && !isClearedKanthicSanctum(id);
     return isMineArea(id) || isDenArea(id);
   }
 
@@ -612,6 +615,7 @@
   let lastUnifiedLightingDraw = 0;
   let unifiedLightingPaintRevision=0; // GPU upload follows actual canvas paints, including forced same-timestamp room refreshes.
   let lastUnifiedLightingArea = null; // Forces a new darkness frame as soon as the player area changes.
+  let lastClearedSanctum = false; // Bypass the overlay throttle on both victory and return to the shaft.
   let lastUnifiedLightingScene = null; // Detects activation of a farmhouse scene even if its area identifier has not switched yet.
   let lastInteriorDarknessDraw = null; // Mobile diagnostics of the shared compositor's actual enclosed base fill.
   const lightCamRight = new window.THREE.Vector3(); // Reused camera-right axis for stable screen-space light radii.
@@ -738,10 +742,11 @@
 
   // The portrait assembly has its own species/pose/height offset from the gameplay feet.
   function sampleKanthicPortraitCenter(scene) {
+    const liveAvatar = window.WorldPortraitLife?.getPlayerAvatar?.()?.group; // Canonical active appearance, including same-root rebuilds.
     const root = window.PlayerBodyTransformComposer?.getPlayerMesh?.()
-      || window.ProceduralHandAttachments?.gameDeps?.playerMesh; // The local player's actual visual rig, not a carried baby or NPC.
+      || window.ProceduralHandAttachments?.gameDeps?.playerMesh || liveAvatar?.parent; // The local player's actual visual rig, not a carried baby or NPC.
     if (!root || !scene) return false;
-    let avatar = root.userData?.neckRig?.skinnedPlane ? root : null; // The live player normally owns a directly named avatar group.
+    let avatar = liveAvatar || (root.userData?.neckRig?.skinnedPlane ? root : null); // Prefer the active portrait over stale named siblings.
     if (!avatar) for (const child of root.children || EMPTY_LIGHT_LIST) {
       if (child.name === 'player_avatar') { avatar = child; break; }
     }
@@ -769,15 +774,17 @@
     camera.getWorldDirection(kanthicCameraDirection);
     const p = kanthicCameraPosition, d = kanthicCameraDirection;
     if (!Number.isFinite(p.x+p.y+p.z+d.x+d.y+d.z)) return false;
-    const x = p.x + d.x * KANTHIC_CAMERA_LANTERN_DEPTH;
-    const y = p.y + d.y * KANTHIC_CAMERA_LANTERN_DEPTH;
-    const z = p.z + d.z * KANTHIC_CAMERA_LANTERN_DEPTH;
     if(kanthicCameraScene!==scene||kanthicRenderCamera!==camera)kanthicPresentedPortrait=false;
     const runtime = window.CinematicCameraRuntime; // Selection alone can outlive the actual authored camera override.
     kanthicSelectedShot = runtime?.activeRecord?.() || null;
     kanthicAppliedShot = runtime?.appliedRecordFor?.(camera, lightingDeps?.getCurrentArea?.()) || null;
     const useCamera = !!kanthicAppliedShot; // Only a shot applied to this camera in this area owns the lantern.
-    const player = lightingDeps?.player, tile = lightingDeps?.TILE;
+    const focus = useCamera ? runtime?.appliedFocusFor?.(camera, lightingDeps?.getCurrentArea?.()) : null; // Actual interpolated look point, including the camera's collision-shortened boom.
+    const hasFocus = !!focus && Number.isFinite(focus.x) && Number.isFinite(focus.y) && Number.isFinite(focus.z);
+    const focusDepth = hasFocus ? (focus.x-p.x)*d.x+(focus.y-p.y)*d.y+(focus.z-p.z)*d.z : KANTHIC_CAMERA_LANTERN_DEPTH;
+    const depth = focusDepth > 0 ? focusDepth : KANTHIC_CAMERA_LANTERN_DEPTH; // Keep the flashlight on the actual view axis at the subject's depth.
+    const x = p.x + d.x * depth, y = p.y + d.y * depth, z = p.z + d.z * depth;
+    const player = lightingDeps?.player || deps?.player, tile = lightingDeps?.TILE || deps?.TILE;
     const reusePortrait = !useCamera && reusePresentedPortrait && kanthicPresentedPortrait && kanthicPlayerLanternValid
       && !kanthicLanternUsesCamera && kanthicCameraScene === scene && kanthicRenderCamera === camera;
     if (reusePortrait) kanthicPortraitCenter.set(kanthicPlayerLantern.x,kanthicPlayerLantern.y,kanthicPlayerLantern.z);
@@ -785,7 +792,7 @@
     const anchor = hasPortrait ? 'portrait-plane' : 'ground-fallback'; // Fallback only for unloaded or detached player rigs.
     if(!hasPortrait)kanthicPresentedPortrait=false;
     const px = hasPortrait ? kanthicPortraitCenter.x : player?.x / tile;
-    const py = hasPortrait ? kanthicPortraitCenter.y : Number(lightingDeps?.getPlayerWorldY?.()) + 0.5;
+    const py = hasPortrait ? kanthicPortraitCenter.y : Number(lightingDeps?.getPlayerWorldY?.() ?? deps?.getPlayerGroundY?.()) + 0.5;
     const pz = hasPortrait ? kanthicPortraitCenter.z : player?.y / tile;
     const playerValid = Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz);
     const playerMoved = !useCamera && (playerValid !== kanthicPlayerLanternValid || (playerValid && (anchor !== kanthicPlayerLantern.anchor || px !== kanthicPlayerLantern.x || py !== kanthicPlayerLantern.y || pz !== kanthicPlayerLantern.z)));
@@ -806,7 +813,12 @@
     kanthicCameraLantern.x = x; kanthicCameraLantern.y = y; kanthicCameraLantern.z = z;
     kanthicLanternUsesCamera = useCamera; kanthicPlayerLanternValid = playerValid;
     if (playerValid) { kanthicPlayerLantern.x = px; kanthicPlayerLantern.y = py; kanthicPlayerLantern.z = pz; kanthicPlayerLantern.anchor = anchor; }
-    kanthicCameraMistCenter.set(p.x+d.x*KANTHIC_CAMERA_MIST_LEAD,p.y+d.y*KANTHIC_CAMERA_MIST_LEAD,p.z+d.z*KANTHIC_CAMERA_MIST_LEAD);
+    // The opaque outer cylinder must surround what is being viewed, not the camera lens.
+    // The BackSide shells still darken geometry beyond that subject when the lens orbits outside an inner shell.
+    if (useCamera && hasFocus && focusDepth > 0) kanthicCameraMistCenter.copy(focus);
+    else if (useCamera) kanthicCameraMistCenter.set(x,y,z);
+    else if (playerValid) kanthicCameraMistCenter.set(px,py,pz);
+    else kanthicCameraMistCenter.set(p.x+d.x*KANTHIC_CAMERA_MIST_LEAD,p.y+d.y*KANTHIC_CAMERA_MIST_LEAD,p.z+d.z*KANTHIC_CAMERA_MIST_LEAD);
     if (group?.visible && attachedScene === scene) {
       for (const { mesh } of layers) mesh.position.copy(kanthicCameraMistCenter); // Reapply after gameplay's ordinary fog update, before either world draw.
     }
@@ -1055,7 +1067,13 @@
   }
 
   const EMPTY_LIGHT_LIST = Object.freeze([]);
+  function activeKanthicRevealLight(source){
+    return !!source?.cinematicShotId && isKanthicGlyphArea() && kanthicLanternUsesCamera
+      && kanthicAppliedShot?.camera?.id === source.cinematicShotId
+      && kanthicAppliedShot?.reason === 'ruin-sanctum-boss-intro'; // Only the active lich introduction may use a camera-owned reveal light.
+  }
   function ruinRoomLightAllowed(source){
+    if(activeKanthicRevealLight(source)||source?.faceGlow)return true; // Active sanctum owns its face source, not the unrelated wing registry.
     return lightingDeps?.getCurrentArea?.()!=='map_i_dev_random_ruin'
       ||window.RuinRoomSystem?.lightAllowed?.(source)!==false; // Sealed rooms do not share light sources.
   }
@@ -1064,7 +1082,7 @@
     return window.RuinRoomSystem.withLightRegion(ctx,(x,y,z)=>lightingDeps.worldToOverlay(x,y,z),draw); // One room-footprint clip around the entire light pass; never a painted room-shaped tint.
   }
   function withRuinRoomLightClip(ctx,source,draw){
-    if(source?.cameraLantern||source?.playerLantern)return draw(); // Local carried light follows its actual owner, not a static emitter's room lookup; physical shadows still apply.
+    if(source?.cameraLantern||source?.playerLantern||source?.faceGlow||activeKanthicRevealLight(source))return draw(); // Local carried light follows its actual owner, not a static emitter's room lookup; physical shadows still apply.
     if(lightingDeps?.getCurrentArea?.()!=='map_i_dev_random_ruin'||!window.RuinRoomSystem?.withLightClip)return draw();
     return window.RuinRoomSystem.withLightClip(ctx,source,null,draw); // Existing source-room filter, but no camera-projected rectangular paint mask.
   }
@@ -1079,17 +1097,19 @@
       ctx.fillRect(0,0,rect.width,rect.height);
     }finally{ctx.restore();}
   }
-  const ruinFireMaskStats={sources:0,lit:0,projected:0,drawn:0,nearbyBraziers:0}; // Distinguishes local illumination from darkness-piercing flame pixels.
+  const ruinFireMaskStats={sources:0,lit:0,projected:0,drawn:0,nearbyBraziers:0,faceLight:0}; // Distinguishes local illumination from darkness-piercing flame pixels.
   const KANTHIC_BRAZIER_RADIUS=0.95; // Maximum local pool, in world tiles.
   const KANTHIC_BRAZIER_FULL_DISTANCE=1.1, KANTHIC_BRAZIER_FADE_DISTANCE=3.2; // Smooth player-relative fade, including elevation.
   const kanthicBrazierPosition=new window.THREE.Vector3(); // Reused actual flame center for proximity and projection.
-  function kanthicBrazierProximity(light){
+  const KANTHIC_FACE_GLOW_FULL=2.2,KANTHIC_FACE_GLOW_END=4.2; // Visible emission extends beyond its own small light pool.
+  const KANTHIC_FACE_LIGHT_FULL=.9,KANTHIC_FACE_LIGHT_END=2.4; // Close-range illumination, smoothly extinguished before the face itself.
+  function kanthicBrazierProximity(light,full=KANTHIC_BRAZIER_FULL_DISTANCE,end=KANTHIC_BRAZIER_FADE_DISTANCE){
     const p=lightingDeps.player, tile=Number(lightingDeps.TILE);
     const dx=light.x-Number(p?.x)/tile, dz=light.z-Number(p?.y)/tile;
     const dy=light.y-(Number(lightingDeps.getPlayerWorldY?.())+.8);
     const d=Math.hypot(dx,dy,dz);
     if(!Number.isFinite(d))return 0;
-    return 1-smoothstep01((d-KANTHIC_BRAZIER_FULL_DISTANCE)/(KANTHIC_BRAZIER_FADE_DISTANCE-KANTHIC_BRAZIER_FULL_DISTANCE));
+    return 1-smoothstep01((d-full)/(end-full));
   }
   function drawRuinTraditionLightMasks(lights = window.DevRandomRuinLichThemes?.lightSources?.() || []) { // Existing Hronal/Tothal sources and Kanthic fixture sources share one compositing path.
     ruinFireMaskStats.sources+=lights.length;
@@ -1102,30 +1122,32 @@
       if (source.active === false) continue; // Ignition still owns whether a fixture emits.
       const brazier=kanthic&&!!source.flameAnchor; // Other room rewards, portable lanterns, rope torches and boss reveals retain their own light policy.
       let light=source, proximity=1; // The original light record remains immutable to other consumers.
+      const cinematicReveal=activeKanthicRevealLight(source); // Its actual camera, not the player's previous floor or room, owns the temporary reveal.
       if(brazier){
         let visible=true; // Match actual holder/story visibility before creating any light mask.
         for(let node=source.flameAnchor;node;node=node.parent)if(node.visible===false){visible=false;break;}
         if(!visible)continue;
         const position=source.flameAnchor.getWorldPosition?.(kanthicBrazierPosition);
         const center=position||source; // Legacy/test records can still supply scalar coordinates.
-        proximity=kanthicBrazierProximity(center);
+        proximity=source.faceGlow?kanthicBrazierProximity(center,KANTHIC_FACE_LIGHT_FULL,KANTHIC_FACE_LIGHT_END):kanthicBrazierProximity(center);
         if(proximity<=0)continue; // No room lookup, projection, shadow query or gradient for distant braziers.
         if(position)light={...source,x:position.x,y:position.y,z:position.z};
         // The continuous 3D proximity fade already rejects distant stories. Do
         // not apply the old hard floorTolerance cutoff to a nearby brazier.
-      }else{
+      }else if(!cinematicReveal){
         const playerY=Number(lightingDeps.getPlayerWorldY?.());
         const floorTolerance=Number.isFinite(light.floorTolerance)?light.floorTolerance:10;
         if(Number.isFinite(light.floorY)&&Number.isFinite(playerY)&&Math.abs(light.floorY-playerY)>floorTolerance)continue;
       }
       if(!ruinRoomLightAllowed(light))continue;
-      const transmission = interiorLightTransmission(light.x, light.z);
+      const transmission = interiorLightTransmission(light.x, light.z, cinematicReveal ? kanthicCameraPosition : null);
       if (transmission <= 0.005) continue;
       const radiusTiles = brazier?Math.min(KANTHIC_BRAZIER_RADIUS,light.radius):light.roomBound===true
         ? (window.RuinRoomSystem?.roomGlowRadius?.(light,light.radius) ?? light.radius) : light.radius; // Solved-room glows fade naturally before stone instead of making a bright rectangle.
       const projected = projectLightMask(light.x, light.y, light.z, radiusTiles, ctx);
       if (!projected) continue;
       if(brazier)ruinFireMaskStats.nearbyBraziers++;
+      if(source.faceGlow)ruinFireMaskStats.faceLight=proximity; // Pixel Probe: actual local light fade, independent of visible emission.
       visible.push({light,brazier,center:projected.center,radius:projected.radius,transmission:transmission*projected.coverage*proximity,shadows:ruinShadowPolygons(light,radiusTiles)});
     }
     ruinFireMaskStats.projected+=visible.length; // Count sources actually in view across all fixture owners.
@@ -1192,7 +1214,10 @@
   function prepareKanthicFlames(scene,bounds,cull){
     ruinGlowStats.flamesDrawn=ruinGlowStats.flamesCulled=0;
     kanthicFlameSeen.clear();
-    for(const proxy of kanthicFlameProxies.values())proxy.visible=false;
+    for(const [part,proxy] of kanthicFlameProxies){
+      if(part.name==='kanthic_lich_face_emission'&&!part.parent?.parent){proxy.parent?.remove(proxy);kanthicFlameProxies.delete(part);continue;}
+      proxy.visible=false;
+    }
     if(!bounds||!kanthicProxyScene||Number(lightingDeps.getSceneTransAlpha?.())>0)return;
     const canvas=lightingDeps.lctx?.canvas;
     if(!canvas?.style||!canvas.width||!canvas.height)return; // Without the GPU darkness target leave original flames visible.
@@ -1201,16 +1226,20 @@
       const anchor=light.flameAnchor;
       if(!anchor||kanthicFlameSeen.has(anchor)||light.active===false||!glyphAttachedAndVisible(anchor,scene))continue;
       kanthicFlameSeen.add(anchor);
+      if(light.faceGlow)light.sync?.(); // Only the active lich: no scene traversal or per-frame texture work.
       hideKanthicFlamePart(light.flameHalo); // No broad translucent halo in Kanthic darkness.
       if(anchor.getWorldPosition)anchor.getWorldPosition(ruinGlowProjection);
       else ruinGlowProjection.set(light.x,light.y,light.z);
       const {x,y,z}=ruinGlowProjection;
+      const faceOpacity=light.faceGlow?kanthicBrazierProximity(ruinGlowProjection,KANTHIC_FACE_GLOW_FULL,KANTHIC_FACE_GLOW_END):1;
+      if(light.faceGlow&&faceOpacity<=.002)continue;
       if(x<bounds.minX-.5||x>bounds.maxX+.5||y<bounds.minY-.5||y>bounds.maxY+.5||z<bounds.minZ-.5||z>bounds.maxZ+.5)continue;
       // The authored emitter attaches its live Points directly to this anchor.
       // The geometry is borrowed, not copied; inactive particle sentinel coordinates
       // deliberately make ordinary geometry-bound culling unsuitable for Points.
       for(const part of anchor.children||EMPTY_LIGHT_LIST){
-        if(part.visible===false||part.material?.visible===false||!part.geometry||!part.material||(!part.isPoints&&!part.isMesh))continue;
+        if((part.visible===false&&!light.faceGlow)||part.material?.visible===false||!part.geometry||!part.material||(!part.isPoints&&!part.isMesh))continue;
+        if(light.faceGlow)part.material.opacity=faceOpacity; // The actual mesh stays hidden; only its depth-tested proxy emits.
         part.updateWorldMatrix?.(true,false);
         const bound=Number(part.userData?.hobunjiFlameBoundsRadius); // Canonical emitter travel bound, excluding inactive sentinel vertices.
         if(cull&&bound>0&&THREE.Sphere&&kanthicFrustum.intersectsSphere){
@@ -1241,7 +1270,8 @@
   function hasKanthicEmission(){return ruinGlowStats.drawn>0||ruinGlowStats.flamesDrawn>0;}
 
   function isKanthicGlyphArea(){
-    return lightingDeps?.getCurrentArea?.()==='map_i_dev_random_ruin'&&activeRuinTradition()==='kanthic';
+    const area=lightingDeps?.getCurrentArea?.();
+    return area==='map_i_dev_random_ruin'&&activeRuinTradition()==='kanthic'&&!isClearedKanthicSanctum(area);
   }
   function glyphCenter(mesh){
     mesh.updateWorldMatrix?.(true,false);
@@ -1334,6 +1364,10 @@
   }
   function prepareKanthicGlyphFrame(scene,now,camera){
     kanthicLightingPrepared=false;kanthicDeferredLighting=false;kanthicPoseCaptured=false;
+    if(isClearedKanthicSanctum(lightingDeps?.getCurrentArea?.())){
+      if(group&&attachedScene===scene)group.visible=false;
+      syncUndergroundFog(null); // Same-frame victory even if fog.update ran earlier than the boss tick.
+    }
     if(!isKanthicGlyphArea()||!scene?.traverse){
       kanthicCameraValid=false;kanthicCameraScene=null;kanthicRenderCamera=null;kanthicLanternUsesCamera=false;kanthicPlayerLanternValid=false;
       kanthicSelectedShot=null;kanthicAppliedShot=null;kanthicMaskProjected=false;kanthicPresentedPortrait=false;kanthicPreparedRect=null;
@@ -1721,8 +1755,10 @@
     const activeScene = lightingDeps.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.() || null; // The rendered scene is authoritative if the area-id update trails a transition.
     const farmhouseSceneActive = activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true; // Keeps the farmhouse dark even during a temporarily stale outdoor area id.
     if(isKanthicGlyphArea()&&!kanthicLateCanvasPaint)syncKanthicCameraAtmosphere(activeScene, kanthicFrame ? kanthicRenderCamera || lightingDeps.camera : lightingDeps.camera, kanthicPresentedPortrait); // Keep the exact rendered pose after the body compositor restores gameplay transforms.
+    const clearedSanctum=isClearedKanthicSanctum(currentArea); // Same decision used for the clear and redraw gate.
     if (now - lastUnifiedLightingDraw < LIGHTING_OVERLAY_MIN_INTERVAL_MS && lightningAlpha <= 0 && sceneTransAlpha <= 0
-        && currentArea === lastUnifiedLightingArea && activeScene === lastUnifiedLightingScene) return;
+        && currentArea === lastUnifiedLightingArea && activeScene === lastUnifiedLightingScene && clearedSanctum===lastClearedSanctum) return;
+    lastClearedSanctum=clearedSanctum;
     lastUnifiedLightingDraw = now;
     lastUnifiedLightingArea = currentArea;
     lastUnifiedLightingScene = activeScene;
@@ -1732,8 +1768,13 @@
     const surface = kanthicLateCanvasPaint ? null : window.WeatherFX?.ensurePresentationSurface?.({ reason: 'unified-lighting-draw' }); // Never repair/resize WebGL while the world depth target is bound.
     const rect = (kanthicLateCanvasPaint ? kanthicPreparedRect : surface?.rect) || lightingDeps.getThreeRect();
     ctx.clearRect(0, 0, rect.width, rect.height);unifiedLightingPaintRevision++;
+    if(clearedSanctum){
+      lastInteriorDarknessDraw=null; // Fully clear, except for the existing transition fade.
+      if(sceneTransAlpha>0){ctx.globalCompositeOperation='source-over';ctx.fillStyle='rgba(0,0,0,'+sceneTransAlpha+')';ctx.fillRect(0,0,rect.width,rect.height);}
+      return;
+    }
     outdoorLightStats.considered = outdoorLightStats.drawn = outdoorLightStats.fading = outdoorLightStats.culled = 0; // Count only lights in the latest frame for mobile debugging.
-    ruinFireMaskStats.sources=ruinFireMaskStats.lit=ruinFireMaskStats.projected=ruinFireMaskStats.drawn=ruinFireMaskStats.nearbyBraziers=0; // Reset once per frame so mobile diagnostics include every light owner.
+    ruinFireMaskStats.sources=ruinFireMaskStats.lit=ruinFireMaskStats.projected=ruinFireMaskStats.drawn=ruinFireMaskStats.nearbyBraziers=ruinFireMaskStats.faceLight=0; // Reset once per frame so mobile diagnostics include every light owner.
     const enclosed = farmhouseSceneActive || currentArea === 'interior'
       || lightingDeps._isBuildingArea(currentArea)
       || (isNoSkyArea(currentArea) && !isCloudForestMap(currentArea));
@@ -1828,7 +1869,7 @@
     id:'kanthic-lantern-render-pose',owner:'cloud-forest-fog.js',scope:'frame',
     order:(window.RenderHooks.ORDER?.PLAYER_BODY_COMPOSER??800)+1,
     appliesTo:ctx=>kanthicDeferredLighting&&!kanthicPoseCaptured&&ctx.worldScene&&ctx.scene===kanthicCameraScene&&ctx.camera===kanthicRenderCamera,
-    afterRender:ctx=>captureKanthicRenderPose(ctx.scene,ctx.camera), // The native draw used this pose; also works when frame-scope debugging restores after every render.
+    before:ctx=>captureKanthicRenderPose(ctx.scene,ctx.camera), // Run after the body composer but BEFORE native drawing so the actual cylinders and later mask share the same pose.
   });
 
   // Settings-tab sliders (game.js) call these directly, by layer index

@@ -489,6 +489,27 @@
     return {points,seed};
   }
 
+  // Reuse the editor's central seed and traced rim; intersect both arcs and
+  // the actual transparent pixels, never light the hood cloth or exterior.
+  function hoodOpeningPixels(hoodRGBA, options = {}) {
+    const limit=alphaFloor(options.alphaLimit??242,242);
+    const lower=lowerHoodOpeningSegment(hoodRGBA,options),upper=upperHoodOpeningSegment(hoodRGBA,options);
+    const bits=new Uint8Array(PIXELS); // One-time mask consumed by the Kanthic lich portrait bake.
+    if(!lower.seed||!lower.points.length||!upper.points.length)return bits;
+    const bottom=new Int16Array(SIZE),top=new Int16Array(SIZE);
+    bottom.fill(-1);top.fill(-1);
+    for(const p of lower.points)bottom[p.x]=p.y;
+    for(const p of upper.points)top[p.x]=p.y;
+    for(let x=0;x<SIZE;x++){
+      if(top[x]<0||bottom[x]<=top[x])continue;
+      for(let y=top[x]+1;y<bottom[x];y++){
+        const i=y*SIZE+x;
+        if(hoodRGBA[i*4+3]<limit)bits[i]=1;
+      }
+    }
+    return bits;
+  }
+
   function normalizeCoverLength(value) {
     const n = value == null ? SIZE : Number(value); // Downward cover depth in portrait pixels; missing values preserve previous full-to-bottom-rim coverage.
     return Number.isFinite(n) ? Math.max(0,Math.min(SIZE,Math.round(n))) : SIZE;
@@ -699,7 +720,7 @@
     SIZE, normalizeMask, decodeMask, encodeMask, autoBeardRequestMask, countMask, alphaFloor, paintMask,
     normalizeRoots, normalizeSubdivision, normalizeVerticalInfluence, deformationWeight,
     normalizeConeSpread, coneExpansion, normalizeCoverLength, lowerHoodOpeningSegment, autoHoodAllowanceMask,
-    upperHoodOpeningSegment, autoHoodTopCoverMask,
+    upperHoodOpeningSegment, autoHoodTopCoverMask, hoodOpeningPixels,
     planTuftStretch, stretchHoodToRoots, applyToHood,
     partitionBeardHood, deformHoodPermissionMask, applyRefusedBeardOutline, negotiateBeardHood,
   });

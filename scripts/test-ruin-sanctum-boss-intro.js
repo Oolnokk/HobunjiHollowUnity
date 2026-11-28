@@ -143,6 +143,7 @@ async function run(){
   assert.equal(realCameraRuntime.appliedRecordFor(view,active.areaId),null,'a selected reveal does not claim the lantern before the camera applies');
   assert(blend.apply());
   assert.equal(realCameraRuntime.appliedRecordFor(view,active.areaId),active,'the actual camera override owns the reveal');
+  assert.equal(realCameraRuntime.appliedFocusFor(view,active.areaId).x,lookPoint.x,'at blend start use the actual previous look point, not the distant lich');
   assert.equal(realCameraRuntime.appliedRecordFor({},active.areaId),null,'a different render camera cannot claim the light');
   assert.equal(active.camera.orbitDebug.speedDegPerSec,6,'reuse ordinary cutscene orbit speed');
   assert.equal(active.camera.orbitDebug.actors.length,1,'only the lich is the focus');
@@ -179,6 +180,7 @@ async function run(){
   await advance(100);
   assert(blend.apply());
   assert.equal(view.fov,regularOrbit.fovDeg,'the actual blended camera reaches the standard orbit FOV');
+  assert(Math.hypot(realCameraRuntime.appliedFocusFor(view,active.areaId).x-orbitAim.x,realCameraRuntime.appliedFocusFor(view,active.areaId).y-orbitAim.y,realCameraRuntime.appliedFocusFor(view,active.areaId).z-orbitAim.z)<1e-8,'settled atmosphere focus is the lich, not a fixed distance from the lens');
   assert(Math.hypot(view.position.x-active.camera.positionProvider().x,view.position.y-active.camera.positionProvider().y,view.position.z-active.camera.positionProvider().z)<1e-8,'the real controller follows the live orbit after the blend');
   win.DevRandomRuinSanctum.debugUpdateIntro(clock);
   assert.equal(introSounds.length,1,'scream fires once when the turn finishes');
@@ -208,6 +210,7 @@ async function run(){
   assert(enemies.has(state.coffins[0].skeleton),'coffin guard participates in real combat');
   assert.equal(active,null);
   assert.equal(realCameraRuntime.appliedRecordFor(view,'map_i_dev_random_ruin'),null,'combat handoff releases the lantern immediately even before another camera tick');
+  assert.equal(realCameraRuntime.appliedFocusFor(view,'map_i_dev_random_ruin'),null,'combat handoff releases the shared atmosphere focus');
   assert.equal(blend.apply(),false,'camera returns to normal gameplay after the introduction');
   composer.onPlayerDeath();
   assert.equal(state.boss,null);
@@ -268,6 +271,8 @@ async function run(){
   assert.equal(locks,releases,'death during reveal releases player controls');
   assert.equal(enemies.size,0);
   state.bossDefeated=true;
+  state.inSanctum=true;assert.equal(win.DevRandomRuinSanctum.isFullyLit(),true,'cleared Kanthic sanctum removes all darkness');
+  state.inSanctum=false;assert.equal(win.DevRandomRuinSanctum.isFullyLit(),false,'victory does not illuminate the surrounding ruin');
   state.rearDoor={open:true,progress:1,closedY:1,panel:{position:{y:0},visible:true}};
   win.DevRandomRuinSanctum.resetEncounter('completed-tomb');
   assert.equal(state.bossDefeated,true,'permanent authored-victory progress cannot be undone');

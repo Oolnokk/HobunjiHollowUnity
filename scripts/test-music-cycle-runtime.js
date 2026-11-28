@@ -168,8 +168,9 @@ async function run() {
   assert.match(slopeNight.live.media.at(-1).src, /bgm_snow_and_darkness\.m4a$/);
 
   const ruin = await createRuntime('map_i_dev_random_ruin'); // Exercises the real music scheduler with the Great Door's unlock signal.
+  let lichFightActive = false; // Simulate the live encounter, independently of the generic combat signal.
   let greatDoorUnlocked = false; // Simulates the sanctum composer switching from sealed to awake; used by the scheduler bridge.
-  ruin.window.DevRandomRuinSanctum = { isGreatDoorUnlocked: () => greatDoorUnlocked };
+  ruin.window.DevRandomRuinSanctum = { isGreatDoorUnlocked: () => greatDoorUnlocked, bossFightMusicActive: () => lichFightActive };
   ruin.window.Music.updateAmbientCues();
   const ruinSong = ruin.live.media.at(-1); // Current ruin BGM must relinquish ownership once the Great Door awakens.
   assert.match(ruinSong.src, /bgm_of_bygone_Kings\.ogg$/);
@@ -188,6 +189,13 @@ async function run() {
   ruin.live.now += 10000;
   ruin.window.Music.updateAmbientCues();
   assert.equal(ruin.live.media.filter(sound => /bgm_of_bygone_Kings/.test(sound.src)).length, 1, 'later scheduler ticks cannot restart the ruin score');
+  lichFightActive = true;
+  ruin.window.Music.updateAmbientCues();
+  assert.match(ruin.live.media.at(-1).src, /bgm_lichfight\.m4a$/, 'boss fight bypasses unlocked door silence even without a generic combat flag');
+  lichFightActive = false;
+  ruin.window.Music.updateAmbientCues();
+  assert.equal(ruin.live.media.at(-1)._musicTarget, 0, 'victory immediately retires the boss soundtrack');
+  ruin.live.now += 10000;
   ruin.live.area = 'map_northern_cliffs';
   ruin.window.Music.updateAmbientCues();
   assert.equal(ruin.window.Music.ambientDiagnostics().ruinVaultSilenced, false, 'other maps are not silenced by an unlocked Great Door');
