@@ -84,24 +84,28 @@
         kit.registerBlocker({
           id:id+'-'+name,
           bounds:{minX:x-halfX,maxX:x+halfX,minZ:z-halfZ,maxZ:z+halfZ},
-          enabled:()=>{const feet=playerFeet();return enabled()&&(feet==null||Math.abs(feet-floorY)<4.5);},
+          enabled,
           blocksAt:(px,pz,_actorHeight,_record,radius,query)=>{
-            const worldY=query?.worldY??query?.y??query?.floorY;
+            const worldY=query?.worldY??query?.y??query?.floorY??playerFeet();
             const pad=Math.max(0,Number(radius)||0);
-            if(Number.isFinite(worldY)&&(worldY+pad<floorY-.01||worldY-pad>stoneTop(stone)))return false;
+            if(!Number.isFinite(worldY)||worldY<floorY-.35||worldY>=stoneTop(stone)-.05)return false; // Foot-height queries clear a tower's walkable top and never depend on another actor's story.
             return overlapsStone(stone,px,pz,pad);
           }
         });
         return true;
       }
-      return occupancy.addSolidBox(id+'-'+name,{cx:x,cz:z,halfX,halfZ},enabled,solidOwner);
+      return occupancy.addSolidBox(id+'-'+name,{cx:x,cz:z,halfX,halfZ,minY:floorY,
+        maxY:typeof height==='function'?()=>stoneTop(stone):floorY+height},enabled,solidOwner);
     };
     function registerWingCover(){
       if(!kit.registerBlocker)return; // The standalone lab already uses the entry occupancy's footprint provider.
       const footprint=root.AreaFootprintBlockers;
       if(!footprint?.register)throw new Error('Find the Blocks wing requires physical area footprints.');
+      const minX=Math.min(...solidRecords.map(s=>s.x-s.halfX)),maxX=Math.max(...solidRecords.map(s=>s.x+s.halfX));
+      const minZ=Math.min(...solidRecords.map(s=>s.z-s.halfZ)),maxZ=Math.max(...solidRecords.map(s=>s.z+s.halfZ)); // Bake a chamber broad phase; distant probes do not inspect any stone or sample player height.
       removeWingCover=footprint.register(solidOwner,{area:MAP_ID,enabled:()=>!disposed,
         blocksBox:(x,z,half,worldY)=>{
+          if(x+half<minX||x-half>maxX||z+half<minZ||z-half>maxZ)return false;
           const shot=Number.isFinite(worldY);
           const feet=shot?worldY:playerFeet(); // Explicit projectile heights must not depend on the player's current floor.
           if(!Number.isFinite(feet))return false;
@@ -266,10 +270,10 @@
       path.forEach(([sx,sz],i)=>{
         const topY=floorY+stairRise*(i+1);
         cube('find-blocks-winding-step-'+i,sx,sz,floorY,.92,topY-floorY,.92,COLOR.stone);
-        support('winding-step-'+i,sx,sz,.92,.92,topY);
+        support('winding-step-'+i,sx,sz,.92,.92,topY,()=>!disposed);
       });
       cube('find-blocks-high-platform',x,z,floorY,2.2,top-floorY,2.2,COLOR.stone);
-      support('climb-dais',x,z,2.2,2.2,top);
+      support('climb-dais',x,z,2.2,2.2,top,()=>!disposed);
       return block;
     }
     function pillarSource(){
@@ -279,7 +283,7 @@
       const stone=cube('find-blocks-tall-pillar',x,z,floorY,1.9,pillarHeight,1.9,
         variant==='witchBomb'?0x5f554c:COLOR.stone,variant==='witchBomb'?0x622600:0);
       solid('tower',x,z,.95,.95,()=>pillarHeight,()=>!disposed&&!pillarBroken&&pillarHeight>.16);
-      support('tower-top',x,z,1.9,1.9,()=>floorY+pillarHeight,()=>alive()&&!pillarBroken&&pillarHeight>.1);
+      support('tower-top',x,z,1.9,1.9,()=>floorY+pillarHeight,()=>!disposed&&!pillarBroken&&pillarHeight>.1);
       const triggerSink=()=>{
         if(!alive()||sinking||pillarLowered||pillarBroken)return false;
         sinking=true;
