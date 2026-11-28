@@ -174,7 +174,7 @@
       scale: Number(rule.scale) > 0 ? Number(rule.scale) : mesh.userData?.ruinOrientationWall ? 1.5 : null,
       partScale,
       defaultScale: setting('defaultScale'),
-      maxAtlasPx: setting('maxAtlasPx'),
+      maxAtlasPx: mesh.userData?.ruinOrientationWall ? Math.min(256,setting('maxAtlasPx')) : setting('maxAtlasPx'), // Bound the additional landmark atlas cost.
       minSurfaceTiles: setting('minSurfaceTiles'),
       tilePx: setting('tilePx'),
     };
