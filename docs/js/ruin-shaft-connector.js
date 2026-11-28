@@ -123,9 +123,16 @@
     const roofMat=THREE.PlaneGeometry?floorMat.clone():null;
     if(roofMat){ // (Minimal headless THREE fixtures have no PlaneGeometry.)
       roofMat.side=THREE.FrontSide;
-      const roofGeometry=new THREE.PlaneGeometry(1,1);roofGeometry.rotateX(Math.PI/2); // Normal points down.
-      const roof=new THREE.InstancedMesh(roofGeometry,roofMat,tiles.length);
-      tiles.forEach(([c,r],i)=>roof.setMatrixAt(i,mat.makeTranslation(c+.5,baseY+HEIGHT,r+.5)));
+      const Faces=root.RuinWallFaces; // A continuous planar atlas cannot decorate per-cell instances.
+      let roof;
+      if(Faces?.buildQuads&&Faces?.toGeometry){
+        const rects=tiles.map(([c,r])=>({axis:'y',side:-1,plane:0,a0:c,a1:c+1,b0:r,b1:r+1}));
+        roof=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildQuads(rects,{origin:{x:0,y:baseY+HEIGHT,z:0},size:{x:1,y:1,z:1}})),roofMat);
+      }else{
+        const roofGeometry=new THREE.PlaneGeometry(1,1);roofGeometry.rotateX(Math.PI/2); // Normal points down.
+        roof=new THREE.InstancedMesh(roofGeometry,roofMat,tiles.length);
+        tiles.forEach(([c,r],i)=>roof.setMatrixAt(i,mat.makeTranslation(c+.5,baseY+HEIGHT,r+.5)));
+      }
       roof.name='ruin-corridor-ceiling';roof.layers?.disable?.(1); // Inked stone tile: no generated outline.
       group.add(roof);
     }
