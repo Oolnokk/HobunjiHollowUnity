@@ -80,7 +80,7 @@
     const rule = ruleFor(key, source);
     if (rule.enabled === false) return { broad: false, narrow: false, top: false, bottom: false, inner: false };
     if (key === 'kanthic ceiling') return { broad:false,narrow:false,top:false,bottom:true,inner:false,...rule.classes }; // Only the inward/downward face is decorative.
-    return { broad: !nameExcluded || rule.enabled === true, narrow: false, top: false, inner: false, ...rule.classes };
+    return { broad: !nameExcluded || rule.enabled === true, narrow: false, top: false, bottom: false, inner: false, ...rule.classes };
   }
 
   // Repeated-piece identity for a mesh: the V50 repo furniture piece (group
@@ -174,7 +174,7 @@
       classes: [...new Set(regions.map(region => region.cls))],
       enabled: sideRegions.length + topRegions.length + bottomRegions.length > 0,
       sideRegions, topRegions, bottomRegions,
-      scale: Number(rule.scale) > 0 ? Number(rule.scale) : key==='kanthic ceiling' ? setting('defaultScale')*1.5 : mesh.userData?.ruinOrientationWall ? 1.5 : null,
+      scale: Number(rule.scale) > 0 ? Number(rule.scale) : key==='kanthic ceiling' ? setting('defaultScale')*1.5 : null, // All generated wall panels inherit the same standard tile size.
       partScale,
       defaultScale: setting('defaultScale'),
       maxAtlasPx: mesh.userData?.ruinOrientationWall ? Math.min(256,setting('maxAtlasPx')) : setting('maxAtlasPx'), // Bound the additional landmark atlas cost.
@@ -236,7 +236,7 @@
     editRule(key, { enabled: true });
     const type = typeInfo(key);
     if (type && !typeOn(key)) { // A type with no broad faces (a ladder, a trim) turns on its other side faces instead.
-      const cls = ['narrow', 'top'].find(name => type.classes.has(name));
+      const cls = ['narrow', 'top', 'bottom'].find(name => type.classes.has(name));
       if (cls) editRule(key, { classes: { [cls]: true } });
     }
   }
