@@ -375,6 +375,7 @@
         scale:.94,rateScale:.8,
       }); // AuthoredFurniture loads campfire_fire from the exact campfire furniture JSON.
       if(flameVisual)flameVisuals.push(flameVisual); // Shared update/dispose lifecycle below remains authoritative.
+      if(options.theme==='kanthic')rec.brazierLights=[{x:cx-2.3,y:y+.42,z:cz,floorY:y,radius:.95,strength:.72,color:[255,155,73],flameAnchor:flameRoot,active:true}]; // Original particles pierce darkness; existing compositor limits real light.
       const frozen=basic(0x9fdaed);
       const ice=body('ruin-fire-ice-seal-'+id,
         new THREE.BoxGeometry(2.3,2.1,.75),frozen,cx+2.1,y+1.18,cz);
@@ -923,6 +924,7 @@
     rec.dispose=()=>{
       if(rec.disposed)return;
       rec.disposed=true;
+      for(const light of rec.brazierLights||[])light.active=false; // No light survives puzzle teardown.
       rec.releaseMelodyCamera?.(); // Dispose the clue-camera source before its meshes and puzzle are removed.
       for(const remove of linkDisposers)remove();
       if(fireTargetId)fire?.unregisterTarget?.(fireTargetId);
