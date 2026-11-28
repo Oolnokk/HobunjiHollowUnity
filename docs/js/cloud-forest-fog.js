@@ -1204,7 +1204,7 @@
   const kanthicFlameProxies=new Map(); // Canonical particle draw objects, cached until region/index rebuild.
   const kanthicFlameHidden=[]; // Original particle/halo visibility restored at the end of the render frame.
   const kanthicFlameSeen=new Set(); // A shared fixture may be exposed by more than one owner.
-  const kanthicBrazierProviders=['RuinMultifloorV50Style','RuinCheckpointTravel','DevRandomRuinSanctum','PersistentGroundFire','HobunjiLayeredWeaponEffects','DungeonFire']; // Existing live source registries; no scene traversal for flames.
+  const kanthicBrazierProviders=['RuinMultifloorV50Style','RuinCheckpointTravel','DevRandomRuinSanctum','PersistentGroundFire','HobunjiLayeredWeaponEffects','DungeonFire','RuinRopeTorch']; // Existing live source registries; no scene traversal for flames.
   function hideKanthicFlamePart(part){
     if(part&&part.visible!==false){kanthicFlameHidden.push(part);part.visible=false;}
   }
@@ -1243,7 +1243,9 @@
       // The authored emitter attaches its live Points directly to this anchor.
       // The geometry is borrowed, not copied; inactive particle sentinel coordinates
       // deliberately make ordinary geometry-bound culling unsuitable for Points.
-      for(const entry of light.particles||anchor.children||EMPTY_LIGHT_LIST){
+      const lists=light.particleEmitters||null; // Rope heads can have several authored particle streams; avoid flattening every frame.
+      const count=lists?lists.length:1;
+      for(let stream=0;stream<count;stream++)for(const entry of (lists?lists[stream].particles:light.particles||anchor.children)||EMPTY_LIGHT_LIST){
         const part=entry.sprite||entry; // The layered torch owns live sprites; thrown flames own Points.
         if((part.visible===false&&!light.faceGlow)||part.material?.visible===false||!part.material||(!part.isSprite&&(!part.geometry||(!part.isPoints&&!part.isMesh))))continue;
         if(light.faceGlow)part.material.opacity=faceOpacity; // The actual mesh stays hidden; only its depth-tested proxy emits.
