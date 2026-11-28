@@ -39,7 +39,7 @@
   function attachCampfireFlame(anchor,{scale=1,rateScale=1,colorA=null,colorB=null,kanthicPuzzleBrazier=false}={}) {
     if(!anchor?.add)return null;
     const state={anchor,visual:null,disposed:false}; // One independent renderer for each attached patch location or stone sconce.
-    const light=kanthicPuzzleBrazier?{flameAnchor:anchor,radius:.95,strength:.72,color:/^#[0-9a-f]{6}$/i.test(colorA||'')?[1,3,5].map(i=>parseInt(colorA.slice(i,i+2),16)):[255,155,73],active:anchor.visible!==false}:null; // The compositor resolves the actual world position, room and proximity.
+    const light=kanthicPuzzleBrazier?{flameAnchor:anchor,radius:.95,strength:.72,color:/^#[0-9a-f]{6}$/i.test(colorA||'')?[1,3,5].map(i=>parseInt(colorA.slice(i,i+2),16)):[255,155,73],active:anchor.visible!==false,requireScene:true}:null; // The compositor resolves the actual world position, room and proximity.
     if(light)puzzleBrazierLights.push(light);
     ensureCampfireTemplate().then(source=>{
       if(state.disposed||!source||!window.AuthoredFurniture?.createEmitterVisual)return;
