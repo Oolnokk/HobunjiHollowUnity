@@ -26,6 +26,7 @@ class Camera{constructor(){this.layers=new Layers();}}
 class Mesh{
   constructor(geometry,material){this.geometry=geometry;this.material=material;this.visible=true;this.isMesh=true;this.matrix={copy(){}};this.matrixWorld={};this.layers=new Layers();}
 }
+class Sprite extends Mesh{constructor(m){super({},m);this.isMesh=false;this.isSprite=true;this.center=new Vec(.5,.5,0);}}
 class Points extends Mesh{constructor(g,m){super(g,m);this.isMesh=false;this.isPoints=true;this.userData={};}}
 class Texture{constructor(image){this.image=image;}}
 class Shader{constructor(o){Object.assign(this,o);}}
@@ -34,7 +35,7 @@ let worldFrameOpen=false,poseHook=null; // Simulate the real RenderHooks bracket
 const bounds=(minX,maxX,minY=-Infinity,maxY=Infinity)=>({minX,maxX,minY,maxY,minZ:0,maxZ:5});
 const regions={'room:a':bounds(0,5,-1,5),'room:b':bounds(5,10,-1,5),shaft:bounds(10,20)};
 const roomSystem={activeGlyphRegion:()=>region,glyphRegionBounds:id=>regions[id]};
-const win={THREE:{Vector3:Vec,Box3:Box,Plane,Scene,Mesh,Points,CanvasTexture:Texture,ShaderMaterial:Shader,Camera,PlaneGeometry:class{}},
+const win={THREE:{Vector3:Vec,Box3:Box,Plane,Scene,Mesh,Points,Sprite,CanvasTexture:Texture,ShaderMaterial:Shader,Camera,PlaneGeometry:class{}},
   WeatherFX:{init(){}},DevRandomRuinLichThemes:{activeTheme:()=>tradition},RuinRoomSystem:roomSystem,
   RenderHooks:{ORDER:{PLAYER_BODY_COMPOSER:800},register:hook=>{poseHook=hook;},isWorldFrameOpen:()=>worldFrameOpen},
   PngPlaneOutlineOccluder:{renderDepth(){depthCount++;}}};
@@ -109,6 +110,20 @@ flameInView=true;api.prepareKanthicGlyphFrame(scene,2034,camera);
 assert.equal(api.hasKanthicLightingPass(),true,'returning to view immediately restores the emission pass');
 assert.equal(api.renderKanthicGlyphFrame(renderer,camera,scene),true);api.endKanthicGlyphFrame();
 assert.equal(flame.visible,true);assert.equal(flame.material.clippingPlanes,undefined);
+// An actual rope and its brush end replay even while its brazier is unlit.
+fireLight.active=false;
+const ropePart=glyph(32),brush=glyph(32);ropePart.name='rope';brush.name='brush';ropePart.ropeBrushTip=brush;
+scene.add(ropePart);brush.parent=ropePart;
+win.DevRandomRuinSimplePuzzles={getIlluminableRopes:()=>[{mesh:ropePart}]};
+const mote=new Sprite({visible:true,depthTest:true});mote.parent=anchor;
+win.RuinRopeTorch={lightSources:()=>[{flameAnchor:anchor,active:true,particleEmitters:[{particles:[{sprite:mote}]}]}]};
+assert.equal(frame(2035),true);assert.equal(calls[1].length,3,'both rope meshes and the real brazier sprite pierce darkness');
+assert(calls[1].some(p=>p.isSprite));assert(ropePart.visible&&brush.visible&&mote.visible,'all original visibility is restored');
+const firstProxy=calls[1].find(p=>p.isSprite);mote.parent=null;win.RuinRopeTorch={lightSources:()=>[]};
+assert.equal(frame(2036),true);assert.equal(calls[1].length,2,'rope stays visible after fire is removed');
+mote.parent=anchor;win.RuinRopeTorch={lightSources:()=>[{flameAnchor:anchor,active:true,particleEmitters:[{particles:[{sprite:mote}]}]}]};
+assert.equal(frame(2037),true);assert.equal(calls[1].find(p=>p.isSprite),firstProxy,'recycled flame sprite reuses its proxy');
+win.RuinRopeTorch={lightSources:()=>[]};win.DevRandomRuinSimplePuzzles={getIlluminableRopes:()=>[]};scene.remove(ropePart);
 fireLight.active=true;region=null;assert.equal(frame(2040),false);assert.equal(calls.length,0);
 assert.equal(canvas.style.visibility,'','unassigned corridor uses ordinary darkness and no GPU glyph work');
 region='room:a';fade=1;assert.equal(frame(2050),false);assert.equal(canvas.style.visibility,'');
