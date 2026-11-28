@@ -232,9 +232,9 @@
       const wallOptions={y0:y,y1:y+WALL_HEIGHT,thickness:WALL_THICKNESS,patch:PATCH};
       if(features.length){
         const group=new THREE.Group();group.name='ruin-wing-feature-walls';group.userData.ruinFeatureWalls=true;activeRoot.add(group);
-        for(const run of features){
+        for(const [index,run] of features.entries()){
           const wall=add('wing-feature-wall',Faces.buildEdgeWallQuads([run],wallOptions),group,wallMaterial);
-          if(kanthic&&wall&&run.to-run.from<WING_FEATURE_RUN)wall.userData.ruinOrientationWall=true; // Smaller glyph tile for short landmarks.
+          if(kanthic&&wall&&index>=WING_FEATURES_PER_WING)wall.userData.ruinOrientationWall=true; // Extra landmarks use compact atlases, unlike the original feature walls.
         }
       }
       add(wingName+'-walls',Faces.buildEdgeWallQuads(pieces.filter(piece=>!featured.has(piece)),wallOptions),activeRoot,wallMaterial);
