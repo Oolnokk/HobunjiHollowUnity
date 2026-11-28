@@ -1,0 +1,35 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const Playable=require('../docs/js/ruin-layer-playable.js');
+// Four long walls in one chamber used to monopolize every engraving.
+const long=[0,1,2,3].map(i=>({along:'x',line:i,from:0,to:10,side:1}));
+const short=[{along:'x',line:10,from:20,to:23,side:1},{along:'z',line:20,from:10,to:13,side:1}];
+const wing={rooms:[{x:0,z:0,w:10,d:5}],corridors:[{rects:[{x:20,z:10,w:3,d:3}]}]};
+assert.deepEqual(Playable.selectWingFeatures([...long,...short],wing,false),long);
+const selected=Playable.selectWingFeatures([...long,...short],wing,true);
+assert(selected.includes(short[0])&&selected.includes(short[1]),'short corridor walls and perpendicular landmarks receive coverage');
+assert(selected.length<=12,'extra orientation surfaces remain bounded');
+assert.deepEqual(Playable.selectWingFeatures([...long,...short],wing,true),selected,'selection is deterministic');
+// Execute the actual shared campfire registry without a WebGL context.
+const sandbox={window:{AuthoredFurniture:{peek:()=>({particleEmitters:[{type:'fire',rate:30,lifetime:.7}]})}}};
+vm.runInNewContext(fs.readFileSync('docs/js/persistent-ground-fire.js','utf8'),sandbox);
+const fire=sandbox.window.PersistentGroundFire;
+const plain=fire.attachCampfireFlame({add(){},visible:true});
+assert.equal(fire.lightSources().length,0,'ordinary non-puzzle fire does not enter the dedicated registry');
+const anchor={add(){},visible:false};
+const emitter=fire.attachCampfireFlame(anchor,{kanthicPuzzleBrazier:true,colorA:'#72ffbd'});
+const lights=fire.lightSources();
+assert.equal(lights.length,1);
+assert.equal(lights[0].flameAnchor,anchor);
+assert.equal(lights[0].active,false);
+assert.equal(lights[0].radius,.95);
+assert.equal(Array.from(lights[0].color).join(','),'114,255,189');
+anchor.visible=true;emitter.update(.016);
+assert.equal(lights[0].active,true,'ignition activates the same registered flame');
+emitter.update(.016,false);
+assert.equal(lights[0].active,false,'extinguishing stops light and darkness replay');
+emitter.dispose();emitter.dispose();plain.dispose();
+assert.equal(lights.length,0,'disposing a puzzle removes the source exactly once');
+console.log('Kanthic orientation and puzzle brazier registry: passed');
