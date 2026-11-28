@@ -119,6 +119,8 @@ assert.equal(tentContacts, 1);
 assert.equal(torch.canThrow(), true);
 assert.equal(torch.beginThrow('test-action2'), true, 'press starts the held throw windup');
 assert.equal(torch.debug.throwCharging, true);
+assert.equal(torch.isThrowAiming(), true, 'held input owns the torch reticle');
+assert.equal(torch.getThrowAimOrigin(), torchVisual.sourceTransform.position, 'aim preview samples the held torch muzzle');
 assert.equal(torch.beginThrow('test-duplicate'), false, 'duplicate press cannot create an extra charge');
 assert.equal(throws, 0, 'no projectile launches during the hold');
 assert.equal(torch.isLit(), true, 'the flame stays lit while charging');
@@ -126,6 +128,7 @@ assert.equal(torch.releaseThrow('test-release').ok, true, 'input release enters 
 assert.equal(throwBeginCount, 1);
 assert.equal(throwReleasePose, 0.65, 'strike begins at the actual authored held pose amplitude');
 assert.equal(torch.debug.throwCharging, false);
+assert.equal(torch.isThrowAiming(), false, 'reticle disappears on release before projectile launch');
 assert.equal(torch.debug.throwPending, true);
 assert.equal(torch.releaseThrow('duplicate').ok, false, 'duplicate input release is ignored');
 assert.equal(throws, 0, 'a torch must never spawn before the authored Strike pose');
@@ -183,6 +186,19 @@ assert.equal(torch.debug.throwHeldHidden,false,'the missing sprite is not marked
 torch.updateThrow({active:true,progress:1,strikeFrac:.57});
 assert.equal(torch.debug.throwRecovering,false);
 heldTorchMeshAvailable=true;
+// A contextual lock, changed area, or lost animation must cancel a held press without firing.
+torch.light();
+for (const reason of ['lock','area','animation']) {
+  assert.equal(torch.beginThrow('test-interrupt-'+reason),true);
+  if(reason==='lock') world.GameplayInputRouter={isAttackBlocked:()=>true};
+  if(reason==='area') area='farm';
+  if(reason!=='animation') assert.equal(torch.isThrowAiming(),false,'interrupted hold hides its sight immediately');
+  torch.updateThrow({active:reason!=='animation',progress:.3,strikeFrac:.57});
+  assert.equal(torch.isThrowSequenceActive(),false,reason+' clears the held pose');
+  assert.equal(torch.releaseThrow('late-release').ok,false);
+  assert.equal(throws,2,'interruption cannot launch a torch');
+  delete world.GameplayInputRouter; area='ruin';
+}
 assert.equal(torch.register({ id:'lantern',label:'Lantern',onSelect() {} }), true);
 assert.equal(torch.entries().length, 1); // Registered is not synonymous with unlocked.
 assert.equal(torch.unlock('lantern'), true);
