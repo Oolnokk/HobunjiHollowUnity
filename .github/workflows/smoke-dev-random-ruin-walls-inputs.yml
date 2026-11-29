@@ -53,12 +53,13 @@ jobs:
           const { chromium } = require(process.cwd() + '/node_modules/playwright');
           const assert = require('node:assert/strict');
           const fs = require('node:fs');
+          const { setTimeout: sleep } = require('node:timers/promises');
 
           (async () => {
             let browser = null;
             try {
               browser = await chromium.launch({ headless:true });
-              const page = await browser.newPage({ viewport:{ width:1024, height:768 } });
+              const page = await browser.newPage({ viewport:{ width:800, height:600 } });
               const pageErrors = [];
               page.on('pageerror', error => { const message=String(error?.stack || error);pageErrors.push(message);console.log('[browser page error]',message); });
               page.on('console', msg => {
@@ -133,10 +134,18 @@ jobs:
               assert.equal(generated.ok, true, 'ruin generation should succeed');
               assert.equal(generated.area, 'map_i_dev_random_ruin', 'generation must finish in the actual gameplay ruin');
               try {
-                await page.waitForFunction(() =>
-                  !!window.__ruinSmokeRenderedCamera &&
-                  window.DevRandomRuinWallRenderProxy.snapshot().nativeSourceMeshCount > 0,
-                null, { timeout:90000, polling:250 }); // Keep the original render requirement and deadline.
+                // Poll from Node rather than relying on Playwright's in-page
+                // timer to wake up while software WebGL is drawing the ruin.
+                const deadline = Date.now() + 90000;
+                let rendered = false;
+                do {
+                  rendered = await page.evaluate(() =>
+                    !!window.__ruinSmokeRenderedCamera &&
+                    window.DevRandomRuinWallRenderProxy.snapshot().nativeSourceMeshCount > 0);
+                  if (rendered) break;
+                  await sleep(250);
+                } while (Date.now() < deadline);
+                assert.ok(rendered, 'expected a gameplay render of the generated ruin with native wall meshes');
               } catch (error) {
                 // Distinguish a stalled frame driver, lost WebGL context and missing native wall root.
                 const diagnostic=await page.evaluate(() => ({
@@ -151,7 +160,6 @@ jobs:
                 console.log('[ruin first-render timeout]',JSON.stringify(diagnostic),pageErrors);
                 throw error;
               }
-              await page.waitForTimeout(250);
 
               // Spawn proximity alone no longer guarantees a prompt. Explicitly
               // select the point-only exit to exercise the popup wiring; the
