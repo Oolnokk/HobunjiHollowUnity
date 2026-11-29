@@ -9,7 +9,7 @@ const files = [
   'js/character-rig-scale.js?v=20261127followupPerf1',
   'js/color-fill.js?v=20261117h93b0e83',
   'js/beard-hood-cutout.js?v=20261128kanthicFace', // Painted beard/front-hood arbitration used by the shared portrait compositor.
-  'js/portrait-utils.js?v=20261128kanthicFace',
+  'js/portrait-utils.js?v=20261129omgurkuCoat1',
   'js/portrait-breathing.js?v=20261028a',
   'js/npc-avatar-preview-utils.js?v=20261122hKasa3',
   'js/character-spine.js?v=20261126neckBlendConsolidate3', // Hunchback weights/deformation, read by the portrait skin, shoulder aim and leg solver.
@@ -58,7 +58,7 @@ const files = [
   'js/creature-genetics-render.js?v=20261124sharedBodyColors2',
   'config/modular-weapons.js?v=20261127spikedSweep1',
   'js/modular-weapons.js?v=20261127spikeDraftSweep2',
-  'js/held-action-animations.js?v=20261129hbfa59aa',
+  'js/held-action-animations.js?v=20261129omgurkuCoat1',
   'js/combat/shared-attack-pose.js?v=20261126flailHeadLean1',
   'js/combat/attack-pose-templates.js?v=20261115h01bf772',
   'js/combat/melee-pose-spacing.js?v=20261028a',
@@ -97,7 +97,7 @@ const files = [
   'js/wilderness-encounter-runtime.js?v=20261127rootCorsCrystalParity11',
   'js/rootledoot-encounter.js?v=20261127rootAnatomyRevert16',
   'js/combat/ranged-weapon-archetypes.js?v=20261125deepAudit1',
-  'tools/enemy-loadout-editor/source-data.js?v=20261127workshopParallel14',
+  'tools/enemy-loadout-editor/source-data.js?v=20261129omgurkuCoat1',
 ];
 // Fetch scripts concurrently without changing their dependency-sensitive execution order.
 function createScriptPreloader(doc) {

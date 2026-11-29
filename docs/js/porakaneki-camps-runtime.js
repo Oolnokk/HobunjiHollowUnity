@@ -2556,7 +2556,7 @@
     chiefLocaleUrl: 'config/locales/locale_porakaneki_camp_chief.json',
     tentPieceUrl: 'config/pieces/porakaneki-hunting-tent.json',
     tentHeightScale: 1.25, // Tall tents for the larger hybrid riders.
-    bodyColorsForSeed: () => null, // Omgurku portraits roll their own body colors through the shared species palette.
+    bodyColorsForSeed: seed => window.HobunjiOmgurkuSpecies?.bodyColorsForSeed?.(seed) || null, // Stable resident identity, independent of combat rig generation.
   });
   window.TribeCamps = TribeCamps;
 })();

@@ -688,6 +688,14 @@ function getHueSatFillCanvas(img, sourceKey, tint) {
   return canvas;
 }
 
+// Authored mint body paint includes both muted green and blue-green highlights.
+// Non-mint details, grayscale, and black outlines remain native; evaluated only on cache misses.
+function isOmgurkuMintPixel(r, g, b) {
+  const delta = g - Math.min(r, b); // Green must be the dominant channel; hue is 120 + (b-r)/delta * 60.
+  if (g < r || g < b || g === 0 || delta / g < .09) return false;
+  const hue = 120 + 60 * (b - r) / delta;
+  return hue >= 100 && hue <= 165;
+}
 const _SHADE_FILL_CACHE = new PortraitPixelCache(12 * 1024 * 1024);
 function getShadeFillCanvas(img, sourceKey, tint) {
   if (!img || tint?.mode !== 'shadeFill') return img;
@@ -696,7 +704,7 @@ function getShadeFillCanvas(img, sourceKey, tint) {
   const cacheKey = [
     sourceKey || img.currentSrc || img.src || 'inline', tr, tg, tb,
     options.shadowFloor, options.highlightBoost, options.neutralLuminance, options.gamma,
-    options.preserveNearBlackOutlines, options.outlineThreshold, options.preserveZeroSaturation,
+    options.preserveNearBlackOutlines, options.outlineThreshold, options.preserveZeroSaturation, options.omgurkuMintOnly === true,
   ].join('|');
   if (options.cacheEnabled && _SHADE_FILL_CACHE.has(cacheKey)) return _SHADE_FILL_CACHE.get(cacheKey);
 
@@ -710,6 +718,7 @@ function getShadeFillCanvas(img, sourceKey, tint) {
   const data = imageData.data;
   const shouldTint = i => {
     if (data[i + 3] === 0) return false;
+    if (options.omgurkuMintOnly) return isOmgurkuMintPixel(data[i], data[i + 1], data[i + 2]);
     return !(options.preserveZeroSaturation && isEffectivelyZeroSaturation(data[i], data[i + 1], data[i + 2]));
   };
   colorFillApi().shadeFillPixels(data, [tr, tg, tb], {
@@ -1670,7 +1679,14 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const referenceHex = _dyeReferenceHexForSlot(slot, _tintSpeciesId);
     return shadeFillTintForBodyColor(bodyColors[slot], referenceHex);
   };
-  const tintA = baseBodyTintEnabled ? tintFor('A') : { mode: 'none' };
+  const baseBodyTintFor = slot => { // Restrict mint-keying to Omgurku anatomy, not its dyed clothing or other species.
+    const tint = tintFor(slot);
+    if (_normalizeSpeciesKey(_tintSpeciesId) === 'omgurku' && tint.mode === 'shadeFill') {
+      tint.options = { ...tint.options, omgurkuMintOnly: true };
+    }
+    return tint;
+  };
+  const tintA = baseBodyTintEnabled ? baseBodyTintFor('A') : { mode: 'none' };
 
   const baseLeftArmLayers = [];
   const baseTorsoLayers = [];
@@ -1683,7 +1699,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       : normalizedId.includes('armr') ? baseRightArmLayers
       : normalizedId.includes('torso') ? baseTorsoLayers
       : baseTorsoLayers;
-    const layerTint = baseBodyTintEnabled ? tintFor(layer.tintSlot || 'A') : { mode: 'none' }; // Authored-color species bypass base-body recoloring while clothing and procedural extremities retain their normal tint paths.
+    const layerTint = baseBodyTintEnabled ? baseBodyTintFor(layer.tintSlot || 'A') : { mode: 'none' }; // Authored-color species bypass base-body recoloring while clothing and procedural extremities retain their normal tint paths.
     if (target === baseTorsoLayers && layerTint?.mode !== 'none') {
       layerTint.options = {
         ...(layerTint.options || getPortraitTintingConfig()),
