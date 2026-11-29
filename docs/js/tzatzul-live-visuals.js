@@ -17,7 +17,7 @@
   let area = null; // Last map id, used to immediately clear attachments across scene transitions.
   let seconds = 0; // Shared wing flap clock; prevents one Date.now call per bird.
   const debug = { scans: 0, mounts: 0, unmounts: 0, loadFailures: 0, lastError: null,
-    lastBird: null, lastPose: null, tintRestores: 0, refreshedPlanes: 0,
+    lastBird: null, lastPose: null, tintRestores: 0, refreshedPlanes: 0, readySkeeriMounts: 0,
     captivePoseFrames: 0, captivePoseUnavailable: 0, captivePoseConflicts: 0,
     lastCaptivePose: null }; // Available in the mobile Wildlife panel.
   const now = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -236,8 +236,7 @@
       : kind(actor) === 'pingdort'
         ? (actor.genotype ||= window.CreatureGenetics?.makeDefaultGenotype?.('pingdort'))
         : actor.tzatzulIdentity; // Preserve each species' authored palette source and individual identity.
-    Promise.resolve().then(() => kind(actor) === window.TzatzulRegistration?.HATCHLING_KIND
-      ? create(appearance, { undeformedPerch: true }) : create(appearance)).then(rig => { // Only Tzatzul hatchlings receive an override; Pingdort and Skeeri retain their existing genotype/rig contract.
+    function finishMount(rig) { // Shared by prewarmed synchronous and ordinary asynchronous mounts.
       if (!rig?.root || !rig?.dispose) throw new Error('Flying rig renderer did not return a disposable root');
       if (state.removed || tracked.get(actor) !== state || actor.health <= 0 || actor.stableRole === 'shoulderPet'
         || actor.avatarRef?.group !== group || !group.parent || actor._wildlifeVisualsReleased) {
@@ -270,12 +269,49 @@
       group.userData[isSkeeriActor(actor) ? 'skeeriFlyingRig' : kind(actor)==='pingdort' ? 'pingdortFlyingRig' : 'tzatzulFlyingRig'] = true; // One native avatar owns the corresponding rig.
       debug.mounts++;
       debug.lastBird = String(actor.id || 'tzatzul') + ':mounted';
-    }).catch(error => {
+    }
+    function failedMount(error) {
       state.retryAt = now() + RETRY_DELAY_MS;
       debug.loadFailures++;
       debug.lastError = String(error?.message || error);
       window.__farmLog?.('[tzatzul] flying rig unavailable: ' + debug.lastError, 'warn', 'wildlife');
-    }).finally(() => { state.loading = false; });
+    }
+    if (actor.isRuinSkeeri) {
+      try {
+        const ready = window.SkeeriRuins?.createReadyRig?.(appearance); // Shared prewarmed masks are ready without awaiting a microtask after the first draw.
+        if (ready) {
+          finishMount(ready); state.loading = false; debug.readySkeeriMounts++; return;
+        }
+      } catch (error) { failedMount(error); state.loading = false; return; }
+    }
+    Promise.resolve().then(() => kind(actor) === window.TzatzulRegistration?.HATCHLING_KIND
+      ? create(appearance, { undeformedPerch: true }) : create(appearance)).then(finishMount).catch(failedMount)
+      .finally(() => { state.loading = false; });
+  }
+  function remember(actor) {
+    const state = { rig: null, loading: false, removed: false, originals: [],
+      group: null, retryAt: 0, lastPose: null, nextWingbeatAt: 0, wingflapActive: false }; // The same per-actor lifecycle is used by scans and direct ruin spawns.
+    tracked.set(actor,state);
+    return state;
+  }
+  function trackRuinSkeeri(actor) {
+    if (!actor?.isRuinSkeeri || !(actor.health>0) || actor.areaId!==area || !deps?.hostileObjects?.has(actor)) return false;
+    const state=tracked.get(actor)||remember(actor); // Do not duplicate an already tracked actor or async mount.
+    mount(actor,state);
+    return true;
+  }
+  function isLootableSkeeriCorpse(actor,state) {
+    return actor.isRuinSkeeri===true && !(actor.health>0) && (actor.state==='dying'||actor.state==='corpse')
+      && actor.areaId===area && state.rig && state.group?.parent && actor.avatarRef?.group===state.group
+      && !actor._wildlifeVisualsReleased && window.CreatureDeath?.getCorpseObjects?.()?.has?.(actor)===true;
+  }
+  function foldCorpse(actor) {actor.skeeriFlightPose='perched'; actor.skeeriDivePitchRad=0;}
+  function reconcileGroup(actor,state) {
+    if (!state.group || (actor.avatarRef?.group===state.group && !actor._wildlifeVisualsReleased && state.group.parent)) return;
+    if (state.wingflapActive) window.AudioSystem?.stopWingflapSfx?.(actor);
+    state.wingflapActive=false; state.nextWingbeatAt=0; state.lastPose=null;
+    if (state.rig) {clearOriginal(state); state.rig.dispose(); state.rig=null; debug.unmounts++;}
+    state.group=null;
   }
   function init(injected = {}) {
     deps = injected; // Uses the same lifetime as WildlifeSpawn, not a private global creature roster.
@@ -302,21 +338,14 @@
         if (actor.stableRole === 'shoulderPet') continue; // Native undeformed idle and head rig own the shoulder grip, not the alternate flying card.
         if (tracked.has(actor)) continue;
         if (!isSkeeri && !isPingdort) actor.tzatzulIdentity ||= window.TzatzulRegistration.identityFor(area, stableIndex(actor)); // Tzatzul retain their nest identity; Pingdort genotype tints are supplied on rig mount.
-        tracked.set(actor, { rig: null, loading: false, removed: false, originals: [],
-          group: null, retryAt: 0, lastPose: null, nextWingbeatAt: 0, wingflapActive: false }); // Actor-local beat gate and active sound ownership require no new loop.
+        remember(actor);
       }
     }
     const camera = deps.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.()
       || deps.camera || null; // Real combat camera; no new renderer or global camera mutation.
     for (const [actor, state] of tracked) {
-      const lootableSkeeriCorpse = actor.isRuinSkeeri === true && !(actor.health > 0)
-        && (actor.state === 'dying' || actor.state === 'corpse') && actor.areaId === area
-        && state.rig && state.group?.parent && actor.avatarRef?.group === state.group
-        && !actor._wildlifeVisualsReleased
-        && window.CreatureDeath?.getCorpseObjects?.()?.has?.(actor) === true; // This rare ruin corpse still owns the visible palette and must be lootable.
-      if (lootableSkeeriCorpse) {
-        actor.skeeriFlightPose = 'perched'; // Death uses the folded pose; the corpse owner rotates the whole group onto the ground.
-        actor.skeeriDivePitchRad = 0;
+      if (isLootableSkeeriCorpse(actor,state)) {
+        foldCorpse(actor); // Death uses the folded pose; the corpse owner rotates the whole group onto the ground.
         if (!lateSkeeriPresentation) present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
         continue;
       }
@@ -324,15 +353,7 @@
         release(actor, 'died, despawned or left area');
         continue;
       }
-      if (state.group && (actor.avatarRef?.group !== state.group || actor._wildlifeVisualsReleased || !state.group.parent)) {
-        if (state.wingflapActive) window.AudioSystem?.stopWingflapSfx?.(actor); // Visual unmount cannot leave an orphaned audible flap.
-        state.wingflapActive = false; state.nextWingbeatAt = 0; state.lastPose = null;
-        if (state.rig) {
-          clearOriginal(state);
-          state.rig.dispose(); state.rig = null; debug.unmounts++;
-        }
-        state.group = null;
-      }
+      reconcileGroup(actor,state);
       state.renderDt = step; // Existing wildlife renderer cadence drives hatchling hops.
       if (!state.rig) mount(actor, state);
       else if (!actor.isRuinSkeeri || !lateSkeeriPresentation) present(actor, state, camera);
@@ -342,8 +363,14 @@
   if (lateSkeeriPresentation) window.RuntimeFrameScheduler.register('ruin-skeeri-presentation', () => {
     const camera = deps?.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.() || deps?.camera || null; // Use the final active camera, after native actor updates.
     for (const [actor,state] of tracked) {
-      if (!actor.isRuinSkeeri || actor.areaId!==area || !state.rig || state.removed || state.group!==actor.avatarRef?.group || !state.group?.parent || actor._wildlifeVisualsReleased) continue;
-      present(actor,state,camera); // Hide any native planes re-enabled by animation/streaming and restore the same individual palette before drawing.
+      if (!actor.isRuinSkeeri || actor.areaId!==area || state.removed) continue;
+      if (isLootableSkeeriCorpse(actor,state)) foldCorpse(actor); // Death may occur after the wildlife tick, before this frame is drawn.
+      else {
+        if (!(actor.health>0) || !deps?.hostileObjects?.has(actor)) continue;
+        reconcileGroup(actor,state); // Native promotion can replace the avatar between the tick and draw.
+        if (!state.rig) mount(actor,state);
+      }
+      if (state.rig && state.group?.parent && !actor._wildlifeVisualsReleased) present(actor,state,camera); // Re-hide native planes and restore individual colors before drawing.
     }
   }, {phase:'pre-render',owner:'TzatzulLiveVisuals',when:()=>area==='map_i_dev_random_ruin' && tracked.size>0});
   function belongsToScene(node, scene) {
@@ -446,6 +473,6 @@
       liveRigs: [...tracked.values()].filter(state => !!state.rig).length,
       loading: [...tracked.values()].filter(state => state.loading).length };
   }
-  window.TzatzulLiveVisuals = Object.freeze({ init, tick, snapshot, release, updateCompanionLocomotion, companionLift, companionBodyY, tryCompanionFlightStep, getPlayerCarryPlacement,
+  window.TzatzulLiveVisuals = Object.freeze({ init, tick, snapshot, release, trackRuinSkeeri, updateCompanionLocomotion, companionLift, companionBodyY, tryCompanionFlightStep, getPlayerCarryPlacement,
     applyPlayerCarryPlacement: (group, placement, undo) => applyCarryPlacement(deps.player, group, placement, undo) });
 })();
