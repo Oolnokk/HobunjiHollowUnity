@@ -64,10 +64,20 @@
 
   // Explicit facing allows barred partitions through fully painted floor.
   function jailRecordsOf(mapData, field, floorSet = new Set((mapData?.floor || []).map(([c,r]) => keyOf(c,r)))) {
+    const authored = mapData?.[field]; // Ordinary rooms need no jail-specific allocations.
+    if (!Array.isArray(authored) || !authored.length) return [];
     const records = new Map(); // Deduplicate authored coordinates.
-    for (const tile of Array.isArray(mapData?.[field]) ? mapData[field] : []) {
+    const reserved = new Set(doorTilesOf(mapData).map(tile=>keyOf(tile[0],tile[1])));
+    for (const exit of mapData.exits || []) for (const tile of exit.tiles || []) if (Array.isArray(tile)) reserved.add(keyOf(tile[0],tile[1]));
+    if (field === 'jailDoorTiles') {
+      // A permanently solid tile cannot host a swinging gate.
+      for (const tile of mapData.colliders || []) if (Array.isArray(tile)) reserved.add(keyOf(Math.round(Number(tile[0])),Math.round(Number(tile[1]))));
+    } else if (field === 'jailBarTiles') {
+      for (const gate of jailRecordsOf(mapData,'jailDoorTiles',floorSet)) reserved.add(keyOf(gate.col,gate.row)); // Valid gate wins over an overlapping panel.
+    }
+    for (const tile of authored) {
       const [col, row, direction] = Array.isArray(tile) ? tile : [];
-      if (!Number.isInteger(col) || !Number.isInteger(row) || !Object.hasOwn(SIDES, direction) || !floorSet.has(keyOf(col,row))) continue;
+      if (!Number.isInteger(col) || !Number.isInteger(row) || !Object.hasOwn(SIDES, direction) || !floorSet.has(keyOf(col,row)) || reserved.has(keyOf(col,row))) continue;
       records.set(keyOf(col,row), { col, row, direction, jail: true });
     }
     return [...records.values()];
@@ -136,7 +146,7 @@
     }
     for (const record of jailRecordsOf(mapData, 'jailDoorTiles', floorSet)) {
       const key = keyOf(record.col, record.row); // Exit and ordinary door records win on conflicting coordinates.
-      if (!records.has(key) && !(mapData.exits || []).some(exit => (exit.tiles || []).some(tile => tile?.[0]===record.col && tile?.[1]===record.row))) records.set(key, record);
+      if (!records.has(key)) records.set(key, record);
     }
     return [...records.values()];
   }
@@ -281,10 +291,8 @@
   async function build({ THREE, scene, mapId, mapData, floorSet, surfaceYAt, registerInteractable, decorate }) {
     discard(mapId);
     const tiles = doorGroupsOf(mapData, floorSet); // Includes map-switch doors without changing their travel action.
-    const reserved = new Set(tiles.flatMap(gate => gate.tiles.map(tile => keyOf(tile.col,tile.row)))); // One lookup per authored tile, not per panel/door pair.
-    for (const exit of mapData?.exits || []) for (const tile of exit.tiles || []) reserved.add(keyOf(tile[0],tile[1]));
-    const bars = jailRecordsOf(mapData, 'jailBarTiles', floorSet).filter(record => !reserved.has(keyOf(record.col,record.row))); // Static panels resolved once per build.
-    const state = { mapId, scene, puzzleMapId: `interiorDoors:${mapId}`, doors: [], bars: [], lightDoors: [] };
+    const bars = jailRecordsOf(mapData, 'jailBarTiles', floorSet); // Same validated markers the editor previews.
+    const state = { mapId, scene, puzzleMapId: `interiorDoors:${mapId}`, doors: [], bars: [], lightDoors: [], missingJailAssets: [] };
     maps.set(mapId, state);
     if (!tiles.length && !bars.length) return state;
     const [data, jailDoorData, jailBarData] = await Promise.all([
@@ -297,8 +305,13 @@
     if (maps.get(mapId) !== state || !window.AuthoredFurniture?.buildGroup) return state;
     const pairedData = tiles.some(record => record.tiles.length === 2) ? await loadPairDoorData(data) : null; // Load the actual authored pair only when needed.
     if (maps.get(mapId) !== state) return state; // A second asynchronous asset load must respect scene disposal.
+    for (const [needed, definition, key] of [[bars.length,jailBarData,JAIL_BAR_KEY],[tiles.some(record=>record.jail),jailDoorData,JAIL_DOOR_KEY]]) {
+      if (!needed || definition?.parts?.length) continue;
+      state.missingJailAssets.push(key); // Visible in mobile door diagnostics instead of a silent failed asset load.
+      window.__farmLog?.('[interior jail] Missing '+key+' in '+mapId,'warn');
+    }
     // Static partitions never enter the door tick or animation registry.
-    if (jailBarData) for (const record of bars) {
+    if (jailBarData?.parts?.length) for (const record of bars) {
       const group = window.AuthoredFurniture.buildGroup(jailBarData, 0x8b6540);
       if (!group) continue;
       group.name = `interior_jail_bars_${record.col}_${record.row}`;
@@ -312,7 +325,7 @@
     for (const record of tiles) {
       const { col: c, row: r } = record; // Coordinates used to place and register this door.
       const definition = record.jail ? jailDoorData : record.tiles.length === 2 ? pairedData : data; // Never substitute a solid slab for a jail gate.
-      if (!definition) continue;
+      if (!definition || (record.jail && !definition.parts?.length)) continue;
       const group = window.AuthoredFurniture.buildGroup(definition, 0x8b6540);
       if (!group) continue;
       const facing = recordOrientation(floorSet, record); // Explicit inward direction wins over inferred floor adjacency.
@@ -394,6 +407,7 @@
     return [...maps.values()].map(state => ({
       mapId: state.mapId,
       jailBars: state.bars.map(record => [record.col, record.row, record.direction]),
+      missingJailAssets: [...state.missingJailAssets],
       doors: state.doors.map(entry => ({ col: entry.col, row: entry.row, width: entry.tiles.length, tiles: entry.tiles.map(tile => [tile.col, tile.row]), facing: entry.facing, jail: entry.jail, exitId: entry.exitId, open: entry.active, handOpened: entry.handOpened, blocked: !entry.exitId && isBlocked(entry), progress: Number(entry.group.userData.puzzleProgress) || 0 })),
     }));
   }

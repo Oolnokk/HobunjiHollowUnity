@@ -179,7 +179,9 @@ for (const id of [
 // Public areas are now a few legible rooms, with no intervening maze.
 for (const id of ['map_i_unumanuk_household', 'map_i_watchhouse', 'map_i_carpenters']) {
   const a = analyse(id);
-  assert.ok(a.rooms <= 3, `${id} has at most three public rooms (found ${a.rooms})`);
+  const cellRooms = id === 'map_i_watchhouse' ? new Set(['7,5','12,5'].map(tile=>a.roomOf.get(tile))) : new Set(); // Intentional jail rooms are not public rooms.
+  if(id==='map_i_watchhouse')assert.ok(cellRooms.size===2&&!cellRooms.has(undefined),'the watchhouse has two distinct cell rooms');
+  assert.ok(a.rooms-cellRooms.size <= 3, `${id} has at most three public rooms (found ${a.rooms-cellRooms.size})`);
   assert.ok(a.m.doorTiles.length <= 2, `${id} has only the doors separating its public spaces`);
 }
 assert.equal(analyse('map_i_carpenters_F2').rooms, 1, 'family hall is one simple room');
@@ -199,6 +201,9 @@ assert.equal(analyse('map_i_carpenters_F2').rooms, 1, 'family hall is one simple
   const bars = Doors.jailRecordsOf(a.m, 'jailBarTiles', a.floor);
   const gates = Doors.doorGroupsOf(a.m,a.floor).filter(record => record.jail);
   assert.equal(bars.length,7); assert.equal(gates.length,2);
+  const conflicting={floor:[[1,1],[2,1],[3,1]],doorTiles:[[1,1]],colliders:[[2,1]],exits:[{tiles:[[3,1]],generateDoor:false}],jailDoorTiles:[[1,1,'south'],[2,1,'south'],[3,1,'south']],jailBarTiles:[[1,1,'south'],[2,1,'south'],[3,1,'south']]};
+  assert.equal(Doors.jailRecordsOf(conflicting,'jailDoorTiles').length,0,'normal doors, colliders and travel exits take precedence over invalid imported gates');
+  assert.equal(Doors.jailRecordsOf(conflicting,'jailBarTiles').length,1,'a redundant static collider is safe, but a travel exit or ordinary door must stay clear');
   assert.ok(gates.every(record => record.tiles.length===1 && record.direction==='south'));
   vm.runInNewContext(fs.readFileSync(path.join(root,'docs/js/interior-furniture-grid.js'),'utf8'),sandbox);
   const merged = sandbox.window.InteriorFurnitureGrid.mergedColliders(a.m);
