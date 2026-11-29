@@ -48,6 +48,7 @@
   const snapshot = {mounts:0,hatchesOpened:0,spawned:0,dives:0,hits:0,bombRuns:0,bombsDropped:0,orbits:0,failedSpawns:0,eyeMarkerPixels:0,furPatternPixels:0,prewarmRequests:0,prewarmReady:false,prewarmFailures:0,lastError:null}; // Readable on mobile without developer console.
   let deps = null; // Injected once by WildlifeSpawn.init: authoritative player, factory and hostile collection.
   let owner = null; // Exactly one disposable generated-ruin encounter session.
+  let rigAssets = null; // Resolved shared masks allow prewarmed live birds to mount before their first draw.
   let rigPromise = null; // Shared immutable sprite/JSON download across all three Skeeri sizes.
 
   function traditionOf(value) {return Object.hasOwn(LICH_HUES,String(value))?String(value):'hronal';} // Reject nonexistent lich theme IDs.
@@ -232,12 +233,12 @@
       snapshot.eyeMarkerPixels=flight.marked+rest.marked;
       snapshot.furPatternPixels=flight.patternPixels+rest.patternPixels;
       if(!flight.marked||!rest.marked)window.__farmLog?.('[skeeri] planebent eye marker absent from a pose ('+EYE_MARKER+')','warn');
-      return {rig:window.FlyingAnimalRig.normalize({...raw,
+      return rigAssets={rig:window.FlyingAnimalRig.normalize({...raw,
         flying:'creaturesprites/skeeri_planebent_flying.png',perched:'creaturesprites/skeeri_planebent_perched.png'}),
         images:{flying:flight.body,perched:rest.body,wings:wingsNeutral,
           detailFlying:flight.details,detailPerched:rest.details,glowFlying:flight.glow,glowPerched:rest.glow,
           patternFlying:flight.pattern,patternPerched:rest.pattern}};
-    }).catch(error=>{rigPromise=null;snapshot.lastError=String(error);throw error;});
+    }).catch(error=>{rigPromise=null;rigAssets=null;snapshot.lastError=String(error);throw error;});
     return rigPromise;
   }
   function prewarm() {
@@ -250,14 +251,15 @@
     });
     return pending; // Entry calls this without awaiting; spawning continues only when createRig's same promise resolves.
   }
-  async function createRig(actor=null) {
-    const {rig,images}=await loadRig();
+  function buildRig(actor,{rig,images}) {
     const instance=window.FlyingAnimalRig.create(rig,images); // Native actor group owns orientation, hit flashes and disposal.
     const palette=actor?.skeeriPalette||paletteFor('hronal','preview');
     instance.restoreTint=()=>instance.setPalette?.(palette.body,palette.eyes,palette.pattern)||false; // Restore after hit flashes; fur markings and eye glows retain independent swatches.
     instance.restoreTint();
     return instance;
   }
+  async function createRig(actor=null) {return buildRig(actor,await loadRig());}
+  function createReadyRig(actor=null) {return rigAssets?buildRig(actor,rigAssets):null;} // No new mask processing or network work on the render path.
   function currentPlayer() {
     const p=deps?.player,unit=Number(deps?.TILE)||64; // Game actor coordinates use pixels; shaft geometry uses world tiles.
     return p?{x:p.x/unit,z:p.y/unit}:null;
@@ -265,10 +267,13 @@
   function isActive(session) {
     return owner===session && !session.disposed && deps?.getCurrentArea?.()===session.mapId;
   }
+  function flightHeight(actor,session) {
+    const flightY=actor.branchSurfaceY; // A legitimate Y=0 flight is ground-level; only an absent height falls back to the nest.
+    return flightY!=null&&Number.isFinite(Number(flightY))?Number(flightY):session.nest.y;
+  }
   function actorLocation(actor,session) {
     const unit=Number(deps?.TILE)||64;
-    const flightY=actor.branchSurfaceY; // A legitimate Y=0 flight is ground-level; only an absent height falls back to the nest.
-    return {x:actor.x/unit,z:actor.y/unit,y:flightY!=null&&Number.isFinite(Number(flightY))?Number(flightY):session.nest.y};
+    return {x:actor.x/unit,z:actor.y/unit,y:flightHeight(actor,session)};
   }
   function point(session,location) {
     const unit=Number(deps?.TILE)||64;
@@ -368,6 +373,7 @@
       dead:false,struck:false,orbitDirection:spawnSlot%2?-1:1,orbitRetryS:0,
       orbitLegs:0,orbitAttackCooldown:0}; // One actor owns one flight phase; no extra navigation/physics loop.
     session.actors.add(state);snapshot.spawned++;
+    window.TzatzulLiveVisuals?.trackRuinSkeeri?.(actor); // Spawn already knows the actor; do not wait for the periodic general wildlife scan.
     return state;
   }
   function openHatch(session,hatch) {
@@ -663,7 +669,7 @@
         eyeLightRecords.set(a,rec);
       }
       rec.x=a.x/unit;rec.z=a.y/unit;
-      rec.y=(Number(a.branchSurfaceY)||session.nest.y)+.6;
+      rec.y=flightHeight(a,session)+.6; // Ground-level eye glow must not jump to the high nest.
       out.push(rec);
     }
     return out;
@@ -673,8 +679,8 @@
     return {...snapshot,active:!!owner,theme:owner?.theme||null,hatches:owner?.hatches.map(h=>({
       id:h.id,size:h.size,trigger:h.trigger,opened:h.opened,spawned:h.spawned}))||[],
     actors:[...(owner?.actors||[])].map(s=>({id:s.id,size:s.size,phase:s.phase,
-      health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,palette:s.actor.skeeriPalette}))};
+      health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette}))};
   }
-  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,separateEyeMarker,register,init,prewarm,createRig,mount,update,
+  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,separateEyeMarker,register,init,prewarm,createRig,createReadyRig,mount,update,
     activateCompartment,signalMechanism,eyeLights,debugSnapshot,get active(){return owner;}});
 })();
