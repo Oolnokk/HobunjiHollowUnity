@@ -33462,7 +33462,12 @@
       // Cave discovery/cache/trap state is saved with the world (js/cave-site-system.js).
       window.CaveSiteSystem?.init?.({
         save: saveMemberWorldData,
-        discardBuildingScene, // Retire cached interiors of spent puzzle-cliff generations.
+        discardBuildingScene: mapId => {
+          discardBuildingScene(mapId); // Retired puzzle-cliff generations are never entered again.
+          _rawMapDataByMapId.delete(mapId); // Release the generated SDF layout, not just its rendered scene.
+          _activeLayoutByMap.delete(mapId);
+          _buildingInteractables.delete(mapId);
+        },
         // Reuse the wild-reagent lightweight inventory path instead of DevSpawner.grantLoot,
         // which synchronously rebuilds the entire inventory grid on each cave mushroom pick.
         grantReagent: (key, amount) => {
