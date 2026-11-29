@@ -1,5 +1,14 @@
 # Performance investigation log
 
+## 29 Nov 2026: one-level-deeper aux-pass prune measured, not kept
+
+The outline pass still walks most static nodes because a chunk that holds even one outlined tree is kept whole (town 1,695 of 2,352 nodes, Cloud Forest 2,320 of 5,783). Tried hiding, inside a kept static root, each direct child whose own subtree has nothing on the pass's layer. Headless, 200 renders per pass, 0 differing pixels throughout:
+
+- **Every such child hidden:** outline pass visits town 1,695 → 532, forest 2,320 → 1,554, but forest outline-pass time **rose** 1.20 → 1.33 ms (town 0.43 → 0.35): most hidden children are single meshes, and each costs a visibility write plus a restore to save one visit.
+- **Only children with ≥ 6 nodes:** no regression, but no gain either (town 1,695 → 1,662 visited; forest 1.107 → 1.097 ms).
+
+Not kept. What did ship from this pass is a correctness hardening of the root-level prune: a root is pruned only if its direct children are the same objects (identity, not just count) as when its layer union was taken; a swapped child fails open (`snapshot().childIdentityFailOpen`). Shipped behavior unchanged otherwise (town PNG pass 0.45 → 0.26 ms, forest 0.97 → 0.88 ms, outline pass unchanged).
+
 ## 29 Nov 2026: where the held/x-ray replay time goes (headless profile; nothing changed)
 
 `PerfProfiler.setEnabled(true)` buckets over ~100 frames each, software GL 640x360, governor off. Per-frame ms (headless: proportions, not device times).
