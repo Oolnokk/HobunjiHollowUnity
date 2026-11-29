@@ -86,3 +86,47 @@ args.perchSide=1;args.quaternion=new Q(0);
 assert.equal(solver.constrain(args).cacheHit,true,'returning to a previously prepared side reuses its envelope');
 assert.equal(vertexReads,mirroredReads);
 console.log('cached shoulder angular envelope and runtime lookup passed');
+
+
+// Fine proxies retain identity on RGB/texture-version refreshes and preserve
+// the native triangle ownership across duplicated UV seams. A change in
+// occupied alpha, visibility, or UV topology still invalidates the proxy.
+{
+  let alpha=255,reads=0;
+  const fineDoc={createElement(){return {getContext(){return {drawImage(){},getImageData(x,y,w,h){
+    reads++;return {data:new Uint8Array(w*h*4).fill(alpha)};
+  }}}}}};
+  const fakeWindow={ShoulderPetDeformationEnvelope:{create(_three,_coarse,fine){return {clearance:args=>fine(args.mesh)}}}};
+  new Function('window','document',fs.readFileSync('docs/js/shoulder-pet-rotation-limits.js','utf8'))(fakeWindow,fineDoc);
+  const coords=[[0,0],[1,0],[0,1],[1,0],[1,1],[0,1]];
+  let uvReads=0;
+  const uv={getX:i=>{uvReads++;return coords[i][0];},getY:i=>{uvReads++;return coords[i][1];},version:0};
+  const map={image:{width:16,height:16},version:1,transformUv(v){return v;}};
+  const material={map,alphaTest:.35,opacity:1};
+  const mesh={material,geometry:{getAttribute:k=>k==='uv'?uv:{count:6}}};
+  const solver=fakeWindow.ShoulderPetRotationLimits.create({Vector3:V3,Vector2:V2});
+  const a=solver.clearance({mesh}),initialUVReads=uvReads;
+  map.version++;assert.equal(solver.clearance({mesh}),a,'same occupied cells retain the identical fine proxy after upload');
+  assert.equal(reads,2);
+  alpha=60;map.version++;const faint=solver.clearance({mesh});
+  assert.equal(faint.tris.length,0,'below alpha-test cutoff contributes no painted triangles');
+  assert.equal(faint.samples,a.samples,'different alpha occupancy shares native topology');
+  assert.equal(faint.sourceIndices,a.sourceIndices);assert.equal(uvReads,initialUVReads,'changed occupancy never rereads native UV triangles');
+  alpha=255;map.version++;assert.equal(solver.clearance({mesh}),a,'returning silhouette reuses prior topology');
+  material.visible=false;assert.equal(solver.clearance({mesh}).tris.length,0,'hidden face cannot cause a clearance contact');
+  material.visible=true;uv.version++;assert.ok(solver.clearance({mesh})!==a,'UV changes rebuild topology');
+  let area=0;
+  for(const tri of a.tris){
+    const pts=tri.map(id=>{
+      const [aa,bb,cc,wa,wb,wc]=a.samples[id/3],ids=[aa,bb,cc].map(i=>a.sourceIndices[i/3]);
+      const face=ids[0]<3?0:1;
+      assert.ok(ids.every(i=>(i<3?0:1)===face),'each sample is bound to one native skin triangle');
+      return {face,x:coords[ids[0]][0]*wa+coords[ids[1]][0]*wb+coords[ids[2]][0]*wc,
+        y:coords[ids[0]][1]*wa+coords[ids[1]][1]*wb+coords[ids[2]][1]*wc};
+    });
+    assert.ok(pts.every(p=>p.face===pts[0].face),'fine triangle must not bridge duplicated UV seam');
+    area+=Math.abs((pts[1].x-pts[0].x)*(pts[2].y-pts[0].y)-(pts[1].y-pts[0].y)*(pts[2].x-pts[0].x))/2;
+  }
+  assert.ok(Math.abs(area-1)<1e-9,'native clipped cells cover the square exactly without gaps or double coverage');
+}
+console.log('fine visible-alpha proxy identity and native triangle seam tests passed');

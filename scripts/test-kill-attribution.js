@@ -16,13 +16,13 @@ let nowMs = 100000;
 const motes = [], xp = [], events = [], corpses = [];
 const context = {
   performance: { now: () => nowMs }, console, Date,
+  document: { querySelector: () => null }, queueMicrotask: fn => fn(),
   hostileObjects: new Set(), companionObjects: new Set(),
   MOTES_PER_KILL: 1, TILE: 60,
   awardMotesOfProwess: amount => motes.push(amount),
   createCreatureVisuals() {}, tryRevealMineDescent: () => false, showToast() {},
 };
 context.window = context;
-context.SkillSystem = { award: (skill, amount, reason) => xp.push(reason) };
 context.CreatureDeath = { begin: c => corpses.push(c.id) };
 context.dispatchEvent = () => {};
 context.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
@@ -32,6 +32,12 @@ vm.runInContext(fs.readFileSync('docs/js/activity-events.js', 'utf8'), context, 
 vm.runInContext(`${deathFn}; this.transitionCreatureToDeath = transitionCreatureToDeath;`, context);
 const player = { id: 'player', x: 0, y: 0 };
 context.PlayerDowned.init({ player });
+context.Combat = { deps: { player, hostileObjects: context.hostileObjects, damageCreature() {} } };
+context.ResourceSystem = { applyDamage() {} };
+vm.runInContext(fs.readFileSync('docs/js/skill-system.js', 'utf8'), context);
+context.SkillSystem.init({});
+context.SkillSystem.onAward(event => { if (event.skillKey === 'combat') xp.push(event); });
+const xpPerKill = context.SkillSystem.XP_GAINS.combatKill * context.SkillSystem.xpGainMultiplier('combat'); // Actual persisted progression, not a mocked award call.
 const favor = new Map([['porakaneki_chief', 40], ['omgurku_chief', -20]]); // Real point storage exceeds the obsolete -5..10 clamp.
 const factionStates = new Map([...favor].map(([id, points]) => [id, { favor: points }]));
 context.DialogueContent = {
@@ -109,4 +115,19 @@ kill(forgiven);
 assert.deepEqual([...factionStates.values()].map(s => s.favor), [38, -20], 'existing shared-enemy forgiveness stays intact');
 crossfire = false;
 assert(context.PorakanekiFactionRules.debugSnapshot().recentEvents.some(event => event.includes('without player-team damage')), 'untouched hunter death was explicitly rejected');
+const compKill = actor('companion-kill');
+PD.recordDamageContribution(compKill, { attacker: { isCompanion: true, master: player } }, .1);
+kill(compKill);
+const uncredited = actor('rejected-hit');
+context.SkillSystem.tagCombatTarget(uncredited, 'obsolete legacy marker');
+kill(uncredited);
+assert.equal(xp.length, motes.length, 'every shared kill pays exactly one real combat skill award, and obsolete tags never grant extra XP');
+assert.equal(context.SkillSystem.snapshot(false).experience.combat, motes.length * xpPerKill, 'actual persisted combat XP matches shared kills');
+assert(xp.every(event => event.deferSave === true), 'combat saves remain deferred');
+const nonCorpse = actor('rootledoot');
+context.Rootledoots = { onDeath: c => c === nonCorpse };
+PD.recordDamageContribution(nonCorpse, { attacker: player }, 1);
+kill(nonCorpse);
+assert(!corpses.includes(nonCorpse.id), 'special death bypasses ordinary corpse');
+assert.equal(context.SkillSystem.snapshot(false).experience.combat, motes.length * xpPerKill, 'special deaths still grant the shared XP once');
 console.log('Kill attribution checks passed.');

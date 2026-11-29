@@ -57,10 +57,13 @@ class M {
     this.elements=r;return this;
   }
   multiply(b){return this.multiplyMatrices(this,b);}
-  invert(){const a=this.elements; // Fixture matrices use rigid yaw and translation.
-    const x=a[12],y=a[13],z=a[14];
-    this.elements=[a[0],a[4],a[8],0,a[1],a[5],a[9],0,a[2],a[6],a[10],0,
-      -a[0]*x-a[1]*y-a[2]*z,-a[4]*x-a[5]*y-a[6]*z,-a[8]*x-a[9]*y-a[10]*z,1];return this;
+  invert(){const a=this.elements; // Full affine inverse, including reflected and nonuniform parent scales.
+    const d=a[0]*(a[5]*a[10]-a[9]*a[6])-a[4]*(a[1]*a[10]-a[9]*a[2])+a[8]*(a[1]*a[6]-a[5]*a[2]);
+    const r=[(a[5]*a[10]-a[9]*a[6])/d,(a[9]*a[2]-a[1]*a[10])/d,(a[1]*a[6]-a[5]*a[2])/d,0,
+      (a[8]*a[6]-a[4]*a[10])/d,(a[0]*a[10]-a[8]*a[2])/d,(a[4]*a[2]-a[0]*a[6])/d,0,
+      (a[4]*a[9]-a[8]*a[5])/d,(a[8]*a[1]-a[0]*a[9])/d,(a[0]*a[5]-a[4]*a[1])/d,0,0,0,0,1];
+    for(let i=0;i<3;i++)r[12+i]=-r[i]*a[12]-r[4+i]*a[13]-r[8+i]*a[14];
+    this.elements=r;return this;
   }
   compose(p,q,s){
     const c=1-2*q.y*q.y,v=2*q.w*q.y;
@@ -303,3 +306,130 @@ console.log('camera-edge zone: body and head stay out of it, with side memory, w
     assert.equal(solveBodyYaw(owner,pet,request,{a:[],b:[],pairs:[],ownerSorted:true},arcs),solveBodyYaw(owner,pet,request,{a:[],b:[],pairs:[]},arcs),'sorted skip preserves exact arc order and result');
   }
 }
+
+
+// Differential clearance preserves the same owner UV contacts in the neutral
+// reference pose. New contacts are swept continuously along the shoulder.
+{
+  const {triangleBounds:B,differentialClearance:C,clearanceBlendCoordinates:Y}=win.ShoulderPetDeformationEnvelope;
+  const tri=x=>B([x,0,0,x+.2,0,0,x,.2,0]);
+  const pet=[tri(0)],neutral=[tri(-.5)],deformed=[tri(-.1)];
+  const result=C(neutral,deformed,pet,.2);
+  assert.ok(result.offset>.1&&result.offset<.11,'new neck contact requires the minimum outward shift plus clearance');
+  assert.equal(result.baseline,0);
+  assert.equal(C(deformed,deformed,pet,.2).offset,0,'intentional neutral overlap is never corrected');
+  assert.equal(C(neutral,neutral,pet,.2).offset,0,'no correction when there is no new contact');
+  assert.equal(C(neutral,deformed,pet,.05).capped,true,'unsafe or excessive displacement is rejected');
+  const chain=C([tri(-.5),tri(-.5)],[tri(-.1),tri(.28)],pet,.6);
+  assert.ok(chain.offset>.47&&chain.offset<.49,'the first candidate cannot move into another originally clear triangle');
+  assert.equal(Y(179).high,-180,'periodic blend wraps at rear seam');
+  assert.equal(Y(-179).low,-180);
+  near(Y(15).t,.5,'intermediate head rotation blends two adjacent nodes');
+}
+
+// Execute the production alternate-bone sampler and fine clearance cache.
+// A synthetic neck rotates a card from behind the pet to intersect it.
+{
+  let time=1000,prepared=0,sampled=0;
+  const w={};
+  new Function('window','performance',fs.readFileSync('docs/js/shoulder-pet-deformation-envelope.js','utf8'))(w,{now:()=>time});
+  const D=Math.PI/180,n=bone();
+  n.rotation.y=90*D;
+  const ownerMesh=mesh(rectangle(-.08,.06),[n]);
+  const ownerRoot={matrixWorld:new M(),updateWorldMatrix(){}};
+  const petRoot={isObject3D:true,children:[],matrixWorld:new M(),updateWorldMatrix(){}};
+  const animal={avatarRef:{group:petRoot,frontPlane:mesh(rectangle(.06,.08))}};
+  const fit=w.ShoulderPetDeformationEnvelope.create({Matrix4:M,Quaternion:Q,Euler:E,Vector3:V},()=>proxy,()=>{prepared++;return proxy;});
+  const args={owner:ownerRoot,neck:n,ownerMeshes:[ownerMesh],pet:animal,grip:new V(),scale:new V(1,1,1),
+    bodyYaw:0,ownerYaw:0,lean:0,side:1,outwardX:1,outwardZ:0,perchPixel:{x:12,y:34},
+    samplePerch(override,out){assert.equal(override.neck,n);sampled++;Object.assign(out,{x:0,y:0,z:0});return out;}};
+  const fitResult=fit.clearance(args);
+  assert.equal(fitResult.mode,'blend');
+  assert.ok(fitResult.offset>.02&&fitResult.offset<.03,'sampled deformed card, not neutral card, triggers translation');
+  near(n.rotation.y,90*D,'alternate matrix calculation never rotates the live neck');
+  assert.equal(prepared,2);assert.equal(sampled,2,'reference and actual sample each use the authored grip');
+  const readsBefore=positionReads;
+  const hit=fit.clearance(args);
+  assert.equal(hit.cacheHit,true);assert.equal(hit.built,0);assert.equal(sampled,2);
+  assert.equal(positionReads,readsBefore,'a cached pose performs no source-vertex or collision-sample work');
+  ownerMesh.material.map.version++;ownerMesh.skinWeight.version++;time+=20;
+  const reupload=fit.clearance(args);
+  assert.equal(reupload.cacheHit,true,'same proxy and unchanged skin weights retain the warm node across portrait uploads');
+  assert.equal(reupload.built,0);assert.equal(reupload.weightRefreshes,1);assert.equal(sampled,2);
+  assert.equal(positionReads,readsBefore,'texture reupload does not read skin vertices');
+  n.rotation.y=95*D;args.bodyYaw=5*D;time+=20;
+  const mid=fit.clearance(args);
+  assert.equal(mid.mode,'blend');near(mid.t,.5,'blend uses the actual neck angle');
+  assert.equal(mid.built,1,'only the newly needed adjacent yaw node is prepared');
+  const calls=sampled;
+  n.rotation.y=96*D;args.bodyYaw=6*D;
+  assert.equal(fit.clearance(args).cacheHit,true);
+  assert.equal(sampled,calls,'movement within a prepared yaw cell is interpolation only');
+  n.rotation.y=0;args.bodyYaw=0;
+  assert.equal(fit.clearance(args).offset,0,'neutral neck exactly restores authored perch');
+  assert.equal(sampled,calls,'neutral shortcut does not scan triangles');
+  n.rotation.y=90*D;n.position.x+=.025;args.bodyYaw=0;time+=20;
+  const changedRig=fit.clearance(args);
+  assert.equal(changedRig.cacheHit,false,'independent neck placement invalidates the otherwise identical yaw sample');
+  assert.ok(sampled>calls);
+  n.position.x=0;time+=20;
+  const parent={matrixWorld:new M(),updateWorldMatrix(){}};
+  petRoot.parent=parent;args.parentRotation=new Q();
+  const setParent=(sx,tx=0)=>{parent.matrixWorld.compose(new V(tx,0,0),new Q(),new V(sx,1,1));petRoot.matrixWorld.copy(parent.matrixWorld);animal.avatarRef.frontPlane.matrixWorld.copy(parent.matrixWorld);};
+  setParent(2);
+  const scaled=fit.clearance(args);
+  assert.equal(scaled.mode,'blend');near(scaled.offset,0,'actual parent x scale separates the pet from the new contact');
+  assert.equal(scaled.cacheHit,false,'parent scale invalidates the rigid sample');
+  time+=20;setParent(2,12);
+  assert.equal(fit.clearance(args).cacheHit,true,'common parent translation cancels about the authored grip');
+  time+=20;setParent(-1);
+  const reflected=fit.clearance(args);
+  assert.equal(reflected.mode,'blend');near(reflected.offset,0,'reflected parent places painted pet on the opposite side');
+  assert.equal(reflected.cacheHit,false);
+}
+console.log('differential shoulder clearance, sampled bone overrides and cached yaw interpolation passed');
+
+
+// Indexed and resumable SAT sweep must agree with the unindexed reference,
+// including when interrupted within a dense owner row.
+{
+  const {triangleBounds:B,translationInterval:I,differentialClearance:C,createDifferentialJob:J,stepDifferentialJob:S}=win.ShoulderPetDeformationEnvelope;
+  const ref=(n,d,p,limit)=>{
+    const intervals=[];let baseline=0,contacts=0;
+    for(let i=0;i<n.length;i++){
+      if(p.some(b=>I(n[i],b,0))){baseline++;continue;}
+      for(const b of p){const x=I(d[i],b,limit);if(x){intervals.push(x);if(x[0]===0)contacts++;}}
+    }
+    let offset=0;
+    if(contacts){
+      intervals.sort((a,b)=>a[0]-b[0]);
+      for(const x of intervals){if(x[0]>offset)break;if(x[1]>=offset)offset=x[1]+1e-5;}
+    }
+    return {offset:offset>limit?0:offset,capped:offset>limit,baseline,contacts};
+  };
+  const tr=(x,y,z)=>B([x,y,z,x+.06,y+.01,z+.03,x+.01,y+.06,z-.02]);
+  for(let k=0;k<150;k++){
+    const make=()=>Array.from({length:12},()=>tr(rand()*.2,rand()*.2,rand()*.08));
+    const n=make(),d=make(),p=make(),limit=.08;
+    const a=ref(n,d,p,limit),b=C(n,d,p,limit);
+    near(a.offset,b.offset,'index does not change the first safe displacement');
+    assert.equal(a.capped,b.capped);assert.equal(a.baseline,b.baseline);assert.equal(a.contacts,b.contacts);
+  }
+  const flat=(x,y=0)=>B([x,y,0,x+.2,y,0,x,y+.2,0]);
+  const n=[flat(-.5)],d=[flat(-.1)],p=Array.from({length:100},()=>flat(0));
+  const j=J(n,d,p,.2);let result=null,slices=0;
+  while(!result && slices<1000){const before=j.treeVisits;result=S(j,Infinity,5,128);assert.ok(j.treeVisits-before<=5,'dense row obeys hard tree-visit budget');slices++;}
+  assert.ok(result&&slices>2);near(result.offset,C(n,d,p,.2).offset,'resumed interval union is identical');
+  const irrelevant=Array.from({length:1000},(_,i)=>flat(0,10+i*.3)).concat([flat(0)]);
+  const fast=C(n,d,irrelevant,.2);
+  assert.ok(fast.visits<10,'vertical index skips distant art before pair tests');
+  near(fast.offset,C(n,d,[flat(0)],.2).offset,'vertical index does not change clearance');
+  const horizontal=Array.from({length:2000},(_,i)=>flat(1+i*.3)).concat([flat(0)]);
+  const wide=C(n,d,horizontal,.2);assert.ok(wide.treeVisits<60,'tree prunes distant triangles at the same height');
+  near(wide.offset,fast.offset,'horizontal index preserves clearance');
+  const farOwners=Array.from({length:2000},(_,i)=>flat(10+i*.3));
+  const culled=C(farOwners.concat(n),farOwners.concat(d),[flat(0)],.2);
+  assert.equal(culled.culledRows,2000);near(culled.offset,fast.offset,'irrelevant owner rows do not change clearance');
+  const point=B([0,0,0,0,0,0,0,0,0]);assert.equal(I(point,flat(0),.2),null,'collapsed triangle has no painted area');
+}
+console.log('differential broad phase parity, hard slice budget and resume passed');

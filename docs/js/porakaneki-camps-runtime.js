@@ -1171,7 +1171,8 @@
     if (memoryHas(relation, marker)) return true;
     const current = Number(relation.favor);
     if (!Number.isFinite(current) || current === 0) relation.favor = num(rep.initialFavor, -3);
-    relation.favor = clamp(num(relation.favor, -3), num(rep.minimumFavor, -5), num(rep.maximumFavor, 10));
+    // Existing Favor is stored in points, not the obsolete -5..10 display
+    // range. Never truncate a saved chief's earned relationship on first visit.
     pushMemory(relation, marker);
     state.lastReason = `reputation-initialized:${relation.favor}`;
     return true;
@@ -1183,8 +1184,11 @@
   function adjustFavor(amount, reason) {
     const relation = relationshipState();
     if (!relation || !amount) return favor();
-    const rep = cfg?.reputation || {};
-    relation.favor = clamp(num(relation.favor, 0) + amount, num(rep.minimumFavor, -5), num(rep.maximumFavor, 10));
+    if (window.DialogueContent?.adjustNpcFavor) {
+      window.DialogueContent.adjustNpcFavor(cfg?.reputation?.npcId || CHIEF_ID, amount, reason, false, true);
+      return relation.favor;
+    }
+    relation.favor = num(relation.favor, 0) + amount; // Isolated legacy fallback uses exact points too.
     pushMemory(relation, reason);
     window.WorldPopupText?.queueReward?.('favor', `${amount > 0 ? '+' : '-'}${Math.abs(amount)} ${LABEL} Favor`);
     return relation.favor;

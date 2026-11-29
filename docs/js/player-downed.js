@@ -166,7 +166,7 @@
   // AI keeps its recent-hit semantics, but progression only records an
   // actual positive contribution from the resource or impact transaction.
   function noteTeamHit(target, opts, contributed = true) {
-    const source = teamSource(target, opts, true);
+    const source = teamSource(target, opts, contributed || opts?.killCreditLegacyAttack === true); // Anonymous non-contributing notifications cannot tag ambient hits for AI.
     if (!source) return;
     target._teamHitAt = now(); // Existing AI readers retain their original clock and recency semantics.
     if (contributed) teamParticipants.add(target);

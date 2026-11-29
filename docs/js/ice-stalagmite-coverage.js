@@ -180,15 +180,11 @@
       geometry.userData.iceFullPositions = new Float32Array(positions); // Original authored crystal positions are the immutable lerp destinations.
       geometry.userData.iceGrowthAnchors = new Float32Array(anchors); // Each vertex retracts toward its own crystal's ground source.
       geometry.computeVertexNormals();
-      // Ice already has baked facet and height shading in its vertex colors.
-      // The world darkness compositor lights those colors; a second Three.js
-      // light-dependent material turns them black in unlit dungeon scenes.
-      const material = isStone ? new T.MeshStandardMaterial({
-        vertexColors: true, color: 0xffffff, roughness: settings.iceRoughness, metalness: .02,
-        transparent: false, opacity: 1, depthWrite: true, flatShading: true, side: T.DoubleSide
-      }) : new T.MeshBasicMaterial({
-        vertexColors: true, color: 0xffffff, transparent: settings.iceOpacity < 1,
-        opacity: settings.iceOpacity, depthWrite: true, side: T.DoubleSide
+      // Both ice and stone have baked facet and height shading in their vertex colors.
+      // The world darkness compositor owns lighting; stone remains fully opaque.
+      const material = new T.MeshBasicMaterial({
+        vertexColors: true, color: 0xffffff, transparent: !isStone && settings.iceOpacity < 1,
+        opacity: isStone ? 1 : settings.iceOpacity, depthWrite: true, side: T.DoubleSide
       });
       const mesh = new T.Mesh(geometry, material); // Rendering-only child never registers as a collision or surface target.
       mesh.name = isStone ? 'Faceted sharp cave stone' : 'Faceted ground ice';

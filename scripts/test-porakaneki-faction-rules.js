@@ -322,6 +322,20 @@ assert(rules.noteCreatureDeath(points), 'death event does not depend on roster m
 assert(relationMap.get('porakaneki_chief').favor === -21, 'negative point balance does not suppress or reverse penalty');
 assert(relationMap.get('omgurku_chief').favor === 43, 'positive point balance does not reverse rival reward');
 assert(exact.every(entry => entry.skipPositiveMultiplier === true && entry.spillover === false), 'configured kill deltas are exact');
+// A real first hit can occur before the 5 Hz camp planner flips the neutral flag.
+const delayed = hunter('delayed', 'delayed-camp');
+hostileObjects.add(delayed);
+rules.syncNow();
+window.PlayerDowned.recordDamageContribution = () => true; // Live pipeline owns aggression; legacy pre-hit tags are disabled.
+window._duringTick = null;
+window.Combat.deps.damageCreature(delayed, 0, player.x, player.y, 0, { attacker: player });
+assert(!rules.debugSnapshot().campAggressionOrigin['delayed-camp'], 'blocked hit cannot start a player fight');
+window.Combat.deps.damageCreature(delayed, 1, player.x, player.y, 0, { attacker: player });
+window.BanditCamps.updateCampBanners(.016);
+assert(rules.debugSnapshot().campAggressionOrigin['delayed-camp'] === 'player', 'neutral planner delay cannot erase first blood');
+delayed._porakanekiPlannerControlled = false;
+window.BanditCamps.updateCampBanners(.2);
+assert(!rules.killedInSelfDefense(delayed), 'later retaliation is not reclassified as self-defense');
 const hooks = rules.debugSnapshot().hooks;
 assert(Object.values(hooks).every(Boolean), `all hooks installed: ${JSON.stringify(hooks)}`);
 

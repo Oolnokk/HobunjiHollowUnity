@@ -157,7 +157,7 @@
   function createBackdropMaterial(record){
     const T=window.THREE;
     const mineMaterial=window.OreRockTextures?.materialFor?.(T,'stone',{});
-    const material=mineMaterial?.clone?.()||new T.MeshStandardMaterial({map:mineMaterial?.map||null,color:mineMaterial?.color||0x635544,roughness:mineMaterial?.roughness??0.94});
+    const material=mineMaterial?.clone?.()||new T.MeshBasicMaterial({map:mineMaterial?.map||null,color:mineMaterial?.color||0x635544});
     material.userData=Object.assign({},material.userData,{westernSlopeMineRockBackdrop:true,visualOnly:true});
     delete material.userData.sharedOreRockMaterial;
     material.depthTest=true;

@@ -5781,7 +5781,8 @@
         window.PlayerDowned?.noteKill?.(c); // Death of an enemy the player or companion damaged triggers Second Wind.
         if (!c.isCompanion && (window.PlayerDowned?.isTeamKill?.(c) ?? true)) { // Shared participation rewards Motes and combat XP, never untouched NPC-vs-NPC deaths nearby.
           awardMotesOfProwess(MOTES_PER_KILL, true);
-          window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatKill || 8, 'defeated creature');
+          if (window.SkillSystem?.awardCreatureKill) window.SkillSystem.awardCreatureKill(c); // Canonical shared credit, not the obsolete legacy tag-only notification.
+          else window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatKill || 8, 'defeated creature');
         }
         if (!c.isCompanion) {
           window.HobunjiActivityEvents?.emitCreatureKilled?.(c); // Kill attribution and barbarian/self-defense classification now live in js/activity-events.js.
@@ -5851,7 +5852,7 @@
         resourceDamage.footing *= impactMultiplier;
         // Keep hit recency/focus separate from actual damage credit. Only the
         // legacy creature attack seam can infer a player source from an anonymous hit.
-        const creditOpts = !environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.attacker && !dmgOpts?.fromCompanion &&
+        const creditOpts = sourceNearPlayer && !environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.source && !dmgOpts?.attacker && !dmgOpts?.fromCompanion &&
           !dmgOpts?.friendlyFire && !dmgOpts?.factionCombat && !(dmgOpts && Object.hasOwn(dmgOpts, 'attacker'))
           ? { ...dmgOpts, killCreditLegacyAttack: true } : (dmgOpts || {});
         if (!environmentalImpact && !c.isCompanion) window.PlayerDowned?.noteTeamHit?.(c, creditOpts, false);
