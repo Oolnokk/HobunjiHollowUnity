@@ -421,6 +421,29 @@ assert.equal(undo.length,1);
 undo.pop()();
 closeness(group.position,composedPosition,'rollback restores the already composed transform, not the simulation root');
 group.position.copy(simPosition);group.quaternion.copy(simRotation);
+// A rigid owner can turn after the simulation pin without a neck or camera
+// zone. Preserve an unrelated composed delta when the source is stationary,
+// but apply the new owner reference exactly once when it actually changes.
+{
+  const originalOwnerQuaternion=owner.getWorldQuaternion;
+  const originalPosition=group.position.clone(),originalRotation=group.quaternion.clone();
+  owner.getWorldQuaternion=()=>yaw(40);
+  const u=[];
+  assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,renderDebug),true);
+  const expected=yaw(40).multiply(originalRotation);
+  closeness(new TestVector3(0,0,1).applyQuaternion(group.quaternion),new TestVector3(0,0,1).applyQuaternion(expected),'rigid fallback follows a late owner turn');
+  closeness(group.localToWorld(grip.localPosition.clone()),new TestVector3(10.25,3.25,0),'late rigid rotation preserves the authored grip');
+  while(u.length)u.pop()();
+  closeness(group.position,originalPosition,'rigid fallback position rollback');
+  assert.deepEqual(group.quaternion,originalRotation,'rigid fallback rotation rollback');
+  // The composer may already have propagated the same body rotation.
+  group.quaternion.copy(expected);
+  win.ShoulderPetAttachmentRuntime.repinForRender(group,u,renderDebug);
+  closeness(new TestVector3(0,0,1).applyQuaternion(group.quaternion),new TestVector3(0,0,1).applyQuaternion(expected),'late body turn is not doubled');
+  while(u.length)u.pop()();
+  group.quaternion.copy(originalRotation);
+  owner.getWorldQuaternion=originalOwnerQuaternion;
+}
 group.visible=false;
 assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,undo,renderDebug),false,'hidden pet does not incur a render pin');
 assert.equal(undo.length,0);
