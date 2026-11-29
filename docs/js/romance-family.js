@@ -109,8 +109,8 @@
   function tickCarryRapport() {
     const burdens = window.Shattercasks;
     const rapport = window.NpcRapport;
-    if (!fam.children.length || !rapport?.adjust || !rapport?.absoluteGameMinute) {
-      if (carryRapport.size) resetCarryRapport();
+    if (!fam.children.length || !rapport?.adjust || !rapport?.absoluteGameMinute || window.CalendarSystem?.isTimePassageActive?.()) {
+      if (carryRapport.size || lastCarryMinute !== null) resetCarryRapport();
       return;
     }
     const arms = carryChildId(burdens?.heldBurdenInfo?.());
@@ -814,7 +814,7 @@
     for (const child of fam.children) {
       if (child.carryBy || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) continue; // Carried/airborne children have no walking wobble.
       const walker = walkerFor(child);
-      if (!walker?.root || walker._childPhase === 'basket') continue;
+      if (!walker?.root || (walker._childPhase || phaseOf(child)) === 'basket') continue;
       const footing = num(walker._toddlingFooting, 0) / 99;
       const tumbling = walker._toddleTumbleUntil > now;
       const target = tumbling ? 1.15 : Math.sin(now / 160 + child.id.length) * 0.11 * footing;
@@ -834,7 +834,7 @@
     const active = fam.children.some(child => {
       if (child.carryBy || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) return false;
       const w = walkerFor(child);
-      return w && w._childPhase !== 'basket' && w.area === area && (num(w._toddlingFooting, 0) > 0 || Math.abs(w.root?.rotation?.z || 0) > 0.001);
+      return w && (w._childPhase || phaseOf(child)) !== 'basket' && w.area === area && (num(w._toddlingFooting, 0) > 0 || Math.abs(w.root?.rotation?.z || 0) > 0.001);
     });
     scheduler.setEnabled?.(FRAME_ID, active);
   }
