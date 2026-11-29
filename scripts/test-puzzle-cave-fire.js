@@ -66,6 +66,28 @@ assert(fire.extinguishTile({area,x:5,z:7,y:3}));
 assert(fire.isBurningTile({area,x:5,z:7,y:0}));
 fire.clear();
 
+// Compare the optimized exact and local queries to the former full-cell scan.
+for(const floor of [0,3]){
+  assert(fire.ignite({area,x:-2.5,z:-1.5,y:floor,radius:3.5}));
+}
+assert(fire.extinguishTile({area,x:-3,z:-2,y:0}));
+const cells=fire.debugSnapshot().zones.flatMap(zone=>zone.tiles);
+assert(cells.length>18,'large patches exercise the bounded-neighbor path');
+function referenceIntersects(x,z,radius,floorY){
+  return cells.some(cell=>{
+    if(Number.isFinite(floorY)&&Math.abs(cell.y-floorY)>.45)return false;
+    if(!radius)return Math.floor(x)===cell.x&&Math.floor(z)===cell.z;
+    const dx=Math.max(0,cell.x-x,x-cell.x-1),dz=Math.max(0,cell.z-z,z-cell.z-1);
+    return dx*dx+dz*dz<=radius*radius;
+  });
+}
+for(let x=-7;x<=2;x+=.25)for(let z=-6;z<=3;z+=.25)
+  for(const radius of [0,.16,.38,.5,.5001,2])for(const floorY of [null,0,.45,.451,3]){
+    assert.equal(fire.intersects(area,x,z,radius,floorY),referenceIntersects(x,z,radius,floorY),
+      'intersection parity '+[x,z,radius,floorY].join(','));
+  }
+fire.clear();
+
 // Both ignition orders must share damage without extending ordinary plasm cleansing.
 const overlapTile={area,x:5.5,z:7.5,y:0,radius:.3};
 const ordinary={...overlapTile,seconds:.6,source:'adventuringTorch'};
