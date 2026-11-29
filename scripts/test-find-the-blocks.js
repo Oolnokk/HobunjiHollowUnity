@@ -42,6 +42,7 @@ function test(seed,size=24){
   const subpuzzles=[]; // Every nested melody/glyph/rail challenge must be solved and disposed through its real callback seam.
   let solved=0,playerFloor=16,dispenseCount=0; // Count external glyph activations separately from legacy Action 1 prompts. // Simulates transitions between independently stacked dungeon stories for height-aware blockers.
   let soloSolids; // The actual entry footprint set, not just a captured registration, is exercised below.
+  let playerPosition={x:0,y:0,z:0}; // Mutable player location used to reproduce an occupied block landing.
   let flameUpdates=0,flameDisposals=0; // Verifies the permanent bowl emitter advances in revisited completed rooms and is released on teardown.
   const env={
     THREE,
@@ -121,7 +122,7 @@ function test(seed,size=24){
     disposeObject:object=>object.parent?.remove(object), // Mimics the real SimplePuzzles mesh teardown after its GPU resources are disposed.
     registerSurface:surface=>surfaces.push(surface),
     registerProjectileTarget:target=>projectileTargets.push(target),
-    playerWorld:()=>({x:0,y:0,z:0}),deps:{showToast(){}}
+    playerWorld:()=>playerPosition,deps:{showToast(){}}
   };
   const room=env.DevRuinFindBlocks.create({
     THREE,kit,context:{seed,ceilingY:5},room:{x:0,z:0,w:size,d:size},y:0,
@@ -187,8 +188,18 @@ function test(seed,size=24){
   ledge.mesh.position.x+=2; // The real V50 pusher handles this horizontal move; this tests drop resolution.
   room.tick(.05);
   assert.equal(ledge.phase,'falling','Block leaves elevated support and begins falling');
+  playerPosition={x:ledge.mesh.position.x,y:0,z:ledge.mesh.position.z};
+  playerFloor=0; // The player reaches the lower floor before the ledge block does.
   for(let i=0;i<100;i++)room.tick(.05);
+  assert.equal(ledge.phase,'falling','An occupied landing cannot activate the solid block');
+  assert.equal(ledge.mesh.position.y,.41,'The stone still reaches its intended floor');
+  assert.equal(ledge.mesh.userData.findBlocksLandingOccupied,true,'Native occupancy receives the escape grace flag');
+  assert.equal(ledge.mesh.userData.findBlocksAvailable,false,'An occupied block cannot be pushed or score a plate');
+  playerPosition.x+=.8; // Walk clear without changing the block lattice.
+  room.tick(.05);
+  assert.equal(ledge.mesh.userData.findBlocksLandingOccupied,false,'Collision is restored as soon as the player clears the footprint');
   assert.equal(ledge.phase,'ready','Block settles and re-enters the native pusher');
+  playerPosition={x:0,y:0,z:0};playerFloor=16;
   assert.equal(ledge.mesh.userData.findBlocksCanDrop,false,'Grounded blocks must not keep the ledge exception');
 
   if(room.variant==='melody'||room.variant==='ceilingRail'){
