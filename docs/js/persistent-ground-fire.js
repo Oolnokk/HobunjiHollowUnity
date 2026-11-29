@@ -127,6 +127,7 @@
     const range=Math.max(.3,Math.min(4,Number(radius)||1.5)),ttl=Math.max(.5,Math.min(25,Number(seconds)||DEFAULT_DURATION));
     const centerX=Math.floor(px),centerZ=Math.floor(pz);
     const extent=square3x3?1:Math.ceil(range);
+    const ordinary=ordinaryGroundFire(source); // Reused for every cell of this ignition.
     const patch={area,x:px,z:pz,y:floorY,radius:square3x3?2.2:range,source,cells:new Map(),damageTimer:0};
     let touched=0;
     for(let tz=centerZ-extent;tz<=centerZ+extent;tz++)for(let tx=centerX-extent;tx<=centerX+extent;tx++){
@@ -136,9 +137,9 @@
       const old=lookupCell(area,tx,tz,sy);
       if(old){
         old.remaining=Math.max(old.remaining,ttl);
-        if(ordinaryGroundFire(source))old.ordinaryRemaining=Math.max(old.ordinaryRemaining,ttl);
+        if(ordinary)old.ordinaryRemaining=Math.max(old.ordinaryRemaining,ttl);
         if(source!=='ruin-skeleton-lunge')old.source=source;
-      }else patch.cells.set(tileKey(tx,tz),{x:tx,z:tz,y:sy,remaining:ttl,ordinaryRemaining:ordinaryGroundFire(source)?ttl:0,source,anchor:null,visual:null});
+      }else patch.cells.set(tileKey(tx,tz),{x:tx,z:tz,y:sy,remaining:ttl,ordinaryRemaining:ordinary?ttl:0,source,anchor:null,visual:null});
       touched++;
     }
     if(patch.cells.size){
@@ -204,11 +205,21 @@
   function intersects(area,x,z,distance=0,floorY=null) {
     const px=Number(x),pz=Number(z),range=Math.max(0,Number(distance)||0);
     if(!Number.isFinite(px)||!Number.isFinite(pz))return false;
-    for(const zone of zones)if(zone.area===String(area))for(const cell of zone.cells.values()){
-      if(Number.isFinite(floorY)&&Math.abs(cell.y-floorY)>FLOOR_TOLERANCE)continue;
-      if(!range){if(Math.floor(px)===cell.x&&Math.floor(pz)===cell.z)return true;continue;}
+    const areaId=String(area),checkFloor=Number.isFinite(floorY); // Invariant across every candidate.
+    if(!range){
+      const key=tileKey(px,pz); // Exact tile queries need only one Map lookup per patch, not a scan of every burning cell.
+      for(const zone of zones){
+        if(zone.area!==areaId)continue;
+        const cell=zone.cells.get(key);
+        if(cell&&(!checkFloor||Math.abs(cell.y-floorY)<=FLOOR_TOLERANCE))return true;
+      }
+      return false;
+    }
+    const rangeSquared=range*range; // Reused by all broad proximity checks.
+    for(const zone of zones)if(zone.area===areaId)for(const cell of zone.cells.values()){
+      if(checkFloor&&Math.abs(cell.y-floorY)>FLOOR_TOLERANCE)continue;
       const dx=Math.max(0,cell.x-px,px-cell.x-1),dz=Math.max(0,cell.z-pz,pz-cell.z-1);
-      if(dx*dx+dz*dz<=range*range)return true;
+      if(dx*dx+dz*dz<=rangeSquared)return true;
     }
     return false;
   }
@@ -218,7 +229,8 @@
     const area=String(deps?.getCurrentArea?.()||''),scene=deps?.getActiveScene?.(),tile=Number(deps?.TILE)||64;
     const ruin=area==='map_i_dev_random_ruin'?window.DevRandomRuin:null;
     const player=ruin?deps?.getPlayer?.():null;
-    const burned=new Set(); // No duplicate applications when multiple patch queries see one actor.
+    let burned=null; // Allocate only if a damage tick finds an eligible actor; shared across all patches in this update.
+    const visualDt=Math.min(.05,elapsed); // Reused by all live flame emitters.
     for(let i=zones.length-1;i>=0;i--){
       const patch=zones[i];
       if(patch.area!==area||(patch.scene&&patch.scene!==scene)){dispose(patch);zones.splice(i,1);continue;}
@@ -226,7 +238,7 @@
       for(const [key,cell] of patch.cells){
         cell.remaining-=elapsed;cell.ordinaryRemaining-=elapsed;
         if(cell.remaining<=0){disposeCell(cell);patch.cells.delete(key);continue;}
-        cell.visual?.update?.(Math.min(.05,elapsed));
+        cell.visual?.update?.(visualDt);
       }
       if(!patch.cells.size){dispose(patch);zones.splice(i,1);continue;}
       patch.damageTimer+=elapsed;
@@ -235,14 +247,14 @@
       // Query once per patch, not once per burning tile. The extra tile covers snapped footprint edges.
       const nearby=deps?.getSplashEntities?.(area,patch.x*tile,patch.z*tile,(patch.radius+1.5)*tile)||[];
       for(const actor of nearby){
-        if(!actor||Number(actor.health)<=0||burned.has(actor))continue;
+        if(!actor||Number(actor.health)<=0||burned?.has(actor))continue;
         const cell=patch.cells.get(tileKey(actor.x/tile,actor.y/tile));
         if(!cell)continue;
         if(cell.source==='ruin-skeleton-lunge'&&actor.ruinSkeletonTheme==='hronal')continue;
         if(window.AdventuringJug?.dodgeProtected?.(actor,area))continue;
         const feetY=actor.physicalFeetY??(actor===player?ruin?.getPlayerSupportY?.():actor.shaftSupportY??actor.surfaceYOverride?.()??actor.surfaceY??(actor.avatarRef?.group?.position?.y-(actor.halfHeight||0)));
         if(Number.isFinite(feetY)&&Math.abs(feetY-cell.y)>FLOOR_TOLERANCE)continue;
-        burned.add(actor);window.ResourceSystem?.addAffliction?.(actor,'burningHealth',5);
+        (burned ||= new Set()).add(actor);window.ResourceSystem?.addAffliction?.(actor,'burningHealth',5);
       }
     }
   }
