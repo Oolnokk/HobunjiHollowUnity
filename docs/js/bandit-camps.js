@@ -386,6 +386,7 @@
   const _banditCampInstances = new Map();
   const _banditZoneEntryPending = new Set();
   const _banditZoneWorkInFlight = new Set();
+  const _seededBanditZones = new Set(); // Hideout-only registrations must not suppress later exterior seeding.
 
   function _campDiscoveryKey(zoneId, slot) { return `camp:${zoneId}:slot:${slot}`; }
 
@@ -401,7 +402,7 @@
       .filter(rec => !isBanditCampCleared(rec))
       .map(rec => ({
         discoveryKey: rec.discoveryKey,
-        kind: 'camp', zoneId, label: 'Bandit Camp',
+        kind: 'camp', zoneId, label: rec.hideoutMapId ? 'Bandit Hideout' : 'Bandit Camp',
         col: rec.instance.site.x + rec.instance.site.w / 2,
         row: rec.instance.site.y + rec.instance.site.h / 2,
       }));
@@ -1024,6 +1025,7 @@
           }
         }
       }
+      if (rec.fireEscapeInFlight) continue; // An ignition may have started during an awaited guard build.
       let nonCaptainDeaths = 0;
       for (const [id, rank] of [...rec.activeRanksById]) {
         if (liveById.has(id)) continue;
@@ -1070,7 +1072,7 @@
 
       const livingNonCaptains = [...rec.activeRanksById.values()]
         .filter(rank => rank !== 'captain').length;
-      const captainReady = !rec.captainSpawned
+      const captainReady = !rec.fireEscapeInFlight && !rec.captainSpawned
         && !rec.captainSpawnInFlight
         && (rec.reserveByRank.captain || 0) > 0
         && !rec.reinforcementPending
@@ -1285,6 +1287,7 @@
       if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
     _banditCampMeshes.delete(zoneId);
     _banditCampInstances.delete(zoneId);
+    _seededBanditZones.delete(zoneId);
     _banditZoneViews.delete(zoneId);
     _banditZoneEntryPending.delete(zoneId);
     if (tothalShelteredCampZones.has(zoneId)) {
@@ -1308,9 +1311,10 @@
     if (!window.TemporaryLocales) return;
     if (_banditZoneWorkInFlight.has(zoneId)) return;
     const reentered = _banditZoneEntryPending.delete(zoneId);
-    if (!_banditCampInstances.has(zoneId)) {
+    if (!_seededBanditZones.has(zoneId)) {
       _banditZoneWorkInFlight.add(zoneId);
       seedBanditCampsForZone(zoneId)
+        .then(() => _seededBanditZones.add(zoneId))
         .catch(e => deps.debugLog('Bandits: camp seed failed: ' + e.message, 'warn'))
         .finally(() => _banditZoneWorkInFlight.delete(zoneId));
       return;
