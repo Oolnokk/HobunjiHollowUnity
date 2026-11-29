@@ -1888,6 +1888,7 @@
       const rec = window.BanditCamps.registerHideout(profile, state, entrance.site, cfg);
       if (!rec) return;
       const gang = state.hideoutGang;
+      const deathCountAtStart = gang.deadSlots.length; // Death during an awaited build invalidates this pass's roster snapshot.
       // Stage a full gang even when the cave is too small to hold every
       // member simultaneously. Confirmed deaths release one occupied slot.
       const tileSize = Number(wildlifeDeps?.TILE) || 32;
@@ -1919,7 +1920,7 @@
         spawned++;
       }
       if (spawned > 0 && plansByMapId.get(mapId) === plan) {
-        if (livingSlots.size >= spawns.length || gang.ranks.every((_, i) => livingSlots.has(i) || gang.deadSlots.includes(i))) banditPopulatedMaps.add(mapId);
+        if (gang.deadSlots.length === deathCountAtStart && (livingSlots.size >= spawns.length || gang.ranks.every((_, i) => livingSlots.has(i) || gang.deadSlots.includes(i)))) banditPopulatedMaps.add(mapId);
         persistState(true);
         window.__farmLog?.(`[cave-sites] hideout ${rec.captainName}, tier ${rec.tier + 1}: spawned ${spawned}/${gang.ranks.length}`, 'world');
       }
