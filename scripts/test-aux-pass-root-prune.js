@@ -77,6 +77,19 @@ assert.equal(plainChunk.visible && batch.visible, true, 'disabled: nothing is pr
 end();
 P.setEnabled(true);
 
+// World-prop categories that never parent a character are recognised; actors and unmarked groups are not.
+for (const [label, obj, expected] of [
+  ['landmarks', node(WORLD, [], { name: 'wilderness-year-round-landmarks', userData: { wildernessLandmarkScenery: true } }), true],
+  ['totems', node(WORLD, [], { name: 'rootTotemWorldVisuals' }), true],
+  ['cliff door', node(WORLD, [], { name: 'puzzle-cave-cliff-door-puzzle_cliff_abc' }), true],
+  ['campfire', node(WORLD, [], { name: 'authored_furniture_campfire', userData: { authoredFurnitureKey: 'campfire' } }), true],
+  ['herb', node(WORLD, [], { userData: { miniCliffHerb: true } }), true],
+  ['cover', node(WORLD, [], { userData: { projectileCoverKind: 'rock' } }), true],
+  ['player', node(WORLD, [], { name: 'player_root' }), false],
+  ['animal', node(WORLD, [], { name: 'dabinggi-hound_1_2_group', userData: { isPngPlane: true } }), false],
+  ['plain group', node(WORLD, [], { name: 'Group' }), false],
+]) assert.equal(P._isStaticSceneryRoot(obj), expected, label);
+
 // Round-robin budget: a big scene is revalidated across frames, not all at once.
 const many = { children: Array.from({ length: 40 }, () => node(WORLD, Array.from({ length: 99 }, () => node(WORLD)), { userData: { backgroundScenery: true } })) };
 const before = P.snapshot().revalidatedNodes;

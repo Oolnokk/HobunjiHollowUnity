@@ -19,13 +19,16 @@
   if (!root || root.AuxPassRootPrune) return;
 
   const REVALIDATE_NODE_BUDGET = 1500; // Descendants re-scanned per frame; ~3 frames for a whole Cloud Forest.
-  const NAME_PATTERN = /^(?:WildernessChunk_|PathBrickSurfaceChunk$|SceneryPathBrickSurfaceChunk$|AuthoredCloudForestDenseChunk_)/;
+  const NAME_PATTERN = /^(?:WildernessChunk_|PathBrickSurfaceChunk$|SceneryPathBrickSurfaceChunk$|AuthoredCloudForestDenseChunk_|rootTotemWorldVisuals$|puzzle-cave-cliff-door-)/;
 
   function isStaticSceneryRoot(object) {
     const data = object?.userData;
     if (!data) return false;
     return data.hobunjiStaticBatchGroup === true || data.wildernessChunk === true || data.denseForestWall === true
       || data.terrainRenderChunkSource === true || data.backgroundScenery === true || data.hobunjiZonePropBatchHolder === true
+      // World props that never parent a character (Cloud Forest census, 29 Nov: ~600 of the 1,583 nodes the PNG pass still walked).
+      || data.wildernessLandmarkScenery === true || data.miniCliffHerb === true || !!data.projectileCoverKind
+      || typeof data.authoredFurnitureKey === 'string'
       || NAME_PATTERN.test(object.name || '');
   }
 

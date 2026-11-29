@@ -10,7 +10,7 @@
     "js/outline-composite-material.js?v=20261128depthInkAudit2",
     "js/character-visuals.js?v=20261124h21ad2df", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261129h4248f11", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
-    "js/aux-pass-root-prune.js?v=20261129auxPrune1", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
+    "js/aux-pass-root-prune.js?v=20261129h78ca43c", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
     "js/world-render-pipeline.js?v=20261129h8b47d71", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
     "js/render-ab-benchmark.js?v=20261128depthInkAudit2", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
