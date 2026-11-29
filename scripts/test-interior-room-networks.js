@@ -193,6 +193,34 @@ assert.equal(analyse('map_i_carpenters_F2').rooms, 1, 'family hall is one simple
   assert.ok(a.floor.has(`${back.spawnCol},${back.spawnRow}`), 'arena stairs return to a watchhouse floor tile');
 }
 
+// Watchhouse cells stay separate with closed gates and accessible when opened.
+{
+  const a = analyse('map_i_watchhouse');
+  const bars = Doors.jailRecordsOf(a.m, 'jailBarTiles', a.floor);
+  const gates = Doors.doorGroupsOf(a.m,a.floor).filter(record => record.jail);
+  assert.equal(bars.length,7); assert.equal(gates.length,2);
+  assert.ok(gates.every(record => record.tiles.length===1 && record.direction==='south'));
+  vm.runInNewContext(fs.readFileSync(path.join(root,'docs/js/interior-furniture-grid.js'),'utf8'),sandbox);
+  const merged = sandbox.window.InteriorFurnitureGrid.mergedColliders(a.m);
+  const blocked = new Set(merged.colliders.map(tile=>tile.join(',')));
+  for(const bar of bars)assert.ok(blocked.has(`${bar.col},${bar.row}`));
+  for(const gate of gates)assert.ok(!blocked.has(`${gate.col},${gate.row}`));
+  const flood = (start,closed) => {
+    const seen=new Set(), pending=[start];
+    const solids=new Set(blocked);if(closed)for(const gate of gates)solids.add(`${gate.col},${gate.row}`);
+    while(pending.length){const key=pending.pop();if(seen.has(key)||!a.floor.has(key)||solids.has(key))continue;seen.add(key);const [c,r]=key.split(',').map(Number);for(const [dc,dr] of DIRS)pending.push(`${c+dc},${r+dr}`);}
+    return seen;
+  };
+  assert.ok(!flood('7,7',true).has('7,5')&&!flood('12,7',true).has('12,5'),'closed gates seal both cells');
+  assert.ok(flood('7,7',false).has('7,5')&&flood('12,7',false).has('12,5'),'open gates admit the player');
+  assert.ok(!flood('7,5',true).has('12,5'),'solid divider separates cells');
+  const gate=readJson('docs/config/furniture-authored/jailDoor.json');
+  const bar=readJson('docs/config/furniture-authored/jailBars.json');
+  assert.ok([...gate.parts,...bar.parts].every(part=>part.materialRole==='wood'&&part.materialTexture==='carved_smooth.png'));
+  assert.ok(gate.puzzle.blocksMovement&&gate.puzzle.directInteraction);
+  for(const part of gate.parts)assert.ok(gate.puzzle.motion.parts[part.id]);
+}
+
 // ── Beds, bedrolls, wardrobes and schedules ─────────────────────────────────
 const db = readJson('docs/config/npcs/hobunji-starter-npc-database.json');
 const registry = readJson('docs/config/npcs/placeholder-wardrobes.json');
