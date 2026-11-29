@@ -47,7 +47,7 @@
     const tables = new WeakMap(); // At most two cached configurations per pet (mirrored perch sides).
     const vertex = new THREE.Vector3(), uvPoint = new THREE.Vector2();
     const axis = new THREE.Vector3(0, 1, 0);
-    const liveEnvelope=window.ShoulderPetDeformationEnvelope?.create?.(THREE,proxyFor); // Bone-driven math shares the same cached alpha/topology.
+    const liveEnvelope=window.ShoulderPetDeformationEnvelope?.create?.(THREE,proxyFor,mesh=>proxyFor(mesh,2)); // Bone-driven math shares the same cached alpha/topology.
 
     function alphaMask(map) {
       const image = map?.image;
@@ -92,7 +92,7 @@
       return sum[y1*stride+x1]-sum[y1*stride+x0]-sum[y0*stride+x1]+sum[y0*stride+x0]>0;
     }
 
-    function makeProxy(mesh, maps, masks) {
+    function makeProxy(mesh, maps, masks, detail=1) {
       const geo=mesh.geometry, uv=geo.getAttribute('uv'), pos=geo.getAttribute('position');
       if (!uv || !pos) return null;
       const idx=geo.index, group=geo.groups?.[0], start=group?.start || 0;
@@ -105,7 +105,8 @@
         if (Math.abs(den)>EPS) source.push({a,b,c,ax,ay,bx,by,cx,cy,den,
           minU:Math.min(ax,bx,cx),maxU:Math.max(ax,bx,cx),minV:Math.min(ay,by,cy),maxV:Math.max(ay,by,cy)});
       }
-      const us=Array.from({length:GRID_X+1},(_,i)=>i/GRID_X), vs=Array.from({length:GRID_Y+1},(_,i)=>i/GRID_Y);
+      const nx=GRID_X*detail,ny=GRID_Y*detail; // Finer UV contact cells only for cold positional blend nodes.
+      const us=Array.from({length:nx+1},(_,i)=>i/nx), vs=Array.from({length:ny+1},(_,i)=>i/ny);
       const seam=Number(geo.userData?.hobunjiAnimalYawFoldPivotX); // Do not interpolate across the rigid animal head fold.
       if (seam>0 && seam<1 && !us.some(u=>Math.abs(u-seam)<1e-5)) us.push(seam);
       us.sort((a,b)=>a-b);
@@ -141,7 +142,7 @@
         boxes:new Float64Array(tris.length*6) };
     }
 
-    function proxyFor(mesh) {
+    function proxyFor(mesh,detail=1) {
       if (!mesh?.geometry?.getAttribute) return null;
       const maps=(Array.isArray(mesh.material)?mesh.material:[mesh.material]).map(m=>m?.map).filter(Boolean);
       if (!maps.length || maps.some(m=>typeof m.transformUv!=='function')) return null;
@@ -150,13 +151,13 @@
       if (!entries || entries.geo!==mesh.geometry) {
         entries={geo:mesh.geometry,items:[]};meshProxies.set(mesh,entries);
       }
-      const found=entries.items.findIndex(old=>old.key.length===key.length && old.key.every((v,i)=>v.every((x,j)=>x===key[i][j])));
+      const found=entries.items.findIndex(old=>old.detail===detail && old.key.length===key.length && old.key.every((v,i)=>v.every((x,j)=>x===key[i][j])));
       if(found>=0) {const hit=entries.items.splice(found,1)[0];entries.items.unshift(hit);return hit.proxy;}
       const masks=maps.map(alphaMask);
       if (masks.some(m=>!m)) return null;
       for (const map of maps) if (map.matrixAutoUpdate) map.updateMatrix();
-      const proxy=makeProxy(mesh,maps,masks);
-      if (proxy) {entries.items.unshift({key,proxy});if(entries.items.length>6)entries.items.pop();}
+      const proxy=makeProxy(mesh,maps,masks,detail);
+      if (proxy) {entries.items.unshift({key,proxy,detail});if(entries.items.length>12)entries.items.pop();}
       return proxy;
     }
 
@@ -412,7 +413,7 @@
       d.bodyOffsetDeg=wrap(resolvedYaw-yaw)/DEG;d.resolvedBodyYawDeg=resolvedYaw/DEG;d.headYawDeg=headYaw;
       return d;
     }
-    return { constrain };
+    return { constrain,clearance:args=>liveEnvelope?.clearance(args) || null };
   }
   window.ShoulderPetRotationLimits=Object.freeze({create,trianglesOverlap});
 })();
