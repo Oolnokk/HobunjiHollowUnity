@@ -10,8 +10,10 @@ const seen = { created: 0, poses: [], disposals: 0 }; // Visible checks of rig l
 const hostiles = new Set(); // Live hostile roster is normally cleared as soon as death begins.
 const corpses = new Set(); // CreatureDeath, not the enemy roster, owns the lootable corpse lifetime.
 const camera = { getWorldPosition() {} }; // Minimal perspective contract used by the authored renderer.
+let latePresentation; // Capture the real scheduler registration so native writes can be simulated between tick and render.
 const world = {
   window: {
+    RuntimeFrameScheduler: { register(id, callback, options) { assert.equal(id,'ruin-skeeri-presentation'); assert.equal(options.phase,'pre-render'); latePresentation=callback; } },
     SkeeriRuins: {
       SPECIES: { small: { key: 'skeeri-small' } },
       createRig() {
@@ -56,6 +58,9 @@ visuals.init({ hostileObjects: hostiles, getCurrentArea: () => bird.areaId });
   visuals.tick(.016, bird.areaId);
   for (let i = 0; i < 8; i++) await Promise.resolve(); // Resolve the actual async mount path.
   visuals.tick(.016, bird.areaId);
+  front.visible=true; back.visible=true; // Native animation may re-enable the source planes after the wildlife tick.
+  latePresentation();
+  assert.equal(back.visible,false,'late presentation hides the native rear plane as well');
   assert.equal(seen.created, 1);
   assert.equal(visuals.snapshot().liveRigs, 1);
   assert.equal(front.visible, false, 'native green sprite is hidden while the Skeeri is alive');
@@ -63,6 +68,7 @@ visuals.init({ hostileObjects: hostiles, getCurrentArea: () => bird.areaId });
   bird.health = 0; bird.state = 'dying';
   hostiles.delete(bird); corpses.add(bird); // CreatureDeath takes ownership before hostile AI removes the creature.
   visuals.tick(.016, bird.areaId);
+  latePresentation();
   assert.equal(seen.disposals, 0, 'dying Skeeri retain the colored rig instead of exposing an uncolored corpse');
   assert.equal(seen.poses.at(-1), 'perched', 'corpse is rendered with folded wings');
   assert.equal(front.visible, false);
