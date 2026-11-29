@@ -1233,6 +1233,12 @@
         ruin.specialBodyColor3 = bossBodyColor3; // Mobile dungeon diagnostics can compare wall glow against the eventual guardian portrait.
         ruin.lichColor = bossBodyColor3 || traditionWalls(theme,candidateSeed)?.ink || null; // Wing braziers burn in this lich's colour (named tomb: its exact wall-glow colour; others: their tradition's lich).
         if(!ruin.hachutu)window.FurniturePatternSurfaces?.decorateRuin?.(ruin.localeRoot, candidateSeed, specialDef ? { specialBoss:true, patternId:specialDef.glyph, ink:bossBodyColor3 } : traditionWalls(theme,candidateSeed)); // No Harlyao wall glyphs inside the Hachutu temple. // The same C hex colors both emissive wall motifs and the boss's dyed eyes.
+        if(theme==='kanthic'&&!ruin.hachutu&&rec.ceilingMesh){
+          const roof=rec.ceilingMesh; // Original V50 vestibule or standalone chamber roof lies outside the furniture locale root.
+          roof.userData.ruinCeilingPattern=true;
+          window.FurniturePatternSurfaces?.setRuinAwardTarget?.(roof,ruin.localeRoot);
+          window.FurniturePatternSurfaces?.decorateRuin?.(roof,candidateSeed,specialDef?{specialBoss:true,patternId:specialDef.glyph,ink:bossBodyColor3}:traditionWalls(theme,candidateSeed));
+        }
         generationMark('preparing-stone-age');
         if(stoneAgeRequested)await prepareStoneAgeScenery(ruin);
         generationMark('preparing-live-roots');

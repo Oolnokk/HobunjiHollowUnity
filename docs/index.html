@@ -116,7 +116,9 @@
   <script src="js/action-arc-ui.js?v=20261118backCarryArch1"></script>
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
-  <script src="js/adventuring-tools.js?v=20261128torchAimAudit2"></script> <!-- Adventure tools; torch and later unlocks. -->
+  <script src="js/adventuring-jug.js?v=20261128jugAudit3"></script>
+  <script src="js/adventuring-jug-world.js?v=20261128jugBasinAudit3"></script>
+  <script src="js/adventuring-tools.js?v=20261128hd4b4c79"></script> <!-- Adventure tools; torch and later unlocks. -->
   <script src="js/tool-world-upright.js?v=20261114torchTipMinusY1"></script> <!-- Shared authored world-space neutral rotation. -->
   <!-- Farm editor + farm layout save/load persistence, extracted out of
        game.js. The feature manifest owns its ordered scripts and cache versions.
@@ -265,10 +267,10 @@
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
   <script src="js/procedural-furniture.js?v=20261122basketCup1"></script>
-  <script src="js/furniture-puzzle-properties.js?v=20261103h9f3db40"></script>
+  <script src="js/furniture-puzzle-properties.js?v=20261128jugAudit2"></script>
   <script src="js/game-feel.js?v=20261115kurrayaCuesAudit2"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/ruin-interaction-audio.js?v=20261114posobj1754"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
-  <script src="js/furniture-puzzle-runtime.js?v=20261122ha675b43"></script>
+  <script src="js/furniture-puzzle-runtime.js?v=20261128jugAudit2"></script>
   <script src="js/interior-door-tiles.js?v=20261114dblleaf1"></script>
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
@@ -282,8 +284,8 @@
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261115chromaticGlow3"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
   <script src="js/furniture-decal-runtime.js?v=20261115lichInk1"></script>
-  <script src="js/furniture-pattern-surfaces.js?v=20261124patternNestAudit2"></script>
-  <script src="js/ruin-pattern-surface-rules.js?v=20261107ruinpngglow1"></script>
+  <script src="js/furniture-pattern-surfaces.js?v=20261128hd05951c"></script>
+  <script src="js/ruin-pattern-surface-rules.js?v=20261128kanthicRopeAudit2"></script>
   <!-- Shared plateau/ramp fold math (Map Editor preview + Tothal Shift) and the
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
   <script src="js/map-boundary-guard.js?v=1"></script>
@@ -359,7 +361,7 @@
   <script src="config/portrait-mouth-points.js?v=20261025mouth1"></script>
   <script src="js/combat/shared-attack-pose.js?v=20261126flailHeadLean1"></script>
   <script src="config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script> <!-- Authoritative multi-sprite weapon recipes shared with Tool Hub. -->
-  <script src="js/weapon-layer-effects.js?v=20261115torchWick2"></script> <!-- Recolor, visibility masks and fire behind head overlays. -->
+  <script src="js/weapon-layer-effects.js?v=20261128h2e1628d"></script> <!-- Recolor, visibility masks and fire behind head overlays. -->
   <script src="js/weapon-sprite-assemblies.js?v=20261127ToolFlailDragMerge3"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
   <script src="js/tool-activity-stages.js?v=20261111modToolWork2"></script> <!-- NPC dig/tool-action stages. -->
   <!-- Combat stats, core, attack processing, player abilities, loadout and enchantment systems. Edit js/bootstrap/classic-groups/combat-main.js instead of this entrypoint. -->
@@ -415,7 +417,7 @@
   <!-- Banubu's Tea Grinder delegates trait legality/targeting to AlchemySystem
        but outputs cooking Tea Blends, so it must load after both systems. -->
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
-  <script src="js/persistent-ground-fire.js?v=20261128kanthicAudit6"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
+  <script src="js/persistent-ground-fire.js?v=20261128h4b031ec"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261107burdenCombined1"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
   <script src="js/alchemy-flasks.js?v=20261119cheapGeometry1"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
@@ -595,7 +597,7 @@
   <script src="js/shaft-hub.js?v=20261122h7fb6f80"></script>
   <script src="js/ruin-layer-plan.js?v=20261122hdf993f1"></script>
   <script src="js/dev-ruin-single-room-trial.js?v=20261122airrope2"></script> <!-- One-room developer puzzle chooser and normal-plan weighted odds. -->
-  <script src="js/dev-ruin-find-blocks.js?v=20261128findBlocksCover2"></script> <!-- Four-block compound lab fixture, using native ruin push, fire, flute and bomb mechanics. -->
+  <script src="js/dev-ruin-find-blocks.js?v=20261128h6d62f91"></script> <!-- Four-block compound lab fixture, using native ruin push, fire, flute and bomb mechanics. -->
   <script src="js/ruin-shaft-corridor.js?v=20261104directVestibule1"></script>
   <script src="js/ruin-layer-defense.js?v=20261122keyghost1"></script>
   <!-- Timed melodies, ruin challenges, V50 floors, shaft connections and checkpoint travel. Edit js/bootstrap/classic-groups/ruin-puzzles.js instead of this entrypoint. -->
@@ -760,7 +762,7 @@
   <!-- Shared Cloud Forest mist cylinders: always in the forest, and wind-driven
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
-  <script src="js/cloud-forest-fog.js?v=20261128kanthicFaceVictory2"></script>
+  <script src="js/cloud-forest-fog.js?v=20261128kanthicSmokeAudit1"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -900,7 +902,7 @@
   <script src="js/rope-core.js?v=20261127ropeRetry1"></script>
   <script src="js/ruin-rope-geometry.js?v=20261109actualMoveSpeed1"></script> <!-- Unbuffed new-player flight envelope sizes rope rooms and zigzags. -->
   <script src="js/dungeon-rope-art.js?v=20261116straightNetCage1"></script> <!-- Shared transparent rope sprite for pendulums and net frustums. -->
-  <script src="js/ruin-rope-torches.js?v=20261123kanthicRopeLight1"></script> <!-- Torch-Flail head/fire and lightweight fake light on ruin rope ends. -->
+  <script src="js/ruin-rope-torches.js?v=20261128kanthicRopeAudit3"></script> <!-- Torch-Flail head/fire and lightweight fake light on ruin rope ends. -->
   <script src="js/hanging-ropes.js?v=20261122airrope1"></script>
   <script src="js/rope-furniture.js?v=20261122airrope5"></script> <!-- Ropes as furniture: a piece with a `rope` block hangs a rope; see docs/architecture/ruin-capabilities.md -->
   <script src="js/rope-launch.js?v=1"></script>
@@ -911,7 +913,7 @@
   <script src="js/ruin-composer-playable.js?v=20261122airrope3"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
   <script src="js/key-statue-figures.js?v=20261122keyghostAudit2"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
   <script src="js/key-statues.js?v=20261122keyghostAudit2"></script>
-  <script src="js/dungeon-fire.js?v=20261122hTorchFire1"></script>
+  <script src="js/dungeon-fire.js?v=20261128kanthicTorchesCeilings1"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
   <script src="js/zone-den-totem-features.js?v=20261121h523eb03"></script>
   <script src="js/transition-markers.js?v=20261004h46d3bfb"></script>
@@ -3010,7 +3012,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups2" data-classic-group="render"></script>
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261127rootAnatomyRevert16"></script>
-  <script src="game.js?v=20261128hfeeae58"></script>
+  <script src="game.js?v=20261128jugBasinAudit3"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

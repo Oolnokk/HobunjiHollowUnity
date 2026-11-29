@@ -53,17 +53,18 @@ jobs:
           const { chromium } = require(process.cwd() + '/node_modules/playwright');
           const assert = require('node:assert/strict');
           const fs = require('node:fs');
+          const { setTimeout: sleep } = require('node:timers/promises');
 
           (async () => {
             let browser = null;
             try {
               browser = await chromium.launch({ headless:true });
-              const page = await browser.newPage({ viewport:{ width:1024, height:768 } });
+              const page = await browser.newPage({ viewport:{ width:800, height:600 } });
               const pageErrors = [];
-              page.on('pageerror', error => pageErrors.push(String(error?.stack || error)));
+              page.on('pageerror', error => { const message=String(error?.stack || error);pageErrors.push(message);console.log('[browser page error]',message); });
               page.on('console', msg => {
                 const text = msg.text();
-                if (msg.type() === 'error') console.log('[browser console error]', text);
+                if (msg.type() === 'error' || text.includes('[Kanthic flame replay]')) console.log('[browser console '+msg.type()+']', text);
               });
               // Keep the smoke independent of third-party CDN availability while
               // serving the exact Three.js r128 files used by docs/index.html.
@@ -132,11 +133,33 @@ jobs:
               });
               assert.equal(generated.ok, true, 'ruin generation should succeed');
               assert.equal(generated.area, 'map_i_dev_random_ruin', 'generation must finish in the actual gameplay ruin');
-              await page.waitForFunction(() =>
-                !!window.__ruinSmokeRenderedCamera &&
-                window.DevRandomRuinWallRenderProxy.snapshot().nativeSourceMeshCount > 0,
-              null, { timeout:90000, polling:100 }); // The first real ruin draw may compile many native materials in software WebGL.
-              await page.waitForTimeout(250);
+              try {
+                // Poll from Node rather than relying on Playwright's in-page
+                // timer to wake up while software WebGL is drawing the ruin.
+                const deadline = Date.now() + 90000;
+                let rendered = false;
+                do {
+                  rendered = await page.evaluate(() =>
+                    !!window.__ruinSmokeRenderedCamera &&
+                    window.DevRandomRuinWallRenderProxy.snapshot().nativeSourceMeshCount > 0);
+                  if (rendered) break;
+                  await sleep(250);
+                } while (Date.now() < deadline);
+                assert.ok(rendered, 'expected a gameplay render of the generated ruin with native wall meshes');
+              } catch (error) {
+                // Distinguish a stalled frame driver, lost WebGL context and missing native wall root.
+                const diagnostic=await page.evaluate(() => ({
+                  area:window.GridTileAccessors?.getCurrentArea?.(),
+                  capturedCamera:!!window.__ruinSmokeRenderedCamera,
+                  sceneRoots:window.GridTileAccessors?.getActiveScene?.()?.children?.map(o=>o.name).filter(Boolean).slice(0,80),
+                  scheduler:window.RuntimeFrameScheduler?.getDebug?.(),
+                  fog:window.CloudForestFog?.getDebugState?.()?.ruinEngravingGlowMasks,
+                  walls:window.DevRandomRuinWallRenderProxy?.snapshot?.(),
+                  contextLost:window.__hobunjiGameRenderer?.getContext?.()?.isContextLost?.(),
+                })).catch(e=>({diagnosticError:String(e)}));
+                console.log('[ruin first-render timeout]',JSON.stringify(diagnostic),pageErrors);
+                throw error;
+              }
 
               // Spawn proximity alone no longer guarantees a prompt. Explicitly
               // select the point-only exit to exercise the popup wiring; the

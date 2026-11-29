@@ -372,7 +372,7 @@
       flameRoot.name='ruin-fire-flame-'+id;
       flameRoot.position.set(cx-2.3,y+.42,cz);group.add(flameRoot);
       const flameVisual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flameRoot,{
-        scale:.94,rateScale:.8,
+        scale:.94,rateScale:.8,kanthicPuzzleBrazier:true,
       }); // AuthoredFurniture loads campfire_fire from the exact campfire furniture JSON.
       if(flameVisual)flameVisuals.push(flameVisual); // Shared update/dispose lifecycle below remains authoritative.
       const frozen=basic(0x9fdaed);
@@ -436,7 +436,7 @@
         flame.position.set(px,y+1.42,pz);
         flame.visible=false;
         group.add(flame);
-        const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65}); // Shared campfire emitter palette, lifetime and rise speed.
+        const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65,kanthicPuzzleBrazier:true}); // Shared campfire emitter palette, lifetime and rise speed.
         if(visual)flameVisuals.push(visual); // The cave's existing lifecycle ticks and disposes each torch's authored particles.
         bracket.userData.puzzleCaveSconce=true;
         rec.sconces.push({index,x:px,z:pz,bracket,flame,lit:false}); // The real stone cup is the shared melee/projectile contact surface.

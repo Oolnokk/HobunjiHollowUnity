@@ -83,7 +83,7 @@
       config.markPngPlane(g);
       const metalOptions = opts.metalOptions || (() => config.metalOptions(itemKey));
       const masteryLevel = opts.masteryLevel || (() => config.masteryLevel(itemKey));
-      window.HobunjiWeaponSpriteAssemblies?.decorate(g, itemKey, def, { THREE: T, metalOptions, masteryLevel }); // Shared optional layered PNG/flail visual; grip, impact, swing and enchantment authority stay on the original haft plane.
+      window.HobunjiWeaponSpriteAssemblies?.decorate(g, itemKey, def, { THREE: T, metalOptions, masteryLevel, isTorchLit:opts.isTorchLit }); // Shared optional layered PNG/flail visual; grip, impact, swing and enchantment authority stay on the original haft plane.
       return g;
     };
   }
@@ -193,6 +193,7 @@
       ...opts,
       metalOptions: opts.metalOptions || (() => holderMetalOptions(itemKey, opts.holder)),
       masteryLevel: opts.masteryLevel || (() => holderMasteryLevel(itemKey, opts.holder)),
+      isTorchLit:opts.isTorchLit||(()=>{const holder=opts.holder;return typeof holder?.isTorchLit==='function'?holder.isTorchLit()===true:holder?.torchLit===true;}), // A non-player holder never reads the local player's ignition clock.
     });
   }
 

@@ -88,7 +88,7 @@
       THREE, headRoot, headParts: [], itemKey: 'ruinRopeTorch', materialLayers: [],
       resolveAsset: path => path, masteryLevel: () => 5,
     }; // The existing fire runtime only needs these fields; no tool inventory or combat assembly is created.
-    const light={x:0,y:0,z:0,floorY:0,floorTolerance:2,radius:0.78,strength:0.32,color:[255,154,82],active:false}; // The head illuminates its own grip, never the whole shaft.
+    const light={x:0,y:0,z:0,floorY:0,floorTolerance:2,radius:0.78,strength:0.32,color:[255,154,82],active:false,flameAnchor:headRoot,flameHalo:aura,requireScene:true,particleEmitters:[],ropeHeadParts:state.headParts}; // Replay only authored head planes and live fire, never the broad aura. // The head illuminates its own grip, never the whole shaft.
     activeLights.push(light);
     const torch = { root, marker, aura, facingRoot, headRoot, state, light, ready: false, disposed: false, wasVisible: false, phase: Math.random() * Math.PI * 2 };
     active.add(torch);
@@ -137,6 +137,7 @@
         effects.registerLayer(state, mesh, layer, image); // Recolors the source marker fuel exactly like the held Torch-Flail.
       }
       effects.activateHead(state, spec, textures.map(texture => ({ image: texture.image })), HEAD_UNIT);
+      light.particleEmitters=state.fireEmitters||[]; // Borrow the actual layered fire; no duplicate emitter or head-geometry replay.
       effects.refreshMetal?.(state, performance.now() + 1200); // Preserve the weapon's ordinary bronze/verdigris surface treatment when available.
       torch.ready = true;
       lastError = null;
@@ -189,7 +190,7 @@
     torch.disposed = true;
     torch.state.dead = true; // Late bronze recolor/image promises cannot reattach materials after a ruin reroll.
     active.delete(torch);
-    torch.light.active=false;
+    torch.light.active=false;torch.light.particleEmitters=[];
     const lightIndex=activeLights.indexOf(torch.light);if(lightIndex!==-1)activeLights.splice(lightIndex,1);
     window.HobunjiLayeredWeaponEffects?.dispose?.(torch.state); // Retires pooled and live flame sprite materials.
     torch.headRoot.traverse(node => {
