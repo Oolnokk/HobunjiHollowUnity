@@ -10,6 +10,7 @@
   const MAP_ID='map_i_dev_random_ruin';
   const BLOCK_SIZE=.82; // Used for the native push face and four pressure-plate landing checks.
   const FALL_ACCEL=14; // Shared vertical acceleration for freed ceiling and ledge blocks.
+  const LANDING_CLEARANCE=.28; // Matches the native player footprint with margin for the collision sweep.
   const PLATE_REACH=.29; // Requires the block's center to settle on the actual plate tile.
   const STAIR_RISE=.36; // Individual winding-tile steps remain within ordinary ruin step-up height.
   const COLOR={stone:0x77736b,block:0x8c8880,plate:0xb79b56,solved:0x56cb8b,
@@ -143,9 +144,19 @@
       block.mesh.userData.findBlocksAvailable=false;
       return true;
     }
+    function landingOccupied(block){
+      const p=kit.playerWorld?.(); // Query the current player only while a block is falling.
+      const feet=playerFeet();
+      const pos=block.mesh.position;
+      const reach=BLOCK_SIZE*.5+LANDING_CLEARANCE;
+      return Number.isFinite(p?.x)&&Number.isFinite(p?.z)&&Number.isFinite(feet)
+        &&feet>=floorY-.35&&feet<=floorY+BLOCK_SIZE+.35
+        &&Math.abs(p.x-pos.x)<reach&&Math.abs(p.z-pos.z)<reach;
+    }
     function finishFall(block){
       block.mesh.position.y=floorY+BLOCK_SIZE*.5;
       block.mesh.userData.findBlocksFalling=false;
+      block.mesh.userData.findBlocksLandingOccupied=false;
       block.mesh.userData.findBlocksCanDrop=false;
       block.mesh.userData.findBlocksAvailable=true;
       block.phase='ready';block.landed=true;
@@ -501,9 +512,21 @@
             if(!supportAtHeight)startFall(b);
           }
           if(b.phase!=='falling')continue;
+          const occupied=landingOccupied(b); // Never latch a new solid around the player on this story.
+          const wasOccupied=b.mesh.userData.findBlocksLandingOccupied===true;
+          b.mesh.userData.findBlocksLandingOccupied=occupied;
           b.fallSpeed+=FALL_ACCEL*step;
           b.mesh.position.y=Math.max(floorY+BLOCK_SIZE*.5,b.mesh.position.y-b.fallSpeed*step);
-          if(b.mesh.position.y<=floorY+BLOCK_SIZE*.5+.0001)finishFall(b);
+          if(b.mesh.position.y<=floorY+BLOCK_SIZE*.5+.0001){
+            if(!occupied)finishFall(b);
+            else{
+              b.fallSpeed=0; // Do not accumulate velocity or enable pushing while the landed block is occupied.
+              if(!b.landingWarned){
+                b.landingWarned=true;
+                kit.deps?.showToast?.('Move clear of the fallen stone.',false);
+              }
+            }
+          }else if(!occupied&&wasOccupied)b.landingWarned=false;
         }
         for(const chip of chips){
           if(chip.life<=0)continue;
@@ -539,7 +562,8 @@
       },
       snapshot(){return {id,variant,netVariant,stairMirror,solved,ceilingY:ceiling,stairRise,initialPillarHeight,weighted:plates.filter(p=>p.filled).length,
         blocks:blocks.map(b=>({name:b.name,phase:b.phase,x:b.mesh.position.x,z:b.mesh.position.z,
-          y:b.mesh.position.y,available:b.mesh.userData.findBlocksAvailable})),
+          y:b.mesh.position.y,available:b.mesh.userData.findBlocksAvailable,
+          landingOccupied:b.mesh.userData.findBlocksLandingOccupied===true})),
         targets:targets.map(t=>({id:t.id,hit:t.active})),pillarHeight,
         stoneCover:{count:solidRecords.length,wingRegistered:!!removeWingCover}, // Copyable mobile diagnostics for the actual collision registration.
         melody:melody?{notes:melody.notes?.slice(),attempts:melody.attempts,
