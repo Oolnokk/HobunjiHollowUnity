@@ -137,7 +137,16 @@ assert.equal(api.prepareKanthicGlyphFrame(scene,2067),false,'cleared sanctum dis
 assert.equal(canvas.style.visibility,'','cleared sanctum does not leave a hidden overlay owner');
 win.DevRandomRuinSanctum=null;
 area='farm';assert.equal(api.prepareKanthicGlyphFrame(scene,2070),false);assert.equal(canvas.style.visibility,'');
-area='map_i_dev_random_ruin';tradition='hronal';assert.equal(api.prepareKanthicGlyphFrame(scene,2080),false);
+area='map_i_dev_random_ruin';
+for(const theme of ['hronal','tothal']){
+  tradition=theme;
+  const scans=api.getDebugState().ruinEngravingGlowMasks.scans; // Other traditions keep ordinary authored glow without the auxiliary scan or light masks.
+  assert.equal(api.prepareKanthicGlyphFrame(scene,2080),false);
+  const info=api.getDebugState().ruinEngravingGlowMasks;
+  assert.equal(info.mode,'material-only');assert.equal(info.castsLight,false);
+  assert.equal(info.scans,scans,'non-Kanthic glyphs need no auxiliary scene scan');
+  assert(a.visible&&b.visible,'ordinary authored glyph meshes remain visible');
+}
 // The real player's named avatar must win over a carried child's valid neck rig.
 {
 tradition='kanthic';region=null;fireLight.active=false;
