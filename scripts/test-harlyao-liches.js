@@ -132,9 +132,9 @@ windowObject.BanditCombat.init({
   tileSurfaceYInArea: () => 0,
 });
 
-const allowedTothal = /dye:CLOTH:(pure|muted|dusty|dark_muted)_(green_blue|blue|blue_indigo)$/;
+const allowedTothal = /dye:CLOTH:(pure|muted|dusty|dark_muted)_(green_blue|blue)$/;
 const allowedHronal = /dye:CLOTH:(pure|muted|dusty|dark_muted)_(red|red_orange|orange|yellow_orange|yellow)$/;
-const allowedKanthic = /dye:CLOTH:(?:(?:pure|muted|dusty|dark_muted)_(?:indigo|indigo_violet|violet)|white|gray|charcoal)$/;
+const allowedKanthic = /dye:CLOTH:(?:(?:pure|muted|dusty|dark_muted)_(?:blue_indigo|indigo|indigo_violet|violet)|white|gray|charcoal)$/;
 for (let i = 0; i <= 100; i++) {
   randomValue = Math.min(0.999999, i / 100);
   assert(allowedTothal.test(api.rollDye('tothal')), 'Tothal dye escaped green-blue through blue-indigo');
