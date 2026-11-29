@@ -144,16 +144,6 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     if (rec.hideoutState?.hideoutGang) Object.assign(rec.hideoutState.hideoutGang, { captainSpeciesId: rec.captainSpeciesId, captainGender: rec.captainGender, captainNameSeed: rec.captainNameSeed });
   }
 
-  function _discardRejectedCaptain(candidate) {
-    // A rejected gender sample has not entered hostileObjects/camp gangIds yet;
-    // only makeEntity's scene-side avatar/tool/shadow need detaching.
-    candidate?.avatarRef?.group?.removeFromParent?.();
-    candidate?.avatarRef?.dispose?.();
-    candidate?._banditToolHolder?.removeFromParent?.();
-    candidate?._banditRangedToolHolder?.removeFromParent?.();
-    candidate?.groundShadow?.removeFromParent?.();
-  }
-
   function _applyOrdinaryBanditCulturalName(entity, rank, opts, forge) {
     if (!entity || rank === 'captain' || opts?.rosterOverride || entity.npcId) return entity; // Authored NPC identities must survive the shared humanoid factory.
     try {
