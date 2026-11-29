@@ -532,9 +532,12 @@
       }
       for (const parent of [state?.frontMesh?.parent, state?.backMesh?.parent]) {
         for (const mesh of parent?.children || []) {
-          if (!mesh?.isMesh || !/^player_avatar_(front|back)_.+(?:plane|overlay)$/i.test(String(mesh.name || ''))
-              || mesh === state.frontMesh || mesh === state.backMesh) continue;
-          const face=/^player_avatar_(front|back)_/i.exec(String(mesh.name||''))?.[1];
+          if (!mesh?.isMesh || mesh === state.frontMesh || mesh === state.backMesh) continue;
+          // The carried-burden path can replace the owner's rear material group
+          // with a separate skinned sibling even while carrying in the hands.
+          const face=mesh.userData?.shattercaskRearOverlay===true?'back':
+            /^player_avatar_(front|back)_.+(?:plane|overlay)$/i.exec(String(mesh.name||''))?.[1];
+          if(!face)continue;
           if(face)pairedOwnerOverflowFaces.set(mesh,'owner-'+face.toLowerCase());
           forEachMaterial(mesh.material, material => desired.add(material));
         }
