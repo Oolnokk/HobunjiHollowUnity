@@ -35,8 +35,8 @@ assert.deepEqual(plain(api.get('drenkirra').weightMap),originalDrenkirra.weightM
 assert(api.get('drenkirra').shoulderRest?.enabled,'Drenkirra keeps a shoulder pose');
 assert.deepEqual(plain(api.get('grehlr-den-mother')),plain(api.get('grehlr')),
  'Grehlr Den-Mother shares the authored base species rig');
-assert.deepEqual(plain(api.get('grehlr').shoulderRest),plain(api.get('puktuk').shoulderRest),
- 'Grehlr uses the complete Puktuk shoulder deformation and frame selection');
+assert.notDeepEqual(plain(api.get('grehlr').shoulderRest),plain(api.get('puktuk').shoulderRest),
+ 'Grehlr uses its separately refined Puktuk-derived shoulder pose');
 assert.notStrictEqual(api.get('grehlr').shoulderRest.afterPoints,api.get('puktuk').shoulderRest.afterPoints,
  'Grehlr and Puktuk retain independently editable spline points');
 const explicit={enabled:true,pivot:{x:0.125,y:0.875},local:true}; // Editor-supplied rigs always outrank committed species.
