@@ -388,6 +388,8 @@ neck.y=8;
 closeness(sampler(owner,pixel,out),new TestVector3(10.25,2.25,0),'live neck matrix replaces stale skeleton palette');
 assert.equal(reads,firstReads,'same pixel never re-reads geometry attributes');
 assert.equal(fullUpdates,0,'no full skeleton update is needed');
+closeness(sampler(owner,pixel,out,{neck,delta:translation(0,-4,0)}),new TestVector3(10.25,1.25,0),'hypothetical neck displacement affects only the weighted neck contribution');
+closeness(sampler(owner,pixel,out),new TestVector3(10.25,2.25,0),'hypothetical sample leaves live neck and sampler intact');
 flipped=true;
 closeness(sampler(owner,pixel,out),new TestVector3(10.75,6.25,0),'mirrored source pixel recompiles the correct triangle');
 flipped=false;
@@ -557,3 +559,41 @@ for (const sign of [-1, 1]) {
   assert.deepEqual(group.quaternion, simulatedQuaternion, 'late body correction rolls back');
 }
 console.log('late camera deadzone uses projected head yaw, preserves the grip and rolls back');
+
+
+// The final render pin uses the actual composed head and the visual-only
+// clearance translation, restoring the original composed transform afterwards.
+{
+  const oldSolver=win.ShoulderPetRotationLimits;
+  let calls=0,fail=false;
+  const overflow={parent:head,children:[]};
+  const hat={isMesh:true,visible:true,userData:{hatOverflowPlane:true}};
+  overflow.children=[hat];owner.userData.hatOverflowGroup=overflow;
+  win.ShoulderPetRotationLimits={create:()=>({constrain:()=>null,clearance:args=>{
+    calls++;assert.equal(args.neck,head);assert.equal(args.side,1);assert.equal(args.perchPixel,pixel);
+    assert.ok(args.ownerMeshes.includes(hat),'attached overflow hat participates in differential clearance');
+    if(fail)throw Error('synthetic clearance failure');
+    return {mode:'blend',offset:.025};
+  }})};
+  head.isBone=true;head.quaternion.copy(yaw(0));
+  head.z=0;group.visible=true;pet.shoulderCuriosity=null;
+  const fitRuntime=win.ShoulderPetAttachmentRuntime.create({THREE,getOwnerMesh:()=>owner,getOwnerNeckJoint:()=>head,
+    getRotationSource:()=> 'head',getInvertRotationSource:()=>false,getCancelRotationalOffset:()=>false,getOwnerPortraitMeshes:()=>[mesh]});
+  const fitted=fitRuntime.solveSurfaceTransform(perch,grip,pet);
+  fitRuntime.applyFinalTransform(pet,fitted);
+  const prior=group.position.clone(),u=[],debug={};
+  assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,debug),true);
+  assert.equal(calls,1);assert.equal(debug.shoulderPerchPin.clearance.offset,.025);
+  closeness(group.localToWorld(grip.localPosition.clone()),fitted.perchWorldPosition.clone().add(new TestVector3(.025,0,0)),
+    'render grip receives only the clearance translation at shoulder height');
+  while(u.length)u.pop()();
+  closeness(group.position,prior,'clearance is completely undone after the draw');
+  fail=true;assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,debug),true);
+  assert.equal(debug.shoulderPerchPin.clearance.mode,'error');
+  assert.equal(debug.shoulderPerchPin.clearance.offset,0);
+  closeness(group.localToWorld(grip.localPosition.clone()),fitted.perchWorldPosition,'failed optional clearance retains ordinary authored pin');
+  while(u.length)u.pop()();
+  closeness(group.position,prior,'failed clearance still rolls back');
+  delete owner.userData.hatOverflowGroup;delete head.isBone;win.ShoulderPetRotationLimits=oldSolver;
+}
+console.log('render-only differential shoulder clearance and rollback passed');
