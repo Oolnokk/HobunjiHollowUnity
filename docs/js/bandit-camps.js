@@ -1062,17 +1062,19 @@
     }
   }
 
+  function hasLivingNonCaptain(activeRanksById) {
+    for (const rank of activeRanksById.values()) if (rank !== 'captain') return true;
+    return false;
+  }
+
   async function updateSimpleHydra(dt) {
     restoreTothalBanditZonesAfterTravel(); // Before the active-zone early return, so fake tent interiors cannot persist off-map.
     const zoneId = deps.getCurrentArea();
     if (!deps.isZoneArea(zoneId)) return;
-    const recs = _banditCampInstances.get(zoneId) || [];
+    const recs = _banditCampInstances.get(zoneId);
     if (syncTothalBanditTentShelter(zoneId)) return; // Do not emerge from tents or refill reserves while the event lasts.
-    if (!recs.some(rec => rec.activeRanksById)) return; // Cave-only zones have no tent hydra roster to reconcile.
-    const liveById = new Map();
-    for (const c of deps.hostileObjects) {
-      if (c.banditCampInstanceId && c.health > 0) liveById.set(c.id, c);
-    }
+    if (!recs?.length) return;
+    let liveIds = null; // Shared lazy roster snapshot, rebuilt after any awaited spawn that can change membership.
 
     for (const rec of recs) {
       if (!rec.activeRanksById) continue;
@@ -1087,17 +1089,26 @@
             rec.initialGuardNextAtMs = nowMs + 850; // Stagger delayed avatar builds instead of spawning a storm-sized burst in one frame.
             try {
               const guard = await spawnSimpleHydraBandit(rec, 'grunt', undefined, true); // Reuse the ordinary reserve, variant, and camp membership owner.
-              if (guard) { rec.initialGuardsPending = Math.max(0, rec.initialGuardsPending - 1); liveById.set(guard.id, guard); } // This pass took its roster snapshot before awaiting the spawn; don't falsely count a new guard as dead.
-            } finally { rec.initialGuardSpawnInFlight = false; }
+              if (guard) rec.initialGuardsPending = Math.max(0, rec.initialGuardsPending - 1);
+            } finally { rec.initialGuardSpawnInFlight = false; liveIds = null; }
           }
         }
       }
       if (rec.fireEscapeInFlight || rec.fireEscapeQueue?.length) continue; // An ignition may have started during an awaited guard build.
       let nonCaptainDeaths = 0;
-      for (const [id, rank] of [...rec.activeRanksById]) {
-        if (liveById.has(id)) continue;
-        rec.activeRanksById.delete(id);
-        if (rank !== 'captain') nonCaptainDeaths++;
+      if (rec.activeRanksById.size) {
+        if (!liveIds) {
+          liveIds = new Set();
+          for (const c of deps.hostileObjects) {
+            if (c.banditCampInstanceId && c.health > 0) liveIds.add(c.id);
+          }
+        }
+        // Deleting the current Map entry is safe during native iteration; no temporary entries array is needed.
+        for (const [id, rank] of rec.activeRanksById) {
+          if (liveIds.has(id)) continue;
+          rec.activeRanksById.delete(id);
+          if (rank !== 'captain') nonCaptainDeaths++;
+        }
       }
       if ((nonCaptainDeaths || (simpleHydraAllTentsBurning(rec) && !rec.activeRanksById.size)) && !rec.reinforcementPending
           && simpleHydraRank(rec)) {
@@ -1121,7 +1132,7 @@
             rec.reinforcementSpawnInFlight = true;
             let c = null;
             try { c = await spawnSimpleHydraBandit(rec, rank); }
-            finally { rec.reinforcementSpawnInFlight = false; }
+            finally { rec.reinforcementSpawnInFlight = false; liveIds = null; }
             if (c) {
               rec.reinforcementPending = false;
               window.__farmLog?.(
@@ -1137,8 +1148,6 @@
         }
       }
 
-      const livingNonCaptains = [...rec.activeRanksById.values()]
-        .filter(rank => rank !== 'captain').length;
       const captainReady = !rec.fireEscapeInFlight && !rec.fireEscapeQueue?.length && !rec.captainSpawned
         && !rec.captainSpawnInFlight
         && (rec.reserveByRank.captain || 0) > 0
@@ -1148,20 +1157,19 @@
           || ((rec.reserveByRank.grunt || 0) === 0
             && (rec.reserveByRank.lieutenant || 0) === 0
             && (rec.reserveByRank.flasker || 0) === 0
-            && livingNonCaptains === 0));
+            && !hasLivingNonCaptain(rec.activeRanksById)));
       if (captainReady) {
         rec.captainSpawnInFlight = true;
-        const c = await spawnSimpleHydraBandit(rec, 'captain', rec.captainName);
+        let c; // Spawn result used to mark the captain as successfully staged.
+        try { c = await spawnSimpleHydraBandit(rec, 'captain', rec.captainName); }
+        finally { rec.captainSpawnInFlight = false; liveIds = null; }
         if (c) {
           rec.captainSpawned = true;
           window.__farmLog?.(
             '[bandits] simple hydra: captain emerged from the camp.',
             'wildlife',
           );
-        } else {
-          rec.captainSpawnInFlight = false;
         }
-        rec.captainSpawnInFlight = false;
       }
     }
   }
