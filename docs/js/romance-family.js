@@ -32,7 +32,9 @@
   let uiOverlay = null;
   let pendingBabyPromptScheduled = false; // Prevents the lifecycle tick from racing an already queued birth/naming overlay.
   let registeredSocialGraph = null; // Previously linked social graph, used to detect world changes.
-  let registeredChildFriends = ''; // Signature of world-specific NPC friendship links, avoids work each tick.
+  const DEFAULT_CHILD_FRIENDS = Object.freeze(['gantami_ginju']); // Stable fallback for the family friendship graph.
+  let registeredChildIds = []; // Last linked IDs, compared without sorting or serializing during the lifecycle tick.
+  let registeredFriendIds = []; // Last linked friend IDs; also detects in-place authoring changes.
 
   function defaultFamily() {
     return { pregnancy: null, children: [], pendingAdoption: null, pendingBaby: null, spouseUsefulness: null, farmChores: { livestock: '', processing: {} } };
@@ -83,6 +85,9 @@
     carryRapport.clear();
     lastCarryMinute = null;
   }
+  function resetCarryRapportFor(id) {
+    carryRapport.delete(id); // Pickup/drop/throw boundaries invalidate just this child, never the other carry slot.
+  }
   function carryChildId(info) {
     return info?.kind === 'familyBaby' && typeof info.id === 'string' && info.id.startsWith('family_baby_')
       ? info.id.slice('family_baby_'.length) : null;
@@ -97,10 +102,10 @@
       return false;
     }
     session.minutes += elapsed;
-    if (session.minutes < CARRY_RAPPORT_MINUTES) return false;
+    if (session.minutes + 1e-8 < CARRY_RAPPORT_MINUTES) return false;
     if (phaseOf(session.child) === 'child') { carryRapport.delete(id); return false; }
-    const points = Math.floor(session.minutes / CARRY_RAPPORT_MINUTES);
-    session.minutes -= points * CARRY_RAPPORT_MINUTES;
+    const points = Math.floor((session.minutes + 1e-8) / CARRY_RAPPORT_MINUTES); // Avoid a late tick due solely to floating-point clock rounding.
+    session.minutes = Math.max(0, session.minutes - points * CARRY_RAPPORT_MINUTES);
     const applied = Number(rapport.adjust(id, points, 'carry_family_child')) || 0;
     if (applied <= 0) return false; // Central relationship authority clamps the daily cap; no extra save at cap.
     lastCarryRapportGain = { id, amount: applied };
@@ -109,7 +114,7 @@
   function tickCarryRapport() {
     const burdens = window.Shattercasks;
     const rapport = window.NpcRapport;
-    if (!fam.children.length || !rapport?.adjust || !rapport?.absoluteGameMinute || window.CalendarSystem?.isTimePassageActive?.()) {
+    if (!fam.children.length || !rapport?.adjust || !rapport?.absoluteGameMinute || window.CalendarSystem?.isInitialized?.() === false || window.CalendarSystem?.isTimePassageActive?.()) {
       if (carryRapport.size || lastCarryMinute !== null) resetCarryRapport();
       return;
     }
@@ -519,8 +524,8 @@
 
   function walkerFor(child) { return H.findWalker(child.id); }
   const spawnRetryAt = new Map(); // child id → earliest performance.now() for another build attempt after a failure.
-  function ensureWalker(child) {
-    if (walkerFor(child) || spawning.has(child.id) || !deps().spawnNpcRecord) return;
+  function ensureWalker(child, existingWalker = walkerFor(child)) {
+    if (existingWalker || spawning.has(child.id) || !deps().spawnNpcRecord) return;
     if (performance.now() < num(spawnRetryAt.get(child.id), 0)) return;
     const target = childTarget(child);
     if (!target) return;
@@ -755,8 +760,8 @@
   }
 
   function updateChild(child) {
-    ensureWalker(child);
     const walker = walkerFor(child);
+    if (!walker) ensureWalker(child, walker); // One NPC lookup for already-spawned children, rather than two full roster scans.
     const phase = phaseOf(child);
     syncChildAmbientGreetings(child); // Sync only on phase changes; module caches the last stage.
     if (phase === 'child' && !window.FamilyBabyBurdens?.isProxyActive?.(child.id)) { child.followPlayer = false; window.FamilyBabyFollow?.clearWalker?.(walker); }
@@ -854,9 +859,14 @@
   function syncChildFriendships() {
     const relationships = window.SCRATCHBONES_CONFIG?.game?.socialRelationships?.relationships;
     if (!Array.isArray(relationships)) return;
-    const friends = cfg().childTown?.friendNpcIds || ['gantami_ginju']; // Authored first friend; configurable without changing NPC AI.
-    const signature = JSON.stringify(fam.children.map(child => child.id).sort()) + JSON.stringify(friends);
-    if (relationships === registeredSocialGraph && signature === registeredChildFriends) return;
+    const friends = cfg().childTown?.friendNpcIds || DEFAULT_CHILD_FRIENDS; // Authored first friend; configurable without changing NPC AI.
+    if (relationships === registeredSocialGraph
+        && fam.children.length === registeredChildIds.length && friends.length === registeredFriendIds.length) {
+      let unchanged = true; // Only scan the small ID lists; no temporary arrays, sorting or JSON in steady state.
+      for (let i = 0; i < fam.children.length; i++) if (fam.children[i].id !== registeredChildIds[i]) { unchanged = false; break; }
+      if (unchanged) for (let i = 0; i < friends.length; i++) if (friends[i] !== registeredFriendIds[i]) { unchanged = false; break; }
+      if (unchanged) return;
+    }
     for (let i = relationships.length - 1; i >= 0; i--) {
       if (relationships[i]?.familyChildFriend === true) relationships.splice(i, 1); // Remove links left by a different loaded world.
     }
@@ -866,7 +876,8 @@
       }
     }
     registeredSocialGraph = relationships;
-    registeredChildFriends = signature;
+    registeredChildIds = fam.children.map(child => child.id);
+    registeredFriendIds = Array.from(friends);
   }
 
   // ── Dialogue for children ─────────────────────────────────────────────
@@ -1279,7 +1290,7 @@
     init, tick, serialize, restore, snapshot, setVatWorkerPose, clearVatWorkerPose, retargetVatAssignments,
     spouseTargetOverride, commandOptionsFor, spouseHoldingEgg, isBasketBaby, isCarryFollowing, isProtectedFamilyChild, isFamilyWorkUnavailable, releaseCarryFollow, babyAmbientSound, voiceAgePhase,
     careContext: () => ({ family: fam, helpers: H, romance: R, phaseOf, walkerFor, basketObject, persist: () => H.persist() }), // One source of family state for childcare.
-    usefulnessInfo, awardWork, rollWorkQuality, awardObservationXp, familyChores, setFamilyChore, familyProgress, retargetProcessingAssignment,
+    usefulnessInfo, awardWork, rollWorkQuality, awardObservationXp, resetCarryRapportFor, familyChores, setFamilyChore, familyProgress, retargetProcessingAssignment,
     isAssignedToVat: id => fam.children.some(child => child.id === id && phaseOf(child) !== 'basket' && !!child.vatId), // Only non-infant children can reserve vats and interrupt family plot claims.
     openDreamPicker, openNamingPrompt, createChild,
     wardrobeRecordFor: id => { const child = fam.children.find(entry => entry.id === id); return child ? childRecord(child) : null; }, // Offscreen children still have identity/clothing for their family chest.
