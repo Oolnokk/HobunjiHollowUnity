@@ -11,6 +11,7 @@
   let deps=null; // AlchemyFlasks.init supplies the established combat/terrain entity adapters.
   const zones=[]; // One scene-owned patch per recent impact; removed on expiry or area transition.
   let lastIgnition=null; // Mobile-accessible impact diagnostic, no console required.
+  let fireElapsed=0; // Shared simulation clock for source-credit expiry; advances once per active update, not once per cell.
   let campfireTemplatePromise=null; // One async load of the authored campfire flame emitter, shared by patches and cave sconces.
   let campfireTemplate=null; // Cached original campfire particle settings; every instance receives an independent copy.
 
@@ -120,11 +121,17 @@
     return null;
   }
   function tileCount(){let count=0;for(const zone of zones)count+=zone.cells.size;return count;}
-  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false}={}) {
+  function ignite({area,x,z,y=0,radius=1.5,seconds=DEFAULT_DURATION,source='unknown',square3x3=false,killCreditAttacker=null}={}) {
     const px=Number(x),pz=Number(z),floorY=Number(y);
     if(!String(area||'')||![px,pz,floorY].every(Number.isFinite)||String(area)!==String(deps?.getCurrentArea?.()||''))return false;
     area=String(area);source=String(source);
     const range=Math.max(.3,Math.min(4,Number(radius)||1.5)),ttl=Math.max(.5,Math.min(25,Number(seconds)||DEFAULT_DURATION));
+    const local=window.ActorRegistry?.getLocalPlayer?.()||deps?.getPlayer?.()||window.Combat?.deps?.player; // Existing local reward owner; resolve ownership once at ignition.
+    const owner=killCreditAttacker?.isCompanion&&!killCreditAttacker.banditCompanion
+      ?(window.ActorRegistry?.ownerOf?.(killCreditAttacker)||killCreditAttacker.master||killCreditAttacker.owner):null;
+    const creditOpts=local&&(killCreditAttacker===local||owner===local)
+      ?{killCreditAttacker:local,environmental:true}:null; // Snapshot local-team ownership, without changing damage or fire visuals.
+    const creditUntil=creditOpts?fireElapsed+ttl:0; // A later NPC ignition cannot extend this ownership window.
     const centerX=Math.floor(px),centerZ=Math.floor(pz);
     const extent=square3x3?1:Math.ceil(range);
     const ordinary=ordinaryGroundFire(source); // Reused for every cell of this ignition.
@@ -139,7 +146,8 @@
         old.remaining=Math.max(old.remaining,ttl);
         if(ordinary)old.ordinaryRemaining=Math.max(old.ordinaryRemaining,ttl);
         if(source!=='ruin-skeleton-lunge')old.source=source;
-      }else patch.cells.set(tileKey(tx,tz),{x:tx,z:tz,y:sy,remaining:ttl,ordinaryRemaining:ordinary?ttl:0,source,anchor:null,visual:null});
+        if(creditOpts&&creditUntil>(old.creditUntil||0)){old.creditUntil=creditUntil;old.creditOpts=creditOpts;} // Merge ownership only from a real team ignition.
+      }else patch.cells.set(tileKey(tx,tz),{x:tx,z:tz,y:sy,remaining:ttl,ordinaryRemaining:ordinary?ttl:0,source,creditUntil,creditOpts,anchor:null,visual:null});
       touched++;
     }
     if(patch.cells.size){
@@ -238,6 +246,7 @@
   function update(dt) {
     const elapsed=Number.isFinite(Number(dt))?Math.max(0,Number(dt)):0;
     if(!zones.length||!elapsed)return;
+    fireElapsed+=elapsed;
     const area=String(deps?.getCurrentArea?.()||''),scene=deps?.getActiveScene?.(),tile=Number(deps?.TILE)||64;
     const ruin=area==='map_i_dev_random_ruin'?window.DevRandomRuin:null;
     const player=ruin?deps?.getPlayer?.():null;
@@ -266,7 +275,9 @@
         if(window.AdventuringJug?.dodgeProtected?.(actor,area))continue;
         const feetY=actor.physicalFeetY??(actor===player?ruin?.getPlayerSupportY?.():actor.shaftSupportY??actor.surfaceYOverride?.()??actor.surfaceY??(actor.avatarRef?.group?.position?.y-(actor.halfHeight||0)));
         if(Number.isFinite(feetY)&&Math.abs(feetY-cell.y)>FLOOR_TOLERANCE)continue;
-        (burned ||= new Set()).add(actor);window.ResourceSystem?.addAffliction?.(actor,'burningHealth',5);
+        (burned ||= new Set()).add(actor); // Preserve lazy allocation from main's performance audit.
+        const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',5); // Actual applied buildup on the existing periodic damage pass.
+        if(cell.creditUntil>fireElapsed)window.PlayerDowned?.recordDamageContribution?.(actor,cell.creditOpts,added);
       }
     }
   }

@@ -4,10 +4,10 @@
   const PORAKANEKI_CHIEF_ID = 'porakaneki_chief'; // Used for Porakaneki-side kill penalties.
   const LEGACY_OMGURKU_CHIEF_ID = 'baruhi_chief'; // Used only to migrate old saves after the faction rename.
   const OMGURKU_CHIEF_ID = 'omgurku_chief'; // Used for the rival-faction reward on every player-attributed Porakaneki kill.
-  const FAVOR_MIN = -5; // Used to preserve the authored relationship lower bound.
-  const FAVOR_MAX = 10; // Used to preserve the authored relationship upper bound.
   const priorEntityState = new Map(); // Used to identify Porakaneki-side hostility transitions and one-time deaths.
   const campAggressionOrigin = new Map(); // Used to keep one fight's initiator classification across the camp retaliation window.
+  const pendingPlayerAggression = new Map(); // First blood survives the asynchronous camp planner until hostility is observed or the retaliation window expires.
+  const PROVOCATION_MS = 45000; // Matches the existing tribal camp provocation window.
   const countedDeaths = new WeakSet(); // Used to prevent duplicate reputation changes for one dead hunter.
   const recentEvents = []; // Used by the mobile-friendly copyable debug snapshot.
 
@@ -31,7 +31,6 @@
   let activeCompanionAnimalAttack = null; // Used only while Combat.animalAttacks.update is synchronously resolving a companion's named attack.
   let pendingLegacyPlayerHit = false; // Used to attribute the old direct-melee ResourceSystem call after SkillSystem announces a landed player hit.
 
-  const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
   const record = message => {
     recentEvents.push(String(message));
     if (recentEvents.length > 20) recentEvents.shift();
@@ -147,19 +146,18 @@
   function factionState(npcId) {
     return window.DialogueContent?.getNpcDlgState?.(npcId) || window.DialogueContent?.npcDlgState?.get?.(npcId) || null;
   }
-  function favorOf(npcId) { return Number(factionState(npcId)?.favor) || 0; }
 
   function adjustFactionFavorExact(npcId, amount, reason, label) {
     const state = factionState(npcId);
     if (!state || !Number.isFinite(Number(amount)) || Number(amount) === 0) return 0;
-    const current = Number(state.favor) || 0;
-    const next = clamp(current + Number(amount), FAVOR_MIN, FAVOR_MAX);
-    const applied = Math.round((next - current) * 10) / 10;
-    if (!applied) return 0;
     if (typeof window.DialogueContent?.adjustNpcFavor === 'function') {
-      return window.DialogueContent.adjustNpcFavor(npcId, applied, reason); // Combat-caused tribal standing passes through the same canonical faction-rank/Favor path.
+      // Favor is stored in points now, not the former bounded heart-like scale.
+      // Exact configured combat payments also bypass positive-Favor bonuses.
+      return window.DialogueContent.adjustNpcFavor(npcId, Number(amount), reason, false, true);
     }
-    state.favor = next; // Legacy fallback for isolated combat/tests without a loaded relationship authority.
+    const current = Number(state.favor) || 0;
+    const applied = Number(amount); // Isolated contexts use the same point-unit delta as the canonical API.
+    state.favor = current + applied;
     window.DialogueContent?.recordNpcMemory?.(npcId, reason);
     window.WorldPopupText?.queueReward?.('favor', `${applied > 0 ? '+' : '-'}${Math.abs(applied)} ${label} Favor`);
     return applied;
@@ -190,12 +188,14 @@
   function markPlayerAggression(entity, source = 'player hit') {
     if (!isNeutralPorakaneki(entity)) return false;
     const campId = campIdFor(entity);
+    if (campAggressionOrigin.has(campId)) return true; // Avoid repeating ecology scans after first blood is established.
     if (sharedEnemyNearby(entity)) {
       record(`${campId}: ignored player contact during shared-enemy crossfire (${source})`);
       return false;
     }
     if (!campAggressionOrigin.has(campId)) {
       campAggressionOrigin.set(campId, 'player');
+      pendingPlayerAggression.set(campId, performance.now() + PROVOCATION_MS);
       record(`${campId}: player initiated combat (${source})`);
     }
     return true;
@@ -277,7 +277,7 @@
         const player = combatDeps.player; // Used to mirror SkillSystem's established player-source position test.
         const sourceIsPlayer = player && Number.isFinite(fromX) && Number.isFinite(fromY)
           && Math.hypot(fromX - player.x, fromY - player.y) <= 0.01;
-        if (sourceIsPlayer && dmgOpts?.friendlyFire !== true) markPlayerAggression(target, 'player Combat damage');
+        if (!window.PlayerDowned?.recordDamageContribution && sourceIsPlayer && dmgOpts?.friendlyFire !== true) markPlayerAggression(target, 'legacy player Combat damage');
       }
       return damageCreature.call(this, target, amount, fromX, fromY, knockbackPxS, dmgOpts, ...rest);
     };
@@ -320,9 +320,14 @@
           return 0;
         }
         const playerRanged = opts?.ranged === true && opts?.friendlyFire !== true; // Hostile actor-on-actor ranged impacts explicitly carry friendlyFire=true.
-        if (legacyPlayerHit || playerRanged) markPlayerAggression(target, legacyPlayerHit ? 'legacy player melee' : 'player ranged');
+        if (!window.PlayerDowned?.recordDamageContribution && (legacyPlayerHit || playerRanged)) markPlayerAggression(target, legacyPlayerHit ? 'legacy player melee' : 'player ranged');
       }
-      return applyDamage.call(this, target, amount, opts, ...rest);
+      // Named companion attacks may bypass the standard dispatcher; preserve
+      // their explicit owner without claiming unrelated ambient damage.
+      const sourceOpts = activeCompanionAnimalAttack && !opts?.attacker && !opts?.environmental && !opts?.source
+        ? { ...opts, attacker: activeCompanionAnimalAttack }
+        : opts;
+      return applyDamage.call(this, target, amount, sourceOpts, ...rest);
     };
     const wrappedAddAffliction = function porakanekiFactionAddAffliction(target, id, amount, ...rest) {
       if (activeCompanionAnimalAttack?.isCompanion && isNeutralPorakaneki(target)) {
@@ -360,44 +365,41 @@
       }
     }
     for (const [campId, members] of liveByCamp) {
-      if (members.every(entity => entity._porakanekiPlannerControlled === true)) campAggressionOrigin.delete(campId);
+      if (members.some(entity => entity._porakanekiPlannerControlled !== true)) {
+        pendingPlayerAggression.delete(campId); // The real retaliation phase is now visible.
+      } else if ((pendingPlayerAggression.get(campId) || 0) <= performance.now()) {
+        pendingPlayerAggression.delete(campId);
+        campAggressionOrigin.delete(campId);
+      }
     }
   }
 
-  function processDeaths(entities, favorBefore, tribe = TRIBES[0]) {
+  // The authoritative death transition calls this before removing the actor
+  // from hostileObjects. No roster-polling race and no reputation from NPC-only kills.
+  function noteCreatureDeath(entity) {
+    const tribeId = tribeOf(entity);
+    const tribe = TRIBES.find(entry => entry.id === tribeId);
+    if (!tribe || !entity || Number(entity.health) > 0 || countedDeaths.has(entity)) return false;
+    countedDeaths.add(entity);
+    const campId = campIdFor(entity);
+    if (window.PlayerDowned?.isTeamKill?.(entity) !== true) {
+      record(`${campId}: ignored ${tribe.label} death without player-team damage`);
+      return false;
+    }
+    if (sharedEnemyNearby(entity)) {
+      record(`${campId}: ignored ${tribe.label} death during shared-enemy crossfire`);
+      return false;
+    }
+    const selfDefense = killedInSelfDefense(entity);
     const tuning = tribe.tuning;
-    const deaths = [];
-    for (const entity of entities) {
-      const previous = priorEntityState.get(entity);
-      if (!previous || previous.health <= 0 || Number(entity.health) > 0 || countedDeaths.has(entity)) continue;
-      countedDeaths.add(entity);
-      const campId = campIdFor(entity);
-      if (sharedEnemyNearby(entity)) {
-        record(`${campId}: ignored ${tribe.label} death during shared-enemy crossfire`);
-        continue;
-      }
-      const origin = campAggressionOrigin.get(campId);
-      if (origin !== 'player' && origin !== 'porakaneki') {
-        record(`${campId}: ignored ${tribe.label} death with no player/${tribe.label} combat origin`);
-        continue;
-      }
-      deaths.push({ campId, selfDefense: origin === 'porakaneki' });
-    }
-    if (!deaths.length) return;
-
-    const desiredDelta = deaths.reduce((sum, death) => sum + (death.selfDefense ? tuning.selfDefenseKillPenalty : tuning.murderKillPenalty), 0);
-    const nativeDelta = favorOf(tribe.chiefId) - favorBefore;
-    const correction = desiredDelta - nativeDelta;
-    if (correction) adjustFactionFavorExact(tribe.chiefId, correction, `${tribe.id}_kill_classification_correction`, tribe.label);
-
+    tribe.camps()?.initializeReputation?.(); // First encounter must not skip or later overwrite the initial reputation.
+    TRIBES.find(entry => entry.chiefId === tuning.rivalNpcId)?.camps()?.initializeReputation?.();
+    const reason = `${tribe.id}_kill_${selfDefense ? 'self_defense' : 'murder'}`;
+    const loss = adjustFactionFavorExact(tribe.chiefId, selfDefense ? tuning.selfDefenseKillPenalty : tuning.murderKillPenalty, reason, tribe.label);
     const rivalLabel = labelForChief(tuning.rivalNpcId);
-    for (const death of deaths) {
-      adjustFactionFavorExact(tuning.rivalNpcId, tuning.rivalKillFavor, `${tribe.id}_kill_${death.selfDefense ? 'self_defense' : 'murder'}`, rivalLabel);
-      record(`${death.campId}: kill=${death.selfDefense ? 'self-defense' : 'murder'} ${tribe.label}=${death.selfDefense ? tuning.selfDefenseKillPenalty : tuning.murderKillPenalty} ${rivalLabel}=+${tuning.rivalKillFavor}`);
-    }
-
-    const livingCampIds = new Set(entities.filter(entity => entity?.health > 0).map(campIdFor)); // Used to prevent a fully dead/despawned camp from leaking its old initiator into a later spawn.
-    for (const death of deaths) if (!livingCampIds.has(death.campId)) campAggressionOrigin.delete(death.campId);
+    const gain = adjustFactionFavorExact(tuning.rivalNpcId, tuning.rivalKillFavor, reason, rivalLabel);
+    record(`${campId}: kill=${selfDefense ? 'self-defense' : 'murder'} ${tribe.label}=${loss} ${rivalLabel}=${gain >= 0 ? '+' : ''}${gain}`);
+    return true;
   }
 
   function refreshEntityState(entities) {
@@ -406,7 +408,12 @@
       syncCompanionTargetability(entity);
       priorEntityState.set(entity, { health: Number(entity.health) || 0, plannerControlled: entity._porakanekiPlannerControlled === true });
     }
+    const liveCamps = new Set(entities.filter(entity => entity.health > 0).map(campIdFor)); // Forget old fight origins after the final hunter leaves/dies.
     for (const entity of [...priorEntityState.keys()]) if (!present.has(entity)) priorEntityState.delete(entity);
+    for (const campId of campAggressionOrigin.keys()) if (!liveCamps.has(campId)) {
+      campAggressionOrigin.delete(campId);
+      pendingPlayerAggression.delete(campId);
+    }
   }
 
   function installBanditRules(api = window.BanditCamps) {
@@ -414,14 +421,12 @@
     if (api.updateCampBanners.__porakanekiFactionRulesWrapped) { banditRulesInstalled = true; return true; }
     const updateCampBanners = api.updateCampBanners.bind(api); // Used as the existing Porakaneki/Bandit tick inside the reputation classifier wrapper.
     const wrapped = function porakanekiFactionRulesTick(dt, ...args) {
-      const favorBefore = TRIBES.map(tribe => favorOf(tribe.chiefId));
       const result = updateCampBanners(dt, ...args);
-      TRIBES.forEach((tribe, index) => {
+      TRIBES.forEach(tribe => {
         const entities = tribeEntities(tribe.id);
         const camps = tribe.camps(); // Per-frame tick: use the cheap accessor, not the full debug snapshot.
         const attackOnSight = !!(camps?.attackOnSight ? camps.attackOnSight() : camps?.debugSnapshot?.().attackOnSight);
         classifyCampOrigins(entities, attackOnSight, tribe);
-        processDeaths(entities, favorBefore[index], tribe);
       });
       refreshEntityState(allTribeEntities());
       return result;
@@ -482,6 +487,8 @@
     migrateLegacyRelationshipState: mergeLegacyRelationshipState,
     syncNow: () => refreshEntityState(allTribeEntities()),
     killedInSelfDefense,
+    noteCreatureDeath,
+    noteTeamDamage: entity => { if (tribeOf(entity)) markPlayerAggression(entity, 'actual team damage'); },
     debugSnapshot: () => ({
       tuning: { ...TRIBES[0].tuning },
       tribeTuning: Object.fromEntries(TRIBES.map(tribe => [tribe.id, { ...tribe.tuning }])),

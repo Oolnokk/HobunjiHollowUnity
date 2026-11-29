@@ -5763,6 +5763,7 @@
         window.Combat?.cancelStagedForAttacker?.(c);
         window.EnemyDodge?.cancel?.(c);
         if (c.isBandit) { c._banditAction = null; window.RangedWeapons?.cancelBanditAction?.(c); window.BanditCombat?.cancelLunge?.(c); }
+        window.PorakanekiFactionRules?.noteCreatureDeath?.(c); // Resolve tribal reputation while the real dead actor and its camp context are still available.
         hostileObjects.delete(c);
         companionObjects.delete(c);
         window.AnimalVocalizations?.releaseCreature?.(c); // A dead creature is never ticked again, so nothing else would ever drop it from the vocalization scheduler's strong set.
@@ -5777,10 +5778,12 @@
         }
         // A killed wild creature is the starting source of Motes of Prowess;
         // companions never award kill progression.
-        window.PlayerDowned?.noteKill?.(c); // A kill by the player or their companion triggers Second Wind (js/player-downed.js).
-        if (!c.isCompanion && (window.PlayerDowned?.isTeamKill?.(c) ?? true)) { // Only the player's/companion's own kills reward Motes and combat XP, never NPC-vs-NPC deaths nearby.
+        window.PlayerDowned?.noteKill?.(c); // Death of an enemy the player or companion damaged triggers Second Wind.
+        if (!c.isCompanion && (window.PlayerDowned?.isTeamKill?.(c) ?? true)) { // Shared participation rewards Motes and combat XP, never untouched NPC-vs-NPC deaths nearby.
           awardMotesOfProwess(MOTES_PER_KILL, true);
-          window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatKill || 8, 'defeated creature');
+          if (window.SkillSystem?.awardCreatureKill) window.SkillSystem.awardCreatureKill(c); // Canonical shared credit, not the obsolete legacy tag-only notification.
+          else window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatKill || 8, 'defeated creature');
+          window.StableAnimalXpEvents?.handleEnemyDefeat?.(c); // Shared eligibility for companion/shoulder-pet training, including special non-corpse deaths.
         }
         if (!c.isCompanion) {
           window.HobunjiActivityEvents?.emitCreatureKilled?.(c); // Kill attribution and barbarian/self-defense classification now live in js/activity-events.js.
@@ -5836,7 +5839,6 @@
           const damageSource = dmgOpts?.attacker || (sourceNearPlayer ? player : null); // Explicit NPC attacker wins; ordinary player melee/ranged still resolves from its existing source position.
           amount *= window.ResourceSystem?.timedDebuffModifier?.(damageSource, 'outgoingDamage') ?? 1; // Enfeebled reduces the attacker's direct damage without altering target affliction buildup rules.
           if (c.isCompanion) amount *= window.CompanionResilience?.damageTakenMultiplier?.(c) ?? 1; // Thick Hide / Guardian Fury companion training (js/stable-companion-resilience.js).
-          else window.PlayerDowned?.noteTeamHit?.(c, dmgOpts); // Remembers player/companion hits so their kills count toward Second Wind; ranged hits focus the companion.
           if (!actorAttacker) { // The player's skill, potion and perk multipliers only scale the player's own hits.
             amount *= window.SkillSystem?.attackMultiplier?.() || 1;
             amount *= window.AlchemySystem?.getOutgoingDamageMultiplier?.() || 1;
@@ -5849,10 +5851,18 @@
         const resourceDamage = environmentalImpact ? { health: amount, footing: 0 } : hitResourceDamage(amount, dmgOpts);
         const impactMultiplier = environmentalImpact || actorAttacker ? 1 : (window.AlchemySystem?.getFootingDamageMultiplier?.() || 1) * (1 + (window.PerkSystem?.rank('combat', 'increaseFootingDamage') || 0) * 0.1); // Collision profiles are already authored at final strength.
         resourceDamage.footing *= impactMultiplier;
-        const healthBeforeImpact = environmentalImpact ? Math.max(0, Number(c.health) || 0) : 0; // Used to report the actual pre-death Health loss back to the collision resolver.
-        if (window.ResourceSystem) window.ResourceSystem.applyDamage(c, resourceDamage.health, dmgOpts || {});
+        // Keep hit recency/focus separate from actual damage credit. Only the
+        // legacy creature attack seam can infer a player source from an anonymous hit.
+        const creditOpts = sourceNearPlayer && !environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.source && !dmgOpts?.attacker && !dmgOpts?.fromCompanion &&
+          !dmgOpts?.friendlyFire && !dmgOpts?.factionCombat && !(dmgOpts && Object.hasOwn(dmgOpts, 'attacker'))
+          ? { ...dmgOpts, killCreditLegacyAttack: true } : (dmgOpts || {});
+        if (!environmentalImpact && !c.isCompanion) window.PlayerDowned?.noteTeamHit?.(c, creditOpts, false);
+        const healthBeforeImpact = Math.max(0, Number(c.health) || 0); // Used for both actual participation and collision results.
+        if (window.ResourceSystem) window.ResourceSystem.applyDamage(c, resourceDamage.health, creditOpts);
         else c.health = Math.max(0, c.health - resourceDamage.health);
-        const appliedImpactHealth = environmentalImpact ? Math.max(0, healthBeforeImpact - Math.max(0, Number(c.health) || 0)) : 0; // Captures lethal clamping instead of the requested raw amount.
+        const appliedHealth = Math.max(0, healthBeforeImpact - Math.max(0, Number(c.health) || 0)); // Actual Health lost, including clamped lethal damage and compatibility adapters.
+        if (!environmentalImpact && appliedHealth > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, appliedHealth);
+        const appliedImpactHealth = environmentalImpact ? appliedHealth : 0;
         c.hitFlashT = 0.25;
         if (c.combatTutorialTarget && !environmentalImpact) window.CombatTutorial?.hit?.(c, dmgOpts);
         spawnCreatureHitSpark(c);
@@ -5935,7 +5945,12 @@
         }
         const popupCredit = window.WorldPopupText?.isLocalCombatSource?.(dmgOpts?.attacker) === true; // Explicit attacker only; nearby NPC combat never earns credit.
         if (fromX !== undefined) applyKnockback(c, fromX, fromY, knockbackPxS * impactMultiplier * (resourceDamage.knockbackMultiplier ?? 1), popupCredit);
+        const footingBefore = Number(c.footing) || 0; // Actual ordinary Footing loss is a damage contribution, not a requested zero/blocked hit.
+        const reserveBefore = window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0; // Enhanced Footing absorbs real impacts.
         applyHitStagger(c, false, c.facing || 0, c.x, c.y, fromX, fromY, resourceDamage.footing, popupCredit);
+        const footingLost = Math.max(0, footingBefore - (Number(c.footing) || 0)) +
+          Math.max(0, reserveBefore - (window.ResourceSystem?.getAffliction?.(c, 'resoluteFooting') || 0));
+        if (footingLost > 0) window.PlayerDowned?.recordDamageContribution?.(c, creditOpts, footingLost);
         if (!c.prone) c._proneAirFallStartY = null; // A non-knockdown stagger cannot contaminate a later fall.
       }
 
@@ -7420,7 +7435,7 @@
         opts.staminaRegenPerSec = c.maxStamina * 0.25;
         window.ResourceSystem?.tick(c, elapsed, opts);
         if (Number(c.health) <= 0) {
-          c._deathByAffliction = true; // Burn/bleed/poison tick: PlayerDowned.isTeamKill gives the player's earlier hit a longer credit window.
+          c._deathByAffliction = true; // Burn/bleed/poison tick: keep the death kind for diagnostics; participation is independent of the final damage source.
           transitionCreatureToDeath(c, c.x, c.y);
           return false;
         }

@@ -124,10 +124,12 @@
       || target.isBandit === true
       || target.hostile === true
       || target.isHostile === true
+      || target.def?.hostile === true // Central death removes ordinary wildlife from the live roster first.
       || denMotherTarget(target);
   }
 
   function handleEnemyDefeat(target) {
+    if (window.PlayerDowned?.isTeamKill && !window.PlayerDowned.isTeamKill(target)) return false; // NPC-only kills cannot train the player's animals.
     if (!enemyTarget(target)) return false;
     const denMother = denMotherTarget(target);
     awardRole('companion', XP.enemyDefeat + (denMother ? XP.denMotherBonus : 0), denMother ? 'defeated den-mother' : 'defeated enemy');
@@ -140,7 +142,7 @@
     if (!api || api.__stableAnimalXpEventsWrapped || typeof api.begin !== 'function') return api;
     const original = api.begin;
     api.begin = function stableAnimalXpDeath(target, ...args) {
-      handleEnemyDefeat(target);
+      if (!window.PlayerDowned?.recordDamageContribution) handleEnemyDefeat(target); // Legacy isolated contexts only; live game awards at the authoritative death transition.
       return original.call(this, target, ...args);
     };
     api.__stableAnimalXpEventsWrapped = true;

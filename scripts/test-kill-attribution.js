@@ -1,4 +1,4 @@
-// Kill attribution: only deaths the player (or their companion) caused award
+// Kill attribution: deaths the player (or their companion) contributed to award
 // Motes of Prowess, combat XP and the creature_killed activity event; NPC-vs-NPC
 // battles nearby award nothing. Executes game.js's real transitionCreatureToDeath
 // with the real js/player-downed.js and js/activity-events.js.
@@ -13,17 +13,18 @@ const deathFn = game.slice(game.indexOf('function transitionCreatureToDeath('), 
 assert(deathFn.startsWith('function transitionCreatureToDeath('), 'death transition source located');
 
 let nowMs = 100000;
-const motes = [], xp = [], events = [], corpses = [];
+const motes = [], xp = [], events = [], corpses = [], training = [];
 const context = {
   performance: { now: () => nowMs }, console, Date,
+  document: { querySelector: () => null }, queueMicrotask: fn => fn(),
   hostileObjects: new Set(), companionObjects: new Set(),
   MOTES_PER_KILL: 1, TILE: 60,
   awardMotesOfProwess: amount => motes.push(amount),
   createCreatureVisuals() {}, tryRevealMineDescent: () => false, showToast() {},
 };
 context.window = context;
-context.SkillSystem = { award: (skill, amount, reason) => xp.push(reason) };
 context.CreatureDeath = { begin: c => corpses.push(c.id) };
+context.StableAnimalXpEvents = { handleEnemyDefeat: c => training.push(c.id) }; // Verifies the real death dispatch; the training module has its own runtime fixture.
 context.dispatchEvent = () => {};
 context.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
 vm.createContext(context);
@@ -32,6 +33,23 @@ vm.runInContext(fs.readFileSync('docs/js/activity-events.js', 'utf8'), context, 
 vm.runInContext(`${deathFn}; this.transitionCreatureToDeath = transitionCreatureToDeath;`, context);
 const player = { id: 'player', x: 0, y: 0 };
 context.PlayerDowned.init({ player });
+context.Combat = { deps: { player, hostileObjects: context.hostileObjects, damageCreature() {} } };
+context.ResourceSystem = { applyDamage() {} };
+vm.runInContext(fs.readFileSync('docs/js/skill-system.js', 'utf8'), context);
+context.SkillSystem.init({});
+context.SkillSystem.onAward(event => { if (event.skillKey === 'combat') xp.push(event); });
+const xpPerKill = context.SkillSystem.XP_GAINS.combatKill * context.SkillSystem.xpGainMultiplier('combat'); // Actual persisted progression, not a mocked award call.
+const favor = new Map([['porakaneki_chief', 40], ['omgurku_chief', -20]]); // Real point storage exceeds the obsolete -5..10 clamp.
+const factionStates = new Map([...favor].map(([id, points]) => [id, { favor: points }]));
+context.DialogueContent = {
+  getNpcDlgState: id => factionStates.get(id),
+  adjustNpcFavor(id, amount) { factionStates.get(id).favor += amount; return amount; }
+};
+context.SceneReadyPoller = { pollUntilReady() {} };
+context.fetch = async () => ({ ok: true, json: async () => ({ reputation: {} }) });
+let crossfire = false;
+context.TribeCamps = { hasSharedEnemyNearby: () => crossfire };
+vm.runInContext(fs.readFileSync('docs/js/porakaneki-faction-rules.js', 'utf8'), context);
 context.HobunjiActivityEvents.on(event => { if (event.type === 'creature_killed') events.push(event); });
 const PD = context.PlayerDowned;
 const kill = c => { c.health = 0; return context.transitionCreatureToDeath(c, c.x, c.y); };
@@ -50,29 +68,69 @@ assert.equal(kill(victim), true);
 assert.deepEqual([motes.length, xp.length, events.length], [1, 1, 1], 'NPC-vs-NPC death: no Motes, XP or kill event');
 assert(corpses.includes('pora'), 'the NPC-killed hunter still becomes a corpse');
 
-// Player softened it up, an NPC finished it: the NPC owns the kill.
+// Player softened it up, an NPC finished it: shared kill credit.
 const stolen = actor('stolen');
 PD.noteTeamHit(stolen, {});
 PD.noteTeamHit(stolen, { friendlyFire: true, attacker: { id: 'bandit' } });
 kill(stolen);
-assert.deepEqual([motes.length, xp.length], [1, 1], 'a kill stolen by an NPC rewards nothing');
+assert.deepEqual([motes.length, xp.length, events.length], [2, 2, 2], 'shared kill rewards all three progression channels');
+assert.equal(kill(stolen), false, 'the same death cannot reward twice');
 
 // Untouched by anyone on the player's side (e.g. a predator's prey).
 kill(actor('prey'));
-assert.equal(motes.length, 1, 'a death nobody on the player\'s side touched rewards nothing');
+assert.equal(motes.length, 2, 'a death nobody on the player\'s side touched rewards nothing');
 
 // A burn the player started that kills 30s later (resource-tick death) still counts.
 const burned = actor('burned');
 PD.noteTeamHit(burned, {});
-nowMs += 30000;
+nowMs += 61000;
+PD.noteTeamHit(burned, { attacker: { id: 'omgurku' }, friendlyFire: true });
 burned._deathByAffliction = true; // What game.js's tickCreatureResources marks before the transition.
 kill(burned);
-assert.deepEqual([motes.length, xp.length, events.length], [2, 2, 2], 'a lingering burn kill is the player\'s');
+assert.deepEqual([motes.length, xp.length, events.length], [3, 3, 3], 'a lingering burn with intervening NPC hits grants shared credit');
 assert.match(game, /c\._deathByAffliction = true;[^\n]*\n\s*transitionCreatureToDeath\(c, c\.x, c\.y\);/, 'resource-tick deaths are marked as damage-over-time deaths');
 
 // Companions never award kill progression.
 const pet = actor('pet', { isCompanion: true });
 kill(pet);
-assert.equal(motes.length, 2);
+assert.equal(motes.length, 3);
 
+// Use actual central death, actual attribution and actual faction code together.
+const tribal = actor('tribal', { isTribeHunter: true, tribeId: 'porakaneki', isBandit: true, _porakanekiPlannerControlled: true });
+context.hostileObjects.add(tribal);
+PD.recordDamageContribution(tribal, { attacker: player }, .1);
+assert.equal(kill(tribal), true);
+assert.equal(context.hostileObjects.has(tribal), false, 'death removes tribe hunter immediately');
+assert.deepEqual([...factionStates.values()].map(s => s.favor), [37, -19], 'neutral player kill pays exact murder/rival deltas');
+assert.equal(kill(tribal), false);
+assert.deepEqual([...factionStates.values()].map(s => s.favor), [37, -19], 'duplicate death cannot settle favor twice');
+const defensive = actor('defensive', { isTribeHunter: true, tribeId: 'omgurku', isBandit: true, _porakanekiPlannerControlled: false });
+PD.recordDamageContribution(defensive, { attacker: player }, 1);
+PD.noteTeamHit(defensive, { attacker: { id: 'rival' }, friendlyFire: true });
+kill(defensive);
+assert.deepEqual([...factionStates.values()].map(s => s.favor), [38, -20], 'hostile assisted kill uses self-defense penalty');
+const forgiven = actor('forgiven', { isTribeHunter: true, tribeId: 'omgurku', _porakanekiPlannerControlled: true });
+crossfire = true;
+PD.recordDamageContribution(forgiven, { attacker: player }, 1);
+kill(forgiven);
+assert.deepEqual([...factionStates.values()].map(s => s.favor), [38, -20], 'existing shared-enemy forgiveness stays intact');
+crossfire = false;
+assert(context.PorakanekiFactionRules.debugSnapshot().recentEvents.some(event => event.includes('without player-team damage')), 'untouched hunter death was explicitly rejected');
+const compKill = actor('companion-kill');
+PD.recordDamageContribution(compKill, { attacker: { isCompanion: true, master: player } }, .1);
+kill(compKill);
+const uncredited = actor('rejected-hit');
+context.SkillSystem.tagCombatTarget(uncredited, 'obsolete legacy marker');
+kill(uncredited);
+assert.equal(xp.length, motes.length, 'every shared kill pays exactly one real combat skill award, and obsolete tags never grant extra XP');
+assert.equal(context.SkillSystem.snapshot(false).experience.combat, motes.length * xpPerKill, 'actual persisted combat XP matches shared kills');
+assert(xp.every(event => event.deferSave === true), 'combat saves remain deferred');
+const nonCorpse = actor('rootledoot');
+context.Rootledoots = { onDeath: c => c === nonCorpse };
+PD.recordDamageContribution(nonCorpse, { attacker: player }, 1);
+kill(nonCorpse);
+assert(!corpses.includes(nonCorpse.id), 'special death bypasses ordinary corpse');
+assert.equal(context.SkillSystem.snapshot(false).experience.combat, motes.length * xpPerKill, 'special deaths still grant the shared XP once');
+assert.equal(training.length, motes.length, 'central death dispatches animal training only for shared kills');
+assert(!training.includes(victim.id) && !training.includes(uncredited.id), 'NPC-only and obsolete legacy tags never dispatch training');
 console.log('Kill attribution checks passed.');

@@ -429,7 +429,7 @@
                 'loadout-editor-' + options.seed,
                 'male',
               )
-            : null),
+            : window.HobunjiOmgurkuSpecies?.bodyColorsForSeed?.('loadout-editor-' + options.seed) || null),
         defOverride: {
           weaponKey: shape + '_' + metal,
           weaponShapeKey: shape,

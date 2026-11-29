@@ -402,7 +402,7 @@
       zoneId: DEV_ARENA_ZONE_ID,
       nameOverride: title,
       mountSpecies,
-      bodyColorsOverride: tribeId === 'porakaneki' ? window.HobunjiPorakanekiSpecies?.bodyColorsForSeed?.(`dev-porakaneki:${x.toFixed(3)}:${y.toFixed(3)}`, 'male') || null : null,
+      bodyColorsOverride: tribeId === 'porakaneki' ? window.HobunjiPorakanekiSpecies?.bodyColorsForSeed?.(`dev-porakaneki:${x.toFixed(3)}:${y.toFixed(3)}`, 'male') || null : window.HobunjiOmgurkuSpecies?.bodyColorsForSeed?.(`dev-omgurku:${x.toFixed(3)}:${y.toFixed(3)}`) || null,
       extra: { homeX: x, homeY: y, state: 'idle', isTribeHunter: true, tribeId, isPorakanekiHunter: tribeId === 'porakaneki', isTribeAvenger: !!mountSpecies },
     });
     if (!creature) { throw new Error(`Could not spawn ${title} — see console/log for details.`); }

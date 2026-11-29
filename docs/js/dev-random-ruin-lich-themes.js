@@ -857,7 +857,7 @@
           window.ResourceSystem?.addAffliction?.(actor, 'shatteredStamina', 13);
           window.ResourceSystem?.spendFooting?.(actor, 10, 'falling icicle');
           const fromX=spike.x*kit.deps.TILE,fromZ=spike.z*kit.deps.TILE; // Impact center produces outward canonical knockback.
-          const options={footingDamageMultiplier:0}; // Existing explicit footing cost remains the sole footing damage.
+          const options={footingDamageMultiplier:0,attacker:null}; // Unowned icicle hazard cannot be mistaken for a legacy player attack.
           const sourceX=actor.x===fromX&&actor.y===fromZ?fromX-1:fromX; // Exact-center hits still have a defined outward direction.
           if(actor===kit.deps.player)kit.deps.damagePlayer?.(18,sourceX,fromZ,220,options);
           else kit.deps.damageCreature?.(actor,18,sourceX,fromZ,220,options);

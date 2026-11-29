@@ -43,7 +43,7 @@ assert(detonateBody.includes('if(!cask||cask.exploded)return false;') &&
   code.includes("if(typeof handler==='function')return handler(burden,'projectile')!==false;") &&
   code.includes("return detonate(burden,'projectile',source);"),
   'one guarded detonation boundary plays the blast cue for thrown/melee hits, while projectile hits preserve generic Burden handlers and the guarded Shattercask fallback');
-assert(code.includes("triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution)") &&
+assert(code.includes("triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker)") &&
   code.includes("lastBlastAttribution={id:cask.id") &&
   code.includes("const flaskmasterFactor = key =>"),
   'player-provenance snapshots and Shattercask-only inheritance are exposed for mobile diagnostics');
