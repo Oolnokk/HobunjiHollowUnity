@@ -33,6 +33,11 @@
       label: 'Harlyao Broadsword', sprite: 'assets/toolsprites/harlyao_broadsword.png', icon: '🗡️',
       animStyle: 'sweep', dmgType: 'sharp', weaponIdleClass: 'light',
     }),
+    porakanekiclub: Object.freeze({
+      label: 'Porakaneki Spiked Club', origin: 'Porakaneki', shapeKey: 'porakanekiGreatclub',
+      sprite: 'assets/toolsprites/porakaneki_greatclub.png', icon: '🪵',
+      animStyle: 'sweep', dmgType: 'blunt', weaponIdleClass: 'heavy', metalKey: 'nativeCopper',
+    }),
     dagger: Object.freeze({
       label: 'Fey Dagger', origin: 'Fey', shapeKey: 'dagger',
       sprite: 'assets/toolsprites/dagger.png', icon: '🗡️',
@@ -57,6 +62,7 @@
 
   const TUNING = Object.freeze({
     BOSS_CHEST_RELIC_CHANCE: 0.5, // Per boss-vault chest.
+    PORAKANEKI_CLUB_DROP_CHANCE: 0.01, // One roll per searched Porakaneki corpse; trade is the reliable source.
     BASE_SLOT_FILL_CHANCE: 0.45, // Each of the two Base slots independently.
     FLOURISH_SLOT_FILL_CHANCE: 0.30, // Each loadout slot independently.
     UNBIND_BASE_PRICE: 120, // Garanki's "fair price" to unbind any relic…
@@ -136,7 +142,7 @@
   function decodeBoundKey(key) {
     const match = /^(harlyaoBound_|feyBound_)([a-z]+)_([a-z0-9]+)_B([A-Za-z-]*)_F([A-Za-z0-9.-]*)(?:_V(\d+)\.(\d+)\.(\d+)\.(\d+))?(?:_R([A-Za-z0-9.-]+))?$/.exec(String(key || ''));
     if (!match || !SHAPES[match[2]]) return null;
-    const origin = match[1] === 'feyBound_' ? 'Fey' : 'Harlyao'; // Self-contained codec also works in the GH minion/ghoul isolated-serialization harness. // A malformed item cannot claim the wrong shape/origin.
+    const origin = match[1] === 'feyBound_' ? 'Fey' : SHAPES[match[2]].origin === 'Porakaneki' ? 'Porakaneki' : 'Harlyao'; // Self-contained codec also works in the GH minion/ghoul isolated-serialization harness. // A malformed item cannot claim the wrong shape/origin.
     if ((SHAPES[match[2]].origin || 'Harlyao') !== origin) return null;
     const flourishes = {};
     for (const pair of match[5] ? match[5].split('-') : []) {
@@ -150,6 +156,10 @@
       enchantments.base.some(id => ES()?.DEFINITIONS?.[id]?.alignment !== 'Fey')
       || Object.values(enchantments.flourishes).some(id => ES()?.DEFINITIONS?.[id]?.alignment !== 'Fey')
     )) return null;
+    if (origin === 'Porakaneki') {
+      const ids = [...enchantments.base, ...Object.values(enchantments.flourishes)]; // The portable club key may only carry Ohthic magic.
+      if (!ids.length || ids.some(id => ES()?.DEFINITIONS?.[id]?.alignment !== 'Ohthic')) return null;
+    }
     const visual = match[6] != null ? decodeVisual(match[6], match[7], match[8], match[9]) : null;
     return { shape: match[2], uid: match[3], origin, enchantments, ...(visual ? { visual } : {}) };
   }
@@ -176,10 +186,18 @@
 
   // ── Rolling ─────────────────────────────────────────────────────
   function rollEnchantments(origin = 'Harlyao') {
-    const defs = Object.values(ES()?.DEFINITIONS || {}).filter(def => origin === 'Fey' ? def.alignment === 'Fey' : def.alignment !== 'Fey'); // Harlyao boss-vault relics never roll Boney's Fey illusions.
+    const defs = Object.values(ES()?.DEFINITIONS || {}).filter(def => origin === 'Fey' ? def.alignment === 'Fey' : origin === 'Porakaneki' ? def.alignment === 'Ohthic' : def.alignment !== 'Fey'); // Harlyao boss-vault relics never roll Boney's Fey illusions.
     const baseIds = defs.filter(def => def.type === 'Base').map(def => def.id);
     const flourishIds = defs.filter(def => def.type === 'Flourish').map(def => def.id);
     const pick = list => list[Math.floor(rnd() * list.length)];
+    if (origin === 'Porakaneki') {
+      const options = defs.filter(def => def.type === 'Base' || (def.type === 'Flourish' && slotIds().some(slot => ES()?.allowsFlourishSlot?.(def.id, slot) !== false))); // One legal Ohthic enchantment per club.
+      const selected = pick(options); // Each available enchantment is equally likely, regardless of the number of legal slots.
+      if (!selected) return { base: [], flourishes: {} };
+      if (selected.type === 'Base') return { base: [selected.id], flourishes: {} };
+      const slot = pick(slotIds().filter(id => ES()?.allowsFlourishSlot?.(selected.id, id) !== false)); // Preserve the real loadout restrictions.
+      return { base: [], flourishes: { [slot]: selected.id } };
+    }
     const base = [];
     for (let i = 0; i < (ES()?.BASE_LIMIT || 2); i++) {
       if (rnd() >= TUNING.BASE_SLOT_FILL_CHANCE) continue;
@@ -215,6 +233,17 @@
     return makeRelic(shape, 'Fey'); // Boney-specific reward generator; still uses real inventory, unbinding, gear and mastery.
   }
 
+  function canPreparePorakanekiClub() {
+    return !!(deps?.inventory && deps?.ITEM_DEFS && Object.values(ES()?.DEFINITIONS || {}).some(def =>
+      def.alignment === 'Ohthic' && (def.type === 'Base' || (def.type === 'Flourish' && slotIds().some(slot => ES()?.allowsFlourishSlot?.(def.id, slot) !== false)))));
+  }
+  function preparePorakanekiClub() {
+    if (!canPreparePorakanekiClub()) return null;
+    const relic = makeRelic('porakanekiclub', 'Porakaneki'); // Existing self-contained bound-key codec and Formula I defaults.
+    const key = encodeBoundKey(relic); // Prepare only; the caller adds the item in the same save as the trade or trophy.
+    return ensureBoundItemDef(key) ? key : null;
+  }
+
   // ── World-inventory (bound) side ────────────────────────────────
   function ensureBoundItemDef(key) {
     if (typeof key === 'string' && key.startsWith('captainBound_')) return window.BanditCaptainArmaments?.ensureBoundItemDef?.(key) || null;
@@ -222,6 +251,7 @@
     if (!relic || !deps?.ITEM_DEFS) return null;
     const shape = SHAPES[relic.shape];
     const lines = describeEnchantments(relic.enchantments);
+    const tribal = relic.origin === 'Porakaneki'; // Distinguish living tribal craftsmanship from ancient Harlyao relics.
     deps.ITEM_DEFS[key] = {
       icon: shape.icon,
       label: `Bound ${shape.label}`,
@@ -229,7 +259,7 @@
       sellPrice: 90 + 30 * enchantmentCount(relic.enchantments), // Recovered bound relics can be sold without paying to unbind them.
       spriteIcon: '../toolsprites/' + shape.sprite.split('/').pop(), // applyItemSpriteIcon resolves under assets/objectsprites/.
       tags: [relic.origin || 'Harlyao', 'Relic', 'Bound'], // Distinguishes Fey treasures from ordinary ruin artifacts.
-      desc: `${relic.origin === 'Fey' ? 'A Fey-touched' : 'An ancient'} ${shape.label.replace(/^Harlyao |^Fey /, '').toLowerCase()} ${relic.origin === 'Fey' ? 'whose illusions unsettle the senses' : 'still bound to its long-dead Harlyao owner'} — it cannot be wielded. Garanki Gabu can ${relic.origin === 'Fey' ? 'pretend to unbind' : 'unbind'} it (${unbindPrice(relic.enchantments, relic.origin)}g) after you meet his requirements. Enchantments: ${lines.join('; ') || 'none'}.`,
+      desc: tribal ? `A Porakaneki spiked club imbued with Ohthic magic. Garanki Gabu can re-register it (${unbindPrice(relic.enchantments, relic.origin)}g). Enchantments: ${lines.join('; ')}.` : `${relic.origin === 'Fey' ? 'A Fey-touched' : 'An ancient'} ${shape.label.replace(/^Harlyao |^Fey /, '').toLowerCase()} ${relic.origin === 'Fey' ? 'whose illusions unsettle the senses' : 'still bound to its long-dead Harlyao owner'} — it cannot be wielded. Garanki Gabu can ${relic.origin === 'Fey' ? 'pretend to unbind' : 'unbind'} it (${unbindPrice(relic.enchantments, relic.origin)}g) after you meet his requirements. Enchantments: ${lines.join('; ') || 'none'}.`,
       harlyaoBoundRelic: true,
     };
     if (Array.isArray(deps.inventoryItems) && !deps.inventoryItems.some(entry => entry.key === key)) {
@@ -251,7 +281,7 @@
       if (!ids.length || ids.some(id => ES()?.DEFINITIONS?.[id]?.alignment !== 'Fey')) return null;
     }
     const key = encodeBoundKey(relic);
-    ensureBoundItemDef(key);
+    if (!ensureBoundItemDef(key)) return null; // Reject invalid origins or enchantments before inventory mutation.
     const previousQuantity = deps.inventory[key]; // Restored if the shared bound-weapon and quest save is explicitly rejected.
     deps.inventory[key] = 1;
     const questStarted = relic.origin === 'Fey' && window.FeyArmamentQuest?.maybeStart?.({ deferSave: true, silent: true }); // Save the new quest and first Fey weapon atomically.
@@ -302,7 +332,7 @@
         dmgType: shape.dmgType,
         weaponIdleClass: shape.weaponIdleClass,
         shapeKey: shape.shapeKey || (record.shape === 'warhammer' ? 'warhammer' : record.shape === 'longsword' ? 'harlyaoLongsword' : 'harlyaoBroadsword'),
-        metalKey: 'tinBronze', // Uses the shared mastery-driven bronze/verdigris renderer after unbinding.
+        metalKey: shape.metalKey || 'tinBronze', // Uses the shared mastery-driven bronze/verdigris renderer after unbinding.
         harlyaoRelic: true,
         itemKey: toolKey,
       };
@@ -711,6 +741,8 @@
     DISPEL_PRICE,
     makeRelic,
     makeFeyRelic,
+    canPreparePorakanekiClub,
+    preparePorakanekiClub,
     rollEnchantments,
     encodeBoundKey,
     decodeBoundKey,

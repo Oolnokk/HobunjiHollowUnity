@@ -1614,9 +1614,23 @@
           if(c._lichFormulaRelic&&!c._lichFormulaKey){c._lichFormulaKey=window.HarlyaoRelics.grantBoundRelic(c._lichFormulaRelic);if(!c._lichFormulaKey)return {ok:false,message:'Could not collect the lich relic; try again.'};}
           lichRelic=c._lichFormulaKey;
         }
+        let tribalClubKey = null; // Rare extra reward; never opens ordinary bandit treasure for either tribe.
+        if (trophyKey === 'porakanekiQuill' && window.HarlyaoRelics?.canPreparePorakanekiClub?.()) {
+          const relics = window.HarlyaoRelics;
+          if (c._porakanekiClubDrop === undefined) c._porakanekiClubDrop = (window.GameRandom?.random?.() ?? Math.random()) < relics.TUNING.PORAKANEKI_CLUB_DROP_CHANCE; // Roll once on this corpse, not on repeated prompts.
+          if (c._porakanekiClubDrop) {
+            tribalClubKey = c._porakanekiClubKey ||= relics.preparePorakanekiClub();
+            if (!tribalClubKey || !relics.ensureBoundItemDef(tribalClubKey)) return { ok: false, message: 'Could not collect the club. Try again.' };
+          }
+        }
         const parts = grantBanditLoot(trophyKey ? { [trophyKey]: 1 } : deps.rollLootPool(c.def.lootPool, { entity: c }));
+        if (tribalClubKey) {
+          deps.inventory[tribalClubKey] = 1; // Save alongside the trophy, keeping the portable bound key and its enchantment intact.
+          parts.push('🪵 ' + deps.ITEM_DEFS[tribalClubKey].label);
+          window.__farmLog?.('[Porakaneki loot] ' + tribalClubKey, 'info', 'social'); // Mobile loot diagnostics.
+        }
         if (trophyKey) c.corpseLooted = true; // Mark the actual source before despawn, not only the temporary interaction object.
-        if (!trophyKey) { // Ordinary bandits, ghouls and liches retain every existing corpse bonus; tribe hunters receive their trophy only.
+        if (!trophyKey) { // Ordinary bandits, ghouls and liches retain every existing corpse bonus; tribe hunters receive their trophy and any explicit tribal reward only.
           const specialAmmo = window.RangedWeapons?.rollSpecialAmmoLoot?.() || 0;
           if (specialAmmo) parts.push(`🏹 Special Ammo×${specialAmmo}`);
           grantFlaskerLoadoutLoot(c, parts); // Flaskers always surrender several of both infinite combat loadout types on death.
