@@ -247,6 +247,35 @@ async function main() {
   assert.equal(recovery.authoredBuriedSites(cleared.zone).length,1,'a different character can still recover their own heart from the completed world');
   assert.equal(cleared.saved().authored.tothal.completed,true,'switching characters does not roll back world completion');
 
-  console.log('Persistent authored Lich ruins and legacy heart recovery: PASS');
+  // Cave-connected ruins now use the actual site manager, not a direct generator call.
+  const cave=harness();
+  const caveRuins=cave.window.RuinSites;
+  const collapsed=[];
+  cave.window.CaveSiteSystem={markRuinCompleted:(mapId,seed)=>collapsed.push({mapId,seed})};
+  const caveEntry={signature:'cave-incarnation',seed:123,caveMapId:'map_i_den_test',zoneId:cave.zone,
+    returnAnchor:{area:cave.zone,x:32,y:32}};
+  assert.equal(await caveRuins.enterCaveRuin(caveEntry),true);
+  assert.equal(cave.generated[0].opts.tier,'cave');
+  assert.equal(cave.generated[0].opts.specialBoss,undefined,'ordinary cave ruins do not reserve a named tomb');
+  assert.equal(caveRuins.saveActiveRuinProgress({version:1,seed:456,openedChests:['loot'],defeatedWallCoffins:['coffin']}),true);
+  caveRuins.onRuinLeft();
+  assert.equal(await caveRuins.enterCaveRuin(caveEntry),true);
+  assert.equal(caveRuins.activeRuinProgress().openedChests[0],'loot','checkpoint uses the accepted generation seed even when it differs from the entrance seed');
+  assert.equal(caveRuins.activeRuinProgress().defeatedWallCoffins[0],'coffin');
+  cave.setWritable(false);
+  assert.equal(caveRuins.completeActiveRuin(),false,'failed persistence does not collapse the entrance');
+  assert.equal(collapsed.length,0);
+  cave.setWritable(true);
+  assert.equal(caveRuins.completeActiveRuin(),true);
+  assert.equal(collapsed.length,1);
+  assert.equal(collapsed[0].mapId,caveEntry.caveMapId);
+  assert.equal(collapsed[0].seed,caveEntry.seed);
+  assert.equal(caveRuins.isCaveRuinCompleted(caveEntry.signature,123),true);
+  assert.equal(await caveRuins.enterCaveRuin(caveEntry),false,'completed cave entrance cannot reopen');
+  assert.equal(caveRuins.isCaveRuinCompleted('different-cave',123),false,'same seed is not a shared completion identity');
+  cave.shift();
+  assert.equal(caveRuins.isCaveRuinCompleted(caveEntry.signature,123),false,'Tothal renewal retires ordinary completion state');
+
+  console.log('Persistent authored Lich ruins, legacy heart recovery and cave-connected ruin persistence: PASS');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

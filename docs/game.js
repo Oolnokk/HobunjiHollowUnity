@@ -17546,7 +17546,7 @@
         if (!_isZoneArea(currentArea) || !player.onCliffBalcony) return null;
         const routeNet = window.CliffRouteNetwork?.forArea?.(currentArea); // Reuse rendered Y-layer state rather than the underlying single-height grid.
         const shelf = window.CliffRouteNetwork?.shelfAt?.(routeNet, player.onCliffBalcony);
-        if (!shelf || !shelf.footprint.some(f => f.c === col && f.r === row)) return null;
+        if (!shelf || shelf.puzzleCavePortal || !shelf.footprint.some(f => f.c === col && f.r === row)) return null;
         // A clustered herb patch belongs to one walkable mini-cliff tile, even on long ledges.
         if (shelf.reward === 'herbCluster' && shelf.herbTile &&
           (shelf.herbTile.c !== col || shelf.herbTile.r !== row)) return null;
@@ -17554,7 +17554,7 @@
         if (state.claimed) return null;
         const areaAtCreation = currentArea; // Asynchronous lockpicking validates the original area/ledge before paying.
         const isAvailable = () => currentArea === areaAtCreation && player.onCliffBalcony === shelf.id &&
-          window.CliffRouteNetwork.shelfAt(window.CliffRouteNetwork.forArea(currentArea), shelf.id) === shelf &&
+          window.CliffRouteNetwork.shelfAt(window.CliffRouteNetwork.forArea(currentArea), shelf.id) === shelf && !shelf.puzzleCavePortal &&
           !window.CliffRouteNetwork.getRewardState(currentArea, shelf.id).claimed;
         const award = () => {
           const rewards = [];
@@ -33462,6 +33462,12 @@
       // Cave discovery/cache/trap state is saved with the world (js/cave-site-system.js).
       window.CaveSiteSystem?.init?.({
         save: saveMemberWorldData,
+        discardBuildingScene: mapId => {
+          discardBuildingScene(mapId); // Retired puzzle-cliff generations are never entered again.
+          _rawMapDataByMapId.delete(mapId); // Release the generated SDF layout, not just its rendered scene.
+          _activeLayoutByMap.delete(mapId);
+          _buildingInteractables.delete(mapId);
+        },
         // Reuse the wild-reagent lightweight inventory path instead of DevSpawner.grantLoot,
         // which synchronously rebuilds the entire inventory grid on each cave mushroom pick.
         grantReagent: (key, amount) => {

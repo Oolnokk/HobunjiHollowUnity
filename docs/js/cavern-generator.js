@@ -174,7 +174,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261117deepAudit3'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261129caveRenewalAudit1'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -227,7 +227,7 @@
         reject(error);
       }
     }).then(floorData => {
-      if (useCache) _cavernFloorCache.set(cacheKey, floorData);
+      if (useCache && _asyncCavernFloors.get(cacheKey) === job) _cavernFloorCache.set(cacheKey, floorData); // A retired in-flight carve cannot repopulate the cache.
       _cavernWorkerDebug.completed++;
       _cavernWorkerDebug.lastDurationMs = Math.round(performance.now() - startedAt);
       return floorData;
@@ -235,7 +235,8 @@
       _cavernWorkerDebug.failures++;
       _cavernWorkerDebug.lastError = String(error?.message || error);
       window.__farmLog?.('[cavern-worker] ' + _cavernWorkerDebug.lastError + '; using synchronous fallback.', 'warn');
-      return generateCavernFloor(seedText, generationOptions); // Keep the original entrance/dungeon generation path functional on restricted browsers.
+      const stillOwned=useCache&&_asyncCavernFloors.get(cacheKey)===job; // A retired job may resolve for its original caller, but must never recreate its cache entry.
+      return generateCavernFloor(seedText, {...generationOptions,cache:stillOwned});
     }).finally(() => {
       if (_asyncCavernFloors.get(cacheKey) === job) _asyncCavernFloors.delete(cacheKey);
     }); // Only the owner may remove an in-flight cache entry.
@@ -737,7 +738,14 @@
     };
   }
 
+  function forgetCavernFloor(mapId) {
+    const prefix=String(mapId)+':'; // Cache keys include the map seed, shape and clearance suffixes.
+    for(const key of _cavernFloorCache.keys()) if(key.startsWith(prefix)) _cavernFloorCache.delete(key);
+    for(const key of _asyncCavernFloors.keys()) if(key.startsWith(prefix)) _asyncCavernFloors.delete(key);
+  }
+
   window.CavernGenerator = {
+    forgetCavernFloor,
     init,
     generateCavernFloor,
     generateCavernFloorAsync,

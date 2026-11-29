@@ -111,7 +111,7 @@
     if(!activeVisit||activeVisit.kind==='story-vault')return null;
     const store=progressStore();
     const authored=authoredRecordForVisit(activeVisit,store);
-    if(authored?.completed)return {version:1,seed:authored.seed,bossDefeated:true}; // A retired tomb can be revisited for its heart, but its defeated guardian must never respawn.
+    if(authored?.completed)return {version:1,seed:authored.seed,bossDefeated:true,completed:true}; // A retired tomb can be revisited for its heart, but its defeated guardian must never respawn.
     return authored?.progress || store.sites[activeVisit.id] || null;
   }
   function saveActiveRuinProgress(snapshot) {
@@ -172,7 +172,8 @@
     if(visit.specialBoss&&!authored)return false; // Never drop a named tomb's checkpoint if its unique assignment cannot be found.
     if(authored&&!visit.specialBoss)return false; // A generic ruin exit cannot mark an unfinished named boss tomb completed.
     if(authored){authored.completed=true;delete authored.progress;}
-    delete store.sites[visit.id]; // Ordinary, cycle-scoped ruins still release their checkpoint on completion.
+    if(visit.kind==='cave-interior')store.sites[visit.id]={version:1,seed:visit.seed,completed:true}; // A tiny retirement record protects the same cave incarnation.
+    else delete store.sites[visit.id]; // Outdoor ruins release their checkpoint on completion.
     const saved=window.WorldMetaStore?.saveRuinProgress?.(worldId(),store)===true;
     if(!saved)debug.progressSaveError='Ruin completion could not be saved';
     return saved;
@@ -771,6 +772,28 @@
   }
 
   // ── Entering / leaving ────────────────────────────────────────────────────
+  function isCaveRuinCompleted(signature,seed) {
+    const saved=progressStore().sites['cave-interior:'+signature];
+    return saved?.completed===true&&Number(saved.seed)===Number(seed);
+  }
+  async function enterCaveRuin({signature,seed,caveMapId,zoneId,returnAnchor}={}) {
+    if(activeVisit||!signature||!caveMapId||!Number.isFinite(seed)||!window.DelversGuild?.hasStone?.())return false;
+    if(isCaveRuinCompleted(signature,seed))return false;
+    const R=window.DevRandomRuin;
+    if(!R?.generate)return false;
+    const visit={kind:'cave-interior',id:'cave-interior:'+signature,seed,caveMapId,zoneId}; // Same progress owner, no named lich assignment.
+    activeVisit=visit;
+    debug.lastEnter={...visit,at:Date.now()};
+    try{
+      const ok=await R.generate(seed,{site:true,tier:'cave',label:'Ancient Ruin',returnAnchor});
+      if(!ok&&activeVisit===visit)activeVisit=null;
+      return !!ok;
+    }catch(error){
+      if(activeVisit===visit)activeVisit=null;
+      debug.caveEnterError=String(error?.message||error);
+      return false;
+    }
+  }
   function enterSite(visit) {
     if(activeVisit) return false; // A second interaction while generation is in flight must not steal the first ruin's checkpoint/save owner.
     if (visit.kind === 'story-vault') {
@@ -856,6 +879,7 @@
     if(!exit)return false;
     const unclaimedHeart = visit.specialBoss === true && !!window.LichHeartSystem?.forType?.(visit.theme) && !window.LichHeartSystem.has(visit.theme); // Leaving a named tomb must not forfeit the relic.
     if(!unclaimedHeart&&!completeActiveRuinProgress(visit))return false; // Only seal a tomb when its character-bound pickup has been claimed.
+    if(!unclaimedHeart&&visit.kind==='cave-interior')window.CaveSiteSystem?.markRuinCompleted?.(visit.caveMapId,visit.seed);
     if(!unclaimedHeart&&visit.kind==='entrance')updateEntrance(visit.id,{spent:true,open:true});
     else if(!unclaimedHeart&&visit.kind==='hole'){
       const entry=state();
@@ -1081,7 +1105,7 @@
     openHole, holeAt, treasureHoleChance, syncMapMarkers, installRangedHook, trackNearby,
     authoredBuriedSites,authoredDigSpots,authoredDigCheck,
     storyVaultSite, storyVaultDigCheck, refreshStoryVault,
-    activeRuinProgress,saveActiveRuinProgress,isActiveRuinChestOpened,markActiveRuinChestOpened,
+    activeRuinProgress,saveActiveRuinProgress,isActiveRuinChestOpened,markActiveRuinChestOpened,enterCaveRuin,isCaveRuinCompleted,
     isActiveRuinBossDefeated,markActiveRuinBossDefeated, // World-scoped boss outcome survives re-entry until the site expires.
     isInSite:() => !!activeVisit,
     debugSnapshot:() => ({
