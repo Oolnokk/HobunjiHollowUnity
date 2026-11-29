@@ -49,7 +49,12 @@
     clear();deps=injected;area=getArea();scene=getScene();simulationMs=0;
     rules=window.HobunjiCreateJugRuntime({
       nowMs:()=>simulationMs,
-      onStateChanged:(actor,state)=>{if(actor===local()){deps.saveState?.(state);deps.refresh?.();}},
+      onStateChanged:(actor,state)=>{
+        if(actor!==local())return;
+        updateHeldLiquid(state);
+        deps.saveState?.(state);
+        deps.refresh?.();
+      },
       extinguishTile:(t,owner)=>window.PersistentGroundFire?.extinguishTile?.(t),
       clearPlasmTile:t=>{
         if(t.area==='map_i_dev_random_ruin')window.DevRandomRuinLichThemes?.clearPlasmTile?.(t);
@@ -63,6 +68,9 @@
       healLiving:a=>window.ResourceSystem?.applyHealthRecovery?.(a,Math.max(1,(window.ResourceSystem?.getEffectiveMax?.(a,'health')||100)*.01)),
       damageUndead:a=>window.DamageAuthority?.hit?.(a,Math.max(1,(window.ResourceSystem?.getEffectiveMax?.(a,'health')||100)*.01),a.x,a.y,0,{tag:'life-water',environmentalImpact:true,ignoreDodge:true,noStagger:true,friendlyFire:true,afflictionBonuses:{}}),
     });
+  }
+  function updateHeldLiquid(state){
+    window.CharacterHeldTools?.setJugLiquidColor?.(rules.LIQUIDS[state.liquid]?.color ?? null);
   }
   function ensureArea(){
     const a=getArea(),s=getScene();
@@ -168,7 +176,7 @@
     const count=paths.length*5; // Five small motes per stream, one GPU draw per action.
     const geometry=new THREE.BufferGeometry();
     geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(count*3),3));
-    const material=new THREE.PointsMaterial({color:ticket.liquid==='lifeWater'?0x8affb7:0x89c9ff,size:.075,transparent:true,opacity:.85,depthWrite:false});
+    const material=new THREE.PointsMaterial({color:rules.LIQUIDS[ticket.liquid].color,size:.075,transparent:true,opacity:.85,depthWrite:false});
     const points=new THREE.Points(geometry,material);points.name='adventuring_jug_droplets';points.frustumCulled=false;
     scene.add(points);
     const f={ticket,paths,points,age:0,duration:Math.max(...paths.map(p=>p.duration))};
@@ -337,7 +345,12 @@
   window.AdventuringJug=Object.freeze({
     init,held,buttons,use,advancePose,releasePose,cancelGesture,registerReceptacle,beginDodge,dodgeStep,update,escapeTarget,isUndead,
     onBelt:()=>!held()&&!!rules?.hasLiquid(local()),
-    restore:(actor,state)=>{clear();return rules?.restore(actor,state);},
+    restore:(actor,state)=>{
+      clear();
+      if(!rules?.restore(actor,state))return false;
+      if(actor===local())updateHeldLiquid(rules.getState(actor));
+      return true;
+    },
     isConsecrated:t=>rules?.isConsecrated(t)||false,
     dodgeProtected:(actor,a)=>rules?.dodgeProtected(actor,a)||false,
     debug:()=>({...rules?.debug(local()),held:held(),flights:flights.length,lastTrace,animation:gesture?{action:gesture.action,elapsed:gesture.elapsed,strike:gestures[gesture.action].strike,released:gesture.released,pose:{...sampledPose}}:null,lastGesture}),

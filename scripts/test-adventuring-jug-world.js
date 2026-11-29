@@ -28,9 +28,11 @@ const p={health:50,dodging:false},enemy={health:50},undead={health:50,isMinion:t
 let area='ruin',scene=new Obj(),held=true,water=true,wall=false,mouth=new V(.5,1,.5),floor=0,save=[],wet=[],plasm=[],heal=[],hurt=[],doused=0,accepted=0;
 let aimRay=null;
 let aim=new V(0,-1,0); // Mutable direction exercises both vertical and angled reticle targeting.
+const heldLiquidColors=[]; // Records the local world bridge's tint requests.
 const actors=[p,enemy,undead,upper,outside];
 const position=a=>({area:a===outside?'farm':area,x:.5,z:.5,y:a===upper?3:floor});
 const window={
+  CharacterHeldTools:{setJugLiquidColor:color=>heldLiquidColors.push(color)},
   THREE:{Vector3:V,Raycaster,BufferGeometry:Geometry,BufferAttribute:Attr,PointsMaterial:Material,Points:Mesh,PlaneGeometry:Geometry,MeshBasicMaterial:Material,Mesh},
   PersistentGroundFire:{extinguishTile:t=>wet.push(t)},
   HarlyaoLichCombat:{clearPlasmTile:t=>plasm.push(t)},
@@ -57,7 +59,11 @@ water=false;const waterBasin=new Obj();waterBasin.userData.adventuringLiquidSour
 aim=new V(1,0,0);aimRay={origin:new V(.5,3,.5),direction:new V(0,-1,0)}; // Fixed-distance aim misses; exact reticle ray selects the water opening.
 assert(perform('jug_pour'),'marked basin surface fills ordinary water');
 assert.equal(jug.debug().liquid,'water');assert.equal(jug.debug().units,12);
+assert.equal(heldLiquidColors.at(-1),0x89c9ff);
+jug.restore(enemy,{liquid:'lifeWater',units:1});
+assert.deepEqual(heldLiquidColors,[0x89c9ff],'another actor cannot change the local jug sprite');
 scene.remove(waterBasin);aimRay=null;aim=new V(0,-1,0);jug.restore(p,{liquid:null,units:0});water=true;
+assert.equal(heldLiquidColors.at(-1),null,'restoring an empty save selects the empty sprite');
 assert(perform('jug_pour'),'ordinary source fills jug');
 assert.equal(jug.debug().units,12);
 assert.equal(perform('jug_pour'),false,'full refill is not a pour');
@@ -100,12 +106,15 @@ jug.restore(p,{liquid:'water',units:2});scene.add(receiver);
 const retire=jug.registerReceptacle({root:receiver,area,accept:(l,n)=>{accepted+=n;return n;}});
 assert(perform('jug_empty'));retire();jug.update(.6);assert.equal(accepted,3);scene.remove(receiver);
 jug.restore(p,{liquid:'water',units:1});held=false;p.dodging=true;
+assert.equal(heldLiquidColors.at(-1),0x89c9ff,'restoring a filled save restores its tint');
 assert(jug.beginDodge(p));assert.equal(jug.beginDodge(p),false);assert.equal(doused,1);assert.equal(jug.debug().units,0);
+assert.equal(heldLiquidColors.at(-1),null,'spending the last belt unit clears the tint while stowed');
 assert(jug.dodgeProtected(p,area),'last unit protects complete roll');
 jug.dodgeStep(p,32,32,96,32);assert(wet.some(t=>t.x===1));
 p.dodging=false;jug.update(.01);assert(!jug.dodgeProtected(p,area));
 held=true;const basin=new Obj();basin.userData.lifeTotemAuthoritativeLiquidMaterial=true;basin.testY=.8;scene.add(basin);
 assert(perform('jug_pour'));assert.equal(jug.debug().liquid,'lifeWater');assert.equal(jug.debug().units,6);scene.remove(basin);
+assert.equal(heldLiquidColors.at(-1),0x8affb7);
 held=false;p.dodging=true;assert.equal(jug.beginDodge(p),false,'Life Water never powers belt dodge');p.dodging=false;held=true;
 assert(perform('jug_pour'));jug.update(.6);assert(jug.isConsecrated({area,x:0,z:0,y:0}));assert.equal(plasm.length,1);
 jug.update(0);jug.update(0);assert.equal(heal.length,0);
