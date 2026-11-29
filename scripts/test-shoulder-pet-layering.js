@@ -49,7 +49,7 @@ const view = frontView => ({ getWorldPosition(point) { point.z = frontView ? 5 :
 const api = new Function('window', 'THREE', 'forEachMaterial', 'xrayRule', 'isFrontPortraitMesh',
   'hasLayer', 'frontPortraitRegistry', 'FRONT_PORTRAIT_MASK_LAYER', 'actorXrayEnabled',
   render.slice(start, end) +
-  '\nreturn { setShoulderPetLayering, syncShoulderPetLayering, releaseShoulderColorState, compareShoulderPetDrawFaces, shoulderPetDrawFace, orders: SHOULDER_PET_RENDER_ORDERS, get state() { return lastShoulderPetDecision; } };')(
+  '\nreturn { setShoulderPetLayering, syncShoulderPetLayering, pairedShoulderDepthSources, releaseShoulderColorState, compareShoulderPetDrawFaces, shoulderPetDrawFace, orders: SHOULDER_PET_RENDER_ORDERS, get state() { return lastShoulderPetDecision; } };')(
     windowStub, three,
     (material, fn) => { for (const entry of Array.isArray(material) ? material : [material]) if (entry) fn(entry); },
     key => key === 'shoulderPet.presentation' ? mode : null,
@@ -556,6 +556,18 @@ ownerRoot.renderOrder=0;api.releaseShoulderColorState({geometricDepth:true},true
 // A preview scene or hidden ancestor cannot acquire the gameplay pair.
 const activeScene={isScene:true},foreignScene={isScene:true};
 ownerRoot.parent=activeScene;pet.avatarRef.group.parent=activeScene;
+const overflow=makeMesh('hat_overflow_front_plane');
+overflow.userData.hatOverflowPlane=true;
+const overflowGroup={parent:ownerRoot,children:[overflow]};overflow.parent=overflowGroup;
+ownerRoot.userData={hatOverflowGroup:overflowGroup};
+windowStub.PNGPlaneAvatar={resolveSkinnedPortraitRoot:()=>ownerRoot};
+rearReplacement.parent=ownerRoot;ownerRoot.children.push(rearReplacement);
+const pending=api.pairedShoulderDepthSources(activeScene);
+for(const part of [front,back,ownerHatFront,overflow,rearReplacement,pet.avatarRef.frontPlane,pet.avatarRef.splitFront])
+  assert.ok(pending.includes(part),'exact paired mist source: '+part.name);
+assert.ok(!pending.includes(unrelatedHat));assert.equal(new Set(pending).size,pending.length);
+assert.equal(front.material.depthWrite,true,'mist preflight does not mutate live material');
+assert.equal(api.pairedShoulderDepthSources(foreignScene).length,0);
 api.syncShoulderPetLayering(view(true),foreignScene);
 assert.equal(front.material.depthWrite,true);
 assert.equal(api.state.xrayEnabled,false);
@@ -566,6 +578,8 @@ ownerRoot.visible=true;
 api.syncShoulderPetLayering(view(true),activeScene);
 assert.equal(front.material.depthWrite,false);
 api.releaseShoulderColorState({geometricDepth:true},true);
+assert.equal(overflow.material.depthWrite,true);assert.equal(rearReplacement.material.depthWrite,true);
+delete windowStub.PNGPlaneAvatar;delete ownerRoot.userData;ownerRoot.children.pop();delete rearReplacement.parent;
 delete ownerRoot.parent;delete pet.avatarRef.group.parent;
 // Execute the real all-off wrapper with a recording renderer: no extra
 // replay path, and restoration even when the native world render throws.
