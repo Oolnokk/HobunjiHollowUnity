@@ -108,7 +108,7 @@
     const THREE = window.THREE;
     if (!THREE?.Mesh || !scene || !trap.span) return null;
     wireGeometry ||= new THREE.CylinderGeometry(.012, .012, 1, 5, 1);
-    wireMaterial ||= new THREE.MeshLambertMaterial({ color: 0xb3a187 });
+    wireMaterial ||= new THREE.MeshBasicMaterial({ color: 0xb3a187 });
     const a = new THREE.Vector3(trap.span.x1, floorY + WIRE_HEIGHT, trap.span.z1);
     const b = new THREE.Vector3(trap.span.x2, floorY + WIRE_HEIGHT, trap.span.z2);
     const difference = b.clone().sub(a);
