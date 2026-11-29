@@ -92,8 +92,8 @@ const w = {
   },
   HarlyaoLichCombat: {TYPE_DEFS: { // Match the live tradition definition's hue bands.
     hronal:{hues:['red','orange','yellow']},
-    tothal:{hues:['green_blue','blue','blue_indigo']},
-    kanthic:{hues:['indigo','indigo_violet','violet'],neutralDyes:['dye:CLOTH:gray']},
+    tothal:{hues:['green_blue','blue']},
+    kanthic:{hues:['blue_indigo','indigo','indigo_violet','violet'],neutralDyes:['dye:CLOTH:gray']},
   }},
   SCRATCHBONES_CONFIG:{game:{dyes:{catalog:[]}}}, // Injected dye records below prove canonical swatch reuse.
   __farmLog() {},
@@ -174,6 +174,7 @@ for(const [theme,def] of Object.entries(families)){
     green:120,green_blue:180,blue:240,blue_indigo:255,indigo:270,indigo_violet:285,violet:300};
   const withinDrift=(hue,edge)=>Math.abs((hueAngle[hue]-hueAngle[edge]+540)%360-180)<=30;
   const outside=new Set([before,after].filter((hue,i)=>!def.hues.includes(hue)
+    && !(theme==='tothal' && hue.includes('indigo'))
     && withinDrift(hue,i===0?def.hues[0]:def.hues[def.hues.length-1]))); // No 60-degree jump masquerades as a slight color drift.
   const allowedFur=new Set([...def.hues,...outside]); // Actual slightly expanded fur palette.
   const forbidden=new Set([before,after].filter(hue=>!def.hues.includes(hue)&&!outside.has(hue)));
@@ -202,7 +203,8 @@ for(const [theme,def] of Object.entries(families)){
     assert.match(pattern.id,/:(dusty|muted|dark_muted)_|:gray$/);
     assert.match(eye.id,/:(pure|bright)_/);
   }
-  assert(outsideFur>0 && outsideFur<60, 'adjacent-hue fur markings are occasional, not universal');
+  if(theme==='tothal') assert.equal(outsideFur,0,'no indigo neighbor may leak into Tothal fur markings');
+  else assert(outsideFur>0 && outsideFur<60, 'adjacent-hue fur markings are occasional, not universal');
 }
 
 for(const key of ['flying','perched']) {
@@ -239,9 +241,12 @@ for(const key of ['flying','perched']) {
 
 (async () => {
   const palette = api.paletteFor('kanthic', 'specimen-A');
+  assert.equal(api.createReadyRig({skeeriPalette:palette}),null,'unprepared assets use the normal async loader');
   const warming = [api.prewarm(), api.prewarm()]; // Repeated entry requests must share one decoded sprite/rig pass.
   await Promise.all(warming);
   assert.equal(pixelYieldChecks,3,'the source mask preparation offers a browser turn between flying/perched/wings passes');
+  const readyRig=api.createReadyRig({skeeriPalette:palette}); // Prewarm permits mounting in the current frame.
+  assert.deepEqual(readyRig.palette,{body:palette.body,eyes:palette.eyes,pattern:palette.pattern});
   const rig = await api.createRig({ skeeriPalette: palette });
   assert.deepEqual(rig.palette, { body: palette.body, eyes: palette.eyes, pattern: palette.pattern }, 'body, eye and fur pattern use independent colors');
   assert.equal(captured.settings.flying, 'creaturesprites/skeeri_planebent_flying.png');
@@ -288,13 +293,14 @@ for(const key of ['flying','perched']) {
   const censusBegin = wildlifePanel.indexOf('  function renderSkeeriFlightCensus() {');
   const censusEnd = wildlifePanel.indexOf('  function renderPingdortCensus()', censusBegin);
   assert(censusBegin > 0 && censusEnd > censusBegin, 'real mobile Skeeri census remains independently testable');
-  const censusContext = { window: { SkeeriRuins: { debugSnapshot: () => ({ ...api.debugSnapshot(), active: true, actors: [] }) } },
+  const censusContext = { window: { SkeeriRuins: { debugSnapshot: () => ({ ...api.debugSnapshot(), active: true, actors: [{id:'test',size:'small',phase:'rest',pose:'flap',cooldown:1,palette}] }) }, TzatzulLiveVisuals:{snapshot:()=>({readySkeeriMounts:1})} },
     deps: { esc: value => String(value) } }; // Simulate a present ruin; the source-art counters still come from the real renderer.
   vm.runInNewContext(wildlifePanel.slice(censusBegin, censusEnd)
     + '\nthis.census = renderSkeeriFlightCensus;', censusContext);
   const census = censusContext.census();
   assert.match(census, /Appearance preload: ready/, 'mobile Wildlife tab shows completed Skeeri source-art preload');
   assert.match(census, /ruin entries requested: 2/, 'mobile tab makes reuse of source art inspectable');
+  assert(census.includes('pose flap') && census.includes('eyes '+palette.eyes) && census.includes('immediate rig mounts: 1'),'mobile diagnostics distinguish actual pose, palette and immediate rig mounts');
   assert.match(census, /Separated original sprite pixels: eyes 2/, 'mobile tab reports eye extraction rather than hiding mask errors');
   console.log('Planebent Skeeri authored art, shared wings, theme palettes, marked eye overlays and tint restore PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -89,6 +89,18 @@ assert(eyes.every(mesh => mesh.material.map.name === 'flying-animal-eyes'),
 rig.dispose();
 assert(textures.every(texture => texture.disposed), 'all shared eye and body textures are released when the bird despawns');
 
+const maskedRig = win.FlyingAnimalRig.create({}, {flying:img,perched:img,wings:img,glowFlying:img,glowPerched:img,patternFlying:img,patternPerched:img,detailFlying:img,detailPerched:img}); // Exercise the real Skeeri optional-layer assembly.
+const masked = maskedRig.pitch.children.filter(mesh=>mesh.userData.flyingAnimalEyeOverlay || mesh.userData.flyingAnimalPatternOverlay || mesh.userData.flyingAnimalDetailOverlay);
+assert.equal(masked.length,6);
+const frontOffsets = masked.map(mesh=>mesh.position.z); // The six layers must maintain their authored separation on either camera side.
+maskedRig.update(camera,'perched',0,false);
+assert.deepEqual(masked.map(mesh=>mesh.position.z),frontOffsets);
+maskedRig.update({getWorldPosition(vec){vec.set(0,0,-3);}},'perched',0,false);
+assert.deepEqual(masked.map(mesh=>mesh.position.z),frontOffsets.map(z=>-z),'back view puts all tinted layers in front of the body');
+maskedRig.update(camera,'perched',0,false);
+assert.deepEqual(masked.map(mesh=>mesh.position.z),frontOffsets,'returning to the front restores the same layer order');
+maskedRig.dispose();
+
 const lightWindow = { THREE: { Vector3: Vec } }; // Cave policy code is evaluated without creating renderer resources.
 vm.runInNewContext(fs.readFileSync('docs/js/cloud-forest-fog.js', 'utf8'),
   { window: lightWindow, console, performance: { now: () => 0 } });

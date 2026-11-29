@@ -296,6 +296,11 @@ async function check(){
   assert.equal(ruin.hatches.length,5);assert.equal(ruin.bombers.length,3);
   { const eyes=w.SkeeriRuins.eyeLights(); assert.ok(eyes.length>=3,'every live ruin Skeeri contributes an eye light to the darkness overlay');
     for(const l of eyes){assert.ok(Number.isFinite(l.x)&&Number.isFinite(l.y)&&Number.isFinite(l.z)&&l.radius>0&&l.strength>0&&l.active===true&&l.color.length===3&&l.color.every(Number.isFinite),'finite light record in the lich eye colour');assert.equal(l.floorY,undefined,'eye lights are visible from other stories');} }
+  const firstBomber=ruin.bombers[0].actor; // A zero-height flight must not project its glow onto the top-story nest.
+  const previousHeight=firstBomber.branchSurfaceY;
+  firstBomber.branchSurfaceY=0;
+  assert.equal(w.SkeeriRuins.eyeLights()[0].y,.6,'eye light honors a valid zero elevation');
+  firstBomber.branchSurfaceY=previousHeight;
   assert.equal(ruin.hatches.map(h=>h.floor).join(','),'0,1,2,3,4','hatch difficulty follows floor index, not world elevation');
   const hatch=ruin.hatches.find(h=>h.size==='small')||ruin.hatches[0];
   const before=ruin.actors.size;assert(w.SkeeriRuins.activateCompartment(hatch.id));
@@ -303,6 +308,12 @@ async function check(){
   assert.equal(ruin.actors.size-before,hatch.size==='small'?3:1);
   const circlingBird=[...ruin.actors].find(state=>state.size==='small'||state.size==='medium');
   assert(circlingBird,'a spawned diving Skeeri can use the no-perch fallback');
+  for(const state of ruin.actors){
+    if(state.size==='large') continue;
+    assert.equal(state.actor.skeeriFlightPose,'flap','hatch divers must hover, never fold their wings in midair');
+    assert(Number.isFinite(state.cooldown),'string identity is not a numeric hatch cooldown');
+    assert(Object.isFrozen(state.actor.skeeriPalette),'per-bird appearance is fixed for its lifetime');
+  }
   const previousPlayer={x:player.x,y:player.y,floor:playerFloorY}; // Restore the real test encounter after forcing a blocked landing.
   const home=circlingBird.home,otherX=home.x+2; // Two tiles off its original room perch, facing a nearby live target.
   PerchSupport.attach(circlingBird.actor,PerchSupport.point('test:airborne',
@@ -324,6 +335,9 @@ async function check(){
   assert.equal(circlingBird.phase,'dive','a circling Skeeri still resumes its ordinary combat attacks');
   assert(circlingBird.segment,'dive from the orbit uses a native flight support');
   w.DevRandomRuin.flightClear=oldClear;
+  for(let i=0;i<120 && circlingBird.phase!=='rest';i++) w.SkeeriRuins.update(.1);
+  assert.equal(circlingBird.phase,'rest','diver returns to its home hover point');
+  assert.equal(circlingBird.actor.skeeriFlightPose,'flap','return to a hatch does not create a midair perch');
   circlingBird.phase='rest';circlingBird.segment=null;circlingBird.cooldown=99;
   PerchSupport.attach(circlingBird.actor,PerchSupport.point('test:roost',home.x*64,home.z*64,home.y));
   player.x=previousPlayer.x;player.y=previousPlayer.y;playerFloorY=previousPlayer.floor;
