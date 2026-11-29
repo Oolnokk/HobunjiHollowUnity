@@ -15196,6 +15196,17 @@ renderAttachmentRigInspector = function(...args) {
 // V15.49 — Rig Coordinates: compare original art with the actual shoulder-pet pose.
 // The shoulderGrip anchor stays in exactly the same exported creature-local
 // coordinates while this editor-only preview switches the visible animal mesh.
+function refreshShoulderGripPoseStatusV1549(snapshot) {
+  const label = $('maaShoulderGripPoseStatusV1549'); // Refresh on inspector rebuild as well as asynchronous pose changes.
+  if (!label || !snapshot) return;
+  label.textContent = snapshot.requestedPose !== 'perched'
+    ? 'Rendered: original, undeformed creature frame. Grip coordinates unchanged.'
+    : snapshot.error ? 'Pose preview unavailable: ' + snapshot.error
+      : snapshot.loading ? 'Building authored ' + snapshot.shoulderFrame + ' shoulder pose…'
+      : snapshot.hasPose ? 'Rendered: ' + snapshot.shoulderFrame + ' + authored shoulder spline. Grip coordinates unchanged.'
+        : 'Preparing shoulder pose…';
+}
+
 function shoulderGripPosePreviewForActorV1549(actor) {
   if (!actor || actor.source?.type !== 'creature' || !actor.shoulderRestSourceAvatar) return null;
   if (actor.shoulderGripPosePreviewControllerV1549) return actor.shoulderGripPosePreviewControllerV1549;
@@ -15213,14 +15224,7 @@ function shoulderGripPosePreviewForActorV1549(actor) {
     isCurrent: () => animationAuthor.actors.includes(actor), // A queued sprite composition cannot resurrect a deleted actor.
     onChange: snapshot => {
       if (selectedAnimationActor() !== actor || animationAuthor.mode !== 'rig') return;
-      const label = $('maaShoulderGripPoseStatusV1549'); // Visible mobile diagnostic; no developer console required.
-      if (!label) return;
-      label.textContent = snapshot.error
-        ? 'Pose preview unavailable: ' + snapshot.error
-        : snapshot.loading ? 'Building authored ' + snapshot.shoulderFrame + ' shoulder pose…'
-        : snapshot.hasPose && snapshot.requestedPose === 'perched'
-          ? 'Rendered: ' + snapshot.shoulderFrame + ' + authored shoulder spline. Grip coordinates unchanged.'
-          : 'Rendered: original, undeformed creature frame. Grip coordinates unchanged.';
+      refreshShoulderGripPoseStatusV1549(snapshot);
     },
   });
   if (controller) actor.shoulderGripPosePreviewControllerV1549 = controller; // Retains the same skinned pose between inspector redraws.
@@ -15275,6 +15279,7 @@ renderAttachmentRigInspector = function(...args) {
       ? 'original undeformed frame' : 'gameplay perched deformation') + '. Authored grip unchanged.');
   });
   syncShoulderGripPosePreviewV1549();
+  refreshShoulderGripPoseStatusV1549(controller.status()); // An unchanged Source/Perched selection does not emit another controller event.
   return result;
 };
 
