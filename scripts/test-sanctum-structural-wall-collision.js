@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const read = file => fs.readFileSync(path.join(__dirname,'..',file),'utf8');
 const window = { THREE:{ Vector3:class {} } };
-vm.runInNewContext(read('docs/js/dev-random-ruin-solid-footprints.js'), {window});
+vm.runInNewContext(read('docs/js/dev-random-ruin-solid-footprints.js'), {window,THREE:window.THREE});
 vm.runInNewContext(read('docs/js/swept-move.js'), {window});
 const footprints = window.DevRandomRuinSolidFootprints.createSet();
 window.DevRandomRuinTileOccupancy = {addSolidBox:(...args)=>footprints.addBox(...args)};
