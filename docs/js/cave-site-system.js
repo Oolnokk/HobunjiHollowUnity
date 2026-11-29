@@ -1734,6 +1734,7 @@
     savedCaveState = saved && typeof saved === 'object' && typeof saved.identity === 'string' && saved.sites && typeof saved.sites === 'object' ? clone(saved) : null;
     stateIdentity = null; // Next access reloads from the restored payload (or the legacy key).
     banditPopulatedMaps.clear(); // A restored world must not inherit another session's materialization cache.
+    window.BanditCamps?.invalidateHideoutRegistrations?.();
     runtimeStateBySignature.clear();
     for(const profiles of sitesByZone.values())for(const profile of profiles)
       if(profile.contents!==TYPES.PUZZLE_CAVE) registerRockPuzzleSite(profile); // Rebind any already-loaded parent maps to their newly restored reciprocal door state.
@@ -1846,6 +1847,17 @@
     ensureStateLoaded();
     const profile = sitesByMapId.get(mapId); // Old signature's discovery/loot state must not follow the relocated cave slot.
     if (profile) runtimeStateBySignature.delete(profile.signature);
+    if (profile?.inhabitant === TYPES.BANDIT_HIDEOUT) {
+      // Retiring an incarnation must also retire its materialized fighters and
+      // corpses. Their old death callbacks must not touch the next gang.
+      const residents = new Set([...wildlifeDeps?.hostileObjects || [], ...devSpawnerDeps?.corpseObjects || []]);
+      for (const actor of residents) {
+        if (actor.caveSiteMapId !== mapId || actor.caveSiteSignature !== profile.signature) continue;
+        wildlifeDeps?.hostileObjects?.delete?.(actor);
+        devSpawnerDeps?.corpseObjects?.delete?.(actor);
+        devSpawnerDeps?.despawnCreature?.(actor);
+      }
+    }
     const child = rockPuzzleSitesByParent.get(mapId); // A relocated parent may not leave a walkable secret door behind.
     if(child){
       runtimeStateBySignature.delete(child.signature);
