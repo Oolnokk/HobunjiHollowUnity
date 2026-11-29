@@ -448,7 +448,7 @@
   const shoulderViewInverse = new THREE.Matrix4(); // Converts a world view ray to the owner portrait's local space.
   let shoulderPetPresentation = null; // Latest gameplay-owned pet and the owner's two portrait meshes.
   let previouslyPresentedPet = null; // Previous pet to restore when the stable slot changes.
-  const pairedOwnerOverflowFaces=new Map(); // Exact overflow mesh ownership, never an unrelated actor's hat.
+  const pairedOwnerOverflowFaces=new Map(); // Exact owner auxiliary portrait identities, including overflow hats.
   const pairedOwnerOriginals=new Map(); // Owner material depth flags and mesh priorities to restore on rebuild/detach.
   const petForegroundStencilParts = new Set(); // The pet can mask held gear only in the view where it is foreground.
   let lastShoulderPetDecision = { active: false, mode: 'owner-portrait-stages' }; // Mobile-readable stage pairing.
@@ -488,10 +488,7 @@
       // Fallback for a skinned material swapped after the gameplay update.
       return /(?:^|_)back(?:_|$)/i.test(item.material?.name || '') ? 'owner-back' : 'owner-front';
     }
-    const overflowFace=pairedOwnerOverflowFaces.get(mesh);
-    if(overflowFace)return overflowFace;
-    const overlay = /^player_avatar_(front|back)_.+(?:plane|overlay)$/i.exec(String(mesh.name || ''));
-    return overlay ? 'owner-' + overlay[1].toLowerCase() : null; // Same-owner hat/portrait helpers; never unrelated NPCs.
+    return pairedOwnerOverflowFaces.get(mesh)||null; // Only the bounded owner assembly discovered at sync, never a name match elsewhere.
   }
 
   // Three-stage portrait rank shared by every transparent-sort comparison.
@@ -537,6 +534,8 @@
         for (const mesh of parent?.children || []) {
           if (!mesh?.isMesh || !/^player_avatar_(front|back)_.+(?:plane|overlay)$/i.test(String(mesh.name || ''))
               || mesh === state.frontMesh || mesh === state.backMesh) continue;
+          const face=/^player_avatar_(front|back)_/i.exec(String(mesh.name||''))?.[1];
+          if(face)pairedOwnerOverflowFaces.set(mesh,'owner-'+face.toLowerCase());
           forEachMaterial(mesh.material, material => desired.add(material));
         }
       }
@@ -662,14 +661,38 @@
     previouslyPresentedPet=null;
   }
 
-  function syncShoulderPetLayering(camera) {
+  // Resolve live material slots again at draw time: clothing and texture
+  // rebuilds may replace material objects after the gameplay pin ran.
+  function refreshPairedOwnerMaterials(state) {
+    if(state.frontMesh===state.backMesh){
+      const materials=state.frontMesh?.material;
+      if(Array.isArray(materials) && materials.length>=2){
+        state.frontMaterial=materials[0];state.backMaterial=materials[1];
+      }
+    }else{
+      if(state.frontMesh?.material)state.frontMaterial=state.frontMesh.material;
+      if(state.backMesh?.material)state.backMaterial=state.backMesh.material;
+    }
+  }
+  function visibleInPairedScene(root,scene) {
+    if(!root)return false;
+    for(let node=root;node;node=node.parent){
+      if(node.visible===false)return false;
+      if(node===scene)return true;
+    }
+    return !scene; // Legacy standalone fixture/preview has no scene supplied.
+  }
+  function syncShoulderPetLayering(camera,scene=null) {
     const state = shoulderPetPresentation;
     if (!state) return;
     // Gameplay's geometricDepth flag retains the rotation constraints but
     // independently opts into the cheap paired portrait color stack. Never
     // enable an actor X-ray category or its terrain/held replay pipeline.
     const pairedOnly=state.geometricDepth;
-    const pet = (pairedOnly || actorXrayEnabled.animals) && state.pet?.avatarRef?.group?.visible!==false ? state.pet : null;
+    const avatarRoot=state.pet?.avatarRef?.group;
+    const validPair=avatarRoot && visibleInPairedScene(avatarRoot,scene) &&
+      (visibleInPairedScene(state.frontMesh,scene)||visibleInPairedScene(state.backMesh,scene));
+    const pet = (pairedOnly || actorXrayEnabled.animals) && validPair ? state.pet : null;
     if (previouslyPresentedPet && previouslyPresentedPet !== pet)releaseShoulderColorState(state);
     if (!pet) {
       releaseShoulderColorState(state);
@@ -680,6 +703,7 @@
       return;
     }
     previouslyPresentedPet = pet;
+    if(pairedOnly)refreshPairedOwnerMaterials(state);
     rememberPairedOwner(state);
     const inward = pet.__hobunjiShoulderFacingInward === true; // The existing animation alone decides when the two stages swap.
     const ownerFrontOrder = shoulderPetFaceSortRank('owner-front', inward); // The front view sees the pet on top in the inward pose.
@@ -1007,9 +1031,17 @@
       }
       return actorRankCache.get(item);
     };
+    // Three's groupOrder comes from the closest ancestor Group, not the
+    // mesh. A scene-sibling pet can inherit a different groupOrder than the
+    // owner. Normalize only the paired entries to the owner's group key.
+    let ownerGroupOrder=0;
+    if(activePetPortrait)for(let node=shoulderPetPresentation?.frontMesh?.parent;node;node=node.parent){
+      if(node.isGroup){ownerGroupOrder=Number(node.renderOrder)||0;break;}
+    }
+    const groupOrder=item=>activePetPortrait && pairFace(item)?ownerGroupOrder:item.groupOrder;
     const legacyTransparent = (a, b) => portraitOrder
       ? comparePortraitDraws(a, b, portraitOrder.ranks, portraitOrder.extras, drawOrder, actorRank)
-      : a.groupOrder - b.groupOrder || drawOrder(a) - drawOrder(b) || b.z - a.z || a.id - b.id;
+      : groupOrder(a) - groupOrder(b) || drawOrder(a) - drawOrder(b) || b.z - a.z || a.id - b.id;
     const actorSortKeyCache = new Map(); // One stable key per transparent item while actor-depth sorting and manual layers coexist.
     const actorSortKey = item => {
       if (!actorSortKeyCache.has(item)) {
@@ -1037,7 +1069,7 @@
     renderer.setTransparentSort(manual
       ? (a, b) => {
           const phaseA = protectedDrawPhase(a), phaseB = protectedDrawPhase(b);
-          const boundary = a.groupOrder - b.groupOrder || phaseA - phaseB;
+          const boundary = groupOrder(a) - groupOrder(b) || phaseA - phaseB;
           if (boundary) return boundary;
           if (phaseA) return legacyTransparent(a, b); // Depth masks, pose sentinels and final overlays cannot move by a UI rank.
           if (activePetPortrait && portraitOrder) {
@@ -3874,13 +3906,13 @@
     if (allActorXrayDisabled) {
       if (!baseWorldPass) return originalRender.call(this, scene, camera); // No shell participant collection or replay.
       scanScene(scene); // One initial registration scan, plus pending additions only.
-      syncShoulderPetLayering(camera);
+      syncShoulderPetLayering(camera,scene);
       return renderWithoutActorXray.call(this, scene, camera);
     }
     replayCameraPosition = camera.matrixWorld?.elements ? { x: camera.matrixWorld.elements[12], y: camera.matrixWorld.elements[13], z: camera.matrixWorld.elements[14] } : null; // Feet x-ray distance rule.
     if (baseWorldPass) {
       if (hasDisabledActorXray) refreshActorXrayRoots(scene);
-      syncShoulderPetLayering(camera); // Reassert paired-sprite policy after other actor depth writers.
+      syncShoulderPetLayering(camera,scene); // Reassert paired-sprite policy after other actor depth writers.
     }
     scanScene(scene, false, baseWorldPass); // A world frame spreads the periodic repair walk over several frames.
     if (isShellOutlinePass(scene, camera)) {
