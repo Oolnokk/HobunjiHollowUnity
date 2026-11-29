@@ -9,6 +9,7 @@
 //   HOBUNJI_RUIN_FIXED_SEEDS=0x2468ace0 HOBUNJI_RUIN_AUDIT_SEEDS=0 node ...
 
 const assert = require('node:assert/strict');
+const { setTimeout: sleep } = require('node:timers/promises');
 const fs = require('node:fs'); // Serves the exact pinned Three.js dependencies to both gameplay and the embedded generator.
 const { chromium } = require('playwright');
 
@@ -479,13 +480,23 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       );
     }
     assert.equal(entry.area, 'map_i_dev_random_ruin', 'successful generation must complete its actual scene transition');
-    await page.waitForFunction(() =>
-      window.DevRandomRuinPrototypeHooks.snapshot().active &&
-      window.DevRandomRuinHitPuzzles.snapshot().active &&
-      window.DevRandomRuinMotionRuntime.snapshot().active &&
-      window.DevRandomRuinSimplePuzzles.snapshot().active &&
-      window.DevRandomRuinRuntimeCoverage.snapshot().active,
-    null, { timeout:90000, polling:100 });
+    // Software WebGL can starve in-page polling. Read runtime readiness
+    // with separate browser calls on a host-side deadline, and identify any
+    // provider that really did not mount rather than masking activation failures.
+    const readyDeadline = Date.now() + 90000;
+    let providers;
+    do {
+      providers = await page.evaluate(() => ({
+        hooks: window.DevRandomRuinPrototypeHooks.snapshot().active,
+        hit: window.DevRandomRuinHitPuzzles.snapshot().active,
+        motion: window.DevRandomRuinMotionRuntime.snapshot().active,
+        simple: window.DevRandomRuinSimplePuzzles.snapshot().active,
+        coverage: window.DevRandomRuinRuntimeCoverage.snapshot().active,
+      }));
+      if (Object.values(providers).every(Boolean)) break;
+      await sleep(250);
+    } while (Date.now() < readyDeadline);
+    assert.ok(Object.values(providers).every(Boolean), `ruin ${seed} runtime did not activate: ${JSON.stringify(providers)}`);
 
     const active = await page.evaluate(() => {
       const scene = window.GridTileAccessors.getActiveScene();

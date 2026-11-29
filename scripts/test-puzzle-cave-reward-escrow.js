@@ -18,7 +18,7 @@ const window={
   }},
   TrinketSystem:{DEFINITIONS:available,claimLoot:(gained,source)=>{
     assert.equal(source,'puzzleCave');assert.deepEqual(Object.keys(gained),[itemKey]);
-    grants++;return ['Iron Anchor (trinket)'];
+    grants++;return ['Anchor Talisman (trinket)'];
   }},
 };
 const sandbox={window,setTimeout:()=>0,clearTimeout:()=>{},console,Math,Map,Set,Number};
@@ -38,7 +38,7 @@ const firstWarningCount=warnings;
 assert.equal(grant(profile,null,state),false,'re-entering a sealed cave keeps its reward escrow');
 assert.equal(warnings,firstWarningCount,'repeat visits cannot spam the same missing-definition warning');
 
-available.ironAnchor={id:'ironAnchor',displayName:'Iron Anchor'};
+available.ironAnchor={id:'ironAnchor',displayName:'Anchor Talisman'};
 assert.equal(grant(profile,null,state),true,'after the trinkets load, the existing earned prize becomes claimable');
 assert.equal(grants,1);
 assert.equal(rolls,1);
@@ -52,7 +52,7 @@ const retryState={puzzleSolved:true,puzzleRewardTier:1,puzzleRewardPending:false
 window.TrinketSystem.claimLoot=()=>{throw Error('gear store temporarily unavailable');};
 assert.equal(grant(profile,null,retryState),false,'trinket gear/save errors do not consume a completed reward');
 assert.equal(retryState.puzzleRewardPending,true);
-window.TrinketSystem.claimLoot=()=>{grants++;return ['Iron Anchor (trinket)'];};
+window.TrinketSystem.claimLoot=()=>{grants++;return ['Anchor Talisman (trinket)'];};
 assert.equal(grant(profile,null,retryState),true,'a failed gear delivery can be retried when the inventory is ready');
 assert.equal(grants,2);
 

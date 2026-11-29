@@ -242,7 +242,13 @@
     // Broad walls of the shaft and the puzzle wings: real flat faces (js/ruin-wall-faces.js), one mesh each in a group
     // flagged ruinFeatureWalls, engraved exactly like the older V50 rooms. Only those groups, never the plain strips or
     // climb markings beside them.
-    const featureGroups=[];rec.scene.traverse?.(node=>{if(node.userData?.ruinFeatureWalls===true)featureGroups.push(node);});
+    const featureGroups=[];rec.scene.traverse?.(node=>{
+      if(node.userData?.ruinFeatureWalls===true)featureGroups.push(node);
+      // Actual structural undersides only; a ceiling rail, rope mount or floor never enters this set.
+      if(ruin.theme==='kanthic'&&node.isMesh&&!node.isInstancedMesh&&/^(ruin-(?:room|wing-corridor|native-room)-ceiling-|ruin-corridor-ceiling$|shaft-hub-ledges$)/.test(node.name||'')){
+        node.userData.ruinCeilingPattern=true;featureGroups.push(node);
+      }
+    });
     const wallIds=[];
     for(const group of featureGroups){
       root.FurniturePatternSurfaces?.setRuinAwardTarget?.(group,ruin.localeRoot); // Broad wall groups are separate visual subtrees.
