@@ -88,6 +88,39 @@
     };
   }
 
+  // Probe-only snapshot: compare the live leg frame against logical facing and
+  // travel, without a per-frame gameplay hook or mirrored-scale decomposition.
+  function _pixelProbeLegFacingDebug() {
+    const root = window.PlayerBodyTransformComposer?.getPlayerLegHandle?.()?.group;
+    if (!root?.quaternion) return null;
+    function worldYaw(node) {
+      if (!node?.quaternion) return null;
+      const orientation = node.quaternion.clone(); // Parent-first rotational chain, independent of reflected scale.
+      for (let parent = node.parent; parent; parent = parent.parent) orientation.premultiply(parent.quaternion);
+      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(orientation);
+      return Math.hypot(forward.x, forward.z) > 1e-6 ? Math.atan2(forward.x, forward.z) : null;
+    }
+    const vx = Number(deps.player?.vx) || 0, vy = Number(deps.player?.vy) || 0; // Actual movement heading, not camera aim.
+    const left = root.getObjectByName('left_foot'), right = root.getObjectByName('right_foot'); // Existing procedural feet.
+    return {
+      localYaw: root.rotation.y,
+      rootYaw: worldYaw(root),
+      bodyYaw: worldYaw(deps.playerMesh),
+      leftYaw: worldYaw(left),
+      rightYaw: worldYaw(right),
+      travelYaw: Math.hypot(vx, vy) > 5 ? Math.atan2(vx, vy) : null,
+      parent: root.parent?.name || root.parent?.type || '-',
+      poseLocked: !!window.CharacterActionLocks?.isLocked?.('player', 'pose'),
+      impactActive: !!window.ImpactRagdollPlayback?.isActive?.(),
+      externalContact: !!window.PlayerBodyTransformComposer?.getPlayerLegHandle?.()?.hasExternalFootTargets?.(),
+    };
+  }
+
+  function _pixelProbeLegFacingLine(legs) {
+    if (!legs) return 'legs=unavailable';
+    return `legsLocal=${_pixelProbeFmtAngle(legs.localYaw)} legsWorld=${_pixelProbeFmtAngle(legs.rootYaw)} bodyWorld=${_pixelProbeFmtAngle(legs.bodyYaw)} feetWorld=${_pixelProbeFmtAngle(legs.leftYaw)}/${_pixelProbeFmtAngle(legs.rightYaw)} travel=${_pixelProbeFmtAngle(legs.travelYaw)} parent=${legs.parent} poseLock=${+legs.poseLocked} impact=${+legs.impactActive} contact=${+legs.externalContact}`;
+  }
+
   function _pixelProbeCurrentFacingDebug() {
     const clamp = deps.player?.perpState?.pixelProbeDebug || {}; // Last clamp decision made specifically for the player state object.
     const renderYawRad = deps.playerMesh?.rotation?.y; // Final persistent body yaw after clamp and any tool/sweep override.
@@ -95,6 +128,7 @@
       ...clamp,
       mode: clamp.timestampMs == null ? 'no-clamp-state' : 'perp-clamp',
       logicalFacingRad: deps.player?.angle,
+      legFacing: _pixelProbeLegFacingDebug(), // Only evaluated while a Pixel Probe is collecting its diagnostic trace.
       renderYawRad,
       renderVsEffectiveDeltaRad: _pixelProbeAngleDeltaRad(renderYawRad, clamp.effectiveTargetRotY),
     };
@@ -139,7 +173,8 @@
       + `raw=${_pixelProbeFmtAngle(facing.rawTargetRotY)} effective=${_pixelProbeFmtAngle(facing.effectiveTargetRotY)} snap=${_pixelProbeFmtAngle(facing.snapToRotY)} `
       + `render=${_pixelProbeFmtAngle(facing.renderYawRad)} step=${renderStep.toFixed(2)}° renderΔeff=${_pixelProbeFmtAngle(facing.renderVsEffectiveDeltaRad)} `
       + `nearest=${nearestClamp} perpSides=${clampSides} locks=${clampLocks} drunkPR=${Number(drunk.pitchDeg || 0).toFixed(2)}°/${Number(drunk.rollDeg || 0).toFixed(2)}° `
-      + `composerPYR=${eulerLabel(baseEuler)}→${eulerLabel(composedEuler)} portrait=${portraitLabel} render#=${composer.sequence ?? '-'}`;
+      + `composerPYR=${eulerLabel(baseEuler)}→${eulerLabel(composedEuler)} portrait=${portraitLabel} render#=${composer.sequence ?? '-'} `
+       + _pixelProbeLegFacingLine(facing.legFacing);
   }
 
   function _pixelProbeMatSummary(mat) {
@@ -258,9 +293,10 @@
     const owner = hits.map(h => _pixelProbeOwnerInfo(h.object)).find(o => o?.root);
     if (!owner) return Promise.resolve(null);
 
-    function buildLines() {
+    function buildLines(captureMode = 'between-renders') {
       const lines = ['', `=== Local transform dump: ${owner.kind} "${owner.label}" (compare against the same dump taken in the Attack Animation Editor) ===`];
       lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(owner.root), { title: `${owner.kind} rig` }));
+      if (owner.kind === 'player') lines.push(`Leg orientation (${captureMode}): ${_pixelProbeLegFacingLine(_pixelProbeLegFacingDebug())}`); // Compare rendered pose with the normal gameplay trace.
       if (owner.kind === 'player' && deps.toolHolder) {
         lines.push('');
         lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(deps.toolHolder), { title: 'player tool holder (parented as a sibling of playerMesh, not a child)' }));
@@ -283,12 +319,12 @@
     // every part of the report reflects the exact same as-rendered state.
     return new Promise(resolve => {
       let settled = false;
-      const finish = () => {
+      const finish = (captureMode = 'between-renders') => {
         if (settled) return;
         settled = true;
-        resolve(buildLines());
+        resolve(buildLines(captureMode));
       };
-      const scheduled = composer.captureNextRenderTransforms(finish);
+      const scheduled = composer.captureNextRenderTransforms(() => finish('composed-render'));
       if (!scheduled) { finish(); return; }
       setTimeout(finish, 500); // Fallback if the game loop is paused/stalled — a resting-state report beats none.
     });
