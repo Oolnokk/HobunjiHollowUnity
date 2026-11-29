@@ -322,20 +322,30 @@
     function materials(mesh) {
       return Array.isArray(mesh.material)?mesh.material:[mesh.material];
     }
-    function mapKey(mesh) {
+    function mapKey(mesh,fine=false) {
       return materials(mesh).map(m=>{
         const t=m?.map;
-        return [t,t?.image,t?.version,t?.repeat?.x,t?.repeat?.y,t?.offset?.x,t?.offset?.y,t?.rotation,t?.flipY];
+        const key=[t,t?.image,t?.version,t?.repeat?.x,t?.repeat?.y,t?.offset?.x,t?.offset?.y,t?.rotation,t?.flipY,
+          t?.center?.x,t?.center?.y,t?.wrapS,t?.wrapT,t?.matrixAutoUpdate];
+        if(fine)key.push(m?.visible,m?.alphaTest,m?.opacity);
+        if(t?.matrixAutoUpdate===false && t.matrix?.elements)key.push(...t.matrix.elements);
+        return key;
       });
     }
-    function sameMaps(mesh,key) {
+    function sameMaps(mesh,key,fine=false) {
       const list=materials(mesh);
       if(list.length!==key.length)return false;
       for(let i=0;i<list.length;i++) {
-        const t=list[i]?.map,k=key[i];
+        const m=list[i],t=m?.map,k=key[i];
         if(t!==k[0] || t?.image!==k[1] || t?.version!==k[2]
-          || t?.repeat?.x!==k[3] || t?.repeat?.y!==k[4] || t?.offset?.x!==k[5]
-          || t?.offset?.y!==k[6] || t?.rotation!==k[7] || t?.flipY!==k[8])return false;
+          || t?.repeat?.x!==k[3] || t?.repeat?.y!==k[4] || t?.offset?.x!==k[5] || t?.offset?.y!==k[6]
+          || t?.rotation!==k[7] || t?.flipY!==k[8] || t?.center?.x!==k[9] || t?.center?.y!==k[10] ||
+          t?.wrapS!==k[11] || t?.wrapT!==k[12] || t?.matrixAutoUpdate!==k[13])return false;
+        if(fine && (m?.visible!==k[14] || m?.alphaTest!==k[15] || m?.opacity!==k[16]))return false;
+        if(t?.matrixAutoUpdate===false && t.matrix?.elements){
+          const start=fine?17:14;
+          for(let j=0;j<t.matrix.elements.length;j++)if(t.matrix.elements[j]!==k[start+j])return false;
+        }
       }
       return true;
     }
@@ -398,21 +408,21 @@
         && e.indicesAttr===indices && e.indexVersion===indices?.version && e.weightsAttr===weights && e.skeleton===mesh.skeleton
         && e.uv===uv && e.uvVersion===uv?.version && e.index===index && e.topologyVersion===index?.version && e.seam===seam;
       let e=cache.get(mesh);
-      if(!matches(e) || !sameMaps(mesh,e.maps) || (!e.ready && ++e.retries>=30)) {
+      if(!matches(e) || !sameMaps(mesh,e.maps,fine) || (!e.ready && ++e.retries>=30)) {
         const started=clock(); // Includes alpha readback and topology lookup, not only skin-control preparation.
         let proxy=null;
         if(fine){
           proxy=provider(mesh);
           const prior=proxy && fineControls.get(mesh)?.get(proxy);
           if(matches(prior) && prior.ready){
-            e=prior;e.maps=mapKey(mesh);cache.set(mesh,e);
+            e=prior;e.maps=mapKey(mesh,fine);cache.set(mesh,e);
             d.buildMs+=clock()-started;
           }else e=null;
         }else e=null;
         if(!e){
           e={id:++entrySerial,mesh,geo,position,positionVersion:position?.version,indicesAttr:indices,indexVersion:indices?.version,
             weightsAttr:weights,skeleton:mesh.skeleton,uv,uvVersion:uv?.version,index,topologyVersion:index?.version,seam,
-            maps:mapKey(mesh),ready:false,retries:0};
+            maps:mapKey(mesh,fine),ready:false,retries:0};
           cache.set(mesh,e);
           e.ready=(!fine || !!proxy) && prepare(mesh,e,provider,proxy);
           if(fine && e.ready){let controls=fineControls.get(mesh);if(!controls){controls=new WeakMap();fineControls.set(mesh,controls);}controls.set(proxy,e);}
@@ -651,7 +661,28 @@
     const fineOwners=[],finePets=[],fineDisks=[]; // Cold preparation reuses the existing skin-control math.
     const fineOverride={neck:null,delta:sampleDelta}; // Applied only to the sampled neck subtree.
     const bucket=(n,step)=>Math.round(n/step)*step;
+    const poseNodes=new Set(); // Deduplicate shared skeleton bones while forming the small, pose-relative cache key.
     const scaleKey=n=>Math.sign(n)+':'+bucket(Math.log(Math.max(1e-6,Math.abs(n))),.05); // Preserve reflection as well as scale.
+    // Do not reuse corrections across independent spine/head-scale changes
+    // or shoulder spline/pet nod changes. The sampled neck rotation and pet
+    // yaw are excluded here because they have their own blend coordinates.
+    function localPoseKey(list,neck,rig) {
+      let key='';
+      poseNodes.clear();
+      for(const e of list){
+        const bones=e.skinned?e.mesh.skeleton.bones:[e.mesh];
+        for(const b of bones){
+          if(poseNodes.has(b))continue;poseNodes.add(b);
+          const p=b.position,r=b.rotation,sc=b.scale;
+          if(p)key+=bucket(p.x,.005)+','+bucket(p.y,.005)+','+bucket(p.z,.005)+';';
+          if(sc)key+=scaleKey(sc.x)+','+scaleKey(sc.y)+','+scaleKey(sc.z)+';';
+          if(r && b!==neck)key+=bucket(r.x/DEG,5)+','+(isYawBone(b,rig)?'yaw':bucket(r.y/DEG,5))+','+bucket(r.z/DEG,5)+','+r.order+';';
+          key+='|';
+        }
+      }
+      poseNodes.clear();
+      return key;
+    }
     function makeSampleOverride(neck,yaw,pitch,roll) {
       sampleEuler.set(pitch*DEG,yaw*DEG,roll*DEG,neck.rotation.order);
       sampleQ.setFromEuler(sampleEuler);
@@ -745,7 +776,8 @@
         const head=bucket(Number(avatar.headRig?.currentYawDeg)||0,10),lean=bucket((Number(args.lean)||0)/DEG,5);
         const assets=fineOwners.concat(finePets).map(e=>e.id+':'+(e.weightRevision||0)).join(',');
         const om=owner.matrixWorld.elements; // Owner scale and reflected outward direction must also invalidate the bank.
-        const key=[assets,parentPose,args.side,bucket(wrap(Math.atan2(args.outwardX,args.outwardZ)-args.ownerYaw)/DEG,5),
+        const key=[assets,parentPose,localPoseKey(fineOwners,neck,null),localPoseKey(finePets,null,avatar.headRig),neck.rotation.order,
+          args.side,bucket(wrap(Math.atan2(args.outwardX,args.outwardZ)-args.ownerYaw)/DEG,5),
           scaleKey(Math.hypot(om[0],om[1],om[2])),scaleKey(Math.hypot(om[4],om[5],om[6])),scaleKey(Math.hypot(om[8],om[9],om[10])),
           relative,head,lean,pitch,roll,bucket(Number(avatar.headRig?.appliedDeg)||0,5),
           bucket(om[1],.05),bucket(om[5],.05),bucket(om[9],.05),args.perchPixel?.x,args.perchPixel?.y,
@@ -788,7 +820,7 @@
         return d;
       } finally {
         d.lookupMs=Math.max(0,clock()-start-d.buildMs);
-        fineOwners.length=finePets.length=fineDisks.length=0;seenBones.clear();seenMeshes.clear();fineOverride.neck=null;
+        fineOwners.length=finePets.length=fineDisks.length=0;seenBones.clear();seenMeshes.clear();poseNodes.clear();fineOverride.neck=null;
       }
     }
     return {constrain,clearance};
