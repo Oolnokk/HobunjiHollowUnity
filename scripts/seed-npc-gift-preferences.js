@@ -138,7 +138,7 @@ function deriveGiftPreferences(npc) {
     ? [color.saturations[0] === 'hot' ? 'muted' : 'hot']
     : [];
   return {
-    loved: [loveTraitForRole(npc?.role)],
+    loved: [loveTraitForRole(npc?.role), ...(npc?.id === 'takua_ao_hakaru' ? ['hat'] : [])], // Preserve Taku’a’s authored hat preference while refreshing outfit colors.
     liked: [...color.hues, ...color.saturations, ...color.values],
     neutral: [],
     disliked,
