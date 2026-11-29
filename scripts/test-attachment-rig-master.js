@@ -330,6 +330,26 @@ for (const kind of ['moot', 'skeeri-medium']) {
   assert.deepStrictEqual(plainAnimalRig(guard.reconcileProfiles({ creatures: { [kind]: customProfile } }).creatures[kind].chatheadFrame), customProfile.chatheadFrame, kind + ' custom chathead survives master import');
 }
 // Export (31): upgrade both previous stock grips without touching other rig fields.
+// November 28 standalone Grehlr authoring: only the grip position changed.
+const grehlrGrip = profiles.creatures.grehlr.anchors.shoulderGrip;
+assert.deepStrictEqual(plainAnimalRig(grehlrGrip), {
+  position: { x: 0, y: -0.5464073068073375, z: -0.04763226997964817 },
+  rotationDeg: { x: 0, y: -61, z: 0 },
+  scale: { x: 1, y: 1, z: 1 },
+}, 'Grehlr grip matches the latest standalone editor export');
+const previousGrehlr = plainAnimalRig(profiles.creatures.grehlr); // Exact retired stock XYZ and unchanged surrounding rig data.
+previousGrehlr.anchors.shoulderGrip.position = { x: 0.01, y: -0.25802842155776196, z: 0.09111564500894845 };
+const reconcileGrehlr = profile => plainAnimalRig(guard.reconcileProfiles({ creatures: { grehlr: profile } }).creatures.grehlr);
+assert.deepStrictEqual(reconcileGrehlr(previousGrehlr), plainAnimalRig(profiles.creatures.grehlr), 'old stock grip migrates without unrelated changes');
+previousGrehlr.anchors.shoulderGrip.rotationDeg.y = -42;
+previousGrehlr.anchors.shoulderGrip.scale.x = 0.9;
+const editedGrehlr = reconcileGrehlr(previousGrehlr);
+assert.deepStrictEqual(editedGrehlr.anchors.shoulderGrip.position, plainAnimalRig(grehlrGrip.position));
+assert.equal(editedGrehlr.anchors.shoulderGrip.rotationDeg.y, -42, 'custom Grehlr yaw survives stock position migration');
+assert.equal(editedGrehlr.anchors.shoulderGrip.scale.x, 0.9, 'custom Grehlr scale survives stock position migration');
+previousGrehlr.anchors.shoulderGrip.position.x = 0.018;
+assert.deepStrictEqual(reconcileGrehlr(previousGrehlr).anchors.shoulderGrip, previousGrehlr.anchors.shoulderGrip, 'custom Grehlr position is preserved');
+
 const previousVoorg = JSON.parse(JSON.stringify(profiles.creatures['voorg-ass']));
 previousVoorg.anchors.shoulderGrip.position = { x: 0, y: -0.11122461401165312, z: 0.05961047587703741 };
 const updatedVoorg = guard.reconcileProfiles({ creatures: { 'voorg-ass': previousVoorg } }).creatures['voorg-ass'];
