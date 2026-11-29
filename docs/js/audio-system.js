@@ -117,7 +117,7 @@
   ]);
   const WINGFLAP_PITCH_FROM_LARGE = Object.freeze({ large: 0, medium: 2.5, small: 5 }); // Voice fallback: 2.5-semitone size steps, with Large at original pitch.
   const WINGFLAP_EXTRA_WET = 0.026; // Match the animal utterance baseline in addition to map reverb and distance-dependent reflection.
-  const WINGFLAP_EARSHOT_TILES = Object.freeze({ large: 24, medium: 15, small: 9 }); // Large wings are audible over cliffs and above the player; smaller wings keep a shorter 3D range.
+  const WINGFLAP_EARSHOT_TILES = Object.freeze({ large: 40, medium: 15, small: 9 }); // Large fallback is the outdoor Tzatzul territory; medium and small retain their existing 3D ranges.
   const WINGFLAP_MAX_BURSTS = 6; // Three two-voice pools: prevent a synchronized flock from repeatedly stealing active clips.
   const WINGFLAP_BURST_WINDOW_MS = 85; // At most six wingbeats start during a shared stroke; the next cycle opens a new window.
   let wingflapWindowStartMs = -Infinity; // Last flock-level burst window; only checked on a requested wingbeat.
@@ -673,7 +673,7 @@
     try {
       playing.nativeWet = window.EnvironmentalReverb?.playWetUrl?.(playing.url, {
         context: combatPositionalContext?.state === 'running' ? combatPositionalContext : null,
-        volume: playing.volume, playbackRate: playing.rate, area: playing.spatial.areaId,
+        volume: playing.initialVolume, playbackRate: playing.rate, area: playing.spatial.areaId,
         extraWet: playing.spatial.extraWetBoost,
         // Recheck ownership after asynchronous decoding and synchronize with the actual native playback position.
         getOffsetS: () => isCurrent() ? Number(voice.currentTime) || 0 : null,
@@ -685,6 +685,7 @@
           }
         },
       }) || null;
+      if (playing.volume !== playing.initialVolume) playing.nativeWet?.setVolume?.(playing.volume); // A delayed native start uses the latest attenuation, not the originally requested gain.
       if (playing.debug && playing.nativeWet && playing.debug.wetRoute !== 'native-wet') playing.debug.wetRoute = 'pending';
     } catch (_) { /* Preserve native dry playback if the optional wet-only renderer fails. */ }
   }
@@ -725,6 +726,12 @@
     return false;
   }
 
+  function wingflapEarshotTiles(actor, size) {
+    if (size !== 'large') return WINGFLAP_EARSHOT_TILES[size];
+    const spawnRange = actor.isWildPingdort ? window.PingdortFlocks?.FLOCK_SPAWN_TILES : window.TzatzulFlightRuntime?.TERRITORY_TILES; // Wild Pingdorts spawn radially; zone/encounter-spawned flyers use the outdoor territory extent.
+    return Number.isFinite(spawnRange) && spawnRange > 0 ? spawnRange : actor.isWildPingdort ? 26 : WINGFLAP_EARSHOT_TILES.large; // The respective authored defaults also cover standalone audio previews.
+  }
+
   function playWingflapSfx(actor, volumeScale = 1) {
     wingflapAttempts++;
     const audioCfg = gameAudioConfig();
@@ -735,13 +742,16 @@
     }
     const reportedSize = window.AnimalVocalizations?.creatureSizeClass?.(actor);
     const size = Object.prototype.hasOwnProperty.call(WINGFLAP_PITCH_FROM_LARGE, reportedSize) ? reportedSize : 'medium';
-    const spatial = combatAudioSpatial(actor, { earshotTiles: WINGFLAP_EARSHOT_TILES[size] }); // Preserve genuine 3D distance and the existing camera-relative route.
+    const earshotTiles = wingflapEarshotTiles(actor, size); // Shared spawn/territory range for large wings, including elevation.
+    const spatial = combatAudioSpatial(actor, { earshotTiles, power: size === 'large' ? 1 : 1.5 }); // Large wings interpolate linearly from silence at the range boundary.
     spatial.extraWetBoost += WINGFLAP_EXTRA_WET; // The same reflected mix applies to decoded and native fallback wingbeats.
     const scale = Number(volumeScale);
     const footstepCfg = audioCfg.footsteps || {};
     const footstepVolume = Number(footstepCfg.volume ?? 0.65); // Honors an intentionally muted zero-volume footstep channel.
-    const volume = (Number.isFinite(footstepVolume) ? Math.max(0, footstepVolume) : 0.65) * Math.max(0, Number(audioCfg.sfxVolume ?? 1))
-      * FOOTSTEP_BASE.volume * (Number.isFinite(scale) ? Math.max(0, scale) : 1) * spatial.gain;
+    const baseVolume = (Number.isFinite(footstepVolume) ? Math.max(0, footstepVolume) : 0.65) * Math.max(0, Number(audioCfg.sfxVolume ?? 1))
+      * FOOTSTEP_BASE.volume * (Number.isFinite(scale) ? Math.max(0, scale) : 1); // Unattenuated gain keeps moving large-wing volume correct even when the initial stroke clips at 1.
+    const volume = baseVolume * spatial.gain;
+    if (size === 'large') spatial.followBaseVolume = baseVolume;
     if (!Number.isFinite(volume) || volume <= 0.002) {
       stopWingflapSfx(actor); // A bird that has left earshot cannot leave a still-audible sample behind.
       return rejectWingflap(actor, spatial.gain <= 0 ? 'out-of-range-or-area' : 'too-quiet-or-muted', spatial);
@@ -777,7 +787,7 @@
     snd.playbackRate = playbackRate;
     const handle = playRecordedFootstepClip(snd, url, 'wingflap', Math.min(1, volume), 1, false, spatial);
     if (!handle) return rejectWingflap(actor, 'play-failed', spatial);
-    const playing = { actor, handle, nativeVoice: snd, startedAt, spatial, url, volume: Math.min(1, volume), rate: playbackRate, nativeWet: null, wetRequested: false, debug: null }; // Used by the bounded live-voice set and the matching per-actor stop.
+    const playing = { actor, handle, nativeVoice: snd, startedAt, spatial, url, initialVolume: Math.min(1, volume), volume: Math.min(1, volume), rate: playbackRate, nativeWet: null, wetRequested: false, debug: null }; // Used by the bounded live-voice set and the matching per-actor stop.
     if (handle === snd) {
       snd._wingflapOwner = actor;
       snd._wingflapPlay = playing; // The existing shared 'ended' listener clears this exact native lease.
@@ -790,7 +800,7 @@
       actor: String(actor.id || actor.creatureKey || '-'), size, url,
       pitchSemitones: +pitchSemitones.toFixed(3), playbackRate: +playbackRate.toFixed(3),
       volume: +Math.min(1, volume).toFixed(3), area: actor.areaId || actor.area || null,
-      distanceTiles: +(spatial.distance / (deps.TILE || 64)).toFixed(2), earshotTiles: WINGFLAP_EARSHOT_TILES[size],
+      distanceTiles: +(spatial.distance / (deps.TILE || 64)).toFixed(2), earshotTiles, attenuationPower: spatial.attenuationPower,
       backend: handle === snd ? 'native' : 'decoded', // Identifies the first-stroke fallback versus a warmed positional clip.
       wetRoute: handle === snd ? 'native-awaiting-play' : handle.wetGain > 0 ? 'decoded-wet' : 'none',
       wetGain: handle.wetGain || 0, wetPreset: handle.wetPreset || null, // Report the actual wet send, not just whether reverb is enabled.
@@ -993,10 +1003,30 @@
     }
   }
 
+  function updateNativeLargeWingflaps() {
+    // The existing 80ms audio scheduler visits at most six leased wing sounds, never the wildlife roster.
+    for (const playing of liveWingflapPlays) {
+      const voice = playing.nativeVoice; // Only the native fallback needs manual dry/wet gain updates.
+      if (playing.handle !== voice || voice._wingflapPlay !== playing || voice.ended || playing.spatial.attenuationPower !== 1) continue;
+      const actor = playing.actor; // Resolve current 3D distance and the same listener area as decoded playback.
+      const actorArea = actor.areaId || actor.area || null;
+      const validPosition = Number.isFinite(actor.x) && Number.isFinite(actor.y); // Invalidated emitters must not jump to full volume.
+      const distance = validPosition ? animalVoiceAcousticDistancePx(actor) : Infinity;
+      const gain = actor.health > 0 && (!actorArea || actorArea === deps?.getCurrentArea?.()) && Number.isFinite(distance)
+        ? distanceAttenuation(distance, playing.spatial.earshotPx, 1) : 0;
+      const volume = Math.min(1, playing.spatial.followBaseVolume * gain);
+      if (playing.volume === volume) continue;
+      playing.volume = volume;
+      voice.volume = volume; // Pending native play() also picks up the current gain before it becomes audible.
+      playing.nativeWet?.setVolume?.(volume); // Only fresh reflected input fades; the shared room tail decays naturally.
+    }
+  }
+
   function updateCombatDirectionalRoutes(frame = {}) {
     const now = Number.isFinite(frame.timestamp) ? frame.timestamp : performance.now();
     if (now - lastDirectionalRouteUpdateMs < 80) return;
     lastDirectionalRouteUpdateMs = now;
+    if (liveWingflapPlays.size) updateNativeLargeWingflaps();
     for (const route of activeDirectionalRoutes) {
       const pos = acousticPosition3D(route.actor); // Sample the current player and emitting actor, not their starting positions.
       if (!pos) continue;
@@ -1018,8 +1048,10 @@
         const actorArea = route.actor?.areaId || route.actor?.area || null;
         const sameArea = !actorArea || actorArea === deps?.getCurrentArea?.();
         const distance = animalVoiceAcousticDistancePx(route.actor); // Re-evaluate true horizontal+vertical separation, not merely pan.
-        const nextGain = sameArea ? Math.pow(Math.max(0, 1 - distance / followed.earshotPx), 1.5) : 0;
-        const value = Math.max(0, Math.min(4, followed.base * nextGain / followed.initialGain)); // Isolated attenuation avoids undoing charge-stop fades.
+        const nextGain = sameArea ? distanceAttenuation(distance, followed.earshotPx, followed.attenuationPower) : 0;
+        const value = Number.isFinite(followed.unattenuatedVolume)
+          ? Math.min(1, followed.unattenuatedVolume * nextGain)
+          : Math.max(0, Math.min(4, followed.base * nextGain / followed.initialGain)); // Preserve the original mixer cap for moving large wingbeats and existing combat fades elsewhere.
         if (typeof followed.param.setTargetAtTime === 'function') followed.param.setTargetAtTime(value, route.ctx.currentTime, 0.025);
         else followed.param.value = value;
       }
@@ -1029,7 +1061,7 @@
   function installCombatDirectionalUpdates() {
     if (directionalRouteSchedulerInstalled || !window.RuntimeFrameScheduler?.register) return;
     window.RuntimeFrameScheduler.register('combat-spatial-listener', updateCombatDirectionalRoutes, {
-      phase: 'post-game', owner: 'AudioSystem', description: 'Update active HRTF combat emitters at player-relative coordinates.',
+      phase: 'post-game', owner: 'AudioSystem', description: 'Update active positional combat emitters and native large-wing gain at player-relative coordinates.',
     });
     directionalRouteSchedulerInstalled = true;
   }
@@ -1071,7 +1103,11 @@
       return route;
     }
     input.connect(ctx.destination);
-    return { node: null, backend: 'mono-fallback', dispose() {} };
+    const route = { node: null, backend: 'mono-fallback', actor: spatial?.sourceActor, followGain: spatial?.followGain || null, ctx,
+      dispose() { activeDirectionalRoutes.delete(route); },
+    }; // Even when positional panners are unavailable, a large moving wingbeat still needs its distance gain.
+    if (route.actor && Number.isFinite(route.followGain?.unattenuatedVolume)) activeDirectionalRoutes.add(route);
+    return route;
   }
 
   function playDecodedCombatSfx(cfgEntry, volume, rate, spatial, bufferOverride = null, startAt = null) {
@@ -1093,7 +1129,7 @@
         gain.connect(lowpass);
       }
       route = connectCombatSpatialDry(ctx, lowpass || gain, { ...spatial,
-        followGain: { param: gain.gain, initialGain: spatial.gain, base: gain.gain.value, earshotPx: spatial.earshotPx },
+        followGain: { param: gain.gain, initialGain: spatial.gain, base: gain.gain.value, earshotPx: spatial.earshotPx, attenuationPower: spatial.attenuationPower, unattenuatedVolume: spatial.followBaseVolume },
       }); // One-shot volume also updates if a lunge crosses a major elevation/earshot boundary while playing.
       wet = window.EnvironmentalReverb?.connectWetNode?.(ctx, gain, { volume: 1, extraWet: spatial.extraWetBoost, area: spatial.areaId || null }) || null;
       const handle = {
@@ -1881,6 +1917,10 @@
   // Weapon/impact cues and humanoid grunts must share the same source-based
   // distance curve. Expose gain separately: native combat SFX cannot reliably
   // use MediaElementSource panners on all supported mobile browsers.
+  function distanceAttenuation(distance, rangePx, power = 1.5) {
+    const linear = Math.max(0, 1 - distance / rangePx); // Shared initial and moving-source falloff; large wingbeats skip the exponent.
+    return power === 1 ? linear : Math.pow(linear, power);
+  }
   function combatAudioSpatial(c, opts = {}) {
     const spatial = creatureAudioSpatial(c, opts);
     const earshotTiles = Math.max(1, Number(opts.earshotTiles) || 12); // Voices can carry farther than short weapon impacts.
@@ -1888,8 +1928,8 @@
     const power = Math.max(1, Number(opts.power) || 1.5); // More depth contrast than a flat linear volume ramp.
     const validPosition = Number.isFinite(c?.x) && Number.isFinite(c?.y);
     const otherArea = (c?.areaId || c?.area) && c.areaId !== deps?.getCurrentArea?.() && c.area !== deps?.getCurrentArea?.();
-    const gain = otherArea ? 0 : validPosition ? Math.pow(Math.max(0, 1 - spatial.distance / rangePx), power) : 1;
-    const result = { ...spatial, gain, earshotPx: rangePx, areaId: c?.areaId || c?.area || deps?.getCurrentArea?.() };
+    const gain = otherArea ? 0 : validPosition ? distanceAttenuation(spatial.distance, rangePx, power) : 1;
+    const result = { ...spatial, gain, earshotPx: rangePx, attenuationPower: power, areaId: c?.areaId || c?.area || deps?.getCurrentArea?.() };
     if (validPosition) {
       lastCombatSpatialDebug = {
         source: c?.id || c?.npcId || c?.name || c?.creatureKey || 'world impact',

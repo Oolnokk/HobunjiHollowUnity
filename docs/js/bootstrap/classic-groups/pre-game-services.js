@@ -4,10 +4,10 @@
   const scriptUrls = [
     "js/mount-system.js?v=20261126planarRebase1",
     "js/companion-movement-speed.js?v=20261124companionRebase1",
-    "js/audio-system.js?v=20261127impactAudio2",
+    "js/audio-system.js?v=20261129wingRange2",
     "js/honeyfuzzle-audio.js?v=20261114queenPerf1",
     "js/scratchbones-emoji-reactions.js?v=20261124iconPools2",
-    "js/animal-vocalizations.js?v=20261124wingflapEcho2",
+    "js/animal-vocalizations.js?v=20261129wingRange2",
     "js/music-system.js?v=20261128lichFight1",
     "js/audio-track-gain-settings.js?v=20260920trackgain2"
   ]; // Cache versions are owned by this feature area, rather than the shared index page.
