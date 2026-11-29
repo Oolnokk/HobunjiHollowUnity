@@ -565,9 +565,14 @@ console.log('late camera deadzone uses projected head yaw, preserves the grip an
 // clearance translation, restoring the original composed transform afterwards.
 {
   const oldSolver=win.ShoulderPetRotationLimits;
-  let calls=0;
+  let calls=0,fail=false;
+  const overflow={parent:head,children:[]};
+  const hat={isMesh:true,visible:true,userData:{hatOverflowPlane:true}};
+  overflow.children=[hat];owner.userData.hatOverflowGroup=overflow;
   win.ShoulderPetRotationLimits={create:()=>({constrain:()=>null,clearance:args=>{
     calls++;assert.equal(args.neck,head);assert.equal(args.side,1);assert.equal(args.perchPixel,pixel);
+    assert.ok(args.ownerMeshes.includes(hat),'attached overflow hat participates in differential clearance');
+    if(fail)throw Error('synthetic clearance failure');
     return {mode:'blend',offset:.025};
   }})};
   head.isBone=true;head.quaternion.copy(yaw(0));
@@ -583,6 +588,12 @@ console.log('late camera deadzone uses projected head yaw, preserves the grip an
     'render grip receives only the clearance translation at shoulder height');
   while(u.length)u.pop()();
   closeness(group.position,prior,'clearance is completely undone after the draw');
-  delete head.isBone;win.ShoulderPetRotationLimits=oldSolver;
+  fail=true;assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,debug),true);
+  assert.equal(debug.shoulderPerchPin.clearance.mode,'error');
+  assert.equal(debug.shoulderPerchPin.clearance.offset,0);
+  closeness(group.localToWorld(grip.localPosition.clone()),fitted.perchWorldPosition,'failed optional clearance retains ordinary authored pin');
+  while(u.length)u.pop()();
+  closeness(group.position,prior,'failed clearance still rolls back');
+  delete owner.userData.hatOverflowGroup;delete head.isBone;win.ShoulderPetRotationLimits=oldSolver;
 }
 console.log('render-only differential shoulder clearance and rollback passed');
