@@ -171,7 +171,8 @@
         return -1;
       }
       if(occupied){
-        const width=us.length-1; // Each polygon remains within one native skin triangle and one occupied cell.
+        const width=us.length-1; // Each polygon remains within one native skin triangle and one UV cell.
+        const cellTris=Array.from({length:width*(vs.length-1)},()=>[]); // Geometry-only clipping, reused when alpha changes.
         for(const t of source){
           const pointCache=new Map();
           const exactSample=([u,v])=>{
@@ -186,7 +187,7 @@
           for(let y=0;y<vs.length-1;y++){
             if(vs[y+1]<=t.minV || vs[y]>=t.maxV)continue;
             for(let x=0;x<width;x++){
-              if(us[x+1]<=t.minU || us[x]>=t.maxU || occupied.signature[y*width+x]!=='1')continue;
+              if(us[x+1]<=t.minU || us[x]>=t.maxU)continue;
               let poly=[[t.ax,t.ay],[t.bx,t.by],[t.cx,t.cy]];
               poly=clipUV(poly,0,us[x],true);poly=clipUV(poly,0,us[x+1],false);
               poly=clipUV(poly,1,vs[y],true);poly=clipUV(poly,1,vs[y+1],false);
@@ -195,11 +196,12 @@
               for(let j=1;j+1<poly.length;j++){
                 const b=poly[j],c=poly[j+1];
                 if(Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))<1e-12)continue;
-                tris.push([exactSample(a),exactSample(b),exactSample(c)]);
+                cellTris[y*width+x].push([exactSample(a),exactSample(b),exactSample(c)]);
               }
             }
           }
         }
+        return {sourceIndices,samples,cellTris}; // Shared immutable native topology, not a pose or alpha-specific proxy.
       }else for (let y=0;y<vs.length-1;y++) for (let x=0;x<us.length-1;x++) {
         if (!maps.some((map,i)=>opaqueCell(map,masks[i],us[x],vs[y],us[x+1],vs[y+1]))) continue;
         const a=sample(x,y),b=sample(x+1,y),c=sample(x,y+1),d=sample(x+1,y+1);
@@ -223,7 +225,7 @@
       const geo=mesh.geometry,uv=geo.getAttribute('uv'),index=geo.index,seam=geo.userData?.hobunjiAnimalYawFoldPivotX;
       if (!entries || entries.geo!==geo || entries.uv!==uv || entries.uvVersion!==uv?.version ||
         entries.index!==index || entries.indexVersion!==index?.version || entries.seam!==seam) {
-        entries={geo,uv,uvVersion:uv?.version,index,indexVersion:index?.version,seam,items:[],fine:[]};meshProxies.set(mesh,entries);
+        entries={geo,uv,uvVersion:uv?.version,index,indexVersion:index?.version,seam,items:[],fine:[],fineTopology:new Map()};meshProxies.set(mesh,entries);
       }
       const found=entries.items.findIndex(old=>old.detail===detail && old.key.length===key.length && old.key.every((v,i)=>v.length===key[i].length && v.every((x,j)=>x===key[i][j])));
       if(found>=0) {const hit=entries.items.splice(found,1)[0];entries.items.unshift(hit);return hit.proxy;}
@@ -236,8 +238,14 @@
         const i=entries.fine.findIndex(x=>x.detail===detail && x.signature===occupied.signature);
         if(i>=0){const hit=entries.fine.splice(i,1)[0];entries.fine.unshift(hit);proxy=hit.proxy;}
         else {
-          proxy=makeProxy(mesh,maps,masks,detail,occupied);
-          if(proxy){entries.fine.unshift({signature:occupied.signature,proxy,detail});if(entries.fine.length>6)entries.fine.pop();}
+          let topology=entries.fineTopology.get(detail);
+          if(!topology){topology=makeProxy(mesh,maps,masks,detail,occupied);if(topology)entries.fineTopology.set(detail,topology);}
+          if(topology){
+            const tris=[]; // A new alpha silhouette only selects previously clipped native triangles.
+            for(let j=0;j<occupied.signature.length;j++)if(occupied.signature[j]==='1')tris.push(...topology.cellTris[j]);
+            proxy={sourceIndices:topology.sourceIndices,samples:topology.samples,tris};
+            entries.fine.unshift({signature:occupied.signature,proxy,detail});if(entries.fine.length>6)entries.fine.pop();
+          }
         }
       }else proxy=makeProxy(mesh,maps,masks,detail);
       if (proxy) {entries.items.unshift({key,proxy,detail});if(entries.items.length>12)entries.items.pop();}
