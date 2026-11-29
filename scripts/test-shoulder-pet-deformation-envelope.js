@@ -349,6 +349,11 @@ console.log('camera-edge zone: body and head stay out of it, with side memory, w
   const hit=fit.clearance(args);
   assert.equal(hit.cacheHit,true);assert.equal(hit.built,0);assert.equal(sampled,2);
   assert.equal(positionReads,readsBefore,'a cached pose performs no source-vertex or collision-sample work');
+  ownerMesh.material.map.version++;ownerMesh.skinWeight.version++;time+=20;
+  const reupload=fit.clearance(args);
+  assert.equal(reupload.cacheHit,true,'same proxy and unchanged skin weights retain the warm node across portrait uploads');
+  assert.equal(reupload.built,0);assert.equal(reupload.weightRefreshes,1);assert.equal(sampled,2);
+  assert.equal(positionReads,readsBefore,'texture reupload does not read skin vertices');
   n.rotation.y=95*D;args.bodyYaw=5*D;time+=20;
   const mid=fit.clearance(args);
   assert.equal(mid.mode,'blend');near(mid.t,.5,'blend uses the actual neck angle');
@@ -360,5 +365,47 @@ console.log('camera-edge zone: body and head stay out of it, with side memory, w
   n.rotation.y=0;args.bodyYaw=0;
   assert.equal(fit.clearance(args).offset,0,'neutral neck exactly restores authored perch');
   assert.equal(sampled,calls,'neutral shortcut does not scan triangles');
+  n.rotation.y=90*D;n.position.x+=.025;args.bodyYaw=0;time+=20;
+  const changedRig=fit.clearance(args);
+  assert.equal(changedRig.cacheHit,false,'independent neck placement invalidates the otherwise identical yaw sample');
+  assert.ok(sampled>calls);
 }
 console.log('differential shoulder clearance, sampled bone overrides and cached yaw interpolation passed');
+
+
+// Indexed and resumable SAT sweep must agree with the unindexed reference,
+// including when interrupted within a dense owner row.
+{
+  const {triangleBounds:B,translationInterval:I,differentialClearance:C,createDifferentialJob:J,stepDifferentialJob:S}=win.ShoulderPetDeformationEnvelope;
+  const ref=(n,d,p,limit)=>{
+    const intervals=[];let baseline=0,contacts=0;
+    for(let i=0;i<n.length;i++){
+      if(p.some(b=>I(n[i],b,0))){baseline++;continue;}
+      for(const b of p){const x=I(d[i],b,limit);if(x){intervals.push(x);if(x[0]===0)contacts++;}}
+    }
+    let offset=0;
+    if(contacts){
+      intervals.sort((a,b)=>a[0]-b[0]);
+      for(const x of intervals){if(x[0]>offset)break;if(x[1]>=offset)offset=x[1]+1e-5;}
+    }
+    return {offset:offset>limit?0:offset,capped:offset>limit,baseline,contacts};
+  };
+  const tr=(x,y,z)=>B([x,y,z,x+.06,y+.01,z+.03,x+.01,y+.06,z-.02]);
+  for(let k=0;k<150;k++){
+    const make=()=>Array.from({length:12},()=>tr(rand()*.2,rand()*.2,rand()*.08));
+    const n=make(),d=make(),p=make(),limit=.08;
+    const a=ref(n,d,p,limit),b=C(n,d,p,limit);
+    near(a.offset,b.offset,'index does not change the first safe displacement');
+    assert.equal(a.capped,b.capped);assert.equal(a.baseline,b.baseline);assert.equal(a.contacts,b.contacts);
+  }
+  const flat=(x,y=0)=>B([x,y,0,x+.2,y,0,x,y+.2,0]);
+  const n=[flat(-.5)],d=[flat(-.1)],p=Array.from({length:100},()=>flat(0));
+  const j=J(n,d,p,.2);let result=null,slices=0;
+  while(!result && slices<1000){const before=j.visits;result=S(j,Infinity,5,128);assert.ok(j.visits-before<=5,'dense row obeys hard candidate budget');slices++;}
+  assert.ok(result&&slices>2);near(result.offset,C(n,d,p,.2).offset,'resumed interval union is identical');
+  const irrelevant=Array.from({length:1000},(_,i)=>flat(0,10+i*.3)).concat([flat(0)]);
+  const fast=C(n,d,irrelevant,.2);
+  assert.ok(fast.visits<10,'vertical index skips distant art before pair tests');
+  near(fast.offset,C(n,d,[flat(0)],.2).offset,'vertical index does not change clearance');
+}
+console.log('differential broad phase parity, hard slice budget and resume passed');
