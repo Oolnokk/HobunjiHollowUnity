@@ -32,6 +32,17 @@ vm.runInContext(fs.readFileSync('docs/js/activity-events.js', 'utf8'), context, 
 vm.runInContext(`${deathFn}; this.transitionCreatureToDeath = transitionCreatureToDeath;`, context);
 const player = { id: 'player', x: 0, y: 0 };
 context.PlayerDowned.init({ player });
+const favor = new Map([['porakaneki_chief', 40], ['omgurku_chief', -20]]); // Real point storage exceeds the obsolete -5..10 clamp.
+const factionStates = new Map([...favor].map(([id, points]) => [id, { favor: points }]));
+context.DialogueContent = {
+  getNpcDlgState: id => factionStates.get(id),
+  adjustNpcFavor(id, amount) { factionStates.get(id).favor += amount; return amount; }
+};
+context.SceneReadyPoller = { pollUntilReady() {} };
+context.fetch = async () => ({ ok: true, json: async () => ({ reputation: {} }) });
+let crossfire = false;
+context.TribeCamps = { hasSharedEnemyNearby: () => crossfire };
+vm.runInContext(fs.readFileSync('docs/js/porakaneki-faction-rules.js', 'utf8'), context);
 context.HobunjiActivityEvents.on(event => { if (event.type === 'creature_killed') events.push(event); });
 const PD = context.PlayerDowned;
 const kill = c => { c.health = 0; return context.transitionCreatureToDeath(c, c.x, c.y); };
@@ -77,4 +88,25 @@ const pet = actor('pet', { isCompanion: true });
 kill(pet);
 assert.equal(motes.length, 3);
 
+// Use actual central death, actual attribution and actual faction code together.
+const tribal = actor('tribal', { isTribeHunter: true, tribeId: 'porakaneki', isBandit: true, _porakanekiPlannerControlled: true });
+context.hostileObjects.add(tribal);
+PD.recordDamageContribution(tribal, { attacker: player }, .1);
+assert.equal(kill(tribal), true);
+assert.equal(context.hostileObjects.has(tribal), false, 'death removes tribe hunter immediately');
+assert.deepEqual([...factionStates.values()].map(s => s.favor), [37, -19], 'neutral player kill pays exact murder/rival deltas');
+assert.equal(kill(tribal), false);
+assert.deepEqual([...factionStates.values()].map(s => s.favor), [37, -19], 'duplicate death cannot settle favor twice');
+const defensive = actor('defensive', { isTribeHunter: true, tribeId: 'omgurku', isBandit: true, _porakanekiPlannerControlled: false });
+PD.recordDamageContribution(defensive, { attacker: player }, 1);
+PD.noteTeamHit(defensive, { attacker: { id: 'rival' }, friendlyFire: true });
+kill(defensive);
+assert.deepEqual([...factionStates.values()].map(s => s.favor), [38, -20], 'hostile assisted kill uses self-defense penalty');
+const forgiven = actor('forgiven', { isTribeHunter: true, tribeId: 'omgurku', _porakanekiPlannerControlled: true });
+crossfire = true;
+PD.recordDamageContribution(forgiven, { attacker: player }, 1);
+kill(forgiven);
+assert.deepEqual([...factionStates.values()].map(s => s.favor), [38, -20], 'existing shared-enemy forgiveness stays intact');
+crossfire = false;
+assert(context.PorakanekiFactionRules.debugSnapshot().recentEvents.some(event => event.includes('without player-team damage')), 'untouched hunter death was explicitly rejected');
 console.log('Kill attribution checks passed.');

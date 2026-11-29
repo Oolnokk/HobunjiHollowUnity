@@ -2016,7 +2016,7 @@
       if (previous > 0 && health <= 0 && !hunter.killCounted && close) {
         hunter.killCounted = true;
         if (!sharedEnemy) {
-          adjustFavor(-Math.abs(num(cfg?.reputation?.killPenalty, -1)), `${KEY}_kill_${camp.id}_${hunter.index}`);
+          if (!window.PorakanekiFactionRules?.noteCreatureDeath) adjustFavor(-Math.abs(num(cfg?.reputation?.killPenalty, -1)), `${KEY}_kill_${camp.id}_${hunter.index}`); // Only the legacy fallback may mutate Favor from a roster observation.
           state.kills += 1;
         } else {
           state.lastReason = `${KEY}-crossfire-forgiven:${camp.id}:${hunter.index}`;

@@ -177,6 +177,7 @@
     if (!(Number.isFinite(amount) && amount > 0) || !teamSource(target, opts, opts?.killCreditLegacyAttack === true)) return false;
     target._teamHitAt = now(); // Also covers source-tagged resource hits that bypass damageCreature.
     teamParticipants.add(target);
+    if (target.isTribeHunter || target.isPorakanekiHunter) window.PorakanekiFactionRules?.noteTeamDamage?.(target); // Actual owned damage classifies neutral first blood before lethal cleanup.
     return true;
   }
 

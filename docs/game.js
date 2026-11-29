@@ -5763,6 +5763,7 @@
         window.Combat?.cancelStagedForAttacker?.(c);
         window.EnemyDodge?.cancel?.(c);
         if (c.isBandit) { c._banditAction = null; window.RangedWeapons?.cancelBanditAction?.(c); window.BanditCombat?.cancelLunge?.(c); }
+        window.PorakanekiFactionRules?.noteCreatureDeath?.(c); // Resolve tribal reputation while the real dead actor and its camp context are still available.
         hostileObjects.delete(c);
         companionObjects.delete(c);
         window.AnimalVocalizations?.releaseCreature?.(c); // A dead creature is never ticked again, so nothing else would ever drop it from the vocalization scheduler's strong set.
