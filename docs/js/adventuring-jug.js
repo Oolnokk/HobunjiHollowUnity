@@ -2,7 +2,10 @@
 (function(root){
 function createJugRuntime(deps) {
   'use strict';
-  const LIQUIDS=Object.freeze({water:Object.freeze({capacity:12,belt:true}),lifeWater:Object.freeze({capacity:6,belt:false})}); // Shared liquid definitions.
+  const LIQUIDS=Object.freeze({
+    water:Object.freeze({capacity:12,belt:true,color:0x89c9ff}),
+    lifeWater:Object.freeze({capacity:6,belt:false,color:0x8affb7}),
+  }); // Shared liquid definitions, including the tint used by the jug and its droplets.
   const inventory=new WeakMap(), flights=new WeakMap(), rolls=new WeakMap(); // Per-actor state and one-shot action/roll ownership.
   const areas=new Map(); // Area -> tile column -> records at distinct elevations.
   const DURATION=20000, INTERVAL=1000, TOLERANCE=.2; // Consecration and its fixed tick cadence, in simulation milliseconds.
