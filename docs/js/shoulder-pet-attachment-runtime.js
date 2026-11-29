@@ -114,6 +114,7 @@
     const sampledPerch = new THREE.Vector3(), renderPerch = new THREE.Vector3(), localTarget = new THREE.Vector3(), gripOffset = new THREE.Vector3();
     const authoredRenderPerch=new THREE.Vector3(); // Keep the unshifted authored point separate from the visual correction.
     const enableClearanceBlend = false; // Pair-only depth ordering is the first A/B; no cold or warm positional blend work.
+    const disabledClearance=Object.freeze({mode:'disabled-paired-depth',offset:0}); // Reused on the hot render path.
     const clearanceOwnerMeshes=[]; // Retained for optional clearance experiments.
     const clearanceParentRotation=new THREE.Quaternion(); // Scale-free parent rotation used by sampled grip-space transforms.
     const finalFollowFrame=new THREE.Quaternion(),finalFollowNeck=new THREE.Quaternion(); // Live heading reference, no new solver or per-frame quaternion allocation.
@@ -536,10 +537,10 @@
               record.owner.updateWorldMatrix?.(true,false);
               record.owner.localToWorld(renderPerch.copy(record.local));
             }
-            // The rendered group already includes the composer's pose. Strip
-            // the simulation-only lean, preserve its final heading, and apply
-            // the head's actual rendered pitch. One quaternion composition;
-            // no second silhouette solve or skeleton-wide update.
+            // Rebuild the solved relative heading against the final owner frame,
+            // including rigid avatars with no neck. The composer may already
+            // have rotated the root: use an absolute reference, not another delta.
+            // No second silhouette solve or skeleton-wide update.
             group.localToWorld(renderGrip.copy(record.grip));
             const before=renderGrip.distanceTo(renderPerch);
             let finalLean=record.lean,rotationChanged=false;
@@ -547,11 +548,12 @@
             const neck=getPlayerNeckJoint(); // A live neck lets the render pose update broad-face lean.
             const zone=getCameraDeadzone?.(renderPerch,camera); // The actual drawn camera and perch may have moved since simulation.
             const heading=worldQuaternionWithoutReflection(group,renderedHeading); // Reuse for body and head checks.
-            let bodyYaw=0; // Filled from the final upright heading before lean is reapplied.
-            if (zone || (neck?.isObject3D && typeof neck.getWorldPosition==='function')) {
+            const followsFinalFrame=record.followReady && finalReference(record,neck,finalFollowFrame);
+            let bodyYaw=2*Math.atan2(heading.y,heading.w); // Valid even for a legacy pin with no live neck or camera zone.
+            if (followsFinalFrame || zone || (neck?.isObject3D && typeof neck.getWorldPosition==='function')) {
               if(Math.abs(record.lean)>1e-6)heading.multiply(inversePriorLean.setFromAxisAngle(broadSideAxis,-record.lean));
               keepHeadingUpright(heading);
-              if(record.followReady && finalReference(record,neck,finalFollowFrame)){
+              if(followsFinalFrame){
                 heading.setFromAxisAngle(worldUp,2*Math.atan2(finalFollowFrame.y,finalFollowFrame.w)+record.followYaw);
               }
               bodyYaw=2*Math.atan2(heading.y,heading.w);
@@ -564,7 +566,7 @@
                 }
               }
               finalLean=applyHeadSideLean(heading,renderPerch,record.grip,group.scale);
-              renderedLocalRotation.copy(worldQuaternionWithoutReflection(group.parent,renderedLocalRotation)).invert().multiply(heading);
+              renderedLocalRotation.copy(worldQuaternionWithoutReflection(group.parent,renderedLocalRotation)).invert().multiply(heading).normalize();
               const current=group.quaternion;
               const dot=Math.abs(current.x*renderedLocalRotation.x+current.y*renderedLocalRotation.y+current.z*renderedLocalRotation.z+current.w*renderedLocalRotation.w);
               rotationChanged=dot<1-1e-12;
@@ -598,7 +600,7 @@
             // uses final composed neck/animal yaw, not the camera itself. The existing
             // render transaction undoes the position after every draw.
             authoredRenderPerch.copy(renderPerch);
-            let clearance={mode:'disabled-paired-depth',offset:0};
+            let clearance=disabledClearance; // Shared immutable diagnostic; no blend work or new object here.
             if(enableClearanceBlend && rotationLimits?.clearance && neck?.isBone && record.pixel && target && typeof getOwnerPortraitMeshes==='function'){
               try{
                 record.owner.worldToLocal(perchInOwnerSpace.copy(renderPerch));
