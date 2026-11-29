@@ -26,7 +26,7 @@
   document.write('<script src="js/dev-random-ruin-hit-puzzles.js?v=20261128kanthicAudit5"></scr' + 'ipt>'); // Plain source (formerly nine base64 part files reassembled with eval).
   document.write('<script src="js/dev-random-ruin-prototype-hooks.js?v=20261018badge1"></scr' + 'ipt>');
   document.write('<script src="js/dev-random-ruin-solid-footprints.js?v=20261128findBlocksCover2"></scr' + 'ipt>');
-  document.write('<script src="js/dev-random-ruin-tile-occupancy.js?v=20261117structuralInstance1"></scr' + 'ipt>');
+  document.write('<script src="js/dev-random-ruin-tile-occupancy.js?v=20261128blockEscapeAudit1"></scr' + 'ipt>');
   document.write('<script src="js/dev-random-ruin-solvability.js?v=20261114adventRuin2"></scr' + 'ipt>');
   document.write('<script src="js/live-root-network.js?v=1"></scr' + 'ipt>');
   document.write('<script src="js/live-root-growth.js?v=20261101htempleroot1"></scr' + 'ipt>');
