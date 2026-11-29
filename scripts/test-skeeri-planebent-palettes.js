@@ -92,8 +92,8 @@ const w = {
   },
   HarlyaoLichCombat: {TYPE_DEFS: { // Match the live tradition definition's hue bands.
     hronal:{hues:['red','orange','yellow']},
-    tothal:{hues:['green_blue','blue','blue_indigo']},
-    kanthic:{hues:['indigo','indigo_violet','violet'],neutralDyes:['dye:CLOTH:gray']},
+    tothal:{hues:['green_blue','blue']},
+    kanthic:{hues:['blue_indigo','indigo','indigo_violet','violet'],neutralDyes:['dye:CLOTH:gray']},
   }},
   SCRATCHBONES_CONFIG:{game:{dyes:{catalog:[]}}}, // Injected dye records below prove canonical swatch reuse.
   __farmLog() {},
@@ -174,6 +174,7 @@ for(const [theme,def] of Object.entries(families)){
     green:120,green_blue:180,blue:240,blue_indigo:255,indigo:270,indigo_violet:285,violet:300};
   const withinDrift=(hue,edge)=>Math.abs((hueAngle[hue]-hueAngle[edge]+540)%360-180)<=30;
   const outside=new Set([before,after].filter((hue,i)=>!def.hues.includes(hue)
+    && !(theme==='tothal' && hue.includes('indigo'))
     && withinDrift(hue,i===0?def.hues[0]:def.hues[def.hues.length-1]))); // No 60-degree jump masquerades as a slight color drift.
   const allowedFur=new Set([...def.hues,...outside]); // Actual slightly expanded fur palette.
   const forbidden=new Set([before,after].filter(hue=>!def.hues.includes(hue)&&!outside.has(hue)));
@@ -202,7 +203,8 @@ for(const [theme,def] of Object.entries(families)){
     assert.match(pattern.id,/:(dusty|muted|dark_muted)_|:gray$/);
     assert.match(eye.id,/:(pure|bright)_/);
   }
-  assert(outsideFur>0 && outsideFur<60, 'adjacent-hue fur markings are occasional, not universal');
+  if(theme==='tothal') assert.equal(outsideFur,0,'no indigo neighbor may leak into Tothal fur markings');
+  else assert(outsideFur>0 && outsideFur<60, 'adjacent-hue fur markings are occasional, not universal');
 }
 
 for(const key of ['flying','perched']) {
