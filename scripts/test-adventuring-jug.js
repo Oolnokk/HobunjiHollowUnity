@@ -22,4 +22,24 @@ function exercise(create,assert){
   j.restore(p,{liquid:'lifeWater',units:2});const old=j.beginAction(p,'ruin','pour');assert.equal(j.resolveImpact(old,{area:'farm',tile:tile(0,0,0,'farm')}),null);assert.equal(j.resolveImpact(old,{area:'ruin',tile:tile()}),null);assert.equal(j.getState(enemy).units,0);
 }
 exercise(create,assert);
+// Staggered and refreshed deadlines must expire independently, even between damage ticks.
+{
+  let time=0;
+  const expired=[]; // Actual visual-removal callbacks from the production runtime.
+  const j=create({nowMs:()=>time,onConsecrationExpired:t=>expired.push([t.area,t.x,t.y])});
+  const p={};
+  function pour(area,x,y=0){
+    j.restore(p,{liquid:'lifeWater',units:1});
+    j.resolveImpact(j.beginAction(p,area,'pour'),{area,tile:{area,x,z:0,y}});
+  }
+  pour('ruin',0);time=100;pour('ruin',1);pour('ruin',1,3);
+  time=200;pour('ruin',0); // Refresh the initially earliest tile.
+  time=19999;j.update();assert.deepEqual(expired,[]);
+  time=20000;j.update();assert.deepEqual(expired,[]);
+  time=20100;j.update();assert.equal(expired.length,2);
+  assert(j.isConsecrated({area:'ruin',x:0,z:0,y:0}));
+  time=20200;j.update();assert.equal(expired.length,3);assert(!j.hasArea('ruin'));
+  pour('retired',2);j.clearArea('retired');assert.equal(expired.length,4);
+  time=20300;pour('new',3);time=40300;j.update();assert.equal(expired.length,5);
+}
 console.log('PASS adventuring jug rules, first impacts, floor isolation, consecration and paid rolls');

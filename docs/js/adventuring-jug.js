@@ -7,6 +7,7 @@ function createJugRuntime(deps) {
   const areas=new Map(); // Area -> tile column -> records at distinct elevations.
   const DURATION=20000, INTERVAL=1000, TOLERANCE=.2; // Consecration and its fixed tick cadence, in simulation milliseconds.
   let nextTick=null,lastEvent=null; // Debug and periodic effect state.
+  let nextExpiry=Infinity; // Conservative earliest consecration deadline; skips full expiry sweeps on ordinary frames.
   const validActor=a=>!!a&&typeof a==='object';
   const validArea=a=>typeof a==='string'&&!!a;
   const known=l=>Object.prototype.hasOwnProperty.call(LIQUIDS,l);
@@ -51,7 +52,7 @@ function createJugRuntime(deps) {
   function consecrate(t,time){
     const list=records(t,true);let r=list.find(r=>sameFloor(r,t));
     if(!r){r={...t,until:0};list.push(r);}
-    r.until=time+DURATION;deps.onConsecrated?.({...r});
+    r.until=time+DURATION;nextExpiry=Math.min(nextExpiry,r.until);deps.onConsecrated?.({...r});
   }
   function uniqueTiles(area,tiles,visited=new Map()){
     const result=[]; // Deduplicate each surface independently, including stacked floors.
@@ -63,14 +64,15 @@ function createJugRuntime(deps) {
     }
     return result;
   }
-  function affect(area,liquid,tiles,owner){
-    const cells=uniqueTiles(area,tiles),time=now();
+  function affectCells(liquid,cells,owner){
+    const time=now();
     for(const t of cells){
       deps.extinguishTile?.(t,owner);
       if(liquid==='lifeWater'){consecrate(t,time);deps.clearPlasmTile?.(t,owner);}
     }
     return cells.length;
   }
+  function affect(area,liquid,tiles,owner){return affectCells(liquid,uniqueTiles(area,tiles),owner);}
   function resolveImpact(ticket,impact){
     if(!ticket||!flights.has(ticket))return null;
     const owner=flights.get(ticket);flights.delete(ticket);
@@ -95,13 +97,18 @@ function createJugRuntime(deps) {
   function dodgeProtected(a,area){return rolls.get(a)?.area===area&&validArea(area);}
   function dodgeTiles(a,area,tiles){
     const roll=rolls.get(a);if(!roll||roll.area!==area)return 0;
-    return affect(area,roll.liquid,uniqueTiles(area,tiles,roll.visited),a);
+    return affectCells(roll.liquid,uniqueTiles(area,tiles,roll.visited),a);
   }
   function endDodge(a){return rolls.delete(a);}
   function prune(time){
+    nextExpiry=Infinity;
     for(const [area,columns] of areas){
       for(const [k,list] of columns){
-        for(let i=list.length-1;i>=0;i--)if(time>=list[i].until){const [r]=list.splice(i,1);deps.onConsecrationExpired?.({...r});}
+        for(let i=list.length-1;i>=0;i--){
+          const r=list[i]; // Recompute the deadline only when an expiry sweep is due.
+          if(time>=r.until){list.splice(i,1);deps.onConsecrationExpired?.({...r});}
+          else nextExpiry=Math.min(nextExpiry,r.until);
+        }
         if(!list.length)columns.delete(k);
       }
       if(!columns.size)areas.delete(area);
@@ -109,7 +116,7 @@ function createJugRuntime(deps) {
   }
   function update(){
     if(!areas.size){nextTick=null;return 0;}
-    const time=now();prune(time);
+    const time=now();if(time>=nextExpiry)prune(time);
     if(!areas.size){nextTick=null;return 0;}
     if(nextTick===null){nextTick=time+INTERVAL;return 0;}
     if(time<nextTick)return 0;
@@ -127,7 +134,7 @@ function createJugRuntime(deps) {
   function clearArea(area){
     const columns=areas.get(area);if(!columns)return;
     for(const list of columns.values())for(const r of list)deps.onConsecrationExpired?.({...r});
-    areas.delete(area);if(!areas.size)nextTick=null;
+    areas.delete(area);if(!areas.size){nextTick=null;nextExpiry=Infinity;} // Retired areas must not retain expiry deadlines.
   }
   function debug(a){
     const s=getState(a),time=areas.size?now():0;let activeTiles=0;
