@@ -155,21 +155,42 @@ async function main() {
       coordinate.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await page.evaluate(() => { document.getElementById('maaRightPanel').open = true; });
-    const carrierSelect = page.locator('#maaShoulderCarrierNpcV1553');
-    await carrierSelect.waitFor({ state: 'attached', timeout: 60000 });
-    const choices = await carrierSelect.locator('option').evaluateAll(options => options.map(option => ({ value: option.value, text: option.text })));
-    const targets = ['kenkari::male', 'longoran::female'].map(key => choices.find(option => option.text.startsWith(key)));
-    assert(targets.every(Boolean), 'carrier picker includes different species, including the adult Longoran fallback');
-    for (const target of targets) {
-      await carrierSelect.selectOption(target.value);
-      await page.waitForFunction(id => {
-        const scene = window.HobunjiGameplayBackdrop?.getScene?.();
-        const carrier = scene?.getObjectByName('ShoulderGripCarrierPreview_' + id);
-        const portrait = carrier?.getObjectByProperty('name', 'ShoulderGripCarrierPreview_' + id + '_portrait');
-        const status = document.getElementById('maaShoulderCarrierStatusV1553')?.textContent || '';
-        return portrait?.userData?.neckRig?.available && status.includes('grip error 0.0000');
-      }, target.value, { timeout: 90000 });
-    }
+    // The standalone grip editor must never create a dummy carrier or force Small size.
+    await page.locator('[data-maa-rig-preview-size="medium"]').click();
+    const chooseAnchor = async value => {
+      await page.locator('#maaRigAnchorSelect').selectOption(value);
+      await page.waitForFunction(expected => document.getElementById('maaRigAnchorSelect')?.value === expected, value);
+    };
+    await chooseAnchor('saddle');
+    await chooseAnchor('shoulderGrip');
+    assert.equal(await page.locator('[data-maa-rig-preview-size="medium"]').getAttribute('class').then(value => value.includes('active')), true,
+      'changing the rig anchor preserves the chosen animal size');
+    assert.equal(await page.locator('#maaShoulderCarrierNpcV1553').count(), 0, 'no dummy NPC picker');
+    const pose = page.locator('#maaShoulderGripPoseSelectV1549');
+    await pose.waitFor({state:'visible'});
+    assert.equal(await pose.inputValue(), 'source', 'original animal art is the default');
+    assert.match(await page.locator('#maaShoulderGripPoseStatusV1549').textContent(), /original, undeformed/, 'source status is ready after inspector redraw');
+    const y = page.locator('[data-maa-rig-kind="position"][data-maa-rig-axis="y"]');
+    const z = page.locator('[data-maa-rig-kind="position"][data-maa-rig-axis="z"]');
+    assert.equal(Number(await y.inputValue()), -0.546, 'latest master Grehlr Y is visible in editor');
+    assert.equal(Number(await z.inputValue()), -0.048, 'latest master Grehlr Z is visible in editor');
+    const coordinateX = page.locator('[data-maa-rig-kind="position"][data-maa-rig-axis="x"]');
+    await coordinateX.waitFor({state:'visible'});
+    const original = await coordinateX.inputValue();
+    const next = (Number(original) + 0.05).toFixed(3);
+    await coordinateX.fill(next);
+    await chooseAnchor('saddle');
+    await chooseAnchor('shoulderGrip');
+    assert.equal(Number(await coordinateX.inputValue()), Number(next), 'direct grip edit survives anchor selection');
+    await coordinateX.fill(original);
+    const dummyCount = await page.evaluate(() => {
+      let count = 0;
+      window.HobunjiGameplayBackdrop?.getScene?.()?.traverse(node => {
+        if (node.name?.startsWith('ShoulderGripCarrierPreview_')) count++;
+      });
+      return count;
+    });
+    assert.equal(dummyCount, 0, 'grip editing creates no dummy carrier scene nodes');
     await page.locator('#maaSingleTab').click();
     await page.waitForFunction(() => document.body.dataset.animationAuthorMode === 'single'
       && document.getElementById('maaSingleTab')?.getAttribute('aria-selected') === 'true',

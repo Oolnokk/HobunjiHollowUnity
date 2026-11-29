@@ -1204,7 +1204,7 @@ body[data-animation-author-mode="rig"] #maaViewportBadge { max-width:calc(100% -
      Only resolves when this tool is served from its real docs/tools/
      animation-author/ location; the inline default below still applies
      when it isn't (e.g. fetched standalone from a different docs root). -->
-<script src="../../config/attachment-rig-profiles.js?v=20261127rootAnatomyRevert16"></script>
+<script src="../../config/attachment-rig-profiles.js?v=20261128grehlrGrip1"></script>
 <script>window.__hobunjiCharacterDimensionsNoAutoMeasure = true;</script> <!-- Full Character Scale starts exact bare-PNG measurement only after finishing its own portrait queue. -->
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script> <!-- Shared pixel-accurate floor-to-crown measurements, already used by gameplay. -->
 <script src="../../js/local-db-overrides.js?v=20261122hsharedDatabaseAudit2"></script> <!-- Reuses the gameplay NPC species composer. -->
@@ -1214,8 +1214,6 @@ body[data-animation-author-mode="rig"] #maaViewportBadge { max-width:calc(100% -
 <script src="../../js/animation-author-creature-gameplay-parity.js?v=20261122hAnimalRig28"></script> <!-- Shared game creature dimensions and floor solver. -->
 <script src="rig-preview-species.js?v=20261123ha26d360"></script>
 <script src="../../js/animation-author-shoulder-pose-preview.js?v=20261123neckAgeSync2"></script>
-<script src="../../js/shoulder-pet-attachment-runtime.js?v=20261128h9325c44"></script>
-<script src="../../js/animation-author-rig-carrier-preview.js?v=20261126h873668e"></script>
 <script src="../../js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Shared torch art and pivot, separate from the rig profile schema. -->
 <script src="../../js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared belt-stow coordinates and torch art with gameplay. -->
 <script src="../../js/animation-author-belt-stow.js?v=20261122posteriorFire2"></script> <!-- Reusable Rig Coordinates belt slot, preview and mobile controls. --> <!-- Fixed Small pet; non-interactive NPC is inverse-positioned around its grip. --> <!-- Rig Coordinates: gameplay shoulder deformation preview for the authored grip. -->
@@ -8993,7 +8991,7 @@ applyViewportRotationDeadzones = function(dt = 0) {
   const orderedActors = viewportActorsParentFirst(); // Used so a carrier facing transform reaches its rider before rider yaw is measured.
 
   for (const actor of orderedActors) {
-    if (actor.source?.type === 'creature' && (shoulderPetCarrierV1521(actor) || shoulderCarrierEditingV1553(actor))) {
+    if (actor.source?.type === 'creature' && (shoulderPetCarrierV1521(actor) || standaloneShoulderGripEditing(actor))) {
       const facingRoot = actor.viewportFacingRoot || actor.viewportVisual?.facingRoot; // V15.12 uses this shared root, not the retired per-plane camera correction.
       if (facingRoot) {
         facingRoot.rotation.y = finiteNumber(actor.viewportVisual?.facingRootBaseRotationY, 0); // Gameplay leaves a pinned shoulder pet's full PNG root at its authored Y orientation.
@@ -15198,6 +15196,17 @@ renderAttachmentRigInspector = function(...args) {
 // V15.49 — Rig Coordinates: compare original art with the actual shoulder-pet pose.
 // The shoulderGrip anchor stays in exactly the same exported creature-local
 // coordinates while this editor-only preview switches the visible animal mesh.
+function refreshShoulderGripPoseStatusV1549(snapshot) {
+  const label = $('maaShoulderGripPoseStatusV1549'); // Refresh on inspector rebuild as well as asynchronous pose changes.
+  if (!label || !snapshot) return;
+  label.textContent = snapshot.requestedPose !== 'perched'
+    ? 'Rendered: original, undeformed creature frame. Grip coordinates unchanged.'
+    : snapshot.error ? 'Pose preview unavailable: ' + snapshot.error
+      : snapshot.loading ? 'Building authored ' + snapshot.shoulderFrame + ' shoulder pose…'
+      : snapshot.hasPose ? 'Rendered: ' + snapshot.shoulderFrame + ' + authored shoulder spline. Grip coordinates unchanged.'
+        : 'Preparing shoulder pose…';
+}
+
 function shoulderGripPosePreviewForActorV1549(actor) {
   if (!actor || actor.source?.type !== 'creature' || !actor.shoulderRestSourceAvatar) return null;
   if (actor.shoulderGripPosePreviewControllerV1549) return actor.shoulderGripPosePreviewControllerV1549;
@@ -15215,14 +15224,7 @@ function shoulderGripPosePreviewForActorV1549(actor) {
     isCurrent: () => animationAuthor.actors.includes(actor), // A queued sprite composition cannot resurrect a deleted actor.
     onChange: snapshot => {
       if (selectedAnimationActor() !== actor || animationAuthor.mode !== 'rig') return;
-      const label = $('maaShoulderGripPoseStatusV1549'); // Visible mobile diagnostic; no developer console required.
-      if (!label) return;
-      label.textContent = snapshot.error
-        ? 'Pose preview unavailable: ' + snapshot.error
-        : snapshot.loading ? 'Building authored ' + snapshot.shoulderFrame + ' shoulder pose…'
-        : snapshot.hasPose && snapshot.requestedPose === 'perched'
-          ? 'Rendered: ' + snapshot.shoulderFrame + ' + authored shoulder spline. Grip coordinates unchanged.'
-          : 'Rendered: original, undeformed creature frame. Grip coordinates unchanged.';
+      refreshShoulderGripPoseStatusV1549(snapshot);
     },
   });
   if (controller) actor.shoulderGripPosePreviewControllerV1549 = controller; // Retains the same skinned pose between inspector redraws.
@@ -15236,7 +15238,7 @@ function syncShoulderGripPosePreviewV1549() {
     if (!controller) continue;
     const showPerched = animationAuthor.mode === 'rig' && actor === selected
       && selectedRigAnchorName(actor) === 'shoulderGrip'
-      && actor.shoulderGripPoseChoiceV1549 !== 'source';
+      && actor.shoulderGripPoseChoiceV1549 === 'perched';
     controller.setPose(showPerched ? 'perched' : 'source'); // The adapter short-circuits unchanged poses.
     if (showPerched) controller.syncPlaneScale(); // Follow the current size-class meshes after gizmo changes without recomposing sprites.
   }
@@ -15269,7 +15271,7 @@ renderAttachmentRigInspector = function(...args) {
     + '<div class="maaSmall maaMuted">This is a visual comparison only. The grip gizmo and exported XYZ/rotation never change when switching poses.</div>';
   panel.appendChild(section);
   const select = section.querySelector('#maaShoulderGripPoseSelectV1549');
-  select.value = actor.shoulderGripPoseChoiceV1549 === 'source' ? 'source' : 'perched'; // Default to the shape the pet takes on the player's shoulder.
+  select.value = actor.shoulderGripPoseChoiceV1549 === 'perched' ? 'perched' : 'source'; // Default to the original standalone animal art; perched deformation remains opt-in.
   select.addEventListener('change', event => {
     actor.shoulderGripPoseChoiceV1549 = event.currentTarget.value === 'source' ? 'source' : 'perched'; // Editor-only pose choice; never serialized into the master rig.
     syncShoulderGripPosePreviewV1549();
@@ -15277,6 +15279,7 @@ renderAttachmentRigInspector = function(...args) {
       ? 'original undeformed frame' : 'gameplay perched deformation') + '. Authored grip unchanged.');
   });
   syncShoulderGripPosePreviewV1549();
+  refreshShoulderGripPoseStatusV1549(controller.status()); // An unchanged Source/Perched selection does not emit another controller event.
   return result;
 };
 
@@ -15299,217 +15302,12 @@ clearAnimationActors = function(...args) {
 };
 
 
-// Rig Coordinates uses a temporary gameplay NPC and pins the rendered pet to its shoulder.
-let shoulderCarrierPreviewV1553 = null; // Owns the unselectable NPC and its disposable rendering resources.
-let shoulderCarrierTaskV1553 = null; // One in-flight portrait build; inspector redraws do not duplicate it.
-let shoulderCarrierRequestedV1553 = null; // In-flight actor/NPC choice used to reject stale portraits after quick selections.
-let shoulderCarrierGenerationV1553 = 0; // Discards stale asynchronous builds after a selection or mode change.
-let shoulderCarrierNpcIdV1553 = null; // Editor-only NPC choice, shared when the user swaps animals.
-let shoulderCarrierCandidatesV1553 = null; // One representative repository NPC for each authored species/gender.
+// Standalone shoulder-grip editing and shared world-space rig guides.
 let rigWorldAxesV1553 = null; // An unparented world-aligned XYZ guide, never part of the saved rig.
 
-function shoulderCarrierEditingV1553(actor = selectedAnimationActor()) {
+function standaloneShoulderGripEditing(actor = selectedAnimationActor()) {
   return animationAuthor.mode === 'rig' && actor?.source?.type === 'creature'
     && selectedRigAnchorName(actor) === 'shoulderGrip';
-}
-
-function shoulderCarrierNpcChoicesV1553() {
-  if (shoulderCarrierCandidatesV1553?.source === state.npcs) return shoulderCarrierCandidatesV1553.items;
-  const unique = new Map(); // Keeps the switcher small when many NPCs have the same species/gender.
-  for (const npc of state.npcs || []) {
-    if (!npc) continue;
-    let appearance;
-    try { appearance = portraitExportFor(npc)?.appearance; }
-    catch (error) { log('Skipping invalid carrier NPC ' + String(npc.id || npc.name) + ': ' + error.message, 'warn'); continue; }
-    const key = characterRigProfileKey({ appearance });
-    const donorKey = (window.hobunjiTransformSpeciesId?.(appearance.speciesId) || appearance.speciesId) + '::' + appearance.gender;
-    const profileKey = [key, donorKey].find(id => animationAuthor.attachmentRigProfiles.characters?.[id]?.anchors?.shoulderPerch);
-    if (!profileKey || (unique.has(key) && !unique.get(key).child)) continue;
-    unique.set(key, { npc, npcId: String(npc.id || npc.name), label: npc.name || npc.id || key, key, profileKey,
-      child: window.PNGPlaneAvatar?.isChildAvatar?.({ npcRecord: npc }) === true });
-  }
-  for (const species of ['nuhongan', 'longoran']) for (const gender of ['male', 'female']) {
-    const key = species + '::' + gender;
-    const donor = unique.get('tletingan::' + gender)?.npc;
-    if (!donor || unique.has(key) || !animationAuthor.attachmentRigProfiles.characters?.[key]?.anchors?.shoulderPerch) continue;
-    const npcId = 'shoulder-carrier-' + species + '-' + gender;
-    const appearance = { ...portraitExportFor(donor).appearance, speciesId: species, gender };
-    const npc = { ...donor, id: npcId, name: 'Tletingan wardrobe', species, gender, appearance }; // Preview-only appearance swaps retain compatible donor clothing.
-    unique.set(key, { npc, npcId, key, profileKey: key, label: 'Tletingan wardrobe' });
-  }
-  const items = [...unique.values()].sort((a, b) => a.key.localeCompare(b.key));
-  shoulderCarrierCandidatesV1553 = { source: state.npcs, items };
-  return items;
-}
-
-function disposeShoulderCarrierV1553() {
-  ++shoulderCarrierGenerationV1553;
-  shoulderCarrierTaskV1553 = null;
-  shoulderCarrierRequestedV1553 = null;
-  const preview = shoulderCarrierPreviewV1553;
-  shoulderCarrierPreviewV1553 = null;
-  if (preview?.actor) updateActorAttachmentAlignment(preview.actor); // Restore the authored viewport transform on exit or species swap.
-  preview?.feet?.dispose?.();
-  preview?.root?.removeFromParent?.();
-  if (preview?.model) window.PNGPlaneAvatar?.disposeAvatarModel?.(preview.model);
-}
-
-function restoreShoulderGripSmallV1553(actor) {
-  if (!actor || !Object.hasOwn(actor, '__shoulderGripPriorSizeV1553')) return;
-  const prior = actor.__shoulderGripPriorSizeV1553; // Restore the pre-grip preview selection on exit, without editing sizeScales.
-  delete actor.__shoulderGripPriorSizeV1553;
-  if (prior && actor.creatureSizeClass !== prior) applyCreatureSizeClass(actor, prior, { announce: false, render: false });
-}
-
-function syncShoulderCarrierV1553() {
-  const actor = selectedAnimationActor();
-  const preview = shoulderCarrierPreviewV1553;
-  if (!shoulderCarrierEditingV1553(actor) || !preview || preview.creatureId !== actor.id) return;
-  const profile = animationAuthor.attachmentRigProfiles.characters?.[preview.profileKey];
-  const perch = profile?.anchors?.shoulderPerch;
-  if (!perch) { preview.root.visible = false; return; }
-  const grip = actor.rigAnchors?.shoulderGrip;
-  if (!grip) return;
-  const sourcePixel = perch.sourcePixel || profile.shoulderPerchRule?.sourcePixel;
-  const position = perch.position;
-  const aligned = actor.attachmentAlignment;
-  aligned.parent.updateWorldMatrix(true, false);
-  const gripPose = actorRigAnchorLocalMatrix(actor, 'shoulderGrip'); // Native grip after the picked creature size transform, before visual alignment.
-  const snapshot = [...gripPose.elements, ...actor.attachmentAlignment.parent.matrixWorld.elements,
-    position.x, position.y, position.z, sourcePixel?.x, sourcePixel?.y,
-    perch.rotationDeg?.x, perch.rotationDeg?.y, perch.rotationDeg?.z, perch.scale?.x, perch.scale?.y, perch.scale?.z, actor.previewShoulderFacingInward].join(',');
-  if (preview.poseSignature === snapshot) return;
-  preview.poseSignature = snapshot;
-  preview.pet.avatarRef.group.scale.set(perch.scale?.x || 1, perch.scale?.y || 1, perch.scale?.z || 1);
-  preview.pet.__hobunjiShoulderFacingInward = actor.previewShoulderFacingInward === true;
-  const transform = preview.solver.solveSurfaceTransform({
-    ...position, sourcePixel, rotationDeg: perch.rotationDeg, scale: perch.scale,
-  }, { localPosition: preview.gripPosition.setFromMatrixPosition(gripPose), rotationDeg: rotationDegSnapshot(grip) }, preview.pet);
-  aligned.position.copy(aligned.parent.worldToLocal(transform.worldPosition));
-  window.ProceduralLegAnimation.worldQuaternionWithoutScale(aligned.parent, preview.parentQuaternion);
-  aligned.quaternion.copy(preview.parentQuaternion.invert().multiply(transform.worldQuaternion));
-  aligned.scale.copy(preview.pet.avatarRef.group.scale);
-  aligned.updateMatrixWorld(true);
-  preview.gripError = grip.getWorldPosition(preview.gripPosition).distanceTo(transform.perchWorldPosition);
-  preview.root.visible = true; // Its companion grip is now pinned at the live skinned shoulder.
-
-}
-
-function shoulderCarrierStatusV1553(message) {
-  const label = $('maaShoulderCarrierStatusV1553'); // Mobile-visible loading/failure feedback rather than console-only diagnostics.
-  if (label) label.textContent = message;
-}
-
-async function buildShoulderCarrierV1553(actor, npcId) {
-  if (!shoulderCarrierEditingV1553(actor) || !npcId) return;
-  disposeShoulderCarrierV1553();
-  const generation = shoulderCarrierGenerationV1553;
-  const choice = shoulderCarrierNpcChoicesV1553().find(item => item.npcId === npcId);
-  const npc = choice?.npc; // Includes synthetic adult carriers for species without a named NPC.
-  if (!npc) { shoulderCarrierStatusV1553('No matching repository NPC.'); return; }
-  shoulderCarrierStatusV1553('Building temporary ' + (npc.name || npc.id) + ' portrait…');
-  shoulderCarrierRequestedV1553 = { creatureId: actor.id, npcId }; // Guards a still-loading carrier against a newly selected creature.
-  const task = (async () => {
-    const avatar = await buildAvatarRender(npc);
-    const baseHead = makePortraitCanvas(avatar.front.width || 200); // Gameplay's undecorated head mask drives the native neck and spine.
-    await renderPortraitSerial(baseHead, avatar.profile, { onlyHeadSprite: true, forceEyesOpen: true });
-    if (generation !== shoulderCarrierGenerationV1553 || !shoulderCarrierEditingV1553(actor)
-        || selectedAnimationActor() !== actor) return;
-    const THREE = state.three.THREE;
-    const root = new THREE.Group(); // Not an Animation Author actor: cannot be selected, keyed, saved or exported.
-    root.name = 'ShoulderGripCarrierPreview_' + safeFilename(npcId);
-    root.userData = { rigReferenceOnly: true, nonInteractive: true };
-    const visualOffset = new THREE.Group(); // Holds the real species/gender portrait scale and the authored perch in a shared parent.
-    visualOffset.name = 'ShoulderGripCarrierVisual';
-    root.add(visualOffset);
-    const model = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE, avatar.front, {
-      backCanvas: avatar.back, headCanvas: baseHead, neckRig: true, meshBudget: 'npc', profile: avatar.profile,
-      appearance: avatar.exportNpc.appearance, npcRecord: npc,
-      modelWidth: animationAuthorAvatarBaseWidthV1536(),
-      modelHeight: animationAuthorAvatarBaseWidthV1536(),
-      name: root.name + '_portrait',
-      userData: { source: 'shoulder-grip-carrier-preview', nonInteractive: true, npcId },
-    });
-    if (generation !== shoulderCarrierGenerationV1553 || !shoulderCarrierEditingV1553(actor)
-        || selectedAnimationActor() !== actor) {
-      window.PNGPlaneAvatar?.disposeAvatarModel?.(model); // A slow head-only portrait bake cannot resurrect a carrier discarded while it was loading.
-      return;
-    }
-    model.userData.proceduralHandParent = visualOffset;
-    visualOffset.add(model);
-    const modelHeight = Number(model.userData.portraitModelHeight) || 1;
-    const modelWidth = Number(model.userData.portraitModelWidth) || modelHeight;
-    model.position.y = modelHeight / 2; // The existing reference-NPC builder uses this gameplay floor-relative placement.
-    const appearance = avatar.exportNpc.appearance;
-    const profileKey = choice?.profileKey; // Exact carrier perch first, the registered transform donor second.
-    const profile = animationAuthor.attachmentRigProfiles.characters?.[profileKey];
-    if (!profile?.anchors?.shoulderPerch || !window.ShoulderPetAttachmentRuntime) {
-      window.PNGPlaneAvatar?.disposeAvatarModel?.(model);
-      throw new Error('Gameplay shoulder preview is unavailable for ' + (choice?.key || npcId));
-    }
-    const scale = window.HobunjiCharacterRigScale; // Same floor-relative sizing, head compensation and adult posture used in-game.
-    scale?.applyToParent?.(visualOffset, appearance.speciesId, appearance.gender,
-      scale.scaleFor(appearance.speciesId, appearance.gender),
-      window.HobunjiCharacterSpine?.hunchFor?.({ npcRecord: npc, appearance }) || 0);
-    visualOffset.userData.hobunjiCharacterRigScaleInherited = true; // The delayed hand attach must retain the already composed carrier rig.
-    const perch = new THREE.Group(); // Its local translation is used only when no skinned source pixel is authored.
-    perch.rotation.order = 'YXZ';
-    visualOffset.add(perch);
-    applyTransformSnapshot(perch, profile.anchors.shoulderPerch);
-    animationAuthor.modeRoots.rig.add(root);
-    window.AnimationAuthorRigCarrierPreview?.resolvePerchFromSourcePixel?.({
-      avatarApi: window.PNGPlaneAvatar, model, visualOffset, shoulderPerch: perch,
-      sourcePixel: profile.anchors.shoulderPerch.sourcePixel || profile.shoulderPerchRule?.sourcePixel,
-      scratch: new THREE.Vector3(), canonicalPortrait: true,
-    });
-    window.AnimationAuthorRigCarrierPreview?.placeNpcAtGrip?.({
-      THREE, root, visualOffset, shoulderPerch: perch, creatureGrip: actor.rigAnchors?.shoulderGrip, inversePetScale: false,
-    });
-    const solver = window.ShoulderPetAttachmentRuntime.create({
-      THREE, getOwnerMesh: () => visualOffset, getOwnerNeckJoint: () => model.userData.neckRig?.neckJoint,
-      getRotationSource: () => 'head', getInvertRotationSource: () => false, getCancelRotationalOffset: () => false,
-    });
-    const pet = { avatarRef: { group: { scale: perch.scale } } }; // The same authored pet-only scale multiplier gameplay applies to its Small art.
-    shoulderCarrierPreviewV1553 = {
-      actor, npcId, creatureId: actor.id, profileKey, label: npc.name || npc.id,
-      root, visualOffset, perch, model, feet: null, solver, pet,
-      gripPosition: new THREE.Vector3(), parentQuaternion: new THREE.Quaternion(),
-    }; // Own the root before optional leg construction so every failed build is disposable.
-    const feet = window.ProceduralLegAnimation?.attach?.(THREE, visualOffset, {
-      speciesId: appearance.speciesId, gender: appearance.gender, bodyColors: avatar.profile?.bodyColors,
-      modelWidth, modelHeight, limbModelHeight: model.userData.limbModelHeight, handAttachY: model.userData.handAttachY, profile: avatar.profile,
-      name: root.name + '_feet', portraitSize: avatar.front.width || 200,
-    }) || null; // Same feet pipeline as the existing unselectable rig reference NPC.
-    shoulderCarrierPreviewV1553.feet = feet;
-    window.ProceduralLegAnimation?.syncScaleForParent?.(visualOffset, scale?.legLengthRatioFor?.(appearance.speciesId, appearance.gender) || 1);
-    const portraitActor = { source: { type: 'npc', id: npcId, species: appearance.speciesId, gender: appearance.gender },
-      id: root.name, model, previewNpcRecord: npc, rigFeetPreview: feet }; // Reuse Rig Coordinates' ordinary NPC pants and mask path.
-    model.userData.rigAvatarProfile = avatar.profile;
-    model.userData.rigSourceFrontCanvas = avatar.front;
-    installRigPantsPreviewV1546(portraitActor);
-    feet?.update?.(0, 0, false, null);
-    if (generation !== shoulderCarrierGenerationV1553 || selectedAnimationActor() !== actor) {
-      disposeShoulderCarrierV1553();
-      return;
-    }
-    syncShoulderCarrierV1553();
-    shoulderCarrierStatusV1553('Carrier: ' + choice.key + ' · grip error ' + (shoulderCarrierPreviewV1553.gripError || 0).toFixed(4));
-    frameAllAnimationActors('angle');
-  })();
-  shoulderCarrierTaskV1553 = task;
-  try { await task; }
-  catch (error) {
-    if (generation === shoulderCarrierGenerationV1553) {
-      disposeShoulderCarrierV1553();
-      shoulderCarrierStatusV1553('NPC preview unavailable: ' + error.message);
-      log('Shoulder carrier preview: ' + (error.stack || error.message), 'warn');
-    }
-  } finally {
-    if (shoulderCarrierTaskV1553 === task) {
-      shoulderCarrierTaskV1553 = null;
-      shoulderCarrierRequestedV1553 = null;
-    }
-  }
 }
 
 function syncRigWorldAxesV1553() {
@@ -15554,112 +15352,27 @@ toggleAnimationGizmoSpace = function(...args) {
 };
 const baseRenderAttachmentRigInspectorV1553 = renderAttachmentRigInspector;
 renderAttachmentRigInspector = function(...args) {
-  const actor = selectedAnimationActor();
-  const grip = shoulderCarrierEditingV1553(actor);
-  for (const candidate of animationAuthor.actors) if (candidate !== actor || !grip) restoreShoulderGripSmallV1553(candidate);
-  if (!grip) {
-    disposeShoulderCarrierV1553();
-  } else if (!Object.hasOwn(actor, '__shoulderGripPriorSizeV1553')) {
-    actor.__shoulderGripPriorSizeV1553 = actor.creatureSizeClass; // One-time auto-switch; does not fight deliberate subsequent size-button choices.
-    if (actor.creatureSizeClass !== 'small') applyCreatureSizeClass(actor, 'small', { announce: false, render: false });
-  }
   const result = baseRenderAttachmentRigInspectorV1553(...args);
-  if (!grip) { syncRigWorldAxesV1553(); return result; }
-  const choices = shoulderCarrierNpcChoicesV1553();
-  if (!choices.length) {
-    const missing = document.createElement('div');
-    missing.className = 'maaRigStatus';
-    missing.textContent = 'Shoulder carrier preview: no repository NPC has an authored species/gender perch.';
-    $('maaInspector')?.appendChild(missing);
-    return result;
-  }
-  if (!choices.some(choice => choice.npcId === shoulderCarrierNpcIdV1553)) {
-    shoulderCarrierNpcIdV1553 = choices.find(choice => choice.key === 'mao-ao::male')?.npcId || choices[0].npcId;
-  }
-  const section = document.createElement('div');
-  section.className = 'maaRigStatus';
-  section.style.marginTop = '9px';
-  section.innerHTML = '<b>Temporary shoulder carrier · not selectable/exported</b>'
-    + '<div class="maaField" style="margin-top:8px"><label for="maaShoulderCarrierNpcV1553">Preview NPC species and gender</label>'
-    + '<select id="maaShoulderCarrierNpcV1553">' + choices.map(choice =>
-      '<option value="' + escapeHtml(choice.npcId) + '">' + escapeHtml(choice.key + ' · ' + choice.label) + '</option>').join('') + '</select></div>'
-    + '<label><input type="checkbox" id="maaRigShoulderInward"> Face toward carrier</label>'
-    + '<div class="maaSmall maaMuted" id="maaShoulderCarrierStatusV1553">Comparing Small creature with its owner’s authored shoulder perch…</div>'
-    + '<div class="maaSmall maaMuted">Compare the Small pet against the selected species’ live shoulder perch. Orbit to inspect the front, side, and back.</div>';
-  $('maaInspector')?.appendChild(section);
-  const inward = section.querySelector('#maaRigShoulderInward'); // Same inward/outward state consumed by the game solver.
-  inward.checked = actor.previewShoulderFacingInward === true;
-  inward.addEventListener('change', () => { actor.previewShoulderFacingInward = inward.checked; syncShoulderCarrierV1553(); });
-  const select = section.querySelector('#maaShoulderCarrierNpcV1553');
-  select.value = shoulderCarrierNpcIdV1553;
-  select.addEventListener('change', event => {
-    shoulderCarrierNpcIdV1553 = event.currentTarget.value;
-    buildShoulderCarrierV1553(actor, shoulderCarrierNpcIdV1553);
-  });
-  if (shoulderCarrierPreviewV1553?.creatureId === actor.id
-      && shoulderCarrierPreviewV1553.npcId === shoulderCarrierNpcIdV1553) {
-    syncShoulderCarrierV1553();
-    shoulderCarrierStatusV1553('Carrier: ' + shoulderCarrierPreviewV1553.profileKey
-      + ' · grip error ' + (shoulderCarrierPreviewV1553.gripError || 0).toFixed(4));
-  } else if (!shoulderCarrierTaskV1553
-      || shoulderCarrierRequestedV1553?.creatureId !== actor.id
-      || shoulderCarrierRequestedV1553?.npcId !== shoulderCarrierNpcIdV1553) {
-    buildShoulderCarrierV1553(actor, shoulderCarrierNpcIdV1553);
-  } else shoulderCarrierStatusV1553('Building temporary NPC portrait…');
   syncRigWorldAxesV1553();
   return result;
 };
 const baseUpdateAnimationRelationLinesV1553 = updateAnimationRelationLines;
 updateAnimationRelationLines = function(...args) {
   const result = baseUpdateAnimationRelationLinesV1553(...args);
-  syncShoulderCarrierV1553(); // Follow edits in the already-authored grip without touching its animal plane.
   syncRigWorldAxesV1553(); // World axes stay fixed despite creature/model rotation.
   return result;
 };
-const baseFrameAllAnimationActorsV1553 = frameAllAnimationActors;
-frameAllAnimationActors = function(view = 'angle') {
-  const preview = shoulderCarrierPreviewV1553;
-  if (!preview?.root || !shoulderCarrierEditingV1553() || !state.three.ready) return baseFrameAllAnimationActorsV1553(view);
-  syncShoulderCarrierV1553();
-  const THREE = state.three.THREE;
-  const box = new THREE.Box3(); // Frame the temporary carrier plus the fixed animal without adding an actor.
-  for (const actor of animationAuthor.actors) box.expandByObject(actor.model);
-  box.expandByObject(preview.root);
-  const center = box.getCenter(new THREE.Vector3());
-  const radius = Math.max(1.2, box.getSize(new THREE.Vector3()).length() * .58);
-  const offsets = { front:[0,radius*.18,radius*2.1], angle:[radius*1.35,radius*.8,radius*1.75],
-    side:[radius*2.1,radius*.18,0], top:[0,radius*2.35,.001] };
-  const offset = offsets[view] || offsets.angle;
-  state.three.camera.position.set(center.x + offset[0], center.y + offset[1], center.z + offset[2]);
-  state.three.camera.lookAt(center);
-  state.three.controls?.target.copy(center);
-  state.three.controls?.update();
-};
 const baseSetAnimationAuthorModeV1553 = setAnimationAuthorMode;
 setAnimationAuthorMode = async function(mode, ...args) {
-  if (mode !== 'rig' && animationAuthor.mode === 'rig') {
-    disposeShoulderCarrierV1553();
-    for (const actor of animationAuthor.actors) restoreShoulderGripSmallV1553(actor);
-    if (rigWorldAxesV1553) rigWorldAxesV1553.visible = false;
+  if (mode !== 'rig' && animationAuthor.mode === 'rig' && rigWorldAxesV1553) {
+    rigWorldAxesV1553.visible = false;
   }
   return baseSetAnimationAuthorModeV1553(mode, ...args);
-};
-const baseRemoveAnimationActorV1553 = removeAnimationActor;
-removeAnimationActor = function(id) {
-  if (shoulderCarrierPreviewV1553?.creatureId === id || selectedAnimationActor()?.id === id) disposeShoulderCarrierV1553();
-  restoreShoulderGripSmallV1553(actorById(id));
-  return baseRemoveAnimationActorV1553(id);
-};
-const baseClearAnimationActorsV1553 = clearAnimationActors;
-clearAnimationActors = function(...args) {
-  disposeShoulderCarrierV1553();
-  for (const actor of animationAuthor.actors) restoreShoulderGripSmallV1553(actor);
-  return baseClearAnimationActorsV1553(...args);
 };
 
 // Belt-stowed equipment: integrate the external authoring module with the final V15.53
 // rig functions. This late wrapper deliberately preserves every existing species,
-// hand-shoulder, creature and shoulder-carrier override rather than replacing them.
+// hand-shoulder, creature and standalone rig-guide overrides rather than replacing them.
 (() => {
   const beltEditor = window.AnimationAuthorBeltStow;
   if (!beltEditor || !window.HobunjiBeltStowRig) {
