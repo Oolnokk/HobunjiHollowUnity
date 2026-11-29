@@ -2088,8 +2088,8 @@
     const currentArea = deps.getCurrentArea();
     if (currentArea !== lastTurnoverArea) { lastTurnoverArea = currentArea; finishDeferredHerdTurnovers(currentArea); processDueCaves(); }
     if (deps.getCutscenePreviewActive()) return;
+    window.SkeeriRuins?.update?.(dt); // Advance ruin flight before its shared pose/audio tick so stops and starts use this frame's flight state.
     window.TzatzulLiveVisuals?.tick?.(dt, currentArea);
-    window.SkeeriRuins?.update?.(dt); // Advances only mounted ruin Skeeri; ordinary zones remain untouched.
     window.PingdortFlocks?.update?.(dt); // Wild Pingdorts use the existing updateHostileSpawning step.
     window.TzatzulFlightRuntime?.update?.(dt); // Reuses the same tick, not an additional RAF or scan.
     window.TzatzulNestEncounter?.update?.(dt); // Only the active authored nest cave is evaluated; no second RAF. // Actual dev-spawned Tzatzul get their authored body/wing rig in the existing update loop, even outside wilderness zones.

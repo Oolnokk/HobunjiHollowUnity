@@ -72,14 +72,14 @@
     return Number.isFinite(Number(authoredPlaneY)) ? Number(authoredPlaneY) : 0; // An unscanned or absent plane has the original neutral local offset.
   }
   function cueWingbeat(actor, state, pose) {
-    if (pose !== 'flap' || state.rig.root.visible === false || actor.tzatzulInNest || actor.prone || !(actor.health > 0)) {
+    if (pose !== 'flap' || !state.rig || state.rig.root.parent !== state.group || state.rig.root.visible === false || state.rigPresentationFailed || actor.tzatzulInNest || actor.prone || !(actor.health > 0)) {
       if (state.wingflapActive) window.AudioSystem?.stopWingflapSfx?.(actor); // A lingering MP3 tail must not sound during a glide, perch or knockdown.
       state.wingflapActive = false;
       state.nextWingbeatAt = 0; // Re-entering a flap pose starts a fresh beat immediately.
       return;
     }
     state.wingflapActive = true; // Only the currently animated flapping phase is allowed to produce flight footsteps.
-    if (state.lastPose === 'flap' && seconds < state.nextWingbeatAt) return;
+    if (seconds < state.nextWingbeatAt) return; // Audio cadence belongs to the beat clock, not the last render pose.
     const hz = Number(state.rig.flapHz); // Reads the same authored frequency used by FlyingAnimalRig.flapAngle, not an invented audio-only timer.
     state.nextWingbeatAt = seconds + 1 / (Number.isFinite(hz) && hz > 0 ? hz : 2.2);
     window.AudioSystem?.playWingflapSfx?.(actor); // One beat per flapping cycle, shared by Tzatzul, Pingdort and Skeeri.
@@ -200,7 +200,8 @@
         const footY = hatchling && Number.isFinite(bottomRatio) ? .5 - bottomRatio : undefined; // Normalized perched-plane coordinates for the camera pitch hinge.
         state.rig.update(fallback,
           pose, seconds, !!actor.tzatzulCarrying, window.CreatureBlink?.isShut?.(actor) === true, footY);
-        if (!initial) cueWingbeat(actor, state, pose); // SFX stays in lockstep with the actually rendered wing pose.
+        state.rigPresentationFailed = false; // A recovered rig may resume sound on its next simulation beat.
+        if (!initial && !(actor.isRuinSkeeri && usesLateSkeeriPresentation())) cueWingbeat(actor, state, pose); // SFX stays in lockstep with the actually rendered wing pose.
         if (!(Number(actor.hitFlashT) > 0) && state.rig.restoreTint?.(kind(actor)==='pingdort' ? actor.genotype?.base?.color : undefined)) debug.tintRestores++; // Repair native hit-flash tint and reflect any live Pingdort genotype edits.
         state.rig.root.rotation.z = pose !== 'perched' && !hatchling ? Number(isSkeeriActor(actor) ? actor.skeeriDivePitchRad : kind(actor)==='pingdort' ? actor.pingdortDivePitchRad : actor.tzatzulDivePitchRad) || 0 : 0; // Shared headfirst swoop pitch.
         if (state.rig.root.position) {
@@ -216,6 +217,7 @@
         }
       } catch (error) {
         debug.lastError = String(error);
+        state.rigPresentationFailed = true; // Do not restart a voice every simulation step while the actual rig is failing.
         cueWingbeat(actor, state, 'perched'); // A failed rig frame cannot leave an earlier flap audible.
       }
     } else cueWingbeat(actor, state, 'perched'); // Detached or hidden rig art has no visible flap and must be silent.
@@ -245,6 +247,7 @@
       }
       state.group = group; // Pose and visual cleanup use the exact native avatar owner.
       state.rig = rig;
+      state.rigPresentationFailed = false; // A newly attached rig must not inherit a previous rig's presentation error.
       if (actor.isCompanion && actor.def?.isFlyingSpecies) rig.setPerchSpline?.(null); // Flatten every owned flying species, preserving its authored palette and wing assembly.
       const nativePerch = actor.isCompanion && actor.def?.isFlyingSpecies && actor.avatarRef?.headRig
         && actor._companionBirdMotion?.mode !== 'flight' && !actor._animalAttack; // Keep the native head rig visible on the first mounted frame.
@@ -350,7 +353,8 @@
     for (const [actor, state] of tracked) {
       if (isLootableSkeeriCorpse(actor,state)) {
         foldCorpse(actor); // Death uses the folded pose; the corpse owner rotates the whole group onto the ground.
-        if (!deferSkeeri) present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
+        if (deferSkeeri) cueWingbeat(actor,state,'perched'); // Stop audio even if the late render pass is skipped.
+        else present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
         continue;
       }
       if (actor.stableRole === 'shoulderPet' || actor.health <= 0 || actor.areaId !== area || (!deps.hostileObjects.has(actor) && !deps.companionObjects?.has?.(actor))) {
@@ -361,6 +365,10 @@
       state.renderDt = step; // Existing wildlife renderer cadence drives hatchling hops.
       if (!state.rig) mount(actor, state);
       else if (!actor.isRuinSkeeri || !deferSkeeri) present(actor, state, camera);
+      if (actor.isRuinSkeeri && deferSkeeri) {
+        // Dungeon birds render late; drive their existing wingbeat voice from simulation even when a render is skipped.
+        cueWingbeat(actor,state,actor.skeeriFlightPose);
+      }
     }
     return tracked.size;
   }
@@ -370,11 +378,15 @@
       if (!actor.isRuinSkeeri || actor.areaId!==area || state.removed) continue;
       if (isLootableSkeeriCorpse(actor,state)) foldCorpse(actor); // Death may occur after the wildlife tick, before this frame is drawn.
       else {
-        if (!(actor.health>0) || !deps?.hostileObjects?.has(actor)) continue;
+        if (!(actor.health>0) || !deps?.hostileObjects?.has(actor)) {
+          cueWingbeat(actor,state,'perched'); // A death between simulation and presentation cannot leave a wing sample playing.
+          continue;
+        }
         reconcileGroup(actor,state); // Native promotion can replace the avatar between the tick and draw.
         if (!state.rig) mount(actor,state);
       }
-      if (state.rig && state.group?.parent && !actor._wildlifeVisualsReleased) present(actor,state,camera); // Re-hide native planes and restore individual colors before drawing.
+      if (state.rig && state.group?.parent && !actor._wildlifeVisualsReleased) present(actor,state,camera);
+      else cueWingbeat(actor,state,'perched'); // Native group removal after the tick stops its own active voice immediately. // Re-hide native planes and restore individual colors before drawing.
     }
   }, {phase:'pre-render',owner:'TzatzulLiveVisuals',when:()=>tracked.size>0 && usesLateSkeeriPresentation() && (deps?.getCurrentArea?.() ?? area)===area});
   function belongsToScene(node, scene) {

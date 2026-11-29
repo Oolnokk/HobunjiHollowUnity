@@ -726,6 +726,11 @@
     wall.position.set(x, y0 + WALL_H / 2, z);
     wall.name = 'dev_ruin_sanctum_wall';
     root.add(wall);
+    // Structural masonry is not a generic prop: long wall runs exceed the footprint scanner's size cap.
+    // Register the exact authored dimensions, including height, in the shared movement/projectile index.
+    const footprint = window.DevRandomRuinTileOccupancy?.addSolidBox?.('devruin-sanctum-wall-' + wall.id,
+      { cx:x, cz:z, halfX:w / 2, halfZ:d / 2, minY:y0, maxY:y0 + WALL_H }, null, kit.SCOPE);
+    if (footprint) wall.userData.devRuinFootprintManaged = true; // Do not scan a second copy of shorter wall sections.
     s.occluders.push(wall);
     return wall;
   }
