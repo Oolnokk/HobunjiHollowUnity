@@ -125,11 +125,12 @@ function run(controller, clock, seconds, frameMsFor) {
   // Fake owners the real tiers drive. Frame cost depends on what is lowered, like the real game (arena fight, 12 grunts).
   const xray = { animals: true, enemies: false, player: true };
   let outlines = true;
+  let outlineWrites = 0; // Count every attempt to override the manual outline preference.
   const checkboxes = {};
   let worldFrames = 0, area = 'town', covered = false;
   const { win, registered, api } = load({
     HeldObjectRenderOrder: { getActorXrayEnabled: g => xray[g], setActorXrayEnabled: (g, v) => { xray[g] = v !== false; return xray[g]; } },
-    __hobunjiFurnitureDebug: { get outlinesSetting() { return outlines; }, setOutlines: v => { outlines = !!v; } },
+    __hobunjiFurnitureDebug: { get outlinesSetting() { return outlines; }, setOutlines: v => { outlineWrites++; outlines = !!v; } },
     WorldRenderPipeline: { frameCount: () => worldFrames },
     GridTileAccessors: { getCurrentArea: () => area },
     LoadingScreenRuntime: { coversWorld: () => covered },
@@ -138,9 +139,9 @@ function run(controller, clock, seconds, frameMsFor) {
   assert.equal(registered.length, 1, 'registers exactly one scheduler subscriber');
   assert.equal(registered[0].id, 'render-quality-governor');
   assert.equal(registered[0].opts.phase, 'post-game');
-  assert.deepEqual(Array.from(api.snapshot().tiers), ['animal-xray', 'generated-outlines', 'player-xray']);
+  assert.deepEqual(Array.from(api.snapshot().tiers), ['animal-xray', 'player-xray']);
   const tick = registered[0].fn;
-  const cost = () => 90 - (xray.animals ? 0 : 12) - (outlines ? 0 : 30) - (xray.player ? 0 : 10);
+  const cost = () => 90 - (xray.animals ? 0 : 12) - (xray.player ? 0 : 10);
   let t = 1000;
   const play = (seconds, { render = true, frameMs = null } = {}) => {
     const end = t + seconds * 1000;
@@ -153,7 +154,8 @@ function run(controller, clock, seconds, frameMsFor) {
   assert.equal(xray.animals, false, 'animal x-ray is the first look lowered');
   assert.equal(outlines, true, 'outlines are not touched before the cheaper look has been judged');
   play(40);
-  assert.equal(outlines, false, 'then generated outlines');
+  assert.equal(outlines, true, 'sustained load must never disable depth outlines');
+  assert.equal(outlineWrites, 0, 'governor never invokes the outline setter');
   assert.equal(xray.player, false, 'the player\'s own x-ray is the last resort');
   assert.equal(xray.enemies, false, 'enemy x-ray is never touched (it ships off)');
 
@@ -178,13 +180,18 @@ function run(controller, clock, seconds, frameMsFor) {
   play(1, { frameMs: 16 });
   xray.animals = false; checkboxes['settingActorXray-animals'] = false; // The player runs without animal x-ray already.
   play(40);
-  assert.equal(outlines, false, 'outlines are lowered under sustained load');
+  assert.equal(outlines, true, 'outlines remain enabled under sustained load');
   assert.equal(xray.animals, false, 'a look the player disabled stays disabled');
-  checkboxes.settingOutlines = false; // The player switches outlines off in Settings while the governor holds them lowered.
+  assert.equal(xray.player, false, 'eligible player replay still responds to load');
+  checkboxes['settingActorXray-player'] = false; // A manual preference change while the replay is lowered.
+  outlines = false; checkboxes.settingOutlines = false; // Manual outline choice remains authoritative.
   api.restoreAll();
-  assert.equal(outlines, false, 'restoring respects the Settings checkbox instead of re-enabling outlines');
-  checkboxes.settingOutlines = true;
+  assert.equal(xray.player, false, 'restore respects the manual replay preference');
+  assert.equal(outlines, false, 'restore never re-enables manually disabled outlines');
+  outlines = true; checkboxes.settingOutlines = true;
   api.restoreAll();
+  assert.equal(outlines, true, 'restore never disables manually enabled outlines');
+  assert.equal(outlineWrites, 0, 'no outline writes across lowering, restoration or disabling');
 
   // Area changes discard the window: shader compiles and texture uploads are not sustained load.
   reset();
