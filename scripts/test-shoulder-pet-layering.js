@@ -552,6 +552,34 @@ for(const manual of [false,true]){
     assert.ok(sorterRenderer.sort(ownerItem,petItem)<0,'foreground pet follows owner stage across different Three groups');
   });
 }
+// Mist depth helpers must not be ranked as ordinary actor art or sorted
+// behind the mist because their ancestor Group happens to differ.
+const mistDepth=makeMesh('cloud_forest_player_depth_occluder');
+mistDepth.userData.cloudForestAvatarDepthOccluder=true;mistDepth.renderOrder=889;
+const mistCylinder=makeMesh('cloud_forest_mist_0');mistCylinder.parent={name:'cloud_forest_mist_cylinders'};mistCylinder.renderOrder=890;
+const overlayDraw=makeMesh('late_overlay');overlayDraw.renderOrder=900;
+const sentinel=makeMesh('pose_sentinel');sentinel.renderOrder=-100000;
+const phaseItems=[
+  {...drawItem(sentinel),groupOrder:99,id:101},
+  {...drawItem(front),groupOrder:7,id:102},
+  {...drawItem(pet.avatarRef.frontPlane),groupOrder:-10,id:103},
+  {...drawItem(mistDepth),groupOrder:-100,id:104},
+  {...drawItem(mistCylinder),groupOrder:-200,id:105},
+  {...drawItem(overlayDraw),groupOrder:-300,id:106}
+];
+for(const manual of [false,true])for(const ranked of [false,true]){
+  useManual=manual;
+  const playerRank={owner:{id:17},depth:.3,close:true};
+  // Simulate a late replacement of both base material slots before the
+  // portrait registry catches up; a stored carrier rank remains authoritative.
+  const order=ranked?{ranks:new Map(),extras:new Map(),carrierRank:playerRank}:null;
+  productionSort(sorterRenderer,order,()=>{
+    for(let i=0;i<phaseItems.length;i++){
+      const perm=phaseItems.slice(i).concat(phaseItems.slice(0,i)).reverse();
+      assert.equal(perm.sort(sorterRenderer.sort).map(x=>x.id).join(','),'101,102,103,104,105,106','uniform phase order across manual, ranked and unranked sort paths');
+    }
+  });
+}
 ownerRoot.renderOrder=0;api.releaseShoulderColorState({geometricDepth:true},true);
 // A preview scene or hidden ancestor cannot acquire the gameplay pair.
 const activeScene={isScene:true},foreignScene={isScene:true};
