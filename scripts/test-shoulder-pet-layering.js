@@ -49,7 +49,7 @@ const view = frontView => ({ getWorldPosition(point) { point.z = frontView ? 5 :
 const api = new Function('window', 'THREE', 'forEachMaterial', 'xrayRule', 'isFrontPortraitMesh',
   'hasLayer', 'frontPortraitRegistry', 'FRONT_PORTRAIT_MASK_LAYER', 'actorXrayEnabled',
   render.slice(start, end) +
-  '\nreturn { setShoulderPetLayering, syncShoulderPetLayering, compareShoulderPetDrawFaces, shoulderPetDrawFace, orders: SHOULDER_PET_RENDER_ORDERS, get state() { return lastShoulderPetDecision; } };')(
+  '\nreturn { setShoulderPetLayering, syncShoulderPetLayering, releaseShoulderColorState, compareShoulderPetDrawFaces, shoulderPetDrawFace, orders: SHOULDER_PET_RENDER_ORDERS, get state() { return lastShoulderPetDecision; } };')(
     windowStub, three,
     (material, fn) => { for (const entry of Array.isArray(material) ? material : [material]) if (entry) fn(entry); },
     key => key === 'shoulderPet.presentation' ? mode : null,
@@ -505,6 +505,7 @@ assert.equal(api.state.active, true, 're-enabling restores layering without deta
 // Gameplay's paired color stack remains active without animal replay.
 actorXrayEnabled.animals=false;
 api.setShoulderPetLayering(pet,front,back,front.material,back.material,{geometricDepth:true});
+assert.equal(front.material.depthWrite,true,'gameplay update does not change depth state before rendering');
 for(const inward of [false,true]){
   pet.__hobunjiShoulderFacingInward=inward;
   for(const frontView of [false,true]){
@@ -518,6 +519,12 @@ for(const inward of [false,true]){
     assert.equal(api.state.backForeground,!inward);
     assert.equal(masks.has(pet.avatarRef.frontPlane),false);
     assert.equal(masks.has(pet.avatarRef.backPlane),false);
+    api.releaseShoulderColorState({geometricDepth:true},true);
+    assert.equal(front.material.depthWrite,true,'ordinary depth restored for later passes');
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
+    assert.equal(pet.avatarRef.splitFront.material.depthWrite,true);
+    assert.equal(api.shoulderPetDrawFace({object:pet.avatarRef.frontPlane}),null,'special sorting is scoped to base-world transaction');
+    assert.equal(pet.avatarRef.group.userData.hobunjiShoulderPetLayering.pairedOnly,true,'mobile diagnostic survives color-state restoration');
   }
 }
 api.setShoulderPetLayering(null,front,back,front.material,back.material,{geometricDepth:true});
