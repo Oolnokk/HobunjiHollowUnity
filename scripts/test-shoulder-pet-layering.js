@@ -506,7 +506,7 @@ assert.equal(api.state.active, true, 're-enabling restores layering without deta
 
 // Gameplay's paired color stack remains active without animal replay.
 actorXrayEnabled.animals=false;
-api.setShoulderPetLayering(pet,front,back,front.material,back.material,{geometricDepth:true});
+api.setShoulderPetLayering(pet,front,back,front.material,back.material,{pairedDepth:true});
 assert.equal(front.material.depthWrite,true,'gameplay update does not change depth state before rendering');
 for(const inward of [false,true]){
   pet.__hobunjiShoulderFacingInward=inward;
@@ -521,7 +521,7 @@ for(const inward of [false,true]){
     assert.equal(api.state.backForeground,!inward);
     assert.equal(masks.has(pet.avatarRef.frontPlane),false);
     assert.equal(masks.has(pet.avatarRef.backPlane),false);
-    api.releaseShoulderColorState({geometricDepth:true},true);
+    api.releaseShoulderColorState({pairedDepth:true},true);
     assert.equal(front.material.depthWrite,true,'ordinary depth restored for later passes');
     assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
     assert.equal(pet.avatarRef.splitFront.material.depthWrite,true);
@@ -537,7 +537,7 @@ assert.equal(liveFront.depthWrite,false,'current material gets the paired rule')
 assert.equal(staleFront.depthWrite,true,'obsolete material stays untouched');
 const unrelatedHat=makeMesh('player_avatar_front_hat_xray_plane');
 assert.equal(api.shoulderPetDrawFace({object:unrelatedHat,material:unrelatedHat.material}),null,'a foreign actor cannot join the pair just by sharing a mesh name');
-api.releaseShoulderColorState({geometricDepth:true},true);
+api.releaseShoulderColorState({pairedDepth:true},true);
 assert.equal(liveFront.depthWrite,true);
 // A different Three Group must not override the directional stage, even
 // when the owner is skinned and there is no second ranked NPC.
@@ -580,7 +580,7 @@ for(const manual of [false,true])for(const ranked of [false,true]){
     }
   });
 }
-ownerRoot.renderOrder=0;api.releaseShoulderColorState({geometricDepth:true},true);
+ownerRoot.renderOrder=0;api.releaseShoulderColorState({pairedDepth:true},true);
 // A preview scene or hidden ancestor cannot acquire the gameplay pair.
 const activeScene={isScene:true},foreignScene={isScene:true};
 ownerRoot.parent=activeScene;pet.avatarRef.group.parent=activeScene;
@@ -605,7 +605,7 @@ assert.equal(front.material.depthWrite,true);
 ownerRoot.visible=true;
 api.syncShoulderPetLayering(view(true),activeScene);
 assert.equal(front.material.depthWrite,false);
-api.releaseShoulderColorState({geometricDepth:true},true);
+api.releaseShoulderColorState({pairedDepth:true},true);
 assert.equal(overflow.material.depthWrite,true);assert.equal(rearReplacement.material.depthWrite,true);
 delete windowStub.PNGPlaneAvatar;delete ownerRoot.userData;ownerRoot.children.pop();delete rearReplacement.parent;
 delete ownerRoot.parent;delete pet.avatarRef.group.parent;
@@ -630,7 +630,7 @@ const wrapped=new Function('internalReplay','retiredScenes','isBaseWorldPass','a
     assert.equal(front.material.depthWrite,true);
     assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
     return 'depth';
-  },{geometricDepth:true},pet,api.releaseShoulderColorState);
+  },{pairedDepth:true},pet,api.releaseShoulderColorState);
 const testScene={isScene:true};
 const worldCamera={isCamera:true,base:true},depthCamera={isCamera:true,base:false};
 assert.equal(wrapped(testScene,worldCamera),'world');
@@ -641,7 +641,7 @@ assert.equal(front.material.depthWrite,true,'failed base draw restores owner');
 assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true,'failed base draw restores pet');
 assert.equal(baseDraws,2);assert.equal(otherDraws,1);assert.equal(scans,2);
 
-api.setShoulderPetLayering(null,front,back,front.material,back.material,{geometricDepth:true});
+api.setShoulderPetLayering(null,front,back,front.material,back.material,{pairedDepth:true});
 assert.equal(front.material.depthWrite,true);
 assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
 console.log('Shoulder pet paired front/back occlusion and independent gameplay depth: ok');
