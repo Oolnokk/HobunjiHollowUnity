@@ -1240,16 +1240,21 @@
         compile?.call(source,shader,renderer); // Preserve the engraving's alpha-only atlas shader and any authored material hook.
         shader.uniforms.kanthicPierceOrigin={value:kanthicFadeViewOrigin};
         shader.uniforms.kanthicPierceRange=state.range;
+        // All supported r128 built-in mesh, sprite and points shaders share the fog and alpha-test chunks.
+        // Sprites/points do not necessarily have the premultiplied-alpha chunk.
+        if(!shader.vertexShader.includes('#include <fog_vertex>')||!shader.fragmentShader.includes('#include <alphatest_fragment>')){
+          throw new Error('Kanthic piercing fade: unsupported built-in shader layout');
+        }
         shader.vertexShader='varying vec3 vKanthicPierceView;\n'+shader.vertexShader.replace(
           '#include <fog_vertex>','vKanthicPierceView = mvPosition.xyz;\n#include <fog_vertex>');
         shader.fragmentShader='varying vec3 vKanthicPierceView;\nuniform vec3 kanthicPierceOrigin;\nuniform vec2 kanthicPierceRange;\n'+shader.fragmentShader.replace(
-          '#include <premultiplied_alpha_fragment>',`
+          '#include <alphatest_fragment>',`
+          #include <alphatest_fragment>
           float pierceFade = clamp((kanthicPierceRange.x - length(vKanthicPierceView - kanthicPierceOrigin)) * kanthicPierceRange.y, 0.0, 1.0);
           if (pierceFade <= 0.0) discard;
-          gl_FragColor.a *= pierceFade;
-          #include <premultiplied_alpha_fragment>`); // Linear per-fragment distance: no center-based wall popping or extra render pass.
+          diffuseColor.a *= pierceFade;`); // After authored alpha-test, before output/blending; preserves cutouts and linear opacity.
       };
-      material.customProgramCacheKey=()=>`${source.customProgramCacheKey?.()||''}:kanthic-pierce-fade-v1`;
+      material.customProgramCacheKey=()=>`${source.customProgramCacheKey?.()||''}:kanthic-pierce-fade-v2`;
       entry={source,material,version:source.version};
       state.variants.set(source,entry);
       source.addEventListener?.('dispose',()=>{material.dispose();state.variants.delete(source);});
