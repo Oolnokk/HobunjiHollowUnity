@@ -3,7 +3,7 @@
 // The one thing AAA engines have that this game did not: something that reacts to the measured frame time. Every real-device
 // reading in docs/architecture/performance-investigation-log.md says the game is submission-bound (CPU), so lowering resolution
 // does nothing; what helps is submitting fewer passes. This module watches the real frame interval and, only while the game is
-// struggling, switches off the costliest looks one at a time, cheapest-looking first, and switches them back when there is
+// struggling, switches off eligible X-ray replays one at a time and switches them back when there is
 // headroom. Measured in a 12-grunt arena fight (28 Nov 2026, headless counts): generated outlines off took the frame from 13 native
 // renders / 264 draws to 6 / 179; adding every X-ray replay off took it to 2 / 156.
 //
@@ -11,7 +11,7 @@
 //  - Only owner setters that are in-memory (never persisted) are used, so a crash or reload always returns to the player's own
 //    Settings. The player's preference is read back from the Settings checkbox when a tier is restored, so a choice made while a
 //    tier is lowered is respected instead of overwritten.
-//  - It only ever turns generated looks OFF and back to the player's choice. Authored PNG ink, fire VFX and meshes are untouched.
+//  - It only ever turns eligible X-ray replays OFF and back to the player's choice. Depth outlines, authored PNG ink, fire VFX and meshes are untouched.
 //  - A tier that does not buy at least MIN_GAIN of frame time is reverted at once and not retried for a while (a GPU-, fill- or
 //    network-bound frame gains nothing from it, so the player should not lose the look for nothing).
 //  - Recovery is probing with exponential backoff, so the game does not oscillate between two looks every few seconds.
@@ -169,17 +169,12 @@
       restore() { const mine = checkboxId ? checkbox(checkboxId) : null; write(mine === null ? before : mine); },
     };
   }
-  const outlinesDebug = () => root.__hobunjiFurnitureDebug; // game.js owns the setting; this is the same transient switch the Render A/B benchmark uses.
+  // Depth outlines are an authored presentation choice, never an adaptive quality tier.
   const TIERS = [
     makeTier('animal-xray', 'Animal X-ray replays', {
       available: () => typeof held()?.setActorXrayEnabled === 'function',
       read: () => held().getActorXrayEnabled('animals'), write: on => held().setActorXrayEnabled('animals', on),
       checkboxId: 'settingActorXray-animals', defaultOn: true,
-    }),
-    makeTier('generated-outlines', 'Generated outlines (hands, feet, trees, curved props)', {
-      available: () => typeof outlinesDebug()?.setOutlines === 'function' && typeof outlinesDebug()?.outlinesSetting === 'boolean',
-      read: () => outlinesDebug().outlinesSetting, write: on => outlinesDebug().setOutlines(on),
-      checkboxId: 'settingOutlines', defaultOn: true,
     }),
     makeTier('player-xray', 'Player X-ray replays', {
       available: () => typeof held()?.setActorXrayEnabled === 'function',
@@ -224,7 +219,7 @@
   if (root.RuntimeFrameScheduler?.register) {
     root.RuntimeFrameScheduler.register('render-quality-governor', tick, {
       phase: 'post-game', owner: 'RenderQualityGovernor',
-      description: 'Watches the real frame interval and lowers/restores the costliest looks under sustained load.',
+      description: 'Watches the real frame interval and lowers/restores eligible X-ray replays under sustained load; never changes outlines.',
     });
   }
   // Never leave a lowered look behind when the page goes away mid-session.
