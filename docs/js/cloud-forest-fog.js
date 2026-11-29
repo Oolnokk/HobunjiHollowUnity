@@ -1196,12 +1196,14 @@
       range:{value:{x:0,y:0}},variants:new WeakMap()}; // Cache the range and one material variant per source.
   }
   const kanthicPiercingFades={patterns:makeKanthicFadeState(),fire:makeKanthicFadeState()};
+  const KANTHIC_PIERCE_KINDS=['patterns','fire']; // Reused profile keys, no frame-local list allocation.
+  const kanthicFadeSwaps=[]; // Only the proxies with active fades need material restoration.
   function updateKanthicPiercingFades(camera){
     const roomLength=Number(window.RuinRopeGeometry?.ROOM_LENGTH); // Same longitudinal footprint used by the wing generator, banks included.
     const origin=kanthicCameraValid?(kanthicLanternUsesCamera?kanthicCameraLantern:kanthicPlayerLanternValid?kanthicPlayerLantern:null):null;
     const valid=!!(origin&&camera?.matrixWorldInverse);
     if(valid)kanthicFadeViewOrigin.set(origin.x,origin.y,origin.z).applyMatrix4(camera.matrixWorldInverse);
-    for(const kind of ['patterns','fire']){
+    for(const kind of KANTHIC_PIERCE_KINDS){
       const state=kanthicPiercingFades[kind],profile=tuning.kanthicPiercing[kind];
       if(state.profile!==profile||!Object.is(state.roomLength,roomLength)){
         state.profile=profile;state.roomLength=roomLength;state.fullTiles=profile.fullTiles;
@@ -1641,7 +1643,7 @@
       for(const proxy of kanthicProxyScene.children){
         if(!proxy.visible)continue;
         const entry=proxy.kanthicFadeEntry=kanthicFadeVariant(proxy.material,proxy.kanthicPierceKind);
-        if(entry)proxy.material=entry.material;
+        if(entry){proxy.material=entry.material;kanthicFadeSwaps.push(proxy);}
         const material=proxy.material;
         if(!proxy.visible||!material||kanthicMaterialStates.has(material))continue;
         kanthicMaterialStates.set(material,{planes:material.clippingPlanes,intersection:material.clipIntersection});
@@ -1655,9 +1657,10 @@
       return false;
     }finally{
       for(const [material,state] of kanthicMaterialStates){material.clippingPlanes=state.planes;material.clipIntersection=state.intersection;}
-      for(const proxy of kanthicProxyScene.children)if(proxy.kanthicFadeEntry){
+      for(const proxy of kanthicFadeSwaps){
         proxy.material=proxy.kanthicFadeEntry.source;proxy.kanthicFadeEntry=null;
-      } // Release frame-only variants even if WebGL rendering throws.
+      }
+      kanthicFadeSwaps.length=0; // Release frame-only variants even if WebGL rendering throws.
       kanthicMaterialStates.clear();renderer.localClippingEnabled=oldClipping;
       renderer.autoClear=oldAutoClear;renderer.autoClearColor=oldClearColor;renderer.autoClearDepth=oldClearDepth;renderer.autoClearStencil=oldClearStencil;camera.layers.mask=oldMask;
       if(painted){
