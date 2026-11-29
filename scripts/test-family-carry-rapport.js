@@ -99,3 +99,48 @@ window.SCRATCHBONES_CONFIG.game.socialRelationships.relationships = nextGraph;
 R._test.syncChildFriendships();
 assert.equal(nextGraph.length, children.length, 'a replacement graph is populated even with unchanged IDs');
 console.log('Passive child carry rapport: slot swap, two children, no idle work, drop, skips, cap, growth and restore passed');
+
+// Integration: use the production Rapport bridge and the public family tick.
+{
+  let rawMinute = 30 * 1440 + 18 * 60 - 15; // Raw day begins at 06:00; civil midnight is 18 hours later.
+  let slot = carry('infant'), realSaves = 0;
+  const records = new Map();
+  const realWindow = {
+    addEventListener() {},
+    CalendarSystem: {
+      isInitialized: () => true, isTimePassageActive: () => false,
+      getRawDay: () => Math.floor(rawMinute / 1440),
+      getRawTime01: () => (rawMinute % 1440) / 1440,
+      civilDayForRawDay: () => Math.floor((rawMinute + 360) / 1440),
+    },
+    Shattercasks: { heldBurdenInfo: () => slot, backCarriedInfo: () => null },
+    DialogueContent: {
+      getNpcDlgState(id) {
+        if (!records.has(id)) records.set(id, { favor: 0, memory: [] });
+        return records.get(id);
+      },
+    },
+  };
+  for (const file of ['npc-social-relationship-bridge-v2', 'romance-family']) {
+    vm.runInNewContext(fs.readFileSync('docs/js/' + file + '.js', 'utf8'), {
+      window: realWindow, console, clearTimeout() {}, performance: { now: () => 0 },
+    });
+  }
+  const family = realWindow.RomanceFamily, rapport = realWindow.NpcRapport;
+  family.init({ helpers: {
+    rawDay: realWindow.CalendarSystem.getRawDay, cfg: () => ({}),
+    deps: () => ({ scheduleMemberSave: () => realSaves++ }),
+    persist() {}, toast() {}, findWalker: () => null,
+  }, getSpouse: () => null });
+  family.restore({ children: [{ id: 'infant', bornRawDay: 29 }] });
+  rapport.adjust('infant', 100, 'test_daily_cap');
+  family.tick();
+  for (let i = 0; i < 30; i++) { rawMinute += .5; family.tick(); }
+  assert.equal(rapport.get('infant'), 1, 'real civil midnight resets the cap and accepts the next batched care award');
+  assert.equal(records.get('infant').favor, 10, 'actual Rapport bridge converts the previous day into Favor');
+  assert.equal(records.get('infant').memory.filter(event => event.reason === 'carry_family_child').length, 1);
+  assert.equal(realSaves, 1, 'public family tick saves the successful real relationship award');
+  slot = null; rawMinute += 1; family.tick();
+  for (let i = 0; i < 30; i++) { rawMinute += .5; family.tick(); }
+  assert.equal(rapport.get('infant'), 1, 'real tick never awards when the child is no longer held');
+}
