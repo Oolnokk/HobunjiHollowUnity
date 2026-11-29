@@ -213,7 +213,7 @@
     window.THREE = THREE;
     await new Promise((resolve,reject)=>{
       const script=document.createElement('script');
-      script.src='../../js/perp-rotation.js?v=20261128h6e6992b';
+      script.src='../../js/perp-rotation.js?v=20261129perchedAudit1';
       script.onload=resolve;
       script.onerror=()=>reject(new Error('Could not load shared gameplay PerpRotation'));
       document.head.append(script);

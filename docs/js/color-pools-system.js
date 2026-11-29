@@ -247,6 +247,7 @@
   function invalidateLiveAnimal(entry) {
     const actors = [
       ...(window.Combat?.deps?.companionObjects || []),
+      ...(window.Combat?.deps?.shoulderPetObjects || []), // Repaint perched attachments without restoring combat membership.
       window.Mounts?.rideEntity,
     ].filter(Boolean);
     for (const actor of actors) {

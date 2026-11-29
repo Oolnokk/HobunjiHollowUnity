@@ -1608,7 +1608,7 @@
     backMesh.userData.hobunjiPlaneFace = 'back'; // Identifies the reverse-facing card after head-rig replacement.
     const applyShoulderPetWorldYaw = function () {
       const plane = this;
-      const owner = [...(window.Combat?.deps?.companionObjects || [])].find(companion =>
+      const owner = [...(window.Combat?.deps?.shoulderPetObjects || window.Combat?.deps?.companionObjects || [])].find(companion =>
         companion?.avatarRef?.group === group && companion.stableRole === 'shoulderPet');
       if (!owner || !Number.isFinite(owner.pngRot) || !plane.parent?.getWorldQuaternion) return;
       // updateShoulderPetMeshPin has already solved the root position and

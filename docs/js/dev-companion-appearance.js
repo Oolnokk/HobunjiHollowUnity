@@ -50,7 +50,7 @@
     for (const walker of walkers) {
       if (walker?.area === area()) add('npc', walker, walker.root, walker.rec?.name || walker.rec?.id || 'NPC');
     }
-    const creatureSources = new Set([...(deps().companionObjects || []), ...(deps().hostileObjects || []), ...(deps().animalObjects || [])]);
+    const creatureSources = new Set([...(deps().visualCompanionObjects || deps().companionObjects || []), ...(deps().hostileObjects || []), ...(deps().animalObjects || [])]);
     for (const c of creatureSources) {
       if ((c.areaId && c.areaId !== area()) || (c.area && c.area !== area())) continue;
       add('creature', c, c.avatarRef?.group, c.name || c.displayName || c.creatureKey || c.animalKey || c.def?.label || 'Creature');

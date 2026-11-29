@@ -398,6 +398,7 @@
   }
 
   function applyTimedDebuff(entity, id, durationS, options = {}) {
+    if (entity?.stableRole === 'shoulderPet') return null; // Presentation-only attachments do not own combat resources.
     const def = TIMED_DEBUFFS[id]; // Registry controls normal stack-bearing effects and duration-only knockdown.
     const duration = Math.max(0, Number(durationS) || 0); // Base seconds contributed by each application or stack-granting perk.
     if (!entity || !def || !(duration > 0)) return null;
@@ -703,6 +704,7 @@
   }
 
   function initEntity(entity) {
+    if (entity?.stableRole === 'shoulderPet') return entity; // Presentation-only attachments do not own combat resources.
     window.PlayerDowned?.clearTeamParticipation?.(entity); // Fresh/reused spawn state cannot inherit a previous life’s kill eligibility.
     windDirections.delete(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
     entity.afflictions = { ...defaultAfflictions(), ...(entity.afflictions || {}) };
@@ -728,6 +730,7 @@
   }
 
   function getAffliction(entity, id) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     const locked = entity?._immutableAfflictions?.[id]; // Permanent afflictions stay gameplay-fixed even if outside code writes their display field.
     return Number.isFinite(locked) ? locked : (entity?.afflictions?.[id] ?? 0);
   }
@@ -740,6 +743,7 @@
   }
 
   function setAffliction(entity, id, amount) {
+    if (entity?.stableRole === 'shoulderPet') return; // Presentation-only attachments do not own combat resources.
     const def = AFFLICTIONS[id];
     if (!def) return;
     const locked = entity?._immutableAfflictions?.[id]; // Makes ordinary add/remove/cleanse calls no-ops after an immutable amount is installed.
@@ -753,6 +757,7 @@
   }
 
   function setImmutableAffliction(entity, id, amount) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     const def = AFFLICTIONS[id]; // Only explicitly immutable definitions may use this permanent-lock path.
     if (!entity || !def?.immutable) return 0;
     const locked = round1(clamp(amount, 0, maxAfflictionAmount(entity, def)));
@@ -787,6 +792,7 @@
   }
 
   function addAffliction(entity, id, amount) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(amount > 0)) return 0;
     const family = AFFLICTIONS[id]?.family; // Used to apply Thickblood once at the central buildup path.
     const player = window.Combat?.deps?.player; // Used to restrict the player's active potion modifier to the player.
@@ -955,6 +961,7 @@
   }
 
   function applyHealthRecovery(entity, amount) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(entity?.health > 0)) return 0;
     const before = Number(entity.health) || 0; // Used to keep resource-tick recovery from resurrecting dead actors or rounding tiny living Health to zero.
     const effectiveMax = getLiveEffectiveHealthMax(entity); // Used so recovery and cap maintenance honor every installed maximum-Health reducer.
@@ -968,6 +975,7 @@
   }
 
   function applyHealthAfflictionDamage(entity, amount, cause = 'affliction') {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // No bleed/poison can hurt a newborn hidden under its physical carry proxy.
     if (!(amount > 0) || !(entity?.health > 0)) return 0;
     const enhanced = resolveEnhancedResourceTransaction(entity, "health", amount * statModifier(entity, 'incomingHealthDamage'), { kind: "damage", source: "afflictionTick" }); // Glass Fang / False Courage change actual DoT Health loss without creating extra affliction buildup. // Enhanced Health absorbs DoT through the same transaction path as direct damage.
@@ -983,6 +991,7 @@
   }
 
   function enforceCaps(entity) {
+    if (entity?.stableRole === 'shoulderPet') return; // Presentation-only attachments do not own combat resources.
     reassertImmutableAfflictions(entity); // Keeps permanent-affliction storage identical to its locked gameplay amount.
     if (entity.health > 0) applyHealthRecovery(entity, 0);
     else entity.health = round1(clamp(Number(entity.health) || 0, 0, getLiveEffectiveHealthMax(entity)));
@@ -1046,7 +1055,7 @@
   // debt pass exhaustionAmount; if that reaches 100, Exhausted clears with
   // ordinary Stamina still at exactly 0. No same-call spillover is allowed.
   function restoreStamina(entity, amount, options = {}) {
-    if (!entity) return { stamina: 0, blackStamina: 0, exhaustionCleared: false };
+    if (!entity || entity.stableRole === 'shoulderPet') return { stamina: 0, blackStamina: 0, exhaustionCleared: false };
     const normalAmount = Math.max(0, Number(amount) || 0);
     const exhaustionAmount = Math.max(0, Number(options.exhaustionAmount) || 0);
     let restoredStamina = 0;
@@ -1170,7 +1179,7 @@
   }
 
   function spendStamina(entity, amount, reason = "action", transaction = {}) {
-    if (!entity) return { spent: 0, excess: 0, enhancedPaid: 0, consumed: [], tempoMultiplier: 1, panicSpent: 0 };
+    if (!entity || entity.stableRole === 'shoulderPet') return { spent: 0, excess: 0, enhancedPaid: 0, consumed: [], tempoMultiplier: 1, panicSpent: 0 };
     entity.lastAttackAttemptAt = nowMs();
     const actionKind = String(transaction?.actionKind || ''); // Structured action kind shared by resource-specific stamina spending.
     const label = String(reason || ''); // Legacy reason labels preserve dodge detection for untyped actions.
@@ -1236,6 +1245,7 @@
   }
 
   function spendFooting(entity, amount, reason = "hit", options = {}) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Newborns do not enter prone/footing damage from combat.
     if (entity.prone) return 0;
     if (!(amount > 0) || !Number.isFinite(entity.footing)) return 0;
@@ -1331,6 +1341,7 @@
   }
 
   function applyAttackAfflictions(entity, opts = {}) {
+    if (entity?.stableRole === 'shoulderPet') return; // Presentation-only attachments do not own combat resources.
     if (opts.afflictionBonuses) {
       const buildupAttackPower = attackPowerForAttack(opts); // One shared attack-power basis for all live hit adapters.
       const FAMILY_PERK = { damage: 'empowerDamageEffects', control: 'empowerControlEffects', offensiveDebuff: 'empowerOffensiveDebuffs', defensiveDebuff: 'empowerDefensiveDebuffs' }; // Shared affliction family vocabulary for player and NPC attackers.
@@ -1349,6 +1360,7 @@
   }
 
   function applyDamage(entity, amount, opts = {}) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Preserve the saved family member through every shared NPC damage path.
     if (!(amount > 0)) return 0;
     entity.lastAttackReceivedAt = nowMs();
@@ -1407,6 +1419,7 @@
   // surface a "you feel queasy" cue for the player without this module
   // needing to know about toasts/VFX.
   function tick(entity, dt, opts = {}) {
+    if (entity?.stableRole === 'shoulderPet') return { puked: false }; // Presentation-only attachments do not own combat resources.
     const healthBeforeTick = entity.health; // Used below to aggregate passive healing and DoT popup text.
     const cfg = resourceSystemConfig();
     const rest = getRestInfo(entity, cfg);

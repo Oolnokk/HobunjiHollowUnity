@@ -54,7 +54,7 @@
     const player = deps?.player;
     if (!player) return null;
     const area = deps.getCurrentArea?.();
-    for (const actor of deps.companionObjects || []) {
+    for (const actor of (role === 'shoulderPet' ? deps.shoulderPetObjects || deps.companionObjects : deps.companionObjects) || []) {
       if (!actor || actor.health <= 0 || actor.stableRole !== role) continue;
       if ((actor.master || player) !== player) continue;
       if (area && actor.areaId && actor.areaId !== area) continue;

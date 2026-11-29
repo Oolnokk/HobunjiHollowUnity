@@ -81,7 +81,8 @@ const context = {
     deps: {
       player,
       TILE: 64,
-      companionObjects: new Set([companion, shoulder]),
+      companionObjects: new Set([companion]),
+      shoulderPetObjects: new Set([shoulder]), // Live presentation registry, separate from ground combatants.
       hostileObjects: hostiles,
       getCurrentArea: () => currentArea,
     },
