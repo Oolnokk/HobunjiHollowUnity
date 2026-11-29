@@ -392,6 +392,18 @@
     }
   }
 
+  // Quaternion.copy() re-derives node.rotation, and the XYZ Euler of a pure yaw past +/-90 degrees is
+  // (+/-PI, PI - yaw, +/-PI). Gameplay writes only `root.rotation.y` (the player's body yaw, NPC headings), so
+  // those stale +/-PI X/Z terms would turn every later yaw into PI - yaw: the body, and anything reflected
+  // across it such as the dual-wield offhand, then turned the opposite way after a kiss or dance. Hand back the
+  // Euler the node was claimed with whenever it still describes the restored rotation.
+  function restoreQuaternionKeepingEuler(node, base, euler) {
+    node.quaternion.copy(base);
+    if (!euler || typeof node.rotation?.copy !== 'function') return;
+    node.rotation.copy(euler);
+    if (!rotationMatches(node.quaternion, base)) node.quaternion.copy(base); // The claimed Euler included an additive effect that is not part of the clean baseline.
+  }
+
   // Scoped, ABSOLUTE authored pose ownership for paired actions, captures, and
   // choreography. Unlike additive layers these actors move to complete world
   // poses. A session keeps the pose before the action, stamps only the values
@@ -442,6 +454,7 @@
         const entry = {
           session, node, property, parent: node.parent || null,
           base: cleanClaimBaseline(node, property), applied: current.clone(),
+          baseEuler: property === 'quaternion' && typeof node.rotation?.clone === 'function' ? node.rotation.clone() : null, // The exact Euler gameplay was writing, not one re-derived from the quaternion.
         }; // The authored baseline and most recent action output stay separate.
         entries.push(entry);
         claims.set(property, entry);
@@ -555,7 +568,8 @@
         changeAbsoluteOwnerCount(owner, -1);
         if (!claims.size) absoluteClaims.delete(entry.node);
         if (owned) {
-          entry.node[entry.property].copy(entry.base);
+          if (entry.property === 'quaternion') restoreQuaternionKeepingEuler(entry.node, entry.base, entry.baseEuler);
+          else entry.node[entry.property].copy(entry.base);
           settleAbsoluteProperty(entry.node, entry.property, true); // Reapply live named effects after authored pose handback.
           let properties = restoredByNode.get(entry.node);
           if (!properties) { properties = new Set(); restoredByNode.set(entry.node, properties); }
