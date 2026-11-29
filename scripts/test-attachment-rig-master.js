@@ -330,15 +330,15 @@ for (const kind of ['moot', 'skeeri-medium']) {
   assert.deepStrictEqual(plainAnimalRig(guard.reconcileProfiles({ creatures: { [kind]: customProfile } }).creatures[kind].chatheadFrame), customProfile.chatheadFrame, kind + ' custom chathead survives master import');
 }
 // Export (31): upgrade both previous stock grips without touching other rig fields.
-// November 28 standalone Grehlr authoring: only the grip position changed.
+// Restore the pre-November 28 Grehlr grip and migrate the superseded standalone export.
 const grehlrGrip = profiles.creatures.grehlr.anchors.shoulderGrip;
 assert.deepStrictEqual(plainAnimalRig(grehlrGrip), {
-  position: { x: 0, y: -0.5464073068073375, z: -0.04763226997964817 },
+  position: { x: 0.01, y: -0.25802842155776196, z: 0.09111564500894845 },
   rotationDeg: { x: 0, y: -61, z: 0 },
   scale: { x: 1, y: 1, z: 1 },
-}, 'Grehlr grip matches the latest standalone editor export');
+}, 'Grehlr grip matches the restored pre-November 28 export');
 const previousGrehlr = plainAnimalRig(profiles.creatures.grehlr); // Exact retired stock XYZ and unchanged surrounding rig data.
-previousGrehlr.anchors.shoulderGrip.position = { x: 0.01, y: -0.25802842155776196, z: 0.09111564500894845 };
+previousGrehlr.anchors.shoulderGrip.position = { x: 0, y: -0.5464073068073375, z: -0.04763226997964817 };
 const reconcileGrehlr = profile => plainAnimalRig(guard.reconcileProfiles({ creatures: { grehlr: profile } }).creatures.grehlr);
 assert.deepStrictEqual(reconcileGrehlr(previousGrehlr), plainAnimalRig(profiles.creatures.grehlr), 'old stock grip migrates without unrelated changes');
 previousGrehlr.anchors.shoulderGrip.rotationDeg.y = -42;
