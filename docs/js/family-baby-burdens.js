@@ -204,6 +204,7 @@
       else if (follow.safeLanding) basket = true; // No valid ground: return safely instead of occupying water or solid terrain.
     }
     const wasPlayer = child.carryBy === 'player'; // Capture ownership before releasing the shared burden.
+    if (wasPlayer) window.RomanceFamily?.resetCarryRapportFor?.(child.id); // Actual drop/landing/loss, not a pose swap.
     child.carryBy = null; child.carryPose = null;
     clearNpcGrip(entry); entry.npcCarryPose = null; // Release NPC hands before transferring ownership to crawl.
     child.followPlayer = !basket && isAllowedArea(item.mapId) && (wasPlayer || child.followPlayer) && window.FamilyBabyFollow?.canFollowIn?.(item.mapId) === true;
@@ -282,6 +283,7 @@
           portraitAnchor: { x: 0, y: 0, z: 0 } }, // Same species-adjusted back-stow rig as other carryables.
       } },
       onPickup: () => {
+        window.RomanceFamily?.resetCarryRapportFor?.(entry.child.id); // Fresh pickup never inherits a previous session, even between family ticks.
         clearNpcGrip(entry); entry.npcCarryPose = null; // Spouse hands the baby over: its hand rig lets go.
         entry.child.carryBy = 'player'; entry.child.carryPose = 'arms'; entry.child.carrySpot = null; entry.child.followPlayer = false;
         window.FamilyBabyFollow?.clearWalker?.(entry.walker);
@@ -291,7 +293,10 @@
         entry.persist?.();
       },
       onDrop: item => settle(entry, item),
-      onThrow: () => { group.visible = true; group.userData.familyBabyFlying = true; showWalker(entry, false); }, // Limbs flail while airborne.
+      onThrow: () => {
+        window.RomanceFamily?.resetCarryRapportFor?.(entry.child.id);
+        group.visible = true; group.userData.familyBabyFlying = true; showWalker(entry, false);
+      }, // Limbs flail while airborne.
       onImpact: item => {
         item.col = Math.floor(item.group.position.x); item.row = Math.floor(item.group.position.z);
         settle(entry, item);
@@ -457,6 +462,7 @@
     const entry = entries.get(id);
     if (!entry) return;
     entry.disposing = true;
+    window.RomanceFamily?.resetCarryRapportFor?.(id); // Growth or a world reset retires any live session immediately.
     clearNpcGrip(entry);
     showWalker(entry, true);
     window.Shattercasks?.discardBurden?.(entry.burden); // Shared registry cleans the actor's real physical burden.
