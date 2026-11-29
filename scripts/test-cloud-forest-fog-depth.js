@@ -120,6 +120,12 @@ console.log('Cloud Forest fog depth regression checks passed.');
   for(const rec of Object.values(first)){assert.equal(rec.helperVisible,true);assert.equal(rec.sourceDepthWrite[0],true);}
   assert.equal(front.children.length,1,'no duplicate pet front helper');
   assert.equal(front.children[0].material.depthWrite,true);
+  front.layers.mask=1|(1<<4);api.sync();
+  assert.equal(front.children[0].layers.mask,1,'mist helper does not duplicate the later PNG outline depth pass');
+  front.material.opacity=0;api.sync();
+  assert.equal(api.snapshot().records.shoulder_pet_front.helperVisible,false,'fully faded source does not punch a hole in mist');
+  front.material.opacity=1;api.sync();
+  assert.equal(api.snapshot().records.shoulder_pet_front.helperVisible,true);
   portrait.material.visible=false;api.sync();
   assert.equal(portrait.children[0].material.visible,false,'hidden source material cannot be revived by depth helper');
   pair=[];api.sync();
