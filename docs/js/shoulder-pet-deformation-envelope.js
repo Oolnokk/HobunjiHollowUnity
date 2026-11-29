@@ -586,7 +586,7 @@
     const fineOwners=[],finePets=[],fineDisks=[]; // Cold preparation reuses the existing skin-control math.
     const fineOverride={neck:null,delta:sampleDelta}; // Applied only to the sampled neck subtree.
     const bucket=(n,step)=>Math.round(n/step)*step;
-    const scaleKey=n=>bucket(Math.log(Math.max(1e-6,Math.abs(n))),.05);
+    const scaleKey=n=>Math.sign(n)+':'+bucket(Math.log(Math.max(1e-6,Math.abs(n))),.05); // Preserve reflection as well as scale.
     function makeSampleOverride(neck,yaw,pitch,roll) {
       sampleEuler.set(pitch*DEG,yaw*DEG,roll*DEG,neck.rotation.order);
       sampleQ.setFromEuler(sampleEuler);
@@ -647,7 +647,8 @@
       if(!group?.isObject3D || !neck?.parent?.matrixWorld || !neck.rotation || !owner?.matrixWorld ||
         !args.ownerMeshes?.length || !args.grip || !args.scale || typeof args.samplePerch!=='function' ||
         !Number.isFinite(args.bodyYaw) || !Number.isFinite(args.ownerYaw) ||
-        !Number.isFinite(args.outwardX) || !Number.isFinite(args.outwardZ))return null;
+        !Number.isFinite(args.outwardX) || !Number.isFinite(args.outwardZ) ||
+        ![neck.rotation.x,neck.rotation.y,neck.rotation.z,args.scale.x,args.scale.y,args.scale.z].every(Number.isFinite))return null;
       const start=clock();
       let bank=clearanceBanks.get(group);
       if(!bank || bank.owner!==owner || bank.neck!==neck){
@@ -655,7 +656,7 @@
       }
       const d=bank.diagnostic; // Stable per pet; debug copies the final values.
       Object.assign(d,{mode:'unavailable',offset:0,cacheHit:false,built:0,baseline:0,contacts:0,capped:false,
-        buildMs:0,preparations:0,weightRefreshes:0,lookupMs:0,yawDeg:neck.rotation.y/DEG});
+        buildMs:0,preparations:0,weightRefreshes:0,lookupMs:0,yawDeg:neck.rotation.y/DEG,low:null,high:null,t:0,nodes:bank.nodes.size});
       fineOwners.length=finePets.length=fineDisks.length=0;seenMeshes.clear();seenBones.clear();
       try {
         const yaw=clearanceYawNode(neck.rotation.y/DEG),pitch=bucket(neck.rotation.x/DEG,5),roll=bucket(neck.rotation.z/DEG,5);
@@ -677,7 +678,10 @@
         const relative=bucket(wrap(args.bodyYaw-args.ownerYaw-neck.rotation.y)/DEG,10);
         const head=bucket(Number(avatar.headRig?.currentYawDeg)||0,10),lean=bucket((Number(args.lean)||0)/DEG,5);
         const assets=fineOwners.concat(finePets).map(e=>e.id+':'+(e.weightVersion||0)).join(',');
-        const key=[assets,parentPose,args.side,relative,head,lean,pitch,roll,
+        const om=owner.matrixWorld.elements; // Owner scale and reflected outward direction must also invalidate the bank.
+        const key=[assets,parentPose,args.side,bucket(wrap(Math.atan2(args.outwardX,args.outwardZ)-args.ownerYaw)/DEG,5),
+          scaleKey(Math.hypot(om[0],om[1],om[2])),scaleKey(Math.hypot(om[4],om[5],om[6])),scaleKey(Math.hypot(om[8],om[9],om[10])),
+          relative,head,lean,pitch,roll,args.perchPixel?.x,args.perchPixel?.y,
           bucket(args.grip.x,.002),bucket(args.grip.y,.002),bucket(args.grip.z,.002),
           scaleKey(args.scale.x),scaleKey(args.scale.y),scaleKey(args.scale.z)].join('|');
         const {low,high,t}=clearanceBlendCoordinates(yaw);
@@ -687,9 +691,10 @@
           if(bank.nodes.has(id)){const hit=bank.nodes.get(id);bank.nodes.delete(id);bank.nodes.set(id,hit);return hit;}
           // At most one cold sweep per ~16 ms even if outline/depth passes invoke the render transaction again.
           if(clock()-bank.lastBuildAt<16)return null;
-          const begin=clock(),result=prepareClearanceNode(args,angle,pitch,roll,relative,head,lean);
+          const begin=clock(),result=prepareClearanceNode(args,angle,pitch,roll,relative,head,lean) || {unavailable:true};
           bank.lastBuildAt=clock();d.buildMs+=bank.lastBuildAt-begin;d.built++;
-          if(result){bank.nodes.set(id,result);if(bank.nodes.size>128)bank.nodes.delete(bank.nodes.keys().next().value);}
+          // Unsupported source geometry is stable for this asset key. Do not retry its sweep every frame.
+          bank.nodes.set(id,result);if(bank.nodes.size>128)bank.nodes.delete(bank.nodes.keys().next().value);
           return result;
         }
         // The neutral node is exactly zero; no geometry solve needed for it.
@@ -699,8 +704,10 @@
         else {b=read(high);a=read(low);}
         d.nodes=bank.nodes.size;d.cacheHit=!!a&&!!b&&!d.built&&!d.preparations;
         if(!a || !b){d.mode='warming';return d;} // Do not extrapolate or apply an unverified cold-node offset.
-        d.mode='blend';d.offset=a.offset+(b.offset-a.offset)*t;
+        if(a.unavailable || b.unavailable)return d;
         d.baseline=Math.max(a.baseline,b.baseline);d.contacts=Math.max(a.contacts,b.contacts);d.capped=a.capped||b.capped;
+        if(d.capped){d.mode='capped';return d;} // No interpolation through an unsolved contact.
+        d.mode='blend';d.offset=a.offset+(b.offset-a.offset)*t;
         return d;
       } finally {
         d.lookupMs=Math.max(0,clock()-start-d.buildMs);
