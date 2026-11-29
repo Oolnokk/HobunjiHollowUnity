@@ -205,8 +205,9 @@ assert(mappingCalls.every(call=>call.maxPatchWorldSize===6));
       const x=pillar.col+.5+dx,z=pillar.row+.5+dz;
       const roof=nearestAbove(originalShell,x,z,1);
       assert(roof && pillar.topY>roof.y,'column meets the real vaulted roof across its footprint');
-      const floor=nearestAbove(originalShell,x,z,-1);
-      assert(floor && pillar.bottomY<floor.y,'column base embeds into the actual carved floor');
+      const floor=nearestAbove(originalShell,x,z,pillar.bottomY); // Ignore the underside of the cave shell beneath the pillar base.
+      assert(floor && floor.up && floor.y<pillar.groundY+.25 && pillar.bottomY<floor.y,
+        'column base embeds into the upward-facing playable carved floor');
     }
   }
   console.log('PASS real cave pillar roof/floor attachment, mesh budget and connected collision footprint');
