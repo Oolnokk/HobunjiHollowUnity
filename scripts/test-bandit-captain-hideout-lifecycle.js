@@ -4,6 +4,7 @@ async function main(){
  const zone='map_test_zone', map='map_i_den_test';
  let area=zone, clock=100, nextId=0, fail=false, builds=0;
  const hostileObjects=new Set(), inventory={gold:0}, quests={};
+ const rapport=new Map();let saves=0; // Record exact social gains and save scheduling.
  const cfg={speciesWeights:{'mao-ao':1},gangComposition:{gruntsMin:4,gruntsMax:4,lieutenantsMin:1,lieutenantsMax:1,captains:1},campLifecycle:{tentEscapeReserveFraction:.5,tentEscapeBurningFraction:.35}};
  const profile={mapId:map,zoneId:zone,denId:'den1',signature:'test-hideout',contents:'ore_mine',inhabitant:'bandit_hideout',schema:4};
  const layouts=new Map([[zone,{dens:[{id:'den1',x:7,y:8,caveSite:profile}]}]]);
@@ -15,15 +16,16 @@ async function main(){
    }},
    ResourceSystem:{addAffliction(actor,id,amount){actor.burning=amount;return amount;}},
    PlayerDowned:{isTeamKill:()=>true,recordDamageContribution(actor,opts,n){actor.credited=n;}},
+   NpcRapport:{adjust(id,amount){rapport.set(id,(rapport.get(id)||0)+amount);}},
    WildlifeSpawn:{init(){}},DevSpawner:{init(){}},__farmLog(){}};
  const env={window,console,fetch:()=>new Promise(()=>{}),performance:window.performance,setTimeout:()=>0,
    document:{addEventListener(){},getElementById(){return null;}}};
- for(const file of ['bandit-camps','bounty-board','cave-site-system','activity-events'])
+ for(const file of ['bandit-camps','bounty-board','cave-site-system','activity-events','slagothim-traders'])
    vm.runInNewContext(fs.readFileSync('docs/js/'+file+'.js','utf8'),env,{filename:file});
  const camps=window.BanditCamps,board=window.BountyBoard,cave=window.CaveSiteSystem;
  const deps={TILE:1,rnd:()=>.25,clamp:(v,min,max)=>Math.max(min,Math.min(max,v)),getCurrentArea:()=>area,
    isZoneArea:a=>a===zone,hostileObjects,zoneLayouts:layouts,zoneScenes:new Map(),player:{x:0,y:0},
-   activeBountyForZone:z=>board.activeBountyForZone(z),debugLog(){},showToast(){}};
+   activeBountyForZone:z=>board.activeBountyForZone(z),debugLog(){},showToast(){},scheduleLootMemberSave(){saves++;}};
  camps.init(deps); window.WildlifeSpawn.init({...deps,_isZoneArea:deps.isZoneArea}); window.DevSpawner.init({despawnCreature(){}});
  board.init({getQuestProgress:()=>quests,setQuestStatus(id,status,patch){quests[id]||={progress:{}};quests[id].status=status;Object.assign(quests[id].progress,patch);},
    inventory,showToast(){},debugLog(){},WMAP_ZONE_LABELS:{[zone]:'Test'},calendar:{day:1},makeTaskId:()=> 'wanted'});
@@ -61,6 +63,43 @@ async function main(){
  tentB.burning=true;clock+=600;await hydra.queueTentEscape(outdoor,tentB);
  assert.equal(outdoor.reserveByRank.grunt,0);assert.equal(outdoor.reserveByRank.captain,0);assert.equal(outdoor.fireEscapeQueue.length,0);
  assert.equal([...hostileObjects].filter(a=>a.banditCampInstanceId==='outdoor').length,5);assert.equal(outdoor.captainSpawned,true);
- console.log('Captain bounty, cave gang persistence and tent escape regression passed.');
+ // Block the entire perimeter, then free a valid tile two steps from the tent.
+ const blockedTent={id:'blocked-tent',temporaryLocaleInstanceId:'blocked',type:'tent',x:4,y:4,w:2,h:2,burning:true};
+ const blocked={zoneId:zone,instance:{id:'blocked'},cfg,tier:1,props:[blockedTent],homeX:5,homeY:5,gangIds:new Set(),activeRanksById:new Map(),reserveByRank:{grunt:1,flasker:0,lieutenant:0,captain:0}};
+ hydra.campInstances.set(zone,[blocked]);
+ const tiles=Array.from({length:11},()=>Array.from({length:11},()=>({height:0,occupiedBy:'rock'})));
+ hydra.zoneViews.set(zone,{tiles,objects:[blockedTent]});
+ await hydra.queueTentEscape(blocked,blockedTent);
+ assert.equal(blocked.reserveByRank.grunt,1,'solid perimeter must not consume the reserve or spawn inside the tent');
+ tiles[2][4].occupiedBy=null;
+ clock+=600;await hydra.drainTentEscapes(blocked);
+ assert.equal(blocked.reserveByRank.grunt,0);
+ const escape=[...hostileObjects].find(a=>a.banditCampInstanceId==='blocked');
+ assert.equal(escape.x,4.5);assert.equal(escape.y,2.5,'expanded search uses a genuinely free tile');
+
+ // Real tent completion and real caravan relationship adapter: a second
+ // completion callback must not duplicate rewards, even across faction types.
+ const traders=window.SlagothimTraders;
+ traders.__test.state.caravans.push({id:'caravan-test',members:[{index:0},{index:1}]});
+ hydra.finishBurnBanditTent(zone,blockedTent);
+ hydra.finishBurnBanditTent(zone,blockedTent);
+ for(const id of ['spearhead_unumanuk','porakaneki_chief','omgurku_chief','slagothim_trader:caravan-test:0','slagothim_trader:caravan-test:1'])
+   assert.equal(rapport.get(id),10,'one rapport award to '+id);
+ assert.equal(saves,1,'one deferred save for the destruction');
+ traders.__test.state.caravans.length=0;
+ traders.awardBanditTentRapport(10);
+ const pending=traders.serialize();
+ assert.equal(pending.pendingTentRapport,10);
+ traders.restore(pending);
+ assert.equal(traders.serialize().pendingTentRapport,10,'unavailable traders retain their pending award');
+
+ // Restore must release old registry references while retaining confirmed deaths.
+ const snapshot=cave.serialize();
+ cave.restore(snapshot);
+ assert.equal(camps.campInstances.get(zone).some(r=>r.hideoutMapId===map),false,'restored registry must not retain prior state references');
+ const restored=cave.__test.stateFor(profile);
+ assert.ok(restored.hideoutGang.captainDefeated,'captain death survives serialization');
+ assert.ok(restored.hideoutGang.deadSlots.includes(0));
+ console.log('Captain bounty, cave gang persistence, safe tent escapes and faction rapport regression passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
