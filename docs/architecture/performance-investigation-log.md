@@ -1,5 +1,49 @@
 # Performance investigation log
 
+## 29 Nov 2026: where the held/x-ray replay time goes (headless profile; nothing changed)
+
+`PerfProfiler.setEnabled(true)` buckets over ~100 frames each, software GL 640x360, governor off. Per-frame ms (headless: proportions, not device times).
+
+| Bucket | Arena, 12 grunts | Cloud Forest, quiet |
+| --- | --- | --- |
+| `render: main scene` (base render + replay) | 12.4 | 14.4 |
+| `held-overlay: base render` | 7.8 | 7.3 |
+| `held-overlay: total replay` | 3.3 | 4.5 |
+| ↳ elevation depth rebuild | 1.8 | 1.5 |
+| ↳ elevation overlay render | 0.5 | 1.0 |
+| ↳ scissor cull | 0.4 | 1.2 |
+| `held-overlay: fallback classification` | 0.4 | 2.0 |
+| `render: png occluder depth` / `screen outline mask` | 1.1 / 0.8 | 2.1 / 1.3 |
+
+- One selective overlay group and one non-ground depth replay per frame in both scenes (`performanceCounters()`). Headless, the replay is ~30% of the main-scene bucket; on the GTX 1060 (20-26 Nov) it was 11-29 ms against a ~14 ms world pass, so the device scenes had more replay groups than these. **The next replay change needs a device Pixel Probe in a fight** showing groups per frame and these same buckets.
+- **Ruled out: classification scans "1.7-2.9 per frame".** Each distinct `Scene` rendered (composite, ink, mist, text scenes, the world) has its own 750 ms timer; at headless 4 fps that is ~2.4 scans a frame, all tiny except the world scene, whose walk is sliced under a 3 ms budget. Frame-rate dependent: at 15 fps the world scan's per-frame share is a quarter of the headless figure.
+- **Ruled out: onboarding preview loops in gameplay.** `onboarding-character-creation-redesign.js:648` (5.4-6.1 ms/frame) and `onboarding-character-creation-weapon-view-fix.js:506` (2.5-3.4 ms/frame) kept running only in the injected-profile test fixture (`window.__hobunjiPlayerProfile` + `HobunjiTitleScreen.start()`, which never dispatches `hobunjiPlayerReady`). After the real creator flow and after a returning player's load both stop (≤ 1 sample, preview canvas gone). Headless fixtures built that way (`test-render-pass-budget-browser.js`, `test-omgurku-*`) carry ~8 ms/frame of preview rendering that players do not; counts are unaffected, times are inflated.
+
+## 29 Nov 2026: static scenery skipped in the PNG-depth and outline passes (headless; pixel-identical)
+
+`js/aux-pass-root-prune.js` (`AuxPassRootPrune`, default on; Settings → Render optimizations → "Skip static scenery in depth and outline passes") hides static-scenery roots (wilderness/terrain chunks, dense wall, batch groups, brick chunks, background scenery) for exactly the PNG-depth pass and the shell/screen outline-mask pass when their cached layer union has nothing on that pass's layer, then restores them. Unions are revalidated round-robin (1,500 nodes per frame); an unseen root or one whose child count changed is drawn (fail open). Main pass, held/x-ray replays and mist are untouched.
+
+- **Pixels:** 0 differing pixels (640x360, prune off vs on in the same JS task, off-vs-off noise 0) in a building interior, town and the Cloud Forest.
+- **PNG-depth pass, 200 renders to a 4x4 target:** town 0.61 → 0.40 ms (nodes visited 2,352 → 357), Cloud Forest 1.33 → 1.25 ms (5,953 → 1,583). Headless saving ~0.1-0.3 ms per frame; small. In the forest most of the remaining visited nodes are in roots outside the static categories (landmarks, totems, plain `Group`s); extending the category list is the next lever.
+- **Not measured:** a device.
+- **Unrelated, seen while testing:** `__hobunjiFurnitureDebug.enterTownDebug()` from a building interior throws `TypeError: Cannot read properties of undefined (reading 'NaN')` in `computeActionButtonsImpl` (`game.js`, via `refreshActionBar` from `enterTown`); the town still loads.
+
+## 28 Nov 2026: architecture comparison and scene census (headless; no code changed)
+
+Full write-up, with the AAA side-by-side and a ranked plan: [`aaa-architecture-comparison.md`](aaa-architecture-comparison.md). Headless, software GL, 640x360, player alone unless noted; counts transfer to a device, times do not.
+
+- **Scene shape.** Town 3,249 nodes (58% hidden at the main pass), Cloud Forest 5,885 nodes (62% hidden at gameplay time, 71% at the main pass). **93-94% of nodes recompute their local matrix every frame**, including the 1,887-node static batch group in town. The Cloud Forest holds 49.9 M triangles across all meshes, 18.4 M in meshes flagged visible, and the main pass submits 0.67 M.
+- **Render scopes toggle ~1,400 nodes per frame in town** (470 hidden at gameplay time, 1,881 at the main pass; Cloud Forest +480).
+- **Armed humanoid cost at this commit** (dev arena, empty vs 12 grunts): ~21 draws, ~20k triangles and ~96 scene nodes per grunt per frame; native renders 10 -> 12. That is 20 Nov's +96 draws per bandit brought down to +21, and still about four submissions of a 5.3k-triangle rig.
+- **CPU shares (26 s windows).** Three.js internals 29-31% of JS time; matrix math 2.4-2.9 ms/frame; `held-object-render-order.js` 1.9-3.4 ms/frame; `zone-prop-render-batches.js` `collect` 1.0 ms/frame; **GC 0.1-0.7%** (ruled out as a steady-state cause).
+- **Low FPS also slows the simulation:** `gameLoop` clamps `dt` to 40 ms, so the simulation runs at ~63% speed at the 15.9 fps device reading and ~26% at 6.5 fps.
+- **Source-verified, not measured:** in r128 `info.render.frame` increments on every `render()` call while `info.autoReset` is true (never changed here), and `skeleton.update()` is gated on it, so skinned meshes rebuild bones once per native render they appear in. Count `Skeleton.prototype.update` calls per frame before acting.
+- **Corrections, same day (direct measurements, headless).** A full `scene.updateMatrixWorld()` is 0.88 ms (town, 3,113 nodes) / 1.43 ms (Cloud Forest, 5,276); freezing every static-category subtree (1,825 / 2,189 nodes, `matrixAutoUpdate = false`) saves **0.11 / 0.12 ms**, so the matrix-freeze idea is not worth its hazard (the existing opt-in `staticWallMatrices` cache is the same idea). A render pass that draws nothing (unused layer, 4x4 target) costs 0.40 ms (3,040 nodes) / 0.43 ms (6,060). The "~1,400 nodes toggled per frame" reading was wrong: the census counts descendants of a hidden root as hidden and the render traversal stops at the root (~13 batch-group roots). `Skeleton.update` ran 827 times in 20 s for 10 skinned meshes in town (~4.8 per mesh per frame): small. The 2.4-2.9 ms of matrix self time in the CPU profile mostly comes from callers other than the scene walk.
+- **Per-grunt numbers above divide by 12 spawn clicks, but not every click leaves a living grunt** (5 of 6, 10 of 12 in one run). Counting `bandit_avatar_group` roots: ~18.5 draws, ~15k triangles, ~103 nodes per living grunt; draws and triangles with grunts swing ~2x between runs, the empty arena (10 renders / 89 draws / 175 nodes) and node counts do not.
+- **What each quality knob buys** (arena + 12 grunts, one captured frame each; single frames are noisy, 264-458 draws across runs): baseline 13 renders / 264 draws; generated outlines off (`__hobunjiFurnitureDebug.setOutlines(false)`) **6 / 179**; `setGeneratedOutlineMode('none')` 11 / 275 (the mask pass goes, little else); player X-ray off 9 / 290; animal X-ray off 11 / 405 (no animals in the arena, so noise); all X-ray off 9 / 269; outlines and all X-ray off **2 / 156**. The governor's order follows this.
+- **Shipped:** `render-quality-governor.js` (frame-time driven tiers, default on), `scripts/test-render-pass-budget-browser.js` (median-of-7 captures; the empty arena is deterministic at 10 renders / 89 draws / 99.7k triangles / 175 nodes, draws with grunts swing ~2x between runs), `GameFeel.setMaxFrameDtMs` (default unchanged). **Not measured on a device:** the governor's effect on frame rate.
+- **Measurement notes.** `performance.getEntriesByType('resource')` stops at 250 entries, so a script count taken from it is wrong (index.html has 469 `<script>` tags). `WorldRenderPipeline.sceneMatrixCensus()` plus `captureFrame()`/`lastCapture()` give nodes, renders, draws and triangles per pass without any harness code.
+
 ## 25 Nov 2026: CPU profile of a 12-bandit arena (headless); `normalizeKey` memoized
 
 Headless, dev arena, 12 grunt bandits, PerfProfiler buckets over ~1,590 frames plus a 120 s CDP CPU profile (500 us sampling). SwiftShader inflates GL time; the JS split carries over, the absolute frame time does not.
