@@ -1811,6 +1811,10 @@
     mushroomVisualDayByMapId.delete(mapId);
     ruinTransitionMaps.delete(mapId);
     sitesByMapId.delete(mapId);
+    if(profile?.source==='independent_cliff'&&wildlifeDeps?.getCurrentArea?.()!==mapId){
+      saveDeps?.discardBuildingScene?.(mapId); // Retired puzzle incarnations must not keep a cached room indefinitely.
+      window.CavernGenerator?.forgetCavernFloor?.(mapId);
+    }
     if (!options.skipSave) persistState(); // Bulk Tothal retirement writes once after the whole set is replaced.
   }
 

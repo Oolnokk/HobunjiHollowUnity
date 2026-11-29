@@ -227,7 +227,7 @@
         reject(error);
       }
     }).then(floorData => {
-      if (useCache) _cavernFloorCache.set(cacheKey, floorData);
+      if (useCache && _asyncCavernFloors.get(cacheKey) === job) _cavernFloorCache.set(cacheKey, floorData); // A retired in-flight carve cannot repopulate the cache.
       _cavernWorkerDebug.completed++;
       _cavernWorkerDebug.lastDurationMs = Math.round(performance.now() - startedAt);
       return floorData;
@@ -737,7 +737,14 @@
     };
   }
 
+  function forgetCavernFloor(mapId) {
+    const prefix=String(mapId)+':'; // Cache keys include the map seed, shape and clearance suffixes.
+    for(const key of _cavernFloorCache.keys()) if(key.startsWith(prefix)) _cavernFloorCache.delete(key);
+    for(const key of _asyncCavernFloors.keys()) if(key.startsWith(prefix)) _asyncCavernFloors.delete(key);
+  }
+
   window.CavernGenerator = {
+    forgetCavernFloor,
     init,
     generateCavernFloor,
     generateCavernFloorAsync,

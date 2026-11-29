@@ -141,6 +141,10 @@ assert(restoredSites.filter(p=>p.mapId!==gate.mapId).every(p=>renewed.some(n=>n.
 const renewalSave=Cave.serialize();
 Cave.restore(renewalSave);
 assert.equal(JSON.stringify(Cave.registerOutdoorPuzzleSites(zone,shelves)),JSON.stringify(renewed),'renewal survives save restore');
+// Restore the original fixture before testing the independent rock-door path below.
+Cave.restore(saved);
+delete shelves.find(s=>s.id===gate.shelf.id).reward;
+Cave.registerOutdoorPuzzleSites(zone,shelves);
 
 function caveMap(id){
   const floor=[];

@@ -660,7 +660,7 @@
     if(!state)return;
     if(previousArea&&previousArea!==area&&!wasInside&&root.CaveSiteSystem?.profileForMapId?.(previousArea)?.zoneId!==area&&
       root.ZonePlateauMesa?.rebuildZoneMesaMeshes&&root.CaveSiteSystem?.renewCompletedOutdoorPuzzles?.(area)){
-      root.ZonePlateauMesa.rebuildZoneMesaMeshes(area); // Existing teardown rebuilds rewards and entrances together only when due.
+      if (!root.ZonePlateauMesa.refreshCliffPuzzleRewards?.(area)) root.ZonePlateauMesa.rebuildZoneMesaMeshes(area); // No terrain regeneration on ordinary renewal.
       return;
     }
     const player=deps?.player,tile=Number(deps?.TILE)||64;

@@ -839,8 +839,6 @@
       }
     }
     const meshes = [];
-    const rewardMeshes = new Map(); // Area-local visibility registry for ore and diggable treasure.
-    rewardMeshesByArea.set(network.area, rewardMeshes);
     if (vertices.length) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
@@ -854,10 +852,18 @@
     }
     // A single instanced cap/ore/chest draw per zone replaces hundreds of
     // separate mesh draw calls on cliff-heavy maps (particularly mobile).
+    const cap = makeMiniCliffRockMesh(THREE, scene, network, rockMaterial || _stoneMaterial, topMaterial);
+    if (cap) meshes.push(cap); // Already generated as one fused mesh across all inverted profiles.
+    return meshes.concat(renderRewards(THREE, scene, network, rockMaterial));
+  }
+  function renderRewards(THREE, scene, network, rockMaterial) {
+    const meshes = []; // Only reward roots are replaced during a shelf reroll.
+    const rewardMeshes = new Map(); // Live reward visibility registry for this zone.
+    rewardMeshesByArea.set(network.area, rewardMeshes);
     const shelves = network.balconies;
     const hidden = new THREE.Matrix4().makeScale(0, 0, 0); // Invisible claimed/unrevealed reward matrix, with no instance list reallocation.
     const makeInstanced = (geometry, material, count, name) => {
-      if (!count) return null;
+      if (!count) { geometry.dispose?.(); return null; }
       const inst = new THREE.InstancedMesh(geometry, material, count);
       inst.name = network.area + '-' + name;
       inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -866,8 +872,6 @@
       scene.add(inst); meshes.push(inst);
       return inst;
     };
-    const cap = makeMiniCliffRockMesh(THREE, scene, network, rockMaterial || _stoneMaterial, topMaterial);
-    if (cap) meshes.push(cap); // Already generated as one fused mesh across all inverted profiles.
     const ores = shelves.filter(s => s.reward === 'oreRock' && !s.puzzleCavePortal); // Keep ore away from puzzle-cave entrances.
     const chests = shelves.filter(s => s.reward === 'buriedTreasure' && !s.puzzleCavePortal); // Herbs must not turn into buried chests.
     const naturalRock = ores.length ? globalThis.TerrainGeometry?.buildRockTileGeo?.(0, 0)?.stoneGeo : null; // Same modeled mound as farm/zone loose rocks.
@@ -952,10 +956,11 @@
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere?.(); // Correct frustum culling across discontiguous balcony instances.
     }
+    for (const mesh of meshes) mesh.userData.cliffRewardMesh = true; // Preserve terrain and holds during renewal.
     return meshes;
   }
   return Object.freeze({
-    build, forGrid, verifyReachability, componentAt, crossing, toward, findIntentionalDrop, nextHop, shelfContains, shelfClearanceAt, shelfAt, highestBelow, render, overlapsClimb,
+    build, forGrid, verifyReachability, componentAt, crossing, toward, findIntentionalDrop, nextHop, shelfContains, shelfClearanceAt, shelfAt, highestBelow, render, renderRewards, overlapsClimb,
     getRewardState, herbRewardMesh, senseTargets, setRewardStage, resetReward, serializeRewards, restoreRewards, releaseArea,
     forArea: area => activeByArea.get(area) || null,
     debugSnapshot: () => ({ ...debug, areas: [...activeByArea.entries()].map(([area,n]) => ({
