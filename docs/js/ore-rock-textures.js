@@ -67,12 +67,9 @@
     const cacheKey = faceted ? 'faceted:' + key : key;
     if (materials.has(cacheKey)) return materials.get(cacheKey);
     const textureOptions = faceted ? setFacetTextureOptions : setOriginalTextureOptions;
-    // Faceted rocks are unlit like the cliffs: each face shows the PNG's own
-    // drawn shading and border at the same brightness from any side, so the
-    // faces read through their inked edges rather than through lighting.
-    const material = faceted
-      ? new THREE.MeshBasicMaterial({ color: 0xffffff, map: facetStone(THREE) })
-      : new THREE.MeshStandardMaterial({ color: 0xffffff, map: baseStone(THREE), roughness: 0.94 }); // Original lit metal-like rock treatment, before the stone-island redesign.
+    // Both UV modes use the PNG's baked shading and the world darkness compositor.
+    // Keep the original continuous-UV ore recoloring, but never multiply it by scene lights.
+    const material = new THREE.MeshBasicMaterial({ color: 0xffffff, map: faceted ? facetStone(THREE) : baseStone(THREE) });
     material.userData.sharedOreRockMaterial = true; // Removing one cave rock must not dispose shared resources.
     if (faceted) material.userData.facetedRockMaterial = true;
     materials.set(cacheKey, material);
