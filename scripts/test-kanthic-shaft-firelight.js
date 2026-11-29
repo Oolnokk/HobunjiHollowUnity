@@ -129,6 +129,19 @@ maskDraws.length=0;
 const beforeUpperStory=visibleResult.drawn+1; // The diagnostics count all masks in this instrumented redraw, even when the next source is culled.
 assert.equal(fakeWindow.__probeRuinMasks([above],drawingDeps).drawn,beforeUpperStory,'a lit upper-story goal does not shine through lower floors');
 
+// Multiple culled fixtures must share the floor sample without changing diagnostics.
+{
+  const before=fakeWindow.CloudForestFog.getDebugState().kanthicFirelight;
+  let floorReads=0; // Count the actual injected getter, not wall-clock timing.
+  drawingDeps.getPlayerWorldY=()=>{floorReads++;return 0;};
+  const after=fakeWindow.__probeRuinMasks([above,{...above,active:false},{...above,floorY:20}],drawingDeps);
+  assert.equal(floorReads,1,'one floor sample for multiple eligible static lights');
+  assert.equal(after.sources-before.sources,3);
+  assert.equal(after.lit-before.lit,2);
+  assert.equal(after.drawn,before.drawn,'all upper-story lights remain culled');
+  drawingDeps.getPlayerWorldY=()=>0;
+}
+
 // Real tagged brazier sources emit only near the player in Kanthic, regardless of their original room-wide radius.
 let theme='kanthic';fakeWindow.DevRandomRuinLichThemes={activeTheme:()=>theme};
 const tagged={...source,flameAnchor:{},floorTolerance:1.2,roomBound:true};
