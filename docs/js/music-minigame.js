@@ -551,6 +551,8 @@
     window.EquipmentPanel?.ensureStarterFlute?.(); // Existing saved characters receive their one-time flute before the first music session.
     const instrumentKey = deps.getEquippedInstrument?.(); // Both instrument modes use the currently assigned slot item.
     if (!instrumentKey) { deps.showToast?.('Equip an instrument in your gear before playing.',false); return false; }
+    window.SocialActionWheel?.stopDance?.('instrument'); // Both menu paths release any previous dance pose before taking instrument ownership.
+    const initialMode = !proposedEcho && options?.initialMode === 'performance' ? 'performance' : 'puzzle'; // Callers choose the opening mode; ruin echoes and unspecified callers stay in Puzzle.
     playerSession = {
       active:true,mode:'puzzle',instrumentMode:'initializing',area:deps.getCurrentArea(),
       instrumentKey:instrumentKey,instrumentItem:{key:instrumentKey},
@@ -563,7 +565,7 @@
     window.Combat?.input?.abortAllPresses?.(); // Cancel a weapon hold already underway, without turning its release into an attack.
     overlayEl.classList.add('open');
     if (modeBtnEl) { modeBtnEl.disabled = !!proposedEcho; modeBtnEl.hidden = !!proposedEcho; } // Ruin echoes use puzzle-only controls; restore the performance switch on close.
-    switchInstrumentMode('puzzle'); // Puzzle is always the default.
+    switchInstrumentMode(initialMode); // Initialize directly, without loading or claiming the other mode first.
     startModeToggle();
     if (instrumentKey === 'flute') window.KurrayaInstrument?.beginFlute?.(); // A flute session has its own mouth-held gameplay animation.
     else if (instrumentKey === 'kurraya') window.KurrayaInstrument?.beginPlayerKurraya?.(); // Enables player-only plucking-hand animation; NPCs have their own note clocks.
