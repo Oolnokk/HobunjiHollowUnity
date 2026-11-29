@@ -113,7 +113,7 @@
   function randomPick(list) {
     return list[Math.min(list.length - 1, Math.floor((deps?.random?.() ?? Math.random()) * list.length))];
   }
-  function eligibleBarterRewardPools(favorGain, held, spent = 1) {
+  function eligibleBarterRewardPools(favorGain, held, spent = 1, receivingTribe = null) {
     const tuning = barterTuning(); // One eligibility calculation serves both ordinary random gifts and paid targeted pool selection.
     const pools = deps?.getPorakanekiRewardPools?.() || {};
     const rank = favorGain >= tuning.largeFavor ? 3 : favorGain >= tuning.mediumFavor ? 2 : 1;
@@ -123,6 +123,10 @@
     const unique = (Array.isArray(tuning.uniqueRewards) ? tuning.uniqueRewards : []).filter(entry =>
       favorGain >= Math.max(Number(tuning.uniqueFavor) || 10, Number(entry.minFavor) || 0)
       && (entry.trinketId ? !!window.TrinketSystem?.DEFINITIONS?.[entry.trinketId] : capacity(entry.itemKey, 1)));
+    if (receivingTribe === 'porakaneki' && rank === 3 && favorGain >= (Number(tuning.uniqueFavor) || 10)
+      && window.HarlyaoRelics?.canPreparePorakanekiClub?.()) {
+      unique.push({ porakanekiClub: true }); // Repeatable unique weapon reward, only from the Porakaneki high-tier pool.
+    }
     const animals = (pools.animals || []).filter(entry => capacity(entry.itemKey, 1));
     const bundles = ['herbs', 'fish', 'meat'].map(type => ({
       type, keys: [...new Set(pools[type] || [])].filter(key => capacity(key, quantity)),
@@ -130,8 +134,8 @@
     return { tuning, rank, quantity, unique, animals, bundles };
   }
 
-  function availableBarterCategories(favorGain, held, spent = 1) {
-    const options = eligibleBarterRewardPools(favorGain, held, spent); // Menu shows only real regional pools that can currently pay out.
+  function availableBarterCategories(favorGain, held, spent = 1, receivingTribe = held?.key === 'omgurkuHorn' ? 'porakaneki' : null) {
+    const options = eligibleBarterRewardPools(favorGain, held, spent, receivingTribe); // Menu shows only real regional pools that can currently pay out.
     return BARTER_CATEGORIES.filter(category => {
       if (category.id === 'unique') return options.unique.length > 0;
       if (category.id === 'animals') return options.animals.length > 0 && typeof window.CreatureGenetics?.makeRareGiftGenotype === 'function';
@@ -139,11 +143,18 @@
     });
   }
 
-  function rollBarterReward(favorGain, held, spent = 1, category = null) {
-    const { tuning, rank, quantity, unique, animals, bundles } = eligibleBarterRewardPools(favorGain, held, spent);
+  function rollBarterReward(favorGain, held, spent = 1, category = null, receivingTribe = held?.key === 'omgurkuHorn' ? 'porakaneki' : null) {
+    const { tuning, rank, quantity, unique, animals, bundles } = eligibleBarterRewardPools(favorGain, held, spent, receivingTribe);
     if (category != null && !BARTER_CATEGORIES.some(entry => entry.id === category)) return null; // Never silently substitute a random pool for an invalid paid request.
     if (category === 'unique' || (category == null && unique.length && (deps?.random?.() ?? Math.random()) < tuning.uniqueChance)) {
-      return unique.length ? { ...randomPick(unique), quantity: 1, type: 'unique', rank } : null;
+      if (!unique.length) return null;
+      const selected = randomPick(unique); // Select the pool entry before minting a unique weapon key.
+      if (selected.porakanekiClub) {
+        const itemKey = window.HarlyaoRelics?.preparePorakanekiClub?.();
+        if (!itemKey || !deps.getItemDefs()[itemKey] || (Number(deps.inventory[itemKey]) || 0) >= (deps.getInventoryMax?.(itemKey) ?? 1)) return null; // Failed preparation must not spend trophies or the daily gift.
+        return { itemKey, quantity: 1, type: 'unique', rank };
+      }
+      return { ...selected, quantity: 1, type: 'unique', rank };
     }
     if (category === 'animals' || (category == null && animals.length
       && (!bundles.length || (deps?.random?.() ?? Math.random()) < tuning.animalChance))) {
@@ -518,7 +529,7 @@
     const favorId = TRIBE_CHIEFS[receivingTribe];
     const rivalId = TRIBE_CHIEFS[Object.keys(TRIBE_CHIEFS).find(id => id !== receivingTribe)];
     const favorEquivalent = barterFavorForTier(rank); // The same existing regional/animal/unique reward rolls as ordinary gifts.
-    const reward = paysReward ? rollBarterReward(favorEquivalent, held, cost, category) : null;
+    const reward = paysReward ? rollBarterReward(favorEquivalent, held, cost, category, receivingTribe) : null;
     if (paysReward && !reward) {
       deps.showToast?.(category ? 'The selected gift category has no available return. Check inventory space or choose another pool.' : 'Make room for the return gift before spending trophies.', false);
       return false;
@@ -583,7 +594,7 @@
       const random = `<button type="button" data-trophy-tier="${tier.rank}" ${tier.rank === 1 ? 'data-ctrl-default' : ''} ${randomAvailable ? '' : 'disabled'} style="min-height:52px;padding:9px 12px;border:1px solid #bcae83;border-radius:8px;background:#30483d;color:white;font:inherit;text-align:left;opacity:${randomAvailable ? '1' : '.45'}"><strong>${tier.label} · random pool · ${tier.cost}× ${esc(trophy.label)}</strong><span style="display:block;font-size:13px;margin-top:3px">${tier.quantity} resource items or a chance at an animal${tier.rank === 3 ? ' / unique gift' : ''}</span></button>`;
       const bonusCost = trophyPurchaseCost(tier, 'herbs'); // Every pool in a reward tier has the same 2/3/4 trophy targeting surcharge.
       const categories = tradingRank >= tier.rank
-        ? availableBarterCategories(barterFavorForTier(tier.rank), held, bonusCost) : [];
+        ? availableBarterCategories(barterFavorForTier(tier.rank), held, bonusCost, tribeOf(walker)) : [];
       const targeted = tradingRank < tier.rank
         ? `<p style="margin:5px 0 0;font-size:12px;color:#b8c8b9">Targeted ${tier.label.toLowerCase()} pool unlocks at tribal rank ${tier.rank}.</p>`
         : categories.length ? `<div data-ctrl-group style="display:flex;flex-wrap:wrap;gap:6px;padding-top:8px"><div style="width:100%;font-size:13px">Choose a category · ${bonusCost} trophies total (+${tier.rank + 1}):</div>${categories.map(category => `<button type="button" data-trophy-tier="${tier.rank}" data-trophy-category="${category.id}" ${count >= bonusCost ? '' : 'disabled'} style="min-height:44px;padding:8px 10px;border:1px solid #91a892;border-radius:7px;background:#24443a;color:white;font:inherit;opacity:${count >= bonusCost ? '1' : '.45'}">${esc(category.label)}</button>`).join('')}</div>`
@@ -622,7 +633,7 @@
 
     const favorGain = Math.round(evaluation.favorDelta * (window.NpcFavorBalance?.activeGiftQualityMultiplier?.() ?? 1) * (window.FestivalSystem?.giftMultiplier?.() || 1) * (evaluation.favorDelta > 0 ? (window.AlchemySystem?.getPositiveFavorMultiplier?.() || 1) * (window.FestivalSystem?.blessingMultiplier?.('goodwill') || 1) * (window.NpcFavorBalance?.gainMultiplierForNpc?.(npcId) || 1) : 1) * 10000) / 10000; // Mirrors DialogueContent's actual favor gain, including existing positive-favor buffs.
     const tribe = tribeOf(walker); // Both tribes barter a return gift for presents.
-    const barterReward = tribe ? rollBarterReward(favorGain, held) : null; // Preflight the promised return before consuming anything.
+    const barterReward = tribe ? rollBarterReward(favorGain, held, 1, null, tribe) : null; // Preflight the promised return before consuming anything.
     if (tribe && !barterReward) { deps.showToast?.(`Make room for a ${TRIBE_LABELS[tribe]} return gift.`, false); return false; }
 
     let kept = true;
