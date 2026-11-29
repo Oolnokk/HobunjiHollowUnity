@@ -25,18 +25,18 @@
   }
 
   if (!window.HobunjiGrehlrHeadRigCorrection || Number(window.HobunjiGrehlrHeadRigCorrection.version) < 10) {
-    if (!parserLoad('js/grehlr-head-rig-correction.js?v=20261118GrehlrCorr10', 'grehlr-head-rig-correction')) {
-      lateLoad('js/grehlr-head-rig-correction.js?v=20261118GrehlrCorr10', 'grehlr-head-rig-correction');
+    if (!parserLoad('js/grehlr-head-rig-correction.js?v=20261129grehlrRefined2', 'grehlr-head-rig-correction')) {
+      lateLoad('js/grehlr-head-rig-correction.js?v=20261129grehlrRefined2', 'grehlr-head-rig-correction');
     }
   }
   if (window.HobunjiAuthoredAnimalHeadRigs?.version !== '2026-11-26-ten-authored-rigs1') {
-    if (!parserLoad('js/animal-head-rig-authored.js?v=20261126pingdortHead1', 'animal-head-rig-authored')) {
-      lateLoad('js/animal-head-rig-authored.js?v=20261126pingdortHead1', 'animal-head-rig-authored');
+    if (!parserLoad('js/animal-head-rig-authored.js?v=20261129grehlrRefined2', 'animal-head-rig-authored')) {
+      lateLoad('js/animal-head-rig-authored.js?v=20261129grehlrRefined2', 'animal-head-rig-authored');
     }
   }
   if (!window.HobunjiShoulderSplineProfiles || Number(window.HobunjiShoulderSplineProfiles.version) < 5) {
-    if (!parserLoad('js/animal-shoulder-spline-profiles.js?v=20261115groundRoster5', 'animal-shoulder-spline-profiles')) {
-      lateLoad('js/animal-shoulder-spline-profiles.js?v=20261115groundRoster5', 'animal-shoulder-spline-profiles');
+    if (!parserLoad('js/animal-shoulder-spline-profiles.js?v=20261129grehlrPuktuk1', 'animal-shoulder-spline-profiles')) {
+      lateLoad('js/animal-shoulder-spline-profiles.js?v=20261129grehlrPuktuk1', 'animal-shoulder-spline-profiles');
     }
   }
   if (!window.AnimalShoulderSpline || Number(window.AnimalShoulderSpline.version) < 10) {

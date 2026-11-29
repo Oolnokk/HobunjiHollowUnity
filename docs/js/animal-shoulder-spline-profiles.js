@@ -48,8 +48,14 @@
   }
   function deepClone(value) { return value == null ? value : JSON.parse(JSON.stringify(value)); }
 
-  function defaultShoulderRest() {
-    const authored = window.HobunjiGrehlrHeadRigCorrection?.authored?.shoulderRest;
+  // Preserve the old generic fallback curve; changing Grehlr must not reshape unpainted species.
+  const LEGACY_GENERIC_SHOULDER = Object.freeze({"enabled":true,"useSpline":true,"useRun1":false,"splitFrame":true,"splitRightUsesIdle":false,"frameShiftX":0.55,"followFrameShiftX":true,"beforePoints":[{"x":0.4625794930295689,"y":0.5463868424105978},{"x":0.5538161886357519,"y":0.5507710342403657},{"x":0.6450528842419347,"y":0.5551552260701335},{"x":0.7362895798481177,"y":0.5595394178999014},{"x":0.8275262754543007,"y":0.5639236097296693},{"x":0.9187629710604835,"y":0.568307801559437},{"x":1.0099996666666664,"y":0.572691993389205}],"afterPoints":[{"x":0.4625794930295689,"y":0.5463868424105978},{"x":0.45273197437284163,"y":0.4900334842987353},{"x":0.5514465295970908,"y":0.6531468078931923},{"x":0.5291661710343062,"y":0.7196699260160628},{"x":0.46590469124098366,"y":0.7637089938841506},{"x":0.3783945445138369,"y":0.7677857424363619},{"x":0.28986559587202887,"y":0.7251297737999658}],"separatorRotationDeg":0,"separatorAspect":1.3333333333333333});
+  function defaultShoulderRest(kind) {
+    if (canonicalKind(kind) === 'grehlr') {
+      const rest = window.HobunjiAuthoredAnimalHeadRigs?.get?.('grehlr')?.shoulderRest || window.HobunjiGrehlrHeadRigCorrection?.authored?.shoulderRest;
+      if (rest) return deepClone(rest);
+    }
+    const authored = window.HobunjiGrehlrHeadRigCorrection?.authored?.shoulderRest ? LEGACY_GENERIC_SHOULDER : null;
     const normalized = window.AnimalShoulderSpline?.normalizeRest?.({ shoulderRest: authored });
     if (normalized) {
       const rest = {
@@ -97,7 +103,7 @@
     const canonical = canonicalKind(kind);
     if (!SPECIES_SET.has(canonical)) return rawRig || null;
     const rig = deepClone(rawRig || bodyOnlyRig());
-    if (!rig.shoulderRest) rig.shoulderRest = defaultShoulderRest();
+    if (!rawRig?.shoulderRest) rig.shoulderRest = defaultShoulderRest(canonical);
     return rig;
   }
   function resolveForKind(kind) {
@@ -107,7 +113,7 @@
     if (previewRig) return withDefaultShoulder(canonical, previewRig);
     const committed = previousHeadRigForKind?.(canonical) || renderer?.ANIMAL_HEAD_RIGS?.[canonical] || null;
     if (committed) return withDefaultShoulder(canonical, committed);
-    return SPECIES_SET.has(canonical) ? bodyOnlyRig() : null;
+    return SPECIES_SET.has(canonical) ? withDefaultShoulder(canonical, null) : null;
   }
   function resolveForOptions(options = {}, spriteUrl = '') {
     const kind = kindFromOptions(options, spriteUrl), direct = options?.headRig || options?.animal?.headRig || null;
@@ -120,7 +126,7 @@
     renderer.__shoulderSplineProfilesInstalled = true;
     for (const kind of ['grehlr', 'gar-wolf', 'dabinggi-hound', 'puktuk']) {
       const rig = renderer.ANIMAL_HEAD_RIGS?.[kind];
-      if (rig && !rig.shoulderRest) rig.shoulderRest = defaultShoulderRest();
+      if (rig && !rig.shoulderRest) rig.shoulderRest = defaultShoulderRest(kind);
     }
     return true;
   }
