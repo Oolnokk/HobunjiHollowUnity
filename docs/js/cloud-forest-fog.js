@@ -1090,13 +1090,14 @@
   }
   function drawRuinTraditionLightMasks(lights = window.DevRandomRuinLichThemes?.lightSources?.() || []) { // Existing Hronal/Tothal sources and Kanthic fixture sources share one compositing path.
     ruinFireMaskStats.sources+=lights.length;
-    ruinFireMaskStats.lit+=lights.filter(light=>light.active!==false).length; // Multiple fixture owners contribute to the same overlay draw.
     if (!lights.length) return;
     const ctx = lightingDeps.lctx;
     const visible = []; // Kept for the second coloured-glow pass, so project each source just once.
     const kanthic=isKanthicGlyphArea();
+    let playerY; // Sample the player's floor once for all non-cinematic sources in this synchronous draw.
     for (const source of lights) {
       if (source.active === false) continue; // Ignition still owns whether a fixture emits.
+      ruinFireMaskStats.lit++; // Count active fixtures during the existing traversal instead of allocating a filtered array.
       const brazier=kanthic&&!!source.flameAnchor; // Other room rewards, portable lanterns, rope torches and boss reveals retain their own light policy.
       let light=source, proximity=1; // The original light record remains immutable to other consumers.
       const cinematicReveal=activeKanthicRevealLight(source); // Its actual camera, not the player's previous floor or room, owns the temporary reveal.
@@ -1113,7 +1114,7 @@
         // The continuous 3D proximity fade already rejects distant stories. Do
         // not apply the old hard floorTolerance cutoff to a nearby brazier.
       }else if(!cinematicReveal){
-        const playerY=Number(lightingDeps.getPlayerWorldY?.());
+        playerY ??= Number(lightingDeps.getPlayerWorldY?.());
         const floorTolerance=Number.isFinite(light.floorTolerance)?light.floorTolerance:10;
         if(Number.isFinite(light.floorY)&&Number.isFinite(playerY)&&Math.abs(light.floorY-playerY)>floorTolerance)continue;
       }
@@ -1129,12 +1130,13 @@
       visible.push({light,brazier,center:projected.center,radius:projected.radius,transmission:transmission*projected.coverage*proximity,shadows:ruinShadowPolygons(light,radiusTiles)});
     }
     ruinFireMaskStats.projected+=visible.length; // Count sources actually in view across all fixture owners.
+    const enclosed=visible.length>0&&enclosedLightingArea(lightingDeps.getCurrentArea()); // Both gradient passes share this area policy.
     ctx.globalCompositeOperation = 'destination-out';
     for (const {light,brazier,center,radius,transmission,shadows} of visible) {
       const strength = (brazier?Math.min(.72,light.strength):light.strength) * transmission;
       const grad = ctx.createRadialGradient(center.x,center.y,0,center.x,center.y,radius);
       grad.addColorStop(0,'rgba(0,0,0,'+strength+')');
-      if (enclosedLightingArea(lightingDeps.getCurrentArea())) addInteriorFalloffStops(grad,strength);
+      if (enclosed) addInteriorFalloffStops(grad,strength);
       else grad.addColorStop(.42,'rgba(0,0,0,'+(strength*.42)+')');
       grad.addColorStop(1,'rgba(0,0,0,0)'); // Special-ruin light now shares the enclosed-room eased edge.
       ctx.fillStyle=grad;
@@ -1147,7 +1149,7 @@
       const grad=ctx.createRadialGradient(center.x,center.y,0,center.x,center.y,radius);
       const glowStrength = (light.doorRune?.07:.18) * transmission; // Great Door illumination is intentionally subtle.
       grad.addColorStop(0,'rgba('+r+','+g+','+b+','+glowStrength+')');
-      if (enclosedLightingArea(lightingDeps.getCurrentArea())) {
+      if (enclosed) {
         grad.addColorStop(.36,'rgba('+r+','+g+','+b+','+(glowStrength*.82)+')');
         grad.addColorStop(.72,'rgba('+r+','+g+','+b+','+(glowStrength*.32)+')');
       } else grad.addColorStop(.35,'rgba('+r+','+g+','+b+','+(.065*transmission)+')');
