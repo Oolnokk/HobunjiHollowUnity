@@ -682,6 +682,15 @@
     }
     return !scene; // Legacy standalone fixture/preview has no scene supplied.
   }
+  // Mist helpers are prepared before the scoped color draw. Predict only
+  // the exact participating meshes, without toggling any live depth flags.
+  function willDeferShoulderDepth(mesh,scene) {
+    const state=shoulderPetPresentation,avatar=state?.pet?.avatarRef;
+    if(!mesh || !state?.geometricDepth || !visibleInPairedScene(avatar?.group,scene) ||
+      !(visibleInPairedScene(state.frontMesh,scene)||visibleInPairedScene(state.backMesh,scene)))return false;
+    return mesh===state.frontMesh || mesh===state.backMesh || mesh===avatar.frontPlane || mesh===avatar.backPlane ||
+      (mesh.parent===avatar.group && mesh.userData?.hobunjiShoulderSplitOverlay===true);
+  }
   function syncShoulderPetLayering(camera,scene=null) {
     const state = shoulderPetPresentation;
     if (!state) return;
@@ -698,7 +707,7 @@
       releaseShoulderColorState(state);
       if(state.pet?.avatarRef?.group?.userData)delete state.pet.avatarRef.group.userData.hobunjiShoulderPetLayering;
       lastShoulderPetDecision = state.geometricDepth
-        ? { active: !!state.pet, mode: 'geometric-depth', xrayEnabled: false }
+        ? { active: false, mode: 'geometric-depth', xrayEnabled: false }
         : { active: false, mode: 'owner-portrait-stages' };
       return;
     }
@@ -4164,6 +4173,7 @@
     markGroundMesh,
     SHOULDER_PET_RENDER_ORDERS,
     setShoulderPetLayering,
+    willDeferShoulderDepth, // Mist preflight only; no state mutation or additional scene pass.
     scanScene,
     // Existing add hooks cover topology; semantic writers can request a targeted
     // reclassification after in-place changes to tags, layers or materials.
