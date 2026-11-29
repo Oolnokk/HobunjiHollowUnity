@@ -102,6 +102,7 @@ const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve()
     extraWet: 0.05, volume: 0.5, getOffsetS: () => offset,
     onStarted(send) { observedSend = send; } });
   offset = 0.4;
+  live.setVolume(0.25); // The owner can move before the real wet buffer is ready.
   resolveWetFetch({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(16)) });
   await flush();
   assert.equal(observedSend?.profile.preset, 'cavern');
@@ -110,6 +111,11 @@ const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve()
   assert.equal(starts[0].offset, 0.4, 'live wet source uses current rather than requested native offset');
   assert.equal(starts[0].source.playbackRate.value, 1.25, 'reflected audio retains the dry size pitch');
   assert.equal(R.debugSnapshot().activeWetSources, 1, 'stale wet handle releases itself');
+  assert.equal(observedSend.send.gain.value, .25 * observedSend.wet, 'first wet sample uses the latest volume');
+  live.setVolume(0);
+  assert.equal(observedSend.send.gain.value, 0, 'moving out of range stops fresh wet input');
+  live.setVolume(.75);
+  assert.equal(observedSend.send.gain.value, .75 * observedSend.wet, 'moving back updates only the owned wet gain');
   const bus = graphNodes.find(node => node.kind === 'convolver');
   assert(bus?.buffer, 'the shared cavern impulse exists');
   live.stop();

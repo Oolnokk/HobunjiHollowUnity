@@ -194,7 +194,20 @@ const bird = id => ({ id, creatureKey: 'skeeri-large', areaId: 'forest', x: 32, 
   audio.stopWingflapSfx(distant);
   W.SCRATCHBONES_CONFIG.game.audio.environmentalReverb.enabled = false;
   clockMs += 110;
-  assert.equal(audio.playWingflapSfx(bird('dry')), true, 'reverb disabled must not silence dry wingbeats');
+  const dry = bird('dry'); // Retain exact actor identity to stop its owned audio lease.
+  assert.equal(audio.playWingflapSfx(dry), true, 'reverb disabled must not silence dry wingbeats');
   assert.equal(audio.wingflapSfxDebugSnapshot().last.wetRoute, 'none');
+  // A decoded mono-only context must not lose moving distance gain merely because panners are unavailable.
+  audio.stopWingflapSfx(dry);
+  FakeAudioContext.prototype.createPanner = undefined;
+  clockMs += 110;
+  const mono = { ...bird('mono'), x: 32 * 20 };
+  assert.equal(audio.playWingflapSfx(mono), true);
+  const monoGain = sources.at(-1).links[0];
+  assert(Math.abs(monoGain.gain.value - .3) < 1e-8);
+  mono.x = 32 * 40;
+  updateDirectional({ timestamp: clockMs });
+  assert.equal(monoGain.gain.value, 0, 'decoded mono fallback follows moving linear gain');
+  audio.stopWingflapSfx(mono);
   console.log('Wingflap decoded HRTF: strict voice cap, real environmental reverb, natural echo tail, glide stop and mute PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });
