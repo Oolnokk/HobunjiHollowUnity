@@ -176,12 +176,14 @@ walk: timed directly, one full `scene.updateMatrixWorld()` is 0.88 ms (town) and
    264-458 draws frame to frame). `RENDER_BUDGET_REPORT_ONLY=1` prints medians to retune.
 3. **Frame-time governor: shipped.** `docs/js/render-quality-governor.js`, default on, Settings
    → Render optimizations → "Adaptive render quality". Under sustained load (window mean above
-   42 ms) it lowers animal X-ray replays, then generated outlines, then the player's X-ray, one
+   42 ms) it lowers animal X-ray replays, then the player's X-ray, one
    per ~3 s, keeps a tier only if it cut the frame time by 5% (otherwise reverts and blocks it
-   for 2 minutes), and restores with exponential backoff. Chosen from the arena measurement:
-   outlines off 13 -> 6 native renders and 264 -> 179 draws; all X-ray replays off as well
-   13 -> 2 renders. It never persists anything and reads the player's Settings checkboxes back
-   on restore.
+   for 2 minutes), and restores with exponential backoff. The original governor also lowered
+   generated outlines; that tier was removed after it made the intended depth ink disappear
+   during play. Historical arena measurements (outlines off 13 -> 6 native renders, 264 -> 179
+   draws; all X-ray replays off as well 13 -> 2 renders) are not a license to sacrifice the art
+   direction. The governor never persists anything and reads the player's X-ray Settings
+   checkboxes back on restore. Depth outlines are controlled by the player, not frame time.
 4. **dt cap: a lever, not a change.** `GameFeel.setMaxFrameDtMs(100)` (stored as
    `hobunjiMaxFrameDtMs`, 25-250 ms, default 40 ms unchanged) makes the simulation real-time
    down to 10 fps. A fixed-step loop would need `gameLoop` split into simulation and
