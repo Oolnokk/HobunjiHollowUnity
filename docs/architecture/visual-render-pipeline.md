@@ -64,7 +64,9 @@ replays (`WorldRenderPipeline.captureFrame()` shows the exact list).
 
 ### Shoulder-pet paired color ordering
 
-Gameplay retains the geometric yaw restrictions and exact authored shoulder grip. The final post-head composer hook resolves the stored relative pet heading against the actual drawn neck/body frame; the differential positional blend is disabled during this trial. In the base world draw only, the active pet's portrait cards and the owner's front/back PNGs (including actual auxiliary/overflow and carried-burden rear replacements) share directional color stages. These materials retain depth testing but temporarily disable depth writes to each other; exact original flags are restored before later outline, mist, and gameplay processing. This mode does not enable any global actor replay category. Mist preflight reads the same bounded set of pending paired meshes and reuses the existing colorless order-889 depth helpers, creating missing auxiliary helpers only in active mist. The ordinary PNG depth pass still writes silhouette depth for outlines. Pair ordering is not a general per-fragment ownership stencil: transparent objects and outlines-off depth outside mist require live visual verification. No extra visible outline is added to authored PNG art.
+The shoulder pet stays upright with its grip on the authored perch. It switches between two poses 180° apart, with independent head glances. The existing post-head composer hook pins the grip and resolves the heading against the final owner pose in the same frame. Both poses keep the original directional coverage: viewed from the front, the inward pet covers the owner portrait and the outward pet peeks out from behind it. The rear view reverses that order.
+
+The base world draw sorts just the owner and pet as a pair, including their actual auxiliary and split cards. Paired color writes test against scene depth. The draw temporarily suppresses depth writes within the pair and restores the original material flags before the existing PNG outline-occlusion and mist depth work. Actor X-ray categories and terrain replays are independent of shoulder-pet coverage.
 
 ## 2. The owners
 

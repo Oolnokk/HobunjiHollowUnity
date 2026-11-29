@@ -18,8 +18,6 @@ assert.match(game, /function updatePetLayering\(active, pet\)[\s\S]*?HeldObjectR
   'gameplay delegates player/pet visual decisions to the shared compositor');
 assert.doesNotMatch(game, /function _setLayerDepthWrite\(/, 'gameplay no longer writes shoulder-pet depth independently');
 assert.doesNotMatch(game, /function _setPlayerBodyRenderOrder\(/, 'gameplay no longer reorders shoulder-pet portraits independently');
-assert.match(render, /if \(baseWorldPass\) \{[^}]*syncShoulderPetLayering\(camera,scene\)/,
-  'the compositor restores its shared policy immediately before a real world draw');
 assert.match(render, /const needsOwnerMask = held\.some\(isPortraitMaskedGear\)/,
   'held owners still receive front-art masks in scenes with no nearby ground/water');
 assert.match(render, /frontPortraitMaskReason: lastFrontPortraitMaskReason/,
@@ -506,7 +504,7 @@ assert.equal(api.state.active, true, 're-enabling restores layering without deta
 
 // Gameplay's paired color stack remains active without animal replay.
 actorXrayEnabled.animals=false;
-api.setShoulderPetLayering(pet,front,back,front.material,back.material,{geometricDepth:true});
+api.setShoulderPetLayering(pet,front,back,front.material,back.material,{pairedDepth:true});
 assert.equal(front.material.depthWrite,true,'gameplay update does not change depth state before rendering');
 for(const inward of [false,true]){
   pet.__hobunjiShoulderFacingInward=inward;
@@ -521,7 +519,7 @@ for(const inward of [false,true]){
     assert.equal(api.state.backForeground,!inward);
     assert.equal(masks.has(pet.avatarRef.frontPlane),false);
     assert.equal(masks.has(pet.avatarRef.backPlane),false);
-    api.releaseShoulderColorState({geometricDepth:true},true);
+    api.releaseShoulderColorState({pairedDepth:true},true);
     assert.equal(front.material.depthWrite,true,'ordinary depth restored for later passes');
     assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
     assert.equal(pet.avatarRef.splitFront.material.depthWrite,true);
@@ -537,7 +535,7 @@ assert.equal(liveFront.depthWrite,false,'current material gets the paired rule')
 assert.equal(staleFront.depthWrite,true,'obsolete material stays untouched');
 const unrelatedHat=makeMesh('player_avatar_front_hat_xray_plane');
 assert.equal(api.shoulderPetDrawFace({object:unrelatedHat,material:unrelatedHat.material}),null,'a foreign actor cannot join the pair just by sharing a mesh name');
-api.releaseShoulderColorState({geometricDepth:true},true);
+api.releaseShoulderColorState({pairedDepth:true},true);
 assert.equal(liveFront.depthWrite,true);
 // A different Three Group must not override the directional stage, even
 // when the owner is skinned and there is no second ranked NPC.
@@ -580,7 +578,7 @@ for(const manual of [false,true])for(const ranked of [false,true]){
     }
   });
 }
-ownerRoot.renderOrder=0;api.releaseShoulderColorState({geometricDepth:true},true);
+ownerRoot.renderOrder=0;api.releaseShoulderColorState({pairedDepth:true},true);
 // A preview scene or hidden ancestor cannot acquire the gameplay pair.
 const activeScene={isScene:true},foreignScene={isScene:true};
 ownerRoot.parent=activeScene;pet.avatarRef.group.parent=activeScene;
@@ -605,7 +603,7 @@ assert.equal(front.material.depthWrite,true);
 ownerRoot.visible=true;
 api.syncShoulderPetLayering(view(true),activeScene);
 assert.equal(front.material.depthWrite,false);
-api.releaseShoulderColorState({geometricDepth:true},true);
+api.releaseShoulderColorState({pairedDepth:true},true);
 assert.equal(overflow.material.depthWrite,true);assert.equal(rearReplacement.material.depthWrite,true);
 delete windowStub.PNGPlaneAvatar;delete ownerRoot.userData;ownerRoot.children.pop();delete rearReplacement.parent;
 delete ownerRoot.parent;delete pet.avatarRef.group.parent;
@@ -615,14 +613,21 @@ const wrapperStart=render.indexOf('  function wrappedRender(scene, camera)');
 const wrapperEnd=render.indexOf('  wrappedRender.__hobunjiHeldRenderOrderWrapped',wrapperStart);
 assert.ok(wrapperStart>=0 && wrapperEnd>wrapperStart);
 let baseDraws=0,otherDraws=0,scans=0,fail=false;
-const wrapped=new Function('internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','scanScene',
+let pipelinePass = 'main'; // Fullscreen compositing uses the same default layer as the base draw.
+let pairingCalls = 0; // Verify auxiliary draws never enter the pairing transaction.
+const wrapped=new Function('window','internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','scanScene',
   'syncShoulderPetLayering','renderWithoutActorXray','originalRender','shoulderPetPresentation','previouslyPresentedPet','releaseShoulderColorState',
   render.slice(wrapperStart,wrapperEnd)+'\nreturn wrappedRender;')(
+  { WorldRenderPipeline: { currentPass: () => pipelinePass } },
   false,new Set(),(_scene,camera)=>camera.base,true,()=>{scans++;},
-  camera=>api.syncShoulderPetLayering(camera),()=>{
+  (camera,scene)=>{
+    pairingCalls++;
+    api.syncShoulderPetLayering(camera,scene===testScene?null:scene);
+  },()=>{
     baseDraws++;
-    assert.equal(front.material.depthWrite,false);
-    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,false);
+    const normalDepth = pipelinePass !== 'main'; // Only the paired color pass temporarily disables material depth writes.
+    assert.equal(front.material.depthWrite,normalDepth);
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,normalDepth);
     if(fail)throw Error('synthetic base render failure');
     return 'world';
   },()=>{
@@ -630,18 +635,24 @@ const wrapped=new Function('internalReplay','retiredScenes','isBaseWorldPass','a
     assert.equal(front.material.depthWrite,true);
     assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
     return 'depth';
-  },{geometricDepth:true},pet,api.releaseShoulderColorState);
+  },{pairedDepth:true},pet,api.releaseShoulderColorState);
 const testScene={isScene:true};
 const worldCamera={isCamera:true,base:true},depthCamera={isCamera:true,base:false};
 assert.equal(wrapped(testScene,worldCamera),'world');
 assert.equal(front.material.depthWrite,true);
 assert.equal(wrapped(testScene,depthCamera),'depth');
+const mainDecision = api.state; // Last actual world decision must survive the fullscreen painterly stack.
+pipelinePass = 'composite';
+assert.equal(wrapped({isScene:true},worldCamera),'world');
+assert.equal(pairingCalls,1);
+assert.equal(api.state,mainDecision);
+pipelinePass = 'main';
 fail=true;assert.throws(()=>wrapped(testScene,worldCamera),/synthetic base render failure/);
 assert.equal(front.material.depthWrite,true,'failed base draw restores owner');
 assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true,'failed base draw restores pet');
-assert.equal(baseDraws,2);assert.equal(otherDraws,1);assert.equal(scans,2);
+assert.equal(baseDraws,3);assert.equal(otherDraws,1);assert.equal(scans,3);assert.equal(pairingCalls,2);
 
-api.setShoulderPetLayering(null,front,back,front.material,back.material,{geometricDepth:true});
+api.setShoulderPetLayering(null,front,back,front.material,back.material,{pairedDepth:true});
 assert.equal(front.material.depthWrite,true);
 assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
 console.log('Shoulder pet paired front/back occlusion and independent gameplay depth: ok');
