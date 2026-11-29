@@ -62,6 +62,10 @@ Outlines off: `main` straight to the canvas, `actorProbes`, `target`,
 (80 of them the main pass); most of the extra draws are the held-object
 replays (`WorldRenderPipeline.captureFrame()` shows the exact list).
 
+### Shoulder-pet paired color ordering
+
+Gameplay retains the geometric yaw restrictions and exact authored shoulder grip. The final post-head composer hook resolves the stored relative pet heading against the actual drawn neck/body frame; the differential positional blend is disabled during this trial. In the base world draw only, the active pet's portrait cards and the owner's front/back PNGs (including actual auxiliary/overflow and carried-burden rear replacements) share directional color stages. These materials retain depth testing but temporarily disable depth writes to each other; exact original flags are restored before later outline, mist, and gameplay processing. This mode does not enable any global actor replay category. Mist preflight reads the same bounded set of pending paired meshes and reuses the existing colorless order-889 depth helpers, creating missing auxiliary helpers only in active mist. The ordinary PNG depth pass still writes silhouette depth for outlines. Pair ordering is not a general per-fragment ownership stencil: transparent objects and outlines-off depth outside mist require live visual verification. No extra visible outline is added to authored PNG art.
+
 ## 2. The owners
 
 | Concern | Owner | Global |

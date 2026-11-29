@@ -39,6 +39,7 @@ const orphanHand = hand(node('loose_group', scene)); // No resolvable owner: kee
 const window = { PlayerBodyTransformComposer: { getPlayerMesh: () => player, getVisualRoots: () => [playerFootRig], getPlayerLegHandle: () => null } };
 const api = new Function('window', 'performance', code + `
   let lastSceneScan = new WeakMap(); // Standalone ownership harness supplies the scene-discovery cache.
+  const shoulderPetPresentation = null; // No attached pair in this replay-partition fixture.
   const syncShoulderPetLayering = () => {}; // This test exercises the replay partition only.
   replayCameraPosition = { x: 0, y: 0, z: 0 };
   const repaired = []; // Nonparticipant weapon-hand invariants are maintained in the same split loop.

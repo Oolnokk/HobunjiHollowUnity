@@ -136,6 +136,7 @@ const noReplay = new Function(block('  function resetBaseReplayDiagnostics(', ' 
     const waterOccludedRegistry = {}, waterPortraitRegistry = {};
     const isBaseWorldPass = () => true, isShellOutlinePass = () => false, xrayRule = () => 'off';
     const currentFramebufferStencilBits = () => 8, collectVisible = () => [];
+    const shoulderPetPresentation = null; // No attached pair in the ordinary replay-budget fixture.
     const syncShoulderPetLayering = () => {}, scanScene = () => {}, updateFrontPlaneHands = () => {};
     const nearbyPortraitOrder = () => null, withPortraitDrawOrder = (_r, _order, draw) => draw();
     const originalRender = () => 'base-world';
@@ -185,6 +186,7 @@ const disabled = new Function('assert', [
     const isBaseWorldPass=s=>!s.overrideMaterial;
     const classifyTree=()=>{counts.scans++;};
     const flushClassification=()=>{classificationScheduled=false;counts.flushes++;};
+    const shoulderPetPresentation=null; // No attached pair in the all-off budget fixture.
     const syncShoulderPetLayering=()=>{counts.shoulder++;};
     const enforceHeldMesh=m=>{assert.equal(m,held);counts.repaired++;};
     const collectVisible=(registry)=>{
