@@ -1849,8 +1849,20 @@
   }
 
   function shaftCreatureCanEnter(actor,wx,wz,walkingPath=false){
-    if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return true;
+    if(!ruin||deps.getCurrentArea?.()!==MAP_ID)return true;
     const x=wx/deps.TILE,z=wz/deps.TILE; // Convert game pixels to grid world coordinates.
+    if(actor?.isRuinSanctumBoss){
+      // Ordinary lich retreat/strafe and collision sidesteps must obey the same .32-tile body as knockback.
+      // Test the short path too, so a low-FPS step cannot skip a thin wall; pathfinding queries only test their destination.
+      const hasOrigin=!walkingPath&&Number.isFinite(actor.x)&&Number.isFinite(actor.y);
+      const fromX=hasOrigin?actor.x/deps.TILE:x,fromZ=hasOrigin?actor.y/deps.TILE:z;
+      const dx=x-fromX,dz=z-fromZ,steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.25)); // Bounded by the actual requested movement distance.
+      for(let i=1;i<=steps;i++){
+        const t=i/steps;
+        if(window.AreaFootprintBlockers?.blocksBox(MAP_ID,fromX+dx*t,fromZ+dz*t,.32))return false;
+      }
+    }
+    if(!ruin.shaftGrids?.size)return true;
     const floor=shaftActorFloor(actor,x,z,walkingPath?0:1);
     if(floor===null)return false;
     if(floor===undefined && actor && shaftAt(actor.x/deps.TILE,actor.y/deps.TILE,actor.shaftSupportY??actor?.surfaceYOverride?.()??0)){

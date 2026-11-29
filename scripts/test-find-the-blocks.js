@@ -55,6 +55,7 @@ function test(seed,size=24){
   let solved=0,playerFloor=16,dispenseCount=0; // Count external glyph activations separately from legacy Action 1 prompts. // Simulates transitions between independently stacked dungeon stories for height-aware blockers.
   let soloSolids; // The actual entry footprint set, not just a captured registration, is exercised below.
   let playerPosition={x:0,y:0,z:0}; // Mutable player location used to reproduce an occupied block landing.
+  const landingSounds=[]; // Each physical stone contact requests the shared positional witch-bomb thud once.
   let flameUpdates=0,flameDisposals=0; // Verifies the permanent bowl emitter advances in revisited completed rooms and is released on teardown.
   const env={
     THREE,
@@ -94,6 +95,7 @@ function test(seed,size=24){
       armNextProjectile(){return true;}
     },
     HronalWitchBombs:{
+      playStoneLandingAt(x,z,mapId,y){landingSounds.push({x,z,mapId,y});},
       registerBreakable(_stone,options){breakablePillars.push(options);return ()=>cleared.push('breakable');},
       registerDispenser(){return true;},
       unregisterDispenser(){cleared.push('dispenser');},
@@ -192,9 +194,12 @@ function test(seed,size=24){
   playerPosition={x:netBlock.mesh.position.x,y:0,z:netBlock.mesh.position.z};playerFloor=0;
   for(let i=0;i<100;i++)room.tick(.05);
   assert.equal(netBlock.phase,'falling','Net stone cannot solidify around the player');
+  assert.equal(landingSounds.length,1,'Occupied ceiling landing sounds once on contact, not on collision enable');
+  assert.equal(landingSounds[0].x,netBlock.mesh.position.x);assert.equal(landingSounds[0].z,netBlock.mesh.position.z);assert.equal(landingSounds[0].mapId,'map_i_dev_random_ruin');assert.equal(landingSounds[0].y,0);
   assert.equal(nativeCollision(netBlock,playerPosition.x,playerPosition.z),false,'Actual movement collision permits escape');
   playerPosition.x+=.8;room.tick(.05);
   assert.equal(netBlock.phase,'ready','Net stone settles once clear');
+  assert.equal(landingSounds.length,1,'Clearing the occupied landing must not replay its thud');
   const ice=fireTargets.find(item=>item.id.endsWith('-ice'));
   assert(ice,'Ceiling icicles always use the existing DungeonFire system');
   assert.notEqual(ice.onBurn(),false);
@@ -203,17 +208,20 @@ function test(seed,size=24){
   assert.equal(room.blocks[1].mesh.userData.findBlocksLandingOccupied,false,'Another story cannot hold the ice block open');
   assert.equal(room.blocks[0].phase,'ready','Net block lands after fire');
   assert.equal(room.blocks[1].phase,'ready','Ice block lands after melting');
+  assert.equal(landingSounds.length,2,'Ice release produces its own physical contact');
 
   const ledge=room.blocks[2];
   assert.equal(ledge.phase,'ready','On the elevated dais the block must remain pushable');
   ledge.mesh.position.x+=2; // The real V50 pusher handles this horizontal move; this tests drop resolution.
   room.tick(.05);
   assert.equal(ledge.phase,'falling','Block leaves elevated support and begins falling');
+  assert.equal(landingSounds.length,2,'Leaving the ledge does not sound before ground impact');
   playerPosition={x:ledge.mesh.position.x,y:0,z:ledge.mesh.position.z};
   playerFloor=0; // The player reaches the lower floor before the ledge block does.
   for(let i=0;i<100;i++)room.tick(.05);
   assert.equal(ledge.phase,'falling','An occupied landing cannot activate the solid block');
   assert.equal(ledge.mesh.position.y,.41,'The stone still reaches its intended floor');
+  assert.equal(landingSounds.length,3,'Occupied ledge landing sounds exactly once');
   assert.equal(ledge.mesh.userData.findBlocksLandingOccupied,true,'Native occupancy receives the escape grace flag');
   assert.equal(ledge.mesh.userData.findBlocksAvailable,false,'An occupied block cannot be pushed or score a plate');
   assert.equal(nativeCollision(ledge,playerPosition.x,playerPosition.z),false,'Actual heightless movement allows escape');
@@ -223,6 +231,7 @@ function test(seed,size=24){
   room.tick(.05);
   assert.equal(ledge.mesh.userData.findBlocksLandingOccupied,false,'Collision is restored as soon as the player clears the footprint');
   assert.equal(ledge.phase,'ready','Block settles and re-enters the native pusher');
+  assert.equal(landingSounds.length,3,'Clearing the ledge block does not replay its impact');
   assert.equal(nativeCollision(ledge,ledge.mesh.position.x,ledge.mesh.position.z),true,'Actual native collision returns after escape');
   assert.equal(nativeCollision(ledge,playerPosition.x,playerPosition.z),false,'Player remains outside the restored block');
   assert.equal(nativeCollision(ledge,ledge.mesh.position.x,ledge.mesh.position.z,16),false,'Other-story explicit-height probes clear the settled stone');
@@ -259,9 +268,12 @@ function test(seed,size=24){
     assert.equal(room.blocks[3].phase,'falling','An occupied bomb-released block waits for clearance');
   }
   assert.equal(room.blocks[3].phase,'falling','Every pillar variant, including sinking, waits for the player to clear');
+  const expectedLandings=room.variant==='witchBomb'?4:3; // A broken pillar drops its block; lowering a pillar gently does not.
+  assert.equal(landingSounds.length,expectedLandings,'Only a physical pillar fall sounds');
   assert.equal(nativeCollision(room.blocks[3],playerPosition.x,playerPosition.z),false,'The fourth block has the same escape grace');
   playerPosition.x+=.8;room.tick(.05);
   assert.equal(room.blocks[3].phase,'ready','The fourth stone becomes pushable after escape');
+  assert.equal(landingSounds.length,expectedLandings,'Pillar escape must not replay the impact');
   assert.equal(nativeCollision(room.blocks[3],tower.x,tower.z),true,'The fourth stone restores collision');
   playerPosition={x:0,y:0,z:0};playerFloor=16;
   assert(!soloSolids.blocksBox(tower.x,tower.z,.1,1),'lowered or destroyed tower no longer blocks the released block');
@@ -370,6 +382,13 @@ function test(seed,size=24){
     assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{worldY:16}),true,'explicit dynamic height is independent of player story');
     assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{worldY:18.05}),false,'a walker at the top is not blocked by its own support');
     playerFloor=16;
+    const upperLandingCount=landingSounds.length;
+    const upperLedge=upper.blocks[2];
+    upperLedge.mesh.position.x+=2; // An actual ledge drop in the elevated wing, not a flattened test fixture.
+    for(let i=0;i<100;i++)upper.tick(.05);
+    assert.equal(landingSounds.length,upperLandingCount+1,'Elevated ledge falls sound once');
+    assert.equal(landingSounds.at(-1).y,16,'Audio originates on the actual upper story rather than the base grid');
+    assert.equal(landingSounds.at(-1).x,upperLedge.mesh.position.x);
     upper.blocks.forEach((block,i)=>{
       block.phase='ready';block.mesh.position.set(upper.plates[i].x,16+.41,upper.plates[i].z);
     });
