@@ -18,8 +18,6 @@ assert.match(game, /function updatePetLayering\(active, pet\)[\s\S]*?HeldObjectR
   'gameplay delegates player/pet visual decisions to the shared compositor');
 assert.doesNotMatch(game, /function _setLayerDepthWrite\(/, 'gameplay no longer writes shoulder-pet depth independently');
 assert.doesNotMatch(game, /function _setPlayerBodyRenderOrder\(/, 'gameplay no longer reorders shoulder-pet portraits independently');
-assert.match(render, /if \(baseWorldPass\) \{[^}]*syncShoulderPetLayering\(camera,scene\)/,
-  'the compositor restores its shared policy immediately before a real world draw');
 assert.match(render, /const needsOwnerMask = held\.some\(isPortraitMaskedGear\)/,
   'held owners still receive front-art masks in scenes with no nearby ground/water');
 assert.match(render, /frontPortraitMaskReason: lastFrontPortraitMaskReason/,
@@ -615,14 +613,21 @@ const wrapperStart=render.indexOf('  function wrappedRender(scene, camera)');
 const wrapperEnd=render.indexOf('  wrappedRender.__hobunjiHeldRenderOrderWrapped',wrapperStart);
 assert.ok(wrapperStart>=0 && wrapperEnd>wrapperStart);
 let baseDraws=0,otherDraws=0,scans=0,fail=false;
-const wrapped=new Function('internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','scanScene',
+let pipelinePass = 'main'; // Fullscreen compositing uses the same default layer as the base draw.
+let pairingCalls = 0; // Verify auxiliary draws never enter the pairing transaction.
+const wrapped=new Function('window','internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','scanScene',
   'syncShoulderPetLayering','renderWithoutActorXray','originalRender','shoulderPetPresentation','previouslyPresentedPet','releaseShoulderColorState',
   render.slice(wrapperStart,wrapperEnd)+'\nreturn wrappedRender;')(
+  { WorldRenderPipeline: { currentPass: () => pipelinePass } },
   false,new Set(),(_scene,camera)=>camera.base,true,()=>{scans++;},
-  camera=>api.syncShoulderPetLayering(camera),()=>{
+  (camera,scene)=>{
+    pairingCalls++;
+    api.syncShoulderPetLayering(camera,scene===testScene?null:scene);
+  },()=>{
     baseDraws++;
-    assert.equal(front.material.depthWrite,false);
-    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,false);
+    const normalDepth = pipelinePass !== 'main'; // Only the paired color pass temporarily disables material depth writes.
+    assert.equal(front.material.depthWrite,normalDepth);
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,normalDepth);
     if(fail)throw Error('synthetic base render failure');
     return 'world';
   },()=>{
@@ -636,10 +641,16 @@ const worldCamera={isCamera:true,base:true},depthCamera={isCamera:true,base:fals
 assert.equal(wrapped(testScene,worldCamera),'world');
 assert.equal(front.material.depthWrite,true);
 assert.equal(wrapped(testScene,depthCamera),'depth');
+const mainDecision = api.state; // Last actual world decision must survive the fullscreen painterly stack.
+pipelinePass = 'composite';
+assert.equal(wrapped({isScene:true},worldCamera),'world');
+assert.equal(pairingCalls,1);
+assert.equal(api.state,mainDecision);
+pipelinePass = 'main';
 fail=true;assert.throws(()=>wrapped(testScene,worldCamera),/synthetic base render failure/);
 assert.equal(front.material.depthWrite,true,'failed base draw restores owner');
 assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true,'failed base draw restores pet');
-assert.equal(baseDraws,2);assert.equal(otherDraws,1);assert.equal(scans,2);
+assert.equal(baseDraws,3);assert.equal(otherDraws,1);assert.equal(scans,3);assert.equal(pairingCalls,2);
 
 api.setShoulderPetLayering(null,front,back,front.material,back.material,{pairedDepth:true});
 assert.equal(front.material.depthWrite,true);

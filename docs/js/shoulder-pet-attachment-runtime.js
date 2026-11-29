@@ -250,7 +250,7 @@
       const perchQuaternion = rotationQuaternion(perch.rotationDeg); // Authored shoulderPerch rotational correction.
       const inverseGripQuaternion = rotationQuaternion(grip.rotationDeg).invert(); // Authored inverse shoulderGrip rotational correction.
       const authoredRotationOffset = keepHeadingUpright(perchQuaternion.multiply(inverseGripQuaternion)); // Keep the authored facing correction on the horizontal plane.
-      const worldQuaternion = keepHeadingUpright(selectedRotationQuaternion.clone()); // Start with neutral heading; head-side lean is added after yaw constraints.
+      const worldQuaternion = keepHeadingUpright(selectedRotationQuaternion.clone()); // Owner pitch and roll move the perch while the pet stays upright.
       let authoredFacesInward = false; // Identifies which of the two authored half-turns points toward the carrier's midline.
       if (!s_cancelShoulderPetRotationalOffset) {
         worldQuaternion.multiply(authoredRotationOffset);
@@ -264,7 +264,7 @@
       if (shoulderFacingTurnDeg) worldQuaternion.multiply(SHOULDER_PET_HALF_TURN_QUATERNION);
       // Curiosity pitch/yaw is animated by the animal's head bones, not this shared root.
       // Keep the entire body and its off-center grip still between the two authored 180° observation poses.
-      const shoulderLeanDeg = 0; // Curiosity remains head-only; owner-head lean is separate.
+      const shoulderLeanDeg = 0; // Retain the neutral body lean in the attachment diagnostics.
       const perchScaleX = Number(perch.scale?.x) > 0 ? Number(perch.scale.x) : 1; // Explicit authored grip multiplier; the runtime never recalculates it from body dimensions.
       const perchScaleY = Number(perch.scale?.y) > 0 ? Number(perch.scale.y) : 1; // Matches the pet's rendered Y scale when solving its foot grip.
       const perchScaleZ = Number(perch.scale?.z) > 0 ? Number(perch.scale.z) : 1; // Matches the pet's rendered depth scale.
@@ -390,6 +390,7 @@
             // Rebuild the solved relative heading against the final owner frame,
             // including rigid avatars with no neck. The composer may already
             // have rotated the root: use an absolute reference, not another delta.
+            group.updateWorldMatrix(true, false); // Three r128 reads the cached world matrix in localToWorld.
             group.localToWorld(renderGrip.copy(record.grip));
             const before=renderGrip.distanceTo(renderPerch);
             let rotationChanged=false;
@@ -410,22 +411,25 @@
               const current=group.quaternion;
               const dot=Math.abs(current.x*renderedLocalRotation.x+current.y*renderedLocalRotation.y+current.z*renderedLocalRotation.z+current.w*renderedLocalRotation.w);
               rotationChanged=dot<1-1e-12;
-              if(rotationChanged){
-                const old=current.clone(); // Transaction-specific rollback, even for nested renders.
-                undo.push(()=>{group.quaternion.copy(old);group.updateMatrix?.();});
-                current.copy(renderedLocalRotation);
-              }
             }
             localTarget.copy(renderPerch);group.parent.worldToLocal(localTarget);
-            gripOffset.copy(record.grip).multiply(group.scale).applyQuaternion(group.quaternion);
+            gripOffset.copy(record.grip).multiply(group.scale)
+              .applyQuaternion(rotationChanged ? renderedLocalRotation : group.quaternion);
             localTarget.sub(gripOffset);
             const changed=group.position.distanceTo(localTarget)>1e-9;
-            if(changed){
-              const {x,y,z}=group.position; // Each transaction owns its own rollback, including nested diagnostic renders.
-              undo.push(()=>{group.position.set(x,y,z);group.updateMatrix?.();});
-              group.position.copy(localTarget);group.updateMatrix?.();
+            if (changed || rotationChanged) {
+              const { x, y, z } = group.position; // Local pose before this render correction.
+              const oldRotation = rotationChanged ? group.quaternion.clone() : null; // Restore the pre-pin orientation when it changed.
+              undo.push(() => {
+                group.position.set(x, y, z);
+                if (oldRotation) group.quaternion.copy(oldRotation);
+                group.updateWorldMatrix(false, false);
+              });
+              if (changed) group.position.copy(localTarget);
+              if (rotationChanged) group.quaternion.copy(renderedLocalRotation);
+              group.updateWorldMatrix(false, false); // Refresh only this root, before the renderer or diagnostics read it.
+              group.localToWorld(renderGrip.copy(record.grip));
             }
-            if(changed || rotationChanged){group.updateMatrix?.();group.localToWorld(renderGrip.copy(record.grip));}
             const debug=group.userData.hobunjiShoulderPetAttachment;
             if(debug){
               debug.renderPin={source:target?'live-skinned-pixel':'local-fallback',beforeError:before,afterError:renderGrip.distanceTo(renderPerch),

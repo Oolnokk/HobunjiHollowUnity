@@ -396,8 +396,17 @@ const runtime=win.ShoulderPetAttachmentRuntime.create({THREE,getOwnerMesh:()=>ow
 const parent={scale:new TestVector3(-2,3,.5),offset:new TestVector3(3,4,5),getWorldQuaternion(){return yaw(0);},updateWorldMatrix(){},
   localToWorld(v){return v.multiply(this.scale).add(this.offset);},
   worldToLocal(v){v.sub(this.offset);return v.set(v.x/this.scale.x,v.y/this.scale.y,v.z/this.scale.z);}};
+const cachedWorldPose = { position: new TestVector3(), quaternion: yaw(0), scale: new TestVector3() }; // r128 updates this cache only on a world-matrix refresh.
 const group={isObject3D:true,visible:true,parent,position:new TestVector3(),quaternion:yaw(0),scale:new TestVector3(.5,.75,1.2),userData:{},
-  updateWorldMatrix(){},updateMatrix(){},localToWorld(v){return parent.localToWorld(v.multiply(this.scale).applyQuaternion(this.quaternion).add(this.position));}};
+  updateWorldMatrix(){
+    cachedWorldPose.position.copy(this.position);
+    cachedWorldPose.quaternion.copy(this.quaternion);
+    cachedWorldPose.scale.copy(this.scale);
+  },
+  updateMatrix(){},
+  localToWorld(v){
+    return parent.localToWorld(v.multiply(cachedWorldPose.scale).applyQuaternion(cachedWorldPose.quaternion).add(cachedWorldPose.position));
+  }};
 const pet={avatarRef:{group}};
 const grip={localPosition:new TestVector3(.12,-.34,.05),rotationDeg:{y:-61}};
 const perch={sourcePixel:pixel,x:.3,y:.5,z:.1};
@@ -418,6 +427,9 @@ assert.ok(renderDebug.shoulderPerchPin.afterError<1e-9);
 assert.equal(undo.length,1);
 undo.pop()();
 closeness(group.position,composedPosition,'rollback restores the already composed transform, not the simulation root');
+closeness(group.localToWorld(grip.localPosition.clone()),
+  parent.localToWorld(grip.localPosition.clone().multiply(group.scale).applyQuaternion(composedRotation).add(composedPosition)),
+  'rollback restores the composed world transform immediately');
 group.position.copy(simPosition);group.quaternion.copy(simRotation);
 // A rigid owner can turn after the simulation pin without a neck or camera
 // zone. Preserve an unrelated composed delta when the source is stationary,

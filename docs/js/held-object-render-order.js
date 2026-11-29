@@ -3941,17 +3941,20 @@
       return originalRender.call(this, scene, camera);
     }
     const baseWorldPass = isBaseWorldPass(scene, camera); // Shared by actor selection and the ordinary world draw.
+    const pipelinePass = baseWorldPass && shoulderPetPresentation?.pairedDepth
+      ? window.WorldRenderPipeline?.currentPass?.() : null; // Fullscreen composite also uses the default camera layer.
+    const shoulderColorPass = baseWorldPass && (!pipelinePass || pipelinePass === 'main' || pipelinePass === 'idle');
     try {
     if (allActorXrayDisabled) {
       if (!baseWorldPass) return originalRender.call(this, scene, camera); // No shell participant collection or replay.
       scanScene(scene); // One initial registration scan, plus pending additions only.
-      syncShoulderPetLayering(camera,scene);
+      if (shoulderColorPass) syncShoulderPetLayering(camera,scene);
       return renderWithoutActorXray.call(this, scene, camera);
     }
     replayCameraPosition = camera.matrixWorld?.elements ? { x: camera.matrixWorld.elements[12], y: camera.matrixWorld.elements[13], z: camera.matrixWorld.elements[14] } : null; // Feet x-ray distance rule.
     if (baseWorldPass) {
       if (hasDisabledActorXray) refreshActorXrayRoots(scene);
-      syncShoulderPetLayering(camera,scene); // Reassert paired-sprite policy after other actor depth writers.
+      if (shoulderColorPass) syncShoulderPetLayering(camera,scene); // Reassert paired-sprite policy after other actor depth writers.
     }
     scanScene(scene, false, baseWorldPass); // A world frame spreads the periodic repair walk over several frames.
     if (isShellOutlinePass(scene, camera)) {
@@ -4058,7 +4061,7 @@
       endGearParticles(gearParticlesHidden);
     }
     } finally {
-      if(baseWorldPass && shoulderPetPresentation?.pairedDepth && previouslyPresentedPet){
+      if(shoulderColorPass && shoulderPetPresentation?.pairedDepth && previouslyPresentedPet){
         releaseShoulderColorState(shoulderPetPresentation,true); // Later PNG depth, mist and shell passes see ordinary depth flags.
       }
     }
