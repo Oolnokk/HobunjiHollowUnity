@@ -113,8 +113,10 @@
     const sampleHeadCenter = createPerchSampler(THREE); // Independent cached source landmark for the owner's actual painted head.
     const sampledPerch = new THREE.Vector3(), renderPerch = new THREE.Vector3(), localTarget = new THREE.Vector3(), gripOffset = new THREE.Vector3();
     const authoredRenderPerch=new THREE.Vector3(); // Keep the unshifted authored point separate from the visual correction.
-    const clearanceOwnerMeshes=[]; // Only the owner's actual portrait and known head-attached overflow; no scene walk.
+    const enableClearanceBlend = false; // Pair-only depth ordering is the first A/B; no cold or warm positional blend work.
+    const clearanceOwnerMeshes=[]; // Retained for optional clearance experiments.
     const clearanceParentRotation=new THREE.Quaternion(); // Scale-free parent rotation used by sampled grip-space transforms.
+    const finalFollowFrame=new THREE.Quaternion(),finalFollowNeck=new THREE.Quaternion(); // Live heading reference, no new solver or per-frame quaternion allocation.
     const renderGrip = new THREE.Vector3(); // Actual world-space grip readback for the mobile diagnostic.
     const rotationLimits = window.ShoulderPetRotationLimits?.create?.(THREE); // One prepared deformation-envelope solver per owner.
     const cameraLimits = window.ShoulderPetDeformationEnvelope; // Reuse the silhouette solver's camera arc math for the final pose.
@@ -154,6 +156,34 @@
       // When forward points straight up or down, use the horizontal right axis.
       petHeading.set(1, 0, 0).applyQuaternion(rotation);
       return rotation.setFromAxisAngle(worldUp, Math.atan2(-petHeading.z, petHeading.x));
+    }
+
+    // Resolve the same reference used by the simulation solve, but from the
+    // final composed owner pose. The stored relative yaw retains authored
+    // offsets, observation half-turn and the existing geometric constraint.
+    function finalReference(record,neck,out) {
+      const owner=record.owner;
+      switch(record.source){
+        case 'player-head-neck':
+        case 'player-body-fallback-no-neck':
+          worldQuaternionWithoutReflection(neck?.isObject3D?neck:owner,out);break;
+        case 'player-body-neck-midpoint':
+          worldQuaternionWithoutReflection(owner,out).normalize();
+          if(neck?.isObject3D)out.slerp(worldQuaternionWithoutReflection(neck,finalFollowNeck).normalize(),SHOULDER_PET_BODY_NECK_BLEND).normalize();
+          break;
+        case 'world-aligned':out.identity();break;
+        case 'player-authored-skinned-surface': {
+          const frame=window.PNGPlaneAvatar?.resolveSkinnedPixelWorldFrame?.(owner,record.pixel);
+          if(!frame?.quaternion)return false;
+          out.copy(frame.quaternion);break;
+        }
+        case 'player-body':
+        case 'player-body-fallback-no-skinned-frame':
+          worldQuaternionWithoutReflection(owner,out);break;
+        default:return false;
+      }
+      if(record.inverted)out.invert();
+      keepHeadingUpright(out);return true;
     }
 
     function shoulderLateralHeading(owner, rotation) {
@@ -496,7 +526,7 @@
         let pin=renderPins.get(group);
         if(!pin || pin.owner!==getPlayerMesh() || pin.sampler!==samplePerch || pin.record.pet!==c){
           const owner=getPlayerMesh();
-          const record={owner,pet:c,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),lean:0,headPitch:0,side:0};
+          const record={owner,pet:c,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),lean:0,headPitch:0,side:0,source:null,inverted:false,followYaw:0,followReady:false};
           const sampleAlternatePerch=(override,out)=>samplePerch(record.owner,record.pixel,out,override); // Stable callback for this attachment.
           pin=(undo,renderDebug,camera)=>{
             if(group.visible===false || !group.parent || record.owner!==getPlayerMesh())return false;
@@ -521,6 +551,9 @@
             if (zone || (neck?.isObject3D && typeof neck.getWorldPosition==='function')) {
               if(Math.abs(record.lean)>1e-6)heading.multiply(inversePriorLean.setFromAxisAngle(broadSideAxis,-record.lean));
               keepHeadingUpright(heading);
+              if(record.followReady && finalReference(record,neck,finalFollowFrame)){
+                heading.setFromAxisAngle(worldUp,2*Math.atan2(finalFollowFrame.y,finalFollowFrame.w)+record.followYaw);
+              }
               bodyYaw=2*Math.atan2(heading.y,heading.w);
               if (zone && cameraLimits) {
                 // Restore a readable body heading only if late composition put the neutral card inside the zone.
@@ -565,8 +598,8 @@
             // uses final composed neck/animal yaw, not the camera itself. The existing
             // render transaction undoes the position after every draw.
             authoredRenderPerch.copy(renderPerch);
-            let clearance=null;
-            if(rotationLimits?.clearance && neck?.isBone && record.pixel && target && typeof getOwnerPortraitMeshes==='function'){
+            let clearance={mode:'disabled-paired-depth',offset:0};
+            if(enableClearanceBlend && rotationLimits?.clearance && neck?.isBone && record.pixel && target && typeof getOwnerPortraitMeshes==='function'){
               try{
                 record.owner.worldToLocal(perchInOwnerSpace.copy(renderPerch));
                 const side=Math.sign(perchInOwnerSpace.x);
@@ -620,6 +653,7 @@
                 perch:renderPerch.toArray(),grip:renderGrip.toArray(),corrected:changed || rotationChanged,
                 headSideLeanDeg:finalLean*180/Math.PI,ownerHeadPitchDeg:lastHeadPitch*180/Math.PI,petHeadSide:lastPetSide,
                 passiveAwayLimitDeg:renderAwayLimit,passiveHeadYawDeg:renderHeadYaw,headCameraMarginDeg,
+                 finalFollowSource:record.source,finalFollowYawDeg:bodyYaw/radiansPerDegree,
                  clearance:clearance?{...clearance}:null,authoredPerch:authoredRenderPerch.toArray(),
                  authoredDrift:renderGrip.distanceTo(authoredRenderPerch)};
               if(renderDebug)renderDebug.shoulderPerchPin=debug.renderPin;
@@ -631,6 +665,19 @@
         pin.record.grip.copy(finalTransform.gripLocalPosition);
         pin.record.pixel=finalTransform.perchSourcePixel;
         pin.record.lean=Number(finalTransform.headSideLean)||0;
+        pin.record.source=finalTransform.rotationSource;
+        pin.record.inverted=!!finalTransform.rotationSourceInverted;
+        pin.record.followReady=!!finalTransform.rotationFrameWorldQuaternion;
+        if(pin.record.followReady){
+          // Store the solved upright yaw relative to the simulation source frame.
+          // Removing the already-applied lean avoids applying it a second time.
+          keepHeadingUpright(finalFollowFrame.copy(finalTransform.rotationFrameWorldQuaternion));
+          renderedHeading.copy(worldQuaternion);
+          if(Math.abs(pin.record.lean)>1e-6)renderedHeading.multiply(inversePriorLean.setFromAxisAngle(broadSideAxis,-pin.record.lean));
+          keepHeadingUpright(renderedHeading);
+          const delta=2*Math.atan2(renderedHeading.y,renderedHeading.w)-2*Math.atan2(finalFollowFrame.y,finalFollowFrame.w);
+          pin.record.followYaw=Math.atan2(Math.sin(delta),Math.cos(delta));
+        }
         pin.record.headPitch=Number(finalTransform.headPitch)||0;pin.record.side=Number(finalTransform.petHeadSide)||0;
         const p=finalTransform.perchLocalPosition;
         pin.record.local.set(p.x||0,p.y||0,p.z||0);
