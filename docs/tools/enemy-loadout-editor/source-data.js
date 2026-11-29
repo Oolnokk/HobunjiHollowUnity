@@ -98,7 +98,7 @@
       return species;
     }); // Begin the species fan-out as soon as its own index arrives, not after the entire game source.
     inputsPromise = Promise.all([
-        read('config/bandits/bandit-gang-config.json?v=20261122hWeakHP30'),
+        read('config/bandits/bandit-gang-config.json?v=20261129captainHideoutConfig1'),
         read('config/porakaneki-camp.json'),
         read('config/omgurku-camp.json'),
         fetch('game.js').then((r) => {
