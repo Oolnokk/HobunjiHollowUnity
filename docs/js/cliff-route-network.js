@@ -670,6 +670,10 @@
     return roots;
   }
 
+  function resetReward(area,id){
+    rewardStateByArea.get(area)?.delete(id); // A rerolled shelf does not inherit previously mined or claimed rewards.
+    syncRewardMeshes(area,id,{revealed:false,claimed:false});
+  }
   function setRewardStage(area, id, stage) {
     const state = getRewardState(area, id);
     if (stage === 'revealed') state.revealed = true;
@@ -952,7 +956,7 @@
   }
   return Object.freeze({
     build, forGrid, verifyReachability, componentAt, crossing, toward, findIntentionalDrop, nextHop, shelfContains, shelfClearanceAt, shelfAt, highestBelow, render, overlapsClimb,
-    getRewardState, herbRewardMesh, senseTargets, setRewardStage, serializeRewards, restoreRewards, releaseArea,
+    getRewardState, herbRewardMesh, senseTargets, setRewardStage, resetReward, serializeRewards, restoreRewards, releaseArea,
     forArea: area => activeByArea.get(area) || null,
     debugSnapshot: () => ({ ...debug, areas: [...activeByArea.entries()].map(([area,n]) => ({
       area, routes: n.routes.length, balconies: n.balconies.length,

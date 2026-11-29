@@ -226,6 +226,29 @@
     }));
   }
 
+  function cliffLifecycleKey(zoneId,shelfId){
+    return currentStateIdentity()+':'+zoneId+':puzzle-cliff:'+String(shelfId)+':lifecycle'; // Separate from the retired cave's save key.
+  }
+  function renewCompletedOutdoorPuzzles(zoneId,day=currentDay()){
+    ensureStateLoaded();
+    if(!Number.isFinite(day))return false;
+    let changed=false;
+    for(const site of outdoorPuzzleSitesByZone.get(String(zoneId))||[]){
+      const state=stateFor(site);
+      if(!state.puzzleRewardClaimed||!Number.isFinite(state.puzzleCompletedDay)||day<=state.puzzleCompletedDay)continue;
+      const key=cliffLifecycleKey(zoneId,site.shelfId),prior=runtimeStateBySignature.get(key);
+      if(prior?.retiredSignature===site.signature)continue; // Rebuilding the same zone twice cannot reroll the same completion twice.
+      const generation=(Number(prior?.generation)||0)+1; // Fresh map ID and seed even if the shelf rolls another door.
+      const rng=makeRng(key+':'+generation+':'+day);
+      const reward=rng()<OUTDOOR_PUZZLE_DENSITY?'puzzle':rng()<.5?'buriedTreasure':rng()<.5?'oreRock':'herbCluster';
+      runtimeStateBySignature.set(key,{generation,reward,retiredSignature:site.signature});
+      window.CliffRouteNetwork?.resetReward?.(String(zoneId),site.shelfId);
+      changed=true;
+    }
+    if(changed)persistState();
+    return changed;
+  }
+
   function registerOutdoorPuzzleSites(zoneId, balconies = [], terrainGrid = null) {
     const key = String(zoneId || ''); // Separate zone key avoids ever replacing an ordinary den/cave profile.
     const candidates = (balconies || []).filter(shelf =>
@@ -246,7 +269,7 @@
     }
     ensureStateLoaded(); // Read this cycle's pre-upgrade solved cave records before choosing new cave ids.
     const legacySignatureFor = shelf => key + ':puzzle-cliff:' + String(shelf.id); // Original identity must survive a code update within the same Shift.
-    const retainedLegacy = candidates.filter(shelf => runtimeStateBySignature.has(legacySignatureFor(shelf))); // Existing player progress wins over a new concealment preference.
+    const retainedLegacy = candidates.filter(shelf => runtimeStateBySignature.has(legacySignatureFor(shelf))||runtimeStateBySignature.has(cliffLifecycleKey(key,shelf.id))); // Existing player progress wins over a new concealment preference.
     const ranked = outdoorPuzzleSeclusion(key, candidates, terrainGrid); // Re-rank valid real balcony positions, never invent unwalkable entrances.
     const rankedById = new Map(); // Selected profiles carry the measured seclusion for mobile debugging.
     let selected = rolled; // No runtime grid (e.g. unit tests): retain the existing deterministic roll.
@@ -274,7 +297,17 @@
       selected = [...retainedLegacy, ...selected.filter(shelf => !saved.has(shelf.id))].slice(0, rolled.length);
     }
     const cycleIdentity = currentStateIdentity(); // New Shift incarnation owns fresh cave map IDs and unopened treasure.
-    const sites = selected.map(shelf => {
+    const sites = selected.flatMap(shelf => {
+      const lifecycle=runtimeStateBySignature.get(cliffLifecycleKey(key,shelf.id)); // Only the completed shelf's contents change.
+      if(lifecycle?.reward&&lifecycle.reward!=='puzzle'){
+        shelf.reward=lifecycle.reward;
+        return [];
+      }
+      if(lifecycle?.generation){
+        const signature=cycleIdentity+':'+key+':puzzle-cliff:'+String(shelf.id)+':renew:'+lifecycle.generation;
+        const denId='puzzle_cliff_'+hashSeed(signature).toString(36);
+        return puzzleProfile(key,denId,signature,'independent_cliff',{shelfId:shelf.id,mouthAnchor:{x:Math.floor(shelf.x),y:Math.floor(shelf.z)},seclusion:rankedById.get(shelf.id)||null});
+      }
       const oldSignature = legacySignatureFor(shelf); // Pre-upgrade save key is already isolated by the world|cycle cave-state payload.
       const existing = runtimeStateBySignature.has(oldSignature); // Preserve its map id and opened gate in this current Shift only.
       const denId = 'puzzle_cliff_' + hashSeed(existing ? key + ':' + shelf.id : cycleIdentity + ':' + key + ':' + shelf.id).toString(36);
@@ -1227,6 +1260,7 @@
       const parts=window.TrinketSystem.claimLoot(gained,'puzzleCave')||[];
       if(!parts.length)return false; // Retry after inventory support becomes available; do not consume reward.
       state.puzzleRewardClaimed=true;state.puzzleRewardPending=false;
+      if(profile.source==='independent_cliff')state.puzzleCompletedDay=currentDay(); // Start the renewal window only after treasure delivery.
       persistState();
       syncPuzzleTreasureVisual(profile.mapId); // Consuming the reward hides the single authored chest without removing unrelated cache meshes.
       wildlifeDeps?.showToast?.('Puzzle Cave treasure: '+parts.join(', '),true);
@@ -1662,7 +1696,10 @@
     const site=sitesByMapId.get(String(mapId)); // Exterior cliff-gate and interior loot share the same persistent cave signature.
     if(!site)return {solved:false,tier:1};
     const state=stateFor(site);
-    return {solved:!!state.outdoorPuzzleSolved ||
+    if(state.puzzleRewardClaimed&&site.source==='independent_cliff'&&!Number.isFinite(state.puzzleCompletedDay)){
+      state.puzzleCompletedDay=currentDay();persistState(true); // Legacy completed doors collapse now and wait until a later midnight.
+    }
+    return {spent:!!state.puzzleRewardClaimed&&site.source==='independent_cliff',solved:!!state.outdoorPuzzleSolved ||
       (exteriorPuzzleKind(site)==='cavePressurePlate' && !!state.discovered),
       tier:Number(state.outdoorPuzzleTier)||1}; // Older non-music doors were automatically open; an already-entered cave stays open after the plate update.
   }
@@ -2489,7 +2526,7 @@
     TYPE_LABELS,
     applyWorkspaceProfiles,
     registerOutdoorPuzzleSites,
-    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,
+    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
     sitesForZone,
     outdoorPuzzleSitesForZone: zoneId => clone(outdoorPuzzleSitesByZone.get(String(zoneId || '')) || []), // Public, read-only generated cliff-door positions for terrain-grounded quests.
     profileForMapId,

@@ -119,6 +119,29 @@ assert.equal(invalidMusic.session,null,'failed music session is cleared rather t
 Entrances.clear(zone);
 delete context.PuzzleCaveMelody;
 
+// Completion is distinct from the exterior plate: only an actually claimed treasure spends the cliff.
+const completed=Cave.__test.runtimeStateBySignature.get(gate.site.signature);
+completed.puzzleRewardClaimed=true;completed.puzzleCompletedDay=10;
+Cave.__test.persistState();
+const spentGates=Entrances.mount(zone,{balconies:shelves},{add(){},getObjectByName(){return null;}},restoredSites);
+const spent=spentGates.find(p=>p.mapId===gate.mapId);
+assert.equal(spent.spent,true,'claimed cave restores as collapsed');
+Entrances.update(1,zone);
+assert.equal(layout.transitions.find(t=>t.targetMapId===gate.mapId).target,'puzzle_cave_locked');
+assert.equal(Cave.renewCompletedOutdoorPuzzles(zone,10),false,'same-day re-entry cannot renew');
+assert.equal(Cave.renewCompletedOutdoorPuzzles(zone,11),true,'next-day zone arrival renews completed shelf');
+assert.equal(Cave.renewCompletedOutdoorPuzzles(zone,11),false,'repeated arrival check cannot reroll twice');
+Entrances.clear(zone);
+const renewed=Cave.registerOutdoorPuzzleSites(zone,shelves);
+assert(!renewed.some(p=>p.mapId===gate.mapId),'old puzzle incarnation cannot return');
+const replacement=renewed.find(p=>p.shelfId===gate.shelf.id);
+assert(replacement ? !Cave.exteriorPuzzleState(replacement.mapId).solved :
+  ['oreRock','herbCluster','buriedTreasure'].includes(shelves.find(s=>s.id===gate.shelf.id).reward),'shelf rerolls to an unopened cave or ordinary reward');
+assert(restoredSites.filter(p=>p.mapId!==gate.mapId).every(p=>renewed.some(n=>n.mapId===p.mapId)),'unrelated shelves retain their identities');
+const renewalSave=Cave.serialize();
+Cave.restore(renewalSave);
+assert.equal(JSON.stringify(Cave.registerOutdoorPuzzleSites(zone,shelves)),JSON.stringify(renewed),'renewal survives save restore');
+
 function caveMap(id){
   const floor=[];
   for(let row=1;row<=11;row++){
