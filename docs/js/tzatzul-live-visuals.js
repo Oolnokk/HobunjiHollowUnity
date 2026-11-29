@@ -8,6 +8,7 @@
   const COMPANION_HOP_CYCLE_S = .20; // Includes a planted interval after each .15-second hop arc.
   const HOP_RATE_RAD_S = 21; // Arc speed shared by companion and hatchling hops.
   const HOP_HEIGHT = .13; // Peak lift of the existing folded-wing hop.
+  const lateSkeeriPresentation = typeof window.RuntimeFrameScheduler?.register === 'function'; // Move ruin-bird presentation after native sprite/flash updates when the game scheduler is available.
   const tracked = new Map(); // Live adults only; stale area and removed Set members are disposed on the next reconciliation.
   const CARRY_POSE_OWNER = 'tzatzul-carry'; // Shared name in render and mobile pose diagnostics.
   const carryUndo = []; // The wildlife render hook reuses its rollback stack each world frame.
@@ -264,6 +265,7 @@
       rig.root.rotation.y = Math.PI / 2; // Flying side sprite inherits the same orientation as the native animal front plane.
       if (rig.root.position) rig.root.position.y = nativeGroundPlaneY(actor, state); // Production Three.Group always has position; tolerate lightweight corpse/rig test stubs.
       group.add(rig.root);
+      if (actor.isRuinSkeeri) present(actor, state, deps?.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.() || deps?.camera || null); // The first visible frame must not contain both authored poses and their masks.
       group.userData ||= {};
       group.userData[isSkeeriActor(actor) ? 'skeeriFlyingRig' : kind(actor)==='pingdort' ? 'pingdortFlyingRig' : 'tzatzulFlyingRig'] = true; // One native avatar owns the corresponding rig.
       debug.mounts++;
@@ -315,7 +317,7 @@
       if (lootableSkeeriCorpse) {
         actor.skeeriFlightPose = 'perched'; // Death uses the folded pose; the corpse owner rotates the whole group onto the ground.
         actor.skeeriDivePitchRad = 0;
-        present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
+        if (!lateSkeeriPresentation) present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
         continue;
       }
       if (actor.stableRole === 'shoulderPet' || actor.health <= 0 || actor.areaId !== area || (!deps.hostileObjects.has(actor) && !deps.companionObjects?.has?.(actor))) {
@@ -333,10 +335,17 @@
       }
       state.renderDt = step; // Existing wildlife renderer cadence drives hatchling hops.
       if (!state.rig) mount(actor, state);
-      else present(actor, state, camera);
+      else if (!actor.isRuinSkeeri || !lateSkeeriPresentation) present(actor, state, camera);
     }
     return tracked.size;
   }
+  if (lateSkeeriPresentation) window.RuntimeFrameScheduler.register('ruin-skeeri-presentation', () => {
+    const camera = deps?.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.() || deps?.camera || null; // Use the final active camera, after native actor updates.
+    for (const [actor,state] of tracked) {
+      if (!actor.isRuinSkeeri || actor.areaId!==area || !state.rig || state.removed || state.group!==actor.avatarRef?.group || !state.group?.parent || actor._wildlifeVisualsReleased) continue;
+      present(actor,state,camera); // Hide any native planes re-enabled by animation/streaming and restore the same individual palette before drawing.
+    }
+  }, {phase:'pre-render',owner:'TzatzulLiveVisuals',when:()=>area==='map_i_dev_random_ruin' && tracked.size>0});
   function belongsToScene(node, scene) {
     for (let parent = node; parent; parent = parent.parent) if (parent === scene) return true;
     return false;
