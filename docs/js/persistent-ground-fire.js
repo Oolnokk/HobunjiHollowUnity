@@ -216,10 +216,22 @@
       return false;
     }
     const rangeSquared=range*range; // Reused by all broad proximity checks.
-    for(const zone of zones)if(zone.area===areaId)for(const cell of zone.cells.values()){
-      if(checkFloor&&Math.abs(cell.y-floorY)>FLOOR_TOLERANCE)continue;
+    const local=range<=.5; // Puzzle switches use .16/.38 tile radii; their footprint cannot extend beyond the adjacent columns.
+    const tx=Math.floor(px),tz=Math.floor(pz); // Center column for the bounded local lookup.
+    function hit(cell){
+      if(!cell||(checkFloor&&Math.abs(cell.y-floorY)>FLOOR_TOLERANCE))return false;
       const dx=Math.max(0,cell.x-px,px-cell.x-1),dz=Math.max(0,cell.z-pz,pz-cell.z-1);
-      if(dx*dx+dz*dz<=rangeSquared)return true;
+      return dx*dx+dz*dz<=rangeSquared;
+    }
+    for(const zone of zones){
+      if(zone.area!==areaId)continue;
+      if(local&&zone.cells.size>9){
+        // Keep the original exact edge-distance test; square neighbors are candidates only.
+        for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)
+          if(hit(zone.cells.get(tileKey(tx+dx,tz+dz))))return true;
+      }else{
+        for(const cell of zone.cells.values())if(hit(cell))return true;
+      }
     }
     return false;
   }
