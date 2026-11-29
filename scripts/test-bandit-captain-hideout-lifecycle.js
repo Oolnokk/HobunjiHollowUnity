@@ -93,6 +93,34 @@ async function main(){
  traders.restore(pending);
  assert.equal(traders.serialize().pendingTentRapport,10,'unavailable traders retain their pending award');
 
+ // Count real roster iteration, not elapsed time: idle/empty camps must do no global scan.
+ const originalIterator=hostileObjects[Symbol.iterator];let rosterScans=0;
+ hostileObjects[Symbol.iterator]=function(){rosterScans++;return originalIterator.call(this);};
+ const idleCamp={zoneId:zone,instance:{id:'idle'},props:[{type:'tent'}],
+   activeRanksById:new Map(),reserveByRank:{grunt:0,flasker:0,lieutenant:0,captain:0}};
+ hydra.campInstances.set(zone,[idleCamp]);
+ for(let frame=0;frame<120;frame++)await hydra.update(1/60);
+ assert.equal(rosterScans,0,'empty outdoor camps never scan the global hostile roster');
+ const liveActor={id:'live-guard',banditCampInstanceId:'idle',health:100};
+ hostileObjects.add(liveActor);
+ idleCamp.activeRanksById.set('live-guard','grunt');
+ idleCamp.activeRanksById.set('dead-guard','grunt');
+ idleCamp.activeRanksById.set('dead-captain','captain');
+ const otherCamp={...idleCamp,instance:{id:'other'},activeRanksById:new Map([['missing-other','grunt']])};
+ hydra.campInstances.set(zone,[idleCamp,otherCamp]);
+ await hydra.update(1/60);
+ assert.equal(rosterScans,1,'active camps share one synchronous roster scan');
+ assert.deepEqual([...idleCamp.activeRanksById.keys()],['live-guard'],'delete consecutive dead entries without losing live ones');
+ assert.equal(otherCamp.activeRanksById.size,0);
+ liveActor.health=0;
+ await hydra.update(1/60);
+ assert.equal(idleCamp.activeRanksById.size,0,'health changes are noticed even when roster size is unchanged');
+ const settledScans=rosterScans;
+ await hydra.update(1/60);
+ assert.equal(rosterScans,settledScans,'settled camps stop scanning immediately');
+ delete hostileObjects[Symbol.iterator];
+ hydra.campInstances.set(zone,[blocked]);
+
  // Restore must release old registry references while retaining confirmed deaths.
  const snapshot=cave.serialize();
  cave.restore(snapshot);
