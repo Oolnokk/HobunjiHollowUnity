@@ -226,6 +226,15 @@ try{
   assert(plateau&&plateau.y===7.5,'native V50 checkpoints stand on the actual plateau, not floor.y');
   raised.owner.dispose();
   const frozen=spawn(false,true);
+  doorUnlocked=false;
+  assert(frozen.owner.registerDoorCheckpoint(site,3.2),'Tothal shaft accepts the same wall checkpoint as Hronal');
+  const frozenDoor=frozen.owner.getState().checkpoints.find(c=>c.id==='sanctum-door'); // The Tothal jump-shaft uses the normal unlock and proximity rules.
+  location={x:frozenDoor.x,y:frozenDoor.y,z:frozenDoor.z};
+  frozen.owner.tick();
+  assert.equal(frozen.owner.getState().checkpoints.find(c=>c.id==='sanctum-door').lit,false,'Tothal checkpoint stays dark until unlock');
+  doorUnlocked=true;frozen.owner.tick();
+  assert.equal(frozen.owner.getState().activeCheckpoint,'sanctum-door','Tothal checkpoint activates on approach after unlock');
+  assert.deepEqual(frozen.owner.activeRespawnPoint(),location,'Tothal door supplies a safe respawn');
   const sources=frozen.owner.getState().ignitionSources; // Mobile debug exposes both low braziers without input claim handlers.
   assert.equal(frozen.controls.filter(control=>control.kind==='dungeonFireSource').length,0,
     'short fire-source braziers never claim Action 1 or Action 2 to arm a projectile');
