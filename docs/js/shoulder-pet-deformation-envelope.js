@@ -233,62 +233,70 @@
   // A Y-sorted broad phase shared by the neutral reference and deformed
   // sweep. Outward translation never affects Y, so most painted cells can
   // be rejected before even reaching the SAT interval calculation.
+  // A small 3D AABB tree over the immutable pet snapshot. Vertical-only
+  // indexing still visits an entire horizontal strip of a dense portrait.
   function triangleIndex(pets) {
-    const sorted=pets.slice().sort((a,b)=>a.minY-b.minY),tops=[];
-    let top=-Infinity;
-    for(const p of sorted){top=Math.max(top,p.maxY);tops.push(top);}
-    return {sorted,tops};
+    function build(items) {
+      if(!items.length)return null;
+      if(items.length===1)return items[0];
+      const box={minX:Infinity,minY:Infinity,minZ:Infinity,maxX:-Infinity,maxY:-Infinity,maxZ:-Infinity};
+      for(const p of items){
+        box.minX=Math.min(box.minX,p.minX);box.maxX=Math.max(box.maxX,p.maxX);
+        box.minY=Math.min(box.minY,p.minY);box.maxY=Math.max(box.maxY,p.maxY);
+        box.minZ=Math.min(box.minZ,p.minZ);box.maxZ=Math.max(box.maxZ,p.maxZ);
+      }
+      const x=box.maxX-box.minX,y=box.maxY-box.minY,z=box.maxZ-box.minZ;
+      const axis=x>=y&&x>=z?'X':y>=z?'Y':'Z',lo='min'+axis,hi='max'+axis;
+      items.sort((a,b)=>(a[lo]+a[hi])-(b[lo]+b[hi]));
+      const mid=items.length>>>1;
+      box.left=build(items.slice(0,mid));box.right=build(items.slice(mid));return box;
+    }
+    return build(pets.slice());
   }
-  function firstCandidate(index,a) {
-    const {sorted,tops}=index;
-    let lo=0,hi=sorted.length;
-    while(lo<hi){const m=(lo+hi)>>>1;if(tops[m]+CLEARANCE<a.minY)lo=m+1;else hi=m;}
-    return lo;
+  function sweepBoundsOverlap(a,p,shift) {
+    return !!p && !(p.minY>a.maxY+CLEARANCE || p.maxY+CLEARANCE<a.minY ||
+      p.minZ>a.maxZ+CLEARANCE || p.maxZ+CLEARANCE<a.minZ ||
+      p.minX>a.maxX+CLEARANCE || p.maxX+shift+CLEARANCE<a.minX);
   }
 
-  // A cold blend sample can take several frames, but cannot restart a full
-  // Cartesian triangle scan on every camera tick. Store only immutable posed
-  // triangle snapshots in this job; no live scene objects survive the slice.
+  // Cold work holds immutable triangle snapshots only. A resumable tree walk
+  // bounds both rejected branches and actual SAT candidates, even for a
+  // single very dense row.
   function createDifferentialJob(neutral,deformed,pets,maxShift) {
-    return {neutral,deformed,maxShift,index:triangleIndex(pets),cursor:0,phase:0,next:-1,
-      intervals:[],baseline:0,contacts:0,visits:0,sat:0,
+    return {neutral,deformed,maxShift,index:triangleIndex(pets),cursor:0,phase:0,active:false,stack:[],
+      intervals:[],baseline:0,contacts:0,visits:0,treeVisits:0,sat:0,
       result:neutral.length!==deformed.length?{offset:0,capped:false,baseline:0,contacts:0,unavailable:true}:null};
   }
   function stepDifferentialJob(job,budgetMs=2,visitBudget=512,rowBudget=128) {
     if(job.result)return job.result;
-    const {neutral,deformed,maxShift,index,intervals}=job,start=clock(),visits=job.visits,first=job.cursor;
-    // Resume within a single owner triangle as needed, including the neutral
-    // reference scan. Neither a dense horizontal band nor an expensive SAT
-    // candidate can make us loop over the entire pet before yielding.
+    const {neutral,deformed,maxShift,index,intervals,stack}=job,start=clock(),visits=job.treeVisits,first=job.cursor;
     while(job.cursor<neutral.length){
-      if(job.visits-visits>=visitBudget || job.cursor-first>=rowBudget)break;
+      if(job.treeVisits-visits>=visitBudget || job.cursor-first>=rowBudget)break;
       const a=job.phase===0?neutral[job.cursor]:deformed[job.cursor],shift=job.phase===0?0:maxShift;
-      if(job.next<0)job.next=firstCandidate(index,a);
-      const p=index.sorted[job.next];
-      if(!p || p.minY>a.maxY+CLEARANCE){
-        job.next=-1;
+      if(!job.active){job.active=true;if(index)stack.push(index);}
+      if(!stack.length){
+        job.active=false;
         if(job.phase===0)job.phase=1;
         else {job.phase=0;job.cursor++;}
         if(clock()-start>=budgetMs)break;
         continue;
       }
-      job.next++;job.visits++;
-      if(!(p.maxY+CLEARANCE<a.minY || p.minZ>a.maxZ+CLEARANCE || p.maxZ+CLEARANCE<a.minZ ||
-           p.minX>a.maxX+CLEARANCE || p.maxX+shift+CLEARANCE<a.minX)){
-        job.sat++;
-        const interval=translationInterval(a,p,shift);
-        if(interval){
-          if(job.phase===0){ // Already touched in neutral: this authored owner triangle stays permissible.
-            job.baseline++;job.cursor++;job.next=-1;
-          }else{
-            intervals.push(interval);if(interval[0]===0)job.contacts++;
+      const p=stack.pop();job.treeVisits++;
+      if(sweepBoundsOverlap(a,p,shift)){
+        if(p.left){stack.push(p.right,p.left);}
+        else{
+          job.visits++;job.sat++;
+          const interval=translationInterval(a,p,shift);
+          if(interval){
+            if(job.phase===0){job.baseline++;job.cursor++;job.active=false;stack.length=0;}
+            else {intervals.push(interval);if(interval[0]===0)job.contacts++;}
           }
         }
       }
-      if((job.visits-visits)%16===0 && clock()-start>=budgetMs)break;
+      if((job.treeVisits-visits)%16===0 && clock()-start>=budgetMs)break;
     }
     if(job.cursor<neutral.length)return null;
-    let offset=0; // First gap in the union, including contacts the translation would otherwise create.
+    let offset=0;
     if(job.contacts){
       intervals.sort((a,b)=>a[0]-b[0]);
       for(const interval of intervals){
@@ -297,7 +305,7 @@
       }
     }
     const capped=offset>maxShift;
-    return job.result={offset:capped?0:offset,capped,baseline:job.baseline,contacts:job.contacts,visits:job.visits,sat:job.sat};
+    return job.result={offset:capped?0:offset,capped,baseline:job.baseline,contacts:job.contacts,visits:job.visits,treeVisits:job.treeVisits,sat:job.sat};
   }
   function differentialClearance(neutral,deformed,pets,maxShift) {
     const job=createDifferentialJob(neutral,deformed,pets,maxShift);
@@ -762,7 +770,7 @@
       const d=bank.diagnostic; // Stable per pet; debug copies the final values.
       Object.assign(d,{mode:'unavailable',offset:0,cacheHit:false,built:0,baseline:0,contacts:0,capped:false,
         buildMs:0,preparations:0,weightRefreshes:0,lookupMs:0,yawDeg:neck.rotation.y/DEG,low:null,high:null,t:0,nodes:bank.nodes.size,
-        slices:0,pending:bank.pending.size,visits:0,sat:0});
+        slices:0,pending:bank.pending.size,visits:0,treeVisits:0,sat:0});
       fineOwners.length=finePets.length=fineDisks.length=0;seenMeshes.clear();seenBones.clear();
       try {
         const yaw=clearanceYawNode(neck.rotation.y/DEG),pitch=bucket(neck.rotation.x/DEG,5),roll=bucket(neck.rotation.z/DEG,5);
@@ -803,12 +811,12 @@
           let job=bank.pending.get(id);
           if(!job){
             job=prepareClearanceNode(args,angle,pitch,roll,relative,head,lean);
-            if(job?.index){bank.pending.set(id,job);if(bank.pending.size>4)bank.pending.delete(bank.pending.keys().next().value);}
+            if(job?.stack){bank.pending.set(id,job);if(bank.pending.size>4)bank.pending.delete(bank.pending.keys().next().value);}
           }
-          const beforeVisits=job?.visits||0,beforeSat=job?.sat||0;
-          const result=job?.index?stepDifferentialJob(job):job||{unavailable:true};
+          const beforeVisits=job?.visits||0,beforeTree=job?.treeVisits||0,beforeSat=job?.sat||0;
+          const result=job?.stack?stepDifferentialJob(job):job||{unavailable:true};
           bank.lastBuildAt=clock();d.buildMs+=bank.lastBuildAt-begin;d.slices++;
-          d.visits+=(job?.visits||0)-beforeVisits;d.sat+=(job?.sat||0)-beforeSat;
+          d.visits+=(job?.visits||0)-beforeVisits;d.treeVisits+=(job?.treeVisits||0)-beforeTree;d.sat+=(job?.sat||0)-beforeSat;
           if(!result)return null;
           bank.pending.delete(id);d.built++;
           // Unsupported source geometry is stable for this asset key. Do not retry its sweep every frame.
