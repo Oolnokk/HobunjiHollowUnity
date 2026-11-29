@@ -196,14 +196,16 @@
   // A continuous SAT sweep of two painted triangles along the outward X axis.
   // Only runs while preparing blend nodes, never during a cached lookup.
   function triangleBounds(p) {
-    return {p,minX:Math.min(p[0],p[3],p[6]),maxX:Math.max(p[0],p[3],p[6]),
+    const ax=p[3]-p[0],ay=p[4]-p[1],az=p[5]-p[2],bx=p[6]-p[0],by=p[7]-p[1],bz=p[8]-p[2];
+    const area=Math.hypot(ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx);
+    return {p,degenerate:!Number.isFinite(area)||area<=1e-12,minX:Math.min(p[0],p[3],p[6]),maxX:Math.max(p[0],p[3],p[6]),
       minY:Math.min(p[1],p[4],p[7]),maxY:Math.max(p[1],p[4],p[7]),
       minZ:Math.min(p[2],p[5],p[8]),maxZ:Math.max(p[2],p[5],p[8])};
   }
   const sweepEdge=(p,i,j)=>[p[j]-p[i],p[j+1]-p[i+1],p[j+2]-p[i+2]];
   const sweepCross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   function translationInterval(a,b,maxShift,margin=CLEARANCE) {
-    if(a.maxX+margin<b.minX || a.minX-margin>b.maxX+maxShift ||
+    if(a.degenerate || b.degenerate || a.maxX+margin<b.minX || a.minX-margin>b.maxX+maxShift ||
        a.maxY+margin<b.minY || b.maxY+margin<a.minY ||
        a.maxZ+margin<b.minZ || b.maxZ+margin<a.minZ)return null;
     const ap=a.p,bp=b.p,ae=[sweepEdge(ap,0,3),sweepEdge(ap,3,6),sweepEdge(ap,6,0)],
@@ -251,10 +253,10 @@
       const mid=items.length>>>1;
       box.left=build(items.slice(0,mid));box.right=build(items.slice(mid));return box;
     }
-    return build(pets.slice());
+    return build(pets.filter(p=>!p.degenerate));
   }
   function sweepBoundsOverlap(a,p,shift) {
-    return !!p && !(p.minY>a.maxY+CLEARANCE || p.maxY+CLEARANCE<a.minY ||
+    return !!p && !a.degenerate && !(p.minY>a.maxY+CLEARANCE || p.maxY+CLEARANCE<a.minY ||
       p.minZ>a.maxZ+CLEARANCE || p.maxZ+CLEARANCE<a.minZ ||
       p.minX>a.maxX+CLEARANCE || p.maxX+shift+CLEARANCE<a.minX);
   }
@@ -263,9 +265,16 @@
   // bounds both rejected branches and actual SAT candidates, even for a
   // single very dense row.
   function createDifferentialJob(neutral,deformed,pets,maxShift) {
-    return {neutral,deformed,maxShift,index:triangleIndex(pets),cursor:0,phase:0,active:false,stack:[],
-      intervals:[],baseline:0,contacts:0,visits:0,treeVisits:0,sat:0,
-      result:neutral.length!==deformed.length?{offset:0,capped:false,baseline:0,contacts:0,unavailable:true}:null};
+    const index=triangleIndex(pets),n=[],d=[]; // Keep correspondence but discard rows that cannot contact even the swept pet bounds.
+    const invalid=neutral.length!==deformed.length;
+    if(!invalid)for(let i=0;i<neutral.length;i++){
+      if(sweepBoundsOverlap(neutral[i],index,0)||sweepBoundsOverlap(deformed[i],index,maxShift)){
+        n.push(neutral[i]);d.push(deformed[i]);
+      }
+    }
+    return {neutral:n,deformed:d,maxShift,index,cursor:0,phase:0,active:false,stack:[],
+      intervals:[],baseline:0,contacts:0,visits:0,treeVisits:0,sat:0,culledRows:neutral.length-n.length,
+      result:invalid?{offset:0,capped:false,baseline:0,contacts:0,unavailable:true}:null};
   }
   function stepDifferentialJob(job,budgetMs=2,visitBudget=512,rowBudget=128) {
     if(job.result)return job.result;
@@ -305,7 +314,7 @@
       }
     }
     const capped=offset>maxShift;
-    return job.result={offset:capped?0:offset,capped,baseline:job.baseline,contacts:job.contacts,visits:job.visits,treeVisits:job.treeVisits,sat:job.sat};
+    return job.result={offset:capped?0:offset,capped,baseline:job.baseline,contacts:job.contacts,visits:job.visits,treeVisits:job.treeVisits,sat:job.sat,culledRows:job.culledRows};
   }
   function differentialClearance(neutral,deformed,pets,maxShift) {
     const job=createDifferentialJob(neutral,deformed,pets,maxShift);
@@ -764,7 +773,8 @@
         !args.ownerMeshes?.length || !args.grip || !args.scale || typeof args.samplePerch!=='function' ||
         !Number.isFinite(args.bodyYaw) || !Number.isFinite(args.ownerYaw) ||
         !Number.isFinite(args.outwardX) || !Number.isFinite(args.outwardZ) ||
-        ![neck.rotation.x,neck.rotation.y,neck.rotation.z,args.scale.x,args.scale.y,args.scale.z].every(Number.isFinite))return null;
+        ![neck.rotation.x,neck.rotation.y,neck.rotation.z,args.scale.x,args.scale.y,args.scale.z].every(Number.isFinite) ||
+        Math.min(Math.abs(args.scale.x),Math.abs(args.scale.y),Math.abs(args.scale.z))<EPS)return null;
       const start=clock();
       let bank=clearanceBanks.get(group);
       if(!bank || bank.owner!==owner || bank.neck!==neck){
@@ -773,7 +783,7 @@
       const d=bank.diagnostic; // Stable per pet; debug copies the final values.
       Object.assign(d,{mode:'unavailable',offset:0,cacheHit:false,built:0,baseline:0,contacts:0,capped:false,
         buildMs:0,preparations:0,weightRefreshes:0,lookupMs:0,yawDeg:neck.rotation.y/DEG,low:null,high:null,t:0,nodes:bank.nodes.size,
-        slices:0,pending:bank.pending.size,visits:0,treeVisits:0,sat:0});
+        slices:0,pending:bank.pending.size,visits:0,treeVisits:0,sat:0,culledRows:0});
       fineOwners.length=finePets.length=fineDisks.length=0;seenMeshes.clear();seenBones.clear();
       try {
         const yaw=clearanceYawNode(neck.rotation.y/DEG),pitch=bucket(neck.rotation.x/DEG,5),roll=bucket(neck.rotation.z/DEG,5);
@@ -831,7 +841,7 @@
           const beforeVisits=job?.visits||0,beforeTree=job?.treeVisits||0,beforeSat=job?.sat||0;
           const result=job?.stack?stepDifferentialJob(job):job||{unavailable:true};
           bank.lastBuildAt=clock();d.buildMs+=bank.lastBuildAt-begin;d.slices++;
-          d.visits+=(job?.visits||0)-beforeVisits;d.treeVisits+=(job?.treeVisits||0)-beforeTree;d.sat+=(job?.sat||0)-beforeSat;
+          d.culledRows=job?.culledRows||0;d.visits+=(job?.visits||0)-beforeVisits;d.treeVisits+=(job?.treeVisits||0)-beforeTree;d.sat+=(job?.sat||0)-beforeSat;
           if(!result)return null;
           bank.pending.delete(id);d.built++;
           // Unsupported source geometry is stable for this asset key. Do not retry its sweep every frame.
