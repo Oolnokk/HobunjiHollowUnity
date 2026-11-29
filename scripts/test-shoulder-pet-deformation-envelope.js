@@ -303,3 +303,62 @@ console.log('camera-edge zone: body and head stay out of it, with side memory, w
     assert.equal(solveBodyYaw(owner,pet,request,{a:[],b:[],pairs:[],ownerSorted:true},arcs),solveBodyYaw(owner,pet,request,{a:[],b:[],pairs:[]},arcs),'sorted skip preserves exact arc order and result');
   }
 }
+
+
+// Differential clearance preserves the same owner UV contacts in the neutral
+// reference pose. New contacts are swept continuously along the shoulder.
+{
+  const {triangleBounds:B,differentialClearance:C,clearanceBlendCoordinates:Y}=win.ShoulderPetDeformationEnvelope;
+  const tri=x=>B([x,0,0,x+.2,0,0,x,.2,0]);
+  const pet=[tri(0)],neutral=[tri(-.5)],deformed=[tri(-.1)];
+  const result=C(neutral,deformed,pet,.2);
+  assert.ok(result.offset>.1&&result.offset<.11,'new neck contact requires the minimum outward shift plus clearance');
+  assert.equal(result.baseline,0);
+  assert.equal(C(deformed,deformed,pet,.2).offset,0,'intentional neutral overlap is never corrected');
+  assert.equal(C(neutral,neutral,pet,.2).offset,0,'no correction when there is no new contact');
+  assert.equal(C(neutral,deformed,pet,.05).capped,true,'unsafe or excessive displacement is rejected');
+  const chain=C([tri(-.5),tri(-.5)],[tri(-.1),tri(.28)],pet,.6);
+  assert.ok(chain.offset>.47&&chain.offset<.49,'the first candidate cannot move into another originally clear triangle');
+  assert.equal(Y(179).high,-180,'periodic blend wraps at rear seam');
+  assert.equal(Y(-179).low,-180);
+  near(Y(15).t,.5,'intermediate head rotation blends two adjacent nodes');
+}
+
+// Execute the production alternate-bone sampler and fine clearance cache.
+// A synthetic neck rotates a card from behind the pet to intersect it.
+{
+  let time=1000,prepared=0,sampled=0;
+  const w={};
+  new Function('window','performance',fs.readFileSync('docs/js/shoulder-pet-deformation-envelope.js','utf8'))(w,{now:()=>time});
+  const D=Math.PI/180,n=bone();
+  n.rotation.y=90*D;
+  const ownerMesh=mesh(rectangle(-.08,.06),[n]);
+  const ownerRoot={matrixWorld:new M(),updateWorldMatrix(){}};
+  const petRoot={isObject3D:true,children:[],matrixWorld:new M(),updateWorldMatrix(){}};
+  const animal={avatarRef:{group:petRoot,frontPlane:mesh(rectangle(.06,.08))}};
+  const fit=w.ShoulderPetDeformationEnvelope.create({Matrix4:M,Quaternion:Q,Euler:E,Vector3:V},()=>proxy,()=>{prepared++;return proxy;});
+  const args={owner:ownerRoot,neck:n,ownerMeshes:[ownerMesh],pet:animal,grip:new V(),scale:new V(1,1,1),
+    bodyYaw:0,ownerYaw:0,lean:0,side:1,outwardX:1,outwardZ:0,perchPixel:{x:12,y:34},
+    samplePerch(override,out){assert.equal(override.neck,n);sampled++;Object.assign(out,{x:0,y:0,z:0});return out;}};
+  const fitResult=fit.clearance(args);
+  assert.equal(fitResult.mode,'blend');
+  assert.ok(fitResult.offset>.02&&fitResult.offset<.03,'sampled deformed card, not neutral card, triggers translation');
+  near(n.rotation.y,90*D,'alternate matrix calculation never rotates the live neck');
+  assert.equal(prepared,2);assert.equal(sampled,2,'reference and actual sample each use the authored grip');
+  const readsBefore=positionReads;
+  const hit=fit.clearance(args);
+  assert.equal(hit.cacheHit,true);assert.equal(hit.built,0);assert.equal(sampled,2);
+  assert.equal(positionReads,readsBefore,'a cached pose performs no source-vertex or collision-sample work');
+  n.rotation.y=95*D;args.bodyYaw=5*D;time+=20;
+  const mid=fit.clearance(args);
+  assert.equal(mid.mode,'blend');near(mid.t,.5,'blend uses the actual neck angle');
+  assert.equal(mid.built,1,'only the newly needed adjacent yaw node is prepared');
+  const calls=sampled;
+  n.rotation.y=96*D;args.bodyYaw=6*D;
+  assert.equal(fit.clearance(args).cacheHit,true);
+  assert.equal(sampled,calls,'movement within a prepared yaw cell is interpolation only');
+  n.rotation.y=0;args.bodyYaw=0;
+  assert.equal(fit.clearance(args).offset,0,'neutral neck exactly restores authored perch');
+  assert.equal(sampled,calls,'neutral shortcut does not scan triangles');
+}
+console.log('differential shoulder clearance, sampled bone overrides and cached yaw interpolation passed');
