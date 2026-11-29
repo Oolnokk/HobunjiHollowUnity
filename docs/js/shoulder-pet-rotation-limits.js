@@ -92,7 +92,26 @@
       return sum[y1*stride+x1]-sum[y1*stride+x0]-sum[y0*stride+x1]+sum[y0*stride+x0]>0;
     }
 
-    function makeProxy(mesh, maps, masks, detail=1) {
+    function proxyGrid(geo,detail) {
+      const nx=GRID_X*detail,ny=GRID_Y*detail;
+      const us=Array.from({length:nx+1},(_,i)=>i/nx),vs=Array.from({length:ny+1},(_,i)=>i/ny);
+      const seam=Number(geo.userData?.hobunjiAnimalYawFoldPivotX);
+      if(seam>0 && seam<1 && !us.some(u=>Math.abs(u-seam)<1e-5))us.push(seam);
+      us.sort((a,b)=>a-b);
+      return {us,vs};
+    }
+    // The player repaints the same live CanvasTexture every ~160 ms. Only a
+    // change to the occupied UV cells (not RGB/blinks or an upload version)
+    // invalidates the fine proxy and all its prepared blend nodes.
+    function occupiedGrid(geo,maps,masks,detail) {
+      const grid=proxyGrid(geo,detail),{us,vs}=grid;
+      let signature=''; // Exact bit string, no hash collision or alpha-version alias.
+      for(let y=0;y<vs.length-1;y++)for(let x=0;x<us.length-1;x++)
+        signature+=maps.some((map,i)=>opaqueCell(map,masks[i],us[x],vs[y],us[x+1],vs[y+1]))?'1':'0';
+      return {...grid,signature};
+    }
+
+    function makeProxy(mesh, maps, masks, detail=1, occupied=null) {
       const geo=mesh.geometry, uv=geo.getAttribute('uv'), pos=geo.getAttribute('position');
       if (!uv || !pos) return null;
       const idx=geo.index, group=geo.groups?.[0], start=group?.start || 0;
@@ -105,11 +124,7 @@
         if (Math.abs(den)>EPS) source.push({a,b,c,ax,ay,bx,by,cx,cy,den,
           minU:Math.min(ax,bx,cx),maxU:Math.max(ax,bx,cx),minV:Math.min(ay,by,cy),maxV:Math.max(ay,by,cy)});
       }
-      const nx=GRID_X*detail,ny=GRID_Y*detail; // Finer UV contact cells only for cold positional blend nodes.
-      const us=Array.from({length:nx+1},(_,i)=>i/nx), vs=Array.from({length:ny+1},(_,i)=>i/ny);
-      const seam=Number(geo.userData?.hobunjiAnimalYawFoldPivotX); // Do not interpolate across the rigid animal head fold.
-      if (seam>0 && seam<1 && !us.some(u=>Math.abs(u-seam)<1e-5)) us.push(seam);
-      us.sort((a,b)=>a-b);
+      const {us,vs}=occupied || proxyGrid(geo,detail); // Same UV seam and grid in the signature and the geometry.
       const samples=[], tris=[], pointIds=new Map(), sourceIds=new Map(), sourceIndices=[];
       function compact(i) {
         if (!sourceIds.has(i)) { sourceIds.set(i,sourceIndices.length*3); sourceIndices.push(i); }
@@ -133,7 +148,7 @@
         return -1;
       }
       for (let y=0;y<vs.length-1;y++) for (let x=0;x<us.length-1;x++) {
-        if (!maps.some((map,i)=>opaqueCell(map,masks[i],us[x],vs[y],us[x+1],vs[y+1]))) continue;
+        if (occupied ? occupied.signature[y*(us.length-1)+x]!=='1' : !maps.some((map,i)=>opaqueCell(map,masks[i],us[x],vs[y],us[x+1],vs[y+1]))) continue;
         const a=sample(x,y),b=sample(x+1,y),c=sample(x,y+1),d=sample(x+1,y+1);
         if (Math.min(a,b,c,d)>=0) tris.push([a,b,c],[b,d,c]);
       }
@@ -148,15 +163,26 @@
       if (!maps.length || maps.some(m=>typeof m.transformUv!=='function')) return null;
       const key=maps.map(m=>[m,m.image,m.version,m.repeat?.x,m.repeat?.y,m.offset?.x,m.offset?.y,m.rotation,m.flipY]);
       let entries=meshProxies.get(mesh); // Keep a small LRU for alternating idle/split animation maps.
-      if (!entries || entries.geo!==mesh.geometry) {
-        entries={geo:mesh.geometry,items:[]};meshProxies.set(mesh,entries);
+      const geo=mesh.geometry,uv=geo.getAttribute('uv'),index=geo.index,seam=geo.userData?.hobunjiAnimalYawFoldPivotX;
+      if (!entries || entries.geo!==geo || entries.uv!==uv || entries.uvVersion!==uv?.version ||
+        entries.index!==index || entries.indexVersion!==index?.version || entries.seam!==seam) {
+        entries={geo,uv,uvVersion:uv?.version,index,indexVersion:index?.version,seam,items:[],fine:[]};meshProxies.set(mesh,entries);
       }
       const found=entries.items.findIndex(old=>old.detail===detail && old.key.length===key.length && old.key.every((v,i)=>v.every((x,j)=>x===key[i][j])));
       if(found>=0) {const hit=entries.items.splice(found,1)[0];entries.items.unshift(hit);return hit.proxy;}
       const masks=maps.map(alphaMask);
       if (masks.some(m=>!m)) return null;
       for (const map of maps) if (map.matrixAutoUpdate) map.updateMatrix();
-      const proxy=makeProxy(mesh,maps,masks,detail);
+      let proxy;
+      if(detail>1){
+        const occupied=occupiedGrid(geo,maps,masks,detail);
+        const i=entries.fine.findIndex(x=>x.detail===detail && x.signature===occupied.signature);
+        if(i>=0){const hit=entries.fine.splice(i,1)[0];entries.fine.unshift(hit);proxy=hit.proxy;}
+        else {
+          proxy=makeProxy(mesh,maps,masks,detail,occupied);
+          if(proxy){entries.fine.unshift({signature:occupied.signature,proxy,detail});if(entries.fine.length>6)entries.fine.pop();}
+        }
+      }else proxy=makeProxy(mesh,maps,masks,detail);
       if (proxy) {entries.items.unshift({key,proxy,detail});if(entries.items.length>12)entries.items.pop();}
       return proxy;
     }
