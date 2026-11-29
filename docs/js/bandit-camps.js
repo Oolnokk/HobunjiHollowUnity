@@ -425,8 +425,8 @@
     const zoneId = actor.banditCampZoneId || actor.areaId;
     const rec = (_banditCampInstances.get(zoneId) || []).find(r => r.instance.id === actor.banditCampInstanceId);
     if (actor.caveSiteMapId && window.CaveSiteSystem?.recordHideoutDeath?.(actor) !== true) return false; // A retired cave's late or duplicate death cannot complete a new encounter.
-    const rank = actor.banditCampRank || rec?.activeRanksById?.get(actor.id);
-    if (rank !== 'captain') return false;
+    const rank = actor.banditCampRank || rec?.activeRanksById?.get(actor.id) || actor.banditRank;
+    if (rank !== 'captain' || rec?.captainDefeated) return false;
     if (rec) rec.captainDefeated = true;
     window.BountyBoard?.recordCaptainDeath?.(zoneId, rec?.captainName || actor.name);
     return true;
@@ -1267,6 +1267,7 @@
         rec.initialGuardsPending = initialGuardCount - i; // Late-generated camps wait for clear weather, then release the usual exterior guard quota.
         break;
       }
+      if (rec.fireEscapeQueue?.length || rec.fireEscapeInFlight) { rec.initialGuardsPending = 0; break; }
       const guard = await spawnSimpleHydraBandit(rec, 'grunt', undefined, true);
       if (guard) initialGuards++;
       else if (window.TothalBlizzard?.isShelteringFor?.(zoneId)) {
@@ -1291,12 +1292,9 @@
   }
 
   async function seedBanditCampsForZone(zoneId) {
-    const [cfg, localeDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs()]);
-    if (!cfg || !localeDefs.length) {
-      _banditCampInstances.set(zoneId, []);
-      _reconcileRememberedCamps(zoneId);
-      return;
-    }
+    const [cfg, loadedLocaleDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs()]);
+    const localeDefs = loadedLocaleDefs || [];
+    if (!cfg) return; // No configuration: do not replace existing registered hideouts.
     if (!_banditCampInstances.has(zoneId)) _banditCampInstances.set(zoneId, []);
     const maxCamps = Math.max(0, Number(cfg.campLifecycle?.maxCampsPerZone ?? 1));
     const sites = window.CaveSiteSystem?.hideoutSitesForZone?.(zoneId) || []; // Existing cave inhabitant selection, not new exterior stamps.
@@ -1306,7 +1304,7 @@
     const fraction = Math.max(0, Math.min(1, Number(cfg.campLifecycle?.caveReplacementFraction ?? .5)));
     const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction));
     const existingOutdoor = _banditCampInstances.get(zoneId).filter(r => !r.hideoutMapId).length;
-    for (let i = existingOutdoor; i < outdoorBudget; i++) {
+    for (let i = existingOutdoor; localeDefs.length && i < outdoorBudget; i++) {
       const localeDef = localeDefs[Math.floor(deps.rnd() * localeDefs.length)];
       const maxInstances = Number(localeDef.placement?.maxInstances ?? maxCamps);
       const already = _banditCampInstances.get(zoneId).filter(r => r.instance.localeId === localeDef.id).length;
@@ -1342,6 +1340,7 @@
   }
 
   function forgetZoneBanditState(zoneId) {
+    window.CaveSiteSystem?.invalidateHideoutPopulation?.(zoneId); // Zone-cache eviction removes rigs, not saved cave casualties.
     for(const rec of _banditCampInstances.get(zoneId)||[])for(const obj of rec.props||[])
       if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
     _banditCampMeshes.delete(zoneId);
