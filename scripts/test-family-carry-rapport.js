@@ -3,11 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 let day = 30, minute = 0, arms = null, back = null, skipping = false;
-let saves = 0, clockReads = 0, attempts = 0;
+let saves = 0, clockReads = 0, attempts = 0, initialized = true;
+let friends = ['friend'];
 const gains = new Map();
 const window = {
   addEventListener() {},
-  CalendarSystem: { isTimePassageActive: () => skipping },
+  CalendarSystem: { isTimePassageActive: () => skipping, isInitialized: () => initialized },
+  SCRATCHBONES_CONFIG: { game: { socialRelationships: { relationships: [] } } },
   Shattercasks: { heldBurdenInfo: () => arms, backCarriedInfo: () => back },
   NpcRapport: {
     absoluteGameMinute() { clockReads++; return minute; },
@@ -26,7 +28,7 @@ vm.runInNewContext(fs.readFileSync('docs/js/romance-family.js', 'utf8'), {
 });
 const R = window.RomanceFamily;
 R.init({ helpers: {
-  rawDay: () => day, cfg: () => ({}), deps: () => ({ scheduleMemberSave: () => saves++ }),
+  rawDay: () => day, cfg: () => ({ family: { childTown: { friendNpcIds: friends } } }), deps: () => ({ scheduleMemberSave: () => saves++ }),
   persist() {}, toast() {}, findWalker: () => null,
 }, getSpouse: () => null });
 const children = [{ id: 'baby', bornRawDay: 29 }, { id: 'toddler', bornRawDay: 0 }, { id: 'older', bornRawDay: -200 }];
@@ -75,4 +77,25 @@ day = 30; arms = carry('baby'); pulse(); advance(14);
 R.restore({ children }); pulse(); advance(1);
 assert.equal(gain('baby'), 1, 'restored family cannot inherit transient care progress');
 assert.equal(R.snapshot().carryRapport.lastGain, null, 'mobile diagnostics clear on restore');
+advance(13); // 14 minutes since the fresh session.
+R.resetCarryRapportFor('baby'); pulse(); advance(1);
+assert.equal(gain('baby'), 1, 'a real release/pickup between polls cannot reuse prior progress');
+back = carry('toddler'); pulse(); advance(13);
+R.resetCarryRapportFor('baby'); pulse(); advance(2);
+assert.equal(gain('toddler'), 2, 'resetting one carry slot preserves the other');
+initialized = false; advance(30);
+initialized = true; pulse(); advance(14);
+assert.equal(gain('baby'), 1, 'uninitialized clock cannot produce carry credit');
+advance(1); assert.equal(gain('baby'), 2);
+const graph = window.SCRATCHBONES_CONFIG.game.socialRelationships.relationships;
+const initialEdge = graph[0];
+R._test.syncChildFriendships();
+assert.equal(graph[0], initialEdge, 'steady-state friendship checks leave graph records untouched');
+friends[0] = 'replacement';
+R._test.syncChildFriendships();
+assert.equal(graph[0].members[1], 'replacement', 'in-place friend authoring changes invalidate cached IDs');
+const nextGraph = [];
+window.SCRATCHBONES_CONFIG.game.socialRelationships.relationships = nextGraph;
+R._test.syncChildFriendships();
+assert.equal(nextGraph.length, children.length, 'a replacement graph is populated even with unchanged IDs');
 console.log('Passive child carry rapport: slot swap, two children, no idle work, drop, skips, cap, growth and restore passed');
