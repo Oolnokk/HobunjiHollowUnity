@@ -108,6 +108,44 @@ assert.equal(resolvePerch({avatarApi:{resolveSkinnedPixelWorldPosition(){return 
 assert.equal(resolvePerch({avatarApi:{},model:{},visualOffset:{worldToLocal:v=>v},shoulderPerch:{position:untouched},sourcePixel:null,scratch:{copy(){}}}),false,'missing pixel keeps stored x/y');
 console.log('Animation Author inverse grip carrier regression passed');
 assert.match(carrierSource, /buildSinglePlaneAvatarModel[\s\S]*?headCanvas: baseHead, neckRig: true/, 'preview builds the gameplay neck rig');
-assert.match(carrierSource, /ShoulderPetAttachmentRuntime.create/, 'shared shoulder attachment solver is wired');
-assert.match(liveCarrierCall, /solveSurfaceTransform[\s\S]*?grip.getWorldPosition/, 'gameplay solve is checked against the visible grip');
+assert.doesNotMatch(carrierSource, /ShoulderPetAttachmentRuntime\.create|inversePetScale: false/, 'temporary carrier must not pose or scale the authored animal through gameplay');
+assert.doesNotMatch(liveCarrierCall, /attachmentAlignment|solveSurfaceTransform/, 'editing the grip must not move or rotate the animal');
+assert.match(liveCarrierCall, /resolvePerchFromSourcePixel\?\.\([\s\S]*?canonicalPortrait: true[\s\S]*?placeNpcAtGrip\?\.\(/, 'resolve the current skinned perch and move only the temporary carrier');
+assert.match(liveCarrierCall, /shoulderPerch: preview\.perch, creatureGrip: grip,/, 'restore the inverse carrier scale default and fixed animal reference');
+assert.match(liveCarrierCall, /lastGripPosition\?\.equals\(preview\.gripPosition\)/, 'unchanged grip position and profile skip placement');
+assert.match(liveCarrierCall, /preview\.perch\.getWorldPosition\(preview\.perchScratch\)\.distanceTo\(preview\.gripPosition\)/, 'diagnostic measures actual shoulder contact');
+assert.match(html, /Small pet fixed; NPC follows grip/, 'mobile status explains restored editing behavior');
 assert.doesNotMatch(carrierSource, /animationAuthor\.actors\.push\(/, 'carrier remains independent of saved actors');
+
+// Exercise the actual editor sync using the production function and a small instrumented scene.
+{
+  class Point {
+    constructor(x=0,y=0,z=0) { Object.assign(this,{x,y,z}); }
+    copy(p) { Object.assign(this,{x:p.x,y:p.y,z:p.z}); return this; }
+    equals(p) { return this.x===p.x && this.y===p.y && this.z===p.z; }
+    setFromMatrixPosition(m) { return this.copy({x:m.elements[12],y:m.elements[13],z:m.elements[14]}); }
+    distanceTo(p) { return Math.hypot(this.x-p.x,this.y-p.y,this.z-p.z); }
+  }
+  const matrix = () => ({elements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]});
+  const grip = {matrixWorld:matrix(),updateWorldMatrix(){}};
+  const actor = {id:'grehlr',rigAnchors:{shoulderGrip:grip}};
+  Object.defineProperty(actor,'attachmentAlignment',{get(){throw Error('fixed animal alignment must not be accessed');}});
+  const parent = {matrixWorld:matrix(),updateWorldMatrix(){}};
+  const preview = {creatureId:actor.id,profileKey:'mao-ao::male',root:{visible:true,parent},perch:{getWorldPosition(out){return out.copy(contact);}},gripPosition:new Point(),perchScratch:new Point()};
+  const profile = {anchors:{shoulderPerch:{position:{x:0,y:1,z:0},scale:{x:2}}}};
+  let places=0, resolves=0, contact=new Point(), status='';
+  const editor = {attachmentRigProfiles:{characters:{[preview.profileKey]:profile}}};
+  const api = {AnimationAuthorRigCarrierPreview:{
+    resolvePerchFromSourcePixel(){resolves++;return true;},
+    placeNpcAtGrip(options){assert.equal(options.creatureGrip,grip);assert.equal(options.inversePetScale,undefined);places++;contact.setFromMatrixPosition(grip.matrixWorld);return true;}
+  }};
+  const run = new Function('selectedAnimationActor','shoulderCarrierPreviewV1553','shoulderCarrierEditingV1553','animationAuthor','window','state','applyTransformSnapshot','shoulderCarrierStatusV1553',liveCarrierCall+'\nreturn syncShoulderCarrierV1553;')(
+    ()=>actor,preview,()=>true,editor,api,{three:{THREE:{Vector3:Point}}},()=>{},value=>{status=value;}
+  );
+  run();assert.equal(places,1);assert.equal(resolves,1);assert.match(status,/grip error 0\.0000/);
+  run();assert.equal(places,1,'idle frame skips placement');
+  grip.matrixWorld.elements[0]=-1;run();assert.equal(places,1,'grip yaw alone does not move carrier');
+  grip.matrixWorld.elements[12]=.25;run();assert.equal(places,2,'moving grip moves carrier');
+  profile.anchors.shoulderPerch.scale.x=3;run();assert.equal(places,3);assert.equal(resolves,2,'profile changes re-resolve live shoulder');
+  parent.matrixWorld.elements[14]=.4;run();assert.equal(places,4,'workspace transform invalidates placement');
+}
