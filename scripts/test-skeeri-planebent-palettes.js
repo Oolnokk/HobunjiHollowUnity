@@ -241,9 +241,12 @@ for(const key of ['flying','perched']) {
 
 (async () => {
   const palette = api.paletteFor('kanthic', 'specimen-A');
+  assert.equal(api.createReadyRig({skeeriPalette:palette}),null,'unprepared assets use the normal async loader');
   const warming = [api.prewarm(), api.prewarm()]; // Repeated entry requests must share one decoded sprite/rig pass.
   await Promise.all(warming);
   assert.equal(pixelYieldChecks,3,'the source mask preparation offers a browser turn between flying/perched/wings passes');
+  const readyRig=api.createReadyRig({skeeriPalette:palette}); // Prewarm permits mounting in the current frame.
+  assert.deepEqual(readyRig.palette,{body:palette.body,eyes:palette.eyes,pattern:palette.pattern});
   const rig = await api.createRig({ skeeriPalette: palette });
   assert.deepEqual(rig.palette, { body: palette.body, eyes: palette.eyes, pattern: palette.pattern }, 'body, eye and fur pattern use independent colors');
   assert.equal(captured.settings.flying, 'creaturesprites/skeeri_planebent_flying.png');
