@@ -527,7 +527,7 @@
         let pin=renderPins.get(group);
         if(!pin || pin.owner!==getPlayerMesh() || pin.sampler!==samplePerch || pin.record.pet!==c){
           const owner=getPlayerMesh();
-          const record={owner,pet:c,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),lean:0,headPitch:0,side:0,source:null,inverted:false,followYaw:0,followReady:false};
+          const record={owner,pet:c,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),lean:0,headPitch:0,side:0,source:null,inverted:false,followYaw:0,referenceYaw:0,followReady:false};
           const sampleAlternatePerch=(override,out)=>samplePerch(record.owner,record.pixel,out,override); // Stable callback for this attachment.
           pin=(undo,renderDebug,camera)=>{
             if(group.visible===false || !group.parent || record.owner!==getPlayerMesh())return false;
@@ -548,13 +548,21 @@
             const neck=getPlayerNeckJoint(); // A live neck lets the render pose update broad-face lean.
             const zone=getCameraDeadzone?.(renderPerch,camera); // The actual drawn camera and perch may have moved since simulation.
             const heading=worldQuaternionWithoutReflection(group,renderedHeading); // Reuse for body and head checks.
-            const followsFinalFrame=record.followReady && finalReference(record,neck,finalFollowFrame);
+            const hasFinalFrame=record.followReady && finalReference(record,neck,finalFollowFrame);
+            const finalYaw=hasFinalFrame?2*Math.atan2(finalFollowFrame.y,finalFollowFrame.w):record.referenceYaw;
+            const referenceDelta=finalYaw-record.referenceYaw;
+            // A rigid fallback with an unchanged body reference may still have an
+            // intentional composer-only root pose. Do not erase it just to repin.
+            // A real head-follow frame remains authoritative even if the body
+            // moved while the neck counter-rotated to keep its world heading.
+            const followsFinalFrame=hasFinalFrame && (record.source==='player-head-neck' || record.source==='player-body-neck-midpoint' ||
+              Math.abs(Math.atan2(Math.sin(referenceDelta),Math.cos(referenceDelta)))>1e-8);
             let bodyYaw=2*Math.atan2(heading.y,heading.w); // Valid even for a legacy pin with no live neck or camera zone.
             if (followsFinalFrame || zone || (neck?.isObject3D && typeof neck.getWorldPosition==='function')) {
               if(Math.abs(record.lean)>1e-6)heading.multiply(inversePriorLean.setFromAxisAngle(broadSideAxis,-record.lean));
               keepHeadingUpright(heading);
               if(followsFinalFrame){
-                heading.setFromAxisAngle(worldUp,2*Math.atan2(finalFollowFrame.y,finalFollowFrame.w)+record.followYaw);
+                heading.setFromAxisAngle(worldUp,finalYaw+record.followYaw);
               }
               bodyYaw=2*Math.atan2(heading.y,heading.w);
               if (zone && cameraLimits) {
@@ -677,7 +685,8 @@
           renderedHeading.copy(worldQuaternion);
           if(Math.abs(pin.record.lean)>1e-6)renderedHeading.multiply(inversePriorLean.setFromAxisAngle(broadSideAxis,-pin.record.lean));
           keepHeadingUpright(renderedHeading);
-          const delta=2*Math.atan2(renderedHeading.y,renderedHeading.w)-2*Math.atan2(finalFollowFrame.y,finalFollowFrame.w);
+          pin.record.referenceYaw=2*Math.atan2(finalFollowFrame.y,finalFollowFrame.w);
+          const delta=2*Math.atan2(renderedHeading.y,renderedHeading.w)-pin.record.referenceYaw;
           pin.record.followYaw=Math.atan2(Math.sin(delta),Math.cos(delta));
         }
         pin.record.headPitch=Number(finalTransform.headPitch)||0;pin.record.side=Number(finalTransform.petHeadSide)||0;
