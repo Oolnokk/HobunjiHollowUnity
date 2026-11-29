@@ -88,6 +88,8 @@ replays (`WorldRenderPipeline.captureFrame()` shows the exact list).
 | Wilderness streaming chunks | `js/wilderness-chunks.js` | `WildernessChunks` |
 | Interior/building lighting | `js/farmhouse-flat-lighting.js`, `js/furniture-light-registry.js` | |
 | Pixel ratio / mobile budget | `js/mobile-render-budget.js` | `MobileRenderBudget` |
+| Frame-time reaction: lowers animal X-ray replays, generated outlines, then the player's X-ray under sustained load; restores with backoff (Settings → Render optimizations → Adaptive render quality) | `js/render-quality-governor.js` | `RenderQualityGovernor` |
+| Per-frame `dt` cap (default 40 ms; per-device lever `GameFeel.setMaxFrameDtMs`) | `js/game-feel.js` | `GameFeel` |
 | Shadow map refresh cadence | `js/shadow-map-refresh-throttle.js` | |
 
 `game.js` still owns: scene/renderer/camera creation, lighting (`updateThreeLighting`),

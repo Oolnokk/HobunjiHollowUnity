@@ -55,6 +55,7 @@ const BROWSER = new Set([
   'test-ice-stalagmite-coverage-browser.js', // Needs three@0.128.0 + Chromium; runs in smoke-surface-foliage-semantic.yml.
   'test-pants-portrait-depth-browser.js', // Needs three + Chromium; runs in regression-suite.yml's browser steps.
   'test-clothing-fit-runtime-browser.js', // Needs a served game + Chromium; runs in regression-suite.yml's browser steps.
+  'test-render-pass-budget-browser.js', // Needs a served game + Chromium; caps native renders/draws/triangles/nodes per frame (regression-suite.yml, render_budget).
 ]);
 
 // Tests that fail on main and are skipped until fixed. Keep this empty: a

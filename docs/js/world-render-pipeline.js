@@ -1001,6 +1001,7 @@
     getOutlineRenderingConfig: () => JSON.parse(JSON.stringify(outlineRenderingConfig)),
     applyOutlineRenderingConfig,
     currentPass: () => currentPass,
+    frameCount: () => stats.frames, // Allocation-free world-frame counter (RenderQualityGovernor tells rendered frames from throttled ones).
     captureFrame,
     lastCapture: () => capture,
     snapshot: () => ({

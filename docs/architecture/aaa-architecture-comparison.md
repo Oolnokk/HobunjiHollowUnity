@@ -1,8 +1,9 @@
 # How the frame compares with AAA engine architecture, and why it is CPU-bound
 
-Analysis of 28 Nov 2026 at `5746a546`. No game code was changed. Everything here is either
+Analysis of 28 Nov 2026 at `5746a546`, corrected the same day by direct measurements (section 8 lists
+what the first version got wrong). Everything here is either
 (a) quoted from `performance-investigation-log.md` with its date, (b) counted from the source
-at this commit, or (c) measured in this session's headless run (software GL, 640x360). Section 6
+at this commit, or (c) measured in this session's headless run (software GL, 640x360). Section 7
 says which numbers transfer to a real GPU and which do not.
 
 ## 1. Verdict
@@ -16,9 +17,9 @@ The root cause is structural and multiplicative:
 1. The art style (PNG paper-doll characters, ink outlines, hands and feet that must not sink into
    the ground) is implemented by **drawing the world several times per frame** (10-17 native
    `renderer.render` calls) through a general-purpose scene graph.
-2. Each of those calls, on Three.js r128, **walks every node of the scene** to decide what to draw,
-   even when a layer mask will reject nearly all of them. The Cloud Forest scene has 5,885 nodes,
-   62% of them hidden.
+2. Each of those calls, on Three.js r128, **walks the scene graph** to decide what to draw, even
+   when a layer mask will reject nearly all of it. A pass that draws nothing still costs ~0.4 ms on
+   a 3-6k node scene here (section 8); the player's CPU is several times slower per the log.
 3. Everything that follows (sim, traversal, submission, HUD DOM, canvas texture work, path search,
    saves) shares **one thread**, and WebGL draw submission is roughly an order of magnitude more
    expensive per call than the native APIs AAA engines target.
@@ -55,8 +56,8 @@ Player alone, steady state, after `WorldRenderPipeline.captureFrame()` and `scen
 | | Town | Cloud Forest | Dev arena (empty) | Arena + 12 grunts |
 | --- | --- | --- | --- | --- |
 | Scene nodes | 3,249 | 5,885 | 179 | 1,325 |
-| Hidden nodes at gameplay time | 470 (14%) | 3,670 (62%) | - | - |
-| Hidden nodes at main-pass start | 1,881 (58%) | 4,150 (71%) | 57 | 386 |
+| Nodes hidden by their own flag or an ancestor's, at gameplay time | 470 (14%) | 3,670 (62%) | - | - |
+| Same, at main-pass start (after render scopes) | 1,881 (58%) | 4,150 (71%) | 57 | 386 |
 | Nodes that recompute their local matrix every frame | 3,048 (94%) | 5,472 (93%) | - | - |
 | `InstancedMesh` / `frustumCulled=false` / custom `onBeforeRender` | 197 / 459 / 164 | 1,000 / 1,188 / 331 | - | - |
 | Unique geometries / materials | 1,916 / 541 | 2,167 / 1,298 | - | - |
@@ -72,12 +73,15 @@ enemies, replays and the walk-around corridor are in. What matters is the shape:
   49.9 M triangles of which 0.67 M are submitted: a ~75x reduction (27x from the 18.4 M flagged
   visible) done by hand-written cull systems every frame, not by a data structure that never
   lists the rest.
-- **Render scopes hide and restore ~1,400 nodes every frame in town** (470 hidden at gameplay
-  time, 1,881 at the main pass). The scene graph is both the gameplay representation and the
-  render representation, and the pipeline converts one into the other on every frame.
-- **The 1,887-node "static batch group" in town has `matrixAutoUpdate = true`** on every node
-  (`autoLocalMatrices` equals `nodes` in that branch), so static geometry pays `updateMatrix`
-  and `updateMatrixWorld` like a moving character.
+- **Render scopes swap the scene graph for merged batches every frame.** In town, 470 nodes are
+  hidden at gameplay time and 1,881 at the main pass. "Hidden" counts descendants of a hidden
+  root, and the render traversal stops at the root, so this is ~13 batch-group roots being
+  toggled, not 1,400 writes (section 8). The scene graph is both the gameplay representation and
+  the render representation; that is a design smell, not a measured cost.
+- **The 1,887-node "static batch group" in town has `matrixAutoUpdate = true`** on every node,
+  so static geometry recomputes its matrices like a moving character. Freezing every static
+  subtree was measured and saves 0.11 ms (town) and 0.12 ms (Cloud Forest) per full matrix walk,
+  so it is not worth its hazard (section 8).
 - **An armed humanoid costs ~21 draws, ~20k triangles and ~96 scene nodes per frame** (12 grunts
   against the empty arena; +177 draws and +158k triangles in the main pass, +44 and +28k in PNG
   depth, +33 and +57k in the outline mask). The rig is 5.3k triangles
@@ -85,7 +89,8 @@ enemies, replays and the walk-around corridor are in. What matters is the shape:
   appear once several armed grunts exist (10 renders at 0 and 1 grunt, 12 at 6 and 12): the
   held-object replays. This is much
   better than 20 Nov (+96 draws per bandit, +370 for an armed one), so the work has paid; the
-  multiplier is still there.
+  multiplier is still there. These per-grunt figures divide by 12 spawn clicks; section 8 has the corrected per-living-grunt
+  numbers (~18.5 draws, ~15k triangles, ~103 nodes) and the run-to-run spread.
   (The 10 -> 12 render step is between 1 and 6 grunts; it was not bisected further.)
 
 CPU profile over 26 s of steady frames (software GL, so the native `(program)` bucket is
@@ -95,14 +100,16 @@ SwiftShader and says nothing about a GPU; JS-side numbers are indicative):
 | --- | --- | --- |
 | JS per frame | ~43 ms | ~21 ms |
 | Three.js internals | 31% of JS | 29% of JS |
-| Matrix math (`updateMatrix`, `updateMatrixWorld`, `multiplyMatrices`) | 2.9 ms/frame | 2.4 ms/frame |
+| Self time in `updateMatrix`, `updateMatrixWorld`, `multiplyMatrices` (not the scene walk: section 8) | 2.9 ms/frame | 2.4 ms/frame |
 | `held-object-render-order.js` | 3.4 ms/frame | 1.9 ms/frame |
 | `zone-prop-render-batches.js` `collect` | - | 1.0 ms/frame |
 | Garbage collection | 0.7% | 0.1% |
 
-So the top consumers are **the work of deciding what to draw** (traversal, matrices, frustum tests,
-replay classification, batch collection), not the draws themselves, and **GC is not the problem**
-in these windows.
+So the top consumers are **the work of deciding what to draw** (frustum tests, replay
+classification, batch collection, the render traversal), not the draws themselves, and **GC is
+not the problem** in these windows. The matrix self time is real but mostly not the scene-root
+walk: timed directly, one full `scene.updateMatrixWorld()` is 0.88 ms (town) and 1.43 ms
+(Cloud Forest). The rest comes from other callers (replays, character rigs).
 
 ## 3. Side by side with AAA engines
 
@@ -110,8 +117,8 @@ in these windows.
 | --- | --- | --- | --- |
 | Visibility | Persistent spatial structure (BVH, cells, octree) updated incrementally; one visibility result shared by every pass; HZB or software occlusion | Cell chunking exists for terrain, grass and wilderness, but no scene-level spatial index and no shared visibility result. 24 separate cull/LOD modules (`zone-vegetation-cull`, `npc-view-frustum-cull`, `wilderness-distance-cull`, `actor-render-occlusion`, ...) each scanning the graph. `entity-distance-lod.js` exists because "three independent systems each reimplemented the same math" | Visibility is recomputed per pass and per system. 18.4 M -> 0.67 M triangles by scanning |
 | Frame structure | Render graph. Opaque geometry once, depth reused, outlines and edge detection read depth, normal and object-ID from the G-buffer | 10-17 `renderer.render` calls: main, held replays per elevation group, PNG depth, shell outline, target, mist, seam ID, composite x5, text | Cost scales with passes x nodes. "Anything that adds a render adds a full traversal" (log, 20 Nov) |
-| Render representation | Gameplay world and render proxies are separate; static geometry baked offline; only dirty transforms flow to the renderer | One scene graph is both. Render scopes mutate visibility and swap in merged batches each frame, then restore | ~1,400 visibility toggles per frame in town; 58-71% of traversed nodes are hidden |
-| Static vs dynamic transforms | Static objects never recompute | 93-94% of nodes recompute every frame, static batches included | 2.4-2.9 ms/frame of pure matrix math headless; the device log's "matrix walk" is 4-18 ms |
+| Render representation | Gameplay world and render proxies are separate; static geometry baked offline; only dirty transforms flow to the renderer | One scene graph is both. Render scopes hide batch-group roots and swap in merged batches each frame, then restore | A few dozen visibility writes per frame; the merge work recurs instead of being baked |
+| Static vs dynamic transforms | Static objects never recompute | 93-94% of nodes recompute every frame, static batches included | Real but small: freezing every static subtree saves ~0.1 ms per matrix walk headless (section 8) |
 | Characters | One skinned mesh and 1-2 draws per LOD; crowd LOD and impostors; ~1-5k triangles at distance | Portrait skinned plane (front and back), pants garment, ~13 hand/foot meshes, weapon planes, outline shell | ~21 draws, ~20k triangles, ~96 nodes per grunt per frame |
 | Ground clipping of limbs | Foot and hand IK against a terrain height query; depth bias on the limb layer | Re-submit scenery inside a scissor with a depth snapshot and restore ("x-ray replay"), per elevation group. `held-object-render-order.js` is 4,133 lines | Replays were 60-75% of all draws on 14 Nov, and the held-overlay replay costs 11-29 ms CPU across device reports |
 | Draw API | D3D12, Vulkan, Metal: low overhead, multi-threaded recording, indirect and GPU-driven draws | WebGL through the browser's validation layer and ANGLE | ~23 us per draw on the GTX 1060 including JS. ~600 draws = ~14 ms |
@@ -125,15 +132,19 @@ in these windows.
 
 ## 4. Causes, ranked by how much the evidence supports them
 
-1. **Per-pass full-scene traversal on Three.js r128** (high confidence). `renderer.render` runs
-   `projectObject` over every node each call; layers reject draws, not visits. 10-17 calls x
-   3-6k nodes. Auxiliary passes (PNG depth, outline mask, replays) touch a few dozen objects but
-   pay for thousands.
+1. **Per-pass scene traversal on Three.js r128** (medium: measured here, extrapolated to the
+   player's machine). `renderer.render` runs `projectObject` over the graph each call; layers
+   reject draws, not visits, though a hidden root prunes its subtree. A pass that draws nothing
+   measured 0.40 ms (3,040 nodes) and 0.43 ms (6,060 nodes) here, so ~6-9 large-scene passes
+   per frame cost 2-4 ms headless. The log's device matrix walks (4-18 ms) are 2-14x this
+   sandbox's 1.3-2.4 ms for the same operation, so the player's cost per pass is plausibly
+   several ms; that scaling is unmeasured.
 2. **Multi-pass character compositing** (high). ~4 submissions per character, ~6 draws each per
    pass; held replays rebuild depth for scenery. From the log: replays were 60-75% of draws
    (14 Nov); on 20 Nov, held replays (972) plus shell replays (509) were 1,481 of 2,470 draws.
-3. **Visibility and batching done by mutation every frame** (high). Render scopes, 24 cull
-   modules, 58-71% hidden nodes, 93% auto-matrix nodes.
+3. **Visibility and batching done by mutation every frame** (medium). Render scopes, 24 cull
+   modules, 18.4 M -> 0.67 M triangles by scanning. The design is the problem; the measured
+   per-frame cost of the toggling itself is small.
 4. **Single-threaded everything** (high on the principle, medium on the share). The log's time
    outside game JS (24 ms on 14 Nov; 11-92 ms across the 26 Nov probes, scene-dependent) is
    browser and driver work the game cannot overlap with its own simulation.
@@ -141,34 +152,43 @@ in these windows.
    average FPS). Matches the log's stalls; does not explain a steady 15 fps.
 6. **Slow motion from the `dt` clamp** (certain, but a symptom). It makes low FPS feel worse than
    the number says.
-7. **Skeleton updates per render call** (source-verified, not measured). In r128 `info.render.frame`
-   increments on every `render()` when `info.autoReset` is true (it is never changed here), and
-   `skeleton.update()` is gated on that counter. Each skinned mesh therefore rebuilds its bones
-   and re-uploads its bone texture once per native render it appears in, not once per frame.
-   With ~10 bones and 28 skinned meshes it is probably small. Count it before acting.
+7. **Skeleton updates per render call** (measured, small). In r128 `info.render.frame` increments
+   on every `render()` when `info.autoReset` is true (never changed here), and `skeleton.update()`
+   is gated on that counter. Counted over 20 s: 827 updates for 10 skinned meshes in town
+   (~4.8 per mesh per frame instead of 1) and 765 for 28 in the Cloud Forest. Each is a ~10-bone
+   rebuild; not worth acting on.
 8. **JS heap size** (observation only). 432 MB in town and 583 MB in the Cloud Forest at steady
    state, ~1 GB briefly after boot. Not shown to cause stalls (GC was 0.1-0.7%). A heap snapshot
    would say what holds it.
 
 ## 5. What to do, in order
 
-**Tier 1: days, low risk, measurable with the capture tools that exist**
+**Tier 1: done on 28 Nov (see section 8 for what the measurements changed)**
 
-1. **Freeze static transforms.** After building a static batch group, wilderness chunk, dense
-   wall or path-brick chunk, set `matrixAutoUpdate = false` and call `updateMatrix()` once. Target
-   the census: `autoLocalMatrices` should fall from 93-94% to the moving set (characters, props
-   that animate). Bound: 2.4-2.9 ms/frame of matrix math headless.
-2. **Add a pass-budget test.** `WorldRenderPipeline.captureFrame()` and `lastCapture()` already
-   return per-pass renders, draws, triangles and node counts, and those counts transfer from
-   software GL. Pin ceilings per scenario (quiet town, quiet Cloud Forest, arena + 12 grunts).
-   This turns the log into a guardrail so a new pass cannot slip in unnoticed.
-3. **Drive the existing quality knobs from measured frame time.** A governor that tiers down in
-   a fixed order when render CPU exceeds budget for N frames, and recovers with hysteresis:
-   outlines beyond the nearest ~8 actors, then replay participants to player-only, then a cheap
-   NPC tier. Resolution is the wrong lever (log, 26 Nov); passes are the right one.
-4. **Make `dt` honest.** Fixed-step sim (30 or 60 Hz, capped catch-up steps) with interpolation
-   for presentation. It does not cut cost; it keeps the game at full speed and is required for
-   deterministic co-op (`MULTIPLAYER.md`).
+1. **Freeze static transforms: measured, rejected.** Upper bound 0.11-0.12 ms per matrix walk
+   with every static subtree frozen. The project already carries an opt-in, audited version of
+   the same idea for the dense wall (`staticWallMatrices`, default off) for the same small
+   reason, and the "static" town groups contain water and crop meshes that do move.
+2. **Pass-budget test: shipped.** `scripts/test-render-pass-budget-browser.js` boots the real
+   game, captures `WorldRenderPipeline` frames in the dev arena (empty, +6 and +12 grunts) and
+   asserts ceilings on the median of 7 captures for native renders, draws, triangles and scene
+   nodes, plus per-grunt marginal cost. One frame is too noisy to assert on (12 grunts measured
+   264-458 draws frame to frame). `RENDER_BUDGET_REPORT_ONLY=1` prints medians to retune.
+3. **Frame-time governor: shipped.** `docs/js/render-quality-governor.js`, default on, Settings
+   → Render optimizations → "Adaptive render quality". Under sustained load (window mean above
+   42 ms) it lowers animal X-ray replays, then generated outlines, then the player's X-ray, one
+   per ~3 s, keeps a tier only if it cut the frame time by 5% (otherwise reverts and blocks it
+   for 2 minutes), and restores with exponential backoff. Chosen from the arena measurement:
+   outlines off 13 -> 6 native renders and 264 -> 179 draws; all X-ray replays off as well
+   13 -> 2 renders. It never persists anything and reads the player's Settings checkboxes back
+   on restore.
+4. **dt cap: a lever, not a change.** `GameFeel.setMaxFrameDtMs(100)` (stored as
+   `hobunjiMaxFrameDtMs`, 25-250 ms, default 40 ms unchanged) makes the simulation real-time
+   down to 10 fps. A fixed-step loop would need `gameLoop` split into simulation and
+   presentation, which it is not (about 100 `update` calls interleave both), and larger steps
+   risk tunnelling and coarser AI, so the default stays until you have played with it. Note that
+   `SimClock` is wall-clock: below 25 fps movement/AI (clamped `dt`) and combo/charge/stamina
+   timers (wall clock) already disagree about how long a second is.
 
 **Tier 2: weeks, structural**
 
@@ -181,8 +201,8 @@ in these windows.
    anything remains, a depth-bias layer in the main pass. Prototype on one character and diff
    pixels against the replay output; this is a hypothesis, not a measured result.
 7. **Static batching at build time.** Merge once, keep the source meshes out of the render graph,
-   and rebuild only on the existing invalidation events. This removes the ~1,400 toggles per
-   frame in town and cuts traversed nodes by the hidden share.
+   and rebuild only on the existing invalidation events. This removes the per-frame swap of
+   batch roots and the merge work that recurs, and shrinks the graph the matrix walk visits.
 8. **A one-draw character tier for distance.** Merge portrait, pants, hands and feet into one
    skinned draw over an atlas for NPCs beyond N tiles; no outline, no replay.
 
@@ -214,8 +234,32 @@ The log already ruled these out; this analysis agrees:
   (software GL inflates the native bucket; JS ms are indicative only).
 - Frames measured are quiet ones (player alone, bandits asleep or absent), except the arena
   runs. Device draw counts in section 2.1 come from the log, not from here.
-- Not measured: a real GPU, the skeleton-update cost, the heap's contents, and the effect of any
-  recommendation. Section 5 gives where to measure each.
+- Not measured: a real GPU, the heap's contents, and the effect of the governor on a device. Section
+  5 gives where to measure each.
 - Recipe to repeat the census from the console on any build:
   `WorldRenderPipeline.sceneMatrixCensus()`, then `WorldRenderPipeline.captureFrame()`, wait two
   frames, then `WorldRenderPipeline.lastCapture().passes`.
+
+## 8. Corrections and later measurements (28 Nov, same day)
+
+The first version of this document made four quantitative claims that direct measurement did not
+support. They are fixed above; the original text is at commit `99212f79`.
+
+| First version said | Measured | Probe |
+| --- | --- | --- |
+| Freezing static transforms saves "2.4-2.9 ms/frame of matrix math" | **0.11 ms (town), 0.12 ms (forest)** per full `scene.updateMatrixWorld()`; a full walk is only 0.88 / 1.43 ms | Timed 300 walks before and after freezing every static-category subtree (1,825 / 2,189 nodes) |
+| Render scopes toggle "~1,400 nodes per frame" | ~13 batch-group roots; the "hidden" census counts descendants of a hidden root, which `projectObject` skips at the root | Read `farm-tile-render-batches.js` scope and `sceneMatrixCensus` |
+| Auxiliary passes "pay for thousands" of nodes | A pass that draws nothing costs 0.40-0.43 ms on 3,040-6,060 nodes, less with scopes applied | 200 renders to a 4x4 target with an unused layer mask |
+| Skeleton updates per render are a suspect | ~4.8 updates per skinned mesh per frame in town; small | Counted `Skeleton.prototype.update` over 20 s |
+| Per-grunt cost of ~21 draws / ~20k triangles / ~96 nodes (divided by 12 spawn clicks) | Not every click leaves a living grunt (5 of 6 and 10 of 12 in one run). Per living grunt: ~18.5 draws, ~15k triangles, ~103 nodes. Draws and triangles with grunts swing ~2x between runs (12 clicks: 258-458 draws), the empty arena and node counts do not | Counted `bandit_avatar_group` roots in `sceneMatrixCensus()`; four test runs |
+
+What survived: the device-measured facts (submission-bound, ~35 ms of render passes, replays of
+11-29 ms), the per-grunt multiplier (~21-31 draws, ~19-20k triangles, ~89-96 nodes), the 49.9 M ->
+0.67 M triangle reduction by scanning, the `dt` clamp, and the absence of any adaptive quality.
+The matrix-attribution error came from reading CPU-profile self time as if it were the scene
+walk: those functions are also called from replays and character rigs. Direct timing of the
+operation in question is what settled it.
+
+What this changes: the cheap, safe levers are smaller than the first version implied, and the
+large ones (Tier 2: fewer replays, fewer large-scene passes, baked static batches) still need a
+device to confirm, because per-pass costs here are 2-14x lower than the player's machine.

@@ -29,6 +29,7 @@ const TESTS = Object.freeze({
     omgurku_cal: { file: 'scripts/test-omgurku-calibration-browser.js', tags: ['omgurku'] },
     omgurku_game: { file: 'scripts/test-omgurku-gameplay-browser.js', tags: ['omgurku'] },
     omgurku_tribe: { file: 'scripts/test-omgurku-tribe-browser.js', tags: ['omgurku'] },
+    render_budget: { file: 'scripts/test-render-pass-budget-browser.js', tags: ['render'] },
   },
   ruin: {
     root_tear: { file: 'scripts/test-hachutu-root-tear-browser.js', tags: ['root'] },
@@ -148,6 +149,7 @@ function categories(file) {
   if (/^(?:substance-|surface-foliage-|surface-growth-|foliage-)/.test(name)) return ['substance', 'foliage', 'ruin'];
   if (/^(?:clothing-|cosmetic-|appearance-|species-rig-|rig-editor-)/.test(name)) return ['appearance'];
   if (/^(?:camera-)/.test(name)) return ['camera', 'ruin'];
+  if (/^(?:world-render-pipeline|held-object-render-order|render-hooks|render-layers|render-quality-governor|outline-render-performance|outline-composite-material|png-plane-outline-occluder|actor-render-occlusion)\b/.test(name)) return ['render'];
   if (/^(?:interior-editor-|interior-furniture-)/.test(name)) return ['interior'];
   if (/^(?:farmwork-|farm-editor-|crop-|harvest-)/.test(name)) return ['farm'];
   if (/^(?:omgurku-|barbarian-|porakaneki-)/.test(name)) return ['omgurku'];

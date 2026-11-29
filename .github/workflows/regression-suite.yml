@@ -159,3 +159,7 @@ jobs:
       - name: Omgurku enemy tribe browser smoke
         if: steps.select.outputs.omgurku_tribe == 'true'
         run: node scripts/test-omgurku-tribe-browser.js
+
+      - name: Render pass budget (native renders, draws, triangles and nodes per frame)
+        if: steps.select.outputs.render_budget == 'true'
+        run: node scripts/test-render-pass-budget-browser.js

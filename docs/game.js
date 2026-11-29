@@ -26986,7 +26986,7 @@
         // which calls it exactly once per browser frame and keeps calling it
         // even if a given frame throws.
         const gameLoopTotalPerf = window.PerfProfiler?.begin('gameLoop total');
-        const rawFrameDt = Math.min(0.04, (now - lastTime) / 1000);
+        const rawFrameDt = Math.min(window.GameFeel?.maxFrameDt?.() ?? 0.04, (now - lastTime) / 1000); // Cap is js/game-feel.js's per-device lever (default 40 ms; slow motion below 25 fps).
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
