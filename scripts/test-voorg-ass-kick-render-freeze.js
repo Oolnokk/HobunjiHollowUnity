@@ -41,7 +41,7 @@ function group() {
 const grp = group();
 const ctx = {
   window, performance: { now: () => 500 }, Math, TILE: 32, surfY: 0, birdMotion: null, birdLift: 0,
-  c, grp, dt: 1 / 60, kickPoseHeld: true, headtakerOwnsFacing: false, aimAngle: 2.4, // The kick fixture remains outside the scoped Headtaker renderer override.
+  c, grp, dt: 1 / 60, isPerched: false, kickPoseHeld: true, headtakerOwnsFacing: false, aimAngle: 2.4, // The kick fixture remains outside the scoped Headtaker renderer override.
   angleDiff: (target, current) => Math.atan2(Math.sin(target - current), Math.cos(target - current)),
   cameraRelativeCreaturePerps: () => [],
 };
@@ -75,4 +75,16 @@ ctx.grp = walking;
 run(positionSource);
 assert(walking.position.x > -3 && walking.position.x < 4, 'ordinary companions still use the existing position lerp');
 assert.equal(values.breathCalls, 1, 'normal breathing resumes outside the kick hold');
+// A stale attack field on an attachment must not invoke or hold the combat pose.
+c.stableRole = 'shoulderPet';
+c._animalAttack = { id: 'rearKick', state: { stage: 'kickHold' } };
+ctx.isPerched = true;
+ctx.player = {}; // The real shoulder scale seam resolves the attachment owner's authored perch.
+c.master = ctx.player;
+ctx.playerAttachmentAnchor = () => null; // Default scale is sufficient for this isolated rendering test.
+window.VoorgAssRearKick.isHoldingKickPose = () => { throw new Error('perched pet must skip kick-state lookup'); };
+ctx.grp = group();
+run(positionSource);
+assert.equal(values.latestNod, 12, 'shoulder pet retains its presentation-only head nod');
+assert.equal(values.breathCalls, 2, 'shoulder pet retains its ordinary breathing animation');
 console.log('Voorg-Ass rear-kick visual position/yaw, head nod, breath and idle recovery freeze passed.');
