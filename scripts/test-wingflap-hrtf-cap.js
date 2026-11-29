@@ -79,7 +79,9 @@ math.random = () => sampleChoice / 3;
 const mockFetch = () => Promise.resolve({
   ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(16)),
 });
+let updateDirectional; // Capture the production moving-emitter scheduler rather than testing only the first stroke.
 const W = {
+  RuntimeFrameScheduler: { register(id, callback) { if (id === 'combat-spatial-listener') updateDirectional = callback; } },
   AudioContext: FakeAudioContext,
   fetch: mockFetch,
   AnimalVocalizations: { creatureSizeClass: () => 'large', sizePitchDifferenceFromLarge: () => 0 },
@@ -137,6 +139,17 @@ const bird = id => ({ id, creatureKey: 'skeeri-large', areaId: 'forest', x: 32, 
   assert(originalImpulse, 'real forest impulse response is populated');
   const sourceGain = sources[0].links[0]; // Source splits into a dry directional branch and a wet branch.
   assert(sourceGain.links.some(value => value.kind === 'gain' && value.links.length > 0), 'decoded wing source connects to its wet send');
+  birds[0].x = 32 * 20;
+  updateDirectional({ timestamp: clockMs });
+  assert(Math.abs(sourceGain.gain.value - .3) < 1e-8, 'moving large bird keeps linear half-range gain on the decoded route');
+  birds[0].x = 32 * 40;
+  clockMs += 110;
+  updateDirectional({ timestamp: clockMs });
+  assert.equal(sourceGain.gain.value, 0, 'moving decoded wingbeat fades to zero at the boundary');
+  birds[0].x = 32;
+  clockMs += 110;
+  updateDirectional({ timestamp: clockMs });
+  assert(Math.abs(sourceGain.gain.value - .6 * (1 - 1/40)) < 1e-8, 'moving back into range restores linear gain');
 
   clockMs += 110;
   const seventh = bird('seventh');

@@ -117,7 +117,7 @@
   ]);
   const WINGFLAP_PITCH_FROM_LARGE = Object.freeze({ large: 0, medium: 2.5, small: 5 }); // Voice fallback: 2.5-semitone size steps, with Large at original pitch.
   const WINGFLAP_EXTRA_WET = 0.026; // Match the animal utterance baseline in addition to map reverb and distance-dependent reflection.
-  const WINGFLAP_EARSHOT_TILES = Object.freeze({ large: 24, medium: 15, small: 9 }); // Large wings are audible over cliffs and above the player; smaller wings keep a shorter 3D range.
+  const WINGFLAP_EARSHOT_TILES = Object.freeze({ large: 40, medium: 15, small: 9 }); // Large fallback is the outdoor Tzatzul territory; medium and small retain their existing 3D ranges.
   const WINGFLAP_MAX_BURSTS = 6; // Three two-voice pools: prevent a synchronized flock from repeatedly stealing active clips.
   const WINGFLAP_BURST_WINDOW_MS = 85; // At most six wingbeats start during a shared stroke; the next cycle opens a new window.
   let wingflapWindowStartMs = -Infinity; // Last flock-level burst window; only checked on a requested wingbeat.
@@ -725,6 +725,12 @@
     return false;
   }
 
+  function wingflapEarshotTiles(actor, size) {
+    if (size !== 'large') return WINGFLAP_EARSHOT_TILES[size];
+    const spawnRange = actor.isWildPingdort ? window.PingdortFlocks?.FLOCK_SPAWN_TILES : window.TzatzulFlightRuntime?.TERRITORY_TILES; // Wild Pingdorts spawn radially; zone/encounter-spawned flyers use the outdoor territory extent.
+    return Number.isFinite(spawnRange) && spawnRange > 0 ? spawnRange : WINGFLAP_EARSHOT_TILES.large;
+  }
+
   function playWingflapSfx(actor, volumeScale = 1) {
     wingflapAttempts++;
     const audioCfg = gameAudioConfig();
@@ -735,7 +741,8 @@
     }
     const reportedSize = window.AnimalVocalizations?.creatureSizeClass?.(actor);
     const size = Object.prototype.hasOwnProperty.call(WINGFLAP_PITCH_FROM_LARGE, reportedSize) ? reportedSize : 'medium';
-    const spatial = combatAudioSpatial(actor, { earshotTiles: WINGFLAP_EARSHOT_TILES[size] }); // Preserve genuine 3D distance and the existing camera-relative route.
+    const earshotTiles = wingflapEarshotTiles(actor, size); // Shared spawn/territory range for large wings, including elevation.
+    const spatial = combatAudioSpatial(actor, { earshotTiles, power: size === 'large' ? 1 : 1.5 }); // Large wings interpolate linearly from silence at the range boundary.
     spatial.extraWetBoost += WINGFLAP_EXTRA_WET; // The same reflected mix applies to decoded and native fallback wingbeats.
     const scale = Number(volumeScale);
     const footstepCfg = audioCfg.footsteps || {};
@@ -790,7 +797,7 @@
       actor: String(actor.id || actor.creatureKey || '-'), size, url,
       pitchSemitones: +pitchSemitones.toFixed(3), playbackRate: +playbackRate.toFixed(3),
       volume: +Math.min(1, volume).toFixed(3), area: actor.areaId || actor.area || null,
-      distanceTiles: +(spatial.distance / (deps.TILE || 64)).toFixed(2), earshotTiles: WINGFLAP_EARSHOT_TILES[size],
+      distanceTiles: +(spatial.distance / (deps.TILE || 64)).toFixed(2), earshotTiles, attenuationPower: spatial.attenuationPower,
       backend: handle === snd ? 'native' : 'decoded', // Identifies the first-stroke fallback versus a warmed positional clip.
       wetRoute: handle === snd ? 'native-awaiting-play' : handle.wetGain > 0 ? 'decoded-wet' : 'none',
       wetGain: handle.wetGain || 0, wetPreset: handle.wetPreset || null, // Report the actual wet send, not just whether reverb is enabled.
@@ -1018,7 +1025,7 @@
         const actorArea = route.actor?.areaId || route.actor?.area || null;
         const sameArea = !actorArea || actorArea === deps?.getCurrentArea?.();
         const distance = animalVoiceAcousticDistancePx(route.actor); // Re-evaluate true horizontal+vertical separation, not merely pan.
-        const nextGain = sameArea ? Math.pow(Math.max(0, 1 - distance / followed.earshotPx), 1.5) : 0;
+        const nextGain = sameArea ? distanceAttenuation(distance, followed.earshotPx, followed.attenuationPower) : 0;
         const value = Math.max(0, Math.min(4, followed.base * nextGain / followed.initialGain)); // Isolated attenuation avoids undoing charge-stop fades.
         if (typeof followed.param.setTargetAtTime === 'function') followed.param.setTargetAtTime(value, route.ctx.currentTime, 0.025);
         else followed.param.value = value;
@@ -1093,7 +1100,7 @@
         gain.connect(lowpass);
       }
       route = connectCombatSpatialDry(ctx, lowpass || gain, { ...spatial,
-        followGain: { param: gain.gain, initialGain: spatial.gain, base: gain.gain.value, earshotPx: spatial.earshotPx },
+        followGain: { param: gain.gain, initialGain: spatial.gain, base: gain.gain.value, earshotPx: spatial.earshotPx, attenuationPower: spatial.attenuationPower },
       }); // One-shot volume also updates if a lunge crosses a major elevation/earshot boundary while playing.
       wet = window.EnvironmentalReverb?.connectWetNode?.(ctx, gain, { volume: 1, extraWet: spatial.extraWetBoost, area: spatial.areaId || null }) || null;
       const handle = {
@@ -1881,6 +1888,10 @@
   // Weapon/impact cues and humanoid grunts must share the same source-based
   // distance curve. Expose gain separately: native combat SFX cannot reliably
   // use MediaElementSource panners on all supported mobile browsers.
+  function distanceAttenuation(distance, rangePx, power = 1.5) {
+    const linear = Math.max(0, 1 - distance / rangePx); // Shared initial and moving-source falloff; large wingbeats skip the exponent.
+    return power === 1 ? linear : Math.pow(linear, power);
+  }
   function combatAudioSpatial(c, opts = {}) {
     const spatial = creatureAudioSpatial(c, opts);
     const earshotTiles = Math.max(1, Number(opts.earshotTiles) || 12); // Voices can carry farther than short weapon impacts.
@@ -1888,8 +1899,8 @@
     const power = Math.max(1, Number(opts.power) || 1.5); // More depth contrast than a flat linear volume ramp.
     const validPosition = Number.isFinite(c?.x) && Number.isFinite(c?.y);
     const otherArea = (c?.areaId || c?.area) && c.areaId !== deps?.getCurrentArea?.() && c.area !== deps?.getCurrentArea?.();
-    const gain = otherArea ? 0 : validPosition ? Math.pow(Math.max(0, 1 - spatial.distance / rangePx), power) : 1;
-    const result = { ...spatial, gain, earshotPx: rangePx, areaId: c?.areaId || c?.area || deps?.getCurrentArea?.() };
+    const gain = otherArea ? 0 : validPosition ? distanceAttenuation(spatial.distance, rangePx, power) : 1;
+    const result = { ...spatial, gain, earshotPx: rangePx, attenuationPower: power, areaId: c?.areaId || c?.area || deps?.getCurrentArea?.() };
     if (validPosition) {
       lastCombatSpatialDebug = {
         source: c?.id || c?.npcId || c?.name || c?.creatureKey || 'world impact',
