@@ -434,7 +434,7 @@
 
   function isBanditCampCleared(rec) {
     if (rec.hideoutMapId) return !!rec.hideoutState?.occupantsCleared;
-    if (rec.fireEscapeInFlight || rec.captainSpawnInFlight || rec.reinforcementSpawnInFlight || rec.initialGuardSpawnInFlight) return false;
+    if (rec.fireEscapeQueue?.length || rec.fireEscapeInFlight || rec.captainSpawnInFlight || rec.reinforcementSpawnInFlight || rec.initialGuardSpawnInFlight) return false;
     if (rec.reserveByRank && Object.values(rec.reserveByRank).some(n => n > 0)) return false;
     const view = _banditZoneViews.get(rec.zoneId);
     if (!view) return false;
@@ -668,6 +668,30 @@
   const SIMPLE_HYDRA_DEFAULT_BURN_S = 8;
   const SIMPLE_HYDRA_REINFORCEMENT_RANKS = ['grunt', 'flasker', 'lieutenant'];
 
+  // Use a free tile immediately outside the burning footprint; the tent remains
+  // solid until the burn finishes. Resolve once per ignition, not per actor/frame.
+  function tentEscapePoint(rec, tent) {
+    const view = _banditZoneViews.get(rec.zoneId);
+    const center = banditTentCenterPx(tent);
+    const candidates = [];
+    const right = tent.x + (tent.w || 1), bottom = tent.y + (tent.h || 1);
+    const baseHeight = view?.tiles?.[tent.y]?.[tent.x]?.height;
+    for (let y = tent.y - 1; y <= bottom; y++) {
+      for (let x = tent.x - 1; x <= right; x++) {
+        if (x >= tent.x && x < right && y >= tent.y && y < bottom) continue;
+        const tile = view?.tiles?.[y]?.[x];
+        const grid = deps.zoneScenes?.get(rec.zoneId)?.grid?.[y]?.[x];
+        if (!tile || tile.water || tile.waterfall || tile.borderEscarpment || tile.ramp ||
+            (baseHeight != null && tile.height !== baseHeight) ||
+            (tile.occupiedBy && tile.occupiedBy !== rec.instance.id) || grid?._banditTentCollisionId) continue;
+        const px = (x + .5) * deps.TILE, py = (y + .5) * deps.TILE;
+        candidates.push({ x: px, y: py, distance: Math.hypot(px - rec.homeX, py - rec.homeY) });
+      }
+    }
+    candidates.sort((a, b) => a.distance - b.distance);
+    return candidates.length ? candidates : [{ x: rec.homeX ?? center.x, y: rec.homeY ?? center.y }];
+  }
+
   function simpleHydraPoint(rec, exterior = false) {
     if (exterior) {
       const angle = deps.rnd() * Math.PI * 2;
@@ -859,7 +883,7 @@
     if (rec.zoneId !== deps.getCurrentArea() || window.TothalBlizzard?.isShelteringFor?.(rec.zoneId)) return null; // Keep unspawned ranks inside intact tents during the shift storm.
     if ((rec.reserveByRank[rank] || 0) <= 0) return null;
     rec.reserveByRank[rank]--; // Claimed before the async avatar build: concurrent callers can never spawn past the camp's reserve.
-    const point = escape ? banditTentCenterPx(escape.tent) : simpleHydraPoint(rec, exterior); // Use the actual ignited tent.
+    const point = escape ? escape.points[escape.spawned % escape.points.length] : simpleHydraPoint(rec, exterior); // Distribute escapees outside the actual tent.
     let c = null;
     try {
       c = await spawnConfiguredBandit(rec, rank, point.x, point.y, {
@@ -878,6 +902,7 @@
     }
     if (!c) return null;
     if (escape) {
+      escape.spawned++; // Advance only after a real actor has been created.
       const fraction = Math.max(0, Math.min(1, Number(rec.cfg?.campLifecycle?.tentEscapeBurningFraction ?? .35))); // Share of maximum Health affected by fire.
       const amount = (Number(c.maxHealth) || Number(c.health) || 0) * fraction;
       const added = window.ResourceSystem?.addAffliction?.(c, 'burningHealth', amount) || 0;
@@ -890,34 +915,52 @@
     return c;
   }
 
-  // Ignition queues a bounded burst. Reserve slots are claimed before the
-  // async build; pause ordinary hydra replacement while the burst drains.
+  // Each ignition reserves its own escape quota, including across travel or
+  // failed builds. Only successful spawns consume that quota.
   function queueTentEscape(rec, tent) {
     if (!rec?.reserveByRank) return;
-    (rec.fireEscapeQueue ||= []).push({ tent, attacker: window.ActorRegistry?.getLocalPlayer?.() || deps.player, final: simpleHydraAllTentsBurning(rec) });
-    if (rec.fireEscapeInFlight) return;
+    const final = simpleHydraAllTentsBurning(rec);
+    const remaining = SIMPLE_HYDRA_REINFORCEMENT_RANKS.reduce((sum, rank) => sum + Math.max(0, rec.reserveByRank[rank] || 0), 0);
+    const queued = (rec.fireEscapeQueue || []).reduce((sum, event) => sum + event.remaining, 0);
+    const fraction = Math.max(0, Math.min(1, Number(rec.cfg?.campLifecycle?.tentEscapeReserveFraction ?? .5)));
+    const quota = Math.max(0, remaining - queued);
+    (rec.fireEscapeQueue ||= []).push({ tent, attacker: window.ActorRegistry?.getLocalPlayer?.() || deps.player,
+      final, remaining: final ? quota : Math.ceil(quota * fraction), points: tentEscapePoint(rec, tent), spawned: 0 });
+    if (final) rec.initialGuardsPending = 0;
+    return drainTentEscapes(rec);
+  }
+
+  async function drainTentEscapes(rec) {
+    if (rec.fireEscapeInFlight || !rec.fireEscapeQueue?.length || rec.zoneId !== deps.getCurrentArea() ||
+        window.TothalBlizzard?.isShelteringFor?.(rec.zoneId)) return;
+    const now = window.performance?.now?.() ?? Date.now();
+    if (now < (rec.fireEscapeRetryAt || 0)) return; // Throttle a failed avatar build, without losing its quota.
     rec.fireEscapeInFlight = true;
-    void (async () => {
-      while (rec.fireEscapeQueue.length) {
-        const event = rec.fireEscapeQueue.shift();
-        const remaining = SIMPLE_HYDRA_REINFORCEMENT_RANKS.reduce((sum, rank) => sum + Math.max(0, rec.reserveByRank[rank] || 0), 0); // Outstanding ordinary ranks.
-        const fraction = Math.max(0, Math.min(1, Number(rec.cfg?.campLifecycle?.tentEscapeReserveFraction ?? .5)));
-        const count = event.final ? remaining : Math.ceil(remaining * fraction);
-        if (event.final) rec.initialGuardsPending = 0;
-        for (let i = 0; i < count; i++) {
+    try {
+      while (rec.fireEscapeQueue.length && rec.zoneId === deps.getCurrentArea()) {
+        const event = rec.fireEscapeQueue[0];
+        while (event.remaining > 0 || event.final) {
           const rank = simpleHydraRank(rec);
-          if (!rank || !await spawnSimpleHydraBandit(rec, rank, undefined, false, event)) break;
+          if (!rank) { event.remaining = 0; break; }
+          if (!await spawnSimpleHydraBandit(rec, rank, undefined, false, event)) return;
+          event.remaining = Math.max(0, event.remaining - 1);
         }
-        if (event.final && !rec.captainSpawnInFlight && (rec.reserveByRank.captain || 0) > 0) {
+        if (event.final && (rec.reserveByRank.captain || 0) > 0) {
+          if (rec.captainSpawnInFlight) return;
           rec.captainSpawnInFlight = true;
           try {
-            const captain = await spawnSimpleHydraBandit(rec, 'captain', rec.captainName, false, event);
-            if (captain) rec.captainSpawned = true;
+            if (!await spawnSimpleHydraBandit(rec, 'captain', rec.captainName, false, event)) return;
+            rec.captainSpawned = true;
           } finally { rec.captainSpawnInFlight = false; }
         }
+        rec.fireEscapeQueue.shift();
       }
-    })().catch(error => deps.debugLog?.('Bandit tent escape failed: ' + error.message, 'warn'))
-      .finally(() => { rec.fireEscapeInFlight = false; });
+    } catch (error) {
+      deps.debugLog?.('Bandit tent escape failed: ' + error.message, 'warn');
+    } finally {
+      rec.fireEscapeInFlight = false;
+      rec.fireEscapeRetryAt = (window.performance?.now?.() ?? Date.now()) + 500;
+    }
   }
 
   function simpleHydraAllTentsBurning(rec) {
@@ -1010,7 +1053,9 @@
     }
 
     for (const rec of recs) {
-      if (!rec.activeRanksById || rec.fireEscapeInFlight) continue;
+      if (!rec.activeRanksById) continue;
+      if (rec.fireEscapeQueue?.length) { void drainTentEscapes(rec); continue; }
+      if (rec.fireEscapeInFlight) continue;
       if (rec.initialGuardsPending > 0 && !rec.initialGuardSpawnInFlight) {
         if (simpleHydraAllTentsBurning(rec) || (rec.reserveByRank.grunt || 0) <= 0) rec.initialGuardsPending = 0; // Never release guards from destroyed tents or exhausted reserves.
         else {
@@ -1025,7 +1070,7 @@
           }
         }
       }
-      if (rec.fireEscapeInFlight) continue; // An ignition may have started during an awaited guard build.
+      if (rec.fireEscapeInFlight || rec.fireEscapeQueue?.length) continue; // An ignition may have started during an awaited guard build.
       let nonCaptainDeaths = 0;
       for (const [id, rank] of [...rec.activeRanksById]) {
         if (liveById.has(id)) continue;
@@ -1072,7 +1117,7 @@
 
       const livingNonCaptains = [...rec.activeRanksById.values()]
         .filter(rank => rank !== 'captain').length;
-      const captainReady = !rec.fireEscapeInFlight && !rec.captainSpawned
+      const captainReady = !rec.fireEscapeInFlight && !rec.fireEscapeQueue?.length && !rec.captainSpawned
         && !rec.captainSpawnInFlight
         && (rec.reserveByRank.captain || 0) > 0
         && !rec.reinforcementPending
@@ -1263,6 +1308,12 @@
     _reconcileRememberedCamps(zoneId);
   }
 
+  // An invented bounty is only safe where a new captain can still be placed.
+  function canSeedBounty(zoneId) {
+    if (!_seededBanditZones.has(zoneId)) return true;
+    return (_banditCampInstances.get(zoneId) || []).some(r => !r.hideoutMapId && isBanditCampCleared(r));
+  }
+
   async function rerollBanditCamps(zoneId, clearedRecs) {
     const [cfg, localeDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs()]);
     if (!cfg || !localeDefs.length) return;
@@ -1322,7 +1373,9 @@
     ensureBanditCampMeshes(zoneId);
     if (!reentered) return;
     const cleared = (_banditCampInstances.get(zoneId) || []).filter(rec => !rec.hideoutMapId && isBanditCampCleared(rec));
-    if (!cleared.length) return;
+    const pin = deps.activeBountyForZone?.(zoneId);
+    const missingPin = pin && !(_banditCampInstances.get(zoneId) || []).some(r => r.captainName === pin.captainName && !r.captainDefeated);
+    if (!cleared.length && !missingPin) return;
     _banditZoneWorkInFlight.add(zoneId);
     rerollBanditCamps(zoneId, cleared)
       .catch(e => deps.debugLog('Bandits: camp re-roll failed: ' + e.message, 'warn'))
@@ -1786,13 +1839,13 @@
 
   window.BanditCamps = {
     init,
-    _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape },
+    _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape, drainTentEscapes },
     tothalShelterSnapshot: () => ({ storm: window.TothalBlizzard?.currentState?.()?.storm || 0,
       shelteredZones: [...tothalShelteredCampZones],
       residentCount: [...deps.hostileObjects].filter(c => !!c._tothalTentShelter).length }), // Mobile-copyable garrison audit. // Test seam: executes the camp reinforcement lifecycle without a full zone.
     isCampCleared: isBanditCampCleared,
     recordDeath: recordBanditDeath,
-    registerHideout, forgetHideout, spawnHideoutMember,
+    registerHideout, forgetHideout, spawnHideoutMember, canSeedBounty,
     updateCampBanners: updateBanditCampBanners,
     senseTargets, // Active bandit-camp tents/fires for the Perception landmark glow.
     companionPerceptionRangePx: _companionPerceptionRangePx,
