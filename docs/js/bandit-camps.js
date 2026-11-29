@@ -424,7 +424,7 @@
     if (!actor?.banditCampInstanceId || actor.isTribeHunter || actor.isPorakanekiHunter) return false;
     const zoneId = actor.banditCampZoneId || actor.areaId;
     const rec = (_banditCampInstances.get(zoneId) || []).find(r => r.instance.id === actor.banditCampInstanceId);
-    if (actor.caveSiteMapId) window.CaveSiteSystem?.recordHideoutDeath?.(actor);
+    if (actor.caveSiteMapId && window.CaveSiteSystem?.recordHideoutDeath?.(actor) !== true) return false; // A retired cave's late or duplicate death cannot complete a new encounter.
     const rank = actor.banditCampRank || rec?.activeRanksById?.get(actor.id);
     if (rank !== 'captain') return false;
     if (rec) rec.captainDefeated = true;
@@ -754,12 +754,13 @@
     if (!state.hideoutGang) {
       const pin = deps.activeBountyForZone?.(zoneId);
       const usePin = pin && !tracked.some(r => r.captainName === pin.captainName);
+      const identity = usePin ? pin : window.BountyBoard?.createCaptainIdentity?.(cfg); // Choose full identity before posting or spawning.
       const composition = rollGangComposition(cfg);
       const ranks = ['captain', ...Array(composition.lieutenant).fill('lieutenant'), ...Array(composition.flasker).fill('flasker'), ...Array(composition.grunt).fill('grunt')]; // Captain always gets a safe tile even in cramped caves.
       state.hideoutGang = {
-        captainName: (usePin && pin.captainName) || window.BanditCombat.randomName?.('captain') || 'Bandit Captain',
-        captainSpeciesId: usePin ? pin.captainSpeciesId : null, captainGender: usePin ? pin.captainGender : null,
-        captainNameSeed: usePin ? pin.captainNameSeed : null,
+        captainName: identity?.captainName || window.BanditCombat.randomName?.('captain') || 'Bandit Captain',
+        captainSpeciesId: identity?.captainSpeciesId || null, captainGender: identity?.captainGender || null,
+        captainNameSeed: identity?.captainNameSeed || null,
         tier: usePin ? pin.tier : banditTierForSite(cfg, _banditZoneView(zoneId), site),
         ranks, deadSlots: [], captainDefeated: false,
       };
@@ -895,7 +896,7 @@
           banditCampZoneId: rec.zoneId, banditCampRank: rank, // Exact encounter identity for the death event.
           state: 'idle',
         },
-        nameOverride,
+        nameOverride, captainIdentity: rank === 'captain' ? rec : null,
       });
     } finally {
       if (!c) rec.reserveByRank[rank]++; // Failed or thrown builds give the slot back.
@@ -921,7 +922,7 @@
     if (!rec?.reserveByRank) return;
     const final = simpleHydraAllTentsBurning(rec);
     const remaining = SIMPLE_HYDRA_REINFORCEMENT_RANKS.reduce((sum, rank) => sum + Math.max(0, rec.reserveByRank[rank] || 0), 0);
-    const queued = (rec.fireEscapeQueue || []).reduce((sum, event) => sum + event.remaining, 0);
+    const queued = (rec.fireEscapeQueue || []).reduce((sum, event) => sum + Math.max(0, event.remaining - (event.claimInFlight ? 1 : 0)), 0); // A claimed slot is already absent from reserve.
     const fraction = Math.max(0, Math.min(1, Number(rec.cfg?.campLifecycle?.tentEscapeReserveFraction ?? .5)));
     const quota = Math.max(0, remaining - queued);
     (rec.fireEscapeQueue ||= []).push({ tent, attacker: window.ActorRegistry?.getLocalPlayer?.() || deps.player,
@@ -942,8 +943,11 @@
         while (event.remaining > 0 || event.final) {
           const rank = simpleHydraRank(rec);
           if (!rank) { event.remaining = 0; break; }
-          if (!await spawnSimpleHydraBandit(rec, rank, undefined, false, event)) return;
-          event.remaining = Math.max(0, event.remaining - 1);
+          event.claimInFlight = true;
+          try {
+            if (!await spawnSimpleHydraBandit(rec, rank, undefined, false, event)) return;
+            event.remaining = Math.max(0, event.remaining - 1);
+          } finally { event.claimInFlight = false; }
         }
         if (event.final && (rec.reserveByRank.captain || 0) > 0) {
           if (rec.captainSpawnInFlight) return;
@@ -1251,9 +1255,11 @@
     const composition = rollGangComposition(cfg); // Same ranks and proportions as cave hideouts.
     Object.assign(rec.reserveByRank, composition);
     const { grunt: grunts, flasker: flaskers, lieutenant: lieutenants } = composition;
-    rec.captainName = (pinThisCamp ? bountyPin.captainName : null)
-      || window.BanditCombat.randomName?.('captain')
-      || 'Bandit Captain';
+    const identity = pinThisCamp ? bountyPin : window.BountyBoard?.createCaptainIdentity?.(cfg); // Pin the actual roster before a bounty may adopt this camp.
+    rec.captainName = identity?.captainName || window.BanditCombat.randomName?.('captain') || 'Bandit Captain';
+    rec.captainSpeciesId = identity?.captainSpeciesId || null;
+    rec.captainGender = identity?.captainGender || null;
+    rec.captainNameSeed = identity?.captainNameSeed || null;
     const initialGuardCount = Math.min(3, rec.reserveByRank.grunt);
     let initialGuards = 0;
     for (let i = 0; i < initialGuardCount; i++) {
@@ -1294,7 +1300,9 @@
     if (!_banditCampInstances.has(zoneId)) _banditCampInstances.set(zoneId, []);
     const maxCamps = Math.max(0, Number(cfg.campLifecycle?.maxCampsPerZone ?? 1));
     const sites = window.CaveSiteSystem?.hideoutSitesForZone?.(zoneId) || []; // Existing cave inhabitant selection, not new exterior stamps.
-    for (const { profile, state, site } of sites) registerHideout(profile, state, site, cfg);
+    // Restore all saved identities before assigning an outstanding bounty to a new site.
+    for (const { profile, state, site } of sites) if (state.hideoutGang) registerHideout(profile, state, site, cfg);
+    for (const { profile, state, site } of sites) if (!state.hideoutGang) registerHideout(profile, state, site, cfg);
     const fraction = Math.max(0, Math.min(1, Number(cfg.campLifecycle?.caveReplacementFraction ?? .5)));
     const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction));
     const existingOutdoor = _banditCampInstances.get(zoneId).filter(r => !r.hideoutMapId).length;
