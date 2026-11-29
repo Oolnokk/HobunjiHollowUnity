@@ -79,3 +79,52 @@ assert.match(avatarDepth, /depth\.alphaTest = Math\.max\(Number\(original\.alpha
   'depth occluder alphaTest must be raised, never simply copied from the visible material');
 
 console.log('Cloud Forest fog depth regression checks passed.');
+
+
+// Run the real mist helper with ordinary depth still enabled before a
+// render-scoped pair. No duplicate base records; auxiliary helpers disappear
+// when the pair is removed, and hidden material groups remain hidden.
+{
+  let id=0;
+  class Node {
+    constructor(name=''){this.name=name;this.id=++id;this.children=[];this.userData={};this.visible=true;this.layers={mask:1};}
+    add(n){n.parent=this;this.children.push(n);}
+    remove(n){this.children=this.children.filter(x=>x!==n);n.parent=null;}
+    traverse(fn){fn(this);for(const child of this.children)child.traverse(fn);}
+  }
+  const makeMat=()=>({name:'npc_avatar_front_material',depthWrite:true,alphaTest:.35,side:0,visible:true,map:{},
+    clone(){return {...this,dispose(){}};}});
+  class Mesh extends Node{
+    constructor(geometry,material){super();this.isMesh=true;this.geometry=geometry;this.material=material;}
+  }
+  const mesh=name=>{const m=new Mesh({},makeMat());m.name=name;return m;};
+  const scene=new Node('scene');scene.isScene=true;
+  const mist=new Node('cloud_forest_mist_cylinders');scene.add(mist);
+  const owner=new Node('player');scene.add(owner);
+  const portrait=mesh('player_avatar');owner.add(portrait);
+  const petRoot=new Node('pet');scene.add(petRoot);
+  const front=mesh('pet_front'),back=mesh('pet_back'),split=mesh('pet_split');for(const p of [front,back,split])petRoot.add(p);
+  const hat=mesh('hat_overflow_front_plane');owner.add(hat);
+  const companion={health:1,stableRole:'shoulderPet',avatarRef:{group:petRoot,frontPlane:front,backPlane:back}};
+  let pair=[portrait,front,back,split,hat];
+  const win={THREE:{Mesh,NoBlending:0},addEventListener(){},
+    GridTileAccessors:{getActiveScene:()=>scene},
+    PlayerBodyTransformComposer:{getPlayerMesh:()=>owner},
+    Combat:{deps:{companionObjects:[companion]}},
+    HeldObjectRenderOrder:{pairedShoulderDepthSources:s=>s===scene?pair:[]}};
+  new Function('window','document',avatarDepth)(win,{readyState:'loading'});
+  const api=win.CloudForestAvatarDepthOccluder;
+  api.sync();
+  const first=api.snapshot().records;
+  assert.equal(Object.keys(first).length,5,'one helper for each distinct paired source');
+  for(const rec of Object.values(first)){assert.equal(rec.helperVisible,true);assert.equal(rec.sourceDepthWrite[0],true);}
+  assert.equal(front.children.length,1,'no duplicate pet front helper');
+  assert.equal(front.children[0].material.depthWrite,true);
+  portrait.material.visible=false;api.sync();
+  assert.equal(portrait.children[0].material.visible,false,'hidden source material cannot be revived by depth helper');
+  pair=[];api.sync();
+  assert.equal(split.children.length,0,'detached split helper disposed');
+  assert.equal(hat.children.length,0,'detached overflow helper disposed');
+  assert.equal(api.snapshot().records.shoulder_pet_front.helperVisible,false,'ordinary depth needs no paired helper');
+}
+console.log('render-scoped shoulder mist preflight and auxiliary lifecycle passed');
