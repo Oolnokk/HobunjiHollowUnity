@@ -527,6 +527,38 @@ for(const inward of [false,true]){
     assert.equal(pet.avatarRef.group.userData.hobunjiShoulderPetLayering.pairedOnly,true,'mobile diagnostic survives color-state restoration');
   }
 }
+// Execute the real all-off wrapper with a recording renderer: no extra
+// replay path, and restoration even when the native world render throws.
+const wrapperStart=render.indexOf('  function wrappedRender(scene, camera)');
+const wrapperEnd=render.indexOf('  wrappedRender.__hobunjiHeldRenderOrderWrapped',wrapperStart);
+assert.ok(wrapperStart>=0 && wrapperEnd>wrapperStart);
+let baseDraws=0,otherDraws=0,scans=0,fail=false;
+const wrapped=new Function('internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','scanScene',
+  'syncShoulderPetLayering','renderWithoutActorXray','originalRender','shoulderPetPresentation','previouslyPresentedPet','releaseShoulderColorState',
+  render.slice(wrapperStart,wrapperEnd)+'\nreturn wrappedRender;')(
+  false,new Set(),(_scene,camera)=>camera.base,true,()=>{scans++;},
+  camera=>api.syncShoulderPetLayering(camera),()=>{
+    baseDraws++;
+    assert.equal(front.material.depthWrite,false);
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,false);
+    if(fail)throw Error('synthetic base render failure');
+    return 'world';
+  },()=>{
+    otherDraws++;
+    assert.equal(front.material.depthWrite,true);
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
+    return 'depth';
+  },{geometricDepth:true},pet,api.releaseShoulderColorState);
+const testScene={isScene:true};
+const worldCamera={isCamera:true,base:true},depthCamera={isCamera:true,base:false};
+assert.equal(wrapped(testScene,worldCamera),'world');
+assert.equal(front.material.depthWrite,true);
+assert.equal(wrapped(testScene,depthCamera),'depth');
+fail=true;assert.throws(()=>wrapped(testScene,worldCamera),/synthetic base render failure/);
+assert.equal(front.material.depthWrite,true,'failed base draw restores owner');
+assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true,'failed base draw restores pet');
+assert.equal(baseDraws,2);assert.equal(otherDraws,1);assert.equal(scans,2);
+
 api.setShoulderPetLayering(null,front,back,front.material,back.material,{geometricDepth:true});
 assert.equal(front.material.depthWrite,true);
 assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
