@@ -573,7 +573,7 @@
                 const dx=ownerLateral.x/len,dz=ownerLateral.z/len;
                 const ownerYaw=2*Math.atan2(keepHeadingUpright(worldQuaternionWithoutReflection(record.owner,constraintOwnerFrame)).y,constraintOwnerFrame.w);
                 clearance=rotationLimits.clearance({owner:record.owner,neck,ownerMeshes:getOwnerPortraitMeshes(),pet:c,
-                  grip:record.grip,scale:group.scale,bodyYaw,ownerYaw,lean:finalLean,side,outwardX:dx,outwardZ:dz,
+                  grip:record.grip,scale:group.scale,bodyYaw,ownerYaw,lean:finalLean,side,outwardX:dx,outwardZ:dz,perchPixel:record.pixel,
                   samplePerch:(override,out)=>samplePerch(record.owner,record.pixel,out,override)});
                 if(clearance?.offset){renderPerch.x+=dx*clearance.offset;renderPerch.z+=dz*clearance.offset;}
               }
