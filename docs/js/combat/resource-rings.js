@@ -573,6 +573,11 @@
   // rings independently of the resource arcs. Full, unafflicted resources
   // stay hidden even when the target indicator itself is visible.
   function updateRingHud(entity, scene, radius = .6, opts = {}) {
+    if (!entity) return null;
+    if (entity.stableRole === 'shoulderPet' || entity === window.Combat?.deps?.player) {
+      disposeRingHud(entity); // Retire a stale HUD before doing any pulse, capacity, mesh or scene work.
+      return null;
+    }
     const isTarget = !!opts.isTarget;
     const nowMs = performance.now();
     updateAfflictionPulses(entity, nowMs);

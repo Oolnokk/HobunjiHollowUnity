@@ -505,4 +505,35 @@ assert.equal(ResourceSystem.getAffliction(heavyHitTarget, 'poisonedHealth'), 9, 
 assert.equal(ResourceSystem.attackPowerForAttack({ attackPower: -12 }), 0, 'attack power clamps invalid negative mod data');
 assert.equal(ResourceSystem.attackPowerForAttack({ attackPower: Number.POSITIVE_INFINITY }), 12, 'nonfinite attack power falls back safely');
 
+// A shoulder attachment is not a fighter, even when an old caller supplies stale Burning.
+const perchedActor = { stableRole: 'shoulderPet', health: 20, maxHealth: 20 };
+ResourceSystem.initEntity(perchedActor);
+assert.equal(perchedActor.afflictions, undefined, 'perched actors never allocate resource state');
+assert.equal(perchedActor.exhaustion, undefined, 'perched actors never allocate exhaustion state');
+assert.equal(ResourceSystem.addAffliction(perchedActor, 'burningHealth', 5), 0);
+assert.equal(ResourceSystem.applyDamage(perchedActor, 5, { fixedAfflictionBuildup: { burningHealth: 5 } }), 0);
+assert.equal(ResourceSystem.spendFooting(perchedActor, 10), 0);
+assert.equal(ResourceSystem.applyTimedDebuff(perchedActor, 'knockdown', 1), null);
+assert.equal(ResourceSystem.tick(perchedActor, 1).puked, false);
+assert.equal(perchedActor.health, 20);
+assert.equal(perchedActor.afflictions, undefined);
+assert.equal(ResourceRings.updateRingHud(perchedActor, ringScene, .6, { isTarget: true }), null);
+assert.equal(perchedActor._ringHud, undefined);
+assert.equal(ringScene.children.length, 0);
+const localBurningPlayer = makeAttackPowerTarget(); // Prove the local player is rejected even with a non-homeostatic resource.
+ResourceSystem.initEntity(localBurningPlayer);
+ResourceSystem.addAffliction(localBurningPlayer, 'burningHealth', 5);
+assert.ok(ResourceRings.updateRingHud(localBurningPlayer, ringScene)); // Fixture first creates a stale NPC-style HUD.
+context.Combat = { deps: { player: localBurningPlayer } };
+assert.equal(ResourceRings.updateRingHud(localBurningPlayer, ringScene, .6, { isTarget: true }), null);
+assert.equal(localBurningPlayer._ringHud, null);
+assert.equal(ringScene.children.length, 0);
+assert.equal(ResourceSystem.getAffliction(localBurningPlayer, 'burningHealth'), 5, 'the player still burns normally');
+const gameSource = fs.readFileSync('docs/game.js', 'utf8'); // Verify actual registry and frame wiring in addition to the public APIs.
+assert.match(gameSource, /const shoulderPetObjects = new Set\(\)/);
+assert.match(gameSource, /const roleObjects = role === 'shoulderPet' \? shoulderPetObjects : companionObjects/);
+assert.match(gameSource, /roleObjects\.add\(companion\)/);
+assert.match(gameSource, /if \(!isPerched && c !== player && window\.ResourceRings\)/);
+assert.match(gameSource, /if \(!isPerched\) window\.BurningAfflictionVfx\?\.syncEntity/);
+assert.match(gameSource, /if \(creature\.stableRole !== 'shoulderPet'\) window\.ResourceSystem\?\.initEntity/);
 console.log('resource ring visibility and affliction color checks passed');

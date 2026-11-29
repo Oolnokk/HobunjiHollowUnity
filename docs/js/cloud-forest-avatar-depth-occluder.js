@@ -76,7 +76,7 @@
   }
 
   function activeShoulderPet(activeScene) {
-    const companions = window.Combat?.deps?.companionObjects;
+    const companions = window.Combat?.deps?.shoulderPetObjects || window.Combat?.deps?.companionObjects;
     if (!companions || !activeScene) return null;
     for (const companion of companions) {
       const group = companion?.avatarRef?.group;

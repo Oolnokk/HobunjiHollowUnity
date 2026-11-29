@@ -186,5 +186,10 @@ enemy.areaId='other';
 assert.equal(windowStub.Combat.shouldPresentCombatVfx(enemy),false,'inactive area rejected');
 assert.equal(windowStub.Combat.shouldPresentCombatVfx(player),true,'player presentation never culled');
 api.disposeEntity(enemy);
+const perchedPet = {stableRole:'shoulderPet', x:0, y:0, areaId:'forest'}; // Stale legacy buildup must never create a particle record.
+burning.set(perchedPet, 8);
+assert.equal(api.syncEntity(perchedPet, enemyGroup),false);
+assert.equal(api.debugSnapshot().activeEntities,0);
+assert.equal(schedulerEnabled,false);
 
 console.log('Burning Health authored fire-emitter regression passed');

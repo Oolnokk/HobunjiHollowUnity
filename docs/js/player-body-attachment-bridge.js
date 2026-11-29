@@ -644,7 +644,7 @@
     const player = combatDeps?.player;
     const roots = [];
     if (player) {
-      for (const companion of combatDeps.companionObjects || []) {
+      for (const companion of combatDeps.visualCompanionObjects || combatDeps.companionObjects || []) {
         if (!companion?.avatarRef) continue;
         const isShoulderPet = ownsCreatureFrame(companion); // Same role/owner/visual check used to suppress the base animator.
         const splineAllowed = splineAllowedFor(companion, combatDeps);
@@ -680,8 +680,9 @@
     ownsCreatureFrame, // Invoked by game.js before any ordinary run/blink texture changes.
     getDebug() {
       const handDebug = window.ProceduralHandAttachments?.getActiveDebug?.().find(entry => entry?.speciesId) || null;
-      const activeShoulderPets = window.Combat?.deps?.companionObjects
-        ? Array.from(window.Combat.deps.companionObjects).filter(companion =>
+      const petObjects = window.Combat?.deps?.shoulderPetObjects || window.Combat?.deps?.companionObjects; // Legacy test/preview fallback.
+      const activeShoulderPets = petObjects
+        ? Array.from(petObjects).filter(companion =>
           companion?.health > 0
           && companion.stableRole === 'shoulderPet'
           && (companion.master || window.Combat.deps.player) === window.Combat.deps.player)

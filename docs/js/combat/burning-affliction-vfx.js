@@ -13,6 +13,7 @@
   let lastEvent = null; // Mobile-readable diagnostic surfaced through Pixel Probe.
 
   function resourceAmount(entity) {
+    if (entity?.stableRole === 'shoulderPet') return 0; // Never start, retain or revive an attachment's burning emitter.
     if (entity?.state === 'dying' || entity?.state === 'corpse') {
       return window.BurningEntityHazards?.corpseFlameAmount?.(entity) || 0; // Dead actors use finite corpse flames, never their now-frozen affliction stack.
     }
