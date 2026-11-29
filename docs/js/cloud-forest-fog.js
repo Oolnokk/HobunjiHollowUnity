@@ -79,6 +79,10 @@
       nightTintAmount: 0.97,
       matchBackgroundToFog: true,
     }),
+    kanthicPiercing: Object.freeze({
+      patterns: Object.freeze({ enabled:true, fullTiles:3, outerRoomLengths:1.5, outerTiles:null }),
+      fire: Object.freeze({ enabled:false, fullTiles:3, outerRoomLengths:1.5, outerTiles:null }),
+    }), // Optional emission-only fades; local light pools keep their own settings.
     lantern: Object.freeze({
       radiusTiles: 2.4,
       clarityRadiusTiles: 0.95,
@@ -92,6 +96,7 @@
   let tuning = {
     cloudForest: { ...DEFAULT_TUNING.cloudForest },
     lantern: { ...DEFAULT_TUNING.lantern },
+    kanthicPiercing: DEFAULT_TUNING.kanthicPiercing,
   };
 
   const clamp01 = value => Math.max(0, Math.min(1, Number(value) || 0));
@@ -102,6 +107,16 @@
     const logger = window.__farmLog || console.log;
     try { logger(`[cloud-forest-fog] ${message}`, level); }
     catch { console.log(`[cloud-forest-fog] ${message}`); }
+  }
+
+  function normalizePiercingFade(raw, defaults) {
+    raw = raw || {};
+    return {
+      enabled: typeof raw.enabled === 'boolean' ? raw.enabled : defaults.enabled,
+      fullTiles: Math.max(0, finiteOr(raw.fullTiles ?? defaults.fullTiles, defaults.fullTiles)),
+      outerRoomLengths: Math.max(0, finiteOr(raw.outerRoomLengths ?? defaults.outerRoomLengths, defaults.outerRoomLengths)),
+      outerTiles: typeof raw.outerTiles === 'number' && Number.isFinite(raw.outerTiles) && raw.outerTiles > 0 ? raw.outerTiles : null,
+    }; // Explicit outerTiles overrides the shared rope-room-derived range when supplied.
   }
 
   function applyAtmosphereTuning(raw) {
@@ -115,6 +130,10 @@
     ));
 
     tuning = {
+      kanthicPiercing: {
+        patterns: normalizePiercingFade(raw?.kanthicPiercing?.patterns, DEFAULT_TUNING.kanthicPiercing.patterns),
+        fire: normalizePiercingFade(raw?.kanthicPiercing?.fire, DEFAULT_TUNING.kanthicPiercing.fire),
+      },
       cloudForest: {
         dayFogColor: typeof cloud.dayFogColor === 'string' && cloud.dayFogColor.trim()
           ? cloud.dayFogColor.trim()
@@ -1170,6 +1189,72 @@
   const KANTHIC_LIGHT_UPLOAD_PIXELS=524288; // Bound mobile canvas-to-GPU transfers to 2 MiB of RGBA per new lighting paint.
   const kanthicClipPlanes=[]; // World-space clipping planes for the occupied region, rebuilt only on transition.
   const kanthicMaterialStates=new Map(); // Restore borrowed materials' clipping state after the auxiliary draw.
+  // The auxiliary pass owns the fade: borrowed stone, source flame materials and other traditions remain untouched.
+  const kanthicFadeViewOrigin=new window.THREE.Vector3(); // Shared view-space subject, uploaded once per material draw.
+  function makeKanthicFadeState(){
+    return {profile:null,roomLength:null,fullTiles:0,endTiles:0,invSpan:0,active:false,
+      range:{value:{x:0,y:0}},variants:new WeakMap()}; // Cache the range and one material variant per source.
+  }
+  const kanthicPiercingFades={patterns:makeKanthicFadeState(),fire:makeKanthicFadeState()};
+  function updateKanthicPiercingFades(camera){
+    const roomLength=Number(window.RuinRopeGeometry?.ROOM_LENGTH); // Same longitudinal footprint used by the wing generator, banks included.
+    const origin=kanthicCameraValid?(kanthicLanternUsesCamera?kanthicCameraLantern:kanthicPlayerLanternValid?kanthicPlayerLantern:null):null;
+    const valid=!!(origin&&camera?.matrixWorldInverse);
+    if(valid)kanthicFadeViewOrigin.set(origin.x,origin.y,origin.z).applyMatrix4(camera.matrixWorldInverse);
+    for(const kind of ['patterns','fire']){
+      const state=kanthicPiercingFades[kind],profile=tuning.kanthicPiercing[kind];
+      if(state.profile!==profile||!Object.is(state.roomLength,roomLength)){
+        state.profile=profile;state.roomLength=roomLength;state.fullTiles=profile.fullTiles;
+        state.endTiles=profile.outerTiles??(Number.isFinite(roomLength)?roomLength*profile.outerRoomLengths:0);
+        state.invSpan=state.endTiles>state.fullTiles?1/(state.endTiles-state.fullTiles):0;
+      }
+      state.active=!!(valid&&profile.enabled&&state.invSpan>0);
+      state.range.value.x=state.active?state.endTiles:0;
+      state.range.value.y=state.active?state.invSpan:0;
+    }
+  }
+  function syncKanthicFadeMaterial(entry,refresh=true){
+    const {source,material}=entry; // Keep the authored atlas, pulse, tint and particle properties live on the cached replay variant.
+    if(refresh&&entry.version!==source.version){
+      material.copy(source);material.needsUpdate=true;entry.version=source.version;
+    }
+    if(material.map!==source.map){
+      if(!!material.map!==!!source.map)material.needsUpdate=true;
+      material.map=source.map;
+    }
+    if(source.color&&material.color)material.color.copy(source.color);
+    material.opacity=source.opacity;material.visible=source.visible;
+    if(source.size!==undefined)material.size=source.size;
+    if(source.rotation!==undefined)material.rotation=source.rotation;
+  }
+  function kanthicFadeVariant(source,kind){
+    const state=kanthicPiercingFades[kind];
+    if(!state?.active||!source?.clone||source.isShaderMaterial||source.isRawShaderMaterial)return null;
+    let entry=state.variants.get(source);
+    if(!entry){
+      const material=source.clone(); // Never install a distance shader on the original material, even if shared by a normal-world object.
+      const compile=source.onBeforeCompile;
+      material.onBeforeCompile=function(shader,renderer){
+        compile?.call(source,shader,renderer); // Preserve the engraving's alpha-only atlas shader and any authored material hook.
+        shader.uniforms.kanthicPierceOrigin={value:kanthicFadeViewOrigin};
+        shader.uniforms.kanthicPierceRange=state.range;
+        shader.vertexShader='varying vec3 vKanthicPierceView;\n'+shader.vertexShader.replace(
+          '#include <fog_vertex>','vKanthicPierceView = mvPosition.xyz;\n#include <fog_vertex>');
+        shader.fragmentShader='varying vec3 vKanthicPierceView;\nuniform vec3 kanthicPierceOrigin;\nuniform vec2 kanthicPierceRange;\n'+shader.fragmentShader.replace(
+          '#include <premultiplied_alpha_fragment>',`
+          float pierceFade = clamp((kanthicPierceRange.x - length(vKanthicPierceView - kanthicPierceOrigin)) * kanthicPierceRange.y, 0.0, 1.0);
+          if (pierceFade <= 0.0) discard;
+          gl_FragColor.a *= pierceFade;
+          #include <premultiplied_alpha_fragment>`); // Linear per-fragment distance: no center-based wall popping or extra render pass.
+      };
+      material.customProgramCacheKey=()=>`${source.customProgramCacheKey?.()||''}:kanthic-pierce-fade-v1`;
+      entry={source,material,version:source.version};
+      state.variants.set(source,entry);
+      source.addEventListener?.('dispose',()=>{material.dispose();state.variants.delete(source);});
+    }
+    syncKanthicFadeMaterial(entry);
+    return entry;
+  }
   const kanthicPendingAtlases=new WeakSet(); // Async engraving atlas promises invalidate discovery once, without a per-frame scene traversal.
   let kanthicFrustum=null,kanthicFrustumMatrix=null,kanthicLightingPrepared=false; // Scratch camera cull and pre-world lighting readiness.
   const ruinGlowStats={found:0,drawn:0,flamesDrawn:0,flamesCulled:0,triangles:0,examined:0,scans:0,region:null,roomCandidates:0,depthPasses:0,textureUploads:0,uploadPixels:0,lastError:null};
@@ -1208,6 +1293,7 @@
     let proxy=kanthicFlameProxies.get(part);
     if(!proxy){proxy=new THREE.Mesh(part.geometry,part.material);proxy.matrixAutoUpdate=false;proxy.frustumCulled=false;proxy.layers.set(KANTHIC_GLYPH_LAYER);kanthicFlameProxies.set(part,proxy);kanthicProxyScene.add(proxy);}
     proxy.geometry=part.geometry;proxy.material=part.material;proxy.renderOrder=part.renderOrder;
+    proxy.kanthicPierceKind=null; // Rope geometry and brazier hardware are not fire or wall engravings.
     proxy.matrix.copy(part.matrixWorld);proxy.matrixWorldNeedsUpdate=true;proxy.visible=true;
     hideKanthicFlamePart(part);ruinGlowStats.flamesDrawn++;
   }
@@ -1278,6 +1364,7 @@
         }
         if(!part.isSprite)proxy.geometry=part.geometry;else proxy.center.copy(part.center); // Sprite material and world matrix preserve the original billboard.
         proxy.material=part.material;proxy.renderOrder=part.renderOrder;
+        proxy.kanthicPierceKind=light.faceGlow?null:'fire'; // Existing lich-face proximity remains independent.
         proxy.matrix.copy(part.matrixWorld);proxy.matrixWorldNeedsUpdate=true;proxy.visible=true;
         hideKanthicFlamePart(part);
         ruinGlowStats.flamesDrawn++;
@@ -1349,6 +1436,7 @@
     if(kanthicProxyScene)for(let i=kanthicProxyScene.children.length-1;i>=0;i--)kanthicProxyScene.remove(kanthicProxyScene.children[i]);
     ruinGlowScene=null;ruinGlowMeshes=[];ruinGlowNextScan=0;kanthicIndexedScene=null;kanthicLightingPrepared=false;
     ruinGlowStats.found=ruinGlowStats.drawn=ruinGlowStats.roomCandidates=0;ruinGlowStats.region=null;
+    for(const state of Object.values(kanthicPiercingFades)){state.active=false;state.range.value.x=state.range.value.y=0;}
   }
   function kanthicRegionAt(x,y,z){
     return window.DevRandomRuinSanctum?.glyphRegionAt?.(x,y,z)||window.RuinRoomSystem?.glyphRegionAt?.(x,y,z)||null;
@@ -1415,7 +1503,10 @@
         if(!proxy){
           proxy=new window.THREE.Mesh(mesh.geometry,mesh.material);
           proxy.matrixAutoUpdate=false;proxy.frustumCulled=true;proxy.layers.set(KANTHIC_GLYPH_LAYER);
-          proxy.onBeforeRender=(...args)=>mesh.onBeforeRender?.call(mesh,...args); // Preserve authored pulse and palette.
+          proxy.onBeforeRender=(renderer,scene,camera,geometry,material,group)=>{
+            mesh.onBeforeRender?.call(mesh,renderer,scene,camera,geometry,mesh.material,group); // Preserve authored pulse and palette.
+            if(proxy.kanthicFadeEntry)syncKanthicFadeMaterial(proxy.kanthicFadeEntry,false);
+          };
           kanthicProxyCache.set(mesh,proxy);
         }
         record.proxy=proxy;kanthicProxyScene.add(proxy);
@@ -1440,6 +1531,7 @@
       }
       if(!proxy.visible)continue;
       proxy.geometry=mesh.geometry;proxy.material=mesh.material;proxy.renderOrder=mesh.renderOrder;
+      proxy.kanthicPierceKind=mesh.name==='engraving-glyph-glow'?'patterns':null; // Functional ladder and door runes keep their prior visibility.
       proxy.matrix.copy(mesh.matrixWorld);proxy.matrixWorldNeedsUpdate=true;
       ruinGlowStats.drawn++;
     }
@@ -1545,7 +1637,11 @@
       painted=true;
       camera.layers.set(KANTHIC_GLYPH_LAYER); // No base-world replay on auxiliary glyphs.
       renderer.localClippingEnabled=true;
+      updateKanthicPiercingFades(camera); // Use the actual render pose, after the deferred portrait/cinematic capture.
       for(const proxy of kanthicProxyScene.children){
+        if(!proxy.visible)continue;
+        const entry=proxy.kanthicFadeEntry=kanthicFadeVariant(proxy.material,proxy.kanthicPierceKind);
+        if(entry)proxy.material=entry.material;
         const material=proxy.material;
         if(!proxy.visible||!material||kanthicMaterialStates.has(material))continue;
         kanthicMaterialStates.set(material,{planes:material.clippingPlanes,intersection:material.clipIntersection});
@@ -1559,6 +1655,9 @@
       return false;
     }finally{
       for(const [material,state] of kanthicMaterialStates){material.clippingPlanes=state.planes;material.clipIntersection=state.intersection;}
+      for(const proxy of kanthicProxyScene.children)if(proxy.kanthicFadeEntry){
+        proxy.material=proxy.kanthicFadeEntry.source;proxy.kanthicFadeEntry=null;
+      } // Release frame-only variants even if WebGL rendering throws.
       kanthicMaterialStates.clear();renderer.localClippingEnabled=oldClipping;
       renderer.autoClear=oldAutoClear;renderer.autoClearColor=oldClearColor;renderer.autoClearDepth=oldClearDepth;renderer.autoClearStencil=oldClearStencil;camera.layers.mask=oldMask;
       if(painted){
@@ -1925,10 +2024,11 @@
         fogColor: fogResultColor ? `#${fogResultColor.getHexString()}` : null,
         skydomeSuppressed: !!isNoSkyArea(debugArea),
         undergroundLanternArea: isUndergroundLanternArea(debugArea),
-        latestChange: 'All ruin wall engravings are emissive-only: no radial light pools. Kanthic retains depth-tested glow; other traditions retain their ambient lighting.',
+        latestChange: 'Kanthic wall/ceiling engraving replay fades linearly by distance; fire and functional runes retain their previous visibility. No additional light pools or render passes.',
         kanthicMistMode: debugArea === 'map_i_dev_random_ruin' && activeRuinTradition() === 'kanthic' ? (group?.visible ? 'cloud-forest-mist-and-underground-depth-fog' : 'mist-disabled-in-settings') : null, // Mobile Pixel Probe identifies the actual fog geometry policy.
         ruinLightOcclusion: window.RuinLightOcclusion?.debugSnapshot?.() || null, // Mobile debug readout counts scanned casters, firelight evaluations and clipped shadow projections.
-        ruinEngravingGlowMasks: { ...ruinGlowStats, mode:isKanthicGlyphArea()?'room-local-world-depth':'material-only',castsLight:false,occlusionChecks:0,platformClips:0 }, // Mobile Pixel Probe exposes active region, candidates, GPU passes and texture uploads.
+        ruinEngravingGlowMasks: { ...ruinGlowStats, mode:isKanthicGlyphArea()?'room-local-world-depth':'material-only',castsLight:false,occlusionChecks:0,platformClips:0,
+          distanceFade:Object.fromEntries(Object.entries(kanthicPiercingFades).map(([kind,state])=>[kind,{enabled:tuning.kanthicPiercing[kind].enabled,active:state.active,fullTiles:state.fullTiles,outerTiles:state.endTiles}])) }, // Mobile Pixel Probe exposes active region, candidates, GPU passes and texture uploads.
         kanthicFirelight: { ...ruinFireMaskStats, ...(window.RuinMultifloorV50Style?.lightDebug?.()||{}) }, // Both emitted/visible mask counts and actual ignited brazier counts are readable without devtools.
         interiorLightRadiusMultiplier: INTERIOR_LIGHT_RADIUS_MULTIPLIER,
         interiorLightFalloff: 'ease-out',
