@@ -18,7 +18,7 @@ assert.match(game, /function updatePetLayering\(active, pet\)[\s\S]*?HeldObjectR
   'gameplay delegates player/pet visual decisions to the shared compositor');
 assert.doesNotMatch(game, /function _setLayerDepthWrite\(/, 'gameplay no longer writes shoulder-pet depth independently');
 assert.doesNotMatch(game, /function _setPlayerBodyRenderOrder\(/, 'gameplay no longer reorders shoulder-pet portraits independently');
-assert.match(render, /if \(baseWorldPass\) \{[^}]*syncShoulderPetLayering\(camera\)/,
+assert.match(render, /if \(baseWorldPass\) \{[^}]*syncShoulderPetLayering\(camera,scene\)/,
   'the compositor restores its shared policy immediately before a real world draw');
 assert.match(render, /const needsOwnerMask = held\.some\(isPortraitMaskedGear\)/,
   'held owners still receive front-art masks in scenes with no nearby ground/water');
@@ -70,7 +70,7 @@ back.renderOrder=api.orders.back; // Actual normal owner rear priority.
 const ownerHatFront = makeMesh('player_avatar_front_hat_xray_plane'); // Tests real auxiliary front portrait depth participation.
 const ownerHatBack = makeMesh('player_avatar_back_hat_xray_plane'); // Tests rear hat overlay parity independently.
 const unrelatedTransparent = makeMesh('ambient_transparent_effect'); // Unrelated item catches render-list cycles that pairwise tests miss.
-const ownerRoot = { children: [front, back, ownerHatFront, ownerHatBack] }; // Fake player's bounded portrait assembly.
+const ownerRoot = { isGroup:true,renderOrder:0,children: [front, back, ownerHatFront, ownerHatBack] }; // Fake player's bounded portrait assembly.
 for (const mesh of ownerRoot.children) mesh.parent = ownerRoot;
 ownerHatFront.renderOrder = 12; // Deliberately later than the foreground pet: the pair sort must still win.
 ownerHatBack.renderOrder = 12;
@@ -176,9 +176,11 @@ testFacing(true);
 // Exercise the common skinned owner, where one mesh has two material-group
 // render items. The compositor must classify by each group's real material.
 const sharedSkinnedOwner = makeMesh('player_avatar_skinned_plane');
+sharedSkinnedOwner.parent=ownerRoot;ownerRoot.children.push(sharedSkinnedOwner); // Actual skinned portrait shares the same owner assembly.
 // Material groups keep their face identity even if a live rebuild leaves names blank.
 const skinnedFrontMaterial = {depthWrite:true};
 const skinnedBackMaterial = {depthWrite:true};
+sharedSkinnedOwner.material=[skinnedFrontMaterial,skinnedBackMaterial];
 activeOwner.frontMesh = sharedSkinnedOwner;
 activeOwner.backMesh = sharedSkinnedOwner;
 api.setShoulderPetLayering(pet,sharedSkinnedOwner,sharedSkinnedOwner,skinnedFrontMaterial,skinnedBackMaterial);
@@ -527,6 +529,44 @@ for(const inward of [false,true]){
     assert.equal(pet.avatarRef.group.userData.hobunjiShoulderPetLayering.pairedOnly,true,'mobile diagnostic survives color-state restoration');
   }
 }
+// A replacement material can appear between the gameplay update and the draw.
+const staleFront=front.material;
+const liveFront={depthWrite:true};front.material=liveFront;
+api.syncShoulderPetLayering(view(true));
+assert.equal(liveFront.depthWrite,false,'current material gets the paired rule');
+assert.equal(staleFront.depthWrite,true,'obsolete material stays untouched');
+const unrelatedHat=makeMesh('player_avatar_front_hat_xray_plane');
+assert.equal(api.shoulderPetDrawFace({object:unrelatedHat,material:unrelatedHat.material}),null,'a foreign actor cannot join the pair just by sharing a mesh name');
+api.releaseShoulderColorState({geometricDepth:true},true);
+assert.equal(liveFront.depthWrite,true);
+// A different Three Group must not override the directional stage, even
+// when the owner is skinned and there is no second ranked NPC.
+ownerRoot.renderOrder=7;
+pet.__hobunjiShoulderFacingInward=true;
+api.syncShoulderPetLayering(view(true));
+for(const manual of [false,true]){
+  useManual=manual;
+  productionSort(sorterRenderer,null,()=>{
+    const ownerItem={...drawItem(front),groupOrder:7};
+    const petItem={...drawItem(pet.avatarRef.frontPlane),groupOrder:-10};
+    assert.ok(sorterRenderer.sort(ownerItem,petItem)<0,'foreground pet follows owner stage across different Three groups');
+  });
+}
+ownerRoot.renderOrder=0;api.releaseShoulderColorState({geometricDepth:true},true);
+// A preview scene or hidden ancestor cannot acquire the gameplay pair.
+const activeScene={isScene:true},foreignScene={isScene:true};
+ownerRoot.parent=activeScene;pet.avatarRef.group.parent=activeScene;
+api.syncShoulderPetLayering(view(true),foreignScene);
+assert.equal(front.material.depthWrite,true);
+assert.equal(api.state.xrayEnabled,false);
+ownerRoot.visible=false;
+api.syncShoulderPetLayering(view(true),activeScene);
+assert.equal(front.material.depthWrite,true);
+ownerRoot.visible=true;
+api.syncShoulderPetLayering(view(true),activeScene);
+assert.equal(front.material.depthWrite,false);
+api.releaseShoulderColorState({geometricDepth:true},true);
+delete ownerRoot.parent;delete pet.avatarRef.group.parent;
 // Execute the real all-off wrapper with a recording renderer: no extra
 // replay path, and restoration even when the native world render throws.
 const wrapperStart=render.indexOf('  function wrappedRender(scene, camera)');
