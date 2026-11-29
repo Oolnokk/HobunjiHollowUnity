@@ -31,7 +31,8 @@ const {chromium}=require('playwright');
       const ctx=canvas.getContext('2d');let region='room:a';
       const bounds={ 'room:a':{minX:-2,maxX:0,minZ:-1,maxZ:2,minY:-2,maxY:2},'room:b':{minX:0,maxX:2,minZ:-1,maxZ:2,minY:-2,maxY:2}};
       window.RuinRoomSystem={activeGlyphRegion:()=>region,glyphRegionBounds:id=>bounds[id]};
-      window.__glyphTest({lctx:ctx,getCurrentArea:()=> 'map_i_dev_random_ruin',getSceneTransAlpha:()=>0},()=>{ctx.clearRect(0,0,1024,1024);ctx.fillStyle='rgba(0,0,0,.95)';ctx.fillRect(0,0,1024,1024);});
+      const fadeDeps={lctx:ctx,getCurrentArea:()=> 'map_i_dev_random_ruin',getSceneTransAlpha:()=>0}; // Move the test player without moving the rendered camera.
+      window.__glyphTest(fadeDeps,()=>{ctx.clearRect(0,0,1024,1024);ctx.fillStyle='rgba(0,0,0,.95)';ctx.fillRect(0,0,1024,1024);});
       const rt=new T.WebGLRenderTarget(128,128,{depthBuffer:true});
       let clock=1000;
       function frame(direct){
@@ -47,6 +48,17 @@ const {chromium}=require('playwright');
       }
       const a=frame(false),b=frame(true);region='room:b';const c=frame(false);
       region='room:a';obstacle.visible=false;const d=frame(false);
+      // The real renderer must fade individual wall fragments, not the mesh center.
+      window.RuinRopeGeometry={ROOM_LENGTH:8}; // A controlled 12-tile outer limit; production uses the actual generator's room length.
+      fadeDeps.TILE=1;fadeDeps.player={x:-1.5,y:0};fadeDeps.getPlayerWorldY=()=>-.5;
+      const fadeNear=frame(false);
+      fadeDeps.player.y=7.5;const fadeMiddle=frame(false);
+      const fadeDirect=frame(true);
+      fadeDeps.player.y=13;const fadeFar=frame(false);
+      fadeDeps.player.x=-12;fadeDeps.player.y=0;const fadeAcross=frame(false);
+      // The same source material must still work unmodified when the optional range is unavailable.
+      delete window.RuinRopeGeometry;delete fadeDeps.player;delete fadeDeps.TILE;delete fadeDeps.getPlayerWorldY;
+      const fadeRestored=frame(false);
       obstacle.visible=true;
       const actorTextureCanvas=document.createElement('canvas');actorTextureCanvas.width=actorTextureCanvas.height=16;
       const actorContext=actorTextureCanvas.getContext('2d');actorContext.fillStyle='#404040';actorContext.fillRect(0,0,8,16);
@@ -173,7 +185,7 @@ const {chromium}=require('playwright');
       }
       const composedGpu=composedSample(true),composedDom=composedSample(false);
       rt.dispose();renderer.dispose();
-      return {a,b,c,d,spriteTarget,spriteDirect,restored,voidTarget,voidDirect,cameraSamples,composedGpu,composedDom};
+      return {a,b,c,d,spriteTarget,spriteDirect,restored,voidTarget,voidDirect,cameraSamples,composedGpu,composedDom,fadeNear,fadeMiddle,fadeDirect,fadeFar,fadeAcross,fadeRestored};
     });
     for(const x of [results.a,results.b]){
       assert(x.left[1]>150,'unoccluded active-room glyph is bright: '+JSON.stringify(x));
@@ -183,6 +195,16 @@ const {chromium}=require('playwright');
     }
     assert(results.c.left[1]<25&&results.c.right[1]>150,'switching rooms reverses only the occupied portion of the same panel');
     assert(results.d.covered[1]>150,'removing the occluder restores the actual hidden rune pixels');
+    const {fadeNear,fadeMiddle,fadeDirect,fadeFar,fadeAcross,fadeRestored}=results;
+    const range=fadeNear.diag.distanceFade;
+    assert.deepEqual(range.patterns,{enabled:true,active:true,fullTiles:3,outerTiles:12},'default range follows the rope room length');
+    assert.equal(range.fire.enabled,false,'fire piercing remains unrestricted by default');
+    assert(fadeNear.left[1]>150,'within three tiles, retain full authored brightness');
+    assert(Math.abs(fadeMiddle.left[1]-fadeNear.left[1]/2)<20,'linear midpoint retains half brightness: '+JSON.stringify(fadeMiddle));
+    assert(Math.abs(fadeDirect.left[1]-fadeMiddle.left[1])<8,'direct rendering uses the same fade');
+    assert(fadeFar.left[1]<25,'beyond the outer radius no glyph emission remains');
+    assert(fadeAcross.left[1]>fadeAcross.covered[1]+15,'different fragments of one wall fade independently: '+JSON.stringify(fadeAcross));
+    assert(fadeRestored.left[1]>150,'unconfigured replay keeps its original material and brightness');
     for(const x of [results.spriteTarget,results.spriteDirect]){
       assert(x.spriteOpaque[1]<25,'opaque alpha-tested actor pixels block glyphs: '+JSON.stringify(x));
       assert(x.spriteTransparent[1]>150,'transparent actor texels retain visible wall glyphs: '+JSON.stringify(x));
