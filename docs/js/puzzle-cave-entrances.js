@@ -167,7 +167,7 @@
   function hasPortal(area,denId){
     return !!areas.get(safeArea(area))?.portals?.some(r=>String(r.denId)===String(denId));
   }
-  function isGateLocked(portal){return !portal.solved;} // The single-step plate also locks its stone door until completed.
+  function isGateLocked(portal){return portal.spent||!portal.solved;} // The single-step plate also locks its stone door until completed.
   function frameToShelf(model,portal){
     model.position.set(portal.door.x,portal.door.y,portal.door.z);
     model.rotation.y=Math.atan2(portal.normal.x,portal.normal.z);
@@ -465,7 +465,7 @@
     }
     const furniture=root.AuthoredFurniture;
     Promise.resolve(furniture?.load?.('cliffDoor')).then(data=>{
-      if(!data||portal.disposed||portal.visualRoot!==group||!furniture?.buildGroup)return;
+      if(!data||portal.disposed||portal.spent||portal.visualRoot!==group||!furniture?.buildGroup)return;
       const model=furniture.buildGroup({...data,puzzle:null}); // Locked doors cannot be toggled by ordinary furniture interactions.
       frameToShelf(model,portal);
       group.add(model);portal.doorModel=model;
@@ -474,6 +474,26 @@
       makeGlyphs(portal,group);
       moveSlab(portal);
     }).catch(e=>root.__farmLog?.('[puzzle-cave] cliff door failed: '+e.message,'warn'));
+  }
+  function collapsePortal(portal){
+    if(portal.spent)return;
+    portal.spent=true;portal.solved=true;portal.rise=1;
+    portal.releaseMelodyCamera?.();
+    if(portal.noteHandler)root.removeEventListener?.('hobunji-kurraya-puzzle-note',portal.noteHandler);
+    portal.noteHandler=null;portal.session=null;
+    if(portal.plateMesh)portal.plateMesh.visible=false;
+    if(portal.plateSurfaceId){root.DynamicSurfaces?.remove?.(portal.plateSurfaceId);portal.plateSurfaceId=null;}
+    if(portal.blockerId){root.DynamicSurfaces?.remove?.(portal.blockerId);portal.blockerId=null;} // Spent gates do not retain collision callbacks.
+    if(portal.scoreBoard)portal.scoreBoard.visible=false;
+    if(portal.doorModel)portal.doorModel.visible=false;
+    applyTransitions(portal.area,portal,false);syncTransitionRing(portal,false);
+    const furniture=root.AuthoredFurniture,group=portal.visualRoot;
+    Promise.resolve(furniture?.load?.('ruinEntranceDoorRubble')).then(data=>{
+      if(!data||portal.disposed||portal.visualRoot!==group||!group||!furniture?.buildGroup)return;
+      const model=furniture.buildGroup({...data,puzzle:null}); // Reuse authored rubble at the scale of the small stone door.
+      frameToShelf(model,portal);model.scale.setScalar(.34);
+      group.add(model);portal.doorModel=model;
+    }).catch(e=>root.__farmLog?.('[puzzle-cave] collapsed door art: '+e.message,'warn'));
   }
   function moveSlab(portal){
     if(portal.slab&&portal.slabMotion){
@@ -604,7 +624,7 @@
     areas.set(key,state);
     for(const portal of portals){
       ensureIndependentTransitions(key,portal); // Creates dedicated transitions in both layout and loaded scene without generating a den.
-      const saved=stateFor(portal);portal.solved=!!saved.solved;portal.rise=portal.solved?1:0;
+      const saved=stateFor(portal);portal.solved=!!saved.solved||!!saved.spent;portal.rise=portal.solved?1:0;
       if(portal.requiresSong&&!portal.solved){
         try{attachMusic(portal);}
         catch(error){
@@ -622,6 +642,7 @@
       }
       addPhysicalGate(portal);
       createPresentation(portal,scene);
+      if(saved.spent)collapsePortal(portal);
       concealDenFacade(portal); // Existing den facade is hidden; late-arriving meshes are checked on the runtime clock.
       applyTransitions(key,portal,false); // Default closed until player reaches the actual elevated entry tile.
     }
@@ -634,9 +655,16 @@
   function update(dt,activeArea=null){
     const area=safeArea(activeArea||deps?.getCurrentArea?.());
     const state=areas.get(area);
-    const wasInside=state?.portals.find(p=>p.mapId===lastArea); // Only a return from THIS cave should place the player on its elevated shelf.
+    const previousArea=lastArea;
+    const wasInside=previousArea!==area?state?.portals.find(p=>p.mapId===previousArea):null; // Only area transitions need a return-portal search.
+    // Preserve the observed source area for renewal eligibility. // Only an observed area change from outside this wilderness zone can renew a completed shelf.
     lastArea=area;
     if(!state)return;
+    if(previousArea&&previousArea!==area&&!wasInside&&root.CaveSiteSystem?.profileForMapId?.(previousArea)?.zoneId!==area&&
+      root.ZonePlateauMesa?.rebuildZoneMesaMeshes&&root.CaveSiteSystem?.renewCompletedOutdoorPuzzles?.(area)){
+      if (!root.ZonePlateauMesa.refreshCliffPuzzleRewards?.(area)) root.ZonePlateauMesa.rebuildZoneMesaMeshes(area); // No terrain regeneration on ordinary renewal.
+      return;
+    }
     const player=deps?.player,tile=Number(deps?.TILE)||64;
     if(wasInside&&player&&!player.climbing){
       player.x=(wasInside.entry.c+.5)*tile;player.y=(wasInside.entry.r+.5)*tile;
@@ -644,9 +672,13 @@
       player._cliffBalconyY=wasInside.shelf.y; // Restore the shelf beneath the returned player before sampling its plate.
       player.climbSurfaceY=wasInside.shelf.y; // Same exact elevation owner as the existing cliff climbing movement system.
     }
+    if(previousArea!==area){
+      for(const portal of state.portals)if(!portal.spent&&stateFor(portal).spent)collapsePortal(portal); // Covers death/teleport out of a completed cave followed by return to a cached zone.
+    }
     const px=Number(player?.x)/tile,pz=Number(player?.y)/tile;
     for(const portal of state.portals){
       if(portal.disposed)continue;
+      if(portal.spent)continue; // Collapsed gates do not run puzzle, plate, movement or proximity updates.
       ensureIndependentTransitions(area,portal); // Late scene copies still get their own player-only portal.
       const onShelf=player?.onCliffBalcony===portal.shelf.id && !player?.climbing;
       const down=playerOnPlate(portal,player,px,pz); // Live geometry also drives readying attacks, so no one-frame protected-activity lag.
@@ -710,7 +742,7 @@
   function debugSnapshot(){
     return {areas:[...areas.values()].map(state=>({area:state.area,count:state.portals.length,
       portals:state.portals.map(p=>({mapId:p.mapId,shelfId:p.shelf.id,door:p.door,
-        plate:p.plate,entry:p.entry,locked:isGateLocked(p),solved:p.solved,
+        plate:p.plate,entry:p.entry,locked:isGateLocked(p),solved:p.solved,spent:!!p.spent,
         challengeKind:p.requiresSong?'timedMelody':'cavePressurePlate', // In-game dev diagnostics distinguish the explicit fallback from a missing score.
         progress:p.progress,rewardTier:p.song?.rewardTier||null,modelReady:!!p.doorModel,
         scoreSurface:p.scoreSurface?.kind||null,scoreVisible:!!p.scoreBoard?.visible,

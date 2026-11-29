@@ -440,6 +440,7 @@
   }
 
   function begin(c, fromX, fromY) {
+    if(c?._ruinWallCoffinKey!=null)window.RuinWallCoffins?.recordDefeat?.(c); // Persist before a player can exit or loot.
     deathDebug.lastBegin = { at: Date.now(), creature: c?.id || c?.def?.label || 'creature', areaId: c?.areaId || '', cause: _deathCause(c), recording: false };
     c.deathSurfaceY=undefined; // A resurrected actor captures a fresh floor on its next death.
     c.deathTargetSurfaceY=undefined;

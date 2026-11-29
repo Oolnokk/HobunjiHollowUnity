@@ -79,4 +79,13 @@ Cave.restore(null);
 T.ensureStateLoaded();
 assert.deepStrictEqual(sites(), {}, 'a different world does not see w1 caves');
 
+T.sitesByMapId.set('test-cave',{signature:'ore-cave'});
+assert.equal(Cave.recordMinedCaveRock('test-cave','4,7'),true);
+assert.equal(Cave.recordMinedCaveRock('test-cave','4,7'),false);
+assert(Cave.minedCaveRockKeys('test-cave').has('4,7'));
+const minedPayload=plain(Cave.serialize());
+Cave.restore(minedPayload);
+assert(Cave.minedCaveRockKeys('test-cave').has('4,7'),'depletion survives save restore');
+T.sitesByMapId.set('test-cave',{signature:'new-ore-cave'});
+assert(!Cave.minedCaveRockKeys('test-cave').has('4,7'),'fresh incarnation is not depleted');
 console.log('cave site save-state tests passed');

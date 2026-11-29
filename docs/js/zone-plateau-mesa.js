@@ -825,6 +825,24 @@
   // (or a filled-back-in cell's restored solid lid) actually shows up
   // instead of the mesa staying frozen at whatever it looked like when
   // the zone first loaded. See refreshZoneGroundVisuals.
+  function refreshCliffPuzzleRewards(mapId) {
+    const zi = deps._zoneScenes.get(mapId), network = window.CliffRouteNetwork?.forArea?.(mapId); // Reuse the existing physical cliff.
+    const meshes = deps._zoneMesaMeshGroups.get(mapId); // Preserve terrain and collision mesh ownership.
+    if (!zi?.scene || !network || !meshes || !window.CliffRouteNetwork?.renderRewards) return false;
+    window.PuzzleCaveEntrances?.clear?.(mapId);
+    window.PuzzleCaveEntrances?.mount?.(mapId, network, zi.scene);
+    for (let i = meshes.length - 1; i >= 0; i--) {
+      const mesh = meshes[i]; // Only reward presentation is replaced.
+      if (!mesh.userData?.cliffRewardMesh) continue;
+      mesh.parent?.remove(mesh);
+      mesh.geometry?.dispose?.();
+      mesh.dispose?.(); // Release instance GPU buffers; shared materials remain owned by their builders.
+      meshes.splice(i, 1);
+    }
+    meshes.push(...window.CliffRouteNetwork.renderRewards(THREE, zi.scene, network, deps.resolveTileMat(mapId, deps.TileType.ROCK)));
+    return true;
+  }
+
   function rebuildZoneMesaMeshes(mapId) {
     const zi = deps._zoneScenes.get(mapId);
     const zoneData = deps._zoneLayouts.get(mapId);
@@ -925,6 +943,7 @@
     buildPlateauMesa,
     buildZoneMesaMeshes,
     rebuildZoneMesaMeshes,
+    refreshCliffPuzzleRewards,
     mesaBatchSnapshot,
     setLargeMesaSplitEnabled: value => { largeMesaSplitEnabled = value !== false; return largeMesaSplitEnabled; }, // Takes effect when a zone's mesas are next built or rebuilt.
     hasTerrain: area => terrainSamplers.has(area), // Distinguishes empty space from an area with no geometry index.

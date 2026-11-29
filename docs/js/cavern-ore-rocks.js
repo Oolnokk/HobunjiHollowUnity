@@ -324,6 +324,7 @@
     oreRockMeshes.delete=key=>{
       const group=oreRockMeshes.get(key);
       if(!deleteTile(key))return false;
+      if(!group?.userData?.caveSeparatorTile)window.CaveSiteSystem?.recordMinedCaveRock?.(mapId,String(key)); // Both pickaxe and blast use this index.
       if(group?.userData?.caveSeparatorTile){
         const [col,row]=String(key).split(',').map(Number),tile=grid[row]?.[col]; // Same logical tile continues to own collision and projectile cover.
         if(tile?.caveSeparator)delete tile.projectileCoverHeightTiles; // Never leave a tall, invisible cover column after this rock is mined.
@@ -353,7 +354,14 @@
       separatorWalls.set(mapId,{scene,tiles,bounds,height,material:null,naturalized:false,door,mesh:null}); // Resolve the actual cave-shell material when each wall mesh is built.
     }
     if(mapData.oreRocks?.length)deps.zoneMineableRockMeshes.set(mapId,oreRockMeshes);
+    const depleted=window.CaveSiteSystem?.minedCaveRockKeys?.(mapId)||new Set(); // One lookup per build.
     for(const rock of mapData.oreRocks||[]){
+      if(!rock.caveSeparator&&depleted.has(rock.col+','+rock.row)){
+        const tile=grid[rock.row]?.[rock.col];
+        if(tile?.type===deps.TileType.ROCK)tile.type=deps.TileType.GRASS;
+        if(tile){delete tile.oreKey;delete tile.oreKind;delete tile.rockKind;}
+        continue;
+      }
       if(grid[rock.row]?.[rock.col]){
         const tile=grid[rock.row][rock.col];
         tile.type=deps.TileType.ROCK;tile.rockKind='diggableRockOre'; // Preserve the existing pickaxe, collision and Shattercask interactions.
