@@ -143,7 +143,14 @@
     helper.castShadow = false;
     helper.receiveShadow = false;
     helper.visible = false;
-    helper.layers.mask = source.layers.mask;
+    helper.layers.mask = source.layers.mask & 1; // Base world only; never duplicate the dedicated PNG-depth or shell replay.
+    if(source.userData?.shattercaskRearOverlay===true){
+      helper.onBeforeRender=()=>{
+        // The carried-burden rear card corrects its matrix on its own draw,
+        // after Three's scene matrix traversal. Match that actual drawn pose.
+        helper.matrixWorld.copy(source.matrixWorld);
+      };
+    }
     source.add(helper); // Identity child transform keeps the helper on the exact visible portrait carrier transform.
 
     const record = { source, sourceMaterials, depthMesh: helper }; // Reused on later frames until this avatar or its materials are rebuilt.
@@ -178,12 +185,14 @@
       // Raised, not simply copied: see DEPTH_OCCLUDER_MIN_ALPHA_TEST above.
       depth.alphaTest = Math.max(Number(original.alphaTest) || 0, DEPTH_OCCLUDER_MIN_ALPHA_TEST);
       depth.side = original.side;
-      depth.visible = original.visible !== false; // A stowed-burden rear replacement must not resurrect the hidden source face.
+      depth.visible = original.visible !== false && !(Number(original.opacity)<=0); // Hidden source faces and fully faded art cannot punch mist depth.
     }
     // Normal avatars already write depth themselves. Submit the extra draw only while another layering mode intentionally disabled normal depth writes.
+    record.depthMesh.layers.mask=source.layers.mask & 1; // Rebuilt visibility/layer flags may have changed since construction.
     const pairedDepth=pairedSources.has(source);
     pairedRemaining.delete(source); // A base character record already supplies this silhouette.
-    record.depthMesh.visible = source.visible !== false && (pairedDepth || originals.some(material => material.depthWrite === false));
+    record.depthMesh.visible = source.visible !== false && originals.some(material=>material.visible!==false && !(Number(material.opacity)<=0)) &&
+      (pairedDepth || originals.some(material => material.depthWrite === false));
   }
 
   function activeMistScene() {
