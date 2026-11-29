@@ -192,7 +192,7 @@ walk: timed directly, one full `scene.updateMatrixWorld()` is 0.88 ms (town) and
 
 **Tier 2: weeks, structural**
 
-5. **Stop walking the whole world for auxiliary passes.** Give PNG depth, outline mask and the
+5. **Stop walking the whole world for auxiliary passes.** *First step shipped 29 Nov:* `aux-pass-root-prune.js` skips static-scenery roots in the PNG-depth and outline passes (pixel-identical; town PNG pass 0.61 → 0.40 ms headless, forest 1.33 → 1.25 ms). The original idea follows. Give PNG depth, outline mask and the
    replays a small actor-only scene (or reparent actor roots into one for the pass) so they visit
    dozens of nodes instead of thousands. Spike first: world matrices must match, and the replays
    need scenery depth from the main pass, not scenery nodes.

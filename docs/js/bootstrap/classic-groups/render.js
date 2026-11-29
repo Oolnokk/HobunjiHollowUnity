@@ -10,7 +10,8 @@
     "js/outline-composite-material.js?v=20261128depthInkAudit2",
     "js/character-visuals.js?v=20261124h21ad2df", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261129h4248f11", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
-    "js/world-render-pipeline.js?v=20261129h422b14e", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
+    "js/aux-pass-root-prune.js?v=20261129auxPrune1", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
+    "js/world-render-pipeline.js?v=20261129h8b47d71", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
     "js/render-ab-benchmark.js?v=20261128depthInkAudit2", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261123pr2110rebase1",
@@ -24,7 +25,7 @@
     "js/stowed-torch-fire.js?v=20261128jugAudit2", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
     "js/adventuring-torch-belt.js?v=20261128jugAudit2", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
     "js/render-quality-governor.js?v=20261128governor1", // Lowers/restores the costliest looks from the measured frame interval; after the pipeline and held-replay owners it drives.
-    "js/render-optimization-settings.js?v=20261129ha8fc462" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
+    "js/render-optimization-settings.js?v=20261129h7b58f16" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
 ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // A single write guarantees blocking, ordered execution before the next source index.html tag.

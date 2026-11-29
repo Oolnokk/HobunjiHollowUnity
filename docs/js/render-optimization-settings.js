@@ -115,6 +115,10 @@
       available: () => typeof window.WildernessTreeInstancer?.setEnabled === 'function',
       read: () => window.WildernessTreeInstancer.enabled?.(), write: on => window.WildernessTreeInstancer.setEnabled(on, { persist: true }) },
 
+    { group: 'Culling (skip what cannot be seen)', id: 'auxPassRootPrune', name: 'Skip static scenery in depth and outline passes', on: true,
+      desc: 'The PNG-depth and outline passes skip terrain, wilderness chunks, the dense wall and batched scenery that hold nothing those passes draw, instead of walking them. Same pixels; fewer scene-graph visits.',
+      available: () => typeof window.AuxPassRootPrune?.setEnabled === 'function',
+      read: () => window.AuxPassRootPrune.isEnabled(), write: on => window.AuxPassRootPrune.setEnabled(on) },
     { group: 'Culling (skip what cannot be seen)', id: 'brickLod', name: 'Lighter far brick walls and paths', on: true,
       desc: 'Brick walls and path chunks whose nearest brick is 14+ tiles away draw each brick as a 12-triangle block of the same size instead of 70 triangles.',
       available: () => typeof window.InstancedBrickLod?.setEnabled === 'function',

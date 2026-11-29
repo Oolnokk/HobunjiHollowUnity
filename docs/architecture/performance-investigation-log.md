@@ -1,5 +1,14 @@
 # Performance investigation log
 
+## 29 Nov 2026: static scenery skipped in the PNG-depth and outline passes (headless; pixel-identical)
+
+`js/aux-pass-root-prune.js` (`AuxPassRootPrune`, default on; Settings → Render optimizations → "Skip static scenery in depth and outline passes") hides static-scenery roots (wilderness/terrain chunks, dense wall, batch groups, brick chunks, background scenery) for exactly the PNG-depth pass and the shell/screen outline-mask pass when their cached layer union has nothing on that pass's layer, then restores them. Unions are revalidated round-robin (1,500 nodes per frame); an unseen root or one whose child count changed is drawn (fail open). Main pass, held/x-ray replays and mist are untouched.
+
+- **Pixels:** 0 differing pixels (640x360, prune off vs on in the same JS task, off-vs-off noise 0) in a building interior, town and the Cloud Forest.
+- **PNG-depth pass, 200 renders to a 4x4 target:** town 0.61 → 0.40 ms (nodes visited 2,352 → 357), Cloud Forest 1.33 → 1.25 ms (5,953 → 1,583). Headless saving ~0.1-0.3 ms per frame; small. In the forest most of the remaining visited nodes are in roots outside the static categories (landmarks, totems, plain `Group`s); extending the category list is the next lever.
+- **Not measured:** a device.
+- **Unrelated, seen while testing:** `__hobunjiFurnitureDebug.enterTownDebug()` from a building interior throws `TypeError: Cannot read properties of undefined (reading 'NaN')` in `computeActionButtonsImpl` (`game.js`, via `refreshActionBar` from `enterTown`); the town still loads.
+
 ## 28 Nov 2026: architecture comparison and scene census (headless; no code changed)
 
 Full write-up, with the AAA side-by-side and a ranked plan: [`aaa-architecture-comparison.md`](aaa-architecture-comparison.md). Headless, software GL, 640x360, player alone unless noted; counts transfer to a device, times do not.

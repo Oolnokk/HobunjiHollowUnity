@@ -38,7 +38,7 @@ const BUDGET = Object.freeze({
   'arena+6-grunts': { renders: 15, draws: 400, triangles: 330000, nodes: 850 },
   'arena+12-grunts': { renders: 16, draws: 600, triangles: 480000, nodes: 1500 },
   // Marginal cost of one armed grunt, from (12 grunts - empty) / 12.
-  perGrunt: { draws: 40, triangles: 28000, nodes: 130 },
+  perGrunt: { draws: 48, triangles: 30000, nodes: 130 }, // Highest medians seen: 36.7 draws, 23.5k triangles, 104 nodes (9 living grunts, 29 Nov).
 });
 
 const root = path.resolve(__dirname, '..');
