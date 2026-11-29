@@ -49,6 +49,52 @@ vm.runInContext(source, context, { filename: 'cave-site-system.js' });
 const Cave = context.CaveSiteSystem;
 assert(Cave, 'CaveSiteSystem exports');
 
+// Exercise the production roof sampler on a sloping vault and a raised floor.
+function pillarFixture(withRoof = true) {
+  const floor = [], floorSurfaceByTile = {};
+  for (let row=0;row<13;row++) for (let col=0;col<13;col++) {
+    floor.push([col,row]); floorSurfaceByTile[col+','+row]=.2;
+  }
+  return {floor,floorSurfaceByTile,colliders:[],exitCol:6,exitRow:0,exits:[{tiles:[[6,0]]}],
+    mesh:{positions:[0,.2,0,13,.2,0,0,.2,13,13,.2,13,...(withRoof?[0,5,0,13,6,0,0,5,13,13,6,13]:[])],
+      indices:[0,2,1,1,2,3,...(withRoof?[4,5,6,5,7,6]:[])]}};
+}
+function placePillars(map,shattercasks=[]) {
+  return Cave.__test.addPuzzleCavePillars(map,{puzzleCave:{col:6,row:6},shattercasks});
+}
+{
+  const map = pillarFixture(), shell = map.mesh;
+  const pillars = placePillars(map,[{col:3,row:2}]); // First left candidate is too close to a flame charge.
+  assert.equal(pillars.length,2,'one solid pillar on each available side of the puzzle');
+  assert.equal(pillars[0].row,4,'occupied first slot uses the alternate side-aisle tile');
+  assert.equal(map.colliders.length,2,'only visible pillars become solid tiles');
+  assert.equal(map.mesh.positions.length-shell.positions.length,96,'two eight-sided columns add only 32 vertices');
+  assert.equal(map.mesh.indices.length-shell.indices.length,96,'two columns add only 32 triangles');
+  assert.equal(shell.positions.length,24,'cached carved rock is not mutated');
+  for (const p of pillars) {
+    assert(p.bottomY<p.groundY && p.topY>p.roofY,'both ends are embedded in the sampled surfaces');
+    assert(map.colliders.some(([c,r])=>c===p.col&&r===p.row),'visual and collision share the same tile');
+    assert(!Cave.__test.floorTiles(map).some(t=>t.col===p.col&&t.row===p.row),'placement helpers exclude the new solid tile');
+  }
+  // The first side triangle must face away from the column center (FrontSide cave material).
+  const vertices=map.mesh.positions, [ia,ib,ic]=map.mesh.indices.slice(shell.indices.length,shell.indices.length+3).map(i=>i*3);
+  const ab=[vertices[ib]-vertices[ia],vertices[ib+1]-vertices[ia+1],vertices[ib+2]-vertices[ia+2]];
+  const ac=[vertices[ic]-vertices[ia],vertices[ic+1]-vertices[ia+1],vertices[ic+2]-vertices[ia+2]];
+  const nx=ab[1]*ac[2]-ab[2]*ac[1],nz=ab[0]*ac[1]-ab[1]*ac[0];
+  assert(nx*(vertices[ia]-pillars[0].col-.5)+nz*(vertices[ia+2]-pillars[0].row-.5)>0,'pillar triangles face outward');
+  const noRoof = pillarFixture(false), bareShell=noRoof.mesh;
+  assert.equal(placePillars(noRoof).length,0,'unknown ceiling produces no floating pillar');
+  assert.equal(noRoof.colliders.length,0,'unknown ceiling produces no invisible blocker');
+  assert.strictEqual(noRoof.mesh,bareShell,'no-op keeps original mesh');
+  const obstructed=pillarFixture();
+  assert.equal(placePillars(obstructed,[{col:3,row:3}]).length,1,'fully occupied side is skipped safely');
+  const split=pillarFixture(); // Only the candidate tile connects two branches; a new column must not sever them.
+  split.floor=[[2,3],[3,3],[4,3],[3,2],[3,4],[4,4],[5,4]];
+  split.exitCol=2;split.exitRow=3;split.exits=[{tiles:[[2,3]]}];
+  assert.equal(placePillars(split).length,0,'narrow or occupied connections cannot receive columns');
+}
+
+
 // Existing den anchors are promoted in place, not replaced.
 const workspace = {
   animalDens: [
