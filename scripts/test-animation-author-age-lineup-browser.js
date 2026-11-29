@@ -172,11 +172,12 @@ async function main() {
     assert.match(await page.locator('#maaShoulderGripPoseStatusV1549').textContent(), /original, undeformed/, 'source status is ready after inspector redraw');
     const y = page.locator('[data-maa-rig-kind="position"][data-maa-rig-axis="y"]');
     const z = page.locator('[data-maa-rig-kind="position"][data-maa-rig-axis="z"]');
-    assert.equal(Number(await y.inputValue()), -0.546, 'latest master Grehlr Y is visible in editor');
-    assert.equal(Number(await z.inputValue()), -0.048, 'latest master Grehlr Z is visible in editor');
+    assert.equal(Number(await y.inputValue()), -0.258, 'restored master Grehlr Y is visible in editor');
+    assert.equal(Number(await z.inputValue()), 0.091, 'restored master Grehlr Z is visible in editor');
     const coordinateX = page.locator('[data-maa-rig-kind="position"][data-maa-rig-axis="x"]');
     await coordinateX.waitFor({state:'visible'});
     const original = await coordinateX.inputValue();
+    assert.equal(Number(original), 0.01, 'restored master Grehlr X is visible in editor');
     const next = (Number(original) + 0.05).toFixed(3);
     await coordinateX.fill(next);
     await chooseAnchor('saddle');
