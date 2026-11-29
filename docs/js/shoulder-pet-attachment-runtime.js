@@ -113,6 +113,7 @@
     const sampleHeadCenter = createPerchSampler(THREE); // Independent cached source landmark for the owner's actual painted head.
     const sampledPerch = new THREE.Vector3(), renderPerch = new THREE.Vector3(), localTarget = new THREE.Vector3(), gripOffset = new THREE.Vector3();
     const authoredRenderPerch=new THREE.Vector3(); // Keep the unshifted authored point separate from the visual correction.
+    const clearanceOwnerMeshes=[]; // Only the owner's actual portrait and known head-attached overflow; no scene walk.
     const renderGrip = new THREE.Vector3(); // Actual world-space grip readback for the mobile diagnostic.
     const rotationLimits = window.ShoulderPetRotationLimits?.create?.(THREE); // One prepared deformation-envelope solver per owner.
     const cameraLimits = window.ShoulderPetDeformationEnvelope; // Reuse the silhouette solver's camera arc math for the final pose.
@@ -492,9 +493,10 @@
       // changes; never rerun the geometry solver or animal animation here.
       if(group.isObject3D && finalTransform.gripLocalPosition && finalTransform.perchLocalPosition){
         let pin=renderPins.get(group);
-        if(!pin || pin.owner!==getPlayerMesh() || pin.sampler!==samplePerch){
+        if(!pin || pin.owner!==getPlayerMesh() || pin.sampler!==samplePerch || pin.record.pet!==c){
           const owner=getPlayerMesh();
-          const record={owner,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),lean:0,headPitch:0,side:0};
+          const record={owner,pet:c,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),lean:0,headPitch:0,side:0};
+          const sampleAlternatePerch=(override,out)=>samplePerch(record.owner,record.pixel,out,override); // Stable callback for this attachment.
           pin=(undo,renderDebug,camera)=>{
             if(group.visible===false || !group.parent || record.owner!==getPlayerMesh())return false;
             const target=samplePerch(record.owner,record.pixel,renderPerch);
@@ -564,19 +566,41 @@
             authoredRenderPerch.copy(renderPerch);
             let clearance=null;
             if(rotationLimits?.clearance && neck?.isBone && record.pixel && target && typeof getOwnerPortraitMeshes==='function'){
-              record.owner.worldToLocal(perchInOwnerSpace.copy(renderPerch));
-              const side=Math.sign(perchInOwnerSpace.x);
-              record.owner.localToWorld(ownerLateral.set(side,0,0));
-              record.owner.localToWorld(ownerOrigin.set(0,0,0));ownerLateral.sub(ownerOrigin);
-              const len=Math.hypot(ownerLateral.x,ownerLateral.z);
-              if(side && len>1e-6){
-                const dx=ownerLateral.x/len,dz=ownerLateral.z/len;
-                const ownerYaw=2*Math.atan2(keepHeadingUpright(worldQuaternionWithoutReflection(record.owner,constraintOwnerFrame)).y,constraintOwnerFrame.w);
-                clearance=rotationLimits.clearance({owner:record.owner,neck,ownerMeshes:getOwnerPortraitMeshes(),pet:c,
-                  grip:record.grip,scale:group.scale,bodyYaw,ownerYaw,lean:finalLean,side,outwardX:dx,outwardZ:dz,perchPixel:record.pixel,
-                  samplePerch:(override,out)=>samplePerch(record.owner,record.pixel,out,override)});
-                if(clearance?.offset){renderPerch.x+=dx*clearance.offset;renderPerch.z+=dz*clearance.offset;}
-              }
+              try{
+                record.owner.worldToLocal(perchInOwnerSpace.copy(renderPerch));
+                const side=Math.sign(perchInOwnerSpace.x);
+                record.owner.localToWorld(ownerLateral.set(side,0,0));
+                record.owner.localToWorld(ownerOrigin.set(0,0,0));ownerLateral.sub(ownerOrigin);
+                const len=Math.hypot(ownerLateral.x,ownerLateral.z);
+                if(side && len>1e-6){
+                  const dx=ownerLateral.x/len,dz=ownerLateral.z/len;
+                  const ownerYaw=2*Math.atan2(keepHeadingUpright(worldQuaternionWithoutReflection(record.owner,constraintOwnerFrame)).y,constraintOwnerFrame.w);
+                  // The normal portrait includes hats within its canvas. Overflow
+                  // hats are a separate authored plane pair attached to the head
+                  // scale bone; include only the current visible, same-neck group.
+                  for(const mesh of getOwnerPortraitMeshes()||[])if(mesh && mesh.visible!==false)clearanceOwnerMeshes.push(mesh);
+                  const root=window.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(record.owner);
+                  const overflow=root?.userData?.hatOverflowGroup;
+                  if(overflow?.visible!==false){
+                    let ancestor=overflow;
+                    while(ancestor && ancestor!==neck)ancestor=ancestor.parent;
+                    if(ancestor===neck)for(const mesh of overflow.children||[]){
+                      if(mesh.isMesh && mesh.visible!==false && mesh.userData?.hatOverflowPlane)clearanceOwnerMeshes.push(mesh);
+                    }
+                  }
+                  clearance=rotationLimits.clearance({owner:record.owner,neck,ownerMeshes:clearanceOwnerMeshes,pet:c,
+                    grip:record.grip,scale:group.scale,bodyYaw,ownerYaw,lean:finalLean,side,outwardX:dx,outwardZ:dz,perchPixel:record.pixel,
+                    samplePerch:sampleAlternatePerch});
+                  if(Number.isFinite(clearance?.offset) && clearance.offset>0){
+                    renderPerch.x+=dx*clearance.offset;renderPerch.z+=dz*clearance.offset;
+                  }
+                }
+              }catch(error){
+                // A cold proxy or unsupported rig must never prevent the existing
+                // authored grip pin. The frame's undo list still restores all poses.
+                clearance={mode:'error',offset:0,error:String(error?.message||error)};
+                renderPerch.copy(authoredRenderPerch);
+              }finally{clearanceOwnerMeshes.length=0;}
             }
             localTarget.copy(renderPerch);group.parent.worldToLocal(localTarget);
             gripOffset.copy(record.grip).multiply(group.scale).applyQuaternion(group.quaternion);
@@ -594,7 +618,8 @@
                 perch:renderPerch.toArray(),grip:renderGrip.toArray(),corrected:changed || rotationChanged,
                 headSideLeanDeg:finalLean*180/Math.PI,ownerHeadPitchDeg:lastHeadPitch*180/Math.PI,petHeadSide:lastPetSide,
                 passiveAwayLimitDeg:renderAwayLimit,passiveHeadYawDeg:renderHeadYaw,headCameraMarginDeg,
-                 clearance:clearance?{...clearance}:null,authoredPerch:authoredRenderPerch.toArray()};
+                 clearance:clearance?{...clearance}:null,authoredPerch:authoredRenderPerch.toArray(),
+                 authoredDrift:renderGrip.distanceTo(authoredRenderPerch)};
               if(renderDebug)renderDebug.shoulderPerchPin=debug.renderPin;
             }
             return true;
