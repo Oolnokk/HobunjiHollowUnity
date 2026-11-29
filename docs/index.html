@@ -383,13 +383,13 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261129captainHideouts1"></script>
-  <!-- Bounty board (hunt a named bandit captain, destroy his camp) —
+  <script src="js/bandit-camps.js?v=20261129captainHideouts2"></script>
+  <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
   <script src="js/enemy-tier-progression.js?v=20261116tier8a"></script>
-  <script src="js/bounty-board.js?v=20261129captainHideouts1"></script>
+  <script src="js/bounty-board.js?v=20261129captainHideouts2"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="combat-config"></script>
@@ -781,7 +781,7 @@
        load order relative to the other systems above doesn't matter; must
        load before game.js, which calls each module's init(...) during its
        own setup. -->
-  <script src="js/tasks-panel.js?v=20261129captainHideouts1"></script>
+  <script src="js/tasks-panel.js?v=20261129captainHideouts2"></script>
   <script src="js/supply-page.js?v=20261029seedblocks2"></script>
   <script src="js/whistle-equip.js?v=20261016hb4b3fe1"></script>
   <script src="js/wildlife-debug-panel.js?v=20261128skeeriAudit3"></script>
