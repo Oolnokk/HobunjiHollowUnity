@@ -27,6 +27,8 @@ const contact = root => root.inCone && root.visible !== false; // Stand-in for e
 
 const perchedPet = burning(60,0,{stableRole:'shoulderPet',name:'perched',halfHeight:.3,avatarRef:{group:group(.3)}}); // Simulates a stale burning attachment leaking into a legacy registry.
 assert.equal(fire.isBurning(perchedPet),false);
+assert.equal(fire.beginCorpse({ ...perchedPet, state: 'corpse', deathCause: 'fire' }),false,'a perched attachment cannot register a corpse fire');
+assert.equal(fire.findTorchSource(contact,scene(mover,[],[perchedPet])),null,'a stale burning attachment cannot ignite a torch');
 assert.equal(fire.resolveSweptImpact(mover,100,0,10,100,scene(mover,[],[perchedPet]),calmSweep),calmSweep);
 assert.equal(fire.resolveSweptImpact(perchedPet,100,0,10,100,scene(mover,[burning(80,0)]),calmSweep),calmSweep);
 assert.equal(fire.isBurning(actor(0,0)),false,'unlit actors are not hazards');

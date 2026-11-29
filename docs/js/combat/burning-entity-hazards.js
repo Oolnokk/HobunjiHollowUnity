@@ -34,7 +34,7 @@
   }
 
   function beginCorpse(entity) {
-    if (!entity) return false;
+    if (!entity || entity.stableRole === 'shoulderPet') return false;
     if (corpseFlames.has(entity)) return corpseFlameAmount(entity) > 0;
     const buildup = afflictionAmount(entity); // Reads the final real fire affliction before dead actors stop ticking resources.
     if (!(buildup > 0) && entity.deathCause !== 'fire') return false;

@@ -9714,6 +9714,7 @@
           // two differently-bred gar-wolves) still needs a respawn so the new
           // one's genotype actually renders.
           if (existing && existing.creatureKey === desired.creatureKey && existing.areaId === currentArea
+            && existing.stableId === desired.stableId // Identical coats must not hide a switch to a different stable pet.
             && JSON.stringify(existing.genotype || null) === JSON.stringify(desired.genotype || null)
             && (existing.swarmColor || null) === (desired.swarmColor || null)) continue;
           despawnCompanions(master, role);
@@ -23424,7 +23425,7 @@
         getZoneScene: area => _zoneScenes.get(area),
         exteriorZones: EXTERIOR_ZONES,
         getPlayerTile: out => { out.x = player.x / TILE; out.z = player.y / TILE; return out; },
-        companionObjects: visualCompanionObjects, TILE,
+        companionObjects, TILE, // The owner's reveal target already covers its perched attachment.
         isShoulderSurf: () => activeCameraMode === SHOULDER_SURF_MODE,
         clamp: window.FormatUtils.clamp,
         settings: {
@@ -33379,7 +33380,8 @@
         TILE,
         player,
         hostileObjects,
-        companionObjects: visualCompanionObjects,
+        companionObjects,
+        shoulderPetObjects, // Only attachment diagnostics see perched pets, never physical hitboxes.
         npcWalkers,
         animalObjects,
         getCurrentArea: () => currentArea,
