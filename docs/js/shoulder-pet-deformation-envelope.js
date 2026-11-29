@@ -230,27 +230,69 @@
     return [lo,hi];
   }
 
-  // Each neutral triangle is identified by its authored UV proxy index. A
-  // triangle already touched with neck deformation disabled stays permissible,
-  // regardless of which pet triangle touches it. Never resolve that contact.
-  function differentialClearance(neutral,deformed,pets,maxShift) {
-    if(neutral.length!==deformed.length)return {offset:0,capped:false,baseline:0,contacts:0,unavailable:true};
-    const intervals=[];let baseline=0,contacts=0;
-    for(let i=0;i<neutral.length;i++){
-      if(pets.some(p=>translationInterval(neutral[i],p,0))){baseline++;continue;}
-      for(const p of pets){
+  // A Y-sorted broad phase shared by the neutral reference and deformed
+  // sweep. Outward translation never affects Y, so most painted cells can
+  // be rejected before even reaching the SAT interval calculation.
+  function triangleIndex(pets) {
+    const sorted=pets.slice().sort((a,b)=>a.minY-b.minY),tops=[];
+    let top=-Infinity;
+    for(const p of sorted){top=Math.max(top,p.maxY);tops.push(top);}
+    return {sorted,tops};
+  }
+  function visitCandidates(index,a,maxShift,visit,job) {
+    const {sorted,tops}=index;
+    let lo=0,hi=sorted.length;
+    while(lo<hi){const m=(lo+hi)>>>1;if(tops[m]+CLEARANCE<a.minY)lo=m+1;else hi=m;}
+    for(let i=lo;i<sorted.length;i++){
+      const p=sorted[i];
+      if(p.minY>a.maxY+CLEARANCE)break;
+      job.visits++;
+      if(p.maxY+CLEARANCE<a.minY || p.minZ>a.maxZ+CLEARANCE || p.maxZ+CLEARANCE<a.minZ ||
+         p.minX>a.maxX+CLEARANCE || p.maxX+maxShift+CLEARANCE<a.minX)continue;
+      job.sat++;
+      if(visit(p))return true;
+    }
+    return false;
+  }
+
+  // A cold blend sample can take several frames, but cannot restart a full
+  // Cartesian triangle scan on every camera tick. Store only immutable posed
+  // triangle snapshots in this job; no live scene objects survive the slice.
+  function createDifferentialJob(neutral,deformed,pets,maxShift) {
+    return {neutral,deformed,maxShift,index:triangleIndex(pets),cursor:0,intervals:[],baseline:0,contacts:0,visits:0,sat:0,
+      result:neutral.length!==deformed.length?{offset:0,capped:false,baseline:0,contacts:0,unavailable:true}:null};
+  }
+  function stepDifferentialJob(job,budgetMs=2,visitBudget=512,rowBudget=128) {
+    if(job.result)return job.result;
+    const {neutral,deformed,maxShift,index,intervals}=job,start=clock(),visits=job.visits,first=job.cursor;
+    // Each neutral triangle is identified by its authored UV proxy index.
+    // A triangle already touched in the undeformed reference stays permissible.
+    while(job.cursor<neutral.length){
+      const i=job.cursor++;
+      if(visitCandidates(index,neutral[i],0,p=>!!translationInterval(neutral[i],p,0),job))job.baseline++;
+      else visitCandidates(index,deformed[i],maxShift,p=>{
         const interval=translationInterval(deformed[i],p,maxShift);
-        if(interval){intervals.push(interval);if(interval[0]===0)contacts++;}
+        if(interval){intervals.push(interval);if(interval[0]===0)job.contacts++;}
+        return false;
+      },job);
+      if(job.cursor-first>=rowBudget || job.visits-visits>=visitBudget ||
+        ((job.cursor-first)%8===0 && clock()-start>=budgetMs))break;
+    }
+    if(job.cursor<neutral.length)return null;
+    let offset=0; // First gap in the union, including contacts the translation would otherwise create.
+    if(job.contacts){
+      intervals.sort((a,b)=>a[0]-b[0]);
+      for(const interval of intervals){
+        if(interval[0]>offset)break;
+        if(interval[1]>=offset)offset=interval[1]+1e-5;
       }
     }
-    if(!contacts)return {offset:0,capped:false,baseline,contacts};
-    intervals.sort((a,b)=>a[0]-b[0]);
-    let offset=0; // Find the first gap in the union, not just the current penetration.
-    for(const interval of intervals){
-      if(interval[0]>offset)break;
-      if(interval[1]>=offset)offset=interval[1]+1e-5;
-    }
-    return offset>maxShift?{offset:0,capped:true,baseline,contacts}:{offset,capped:false,baseline,contacts};
+    const capped=offset>maxShift;
+    return job.result={offset:capped?0:offset,capped,baseline:job.baseline,contacts:job.contacts,visits:job.visits,sat:job.sat};
+  }
+  function differentialClearance(neutral,deformed,pets,maxShift) {
+    const job=createDifferentialJob(neutral,deformed,pets,maxShift);
+    return stepDifferentialJob(job,Infinity,Infinity,Infinity);
   }
   const CLEARANCE_YAW_STEP=10; // Periodic neck-yaw blend; the other pose axes select bounded cache banks.
   const clearanceYawNode=deg=>((deg+180)%360+360)%360-180;
@@ -266,7 +308,7 @@
   function create(THREE,proxyFor,fineProxyFor=proxyFor) {
     if(!THREE?.Matrix4 || !THREE?.Quaternion || !THREE?.Euler)return null;
     const entries=new WeakMap(),clearanceEntries=new WeakMap(); // Separate coarse angular and fine differential proxy controls.
-    const fineControls=new WeakMap(); // Reuse prepared controls when a previously seen occupied UV grid returns.
+    const fineControls=new WeakMap(); // Per-mesh weak proxy maps retain controls for previously seen occupied UV grids.
     let entrySerial=0; // Cache-bank identity changes with silhouette, topology or skin bindings.
     const ownerEntries=[],petEntries=[],ownerDisks=[],petDisks=[],candidates=[];
     const seenBones=new Set(),seenMeshes=new Set(); // Reused during the bounded bone update.
@@ -361,7 +403,7 @@
         let proxy=null;
         if(fine){
           proxy=provider(mesh);
-          const prior=proxy && fineControls.get(proxy);
+          const prior=proxy && fineControls.get(mesh)?.get(proxy);
           if(matches(prior) && prior.ready){
             e=prior;e.maps=mapKey(mesh);cache.set(mesh,e);
             d.buildMs+=clock()-started;
@@ -373,7 +415,7 @@
             maps:mapKey(mesh),ready:false,retries:0};
           cache.set(mesh,e);
           e.ready=(!fine || !!proxy) && prepare(mesh,e,provider,proxy);
-          if(fine && e.ready)fineControls.set(proxy,e);
+          if(fine && e.ready){let controls=fineControls.get(mesh);if(!controls){controls=new WeakMap();fineControls.set(mesh,controls);}controls.set(proxy,e);}
           d.buildMs+=clock()-started;d.preparations++;
         }
       }
@@ -663,7 +705,7 @@
       const maxShift=Math.min(.10,Math.max(0,(top-bottom)*.25)); // No more than a quarter of the painted pet height or 0.10 world units.
       if(maxShift<=EPS)return null;
       const neutral=ownerTriangles(args,0,0,0),deformed=ownerTriangles(args,yaw,pitch,roll);
-      return neutral&&deformed?differentialClearance(neutral,deformed,pets,maxShift):null;
+      return neutral&&deformed?createDifferentialJob(neutral,deformed,pets,maxShift):null;
     }
     function clearance(args) {
       const group=args.pet?.avatarRef?.group,neck=args.neck,owner=args.owner;
@@ -675,11 +717,12 @@
       const start=clock();
       let bank=clearanceBanks.get(group);
       if(!bank || bank.owner!==owner || bank.neck!==neck){
-        bank={owner,neck,nodes:new Map(),diagnostic:{},lastBuildAt:-Infinity};clearanceBanks.set(group,bank);
+        bank={owner,neck,nodes:new Map(),pending:new Map(),diagnostic:{},lastBuildAt:-Infinity};clearanceBanks.set(group,bank);
       }
       const d=bank.diagnostic; // Stable per pet; debug copies the final values.
       Object.assign(d,{mode:'unavailable',offset:0,cacheHit:false,built:0,baseline:0,contacts:0,capped:false,
-        buildMs:0,preparations:0,weightRefreshes:0,lookupMs:0,yawDeg:neck.rotation.y/DEG,low:null,high:null,t:0,nodes:bank.nodes.size});
+        buildMs:0,preparations:0,weightRefreshes:0,lookupMs:0,yawDeg:neck.rotation.y/DEG,low:null,high:null,t:0,nodes:bank.nodes.size,
+        slices:0,pending:bank.pending.size,visits:0,sat:0});
       fineOwners.length=finePets.length=fineDisks.length=0;seenMeshes.clear();seenBones.clear();
       try {
         const yaw=clearanceYawNode(neck.rotation.y/DEG),pitch=bucket(neck.rotation.x/DEG,5),roll=bucket(neck.rotation.z/DEG,5);
@@ -713,10 +756,20 @@
         function node(angle) {
           const id=key+'|'+angle;
           if(bank.nodes.has(id)){const hit=bank.nodes.get(id);bank.nodes.delete(id);bank.nodes.set(id,hit);return hit;}
-          // At most one cold sweep per ~16 ms even if outline/depth passes invoke the render transaction again.
+          // One bounded cold slice per ~16 ms, including secondary render passes.
           if(clock()-bank.lastBuildAt<16)return null;
-          const begin=clock(),result=prepareClearanceNode(args,angle,pitch,roll,relative,head,lean) || {unavailable:true};
-          bank.lastBuildAt=clock();d.buildMs+=bank.lastBuildAt-begin;d.built++;
+          const begin=clock();
+          let job=bank.pending.get(id);
+          if(!job){
+            job=prepareClearanceNode(args,angle,pitch,roll,relative,head,lean);
+            if(job?.index){bank.pending.set(id,job);if(bank.pending.size>4)bank.pending.delete(bank.pending.keys().next().value);}
+          }
+          const beforeVisits=job?.visits||0,beforeSat=job?.sat||0;
+          const result=job?.index?stepDifferentialJob(job):job||{unavailable:true};
+          bank.lastBuildAt=clock();d.buildMs+=bank.lastBuildAt-begin;d.slices++;
+          d.visits+=(job?.visits||0)-beforeVisits;d.sat+=(job?.sat||0)-beforeSat;
+          if(!result)return null;
+          bank.pending.delete(id);d.built++;
           // Unsupported source geometry is stable for this asset key. Do not retry its sweep every frame.
           bank.nodes.set(id,result);if(bank.nodes.size>128)bank.nodes.delete(bank.nodes.keys().next().value);
           return result;
@@ -726,7 +779,7 @@
         let a,b;
         if(t<=.5){a=read(low);b=t>EPS?read(high):a;}
         else {b=read(high);a=read(low);}
-        d.nodes=bank.nodes.size;d.cacheHit=!!a&&!!b&&!d.built&&!d.preparations;
+        d.nodes=bank.nodes.size;d.pending=bank.pending.size;d.cacheHit=!!a&&!!b&&!d.slices&&!d.preparations;
         if(!a || !b){d.mode='warming';return d;} // Do not extrapolate or apply an unverified cold-node offset.
         if(a.unavailable || b.unavailable)return d;
         d.baseline=Math.max(a.baseline,b.baseline);d.contacts=Math.max(a.contacts,b.contacts);d.capped=a.capped||b.capped;
@@ -740,5 +793,5 @@
     }
     return {constrain,clearance};
   }
-  window.ShoulderPetDeformationEnvelope=Object.freeze({create,solveBodyYaw,diskMetrics,nearestHeadOutside,zoneMargin,triangleBounds,translationInterval,differentialClearance,clearanceBlendCoordinates});
+  window.ShoulderPetDeformationEnvelope=Object.freeze({create,solveBodyYaw,diskMetrics,nearestHeadOutside,zoneMargin,triangleBounds,translationInterval,differentialClearance,createDifferentialJob,stepDifferentialJob,clearanceBlendCoordinates});
 })();
