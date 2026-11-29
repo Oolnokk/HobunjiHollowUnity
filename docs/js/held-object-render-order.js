@@ -515,34 +515,36 @@
 
 
   const ownerOverlayMaterialDepths = new Map(); // Restores the real depthWrite setting of owner hat overlays on detachment.
-  function syncShoulderOwnerOverlayDepth(state, active) {
-    const desired = new Set(); // Only sibling PNG portrait overlays; never GLB hands, held objects or world depth.
-    pairedOwnerOverflowFaces.clear();
-    if (active) {
-      for(const base of [state?.frontMesh,state?.backMesh]){
-        const root=base && window.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(base);
-        const group=root?.userData?.hatOverflowGroup;
-        for(const mesh of group?.children || []){
-          if(!mesh.isMesh || !mesh.userData?.hatOverflowPlane)continue;
-          const face=/(?:^|_)(front|back)(?:_|$)/i.exec(mesh.name||'')?.[1];
-          if(!face)continue;
-          pairedOwnerOverflowFaces.set(mesh,'owner-'+face.toLowerCase());
-          forEachMaterial(mesh.material,material=>desired.add(material));
-        }
-      }
-      for (const parent of [state?.frontMesh?.parent, state?.backMesh?.parent]) {
-        for (const mesh of parent?.children || []) {
-          if (!mesh?.isMesh || mesh === state.frontMesh || mesh === state.backMesh) continue;
-          // The carried-burden path can replace the owner's rear material group
-          // with a separate skinned sibling even while carrying in the hands.
-          const face=mesh.userData?.shattercaskRearOverlay===true?'back':
-            /^player_avatar_(front|back)_.+(?:plane|overlay)$/i.exec(String(mesh.name||''))?.[1];
-          if(!face)continue;
-          if(face)pairedOwnerOverflowFaces.set(mesh,'owner-'+face.toLowerCase());
-          forEachMaterial(mesh.material, material => desired.add(material));
-        }
+  // Shared bounded owner-auxiliary discovery. Both base color sorting and
+  // pre-render mist depth preparation must use the exact same live meshes.
+  function visitShoulderOwnerAuxiliaries(state,visit) {
+    const front=state?.frontMesh,back=state?.backMesh;
+    const firstRoot=front && window.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(front);
+    const secondRoot=back && back!==front && window.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(back);
+    for(const root of [firstRoot,secondRoot===firstRoot?null:secondRoot]){
+      for(const mesh of root?.userData?.hatOverflowGroup?.children||[]){
+        if(!mesh.isMesh || !mesh.userData?.hatOverflowPlane)continue;
+        const face=/(?:^|_)(front|back)(?:_|$)/i.exec(mesh.name||'')?.[1];
+        if(face)visit(mesh,'owner-'+face.toLowerCase());
       }
     }
+    const firstParent=front?.parent,secondParent=back?.parent;
+    for(const parent of [firstParent,secondParent===firstParent?null:secondParent]){
+      for(const mesh of parent?.children||[]){
+        if(!mesh?.isMesh || mesh===front || mesh===back)continue;
+        const face=mesh.userData?.shattercaskRearOverlay===true?'back':
+          /^player_avatar_(front|back)_.+(?:plane|overlay)$/i.exec(String(mesh.name||''))?.[1];
+        if(face)visit(mesh,'owner-'+face.toLowerCase());
+      }
+    }
+  }
+  function syncShoulderOwnerOverlayDepth(state, active) {
+    const desired = new Set(); // Only the owner's authored auxiliary PNG planes.
+    pairedOwnerOverflowFaces.clear();
+    if(active)visitShoulderOwnerAuxiliaries(state,(mesh,face)=>{
+      pairedOwnerOverflowFaces.set(mesh,face);
+      forEachMaterial(mesh.material,material=>desired.add(material));
+    });
     for (const [material, originalDepthWrite] of ownerOverlayMaterialDepths) {
       if (desired.has(material)) continue;
       if (material.depthWrite !== originalDepthWrite) {
@@ -685,14 +687,16 @@
     }
     return !scene; // Legacy standalone fixture/preview has no scene supplied.
   }
-  // Mist helpers are prepared before the scoped color draw. Predict only
-  // the exact participating meshes, without toggling any live depth flags.
-  function willDeferShoulderDepth(mesh,scene) {
+  // Mist helpers are prepared before the scoped color draw. Enumerate the
+  // same bounded set without mutating flags or touching other scene actors.
+  function pairedShoulderDepthSources(scene) {
     const state=shoulderPetPresentation,avatar=state?.pet?.avatarRef;
-    if(!mesh || !state?.geometricDepth || !visibleInPairedScene(avatar?.group,scene) ||
-      !(visibleInPairedScene(state.frontMesh,scene)||visibleInPairedScene(state.backMesh,scene)))return false;
-    return mesh===state.frontMesh || mesh===state.backMesh || mesh===avatar.frontPlane || mesh===avatar.backPlane ||
-      (mesh.parent===avatar.group && mesh.userData?.hobunjiShoulderSplitOverlay===true);
+    if(!state?.geometricDepth || !visibleInPairedScene(avatar?.group,scene) ||
+      !(visibleInPairedScene(state.frontMesh,scene)||visibleInPairedScene(state.backMesh,scene)))return [];
+    const parts=new Set([state.frontMesh,state.backMesh,avatar.frontPlane,avatar.backPlane]);
+    visitShoulderOwnerAuxiliaries(state,mesh=>parts.add(mesh));
+    for(const mesh of avatar.group.children||[])if(mesh.userData?.hobunjiShoulderSplitOverlay===true)parts.add(mesh);
+    return [...parts].filter(mesh=>mesh && visibleInPairedScene(mesh,scene));
   }
   function syncShoulderPetLayering(camera,scene=null) {
     const state = shoulderPetPresentation;
@@ -4176,7 +4180,7 @@
     markGroundMesh,
     SHOULDER_PET_RENDER_ORDERS,
     setShoulderPetLayering,
-    willDeferShoulderDepth, // Mist preflight only; no state mutation or additional scene pass.
+    pairedShoulderDepthSources, // Mist preflight only; no state mutation or additional scene pass.
     scanScene,
     // Existing add hooks cover topology; semantic writers can request a targeted
     // reclassification after in-place changes to tags, layers or materials.
