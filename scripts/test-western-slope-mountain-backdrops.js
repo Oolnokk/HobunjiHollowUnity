@@ -166,7 +166,7 @@ class LineSegments extends Node3D {
   constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; this.isLineSegments = true; }
 }
 
-const sharedMineMaterial = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, map: { shared: true } });
+const sharedMineMaterial = new MeshBasicMaterial({ color: 0xffffff, map: { shared: true } }); // Mirrors the real OreRockTextures material contract.
 const sharedSnowMaterial = new MeshBasicMaterial({ color: 0xffffff, map: { sharedSnow: true }, depthTest: true, depthWrite: true, fog: true });
 const snowMaterialBindings = new Set(); // Verifies the cap clone remains synchronized without changing the ground material.
 const sourceGeometries = [];
@@ -344,6 +344,7 @@ vm.runInNewContext(source, { window, document: snowDocument, console, Promise, M
   });
 
   const firstMaterial = root.children[0].children[0].children[0].material;
+  assert(firstMaterial instanceof MeshBasicMaterial, 'distant stone retains the shared unlit rock material');
   const skySource = fs.readFileSync('docs/js/sky-dome.js', 'utf8'); // Compare the real sky depth policy with the replacement rock material.
   const skyContext = { window: {}, console };
   vm.runInNewContext(skySource.replace('  installClockHook(); installWeatherHook(); installRainHook();',
