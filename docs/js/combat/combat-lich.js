@@ -677,8 +677,8 @@
   function ensureHronalStoneAssets() {
     if (typeof THREE === 'undefined') return false;
     buildHronalStoneGeometry();
-    if (!hronalStoneMaterial) hronalStoneMaterial = new THREE.MeshStandardMaterial({
-      color: 0x6a6460, roughness: 1, metalness: 0, flatShading: true,
+    if (!hronalStoneMaterial) hronalStoneMaterial = new THREE.MeshBasicMaterial({
+      color: 0x6a6460,
     }); // Shared fallback already matches the town cliff fill while its PNG loads.
     loadHronalStoneTexture();
     return !!hronalStoneGeometry && !!hronalStoneMaterial;
