@@ -66,6 +66,7 @@ const front = makeMesh('player_avatar_front_plane');
 front.matrixWorld = {}; // Identity in this camera-side fixture.
 front.updateWorldMatrix = () => {};
 const back = makeMesh('player_avatar_back_plane');
+back.renderOrder=api.orders.back; // Actual normal owner rear priority.
 const ownerHatFront = makeMesh('player_avatar_front_hat_xray_plane'); // Tests real auxiliary front portrait depth participation.
 const ownerHatBack = makeMesh('player_avatar_back_hat_xray_plane'); // Tests rear hat overlay parity independently.
 const unrelatedTransparent = makeMesh('ambient_transparent_effect'); // Unrelated item catches render-list cycles that pairwise tests miss.
@@ -501,19 +502,25 @@ actorXrayEnabled.animals = true;
 api.syncShoulderPetLayering(view(true));
 assert.equal(api.state.active, true, 're-enabling restores layering without detaching the pet');
 
-// The actual gameplay path no longer enables the legacy portrait-stage stack.
-api.setShoulderPetLayering(pet, front, back, front.material, back.material, { geometricDepth: true });
-api.syncShoulderPetLayering(view(true));
-assert.equal(api.state.mode, 'geometric-depth');
-assert.equal(api.state.xrayEnabled, false);
-assert.equal(api.shoulderPetDrawFace({ object: pet.avatarRef.frontPlane }), null);
-assert.equal(front.material.depthWrite, true);
-assert.equal(back.material.depthWrite, true);
-assert.equal(pet.avatarRef.frontPlane.material.depthWrite, true);
-actorXrayEnabled.animals = false;
-api.syncShoulderPetLayering(view(false));
-assert.equal(api.state.mode, 'geometric-depth', 'animal x-ray toggle does not restore shoulder x-ray');
-actorXrayEnabled.animals = true;
-api.syncShoulderPetLayering(view(true));
-assert.equal(api.state.xrayEnabled, false);
-console.log('Shoulder pet paired front/back occlusion and geometric depth: ok');
+// Gameplay's paired color stack remains active without animal replay.
+actorXrayEnabled.animals=false;
+api.setShoulderPetLayering(pet,front,back,front.material,back.material,{geometricDepth:true});
+for(const inward of [false,true]){
+  pet.__hobunjiShoulderFacingInward=inward;
+  for(const frontView of [false,true]){
+    api.syncShoulderPetLayering(view(frontView));
+    assert.equal(api.state.mode,'paired-portrait-depth');
+    assert.equal(api.state.pairedOnly,true);
+    assert.equal(actorXrayEnabled.animals,false);
+    assert.equal(front.material.depthWrite,false);
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,false);
+    assert.equal(api.state.frontForeground,inward);
+    assert.equal(api.state.backForeground,!inward);
+    assert.equal(masks.has(pet.avatarRef.frontPlane),false);
+    assert.equal(masks.has(pet.avatarRef.backPlane),false);
+  }
+}
+api.setShoulderPetLayering(null,front,back,front.material,back.material,{geometricDepth:true});
+assert.equal(front.material.depthWrite,true);
+assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
+console.log('Shoulder pet paired front/back occlusion and independent gameplay depth: ok');
