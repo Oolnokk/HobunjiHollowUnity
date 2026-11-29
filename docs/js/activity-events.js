@@ -50,6 +50,7 @@
   // already hostile and attacked first is flagged selfDefense.
   function emitCreatureKilled(c) {
     if (!c || c.isCompanion) return false;
+    window.BanditCamps?.recordDeath?.(c); // Actual death, independent of who landed the final blow.
     if (window.PlayerDowned?.isTeamKill && !window.PlayerDowned.isTeamKill(c)) return false;
     const isBarbarian = c.isTribeHunter === true || c.isPorakanekiHunter === true;
     return emit('creature_killed', {
