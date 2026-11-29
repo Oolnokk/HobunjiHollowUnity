@@ -457,8 +457,7 @@
   function setShoulderPartDepthWrite(material, depthWrite) {
     forEachMaterial(material, entry => {
       if (entry.depthWrite === depthWrite) return;
-      entry.depthWrite = depthWrite;
-      entry.needsUpdate = true;
+      entry.depthWrite = depthWrite; // Fixed-function depth state, not a shader/program change.
     });
   }
 
@@ -545,8 +544,7 @@
     for (const [material, originalDepthWrite] of ownerOverlayMaterialDepths) {
       if (desired.has(material)) continue;
       if (material.depthWrite !== originalDepthWrite) {
-        material.depthWrite = originalDepthWrite;
-        material.needsUpdate = true;
+        material.depthWrite = originalDepthWrite; // The renderer reads this state on its next draw.
       }
       ownerOverlayMaterialDepths.delete(material);
     }
@@ -601,10 +599,16 @@
 
   function setShoulderPetLayering(pet, frontMesh, backMesh, frontMaterial, backMaterial, options = {}) {
     // World/gameplay chooses only which shoulder pet is active; the compositor owns occlusion.
-    const previous=shoulderPetPresentation;
-    if(previous && (previous.frontMesh!==frontMesh || previous.backMesh!==backMesh || previous.frontMaterial!==frontMaterial || previous.backMaterial!==backMaterial))restorePairedOwner();
-    shoulderPetPresentation = { pet: pet || null, frontMesh, backMesh, frontMaterial, backMaterial, geometricDepth: options.geometricDepth === true };
-    syncShoulderPetLayering();
+    const previous=shoulderPetPresentation,pairedOnly=options.geometricDepth===true;
+    if(previous && (previous.pet!==pet || previous.geometricDepth!==pairedOnly || previous.frontMesh!==frontMesh ||
+      previous.backMesh!==backMesh || previous.frontMaterial!==frontMaterial || previous.backMaterial!==backMaterial)){
+      releaseShoulderColorState(previous);
+      if(previous.pet?.avatarRef?.group?.userData)delete previous.pet.avatarRef.group.userData.hobunjiShoulderPetLayering;
+    }
+    shoulderPetPresentation = { pet: pet || null, frontMesh, backMesh, frontMaterial, backMaterial, geometricDepth: pairedOnly };
+    // The independent gameplay stack modifies materials only within a real
+    // base-world draw. Preview/legacy callers retain immediate synchronization.
+    if(!pairedOnly || !pet)syncShoulderPetLayering();
   }
 
   function shoulderViewIsFront(camera, ownerFront) {
@@ -624,12 +628,38 @@
     for(const mesh of [state.frontMesh,state.backMesh])if(mesh && !pairedOwnerOriginals.has(mesh))
       pairedOwnerOriginals.set(mesh,{renderOrder:mesh.renderOrder});
   }
+  function rememberPairedPet(avatar) {
+    // The source cards and split copies may have nondefault authored flags.
+    // Keep the exact originals, even if the pet rebuilds or a draw throws.
+    for(const mesh of [avatar?.frontPlane,avatar?.backPlane,...(avatar?.group?.children||[]).filter(m=>m.userData?.hobunjiShoulderSplitOverlay)]){
+      if(!mesh)continue;
+      if(!pairedOwnerOriginals.has(mesh))pairedOwnerOriginals.set(mesh,{renderOrder:mesh.renderOrder});
+      forEachMaterial(mesh.material,m=>{
+        if(!pairedOwnerOriginals.has(m))pairedOwnerOriginals.set(m,{depthWrite:m.depthWrite});
+      });
+    }
+  }
   function restorePairedOwner() {
     for(const [part,original] of pairedOwnerOriginals){
       if('depthWrite' in original)setShoulderPartDepthWrite(part,original.depthWrite);
       else part.renderOrder=original.renderOrder;
     }
     pairedOwnerOriginals.clear();
+  }
+
+  function releaseShoulderColorState(state,retainDiagnostic=false) {
+    const pet=previouslyPresentedPet;
+    if(pet){
+      if(state?.geometricDepth){
+        const avatar=pet.avatarRef;
+        for(const mesh of avatar?.group?.children||[])if(mesh.userData)delete mesh.userData.hobunjiShoulderPortraitFace;
+        if(!retainDiagnostic && avatar?.group?.userData)delete avatar.group.userData.hobunjiShoulderPetLayering;
+      }else restoreShoulderPet(pet);
+    }
+    syncShoulderOwnerOverlayDepth(state,false);
+    if(petForegroundStencilParts.size)syncPetForegroundStencil(null,false);
+    restorePairedOwner();
+    previouslyPresentedPet=null;
   }
 
   function syncShoulderPetLayering(camera) {
@@ -639,19 +669,11 @@
     // independently opts into the cheap paired portrait color stack. Never
     // enable an actor X-ray category or its terrain/held replay pipeline.
     const pairedOnly=state.geometricDepth;
-    const pet = (pairedOnly || actorXrayEnabled.animals) ? state.pet : null;
-    if (previouslyPresentedPet && previouslyPresentedPet !== pet) restoreShoulderPet(previouslyPresentedPet);
+    const pet = (pairedOnly || actorXrayEnabled.animals) && state.pet?.avatarRef?.group?.visible!==false ? state.pet : null;
+    if (previouslyPresentedPet && previouslyPresentedPet !== pet)releaseShoulderColorState(state);
     if (!pet) {
-      syncShoulderOwnerOverlayDepth(state, false);
-      if (petForegroundStencilParts.size) syncPetForegroundStencil(null, false);
-      if (previouslyPresentedPet) {
-        setShoulderPartDepthWrite(state.frontMaterial, true);
-        setShoulderPartDepthWrite(state.backMaterial, true);
-        if (state.frontMesh) state.frontMesh.renderOrder = SHOULDER_PET_RENDER_ORDERS.front;
-        if (state.backMesh && state.backMesh !== state.frontMesh) state.backMesh.renderOrder = SHOULDER_PET_RENDER_ORDERS.back;
-      }
-      restorePairedOwner();
-      previouslyPresentedPet = null;
+      releaseShoulderColorState(state);
+      if(state.pet?.avatarRef?.group?.userData)delete state.pet.avatarRef.group.userData.hobunjiShoulderPetLayering;
       lastShoulderPetDecision = state.geometricDepth
         ? { active: !!state.pet, mode: 'geometric-depth', xrayEnabled: false }
         : { active: false, mode: 'owner-portrait-stages' };
@@ -664,6 +686,7 @@
     const ownerBackOrder = shoulderPetFaceSortRank('owner-back', inward); // The reverse view sees the opposite layering.
     const petOrder = SHOULDER_PET_RENDER_ORDERS.pet; // Independent of which animal card survives backface culling.
     const avatar = pet.avatarRef;
+    if(pairedOnly)rememberPairedPet(avatar);
 
     // Draw the owner/pet as one depth-tested, depth-write-free portrait stack.
     syncShoulderOwnerOverlayDepth(state, true);
@@ -684,7 +707,10 @@
     for (const mesh of avatar?.group?.children || []) {
       if (mesh?.userData?.hobunjiShoulderSplitOverlay !== true) continue;
       const face = shoulderPetPortraitFace(mesh, avatar);
-      if (face) mesh.userData.hobunjiShoulderPortraitFace = face;
+      if (face) {
+        mesh.userData.hobunjiShoulderPortraitFace = face;
+        if(pairedOnly)setShoulderPartDepthWrite(mesh.material,false); // Parity need not invalidate a shader just for this depth toggle.
+      }
     }
     // The owner front remains in its regular held-object stencil.
     if (!pairedOnly && state.frontMesh?.isMesh && isFrontPortraitMesh(state.frontMesh)) {
@@ -2970,7 +2996,7 @@
     if (wasAllDisabled && !allActorXrayDisabled) lastSceneScan = new WeakMap(); // Re-enable discovery before the next actor replay.
     actorXrayRoots.clear();
     actorXrayScene = null;
-    if (group === 'animals') syncShoulderPetLayering();
+    if (group === 'animals' && !shoulderPetPresentation?.geometricDepth) syncShoulderPetLayering();
     return actorXrayEnabled[group];
   }
   // Non-player weapon x-ray budget. An armed character whose gear can reach
@@ -3844,6 +3870,7 @@
       return originalRender.call(this, scene, camera);
     }
     const baseWorldPass = isBaseWorldPass(scene, camera); // Shared by actor selection and the ordinary world draw.
+    try {
     if (allActorXrayDisabled) {
       if (!baseWorldPass) return originalRender.call(this, scene, camera); // No shell participant collection or replay.
       scanScene(scene); // One initial registration scan, plus pending additions only.
@@ -3958,6 +3985,11 @@
       return result;
     } finally {
       endGearParticles(gearParticlesHidden);
+    }
+    } finally {
+      if(baseWorldPass && shoulderPetPresentation?.geometricDepth && previouslyPresentedPet){
+        releaseShoulderColorState(shoulderPetPresentation,true); // Later PNG depth, mist and shell passes see ordinary depth flags.
+      }
     }
   }
 
