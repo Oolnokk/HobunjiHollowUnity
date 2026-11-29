@@ -268,9 +268,12 @@ function test(seed,size=24){
     assert.equal(room.blocks[3].phase,'falling','An occupied bomb-released block waits for clearance');
   }
   assert.equal(room.blocks[3].phase,'falling','Every pillar variant, including sinking, waits for the player to clear');
+  const expectedLandings=room.variant==='witchBomb'?4:3; // A broken pillar drops its block; lowering a pillar gently does not.
+  assert.equal(landingSounds.length,expectedLandings,'Only a physical pillar fall sounds');
   assert.equal(nativeCollision(room.blocks[3],playerPosition.x,playerPosition.z),false,'The fourth block has the same escape grace');
   playerPosition.x+=.8;room.tick(.05);
   assert.equal(room.blocks[3].phase,'ready','The fourth stone becomes pushable after escape');
+  assert.equal(landingSounds.length,expectedLandings,'Pillar escape must not replay the impact');
   assert.equal(nativeCollision(room.blocks[3],tower.x,tower.z),true,'The fourth stone restores collision');
   playerPosition={x:0,y:0,z:0};playerFloor=16;
   assert(!soloSolids.blocksBox(tower.x,tower.z,.1,1),'lowered or destroyed tower no longer blocks the released block');
@@ -379,6 +382,13 @@ function test(seed,size=24){
     assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{worldY:16}),true,'explicit dynamic height is independent of player story');
     assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{worldY:18.05}),false,'a walker at the top is not blocked by its own support');
     playerFloor=16;
+    const upperLandingCount=landingSounds.length;
+    const upperLedge=upper.blocks[2];
+    upperLedge.mesh.position.x+=2; // An actual ledge drop in the elevated wing, not a flattened test fixture.
+    for(let i=0;i<100;i++)upper.tick(.05);
+    assert.equal(landingSounds.length,upperLandingCount+1,'Elevated ledge falls sound once');
+    assert.equal(landingSounds.at(-1).y,16,'Audio originates on the actual upper story rather than the base grid');
+    assert.equal(landingSounds.at(-1).x,upperLedge.mesh.position.x);
     upper.blocks.forEach((block,i)=>{
       block.phase='ready';block.mesh.position.set(upper.plates[i].x,16+.41,upper.plates[i].z);
     });

@@ -128,6 +128,19 @@ function testLateSkeeriAudio(){
   bird.skeeriFlightPose='glide';visuals.tick(.02);assert.equal(calls.at(-1),'stop');
   bird.skeeriFlightPose='perched';visuals.tick(.25);assert.equal(calls.length,3);
   bird.skeeriFlightPose='flap';visuals.tick(.02);assert.equal(calls.at(-1),'play');
-  bird.health=0;visuals.tick(.02);assert.equal(calls.at(-1),'stop');
+  rig.root.visible=false;visuals.tick(.02);assert.equal(calls.at(-1),'stop','Hidden rig stops without needing late render');
+  const hiddenCount=calls.length;visuals.tick(.25);assert.equal(calls.length,hiddenCount,'A hidden rig does not restart each tick');
+  rig.root.visible=true;visuals.tick(.02);assert.equal(calls.at(-1),'play');
+  rig.root.parent=null;visuals.tick(.02);assert.equal(calls.at(-1),'stop','Detached rig cannot sound during simulation');
+  rig.root.parent=nativeGroup;visuals.tick(.02);assert.equal(calls.at(-1),'play');
+  rig.update=()=>{throw Error('injected rig failure');};lateFrame();assert.equal(calls.at(-1),'stop');
+  const failedCount=calls.length;visuals.tick(.25);lateFrame();visuals.tick(.25);assert.equal(calls.length,failedCount,'Failed rig does not repeatedly restart audio');
+  rig.update=()=>{};lateFrame();visuals.tick(.02);assert.equal(calls.at(-1),'play','Recovered rig resumes');
+  bird.health=0;lateFrame();assert.equal(calls.at(-1),'stop','Death after the simulation tick stops at the render checkpoint');
+  visuals.tick(.02);assert.equal(calls.at(-1),'stop');
 }
 testLateSkeeriAudio();
+
+const wildlifeSource=fs.readFileSync(path.join(__dirname,'../docs/js/wildlife-spawn.js'),'utf8');
+const wildlifeTick=wildlifeSource.slice(wildlifeSource.indexOf('  function updateHostileSpawning(dt)'));
+assert(wildlifeTick.indexOf('window.SkeeriRuins?.update?.(dt)')>=0 && wildlifeTick.indexOf('window.SkeeriRuins?.update?.(dt)')<wildlifeTick.indexOf('window.TzatzulLiveVisuals?.tick?.(dt, currentArea)'), 'Ruin flight state advances before its shared audio tick');
