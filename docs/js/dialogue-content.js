@@ -36,6 +36,7 @@
   let _dlgSeqStack  = [];    // [{seqNodeId, depthRemaining}]
   let _dialogueLines     = [];
   let _dialogueLineIdx   = 0;
+  let _poolDialoguePages = []; // Remaining pages of the already-selected ordinary pool entry; never rerolls on Continue.
   let _npcDialogueTypeTimers = [];
   let _dialogueVisualTimer = null; // Owns one authored no-UI visual beat; resetDialogueState cancels it so closing dialogue cannot auto-advance afterward.
   let _npcDialogueSequenceId = 0;
@@ -93,21 +94,43 @@
   function _paginateNpcDialogueText(text) {
     const cfg = npcDialogueTextConfig();
     const emptyLine = cfg.emptyLine || '...';
-    const source = String(text || '').trim();
-    if (!source) return [emptyLine];
+    const runs = window.DialogueRichText.parse(String(text || '')); // Resolve markup before measuring the visible page length.
+    const source = window.DialogueRichText.plain(runs);
+    if (!source.trim()) return [emptyLine];
     const maxChars = Math.max(1, Number(cfg.maxCharsPerPage) || source.length);
-    const pages = [];
-    let current = '';
-    for (const word of source.split(/\s+/)) {
-      const next = current ? `${current} ${word}` : word;
-      if (next.length > maxChars && current) {
-        pages.push(current);
-        current = word;
-      } else {
-        current = next;
+    const pages = []; // Renderable text pages, each with balanced independent color spans.
+    function pushPage(start, end) {
+      let offset = 0; // Plain-text offset of the current color run.
+      let page = '';
+      for (const run of runs) {
+        const next = offset + run.text.length;
+        const part = run.text.slice(Math.max(0, start - offset), Math.max(0, end - offset));
+        if (part) page += run.color ? '[color=' + run.color + ']' + part + '[/color]' : part;
+        offset = next;
+        if (offset >= end) break;
       }
+      if (page) pages.push(page);
     }
-    if (current) pages.push(current);
+    // An authored blank line begins a new page; long paragraphs wrap at words.
+    let paragraphOffset = 0; // Advances over each paragraph and its exact separator.
+    for (const paragraph of source.split(/(\n\s*\n)/)) {
+      const offset = paragraphOffset;
+      paragraphOffset += paragraph.length;
+      if (!paragraph.trim()) continue;
+      let pageStart = -1;
+      let pageEnd = -1;
+      for (const word of paragraph.matchAll(/\S+/g)) {
+        const start = offset + word.index;
+        const end = start + word[0].length;
+        if (pageStart >= 0 && end - pageStart > maxChars) {
+          pushPage(pageStart, pageEnd);
+          pageStart = -1;
+        }
+        if (pageStart < 0) pageStart = start;
+        pageEnd = end;
+      }
+      if (pageStart >= 0) pushPage(pageStart, pageEnd);
+    }
     return pages.length ? pages : [emptyLine];
   }
 
@@ -1106,6 +1129,7 @@
 
   function renderDlgNode(node) {
     _clearDialogueVisualTimer();
+    _poolDialoguePages = [];
     if (!node) { deps.closeNpcDialogue(); return; }
     const appliedDialogueCamera = window.CinematicCameraRuntime?.applyDialogueNodeCamera?.(node); // Optional node.cameraId swaps authored world shots without reintroducing a portrait overlay.
     if (node.cameraId && appliedDialogueCamera) deps?.refreshDialogueStaging?.(); // Mid-conversation authored camera swaps can introduce or remove player staging; re-evaluate blocking immediately.
@@ -1135,7 +1159,13 @@
     _setDialogueShellVisible(true);
     const text = _resolveTokens(node.text || '', _dlgNpcRec);
     _traceDialogue('node', { resolvedText: text });
-    _setNpcDialogueText(text, node);
+    // Only ordinary pool-only speech is automatically paged; authored choices, cutscenes and node chains keep their own flow.
+    if ((node.type === 'text' || node.type === 'line') && /^\{\{pool:[^}]+\}\}$/.test(String(node.text || '').trim())) {
+      _poolDialoguePages = _paginateNpcDialogueText(text);
+      _setNpcDialogueText(_poolDialoguePages.shift(), node);
+    } else {
+      _setNpcDialogueText(text, node);
+    }
     updateNpcDialoguePortrait(0);
 
     if (node.type === 'choice') {
@@ -1229,7 +1259,10 @@
     // Cutscene Preview drives its own talk/choice stage sequence instead
     // of an authored dialogueTree — see game.js's "Cutscene Preview Mode".
     if (deps.getCutscenePreviewActive()) { deps.getCutscenePreviewAdvance()?.(); return; }
-    if (_dlgTree) { _advanceDlgNode(); return; }
+    if (_dlgTree) {
+      if (_poolDialoguePages.length) { _setNpcDialogueText(_poolDialoguePages.shift(), _dlgNode); return; }
+      _advanceDlgNode(); return;
+    }
     _dialogueLineIdx++;
     if (_dialogueLineIdx >= _dialogueLines.length) { deps.closeNpcDialogue(); return; }
     _setNpcDialogueText(_dialogueLines[_dialogueLineIdx]);
@@ -1258,6 +1291,7 @@
     _notifyDialogueNodeEnter(null, true); // Gives feature-owned presentation a deterministic cleanup point when dialogue closes early or normally.
     _dialogueLines = [];
     _dialogueLineIdx = 0;
+    _poolDialoguePages = [];
     if (_dlgNpcRec || _dlgTree) _traceDialogue('closed', { node: null });
     _dlgTree = null; _dlgNodeMap = null; _dlgNode = null; _dlgNpcRec = null; _dlgSeqStack = [];
     _dlgTraceSelection = null;

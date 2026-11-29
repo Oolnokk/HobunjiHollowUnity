@@ -65,4 +65,19 @@ const takuaSpeech = takua.phrasePools.find(pool => pool.id === 'pool_takua_greet
 assert.match(takuaSpeech.find(entry => entry.id === 'pe_takua_fey_and_hats').text, /\[color=#8bd5ff\]Not that I wouldn't appreciate one as a gift, though\.\[\/color\]$/);
 assert.ok(takuaSpeech.some(entry => entry.id === 'pe_takua_the_shift'), 'shift dialogue is independently selectable');
 
-console.log('NPC worn-outfit gift color preferences passed.');
+// Run the production trait and gifting modules against ordinary and unique loom IDs.
+(async () => {
+  const vm = require('node:vm');
+  const runtime = { LocalDBOverrides: { loadDatabase: async () => itemTraits } };
+  vm.runInNewContext(fs.readFileSync('docs/js/item-traits.js', 'utf8'), { window: runtime });
+  await runtime.ItemTraits.init({ getItemDefs: () => ({}) });
+  vm.runInNewContext(fs.readFileSync('docs/js/npc-gifting.js', 'utf8'), { window: runtime, console });
+  for (const entry of cosmetics.entries.filter(entry => /kasa|headband/i.test(entry.id))) {
+    for (const article of [{ cosmeticId: entry.id, slot: 'hat' }, { cosmeticId: entry.id + '#loom:test', baseCosmeticId: entry.id, slot: 'hat' }, { cosmeticId: entry.id + '#loom:legacy', slot: 'hat' }]) {
+      const evaluation = runtime.NpcGifting.evaluateHeldGift(takua, { kind: 'clothing', instance: article });
+      assert.equal(evaluation.matches.loved.includes('hat'), /kasa/i.test(entry.id), article.cosmeticId);
+      assert.equal(evaluation.tier, /kasa/i.test(entry.id) ? 'loved' : 'neutral', article.cosmeticId);
+    }
+  }
+  console.log('NPC worn-outfit gift color preferences passed.');
+})().catch(error => { console.error(error); process.exitCode = 1; });
