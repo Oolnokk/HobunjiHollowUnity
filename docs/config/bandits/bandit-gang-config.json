@@ -224,6 +224,10 @@
     "maxCampsPerZone": 2,
     "tentsCountTowardClear": true,
     "tentBurnSeconds": 8,
+    "tentEscapeReserveFraction": 0.5,
+    "tentEscapeBurningFraction": 0.35,
+    "tentBurnRapport": 10,
+    "caveReplacementFraction": 0.5,
     "simpleHydraDelaySeconds": 5
   },
   "statMultiplierByRankAndTier": {

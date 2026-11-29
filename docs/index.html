@@ -72,7 +72,7 @@
   <script src="js/input-bindings.js?v=20261116dungeonJump2"></script>
   <!-- Canonical gameplay input router (legacy WorldActionInputClaims API): world claims, contextual attack suppression and interrupted hold ownership across all devices. -->
   <script src="js/world-action-input-claims.js?v=20261126torchEntrance1"></script>
-  <script src="js/activity-events.js?v=20261128sharedCredit2"></script>
+  <script src="js/activity-events.js?v=20261129captainHideouts1"></script>
   <!-- Shared contextual prompt, controller binding hints, and physical action-arch layout extracted out of game.js;
        uses window.InputBindings.buttonLabel, so must load after it and
        before game.js, which calls window.ActionPromptUI.init(...). -->
@@ -383,13 +383,13 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261127h691adbd"></script>
-  <!-- Bounty board (hunt a named bandit captain, destroy his camp) —
+  <script src="js/bandit-camps.js?v=20261129captainHideouts3"></script>
+  <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
   <script src="js/enemy-tier-progression.js?v=20261116tier8a"></script>
-  <script src="js/bounty-board.js?v=20261116tier8a"></script>
+  <script src="js/bounty-board.js?v=20261129captainHideouts3"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="combat-config"></script>
@@ -485,7 +485,7 @@
        via init(), so load order relative to the other systems above
        doesn't matter; must load before game.js, which calls
        window.ProceduralTasks.init(...) during its own setup. -->
-  <script src="js/procedural-tasks.js?v=20261027hblossom2"></script>
+  <script src="js/procedural-tasks.js?v=20261129captainHideouts1"></script>
   <!-- Alchemy reagent plant scatter/pick (window.ReagentPlants) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -517,7 +517,7 @@
   <script src="js/boney-shinjimi-rewards.js?v=20261127formulaAudit4"></script> <!-- Existing museum/relic/trinket reward adapters. -->
   <script src="js/wilderness-encounter-runtime.js?v=20261127rootCorsCrystalParity11"></script>
   <script src="js/boney-shinjimi-wilderness.js?v=20261124moonCatchup2"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
-  <script src="js/slagothim-traders.js?v=20261124bulkAudit3"></script>
+  <script src="js/slagothim-traders.js?v=20261129captainHideouts1"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
        seasons) and the Calendar tab UI (window.CalendarSystem) —
        self-contained aside from deps injected via init(), so load order
@@ -781,7 +781,7 @@
        load order relative to the other systems above doesn't matter; must
        load before game.js, which calls each module's init(...) during its
        own setup. -->
-  <script src="js/tasks-panel.js?v=20261118fiveBlossomsHunt2"></script>
+  <script src="js/tasks-panel.js?v=20261129captainHideouts2"></script>
   <script src="js/supply-page.js?v=20261029seedblocks2"></script>
   <script src="js/whistle-equip.js?v=20261016hb4b3fe1"></script>
   <script src="js/wildlife-debug-panel.js?v=20261128skeeriAudit3"></script>

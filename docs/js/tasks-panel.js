@@ -73,7 +73,7 @@
       if (_zoneHasAnyBounty(zoneId)) continue;
       for (const rec of recs || []) {
         const tier = Math.max(0, Math.floor(Number(rec.tier) || 0));
-        if (!tiers.includes(tier) || !rec.captainName || window.BanditCamps.isCampCleared(rec)) continue;
+        if (!tiers.includes(tier) || !rec.captainName || rec.captainDefeated || window.BanditCamps.isCampCleared(rec)) continue;
         liveCandidates.push({
           zoneId,
           tier,
@@ -92,9 +92,9 @@
         bountyDeps.debugLog?.(`[bounties] Cannot fill ${slot} offer: captain name forge or gang config unavailable.`, 'warn');
         return null;
       }
-      const zoneIds = Object.keys(bountyDeps.WMAP_ZONE_LABELS || {}).filter(zoneId => !_zoneHasAnyBounty(zoneId));
+      const zoneIds = Object.keys(bountyDeps.WMAP_ZONE_LABELS || {}).filter(zoneId => !_zoneHasAnyBounty(zoneId) && window.BanditCamps?.canSeedBounty?.(zoneId) !== false);
       if (!zoneIds.length) {
-        bountyDeps.debugLog?.(`[bounties] Cannot fill ${slot} offer: every wilderness zone already has a posted/accepted bounty.`, 'warn');
+        bountyDeps.debugLog?.(`[bounties] Cannot fill ${slot} offer: no eligible zone has room for another bounty captain.`, 'warn');
         return null;
       }
       const speciesId = _weightedSpeciesPick(cfg.speciesWeights) || 'mao-ao';
@@ -217,7 +217,8 @@
       for (const recs of camps.campInstances?.values?.() || []) {
         for (const rec of recs) {
           if (camps.isCampCleared?.(rec)) continue;
-          const campTitle = rec.captainName ? `${rec.captainName}'s Bandit Camp` : 'Bandit Camp';
+          const label = rec.hideoutMapId ? 'Bandit Hideout' : 'Bandit Camp'; // Match the encounter banner.
+          const campTitle = rec.captainName ? `${rec.captainName}'s ${label}` : label;
           if (campTitle === shownTitle) {
             matchedCamp = rec;
             break;
@@ -338,7 +339,7 @@
             <div class="sh-info">
               <div class="sh-name">Bounty: ${deps.esc(task.captainName)}</div>
               <div class="sh-desc" style="margin-top:1px;color:var(--accent);">${dangerRatingMarkup(task.tier)}</div>
-              <div class="sh-desc">${deps.esc(zoneLabel)}. ${marked ? 'Camp located — marked on the map.' : `Still tracking ${pronouns.object} down...`} Reward: ${task.rewardGold}g on ${pronouns.possessive} camp's destruction.</div>
+              <div class="sh-desc">${deps.esc(zoneLabel)}. ${marked ? 'Camp or hideout located — marked on the map.' : `Still tracking ${pronouns.object} down...`} Reward: ${task.rewardGold}g for defeating ${pronouns.object}.</div>
             </div>
           `;
         } else if (task.kind === 'story') {
@@ -442,7 +443,7 @@
           <div class="sh-info">
             <div class="sh-name">Wanted: ${deps.esc(posting.captainName)}</div>
             <div class="sh-desc" style="margin-top:1px;color:var(--accent);">${dangerRatingMarkup(posting.tier)}</div>
-            <div class="sh-desc">Last seen in the ${deps.esc(zoneLabel)}. Destroy ${pronouns.possessive} camp for ${posting.rewardGold}g.</div>
+            <div class="sh-desc">Last seen in the ${deps.esc(zoneLabel)}. Defeat ${pronouns.object} for ${posting.rewardGold}g.</div>
           </div>
           <button class="shop-buy-btn" data-take-bounty="${posting.id}">Take Bounty</button>
         `;
