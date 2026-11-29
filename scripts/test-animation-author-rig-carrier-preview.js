@@ -42,4 +42,18 @@ creature.shoulderGripPoseChoiceV1549='perched';sync();assert.equal(poses.at(-1),
 creature.anchor='saddle';sync();assert.equal(poses.at(-1),'source');
 creature.anchor='shoulderGrip';editor.mode='multi';sync();assert.equal(poses.at(-1),'source');
 assert.equal(creature.creatureSizeClass,'medium','optional visual pose does not change selected size');
+const diagnosticBegin=html.indexOf('function refreshShoulderGripPoseStatusV1549(');
+const diagnosticEnd=html.indexOf('\nfunction shoulderGripPosePreviewForActorV1549(',diagnosticBegin);
+assert(diagnosticBegin>=0 && diagnosticEnd>diagnosticBegin);
+const label={}; // Simulates the newly rebuilt mobile status element.
+const refresh=new Function('$',html.slice(diagnosticBegin,diagnosticEnd)+'\nreturn refreshShoulderGripPoseStatusV1549;')(()=>label);
+refresh({requestedPose:'source',loading:true,error:'old'});
+assert.match(label.textContent,/original, undeformed/,'source remains ready even when a previous perched build is pending');
+refresh({requestedPose:'perched',loading:true,shoulderFrame:'idle + run1 split'});
+assert.match(label.textContent,/Building authored/);
+refresh({requestedPose:'perched',hasPose:true,shoulderFrame:'idle + run1 split'});
+assert.match(label.textContent,/Rendered: idle \+ run1 split/);
+refresh({requestedPose:'perched',error:'missing'});
+assert.match(label.textContent,/unavailable: missing/);
+assert.match(html,/refreshShoulderGripPoseStatusV1549\(controller\.status\(\)\)/,'redrawing the inspector must refresh the label without another pose change');
 console.log('Animation Author standalone shoulder grip regression passed');
