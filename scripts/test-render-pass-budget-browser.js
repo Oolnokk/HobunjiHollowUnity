@@ -13,8 +13,7 @@
 // How tight each ceiling is depends on how deterministic the metric is. Measured over four runs on the commit that added
 // this test (28 Nov 2026, software GL, 640x360):
 //   empty arena            identical every run: 10 renders / 89 draws / 99.7k triangles / 175 nodes  -> ~15-20% headroom
-//   scene nodes per living grunt  ~85-105 (not every spawn click leaves a grunt alive: 5 of 6 and 10 of 12 in one run, so the
-//                          test counts them and divides by the real number)                             -> ~25% headroom
+//   scene nodes per grunt  ~97-103 (the test waits for each grunt to exist and requires exactly 6 and 12) -> ~15-25% headroom
 //   draws / triangles with grunts swing ~2x between runs (spawn positions and what is in view: 12 grunts gave 261-458 draws),
 //   so those ceilings are generous (~30% over the highest median seen) and only catch gross regressions.
 // When a change legitimately needs more, raise the number here IN THE SAME CHANGE and say why in the commit; do not loosen it
@@ -35,8 +34,8 @@ catch (error) {
 const BUDGET = Object.freeze({
   // Per scenario: ceilings for the median of SAMPLES captured world frames. `renders` = native renderer.render calls (every pass).
   'arena-empty': { renders: 11, draws: 100, triangles: 115000, nodes: 205 },
-  'arena+6-grunts': { renders: 15, draws: 400, triangles: 330000, nodes: 850 },
-  'arena+12-grunts': { renders: 16, draws: 600, triangles: 480000, nodes: 1500 },
+  'arena+6-grunts': { renders: 15, draws: 400, triangles: 330000, nodes: 920 }, // Seen: 780-800 nodes with exactly 6 grunts.
+  'arena+12-grunts': { renders: 16, draws: 600, triangles: 480000, nodes: 1600 }, // Seen: 1,334-1,376 nodes with exactly 12.
   // Marginal cost of one armed grunt, from (12 grunts - empty) / 12.
   perGrunt: { draws: 48, triangles: 30000, nodes: 130 }, // Highest medians seen: 36.7 draws, 23.5k triangles, 104 nodes (9 living grunts, 29 Nov).
 });
@@ -105,6 +104,10 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
     await page.evaluate(async () => { await window.DevSpawner.teleportToDevArena(); });
     await page.waitForFunction(() => String(window.GridTileAccessors.getCurrentArea()).includes('dev_arena'), null, { timeout: 120000 });
     await page.waitForTimeout(8000);
+    // Freeze hostile AI so spawned grunts stand where they spawn instead of fighting and dying mid-capture (CI once kept only
+    // 7 of 12 alive). Frozen grunts still carry their weapons, so every draw/replay path a fight adds is still exercised.
+    const frozen = await page.evaluate(() => window.DevInspectTools?.setEnemiesFrozen?.(true));
+    assert.equal(frozen, true, 'dev mode froze enemy AI (DevInspectTools.setEnemiesFrozen)');
 
     // One captured frame is noisy (grunts animate, replay groups come and go: 12 grunts measured 264-458 draws frame to frame),
     // so each scenario takes SAMPLES frames and the budget applies to the median of each metric.
@@ -143,14 +146,27 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
     await page.waitForTimeout(2000);
     await page.evaluate(() => document.querySelector('[data-species="bandit:grunt"]')?.click());
     await page.waitForTimeout(1500);
+    // Spawning is asynchronous and the panel ignores a click while the previous grunt is still building (slower CI runners lost
+    // up to 5 of 12 clicks at a fixed 2 s spacing), so wait for each grunt to exist and re-click a click that was dropped.
+    async function spawnOne() {
+      const before = await gruntCount();
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await page.evaluate(() => document.getElementById('devSpawnBtnAction')?.click());
+        const deadline = Date.now() + 20000;
+        while (Date.now() < deadline) {
+          await page.waitForTimeout(500);
+          if (await gruntCount() > before) return;
+        }
+      }
+      throw new Error(`grunt ${before + 1} never appeared after 4 spawn clicks`);
+    }
     for (let spawned = 1; spawned <= 12; spawned++) {
-      await page.evaluate(() => document.getElementById('devSpawnBtnAction')?.click());
-      await page.waitForTimeout(2000);
+      await spawnOne();
       if (spawned === 6 || spawned === 12) {
         await page.waitForTimeout(6000);
         scenarios[`arena+${spawned}-grunts`] = await capture(`arena+${spawned}-grunts`);
         scenarios[`arena+${spawned}-grunts`].grunts = await gruntCount();
-        console.log(`  grunts alive after ${spawned} spawn clicks:`, scenarios[`arena+${spawned}-grunts`].grunts);
+        console.log(`  grunts present after ${spawned} spawns:`, scenarios[`arena+${spawned}-grunts`].grunts);
       }
     }
 
@@ -165,8 +181,8 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
     }
     const empty = scenarios['arena-empty'], twelve = scenarios['arena+12-grunts'];
     if (!reportOnly) {
-      assert.ok(twelve.grunts >= 8, `the spawner produced ${twelve.grunts} grunts from 12 clicks; the per-grunt budget needs a real fight`);
-      assert.ok(scenarios['arena+6-grunts'].grunts >= 4, 'the spawner produced too few grunts after 6 clicks');
+      assert.equal(twelve.grunts, 12, `expected 12 grunts in the arena, found ${twelve.grunts}`);
+      assert.equal(scenarios['arena+6-grunts'].grunts, 6, 'expected 6 grunts in the arena after six spawns');
     }
     for (const metric of ['draws', 'triangles', 'nodes']) {
       const perGrunt = (twelve[metric] - empty[metric]) / Math.max(1, twelve.grunts);
