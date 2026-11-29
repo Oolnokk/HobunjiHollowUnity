@@ -92,9 +92,9 @@
         bountyDeps.debugLog?.(`[bounties] Cannot fill ${slot} offer: captain name forge or gang config unavailable.`, 'warn');
         return null;
       }
-      const zoneIds = Object.keys(bountyDeps.WMAP_ZONE_LABELS || {}).filter(zoneId => !_zoneHasAnyBounty(zoneId));
+      const zoneIds = Object.keys(bountyDeps.WMAP_ZONE_LABELS || {}).filter(zoneId => !_zoneHasAnyBounty(zoneId) && window.BanditCamps?.canSeedBounty?.(zoneId) !== false);
       if (!zoneIds.length) {
-        bountyDeps.debugLog?.(`[bounties] Cannot fill ${slot} offer: every wilderness zone already has a posted/accepted bounty.`, 'warn');
+        bountyDeps.debugLog?.(`[bounties] Cannot fill ${slot} offer: no eligible zone has room for another bounty captain.`, 'warn');
         return null;
       }
       const speciesId = _weightedSpeciesPick(cfg.speciesWeights) || 'mao-ao';
