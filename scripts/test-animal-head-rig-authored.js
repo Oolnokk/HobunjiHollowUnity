@@ -35,10 +35,10 @@ assert.deepEqual(plain(api.get('drenkirra').weightMap),originalDrenkirra.weightM
 assert(api.get('drenkirra').shoulderRest?.enabled,'Drenkirra keeps a shoulder pose');
 assert.deepEqual(plain(api.get('grehlr-den-mother')),plain(api.get('grehlr')),
  'Grehlr Den-Mother shares the authored base species rig');
-assert.equal(api.get('grehlr').shoulderRest.afterPoints[1].x,0.45273197437284163,
- 'second shoulder spline point must preserve the exact uploaded precision');
-assert.equal(api.get('grehlr').shoulderRest.afterPoints[4].x,0.46590469124098366,
- 'fifth shoulder spline point must preserve the exact uploaded precision');
+assert.deepEqual(plain(api.get('grehlr').shoulderRest),plain(api.get('puktuk').shoulderRest),
+ 'Grehlr uses the complete Puktuk shoulder deformation and frame selection');
+assert.notStrictEqual(api.get('grehlr').shoulderRest.afterPoints,api.get('puktuk').shoulderRest.afterPoints,
+ 'Grehlr and Puktuk retain independently editable spline points');
 const explicit={enabled:true,pivot:{x:0.125,y:0.875},local:true}; // Editor-supplied rigs always outrank committed species.
 preview=JSON.stringify({'gar-wolf':explicit});
 assert.deepEqual(plain(avatars.buildAnimalPlaneAvatarModel(null,'',{creatureId:'gar-wolf'}).options.headRig),explicit,
