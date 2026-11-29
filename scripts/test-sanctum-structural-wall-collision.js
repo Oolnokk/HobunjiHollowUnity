@@ -38,3 +38,41 @@ assert(!footprints.blocksBox(7,-.2,half,5),'A different elevation is not blocked
 footprints.removeTag(kit.SCOPE);
 assert.equal(footprints.count(),0,'Ruin scope cleanup removes all authored wall colliders');
 console.log('Sanctum structural collision: long walls, wall clearance, knockback sweep, door gap, elevation and cleanup OK');
+
+// Integration: the actual ruin model registers its real area provider, and
+// game.js's actual occupancy + forced-motion functions consume that provider.
+const area='map_i_dev_random_ruin';
+window.DynamicSurfaces={registerBlocker(){},remove(){}};
+window.GridTileAccessors={getCurrentArea:()=>area,getActiveCols:()=>64,getActiveRows:()=>64};
+window.WildernessMap={renderMapPanel(){}};
+vm.runInNewContext(read('docs/js/area-footprint-blockers.js'),{window});
+vm.runInNewContext(read('docs/js/dev-random-ruin-tile-occupancy.js'),{window,THREE:window.THREE,document:{getElementById:()=>null}});
+const model=window.DevRandomRuinTileOccupancy.create({mapId:area,scope:kit.SCOPE,cols:64,rows:64});
+build.wallRect(kit,root,{minX:10,maxX:24,minZ:10,maxZ:24},0,{east:[[16,18]]});
+assert.equal(model.footprints.count(),5);
+const game=read('docs/game.js');
+const slice=(a,b)=>{const i=game.indexOf(a),j=game.indexOf(b,i);assert(i>=0&&j>i);return game.slice(i,j);};
+const runtime=read('docs/js/dev-random-ruin-interior-map.js');
+const creatureStart=runtime.indexOf('  function shaftCreatureCanEnter(');
+const creatureEnd=runtime.indexOf('  function syncShaftCreatureFloor(',creatureStart);
+assert(creatureStart>=0&&creatureEnd>creatureStart);
+const ruin={shaftGrids:new Map(),floorSet:new Set()};
+const creatureCanEnter=new Function('ruin','deps','window','MAP_ID',runtime.slice(creatureStart,creatureEnd)+'\nreturn shaftCreatureCanEnter;')(ruin,{TILE,getCurrentArea:()=>area},window,area);
+const boss={isRuinSanctumBoss:true,x:17*TILE,y:10.5*TILE};
+assert(!creatureCanEnter(boss,boss.x,10.1*TILE),'Normal boss retreat cannot embed its body in the north wall');
+assert(creatureCanEnter(boss,boss.x,11*TILE),'The boss can retreat away from a wall');
+assert(!creatureCanEnter(boss,boss.x,8*TILE),'Long low-frame-rate movement cannot tunnel across thin masonry');
+assert(!creatureCanEnter(boss,10.1*TILE,17*TILE,true),'Pathfinding also observes full boss footprint');
+assert(creatureCanEnter({...boss,isRuinSanctumBoss:false},boss.x,10.1*TILE),'Other actor movement policy remains unchanged');
+const doorwayBoss={isRuinSanctumBoss:true,x:23*TILE,y:17*TILE};
+assert(creatureCanEnter(doorwayBoss,25*TILE,17*TILE),'Intentional opening remains clear');
+const occupancy=new Function('window','currentArea','TILE','tileSpeedAt',slice('      function canOccupyAt(','      function canPlayerOccupyAtHeight(')+'\nreturn canOccupyAt;')(window,area,TILE,()=>1);
+const force=new Function('window','currentArea','TILE','sweptMove','player','hostileObjects','companionObjects','animalObjects','corpseObjects','tryStartKnockbackLedgeTransit',slice('      function sweepKnockbackMotion(','      function beginKnockbackLedgeFall(')+'\nreturn sweepKnockbackMotion;')(window,area,TILE,window.SweptMove.sweptMove,{},new Set(),new Set(),new Set(),new Set(),()=>false);
+const hit=force(boss,boss.x,6*TILE,.32*TILE,0,-1000,(x,z)=>occupancy(x,z,.32*TILE));
+assert(hit.blockedAt && hit.y/TILE>=10.32,'Actual gameplay knockback entry point stops at the registered wall');
+assert(occupancy(hit.x,hit.y,.32*TILE),'Knockback leaves the actor in an occupiable position');
+const diagonal=force({x:11*TILE,y:11*TILE},8*TILE,8*TILE,.32*TILE,-1000,-1000,(x,z)=>occupancy(x,z,.32*TILE));
+assert(diagonal.blockedAt&&diagonal.x/TILE>=10.32&&diagonal.y/TILE>=10.32,'Actual forced-movement sweep stops at a corner');
+model.destroy();
+assert(!window.AreaFootprintBlockers.blocksBox(area,17,9.8,.32),'Destroyed ruin leaves no ghost collision provider');
+console.log('Sanctum integration: real area registry, boss walking/pathing, ordinary knockback, diagonal corner and teardown OK');
