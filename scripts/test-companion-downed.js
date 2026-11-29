@@ -221,41 +221,45 @@ assert.equal(PD.getFocusTarget(), enemy, 'companion hits do not steal the focus'
 enemy.health = 0;
 assert.equal(PD.getFocusTarget(), null, 'focus clears when the target dies');
 
-// Hits only cost time; stale/unrelated kills do not count.
+// Hits cost time; untouched kills do not count, but participation never expires.
 const timeBefore = PD.debugSnapshot().remainingS;
 PD.noteHitWhileDowned();
 assert.equal(PD.debugSnapshot().remainingS, timeBefore - 2, 'each hit taken costs 2 seconds of bleed-out');
 PD.noteKill({ id: 'nobody-hit-this', def: { hostile: true } });
-assert.equal(PD.isDowned(), true, 'a kill neither the player nor the companion caused does not count');
+assert.equal(PD.isDowned(), true, 'a kill neither the player nor the companion contributed to does not count');
 nowMs += 20000;
-PD.noteKill(other);
-assert.equal(PD.isDowned(), true, 'a stale hit (outside the credit window) does not count');
-// Another actor landing the last blow takes the kill, including an NPC arrow (friendlyFire).
+assert.equal(PD.isTeamKill(other), true, 'a companion contribution survives the former credit window');
 const stolen = { id: 'stolen', health: 30, def: { hostile: true }, areaId: 'zone' };
 PD.noteTeamHit(stolen, {});
-assert.equal(PD.isTeamKill(stolen), true, 'the player\'s own recent last hit owns the kill');
+const lastTeamHit = stolen._teamHitAt;
 PD.noteTeamHit(stolen, { friendlyFire: true, factionCombat: true, attacker: { id: 'omgurku-hunter' } });
-assert.equal(PD.isTeamKill(stolen), false, 'an NPC finishing the enemy off takes the credit');
+assert.equal(stolen._teamHitAt, lastTeamHit, 'NPC hits do not alter the AI recency timestamp');
+assert.equal(PD.isTeamKill(stolen), true, 'an NPC finishing the enemy off cannot erase participation');
 PD.noteKill(stolen);
-assert.equal(PD.isDowned(), true, 'someone else\'s kill does not grant Second Wind');
+assert.equal(PD.isDowned(), false, 'shared kill triggers Second Wind');
+player.health = 0; PD.tryDown('damage');
 const arrowed = { id: 'arrowed', health: 30, def: { hostile: true }, areaId: 'zone' };
 PD.noteTeamHit(arrowed, { ranged: true, friendlyFire: true });
 assert.equal(PD.isTeamKill(arrowed), false, 'an attacker-less NPC arrow is never the player\'s hit');
-// A burn/bleed the player started keeps credit for longer when it is what kills.
+const npcPet = { isCompanion: true, master: { id: 'npc' } };
+PD.noteTeamHit(arrowed, { attacker: npcPet, fromCompanion: npcPet });
+assert.equal(PD.isTeamKill(arrowed), false, 'an NPC-owned companion does not grant credit');
+PD.noteTeamHit(arrowed, {}, false);
+assert.equal(PD.isTeamKill(arrowed), false, 'a zero-strength hit does not grant participation');
 const burned = { id: 'burned', health: 30, def: { hostile: true }, areaId: 'zone' };
 PD.noteTeamHit(burned, {});
-nowMs += 30000;
-assert.equal(PD.isTeamKill(burned), false, 'a 30s-old hit does not own an ordinary death');
-burned._deathByAffliction = true;
-assert.equal(PD.isTeamKill(burned), true, 'a damage-over-time death still credits the player 30s after their hit');
-nowMs += 31000;
-assert.equal(PD.isTeamKill(burned), false, 'the damage-over-time credit window still ends');
-PD.noteTeamHit(burned, {});
+nowMs += 61000;
 PD.noteTeamHit(burned, { friendlyFire: true, attacker: { id: 'bandit' } });
-assert.equal(PD.isTeamKill(burned), false, 'an NPC hitting it after the player takes even a damage-over-time kill');
-const passive = { id: 'deer', def: { hostile: false }, _teamHitAt: nowMs };
+burned._deathByAffliction = true;
+assert.equal(PD.isTeamKill(burned), true, 'lingering damage retains credit after other hits and the old DoT timeout');
+PD.noteKill(burned);
+assert.equal(PD.isDowned(), false, 'mixed-combat DoT death triggers Second Wind');
+player.health = 0; PD.tryDown('damage');
+const passive = { id: 'deer', def: { hostile: false } };
+PD.noteTeamHit(passive, {});
 PD.noteKill(passive);
-assert.equal(PD.isDowned(), true, 'killing passive wildlife does not count');
+assert.equal(PD.isDowned(), true, 'killing passive wildlife does not count for Second Wind');
+assert.equal(PD.isTeamKill({ ...burned }), false, 'a new actor does not inherit participation from a previous life');
 
 // A companion kill gets the player back up at half Health.
 const prey = { id: 'wolfkill', health: 30, def: { hostile: true }, areaId: 'zone' };

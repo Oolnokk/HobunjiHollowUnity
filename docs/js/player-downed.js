@@ -3,8 +3,8 @@
 // Lethal combat damage no longer kills outright: the player goes DOWN with a
 // bleed-out timer. While down they can still crawl (js/player-crawl.js: a
 // left-side lean crawl pulled by the left arm) and use a ranged weapon, nothing
-// else. If the player or the player's animal companion kills an
-// enemy before the timer runs out, the player gets back up with half Health;
+// else. If an enemy the player or their animal companion damaged dies
+// before the timer runs out, the player gets back up with half Health;
 // otherwise they die through the normal respawn path.
 //
 // Hitting an enemy with a ranged weapon while down focuses the companion on
@@ -22,8 +22,6 @@
     reviveHealthFraction: 0.5,  // Health restored by Second Wind.
     hitPenaltySeconds: 2,       // Bleed-out time lost per enemy hit taken while down.
     reviveInvulnSeconds: 1.5,
-    killCreditWindowMs: 8000,   // A kill counts if the player/companion last hit the enemy this recently.
-    dotKillCreditWindowMs: 60000, // Longer window for a death from a lingering burn/bleed/poison tick (afflictions don't record their source).
     downedHealth: 1,            // Health held while down so vitals never see a "dead" player.
     giveUpHoldSeconds: 1.5,     // Continuous held Dodge time required to voluntarily respawn.
   });
@@ -35,6 +33,7 @@
   let hudKey = ''; // Last HUD text, binding, and percentages written, so idle frames make no DOM writes.
   let focusGuardsInstalled = false; // init() installs blur/visibility hold-cancel listeners exactly once.
   let lastEvent = null; // Diagnostics.
+  const teamParticipants = new WeakSet(); // Lifetime participation per creature instance; no retention after despawn or inheritance by a new spawn.
 
   function init(injected) {
     deps = injected;
@@ -67,8 +66,8 @@
     const hasRanged = deps.forceRangedTool?.() === true;
     lastEvent = { type: 'down', reason, hasRanged, at: Date.now() };
     deps.showToast?.(hasRanged
-      ? '⚠️ You are down! Crawl and shoot — a kill by you or your companion gets you back up.'
-      : '⚠️ You are down with no ranged weapon! Only your companion can save you.', false);
+      ? '⚠️ You are down! Crawl and shoot — an enemy you or your companion damaged must die to get back up.'
+      : '⚠️ You are down with no ranged weapon! A wounded enemy dying or your companion fighting can save you.', false);
     return true;
   }
 
@@ -143,27 +142,29 @@
     state.remainingS = Math.max(0, state.remainingS - CONFIG.hitPenaltySeconds);
   }
 
-  // damageCreature calls this for every landed hit on a non-companion, whoever
-  // struck it, so the last hitter is known. friendlyFire marks actor-on-actor
-  // hits (bandit/tribe/lich/predator), which never count as the player's.
-  function noteTeamHit(target, dmgOpts) {
-    if (!target || target.isCompanion) return;
+  // The damage pipeline reports landed hits. Keep the recent-hit timestamp for
+  // AI engagement, but retain kill participation independently of other hits.
+  function noteTeamHit(target, dmgOpts, contributed = true) {
+    if (!target || target.isCompanion || target._deathTransitionStarted || dmgOpts?.environmentalImpact === true) return;
+    const local = window.ActorRegistry?.getLocalPlayer?.() || deps?.player; // This HUD/reward authority is local-player scoped.
+    if (!local) return;
     const attacker = dmgOpts?.attacker;
-    const fromCompanion = !!dmgOpts?.fromCompanion || (attacker?.isCompanion === true && (attacker.master || deps?.player) === deps?.player);
-    const fromPlayer = attacker ? attacker === deps?.player : dmgOpts?.friendlyFire !== true;
-    target._lastHitByTeam = fromCompanion || fromPlayer;
-    if (fromCompanion || fromPlayer) target._teamHitAt = now();
+    const companionSource = attacker || (typeof dmgOpts?.fromCompanion === 'object' ? dmgOpts.fromCompanion : null); // Explicit attackers override legacy hints.
+    const owner = companionSource && (window.ActorRegistry?.ownerOf?.(companionSource) || companionSource.master || companionSource.owner);
+    const fromCompanion = companionSource
+      ? !companionSource.banditCompanion && (companionSource.isCompanion === true || (!attacker && companionSource === dmgOpts?.fromCompanion)) && (owner ? owner === local : dmgOpts?.friendlyFire !== true)
+      : dmgOpts?.fromCompanion === true && dmgOpts?.friendlyFire !== true;
+    const fromPlayer = attacker ? attacker === local : !dmgOpts?.fromCompanion && dmgOpts?.friendlyFire !== true && dmgOpts?.factionCombat !== true;
+    if (!fromCompanion && !fromPlayer) return;
+    target._teamHitAt = now(); // Existing AI readers retain their original clock and recency semantics.
+    if (contributed) teamParticipants.add(target);
     if (state && dmgOpts?.ranged && fromPlayer && target.health > 0 && target.def?.hostile !== false) state.focus = target;
   }
 
-  // The player (or their companion) landed the last hit, recently enough to
-  // own the kill. Another actor finishing the enemy off takes the credit. A
-  // death from a damage-over-time tick (game.js marks _deathByAffliction)
-  // gets the longer window, so a burn the player started still counts.
+  // Shared credit lasts for the creature's life; the final damage source and
+  // whether death came from a resource tick no longer matter.
   function isTeamKill(creature) {
-    if (!creature || creature.isCompanion || creature._lastHitByTeam === false) return false;
-    const creditMs = creature._deathByAffliction === true ? CONFIG.dotKillCreditWindowMs : CONFIG.killCreditWindowMs;
-    return now() - (Number(creature._teamHitAt) || -Infinity) <= creditMs;
+    return !!creature && !creature.isCompanion && teamParticipants.has(creature);
   }
 
   // transitionCreatureToDeath calls this for every non-companion death.

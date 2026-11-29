@@ -1,4 +1,4 @@
-// Kill attribution: only deaths the player (or their companion) caused award
+// Kill attribution: deaths the player (or their companion) contributed to award
 // Motes of Prowess, combat XP and the creature_killed activity event; NPC-vs-NPC
 // battles nearby award nothing. Executes game.js's real transitionCreatureToDeath
 // with the real js/player-downed.js and js/activity-events.js.
@@ -50,29 +50,31 @@ assert.equal(kill(victim), true);
 assert.deepEqual([motes.length, xp.length, events.length], [1, 1, 1], 'NPC-vs-NPC death: no Motes, XP or kill event');
 assert(corpses.includes('pora'), 'the NPC-killed hunter still becomes a corpse');
 
-// Player softened it up, an NPC finished it: the NPC owns the kill.
+// Player softened it up, an NPC finished it: shared kill credit.
 const stolen = actor('stolen');
 PD.noteTeamHit(stolen, {});
 PD.noteTeamHit(stolen, { friendlyFire: true, attacker: { id: 'bandit' } });
 kill(stolen);
-assert.deepEqual([motes.length, xp.length], [1, 1], 'a kill stolen by an NPC rewards nothing');
+assert.deepEqual([motes.length, xp.length, events.length], [2, 2, 2], 'shared kill rewards all three progression channels');
+assert.equal(kill(stolen), false, 'the same death cannot reward twice');
 
 // Untouched by anyone on the player's side (e.g. a predator's prey).
 kill(actor('prey'));
-assert.equal(motes.length, 1, 'a death nobody on the player\'s side touched rewards nothing');
+assert.equal(motes.length, 2, 'a death nobody on the player\'s side touched rewards nothing');
 
 // A burn the player started that kills 30s later (resource-tick death) still counts.
 const burned = actor('burned');
 PD.noteTeamHit(burned, {});
-nowMs += 30000;
+nowMs += 61000;
+PD.noteTeamHit(burned, { attacker: { id: 'omgurku' }, friendlyFire: true });
 burned._deathByAffliction = true; // What game.js's tickCreatureResources marks before the transition.
 kill(burned);
-assert.deepEqual([motes.length, xp.length, events.length], [2, 2, 2], 'a lingering burn kill is the player\'s');
+assert.deepEqual([motes.length, xp.length, events.length], [3, 3, 3], 'a lingering burn with intervening NPC hits grants shared credit');
 assert.match(game, /c\._deathByAffliction = true;[^\n]*\n\s*transitionCreatureToDeath\(c, c\.x, c\.y\);/, 'resource-tick deaths are marked as damage-over-time deaths');
 
 // Companions never award kill progression.
 const pet = actor('pet', { isCompanion: true });
 kill(pet);
-assert.equal(motes.length, 2);
+assert.equal(motes.length, 3);
 
 console.log('Kill attribution checks passed.');

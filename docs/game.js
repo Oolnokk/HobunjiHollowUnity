@@ -5777,8 +5777,8 @@
         }
         // A killed wild creature is the starting source of Motes of Prowess;
         // companions never award kill progression.
-        window.PlayerDowned?.noteKill?.(c); // A kill by the player or their companion triggers Second Wind (js/player-downed.js).
-        if (!c.isCompanion && (window.PlayerDowned?.isTeamKill?.(c) ?? true)) { // Only the player's/companion's own kills reward Motes and combat XP, never NPC-vs-NPC deaths nearby.
+        window.PlayerDowned?.noteKill?.(c); // Death of an enemy the player or companion damaged triggers Second Wind.
+        if (!c.isCompanion && (window.PlayerDowned?.isTeamKill?.(c) ?? true)) { // Shared participation rewards Motes and combat XP, never untouched NPC-vs-NPC deaths nearby.
           awardMotesOfProwess(MOTES_PER_KILL, true);
           window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatKill || 8, 'defeated creature');
         }
@@ -5836,7 +5836,6 @@
           const damageSource = dmgOpts?.attacker || (sourceNearPlayer ? player : null); // Explicit NPC attacker wins; ordinary player melee/ranged still resolves from its existing source position.
           amount *= window.ResourceSystem?.timedDebuffModifier?.(damageSource, 'outgoingDamage') ?? 1; // Enfeebled reduces the attacker's direct damage without altering target affliction buildup rules.
           if (c.isCompanion) amount *= window.CompanionResilience?.damageTakenMultiplier?.(c) ?? 1; // Thick Hide / Guardian Fury companion training (js/stable-companion-resilience.js).
-          else window.PlayerDowned?.noteTeamHit?.(c, dmgOpts); // Remembers player/companion hits so their kills count toward Second Wind; ranged hits focus the companion.
           if (!actorAttacker) { // The player's skill, potion and perk multipliers only scale the player's own hits.
             amount *= window.SkillSystem?.attackMultiplier?.() || 1;
             amount *= window.AlchemySystem?.getOutgoingDamageMultiplier?.() || 1;
@@ -5849,6 +5848,8 @@
         const resourceDamage = environmentalImpact ? { health: amount, footing: 0 } : hitResourceDamage(amount, dmgOpts);
         const impactMultiplier = environmentalImpact || actorAttacker ? 1 : (window.AlchemySystem?.getFootingDamageMultiplier?.() || 1) * (1 + (window.PerkSystem?.rank('combat', 'increaseFootingDamage') || 0) * 0.1); // Collision profiles are already authored at final strength.
         resourceDamage.footing *= impactMultiplier;
+        // Participation is credited only for a positive resolved attack, not a zero-strength hit.
+        if (!environmentalImpact && !c.isCompanion) window.PlayerDowned?.noteTeamHit?.(c, dmgOpts, resourceDamage.health > 0 || resourceDamage.footing > 0);
         const healthBeforeImpact = environmentalImpact ? Math.max(0, Number(c.health) || 0) : 0; // Used to report the actual pre-death Health loss back to the collision resolver.
         if (window.ResourceSystem) window.ResourceSystem.applyDamage(c, resourceDamage.health, dmgOpts || {});
         else c.health = Math.max(0, c.health - resourceDamage.health);
@@ -7420,7 +7421,7 @@
         opts.staminaRegenPerSec = c.maxStamina * 0.25;
         window.ResourceSystem?.tick(c, elapsed, opts);
         if (Number(c.health) <= 0) {
-          c._deathByAffliction = true; // Burn/bleed/poison tick: PlayerDowned.isTeamKill gives the player's earlier hit a longer credit window.
+          c._deathByAffliction = true; // Burn/bleed/poison tick: keep the death kind for diagnostics; participation is independent of the final damage source.
           transitionCreatureToDeath(c, c.x, c.y);
           return false;
         }
