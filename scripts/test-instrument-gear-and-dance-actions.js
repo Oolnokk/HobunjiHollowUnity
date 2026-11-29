@@ -76,6 +76,28 @@ const noop = () => {}; // Shared no-op for unrelated browser and UI callbacks.
   assert.equal(window.WorldActionInputClaims.hasClaim('action2'), false, 'stopping releases secondary-action ownership');
 }
 
+// The real social-wheel pointer selection must request Performance, not the host's default.
+{
+  const elements = new Map(); // Supplies the wheel and its overlay through the normal DOM API.
+  const calls = []; // Captures the committed instrument mode and wheel ownership.
+  function element() {
+    const children = [], handlers = {}; // Records actual sectors and their pointer listeners.
+    return { style:{}, dataset:{}, className:'', classList:{add:noop,remove:noop,toggle:noop},
+      setAttribute:noop, append(...nodes){children.push(...nodes);}, appendChild(node){children.push(node); if(node.id)elements.set(node.id,node);},
+      addEventListener(type,fn){handlers[type]=fn;}, handlers,
+      querySelectorAll(selector){return children.filter(node=>'.'+node.className===selector);},
+      getBoundingClientRect(){return {left:0,top:0,width:380,height:380};} };
+  }
+  const document = {readyState:'loading',addEventListener:noop,createElement:element,head:element(),body:element(),getElementById:id=>elements.get(id)||null};
+  const window = {THREE:{MathUtils:{degToRad:deg=>deg*Math.PI/180}},MusicMinigame:{beginPlayerSession(options){calls.push({mode:options.initialMode,open:window.SocialActionWheel.getDebug().open});return true;}}};
+  vm.runInNewContext(read('docs/js/social-action-wheel.js'),{window,document});
+  assert.equal(window.SocialActionWheel.open('test'),true);
+  elements.get('socialActionOverlay').handlers.pointermove({clientX:190,clientY:20,preventDefault:noop});
+  assert.equal(window.SocialActionWheel.getDebug().selectedAction,'instrument');
+  window.SocialActionWheel.close(true);
+  assert.deepEqual(calls,[{mode:'performance',open:false}],'social selection releases the wheel and directly requests Performance');
+}
+
 // Real NPC planner destinations must read each NPC's preference rather than copying stimulus metadata.
 {
   let stimulus = { id: 'player-dance', type: 'dance', area: 'town', x: 0, z: 0, radius: 9, strength: 1, danceStyle: 'side-step', armStyle: 'overhead-punch' }; // Swapped to simulate a different initiator.
@@ -113,7 +135,8 @@ const noop = () => {}; // Shared no-op for unrelated browser and UI callbacks.
 {
   const element = () => ({ classList: { add: noop, remove: noop, toggle: noop }, addEventListener: noop }); // Minimal overlay/frame DOM contract.
   const overlay = element(), frame = element(); // Real session toggles these two browser surfaces.
-  const window = { addEventListener: noop }; // Frame messages are irrelevant to session ownership.
+  const stoppedDances = []; // Verify successful starts release dance ownership.
+  const window = { addEventListener: noop, SocialActionWheel: { stopDance: reason => stoppedDances.push(reason) } }; // Frame messages are irrelevant to session ownership.
   let equipped = null; // Simulates the persistent gear slot being assigned by the player.
   vm.runInNewContext(read('docs/js/music-minigame.js'), {
     window, document: { getElementById: id => id === 'musicMinigameOverlay' ? overlay : id === 'musicMinigameFrame' ? frame : null, body: element() },
@@ -122,16 +145,30 @@ const noop = () => {}; // Shared no-op for unrelated browser and UI callbacks.
   window.MusicMinigame.init({ getEquippedInstrument: () => equipped, getCurrentArea: () => 'town', listInstrumentPerformers: () => [], showToast: noop });
   assert.equal(window.MusicMinigame.beginPlayerSession(), false);
   assert.equal(window.MusicMinigame.state, null);
+  assert.deepEqual(stoppedDances, [], 'rejected starts leave the prior dance alone');
   equipped = 'kurraya';
   window.MusicMinigame.beginPlayerSession();
   assert.equal(window.MusicMinigame.state.instrumentKey, 'kurraya');
   assert.equal(window.MusicMinigame.state.active, true);
-  assert.equal(window.MusicMinigame.state.instrumentMode,'puzzle','new sessions always open the timing-free five-note mode');
+  assert.equal(window.MusicMinigame.state.instrumentMode,'puzzle','unspecified sessions retain the existing puzzle default');
   assert.match(frame.src,/kurraya-puzzle\.html/);
   window.MusicMinigame.switchInstrumentMode('performance');
   assert.match(frame.src,/lyre-performance\.html/,'legacy performance engine remains available');
   window.MusicMinigame.close();
   assert.equal(window.MusicMinigame.state, null);
+  const loads = []; // Capture the actual iframe navigations during a fresh session.
+  Object.defineProperty(frame,'src',{set(value){loads.push(value);},get(){return loads[loads.length-1];}});
+  assert.equal(window.MusicMinigame.beginPlayerSession({initialMode:'performance'}), true);
+  assert.equal(window.MusicMinigame.state.instrumentMode, 'performance');
+  assert.equal(loads.length,1,'direct Performance start never loads the puzzle iframe');
+  assert.match(frame.src,/lyre-performance\.html/);
+  assert.equal(window.MusicMinigame.switchInstrumentMode('puzzle'), true);
+  assert.match(frame.src,/kurraya-puzzle\.html/);
+  window.MusicMinigame.close();
+  assert.equal(window.MusicMinigame.beginPlayerSession({initialMode:'puzzle'}), true);
+  assert.equal(window.MusicMinigame.state.instrumentMode, 'puzzle', 'new entry mode does not inherit the previous session');
+  window.MusicMinigame.close();
+  assert.deepEqual(stoppedDances, ['instrument','instrument','instrument']);
 }
 
 console.log('instrument gear, dance spin input and NPC preference behavior passed');

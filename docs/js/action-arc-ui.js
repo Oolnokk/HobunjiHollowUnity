@@ -131,7 +131,11 @@
     _openEntries('adventuring', [
       {id:'back',icon:'↩',label:'Back to Tools',onSelect:_openToolArc},
       ...available.map(entry=>({...entry,initial:entry.active || available.length===1})),
-    ]); // Only unlocked tools appear; new tools register without modifying farm-wheel order.
+      {id:'instrument',icon:'♫',label:'Play instrument',onSelect:()=>{
+        _clearArc(); // Remove the selector before the instrument claims gameplay input and camera ownership.
+        window.MusicMinigame?.beginPlayerSession?.({initialMode:'puzzle'});
+      }},
+    ]); // Instruments are a session action, not an adventuring equipment slot or unlock.
   }
 
   function _openAmmoArc() {
