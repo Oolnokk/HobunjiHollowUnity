@@ -319,6 +319,9 @@
     area = null;
     scanT = 0;
   }
+  function usesLateSkeeriPresentation() {
+    return lateSkeeriPresentation && !!area && (area==='map_i_dev_random_ruin' || window.SkeeriRuins?.active?.mapId===area); // Keep the ordinary tick as fallback in unrelated maps and standalone preview harnesses.
+  }
   function tick(dt, activeArea = deps?.getCurrentArea?.()) {
     if (!deps?.hostileObjects || !activeArea) return 0;
     const step = Math.max(0, Math.min(.25, Number(dt) || 0));
@@ -343,10 +346,11 @@
     }
     const camera = deps.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.()
       || deps.camera || null; // Real combat camera; no new renderer or global camera mutation.
+    const deferSkeeri=usesLateSkeeriPresentation(); // Evaluate map ownership once for this update.
     for (const [actor, state] of tracked) {
       if (isLootableSkeeriCorpse(actor,state)) {
         foldCorpse(actor); // Death uses the folded pose; the corpse owner rotates the whole group onto the ground.
-        if (!lateSkeeriPresentation) present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
+        if (!deferSkeeri) present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
         continue;
       }
       if (actor.stableRole === 'shoulderPet' || actor.health <= 0 || actor.areaId !== area || (!deps.hostileObjects.has(actor) && !deps.companionObjects?.has?.(actor))) {
@@ -356,7 +360,7 @@
       reconcileGroup(actor,state);
       state.renderDt = step; // Existing wildlife renderer cadence drives hatchling hops.
       if (!state.rig) mount(actor, state);
-      else if (!actor.isRuinSkeeri || !lateSkeeriPresentation) present(actor, state, camera);
+      else if (!actor.isRuinSkeeri || !deferSkeeri) present(actor, state, camera);
     }
     return tracked.size;
   }
@@ -372,7 +376,7 @@
       }
       if (state.rig && state.group?.parent && !actor._wildlifeVisualsReleased) present(actor,state,camera); // Re-hide native planes and restore individual colors before drawing.
     }
-  }, {phase:'pre-render',owner:'TzatzulLiveVisuals',when:()=>area==='map_i_dev_random_ruin' && tracked.size>0});
+  }, {phase:'pre-render',owner:'TzatzulLiveVisuals',when:()=>tracked.size>0 && usesLateSkeeriPresentation() && (deps?.getCurrentArea?.() ?? area)===area});
   function belongsToScene(node, scene) {
     for (let parent = node; parent; parent = parent.parent) if (parent === scene) return true;
     return false;
