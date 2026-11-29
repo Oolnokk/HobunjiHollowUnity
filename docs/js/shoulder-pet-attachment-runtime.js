@@ -166,9 +166,9 @@
       switch(record.source){
         case 'player-head-neck':
         case 'player-body-fallback-no-neck':
-          worldQuaternionWithoutReflection(neck?.isObject3D?neck:owner,out);break;
+          out.copy(worldQuaternionWithoutReflection(neck?.isObject3D?neck:owner,out));break;
         case 'player-body-neck-midpoint':
-          worldQuaternionWithoutReflection(owner,out).normalize();
+          out.copy(worldQuaternionWithoutReflection(owner,out)).normalize();
           if(neck?.isObject3D)out.slerp(worldQuaternionWithoutReflection(neck,finalFollowNeck).normalize(),SHOULDER_PET_BODY_NECK_BLEND).normalize();
           break;
         case 'world-aligned':out.identity();break;
@@ -179,7 +179,7 @@
         }
         case 'player-body':
         case 'player-body-fallback-no-skinned-frame':
-          worldQuaternionWithoutReflection(owner,out);break;
+          out.copy(worldQuaternionWithoutReflection(owner,out));break;
         default:return false;
       }
       if(record.inverted)out.invert();
