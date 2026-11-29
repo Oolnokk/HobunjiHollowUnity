@@ -14,6 +14,7 @@ const context = {
   console,
   performance: { now: () => nowMs },
   Date,
+  dispatchEvent() {}, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
 };
 context.window = context;
 context.globalThis = context;
@@ -296,5 +297,46 @@ toasts.length = 0;
 player.health = 0; PD.tryDown('damage');
 assert(toasts.some(message => /no ranged weapon/i.test(message)), 'no ranged weapon: the player is warned');
 PD.reset();
+
+
+// Exercise the real ResourceSystem: requested strength alone is not credit.
+function creditTarget(extra = {}) {
+  const actor = { id: 'resource-credit', health: 30, maxHealth: 30, stamina: 30, maxStamina: 30, footing: 30, maxFooting: 30, def: { hostile: true }, ...extra };
+  RS.initEntity(actor);
+  return actor;
+}
+const blocked = creditTarget();
+PD.noteTeamHit(blocked, { attacker: player }, false);
+context.RomanceFamily = { isProtectedFamilyChild: () => true };
+assert.equal(RS.applyDamage(blocked, 10, { attacker: player }), 0);
+assert.equal(PD.isTeamKill(blocked), false, 'rejected direct hit is not damage participation');
+delete context.RomanceFamily;
+RS.applyDamage(blocked, 0, { attacker: player });
+assert.equal(PD.isTeamKill(blocked), false, 'zero direct damage grants no credit');
+RS.applyDamage(blocked, .1, { attacker: player });
+assert.equal(PD.isTeamKill(blocked), true, 'one tenth Health damage is enough');
+const shielded = creditTarget();
+RS.addAffliction(shielded, 'resoluteHealth', 10);
+assert.equal(RS.applyDamage(shielded, 3, { attacker: player }), 0, 'enhanced Health absorbs the whole hit');
+assert.equal(PD.isTeamKill(shielded), true, 'consuming enhanced Health is real damage participation');
+const pureDot = creditTarget();
+RS.addAttackAffliction(pureDot, 'burningHealth', 3, { attacker: player });
+assert.equal(PD.isTeamKill(pureDot), true, 'source-tagged damaging affliction works even with no direct attack');
+PD.noteTeamHit(pureDot, { attacker: { id: 'omgurku' }, friendlyFire: true });
+assert.equal(PD.isTeamKill(pureDot), true);
+const ambient = creditTarget();
+RS.applyDamage(ambient, 1, { environmental: true });
+RS.applyDamage(ambient, 1, { attacker: null });
+RS.applyDamage(ambient, 1, { source: 'afflictionTick' });
+RS.addAttackAffliction(ambient, 'burningHealth', 3, { attacker: { id: 'npc' } });
+assert.equal(PD.isTeamKill(ambient), false, 'anonymous environmental, source-less ticks and NPC buildup cannot claim player credit');
+const playerBlast = creditTarget();
+RS.applyDamage(playerBlast, 1, { environmental: true, killCreditAttacker: player });
+assert.equal(PD.isTeamKill(playerBlast), true, 'explicit environmental attack ownership grants credit without changing damage options');
+const debuff = creditTarget();
+RS.addAttackAffliction(debuff, 'windedStamina', 3, { attacker: player });
+assert.equal(PD.isTeamKill(debuff), false, 'non-damaging status alone is not damage');
+RS.initEntity(pureDot);
+assert.equal(PD.isTeamKill(pureDot), false, 'fresh resource initialization clears prior lifetime participation');
 
 console.log('companion downed / second wind: all assertions passed');

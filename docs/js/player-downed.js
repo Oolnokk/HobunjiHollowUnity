@@ -33,6 +33,7 @@
   let hudKey = ''; // Last HUD text, binding, and percentages written, so idle frames make no DOM writes.
   let focusGuardsInstalled = false; // init() installs blur/visibility hold-cancel listeners exactly once.
   let lastEvent = null; // Diagnostics.
+  let lastKillDecision = null; // Mobile diagnostics: latest death evaluated for Second Wind.
   const teamParticipants = new WeakSet(); // Lifetime participation per creature instance; no retention after despawn or inheritance by a new spawn.
 
   function init(injected) {
@@ -142,23 +143,47 @@
     state.remainingS = Math.max(0, state.remainingS - CONFIG.hitPenaltySeconds);
   }
 
-  // The damage pipeline reports landed hits. Keep the recent-hit timestamp for
-  // AI engagement, but retain kill participation independently of other hits.
-  function noteTeamHit(target, dmgOpts, contributed = true) {
-    if (!target || target.isCompanion || target._deathTransitionStarted || dmgOpts?.environmentalImpact === true) return;
-    const local = window.ActorRegistry?.getLocalPlayer?.() || deps?.player; // This HUD/reward authority is local-player scoped.
-    if (!local) return;
-    const attacker = dmgOpts?.attacker;
-    const companionSource = attacker || (typeof dmgOpts?.fromCompanion === 'object' ? dmgOpts.fromCompanion : null); // Explicit attackers override legacy hints.
-    const owner = companionSource && (window.ActorRegistry?.ownerOf?.(companionSource) || companionSource.master || companionSource.owner);
-    const fromCompanion = companionSource
-      ? !companionSource.banditCompanion && (companionSource.isCompanion === true || (!attacker && companionSource === dmgOpts?.fromCompanion)) && (owner ? owner === local : dmgOpts?.friendlyFire !== true)
-      : dmgOpts?.fromCompanion === true && dmgOpts?.friendlyFire !== true;
-    const fromPlayer = attacker ? attacker === local : !dmgOpts?.fromCompanion && dmgOpts?.friendlyFire !== true && dmgOpts?.factionCombat !== true;
-    if (!fromCompanion && !fromPlayer) return;
+  // Explicit actors always win over legacy hints; only the old creature-hit
+  // entry point may infer an anonymous player attack. Ambient damage cannot.
+  function teamSource(target, opts, allowLegacy) {
+    const local = window.ActorRegistry?.getLocalPlayer?.() || deps?.player; // The reward/HUD authority is local-player scoped.
+    if (!target || !local || target === local || window.ActorRegistry?.isPlayer?.(target) ||
+        target.isCompanion || target._deathTransitionStarted || opts?.environmentalImpact === true) return null;
+    const attacker = opts?.killCreditAttacker || opts?.attacker; // Hazards may pass reward-only ownership without changing their combat semantics.
+    if (attacker === local) return 'player';
+    const companion = attacker || (typeof opts?.fromCompanion === 'object' ? opts.fromCompanion : null);
+    if (companion) {
+      if (companion.banditCompanion || companion.isCompanion !== true) return null;
+      const owner = window.ActorRegistry?.ownerOf?.(companion) || companion.master || companion.owner;
+      return (owner ? owner === local : opts?.friendlyFire !== true && opts?.factionCombat !== true) ? 'companion' : null;
+    }
+    if (opts?.environmental || opts?.friendlyFire || opts?.factionCombat ||
+        (opts && Object.hasOwn(opts, 'attacker'))) return null;
+    if (opts?.fromCompanion === true) return 'companion'; // Legacy companion-only hit hint.
+    return allowLegacy ? 'player' : null;
+  }
+
+  // AI keeps its recent-hit semantics, but progression only records an
+  // actual positive contribution from the resource or impact transaction.
+  function noteTeamHit(target, opts, contributed = true) {
+    const source = teamSource(target, opts, true);
+    if (!source) return;
     target._teamHitAt = now(); // Existing AI readers retain their original clock and recency semantics.
     if (contributed) teamParticipants.add(target);
-    if (state && dmgOpts?.ranged && fromPlayer && target.health > 0 && target.def?.hostile !== false) state.focus = target;
+    if (state && opts?.ranged && source === 'player' && target.health > 0 && target.def?.hostile !== false) state.focus = target;
+  }
+
+  function recordDamageContribution(target, opts, amount) {
+    if (!(Number.isFinite(amount) && amount > 0) || !teamSource(target, opts, opts?.killCreditLegacyAttack === true)) return false;
+    target._teamHitAt = now(); // Also covers source-tagged resource hits that bypass damageCreature.
+    teamParticipants.add(target);
+    return true;
+  }
+
+  function clearTeamParticipation(target) {
+    if (!target) return;
+    teamParticipants.delete(target); // Called only on fresh resource initialization, never on healing or another actor's hit.
+    delete target._teamHitAt;
   }
 
   // Shared credit lasts for the creature's life; the final damage source and
@@ -169,9 +194,11 @@
 
   // transitionCreatureToDeath calls this for every non-companion death.
   function noteKill(creature) {
-    if (!state || !creature || creature.isCompanion) return;
-    if (creature.def?.hostile === false) return; // Passive wildlife is not an enemy.
-    if (!isTeamKill(creature)) return;
+    if (!creature || creature.isCompanion) return;
+    const participated = isTeamKill(creature); // The same predicate is used for progression rewards.
+    const hostile = creature.def?.hostile !== false;
+    lastKillDecision = { target: creature.id || creature.def?.key || null, participated, hostile, downed: !!state, affliction: creature._deathByAffliction === true };
+    if (!state || !hostile || !participated) return;
     secondWind('kill');
   }
 
@@ -274,11 +301,13 @@
     secondWind,
     noteHitWhileDowned,
     noteTeamHit,
+    recordDamageContribution,
+    clearTeamParticipation,
     noteKill,
     isTeamKill, // Kill attribution shared with HobunjiActivityEvents.emitCreatureKilled (dates, likes).
     getFocusTarget,
     allowsAction,
     reset,
-    debugSnapshot: () => ({ downed: !!state, remainingS: state?.remainingS ?? 0, giveUpHeld: state?.giveUpHeld || false, giveUpHoldS: state?.giveUpHoldS ?? 0, focus: state?.focus?.id || null, lastEvent }),
+    debugSnapshot: () => ({ downed: !!state, remainingS: state?.remainingS ?? 0, giveUpHeld: state?.giveUpHeld || false, giveUpHoldS: state?.giveUpHoldS ?? 0, focus: state?.focus?.id || null, lastEvent, lastKillDecision }),
   });
 })();
