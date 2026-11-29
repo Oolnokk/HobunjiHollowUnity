@@ -2905,7 +2905,13 @@
       const processingFurnitureObjects = new Set(); // Used by reset and debug to track player-placed processing furniture.
       const interiorFurnitureObjects = []; // Tracks decorative furniture placed inside the house.
       const animalObjects = new Set(); // Tracks all live animal world objects for update loop and reset.
-      const companionObjects = new Set(); // Whistle-summoned companion creatures (0 or 1 active at a time).
+      const companionObjects = new Set(); // Physical ground companions and mounts; never contains a perched pet.
+      const shoulderPetObjects = new Set(); // Presentation-only stable attachments, separate from every gameplay target registry.
+      const visualCompanionObjects = { // Read-only combined view used by attachment, scene and diagnostic consumers.
+        *[Symbol.iterator]() { yield* companionObjects; yield* shoulderPetObjects; },
+        get size() { return companionObjects.size + shoulderPetObjects.size; },
+        has(actor) { return companionObjects.has(actor) || shoulderPetObjects.has(actor); },
+      };
 
       // Mount ride state/logic (toggleMount, updateMountRide,
       // updateMountedMovement, etc.) lives in js/mount-system.js
@@ -2921,6 +2927,7 @@
       window.HobunjiCacheAudit?.register('game.worldObjects (placed farm objects)', () => worldObjects.size);
       window.HobunjiCacheAudit?.register('game.animalObjects (live)', () => animalObjects.size);
       window.HobunjiCacheAudit?.register('game.companionObjects (live)', () => companionObjects.size);
+      window.HobunjiCacheAudit?.register('game.shoulderPetObjects (presentation only)', () => shoulderPetObjects.size);
       window.HobunjiCacheAudit?.register('game.hostileObjects (live)', () => hostileObjects.size);
       window.HobunjiCacheAudit?.register('game.corpseObjects (live)', () => corpseObjects.size);
 
@@ -5451,7 +5458,7 @@
         }
         creature.genotype = window.VoorgAssRegistration?.displayGenotypeFor?.(creatureKey, creature.genotype) ?? creature.genotype; // Old/wizard-spawned Voorg-Asses without genes still render their coat-colored default beard; no random reroll.
         window.__farmLog?.(`[size-render] ${creatureKey}: ${sizeScale.sizeClass} at ${Math.round(sizeScale.x * 100)}% × ${Math.round(sizeScale.y * 100)}%`, 'wildlife');
-        window.ResourceSystem?.initEntity(creature);
+        if (creature.stableRole !== 'shoulderPet') window.ResourceSystem?.initEntity(creature); // Perched pets need no resource pools or runtime combat clocks.
         if (!opts.streamVisuals) createCreatureVisuals(creature); // Companions, cinematic actors, and ordinary callers keep immediate construction.
         return creature;
       }
@@ -5514,11 +5521,13 @@
         // it stays flat on the ground and unaffected by the body's own
         // squash (pounce crouch) or the death ragdoll's flip rotation —
         // same reasoning as the player's own playerGroundShadow.
-        const groundShadow = makeCharacterGroundShadow(creatureKey + '_ground_shadow');
-        const shadowRadii = creatureGroundShadowRadii(def, sizeScale.x);
-        groundShadow.scale.set(shadowRadii.radiusX, 1, shadowRadii.radiusZ);
-        groundShadow.position.set(x / TILE, surfY + characterGroundShadowSurfaceOffset(), y / TILE);
-        targetScene.add(groundShadow);
+        const groundShadow = c.stableRole === 'shoulderPet' ? null : makeCharacterGroundShadow(creatureKey + '_ground_shadow'); // An attachment has no separate ground footprint.
+        if (groundShadow) {
+          const shadowRadii = creatureGroundShadowRadii(def, sizeScale.x);
+          groundShadow.scale.set(shadowRadii.radiusX, 1, shadowRadii.radiusZ);
+          groundShadow.position.set(x / TILE, surfY + characterGroundShadowSurfaceOffset(), y / TILE);
+          targetScene.add(groundShadow);
+        }
 
         c.avatarRef = avatarRef;
         if (pingdortShoulder) window.PingdortRegistration.attachShoulderRest(c, avatarRef, headRig);
@@ -5749,6 +5758,7 @@
       let lastMeleeHeightBlock = null; // Persistent mobile-readable record of the latest rejected cross-height weapon hit.
 
       function transitionCreatureToDeath(c, fromX = c?.x, fromY = c?.y) {
+        if (c?.stableRole === 'shoulderPet') return false; // A perched attachment cannot produce a corpse or loot.
         if (c?.combatTutorialTarget) { c.health = c.maxHealth; return false; } // Sparring partners never produce kills, corpses, or loot.
         if (!c || Number(c.health) > 0 || c._deathTransitionStarted) return false;
         if (window.CompanionDowned?.tryDown?.(c)) return false; // The player's animal companion is downed (js/companion-downed.js), never killed: no corpse, loot or removal.
@@ -5799,6 +5809,7 @@
       }
 
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
+        if (c?.stableRole === 'shoulderPet') return false; // Reject before hit effects, knockback, credit or resource transactions.
         if(c?.ruinSkeletonTheme==='kanthic'&&dmgOpts?.tag==='kanthic-plasm')return false; // Native plasm immunity.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Wall/furniture collision damage keeps death cleanup but is not a second attack.
         if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) return false; // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
@@ -6921,6 +6932,7 @@
       }
 
       function updateCreatureMesh(c, dt, aimAngle) {
+        const isPerched = c.stableRole === 'shoulderPet'; // Keeps attachment rendering but bypasses ground-creature combat presentation.
         if (c._wildlifeVisualsReleased) return; // Coarse logical wildlife has no presentation to update.
         const g = c.areaGrid || grid;
         const col = window.FormatUtils.clamp(Math.floor(c.x / TILE), 0, (c.areaCols || COLS) - 1);
@@ -6943,13 +6955,13 @@
         const birdLift = birdMotion?.companionLift(c, 'flight') || 0; // Hop lift is still composed at draw time.
         const surfY = knockbackVisualSurfaceY(c, ordinarySurfY) + birdLift;
         const grp = c.avatarRef.group;
-        window.BurningAfflictionVfx?.syncEntity?.(c, grp); // Burning Health presentation follows the same live creature group used by every avatar update.
+        if (!isPerched) window.BurningAfflictionVfx?.syncEntity?.(c, grp); // Burning Health presentation follows the same live creature group used by every avatar update.
         // scaleY (driven by attacks like Pounce, default 1) squashes the
         // sprite plane vertically around its own bottom edge rather than its
         // center — the target height keeps the creature's feet grounded at
         // surfY instead of sinking into the floor as it crouches.
         const scaleY = c.scaleY ?? 1;
-        const kickPoseHeld = window.VoorgAssRearKick?.isHoldingKickPose?.(c) === true; // A hoof impact hold freezes rendered motion, not just the underlying collision position.
+        const kickPoseHeld = !isPerched && window.VoorgAssRearKick?.isHoldingKickPose?.(c) === true; // A hoof impact hold freezes rendered motion, not just the underlying collision position.
         const vocalHeadNodDeg = kickPoseHeld ? 0 : (window.AnimalVocalizations?.headNodOffsetDeg?.(c) || 0); // Suppress additive head motion while the authored kick silhouette is held.
         c.avatarRef?.setHeadAdditiveRotation?.(vocalHeadNodDeg);
         const meleeLeapY = c._banditLungeHopCurrent || 0; // Used by pitched enemy lunges to raise the actual rendered body/hitbox volume.
@@ -7000,7 +7012,7 @@
         // its squash/height) so the shadow doesn't lead a fast-moving
         // creature or float with it during a pounce crouch.
         if (c.groundShadow) c.groundShadow.position.set(grp.position.x, ordinarySurfY + characterGroundShadowSurfaceOffset(), grp.position.z);
-        if (window.ResourceRings) {
+        if (!isPerched && c !== player && window.ResourceRings) {
           const ringRadius = window.FormatUtils.clamp((c.visualModelWidth || c.def.modelWidth || 2) * .34, .2, 2.6);
           const ringScene = c.scene || scene;
           // Only hostiles are ever a weapon auto-target (see findAutoTarget) —
@@ -7012,7 +7024,7 @@
           // that isn't really being auto-aimed.
           const isTarget = !c.isCompanion && c === findAutoTarget();
           const ringHud = window.ResourceRings.updateRingHud(c, ringScene, ringRadius, { isTarget });
-          ringHud.position.set(grp.position.x, ordinarySurfY + characterGroundShadowSurfaceOffset(), grp.position.z);
+          ringHud?.position.set(grp.position.x, ordinarySurfY + characterGroundShadowSurfaceOffset(), grp.position.z);
         }
 
         // def.aimAngleOffset is a fixed correction for a creature whose avatar
@@ -7088,6 +7100,7 @@
         const planeDelta = c.pngRot - c.groupRot;
         if (c.avatarRef.frontPlane) c.avatarRef.frontPlane.rotation.y = planeDelta + Math.PI / 2;
         if (c.avatarRef.backPlane)  c.avatarRef.backPlane.rotation.y  = planeDelta - Math.PI / 2;
+        if (isPerched) return; // No offscreen combat rig, ragdoll, attack telegraph or hit-flash work for an attachment.
         // Only bandits carry a legsPivot/legs pair (see buildBanditAvatar) --
         // every CREATURE_DB animal leaves both undefined, so this is a no-op
         // for them. legsPivot mirrors the planes' pngRot-derived rotation
@@ -7421,6 +7434,7 @@
       const { enemyAttackBusy, enemyCanSeeTarget, beginEnemySearch, updateEnemySearch, enemyAttackAlignment } = window.EnemySearchAI;
 
       function tickCreatureResources(c, dt, far = false) {
+        if (c?.stableRole === 'shoulderPet') return true; // Defensive: never run resource maintenance for a shoulder attachment.
         if (isWaterSurfaceAt(c.x, c.y, c.areaGrid || window.GridTileAccessors.getActiveGrid())) window.KnockbackCollisionImpact?.extinguishInWater?.(c);
         const interval = far ? FAR_CREATURE_RESOURCE_TICK_INTERVAL_S : CREATURE_RESOURCE_TICK_INTERVAL_S; // Selects the active or distant maintenance cadence.
         const step = Math.max(0, Number(dt) || 0); // Accumulates real elapsed simulation time between resource-system calls.
@@ -9093,20 +9107,23 @@
         let hasActiveShoulderPetForPlayer = false;
         let activeShoulderPetCompanion = null;
         let hasActiveCompanionForPlayer = false;
+        for (const c of shoulderPetObjects) {
+          if (c.health <= 0 || c.areaId !== currentArea || (c.master || player) !== player) continue;
+          hasActiveShoulderPetForPlayer = true; activeShoulderPetCompanion = c;
+        }
         for (const c of companionObjects) {
           if (c.health <= 0 || c.areaId !== currentArea || (c.master || player) !== player) continue;
-          if (c.stableRole === 'shoulderPet') { hasActiveShoulderPetForPlayer = true; activeShoulderPetCompanion = c; }
-          else if (c.stableRole === 'companion') hasActiveCompanionForPlayer = true;
+          if (c.stableRole === 'companion') hasActiveCompanionForPlayer = true;
         }
         setPlayerHatXray(false);
         updatePetLayering(hasActiveShoulderPetForPlayer, hasActiveShoulderPetForPlayer ? activeShoulderPetCompanion : null);
         if (!hasActiveCompanionForPlayer) updateAvatarDepthPriority(false);
         let playerIdleThisFrame; // Resolve shared idle state only if a non-combat companion needs it.
         const siccedThisFrame = hasActiveCompanionForPlayer ? window.EnchantmentSystem?.getCurrentSiccedTarget?.(currentArea) : null; // One mark scan for all owned companions.
-        for (const c of companionObjects) {
+        for (const c of visualCompanionObjects) {
           if (c.health <= 0) continue;
           if (c.areaId !== currentArea) continue;
-          if (c.tzatzulCapturedBy) {
+          if (c.stableRole !== 'shoulderPet' && c.tzatzulCapturedBy) {
             window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, 0, false, true); // A carrier owns height and position, not follower flight.
             updateCreatureMesh(c, dt, c.facing);
             updateCreatureAnimFrame(c, dt, false);
@@ -9583,7 +9600,7 @@
       // too would double it.
 
       function updateShoulderPetMeshPin() {
-        for (const c of companionObjects) {
+        for (const c of shoulderPetObjects) {
           if (c.health <= 0 || c.areaId !== currentArea || c.stableRole !== 'shoulderPet') continue;
           if ((c.master || player) !== player) continue; // playerMesh only ever represents the real player
           const perch = playerAttachmentAnchor('shoulderPerch');
@@ -9616,11 +9633,11 @@
       // needed so two masters (e.g. two whistle-bearing entities) syncing
       // independently don't clobber each other's pet.
       function despawnCompanions(master, role = null) {
-        for (const c of [...companionObjects]) {
+        for (const c of visualCompanionObjects) {
           if (master && c.master !== master) continue;
           if (role && c.stableRole !== role) continue;
           despawnCreature(c);
-          companionObjects.delete(c);
+          (c.stableRole === 'shoulderPet' ? shoulderPetObjects : companionObjects).delete(c);
         }
       }
 
@@ -9678,7 +9695,9 @@
             : null;
           const desired = stableCompanion || (whistle ? { ...whistle, stableId: `whistle:${whistle.id}` } : null); // stableId keys downed-companion state (js/companion-downed.js).
 
-          const existing = [...companionObjects].find(c => c.master === master && c.stableRole === role);
+          const roleObjects = role === 'shoulderPet' ? shoulderPetObjects : companionObjects; // The role selects its registry once, before spawn/despawn.
+          let existing = null; // Reused for the stable synchronization without building an array each frame.
+          for (const c of roleObjects) { if (c.master === master && c.stableRole === role) { existing = c; break; } }
           if (!desired) {
             if (existing) despawnCompanions(master, role);
             continue;
@@ -9687,6 +9706,7 @@
           // two differently-bred gar-wolves) still needs a respawn so the new
           // one's genotype actually renders.
           if (existing && existing.creatureKey === desired.creatureKey && existing.areaId === currentArea
+            && existing.stableId === desired.stableId // Identical coats must not hide a switch to a different stable pet.
             && JSON.stringify(existing.genotype || null) === JSON.stringify(desired.genotype || null)
             && (existing.swarmColor || null) === (desired.swarmColor || null)) continue;
           despawnCompanions(master, role);
@@ -9696,7 +9716,7 @@
             isCompanion: true, name: desired.name, homeX: spawnX, homeY: spawnY, state: 'idle', master, genotype: desired.genotype, swarmColor: desired.swarmColor, stableRole: role, stableId: desired.stableId,
           });
           if (companion) {
-            companionObjects.add(companion);
+            roleObjects.add(companion);
             if (role === 'companion') window.CompanionDowned?.onCompanionSpawned?.(companion); // A companion that was downed before an area change comes back down.
             window.__farmLog?.(`[companion] spawned ${role} ${desired.creatureKey} in ${currentArea}`, 'wildlife');
           }
@@ -10423,7 +10443,7 @@
         getActiveGrid: window.GridTileAccessors.getActiveGrid,
         getCurrentArea: () => currentArea,
         enterZone,
-        companionObjects,
+        companionObjects: visualCompanionObjects,
         hostileObjects,
         creatureCanEnterTile,
         CREATURE_DB,
@@ -16825,7 +16845,7 @@
         const residents = []; // Runtime-owned objects preserved across an editor-triggered scene rebuild.
         if (currentArea === areaId) residents.push(..._livePreviewRenderBundle());
         for (const walker of npcWalkers) if (normalizeNpcArea(walker.area) === normalizeNpcArea(areaId)) residents.push(walker.root);
-        for (const collection of [hostileObjects, companionObjects]) {
+        for (const collection of [hostileObjects, visualCompanionObjects]) {
           for (const creature of collection) {
             if ((creature.areaId || creature.zoneId) !== areaId) continue;
             residents.push(creature.avatarRef?.group, creature.groundShadow);
@@ -23397,7 +23417,7 @@
         getZoneScene: area => _zoneScenes.get(area),
         exteriorZones: EXTERIOR_ZONES,
         getPlayerTile: out => { out.x = player.x / TILE; out.z = player.y / TILE; return out; },
-        companionObjects, TILE,
+        companionObjects, TILE, // The owner's reveal target already covers its perched attachment.
         isShoulderSurf: () => activeCameraMode === SHOULDER_SURF_MODE,
         clamp: window.FormatUtils.clamp,
         settings: {
@@ -23948,7 +23968,7 @@
             const kind = hostile.isBandit && !hostile.isAmphibiousFishCorpse ? K.ENEMY : K.CREATURE;
             if (visit(kind, root, hostile, null)) return;
           }
-          for (const companion of companionObjects) {
+          for (const companion of visualCompanionObjects) {
             const root = companion?.avatarRef?.group;
             if (!here(companion, root)) continue;
             const role = companion.stableRole || companion.role;
@@ -30967,7 +30987,7 @@
 
       window.CinematicCameraRuntime?.init?.({
         getCurrentArea: () => currentArea,
-        getCompanionObjects: () => companionObjects,
+        getCompanionObjects: () => visualCompanionObjects,
         getPlayer: () => player,
         getNpcWalker: (npcId, areaId = currentArea) => npcWalkers.find(walker => walker.rec?.id === npcId && walker.area === areaId) || null,
         getNpcFacePosition: walker => {
@@ -31015,6 +31035,7 @@
         for (const walker of npcWalkers) yield walker.root;
         for (const actor of hostileObjects) yield actor.avatarRef?.group;
         for (const actor of companionObjects) yield actor.avatarRef?.group;
+        for (const actor of shoulderPetObjects) yield actor.avatarRef?.group;
         for (const actor of animalObjects) yield actor.avatarRef?.group;
         for (const actor of corpseObjects) yield actor.avatarRef?.group;
       }
@@ -31026,7 +31047,7 @@
         camera,
         playerMesh,
         toolHolder,
-        companionObjects,
+        companionObjects: visualCompanionObjects,
         npcWalkers,
         player,
         getActiveScene: window.GridTileAccessors.getActiveScene,
@@ -31103,6 +31124,8 @@
         TILE,
         hostileObjects,
         companionObjects,
+        shoulderPetObjects, // Dedicated read-only presentation consumers use this instead of combat targets.
+        visualCompanionObjects,
         getCurrentArea: () => currentArea,
         // Not used by Combat itself: window.Combat.deps doubles as the shared
         // world-state seam for modules that load after game.js. BanubuSnore
@@ -33350,6 +33373,7 @@
         player,
         hostileObjects,
         companionObjects,
+        shoulderPetObjects, // Only attachment diagnostics see perched pets, never physical hitboxes.
         npcWalkers,
         animalObjects,
         getCurrentArea: () => currentArea,

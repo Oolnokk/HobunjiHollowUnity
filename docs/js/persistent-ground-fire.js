@@ -268,7 +268,7 @@
       // Query once per patch, not once per burning tile. The extra tile covers snapped footprint edges.
       const nearby=deps?.getSplashEntities?.(area,patch.x*tile,patch.z*tile,(patch.radius+1.5)*tile)||[];
       for(const actor of nearby){
-        if(!actor||Number(actor.health)<=0||burned?.has(actor))continue;
+        if(!actor||actor.stableRole==='shoulderPet'||Number(actor.health)<=0||burned?.has(actor))continue;
         const cell=patch.cells.get(tileKey(actor.x/tile,actor.y/tile));
         if(!cell)continue;
         if(cell.source==='ruin-skeleton-lunge'&&actor.ruinSkeletonTheme==='hronal')continue;

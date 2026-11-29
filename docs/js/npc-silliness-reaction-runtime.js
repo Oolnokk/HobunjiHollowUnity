@@ -166,7 +166,7 @@
     const player = combat?.player; // Player ownership check prevents another actor's creature from matching the player's stable entry.
     const area = combat?.getCurrentArea?.(); // Current area filters hidden/off-map companions.
     if (!player) return null;
-    for (const actor of combat.companionObjects || []) {
+    for (const actor of (role === 'shoulderPet' ? combat.shoulderPetObjects || combat.companionObjects : combat.companionObjects) || []) {
       if (!actor || actor.health <= 0 || actor.stableRole !== role) continue;
       if ((actor.master || player) !== player) continue;
       if (area && actor.areaId && actor.areaId !== area) continue;

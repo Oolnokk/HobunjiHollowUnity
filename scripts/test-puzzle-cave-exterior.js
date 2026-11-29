@@ -209,7 +209,7 @@ assert(gameSource.includes('setScoreCharacterRootsProvider?.(scoreActorDepthRoot
   'the gameplay bootstrap must register the lazy live-character silhouette provider');
 assert(gameSource.includes('function* scoreActorDepthRoots()'), 'provider should yield roots without cloning collections');
 assert(gameSource.includes('for (const walker of npcWalkers) yield walker.root'),'live NPC walkers are masked');
-for(const group of ['hostileObjects','companionObjects','animalObjects','corpseObjects'])
+for(const group of ['hostileObjects','companionObjects','shoulderPetObjects','animalObjects','corpseObjects'])
   assert(gameSource.includes('for (const actor of '+group+') yield actor.avatarRef?.group'),
     `the silhouette provider must include the ${group} Set without copying it`);
 assert.match(read('docs/js/outline-render-performance.js'), /renderer\.clearDepth\(\)/,

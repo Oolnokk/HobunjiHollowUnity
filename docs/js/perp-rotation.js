@@ -235,7 +235,7 @@
     const sources = [
       [window._npcWalkers, 'npc'],
       [combatDeps?.hostileObjects, 'creature'],
-      [combatDeps?.companionObjects, 'companion'],
+      [combatDeps?.visualCompanionObjects || combatDeps?.companionObjects, 'companion'],
       [combatDeps?.animalObjects, 'farm-animal'],
       [farmAnimalObjects, 'farm-animal'],
       [combatDeps?.worldObjects, 'world-animal'],
