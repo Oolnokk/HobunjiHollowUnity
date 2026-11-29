@@ -49,3 +49,14 @@ target is lost or the weapon is put away. Do not add a second targeting path.
 
 Tests: `scripts/test-game-feel-and-ruin-tracker.js`, desktop lock-on section of
 `scripts/test-mobile-autotarget.js`.
+
+## Frame-time cap (`GameFeel.maxFrameDt`)
+
+`gameLoop` clamps each frame's `dt` (`Math.min(GameFeel.maxFrameDt(), elapsed)`), then `GameFeel.frameDt` applies hit-stop on top. The
+default cap is 40 ms: the world runs in real time down to 25 fps and in slow motion below it (about 63% speed at 15.9 fps, 26% at
+6.5 fps). `SimClock` is wall-clock, so below the cap combo, charge and stamina timers keep real time while movement and AI do not.
+
+`GameFeel.setMaxFrameDtMs(ms)` (25-250, stored as `hobunjiMaxFrameDtMs`, default removes the key) is a per-device lever, not a setting:
+a larger cap keeps the simulation real-time at lower frame rates but takes larger steps (thin-target tunnelling, coarser AI), which can
+only be judged by playing. Do not change the default without playtesting a fight at 10-20 fps. A fixed-step loop would first need
+`gameLoop` split into simulation and presentation (see `aaa-architecture-comparison.md`).

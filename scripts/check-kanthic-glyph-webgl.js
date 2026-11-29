@@ -10,7 +10,7 @@ const {chromium}=require('playwright');
     await page.setContent('<html><body></body></html>');
     await page.addScriptTag({path:require.resolve('three/build/three.min.js')});
     const source=fs.readFileSync('docs/js/cloud-forest-fog.js','utf8').replace('  function ordinaryBuildingInterior(area) {',
-      '  window.__glyphTest=(deps,paint)=>{lightingDeps=deps;drawUnifiedLightingOverlay=()=>{paint();unifiedLightingPaintRevision++;};window.WeatherFX.drawLightingOverlay=drawUnifiedLightingOverlay;};window.__drawLanternTest=()=>drawLanternMasksCompat(1);window.__useRealLighting=deps=>{lightingDeps=deps;window.WeatherFX.drawLightingOverlay=realTestOverlay;};\n  const realTestOverlay=drawUnifiedLightingOverlay;\n  function ordinaryBuildingInterior(area) {');
+      '  window.__glyphTest=(deps,paint)=>{lightingDeps=deps;drawUnifiedLightingOverlay=()=>{paint();unifiedLightingPaintRevision++;};window.WeatherFX.drawLightingOverlay=drawUnifiedLightingOverlay;};window.__drawLanternTest=()=>drawLanternMasksCompat(1);window.__setPiercingTestTuning=applyAtmosphereTuning;window.__useRealLighting=deps=>{lightingDeps=deps;window.WeatherFX.drawLightingOverlay=realTestOverlay;};\n  const realTestOverlay=drawUnifiedLightingOverlay;\n  function ordinaryBuildingInterior(area) {');
     await page.evaluate(()=>{window.WeatherFX={init(){}};window.DevRandomRuinLichThemes={activeTheme:()=>'kanthic'};window.RenderHooks={ORDER:{PLAYER_BODY_COMPOSER:800},register:hook=>{window.__kanthicPoseHook=hook;},isWorldFrameOpen:()=>!!window.__testWorldFrame};});
     await page.addScriptTag({content:source});
     await page.addScriptTag({path:require('node:path').resolve('docs/js/png-plane-outline-occluder.js')});
@@ -31,7 +31,8 @@ const {chromium}=require('playwright');
       const ctx=canvas.getContext('2d');let region='room:a';
       const bounds={ 'room:a':{minX:-2,maxX:0,minZ:-1,maxZ:2,minY:-2,maxY:2},'room:b':{minX:0,maxX:2,minZ:-1,maxZ:2,minY:-2,maxY:2}};
       window.RuinRoomSystem={activeGlyphRegion:()=>region,glyphRegionBounds:id=>bounds[id]};
-      window.__glyphTest({lctx:ctx,getCurrentArea:()=> 'map_i_dev_random_ruin',getSceneTransAlpha:()=>0},()=>{ctx.clearRect(0,0,1024,1024);ctx.fillStyle='rgba(0,0,0,.95)';ctx.fillRect(0,0,1024,1024);});
+      const fadeDeps={lctx:ctx,getCurrentArea:()=> 'map_i_dev_random_ruin',getSceneTransAlpha:()=>0}; // Move the test player without moving the rendered camera.
+      window.__glyphTest(fadeDeps,()=>{ctx.clearRect(0,0,1024,1024);ctx.fillStyle='rgba(0,0,0,.95)';ctx.fillRect(0,0,1024,1024);});
       const rt=new T.WebGLRenderTarget(128,128,{depthBuffer:true});
       let clock=1000;
       function frame(direct){
@@ -47,6 +48,30 @@ const {chromium}=require('playwright');
       }
       const a=frame(false),b=frame(true);region='room:b';const c=frame(false);
       region='room:a';obstacle.visible=false;const d=frame(false);
+      // The real renderer must fade individual wall fragments, not the mesh center.
+      window.RuinRopeGeometry={ROOM_LENGTH:8}; // A controlled 12-tile outer limit; production uses the actual generator's room length.
+      fadeDeps.TILE=1;fadeDeps.player={x:-1.5,y:0};fadeDeps.getPlayerWorldY=()=>-.5;
+      const fadeNear=frame(false);
+      fadeDeps.player.y=7.5;const fadeMiddle=frame(false);
+      const fadeDirect=frame(true);
+      fadeDeps.player.y=13;const fadeFar=frame(false);
+      fadeDeps.player.x=-12;fadeDeps.player.y=0;const fadeAcross=frame(false);
+      // Default fire is still bright outside the engraving radius; explicit opt-in fades both real particle types.
+      const fireAnchor=new T.Group();fireAnchor.position.set(-1.5,0,.2);scene.add(fireAnchor);
+      const flameSprite=new T.Sprite(new T.SpriteMaterial({color:0xff0000,transparent:true,depthWrite:false}));flameSprite.scale.set(.3,.3,1);fireAnchor.add(flameSprite);
+      const fireGeometry=new T.BufferGeometry();fireGeometry.setAttribute('position',new T.Float32BufferAttribute([1,0,0],3));
+      const flamePoints=new T.Points(fireGeometry,new T.PointsMaterial({color:0x0000ff,size:8,sizeAttenuation:false,transparent:true,depthWrite:false}));fireAnchor.add(flamePoints);
+      window.RuinMultifloorV50Style={lightSources:()=>[{active:true,flameAnchor:fireAnchor}]};
+      fadeDeps.player.x=-1.5;fadeDeps.player.y=13;
+      const fireUnrestricted=frame(false);
+      window.__setPiercingTestTuning({kanthicPiercing:{fire:{enabled:true,outerTiles:12,fullTiles:3}}});
+      const fireFar=frame(false);
+      fadeDeps.player.y=0;const fireNear=frame(false);
+      window.__setPiercingTestTuning({});delete window.RuinMultifloorV50Style;scene.remove(fireAnchor);
+      flameSprite.material.dispose();flamePoints.material.dispose();fireGeometry.dispose();
+      // The same source material must still work unmodified when the optional range is unavailable.
+      delete window.RuinRopeGeometry;delete fadeDeps.player;delete fadeDeps.TILE;delete fadeDeps.getPlayerWorldY;
+      const fadeRestored=frame(false);
       obstacle.visible=true;
       const actorTextureCanvas=document.createElement('canvas');actorTextureCanvas.width=actorTextureCanvas.height=16;
       const actorContext=actorTextureCanvas.getContext('2d');actorContext.fillStyle='#404040';actorContext.fillRect(0,0,8,16);
@@ -173,7 +198,7 @@ const {chromium}=require('playwright');
       }
       const composedGpu=composedSample(true),composedDom=composedSample(false);
       rt.dispose();renderer.dispose();
-      return {a,b,c,d,spriteTarget,spriteDirect,restored,voidTarget,voidDirect,cameraSamples,composedGpu,composedDom};
+      return {a,b,c,d,spriteTarget,spriteDirect,restored,voidTarget,voidDirect,cameraSamples,composedGpu,composedDom,fadeNear,fadeMiddle,fadeDirect,fadeFar,fadeAcross,fadeRestored,fireUnrestricted,fireFar,fireNear};
     });
     for(const x of [results.a,results.b]){
       assert(x.left[1]>150,'unoccluded active-room glyph is bright: '+JSON.stringify(x));
@@ -183,6 +208,19 @@ const {chromium}=require('playwright');
     }
     assert(results.c.left[1]<25&&results.c.right[1]>150,'switching rooms reverses only the occupied portion of the same panel');
     assert(results.d.covered[1]>150,'removing the occluder restores the actual hidden rune pixels');
+    const {fadeNear,fadeMiddle,fadeDirect,fadeFar,fadeAcross,fadeRestored}=results;
+    const range=fadeNear.diag.distanceFade;
+    assert.deepEqual(range.patterns,{enabled:true,active:true,fullTiles:3,outerTiles:12},'default range follows the rope room length');
+    assert.equal(range.fire.enabled,false,'fire piercing remains unrestricted by default');
+    assert(fadeNear.left[1]>150,'within three tiles, retain full authored brightness');
+    assert(Math.abs(fadeMiddle.left[1]-fadeNear.left[1]/2)<20,'linear midpoint retains half brightness: '+JSON.stringify(fadeMiddle));
+    assert(Math.abs(fadeDirect.left[1]-fadeMiddle.left[1])<8,'direct rendering uses the same fade');
+    assert(fadeFar.left[1]<25,'beyond the outer radius no glyph emission remains');
+    assert(fadeAcross.left[1]>fadeAcross.covered[1]+15,'different fragments of one wall fade independently: '+JSON.stringify(fadeAcross));
+    assert(fadeRestored.left[1]>150,'unconfigured replay keeps its original material and brightness');
+    assert(results.fireUnrestricted.left[0]>150&&results.fireUnrestricted.covered[2]>150,'default fire sprites and points retain their brightness beyond the pattern range');
+    assert(results.fireFar.left[0]<25&&results.fireFar.covered[2]<25,'opted-in fire sprites and points respect the cutoff');
+    assert(results.fireNear.left[0]>150&&results.fireNear.covered[2]>150,'configured fire retains full clarity within three tiles');
     for(const x of [results.spriteTarget,results.spriteDirect]){
       assert(x.spriteOpaque[1]<25,'opaque alpha-tested actor pixels block glyphs: '+JSON.stringify(x));
       assert(x.spriteTransparent[1]>150,'transparent actor texels retain visible wall glyphs: '+JSON.stringify(x));

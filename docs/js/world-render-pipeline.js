@@ -62,6 +62,7 @@
   const LAYERS = window.HobunjiRenderLayers || {};
   const SHELL_LAYER = LAYERS.SHELL_OUTLINE ?? 1;
   const TARGET_LAYER = LAYERS.TARGET_HIGHLIGHT ?? 2;
+  const PNG_OCCLUDER_LAYER = LAYERS.PNG_OCCLUDER ?? 4; // Only for AuxPassRootPrune's pass mask; png-plane-outline-occluder.js owns the pass.
   const SEAM_ID_LAYER = LAYERS.MATERIAL_SEAM_ID ?? 3;
 
   let deps = null; // Set by init(); tagging helpers below work before it.
@@ -594,6 +595,7 @@
     let screenInkBeforeAtmosphere = false; // Last-frame diagnostic for the pre-lighting ink path.
     let finishWorldText = null; // Owned by this frame; released even if a native draw throws.
     suspendScopes(scopeCtx, scopeRestores, captureTimings);
+    window.AuxPassRootPrune?.beginFrame?.(activeScene); // Round-robin layer-union revalidation for the depth/outline pass prune.
     try {
       worldFrame = hooks?.beginWorldFrame?.({ renderer, scene: activeScene, camera }) || null;
       // Frame-scoped whole-actor suppression; simulation still runs before and
@@ -806,7 +808,9 @@
     renderer.autoClearDepth = false;
     pass('pngDepth');
     const rpPngOccluderPerf = PerfProfiler?.begin('render: png occluder depth');
-    window.PngPlaneOutlineOccluder.renderDepth(activeScene);
+    const endPngPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << PNG_OCCLUDER_LAYER); // Static scenery holds no PNG avatars: skip its subtrees.
+    try { window.PngPlaneOutlineOccluder.renderDepth(activeScene); }
+    finally { endPngPrune?.(); }
     PerfProfiler?.end(rpPngOccluderPerf);
     pass('actorProbes');
     const actorProbePerf = PerfProfiler?.begin('render: actor occlusion probes');
@@ -819,13 +823,15 @@
       const rpShellPerf = PerfProfiler?.begin('render: shell outline');
       activeScene.overrideMaterial = shellOutlineMat;
       camera.layers.set(SHELL_LAYER);
+      const endShellPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << SHELL_LAYER); // Roots with no shell-tagged descendant.
       try { renderer.render(activeScene, camera); }
-      finally { camera.layers.enableAll(); activeScene.overrideMaterial = null; PerfProfiler?.end(rpShellPerf); }
+      finally { endShellPrune?.(); camera.layers.enableAll(); activeScene.overrideMaterial = null; PerfProfiler?.end(rpShellPerf); }
     } else if (generatedOutlineMode === 'screen') {
       pass('screenOutlineMask');
       const maskPerf = PerfProfiler?.begin('render: screen outline mask');
+      const endMaskPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << SHELL_LAYER); // Roots with no shell-tagged descendant.
       try { renderScreenOutlineMask(renderer, camera, activeScene); }
-      finally { PerfProfiler?.end(maskPerf); }
+      finally { endMaskPrune?.(); PerfProfiler?.end(maskPerf); }
     }
 
     if (targetMeshes.length > 0) {
@@ -1030,6 +1036,7 @@
     getOutlineRenderingConfig: () => JSON.parse(JSON.stringify(outlineRenderingConfig)),
     applyOutlineRenderingConfig,
     currentPass: () => currentPass,
+    frameCount: () => stats.frames, // Allocation-free world-frame counter (RenderQualityGovernor tells rendered frames from throttled ones).
     captureFrame,
     lastCapture: () => capture,
     snapshot: () => ({
