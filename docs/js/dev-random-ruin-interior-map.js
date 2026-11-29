@@ -584,7 +584,7 @@
       ruin.transitDoorStates.push(state);
       // No separate DynamicSurfaces blocker here: DevRandomRuinTileOccupancy reads state.open and folds this panel into the ruin's one aggregate gameplay blocker.
       ruin.controls.push({
-        kind:'transitDoor',object:door,promptRoot:door,range:1.9,touchIcon:'✋',priority:24,claimAction1:true,
+        kind:'transitDoor',object:door,promptRoot:door,focusBox:box,floorY:state.floorY,range:1.9,touchIcon:'✋',priority:24,claimAction1:true,
         available:()=>!window.RuinRoomSystem?.mounted?.(), // Active room doors open automatically; manual fallback stays usable in standalone V50 previews.
         label:()=>state.target>.5?'Close Hallway Door':'Open Hallway Door',
         onPress:()=>{
@@ -627,10 +627,12 @@
       }
       if(gated)continue;
       if(m.type==='stoneDoor'){
+        const panel=(m.root.children||[]).find(child=>child?.isMesh&&child.geometry)||m.root; // Capture the closed slab, not the subsequently animated root bounds.
+        const focusBox=boxFor(panel);
         m.root.userData.interactive3D=true;
         m.root.userData.devRuinInteractionType='stoneDoor';
         ruin.controls.push({
-          kind:'stoneDoor',object:m.root,promptRoot:m.root,range:1.9,touchIcon:'✋',priority:18,claimAction1:true,
+          kind:'stoneDoor',object:m.root,promptRoot:m.root,focusBox,floorY:focusBox?.min.y,range:1.9,touchIcon:'✋',priority:18,claimAction1:true,
           label:()=>m.lockReason?'Stone Door (Sealed)':m.target>.5?'Close Stone Door':'Open Stone Door',
           onPress:()=>{if(m.lockReason){deps.showToast?.(m.lockReason,false);return;}m.target=m.target>.5?0:1;},
         });
@@ -1231,6 +1233,12 @@
         ruin.specialBodyColor3 = bossBodyColor3; // Mobile dungeon diagnostics can compare wall glow against the eventual guardian portrait.
         ruin.lichColor = bossBodyColor3 || traditionWalls(theme,candidateSeed)?.ink || null; // Wing braziers burn in this lich's colour (named tomb: its exact wall-glow colour; others: their tradition's lich).
         if(!ruin.hachutu)window.FurniturePatternSurfaces?.decorateRuin?.(ruin.localeRoot, candidateSeed, specialDef ? { specialBoss:true, patternId:specialDef.glyph, ink:bossBodyColor3 } : traditionWalls(theme,candidateSeed)); // No Harlyao wall glyphs inside the Hachutu temple. // The same C hex colors both emissive wall motifs and the boss's dyed eyes.
+        if(theme==='kanthic'&&!ruin.hachutu&&rec.ceilingMesh){
+          const roof=rec.ceilingMesh; // Original V50 vestibule or standalone chamber roof lies outside the furniture locale root.
+          roof.userData.ruinCeilingPattern=true;
+          window.FurniturePatternSurfaces?.setRuinAwardTarget?.(roof,ruin.localeRoot);
+          window.FurniturePatternSurfaces?.decorateRuin?.(roof,candidateSeed,specialDef?{specialBoss:true,patternId:specialDef.glyph,ink:bossBodyColor3}:traditionWalls(theme,candidateSeed));
+        }
         generationMark('preparing-stone-age');
         if(stoneAgeRequested)await prepareStoneAgeScenery(ruin);
         generationMark('preparing-live-roots');
@@ -1841,8 +1849,20 @@
   }
 
   function shaftCreatureCanEnter(actor,wx,wz,walkingPath=false){
-    if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return true;
+    if(!ruin||deps.getCurrentArea?.()!==MAP_ID)return true;
     const x=wx/deps.TILE,z=wz/deps.TILE; // Convert game pixels to grid world coordinates.
+    if(actor?.isRuinSanctumBoss){
+      // Ordinary lich retreat/strafe and collision sidesteps must obey the same .32-tile body as knockback.
+      // Test the short path too, so a low-FPS step cannot skip a thin wall; pathfinding queries only test their destination.
+      const hasOrigin=!walkingPath&&Number.isFinite(actor.x)&&Number.isFinite(actor.y);
+      const fromX=hasOrigin?actor.x/deps.TILE:x,fromZ=hasOrigin?actor.y/deps.TILE:z;
+      const dx=x-fromX,dz=z-fromZ,steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.25)); // Bounded by the actual requested movement distance.
+      for(let i=1;i<=steps;i++){
+        const t=i/steps;
+        if(window.AreaFootprintBlockers?.blocksBox(MAP_ID,fromX+dx*t,fromZ+dz*t,.32))return false;
+      }
+    }
+    if(!ruin.shaftGrids?.size)return true;
     const floor=shaftActorFloor(actor,x,z,walkingPath?0:1);
     if(floor===null)return false;
     if(floor===undefined && actor && shaftAt(actor.x/deps.TILE,actor.y/deps.TILE,actor.shaftSupportY??actor?.surfaceYOverride?.()??0)){
@@ -2419,7 +2439,7 @@
   }
   window.DevRandomRuin=Object.freeze({isPlayerInShaft,getLichName:()=>ruin?.lichName||null,setDebugBadgeEnabled,getSeed:()=>ruin?.seed??null,getTitle:()=>ruin?arrivalTitle(ruin):'',getVestibuleRoots:()=>ruin?{stone:ruin.vestibuleStone||null,props:ruin.stoneAgeStats?.props||0,bindings:ruin.rootGrowthBindings?.length||0,rooted:!!ruin.rootedMechanisms,ms:ruin.vestibuleRootMs||0,error:ruin.vestibuleRootError||null}:null,generate,generateStoryVault,reroll:()=>ruin?.shaftTest?generateShaftTest():generate(randomSeed(),ruin?.singleRoomTrial?{singleRoomTrial:true,puzzleType:ruin.singleRoomTrial.mode==='weighted'?'weighted':ruin.singleRoomTrial.kind}:{hachutu:ruin?.hachutu===true,rootMechanisms:ruin?.rootedMechanisms===true,stoneAge:ruin?.stoneAgeRequested===true,composedTrial:ruin?.composedTrialForced===true?true:undefined}),clear:()=>{if(deps?.getCurrentArea?.()===MAP_ID)leaveRuin();else clearRuntime(true);},leave:leaveRuin,exitTo,getInteractionControls:()=>ruin?ruin.controls.filter(control=>control.kind!=='story-vault-pedestal'||window.DelversGuild?.vaultPhase?.()==='search').map(control=>({...control,range:Number.isFinite(Number(control.range))?Number(control.range):CONTROL_RANGE})):[],registerLabPushBlock,unregisterLabPushBlock,getNativeV50TestRuntime:()=>devModeEnabled()?ruin?.nativeV50Runtime||null:null, // Developer-mode-only diagnostic handle for Playwright to exercise the actual generated puzzle controls and stage gates; not a gameplay solver.
     setPuzzleLabStatus,excludeFloorShellArea,
-    getRuntimeContext:()=>ruin?{scene:ruin.scene,grid:ruin.grid,root:ruin.localeRoot,meta:ruin.meta,floorSet:ruin.floorSet,floorScope:SCOPE,ceilingY:ruin.ceilingY,spawn:{...ruin.spawn},cols:ruin.cols,rows:ruin.rows,sanctumMapSize:ruin.sanctumMapSize,sanctumPlan:ruin.sanctumPlan||null,
+    getRuntimeContext:()=>ruin?{scene:ruin.scene,grid:ruin.grid,root:ruin.localeRoot,meta:ruin.meta,floorSet:ruin.floorSet,floorScope:SCOPE,ceilingY:ruin.ceilingY,spawn:{...ruin.spawn},cols:ruin.cols,rows:ruin.rows,sanctumMapSize:ruin.sanctumMapSize,sanctumPlan:ruin.sanctumPlan||null,lichColor:ruin.lichColor||null, // Shared actual ruin magic color for the hood emission bake.
     shaftEntrance:ruin.compactVestibule?window.RuinShaftConnector?.entranceOutside?.(ruin.meta,{x:entryPadX,z:entryPadZ},RUIN_TILE_SCALE)||null:null,seed:ruin.seed,theme:ruin.theme,tier:ruin.tier||null,specialBoss:ruin.specialBoss,ruinName:ruin.ruinName,hachutu:!!ruin.hachutu,stoneAge:!!ruin.stoneAge,stoneAgeStats:ruin.stoneAgeStats||null,shaftHub:!!ruin.shaftHub,singleRoomTrial:ruin.singleRoomTrial||null,labFurniture:ruin.labFurniture,noLoot:ruin.noLoot===true,puzzleOptions:{...ruin.puzzleOptions}}:null,getPuzzleGenerationOptions:()=>readPuzzleGenerationOptions(),setPuzzleGenerationOptions:options=>savePuzzleGenerationOptions(options),getOccupancySnapshot:()=>ruin?.occupancy?.snapshot?.()||null,hasOccupancy:()=>!!ruin?.occupancy?.snapshot,debugPlayerCollision:()=>{ // Pixel Probe readout: the 3D voxel grid (not the footprint registry) is what snaps to whole tiles.
       if(!ruin||!deps?.player)return null;
       const x=deps.player.x/deps.TILE,z=deps.player.y/deps.TILE,grid=shaftAt(x,z,ruin.supportY);

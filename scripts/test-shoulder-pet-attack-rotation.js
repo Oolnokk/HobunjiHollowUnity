@@ -396,8 +396,17 @@ const runtime=win.ShoulderPetAttachmentRuntime.create({THREE,getOwnerMesh:()=>ow
 const parent={scale:new TestVector3(-2,3,.5),offset:new TestVector3(3,4,5),getWorldQuaternion(){return yaw(0);},updateWorldMatrix(){},
   localToWorld(v){return v.multiply(this.scale).add(this.offset);},
   worldToLocal(v){v.sub(this.offset);return v.set(v.x/this.scale.x,v.y/this.scale.y,v.z/this.scale.z);}};
+const cachedWorldPose = { position: new TestVector3(), quaternion: yaw(0), scale: new TestVector3() }; // r128 updates this cache only on a world-matrix refresh.
 const group={isObject3D:true,visible:true,parent,position:new TestVector3(),quaternion:yaw(0),scale:new TestVector3(.5,.75,1.2),userData:{},
-  updateWorldMatrix(){},updateMatrix(){},localToWorld(v){return parent.localToWorld(v.multiply(this.scale).applyQuaternion(this.quaternion).add(this.position));}};
+  updateWorldMatrix(){
+    cachedWorldPose.position.copy(this.position);
+    cachedWorldPose.quaternion.copy(this.quaternion);
+    cachedWorldPose.scale.copy(this.scale);
+  },
+  updateMatrix(){},
+  localToWorld(v){
+    return parent.localToWorld(v.multiply(cachedWorldPose.scale).applyQuaternion(cachedWorldPose.quaternion).add(cachedWorldPose.position));
+  }};
 const pet={avatarRef:{group}};
 const grip={localPosition:new TestVector3(.12,-.34,.05),rotationDeg:{y:-61}};
 const perch={sourcePixel:pixel,x:.3,y:.5,z:.1};
@@ -418,142 +427,74 @@ assert.ok(renderDebug.shoulderPerchPin.afterError<1e-9);
 assert.equal(undo.length,1);
 undo.pop()();
 closeness(group.position,composedPosition,'rollback restores the already composed transform, not the simulation root');
+closeness(group.localToWorld(grip.localPosition.clone()),
+  parent.localToWorld(grip.localPosition.clone().multiply(group.scale).applyQuaternion(composedRotation).add(composedPosition)),
+  'rollback restores the composed world transform immediately');
 group.position.copy(simPosition);group.quaternion.copy(simRotation);
+// A rigid owner can turn after the simulation pin without a neck or camera
+// zone. Preserve an unrelated composed delta when the source is stationary,
+// but apply the new owner reference exactly once when it actually changes.
+{
+  const originalOwnerQuaternion=owner.getWorldQuaternion;
+  const originalPosition=group.position.clone(),originalRotation=group.quaternion.clone();
+  owner.getWorldQuaternion=()=>yaw(40);
+  const u=[];
+  assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,renderDebug),true);
+  const expected=yaw(40).multiply(originalRotation);
+  closeness(new TestVector3(0,0,1).applyQuaternion(group.quaternion),new TestVector3(0,0,1).applyQuaternion(expected),'rigid fallback follows a late owner turn');
+  closeness(group.localToWorld(grip.localPosition.clone()),new TestVector3(10.25,3.25,0),'late rigid rotation preserves the authored grip');
+  while(u.length)u.pop()();
+  closeness(group.position,originalPosition,'rigid fallback position rollback');
+  assert.deepEqual(group.quaternion,originalRotation,'rigid fallback rotation rollback');
+  // The composer may already have propagated the same body rotation.
+  group.quaternion.copy(expected);
+  win.ShoulderPetAttachmentRuntime.repinForRender(group,u,renderDebug);
+  closeness(new TestVector3(0,0,1).applyQuaternion(group.quaternion),new TestVector3(0,0,1).applyQuaternion(expected),'late body turn is not doubled');
+  while(u.length)u.pop()();
+  group.quaternion.copy(originalRotation);
+  owner.getWorldQuaternion=originalOwnerQuaternion;
+}
 group.visible=false;
 assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,undo,renderDebug),false,'hidden pet does not incur a render pin');
 assert.equal(undo.length,0);
 const bridge=fs.readFileSync('docs/js/player-body-attachment-bridge.js','utf8');
-assert.match(bridge,/composer\.addPostHeadAimHook\?\.\(\(undo,renderDebug,camera\)/,'late correction is attached to the existing final pose transaction');
-assert.match(bridge,/for\(const root of shoulderPetsForFrame\(\)\)repin\(root,undo,renderDebug,camera\)/,'reuses active shoulder roots and the final draw camera');
+assert.match(bridge,/composer\.addPostHeadAimHook\?\.\(\(undo,renderDebug\)/,'late correction is attached to the existing final pose transaction');
+assert.match(bridge,/for\(const root of shoulderPetsForFrame\(\)\)repin\(root,undo,renderDebug\)/,'reuses active shoulder roots');
 console.log('cached source pixel, live skinning and render-only shoulder translation passed');
 
 
-// Local-Z broad-face tilt follows the live head only on the occupied side.
-const head={isObject3D:true,quaternion:new TestQuaternion(),getWorldPosition(v){return v.set(10,2,this.z);},z:0,updateWorldMatrix(){}};
-const headFollow=win.ShoulderPetAttachmentRuntime.create({THREE,getOwnerMesh:()=>owner,getOwnerNeckJoint:()=>head,
-  getRotationSource:()=> 'head',getInvertRotationSource:()=>false,getCancelRotationalOffset:()=>false});
-group.visible=true;
-const testHeadPitch=(pitch,side,inward=false)=>{
-  head.quaternion.setFromAxisAngle({x:1,y:0,z:0},degrees(pitch));
-  head.z=-side;
-  pet.__hobunjiShoulderFacingInward=inward;
-  return headFollow.solveSurfaceTransform(perch,grip,pet);
-};
-for(const pitch of [-25,25])for(const side of [-1,1])for(const inward of [false,true]){
-  const solved=testHeadPitch(pitch,side,inward);
-  assert.ok(Math.abs(solved.headPitch-degrees(pitch))<1e-9,'live head pitch');
-  assert.equal(Math.sign(solved.petHeadSide),side,'pet center selects side');
-  const up=new TestVector3(0,1,0).applyQuaternion(solved.worldQuaternion);
-  if(pitch*side>0){
-    assert.ok(Math.abs(solved.headSideLean)>.05,'toward pet engages tilt');
-    assert.equal(Math.sign(up.z),Math.sign(pitch),'same depth direction');
-    assert.ok(Math.abs(new TestVector3(0,0,1).applyQuaternion(solved.worldQuaternion).y)<1e-9,'long axis remains horizontal');
-  }else{
-    assert.equal(solved.headSideLean,0,'away leaves upright');
-    closeness(up,new TestVector3(0,1,0),'opposite side');
-  }
-  headFollow.applyFinalTransform(pet,solved);
-  closeness(group.localToWorld(grip.localPosition.clone()),solved.perchWorldPosition,'tilt preserves grip');
-}
-const initial=testHeadPitch(0,1);
-headFollow.applyFinalTransform(pet,initial);
-const originalQ=group.quaternion.clone(),originalP=group.position.clone();
-head.quaternion.setFromAxisAngle({x:1,y:0,z:0},degrees(25));
-const lateUndo=[];
-assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,lateUndo,renderDebug),true);
-assert.ok(Math.abs(renderDebug.shoulderPerchPin.headSideLeanDeg)>1,'late head pitch');
-assert.ok(new TestVector3(0,1,0).applyQuaternion(group.quaternion).z>0,'actual rendered broad face tips forward');
-closeness(group.localToWorld(grip.localPosition.clone()),initial.perchWorldPosition,'late grip remains pinned');
-while(lateUndo.length)lateUndo.pop()();
-closeness(group.position,originalP,'position rollback');
-assert.deepEqual(group.quaternion,originalQ,'rotation rollback');
-const tilted=testHeadPitch(25,1);
-headFollow.applyFinalTransform(pet,tilted);
-head.quaternion.setFromAxisAngle({x:1,y:0,z:0},degrees(-25));
-win.ShoulderPetAttachmentRuntime.repinForRender(group,lateUndo,renderDebug);
-assert.equal(renderDebug.shoulderPerchPin.headSideLeanDeg,0);
-closeness(new TestVector3(0,1,0).applyQuaternion(group.quaternion),new TestVector3(0,1,0),'prior tilt removed, not accumulated');
-while(lateUndo.length)lateUndo.pop()();
-console.log('directional broad-face head follow, observation reversal and late grip correction passed');
-
-
-// Passive yaw sign is derived from the physical head-to-pet vector, not
-// the observation pose or portrait flip flag. Same magnitudes in both poses.
-const passiveRig={currentYawDeg:0,targetYawDeg:0};
-pet.avatarRef.headRig=passiveRig;
-pet.avatarRef.updateHeadYaw=(yaw)=>{passiveRig.currentYawDeg=passiveRig.targetYawDeg=yaw;};
-pet.shoulderCuriosity={currentYawDeg:20};
-head.quaternion.setFromAxisAngle({x:0,y:1,z:0},0);
-const baseHeadPosition=head.getWorldPosition;
-for(const mirror of [false,true])for(const inward of [false,true])for(const side of [-1,1]){
-  flipped=mirror;pet.__hobunjiShoulderFacingInward=inward;
-  // Offset the owner head along the pet's actual local X axis, on either side.
-  const neutral=headFollow.solveSurfaceTransform(perch,grip,pet);
-  const right=new TestVector3(1,0,0).applyQuaternion(neutral.worldQuaternion);
-  const center=neutral.worldPosition;
-  head.getWorldPosition=v=>v.copy(center).sub(right.clone().multiply(new TestVector3(side,side,side)));
-  const solved=headFollow.solveSurfaceTransform(perch,grip,pet);
-  assert.equal(Math.sign(solved.passiveYaw.applied),side,'local sign follows actual owner-relative side');
-  assert.ok(Math.abs(solved.passiveYaw.applied-20*side)<1e-6,'existing curiosity magnitude retained');
-  // Positive local yaw turns +Z toward +X, so the turned nose points outward.
-  const nose=new TestVector3(0,0,1).applyQuaternion(new TestQuaternion().setFromAxisAngle({x:0,y:1,z:0},degrees(solved.passiveYaw.applied))).applyQuaternion(solved.worldQuaternion);
-  assert.ok(side*(nose.x*right.x+nose.z*right.z)>0,'world head turn is away');
-  headFollow.applyFinalTransform(pet,solved);
-  // Late pose moves the owner to the other side; do not show an inward frame.
-  head.getWorldPosition=v=>v.copy(center).add(right.clone().multiply(new TestVector3(side,side,side)));
-  const yawUndo=[];
-  win.ShoulderPetAttachmentRuntime.repinForRender(group,yawUndo,renderDebug);
-  assert.equal(passiveRig.currentYawDeg,0,'late side change clamps inward yaw to neutral');
-  while(yawUndo.length)yawUndo.pop()();
-  assert.equal(Math.sign(passiveRig.currentYawDeg),side,'render rollback restores simulation yaw');
-  head.getWorldPosition=baseHeadPosition;
-}
-flipped=false;delete pet.shoulderCuriosity;
-console.log('passive yaw: mirrored perch, both observation poses, both head sides and late clamp passed');
-
-// The final drawn head must stay clear even when the camera moved after simulation.
-new Function('window', fs.readFileSync('docs/js/shoulder-pet-deformation-envelope.js', 'utf8'))(win);
-const lateCamera = {};
-const cameraZone = { perps: [0, Math.PI], deadRad: degrees(27.5) };
-let renderBearing;
-const cameraGuard = win.ShoulderPetAttachmentRuntime.create({
+// The pre-retirement pose stays upright even when the carrier's head pitches.
+const head = { isObject3D: true, quaternion: new TestQuaternion(), updateWorldMatrix() {} };
+const headFollow = win.ShoulderPetAttachmentRuntime.create({
   THREE, getOwnerMesh: () => owner, getOwnerNeckJoint: () => head,
   getRotationSource: () => 'head', getInvertRotationSource: () => false, getCancelRotationalOffset: () => false,
-  getCameraDeadzone: (position, camera) => {
-    if (!camera) return null;
-    assert.equal(camera, lateCamera);
-    assert.ok(Number.isFinite(position.x));
-    cameraZone.perps[0] = renderBearing;
-    cameraZone.perps[1] = renderBearing + Math.PI;
-    return cameraZone;
-  },
 });
-for (const sign of [-1, 1]) {
-  group.scale.set(2, 1, 1);
-  const solved = cameraGuard.solveSurfaceTransform(perch, grip, pet);
-  cameraGuard.applyFinalTransform(pet, solved);
-  const bodyYaw = 2 * Math.atan2(solved.worldQuaternion.y, solved.worldQuaternion.w);
-  const simulatedQuaternion = group.quaternion.clone();
-  passiveRig.currentYawDeg = sign * 20;
-  passiveRig.targetYawDeg = sign * 24;
-  renderBearing = bodyYaw + sign * degrees(40);
-  const cameraUndo = [];
-  assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group, cameraUndo, renderDebug, lateCamera), true);
-  const expected = Math.atan(Math.tan(degrees(12.5)) / 2) / degrees(1);
-  assert.ok(Math.abs(passiveRig.currentYawDeg - sign * expected) < 1e-6, 'head stops at the projected deadzone edge');
-  assert.ok(renderDebug.shoulderPerchPin.headCameraMarginDeg > -1e-6, 'the displayed head clears the zone');
-  assert.deepEqual(group.quaternion, simulatedQuaternion, 'a safe body does not turn with the head');
-  closeness(group.localToWorld(grip.localPosition.clone()), solved.perchWorldPosition, 'camera clamp preserves grip');
-  while (cameraUndo.length) cameraUndo.pop()();
-  assert.equal(passiveRig.currentYawDeg, sign * 20, 'simulation yaw restored');
-  assert.equal(passiveRig.targetYawDeg, sign * 24, 'simulation target restored');
-
-  renderBearing = bodyYaw + sign * degrees(5);
-  win.ShoulderPetAttachmentRuntime.repinForRender(group, cameraUndo, renderDebug, lateCamera);
-  assert.ok(renderDebug.shoulderPerchPin.headCameraMarginDeg > -1e-6, 'late camera motion can also put the neutral body in the zone');
-  assert.ok(Math.abs(passiveRig.currentYawDeg) < 1e-6, 'an unsafe turn falls back to the readable neutral heading');
-  closeness(group.localToWorld(grip.localPosition.clone()), solved.perchWorldPosition, 'body correction also preserves grip');
-  while (cameraUndo.length) cameraUndo.pop()();
-  assert.deepEqual(group.quaternion, simulatedQuaternion, 'late body correction rolls back');
+group.visible = true;
+for (const pitch of [-25, 25]) for (const inward of [false, true]) {
+  head.quaternion.setFromAxisAngle({x: 1, y: 0, z: 0}, degrees(pitch));
+  pet.__hobunjiShoulderFacingInward = inward;
+  const solved = headFollow.solveSurfaceTransform(perch, grip, pet);
+  closeness(new TestVector3(0, 1, 0).applyQuaternion(solved.worldQuaternion), new TestVector3(0, 1, 0), 'carrier pitch leaves both observation poses upright');
+  headFollow.applyFinalTransform(pet, solved);
+  closeness(group.localToWorld(grip.localPosition.clone()), solved.perchWorldPosition, 'upright pet stays on the authored grip');
 }
-console.log('late camera deadzone uses projected head yaw, preserves the grip and rolls back');
+
+// The final draw follows the composed neck without re-solving clearance.
+{
+  for(const inward of [false,true]){
+    pet.__hobunjiShoulderFacingInward=inward;head.quaternion.copy(yaw(0));
+    const fitted=headFollow.solveSurfaceTransform(perch,grip,pet);
+    headFollow.applyFinalTransform(pet,fitted);
+    const prior=group.position.clone(),priorQ=group.quaternion.clone(),u=[],debug={};
+    head.quaternion.copy(yaw(42));
+    assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,debug),true);
+    assert.equal(debug.shoulderPerchPin.finalFollowSource, 'player-head-neck');
+    closeness(new TestVector3(0, 1, 0).applyQuaternion(group.quaternion), new TestVector3(0, 1, 0), 'rendered pet remains upright');
+    const expected=yaw(42).multiply(priorQ);
+    closeness(new TestVector3(0,0,1).applyQuaternion(group.quaternion),new TestVector3(0,0,1).applyQuaternion(expected),'final composed neck delta applied exactly once');
+    closeness(group.localToWorld(grip.localPosition.clone()),fitted.perchWorldPosition,'authored grip remains pinned');
+    while(u.length)u.pop()();
+    closeness(group.position,prior,'render pin rolls back position');assert.deepEqual(group.quaternion,priorQ);
+  }
+}
+console.log('same-frame neck follow, no positional blend and rollback passed');

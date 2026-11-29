@@ -181,7 +181,17 @@
     let stopped = false;
     let source = null;
     let send = null;
+    let currentVolume = clamp(finite(opts.volume, 1), 0, 2); // Latest owner volume also survives asynchronous buffer decoding.
     const handle = {
+      setVolume(value) {
+        if (stopped) return;
+        currentVolume = clamp(finite(value, currentVolume), 0, 2);
+        if (!send) return;
+        const param = send.send.gain; // Only the owned wet input changes; never alter the shared bus or its decay.
+        const gain = currentVolume * send.wet;
+        if (typeof param.setTargetAtTime === 'function') param.setTargetAtTime(gain, context.currentTime, 0.025);
+        else param.value = gain;
+      },
       stop() {
         if (stopped) return;
         stopped = true;
@@ -204,6 +214,7 @@
       source.playbackRate.value = clamp(finite(opts.playbackRate, 1), 0.25, 4);
       send = connectWetNode(context, source, opts);
       if (!send) { handle.stop(); return; }
+      send.send.gain.value = currentVolume * send.wet; // The first reflected sample uses the most recent volume, with no startup gain spike.
       source.onended = () => {
         if (stopped) return; // Cancelled wingbeats need no delayed cleanup timer; the shared bus already owns their tail.
         const tailMs = Math.ceil((send.profile.decayS + send.profile.preDelayMs / 1000 + 0.08) * 1000);

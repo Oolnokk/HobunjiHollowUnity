@@ -1,6 +1,6 @@
 // Canonical shoulder-pet grip/perch world transform and rendered-root pin.
 // Gameplay owns its update cadence and passes live dependencies through getters.
-// This module owns the pet root and the final direction of passive head yaw.
+// This module owns the pet root; the companion animation owns the head pose.
 //
 // Owner-generic: create() one instance per owner character with
 // getOwnerMesh/getOwnerNeckJoint (the player today; any NPC or enemy that
@@ -95,12 +95,12 @@
     return sample;
   }
 
-  function repinForRender(group,undo,renderDebug,camera) {
-    return renderPins.get(group)?.(undo,renderDebug,camera) || false;
+  function repinForRender(group,undo,renderDebug) {
+    return renderPins.get(group)?.(undo,renderDebug) || false;
   }
 
   function create({ THREE, getOwnerMesh, getOwnerNeckJoint, getPlayerMesh = getOwnerMesh, getPlayerNeckJoint = getOwnerNeckJoint,
-    getRotationSource, getInvertRotationSource, getCancelRotationalOffset, getOwnerPortraitMeshes, getCameraDeadzone } = {}) {
+    getRotationSource, getInvertRotationSource, getCancelRotationalOffset } = {}) {
     if (!THREE?.Quaternion || !THREE?.Vector3 || typeof getPlayerMesh !== 'function'
       || typeof getPlayerNeckJoint !== 'function' || typeof getRotationSource !== 'function'
       || typeof getInvertRotationSource !== 'function' || typeof getCancelRotationalOffset !== 'function') {
@@ -108,15 +108,13 @@
     }
 
     const samplePerch = createPerchSampler(THREE); // Same point sampler for simulation and the final composed draw.
-    const sampleHeadCenter = createPerchSampler(THREE); // Independent cached source landmark for the owner's actual painted head.
-    const sampledPerch = new THREE.Vector3(), renderPerch = new THREE.Vector3(), localTarget = new THREE.Vector3(), gripOffset = new THREE.Vector3();
-    const renderGrip = new THREE.Vector3(); // Actual world-space grip readback for the mobile diagnostic.
-    const rotationLimits = window.ShoulderPetRotationLimits?.create?.(THREE); // One prepared deformation-envelope solver per owner.
-    const cameraLimits = window.ShoulderPetDeformationEnvelope; // Reuse the silhouette solver's camera arc math for the final pose.
-    const radiansPerDegree = Math.PI / 180; // Converts between bone yaw in degrees and world yaw in radians.
+    const sampledPerch = new THREE.Vector3(); // Authored point sampled before simulation placement.
+    const renderPerch = new THREE.Vector3(), renderGrip = new THREE.Vector3(); // World-space render pin and readback.
+    const localTarget = new THREE.Vector3(), gripOffset = new THREE.Vector3(); // Parent-space grip correction.
+    const finalFollowFrame = new THREE.Quaternion(), finalFollowNeck = new THREE.Quaternion(); // Live owner rotation reference.
+    const radiansPerDegree = Math.PI / 180; // Converts the rendered heading for Pixel Probe.
     const SHOULDER_PET_BODY_NECK_BLEND = 0.5; // Equal quaternion midpoint between the player body and neck follow frames.
     const worldUp = new THREE.Vector3(0, 1, 0); // Axis for the upright pet's heading and observation turn.
-    const constraintOwnerFrame=new THREE.Quaternion(); // Reused owner-heading scratch for legacy owner-relative limits.
     function worldQuaternionWithoutReflection(node, out = new THREE.Quaternion()) {
       if (node?.isObject3D && node.quaternion) {
         const rigResolver = window.ProceduralLegAnimation?.worldQuaternionWithoutScale; // Reuse the leg solver's canonical scale-free world orientation when present.
@@ -135,12 +133,7 @@
     const ownerLateral = new THREE.Vector3(); // World-space lateral ray including the owner's actual reflection.
     const perchInOwnerSpace = new THREE.Vector3(); // Reads the live perch side after the source pixel follows the portrait flip.
     const ownerOrigin = new THREE.Vector3(); // Subtracted from the lateral point to obtain a direction.
-    const headRotation = new THREE.Quaternion(), leanRotation = new THREE.Quaternion(); // Head pose and corrective rotation, reused in both pins.
-    const renderedHeading = new THREE.Quaternion(), renderedLocalRotation = new THREE.Quaternion(); // Final render-only orientation and local conversion.
-    const inversePriorLean = new THREE.Quaternion(); // Removes simulation lean before resolving the final render pose.
-    const headUp = new THREE.Vector3(), headForward = new THREE.Vector3(), headOrigin = new THREE.Vector3(); // Live head basis and pivot.
-    const cardNormal = new THREE.Vector3(), petCenter = new THREE.Vector3(), broadSideAxis = new THREE.Vector3(0,0,1); // Animal YZ card tilts about its long Z axis.
-    let lastHeadPitch = 0, lastPetSide = 0; // Numeric diagnostics for the side gate and actual head motion.
+    const renderedHeading = new THREE.Quaternion(), renderedLocalRotation = new THREE.Quaternion(); // Render-only world and parent-local rotations.
     function keepHeadingUpright(rotation) {
       petHeading.set(0, 0, 1).applyQuaternion(rotation);
       if (Math.hypot(petHeading.x, petHeading.z) > 1e-6) {
@@ -149,6 +142,34 @@
       // When forward points straight up or down, use the horizontal right axis.
       petHeading.set(1, 0, 0).applyQuaternion(rotation);
       return rotation.setFromAxisAngle(worldUp, Math.atan2(-petHeading.z, petHeading.x));
+    }
+
+    // Resolve the same reference used by the simulation solve, but from the
+    // final composed owner pose. The stored relative yaw retains authored
+    // offsets and the observation half-turn.
+    function finalReference(record,neck,out) {
+      const owner=record.owner;
+      switch(record.source){
+        case 'player-head-neck':
+        case 'player-body-fallback-no-neck':
+          out.copy(worldQuaternionWithoutReflection(neck?.isObject3D?neck:owner,out));break;
+        case 'player-body-neck-midpoint':
+          out.copy(worldQuaternionWithoutReflection(owner,out)).normalize();
+          if(neck?.isObject3D)out.slerp(worldQuaternionWithoutReflection(neck,finalFollowNeck).normalize(),SHOULDER_PET_BODY_NECK_BLEND).normalize();
+          break;
+        case 'world-aligned':out.identity();break;
+        case 'player-authored-skinned-surface': {
+          const frame=window.PNGPlaneAvatar?.resolveSkinnedPixelWorldFrame?.(owner,record.pixel);
+          if(!frame?.quaternion)return false;
+          out.copy(frame.quaternion);break;
+        }
+        case 'player-body':
+        case 'player-body-fallback-no-skinned-frame':
+          out.copy(worldQuaternionWithoutReflection(owner,out));break;
+        default:return false;
+      }
+      if(record.inverted)out.invert();
+      keepHeadingUpright(out);return true;
     }
 
     function shoulderLateralHeading(owner, rotation) {
@@ -160,97 +181,6 @@
         / (Math.hypot(ownerLateral.x, ownerLateral.z) || 1);
     }
 
-    // The animal's flat side is its YZ plane. Local X is its normal:
-    // rotating about local Z (not X) tips the broad side forward/backward.
-    // Follow the head only on the side toward which its top actually moves.
-    // Use the current head frame, not camera facing, observation direction,
-    // or the neck's raw Euler sign (which changes under reflected parents).
-    function resolveHeadSideLean(heading, perch, grip, scale) {
-      lastHeadPitch=lastPetSide=0;
-      const neck=getPlayerNeckJoint();
-      if(!neck?.isObject3D || typeof neck.getWorldPosition!=='function' || !grip || !scale)return 0;
-      neck.updateWorldMatrix?.(true,false);
-      const rotation=worldQuaternionWithoutReflection(neck,headRotation);
-      headUp.set(0,1,0).applyQuaternion(rotation);
-      headForward.set(0,0,1).applyQuaternion(rotation);
-      const length=Math.hypot(headForward.x,headForward.z);
-      if(length<1e-6 || headUp.y<=1e-6)return 0; // No ambiguous upside-down or vertical head frame.
-      headForward.set(headForward.x/length,0,headForward.z/length);
-      const forwardLean=headUp.x*headForward.x+headUp.z*headForward.z;
-      const pitch=Math.atan2(forwardLean,headUp.y);
-      lastHeadPitch=pitch;
-      neck.getWorldPosition(headOrigin);
-      // The perch itself lies on the owner portrait, so its depth does not
-      // identify the occupied side. Use the actual off-center animal root
-      // implied by the grip, its live scale and the solved body heading.
-      petCenter.set(-grip.x*scale.x,-grip.y*scale.y,-grip.z*scale.z).applyQuaternion(heading).add(perch).sub(headOrigin);
-      const side=petCenter.x*headForward.x+petCenter.z*headForward.z;
-      lastPetSide=side;
-      if(side*forwardLean<=0 || Math.abs(side)<1e-5 || Math.abs(pitch)<1e-6)return 0;
-      // Project the head pitch onto the animal card's broad-side normal.
-      // Rz rotates its up vector toward -local X. Reversing the animal's
-      // observation yaw reverses the local sign, not the world lean.
-      cardNormal.set(1,0,0).applyQuaternion(heading);
-      const normalProjection=cardNormal.x*headForward.x+cardNormal.z*headForward.z;
-      return -Math.atan2(forwardLean*normalProjection,headUp.y);
-    }
-
-    function applyHeadSideLean(heading,perch,grip,scale) {
-      const lean=resolveHeadSideLean(heading,perch,grip,scale);
-      if(Math.abs(lean)>1e-6)heading.multiply(leanRotation.setFromAxisAngle(broadSideAxis,lean));
-      return lean;
-    }
-
-    const awayCenter=new THREE.Vector3(),awayDelta=new THREE.Vector3(); // World head center and hypothetical pet origin relative to it.
-    const awayBasis=new THREE.Quaternion(),awayRight=new THREE.Vector3(),awayForward=new THREE.Vector3(); // Local yaw axes at each resolved body heading.
-    let awayPerch=null,awayGrip=null,awayScale=null,awayReady=false; // Per-solve inputs; cleared after choosing a pose.
-    function prepareAway(owner,perch,grip,scale) {
-      awayReady=false;
-      if(!owner || !perch || !grip || !scale)return;
-      const root=window.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(owner);
-      const pixel=root?.userData?.neckRig?.headCentroidPx;
-      if(!pixel || !sampleHeadCenter(owner,pixel,awayCenter)){
-        const neck=getPlayerNeckJoint();
-        if(typeof neck?.getWorldPosition!=='function')return;
-        neck.updateWorldMatrix?.(true,false);neck.getWorldPosition(awayCenter);
-      }
-      awayPerch=perch;awayGrip=grip;awayScale=scale;awayReady=true;
-    }
-
-    function awayLimit(heading) {
-      if(!awayReady)return 0;
-      // Positive animal head yaw turns +Z toward +X. Use the actual world
-      // pet center (including its off-center grip) and the live head center.
-      // No fixed sign, portrait-flip flag, or inward/outward pose assumption.
-      awayDelta.set(-awayGrip.x*awayScale.x,-awayGrip.y*awayScale.y,-awayGrip.z*awayScale.z)
-        .applyQuaternion(heading).add(awayPerch).sub(awayCenter);
-      awayRight.set(1,0,0).applyQuaternion(heading);
-      awayForward.set(0,0,1).applyQuaternion(heading);
-      const rightLength=Math.hypot(awayRight.x,awayRight.z),forwardLength=Math.hypot(awayForward.x,awayForward.z);
-      if(rightLength<1e-6 || forwardLength<1e-6)return 0;
-      const side=(awayDelta.x*awayRight.x+awayDelta.z*awayRight.z)/rightLength;
-      const forward=(awayDelta.x*awayForward.x+awayDelta.z*awayForward.z)/forwardLength;
-      if(Math.abs(side)<1e-5)return 0; // No unique outward side; neutral is safe.
-      return Math.atan2(side,forward)*180/Math.PI;
-    }
-    function awayLimitAtYaw(yaw) {return awayLimit(awayBasis.setFromAxisAngle(worldUp,yaw));}
-    function signedAwayYaw(magnitude,limit) {return Math.sign(limit)*Math.min(Math.abs(magnitude),Math.abs(limit));}
-    function clampAwayYaw(yaw,limit) {return yaw*limit>0?signedAwayYaw(yaw,limit):0;}
-    function clampHeadCameraYaw(zone, bodyYaw, yaw, projection) {
-      // The horizontal projection of the head card's normal determines when it is edge-on.
-      // Scale and broad-face lean can amplify or reduce its apparent yaw.
-      if (!cameraLimits || !zone || !yaw || !(projection > 0)) return yaw;
-      const local = yaw * radiansPerDegree; // Bone yaw before root scale and lean.
-      const projected = Math.atan2(projection * Math.sin(local), Math.cos(local)) / radiansPerDegree; // World offset from the body heading.
-      const safe = cameraLimits.nearestHeadOutside(zone, bodyYaw, projected, Math.min(0, projected), Math.max(0, projected)); // Bound the solve to the original glance.
-      // Shorten the existing glance, so the camera correction cannot introduce an inward turn.
-      return safe === projected ? yaw : Math.atan2(Math.sin(safe * radiansPerDegree), projection * Math.cos(safe * radiansPerDegree)) / radiansPerDegree;
-    }
-    function applyHeadYaw(avatar,yaw) {
-      if(typeof avatar?.updateHeadYaw!=='function')return;
-      const rig=avatar.headRig;
-      if(!rig || Math.abs((Number(rig.currentYawDeg)||0)-yaw)>1e-6)avatar.updateHeadYaw(yaw,1000);
-    }
     function _shoulderPetSurfaceTransform(perch, grip, pet) {
       const playerMesh = getPlayerMesh(); // Live owner mesh, never a stale captured avatar.
       const playerNeckJoint = getPlayerNeckJoint(); // Live skinned neck after portrait rebuilds.
@@ -320,7 +250,7 @@
       const perchQuaternion = rotationQuaternion(perch.rotationDeg); // Authored shoulderPerch rotational correction.
       const inverseGripQuaternion = rotationQuaternion(grip.rotationDeg).invert(); // Authored inverse shoulderGrip rotational correction.
       const authoredRotationOffset = keepHeadingUpright(perchQuaternion.multiply(inverseGripQuaternion)); // Keep the authored facing correction on the horizontal plane.
-      const worldQuaternion = keepHeadingUpright(selectedRotationQuaternion.clone()); // Start with neutral heading; head-side lean is added after yaw constraints.
+      const worldQuaternion = keepHeadingUpright(selectedRotationQuaternion.clone()); // Owner pitch and roll move the perch while the pet stays upright.
       let authoredFacesInward = false; // Identifies which of the two authored half-turns points toward the carrier's midline.
       if (!s_cancelShoulderPetRotationalOffset) {
         worldQuaternion.multiply(authoredRotationOffset);
@@ -334,7 +264,7 @@
       if (shoulderFacingTurnDeg) worldQuaternion.multiply(SHOULDER_PET_HALF_TURN_QUATERNION);
       // Curiosity pitch/yaw is animated by the animal's head bones, not this shared root.
       // Keep the entire body and its off-center grip still between the two authored 180° observation poses.
-      const shoulderLeanDeg = 0; // Curiosity remains head-only; owner-head lean is separate.
+      const shoulderLeanDeg = 0; // Retain the neutral body lean in the attachment diagnostics.
       const perchScaleX = Number(perch.scale?.x) > 0 ? Number(perch.scale.x) : 1; // Explicit authored grip multiplier; the runtime never recalculates it from body dimensions.
       const perchScaleY = Number(perch.scale?.y) > 0 ? Number(perch.scale.y) : 1; // Matches the pet's rendered Y scale when solving its foot grip.
       const perchScaleZ = Number(perch.scale?.z) > 0 ? Number(perch.scale.z) : 1; // Matches the pet's rendered depth scale.
@@ -342,38 +272,6 @@
       const renderedScale = pet?.avatarRef?.group?.scale; // Actual THREE root scale, including the swapped width/depth axes and the current breath/squash multiplier.
       const useRenderedGrip = !!(rawGrip && renderedScale
         && Number.isFinite(renderedScale.x) && Number.isFinite(renderedScale.y) && Number.isFinite(renderedScale.z)); // Only fall back for old callers without a real avatar root.
-      const passive=pet?.shoulderCuriosity; // The game advances unsigned curiosity magnitude; this pin alone chooses its sign.
-      let passiveLimit=0,passiveRequested=0;
-      if(passive && useRenderedGrip){
-        prepareAway(playerMesh,perchWorldPosition,rawGrip,renderedScale);
-        passiveLimit=awayLimit(worldQuaternion);
-        passiveRequested=signedAwayYaw(Number(passive.currentYawDeg)||0,passiveLimit);
-        applyHeadYaw(pet.avatarRef,passiveRequested);
-      }
-      let geometryConstraint = null; // Live bone envelopes constrain the requested angles before composing the grip.
-      const cameraZone = getCameraDeadzone?.(perchWorldPosition); // Shared by the silhouette solve and the final leaned head.
-      if (rotationLimits && useRenderedGrip && typeof getOwnerPortraitMeshes === 'function') {
-        const ownerFrame=keepHeadingUpright(worldQuaternionWithoutReflection(playerMesh,constraintOwnerFrame));
-        geometryConstraint = rotationLimits?.constrain({
-          ownerMeshes: getOwnerPortraitMeshes(), pet, perch: perchWorldPosition, grip: rawGrip,
-          scale: renderedScale, quaternion: worldQuaternion,
-          ownerFrameYaw: 2*Math.atan2(ownerFrame.y,ownerFrame.w), perchSide: renderedPerchX,
-          passiveAwayLimit: passive && useRenderedGrip ? awayLimitAtYaw : null, // Candidate headings may reverse the allowed side.
-          cameraDeadzone: cameraZone,
-        });
-      }
-      lastHeadPitch=lastPetSide=0;
-      const headSideLean = useRenderedGrip ? applyHeadSideLean(worldQuaternion,perchWorldPosition,rawGrip,renderedScale) : 0; // One-sided broad-face lean, independent of the yaw collision solver.
-      if (useRenderedGrip && pet?.avatarRef?.headRig) {
-        let applied = Number(pet.avatarRef.headRig.currentYawDeg) || 0; // Starts with the geometry solver's chosen turn.
-        if (passive) {
-          passiveLimit = awayLimit(worldQuaternion);
-          applied = clampAwayYaw(applied, passiveLimit);
-        }
-        applyHeadYaw(pet.avatarRef, clampHeadCameraYaw(cameraZone, 2 * Math.atan2(worldQuaternion.y, worldQuaternion.w), applied,
-          renderedScale.x / (renderedScale.z * Math.cos(headSideLean))));
-      }
-      awayReady=false;awayPerch=awayGrip=awayScale=null;
       const gripWorldOffset = new THREE.Vector3(
         useRenderedGrip ? rawGrip.x * renderedScale.x : (grip.x || 0) * perchScaleX,
         useRenderedGrip ? rawGrip.y * renderedScale.y : (grip.y || 0) * perchScaleY,
@@ -397,9 +295,6 @@
         facingTowardPlayerCenter,
         shoulderFacingTurnDeg,
         shoulderLeanDeg, // Curiosity never tilts the root.
-        passiveYaw: passive ? {requested:passiveRequested,limit:passiveLimit,applied:Number(pet.avatarRef?.headRig?.currentYawDeg)||0} : null,
-        headSideLean, headPitch: lastHeadPitch, petHeadSide: lastPetSide, // Render hook refreshes these from the final composed head.
-        geometryConstraint, // Requested/applied angles and bounded candidate checks for Pixel Probe.
       };
     }
 
@@ -422,7 +317,6 @@
         : finalTransform.worldPosition.clone(); // Local root position whose conceptual shoulderGrip coincides with shoulderPerch.
       group.position.copy(localPosition);
       group.quaternion.copy(localQuaternion);
-      if(c.shoulderCuriosity && !finalTransform.gripLocalPosition)applyHeadYaw(c.avatarRef,0); // Unanchored legacy pets cannot prove an outward direction.
       // Solve in the actual parent space, including nonuniform/reflected parent
       // scale. World-space quaternion subtraction alone does not account for it.
       if(group.isObject3D && group.scale && finalTransform.gripLocalPosition && finalTransform.perchWorldPosition){
@@ -453,7 +347,7 @@
         ? alignedGripWorldPosition.distanceTo(finalTransform.perchWorldPosition)
         : null; // Pixel Probe now measures real world transform drift, including genotype scaling and breathing.
       group.userData.hobunjiShoulderPetAttachment = { // Mobile-visible Pixel Probe diagnostics for this final authoritative pin.
-        recentChange: fallbackPlayerMesh ? 'Legacy shoulder pet uses the upright owner heading.' : 'Head turns honor the live camera deadzone while the authored grip stays pinned.',
+        recentChange: fallbackPlayerMesh ? 'Legacy shoulder pet uses the upright owner heading.' : 'Upright observation poses and independent head glances use the authored grip.',
         rotationSource: finalTransform.rotationSource || finalTransform.faceRotationSource,
         positionSource: finalTransform.perchPositionSource,
         expectedWorldPosition: finalTransform.worldPosition.toArray(),
@@ -472,11 +366,6 @@
         shoulderFacingTurnDeg: Number(finalTransform.shoulderFacingTurnDeg) || 0,
         shoulderLeanDeg: Number(finalTransform.shoulderLeanDeg) || 0, // Legacy curiosity lean remains zero.
         spriteMirrored: false,
-        passiveYaw: finalTransform.passiveYaw || null, // Reports requested, permitted and applied local head yaw.
-        headSideLeanDeg: (Number(finalTransform.headSideLean)||0)*180/Math.PI, // Signed local-Z tilt of the broad face.
-        ownerHeadPitchDeg: (Number(finalTransform.headPitch)||0)*180/Math.PI,
-        petHeadSide: Number(finalTransform.petHeadSide)||0,
-        geometryConstraint: finalTransform.geometryConstraint || null, // Reports unavailable/no-safe-pose explicitly.
       };
       let canonicalPlaneRestored = group.userData.hobunjiShoulderSpriteCanonicalized === true;
       if (!canonicalPlaneRestored && finalTransform.perchWorldPosition) {
@@ -484,15 +373,13 @@
         if (canonicalPlaneRestored) group.userData.hobunjiShoulderSpriteCanonicalized = true; // One-time hot-reload cleanup; no per-frame avatar traversal now that shoulder sprites never mirror.
       }
       group.userData.hobunjiShoulderPetAttachment.canonicalPlaneRestored = canonicalPlaneRestored;
-      // The composer applies additional body and neck motion after simulation.
-      // Refresh the cheap directional head lean and translation after those
-      // changes; never rerun the geometry solver or animal animation here.
+      // Pin to the final composed owner pose in the existing frame transaction.
       if(group.isObject3D && finalTransform.gripLocalPosition && finalTransform.perchLocalPosition){
         let pin=renderPins.get(group);
-        if(!pin || pin.owner!==getPlayerMesh() || pin.sampler!==samplePerch){
+        if(!pin || pin.owner!==getPlayerMesh() || pin.sampler!==samplePerch || pin.record.pet!==c){
           const owner=getPlayerMesh();
-          const record={owner,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),lean:0,headPitch:0,side:0};
-          pin=(undo,renderDebug,camera)=>{
+          const record={owner,pet:c,grip:new THREE.Vector3(),pixel:null,local:new THREE.Vector3(),source:null,inverted:false,followYaw:0,referenceYaw:0,followReady:false};
+          pin=(undo,renderDebug)=>{
             if(group.visible===false || !group.parent || record.owner!==getPlayerMesh())return false;
             const target=samplePerch(record.owner,record.pixel,renderPerch);
             if(!target){
@@ -500,77 +387,54 @@
               record.owner.updateWorldMatrix?.(true,false);
               record.owner.localToWorld(renderPerch.copy(record.local));
             }
-            // The rendered group already includes the composer's pose. Strip
-            // the simulation-only lean, preserve its final heading, and apply
-            // the head's actual rendered pitch. One quaternion composition;
-            // no second silhouette solve or skeleton-wide update.
+            // Rebuild the solved relative heading against the final owner frame,
+            // including rigid avatars with no neck. The composer may already
+            // have rotated the root: use an absolute reference, not another delta.
+            group.updateWorldMatrix(true, false); // Three r128 reads the cached world matrix in localToWorld.
             group.localToWorld(renderGrip.copy(record.grip));
             const before=renderGrip.distanceTo(renderPerch);
-            let finalLean=record.lean,rotationChanged=false;
-            lastHeadPitch=record.headPitch;lastPetSide=record.side;
-            const neck=getPlayerNeckJoint(); // A live neck lets the render pose update broad-face lean.
-            const zone=getCameraDeadzone?.(renderPerch,camera); // The actual drawn camera and perch may have moved since simulation.
-            const heading=worldQuaternionWithoutReflection(group,renderedHeading); // Reuse for body and head checks.
-            let bodyYaw=0; // Filled from the final upright heading before lean is reapplied.
-            if (zone || (neck?.isObject3D && typeof neck.getWorldPosition==='function')) {
-              if(Math.abs(record.lean)>1e-6)heading.multiply(inversePriorLean.setFromAxisAngle(broadSideAxis,-record.lean));
-              keepHeadingUpright(heading);
-              bodyYaw=2*Math.atan2(heading.y,heading.w);
-              if (zone && cameraLimits) {
-                // Restore a readable body heading only if late composition put the neutral card inside the zone.
-                const correction=cameraLimits.nearestHeadOutside(zone,bodyYaw,0,-180,180); // Zero when the neutral card is already clear.
-                if (correction) {
-                  bodyYaw+=correction*radiansPerDegree;
-                  heading.setFromAxisAngle(worldUp,bodyYaw);
-                }
-              }
-              finalLean=applyHeadSideLean(heading,renderPerch,record.grip,group.scale);
-              renderedLocalRotation.copy(worldQuaternionWithoutReflection(group.parent,renderedLocalRotation)).invert().multiply(heading);
+            let rotationChanged=false;
+            const neck=getPlayerNeckJoint(); // The final owner frame may have been composed after the simulation pin.
+            const heading=worldQuaternionWithoutReflection(group,renderedHeading); // Preserve the composed heading when the reference is unchanged.
+            const hasFinalFrame=record.followReady && finalReference(record,neck,finalFollowFrame);
+            const finalYaw=hasFinalFrame?2*Math.atan2(finalFollowFrame.y,finalFollowFrame.w):record.referenceYaw;
+            const referenceDelta=finalYaw-record.referenceYaw;
+            // A rigid fallback with an unchanged body reference may still have an
+            // intentional composer-only root pose. Do not erase it just to repin.
+            // A real head-follow frame remains authoritative even if the body
+            // moved while the neck counter-rotated to keep its world heading.
+            const followsFinalFrame=hasFinalFrame && (record.source==='player-head-neck' || record.source==='player-body-neck-midpoint' ||
+              Math.abs(Math.atan2(Math.sin(referenceDelta),Math.cos(referenceDelta)))>1e-8);
+            if (followsFinalFrame) {
+              heading.setFromAxisAngle(worldUp,finalYaw+record.followYaw);
+              renderedLocalRotation.copy(worldQuaternionWithoutReflection(group.parent,renderedLocalRotation)).invert().multiply(heading).normalize();
               const current=group.quaternion;
               const dot=Math.abs(current.x*renderedLocalRotation.x+current.y*renderedLocalRotation.y+current.z*renderedLocalRotation.z+current.w*renderedLocalRotation.w);
               rotationChanged=dot<1-1e-12;
-              if(rotationChanged){
-                const old=current.clone(); // Transaction-specific rollback, even for nested renders.
-                undo.push(()=>{group.quaternion.copy(old);group.updateMatrix?.();});
-                current.copy(renderedLocalRotation);
-              }
-            }
-            let renderAwayLimit=null,renderHeadYaw=null,headCameraMarginDeg=null;
-            if((c.shoulderCuriosity || zone) && c.avatarRef?.headRig && typeof c.avatarRef.updateHeadYaw==='function'){
-              if (c.shoulderCuriosity) {
-                prepareAway(record.owner,renderPerch,record.grip,group.scale);
-                renderAwayLimit=awayLimit(heading);
-                awayReady=false;awayPerch=awayGrip=awayScale=null;
-              }
-              const avatar=c.avatarRef,rig=avatar.headRig,oldYaw=Number(rig.currentYawDeg)||0,oldTarget=rig.targetYawDeg;
-              const projection=group.scale.x/(group.scale.z*Math.cos(finalLean)); // Root transform's horizontal projection of head-card yaw.
-              const allowed=renderAwayLimit===null?oldYaw:clampAwayYaw(oldYaw,renderAwayLimit);
-              renderHeadYaw=clampHeadCameraYaw(zone,bodyYaw,allowed,projection);
-              if(Math.abs(renderHeadYaw-oldYaw)>1e-6){
-                undo.push(()=>{applyHeadYaw(avatar,oldYaw);rig.targetYawDeg=oldTarget;});
-                applyHeadYaw(avatar,renderHeadYaw);
-              }
-              if (zone && cameraLimits) {
-                const yaw=renderHeadYaw*radiansPerDegree; // Actual displayed yaw used for the mobile probe.
-                headCameraMarginDeg=cameraLimits.zoneMargin(zone,bodyYaw+Math.atan2(projection*Math.sin(yaw),Math.cos(yaw)))/radiansPerDegree;
-              }
             }
             localTarget.copy(renderPerch);group.parent.worldToLocal(localTarget);
-            gripOffset.copy(record.grip).multiply(group.scale).applyQuaternion(group.quaternion);
+            gripOffset.copy(record.grip).multiply(group.scale)
+              .applyQuaternion(rotationChanged ? renderedLocalRotation : group.quaternion);
             localTarget.sub(gripOffset);
             const changed=group.position.distanceTo(localTarget)>1e-9;
-            if(changed){
-              const {x,y,z}=group.position; // Each transaction owns its own rollback, including nested diagnostic renders.
-              undo.push(()=>{group.position.set(x,y,z);group.updateMatrix?.();});
-              group.position.copy(localTarget);group.updateMatrix?.();
+            if (changed || rotationChanged) {
+              const { x, y, z } = group.position; // Local pose before this render correction.
+              const oldRotation = rotationChanged ? group.quaternion.clone() : null; // Restore the pre-pin orientation when it changed.
+              undo.push(() => {
+                group.position.set(x, y, z);
+                if (oldRotation) group.quaternion.copy(oldRotation);
+                group.updateWorldMatrix(false, false);
+              });
+              if (changed) group.position.copy(localTarget);
+              if (rotationChanged) group.quaternion.copy(renderedLocalRotation);
+              group.updateWorldMatrix(false, false); // Refresh only this root, before the renderer or diagnostics read it.
+              group.localToWorld(renderGrip.copy(record.grip));
             }
-            if(changed || rotationChanged){group.updateMatrix?.();group.localToWorld(renderGrip.copy(record.grip));}
             const debug=group.userData.hobunjiShoulderPetAttachment;
             if(debug){
               debug.renderPin={source:target?'live-skinned-pixel':'local-fallback',beforeError:before,afterError:renderGrip.distanceTo(renderPerch),
                 perch:renderPerch.toArray(),grip:renderGrip.toArray(),corrected:changed || rotationChanged,
-                headSideLeanDeg:finalLean*180/Math.PI,ownerHeadPitchDeg:lastHeadPitch*180/Math.PI,petHeadSide:lastPetSide,
-                passiveAwayLimitDeg:renderAwayLimit,passiveHeadYawDeg:renderHeadYaw,headCameraMarginDeg};
+                finalFollowSource:record.source,finalFollowYawDeg:2*Math.atan2(heading.y,heading.w)/radiansPerDegree};
               if(renderDebug)renderDebug.shoulderPerchPin=debug.renderPin;
             }
             return true;
@@ -579,8 +443,17 @@
         }
         pin.record.grip.copy(finalTransform.gripLocalPosition);
         pin.record.pixel=finalTransform.perchSourcePixel;
-        pin.record.lean=Number(finalTransform.headSideLean)||0;
-        pin.record.headPitch=Number(finalTransform.headPitch)||0;pin.record.side=Number(finalTransform.petHeadSide)||0;
+        pin.record.source=finalTransform.rotationSource;
+        pin.record.inverted=!!finalTransform.rotationSourceInverted;
+        pin.record.followReady=!!finalTransform.rotationFrameWorldQuaternion;
+        if(pin.record.followReady){
+          // The relative yaw includes the original authored offset and observation pose.
+          keepHeadingUpright(finalFollowFrame.copy(finalTransform.rotationFrameWorldQuaternion));
+          keepHeadingUpright(renderedHeading.copy(worldQuaternion));
+          pin.record.referenceYaw=2*Math.atan2(finalFollowFrame.y,finalFollowFrame.w);
+          const delta=2*Math.atan2(renderedHeading.y,renderedHeading.w)-pin.record.referenceYaw;
+          pin.record.followYaw=Math.atan2(Math.sin(delta),Math.cos(delta));
+        }
         const p=finalTransform.perchLocalPosition;
         pin.record.local.set(p.x||0,p.y||0,p.z||0);
       }else renderPins.delete(group);

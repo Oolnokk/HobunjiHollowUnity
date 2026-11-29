@@ -1296,10 +1296,14 @@
       item:d?.getActiveInventoryItem?.()?.key ?? null,
     };
   }
+  function stowEquipmentForCarry() {
+    if (window.MusicMinigame?.state?.active) window.MusicMinigame.close?.(); // Release instrument grips and the music action lock before claiming both hands.
+    window.ActionArcUI?.stowForCarry?.();
+  }
   function pickUp(cask) {
     if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area())return false;
     // The contextual Tool Select press stows whatever is held automatically.
-    window.ActionArcUI?.stowForCarry?.();
+    stowEquipmentForCarry();
     held=cask;cask.carried=true;
     alignHeldVase(cask);
     setHeldRearXray(cask);
@@ -1340,7 +1344,7 @@
   }
   function takeFromBack(){
     if(held||!backCarried||backCarried.exploded||backCarried.mapId!==area())return false;
-    window.ActionArcUI?.stowForCarry?.();
+    stowEquipmentForCarry();
     const burden=backCarried;
     backCarried=null;held=burden;
     alignHeldVase(burden);
@@ -1475,7 +1479,7 @@
   }
   function retrievePlacedBurden(burden, anchor) {
     if (!burden || burden.exploded || !burden.plinthAttached || burden.group?.parent !== anchor || held || burden.mapId !== area()) return false;
-    window.ActionArcUI?.stowForCarry?.();
+    stowEquipmentForCarry();
     held = burden;
     burden.carried = true;
     burden.plinthAttached = false;
@@ -2278,11 +2282,14 @@
       const damage=Math.max(minimumDamage,blastDamage*(1-.55*dist/radius));
       const effects=options.afflictionBonuses||{bleedingHealth:.24,bruisedHealth:.18,woundedStamina:.22,shatteredStamina:.20};
       const reason=String(options.reason||'Shattercask blast');
-      const opts={tag:options.tag||'blunt',environmental:true,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)};
+      const opts={tag:options.tag||'blunt',environmental:true,killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)}; // Attribution is reward-only; blast combat modifiers stay environmental.
       if(actor===players)d?.damagePlayer?.(damage,x*t,z*t,knockback,opts);
       else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
-      if(Number(options.burningHealth)>0)window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth));
+      if(Number(options.burningHealth)>0){
+        const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth)); // Actual successful buildup, not requested fire strength.
+        window.PlayerDowned?.recordDamageContribution?.(actor,opts,added);
+      }
       const footingLoss=options.footingDamage!==undefined
         ?Math.max(0,Number(options.footingDamage)*(1-dist/radius))
         :Math.max(8,24*(1-dist/radius)); // Preserve Shattercask's original minimum Footing loss unless a new blast explicitly overrides it.
@@ -2424,14 +2431,16 @@
     else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
+    const killCreditAttacker=attribution?.rootId?deps()?.player:attacker?.isCompanion?attacker:null; // Reward ownership of direct blast, chain and fire; flaskmaster remains a separate player-only modifier.
     applyBlast(cask.mapId,x,z,{radius:RADIUS*flaskmasterRadius,damage:DAMAGE*flaskmasterPower,
       minimumDamage:8*flaskmasterPower,footingDamageScale:flaskmasterPower,
+      killCreditAttacker,
       ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26}:{})});
     if(isFlame)window.PersistentGroundFire?.ignite?.({area:cask.mapId,x,z,y:baseHeight(Math.floor(x),Math.floor(z)),
-      radius:2.3,seconds:12,source:'flameShattercask'});
+      radius:2.3,seconds:12,source:'flameShattercask',killCreditAttacker});
     lastBlastAttribution={id:cask.id,cause,rootId:attribution?.rootId||null,origin:attribution?.origin||'unattributed',power:flaskmasterPower,radius:flaskmasterRadius}; // Exposes player-only chain origin in the game's mobile diagnostics.
     const cleared=destroyTerrain(cask.mapId,rec,x,z); // The environmental terrain-clearing radius remains at its unmodified setting.
-    triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution); // A marked-exploded root cannot recursively detonate twice.
+    triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker); // A marked-exploded root cannot recursively detonate twice.
     lastEvent='blast '+cask.id+' via '+cause+', terrain='+cleared;
     window.__farmLog?.('[shattercask] '+lastEvent,'world');
     return true;

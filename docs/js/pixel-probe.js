@@ -88,6 +88,39 @@
     };
   }
 
+  // Probe-only snapshot: compare the live leg frame against logical facing and
+  // travel, without a per-frame gameplay hook or mirrored-scale decomposition.
+  function _pixelProbeLegFacingDebug() {
+    const root = window.PlayerBodyTransformComposer?.getPlayerLegHandle?.()?.group;
+    if (!root?.quaternion) return null;
+    function worldYaw(node) {
+      if (!node?.quaternion) return null;
+      const orientation = node.quaternion.clone(); // Parent-first rotational chain, independent of reflected scale.
+      for (let parent = node.parent; parent; parent = parent.parent) orientation.premultiply(parent.quaternion);
+      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(orientation);
+      return Math.hypot(forward.x, forward.z) > 1e-6 ? Math.atan2(forward.x, forward.z) : null;
+    }
+    const vx = Number(deps.player?.vx) || 0, vy = Number(deps.player?.vy) || 0; // Actual movement heading, not camera aim.
+    const left = root.getObjectByName('left_foot'), right = root.getObjectByName('right_foot'); // Existing procedural feet.
+    return {
+      localYaw: root.rotation.y,
+      rootYaw: worldYaw(root),
+      bodyYaw: worldYaw(deps.playerMesh),
+      leftYaw: worldYaw(left),
+      rightYaw: worldYaw(right),
+      travelYaw: Math.hypot(vx, vy) > 5 ? Math.atan2(vx, vy) : null,
+      parent: root.parent?.name || root.parent?.type || '-',
+      poseLocked: !!window.CharacterActionLocks?.isLocked?.('player', 'pose'),
+      impactActive: !!window.ImpactRagdollPlayback?.isActive?.(),
+      externalContact: !!window.PlayerBodyTransformComposer?.getPlayerLegHandle?.()?.hasExternalFootTargets?.(),
+    };
+  }
+
+  function _pixelProbeLegFacingLine(legs) {
+    if (!legs) return 'legs=unavailable';
+    return `legsLocal=${_pixelProbeFmtAngle(legs.localYaw)} legsWorld=${_pixelProbeFmtAngle(legs.rootYaw)} bodyWorld=${_pixelProbeFmtAngle(legs.bodyYaw)} feetWorld=${_pixelProbeFmtAngle(legs.leftYaw)}/${_pixelProbeFmtAngle(legs.rightYaw)} travel=${_pixelProbeFmtAngle(legs.travelYaw)} parent=${legs.parent} poseLock=${+legs.poseLocked} impact=${+legs.impactActive} contact=${+legs.externalContact}`;
+  }
+
   function _pixelProbeCurrentFacingDebug() {
     const clamp = deps.player?.perpState?.pixelProbeDebug || {}; // Last clamp decision made specifically for the player state object.
     const renderYawRad = deps.playerMesh?.rotation?.y; // Final persistent body yaw after clamp and any tool/sweep override.
@@ -95,6 +128,7 @@
       ...clamp,
       mode: clamp.timestampMs == null ? 'no-clamp-state' : 'perp-clamp',
       logicalFacingRad: deps.player?.angle,
+      legFacing: _pixelProbeLegFacingDebug(), // Only evaluated while a Pixel Probe is collecting its diagnostic trace.
       renderYawRad,
       renderVsEffectiveDeltaRad: _pixelProbeAngleDeltaRad(renderYawRad, clamp.effectiveTargetRotY),
     };
@@ -139,7 +173,8 @@
       + `raw=${_pixelProbeFmtAngle(facing.rawTargetRotY)} effective=${_pixelProbeFmtAngle(facing.effectiveTargetRotY)} snap=${_pixelProbeFmtAngle(facing.snapToRotY)} `
       + `render=${_pixelProbeFmtAngle(facing.renderYawRad)} step=${renderStep.toFixed(2)}° renderΔeff=${_pixelProbeFmtAngle(facing.renderVsEffectiveDeltaRad)} `
       + `nearest=${nearestClamp} perpSides=${clampSides} locks=${clampLocks} drunkPR=${Number(drunk.pitchDeg || 0).toFixed(2)}°/${Number(drunk.rollDeg || 0).toFixed(2)}° `
-      + `composerPYR=${eulerLabel(baseEuler)}→${eulerLabel(composedEuler)} portrait=${portraitLabel} render#=${composer.sequence ?? '-'}`;
+      + `composerPYR=${eulerLabel(baseEuler)}→${eulerLabel(composedEuler)} portrait=${portraitLabel} render#=${composer.sequence ?? '-'} `
+       + _pixelProbeLegFacingLine(facing.legFacing);
   }
 
   function _pixelProbeMatSummary(mat) {
@@ -258,9 +293,10 @@
     const owner = hits.map(h => _pixelProbeOwnerInfo(h.object)).find(o => o?.root);
     if (!owner) return Promise.resolve(null);
 
-    function buildLines() {
+    function buildLines(captureMode = 'between-renders') {
       const lines = ['', `=== Local transform dump: ${owner.kind} "${owner.label}" (compare against the same dump taken in the Attack Animation Editor) ===`];
       lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(owner.root), { title: `${owner.kind} rig` }));
+      if (owner.kind === 'player') lines.push(`Leg orientation (${captureMode}): ${_pixelProbeLegFacingLine(_pixelProbeLegFacingDebug())}`); // Compare rendered pose with the normal gameplay trace.
       if (owner.kind === 'player' && deps.toolHolder) {
         lines.push('');
         lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(deps.toolHolder), { title: 'player tool holder (parented as a sibling of playerMesh, not a child)' }));
@@ -283,12 +319,12 @@
     // every part of the report reflects the exact same as-rendered state.
     return new Promise(resolve => {
       let settled = false;
-      const finish = () => {
+      const finish = (captureMode = 'between-renders') => {
         if (settled) return;
         settled = true;
-        resolve(buildLines());
+        resolve(buildLines(captureMode));
       };
-      const scheduled = composer.captureNextRenderTransforms(finish);
+      const scheduled = composer.captureNextRenderTransforms(() => finish('composed-render'));
       if (!scheduled) { finish(); return; }
       setTimeout(finish, 500); // Fallback if the game loop is paused/stalled — a resting-state report beats none.
     });
@@ -602,7 +638,7 @@
         lines.push(`Head yaw rig: ${headRig.yawMode || 'legacy'} mask=${headRig.yawMask || 'legacy'} hinge=${Number.isFinite(hinge) ? (hinge * 100).toFixed(1) + '% from sprite left' : '-'} materialYaw=${response?.maps?.yawUsesMaterialMaps === false ? 'off' : 'unknown'}`);
       }
       const layerDecision = liveActivePet.avatarRef.group.userData?.hobunjiShoulderPetLayering;
-      if (layerDecision) lines.push(`Shoulder occlusion: ${layerDecision.depthMode || 'ordinary-depth'} xray=${layerDecision.xrayEnabled === true ? 'ON' : 'off'}`);
+      if (layerDecision) lines.push(`Shoulder occlusion: ${layerDecision.depthMode || 'ordinary-depth'} pairedOnly=${!!layerDecision.pairedOnly} xray=${layerDecision.xrayEnabled === true ? 'ON' : 'off'} frontForeground=${!!layerDecision.frontForeground} backForeground=${!!layerDecision.backForeground}`);
       if (Math.abs(actualScale.x - 1) > 0.001 || Math.abs(actualScale.y - expectedScaleY) > 0.001 || Math.abs(actualScale.z - expectedScaleZ) > 0.001) {
         lines.push('>>> MISMATCH — the live shoulder-pet group scale no longer matches its genotype-derived scale.');
       }
@@ -658,15 +694,8 @@
         lines.push(`Pet shoulder grip: ${attachmentDebug?.gripSource || grip.source || 'authored-shoulder-grip'}; native-grip height=${Number(grip.y).toFixed(5)}u (foot socket to live player perch).`);
         lines.push(`Attachment rotation source: ${attachmentDebug?.rotationSource || '(awaiting final pin)'} — authored shoulderPerch rotation is relative to the live face.`);
         lines.push(`Shoulder local facing transform: facing=${attachmentDebug?.facingTowardPlayerCenter ? 'inward' : 'outward'} xrayForeground=${petPolicy.active ? (petPolicy.frontForeground ? 'front' : petPolicy.backForeground ? 'back' : 'none') : 'unavailable'} localYTurn=${Number(attachmentDebug?.shoulderFacingTurnDeg) || 0}° localXLean=${Number(attachmentDebug?.shoulderLeanDeg) || 0}° spriteMirrored=${attachmentDebug?.spriteMirrored === true}`);
-        const limits = attachmentDebug?.geometryConstraint; // Mobile diagnostics for the final geometric yaw solver.
-        if (limits) lines.push(`Shoulder geometry: ${limits.mode}${limits.heldLastSafe ? ' (holding last verified pose)' : ''}; body requested=${limits.requestedBodyYawDeg?.toFixed(2) ?? 'n/a'}° resolved=${limits.resolvedBodyYawDeg?.toFixed(2) ?? 'n/a'}°; head requested=${limits.requestedHeadYawDeg?.toFixed(2) ?? 'n/a'}° resolved=${limits.headYawDeg?.toFixed(2) ?? 'n/a'}°; checks=${limits.checks ?? 0}; cache=${limits.cacheHit ? 'hit' : 'prepare'}; quality=${limits.quality || 'n/a'}; prep=${Number(limits.buildMs || 0).toFixed(1)}ms / ${limits.buildChecks ?? 0} checks`);
-        if (limits?.quality === 'live-bone-envelopes') lines.push(`Shoulder envelopes: owner=${limits.ownerPatches} pet=${limits.petPatches}; pairs=${limits.envelopePairs}; head alternatives=${limits.headCandidates}; weight refreshes=${limits.weightRefreshes}; pose=${Number(limits.poseMs || 0).toFixed(3)}ms`);
-        if (limits?.cameraEdge) lines.push(`Shoulder camera-edge zone: ±${limits.cameraEdge.deadDeg.toFixed(1)}°; margin body=${limits.cameraEdge.bodyMarginDeg.toFixed(2)}° head=${limits.cameraEdge.headMarginDeg.toFixed(2)}° (negative = inside)`);
-        const away = attachmentDebug?.passiveYaw; // The passive magnitude is unsigned until the physical shoulder pose is resolved.
-        if(away) lines.push(`Passive shoulder yaw: requested=${away.requested.toFixed(2)}° outward limit=${away.limit.toFixed(2)}° applied=${away.applied.toFixed(2)}°`);
-        const renderPin = attachmentDebug?.renderPin; // Separately report the actual composed render pose, not the restored simulation transform.
-        if (Number.isFinite(renderPin?.headCameraMarginDeg)) lines.push(`Rendered shoulder head camera margin: ${renderPin.headCameraMarginDeg.toFixed(2)}° (negative = inside)`);
-        if(renderPin) lines.push(`Rendered shoulder pin: ${renderPin.source}; before=${renderPin.beforeError.toFixed(6)}u after=${renderPin.afterError.toFixed(6)}u corrected=${renderPin.corrected}; headPitch=${Number(renderPin.ownerHeadPitchDeg||0).toFixed(2)}° side=${Number(renderPin.petHeadSide||0).toFixed(4)}u broad-face lean=${Number(renderPin.headSideLeanDeg||0).toFixed(2)}°; passive yaw=${renderPin.passiveHeadYawDeg?.toFixed(2) ?? 'n/a'}° limit=${renderPin.passiveAwayLimitDeg?.toFixed(2) ?? 'n/a'}°; PERCH=(${renderPin.perch.map(v=>v.toFixed(5)).join(', ')}) GRIP=(${renderPin.grip.map(v=>v.toFixed(5)).join(', ')})`);
+        const renderPin = attachmentDebug?.renderPin; // Report the actual composed heading and grip before rollback.
+        if (renderPin) lines.push(`Rendered shoulder pin: ${renderPin.source}; before=${renderPin.beforeError.toFixed(6)}u after=${renderPin.afterError.toFixed(6)}u corrected=${renderPin.corrected}; follow=${renderPin.finalFollowSource || '-'} heading=${renderPin.finalFollowYawDeg.toFixed(2)}°; PERCH=(${renderPin.perch.map(v => v.toFixed(5)).join(', ')}) GRIP=(${renderPin.grip.map(v => v.toFixed(5)).join(', ')})`);
         const perchWorld = attachmentDebug?.authoredPerchWorldPosition;
         const gripWorld = attachmentDebug?.alignedGripWorldPosition;
         const perchWorldValid = Array.isArray(perchWorld) && perchWorld.length >= 3 && perchWorld.slice(0, 3).every(Number.isFinite);
@@ -1150,6 +1179,11 @@
     if (maoAoSkeletonDebugLine) lines.push(maoAoSkeletonDebugLine);
     const harlyaoLichDebugLine = window.HarlyaoLichCombat?.formatDebug?.(); // Keeps live lich type/projectile/puddle/summon/Entranced state copyable on mobile without DevTools.
     if (harlyaoLichDebugLine) lines.push(harlyaoLichDebugLine);
+    const inkDebug = window.WorldRenderPipeline?.snapshot?.(); // On-demand, not per-frame, mobile-readable experiment state.
+    if (inkDebug?.lastFrame) {
+      const ink = inkDebug.lastFrame;
+      lines.push(`Depth outlines: mode=${ink.generatedOutlineMode}; taper=${ink.depthOutlineDistanceTaper ? 'active' : inkDebug.depthOutlineDistanceTaper ? 'requested/inactive' : 'off'}; wobble=${ink.depthOutlineWobble ? 'active' : inkDebug.depthOutlineWobble ? 'requested/inactive' : 'off'}; beforeAtmosphere=${!!ink.screenInkBeforeAtmosphere}`);
+    }
     const painterlyDebug = window.PainterlyPostprocess?.snapshot?.(); // Makes the live painterly stage/tier state copyable from mobile without a console.
     if (painterlyDebug) lines.push(`Paint filter: mode=${painterlyDebug.mode} effectiveSamples≈${painterlyDebug.sampleCount} internal=${painterlyDebug.internalSize || 'waiting'} pipeline=${painterlyDebug.pipelineMode || 'off'}/${painterlyDebug.pipelineFrames || 0}f order=${painterlyDebug.outlineFirst == null ? '?' : painterlyDebug.outlineFirst ? 'outline-first' : 'paint-first'} outlinedFrames=${painterlyDebug.outlinedFrames ?? 0} renderer=${painterlyDebug.rendererAttached ? 'attached' : 'MISSING'} composite=${painterlyDebug.compositePatched ? 'patched' : 'waiting'} outlines=${painterlyDebug.outlinesEnabled == null ? '?' : (painterlyDebug.outlinesEnabled ? 'on' : 'OFF')} error=${painterlyDebug.lastError || 'none'} latest="${painterlyDebug.latestChange || 'n/a'}"`);
     if (painterlyDebug?.gpuTiming) { // Real GPU cost of the three full-screen painterly passes (not CPU submission time).
@@ -1352,7 +1386,7 @@
       const last = wingflapDebug.last;
       const ageMs = last ? Math.max(0, Math.round(performance.now() - last.atMs)) : null;
       const rejected = wingflapDebug.lastRejection; // Exposes silent attempts and their range even if no sample could start.
-      lines.push(`Flying wing SFX: attempts=${wingflapDebug.attempts ?? '-'} played=${wingflapDebug.requests} active=${wingflapDebug.active ?? '-'} suppressed=${wingflapDebug.suppressed} last=${last ? `${last.actor}/${last.size} ${last.url.split('/').pop()} pitch=+${last.pitchSemitones}st rate=${last.playbackRate}x gain=${last.volume} distance=${last.distanceTiles ?? '-'}/${last.earshotTiles ?? '-'}tiles route=${last.backend ?? '-'} echo=${last.wetRoute ?? '-'}:${last.wetPreset ?? '-'} wet=${last.wetGain ?? '-'} age=${ageMs}ms` : 'none'}`);
+      lines.push(`Flying wing SFX: attempts=${wingflapDebug.attempts ?? '-'} played=${wingflapDebug.requests} active=${wingflapDebug.active ?? '-'} suppressed=${wingflapDebug.suppressed} last=${last ? `${last.actor}/${last.size} ${last.url.split('/').pop()} pitch=+${last.pitchSemitones}st rate=${last.playbackRate}x gain=${last.volume} distance=${last.distanceTiles ?? '-'}/${last.earshotTiles ?? '-'}tiles falloff=${last.attenuationPower === 1 ? 'linear' : last.attenuationPower ?? '-'} route=${last.backend ?? '-'} echo=${last.wetRoute ?? '-'}:${last.wetPreset ?? '-'} wet=${last.wetGain ?? '-'} age=${ageMs}ms` : 'none'}`);
       if (rejected) lines.push(`Flying wing SFX rejected: ${rejected.actor} ${rejected.reason} distance=${rejected.distanceTiles ?? '-'}/${rejected.earshotTiles ?? '-'}tiles age=${Math.max(0, Math.round(performance.now() - rejected.atMs))}ms`);
     }
     const combatSfxDebug = window.AudioSystem?.combatSfxDebugSnapshot?.(); // Copyable proof of the chosen swing/impact/block cue on mobile.

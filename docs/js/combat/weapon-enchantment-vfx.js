@@ -53,7 +53,7 @@
   const ALIGNMENTS = Object.freeze({
     Tothal: Object.freeze({
       id: 'Tothal', label: 'Tothal · Motion / Blizzard', opacity: 0.9,
-      dyeIds: lichDyeIds(['green_blue', 'blue', 'blue_indigo']),
+      dyeIds: lichDyeIds(['green_blue', 'blue']),
       effects: Object.freeze([
         Object.freeze({ id: 'blizzard-orb', label: 'Blizzard Orbs', motion: 'swirl', shape: 'orb', blend: 'additive', size: 0.052, life: 1.05, speed: 0.045 }),
         Object.freeze({ id: 'wind-streak', label: 'Crosswind Streaks', motion: 'crosswind', shape: 'streak', blend: 'additive', size: 0.055, life: 0.68, speed: 0.085 }),
@@ -73,7 +73,7 @@
     }),
     Kanthic: Object.freeze({
       id: 'Kanthic', label: 'Kanthic · Void-Nigh / Petroleum', opacity: 0.94,
-      dyeIds: lichDyeIds(['indigo', 'indigo_violet', 'violet'], ['dye:CLOTH:white', 'dye:CLOTH:gray', 'dye:CLOTH:charcoal']),
+      dyeIds: lichDyeIds(['blue_indigo', 'indigo', 'indigo_violet', 'violet'], ['dye:CLOTH:white', 'dye:CLOTH:gray', 'dye:CLOTH:charcoal']),
       effects: Object.freeze([
         Object.freeze({ id: 'petroleum-drop', label: 'Petroleum Drops', motion: 'drip', shape: 'drop', blend: 'normal', size: 0.062, life: 1.16, speed: 0.035 }),
         Object.freeze({ id: 'tar-splash', label: 'Tar Splashes', motion: 'splash', shape: 'splash', blend: 'normal', size: 0.060, life: 0.84, speed: 0.050 }),

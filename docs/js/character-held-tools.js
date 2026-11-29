@@ -33,6 +33,9 @@
 
   // Reference width in world units; height follows the image aspect ratio.
   const TOOL_MODEL_WIDTH = 0.5;
+  const JUG_MODEL_SCALE = 0.6; // Applies to the plane geometry and therefore the pour aperture.
+  const EMPTY_JUG_SPRITE = 'assets/objectsprites/jar_empty.png'; // Uses the filled jar's canvas framing and mouth position.
+  const JUG_LIQUID_RECOLOR_OPTIONS = Object.freeze({ hueTolerance: 20 }); // Keeps the jar's dark cork and outline pixels outside the green liquid key.
   // Tool planes and held bag-item planes sit above resource-ring layers (<1.1)
   // and below avatar planes (2+).
   const HELD_OBJECT_RENDER_ORDER = 1.5;
@@ -50,7 +53,7 @@
       const def = config.defs[itemKey];
       const imgW = def?._imgW || 1;
       const imgH = def?._imgH || 1;
-      const planeW = TOOL_MODEL_WIDTH;
+      const planeW = TOOL_MODEL_WIDTH * (itemKey === 'jug' ? JUG_MODEL_SCALE : 1);
       const planeH = planeW * (imgH / imgW); // e.g. 450×1204 → 0.5 × 1.338
       const texture = (config.textureFor && config.textureFor(itemKey, opts)) || config.textures[itemKey];
       const g = new T.Group();
@@ -60,7 +63,7 @@
         if (def?.modular) modularGeometries.set(itemKey, geo);
       }
       if (def?.modular) window.ModularWeapons.fitPlaneGeometry(geo, config.textures[itemKey].image, TOOL_MODEL_WIDTH);
-      const mat = def?.modular
+      const mat = def?.modular || itemKey === 'jug'
         ? window.HobunjiSpritePngSurface.makeMaterial(T, texture, itemKey, { side: T.DoubleSide })
         : new T.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.08, side: T.DoubleSide });
       const plane = new T.Mesh(geo, mat);
@@ -83,7 +86,7 @@
       config.markPngPlane(g);
       const metalOptions = opts.metalOptions || (() => config.metalOptions(itemKey));
       const masteryLevel = opts.masteryLevel || (() => config.masteryLevel(itemKey));
-      window.HobunjiWeaponSpriteAssemblies?.decorate(g, itemKey, def, { THREE: T, metalOptions, masteryLevel }); // Shared optional layered PNG/flail visual; grip, impact, swing and enchantment authority stay on the original haft plane.
+      window.HobunjiWeaponSpriteAssemblies?.decorate(g, itemKey, def, { THREE: T, metalOptions, masteryLevel, isTorchLit:opts.isTorchLit }); // Shared optional layered PNG/flail visual; grip, impact, swing and enchantment authority stay on the original haft plane.
       return g;
     };
   }
@@ -98,6 +101,9 @@
   const holderVariantTextures = new Map(); // itemKey|appearance -> recoloured texture for non-player holders of metal items.
   const stats = { holderVariants: 0, holderMeshes: 0, playerMeshes: 0 };
   let factory = null;
+  let jugLiquidColor = null; // Latest local contents, including when the jug is stowed or has no mesh yet.
+  let jugTexture = null; // One persistent texture shared by rebuilds of the local jug mesh.
+  let emptyJugImage = null; // Cache the authored empty sprite or its fallback for the session.
 
   function isPlayerHolder(holder) { return holder === undefined || holder === null || holder === PLAYER; }
 
@@ -166,6 +172,13 @@
 
   // A non-player holder's view of a smithed metal item: its own recolour.
   function textureFor(itemKey, opts) {
+    if (itemKey === 'jug' && isPlayerHolder(opts.holder)) {
+      if (!jugTexture) {
+        jugTexture = window.HobunjiSpritePngSurface.configureTexture(THREE, new THREE.Texture(toolTextures.jug.image), 'jug');
+        updateJugTexture();
+      }
+      return jugTexture;
+    }
     if (isPlayerHolder(opts.holder)) return null;
     const def = deps.TOOL_ITEM_DEFS[itemKey];
     if (!def?.metalKey || def.modular || !def.sprite) return null; // Non-metal and modular canvases are shared as-is.
@@ -184,6 +197,30 @@
     return texture;
   }
 
+  function updateJugTexture() {
+    const color = jugLiquidColor; // Captured to discard results from a superseded fill or drain.
+    const texture = jugTexture; // The current tool runtime owns this texture.
+    const recolor = tint => window.SpriteRecolor.getRecoloredCanvas(deps.TOOL_ITEM_DEFS.jug.sprite, tint, 'keyed', JUG_LIQUID_RECOLOR_OPTIONS);
+    if (color === null && !emptyJugImage) {
+      emptyJugImage = new THREE.ImageLoader().loadAsync(EMPTY_JUG_SPRITE).catch(() => {
+        deps.log?.('[Jug sprite] jar_empty.png unavailable. Using the neutral jar preview.', 'items');
+        return recolor(0xaabfc3);
+      });
+    }
+    const image = color === null ? emptyJugImage : recolor(color); // Reuses the Pack icon canvas cache for keyed colors.
+    image.then(result => {
+      if (jugLiquidColor !== color || jugTexture !== texture || texture.image === result) return;
+      texture.image = result;
+      texture.needsUpdate = true;
+    }).catch(error => deps.log?.(`[Jug sprite] ${error.message}`, 'warn'));
+  }
+
+  function setJugLiquidColor(color) {
+    if (jugLiquidColor === color) return;
+    jugLiquidColor = color;
+    if (jugTexture) updateJugTexture();
+  }
+
   function makeToolPlaneMesh(itemKey, opts = {}) {
     if (!factory) return null;
     const player = isPlayerHolder(opts.holder);
@@ -193,6 +230,7 @@
       ...opts,
       metalOptions: opts.metalOptions || (() => holderMetalOptions(itemKey, opts.holder)),
       masteryLevel: opts.masteryLevel || (() => holderMasteryLevel(itemKey, opts.holder)),
+      isTorchLit:opts.isTorchLit||(()=>{const holder=opts.holder;return typeof holder?.isTorchLit==='function'?holder.isTorchLit()===true:holder?.torchLit===true;}), // A non-player holder never reads the local player's ignition clock.
     });
   }
 
@@ -242,6 +280,7 @@
     ensureToolTexture,
     refreshMetalToolWorldTexture,
     makeToolPlaneMesh,
+    setJugLiquidColor,
     setToolMeshLoadedState,
     snapshot: () => ({ ...stats, playerTextures: Object.keys(toolTextures).length, holderVariantTextures: holderVariantTextures.size }),
   };

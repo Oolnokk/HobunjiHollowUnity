@@ -7,11 +7,11 @@
     "js/instanced-brick-lod.js?v=20261125sceneRegistry1", // Render scope: far default-brick meshes draw an octant-hull brick (world-render-pipeline.js).
     "js/grass-billboard-render-chunks.js?v=20261112grasschunk1",
     "js/actor-render-occlusion.js?v=20261127boundedProbes1",
-    "js/outline-composite-material.js?v=20261127maskEarly1",
+    "js/outline-composite-material.js?v=20261128depthInkAudit2",
     "js/character-visuals.js?v=20261124h21ad2df", // Character enumeration + visual capability table; game.js registers the provider.
-    "js/character-held-tools.js?v=20261119charVisuals1", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
-    "js/world-render-pipeline.js?v=20261128h768c066", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
-    "js/render-ab-benchmark.js?v=20261126inkAudit3", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
+    "js/character-held-tools.js?v=20261129h4248f11", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
+    "js/world-render-pipeline.js?v=20261129h422b14e", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
+    "js/render-ab-benchmark.js?v=20261128depthInkAudit2", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261123pr2110rebase1",
     "js/zone-prop-render-batches.js?v=20261125propScope1",
@@ -20,13 +20,11 @@
     "js/zone-vegetation-cull.js?v=20261120he8225fb", // Wilderness vegetation corridor cull; game.js calls init() and tick(dt).
     "js/wilderness-tree-instancer.js?v=20261124spatialTrees2", // Render scope: drawn, non-fading procedural trees as InstancedMeshes (world-render-pipeline.js).
     "js/dense-forest-wall-batches.js?v=20261125staticWallBranch2", // Render scope: Cloud Forest dense wall chunk parts merged across chunks (world-render-pipeline.js).
-    "js/shoulder-pet-deformation-envelope.js?v=20261127verticalSkip2", // Analytic angular intervals follow the live skin controls.
-    "js/shoulder-pet-rotation-limits.js?v=20261126boneEnvelope3", // Shared alpha-mask and topology preparation.
-    "js/shoulder-pet-attachment-runtime.js?v=20261128h9325c44", // Shared pin solver, before game.js starts.
-    "js/stowed-torch-fire.js?v=20261122stowSplit1", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
-    "js/adventuring-torch-belt.js?v=20261122stowSplit1", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
+    "js/shoulder-pet-attachment-runtime.js?v=20261129hd8f2a7f", // Shared pin solver, before game.js starts.
+    "js/stowed-torch-fire.js?v=20261128jugAudit2", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
+    "js/adventuring-torch-belt.js?v=20261128jugAudit2", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
     "js/render-quality-governor.js?v=20261128governor1", // Lowers/restores the costliest looks from the measured frame interval; after the pipeline and held-replay owners it drives.
-    "js/render-optimization-settings.js?v=20261128h40e76ef" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
+    "js/render-optimization-settings.js?v=20261129ha8fc462" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
 ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // A single write guarantees blocking, ordered execution before the next source index.html tag.

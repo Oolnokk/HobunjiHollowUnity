@@ -183,7 +183,7 @@
       wall.caveShell=caveShell; // Only re-scan if the original shell was detached or had not yet been built.
     }
     const fallback=caveShell?null:(wall.material || window.OreRockTextures?.materialFor?.(THREE,'stone',{})
-      || new THREE.MeshStandardMaterial({color:0x777267,roughness:.94})); // Do not create an unused ore-texture material when the cave shell is present.
+      || new THREE.MeshBasicMaterial({color:0x777267})); // Do not create an unused ore-texture material when the cave shell is present.
     const next=new THREE.Mesh(geometry,caveShell?.material||fallback);
     if(!caveShell&&!wall.naturalized&&window.NaturalSurfaceMaterials?.naturalizeMesh){
       window.NaturalSurfaceMaterials.naturalizeMesh(next,'rocks','planar-stretch'); // Match the shell's farm-cliff finish if it is not yet in this scene.
@@ -239,7 +239,7 @@
       if(!caveWall&&node.isMesh&&node.userData?.interiorCavernMaterialParity)caveWall=node;
     }); // The already-built cave shell is the visual authority for the cave's rock texture and lighting.
     const material=caveWall?.material || window.OreRockTextures?.materialFor?.(THREE,'stone',{})
-      || new THREE.MeshStandardMaterial({color:0x777267,roughness:.94});
+      || new THREE.MeshBasicMaterial({color:0x777267});
     const mesh=new THREE.Mesh(geometry,material);
     if(!caveWall && window.NaturalSurfaceMaterials?.naturalizeMesh){
       window.NaturalSurfaceMaterials.naturalizeMesh(mesh,'rocks','planar-stretch'); // Standalone labs without a cave shell use its same farm-cliff material pipeline.

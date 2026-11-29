@@ -6,7 +6,7 @@
   const KIND='pingdort'; // Shared creature key from PingdortRegistration.
   const FERTILE_EGG='fertilePingdortEgg'; // Canonical hatchable inventory item.
   const MAX_FLOCKS=8, FLOCK_SIZE=3, NEST_EGGS=3; // A limited set of permanent minicliff nests, with three hunters per nearby flock.
-  const NEST_NEAR_PLAYER_TILES=17, HUNT_DISTANCE=13, FLEE_DISTANCE=7; // Bounded territory and predator-sense scan.
+  const FLOCK_SPAWN_TILES=26, HUNT_DISTANCE=13, FLEE_DISTANCE=7; // Spawn radius is shared with large wild-bird audio; hunt/flee ranges remain independent.
   const BOULDER_KIND='pingdortBoulder'; // Physical burden registered with the existing Shattercasks factory.
   const BOULDER_RADIUS=.36; // Shared visible size, collision radius and landing clearance.
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,Number(v)||0));
@@ -304,7 +304,7 @@
     const canSpawn = !window.TothalBlizzard?.isShelteringFor?.(session.area); // Only creation is storm-gated; distant flocks must continue unloading for performance.
     for(const nest of session.nests){
       const distance=dist(player,tilePos(nest));
-      if(canSpawn&&distance<=NEST_NEAR_PLAYER_TILES+9&&!nest.flockLoaded){
+      if(canSpawn&&distance<=FLOCK_SPAWN_TILES&&!nest.flockLoaded){
         let spawned=0;
         for(let i=0;i<FLOCK_SIZE;i++){
           if(nest.deadBirdSlots.has(i))continue; // Previously killed individuals remain absent after unloading/re-entering.
@@ -679,6 +679,6 @@
       remaining:n.remaining,flockLoaded:n.flockLoaded,deadSlots:[...n.deadBirdSlots].sort()})),
     liveBirds:[...s.birds].filter(v=>v.actor.health>0).length,
   }))});
-  window.PingdortFlocks=Object.freeze({KIND,BOULDER_KIND,init,ensureZone,update,collectNest,nestRecords,siteForShelf:clearNestTile,lowCeiling,canBomb,debugSnapshot,
+  window.PingdortFlocks=Object.freeze({KIND,BOULDER_KIND,FLOCK_SPAWN_TILES,init,ensureZone,update,collectNest,nestRecords,siteForShelf:clearNestTile,lowCeiling,canBomb,debugSnapshot,
     getNest: id=>[...sessions.values()].flatMap(s=>s.nests).find(n=>n.id===id)||null});
 })();

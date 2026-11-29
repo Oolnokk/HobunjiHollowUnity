@@ -175,7 +175,8 @@
         rangedGripMode: null,
       },
       kylie: {
-        toolScale: 1.05,
+        toolScale: 1,
+        heightMultiplier: 0.2, // Modest calculated-height influence on the entire Kylie, including modular donor hafts.
         primaryGrip: { position: { x: -0.04, y: -0.04, z: 0.0038 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         gripMode: null,
         secondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
@@ -3436,7 +3437,8 @@
   const WEAPON_SCALE_TOOLS=new Set(['hatchet','hoe','pickshovel','fishingspear','fishingmace','bshuakauitl','hachututorchstaff','hachututorchflail','grappleflail','warhammer','workhammer','daggersword','plainssword','dagger','kylie','warcleaver','harlyaolongsword','harlyaobroadsword','crossbow','crossbowloaded','scatterbow','scatterbowloaded','shortbow','longbow','bow','sling','throwingflask','bgungku','greatclub','porakanekigreatclub','heavymallet','roundshield']); // Weapon shapes and their normalized crafted aliases.
   function isWeaponScaleTool(value){return WEAPON_SCALE_TOOLS.has(toolKeyFor(value))||!!global.ModularWeapons?.decode?.(value);}
   const WEAPON_HEIGHT_PRESET='weapon-height-inactive-20261126-v1'; // Reset existing weapon settings once; later explicit edits remain authorable.
-  function defaultHeightMultiplier(key){return isWeaponScaleTool(key)?0:(DEFAULT_DATA.tools[key]?.heightMultiplier??DEFAULT_HEIGHT_MULTIPLIER);}
+  const KYLIE_SCALE_PRESET = 'kylie-scale-20261128-v1'; // One-time Kylie-only migration for saved grip drafts.
+  function defaultHeightMultiplier(key){return key==='kylie'?DEFAULT_DATA.tools.kylie.heightMultiplier:isWeaponScaleTool(key)?0:(DEFAULT_DATA.tools[key]?.heightMultiplier??DEFAULT_HEIGHT_MULTIPLIER);}
   function normalizeData(raw) {
     const next = clone(raw || DEFAULT_DATA);
     const previousPrimaryRotationPreset = next.primaryRotationPreset; // Missing/older marker means saved grip rotations need the new authoritative weapon table once.
@@ -3462,6 +3464,11 @@
     const rawTools = next.tools && typeof next.tools === 'object' ? next.tools : {}; // Saved drafts override defaults, while newly added weapon defaults still appear after upgrades.
     next.tools = { ...clone(DEFAULT_DATA.tools), ...rawTools };
     next.tools.harlyaobroadsword ||= clone(AUTHORED_BROADSWORD);
+    if (next.kylieScalePreset !== KYLIE_SCALE_PRESET && next.tools.kylie) {
+      next.tools.kylie.toolScale = DEFAULT_DATA.tools.kylie.toolScale;
+      next.tools.kylie.heightMultiplier = DEFAULT_DATA.tools.kylie.heightMultiplier;
+    }
+    next.kylieScalePreset = KYLIE_SCALE_PRESET;
     // Install approved bands once, without replacing unrelated grip edits.
     if(next.groundGeometryPreset!==GROUND_GEOMETRY_PRESET)for(const [key,profile] of Object.entries(AUTHORED_GROUND_PROFILES)){
       const entry=next.tools[key];if(entry&&typeof entry==='object')entry.lengthProfile=clone(profile);

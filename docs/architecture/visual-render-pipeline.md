@@ -55,10 +55,18 @@ frame never see render-only state. Keep it that way.
 
 In screen mode with active atmosphere, the early ink resolve disables painterly and seams temporarily, copies only color back, and turns off duplicate screen ink in final presentation. Kanthic glyphs and brazier flame particles still use untouched scene depth. Braziers replay the original authored particle geometry in the existing room-local emission pass, without a broad halo; their local light pools cap at 0.95 tiles, with full proximity strength inside 1.1 tiles and a smooth fade to zero at 3.2 tiles (including vertical separation). The scratch target is lazy and reused; no extra draws in ordinary clear areas or shell/none modes. The explicit paint-first Render A/B override bypasses the early resolve for comparison. Frame captures expose both draws and `snapshot().lastFrame.screenInkBeforeAtmosphere` reports the path.
 
+Two independent, default-off experiments live under Settings → Render optimizations → Experimental depth outlines. Distance taper scales the existing 12-texel inward sampling radius from full width at view depth 5 to 35% at depth 30. Wobble uses two smooth world-space waves reconstructed from the existing center depth and a reused camera clip-to-world matrix; it varies the four symmetric offsets by up to 32% nearby and fades completely by depth 30, skipping world reconstruction at that distance. Both affect only the screen-depth mode and preserve the visible-curve mask, authored PNG ink, target highlights, atmosphere and painterly ordering. They add no depth samples or draw passes. Pixel Probe reports requested/active state and the early-atmosphere path; Render A/B includes independent and combined experiment variants without altering saved preferences. Actual GPU cost and visual tuning still need device A/B.
+
 Outlines off: `main` straight to the canvas, `actorProbes`, `target`,
 `perception`. A quiet Western Slope frame is **17 native renders, ~160 draws**
 (80 of them the main pass); most of the extra draws are the held-object
 replays (`WorldRenderPipeline.captureFrame()` shows the exact list).
+
+### Shoulder-pet paired color ordering
+
+The shoulder pet stays upright with its grip on the authored perch. It switches between two poses 180° apart, with independent head glances. The existing post-head composer hook pins the grip and resolves the heading against the final owner pose in the same frame. Both poses keep the original directional coverage: viewed from the front, the inward pet covers the owner portrait and the outward pet peeks out from behind it. The rear view reverses that order.
+
+The base world draw sorts just the owner and pet as a pair, including their actual auxiliary and split cards. Paired color writes test against scene depth. The draw temporarily suppresses depth writes within the pair and restores the original material flags before the existing PNG outline-occlusion and mist depth work. Actor X-ray categories and terrain replays are independent of shoulder-pet coverage.
 
 ## 2. The owners
 

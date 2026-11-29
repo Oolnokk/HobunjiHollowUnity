@@ -659,6 +659,16 @@
         return fireCanvas;
       }, PORTRAIT_SIZE).catch(error => { window.__farmLog?.('[special-lich] head fire setup failed: ' + (error?.message || error), 'warn'); return null; });
     }
+    if(roster.lichType==='kanthic' && window.SpecialHarlyaoLiches?.prepareKanthicFace){
+      try{
+        const face=await window.SpecialHarlyaoLiches.prepareKanthicFace(profile,roster,async (p,opts)=>{
+          const canvas=document.createElement('canvas');canvas.width=canvas.height=200; // Beard tool's canonical pixel space.
+          await window.NpcAvatarPreview.renderProfileToCanvas(canvas,p,opts);
+          return canvas;
+        });
+        window.SpecialHarlyaoLiches.attachKanthicFace(group,face);
+      }catch(error){window.__farmLog?.('[kanthic face emission] '+(error?.message||error),'warn');}
+    }
     group.userData.skullPixelsTransparent = transparentLichSkull; // Mobile Pixel Probe/Workshop can verify that invisibility used a cutout rather than a scaled-away head.
     group.userData.portraitVerticalPlacementRatio = portrait.userData?.portraitVerticalPlacementRatio ?? 0.5;
     group.userData.portraitScaleMultiplier = portrait.userData?.portraitScaleMultiplier ?? 1;
@@ -758,6 +768,7 @@
       visualCentroidLocalY: portrait.userData?.visualCentroidLocalY ?? 0,
       poseCentroidY: portrait.userData?.poseCentroidY ?? (modelHeight * 0.5),
       dispose() {
+        window.SpecialHarlyaoLiches?.disposeKanthicFace?.(group);
         legs?.dispose();
         frontNeckSkin?.weightedGeometry?.dispose();
         backNeckSkin?.weightedGeometry?.dispose();

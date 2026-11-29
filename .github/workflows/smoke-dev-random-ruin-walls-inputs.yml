@@ -20,7 +20,7 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 13 # Leave room for dependency installation and slow software WebGL.
     steps:
       - uses: actions/checkout@v4
 
@@ -47,23 +47,26 @@ jobs:
           echo $! >/tmp/hobunji-http.pid
 
       - name: Browser smoke
-        timeout-minutes: 5
+        timeout-minutes: 9 # Software WebGL and asynchronous login/generation can exceed the old aggregate budget.
         run: |
           cat > /tmp/ruin-smoke.cjs <<'NODE'
           const { chromium } = require(process.cwd() + '/node_modules/playwright');
           const assert = require('node:assert/strict');
           const fs = require('node:fs');
+          const { setTimeout: sleep } = require('node:timers/promises');
 
           (async () => {
             let browser = null;
+            const smokeStarted = Date.now(); // CI-only elapsed timing identifies the stage that consumes the wall clock.
+            const stage = label => console.log(`[ruin smoke +${((Date.now()-smokeStarted)/1000).toFixed(1)}s] ${label}`);
             try {
               browser = await chromium.launch({ headless:true });
-              const page = await browser.newPage({ viewport:{ width:1024, height:768 } });
+              const page = await browser.newPage({ viewport:{ width:800, height:600 } });
               const pageErrors = [];
-              page.on('pageerror', error => pageErrors.push(String(error?.stack || error)));
+              page.on('pageerror', error => { const message=String(error?.stack || error);pageErrors.push(message);console.log('[browser page error]',message); });
               page.on('console', msg => {
                 const text = msg.text();
-                if (msg.type() === 'error') console.log('[browser console error]', text);
+                if (msg.type() === 'error' || text.includes('[Kanthic flame replay]')) console.log('[browser console '+msg.type()+']', text);
               });
               // Keep the smoke independent of third-party CDN availability while
               // serving the exact Three.js r128 files used by docs/index.html.
@@ -96,7 +99,9 @@ jobs:
                 localStorage.setItem('hobunjiOpeningStory.v1:ruin-smoke-world', 'complete');
                 localStorage.setItem('hobunjiOpeningStory.v1:ruin-smoke-world:farm-tour', 'complete');
               });
+              stage('navigate');
               await page.goto('http://127.0.0.1:4173/index.html?skipIntro=1', { waitUntil:'domcontentloaded', timeout:90000 });
+              stage('wait for runtime APIs');
               await page.waitForFunction(() =>
                 !!window.DevRandomRuin?.generate &&
                 !!window.DevRandomRuinWallPlanes?.snapshot &&
@@ -106,8 +111,10 @@ jobs:
                 !!window.GridTileAccessors?.getCurrentArea,
                 null, { timeout:90000 });
 
+              stage('wait for login and interior placement');
               await page.waitForFunction(() => window.__hobunjiGameStarted === true, null, { timeout:120000 });
               await page.waitForFunction(() => window.GridTileAccessors.getCurrentArea() === 'interior', null, { timeout:120000 }); // Wait for asynchronous login placement before generating another map.
+              stage('dismiss title screen');
               await page.evaluate(() => window.HobunjiTitleScreen?.start?.());
               await page.waitForFunction(() => !window.HobunjiTitleScreen?.isActive?.(), null, { timeout:15000, polling:100 });
 
@@ -126,21 +133,46 @@ jobs:
                 };
               });
 
+              stage('generate seeded ruin');
               const generated = await page.evaluate(async () => {
                 const ok = await window.DevRandomRuin.generate(0x5eed1234); // Generation already awaits its scene-transition midpoint.
                 return { ok, area:window.GridTileAccessors.getCurrentArea() };
               });
               assert.equal(generated.ok, true, 'ruin generation should succeed');
               assert.equal(generated.area, 'map_i_dev_random_ruin', 'generation must finish in the actual gameplay ruin');
-              await page.waitForFunction(() =>
-                !!window.__ruinSmokeRenderedCamera &&
-                window.DevRandomRuinWallRenderProxy.snapshot().nativeSourceMeshCount > 0,
-              null, { timeout:90000, polling:100 }); // The first real ruin draw may compile many native materials in software WebGL.
-              await page.waitForTimeout(250);
+              stage('wait for first ruin frame');
+              try {
+                // Poll from Node rather than relying on Playwright's in-page
+                // timer to wake up while software WebGL is drawing the ruin.
+                const deadline = Date.now() + 90000;
+                let rendered = false;
+                do {
+                  rendered = await page.evaluate(() =>
+                    !!window.__ruinSmokeRenderedCamera &&
+                    window.DevRandomRuinWallRenderProxy.snapshot().nativeSourceMeshCount > 0);
+                  if (rendered) break;
+                  await sleep(250);
+                } while (Date.now() < deadline);
+                assert.ok(rendered, 'expected a gameplay render of the generated ruin with native wall meshes');
+              } catch (error) {
+                // Distinguish a stalled frame driver, lost WebGL context and missing native wall root.
+                const diagnostic=await page.evaluate(() => ({
+                  area:window.GridTileAccessors?.getCurrentArea?.(),
+                  capturedCamera:!!window.__ruinSmokeRenderedCamera,
+                  sceneRoots:window.GridTileAccessors?.getActiveScene?.()?.children?.map(o=>o.name).filter(Boolean).slice(0,80),
+                  scheduler:window.RuntimeFrameScheduler?.getDebug?.(),
+                  fog:window.CloudForestFog?.getDebugState?.()?.ruinEngravingGlowMasks,
+                  walls:window.DevRandomRuinWallRenderProxy?.snapshot?.(),
+                  contextLost:window.__hobunjiGameRenderer?.getContext?.()?.isContextLost?.(),
+                })).catch(e=>({diagnosticError:String(e)}));
+                console.log('[ruin first-render timeout]',JSON.stringify(diagnostic),pageErrors);
+                throw error;
+              }
 
               // Spawn proximity alone no longer guarantees a prompt. Explicitly
               // select the point-only exit to exercise the popup wiring; the
               // separate real-ray regression covers camera selection.
+              stage('probe aimed exit');
               const aimedExit = await page.evaluate(() => {
                 const ranged = window.RangedWeapons;
                 const original = ranged.focusCandidates;
@@ -157,6 +189,7 @@ jobs:
                 }
               });
 
+              stage('capture native wall and interaction state');
               const state = await page.evaluate(() => ({
                 area: window.GridTileAccessors.getCurrentArea(),
                 gameStarted: !!window.__hobunjiGameStarted,
@@ -185,6 +218,7 @@ jobs:
                 })(),
               }));
 
+              stage('compare wall framebuffer');
               const framebuffer = await page.evaluate(() => {
                 const renderer = window.__hobunjiGameRenderer;
                 const scene = window.GridTileAccessors.getActiveScene();
@@ -246,6 +280,7 @@ jobs:
                 return { changedPixels, totalDelta, wallCount:walls.length, width, height };
               });
 
+              stage('validate wall, framebuffer and interaction assertions');
               console.log(JSON.stringify({ state, framebuffer }, null, 2));
               assert.equal(state.area, 'map_i_dev_random_ruin');
               assert.equal(state.gameStarted, true, 'smoke must exercise the running gameplay renderer');
@@ -289,6 +324,7 @@ jobs:
                 throw new Error(`browser raised ${pageErrors.length} page error(s)`);
               }
             } finally {
+              stage('close browser');
               await browser?.close?.();
             }
           })().catch(error => {

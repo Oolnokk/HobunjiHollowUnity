@@ -1176,6 +1176,7 @@
     if (convertible > 0) {
       removeDrunk(entity, DRUNK_HEALTH_ID, convertible);
       const added = original.addAffliction(entity, "bleedingHealth", convertible); // Actual converted Bleeding buildup.
+      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Drunken conversion is a real damaging contribution even when ordinary Health is unchanged.
       RS.showAttackEffect?.(entity, 'bleedingHealth', added, opts);
     }
 
@@ -1185,6 +1186,7 @@
     if (transaction.ordinaryRemaining > 0) entity.health = round1(clamp(before - transaction.ordinaryRemaining, 0, original.getEffectiveMax(entity, "health")));
     if (entity === window.Combat?.deps?.player && opts.attacker?.rootledoot && entity.health <= 0) window.Rootledoots?.noteDown?.(opts.attacker, Math.max(0, transaction.ordinaryRemaining - before)); // Actual excess after damage conversion/absorption, before Health clamp.
     const lost = round1(before - (Number(entity.health) || 0));
+    window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Match the ordinary ResourceSystem transaction's credit.
     RS.settleSoulweight(entity, lost, transaction);
 
     RS.applyAttackAfflictions?.(entity, opts); // The live alcohol adapter uses the same attack-power, alias and attacker-specific perk calculation as ordinary damage.

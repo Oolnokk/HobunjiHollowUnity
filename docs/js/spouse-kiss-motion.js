@@ -558,6 +558,11 @@
     return root.getWorldPosition(new THREE.Vector3());
   }
 
+  function releaseKneeLimit(legs, previousLimit) {
+    if (legs?.getStanceDropLimitFraction?.() === KNEEL_LEG_FRACTION)
+      legs.setStanceDropLimitFraction?.(previousLimit);
+  }
+
   function clearMotion(reason) {
     const old = active;
     if (!old) return false;
@@ -570,7 +575,7 @@
       old.releasePlayerRenderPose?.(); // Remove late-render pose ownership before releasing its saved transforms.
       old.playerHands?.setPoseProvider?.(SOURCE, null);
       const scoped = !!old.poseSession; // Scoped ownership is the live game path; retain the original restoration for isolated previews.
-      poseRelease = old.poseSession?.release() || null;
+      poseRelease = old.poseSession?.release({ restoreUnaffectedProperties: true }) || null; // A newer root position can coexist with still-owned local joint poses.
       const playerRestored = !scoped || (
         old.poseSession.wasRestored(old.player, 'position')
         && old.poseSession.wasRestored(old.player, 'quaternion'));
@@ -581,8 +586,11 @@
       if (!scoped) {
         if (old.player?.parent === old.playerParent && old.originalPlayerPosition) {
           Object.assign(old.player.position, old.originalPlayerPosition);
-          if (old.originalPlayerQuaternion && old.player.quaternion?.copy) old.player.quaternion.copy(old.originalPlayerQuaternion);
-          else old.player.rotation.y = old.originalPlayerYaw;
+          if (old.originalPlayerQuaternion && old.player.quaternion?.copy) {
+            old.player.quaternion.copy(old.originalPlayerQuaternion);
+            // Quaternion.copy re-derives Euler as (PI, PI - yaw, PI) past +/-90 degrees, and gameplay writes only rotation.y afterwards.
+            if (old.originalPlayerRotation && old.player.rotation?.copy) old.player.rotation.copy(old.originalPlayerRotation);
+          } else old.player.rotation.y = old.originalPlayerYaw;
         }
         if (old.playerModel && old.playerModel !== old.player) {
           old.playerModel.position.y = old.originalPlayerModelY;
@@ -596,14 +604,15 @@
       if (playerRestored) {
         old.playerHands?.useIdlePose?.(); // A displaced player's newer grip must not be replaced with the spouse's old idle pose.
         old.playerLegs?.setStanceDrop?.(0, true);
-        old.playerLegs?.setStanceDropLimitFraction?.(old.originalPlayerKneeLimit);
       }
       if (npcRestored) {
         if (old.npcSink && window.ActorBodySink?.apply) window.ActorBodySink.apply(old.npcSink, 0, 0, true);
-        old.npcLegs?.setStanceDropLimitFraction?.(old.originalNpcKneeLimit);
       } else {
         window.ActorRigCompositor?.clear?.(old.npcRigRoot, old.npcSink?.ownerId); // Release only this action's sink, without changing a successor's knee target.
       }
+      // Knee limits are per leg handle, independent of root transform ownership.
+      releaseKneeLimit(old.playerLegs, old.originalPlayerKneeLimit);
+      releaseKneeLimit(old.npcLegs, old.originalNpcKneeLimit);
       if (!scoped) {
         if (old.npcTiltPivot?.rotation && Number.isFinite(old.originalNpcTiltX)) old.npcTiltPivot.rotation.x = old.originalNpcTiltX;
         if (old.walker?.root?.parent === old.npcParent) {
@@ -756,6 +765,7 @@
       originalPlayerPosition: { x: player.position.x, y: player.position.y, z: player.position.z }, // Festival-style root staging restores this on exit.
       originalPlayerYaw: player.rotation.y, // Turn the live player to face the partner during the action.
       originalPlayerQuaternion: player.quaternion?.clone?.() || null, // Restore exact rooted facing after authored yaw, not an Euler approximation.
+      originalPlayerRotation: player.rotation?.clone?.() || null, // The Euler gameplay writes (rotation.y only) must come back as it was, not re-derived from the quaternion.
       originalPlayerModelY: playerModel.position.y, originalPlayerModelPitch: playerModel.rotation.x, // Preserve the skinned torso's neutral transform.
       originalPlayerModelQuaternion: playerModel.quaternion?.clone?.() || null, // Reassert all torso axes after late render/tool interference.
       originalPlayerHands: playerHands.group ? { y: playerHands.group.position.y, pitch: playerHands.group.rotation.x } : null, // GLB hands may live outside the portrait pivot.
@@ -802,6 +812,12 @@
       const session = active; // A scoped festival-style render owner; never writes into a replaced character's rig.
       session.releasePlayerRenderPose = composer.addPostHeadAimHook(() => {
         if (active !== session || !session.lastPlayerPose) return;
+        // Late facing corrections are expected, but a changed world position means movement took over.
+        if (session.poseSession && (!session.poseSession.ownsProperty(session.player, 'position')
+            || !session.poseSession.canStamp(session.renderReauthoredNodes))) {
+          clearMotion('pose-owner-replaced-during-render');
+          return;
+        }
         const pose = session.lastPlayerPose; // The shared clip was sampled after simulation, not advanced separately per render pass.
         if (!session.playerLegs?.hasExternalFootTargets?.()) {
           session.playerLegs?.update?.(0, 0, false, null); // Last writer wins over a weapon stance or idle walk update in the same frame.

@@ -196,6 +196,8 @@ for(let seed=1;seed<=100;seed++){
   const interior=fs.readFileSync('docs/js/dev-random-ruin-interior-map.js','utf8'); // The public runtime exposes the same site without private globals.
   assert(sanctum.includes('context.shaftHub===true')&&sanctum.includes('getShaftSanctumDoorSite'),
     'normal ruins mount the Great Door at the main shaft instead of choosing a V50 wall');
+  assert(sanctum.includes('if(site.shaft)s.doorCheckpointRegistered=window.RuinCheckpointTravel?.registerDoorCheckpoint?.(site,DOOR_WIDTH)===true'),
+    'every shaft-mounted Great Door registers the checkpoint regardless of ruin tradition');
   assert(sanctum.includes('teleport(entry)')&&sanctum.includes('teleport(front)')&&sanctum.includes('s!==owner'),
     'entering the distant sanctum and returning both use the canonical fade teleport');
   assert(interior.includes('getShaftSanctumDoorSite:()=>ruin?.shaftSanctumDoorSite||null'),
@@ -687,7 +689,7 @@ for(const side of ['north','east','south','west']){
   const wingBoxes=[],wingFloors=[],wingWalls=[],wingFeatureGroups=[];
   network.group.traverse(node=>{
     if(node instanceof InstancedMesh&&/-(floor|wall-ns|wall-ew)$/.test(node.name))wingBoxes.push(node.name);
-    if(node.userData?.ruinFeatureWalls)wingFeatureGroups.push(node);
+    if(node.name==='ruin-wing-feature-walls')wingFeatureGroups.push(node);
     if(/^floor\d+-[NESW]-floor$/.test(node.name||''))wingFloors.push(node);
     if(/^floor\d+-[NESW]-walls$/.test(node.name||''))wingWalls.push(node);
   });
@@ -721,8 +723,13 @@ for(const side of ['north','east','south','west']){
     assert(new Set(Array.from({length:n.length/3},(_,i)=>n[i*3]+','+n[i*3+2])).size===1,'and every patch of it faces the same way');
   }
   assert(wingFeatureGroups.every(g=>g.children.every(w=>w.material.side===THREE.DoubleSide)),'engravable walls render from both sides without duplicate geometry');
-  assert(wingFeatureGroups.length>=1&&wingFeatureGroups.every(group=>group.children.length>=1&&group.children.length<=4&&group.children.every(mesh=>mesh.name==='wing-feature-wall')),
-    'each wing has between one and four engravable feature walls, one mesh each (the cap bounds engraving atlas memory)');
+  assert(wingFeatureGroups.length>=1&&wingFeatureGroups.every(group=>group.children.length>=1&&group.children.length<=(ruin.theme==='kanthic'?12:4)&&group.children.every(mesh=>mesh.name==='wing-feature-wall')),
+    'each wing has a theme-bounded number of engravable planar feature walls');
+  const orientationGroups=[];network.group.traverse(node=>{if(node.name==='ruin-wing-partition-walls')orientationGroups.push(node);});
+  if(ruin.theme==='kanthic'){
+    assert(orientationGroups.length>0&&orientationGroups.every(g=>g.userData.ruinFeatureWalls&&g.children.every(w=>w.userData.ruinOrientationWall)), 'Kanthic doorway partitions enter the actual engraving pass');
+    assert(network.getState().wallRender.patternCoverage.every(w=>w.selected<=12&&w.partitionFaces>0),'mobile coverage records bounded wall features and partition faces');
+  }else assert.equal(orientationGroups.length,0,'other traditions retain original plain partitions');
   const upperVisual=network.group.children.find(c=>c.name==='ruin-layer-floor-1');
   assert.equal(upperVisual?.visible,false,'upper floor meshes must not cover player viewed from below');
   assert.equal(network.group.children.find(c=>c.name==='ruin-layer-floor-0')?.visible,true);

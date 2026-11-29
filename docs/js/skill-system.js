@@ -59,6 +59,9 @@
   }
 
   function installCombatTagHooks() {
+    // Gameplay now owns participation at the actual resource transaction.
+    // Keep the legacy adapter only for standalone contexts without that owner.
+    if (window.PlayerDowned?.recordDamageContribution) return true;
     const combatDeps = window.Combat?.deps; // Used to distinguish player modular melee from companion/animal attacks by the existing attack-source position.
     if (!combatDispatchHookInstalled && combatDeps?.damageCreature) {
       const originalDamageCreature = combatDeps.damageCreature; // Used by the wrapper below after player-source detection so combat behavior itself is unchanged.
@@ -93,7 +96,7 @@
     if (!combatDeathHookInstalled && creatureDeath?.begin) {
       const originalDeathBegin = creatureDeath.begin; // Used by the wrapper below to preserve corpse/death handling after Combat XP resolves.
       creatureDeath.begin = function skillTaggedDeathBegin(target, ...args) {
-        if (target && !target.isCompanion && combatTaggedTargets.has(target)) {
+        if (!window.PlayerDowned?.recordDamageContribution && target && !target.isCompanion && combatTaggedTargets.has(target)) {
           combatTaggedTargets.delete(target);
           award('combat', XP_GAINS.combatKill, `tagged ${combatTargetLabel(target)} defeated`, true, true);
         }
@@ -186,11 +189,13 @@
   function award(skillKey, amount, reason = '', applyRateScale = true, deferSave = false) {
     if (!SKILLS[skillKey]) return false;
     if (skillKey === 'combat' && reason === 'landed hit') {
-      installCombatTagHooks();
-      pendingLegacyCombatDamage = true;
+      if (!window.PlayerDowned?.recordDamageContribution) {
+        installCombatTagHooks();
+        pendingLegacyCombatDamage = true;
+      }
       return true;
     }
-    if (skillKey === 'combat' && reason === 'defeated creature') return false; // Legacy game.js kill award is replaced by the tagged CreatureDeath hook above.
+    if (skillKey === 'combat' && reason === 'defeated creature') return false; // Legacy notification; the live death owner calls awardCreatureKill instead.
     const rawGain = Math.max(0, Math.floor(Number(amount) || 0)); // Used as the original whole-XP event value before optional skill-specific pacing is applied.
     if (!rawGain) return false;
     const gainMultiplier = applyRateScale ? xpGainMultiplier(skillKey) : 1; // Used to let gameplay awards use pacing while explicit diagnostic grants remain exact.
@@ -213,6 +218,13 @@
     persist(true, deferSave);
     render();
     return true;
+  }
+
+  // Invoked once by transitionCreatureToDeath, including deaths that never
+  // create a normal corpse. Retain the established deferred-save behavior.
+  function awardCreatureKill(target) {
+    if (!window.PlayerDowned?.isTeamKill?.(target)) return false;
+    return award('combat', XP_GAINS.combatKill, `shared ${combatTargetLabel(target)} defeated`, true, true);
   }
 
   // Foraging, Combat, and Fishing no longer get an automatic bonus purely
@@ -374,7 +386,7 @@
   }
 
   function diagnosticsText() {
-    const hookStatus = `Combat tags: dispatch ${combatDispatchHookInstalled ? 'ready' : 'missing'}, resource ${combatResourceHookInstalled ? 'ready' : 'missing'}, death ${combatDeathHookInstalled ? 'ready' : 'missing'}`; // Used to verify tag+kill plumbing in-game without a desktop console.
+    const hookStatus = window.PlayerDowned?.recordDamageContribution ? 'Combat credit: shared damage participation' : `Combat tags: dispatch ${combatDispatchHookInstalled ? 'ready' : 'missing'}, resource ${combatResourceHookInstalled ? 'ready' : 'missing'}, death ${combatDeathHookInstalled ? 'ready' : 'missing'}`; // Used to verify tag+kill plumbing in-game without a desktop console.
     return Object.entries(SKILLS).map(([key, definition]) => {
       const current = level(key); // Used to report base and effective values without desktop developer tools.
       return `${definition.label}: level ${current}, effective ${effectiveLevel(key)}, XP ${experience[key]}${current < MAX_LEVEL ? `/${xpForLevel(current + 1)}` : ' (max)'}`;
@@ -390,6 +402,7 @@
     init,
     restore,
     award,
+    awardCreatureKill,
     onAward,
     xpGainMultiplier,
     level,

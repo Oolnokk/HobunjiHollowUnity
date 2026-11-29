@@ -28,4 +28,10 @@ assert.ok(probe.includes('quatDot='), 'per-frame trace shows quaternion-only por
 assert.ok(probe.includes('disagree='), 'per-frame trace flags reflected-basis disagreement');
 assert.ok(probe.includes('drunkPR='), 'per-frame trace shows drunk pitch and roll');
 
+assert.ok(probe.includes('legFacing: _pixelProbeLegFacingDebug()'), 'normal probe samples carry the leg orientation snapshot');
+assert.ok(probe.includes('orientation.premultiply(parent.quaternion)'), 'leg heading is composed without mirrored-scale decomposition');
+assert.ok(probe.includes('legsWorld='), 'copied trace includes the world-space leg direction');
+assert.ok(probe.includes('feetWorld='), 'copied trace distinguishes root yaw from individual feet');
+assert.ok(probe.includes('travel='), 'copied trace compares direction with actual movement');
+assert.ok(probe.includes("finish('composed-render')"), 'render-scoped dump identifies the composed pose separately from the fallback');
 console.log('Player-facing Pixel Probe diagnostic wiring checks passed.');

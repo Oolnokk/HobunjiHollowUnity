@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261122hShapeFootingOnce",
-    "js/combat/combat-core.js?v=20261127combatPopups1",
+    "js/combat/combat-core.js?v=20261128sharedCredit2",
     "js/combat/enemy-search-ai.js?v=20261110h608e181",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261123proneQuatNorm3",
@@ -13,7 +13,7 @@
     "js/combat/combat-animal-attacks.js?v=20261126h583b393",
     "js/combat/combat-voorg-ass-rear-kick.js?v=20261126h5232b66",
     "js/combat/combat-attach.js?v=20261126h901bb94",
-    "js/combat/combat-loadout.js?v=20261127idleMainMerge1",
+    "js/combat/combat-loadout.js?v=20261128jugPose1",
     "js/combat/combat-progression.js?v=20261114packbooks2",
     "js/combat/combat-attack-events.js?v=20261027shape2",
     "js/combat/companion-offense.js?v=20261123companionAudit3",
@@ -33,7 +33,7 @@
     "js/combat/combat-enchantments.js?v=20261127formulaAudit4",
     "js/combat/fey-illusions.js?v=20261127h64ecb2f",
     "js/combat/fey-hyped-attacks.js?v=20261127formulaProgress1",
-    "js/combat/weapon-enchantment-vfx.js?v=20261117flailEnchants1",
+    "js/combat/weapon-enchantment-vfx.js?v=20261128indigo1",
     "js/combat/loadout-weapon-preview.js?v=20261118instrumentSubtabPreview1"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

@@ -144,6 +144,7 @@ const windowStub = {
   CombatProgression: { getEffects: () => ({ stats: {} }) },
   RangedWeapons: {
     config: {
+      torch: { rangedType: 'thrown', rangeTiles: 7 },
       crossbow: { rangedType: 'crossbow', rangeTiles: 9 },
       scatterbow: { rangedType: 'scatterbow', rangeTiles: 6.5 },
       blowgun: { rangedType: 'blowgun', rangeTiles: 8 },
@@ -433,6 +434,29 @@ assert.equal(windowStub.HobunjiRangedCameraFocus.snapshot().active, true);
 thrownCharge = null;
 windowStub.RangedWeapons.update(1 / 60);
 assert.equal(windowStub.HobunjiRangedCameraFocus.snapshot().active, false, 'releasing thrown weapon ends tight focus');
+
+// Real focus module must resolve a torch against the same surface with a different combat slot equipped.
+{
+  let torchHeld = true; // Controls the input owner independently of ranged equipment.
+  const muzzle = {x:2.5,y:1.5,z:3};
+  activeTool='adventuring'; equipped='crossbow'; loaded=true;
+  interactionDirection={x:1,y:0,z:0};
+  windowStub.AdventuringTools={isThrowAiming:()=>torchHeld,isHoldingTorch:()=>true,getThrowAimOrigin:()=>muzzle};
+  windowStub.HobunjiRangedCameraFocus.invalidateAimTarget('torch-test',true);
+  const scans=windowStub.HobunjiRangedCameraFocus.aimPerformance().surfaceRaycasts;
+  windowStub.RangedWeapons.update(1/60);
+  const focus=windowStub.HobunjiRangedCameraFocus.snapshot();
+  assert.equal(focus.itemKey,'torch'); assert.equal(focus.reason,'thrown-windup'); assert.equal(focus.active,true);
+  assert.equal(windowStub.HobunjiRangedCameraFocus.aimPerformance().surfaceRaycasts,scans,'focus tick itself does not raycast');
+  const target=windowStub.HobunjiRangedCameraFocus.interactionAimTarget();
+  assert.equal(target.itemKey,'torch'); assert.equal(target.surfaceName,'farm-wall'); assert.equal(target.attackOrigin.x,muzzle.x);
+  torchHeld=false; windowStub.RangedWeapons.update(1/60);
+  assert.equal(windowStub.HobunjiRangedCameraFocus.snapshot().active,false,'release ignores loaded stowed crossbow');
+  assert.equal(windowStub.HobunjiRangedCameraFocus.interactionAimTarget(),null);
+  const releaseTarget=windowStub.HobunjiRangedCameraFocus.rangedInteractionAimTarget('torch',muzzle);
+  assert.equal(releaseTarget.surfaceName,'farm-wall','actual strike resolves even after held input ends');
+  delete windowStub.AdventuringTools;
+}
 
 // The shoulder game also supplies a far perspective point for stable body/head/melee
 // facing. Ranged fire must deliberately ignore that horizon point when a real

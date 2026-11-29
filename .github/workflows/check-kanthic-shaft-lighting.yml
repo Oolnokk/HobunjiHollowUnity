@@ -43,6 +43,14 @@ jobs:
           node --check scripts/test-kanthic-shaft-firelight.js
       - name: Check Kanthic fixture behavior, darkness exemptions and cleanup
         run: node scripts/test-kanthic-shaft-firelight.js
+      - name: Check fitted hood opening and independent light ranges
+        run: node scripts/test-kanthic-face-opening.js
+      - name: Check sanctum victory and emission depth ownership
+        run: |
+          node scripts/test-ruin-sanctum-boss-intro.js
+          node scripts/test-kanthic-glyph-darkness.js
+          node scripts/test-kanthic-wing-orientation.js
+          node scripts/test-ruin-pattern-surface-rules.js
       - name: Exercise real stacked wing ignition and teardown
         run: node scripts/test-shaft-hub.js
       - name: Check established shared overlay behavior

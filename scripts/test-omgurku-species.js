@@ -26,6 +26,11 @@ assert(portraitSource.includes('behindUrLayers') && portraitSource.includes('opt
 assert(portraitSource.includes('behindHeadUrLayers'), 'species rear overlays reach the fighter renderer'); // No female Omgurku assets were included in main.
 assert(index.entries.some(entry => entry.speciesId === 'omgurku' && entry.path === './omgurku.json'));
 assert.equal(species.parentSpecies, 'engh-sho');
+assert.equal(species.inheritanceNotes.bodyColorSpecies, 'mao-ao');
+assert.deepEqual(species.male.bodyColorRanges, JSON.parse(read('docs/config/species/mao-ao.json')).male.bodyColorRanges, 'Missing bodyColorRanges used to skip Omgurku registration in the shared cosmetics loader');
+const mint = vm.runInNewContext(portraitSource.match(/function isOmgurkuMintPixel\(r, g, b\) \{[\s\S]*?\n\}/)[0] + '; isOmgurkuMintPixel');
+for (const rgb of [[153,191,153],[125,200,154],[77,96,77],[61,100,77]]) assert(mint(...rgb), 'mint and its shaded families are selected');
+for (const rgb of [[0,0,0],[230,230,230],[150,100,80],[80,90,150],[255,255,0]]) assert(!mint(...rgb), 'non-mint pixels stay untouched');
 assert(species.hybridPlacement && typeof species.hybridPlacement === 'object');
 for (const key of ['lowerWidth','lowerHeight','lowerDeadzoneDegrees','visibleFloorCorrection','saddleU','saddleV','joinDepth','riderScale',
   'upperOffsetX','upperOffsetY','upperOffsetZ','lowerOffsetX','lowerOffsetY','lowerOffsetZ']) {
@@ -102,14 +107,14 @@ const api = {
   },
   disposeAvatarModel() { standardDisposals++; },
 };
-const cfg = { game: { appearanceEditor: { species: { 'engh-sho': {} } }, portrait: { armOnlyOpacityMask: { profiles: {} } } } };
+const cfg = { game: { appearanceEditor: { species: { 'engh-sho': {}, 'mao-ao': { swatchBase: '#7dc89a' } }, bodyPalettes: { 'mao-ao': { male: [{ h: -70, s: -.8, v: -.55 }, { h: 10, s: -.9, v: .25 }] } } }, portrait: { armOnlyOpacityMask: { profiles: {} } } } };
 const rigs = { characters: { 'engh-sho::male': { species: 'engh-sho', gender: 'male', anatomy: { rigScaleX: 1 }, posteriorRule: { appearanceSpeciesId: 'engh-sho' } } } };
 const hands = { data: { speciesModels: { 'engh-sho': 'feline' } }, mutate(callback) { callback(this.data); } };
 const window = {
   SCRATCHBONES_CONFIG: cfg, HOBUNJI_ATTACHMENT_RIG_PROFILES: rigs, HobunjiHandModelProfiles: hands,
   PNGPlaneAvatar: api, resolveOptionLayers(_option, fighter) { return fighter.speciesId; },
-  getPortraitFighters() { return [{ id: 'E', speciesId: 'engh-sho', gender: 'male' }, { id: 'O', speciesId: 'omgurku', gender: 'male' }]; },
-  async loadPortraitCosmetics() { return { bodyColorRangesByGender: { E: { A: '#123456' } } }; },
+  getPortraitFighters() { return [{ id: 'E', speciesId: 'engh-sho', gender: 'male' }, { id: 'M', speciesId: 'mao-ao', gender: 'male' }, { id: 'O', speciesId: 'omgurku', gender: 'male' }]; },
+  async loadPortraitCosmetics() { return { bodyColorRangesByGender: { E: { A: '#123456' }, M: { A: '#654321' } } }; },
 };
 const currentScript = { src: 'https://example.test/docs/js/omgurku-species-runtime.js' };
 const document = { currentScript, hidden: false };
@@ -129,7 +134,14 @@ assert.equal(window.resolveOptionLayers(null, { speciesId: 'harlyao' }), 'harlya
 
 async function main() {
   const cosmetics = await window.loadPortraitCosmetics();
-  assert.equal(cosmetics.bodyColorRangesByGender.O, cosmetics.bodyColorRangesByGender.E);
+  assert.equal(cosmetics.bodyColorRangesByGender.O, cosmetics.bodyColorRangesByGender.M);
+  assert.equal(cfg.game.appearanceEditor.bodyPalettes.omgurku.male, cfg.game.appearanceEditor.bodyPalettes['mao-ao'].male);
+  const paletteFor = window.HobunjiOmgurkuSpecies.bodyColorsForSeed;
+  const colorFor = seed => JSON.stringify(paletteFor(seed));
+  assert.equal(colorFor('resident-1'), colorFor('resident-1'), 'Rebuilt residents retain their body color');
+  const generated = Array.from({length: 30}, (_, i) => JSON.parse(colorFor('resident-' + i)));
+  assert.equal(new Set(generated.map(c => c.A.h)).size, 2, 'Both existing palette swatches are reachable');
+  for (const c of generated) assert.deepEqual(c.A, c.B);
   const facing = function(raw=this.desiredRot) { return raw; }; // Original walker method must survive repeated avatar rebuilds.
   const walker = { rec:{id:'hybrid-test'}, desiredRot:.8, applyFacingDeadzone:facing };
   window._npcWalkers=[walker];

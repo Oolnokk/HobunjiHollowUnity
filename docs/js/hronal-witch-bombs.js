@@ -108,8 +108,13 @@
   }
   function playGroundHit(bomb,point,centerHeight=.45) {
     if(!point || !Number.isFinite(point.x) || !Number.isFinite(point.z) || landingHazard(bomb,point)) return;
+    playStoneLandingAt(point.x,point.z,bomb.mapId,point.y-centerHeight);
+  }
+  // Shared physical stone landing cue; callers provide the actual contact point, not an object's center.
+  function playStoneLandingAt(x,z,mapId,y){
+    if(![x,z,y].every(Number.isFinite))return;
     const audio=window.AudioSystem; // Use the normal world-positioned mixer, including 3D bearing, floor elevation and cavern reverb.
-    if(audio?.playObjectSfxKeyAt) audio.playObjectSfxKeyAt(GROUND_HIT_SFX_KEY,point.x,point.z,bomb.mapId,point.y-centerHeight,{pitch:GROUND_HIT_PITCH,earshotTiles:14});
+    if(audio?.playObjectSfxKeyAt) audio.playObjectSfxKeyAt(GROUND_HIT_SFX_KEY,x,z,mapId,y,{pitch:GROUND_HIT_PITCH,earshotTiles:14});
     else audio?.playObjectSfxKey?.(GROUND_HIT_SFX_KEY,1,GROUND_HIT_PITCH);
   }
   function impact(bomb,cause='impact') {
@@ -566,6 +571,6 @@
   window.HronalWitchBombs=Object.freeze({
     installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,BLAST_RADIUS,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
     spawn,registerDispenser,unregisterDispenser,dispenseFromMechanism,spawnCarriedByEnemy,
-    registerBreakable,dropEnemyBomb,tick,debugSnapshot,
+    registerBreakable,dropEnemyBomb,playStoneLandingAt,tick,debugSnapshot,
   });
 })();

@@ -25,7 +25,7 @@ class Mesh {
     this.parent = null;
   }
 }
-const THREE = { Vector3, Mesh, CylinderGeometry: class {}, MeshLambertMaterial: class {} };
+const THREE = { Vector3, Mesh, CylinderGeometry: class {}, MeshBasicMaterial: class {} };
 const scene = {
   add(mesh) { mesh.parent = this; },
   remove(mesh) { mesh.parent = null; },

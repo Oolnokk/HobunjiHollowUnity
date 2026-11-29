@@ -703,6 +703,7 @@
   }
 
   function initEntity(entity) {
+    window.PlayerDowned?.clearTeamParticipation?.(entity); // Fresh/reused spawn state cannot inherit a previous life’s kill eligibility.
     windDirections.delete(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
     entity.afflictions = { ...defaultAfflictions(), ...(entity.afflictions || {}) };
     // Old sensory-only Fey segments are not carried over into the new exertion-based afflictions.
@@ -1304,7 +1305,7 @@
     const enhanced = resolveEnhancedResourceTransaction(entity, "health", Math.max(0, damage - bypass), {
       kind: "damage", source: direct ? "directDamage" : "afflictionTick", reason: opts.reason || "damage",
     });
-    return { ordinaryRemaining: round1(enhanced.ordinaryRemaining + bypass), soulweightBefore };
+    return { ordinaryRemaining: round1(enhanced.ordinaryRemaining + bypass), soulweightBefore, enhancedPaid: enhanced.enhancedPaid };
   }
 
   function settleSoulweight(entity, lost, transaction) {
@@ -1322,6 +1323,9 @@
 
   function addAttackAffliction(entity, id, amount, opts) {
     const added = window.ResourceSystem.addAffliction(entity, id, amount); // Actual capped buildup, including live compatibility adapters.
+    if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
+      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup itself is participation; later ticks need not guess who last hit.
+    }
     showAttackEffect(entity, id, added, opts);
     return added;
   }
@@ -1363,6 +1367,7 @@
     const before = entity.health;
     entity.health = round1(clamp(entity.health - transaction.ordinaryRemaining, 0, getEffectiveMax(entity, "health")));
     const lost = round1(before - entity.health);
+    window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Only actual Health/reserve loss qualifies.
     settleSoulweight(entity, lost, transaction);
     // Shared player/NPC damage path: retain the real lethal weapon type, not a
     // currently-active bleed/poison buildup that may have come from an older hit.

@@ -28,7 +28,7 @@
 
   function rangedWeaponDrawn() {
     const itemKey = equippedRangedKey();
-    if (!itemKey) return false;
+    if (!itemKey || window.AdventuringTools?.isHoldingTorch?.()) return false; // Ignore a stale combat-switch indicator while the torch is equipped.
 
     const switchButton = document.getElementById('btnWeaponSwitch');
     const combatWeaponOut = !!switchButton?.classList.contains('active');
@@ -90,7 +90,8 @@
     const image = ensureReticle();
     if (!image) return false;
 
-    const visible = rangedWeaponDrawn() && !gameplayReticleSuppressed();
+    const torchAiming = window.AdventuringTools?.isThrowAiming?.() === true; // Only the held windup owns the torch's HUD sight.
+    const visible = (torchAiming || rangedWeaponDrawn()) && !gameplayReticleSuppressed();
     const display = visible ? 'block' : 'none'; // Compare the live node so replacement roots retain the original refresh behavior.
     if (image.style.display !== display) image.style.display = display;
     const wouldHit = visible && !!window.RangedWeapons?.wouldHitHostile?.();
@@ -133,6 +134,7 @@
       asset: RETICLE_URL,
       equippedRanged: equippedRangedKey(),
       drawn: rangedWeaponDrawn(),
+      torchAiming: window.AdventuringTools?.isThrowAiming?.() === true,
       visible: lastVisible,
       wouldHit: lastWouldHit,
       wouldHitShattercask: lastWouldHitShattercask,
@@ -141,7 +143,7 @@
       opacity: RETICLE_OPACITY,
       sizePx: [RETICLE_WIDTH_PX, RETICLE_HEIGHT_PX],
       centeredOn: '#canvasWrap',
-      latestChange: 'Combat reticle hides during music sessions, dialogue, Character View, and sitting without altering target logic.',
+      latestChange: 'Held torch throws share the ranged reticle and its hit prediction; all existing visibility suppression remains.',
     }),
   };
 

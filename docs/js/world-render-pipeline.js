@@ -87,6 +87,9 @@
   let shellOutlineMat = null;
   const DEFAULT_GENERATED_OUTLINE_MODE = 'screen'; // User-selected shipped default and settings reset authority.
   let generatedOutlineMode = DEFAULT_GENERATED_OUTLINE_MODE; // Experimental generated-outline selector; master Outlines still controls the composite.
+  let depthOutlineDistanceTaper = false; // Persisted experimental screen-ink width.
+  let depthOutlineWobble = false; // Persisted experimental world-anchored ink variation.
+  let outlineClipToWorld = null; // Lazily allocated matrix; reused on enabled frames.
   let shellMaskMaterial = null; // Unexpanded, front-facing geometry for the selective screen-space mode.
   let shellMaskRT = null; // Allocated only in screen-space mode, reused between frames.
   let targetOutlineGreenMat = null;
@@ -630,7 +633,10 @@
       }
       pass('idle');
       stats.frames++;
-      stats.lastFrame = { area, outlines, generatedOutlineMode: outlines ? generatedOutlineMode : 'master-off', screenInkBeforeAtmosphere, seamOutlines: seamOn, targetHighlights: targetMeshes.length, nativeRenders, scopes: scopes.filter(s => s.enabled).length };
+      stats.lastFrame = { area, outlines, generatedOutlineMode: outlines ? generatedOutlineMode : 'master-off', screenInkBeforeAtmosphere,
+        depthOutlineDistanceTaper: completed && outlines && _postMat.uniforms.uDepthOutlineDistanceTaper.value === 1,
+        depthOutlineWobble: completed && outlines && _postMat.uniforms.uDepthOutlineWobble.value === 1,
+        seamOutlines: seamOn, targetHighlights: targetMeshes.length, nativeRenders, scopes: scopes.filter(s => s.enabled).length };
     }
     PerfProfiler?.end(renderPassPerf);
     window.MobileRenderBudget?.sample(now, !deps.isPaused() && !window.PixelProbe?.armed);
@@ -653,6 +659,14 @@
     if (mode !== 'screen' && shellMaskRT) { shellMaskRT.dispose(); shellMaskRT = null; }
     if (mode !== 'screen' && atmosphereInkRT) { atmosphereInkRT.dispose(); atmosphereInkRT = null; atmosphereCopyMat.uniforms.tSource.value = null; }
     return generatedOutlineMode;
+  }
+
+  function setDepthOutlineDistanceTaper(on) {
+    return depthOutlineDistanceTaper = on === true;
+  }
+
+  function setDepthOutlineWobble(on) {
+    return depthOutlineWobble = on === true;
   }
 
   function renderScreenOutlineMask(renderer, camera, scene) {
@@ -695,6 +709,17 @@
     _postMat.uniforms.uDepthOutlinesOn.value = generatedOutlineMode === 'screen' && shellMaskRT ? 1 : 0;
     _postMat.uniforms.tShellMaskDepth.value = shellMaskRT?.depthTexture || _mainRT.depthTexture;
     _postMat.uniforms.uOrthographic.value = camera.isOrthographicCamera ? 1 : 0;
+    const screenInk = _postMat.uniforms.uDepthOutlinesOn.value === 1; // Same for early and final ink resolves.
+    _postMat.uniforms.uDepthOutlineDistanceTaper.value = screenInk && depthOutlineDistanceTaper ? 1 : 0;
+    const useWobble = screenInk && depthOutlineWobble && !!camera.matrixWorld && !!camera.projectionMatrixInverse;
+    _postMat.uniforms.uDepthOutlineWobble.value = useWobble ? 1 : 0;
+    if (useWobble) {
+      // Actual gameplay camera, never the fullscreen post camera. The base
+      // render has already updated camera matrices; no per-pixel CPU work.
+      if (!outlineClipToWorld) outlineClipToWorld = new THREE.Matrix4();
+      outlineClipToWorld.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+      _postMat.uniforms.uOutlineClipToWorld.value = outlineClipToWorld;
+    }
     if (generatedOutlineMode === 'screen') {
       const fog = activeScene.fog; // Fade ink towards the same scene fog as the shell shader.
       _postMat.uniforms.uDepthFogMode.value = fog?.isFogExp2 ? 2 : fog?.isFog ? 1 : 0;
@@ -998,6 +1023,10 @@
     defaultGeneratedOutlineMode: DEFAULT_GENERATED_OUTLINE_MODE,
     getGeneratedOutlineMode: () => generatedOutlineMode,
     setGeneratedOutlineMode,
+    getDepthOutlineDistanceTaper: () => depthOutlineDistanceTaper,
+    setDepthOutlineDistanceTaper,
+    getDepthOutlineWobble: () => depthOutlineWobble,
+    setDepthOutlineWobble,
     getOutlineRenderingConfig: () => JSON.parse(JSON.stringify(outlineRenderingConfig)),
     applyOutlineRenderingConfig,
     currentPass: () => currentPass,
@@ -1007,6 +1036,8 @@
     snapshot: () => ({
       initialized: !!deps,
       generatedOutlineMode, // Mobile diagnostics and A/B mode verification.
+      depthOutlineDistanceTaper, // Requested experiment state, independent of mode.
+      depthOutlineWobble,
       frames: stats.frames,
       lastFrame: stats.lastFrame ? { ...stats.lastFrame } : null,
       scopes: scopes.map(scope => ({ id: scope.id, owner: scope.owner, order: scope.order, enabled: scope.enabled, errors: scope.errors, lastError: scope.lastError })),

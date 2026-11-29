@@ -796,6 +796,9 @@
       offChildLocalPosition: state?.offMesh?.position?.toArray?.() || null,
       offChildMirroredX: Number(state?.offMesh?.scale?.x) < 0,
       uprightMirror: !!state?.mirrorOffhand&&!!state?.uprightMirror, // Mobile check: both neutral hafts use a world-upright reflection.
+      reflectionFrameYawDeg: state?.mirrorOffhand&&state.frameScratch ? Math.round(uprightMirrorYaw(state.frameScratch.bodyQuaternion)*18000/Math.PI)/100 : null, // The yaw the offhand is reflected across: it must track the body, so a value that moves opposite the turn is a corrupted body root.
+      bodyRootEulerDeg: state?.bodyRoot?.rotation ? [state.bodyRoot.rotation.x, state.bodyRoot.rotation.y, state.bodyRoot.rotation.z].map(r => Math.round(r*18000/Math.PI)/100) : null,
+      bodyRootEulerFlipped: !!state?.bodyRoot?.rotation && (Math.abs(state.bodyRoot.rotation.x) > Math.PI/2 || Math.abs(state.bodyRoot.rotation.z) > Math.PI/2), // Gameplay writes only rotation.y, so a stale +/-180 X/Z turns every body yaw into 180 - yaw.
       flailCopiesReady: !!state?.flailCopiesReady, // Readable on mobile without console/devtools; false while the replica art is loading.
       mainRootParentIsHiddenOriginalPlane: !!state && state.mainRoot?.parent === state.plane,
       offRootParentIsHiddenOriginalPlane: !!state && state.offRoot?.parent === state.plane,

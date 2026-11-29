@@ -211,7 +211,7 @@
       effects: { stats: { attackSpeed: 1.35, attackStaminaCost: 1.35 } },
     },
     ironAnchor: {
-      id: 'ironAnchor', displayName: 'Iron Anchor', icon: '⚓', attunementCost: 1,
+      id: 'ironAnchor', displayName: 'Anchor Talisman', icon: '⚓', attunementCost: 1,
       category: 'combat', description: 'Receive 60% less knockback, but dodge travel is 40% shorter (invulnerability is unchanged).',
       effects: { stats: { knockbackDistance: 0.40, dodgeTravel: 0.60 } },
     },

@@ -65,7 +65,7 @@ const progressDeeperCuePath = path.join(__dirname, '../docs/assets/audio/music/c
     playMusicTrack(url) { return { src: url, currentTime: 12, listeners: {}, addEventListener(event, callback) { this.listeners[event] = callback; } }; },
     requestGameAudioPlay() { live.plays++; return Promise.resolve(); },
   };
-  const schedulerSource = music.slice(music.indexOf('  function isCombatMusicRequested()'), music.indexOf('  function setLoopingBgs(')); // Includes both the live demand helper and the scheduler's real callback closure.
+  const schedulerSource = music.slice(music.indexOf('  function lichFightMusicRequested('), music.indexOf('  function setLoopingBgs(')); // Includes both the live demand helper and the scheduler's real callback closure.
   vm.runInNewContext(schedulerSource, context);
   context.updateAmbientCues();
   assert.equal(state.combatOverrideActive, false, 'ordinary exploration keeps ambient music');

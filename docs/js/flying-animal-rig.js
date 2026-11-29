@@ -328,6 +328,9 @@
       }
       return changed;
     }
+    const tintedOverlays = [glowFlying,glowPerched,patternFlying,patternPerched,detailFlying,detailPerched].filter(Boolean); // Only masked sprites need camera-side depth correction.
+    const overlayOffsets = tintedOverlays.map(mesh => Math.abs(mesh.position.z)); // Authored separation, stored once per rig.
+    let overlaySide = 1; // Last camera-facing side; no material/geometry rebuild when the camera crosses the card.
     let currentPerchSpline = rig.perchSpline; // Last applied seven-point pose, retained for geometry retessellation on the dev slider.
     function setPerchSpline(authored) {
       currentPerchSpline = authored;
@@ -430,6 +433,14 @@
       const depth = view.x * Math.sin(yaw.rotation.y) + view.z * Math.cos(yaw.rotation.y); // Camera Z after applying yaw.
       const pitchAngle = pose === 'perched' ? 0 : correct(pitchState, Math.atan2(-view.y, depth), rig.pitchDeadzone); // Hatchlings retain their camera tilt.
       pitch.rotation.x = pitchAngle;
+      if (tintedOverlays.length) {
+        const facingDepth = depth * Math.cos(pitchAngle) - view.y * Math.sin(pitchAngle); // Camera Z in the final pitched card's local coordinates.
+        const side = Math.abs(facingDepth) > 1e-6 ? Math.sign(facingDepth) : overlaySide;
+        if (side !== overlaySide) {
+          overlaySide = side;
+          for (let i=0;i<tintedOverlays.length;i++) tintedOverlays[i].position.z = overlayOffsets[i]*side;
+        }
+      } // Keep the same eye/fur/detail layer order on either face of a double-sided card.
       const pivotY = pose === 'hatchling' ? footY : 0; // Counter the movement caused by rotating the opaque foot edge about the sprite center.
       pitch.position.y = pivotY ? pivotY * (1 - Math.cos(pitchAngle)) : 0;
       pitch.position.z = pivotY ? -pivotY * Math.sin(pitchAngle) : 0;
