@@ -108,7 +108,7 @@
   const DRENKIRRA_SHOULDER_GRIP_YAW_DEG = 61; // The shoulder solver inverts grip yaw; Drenkirra needs the reverse signed full-plane offset.
   const creatureRecords = [
     ['drenkirra',[0,0.030605877381859603,0.02],'built-in-approved-rig-json-v1524',null,null,null,[-0.0036970156287619823,-0.11914729549653388,0.09707381568917758],[[2,2],[2,2],[0.9,0.9]],null],
-    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0.01,-0.25802842155776196,0.09111564500894845],[[1,1],[0.5,0.5],[0.3,0.3]],2],
+    ['grehlr',[0,0.1224031140623686,0],'highest-opaque-pixel-along-idle-sprite-midline',-5,[511.5,287.9],0,[0,-0.5464073068073375,-0.04763226997964817],[[1,1],[0.5,0.5],[0.3,0.3]],2],
     ['gar-wolf',[0,0.15973815894365057,0.3293044388176616],'built-in-approved-rig-json-v1524',null,null,null,[0.01,-0.14097888312228624,0.07486897921502367],[[1.5,1.5],[1,1],[0.28,0.34]],null],
     ['dabinggi-hound',[0,0.17901245841201874,0.6091387381509006],'highest-opaque-pixel-along-idle-sprite-midline',-5,[687.5,210.5],0,[-0.16036566987282258,-0.12636677592420467,0.12410100452746164],[[2,2],[1,1],[0.35,0.35]],null],
     ['uumkaoii',[0,0.2575246358178592,0.005623701988496838],'animation-author-export-2026-10-22',null,null,null,[0,-0.2057328849409156,-0.004605298975405354],[[1.5,1.5],[1,1],[0.24,0.24]],null],
@@ -140,7 +140,7 @@
     'voorg-ass': Object.freeze([Object.freeze([0.01,-0.33453636625016553,0.0181046276028018]), Object.freeze([0,-0.11122461401165312,0.05961047587703741]), Object.freeze([0,-0.29318061503235254,0.051543592657975104])]), // Exact old master grip; user-authored positions remain untouched.
     nelk: Object.freeze([Object.freeze([0.030176488041515424,-0.11264054358274966,0.028253979555520257]), Object.freeze([0,0,0]), Object.freeze([0.01,0,0])]), // November 16 plus earlier exact stale defaults.
     nazgraku: Object.freeze([Object.freeze([0.011498553593554665,-0.14241261412989242,0.000946211786312177]), Object.freeze([0,0,0]), Object.freeze([0.01,0,0])]), // November 16 plus earlier exact stale defaults.
-    grehlr: Object.freeze([Object.freeze([0.01,-0.3719770036140037,0])]),
+    grehlr: Object.freeze([Object.freeze([0.01,-0.3719770036140037,0]), Object.freeze([0.01,-0.25802842155776196,0.09111564500894845])]), // Retired stock Grehlr grip XYZ; preserve independent rotation/scale.
     drenkirra: Object.freeze([
       Object.freeze([0.01,-0.11914729549653388,-0.001096892109713506]), // November 16: former canonical grip; migrate only its exact old XYZ.
       Object.freeze([0.01,-0.1636307385658067,0.0009131708735385657]),
@@ -622,7 +622,7 @@
       const drenkirraOldPosition = kind === 'drenkirra' && normalizeStalePositions(staleCreatureShoulderGrips.drenkirra)
         .some(position => samePosition(oldGrip?.position, position)); // Detects a known obsolete socket XYZ independently from any hand-authored rotation.
       merged.anchors.shoulderGrip = reconcileAnchor(oldGrip, canonical.anchors.shoulderGrip, staleCreatureShoulderGrips[kind]);
-      if (kind === 'voorg-ass' && normalizeStalePositions(staleCreatureShoulderGrips[kind]).some(position => samePosition(oldGrip?.position, position))) {
+      if ((kind === 'voorg-ass' || kind === 'grehlr') && normalizeStalePositions(staleCreatureShoulderGrips[kind]).some(position => samePosition(oldGrip?.position, position))) {
         // Only an exact retired stock position migrates; keep valid independent rotation and scale.
         if (oldGrip.rotationDeg) for (const axis of ['x', 'y', 'z']) {
           if (Number.isFinite(oldGrip.rotationDeg[axis])) merged.anchors.shoulderGrip.rotationDeg[axis] = oldGrip.rotationDeg[axis];

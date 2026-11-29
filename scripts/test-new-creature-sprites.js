@@ -220,6 +220,31 @@ for (const pose of ['idle', 'run1', 'run2']) {
   assert.equal(pixels.length, 750 * 562 * 4, 'Grehlr ' + pose + ' RGBA canvas');
 }
 
+// Detect an accidental run-frame interchange by comparing the actual painted regions.
+// Ignore faint antialiasing and black outlines; these thresholds allow normal edge noise.
+const grehlrMasks = JSON.parse(read('docs/config/creature-base-masks.json')).grehlr;
+for (const pose of ['run1', 'run2']) {
+  const body = rgbaPng('docs/assets/creaturesprites/grehlr_' + pose + '.png');
+  const mitts = rgbaPng('docs/assets/creaturesprites/patterns/grehlr_mitts_' + pose + '.png');
+  let paint = 0, covered = 0; // Counts meaningful mitt pigment against the matching opaque body.
+  for (let i = 0; i < mitts.length; i += 4) {
+    if (mitts[i + 3] <= 128 || mitts[i] + mitts[i+1] + mitts[i+2] < 60) continue;
+    paint++;
+    if (body[i + 3] > 128) covered++;
+  }
+  assert(paint > 0 && covered / paint >= 0.99, pose + ' mitts must match its body silhouette');
+  let maskPixels = 0, opaquePixels = 0; // Counts authored mask pixels against the same frame's alpha.
+  const runs = grehlrMasks[pose].runs;
+  for (let i = 0; i < runs.length; i += 2) {
+    for (let k = runs[i]; k < runs[i] + runs[i+1]; k++) {
+      maskPixels++;
+      if (body[k * 4 + 3] > 128) opaquePixels++;
+    }
+  }
+  assert.equal(maskPixels, grehlrMasks[pose].selectedPixels, pose + ' mask run count');
+  assert(maskPixels > 0 && opaquePixels / maskPixels >= 0.99, pose + ' fur mask must match its body silhouette');
+}
+
 const keyHsv = context.window.ColorFill.rgbToHsv(...render.hexToRgb(eyeKey.hex)); // Authored mint skin hue.
 const minSaturation = Math.max(0.04, keyHsv.s * eyeKey.minSaturationRatio); // Shared source-key selection rule.
 for (const pose of ['A','B','C','D']) {
