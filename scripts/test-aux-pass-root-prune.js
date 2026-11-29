@@ -77,6 +77,18 @@ assert.equal(plainChunk.visible && batch.visible, true, 'disabled: nothing is pr
 end();
 P.setEnabled(true);
 
+// A root whose direct child was swapped (same count, different object) is not pruned on stale data.
+{
+  const plain = node(WORLD, [node(WORLD)], { userData: { backgroundScenery: true } });
+  const sc2 = { children: [plain] };
+  P.beginFrame(sc2);
+  plain.children[0] = node(SHELL);
+  const done = P.beginPass(sc2, SHELL);
+  assert.equal(plain.visible, true, 'a root whose child was replaced is drawn');
+  done();
+  assert.ok(P.snapshot().childIdentityFailOpen >= 1);
+}
+
 // World-prop categories that never parent a character are recognised; actors and unmarked groups are not.
 for (const [label, obj, expected] of [
   ['landmarks', node(WORLD, [], { name: 'wilderness-year-round-landmarks', userData: { wildernessLandmarkScenery: true } }), true],

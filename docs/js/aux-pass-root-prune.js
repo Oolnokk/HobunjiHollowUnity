@@ -49,7 +49,7 @@
   let enabled = true;
   const unions = new WeakMap(); // root -> { mask, childCount }
   const cursors = new WeakMap(); // scene -> next child index to revalidate
-  const stats = { frames: 0, passes: 0, prunedRoots: 0, prunedPasses: 0, revalidatedNodes: 0, childCountFailOpen: 0, unknownFailOpen: 0 };
+  const stats = { frames: 0, passes: 0, prunedRoots: 0, prunedPasses: 0, revalidatedNodes: 0, childCountFailOpen: 0, unknownFailOpen: 0, childIdentityFailOpen: 0 };
   let lastPrune = { roots: 0 };
 
   function revalidate(scene, budget = REVALIDATE_NODE_BUDGET) {
@@ -62,8 +62,9 @@
       visited++;
       if (!isStaticSceneryRoot(child)) continue;
       const union = layerUnion(child);
-      unions.set(child, { mask: union.mask, childCount: child.children.length });
-      spent += union.nodes;
+      unions.set(child, { mask: union.mask, childCount: child.children.length, refs: child.children.slice() }); // refs: identity check before pruning on cached data.
+      const nodes = union.nodes;
+      spent += nodes;
     }
     cursors.set(scene, index);
     stats.revalidatedNodes += spent;
@@ -94,7 +95,11 @@
       const union = unions.get(child);
       if (!union) { stats.unknownFailOpen++; continue; }
       if (union.childCount !== child.children.length) { stats.childCountFailOpen++; unions.delete(child); continue; }
-      if ((union.mask & mask) !== 0) continue;
+      if ((union.mask & mask) !== 0) continue; // Kept anyway: no need to check its children.
+      const kids = child.children;
+      let same = true; // Direct children matched by identity, not only by count, before pruning on cached data.
+      for (let k = 0; k < kids.length; k++) if (kids[k] !== union.refs[k]) { same = false; break; }
+      if (!same) { stats.childIdentityFailOpen++; unions.delete(child); continue; }
       child.visible = false;
       hidden.push(child);
     }
