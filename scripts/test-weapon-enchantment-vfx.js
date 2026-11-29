@@ -162,9 +162,14 @@ heldDeps.toolHolder.children = [heldToolVisual];
 heldDeps.toolMeshMap = undefined;
 assert.strictEqual(api.debugSnapshot('dagger_copper').heldVisualFound, true, 're-equipping the matching melee weapon restores a valid particle target.');
 scheduledVfxUpdate(1148);
-assert.strictEqual(api.ALIGNMENTS.Tothal.dyeIds.length, 12, 'Tothal palette must mirror 3 lich hue families × 4 authored variants.');
+assert.strictEqual(api.ALIGNMENTS.Tothal.dyeIds.length, 8, 'Tothal palette must mirror 2 lich hue families × 4 authored variants.');
 assert.strictEqual(api.ALIGNMENTS.Hronal.dyeIds.length, 20, 'Hronal palette must mirror 5 lich hue families × 4 authored variants.');
-assert.strictEqual(api.ALIGNMENTS.Kanthic.dyeIds.length, 15, 'Kanthic palette must mirror 3 hue families × 4 variants plus white/gray/charcoal.');
+assert.strictEqual(api.ALIGNMENTS.Kanthic.dyeIds.length, 19, 'Kanthic palette must mirror 4 hue families × 4 variants plus white/gray/charcoal.');
+for (const variant of ['pure','muted','dusty','dark_muted']) {
+  const dye = 'dye:CLOTH:' + variant + '_blue_indigo'; // Transferred dye family must be available exclusively to Kanthic among these two alignments.
+  assert(!api.ALIGNMENTS.Tothal.dyeIds.includes(dye));
+  assert(api.ALIGNMENTS.Kanthic.dyeIds.includes(dye));
+}
 assert(Object.values(api.ALIGNMENTS).every(def => def.opacity >= 0.6), 'every planar origin must have at least 60% base opacity.');
 assert.deepStrictEqual(Array.from(api.activeAlignments('dagger_copper')), ['Ohthic'], 'visual plane choices must be constrained to alignments actually present on the weapon.');
 assert.strictEqual(api.stateFor('dagger_copper').alignment, 'Ohthic', 'an Ohthic-only weapon must default its visual source to Ohth.');
