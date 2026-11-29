@@ -37,6 +37,12 @@
   let cachedPlayerRoot = null; // Player root this sync() saw last call — a full rig traverse only reruns when it changes.
   let cachedPlayerMesh = null; // Portrait mesh found under cachedPlayerRoot, reused while still attached there.
 
+  function sourceScene(source) {
+    // Fallback mode does not use the shared character registry.
+    for(let node=source;node;node=node.parent)if(node.isScene)return node;
+    return null;
+  }
+
   function playerPortraitMesh() {
     const root = playerRoot();
     if (!root?.traverse) {
@@ -178,9 +184,11 @@
       // Raised, not simply copied: see DEPTH_OCCLUDER_MIN_ALPHA_TEST above.
       depth.alphaTest = Math.max(Number(original.alphaTest) || 0, DEPTH_OCCLUDER_MIN_ALPHA_TEST);
       depth.side = original.side;
+      depth.visible = original.visible !== false; // A stowed-burden rear replacement must not resurrect the hidden source face.
     }
     // Normal avatars already write depth themselves. Submit the extra draw only while another layering mode intentionally disabled normal depth writes.
-    record.depthMesh.visible = source.visible !== false && originals.some(material => material.depthWrite === false);
+    const pairedDepth=window.HeldObjectRenderOrder?.willDeferShoulderDepth?.(source,syncScene || sourceScene(source))===true;
+    record.depthMesh.visible = source.visible !== false && (pairedDepth || originals.some(material => material.depthWrite === false));
   }
 
   function activeMistScene() {
@@ -229,6 +237,17 @@
     seenKeys.add(key);
     syncRecord(key, source);
   }
+  function syncSplitPet(keys,entity) {
+    // The split foreground card can extend beyond the original base face.
+    // Only the active shoulder pet's direct authored split children qualify.
+    const children=entity?.avatarRef?.group?.children||[];
+    for(let i=0;i<children.length;i++){
+      const mesh=children[i];
+      if(mesh.userData?.hobunjiShoulderSplitOverlay===true && mesh.visible!==false &&
+         window.HeldObjectRenderOrder?.willDeferShoulderDepth?.(mesh,syncScene || sourceScene(mesh)))
+        syncKey(keys.portrait+'_split_'+i,mesh);
+    }
+  }
   function visitCharacter(kind, root, entity) {
     if (!belongsToScene(root, syncScene)) return;
     if (kind === 'shoulderPet' && !(entity?.health > 0)) return;
@@ -238,6 +257,7 @@
     if (front || back) {
       syncKey(keys.front, front);
       syncKey(keys.back, back);
+      if(kind==='shoulderPet')syncSplitPet(keys,entity);
       return;
     }
     syncKey(keys.portrait, kind === 'player' ? playerPortraitMesh() : window.CharacterVisuals.portraitMeshOf(root));
@@ -266,6 +286,9 @@
     const pet = activeShoulderPet(activeScene); // Combat exposes the same live companion collection already used by PNG-plane shoulder-pet facing code.
     syncRecord('shoulder_pet_front', pet?.avatarRef?.frontPlane || null);
     syncRecord('shoulder_pet_back', pet?.avatarRef?.backPlane || null);
+    seenKeys.clear();syncScene=activeScene;
+    syncSplitPet({portrait:'shoulder_pet'},pet);syncScene=null;
+    for(const key of records.keys())if(key.startsWith('shoulder_pet_split_')&&!seenKeys.has(key))disposeRecord(key);
   }
 
   function install() {
