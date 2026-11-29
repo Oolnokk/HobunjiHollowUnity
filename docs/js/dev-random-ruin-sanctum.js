@@ -1453,7 +1453,7 @@
     if (!site) { s.rejects.push(context.shaftHub?'no safe wall on the main shaft for the Great Door':'no clear wall for the Great Door'); return; }
     if(site.shaft)s.doorSiteStats={shaft:true,side:site.side,x:site.x,z:site.z}; // In-game/mobile debug confirms where the door is actually mounted.
     s.door = buildGreatDoor(kit, context, site, s.braziers.length);
-    if(context.theme==='kanthic'||context.theme==='hronal')s.doorCheckpointRegistered=window.RuinCheckpointTravel?.registerDoorCheckpoint?.(site,DOOR_WIDTH)===true;
+    if(site.shaft)s.doorCheckpointRegistered=window.RuinCheckpointTravel?.registerDoorCheckpoint?.(site,DOOR_WIDTH)===true; // Every ordinary shaft sanctum shares the door checkpoint; Hronal refill basins remain independently theme-gated.
     buildSanctum(kit, context, s.braziers.length, s.rng);
     // The sanctum builds after the room composers. Place the ordinary vestibule
     // basins only now, after their chests, coffins, pillars and puzzles exist.

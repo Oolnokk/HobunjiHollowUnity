@@ -1164,13 +1164,12 @@
   // after applying the ordinary darkness canvas as a textured fullscreen quad.
   // The normal engraved stone is untouched. No projected glyphs, rays or slab clips.
   const KANTHIC_GLYPH_LAYER=globalThis.HobunjiRenderLayers?.KANTHIC_GLYPH_DEPTH??7; // Auxiliary pass, not a main-world X-ray replay.
-  const ruinGlowProjection = new window.THREE.Vector3(); // Scratch world center for room ownership and legacy non-Kanthic glows.
+  const ruinGlowProjection = new window.THREE.Vector3(); // Reused world center for Kanthic flame and face emission.
   const KANTHIC_LIGHT_UPLOAD_PIXELS=524288; // Bound mobile canvas-to-GPU transfers to 2 MiB of RGBA per new lighting paint.
   const kanthicClipPlanes=[]; // World-space clipping planes for the occupied region, rebuilt only on transition.
   const kanthicMaterialStates=new Map(); // Restore borrowed materials' clipping state after the auxiliary draw.
   const kanthicPendingAtlases=new WeakSet(); // Async engraving atlas promises invalidate discovery once, without a per-frame scene traversal.
   let kanthicFrustum=null,kanthicFrustumMatrix=null,kanthicLightingPrepared=false; // Scratch camera cull and pre-world lighting readiness.
-  const ruinGlowSource={x:0,y:0,z:0}; // Legacy Hronal/Tothal radial light source.
   const ruinGlowStats={found:0,drawn:0,flamesDrawn:0,flamesCulled:0,triangles:0,examined:0,scans:0,region:null,roomCandidates:0,depthPasses:0,textureUploads:0,uploadPixels:0,lastError:null};
   let ruinGlowScene=null,ruinGlowNextScan=0,ruinGlowMeshes=[],kanthicIndexedScene=null; // Discovery follows scene/room lifecycle and delayed atlases.
   let kanthicRecords=[],kanthicActiveRecords=[],kanthicRegion=null,kanthicRegionBounds=null,kanthicFrame=false; // Room-local GPU candidates, rebuilt only on region change or discovery.
@@ -1289,14 +1288,6 @@
     const area=lightingDeps?.getCurrentArea?.();
     return area==='map_i_dev_random_ruin'&&activeRuinTradition()==='kanthic'&&!isClearedKanthicSanctum(area);
   }
-  function glyphCenter(mesh){
-    mesh.updateWorldMatrix?.(true,false);
-    if(!mesh.geometry?.boundingSphere)mesh.geometry?.computeBoundingSphere?.();
-    const sphere=mesh.geometry?.boundingSphere;
-    if(sphere)ruinGlowProjection.copy(sphere.center).applyMatrix4(mesh.matrixWorld);
-    else mesh.getWorldPosition?.(ruinGlowProjection);
-    return Number.isFinite(ruinGlowProjection.x)&&Number.isFinite(ruinGlowProjection.y)&&Number.isFinite(ruinGlowProjection.z);
-  }
   function glyphBounds(mesh){
     mesh.updateWorldMatrix?.(true,false);
     if(!mesh.geometry?.boundingBox)mesh.geometry?.computeBoundingBox?.();
@@ -1325,7 +1316,7 @@
     if(!scene?.traverse)return false;
     if(!force&&ruinGlowScene===scene&&now<ruinGlowNextScan)return false;
     const kanthic=isKanthicGlyphArea();
-    ruinGlowScene=scene;ruinGlowNextScan=now+(kanthic?5000:1600);ruinGlowMeshes=[]; // Slow safety net for live rule edits; atlas completion and room registration invalidate sooner.
+    ruinGlowScene=scene;ruinGlowNextScan=now+5000;ruinGlowMeshes=[]; // Slow safety net for live rule edits; atlas completion and room registration invalidate sooner.
     scene.traverse(node=>{
       if(node.isMesh&&(node.name==='engraving-glyph-glow'||node.userData?.ruinLadderRuneGlow||node.userData?.ruinDoorRuneGlow)){ruinGlowMeshes.push(node);return;}
       const pending=node.userData?.patternReady;
@@ -1575,35 +1566,6 @@
     }
   }
 
-  function drawRuinPatternGlowMasks(scene,now){
-    // Only Hronal/Tothal retain their original small radial ambient masks.
-    // Kanthic's depth-tested emissive pass never modifies this 2D canvas.
-    if(isKanthicGlyphArea())return;
-    scanRuinGlowMeshes(scene,now);
-    const ctx=lightingDeps.lctx,playerY=Number(lightingDeps.getPlayerWorldY?.());
-    ruinGlowStats.drawn=0;
-    ctx.globalCompositeOperation='destination-out';
-    for(const mesh of ruinGlowMeshes){
-      if(ruinGlowStats.drawn>=80||!mesh.material?.visible||!(mesh.material.opacity>.001)
-        ||!glyphAttachedAndVisible(mesh,scene)||!glyphCenter(mesh))continue;
-      const {x,y,z}=ruinGlowProjection;
-      if(Number.isFinite(playerY)&&Math.abs(y-playerY)>11)continue;
-      ruinGlowSource.x=x;ruinGlowSource.y=y;ruinGlowSource.z=z;
-      if(!ruinRoomLightAllowed(ruinGlowSource))continue;
-      const radiusTiles=Math.min(5,Math.max(.8,(mesh.geometry?.boundingSphere?.radius||1)*(mesh.matrixWorld?.getMaxScaleOnAxis?.()||1)));
-      const projected=projectLightMask(x,y,z,radiusTiles,ctx);
-      if(!projected)continue;
-      const {center,radius,coverage}=projected; // Near-camera glyph glow fades with the same light-sphere overlap.
-      const gradient=ctx.createRadialGradient(center.x,center.y,0,center.x,center.y,radius);
-      gradient.addColorStop(0,'rgba(0,0,0,'+(.98*coverage)+')');gradient.addColorStop(.58,'rgba(0,0,0,'+(.96*coverage)+')');
-      gradient.addColorStop(.83,'rgba(0,0,0,'+(.70*coverage)+')');gradient.addColorStop(1,'rgba(0,0,0,0)');
-      ctx.fillStyle=gradient;
-      withRuinRoomLightClip(ctx,ruinGlowSource,()=>{ctx.beginPath();ctx.arc(center.x,center.y,radius,0,Math.PI*2);ctx.fill();});
-      ruinGlowStats.drawn++;
-    }
-    ctx.globalCompositeOperation='source-over';
-  }
-
   function ordinaryBuildingInterior(area) {
     const activeScene = lightingDeps?.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.();
     return !isUndergroundLanternArea(area) && (area === 'interior' || !!lightingDeps?._isBuildingArea?.(area) || activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true); // Scene identity remains authoritative while the area id catches up.
@@ -1838,7 +1800,6 @@
         if (ruinTradition) drawRuinTraditionLightMasks(window.DevRandomRuinSanctum?.lightSources?.() || []); // Lit arena braziers and the temporary boss reveal brighten their sealed chamber.
         if (ruinTradition) drawRuinTraditionLightMasks(window.RuinCheckpointTravel?.lightSources?.() || []); // White checkpoints keep their traditional pools outside Kanthic.
         if (ruinTradition) drawRuinTraditionLightMasks(window.SkeeriRuins?.eyeLights?.() || EMPTY_LIGHT_LIST); // Planebent Skeeri eyes pierce the dark.
-        if (ruinTradition) drawRuinPatternGlowMasks(activeScene,now); // An emissive wall engraving is legible without a carried lantern.
       }); // Clip ONLY local light contributions; the tradition tint below always covers the whole viewport.
       if (ruinTradition) paintRuinScreenTint(ctx,rect,ruinTradition); // Low-opacity full-screen ambience, with no rectangular room boundary.
       if (ordinaryBuildingInterior(currentArea) && !ruinTradition) drawWindowLightMasks();
@@ -1874,7 +1835,6 @@
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.DevRandomRuinSanctum?.lightSources?.() || []); // Fog-backed Kanthic light masks include the sanctum.
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.RuinCheckpointTravel?.lightSources?.() || []); // Checkpoint light uses the same Kanthic proximity policy in actual fog.
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.SkeeriRuins?.eyeLights?.() || EMPTY_LIGHT_LIST);
-      if (currentArea === 'map_i_dev_random_ruin') drawRuinPatternGlowMasks(activeScene,now); // The fog and enclosed paths must agree about engraved emission.
     });
     if (currentArea === 'map_i_dev_random_ruin' && !kanthicVoid) paintRuinScreenTint(ctx,rect,activeRuinTradition()); // Fog-backed ruins receive the same low-opacity full-screen tint.
 
@@ -1963,10 +1923,10 @@
         fogColor: fogResultColor ? `#${fogResultColor.getHexString()}` : null,
         skydomeSuppressed: !!isNoSkyArea(debugArea),
         undergroundLanternArea: isUndergroundLanternArea(debugArea),
-        latestChange: 'Kanthic lantern follows the rendered player portrait unless an applied cinematic owns the camera; room-independent carried light, 2-tile radius.',
+        latestChange: 'All ruin wall engravings are emissive-only: no radial light pools. Kanthic retains depth-tested glow; other traditions retain their ambient lighting.',
         kanthicMistMode: debugArea === 'map_i_dev_random_ruin' && activeRuinTradition() === 'kanthic' ? (group?.visible ? 'cloud-forest-mist-and-underground-depth-fog' : 'mist-disabled-in-settings') : null, // Mobile Pixel Probe identifies the actual fog geometry policy.
         ruinLightOcclusion: window.RuinLightOcclusion?.debugSnapshot?.() || null, // Mobile debug readout counts scanned casters, firelight evaluations and clipped shadow projections.
-        ruinEngravingGlowMasks: { ...ruinGlowStats, mode:isKanthicGlyphArea()?'room-local-world-depth':'legacy-radial',occlusionChecks:0,platformClips:0 }, // Mobile Pixel Probe exposes active region, candidates, GPU passes and texture uploads.
+        ruinEngravingGlowMasks: { ...ruinGlowStats, mode:isKanthicGlyphArea()?'room-local-world-depth':'material-only',castsLight:false,occlusionChecks:0,platformClips:0 }, // Mobile Pixel Probe exposes active region, candidates, GPU passes and texture uploads.
         kanthicFirelight: { ...ruinFireMaskStats, ...(window.RuinMultifloorV50Style?.lightDebug?.()||{}) }, // Both emitted/visible mask counts and actual ignited brazier counts are readable without devtools.
         interiorLightRadiusMultiplier: INTERIOR_LIGHT_RADIUS_MULTIPLIER,
         interiorLightFalloff: 'ease-out',

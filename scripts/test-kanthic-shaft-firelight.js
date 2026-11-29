@@ -84,8 +84,10 @@ assert.equal(fog.split('drawRuinTraditionLightMasks(window.RuinCheckpointTravel?
   'earned shaft travel and checkpoint lights project through both enclosed and actual-fog paths');
 assert(fog.includes('ruinFireMaskStats.sources+=lights.length')&&fog.includes('ruinFireMaskStats.projected+=visible.length'),
   'the mobile lighting diagnostics accumulate separate fixture groups within one draw');
-assert.equal(fog.split('drawRuinPatternGlowMasks(activeScene,now)').length-1,2,
-  'engraved glow ignores both enclosed darkness and underground fog');
+assert(!fog.includes('drawRuinPatternGlowMasks')&&!fog.includes('ruinGlowSource')&&!fog.includes('legacy-radial'),
+  'no tradition draws radial engraving illumination in enclosed or underground fog paths');
+assert(fog.includes("if (ruinTradition === 'hronal' || ruinTradition === 'tothal') drawRuinTraditionLightMasks();")&&fog.includes('paintRuinScreenTint(ctx,rect,ruinTradition)'),
+  'thematic ambient masks and screen tint remain independent of engraving emission');
 assert(/node\.name\s*===\s*['"]engraving-glyph-glow['"]/.test(fog),'glow pass uses real emissive glyphs');
 assert(fog.includes('renderer.render(kanthicProxyScene,camera)'),'Kanthic emission is a world-depth draw, not a projected canvas light mask');
 assert(connector.includes('routeTiles:route.tiles,showToast,onStateChange:onMechanismStateChange'),
