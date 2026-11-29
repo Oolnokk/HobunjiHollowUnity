@@ -55,7 +55,9 @@ const api = {
   discardBurden(item) { if (held === item) held = null; if (back === item) back = null;
     item.onLost?.(item); item.group.parent?.remove(item.group); return true; },
 };
+const rapportResets = []; // Observe the real carry callbacks, not a duplicate test lifecycle.
 const window = {
+  RomanceFamily: { resetCarryRapportFor: id => rapportResets.push(id) },
   THREE, Shattercasks: api, PNGPlaneAvatar: { buildSinglePlaneAvatarModel() {} },
   RomanceSystem: { helpers: { deps: () => ({ getCurrentArea: () => currentArea }), findWalker: id => id === 'spouse-id' ? spouseWalker : null } },
 };
@@ -76,6 +78,7 @@ assert.equal(babyRoot.visible, true, 'baby NPC is visible in cradle');
 assert.equal(carry.takeIntoArms(child, babyWalker, persist), true);
 assert.equal(babyRoot.visible, false, 'baby NPC hides while player holds its lightweight proxy');
 assert.equal(child.carryBy, 'player'); assert.equal(child.carryPose, 'arms');
+assert.deepEqual(rapportResets, [child.id], 'physical pickup resets only this child session');
 assert.equal(carry.isProxyActive(child.id), true, 'an invisible carried baby cannot open its ordinary NPC wheel');
 assert.equal(carry.sync(child, babyWalker, 'basket', persist).burden.id, 'family_baby_test-baby');
 back = held; held = null; carry.sync(child, babyWalker, 'basket', persist);
@@ -112,8 +115,10 @@ for (const face of stowedFaces) { assert.equal(face.material.depthWrite, false);
 assert.equal(depthCamera.layers.mask, 1, 'camera layer restored after depth replay');
 held = back; back = null; carry.sync(child, babyWalker, 'basket', persist);
 assert.equal(child.carryPose, 'arms', 'player retrieving from back returns to arms');
+assert.deepEqual(rapportResets, [child.id], 'arms/back pose swaps do not reset accrued care');
 const item = held; held = null; item.carried = false; item.flying = true;
 item.onThrow(item);
+assert.deepEqual(rapportResets, [child.id, child.id], 'throw release invalidates the carry session immediately');
 carry.sync(child, babyWalker, 'basket', persist);
 assert.equal(babyRoot.visible, false, 'airborne child remains a single proxy; no duplicate NPC returns during flight');
 assert.equal(child.carryBy, 'player', 'spouse does not take over until the flight safely lands');
@@ -129,6 +134,7 @@ assert.equal(child.carryBy, 'spouse'); assert.equal(child.carryPose, 'back');
 assert.equal(carry.snapshot().babies[0].parent, portrait.name || null);
 assert.equal(carry.takeIntoArms(child, babyWalker, persist), true, 'shared physical burden hands off from spouse to player');
 assert.equal(child.carryBy, 'player'); assert.equal(registered, 1, 'handoff does not duplicate baby');
+assert.equal(rapportResets.at(-1), child.id, 'spouse handoff starts a new player care session');
 held = null; item.carried = false; child.carryBy = null; item.mapId = 'farm';
 const areaTransfers = []; // Existing NPC zone mover is the only way to switch the real infant's active map.
 babyWalker.transferToArea = (area, tile) => { babyWalker.area = area; areaTransfers.push({ area, tile }); };
