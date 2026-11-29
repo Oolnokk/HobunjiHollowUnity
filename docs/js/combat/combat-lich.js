@@ -57,7 +57,7 @@
   const TYPE_DEFS = Object.freeze({
     tothal: Object.freeze({
       id: 'tothal', label: 'Tothal Lich',
-      hues: Object.freeze(['green_blue', 'blue', 'blue_indigo']),
+      hues: Object.freeze(['green_blue', 'blue']),
       castCooldownS: 2.45, preferredMinTiles: 4.25, preferredMaxTiles: 7,
       projectile: Object.freeze({
         speedPxS: 96, gravityWorldS2: 0, maxAgeS: 8.5, radiusWorld: 0.22,
@@ -76,7 +76,7 @@
     }),
     kanthic: Object.freeze({
       id: 'kanthic', label: 'Kanthic Lich',
-      hues: Object.freeze(['indigo', 'indigo_violet', 'violet']),
+      hues: Object.freeze(['blue_indigo', 'indigo', 'indigo_violet', 'violet']),
       neutralDyes: Object.freeze(['dye:CLOTH:white', 'dye:CLOTH:gray', 'dye:CLOTH:charcoal']),
       castCooldownS: 2.15, preferredMinTiles: 3.1, preferredMaxTiles: 5.8,
       projectile: Object.freeze({
