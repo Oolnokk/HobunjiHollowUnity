@@ -1,5 +1,24 @@
 # Performance investigation log
 
+## 29 Nov 2026: where the held/x-ray replay time goes (headless profile; nothing changed)
+
+`PerfProfiler.setEnabled(true)` buckets over ~100 frames each, software GL 640x360, governor off. Per-frame ms (headless: proportions, not device times).
+
+| Bucket | Arena, 12 grunts | Cloud Forest, quiet |
+| --- | --- | --- |
+| `render: main scene` (base render + replay) | 12.4 | 14.4 |
+| `held-overlay: base render` | 7.8 | 7.3 |
+| `held-overlay: total replay` | 3.3 | 4.5 |
+| ↳ elevation depth rebuild | 1.8 | 1.5 |
+| ↳ elevation overlay render | 0.5 | 1.0 |
+| ↳ scissor cull | 0.4 | 1.2 |
+| `held-overlay: fallback classification` | 0.4 | 2.0 |
+| `render: png occluder depth` / `screen outline mask` | 1.1 / 0.8 | 2.1 / 1.3 |
+
+- One selective overlay group and one non-ground depth replay per frame in both scenes (`performanceCounters()`). Headless, the replay is ~30% of the main-scene bucket; on the GTX 1060 (20-26 Nov) it was 11-29 ms against a ~14 ms world pass, so the device scenes had more replay groups than these. **The next replay change needs a device Pixel Probe in a fight** showing groups per frame and these same buckets.
+- **Ruled out: classification scans "1.7-2.9 per frame".** Each distinct `Scene` rendered (composite, ink, mist, text scenes, the world) has its own 750 ms timer; at headless 4 fps that is ~2.4 scans a frame, all tiny except the world scene, whose walk is sliced under a 3 ms budget. Frame-rate dependent: at 15 fps the world scan's per-frame share is a quarter of the headless figure.
+- **Ruled out: onboarding preview loops in gameplay.** `onboarding-character-creation-redesign.js:648` (5.4-6.1 ms/frame) and `onboarding-character-creation-weapon-view-fix.js:506` (2.5-3.4 ms/frame) kept running only in the injected-profile test fixture (`window.__hobunjiPlayerProfile` + `HobunjiTitleScreen.start()`, which never dispatches `hobunjiPlayerReady`). After the real creator flow and after a returning player's load both stop (≤ 1 sample, preview canvas gone). Headless fixtures built that way (`test-render-pass-budget-browser.js`, `test-omgurku-*`) carry ~8 ms/frame of preview rendering that players do not; counts are unaffected, times are inflated.
+
 ## 29 Nov 2026: static scenery skipped in the PNG-depth and outline passes (headless; pixel-identical)
 
 `js/aux-pass-root-prune.js` (`AuxPassRootPrune`, default on; Settings → Render optimizations → "Skip static scenery in depth and outline passes") hides static-scenery roots (wilderness/terrain chunks, dense wall, batch groups, brick chunks, background scenery) for exactly the PNG-depth pass and the shell/screen outline-mask pass when their cached layer union has nothing on that pass's layer, then restores them. Unions are revalidated round-robin (1,500 nodes per frame); an unseen root or one whose child count changed is drawn (fail open). Main pass, held/x-ray replays and mist are untouched.
