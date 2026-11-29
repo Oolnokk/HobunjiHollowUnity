@@ -283,8 +283,8 @@
           portraitAnchor: { x: 0, y: 0, z: 0 } }, // Same species-adjusted back-stow rig as other carryables.
       } },
       onPickup: () => {
-        window.RomanceFamily?.resetCarryRapportFor?.(entry.child.id); // Fresh pickup never inherits a previous session, even between family ticks.
         clearNpcGrip(entry); entry.npcCarryPose = null; // Spouse hands the baby over: its hand rig lets go.
+        window.RomanceFamily?.resetCarryRapportFor?.(entry.child.id); // Fresh pickup never inherits a previous session, even between family ticks.
         entry.child.carryBy = 'player'; entry.child.carryPose = 'arms'; entry.child.carrySpot = null; entry.child.followPlayer = false;
         window.FamilyBabyFollow?.clearWalker?.(entry.walker);
         window.NpcFollowing?.releaseForCarry?.(entry.child.id); // Retire any ordinary follower session before the burden owns movement.
@@ -462,8 +462,8 @@
     const entry = entries.get(id);
     if (!entry) return;
     entry.disposing = true;
-    window.RomanceFamily?.resetCarryRapportFor?.(id); // Growth or a world reset retires any live session immediately.
     clearNpcGrip(entry);
+    window.RomanceFamily?.resetCarryRapportFor?.(id); // Growth or a world reset retires any live session immediately.
     showWalker(entry, true);
     window.Shattercasks?.discardBurden?.(entry.burden); // Shared registry cleans the actor's real physical burden.
     disposeProxy(entry); // Remove one shared mesh and its two materials, leaving the portrait texture alive.
