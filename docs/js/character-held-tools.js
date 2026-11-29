@@ -35,6 +35,7 @@
   const TOOL_MODEL_WIDTH = 0.5;
   const JUG_MODEL_SCALE = 0.6; // Applies to the plane geometry and therefore the pour aperture.
   const EMPTY_JUG_SPRITE = 'assets/objectsprites/jar_empty.png'; // Uses the filled jar's canvas framing and mouth position.
+  const JUG_LIQUID_RECOLOR_OPTIONS = Object.freeze({ hueTolerance: 20 }); // Keeps the jar's dark cork and outline pixels outside the green liquid key.
   // Tool planes and held bag-item planes sit above resource-ring layers (<1.1)
   // and below avatar planes (2+).
   const HELD_OBJECT_RENDER_ORDER = 1.5;
@@ -199,7 +200,7 @@
   function updateJugTexture() {
     const color = jugLiquidColor; // Captured to discard results from a superseded fill or drain.
     const texture = jugTexture; // The current tool runtime owns this texture.
-    const recolor = tint => window.SpriteRecolor.getRecoloredCanvas(deps.TOOL_ITEM_DEFS.jug.sprite, tint, 'keyed');
+    const recolor = tint => window.SpriteRecolor.getRecoloredCanvas(deps.TOOL_ITEM_DEFS.jug.sprite, tint, 'keyed', JUG_LIQUID_RECOLOR_OPTIONS);
     if (color === null && !emptyJugImage) {
       emptyJugImage = new THREE.ImageLoader().loadAsync(EMPTY_JUG_SPRITE).catch(() => {
         deps.log?.('[Jug sprite] jar_empty.png unavailable. Using the neutral jar preview.', 'items');
