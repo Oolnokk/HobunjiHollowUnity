@@ -266,7 +266,8 @@
   function create(THREE,proxyFor,fineProxyFor=proxyFor) {
     if(!THREE?.Matrix4 || !THREE?.Quaternion || !THREE?.Euler)return null;
     const entries=new WeakMap(),clearanceEntries=new WeakMap(); // Separate coarse angular and fine differential proxy controls.
-    let entrySerial=0; // Cache-bank identity changes with artwork, topology or skin bindings.
+    const fineControls=new WeakMap(); // Reuse prepared controls when a previously seen occupied UV grid returns.
+    let entrySerial=0; // Cache-bank identity changes with silhouette, topology or skin bindings.
     const ownerEntries=[],petEntries=[],ownerDisks=[],petDisks=[],candidates=[];
     const seenBones=new Set(),seenMeshes=new Set(); // Reused during the bounded bone update.
     const ownerFrame=new THREE.Matrix4(),petFrame=new THREE.Matrix4();
@@ -301,16 +302,21 @@
       const attr=e.weightsAttr;
       if(!attr)return;
       const arr=attr.array,size=attr.itemSize;
+      let changed=false; // A version bump alone must not invalidate cached sampled controls.
       for(let i=0;i<e.proxy.sourceIndices.length;i++) {
         const offset=e.proxy.sourceIndices[i]*size;
-        for(let k=0;k<4;k++)e.weights[i*4+k]=arr[offset+k]||0;
+        for(let k=0;k<4;k++){
+          const j=i*4+k,w=arr[offset+k]||0;
+          if(e.weights[j]!==w){e.weights[j]=w;changed=true;}
+        }
       }
       e.weightVersion=attr.version;
+      if(changed)e.weightRevision=(e.weightRevision||0)+1;
     }
 
-    function prepare(mesh,e,provider=proxyFor) {
-      const p=provider(mesh);
-      if(provider!==proxyFor && p && !p.tris?.length){e.empty=true;return true;} // Fully transparent fine split layer.
+    function prepare(mesh,e,provider=proxyFor,preparedProxy=null) {
+      const p=preparedProxy || provider(mesh);
+      if(provider!==proxyFor && p && !p.tris?.length){e.proxy=p;e.empty=true;return true;} // Fully transparent fine split layer.
       if(!p?.tris?.length || !p.sourceIndices?.length)return false;
       const pos=e.position,skinned=!!mesh.isSkinnedMesh;
       const skeleton=mesh.skeleton,indices=e.indicesAttr,weights=e.weightsAttr;
@@ -333,7 +339,7 @@
       // makeProxy emits two triangles per UV cell. A disk/slab enclosing
       // their four transformed corners also encloses both sampled triangles.
       e.patches=[];
-      for(let i=0;i<p.tris.length;i+=2) {
+      for(let i=0;provider===proxyFor && i<p.tris.length;i+=2) {
         const corners=Array.from(new Set(p.tris[i].concat(p.tris[i+1]||[])));
         e.patches.push({corners,x:0,z:0,r:0,y0:0,y1:0,radial:0,angle:0,inner:0,outer:0});
       }
@@ -344,16 +350,32 @@
       const geo=mesh?.geometry;
       if(!geo?.getAttribute)return null;
       const position=geo.getAttribute('position'),indices=geo.getAttribute('skinIndex'),weights=geo.getAttribute('skinWeight');
+      const uv=geo.getAttribute('uv'),index=geo.index,seam=geo.userData?.hobunjiAnimalYawFoldPivotX;
+      const fine=cache===clearanceEntries;
+      const matches=e=>!!e && e.mesh===mesh && e.geo===geo && e.position===position && e.positionVersion===position?.version
+        && e.indicesAttr===indices && e.indexVersion===indices?.version && e.weightsAttr===weights && e.skeleton===mesh.skeleton
+        && e.uv===uv && e.uvVersion===uv?.version && e.index===index && e.topologyVersion===index?.version && e.seam===seam;
       let e=cache.get(mesh);
-      if(!e || e.geo!==geo || e.position!==position || e.positionVersion!==position?.version
-        || e.indicesAttr!==indices || e.indexVersion!==indices?.version || e.weightsAttr!==weights
-        || e.skeleton!==mesh.skeleton || !sameMaps(mesh,e.maps)) {
-        e={id:++entrySerial,mesh,geo,position,positionVersion:position?.version,indicesAttr:indices,indexVersion:indices?.version,
-          weightsAttr:weights,skeleton:mesh.skeleton,maps:mapKey(mesh),ready:false,retries:0};
-        cache.set(mesh,e);
-        const started=clock();e.ready=prepare(mesh,e,provider);d.buildMs+=clock()-started;d.preparations++;
-      } else if(!e.ready && ++e.retries>=30) {
-        e.retries=0;const started=clock();e.ready=prepare(mesh,e,provider);d.buildMs+=clock()-started;d.preparations++;
+      if(!matches(e) || !sameMaps(mesh,e.maps) || (!e.ready && ++e.retries>=30)) {
+        const started=clock(); // Includes alpha readback and topology lookup, not only skin-control preparation.
+        let proxy=null;
+        if(fine){
+          proxy=provider(mesh);
+          const prior=proxy && fineControls.get(proxy);
+          if(matches(prior) && prior.ready){
+            e=prior;e.maps=mapKey(mesh);cache.set(mesh,e);
+            d.buildMs+=clock()-started;
+          }else e=null;
+        }else e=null;
+        if(!e){
+          e={id:++entrySerial,mesh,geo,position,positionVersion:position?.version,indicesAttr:indices,indexVersion:indices?.version,
+            weightsAttr:weights,skeleton:mesh.skeleton,uv,uvVersion:uv?.version,index,topologyVersion:index?.version,seam,
+            maps:mapKey(mesh),ready:false,retries:0};
+          cache.set(mesh,e);
+          e.ready=(!fine || !!proxy) && prepare(mesh,e,provider,proxy);
+          if(fine && e.ready)fineControls.set(proxy,e);
+          d.buildMs+=clock()-started;d.preparations++;
+        }
       }
       if(!e.ready)return null;
       if(e.skinned && e.weightVersion!==weights.version) {
@@ -428,6 +450,7 @@
         const [a,b,c,wa,wb,wc]=e.proxy.samples[i],j=i*3;
         for(let k=0;k<3;k++)points[j+k]=dst[a+k]*wa+dst[b+k]*wb+dst[c+k]*wc;
       }
+      if(!out)return; // Fine clearance consumes triangles, not the separate angular disk envelopes.
       for(const d of e.patches) {
         let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity,y0=Infinity,y1=-Infinity;
         for(const i of d.corners) {
@@ -618,7 +641,7 @@
       if(!perch)return null;
       ownerFrame.makeTranslation(-perch.x,-perch.y,-perch.z);
       fineDisks.length=0;
-      for(const e of fineOwners)pose(e,ownerFrame,null,0,null,null,fineDisks,override);
+      for(const e of fineOwners)pose(e,ownerFrame,null,0,null,null,null,override);
       return trianglesInBasis(fineOwners,args.outwardX,args.outwardZ);
     }
     function prepareClearanceNode(args,yaw,pitch,roll,relative,head,lean) {
@@ -632,7 +655,7 @@
       for(const e of fineOwners)if(!e.empty)sync(e);
       for(const e of finePets)if(!e.empty)sync(e);
       fineDisks.length=0;
-      for(const e of finePets)pose(e,petFrame,args.pet.avatarRef.headRig,head,args.grip,args.scale,fineDisks);
+      for(const e of finePets)pose(e,petFrame,args.pet.avatarRef.headRig,head,args.grip,args.scale,null);
       const pets=trianglesInBasis(finePets,args.outwardX,args.outwardZ,args.ownerYaw+(relative+yaw)*DEG,lean*DEG);
       if(!pets.length)return null;
       let bottom=Infinity,top=-Infinity;
@@ -675,13 +698,14 @@
         neck.updateWorldMatrix(true,false);owner.updateWorldMatrix(true,false);
         relativeParent.multiplyMatrices(ownerInverse.copy(owner.matrixWorld).invert(),neck.parent.matrixWorld);
         const parentPose=relativeParent.elements.map((n,i)=>bucket(n,i>=12&&i<=14?.01:.05)).join(',');
-        const relative=bucket(wrap(args.bodyYaw-args.ownerYaw-neck.rotation.y)/DEG,10);
+        const relative=clearanceYawNode(bucket(wrap(args.bodyYaw-args.ownerYaw-neck.rotation.y)/DEG,10));
         const head=bucket(Number(avatar.headRig?.currentYawDeg)||0,10),lean=bucket((Number(args.lean)||0)/DEG,5);
-        const assets=fineOwners.concat(finePets).map(e=>e.id+':'+(e.weightVersion||0)).join(',');
+        const assets=fineOwners.concat(finePets).map(e=>e.id+':'+(e.weightRevision||0)).join(',');
         const om=owner.matrixWorld.elements; // Owner scale and reflected outward direction must also invalidate the bank.
         const key=[assets,parentPose,args.side,bucket(wrap(Math.atan2(args.outwardX,args.outwardZ)-args.ownerYaw)/DEG,5),
           scaleKey(Math.hypot(om[0],om[1],om[2])),scaleKey(Math.hypot(om[4],om[5],om[6])),scaleKey(Math.hypot(om[8],om[9],om[10])),
-          relative,head,lean,pitch,roll,args.perchPixel?.x,args.perchPixel?.y,
+          relative,head,lean,pitch,roll,bucket(Number(avatar.headRig?.appliedDeg)||0,5),
+          bucket(om[1],.05),bucket(om[5],.05),bucket(om[9],.05),args.perchPixel?.x,args.perchPixel?.y,
           bucket(args.grip.x,.002),bucket(args.grip.y,.002),bucket(args.grip.z,.002),
           scaleKey(args.scale.x),scaleKey(args.scale.y),scaleKey(args.scale.z)].join('|');
         const {low,high,t}=clearanceBlendCoordinates(yaw);
