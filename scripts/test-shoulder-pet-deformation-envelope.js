@@ -57,10 +57,13 @@ class M {
     this.elements=r;return this;
   }
   multiply(b){return this.multiplyMatrices(this,b);}
-  invert(){const a=this.elements; // Fixture matrices use rigid yaw and translation.
-    const x=a[12],y=a[13],z=a[14];
-    this.elements=[a[0],a[4],a[8],0,a[1],a[5],a[9],0,a[2],a[6],a[10],0,
-      -a[0]*x-a[1]*y-a[2]*z,-a[4]*x-a[5]*y-a[6]*z,-a[8]*x-a[9]*y-a[10]*z,1];return this;
+  invert(){const a=this.elements; // Full affine inverse, including reflected and nonuniform parent scales.
+    const d=a[0]*(a[5]*a[10]-a[9]*a[6])-a[4]*(a[1]*a[10]-a[9]*a[2])+a[8]*(a[1]*a[6]-a[5]*a[2]);
+    const r=[(a[5]*a[10]-a[9]*a[6])/d,(a[9]*a[2]-a[1]*a[10])/d,(a[1]*a[6]-a[5]*a[2])/d,0,
+      (a[8]*a[6]-a[4]*a[10])/d,(a[0]*a[10]-a[8]*a[2])/d,(a[4]*a[2]-a[0]*a[6])/d,0,
+      (a[4]*a[9]-a[8]*a[5])/d,(a[8]*a[1]-a[0]*a[9])/d,(a[0]*a[5]-a[4]*a[1])/d,0,0,0,0,1];
+    for(let i=0;i<3;i++)r[12+i]=-r[i]*a[12]-r[4+i]*a[13]-r[8+i]*a[14];
+    this.elements=r;return this;
   }
   compose(p,q,s){
     const c=1-2*q.y*q.y,v=2*q.w*q.y;
@@ -369,6 +372,20 @@ console.log('camera-edge zone: body and head stay out of it, with side memory, w
   const changedRig=fit.clearance(args);
   assert.equal(changedRig.cacheHit,false,'independent neck placement invalidates the otherwise identical yaw sample');
   assert.ok(sampled>calls);
+  n.position.x=0;time+=20;
+  const parent={matrixWorld:new M(),updateWorldMatrix(){}};
+  petRoot.parent=parent;args.parentRotation=new Q();
+  const setParent=(sx,tx=0)=>{parent.matrixWorld.compose(new V(tx,0,0),new Q(),new V(sx,1,1));petRoot.matrixWorld.copy(parent.matrixWorld);animal.avatarRef.frontPlane.matrixWorld.copy(parent.matrixWorld);};
+  setParent(2);
+  const scaled=fit.clearance(args);
+  assert.equal(scaled.mode,'blend');near(scaled.offset,0,'actual parent x scale separates the pet from the new contact');
+  assert.equal(scaled.cacheHit,false,'parent scale invalidates the rigid sample');
+  time+=20;setParent(2,12);
+  assert.equal(fit.clearance(args).cacheHit,true,'common parent translation cancels about the authored grip');
+  time+=20;setParent(-1);
+  const reflected=fit.clearance(args);
+  assert.equal(reflected.mode,'blend');near(reflected.offset,0,'reflected parent places painted pet on the opposite side');
+  assert.equal(reflected.cacheHit,false);
 }
 console.log('differential shoulder clearance, sampled bone overrides and cached yaw interpolation passed');
 
@@ -401,11 +418,18 @@ console.log('differential shoulder clearance, sampled bone overrides and cached 
   const flat=(x,y=0)=>B([x,y,0,x+.2,y,0,x,y+.2,0]);
   const n=[flat(-.5)],d=[flat(-.1)],p=Array.from({length:100},()=>flat(0));
   const j=J(n,d,p,.2);let result=null,slices=0;
-  while(!result && slices<1000){const before=j.visits;result=S(j,Infinity,5,128);assert.ok(j.visits-before<=5,'dense row obeys hard candidate budget');slices++;}
+  while(!result && slices<1000){const before=j.treeVisits;result=S(j,Infinity,5,128);assert.ok(j.treeVisits-before<=5,'dense row obeys hard tree-visit budget');slices++;}
   assert.ok(result&&slices>2);near(result.offset,C(n,d,p,.2).offset,'resumed interval union is identical');
   const irrelevant=Array.from({length:1000},(_,i)=>flat(0,10+i*.3)).concat([flat(0)]);
   const fast=C(n,d,irrelevant,.2);
   assert.ok(fast.visits<10,'vertical index skips distant art before pair tests');
   near(fast.offset,C(n,d,[flat(0)],.2).offset,'vertical index does not change clearance');
+  const horizontal=Array.from({length:2000},(_,i)=>flat(1+i*.3)).concat([flat(0)]);
+  const wide=C(n,d,horizontal,.2);assert.ok(wide.treeVisits<60,'tree prunes distant triangles at the same height');
+  near(wide.offset,fast.offset,'horizontal index preserves clearance');
+  const farOwners=Array.from({length:2000},(_,i)=>flat(10+i*.3));
+  const culled=C(farOwners.concat(n),farOwners.concat(d),[flat(0)],.2);
+  assert.equal(culled.culledRows,2000);near(culled.offset,fast.offset,'irrelevant owner rows do not change clearance');
+  const point=B([0,0,0,0,0,0,0,0,0]);assert.equal(I(point,flat(0),.2),null,'collapsed triangle has no painted area');
 }
 console.log('differential broad phase parity, hard slice budget and resume passed');
