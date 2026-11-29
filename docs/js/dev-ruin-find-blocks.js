@@ -57,7 +57,7 @@
       if(carved){
         return carved; // Interactive feedback lives in the separate glowing PNG glyphs, not the stone tint.
       }
-      return new THREE.MeshStandardMaterial({color:surface==='carved'?0x7a746b:color,roughness:.82,metalness:.06}); // Headless fallback uses the same inert stone tint.
+      return new THREE.MeshBasicMaterial({color:surface==='carved'?0x7a746b:color}); // Headless fallback uses the same inert stone tint.
     };
     const newMesh=(name,geo,material,x,cy,z,parent=group)=>{
       const mesh=new THREE.Mesh(geo,material);
