@@ -49,15 +49,20 @@
     const axis = new THREE.Vector3(0, 1, 0);
     const liveEnvelope=window.ShoulderPetDeformationEnvelope?.create?.(THREE,proxyFor,mesh=>proxyFor(mesh,2)); // Bone-driven math shares the same cached alpha/topology.
 
-    function alphaMask(map) {
+    function alphaMask(map,cutoff=9,limit=128) {
       const image = map?.image;
       const w = Number(image?.naturalWidth || image?.videoWidth || image?.width);
       const h = Number(image?.naturalHeight || image?.videoHeight || image?.height);
       if (!(w > 0 && h > 0) || !image || typeof image !== 'object') return null;
       const version = map.version; // Canvas-backed portrait and split-layer updates invalidate the alpha mask.
-      const old = imageMasks.get(image);
-      if (old && old.version === version && old.w === w && old.h === h) return old;
-      const mw = Math.min(w, 128), mh = Math.min(h, 128);
+      let bucket=imageMasks.get(image);
+      if(!bucket || bucket.version!==version || bucket.w!==w || bucket.h!==h){
+        bucket={version,w,h,masks:new Map()};imageMasks.set(image,bucket);
+      }
+      const maskKey=limit+':'+cutoff; // Coarse rotation retains its legacy mask; fine clearance uses the visible alpha cutoff.
+      const old=bucket.masks.get(maskKey);
+      if(old)return old;
+      const mw=Math.min(w,limit),mh=Math.min(h,limit);
       try {
         const canvas = document.createElement('canvas');
         canvas.width = mw; canvas.height = mh;
@@ -68,12 +73,12 @@
         for (let y=0; y<mh; y++) {
           let row=0;
           for (let x=0; x<mw; x++) {
-            row += data[(y*mw+x)*4+3] > 8 ? 1 : 0;
+            row += data[(y*mw+x)*4+3] >= cutoff ? 1 : 0;
             sum[(y+1)*stride+x+1] = sum[y*stride+x+1]+row;
           }
         }
         const mask = { version,w,h,mw,mh,sum,stride };
-        imageMasks.set(image, mask);
+        bucket.masks.set(maskKey,mask);if(bucket.masks.size>4)bucket.masks.delete(bucket.masks.keys().next().value);
         return mask;
       } catch (_) { return null; } // Loading or tainted images retry on the next pin, never guess alpha.
     }
@@ -92,6 +97,24 @@
       return sum[y1*stride+x1]-sum[y1*stride+x0]-sum[y0*stride+x1]+sum[y0*stride+x0]>0;
     }
 
+    // Clip UV cells against the real source mesh rather than joining four
+    // independently sampled corners across a fold. Duplicated UV seam
+    // vertices may belong to different skin bones and must stay separate.
+    function clipUV(poly,axis,bound,positive) {
+      const out=[];
+      if(!poly.length)return out;
+      let a=poly[poly.length-1],ain=positive?a[axis]>=bound:a[axis]<=bound;
+      for(const b of poly){
+        const bin=positive?b[axis]>=bound:b[axis]<=bound;
+        if(ain!==bin){
+          const t=(bound-a[axis])/(b[axis]-a[axis]);
+          out.push(axis===0?[bound,a[1]+(b[1]-a[1])*t]:[a[0]+(b[0]-a[0])*t,bound]);
+        }
+        if(bin)out.push(b);
+        a=b;ain=bin;
+      }
+      return out;
+    }
     function proxyGrid(geo,detail) {
       const nx=GRID_X*detail,ny=GRID_Y*detail;
       const us=Array.from({length:nx+1},(_,i)=>i/nx),vs=Array.from({length:ny+1},(_,i)=>i/ny);
@@ -147,8 +170,38 @@
         }
         return -1;
       }
-      for (let y=0;y<vs.length-1;y++) for (let x=0;x<us.length-1;x++) {
-        if (occupied ? occupied.signature[y*(us.length-1)+x]!=='1' : !maps.some((map,i)=>opaqueCell(map,masks[i],us[x],vs[y],us[x+1],vs[y+1]))) continue;
+      if(occupied){
+        const width=us.length-1; // Each polygon remains within one native skin triangle and one occupied cell.
+        for(const t of source){
+          const pointCache=new Map();
+          const exactSample=([u,v])=>{
+            const key=u.toFixed(10)+','+v.toFixed(10);
+            if(pointCache.has(key))return pointCache.get(key);
+            const wa=((t.by-t.cy)*(u-t.cx)+(t.cx-t.bx)*(v-t.cy))/t.den;
+            const wb=((t.cy-t.ay)*(u-t.cx)+(t.ax-t.cx)*(v-t.cy))/t.den;
+            const i=samples.length*3;
+            samples.push([compact(t.a),compact(t.b),compact(t.c),wa,wb,1-wa-wb]);
+            pointCache.set(key,i);return i;
+          };
+          for(let y=0;y<vs.length-1;y++){
+            if(vs[y+1]<=t.minV || vs[y]>=t.maxV)continue;
+            for(let x=0;x<width;x++){
+              if(us[x+1]<=t.minU || us[x]>=t.maxU || occupied.signature[y*width+x]!=='1')continue;
+              let poly=[[t.ax,t.ay],[t.bx,t.by],[t.cx,t.cy]];
+              poly=clipUV(poly,0,us[x],true);poly=clipUV(poly,0,us[x+1],false);
+              poly=clipUV(poly,1,vs[y],true);poly=clipUV(poly,1,vs[y+1],false);
+              if(poly.length<3)continue;
+              const a=poly[0];
+              for(let j=1;j+1<poly.length;j++){
+                const b=poly[j],c=poly[j+1];
+                if(Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))<1e-12)continue;
+                tris.push([exactSample(a),exactSample(b),exactSample(c)]);
+              }
+            }
+          }
+        }
+      }else for (let y=0;y<vs.length-1;y++) for (let x=0;x<us.length-1;x++) {
+        if (!maps.some((map,i)=>opaqueCell(map,masks[i],us[x],vs[y],us[x+1],vs[y+1]))) continue;
         const a=sample(x,y),b=sample(x+1,y),c=sample(x,y+1),d=sample(x+1,y+1);
         if (Math.min(a,b,c,d)>=0) tris.push([a,b,c],[b,d,c]);
       }
@@ -159,18 +212,22 @@
 
     function proxyFor(mesh,detail=1) {
       if (!mesh?.geometry?.getAttribute) return null;
-      const maps=(Array.isArray(mesh.material)?mesh.material:[mesh.material]).map(m=>m?.map).filter(Boolean);
-      if (!maps.length || maps.some(m=>typeof m.transformUv!=='function')) return null;
-      const key=maps.map(m=>[m,m.image,m.version,m.repeat?.x,m.repeat?.y,m.offset?.x,m.offset?.y,m.rotation,m.flipY]);
+      const list=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+      const used=detail>1?list.filter(m=>m && m.visible!==false && (m.opacity??1)>0):list.filter(m=>m?.map);
+      const maps=used.map(m=>m.map);
+      if ((detail===1 && !maps.length) || maps.some(m=>typeof m?.transformUv!=='function'))return null;
+      const cutoffs=used.map(m=>detail===1?9:Math.max(1,Math.ceil(255*(Number.isFinite(m.alphaTest)?m.alphaTest:(window.HobunjiSpritePngSurface?.alphaTest?.()??.35))/(m.opacity??1)-1e-9)));
+      const key=maps.map((m,i)=>[m,m.image,m.version,m.repeat?.x,m.repeat?.y,m.offset?.x,m.offset?.y,m.rotation,m.flipY,
+        m.center?.x,m.center?.y,m.wrapS,m.wrapT,m.matrixAutoUpdate,cutoffs[i],...(m.matrixAutoUpdate===false?(m.matrix?.elements||[]):[])]);
       let entries=meshProxies.get(mesh); // Keep a small LRU for alternating idle/split animation maps.
       const geo=mesh.geometry,uv=geo.getAttribute('uv'),index=geo.index,seam=geo.userData?.hobunjiAnimalYawFoldPivotX;
       if (!entries || entries.geo!==geo || entries.uv!==uv || entries.uvVersion!==uv?.version ||
         entries.index!==index || entries.indexVersion!==index?.version || entries.seam!==seam) {
         entries={geo,uv,uvVersion:uv?.version,index,indexVersion:index?.version,seam,items:[],fine:[]};meshProxies.set(mesh,entries);
       }
-      const found=entries.items.findIndex(old=>old.detail===detail && old.key.length===key.length && old.key.every((v,i)=>v.every((x,j)=>x===key[i][j])));
+      const found=entries.items.findIndex(old=>old.detail===detail && old.key.length===key.length && old.key.every((v,i)=>v.length===key[i].length && v.every((x,j)=>x===key[i][j])));
       if(found>=0) {const hit=entries.items.splice(found,1)[0];entries.items.unshift(hit);return hit.proxy;}
-      const masks=maps.map(alphaMask);
+      const masks=maps.map((map,i)=>alphaMask(map,cutoffs[i],detail>1?256:128));
       if (masks.some(m=>!m)) return null;
       for (const map of maps) if (map.matrixAutoUpdate) map.updateMatrix();
       let proxy;
