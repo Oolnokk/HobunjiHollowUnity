@@ -296,6 +296,11 @@ async function check(){
   assert.equal(ruin.hatches.length,5);assert.equal(ruin.bombers.length,3);
   { const eyes=w.SkeeriRuins.eyeLights(); assert.ok(eyes.length>=3,'every live ruin Skeeri contributes an eye light to the darkness overlay');
     for(const l of eyes){assert.ok(Number.isFinite(l.x)&&Number.isFinite(l.y)&&Number.isFinite(l.z)&&l.radius>0&&l.strength>0&&l.active===true&&l.color.length===3&&l.color.every(Number.isFinite),'finite light record in the lich eye colour');assert.equal(l.floorY,undefined,'eye lights are visible from other stories');} }
+  const firstBomber=ruin.bombers[0].actor; // A zero-height flight must not project its glow onto the top-story nest.
+  const previousHeight=firstBomber.branchSurfaceY;
+  firstBomber.branchSurfaceY=0;
+  assert.equal(w.SkeeriRuins.eyeLights()[0].y,.6,'eye light honors a valid zero elevation');
+  firstBomber.branchSurfaceY=previousHeight;
   assert.equal(ruin.hatches.map(h=>h.floor).join(','),'0,1,2,3,4','hatch difficulty follows floor index, not world elevation');
   const hatch=ruin.hatches.find(h=>h.size==='small')||ruin.hatches[0];
   const before=ruin.actors.size;assert(w.SkeeriRuins.activateCompartment(hatch.id));
