@@ -794,6 +794,18 @@
     }
   }
 
+  function invalidateHideoutRegistrations() {
+    // A restored cave save owns new state objects. Never keep registry
+    // references to the retired objects or their old captain-death flags.
+    for (const [zoneId, tracked] of _banditCampInstances) {
+      for (let i = tracked.length - 1; i >= 0; i--) {
+        if (!tracked[i].hideoutMapId) continue;
+        tracked.splice(i, 1);
+        _seededBanditZones.delete(zoneId);
+      }
+    }
+  }
+
   function spawnHideoutMember(rec, slot, x, y) {
     const rank = rec.hideoutState.hideoutGang.ranks[slot];
     return window.BanditCombat.makeEntity(rec.cfg, rank, rec.tier, x, y, {
@@ -1863,7 +1875,7 @@
       residentCount: [...deps.hostileObjects].filter(c => !!c._tothalTentShelter).length }), // Mobile-copyable garrison audit. // Test seam: executes the camp reinforcement lifecycle without a full zone.
     isCampCleared: isBanditCampCleared,
     recordDeath: recordBanditDeath,
-    registerHideout, forgetHideout, spawnHideoutMember, canSeedBounty,
+    registerHideout, forgetHideout, invalidateHideoutRegistrations, spawnHideoutMember, canSeedBounty,
     updateCampBanners: updateBanditCampBanners,
     senseTargets, // Active bandit-camp tents/fires for the Perception landmark glow.
     companionPerceptionRangePx: _companionPerceptionRangePx,
