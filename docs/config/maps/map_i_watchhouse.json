@@ -22,8 +22,8 @@
     {"id": "f_watch_cell_a_bucket", "itemKey": "bucketFurniture", "col": 5, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_cell_b_bucket", "itemKey": "bucketFurniture", "col": 14, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_records", "itemKey": "bookshelfFurniture", "col": 12, "row": 9, "gridRot": 0, "gridW": 2, "gridD": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0},
-    {"id": "f_watch_cell_corridor_torch_w", "itemKey": "wallTorchFurniture", "col": 5, "row": 7, "rotY": 90, "postX": -0.28, "postY": 0.3, "postZ": 0, "nonColliding": true},
-    {"id": "f_watch_cell_corridor_torch_e", "itemKey": "wallTorchFurniture", "col": 14, "row": 7, "rotY": -90, "postX": 0.28, "postY": 0.3, "postZ": 0, "nonColliding": true}
+    {"id": "f_watch_cell_corridor_torch_w", "itemKey": "wallTorchFurniture", "col": 5, "row": 7, "gridRot": 90, "rotY": 0, "postX": -0.28, "postY": 0.3, "postZ": 0, "nonColliding": true},
+    {"id": "f_watch_cell_corridor_torch_e", "itemKey": "wallTorchFurniture", "col": 14, "row": 7, "gridRot": 270, "rotY": 0, "postX": 0.28, "postY": 0.3, "postZ": 0, "nonColliding": true}
   ],
   "floor": [
   [
