@@ -675,6 +675,8 @@
     const sampleDelta=new THREE.Matrix4(),sampleLocal=new THREE.Matrix4(),sampleWorld=new THREE.Matrix4(),neckInverse=new THREE.Matrix4();
     const relativeParent=new THREE.Matrix4(),ownerInverse=new THREE.Matrix4();
     const sampleQ=new THREE.Quaternion(),sampleEuler=new THREE.Euler(),samplePosition=new THREE.Vector3();
+    const parentDeform=new THREE.Matrix4(),parentRotationInverse=new THREE.Matrix4(),ownerBasis=new THREE.Matrix4(),parentKeyMatrix=new THREE.Matrix4(); // Real parent affine transform beyond its scale-free heading.
+    const zero=new THREE.Vector3(),one=new THREE.Vector3(1,1,1); // Matrix composition scratch.
     const fineOwners=[],finePets=[],fineDisks=[]; // Cold preparation reuses the existing skin-control math.
     const fineOverride={neck:null,delta:sampleDelta}; // Applied only to the sampled neck subtree.
     const bucket=(n,step)=>Math.round(n/step)*step;
@@ -709,7 +711,7 @@
       fineOverride.neck=neck;
       return fineOverride;
     }
-    function trianglesInBasis(list,dx,dz,yaw=null,lean=0) {
+    function trianglesInBasis(list,dx,dz,yaw=null,lean=0,extra=null) {
       const out=[],c=Math.cos(yaw||0),s=Math.sin(yaw||0),cl=Math.cos(lean),sl=Math.sin(lean);
       for(const e of list) {
         if(e.empty)continue;
@@ -718,6 +720,7 @@
           for(const i of tri){
             let x=e.points[i],y=e.points[i+1],z=e.points[i+2];
             if(yaw!==null){const lx=cl*x-sl*y;y=sl*x+cl*y;x=c*lx+s*z;z=-s*lx+c*z;}
+            if(extra){const m=extra.elements,px=x,py=y,pz=z;x=m[0]*px+m[4]*py+m[8]*pz;y=m[1]*px+m[5]*py+m[9]*pz;z=m[2]*px+m[6]*py+m[10]*pz;}
             p.push(x*dx+z*dz,y,-x*dz+z*dx);
           }
           out.push(triangleBounds(p));
@@ -746,7 +749,7 @@
       for(const e of finePets)if(!e.empty)sync(e);
       fineDisks.length=0;
       for(const e of finePets)pose(e,petFrame,args.pet.avatarRef.headRig,head,args.grip,args.scale,null);
-      const pets=trianglesInBasis(finePets,args.outwardX,args.outwardZ,args.ownerYaw+(relative+yaw)*DEG,lean*DEG);
+      const pets=trianglesInBasis(finePets,args.outwardX,args.outwardZ,args.ownerYaw+(relative+yaw)*DEG,lean*DEG,parentDeform);
       if(!pets.length)return null;
       let bottom=Infinity,top=-Infinity;
       for(const p of pets){bottom=Math.min(bottom,p.minY);top=Math.max(top,p.maxY);}
@@ -789,11 +792,23 @@
         neck.updateWorldMatrix(true,false);owner.updateWorldMatrix(true,false);
         relativeParent.multiplyMatrices(ownerInverse.copy(owner.matrixWorld).invert(),neck.parent.matrixWorld);
         const parentPose=relativeParent.elements.map((n,i)=>bucket(n,i>=12&&i<=14?.01:.05)).join(',');
+        // Render pin solves root orientation in its actual parent space. Account for
+        // the parent reflection, nonuniform scale or shear instead of assuming the
+        // pet is a direct scene child. Translation cancels about the grip.
+        parentDeform.makeTranslation(0,0,0);
+        if(group.parent?.matrixWorld && args.parentRotation){
+          group.parent.updateWorldMatrix?.(true,false);
+          parentRotationInverse.compose(zero,args.parentRotation,one).invert();
+          parentDeform.multiplyMatrices(group.parent.matrixWorld,parentRotationInverse);
+        }
+        sampleQ.setFromAxisAngle(axis,args.ownerYaw);ownerBasis.compose(zero,sampleQ,one);
+        parentKeyMatrix.copy(ownerBasis).invert().multiply(parentDeform).multiply(ownerBasis);
+        const pe=parentKeyMatrix.elements,parentKey=[pe[0],pe[1],pe[2],pe[4],pe[5],pe[6],pe[8],pe[9],pe[10]].map(n=>bucket(n,.025)).join(',');
         const relative=clearanceYawNode(bucket(wrap(args.bodyYaw-args.ownerYaw-neck.rotation.y)/DEG,10));
         const head=bucket(Number(avatar.headRig?.currentYawDeg)||0,10),lean=bucket((Number(args.lean)||0)/DEG,5);
         const assets=fineOwners.concat(finePets).map(e=>e.id+':'+(e.weightRevision||0)).join(',');
         const om=owner.matrixWorld.elements; // Owner scale and reflected outward direction must also invalidate the bank.
-        const key=[assets,parentPose,localPoseKey(fineOwners,neck,null),localPoseKey(finePets,null,avatar.headRig),neck.rotation.order,
+        const key=[assets,parentPose,parentKey,localPoseKey(fineOwners,neck,null),localPoseKey(finePets,null,avatar.headRig),neck.rotation.order,
           args.side,bucket(wrap(Math.atan2(args.outwardX,args.outwardZ)-args.ownerYaw)/DEG,5),
           scaleKey(Math.hypot(om[0],om[1],om[2])),scaleKey(Math.hypot(om[4],om[5],om[6])),scaleKey(Math.hypot(om[8],om[9],om[10])),
           relative,head,lean,pitch,roll,bucket(Number(avatar.headRig?.appliedDeg)||0,5),
