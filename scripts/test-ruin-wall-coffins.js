@@ -76,5 +76,9 @@ const run = Coffins.mount({ THREE, sites, seed: 3, tier: 'lich', getPlayerY: () 
   const other=Coffins.mount({THREE,sites,seed:4,tier:'lich'});
   assert(other.coffins.every(c=>c.state==='closed'));
   other.dispose();
+  progress={version:1,seed:3,completed:true,bossDefeated:true};
+  const relic=Coffins.mount({THREE,sites,seed:4,tier:'lich'});
+  assert(relic.coffins.every(c=>c.state==='spent'),'completed named tomb cannot farm wall skeletons on a relic-only return');
+  relic.dispose();
   console.log('ruin wall coffins: ok');
 })().catch(e => { console.error(e); process.exit(1); });

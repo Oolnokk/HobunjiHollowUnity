@@ -229,13 +229,13 @@
   function cliffLifecycleKey(zoneId,shelfId){
     return currentStateIdentity()+':'+zoneId+':puzzle-cliff:'+String(shelfId)+':lifecycle'; // Separate from the retired cave's save key.
   }
-  function renewCompletedOutdoorPuzzles(zoneId,day=currentDay()){
+  function renewCompletedOutdoorPuzzles(zoneId,day=currentPuzzleDay()){
     ensureStateLoaded();
     if(!Number.isFinite(day))return false;
     let changed=false;
     for(const site of outdoorPuzzleSitesByZone.get(String(zoneId))||[]){
-      const state=stateFor(site);
-      if(!state.puzzleRewardClaimed||!Number.isFinite(state.puzzleCompletedDay)||day<=state.puzzleCompletedDay)continue;
+      const state=runtimeStateBySignature.get(site.signature); // Do not create empty saves for every untouched shelf on arrival.
+      if(!state?.puzzleRewardClaimed||!Number.isFinite(state.puzzleCompletedDay)||day<=state.puzzleCompletedDay)continue;
       const key=cliffLifecycleKey(zoneId,site.shelfId),prior=runtimeStateBySignature.get(key);
       if(prior?.retiredSignature===site.signature)continue; // Rebuilding the same zone twice cannot reroll the same completion twice.
       const generation=(Number(prior?.generation)||0)+1; // Fresh map ID and seed even if the shelf rolls another door.
@@ -269,7 +269,9 @@
     }
     ensureStateLoaded(); // Read this cycle's pre-upgrade solved cave records before choosing new cave ids.
     const legacySignatureFor = shelf => key + ':puzzle-cliff:' + String(shelf.id); // Original identity must survive a code update within the same Shift.
-    const retainedLegacy = candidates.filter(shelf => runtimeStateBySignature.has(legacySignatureFor(shelf))||runtimeStateBySignature.has(cliffLifecycleKey(key,shelf.id))); // Existing player progress wins over a new concealment preference.
+    const retainedLegacy = candidates.filter(shelf => runtimeStateBySignature.has(legacySignatureFor(shelf))||
+      runtimeStateBySignature.has(currentStateIdentity()+':'+legacySignatureFor(shelf))||
+      runtimeStateBySignature.has(cliffLifecycleKey(key,shelf.id))); // Existing player progress wins over a new concealment preference.
     const ranked = outdoorPuzzleSeclusion(key, candidates, terrainGrid); // Re-rank valid real balcony positions, never invent unwalkable entrances.
     const rankedById = new Map(); // Selected profiles carry the measured seclusion for mobile debugging.
     let selected = rolled; // No runtime grid (e.g. unit tests): retain the existing deterministic roll.
@@ -294,7 +296,12 @@
     }
     if (retainedLegacy.length) {
       const saved = new Set(retainedLegacy.map(shelf => shelf.id)); // Earlier cave solves must not disappear just because visibility ranking was upgraded.
-      selected = [...retainedLegacy, ...selected.filter(shelf => !saved.has(shelf.id))].slice(0, rolled.length);
+      const selectedIds=new Set(selected.map(shelf=>shelf.id)); // Keep original selected shelf order and only replace unprotected slots when necessary.
+      for(const shelf of retainedLegacy){
+        if(selectedIds.has(shelf.id))continue;
+        const index=selected.findLastIndex(other=>!saved.has(other.id));
+        if(index>=0){selectedIds.delete(selected[index].id);selected[index]=shelf;selectedIds.add(shelf.id);}
+      }
     }
     const cycleIdentity = currentStateIdentity(); // New Shift incarnation owns fresh cave map IDs and unopened treasure.
     const sites = selected.flatMap(shelf => {
@@ -1260,7 +1267,7 @@
       const parts=window.TrinketSystem.claimLoot(gained,'puzzleCave')||[];
       if(!parts.length)return false; // Retry after inventory support becomes available; do not consume reward.
       state.puzzleRewardClaimed=true;state.puzzleRewardPending=false;
-      if(profile.source==='independent_cliff')state.puzzleCompletedDay=currentDay(); // Start the renewal window only after treasure delivery.
+      if(profile.source==='independent_cliff')state.puzzleCompletedDay=currentPuzzleDay(); // Start the renewal window only after treasure delivery.
       persistState();
       syncPuzzleTreasureVisual(profile.mapId); // Consuming the reward hides the single authored chest without removing unrelated cache meshes.
       wildlifeDeps?.showToast?.('Puzzle Cave treasure: '+parts.join(', '),true);
@@ -1697,7 +1704,7 @@
     if(!site)return {solved:false,tier:1};
     const state=stateFor(site);
     if(state.puzzleRewardClaimed&&site.source==='independent_cliff'&&!Number.isFinite(state.puzzleCompletedDay)){
-      state.puzzleCompletedDay=currentDay();persistState(true); // Legacy completed doors collapse now and wait until a later midnight.
+      state.puzzleCompletedDay=currentPuzzleDay();persistState(true); // Legacy completed doors collapse now and wait until a later midnight.
     }
     return {spent:!!state.puzzleRewardClaimed&&site.source==='independent_cliff',solved:!!state.outdoorPuzzleSolved ||
       (exteriorPuzzleKind(site)==='cavePressurePlate' && !!state.discovered),
@@ -1920,6 +1927,10 @@
     window.__farmLog?.(`[cave-sites] opened cache ${plan.cache.id}: ${JSON.stringify(gained)}`, 'world');
   }
 
+  function currentPuzzleDay() {
+    const hour=window.CalendarSystem?.getAbsoluteGameHour?.(); // The game day rolls at 06:00; puzzle renewal must instead use actual midnight.
+    return Number.isFinite(hour)?Math.floor(hour/24):currentDay();
+  }
   function currentDay() {
     return Number(wildlifeDeps?.calendar?.day) || 0;
   }
@@ -2298,7 +2309,7 @@
     persistState();
     const record=propMeshesByMapId.get(String(mapId)),door=plan.ruinEntrance;
     const old=record?.groups.get(door.id);
-    if(old){old.parent?.remove(old);record.groups.delete(door.id);}
+    if(old){old.parent?.remove(old);record.groups.delete(door.id);old.traverse?.(node=>node.geometry?.dispose?.());} // Release the retired entrance geometry.
     const A=window.AuthoredFurniture;
     if(record&&A?.load&&A?.buildGroup)Promise.resolve(A.load('ruinEntranceDoorRubble')).then(data=>{
       if(!data||propMeshesByMapId.get(String(mapId))!==record||record.groups.has(door.id))return;
@@ -2329,8 +2340,7 @@
       markRuinCompleted(profile.mapId,plan.ruinEntrance.seed);
       return;
     }
-    state.ruinEntered = true; // An unfinished ruin remains accessible with saved progress.
-    persistState();
+    if(!state.ruinEntered){state.ruinEntered=true;persistState();} // Do not serialize the entire world on every unfinished ruin revisit.
     ruinTransitionMaps.add(profile.mapId);
     const den = zoneLayout(profile.zoneId)?.dens?.find(candidate => String(candidate.id) === String(profile.denId)); // Exterior cave anchor used as the safe existing return destination after the ruin.
     const anchor = den?.approachAnchor || den?.mouthAnchor || profile.mouthAnchor || { x: 1, y: 1 }; // Cliff dens' mouth is the entry transition itself; return in front of it.

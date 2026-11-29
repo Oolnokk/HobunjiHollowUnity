@@ -536,7 +536,7 @@
   }
 
   function wildernessSets() {
-    return [combatDeps?.hostileObjects, combatDeps?.companionObjects].filter(Boolean);
+    return [combatDeps?.hostileObjects, combatDeps?.visualCompanionObjects || combatDeps?.companionObjects].filter(Boolean);
   }
 
   function externalSleepingState(entity, config) {

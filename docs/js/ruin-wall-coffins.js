@@ -34,7 +34,8 @@
     if(!THREE||!Array.isArray(sites)||!sites.length)return null;
     const chosen=pick(sites.filter(s=>s.panel?.isMesh),{seed,tier});
     const progress=root.RuinSites?.activeRuinProgress?.(); // Read once per mount.
-    const defeated=new Set(Number(progress?.seed)===Number(seed)?progress.defeatedWallCoffins||[]:[]);
+    const defeated=new Set(Number(progress?.seed)===Number(seed)&&Array.isArray(progress.defeatedWallCoffins)?progress.defeatedWallCoffins:[]);
+    if(progress?.completed===true)for(const site of chosen)defeated.add(String(site.key)); // A relic-only return must never offer fresh coffin loot, even after a layout retry.
     if(!chosen.length)return null;
     const wallGeo=new THREE.PlaneGeometry(1.07,1.9),floorGeo=new THREE.PlaneGeometry(1,1); // The opening covers underlying wall engraving, including its border.
     const makeBlack=(opacity=1)=>{const m=new THREE.MeshBasicMaterial({color:0x000000,transparent:opacity<1,opacity,depthWrite:opacity>=1});m.polygonOffset=true;m.polygonOffsetFactor=-2;m.polygonOffsetUnits=-2;return m;};
@@ -105,15 +106,19 @@
       if(!session||session!==api||(isActive&&!isActive()))return;
       if(root.DevInspectTools?.enemiesFrozen?.())return; // Developer "Enemies off": lids stay shut, no skeleton climbs out.
       const p=getPlayerPosition?.(),py=Number(getPlayerY?.());
-      const busy=coffins.some(c=>c.releasing||c.skeleton&&live(c.skeleton));
-      for(const c of coffins)if(c.skeleton&&!c.defeatRecorded&&!live(c.skeleton)&&!c.defeatAttempted){
-        c.defeatAttempted=true;recordDefeat(c.skeleton); // Bounded fallback for scripted deaths.
+      let busy=false; // One bounded pass owns both the occupant lock and fallback death recording.
+      for(const c of coffins){
+        const alive=live(c.skeleton);
+        if(c.releasing||c.state==='falling'||alive)busy=true;
+        if(c.skeleton&&!c.defeatRecorded&&!alive&&!c.defeatAttempted){
+          c.defeatAttempted=true;recordDefeat(c.skeleton); // Alternate scripted deaths.
+        }
       }
       for(const c of coffins){
         if(c.state==='closed'){
           if(busy||!p||!Number.isFinite(py))continue; // One at a time: stay shut while another occupant lives.
           if(Math.abs(py-c.site.floorY)>WAKE_HEIGHT||Math.hypot(p.x-c.site.x,p.z-c.site.z)>WAKE_RADIUS)continue;
-          c.state='falling';c.wall.visible=true;c.floor.visible=true;
+          c.state='falling';busy=true;c.wall.visible=true;c.floor.visible=true; // Do not wake a second coffin during this same update.
           const playAt=root.AudioSystem?.playObjectSfxKeyAt; // Both cues originate at the opening on its actual ruin story.
           if(typeof playAt==='function'){
             playAt(OPEN_ROCK_SFX,c.site.x,c.site.z,mapId,c.site.floorY+.9,{earshotTiles:14});
@@ -132,7 +137,10 @@
         }
       }
     }
+    let disposed=false; // Direct callers can invoke teardown more than once.
     const api={coffins,update,recordDefeat,dispose(){
+      if(disposed)return;
+      disposed=true;
       if(session===api)session=null;
       for(const c of coffins){
         const e=c.skeleton;

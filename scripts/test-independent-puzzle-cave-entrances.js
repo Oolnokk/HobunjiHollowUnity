@@ -128,8 +128,12 @@ const spent=spentGates.find(p=>p.mapId===gate.mapId);
 assert.equal(spent.spent,true,'claimed cave restores as collapsed');
 Entrances.update(1,zone);
 assert.equal(layout.transitions.find(t=>t.targetMapId===gate.mapId).target,'puzzle_cave_locked');
-assert.equal(Cave.renewCompletedOutdoorPuzzles(zone,10),false,'same-day re-entry cannot renew');
-assert.equal(Cave.renewCompletedOutdoorPuzzles(zone,11),true,'next-day zone arrival renews completed shelf');
+let hour=10*24+23.99; // Calendar raw day advances at 06:00, not midnight.
+context.CalendarSystem={getAbsoluteGameHour:()=>hour};
+assert.equal(Cave.renewCompletedOutdoorPuzzles(zone),false,'same-day re-entry cannot renew');
+hour=11*24;
+assert.equal(Cave.renewCompletedOutdoorPuzzles(zone),true,'midnight itself makes the next arrival eligible');
+delete context.CalendarSystem;
 assert.equal(Cave.renewCompletedOutdoorPuzzles(zone,11),false,'repeated arrival check cannot reroll twice');
 Entrances.clear(zone);
 const renewed=Cave.registerOutdoorPuzzleSites(zone,shelves);

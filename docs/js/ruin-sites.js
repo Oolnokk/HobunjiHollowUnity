@@ -111,7 +111,7 @@
     if(!activeVisit||activeVisit.kind==='story-vault')return null;
     const store=progressStore();
     const authored=authoredRecordForVisit(activeVisit,store);
-    if(authored?.completed)return {version:1,seed:authored.seed,bossDefeated:true}; // A retired tomb can be revisited for its heart, but its defeated guardian must never respawn.
+    if(authored?.completed)return {version:1,seed:authored.seed,bossDefeated:true,completed:true}; // A retired tomb can be revisited for its heart, but its defeated guardian must never respawn.
     return authored?.progress || store.sites[activeVisit.id] || null;
   }
   function saveActiveRuinProgress(snapshot) {

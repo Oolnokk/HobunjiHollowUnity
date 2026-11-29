@@ -29,11 +29,12 @@
   }
 
   function isBurning(entity) {
+    if (entity?.stableRole === 'shoulderPet') return false;
     return isCorpse(entity) ? corpseFlameAmount(entity) > 0 : afflictionAmount(entity) > 0;
   }
 
   function beginCorpse(entity) {
-    if (!entity) return false;
+    if (!entity || entity.stableRole === 'shoulderPet') return false;
     if (corpseFlames.has(entity)) return corpseFlameAmount(entity) > 0;
     const buildup = afflictionAmount(entity); // Reads the final real fire affliction before dead actors stop ticking resources.
     if (!(buildup > 0) && entity.deathCause !== 'fire') return false;
@@ -90,7 +91,7 @@
   function visitSources(world, excluded, callback) {
     const visited = new Set(); // Some bandit pets occur in both hostile and companion registries.
     const consider = entity => {
-      if (!entity || entity === excluded || visited.has(entity)) return false;
+      if (!entity || entity.stableRole === 'shoulderPet' || entity === excluded || visited.has(entity)) return false;
       visited.add(entity);
       if (entity.areaId != null && entity.areaId !== world.area) return false;
       const worldCorpses = world.corpseObjects; // Active flame bookkeeping must not resurrect a corpse already removed from this world's registry.
@@ -128,7 +129,7 @@
   }
 
   function resolveSweptImpact(mover, desiredX, desiredY, radiusPx, tile, world, swept) {
-    if (!mover || !swept || !(tile > 0)) return swept;
+    if (!mover || mover.stableRole === 'shoulderPet' || !swept || !(tile > 0)) return swept;
     const dx = desiredX - mover.x, dy = desiredY - mover.y; // The attempted impulse path before the existing world sweep updates the mover.
     const distSq = dx * dx + dy * dy;
     if (!(distSq > 1e-6)) return swept;

@@ -482,7 +482,8 @@
     if(portal.noteHandler)root.removeEventListener?.('hobunji-kurraya-puzzle-note',portal.noteHandler);
     portal.noteHandler=null;portal.session=null;
     if(portal.plateMesh)portal.plateMesh.visible=false;
-    if(portal.plateSurfaceId)root.DynamicSurfaces?.remove?.(portal.plateSurfaceId);
+    if(portal.plateSurfaceId){root.DynamicSurfaces?.remove?.(portal.plateSurfaceId);portal.plateSurfaceId=null;}
+    if(portal.blockerId){root.DynamicSurfaces?.remove?.(portal.blockerId);portal.blockerId=null;} // Spent gates do not retain collision callbacks.
     if(portal.scoreBoard)portal.scoreBoard.visible=false;
     if(portal.doorModel)portal.doorModel.visible=false;
     applyTransitions(portal.area,portal,false);syncTransitionRing(portal,false);
@@ -654,8 +655,9 @@
   function update(dt,activeArea=null){
     const area=safeArea(activeArea||deps?.getCurrentArea?.());
     const state=areas.get(area);
-    const wasInside=state?.portals.find(p=>p.mapId===lastArea); // Only a return from THIS cave should place the player on its elevated shelf.
-    const previousArea=lastArea; // Only an observed area change from outside this wilderness zone can renew a completed shelf.
+    const previousArea=lastArea;
+    const wasInside=previousArea!==area?state?.portals.find(p=>p.mapId===previousArea):null; // Only area transitions need a return-portal search.
+    // Preserve the observed source area for renewal eligibility. // Only an observed area change from outside this wilderness zone can renew a completed shelf.
     lastArea=area;
     if(!state)return;
     if(previousArea&&previousArea!==area&&!wasInside&&root.CaveSiteSystem?.profileForMapId?.(previousArea)?.zoneId!==area&&
@@ -670,7 +672,9 @@
       player._cliffBalconyY=wasInside.shelf.y; // Restore the shelf beneath the returned player before sampling its plate.
       player.climbSurfaceY=wasInside.shelf.y; // Same exact elevation owner as the existing cliff climbing movement system.
     }
-    if(wasInside&&stateFor(wasInside).spent)collapsePortal(wasInside);
+    if(previousArea!==area){
+      for(const portal of state.portals)if(!portal.spent&&stateFor(portal).spent)collapsePortal(portal); // Covers death/teleport out of a completed cave followed by return to a cached zone.
+    }
     const px=Number(player?.x)/tile,pz=Number(player?.y)/tile;
     for(const portal of state.portals){
       if(portal.disposed)continue;

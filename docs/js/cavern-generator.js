@@ -174,7 +174,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261117deepAudit3'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261129caveRenewalAudit1'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -235,7 +235,8 @@
       _cavernWorkerDebug.failures++;
       _cavernWorkerDebug.lastError = String(error?.message || error);
       window.__farmLog?.('[cavern-worker] ' + _cavernWorkerDebug.lastError + '; using synchronous fallback.', 'warn');
-      return generateCavernFloor(seedText, generationOptions); // Keep the original entrance/dungeon generation path functional on restricted browsers.
+      const stillOwned=useCache&&_asyncCavernFloors.get(cacheKey)===job; // A retired job may resolve for its original caller, but must never recreate its cache entry.
+      return generateCavernFloor(seedText, {...generationOptions,cache:stillOwned});
     }).finally(() => {
       if (_asyncCavernFloors.get(cacheKey) === job) _asyncCavernFloors.delete(cacheKey);
     }); // Only the owner may remove an in-flight cache entry.

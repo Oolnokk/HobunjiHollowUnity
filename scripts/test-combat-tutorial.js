@@ -300,20 +300,32 @@ function harness() {
 
   const master = { x: 0, y: 0, angle: 0 }; // Player identity for the actual companion synchronization function.
   const companions = new Set([{ master, stableRole: 'companion' }, { master: {}, stableRole: 'companion' }]); // Other owners must retain their companions.
+  const perched = new Set(); // Presentation-only shoulder registry mirrors the production sync dependencies.
+  let shoulderId = 'perched-a'; // Exercise same-coat stable replacement and removal without touching combat companions.
   let training = true, attackCancels = 0; // Exercise suppression and automatic restoration with the stable selection unchanged.
   const syncStart = gameSource.indexOf('      function syncCompanionFromWhistle('); // Extract the real synchronization boundary.
   const syncEnd = gameSource.indexOf('      // Mount ride logic', syncStart); // Next top-level section delimits the existing function.
   const sync = vm.runInNewContext(gameSource.slice(syncStart, syncEnd) + '\nsyncCompanionFromWhistle', {
-    player: master, companionObjects: companions, cutscenePreviewActive: false, TILE: 32, currentArea: 'arena',
-    stable: [{ id: 'pet', kind: 'gar-wolf', name: 'My Hound' }], CREATURE_DB: { 'gar-wolf': {} }, equipmentSlots: {}, gearInventory: {},
-    despawnCompanions(owner, role) { for (const entity of companions) if (entity.master === owner && entity.stableRole === role) companions.delete(entity); },
+    player: master, companionObjects: companions, shoulderPetObjects: perched, cutscenePreviewActive: false, TILE: 32, currentArea: 'arena',
+    stable: [{ id: 'pet', kind: 'gar-wolf', name: 'My Hound' }, { id: 'perched-a', kind: 'skeeri', name: 'First pet' }, { id: 'perched-b', kind: 'skeeri', name: 'Second pet' }], CREATURE_DB: { 'gar-wolf': {}, skeeri: {} }, equipmentSlots: {}, gearInventory: {},
+    despawnCompanions(owner, role) { const registry = role === 'shoulderPet' ? perched : companions; for (const entity of registry) if (entity.master === owner && entity.stableRole === role) registry.delete(entity); },
     makeCreatureEntity(kind, x, y, extra) { return { creatureKey: kind, areaId: 'arena', ...extra }; },
-    window: { CombatTutorial: { originalEquipment: () => training ? {} : null }, FarmPanel: { activeStableIdForRole: role => role === 'companion' ? 'pet' : null }, Combat: { animalAttacks: { cancel() { attackCancels++; } } } },
+    window: { CombatTutorial: { originalEquipment: () => training ? {} : null }, FarmPanel: { activeStableIdForRole: role => role === 'companion' ? 'pet' : shoulderId }, Combat: { animalAttacks: { cancel() { attackCancels++; } } } },
   });
   sync();
   assert.equal(companions.size, 1, 'only the player combat companion is suppressed');
   assert.equal(attackCancels, 1, 'pending animal attacks are cancelled');
+  assert.equal(perched.size, 1, 'training leaves the shoulder pet in its own presentation registry');
+  const firstPet = [...perched][0]; // Repeated synchronization must reuse the same selected attachment.
+  assert.equal(firstPet.stableId, 'perched-a');
+  assert(!companions.has(firstPet), 'perched pet is never inserted into the combat registry');
   sync(); assert.equal(companions.size, 1, 'stable/whistle sync cannot respawn the companion during training');
+  assert.equal([...perched][0], firstPet, 'unchanged shoulder selection is not respawned');
+  shoulderId = 'perched-b'; sync();
+  assert.equal(perched.size, 1);
+  assert.equal([...perched][0].stableId, 'perched-b', 'same-species identical-genotype selection still changes identity');
+  shoulderId = null; sync();
+  assert.equal(perched.size, 0, 'deselecting removes the presentation attachment');
   training = false; sync();
   assert.equal([...companions].find(entity => entity.master === master).name, 'My Hound', 'the original stable choice returns after training');
 
