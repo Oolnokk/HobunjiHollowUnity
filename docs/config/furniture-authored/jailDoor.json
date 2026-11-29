@@ -660,7 +660,7 @@
     "offPrompt": "Close",
     "motion": {
       "durationSeconds": 0.55,
-      "collisionOpenProgress": 0.55,
+      "collisionOpenProgress": 0.9,
       "off": {
         "position": {
           "x": 0,
@@ -898,6 +898,10 @@
             "sx": 0.105,
             "sy": 1.08,
             "sz": 0.12
+          },
+          "yawPivot": {
+            "x": 0.3,
+            "z": 0
           }
         },
         "jail_leaf_1": {
@@ -922,6 +926,10 @@
             "sx": 0.105,
             "sy": 1.08,
             "sz": 0.12
+          },
+          "yawPivot": {
+            "x": 0.3,
+            "z": 0
           }
         },
         "jail_leaf_2": {
@@ -946,6 +954,10 @@
             "sx": 0.105,
             "sy": 1.08,
             "sz": 0.12
+          },
+          "yawPivot": {
+            "x": 0.3,
+            "z": 0
           }
         },
         "jail_leaf_bottom": {
@@ -970,6 +982,10 @@
             "sx": 0.61,
             "sy": 0.1,
             "sz": 0.14
+          },
+          "yawPivot": {
+            "x": 0.3,
+            "z": 0
           }
         },
         "jail_leaf_top": {
@@ -994,6 +1010,10 @@
             "sx": 0.61,
             "sy": 0.1,
             "sz": 0.14
+          },
+          "yawPivot": {
+            "x": 0.3,
+            "z": 0
           }
         },
         "jail_leaf_mid": {
@@ -1018,6 +1038,10 @@
             "sx": 0.61,
             "sy": 0.1,
             "sz": 0.14
+          },
+          "yawPivot": {
+            "x": 0.3,
+            "z": 0
           }
         },
         "jail_latch": {
@@ -1042,6 +1066,10 @@
             "sx": 0.18,
             "sy": 0.1,
             "sz": 0.08
+          },
+          "yawPivot": {
+            "x": 0.3,
+            "z": 0
           }
         }
       }

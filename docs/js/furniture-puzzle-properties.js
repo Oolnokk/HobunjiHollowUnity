@@ -34,12 +34,30 @@
       sx:Math.max(.001, number(raw?.sx, fallback.sx ?? 1)), sy:Math.max(.001, number(raw?.sy, fallback.sy ?? 1)), sz:Math.max(.001, number(raw?.sz, fallback.sz ?? 1)),
     };
   }
+  // Opt-in rigid yaw arc shared by gameplay and the furniture preview. Other mechanisms are unchanged.
+  function hingedPartPosition(states, t) {
+    if (!states?.yawPivot) return null;
+    const a = states.off, b = states.on, pivot = states.yawPivot;
+    const angle = (b.ry-a.ry)*Math.PI/180*t, cos = Math.cos(angle), sin = Math.sin(angle);
+    const dx = a.x-pivot.x, dz = a.z-pivot.z;
+    return { x:pivot.x+dx*cos+dz*sin, y:a.y+(b.y-a.y)*t, z:pivot.z-dx*sin+dz*cos };
+  }
   function partTransitions(rawParts) {
     const result = {}; // Authored part ID -> absolute OFF/ON local transforms consumed by the editor and runtime.
     for (const [partId, raw] of Object.entries(rawParts && typeof rawParts === 'object' ? rawParts : {})) {
       const id = text(partId); if (!id || !raw || typeof raw !== 'object') continue;
       const off = partTransform(raw.off);
-      result[id] = { off, on:partTransform(raw.on, off) };
+      const on = partTransform(raw.on, off); // Ordinary transitions keep their original interpolation.
+      const pivot = raw.yawPivot;
+      // Accept a hinge only when its authored ON endpoint agrees with the rigid rotation.
+      // Otherwise an editor-adjusted endpoint remains authoritative and falls back to linear motion.
+      const yawPivot = pivot && Number.isFinite(pivot.x) && Number.isFinite(pivot.z) ? { x:pivot.x, z:pivot.z } : null;
+      const states = { off, on };
+      if (yawPivot) {
+        const endpoint = hingedPartPosition({ ...states, yawPivot }, 1);
+        if (Math.hypot(endpoint.x-on.x, endpoint.z-on.z) < .002) states.yawPivot = yawPivot;
+      }
+      result[id] = states;
     }
     return result;
   }
@@ -176,6 +194,6 @@
 
   window.FurniturePuzzleProperties = Object.freeze({
     schema: 'hobunji_furniture_puzzle.v3', ROLES, ACTIVATORS, MECHANISMS,
-    normalizePuzzle, normalizeInputs, INPUT_ACTIONS, normalizeWiring, validateWiring, applyToObject3D, transitionState, partTransform,
+    normalizePuzzle, normalizeInputs, INPUT_ACTIONS, normalizeWiring, validateWiring, applyToObject3D, transitionState, partTransform, hingedPartPosition,
   });
 })();

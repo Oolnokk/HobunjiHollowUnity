@@ -136,14 +136,14 @@
     }
     for (const record of jailRecordsOf(mapData, 'jailDoorTiles', floorSet)) {
       const key = keyOf(record.col, record.row); // Exit and ordinary door records win on conflicting coordinates.
-      if (!records.has(key)) records.set(key, record);
+      if (!records.has(key) && !(mapData.exits || []).some(exit => (exit.tiles || []).some(tile => tile?.[0]===record.col && tile?.[1]===record.row))) records.set(key, record);
     }
     return [...records.values()];
   }
 
   function roomFloorOf(mapData, floorSet) {
     const roomFloor = new Set(floorSet); // Doorway siblings must not be mistaken for the room's inward floor.
-    for (const record of doorRecordsOf(mapData, floorSet)) roomFloor.delete(keyOf(record.col, record.row));
+    for (const record of doorRecordsOf(mapData, floorSet)) if (!record.jail) roomFloor.delete(keyOf(record.col, record.row)); // Jail gates have explicit facing; do not distort adjacent ordinary door inference.
     return roomFloor;
   }
 
@@ -281,7 +281,9 @@
   async function build({ THREE, scene, mapId, mapData, floorSet, surfaceYAt, registerInteractable, decorate }) {
     discard(mapId);
     const tiles = doorGroupsOf(mapData, floorSet); // Includes map-switch doors without changing their travel action.
-    const bars = jailRecordsOf(mapData, 'jailBarTiles', floorSet); // Static panels are resolved once per interior build.
+    const reserved = new Set(tiles.flatMap(gate => gate.tiles.map(tile => keyOf(tile.col,tile.row)))); // One lookup per authored tile, not per panel/door pair.
+    for (const exit of mapData?.exits || []) for (const tile of exit.tiles || []) reserved.add(keyOf(tile[0],tile[1]));
+    const bars = jailRecordsOf(mapData, 'jailBarTiles', floorSet).filter(record => !reserved.has(keyOf(record.col,record.row))); // Static panels resolved once per build.
     const state = { mapId, scene, puzzleMapId: `interiorDoors:${mapId}`, doors: [], bars: [], lightDoors: [] };
     maps.set(mapId, state);
     if (!tiles.length && !bars.length) return state;
@@ -297,7 +299,6 @@
     if (maps.get(mapId) !== state) return state; // A second asynchronous asset load must respect scene disposal.
     // Static partitions never enter the door tick or animation registry.
     if (jailBarData) for (const record of bars) {
-      if (tiles.some(gate => gate.tiles.some(tile => tile.col===record.col && tile.row===record.row))) continue;
       const group = window.AuthoredFurniture.buildGroup(jailBarData, 0x8b6540);
       if (!group) continue;
       group.name = `interior_jail_bars_${record.col}_${record.row}`;
@@ -336,11 +337,13 @@
       objectById.set(id, group);
       if (!entry.exitId) for (const tile of entry.tiles) registerInteractable?.(tile.col, tile.row, interactableFor(entry)); // Map-switch doors keep the existing Enter/Leave action.
     }
-    window.FurniturePuzzleRuntime?.registerMap?.(state.puzzleMapId, records, objectById, []);
+    if (records.length) window.FurniturePuzzleRuntime?.registerMap?.(state.puzzleMapId, records, objectById, []); // A bar-only room does not start the mechanism scheduler.
     return state;
   }
 
   function discard(mapId) {
+    const state = maps.get(mapId); // A rebuilt scene must not retain old gate animation graphs.
+    if (state?.doors.length) window.FurniturePuzzleRuntime?.clearMap?.(state.puzzleMapId);
     maps.delete(mapId);
   }
 
@@ -354,7 +357,7 @@
     if (!state) return;
     for (const entry of state.doors) {
       let npcNear = false;
-      for (const actor of tileActors) {
+      if (!entry.jail) for (const actor of tileActors) { // A guard walking past a cell must not open its gate.
         if (entry.tiles.some(tile => Math.abs(Math.floor(actor[0]) - tile.col) + Math.abs(Math.floor(actor[1]) - tile.row) <= 1)) { npcNear = true; break; }
       }
       const playerNear = !!player && entry.tiles.some(tile => Math.hypot(player[0] - (tile.col + 0.5), player[1] - (tile.row + 0.5)) < PLAYER_NEAR_TILES);

@@ -430,8 +430,8 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 <script src="../../js/authored-furniture-runtime.js?v=20261128compositorMaterials1"></script>
 <script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
 <script src="../../js/furniture-vessel-runtime.js?v=20261119visualauth4"></script>
-<script src="../../js/interior-furniture-grid.js?v=20261129jail1"></script>
-<script src="../../js/interior-door-tiles.js?v=20261129jail1"></script>
+<script src="../../js/interior-furniture-grid.js?v=20261129jailAudit2"></script>
+<script src="../../js/interior-door-tiles.js?v=20261129jailAudit2"></script>
 <!-- These sidecars require Three.js and the editor's furniture builders above.
      Static order avoids the old map-live-preview injection race and gives
      nested tool pages the same wall/window runtime as the game. -->
@@ -567,7 +567,7 @@ function furnitureFitsFloor(f,col,row){
   for(var dc=0;dc<info.gridW;dc++) for(var dd=0;dd<info.gridD;dd++){
     var tc=col+dc,tr=row+dd;
     if(tc<0||tr<0||tc>=state.interior.cols||tr>=state.interior.rows||!isFloor(tc,tr)) return false;
-    if((state.interior.jailBarTiles||[]).concat(state.interior.jailDoorTiles||[]).some(function(p){return p[0]===tc&&p[1]===tr;}))return false;
+    if((state.interior.jailBarTiles||[]).some(function(p){return p[0]===tc&&p[1]===tr;})||(state.interior.jailDoorTiles||[]).some(function(p){return p[0]===tc&&p[1]===tr;}))return false;
   }
   return true;
 }
@@ -719,6 +719,7 @@ function editExitAt(ez,c,r,replaceAll){
     return false;
   }
   if(isExistingTile && (!replaceAll || ((ez.tiles||[]).length===1 && !(ez.doorwayTiles||[]).length)) && (placement.onFloor || placement.direction===ez.direction)) return false; // Dragging within one cell must not rebuild Three.js each pointermove.
+  if((state.interior.jailBarTiles||[]).concat(state.interior.jailDoorTiles||[]).some(function(p){return p[0]===c&&p[1]===r;})){log('Erase the jail piece before placing an exit here.','warn');return false;}
   var occupied=(state.interior.exits||[]).some(function(other){return other.id!==ez.id&&(other.tiles||[]).some(function(p){return p[0]===c&&p[1]===r;});});
   if(occupied){log('Another exit already owns grid tile '+c+','+r+'. Select that exit or erase its marker first.','warn');return false;}
   if(replaceAll){
@@ -1020,6 +1021,7 @@ function gridAction(e){
     if(f){ setActiveFurniture(activeFurniture().filter(function(x){return x.id!==f.id;})); if(state.selectedId===f.id) selectFurn(null); drawGrid(); rebuild3D(); }
   }
   else if(tool==='paintCollider'){
+    if((interior.jailDoorTiles||[]).some(function(p){return p[0]===c&&p[1]===r;})){log('A cell door owns its own collision.','warn');return;}
     if(!interior.colliders) interior.colliders=[];
     if(!interior.colliders.some(function(p){return p[0]===c&&p[1]===r;})){
       interior.colliders.push([c,r]); drawGrid(); rebuild3D();
@@ -1031,16 +1033,18 @@ function gridAction(e){
   }
   else if(tool==='jailBars'||tool==='jailDoor'||tool==='eraseJail'){
     var same=function(p){return p[0]===c&&p[1]===r;}; // Shared coordinate matcher for repaint and erase.
+    if(tool==='eraseJail'&&!['jailBarTiles','jailDoorTiles'].some(function(field){return (interior[field]||[]).some(same);}))return; // Dragging over empty tiles must not rebuild 3D.
     if(tool!=='eraseJail'){
-      if(!isFloor(c,r)||furnAt(c,r)||(interior.doorTiles||[]).some(same)||(interior.colliders||[]).some(same)||(interior.exits||[]).some(function(exit){return (exit.tiles||[]).some(same);})){log('Jail pieces need an unobstructed floor tile.','warn');return;}
+      if(!isFloor(c,r)||allFurnitureArrays().some(function(arr){return arr.some(function(f){return furnitureOccupiesTile(f,c,r);});})||(interior.doorTiles||[]).some(same)||(interior.colliders||[]).some(same)||(interior.exits||[]).some(function(exit){return (exit.tiles||[]).some(same);})){log('Jail pieces need an unobstructed floor tile.','warn');return;}
       var field=tool==='jailBars'?'jailBarTiles':'jailDoorTiles', direction=$('jailFacing').value; // Explicit facing works with floor on all sides.
-      if((interior[field]||[]).some(function(p){return same(p)&&p[2]===direction;}))return;
+      if((interior[field]||[]).some(function(p){return same(p)&&p[2]===direction;})&&!(interior[field==='jailBarTiles'?'jailDoorTiles':'jailBarTiles']||[]).some(same))return;
     }
-    ['jailBarTiles','jailDoorTiles'].forEach(function(k){interior[k]=(interior[k]||[]).filter(function(p){return !same(p);});});
-    if(tool!=='eraseJail')interior[field].push([c,r,direction]);
+    ['jailBarTiles','jailDoorTiles'].forEach(function(k){if(interior[k])interior[k]=interior[k].filter(function(p){return !same(p);});});
+    if(tool!=='eraseJail')(interior[field]||(interior[field]=[])).push([c,r,direction]);
     drawGrid(); rebuild3D(); refreshExport(); log('Jail '+tool+' at '+key);
   }
   else if(tool==='paintDoor'){
+    if((interior.jailBarTiles||[]).concat(interior.jailDoorTiles||[]).some(function(p){return p[0]===c&&p[1]===r;})){log('Erase the jail piece before painting a normal door.','warn');return;}
     if(!state.floorSet.has(key)){ state.floorSet.add(key); syncFloorFromSet(); } // A door tile is always floor.
     if(!interior.doorTiles) interior.doorTiles=[];
     if(!interior.doorTiles.some(function(p){return p[0]===c&&p[1]===r;})){ interior.doorTiles.push([c,r]); drawGrid(); rebuild3D(); }
@@ -2166,6 +2170,7 @@ function afterLoad(){
   if(!i.exits) i.exits=[];
   if(!i.colliders) i.colliders=[];
   if(!i.doorTiles) i.doorTiles=[];
+  ['jailBarTiles','jailDoorTiles'].forEach(function(field){if(i[field]!=null&&!Array.isArray(i[field])){delete i[field];log('Ignored invalid '+field+' data.','warn');}});
   if(!i.vendorZones) i.vendorZones=[];
   if(!i.entryPoints) i.entryPoints=[];
   if(!i.layouts) i.layouts=[];
