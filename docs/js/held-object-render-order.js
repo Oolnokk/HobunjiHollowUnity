@@ -658,7 +658,7 @@
       return;
     }
     previouslyPresentedPet = pet;
-    if(pairedOnly)rememberPairedOwner(state);
+    rememberPairedOwner(state);
     const inward = pet.__hobunjiShoulderFacingInward === true; // The existing animation alone decides when the two stages swap.
     const ownerFrontOrder = shoulderPetFaceSortRank('owner-front', inward); // The front view sees the pet on top in the inward pose.
     const ownerBackOrder = shoulderPetFaceSortRank('owner-back', inward); // The reverse view sees the opposite layering.
