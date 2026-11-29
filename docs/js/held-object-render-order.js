@@ -448,6 +448,8 @@
   const shoulderViewInverse = new THREE.Matrix4(); // Converts a world view ray to the owner portrait's local space.
   let shoulderPetPresentation = null; // Latest gameplay-owned pet and the owner's two portrait meshes.
   let previouslyPresentedPet = null; // Previous pet to restore when the stable slot changes.
+  const pairedOwnerOverflowFaces=new Map(); // Exact overflow mesh ownership, never an unrelated actor's hat.
+  const pairedOwnerOriginals=new Map(); // Owner material depth flags and mesh priorities to restore on rebuild/detach.
   const petForegroundStencilParts = new Set(); // The pet can mask held gear only in the view where it is foreground.
   let lastShoulderPetDecision = { active: false, mode: 'owner-portrait-stages' }; // Mobile-readable stage pairing.
   let lastFrontPortraitMaskReason = 'not-rendered'; // Explains 0/0 when no owner stencil was attempted.
@@ -487,6 +489,8 @@
       // Fallback for a skinned material swapped after the gameplay update.
       return /(?:^|_)back(?:_|$)/i.test(item.material?.name || '') ? 'owner-back' : 'owner-front';
     }
+    const overflowFace=pairedOwnerOverflowFaces.get(mesh);
+    if(overflowFace)return overflowFace;
     const overlay = /^player_avatar_(front|back)_.+(?:plane|overlay)$/i.exec(String(mesh.name || ''));
     return overlay ? 'owner-' + overlay[1].toLowerCase() : null; // Same-owner hat/portrait helpers; never unrelated NPCs.
   }
@@ -517,7 +521,19 @@
   const ownerOverlayMaterialDepths = new Map(); // Restores the real depthWrite setting of owner hat overlays on detachment.
   function syncShoulderOwnerOverlayDepth(state, active) {
     const desired = new Set(); // Only sibling PNG portrait overlays; never GLB hands, held objects or world depth.
+    pairedOwnerOverflowFaces.clear();
     if (active) {
+      for(const base of [state?.frontMesh,state?.backMesh]){
+        const root=base && window.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(base);
+        const group=root?.userData?.hatOverflowGroup;
+        for(const mesh of group?.children || []){
+          if(!mesh.isMesh || !mesh.userData?.hatOverflowPlane)continue;
+          const face=/(?:^|_)(front|back)(?:_|$)/i.exec(mesh.name||'')?.[1];
+          if(!face)continue;
+          pairedOwnerOverflowFaces.set(mesh,'owner-'+face.toLowerCase());
+          forEachMaterial(mesh.material,material=>desired.add(material));
+        }
+      }
       for (const parent of [state?.frontMesh?.parent, state?.backMesh?.parent]) {
         for (const mesh of parent?.children || []) {
           if (!mesh?.isMesh || !/^player_avatar_(front|back)_.+(?:plane|overlay)$/i.test(String(mesh.name || ''))
@@ -585,6 +601,8 @@
 
   function setShoulderPetLayering(pet, frontMesh, backMesh, frontMaterial, backMaterial, options = {}) {
     // World/gameplay chooses only which shoulder pet is active; the compositor owns occlusion.
+    const previous=shoulderPetPresentation;
+    if(previous && (previous.frontMesh!==frontMesh || previous.backMesh!==backMesh || previous.frontMaterial!==frontMaterial || previous.backMaterial!==backMaterial))restorePairedOwner();
     shoulderPetPresentation = { pet: pet || null, frontMesh, backMesh, frontMaterial, backMaterial, geometricDepth: options.geometricDepth === true };
     syncShoulderPetLayering();
   }
@@ -599,10 +617,29 @@
     return camera.getWorldPosition(shoulderViewLocal).applyMatrix4(shoulderViewInverse).z >= 0;
   }
 
+  function rememberPairedOwner(state) {
+    for(const material of [state.frontMaterial,state.backMaterial])forEachMaterial(material,m=>{
+      if(!pairedOwnerOriginals.has(m))pairedOwnerOriginals.set(m,{depthWrite:m.depthWrite});
+    });
+    for(const mesh of [state.frontMesh,state.backMesh])if(mesh && !pairedOwnerOriginals.has(mesh))
+      pairedOwnerOriginals.set(mesh,{renderOrder:mesh.renderOrder});
+  }
+  function restorePairedOwner() {
+    for(const [part,original] of pairedOwnerOriginals){
+      if('depthWrite' in original)setShoulderPartDepthWrite(part,original.depthWrite);
+      else part.renderOrder=original.renderOrder;
+    }
+    pairedOwnerOriginals.clear();
+  }
+
   function syncShoulderPetLayering(camera) {
     const state = shoulderPetPresentation;
     if (!state) return;
-    const pet = !state.geometricDepth && actorXrayEnabled.animals ? state.pet : null; // Geometry-limited gameplay pets always retain ordinary depth.
+    // Gameplay's geometricDepth flag retains the rotation constraints but
+    // independently opts into the cheap paired portrait color stack. Never
+    // enable an actor X-ray category or its terrain/held replay pipeline.
+    const pairedOnly=state.geometricDepth;
+    const pet = (pairedOnly || actorXrayEnabled.animals) ? state.pet : null;
     if (previouslyPresentedPet && previouslyPresentedPet !== pet) restoreShoulderPet(previouslyPresentedPet);
     if (!pet) {
       syncShoulderOwnerOverlayDepth(state, false);
@@ -613,6 +650,7 @@
         if (state.frontMesh) state.frontMesh.renderOrder = SHOULDER_PET_RENDER_ORDERS.front;
         if (state.backMesh && state.backMesh !== state.frontMesh) state.backMesh.renderOrder = SHOULDER_PET_RENDER_ORDERS.back;
       }
+      restorePairedOwner();
       previouslyPresentedPet = null;
       lastShoulderPetDecision = state.geometricDepth
         ? { active: !!state.pet, mode: 'geometric-depth', xrayEnabled: false }
@@ -620,6 +658,7 @@
       return;
     }
     previouslyPresentedPet = pet;
+    if(pairedOnly)rememberPairedOwner(state);
     const inward = pet.__hobunjiShoulderFacingInward === true; // The existing animation alone decides when the two stages swap.
     const ownerFrontOrder = shoulderPetFaceSortRank('owner-front', inward); // The front view sees the pet on top in the inward pose.
     const ownerBackOrder = shoulderPetFaceSortRank('owner-back', inward); // The reverse view sees the opposite layering.
@@ -648,12 +687,13 @@
       if (face) mesh.userData.hobunjiShoulderPortraitFace = face;
     }
     // The owner front remains in its regular held-object stencil.
-    if (state.frontMesh?.isMesh && isFrontPortraitMesh(state.frontMesh)) {
+    if (!pairedOnly && state.frontMesh?.isMesh && isFrontPortraitMesh(state.frontMesh)) {
       if (!hasLayer(state.frontMesh, FRONT_PORTRAIT_MASK_LAYER)) state.frontMesh.layers.enable(FRONT_PORTRAIT_MASK_LAYER);
       if (!frontPortraitRegistry.has(state.frontMesh)) frontPortraitRegistry.add(state.frontMesh);
     }
     // The mask follows the same view as the color pass. Three culls the hidden pet card.
-    if (camera) {
+    if(pairedOnly && petForegroundStencilParts.size)syncPetForegroundStencil(null,false);
+    if (camera && !pairedOnly) {
       const needsPetMask = xrayRule('weapon.frontPlaneMask') !== 'off' || xrayRule('hand.frontPlaneMask') !== 'off'; // The default color pass needs no camera-side solve.
       if (needsPetMask || petForegroundStencilParts.size) {
         syncPetForegroundStencil(pet, needsPetMask && shoulderViewIsFront(camera, state.frontMesh) === inward);
@@ -661,7 +701,7 @@
     }
     window.HobunjiShoulderSplitLayerParity?.syncAvatar?.(avatar); // The split halves inherit face-specific render order, material and stencil in the same frame.
     lastShoulderPetDecision = {
-      active: true, mode: 'owner-portrait-stages', inwardFrontPose: inward,
+      active: true, mode: pairedOnly ? 'paired-portrait-depth' : 'owner-portrait-stages', pairedOnly, xrayEnabled:true, inwardFrontPose: inward,
       frontForeground: inward, backForeground: !inward,
       petFrontOrder: petOrder, petBackOrder: petOrder,
       ownerFrontOrder, ownerBackOrder,
@@ -673,7 +713,7 @@
       avatar.group.userData = avatar.group.userData || {};
       avatar.group.userData.hobunjiShoulderPetLayering = {
         ...lastShoulderPetDecision, xrayEnabled: true,
-        depthMode: 'depth-tested-owner-portrait-stage-xray',
+        depthMode: pairedOnly ? 'depth-tested-paired-portrait-color' : 'depth-tested-owner-portrait-stage-xray',
         recentChange: 'From the owner’s front, the pet peeks out from behind in the outward pose and draws in front in the inward pose.',
       };
     }
