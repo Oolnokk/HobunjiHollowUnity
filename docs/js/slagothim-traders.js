@@ -1013,10 +1013,27 @@
     return spawnCaravan(day, nowHours);
   }
 
+  // Award abstract caravan members too; no walker needs to be materialized.
+  function awardBanditTentRapport(amount) {
+    const gain = Math.max(0, Number(amount) || 0); // Shared per-tent reward.
+    if (!gain) return;
+    if (!state.caravans.length) {
+      state.pendingTentRapport = (state.pendingTentRapport || 0) + gain;
+      return;
+    }
+    for (const caravan of state.caravans) {
+      for (const member of caravan.members) window.NpcRapport?.adjust?.(`slagothim_trader:${caravan.id}:${member.index}`, gain, 'bandit_tent_burned');
+    }
+  }
+
   function spawnCaravan(day = Math.floor((worldHours() ?? 24) / 24), nowHours = worldHours()) {
     if (!gridForArea(CLOUD_FOREST)) { state.lastReason = 'cloud forest not generated yet'; return null; }
     const caravan = createCaravan(day);
     state.caravans.push(caravan);
+    if (state.pendingTentRapport) {
+      awardBanditTentRapport(state.pendingTentRapport);
+      state.pendingTentRapport = 0;
+    }
     state.lastReason = `day ${day}: ${caravan.id} spawned (${caravan.destination || 'market only'})`;
     if (nowHours != null) announceArrival(caravan, nowHours);
     deps?.save?.();
@@ -1204,6 +1221,7 @@
       version: SAVE_VERSION,
       boneyShinjimi: window.BoneyShinjimiWilderness?.serialize?.() || null, // World-scoped moonlit encounter, saved with existing caravan record.
       lastRollDay: state.lastRollDay,
+      pendingTentRapport: state.pendingTentRapport || 0,
       seq: state.seq,
       caravans: state.caravans.map(caravan => ({
         id: caravan.id, day: caravan.day, legs: caravan.legs, destination: caravan.destination,
@@ -1218,6 +1236,7 @@
     state.caravans.forEach(release);
     state.caravans = [];
     state.lastRollDay = saved?.lastRollDay ?? null;
+    state.pendingTentRapport = Math.max(0, num(saved?.pendingTentRapport, 0));
     state.seq = Math.max(0, Math.floor(num(saved?.seq, 0)));
     for (const raw of (Array.isArray(saved?.caravans) ? saved.caravans : [])) {
       if (!Array.isArray(raw?.legs) || !raw.legs.length || !Array.isArray(raw.members)) continue;
@@ -1409,6 +1428,7 @@
     openTrade,
     closePanel,
     buy,
+    awardBanditTentRapport,
     spawnCaravan, // Dev/testing: force a caravan in at the southern road now.
     debugSnapshot,
     __test: Object.freeze({ setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, buildItinerary, createCaravan, rollMemberRoster, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
