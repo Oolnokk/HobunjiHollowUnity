@@ -55,6 +55,11 @@ window.window = window;
 vm.runInNewContext(audioCode, context, { filename: 'audio-system.js' });
 vm.runInNewContext(voiceCode, context, { filename: 'animal-vocalizations.js' });
 window.AnimalVocalizations.setAuthoredProfiles(config.animalVocalizations);
+for (const file of ['tzatzul-flight-runtime.js', 'pingdort-flocks.js']) {
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js', file), 'utf8'), context, { filename: file });
+}
+assert.equal(window.TzatzulFlightRuntime.TERRITORY_TILES, 40);
+assert.equal(window.PingdortFlocks.FLOCK_SPAWN_TILES, 26);
 
 const player = { x: 0, y: 0, areaId: 'forest', health: 10 }; // Stationary listener for 3D audio distance tests.
 window.AudioSystem.init({
@@ -120,7 +125,7 @@ assert.equal(audio.playWingflapSfx(large), false, 'footstep mute also applies to
 window.SCRATCHBONES_CONFIG.game.audio.footsteps.enabled = true;
 assert.equal(audio.playWingflapSfx(make('far', 'tzatzul', 'small')), true);
 assert.equal(audio.playWingflapSfx({ ...large, id: 'another-map', areaId: 'mine' }), false, 'inactive areas cannot be audible');
-assert.equal(audio.playWingflapSfx({ ...large, id: 'distant', x: 64 * 25 }), false, 'farther than earshot cannot be audible');
+assert.equal(audio.playWingflapSfx({ ...large, id: 'distant', x: 64 * 41 }), false, 'farther than earshot cannot be audible');
 assert.equal(audio.playWingflapSfx({ ...large, id: 'dead', health: 0 }), false);
 assert.equal(sounds.length, requests + 1, 'muted, distant, dead and other-area birds produce no media playback');
 const shot = audio.footstepSfxDebugSnapshot();
@@ -135,16 +140,34 @@ const overhead = { ...large, id: 'overhead-tzatzul', x: 0, worldY: 14 };
 assert.equal(audio.playWingflapSfx(overhead), true, 'large Tzatzul audible fourteen tiles overhead');
 const overheadShot = audio.wingflapSfxDebugSnapshot();
 assert.equal(overheadShot.last.distanceTiles, 14);
-assert.equal(overheadShot.last.earshotTiles, 24);
+assert.equal(overheadShot.last.earshotTiles, 40);
 assert(overheadShot.last.volume > 0.05, 'overhead adult remains meaningfully audible');
 assert.equal(audio.stopWingflapSfx(overhead), true);
 assert.equal(audio.playWingflapSfx({ ...small, id: 'small-overhead', x: 0, worldY: 14 }), false,
   'small wings retain their short earshot');
-assert.equal(audio.playWingflapSfx({ ...large, id: 'very-far', x: 0, worldY: 25 }), false,
+assert.equal(audio.playWingflapSfx({ ...large, id: 'very-far', x: 0, worldY: 41 }), false,
   'even a large bird has a finite 3D earshot');
 const rejected = audio.wingflapSfxDebugSnapshot();
 assert.equal(rejected.lastRejection.actor, 'very-far');
-assert.equal(rejected.lastRejection.distanceTiles, 25);
-assert.equal(rejected.lastRejection.earshotTiles, 24);
+assert.equal(rejected.lastRejection.distanceTiles, 41);
+assert.equal(rejected.lastRejection.earshotTiles, 40);
 assert(rejected.attempts > rejected.requests, 'mobile diagnostics expose rejected cues as well as playback');
-console.log('Native wingflap footsteps: size pitch, pool reuse, per-actor stop and 3D gating PASS');
+// Native playback must use the same linear gain in all large variants.
+for (const [key, range, extra] of [
+  ['tzatzul', 40, {}], ['skeeri-large', 40, {}], ['pingdort', 26, { isWildPingdort: true }],
+]) {
+  clockMs += 110;
+  const flyer = { ...make('linear-' + key, key, 'large'), ...extra, x: range * 32 };
+  assert.equal(audio.playWingflapSfx(flyer), true);
+  assert.equal(audio.wingflapSfxDebugSnapshot().last.earshotTiles, range);
+  assert(Math.abs(sounds.at(-1).volume - .3) < 1e-8, 'half range is exactly half the close-range gain');
+  audio.stopWingflapSfx(flyer);
+  flyer.x = range * 64;
+  assert.equal(audio.playWingflapSfx(flyer), false, 'exact outer boundary is silent');
+}
+clockMs += 110;
+const mediumHalf = { ...medium, id: 'medium-half', x: 15 * 32 };
+assert.equal(audio.playWingflapSfx(mediumHalf), true);
+assert(Math.abs(sounds.at(-1).volume - .6 * Math.pow(.5, 1.5)) < 1e-8, 'medium retains its prior attenuation');
+audio.stopWingflapSfx(mediumHalf);
+console.log('Native wingflap footsteps: size pitch, pool reuse, per-actor stop, linear large range and 3D gating PASS');

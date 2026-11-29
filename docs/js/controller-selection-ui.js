@@ -177,7 +177,9 @@
     state.nextRepeatAt = 0;
     state.lastStickSource = 'none';
     releaseGameplayLock();
-    window.ControllerInput?.setOwner?.(menuIsActive() ? 'menu' : 'gameplay'); // Hands the pad back to whichever consumer should own it next.
+    // Committing Play instrument synchronously hands the pad to MusicMinigame.
+    // Do not overwrite that owner with gameplay on the very same release frame.
+    if (!musicOwnsController()) window.ControllerInput?.setOwner?.(menuIsActive() ? 'menu' : 'gameplay');
     return true;
   }
 

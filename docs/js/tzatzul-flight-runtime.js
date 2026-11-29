@@ -774,6 +774,7 @@
   }
   window.TzatzulFlightRuntime = Object.freeze({
     init, ensureZone, update, onDayAdvance, debugSnapshot,
+    TERRITORY_TILES, // Audio uses the outdoor hunting extent; Tzatzul are populated per zone, not by player distance.
     hasCaptives: () => captured.size > 0, // Gate the wildlife draw hook without scanning the roster.
     releaseProneCaptive: prey => releaseCaptive(prey, 'knocked prone midair'), // Called only by the shared prone transition; preserves position for physical descent.
     carrierOf: prey => captured.get(prey)?.bird || null, // Direct lookup for player draw placement.
