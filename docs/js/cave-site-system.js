@@ -710,6 +710,62 @@
     return true;
   }
 
+  // Static stone columns in the approach half of a dedicated puzzle chamber.
+  // Append them to the carved rock shell so the normal cave material, camera
+  // occlusion and render batch are reused without another mesh or frame tick.
+  function addPuzzleCavePillars(mapData, plan) {
+    const puzzle = plan.puzzleCave, mesh = mapData.mesh; // Final expanded room and its actual carved roof.
+    const ceilingAt = window.CaveTripwireTraps?.ceilingAt; // Existing one-time triangle sampler used for hanging cave traps.
+    if (!puzzle || !mesh?.positions?.length || !mesh?.indices?.length || !ceilingAt) return [];
+    const tiles = floorTiles(mapData), floorSet = new Set(tiles.map(t => tileKey(t.col,t.row))); // Real, non-solid floor.
+    const start = nearestFloorKey(tiles,mapData.exitCol,mapData.exitRow);
+    const reachable = bfsKeys(start,floorSet); // Preserve every originally accessible floor tile other than the pillar footprints.
+    const occupied = new Set(); // Actual placed objects, not the whole reserved puzzle-room footprint.
+    for (const feature of [...(mapData.oreRocks || []), ...(mapData.furniture || []),
+      ...(mapData.caveProps || []), ...(mapData.creatureSpawns || []), ...(plan.shattercasks || []),
+      ...(plan.banditSpawns || []), ...(plan.traps || []), ...(plan.mushrooms || [])]) {
+      if (Number.isFinite(feature.col) && Number.isFinite(feature.row)) occupied.add(tileKey(feature.col,feature.row));
+    }
+    for (const exit of mapData.exits || []) for (const tile of exit.tiles || []) occupied.add(tileKey(tile[0],tile[1]));
+    if (start) occupied.add(start);
+    const ring = [[.5,.32],[.32,.5],[-.32,.5],[-.5,.32],[-.5,-.32],[-.32,-.5],[.32,-.5],[.5,-.32]]; // Near-full-tile octagonal stone footprint, aligned to existing tile collision.
+    const pillars = [], blocked = new Set(); // Accepted columns only; no ghost colliders if roof sampling fails.
+    for (const side of [-1,1]) {
+      for (const dz of [-3,-2]) {
+        const tile = {col:puzzle.col+side*3,row:puzzle.row+dz}; // Side aisles in front of the gate, away from melody/plate/sconce fixtures.
+        const key = tileKey(tile.col,tile.row);
+        if (!reachable.has(key) || !hasFeatureClearance(tile,occupied,1.4)) continue;
+        if (neighborsOf(key,floorSet).length !== 4) continue; // Freestanding only; skip tight wall edges and passage mouths.
+        const groundY = mapData.floorSurfaceByTile?.[key]; // Same surface height used by the actual movement grid.
+        if (!Number.isFinite(groundY)) continue;
+        blocked.add(key);
+        if (bfsKeys(start,floorSet,blocked).size !== reachable.size-blocked.size) {
+          blocked.delete(key);continue;
+        }
+        const x=tile.col+.5,z=tile.row+.5; // Roof probes in cave mesh coordinates, including the center and outer edge.
+        const roofs = [ceilingAt(mesh,x,z,groundY), ...ring.map(([dx,dz])=>ceilingAt(mesh,x+dx,z+dz,groundY))];
+        if (roofs.some(y=>!Number.isFinite(y))) {blocked.delete(key);continue;} // No guessed roof or floating half-pillar.
+        const bottomY=groundY-.35,topY=Math.max(...roofs)+.18; // Embed both ends in the existing rock, including sloping ceiling facets.
+        pillars.push({...tile,groundY,bottomY,topY,roofY:roofs[0]});
+        break; // At most one column per side; keep the room open for puzzle interactions.
+      }
+    }
+    if (!pillars.length) return pillars;
+    const positions = Array.from(mesh.positions), indices = Array.from(mesh.indices); // Never mutate the cached SDF shell.
+    for (const pillar of pillars) {
+      const base = positions.length/3, x=pillar.col+.5,z=pillar.row+.5; // Vertex offset for this column in the shared rock batch.
+      for (const y of [pillar.bottomY,pillar.topY]) for (const [dx,dz] of ring) positions.push(x+dx,y,z+dz);
+      const n=ring.length; // Outward-facing sides; end caps are embedded in the floor and roof.
+      for (let i=0;i<n;i++) {
+        const a=base+i,b=base+(i+1)%n;
+        indices.push(a,a+n,b+n,a,b+n,b);
+      }
+    }
+    mapData.mesh = {...mesh,positions,indices}; // Native cave rock material and static camera occlusion.
+    mapData.colliders = [...(mapData.colliders || []), ...pillars.map(p=>[p.col,p.row])]; // Existing full-height solid tile movement path, no new physics owner.
+    return pillars;
+  }
+
   function addCacheLayer(mapData, rng, candidates, blockedKeys, plan, chestOnly = false, allowNearSide = false) {
     // When there is a real sealed extension, the cache must be on the far side.
     // Caves lacking a safe separator preserve the existing accessible deep-cache fallback.
@@ -1518,6 +1574,8 @@
 
     addSecondaryPocket(mapData, profile, awayFromEntrance, blockedKeys, plan); // After all existing objectives/inhabitants so spare rooms are the only candidates.
 
+    if (contents === TYPES.PUZZLE_CAVE) plan.puzzlePillars = addPuzzleCavePillars(mapData,plan); // After feature placement, so columns cannot displace puzzle supplies or change their RNG.
+
     if(profile.contents === TYPES.PUZZLE_CAVE && Number.isFinite(mapData.exitCol) && Number.isFinite(mapData.exitRow)) {
       mapData.entrySpots = {
         ...(mapData.entrySpots || {}),
@@ -1548,6 +1606,7 @@
       banditSpawns: clone(plan.banditSpawns), bodies: clone(plan.bodies), traps: clone(plan.traps), cache: clone(plan.cache),
       coffins: clone(plan.coffins), ruinEntrance: clone(plan.ruinEntrance), puzzleCave: clone(plan.puzzleCave), puzzleDoor:clone(plan.puzzleDoor), mushrooms: clone(plan.mushrooms), mineRockCount: plan.mineRocks.length,
       extension: plan.separator ? { contentType: contents, hiddenTiles: plan.separator.farKeys.length, rewardType:plan.hiddenReward?.type || null } : null,
+      puzzlePillars: clone(plan.puzzlePillars || []), // Actual floor/roof attachment and solid tile diagnostics.
       secondaryPocket: plan.secondaryPocket || null, // Lightweight reuse of leftover cave floor; report for the mobile Cave Site inspector.
     };
     plansByMapId.set(String(mapId), plan);
@@ -2428,6 +2487,7 @@
         coffins: plansByMapId.get(currentArea).coffins.map(coffin=>({...coffin,progress:coffinProgress(coffin,stateFor(sitesByMapId.get(currentArea)))})),
         ruinEntrance: plansByMapId.get(currentArea).ruinEntrance,
         puzzleCave: plansByMapId.get(currentArea).puzzleCave,
+        puzzlePillars: plansByMapId.get(currentArea).puzzlePillars || [],
         puzzleTreasure: plansByMapId.get(currentArea).puzzleTreasure, // Mobile diagnostics show the reward chest tile even if a model fails to load.
         puzzleProgress: puzzleChallengesByMapId.get(currentArea)?.challenge?.melodyState||null,
         puzzleActiveKind: puzzleChallengesByMapId.get(currentArea)?.challenge?.kind||null, // Mobile diagnostics show pressure-plate runtime fallback even when the seeded kind was music/fire.
@@ -2471,6 +2531,7 @@
       caveMushroomKeys, // Testable zone-native fungus selection without extra visual or interior generation.
       addSecondaryPocket, // Test spare-room reuse without building a whole cave scene.
       addPuzzleCaveLayer,
+      addPuzzleCavePillars,
       grantPuzzleCaveReward, // Testable exactly-once reward escrow, also called by completed cave challenges.
       puzzleChallengesByMapId,
       findMineableSeparator,

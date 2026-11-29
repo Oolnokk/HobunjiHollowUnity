@@ -186,6 +186,32 @@ assert(mappingCalls.every(call=>call.maxPatchWorldSize===6));
     'the raised puzzle chamber ceiling tapers back toward ordinary headroom through the entrance tunnel');
   assert.equal(tall.floor.length,normal.floor.length,'vault raising never deletes or adds puzzle floor collision tiles');
   assertRoofed(tall,'double-height puzzle cave');
+  // Reuse the actual carved vault above: no second expensive carve for pillars.
+  require('../docs/js/cave-tripwire-traps.js');
+  const originalShell=tall.mesh; // Cached SDF geometry must stay pristine.
+  const pillars=CaveSiteSystem.__test.addPuzzleCavePillars(tall,{
+    puzzleCave:{col:6,row:18},shattercasks:[{col:4,row:16},{col:8,row:16}],
+  });
+  assert.equal(pillars.length,2,'the real sculpted vault accommodates both side pillars');
+  assert.equal(tall.mesh.indices.length-originalShell.indices.length,96,'only 32 column triangles join the existing cave batch');
+  const solids=new Set(tall.colliders.map(cell=>cell.join(',')));
+  const walkable=tall.floor.filter(cell=>!solids.has(cell.join(',')));
+  assert.equal(CavernGenerator.entranceConnectedFloor(walkable,tall.exitCol,tall.exitRow).removed,0,
+    'pillars preserve all remaining real cave floor connectivity');
+  for(const pillar of pillars){
+    assert(solids.has(pillar.col+','+pillar.row),'real column is a solid collision tile');
+    for(let dx=-.5;dx<=.5;dx+=.125)for(let dz=-.5;dz<=.5;dz+=.125){
+      if(Math.abs(dx)+Math.abs(dz)>.820001)continue; // Sample across the octagonal footprint, not just the center.
+      const x=pillar.col+.5+dx,z=pillar.row+.5+dz;
+      const roof=nearestAbove(originalShell,x,z,1);
+      assert(roof && pillar.topY>roof.y,'column meets the real vaulted roof across its footprint');
+      const floor=nearestAbove(originalShell,x,z,pillar.bottomY); // Ignore the underside of the cave shell beneath the pillar base.
+      assert(floor && floor.up && floor.y<pillar.groundY+.25 && pillar.bottomY<floor.y,
+        'column base embeds into the upward-facing playable carved floor');
+    }
+  }
+  console.log('PASS real cave pillar roof/floor attachment, mesh budget and connected collision footprint');
+
   console.log('PASS puzzle cavern physical roof height >=2x over all 81 chamber tiles; minimum '+minRatio.toFixed(2)+'x');
 }
 console.log('PASS solid cave rim, connected floor, complete nest, shared wall/floor material and stretch, upward-only 2.5x ruin wall growth, faceted low-poly roofs and walls, ruin caves tall at the door, walls on tile edges');
