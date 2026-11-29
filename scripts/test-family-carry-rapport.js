@@ -1,0 +1,78 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+let day = 30, minute = 0, arms = null, back = null, skipping = false;
+let saves = 0, clockReads = 0, attempts = 0;
+const gains = new Map();
+const window = {
+  addEventListener() {},
+  CalendarSystem: { isTimePassageActive: () => skipping },
+  Shattercasks: { heldBurdenInfo: () => arms, backCarriedInfo: () => back },
+  NpcRapport: {
+    absoluteGameMinute() { clockReads++; return minute; },
+    adjust(id, points, reason) {
+      attempts++;
+      assert.equal(reason, 'carry_family_child');
+      const old = gains.get(id) || 0;
+      const next = Math.min(100, old + points);
+      gains.set(id, next);
+      return next - old;
+    },
+  },
+};
+vm.runInNewContext(fs.readFileSync('docs/js/romance-family.js', 'utf8'), {
+  window, console, clearTimeout() {}, performance: { now: () => 0 },
+});
+const R = window.RomanceFamily;
+R.init({ helpers: {
+  rawDay: () => day, cfg: () => ({}), deps: () => ({ scheduleMemberSave: () => saves++ }),
+  persist() {}, toast() {}, findWalker: () => null,
+}, getSpouse: () => null });
+const children = [{ id: 'baby', bornRawDay: 29 }, { id: 'toddler', bornRawDay: 0 }, { id: 'older', bornRawDay: -200 }];
+R.restore({ children });
+const carry = id => ({ kind: 'familyBaby', id: 'family_baby_' + id });
+const pulse = R._test.tickCarryRapport;
+function advance(n) { for (let i = 0; i < n; i++) { minute++; pulse(); } }
+const gain = id => gains.get(id) || 0;
+
+pulse();
+assert.equal(clockReads, 0, 'no carry means no clock work');
+arms = { kind: 'crate', id: 'family_baby_baby' }; pulse();
+assert.equal(clockReads, 0, 'ordinary burdens do not qualify');
+arms = carry('baby'); pulse();
+advance(7);
+back = arms; arms = null; pulse(); advance(8);
+assert.equal(gain('baby'), 1, 'swapping arms to back preserves elapsed care');
+assert.equal(saves, 1);
+arms = carry('toddler'); pulse(); advance(15);
+assert.equal(gain('baby'), 2);
+assert.equal(gain('toddler'), 1, 'both distinct child slots receive credit');
+assert.equal(saves, 2, 'simultaneous awards schedule one save');
+arms = back; pulse(); advance(15);
+assert.equal(gain('baby'), 3, 'same ID cannot receive double credit');
+assert.equal(gain('toddler'), 1, 'dropped child ceases to earn');
+arms = null; back = null; pulse(); advance(40);
+assert.equal(gain('baby'), 3);
+arms = carry('baby'); pulse(); advance(14);
+assert.equal(gain('baby'), 3, 'pickup does not retroactively credit the gap');
+advance(1); assert.equal(gain('baby'), 4);
+advance(15); pulse(); pulse();
+assert.equal(gain('baby'), 5, 'stationary clock does not accrue');
+minute += 480; pulse();
+assert.equal(gain('baby'), 5, 'large clock jump is not care');
+skipping = true; advance(30);
+skipping = false; pulse(); advance(15);
+assert.equal(gain('baby'), 6, 'animated wait/sleep does not grant rapport');
+gains.set('baby', 100); const before = saves;
+advance(15); assert.equal(saves, before, 'capped awards do not save');
+gains.set('baby', 0); advance(15); assert.equal(gain('baby'), 1, 'can accrue after daily cap resets');
+arms = carry('older'); pulse(); const beforeOlder = attempts; advance(30);
+assert.equal(attempts, beforeOlder, 'older children never qualify');
+arms = carry('toddler'); pulse(); advance(10); day = 200; advance(10);
+assert.equal(gain('toddler'), 1, 'growth retires a still-carried child before award');
+day = 30; arms = carry('baby'); pulse(); advance(14);
+R.restore({ children }); pulse(); advance(1);
+assert.equal(gain('baby'), 1, 'restored family cannot inherit transient care progress');
+assert.equal(R.snapshot().carryRapport.lastGain, null, 'mobile diagnostics clear on restore');
+console.log('Passive child carry rapport: slot swap, two children, no idle work, drop, skips, cap, growth and restore passed');
