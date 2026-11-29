@@ -84,7 +84,7 @@
   const plansByMapId = new Map(); // cavern map id -> generated feature positions used by runtime traps/cache/bandits/ruin thresholds.
   const runtimeStateBySignature = new Map(); // site signature -> current-world persistent-ish discovery/interaction state.
   const banditSpawnPromises = new Map(); // map id -> in-flight BanditCombat creation promise, preventing duplicate async spawns.
-  const banditPopulatedMaps = new Set(); // Session-only map ids that actually spawned a hideout; used to distinguish kills from a fresh page reload.
+  const banditPopulatedMaps = new Set(); // Fully staged hideouts skip the recurring hostile roster scan until death or eviction.
   const ruinTransitionMaps = new Set(); // Map ids currently transitioning into a ruin; prevents repeated proximity triggers during the fade/generation handoff.
   let ruinLicensePromptAtMs = 0; // Throttles the missing-Stone warning while the player stands inside the automatic cave threshold.
   const mushroomMeshesByMapId = new Map(); // map id -> (cluster id -> scene group), so a pick can remove exactly that cluster.
@@ -676,6 +676,7 @@
       picks.push(...pickSpacedTiles(rng,candidates.filter(tile=>!blockedKeys.has(tileKey(tile.col,tile.row))),
         count-picks.length,blockedKeys,1.45));
     }
+    if (!picks.length) picks.push(...pickSpacedTiles(rng, candidates, 1, blockedKeys, 1)); // Preserve at least one reachable, unoccupied fighting position in cramped caves.
     plan.banditSpawns = picks.map(tile => ({ col: tile.col, row: tile.row }));
     mapData.caveBanditSpawns = clone(plan.banditSpawns);
   }
@@ -1685,6 +1686,7 @@
     rockPuzzleSitesByParent.clear(); // The restored parent profiles lazily recreate the correct hidden-door identities.
     savedCaveState = saved && typeof saved === 'object' && typeof saved.identity === 'string' && saved.sites && typeof saved.sites === 'object' ? clone(saved) : null;
     stateIdentity = null; // Next access reloads from the restored payload (or the legacy key).
+    banditPopulatedMaps.clear(); // A restored world must not inherit another session's materialization cache.
     runtimeStateBySignature.clear();
     for(const profiles of sitesByZone.values())for(const profile of profiles)
       if(profile.contents!==TYPES.PUZZLE_CAVE) registerRockPuzzleSite(profile); // Rebind any already-loaded parent maps to their newly restored reciprocal door state.
@@ -1855,6 +1857,7 @@
     const slot = actor.hideoutSlot;
     if (!gang || !Number.isInteger(slot) || !gang.ranks[slot] || gang.deadSlots.includes(slot)) return false;
     gang.deadSlots.push(slot);
+    banditPopulatedMaps.delete(profile.mapId); // Make room for the next reserve member in a small hideout.
     if (gang.ranks[slot] === 'captain') gang.captainDefeated = true;
     state.occupantsCleared = gang.deadSlots.length >= gang.ranks.length;
     persistState(true);
@@ -1867,12 +1870,15 @@
     if (profile.inhabitant !== TYPES.BANDIT_HIDEOUT || !spawns.length || (state.hideoutGang && state.occupantsCleared)) return;
     const mapId = profile.mapId;
     const hostileObjects = wildlifeDeps?.hostileObjects;
-    if (!hostileObjects || banditSpawnPromises.has(mapId) || !window.BanditCamps?.registerHideout) return;
+    if (!hostileObjects || banditPopulatedMaps.has(mapId) || banditSpawnPromises.has(mapId) || !window.BanditCamps?.registerHideout) return;
     const livingSlots = new Set(); // Occupied slots are skipped on subsequent visits and retry ticks.
     for (const entity of hostileObjects) {
       if (entity?.caveSiteMapId === mapId && entity.caveSiteSignature === profile.signature && entity.health > 0) livingSlots.add(entity.hideoutSlot);
     }
-    if (state.hideoutGang && state.hideoutGang.ranks.every((_, i) => livingSlots.has(i) || state.hideoutGang.deadSlots.includes(i))) return;
+    if (state.hideoutGang && (livingSlots.size >= spawns.length || state.hideoutGang.ranks.every((_, i) => livingSlots.has(i) || state.hideoutGang.deadSlots.includes(i)))) {
+      banditPopulatedMaps.add(mapId);
+      return;
+    }
 
     const promise = (async () => {
       const cfg = await window.BanditCombat.loadGangConfig();
@@ -1882,16 +1888,20 @@
       const rec = window.BanditCamps.registerHideout(profile, state, entrance.site, cfg);
       if (!rec) return;
       const gang = state.hideoutGang;
-      // Compact caves use only their collision-safe positions; captain is first.
-      if (!gang.deadSlots.length && !livingSlots.size && gang.ranks.length > spawns.length) {
-        gang.ranks.length = spawns.length;
-        persistState(true);
-      }
+      // Stage a full gang even when the cave is too small to hold every
+      // member simultaneously. Confirmed deaths release one occupied slot.
       const tileSize = Number(wildlifeDeps?.TILE) || 32;
+      const usedPositions = new Set(); // Reserve the current residents' original spawn positions.
+      for (const entity of hostileObjects) {
+        if (entity?.caveSiteMapId === mapId && entity.caveSiteSignature === profile.signature && entity.health > 0)
+          usedPositions.add(entity.hideoutPositionIndex ?? entity.hideoutSlot);
+      }
       let spawned = 0;
-      for (let slot = 0; slot < gang.ranks.length && slot < spawns.length; slot++) {
+      for (let slot = 0; slot < gang.ranks.length; slot++) {
         if (livingSlots.has(slot) || gang.deadSlots.includes(slot)) continue;
-        const spawn = spawns[slot];
+        const position = spawns.findIndex((_, index) => !usedPositions.has(index));
+        if (position < 0) break;
+        const spawn = spawns[position];
         const entity = await window.BanditCamps.spawnHideoutMember(rec, slot, (spawn.col + .5) * tileSize, (spawn.row + .5) * tileSize);
         if (wildlifeDeps?.getCurrentArea?.() !== mapId || plansByMapId.get(mapId) !== plan) {
           if (entity) devSpawnerDeps?.despawnCreature?.(entity);
@@ -1901,12 +1911,15 @@
         entity.caveSiteMapId = mapId;
         entity.caveSiteSignature = profile.signature;
         entity.hideoutSlot = slot;
+        entity.hideoutPositionIndex = position;
         hostileObjects.add(entity);
         rec.gangIds.add(entity.id);
+        livingSlots.add(slot);
+        usedPositions.add(position);
         spawned++;
       }
       if (spawned > 0 && plansByMapId.get(mapId) === plan) {
-        banditPopulatedMaps.add(mapId);
+        if (livingSlots.size >= spawns.length || gang.ranks.every((_, i) => livingSlots.has(i) || gang.deadSlots.includes(i))) banditPopulatedMaps.add(mapId);
         persistState(true);
         window.__farmLog?.(`[cave-sites] hideout ${rec.captainName}, tier ${rec.tier + 1}: spawned ${spawned}/${gang.ranks.length}`, 'world');
       }
@@ -2542,6 +2555,7 @@
     exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,
     sitesForZone,
     hideoutSitesForZone, recordHideoutDeath, saveHideoutState: () => persistState(true),
+    invalidateHideoutPopulation: mapId => banditPopulatedMaps.delete(mapId), // Existing zone-cache eviction seam.
     outdoorPuzzleSitesForZone: zoneId => clone(outdoorPuzzleSitesByZone.get(String(zoneId || '')) || []), // Public, read-only generated cliff-door positions for terrain-grounded quests.
     profileForMapId,
     isAnimalDenSite,
@@ -2591,6 +2605,7 @@
       ensureStateLoaded,
       persistState,
       banditPopulatedMaps,
+      ensureOccupants, stateFor, // Regression seam: real saved-slot lifecycle without geometry rendering.
       bodiesByMapId,
       bodySpawnPromises,
       coffinBlocksBox,
