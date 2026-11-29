@@ -239,44 +239,53 @@
     for(const p of sorted){top=Math.max(top,p.maxY);tops.push(top);}
     return {sorted,tops};
   }
-  function visitCandidates(index,a,maxShift,visit,job) {
+  function firstCandidate(index,a) {
     const {sorted,tops}=index;
     let lo=0,hi=sorted.length;
     while(lo<hi){const m=(lo+hi)>>>1;if(tops[m]+CLEARANCE<a.minY)lo=m+1;else hi=m;}
-    for(let i=lo;i<sorted.length;i++){
-      const p=sorted[i];
-      if(p.minY>a.maxY+CLEARANCE)break;
-      job.visits++;
-      if(p.maxY+CLEARANCE<a.minY || p.minZ>a.maxZ+CLEARANCE || p.maxZ+CLEARANCE<a.minZ ||
-         p.minX>a.maxX+CLEARANCE || p.maxX+maxShift+CLEARANCE<a.minX)continue;
-      job.sat++;
-      if(visit(p))return true;
-    }
-    return false;
+    return lo;
   }
 
   // A cold blend sample can take several frames, but cannot restart a full
   // Cartesian triangle scan on every camera tick. Store only immutable posed
   // triangle snapshots in this job; no live scene objects survive the slice.
   function createDifferentialJob(neutral,deformed,pets,maxShift) {
-    return {neutral,deformed,maxShift,index:triangleIndex(pets),cursor:0,intervals:[],baseline:0,contacts:0,visits:0,sat:0,
+    return {neutral,deformed,maxShift,index:triangleIndex(pets),cursor:0,phase:0,next:-1,
+      intervals:[],baseline:0,contacts:0,visits:0,sat:0,
       result:neutral.length!==deformed.length?{offset:0,capped:false,baseline:0,contacts:0,unavailable:true}:null};
   }
   function stepDifferentialJob(job,budgetMs=2,visitBudget=512,rowBudget=128) {
     if(job.result)return job.result;
     const {neutral,deformed,maxShift,index,intervals}=job,start=clock(),visits=job.visits,first=job.cursor;
-    // Each neutral triangle is identified by its authored UV proxy index.
-    // A triangle already touched in the undeformed reference stays permissible.
+    // Resume within a single owner triangle as needed, including the neutral
+    // reference scan. Neither a dense horizontal band nor an expensive SAT
+    // candidate can make us loop over the entire pet before yielding.
     while(job.cursor<neutral.length){
-      const i=job.cursor++;
-      if(visitCandidates(index,neutral[i],0,p=>!!translationInterval(neutral[i],p,0),job))job.baseline++;
-      else visitCandidates(index,deformed[i],maxShift,p=>{
-        const interval=translationInterval(deformed[i],p,maxShift);
-        if(interval){intervals.push(interval);if(interval[0]===0)job.contacts++;}
-        return false;
-      },job);
-      if(job.cursor-first>=rowBudget || job.visits-visits>=visitBudget ||
-        ((job.cursor-first)%8===0 && clock()-start>=budgetMs))break;
+      if(job.visits-visits>=visitBudget || job.cursor-first>=rowBudget)break;
+      const a=job.phase===0?neutral[job.cursor]:deformed[job.cursor],shift=job.phase===0?0:maxShift;
+      if(job.next<0)job.next=firstCandidate(index,a);
+      const p=index.sorted[job.next];
+      if(!p || p.minY>a.maxY+CLEARANCE){
+        job.next=-1;
+        if(job.phase===0)job.phase=1;
+        else {job.phase=0;job.cursor++;}
+        if(clock()-start>=budgetMs)break;
+        continue;
+      }
+      job.next++;job.visits++;
+      if(!(p.maxY+CLEARANCE<a.minY || p.minZ>a.maxZ+CLEARANCE || p.maxZ+CLEARANCE<a.minZ ||
+           p.minX>a.maxX+CLEARANCE || p.maxX+shift+CLEARANCE<a.minX)){
+        job.sat++;
+        const interval=translationInterval(a,p,shift);
+        if(interval){
+          if(job.phase===0){ // Already touched in neutral: this authored owner triangle stays permissible.
+            job.baseline++;job.cursor++;job.next=-1;
+          }else{
+            intervals.push(interval);if(interval[0]===0)job.contacts++;
+          }
+        }
+      }
+      if((job.visits-visits)%16===0 && clock()-start>=budgetMs)break;
     }
     if(job.cursor<neutral.length)return null;
     let offset=0; // First gap in the union, including contacts the translation would otherwise create.
