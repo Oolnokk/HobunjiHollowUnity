@@ -32,7 +32,9 @@
   let uiOverlay = null;
   let pendingBabyPromptScheduled = false; // Prevents the lifecycle tick from racing an already queued birth/naming overlay.
   let registeredSocialGraph = null; // Previously linked social graph, used to detect world changes.
-  let registeredChildFriends = ''; // Signature of world-specific NPC friendship links, avoids work each tick.
+  const DEFAULT_CHILD_FRIENDS = Object.freeze(['gantami_ginju']); // Stable fallback for the family friendship graph.
+  let registeredChildIds = []; // Last linked IDs, compared without sorting or serializing during the lifecycle tick.
+  let registeredFriendIds = []; // Last linked friend IDs; also detects in-place authoring changes.
 
   function defaultFamily() {
     return { pregnancy: null, children: [], pendingAdoption: null, pendingBaby: null, spouseUsefulness: null, farmChores: { livestock: '', processing: {} } };
@@ -73,6 +75,68 @@
   const BABY_OBSERVATION_XP_RATE = 0.01; // Share of actual player skill XP while back-stowed.
   let unsubscribeObservationXp = null; // One subscription across family reinitialization.
   let lastUsefulnessPopup = null; // Latest attempted award, exposed through the existing family mobile diagnostics.
+  const CARRY_RAPPORT_MINUTES = 15; // One Rapport point per this many naturally elapsed game minutes, in either carry slot.
+  const MAX_CARRY_CLOCK_STEP = 5; // Reject clock skips and long suspended ticks rather than granting unobserved care.
+  const carryRapport = new Map(); // At most two live child sessions; transient and independent of the arms/back pose.
+  let lastCarryMinute = null; // Shared clock sample for both slots.
+  let lastCarryRapportGain = null; // Mobile family diagnostics: most recent successful passive award.
+
+  function resetCarryRapport() {
+    carryRapport.clear();
+    lastCarryMinute = null;
+  }
+  function resetCarryRapportFor(id) {
+    carryRapport.delete(id); // Pickup/drop/throw boundaries invalidate just this child, never the other carry slot.
+  }
+  function carryChildId(info) {
+    return info?.kind === 'familyBaby' && typeof info.id === 'string' && info.id.startsWith('family_baby_')
+      ? info.id.slice('family_baby_'.length) : null;
+  }
+  function accrueCarryRapport(id, elapsed, rapport) {
+    if (!id) return false;
+    let session = carryRapport.get(id);
+    if (!session) {
+      const child = fam.children.find(c => c.id === id);
+      if (!child || phaseOf(child) === 'child') return false;
+      carryRapport.set(id, { child, minutes: 0 }); // Pickup establishes a baseline; no retroactive award.
+      return false;
+    }
+    session.minutes += elapsed;
+    if (session.minutes + 1e-8 < CARRY_RAPPORT_MINUTES) return false;
+    if (phaseOf(session.child) === 'child') { carryRapport.delete(id); return false; }
+    const points = Math.floor((session.minutes + 1e-8) / CARRY_RAPPORT_MINUTES); // Avoid a late tick due solely to floating-point clock rounding.
+    session.minutes = Math.max(0, session.minutes - points * CARRY_RAPPORT_MINUTES);
+    const applied = Number(rapport.adjust(id, points, 'carry_family_child')) || 0;
+    if (applied <= 0) return false; // Central relationship authority clamps the daily cap; no extra save at cap.
+    lastCarryRapportGain = { id, amount: applied };
+    return true;
+  }
+  function tickCarryRapport() {
+    const burdens = window.Shattercasks;
+    const rapport = window.NpcRapport;
+    if (!fam.children.length || !rapport?.adjust || !rapport?.absoluteGameMinute || window.CalendarSystem?.isInitialized?.() === false || window.CalendarSystem?.isTimePassageActive?.()) {
+      if (carryRapport.size || lastCarryMinute !== null) resetCarryRapport();
+      return;
+    }
+    const arms = carryChildId(burdens?.heldBurdenInfo?.());
+    const back = carryChildId(burdens?.backCarriedInfo?.());
+    if (!arms && !back) {
+      if (carryRapport.size || lastCarryMinute !== null) resetCarryRapport();
+      return; // No clock, relationship lookup or allocation while not carrying a child.
+    }
+    const minute = Number(rapport.absoluteGameMinute());
+    if (!Number.isFinite(minute)) { resetCarryRapport(); return; }
+    const step = lastCarryMinute === null ? 0 : minute - lastCarryMinute;
+    lastCarryMinute = minute;
+    const elapsed = step > 0 && step <= MAX_CARRY_CLOCK_STEP ? step : 0;
+    for (const id of carryRapport.keys()) if (id !== arms && id !== back) carryRapport.delete(id);
+    const armsGained = accrueCarryRapport(arms, elapsed, rapport);
+    const backGained = back !== arms && accrueCarryRapport(back, elapsed, rapport);
+    if (armsGained || backGained) {
+      const save = deps().scheduleMemberSave;
+      if (save) save(); else H.persist(); // Coalesce both children into the existing member save queue.
+    }
+  }
   function presentUsefulnessGain(id, gain) {
     if (!(gain > 0)) return;
     const walker = H?.findWalker?.(id);
@@ -88,7 +152,7 @@
     if (!Number.isFinite(gain) || gain <= 0) return;
     const id = window.Shattercasks?.backCarriedInfo?.()?.id;
     if (!id) return;
-    const child = fam.children.find(c => ['basket', 'toddler'].includes(phaseOf(c)) && id === 'family_baby_' + c.id);
+    const child = fam.children.find(c => id === 'family_baby_' + c.id && phaseOf(c) !== 'child');
     if (!child) return;
     const maxLevel = Math.max(1, Math.floor(num(usefulnessCfg().maxLevel, 5)));
     child.usefulnessLevel = clamp(Math.floor(num(child.usefulnessLevel, 1)), 1, maxLevel);
@@ -255,6 +319,7 @@
 
   // ── Births (first farmhouse sleep after the one-month pregnancy) ──────
   function onTimePassage(event) {
+    resetCarryRapport(); // Sleep/wait/blackout must not award passive care for skipped time.
     const detail = event?.detail || {};
     if (detail.kind !== 'sleep') return;
     const p = fam.pregnancy;
@@ -459,8 +524,8 @@
 
   function walkerFor(child) { return H.findWalker(child.id); }
   const spawnRetryAt = new Map(); // child id → earliest performance.now() for another build attempt after a failure.
-  function ensureWalker(child) {
-    if (walkerFor(child) || spawning.has(child.id) || !deps().spawnNpcRecord) return;
+  function ensureWalker(child, existingWalker = walkerFor(child)) {
+    if (existingWalker || spawning.has(child.id) || !deps().spawnNpcRecord) return;
     if (performance.now() < num(spawnRetryAt.get(child.id), 0)) return;
     const target = childTarget(child);
     if (!target) return;
@@ -695,8 +760,8 @@
   }
 
   function updateChild(child) {
-    ensureWalker(child);
     const walker = walkerFor(child);
+    if (!walker) ensureWalker(child, walker); // One NPC lookup for already-spawned children, rather than two full roster scans.
     const phase = phaseOf(child);
     syncChildAmbientGreetings(child); // Sync only on phase changes; module caches the last stage.
     if (phase === 'child' && !window.FamilyBabyBurdens?.isProxyActive?.(child.id)) { child.followPlayer = false; window.FamilyBabyFollow?.clearWalker?.(walker); }
@@ -752,9 +817,9 @@
   function updateToddlerFrame() {
     const now = performance.now();
     for (const child of fam.children) {
+      if (child.carryBy || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) continue; // Carried/airborne children have no walking wobble.
       const walker = walkerFor(child);
-      if (!walker?.root) continue;
-      if (phaseOf(child) === 'basket' || child.carryBy || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) continue; // Only carried/airborne children and crawling babies suppress the normal toddler wobble.
+      if (!walker?.root || (walker._childPhase || phaseOf(child)) === 'basket') continue;
       const footing = num(walker._toddlingFooting, 0) / 99;
       const tumbling = walker._toddleTumbleUntil > now;
       const target = tumbling ? 1.15 : Math.sin(now / 160 + child.id.length) * 0.11 * footing;
@@ -771,7 +836,11 @@
       frameRegistered = true;
     }
     const area = deps().normalizeNpcArea?.(deps().getCurrentArea?.());
-    const active = fam.children.some(child => { const w = walkerFor(child); return w && w.area === area && (num(w._toddlingFooting, 0) > 0 || Math.abs(w.root?.rotation?.z || 0) > 0.001); });
+    const active = fam.children.some(child => {
+      if (child.carryBy || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) return false;
+      const w = walkerFor(child);
+      return w && (w._childPhase || phaseOf(child)) !== 'basket' && w.area === area && (num(w._toddlingFooting, 0) > 0 || Math.abs(w.root?.rotation?.z || 0) > 0.001);
+    });
     scheduler.setEnabled?.(FRAME_ID, active);
   }
 
@@ -790,9 +859,14 @@
   function syncChildFriendships() {
     const relationships = window.SCRATCHBONES_CONFIG?.game?.socialRelationships?.relationships;
     if (!Array.isArray(relationships)) return;
-    const friends = cfg().childTown?.friendNpcIds || ['gantami_ginju']; // Authored first friend; configurable without changing NPC AI.
-    const signature = JSON.stringify(fam.children.map(child => child.id).sort()) + JSON.stringify(friends);
-    if (relationships === registeredSocialGraph && signature === registeredChildFriends) return;
+    const friends = cfg().childTown?.friendNpcIds || DEFAULT_CHILD_FRIENDS; // Authored first friend; configurable without changing NPC AI.
+    if (relationships === registeredSocialGraph
+        && fam.children.length === registeredChildIds.length && friends.length === registeredFriendIds.length) {
+      let unchanged = true; // Only scan the small ID lists; no temporary arrays, sorting or JSON in steady state.
+      for (let i = 0; i < fam.children.length; i++) if (fam.children[i].id !== registeredChildIds[i]) { unchanged = false; break; }
+      if (unchanged) for (let i = 0; i < friends.length; i++) if (friends[i] !== registeredFriendIds[i]) { unchanged = false; break; }
+      if (unchanged) return;
+    }
     for (let i = relationships.length - 1; i >= 0; i--) {
       if (relationships[i]?.familyChildFriend === true) relationships.splice(i, 1); // Remove links left by a different loaded world.
     }
@@ -802,7 +876,8 @@
       }
     }
     registeredSocialGraph = relationships;
-    registeredChildFriends = signature;
+    registeredChildIds = fam.children.map(child => child.id);
+    registeredFriendIds = Array.from(friends);
   }
 
   // ── Dialogue for children ─────────────────────────────────────────────
@@ -1127,6 +1202,7 @@
     pruneVatWorkerPoses();
     for (const child of fam.children) updateChild(child);
     window.FamilyBabyCare?.tick?.(); // One lightweight family update, not a new per-frame character behavior.
+    tickCarryRapport(); // Reuse the existing 250ms lifecycle tick; no extra interval or RAF.
     syncFrameSubscriber();
   }
 
@@ -1163,6 +1239,8 @@
     window.FamilyBabyFollow?.clear?.();
     window.FamilyBabyCare?.clear?.(); // No childcare intervals leak across restored families.
     lastUsefulnessPopup = null;
+    resetCarryRapport();
+    lastCarryRapportGain = null;
     window.NpcFarmPlots?.invalidateFamilyChores?.(); // Old family claims cannot survive a world/character change.
     window.FamilyBabyAmbientVoice?.clear?.(); // Remove prior world child speech registrations.
     window.DewVats?.clearFamilyWorkers?.(); // Remove stale assignments before rehydrating the newly loaded family's vats.
@@ -1200,6 +1278,7 @@
       pendingBaby: !!fam.pendingBaby, // Mobile diagnostics reveal a naming prompt waiting to resume after reload.
       spouseUsefulness: R?.getSpouse?.()?.npcId ? usefulnessInfo(R.getSpouse().npcId) : null,
       lastUsefulnessPopup,
+      carryRapport: { minutesPerPoint: CARRY_RAPPORT_MINUTES, lastGain: lastCarryRapportGain, active: [...carryRapport].map(([id, session]) => ({ id, minutes: session.minutes })) },
       babyFollow: window.FamilyBabyFollow?.snapshot?.() || null,
       babyCare: window.FamilyBabyCare?.snapshot?.() || [], // Mobile debug rows show arms/back/basket and current shift.
       babyBurdens: window.FamilyBabyBurdens?.snapshot?.() || null, // Mobile shows proxy geometry, reverse-art policy and parent scene without devtools.
@@ -1211,13 +1290,13 @@
     init, tick, serialize, restore, snapshot, setVatWorkerPose, clearVatWorkerPose, retargetVatAssignments,
     spouseTargetOverride, commandOptionsFor, spouseHoldingEgg, isBasketBaby, isCarryFollowing, isProtectedFamilyChild, isFamilyWorkUnavailable, releaseCarryFollow, babyAmbientSound, voiceAgePhase,
     careContext: () => ({ family: fam, helpers: H, romance: R, phaseOf, walkerFor, basketObject, persist: () => H.persist() }), // One source of family state for childcare.
-    usefulnessInfo, awardWork, rollWorkQuality, awardObservationXp, familyChores, setFamilyChore, familyProgress, retargetProcessingAssignment,
+    usefulnessInfo, awardWork, rollWorkQuality, awardObservationXp, resetCarryRapportFor, familyChores, setFamilyChore, familyProgress, retargetProcessingAssignment,
     isAssignedToVat: id => fam.children.some(child => child.id === id && phaseOf(child) !== 'basket' && !!child.vatId), // Only non-infant children can reserve vats and interrupt family plot claims.
     openDreamPicker, openNamingPrompt, createChild,
     wardrobeRecordFor: id => { const child = fam.children.find(entry => entry.id === id); return child ? childRecord(child) : null; }, // Offscreen children still have identity/clothing for their family chest.
     isWardrobeChild: id => fam.children.some(child => child.id === id), // Fast per-frame physical wardrobe targeting avoids allocating a full family snapshot.
     wardrobeChildName: id => fam.children.find(child => child.id === id)?.name || null, // The interaction label follows a renamed child without querying the full family snapshot.
-    _test: { resolveKind, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
+    _test: { tickCarryRapport, resolveKind, mixedColors, nearColors, phaseOf, toddlingFooting, childVisitDay, childTownTarget, childTarget, childRecord, onTimePassage, postponeDream, openDreamDecision, syncChildFriendships, syncChildAmbientGreetings, getFamily: () => fam },
   };
   window.RomanceFamily = api;
 })();

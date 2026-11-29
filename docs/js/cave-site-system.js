@@ -226,6 +226,29 @@
     }));
   }
 
+  function cliffLifecycleKey(zoneId,shelfId){
+    return currentStateIdentity()+':'+zoneId+':puzzle-cliff:'+String(shelfId)+':lifecycle'; // Separate from the retired cave's save key.
+  }
+  function renewCompletedOutdoorPuzzles(zoneId,day=currentPuzzleDay()){
+    ensureStateLoaded();
+    if(!Number.isFinite(day))return false;
+    let changed=false;
+    for(const site of outdoorPuzzleSitesByZone.get(String(zoneId))||[]){
+      const state=runtimeStateBySignature.get(site.signature); // Do not create empty saves for every untouched shelf on arrival.
+      if(!state?.puzzleRewardClaimed||!Number.isFinite(state.puzzleCompletedDay)||day<=state.puzzleCompletedDay)continue;
+      const key=cliffLifecycleKey(zoneId,site.shelfId),prior=runtimeStateBySignature.get(key);
+      if(prior?.retiredSignature===site.signature)continue; // Rebuilding the same zone twice cannot reroll the same completion twice.
+      const generation=(Number(prior?.generation)||0)+1; // Fresh map ID and seed even if the shelf rolls another door.
+      const rng=makeRng(key+':'+generation+':'+day);
+      const reward=rng()<OUTDOOR_PUZZLE_DENSITY?'puzzle':rng()<.5?'buriedTreasure':rng()<.5?'oreRock':'herbCluster';
+      runtimeStateBySignature.set(key,{generation,reward,retiredSignature:site.signature});
+      window.CliffRouteNetwork?.resetReward?.(String(zoneId),site.shelfId);
+      changed=true;
+    }
+    if(changed)persistState();
+    return changed;
+  }
+
   function registerOutdoorPuzzleSites(zoneId, balconies = [], terrainGrid = null) {
     const key = String(zoneId || ''); // Separate zone key avoids ever replacing an ordinary den/cave profile.
     const candidates = (balconies || []).filter(shelf =>
@@ -246,7 +269,9 @@
     }
     ensureStateLoaded(); // Read this cycle's pre-upgrade solved cave records before choosing new cave ids.
     const legacySignatureFor = shelf => key + ':puzzle-cliff:' + String(shelf.id); // Original identity must survive a code update within the same Shift.
-    const retainedLegacy = candidates.filter(shelf => runtimeStateBySignature.has(legacySignatureFor(shelf))); // Existing player progress wins over a new concealment preference.
+    const retainedLegacy = candidates.filter(shelf => runtimeStateBySignature.has(legacySignatureFor(shelf))||
+      runtimeStateBySignature.has(currentStateIdentity()+':'+legacySignatureFor(shelf))||
+      runtimeStateBySignature.has(cliffLifecycleKey(key,shelf.id))); // Existing player progress wins over a new concealment preference.
     const ranked = outdoorPuzzleSeclusion(key, candidates, terrainGrid); // Re-rank valid real balcony positions, never invent unwalkable entrances.
     const rankedById = new Map(); // Selected profiles carry the measured seclusion for mobile debugging.
     let selected = rolled; // No runtime grid (e.g. unit tests): retain the existing deterministic roll.
@@ -271,10 +296,25 @@
     }
     if (retainedLegacy.length) {
       const saved = new Set(retainedLegacy.map(shelf => shelf.id)); // Earlier cave solves must not disappear just because visibility ranking was upgraded.
-      selected = [...retainedLegacy, ...selected.filter(shelf => !saved.has(shelf.id))].slice(0, rolled.length);
+      const selectedIds=new Set(selected.map(shelf=>shelf.id)); // Keep original selected shelf order and only replace unprotected slots when necessary.
+      for(const shelf of retainedLegacy){
+        if(selectedIds.has(shelf.id))continue;
+        const index=selected.findLastIndex(other=>!saved.has(other.id));
+        if(index>=0){selectedIds.delete(selected[index].id);selected[index]=shelf;selectedIds.add(shelf.id);}
+      }
     }
     const cycleIdentity = currentStateIdentity(); // New Shift incarnation owns fresh cave map IDs and unopened treasure.
-    const sites = selected.map(shelf => {
+    const sites = selected.flatMap(shelf => {
+      const lifecycle=runtimeStateBySignature.get(cliffLifecycleKey(key,shelf.id)); // Only the completed shelf's contents change.
+      if(lifecycle?.reward&&lifecycle.reward!=='puzzle'){
+        shelf.reward=lifecycle.reward;
+        return [];
+      }
+      if(lifecycle?.generation){
+        const signature=cycleIdentity+':'+key+':puzzle-cliff:'+String(shelf.id)+':renew:'+lifecycle.generation;
+        const denId='puzzle_cliff_'+hashSeed(signature).toString(36);
+        return puzzleProfile(key,denId,signature,'independent_cliff',{shelfId:shelf.id,mouthAnchor:{x:Math.floor(shelf.x),y:Math.floor(shelf.z)},seclusion:rankedById.get(shelf.id)||null});
+      }
       const oldSignature = legacySignatureFor(shelf); // Pre-upgrade save key is already isolated by the world|cycle cave-state payload.
       const existing = runtimeStateBySignature.has(oldSignature); // Preserve its map id and opened gate in this current Shift only.
       const denId = 'puzzle_cliff_' + hashSeed(existing ? key + ':' + shelf.id : cycleIdentity + ':' + key + ':' + shelf.id).toString(36);
@@ -1212,11 +1252,17 @@
     if(plan&&state){unregisterCoffinSupports(id,plan);restoreCoffinState(plan,state);registerCoffinCollision(id,plan,state);}
     const A = window.AuthoredFurniture;
     if (!A?.load || !A?.buildGroup || !scene || !mapData?.caveProps?.length) return Promise.resolve(0);
-    return Promise.all(mapData.caveProps.map(prop => Promise.resolve(A.load(prop.key)).then(data => {
+    if(plan?.ruinEntrance&&state&&!state.ruinCompleted&&window.RuinSites?.isCaveRuinCompleted?.(trapProfile.signature,plan.ruinEntrance.seed)){
+      state.ruinCompleted=true;persistState(true);
+    }
+    return Promise.all(mapData.caveProps.map(original => {
+      const prop=original.key==='ruinEntranceDoor'&&state?.ruinCompleted?{...original,key:'ruinEntranceDoorRubble'}:original; // Cached generation data remains unchanged.
+      return Promise.resolve(A.load(prop.key)).then(data => {
       if (!data || propMeshesByMapId.get(id) !== propRecord) {
         if (!data) window.__farmLog?.(`[cave-sites] prop ${prop.key} has no authored data.`, 'warn');
         return 0;
       }
+      if(prop.key==='ruinEntranceDoor'&&state?.ruinCompleted)return 0;
       const group = A.buildGroup(prop.alwaysOpen ? {...data,puzzle:null} : data);
       if(prop.alwaysOpen) {
         const slab = group.userData?.meshById?.get?.('cliff_door_slab'); // Hidden stone door is already open after the surrounding mineable wall is cleared.
@@ -1247,7 +1293,7 @@
         });
       }
       return 1;
-    }))).then(built => built.reduce((sum, n) => sum + n, 0));
+    });})).then(built => built.reduce((sum, n) => sum + n, 0));
   }
 
   function syncPuzzleTreasureVisual(mapId) {
@@ -1278,6 +1324,7 @@
       const parts=window.TrinketSystem.claimLoot(gained,'puzzleCave')||[];
       if(!parts.length)return false; // Retry after inventory support becomes available; do not consume reward.
       state.puzzleRewardClaimed=true;state.puzzleRewardPending=false;
+      if(profile.source==='independent_cliff')state.puzzleCompletedDay=currentPuzzleDay(); // Start the renewal window only after treasure delivery.
       persistState();
       syncPuzzleTreasureVisual(profile.mapId); // Consuming the reward hides the single authored chest without removing unrelated cache meshes.
       wildlifeDeps?.showToast?.('Puzzle Cave treasure: '+parts.join(', '),true);
@@ -1699,11 +1746,28 @@
     return runtimeStateBySignature.get(profile.signature);
   }
 
+  function minedCaveRockKeys(mapId){
+    const profile=sitesByMapId.get(String(mapId)); // Depletion is scoped to the generated cave incarnation.
+    return new Set(profile?Object.keys(stateFor(profile).minedOreRocks||{}):[]);
+  }
+  function recordMinedCaveRock(mapId,key){
+    const profile=sitesByMapId.get(String(mapId));
+    if(!profile)return false;
+    const state=stateFor(profile);
+    state.minedOreRocks||={};
+    if(state.minedOreRocks[key])return false;
+    state.minedOreRocks[key]=true;
+    persistState(true); // Coalesce full world writes outside the mining frame.
+    return true;
+  }
   function exteriorPuzzleState(mapId) {
     const site=sitesByMapId.get(String(mapId)); // Exterior cliff-gate and interior loot share the same persistent cave signature.
     if(!site)return {solved:false,tier:1};
     const state=stateFor(site);
-    return {solved:!!state.outdoorPuzzleSolved ||
+    if(state.puzzleRewardClaimed&&site.source==='independent_cliff'&&!Number.isFinite(state.puzzleCompletedDay)){
+      state.puzzleCompletedDay=currentPuzzleDay();persistState(true); // Legacy completed doors collapse now and wait until a later midnight.
+    }
+    return {spent:!!state.puzzleRewardClaimed&&site.source==='independent_cliff',solved:!!state.outdoorPuzzleSolved ||
       (exteriorPuzzleKind(site)==='cavePressurePlate' && !!state.discovered),
       tier:Number(state.outdoorPuzzleTier)||1}; // Older non-music doors were automatically open; an already-entered cave stays open after the plate update.
   }
@@ -1816,6 +1880,10 @@
     mushroomVisualDayByMapId.delete(mapId);
     ruinTransitionMaps.delete(mapId);
     sitesByMapId.delete(mapId);
+    if(profile?.source==='independent_cliff'&&wildlifeDeps?.getCurrentArea?.()!==mapId){
+      saveDeps?.discardBuildingScene?.(mapId); // Retired puzzle incarnations must not keep a cached room indefinitely.
+      window.CavernGenerator?.forgetCavernFloor?.(mapId);
+    }
     if (!options.skipSave) persistState(); // Bulk Tothal retirement writes once after the whole set is replaced.
   }
 
@@ -1968,6 +2036,10 @@
     window.__farmLog?.(`[cave-sites] opened cache ${plan.cache.id}: ${JSON.stringify(gained)}`, 'world');
   }
 
+  function currentPuzzleDay() {
+    const hour=window.CalendarSystem?.getAbsoluteGameHour?.(); // The game day rolls at 06:00; puzzle renewal must instead use actual midnight.
+    return Number.isFinite(hour)?Math.floor(hour/24):currentDay();
+  }
   function currentDay() {
     return Number(wildlifeDeps?.calendar?.day) || 0;
   }
@@ -2337,8 +2409,30 @@
     return true;
   }
 
+  function markRuinCompleted(mapId,seed) {
+    const profile=sitesByMapId.get(String(mapId)),plan=plansByMapId.get(String(mapId)); // Reject reused cave slots.
+    if(!profile||!plan?.ruinEntrance||Number(plan.ruinEntrance.seed)!==Number(seed))return false;
+    const state=stateFor(profile);
+    if(state.ruinCompleted)return true;
+    state.ruinCompleted=true;
+    persistState();
+    const record=propMeshesByMapId.get(String(mapId)),door=plan.ruinEntrance;
+    const old=record?.groups.get(door.id);
+    if(old){old.parent?.remove(old);record.groups.delete(door.id);old.traverse?.(node=>node.geometry?.dispose?.());} // Release the retired entrance geometry.
+    const A=window.AuthoredFurniture;
+    if(record&&A?.load&&A?.buildGroup)Promise.resolve(A.load('ruinEntranceDoorRubble')).then(data=>{
+      if(!data||propMeshesByMapId.get(String(mapId))!==record||record.groups.has(door.id))return;
+      const group=A.buildGroup(data);
+      group.position.set(door.col+.5,0,door.row+.5);
+      group.rotation.y=(Number(door.rotY)||0)*Math.PI/180;
+      group.userData.caveSiteProp={mapId,id:door.id,key:'ruinEntranceDoorRubble'};
+      record.scene.add(group);record.groups.set(door.id,group);
+    }).catch(error=>window.__farmLog?.('[cave-sites] collapsed ruin art: '+error.message,'warn'));
+    return true;
+  }
+
   function maybeEnterRuin(profile, plan, state) {
-    if (!plan.ruinEntrance || ruinTransitionMaps.has(profile.mapId) || caveDistanceTiles(plan.ruinEntrance) > RUIN_TRIGGER_RADIUS_TILES) return;
+    if (!plan.ruinEntrance || state.ruinCompleted || ruinTransitionMaps.has(profile.mapId) || caveDistanceTiles(plan.ruinEntrance) > RUIN_TRIGGER_RADIUS_TILES) return;
     if (!window.DelversGuild?.hasStone?.()) {
       if (Date.now() - ruinLicensePromptAtMs > 8000) {
         ruinLicensePromptAtMs = Date.now();
@@ -2346,20 +2440,23 @@
       }
       return;
     }
-    const ruin = window.DevRandomRuin;
-    if (!ruin?.generate) {
+    const ruin = window.RuinSites;
+    if (!ruin?.enterCaveRuin) {
       wildlifeDeps?.showToast?.('An ancient worked passage continues beyond the cave.', false);
       return;
     }
-    state.ruinEntered = true; // Discovery/history flag only; revisiting the same threshold remains allowed after returning from the ruin.
-    persistState();
+    if(ruin.isCaveRuinCompleted?.(profile.signature,plan.ruinEntrance.seed)){
+      markRuinCompleted(profile.mapId,plan.ruinEntrance.seed);
+      return;
+    }
+    if(!state.ruinEntered){state.ruinEntered=true;persistState();} // Do not serialize the entire world on every unfinished ruin revisit.
     ruinTransitionMaps.add(profile.mapId);
     const den = zoneLayout(profile.zoneId)?.dens?.find(candidate => String(candidate.id) === String(profile.denId)); // Exterior cave anchor used as the safe existing return destination after the ruin.
     const anchor = den?.approachAnchor || den?.mouthAnchor || profile.mouthAnchor || { x: 1, y: 1 }; // Cliff dens' mouth is the entry transition itself; return in front of it.
     const tileSize = Number(wildlifeDeps?.TILE) || 32;
     ruinParentZone = profile.zoneId;
     const returnAnchor = { area: profile.zoneId, x: (Number(anchor.x) + 0.5) * tileSize, y: (Number(anchor.y) + 0.5) * tileSize };
-    Promise.resolve(ruin.generate(plan.ruinEntrance.seed, { site: true, tier: 'cave', label: 'Ancient Ruin', returnAnchor }))
+    Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:plan.ruinEntrance.seed,caveMapId:profile.mapId,zoneId:profile.zoneId,returnAnchor}))
       .then(ok => {
         if (!ok) wildlifeDeps?.showToast?.('The ancient passage cannot be entered right now.', false);
       })
@@ -2553,7 +2650,7 @@
     TYPE_LABELS,
     applyWorkspaceProfiles,
     registerOutdoorPuzzleSites,
-    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,
+    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
     sitesForZone,
     hideoutSitesForZone, recordHideoutDeath, saveHideoutState: () => persistState(true),
     invalidateHideoutPopulation: mapId => banditPopulatedMaps.delete(mapId), // Existing zone-cache eviction seam.
