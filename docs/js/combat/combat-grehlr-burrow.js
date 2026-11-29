@@ -141,7 +141,7 @@
     // triangles. Each face gets independent UVs so the whole dirt PNG is
     // stretched to fit each triangle rather than wrapped around the clod.
     if (!dirtGeometry) dirtGeometry = buildDirtGeometry(THREE);
-    if (!dirtMaterial) dirtMaterial = new THREE.MeshStandardMaterial({ color: 0x654127, roughness: 1, metalness: 0, flatShading: true });
+    if (!dirtMaterial) dirtMaterial = new THREE.MeshBasicMaterial({ color: 0x654127 });
     loadDirtTexture(THREE);
     return THREE;
   }
