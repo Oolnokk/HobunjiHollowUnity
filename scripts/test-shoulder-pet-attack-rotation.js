@@ -561,39 +561,28 @@ for (const sign of [-1, 1]) {
 console.log('late camera deadzone uses projected head yaw, preserves the grip and rolls back');
 
 
-// The final render pin uses the actual composed head and the visual-only
-// clearance translation, restoring the original composed transform afterwards.
+// The final draw follows the composed neck without re-solving clearance.
 {
   const oldSolver=win.ShoulderPetRotationLimits;
-  let calls=0,fail=false;
-  const overflow={parent:head,children:[]};
-  const hat={isMesh:true,visible:true,userData:{hatOverflowPlane:true}};
-  overflow.children=[hat];owner.userData.hatOverflowGroup=overflow;
-  win.ShoulderPetRotationLimits={create:()=>({constrain:()=>null,clearance:args=>{
-    calls++;assert.equal(args.neck,head);assert.equal(args.side,1);assert.equal(args.perchPixel,pixel);
-    assert.ok(args.ownerMeshes.includes(hat),'attached overflow hat participates in differential clearance');
-    if(fail)throw Error('synthetic clearance failure');
-    return {mode:'blend',offset:.025};
-  }})};
-  head.isBone=true;head.quaternion.copy(yaw(0));
-  head.z=0;group.visible=true;pet.shoulderCuriosity=null;
+  let calls=0;
+  win.ShoulderPetRotationLimits={create:()=>({constrain:()=>null,clearance:()=>{calls++;throw Error('disabled clearance ran');}})};
+  head.isBone=true;head.quaternion.copy(yaw(0));head.z=0;group.visible=true;pet.shoulderCuriosity=null;
   const fitRuntime=win.ShoulderPetAttachmentRuntime.create({THREE,getOwnerMesh:()=>owner,getOwnerNeckJoint:()=>head,
     getRotationSource:()=> 'head',getInvertRotationSource:()=>false,getCancelRotationalOffset:()=>false,getOwnerPortraitMeshes:()=>[mesh]});
-  const fitted=fitRuntime.solveSurfaceTransform(perch,grip,pet);
-  fitRuntime.applyFinalTransform(pet,fitted);
-  const prior=group.position.clone(),u=[],debug={};
-  assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,debug),true);
-  assert.equal(calls,1);assert.equal(debug.shoulderPerchPin.clearance.offset,.025);
-  closeness(group.localToWorld(grip.localPosition.clone()),fitted.perchWorldPosition.clone().add(new TestVector3(.025,0,0)),
-    'render grip receives only the clearance translation at shoulder height');
-  while(u.length)u.pop()();
-  closeness(group.position,prior,'clearance is completely undone after the draw');
-  fail=true;assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,debug),true);
-  assert.equal(debug.shoulderPerchPin.clearance.mode,'error');
-  assert.equal(debug.shoulderPerchPin.clearance.offset,0);
-  closeness(group.localToWorld(grip.localPosition.clone()),fitted.perchWorldPosition,'failed optional clearance retains ordinary authored pin');
-  while(u.length)u.pop()();
-  closeness(group.position,prior,'failed clearance still rolls back');
-  delete owner.userData.hatOverflowGroup;delete head.isBone;win.ShoulderPetRotationLimits=oldSolver;
+  for(const inward of [false,true]){
+    pet.__hobunjiShoulderFacingInward=inward;head.quaternion.copy(yaw(0));
+    const fitted=fitRuntime.solveSurfaceTransform(perch,grip,pet);
+    fitRuntime.applyFinalTransform(pet,fitted);
+    const prior=group.position.clone(),priorQ=group.quaternion.clone(),u=[],debug={};
+    head.quaternion.copy(yaw(42));
+    assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,debug),true);
+    assert.equal(calls,0);assert.equal(debug.shoulderPerchPin.clearance.mode,'disabled-paired-depth');
+    const expected=yaw(42).multiply(priorQ);
+    closeness(new TestVector3(0,0,1).applyQuaternion(group.quaternion),new TestVector3(0,0,1).applyQuaternion(expected),'final composed neck delta applied exactly once');
+    closeness(group.localToWorld(grip.localPosition.clone()),fitted.perchWorldPosition,'authored grip remains pinned');
+    while(u.length)u.pop()();
+    closeness(group.position,prior,'render pin rolls back position');assert.deepEqual(group.quaternion,priorQ);
+  }
+  delete head.isBone;win.ShoulderPetRotationLimits=oldSolver;
 }
-console.log('render-only differential shoulder clearance and rollback passed');
+console.log('same-frame neck follow, no positional blend and rollback passed');
