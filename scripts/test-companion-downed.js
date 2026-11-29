@@ -339,4 +339,92 @@ assert.equal(PD.isTeamKill(debuff), false, 'non-damaging status alone is not dam
 RS.initEntity(pureDot);
 assert.equal(PD.isTeamKill(pureDot), false, 'fresh resource initialization clears prior lifetime participation');
 
+
+// Exercise the actual game damage dispatcher, not merely its bookkeeping API.
+const gameSource = fs.readFileSync('docs/game.js', 'utf8');
+const damageStart = gameSource.indexOf('function damageCreature(');
+const damageEnd = gameSource.indexOf('function damagePlayer(', damageStart);
+assert(damageStart >= 0 && damageEnd > damageStart, 'real creature damage entry point found');
+Object.assign(context, {
+  player, TILE, activeTool: 'ranged', heldMode: 'tool',
+  banditTryGuard: (_target, amount) => amount,
+  hitResourceDamage: (amount, opts) => ({ health: opts?.footOnly ? 0 : amount, footing: opts?.footOnly ? amount : 0 }),
+  spawnCreatureHitSpark() {}, transitionCreatureToDeath: c => { PD.noteKill(c); return true; },
+  applyKnockback() {},
+  applyHitStagger: (c, _isPlayer, _facing, _x, _y, _fromX, _fromY, footing) => RS.spendFooting(c, footing),
+});
+vm.runInContext(gameSource.slice(damageStart, damageEnd) + '\nthis.creditDamage = damageCreature;', context);
+const hit = (target, amount, options) => context.creditDamage(target, amount, player.x, player.y, 0, options);
+const guarded = creditTarget({ x: 1000, y: 1000 });
+context.RomanceFamily = { isProtectedFamilyChild: () => true };
+hit(guarded, 10, { attacker: player, noStagger: true });
+assert.equal(PD.isTeamKill(guarded), false, 'the real hit pipeline does not credit a blocked Health transaction');
+delete context.RomanceFamily;
+hit(guarded, .1, { noStagger: true });
+assert.equal(PD.isTeamKill(guarded), true, 'legacy player attack via the real dispatcher credits actual damage');
+PD.tryDown('damage');
+hit(guarded, 100, { attacker: { id: 'omgurku' }, friendlyFire: true, noStagger: true });
+assert.equal(PD.isDowned(), false, 'NPC lethal hit through real dispatcher revives the contributing player');
+assert.equal(PD.debugSnapshot().lastKillDecision.participated, true, 'mobile diagnostics expose the credit decision');
+const footOnly = creditTarget({ x: 1000, y: 1000 });
+hit(footOnly, 1, { attacker: player, footOnly: true });
+assert.equal(footOnly.health, 30);
+assert.equal(PD.isTeamKill(footOnly), true, 'actual Footing damage counts even without Health loss');
+const prone = creditTarget({ x: 1000, y: 1000, prone: true });
+hit(prone, 1, { attacker: player, footOnly: true });
+assert.equal(PD.isTeamKill(prone), false, 'prone immunity to Footing damage cannot earn credit');
+const unownedBlast = creditTarget({ x: 1000, y: 1000 });
+hit(unownedBlast, 1, { environmental: true, noStagger: true });
+assert.equal(PD.isTeamKill(unownedBlast), false, 'ambient blast through the real dispatcher is not anonymous player damage');
+
+// Run the live Drunken Health damage adapter used in actual gameplay.
+const coreSource = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8');
+const alcoholStart = coreSource.indexOf('// Alcohol / drunken-affliction integration');
+const alcoholEnd = coreSource.indexOf('  RS.spendStamina = function drunkenAwareSpendStamina', alcoholStart);
+assert(alcoholStart >= 0 && alcoholEnd > alcoholStart, 'production alcohol damage adapter found');
+vm.runInContext(coreSource.slice(alcoholStart, alcoholEnd) + '\n})();', context);
+const drunk = creditTarget();
+RS.addAffliction(drunk, 'drunkenHealth', 10);
+assert.equal(RS.applyDamage(drunk, 5, { attacker: player }), 0);
+assert.equal(RS.getAffliction(drunk, 'bleedingHealth'), 5);
+assert.equal(PD.isTeamKill(drunk), true, 'converted Bleeding grants credit in the live alcohol adapter');
+const liveShield = creditTarget();
+RS.addAffliction(liveShield, 'resoluteHealth', 10);
+assert.equal(RS.applyDamage(liveShield, 3, { attacker: player }), 0);
+assert.equal(PD.isTeamKill(liveShield), true, 'live adapter preserves shield damage credit');
+
+// A source-tagged alchemy splash uses the real recipe application and capped buildup.
+const alchemySource = fs.readFileSync('docs/js/alchemy-system.js', 'utf8');
+const recipeStart = alchemySource.indexOf('function applyRecipeToEntity(');
+const recipeEnd = alchemySource.indexOf('  function consumeRawReagent(', recipeStart);
+assert(recipeStart >= 0 && recipeEnd > recipeStart, 'production recipe effect dispatcher found');
+const applyRecipe = new Function('window', 'RECIPE_DEFS', 'empowerFactor', alchemySource.slice(recipeStart, recipeEnd) + '\nreturn applyRecipeToEntity;')(
+  context, { fire: { id: 'fire', label: 'Test Fire', application: 'groundFire', amount: 5 }, poison: { id: 'poison', label: 'Test Poison', application: 'affliction', afflictionId: 'poisonedHealth', amount: 5 } }, () => 1);
+const flaskVictim = creditTarget();
+applyRecipe('poison', 1, flaskVictim, { killCreditAttacker: player });
+assert.equal(PD.isTeamKill(flaskVictim), true, 'owned poison splash grants credit before any tick');
+const npcFlaskVictim = creditTarget();
+applyRecipe('fire', 1, npcFlaskVictim, { skipEmpower: true });
+assert.equal(PD.isTeamKill(npcFlaskVictim), false, 'NPC flask splash grants no local credit');
+
+// Real persistent ground fire: a later NPC overlap can extend the fire, but not player ownership.
+load('docs/js/persistent-ground-fire.js');
+const fire = context.PersistentGroundFire;
+let fireVictim = creditTarget({ x: 32, y: 32, physicalFeetY: 0 });
+fire.init({ TILE: 64, getPlayer: () => player, getCurrentArea: () => 'zone', getSplashEntities: () => [fireVictim] });
+assert(fire.ignite({ area: 'zone', x: .5, z: .5, radius: .3, seconds: .5, source: 'fireFlask', killCreditAttacker: player }));
+fire.update(.35);
+assert.equal(PD.isTeamKill(fireVictim), true, 'standing in a player-created fire grants damage participation');
+assert(fire.ignite({ area: 'zone', x: .5, z: .5, radius: .3, seconds: 2, source: 'npcFire' }));
+fireVictim = creditTarget({ x: 32, y: 32, physicalFeetY: 0 });
+fire.update(.35);
+assert.equal(RS.getAffliction(fireVictim, 'burningHealth'), 5, 'NPC overlap extends the actual fire');
+assert.equal(PD.isTeamKill(fireVictim), false, 'NPC overlap does not extend expired player credit ownership');
+fire.clear();
+fireVictim = creditTarget({ x: 32, y: 32, physicalFeetY: 0 });
+fire.ignite({ area: 'zone', x: .5, z: .5, radius: .3, seconds: 1, source: 'companionFire', killCreditAttacker: companion });
+fire.update(.35);
+assert.equal(PD.isTeamKill(fireVictim), true, 'companion-created ground fire belongs to its master');
+fire.clear();
+
 console.log('companion downed / second wind: all assertions passed');

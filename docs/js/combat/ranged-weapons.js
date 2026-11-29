@@ -1951,7 +1951,7 @@
         if(p.itemKey==='torch'&&p.dungeonFire&&p.team==='player'&&hit?.kind!=='cover'){
           const point=lastTerrainImpact;
           const floorY=liquidImpactSurfaceY(terrainImpact.kind,point,projectileCollisionRadiusWorld(p),p.prevWorldY,p.worldY,p.areaId);
-          if(Number.isFinite(floorY))window.PersistentGroundFire?.ignite?.({area:p.areaId,x:point.x,z:point.z,y:floorY,square3x3:true,source:'adventuringTorch'});
+          if(Number.isFinite(floorY))window.PersistentGroundFire?.ignite?.({area:p.areaId,x:point.x,z:point.z,y:floorY,square3x3:true,source:'adventuringTorch',killCreditAttacker:p.owner||deps.player});
         }
         if (hit?.kind !== 'cover') playProjectileImpactSfx(p, terrainImpact.t, true);
         if (!embedProjectile(p, terrainImpact)) disposeProjectile(p);

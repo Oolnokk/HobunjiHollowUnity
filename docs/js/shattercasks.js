@@ -2431,15 +2431,16 @@
     else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
+    const killCreditAttacker=attribution?.rootId?deps()?.player:attacker?.isCompanion?attacker:null; // Reward ownership of direct blast, chain and fire; flaskmaster remains a separate player-only modifier.
     applyBlast(cask.mapId,x,z,{radius:RADIUS*flaskmasterRadius,damage:DAMAGE*flaskmasterPower,
       minimumDamage:8*flaskmasterPower,footingDamageScale:flaskmasterPower,
-      killCreditAttacker:attribution?.rootId?deps()?.player:attacker?.isCompanion?attacker:null, // Existing player-owned blast-chain provenance (and explicitly attacking companions).
+      killCreditAttacker,
       ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26}:{})});
     if(isFlame)window.PersistentGroundFire?.ignite?.({area:cask.mapId,x,z,y:baseHeight(Math.floor(x),Math.floor(z)),
-      radius:2.3,seconds:12,source:'flameShattercask'});
+      radius:2.3,seconds:12,source:'flameShattercask',killCreditAttacker});
     lastBlastAttribution={id:cask.id,cause,rootId:attribution?.rootId||null,origin:attribution?.origin||'unattributed',power:flaskmasterPower,radius:flaskmasterRadius}; // Exposes player-only chain origin in the game's mobile diagnostics.
     const cleared=destroyTerrain(cask.mapId,rec,x,z); // The environmental terrain-clearing radius remains at its unmodified setting.
-    triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution); // A marked-exploded root cannot recursively detonate twice.
+    triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker); // A marked-exploded root cannot recursively detonate twice.
     lastEvent='blast '+cask.id+' via '+cause+', terrain='+cleared;
     window.__farmLog?.('[shattercask] '+lastEvent,'world');
     return true;

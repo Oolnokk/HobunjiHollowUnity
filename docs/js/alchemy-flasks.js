@@ -404,17 +404,18 @@
     const tile = deps.TILE || 64; // Three-unit to gameplay-pixel conversion.
     const x = projectile.target.x * tile; // Splash center X.
     const y = projectile.target.z * tile; // Splash center Y.
+    const playerOwned = projectile.playerOwned !== false; // Existing release-time ownership; NPC throws cannot claim local credit.
+    const killCreditAttacker = playerOwned ? deps.getPlayer?.() : null; // Used for both instant affliction and persistent ground fire.
     if(projectile.definition.application==='groundFire'){
       window.PersistentGroundFire?.ignite?.({area:projectile.area,x:projectile.target.x,
         z:projectile.target.z,y:projectile.target.y,
-        radius:Number(projectile.definition.splashRadius)||1.6,source:'fireFlask'});
+        radius:Number(projectile.definition.splashRadius)||1.6,source:'fireFlask',killCreditAttacker});
     }
-    const playerOwned = projectile.playerOwned !== false; // Used to keep enemy Flaskers from borrowing the player's Empower Flasks perk.
     const radiusTiles = splashRadius(projectile.definition, playerOwned, projectile.flaskmasterRadius); // NPCs have no trinket, while player flight retains release-time potency.
     const entities = deps.getSplashEntities?.(projectile.area, x, y, radiusTiles * tile) || []; // Existing entity/friendly-fire query adapter.
     let affected = 0; // Impact diagnostic count.
     entities.forEach(entity => {
-      const result = window.AlchemySystem.applyRecipeToEntity(projectile.definition.id, window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier) * (playerOwned ? projectile.flaskmasterPower || 1 : 1), entity, { splash: true, potencyTier: projectile.payload.potencyTier, skipEmpower: !playerOwned }); // ResourceSystem-backed gameplay resolution; NPC throws never inherit player perk magnitude.
+      const result = window.AlchemySystem.applyRecipeToEntity(projectile.definition.id, window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier) * (playerOwned ? projectile.flaskmasterPower || 1 : 1), entity, { splash: true, potencyTier: projectile.payload.potencyTier, skipEmpower: !playerOwned, killCreditAttacker }); // ResourceSystem-backed gameplay resolution; NPC throws never inherit player perk magnitude.
       if (result.ok) affected++;
     });
     deps.spawnImpactPresentation?.({ x, y, radiusTiles, definition: projectile.definition }); // Presentation-only burst.
