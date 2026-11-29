@@ -18,8 +18,8 @@
   }); // A single flight engine applies size-specific combat tuning.
   const LICH_HUES = Object.freeze({ // Mirrors HarlyaoLichCombat.TYPE_DEFS, the owner of each tradition's robe dye hue family.
     hronal:Object.freeze(['red','red_orange','orange','yellow_orange','yellow']),
-    tothal:Object.freeze(['green_blue','blue','blue_indigo']),
-    kanthic:Object.freeze(['indigo','indigo_violet','violet']),
+    tothal:Object.freeze(['green_blue','blue']),
+    kanthic:Object.freeze(['blue_indigo','indigo','indigo_violet','violet']),
   });
   const BODY_VARIANTS = Object.freeze(['dusty','muted','dark_muted']); // Natural-looking entries from the same existing dye families liches use.
   const HUE_ORDER = Object.freeze(['red','red_orange','orange','yellow_orange','yellow','yellow_green','green','green_blue','blue','blue_indigo','indigo','indigo_violet','violet']); // Used only to find immediately adjacent fur-marking hue families.
@@ -27,13 +27,13 @@
   const EYE_VARIANTS = Object.freeze(['pure','bright']); // Deliberately uncanny vivid dyes within those same families, never a complementary hue from another tradition.
   const BODY_GROUPS = Object.freeze({ // Fallback natural swatches if the normal dye catalog has not loaded yet.
     hronal:Object.freeze(['#854e48','#875a42','#967d55','#605052']), // Muted reds, rust orange and ochre, not an unrelated brown dye.
-    tothal:Object.freeze(['#497a75','#5f788d','#555c83','#7d9497']), // Sea-glass green-blue, foggy blue and muted indigo.
-    kanthic:Object.freeze(['#56506b','#6b536d','#514765','#808080']), // Ash-indigo, violet and canonical Kanthic neutral gray.
+    tothal:Object.freeze(['#497a75','#5f788d','#526d91','#7d9497']), // Sea-glass green-blue and foggy blue; no indigo fallback.
+    kanthic:Object.freeze(['#555c83','#56506b','#6b536d','#514765','#808080']), // Ash-indigo, violet and canonical Kanthic neutral gray.
   });
   const EYE_GROUPS = Object.freeze({ // Fallback vivid entries in the actual tradition, rather than the lich's inverse-color glyph.
     hronal:Object.freeze(['#ff3737','#ff8027','#ffcc19']),
     tothal:Object.freeze(['#04ffdb','#2b98ff','#5676ff']),
-    kanthic:Object.freeze(['#8b35ff','#d72aff','#ff4ef0']),
+    kanthic:Object.freeze(['#654cff','#8b35ff','#d72aff','#ff4ef0']),
   });
   const EYE_MARKER = '#7F00FF'; // The exact purple source family already used for maskbound mask/lich eye dye.
   const MEAT_KEY = 'skeeriMeat'; // Shared meat item yielded by all three ruin Skeeri sizes.
@@ -71,7 +71,8 @@
     const degrees=hue=>Number(cfg.find(item=>item.id===hue)?.hueAngle ?? HUE_ANGLES[HUE_ORDER.indexOf(hue)]);
     return neighbors.filter(({hue,edge})=>{
       const a=degrees(hue),b=degrees(edge);
-      return !family.includes(hue) && Number.isFinite(a) && Number.isFinite(b)
+      return !family.includes(hue) && !(theme==='tothal' && hue.includes('indigo')) // Indigo is Kanthic-only, including fur markings.
+        && Number.isFinite(a) && Number.isFinite(b)
         && Math.abs((a-b+540)%360-180)<=30; // A slight 15–30° fur drift, not a 60° leap to an unrelated hue.
     }).map(item=>item.hue);
   }
@@ -342,7 +343,7 @@
     }
     return isActive(session);
   }
-  function newActor(session,size,x,z,y,tier,index) {
+  function newActor(session,size,x,z,y,tier,index,spawnSlot=0) {
     const spec=SPECIES[size],unit=Number(deps?.TILE)||64; // Shared creature factory creates the native targetable combat avatar.
     const actor=deps?.makeCreatureEntity?.(spec.key,x*unit,z*unit,{
       homeX:x*unit,homeY:z*unit,state:'idle',streamVisuals:true,
@@ -352,8 +353,8 @@
     actor.areaId=session.mapId;
     actor.senseRangeTiles=Math.max(30,session.shaftRadius*2.5); // Sense mode reveals ruin Skeeri (the bomber roosts high in the dark) across the whole shaft.
     actor.isRuinSkeeri=true; // Ground-AI arbitration can distinguish this intentional aerial movement.
-    actor.skeeriPalette=paletteFor(session.theme,session.seed+':'+index); // Per-instance palette from the actual lich hue family; never mutate the species or shared assets.
-    actor.skeeriFlightPose='perched';
+    actor.skeeriPalette=Object.freeze(paletteFor(session.theme,session.seed+':'+index)); // Per-instance palette from the actual lich hue family; never mutate the species or shared assets.
+    actor.skeeriFlightPose=size==='large'?'perched':'flap'; // Hatch exits are airborne hover points, not solid perches.
     const perch=window.PerchSupport?.point?.('skeeri:'+session.seed+':'+index,x*unit,z*unit,y);
     if(!perch || !window.PerchSupport.attach(actor,perch)){
       actor.avatarRef?.group?.parent?.remove?.(actor.avatarRef.group);
@@ -363,8 +364,8 @@
     actor.maxHealth=scaledHealth;actor.health=scaledHealth;
     deps.hostileObjects.add(actor);
     const state={id:'skeeri:'+session.seed+':'+index,actor,spec,size,tier,
-      phase:'rest',home:{x,z,y},serial:0,segment:null,cooldown:1+index*.4,
-      dead:false,struck:false,orbitDirection:index%2?-1:1,orbitRetryS:0,
+      phase:'rest',home:{x,z,y},serial:0,segment:null,cooldown:1+spawnSlot*.4,
+      dead:false,struck:false,orbitDirection:spawnSlot%2?-1:1,orbitRetryS:0,
       orbitLegs:0,orbitAttackCooldown:0}; // One actor owns one flight phase; no extra navigation/physics loop.
     session.actors.add(state);snapshot.spawned++;
     return state;
@@ -400,7 +401,7 @@
     const count=hatch.size==='small'?3:1; // Small Skeeri always emerge in threes; medium Skeeri emerge alone.
     for(let i=0;i<count;i++)newActor(session,hatch.size,
       hatch.x+.75+(i-1)*.32,hatch.z+.8,
-      hatch.y+1.6+(i%2)*.3,hatch.floor,'h'+hatch.id+':'+i);
+      hatch.y+1.6+(i%2)*.3,hatch.floor,'h'+hatch.id+':'+i,i);
   }
   function nestVisual(session) {
     const THREE=window.THREE,root=new THREE.Group(); // Non-walkable high nest: intentionally registers no DynamicSurfaces support.
@@ -487,7 +488,7 @@
     const difficulty=session.difficulty,bomberCount=difficulty<=3?1:difficulty===4?2:3; // Three-, four- and five-story shafts have one, two and three bombers respectively.
     for(let i=0;i<bomberCount;i++){
       const x=session.nest.x+(i-(bomberCount-1)/2)*1.8,z=session.nest.z+.1;
-      const state=newActor(session,'large',x,z,session.nest.y+1.5,Math.floor(difficulty/2),'b'+i);
+      const state=newActor(session,'large',x,z,session.nest.y+1.5,Math.floor(difficulty/2),'b'+i,i);
       if(state){state.phase='nest';state.cooldown=4+i*3;state.home={x,z,y:session.nest.y+1.5};session.bombers.push(state);}
     }
   }
@@ -531,7 +532,7 @@
     if(hatch.age>=HATCH_OPEN_SECONDS)spawnHatch(session,hatch);
   }
   function isAtRoost(session,state) {
-    const here=actorLocation(state.actor,session),home=state.home; // Finished return legs count as landings only at their actual authored perch.
+    const here=actorLocation(state.actor,session),home=state.home; // Verify arrival at the authored home point (a hover point for hatch divers).
     return Math.hypot(here.x-home.x,here.z-home.z,here.y-home.y)<.55;
   }
   function startCombatOrbit(session,state,player,playerY) {
@@ -554,7 +555,7 @@
   function returnOrOrbit(session,state,player,playerY,returnPhase) {
     if(flightTo(session,state,state.home,returnPhase,state.spec.speed*1.25))return true;
     if(startCombatOrbit(session,state,player,playerY))return true;
-    state.phase='orbit';state.orbitRetryS=.65;state.actor.skeeriFlightPose='glide';
+    state.phase='orbit';state.orbitRetryS=.65;state.actor.skeeriFlightPose='flap';state.actor.skeeriDivePitchRad=0; // Hover if no flight path is available.
     return false; // Keep the current valid elevated support and retry at a bounded cadence.
   }
   function updateDiver(session,state,dt,player,playerY) {
@@ -566,7 +567,7 @@
       }else if(finished && (state.phase==='retreat'||state.phase==='orbit')){
         if(state.phase==='retreat'&&isAtRoost(session,state)){
           state.phase='rest';state.cooldown=2.6+(hash(state.id+snapshot.dives)%5)*.35;
-          state.orbitLegs=0;state.actor.skeeriFlightPose='perched';state.actor.skeeriDivePitchRad=0;
+          state.orbitLegs=0;state.actor.skeeriFlightPose='flap';state.actor.skeeriDivePitchRad=0; // The hatch home is an aerial rest point; keep the wings working.
         }else{
           const canDive=state.phase==='orbit' && (state.orbitLegs||0)%3===0 &&
             deps?.player?.health>0 && player && distance(player,actorLocation(state.actor,session))<9;
