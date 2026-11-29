@@ -89,9 +89,12 @@ function placePillars(map,shattercasks=[]) {
   const obstructed=pillarFixture();
   assert.equal(placePillars(obstructed,[{col:3,row:3}]).length,1,'fully occupied side is skipped safely');
   const split=pillarFixture(); // Only the candidate tile connects two branches; a new column must not sever them.
-  split.floor=[[2,3],[3,3],[4,3],[3,2],[3,4],[4,4],[5,4]];
-  split.exitCol=2;split.exitRow=3;split.exits=[{tiles:[[2,3]]}];
-  assert.equal(placePillars(split).length,0,'narrow or occupied connections cannot receive columns');
+  split.floor=[[0,3],[1,3],[2,3],[3,3],[4,3],[5,3],[3,2],[3,4]];
+  split.exitCol=0;split.exitRow=3;split.exits=[{tiles:[[0,3]]}];
+  // The first candidate has all four neighbors and is well outside exit clearance,
+  // so only the reachability check can reject it. The second lacks neighbors.
+  assert.equal(placePillars(split).length,0,'four-neighbor articulation tile cannot receive a column');
+  assert.equal(split.colliders.length,0,'rejected connectivity candidate leaves no blocker');
 }
 
 
