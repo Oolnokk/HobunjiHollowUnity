@@ -357,4 +357,75 @@ assert.equal(despawned.length, 3, 'existing corpse disposal still completes');
 gifting.closeTrophyTradeMenu();
 assert.equal(modalLocks.acquired, modalLocks.released, 'every modal open/close path releases gameplay actions');
 assert.ok(saves.length >= 4, 'normal persistent inventory save path remains used');
+// Exercise the actual portable relic codec, trade pool and corpse action together.
+const enchantmentDefs = {
+  spiritHeal: { id: 'spiritHeal', type: 'Base', alignment: 'Ohthic', displayName: 'Spirit Heal' },
+  resolve: { id: 'resolve', type: 'Flourish', alignment: 'Ohthic', displayName: 'Resolve' },
+  burning: { id: 'burning', type: 'Base', alignment: 'Hronal', displayName: 'Burning' },
+}; // Minimal live catalog with an off-plane exclusion and a restricted Flourish.
+windowStub.EnchantmentSystem = { DEFINITIONS: enchantmentDefs, cleanWeaponState: state => state,
+  allowsFlourishSlot: (id, slot) => id !== 'resolve' || slot === 'tap2' };
+let relicRoll = 0; // Separate deterministic weapon/corpse RNG from the barter pool selection.
+windowStub.GameRandom = { random: () => relicRoll };
+vm.runInContext(read('docs/js/harlyao-relics.js'), context);
+const relics = windowStub.HarlyaoRelics;
+const toolDefs = {}; // Rebuild an unbound club through the ordinary saved relic registry.
+const gear = { harlyaoRelics: {} };
+relics.init({ inventory, ITEM_DEFS: definitions, inventoryItems: itemCatalog, TOOL_ITEM_DEFS: toolDefs, getGearInventory: () => gear });
+assert.equal(relics.canPreparePorakanekiClub(), true);
+assert.equal(relics.makeRelic().origin, 'Harlyao', 'ordinary ruins never roll tribal club shapes');
+assert.equal(relics.makeRelic('porakanekiclub').shape, 'longsword', 'tribal club cannot leak into default relic pool');
+const ownedClubs = () => Object.keys(inventory).filter(key => inventory[key] > 0 && relics.decodeBoundKey(key)?.origin === 'Porakaneki');
+held = { kind: 'item', key: 'omgurkuHorn' };
+inventory.omgurkuHorn = 7;
+roll = 0.999;
+assert.equal(gifting.exchangeTribalTrophy(porakaneki, 3, null, 'unique'), true);
+assert.equal(inventory.omgurkuHorn, 0);
+assert.equal(ownedClubs().length, 1);
+const purchasedClub = ownedClubs()[0]; // Exact self-contained key persisted by the existing transaction.
+assert.equal(saves.at(-1)[purchasedClub], 1);
+assert.equal(saves.at(-1).omgurkuHorn, 0);
+assert.equal(relics.decodeBoundKey(purchasedClub).shape, 'porakanekiclub');
+assert.deepEqual(Array.from(relics.decodeBoundKey(purchasedClub).enchantments.base), ['spiritHeal']);
+assert.equal(relics.decodeBoundKey(purchasedClub.replace('spiritHeal', 'burning')), null, 'off-plane tribal key is invalid');
+assert.equal(relics.decodeBoundKey(purchasedClub.replace('harlyaoBound_', 'feyBound_')), null, 'tribal club cannot masquerade as a Fey weapon');
+assert.equal(relics.decodeBoundKey(purchasedClub.replace('spiritHeal', '')), null, 'empty tribal club is not a reward');
+delete definitions[purchasedClub];
+relics.ensureInventoryItemDefs();
+assert.match(definitions[purchasedClub].label, /Porakaneki Spiked Club/);
+gear.harlyaoRelics.harlyaoRelic_porakanekiclub_test = { shape: 'porakanekiclub', origin: 'Porakaneki' };
+relics.restore();
+assert.equal(toolDefs.harlyaoRelic_porakanekiclub_test.shapeKey, 'porakanekiGreatclub');
+assert.equal(toolDefs.harlyaoRelic_porakanekiclub_test.dmgType, 'blunt');
+assert.equal(toolDefs.harlyaoRelic_porakanekiclub_test.metalKey, 'nativeCopper');
+relicRoll = 0.999;
+const flourishKey = relics.preparePorakanekiClub(); // Prepared rewards do not mutate the bag before the transaction.
+assert.equal(inventory[flourishKey], undefined);
+assert.deepEqual(Object.entries(relics.decodeBoundKey(flourishKey).enchantments.flourishes), [['tap2', 'resolve']]);
+assert.equal(gifting.rollBarterReward(10, held, 7, 'unique', 'omgurku').trinketId, 'engravedWhistle');
+assert.equal(gifting.rollBarterReward(4, held, 3, 'unique', 'porakaneki'), null);
+roll = 0; // Ordinary high-Favor Porakaneki gifts can also choose the club when the club is the only unique reward.
+const originalWhistle = windowStub.TrinketSystem;
+windowStub.TrinketSystem = { DEFINITIONS: {} };
+assert.ok(gifting.rollBarterReward(10, { kind: 'item', key: 'gift' }, 1, null, 'porakaneki').itemKey);
+assert.equal(gifting.rollBarterReward(10, { kind: 'item', key: 'gift' }, 1, 'unique', 'omgurku'), null);
+windowStub.TrinketSystem = originalWhistle;
+const newCorpse = tribeId => ({ id: 'club_' + tribeId, name: tribeId, def: { label: tribeId, lootPool: 'bandit_grunt' }, isTribeHunter: true, tribeId });
+relicRoll = 0; // Force the 1% Porakaneki corpse branch.
+const rareCorpse = newCorpse('porakaneki');
+const rareObject = windowStub.BanditCamps.makeCorpseWorldObject(rareCorpse);
+const quillsBefore = inventory.porakanekiQuill || 0;
+assert.equal(rareObject.onAction('obj_loot_corpse').ok, true);
+assert.equal(inventory.porakanekiQuill, quillsBefore + 1);
+assert.equal(ownedClubs().length, 2);
+assert.equal(rareObject.onAction('obj_loot_corpse').ok, false);
+assert.equal(ownedClubs().length, 2, 'repeat search cannot mint another club');
+relicRoll = 0.01; // The exact chance boundary is a miss.
+assert.equal(windowStub.BanditCamps.makeCorpseWorldObject(newCorpse('porakaneki')).onAction('obj_loot_corpse').ok, true);
+assert.equal(ownedClubs().length, 2);
+relicRoll = 0;
+inventory.omgurkuHorn = 0;
+assert.equal(windowStub.BanditCamps.makeCorpseWorldObject(newCorpse('omgurku')).onAction('obj_loot_corpse').ok, true);
+assert.equal(ownedClubs().length, 2, 'Omgurku never drop a Porakaneki club');
+assert.equal(ordinaryRolls, 0, 'rare club still does not unlock ordinary bandit treasure');
 console.log('Tribal trophies: rank I/II/III category unlocks; targeted 3/5/7 cost, base 1/2/3 cost, category rewards, Favor, distance/hold, quality and corpses passed.');
