@@ -539,6 +539,7 @@
     }
   }
   function syncShoulderOwnerOverlayDepth(state, active) {
+    if(!active && !ownerOverlayMaterialDepths.size && !pairedOwnerOverflowFaces.size)return; // No allocations on ordinary detached frames.
     const desired = new Set(); // Only the owner's authored auxiliary PNG planes.
     pairedOwnerOverflowFaces.clear();
     if(active)visitShoulderOwnerAuxiliaries(state,(mesh,face)=>{
@@ -1037,7 +1038,7 @@
       return rankCache.get(item);
     };
     const playerActorRank = portraitOrder?.ranks?.get(shoulderPetPresentation?.frontMesh)
-      || portraitOrder?.ranks?.get(shoulderPetPresentation?.backMesh) || null; // All attached pet/owner portrait faces must share this rank near other actors.
+      || portraitOrder?.ranks?.get(shoulderPetPresentation?.backMesh) || portraitOrder?.carrierRank || null; // All attached pet/owner portrait faces share the current player rank.
     const actorRankCache = new Map(); // Reuses actor lookup across pair comparisons without traversing the pet hierarchy.
     const actorRank = item => {
       if (!actorRankCache.has(item)) {
@@ -1055,9 +1056,31 @@
       if(node.isGroup){ownerGroupOrder=Number(node.renderOrder)||0;break;}
     }
     const groupOrder=item=>activePetPortrait && pairFace(item)?ownerGroupOrder:item.groupOrder;
-    const legacyTransparent = (a, b) => portraitOrder
+    // An owner/pet color stack defers depth. Its existing mist helper must
+    // execute AFTER all ordinary color geometry and BEFORE native mist, even
+    // if another Group or a manual visual rank would reverse these draws.
+    // A uniform phase key (not a pairwise exception) preserves transitivity.
+    const pairedPhaseCache = activePetPortrait ? new Map() : null;
+    const pairedPhase = item => {
+      if(!pairedPhaseCache)return 0;
+      if(!pairedPhaseCache.has(item)){
+        const object=item.object,order=Number(item.renderOrder)||0;
+        const phase=order<=-10000?-1:
+          object?.userData?.cloudForestAvatarDepthOccluder===true?1:
+          object?.parent?.name==='cloud_forest_mist_cylinders' && order>=890 && order<900?2:
+          order>=900?3:0;
+        pairedPhaseCache.set(item,phase);
+      }
+      return pairedPhaseCache.get(item);
+    };
+    function pairedPhaseOrder(a,b){
+      if(!pairedPhaseCache)return 0;
+      const pa=pairedPhase(a),pb=pairedPhase(b);
+      return pa-pb || (pa===1||pa===2 ? (Number(a.renderOrder)||0)-(Number(b.renderOrder)||0)||a.id-b.id : 0);
+    }
+    const legacyTransparent = (a, b) => pairedPhaseOrder(a,b) || (portraitOrder
       ? comparePortraitDraws(a, b, portraitOrder.ranks, portraitOrder.extras, drawOrder, actorRank)
-      : groupOrder(a) - groupOrder(b) || drawOrder(a) - drawOrder(b) || b.z - a.z || a.id - b.id;
+      : groupOrder(a) - groupOrder(b) || drawOrder(a) - drawOrder(b) || b.z - a.z || a.id - b.id);
     const actorSortKeyCache = new Map(); // One stable key per transparent item while actor-depth sorting and manual layers coexist.
     const actorSortKey = item => {
       if (!actorSortKeyCache.has(item)) {
@@ -1084,6 +1107,9 @@
     });
     renderer.setTransparentSort(manual
       ? (a, b) => {
+          const pairedBoundary=pairedPhaseOrder(a,b);
+          if(pairedBoundary)return pairedBoundary;
+          if(pairedPhase(a)===1 || pairedPhase(a)===2)return legacyTransparent(a,b);
           const phaseA = protectedDrawPhase(a), phaseB = protectedDrawPhase(b);
           const boundary = groupOrder(a) - groupOrder(b) || phaseA - phaseB;
           if (boundary) return boundary;
@@ -1173,7 +1199,7 @@
     const carrierRank = actors.get(player);
     for (const mesh of window.Shattercasks?.carrierSortMeshes?.() || [])
       if (mesh?.parent && mesh.visible !== false && !ranks.has(mesh)) extras.set(mesh, carrierRank);
-    return { ranks, extras, nearest, count };
+    return { ranks, extras, nearest, count, carrierRank }; // Exact player rank even if a replacement portrait has not entered the registry.
   }
 
   function comparePortraitDraws(a, b, ranks, extras = null, effectiveOrder = null, resolveActorRank = null) {
