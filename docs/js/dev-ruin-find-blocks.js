@@ -140,6 +140,7 @@
     function startFall(block){
       if(!alive()||block.phase==='falling'||(block.phase==='ready'&&!block.mesh.userData.findBlocksCanDrop))return false;
       block.phase='falling';block.fallSpeed=0;
+      block.landingSoundPending=block.mesh.position.y>floorY+BLOCK_SIZE*.5+.0001; // Only an actual fall sounds; a lowered pillar already at floor height does not.
       block.mesh.userData.findBlocksFalling=true;
       block.mesh.userData.findBlocksAvailable=false;
       return true;
@@ -517,6 +518,10 @@
           b.fallSpeed+=FALL_ACCEL*step;
           b.mesh.position.y=Math.max(floorY+BLOCK_SIZE*.5,b.mesh.position.y-b.fallSpeed*step);
           if(b.mesh.position.y<=floorY+BLOCK_SIZE*.5+.0001){
+            if(b.landingSoundPending){
+              b.landingSoundPending=false; // Physical impact happens once, even while an occupied landing waits to become solid.
+              root.HronalWitchBombs?.playStoneLandingAt?.(b.mesh.position.x,b.mesh.position.z,MAP_ID,floorY);
+            }
             if(!occupied)finishFall(b);
             else{
               b.fallSpeed=0; // Do not accumulate velocity or enable pushing while the landed block is occupied.

@@ -107,3 +107,27 @@ visuals.init({
 
   console.log('Flying visual flap/glide/perch sound synchronization regression: PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+function testLateSkeeriAudio(){
+  const calls=[];let lateFrame;
+  const nativeGroup={parent:{},children:[],userData:{},add(child){child.parent=this;this.children.push(child);}};
+  const bird={id:'skeeri',creatureKey:'skeeri-small',isRuinSkeeri:true,areaId:'map_i_dev_random_ruin',
+    x:64,y:64,health:10,skeeriFlightPose:'flap',avatarRef:{group:nativeGroup}};
+  const rig={flapHz:2,root:{scale:{setScalar(){}},rotation:{},position:{},visible:true},update(){},dispose(){}};
+  const actors=new Set([bird]);
+  const scope={RuntimeFrameScheduler:{register(_name,fn){lateFrame=fn;}},
+    SkeeriRuins:{SPECIES:{small:{key:'skeeri-small'}},createRig:()=>rig,createReadyRig:()=>rig},
+    AudioSystem:{playWingflapSfx(a){assert.equal(a,bird);calls.push('play');},stopWingflapSfx(a){assert.equal(a,bird);calls.push('stop');}}};
+  vm.runInNewContext(source,{window:scope,performance:{now:()=>1000}});
+  const visuals=scope.TzatzulLiveVisuals;
+  visuals.init({hostileObjects:actors,getCurrentArea:()=>bird.areaId,TILE:64,player:{x:0,y:0}});
+  visuals.tick(.02);
+  assert.deepEqual(calls,['play'],'Ruin Skeeri flap is audible without requiring a render checkpoint');
+  lateFrame();lateFrame();assert.deepEqual(calls,['play'],'Late render must never double-trigger sound');
+  visuals.tick(.25);visuals.tick(.25);assert.deepEqual(calls,['play','play'],'Skeeri repeats at authored flap rate');
+  bird.skeeriFlightPose='glide';visuals.tick(.02);assert.equal(calls.at(-1),'stop');
+  bird.skeeriFlightPose='perched';visuals.tick(.25);assert.equal(calls.length,3);
+  bird.skeeriFlightPose='flap';visuals.tick(.02);assert.equal(calls.at(-1),'play');
+  bird.health=0;visuals.tick(.02);assert.equal(calls.at(-1),'stop');
+}
+testLateSkeeriAudio();

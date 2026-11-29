@@ -71,15 +71,15 @@
       ?? state.originals?.[0]?.node?.position?.y; // Reuse the opaque-bottom correction already applied to the native idle/perched sprite.
     return Number.isFinite(Number(authoredPlaneY)) ? Number(authoredPlaneY) : 0; // An unscanned or absent plane has the original neutral local offset.
   }
-  function cueWingbeat(actor, state, pose) {
-    if (pose !== 'flap' || state.rig.root.visible === false || actor.tzatzulInNest || actor.prone || !(actor.health > 0)) {
+  function cueWingbeat(actor, state, pose, simulationOwned = false) {
+    if (pose !== 'flap' || !state.rig || (!simulationOwned && state.rig.root.visible === false) || actor.tzatzulInNest || actor.prone || !(actor.health > 0)) {
       if (state.wingflapActive) window.AudioSystem?.stopWingflapSfx?.(actor); // A lingering MP3 tail must not sound during a glide, perch or knockdown.
       state.wingflapActive = false;
       state.nextWingbeatAt = 0; // Re-entering a flap pose starts a fresh beat immediately.
       return;
     }
     state.wingflapActive = true; // Only the currently animated flapping phase is allowed to produce flight footsteps.
-    if (state.lastPose === 'flap' && seconds < state.nextWingbeatAt) return;
+    if (seconds < state.nextWingbeatAt) return; // Audio cadence belongs to the beat clock, not the last render pose.
     const hz = Number(state.rig.flapHz); // Reads the same authored frequency used by FlyingAnimalRig.flapAngle, not an invented audio-only timer.
     state.nextWingbeatAt = seconds + 1 / (Number.isFinite(hz) && hz > 0 ? hz : 2.2);
     window.AudioSystem?.playWingflapSfx?.(actor); // One beat per flapping cycle, shared by Tzatzul, Pingdort and Skeeri.
@@ -200,7 +200,7 @@
         const footY = hatchling && Number.isFinite(bottomRatio) ? .5 - bottomRatio : undefined; // Normalized perched-plane coordinates for the camera pitch hinge.
         state.rig.update(fallback,
           pose, seconds, !!actor.tzatzulCarrying, window.CreatureBlink?.isShut?.(actor) === true, footY);
-        if (!initial) cueWingbeat(actor, state, pose); // SFX stays in lockstep with the actually rendered wing pose.
+        if (!initial && !(actor.isRuinSkeeri && usesLateSkeeriPresentation())) cueWingbeat(actor, state, pose); // SFX stays in lockstep with the actually rendered wing pose.
         if (!(Number(actor.hitFlashT) > 0) && state.rig.restoreTint?.(kind(actor)==='pingdort' ? actor.genotype?.base?.color : undefined)) debug.tintRestores++; // Repair native hit-flash tint and reflect any live Pingdort genotype edits.
         state.rig.root.rotation.z = pose !== 'perched' && !hatchling ? Number(isSkeeriActor(actor) ? actor.skeeriDivePitchRad : kind(actor)==='pingdort' ? actor.pingdortDivePitchRad : actor.tzatzulDivePitchRad) || 0 : 0; // Shared headfirst swoop pitch.
         if (state.rig.root.position) {
@@ -350,7 +350,8 @@
     for (const [actor, state] of tracked) {
       if (isLootableSkeeriCorpse(actor,state)) {
         foldCorpse(actor); // Death uses the folded pose; the corpse owner rotates the whole group onto the ground.
-        if (!deferSkeeri) present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
+        if (deferSkeeri) cueWingbeat(actor,state,'perched',true); // Stop audio even if the late render pass is skipped.
+        else present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
         continue;
       }
       if (actor.stableRole === 'shoulderPet' || actor.health <= 0 || actor.areaId !== area || (!deps.hostileObjects.has(actor) && !deps.companionObjects?.has?.(actor))) {
@@ -361,6 +362,10 @@
       state.renderDt = step; // Existing wildlife renderer cadence drives hatchling hops.
       if (!state.rig) mount(actor, state);
       else if (!actor.isRuinSkeeri || !deferSkeeri) present(actor, state, camera);
+      if (actor.isRuinSkeeri && deferSkeeri) {
+        // Dungeon birds render late; drive their existing wingbeat voice from simulation even when a render is skipped.
+        cueWingbeat(actor,state,actor.skeeriFlightPose,true);
+      }
     }
     return tracked.size;
   }
