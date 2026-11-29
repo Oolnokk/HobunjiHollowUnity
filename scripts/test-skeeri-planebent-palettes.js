@@ -293,13 +293,14 @@ for(const key of ['flying','perched']) {
   const censusBegin = wildlifePanel.indexOf('  function renderSkeeriFlightCensus() {');
   const censusEnd = wildlifePanel.indexOf('  function renderPingdortCensus()', censusBegin);
   assert(censusBegin > 0 && censusEnd > censusBegin, 'real mobile Skeeri census remains independently testable');
-  const censusContext = { window: { SkeeriRuins: { debugSnapshot: () => ({ ...api.debugSnapshot(), active: true, actors: [] }) } },
+  const censusContext = { window: { SkeeriRuins: { debugSnapshot: () => ({ ...api.debugSnapshot(), active: true, actors: [{id:'test',size:'small',phase:'rest',pose:'flap',cooldown:1,palette}] }) }, TzatzulLiveVisuals:{snapshot:()=>({readySkeeriMounts:1})} },
     deps: { esc: value => String(value) } }; // Simulate a present ruin; the source-art counters still come from the real renderer.
   vm.runInNewContext(wildlifePanel.slice(censusBegin, censusEnd)
     + '\nthis.census = renderSkeeriFlightCensus;', censusContext);
   const census = censusContext.census();
   assert.match(census, /Appearance preload: ready/, 'mobile Wildlife tab shows completed Skeeri source-art preload');
   assert.match(census, /ruin entries requested: 2/, 'mobile tab makes reuse of source art inspectable');
+  assert(census.includes('pose flap') && census.includes('eyes '+palette.eyes) && census.includes('immediate rig mounts: 1'),'mobile diagnostics distinguish actual pose, palette and immediate rig mounts');
   assert.match(census, /Separated original sprite pixels: eyes 2/, 'mobile tab reports eye extraction rather than hiding mask errors');
   console.log('Planebent Skeeri authored art, shared wings, theme palettes, marked eye overlays and tint restore PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });
