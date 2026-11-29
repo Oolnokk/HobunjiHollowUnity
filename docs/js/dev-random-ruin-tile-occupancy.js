@@ -311,6 +311,8 @@
   function pushBlocksBox(model, x, z, half, worldY, ignoreSource) {
     for (const block of model.slidingPushBlocks.keys()) {
       if (block.userData.__devRuinOccupancySource === ignoreSource) continue;
+      // Like a closing conditional door, a landing Find the Blocks stone must not trap the player inside a newly solid footprint.
+      if (block.userData.findBlocksFalling===true && block.userData.findBlocksLandingOccupied===true) continue;
       const box = pushBlockBox(model, block);
       if (!box || (worldY != null && (worldY + half < box.min.y || worldY - half > box.max.y))) continue;
       if (x + half > box.min.x && x - half < box.max.x && z + half > box.min.z && z - half < box.max.z) return true;
