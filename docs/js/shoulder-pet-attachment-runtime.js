@@ -114,6 +114,7 @@
     const sampledPerch = new THREE.Vector3(), renderPerch = new THREE.Vector3(), localTarget = new THREE.Vector3(), gripOffset = new THREE.Vector3();
     const authoredRenderPerch=new THREE.Vector3(); // Keep the unshifted authored point separate from the visual correction.
     const clearanceOwnerMeshes=[]; // Only the owner's actual portrait and known head-attached overflow; no scene walk.
+    const clearanceParentRotation=new THREE.Quaternion(); // Scale-free parent rotation used by sampled grip-space transforms.
     const renderGrip = new THREE.Vector3(); // Actual world-space grip readback for the mobile diagnostic.
     const rotationLimits = window.ShoulderPetRotationLimits?.create?.(THREE); // One prepared deformation-envelope solver per owner.
     const cameraLimits = window.ShoulderPetDeformationEnvelope; // Reuse the silhouette solver's camera arc math for the final pose.
@@ -590,6 +591,7 @@
                   }
                   clearance=rotationLimits.clearance({owner:record.owner,neck,ownerMeshes:clearanceOwnerMeshes,pet:c,
                     grip:record.grip,scale:group.scale,bodyYaw,ownerYaw,lean:finalLean,side,outwardX:dx,outwardZ:dz,perchPixel:record.pixel,
+                    parentRotation:group.parent?.matrixWorld?worldQuaternionWithoutReflection(group.parent,clearanceParentRotation):null,
                     samplePerch:sampleAlternatePerch});
                   if(Number.isFinite(clearance?.offset) && clearance.offset>0){
                     renderPerch.x+=dx*clearance.offset;renderPerch.z+=dz*clearance.offset;
