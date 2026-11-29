@@ -15,5 +15,17 @@
     "softMaskAlpha": 0.28,
     "softTransitionFraction": 0.18,
     "weatherTintRetentionAlpha": 0.2
+  },
+  "kanthicPiercing": {
+    "patterns": {
+      "enabled": true,
+      "fullTiles": 3,
+      "outerRoomLengths": 1.5
+    },
+    "fire": {
+      "enabled": false,
+      "fullTiles": 3,
+      "outerRoomLengths": 1.5
+    }
   }
 }
