@@ -193,9 +193,80 @@
     }
   }
 
-  function create(THREE,proxyFor) {
+  // A continuous SAT sweep of two painted triangles along the outward X axis.
+  // Only runs while preparing blend nodes, never during a cached lookup.
+  function triangleBounds(p) {
+    return {p,minX:Math.min(p[0],p[3],p[6]),maxX:Math.max(p[0],p[3],p[6]),
+      minY:Math.min(p[1],p[4],p[7]),maxY:Math.max(p[1],p[4],p[7]),
+      minZ:Math.min(p[2],p[5],p[8]),maxZ:Math.max(p[2],p[5],p[8])};
+  }
+  const sweepEdge=(p,i,j)=>[p[j]-p[i],p[j+1]-p[i+1],p[j+2]-p[i+2]];
+  const sweepCross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  function translationInterval(a,b,maxShift,margin=CLEARANCE) {
+    if(a.maxX+margin<b.minX || a.minX-margin>b.maxX+maxShift ||
+       a.maxY+margin<b.minY || b.maxY+margin<a.minY ||
+       a.maxZ+margin<b.minZ || b.maxZ+margin<a.minZ)return null;
+    const ap=a.p,bp=b.p,ae=[sweepEdge(ap,0,3),sweepEdge(ap,3,6),sweepEdge(ap,6,0)],
+      be=[sweepEdge(bp,0,3),sweepEdge(bp,3,6),sweepEdge(bp,6,0)];
+    const an=sweepCross(ae[0],ae[1]),bn=sweepCross(be[0],be[1]);
+    let lo=0,hi=maxShift;
+    function axis(v) {
+      const len=Math.hypot(...v);if(len<EPS)return true;
+      const x=v[0]/len,y=v[1]/len,z=v[2]/len;
+      let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
+      for(let i=0;i<9;i+=3){
+        const av=ap[i]*x+ap[i+1]*y+ap[i+2]*z,bv=bp[i]*x+bp[i+1]*y+bp[i+2]*z;
+        amin=Math.min(amin,av);amax=Math.max(amax,av);bmin=Math.min(bmin,bv);bmax=Math.max(bmax,bv);
+      }
+      const left=amin-bmax-margin,right=amax-bmin+margin;
+      if(Math.abs(x)<EPS)return left<=0&&right>=0;
+      const a=left/x,b=right/x;
+      lo=Math.max(lo,Math.min(a,b));hi=Math.min(hi,Math.max(a,b));
+      return lo<=hi;
+    }
+    if(!axis(an)||!axis(bn))return null;
+    for(const v of ae){if(!axis(sweepCross(v,an)))return null;for(const w of be)if(!axis(sweepCross(v,w)))return null;}
+    for(const w of be)if(!axis(sweepCross(w,bn)))return null;
+    return [lo,hi];
+  }
+
+  // Each neutral triangle is identified by its authored UV proxy index. A
+  // triangle already touched with neck deformation disabled stays permissible,
+  // regardless of which pet triangle touches it. Never resolve that contact.
+  function differentialClearance(neutral,deformed,pets,maxShift) {
+    if(neutral.length!==deformed.length)return {offset:0,capped:false,baseline:0,contacts:0,unavailable:true};
+    const intervals=[];let baseline=0,contacts=0;
+    for(let i=0;i<neutral.length;i++){
+      if(pets.some(p=>translationInterval(neutral[i],p,0))){baseline++;continue;}
+      for(const p of pets){
+        const interval=translationInterval(deformed[i],p,maxShift);
+        if(interval){intervals.push(interval);if(interval[0]===0)contacts++;}
+      }
+    }
+    if(!contacts)return {offset:0,capped:false,baseline,contacts};
+    intervals.sort((a,b)=>a[0]-b[0]);
+    let offset=0; // Find the first gap in the union, not just the current penetration.
+    for(const interval of intervals){
+      if(interval[0]>offset)break;
+      if(interval[1]>=offset)offset=interval[1]+1e-5;
+    }
+    return offset>maxShift?{offset:0,capped:true,baseline,contacts}:{offset,capped:false,baseline,contacts};
+  }
+  const CLEARANCE_YAW_STEP=10; // Periodic neck-yaw blend; the other pose axes select bounded cache banks.
+  const clearanceYawNode=deg=>((deg+180)%360+360)%360-180;
+  function clearanceBlendCoordinates(deg) {
+    const yaw=clearanceYawNode(deg),low=Math.floor(yaw/CLEARANCE_YAW_STEP)*CLEARANCE_YAW_STEP;
+    return {low,high:clearanceYawNode(low+CLEARANCE_YAW_STEP),t:(yaw-low)/CLEARANCE_YAW_STEP};
+  }
+  function underNeck(node,neck) {
+    for(let n=node;n;n=n.parent)if(n===neck)return true;
+    return false;
+  }
+
+  function create(THREE,proxyFor,fineProxyFor=proxyFor) {
     if(!THREE?.Matrix4 || !THREE?.Quaternion || !THREE?.Euler)return null;
-    const entries=new WeakMap(); // Prepared controls, released with their painted mesh.
+    const entries=new WeakMap(),clearanceEntries=new WeakMap(); // Separate coarse angular and fine differential proxy controls.
+    let entrySerial=0; // Cache-bank identity changes with artwork, topology or skin bindings.
     const ownerEntries=[],petEntries=[],ownerDisks=[],petDisks=[],candidates=[];
     const seenBones=new Set(),seenMeshes=new Set(); // Reused during the bounded bone update.
     const ownerFrame=new THREE.Matrix4(),petFrame=new THREE.Matrix4();
@@ -237,8 +308,9 @@
       e.weightVersion=attr.version;
     }
 
-    function prepare(mesh,e) {
-      const p=proxyFor(mesh);
+    function prepare(mesh,e,provider=proxyFor) {
+      const p=provider(mesh);
+      if(provider!==proxyFor && p && !p.tris?.length){e.empty=true;return true;} // Fully transparent fine split layer.
       if(!p?.tris?.length || !p.sourceIndices?.length)return false;
       const pos=e.position,skinned=!!mesh.isSkinnedMesh;
       const skeleton=mesh.skeleton,indices=e.indicesAttr,weights=e.weightsAttr;
@@ -268,20 +340,20 @@
       return true;
     }
 
-    function entryFor(mesh,d) {
+    function entryFor(mesh,d,cache=entries,provider=proxyFor) {
       const geo=mesh?.geometry;
       if(!geo?.getAttribute)return null;
       const position=geo.getAttribute('position'),indices=geo.getAttribute('skinIndex'),weights=geo.getAttribute('skinWeight');
-      let e=entries.get(mesh);
+      let e=cache.get(mesh);
       if(!e || e.geo!==geo || e.position!==position || e.positionVersion!==position?.version
         || e.indicesAttr!==indices || e.indexVersion!==indices?.version || e.weightsAttr!==weights
         || e.skeleton!==mesh.skeleton || !sameMaps(mesh,e.maps)) {
-        e={mesh,geo,position,positionVersion:position?.version,indicesAttr:indices,indexVersion:indices?.version,
+        e={id:++entrySerial,mesh,geo,position,positionVersion:position?.version,indicesAttr:indices,indexVersion:indices?.version,
           weightsAttr:weights,skeleton:mesh.skeleton,maps:mapKey(mesh),ready:false,retries:0};
-        entries.set(mesh,e);
-        const started=clock();e.ready=prepare(mesh,e);d.buildMs+=clock()-started;d.preparations++;
+        cache.set(mesh,e);
+        const started=clock();e.ready=prepare(mesh,e,provider);d.buildMs+=clock()-started;d.preparations++;
       } else if(!e.ready && ++e.retries>=30) {
-        e.retries=0;const started=clock();e.ready=prepare(mesh,e);d.buildMs+=clock()-started;d.preparations++;
+        e.retries=0;const started=clock();e.ready=prepare(mesh,e,provider);d.buildMs+=clock()-started;d.preparations++;
       }
       if(!e.ready)return null;
       if(e.skinned && e.weightVersion!==weights.version) {
@@ -301,13 +373,16 @@
       return !!rig && (b===rig.frontYawBone || b===rig.backYawBone || b===rig.frontCombinedBone || b===rig.backCombinedBone);
     }
 
-    function matrixPose(e,frame,rig,yawDeg) {
+    function sampledWorld(node,override,out) {
+      return override && underNeck(node,override.neck)?out.multiplyMatrices(override.delta,node.matrixWorld):out.copy(node.matrixWorld);
+    }
+    function matrixPose(e,frame,rig,yawDeg,override) {
       const m=e.mesh;
-      if(!e.skinned){e.matrices[0].multiplyMatrices(frame,m.matrixWorld);return;}
+      if(!e.skinned){e.matrices[0].multiplyMatrices(frame,sampledWorld(m,override,world));return;}
       // Attached skinning cancels mesh.matrixWorld against bindMatrixInverse.
       // Detached skins retain the full mesh * bindInverse prefix.
       prefix.copy(frame);
-      if(m.bindMode==='detached')prefix.multiply(m.matrixWorld).multiply(m.bindMatrixInverse);
+      if(m.bindMode==='detached')prefix.multiply(sampledWorld(m,override,world)).multiply(m.bindMatrixInverse);
       const skeleton=m.skeleton;
       for(let i=0;i<skeleton.bones.length;i++) {
         const b=skeleton.bones[i];
@@ -318,13 +393,14 @@
           euler.set(b.rotation.x,yawDeg*DEG,b.rotation.z,b.rotation.order);
           q.setFromEuler(euler);local.compose(b.position,q,b.scale);
           world.multiplyMatrices(b.parent.matrixWorld,local);
-        } else world.copy(b.matrixWorld);
+        } else sampledWorld(b,override,world);
         e.matrices[i].multiplyMatrices(prefix,world).multiply(skeleton.boneInverses[i]).multiply(m.bindMatrix);
       }
     }
 
-    function pose(e,frame,rig,yawDeg,grip,scale,out) {
-      matrixPose(e,frame,rig,yawDeg);
+    function pose(e,frame,rig,yawDeg,grip,scale,out,override=null) {
+      if(e.empty)return;
+      matrixPose(e,frame,rig,yawDeg,override);
       const src=e.source,dst=e.sourcePoints,points=e.points;
       for(let i=0;i<src.length;i+=3) {
         const x=src[i],y=src[i+1],z=src[i+2];
@@ -501,7 +577,137 @@
         edgeDiagnostic.headMarginDeg=zoneMargin(zone,bodyYaw+headDeg*DEG)/DEG;d.cameraEdge=edgeDiagnostic;}
       return d;
     }
-    return {constrain};
+    // Render-only corrective blend. No scene or skeleton mutation; the live yaw
+    // constraint remains authoritative and the authored grip stays pinned in simulation.
+    const clearanceBanks=new WeakMap(); // Per pet root, limited LRU of fine blend nodes.
+    const sampleDelta=new THREE.Matrix4(),sampleLocal=new THREE.Matrix4(),sampleWorld=new THREE.Matrix4(),neckInverse=new THREE.Matrix4();
+    const relativeParent=new THREE.Matrix4(),ownerInverse=new THREE.Matrix4();
+    const sampleQ=new THREE.Quaternion(),sampleEuler=new THREE.Euler(),samplePosition=new THREE.Vector3();
+    const fineOwners=[],finePets=[],fineDisks=[]; // Cold preparation reuses the existing skin-control math.
+    const fineOverride={neck:null,delta:sampleDelta}; // Applied only to the sampled neck subtree.
+    const bucket=(n,step)=>Math.round(n/step)*step;
+    const scaleKey=n=>bucket(Math.log(Math.max(1e-6,Math.abs(n))),.05);
+    function makeSampleOverride(neck,yaw,pitch,roll) {
+      sampleEuler.set(pitch*DEG,yaw*DEG,roll*DEG,neck.rotation.order);
+      sampleQ.setFromEuler(sampleEuler);
+      sampleLocal.compose(neck.position,sampleQ,neck.scale);
+      sampleWorld.multiplyMatrices(neck.parent.matrixWorld,sampleLocal);
+      sampleDelta.multiplyMatrices(sampleWorld,neckInverse);
+      fineOverride.neck=neck;
+      return fineOverride;
+    }
+    function trianglesInBasis(list,dx,dz,yaw=null,lean=0) {
+      const out=[],c=Math.cos(yaw||0),s=Math.sin(yaw||0),cl=Math.cos(lean),sl=Math.sin(lean);
+      for(const e of list) {
+        if(e.empty)continue;
+        for(const tri of e.proxy.tris){
+          const p=[];
+          for(const i of tri){
+            let x=e.points[i],y=e.points[i+1],z=e.points[i+2];
+            if(yaw!==null){const lx=cl*x-sl*y;y=sl*x+cl*y;x=c*lx+s*z;z=-s*lx+c*z;}
+            p.push(x*dx+z*dz,y,-x*dz+z*dx);
+          }
+          out.push(triangleBounds(p));
+        }
+      }
+      return out;
+    }
+    function ownerTriangles(args,yaw,pitch,roll) {
+      const override=makeSampleOverride(args.neck,yaw,pitch,roll);
+      const perch=args.samplePerch(override,samplePosition); // Exact weighted authored pixel under this sampled bone matrix.
+      if(!perch)return null;
+      ownerFrame.makeTranslation(-perch.x,-perch.y,-perch.z);
+      fineDisks.length=0;
+      for(const e of fineOwners)pose(e,ownerFrame,null,0,null,null,fineDisks,override);
+      return trianglesInBasis(fineOwners,args.outwardX,args.outwardZ);
+    }
+    function prepareClearanceNode(args,yaw,pitch,roll,relative,head,lean) {
+      if(yaw===0&&pitch===0&&roll===0)return {offset:0,capped:false,baseline:0,contacts:0};
+      // In both reference and deformed cases use the SAME pet stance. Only the
+      // owner's neck changes, including the deformation of the authored perch pixel.
+      neckInverse.copy(args.neck.matrixWorld).invert();
+      args.pet.avatarRef.group.updateWorldMatrix(true,false);
+      petFrame.copy(args.pet.avatarRef.group.matrixWorld).invert();
+      seenBones.clear();
+      for(const e of fineOwners)if(!e.empty)sync(e);
+      for(const e of finePets)if(!e.empty)sync(e);
+      fineDisks.length=0;
+      for(const e of finePets)pose(e,petFrame,args.pet.avatarRef.headRig,head,args.grip,args.scale,fineDisks);
+      const pets=trianglesInBasis(finePets,args.outwardX,args.outwardZ,args.ownerYaw+(relative+yaw)*DEG,lean*DEG);
+      if(!pets.length)return null;
+      let bottom=Infinity,top=-Infinity;
+      for(const p of pets){bottom=Math.min(bottom,p.minY);top=Math.max(top,p.maxY);}
+      const maxShift=Math.min(.10,Math.max(0,(top-bottom)*.25)); // No more than a quarter of the painted pet height or 0.10 world units.
+      if(maxShift<=EPS)return null;
+      const neutral=ownerTriangles(args,0,0,0),deformed=ownerTriangles(args,yaw,pitch,roll);
+      return neutral&&deformed?differentialClearance(neutral,deformed,pets,maxShift):null;
+    }
+    function clearance(args) {
+      const group=args.pet?.avatarRef?.group,neck=args.neck,owner=args.owner;
+      if(!group?.isObject3D || !neck?.parent?.matrixWorld || !neck.rotation || !owner?.matrixWorld ||
+        !args.ownerMeshes?.length || !args.grip || !args.scale || typeof args.samplePerch!=='function' ||
+        !Number.isFinite(args.bodyYaw) || !Number.isFinite(args.ownerYaw) ||
+        !Number.isFinite(args.outwardX) || !Number.isFinite(args.outwardZ))return null;
+      const start=clock();
+      let bank=clearanceBanks.get(group);
+      if(!bank || bank.owner!==owner || bank.neck!==neck){
+        bank={owner,neck,nodes:new Map(),diagnostic:{},lastBuildAt:-Infinity};clearanceBanks.set(group,bank);
+      }
+      const d=bank.diagnostic; // Stable per pet; debug copies the final values.
+      Object.assign(d,{mode:'unavailable',offset:0,cacheHit:false,built:0,baseline:0,contacts:0,capped:false,
+        buildMs:0,preparations:0,weightRefreshes:0,lookupMs:0,yawDeg:neck.rotation.y/DEG});
+      fineOwners.length=finePets.length=fineDisks.length=0;seenMeshes.clear();seenBones.clear();
+      try {
+        const yaw=clearanceYawNode(neck.rotation.y/DEG),pitch=bucket(neck.rotation.x/DEG,5),roll=bucket(neck.rotation.z/DEG,5);
+        if(Math.abs(yaw)<EPS && pitch===0 && roll===0){d.mode='neutral';d.cacheHit=true;return d;}
+        const collect=(mesh,list)=>{
+          if(!mesh || seenMeshes.has(mesh))return true;
+          seenMeshes.add(mesh);const e=entryFor(mesh,d,clearanceEntries,fineProxyFor);if(!e)return false;
+          if(!e.empty)list.push(e);return true;
+        };
+        for(const mesh of args.ownerMeshes)if(!collect(mesh,fineOwners))return d;
+        seenMeshes.clear();
+        const avatar=args.pet.avatarRef;
+        if(!collect(avatar.frontPlane,finePets)||!collect(avatar.backPlane,finePets))return d;
+        for(const mesh of group.children)if(mesh.visible && mesh.userData?.hobunjiShoulderSplitOverlay && !collect(mesh,finePets))return d;
+        if(!fineOwners.length || !finePets.length)return d;
+        neck.updateWorldMatrix(true,false);owner.updateWorldMatrix(true,false);
+        relativeParent.multiplyMatrices(ownerInverse.copy(owner.matrixWorld).invert(),neck.parent.matrixWorld);
+        const parentPose=relativeParent.elements.map((n,i)=>bucket(n,i>=12&&i<=14?.01:.05)).join(',');
+        const relative=bucket(wrap(args.bodyYaw-args.ownerYaw-neck.rotation.y)/DEG,10);
+        const head=bucket(Number(avatar.headRig?.currentYawDeg)||0,10),lean=bucket((Number(args.lean)||0)/DEG,5);
+        const assets=fineOwners.concat(finePets).map(e=>e.id+':'+(e.weightVersion||0)).join(',');
+        const key=[assets,parentPose,args.side,relative,head,lean,pitch,roll,
+          bucket(args.grip.x,.002),bucket(args.grip.y,.002),bucket(args.grip.z,.002),
+          scaleKey(args.scale.x),scaleKey(args.scale.y),scaleKey(args.scale.z)].join('|');
+        const {low,high,t}=clearanceBlendCoordinates(yaw);
+        d.low=low;d.high=high;d.t=t;
+        function node(angle) {
+          const id=key+'|'+angle;
+          if(bank.nodes.has(id)){const hit=bank.nodes.get(id);bank.nodes.delete(id);bank.nodes.set(id,hit);return hit;}
+          // At most one cold sweep per ~16 ms even if outline/depth passes invoke the render transaction again.
+          if(clock()-bank.lastBuildAt<16)return null;
+          const begin=clock(),result=prepareClearanceNode(args,angle,pitch,roll,relative,head,lean);
+          bank.lastBuildAt=clock();d.buildMs+=bank.lastBuildAt-begin;d.built++;
+          if(result){bank.nodes.set(id,result);if(bank.nodes.size>128)bank.nodes.delete(bank.nodes.keys().next().value);}
+          return result;
+        }
+        // The neutral node is exactly zero; no geometry solve needed for it.
+        const read=angle=>angle===0&&pitch===0&&roll===0?{offset:0,baseline:0,contacts:0,capped:false}:node(angle);
+        let a,b;
+        if(t<=.5){a=read(low);b=t>EPS?read(high):a;}
+        else {b=read(high);a=read(low);}
+        d.nodes=bank.nodes.size;d.cacheHit=!!a&&!!b&&!d.built&&!d.preparations;
+        if(!a || !b){d.mode='warming';return d;} // Do not extrapolate or apply an unverified cold-node offset.
+        d.mode='blend';d.offset=a.offset+(b.offset-a.offset)*t;
+        d.baseline=Math.max(a.baseline,b.baseline);d.contacts=Math.max(a.contacts,b.contacts);d.capped=a.capped||b.capped;
+        return d;
+      } finally {
+        d.lookupMs=Math.max(0,clock()-start-d.buildMs);
+        fineOwners.length=finePets.length=fineDisks.length=0;seenBones.clear();seenMeshes.clear();fineOverride.neck=null;
+      }
+    }
+    return {constrain,clearance};
   }
-  window.ShoulderPetDeformationEnvelope=Object.freeze({create,solveBodyYaw,diskMetrics,nearestHeadOutside,zoneMargin});
+  window.ShoulderPetDeformationEnvelope=Object.freeze({create,solveBodyYaw,diskMetrics,nearestHeadOutside,zoneMargin,triangleBounds,translationInterval,differentialClearance,clearanceBlendCoordinates});
 })();
