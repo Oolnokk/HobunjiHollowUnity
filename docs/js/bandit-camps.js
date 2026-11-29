@@ -433,6 +433,7 @@
 
   function isBanditCampCleared(rec) {
     if (rec.hideoutMapId) return !!rec.hideoutState?.occupantsCleared;
+    if (rec.fireEscapeInFlight || rec.captainSpawnInFlight || rec.reinforcementSpawnInFlight || rec.initialGuardSpawnInFlight) return false;
     if (rec.reserveByRank && Object.values(rec.reserveByRank).some(n => n > 0)) return false;
     const view = _banditZoneViews.get(rec.zoneId);
     if (!view) return false;
@@ -464,7 +465,8 @@
       const distTiles = Math.hypot(col - deps.player.x / deps.TILE, row - deps.player.y / deps.TILE);
       const inside = distTiles <= BANDIT_CAMP_BANNER_RADIUS_TILES;
       if (inside && !_banditCampBannerInside.get(rec.instance.id)) {
-        deps.showZoneBanner(rec.captainName ? `${rec.captainName}'s Bandit Camp` : 'Bandit Camp');
+        const label = rec.hideoutMapId ? 'Bandit Hideout' : 'Bandit Camp'; // Distinguish entrances from exterior camps.
+        deps.showZoneBanner(rec.captainName ? `${rec.captainName}'s ${label}` : label);
       }
       _banditCampBannerInside.set(rec.instance.id, inside);
     }
@@ -704,6 +706,72 @@
   function flaskerCountForGrunts(comp, grunts) {
     const perFlasker = Math.max(1, Math.floor(Number(comp?.regularBanditsPerFlasker) || 4));
     return Math.floor(Math.max(0, grunts) / perFlasker);
+  }
+
+  function rollGangComposition(cfg) {
+    const comp = cfg?.gangComposition || {};
+    const grunts = (comp.gruntsMin ?? 3) + Math.floor(deps.rnd() * Math.max(1, (comp.gruntsMax ?? 6) - (comp.gruntsMin ?? 3) + 1));
+    const lieutenants = (comp.lieutenantsMin ?? 1) + Math.floor(deps.rnd() * Math.max(1, (comp.lieutenantsMax ?? 2) - (comp.lieutenantsMin ?? 1) + 1));
+    const flaskers = flaskerCountForGrunts(comp, grunts); // One Flasker per four regular bandits (gangComposition.regularBanditsPerFlasker).
+    return { grunt: grunts, flasker: flaskers, lieutenant: lieutenants, captain: Math.max(1, Number(comp.captains ?? 1)) };
+  }
+
+  // Hideouts share the outdoor camp registry but never stamp exterior props
+  // or run the tent reinforcement loop. Their population is owned by cave state.
+  function registerHideout(profile, state, site, cfg) {
+    if (!deps || !profile || !state || !site || !cfg) return null;
+    const zoneId = profile.zoneId;
+    const tracked = _banditCampInstances.get(zoneId) || [];
+    const id = 'hideout:' + profile.signature; // Stable identity across cave unloads.
+    const existing = tracked.find(r => r.instance.id === id);
+    if (existing && existing.hideoutState === state) return existing;
+    if (existing) tracked.splice(tracked.indexOf(existing), 1);
+    if (!state.hideoutGang) {
+      const pin = deps.activeBountyForZone?.(zoneId);
+      const usePin = pin && !tracked.some(r => r.captainName === pin.captainName);
+      const composition = rollGangComposition(cfg);
+      const ranks = ['captain', ...Array(composition.lieutenant).fill('lieutenant'), ...Array(composition.flasker).fill('flasker'), ...Array(composition.grunt).fill('grunt')]; // Captain always gets a safe tile even in cramped caves.
+      state.hideoutGang = {
+        captainName: (usePin && pin.captainName) || window.BanditCombat.randomName?.('captain') || 'Bandit Captain',
+        captainSpeciesId: usePin ? pin.captainSpeciesId : null, captainGender: usePin ? pin.captainGender : null,
+        captainNameSeed: usePin ? pin.captainNameSeed : null,
+        tier: usePin ? pin.tier : banditTierForSite(cfg, _banditZoneView(zoneId), site),
+        ranks, deadSlots: [], captainDefeated: false,
+      };
+      state.occupantsCleared = false; // Migrate old shallow encounters exactly once.
+      window.CaveSiteSystem?.saveHideoutState?.();
+    }
+    const gang = state.hideoutGang;
+    const rec = {
+      zoneId, cfg, hideoutMapId: profile.mapId, hideoutState: state,
+      instance: { id, site, localeId: 'cave_bandit_hideout', stampedObjectIds: [], removedObjectSnapshots: [] },
+      discoveryKey: 'camp:' + id, props: [], gangIds: new Set(),
+      tier: gang.tier, captainName: gang.captainName, captainSpeciesId: gang.captainSpeciesId,
+      captainGender: gang.captainGender, captainNameSeed: gang.captainNameSeed, captainDefeated: !!gang.captainDefeated,
+    };
+    tracked.push(rec);
+    _banditCampInstances.set(zoneId, tracked);
+    return rec;
+  }
+
+  function forgetHideout(mapId) {
+    for (const tracked of _banditCampInstances.values()) {
+      const index = tracked.findIndex(r => r.hideoutMapId === mapId); // Remove only this cave's registration.
+      if (index >= 0) {
+        window.WildernessMap?.forgetDiscoveredThreat?.(tracked[index].discoveryKey);
+        tracked.splice(index, 1);
+      }
+    }
+  }
+
+  function spawnHideoutMember(rec, slot, x, y) {
+    const rank = rec.hideoutState.hideoutGang.ranks[slot];
+    return window.BanditCombat.makeEntity(rec.cfg, rank, rec.tier, x, y, {
+      zoneId: rec.hideoutMapId, nameOverride: rank === 'captain' ? rec.captainName : undefined,
+      captainIdentity: rank === 'captain' ? rec : null,
+      extra: { homeX: x, homeY: y, state: 'idle', caveSiteMapId: rec.hideoutMapId, hideoutSlot: slot,
+        banditCampInstanceId: rec.instance.id, banditCampZoneId: rec.zoneId, banditCampRank: rank },
+    });
   }
 
   function rollGruntVariant(rec, rank) {
@@ -1133,14 +1201,9 @@
     _banditCampInstances.set(zoneId, tracked);
     ensureBanditCampMeshes(zoneId);
 
-    const comp = cfg?.gangComposition || {};
-    const grunts = (comp.gruntsMin ?? 3) + Math.floor(deps.rnd() * Math.max(1, (comp.gruntsMax ?? 6) - (comp.gruntsMin ?? 3) + 1));
-    const lieutenants = (comp.lieutenantsMin ?? 1) + Math.floor(deps.rnd() * Math.max(1, (comp.lieutenantsMax ?? 2) - (comp.lieutenantsMin ?? 1) + 1));
-    const flaskers = flaskerCountForGrunts(comp, grunts); // One Flasker per four regular bandits (gangComposition.regularBanditsPerFlasker).
-    rec.reserveByRank.grunt = grunts;
-    rec.reserveByRank.flasker = flaskers;
-    rec.reserveByRank.lieutenant = lieutenants;
-    rec.reserveByRank.captain = Math.max(0, Number(comp.captains ?? 1));
+    const composition = rollGangComposition(cfg); // Same ranks and proportions as cave hideouts.
+    Object.assign(rec.reserveByRank, composition);
+    const { grunt: grunts, flasker: flaskers, lieutenant: lieutenants } = composition;
     rec.captainName = (pinThisCamp ? bountyPin.captainName : null)
       || window.BanditCombat.randomName?.('captain')
       || 'Bandit Captain';
@@ -1183,7 +1246,12 @@
     }
     if (!_banditCampInstances.has(zoneId)) _banditCampInstances.set(zoneId, []);
     const maxCamps = Math.max(0, Number(cfg.campLifecycle?.maxCampsPerZone ?? 1));
-    for (let i = _banditCampInstances.get(zoneId).length; i < maxCamps; i++) {
+    const sites = window.CaveSiteSystem?.hideoutSitesForZone?.(zoneId) || []; // Existing cave inhabitant selection, not new exterior stamps.
+    for (const { profile, state, site } of sites) registerHideout(profile, state, site, cfg);
+    const fraction = Math.max(0, Math.min(1, Number(cfg.campLifecycle?.caveReplacementFraction ?? .5)));
+    const outdoorBudget = maxCamps - Math.min(sites.length, Math.round(maxCamps * fraction));
+    const existingOutdoor = _banditCampInstances.get(zoneId).filter(r => !r.hideoutMapId).length;
+    for (let i = existingOutdoor; i < outdoorBudget; i++) {
       const localeDef = localeDefs[Math.floor(deps.rnd() * localeDefs.length)];
       const maxInstances = Number(localeDef.placement?.maxInstances ?? maxCamps);
       const already = _banditCampInstances.get(zoneId).filter(r => r.instance.localeId === localeDef.id).length;
@@ -1249,7 +1317,7 @@
     }
     ensureBanditCampMeshes(zoneId);
     if (!reentered) return;
-    const cleared = (_banditCampInstances.get(zoneId) || []).filter(isBanditCampCleared);
+    const cleared = (_banditCampInstances.get(zoneId) || []).filter(rec => !rec.hideoutMapId && isBanditCampCleared(rec));
     if (!cleared.length) return;
     _banditZoneWorkInFlight.add(zoneId);
     rerollBanditCamps(zoneId, cleared)
@@ -1720,6 +1788,7 @@
       residentCount: [...deps.hostileObjects].filter(c => !!c._tothalTentShelter).length }), // Mobile-copyable garrison audit. // Test seam: executes the camp reinforcement lifecycle without a full zone.
     isCampCleared: isBanditCampCleared,
     recordDeath: recordBanditDeath,
+    registerHideout, forgetHideout, spawnHideoutMember,
     updateCampBanners: updateBanditCampBanners,
     senseTargets, // Active bandit-camp tents/fires for the Perception landmark glow.
     companionPerceptionRangePx: _companionPerceptionRangePx,
