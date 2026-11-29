@@ -5783,6 +5783,7 @@
           awardMotesOfProwess(MOTES_PER_KILL, true);
           if (window.SkillSystem?.awardCreatureKill) window.SkillSystem.awardCreatureKill(c); // Canonical shared credit, not the obsolete legacy tag-only notification.
           else window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatKill || 8, 'defeated creature');
+          window.StableAnimalXpEvents?.handleEnemyDefeat?.(c); // Shared eligibility for companion/shoulder-pet training, including special non-corpse deaths.
         }
         if (!c.isCompanion) {
           window.HobunjiActivityEvents?.emitCreatureKilled?.(c); // Kill attribution and barbarian/self-defense classification now live in js/activity-events.js.

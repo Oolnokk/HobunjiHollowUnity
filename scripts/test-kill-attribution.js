@@ -13,7 +13,7 @@ const deathFn = game.slice(game.indexOf('function transitionCreatureToDeath('), 
 assert(deathFn.startsWith('function transitionCreatureToDeath('), 'death transition source located');
 
 let nowMs = 100000;
-const motes = [], xp = [], events = [], corpses = [];
+const motes = [], xp = [], events = [], corpses = [], training = [];
 const context = {
   performance: { now: () => nowMs }, console, Date,
   document: { querySelector: () => null }, queueMicrotask: fn => fn(),
@@ -24,6 +24,7 @@ const context = {
 };
 context.window = context;
 context.CreatureDeath = { begin: c => corpses.push(c.id) };
+context.StableAnimalXpEvents = { handleEnemyDefeat: c => training.push(c.id) }; // Verifies the real death dispatch; the training module has its own runtime fixture.
 context.dispatchEvent = () => {};
 context.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
 vm.createContext(context);
@@ -130,4 +131,6 @@ PD.recordDamageContribution(nonCorpse, { attacker: player }, 1);
 kill(nonCorpse);
 assert(!corpses.includes(nonCorpse.id), 'special death bypasses ordinary corpse');
 assert.equal(context.SkillSystem.snapshot(false).experience.combat, motes.length * xpPerKill, 'special deaths still grant the shared XP once');
+assert.equal(training.length, motes.length, 'central death dispatches animal training only for shared kills');
+assert(!training.includes(victim.id) && !training.includes(uncredited.id), 'NPC-only and obsolete legacy tags never dispatch training');
 console.log('Kill attribution checks passed.');
