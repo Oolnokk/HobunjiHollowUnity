@@ -636,7 +636,7 @@ assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain t
   const previousArea = deps.getCurrentArea;
   const entrance = Cave.__test.plansByMapId.get(ruinMap.id).ruinEntrance;
   const calls = [];
-  context.DevRandomRuin = { generate(seed, options) { calls.push({ seed, options }); return true; } };
+  context.RuinSites = { enterCaveRuin(options) { calls.push(options); return true; } };
   deps.getCurrentArea = () => ruinMap.id;
   deps.player.x = (entrance.col + 0.5) * deps.TILE;
   deps.player.y = (entrance.row + 0.5) * deps.TILE;
@@ -646,11 +646,13 @@ assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain t
   Cave.updateCurrentCaveRuntime(1);
   assert.equal(calls.length, 1, 'the licensed passage starts generation once');
   assert.equal(calls[0].seed, entrance.seed, 'the cave keeps its deterministic entrance seed');
-  assert.equal(calls[0].options.tier, 'cave', 'the cave threshold must use the sized cave layout');
-  assert.equal(calls[0].options.site, true);
+  assert.equal(calls[0].caveMapId,ruinMap.id,'the threshold uses the persistent site owner');
+  assert.equal(Cave.markRuinCompleted(ruinMap.id,entrance.seed),true);
+  Cave.updateCurrentCaveRuntime(1);
+  assert.equal(calls.length,1,'completed ruin cannot regenerate');
   deps.getCurrentArea = previousArea;
   delete context.DelversGuild;
-  delete context.DevRandomRuin;
+  delete context.RuinSites;
 }
 
 // Cave cache loot is no longer auto-granted while walking near its rendered chest.

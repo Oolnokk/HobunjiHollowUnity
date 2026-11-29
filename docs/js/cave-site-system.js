@@ -1155,11 +1155,17 @@
     if(plan&&state){unregisterCoffinSupports(id,plan);restoreCoffinState(plan,state);registerCoffinCollision(id,plan,state);}
     const A = window.AuthoredFurniture;
     if (!A?.load || !A?.buildGroup || !scene || !mapData?.caveProps?.length) return Promise.resolve(0);
-    return Promise.all(mapData.caveProps.map(prop => Promise.resolve(A.load(prop.key)).then(data => {
+    if(plan?.ruinEntrance&&state&&!state.ruinCompleted&&window.RuinSites?.isCaveRuinCompleted?.(trapProfile.signature,plan.ruinEntrance.seed)){
+      state.ruinCompleted=true;persistState(true);
+    }
+    return Promise.all(mapData.caveProps.map(original => {
+      const prop=original.key==='ruinEntranceDoor'&&state?.ruinCompleted?{...original,key:'ruinEntranceDoorRubble'}:original; // Cached generation data remains unchanged.
+      return Promise.resolve(A.load(prop.key)).then(data => {
       if (!data || propMeshesByMapId.get(id) !== propRecord) {
         if (!data) window.__farmLog?.(`[cave-sites] prop ${prop.key} has no authored data.`, 'warn');
         return 0;
       }
+      if(prop.key==='ruinEntranceDoor'&&state?.ruinCompleted)return 0;
       const group = A.buildGroup(prop.alwaysOpen ? {...data,puzzle:null} : data);
       if(prop.alwaysOpen) {
         const slab = group.userData?.meshById?.get?.('cliff_door_slab'); // Hidden stone door is already open after the surrounding mineable wall is cleared.
@@ -1190,7 +1196,7 @@
         });
       }
       return 1;
-    }))).then(built => built.reduce((sum, n) => sum + n, 0));
+    });})).then(built => built.reduce((sum, n) => sum + n, 0));
   }
 
   function syncPuzzleTreasureVisual(mapId) {
@@ -1638,6 +1644,20 @@
     return runtimeStateBySignature.get(profile.signature);
   }
 
+  function minedCaveRockKeys(mapId){
+    const profile=sitesByMapId.get(String(mapId)); // Depletion is scoped to the generated cave incarnation.
+    return new Set(profile?Object.keys(stateFor(profile).minedOreRocks||{}):[]);
+  }
+  function recordMinedCaveRock(mapId,key){
+    const profile=sitesByMapId.get(String(mapId));
+    if(!profile)return false;
+    const state=stateFor(profile);
+    state.minedOreRocks||={};
+    if(state.minedOreRocks[key])return false;
+    state.minedOreRocks[key]=true;
+    persistState(true); // Coalesce full world writes outside the mining frame.
+    return true;
+  }
   function exteriorPuzzleState(mapId) {
     const site=sitesByMapId.get(String(mapId)); // Exterior cliff-gate and interior loot share the same persistent cave signature.
     if(!site)return {solved:false,tier:1};
@@ -2228,8 +2248,30 @@
     return true;
   }
 
+  function markRuinCompleted(mapId,seed) {
+    const profile=sitesByMapId.get(String(mapId)),plan=plansByMapId.get(String(mapId)); // Reject reused cave slots.
+    if(!profile||!plan?.ruinEntrance||Number(plan.ruinEntrance.seed)!==Number(seed))return false;
+    const state=stateFor(profile);
+    if(state.ruinCompleted)return true;
+    state.ruinCompleted=true;
+    persistState();
+    const record=propMeshesByMapId.get(String(mapId)),door=plan.ruinEntrance;
+    const old=record?.groups.get(door.id);
+    if(old){old.parent?.remove(old);record.groups.delete(door.id);}
+    const A=window.AuthoredFurniture;
+    if(record&&A?.load&&A?.buildGroup)Promise.resolve(A.load('ruinEntranceDoorRubble')).then(data=>{
+      if(!data||propMeshesByMapId.get(String(mapId))!==record||record.groups.has(door.id))return;
+      const group=A.buildGroup(data);
+      group.position.set(door.col+.5,0,door.row+.5);
+      group.rotation.y=(Number(door.rotY)||0)*Math.PI/180;
+      group.userData.caveSiteProp={mapId,id:door.id,key:'ruinEntranceDoorRubble'};
+      record.scene.add(group);record.groups.set(door.id,group);
+    }).catch(error=>window.__farmLog?.('[cave-sites] collapsed ruin art: '+error.message,'warn'));
+    return true;
+  }
+
   function maybeEnterRuin(profile, plan, state) {
-    if (!plan.ruinEntrance || ruinTransitionMaps.has(profile.mapId) || caveDistanceTiles(plan.ruinEntrance) > RUIN_TRIGGER_RADIUS_TILES) return;
+    if (!plan.ruinEntrance || state.ruinCompleted || ruinTransitionMaps.has(profile.mapId) || caveDistanceTiles(plan.ruinEntrance) > RUIN_TRIGGER_RADIUS_TILES) return;
     if (!window.DelversGuild?.hasStone?.()) {
       if (Date.now() - ruinLicensePromptAtMs > 8000) {
         ruinLicensePromptAtMs = Date.now();
@@ -2237,12 +2279,16 @@
       }
       return;
     }
-    const ruin = window.DevRandomRuin;
-    if (!ruin?.generate) {
+    const ruin = window.RuinSites;
+    if (!ruin?.enterCaveRuin) {
       wildlifeDeps?.showToast?.('An ancient worked passage continues beyond the cave.', false);
       return;
     }
-    state.ruinEntered = true; // Discovery/history flag only; revisiting the same threshold remains allowed after returning from the ruin.
+    if(ruin.isCaveRuinCompleted?.(profile.signature,plan.ruinEntrance.seed)){
+      markRuinCompleted(profile.mapId,plan.ruinEntrance.seed);
+      return;
+    }
+    state.ruinEntered = true; // An unfinished ruin remains accessible with saved progress.
     persistState();
     ruinTransitionMaps.add(profile.mapId);
     const den = zoneLayout(profile.zoneId)?.dens?.find(candidate => String(candidate.id) === String(profile.denId)); // Exterior cave anchor used as the safe existing return destination after the ruin.
@@ -2250,7 +2296,7 @@
     const tileSize = Number(wildlifeDeps?.TILE) || 32;
     ruinParentZone = profile.zoneId;
     const returnAnchor = { area: profile.zoneId, x: (Number(anchor.x) + 0.5) * tileSize, y: (Number(anchor.y) + 0.5) * tileSize };
-    Promise.resolve(ruin.generate(plan.ruinEntrance.seed, { site: true, tier: 'cave', label: 'Ancient Ruin', returnAnchor }))
+    Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:plan.ruinEntrance.seed,caveMapId:profile.mapId,zoneId:profile.zoneId,returnAnchor}))
       .then(ok => {
         if (!ok) wildlifeDeps?.showToast?.('The ancient passage cannot be entered right now.', false);
       })
@@ -2443,7 +2489,7 @@
     TYPE_LABELS,
     applyWorkspaceProfiles,
     registerOutdoorPuzzleSites,
-    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,
+    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,
     sitesForZone,
     outdoorPuzzleSitesForZone: zoneId => clone(outdoorPuzzleSitesByZone.get(String(zoneId || '')) || []), // Public, read-only generated cliff-door positions for terrain-grounded quests.
     profileForMapId,

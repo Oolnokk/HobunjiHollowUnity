@@ -150,6 +150,7 @@
   function tickMinedRockRegrowth() {
     for (const [mapId, entries] of deps._zoneMinedRockPersist) {
       if (!entries.length) { deps._zoneMinedRockPersist.delete(mapId); continue; }
+      if(mapId.startsWith('map_i_den_')&&window.CaveSiteSystem?.profileForMapId?.(mapId))continue; // Cave renewal, not outdoor daily regrowth, owns these deposits.
       const zi = deps._zoneScenes.get(mapId);
       if (!zi) continue;
       const stillMined = [];
