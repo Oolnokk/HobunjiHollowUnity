@@ -216,7 +216,7 @@
       read: () => window.GridTileAccessors.denStateMemoEnabled?.(), write: on => window.GridTileAccessors.setDenStateMemoEnabled(on) },
 
     { group: 'Frame', id: 'adaptiveRenderQuality', name: 'Adaptive render quality', on: true,
-      desc: 'While the frame rate stays under about 24 fps, temporarily turns off the costliest looks one at a time (animal X-ray replays, generated outlines, then the player\'s X-ray) and brings them back when there is headroom. A look that does not help is put back at once. Your own Settings choices are never overwritten.',
+      desc: 'While the frame rate stays under about 24 fps, temporarily turns off animal X-ray replays, then the player\'s X-ray, and brings them back when there is headroom. Depth outlines are never changed. An ineffective reduction is reverted at once. Your own Settings choices are never overwritten.',
       available: () => typeof window.RenderQualityGovernor?.setEnabled === 'function',
       read: () => window.RenderQualityGovernor.isEnabled(), write: on => window.RenderQualityGovernor.setEnabled(on) },
     { group: 'Frame', id: 'frameScopedHooks', name: 'Frame-scoped render hooks', on: true,
