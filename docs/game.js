@@ -31041,7 +31041,8 @@
         yield playerMesh;
         for (const walker of npcWalkers) yield walker.root;
         for (const actor of hostileObjects) yield actor.avatarRef?.group;
-        for (const actor of visualCompanionObjects) yield actor.avatarRef?.group;
+        for (const actor of companionObjects) yield actor.avatarRef?.group;
+        for (const actor of shoulderPetObjects) yield actor.avatarRef?.group;
         for (const actor of animalObjects) yield actor.avatarRef?.group;
         for (const actor of corpseObjects) yield actor.avatarRef?.group;
       }
