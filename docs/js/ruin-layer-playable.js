@@ -408,7 +408,10 @@
         });
         const gridScope=scope+'-'+wing.id;gridScopes.push(gridScope);
         const occupied=(x,z)=>tiles.has(key(Math.floor(x),Math.floor(z))); // Avoid selecting the wing's empty rectangular allocation when other floors overlap X/Z.
-        DevRandomRuin?.registerShaftGrid?.(gridScope,grid,()=>owner.dispose(),occupied);
+        // Flight shell uses the same masks as the visible deck and ceiling; rope pits omit the deck only.
+        DevRandomRuin?.registerShaftGrid?.(gridScope,grid,()=>owner.dispose(),occupied,{
+          floorY:floor.y,ceilingY:floor.y+WALL_HEIGHT,floorCells:supportedSet,ceilingCells:tiles,
+        });
         const record={wingId:wing.id,floor:floor.floor,side:wing.side,grid,solved:0,
           challenges:[],braziers:[],walkable:supportedCells.length,voidCells}; // Physical room stage and missing support cells are tracked separately.
         states.push(record);

@@ -45,7 +45,7 @@
   const clamp = (v,a,b) => Math.max(a,Math.min(b,Number(v)||0));
   const hash = str => {let h=2166136261;for(const ch of String(str))h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;}; // Separate deterministic rolls do not perturb the generator RNG.
   const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z); // Flight/trigger distances are measured in world tiles.
-  const snapshot = {mounts:0,hatchesOpened:0,spawned:0,dives:0,hits:0,bombRuns:0,bombsDropped:0,orbits:0,failedSpawns:0,eyeMarkerPixels:0,furPatternPixels:0,prewarmRequests:0,prewarmReady:false,prewarmFailures:0,lastError:null}; // Readable on mobile without developer console.
+  const snapshot = {mounts:0,hatchesOpened:0,spawned:0,dives:0,hits:0,bombRuns:0,bombsDropped:0,orbits:0,flightCollisions:0,interruptedFlights:0,failedSpawns:0,eyeMarkerPixels:0,furPatternPixels:0,prewarmRequests:0,prewarmReady:false,prewarmFailures:0,lastError:null}; // Readable on mobile without developer console.
   let deps = null; // Injected once by WildlifeSpawn.init: authoritative player, factory and hostile collection.
   let owner = null; // Exactly one disposable generated-ruin encounter session.
   let rigAssets = null; // Resolved shared masks allow prewarmed live birds to mount before their first draw.
@@ -268,6 +268,8 @@
     return owner===session && !session.disposed && deps?.getCurrentArea?.()===session.mapId;
   }
   function flightHeight(actor,session) {
+    // A landed bird launches just above its real story surface rather than from a reset branch Y=0.
+    if(!actor.onBranch&&Number.isFinite(actor.shaftSupportY))return actor.shaftSupportY+.18;
     const flightY=actor.branchSurfaceY; // A legitimate Y=0 flight is ground-level; only an absent height falls back to the nest.
     return flightY!=null&&Number.isFinite(Number(flightY))?Number(flightY):session.nest.y;
   }
@@ -329,8 +331,17 @@
     const leg=state.segment;
     if(!leg)return false;
     const actor=state.actor,old=actorLocation(actor,session);
-    leg.elapsed=Math.min(leg.duration,leg.elapsed+dt);
-    actor.branchT=leg.elapsed/leg.duration; // Native branch/perch renderer uses this interpolation for both horizontal movement and height.
+    const nextElapsed=Math.min(leg.duration,leg.elapsed+dt),t=nextElapsed/leg.duration;
+    const next={x:leg.from.x+(leg.to.x-leg.from.x)*t,y:leg.from.y+(leg.to.y-leg.from.y)*t,z:leg.from.z+(leg.to.z-leg.from.z)*t}; // Short actual segment, including any gate that closed after takeoff.
+    if(!lineClear(old,next)){
+      const perch=window.PerchSupport?.point?.(state.id+':blocked:'+state.serial++,actor.x,actor.y,old.y);
+      if(perch)window.PerchSupport.attach(actor,perch);
+      state.segment=null;state.phase='orbit';state.orbitRetryS=.65;
+      actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;snapshot.flightCollisions++;
+      return false;
+    }
+    leg.elapsed=nextElapsed;
+    actor.branchT=t; // Native branch/perch renderer uses this interpolation for both horizontal movement and height.
     if(!window.PerchSupport?.constrain?.(actor)){state.segment=null;return false;}
     actor.skeeriFlightPose=actor.branchT<.2||actor.branchT>.85?'flap':'glide';
     if(state.phase==='dive'){
@@ -646,6 +657,13 @@
     for(const hatch of session.hatches)updateHatch(session,hatch,step,player,playerY);
     for(const state of session.actors){
       if(!alive(session,state))continue;
+      const actor=state.actor; // The existing combat fall/prone owner must finish before a new aerial leg is attached.
+      if(actor._knockbackLedgeFall||actor.prone||actor.knockbackT>0||actor.proneThrowT>0||(state.segment&&!actor.onPerch)){
+        if(state.segment||state.phase!=='orbit'){
+          state.segment=null;state.phase='orbit';state.orbitRetryS=.65;snapshot.interruptedFlights++;
+        }
+        continue;
+      }
       if(state.size==='large')updateBomber(session,state,step,player,playerY);
       else updateDiver(session,state,step,player,playerY);
     }

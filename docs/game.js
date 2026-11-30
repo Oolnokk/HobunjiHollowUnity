@@ -832,6 +832,13 @@
           }
           return;
         }
+        // A synthetic Skeeri perch is airborne, not a ground-level tree branch.
+        // Transfer its actual world height to the existing fall/landing owner.
+        if (target.isRuinSkeeri && target.onBranch && Number.isFinite(target.branchSurfaceY)) {
+          const landingY = window.DevRandomRuin?.flightLandingY?.(target.x / TILE, target.y / TILE, target.branchSurfaceY);
+          if (Number.isFinite(landingY) && target.branchSurfaceY > landingY + KNOCKBACK_LEDGE_HEIGHT_EPSILON &&
+              beginProneAirFall(target, false)) return;
+        }
         if (target.prone) {
           if (target === player && player.somersaultRecovering) {
             player.somersaultRecovering = false; // Replacing a get-up animation cancels its completion callback; never strand the recovery flag.
@@ -1115,12 +1122,15 @@
             return true;
           }
         }
-        const groundY = knockbackSurfaceAtPixel(entity.x, entity.y);
+        const flightLandingY = entity.isRuinSkeeri && Number.isFinite(perchedAirY)
+          ? window.DevRandomRuin?.flightLandingY?.(entity.x / TILE, entity.y / TILE, perchedAirY) : null; // The actual floor or roof below this airborne bird.
+        const groundY = Number.isFinite(flightLandingY) ? flightLandingY : knockbackSurfaceAtPixel(entity.x, entity.y);
         const airborneY = snapshotY ?? perchedAirY ?? (Number.isFinite(entity._climbLeap?.surfaceY) ? entity._climbLeap.surfaceY
           : Number.isFinite(groundY) ? groundY + Math.max(0, Number(entity._banditLungeHopCurrent) || 0) : null);
         if (!Number.isFinite(groundY) || !Number.isFinite(airborneY)
           || airborneY <= groundY + KNOCKBACK_LEDGE_HEIGHT_EPSILON) return false;
         const dropWorld = airborneY - groundY, dropTiers = dropWorld / Math.max(0.001, PLATEAU_UNIT);
+        if (entity.isRuinSkeeri && Number.isFinite(flightLandingY)) entity.shaftSupportY = flightLandingY; // Retain the same world-space deck after the fall animation releases its height override.
         entity._knockbackLedgeFall = {
           startX: entity.x, startY: entity.y, endX: entity.x, endY: entity.y,
           startSurfaceY: airborneY, endSurfaceY: groundY, visualSurfaceY: airborneY,
@@ -3751,9 +3761,13 @@
 
       function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy) {
         const air = entity?._knockbackLedgeAir;
+        const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Grounded Skeeri shoves must use their own story, not the player's.
         const occupancy = air
           ? (x, y) => knockbackAirborneCanOccupyAt(x, y, radiusPx, air)
-          : ordinaryCanOccupy;
+          : Number.isFinite(skeeriY) && window.DevRandomRuin?.flightClear
+            ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE)
+              && window.DevRandomRuin.shaftCreatureCanEnter?.(entity, x, y) !== false
+            : ordinaryCanOccupy;
         let swept = sweptMove(entity.x, entity.y, desiredX, desiredY, occupancy, true);
         const fireHazards = window.BurningEntityHazards; // Fire contacts must preempt a future ledge transition if a burning body lies before that edge.
         const hazardWorld = { area: currentArea, player, hostileObjects, companionObjects, animalObjects, corpseObjects }; // Shared by the ground and airborne sweep probes.

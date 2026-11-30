@@ -1759,10 +1759,10 @@
     }
   }
 
-  function registerShaftGrid(scope,grid,dispose,contains=null){
+  function registerShaftGrid(scope,grid,dispose,contains=null,flightShell=null){
     // contains selects the real footprint of a stacked wing, rather than
     // treating its whole rectangular voxel allocation as a playable room.
-    if(ruin)(ruin.shaftGrids??=new Map()).set(scope,{grid,dispose,contains});
+    if(ruin)(ruin.shaftGrids??=new Map()).set(scope,{grid,dispose,contains,flightShell});
   }
 
   function shaftSegmentHit(start,end,radius,intersect){
@@ -1836,6 +1836,37 @@
     const feet=Number.isFinite(airborneFeet)?airborneFeet:Number.isFinite(playerFeet)?playerFeet:0;
     return shaftBodyBlocksAtFeet(x,z,radius,feet);
   }
+  // Horizontal wing faces are not voxel layers: the deck is at baseY and the roof
+  // is at the authored wall height. Keep these exact planes separate from walking
+  // occupancy so rope pits remain open and no fictitious headroom is consumed.
+  function flightMaskTouches(cells,x,z,radius){
+    if(!cells)return false;
+    for(let c=Math.floor(x-radius);c<=Math.floor(x+radius);c++)
+      for(let r=Math.floor(z-radius);r<=Math.floor(z+radius);r++)
+        if(cells.has(c+','+r))return true;
+    return false;
+  }
+  function flightShellBlocksAt(x,z,radius,y){
+    for(const {flightShell:shell} of ruin?.shaftGrids?.values()||[]){
+      if(!shell)continue;
+      if(Math.abs(y-shell.floorY)<radius&&flightMaskTouches(shell.floorCells,x,z,radius))return true;
+      if(Math.abs(y-shell.ceilingY)<radius&&flightMaskTouches(shell.ceilingCells,x,z,radius))return true;
+    }
+    return false;
+  }
+  function flightLandingY(x,z,fromY){
+    if(!ruin||deps.getCurrentArea?.()!==MAP_ID||![x,z,fromY].every(Number.isFinite))return null;
+    // Sample only BELOW this bird, not the player's story or the highest deck overhead.
+    const support=window.DynamicSurfaces?.sampleSupport?.(x,z,{maxY:fromY,pad:0});
+    let best=Number.isFinite(support?.y)?support.y:null;
+    for(const {flightShell:shell} of ruin.shaftGrids?.values()||[]){
+      if(!shell)continue;
+      for(const [y,cells] of [[shell.floorY,shell.floorCells],[shell.ceilingY,shell.ceilingCells]])
+        if(y<=fromY&&(best===null||y>best)&&flightMaskTouches(cells,x,z,0))best=y;
+    }
+    return best;
+  }
+
   // Skeeri flight is a volume sweep through the SAME live shaft/wing voxels that stop the player's
   // forced movement. Thin wall edges and solid 3D props must block the path as well as voxel centers.
   function flightClear(ax,ay,az,bx,by,bz){
@@ -1844,6 +1875,7 @@
     for(let i=1;i<=steps;i++){
       const t=i/steps,x=ax+(bx-ax)*t,y=ay+(by-ay)*t,z=az+(bz-az)*t;
       if(shaftVoxelBlocksAt(x,z,SHAFT_FLIGHT_RADIUS,y-SHAFT_FLIGHT_RADIUS,y+SHAFT_FLIGHT_RADIUS)
+        ||flightShellBlocksAt(x,z,SHAFT_FLIGHT_RADIUS,y)
         ||window.DevRandomRuinTileOccupancy?.solidAt?.(x,z,SHAFT_FLIGHT_RADIUS,y)
         ||window.RuinJumpShaft?.flightBlockedAt?.(x,z,SHAFT_FLIGHT_RADIUS,y))return false; // Flying Skeeri cannot pass through elevated jump slabs either.
     }
@@ -2486,7 +2518,7 @@
     },
     isShaftNetworkComplete:()=>ruin?.shaftLayerRuntime?ruin.shaftNetworkComplete===true:true, // No allocation in the hot Sanctum Great Door update path.
     isSlidingPushBlock:block=>ruin?.blockSlide?.block===block, // Keeps the separate floor-settling pass from adjusting a block mid-slide.
-    getGenerationProgress:()=>({phase:generationPhase,elapsedS:+((performance.now()-generationStartedMs)/1000).toFixed(1),attempts:lastGenerationAudit?.attempts?.length||0}),getDarknessSettings,setDebugBadgePart,getOcclusionMeshes:()=>ruin?.occlusionMeshes||null,setPlayerWorldPoint,getPlayerSupportY,getPlayerGroundSupportY,shaftSegmentHit,shaftCreatureCanEnter,syncShaftCreatureFloor,registerShaftGrid,unregisterShaftGrid:scope=>ruin?.shaftGrids?.delete(scope),setLevelRelativeSupport:on=>{if(ruin)ruin.levelRelativeSupport=on!==false;return !!ruin?.levelRelativeSupport;},getGroundSupportYAt,acceptFreeJumpLanding,setMechanismTarget,lockMechanism,unlockMechanism,mechanismInfo,syncPlayerPresentationHeight:syncRuinPresentationHeight,setPresentationSink,shaftBodyBlocksAt,shaftBodyBlocksAtFeet,flightClear,getState:()=>ruin?{mapId:MAP_ID,storyVault:ruin.storyVault ? {footprints:ruin.storyVaultFootprintCount,doorBlocks:false,puzzles:0,decalReady:ruin.storyVaultDecalReady,decalError:ruin.storyVaultDecalError||null} : null,seed:ruin.seed,theme:ruin.theme,tier:ruin.tier||null,specialBoss:ruin.specialBoss,ruinName:ruin.ruinName,hachutu:!!ruin.hachutu,shaftHub:!!ruin.shaftHub,singleRoomTrial:ruin.singleRoomTrial||null,noLoot:ruin.noLoot===true,shaftConnection:ruin.shaftConnection||null, // The mobile debug snapshot reports the laboratory's chosen puzzle and reward policy.shaftLayerRuntime:ruin.shaftLayerRuntime?.getState?.()||null,
+    getGenerationProgress:()=>({phase:generationPhase,elapsedS:+((performance.now()-generationStartedMs)/1000).toFixed(1),attempts:lastGenerationAudit?.attempts?.length||0}),getDarknessSettings,setDebugBadgePart,getOcclusionMeshes:()=>ruin?.occlusionMeshes||null,setPlayerWorldPoint,getPlayerSupportY,getPlayerGroundSupportY,shaftSegmentHit,shaftCreatureCanEnter,syncShaftCreatureFloor,registerShaftGrid,unregisterShaftGrid:scope=>ruin?.shaftGrids?.delete(scope),setLevelRelativeSupport:on=>{if(ruin)ruin.levelRelativeSupport=on!==false;return !!ruin?.levelRelativeSupport;},getGroundSupportYAt,acceptFreeJumpLanding,setMechanismTarget,lockMechanism,unlockMechanism,mechanismInfo,syncPlayerPresentationHeight:syncRuinPresentationHeight,setPresentationSink,shaftBodyBlocksAt,shaftBodyBlocksAtFeet,flightClear,flightLandingY,getState:()=>ruin?{mapId:MAP_ID,storyVault:ruin.storyVault ? {footprints:ruin.storyVaultFootprintCount,doorBlocks:false,puzzles:0,decalReady:ruin.storyVaultDecalReady,decalError:ruin.storyVaultDecalError||null} : null,seed:ruin.seed,theme:ruin.theme,tier:ruin.tier||null,specialBoss:ruin.specialBoss,ruinName:ruin.ruinName,hachutu:!!ruin.hachutu,shaftHub:!!ruin.shaftHub,singleRoomTrial:ruin.singleRoomTrial||null,noLoot:ruin.noLoot===true,shaftConnection:ruin.shaftConnection||null, // The mobile debug snapshot reports the laboratory's chosen puzzle and reward policy.shaftLayerRuntime:ruin.shaftLayerRuntime?.getState?.()||null,
     nativeV50Runtime:ruin.nativeV50Runtime?.getState?.()||null,
     checkpointTravel:ruin.checkpointRuntime?.getState?.()||null,
     floorShellRepair:ruin.floorShellRepair?.count||0, // Visible supported cells after intentionally floorless puzzle areas have been cut out.

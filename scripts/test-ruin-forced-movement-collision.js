@@ -9,7 +9,7 @@ const start=runtime.indexOf('  const SHAFT_BODY_HEIGHT =');
 const end=runtime.indexOf('  function shaftCreatureCanEnter(',start);
 assert(start>=0&&end>start,'the runtime voxel/body and flight helpers must exist');
 const collisionCode=runtime.slice(start,end); // Reuses actual functions without starting the browser-only game runtime.
-const makeCollision=new Function('ruin','deps','window','MAP_ID',collisionCode+'\nreturn {shaftBodyBlocksAt,shaftVoxelBlocksAt,flightClear};');
+const makeCollision=new Function('ruin','deps','window','MAP_ID',collisionCode+'\nreturn {shaftBodyBlocksAt,shaftVoxelBlocksAt,flightClear,flightLandingY};');
 const TILE=64; // Game pixels per world tile in these forced movement fixtures.
 const blocks=new Set(['5,2,0','5,2,1','5,2,2','5,2,3','5,2,5']); // A wing border wall with one upper-story cell.
 const grid={
@@ -38,6 +38,21 @@ assert(collision.flightClear(4,1.5,2.5,6,1.5,2.5),'opened stone permits flight i
 scope.RuinJumpShaft={flightBlockedAt:(x,z,radius,y)=>x>=5&&x<=5.5&&z===2.5&&y>=2.5&&y<=3}; // A solid raised slab crossed by this bird.
 assert(!collision.flightClear(4,2.7,2.5,6,2.7,2.5),'Skeeri cannot fly through a jump-shaft slab');
 delete scope.RuinJumpShaft;
+const deck=new Set(['3,2','4,2']),roof=new Set(['3,2','4,2','5,2']); // One intentional floorless rope-pit cell, still roofed.
+ruin.shaftGrids.get('wing').flightShell={floorY:1,ceilingY:4.6,floorCells:deck,ceilingCells:roof};
+assert(!collision.flightClear(3.5,2,2.5,3.5,0,2.5),'wing floor stops downward flight');
+assert(!collision.flightClear(3.5,0,2.5,3.5,2,2.5),'wing floor stops upward flight');
+assert(!collision.flightClear(3.5,3,2.5,3.5,6,2.5),'wing ceiling stops upward flight');
+assert(!collision.flightClear(5.5,6,2.5,5.5,3,2.5),'rope-pit room retains its ceiling');
+assert(collision.flightClear(5.5,2,2.5,5.5,0,2.5),'deliberate rope pit has no fictitious floor');
+assert(collision.flightClear(3.5,2,2.5,4.5,2,2.5),'room interior remains flyable');
+assert.equal(collision.flightLandingY(3.5,2.5,3),1,'fall lands on the deck, not the roof overhead');
+assert.equal(collision.flightLandingY(3.5,2.5,6),4.6,'fall from outside stops on the roof');
+assert.equal(collision.flightLandingY(5.5,2.5,3),null,'no landing plane inside the actual rope pit');
+scope.DynamicSurfaces={sampleSupport:(_x,_z,{maxY})=>({y:maxY>=3?3:0})};
+assert.equal(collision.flightLandingY(3.5,2.5,3.5),3,'a real raised platform wins over the lower deck');
+delete scope.DynamicSurfaces;
+delete ruin.shaftGrids.get('wing').flightShell;
 assert(!collision.shaftBodyBlocksAt(5.5,2.5,.2,1),'opened stone permits player motion immediately');
 const duplicateWall={...grid,isSolid:(c,r,l)=>c===5&&r===2&&l===1}; // An uncarved wing allocation overlaps the real open hub portal.
 ruin.shaftGrids=new Map([
