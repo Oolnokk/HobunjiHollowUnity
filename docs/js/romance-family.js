@@ -75,7 +75,8 @@
   const BABY_OBSERVATION_XP_RATE = 0.01; // Share of actual player skill XP while back-stowed.
   let unsubscribeObservationXp = null; // One subscription across family reinitialization.
   let lastUsefulnessPopup = null; // Latest attempted award, exposed through the existing family mobile diagnostics.
-  const CARRY_RAPPORT_MINUTES = 15; // One Rapport point per this many naturally elapsed game minutes, in either carry slot.
+  const CARRY_RAPPORT_MINUTES = 9; // Naturally elapsed game minutes between carry rapport awards, in either slot.
+  const CARRY_RAPPORT_POINTS = 5; // Twenty awards fill the 100-point daily bar in three game hours.
   const MAX_CARRY_CLOCK_STEP = 5; // Reject clock skips and long suspended ticks rather than granting unobserved care.
   const carryRapport = new Map(); // At most two live child sessions; transient and independent of the arms/back pose.
   let lastCarryMinute = null; // Shared clock sample for both slots.
@@ -104,9 +105,9 @@
     session.minutes += elapsed;
     if (session.minutes + 1e-8 < CARRY_RAPPORT_MINUTES) return false;
     if (phaseOf(session.child) === 'child') { carryRapport.delete(id); return false; }
-    const points = Math.floor((session.minutes + 1e-8) / CARRY_RAPPORT_MINUTES); // Avoid a late tick due solely to floating-point clock rounding.
-    session.minutes = Math.max(0, session.minutes - points * CARRY_RAPPORT_MINUTES);
-    const applied = Number(rapport.adjust(id, points, 'carry_family_child')) || 0;
+    const intervals = Math.floor((session.minutes + 1e-8) / CARRY_RAPPORT_MINUTES); // Avoid a late tick due solely to floating-point clock rounding.
+    session.minutes = Math.max(0, session.minutes - intervals * CARRY_RAPPORT_MINUTES);
+    const applied = Number(rapport.adjust(id, intervals * CARRY_RAPPORT_POINTS, 'carry_family_child')) || 0;
     if (applied <= 0) return false; // Central relationship authority clamps the daily cap; no extra save at cap.
     lastCarryRapportGain = { id, amount: applied };
     return true;
@@ -1278,7 +1279,7 @@
       pendingBaby: !!fam.pendingBaby, // Mobile diagnostics reveal a naming prompt waiting to resume after reload.
       spouseUsefulness: R?.getSpouse?.()?.npcId ? usefulnessInfo(R.getSpouse().npcId) : null,
       lastUsefulnessPopup,
-      carryRapport: { minutesPerPoint: CARRY_RAPPORT_MINUTES, lastGain: lastCarryRapportGain, active: [...carryRapport].map(([id, session]) => ({ id, minutes: session.minutes })) },
+      carryRapport: { minutesPerPoint: CARRY_RAPPORT_MINUTES / CARRY_RAPPORT_POINTS, minutesPerAward: CARRY_RAPPORT_MINUTES, pointsPerAward: CARRY_RAPPORT_POINTS, lastGain: lastCarryRapportGain, active: [...carryRapport].map(([id, session]) => ({ id, minutes: session.minutes })) },
       babyFollow: window.FamilyBabyFollow?.snapshot?.() || null,
       babyCare: window.FamilyBabyCare?.snapshot?.() || [], // Mobile debug rows show arms/back/basket and current shift.
       babyBurdens: window.FamilyBabyBurdens?.snapshot?.() || null, // Mobile shows proxy geometry, reverse-art policy and parent scene without devtools.

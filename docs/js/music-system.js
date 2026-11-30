@@ -1352,7 +1352,7 @@
       }
     }
 
-    const lichFight=lichFightMusicRequested(currentArea); // Live fight overrides mechanical silence.
+    const lichFight=lichFightMusicRequested(currentArea); // The lich reveal and fight override mechanical silence.
     if (!lichFight && (ruinVaultSilencesAmbient(currentArea) || ruinShaftSilencesAmbient(currentArea))) {
       const shaftRhythm = ruinShaftSilencesAmbient(currentArea); // Selects the longer musical fade only for the automatic shaft.
       const reason = shaftRhythm ? 'automatic shaft rhythm' : 'Great Door unlocked';
@@ -1410,7 +1410,7 @@
       const bossUrl='assets/audio/music/bgm/bgm_lichfight.m4a'; // User-authored replacement, with existing failed-URL fallback.
       const combatTracks = lichFight && !audioUrlFailed(bossUrl) ? [{url:bossUrl,loop:true,lichFight:true}]
         : (audioCfg.combatBgm || []).filter(t => t?.url && isAudioEntryEligible(t, currentArea) && !audioUrlFailed(t.url)).map(t=>lichFight?{...t,lichFight:true}:t);
-      if (!_ambientCueState.currentCombatBgm && combatTracks.length && performance.now() >= _ambientCueState.blockUntil) {
+      if (!_ambientCueState.currentCombatBgm && combatTracks.length && (lichFight || performance.now() >= _ambientCueState.blockUntil)) { // The reveal is a timed music cue; do not postpone it behind the normal exploration fade barrier.
         const track = combatTracks[Math.floor(Math.random() * combatTracks.length)];
         const fade = musicFadeConfig();
         const baseVol = Math.max(0, Math.min(1, Number(audioCfg.bgmVolume ?? 0.48)));

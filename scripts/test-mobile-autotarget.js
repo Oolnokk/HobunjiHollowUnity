@@ -24,6 +24,7 @@ desktop.setAutoTargetEnabled(true);
 assert.equal(desktop.isAutoTargetEnabled(), false, 'desktop cannot enable assist');
 
 const targetContext = { isDesktop:false,enabled:true,window:{Combat:{input:{autoTargetAvailable:true,isAutoTargetEnabled:()=>targetContext.enabled},attackAlignmentStep:(p,c,dt,o)=>({eligible:Math.abs(Math.atan2(c.y-p.y,c.x-p.x)-o.facing)<=o.halfConeRad,deltaRad:Math.atan2(c.y-p.y,c.x-p.x)-o.facing})},RangedWeapons:{playerLockRangePx:()=>100}},heldMode:'tool',activeTool:'ranged',equipmentSlots:{weapon:'sword',ranged:'bow'},TILE:10,combatConfig:()=>({autoTargetRangeTiles:4}),player:{x:0,y:0},currentArea:'farm',hostileObjects:[],manualAutoTarget:null,meleeAttackTargetLock:null,mobileArchCombatAim:null,currentMeleeAimAngle:()=>0,angleDiff:(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b)),invalidateAutoTargetCache(){} }; // Executes the shared selector against changing actor state.
+{ const cycle = {}; vm.runInNewContext(fs.readFileSync('docs/js/auto-target-cycle.js', 'utf8'), { window: cycle }); targetContext.window.AutoTargetCycle = cycle.AutoTargetCycle; } // The real ordering helper game.js loads first.
 vm.createContext(targetContext);
 function load(start,end) { vm.runInContext(game.slice(game.indexOf(start),game.indexOf(end,game.indexOf(start))),targetContext); }
 load('      function mobileAutoTargetEnabled()', '      const mobileAutoTargetView');
@@ -81,7 +82,7 @@ const leftTarget={id:'left-cycle',health:10,x:-20,y:20,areaId:'farm',state:'idle
 const middleTarget={id:'middle-cycle',health:10,x:0,y:20,areaId:'farm',state:'idle'}; // Selected target before player cycling.
 const rightTarget={id:'right-cycle',health:10,x:20,y:20,areaId:'farm',state:'chase'}; // Actual pursuing enemy eligible to inherit a fallen lock.
 targetContext.activeCameraAzimuthRad=()=>0;
-targetContext.hostileObjects=[leftTarget,middleTarget,rightTarget];
+targetContext.hostileObjects=new Set([leftTarget,middleTarget,rightTarget]); // game.js holds hostiles in a Set; an array fixture hid "hostileObjects.filter is not a function".
 targetContext.manualAutoTarget=middleTarget;
 assert.equal(targetContext.cycleAutoTarget(1),true,'right selects the next visible target');
 assert.equal(targetContext.manualAutoTarget,rightTarget);

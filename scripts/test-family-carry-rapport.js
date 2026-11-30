@@ -43,50 +43,50 @@ assert.equal(clockReads, 0, 'no carry means no clock work');
 arms = { kind: 'crate', id: 'family_baby_baby' }; pulse();
 assert.equal(clockReads, 0, 'ordinary burdens do not qualify');
 arms = carry('baby'); pulse();
-advance(7);
-back = arms; arms = null; pulse(); advance(8);
-assert.equal(gain('baby'), 1, 'swapping arms to back preserves elapsed care');
+advance(4);
+back = arms; arms = null; pulse(); advance(5);
+assert.equal(gain('baby'), 5, 'swapping arms to back preserves elapsed care');
 assert.equal(saves, 1);
-arms = carry('toddler'); pulse(); advance(15);
-assert.equal(gain('baby'), 2);
-assert.equal(gain('toddler'), 1, 'both distinct child slots receive credit');
+arms = carry('toddler'); pulse(); advance(9);
+assert.equal(gain('baby'), 10);
+assert.equal(gain('toddler'), 5, 'both distinct child slots receive credit');
 assert.equal(saves, 2, 'simultaneous awards schedule one save');
-arms = back; pulse(); advance(15);
-assert.equal(gain('baby'), 3, 'same ID cannot receive double credit');
-assert.equal(gain('toddler'), 1, 'dropped child ceases to earn');
+arms = back; pulse(); advance(9);
+assert.equal(gain('baby'), 15, 'same ID cannot receive double credit');
+assert.equal(gain('toddler'), 5, 'dropped child ceases to earn');
 arms = null; back = null; pulse(); advance(40);
-assert.equal(gain('baby'), 3);
-arms = carry('baby'); pulse(); advance(14);
-assert.equal(gain('baby'), 3, 'pickup does not retroactively credit the gap');
-advance(1); assert.equal(gain('baby'), 4);
-advance(15); pulse(); pulse();
-assert.equal(gain('baby'), 5, 'stationary clock does not accrue');
+assert.equal(gain('baby'), 15);
+arms = carry('baby'); pulse(); advance(8);
+assert.equal(gain('baby'), 15, 'pickup does not retroactively credit the gap');
+advance(1); assert.equal(gain('baby'), 20);
+advance(9); pulse(); pulse();
+assert.equal(gain('baby'), 25, 'stationary clock does not accrue');
 minute += 480; pulse();
-assert.equal(gain('baby'), 5, 'large clock jump is not care');
+assert.equal(gain('baby'), 25, 'large clock jump is not care');
 skipping = true; advance(30);
-skipping = false; pulse(); advance(15);
-assert.equal(gain('baby'), 6, 'animated wait/sleep does not grant rapport');
+skipping = false; pulse(); advance(9);
+assert.equal(gain('baby'), 30, 'animated wait/sleep does not grant rapport');
 gains.set('baby', 100); const before = saves;
-advance(15); assert.equal(saves, before, 'capped awards do not save');
-gains.set('baby', 0); advance(15); assert.equal(gain('baby'), 1, 'can accrue after daily cap resets');
+advance(9); assert.equal(saves, before, 'capped awards do not save');
+gains.set('baby', 0); advance(9); assert.equal(gain('baby'), 5, 'can accrue after daily cap resets');
 arms = carry('older'); pulse(); const beforeOlder = attempts; advance(30);
 assert.equal(attempts, beforeOlder, 'older children never qualify');
-arms = carry('toddler'); pulse(); advance(10); day = 200; advance(10);
-assert.equal(gain('toddler'), 1, 'growth retires a still-carried child before award');
-day = 30; arms = carry('baby'); pulse(); advance(14);
+arms = carry('toddler'); pulse(); advance(4); day = 200; advance(5);
+assert.equal(gain('toddler'), 5, 'growth retires a still-carried child before award');
+day = 30; arms = carry('baby'); pulse(); advance(8);
 R.restore({ children }); pulse(); advance(1);
-assert.equal(gain('baby'), 1, 'restored family cannot inherit transient care progress');
+assert.equal(gain('baby'), 5, 'restored family cannot inherit transient care progress');
 assert.equal(R.snapshot().carryRapport.lastGain, null, 'mobile diagnostics clear on restore');
-advance(13); // 14 minutes since the fresh session.
+advance(7); // 8 minutes since the fresh session.
 R.resetCarryRapportFor('baby'); pulse(); advance(1);
-assert.equal(gain('baby'), 1, 'a real release/pickup between polls cannot reuse prior progress');
-back = carry('toddler'); pulse(); advance(13);
+assert.equal(gain('baby'), 5, 'a real release/pickup between polls cannot reuse prior progress');
+back = carry('toddler'); pulse(); advance(7);
 R.resetCarryRapportFor('baby'); pulse(); advance(2);
-assert.equal(gain('toddler'), 2, 'resetting one carry slot preserves the other');
+assert.equal(gain('toddler'), 10, 'resetting one carry slot preserves the other');
 initialized = false; advance(30);
-initialized = true; pulse(); advance(14);
-assert.equal(gain('baby'), 1, 'uninitialized clock cannot produce carry credit');
-advance(1); assert.equal(gain('baby'), 2);
+initialized = true; pulse(); advance(8);
+assert.equal(gain('baby'), 5, 'uninitialized clock cannot produce carry credit');
+advance(1); assert.equal(gain('baby'), 10);
 const graph = window.SCRATCHBONES_CONFIG.game.socialRelationships.relationships;
 const initialEdge = graph[0];
 R._test.syncChildFriendships();
@@ -98,11 +98,14 @@ const nextGraph = [];
 window.SCRATCHBONES_CONFIG.game.socialRelationships.relationships = nextGraph;
 R._test.syncChildFriendships();
 assert.equal(nextGraph.length, children.length, 'a replacement graph is populated even with unchanged IDs');
+assert.equal(R.snapshot().carryRapport.minutesPerAward, 9);
+assert.equal(R.snapshot().carryRapport.pointsPerAward, 5);
+assert.equal(R.snapshot().carryRapport.minutesPerPoint, 1.8);
 console.log('Passive child carry rapport: slot swap, two children, no idle work, drop, skips, cap, growth and restore passed');
 
 // Integration: use the production Rapport bridge and the public family tick.
 {
-  let rawMinute = 30 * 1440 + 18 * 60 - 15; // Raw day begins at 06:00; civil midnight is 18 hours later.
+  let rawMinute = 30 * 1440 + 18 * 60 - 9; // Raw day begins at 06:00; civil midnight is 18 hours later.
   let slot = carry('infant'), realSaves = 0;
   const records = new Map();
   const realWindow = {
@@ -135,12 +138,23 @@ console.log('Passive child carry rapport: slot swap, two children, no idle work,
   family.restore({ children: [{ id: 'infant', bornRawDay: 29 }] });
   rapport.adjust('infant', 100, 'test_daily_cap');
   family.tick();
-  for (let i = 0; i < 30; i++) { rawMinute += .5; family.tick(); }
-  assert.equal(rapport.get('infant'), 1, 'real civil midnight resets the cap and accepts the next batched care award');
+  for (let i = 0; i < 18; i++) { rawMinute += .5; family.tick(); }
+  assert.equal(rapport.get('infant'), 5, 'real civil midnight resets the cap and accepts the next batched care award');
   assert.equal(records.get('infant').favor, 10, 'actual Rapport bridge converts the previous day into Favor');
   assert.equal(records.get('infant').memory.filter(event => event.reason === 'carry_family_child').length, 1);
   assert.equal(realSaves, 1, 'public family tick saves the successful real relationship award');
   slot = null; rawMinute += 1; family.tick();
-  for (let i = 0; i < 30; i++) { rawMinute += .5; family.tick(); }
-  assert.equal(rapport.get('infant'), 1, 'real tick never awards when the child is no longer held');
+  for (let i = 0; i < 18; i++) { rawMinute += .5; family.tick(); }
+  assert.equal(rapport.get('infant'), 5, 'real tick never awards when the child is no longer held');
+
+  rapport.adjust('infant', -5, 'test_reset');
+  slot = carry('infant'); family.tick();
+  for (let i = 0; i < 359; i++) { rawMinute += .5; family.tick(); }
+  assert.equal(rapport.get('infant'), 95, 'below the cap until three full natural game hours');
+  rawMinute += .5; family.tick();
+  assert.equal(rapport.get('infant'), 100, 'three natural game hours fill the real daily Rapport bar exactly');
+  const savesAtCap = realSaves;
+  for (let i = 0; i < 18; i++) { rawMinute += .5; family.tick(); }
+  assert.equal(rapport.get('infant'), 100, 'continued carry respects the daily cap');
+  assert.equal(realSaves, savesAtCap, 'no extra member save after reaching the cap');
 }

@@ -77,6 +77,21 @@
             const style = Number(entry.styleAndLayoutStart);
             detail.blockingMs = round(Number(entry.blockingDuration)||0);
             detail.styleToEndMs = style > 0 && style >= start && style <= start+duration ? round(start+duration-style) : null;
+            // Where the frame went: before rendering began (tasks, GC, uploads) vs the rendering phase (rAF callbacks incl. the
+            // game loop, style/layout, paint and presenting the canvas), and how much of it any script owned. A long frame with
+            // little script time and a long render phase points at presentation/GPU back-pressure; a long pre-render with no
+            // script points at GC or other browser tasks.
+            const render = Number(entry.renderStart);
+            const hasRender = render > 0 && render >= start && render <= start+duration;
+            const scriptMs = Array.from(entry.scripts || []).reduce((sum, script) => sum + (Number(script.duration) || 0), 0);
+            detail.preRenderMs = hasRender ? round(render-start) : null;
+            detail.renderPhaseMs = hasRender ? round(start+duration-render) : null;
+            detail.scriptMs = round(scriptMs);
+            detail.unattributedMs = round(Math.max(0, duration-scriptMs));
+            summary.preRenderMs = round((summary.preRenderMs || 0) + (hasRender ? render-start : 0));
+            summary.renderPhaseMs = round((summary.renderPhaseMs || 0) + (hasRender ? start+duration-render : 0));
+            summary.scriptMs = round((summary.scriptMs || 0) + scriptMs);
+            summary.unattributedMs = round((summary.unattributedMs || 0) + Math.max(0, duration-scriptMs));
             detail.scripts = Array.from(entry.scripts || []).sort((a,b)=>(Number(b.duration)||0)-(Number(a.duration)||0)).slice(0,5)
               .map(script=>({source:shortSource(script.sourceURL),functionName:String(script.sourceFunctionName||'').slice(0,100),
                 invokerType:String(script.invokerType||'').slice(0,80),durationMs:round(Number(script.duration)||0),
