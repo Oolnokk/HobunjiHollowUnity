@@ -254,6 +254,44 @@
     return { ...darknessSettings };
   }
 
+  function bindDungeonMistControls(panel){
+    const fog=window.CloudForestFog;
+    if(!panel||!fog?.getDungeonMistProfile)return;
+    const theme=panel.querySelector('[data-mist-theme]'); // Controls select an independent tradition profile.
+    const sliders=[...panel.querySelectorAll('[data-mist-field]')];
+    const render=()=>{
+      const p=fog.getDungeonMistProfile(theme.value);
+      for(const input of sliders){
+        const key=input.dataset.mistField;
+        const value=key.startsWith('opacity')?p.opacity[Number(key.slice(7))]*100:key==='h'?p.h:p[key]*100;
+        if(key.startsWith('opacity'))input.max=theme.value==='kanthic'?'100':'45'; // Every position on the slider changes the actual mist.
+        input.value=String(Math.round(value));input.nextElementSibling.textContent=input.value+(key==='h'?'°':'%');
+      }
+    };
+    const commit=()=>{
+      if(!devModeEnabled())return;
+      const p=fog.getDungeonMistProfile(theme.value);
+      for(const input of sliders){
+        const key=input.dataset.mistField,value=Number(input.value);
+        if(key.startsWith('opacity'))p.opacity[Number(key.slice(7))]=value/100;
+        else p[key]=key==='h'?value:value/100;
+      }
+      fog.setDungeonMistProfile(theme.value,p);
+      render();
+    };
+    theme.addEventListener('change',render);
+    for(const input of sliders)input.addEventListener('input',commit);
+    panel.querySelector('[data-mist-reset]').addEventListener('click',()=>{if(devModeEnabled()){fog.resetDungeonMistProfile(theme.value);render();}});
+    panel.querySelector('[data-mist-export]').addEventListener('click',()=>{
+      if(!devModeEnabled())return;
+      const url=URL.createObjectURL(new Blob([JSON.stringify(fog.exportDungeonMistProfiles(),null,2)+'\n'],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download='dungeon-mist-profiles.json';document.body.appendChild(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    });
+    panel.addEventListener('toggle',()=>{if(panel.open){const active=window.DevRandomRuinLichThemes?.activeTheme?.();if([...theme.options].some(o=>o.value===active))theme.value=active;render();}});
+    render();
+  }
+
   function bindDarknessControls(row) {
     if (!row || row.dataset.bound === '1') return;
     row.dataset.bound = '1';
@@ -1794,6 +1832,7 @@
     if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return undefined;
     const source=actor?.shaftSupportY??actor?.surfaceYOverride?.()??actor?.supportY;
     const ref=Number.isFinite(Number(source))&&source!==null?Number(source):0; // Actor's own elevation selects between superimposed stories.
+    if(Number.isFinite(DS.pointInPit?.(x,z,0,ref)?.record?.storyY))return null; // Do not let implicit voxel bedrock bridge a rope-wing opening.
     const grid=shaftAt(x,z,ref); // No stacked floor here means ordinary movement owns this tile.
     if(!grid)return undefined;
     const col=grid.xToCol(x),row=grid.zToRow(z),level=grid.yToLevel(ref+1e-5);
@@ -1943,7 +1982,7 @@
   function positionInfo(px,py,refY=null){const x=px/deps.TILE,z=py/deps.TILE;
     // Rooms with stacked floors (shaft hubs, js/shaft-hub.js) sample relative to where the player stands: the highest surface in a fixed band would be the balcony overhead, so the floor under it could never be walked. Ordinary ruins keep the fixed band.
     const relative=Number.isFinite(refY)?DS.sampleSupport(x,z,{minY:refY-8,maxY:refY+MAX_STEP_HEIGHT+.02,pad:.02}):null;
-    return{x,z,pit:DS.pointInPit(x,z,PLAYER_RADIUS*.25),support:relative||DS.sampleSupport(x,z,{minY:-4,maxY:5,pad:.02})};} // Horizontal collision is already resolved by the ordinary registered interior grid; this helper owns only ruin-specific vertical support/pit state.
+    return{x,z,pit:DS.pointInPit(x,z,PLAYER_RADIUS*.25,Number.isFinite(refY)?refY:0),support:relative||DS.sampleSupport(x,z,{minY:-4,maxY:5,pad:.02})};} // Horizontal collision is already resolved by the ordinary registered interior grid; this helper owns only ruin-specific vertical support/pit state.
   // Jump-platform shafts: a fall is survivable. Short drops are free; longer ones
   // cost Health (never lethal) and Footing, with a camera kick.
   function applyShaftFallDamage(drop,runtime){
@@ -2118,7 +2157,7 @@
     // DynamicSurfaces support, so test its height-aware fatal pit FIRST.
     // Rope flight/attached motion returns above and is handled exclusively by
     // the native V50 rope engine until a landing or failed catch occurs.
-    if(window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(x,z)){
+    if(window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(x,z)||Number.isFinite(DS.pointInPit?.(x,z,0,ruin.supportY)?.record?.storyY)){
       if(window.DevRandomRuinSimplePuzzles.instantRopeChainDeath?.()===true)return;
       return; // Never allow ordinary footing damage/downed state inside a floorless rope abyss.
     }
@@ -2473,6 +2512,13 @@
     darknessRow.innerHTML='<div class="settings-label"><div class="settings-name">Test Ruin Darkness</div><div class="settings-desc">Lich-themed darkness is always active. Enable the severity override for easier puzzle inspection.</div></div><div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 12px"><label style="display:flex;align-items:center;gap:6px"><input id="devRandomRuinDarknessEnabled" type="checkbox"><span>Darkness</span></label><label style="display:flex;align-items:center;gap:6px"><span>Severity</span><input id="devRandomRuinDarknessSeverity" type="range" min="0" max="100" step="1" value="100" style="width:min(180px,32vw)"><output id="devRandomRuinDarknessSeverityValue">100%</output></label></div>';
     optionsRow.insertAdjacentElement('afterend',darknessRow);
     bindDarknessControls(darknessRow);
+    const mistRow=document.createElement('div'); // Dev-only, mobile-friendly live mist tuning and JSON export.
+    mistRow.className='settings-row';mistRow.setAttribute('data-dev-only','');mistRow.style.display='block';
+    const mistFields=[['opacity0','Inner opacity',100],['opacity1','Middle opacity',100],['opacity2','Outer opacity',100],['h','Hue',360],['s','Saturation',100],['v','Value',100]];
+    const mistMarkup=mistFields.map(([key,label,max])=>`<label style="display:grid;grid-template-columns:minmax(86px,1fr) minmax(80px,2fr) 45px;gap:8px;align-items:center;min-height:32px"><span>${label}</span><input aria-label="${label}" data-mist-field="${key}" type="range" min="0" max="${max}" step="1" style="width:100%"><output></output></label>`).join('');
+    mistRow.innerHTML=`<details id="devDungeonMistControls"><summary class="settings-name">Dungeon Mist — Opacity &amp; HSV</summary><div class="settings-desc">Live preview per tradition. Ordinary ruins cap effective ring opacity at 45%. Ordinary ruin rings are independent of the outdoor fog sliders. Changes last for this session; export JSON to keep them.</div><label>Tradition <select data-mist-theme><option value="hronal">Hronal</option><option value="tothal">Tothal</option><option value="kanthic">Kanthic</option><option value="other">Other</option></select></label>${mistMarkup}<div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="settings-small-btn" data-mist-reset>Reset tradition</button><button type="button" class="settings-small-btn" data-mist-export>Export JSON</button></div></details>`;
+    darknessRow.insertAdjacentElement('afterend',mistRow);
+    bindDungeonMistControls(mistRow.querySelector('#devDungeonMistControls'));
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',installSettingsButton,{once:true});else installSettingsButton();
 

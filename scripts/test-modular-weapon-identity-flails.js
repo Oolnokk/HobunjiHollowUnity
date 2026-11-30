@@ -176,6 +176,26 @@ assert.equal(api.attachmentRig(config.shafts['grapple-flail'],config.heads['fish
 assert.equal(shaftOwner.flail.head.layers.length, 1);
 assert.equal(shaftOwner.flail.head.layers[0].sprite, config.heads['fishing-mace'].sprite);
 assert.equal(shaftOwner.flail.head.anchorLayer, 'modular-head');
+assert.equal(shaftOwner.flail.head.groundRestAngleDeg,30,'fishing mace defaults to 30 degrees');
+for (const head of ['pick-shovel-pick','pickshovel-scoop','porakaneki-greatclub','warhammer','work-hammer','bshuakauitl']) {
+  assert.equal(api.flailRecipe('grapple-flail',head).flail.head.groundRestAngleDeg,30,head+' rests as a bludgeon');
+}
+assert.equal(api.flailRecipe('grapple-flail','dagger').flail.head.groundRestAngleDeg,5);
+const restDraft=plain(api.getConfig()); // Same validated save/import path used by the editor.
+restDraft.shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg=12.5;
+api.replace(restDraft);
+assert.equal(api.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg,12.5);
+assert.equal(api.getConfig().shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg,12.5);
+restDraft.shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg=0;
+api.replace(restDraft);
+assert.equal(api.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg,0);
+restDraft.shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg='inherit';
+api.replace(restDraft);
+assert.equal(api.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg,30);
+restDraft.shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg=91;
+api.replace(restDraft);
+assert.equal(api.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg,30);
+api.replace(plain(config));
 assert.deepEqual(plain(shaftOwner.flail.head.anchor), plain(config.heads['fishing-mace'].mount.end),
   'shaft-owned flail hangs a sleeve head at its original END without changing the rigid head arrow');
 assert.equal(shaftOwner.flail.head.anchorSpace, 'layer',
@@ -187,6 +207,7 @@ assert.deepEqual(plain(api.flailRecipe('grapple-flail','war-cleaver').flail.head
 assert.equal(shaftOwner.sprite, config.shafts['grapple-flail'].sprite);
 const headOwner = api.flailRecipe('fishing-mace', 'grapple-flail'); // Head-owned rope reattaches original multilayer head to a different shaft.
 assert(headOwner?.flail);
+assert.equal(headOwner.flail.head.groundRestAngleDeg,original.flail.head.groundRestAngleDeg,'dedicated grapple head keeps its authored angle');
 assert.equal(headOwner.flail.head.layers.length, original.flail.head.layers.length,
   'a multi-layer flexible head retains its full authored back/front render ordering');
 assert.deepEqual(plain(headOwner.flail.haftAnchor), plain(config.shafts['fishing-mace'].mounts.find(m => m.type === 'rope').start),

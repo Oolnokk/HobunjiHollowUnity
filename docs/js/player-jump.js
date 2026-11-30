@@ -27,13 +27,13 @@
   function groundAt(x, z, maxSupportY = Infinity) {
     const tile = tileAt(x, z);
     if (!tile || tile.incline || tile.mapBoundary || deps.isSolid?.(tile.type) || window.MapBoundaryGuard?.isBoundaryTile?.(tile)) return null;
-    if (['void', 'pit'].includes(String(tile.type).toLowerCase()) || window.DynamicSurfaces?.pointInPit?.(x, z)) return null; // An authored death pit is never a jump landing floor.
+    if (['void', 'pit'].includes(String(tile.type).toLowerCase())) return null; // An authored death pit is never a jump landing floor.
     const area = deps.getCurrentArea();
     const surface = window.AreaFootprintBlockers?.surfaceYAt?.(area, x, z);
     const continuous = deps.worldSurfaceY?.(x * deps.TILE, z * deps.TILE); // The same smooth farm/town/zone ground used by ordinary physical walking.
     const baseY = Number.isFinite(surface) ? surface
       : Number.isFinite(continuous) ? continuous : deps.tileSurfaceYInArea?.(tile, area);
-    if (!Number.isFinite(baseY)) return null;
+    if (!Number.isFinite(baseY)||window.DynamicSurfaces?.pointInPit?.(x,z,0,baseY)) return null;
     const groundY = window.HobunjiWalkableElevation?.worldSurfaceTopAt?.(x, z, baseY, area, maxSupportY) ?? baseY; // Ignore raised decks that are still overhead.
     return window.DynamicSurfaces?.samplePressurePlate?.(area, x, z, groundY, Math.min(maxSupportY, groundY + CONFIG.maxStepUp))?.y ?? groundY; // Only a local step belongs to ordinary ground; elevated plates remain independent dynamic supports.
   }
@@ -621,7 +621,7 @@
         && !highestSupport(px, pz, state.feetY - CONFIG.landingTolerance)) {
         const instantPit = window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(px, pz);
         const fatalPit = instantPit || window.DevHachutuRuin?.isDeadlyPit?.(px, pz)
-          || window.DynamicSurfaces?.pointInPit?.(px, pz);
+          || window.DynamicSurfaces?.pointInPit?.(px, pz, 0, state.launchGround);
         if (fatalPit && ((instantPit && window.DevRandomRuinSimplePuzzles?.instantRopeChainDeath?.() === true)
           || window.PlayerDowned?.dieImmediately?.('jump-abyss') === true)) {
           reset(player, 'fatal abyss landing');

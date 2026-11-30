@@ -60,7 +60,8 @@
   const VAULT_PITCH_RESPONSE = 24; // Exponential grounded recovery, per second.
   const MANUAL_VAULT_DURATION_S = 0.12; // All earned ranges complete the launch burst in the same window, not the landing.
   const VAULT_GRAVITY = 12; // World-height units/s² during the free descent.
-  const VAULT_DRIFT_TIME_S = 2.4; // A modest range-scaled forward carry after the burst, independent of ground throttle.
+  const VAULT_DRIFT_TIME_S = 2.4; // Distance-to-release horizontal velocity conversion, independent of ground throttle.
+  const VAULT_RELEASE_TANGENT_RATIO = 0.65; // Forward upswing tangent: longer vaults carry more upward momentum.
   const MOUNT_PLAYER_RUN_RATIO = 1.1; // Baseline is the current full-input player run speed +10%, before stable perks and temporary boosts.
   const BOOST_SPEED_RATIO = 1.42; // Temporary peak-speed multiplier relative to the inherited player-running mount baseline.
   const MOUNT_COAST_DECEL_RATIO = 0.25; // Passive slowdown after wheat/combat acceleration, without weakening deliberate braking or collision stops.
@@ -275,6 +276,7 @@
     mountedWindupSpentFraction = 0;
     ridingDebug.coasting = false; // A newly summoned mount must never inherit the previous rider's momentum diagnostic.
     ridingDebug.braking = false; ridingDebug.throttle = false;
+    ridingDebug.steeringOwner = 'neutral'; ridingDebug.hadSteeringIntent = false; // New summon starts with no cached steering.
     ridingDebug.lastVault = null; // Diagnostics belong to the current summoned mount.
     mountedOrbitTarget = null;
     mountedOrbitRadiusPx = 0;
@@ -1298,11 +1300,23 @@
     return hop.distancePx * (vaultProgress(crossover) - vaultProgress(from)) + baseline * (to - crossover); // Exact integral of max(launch velocity, takeoff speed), independent of frame splits.
   }
 
+  function vaultReleaseMomentum(distancePx, pitchRise, yaw) {
+    const horizontal = distancePx / (deps.TILE * VAULT_DRIFT_TIME_S); // World units/s, proportional to the accepted burst range.
+    const tangentY = Math.min(2.2, Math.max(horizontal * VAULT_RELEASE_TANGENT_RATIO, pitchRise * 0.5)); // Upward tangent, including near-vertical aimed vaults.
+    const angle = Math.atan2(tangentY, horizontal);
+    const omega = Math.hypot(horizontal, tangentY); // Equivalent unit-radius swing; no physical rope or extra per-frame simulation.
+    const ropeCore = window.RopeCore;
+    const released = ropeCore?.releaseFlight({ yaw, angle, length: 1, omega }, { x: 0, y: 0, z: 0 });
+    const releaseVy = released?.vy ?? (tangentY + 0.55); // Same release kick for standalone fixtures without RopeCore.
+    return { tangentY, releaseVy };
+  }
+
   function vaultFeetY(plan, t) {
     const rise = plan.endGroundY - plan.startGroundY; // Absolute height, not a terrain-relative cosmetic hop.
-    // End the attack-speed burst in the air. A downhill aim spends only part of
-    // the drop during launch; the remaining elevation is resolved by gravity.
-    return plan.startGroundY + rise * (rise < 0 ? 0.25 * t * t * (3 - 2 * t) : t * (2 - t)) + plan.arc * (1 - (1 - t) ** 3); // Both vertical curves reach zero velocity at the gravity handoff.
+    // Preserve the authored endpoint, but approach it along the upward swing tangent.
+    // The cubic correction is zero at both endpoints and has the desired derivative at release.
+    return plan.startGroundY + rise * (rise < 0 ? 0.25 * t * t * (3 - 2 * t) : t * (2 - t))
+      + plan.arc * (1 - (1 - t) ** 3) + plan.releaseTangentY * plan.duration * t * t * (t - 1);
   }
 
   function planManualVault(m) {
@@ -1335,16 +1349,18 @@
       if (!Number.isFinite(endGroundY) || !vaultAirClear(endX, endY, endGroundY)) continue;
       const rise = endGroundY - startGroundY;
       if (rise > riseBudget + VAULT_LAND_TOLERANCE) continue;
+      const release = vaultReleaseMomentum(travel, pitchRise, yaw); // Once per candidate; no pendulum integration during overworld movement.
       const plan = {
         manual: true, yaw, pitch, startGroundY, endGroundY, feetY: startGroundY,
         distancePx: travel, dirX, dirY, elapsed: 0,
-        driftSpeedPxS: travel / VAULT_DRIFT_TIME_S, fallElapsed: 0, // Frozen forward carry and elapsed descent; no added ground acceleration.
+        driftSpeedPxS: travel / VAULT_DRIFT_TIME_S, fallElapsed: 0, // Frozen forward carry, matched by the burst's endpoint derivative.
+        releaseTangentY: release.tangentY, releaseVy: release.releaseVy, // Shared rope-release vertical momentum in world units/s.
         duration: MANUAL_VAULT_DURATION_S,
         arc: Math.max(0.12, riseBudget - Math.max(0, rise) * 0.5),
         safeX: m.x, safeY: m.y, safeGroundY: startGroundY,
         takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, blocked: false, falling: false, fallSpeed: 0,
       }; // All launch geometry and speed are frozen once, like a committed attack lunge.
-      const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2), Math.ceil((2 * Math.abs(rise) + plan.arc * 3) / VAULT_STEP_TILES));
+      const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2), Math.ceil((2 * Math.abs(rise) + plan.arc * 3 + plan.releaseTangentY * plan.duration) / VAULT_STEP_TILES));
       let clear = true;
       for (let k = 1; k <= samples; k++) {
         const q = k / samples, progress = vaultProgress(q);
@@ -1368,7 +1384,7 @@
     mountAngle = m.facing = plan.yaw; // Turn the carrier forward into the committed camera bearing, never strafe along its old heading.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
-    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, phase: 'burst', descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
+    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, phase: 'burst', descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
     window.GroundObstacleAvoidance?.reset('mounted');
     return true;
   }
@@ -1428,7 +1444,7 @@
     const windX = (motion?.x ?? dx) - dx, windY = (motion?.y ?? dy) - dy;
     const startX = m.x, startY = m.y;
     const startFallY = hop.falling ? hop.feetY : vaultFeetY(hop, 1);
-    const startFallSpeed = hop.fallSpeed;
+    const startFallSpeed = hop.falling ? hop.fallSpeed : -hop.releaseVy; // Signed downward velocity: release begins upward, then gravity reverses it.
     let stopped = false; // A collision aborts the remaining sweep, never the airborne state.
     // Sweep both phases separately so a stalled frame samples the exact burst
     // endpoint and cannot cut a straight chord through a raised cliff or cover.
@@ -1444,8 +1460,8 @@
         hop.distancePx * (2 - VAULT_END_SLOPE - 2 * (1 - VAULT_END_SLOPE) * oldT)) * span;
       const horizontalBudget = (falling ? driftPx : 2 * hop.distancePx * span) + Math.hypot(windX, windY) * (windReference > 0 ? phaseWindBound / windReference : 0);
       const verticalBudget = falling
-        ? startFallSpeed * fallDt + 0.5 * VAULT_GRAVITY * fallDt * fallDt
-        : (2 * Math.abs(hop.endGroundY - hop.startGroundY) + 3 * hop.arc) * span;
+        ? Math.abs(startFallSpeed) * fallDt + 0.5 * VAULT_GRAVITY * fallDt * fallDt
+        : (2 * Math.abs(hop.endGroundY - hop.startGroundY) + 3 * hop.arc + hop.releaseTangentY * hop.duration) * span;
       const steps = Math.max(1, Math.ceil(horizontalBudget / (deps.TILE * VAULT_STEP_TILES)), Math.ceil(verticalBudget / VAULT_STEP_TILES));
       for (let i = 1; i <= steps; i++) {
         const fraction = i / steps, q = oldT + span * fraction;
@@ -1482,6 +1498,7 @@
             finishManualVault(m, hop, hop.safeGroundY);
             return motion;
           }
+          if (!falling) hop.fallSpeed = 0; // An interrupted burst does not receive the successful rope-release kick.
           if (falling) {
             const acceptedTime = phaseDt * (i - 1) / steps;
             hop.fallSpeed = startFallSpeed + VAULT_GRAVITY * acceptedTime;
@@ -1498,7 +1515,10 @@
       }
     }
     hop.elapsed = stopped ? hop.duration : Math.min(hop.duration, hop.elapsed + burstDt);
-    if (hop.elapsed >= hop.duration) hop.falling = true;
+    if (hop.elapsed >= hop.duration) {
+      if (!hop.falling && !(fallDt > 0)) hop.fallSpeed = -hop.releaseVy; // Exact endpoint frames still transfer momentum once.
+      hop.falling = true;
+    }
     // Record one genuinely occupiable support per frame. Unsupported edges
     // retain the existing fail-closed position instead of falling forever.
     const safeGround = vaultGroundAt(m.x, m.y, hop.feetY);
@@ -1517,6 +1537,7 @@
     if (ridingDebug.lastVault) {
       ridingDebug.lastVault.phase = hop.falling ? 'fall' : 'burst';
       ridingDebug.lastVault.descentSeconds = hop.fallElapsed;
+      ridingDebug.lastVault.verticalSpeedTilesS = -hop.fallSpeed; // Signed free-flight speed; positive is upward.
       ridingDebug.lastVault.blocked = hop.blocked;
     }
     m._banditLungeHopCurrent = Math.max(0, hop.feetY - hop.startGroundY);
@@ -1637,8 +1658,10 @@
     const topSpeed = mountedTopSpeedPxS(); // Player run ×1.1, then training; wheat and combat multipliers are applied below.
     const stepStartX = m.x, stepStartY = m.y;
     ridingDebug.orbitActive = false; // Reset the frame's steering diagnostic even when manual braking bypasses target pursuit.
+    ridingDebug.steeringOwner = 'neutral'; // Mobile diagnostic: only reins, ranged orbit and committed vaults authorize turning.
     const braking = backReins || (inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
     if (braking) {
+      ridingDebug.hadSteeringIntent = false; // Braking already resets avoidance below.
       mountBoostS = 0; // Cancel wheat thrust; releasing the brake cannot restart it.
       // Committed vaults keep their collision-tested path, but braking also drains
       // the stored ground momentum so a released brake cannot launch us on landing.
@@ -1656,8 +1679,11 @@
     const fromY = flight?.manual ? flight.feetY : (m._banditLungeHopCurrent || 0);
     const manualHop = flight?.manual;
     if (manualHop) {
+      ridingDebug.steeringOwner = 'vault';
+      ridingDebug.hadSteeringIntent = false; // jumpMount already cleared avoidance.
       mountAngle = flight.yaw;
     } else if (braking) {
+      ridingDebug.steeringOwner = 'brake';
       if (!flight?.overRock && !backReins && mountCurrentSpeedPxS < 1) {
         const desiredAngle = Math.atan2(iy, ix); // Opposing non-back steering can still turn a stopped mount.
         const diff = deps.angleDiff(desiredAngle, mountAngle);
@@ -1693,9 +1719,15 @@
       const autoHopped = !!rockPlan && beginMountHop(m, rockPlan, true);
       const orbit = !braking && inputStrength <= 0.01 && mountCurrentSpeedPxS > 5 ? mountedRangedOrbit(m, dt) : null; // Optional ranged auto-target steers existing motion only.
       ridingDebug.orbitActive = !!orbit; // Cached target existence alone does not mean the mount is currently auto-steering.
-      const steerX = inputStrength > 0.01 ? ix : (orbit?.x ?? Math.cos(mountAngle));
-      const steerY = inputStrength > 0.01 ? iy : (orbit?.y ?? Math.sin(mountAngle));
-      if (!m._mountHop?.overRock && (inputStrength > 0.01 || mountCurrentSpeedPxS > 0.01)) {
+      const manualSteering = inputStrength > 0.01; // Neutral momentum is not permission to steer.
+      if (!manualSteering && !orbit) {
+        if (ridingDebug.hadSteeringIntent) window.GroundObstacleAvoidance?.reset('mounted'); // Clear the previous route once, not every neutral frame.
+        ridingDebug.hadSteeringIntent = false;
+      } else if (!m._mountHop?.overRock) {
+        ridingDebug.hadSteeringIntent = true;
+        ridingDebug.steeringOwner = manualSteering ? 'reins' : 'ranged-orbit';
+        const steerX = manualSteering ? ix : orbit.x;
+        const steerY = manualSteering ? iy : orbit.y;
         const assisted = autoHopped ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
         const desiredAngle = Math.atan2(assisted?.y ?? steerY, assisted?.x ?? steerX);
         const speedRatio = topSpeed > 0 ? deps.clamp(mountCurrentSpeedPxS / topSpeed, 0, 1) : 0;

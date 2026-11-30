@@ -78,6 +78,24 @@
   }
   const lichRgbWashed=hex=>[1,3,5].map(n=>parseInt(String(hex).slice(n,n+2),16)).map(v=>Number.isFinite(v)?Math.round(v+(255-v)*.45):220);
   let liveOwner=null; // The mounted wing network, for the lighting compositor's per-room lights.
+  function planWingPitClearances(plan,{nativeFloors=[],groundCeilingY=0}={}){
+    const shaft=root.RuinJumpShaft||(typeof require==='function'?require('./ruin-jump-shaft.js'):null);
+    const nativeRoofs=new Map((nativeFloors).map(record=>{
+      const meta=record.generated?.locale?.meta?.interiorShell; // Exact same roof formula as RuinV50NativeFloors.
+      return [record.floor,(Number(meta?.floorSurfaceY)||0)+(Number(meta?.wallHeight)||3)];
+    }));
+    const pitDepths=new Map(); // Computed once per story before any geometry is mounted.
+    let highestLowerRoof=-Infinity;
+    for(const floor of plan.floors){
+      // Conservative even when the X/Z footprints overlap: include every lower wing/native roof, not only rooms on the same side.
+      const lowerRoof=Math.max(floor.y-plan.options.floorHeight+RoomSystem.WALL_HEIGHT,highestLowerRoof);
+      if(floor.wings.some(wing=>wing.rooms.some(room=>room.challenge==='ropeChain')))
+        pitDepths.set(floor.floor,{depth:shaft.wingPitDepth(plan.options.floorHeight,lowerRoof-(floor.y-plan.options.floorHeight)),lowerRoof});
+      const actualRoof=floor.y+Math.max(RoomSystem.WALL_HEIGHT,nativeRoofs.get(floor.floor)||0);
+      highestLowerRoof=Math.max(highestLowerRoof,actualRoof,floor.floor===0?(Number(groundCeilingY)||0):-Infinity);
+    }
+    return pitDepths;
+  }
   function mount(options={}){
     const {rec,ruin,plan,hub,makeTile,getPlayerPosition,getPlayerY}=options;
     const THREE=options.THREE||root.THREE,DS=options.DynamicSurfaces||root.DynamicSurfaces;
@@ -109,6 +127,8 @@
         ||Math.abs(portal.world.y-floor.y)>.001)
         throw new Error('Playable wing does not meet shaft portal: '+wing.id);
     }
+    const pitDepths=planWingPitClearances(plan,{nativeFloors:options.nativeFloors,groundCeilingY:rec.ceilingY}); // Reject impossible clearance before allocating meshes or touching the scene.
+    const pendingPitHazards=new Set(); // Unresolved plasm links retire after mounting.
     const scope='ruin-layer-playable'; // Private scope for all stacked floor supports, owned by this one ruin session.
     const group=new THREE.Group(); // All room/corridor meshes and mechanism markers for this ruin.
     group.name='ruin-layer-network';rec.scene.add(group);
@@ -164,7 +184,7 @@
       for(const flame of wingFlameVisuals)flame.dispose?.(); // No stale authored GPU particles after a dungeon reroll.
       for(const control of [...ownedControls])removeControl(control);
       for(const scopeId of gridScopes)DevRandomRuin?.unregisterShaftGrid?.(scopeId);
-      DS.clearScope(scope);group.parent?.remove(group);
+      DS.clearScope(scope);pendingPitHazards.clear();group.parent?.remove(group);
       const geometries=new Set();
       group.traverse(node=>{if(node.geometry)geometries.add(node.geometry);});
       for(const wall of cameraWalls){
@@ -427,7 +447,7 @@
           challenge=Challenges.compose({
             THREE,parent:activeRoot,room,y:floor.y,id:room.id,kind:room.challenge,side:wing.side,
             ruinTier:ruin.tier??plan.options?.tier??null, // The original cave/hole/lich rarity is shared by every wing's song.
-            theme:ruin.theme||null,
+            theme:ruin.theme||null,layeredWing:true,DynamicSurfaces:DS,pitClearance:pitDepths.get(floor.floor),
             RuinLayerDefense:Defense,mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),
             isActive:()=>record.solved===i&&!owner.disposed
               &&(room.challenge!=='findBlocks'||Math.abs(Number(getPlayerY?.())-floor.y)<4.5), // Stacked block barriers must not project onto a lower floor.
@@ -475,6 +495,7 @@
             setGate(challenge,true,true); // Locked until this stage solves; afterward proximity controls it.
           }
           record.challenges.push(challenge);
+          if(challenge.attachPitHazard)pendingPitHazards.add(challenge);
           broodCandidates.push({room,parent:activeRoot});
           if(secrets.length<6){ // Optional rewards have a bounded per-ruin footprint; even dense five-floor layouts stay mobile-safe.
             const secret=root.RuinHiddenSecrets?.create?.({room,seed:ruin.seed??plan.options?.seed??0,
@@ -582,6 +603,9 @@
       const player=getPlayerPosition(),y=Number(getPlayerY?.()); // Actor feet elevation disambiguates vertically overlapping room coordinates.
       if(!player||!Number.isFinite(y))return;
       roomSession.tick(dt);
+      for(const challenge of pendingPitHazards){
+        if(!challenge.attachPitHazard||challenge.attachPitHazard()){challenge.attachPitHazard=null;pendingPitHazards.delete(challenge);}
+      } // One-time theme registration even for already-solved or not-yet-entered rooms.
       for(const door of roomDoors.values())door.update(dt,player,y); // One ownership tick, no independent rAF or duplicated 2D collision overlay.
       // When on the ground floor, an upper floor's stone deck would otherwise
       // be drawn over the player by the overhead third-person camera. Keep
@@ -657,5 +681,5 @@
 
     return owner;
   }
-  return Object.freeze({mount,projectedExtent,collect,selectGrid,selectWingFeatures,roomLights:()=>liveOwner&&!liveOwner.disposed?liveOwner.roomLights():[]});
+  return Object.freeze({mount,planWingPitClearances,projectedExtent,collect,selectGrid,selectWingFeatures,roomLights:()=>liveOwner&&!liveOwner.disposed?liveOwner.roomLights():[]});
 });

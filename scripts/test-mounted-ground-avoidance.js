@@ -89,12 +89,27 @@ for (let frame = 0; frame < 360; frame++) {
 assert(redirected, 'mount visibly steers around the solid rock');
 assert(clearedRock, 'held forward input reaches clear tiles beyond the obstacle');
 
-input.x = 0; // Releasing the reins preserves only earned forward momentum and routing while coasting.
+input.x = 0; // Releasing the reins preserves earned momentum, not autonomous route steering.
 const releasedX = mount.x;
+const releasedHeading = mount.facing; // Logical carrier heading must remain fixed through neutral coasting.
 window.Mounts.updateMountedMovement(1 / 60);
 assert(mount.x > releasedX, 'mount continues traveling forward when directional input is released');
+assert.equal(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle',
+  'releasing the reins clears the previous obstacle route');
+for (let frame = 0; frame < 12; frame++) {
+  window.Mounts.updateMountedMovement(1 / 60);
+  assert.equal(mount.facing, releasedHeading, 'neutral coasting never turns the carrier');
+  assert.equal(window.Mounts.ridingDebug.steeringOwner, 'neutral');
+  assert.equal(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle');
+  assert(free(mount.x, mount.y), 'neutral coasting retains physical collision');
+}
+input.x = 1;
+window.Mounts.updateMountedMovement(1 / 60);
+assert.equal(window.Mounts.ridingDebug.steeringOwner, 'reins');
 assert.notEqual(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle',
-  'the autonomous route remains active instead of resetting when reins are released');
+  'explicit reins restore obstacle avoidance');
+input.x = 0;
+window.Mounts.updateMountedMovement(1 / 60);
 
 
 // Reuse the same live mounted-state fixture for a real town bridge vertical

@@ -612,6 +612,7 @@
       occlusionFrame.renderer = renderer; occlusionFrame.camera = camera; occlusionFrame.scene = activeScene;
       occlusionFrame.walkers = deps.npcWalkers; occlusionFrame.hostiles = deps.hostileObjects; occlusionFrame.area = area;
       window.ActorRenderOcclusion?.beginFrame?.(occlusionFrame);
+      window.CloudForestFog?.prepareDungeonMistFrame?.(now,deps.settings.cloudForestFog()); // Independent of the legacy cloud-forest update toggle.
       window.CloudForestFog?.prepareKanthicGlyphFrame?.(activeScene,now,camera); // Hide base-pass glow; only the occupied region receives depth-tested emission.
       const overlayOwner = window.OutlineRenderPerformance;
       if (overlayOwner?.prepareWorldTextOverlay) {
@@ -852,7 +853,7 @@
 
     // Generated ink must be present before mist/darkness, like authored PNG
     // ink. Preserve the explicit paint-first benchmark override for comparison.
-    const mistActive = deps.settings.cloudForestFog() && window.CloudForestFog?.isActive?.();
+    const mistActive = (deps.settings.cloudForestFog() || window.CloudForestFog?.isDungeonMistActive?.()) && window.CloudForestFog?.isActive?.();
     const kanthicLighting = window.CloudForestFog?.hasKanthicLightingPass?.() === true;
     prepareCompositeInputs(camera, activeScene, seamOn);
     const screenInkBeforeAtmosphere = generatedOutlineMode === 'screen' && !!shellMaskRT

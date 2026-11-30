@@ -251,6 +251,7 @@
       if (!ids.length || ids.some(id => ES()?.DEFINITIONS?.[id]?.alignment !== 'Fey')) return null;
     }
     const key = encodeBoundKey(relic);
+    if (isDelverRedeemed(relicToolKey({...relic,origin:shapeOrigin}),key)) return key; // Idempotent stale loot callback, never restore a surrendered item.
     ensureBoundItemDef(key);
     const previousQuantity = deps.inventory[key]; // Restored if the shared bound-weapon and quest save is explicitly rejected.
     deps.inventory[key] = 1;
@@ -380,6 +381,7 @@
     const g = gear();
     if (!g) return { ok: false, reason: 'gear' };
     const toolKey = relicToolKey(relic); // Stable derived key persists in character gear once the member's bound key is removed.
+    if (g.tools?.[toolKey] || isDelverRedeemed(toolKey,boundKey)) return {ok:false,reason:'already-owned-or-surrendered'};
     const result = window.GearMemberTransaction?.run?.({
       inventoryKeys: [boundKey],
       mutate: () => {
@@ -421,6 +423,113 @@
     return result;
   }
 
+  // Credit and sensing ranks live in the same character gear transaction as surrendered weapons.
+  const STONE_TRADITIONS = Object.freeze(['tothal', 'hronal', 'kanthic']); // One independent upgrade track per ruin tradition.
+  const STONE_MAX_RANK = 5; // Caps the radius at 31.5 tiles.
+  function delverCredit() {
+    const value = Number(gear()?.delverCredit);
+    return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  }
+  function stoneRank(theme) {
+    if (!STONE_TRADITIONS.includes(theme)) return 0;
+    const rank = Number(gear()?.delverStoneRanks?.[theme]);
+    return Number.isInteger(rank) && rank > 0 ? Math.min(rank, STONE_MAX_RANK) : 0;
+  }
+  function stoneRadius(theme) {
+    const rank = stoneRank(theme);
+    const base = window.WildTreasure?.DIG_SPOT_PERCEPTION_TILES || 9; // Share the companion's treasure-hint radius when the wilderness module is loaded.
+    return rank ? base * (1.5 + (rank - 1) * .5) : 0;
+  }
+  function upgradeStone(theme) {
+    if (!window.DelversGuild?.hasStone?.() || !STONE_TRADITIONS.includes(theme)) return {ok:false,reason:'license-or-tradition'};
+    const g = gear(), rank = stoneRank(theme), price = rank + 1;
+    if (!g || rank >= STONE_MAX_RANK || delverCredit() < price) return {ok:false,reason:'rank-or-credit'};
+    const result = window.GearMemberTransaction?.run?.({mutate(){
+      g.delverCredit = delverCredit() - price;
+      g.delverStoneRanks = {...g.delverStoneRanks, [theme]:rank + 1};
+      return {ok:true,rank:rank+1,price};
+    }}) || {ok:false,reason:'unavailable'};
+    if (result.ok) afterEnchant(`Delver's Stone: ${theme} sensing now reaches ${stoneRadius(theme)} tiles.`);
+    return result;
+  }
+  function isDelverRedeemed(toolKey,boundKey) {
+    const ledger=gear()?.delverSurrenderedWeapons; // Physical gear key is identical before and after unbinding; exact old bound key handles earlier test builds.
+    return ledger?.[toolKey]===true || (!!boundKey && ledger?.[boundKey]===true);
+  }
+  function creditCandidates() {
+    const g = gear(); // Only canonical loot provenance is accepted; ordinary player-enchanted gear is never eligible.
+    const found = [];
+    for (const relic of boundRelicsInInventory()) {
+      if (enchantmentCount(relic.enchantments) && (relic.origin !== 'Fey' || feyServiceUnlocked()))
+        found.push({key:relic.key,toolKey:relicToolKey(relic),label:'Bound '+SHAPES[relic.shape].label,bound:true});
+    }
+    for (const {boundKey,record} of window.BanditCaptainArmaments?.boundWeaponsInInventory?.() || []) {
+      if (enchantmentCount(record.enchantments) && (record.origin !== 'Fey' || feyServiceUnlocked()))
+        found.push({key:boundKey,toolKey:record.key,label:window.BanditCaptainArmaments.boundLabel(record),bound:true});
+    }
+    for (const key of ownedWeaponKeys()) {
+      const provenance = g?.harlyaoRelics?.[key] || g?.captainModularWeapons?.[key] || g?.hachutuRelics?.[key];
+      if (!provenance || (provenance.origin === 'Fey' && !feyServiceUnlocked()) || g?.delverPlayerEnchanted?.[key]) continue;
+      const current = g?.weaponEnchantments?.[key];
+      if (!enchantmentCount(current)) continue;
+      if (!provenance.originalEnchantments) continue; // Old loot without a verifiable original enchantment cannot prove it wasn't enchanted by the player.
+      const original = ES()?.cleanWeaponState?.(provenance.originalEnchantments) || provenance.originalEnchantments;
+      if ((current.base || []).some(id=>!original.base?.includes(id)) ||
+          Object.entries(current.flourishes || {}).some(([slot,id])=>original.flourishes?.[slot]!==id)) continue;
+      // Stowing through Gear clears every equipment assignment before permanent surrender.
+      found.push({key,toolKey:key,label:deps.TOOL_ITEM_DEFS[key].label,bound:false,stowed:g.archivedTools?.[key]===true});
+    }
+    return found.filter(candidate=>!isDelverRedeemed(candidate.toolKey,candidate.key) && (!candidate.bound || (!g?.tools?.[candidate.toolKey] && deps?.inventory?.[candidate.key]===1))); // One physical weapon, even if a stale bound copy exists.
+  }
+  function surrenderForCredit(key) {
+    if (!window.DelversGuild?.hasStone?.()) return {ok:false,reason:'license'};
+    const g = gear(), candidate = creditCandidates().find(item=>item.key===key);
+    if (!g || !candidate || (!candidate.bound && !candidate.stowed)) return {ok:false,reason:'not-eligible'};
+    if (delverCredit() >= Number.MAX_SAFE_INTEGER) return {ok:false,reason:'credit-limit'};
+    const result = window.GearMemberTransaction?.run?.({inventoryKeys:candidate.bound?[key]:[],mutate(){
+      if (candidate.bound) {
+        if (deps.inventory[key] !== 1) return {ok:false,reason:'not-owned'};
+        delete deps.inventory[key];
+      } else {
+        if (!g.tools?.[key] || g.archivedTools?.[key]!==true) return {ok:false,reason:'not-owned'};
+        for (const field of ['tools','archivedTools','toolMastery','toolPlating','weaponEnchantments','weaponEnchantmentVisuals','harlyaoRelics','captainModularWeapons','hachutuRelics','delverPlayerEnchanted']) delete g[field]?.[key];
+      }
+      g.delverSurrenderedWeapons ||= {}; // Record the unique physical weapon in the same transaction as its removal.
+      g.delverSurrenderedWeapons[candidate.toolKey] = true;
+      g.delverCredit = delverCredit() + 1; // A fixed award cannot be inflated by adding enchantments or formulas.
+      return {ok:true,credit:1};
+    }}) || {ok:false,reason:'unavailable'};
+    if (result.ok) {
+      deps.buildInventoryGrid?.();
+      deps.buildEquipmentSlots?.();
+      afterEnchant('Weapon surrendered permanently. +1 Delver’s Credit.');
+    }
+    return result;
+  }
+  function markPlayerEnchanted(g,key) {
+    if (g?.harlyaoRelics?.[key] || g?.captainModularWeapons?.[key] || g?.hachutuRelics?.[key]) {
+      g.delverPlayerEnchanted ||= {}; // Persistent disqualification survives stripping or replacing the enchantment.
+      g.delverPlayerEnchanted[key] = true;
+    }
+  }
+  function renderDelverCredit(list) {
+    list.appendChild(heading("Delver's Credit & Stone"));
+    if (!window.DelversGuild?.hasStone?.()) {list.appendChild(note("Join the Guild and obtain your Delver's Stone first."));return;}
+    list.appendChild(note(`${delverCredit()} Delver’s Credit · Surrender looted enchanted weapons permanently for 1 credit each. Stow equipped relics in Gear first.`));
+    for (const theme of STONE_TRADITIONS) {
+      const rank=stoneRank(theme),price=rank+1;
+      list.appendChild(row('🔴',theme[0].toUpperCase()+theme.slice(1),
+        rank ? `Rank ${rank}/${STONE_MAX_RANK} · ${stoneRadius(theme)} tiles` : 'Not attuned · unlock at '+((window.WildTreasure?.DIG_SPOT_PERCEPTION_TILES||9)*1.5)+' tiles',
+        [button(rank===STONE_MAX_RANK?'Maximum range':`${rank?'Extend range':'Unlock sensing'} (${price} credit)`,
+          ()=>upgradeStone(theme),rank===STONE_MAX_RANK||delverCredit()<price)]));
+    }
+    const candidates=creditCandidates(); // Compute eligibility only when opening or refreshing the service panel.
+    if (!candidates.length) list.appendChild(note('No eligible looted enchanted weapons.'));
+    for (const candidate of candidates) list.appendChild(row('🗡️',esc(candidate.label),
+      candidate.bound?'Bound loot · surrender instead of unbinding':candidate.stowed?'Stowed relic':'Stow in Gear before surrendering',
+      [button('Surrender permanently (+1 credit)',()=>surrenderForCredit(candidate.key),!candidate.bound&&!candidate.stowed)]));
+  }
+
   function ownedWeaponKeys() {
     const g = gear();
     return Object.keys(g?.tools || {}).filter(key => g.tools[key] && deps?.TOOL_ITEM_DEFS?.[key]?.slots?.includes('weapon'));
@@ -445,8 +554,9 @@
     const result = window.GearMemberTransaction?.run?.({
       mutate: () => {
         if (!spendGold(price)) return { ok: false, reason: 'gold', price };
-        return es.equipBase(weaponKey, index, id, { deferSave: true, level })
-          ? { ok: true, price } : { ok: false, reason: 'enchant' };
+        if (!es.equipBase(weaponKey, index, id, { deferSave: true, level })) return {ok:false,reason:'enchant'};
+        markPlayerEnchanted(gear(),weaponKey);
+        return {ok:true,price};
       },
     }) || { ok: false, reason: 'unavailable' };
     if (result.ok) afterEnchant(`Garanki ${isFeyEnchantment(id) ? 'pretends to enchant' : 'enchants'} the weapon with ${es.DEFINITIONS[id].displayName}.`);
@@ -466,8 +576,9 @@
     const result = window.GearMemberTransaction?.run?.({
       mutate: () => {
         if (!spendGold(price)) return { ok: false, reason: 'gold', price };
-        return es.setFlourish(weaponKey, slotId, id, { deferSave: true, level })
-          ? { ok: true, price } : { ok: false, reason: 'enchant' };
+        if (!es.setFlourish(weaponKey, slotId, id, { deferSave: true, level })) return {ok:false,reason:'enchant'};
+        markPlayerEnchanted(gear(),weaponKey);
+        return {ok:true,price};
       },
     }) || { ok: false, reason: 'unavailable' };
     if (result.ok) afterEnchant(`Garanki ${isFeyEnchantment(id) ? 'pretends to bind' : 'binds'} a ${es.DEFINITIONS[id].displayName} Flourish to ${slotId.toUpperCase()}.`);
@@ -557,6 +668,20 @@
     return el;
   }
 
+  function selectionPreview(es, key, slot, pick) {
+    const el = note(''); // Full-width, persistent text below the controls rather than a hover-only tooltip.
+    el.style.whiteSpace = 'pre-line';
+    el.style.overflowWrap = 'anywhere';
+    el.setAttribute('aria-live','polite');
+    const update = () => {
+      const proposed = es?.previewSelection?.(key,pick.value,slot);
+      el.textContent = proposed ? `${proposed.isChange === false ? 'Currently applied' : 'Before applying'} — ${es.DEFINITIONS[proposed.id].displayName} Lv ${proposed.rank}\n${proposed.summary}\nResulting weapon: Immundanity ${proposed.immundanity} · Enchantment power ×${proposed.enchantmentPower.toFixed(2)} · Mastery effects ×${proposed.masteryPower.toFixed(2)}${isFeyEnchantment(proposed.id) ? '\nFey effects ignore the Immundanity power bonus.' : ''}\nNominal amounts before target resistance, resource caps and rounding.\n${es.DEFINITIONS[proposed.id].description}` : 'Choose a learned enchantment to see its effect.';
+    };
+    pick.addEventListener('change',update);
+    update();
+    return el;
+  }
+
   function flourishTriggerLabel(slotId, weaponKey) {
     const loadout = window.Combat?.loadout;
     const abilityId = weaponKey === window.Combat?.deps?.currentWeaponKey?.() ? loadout?.getSlot?.(slotId) : null;
@@ -576,6 +701,7 @@
 
     window.TownMagicCheckpoint?.renderCustody?.(list, { heading, note, row, button, esc }); // Confiscated items stay visible first on small screens; Garanki owns the legal registration UI.
     window.ArtifactCollection?.render?.(list, { heading, note, row, button });
+    renderDelverCredit(list);
     // Captain registration uses Garanki's existing licensed services without requiring artifact donations.
     const captains = window.BanditCaptainArmaments;
     const captainWeapons = captains?.boundWeaponsInInventory?.() || [];
@@ -642,13 +768,20 @@
         .concat(unlocked.base.filter(id => id === current || !state.base.includes(id)).map(id => ({ value: id, label: `${defs[id].icon || ''} ${defs[id].displayName} · Lv ${es.formulaLevel?.(id)||1} · ${defs[id].alignment}` })));
       const pick = select(options, current);
       const apply = button('Apply', () => pick.value && applyBase(selectedWeaponKey, i, pick.value), !window.ArtifactCollection?.unlocked?.('base') || (window.DelversGuild && !window.DelversGuild.canEnchant()) || !unlocked.base.length); // Label reflects the currently selected Fey/planar origin.
-      const updateApplyLabel = () => { const upgrade=pick.value===current && (es.formulaLevel?.(current)||1)>(es.appliedLevel?.(selectedWeaponKey,current)||1); apply.textContent = `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_BASE_PRICE, isFeyEnchantment(pick.value))}g)`; };
+      const serviceBlocked = apply.disabled; // Preserve the collection and license gates when the selected option changes.
+      const updateApplyLabel = () => {
+        const sameSelection = !!pick.value && pick.value === current;
+        const upgrade = sameSelection && (es.formulaLevel?.(current)||1) > (es.appliedLevel?.(selectedWeaponKey,current)||1);
+        apply.disabled = serviceBlocked || !pick.value || (sameSelection && !upgrade);
+        apply.textContent = sameSelection && !upgrade ? 'Already applied' : `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_BASE_PRICE, isFeyEnchantment(pick.value))}g)`;
+      };
       pick.addEventListener('change', updateApplyLabel);
       updateApplyLabel();
       const controls = [pick, apply];
       if (current) controls.push(button(`${isFeyEnchantment(current) ? 'Pretend to remove' : 'Remove'} (${feyServicePrice(TUNING.REMOVE_PRICE, isFeyEnchantment(current))}g)`, () => clearSlot(selectedWeaponKey, 'base', i), !window.ArtifactCollection?.unlocked?.('remove') || (window.DelversGuild && !window.DelversGuild.isMember())));
       list.appendChild(row('✦', `Base Enchantment ${i + 1}`,
-        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current)||1} (${defs[current].alignment}) — ${defs[current].description}` : 'Empty. Applies to every qualifying hit.'), controls));
+        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current)||1} (${defs[current].alignment}) — ${es.appliedEffectSummary(selectedWeaponKey,current)}` : 'Empty. Applies to every qualifying hit.'), controls));
+      list.appendChild(selectionPreview(es,selectedWeaponKey,i,pick));
     }
 
     for (const slotId of slotIds()) {
@@ -658,13 +791,20 @@
       const pick = select(options, current);
       const any = options.length > 1;
       const apply = button('Apply', () => pick.value && applyFlourish(selectedWeaponKey, slotId, pick.value), !window.ArtifactCollection?.unlocked?.('flourish') || (window.DelversGuild && !window.DelversGuild.canEnchant()) || !any); // Fey Flourishes use the same doubled fee and pretend label as Base magic.
-      const updateApplyLabel = () => { const upgrade=pick.value===current && (es.formulaLevel?.(current)||1)>(es.appliedLevel?.(selectedWeaponKey,current,slotId)||1); apply.textContent = `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_FLOURISH_PRICE, isFeyEnchantment(pick.value))}g)`; };
+      const serviceBlocked = apply.disabled; // Preserve the collection and license gates when the selected option changes.
+      const updateApplyLabel = () => {
+        const sameSelection = !!pick.value && pick.value === current;
+        const upgrade = sameSelection && (es.formulaLevel?.(current)||1) > (es.appliedLevel?.(selectedWeaponKey,current,slotId)||1);
+        apply.disabled = serviceBlocked || !pick.value || (sameSelection && !upgrade);
+        apply.textContent = sameSelection && !upgrade ? 'Already applied' : `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_FLOURISH_PRICE, isFeyEnchantment(pick.value))}g)`;
+      };
       pick.addEventListener('change', updateApplyLabel);
       updateApplyLabel();
       const controls = [pick, apply];
       if (current) controls.push(button(`${isFeyEnchantment(current) ? 'Pretend to remove' : 'Remove'} (${feyServicePrice(TUNING.REMOVE_PRICE, isFeyEnchantment(current))}g)`, () => clearSlot(selectedWeaponKey, 'flourish', slotId), !window.ArtifactCollection?.unlocked?.('remove') || (window.DelversGuild && !window.DelversGuild.isMember())));
       list.appendChild(row('❋', `${esc(flourishTriggerLabel(slotId, selectedWeaponKey))} Flourish`,
-        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current,slotId)||1} (${defs[current].alignment}) — ${defs[current].description}` : any ? 'Empty.' : `Garanki has not learned any Flourish for ${slotId.toUpperCase()} yet.`), controls));
+        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current,slotId)||1} (${defs[current].alignment}) — ${es.appliedEffectSummary(selectedWeaponKey,current,slotId)}` : any ? 'Empty.' : `Garanki has not learned any Flourish for ${slotId.toUpperCase()} yet.`), controls));
+      list.appendChild(selectionPreview(es,selectedWeaponKey,slotId,pick));
     }
 
     list.appendChild(heading('What Garanki has learned'));
@@ -683,7 +823,8 @@
       bound: boundRelicsInInventory().map(entry => ({ key: entry.key, shape: entry.shape, origin: entry.origin, enchantments: entry.enchantments, price: unbindPrice(entry.enchantments, entry.origin) })),
       boundCaptains: window.BanditCaptainArmaments?.boundWeaponsInInventory?.() || [], // Mobile diagnostics include pending registrations.
       unbound: Object.keys(gear()?.harlyaoRelics || {}),
-      latestChange: 'Bound weapons carry source-specific enchantment formulas. Garanki combines distinct discoveries into levels I–V; applied levels persist per weapon and Flourish slot.',
+      latestChange: 'Garanki exchanges looted enchanted weapons for Delver’s Credit and upgrades individual Stone traditions.',
+      delverCredit:delverCredit(),stoneRanks:Object.fromEntries(STONE_TRADITIONS.map(t=>[t,stoneRank(t)])),creditCandidates:creditCandidates(),
       unlocks: ES()?.unlockedOptions?.() || null,
       formulas: Object.fromEntries(Object.keys(ES()?.DEFINITIONS||{}).map(id=>[id,ES()?.formulaIds?.(id)||[]])), // Mobile research diagnostics.
       collection: window.ArtifactCollection?.debugSnapshot?.() || null,
@@ -726,6 +867,7 @@
     applyFlourish,
     clearSlot,
     ownedWeaponKeys,
+    delverCredit,stoneRank,stoneRadius,upgradeStone,creditCandidates,surrenderForCredit,isDelverRedeemed,
     debugSnapshot,
   });
 })();

@@ -110,6 +110,9 @@ header .toolbar #pair-undo,header .toolbar #pair-redo{min-width:88px;position:re
 <label>Head rope contact X (pair-only, source px) <input id="head-rope-x" type="number" min="0" max="450" step="1" disabled></label>
 <label>Head rope contact Y (pair-only, source px) <input id="head-rope-y" type="number" min="0" max="1204" step="1" disabled></label>
 <label>Hanging-head scale for this combination <input id="head-rope-scale" type="number" step=".05" min=".05" max="8" disabled></label>
+<label>Ground-rest angle (° above horizontal) <input id="pair-ground-rest-angle" type="number" min="0" max="90" step="any" inputmode="decimal" disabled aria-describedby="pair-ground-rest-status"></label>
+<p id="pair-ground-rest-status" aria-live="polite"></p>
+<p class="help">0° = flat, 90° = upright. Clear the field to restore the automatic angle. Only applies while the head rests on the ground.</p>
 <label>Damage for this flail combination <select id="pair-damage-type" disabled>
 <option value="inherit">Head's normal damage type</option>
 <option value="blunt">Blunt</option><option value="sharp">Sharp</option></select></label>
@@ -353,5 +356,5 @@ header .toolbar #pair-undo,header .toolbar #pair-redo{min-width:88px;position:re
 </details></section></main>
 <script src="../../config/modular-weapons.js?v=20261127spikedSweep1"></script><script src="../../js/modular-weapon-bridge-fill.js?v=20261109boreflex1"></script><script src="../../js/color-fill.js?v=20261117h93b0e83"></script><script src="../../config/weapon-sprite-assemblies.js?v=20261126staffClearance1"></script>
 <script src="../../js/weapon-layer-effects.js?v=20261128h2e1628d"></script>
-<script src="../../js/modular-weapons.js?v=20261127spikeDraftSweep2"></script><script src="mount-gizmos.js?v=20261025length001"></script><script src="junction-picker.js?v=20261029recipes001"></script><script src="recipe-provenance.js?v=20261107recipeaudit2"></script><script src="full-assembly-preview.js?v=20261127destinationMount1"></script><script src="editor.js?v=20261127draftQuota1"></script><script src="sprite-outline.js?v=20261025b"></script><script src="sprite-cutter.js?v=20261029recipes001"></script>
+<script src="../../js/modular-weapons.js?v=20261130flailRestAngle1"></script><script src="mount-gizmos.js?v=20261025length001"></script><script src="junction-picker.js?v=20261029recipes001"></script><script src="recipe-provenance.js?v=20261107recipeaudit2"></script><script src="full-assembly-preview.js?v=20261127destinationMount1"></script><script src="editor.js?v=20261130flailRestAngle2"></script><script src="sprite-outline.js?v=20261025b"></script><script src="sprite-cutter.js?v=20261029recipes001"></script>
 </body></html>

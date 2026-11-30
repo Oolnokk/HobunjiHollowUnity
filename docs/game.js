@@ -12032,7 +12032,26 @@
         return meshes;
       }
 
+      // buildZoneScene is the synchronous entry every caller uses. Its body is the generator below, which yields between the
+      // heavy phases so the co-op host can build a guest's zone one phase per frame (AreaScope.stepScene) instead of freezing
+      // for the whole build (~2 s measured; docs/architecture/performance-investigation-log.md, 30 Nov 2026). The driver
+      // (js/zone-build-driver.js) runs the generator to completion for synchronous callers, and finishes a part-built zone
+      // rather than starting a second one. Yields exist only BEFORE _zoneScenes.set, so a zone is never visible half-built.
+      function _zoneBuildDriver() { // A function (not a const) so a call during early load cannot hit a temporal-dead-zone.
+        if (!_zoneBuildDriver.instance) {
+          _zoneBuildDriver.instance = window.ZoneBuildDriver.create({
+            makeStages: (mapId, focusCol, focusRow, stepped) => buildZoneSceneStages(mapId, focusCol, focusRow, stepped === true),
+            onAdopt: (mapId, info, focusCol, focusRow) => { // A synchronous caller finished a stepped build: give it the arrival chunks a cached-zone call would have primed.
+              if (info && Number.isFinite(focusCol) && Number.isFinite(focusRow)) window.WildernessChunks?.primeZone(mapId, focusCol, focusRow);
+            },
+          });
+        }
+        return _zoneBuildDriver.instance;
+      }
       function buildZoneScene(mapId, focusCol = null, focusRow = null) {
+        return _zoneBuildDriver().run(mapId, focusCol, focusRow);
+      }
+      function* buildZoneSceneStages(mapId, focusCol = null, focusRow = null, stepped = false) {
         if (_dirtyZoneScenes.has(mapId)) { _disposeZoneScene(mapId); _dirtyZoneScenes.delete(mapId); }
         if (_zoneScenes.has(mapId)) {
           if (Number.isFinite(focusCol) && Number.isFinite(focusRow)) {
@@ -12047,6 +12066,20 @@
 
         const fogColor = zdef?.fogColor ?? 0x33404a;
         const zScene = new THREE.Scene();
+        // A stepped build lets frames pass between phases, and assets that load asynchronously (path-brick chunks, ruin-site
+        // furniture, animal-den entrances) land in the scene in those gaps. A one-task build never sees them: they arrive after its
+        // occlusion/canopy/cull registries are collected, and some must stay out of them (path-brick chunks carry a cullSphere but
+        // have their own culling; ZoneVegetationCull would start fading them). So a stepped build collects its registries from what
+        // each PHASE built, ignoring whatever was already in the scene when the phase began.
+        const phases = stepped ? window.ZoneBuildDriver.createPhaseCollector(zScene, {
+          occlusion: o => (o.userData?.cameraObstacle ? o : undefined),
+          canopy: o => o.userData?.canopyClamp,
+          cull: o => (o.userData?.cullSphere ? o : undefined),
+        }) : null;
+        const beginPhase = () => phases?.begin();
+        const endPhase = () => phases?.end();
+        function* phaseBreak() { endPhase(); yield; beginPhase(); } // The one place a stepped build is suspended.
+        beginPhase();
         zScene.background = new THREE.Color(fogColor);
         // match town/farm fog density unless the zone overrides it (see
         // map_southern_cloud_forest) — but respect the Cloud Forest Mist
@@ -12164,13 +12197,16 @@
         // once and keep it outside streamed chunks. Ordinary floor tiles,
         // removable rocks, trees, ramps, water and grass are built by the
         // 16x16 chunk factory below.
+        yield* phaseBreak(); // Phase boundary (see _zoneBuildDriver): the grid is built; the route network is next (~0.2 s).
         const zonePathNet = window.TerrainGeometry.buildPathNetworkGeo(zGrid, ZCOLS, ZROWS); // Initial route apron; info.pathNet below becomes its runtime-mutable owner.
+        yield* phaseBreak(); // Phase boundary: route network done.
         _zoneFloorMeshGroups.set(mapId, _buildZoneFloorMeshes(zScene, zGrid, ZCOLS, ZROWS, mapId, {
           includeTiles: false,
           includeGlobalPath: true,
           resetState: true,
           pathNet: zonePathNet,
         }));
+        yield* phaseBreak(); // Phase boundary: global path meshes done; the plateau mesas are next (the largest phase, ~0.75 s).
 
         // Each tier transition in the merged plateau stack renders as one continuous
         // heightfield mesa — same seam-noise/blend/steep-face-skin technique as the
@@ -12180,6 +12216,7 @@
         // 1-tile margin (exactly how much smaller each plateau sub-map is than its
         // parent, so that margin is the cliff-face band).
         _zoneMesaMeshGroups.set(mapId, window.ZonePlateauMesa.buildZoneMesaMeshes(zScene, mapId, plateauMesas, zGrid));
+        yield* phaseBreak(); // Phase boundary: mesas done. The natural-surface passes queued around them run as microtasks right after this phase returns, before the next one.
         window.WildernessBedrock?.build(zScene, zGrid, ZCOLS, ZROWS, mapId); // Persistent cliff-material backing under every heightfield gap/water drop — see js/wilderness-bedrock.js.
 
         window.ZoneDenTotemFeatures.buildAnimalDenMeshes(zScene, zGrid, zoneData?.dens || [], mapId);
@@ -12187,7 +12224,9 @@
         window.ZoneDenTotemFeatures.buildRootTotemMeshes(zScene, zGrid, zoneData?.rootTotems || [], mapId);
         _zoneWaterMeshes.set(mapId, []);
         _zoneGrassMeshes.set(mapId, null); // Streamed grass groups live under their owning runtime chunks.
+        yield* phaseBreak(); // Phase boundary: bedrock, dens, ruin entrances and root totems done; the distant border terrain is next (~0.3 s).
         window.BorderTerrain.buildZoneBorderTerrain(zScene, ZCOLS, ZROWS, mapId, 0, zGrid);
+        yield* phaseBreak(); // Last phase boundary. Everything from _zoneScenes.set to the return below runs in one slice so no one sees a half-registered zone.
 
         const toTownExit = zoneData?.toTownExit;
         const backToTown = (toTownExit || zdef) ? [{
@@ -12218,20 +12257,25 @@
         // player (plateau mesas, cliff-face rock skins — see their own
         // `.userData.cameraObstacle` tags) — collected once here rather than
         // walking the whole scene graph every frame in updateCameraPosition.
+        endPhase(); // Stepped build only: also takes what the final slice built (ring markers); nothing can land asynchronously inside a slice.
         const occlusionMeshes = [];
-        zScene.traverse(o => { if (o.userData?.cameraObstacle) occlusionMeshes.push(o); });
+        if (stepped) occlusionMeshes.push(...phases.found.occlusion);
+        else zScene.traverse(o => { if (o.userData?.cameraObstacle) occlusionMeshes.push(o); });
 
         // Canopy zones (tree crowns) whose underside should temporarily hard-limit
         // manual zoom-out — see js/camera-canopy-zoom.js. Plain data, not raycast targets.
         const canopyZones = [];
-        zScene.traverse(o => { if (o.userData?.canopyClamp) canopyZones.push(o.userData.canopyClamp); });
+        if (stepped) canopyZones.push(...phases.found.canopy);
+        else zScene.traverse(o => { if (o.userData?.canopyClamp) canopyZones.push(o.userData.canopyClamp); });
 
         // Trees/bushes/stumps eligible for view-corridor culling — see
         // ZoneVegetationCull.update (js/zone-vegetation-cull.js).
         const cullables = [];
-        zScene.traverse(o => { if (o.userData?.cullSphere) cullables.push(o); });
+        if (stepped) cullables.push(...phases.found.cull);
+        else zScene.traverse(o => { if (o.userData?.cullSphere) cullables.push(o); });
 
         const info = { scene: zScene, grid: zGrid, cols: ZCOLS, rows: ZROWS, transitions, occlusionMeshes, canopyZones, cullables, chunkController: null, pathNet: zonePathNet };
+        if (_zoneLayouts.get(mapId) !== zoneData) _dirtyZoneScenes.add(mapId); // The layout was replaced while a stepped build was suspended between phases: this scene is stale, so the next request rebuilds it (a synchronous build never suspends, so it never trips this).
         _zoneScenes.set(mapId, info);
         rebindZoneResidents(mapId, info); // Creatures that outlived an evicted copy of this zone point at the new scene and grid.
 
@@ -13606,7 +13650,7 @@
       // (the walker's only LOD gate before this) left every NPC on the far
       // side of a large area paying full gait/wander cost for no reason.
       const NPC_LOD_NEAR_TILES = 24; // Nearer wake boundary so a walker doesn't flicker in and out of the cheap tier at one exact distance.
-      // Opt-in coarse ticking of off-area walkers now lives in js/offarea-npc-tick.js (window.OffAreaNpcTick).
+      // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
       window.RemotePlayerAvatar.init({
         TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceY,
@@ -13614,11 +13658,49 @@
         getActiveScene: () => window.GridTileAccessors.getActiveScene(),
         getLocalProfile: () => window.EquipmentPanel?.applyGearClothingToPlayerData?.(_playerData || window.__hobunjiPlayerProfile) || null,
       });
-      window.OffAreaNpcTick.init({ getCurrentArea: () => currentArea, isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive });
+      window.OffAreaNpcTick.init({
+        getCurrentArea: () => currentArea,
+        isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive,
+        resolveLogicalTarget: rec => window.NpcScheduling.resolveNpcScheduleTarget(rec, { logical: true }),
+        relocateLogical: (w, target, landing) => {
+          const area = normalizeNpcArea(target.area); // Unseen source actors use logical targets; visible arrivals use the real entry tile.
+          if (!w.root?.position || !Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
+          w._exitSpot = null; w._entrySpot = null; w._exitToArea = null;
+          if (w.area !== area) w.transferToArea(area, landing);
+          if (w.area !== area) return false;
+          const tile = window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
+          w.resetRouteState?.();
+          if (w._bedLieActive) {
+            window.BedLiePose?.releaseNpc?.(w);
+            w._npcCharacterRigRoot?.position?.set?.(0,0,0);
+            w._npcCharacterRigRoot?.quaternion?.identity?.();
+            w._bedLieActive = false;
+          }
+          w._bedLieSurface = null;
+          w._seatedStationKey = null;
+          w.root.position.set(tile.c + .5, npcSurfaceY(area,tile.c,tile.r), tile.r + .5);
+          w._legsPrevX = w.root.position.x; w._legsPrevZ = w.root.position.z; w._moveSpeedTiles = 0;
+          w.currentScheduleTarget = target;
+          window.FurnitureTableSystem?.setSeatTarget(w.rec.id,target);
+          return true;
+        },
+      });
       const NPC_OFF_AREA_LEGS_INTERVAL_S = 0.5; // Off-area walkers' procedural legs only settle their resting pose at this cadence.
       const NPC_LOD_FAR_TILES = 28;
 
+      const npcFloorSeatTransforms = new WeakMap(); // Ground-seat collision and surface checks are reused for the existing schedule-decision lease.
       function npcSeatTransformForTarget(target) {
+        if (target?.pose === 'sit' && (target.floorSeat || (!target.furnitureKey && !target.furnitureId && target.area))) {
+          if (!Number.isFinite(target.c) || !Number.isFinite(target.r)) return null;
+          if (npcFloorSeatTransforms.has(target)) return npcFloorSeatTransforms.get(target);
+          const valid = window.NpcPathfinding.isNpcTileWalkable(target.area,target.c,target.r);
+          const floorY = valid ? npcSurfaceY(target.area,target.c,target.r) : 0; // Ground-wide virtual seat feeds the existing humanoid hip and leg solver.
+          const transform = valid ? {x:target.c+.5,z:target.r+.5,y:0,worldY:floorY,
+            facingRad:Math.PI/2-THREE.MathUtils.degToRad(target.rotY||0),
+            normalDeg:{x:0,z:0},footprintHalfDepth:1000,anchorZ:0} : null;
+          npcFloorSeatTransforms.set(target,transform);
+          return transform;
+        }
         if (target?.pose !== 'sit' || !target.furnitureKey) return null;
         const def = DECORATIVE_FURNITURE_DEFS[target.furnitureKey];
         if (!def?.sit) return null;
@@ -14648,13 +14730,18 @@
             if (w.combatTutorialSuspended) { w.root.visible = false; continue; } // Oddclaw's combat rig temporarily owns his presence.
             if (window.FestivalWheelDanceRuntime?.isPartner?.(w)) continue; // Paired dance owns this avatar's visual transform and temporarily suspends only its walker AI.
             if (w._npcUpdateError?.retryAt > npcUpdateNowMs) continue;
-            const walkerDt = window.OffAreaNpcTick.step(w, dt); // Off-area walkers get a coarse, accumulated dt (opt-in); null skips this frame.
-            if (walkerDt === null) continue;
             try {
+              if (window.OffAreaNpcTick.logicalStep(w)) {
+                if (w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
+                continue; // Unseen ordinary residents resolve a location, never simulate locomotion or procedural pose every frame.
+              }
+              const walkerDt = window.OffAreaNpcTick.step(w, dt); // Exceptional actors retain the existing simulation path.
+              if (walkerDt === null) continue;
               const oldHeadX = w.root?.position?.x, oldHeadZ = w.root?.position?.z; // Real travel this frame drives the head target, not a stale requested speed.
               const oldHeadArea = w.area; // Area transfers must never be mistaken for extreme one-frame movement.
               w.update(walkerDt);
               if (npcWalkers[i] === w) {
+                if (w.currentScheduleTarget?.weekendClique || w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
                 if (!w._familyBabyFollowing) window.BedLiePose?.syncNpc?.(w, w.currentScheduleTarget, walkerDt, w._bedLieSurface); // Humanoid NPCs use real schedule-driven lie/stand poses.
                 npcMovementHeadLookOptions.currentArea = currentArea;
                 npcMovementHeadLookOptions.hasScriptedGaze = cutscenePreviewActive
@@ -19527,13 +19614,30 @@
         ensureScene(areaId) {
           if (!_isZoneArea(areaId)) return false;
           if (_zoneScenes.has(areaId) && !_dirtyZoneScenes.has(areaId)) return true;
-          if (!buildZoneScene(areaId)) return false;
-          window.ReagentPlants?.ensureZoneReagents(areaId);
-          window.WildBerries?.ensureZone(areaId);
-          window.WildTreasure?.ensureZone(areaId);
+          if (!buildZoneScene(areaId)) return false; // Also finishes a build stepScene left part-way, rather than starting a second one.
+          _populateBuiltRemoteZone(areaId);
           return true;
         },
+        // The same build, one phase per call, so the host keeps rendering between phases instead of freezing for the whole build
+        // (js/zone-build-driver.js). 'ready': the scene exists and its reagents/berries/treasure are placed; 'pending': call again
+        // next frame; false: not a buildable zone.
+        stepScene(areaId) {
+          if (!_isZoneArea(areaId)) return false;
+          if (_zoneScenes.has(areaId) && !_dirtyZoneScenes.has(areaId)) return 'ready';
+          const result = _zoneBuildDriver().step(areaId, null, null, true); // `true`: a stepped build (see buildZoneSceneStages)
+          if (!result.done) return 'pending';
+          if (!result.value) return false;
+          if (_dirtyZoneScenes.has(areaId)) return 'pending'; // The layout changed while the build was suspended: the next step rebuilds it fresh.
+          _populateBuiltRemoteZone(areaId);
+          return 'ready';
+        },
+        buildSnapshot: () => _zoneBuildDriver().snapshot(), // Headless/mobile verification: which zones are part-built and how many phases ran.
       });
+      function _populateBuiltRemoteZone(areaId) {
+        window.ReagentPlants?.ensureZoneReagents(areaId);
+        window.WildBerries?.ensureZone(areaId); // after reagents, so it can see today's reagent tiles
+        window.WildTreasure?.ensureZone(areaId);
+      }
 
       // Facing lag: visual/reticle angle lags behind raw movement angle.
       // facingAngle is what the reticle and sprite actually use.

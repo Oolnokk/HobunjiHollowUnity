@@ -438,7 +438,7 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
   assert.match(constrained.badge, /solvable ✓/, constrained.badge);
   assert.match(constrained.badge, /puzzles \d+\/1 max-room/, constrained.badge);
   assert.deepEqual(constrained.darkness, { enabled:false, severity:1 }, JSON.stringify(constrained));
-  const constrainedBaseDarkness={hronal:.91,tothal:.73,kanthic:1}[constrained.theme];
+  const constrainedBaseDarkness={hronal:.24,tothal:.22,kanthic:1}[constrained.theme];
   assert.ok(Number.isFinite(constrainedBaseDarkness),'constrained ruin must use a recognized lich theme: '+JSON.stringify(constrained));
   assert.ok(Math.abs(constrained.darknessDebug?.undergroundDarknessOverlayAlpha-constrainedBaseDarkness)<.002,
     'ruin default lighting must follow its lich theme instead of the retired bright-mode default: '+JSON.stringify(constrained.darknessDebug));
@@ -467,6 +467,42 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
   assert.equal(darknessCycle.off.settings.enabled,false,JSON.stringify(darknessCycle));
   assert.ok(Math.abs(darknessCycle.off.debug.undergroundDarknessOverlayAlpha-constrainedBaseDarkness)<.002,
     'disabling the test override must restore the original lich-themed darkness: '+JSON.stringify(darknessCycle));
+  const mistCycle=await page.evaluate(async()=>{
+    const panel=document.getElementById('devDungeonMistControls');
+    const theme=panel.querySelector('[data-mist-theme]');
+    theme.value='hronal';theme.dispatchEvent(new Event('change'));
+    const opacity=panel.querySelector('[data-mist-field="opacity0"]');
+    opacity.value='31';opacity.dispatchEvent(new Event('input'));
+    const hue=panel.querySelector('[data-mist-field="h"]');
+    hue.value='120';hue.dispatchEvent(new Event('input'));
+    // Capture the actual Blob produced by the export button without opening the download UI.
+    let blob;const oldURL=URL.createObjectURL,oldClick=HTMLAnchorElement.prototype.click,oldRevoke=URL.revokeObjectURL;
+    try {
+      URL.createObjectURL=b=>{blob=b;return 'blob:mist-test';};
+      URL.revokeObjectURL=()=>{};HTMLAnchorElement.prototype.click=function(){};
+      panel.querySelector('[data-mist-export]').click();
+    } finally {URL.createObjectURL=oldURL;URL.revokeObjectURL=oldRevoke;HTMLAnchorElement.prototype.click=oldClick;}
+    const json=await blob.text();
+    if(!json.endsWith('\n'))throw Error('Mist export must end with a real newline');
+    const data=JSON.parse(json);
+    panel.querySelector('[data-mist-reset]').click();
+    return {data,reset:window.CloudForestFog.getDungeonMistProfile('hronal')};
+  });
+  assert.equal(mistCycle.data.schema,'hobunji.dungeon-mist.v1');
+  assert.equal(mistCycle.data.profiles.hronal.opacity[0],.31);
+  assert.equal(mistCycle.data.profiles.hronal.h,120);
+  assert.equal(mistCycle.reset.opacity[0],.10);
+  assert.equal(mistCycle.reset.h,23);
+  const toggleCycle=await page.evaluate(()=>{
+    const input=document.getElementById('settingDungeonMist');
+    const api=window.CloudForestFog;
+    const initial=input.checked;
+    input.checked=false;input.dispatchEvent(new Event('change',{bubbles:true}));
+    const off={enabled:api.getDungeonMistEnabled(),stored:localStorage.getItem('hobunji.dungeonMist.enabled')};
+    input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));
+    return {initial,off,on:{enabled:api.getDungeonMistEnabled(),stored:localStorage.getItem('hobunji.dungeonMist.enabled')}};
+  });
+  assert.deepEqual(toggleCycle,{initial:true,off:{enabled:false,stored:'0'},on:{enabled:true,stored:'1'}});
   await page.evaluate(async () => window.DevRandomRuin.leave());
   await page.waitForFunction(() => window.GridTileAccessors.getCurrentArea() !== 'map_i_dev_random_ruin', null, { timeout:30000 });
 

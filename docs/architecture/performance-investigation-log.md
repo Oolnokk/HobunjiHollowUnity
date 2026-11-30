@@ -1,5 +1,41 @@
 # Performance investigation log
 
+## 30 Nov 2026: guest-zone build stepped across frames (headless, software GL; same probe before and after)
+
+`buildZoneScene` is now a generator that yields between its phases (`js/zone-build-driver.js`; design and rules in MULTIPLAYER.md, "Stepped guest-zone build"). Synchronous callers, including single-player `enterZone` behind its loading overlay, run it to completion exactly as before; the co-op host's guest-zone build (`RemoteAreaTick` -> `AreaScope.stepScene`) advances one phase every third frame.
+
+| `map_northern_cliffs`, first build | One call (before) | Stepped (after) |
+| --- | --- | --- |
+| Work in the build itself | 2174-2343 ms in one call | seven slices; one run: 13 / 180 / 96 / 615 / 104 / 278 / 255 ms (the mesa slice ranged 605-810 ms over three runs) |
+| Longest long task (includes queued microtask passes and one ~0.3-0.7 s software-GL frame) | 3079-3348 ms | 1517-1809 ms |
+
+- The longest slice is the plateau-mesa phase (615 ms of its own work) plus the natural-surface microtask passes the mesa wrappers queue, which run in the same task as the step; together with one rendered frame that is the 1.5 s long task. That part is a fixed cost until those wrappers get an incremental API.
+- **A stepped build must not collect its registries from the finished scene.** First attempt did, and the stepped scene registered 105 more `cullables` (all `PathBrickSurfaceChunk`s) and 8-100 more `occlusionMeshes` (ruin-site furniture, den entrances) than the one-call build, run to run: assets that load asynchronously landed in the frames between phases. Path-brick chunks carry a `cullSphere` but are culled by `updatePathBrickCulling`; handing them to `ZoneVegetationCull` would have started fading and hiding path ground. Fixed by collecting per phase from what each phase created (`createPhaseCollector`); after the fix stepped and one-call builds settle to identical counts (2 cullables, same occlusion list, same histogram, same UV checksum).
+- Measuring scene equality needs a control: two plain one-call builds of the same zone already differ by ~0.02% in vertex/position sums, so only structural counts, histograms and the UV checksum are comparable.
+- Single-player is unchanged: first entry still blocks behind the loading overlay (about 2.2 s here). Stepping that path too would only keep the overlay animating, and would need `enterZone` to drive `stepScene` instead of `buildZoneScene`.
+
+## 30 Nov 2026: first zone build phase costs, and what a frame split would and would not buy (headless; nothing changed)
+
+Measured `AreaScope.ensureScene(zone)` (the co-op host's guest-zone build, which has no loading overlay) on the current tree, headless software GL, 320x200,
+by wrapping the window-level builders `buildZoneScene` calls. Longtask observer and rAF gaps agree (the rAF gap is the build plus one ordinary ~1 s software-GL frame).
+
+| Zone | Total | `buildZoneMesaMeshes` | `buildZoneBorderTerrain` | `WildernessChunks.createZone` (arrival chunks) | `buildPathNetworkGeo` | `buildRootTotemMeshes` | other / glue |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `map_northern_cliffs` | 2042 ms | 762 | 322 | 407 (350 of it `buildWaterfallCurtainMeshes`) | 246 | 87 | ~190 |
+| `map_western_slope` | 1736 ms | 721 | 277 | 276 (212 of it waterfall curtains) | 182 | 78 | ~170 |
+
+- **Phase-level yielding is the cheap split**: `buildZoneScene` is a straight sequence of those phases, so a generator with a `yield` between them would cut the worst
+  slice from ~2.0 s to ~0.75 s (the mesa phase).
+- **The mesa phase cannot be cut finer without redesigning a wrapper chain.** `ZonePlateauMesa.buildZoneMesaMeshes` loops over hundreds of mesas (Western Slope ~770, ~1 ms
+  each), but `wilderness-cliff-surface-parity.js` and `natural-surface-stretch-post-jigsaw.js` wrap it and rely on getting the *complete* mesh list from one call (cross-mesh
+  UV passes, material parity, microtask passes scheduled around it), and the cliff route network needs every mesa before it can start.
+- **Single-player first entry is already hidden**: `enterZone` awaits `LoadingScreenRuntime.show()` (two painted frames) before the synchronous build, so the stall is a
+  frozen loading screen, not a gameplay hitch. A split would mainly keep that overlay animating. The visible hitch is the co-op guest-zone build, and that path is opt-in
+  (`?remoteAreaTick=1`).
+- **Furniture/action-prompt lookup is not a hot path** (checked for issue #2193): `computeActionButtons` averaged 0.12 ms in town and 0.05 ms in the farmhouse in-game
+  (`PerfProfiler`, 513 and 1130 calls), 0.007-0.012 ms per call in a tight loop. That test world has one furniture object, so a fully furnished house costs more, but the lookup
+  is a linear `find`, so it stays far below 1% of a 16.7 ms frame. #2193 is a consistency/ownership refactor, not a performance one.
+
 ## 29 Nov 2026: one-level-deeper aux-pass prune measured, not kept
 
 The outline pass still walks most static nodes because a chunk that holds even one outlined tree is kept whole (town 1,695 of 2,352 nodes, Cloud Forest 2,320 of 5,783). Tried hiding, inside a kept static root, each direct child whose own subtree has nothing on the pass's layer. Headless, 200 renders per pass, 0 differing pixels throughout:

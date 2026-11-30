@@ -478,6 +478,9 @@
     if (Object.hasOwn(raw || {}, 'flailHeadScale')) {
       result.flailHeadScale = finite(raw.flailHeadScale, 1, 0.05, 8); // Only this shaft/head pairing uses this hanging scale.
     }
+    if (raw?.groundRestAngleDeg === 'inherit' || (Number.isFinite(raw?.groundRestAngleDeg) && raw.groundRestAngleDeg >= 0 && raw.groundRestAngleDeg <= 90)) {
+      result.groundRestAngleDeg = raw.groundRestAngleDeg; // Pair-local floor angle; explicit inherit restores the automatic default.
+    }
     if (raw?.dmgType === 'sharp' || raw?.dmgType === 'blunt' || raw?.dmgType === 'inherit') {
       result.dmgType = raw.dmgType; // Explicit 'inherit' can turn off a shipped blunt override for this pair only.
     }
@@ -844,6 +847,8 @@
       const values = settings(shaftKey, headKey); // Existing pair-specific flip/scale/rotate/translation authoring now drives flexible heads too.
       recipe.flail.head = {
         anchorSpace: 'layer', anchorLayer: 'modular-head',
+        groundRestAngleDeg: Number.isFinite(pair.groundRestAngleDeg) ? pair.groundRestAngleDeg
+          : (weaponDamageType(shaftKey, headKey) === 'blunt' || head.sourceShape === 'porakanekiGreatclub') ? 30 : 5, // Bludgeons, including the spiked club, rest higher; dedicated flail heads bypass this branch.
         anchor: point(contact || { x: 225, y: 602 }), // Layer-local source pixel: both Three.js and the full 2D preview use it.
         scale: finite(pair.flailHeadScale, head.flailHeadScale || authoredHead.scale || 1, 0.05, 8),
         visualTransform: Object.fromEntries(transforms.map(key => [key, values[key]])), // Pair-only artwork adjustment around the rope contact; never stretches the chain.
@@ -956,6 +961,9 @@
         if (pair.dmgType && !Object.hasOwn(raw.overrides?.[head] || {}, 'dmgType')) {
           if (!shaft.overrides[head]) shaft.overrides[head] = {};
           shaft.overrides[head].dmgType = pair.dmgType; // Legacy uploads still inherit newly shipped blunt-pick flail classification.
+        }
+        if (Number.isFinite(pair.groundRestAngleDeg) && !Object.hasOwn(raw.overrides?.[head] || {}, 'groundRestAngleDeg')) {
+          (shaft.overrides[head] ||= {}).groundRestAngleDeg = pair.groundRestAngleDeg; // Older imports retain shipped resting angles; explicit inherit can reset them.
         }
         if (pair.bridges && !Object.hasOwn(raw.overrides?.[head] || {}, 'bridges') && !shaft.overrides[head]?.bridges) {
           const bridges = cleanBridges(pair.bridges); // Imports predating bridge strokes keep the committed ones.

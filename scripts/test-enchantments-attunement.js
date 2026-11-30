@@ -660,6 +660,65 @@ for (let i = 0; i < 40; i++) {
   assert.ok(rolled.base.length + Object.keys(rolled.flourishes).length >= 1, 'a relic always teaches something');
 }
 
+// Delver credit uses the existing transaction, not a second inventory or save.
+{
+  const oldGear=gear, oldSave=context.CharacterMetaSave.update;
+  gear=JSON.parse(JSON.stringify(gear));
+  context.DelversGuild={hasStone:()=>true,isMember:()=>true,canEnchant:()=>true};
+  const key=HR.encodeBoundKey({shape:'longsword',uid:'delvercredit1',origin:'Harlyao',enchantments:{base:['burning'],flourishes:{}}});
+  inventory[key]=1;
+  assert.equal(HR.creditCandidates().some(item=>item.key==='sword'),false,'self-enchanted ordinary weapon is not eligible');
+  assert.equal(HR.surrenderForCredit(res.toolKey).ok,false,'must stow an unbound weapon first');
+  context.CharacterMetaSave.update=()=>false;
+  assert.equal(HR.surrenderForCredit(key).ok,false);
+  assert.equal(inventory[key],1,'failed save restores the loot');
+  assert.equal(HR.delverCredit(),0);
+  context.CharacterMetaSave.update=oldSave;
+  assert.equal(HR.surrenderForCredit(key).ok,true);
+  assert.equal(inventory[key],undefined);
+  assert.equal(HR.delverCredit(),1);
+  inventory[key]=1;
+  assert.equal(HR.surrenderForCredit(key).ok,false,'same unique surrendered loot cannot award credit again');
+  assert.equal(HR.unbind(key).ok,false,'surrendered loot cannot return to gear via a stale bound copy');
+  const alias=HR.encodeBoundKey({shape:'longsword',uid:'delvercredit1',enchantments:{base:['livingGust'],flourishes:{}}});
+  inventory[alias]=1;
+  assert.equal(HR.surrenderForCredit(alias).ok,false,'changing the bound payload cannot change physical identity');
+  delete inventory[alias];
+  delete inventory[key];
+  assert.equal(HR.upgradeStone('hronal').ok,true);
+  assert.equal(HR.stoneRadius('hronal'),13.5);
+  assert.equal(HR.stoneRadius('kanthic'),0);
+  assert.equal(HR.upgradeStone('hronal').ok,false);
+  gear.delverCredit=3;
+  context.CharacterMetaSave.update=()=>false;
+  assert.equal(HR.upgradeStone('hronal').ok,false);
+  assert.equal(HR.stoneRadius('hronal'),13.5);
+  assert.equal(HR.delverCredit(),3);
+  context.CharacterMetaSave.update=oldSave;
+  assert.equal(HR.upgradeStone('hronal').ok,true);
+  assert.equal(HR.stoneRadius('hronal'),18);
+  assert.equal(HR.upgradeStone('kanthic').ok,true);
+  assert.equal(HR.stoneRadius('kanthic'),13.5);
+  gear.archivedTools={[res.toolKey]:true};
+  inventory[boundKey]=1;
+  assert.equal(HR.surrenderForCredit(boundKey).ok,false,'cannot redeem a stale bound copy of a currently owned relic');
+  assert.equal(HR.surrenderForCredit(res.toolKey).ok,true);
+  assert.equal(HR.surrenderForCredit(boundKey).ok,false,'bound and unbound copies share the same redemption identity');
+  delete inventory[boundKey];
+  assert.equal(gear.tools[res.toolKey],undefined);
+  assert.equal(gear.weaponEnchantments[res.toolKey],undefined);
+  assert.equal(HR.delverCredit(),1);
+  const editedKey=HR.grantBoundRelic({shape:'longsword',uid:'delveredit1',origin:'Harlyao',enchantments:{base:['burning'],flourishes:{}}});
+  const edited=HR.unbind(editedKey);
+  assert.equal(edited.ok,true);
+  assert.equal(HR.applyBase(edited.toolKey,1,'livingGust').ok,true);
+  gear.archivedTools[edited.toolKey]=true;
+  assert.equal(HR.surrenderForCredit(edited.toolKey).ok,false,'new player-enchantment disqualifies a looted relic');
+  assert.equal(HR.clearSlot(edited.toolKey,'base',1).ok,true);
+  assert.equal(HR.surrenderForCredit(edited.toolKey).ok,false,'stripping the new enchantment cannot reset provenance');
+  gear=oldGear;
+  delete context.DelversGuild;
+}
 console.log('enchantments / immundanity / enhanced resources / attunement / Harlyao relics checks passed');
 
 
@@ -1518,6 +1577,92 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
 }
 
 
+// Affliction ranks strengthen real hit grants without changing non-affliction ranks or self-costs.
+{
+  const previousGear = gear, previousWeapon = weapon; // Restore the existing fixtures after isolated rank checks.
+  weapon = 'rank-affliction-blade';
+  const unchanged = new Set(['spiritHeal', 'livingGust', 'feyTurnabout']); // Non-affliction numerical effects retain the original progression.
+  for (const def of Object.values(ES.DEFINITIONS)) {
+    const slot = def.type === 'Flourish' ? (def.allowedSlots?.[0] || 'tap1') : undefined;
+    const key = slot ? def.id + '@' + slot : def.id;
+    for (let rank = 1; rank <= 5; rank++) {
+      gear = { weaponEnchantments: { [weapon]: { base: slot ? [] : [def.id], flourishes: slot ? { [slot]: def.id } : {}, levels: { [key]: rank } } } };
+      assert.equal(ES.levelMultiplier(weapon, def.id, slot), 1 + (rank - 1) * (unchanged.has(def.id) ? .25 : .5), def.id + ' formula rank ' + rank);
+    }
+  }
+  for (const [id, affliction, amount] of [
+    ['burning', 'burningHealth', ES.TUNING.BURNING_APPLICATION],
+    ['frostbitten', 'frostbittenStamina', ES.TUNING.FROSTBITTEN_APPLICATION],
+    ['stormwake', 'windblownStamina', 6],
+    ['stonebind', 'leadboundStamina', 5],
+    ['soulweight', 'soulweightedHealth', 6],
+    ['feyDementedStamina', 'dementedStamina', 9],
+    ['feyPanickedStamina', 'panickedStamina', 9],
+  ]) {
+    for (let rank = 1; rank <= 5; rank++) {
+      gear = { weaponEnchantments: { [weapon]: { base: [id], flourishes: {}, levels: { [id]: rank } } } };
+      const attacker = makeEntity(), target = makeEntity(); // Fresh reserves avoid accumulation and cap interference.
+      const hit = CAE.prepare({ attacker, weaponKey: weapon, abilityId: 'swingCombo', comboStep: 1 });
+      CAE.hit(hit, { target, actualDamage: 10 });
+      const expected = amount * ES.getEnchantmentPowerMultiplier(weapon) * (1 + (rank - 1) * .5);
+      assert.ok(Math.abs(RS.getAffliction(target, affliction) - expected) <= .101, id + ' actual buildup at rank ' + rank);
+    }
+  }
+  for (let rank = 1; rank <= 5; rank++) {
+    gear = { weaponEnchantments: { [weapon]: { base: ['livingFlame'], flourishes: {}, levels: { livingFlame: rank } } } };
+    const attacker = makeEntity(), target = makeEntity();
+    CAE.hit(CAE.prepare({ attacker, weaponKey: weapon, abilityId: 'swingCombo', comboStep: 1 }), { target, actualDamage: 10 });
+    assert.ok(Math.abs(RS.getAffliction(target, 'burningHealth') - 8 * 1.1 * (1 + (rank - 1) * .5)) <= .101);
+    assert.ok(Math.abs(RS.getAffliction(attacker, 'kindlingHealth') - 5 * 1.1) <= .101, 'Living Flame self-cost does not increase by rank');
+  }
+  for (let rank = 1; rank <= 5; rank++) {
+    gear = { weaponEnchantments: { [weapon]: { base: [], flourishes: { tap1: 'bedrock' }, levels: { 'bedrock@tap1': rank } } } };
+    const attacker = makeEntity(), target = makeEntity();
+    CAE.hit(CAE.prepare({ attacker, weaponKey: weapon, abilityId: 'swingCombo', slotId: 'tap1', comboStep: 3, comboFinisher: true }), { target, actualDamage: 10 });
+    assert.ok(Math.abs(RS.getAffliction(attacker, 'temperedFooting') - 10 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'ranked Tempered Flourish grant');
+  }
+  gear = previousGear; weapon = previousWeapon;
+  console.log('Affliction-specific formula ranks and real hit applications passed');
+}
+
+// Menu previews use the proposed weapon alignment and known rank, not its current power.
+{
+  const oldGear = gear; // Preserve the existing fixture.
+  gear = { weaponEnchantments: { sword: { base: ['burning','frostbitten'], flourishes: {}, levels: { burning: 2 } } } };
+  for (let n=1;n<=5;n++) ES.unlockFromState({base:['livingFlame','frostbitten'],formulas:{livingFlame:n,frostbitten:n}},{deferSave:true});
+  const before = JSON.stringify(gear.weaponEnchantments), saved = saves;
+  const preview = ES.previewSelection('sword','livingFlame',1);
+  assert.equal(preview.rank,5);
+  assert.equal(preview.immundanity,2);
+  assert.match(preview.summary,/\+28\.8 Burning Health/);
+  assert.match(preview.summary,/\+6 Kindling Health/);
+  assert.equal(ES.previewSelection('sword','burning',1),null,'duplicate Base rejected');
+  const upgrade = ES.previewSelection('sword','frostbitten',1);
+  assert.equal(upgrade.immundanity,0);
+  assert.match(upgrade.summary,/\+10\.5 Frostbitten Stamina/);
+  assert.equal(JSON.stringify(gear.weaponEnchantments),before,'preview does not equip or change ranks');
+  assert.equal(saves,saved,'preview never saves');
+  assert.equal(ES.equipBase('sword',1,'livingFlame',{level:5,deferSave:true}),true);
+  assert.equal(ES.appliedEffectSummary('sword','livingFlame'),preview.summary,'preview equals applied effect');
+  for (const def of Object.values(ES.DEFINITIONS)) {
+    gear.weaponEnchantments.sword = {base:[],flourishes:{}};
+    const slot = def.type==='Base' ? 0 : def.allowedSlots?.[0] || 'tap1';
+    assert.ok(ES.previewSelection('sword',def.id,slot)?.summary.match(/\d/),def.id+' has numerical preview');
+  }
+  gear.weaponEnchantments.sword = { base: [], flourishes: { tap1: 'bedrock', hold1: 'bedrock' }, levels: { 'bedrock@tap1': 1 } };
+  const tap = ES.previewSelection('sword','bedrock','tap1');
+  const hold = ES.previewSelection('sword','bedrock','hold1');
+  assert.equal(tap.isChange,false,'already equipped rank is not a payable change');
+  assert.match(tap.summary,/combo finishers/);
+  assert.doesNotMatch(tap.summary,/Flurry/,'Flurry does not activate on tap slots');
+  assert.match(hold.summary,/Flurry: \+3 Tempered Footing per hit/);
+  assert.match(ES.previewSelection('sword','bedrock','hold2').summary,/defensive blocks/);
+  assert.doesNotMatch(ES.previewSelection('sword','feyDreadPulse','hold2').summary,/defensive blocks/,'Fey cannot proc on defense');
+  assert.equal(ES.appliedEffectSummary('sword','fury','hold1'),'Inactive legacy Flourish in this slot');
+  gear=oldGear;
+  console.log('Enchantment previews use proposed alignment, known rank and no mutation');
+}
+
 // Five independent formulas per enchantment: explicit application, migration and loot source gates.
 {
   const originalGear=gear; // Isolate research from the preceding balance fixtures.
@@ -1540,7 +1685,8 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
   assert.equal(ES.appliedLevel('sword','burning'),1,'knowledge never upgrades existing weapons automatically');
   assert.equal(ES.equipBase('sword',0,'burning',{level:5,deferSave:true}),true);
   assert.equal(ES.setFlourish('sword','tap1','sicced',{level:3,deferSave:true}),true);
-  assert.equal(ES.levelMultiplier('sword','burning'),2);
+  assert.equal(ES.levelMultiplier('sword','burning'),3);
+  assert.equal(ES.levelMultiplier('sword','sicced','tap1'),2);
   const snapshot=ES.serialize();
   ES.load(snapshot);
   assert.equal(ES.appliedLevel('sword','burning'),5);

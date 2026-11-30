@@ -344,7 +344,7 @@
     const boundKey = boundKeyFor(entity), record = decodeBoundKey(boundKey);
     if (!record || !deps?.inventory || !ensureBoundItemDef(boundKey)) return null;
     const label = boundLabel(record);
-    if (entity._captainWeaponLooted || gear()?.tools?.[record.key]) return label;
+    if (entity._captainWeaponLooted || gear()?.tools?.[record.key] || window.HarlyaoRelics?.isDelverRedeemed?.(record.key,boundKey)) return label;
     const before = deps.inventory[boundKey];
     deps.inventory[boundKey] = 1; // No equippable weapon or learned magic exists yet.
     if (options.deferSave === true) return label; // Rootledoot caller snapshots this key in the atomic reward transaction.
@@ -370,7 +370,7 @@
 
   function registerBoundWeapon(boundKey) {
     const record = decodeBoundKey(boundKey), g = gear(), es = window.EnchantmentSystem;
-    if (!record || !g || deps?.inventory?.[boundKey] !== 1 || g.tools?.[record.key]) return { ok: false, reason: 'not-owned' };
+    if (!record || !g || deps?.inventory?.[boundKey] !== 1 || g.tools?.[record.key] || window.HarlyaoRelics?.isDelverRedeemed?.(record.key,boundKey)) return { ok: false, reason: 'not-owned' };
     if (window.DelversGuild?.isMember?.() !== true) return { ok: false, reason: 'license' };
     if (record.origin === 'Fey' && window.FeyArmamentQuest?.completed?.() !== true) return { ok: false, reason: 'quest' };
     const price = registrationPrice(record);
@@ -384,7 +384,7 @@
       g.tools ||= {}; g.toolMastery ||= {}; g.captainModularWeapons ||= {};
       g.weaponEnchantments ||= {}; g.weaponEnchantmentVisuals ||= {};
       const { shaft, head, metal, uid, stars, donors, origin } = record;
-      g.captainModularWeapons[record.key] = { shaft, head, metal, uid, stars, donors, origin };
+      g.captainModularWeapons[record.key] = { shaft, head, metal, uid, stars, donors, origin, originalEnchantments:record.enchantments }; // Retain the loot provenance for Guild surrender.
       g.tools[record.key] = true;
       g.toolMastery[record.key] = { xp: 0 };
       g.weaponEnchantments[record.key] = { base:[...record.enchantments.base], flourishes:{...record.enchantments.flourishes} }; // Research identity is consumed at registration, not an applied rank.

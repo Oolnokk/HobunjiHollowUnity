@@ -581,6 +581,7 @@
     const ownedSection = sec.querySelector?.(':scope > .gear-owned-section'); // Uses the decorated Gear inventory when it already exists.
     const group = document.createElement('div'); // Keeps every trinket row, empty state and diagnostic together for Gear layout placement.
     group.className = 'gear-owned-group gear-owned-trinkets';
+    group.id = 'gear-owned-trinket-group'; // Stable controller focus path across full Gear rebuilds.
     (ownedSection || sec).appendChild(group);
     const used = usedAttunement();
     const cap = capacity();
@@ -619,8 +620,23 @@
       costOf(a.id) - costOf(b.id) ||
       (a.def?.displayName || a.id).localeCompare(b.def?.displayName || b.id) ||
       String(a.uid).localeCompare(String(b.uid)));
-    let previousHeading = null; // Insert one heading per contiguous equipped/available category.
+    const displayRows = []; // One row per equipped UID or available definition.
+    const availableById = new Map(); // Counts unequipped copies without mutating saved gear.
     for (const entry of sorted) {
+      if (equippedIds.has(entry.uid)) {
+        displayRows.push({ entry, count: 1 });
+        continue;
+      }
+      const stack = availableById.get(entry.id); // The first sorted UID is the next copy to equip.
+      if (stack) stack.count++;
+      else {
+        const row = { entry, count: 1 }; // Keep the stack in the existing category/cost/name order.
+        availableById.set(entry.id, row);
+        displayRows.push(row);
+      }
+    }
+    let previousHeading = null; // Insert one heading per contiguous equipped/available category.
+    for (const { entry, count } of displayRows) {
       const heading = equippedIds.has(entry.uid) ? 'Equipped' : 'Available — ' + categoryLabel(entry); // Keep equipped trinkets together regardless of their category.
       if (heading !== previousHeading) {
         const sectionLabel = document.createElement('div'); // Noninteractive section label; existing row buttons remain controller targets.
@@ -637,16 +653,19 @@
         used + cost > cap ? { ok: false, reason: 'insufficient-attunement', free: Math.max(0, cap - used) } : { ok: true };
       const row = document.createElement('div');
       row.className = 'inv-equip-slot trinket-inventory-row' + (equipped ? ' active-slot occupied' : '');
-      row.style.cssText = 'display:flex;flex-direction:row;align-items:center;gap:8px;padding:5px 8px;flex:0 0 auto;height:auto;box-sizing:border-box;text-align:left;justify-content:flex-start;';
-      row.innerHTML = `<span style="font-size:1.4em">${def?.icon || '❔'}</span>
-        <span style="flex:1;min-width:0;display:flex;flex-direction:column;">
-          <span style="font-weight:600">${esc(def?.displayName || entry.id)} <span title="Attunement cost" style="opacity:.8">${pips(cost)} ${cost}</span></span>
+      row.id = equipped ? 'gear-trinket-equipped-' + entry.uid : 'gear-trinket-stack-' + entry.id; // ControllerUI restores a stack by definition, not a shifting row index.
+      // Override the compact Gear workspace's !important minimum for square gear tiles.
+      row.style.cssText = 'display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px;padding:3px 5px;flex:0 0 auto;width:100%;height:auto;min-height:0!important;box-sizing:border-box;text-align:left;justify-content:flex-start;cursor:default;';
+      row.innerHTML = `<span style="font-size:1.15em;flex:0 0 auto">${def?.icon || '❔'}</span>
+        <span style="flex:1 1 100px;min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere;line-height:1.2;">
+          <span style="font-size:var(--inv-font-xs,11px);font-weight:600">${esc(def?.displayName || entry.id)}${count > 1 ? ` <strong class="trinket-stack-count" title="${count} unequipped copies" style="color:var(--accent,#f9e28a);white-space:nowrap">×${count}</strong>` : ''} <span title="Attunement cost" style="opacity:.8;white-space:nowrap">${pips(cost)} ${cost}</span></span>
           <span style="font-size:11px;opacity:.8">${esc(def?.description || 'Unknown trinket (kept for save compatibility).')}</span>
           ${!equipped && check && !check.ok && check.reason === 'insufficient-attunement' ? `<span style="font-size:11px;color:#ff8080">Insufficient Attunement — needs ${cost}, ${check.free} free</span>` : ''}
         </span>`;
       const button = document.createElement('button');
       button.className = 'ii-btn' + (equipped ? '' : ' equip');
       button.type = 'button';
+      button.style.cssText = 'min-height:36px;padding:3px 7px;flex:0 0 auto;margin-left:auto;max-width:100%;white-space:normal;';
       button.textContent = equipped ? 'Unequip' : `Equip (${cost})`;
       if (!equipped && check && !check.ok) button.disabled = true;
       button.addEventListener('click', event => {
@@ -664,7 +683,7 @@
     details.innerHTML = '<summary style="font-size:11px;opacity:.75">Trinket diagnostics</summary>';
     const pre = document.createElement('pre');
     pre.style.cssText = 'white-space:pre-wrap;font-size:10px;max-height:200px;overflow:auto;';
-    pre.textContent = debugLines().join('\n');
+    pre.textContent = [`Inventory: ${owned.length} copies, ${equippedIds.size} equipped, ${availableById.size} available stacks, ${displayRows.length} visible rows`, ...debugLines()].join('\n');
     details.appendChild(pre);
     group.appendChild(details);
   }

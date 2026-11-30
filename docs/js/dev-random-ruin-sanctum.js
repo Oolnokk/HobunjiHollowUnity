@@ -644,10 +644,10 @@
     const door = s?.door;
     if (!door || door.state !== 'sealed') return;
     door.state = 'awake';
+    const patterns=[...(door.decals||[]).map(d=>d.mesh||d.disc),door.center].filter(Boolean); // Awake Great Door glyphs participate in every tradition.
+    for(const mesh of patterns)mesh.userData.ruinDoorRuneGlow=true;
+    window.CloudForestFog?.invalidateKanthicGlyphs?.();
     if(s.context?.theme==='kanthic'){
-      const patterns=[...(door.decals||[]).map(d=>d.mesh||d.disc),door.center].filter(Boolean);
-      for(const mesh of patterns)mesh.userData.ruinDoorRuneGlow=true;
-      window.CloudForestFog?.invalidateKanthicGlyphs?.();
       if(door.group?.position){const p=door.group.position;door.runeLight={x:p.x+(door.site?.normal?.x||0)*.35,y:p.y+(door.height||3.1)*.55,z:p.z+(door.site?.normal?.z||0)*.35,floorY:p.y,floorTolerance:2.5,radius:1.35,strength:.36,color:[153,113,235],active:true,doorRune:true};(s.sanctumLights||=[]).push(door.runeLight);}
     }
     (window.RuinInteractionAudio?.puzzleComplete?.()||window.AudioSystem?.playObjectSfxKey?.('puzzleComplete'));
