@@ -235,7 +235,7 @@
     const pitAt=window.DynamicSurfaces?.pointInPit;
     for(const key of world.context.floorSet || []){
       const [x,z]=tileFromKey(key);
-      if(pitAt?.(x+.5,z+.5))continue;
+      if(pitAt?.(x+.5,z+.5,0,floorY(kit,x+.5,z+.5)))continue;
       world.iceTiles.add(key);
     }
     if(!world.iceTiles.size)return;

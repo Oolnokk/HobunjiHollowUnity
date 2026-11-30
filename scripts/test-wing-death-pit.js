@@ -1,0 +1,23 @@
+// Regression: one physical death-pit registry for rectangular, story-scoped wing basins.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const sandbox={window:{},console};
+vm.runInNewContext(fs.readFileSync('docs/js/dynamic-surfaces.js','utf8'),sandbox);
+const ds=sandbox.window.DynamicSurfaces;
+const bounds={minX:2,maxX:8,minZ:4,maxZ:7};
+ds.registerPit({id:'wing',scope:'test',bounds,storyY:12,bottomY:9});
+assert.equal(ds.pointInPit(5,5,0,12).id,'wing');
+assert.equal(ds.pointInPit(5,5,0,0),null);
+assert.equal(ds.pointInPit(5,5,0,24),null);
+assert.equal(ds.pointInPit(1,5,0,12),null);
+ds.remove('wing');
+assert.equal(ds.pointInPit(5,5,0,12),null);
+ds.registerPit({id:'shaft',scope:'test',bounds});
+assert.equal(ds.pointInPit(5,5,0,12).id,'shaft');
+ds.clearScope('test');
+const shaft=require('../docs/js/ruin-jump-shaft.js');
+assert.equal(shaft.WING_DEATH_DEPTH,3);
+assert.ok(shaft.WING_DEATH_DEPTH<shaft.DEATH_DEPTH);
+assert.equal(typeof shaft.buildDeathPit,'function');
+console.log('Wing death-pit story isolation and shared basin API passed');

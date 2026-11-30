@@ -1790,6 +1790,7 @@
     if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return undefined;
     const source=actor?.shaftSupportY??actor?.surfaceYOverride?.()??actor?.supportY;
     const ref=Number.isFinite(Number(source))&&source!==null?Number(source):0; // Actor's own elevation selects between superimposed stories.
+    if(Number.isFinite(DS.pointInPit(x,z,0,ref)?.record?.storyY))return null; // Do not let implicit voxel bedrock bridge a rope-wing opening.
     const grid=shaftAt(x,z,ref); // No stacked floor here means ordinary movement owns this tile.
     if(!grid)return undefined;
     const col=grid.xToCol(x),row=grid.zToRow(z),level=grid.yToLevel(ref+1e-5);
@@ -1939,7 +1940,7 @@
   function positionInfo(px,py,refY=null){const x=px/deps.TILE,z=py/deps.TILE;
     // Rooms with stacked floors (shaft hubs, js/shaft-hub.js) sample relative to where the player stands: the highest surface in a fixed band would be the balcony overhead, so the floor under it could never be walked. Ordinary ruins keep the fixed band.
     const relative=Number.isFinite(refY)?DS.sampleSupport(x,z,{minY:refY-8,maxY:refY+MAX_STEP_HEIGHT+.02,pad:.02}):null;
-    return{x,z,pit:DS.pointInPit(x,z,PLAYER_RADIUS*.25),support:relative||DS.sampleSupport(x,z,{minY:-4,maxY:5,pad:.02})};} // Horizontal collision is already resolved by the ordinary registered interior grid; this helper owns only ruin-specific vertical support/pit state.
+    return{x,z,pit:DS.pointInPit(x,z,PLAYER_RADIUS*.25,Number.isFinite(refY)?refY:0),support:relative||DS.sampleSupport(x,z,{minY:-4,maxY:5,pad:.02})};} // Horizontal collision is already resolved by the ordinary registered interior grid; this helper owns only ruin-specific vertical support/pit state.
   // Jump-platform shafts: a fall is survivable. Short drops are free; longer ones
   // cost Health (never lethal) and Footing, with a camera kick.
   function applyShaftFallDamage(drop,runtime){
@@ -2114,7 +2115,7 @@
     // DynamicSurfaces support, so test its height-aware fatal pit FIRST.
     // Rope flight/attached motion returns above and is handled exclusively by
     // the native V50 rope engine until a landing or failed catch occurs.
-    if(window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(x,z)){
+    if(window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(x,z)||Number.isFinite(DS.pointInPit(x,z,0,ruin.supportY)?.record?.storyY)){
       if(window.DevRandomRuinSimplePuzzles.instantRopeChainDeath?.()===true)return;
       return; // Never allow ordinary footing damage/downed state inside a floorless rope abyss.
     }

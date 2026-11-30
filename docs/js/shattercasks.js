@@ -214,16 +214,21 @@
     restoreSceneHistory(mapId,rec); // Scene reconstruction must retain both opened cave barriers and unlooted rubble.
     return rec;
   }
-  function validTile(g,c,r) {
+  function validTile(g,c,r,mapId=null) {
     const t=g?.[r]?.[c], type=String(t?.type||'').toLowerCase();
+    if(mapId==='map_i_dev_random_ruin'&&t){
+      const ds=window.DynamicSurfaces,y=baseHeight(c,r); // Same height createVase uses; a 2D floorSet alone is not support.
+      if(ds?.pointInPit?.(c+.5,r+.5,0,y))return false;
+      if(ds?.sampleSupport&&!ds.sampleSupport(c+.5,r+.5,{minY:y-.5,maxY:y+.5,pad:0}))return false;
+    }
     return !!t && type!=='rock' && type!=='tree' && type!=='river' && type!=='stream'
       && type!=='water' && !t.caveSeparator && !t.building;
   }
-  function nearestOpen(g,col,row,radius=3) {
+  function nearestOpen(g,col,row,radius=3,mapId=null) {
     let best=null,bestSq=Infinity;
     for(let dz=-radius;dz<=radius;dz++)for(let dx=-radius;dx<=radius;dx++) {
       const x=col+dx,z=row+dz,d=dx*dx+dz*dz;
-      if(d>=bestSq || !validTile(g,x,z))continue;
+      if(d>=bestSq || !validTile(g,x,z,mapId))continue;
       best={col:x,row:z}; bestSq=d;
     }
     return best;
@@ -258,7 +263,7 @@
           for(let i=0;i<Math.min(2,Math.floor(floor.length/24));i++) {
             const value=floor[Math.floor((i+.3)*floor.length/2)];
             const pair=Array.isArray(value)?value:String(value).split(',').map(Number);
-            const spot=nearestOpen(g,Number(pair[0]),Number(pair[1]),2);
+            const spot=nearestOpen(g,Number(pair[0]),Number(pair[1]),2,mapId);
             if(spot)cached.static.push({id:'ruin_'+i,...spot});
           }
         } else return result; // Ruin still building; retry once layout is available.
@@ -1267,14 +1272,14 @@
     if(!mapId||!targetScene||!g)return;
     const rec=recordFor(mapId,targetScene);
     const placements=eligiblePlacements(mapId,g,targetScene).filter(p=>Number.isInteger(p.col)&&Number.isInteger(p.row)
-      &&!persisted.has(mapId+':'+p.id)&&!rec.vases.has(p.id)&&validTile(g,p.col,p.row));
+      &&!persisted.has(mapId+':'+p.id)&&!rec.vases.has(p.id)&&validTile(g,p.col,p.row,mapId));
     if(!placements.length||spawnPromises.has(mapId))return;
     spawnPromises.add(mapId);
     try {
       const data=await window.AuthoredFurniture?.load?.('shattercaskBlasting');
       if(!data || records.get(mapId)!==rec || scene()!==targetScene)return; // No scene creation or history replay in a stale async load callback.
       for(const p of placements) {
-        if(persisted.has(mapId+':'+p.id)||rec.vases.has(p.id))continue;
+        if(persisted.has(mapId+':'+p.id)||rec.vases.has(p.id)||!validTile(g,p.col,p.row,mapId))continue;
         createVase(rec,{...p,mapId},data);
       }
       lastEvent='placed '+placements.length+' in '+mapId;

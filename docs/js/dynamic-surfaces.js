@@ -165,9 +165,11 @@
     return records ? sampleFrom(records.values(), x, z, { area, minY, maxY }) : null;
   }
 
-  function pointInPit(x, z, pad = 0) {
+  function pointInPit(x, z, pad = 0, worldY = null) {
     for (const record of pits.values()) {
       if (!recordEnabled(record)) continue;
+      // A wing opening belongs only to its own story; legacy shaft pits remain height-independent.
+      if(Number.isFinite(record.storyY)&&Number.isFinite(worldY)&&Math.abs(worldY-record.storyY)>.75)continue;
       const bounds = recordBounds(record);
       if (contains(bounds, x, z, pad)) return { id: record.id, bounds, record };
     }
@@ -224,7 +226,7 @@
     return {
       surfaces: [...surfaces.values()].map(record => ({ id: record.id, scope: record.scope, enabled: recordEnabled(record), bounds: recordBounds(record) })),
       blockers: [...blockers.values()].map(record => ({ id: record.id, scope: record.scope, enabled: recordEnabled(record), bounds: recordBounds(record) })),
-      pits: [...pits.values()].map(record => ({ id: record.id, scope: record.scope, enabled: recordEnabled(record), bounds: recordBounds(record) })),
+      pits: [...pits.values()].map(record => ({ id: record.id, scope: record.scope, enabled: recordEnabled(record), bounds: recordBounds(record), storyY:record.storyY??null, bottomY:record.bottomY??null })),
       frameClients: beforeRenderClients.size,
       blockerFilters: blockerFilters.size,
     };
