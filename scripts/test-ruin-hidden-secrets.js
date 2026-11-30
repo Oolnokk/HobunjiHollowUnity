@@ -102,6 +102,45 @@ const rigUpdates=[]; // Each baby must receive the actual rig's folded-wing hatc
 global.DevRandomRuinInteractions={activeCamera:()=>({getWorldPosition(){}})};
 global.SkeeriRuins={paletteFor:theme=>({theme}),createRig:async()=>({root:new Group(),update:(_camera,pose)=>rigUpdates.push(pose),dispose(){this.disposed=true;}})};
 const controls=new Set();
+const forcedRoom={...room,id:'guaranteed-small-room',w:9,d:11};
+assert.equal(api.planForRoom(forcedRoom,0,'kanthic'),null);
+for(let seed=0;seed<100;seed++){
+  const plan=api.planForRoom(forcedRoom,seed,'kanthic',true);
+  assert(plan&&plan.babies>=1&&plan.babies<=3&&!plan.kind,'guaranteed brood ignores chance and optional chest dimensions');
+}
+const forcedSecrets=[];
+const sharedPalette=Object.freeze({body:'#56506b',pattern:'#555c83',eyes:'#8b35ff'}); // Shared runtime appearance passed unchanged to all hatchling rigs.
+const forcedOptions={seed:0,theme:'kanthic',skeeriPalette:sharedPalette,THREE,getPlayerY:()=>feetY,getPlayerPosition:()=>player,
+  addControl:c=>controls.add(c),removeControl:c=>controls.delete(c)}; // Exercise the actual generation fallback with the real secret builder.
+const forced=api.ensureBrood(forcedSecrets,[{room:forcedRoom,parent:new Group()}],forcedOptions);
+assert(forced?.nest&&forced.snapshot().guaranteedBrood);
+assert.equal(forced.nest.palette,sharedPalette);
+assert.equal(forced.snapshot().roomId,forcedRoom.id);
+assert.equal(forced.snapshot().floorY,room.y);
+assert.equal(forcedSecrets.length,1);
+assert.equal(api.ensureBrood(forcedSecrets,[],forcedOptions),forced,'existing broods are not duplicated');
+const goalRoom={...forcedRoom,id:'fallback-goal',kind:'brazier-chamber',challenge:null,x:80};
+const occupiedRoom={roomId:forcedRoom.id,babies:0}; // The only safe challenge already has a cache.
+const occupiedSecrets=[occupiedRoom];
+const goal=api.ensureBrood(occupiedSecrets,[{room:forcedRoom,parent:new Group()},{room:goalRoom,parent:new Group()}],forcedOptions);
+assert.equal(goal.roomId,goalRoom.id,'a brazier room supplies the brood when every challenge room is occupied');
+goal.dispose();
+assert.equal([...global.DynamicSurfaces.blockers.values()].find(b=>b.id.endsWith(':brood-plinth')).maxY,room.y+2.2);
+forced.dispose();
+const retryRoom={...forcedRoom,id:'retry-corner'};
+const nominal=api.planForRoom(retryRoom,0,'kanthic',true).corner^3; // Block the first choice and require a different corner.
+global.DevRandomRuinTileOccupancy={solidAt:(x,z)=>((x<retryRoom.x+retryRoom.w/2?0:1)|(z<retryRoom.z+retryRoom.d/2?0:2))===nominal};
+const retry=api.ensureBrood([],[{room:retryRoom,parent:new Group()}],forcedOptions);
+assert(retry?.nest,'a blocked preferred corner must not eliminate a guaranteed brood');
+assert.notEqual(((retry.nest.x<retryRoom.x+retryRoom.w/2?0:1)|(retry.nest.z<retryRoom.z+retryRoom.d/2?0:2)),nominal);
+retry.dispose();
+delete global.DevRandomRuinTileOccupancy;
+const priorSupport=global.DynamicSurfaces.sampleSupport;
+global.DynamicSurfaces.sampleSupport=()=>null;
+assert.equal(api.ensureBrood([],[{room:retryRoom,parent:new Group()}],forcedOptions),null,'a genuinely unsupported map must be rejected rather than mounting a floating brood');
+global.DynamicSurfaces.sampleSupport=priorSupport;
+assert.equal(controls.size,0);
+assert.equal(global.DynamicSurfaces.blockers.size,0);
 const noFloorSeed=found['closet:melody']; // A moving/raised, unreachable plate must be rejected, never painted into the air.
 global.DynamicSurfaces.sampleSupport=()=>({y:room.y+2});
 assert.equal(api.create({room,seed:noFloorSeed,theme:'kanthic',parent:new Group(),THREE}),null,

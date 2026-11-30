@@ -310,8 +310,9 @@
       tileScale,y:Number(meta?.floorSurfaceY)||0,prefix:'v50-ground',theme:ruin.theme,
     })||[]; // Ground-story authored V50 chambers share the same live room registry, without another scene.
     ruin.shaftConnection.entranceRoomIds=initialRooms.map(room=>room.id); // In-game ruin diagnostics expose the entrance's enclosed room identities.
+    const skeeriPalette=root.SkeeriRuins?.dungeonPalette?.(ruin.theme,seed); // Compute the ruin's single immutable palette before either broods or adults mount.
     layerRuntime=RuinLayerPlayable.mount({
-      rec,ruin,plan,hub:placed,makeTile,THREE,DynamicSurfaces:DS,CellGrid3D,initialRooms,
+      rec,ruin,plan,hub:placed,makeTile,THREE,DynamicSurfaces:DS,CellGrid3D,initialRooms,skeeriPalette,
       RuinShaftCorridor,RuinLayerChallenges,RuinLayerDefense,DevRandomRuin,getPlayerPosition,getPlayerY,showToast,onStateChange:onMechanismStateChange,onProgressChange:saveProgress
     }); // Mounts 1–4 stone puzzle wings and one interactive brazier per story-side.
     ruin.shaftLayerRuntime=layerRuntime;
@@ -322,7 +323,7 @@
       prepareMaterials,tileScale,onProgressChange:saveProgress,
     }):null; // Each real upper V50 graph gets its own collision, stage gates, brazier and render root.
     ruin.nativeV50Runtime=nativeRuntime;
-    try { skeeriRuntime=root.SkeeriRuins?.mount?.({rec,plan,seed,getPlayerY,theme:ruin.theme,difficulty:ruin.difficulty??plan.floorCount})||null; }
+    try { skeeriRuntime=root.SkeeriRuins?.mount?.({rec,plan,seed,getPlayerY,theme:ruin.theme,skeeriPalette,difficulty:ruin.difficulty??plan.floorCount})||null; }
     catch(error) {root.__farmLog?.('[skeeri] Ruin encounter initialization failed: '+error,'warn');} // A missing optional creature asset must never invalidate an otherwise playable ruin.
     if(plan.options.groundEntranceSide)
       styleCleanup=root.RuinMultifloorV50Style?.apply?.({rec,ruin,hub:placed,seed,THREE,getPlayerY,routeTiles:route.tiles,showToast,onStateChange:onMechanismStateChange})||null;
