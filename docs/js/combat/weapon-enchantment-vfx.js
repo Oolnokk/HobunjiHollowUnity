@@ -20,6 +20,7 @@
   const FALLBACK_VISUALS = {}; // Used only in isolated tools/tests where a live gear inventory is unavailable.
   const MASK_CACHE = new Map(); // Used by metalMaskForSprite() so each source PNG is decoded/scanned once per page load.
   const OPAQUE_ANCHOR_CACHE = new Map(); // Used by opaqueAnchorForSprite() so projectile fire shares one alpha scan per source PNG.
+  const WIND_CURL_VARIANTS = 4; // Used by the emitter to cycle through the four cached, hand-shaped wind silhouettes.
   const SHAPE_TEXTURE_CACHE = new Map(); // Used by shapeTexture() to share one white alpha sprite texture per particle silhouette.
   const EMITTERS = new Map(); // Used by updateEmitters() to retain pooled particles for each currently visible weapon plane.
 
@@ -56,7 +57,7 @@
       dyeIds: lichDyeIds(['green_blue', 'blue']),
       effects: Object.freeze([
         Object.freeze({ id: 'blizzard-orb', label: 'Blizzard Orbs', motion: 'swirl', shape: 'orb', blend: 'additive', size: 0.052, life: 1.05, speed: 0.045 }),
-        Object.freeze({ id: 'wind-streak', label: 'Crosswind Streaks', motion: 'crosswind', shape: 'streak', blend: 'additive', size: 0.055, life: 0.68, speed: 0.085 }),
+        Object.freeze({ id: 'wind-streak', label: 'Crosswind Curls', motion: 'crosswind', shape: 'wind-curl', blend: 'additive', size: 0.075, life: 0.86, speed: 0.072 }),
         Object.freeze({ id: 'sleet-needle', label: 'Sleet Needles', motion: 'sleet', shape: 'needle', blend: 'normal', size: 0.048, life: 0.82, speed: 0.065 }),
       ]),
       lore: 'Constant motion: cold, wind, water, chaos, and change.',
@@ -444,10 +445,49 @@
       gradient.addColorStop(0, 'rgba(255,255,255,1)'); gradient.addColorStop(0.45, 'rgba(255,255,255,.72)'); gradient.addColorStop(1, 'rgba(255,255,255,0)');
       context.fillStyle = gradient; context.beginPath(); context.arc(0, 0, 24, 0, Math.PI * 2); context.fill();
       context.lineWidth = 3; for (let i = 0; i < 3; i++) { context.rotate(Math.PI / 3); context.beginPath(); context.moveTo(-15, 0); context.lineTo(15, 0); context.stroke(); }
-    } else if (shape === 'streak') {
-      const gradient = context.createLinearGradient(-28, 0, 28, 0); // Used to taper the crosswind streak's tail.
-      gradient.addColorStop(0, 'rgba(255,255,255,0)'); gradient.addColorStop(.58, 'rgba(255,255,255,.6)'); gradient.addColorStop(1, 'rgba(255,255,255,1)');
-      context.strokeStyle = gradient; context.lineWidth = 8; context.beginPath(); context.moveTo(-27, 6); context.bezierCurveTo(-8, -8, 10, 8, 27, -5); context.stroke();
+    } else if (shape.startsWith('wind-curl-')) {
+      // Draw four static, white-alpha gust glyphs once each; animation never redraws these paths.
+      const gradient = context.createLinearGradient(-29, 0, 29, 0); // Used to soften both tips while keeping the curled body readable.
+      gradient.addColorStop(0, 'rgba(255,255,255,0.08)');
+      gradient.addColorStop(.24, 'rgba(255,255,255,.76)');
+      gradient.addColorStop(.72, 'rgba(255,255,255,1)');
+      gradient.addColorStop(1, 'rgba(255,255,255,.35)');
+      context.strokeStyle = gradient;
+      context.lineWidth = 4;
+      context.beginPath();
+      if (shape === 'wind-curl-0') {
+        // Long gust ending in a loose inward spiral.
+        context.moveTo(-29, 10);
+        context.bezierCurveTo(-12, 1, -7, 13, 9, 8);
+        context.bezierCurveTo(31, 2, 25, -23, 10, -20);
+        context.bezierCurveTo(-3, -17, 1, -2, 12, -4);
+        context.bezierCurveTo(19, -5, 18, -12, 13, -12);
+      } else if (shape === 'wind-curl-1') {
+        // Broad S-shaped gust with a hooked head.
+        context.moveTo(-29, -7);
+        context.bezierCurveTo(-14, -20, -6, 17, 10, 15);
+        context.bezierCurveTo(28, 12, 29, -7, 16, -12);
+        context.bezierCurveTo(5, -16, 1, -3, 11, 0);
+      } else if (shape === 'wind-curl-2') {
+        // Double curl, with a small backward hook and a larger forward curl.
+        context.moveTo(-12, 3);
+        context.bezierCurveTo(-25, 13, -31, -5, -19, -10);
+        context.bezierCurveTo(-5, -17, -2, 9, 13, 8);
+        context.bezierCurveTo(30, 7, 29, -16, 17, -18);
+        context.bezierCurveTo(7, -20, 5, -8, 14, -7);
+      } else {
+        // Low sweeping gust with a downward curl and a faint companion line.
+        context.moveTo(-29, -5);
+        context.bezierCurveTo(-13, -16, 4, -10, 16, -2);
+        context.bezierCurveTo(32, 11, 18, 25, 7, 17);
+        context.bezierCurveTo(-1, 11, 5, 2, 12, 7);
+      }
+      context.stroke();
+      if (shape === 'wind-curl-3') {
+        context.globalAlpha = .55;
+        context.lineWidth = 2.5;
+        context.beginPath(); context.moveTo(-26, 5); context.bezierCurveTo(-16, 0, -8, 1, -3, 5); context.stroke();
+      }
     } else if (shape === 'needle') {
       context.beginPath(); context.moveTo(0, -27); context.lineTo(6, 12); context.lineTo(0, 27); context.lineTo(-6, 12); context.closePath(); context.fill();
     } else if (shape === 'drop') {
@@ -475,8 +515,8 @@
     context.restore();
   }
 
-  function shapeTexture(effect) {
-    const key = effect?.shape || 'orb'; // Used as the shared alpha-texture cache key across all color variants.
+  function shapeTexture(effect, windVariant = 0) {
+    const key = effect?.shape === 'wind-curl' ? `wind-curl-${windVariant}` : (effect?.shape || 'orb'); // Used to cache each gust silhouette across all emitters and dye colors.
     if (SHAPE_TEXTURE_CACHE.has(key)) return SHAPE_TEXTURE_CACHE.get(key);
     if (typeof THREE === 'undefined' || typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas'); // Used as the tiny procedural white-alpha sprite source for this silhouette.
@@ -532,7 +572,7 @@
     plane.add(group);
     plane.userData = plane.userData || {};
     plane.userData.hobunjiHeldOverlayVfxPadding = 0; // Read by HeldObjectRenderOrder's scissor bounds for only this emitting weapon plane.
-    return { plane, group, particles: [], pool: [], accumulator: 0, token: '', lastTime: performance.now(), playerHeld }; // Only the actual player's held sprite may bypass replay culling; NPC and preview motes retain the draw-call optimization.
+    return { plane, group, particles: [], pool: [], windVariant: 0, accumulator: 0, token: '', lastTime: performance.now(), playerHeld }; // Only the actual player's held sprite may bypass replay culling; NPC and preview motes retain the draw-call optimization.
   }
 
   function styleFor(state) {
@@ -557,7 +597,8 @@
     const alignment = ALIGNMENTS[state.alignment]; // Used for plane-wide opacity/thematic behavior.
     const effect = styleFor(state); // Used for motion, silhouette, blend, size, and lifetime.
     if (!alignment || !effect) return;
-    const texture = shapeTexture(effect); // Used as the white-alpha attack-inspired particle silhouette.
+    const texture = shapeTexture(effect, emitter.windVariant); // Used as the cached white-alpha silhouette for this spawn.
+    if (effect.shape === 'wind-curl') emitter.windVariant = (emitter.windVariant + 1) % WIND_CURL_VARIANTS; // Cycle at spawn time only, with no extra random calls.
     if (!texture) return;
     const blending = effect.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending;
     const effectOpacity = Number.isFinite(effect.opacity) ? effect.opacity : alignment.opacity; // Fireflies override the Fey translucency with full additive brightness.
@@ -565,9 +606,10 @@
     let sprite = emitter.pool.pop() || null; // Reuses a retired mote (sprite + its own material) when one is parked.
     if (sprite) {
       const material = sprite.material;
-      if (material.map !== texture || material.blending !== blending || material.toneMapped !== toneMapped) {
-        material.map = texture; material.blending = blending; material.toneMapped = toneMapped; material.needsUpdate = true;
+      if (!material.map || material.blending !== blending || material.toneMapped !== toneMapped) {
+        material.blending = blending; material.toneMapped = toneMapped; material.needsUpdate = true;
       }
+      material.map = texture; // Swapping non-null alpha maps changes a uniform, not the shader program.
       material.color.set(dyeHex(state.dyeId));
       material.opacity = effectOpacity;
       material.rotation = 0;
@@ -677,10 +719,13 @@
       ? particle.maxOpacity * (0.83 + 0.17 * Math.sin(particle.phase + particle.age * 22)) * Math.min(1, t * 16, (1 - t) * 16) // Luminous, gently blinking, with short birth/death fades.
       : Math.max(0.6, particle.maxOpacity * Math.sin(Math.PI * t)); // Existing particle opacity unchanged.
     const scalePulse = firefly ? (0.90 + 0.10 * Math.sin(particle.phase + particle.age * 18)) : 0.65 + 1.65 * Math.sin(Math.PI * t); // Used to bloom well beyond the source pixel without clipping to the metal mask.
-    const stretchX = particle.motion === 'crosswind' ? 1.25 + 1.2 * t : (particle.motion === 'thread' || particle.motion === 'wisp' ? 0.66 : 1); // Used to lengthen traveling streaks and thin spectral trails.
-    const stretchY = particle.motion === 'crosswind' ? 0.62 : (particle.motion === 'thread' || particle.motion === 'wisp' ? 1.35 + 0.7 * t : 1); // Used to stretch threads and wisps vertically as they drift.
+    const crosswind = particle.motion === 'crosswind'; // Used to preserve the open curl silhouette and orient it along its lateral travel.
+    const stretchX = crosswind ? 1.15 : (particle.motion === 'thread' || particle.motion === 'wisp' ? 0.66 : 1);
+    const stretchY = particle.motion === 'thread' || particle.motion === 'wisp' ? 1.35 + 0.7 * t : 1;
     sprite.scale.set(particle.baseSize * scalePulse * stretchX, particle.baseSize * scalePulse * stretchY, 1);
-    sprite.material.rotation = particle.phase + particle.spin * particle.age;
+    sprite.material.rotation = crosswind
+      ? (particle.vx < 0 ? Math.PI : 0) + wave * 0.28 // Gentle directional wobble rather than a spinning, flattened streak.
+      : particle.phase + particle.spin * particle.age;
     return true;
   }
 
