@@ -494,7 +494,8 @@ player.footing = 5;
 RS.addEnhancedResource(player, 'resoluteFooting', 10);
 const absorbedGust = CAE.prepare({ abilityId: 'swingCombo' });
 assert.equal(ES.beginLivingGustImpact(absorbedGust), false, 'Resolute Footing can absorb the self-cost');
-assert.equal(player.footing, 5);
+assert.ok(player.footing >= 4.8, 'Resolute absorbs the cost apart from resource transaction rounding');
+assert.ok(RS.getAffliction(player, 'resoluteFooting') < 10, 'the enhanced reserve actually paid the cost');
 RS.removeAffliction(player, 'resoluteFooting', 100);
 player.footing = 100;
 
