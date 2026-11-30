@@ -2238,6 +2238,7 @@
     // tell whether the sweep actually reaches genuinely open air.
     return {
       claimed, entranceTiles, nestTile: [nfx, nfy], mesh, solidRim,
+      vestibuleTiles: [...vestibuleTiles].map(key => key.split(',').map(Number)), // Visual-only exterior recess cells in the same local tile frame as entranceTiles.
       levels: levels.map(l => l - floorY), probeYRadius, dims,
       domainTopY: dims.y * .5 * 1.08 - floorY,
       vaultCeiling: vault ? { startY: vault.startY - floorY, topY: vault.topY - floorY, facetSize: vault.facetSize, roofVerticesSnapped, wallVerticesFaceted } : null,
@@ -2420,6 +2421,7 @@
     return {
       claimed: new Set(authored.map(tile => tile.join(','))),
       entranceTiles,
+      vestibuleTiles: [...vestibuleTiles].map(key => { const [c,r] = key.split(',').map(Number); return [c + offsetC, r + offsetR]; }), // Recess cells in the authored world tile frame.
       nestTile: farthest,
       mesh,
       levels: levels.map(level => level - floorY),

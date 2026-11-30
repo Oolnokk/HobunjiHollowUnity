@@ -15,9 +15,9 @@
   // Intersect the actual shell triangles with the pane's plane. Vertex-only
   // proximity tests miss long diagonal facets that cross the entire mouth.
   // Called once at scene construction, not from the daylight update loop.
-  function sampleMouthSection(positions, indices, plane, normalOffset, tangentOffset, minT, maxT, include) {
+  function sampleMouthSection(positions, indices, plane, normalOffset, tangentOffset, minT, maxT, include, indexCount = indices?.length || 0) {
     if (!indices?.length) return;
-    for (let i = 0; i + 2 < indices.length; i += 3) {
+    for (let i = 0; i + 2 < Math.min(indexCount,indices.length); i += 3) {
       const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3; // Triangle vertex offsets.
       const da = positions[a + normalOffset] - plane, db = positions[b + normalOffset] - plane, dc = positions[c + normalOffset] - plane;
       if (Math.min(da, db, dc) > 0 || Math.max(da, db, dc) < 0) continue;
@@ -49,9 +49,13 @@
     const exterior = (mapData?.exits || []).filter(exit => !exit.targetMap && !exit.requiresKeyItem && !exit.hiddenUntilKeyItem); // Secret doors and returns to another underground map cannot emit outdoor light.
     const exit = exterior.find(record => (record.tiles || []).some(tile => entranceTiles.has(tile.join(','))));
     if (!exit) return null;
-    const tiles = (exit.tiles || []).filter(tile => entranceTiles.has(tile.join(',')) && tile.length === 2 && tile.every(Number.isFinite)); // Only the actual exterior transition footprint.
+    const carved = mapData.mesh?.exteriorMouth; // Actual sculpted opening; a recarve need not have the original transition width.
+    const carvedKeys = carved ? new Set(carved.tiles.map(tile => tile.join(','))) : null;
+    const floorKeys = new Set((mapData.floor || []).map(tile => tile.join(','))); // Prevent the backing from spilling into another playable tunnel.
+    const [dx, dz, yaw] = SIDE[String(carved?.side || exit.side || 'south').toLowerCase()] || SIDE.south;
+    const tiles = (exit.tiles || []).filter(tile => entranceTiles.has(tile.join(',')) && tile.length === 2 && tile.every(Number.isFinite) &&
+      (!carvedKeys || carvedKeys.has(tile.join(','))) && !floorKeys.has((tile[0]+dx)+','+(tile[1]+dz)));
     if (!tiles.length) return null;
-    const [dx, dz, yaw] = SIDE[String(exit.side || 'south').toLowerCase()] || SIDE.south; // Procedural maze mouths are always south; authored locale mouths may face any cardinal direction.
     const normalAxis = dx ? 0 : 1, tangentAxis = 1 - normalAxis; // Coordinates are col,row before conversion to world X,Z.
     const sign = dx || dz;
     const edgeTile = tiles.reduce((best, tile) => sign * tile[normalAxis] > sign * best ? tile[normalAxis] : best, tiles[0][normalAxis]);
@@ -68,19 +72,28 @@
     const heightScale = Math.max(1, Number(mapData.mesh?.wallHeightScale) || 1);
     const heightBase = Number(mapData.mesh?.wallHeightBaseY) || 0;
     const normalOffset = dx ? 0 : 2, tangentOffset = dx ? 2 : 0; // Convert tile-axis indices to packed XYZ offsets.
-    const minT = min - SECTION_MARGIN, maxT = max + SECTION_MARGIN; // Bound the cross-section search to the local nook.
+    let leftLimit = -Infinity, rightLimit = Infinity; // A nearby walkable tile is a hard lateral limit on the recessed pane.
+    for (const tile of mapData.floor || []) {
+      if (tile[normalAxis] !== edgeTile + sign) continue;
+      const t = tile[tangentAxis];
+      if (t+1 <= min) leftLimit = Math.max(leftLimit,t+1);
+      if (t >= max) rightLimit = Math.min(rightLimit,t);
+    }
+    const minT = Math.max(min - SECTION_MARGIN,leftLimit), maxT = Math.min(max + SECTION_MARGIN,rightLimit); // Search only the rock between neighboring playable tiles.
+    const indexCount = carved?.shellIndexCount ?? indices?.length ?? 0; // Size from real carved rock, not artificial seam returns.
+    const positionCount = carved?.shellPositionCount ?? positions.length; // Same bound for the vertex-only compatibility path.
     const include = (tangent, rawY) => {
       if (!Number.isFinite(tangent) || !Number.isFinite(rawY)) return;
       const y = rawY > heightBase ? heightBase + (rawY - heightBase) * heightScale : rawY;
       left = Math.min(left, tangent); right = Math.max(right, tangent);
       bottom = Math.min(bottom, y); top = Math.max(top, y);
     };
-    sampleMouthSection(positions, indices, plane, normalOffset, tangentOffset, minT, maxT, include);
+    sampleMouthSection(positions, indices, plane, normalOffset, tangentOffset, minT, maxT, include, indexCount);
     // Also sample the throat itself for roof/floor continuity and simplified
     // legacy meshes that have vertices but no usable triangle index.
-    sampleMouthSection(positions, indices, edge, normalOffset, tangentOffset, minT, maxT, include);
-    if (!indices?.length || !(top > floor + 0.5)) {
-      for (let i = 0; i + 2 < positions.length; i += 3) {
+    sampleMouthSection(positions, indices, edge, normalOffset, tangentOffset, minT, maxT, include, indexCount);
+    if (!indexCount || !(top > floor + 0.5)) {
+      for (let i = 0; i + 2 < Math.min(positionCount,positions.length); i += 3) {
         const normal = positions[i + normalOffset], tangent = positions[i + tangentOffset];
         if (Math.min(Math.abs(normal - edge), Math.abs(normal - plane)) > 0.06 || tangent < minT || tangent > maxT) continue;
         include(tangent, positions[i + 1]);
@@ -89,7 +102,7 @@
     // Embed all four sides past the real shell. Depth testing lets the
     // irregular rock cut the silhouette, including when viewed diagonally.
     top = top > floor + 0.5 ? top : floor + 2.4;
-    left -= ROCK_OVERLAP; right += ROCK_OVERLAP;
+    left = Math.max(left - ROCK_OVERLAP,leftLimit); right = Math.min(right + ROCK_OVERLAP,rightLimit); // Embed in rock, never extend into a walkable neighbor.
     bottom -= ROCK_OVERLAP; top += ROCK_OVERLAP;
     const tangentCenter = (left + right) / 2;
     return { x: dx ? plane : tangentCenter, z: dz ? plane : tangentCenter,

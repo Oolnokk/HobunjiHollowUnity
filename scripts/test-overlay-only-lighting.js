@@ -222,6 +222,9 @@ function makeScene(initialChildren = []) {
   assert(angled.x-angled.width/2 < 3.6 && angled.x+angled.width/2 > 6.4, 'the backing overlaps diagonal wall/roof facets beyond both tile edges');
   assert(angled.y+angled.height/2 > 4, 'cross-section intersections honor the renderer wall height scale');
   assert(angled.y-angled.height/2 < 0, 'the backing overlaps the floor');
+  const recarved=mouthBounds(tiles,{exits:[{tiles:[[4,8],[5,8]]}],floor:[[4,8],[5,8],[5,9]],mesh:{exteriorMouth:{tiles:[[4,8]],side:'south'}}},()=>0);
+  assert(recarved.x+recarved.width/2<=5+1e-9,'one-tile recarve does not spill into the adjacent floor');
+  assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]]}],floor:[[4,8],[4,9]],mesh:{exteriorMouth:{tiles:[],side:'south'}}},()=>0),null,'an interior-facing connector cannot become a daylight plane across a room');
   assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]],targetMap:'map_i_other_cave'}]},()=>0),null);
   assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]],requiresKeyItem:'secret'}]},()=>0),null);
   assert(!/CircleGeometry|new THREE\.PointLight/.test(caveSource),'old permanent floor glow and local light must be removed');
