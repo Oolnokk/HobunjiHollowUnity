@@ -1134,10 +1134,13 @@
     "primaryEntranceConnectorId": "tzatzul_nest_exit",
     "generation": {
       "tileSize": 1,
-      "gridN": 48,
+      "gridN": 64,
       "probeRadius": 0.84,
       "brushRadius": 0.46,
-      "organicJitter": 0.09,
+      "organicJitter": 0,
+      "adaptive": false,
+      "exactBoundaryHeal": true,
+      "pathYShiftFrac": 0.1323529411764706,
       "enforceWalkableClearance": true,
       "sizeY": 6.8,
       "vaultCeiling": true
@@ -1187,7 +1190,7 @@
           {
             "id": "rock-perch-6",
             "col": 18,
-            "row": 22,
+            "row": 21,
             "height": 3.6
           },
           {
