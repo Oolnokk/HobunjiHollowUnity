@@ -208,9 +208,10 @@
     for (let bonusIndex = 0; bonusIndex < extraCount; bonusIndex++) {
       const bonusPool = chest.culture === 'hachutu'
         ? (window.ArtifactCollection?.rollArtifacts?.(chest.tier, 'hachutu', true) || {})
-        : (window.LootRolling?.rollLootPool?.(chest.poolId, { boss:false, theme:chest.theme, excludeTrinkets:true, bonusReward:true }) || {});
+        : (window.LootRolling?.rollLootPool?.(chest.poolId, { boss:chest.boss, theme:chest.theme, excludeTrinkets:true, bonusReward:true }) || {});
       const options = Object.entries(bonusPool).filter(([key, count]) => !isTrinket(key) && Number(count) > 0); // Select one actual item per bonus roll, not a whole additional chest.
-      const choice = options[Math.floor((window.GameRandom?.random?.() ?? Math.random()) * options.length)];
+      const pick = Math.max(0, Math.min(1 - Number.EPSILON, Number(window.GameRandom?.random?.() ?? Math.random()) || 0)); // Bounded index even at an inclusive RNG endpoint.
+      const choice = options[Math.floor(pick * options.length)];
       const key = choice?.[0] || (chest.culture === 'hachutu' ? 'hachutuMoneyBones' : 'harlyaoCopperCoin');
       const quantity = choice ? Math.max(1, Math.floor(Number(choice[1]) || 1)) : 1;
       earned[key] = (Number(earned[key]) || 0) + quantity;

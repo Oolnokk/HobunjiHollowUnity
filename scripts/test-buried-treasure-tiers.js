@@ -145,8 +145,8 @@ const disabledMetals = harness(0.999, null, true); // Simulates an editor-author
 assert.equal(disabledMetals.placement.tier, 4);
 assert.equal(disabledMetals.placement.loot.metalKeys.length, 0, 'higher-tier extra bars respect a disabled base metal loot roll');
 disabledMetals.dig().onAction('obj_open_treasure_chest');
-disabledMetals.started[0].onSuccess({ bonusDrops: 0 });
-assert.equal(disabledMetals.inventory.tinBar, undefined, 'opening an Ancient chest does not bypass disabled metal drop settings');
+disabledMetals.started[0].onSuccess({ bonusDrops: 2 });
+assert.equal(disabledMetals.inventory.tinBar, undefined, 'earned drops from an Ancient chest do not bypass disabled metal settings');
 
 const legacy = harness(0.99, { col: 0, row: 0, found: false, loot: { metalKeys: ['tin'], gold: 4 } }); // Pre-tier chest save must keep its original reward.
 const legacyChest = legacy.dig();

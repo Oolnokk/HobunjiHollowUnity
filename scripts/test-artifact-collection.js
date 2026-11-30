@@ -80,6 +80,26 @@ for (const [key, def] of Object.entries(AC.ARTIFACTS)) {
   for (const other of Object.values(AC.ARTIFACTS)) if (def.weight < other.weight) assert(def.sellPrice > other.sellPrice, 'rarer artifacts always sell for more');
 }
 assert.equal(Object.entries(frequencies).filter(([key]) => key.endsWith('Coin')).reduce((sum, [, qty]) => sum + qty, 0), 156, 'coins account for 78% of top-tier draws');
+// Deterministic probability sweep: both cultures' rarest eligible artifact gets a larger share of bonus draws.
+for (const culture of ['harlyao', 'hachutu']) for (const tier of [1, 2, 3, 4]) {
+  const eligible = Object.entries(AC.ARTIFACTS).filter(([key, def]) => key.startsWith(culture) && def.tier <= tier);
+  if (eligible.length < 2 || eligible.every(([, def]) => def.weight === eligible[0][1].weight)) continue;
+  const rareKey = eligible.slice().sort((a, b) => a[1].weight - b[1].weight)[0][0];
+  const fractions = [false, true].map(bonus => {
+    let total = 0, rare = 0;
+    for (let percentile = 0; percentile < 1000; percentile++) {
+      let calls = 0;
+      context.GameRandom.random = () => calls++ === 0 ? 0 : (percentile + .5) / 1000;
+      for (const [key, qty] of Object.entries(AC.rollArtifacts(tier, culture, bonus))) {
+        assert(eligible.some(([id]) => id === key), 'bonus artifacts preserve culture and tier gates');
+        total += qty;
+        if (key === rareKey) rare += qty;
+      }
+    }
+    return rare / total;
+  });
+  assert(fractions[1] > fractions[0], culture + ' tier ' + tier + ': rarest artifact probability increases');
+}
 for (const tier of [undefined, null, 0, -5, 'bad', Infinity, 100, 2.4]) {
   context.GameRandom.random = () => 1; // An inclusive/invalid RNG boundary still produces bounded, nonempty loot.
   const loot = AC.rollArtifacts(tier);

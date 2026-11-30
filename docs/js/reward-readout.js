@@ -145,7 +145,7 @@
   function debugSnapshot() {
     const now = Date.now(); // Mobile debug surfaces can show remaining hold time without a console.
     return {
-      latestChange: 'Acquired items and XP move from the world popup to a five-row timed left-screen reading queue.',
+      latestChange: 'Earned chest loot retains its gold halo and separate queue group in the five-row reading list.',
       maxVisible: MAX_VISIBLE, readMs: READ_MS,
       visible: visible.map(entry => ({ kind: entry.kind, text: entry.text, count: entry.count, bonusReward: entry.bonusReward, remainingMs: Math.max(0, entry.expiresAt - now) })),
       waiting: pendingCount, waitingGroups: queued.length, paused: pausedAt !== null,

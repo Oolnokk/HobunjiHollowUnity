@@ -585,6 +585,10 @@
     const parts = makePlane(entry.text, entry.kind, planeCfg, entry.color, entry.bonusReward);
     const event = { ...entry, scene, ...parts, mode, sizeMultiplier: sizeMultiplier * (entry.bonusReward ? 116 / 92 : 1), sequence: state.sequence++, startedAt: performance.now(), lifetimeMs: cfg.lifetimeMs, listSlot: -1, offsetX: 0, offsetY: 0 };
     if (mode === 'centeredFiveRow') {
+      if (entry.bonusReward) {
+        event.rowHeight = planeCfg.worldHeight; // Original glyph grid, independent of the extra transparent halo.
+        event.rowWidth = Math.max(0, event.width - 24 * planeCfg.worldHeight / 92); // Keep the left glyph edge aligned with ordinary loot.
+      }
       const list = listFor(entry.root);
       if (list.length >= cfg.maxRows) {
         const oldest = list.reduce((candidate, item) => item.sequence < candidate.sequence ? item : candidate, list[0]);
@@ -1259,8 +1263,8 @@
         const centerSlot = event.interactionPrompt
           ? (Math.max(1, list.length) - 1) * 0.5
           : (state.settings.centeredFiveRow.maxRows - 1) * 0.5;
-        center.y += (centerSlot - event.listSlot) * event.height * state.settings.centeredFiveRow.rowSpacing * screenClamp;
-        if (state.settings.centeredFiveRow.textAlign === 'left') center.addScaledVector(cameraRight, event.width * 0.5 * screenClamp);
+        center.y += (centerSlot - event.listSlot) * (event.rowHeight ?? event.height) * state.settings.centeredFiveRow.rowSpacing * screenClamp;
+        if (state.settings.centeredFiveRow.textAlign === 'left') center.addScaledVector(cameraRight, (event.rowWidth ?? event.width) * 0.5 * screenClamp);
       }
       event.plane.position.copy(center);
       event.plane.quaternion.copy(camera.quaternion);
@@ -1339,7 +1343,8 @@
     avatarCentroidWorld, loadSettings, applySettings, clear,
     defaults: clone(DEFAULTS), storageKey: STORAGE_KEY,
     debugSnapshot: () => ({
-      latestChange: 'Combat Float+ text is 65% of its previous size; candidate scatter radius is 80%; subsequent burst entries prefer the nearest clear position. Impact emphasis and overlap avoidance are retained.',
+      latestChange: 'Earned chest rewards have a baked gold text halo with the original row spacing; bonus metadata survives the reward readout handoff.',
+      activeBonusRewards: state.active.filter(event => event.bonusReward).map(event => event.text), // Inspect actual glowing world rows from mobile diagnostics.
       combatFloatTextScale: COMBAT_FLOAT_TEXT_SCALE,
       combatFloatRadiusScale: COMBAT_FLOAT_RADIUS_SCALE,
       lastCombatEffect: lastCombatEffect ? { ...lastCombatEffect } : null,

@@ -459,7 +459,7 @@ const lootPools = JSON.parse(read('docs/config/loot/loot-pools.json')).pools;
 for (let tier = 1; tier <= 4; tier++) assert(Array.isArray(lootPools[`dungeonChest_tier${tier}`]?.entries), `Dungeon Chest tier ${tier} loot pool must exist (empty until authored)`);
 const ropeRewards = read('docs/js/dev-random-ruin-rope-rewards.js');
 assert(ropeRewards.includes("SimplePuzzles.registerComposer({ id:'ropeRewards'"), 'rope payoffs / lava basins must register as a simple-puzzle composer');
-assert(game.includes('grantLoot: gained =>'), 'DevSpawner deps must expose grantLoot for Dungeon Chests');
+assert(/\bgrantLoot\s*:\s*(?:\([^)]*\)|\w+)\s*=>/.test(game), 'DevSpawner deps must expose grantLoot for Dungeon Chests');
 new vm.Script(ropeRewards, { filename: 'dev-random-ruin-rope-rewards.js' });
 new vm.Script(read('docs/js/dev-random-ruin-dungeon-chests.js'), { filename: 'dev-random-ruin-dungeon-chests.js' });
 const sanctum = read('docs/js/dev-random-ruin-sanctum.js');

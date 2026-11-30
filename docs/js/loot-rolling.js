@@ -52,7 +52,7 @@
     const baseChance = guaranteedScroll ? 1 : Math.min(1, Math.max(0, sourceChance * (window.FestivalSystem?.fortuneMultiplier?.(fortuneId) || 1))); // Ordinary loot retains its authored fortune odds.
     const chance = context.bonusReward ? Math.sqrt(baseChance) : baseChance; // Chance remains a source-specific configurable probability.
     if (random() >= chance && chance < 1) { lastMasteryRoll = { poolId, dropped: false, chance, fortuneId }; return {}; }
-    const ranks = Object.entries(config.rankWeights).filter(([, weight]) => Number(weight) > 0); // Weighted rank is rolled only after the single per-source drop chance succeeds.
+    const ranks = Object.entries(config.rankWeights).filter(([, weight]) => Number(weight) > 0).map(([rank, weight]) => [rank, context.bonusReward ? Math.sqrt(Number(weight)) : weight]); // Weighted rank is rolled only after the single per-source drop chance succeeds.
     let roll = random() * ranks.reduce((sum, [, weight]) => sum + Number(weight), 0); // Unnormalized weights preserve the captain's stated 66:33 ratio.
     let rank = Number(ranks.at(-1)?.[0]); // Rounding-safe fallback for the final weighted bucket.
     for (const [value, weight] of ranks) { roll -= Number(weight); if (roll < 0) { rank = Number(value); break; } }
