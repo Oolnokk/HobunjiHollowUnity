@@ -836,8 +836,12 @@
         // Transfer its actual world height to the existing fall/landing owner.
         if (target.isRuinSkeeri && target.onBranch && Number.isFinite(target.branchSurfaceY)) {
           const landingY = window.DevRandomRuin?.flightLandingY?.(target.x / TILE, target.y / TILE, target.branchSurfaceY);
-          if (Number.isFinite(landingY) && target.branchSurfaceY > landingY + KNOCKBACK_LEDGE_HEIGHT_EPSILON &&
-              beginProneAirFall(target, false)) return;
+          if (Number.isFinite(landingY)) {
+            if (beginProneAirFall(target, false)) return;
+          } else {
+            if (!target.prone) window.SkeeriRuins?.knockbackOverVoid?.(target, fromX, fromY, speedPxS);
+            return; // No tree-perch fallback to an imaginary floor.
+          }
         }
         if (target.prone) {
           if (target === player && player.somersaultRecovering) {
@@ -1067,6 +1071,15 @@
       function beginProneAirFall(entity, isPlayer) {
         const perchedAirY = (entity.onBranch || entity.onPerch) && Number.isFinite(entity.branchSurfaceY)
           ? entity.branchSurfaceY : null; // Snapshot the carrier's talon/branch height before detaching either support.
+        const skeeriFlight = !isPlayer && entity.isRuinSkeeri && Number.isFinite(perchedAirY);
+        const flightLandingY = skeeriFlight ? window.DevRandomRuin?.flightLandingY?.(entity.x / TILE, entity.y / TILE, perchedAirY) : null;
+        if (skeeriFlight && !Number.isFinite(flightLandingY)) {
+          // A real pit has no arbitrary flat landing. Let the existing pit-loot
+          // handler resolve a knocked-down bird from its actual height next tick.
+          if (entity.prone) { entity._skeeriUnsupportedProne = true; return true; }
+          return false;
+        }
+        if (skeeriFlight) entity.shaftSupportY = flightLandingY;
         if (entity.tzatzulCapturedBy) window.TzatzulFlightRuntime?.releaseProneCaptive?.(entity);
         if (entity.onBranch || entity.onPerch) window.PerchSupport?.release?.(
           entity, 'knocked prone in air', { deferLegacyKnockback: true }); // No immediate flat injury: gravity and the cliff resolver will charge it once.
@@ -1122,15 +1135,12 @@
             return true;
           }
         }
-        const flightLandingY = entity.isRuinSkeeri && Number.isFinite(perchedAirY)
-          ? window.DevRandomRuin?.flightLandingY?.(entity.x / TILE, entity.y / TILE, perchedAirY) : null; // The actual floor or roof below this airborne bird.
         const groundY = Number.isFinite(flightLandingY) ? flightLandingY : knockbackSurfaceAtPixel(entity.x, entity.y);
         const airborneY = snapshotY ?? perchedAirY ?? (Number.isFinite(entity._climbLeap?.surfaceY) ? entity._climbLeap.surfaceY
           : Number.isFinite(groundY) ? groundY + Math.max(0, Number(entity._banditLungeHopCurrent) || 0) : null);
         if (!Number.isFinite(groundY) || !Number.isFinite(airborneY)
           || airborneY <= groundY + KNOCKBACK_LEDGE_HEIGHT_EPSILON) return false;
         const dropWorld = airborneY - groundY, dropTiers = dropWorld / Math.max(0.001, PLATEAU_UNIT);
-        if (entity.isRuinSkeeri && Number.isFinite(flightLandingY)) entity.shaftSupportY = flightLandingY; // Retain the same world-space deck after the fall animation releases its height override.
         entity._knockbackLedgeFall = {
           startX: entity.x, startY: entity.y, endX: entity.x, endY: entity.y,
           startSurfaceY: airborneY, endSurfaceY: groundY, visualSurfaceY: airborneY,
@@ -3765,7 +3775,8 @@
         const occupancy = air
           ? (x, y) => knockbackAirborneCanOccupyAt(x, y, radiusPx, air)
           : Number.isFinite(skeeriY) && window.DevRandomRuin?.flightClear
-            ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE)
+            ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE, radiusPx / TILE, .35)
+              && Math.abs((window.DevRandomRuin.flightLandingY?.(x / TILE, y / TILE, skeeriY + .05) ?? -Infinity) - skeeriY) < .1
               && window.DevRandomRuin.shaftCreatureCanEnter?.(entity, x, y) !== false
             : ordinaryCanOccupy;
         let swept = sweptMove(entity.x, entity.y, desiredX, desiredY, occupancy, true);
@@ -3774,6 +3785,7 @@
         if (!air && (swept.blockedX || swept.blockedY)) {
           const beforeLedge = fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept);
           if (beforeLedge?.knockbackDescriptorOverride?.fireHazard === true) return beforeLedge; // Never start a ledge fall after an earlier fire impact.
+          if (Number.isFinite(skeeriY)) return swept; // Flat terrain ledge transit cannot override a height-aware Skeeri collision.
           if (tryStartKnockbackLedgeTransit(entity, swept, radiusPx, velocityX, velocityY)) {
             const startedAir = entity._knockbackLedgeAir; // Re-sweeps this same frame from the pre-edge point with only lower terrain ignored.
             swept = sweptMove(
@@ -7614,12 +7626,21 @@
           // The canonical wildlife tick already moved this Tzatzul's body
           // before updateHostiles. Keep live vitals/LOD/portrait animation,
           // but do not let the ordinary ground AI move it a second time.
-          if (window.TzatzulFlightRuntime?.owns?.(c)) {
+          if (c.isRuinSkeeri && c._skeeriUnsupportedProne) {
+            c._skeeriUnsupportedProne = false;
+            if (c.prone && c.onPerch) {
+              const previousSupport=c.shaftSupportY; // The existing pit-loot probe must see the real airborne column.
+              c.shaftSupportY=c.branchSurfaceY;
+              if (checkCreaturePitDeath(c,c.x,c.y)) continue;
+              c.shaftSupportY=previousSupport;
+            }
+          }
+          if (window.TzatzulFlightRuntime?.owns?.(c) || (c.isRuinSkeeri && c.onPerch && !c.prone)) {
             const distanceTiles = Math.hypot(player.x - c.x, player.y - c.y) / TILE;
             updateWildlifeVisualLod(c, distanceTiles);
             if (!tickCreatureResources(c, dt, false)) continue;
             updateCreatureMesh(c, dt, c.facing);
-            updateCreatureAnimFrame(c, dt, c._tzFlight?.phase !== 'perched');
+            updateCreatureAnimFrame(c, dt, c.isRuinSkeeri ? c.skeeriFlightPose !== 'perched' : c._tzFlight?.phase !== 'perched');
             continue;
           }
           // Honeyfuzzle swarms fly home to their hive stump at dusk and tuck

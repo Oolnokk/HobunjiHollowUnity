@@ -138,6 +138,14 @@ for(const actor of [normal,prone]){
   assert.equal(actor.shaftSupportY,12,'landing retains the wing elevation after visual fall ends');
 }
 assert.equal(releases.length,2,'both interrupted flight supports are released exactly once');
+fallScope.DevRandomRuin.flightLandingY=()=>null;
+let voidShoves=0;fallScope.SkeeriRuins={knockbackOverVoid(){voidShoves++;}};
+const voidBird=bird();fall.applyKnockback(voidBird,0,0,200);
+assert.equal(voidShoves,1,'an airborne bird over a genuine void uses its collision-aware shove');
+assert(voidBird.onBranch&&!voidBird._knockbackLedgeFall,'no unsupported flat-map fall is created');
+const voidProne=bird(true);assert(fall.beginProneAirFall(voidProne,false));
+assert(voidProne._skeeriUnsupportedProne&&voidProne.onBranch,'prone in a void defers to pit-loot recovery at the real height');
+assert.equal(releases.length,2,'void shoves do not discard the real elevation');
 const fog=read('docs/js/cloud-forest-fog.js');
 const rooms=read('docs/js/ruin-room-system.js');
 assert(fog.includes('const mistActive = active;'),'Kanthic uses real Cloud Forest mist instead of suppressing its 3D layers');
