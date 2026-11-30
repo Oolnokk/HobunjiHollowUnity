@@ -838,6 +838,7 @@
       // Covers rushing, mounting, mounted, and dismissing states alike; no
       // mount mesh is ever relocated into an interior scene.
       m._climbLeap?.lock?.release?.();
+      m._mountHop = null; m._banditLungeHopCurrent = 0; // No airborne presentation or stale vault on an indoor-dismissed carrier.
       deps.despawnCreature(m);
       deps.companionObjects.delete(m);
       mountRideState = 'none'; mountRideEntity = null;
@@ -1043,6 +1044,7 @@
     // *after* this pin. Mirror that single visual delta on the rider there;
     // in town the carrier already stands on the absolute deck top instead.
     const laterAnimalLift = m._mountedTownSurfaceActive ? 0
+      : m._mountHop?.manual ? 0 // A manual vault already carries absolute terrain height; the late animal renderer skips it too.
       : Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(carrierPosition.x, carrierPosition.z, m.areaId));
     const visualLiftY = Number.isFinite(laterAnimalLift) ? laterAnimalLift : 0; // Preserve alignment when crossing farm hills without double-lifting the town bridge.
     const targetY = carrierPosition.y + riderSeatOffsetY + visualLiftY;
@@ -1074,6 +1076,7 @@
     m.areaRows = deps.getActiveRows();
     m.areaId = deps.getCurrentArea();
     m.x = deps.player.x; m.y = deps.player.y;
+    const interruptedVault = !!m._mountHop?.manual; // Reset old absolute air height only when crossing areas mid-vault.
     m._mountHop = null; m._banditLungeHopCurrent = 0; // Relocation owns the new area's coordinates; do not settle back into the old map.
     mountRockScanS = 0;
     m.vx = 0; m.vy = 0;
@@ -1083,6 +1086,7 @@
     const col = deps.clamp(Math.floor(m.x / deps.TILE), minCol, m.areaCols - 1);
     const row = deps.clamp(Math.floor(m.y / deps.TILE), 0, m.areaRows - 1);
     const surfY = m.areaGrid[row]?.[col] ? deps.tileSurfaceYInArea(m.areaGrid[row][col], m.areaId) : 0;
+    if (interruptedVault && Number.isFinite(surfY)) deps.player.physicalFeetY = surfY; // Do not carry a high plateau's airborne datum into the new map.
     m.avatarRef.group.position.set(m.x / deps.TILE, surfY + (m.groundLift ?? m.halfHeight) * (m.scaleY ?? 1), m.y / deps.TILE);
     newScene.add(m.avatarRef.group);
     if (m.groundShadow) {
@@ -1409,6 +1413,7 @@
     if (!m) { mountRideState = 'none'; return; }
     const currentArea = deps.getCurrentArea();
     if (!mountAllowedInArea(currentArea)) {
+      m._mountHop = null; m._banditLungeHopCurrent = 0; // Match updateMountRide's indoor-dismissal cleanup.
       deps.despawnCreature(m);
       deps.companionObjects.delete(m);
       mountRideState = 'none'; mountRideEntity = null;
