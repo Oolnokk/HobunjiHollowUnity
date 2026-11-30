@@ -486,12 +486,53 @@
     return geometry;
   }
 
+  const wovenNestTemplates = new WeakMap(); // Per-Three runtime, bounded reusable CPU geometry templates; live nests own their clones.
+
   // Fully grown, furniture-local branch geometry. No substrate, growth
   // controller, scene raycasts or per-frame work are needed for a deadwood nest.
   function buildWovenNest(THREE, part, seed = 'nest') {
     const t = part?.transform || {}; // Original authored cup dimensions and local origin.
     const sx = Number(t.sx), sy = Number(t.sy), sz = Number(t.sz);
     if (![sx, sy, sz].every(v => Number.isFinite(v) && v > 0)) return null;
+    const cacheKey = JSON.stringify([String(seed), sx, sy, sz]); // Only dimensions and seed affect local branch geometry.
+    let templates = wovenNestTemplates.get(THREE);
+    if (!templates) { templates = new Map(); wovenNestTemplates.set(THREE, templates); }
+    let template = templates.get(cacheKey);
+    if (!template) {
+      template = buildWovenNestGeometry(THREE, sx, sy, sz, seed);
+      if (templates.size >= 8) {
+        const oldest = templates.keys().next().value;
+        templates.get(oldest).geometry.dispose();
+        templates.delete(oldest);
+      }
+      templates.set(cacheKey, template);
+    }
+    const geometry = template.geometry.clone(); // No shared disposable instance buffers; cache avoids recalculating spines/normals.
+    const color = '#775337'; // Natural dry wood instead of the former golden woven fill.
+    const texture = root.FoliageGenerator?.surfaceGrowthDefaults?.('roots')?.texture || TEMPLE_ROOT_FINISH.texture;
+    const sprite = root.HobunjiSpritePngSurface || root.HobunjiPngPlaneUnlit;
+    const material = sprite?.makeMaterial
+      ? sprite.makeMaterial(THREE, null, 'nest_root_solid', {color: parseInt(color.slice(1), 16)})
+      : new THREE.MeshBasicMaterial({color});
+    const mesh = new THREE.Mesh(geometry, material);
+    const surfaces = root.NaturalSurfaceMaterials?.forThree?.(THREE) || root.NaturalSurfaceMaterials;
+    if (surfaces?.naturalizeMesh) {
+      surfaces.naturalizeMesh(mesh, 'trunks', 'strand-stretch', {texture, tint: color, tintTreatment: 'body-sprite-tint'});
+      if (mesh.material !== material) {
+        mesh.material = mesh.material.clone(); // Instance owns material; bark texture remains shared.
+        material.dispose();
+      }
+    }
+    mesh.name = 'Woven root branches';
+    mesh.layers?.enable?.(1);
+    mesh.userData.rootGrowthBranch = true;
+    mesh.userData.wovenNest = true;
+    mesh.userData.wovenNestBranchCount = template.branchCount;
+    mesh.userData.wovenNestTriangles = geometry.index.count / 3;
+    return mesh;
+  }
+
+  function buildWovenNestGeometry(THREE, sx, sy, sz, seed) {
     const random = randomFromSeed(String(seed)); // Stable nest shape, independent of gameplay RNG.
     const radius = Math.min(sy * .14, Math.min(sx, sz) * .035); // Branch thickness leaves the old basin open.
     const bottom = -sy * .5;
@@ -535,7 +576,11 @@
     let vertexOffset = 0, indexOffset = 0;
     for (const g of geometries) {
       positions.set(g.attributes.position.array, vertexOffset * 3);
-      uvs.set(g.attributes.uv.array, vertexOffset * 2);
+      const sourceUv = g.attributes.uv; // Three TubeGeometry uses U along the spine; shared bark growth expects V along the spine.
+      for (let i = 0; i < sourceUv.count; i++) {
+        uvs[(vertexOffset + i) * 2] = sourceUv.getY(i);
+        uvs[(vertexOffset + i) * 2 + 1] = sourceUv.getX(i);
+      }
       for (let i = 0; i < g.index.count; i++) indices[indexOffset++] = g.index.getX(i) + vertexOffset;
       vertexOffset += g.attributes.position.count;
       g.dispose();
@@ -547,28 +592,7 @@
     geometry.computeVertexNormals();
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
-    const color = '#775337'; // Natural dry wood instead of the former golden woven fill.
-    const texture = root.FoliageGenerator?.surfaceGrowthDefaults?.('roots')?.texture || TEMPLE_ROOT_FINISH.texture;
-    const sprite = root.HobunjiSpritePngSurface || root.HobunjiPngPlaneUnlit;
-    const material = sprite?.makeMaterial
-      ? sprite.makeMaterial(THREE, null, 'nest_root_solid', {color: parseInt(color.slice(1), 16)})
-      : new THREE.MeshBasicMaterial({color});
-    const mesh = new THREE.Mesh(geometry, material);
-    const surfaces = root.NaturalSurfaceMaterials?.forThree?.(THREE) || root.NaturalSurfaceMaterials;
-    if (surfaces?.naturalizeMesh) {
-      surfaces.naturalizeMesh(mesh, 'trunks', 'strand-stretch', {texture, tint: color, tintTreatment: 'body-sprite-tint'});
-      if (mesh.material !== material) {
-        mesh.material = mesh.material.clone(); // Instance owns material; bark texture remains shared.
-        material.dispose();
-      }
-    }
-    mesh.name = 'Woven root branches';
-    mesh.layers?.enable?.(1);
-    mesh.userData.rootGrowthBranch = true;
-    mesh.userData.wovenNest = true;
-    mesh.userData.wovenNestBranchCount = geometries.length;
-    mesh.userData.wovenNestTriangles = indexCount / 3;
-    return mesh;
+    return {geometry, branchCount: geometries.length};
   }
 
   function* createSteps(options = {}) {

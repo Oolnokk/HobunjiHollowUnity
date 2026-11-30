@@ -376,7 +376,10 @@
   function applyWovenNest(group, key, bodyPart, bodyMesh, rimMesh) {
     if (!group || !bodyMesh || !bodyPart || group.userData?.wovenNest) return false;
     const build = window.LiveRootGrowth?.buildWovenNest; // Completed branch-only geometry, not an animated growth instance.
-    if (typeof build !== 'function') return false;
+    if (typeof build !== 'function') {
+      group.userData.wovenNestError = 'LiveRootGrowth.buildWovenNest unavailable';
+      return false;
+    }
     try {
       const woven = build(THREE, bodyPart, key);
       if (!woven) return false;
@@ -395,6 +398,7 @@
         rimMesh.userData.noOutline = true;
       }
       group.userData.wovenNest = true;
+      delete group.userData.wovenNestError;
       group.userData.wovenNestBranchCount = woven.userData.wovenNestBranchCount;
       group.userData.wovenNestTriangles = woven.userData.wovenNestTriangles;
       return true;
@@ -495,6 +499,13 @@
       authoredFurnitureUpgradeSource: 'async-fallback-upgrade',
       pendingAuthoredFurnitureKey: null,
     });
+    // A failed fallback must not leave a stale success/error on the authored result.
+    if (data.key === 'nest' || data.key === 'nestBranch') {
+      target.userData.wovenNest = replacement.userData?.wovenNest === true;
+      target.userData.wovenNestBranchCount = replacement.userData?.wovenNestBranchCount || 0;
+      target.userData.wovenNestTriangles = replacement.userData?.wovenNestTriangles || 0;
+      target.userData.wovenNestError = replacement.userData?.wovenNestError || null;
+    }
     target.updateMatrixWorld?.(true);
     window.FestivalProps?.onAuthoredFurnitureReady?.(target); // Applies intrinsic arch span only after final authored mesh ownership is known.
     if (target.userData.instanceSurfacePlacements) authoredRuntime.setItemPlacements(target, data, target.userData.instanceSurfacePlacements); // Instance arrangements survive the same asynchronous upgrade as authored furniture.
