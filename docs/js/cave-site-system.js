@@ -2304,8 +2304,8 @@
     restoreCoffinState(plan,state);
     const existingIds=new Set(existing.map(record=>record.body.id)); // Skip all successful slots.
     const restless=restlessBodyIds(plan,profile.signature);
-    const records=[]; // Newly built occupants only, for cancellation cleanup.
     const isCurrent=()=>wildlifeDeps?.getCurrentArea?.()===mapId&&plansByMapId.get(mapId)===plan;
+    // Publish each finished occupant immediately; resetCave owns its cleanup from that point onward.
     const dispose=entity=>{
       devSpawnerDeps?.corpseObjects?.delete?.(entity);
       devSpawnerDeps?.despawnCreature?.(entity);
@@ -2327,18 +2327,15 @@
           const currentState=stateFor(profile); // A lid may have opened during the awaited build.
           if((currentState.lootedBodies||[]).includes(body.id))entity.corpseLooted=true;
           setBodySealed(entity,coffinProgress(coffinForBody(plan,body),currentState)<1);
-          records.push({body,entity,riser:restless.has(body.id),armedAt:null,delay:0,rising:false,risen:false});
+          const record={body,entity,riser:restless.has(body.id),armedAt:null,delay:0,rising:false,risen:false}; // A fully settled slot may be searched or armed while other rigs are still building.
+          bodiesByMapId.set(mapId,[...(bodiesByMapId.get(mapId)||[]),record]);
         }catch(error){
           if(entity)dispose(entity);
           window.__farmLog?.(`[cave-sites] body spawn failed for ${mapId}/${body.id}: ${error.message}`,'warn');
         }
       }
-      if(!isCurrent()){
-        for(const record of records)dispose(record.entity);
-        return;
-      }
-      const combined=[...existing,...records]; // Keep existing records' animation and loot state.
-      bodiesByMapId.set(mapId,combined);
+      if(!isCurrent())return; // Completed records remain owned by the cached cave; only the unpublished build is disposed.
+      const combined=bodiesByMapId.get(mapId)||[]; // Only missing slots will be attempted next time.
       if(combined.length<plan.bodies.length)bodySpawnRetryAt.set(mapId,caveClock+BODY_SPAWN_RETRY_S);
       else bodySpawnRetryAt.delete(mapId);
       window.__farmLog?.(`[cave-sites] laid out ${combined.length}/${plan.bodies.length} skeleton bodies in ${mapId} (${combined.filter(r=>r.riser).length} restless).`,'world');
@@ -2372,6 +2369,8 @@
     const exits=preferred?[preferred]:(record.body.exits||[{col:record.body.exitCol,row:record.body.exitRow}]);
     return exits.find(p=>{
       const x=(p.col+.5)*tile,y=(p.row+.5)*tile;
+      // Claim the exit for the entire walking phase, not just once an actor is physically standing on it.
+      if((bodiesByMapId.get(mapId)||[]).some(other=>other!==record&&other.emergence?.phase==='walk'&&other.emergence.exit?.col===p.col&&other.emergence.exit?.row===p.row))return false;
       if(window.AreaFootprintBlockers?.blocksBox?.(mapId,x/tile,y/tile,.32,null))return false;
       if(emergenceActors(mapId,record).some(actor=>actor&&Math.hypot(x-actor.x,y-actor.y)<tile*.7))return false;
       return emergencePathClear(mapId,record,x,y);
@@ -2393,10 +2392,18 @@
     let minion;
     try{minion=await makeSkeleton(mapId,x,y,{state:'chase',caveBodyId:body.id},roster);}
     catch(error){window.__farmLog?.('[cave-sites] skeleton emergence failed: '+error.message,'warn');}
-    if(!minion||wildlifeDeps?.getCurrentArea?.()!==mapId||!bodiesByMapId.get(mapId)?.includes(record)){
+    const stillOwned=bodiesByMapId.get(mapId)?.includes(record); // A reset may have retired the original corpse while its replacement built.
+    const validRig=!!minion?.avatarRef?.group;
+    if(!validRig||wildlifeDeps?.getCurrentArea?.()!==mapId||!stillOwned){
       if(minion)devSpawnerDeps?.despawnCreature?.(minion);
-      record.rising=false;corpse._caveBodyRising=false;return;
+      record.rising=false;corpse._caveBodyRising=false;
+      if(stillOwned&&!validRig){
+        record.riseRetryAt=caveClock+BODY_SPAWN_RETRY_S; // Failed replacements must not rebuild portraits every proximity tick.
+        window.__farmLog?.(`[cave-sites] missing emergence rig for ${mapId}/${record.body.id}; retrying.`,'warn');
+      }
+      return;
     }
+    delete record.riseRetryAt;
     if(corpse.corpseLooted)minion.corpseLooted=true;
     const group=minion.avatarRef?.group,old=corpse.avatarRef?.group;
     const coffin=coffinForBody(plansByMapId.get(mapId),body);
@@ -2504,7 +2511,7 @@
         state.lootedBodies = [...(state.lootedBodies || []), record.body.id];
         lootedChanged = true;
       }
-      if (!record.riser || record.risen || record.rising || record.entity?.state !== 'corpse') continue;
+      if (!record.riser || record.risen || record.rising || (record.riseRetryAt||0)>caveClock || record.entity?.state !== 'corpse') continue;
       const distance = caveDistanceTiles(record.body);
       if (record.armedAt == null) {
         if (distance > BODY_RISE_ARM_RADIUS_TILES) continue;
@@ -2787,7 +2794,7 @@
         separator: plansByMapId.get(currentArea).separator && { col: plansByMapId.get(currentArea).separator.col, row: plansByMapId.get(currentArea).separator.row, cells: plansByMapId.get(currentArea).separator.cells, oreKind: plansByMapId.get(currentArea).separator.oreKind },
         banditSpawns: plansByMapId.get(currentArea).banditSpawns,
         bodies: plansByMapId.get(currentArea).bodies,
-        bodyStates: (bodiesByMapId.get(currentArea) || []).map(record => ({ id: record.body.id, riser: record.riser, armed: record.armedAt != null, remainingDelay:record.armedAt==null?null:Math.max(0,record.delay-(caveClock-record.armedAt)), distanceTiles:caveDistanceTiles(record.body), risen: record.risen, rising:record.rising, sealed:!!record.entity?._caveCoffinSealed, emergence: record.emergence?.phase||null, walkProgress: record.emergence?.walk??null, looted: !!record.entity?.corpseLooted, state: record.entity?.state || null })),
+        bodyStates: (bodiesByMapId.get(currentArea) || []).map(record => ({ id: record.body.id, riser: record.riser, armed: record.armedAt != null, remainingDelay:record.armedAt==null?null:Math.max(0,record.delay-(caveClock-record.armedAt)), riseRetryIn:Math.max(0,(record.riseRetryAt||0)-caveClock), distanceTiles:caveDistanceTiles(record.body), risen: record.risen, rising:record.rising, sealed:!!record.entity?._caveCoffinSealed, emergence: record.emergence?.phase||null, walkProgress: record.emergence?.walk??null, looted: !!record.entity?.corpseLooted, state: record.entity?.state || null })),
         bodyPopulation:{planned:plansByMapId.get(currentArea).bodies.length,spawned:(bodiesByMapId.get(currentArea)||[]).length,pending:bodySpawnPromises.has(currentArea),retryIn:Math.max(0,(bodySpawnRetryAt.get(currentArea)||0)-caveClock)}, // Distinguish intended empty tombs from failed occupant builds.
         shattercasks: plansByMapId.get(currentArea).shattercasks,
         traps: plansByMapId.get(currentArea).traps,
