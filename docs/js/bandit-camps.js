@@ -232,6 +232,7 @@
   }
 
   const _banditCampMeshes = new Map();
+  const _banditChestsByZone = new Map(); // Tile-indexed replacement chests; ordinary world-object probes avoid camp/hostile scans.
 
   function banditTentCenterPx(obj) {
     return { x: (obj.x + (obj.w || 1) / 2) * deps.TILE, y: (obj.y + (obj.h || 1) / 2) * deps.TILE };
@@ -276,6 +277,7 @@
   }
 
   function _disposeBanditProp(zoneId, entry) {
+    if (entry.chestTileKey) _banditChestsByZone.get(zoneId)?.delete(entry.chestTileKey);
     _restoreBanditTentGridCollision(zoneId, entry);
     if(entry.propId)window.CratePiles?.unregisterPile?.(zoneId,entry.propId);
     const zScene = deps.zoneScenes.get(zoneId)?.scene;
@@ -299,7 +301,7 @@
         if (obj.destroyed) {
           if (obj.type === 'tent' && obj.chestRevealed && !obj.chestOpened) {
             live.add(obj.id);
-            ensureBanditChestMesh(zoneId, obj, zi, meshes);
+            ensureBanditChestMesh(zoneId, rec, obj, zi, meshes);
           }
           continue;
         }
@@ -1649,6 +1651,7 @@
     for(const rec of _banditCampInstances.get(zoneId)||[])for(const obj of rec.props||[])
       if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
     _banditCampMeshes.delete(zoneId);
+    _banditChestsByZone.delete(zoneId);
     _banditCampInstances.delete(zoneId);
     _seededBanditZones.delete(zoneId);
     _pendingCampCollapseZones.delete(zoneId); // Drop physical records; same-cycle saved receipts can still restore, unlike a new Tothal cycle.
@@ -1772,7 +1775,7 @@
     return { col: Math.floor(center.x / deps.TILE), row: Math.floor(center.y / deps.TILE) };
   }
 
-  function ensureBanditChestMesh(zoneId, obj, zi, meshes) {
+  function ensureBanditChestMesh(zoneId, rec, obj, zi, meshes) {
     if (meshes.get(obj.id)?.mesh?.parent === zi.scene) return;
     const old = meshes.get(obj.id);
     if (old) { _disposeBanditProp(zoneId, old); meshes.delete(obj.id); }
@@ -1783,52 +1786,49 @@
     mesh.position.set(col + .5, tile ? deps.tileSurfaceYInArea(tile, zoneId) : deps.NORMAL_TOP, row + .5);
     deps.markOutline(mesh);
     zi.scene.add(mesh);
-    meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id });
+    const chestTileKey = col + ',' + row; // Stored on the mesh entry for exact removal on claim or camp collapse.
+    let lookup = _banditChestsByZone.get(zoneId);
+    if (!lookup) { lookup = new Map(); _banditChestsByZone.set(zoneId, lookup); }
+    lookup.set(chestTileKey, { rec, obj, mesh });
+    meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id, chestTileKey });
   }
 
   function chestObjectAt(zoneId, col, row) {
-    if (window.GameplayInputRouter?.isInCombat?.()) return null;
-    for (const rec of _banditCampInstances.get(zoneId) || []) {
-      for (const obj of rec.props) {
-        if (obj.type !== 'tent' || !obj.destroyed || !obj.chestRevealed || obj.chestOpened) continue;
-        const tile = banditChestTile(obj);
-        if (tile.col !== col || tile.row !== row) continue;
-        const mesh = _banditCampMeshes.get(zoneId)?.get(obj.id)?.mesh;
-        const valid = () => deps.getCurrentArea() === zoneId && (_banditCampInstances.get(zoneId) || []).includes(rec)
-          && obj.chestRevealed && !obj.chestOpened && !!mesh?.parent
-          && Math.hypot(deps.player.x - (col+.5)*deps.TILE, deps.player.y - (row+.5)*deps.TILE) <= banditTentNearPx();
-        if (!valid()) continue;
-        const id = 'bandit-chest:' + zoneId + ':' + obj.id; // Stable lock progress for this camp instance.
-        return {
-          id, col, row, mesh, type: 'treasure_chest', label: 'Bandit Chest',
-          getButtons: () => window.GameplayInputRouter?.isInCombat?.() ? [] : [{ icon:'🗝️', label:'Pick Bandit Chest Lock', action:'obj_pick_bandit_chest', allowed:true, style:'primary', worldInteraction:true, promptRoot:mesh }],
-          onAction(action) {
-            if (action !== 'obj_pick_bandit_chest' || !valid() || window.GameplayInputRouter?.isInCombat?.()) return {ok:false,message:'Chest unavailable.'};
-            const started = window.ChestLockpicking?.open?.({
-              id, title:'Bandit Chest', tier:1, valid,
-              onSuccess(award) {
-                if (!valid()) return;
-                const gained = deps.rollLootPool('banditChest', {zoneId});
-                for (let i=0; i<(award?.bonusDrops||0); i++) {
-                  const extra = deps.rollLootPool('banditChest', {zoneId, bonusReward:true});
-                  for (const [key,qty] of Object.entries(extra)) gained[key]=(gained[key]||0)+qty;
-                }
-                const parts = window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || [];
-                parts.push(...grantBanditLoot(gained));
-                obj.chestOpened = true; // Consume before saving or accepting another input.
-                removeBanditCampProp(zoneId, obj.id);
-                rememberRetirement(rec, true);
-                deps.refreshItemScroll(); deps.buildInventoryGrid(); deps.buildPackClothingSection?.(); deps.refreshActionBar();
-                (deps.scheduleLootMemberSave || deps.saveMemberWorldData)?.();
-                deps.showToast('Opened Bandit Chest: ' + parts.join(', '), true);
-              },
-            });
-            return {ok:false, deferMemberSave:true, message:started?'':'Lockpicking unavailable.'};
+    const entry = _banditChestsByZone.get(zoneId)?.get(col + ',' + row); // Cheap miss for every ordinary tile.
+    if (!entry) return null;
+    const { rec, obj, mesh } = entry;
+    const valid = () => deps.getCurrentArea() === zoneId && (_banditCampInstances.get(zoneId) || []).includes(rec)
+      && obj.chestRevealed && !obj.chestOpened && !!mesh?.parent
+      && Math.hypot(deps.player.x - (col+.5)*deps.TILE, deps.player.y - (row+.5)*deps.TILE) <= banditTentNearPx();
+    if (!valid() || window.GameplayInputRouter?.isInCombat?.()) return null;
+    const id = 'bandit-chest:' + zoneId + ':' + obj.id; // Stable lock progress for this camp instance.
+    return {
+      id, col, row, mesh, type: 'treasure_chest', label: 'Bandit Chest',
+      getButtons: () => window.GameplayInputRouter?.isInCombat?.() ? [] : [{ icon:'🗝️', label:'Pick Bandit Chest Lock', action:'obj_pick_bandit_chest', allowed:true, style:'primary', worldInteraction:true, promptRoot:mesh }],
+      onAction(action) {
+        if (action !== 'obj_pick_bandit_chest' || !valid() || window.GameplayInputRouter?.isInCombat?.()) return {ok:false,message:'Chest unavailable.'};
+        const started = window.ChestLockpicking?.open?.({
+          id, title:'Bandit Chest', tier:1, valid,
+          onSuccess(award) {
+            if (!valid() || window.GameplayInputRouter?.isInCombat?.()) return;
+            const gained = deps.rollLootPool('banditChest', {zoneId});
+            for (let i=0; i<(award?.bonusDrops||0); i++) {
+              const extra = deps.rollLootPool('banditChest', {zoneId, bonusReward:true});
+              for (const [key,qty] of Object.entries(extra)) gained[key]=(gained[key]||0)+qty;
+            }
+            obj.chestOpened = true; // Consume before reward callbacks can reenter the chest.
+            const parts = window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || [];
+            parts.push(...grantBanditLoot(gained));
+            removeBanditCampProp(zoneId, obj.id);
+            rememberRetirement(rec, true);
+            deps.refreshItemScroll(); deps.buildInventoryGrid(); deps.buildPackClothingSection?.(); deps.refreshActionBar();
+            (deps.scheduleLootMemberSave || deps.saveMemberWorldData)?.();
+            deps.showToast('Opened Bandit Chest: ' + parts.join(', '), true);
           },
-        };
-      }
-    }
-    return null;
+        });
+        return {ok:false, deferMemberSave:true, message:started?'':'Lockpicking unavailable.'};
+      },
+    };
   }
 
   function removeBurnedTentFootprint(view, obj) {

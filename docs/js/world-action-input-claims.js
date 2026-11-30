@@ -31,7 +31,7 @@
     actionId = String(actionId || '').trim();
     if (!pressId || (actionId !== 'action1' && actionId !== 'action2')) return false;
     if (contextPresses.has(pressId)) return true; // Repeats never replace the owner of an already-held button.
-    contextPresses.set(pressId, { actionId, label: String(label || actionId) });
+    contextPresses.set(pressId, { actionId, label: String(label || actionId), chestInteraction: isChestAction(label) });
     revision++;
     return true;
   }
@@ -45,7 +45,7 @@
   function isAttackBlocked() {
     // The first two contextual action slots suppress *all* attacks, including when
     // their original press outlives the visible prompt. Action 3/other claims do not.
-    for (const press of contextPresses.values()) if (!isChestAction(press.label) || !isInCombat()) return true;
+    for (const press of contextPresses.values()) if (!press.chestInteraction || !isInCombat()) return true;
     for (const id of ['action1','action2']) if (pressed.has(id) && (!pressed.get(id).chestInteraction || !isInCombat())) return true;
     return isClaimed('action1') || isClaimed('action2')
       || safeContextOverride('action1') || safeContextOverride('action2');
@@ -60,7 +60,7 @@
   const CHEST_ACTION_IDS = new Set(['obj_open_treasure_chest','obj_pick_cave_cache','obj_balcony_open','obj_pick_bandit_chest','obj_claim_puzzle_treasure']); // Locked world chests and puzzle rewards.
   function isChestAction(button) {
     const id = typeof button === 'string' ? button : String(button?.action || '');
-    return CHEST_ACTION_IDS.has(id) || button?.chestInteraction === true || window.DevRandomRuinInteractions?.isChestAction?.(id) === true;
+    return CHEST_ACTION_IDS.has(id) || button?.chestInteraction === true || (id.startsWith('dev_ruin_world_') && window.DevRandomRuinInteractions?.isChestAction?.(id) === true);
   }
   function canOfferWorldAction(button) {
     const actionId = typeof button === 'string' ? button : String(button?.action || '');
@@ -80,11 +80,11 @@
   function resolve(actionId) {
     actionId = String(actionId || '');
     const active = pressed.get(actionId);
-    if (active) return { actionId, ownerId: active.ownerId, kind: 'owned', label: active.label };
+    if (active && (!active.chestInteraction || !isInCombat())) return { actionId, ownerId: active.ownerId, kind: 'owned', label: active.label };
     const claim = claimFor(actionId);
     if (claim) return { actionId, ownerId: claim.ownerId, kind: 'claim', label: claim.label };
     for (const [pressId, press] of contextPresses) {
-      if (press.actionId === actionId) return { actionId, ownerId: pressId, kind: 'context-press', label: press.label };
+      if (press.actionId === actionId && (!press.chestInteraction || !isInCombat())) return { actionId, ownerId: pressId, kind: 'context-press', label: press.label };
     }
     if (safeContextOverride(actionId)) return { actionId, ownerId: 'visible-context', kind: 'context', label: actionId };
     return { actionId, ownerId: 'gameplay', kind: 'default', label: actionId };

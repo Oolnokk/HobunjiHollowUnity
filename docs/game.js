@@ -21423,6 +21423,7 @@
         return window.BandageSystem?.cancel?.(reason, { action }) === true; // Releases only the bandaging lock before the original action-owner check.
       }
       function useActiveAction() {
+        if (window.GameplayInputRouter?.isChestAction?.(activeAction) && isPlayerInCombat()) return; // Stale direct dispatch cannot open or claim a chest.
         // A stale bound button/press may arrive after combat began but before the next action-bar refresh.
         if (isPlayerInCombat() && (activeAction === npcDialogueAction() || activeAction === smithyAction() || activeAction === generalStoreAction() || activeAction === carpenterAction()
           || activeAction === 'npc_offer_alcohol_swig' || activeAction === 'npc_offer_gift' || activeAction === 'npc_open_wardrobe' || activeAction === 'npc_slagothim_trade'
@@ -28545,7 +28546,7 @@
             const _stack = document.getElementById('actionStack');
 
             function _abtFire() {
-              if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) refreshActionBar(); // Refresh stale chest buttons before touch claims input.
+              if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) return; // A stale release must not become an attack.
               const act = el.dataset.action;
               if (window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Ignore a stale touch action during equip refresh.
               if (!act || el.classList.contains('abt-hidden')) return;
@@ -28591,6 +28592,7 @@
             el.addEventListener('pointerdown', ev => {
               ev.preventDefault();
               ev.stopPropagation();
+              if (window.GameplayInputRouter?.isChestAction?.(el.dataset.action) && isPlayerInCombat()) refreshActionBar(); // Resolve stale chest slots before capturing a touch press.
               if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return;
               _ptId = ev.pointerId;
               mobileArchDragPointerId = ev.pointerId;
