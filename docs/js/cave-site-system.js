@@ -2564,7 +2564,7 @@
     const finishFailed=reason=>{
       ruinParentZone=previousParent;
       window.__farmLog?.(`[cave-sites] ruin transition failed for ${id}: ${reason}`,'warn');
-      if(wildlifeDeps?.getCurrentArea?.()===id)wildlifeDeps?.showToast?.('The ancient passage cannot be entered right now.',false);
+      if(wildlifeDeps?.getCurrentArea?.()===id)wildlifeDeps?.showToast?.('The ancient passage cannot be entered: '+reason,false);
     };
     try{
       Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:door.seed,caveMapId:id,zoneId:profile.zoneId,returnAnchor,canEnter}))
