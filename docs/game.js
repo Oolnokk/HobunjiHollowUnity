@@ -15415,28 +15415,31 @@
           ? await window.CavernGenerator?.loadLocaleCavernDefinition?.(mapId)
           : null; // Story caves resolve from cave_interior locales before the generic map_i_den_ fallback.
         ensureCurrentBuildingLoad(); // A live layout rebuild might have discarded this room during the locale fetch.
+        // The "Generating…" label belongs to the player's own entry (behind its transition fade). Background builds (an
+        // NPC or creature transferring into an unvisited cave or mine floor) must not flash it over ordinary play.
+        const showGenerationLabel = _currentBuildingMapId === mapId;
         if (window.TownMine?.floorFromMapId?.(mapId)) {
           const mineLoadingLabel = document.getElementById('denLoadingLabel'); // Used to give mobile players feedback during the reused synchronous Den carve.
-          if (mineLoadingLabel) mineLoadingLabel.style.display = 'flex';
+          if (mineLoadingLabel && showGenerationLabel) mineLoadingLabel.style.display = 'flex';
           await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
           mapData = await window.TownMine.synthesizeFloorMapData(mapId);
           window.TownMine.recordFloorReached(mapData?.mineFloor);
           loadSource = 'town-mine';
-          if (mineLoadingLabel) mineLoadingLabel.style.display = 'none';
+          if (mineLoadingLabel && showGenerationLabel) mineLoadingLabel.style.display = 'none'; // Only the build that showed it hides it.
         } else if (localeCavernDefinition) {
           const caveLoadingLabel = document.getElementById('denLoadingLabel');
-          if (caveLoadingLabel) caveLoadingLabel.style.display = 'flex';
+          if (caveLoadingLabel && showGenerationLabel) caveLoadingLabel.style.display = 'flex';
           await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
           mapData = window.CavernGenerator.synthesizeLocaleCavernMapData(localeCavernDefinition);
           loadSource = 'locale-cavern';
-          if (caveLoadingLabel) caveLoadingLabel.style.display = 'none';
+          if (caveLoadingLabel && showGenerationLabel) caveLoadingLabel.style.display = 'none';
         } else if (mapId.startsWith('map_i_den_')) {
           // Carve ordinary den floors on a pure-data Web Worker. The SDF maze
           // used to monopolize the game/render thread for ~25-40 seconds.
           // The existing scene transition stays active while the background
           // job finishes; only the lightweight gameplay/den state joins here.
           const denLoadingLabel = document.getElementById('denLoadingLabel');
-          if (denLoadingLabel) denLoadingLabel.style.display = 'flex';
+          if (denLoadingLabel && showGenerationLabel) denLoadingLabel.style.display = 'flex';
           try {
             await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res))); // Let the label paint before generation.
             const floorData = window.CavernGenerator.generateCavernFloorAsync
@@ -15446,7 +15449,7 @@
             mapData = window.CavernGenerator.synthesizeCavernMapData(mapId, { floorData });
             loadSource = 'cavern';
           } finally {
-            if (denLoadingLabel) denLoadingLabel.style.display = 'none'; // Never strand the loading overlay on worker failure.
+            if (denLoadingLabel && showGenerationLabel) denLoadingLabel.style.display = 'none'; // Never strand the loading overlay on worker failure.
           }
         } else if (mapId.startsWith('map_i_barn_')) {
           // A barn's interior is generated in-memory from its own exterior
