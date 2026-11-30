@@ -156,6 +156,24 @@ assert.equal(originalInitDeps, deps, 'enemy dodge wrapper preserves BanditCombat
   assert.equal(offAxis.exposed, false);
   assert.equal(windowStub.EnemyDodge.debugSnapshot().enemies[0].weightUnits, 6, 'mobile diagnostic exposes each enemy outfit and armor result');
 
+  // Ground animal rolls must restore their own Euler order and survive zero-delta frames.
+  const animal={id:'wolf',health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100,x:70,y:0,facing:0,avatarRef:{group:{rotation:{x:0,z:0,order:'XYZ'}}}};
+  windowStub.ResourceSystem.initEntity(animal);
+  activeThreat={id:200,attacker:player,rangePx:100,halfConeRad:1,yaw:0,timeToImpactS:0};
+  assert(windowStub.EnemyDodge.update(animal,.016,player).handled);
+  assert.equal(animal.avatarRef.group.rotation.order,'YXZ');
+  assert(!animal._usesOutfitWeight);
+  windowStub.EnemyDodge.update(animal,0,player);
+  assert(animal.dodging,'zero-delta frames cannot prematurely finish a roll');
+  windowStub.EnemyDodge.update(animal,.05,player);
+  assert(animal.avatarRef.group.rotation.x>0);
+  animal.prone=true;
+  windowStub.EnemyDodge.update(animal,.01,player);
+  assert(!animal.dodging);
+  assert.equal(animal.avatarRef.group.rotation.x,0);
+  assert.equal(animal.avatarRef.group.rotation.order,'XYZ');
+  activeThreat=null;
+
   const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8'); // Verifies the shared active-windup registry remains the authority.
   assert.match(core, /currentPlayerMeleeThreat/);
   for (const file of ['combat-combo.js', 'combat-quickattacks.js', 'combat-flurry.js', 'combat-charged-breaker.js', 'combat-counter-shield.js']) {
