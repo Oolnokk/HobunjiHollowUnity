@@ -73,13 +73,21 @@
     const candidates=order.flatMap(t=>TABLES[t].seats.map(seat=>seatTarget(TABLES[t],seat)));
     const reserved=new Set();
     for(const [other,target] of assignedSeats) if(other!==key&&other.startsWith(day+':'+slot+':')) reserved.add(target.furnitureId);
-    const ownTable=member.group.members.map(other=>assignedSeats.get(day+':'+slot+':'+other)).find(Boolean)?.tableId;
+    // Find the table that can hold the greatest number of friends before claiming its first chair.
+    const ownTable=member.group.members.filter(other=>other!==id).map(other=>assignedSeats.get(day+':'+slot+':'+other)).find(Boolean)?.tableId;
     if(ownTable) candidates.sort((a,b)=>Number(b.tableId===ownTable)-Number(a.tableId===ownTable));
+    else {
+      const freeCount=tableId=>candidates.filter(seat=>seat.tableId===tableId&&!reserved.has(seat.furnitureId)&&seatAvailable(seat,id)).length;
+      const preferred=[...order].sort((a,b)=>freeCount(TABLES[b].id)-freeCount(TABLES[a].id))[0];
+      candidates.sort((a,b)=>Number(b.tableId===TABLES[preferred].id)-Number(a.tableId===TABLES[preferred].id));
+    }
+    const previous=slot===1&&member.group.quiet?assignedSeats.get(day+':0:'+id):null; // Quiet outings keep their afternoon seat where possible.
+    if(previous&&!reserved.has(previous.furnitureId)&&seatAvailable(previous,id)){assignedSeats.set(key,previous);return previous;}
     const target=candidates.find(seat=>!reserved.has(seat.furnitureId)&&seatAvailable(seat,id));
     if(target){assignedSeats.set(key,target);return target;}
     assignedSeats.delete(key);
     // A full inn keeps the group nearby without stealing the player's chair.
-    const table=TABLES[order[0]], spots=order[0]===0?[[6,8],[6,9],[6,10]]:[[12,8],[12,9],[12,10]];
+    const table=TABLES[order[0]], spots=[[[6,8],[6,9],[6,10]],[[12,8],[12,9],[12,10]],[[9,8],[10,8],[11,8]]][member.g]; // Distinct waiting tiles for each clique.
     const [c,r]=spots[member.i];
     return baseTarget(INN,c,r,'waiting for a seat with friends',{rotY:face(c,r,table.c,table.r)});
   }
@@ -89,8 +97,9 @@
     const time=currentSlot();
     if(!time||window.WaterSystem?.isTownFloodEmergency?.()||(window.TothalBlizzard?.currentState?.()?.storm||0)>.01) return null;
     const {day,slot}=time,{group,g,i}=member;
-    const venue=buildPlans(day)[g][slot];
+    let venue=buildPlans(day)[g][slot]; // A married host's old room is replaced with an inn outing for the remaining friends.
     let target;
+    if(venue.startsWith('home:')&&window.RomanceSystem?.getSpouse?.()?.npcId===venue.slice(5)) venue='inn';
     if(venue==='inn') target=innTarget(member,day,slot,rec.id);
     else if(venue==='river') target=floor('town',RIVER[g][i],'sitting by the river with friends',[RIVER[g][1][0],RIVER[g][1][1]+1]);
     else if(venue==='fish') {
@@ -99,11 +108,11 @@
     } else if(SHOPS[venue]) {
       const [area,spots]=SHOPS[venue];
       const offset=(day+slot)%3,[c,r,rotY]=spots[g*3+(i+offset)%3];
-      target=baseTarget(area,c,r,'browsing the storefront with friends',{rotY});
+      const radians=rotY*Math.PI/180; // The neck and body both face the future storefront shelf.
+      target=baseTarget(area,c,r,'browsing the storefront with friends',{rotY,lookAt:{col:c+Math.round(Math.sin(radians)),row:r+Math.round(Math.cos(radians)),height:0.65}});
     } else if(venue.startsWith('home:')) {
       const host=venue.slice(5),room=ROOMS[host];
-      if(window.RomanceSystem?.getSpouse?.()?.npcId===host) target=innTarget(member,day,slot,rec.id);
-      else if(room) target=floor(room[0],room[1][i],'visiting friends in their room',room[1][1]);
+      if(room) target=floor(room[0],room[1][i],'visiting friends in their room',room[1][1]);
     }
     if(!target) return null;
     const result={...target,stationId:target.stationId||OWNER+':'+group.id+':'+venue+':'+i,weekendClique:group.id,weekendVenue:venue,weekendDay:day,weekendSlot:slot};
@@ -115,6 +124,8 @@
     const target=walker?.currentScheduleTarget;
     if(!walker?.rec?.id) return;
     const drinks=window.NpcDrinkInteraction;
+    const now=performance.now(); // Expired animations must not cancel another feature's later cup interaction.
+    if(walker._weekendSipActive&&now>=walker._weekendSipUntil) walker._weekendSipActive=false;
     const active=walker.area===currentArea&&target?.overrideOwner===OWNER&&target.weekendVenue==='inn'
       &&target.pose==='sit'&&walker._seatedStationKey===target.stationId&&walker.state==='idle'
       &&walker.pause!==Infinity&&!window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(walker.rec.id);
@@ -125,14 +136,13 @@
     const minute=Math.floor(window.CalendarSystem.getHour()*60), bucket=Math.floor(minute/40);
     const key=target.weekendDay+':'+bucket; // One occasional visible swig per game-time bucket, never per frame.
     if(walker._weekendSipKey===key) return;
-    const now=performance.now();
     if(now<(walker._weekendSipRetryAt||0)) return;
     walker._weekendSipRetryAt=now+1000;
     if((window.HobunjiDrunkGameplayBridge?.npcDrunkFraction?.(walker.rec.id)||0)>.5) return;
     const ms=drinks?.playAutonomous?.(walker,'festival_cup',
       ()=>window.HobunjiDrunkGameplayBridge?.addNpcDrunkenness?.(walker.rec.id,8,'festival_cup'),
       {reason:'drinking with friends',allowWalking:true,preserveFacing:true});
-    if(ms>0){walker._weekendSipKey=key;walker._weekendSipActive=true;}
+    if(ms>0){walker._weekendSipKey=key;walker._weekendSipActive=true;walker._weekendSipUntil=now+ms;}
   }
 
   window.NpcScheduling?.registerTargetOverride?.(OWNER,targetFor,-100); // Higher-priority dates, festivals, following and authored scenes win.

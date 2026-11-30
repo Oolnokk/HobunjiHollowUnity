@@ -84,9 +84,13 @@
     const renew=fallback=>{w._offAreaLogicalLease={area,day,hour,emergency,until:now+500,fallback};};
     const target=deps.resolveLogicalTarget?.(w.rec);
     logicalStats.decisions++;
-    if (!target) { renew(false); logicalStats.skippedMovement++; return true; }
+    if (!target) {
+      w.currentScheduleTarget=null;
+      window.FurnitureTableSystem?.setSeatTarget?.(w.rec.id,null);
+      renew(false); logicalStats.skippedMovement++; return true;
+    }
     if ((target.overrideOwner && target.overrideOwner!=='weekend-cliques') || target.visitorArrival || target.visitorDeparture
-        || target.floodShelter || target.tothalBlizzardShelter || !Number.isFinite(target.c) || !Number.isFinite(target.r)) {
+        || target.floodShelter || target.tothalBlizzardShelter || typeof target.area!=='string' || !target.area || !Number.isFinite(target.c) || !Number.isFinite(target.r)) {
       renew(true); logicalStats.fallback++; return false;
     }
     const targetArea=target.area;
