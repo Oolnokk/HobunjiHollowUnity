@@ -400,11 +400,11 @@
   const LEDGE_REACH = 1.35; // How far ahead of the player the ledge edge may be.
   const cfg = (path, fallback) => window.DevRandomRuinConfig?.get?.(path, fallback) ?? fallback; // docs/config/random-ruin/ruin-config.json (climb.*).
 
-  function openAt(x, z, half = .2) {
+  function openAt(x, z, half = .2, worldY = undefined) {
     const grid = GridTileAccessors.getActiveGrid?.();
     const tile = grid?.[Math.floor(z)]?.[Math.floor(x)];
     if (!tile || tile.type === 'rock') return false;
-    return !window.AreaFootprintBlockers?.blocksBox?.(GridTileAccessors.getCurrentArea?.(), x, z, half);
+    return !window.AreaFootprintBlockers?.blocksBox?.(GridTileAccessors.getCurrentArea?.(), x, z, half, worldY);
   }
 
   // facingOnly: the forward-dodge climb only takes a ledge the player faces
@@ -432,7 +432,7 @@
         if (/^devruin-mech-/.test(String(support.id || ''))) break; // Puzzle machinery (a raised dais the glyphs bring down, bridges, stairs) moves only through its puzzle.
         const land = { x:x + dx * .45, z:z + dz * .45 };
         const landSupport = DS.sampleSupport?.(land.x, land.z, { minY:floorY - 8, maxY:floorY + maxRise + .05, pad:.02 });
-        if (!landSupport || Math.abs(Number(landSupport.y) - Number(support.y)) > .2 || !openAt(land.x, land.z)) break;
+        if (!landSupport || Math.abs(Number(landSupport.y) - Number(support.y)) > .2 || !openAt(land.x, land.z,.2,Number(landSupport.y))) break; // Landing clearance belongs to the destination elevation, not the feet below the ledge.
         if (!best || t < best.t) best = { t, x, z, land, topY:Number(support.y), floorY, dx, dz, angle };
         break;
       }
