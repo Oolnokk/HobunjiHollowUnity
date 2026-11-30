@@ -2060,8 +2060,7 @@
     return picked == null || currentDay() - Number(picked) >= MUSHROOM_REGROW_DAYS;
   }
 
-  // Native cave mushrooms follow the same getButtons/onAction contract as wild
-  // ReagentPlants, but live on cavern tiles and are picked only when aimed at.
+  // Cave ruin doors use the common world prompt even while a tool owns the primary action.
   function ruinDoorAt(mapId,reticle) {
     const id=String(mapId),plan=plansByMapId.get(id),profile=sitesByMapId.get(id);
     if(!plan||String(wildlifeDeps?.getCurrentArea?.()||'')!==id)return null;
@@ -2077,9 +2076,9 @@
         getButtons(){
           if(!valid())return [];
           const action='obj_ruin_site_door'; // The shared aimed world-object action dispatcher forwards this to onAction.
-          if(state.ruinCompleted)return [{icon:'🪨',label:'Collapsed — the passage is choked with rubble',action,style:'secondary',allowed:false}];
-          if(ruinTransitionMaps.has(id))return [{icon:'🚪',label:'Entering the ruin…',action,style:'secondary',allowed:false}];
-          if(!window.DelversGuild?.hasStone?.())return [{icon:'🔒',label:"A licensed Delver's Stone is required",action,style:'secondary',allowed:false}];
+          if(state.ruinCompleted)return [{icon:'🪨',label:'Collapsed — the passage is choked with rubble',action,style:'secondary',allowed:false,showWhenUnavailable:true}];
+          if(ruinTransitionMaps.has(id))return [{icon:'🚪',label:'Entering the ruin…',action,style:'secondary',allowed:false,showWhenUnavailable:true}];
+          if(!window.DelversGuild?.hasStone?.())return [{icon:'🔒',label:"A licensed Delver's Stone is required",action,style:'secondary',allowed:false,showWhenUnavailable:true}];
           return [{icon:'🚪',label:state.ruinEntered?'Enter the ruin':"Unlock with Delver's Stone",action,style:'primary',allowed:true}];
         },
         onAction(action){
@@ -2092,6 +2091,7 @@
     return null;
   }
 
+  // Native cave mushrooms and other props use the existing aimed tile interaction contract.
   function objectAt(mapId, col, row) {
     const id = String(mapId); // Used to select only this cave's authored clusters.
     const plan = plansByMapId.get(id);
@@ -2509,6 +2509,8 @@
     const anchor=den?.approachAnchor||den?.mouthAnchor||profile.mouthAnchor||{x:1,y:1};
     const tileSize=Number(wildlifeDeps?.TILE)||32;
     const returnAnchor={area:profile.zoneId,x:(Number(anchor.x)+.5)*tileSize,y:(Number(anchor.y)+.5)*tileSize};
+    const canEnter=()=>String(wildlifeDeps?.getCurrentArea?.()||'')===id&&plansByMapId.get(id)===plan&&
+      sitesByMapId.get(id)===profile&&!state.ruinCompleted&&!!window.DelversGuild?.hasStone?.(); // A delayed generator cannot warp a player who left this cave.
     const previousParent=ruinParentZone; // Failed generation must not leave a phantom occupied zone.
     ruinParentZone=profile.zoneId;
     const finishFailed=reason=>{
@@ -2517,7 +2519,7 @@
       if(wildlifeDeps?.getCurrentArea?.()===id)wildlifeDeps?.showToast?.('The ancient passage cannot be entered right now.',false);
     };
     try{
-      Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:door.seed,caveMapId:id,zoneId:profile.zoneId,returnAnchor}))
+      Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:door.seed,caveMapId:id,zoneId:profile.zoneId,returnAnchor,canEnter}))
         .then(ok=>{
           if(!ok){finishFailed(ruin.caveEnterError?.()||'generation declined');return;}
           if(sitesByMapId.get(id)===profile&&!state.ruinEntered){state.ruinEntered=true;persistState(true);}
