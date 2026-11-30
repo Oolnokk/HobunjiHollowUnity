@@ -14558,10 +14558,23 @@
         if (_garankiDiagT > 0) return;
         _garankiDiagT = 4;
         const g = npcWalkers.find(w => w.rec?.id === 'garanki_gabu');
-        if (!g) { window.__farmLog('[schedule] garanki_gabu DIAG: not spawned yet', 'info'); return; }
         const zl = _zoneLayouts.get('map_northern_cliffs');
         const tent = zl?.buildings?.find(b => b.id === 'bldg_researchers_tent');
         const trans = zl?.transitions?.find(t => t.id === 'sp_ncl_tent');
+        if (!g) {
+          const spawn = npcSpawnDiagnostics.get('garanki_gabu'); // Distinguishes a queued startup build from a missing or failed walker.
+          window.__farmLog(`[schedule] garanki_gabu DIAG: not spawned yet; stage=${spawn?.stage || 'no record'} error=${spawn?.error || 'none'} tent=${tent ? 'ready' : 'missing'}`, 'info');
+          // Startup's bounded retry can expire before a slow world finishes
+          // loading. Recover through the same idempotent factory used by
+          // doorstep visits, only when the real camp exists and no startup
+          // worker owns the build. Reuse this existing four-second cadence.
+          if (tent && trans && !_tothalShiftInFlight && scheduledNpcRecords.has('garanki_gabu')
+              && spawn?.stage !== 'Queued for avatar build' && !npcSpawnPromises.has('garanki_gabu')) {
+            void ensureScheduledNpcWalker('garanki_gabu').catch(error =>
+              window.__farmLog?.(`[schedule] Garanki recovery failed: ${error?.message || error}`, 'warn'));
+          }
+          return;
+        }
         window.__farmLog(`[schedule] garanki_gabu DIAG: area=${g.area} pos=(${g.root.position.x.toFixed(1)},${g.root.position.z.toFixed(1)}) state=${g.state} target=${JSON.stringify(g.currentScheduleTarget)} tentBuilding=${tent ? `(${tent.gridX},${tent.gridZ})` : 'none'} tentDoor=${trans ? `(${trans.col},${trans.row})` : 'none'}`, 'info');
       }
 
@@ -33527,6 +33540,7 @@
 
       window.RelationshipsPanel?.init({
         npcWalkers,
+        getNpcRecords: () => [...scheduledNpcRecords.values()], // Canonical NPC roster, not the transient conversation walkers used by DialogueContent.
         esc: window.FormatUtils.esc,
       });
 

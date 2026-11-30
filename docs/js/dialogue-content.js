@@ -1337,7 +1337,6 @@
     wowDrunkifyNpcSpeech: _wowDrunkifyNpcSpeech,
     fitDlgOptionLabel: _fitDlgOptionLabel,
     playSpeechTick: _playNpcDialogueLetterSfx,
-    getNpcRecords: () => deps?.getNpcRecords?.() || [], // Canonical NPC identities for the relationship roster, including offscreen records.
     npcDlgState: _npcDlgState,
     npcBaseDispositions: _npcBaseDispositions,
     hasQueuedConversationTree: npcId => queuedConversationTrees.has(npcId),

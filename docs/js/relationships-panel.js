@@ -559,7 +559,7 @@
   // Only canonical NPCs and relationship-capable generated walkers qualify.
   function relationshipRoster() {
     const dialogue = window.DialogueContent;
-    const records = new Map((dialogue?.getNpcRecords?.() || []).filter(rec => rec?.id).map(rec => [rec.id, rec])); // Canonical roster independent of the active area.
+    const records = new Map((deps?.getNpcRecords?.() || []).filter(rec => rec?.id && rec.relationship !== false).map(rec => [rec.id, rec])); // Canonical roster independent of the active area.
     const walkers = new Map(); // Live profiles and generated family members, indexed once per render.
     for (const walker of deps?.npcWalkers || []) {
       const rec = walker?.rec;

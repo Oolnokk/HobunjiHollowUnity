@@ -16,7 +16,7 @@ function exercise(panelSource, dialogueSource) {
   vm.runInContext(dialogueSource, context);
   const dialogue = window.DialogueContent;
   const records = [{ id: 'furunji_funji', name: 'Furunji Funji', relationship: true }, { id: 'offscreen', name: 'Offscreen NPC', relationship: true }, { id: 'relative', name: 'Unmet Relative', relationship: true }, { id: 'unmet', name: 'Unmet Stranger', relationship: true }];
-  dialogue.init({ getNpcRecords: () => records });
+  dialogue.init({ getNpcRecords: () => walkers.map(w => w.rec) }); // The real dialogue adapter includes transient walkers.
   const memory = id => dialogue.npcDlgState.set(id, { memory: ['talked'] });
   const ids = ['furunji_funji', 'offscreen', 'weapon_trust_visit:furunji_funji', 'slagothim_trader:caravan_60_1:0', 'other_internal_key', 'generated_child'];
   ids.forEach(memory);
@@ -31,7 +31,7 @@ function exercise(panelSource, dialogueSource) {
   window.WeaponTrustVisits = { config: { gifts: [{ id: 'gift', npcId: 'furunji_funji', shapeKey: 'sword' }] }, giftCompleted: () => unlocked };
   vm.runInContext(panelSource, context);
   const panel = window.RelationshipsPanel;
-  panel.init({ npcWalkers: walkers, esc: String });
+  panel.init({ npcWalkers: walkers, getNpcRecords: () => records, esc: String });
   const roster = panel.debugRoster();
   assert.deepEqual(Array.from(roster.shown).sort(), ['furunji_funji', 'generated_child', 'offscreen', 'relative']);
   assert.deepEqual(Array.from(roster.hidden).sort(), ['other_internal_key', 'slagothim_trader:caravan_60_1:0', 'weapon_trust_visit:furunji_funji']);
