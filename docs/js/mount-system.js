@@ -1602,12 +1602,12 @@
       ridingDebug.hadSteeringIntent = false;
       mountCruiseHeading = mountAngle; // A new ride begins from the stopped animal's actual bearing.
       mountBoostS = 0; // Cancel wheat thrust; releasing the brake cannot restart it.
-      // Committed vaults keep their collision-tested path, but braking also drains
-      // the stored ground momentum so a released brake cannot launch us on landing.
-      mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - deps.DECEL * dt * 1.3);
     }
     const boosting = mountBoostS > 0;
     const throttle = !braking && mountCruiseEnabled; // Released reins maintain ordinary cruise; no constant stick input required.
+    // A brake tap stays latched through both ground movement and committed flights.
+    // Drain stored ground momentum exactly once per tick, even after release.
+    if (!throttle) mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - deps.DECEL * dt * 1.3);
     const desiredSpeed = throttle ? Math.max(boosting ? mountedWheatPeakSpeedPxS(topSpeed) : topSpeed,
       topSpeed * (mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0),
       topSpeed * mountedWindupMultiplier) : 0; // Wheat/combat bonuses decay gently to cruise, never to an unwanted stop.
@@ -1620,9 +1620,9 @@
       ridingDebug.steeringOwner = 'vault';
       ridingDebug.hadSteeringIntent = false; // jumpMount already cleared avoidance.
       mountAngle = flight.yaw;
-    } else if (braking) {
-      ridingDebug.steeringOwner = 'brake';
-      if (!flight?.overRock && !backReins && mountCurrentSpeedPxS < 1) {
+    } else if (!throttle) {
+      ridingDebug.steeringOwner = braking || mountCurrentSpeedPxS > 0 ? 'brake' : 'neutral';
+      if (braking && !flight?.overRock && !backReins && mountCurrentSpeedPxS < 1) {
         const desiredAngle = Math.atan2(iy, ix); // Opposing non-back steering can still turn a stopped mount.
         const diff = deps.angleDiff(desiredAngle, mountAngle);
         mountAngle += deps.clamp(diff, -MOUNT_TURN_RATE_MAX * dt, MOUNT_TURN_RATE_MAX * dt);
@@ -1641,28 +1641,21 @@
         }
       }
       else if (mountCurrentSpeedPxS > desiredSpeed) {
-        if (!throttle) {
-          mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - deps.DECEL * dt * 1.3); // Releasing a brief brake still completes the requested stop.
-        } else {
-          const excessSpeed = mountCurrentSpeedPxS - desiredSpeed; // Existing momentum above the powered speed target.
-          const softBandPxS = Math.max(1, topSpeed * MOUNT_COAST_SOFT_BAND_RATIO);
-          const coastEase = 0.3 + 0.7 * deps.clamp(excessSpeed / softBandPxS, 0, 1);
-          mountCurrentSpeedPxS = Math.max(desiredSpeed, mountCurrentSpeedPxS - deps.DECEL * dt * MOUNT_COAST_DECEL_RATIO * coastEase);
-        }
+        const excessSpeed = mountCurrentSpeedPxS - desiredSpeed; // Existing momentum above the powered speed target.
+        const softBandPxS = Math.max(1, topSpeed * MOUNT_COAST_SOFT_BAND_RATIO);
+        const coastEase = 0.3 + 0.7 * deps.clamp(excessSpeed / softBandPxS, 0, 1);
+        mountCurrentSpeedPxS = Math.max(desiredSpeed, mountCurrentSpeedPxS - deps.DECEL * dt * MOUNT_COAST_DECEL_RATIO * coastEase);
       }
       mountRockScanS -= dt;
       const scanRocks = !m._mountHop && mountRockScanS <= 0 && mountCurrentSpeedPxS > Math.max(5, topSpeed * 0.2); // No idle scans or unsolicited hops from rest.
       if (scanRocks) mountRockScanS = MOUNT_ROCK_SCAN_INTERVAL_S;
       const rockPlan = scanRocks ? planMountHop(m, currentArea) : null;
       const autoHopped = !!rockPlan && beginMountHop(m, rockPlan, true);
-      const orbit = !braking && inputStrength <= 0.01 && mountCurrentSpeedPxS > 5 ? mountedRangedOrbit(m, dt) : null; // Optional ranged auto-target steers existing motion only.
+      const orbit = !m._mountHop?.overRock && inputStrength <= 0.01 && mountCurrentSpeedPxS > 5 ? mountedRangedOrbit(m, dt) : null; // Optional ranged auto-target steers existing motion only.
       ridingDebug.orbitActive = !!orbit; // Cached target existence alone does not mean the mount is currently auto-steering.
       const manualSteering = inputStrength > 0.01; // Only an intentional direction can rewrite the persistent route bearing.
       if (manualSteering && !m._mountHop?.overRock) mountCruiseHeading = Math.atan2(iy, ix);
-      if (!throttle) {
-        if (ridingDebug.hadSteeringIntent) window.GroundObstacleAvoidance?.reset('mounted');
-        ridingDebug.hadSteeringIntent = false;
-      } else if (!m._mountHop?.overRock) {
+      if (!m._mountHop?.overRock) {
         ridingDebug.hadSteeringIntent = true;
         ridingDebug.steeringOwner = manualSteering ? 'reins' : orbit ? 'ranged-orbit' : 'autonomous';
         const steerX = orbit?.x ?? Math.cos(mountCruiseHeading);
@@ -1716,8 +1709,6 @@
     const movedDy = m.y - stepStartY;
     const movedPx = Math.hypot(movedDx, movedDy);
     ridingDebug.reinsRelative = false; // Camera-independent mount and world-relative intended heading.
-    ridingDebug.cruiseHeadingDeg = mountCruiseHeading * 180 / Math.PI;
-    ridingDebug.cruiseEnabled = mountCruiseEnabled;
     if (dt > 0 && movedPx > 0) {
       m.vx = movedDx / dt;
       m.vy = movedDy / dt;
@@ -1769,7 +1760,7 @@
     get footstepDebug() { return { ...mountFootstepDebug }; },
     mountedTopSpeedPxS,
     mountedWheatPeakSpeedPxS,
-    get ridingDebug() { return { ...ridingDebug, headingDeg: mountAngle * 180 / Math.PI, travelHeadingDeg: mountRideEntity && (mountRideEntity.vx || mountRideEntity.vy) ? Math.atan2(mountRideEntity.vy, mountRideEntity.vx) * 180 / Math.PI : null, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && !!ridingDebug.throttle, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
+    get ridingDebug() { return { ...ridingDebug, cruiseEnabled: mountRideState === 'mounted' && mountCruiseEnabled, cruiseHeadingDeg: mountCruiseHeading * 180 / Math.PI, headingDeg: mountAngle * 180 / Math.PI, travelHeadingDeg: mountRideEntity && (mountRideEntity.vx || mountRideEntity.vy) ? Math.atan2(mountRideEntity.vy, mountRideEntity.vx) * 180 / Math.PI : null, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && mountCruiseEnabled, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
     accelerateMount, jumpMount,
     beginMountedCombatBurst, setMountedCombatWindupBoost, clearMountedCombatWindupBoost, mountedMeleeDamageMultiplier, mountedMeleeStaminaMultiplier,
   };
