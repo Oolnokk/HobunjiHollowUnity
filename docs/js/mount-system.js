@@ -1438,7 +1438,7 @@
         const nextY = startY + hop.dirY * advance + windY * windFraction;
         const feetY = falling ? startFallY - startFallSpeed * localTime - 0.5 * VAULT_GRAVITY * localTime * localTime : vaultFeetY(hop, q);
         const ground = falling ? vaultGroundAt(nextX, nextY, Math.max(hop.feetY, feetY) + VAULT_LAND_TOLERANCE) : null;
-        if (Number.isFinite(ground) && feetY <= ground + VAULT_LAND_TOLERANCE && vaultAirClear(nextX, nextY, ground)) {
+        if (Number.isFinite(ground) && feetY <= ground && vaultAirClear(nextX, nextY, ground)) {
           // Interpolate the contact within the swept sample on continuous support;
           // retain the sampled point at a support edge rather than landing in air.
           const contact = deps.clamp((hop.feetY - ground) / Math.max(1e-8, hop.feetY - feetY), 0, 1);
@@ -1446,7 +1446,7 @@
           const contactGround = vaultGroundAt(cx, cy, ground + VAULT_LAND_TOLERANCE);
           const onSameFloor = Number.isFinite(contactGround) && Math.abs(contactGround - ground) < 1e-6 && vaultAirClear(cx, cy, ground);
           m.x = onSameFloor ? cx : nextX; m.y = onSameFloor ? cy : nextY;
-          hop.fallElapsed += localTime;
+          hop.fallElapsed += onSameFloor ? localTime - (1 - contact) * phaseDt / steps : localTime;
           finishManualVault(m, hop, ground);
           return motion;
         }
