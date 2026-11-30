@@ -49,6 +49,7 @@ function harness({ oldSite, oldProgress, enableHeart = false } = {}) {
     tiles:Array.from({length:60*60},(_,i)=>({c:i%60,r:Math.floor(i/60),type:'grass'}))}); // Available immediately after Tothal even without a zone scene.
   let currentCycle=oldSite?2:1;
   let currentWorld=world;
+  let currentArea=zone; // Simulate ordinary and abnormal area exits independently of the ruin manager.
   let zi=makeZone();
   const zones=new Map([[zone,zi]]);
   const layouts=new Map([[zone,makeLayout()]]);
@@ -77,7 +78,7 @@ function harness({ oldSite, oldProgress, enableHeart = false } = {}) {
     _zoneScenes:zones,_zoneLayouts:layouts,
     tothalWorldId:()=>currentWorld,currentTothalYear:()=>currentCycle,
     TileType:{TRENCH:'trench',GRASS:'grass',PATH:'path',RIVER:'river',STREAM:'stream',WATERFALL:'waterfall',RAMP:'ramp',ROCK:'rock'},
-    TRENCH_TOP:1,TILE:32,calendar:{day:12},getCurrentArea:()=>zone,
+    TRENCH_TOP:1,TILE:32,calendar:{day:12},getCurrentArea:()=>currentArea,
     findZoneFlatEmptyTiles:()=>exitsAvailable ? [{col:currentCycle>=3?32:25,row:currentCycle>=3?35:26}] : [],
     buildZoneScene:()=>zi,enterZone:()=>Promise.resolve(true),
     showToast(){},refreshActionBar(){},recordWildernessChunkTileDelta(){},
@@ -88,6 +89,7 @@ function harness({ oldSite, oldProgress, enableHeart = false } = {}) {
     saved:()=>savedWorlds.get(world),
     shift:()=>{currentCycle++;zi=makeZone();zones.set(zone,zi);return zi;},
     setWritable:value=>{writable=value;},
+    setArea:value=>{currentArea=value;},
     setExitsAvailable:value=>{exitsAvailable=value;},
     dropZoneScene:()=>{zones.delete(zone);}, // Simulates opening the Map tab before visiting this wilderness zone.
     restoreZoneScene:()=>{zones.set(zone,zi);},
@@ -257,15 +259,22 @@ async function main() {
   let stillInCave=true; // Controlled source-area validity for the actual generation callback.
   assert.equal(await caveRuins.enterCaveRuin({...caveEntry,canEnter:()=>false}),false,'abandoned entry must not start generation');
   assert.equal(cave.generated.length,0);
-  assert.equal(await caveRuins.enterCaveRuin({...caveEntry,canEnter:()=>stillInCave}),true);
+  const opening=caveRuins.enterCaveRuin({...caveEntry,canEnter:()=>stillInCave});
+  assert.equal(await caveRuins.enterCaveRuin(caveEntry),false,'live generation retains its lock while still outside');
+  assert.equal(await opening,true);
+  assert.equal(cave.generated.length,1,'duplicate presses cannot start another generation');
+  cave.setArea('map_i_dev_random_ruin');
   assert.equal(cave.generated[0].opts.canEnter(),true);
   stillInCave=false;
   assert.equal(cave.generated[0].opts.canEnter(),false,'pending scene switch must reject a departed player');
   assert.equal(cave.generated[0].opts.tier,'cave');
   assert.equal(cave.generated[0].opts.specialBoss,undefined,'ordinary cave ruins do not reserve a named tomb');
   assert.equal(caveRuins.saveActiveRuinProgress({version:1,seed:456,openedChests:['loot'],defeatedWallCoffins:['coffin']}),true);
-  caveRuins.onRuinLeft();
-  assert.equal(await caveRuins.enterCaveRuin(caveEntry),true);
+  assert.equal(await caveRuins.enterCaveRuin(caveEntry),false,'cannot replace a ruin while still inside it');
+  cave.setArea(caveEntry.caveMapId); // Abnormal exit intentionally skips onRuinLeft.
+  assert.equal(await caveRuins.enterCaveRuin(caveEntry),true,'settled stale visit must not block reentry');
+  assert.equal(caveRuins.debugSnapshot().lastStaleVisit.id,'cave-interior:'+caveEntry.signature);
+  cave.setArea('map_i_dev_random_ruin');
   assert.equal(caveRuins.activeRuinProgress().openedChests[0],'loot','checkpoint uses the accepted generation seed even when it differs from the entrance seed');
   assert.equal(caveRuins.activeRuinProgress().defeatedWallCoffins[0],'coffin');
   cave.setWritable(false);
