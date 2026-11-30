@@ -635,6 +635,60 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(house.placeQueen(stale, remaining[1]).ok, true);
   assert.equal(stale.house.queen.color, '#333333');
   assert.equal(colors.takeQueenAppearance('local').color, '#111111');
+
+  // The actual management menu uses the same controller detail contract as Pack/Nursery.
+  const nodes = []; // Minimal DOM that tracks modal replacement, focus and slot selection.
+  function element(tag) {
+    const classes = new Set(), listeners = {};
+    const node = { tag, children: [], style: {}, attributes: {},
+      get isConnected() { return !this.removed && (!this.parent || this.parent.isConnected); },
+      get firstElementChild() { return this.children[0]; },
+      classList: { add: key => classes.add(key), remove: key => classes.delete(key), contains: key => classes.has(key) },
+      append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } },
+      replaceChildren() { for (const child of this.children) child.removed = true; this.children = []; },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      addEventListener(key, fn) { listeners[key] = fn; },
+      focus() { listeners.focus?.(); },
+      fire(key) { listeners[key]?.(); },
+      remove() { this.removed = true; },
+    };
+    nodes.push(node);
+    return node;
+  }
+  const body = element('body');
+  context.document = { body, createElement: element, createTextNode: text => ({ textContent: text }),
+    getElementById: id => nodes.find(node => node.id === id && node.isConnected) };
+  inventory.honeyfuzzleQueen = 13;
+  inventory.fertileHoneyfuzzleEgg = 1;
+  colors.queueQueenAppearances('local', [{ color: '#123456' }]);
+  colors.queueEggAppearances('local', [{ color: '#abcdef' }]);
+  const uiHouse = { id: 'ui-picker', key: house.KEY };
+  house.open(uiHouse);
+  const walk = node => [node, ...(node.children || []).flatMap(walk)];
+  const buttons = () => walk(body.children.filter(node => !node.removed).at(-1)).filter(node => node.tag === 'button');
+  const cards = () => buttons().filter(node => node.className === 'inv-item-box');
+  assert.equal(cards().length, 12, 'portrait pages are bounded');
+  assert.equal(cards()[0].attributes['data-ctrl-default'], '');
+  assert.equal(cards()[0].attributes['data-ctrl-detail'], 'honeyfuzzlePlacementDetail');
+  cards()[1].fire('hobunji-controller-focus');
+  assert.equal(cards()[1].classList.contains('selected'), true);
+  cards()[2].onclick();
+  assert.equal(inventory.honeyfuzzleQueen, 13, 'focus and click only inspect');
+  assert.equal(uiHouse.house.queen, null);
+  buttons().find(node => node.textContent === '›').onclick();
+  assert.equal(cards().length, 2);
+  cards()[1].onclick();
+  assert.equal(uiHouse.house.queen, null, 'selecting a legacy egg is still not placement');
+  buttons().find(node => node.textContent === 'Place').onclick();
+  assert.equal(uiHouse.house.queen.color, '#abcdef');
+  assert.equal(inventory.fertileHoneyfuzzleEgg, 0);
+  assert.equal(inventory.honeyfuzzleQueen, 13);
+  const cancelHouse = { id: 'ui-cancel', key: house.KEY };
+  house.open(cancelHouse);
+  buttons().find(node => node.textContent === 'Close').onclick();
+  assert.equal(cancelHouse.house.queen, null);
+  assert.equal(inventory.honeyfuzzleQueen, 13, 'Back/Close never spends a selection');
+
 }
 {
   const inventory = { honeyfuzzleQueen: 2, growthTonic: 1 };
