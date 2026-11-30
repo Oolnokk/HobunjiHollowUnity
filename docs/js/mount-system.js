@@ -1058,7 +1058,6 @@
     }
     const pitch = (m._mountVaultPitch || 0) + (target - (m._mountVaultPitch || 0)) * (1 - Math.exp(-VAULT_PITCH_RESPONSE * dt));
     m._mountVaultPitch = Math.abs(pitch) < 0.003 && target === 0 ? 0 : pitch;
-    if (ridingDebug.lastVault) ridingDebug.lastVault.bodyPitchDeg = m._mountVaultPitch * 180 / Math.PI;
   }
 
   function updateMountedCreatureMesh(mount, dt, angle) {
@@ -1104,10 +1103,14 @@
       : Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(carrierPosition.x, carrierPosition.z, m.areaId));
     const visualLiftY = Number.isFinite(laterAnimalLift) ? laterAnimalLift : 0; // Preserve alignment when crossing farm hills without double-lifting the town bridge.
     const pitch = m._mountVaultRender?.applied ? m._mountVaultPitch : 0; // Follow the tilted seat without rotating the rider's independent attack/look pose.
-    const seatShift = pitch ? -riderSeatOffsetY * Math.sin(pitch) : 0;
-    const targetX = carrierPosition.x + seatShift * Math.cos(m._mountVaultHeading || 0);
-    const targetZ = carrierPosition.z + seatShift * Math.sin(m._mountVaultHeading || 0);
-    const targetY = carrierPosition.y + riderSeatOffsetY * Math.cos(pitch) + visualLiftY;
+    let targetX = carrierPosition.x, targetZ = carrierPosition.z; // Ordinary seated rendering avoids any extra trig.
+    let targetY = carrierPosition.y + riderSeatOffsetY + visualLiftY;
+    if (pitch) {
+      const seatShift = -riderSeatOffsetY * Math.sin(pitch); // A tilted local up vector moves the seat opposite the nose.
+      targetX += seatShift * Math.cos(m._mountVaultHeading || 0);
+      targetZ += seatShift * Math.sin(m._mountVaultHeading || 0);
+      targetY = carrierPosition.y + riderSeatOffsetY * Math.cos(pitch) + visualLiftY;
+    }
     if (m._mountHop?.manual) {
       deps.player.physicalFeetY = m._mountHop.feetY; // Rider interactions follow the actual airborne carrier, not the old terrain surface.
     } else if (m._mountedTownSurfaceActive && Number.isFinite(m._mountedTownSurfaceY)) {
@@ -1519,7 +1522,13 @@
     const stepStartX = m.x, stepStartY = m.y;
     ridingDebug.orbitActive = false; // Reset the frame's steering diagnostic even when manual braking bypasses target pursuit.
     const braking = backReins || (inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
-    if (braking) mountBoostS = 0; // Cancel wheat thrust even during a committed vault; releasing brake cannot restart it.
+    if (braking) {
+      mountBoostS = 0; // Cancel wheat thrust; releasing the brake cannot restart it.
+      // Committed vaults keep their collision-tested path, but braking also drains
+      // the stored ground momentum so a released brake cannot launch us on landing.
+      mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - deps.DECEL * dt * 1.3);
+      window.GroundObstacleAvoidance?.reset('mounted');
+    }
     const boosting = mountBoostS > 0;
     const throttle = !braking && (inputStrength > 0.01 || boosting); // A wheat press propels from rest; neutral reins alone never propel.
     const desiredSpeed = throttle ? Math.max(boosting ? mountedWheatPeakSpeedPxS(topSpeed) : topSpeed,
@@ -1530,10 +1539,8 @@
     const manualHop = flight?.manual;
     if (manualHop) {
       mountAngle = flight.yaw;
-    } else if (braking && !m._mountHop?.overRock) {
-      mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - deps.DECEL * dt * 1.3);
-      window.GroundObstacleAvoidance?.reset('mounted');
-      if (!backReins && mountCurrentSpeedPxS < 1) {
+    } else if (braking) {
+      if (!flight?.overRock && !backReins && mountCurrentSpeedPxS < 1) {
         const desiredAngle = Math.atan2(iy, ix); // Opposing non-back steering can still turn a stopped mount.
         const diff = deps.angleDiff(desiredAngle, mountAngle);
         mountAngle += deps.clamp(diff, -MOUNT_TURN_RATE_MAX * dt, MOUNT_TURN_RATE_MAX * dt);
@@ -1584,7 +1591,7 @@
     const airborneTravel = !!m._mountHop; // Capture flight before the landing tick clears it; the native hop owns height.
     if (!manualHop) updateMountHop(m, dt);
     const windy = !!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m);
-    let motion = manualHop ? updateManualVault(m, dt, rs, inputStrength) : null; // One composed, collision-tested movement owner per frame.
+    let motion = manualHop ? updateManualVault(m, dt, rs, braking ? 0 : inputStrength) : null; // One composed, collision-tested movement owner per frame.
     if (!manualHop && !crossingRocks && (mountCurrentSpeedPxS > 0.01 || windy)) {
       const dx = Math.cos(mountAngle) * mountCurrentSpeedPxS * dt, dy = Math.sin(mountAngle) * mountCurrentSpeedPxS * dt;
       motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, { reference: Math.max(topSpeed, mountCurrentSpeedPxS) * dt, dt, airborne: airborneTravel, voluntary: inputStrength > .01 && !braking }) : null;
@@ -1655,7 +1662,7 @@
     get footstepDebug() { return { ...mountFootstepDebug }; },
     mountedTopSpeedPxS,
     mountedWheatPeakSpeedPxS,
-    get ridingDebug() { return { ...ridingDebug, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && !!ridingDebug.throttle, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
+    get ridingDebug() { return { ...ridingDebug, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && !!ridingDebug.throttle, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
     accelerateMount, jumpMount,
     beginMountedCombatBurst, setMountedCombatWindupBoost, clearMountedCombatWindupBoost, mountedMeleeDamageMultiplier, mountedMeleeStaminaMultiplier,
   };

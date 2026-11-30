@@ -3,7 +3,7 @@
 
 // Run the real riding and animal-vocalization modules without a browser.
 // This verifies that whistle audio, independent exertion pools, wheat charges,
-// autonomous travel and physical small-rock crossings share the existing owners.
+// input-driven travel, neutral coasting and physical small-rock crossings share the existing owners.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -681,6 +681,24 @@ input.x = 0; input.y = 0;
     win.Mounts.updateMountedMovement(1/60);
   }
   assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'passive coast eventually comes to a complete stop');
+  // A committed vault cannot be redirected, but braking in the air must drain
+  // stored momentum so releasing before touchdown does not resume the gallop.
+  input.x = 1; input.y = 0;
+  for (let i = 0; i < 45; i++) win.Mounts.updateMountedMovement(1/60);
+  mount.x = player.x = 20*T; mount.y = player.y = 10*T;
+  assert(win.Mounts.jumpMount(), 'running vault begins before air braking');
+  const plannedX = mount.x + win.Mounts.ridingDebug.lastVault.distanceTiles*T;
+  input.x = 0; input.y = 1;
+  const takeoffSpeed = win.Mounts.ridingDebug.speedPxS;
+  for (let i = 0; i < 15; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(win.Mounts.ridingDebug.jumping, 'air brake does not cancel the committed vault');
+  assert(win.Mounts.ridingDebug.speedPxS < takeoffSpeed*0.1, 'air brake drains stored ground momentum');
+  input.y = 0;
+  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(Math.abs(mount.x-plannedX)<1e-6, 'air brake leaves the collision-tested endpoint unchanged');
+  const landedX = mount.x;
+  for (let i = 0; i < 30; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(mount.x, landedX, 'releasing brake midair cannot restart propulsion on landing');
   // Exercise the actual render wrapper as well as its logical pitch. Minimal group
   // records the world-axis rotation and fails if it is applied twice cumulatively.
   const vec = (x=0,y=0,z=0) => ({x,y,z,set(a,b,c){this.x=a;this.y=b;this.z=c;return this;},clone(){return vec(this.x,this.y,this.z);}});
@@ -702,6 +720,27 @@ input.x = 0; input.y = 0;
   for (let i = 0; i < 24; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
   assert.equal(win.Mounts.ridingDebug.vaultBodyPitchDeg, 0, 'grounded pose settles to exactly normal quickly');
   assert.equal(group.quaternion.angle, 0, 'rendered group returns to its unmodified rotation');
+  // Check the long neutral coast at several update rates in an open corridor.
+  function neutralCoast(fps) {
+    input.x = 1; input.y = 0;
+    mount.x = player.x = 20*T; mount.y = player.y = 10*T;
+    for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
+    const start = win.Mounts.ridingDebug.speedPxS;
+    input.x = 0;
+    let secondSpeed = 0;
+    for (let i = 0; i < 6*fps; i++) {
+      if (mount.x > 65*T) mount.x = player.x = 20*T;
+      win.Mounts.updateMountedMovement(1/fps);
+      if (i === fps-1) secondSpeed = win.Mounts.ridingDebug.speedPxS;
+    }
+    assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'coasting reaches exactly zero at '+fps+' FPS');
+    return { start, secondSpeed };
+  }
+  const coast60 = neutralCoast(60);
+  for (const fps of [30, 120]) {
+    const coast = neutralCoast(fps);
+    assert(Math.abs(coast.start-coast60.start)<1e-6 && Math.abs(coast.secondSpeed-coast60.secondSpeed)<1e-6, 'neutral coast speed is independent of frame rate');
+  }
 }
 
 // Dismounting mid-jump releases visual hop state immediately, without losing the rider/mount transition.

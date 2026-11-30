@@ -674,6 +674,63 @@ const server=http.createServer((request,response)=>{
     assert.equal(data.savedRecipe?.reuseSurfaceSampling,true,'Editing a layer must preserve cave geometry caching');
     assert.equal(data.restoredStyle,'wrap','Selecting a saved layer must restore its style');
     assert.equal(Number(data.restoredDensity),.75,'Selecting a saved layer must restore density');
+    // Native r128 test runs after the workflow installs Three/Playwright, not in
+    // the pre-install Node suite. Exercise both real furniture build paths.
+    await page.evaluate(()=>{
+      window.__hobunjiFurnitureConfigBase='/docs/config/furniture-authored/';
+      window.InteriorFireFloorRuntime={installed:true}; // Unrelated fire companions are not required by this nest fixture.
+      window.InteriorFireFloorIntegration={installed:true};
+    });
+    for (const name of ['procedural-furniture','authored-furniture-runtime','furniture-vessel-runtime']) {
+      await page.addScriptTag({url:'/docs/js/'+name+'.js'});
+    }
+    const nestReports=await page.evaluate(async()=>{
+      const T=window.THREE, A=window.AuthoredFurniture, P=window.ProceduralFurniture;
+      const reports=[];
+      for(const key of ['nest','nestBranch']){
+        const fallback=P.buildFurnitureGroup(key,0xc9a227);
+        const initial=fallback.children[0], marker=new T.Group();
+        fallback.add(marker);
+        const fallbackWoven=fallback.userData.wovenNest===true;
+        const data=await A.load(key);
+        await new Promise(resolve=>setTimeout(resolve,0));
+        const direct=A.buildGroup(data,0xc9a227), ready=P.buildFurnitureGroup(key,0xc9a227);
+        const body=data.parts.find(p=>p.kind==='cup'), rim=data.parts.find(p=>p.kind==='hoop');
+        const mesh=direct.userData.meshById.get(body.id), g=mesh.geometry;
+        const second=ready.userData.meshById.get(body.id);
+        const oldRim=direct.userData.meshById.get(rim.id);
+        const pos=g.attributes.position, uv=g.attributes.uv;
+        let centerMax=-Infinity;
+        for(let i=0;i<pos.count;i++){
+          if(Math.hypot(pos.getX(i)/body.transform.sx,pos.getZ(i)/body.transform.sz)<.23)
+            centerMax=Math.max(centerMax,pos.getY(i));
+        }
+        direct.updateMatrixWorld(true);
+        const hits=new T.Raycaster(new T.Vector3(0,1,0),new T.Vector3(0,-1,0)).intersectObject(direct,true);
+        reports.push({key,fallbackWoven,upgraded:fallback.userData.authoredFurnitureUpgraded===true&&fallback.userData.wovenNest===true,
+          markerSurvives:marker.parent===fallback,oldDetached:initial.parent===null,
+          fallbackRimHidden:fallback.userData.meshById.get(rim.id).visible===false,
+          readyWoven:ready.userData.wovenNest===true, directWoven:direct.userData.wovenNest===true,
+          triangles:g.index.count/3,branches:direct.userData.wovenNestBranchCount,finite:pos.array.every(Number.isFinite),
+          independent:g!==second.geometry&&g.attributes.position.array!==second.geometry.attributes.position.array,
+          deterministic:pos.array.every((v,i)=>v===second.geometry.attributes.position.array[i]),
+          indexValid:g.index.array.every(i=>i<pos.count),
+          uvCorrect:Math.abs(uv.getX(1)-1/6)<1e-5&&uv.getY(1)===0&&uv.getX(7)===0&&uv.getY(7)>0,
+          bark:mesh.material.isMeshBasicMaterial&&!!mesh.material.map&&mesh.userData.naturalSurface==='trunks',
+          rimHidden:!oldRim.visible&&oldRim.geometry.drawRange.count===0,
+          centerClear:centerMax<0&&hits.length>0&&hits.every(hit=>hit.point.y<.095),
+          bounds:g.boundingBox.max.y<=body.transform.sy*.65&&g.boundingBox.max.x<=body.transform.sx*.56&&g.boundingBox.max.z<=body.transform.sz*.56});
+        for(const group of [fallback,direct,ready])group.traverse(node=>{node.geometry?.dispose();node.material?.dispose();});
+      }
+      return reports;
+    });
+    for(const report of nestReports){
+      assert.equal(report.triangles,3936);
+      assert.equal(report.branches,32);
+      for(const field of ['fallbackWoven','upgraded','markerSurvives','oldDetached','fallbackRimHidden','readyWoven','directWoven','finite','independent','deterministic','indexValid','uvCorrect','bark','rimHidden','centerClear','bounds'])
+        assert.equal(report[field],true,report.key+': '+field+' '+JSON.stringify(report));
+    }
+    console.log('Native woven nest regression passed: '+JSON.stringify(nestReports));
     assert.deepEqual(pageErrors,[], 'Shared authoring or growth must not emit browser errors');
     console.log('Surface foliage browser regression passed: flat/corner/gapped meshes, Wrap boundary endpoints/spacing/UVs/outline, seed determinism and shared editor controls.');
   } finally {
