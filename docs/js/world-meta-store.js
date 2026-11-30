@@ -283,6 +283,29 @@
       try { return readWorldField(worldId, 'ruinProgress') || null; } catch { return null; }
     },
     saveRuinProgress: (worldId, value) => writeField(worldId, 'ruinProgress', value),
+    loadBanditRetirements(worldId) { // Defeated outdoor camps are shared world state, not per-character progress.
+      try { return readWorldField(worldId, 'banditRetirements') || null; } catch { return null; }
+    },
+    saveBanditRetirements(worldId, value, captureMember = null) {
+      if (!worldId) return false;
+      try {
+        const { meta, world } = readWorld(worldId);
+        if (!world) return false;
+        if (typeof captureMember === 'function') captureMember(meta); // Atomically capture the live member reward and consumed prop.
+        world.banditRetirements = value;
+        // The deadline and the clock which established it must survive the same write.
+        // Do not overwrite another world's clock or take ownership of a guest clock.
+        const clock = window.CalendarSystem;
+        if (window.__hobunjiPlayerProfile?.worldId === worldId && clock?.isInitialized?.() !== false
+            && clock?.getClockAuthority?.() !== 'guest') {
+          const day = clock?.getRawDay?.(), time01 = clock?.getRawTime01?.();
+          if (Number.isFinite(day) && Number.isFinite(time01))
+            world.calendar = { ...world.calendar, day, time01 };
+        }
+        localStorage.setItem(META_KEY, JSON.stringify(meta));
+        return true;
+      } catch { return false; }
+    },
     loadCropProvenance(worldId) { // Corrupt or partially restored world metadata must not crash crop setup or world switching.
       try { return readWorldField(worldId, 'cropProvenance') || null; } catch { return null; }
     },

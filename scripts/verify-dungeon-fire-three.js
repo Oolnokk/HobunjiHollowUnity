@@ -106,12 +106,80 @@ function closeVector(actual, expected, message) {
   }));
 }
 
+// Exercise the shipped launch and in-flight transform with actual Three.js,
+// including camera/velocity degeneracy and the old spear release metadata.
+function verifyRangedProjectileAlignment() {
+  const ranged = fs.readFileSync(path.join(root, 'docs/js/combat/ranged-weapons.js'), 'utf8'); // Runtime source, not a second implementation of flight math.
+  function extract(name, next) {
+    const start = ranged.indexOf('  function ' + name + '(');
+    const end = ranged.indexOf('  function ' + next + '(', start);
+    assert(start >= 0 && end > start, name + ' must remain available to the transform fixture');
+    return ranged.slice(start, end);
+  }
+  const constants = ranged.slice(ranged.indexOf('  const _projectileCameraWorld ='), ranged.indexOf('  const _enemySightRaycaster =')); // Same reusable scratch objects as the runtime.
+  const launchStart = ranged.indexOf('    const flightAlignedSpear =');
+  const launchEnd = ranged.indexOf('    const afflictionBonuses =', launchStart);
+  assert(launchStart >= 0 && launchEnd > launchStart);
+  const camera = new THREE.PerspectiveCamera();
+  const deps = {
+    TILE: 64, getActiveCamera: () => camera,
+    angleDiff: (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b)),
+  };
+  const api = vm.runInNewContext(constants + '\n' +
+    extract('activeCameraWorldPosition', 'flightVisualQuaternion') +
+    extract('flightVisualQuaternion', 'fishingMaceSpinRateRad') +
+    extract('updateProjectileVisual', 'disposeProjectile') +
+    '\nfunction launch(def, shotOptions, sourceTransform, direction, mesh) {\n' +
+    ranged.slice(launchStart, launchEnd) +
+    '\nreturn { baseVisualQuaternion, launchTransformMode, lockLaunchAlignment: !flightAlignedSpear && def.projectileLockLaunchAlignment === true }; }\n' +
+    '({launch, updateProjectileVisual})',
+    { THREE, deps, AIM_EPSILON: 1e-6, PROJECTILE_PERP_DEAD_RAD: Math.PI / 12 });
+  const spear = { rangedType: 'thrown', projectileWeaponShapeKey: 'fishingspear', toolEndFlip: true, projectileBasisDeg: -90, projectileLockLaunchAlignment: true }; // Legacy preset deliberately carries the superseded in-flight corrections.
+  const arrow = { rangedType: 'crossbow' };
+  const held = { quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(.8, -1.6, 2.2)), scale: new THREE.Vector3(1.4, -2.1, 1) }; // An intentionally off-axis, reflected held Strike plane.
+  const directions = [[1,0,0], [-1,0,0], [0,0,1], [0,0,-1], [.3,.7,-.4], [.4,-.7,.3], [0,1,0], [0,-1,0], [.0003,1,.0002]]; // Includes near-vertical launch where both camera and world-up projections can be degenerate.
+  for (const components of directions) {
+    const direction = new THREE.Vector3(...components).normalize();
+    for (const def of [spear, arrow]) {
+      for (const sampled of def === spear ? [true, false] : [false]) {
+        const mesh = new THREE.Group(), visual = new THREE.Group(), facePivot = new THREE.Group();
+        mesh.userData.visual = visual;
+        mesh.add(visual); visual.add(facePivot);
+        camera.position.copy(direction).multiplyScalar(10); // Camera directly along the velocity: hardest initial basis case.
+        const launch = api.launch(def, { preserveSourceOrientation: sampled }, sampled ? held : null, direction, mesh);
+        assert.equal(launch.launchTransformMode, 'flight-frame');
+        assert.equal(launch.lockLaunchAlignment, false);
+        assert(Math.abs(visual.quaternion.length() - 1) < 1e-6, 'launch quaternion must be normalized');
+        if (sampled) assert.equal(visual.scale.y, 2.1, 'held size magnitude is preserved but the tip is not reflected');
+        function checkTip(expected, stage) {
+          mesh.updateMatrixWorld(true);
+          const tip = facePivot.localToWorld(new THREE.Vector3(0,-.5,0));
+          const tail = facePivot.localToWorld(new THREE.Vector3(0,.5,0));
+          closeVector(tip.sub(tail).normalize(), expected, stage);
+        }
+        checkTip(direction, 'raw PNG bottom points forward immediately on launch');
+        const p = { ...launch, visual, facePivot, mesh, launchDirection: direction.clone(), projectileGravityWorldS2: 10, spinRateRad: 0, faceTwistRad: 0 };
+        // Bend along a downward arc while moving the camera around both sides.
+        const current = direction.clone().add(new THREE.Vector3(0,-.35,0)).normalize();
+        p.vx = current.x * deps.TILE; p.vy = current.z * deps.TILE; p.vyWorld = current.y;
+        for (const position of [[4,2,7], [-6,1,-3], [2,-5,1]]) {
+          camera.position.set(...position);
+          api.updateProjectileVisual(p, .1);
+          checkTip(current, 'ballistic direction stays exact despite camera readability twist');
+        }
+      }
+    }
+  }
+  console.log('Arrow and spear launch/arc tip direction verified against real Three.js r128.');
+}
+
 async function settleAsync() {
   // Drain the metal/alpha-mask promise chain before reading the resolved anchor.
   await new Promise(resolve => setImmediate(resolve));
 }
 
 async function main() {
+  verifyRangedProjectileAlignment();
   const fire = window.DungeonFire;
   assert.ok(fire, 'Dungeon Fire registers with actual Three.js');
   assert.equal(fire.armNextProjectile(), true, 'an equipped ranged weapon can arm one shot');
