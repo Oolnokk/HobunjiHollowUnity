@@ -202,7 +202,9 @@ let upPitch = 0, downPitch = 0; // Signed body alignment follows the actual vaul
 assert.equal(win.Mounts.jumpMount(), true, 'forward riding still accepts a manual jump');
 const ordinaryRelease = {...win.Mounts.ridingDebug.lastVault}; // Compare actual swing-release momentum with gallop.
 const baseDuration = win.Mounts.ridingDebug.lastVault.duration; // Full flat-ground ballistic flight.
-assert(baseDuration > 0.5 && baseDuration < 0.9);
+assert(baseDuration > 0.30 && baseDuration < 0.44, 'level vault is a fast burst with visible air time');
+assert.equal(ordinaryRelease.speedMultiplier, 1.75, 'vault is deliberately time-compressed');
+assert(ordinaryRelease.releaseForwardTilesS*T >= 1.75 * ordinaryRelease.takeoffSpeedPxS - 1e-8, 'level launch accelerates beyond the ground run rather than bleeding momentum');
 let vaultFrames = 0, apexFrame = 0; // Count frames before and after the apex.
 let fallStartX = null, fallStartHeight = null;
 for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
@@ -802,9 +804,9 @@ input.x = 0; input.y = 0;
   assert(Math.abs(mount.x-launchX-vault.releaseForwardTilesS*T*0.12)<1e-6 && mount.x<expectedX, 'impulse does not teleport to endpoint');
   assert(Math.abs(group.position.x-mount.x/T)<1e-9, 'render tracks actual airborne position');
   const previousX = mount.x, previousHeight = player.physicalFeetY;
-  const verticalSpeed = vault.releaseUpTilesS-12*0.12;
+  const verticalSpeed = vault.releaseUpTilesS-vault.gravityTilesS2*0.12;
   win.Mounts.updateMountedMovement(1/60);
-  assert(Math.abs(player.physicalFeetY-previousHeight-verticalSpeed/60+6/3600)<1e-8, 'gravity integrates continuously');
+  assert(Math.abs(player.physicalFeetY-previousHeight-verticalSpeed/60+0.5*vault.gravityTilesS2/3600)<1e-8, 'fast vault still integrates the smooth quadratic vertical arc continuously');
   assert(Math.abs(mount.x-previousX-vault.releaseForwardTilesS*T/60)<1e-8, 'constant forward momentum');
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
   assert.equal(win.Mounts.ridingDebug.jumping, false);
@@ -830,8 +832,20 @@ input.x = 0; input.y = 0;
   assert(Math.abs(windDt-0.05)<1e-9 && windReference>0, 'wind remains active during flight');
   assert.equal(win.Mounts.ridingDebug.jumping, true);
   assert.equal(win.Mounts.ridingDebug.lastVault.phase, 'rise');
-  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
+  const heightSamples = []; // Record the actual height from the apex through touchdown at the faster speed.
+  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
+    win.Mounts.updateMountedMovement(1/60);
+    if (win.Mounts.ridingDebug.lastVault.phase !== 'rise') heightSamples.push(player.physicalFeetY);
+  }
   assert.equal(win.Mounts.ridingDebug.jumping, false);
+  assert(heightSamples.length >= 8, 'fall remains visible across multiple frames');
+  assert.equal(heightSamples[heightSamples.length - 1], 0, 'descent resolves to real support');
+  for (let i = 1; i < heightSamples.length; i++) {
+    assert(heightSamples[i] <= heightSamples[i-1] + 1e-8, 'descent continuously approaches support');
+    if (i > 1 && i < heightSamples.length - 1) {
+      assert(heightSamples[i-1]-heightSamples[i] >= heightSamples[i-2]-heightSamples[i-1]-1e-8, 'fall accelerates smoothly before touchdown');
+    }
+  }
   win.ResourceSystem = resourceSystem;
   // Fixed timing and endpoint at common frame rates, with a raised landing floor.
   const terrain = win.PlayerJump, terrainLift = win.HobunjiAnimalSubtleElevation;
@@ -982,6 +996,77 @@ input.x = 0; input.y = 0;
     const coast = neutralCoast(fps);
     assert(Math.abs(coast.start-coast60.start)<1e-6 && Math.abs(coast.secondSpeed-coast60.secondSpeed)<1e-6, 'neutral coast speed is independent of frame rate');
   }
+}
+
+// Shoulder-camera gameplay uses horse-relative reins, even when free-looking.
+{
+  const oldShoulder = deps.isShoulderSurfMode, oldCamera = deps.cameraFacingAngleRad;
+  deps.isShoulderSurfMode = () => true;
+  deps.cameraFacingAngleRad = () => win.Mounts.heading + Math.PI / 2; // Look broadside, not in the direction of travel.
+  mount.x = player.x = 30*T; mount.y = player.y = 8*T;
+  input.x = 0; input.y = 1;
+  for (let i = 0; i < 120; i++) win.Mounts.updateMountedMovement(1/60);
+  input.x = 1; input.y = 0;
+  const startX = mount.x, startY = mount.y, initialHeading = win.Mounts.heading;
+  for (let i = 0; i < 12; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(mount.x, startX, 'side reins at rest do not strafe');
+  assert.equal(mount.y, startY, 'side reins at rest do not propel');
+  assert(deps.angleDiff(win.Mounts.heading, initialHeading) > 0.1, 'right reins turn the actual carrier heading');
+  input.x = 0; input.y = -1;
+  const forwardHeading = win.Mounts.heading;
+  for (let i = 0; i < 20; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(Math.abs(deps.angleDiff(win.Mounts.heading, forwardHeading)) < 1e-8, 'looking sideways does not turn forward reins');
+  assert(win.Mounts.ridingDebug.speedPxS > 0, 'forward reins propel');
+  input.x = -1;
+  for (let i = 0; i < 12; i++) {
+    const x = mount.x, y = mount.y;
+    win.Mounts.updateMountedMovement(1/60);
+    const dx = mount.x - x, dy = mount.y - y;
+    if (Math.hypot(dx, dy) > 1e-6) assert(Math.abs(deps.angleDiff(Math.atan2(dy, dx), win.Mounts.heading)) < 1e-8, 'turning movement always follows the actual heading');
+  }
+  assert(deps.angleDiff(win.Mounts.heading, forwardHeading) < -0.1, 'left reins steer continuously while traveling');
+  input.x = 0; input.y = 1;
+  for (let i = 0; i < 120; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back reins stop the mount');
+  input.y = 0;
+  deps.isShoulderSurfMode = oldShoulder; deps.cameraFacingAngleRad = oldCamera;
+  mount.x = player.x = 30*T; mount.y = player.y = 8*T;
+}
+
+// Execute the actual camera synchronization function with simulated ride state,
+// manual yaw, sprite deadzones, wraparound and a scripted camera handoff.
+{
+  const source = read('docs/game.js');
+  const begin = source.indexOf('      let mountCameraEntity = null;');
+  const end = source.indexOf('      // Reused every frame by occlusionSafeCameraPosition', begin);
+  assert(begin >= 0 && end > begin);
+  const ride = { rideState: 'mounted', rideEntity: { pngRot: 0 }, heading: Math.PI - 0.1 };
+  const cameraCtx = vm.createContext({
+    window: { Mounts: ride }, activeCameraMode: 'shoulderSurf', SHOULDER_SURF_MODE: 'shoulderSurf',
+    characterViewMode: { enabled: false }, dialogueOpen: false, cutscenePreviewActive: false,
+    cameraAzimuthOffsetDeg: 0, _cachedPerspectiveTargetAt: 0,
+    cameraModeConfig: () => ({ azimuthDeg: 0 }),
+    wrapAzimuthDeg: d => ((d + 180) % 360 + 360) % 360 - 180,
+    angleDiff: deps.angleDiff,
+  });
+  vm.runInContext(source.slice(begin, end), cameraCtx);
+  const tick = () => vm.runInContext('syncMountedCameraHeading()', cameraCtx);
+  tick();
+  const mountedYaw = cameraCtx.cameraAzimuthOffsetDeg;
+  ride.rideEntity.pngRot += 1.5;
+  tick();
+  assert.equal(cameraCtx.cameraAzimuthOffsetDeg, mountedYaw, 'sprite deadzone does not rotate camera');
+  cameraCtx.cameraAzimuthOffsetDeg += 30; // Manual free-look offset.
+  ride.heading = -Math.PI + 0.1;
+  tick();
+  assert(Math.abs(cameraCtx.wrapAzimuthDeg(cameraCtx.cameraAzimuthOffsetDeg - mountedYaw - 30 + 0.2*180/Math.PI)) < 1e-8, 'carrier turn crosses the angle seam and retains manual yaw');
+  const beforeScript = cameraCtx.cameraAzimuthOffsetDeg;
+  cameraCtx.cutscenePreviewActive = true; ride.heading += 0.6; tick();
+  assert.equal(cameraCtx.cameraAzimuthOffsetDeg, beforeScript, 'scripted camera owns its own yaw');
+  cameraCtx.cutscenePreviewActive = false; tick();
+  assert.equal(cameraCtx.cameraAzimuthOffsetDeg, beforeScript, 'return from scripted camera rebases without catch-up turn');
+  ride.rideState = 'none'; tick(); ride.heading += 0.5; tick();
+  assert.equal(cameraCtx.cameraAzimuthOffsetDeg, beforeScript, 'dismount preserves the last world-facing view');
 }
 
 // Dismounting mid-jump releases visual hop state immediately, without losing the rider/mount transition.
