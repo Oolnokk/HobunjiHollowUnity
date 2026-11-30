@@ -2062,35 +2062,41 @@
 
   // Native cave mushrooms follow the same getButtons/onAction contract as wild
   // ReagentPlants, but live on cavern tiles and are picked only when aimed at.
-  function objectAt(mapId, col, row) {
-    const id = String(mapId); // Used to select only this cave's authored clusters.
-    const plan = plansByMapId.get(id);
-    if (!plan || String(wildlifeDeps?.getCurrentArea?.() || '') !== id) return null;
-    const profile = sitesByMapId.get(id); // The cave profile validates both cache and Duskcap world interactions.
+  function ruinDoorAt(mapId,reticle) {
+    const id=String(mapId),plan=plansByMapId.get(id),profile=sitesByMapId.get(id);
+    if(!plan||String(wildlifeDeps?.getCurrentArea?.()||'')!==id)return null;
     const door=plan.ruinEntrance; // The authored entrance spans three tiles; use its real orientation.
-    if(profile&&door&&ruinDoorTarget(door,col,row)&&ruinDoorInReach(door)){
+    if(profile&&door&&ruinDoorInReach(door)&&ruinDoorAimed(door,reticle)){
       const state=stateFor(profile);
       const group=propMeshesByMapId.get(id)?.groups?.get(door.id)||null;
       const valid=()=>String(wildlifeDeps?.getCurrentArea?.()||'')===id&&
-        plansByMapId.get(id)===plan&&sitesByMapId.get(id)===profile&&ruinDoorInReach(door);
+        plansByMapId.get(id)===plan&&sitesByMapId.get(id)===profile&&ruinDoorInReach(door)&&ruinDoorAimed(door,reticle);
       return {
         id:door.id,type:'ruin_door',col:door.col,row:door.row,label:'🏛️ Ancient Ruin',
         mesh:group,promptRoot:group,
         getButtons(){
           if(!valid())return [];
-          const action='obj_enter_cave_ruin'; // The shared aimed world-object action dispatcher forwards this to onAction.
+          const action='obj_ruin_site_door'; // The shared aimed world-object action dispatcher forwards this to onAction.
           if(state.ruinCompleted)return [{icon:'🪨',label:'Collapsed — the passage is choked with rubble',action,style:'secondary',allowed:false}];
           if(ruinTransitionMaps.has(id))return [{icon:'🚪',label:'Entering the ruin…',action,style:'secondary',allowed:false}];
           if(!window.DelversGuild?.hasStone?.())return [{icon:'🔒',label:"A licensed Delver's Stone is required",action,style:'secondary',allowed:false}];
           return [{icon:'🚪',label:state.ruinEntered?'Enter the ruin':"Unlock with Delver's Stone",action,style:'primary',allowed:true}];
         },
         onAction(action){
-          if(action!=='obj_enter_cave_ruin')return {ok:false,message:'Unknown action.'};
+          if(action!=='obj_ruin_site_door')return {ok:false,message:'Unknown action.'};
           if(!valid())return {ok:false,message:'The ruin door is out of reach.'};
           return enterCaveRuin(profile,plan,state);
         },
       };
     }
+    return null;
+  }
+
+  function objectAt(mapId, col, row) {
+    const id = String(mapId); // Used to select only this cave's authored clusters.
+    const plan = plansByMapId.get(id);
+    if (!plan || String(wildlifeDeps?.getCurrentArea?.() || '') !== id) return null;
+    const profile = sitesByMapId.get(id); // The cave profile validates both cache and Duskcap world interactions.
     const coffin=plan.coffins?.find(item=>item.col===col&&item.row===row);
     if(profile&&coffin){
       const state=stateFor(profile);
@@ -2466,11 +2472,16 @@
     return true;
   }
 
-  function ruinDoorTarget(door,col,row) {
-    const angle=(Number(door.rotY)||0)*Math.PI/180; // Door faces the approach along local +Z.
-    const dx=col-door.col,dz=row-door.row;
-    const across=dx*Math.cos(angle)-dz*Math.sin(angle),depth=dx*Math.sin(angle)+dz*Math.cos(angle);
-    return Math.abs(across)<=1.001&&depth>=-.001&&depth<=1.001; // Three slab tiles and their immediate approach.
+  function ruinDoorAimed(door,reticle) {
+    const player=wildlifeDeps?.player,dir=reticle?.dir,tile=Number(wildlifeDeps?.TILE)||32;
+    if(!player||!Number.isFinite(dir?.x)||!Number.isFinite(dir?.y))return false;
+    const angle=(Number(door.rotY)||0)*Math.PI/180,sin=Math.sin(angle),cos=Math.cos(angle); // Rotate the ground aim ray into the doorway frame.
+    const dx=player.x/tile-door.col-.5,dz=player.y/tile-door.row-.5;
+    const depth=dx*sin+dz*cos,forward=dir.x*sin+dir.y*cos;
+    if(forward>=-.001)return false; // Must face toward the slab, not along or away from it.
+    const t=Math.max(0,depth)/-forward; // Intersect the door plane rather than relying on the short ground reticle.
+    const across=dx*cos-dz*sin+t*(dir.x*cos-dir.y*sin);
+    return t<=RUIN_DOOR_REACH_TILES&&Math.abs(across)<=1.2;
   }
 
   function ruinDoorInReach(door) {
@@ -2725,7 +2736,7 @@
     debugSnapshot,
     buildInteriorProps,
     senseTargets,
-    objectAt,
+    objectAt,ruinDoorAt,
     canSearchBody,
     recordBodyLooted,
     resetCave,
