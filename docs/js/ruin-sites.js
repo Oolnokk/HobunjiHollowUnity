@@ -805,7 +805,8 @@
       const ok=await R.generate(seed,{site:true,tier:'cave',label:'Ancient Ruin',returnAnchor,canEnter:()=>activeVisit===visit&&(!canEnter||canEnter())});
       if(!ok){
         if(activeVisit===visit)activeVisit=null;
-        return decline('Ruin generator declined the cave layout');
+        const phase=R.getGenerationProgress?.()?.phase; // Existing generation diagnostics distinguish a failed layout from a busy generator.
+        return decline(typeof phase==='string'&&phase.startsWith('failed-')?phase.slice(7):'Ruin generator declined the cave layout');
       }
       return true;
     }catch(error){
