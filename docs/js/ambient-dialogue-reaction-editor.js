@@ -213,7 +213,7 @@
   function installTab() {
     const tabs = document.querySelector('.tabs'); // Existing Ambient Dialogue mode strip receives one fourth mode without replacing the base editor.
     if (!tabs || tabs.querySelector('[data-mode="reactions"]')) return;
-    tabs.style.gridTemplateColumns = 'repeat(4,1fr)';
+    tabs.style.gridTemplateColumns = 'repeat(3,minmax(0,1fr))'; // Keep five mode buttons readable across two rows.
     const button = document.createElement('button'); // New Reactions mode enters the personality/profile editor.
     button.dataset.mode = 'reactions';
     button.textContent = 'Reactions';

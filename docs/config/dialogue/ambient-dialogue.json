@@ -43,6 +43,43 @@
     "Hello, {targetName}!",
     "Ah, {targetName} — there you are!"
   ],
+  "weekdayGreetings": {
+    "Anan": [
+      "One last quiet Anan before the week starts again.",
+      "Anan already? Where did the weekend go?",
+      "Best enjoy Anan while it lasts."
+    ],
+    "Hronu": [
+      "Hronu, am I right?",
+      "Oh, Hronu again. Back to work, then.",
+      "It's going to be a long week, and it's only Hronu."
+    ],
+    "Kruru": [
+      "Only Kruru? I could've sworn it was later in the week.",
+      "At least it isn't Hronu anymore. Happy Kruru!",
+      "Kruru already. Better get on with the week's work."
+    ],
+    "Muunu": [
+      "Happy Muunu! Halfway through the working week.",
+      "Well, it's Muunu. All downhill from here!",
+      "Made it to Muunu, at least."
+    ],
+    "Naru": [
+      "It's Naru! Just one more day till Tothu.",
+      "Naru already? The week's flown by.",
+      "One more day of work after Naru, and then the weekend."
+    ],
+    "Tothu": [
+      "Thank the Breath it's Tothu!",
+      "It's Tothu! Any plans for the weekend?",
+      "Ah, Tothu at last. What a week!"
+    ],
+    "Uung": [
+      "Happy Uung! Got anything nice planned for the weekend?",
+      "Nothing quite like waking up on Uung.",
+      "It's Uung. The week's work can wait a little."
+    ]
+  },
   "npcGreetings": {
     "kzubug": {
       "player": [

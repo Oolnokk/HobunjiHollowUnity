@@ -10,6 +10,7 @@
   let hasBeenAbsent = false;
   let awayPresence = null, returnPresence = null;
   function active() { return window.FestivalSystem?.festival?.()?.id === 'gorkunash' && !!window.FestivalSystem?.festivalHours?.(); }
+  function hachutukaraActive() { const api=window.FestivalSystem; return api?.festival?.()?.id === 'hachutukara' && api.hachutukaraOpen?.() === true; }
   function isOliphanti(species) { return OLIPHANTI.has(String(species || '').trim().toLowerCase()); }
 
   const conversations = {
@@ -89,6 +90,11 @@
     ][greetingVariant(rec, day)];
   }
   function treeFor(rec, { world, defaultTree } = {}) {
+    if (hachutukaraActive() && rec?.id && !rec.dead && !rec.deceased && window.FestivalSystem.residents().some(npc=>npc.id===rec.id) && (!defaultTree || String(defaultTree.id || '').endsWith('_fallback')) && window.RomanceSystem?.getSpouse?.()?.npcId !== rec.id) {
+      const key='hachutukara:'+rec.id; // Cached ordinary conversation, never a new activity or forced cutscene.
+      if(!trees.has(key)) { const tree=compile(key,rec.id==='father_hunundi_hodu' ? window.FestivalSystem.STORY : ['Happy Hachutukara! Even the scariest mask looks silly when everyone laughs together.']); tree.label='Hachutukara'; trees.set(key,tree); }
+      return trees.get(key);
+    }
     if (!active() || !rec?.id || rec.dead || rec.deceased || window.RomanceSystem?.getSpouse?.()?.npcId === rec.id) return null; // Married partners use their own purposeful festival lines; other residents retain authored lore.
     // Authored quest/story trees retain their normal selection. Existing General Chat trees use this suffix.
     if (defaultTree && !String(defaultTree.id || '').endsWith('_fallback')) return null;
@@ -104,6 +110,7 @@
     return trees.get(key);
   }
   function greetingFor(rec, context) {
+    if (hachutukaraActive() && rec?.id && !rec.dead && !rec.deceased && window.FestivalSystem.residents().some(npc=>npc.id===rec.id)) return 'Happy Hachutukara!';
     if (!active() || EXCLUDED.has(rec?.id) || rec?.dead || rec?.deceased || window.RomanceSystem?.getSpouse?.()?.npcId === rec?.id) return null; // Keep the chosen spouse's individual festival voice in ambient speech.
     return festivalGreeting(rec, context);
   }

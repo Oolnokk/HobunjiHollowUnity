@@ -1003,7 +1003,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
     };
     const npcBanditSource=npcSlice('  function beginBanditMeleeStage(','  function resolvedBanditCombatTarget(')
       +npcSlice('  function damageBanditCombatTarget(','  // Mirrors combat-quickattacks.js')
-      +npcSlice('  function payBanditAttack(','  function fireBanditQuickAttack(');
+      +npcSlice('  function namedMasteryScale(','  function fireBanditQuickAttack(');
     const liveStages=hypedStages; // Existing Combat.beginStagedAction test bridge records the real NPC stage options too.
     const liveLunges=[],liveNpcHits=[]; // Compare original and second real damage/lunge dispatch without reimplementing the bandit attack.
     const savedComboData=context.Combat.comboData,savedComboPose=context.Combat.comboStepPose;
