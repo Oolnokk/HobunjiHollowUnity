@@ -1310,7 +1310,7 @@
     const riseBudget = naturalArc + pitchRise;
     const dirX = Math.cos(yaw), dirY = Math.sin(yaw);
     const distanceTiles = distancePx / deps.TILE;
-    // Try the intended endpoint first, then shorten in bounded increments until the full
+    // Try the intended landing first, then shorten in bounded increments until the full
     // trajectory has clear air and a real landing floor. Nothing teleports through a cliff.
     const attempts = Math.max(1, Math.ceil(distanceTiles / 0.28));
     for (let i = 0; i <= attempts; i++) {
@@ -1431,7 +1431,8 @@
         finishManualVault(m, hop, ground);
         return motion;
       }
-      if (!vaultAirClear(nextX, nextY, feetY) || (descending && (!Number.isFinite(ground) || ground > Math.max(hop.feetY, feetY) + 1e-8))) {
+      const traversableCover = ground == null && window.PlayerJump?.canTraverseAirWithoutSupport?.(nextX / deps.TILE, nextY / deps.TILE);
+      if (!vaultAirClear(nextX, nextY, feetY) || (descending && ((!Number.isFinite(ground) && !traversableCover) || ground > Math.max(hop.feetY, feetY) + 1e-8))) {
         if (motion) motion.mountAcceptedFraction = acceptedTime / dt;
         if (hop.blocked) {
           m.x = hop.safeX; m.y = hop.safeY;
