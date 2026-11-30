@@ -132,7 +132,7 @@
     "function": "openTimePassage",
     "reason": "Single RAF defers focusing the hour slider to the next paint after the wait/sleep modal opens; not a loop.",
     "migrationStage": "not-planned",
-    "line": 494
+    "line": 717
   },
   {
     "file": "docs/js/calendar-system.js",
@@ -141,7 +141,7 @@
     "function": "animateIrisRadius",
     "reason": "Classic eased-tween RAF loop (self-continuing at line 670) that runs only until progress t reaches 1, then resolves and stops - a bounded, self-terminating UI animation for the sleep/wait iris transition.",
     "migrationStage": "not-planned",
-    "line": 823
+    "line": 1051
   },
   {
     "file": "docs/js/chest-lockpicking.js",

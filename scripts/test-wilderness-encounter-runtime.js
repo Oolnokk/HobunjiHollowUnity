@@ -19,6 +19,10 @@ async function main(){
   assert.equal(R.isHumanoidActor({isNpc:true,creatureKey:'wolf'}),false);assert.equal(R.isHumanoidActor({isNpc:true,isAnimal:true}),false);
   const hostile={areaId:'a',health:1,isBandit:true,x:128,y:64},dead={...hostile,health:0};
   assert.deepEqual([...R.peopleInArea({zone:'a',walkers,actors:[[hostile,dead]],exclude:()=>false})].map(p=>[p.x,p.z]),[[1,2],[2,1]]);
+  const sheltered={...hostile,isTribeHunter:true,_tribeSleepingInTent:true};
+  assert.equal([...R.peopleInArea({zone:'a',actors:[[sheltered]]})].length,0,'Sheltered sleepers are absent to Fey');
+  sheltered._tribeSleepingInTent=false;
+  assert.equal([...R.peopleInArea({zone:'a',actors:[[sheltered]]})].length,1,'Awake tribal hunter counts again');
   const tile=(c,r)=>c>=0&&c<8&&r>=0&&r<8?{elevTier:c>=4?1:0}:null;
   assert.equal(R.flatFootprint(3,3,{tileAt:tile,eligible:(c,r)=>!!tile(c,r)}),false);
   assert.equal(R.flatFootprint(2,3,{tileAt:tile,eligible:(c,r)=>!!tile(c,r)}),true);

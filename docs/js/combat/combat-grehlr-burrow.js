@@ -77,7 +77,12 @@
     if (!target) return { valid: false, reason: 'missing target' };
     if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) return { valid: false, reason: 'missing position' };
     if (Number.isFinite(target.health) && target.health <= 0) return { valid: false, reason: 'dead' };
-    if (state.targetKind === 'player') return { valid: true, reason: 'player' };
+    if (state.targetKind === 'player') {
+      // A co-op guest who left for another area while the Grehlr was underground is out of reach, whatever
+      // their x/y coincide with here.
+      if (window.ActorRegistry?.isElsewhere?.(target, creature.areaId)) return { valid: false, reason: 'different area' };
+      return { valid: true, reason: 'player' };
+    }
 
     // Creature targets still need to be in the Grehlr's area. Missing area
     // metadata is treated as valid instead of manufacturing a false miss;
@@ -397,7 +402,10 @@
       const damage = creature.def.attackDamage * tuning.DAMAGE_MULTIPLIER; // Used as the heavy emergence bite health/footing pressure.
       const damageOptions = { tag: damageTag, afflictionBonuses, attacker: creature }; // Used to route affliction and damage-type footing behavior through existing combat code.
 
-      if (state.targetKind === 'player') deps.damagePlayer?.(damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
+      if (state.targetKind === 'player') { // The player the bite was aimed at takes it: a guest through the remote-player route, never the local player's damagePlayer.
+        if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
+        else deps.damagePlayer?.(damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions); // Workshop/legacy deps without the authority.
+      }
       else if (creature.isCompanion && window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, creature, target, damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
       else deps.damageCreature?.(target, damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
       state.damageAttempted = true;

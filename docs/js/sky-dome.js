@@ -3,9 +3,6 @@
 
   const ASSET_BASE = './assets/sky_sprites/';
   const CLOUD_NAMES = Array.from({ length: 8 }, (_, i) => `cloud${i + 1}.png`);
-  const CLOCK_OLD_TARGET_SECONDS = 672;
-  const CLOCK_FULL_DAY_TARGET_SECONDS = 1008; // Used by the outer time01 accessor to preserve the existing ~42 real seconds per represented game hour across all 24 hours.
-  const EXTRA_NATURAL_TIME_SCALE = CLOCK_OLD_TARGET_SECONDS / CLOCK_FULL_DAY_TARGET_SECONDS; // Applied before CalendarSystem's existing 3/7 natural-time scale so the combined scale becomes 2/7.
   const DAY_ROLLOVER_HOUR = 6;
   const CELESTIAL_AZIMUTH_OFFSET_U = -0.25; // Used by both celestial paths to rotate the shared north↔south UV trajectory onto the game's east→south→west compass axes.
   // Gameplay camera far=200. A camera-centered sphere larger than that gets its
@@ -97,7 +94,6 @@
   let lastCloudBucket = -1;
   let lastMoonDay = -1;
   let lastLoggedHourBucket = -1;
-  let clockDeps = null;
   let overcastLevel = 0; // Smoothed 0..1 overcast amount used by sky color, cloud brightness, and ambient darkness.
   let overcastInitialized = false; // Prevents weather from fading in from clear when a save initially loads during rain/storm.
   let erodedCloudMasks = true; // A/B switch (HobunjiSkyDome.setErodedCloudMasks): false restores the 9-tap mask shader and its pre-world draw order.
@@ -768,27 +764,6 @@
     window.WeatherFX.__fullDaySkyHooked = true;
   }
 
-  function wrapNaturalTimeAccessor(calendar) {
-    const descriptor = Object.getOwnPropertyDescriptor(calendar, 'time01'); if (!descriptor?.get || !descriptor?.set || calendar.__fullDayTimeAccessor) return;
-    Object.defineProperty(calendar, 'time01', { configurable: true, enumerable: true, get() { return descriptor.get.call(calendar); }, set(nextValue) { const current = descriptor.get.call(calendar), numeric = Number(nextValue); if (!Number.isFinite(numeric)) return; const delta = numeric - current; const naturalFrameWrite = window.__hobunjiGameStarted === true && delta > 0 && delta <= 0.02; descriptor.set.call(calendar, naturalFrameWrite ? current + delta * EXTRA_NATURAL_TIME_SCALE : numeric); } });
-    Object.defineProperty(calendar, '__fullDayTimeAccessor', { value: true, configurable: true });
-  }
-
-  function installClockHook() {
-    if (!window.CalendarSystem || window.CalendarSystem.__fullDaySkyHooked) return;
-    const originalInit = window.CalendarSystem.init;
-    window.CalendarSystem.init = function (injectedDeps) {
-      const morningHour = Number(injectedDeps.MORNING_HOUR) || DAY_ROLLOVER_HOUR;
-      injectedDeps.NIGHT_HOUR = morningHour + 24; const result = originalInit.call(this, injectedDeps); clockDeps = injectedDeps; wrapNaturalTimeAccessor(injectedDeps.calendar);
-      window.CalendarSystem.getHour = function (time01 = injectedDeps.calendar.time01) { return mod(morningHour + Number(time01 || 0) * 24, 24); };
-      const oldSnapshot = window.CalendarSystem.timeDebugSnapshot; if (typeof oldSnapshot === 'function') window.CalendarSystem.timeDebugSnapshot = function () { return { ...oldSnapshot.call(this), fullDayClock: true, representedHour: window.CalendarSystem.getHour(), dayRolloverHour: morningHour, effectiveDaySeconds: CLOCK_FULL_DAY_TARGET_SECONDS, naturalScale: 2 / 7 }; };
-      window.CalendarSystem.constants = Object.freeze({ ...window.CalendarSystem.constants, TARGET_DAY_LENGTH_SECONDS: CLOCK_FULL_DAY_TARGET_SECONDS, FULL_DAY_CYCLE: true, DAY_ROLLOVER_HOUR: morningHour });
-      const logger = window.__farmLog || console.log; try { logger(`[time] full 24-hour clock enabled: ${morningHour}:00→${morningHour}:00, effective ${CLOCK_FULL_DAY_TARGET_SECONDS}s represented day (2/7 natural scale)`, 'info'); } catch {}
-      return result;
-    };
-    window.CalendarSystem.__fullDaySkyHooked = true;
-  }
-
   function installRainHook() {
     if (!window.RainPlanes || window.RainPlanes.__skyDomeHooked) return;
     const originalInit = window.RainPlanes.init;
@@ -800,10 +775,10 @@
 
   function getDebugState() {
     const lighting = fullDayLightingState();
-    return { initialized: !!deps, assetsReady, activeScene: activeScene?.name || activeScene?.uuid || null, hour: getHour(), rawDay: deps?.calendar?.day ?? null, dayOfMonth: lunarDay(), moonPhase: lunarPhaseName(), moonIllumination: lunarIllumination(), stars: starVisibility(), cloudCover: currentCloudCover(), cloudBucket: currentCloudBucket(), overcastTarget: rawOvercastLevel(), overcast: currentOvercastLevel(), overcastDarkness: lighting.overcastDarkness, weatherDarknessAddedAlpha: lighting.weatherDarknessAddedAlpha, ambientOverlayAlpha: lighting.a, lanternActivationStrength: lighting.lanternActivation, lanternActive: lighting.a >= LANTERN_ACTIVATION_ALPHA, lanternActivationAlpha: LANTERN_ACTIVATION_ALPHA, lanternFullAlpha: LANTERN_FULL_ALPHA, effectiveDaySeconds: CLOCK_FULL_DAY_TARGET_SECONDS, dayRolloverHour: DAY_ROLLOVER_HOUR, clockHookReady: !!clockDeps, cloudOverlapMasking: true, distantBackgroundsInFrontOfSky: true, cloudDepthNdc: [...CLOUD_DEPTH_NDC], celestialDepthNdc: CELESTIAL_DEPTH_NDC, skyFaceIndependentScreenMapping: true, skyLongitudeSeamUnwrapped: true, cloudMipSeamSuppressed: true, skyResolution: skyMaterial?.uniforms?.uSkyResolution?.value ? `${Math.round(skyMaterial.uniforms.uSkyResolution.value.x)}x${Math.round(skyMaterial.uniforms.uSkyResolution.value.y)}` : null, cloudMaskInsetPx: CLOUD_OCCLUSION_INSET_PX, cloudDepthErosionPx: CLOUD_DEPTH_EROSION_PX, cloudDepthMaskCount: cloudBands.filter(band => !!band.depthMesh).length, erodedCloudMasks: cloudBands.filter(band => !!band.depthMaterial?.uniforms?.uMask).length, cloudDepthMaskRenderOrder: cloudBands[0]?.depthMesh?.renderOrder ?? null, skyRadius: SKY_RADIUS, celestialRadius: CELESTIAL_RADIUS, cameraFar: deps?.camera?.far ?? null, oversizedCelestialGlowDisabled: false, celestialNoOutline: true, celestialAzimuthOffsetU: CELESTIAL_AZIMUTH_OFFSET_U, sunUv: sunUvForHour(), moonUv: moonUvForHour() };
+    return { initialized: !!deps, assetsReady, activeScene: activeScene?.name || activeScene?.uuid || null, hour: getHour(), rawDay: deps?.calendar?.day ?? null, dayOfMonth: lunarDay(), moonPhase: lunarPhaseName(), moonIllumination: lunarIllumination(), stars: starVisibility(), cloudCover: currentCloudCover(), cloudBucket: currentCloudBucket(), overcastTarget: rawOvercastLevel(), overcast: currentOvercastLevel(), overcastDarkness: lighting.overcastDarkness, weatherDarknessAddedAlpha: lighting.weatherDarknessAddedAlpha, ambientOverlayAlpha: lighting.a, lanternActivationStrength: lighting.lanternActivation, lanternActive: lighting.a >= LANTERN_ACTIVATION_ALPHA, lanternActivationAlpha: LANTERN_ACTIVATION_ALPHA, lanternFullAlpha: LANTERN_FULL_ALPHA, effectiveDaySeconds: window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS ?? null, dayRolloverHour: DAY_ROLLOVER_HOUR, clockHookReady: !!window.CalendarSystem?.getClockDebug, cloudOverlapMasking: true, distantBackgroundsInFrontOfSky: true, cloudDepthNdc: [...CLOUD_DEPTH_NDC], celestialDepthNdc: CELESTIAL_DEPTH_NDC, skyFaceIndependentScreenMapping: true, skyLongitudeSeamUnwrapped: true, cloudMipSeamSuppressed: true, skyResolution: skyMaterial?.uniforms?.uSkyResolution?.value ? `${Math.round(skyMaterial.uniforms.uSkyResolution.value.x)}x${Math.round(skyMaterial.uniforms.uSkyResolution.value.y)}` : null, cloudMaskInsetPx: CLOUD_OCCLUSION_INSET_PX, cloudDepthErosionPx: CLOUD_DEPTH_EROSION_PX, cloudDepthMaskCount: cloudBands.filter(band => !!band.depthMesh).length, erodedCloudMasks: cloudBands.filter(band => !!band.depthMaterial?.uniforms?.uMask).length, cloudDepthMaskRenderOrder: cloudBands[0]?.depthMesh?.renderOrder ?? null, skyRadius: SKY_RADIUS, celestialRadius: CELESTIAL_RADIUS, cameraFar: deps?.camera?.far ?? null, oversizedCelestialGlowDisabled: false, celestialNoOutline: true, celestialAzimuthOffsetU: CELESTIAL_AZIMUTH_OFFSET_U, sunUv: sunUvForHour(), moonUv: moonUvForHour() };
   }
 
-  installClockHook(); installWeatherHook(); installRainHook();
+  installWeatherHook(); installRainHook(); // The 24-hour clock and its natural speed now live in CalendarSystem (no init/time01 patch here).
   function setErodedCloudMasks(enabled = true) {
     erodedCloudMasks = enabled !== false;
     if (assetsReady) rebuildClouds(root?.userData?.cloudImages || []);

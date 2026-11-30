@@ -3,12 +3,14 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('n
 async function main(){
  const zone='map_test_zone', map='map_i_den_test';
  let area=zone, clock=100, nextId=0, fail=false, builds=0;
+ let civilDay=10; // Control the midnight boundary without advancing the rendering clock.
  const hostileObjects=new Set(), inventory={gold:0}, quests={};
  const rapport=new Map();let saves=0; // Record exact social gains and save scheduling.
  const cfg={speciesWeights:{'mao-ao':1},gangComposition:{gruntsMin:4,gruntsMax:4,lieutenantsMin:1,lieutenantsMax:1,captains:1},campLifecycle:{tentEscapeReserveFraction:.5,tentEscapeBurningFraction:.35}};
  const profile={mapId:map,zoneId:zone,denId:'den1',signature:'test-hideout',contents:'ore_mine',inhabitant:'bandit_hideout',schema:4};
  const layouts=new Map([[zone,{dens:[{id:'den1',x:7,y:8,caveSite:profile}]}]]);
  const window={__hobunjiPlayerProfile:{worldId:'test'},performance:{now:()=>clock},
+   CalendarSystem:{civilDayForRawDay:()=>civilDay},
    BanditCombat:{loadGangConfig:async()=>cfg,loadCampLocaleDefs:async()=>[],makeEntity:async(config,rank,tier,x,y,opts)=>{
      builds++; if(fail){fail=false;return null;}
      return {id:'b'+(++nextId),health:100,maxHealth:100,x,y,areaId:opts.zoneId,name:opts.nameOverride||rank,
@@ -128,6 +130,37 @@ async function main(){
  const restored=cave.__test.stateFor(profile);
  assert.ok(restored.hideoutGang.captainDefeated,'captain death survives serialization');
  assert.ok(restored.hideoutGang.deadSlots.includes(0));
- console.log('Captain bounty, cave gang persistence, safe tent escapes and faction rapport regression passed.');
+ // Outdoor turnover: captain death alone arms next midnight, not tent destruction.
+ const corpseObjects=new Set(),companionObjects=new Set(),removed=[],released=[];
+ deps.corpseObjects=corpseObjects;deps.companionObjects=companionObjects;
+ deps.despawnCreature=a=>removed.push(a.id);
+ window.TemporaryLocales={release:(view,instance)=>released.push(instance.id),livingTents:()=>[{}]};
+ const defeated={zoneId:zone,instance:{id:'defeated',site:{x:1,y:1,w:2,h:2},stampedObjectIds:[],removedObjectSnapshots:[]},
+   props:[{type:'tent'}],captainName:'Defeated',discoveryKey:'camp:defeated',reserveByRank:{grunt:2},activeRanksById:new Map()};
+ const untouched={...defeated,instance:{...defeated.instance,id:'untouched'},captainName:'Untouched',discoveryKey:'camp:untouched'};
+ const deadCaptain={id:'dead-cap',banditCampInstanceId:'defeated',banditCampZoneId:zone,banditCampRank:'captain',health:0};
+ const guard={id:'survivor',banditCampInstanceId:'defeated',health:100};
+ const hound={id:'hound',banditCampInstanceId:'defeated',health:100};
+ const other={id:'other',banditCampInstanceId:'untouched',health:100};
+ hostileObjects.clear();hostileObjects.add(guard);hostileObjects.add(other);corpseObjects.add(deadCaptain);companionObjects.add(hound);
+ hydra.campInstances.set(zone,[defeated,untouched]);area=zone;
+ assert.equal(camps.recordDeath(deadCaptain),true);
+ assert.equal(defeated.collapseCivilDay,11);
+ assert.equal(camps.recordDeath(deadCaptain),false,'duplicate death must not postpone deadline');
+ assert.equal(camps.hasPendingCampCollapse(zone),true);
+ area='town';camps.updateCampBanners(.5);
+ assert.equal(released.length,0,'leaving before midnight does not collapse camp');
+ civilDay=11;area=zone;
+ deps.showZoneBanner=()=>{};camps.updateCampBanners(.5);
+ assert.equal(released.length,0,'midnight while in zone is deferred');
+ area='town';window.ActorRegistry={occupiedAreas:()=>new Set([zone])};camps.updateCampBanners(.5);
+ assert.equal(released.length,0,'guest occupancy also defers collapse');
+ window.ActorRegistry={occupiedAreas:()=>new Set()};camps.updateCampBanners(.5);
+ assert.deepEqual(released,['defeated']);
+ assert.deepEqual(removed.sort(),['dead-cap','hound','survivor']);
+ assert.equal(hostileObjects.has(other),true);
+ assert.equal(camps.hasPendingCampCollapse(zone),false);
+ camps.updateCampBanners(.5);assert.equal(released.length,1,'collapse is idempotent');
+ console.log('Captain bounty, cave gang persistence, safe tent escapes, faction rapport and midnight camp turnover regression passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

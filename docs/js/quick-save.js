@@ -414,7 +414,7 @@
     const preview = JSON.parse(JSON.stringify(baseline)); // Used only for the temporary festival-world boot.
     const previewWorld = preview.snapshot.meta.worlds.find(w => String(w.id) === ids.worldId);
     previewWorld.calendar.day = day;
-    previewWorld.calendar.time01 = (15 - cal.getHour(0)) / (cal.getHour(1) - cal.getHour(0)); // Begins at 15:00 using the calendar's own represented hours.
+    previewWorld.calendar.time01 = (15 - cal.getRepresentedHour(0)) / (cal.getRepresentedHour(1) - cal.getRepresentedHour(0)); // Begins at 15:00 of the calendar's continuous represented day (the wrapped getHour(1) equals getHour(0), which made this Infinity -> saved as null -> 06:00).
     previewWorld.lastDay = day; // Avoid treating every skipped day as a pending overnight rollover.
     previewWorld.lastSeason = cal.seasonForDay(day)?.name || previewWorld.lastSeason;
     const previewFestival = previewWorld.members?.[ids.characterId]?.festivals; // Only the disposable preview loses earlier claims so every festival activity can be retested.

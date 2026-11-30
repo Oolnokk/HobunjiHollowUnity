@@ -137,4 +137,74 @@ assert.equal(lodSnapshot.totalWildlife, 1, 'tribal humanoids cannot inflate the 
 
 assert(runtime.includes('const rivalsByTribe = new Map()'), 'share target candidate rosters per tribe');
 assert(runtime.includes('const sharedEnemy = close && hasSharedEnemyNearby(entity)'), 'only scan crossfire threats when damaged');
+
+// Exercise the actual shelter planner and site-search acceptance seam without WebGL.
+const nightRuntime=sourceBetween(runtime,'  function nightCampPlayers(', '  function nightCampCount(')
+  +sourceBetween(runtime,'  function assignNightTent(', '  function sleepPointFor(');
+let hidden=false,area='zone',rays=0,hiddenActors=0;
+const player={x:0,y:0},guest={x:10,y:10};
+const nightContext=vm.createContext({
+  window:{ActorRegistry:{playersInArea:()=>[player,guest]},RangedWeapons:{hasTerrainLineOfSight:(observer)=>{rays++;return observer===guest&&!hidden;}}},
+  nowMs:()=>1000,nextNightRouteAt:0,
+  currentArea:()=>area,combatDeps:{TILE:1,player,zoneScenes:new Map([['zone',{scene:{}}]])},
+  hashSeed:()=>0,num:(v,f=0)=>Number.isFinite(Number(v))?Number(v):f,
+  hideEntity:()=>{hiddenActors++;},
+});
+vm.runInContext(nightRuntime+'\nthis.hidden=nightSiteHidden;this.assign=assignNightTent;this.target=nightTentTarget;this.route=nightMovementTarget;this.shelter=tryShelterNightHunter;this.wake=wakeNightHunter;',nightContext);
+assert.equal(nightContext.hidden('zone',{x:5,y:5,w:2,h:2}),false,'one guest seeing any sampled point blocks camp creation');
+hidden=true;rays=0;
+assert.equal(nightContext.hidden('zone',{x:9,y:9,w:2,h:2}),false,'a player inside the site blocks construction even with fully obstructed LOS');
+assert.equal(nightContext.hidden('zone',{x:5,y:5,w:2,h:2}),true,'both players must have obstructed sight');assert(rays>4);
+area='elsewhere';assert.equal(nightContext.hidden('zone',{x:5,y:5,w:2,h:2}),false,'remote occupied scene fails closed');
+const shelter={props:[{type:'tent',x:4,y:4,w:2,h:2,rot:0}]};
+const sleeper={id:'hunter',x:1,y:1,entity:{health:12,maxHealth:20}};
+assert(nightContext.assign(sleeper,shelter));
+assert.equal(nightContext.shelter(sleeper),false,'travelling hunters are not absent');
+const approach=nightContext.target(sleeper);sleeper.x=approach.col;sleeper.y=approach.row;
+const inside=nightContext.target(sleeper);assert.equal(inside.col,5);assert.equal(inside.row,5);
+sleeper.x=inside.col;sleeper.y=inside.row;
+assert(nightContext.shelter(sleeper));assert.equal(sleeper.entity._tribeSleepingInTent,true);assert.equal(hiddenActors,1);
+nightContext.wake(sleeper);assert.equal(sleeper.entity._tribeSleepingInTent,false);assert.equal(sleeper.nightSheltered,false);assert.equal(sleeper.y,approach.row);
+// The actual route cache delegates only waypoints to native return movement.
+let routeSearches=0;
+nightContext.window.NpcPathfinding={canNpcTraverse:()=>false,findNpcPath:()=>{routeSearches++;return [{col:2,row:1},{col:3,row:1}];}};
+const walker={x:1,y:1,camp:{zoneId:'zone'}},goal={col:5,row:5};
+assert.equal(nightContext.route(walker,goal).col,2.5);
+walker.x=2.5;walker.y=1.5;
+assert.equal(nightContext.route(walker,goal).col,3.5,'advance waypoint without rebuilding route');
+assert.equal(routeSearches,1,'same route is cached between planner updates');
+const localeContext=vm.createContext({window:{},Date,Math});
+vm.runInContext(fs.readFileSync('docs/js/temporary-locales.js','utf8'),localeContext);
+const temporary=localeContext.window.TemporaryLocales;
+const openZone={cols:20,rows:20,tiles:Array.from({length:20},()=>Array.from({length:20},()=>({height:0}))),objects:[]};
+const locale={id:'night',tiles:{'0,0':{type:'grass'}},objects:[],placement:{clearanceTiles:0}};
+let checks=0;
+assert.equal(temporary.stamp(openZone,locale,{preferredPoint:{col:10,row:10},searchRadiusTiles:3,maxSiteChecks:2,acceptSite:()=>{checks++;return false;}}),null);
+assert.equal(checks,2);assert.equal(openZone.objects.length,0,'rejected sites never mutate the map');
+const site=temporary.findSite(openZone,locale,{preferredPoint:{col:10,row:10},searchRadiusTiles:3,acceptSite:s=>s.x>=11});
+assert(site&&Math.hypot(site.x+.5-10,site.y+.5-10)<=3,'accepted site must remain close to requester');
+
+
+// Reuse the real bedtime selection with a controlled camp/clock fixture.
+const existingCamp={id:'shared',center:{col:32,row:0},props:[{type:'tent',x:31,y:1,w:2,h:2,rot:0}]};
+const homeCamp={id:'home',center:{col:0,row:0},zoneState:{nightCamps:[existingCamp],nextNightAttempt:0}};
+let attempts=0;
+const selectionContext=vm.createContext({
+  window:{},NIGHT_HOME_RANGE:20,NIGHT_JOIN_RANGE:24,NIGHT_RETRY_MS:4000,
+  nextGlobalNightAttempt:0,nowMs:()=>1000,gameDay:()=>1,generationYear:()=>1,seededRng:()=>()=>.5,
+  tentCenters:()=>[{col:1,row:1}],nearestOpenPoint:(_zone,col,row)=>({col,row}),
+  tryStampNightCamp:()=>{attempts++;return null;},hashSeed:()=>0,num:(v,f=0)=>Number.isFinite(Number(v))?Number(v):f,
+});
+vm.runInContext(sourceBetween(runtime,'  function nearestNightCamp(', '  function tryStampNightCamp(')
+  +sourceBetween(runtime,'  function assignNightTent(', '  function tryShelterNightHunter(')
+  +sourceBetween(runtime,'  function sleepPointFor(', '  function advanceAbstractHunter(')
+  +'\nthis.sleepPointFor=sleepPointFor;',selectionContext);
+const closeHunter={id:'close',camp:homeCamp,x:4,y:0};
+assert.equal(selectionContext.sleepPointFor(closeHunter).col,1,'nearby hunters head home');assert.equal(attempts,0);
+const farHunter={id:'far',camp:homeCamp,x:30,y:0};
+selectionContext.sleepPointFor(farHunter);assert.equal(farHunter.nightCamp,existingCamp,'nearby tribal camp is shared, not restamped');assert.equal(attempts,0);
+const straggler={id:'straggler',camp:homeCamp,x:90,y:0};
+assert.equal(selectionContext.sleepPointFor(straggler).col,1,'unplaceable stragglers fall back to home');assert.equal(attempts,1);
+selectionContext.sleepPointFor(straggler);assert.equal(attempts,1,'failed placements cannot retry every tick');
+
 console.log('tribe night, combat, greeting and AI LOD regressions passed');

@@ -411,7 +411,8 @@ function makeSeededRandom(seed) {
 
   windowStub.DevSpawner = { init(d) { return d; } };
   windowStub.DevSpawner.init(devDeps);
-  windowStub.CalendarSystem = { init(d) { return d; } };
+  const clockRequests = []; // What the blackout asked the world clock for.
+  windowStub.CalendarSystem = { init(d) { return d; }, advanceClock(request) { clockRequests.push(request); return { applied: true, actualMinutes: request.minutes }; } };
   windowStub.CalendarSystem.init({ calendar: { day: 1, time01: 0.3 }, MORNING_HOUR: 6, NIGHT_HOUR: 22 });
   windowStub.ClimbSystem = { init(d) { return d; } };
   windowStub.ClimbSystem.init({ isSolid: () => false });
@@ -428,6 +429,8 @@ function makeSeededRandom(seed) {
 
   // #12: skipped time gets a hard cap despite the uncapped deficit.
   assert.ok(massive.skippedMinutes <= 1440, 'blackout time-skip is capped even for an extreme deficit');
+  assert.deepEqual(clockRequests.map(r => r.source), ['blackout'], 'the skip is requested from the world clock, not written into calendar.day/time01');
+  assert.equal(clockRequests[0].minutes, massive.skippedMinutes, 'and the clock is asked for exactly the minutes reported');
   const modest = Alcohol.triggerBlackout(5, 3);
   assert.ok(modest.skippedMinutes >= 30 && modest.skippedMinutes < massive.skippedMinutes, 'small deficits still scale roughly linearly below the cap');
 

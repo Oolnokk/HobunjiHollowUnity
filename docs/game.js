@@ -536,7 +536,7 @@
       const CONTROLLER_LOOK_VERTICAL_SCALE = Number(_controllerInputCfg.controllerLookVerticalScale) || 0.8;
       const ACTION_FX_LIMIT = 90; // used by spawnActionParticles()/updateActionParticles() to cap mobile effects.
       const FLOW_SOURCE_ROW = 0;
-      const DAY_LENGTH_SECONDS = 288; // 4x the original 72s — time now runs at 25% speed
+      // Natural clock speed (1008 real seconds per represented 24-hour day) is owned by js/calendar-system.js.
       const MORNING_HOUR = 6;
       const NIGHT_HOUR   = 22;
       // Khymeryyan civil calendar (week/month/year names + lengths) now
@@ -751,7 +751,11 @@
       // damagePlayer for the local avatar, a remote-player handler for any other
       // player, and damageCreature for everything else. damagePlayer/damageCreature
       // are hoisted function declarations defined further down this closure.
-      window.DamageAuthority.init({ damageLocalPlayer: damagePlayer, damageCreature, getLocalPlayer: () => player });
+      // The local route is late-bound to the LIVE combat dependency, not the bare function: blink-dodge near-hit
+      // feedback, the trinket knockback modifier and the Shattercask back-burden hook all wrap
+      // Combat.deps.damagePlayer after this line runs, and a hit on the local avatar must pass through them
+      // whichever route carried it (a legacy `deps.damagePlayer` call or the authority).
+      window.DamageAuthority.init({ damageLocalPlayer: (...args) => (window.Combat?.deps?.damagePlayer || damagePlayer)(...args), damageCreature, getLocalPlayer: () => player });
 
       // Health/Stamina afflictions + Exhausted/black-stamina debt — see
       // docs/js/combat/resource-system.js. Adds player.afflictions/
@@ -9808,7 +9812,7 @@
       // — so the date/time (and weather) silently reset every session no
       // matter how long the world had actually been played. Loaded once in
       // spawnPlayerAvatar (before checkTothalShift, since currentTothalYear()
-      // reads calendar.day) and saved on every day rollover (advanceDay) plus on tab close, mirroring _saveTothalYear's pattern.
+      // reads calendar.day) and saved on every day rollover (onNewDay) plus on tab close, mirroring _saveTothalYear's pattern.
       function _loadWorldCalendar() {
         const worldId = _tothalWorldId();
         if (!worldId) return null;
@@ -27548,43 +27552,42 @@
         }
       }
 
+      // The world clock now lives in js/calendar-system.js (CalendarSystem.tickNatural / advanceClock /
+      // restoreClock): it is the only writer of calendar.day/time01 and calls the two handlers below
+      // exactly once per represented hour / day reached, whether the time came from this frame tick,
+      // Sleep/Wait, a dev skip or a blackout. Handlers are registered right after CalendarSystem.init.
       function updateCalendar(dt) {
-
-        const previousHour = window.CalendarSystem.getHour();
-        calendar.time01 += dt / DAY_LENGTH_SECONDS;
-        if (calendar.time01 >= 1) {
-          calendar.time01 -= 1;
-          advanceDay();
-        }
-        const currentHour = window.CalendarSystem.getHour();
-        if (Math.floor(previousHour) !== Math.floor(currentHour)) {
-          window.WeatherFX.updateRainState();
-          // Hour 6 is only ever entered by the time01 wrap above, which has
-          // already run advanceDay() -> tickCropDay() this frame; ticking crops
-          // here too grew every crop (and ran irrigation) twice per day.
-          if (Math.floor(currentHour) === MORNING_HOUR) { window.WeatherFX.checkForMajorStorm(); worldObjectMorningTick(); }
-          // Breeding progress ticks per in-game hour crossed (rather than
-          // once per day) so a pair's bar visibly creeps forward through
-          // the day and can complete the moment it fills, not just at the
-          // next morning — see FarmAnimals.tickBreedingProgress. The Sleep passage
-          // uses the same hourly calendar progression.
-          window.FarmAnimals.tickBreedingProgress();
-          // Cheap once-per-in-game-hour flush (~every 12 real seconds at the
-          // default DAY_LENGTH_SECONDS) so a crash/force-close between day
-          // rollovers still only loses a few minutes of in-game time
-          // instead of the whole session — see _saveWorldCalendar.
-          _saveWorldCalendar();
-        }
+        window.CalendarSystem.tickNatural(dt);
       }
 
-      function advanceDay() {
-        calendar.day += 1;
+      // Once per represented hour reached (info.hour is the new hour 0-23).
+      function onClockHour(info) {
+        window.WeatherFX.updateRainState();
+        // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
+        // (the pipeline runs onDay first), so crops are not ticked a second time here.
+        if (info.hour === MORNING_HOUR) { window.WeatherFX.checkForMajorStorm(); worldObjectMorningTick(); }
+        // Breeding progress ticks per in-game hour crossed (rather than
+        // once per day) so a pair's bar visibly creeps forward through
+        // the day and can complete the moment it fills, not just at the
+        // next morning — see FarmAnimals.tickBreedingProgress. Skipped hours
+        // (Sleep/Wait, blackout, dev skips) are credited by the same pipeline.
+        window.FarmAnimals.tickBreedingProgress();
+        // Cheap once-per-in-game-hour flush (~every 42 real seconds at normal
+        // speed) so a crash/force-close between day rollovers still only loses
+        // a few minutes of in-game time instead of the whole session — see
+        // _saveWorldCalendar.
+        _saveWorldCalendar();
+      }
+
+      // Once per day rollover. The clock has ALREADY moved to the next day's morning (the pipeline
+      // owns calendar.day/time01); this runs that morning's world effects.
+      function onNewDay() {
         window.WeatherFX.chooseWeatherForDay();
         tickCropDay();
         window.NpcFarmPlots?.onNewDay?.();
-        // Breeding is ticked hourly (see updateCalendar), not
-        // here — by the time a day naturally rolls over, every one of its
-        // waking hours has already been credited in real time.
+        // Breeding is ticked hourly (see onClockHour), not
+        // here — by the time a day rolls over, every one of its
+        // hours has already been credited by the clock pipeline.
         window.FarmAnimals.tickResources();
         window.FarmAnimals.tickHearts();
         window.ProceduralTasks.maybeRefreshRequestPostings();
@@ -28943,8 +28946,7 @@
           showToast("Only the farm's owner can reset the farm.", false);
           return;
         }
-        calendar.day = 1;
-        calendar.time01 = 0.30;
+        window.CalendarSystem.restoreClock({ day: 1, time01: 0.30, source: 'farm-reset' }); // A reset is not time passing: no hour/day effects run.
         calendar.weather = 'rain';
         calendar.isRaining = true;
         calendar.rainStrength = 2;
@@ -30971,7 +30973,7 @@
       window.addEventListener('resize', () => { fitToAspect(); resizeCanvas(); updateCameraPosition(); if (menuOpen) auditInventorySizing(); });
       // Safety net for any inventory/pack change not already covered by an
       // explicit saveMemberWorldData() call above. Also flushes the
-      // in-progress time-of-day (advanceDay already saves on its
+      // in-progress time-of-day (onNewDay already saves on its
       // own day rollovers, but this catches whatever time01 progress
       // happened since the last one, so closing mid-afternoon doesn't roll
       // back to that morning next session).
@@ -33417,6 +33419,9 @@
           !!window.MusicMinigame?.state?.active || !!window.FurniturePlacer?.isOpen?.() ||
           !!window._desktopSelectionArc?.entryMenuOpen?.() || !!window._desktopSelectionArc?.toolMenuOpen?.(), // Review uses existing gameplay/menu ownership signals only at midnight.
       });
+      // The world clock calls these once per represented hour / day reached, for every source of time
+      // (natural frames, Sleep/Wait, dev skips, blackout) - see CalendarSystem "World clock".
+      window.CalendarSystem?.registerClockHandlers?.({ onHour: onClockHour, onDay: onNewDay });
 
       // Harlyao relic weapons + Garanki Gabu's unbinding/enchanting panel
       // now live in js/harlyao-relics.js.
@@ -34052,7 +34057,11 @@
         // runs against the just-reset "Day 1" default instead of wherever
         // the world actually left off.
         const _savedCalendar = _loadWorldCalendar();
-        if (_savedCalendar) Object.assign(calendar, _savedCalendar);
+        if (_savedCalendar) {
+          const { day: savedDay, time01: savedTime01, ...savedWeather } = _savedCalendar; // Weather fields are plain state; the clock itself is restored through its owner.
+          Object.assign(calendar, savedWeather);
+          window.CalendarSystem.restoreClock({ day: savedDay, time01: savedTime01, source: 'load' }); // Loading is not time passing: no hour/day effects run.
+        }
         pendingOrders = window.WorldMetaStore?.loadPendingSupplyOrders?.(_tothalWorldId()) || []; // Load paid Supply Box orders before any normal-play save can replace them.
         pendingOrdersWorldId = _tothalWorldId();
 
