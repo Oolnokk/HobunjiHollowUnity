@@ -36,6 +36,8 @@ vm.runInNewContext(source, { window, performance: { now: () => time * 1000 }, co
 window.Combat.applyFlurryConfig(config.flurry);
 assert.equal(config.flurry.LUNGE_TILE_MUL, config.combo.LUNGE_SCALE / 3);
 assert.equal(window.Combat.flurryData.LUNGE_TILE_MUL, 0.5);
+assert.equal(config.flurry.LUNGE_DISTANCE_GROWTH, 1.5);
+assert.equal(window.Combat.flurryData.LUNGE_DISTANCE_GROWTH, 1.5);
 ability.onHoldStart();
 ability.onHoldUpdate();
 assert.equal(lunges.length, 0);
@@ -76,8 +78,11 @@ for (let i = 1; i < 16; i++) {
   ability.onHoldUpdate();
   assert.equal(lunges.length, i + 1);
   assert.equal(actions.length, i + 1);
-  assert.equal(lunges[i].distance, tile / 2);
-  assert.equal(contexts[i].lungePx, tile / 2);
+  const expectedLunge = tile / 2 * 1.5 ** i; // Each committed strike compounds independently of wall stops and stagger pauses.
+  assert.equal(lunges[i].distance, expectedLunge);
+  assert.equal(lunges[i].distance, lunges[i - 1].distance * 1.5);
+  assert.equal(contexts[i].lungePx, expectedLunge);
+  assert.equal(actions[i].data.meleeThreat.lungePx, expectedLunge);
   assert.equal(costs[i], config.flurry.COST_BASE + i * config.flurry.COST_PER_STRIKE);
   const expectedDelay = Math.max(config.flurry.NEXT_STRIKE_MIN_S, config.flurry.NEXT_STRIKE_BASE_S - (i + 1) * config.flurry.NEXT_STRIKE_DECAY_PER_STRIKE); // Accelerated interval for this strike.
   assert.equal(lunges[i].duration, Math.min(config.flurry.WINDUP_S + config.flurry.STRIKE_S, expectedDelay));
@@ -91,15 +96,16 @@ for (let i = 1; i < 16; i++) {
   actions[i].onComplete();
 }
 assert.equal(lunges[15].duration, config.flurry.NEXT_STRIKE_MIN_S);
-assert.equal(window.Combat.flurryDebug.snapshot().lastRequestedLungePx, tile / 2);
+assert.equal(window.Combat.flurryDebug.snapshot().lastRequestedLungePx, tile / 2 * 1.5 ** 15);
+assert.equal(window.Combat.flurryDebug.snapshot().nextLungeMultiplier, 1.5 ** 16);
 player.lunging = false;
 mastery = 0.5;
 modifier = 2;
 time += 1;
 ability.onHoldUpdate();
-assert.equal(contexts[16].lungePx, tile * 0.75);
-assert.equal(lunges[16].distance, tile * 1.5);
-assert.equal(actions[16].data.meleeThreat.lungePx, tile * 1.5);
+assert.equal(contexts[16].lungePx, tile * 0.75 * 1.5 ** 16);
+assert.equal(lunges[16].distance, tile * 1.5 * 1.5 ** 16);
+assert.equal(actions[16].data.meleeThreat.lungePx, tile * 1.5 * 1.5 ** 16);
 rejected = true;
 actions[16].onStrike();
 assert.equal(hits, 1, 'rejected damage cannot grant an aerial hit confirmation');
@@ -109,6 +115,15 @@ time += 1;
 player.lunging = false;
 ability.onHoldUpdate();
 assert.equal(lunges.length, 17);
+assert.equal(window.Combat.flurryData.getNextLungeMultiplier(), 1);
+ability.onHoldStart();
+time += 1;
+ability.onHoldUpdate();
+assert.equal(lunges[17].distance, tile * 1.5, 'fresh hold resets the growth, but still applies both buffs');
+assert.equal(window.Combat.flurryData.getNextLungeMultiplier(), 1.5);
+actions[17].onComplete();
+ability.onHoldEnd();
+player.lunging = false;
 window.Combat.applyFlurryConfig({ LUNGE_TILE_MUL: 0.25 });
 assert.equal(window.Combat.flurryData.LUNGE_TILE_MUL, 0.25);
 window.Combat.applyFlurryConfig({ LUNGE_TILE_MUL: -1 });
@@ -130,4 +145,17 @@ mastery = 0.5;
 const masteredPreview = profile('hold1', 'acceleratingFlurry', deps); // Mastered approach must match attack preparation before cross-cutting modifiers.
 assert.equal(masteredPreview.lungePx, tile * 0.75);
 assert.equal(masteredPreview.reachPx, 128 + tile * 0.75);
+ability.onHoldStart();
+time += 1;
+ability.onHoldUpdate();
+const heldPreview = profile('hold1', 'acceleratingFlurry', deps); // Next strike includes growth without triggering a prepare hook.
+assert.equal(heldPreview.lungePx, tile * 0.75 * 1.5);
+assert.equal(heldPreview.reachPx, 128 + tile * 0.75 * 1.5);
+assert.ok(Math.abs(heldPreview.halfConeRad - 30.4 * Math.PI / 180) < 1e-9);
+window.ResourceSystem.movementMultiplier = (_player, mode) => { assert.equal(mode, 'lunge'); return 2; };
+assert.equal(profile('hold1', 'acceleratingFlurry', deps).lungePx, tile * 0.75 * 1.5 * 2);
+ability.onHoldEnd();
+assert.equal(window.Combat.flurryData.getNextLungeMultiplier(), 1);
+window.Combat.applyFlurryConfig({ LUNGE_DISTANCE_GROWTH: 0.5 });
+assert.equal(window.Combat.flurryData.LUNGE_DISTANCE_GROWTH, 1.5);
 console.log('Accelerating Flurry per-strike lunge regression passed');

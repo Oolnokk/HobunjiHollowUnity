@@ -368,4 +368,13 @@ assert.equal(debug.lastError, null);
 assert(logs.some(line => line.includes('frozen exact-reticle melee lunges/strikes')),
   'bridge installation is visible in the mobile in-game debug log');
 
+// Resource mobility must survive the camera-authored replacement of the native lunge vector.
+for (const mobility of [2, 0.5]) {
+  windowStub.ResourceSystem = { movementMultiplier(entity, mode) { assert.equal(entity, player); assert.equal(mode, 'lunge'); return mobility; } };
+  player.lunging = false;
+  windowStub.Combat.deps.beginCombatLunge(128, 0.4, 0.3, { rangePx: 96 });
+  assert.equal(windowStub._lastProfile.distancePx, 128 * mobility, 'shared mobility is applied exactly once');
+  assert(Math.abs(player.lungeDistancePx - 128 * mobility * expectedUpwardDistanceScale * Math.cos(expectedPitch)) < 1e-9);
+  assert(Math.abs(player.lungeVerticalTravelUnits - 2 * mobility * expectedUpwardDistanceScale * Math.sin(expectedPitch)) < 1e-9);
+}
 console.log('Shared perspective-point movement/combat alignment checks passed.');

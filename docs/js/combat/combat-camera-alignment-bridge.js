@@ -425,15 +425,17 @@
         const effectiveDirectFlightStrength = ungroundedByAim
           ? 1
           : (hitTest?.directFlightStrength || 0); // Direct=1 completely bypasses the old diminished-vertical/hop blend for ordinary forward/upward player attacks.
+        const mobility = window.ResourceSystem?.movementMultiplier?.(player, 'lunge') ?? 1; // The reticle reconstruction replaces native travel, so reapply the shared mobility scalar once to the original budget.
+        const effectiveDistancePx = distancePx * mobility; // Both horizontal and vertical projection must retain Weightless/Leadbound and timed mobility effects.
         const profile = window.Combat?.meleeLungeProfile?.(
-          distancePx,
+          effectiveDistancePx,
           pitch,
           hopUnits,
           player.lungeHeightUnits,
           effectivePitchDistanceResistance,
           effectiveDirectFlightStrength,
           ungroundedByAim,
-        ) || { distancePx, hopUnits, pitch, verticalTravelUnits: 0, directFlightStrength: 0 };
+        ) || { distancePx: effectiveDistancePx, hopUnits, pitch, verticalTravelUnits: 0, directFlightStrength: 0 };
 
         player.lungeDirX = dirX;
         player.lungeDirY = dirY;

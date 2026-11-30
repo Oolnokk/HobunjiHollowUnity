@@ -196,8 +196,10 @@
     } else if (attackId === 'acceleratingFlurry') {
       const shapeRange = window.WeaponShapeStats?.current?.()?.range || 1; // Same initial strike length/width scale as Flurry.
       rangePx = base.rangePx * (1 + (stats.rangeMul || 0)) * shapeRange;
-      lungePx = deps.TILE * (flurryData.LUNGE_TILE_MUL ?? 0.5) * Math.max(0, 1 + (stats.lungeMul || 0));
-      halfConeRad = THREE.MathUtils.degToRad(flurryData.HALF_CONE_DEG_BASE ?? 29) * shapeRange;
+      const nextLungeMultiplier = flurryData.getNextLungeMultiplier?.() ?? 1; // Read the next held strike's already-computed growth (one when idle).
+      const mobility = window.ResourceSystem?.movementMultiplier?.(deps.player, 'lunge') ?? 1; // Preview the same resource-driven travel modifier as the camera lunge.
+      lungePx = deps.TILE * (flurryData.LUNGE_TILE_MUL ?? 0.5) * nextLungeMultiplier * Math.max(0, 1 + (stats.lungeMul || 0)) * mobility;
+      halfConeRad = THREE.MathUtils.degToRad((flurryData.HALF_CONE_DEG_BASE ?? 29) + Math.min(flurryData.HALF_CONE_DEG_MAX_GROWTH ?? 22, (flurryData.HALF_CONE_DEG_GROWTH_PER_STRIKE ?? 1.4) * (flurryData.getNextStrikeCount?.() ?? 0))) * shapeRange;
       const pitch = Number(deps.getPlayerMeleeAimPitch?.()) || 0; // Read-only base readiness, never spends Footing by preparing an attack.
       const projection = window.Combat.meleeLungeProfile?.(lungePx, pitch, 0, 1, pitch >= 0 ? 1 : 0, pitch >= 0 ? 1 : 0, pitch >= 0); // Match native camera travel projection.
       lungePx = Math.max(0, projection?.distancePx ?? lungePx);
