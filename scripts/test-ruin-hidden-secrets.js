@@ -128,6 +128,12 @@ assert.equal(nestControl.available(),false,'nest cannot be reached through the p
 assert.equal(nestControl.onPress(),false,'direct/stale input cannot take an egg through stone');
 feetY=room.y+1.1;assert.equal(nestControl.available(),false,'standing on the block is not enough');
 feetY=room.y+2.2;assert.equal(nestControl.available(),true,'standing on the shelf permits normal aimed collection');
+global.Combat={deps:{player:{climbing:true}}};
+assert.equal(nestControl.available(),false,'an unfinished mantle cannot collect a nest');
+delete global.Combat;
+assert.equal(AreaFootprintBlockers.blocksBox(area,forced.nest.x,forced.nest.z,.15,room.y),true,'plinth blocks below its top');
+assert.equal(AreaFootprintBlockers.blocksBox(area,forced.nest.x,forced.nest.z,.15,room.y+2.2),false,'the top itself is standable');
+assert([...DynamicSurfaces.surfaces.values()].every(s=>s.scope==='ruin-brood-climb'),'brood surfaces have an explicit layered-room support scope');
 player={x:forced.nest.x+3,z:forced.nest.z};assert.equal(nestControl.available(),false);
 feetY=room.y;
 assert([...DynamicSurfaces.surfaces.values()].some(s=>s.topY===room.y+2.2));
