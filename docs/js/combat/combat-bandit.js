@@ -3566,7 +3566,7 @@
     const loadoutRules = window.EnemyLoadoutRules;
     const loadoutKind = loadoutRules?.kindFor(rank, opts, opts.rosterOverride, cfg);
     cfg = loadoutRules?.configFor(loadoutKind, cfg, rank, deps.rnd) || cfg;
-    if (opts.npcCombatProfile) cfg={...cfg,_namedNpcCombat:opts.npcCombatProfile,rangedWeaponChanceByRank:{},combatPursuit:null,quickAttackTuning:null};
+    if (opts.npcCombatProfile) cfg={...cfg,_namedNpcCombat:opts.npcCombatProfile,rangedWeaponChanceByRank:{},trinketLoadout:null,combatPursuit:null,quickAttackTuning:null};
     if(opts.extra?.ruinWallCoffin){
       const permitted=window.MinionCombat.coffinWeaponShapes; // Only authored choices that actually encode to bound relic shapes are legal.
       const authored=loadoutRules?.ruleFor(loadoutKind)?.weapons?cfg.weaponShapePool?.filter(shape=>permitted.includes(shape)):null;

@@ -5,7 +5,18 @@
   const defaults = {
     oddclaw_unumanuk: { enabled:true, weaponKey:'hatchet', weaponMastery:3, loadout:{tap1:'swingCombo',tap2:'backstabFlick',hold1:'chargedBreaker'}, masteries:{swingCombo:[0,1,0],backstabFlick:[0,1,0],chargedBreaker:[0,0,0]} },
     spearhead_unumanuk: { enabled:true, weaponKey:'fishingspear', weaponMastery:5, loadout:{tap1:'pokeCombo',tap2:'exhaustCutter',hold1:'chargedBreaker',hold2:'counterShield'}, masteries:{pokeCombo:[0,1,0,0,2],exhaustCutter:[0,1,0],chargedBreaker:[0,1,0]} }
-  }; // Watchmen's existing signature weapons; record.combatProfile can override either.
+,
+    // Close-range ambusher: paired daggers, reach, lunge and bleeding on openings.
+    takua_ao_hakaru: {"enabled":true,"weaponKey":"dagger_nativeCopper","weaponMastery":4,"loadout":{"tap1":"pokeCombo","tap2":"backstabFlick","hold2":"counterShield"},"masteries":{"pokeCombo":[0,1,2,2],"backstabFlick":[0,1,2,2],"counterShield":[0,1]}},
+    // Blunt rogue: paired kylies, stamina pressure and knockback, not Taku'a's blade style.
+    namui_u_hakaru: {"enabled":true,"weaponKey":"kylie_nativeCopper","weaponMastery":4,"loadout":{"tap1":"swingCombo","tap2":"exhaustCutter","hold1":"chargedBreaker"},"masteries":{"swingCombo":[1,1,0,1],"exhaustCutter":[1,1,0,1],"chargedBreaker":[1,1,0]}},
+    // Former Imperial Jungleer: paired dagger-swords and veteran precision.
+    furunji_funji: {"enabled":true,"weaponKey":"daggerSword_nativeCopper","weaponMastery":5,"loadout":{"tap1":"swingCombo","tap2":"mercySpike","hold1":"chargedBreaker","hold2":"counterShield"},"masteries":{"swingCombo":[0,1,2,1,2],"mercySpike":[0,1,2,1,2],"chargedBreaker":[0,1,2,1,2],"counterShield":[0,1]}},
+    // Smith: work hammer, bruising, forceful swings and heavy finishing blows.
+    sloomi: {"enabled":true,"weaponKey":"workhammer_nativeCopper","weaponMastery":4,"loadout":{"tap1":"swingCombo","tap2":"mercySpike","hold1":"chargedBreaker"},"masteries":{"swingCombo":[0,1,2,2],"mercySpike":[0,1,2,2],"chargedBreaker":[0,1,2,0]}},
+    // Excavator: pick-shovel thrusts, stamina attrition and economical form.
+    nashka_khibu: {"enabled":true,"weaponKey":"pickshovel_nativeCopper","weaponMastery":4,"loadout":{"tap1":"pokeCombo","tap2":"exhaustCutter","hold1":"chargedBreaker","hold2":"counterShield"},"masteries":{"pokeCombo":[1,0,0,1],"exhaustCutter":[1,0,0,1],"chargedBreaker":[1,1,0,1],"counterShield":[1,1]}}
+  }; // Authored combatants only; record.combatProfile can override or disable each.
   const active = new Map(), pending = new Set(); // Encounter lifetime, not persistent NPC state.
   let deps, lastError = ''; // Engine adapter and mobile diagnostic.
   function resolve(record, toolDefs) {

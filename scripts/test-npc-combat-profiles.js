@@ -1,7 +1,11 @@
 const assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
-const w={Combat:{},CombatProgression:{getTree:()=>[[{afflictions:{bleed:.2}}],[{stat:{damageMul:.1}},{stat:{rangeMul:.12}}],[{afflictions:{bleed:.1}}],[{afflictions:{bleed:.1}}],[{},{},{stat:{damageMul:.15}}]]}};
+const w={Combat:{}};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-progression.js','utf8'),{window:w,document:{addEventListener(){}},console});
 vm.runInNewContext(fs.readFileSync('docs/js/combat/npc-combat-profiles.js','utf8'),{window:w});
-const api=w.NpcCombatProfiles, tools={hatchet:{slots:['weapon'],dmgType:'sharp'},fishingspear:{slots:['weapon'],dmgType:'sharp'}};
+const api=w.NpcCombatProfiles, tools={hatchet:{slots:['weapon'],dmgType:'sharp'},fishingspear:{slots:['weapon'],dmgType:'sharp'},dagger_nativeCopper:{slots:['weapon'],dmgType:'sharp'},kylie_nativeCopper:{slots:['weapon'],dmgType:'blunt'},daggerSword_nativeCopper:{slots:['weapon'],dmgType:'sharp'},workhammer_nativeCopper:{slots:['weapon'],dmgType:'blunt'},pickshovel_nativeCopper:{slots:['weapon'],dmgType:'blunt'}};
+const roster={"takua_ao_hakaru":"dagger_nativeCopper","namui_u_hakaru":"kylie_nativeCopper","furunji_funji":"daggerSword_nativeCopper","sloomi":"workhammer_nativeCopper","nashka_khibu":"pickshovel_nativeCopper"};
+for(const [id,key] of Object.entries(roster)){const build=api.resolve({id},tools);assert.equal(build.weaponKey,key);assert(Object.keys(build.effects).length>=3);}
+assert.notEqual(api.resolve({id:'takua_ao_hakaru'},tools).loadout.tap2,api.resolve({id:'namui_u_hakaru'},tools).loadout.tap2);
 const p=api.resolve({id:'oddclaw_unumanuk'},tools);
 assert.equal(p.weaponMastery,3);assert.equal(p.loadout.tap1,'swingCombo');assert.equal(p.effects.swingCombo.stats.rangeMul,.12);
 assert.equal(api.scale({npcCombatMasteryEffects:p.effects},'swingCombo','rangeMul'),1.12);

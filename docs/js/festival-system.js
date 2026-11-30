@@ -494,6 +494,11 @@
     const distance = prop => { const center = propCenter(prop); return Math.hypot(position.c - center.c, position.r - center.r); }; // Use the rendered center for differently sized tables and rugs.
     return activityProps().filter(atProp).sort((a, b) => distance(a) - distance(b))[0] || null;
   }
+  function maskEligible(rec) { return !!rec?.id && !rec.dead && !rec.deceased && !String(rec.role || '').includes('deceased'); } // Costume overlay also covers town visitors, not only candy-eligible residents.
+  function maskForNpc(id) {
+    if (festival()?.id !== 'hachutukara' || !festivalHours() || !id) return false;
+    return residents().some(rec=>rec.id===id) || (deps?.getWalkers?.()||[]).some(w=>w.rec?.id===id && w.area==='town' && maskEligible(w.rec));
+  }
   function hachutukaraOpen() { return festival()?.id !== 'hachutukara' || (festivalHours() && !deps?.isFestivalSuspended?.()); } // Shared opening gate for prompts, claims and costumes.
   function actionButton() {
     if (dance||pendingDance||remembrance) return { icon: '■', label: remembrance?'Stop remembering':pendingDance?'Cancel invitation':'Stop dancing', action: 'festival_stop_dance', allowed: true, style: 'secondary' };
@@ -1011,9 +1016,11 @@
     if (deps && now - lastCostumeTick >= 2000) {
       lastCostumeTick = now;
       for (const walker of deps.getWalkers()) {
-        const costume = festival()?.id === 'hachutukara' && hachutukaraOpen() && residents().some(rec => rec.id === walker.rec?.id) ? 'hachutukara' : '';
-        if (costumeState.get(walker) !== costume && (costume || costumeState.has(walker))) void window.NpcWardrobe?.refreshWalkerAppearance?.(walker);
-        costumeState.set(walker, costume);
+        const costume = festival()?.id === 'hachutukara' && festivalHours() && maskEligible(walker.rec) && (walker.area==='town' || residents().some(rec=>rec.id===walker.rec.id)) ? 'hachutukara' : ''; // All living town NPCs, including visitors, and residents arriving from indoors.
+        if (costumeState.get(walker) !== costume && (costume || costumeState.has(walker))) {
+          costumeState.set(walker, costume); // Claim before the async bake; retry a failed render on the existing two-second tick.
+          Promise.resolve(window.NpcWardrobe?.refreshWalkerAppearance?.(walker)).then(ok=>{if(ok===false && costumeState.get(walker)===costume)costumeState.delete(walker);}).catch(error=>{if(costumeState.get(walker)===costume)costumeState.delete(walker);window.__farmLog?.('[festival mask] '+String(error),'social');});
+        } else costumeState.set(walker,costume);
       }
     }
     if (dance?.targetNpcId && (!festivalHours() || deps?.isFestivalSuspended?.() || deps?.isBlocked?.()
@@ -1191,7 +1198,7 @@
     });
     }
     window.NpcWardrobe?.registerAppearanceDecorator('festivals', data => {
-      if (festival()?.id !== 'hachutukara' || !hachutukaraOpen() || !residents().some(rec => rec.id === data.id)) return data;
+      if (!maskForNpc(data.id)) return data; // Cosmetic only, including when the celebration's NPC scheduling is temporarily suspended.
       const index = [...data.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % MASKS.length; // Stable animal mask for each named resident.
       return { ...data, equippedCosmetics: [...(data.equippedCosmetics || []).filter(id => !id.startsWith('festivalmask_') && !['mask'].includes(window.NpcWardrobe.slotForCosmetic(id))), `festivalmask_${MASKS[index]}`] };
     });
