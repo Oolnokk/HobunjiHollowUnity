@@ -765,10 +765,10 @@
   CATALOG.basicBed = bedRecipe(1, 2);
   CATALOG.doubleBed = bedRecipe(2, 2);
 
-  // Match the authored 1×1 bedroll, including the crosswise roll at its head.
+  // Match the authored 1×2 bedroll, including the crosswise roll at its head.
   CATALOG.bedroll = [
-    box(0, .05, .06, .8, .1, .84, 1),
-    cyl(0, .13, -.36, .24, .8, .24, 1.15, { rz: 90, segments: 14 }),
+    box(0, .05, .06, .8, .1, 1.76, 1),
+    cyl(0, .13, -.82, .24, .8, .24, 1.15, { rz: 90, segments: 14 }),
   ];
 
   CATALOG.bench = [

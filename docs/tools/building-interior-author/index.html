@@ -53,7 +53,7 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 #qhelpPopover .qhelp-close{position:absolute;top:5px;right:9px;cursor:pointer;color:var(--muted);font-weight:800;font-size:13px}
 #qhelpPopover .qhelp-close:hover{color:var(--text)}
 </style>
-<script src="../../js/panel-ui.js?v=20261128compositorMaterials2"></script>
+<script src="../../js/panel-ui.js?v=20261129bedrollPlacement2"></script>
 <script src="../../js/map-live-preview.js?v=20260910a"></script>
 <script src="../../js/table-chair-placement.js?v=20261102chairreview3"></script>
 </head>
@@ -423,21 +423,21 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 <script src="../../js/pattern-authoring.js?v=20261124patternNestAudit5"></script>
 <script src="../../js/clothing-weaving-system.js?v=20261118voorgCoatSeam2"></script>
 <script src="../../js/furniture-pattern-surfaces.js?v=20261128hd05951c"></script>
-<script src="../../js/procedural-furniture.js?v=20261129bedrollFootprint1"></script>
+<script src="../../js/procedural-furniture.js?v=20261129bedrollPlacement2"></script>
 <!-- Use the game\'s authored furniture meshes and live fallback upgrade for rug/pattern parity. -->
 <script>window.__hobunjiFurnitureConfigBase = "../../config/furniture-authored/";</script>
 <script src="../../js/furniture-tile-span.js?v=20261114vertical1"></script>
-<script src="../../js/authored-furniture-runtime.js?v=20261129bedrollFootprint1"></script>
+<script src="../../js/authored-furniture-runtime.js?v=20261129bedrollPlacement2"></script>
 <script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
 <script src="../../js/furniture-vessel-runtime.js?v=20261119visualauth4"></script>
-<script src="../../js/interior-furniture-grid.js?v=20261129jailAudit2"></script>
+<script src="../../js/interior-furniture-grid.js?v=20261129bedrollPlacement2"></script>
 <script src="../../js/interior-door-tiles.js?v=20261129jailAudit3"></script>
 <!-- These sidecars require Three.js and the editor's furniture builders above.
      Static order avoids the old map-live-preview injection race and gives
      nested tool pages the same wall/window runtime as the game. -->
 <script src="../../js/wall-ornament-placement.js?v=20261119torchPerch1"></script>
 <script src="../../js/daylight-window-runtime.js?v=20261027hglassB1"></script>
-<script src="../../js/building-interior-wall-ornament-editor.js?v=20261128compositorMaterials2"></script>
+<script src="../../js/building-interior-wall-ornament-editor.js?v=20261129bedrollPlacement2"></script>
 
 <script>
 (function () {
@@ -502,7 +502,7 @@ var CATALOG = [
   // ── Decorative ──────────────────────────────────────────────────────────────
   { key:'basicBedFurniture',      label:'Single Bed',       modelFile:'basicbed_single_refined.glb',   fw:1, fd:2, col:0x8b6540 },
   { key:'doubleBedFurniture',     label:'Double Bed',        modelFile:'basicbed_double_refined.glb',   fw:2, fd:2, col:0x8b6540 },
-  { key:'bedrollFurniture',       label:'Bedroll',           modelFile:'bedroll_folded.glb',            fw:1, fd:1, col:0x6b8c5e },
+  { key:'bedrollFurniture',       label:'Bedroll',           modelFile:'bedroll_folded.glb',            fw:1, fd:2, col:0x6b8c5e },
   { key:'benchFurniture',         label:'Short Bench',       modelFile:'bench_short.glb',               fw:2, fd:1, col:0x7a5c3a },
   { key:'bookshelfFurniture',     label:'Bookshelf',         modelFile:'bookshelf_low.glb',             fw:2, fd:1, col:0x6b4a28 },
   { key:'bucketFurniture',        label:'Tin Bucket',        modelFile:'bucket_tin.glb',                fw:1, fd:1, col:0x888888 },

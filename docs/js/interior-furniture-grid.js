@@ -9,7 +9,7 @@
     incubatorLargeFurniture: [8, 4],
     basicBedFurniture: [1, 2],
     doubleBedFurniture: [2, 2],
-    bedrollFurniture: [1, 1],
+    bedrollFurniture: [1, 2],
     benchFurniture: [2, 1],
     bookshelfFurniture: [2, 1],
     bucketFurniture: [1, 1],

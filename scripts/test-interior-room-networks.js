@@ -67,7 +67,7 @@ assert.equal(Doors.orientation(floorOf(['...', '#D#', '...']), 1, 1).rotationDeg
 
 // ── Layout checks ───────────────────────────────────────────────────────────
 const FOOT = {
-  doubleBedFurniture: [2, 2], basicBedFurniture: [1, 2], bedrollFurniture: [1, 1], wardrobeFurniture: [2, 1], chestFurniture: [1, 1], nightstandFurniture: [1, 1],
+  doubleBedFurniture: [2, 2], basicBedFurniture: [1, 2], bedrollFurniture: [1, 2], wardrobeFurniture: [2, 1], chestFurniture: [1, 1], nightstandFurniture: [1, 1],
   hearthFurniture: [2, 1], benchFurniture: [2, 1], bookshelfFurniture: [2, 1], deskFurniture: [2, 1], dresserFurniture: [2, 1],
   tableLongFurniture: [4, 1], counterFurniture: [3, 1], dryingRackFurniture: [2, 1], rugFurniture: [2, 2],
 };

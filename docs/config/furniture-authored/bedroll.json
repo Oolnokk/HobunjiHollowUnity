@@ -4,7 +4,7 @@
   "sourceSchema": "hobunji_furniture_surface_author.v58",
   "footprint": {
     "w": 1,
-    "d": 1
+    "d": 2
   },
   "parts": [
     {
@@ -20,7 +20,7 @@
         "rz": 0,
         "sx": 0.8,
         "sy": 0.1,
-        "sz": 0.84
+        "sz": 1.76
       },
       "color": "#8b6540",
       "segments": 4,
@@ -61,7 +61,7 @@
       "transform": {
         "x": 0,
         "y": 0.13,
-        "z": -0.36,
+        "z": -0.82,
         "rx": 0,
         "ry": 0,
         "rz": 90,
