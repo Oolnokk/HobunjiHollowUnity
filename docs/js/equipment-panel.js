@@ -1543,6 +1543,7 @@
   function buildEquipmentSlots() {
     const sec = document.getElementById('invEquipSection'); // Rendering must never grant gear or write a save; migration happens at character load.
     if (!sec) return;
+    window.InventoryGearCompactEffects?.captureScrollBeforeRebuild?.(sec); // Save both visible Gear rails before their DOM nodes are removed.
     sec.innerHTML = '';
     const gearInventory = deps.getGearInventory();
     const activeTool = deps.getActiveTool();
