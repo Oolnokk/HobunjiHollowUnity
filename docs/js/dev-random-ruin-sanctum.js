@@ -40,6 +40,7 @@
   const BOSS_TIER = 2;
   const BOSS_HEALTH_MULT = 3;
   const BOSS_WAKE_MS = 1400; // Beat between arriving in the arena and the lich rising.
+  const INTRO_CAMERA_BLEND_SECONDS = .95, INTRO_CAMERA_SWEEP_DEG = 150, INTRO_CAMERA_ZOOM_PERCENT = 112; // Lich-only framing: settle on the left side, then sweep across its front to the right.
   const INTRO_MS = 3600; // The isolated camera and title hold before the boss enters enemy simulation.
   const INTRO_TITLE_DELAY_MS = 850; // Let the existing camera blend toward the lich before revealing its name.
   const INTRO_TURN_DELAY_MS = 230, INTRO_TURN_MS = 720; // The lich starts turned away, then acknowledges the player just as the .95s zoom settles.
@@ -215,7 +216,7 @@
   }
 
   function bossFightMusicActive(){
-    return !!(s?.inSanctum&&!s.leavingSanctum&&!s.bossDefeated&&!s.intro&&Number(s.boss?.health)>0&&!s.boss.dead); // Actual encounter ownership, not aggro or reveal.
+    return !!(s?.inSanctum&&!s.leavingSanctum&&!s.bossDefeated&&Number(s.boss?.health)>0&&!s.boss.dead); // The living encounter owns music from its reveal through combat, not just during hostile simulation.
   }
   function rotateKanthicFires(owner,dt) {
     if(!owner?.inSanctum||owner.context?.theme!=='kanthic'||!owner.arenaFires?.length)return;
@@ -1173,17 +1174,19 @@
     const height = Math.max(1, Number(boss.avatarRef?.modelHeight) || 1.7);
     const x = boss.x / (deps?.TILE || 64), z = boss.y / (deps?.TILE || 64);
     const target = {x,y:floor+Math.max(1,height*.75),z}; // Keep the existing torso-centered reveal rather than drifting toward the player.
-    const startHeight = floor+Math.max(1.55,height*.95); // Preserve the original vertical framing and approach angle, not its custom zoom.
+    const startHeight = floor+Math.max(1.55,height*.95); // Preserve the original vertical framing while tightening the orbit radius.
     const shotId = 'sanctum_boss_reveal', shotKey = 'sanctum-'+owner.encounterRevision; // A fresh blend/orbit clock for every encounter.
     const shot = camera?.createActorOrbitShot?.([{
       id:String(boss.id || 'sanctum-lich'), root:{position:{x,y:floor,z}}, walker:{avatarHeight:height},
       faceWorldPosition:()=>target, // Frozen combat actor: use the original authored world anchor, not the sprite's varying root height.
     }], {
       singleSubject:true,id:shotId,shotKey,
-      startAzimuthDeg:Math.atan2(-4.8,.55)*180/Math.PI, // Retain the original arena-side approach direction; the shared orbit owns distance and zoom.
+      startAzimuthDeg:-90-INTRO_CAMERA_SWEEP_DEG/2, // From the west entrance, negative Z is the left wall; orbit through the front (negative X) to positive Z.
+      speedDegPerSec:INTRO_CAMERA_SWEEP_DEG/(INTRO_MS/1000-INTRO_CAMERA_BLEND_SECONDS),
+      orbitStartDelaySeconds:INTRO_CAMERA_BLEND_SECONDS, zoomPercent:INTRO_CAMERA_ZOOM_PERCENT,
       heightMode:'focusFaceOffset',faceHeightOffset:startHeight-target.y,
-      blendSeconds:.95,horizontalCameraCollision:true,
-    }); // No custom distance, FOV, zoom or speed: inherit the ordinary cutscene orbit defaults.
+      blendSeconds:INTRO_CAMERA_BLEND_SECONDS,horizontalCameraCollision:true,
+    }); // Keep the shared orbit and collision owner; only this encounter customizes the sweep and zoom.
     const cameraRecord = shot && camera?.activate?.(MAP_ID,shot,{reason:'ruin-sanctum-boss-intro'}); // Retain the exact ownership token for cleanup.
     if (!cameraRecord) {
       owner.lastEncounterEvent='camera-unavailable';
