@@ -316,6 +316,7 @@ async function check(){
     assert.equal(state.actor.skeeriFlightPose,'flap','hatch divers must hover, never fold their wings in midair');
     assert(Number.isFinite(state.cooldown),'string identity is not a numeric hatch cooldown');
     assert(Object.isFrozen(state.actor.skeeriPalette),'per-bird appearance is fixed for its lifetime');
+    assert.equal(state.actor.skeeriPalette,ruin.palette,'all spawned sizes use the same palette object');
   }
   const previousPlayer={x:player.x,y:player.y,floor:playerFloorY}; // Restore the real test encounter after forcing a blocked landing.
   const home=circlingBird.home,otherX=home.x+2; // Two tiles off its original room perch, facing a nearby live target.

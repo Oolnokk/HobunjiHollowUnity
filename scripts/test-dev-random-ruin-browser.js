@@ -197,12 +197,21 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       const hit=window.DevRandomRuinTileOccupancy?.solidAt?.(center.x,center.z,.03,center.y);
       if(hit?.tag==='v50-structural-wall')wallCollision.blocked++;
     });
-    return {seed:state.seed,requestedSeed,portals:floor.sides,checked:floor.sides.length*(wall+1),probe,failures,wallCollision};
+    const network=api.getShaftNetworkState(),broods=(network?.hiddenDiscoveries||[]).filter(entry=>entry.babies>0);
+    const controls=api.getInteractionControls().filter(c=>c.kind==='ruinSkeeriNest'); // Real gameplay control registry, not just the room planner.
+    const palette=window.SkeeriRuins.dungeonPalette(state.theme,state.seed);
+    const broodAudit={count:network?.skeeriBroods,diagnosticCount:api.getState().shaftLayerRuntime?.skeeriBroods,
+      controls:controls.length,broods,matched:broods.every(b=>['body','pattern','eyes'].every(k=>b.nestPalette?.[k]===palette[k])),
+      supported:broods.every(b=>{const p=b.nestPosition;return p&&Math.abs((window.DynamicSurfaces.sampleSupport(p.x,p.z,{minY:b.floorY-.1,maxY:b.floorY+.1})?.y??Infinity)-b.floorY)<.1;}),
+      noActionOverride:controls.every(c=>!c.claimAction1&&c.inputAction!=='action1')};
+    return {seed:state.seed,requestedSeed,portals:floor.sides,checked:floor.sides.length*(wall+1),probe,failures,wallCollision,broodAudit};
   });
   assert.deepEqual(cavePortals.failures,[], 'real two-door F2 cave remains physically blocked: '+JSON.stringify(cavePortals));
   assert(cavePortals.wallCollision.rendered>0 && cavePortals.wallCollision.blocked>0,
     'visible V50 entrance masonry must participate in the actual collision-footprint registry: '+JSON.stringify(cavePortals.wallCollision));
 
+  assert(cavePortals.broodAudit.count>=1&&cavePortals.broodAudit.count===cavePortals.broodAudit.controls&&cavePortals.broodAudit.diagnosticCount===cavePortals.broodAudit.count&&cavePortals.broodAudit.matched&&cavePortals.broodAudit.supported&&cavePortals.broodAudit.noActionOverride,'generated cave must have a supported and correctly colored interactive brood: '+JSON.stringify(cavePortals.broodAudit));
+  await page.waitForFunction(()=>{const broods=window.DevRandomRuin.getShaftNetworkState()?.hiddenDiscoveries?.filter(b=>b.babies>0)||[];return broods.length>0&&broods.every(b=>b.nestLoaded===b.babies);},null,{timeout:60000}); // Confirm actual asynchronous hatchling rigs, not only metadata.
   console.log('[F2 portal probe passed]',JSON.stringify({seed:cavePortals.seed,portals:cavePortals.portals,checked:cavePortals.checked}));
 
   // Reproduce the original F2 balcony failure through the ACTUAL game updateMovement loop:

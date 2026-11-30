@@ -478,7 +478,7 @@
           broodCandidates.push({room,parent:activeRoot});
           if(secrets.length<6){ // Optional rewards have a bounded per-ruin footprint; even dense five-floor layouts stay mobile-safe.
             const secret=root.RuinHiddenSecrets?.create?.({room,seed:ruin.seed??plan.options?.seed??0,
-              theme:ruin.theme,ruinTier:ruin.tier??plan.options?.tier,THREE,parent:activeRoot,DynamicSurfaces:DS,
+              theme:ruin.theme,skeeriPalette:options.skeeriPalette,ruinTier:ruin.tier??plan.options?.tier,THREE,parent:activeRoot,DynamicSurfaces:DS,
               mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
               allowBrood:secrets.filter(entry=>entry.babies>0).length<2, // At most two independent hatchling shelves in the entire layered ruin.
               addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange});
@@ -555,11 +555,11 @@
       // Preserve existing optional cache and brood rolls. If none yielded a brood,
       // mount a standalone one in a real supported corner, preferring puzzle rooms.
       if(root.RuinHiddenSecrets?.ensureBrood&&!root.RuinHiddenSecrets.ensureBrood(secrets,broodCandidates,{
-        seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,
+        seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,skeeriPalette:options.skeeriPalette,
         ruinTier:ruin.tier??plan.options?.tier,THREE,DynamicSurfaces:DS,
         mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
         addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange
-      }))root.__farmLog?.('[ruin-secrets] Mandatory Skeeri brood has no supported room corner.','warn');
+      }))throw new Error('Mandatory Skeeri brood has no supported room corner'); // Reject this generation candidate; the interior generator already retries failed shaft mounts.
       broodCandidates.length=0;
       // The flat projection intentionally stays open even where a floor
       // above or below has a closed stone gate. CellGrid3D is the authority

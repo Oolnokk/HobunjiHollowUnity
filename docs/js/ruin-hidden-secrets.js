@@ -333,7 +333,7 @@
       // not overlap the main objective. These are real planebent flying rigs, not eggs.
       const bx=(broodCorner&1)===0?room.x+1.75:room.x+room.w-1.75;
       const bz=(broodCorner&2)===0?room.z+1.2:room.z+room.d-1.2;
-      const palette=root.SkeeriRuins?.dungeonPalette?.(spec.theme,seed)
+      const palette=options.skeeriPalette||root.SkeeriRuins?.dungeonPalette?.(spec.theme,seed)
         ||root.SkeeriRuins?.paletteFor?.(spec.theme,String(Number(seed)>>>0)+':dungeon-skeeri'); // Shared by every size and egg in this dungeon.
       const shelf=box('secret-skeeri-grounded-plinth-'+rec.id,2.15,2.2,1.05,bx,floor+1.1,bz);
       blocker('brood-plinth',bx,bz,2.15,1.05,2.2); // A real solid column under the nest, not a floating slab in a narrow corner.
@@ -367,7 +367,7 @@
         onPress:()=>{
           rec.discovered=true;
           const result=root.SkeeriLivestockRegistration?.collectNestEgg?.({
-            seed,roomId:String(room.id),count:spec.babies,theme:spec.theme,
+            seed,roomId:String(room.id),count:spec.babies,theme:spec.theme,palette:rec.nest.palette,
           });
           if(result?.ok)rec.nest.eggsRemaining=result.remaining;
           options.showToast?.(result?.message||'A hidden brood of planebent Skeeri.',result?.ok===true);
@@ -419,7 +419,7 @@
       if(rec.gate)rec.gate.position.y=rec.gateY+3;
       if(spec.kind==='suspended'&&rec.cover)rec.cover.visible=false;
     }
-    rec.snapshot=()=>({id:rec.id,kind:rec.kind,trigger:rec.kind==='closet'?rec.trigger:rec.suspension,
+    rec.snapshot=()=>({id:rec.id,roomId:rec.roomId,floorY:floor,kind:rec.kind,trigger:rec.kind==='closet'?rec.trigger:rec.suspension,
       tier:rec.tier,unlocked:rec.unlocked,gateProgress:rec.gateProgress,ignitionSource:rec.ignitionSource||null,projectileLinked:rec.linked,fireLinked:!!rec.fireId,
       art:{stone:'carved_smooth.png',mapped:!!root.HobunjiSurfaceStretchUV?.mapMesh,
         cover:rec.icePlacement?.iceLayer?'authored-ice-growth'
@@ -469,7 +469,7 @@
       const brood=create({...options,room,parent,forceBrood:true,allowBrood:true});
       if(brood?.babies>0){secrets.push(brood);return brood;}
     }
-    return null; // A physically invalid map reports a placement failure rather than leaving a floating nest.
+    return null; // The full dungeon generator rejects this candidate and retries, never accepting a nestless ruin.
   }
   return Object.freeze({planForRoom,create,ensureBrood});
 });

@@ -109,10 +109,14 @@ for(let seed=0;seed<100;seed++){
   assert(plan&&plan.babies>=1&&plan.babies<=3&&!plan.kind,'guaranteed brood ignores chance and optional chest dimensions');
 }
 const forcedSecrets=[];
-const forcedOptions={seed:0,theme:'kanthic',THREE,getPlayerY:()=>feetY,getPlayerPosition:()=>player,
+const sharedPalette=Object.freeze({body:'#56506b',pattern:'#555c83',eyes:'#8b35ff'}); // Shared runtime appearance passed unchanged to all hatchling rigs.
+const forcedOptions={seed:0,theme:'kanthic',skeeriPalette:sharedPalette,THREE,getPlayerY:()=>feetY,getPlayerPosition:()=>player,
   addControl:c=>controls.add(c),removeControl:c=>controls.delete(c)}; // Exercise the actual generation fallback with the real secret builder.
 const forced=api.ensureBrood(forcedSecrets,[{room:forcedRoom,parent:new Group()}],forcedOptions);
 assert(forced?.nest&&forced.snapshot().guaranteedBrood);
+assert.equal(forced.nest.palette,sharedPalette);
+assert.equal(forced.snapshot().roomId,forcedRoom.id);
+assert.equal(forced.snapshot().floorY,room.y);
 assert.equal(forcedSecrets.length,1);
 assert.equal(api.ensureBrood(forcedSecrets,[],forcedOptions),forced,'existing broods are not duplicated');
 const goalRoom={...forcedRoom,id:'fallback-goal',kind:'brazier-chamber',challenge:null,x:80};
@@ -131,6 +135,10 @@ assert(retry?.nest,'a blocked preferred corner must not eliminate a guaranteed b
 assert.notEqual(((retry.nest.x<retryRoom.x+retryRoom.w/2?0:1)|(retry.nest.z<retryRoom.z+retryRoom.d/2?0:2)),nominal);
 retry.dispose();
 delete global.DevRandomRuinTileOccupancy;
+const priorSupport=global.DynamicSurfaces.sampleSupport;
+global.DynamicSurfaces.sampleSupport=()=>null;
+assert.equal(api.ensureBrood([],[{room:retryRoom,parent:new Group()}],forcedOptions),null,'a genuinely unsupported map must be rejected rather than mounting a floating brood');
+global.DynamicSurfaces.sampleSupport=priorSupport;
 assert.equal(controls.size,0);
 assert.equal(global.DynamicSurfaces.blockers.size,0);
 const noFloorSeed=found['closet:melody']; // A moving/raised, unreachable plate must be rejected, never painted into the air.

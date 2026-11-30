@@ -109,7 +109,7 @@
     if (validHex(donor.skeeriEyes)) child.skeeriEyes = donor.skeeriEyes;
     return child;
   }
-  function collectNestEgg({seed,roomId,count,theme} = {}) {
+  function collectNestEgg({seed,roomId,count,theme,palette:broodPalette} = {}) {
     const remaining = remainingEggs({seed,roomId,count});
     if (!remaining) return {ok:false,remaining:0,message:'No fertile Skeeri eggs remain in this nest.'};
     if (!deps?.inventory) return {ok:false,remaining,message:'Inventory unavailable.'};
@@ -119,7 +119,8 @@
       return {ok:false,remaining,message:'No room for fertile Skeeri eggs.'};
     const genotype = window.CreatureGenetics?.makeDefaultGenotype?.(KIND);
     if (!genotype?.base) return {ok:false,remaining,message:'Skeeri genetics are not ready.'};
-    const palette = window.SkeeriRuins?.dungeonPalette?.(theme,seed)
+    const palette = (['body','pattern','eyes'].every(key=>validHex(broodPalette?.[key]))?broodPalette:null)
+      || window.SkeeriRuins?.dungeonPalette?.(theme,seed)
       || window.SkeeriRuins?.paletteFor?.(theme,String(Number(seed)>>>0)+':dungeon-skeeri') || {}; // Match every wild size and the displayed hatchlings.
     if (validHex(palette.body)) genotype.base.color = palette.body;
     genotype.sizeClass = 'small'; // Found eggs hatch small; breeding can produce companion-sized variants.
