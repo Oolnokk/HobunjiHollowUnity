@@ -189,7 +189,7 @@ windowStub.Combat.counterShieldData={COUNTER_DAMAGE_MUL:1,COUNTER_RANGE_MUL:1,CO
 windowStub.Combat.meleeAimSolution=()=>({pitch:0});
 windowStub.Combat.meleeHit=()=>false;
 const riposte=vm.runInNewContext(
-  '(()=>{'+section(source,'  function fireBanditCounterRiposte(', '  // "Choose an attack, then judge how close to get"')+
+  '(()=>{'+section(source,'  function namedMasteryScale(', '  function payBanditAttack(')+section(source,'  function fireBanditCounterRiposte(', '  // "Choose an attack, then judge how close to get"')+
   'return fireBanditCounterRiposte;})()',{
     window:windowStub,deps,Math,Number,banditDirectional:()=>true,
     claimBanditAttackTurn:coordinator.acquire,releaseBanditAttackTurn:coordinator.release,

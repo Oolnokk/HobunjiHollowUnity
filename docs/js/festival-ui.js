@@ -117,7 +117,7 @@
     // ControllerUI enters this detail group with scroll:false, so reveal the confirm control before it tries to focus it.
   }
   function open(anchor = system().nearestActivity()) {
-    if (!anchor || !system().atProp(anchor) || !system().festival()) return false;
+    if (!anchor || !system().atProp(anchor) || !system().festival() || system().festival().id === 'hachutukara') return false;
     // A joinable locale begins through the ordinary Action input, without another festival menu.
     // Offerings, masks and gift selection retain their necessary inventory/choice menus.
     if (anchor.festivalLocale && ['dance','duel','story','music','remembrance'].includes(anchor.activity?.type)) {
@@ -231,7 +231,7 @@
       }
     } else if (type === 'gifts' || type === 'sweets') {
       const candidates = type === 'sweets' ? api.residents() : api.getNpcs().filter(npc => !npc.deceased && !npc.dead && !String(npc.homeId || '').includes('deceased') && api.favorHearts(npc.id) >= 3);
-      html = `<p>${type === 'gifts' ? 'Friends with at least three hearts have left high-potency restorative gifts for you. Collect each friend’s gift once this festival.' : 'Each townsfolk has one animal-shaped sweet for you this festival. Eat it through your normal inventory food action.'}</p><div class="festival-options">${candidates.map(npc => button(`${npc.name || npc.displayName || npc.id}${api.claimed(`${type === 'gifts' ? 'gift' : 'sweet'}:${npc.id}`) ? ' · collected' : ''}`, 'perform', api.claimed(`${type === 'gifts' ? 'gift' : 'sweet'}:${npc.id}`), `data-npc-id="${esc(npc.id)}"`)).join('') || '<p>No eligible friends yet. Build Favor through conversation and gifts.</p>'}</div>`;
+      html = `<p>${type === 'gifts' ? 'Friends with at least three hearts have left high-potency restorative gifts for you. Collect each friend’s gift once this festival.' : 'Each townsfolk has three potent animal-shaped sweets for you this year. Each lasts 24 in-game hours; save them for difficult days. Eat through the normal inventory food action.'}</p><div class="festival-options">${candidates.map(npc => button(`${npc.name || npc.displayName || npc.id}${api.claimed(`${type === 'gifts' ? 'gift' : 'sweet'}:${npc.id}`) ? ' · collected' : ''}`, 'perform', api.claimed(`${type === 'gifts' ? 'gift' : 'sweet'}:${npc.id}`), `data-npc-id="${esc(npc.id)}"`)).join('') || '<p>No eligible friends yet. Build Favor through conversation and gifts.</p>'}</div>`;
     } else if (type === 'masks') {
       html = '<p>Choose one free animal mask. It is ordinary wearable clothing and stays yours after the festival.</p><div class="festival-options">' + api.MASKS.map(mask => button(mask, 'perform', api.claimed('mask'), `data-mask="${esc(mask)}"`)).join('') + '</div>';
     } else if (type === 'remembrance') {
@@ -290,7 +290,7 @@
       if (eventId !== `${system().year()}:${system().festival()?.id}` || !system().festivalHours?.()) close();
       return;
     }
-    if (prop && (!system().atProp(prop) || eventId !== `${system().year()}:${system().festival()?.id}`)) close();
+    if (prop && (!system().atProp(prop) || system().hachutukaraOpen?.() === false || eventId !== `${system().year()}:${system().festival()?.id}`)) close();
   }
   window.FestivalUI = { open, openFeast, close, update, isOpen: () => !!prop || feastInspectIndex !== null,
     diagnostics: () => ({ ...offeringUiDebug, selectedKey:selection.key || null, hasGenotypeSelection:typeof selection.variant==='string' }) };

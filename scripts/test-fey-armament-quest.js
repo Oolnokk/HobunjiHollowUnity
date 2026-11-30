@@ -24,7 +24,9 @@ class Element {
     if (this.tagName === 'select' && child.selected) this.value = child.value;
     return child;
   }
-  addEventListener(event, fn) { this.listeners[event] = fn; }
+  setAttribute(name, value) { (this.attributes ||= {})[name] = value; }
+  addEventListener(event, fn) { (this.listeners[event] ||= []).push(fn); }
+  dispatch(event) { for (const fn of this.listeners[event] || []) fn(); }
 }
 
 const list = new Element();
@@ -70,6 +72,11 @@ const enchantments = {
   getWeaponImmundanity: () => 0,
   getEnchantmentPowerMultiplier: () => 1,
   getMasteryPowerMultiplier: () => 1,
+  appliedEffectSummary: (_key,id) => `Applied effect for ${id}`,
+  previewSelection(_key,id) {
+    if (!this.DEFINITIONS[id]) return null;
+    return { id, rank: 1, immundanity: id === 'hroFlame' ? 1 : 0, enchantmentPower: id === 'hroFlame' ? 1.1 : 1, masteryPower: id === 'hroFlame' ? .9 : 1, summary: id === 'hroFlame' ? '+3.85 Burning Health' : '+9 Illusory Stamina' };
+  },
   logEvent() {},
 };
 const window = {
@@ -202,8 +209,20 @@ assert(itemsAfterQuest.some(el => el.textContent === 'Pretend to unbind (320g)')
 const basePick = itemsAfterQuest.find(el => el.tagName === 'select' && el.children.some(o => o.value === 'feyMist'));
 assert(basePick, 'learned Fey Base enchantment becomes selectable');
 basePick.value = 'feyMist';
-basePick.listeners.change();
+const beforePreviewGold = inventory.gold, beforePreviewGear = JSON.stringify(gear), beforePreviewSaves = txSaves;
+basePick.dispatch('change');
+assert(itemsAfterQuest.some(el => el.textContent.includes('Fey Mist Lv 1') && el.textContent.includes('+9 Illusory Stamina')), 'selected Fey preview refreshes alongside its price');
 assert(itemsAfterQuest.some(el => el.textContent === 'Pretend to enchant (900g)'), 'Fey selected enchantment updates the button label and price');
+basePick.value = 'hroFlame';
+basePick.dispatch('change');
+assert(itemsAfterQuest.some(el => el.textContent.includes('+3.85 Burning Health') && el.textContent.includes('Immundanity 1')), 'planar selection replaces the Fey preview and projected alignment');
+assert(itemsAfterQuest.some(el => el.textContent === 'Apply (450g)'), 'planar selection restores standard fee');
+basePick.value = '';
+basePick.dispatch('change');
+assert(!itemsAfterQuest.some(el => el.textContent.includes('+3.85 Burning Health')), 'cleared selection clears the preview');
+assert.equal(inventory.gold,beforePreviewGold);
+assert.equal(JSON.stringify(gear),beforePreviewGear);
+assert.equal(txSaves,beforePreviewSaves);
 
 const beforeUnbind = inventory.gold;
 const unbound = relics.unbind(key);

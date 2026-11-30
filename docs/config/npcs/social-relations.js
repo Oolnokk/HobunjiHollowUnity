@@ -87,6 +87,13 @@
     { type: 'friend', members: ['namui_u_hakaru', 'father_hunundi_hodu'] },
     { type: 'friend', members: ['takua_ao_hakaru', 'father_hunundi_hodu'] },
     { type: 'friend', members: ['namui_u_hakaru', 'sloomi'] },
+    { type: 'friend', members: ['namui_u_hakaru', 'nashka_khibu'] },
+    { type: 'friend', members: ['sloomi', 'nashka_khibu'] },
+    { type: 'friend', members: ['aliri_ginju', 'tooth_hatayap'] },
+    { type: 'friend', members: ['aliri_ginju', 'foroji_funji'] },
+    { type: 'friend', members: ['tooth_hatayap', 'foroji_funji'] },
+    { type: 'friend', members: ['takua_ao_hakaru', 'oddclaw_unumanuk'] },
+    { type: 'friend', members: ['takua_ao_hakaru', 'spearhead_unumanuk'] },
   ]);
 
   const DEFAULT_NPC_SEAT_PREFERENCES = Object.freeze({

@@ -143,7 +143,7 @@
       if (session !== starting) return false;
       walker.transferToArea(practiceArea(), quest.practice ? { c: quest.practice.c - 2.5, r: quest.practice.r + 1.5 } : { c: 8, r: 14 });
       walker.pause = Infinity;
-      const target = await deps.spawnTarget(quest.practice); // Oddclaw remains present throughout the sequential lesson.
+      const target = await deps.spawnTarget(quest.practice, quest.opponentNpcId); // Oddclaw remains present throughout the sequential lesson.
       if (session !== starting || deps.getArea() !== practiceArea()) {
         if (target) deps.removeTarget(target);
         if (session === starting) await leave(false);

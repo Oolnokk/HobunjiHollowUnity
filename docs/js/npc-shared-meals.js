@@ -68,7 +68,9 @@
   function waitTarget(state) {
     return choose(queues,state) || stagingSpot(state) || state.wait; // Full queues overflow onto clear ground by the buffet; the NPC's own position is the last resort.
   }
-  function goBuffet(state, now) { // Everyone walks to the buffet's queue first; the service points are reserved only once the guest is actually there.
+  function goBuffet(state, now) {
+    if (deps.mealsEnabled?.() === false) return goOther(state,now); // No fake bowl queues at non-feast celebrations.
+    // Everyone walks to the buffet's queue first; the service points are reserved only once the guest is actually there.
     state.hasBowl = false; state.hasMeal = false; state.readyAt = null; release(state);
     setPhase(state,'queue',waitTarget(state),now);
   }
@@ -144,7 +146,7 @@
     const NFD = dancing(), spouse = spouseState(state);
     const spouseAvailable = !!spouse && spouse.phase !== 'musician' && !(spouse.partnerId && spouse.partnerId !== state.id);
     const decision = NFD ? NFD.decide(state.rec,{
-      helpings:state.helpings, songs:state.songs, minutesSinceMeal:now-state.lastMealAt, musicOn, floorOpen:floorOpen(state),
+      mealsEnabled:deps.mealsEnabled?.() !== false, helpings:state.helpings, songs:state.songs, minutesSinceMeal:now-state.lastMealAt, musicOn, floorOpen:floorOpen(state),
       spouseAvailable, spouseWaiting:!!spouse && spouse.phase === 'dance-wait', partnerCount:eligiblePartners(state), ...extra,
       drunk:deps.drunkFraction?.(state.id)||0, cupSwigs:state.cupSwigs, cupEmptied:state.drinks>0 && state.cupSwigs===0, minutesSinceDrink:now-state.thirstSince, kegOpen:kegs.some(target => !occupied(target,state.id)),
     },random) : { action:'seconds' };

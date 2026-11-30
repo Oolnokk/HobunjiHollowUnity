@@ -32,7 +32,7 @@
   }
   function update() {
     const festival = deps?.festival?.(); // Missing or suspended festivals must never take over ordinary schedules.
-    if (!festival || (festival.id === 'gorkunash' || festival.id === 'five_blossoms') || !deps?.active?.()) {
+    if (!festival || (festival.id === 'gorkunash' || festival.id === 'five_blossoms' || festival.id === 'hachutukara') || !deps?.active?.()) {
       if (phaseKey) clear();
       return;
     }

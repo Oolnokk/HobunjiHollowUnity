@@ -417,7 +417,7 @@ head scale drives. `character-dimensions.js` accounts for it.
 
 ### Enchantment formula research
 
-Garanki studies a bound weapon when unbinding/re-registering it. Every enchantment has five distinct formulas; the number discovered determines its available level (I–V), independent of discovery order. Reapplying a learned enchantment upgrades that weapon to the highest known level using the normal service fee. Flourish-slot permissions remain independently learned. Level I retains the original effect and each additional level adds 25% numerical benefit (up to 2× at V); self-costs and planar alignment counts do not increase. Legacy saves and bound keys retain level/formula I.
+Garanki studies a bound weapon when unbinding/re-registering it. Every enchantment has five distinct formulas; the number discovered determines its available level (I–V), independent of discovery order. Reapplying a learned enchantment upgrades that weapon to the highest known level using the normal service fee. Flourish-slot permissions remain independently learned. Level I retains the original effect. Affliction buildup, enhanced resource grants and Sicced companion power gain 50% of their Level I magnitude per additional level (1×, 1.5×, 2×, 2.5×, 3×); Spirit Heal, Living Gust and False Bearing retain 25% per level (up to 2× at V). Self-costs, affliction rules, trigger probabilities (except False Bearing's existing rank scaling) and planar alignment counts do not increase. Legacy saves and bound keys retain level/formula I.
 
 Formula roll per enchantment on a recovered weapon:
 - Bandit captains: I or II for every non-Fey enchantment; II chance 10%, 25%, 40%, 55% at 5–8 stars.

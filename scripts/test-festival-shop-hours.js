@@ -63,7 +63,8 @@ delete currentFestival.gatheringHours;
 assert.equal(festival.gatheringHoursLabel(),'15:00–01:00','default overnight hours keep their existing display');
 for (const definition of window.FestivalCalendar.festivals) {
   civilDay=window.FestivalCalendar.ordinal(definition.month,definition.day);
-  for (const [time,closed] of [[14.999,false],[15,true],[23.999,true],[0,true],[.999,true],[1,false]]) {
+  const boundaries = definition.id==='hachutukara' ? [[16.999,false],[17,true],[21.999,true],[22,false],[23.999,false],[0,false]] : [[14.999,false],[15,true],[23.999,true],[0,true],[.999,true],[1,false]];
+  for (const [time,closed] of boundaries) {
     hour=time; assert.equal(festival.shopsClosedFor(smith),closed,`${definition.id} at ${time}`);
   }
   civilDay+=7; hour=16;

@@ -557,6 +557,20 @@
     return el;
   }
 
+  function selectionPreview(es, key, slot, pick) {
+    const el = note(''); // Full-width, persistent text below the controls rather than a hover-only tooltip.
+    el.style.whiteSpace = 'pre-line';
+    el.style.overflowWrap = 'anywhere';
+    el.setAttribute('aria-live','polite');
+    const update = () => {
+      const proposed = es?.previewSelection?.(key,pick.value,slot);
+      el.textContent = proposed ? `${proposed.isChange === false ? 'Currently applied' : 'Before applying'} — ${es.DEFINITIONS[proposed.id].displayName} Lv ${proposed.rank}\n${proposed.summary}\nResulting weapon: Immundanity ${proposed.immundanity} · Enchantment power ×${proposed.enchantmentPower.toFixed(2)} · Mastery effects ×${proposed.masteryPower.toFixed(2)}${isFeyEnchantment(proposed.id) ? '\nFey effects ignore the Immundanity power bonus.' : ''}\nNominal amounts before target resistance, resource caps and rounding.\n${es.DEFINITIONS[proposed.id].description}` : 'Choose a learned enchantment to see its effect.';
+    };
+    pick.addEventListener('change',update);
+    update();
+    return el;
+  }
+
   function flourishTriggerLabel(slotId, weaponKey) {
     const loadout = window.Combat?.loadout;
     const abilityId = weaponKey === window.Combat?.deps?.currentWeaponKey?.() ? loadout?.getSlot?.(slotId) : null;
@@ -642,13 +656,20 @@
         .concat(unlocked.base.filter(id => id === current || !state.base.includes(id)).map(id => ({ value: id, label: `${defs[id].icon || ''} ${defs[id].displayName} · Lv ${es.formulaLevel?.(id)||1} · ${defs[id].alignment}` })));
       const pick = select(options, current);
       const apply = button('Apply', () => pick.value && applyBase(selectedWeaponKey, i, pick.value), !window.ArtifactCollection?.unlocked?.('base') || (window.DelversGuild && !window.DelversGuild.canEnchant()) || !unlocked.base.length); // Label reflects the currently selected Fey/planar origin.
-      const updateApplyLabel = () => { const upgrade=pick.value===current && (es.formulaLevel?.(current)||1)>(es.appliedLevel?.(selectedWeaponKey,current)||1); apply.textContent = `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_BASE_PRICE, isFeyEnchantment(pick.value))}g)`; };
+      const serviceBlocked = apply.disabled; // Preserve the collection and license gates when the selected option changes.
+      const updateApplyLabel = () => {
+        const sameSelection = !!pick.value && pick.value === current;
+        const upgrade = sameSelection && (es.formulaLevel?.(current)||1) > (es.appliedLevel?.(selectedWeaponKey,current)||1);
+        apply.disabled = serviceBlocked || !pick.value || (sameSelection && !upgrade);
+        apply.textContent = sameSelection && !upgrade ? 'Already applied' : `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_BASE_PRICE, isFeyEnchantment(pick.value))}g)`;
+      };
       pick.addEventListener('change', updateApplyLabel);
       updateApplyLabel();
       const controls = [pick, apply];
       if (current) controls.push(button(`${isFeyEnchantment(current) ? 'Pretend to remove' : 'Remove'} (${feyServicePrice(TUNING.REMOVE_PRICE, isFeyEnchantment(current))}g)`, () => clearSlot(selectedWeaponKey, 'base', i), !window.ArtifactCollection?.unlocked?.('remove') || (window.DelversGuild && !window.DelversGuild.isMember())));
       list.appendChild(row('✦', `Base Enchantment ${i + 1}`,
-        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current)||1} (${defs[current].alignment}) — ${defs[current].description}` : 'Empty. Applies to every qualifying hit.'), controls));
+        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current)||1} (${defs[current].alignment}) — ${es.appliedEffectSummary(selectedWeaponKey,current)}` : 'Empty. Applies to every qualifying hit.'), controls));
+      list.appendChild(selectionPreview(es,selectedWeaponKey,i,pick));
     }
 
     for (const slotId of slotIds()) {
@@ -658,13 +679,20 @@
       const pick = select(options, current);
       const any = options.length > 1;
       const apply = button('Apply', () => pick.value && applyFlourish(selectedWeaponKey, slotId, pick.value), !window.ArtifactCollection?.unlocked?.('flourish') || (window.DelversGuild && !window.DelversGuild.canEnchant()) || !any); // Fey Flourishes use the same doubled fee and pretend label as Base magic.
-      const updateApplyLabel = () => { const upgrade=pick.value===current && (es.formulaLevel?.(current)||1)>(es.appliedLevel?.(selectedWeaponKey,current,slotId)||1); apply.textContent = `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_FLOURISH_PRICE, isFeyEnchantment(pick.value))}g)`; };
+      const serviceBlocked = apply.disabled; // Preserve the collection and license gates when the selected option changes.
+      const updateApplyLabel = () => {
+        const sameSelection = !!pick.value && pick.value === current;
+        const upgrade = sameSelection && (es.formulaLevel?.(current)||1) > (es.appliedLevel?.(selectedWeaponKey,current,slotId)||1);
+        apply.disabled = serviceBlocked || !pick.value || (sameSelection && !upgrade);
+        apply.textContent = sameSelection && !upgrade ? 'Already applied' : `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_FLOURISH_PRICE, isFeyEnchantment(pick.value))}g)`;
+      };
       pick.addEventListener('change', updateApplyLabel);
       updateApplyLabel();
       const controls = [pick, apply];
       if (current) controls.push(button(`${isFeyEnchantment(current) ? 'Pretend to remove' : 'Remove'} (${feyServicePrice(TUNING.REMOVE_PRICE, isFeyEnchantment(current))}g)`, () => clearSlot(selectedWeaponKey, 'flourish', slotId), !window.ArtifactCollection?.unlocked?.('remove') || (window.DelversGuild && !window.DelversGuild.isMember())));
       list.appendChild(row('❋', `${esc(flourishTriggerLabel(slotId, selectedWeaponKey))} Flourish`,
-        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current,slotId)||1} (${defs[current].alignment}) — ${defs[current].description}` : any ? 'Empty.' : `Garanki has not learned any Flourish for ${slotId.toUpperCase()} yet.`), controls));
+        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current,slotId)||1} (${defs[current].alignment}) — ${es.appliedEffectSummary(selectedWeaponKey,current,slotId)}` : any ? 'Empty.' : `Garanki has not learned any Flourish for ${slotId.toUpperCase()} yet.`), controls));
+      list.appendChild(selectionPreview(es,selectedWeaponKey,slotId,pick));
     }
 
     list.appendChild(heading('What Garanki has learned'));
@@ -683,7 +711,7 @@
       bound: boundRelicsInInventory().map(entry => ({ key: entry.key, shape: entry.shape, origin: entry.origin, enchantments: entry.enchantments, price: unbindPrice(entry.enchantments, entry.origin) })),
       boundCaptains: window.BanditCaptainArmaments?.boundWeaponsInInventory?.() || [], // Mobile diagnostics include pending registrations.
       unbound: Object.keys(gear()?.harlyaoRelics || {}),
-      latestChange: 'Bound weapons carry source-specific enchantment formulas. Garanki combines distinct discoveries into levels I–V; applied levels persist per weapon and Flourish slot.',
+      latestChange: 'Enchanting previews show ranked amounts and projected Immundanity before spending gold; applied amounts appear in Loadout.',
       unlocks: ES()?.unlockedOptions?.() || null,
       formulas: Object.fromEntries(Object.keys(ES()?.DEFINITIONS||{}).map(id=>[id,ES()?.formulaIds?.(id)||[]])), // Mobile research diagnostics.
       collection: window.ArtifactCollection?.debugSnapshot?.() || null,

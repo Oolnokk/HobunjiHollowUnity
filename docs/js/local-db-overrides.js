@@ -700,6 +700,10 @@
     const merged = JSON.parse(JSON.stringify(npcDatabase)); // Used as a non-mutating NPC database copy for composed runtime schedules.
     const removedNpcIds = new Set(scheduleOverrides.removeNpcIds || []); // Used to remove authoritative deceased/invalid records before any schedule logic can spawn them.
     if (removedNpcIds.size) merged.npcs = merged.npcs.filter(npc => !removedNpcIds.has(npc.id));
+    for (const override of scheduleOverrides.personalityOverrides || []) {
+      const npc = merged.npcs.find(entry => entry?.id === override?.npcId); // Composes the explicit personality axes without rewriting unrelated NPC data.
+      if (npc && override.personality) npc.personality = { ...npc.personality, ...override.personality };
+    }
     for (const redirect of scheduleOverrides.stationRedirects || []) _applyStationRedirect(merged, redirect);
     for (const redirect of scheduleOverrides.positionRedirects || []) _applyPositionRedirect(merged, redirect);
     for (const redirect of scheduleOverrides.ruleRedirects || []) _applyScheduleRuleRedirect(merged, redirect);

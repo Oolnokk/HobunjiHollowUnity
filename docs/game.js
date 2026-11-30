@@ -404,6 +404,7 @@
           return;
         }
 
+        if (dialogueOpen && _dialogueWalker === walker) window.FestivalSystem?.greetHachutukara?.(walker); // Ordinary Talk awards candy; synthetic choices never do.
         // Content/priority/merchant selection is feature-owned; this function keeps staging and camera duties.
         if (window.NpcDialogueEntryRouter?.route) await window.NpcDialogueEntryRouter.route(rec, walker);
         else window.DialogueContent?.beginNpcConversation(rec);
@@ -5603,6 +5604,8 @@
       }
 
       function despawnCreature(c) {
+        window.NpcCombatProfiles?.detach(c);
+        if (c?.trainingWalker) { c.trainingWalker.combatTutorialSuspended=false; c.trainingWalker.root.visible=c.trainingWalkerVisible; c.trainingWalker=null; } // Release civilian ownership even on zone cleanup.
         if (c?.maskboundTroop === 'headtaker') window.MaskboundHeadtaker?.cancel?.(c, 'despawn'); // Release the player's neck/input lock before removing this attacker and its visual rig.
         clearKnockbackLedgeMotion(c);
         window.AnimalVocalizations?.releaseCreature?.(c); // Drops the scheduler's strong tracking-set reference; without this every despawned wild animal (and its whole rig object graph) stayed reachable forever.
@@ -13647,7 +13650,7 @@
       // (the walker's only LOD gate before this) left every NPC on the far
       // side of a large area paying full gait/wander cost for no reason.
       const NPC_LOD_NEAR_TILES = 24; // Nearer wake boundary so a walker doesn't flicker in and out of the cheap tier at one exact distance.
-      // Opt-in coarse ticking of off-area walkers now lives in js/offarea-npc-tick.js (window.OffAreaNpcTick).
+      // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
       window.RemotePlayerAvatar.init({
         TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceY,
@@ -13655,11 +13658,49 @@
         getActiveScene: () => window.GridTileAccessors.getActiveScene(),
         getLocalProfile: () => window.EquipmentPanel?.applyGearClothingToPlayerData?.(_playerData || window.__hobunjiPlayerProfile) || null,
       });
-      window.OffAreaNpcTick.init({ getCurrentArea: () => currentArea, isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive });
+      window.OffAreaNpcTick.init({
+        getCurrentArea: () => currentArea,
+        isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive,
+        resolveLogicalTarget: rec => window.NpcScheduling.resolveNpcScheduleTarget(rec, { logical: true }),
+        relocateLogical: (w, target, landing) => {
+          const area = normalizeNpcArea(target.area); // Unseen source actors use logical targets; visible arrivals use the real entry tile.
+          if (!w.root?.position || !Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
+          w._exitSpot = null; w._entrySpot = null; w._exitToArea = null;
+          if (w.area !== area) w.transferToArea(area, landing);
+          if (w.area !== area) return false;
+          const tile = window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
+          w.resetRouteState?.();
+          if (w._bedLieActive) {
+            window.BedLiePose?.releaseNpc?.(w);
+            w._npcCharacterRigRoot?.position?.set?.(0,0,0);
+            w._npcCharacterRigRoot?.quaternion?.identity?.();
+            w._bedLieActive = false;
+          }
+          w._bedLieSurface = null;
+          w._seatedStationKey = null;
+          w.root.position.set(tile.c + .5, npcSurfaceY(area,tile.c,tile.r), tile.r + .5);
+          w._legsPrevX = w.root.position.x; w._legsPrevZ = w.root.position.z; w._moveSpeedTiles = 0;
+          w.currentScheduleTarget = target;
+          window.FurnitureTableSystem?.setSeatTarget(w.rec.id,target);
+          return true;
+        },
+      });
       const NPC_OFF_AREA_LEGS_INTERVAL_S = 0.5; // Off-area walkers' procedural legs only settle their resting pose at this cadence.
       const NPC_LOD_FAR_TILES = 28;
 
+      const npcFloorSeatTransforms = new WeakMap(); // Ground-seat collision and surface checks are reused for the existing schedule-decision lease.
       function npcSeatTransformForTarget(target) {
+        if (target?.pose === 'sit' && (target.floorSeat || (!target.furnitureKey && !target.furnitureId && target.area))) {
+          if (!Number.isFinite(target.c) || !Number.isFinite(target.r)) return null;
+          if (npcFloorSeatTransforms.has(target)) return npcFloorSeatTransforms.get(target);
+          const valid = window.NpcPathfinding.isNpcTileWalkable(target.area,target.c,target.r);
+          const floorY = valid ? npcSurfaceY(target.area,target.c,target.r) : 0; // Ground-wide virtual seat feeds the existing humanoid hip and leg solver.
+          const transform = valid ? {x:target.c+.5,z:target.r+.5,y:0,worldY:floorY,
+            facingRad:Math.PI/2-THREE.MathUtils.degToRad(target.rotY||0),
+            normalDeg:{x:0,z:0},footprintHalfDepth:1000,anchorZ:0} : null;
+          npcFloorSeatTransforms.set(target,transform);
+          return transform;
+        }
         if (target?.pose !== 'sit' || !target.furnitureKey) return null;
         const def = DECORATIVE_FURNITURE_DEFS[target.furnitureKey];
         if (!def?.sit) return null;
@@ -14689,13 +14730,18 @@
             if (w.combatTutorialSuspended) { w.root.visible = false; continue; } // Oddclaw's combat rig temporarily owns his presence.
             if (window.FestivalWheelDanceRuntime?.isPartner?.(w)) continue; // Paired dance owns this avatar's visual transform and temporarily suspends only its walker AI.
             if (w._npcUpdateError?.retryAt > npcUpdateNowMs) continue;
-            const walkerDt = window.OffAreaNpcTick.step(w, dt); // Off-area walkers get a coarse, accumulated dt (opt-in); null skips this frame.
-            if (walkerDt === null) continue;
             try {
+              if (window.OffAreaNpcTick.logicalStep(w)) {
+                if (w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
+                continue; // Unseen ordinary residents resolve a location, never simulate locomotion or procedural pose every frame.
+              }
+              const walkerDt = window.OffAreaNpcTick.step(w, dt); // Exceptional actors retain the existing simulation path.
+              if (walkerDt === null) continue;
               const oldHeadX = w.root?.position?.x, oldHeadZ = w.root?.position?.z; // Real travel this frame drives the head target, not a stale requested speed.
               const oldHeadArea = w.area; // Area transfers must never be mistaken for extreme one-frame movement.
               w.update(walkerDt);
               if (npcWalkers[i] === w) {
+                if (w.currentScheduleTarget?.weekendClique || w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
                 if (!w._familyBabyFollowing) window.BedLiePose?.syncNpc?.(w, w.currentScheduleTarget, walkerDt, w._bedLieSurface); // Humanoid NPCs use real schedule-driven lie/stand poses.
                 npcMovementHeadLookOptions.currentArea = currentArea;
                 npcMovementHeadLookOptions.hasScriptedGaze = cutscenePreviewActive
@@ -32372,6 +32418,48 @@
         save: saveMemberWorldData,
         getPlayerTile: () => ({ c: player.x / TILE, r: player.y / TILE }), // Feet position in the same tile units as HousePieces door tiles.
       });
+      async function spawnNamedSparringTarget(practice, profileId = null) {
+          const npcId = profileId || 'oddclaw_unumanuk'; // Ordinary tutorials keep their original training configuration.
+          const walker = npcWalkers.find(w => w.rec?.id === npcId); // Preserve the named NPC's live wardrobe and ordinary schedule.
+          let record = walker?.rec || scheduledNpcRecords.get(npcId); // Fall back to the same authored database if his scheduled walker is not loaded yet.
+          if (!record) {
+            const database = window.LocalDBOverrides ? await window.LocalDBOverrides.loadDatabase('npcDatabase') : await fetch('config/npcs/hobunji-starter-npc-database.json').then(response => response.json()); // Honors local NPC edits like the normal spawn path.
+            record = database.npcs?.find(npc => npc.id === npcId);
+          }
+          if (!record?.appearance || record.dead || record.deceased || String(record.role||'').includes('deceased') || walker?.combatTutorialSuspended) throw new Error('NPC unavailable for combat: '+npcId);
+          const profile = profileId ? window.NpcCombatProfiles.resolve(record, TOOL_ITEM_DEFS) : null; // Validate before allocating a hostile rig.
+          if (profileId && !profile) throw new Error('NPC combat is not enabled: '+npcId);
+          const config = await window.BanditCombat.loadGangConfig(); // Reuses the shared humanoid renderer, hands, weapon poses and attack executor.
+          const target = await window.BanditCombat.makeEntity(config, 'grunt', 0, (practice?.c ?? 10.5) * TILE, (practice?.r ?? 11.5) * TILE, {
+            zoneId: practice?.area || 'map_i_watchhouse_arena',
+            rosterOverride: structuredClone(record),
+            ...(profile ? {npcCombatProfile:profile, enemyLoadoutKind:'named-npc:'+npcId,preserveRoster:true,disableCombatClass:true} : {}),
+            enemyClass: 'sparring-partner',
+            defOverride: profile ? {label:record.name || npcId,weaponKey:profile.weaponKey,attackTag:profile.attackTag,rangedWeaponKey:null,maxHealth:10000,lootPool:null,leashRangePx:TILE*30} : { label: 'Oddclaw', weaponKey: 'fishingspear', attackTag: 'sharp', rangedWeaponKey: null, maxHealth: 10000, attackDamage: 2, attackCooldownS: 2,
+              banditAbilityLoadout: { tap1: 'pokeCombo', tap2: null, hold1: null, hold2: null }, lootPool: null, leashRangePx: TILE * 30 },
+            extra: { combatTutorialTarget: true, combatTutorialHostile: false, npcId, name: profile ? (record.name || npcId) : 'Oddclaw', combatRoleLabel: 'Sparring Partner' },
+          });
+          if (!target) return null;
+          // Resolve again after the async build in case the ordinary NPC finished spawning meanwhile.
+          target.trainingWalker = npcWalkers.find(w => w.rec?.id === npcId) || null;
+          if (target.trainingWalker?.combatTutorialSuspended) { target.trainingWalker=null; despawnCreature(target); return null; }
+          if (target.trainingWalker) {
+            target.trainingWalkerVisible = target.trainingWalker.root.visible;
+            target.trainingWalker.combatTutorialSuspended = true;
+            target.trainingWalker.root.visible = false;
+          }
+          hostileObjects.add(target);
+          return target;
+      }
+      function removeSparringTarget(target) {
+          target._banditAction?.cancel(); target._banditAction = null;
+          window.RangedWeapons?.cancelBanditAction?.(target);
+          window.Combat?.telegraph?.cancel(target);
+          window.Combat?.animalAttacks?.cancel(target);
+          hostileObjects.delete(target);
+          despawnCreature(target);
+      }
+      window.NpcCombatProfiles?.init({spawnTarget:spawnNamedSparringTarget,removeTarget:removeSparringTarget,getArea:()=>currentArea});
       window.CombatTutorial?.init?.({
         getQuestProgress: () => window.QuestProgressStore.snapshot(),
         save: saveMemberWorldData,
@@ -32433,50 +32521,12 @@
           rebuildToolMeshes();
           setActiveTool(slot, { silent: true });
         },
-        spawnTarget: async practice => {
-          const walker = npcWalkers.find(w => w.rec?.id === 'oddclaw_unumanuk'); // Preserve the named NPC's live wardrobe and ordinary schedule.
-          let record = walker?.rec || scheduledNpcRecords.get('oddclaw_unumanuk'); // Fall back to the same authored database if his scheduled walker is not loaded yet.
-          if (!record) {
-            const database = window.LocalDBOverrides ? await window.LocalDBOverrides.loadDatabase('npcDatabase') : await fetch('config/npcs/hobunji-starter-npc-database.json').then(response => response.json()); // Honors local NPC edits like the normal spawn path.
-            record = database.npcs?.find(npc => npc.id === 'oddclaw_unumanuk');
-          }
-          if (!record?.appearance) throw new Error('Oddclaw’s appearance is unavailable.');
-          const config = await window.BanditCombat.loadGangConfig(); // Reuses the shared humanoid renderer, hands, weapon poses and attack executor.
-          const target = await window.BanditCombat.makeEntity(config, 'grunt', 0, (practice?.c ?? 10.5) * TILE, (practice?.r ?? 11.5) * TILE, {
-            zoneId: practice?.area || 'map_i_watchhouse_arena',
-            rosterOverride: structuredClone(record),
-            enemyClass: 'sparring-partner',
-            defOverride: { label: 'Oddclaw', weaponKey: 'fishingspear', attackTag: 'sharp', rangedWeaponKey: null, maxHealth: 10000, attackDamage: 2, attackCooldownS: 2,
-              banditAbilityLoadout: { tap1: 'pokeCombo', tap2: null, hold1: null, hold2: null }, lootPool: null, leashRangePx: TILE * 30 },
-            extra: { combatTutorialTarget: true, combatTutorialHostile: false, npcId: 'oddclaw_unumanuk', name: 'Oddclaw', combatRoleLabel: 'Sparring Partner' },
-          });
-          if (!target) return null;
-          // Resolve again after the async build in case the ordinary NPC finished spawning meanwhile.
-          target.trainingWalker = npcWalkers.find(w => w.rec?.id === 'oddclaw_unumanuk') || null;
-          if (target.trainingWalker) {
-            target.trainingWalkerVisible = target.trainingWalker.root.visible;
-            target.trainingWalker.combatTutorialSuspended = true;
-            target.trainingWalker.root.visible = false;
-          }
-          hostileObjects.add(target);
-          return target;
-        },
+        spawnTarget: (practice, npcId) => npcId ? window.NpcCombatProfiles.spawn(npcId,practice) : spawnNamedSparringTarget(practice),
         // Oddclaw's pause/reset/per-frame lesson conditions now live in js/combat/combat-tutorial-partner.js
         pauseTarget: window.CombatTutorialPartner?.pause,
         resetTarget: window.CombatTutorialPartner?.reset,
         maintainTarget: window.CombatTutorialPartner?.maintain,
-        removeTarget: target => {
-          target._banditAction?.cancel(); target._banditAction = null;
-          window.RangedWeapons?.cancelBanditAction?.(target);
-          if (target.trainingWalker) {
-            target.trainingWalker.combatTutorialSuspended = false;
-            target.trainingWalker.root.visible = target.trainingWalkerVisible;
-          }
-          window.Combat?.telegraph?.cancel(target);
-          window.Combat?.animalAttacks?.cancel(target);
-          hostileObjects.delete(target);
-          despawnCreature(target);
-        },
+        removeTarget: target => { if (!window.NpcCombatProfiles?.release(target)) removeSparringTarget(target); },
       });
 
       window.BanubuQuestline?.init?.({
@@ -34410,6 +34460,7 @@
         window.NpcGifting?.restoreDiscoveredPrefs?.(playerData.npcDiscoveredGiftTraits);
         packClothing = [...(playerData.packClothing || [])];
         window.CookingSystem.restore(playerData.cookingState);
+        window.FestivalSystem?.refreshSavedCandy?.(); // Existing sweets use the current potent recipe, preserving saved count and quality.
         window.Rootledoots?.restore?.(playerData.rootledootState);
         window.AnimalHides?.restore?.(playerData.isNewWorld ? null : playerData.animalHides, inventory); // Restore coat records only after the authoritative bag counts load.
         window.SkillSystem.restore(playerData);
