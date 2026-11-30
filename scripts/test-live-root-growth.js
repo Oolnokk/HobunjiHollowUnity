@@ -555,3 +555,42 @@ console.log('Live root growth: wrap reuse, source preservation, deterministic no
   assert(coverLayers.length===1&&coverLayers[0].children[0].geometry.disposed,'cancel must release partially generated static cover');
   console.log('Cooperative root generation: deterministic layers, browser yields and cancellation cleanup passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
+
+// Use native Three where installed (the other surface-strand integration tests
+// use the same dependency). This exercises the real taper, indexed merge,
+// bounds and central clutch clearance, without a browser or WebGL context.
+{
+  let nativeThree;
+  try { nativeThree = require('three'); }
+  catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
+  if (nativeThree) {
+    for (const key of ['nest', 'nestBranch']) {
+      const data = JSON.parse(fs.readFileSync('docs/config/furniture-authored/' + key + '.json', 'utf8'));
+      const part = data.parts.find(item => item.kind === 'cup');
+      const snapshot = JSON.stringify(part);
+      const a = feature.buildWovenNest(nativeThree, part, key);
+      const b = feature.buildWovenNest(nativeThree, part, key);
+      assert.equal(a.userData.wovenNestBranchCount, 32);
+      assert.equal(a.geometry.index.count / 3, a.userData.wovenNestTriangles);
+      assert.ok(a.userData.wovenNestTriangles <= 4000);
+      const p = a.geometry.attributes.position;
+      assert.ok(p.array.every(Number.isFinite));
+      assert.equal(a.geometry.attributes.uv.count, p.count);
+      assert.ok(a.geometry.index.array.every(i => i < p.count));
+      assert.deepEqual(p.array, b.geometry.attributes.position.array, 'same seed and dimensions yield identical geometry');
+      assert.notEqual(a.geometry, b.geometry, 'separate nests must own disposable geometry');
+      for (let i = 0; i < p.count; i++) {
+        const r = Math.hypot(p.getX(i) / part.transform.sx, p.getZ(i) / part.transform.sz);
+        if (r < .23) assert.ok(p.getY(i) < 0, 'central clutch must not be covered by branches');
+      }
+      assert.ok(a.geometry.boundingBox.max.y <= part.transform.sy * .65);
+      assert.ok(a.geometry.boundingBox.max.x <= part.transform.sx * .56);
+      assert.ok(a.geometry.boundingBox.max.z <= part.transform.sz * .56);
+      assert.equal(JSON.stringify(part), snapshot);
+      a.geometry.dispose(); a.material.dispose(); b.geometry.dispose(); b.material.dispose();
+    }
+    assert.equal(feature.buildWovenNest(nativeThree, {transform:{sx:0,sy:1,sz:1}}), null);
+    console.log('Woven root nests: deterministic indexed geometry, bounded triangles, separate ownership and open clutch passed.');
+  }
+}
