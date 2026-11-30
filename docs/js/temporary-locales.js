@@ -181,23 +181,26 @@
 
     const rng = opts.rng || Math.random;
     const blockedSums = blockedSummedArea(zone, clearableTypes);
-    const candidates = [];
-    for (let y = 0; y <= zone.rows - h; y++) {
-      for (let x = 0; x <= zone.cols - w; x++) candidates.push({ x, y });
-    }
+    const candidates=[];
+    const preferred=opts.preferredPoint,radius=Number(opts.searchRadiusTiles); // Optional local placement bound.
+    const bounded=Number.isFinite(radius)&&radius>=0&&Number.isFinite(preferred?.col)&&Number.isFinite(preferred?.row);
+    const minX=bounded?Math.max(0,Math.ceil(preferred.col-radius-w/2)):0,maxX=bounded?Math.min(zone.cols-w,Math.floor(preferred.col+radius-w/2)):zone.cols-w;
+    const minY=bounded?Math.max(0,Math.ceil(preferred.row-radius-h/2)):0,maxY=bounded?Math.min(zone.rows-h,Math.floor(preferred.row+radius-h/2)):zone.rows-h;
+    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++)
+      if(!bounded||Math.hypot(x+w/2-preferred.col,y+h/2-preferred.row)<=radius)candidates.push({x,y});
     for (let i = candidates.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
       const tmp = candidates[i]; candidates[i] = candidates[j]; candidates[j] = tmp;
     }
     // Optional positional preference ranks viable sites by closeness; it never
     // overrides blocked terrain, entry buffers, rival camps or stream chunks.
-    const preferred = opts.preferredPoint; // A requesting camp may nominate the map edge it should occupy.
     if (preferred && Number.isFinite(Number(preferred.col)) && Number.isFinite(Number(preferred.row))) {
       const targetX = Number(preferred.col) - w * 0.5; // Candidate rectangle origin nearest the desired world-space center.
       const targetY = Number(preferred.row) - h * 0.5; // Same distance calculation for the row axis.
       candidates.sort((a, b) => ((a.x - targetX) ** 2 + (a.y - targetY) ** 2)
         - ((b.x - targetX) ** 2 + (b.y - targetY) ** 2));
     }
+    let siteChecks=0; // Limit optional geometry checks to terrain-valid candidates.
     for (const c of candidates) {
       if (touchesAvoidedChunk(c.x, c.y)) continue;
       if (minDistFromEntry > 0 && zone.entry) {
@@ -214,7 +217,13 @@
       }
       // Fits when no tile is blocked and, if required, the rect is one height.
       if (!rectHasBlocked(blockedSums, zone.cols, c.x, c.y, w, h) && (!requireFlat || rectIsFlat(zone, c.x, c.y, w, h))) {
-        return { x: c.x, y: c.y, w, h, clearance, bbox };
+        const site={x:c.x,y:c.y,w,h,clearance,bbox};
+        if(typeof opts.acceptSite==='function'){
+          if(Number.isFinite(opts.maxSiteChecks)&&siteChecks>=opts.maxSiteChecks)return null;
+          siteChecks++;
+          if(!opts.acceptSite(site))continue; // Reject visible or otherwise invalid sites before stamping.
+        }
+        return site;
       }
     }
     return null;

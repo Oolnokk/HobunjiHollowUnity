@@ -2091,7 +2091,7 @@
     if (supportT !== null && supportT < 0.985) return { clear: false, kind: 'floor', id: 'elevated-floor' };
 
     let ally = null;
-    for (const other of (deps.hostileObjects || [])) {
+    for (const other of (def.ignoreActors ? [] : (deps.hostileObjects || []))) {
       if (other === c || other === targetPlayer || (c.id != null && other.id === c.id) || other.health <= 0 || (other.areaId && other.areaId !== deps.getCurrentArea())) continue; // The opposing tribe hunter is the intended target, not an allied blocker.
       const interval = segmentHitboxInterval(segment.start, segment.end, actorHitbox(other), radiusWorld);
       if (!interval || interval.enter <= 0.02 || interval.enter >= 0.985 || (ally && interval.enter >= ally.interval.enter)) continue;
@@ -2144,6 +2144,14 @@
     return result;
   }
 
+  // Rare placement query: reuse real world occluders but not moving humanoids.
+  function hasTerrainLineOfSight(observer,x,y,height=.55){
+    if(!deps||!observer||!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(height)||!deps.worldSurfaceY)return true;
+    const surface=deps.worldSurfaceY(x,y);
+    if(!Number.isFinite(surface))return true;
+    const target={x,y,__targetableHitbox:()=>({center:new THREE.Vector3(x/deps.TILE,surface+height,y/deps.TILE)})};
+    return computeBanditLos(observer,target,{projectileRadiusPx:0,losTerrainStepTiles:.25,ignoreActors:true}).clear===true;
+  }
   function hasLineOfSight(observer, target, forceRefresh = false) {
     if (!deps || !observer || !target) return true; // Missing optional runtime dependencies must not make every hostile blind.
     const now = performance.now();
@@ -2483,7 +2491,7 @@
       x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: projectileCollisionRadiusWorld(p),
       previous: { x: p.prevX / deps.TILE, y: p.prevWorldY, z: p.prevY / deps.TILE },
     })),
-    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, hasLineOfSight,
+    wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, hasLineOfSight, hasTerrainLineOfSight,
     focusCandidates, focusedHostile, meleeReachCheck, canMeleeReach,
     ammoChoices, activeAmmoId, setActiveAmmo, cycleAmmo, ammoActionLabel,
     engagementRangePx, rangedAttackRadiusPx,

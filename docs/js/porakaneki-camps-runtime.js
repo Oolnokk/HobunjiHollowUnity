@@ -32,6 +32,12 @@
   const MIN_HUNTING_CAMPS_PER_ZONE = 1; // Hard ecology floor: every wilderness zone keeps at least one ordinary hunting camp per tribe.
   const GIFT_REACH_TILES = 2; // Maximum player-to-hunter range for the interaction-only gifting proxy; matches the action bar's lookup radius.
 
+  const NIGHT_CAMP_LIMIT=3; // Combined rival-tribe cap per zone.
+  const NIGHT_HOME_RANGE=20, NIGHT_JOIN_RANGE=24, NIGHT_SEARCH_RANGE=14; // Bedtime planner distances, in tiles.
+  const NIGHT_RETRY_MS=4000, NIGHT_SITE_CHECKS=12; // Site search throttle and candidate budget.
+  let nextGlobalNightAttempt=0; // Spread expensive placement attempts across both tribes and all zones.
+  let nextNightRouteAt=0; // Global budget for the occasional blocked live hunter route search.
+
   let combatDeps = null; // Captured from BanditCombat.init; movement/scenes/terrain/tools/hostileObjects. Shared by every tribe.
   let schedulingDeps = null; // Captured from NpcScheduling.init; live named-chief walkers. Shared by every tribe.
   const tribeRuntimes = []; // Every created tribe, in creation order; later tribes place their camps around earlier tribes' sites.
@@ -423,6 +429,7 @@
     chiefBehaviorKey: null, // Prevents rewriting the named chief's planner data every tick.
     lastReason: 'boot', // Copyable mobile diagnostic lifecycle note.
     stamps: 0, // Successful visible + reserved camp stamps this session.
+    nightSeq:0, nightAttempts:0, nightStamps:0, // Copyable overnight placement counters.
     materializations: 0, // Generated residents promoted from abstract agents into real humanoid entities.
     materializationAttempts: 0, // Factory request lifecycle counters for Pixel Probe and tribe diagnostics.
     materializationCancelledBeforeBuild: 0,
@@ -498,7 +505,7 @@
       for (let r = row; r < row + h; r++) for (let c = col; c < col + w; c++) if (tiles[r]?.[c]) tiles[r][c].occupiedBy = id;
     };
     for (const building of (layout.buildings || [])) blockRect(building.gridX || 0, building.gridZ || 0, building.footprintW ?? building.w ?? 1, building.footprintD ?? building.h ?? 1);
-    for (const den of (layout.dens || [])) blockRect(den.x, den.y, den.w || 1, den.h || 1);
+    for (const den of (layout.caveAnchors || layout.dens || [])) blockRect(den.x, den.y, den.w || 1, den.h || 1);
     for (const decor of (layout.decor || [])) blockRect(decor.col, decor.row);
     for (const furniture of (layout.furniture || [])) blockRect(furniture.col, furniture.row);
     for (const transition of (layout.transitions || [])) blockRect(transition.col, transition.row);
@@ -604,6 +611,8 @@
     if (!zoneState) return;
     for (const camp of zoneState.smallCamps) teardownCamp(camp);
     teardownCamp(zoneState.chiefCamp);
+    for(const camp of zoneState.nightCamps||[]) releaseNightCamp(camp);
+    if(zoneState.nightCamps) zoneState.nightCamps.length=0;
     buildGeneration += 1;
   }
 
@@ -642,6 +651,7 @@
     const keys = new Set();
     if (zoneState.chiefReservation) for (const key of streamChunkKeysForSite(zoneState.chiefReservation.site)) keys.add(key);
     for (const camp of zoneState.smallCamps) for (const key of streamChunkKeysForSite(camp.instance?.site)) keys.add(key);
+    for(const camp of zoneState.nightCamps||[]) for(const key of streamChunkKeysForSite(camp.instance?.site))keys.add(key);
     return [...keys];
   } // Includes the inactive chief reservation so a later seasonal migration can never land in a bandit chunk.
   function reduceHuntingCampsForBandit(zoneId) {
@@ -718,6 +728,8 @@
       chiefReservation: null,
       chiefCamp: null,
       smallCamps: [],
+      nightCamps:[], // Physical shelters only: original camps retain their hunters.
+      nextNightAttempt:0, // Per-zone placement retry lease.
     };
 
     zoneState.chiefReservation = window.TemporaryLocales.stamp(view, chiefLocaleDef, {
@@ -795,6 +807,7 @@
   function activeCamps(zoneState) {
     return zoneState ? [...zoneState.smallCamps, ...(zoneState.chiefCamp ? [zoneState.chiefCamp] : [])] : [];
   }
+  function physicalCamps(zoneState){return zoneState?[...activeCamps(zoneState),...(zoneState.nightCamps||[])]:[];}
   function currentZoneState() { return state.zones.get(currentArea()) || null; }
 
   function tentWallsBlockBox(prop, x, z, half = 0) {
@@ -835,9 +848,9 @@
       blocksBox(x, z, half = 0, worldY = null) {
         const zoneState = state.zones.get(zoneId); // The latest generated camp layout, not a captured stale seasonal reservation.
         if (!zoneState) return false;
-        const smallCamps = zoneState.smallCamps; // Reuses the existing camp array, avoiding per-probe activeCamps() allocations during NPC pathfinding.
-        for (let index = 0; index <= smallCamps.length; index++) {
-          const camp = index < smallCamps.length ? smallCamps[index] : zoneState.chiefCamp; // Seasonal chief is the optional final active camp.
+        const smallCamps=zoneState.smallCamps, nightCamps=zoneState.nightCamps; // No per-probe camp-array allocation.
+        for(let index=0;index<=smallCamps.length+(nightCamps?.length||0);index++){
+          const camp=index<smallCamps.length?smallCamps[index]:index===smallCamps.length?zoneState.chiefCamp:nightCamps[index-smallCamps.length-1];
           if (!camp) continue;
           for (const prop of camp.props) {
             if (prop.type !== 'tent' || prop.destroyed || !tentWallsBlockBox(prop, x, z, half)) continue;
@@ -861,11 +874,11 @@
   function reservedSites(zoneId) {
     const zoneState = state.zones.get(zoneId);
     if (!zoneState) return [];
-    return [zoneState.chiefReservation, ...zoneState.smallCamps.map(camp => camp.instance)].map(instance => instance?.site).filter(Boolean);
+    return [zoneState.chiefReservation,...zoneState.smallCamps.map(camp=>camp.instance),...(zoneState.nightCamps||[]).map(camp=>camp.instance)].map(instance=>instance?.site).filter(Boolean);
   } // Every stamped footprint, including the inactive chief reservation.
   function occupiedSites(zoneId) {
     const zoneState = state.zones.get(zoneId);
-    return activeCamps(zoneState).map(camp => {
+    return physicalCamps(zoneState).map(camp => {
       const site = camp?.instance?.site;
       return site ? { x:num(site.x, 0), y:num(site.y, 0), w:Math.max(1, num(site.w, 1)), h:Math.max(1, num(site.h, 1)) } : null;
     }).filter(Boolean);
@@ -1052,14 +1065,14 @@
   }
   function ensureCurrentCampMeshes() {
     const zoneState = currentZoneState();
-    for (const camp of activeCamps(zoneState)) ensureCampMeshes(camp);
+    for (const camp of physicalCamps(zoneState)) ensureCampMeshes(camp);
   }
 
   function senseTargets(scene) {
     const zoneState = currentZoneState(); // Same active area as this tribe's loaded camp props.
     if (!scene || !zoneState || combatDeps?.zoneScenes?.get?.(zoneState.zoneId)?.scene !== scene) return [];
     const roots = []; // Actual tents and fires, shared with the runtime's camp lifecycle and both tribes.
-    for (const camp of activeCamps(zoneState)) {
+    for (const camp of physicalCamps(zoneState)) {
       const anchor = Number.isFinite(camp.center?.col) && Number.isFinite(camp.center?.row)
         ? { x: camp.center.col, z: camp.center.row } : null; // The shared camp footprint center prevents uneven visibility across its different tents.
       for (const prop of camp.props || []) {
@@ -1788,7 +1801,201 @@
   function travelSpeedTiles(hunter) {
     return isAvenger(hunter) ? num(avengerCfg()?.rideSpeedTilesPerSecond, 2.6) : num(cfg?.behavior?.travelSpeedTilesPerSecond, 1.05);
   } // Mounted Avengers cover ground at a Nazgraku trot even while neutral.
+  // Reuse the authored tribal tent, fire, crate renderer, and collision.
+  // The mini-camp itself never owns a second population.
+  let nightTemplates=null; // Cached templates, built once per tribe.
+  function nightCampTemplates(){
+    if(nightTemplates)return nightTemplates;
+    const tent=smallLocaleDef?.objects?.find(o=>o.kind==='tent');
+    if(!tent)return [];
+    const make=(cols,rows,tents,fireCol,fireRow)=>({
+      id:KEY+'_overnight_'+cols,category:'tribal_overnight',cols,rows,
+      tiles:Object.fromEntries(Array.from({length:cols*rows},(_,i)=>[`${i%cols},${Math.floor(i/cols)}`,{type:'grass'}])),
+      objects:[
+        ...tents.map(([col,row,rot],i)=>({...tent,id:'night_tent_'+i,col,row,w:2,h:2,rot})),
+        {id:'night_fire',kind:'decor',key:'campfire',col:fireCol,row:fireRow,w:1,h:1,rot:0},
+        {id:'night_supplies',kind:'decor',key:'crateStack',col:cols-2,row:rows-2,w:1,h:1,rot:0},
+      ],placement:{mode:'temporary',clearanceTiles:0,requiresFlatGround:true,minDistanceFromEntry:6},
+    });
+    return nightTemplates=[make(9,8,[[1,1,0],[6,1,0],[1,5,90]],4,3),make(7,6,[[1,1,0],[4,1,0]],3,4)];
+  }
+  function nightCampPlayers(zoneId){
+    const players=new Set(window.ActorRegistry?.playersInArea?.(zoneId)||[]);
+    if(currentArea()===zoneId&&combatDeps?.player)players.add(combatDeps.player);
+    return [...players];
+  }
+  function nightSiteHidden(zoneId,site,players=nightCampPlayers(zoneId),budget={left:900}){
+    if(!players.length)return true;
+    // Remote scenes cannot be tested against the current map's geometry.
+    if(currentArea()!==zoneId||!window.RangedWeapons?.hasTerrainLineOfSight||!combatDeps?.zoneScenes?.get?.(zoneId)?.scene)return false;
+    const tile=combatDeps.TILE;
+    if(!(tile>0))return false;
+    for(const player of players){
+      if(!Number.isFinite(player?.x)||!Number.isFinite(player?.y))return false;
+      const px=player.x/tile,py=player.y/tile; // Never build over or immediately next to a player, even if an occluder intersects their sight origin.
+      if(px>=site.x-1&&px<=site.x+site.w+1&&py>=site.y-1&&py<=site.y+site.h+1)return false;
+      for(let row=0;row<=site.h*2;row++)for(let col=0;col<=site.w*2;col++){
+        if(row%2!==col%2&&row!==0&&col!==0&&row!==site.h*2&&col!==site.w*2)continue;
+        const x=(site.x+col/2)*tile,y=(site.y+row/2)*tile;
+        // Cover the footprint perimeter, tile centers and taller tent roof.
+        for(const height of [.4,1.65]){
+          if(--budget.left<0||window.RangedWeapons.hasTerrainLineOfSight(player,x,y,height)!==false)return false;
+        }
+      }
+    }
+    return true;
+  }
+  function nightCampCount(zoneId){return state.zones.get(zoneId)?.nightCamps?.length||0;}
+  function nearestNightCamp(hunter){
+    let best=null,distance=NIGHT_JOIN_RANGE;
+    for(const camp of hunter.camp.zoneState.nightCamps||[]){
+      const d=Math.hypot(hunter.x-camp.center.col,hunter.y-camp.center.row);
+      if(d<=distance){best=camp;distance=d;}
+    }
+    return best;
+  }
+  function tryStampNightCamp(hunter){
+    const zoneState=hunter.camp.zoneState,zoneId=zoneState.zoneId;
+    if(!window.TemporaryLocales?.findSite||!window.TemporaryLocales?.stamp||!zoneState.layoutRef)return null;
+    if(tribeRuntimes.reduce((sum,api)=>sum+(api.nightCampCount?.(zoneId)||0),0)>=NIGHT_CAMP_LIMIT)return null;
+    const now=nowMs();
+    if(now<(zoneState.nextNightAttempt||0)||now<nextGlobalNightAttempt)return null;
+    zoneState.nextNightAttempt=now+NIGHT_RETRY_MS;
+    nextGlobalNightAttempt=now+250; // At most one actual site search per quarter second across the world.
+    const players=nightCampPlayers(zoneId);
+    if(players.length&&(currentArea()!==zoneId||!window.RangedWeapons?.hasTerrainLineOfSight||!combatDeps?.zoneScenes?.get?.(zoneId)?.scene))return null;
+    const view=buildZoneView(zoneId,zoneState.layoutRef); // Fresh cave/terrain occupancy, not a stale permanent-camp view.
+    if(!view)return null;
+    const occupied=tribeRuntimes.flatMap(api=>api.reservedSites(zoneId));
+    for(const rec of window.BanditCamps?.campInstances?.get?.(zoneId)||[])if(rec.instance?.site)occupied.push(rec.instance.site);
+    const budget={left:900}; // Shared LOS work limit across candidates and fallback footprint.
+    state.nightAttempts++;
+    for(const locale of nightCampTemplates()){
+      const instance=window.TemporaryLocales.stamp(view,locale,{
+        instanceId:`overnight_${KEY}_${zoneId}_${++state.nightSeq}`,rng:rand,
+        preferredPoint:{col:hunter.x,row:hunter.y},searchRadiusTiles:NIGHT_SEARCH_RANGE,
+        clearanceTiles:0,requiresFlatGround:true,clearableTypes:new Set(),
+        minDistanceFromEntry:6,maxSiteChecks:NIGHT_SITE_CHECKS,
+        avoidPoints:window.LocaleTerrainPlacement?.isolatedLocaleAvoidPoints?.(zoneState.layoutRef)||[],
+        acceptSite:site=>{
+          if(occupied.some(o=>site.x<o.x+o.w&&site.x+site.w>o.x&&site.y<o.y+o.h&&site.y+site.h>o.y))return false;
+          for(let row=site.y;row<site.y+site.h;row++)for(let col=site.x;col<site.x+site.w;col++)
+            if(window.WildernessObjectFootprints?.isTemporaryLocaleReserved?.(view,col,row,0))return false;
+          return nightSiteHidden(zoneId,site,players,budget);
+        },
+      });
+      if(!instance)continue;
+      const camp=makeCamp(zoneState,instance,'overnight',0,instance.id,[]);
+      // This scratch view was never published to the terrain or used by another camp.
+      // Retain only the props and shared reservation, not a second entire tile grid.
+      camp.nightLayout=zoneState.layoutRef;
+      camp.props=propsForInstance(view,instance);
+      (zoneState.nightCamps||=[]).push(camp);
+      try{if(currentArea()===zoneId)ensureCampMeshes(camp);}
+      catch(error){zoneState.nightCamps.pop();releaseNightCamp(camp);window.__farmLog?.(`[${KEY}] overnight mesh failed: ${error.message}`,'warn');return null;}
+      state.nightStamps++;
+      window.__farmLog?.(`[${KEY}] overnight camp placed in ${zoneId} at ${instance.site.x},${instance.site.y}`,'wildlife');
+      return camp;
+    }
+    return null; // No legal concealed site: walk home and retry later.
+  }
+  function releaseNightCamp(camp){
+    clearCampMeshes(camp);
+    // The private stamp view was discarded; nothing in the source terrain was bulldozed.
+    window.WildernessObjectFootprints?.releaseTemporaryLocale?.(camp.nightLayout,camp.instance);
+    camp.nightLayout=null;
+  }
+  function cleanupNightCamps(){
+    for(const zoneState of state.zones.values()){
+      const camps=zoneState.nightCamps||[];
+      for(let i=camps.length-1;i>=0;i--){
+        const camp=camps[i];
+        if(activeCamps(zoneState).some(home=>home.hunters.some(h=>!h.slain&&!h.killCounted&&!(h.entity&&h.entity.health<=0)&&h.nightCamp===camp)))continue;
+        // A camp's own tent walls are not evidence that it is hidden. Wait until the zone is empty,
+        // which also avoids repeated multi-ray dawn cleanup in an occupied zone.
+        if(nightCampPlayers(zoneState.zoneId).length)continue;
+        releaseNightCamp(camp);camps.splice(i,1);
+      }
+    }
+  }
+  function assignNightTent(hunter,camp){
+    const tents=camp.props.filter(p=>p.type==='tent');
+    if(!tents.length)return false;
+    const tent=tents[hashSeed(hunter.id)%tents.length];
+    hunter.nightCamp=camp;
+    hunter.nightTent=makeNightTentPlan(tent);
+    hunter.nightRoute=null; // Destination changed; discard the previous navigation lease.
+    return true;
+  }
+  function makeNightTentPlan(tent){
+    const center={col:tent.x+tent.w/2,row:tent.y+tent.h/2};
+    const front=((Math.round(num(tent.rot,0)/90)%4)+4)%4;
+    const [dx,dy]=[[0,tent.h/2+.65],[tent.w/2+.65,0],[0,-tent.h/2-.65],[-tent.w/2-.65,0]][front];
+    return {center,approach:{col:center.col+dx,row:center.row+dy},inside:false}; // Open entrance, then interior.
+  }
+  function nightTentTarget(hunter,tent=hunter.nightTent){
+    if(!tent.inside&&Math.hypot(hunter.x-tent.approach.col,hunter.y-tent.approach.row)<.8)tent.inside=true;
+    return tent.inside?tent.center:tent.approach;
+  }
+  // Feed a bounded, cached NPC grid route into the existing hostile return locomotion.
+  // The planner never moves live rigs itself. Clear approaches need no A* search.
+  function nightMovementTarget(hunter,goal){
+    const nav=window.NpcPathfinding;
+    if(!nav?.canNpcTraverse||!nav?.findNpcPath||!goal)return goal;
+    const zone=hunter.camp.zoneId, now=nowMs();
+    let route=hunter.nightRoute;
+    if(!route||route.goal!==goal){route=hunter.nightRoute={goal,points:null,index:0,retry:0,lastX:hunter.x,lastY:hunter.y,progressAt:now};}
+    if(Math.hypot(hunter.x-route.lastX,hunter.y-route.lastY)>.3){route.lastX=hunter.x;route.lastY=hunter.y;route.progressAt=now;}
+    if(route.points&&now-route.progressAt>2500){route.points=null;route.retry=0;route.progressAt=now;}
+    if(route.points){
+      while(route.index<route.points.length&&Math.hypot(hunter.x-route.points[route.index].col,hunter.y-route.points[route.index].row)<.65)route.index++;
+      if(route.index<route.points.length)return route.points[route.index];
+      return goal;
+    }
+    if(now<route.retry||now<nextNightRouteAt)return goal;
+    route.retry=now+3000; // Direct checks and failures are leased, not repeated at 5 Hz.
+    nextNightRouteAt=now+200;
+    if(nav.canNpcTraverse(zone,hunter.x,hunter.y,goal.col,goal.row))return goal;
+    const path=nav.findNpcPath(zone,hunter.x,hunter.y,Math.floor(goal.col),Math.floor(goal.row),{maxNodes:600,padding:5});
+    if(path?.length){route.points=path.map(p=>({col:p.col+.5,row:p.row+.5}));route.index=0;route.progressAt=now;return route.points[0];}
+    return goal; // Native movement still has a chance to take a ramp/drop; retry a failed route later.
+  }
+  function tryShelterNightHunter(hunter){
+    const tent=hunter.nightTent;
+    if(!tent?.inside||Math.hypot(hunter.x-tent.center.col,hunter.y-tent.center.row)>.8)return false;
+    hunter.nightSheltered=true;hunter.activity='sleep';hunter.target=null;
+    if(hunter.entity){
+      hunter.nightSleepHealth=Math.max(0,Math.min(1,hunter.entity.health/(hunter.entity.maxHealth||hunter.entity.health||1)));
+      hunter.entity._tribeSleepingInTent=true; // Fey presence queries exclude actual sheltered sleepers.
+      hideEntity(hunter);
+    }
+    return true;
+  }
+  function wakeNightHunter(hunter){
+    if(hunter.nightSheltered&&hunter.nightTent){hunter.x=hunter.nightTent.approach.col;hunter.y=hunter.nightTent.approach.row;}
+    if(hunter.entity){hunter.entity._tribeSleepingInTent=false;hunter.nightSleepHealth=null;}
+    hunter.nightSheltered=false;hunter.nightCamp=null;hunter.nightTent=null;hunter.homeNightTent=null;hunter.nightRoute=null;hunter.nightRetryAt=0;
+    hunter.sleepDay=-1;hunter.sleepPoint=null;hunter.target=null;hunter.decisionT=0;hunter.activity='camp';
+  }
+
   function sleepPointFor(hunter) {
+    if(hunter.nightCamp&&hunter.nightTent)return nightTentTarget(hunter);
+    const far=Math.hypot(hunter.x-hunter.camp.center.col,hunter.y-hunter.camp.center.row)>NIGHT_HOME_RANGE;
+    const storm=(window.TothalBlizzard?.currentState?.()?.storm||0)>.01;
+    if(far&&!storm&&nowMs()>=(hunter.nightRetryAt||0)){
+      // Joining is cheap; stagger failed attempts so a global lease does not starve later zones.
+      const existing=nearestNightCamp(hunter);
+      if(existing&&assignNightTent(hunter,existing))return nightTentTarget(hunter);
+      const now=nowMs();
+      if(now>=nextGlobalNightAttempt&&now>=(hunter.camp.zoneState.nextNightAttempt||0)){
+        hunter.nightRetryAt=now+NIGHT_RETRY_MS;
+        const camp=tryStampNightCamp(hunter);
+        if(camp&&assignNightTent(hunter,camp))return nightTentTarget(hunter);
+      }else hunter.nightRetryAt=now+250;
+    }
+    if(hunter.homeNightTent)return nightTentTarget(hunter,hunter.homeNightTent);
+    const props=hunter.camp.props?.filter(p=>p.type==='tent'&&!p.destroyed); // Permanent camp occupants also approach the actual doorway, not a reserved-footprint fallback tile.
+    if(props?.length){hunter.homeNightTent=makeNightTentPlan(props[hashSeed(hunter.id)%props.length]);return nightTentTarget(hunter,hunter.homeNightTent);}
     if (hunter.sleepDay === gameDay() && hunter.sleepPoint) return hunter.sleepPoint;
     const tents = tentCenters(hunter.camp);
     const rng = seededRng(`${generationYear()}:${hunter.camp.id}:sleep:${gameDay()}:${hunter.index}`);
@@ -1799,8 +2006,11 @@
   }
   function advanceAbstractHunter(hunter, dt) {
     if (isSleepingHour()) {
-      const sleep = sleepPointFor(hunter);
-      hunter.x = sleep.col; hunter.y = sleep.row; hunter.activity = 'sleep'; hunter.target = null; hunter.decisionT = 0;
+      if(hunter.nightSheltered)return;
+      const sleep=sleepPointFor(hunter);hunter.activity='sleep';hunter.target=sleep;hunter.decisionT=0;
+      const dx=sleep.col-hunter.x,dy=sleep.row-hunter.y,distance=Math.hypot(dx,dy);
+      if(distance>0){const step=Math.min(distance,travelSpeedTiles(hunter)*Math.max(0,dt));hunter.x+=dx/distance*step;hunter.y+=dy/distance*step;}
+      if(hunter.nightTent)tryShelterNightHunter(hunter); // Abstract residents walk rather than teleport.
       return;
     }
     hunter.decisionT -= dt;
@@ -1877,7 +2087,7 @@
     // Both asynchronous boundaries may cross a map transition, radius exit,
     // resident death or camp replacement. Never build/publish a stale resident.
     const camp = hunter?.camp;
-    return !!camp && !hunter.slain && !hunter.entity && generation === buildGeneration
+    return !!camp && !hunter.slain && !hunter.nightSheltered && !hunter.entity && generation === buildGeneration
       && (hunter.materializationLifeRevision || 0) === lifeRevision
       && currentArea() === camp.zoneId && camp.hunters.includes(hunter) && sharesPlayerChunk(hunter);
   }
@@ -1935,6 +2145,7 @@
         return null;
       }
       hunter.entity = entity;
+      if(hunter.nightSleepHealth!=null){entity.health=Math.max(1,(entity.maxHealth||entity.health)*hunter.nightSleepHealth);hunter.nightSleepHealth=null;} // Preserve wounds through dormant rig retirement.
       hunter.lastHealth = entity.health;
       if (avenger && entity.def) { // Mounted pace for fights too; makeNeutral/makeHostile capture this as the base speed.
         const mounted = Math.max(1, num(avengerCfg()?.combatSpeedMultiplier, 1.4));
@@ -2061,7 +2272,9 @@
     }
     entity._chunkCombatTarget = null;
     if (sleeping) {
-      // Visible sleepers retain their native movement, speech and defensive-combat paths.
+      // The combat gates above take precedence over tent entry.
+      if(hunter.nightTent&&tryShelterNightHunter(hunter))return;
+      if(window.NpcPathfinding&&hunter.target)hunter.target=nightMovementTarget(hunter,hunter.target);
       makeNeutral(entity, hunter);
       maybeHunterGreeting(hunter);
       return;
@@ -2089,6 +2302,9 @@
       hunter.x = hunter.entity.x / combatDeps.TILE; hunter.y = hunter.entity.y / combatDeps.TILE;
       return; // Moving beyond the player's chunk must not retire, teleport or rematerialize a carried hunter.
     }
+    if(!sleeping&&(hunter.nightCamp||hunter.nightSheltered||hunter.homeNightTent||hunter.nightRoute))wakeNightHunter(hunter);
+    if(sleeping&&hunter.nightSheltered){retireDormantEntity(hunter);return;}
+    if(hunter.entity?.areaId===hunter.camp.zoneId&&hunter.entity?.avatarRef?.group?.visible){hunter.x=hunter.entity.x/combatDeps.TILE;hunter.y=hunter.entity.y/combatDeps.TILE;}
     const observed = sharesPlayerChunk(hunter); // Shared distance/hysteresis gate for daytime and nighttime residents.
     if (!observed) {
       retireDormantEntity(hunter);
@@ -2112,6 +2328,7 @@
     for (const hunter of camp.hunters) {
       if (!hunter.slain || gameDay() - num(hunter.slainDay, 0) < days) continue;
       const spawn = randomCampPoint(camp);
+      wakeNightHunter(hunter);hunter.nightSleepHealth=null; // New resident must not inherit the deceased resident's shelter or health fraction.
       Object.assign(hunter, { slain: false, slainDay: null, activity: 'camp', target: null, x: spawn.col, y: spawn.row, decisionT: 0, lastHealth: null, combatGeneration: (hunter.combatGeneration || 0) + 1 }); // A genuinely new resident gets a new build seed.
     }
   }
@@ -2156,6 +2373,7 @@
   function slayHunter(hunter, reason = 'slain') {
     if (!hunter || hunter.slain || (hunter.entity && hunter.entity.health > 0 && detailedEntityActive(hunter))) return false;
     const party = huntingPartyFor(hunter); // A party below its minimum size disbands immediately when a member dies, even during coarse offscreen simulation.
+    wakeNightHunter(hunter);hunter.nightSleepHealth=null;
     hunter.slain = true;
     hunter.materializationLifeRevision = (hunter.materializationLifeRevision || 0) + 1; // Invalidate an in-flight avatar for the former resident, even after replacement.
     hunter.slainDay = gameDay();
@@ -2264,6 +2482,7 @@
     // portrait construction may still finish on a later tick, in which case the
     // warning remains pending rather than being consumed as a toast.
     updateAllHunters(step, coarseStep);
+    if(coarseStep&&!isSleepingHour())cleanupNightCamps(); // Existing coarse clock handles dawn pack-up.
     if (tribeRuntimes[0] === api) updateChunkEcology(); // One shared pass for every tribe. Assigns only same-stream-chunk actor targets; movement/attacks remain in the existing per-frame combat loops.
     updateTerritoryWarnings();
     maybeChiefGreeting();
@@ -2342,6 +2561,7 @@
           mount: hunter.mountSpecies || null,
           weapon: hunter.weaponShape,
           activity: hunter.activity,
+          nightCampId:hunter.nightCamp?.id||null,sleepingInTent:!!hunter.nightSheltered,
           huntPartyId: hunter.huntPartyId || null,
           huntDenId: hunter.huntDenId || null,
           huntRouteStep: Number.isFinite(hunter.huntRouteStep) ? hunter.huntRouteStep : null,
@@ -2390,6 +2610,7 @@
         chiefReserved: !!zoneState.chiefReservation,
         chiefActive: !!zoneState.chiefCamp,
         camps: camps.map(campDebug),
+        nightCamps:(zoneState.nightCamps||[]).map(camp=>({id:camp.id,center:camp.center,tents:camp.props.filter(p=>p.type==='tent').length,sheltered:camps.reduce((sum,home)=>sum+home.hunters.filter(h=>h.nightCamp===camp&&h.nightSheltered&&!h.slain).length,0)})),
       };
     }
     return {
@@ -2416,7 +2637,7 @@
       tickOwner: state.tickOwner,
       chiefPlannerAgenda: !!chiefWalker()?.rec?.agenda?.some?.(beat => beat.id === `${KEY}_day`),
       zones,
-      stamps: state.stamps,
+      stamps: state.stamps,nightCampAttempts:state.nightAttempts,nightCampStamps:state.nightStamps,
       materializations: state.materializations,
       materializationAttempts: state.materializationAttempts,
       materializationCancelledBeforeBuild: state.materializationCancelledBeforeBuild,
@@ -2451,6 +2672,7 @@
     initializeReputation,
     favor,
     reservedCampChunks,
+    nightCampCount,
     reduceHuntingCampsForBandit,
     occupiedSites,
     reservedSites,
@@ -2463,7 +2685,7 @@
     debugSnapshot,
     formatDebug: () => {
       const d = debugSnapshot();
-      const zoneBits = Object.entries(d.zones).map(([zoneId, z]) => `${zoneId}:${z.smallCampCount}${z.chiefActive ? '+CHIEF' : ''}`).join(' ');
+      const zoneBits=Object.entries(d.zones).map(([zoneId,z])=>`${zoneId}:${z.smallCampCount}${z.chiefActive?'+CHIEF':''}+night=${z.nightCamps.length}(${z.nightCamps.reduce((n,c)=>n+c.sheltered,0)} sheltered)`).join(' ');
       return `${LABEL} camps: v8 ticks=${d.updateTicks} owner=${d.tickOwner} season=${d.season} chief=${d.chiefZoneId || '-'} area=${d.currentArea || '-'} small=${d.totalSmallCamps} active=${d.totalActiveCamps} residents=${d.totalGeneratedResidents} favor=${d.favor ?? '-'} rapport=${d.rapport} AOS=${d.attackOnSight} lod=${d.fullSimulationRadiusTiles}/${d.fullSimulationReleaseRadiusTiles} player=${d.playerTile ? `${d.playerTile.col},${d.playerTile.row}` : '-'} ecology=${d.ecology.chunk || '-'}:${d.ecology[KEY] ?? 0}/${d.ecology.bandits}/${d.ecology.predators}/${d.ecology.prey} targets=${d.ecology.humanoidTargets}/${d.ecology.predatorTargets} mats=${d.materializations}/${d.materializationAttempts} cancelled=${d.materializationCancelledBeforeBuild}/${d.materializationCancelledAfterBuild} failed=${d.materializationFailures} dormant(release/reuse)=${d.dormantEntityReleases}/${d.dormantEntityReuses} coarse=${d.coarseTicks} greet=${d.greetings} kills=${d.kills} avengers=${d.avengerKills}k/${d.avengerLosses}l/${d.avengerEscapes}e/${d.avengerWithdrawals}w zones=[${zoneBits}] reason=${d.lastReason}`;
     },
     __test: Object.freeze({ updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
