@@ -378,6 +378,7 @@
       const livestock=root.SkeeriLivestockRegistration;
       const remaining=livestock?.remainingBabies?.(pickup)??spec.babies;
       const canReachNest=()=>{ // Physical grounded feet and a real shelf are mandatory for the shared hold.
+        if(rec.disposed||root.GridTileAccessors?.getCurrentArea?.()&&root.GridTileAccessors.getCurrentArea()!==area)return false;
         const p=getPlayerPosition?.(),y=getPlayerY?.();
         const actor=root.Combat?.deps?.player;
         if(actor?.climbing||actor?.onClimbSurface||actor?._freeJump?.phase==='air')return false;
@@ -387,7 +388,7 @@
       rec.nest={x:bx,z:bz,worldX:bx,worldZ:bz,areaId:area,id:rec.id,palette,babies:spec.babies,
         loaded:0,shelf,nest,mesh:nest,anim:[],records:[],elapsed:0,remaining,liveBirth:true,
         itemKey:livestock?.BABY_ITEM||'fertileSkeeriEgg',speciesKey:'skeeri',available:canReachNest,
-        acquire:next=>canReachNest()&&rec.nest.remaining===next+1&&livestock?.collectNestBaby?.(pickup)?.ok===true,
+        acquire:next=>canReachNest()&&rec.nest.remaining===next+1&&livestock?.collectNestBaby?.({...pickup,expectedRemaining:next+1})?.ok===true,
         onCollected:()=>{rec.discovered=true;},
         removeContent:record=>{
           record.disposed=true; // The focused baby alone is removed, just like the Grehlr nest.
