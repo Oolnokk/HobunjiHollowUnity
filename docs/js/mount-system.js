@@ -1344,7 +1344,7 @@
         safeX: m.x, safeY: m.y, safeGroundY: startGroundY,
         takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, blocked: false, falling: false, fallSpeed: 0,
       }; // All launch geometry and speed are frozen once, like a committed attack lunge.
-      const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2), Math.ceil((Math.abs(rise) + plan.arc * 4) / VAULT_STEP_TILES));
+      const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2), Math.ceil((2 * Math.abs(rise) + plan.arc * 3) / VAULT_STEP_TILES));
       let clear = true;
       for (let k = 1; k <= samples; k++) {
         const q = k / samples, progress = vaultProgress(q);
@@ -1438,8 +1438,11 @@
       if (!(phaseDt > 0)) continue;
       const timeOffset = falling ? burstDt : 0;
       const span = t - oldT;
-      const phaseWindReference = falling ? fallWindRate * fallDt : burstWindReference;
-      const horizontalBudget = (falling ? driftPx : 2 * hop.distancePx * span) + Math.hypot(windX, windY) * (windReference > 0 ? phaseWindReference / windReference : 0);
+      // Bound by peak instantaneous wind displacement, not its mean, so
+      // collision samples remain small even during the initial acceleration burst.
+      const phaseWindBound = falling ? fallWindRate * fallDt : Math.max(hop.takeoffSpeedPxS * hop.duration,
+        hop.distancePx * (2 - VAULT_END_SLOPE - 2 * (1 - VAULT_END_SLOPE) * oldT)) * span;
+      const horizontalBudget = (falling ? driftPx : 2 * hop.distancePx * span) + Math.hypot(windX, windY) * (windReference > 0 ? phaseWindBound / windReference : 0);
       const verticalBudget = falling
         ? startFallSpeed * fallDt + 0.5 * VAULT_GRAVITY * fallDt * fallDt
         : (2 * Math.abs(hop.endGroundY - hop.startGroundY) + 3 * hop.arc) * span;
@@ -1498,7 +1501,7 @@
     if (hop.elapsed >= hop.duration) hop.falling = true;
     // Record one genuinely occupiable support per frame. Unsupported edges
     // retain the existing fail-closed position instead of falling forever.
-    const safeGround = vaultGroundAt(m.x, m.y, hop.feetY + VAULT_LAND_TOLERANCE);
+    const safeGround = vaultGroundAt(m.x, m.y, hop.feetY);
     if (Number.isFinite(safeGround) && vaultAirClear(m.x, m.y, safeGround)) {
       hop.safeX = m.x; hop.safeY = m.y; hop.safeGroundY = safeGround;
     } else if (hop.falling && !Number.isFinite(safeGround)) {
