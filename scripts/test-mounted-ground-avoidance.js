@@ -76,41 +76,59 @@ assert.equal(window.Mounts.rideState, 'mounted', 'mount reaches steady ride stat
 const mount = window.Mounts.rideEntity;
 mount.x = player.x; mount.y = player.y; // Start east of free terrain and west of one obstructing rock.
 input.x = 1;
-let redirected = false; // Checks the real mount angular response to a route-bearing change.
+let redirected = false; // Checks real mount angular response to a route-bearing change.
 let clearedRock = false; // Checks forward progress after a lateral path segment.
+let releasedDuringDetour = false; // Must let go while the path is still needed, not after reaching open ground.
+let headingAtRelease = 0; // Remember the commanded bearing rather than the temporary physical heading.
 for (let frame = 0; frame < 360; frame++) {
   window.Mounts.updateMountedMovement(1 / 60);
   assert(free(mount.x, mount.y), 'carrier never overlaps the rock or map boundary');
   assert.equal(player.x, mount.x, 'the player follows the final obstacle-corrected carrier X');
   assert.equal(player.y, mount.y, 'the player follows the final obstacle-corrected carrier Y');
   if (Math.abs(mount.y - 6.5 * TILE) > 12) redirected = true;
+  const nav = window.GroundObstacleAvoidance.debugSnapshot().mounted;
+  if (!releasedDuringDetour && nav.status === 'detouring' && mount.x < 6*TILE) {
+    releasedDuringDetour = true;
+    headingAtRelease = window.Mounts.ridingDebug.cruiseHeadingDeg;
+    input.x = 0;
+    continue;
+  }
+  if (releasedDuringDetour) {
+    assert.equal(window.Mounts.ridingDebug.steeringOwner, 'autonomous');
+    assert.equal(window.Mounts.ridingDebug.cruiseHeadingDeg, headingAtRelease, 'detour cannot overwrite the requested bearing');
+    assert.notEqual(nav.status, 'idle', 'releasing the reins does not reset the active real planner');
+  }
   if (mount.x > 9 * TILE) { clearedRock = true; break; }
 }
+assert(releasedDuringDetour, 'released reins while an actual path was active');
 assert(redirected, 'mount visibly steers around the solid rock');
-assert(clearedRock, 'held forward input reaches clear tiles beyond the obstacle');
+assert(clearedRock, 'hands-free travel reaches clear tiles beyond the obstacle');
+assert(Math.abs(deps.angleDiff(mount.facing, headingAtRelease*Math.PI/180)) < .2, 'mount returns to its requested heading after clearing the rock');
 
-input.x = 0; // Releasing the reins preserves earned momentum, not autonomous route steering.
-const releasedX = mount.x;
-const releasedHeading = mount.facing; // Logical carrier heading must remain fixed through neutral coasting.
-window.Mounts.updateMountedMovement(1 / 60);
-assert(mount.x > releasedX, 'mount continues traveling forward when directional input is released');
-assert.equal(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle',
-  'releasing the reins clears the previous obstacle route');
-for (let frame = 0; frame < 12; frame++) {
-  window.Mounts.updateMountedMovement(1 / 60);
-  assert.equal(mount.facing, releasedHeading, 'neutral coasting never turns the carrier');
-  assert.equal(window.Mounts.ridingDebug.steeringOwner, 'neutral');
-  assert.equal(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle');
-  assert(free(mount.x, mount.y), 'neutral coasting retains physical collision');
+// A quick brake must disengage the route and finish stopping even after release.
+const speedBeforeBrake = window.Mounts.ridingDebug.speedPxS;
+input.y = 1;
+window.Mounts.updateMountedMovement(1/60);
+input.y = 0;
+assert.equal(window.Mounts.ridingDebug.cruiseEnabled, false);
+assert.equal(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle');
+assert(window.Mounts.ridingDebug.speedPxS < speedBeforeBrake && window.Mounts.ridingDebug.speedPxS > 0, 'a tap begins slowing without a teleport stop');
+const plansAtBrake = window.GroundObstacleAvoidance.debugSnapshot().mounted.plans;
+for (let frame = 0; frame < 60; frame++) {
+  window.Mounts.updateMountedMovement(1/60);
+  assert(free(mount.x, mount.y), 'braking retains physical collision');
+  assert.equal(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle', 'released brake does not restart pathfinding');
 }
+assert.equal(window.Mounts.ridingDebug.speedPxS, 0);
+assert.equal(window.GroundObstacleAvoidance.debugSnapshot().mounted.plans, plansAtBrake, 'no A* replans while braking or stopped');
+const stoppedX = mount.x;
 input.x = 1;
-window.Mounts.updateMountedMovement(1 / 60);
+window.Mounts.updateMountedMovement(1/60);
 assert.equal(window.Mounts.ridingDebug.steeringOwner, 'reins');
-assert.notEqual(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle',
-  'explicit reins restore obstacle avoidance');
+assert(mount.x > stoppedX, 'directional command restarts travel');
+assert.notEqual(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle', 'directional command restores obstacle avoidance');
 input.x = 0;
-window.Mounts.updateMountedMovement(1 / 60);
-
+window.Mounts.updateMountedMovement(1/60);
 
 // Reuse the same live mounted-state fixture for a real town bridge vertical
 // integration pass (rather than checking a string/regular expression only).
