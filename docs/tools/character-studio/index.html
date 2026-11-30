@@ -1239,12 +1239,16 @@ function renderSpeciesControls() {
       const parentId = btn.dataset.parentSpecies;
       const wasActive = work.appearance.speciesId === childId;
       const newSpeciesId = wasActive ? parentId : childId;
-      const newGenderData = SPECIES_DATA[newSpeciesId]?.[work.appearance.gender];
-      const validSlots = new Set((newGenderData?.slots || []).map(s => s.slot));
+      const newSlots = appearanceSlotsFor(newSpeciesId, work.appearance.gender);
+      const validSlots = new Set(newSlots.map(s => s.slot));
       const oldCosmetics = { ...work.appearance.cosmetics };
       const newCosmetics = defaultCosmeticsFor(newSpeciesId, work.appearance.gender);
       for (const [slot, val] of Object.entries(oldCosmetics)) {
-        if (validSlots.has(slot)) newCosmetics[slot] = val;
+        if (!validSlots.has(slot)) continue;
+        if (slot === 'facialHair' && /grandbeard$/i.test(val || '')) {
+          const options = newSlots.find(s => s.slot === slot)?.options || [];
+          newCosmetics[slot] = options.find(o => o.id === val)?.id || options.find(o => /grandbeard$/i.test(o.id || ''))?.id || null;
+        } else newCosmetics[slot] = val;
       }
       work.appearance.speciesId = newSpeciesId;
       work.appearance.cosmetics = newCosmetics;
@@ -1262,13 +1266,49 @@ function renderSpeciesControls() {
   });
 }
 
+// Use the portrait loader's inherited allowlist instead of duplicating Grand Beard
+// donors in Character Studio. Native art wins, then the shared head fallback order.
+function appearanceSlotsFor(speciesId, gender) {
+  const slots = SPECIES_DATA[speciesId]?.[gender]?.slots || [];
+  if (gender !== 'male' || !_cosmetics) return slots;
+  const fighter = window.getPortraitFighters?.().find(f =>
+    normalizeSpeciesKey(f.speciesId) === normalizeSpeciesKey(speciesId) &&
+    (f.gender || (f.id === 'M' ? 'male' : f.id === 'F' ? 'female' : null)) === gender);
+  if (!fighter) return slots;
+  const forced = _cosmetics.forcedCosmeticsByFighter?.[fighter.id] || {};
+  const exclusive = _cosmetics.exclusiveCosmeticsByFighter?.[fighter.id]?.facialHair;
+  if (Object.prototype.hasOwnProperty.call(forced, 'facialHair')) return slots;
+  const allowedEntry = _cosmetics.allowedCosmeticsByFighter?.[fighter.id];
+  const allowed = allowedEntry instanceof Set ? allowedEntry : allowedEntry?.set;
+  if (!allowed) return slots;
+  const beardSlot = slots.find(slot => slot.slot === 'facialHair');
+  const candidates = (_cosmetics.indexEntries || []).filter(entry => {
+    if (!/grandbeard$/i.test(entry.id)) return false;
+    const option = _cosmetics.optionCache?.get(entry.id);
+    return option && allowed.has(option.id) &&
+      (!exclusive?.length || exclusive.includes(option.id));
+  });
+  if (!candidates.length || beardSlot?.options?.some(o => candidates.some(c => c.id === o.id))) return slots;
+  const keys = typeof portraitVariantKeysForFighter === 'function'
+    ? portraitVariantKeysForFighter(fighter, { slot: 'facialHair' }) : [];
+  const rank = entry => {
+    const donor = normalizeSpeciesKey(entry.id.split('::')[1]?.replace(/_M$/i, ''));
+    const index = keys.findIndex(key => normalizeSpeciesKey(key.replace(/_male$/i, '')) === donor && /_male$/i.test(key));
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  const preferred = candidates.slice().sort((a, b) => rank(a) - rank(b))[0];
+  const option = { id: preferred.id, label: 'Grand Beard' };
+  if (!beardSlot) return [...slots, { slot: 'facialHair', label: 'Facial Hair', options: [{ id: null, label: 'None' }, option] }];
+  return slots.map(slot => slot === beardSlot ? { ...slot, options: [...slot.options, option] } : slot);
+}
+
 function renderCosmeticControls() {
   const ap = work.appearance;
-  const genderData = SPECIES_DATA[ap.speciesId]?.[ap.gender];
+  const slots = appearanceSlotsFor(ap.speciesId, ap.gender);
   const cosmetics = ap.cosmetics || {};
   let slotsHtml = '';
-  if (genderData && genderData.slots) {
-    for (const slotDef of genderData.slots) {
+  if (slots.length) {
+    for (const slotDef of slots) {
       const cur = cosmetics[slotDef.slot] || '';
       const opts = slotDef.options.map(o =>
         `<option value="${esc(o.id || '')}"${cur === (o.id || '') ? ' selected' : ''}>${esc(o.label)}</option>`
@@ -2456,6 +2496,7 @@ async function init() {
   ensureCosmetics()
     .then(() => {
       $('apPreviewStatus').textContent = 'Live preview · breathing enabled';
+      renderCosmeticControls(); // The loaded portrait allowlists can add inherited beard choices.
       invalidatePreview();
       refreshColorPicker();
       requestAnimationFrame(renderPortraitCanvases);
