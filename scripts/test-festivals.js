@@ -34,7 +34,7 @@ window.FurnitureTableSystem={registerService:(id,provider)=>mealServices.set(id,
 const api = window.FestivalSystem, calendar = window.FestivalCalendar; // Production APIs under test.
 api.init({ getHeldMealChoice:()=>heldChoice, inventory, getItemDefs: () => defs, getNpcs: () => npcs, getWalkers: () => npcs.map(rec => ({ rec, area: 'town' })), getTownMap: () => town, getArea: () => area, getPlayerTile: () => position, getDecorSize: key => ({ fw: key === 'tableLong' ? 4 : key === 'rug' ? 2 : 1, fd: key === 'rug' ? 2 : 1 }), isBlocked: () => blocked, refresh() {}, save: () => { saved++; }, toast() {}, grantMask: () => true, tellStory: () => ({ ok: true }) });
 function visit(id, type) {
-  hour=17; // All joinable festival locales use the shared 15:00–01:00 gathering window.
+  hour=17; // Within every ordinary festival gathering, including Hachutukara's evening window.
   const def = calendar.get(id); // Move time and feet to the real authored interaction anchor.
   civilDay = calendar.ordinal(def.month, def.day);
   if(id==='gorkunash'&&type==='potluck')return {id:'gorkunash_feast',activity:{type:'potluck'},directMeal:true};
@@ -161,7 +161,11 @@ const original = { id: 'friend', equippedCosmetics: ['old_hood', 'robe'], appear
 const dressed = costume(original); assert.notStrictEqual(dressed, original); assert.deepEqual(original.equippedCosmetics, ['old_hood', 'robe']); assert(dressed.equippedCosmetics.some(id => id.startsWith('festivalmask_')));
 assert.equal(perform(prop, { mask: 'gar-wolf' }).ok, true);
 assert.equal(perform(prop, { mask: 'grehlr' }).ok, false);
-prop = visit('hachutukara', 'sweets'); assert.equal(perform(prop, { npcId: 'friend' }).ok, true); assert.equal(inventory.festivalSweet, 1); assert.equal(perform(prop, { npcId: 'friend' }).ok, false);
+prop = visit('hachutukara', 'sweets');
+assert(!api.activityProps().some(p=>p.activity.type==='welcome'),'Hachutukara has no guide board');
+hour=16.99; assert.equal(api.actionButton(),null); assert.equal(perform(prop,{npcId:'friend'}).ok,false); assert.strictEqual(costume(original),original);
+hour=17; assert.equal(perform(prop, { npcId: 'friend' }).ok, true); assert.equal(inventory.festivalSweet, 3); assert.equal(buckets.festivalSweet[5],3); assert.equal(defs.festivalSweet.foodEffects.strength,20); assert.equal(perform(prop, { npcId: 'friend' }).ok, false);
+hour=22; assert.equal(perform(prop,{npcId:'newfriend'}).ok,false); assert.strictEqual(costume(original),original);
 prop = visit('hachutukara', 'duel'); assert.equal(perform(prop), true); assert(duelQuest.transient); assert.equal(duelQuest.practice.area, 'town'); assert(duelQuest.isAvailable());
 civilDay += 7; assert.equal(duelQuest.isAvailable(), false);
 // Five Blossoms is a static buffet and free-form dancing; the board cannot grant an old flat Favor reward.

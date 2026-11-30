@@ -28,6 +28,8 @@
   const handlers = new Map(); // Extensible activity handler registry; no second action dispatcher in the UI.
   const HOME_IDS = new Set(['ginju_farmstead', 'little_swamp_house', 'general_store', 'smithy', 'inn', 'temple', 'potion_shop', 'carpenters', 'unumanuk_household']); // Existing resident households invited to town festivities.
   const MASKS = ['gar-wolf', 'grehlr', "uumkao'ii", 'voorg-ass']; // Existing festival cosmetics, granted as normal wearable clothing.
+  const SWEET_COUNT = 3; // Annual per-resident candy grant; shared by the table and direct interaction.
+  const SWEET_DEFINITION = Object.freeze({ label: 'Hachutukara Sweet', icon: '🍬', desc: 'A ridiculous little animal made of sweet paste. A rare, potent day-long blessing; save these for difficult days.', sellPrice: 8, foodQuality: 5, cookingDefaultStars: 5, cookingCategories: [], foodEffects: Object.freeze({ strength:20, fortitude:20, vigor:20, speed:10, perception:10 }) }); // Canonical candy effects, registered in the ordinary cooking inventory.
   const STORY = [ // Placeholder prose preserves the user’s story without inventing another kingdom or protagonist.
     'When the last Mao’ao kingdom stood against the Hachutu, people feared the dark magic of their masks.',
     'One wise lad discovered that their magic had no effect on those who did not fear them.',
@@ -491,8 +493,10 @@
     const distance = prop => { const center = propCenter(prop); return Math.hypot(position.c - center.c, position.r - center.r); }; // Use the rendered center for differently sized tables and rugs.
     return activityProps().filter(atProp).sort((a, b) => distance(a) - distance(b))[0] || null;
   }
+  function hachutukaraOpen() { return festival()?.id !== 'hachutukara' || (festivalHours() && !deps?.isFestivalSuspended?.()); } // Shared opening gate for prompts, claims and costumes.
   function actionButton() {
     if (dance||pendingDance||remembrance) return { icon: '■', label: remembrance?'Stop remembering':pendingDance?'Cancel invitation':'Stop dancing', action: 'festival_stop_dance', allowed: true, style: 'secondary' };
+    if (!hachutukaraOpen()) return null;
     if (sharedFeast()) return null; // Both feasts use ordinary tables and social-wheel dancing, without activity boards.
     const prop = festival()?.id === 'tzizkhanash' ? activityProps().find(p=>p.activity.type !== 'remembrance' && atProp(p)) : nearestActivity(); // Offering remains directly usable even when remembrance radii overlap.
     if (festival()?.id === 'tzizkhanash' && prop?.activity?.type === 'remembrance') return null; // Standing at the shrine automatically joins the observance.
@@ -513,7 +517,7 @@
     if(sharedFeast())return null;
     const id = walker.rec.id; // Same annual claims as the gift table, so the two routes cannot duplicate rewards.
     if (festival()?.id === 'mountaindawn' && favorHearts(id) >= 3 && !claimed(`gift:${id}`)) return { icon: '🎁', label: 'Receive Mountaindawn gift', action: 'festival_npc_gift', style: 'secondary', allowed: true };
-    if (festival()?.id === 'hachutukara' && residents().some(rec => rec.id === id) && !claimed(`sweet:${id}`)) return { icon: '🍬', label: 'Ask for sweets', action: 'festival_npc_sweet', style: 'secondary', allowed: true };
+    if (festival()?.id === 'hachutukara' && hachutukaraOpen() && deps.getArea?.() === 'town' && residents().some(rec => rec.id === id) && !claimed(`sweet:${id}`)) return { icon: '🍬', label: 'Ask for sweets', action: 'festival_npc_sweet', style: 'secondary', allowed: true };
     return null;
   }
   function receiveNpcReward(walker, action) {
@@ -528,7 +532,7 @@
   function perform(type, payload = {}) {
     const f = festival(); // Recheck everything on commit, including stale UI after midnight or travel.
     const prop = activityProps().find(p => p.id === payload.propId && p.activity.type === type);
-    if (!f || !f.activities.includes(type) || !atProp(prop) || deps?.isBlocked?.()) return fail('Return to this festival activity area to take part.');
+    if (!f || !f.activities.includes(type) || !atProp(prop) || deps?.isBlocked?.() || !hachutukaraOpen()) return fail('Return to this festival activity area to take part.');
     const handler = handlers.get(type); // Mechanics are reusable independently of any particular holiday.
     if (!handler) return fail('This activity is unavailable.');
     return handler(payload, prop, f);
@@ -1006,7 +1010,7 @@
     if (deps && now - lastCostumeTick >= 2000) {
       lastCostumeTick = now;
       for (const walker of deps.getWalkers()) {
-        const costume = festival()?.id === 'hachutukara' && residents().some(rec => rec.id === walker.rec?.id) ? 'hachutukara' : '';
+        const costume = festival()?.id === 'hachutukara' && hachutukaraOpen() && residents().some(rec => rec.id === walker.rec?.id) ? 'hachutukara' : '';
         if (costumeState.get(walker) !== costume && (costume || costumeState.has(walker))) void window.NpcWardrobe?.refreshWalkerAppearance?.(walker);
         costumeState.set(walker, costume);
       }
@@ -1017,7 +1021,7 @@
     }
     if (dance) {
       const prop = activityProps().find(p => p.id === dance.propId);
-      if (eventKey() !== dance.event || (!dance.targetNpcId && !atProp(prop))
+      if (eventKey() !== dance.event || !hachutukaraOpen() || (!dance.targetNpcId && !atProp(prop))
           || (dance.targetNpcId
             ? !window.FestivalWheelDanceRuntime?.activeFor?.(dance.targetNpcId)
             : !window.SocialActionWheel?.getDebug?.().dancing)) cancelDance();
@@ -1185,7 +1189,7 @@
     });
     }
     window.NpcWardrobe?.registerAppearanceDecorator('festivals', data => {
-      if (festival()?.id !== 'hachutukara' || !residents().some(rec => rec.id === data.id)) return data;
+      if (festival()?.id !== 'hachutukara' || !hachutukaraOpen() || !residents().some(rec => rec.id === data.id)) return data;
       const index = [...data.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % MASKS.length; // Stable animal mask for each named resident.
       return { ...data, equippedCosmetics: [...(data.equippedCosmetics || []).filter(id => !id.startsWith('festivalmask_') && !['mask'].includes(window.NpcWardrobe.slotForCosmetic(id))), `festivalmask_${MASKS[index]}`] };
     });
@@ -1257,13 +1261,14 @@
     return commit(`${rec.name || rec.displayName || rec.id} gives you 2 × ${deps.getItemDefs()[key].label}.`);
   });
   registerActivity('sweets', payload => {
+    if (festival()?.id !== 'hachutukara' || !hachutukaraOpen()) return fail('Come back during the evening festivities.');
     const rec = residents().find(npc => npc.id === payload.npcId);
     if (!rec) return fail('Choose a townsfolk to collect sweets from.');
     if (claimed(`sweet:${rec.id}`)) return fail('You have already collected this friend’s sweets this year.');
-    window.CookingSystem?.registerCookedDefinition?.('festivalSweet', { label: 'Hachutukara Sweet', icon: '🍬', desc: 'A ridiculous little animal made of sweet paste.', sellPrice: 8, foodQuality: 3, cookingDefaultStars: 3, cookingCategories: ['sweetPaste'], foodEffects: { vigor: 1 } }); // Register on grant, after the current character's cooking save has been restored.
-    if (!grantItem('festivalSweet', 1)) return fail('Make room for a sweet first.');
+    window.CookingSystem?.registerCookedDefinition?.('festivalSweet', SWEET_DEFINITION); // Save the definition and exact quality with the normal cooking inventory.
+    if (!grantItem('festivalSweet', SWEET_COUNT, 5)) return fail('Make room for all three sweets first.');
     mark(`sweet:${rec.id}`);
-    return commit(`${rec.name || rec.id} gives you an animal-shaped sweet.`);
+    return commit(`${rec.name || rec.id} gives you ${SWEET_COUNT} powerful animal-shaped sweets.`);
   });
   registerActivity('masks', payload => {
     if (!MASKS.includes(payload.mask)) return fail('Choose one of the festival masks.');
@@ -1277,7 +1282,7 @@
   registerActivity('story', (payload, prop) => {
     if (prop.festivalLocale && (!festivalHours() || Number(window.CalendarSystem?.getHour?.()) >= 22)) return fail('The storyteller has finished for today.');
     const walker = deps.getWalkers().find(w => w.rec?.id === 'father_hunundi_hodu' && w.area === 'town');
-    if (!walker) return fail('Father Hunundi tells the story here between 10:00 and 22:00.');
+    if (!walker) return fail('Father Hunundi tells the story here during the evening festivities (17:00–22:00).');
     window.FestivalUI.close();
     const started=deps.tellStory(walker, STORY);
     if (started && !claimed('story')) { // Reward attending Hunundi, using the same yearly-claim ledger as other activities.
@@ -1309,15 +1314,15 @@
   registerActivity('duel', (payload, prop) => {
     if (prop.festivalLocale && (!festivalHours() || Number(window.CalendarSystem?.getHour?.()) >= 22)) return fail('The sparring exhibition is over for today.');
     const walker = deps.getWalkers().find(w => w.rec?.id === 'spearhead_unumanuk' && w.area === 'town');
-    if (!walker) return fail('Spearhead supervises the friendly duels here between 10:00 and 22:00.');
+    if (!walker) return fail('Spearhead supervises the friendly duels here during the evening festivities (17:00–22:00).');
     if (window.CombatTutorial?.active()) return fail('Finish your current practice first.');
     window.FestivalUI.close();
     const arena = { area: 'town', ...propCenter(prop) }; // Moves with the editor-authored ring; the existing training system owns combat and cleanup.
     const duelEvent = eventKey(); // Availability and rewards remain tied to the event that actually started this round.
-    const quest = { isAvailable: () => eventKey() === duelEvent, id: `festival_duel_${year()}`, title: 'Hachutukara — Laugh at Fear', transient: true, practice: arena, steps: [{ id: 'fearless', title: 'Friendly duel', text: 'Stand calmly against Oddclaw. Land three ordinary hits while he spars back. Our borrowed weapons cannot cost you your belongings, and we restore your resources when you finish or leave.', check: 'hit', count: 3, hostile: true, goal: 'Land three hits on Oddclaw', weapon: 'hatchet' }], onComplete: () => { if (eventKey() === duelEvent && !claimed('duel')) { mark('duel'); giveFavor('spearhead_unumanuk', FESTIVAL_MAX_FAVOR, 'duel'); giveFavor('oddclaw_unumanuk', FESTIVAL_MAX_FAVOR, 'duel'); commit('Fear faced! +' + FESTIVAL_MAX_FAVOR + ' Favor with Spearhead and Oddclaw.'); } } };
+    const quest = { isAvailable: () => eventKey() === duelEvent && hachutukaraOpen(), id: `festival_duel_${year()}`, title: 'Hachutukara — Laugh at Fear', transient: true, practice: arena, steps: [{ id: 'fearless', title: 'Friendly duel', text: 'Stand calmly against Oddclaw. Land three ordinary hits while he spars back. Our borrowed weapons cannot cost you your belongings, and we restore your resources when you finish or leave.', check: 'hit', count: 3, hostile: true, goal: 'Land three hits on Oddclaw', weapon: 'hatchet' }], onComplete: () => { if (eventKey() === duelEvent && hachutukaraOpen() && !claimed('duel')) { mark('duel'); giveFavor('spearhead_unumanuk', FESTIVAL_MAX_FAVOR, 'duel'); giveFavor('oddclaw_unumanuk', FESTIVAL_MAX_FAVOR, 'duel'); commit('Fear faced! +' + FESTIVAL_MAX_FAVOR + ' Favor with Spearhead and Oddclaw.'); } } };
     return window.CombatTutorial.start(quest, walker);
   });
-  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY,
+  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen,
     socialOptionsFor, festivalHours, gatheringHoursLabel, shopsClosedFor, silencesTownMusic, musicPlaying, feastMenu, feastDishDetails, contestStandings, festivalBowl, festivalCup, heldVessel, vesselDef, takeOrRefillCup, takeFestivalBowl, fillFestivalBowl, eatFestivalBowl, currentFullness, addFestivalFun, askFestivalDance, festivalFoodStacks,
     discardFestivalBowl, potIndexAtAim, seatedMealAction, toggleSeatedMeal, isDiningSeat, settleTestRewards, get pendingDance() { return pendingDance; }, get dance() { return dance; }, getNpcs: () => deps?.getNpcs?.() || [] };
 })();
