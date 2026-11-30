@@ -16,13 +16,14 @@
   let HALF_CONE_DEG_GROWTH_PER_STRIKE = 1.4;
   let SIDE_OFFSET_DEG = 15;
   let WINDUP_S = 0.0525, STRIKE_S = 0.085;
+  let LUNGE_TILE_MUL = 0.5; // Per-strike travel budget: one third of the ordinary combo's 1.5-tile base.
   let NEXT_STRIKE_MIN_S = 0.10, NEXT_STRIKE_BASE_S = 0.42, NEXT_STRIKE_DECAY_PER_STRIKE = 0.026;
   let MOVE_SPEED_MUL_BASE = 1.15, MOVE_SPEED_MUL_PER_STRIKE = 0.05, MOVE_SPEED_MUL_MAX = 1.9;
   let HOLD_S = 0.49125;
   let GLOW_FULL_S = 3.0; // Used to expand/brighten the Counter-Shield-style weapon glow while the button remains held.
   const GLOW_COLOR = 0xc7a7ff;
 
-  let debugState = { active: false, heldSeconds: 0, glowIntensity: 0, strikes: 0 }; // Used by mobile-friendly diagnostics.
+  let debugState = { active: false, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0 }; // Used by mobile-friendly diagnostics.
 
   function now() { return performance.now() / 1000; }
   function clamp01(value) { return Math.max(0, Math.min(1, Number(value) || 0)); }
@@ -69,6 +70,9 @@
       // A stagger pauses the flurry without consuming a strike/cost. The held
       // glow continues to reflect how long the stance itself has been held.
       if (window.Combat.isStaggered(deps.player)) return;
+      // Native movement owns the previous lunge until it ends. Do not spend
+      // another strike while that lunge is still active (including frame quantization).
+      if (LUNGE_TILE_MUL > 0 && deps.player.lunging) return;
 
       const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Held flurry strikes share the current weapon's physical stat profile.
       const effects = window.CombatProgression?.getEffects(
@@ -87,6 +91,7 @@
       const timeScale = 1 / ((window.ResourceSystem?.getExhaustionSpeed(deps.player) ?? 1) * (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * hypedAttackTempo));
       const windupS = WINDUP_S * timeScale / fundedTempo;
       const strikeS = STRIKE_S * timeScale / fundedTempo;
+      const nextStrikeDelayS = Math.max(NEXT_STRIKE_MIN_S, NEXT_STRIKE_BASE_S - (count + 1) * NEXT_STRIKE_DECAY_PER_STRIKE) * timeScale / fundedTempo; // Shared cadence for the lunge duration cap and next strike.
       window.FeyIllusions?.setActionDuration?.(deps.player, windupS + strikeS); // Each Flurry expenditure owns a precise drift interpolation until its corresponding strike.
       const dirSign = count % 2 === 0 ? -1 : 1;
 
@@ -103,6 +108,7 @@
         * (1 + (effects.stats.knockbackMul || 0));
       const strikeAngle = deps.player.angle + dirSign * SIDE_OFFSET_DEG * Math.PI / 180;
       const strikeIndex = count + 1;
+      const baseLungePx = deps.TILE * LUNGE_TILE_MUL * Math.max(0, 1 + (effects.stats.lungeMul || 0)); // Per-strike base travel, before shared attack modifiers.
       const attackContext = window.CombatAttackEvents?.prepare?.({
         attacker: deps.player,
         weaponKey: deps.currentWeaponKey(),
@@ -112,12 +118,14 @@
         knockbackPxS: baseKnockbackPxS,
         rangePx,
         halfConeRad,
+        lungePx: baseLungePx,
         isFlurry: true,
         flurryHitIndex: strikeIndex,
         metadata: { attackAngle: strikeAngle, fundedTempo },
-      }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1 }, afflictionBonuses: effects.afflictions };
+      }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
       const damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
       const knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
+      const lungePx = baseLungePx * (attackContext.modifiers?.lunge ?? 1); // Same shared lunge modifier path as combos.
       const attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
       const dmgType = deps.currentWeaponDamageType();
@@ -135,6 +143,13 @@
         coneHalfConeRad: halfConeRad,
         coneAngle: strikeAngle,
       });
+
+      // Use the standard camera-directed, collision-aware attack lunge. At
+      // high flurry tempo its travel must finish before the next strike starts.
+      const lungeDurationS = Math.min(windupS + strikeS, nextStrikeDelayS); // Travel window for this strike only.
+      if (lungePx > 0 && lungeDurationS > 0) deps.beginCombatLunge(lungePx, lungeDurationS, 0, { rangePx, halfConeRad });
+      debugState.lastRequestedLungePx = lungePx;
+      debugState.lastLungeDurationS = lungeDurationS;
 
       window.Combat.beginStagedAction({
         windupS,
@@ -176,6 +191,7 @@
           }
           window.EnchantmentSystem?.applyPeripheralGust?.(attackContext, ordinaryHitTargets);
           if (hits > 0) {
+            window.PlayerLunge?.confirmEnemyHit?.(); // Preserve the ordinary aerial follow-up on a real enemy hit.
             deps.showToast(
               `Flurry Strike ${strikeIndex}: hit ${hits > 1 ? hits + ' creatures' : 'the ' + lastName}!`,
               true,
@@ -186,6 +202,7 @@
         data: {
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: strikeAngle,
+            lungePx,
             source: `Flurry Strike ${strikeIndex}`,
           }),
         },
@@ -193,9 +210,7 @@
 
       count += 1;
       debugState.strikes = count;
-      nextStrikeAt = now()
-        + Math.max(NEXT_STRIKE_MIN_S, NEXT_STRIKE_BASE_S - count * NEXT_STRIKE_DECAY_PER_STRIKE)
-        * timeScale / fundedTempo;
+      nextStrikeAt = now() + nextStrikeDelayS;
     }
 
     function onHoldStart() {
@@ -203,7 +218,7 @@
       count = 0;
       startedAt = now();
       nextStrikeAt = startedAt + FIRST_STRIKE_DELAY_S / (window.WeaponShapeStats?.current?.()?.speed || 1);
-      debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0 };
+      debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0 };
       setGlow(0);
       window.Combat.setMovementSpeedMul(speedMul);
       window.Combat.deps.showToast('Accelerating Flurry started.', true);
@@ -263,6 +278,7 @@
     SIDE_OFFSET_DEG,
     WINDUP_S,
     STRIKE_S,
+    LUNGE_TILE_MUL,
     NEXT_STRIKE_MIN_S,
     NEXT_STRIKE_BASE_S,
     NEXT_STRIKE_DECAY_PER_STRIKE,
@@ -288,6 +304,7 @@
     if (cfg.SIDE_OFFSET_DEG != null) SIDE_OFFSET_DEG = cfg.SIDE_OFFSET_DEG;
     if (cfg.WINDUP_S != null) WINDUP_S = cfg.WINDUP_S;
     if (cfg.STRIKE_S != null) STRIKE_S = cfg.STRIKE_S;
+    if (Number.isFinite(cfg.LUNGE_TILE_MUL) && cfg.LUNGE_TILE_MUL >= 0) LUNGE_TILE_MUL = cfg.LUNGE_TILE_MUL;
     if (cfg.NEXT_STRIKE_MIN_S != null) NEXT_STRIKE_MIN_S = cfg.NEXT_STRIKE_MIN_S;
     if (cfg.NEXT_STRIKE_BASE_S != null) NEXT_STRIKE_BASE_S = cfg.NEXT_STRIKE_BASE_S;
     if (cfg.NEXT_STRIKE_DECAY_PER_STRIKE != null) NEXT_STRIKE_DECAY_PER_STRIKE = cfg.NEXT_STRIKE_DECAY_PER_STRIKE;
@@ -311,6 +328,7 @@
       SIDE_OFFSET_DEG,
       WINDUP_S,
       STRIKE_S,
+      LUNGE_TILE_MUL,
       NEXT_STRIKE_MIN_S,
       NEXT_STRIKE_BASE_S,
       NEXT_STRIKE_DECAY_PER_STRIKE,
