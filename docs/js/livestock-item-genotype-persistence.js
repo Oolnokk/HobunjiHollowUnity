@@ -217,7 +217,12 @@
       if(!liveBirth||areaId!=='map_i_dev_random_ruin'||itemKey!==window.SkeeriLivestockRegistration?.BABY_ITEM||
          typeof ruinBroodKey!=='string'||!ruinBroodKey.startsWith('skeeri:ruin-eggs:'+ids.worldId+':'))return false;
       const broods=world.skeeriBroods||(world.skeeriBroods={}); // World-owned count, committed together with member inventory and genes.
-      if(broods[ruinBroodKey]!=null&&broods[ruinBroodKey]!==remaining+1)return false;
+      if(!copy||remaining>2)return false;
+      let previous=broods[ruinBroodKey];
+      if(previous==null){ // Honor old per-room counts before the first atomic save migrates the brood.
+        try{const legacy=localStorage.getItem(ruinBroodKey);if(legacy?.startsWith('n:'))previous=Number(legacy.slice(2));}catch{return false;}
+      }
+      if(previous!=null&&previous!==remaining+1)return false;
       broods[ruinBroodKey]=remaining;
     } else if (isTzatzulNest) {
       if (copy || liveBirth || window.TzatzulNestEncounter?.stageEggCollection?.(member, areaId, itemKey, remaining) !== true) {
