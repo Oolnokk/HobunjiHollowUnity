@@ -606,6 +606,89 @@ function hiveWorld({ night = false } = {}) {
   inventory.honeyfuzzleQueen = 1;
   assert.equal(house.placeQueen(queenSecond).ok, true);
   assert.equal(queenSecond.house.queen.color, '#eecc99', 'queen lineage survives earlier legacy placement');
+
+  colors.queueQueenAppearances('local', [{ color: '#111111' }, { color: '#222222', genotype: { base: { color: '#222222' } } }, { color: '#333333' }]);
+  colors.queueEggAppearances('local', [{ color: '#444444' }]);
+  inventory.honeyfuzzleQueen = 4; inventory.fertileHoneyfuzzleEgg = 1;
+  const choices = house.placementChoices();
+  assert.equal(choices.length, 5);
+  assert.equal(choices[3].appearance, null, 'untracked item can be selected separately');
+  const selectedEgg = { id: 'selected-egg', key: house.KEY };
+  assert.equal(house.placeQueen(selectedEgg, choices[4]).ok, true);
+  assert.equal(selectedEgg.house.queen.color, '#444444', 'legacy egg selectable while queens remain');
+  const selectedQueen = { id: 'selected-queen', key: house.KEY };
+  assert.equal(house.placeQueen(selectedQueen, choices[1]).ok, true);
+  assert.equal(selectedQueen.house.queen.color, '#222222', 'select non-FIFO queen');
+  assert.equal(selectedQueen.house.queen.genotype.base.color, '#222222');
+  assert.equal(inventory.honeyfuzzleQueen, 3);
+  const stale = { id: 'stale', key: house.KEY };
+  assert.equal(house.placeQueen(stale, choices[0]).ok, false, 'stale stack count rejects selection');
+  assert.equal(inventory.honeyfuzzleQueen, 3);
+  const unknown = { id: 'unknown', key: house.KEY };
+  assert.equal(house.placeQueen(unknown, house.placementChoices()[2]).ok, true);
+  assert.equal(colors.listQueenAppearances('local').map(a => a.color).join(','), '#111111,#333333', 'unknown queen leaves tracked lineages untouched');
+  assert.equal(inventory.honeyfuzzleQueen, 2);
+  const remaining = house.placementChoices();
+  allowed = false;
+  assert.equal(house.placeQueen(stale, remaining[0]).ok, false, 'permission remains enforced');
+  allowed = true;
+  assert.equal(house.placeQueen(stale, remaining[1]).ok, true);
+  assert.equal(stale.house.queen.color, '#333333');
+  assert.equal(colors.takeQueenAppearance('local').color, '#111111');
+
+  // The actual management menu uses the same controller detail contract as Pack/Nursery.
+  const nodes = []; // Minimal DOM that tracks modal replacement, focus and slot selection.
+  function element(tag) {
+    const classes = new Set(), listeners = {};
+    const node = { tag, children: [], style: {}, attributes: {},
+      get isConnected() { return !this.removed && (!this.parent || this.parent.isConnected); },
+      get firstElementChild() { return this.children[0]; },
+      classList: { add: key => classes.add(key), remove: key => classes.delete(key), contains: key => classes.has(key) },
+      append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } },
+      replaceChildren() { for (const child of this.children) child.removed = true; this.children = []; },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      addEventListener(key, fn) { listeners[key] = fn; },
+      focus() { listeners.focus?.(); },
+      fire(key) { listeners[key]?.(); },
+      remove() { this.removed = true; },
+    };
+    nodes.push(node);
+    return node;
+  }
+  const body = element('body');
+  context.document = { body, createElement: element, createTextNode: text => ({ textContent: text }),
+    getElementById: id => nodes.find(node => node.id === id && node.isConnected) };
+  inventory.honeyfuzzleQueen = 13;
+  inventory.fertileHoneyfuzzleEgg = 1;
+  colors.queueQueenAppearances('local', [{ color: '#123456' }]);
+  colors.queueEggAppearances('local', [{ color: '#abcdef' }]);
+  const uiHouse = { id: 'ui-picker', key: house.KEY };
+  house.open(uiHouse);
+  const walk = node => [node, ...(node.children || []).flatMap(walk)];
+  const buttons = () => walk(body.children.filter(node => !node.removed).at(-1)).filter(node => node.tag === 'button');
+  const cards = () => buttons().filter(node => node.className === 'inv-item-box');
+  assert.equal(cards().length, 12, 'portrait pages are bounded');
+  assert.equal(cards()[0].attributes['data-ctrl-default'], '');
+  assert.equal(cards()[0].attributes['data-ctrl-detail'], 'honeyfuzzlePlacementDetail');
+  cards()[1].fire('hobunji-controller-focus');
+  assert.equal(cards()[1].classList.contains('selected'), true);
+  cards()[2].onclick();
+  assert.equal(inventory.honeyfuzzleQueen, 13, 'focus and click only inspect');
+  assert.equal(uiHouse.house.queen, null);
+  buttons().find(node => node.textContent === '›').onclick();
+  assert.equal(cards().length, 2);
+  cards()[1].onclick();
+  assert.equal(uiHouse.house.queen, null, 'selecting a legacy egg is still not placement');
+  buttons().find(node => node.textContent === 'Place').onclick();
+  assert.equal(uiHouse.house.queen.color, '#abcdef');
+  assert.equal(inventory.fertileHoneyfuzzleEgg, 0);
+  assert.equal(inventory.honeyfuzzleQueen, 13);
+  const cancelHouse = { id: 'ui-cancel', key: house.KEY };
+  house.open(cancelHouse);
+  buttons().find(node => node.textContent === 'Close').onclick();
+  assert.equal(cancelHouse.house.queen, null);
+  assert.equal(inventory.honeyfuzzleQueen, 13, 'Back/Close never spends a selection');
+
 }
 {
   const inventory = { honeyfuzzleQueen: 2, growthTonic: 1 };
