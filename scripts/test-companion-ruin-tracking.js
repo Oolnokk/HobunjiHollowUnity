@@ -28,8 +28,9 @@ const context = { THREE, window: { THREE, RuinSiteLocales: { CATEGORY: 'ruin_ent
 vm.runInNewContext(fs.readFileSync('docs/js/ruin-sites.js', 'utf8'), context);
 const api = context.window.RuinSites; // Tests the same public API called by updateCompanions.
 const instance = { localeId: 'ruin', category: 'ruin_entrance', objects: [{ kind: 'ruinDoor', x: 10, y: 10 }, { kind: 'ruinSlot', id: 'glyph', x: 11, y: 10 }] }; // A nearby placed cliff entrance with a real target slot.
+const treasure=new Map(); // Live generated weekly buried placements, no rerolls from sensing.
 const layouts = new Map([['zone', { localeInstances: [instance] }]]); // Existing map locale authority.
-api.init({ TILE: 64, NORMAL_TOP:0, PLATEAU_UNIT:2.5, getCurrentArea: () => 'zone', _zoneLayouts: layouts, showToast: text => notices.push(text) });
+api.init({ TILE: 64, NORMAL_TOP:0, PLATEAU_UNIT:2.5, getCurrentArea: () => 'zone', _zoneLayouts: layouts, _zoneTreasurePersist:treasure, showToast: text => notices.push(text) });
 api.registerWorkspace('zone', layouts.get('zone'));
 const actor = { stableRole: 'companion', def: { label: 'Dog' } }; // Active companion triggering scans.
 const master = { x: 0, y: 0 }; // Pixel coordinates exercise tile conversion.
@@ -65,6 +66,18 @@ assert.equal(notices.length,afterSense,'repeated scan does not spam a toast');
 sensingRadius=0;
 api.updateStoneSensing(1,'zone',master);
 assert.equal(api.debugSnapshot().stoneSense,null);
+// Ordinary treasure never counts; flagged ruin holes do, even before excavation.
+treasure.set('zone',{placements:[{col:1,row:1,found:false,ruinHole:true},{col:2,row:2,found:false}]});
+let targets=api.stoneTargets('zone');
+assert(targets.some(t=>t.id==='hole:zone:1,1'&&t.kind==='buried ruin'));
+assert(!targets.some(t=>t.id==='hole:zone:2,2'));
+const holeSave=JSON.parse(stored.get('hobunjiRuinSites.v1'));
+holeSave.default.holes['hole:zone:1,1']={zoneId:'zone',col:1,row:1,state:'cleared'};
+stored.set('hobunjiRuinSites.v1',JSON.stringify(holeSave));
+assert(!api.stoneTargets('zone').some(t=>t.id==='hole:zone:1,1'),'cleared buried ruin cannot be sensed again');
+treasure.clear();
+delete holeSave.default.holes['hole:zone:1,1'];
+stored.set('hobunjiRuinSites.v1',JSON.stringify(holeSave));
 // Cave target uses a separate active-area roster, including hidden doors.
 context.window.CaveSiteSystem={stoneRuinTargets:area=>area==='cave'?[{id:'hidden',theme:'hronal',x:1,z:2,kind:'cave ruin'}]:[]};
 sensingRadius=13.5;

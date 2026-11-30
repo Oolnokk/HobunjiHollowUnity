@@ -708,6 +708,14 @@ for (let i = 0; i < 40; i++) {
   assert.equal(gear.tools[res.toolKey],undefined);
   assert.equal(gear.weaponEnchantments[res.toolKey],undefined);
   assert.equal(HR.delverCredit(),1);
+  const editedKey=HR.grantBoundRelic({shape:'longsword',uid:'delveredit1',origin:'Harlyao',enchantments:{base:['burning'],flourishes:{}}});
+  const edited=HR.unbind(editedKey);
+  assert.equal(edited.ok,true);
+  assert.equal(HR.applyBase(edited.toolKey,1,'livingGust').ok,true);
+  gear.archivedTools[edited.toolKey]=true;
+  assert.equal(HR.surrenderForCredit(edited.toolKey).ok,false,'new player-enchantment disqualifies a looted relic');
+  assert.equal(HR.clearSlot(edited.toolKey,'base',1).ok,true);
+  assert.equal(HR.surrenderForCredit(edited.toolKey).ok,false,'stripping the new enchantment cannot reset provenance');
   gear=oldGear;
   delete context.DelversGuild;
 }
