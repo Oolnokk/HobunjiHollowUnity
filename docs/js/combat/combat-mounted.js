@@ -45,7 +45,7 @@
       lungePx: 0, comboStep: 1, comboFinisher: false,
       metadata: { attackAngle: deps.player.angle, mounted: true },
     }) || { modifiers: { damage: 1, knockback: 1, affliction: 1, footingDamage: 1 }, afflictionBonuses: effects.afflictions };
-    const afflictions = window.CombatAttackEvents?.scaleAfflictions?.(
+    let afflictions = window.CombatAttackEvents?.scaleAfflictions?.(
       attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1,
     ) || effects.afflictions;
     const staminaCost = firstStep.staminaCost * (1 + (bonuses.staminaCostMul || 0)) /
@@ -66,8 +66,14 @@
     debug.attempts++;
     const action = combat.beginStagedAction({
       windupS: totalS, strikeS: 0, recoverS: 0,
+      attackContext,
       onStrike: () => {
         if (!riding()) return; // A dismount or forced unsummon cancels the mounted hit at its impact frame.
+        if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
+          afflictions = window.CombatAttackEvents?.scaleAfflictions?.(
+            attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1,
+            ) || effects.afflictions;
+        }
         debug.strikes++;
         const momentum = window.Mounts?.mountedMeleeDamageMultiplier?.() || 1; // Samples actual velocity at impact, after collision and braking.
         const damage = Math.max(0, Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1) * momentum));

@@ -773,6 +773,7 @@
       strikeS: Math.max(0, opts.strikeS || 0),
       recoverS: Math.max(0, opts.recoverS || 0),
       onStrike: opts.onStrike || null,
+      attackContext: opts.attackContext || null, // Used only at strike completion to finish a paid Living Gust knockdown.
       onUpdate: opts.onUpdate || null, // Optional staged-phase observer; vocal timing follows the same gameplay clock.
       onComplete: opts.onComplete || null,
       onCancel: opts.onCancel || null,
@@ -850,6 +851,9 @@
         bucket.max = Math.max(bucket.max, elapsedMs);
         bucket.samples++;
       }
+      // Finish after every target and hit callback. The real prone transition
+      // cancels staged actions, so doing it before impact would eat the bonus.
+      if (action.attackContext?.causedAttackerProne) window.EnchantmentSystem?.finishLivingGustImpact?.(action.attackContext);
     }
   }
 
