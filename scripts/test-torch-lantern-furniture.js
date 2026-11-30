@@ -135,7 +135,9 @@ assert.equal(sprite1.rotation.x,Math.PI/6,'torch leans exactly thirty degrees to
 assert.equal(paintedSprite.geometry.width,.26,'wall sprite maintains the intended narrow handheld proportions');
 assert.equal(paintedSprite.geometry.height,.70,'wall sprite maintains the original elongated torch aspect');
 // Independently project the committed held-tool grip onto the wall PNG, then apply its PI flip.
-const handGrip = {x:-.08,z:-.05}; // Committed Harlyao/torch grip from hand-tool-grips.js.
+const gripWindow={RuntimeFrameScheduler:{register(){}}}; // Load the actual committed grip table without scheduling rendering.
+vm.runInNewContext(read('docs/js/hand-tool-grips.js'),{window:gripWindow},{filename:'hand-tool-grips.js'});
+const handGrip=gripWindow.HobunjiHandToolGrips.authoredPrimaryGripForTool('torch','melee').position; // Fail if future grip edits make the static wall artwork stale.
 const heldWidth=.5,heldHeight=.5*1204/450; // Source plane size from belt-stow-torch-display.js.
 const gx=-handGrip.x/heldWidth*paintedSprite.geometry.width;
 const gy=handGrip.z/heldHeight*paintedSprite.geometry.height;
