@@ -79,18 +79,37 @@
 
   // ---- actions --------------------------------------------------------------
 
-  function placeQueen(entry) {
+  function placementChoices() {
+    const colors = window.HoneyfuzzleColors;
+    const worldId = deps?.getWorldId?.(); // Same world scope used by hive harvest and placement.
+    const choices = []; // Built only on opening the panel or confirming a selection.
+    for (const itemKey of [QUEEN_ITEM, LEGACY_EGG_ITEM]) {
+      const count = Math.floor(bagCount(itemKey));
+      const appearances = (itemKey === QUEEN_ITEM ? colors?.listQueenAppearances?.(worldId) : colors?.listEggAppearances?.(worldId)) || [];
+      for (let index = 0; index < count; index++) {
+        const appearance = appearances[index] || null; // Old/untracked bag items remain selectable.
+        choices.push({ itemKey, index, appearance, count, worldId, signature: JSON.stringify(appearance) });
+      }
+    }
+    return choices;
+  }
+
+  function placeQueen(entry, selection = null) {
     if (!deps.hasFarmPermission('livestock')) return { ok: false, message: "Only the farm's owner (or a granted farmhand) can manage livestock." };
     if (phase(entry) !== 'empty') return { ok: false, message: 'This house is already occupied.' };
-    const itemKey = bagCount(QUEEN_ITEM) ? QUEEN_ITEM : LEGACY_EGG_ITEM; // Old inventory stacks remain usable.
-    if (bagCount(itemKey) < 1) return { ok: false, message: 'You have no Honeyfuzzle Queen.' };
+    const choices = placementChoices(); // Re-read live inventory and lineage so stale modal choices cannot consume the wrong item.
+    const selected = selection ? choices.find(choice => choice.itemKey === selection.itemKey &&
+      choice.index === selection.index && choice.count === selection.count &&
+      choice.worldId === selection.worldId && choice.signature === selection.signature) : choices[0];
+    if (!selected) return { ok: false, message: selection ? 'Your Honeyfuzzle inventory changed. Choose again.' : 'You have no Honeyfuzzle Queen.' };
+    const { itemKey, index, worldId } = selected; // Exact stack and lineage to consume.
     const now = window.FarmProduction.now();
-    deps.inventory[itemKey] = bagCount(itemKey) - 1;
     const colors = window.HoneyfuzzleColors;
-    const worldId = deps.getWorldId?.(); // Inventory metadata is scoped to the same persisted world as the House.
-    const appearance = itemKey === QUEEN_ITEM
-      ? (colors?.takeQueenAppearance?.(worldId) || (!colors?.takeQueenAppearance ? colors?.takeEggAppearance?.(worldId) : null))
-      : (colors?.takeEggAppearance?.(worldId) || (!colors?.takeEggAppearance ? colors?.takeEggColor?.(worldId) : null));
+    const appearance = selected.appearance ? (itemKey === QUEEN_ITEM
+      ? colors?.takeQueenAppearance?.(worldId, index)
+      : colors?.takeEggAppearance?.(worldId, index)) : null;
+    if (selected.appearance && !appearance) return { ok: false, message: 'That Honeyfuzzle is no longer available.' };
+    deps.inventory[itemKey] = bagCount(itemKey) - 1;
     // An untracked queen should roll a fresh coat, never steal a queued legacy egg genotype.
     const color = typeof appearance === 'string' ? appearance : appearance?.color
       || colors?.pickForKey('', 'queen' + Math.random()) || null;
@@ -255,8 +274,25 @@
     const current = phase(entry);
     if (current === 'empty') {
       line('Empty. Place one Honeyfuzzle Queen here to establish a swarm, or use a Growth Tonic to speed colony formation.');
-      const available = bagCount(QUEEN_ITEM) + bagCount(LEGACY_EGG_ITEM); // Existing saved eggs remain usable.
-      button(`Place Queen (${available} in bag)`, act(() => placeQueen(entry)), available < 1);
+      const choices = placementChoices(); // Both queens and legacy eggs appear independently.
+      if (!choices.length) line('No Honeyfuzzle Queens or fertile Honeyfuzzle eggs in your bag.');
+      for (const choice of choices) {
+        const { appearance, itemKey, index } = choice; // Individual lineage and item label for this button.
+        const label = itemKey === QUEEN_ITEM ? 'Queen' : 'Fertile Egg (Legacy)';
+        const genotype = appearance?.genotype;
+        const pigments = [['Coat', appearance?.color], ['Tail', genotype?.tailfeathers?.color], ['Spectacles', genotype?.spectacles?.color]]
+          .filter(([, color]) => /^#[0-9a-f]{6}$/i.test(color || '')); // Show known inherited colors without guessing unknown ones.
+        const details = pigments.map(([part, color]) => `${part} ${color}`).join(' · ') || 'Unknown appearance';
+        const b = button(`Place ${label} ${index + 1} — ${details}`, act(() => placeQueen(entry, choice)), !deps.hasFarmPermission('livestock'));
+        b.style.cssText = 'display:block;width:100%;margin:6px 0;white-space:normal;text-align:left;min-height:44px';
+        for (const [part, color] of pigments) {
+          const swatch = document.createElement('span'); // Inline swatches distinguish lineage visually on touch and controller.
+          swatch.style.cssText = `display:inline-block;width:14px;height:14px;margin-left:5px;border:1px solid #999;border-radius:3px;background:${color}`;
+          swatch.title = `${part}: ${color}`;
+          swatch.setAttribute('aria-hidden', 'true');
+          b.append(swatch);
+        }
+      }
     } else if (current === 'queen') {
       const left = Math.max(0, Math.ceil(entry.house.queen.readyAt - window.FarmProduction.now()));
       line(`👑 A queen is establishing her colony. It forms in about ${left} day${left === 1 ? '' : 's'}.`);
@@ -282,7 +318,7 @@
 
   window.HoneyfuzzleHouse = {
     KEY, KIND, QUEEN_ITEM, LEGACY_EGG_ITEM, registerQueenItem,
-    init, ensure, phase, placeQueen, establish, useTonic, tick, open, syncVisual, removeVisual,
+    init, ensure, phase, placementChoices, placeQueen, establish, useTonic, tick, open, syncVisual, removeVisual,
     placeEgg: placeQueen, hatch: establish, // Obsolete API aliases keep older integrations functional.
     visualCount: () => visuals.size,
     debugSnapshot: () => ({ occupiedVisuals: visuals.size, rosterReadError }), // Inspect degraded farm roster reads without opening mobile devtools.
