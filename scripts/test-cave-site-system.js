@@ -699,6 +699,7 @@ assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain t
     assert(door,'door is reachable from beyond the former 0.9-tile trigger');
     assert.equal(door.getButtons()[0].action,action);
     assert.equal(door.getButtons()[0].allowed,false,'unlicensed player still sees a locked prompt');
+    assert.equal(door.getButtons()[0].showWhenUnavailable,true,'locked prompt survives the floating popup filter');
     assert.equal(door.onAction(action).ok,false);
     assert.equal(Cave.ruinDoorAt(ruinMap.id,{dir:{x:dx,y:dz}}),null,'looking away hides the prompt');
     assert.equal(Cave.ruinDoorAt(ruinMap.id,{dir:{x:dz,y:-dx}}),null,'looking sideways hides the prompt');
@@ -724,11 +725,15 @@ assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain t
   assert.equal(door.onAction(action).ok,false,'duplicate actions cannot start another generation');
   assert.equal(calls[0].seed,entrance.seed);
   assert.equal(calls[0].caveMapId,ruinMap.id);
+  assert.equal(calls[0].canEnter(),true,'pending generation may enter this exact cave');
   assert.equal(Cave.markRuinCompleted(ruinMap.id,entrance.seed),true);
   assert.equal(door.getButtons()[0].allowed,false,'collapsed entrance displays a disabled prompt');
+  assert.equal(door.getButtons()[0].showWhenUnavailable,true);
+  assert.equal(calls[0].canEnter(),false,'completion invalidates a pending transition');
   assert.equal(door.onAction(action).ok,false);
   assert.equal(calls.length,1,'completed ruin cannot regenerate');
   deps.getCurrentArea=previousArea;
+  assert.equal(calls[0].canEnter(),false,'abandoned cave cannot warp the player later');
   assert.equal(door.onAction(action).ok,false,'stale prompt cannot enter from another map');
   delete context.DelversGuild;
   delete context.RuinSites;
