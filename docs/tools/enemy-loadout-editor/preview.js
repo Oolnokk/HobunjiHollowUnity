@@ -76,7 +76,7 @@ const files = [
   'js/combat/combat-bandit.js?v=20261129captainHideoutConfig1',
   'js/weapon-tool-stances.js?v=20261128jugPose1',
   'js/combat/enemy-weapon-stances.js?v=20261122heldPreviewAudit1',
-  'js/combat/combat-minion.js?v=20261130spikeDepth1',
+  'js/combat/combat-minion.js?v=20261130spikeDepthAudit3',
   'js/combat/combat-maskbound-guardian.js?v=20261031headtakerguardian6',
   'js/combat/combat-animal-attacks.js?v=20261126h583b393', // Real animal special registry underlies the shared attachment system.
   'js/combat/combat-attach.js?v=20261126h901bb94', // One owner for attach/detach, dodge interruption and victim targeting.
@@ -597,7 +597,8 @@ export class EnemyPreview {
       camera = this.camera;
     const mask = camera.layers.mask;
     renderer.autoClear = true;
-    renderer.render(scene, camera);
+    try { renderer.render(scene, camera); }
+    finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); }
     renderer.autoClear = false;
     renderer.autoClearColor = false;
     renderer.autoClearDepth = false;
@@ -607,6 +608,7 @@ export class EnemyPreview {
       camera.layers.set(1);
       renderer.render(scene, camera);
     } finally {
+      window.MinionCombat?.finishRuinFrontOcclusion?.();
       scene.overrideMaterial = null;
       camera.layers.mask = mask;
       renderer.autoClear = true;
