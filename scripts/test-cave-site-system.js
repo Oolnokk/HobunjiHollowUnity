@@ -1116,10 +1116,14 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   const despawned = [];
   let made = 0;
   let failBodyId=null; // One transient null creation exercises retry without duplicating successful slots.
+  let pauseBodyId=null,resumeBody=null; // Controlled async cancellation of the second portrait build.
+  let failRiseId=null; // Simulate failed live replacement without destroying the old corpse.
   context.MinionCombat = {
     async makeEntity(opts) {
       made++;
+      if(opts.extra?.caveBodyId===pauseBodyId){pauseBodyId=null;await new Promise(resolve=>{resumeBody=resolve;});}
       if(opts.extra?.caveBodyId===failBodyId){failBodyId=null;return null;}
+      if(opts.extra?.state==='chase'&&opts.extra?.caveBodyId===failRiseId){failRiseId=null;return null;}
       const vec=()=>({x:0,y:0,z:0,set(x,y,z){Object.assign(this,{x,y,z});}});
       return { id: `skel_${made}`, x: opts.x, y: opts.y, state: opts.extra?.state, health: 10, halfHeight:.7, avatarRef:{group:{position:vec(),rotation:vec(),scale:{y:.82}},legs:{update(){}}}, rosterRecord: opts.roster||{ name: opts.name, equippedCosmetics: ['rugged_poncho'] }, speciesId: opts.speciesId, def: { lootPool: opts.defOverride?.lootPool }, ...opts.extra };
     },
@@ -1129,8 +1133,20 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   const hostiles = new Set();
   Object.assign(deps, { getCurrentArea: () => 'map_i_test_catacomb', hostileObjects: hostiles, showToast() {} });
   const bodiesPlan = Cave.__test.plansByMapId.get('map_i_test_catacomb').bodies;
-  failBodyId=bodiesPlan[bodiesPlan.length-1].id;
+  pauseBodyId=bodiesPlan[1].id;
   deps.player.x=-10000;deps.player.y=-10000; // Keep existing risers unarmed while testing async population.
+  Cave.updateCurrentCaveRuntime(1);
+  const interrupted=Cave.__test.bodySpawnPromises.get('map_i_test_catacomb');
+  await new Promise(resolve=>setImmediate(resolve));
+  const published=Cave.__test.bodiesByMapId.get('map_i_test_catacomb');
+  assert.equal(published.length,1,'first finished occupant is published before the second portrait completes');
+  assert(Cave.debugSnapshot().currentPlan.bodyPopulation.pending,'mobile report distinguishes pending population');
+  deps.getCurrentArea=()=> 'map_other';
+  resumeBody();await interrupted;
+  assert.strictEqual(Cave.__test.bodiesByMapId.get('map_i_test_catacomb'),published,'leaving mid-build retains completed occupants in the cached cave');
+  assert(!despawned.includes(published[0].entity),'leaving during population does not destroy a published occupant');
+  deps.getCurrentArea=()=> 'map_i_test_catacomb';
+  failBodyId=bodiesPlan[bodiesPlan.length-1].id;
   Cave.updateCurrentCaveRuntime(1);
   await Cave.__test.bodySpawnPromises.get('map_i_test_catacomb');
   const partial=Cave.__test.bodiesByMapId.get('map_i_test_catacomb');
@@ -1203,7 +1219,19 @@ console.log(`PASS cave-site-system: ${workspace.animalDens.length} anchors -> ${
   assert(!riser.risen&&!riser.rising,'no emergence into occupied exits');
   for(const actor of blockers)hostiles.delete(actor);
   deps.player.x=(riser.body.col+.5)*deps.TILE;deps.player.y=(riser.body.row+.5)*deps.TILE; // Fixture frees every reserved exit.
+  const claimant=records[0]; // A second skeleton in a dense catacomb may be walking toward the same aisle.
+  claimant.emergence={phase:'walk',exit:exits[0]};
+  assert(!Cave.__test.clearEmergenceExit('map_i_test_catacomb',riser,exits[0]),'an exit claimed by a walking skeleton cannot be chosen by another');
+  claimant.emergence=null;
+  assert(Cave.__test.clearEmergenceExit('map_i_test_catacomb',riser,exits[0]),'released exit is available again');
+  failRiseId=riser.body.id;
   Cave.updateCurrentCaveRuntime(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert(!riser.rising&&!riser.risen&&riser.entity===oldCorpse,'failed emergence keeps the searchable original corpse');
+  const failedRiseCalls=made;
+  Cave.updateCurrentCaveRuntime(1);
+  assert.equal(made,failedRiseCalls,'failed live portrait retry is throttled');
+  Cave.updateCurrentCaveRuntime(5);
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
   assert(riser.rising&&!riser.risen&&riser.emergence.phase==='rise','replacement starts prone at the coffin, not on the exit tile');
