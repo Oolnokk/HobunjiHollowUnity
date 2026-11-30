@@ -593,6 +593,7 @@
   function pickMountSpawnPoint() {
     const T = deps.TILE;
     const marginPx = T * 1.5;
+    const minX = (window.GridTileAccessors?.getActiveMinCol?.() ?? 0) * T + marginPx; // Respect expanded western farm coordinates when summoning.
     const maxX = deps.getActiveCols() * T - marginPx, maxY = deps.getActiveRows() * T - marginPx;
     const playerCol = Math.floor(deps.player.x / T), playerRow = Math.floor(deps.player.y / T);
     const walkable = deps.creatureTileWalkable;
@@ -603,7 +604,7 @@
     for (const distTiles of [MOUNT_SPAWN_DIST_TILES, 7, 5, 3.5]) {
       for (const da of angleSteps) {
         const a = baseAngle + da;
-        const x = deps.clamp(deps.player.x + Math.cos(a) * T * distTiles, marginPx, maxX);
+        const x = deps.clamp(deps.player.x + Math.cos(a) * T * distTiles, minX, maxX);
         const y = deps.clamp(deps.player.y + Math.sin(a) * T * distTiles, marginPx, maxY);
         const col = Math.floor(x / T), row = Math.floor(y / T);
         if (walkable && !walkable(col, row)) continue;
@@ -696,7 +697,7 @@
     if (mountRideState !== 'mounted' || !m || m._mountHop || climb?.type !== 'wall') return false; // Never overlap a normal rock hop with a scripted cliff crossing.
     const currentArea = deps.getCurrentArea();
     const grid = deps.getActiveGrid();
-    const startCol = deps.clamp(Math.floor(m.x / deps.TILE), 0, deps.getActiveCols() - 1);
+    const startCol = deps.clamp(Math.floor(m.x / deps.TILE), window.GridTileAccessors?.getActiveMinCol?.() ?? 0, deps.getActiveCols() - 1);
     const startRow = deps.clamp(Math.floor(m.y / deps.TILE), 0, deps.getActiveRows() - 1);
     const startTile = grid[startRow]?.[startCol];
     const landTile = grid[climb.landRow]?.[climb.landCol];
@@ -1298,7 +1299,7 @@
       motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, { reference: Math.max(topSpeed, mountCurrentSpeedPxS) * dt, dt, airborne: airborneTravel, voluntary: inputStrength > .01 && !braking }) : null;
       const desiredX = m.x + (motion?.x ?? dx);
       const desiredY = m.y + (motion?.y ?? dy);
-      const minX = deps.PLAYER_RADIUS, maxX = deps.getActiveCols() * deps.TILE - deps.PLAYER_RADIUS;
+      const minX = (window.GridTileAccessors?.getActiveMinCol?.() ?? 0) * deps.TILE + deps.PLAYER_RADIUS, maxX = deps.getActiveCols() * deps.TILE - deps.PLAYER_RADIUS;
       const minY = deps.PLAYER_RADIUS, maxY = deps.getActiveRows() * deps.TILE - deps.PLAYER_RADIUS;
       const nextX = deps.clamp(desiredX, minX, maxX), nextY = deps.clamp(desiredY, minY, maxY);
       const collisionBleedRate = Math.exp(-55 * dt); // Fixed per-second collision drag instead of framerate-sensitive *=0.4.

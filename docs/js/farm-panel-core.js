@@ -535,10 +535,11 @@
       minC = Math.min(minC, p.col); minR = Math.min(minR, p.row);
       maxC = Math.max(maxC, p.col + p.w); maxR = Math.max(maxR, p.row + p.h);
     });
-    const col = Math.max(0, minC - HOUSE_LAYOUT_MARGIN);
+    const limits = _layoutAdapter?.kind === 'barn' ? window.FarmExpansion?.bounds : null; // Barn editors must frame relocated structures; house rooms retain their original interior-coordinate domain.
+    const col = Math.max(limits?.minCol ?? 0, minC - HOUSE_LAYOUT_MARGIN);
     const row = Math.max(0, minR - HOUSE_LAYOUT_MARGIN);
-    const w = Math.min(deps.COLS, maxC + HOUSE_LAYOUT_MARGIN) - col;
-    const h = Math.min(deps.ROWS, maxR + HOUSE_LAYOUT_MARGIN) - row;
+    const w = Math.min(limits?.cols ?? deps.COLS, maxC + HOUSE_LAYOUT_MARGIN) - col;
+    const h = Math.min(limits?.rows ?? deps.ROWS, maxR + HOUSE_LAYOUT_MARGIN) - row;
     return { col, row, w, h };
   }
 
@@ -757,7 +758,7 @@
     const piece = _layoutPieces().find(p => p.id === _houseLayoutSelectedId) || _layoutPieces()[0];
     const targetCol = piece ? piece.col + Math.floor(piece.w / 2) : Math.floor(bounds.col + bounds.w / 2);
     const targetRow = piece ? piece.row + Math.floor(piece.h / 2) : Math.floor(bounds.row + bounds.h / 2);
-    const farm = _layoutAdapter?.kind === 'farm' ? window.FarmExpansion?.bounds : null;
+    const farm = ['farm', 'barn'].includes(_layoutAdapter?.kind) ? window.FarmExpansion?.bounds : null;
     _layoutCursor.col = Math.max(farm?.minCol ?? 0, Math.min((farm?.cols ?? deps.COLS) - 1, targetCol));
     _layoutCursor.row = Math.max(0, Math.min((farm?.rows ?? deps.ROWS) - 1, targetRow));
     _setLayoutCursorActive(true);
@@ -816,7 +817,7 @@
   }
 
   function _stepLayoutCursor(dx, dy) {
-    const farm = _layoutAdapter?.kind === 'farm' ? window.FarmExpansion?.bounds : null;
+    const farm = ['farm', 'barn'].includes(_layoutAdapter?.kind) ? window.FarmExpansion?.bounds : null;
     const col = Math.max(farm?.minCol ?? 0, Math.min((farm?.cols ?? deps.COLS) - 1, _layoutCursor.col + dx)); // Snap to authored farm grid, never fractional world space.
     const row = Math.max(0, Math.min((farm?.rows ?? deps.ROWS) - 1, _layoutCursor.row + dy));
     if (col === _layoutCursor.col && row === _layoutCursor.row) return;

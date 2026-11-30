@@ -1,0 +1,80 @@
+'use strict';
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const read = path => fs.readFileSync(path, 'utf8');
+const game = read('docs/game.js');
+function between(src, start, end) {
+  const a = src.indexOf(start), b = src.indexOf(end, a);
+  assert.ok(a >= 0 && b > a, 'production function anchors: ' + start);
+  return src.slice(a, b);
+}
+const plain = x => JSON.parse(JSON.stringify(x));
+const bounds = { minCol: -36, cols: 72, rows: 52 };
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+const window = { GridTileAccessors: { getActiveMinCol: () => bounds.minCol } };
+const mount = read('docs/js/mount-system.js');
+const deps = { TILE: 55, PLAYER_RADIUS: 15, player: { x: -18 * 55, y: 10 * 55, angle: 0 },
+  getActiveCols: () => bounds.cols, getActiveRows: () => bounds.rows, rnd: () => .5, clamp,
+  creatureTileWalkable: (c, r) => c >= -36 && c < 0 && r >= 0 && r < 26 };
+const mountContext = { window, deps, MOUNT_SPAWN_DIST_TILES: 10 };
+vm.runInNewContext(between(mount, '  function pickMountSpawnPoint()', '  function beginSummonMount()') +
+  '\nthis.spawnPoint = pickMountSpawnPoint;', mountContext);
+const point = mountContext.spawnPoint();
+assert.ok(point.x < 0 && point.x !== deps.player.x, 'summon chooses a real western tile rather than the old positive boundary or player fallback');
+const motionBlock = between(mount, '      const minX = (window.GridTileAccessors', '\n    }\n\n    ridingDebug.coasting');
+const rider = { x: -18 * 55, y: 10 * 55 };
+const rideContext = { window, deps: { ...deps, canPlayerOccupy: () => true }, m: rider,
+  desiredX: rider.x - 20, desiredY: rider.y, dt: 1/60, mountCurrentSpeedPxS: 100 };
+vm.runInNewContext(motionBlock, rideContext);
+assert.equal(rider.x, -18 * 55 - 20, 'riding west cannot snap to col zero');
+rideContext.desiredX = -100 * 55;
+vm.runInNewContext(motionBlock, rideContext);
+assert.equal(rider.x, -36 * 55 + 15, 'mounted movement still clamps to the real outer boundary');
+const cliff = read('docs/js/creature-cliff-climb.js');
+const g = [[]]; g[0][-1] = { elevTier: 0 }; g[0][-2] = { incline: true }; g[0][-3] = { elevTier: 1 };
+const cliffContext = { window, deps: { ...deps, isSolid: () => false }, isBoundary: () => false, MAX_WALL_TILES: 6 };
+vm.runInNewContext(between(cliff, '  function scanWall(', '  function findClimbToward(') + '\nthis.scan = scanWall;', cliffContext);
+assert.equal(cliffContext.scan(g, -1, 0, { x: -1, y: 0 }).landCol, -3);
+delete g[0][-3];
+assert.equal(cliffContext.scan(g, -1, 0, { x: -1, y: 0 }), null);
+const panel = read('docs/js/farm-panel-core.js');
+window.FarmExpansion = { bounds };
+const panelContext = { window, deps: { COLS: 36, ROWS: 26 }, HOUSE_LAYOUT_MARGIN: 2,
+  _layoutAdapter: { kind: 'barn', getViewPieces: () => [{ col: -20, row: 40, w: 4, h: 3 }] } };
+vm.runInNewContext(between(panel, '  function _houseLayoutViewBounds()', '  // Locked-camera') + '\nthis.view = _houseLayoutViewBounds;', panelContext);
+assert.deepEqual(plain(panelContext.view()), { col: -22, row: 38, w: 8, h: 7 }, 'relocated barn room editor frames its actual location');
+
+const calendar = { day: 5, time01: 4.5/24, weather: 'clear' };
+let completedAt = null, saves = 0;
+const w = { __hobunjiGameStarted: true, addEventListener() {}, __farmLog() {},
+  WeatherFX: { updateRainState() {}, checkForMajorStorm() {} }, FarmAnimals: { tickBreedingProgress() {} } };
+const ctx = { window: w, console, document: { body: null, documentElement: { dataset: {} }, getElementById: () => null,
+  addEventListener() {}, querySelector: () => null }, THREE: { Color: class { setHSL() { return this; } } },
+  clearTimeout() {}, setInterval: () => 1, clearInterval() {}, performance: { now: () => 0 },
+  MORNING_HOUR: 6, worldObjectMorningTick() {}, _saveWorldCalendar() {}, onNewDay() {} };
+for (const f of ['calendar-system', 'farm-expansion']) vm.runInNewContext(read('docs/js/' + f + '.js'), ctx);
+const clock = w.CalendarSystem, farm = w.FarmExpansion;
+clock.init({ calendar, MORNING_HOUR: 6, NIGHT_HOUR: 22 });
+farm.init({ isOwner: () => true, inventory: { gold: 30000 }, now: clock.getAbsoluteGameHour,
+  canStand: () => true, save: () => { saves++; return true; }, onComplete: () => { completedAt = clock.getAbsoluteGameHour(); } });
+ctx.farmExpansion = farm;
+vm.runInNewContext(between(game, '      function updateCalendar(dt)', '      // Once per day rollover.') +
+  between(game, '      window.CalendarSystem?.registerClockHandlers?.({ onHour: onClockHour, onDay: onNewDay });', '      // Harlyao relic weapons') +
+  '\nthis.frameClock = updateCalendar;', ctx);
+const start = clock.getAbsoluteGameHour();
+assert.equal(farm.buy('nw').ok, true);
+clock.advanceClock({ hours: 71.75, source: 'sleep' });
+assert.equal(farm.active, true);
+assert.equal(completedAt, null);
+clock.advanceClock({ minutes: 15, source: 'blackout' });
+assert.equal(farm.active, false, 'fractional deadline completes inside the explicit clock advance, without a rendered frame');
+assert.ok(Math.abs(completedAt - start - 72) < 1e-6);
+assert.equal(saves, 2, 'purchase and completion saved once each');
+assert.equal(farm.buy('s').ok, true);
+const pendingStart = clock.getAbsoluteGameHour();
+clock.restoreClock({ day: calendar.day + 4, time01: calendar.time01, source: 'load' });
+assert.equal(farm.active, true, 'restore must not execute time-passage effects');
+clock.restoreClock({ day: calendar.day - 4, time01: calendar.time01, source: 'load' });
+clock.advanceClock({ hours: 73, source: 'dev' });
+assert.equal(farm.active, false);
+assert.ok(completedAt >= pendingStart + 72 && completedAt <= pendingStart + 73, 'hour handler completes during a longer skip');
+console.log('Expanded farm: signed mount movement, cliff scan, barn editor and authoritative clock integration passed.');
