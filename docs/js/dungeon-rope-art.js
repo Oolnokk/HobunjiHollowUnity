@@ -73,6 +73,7 @@
     geometry.computeVertexNormals();
     const tip = new THREE.Mesh(geometry, ropeMaterial());
     tip.name = name + '_brush_end';
+    tip.userData.noOutline = true; // Transparent rope PNG already carries its own ink.
     tip.userData.dungeonRopeBrushEnd = true;
     tip.userData.dungeonRopeSprite = SPRITE_URL;
     tip.position.set(0, DEFAULT_LENGTH * .5, .003); // The rope plane's local +Y follows anchor-to-bob; center the tip at the swinging end.
@@ -84,6 +85,7 @@
   function createRopePlane(name = 'dungeon_rope_sprite') {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(SPRITE_ASPECT * DEFAULT_LENGTH, DEFAULT_LENGTH), ropeMaterial());
     mesh.name = name;
+    mesh.userData.noOutline = true; // Depth-write-disabled PNG cards must never enter the solid outline pass.
     mesh.userData.dungeonRopeSprite = SPRITE_URL;
     mesh.ropeBrushTip = createRopeEndPlane(name); // Child inherits the rope's camera-facing frame and follows its moving endpoint.
     mesh.add(mesh.ropeBrushTip);
@@ -150,6 +152,7 @@
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'dungeon_fire_net_sprite_frustum';
+    mesh.userData.noOutline = true; // Preserve the transparent lattice gaps in the generated outline pass.
     mesh.userData.dungeonNetAtlas = SPRITE_URL;
     mesh.userData.dungeonNetBottomScale = taper; // Mobile scene diagnostics distinguish straight-sided prize cages from burden cradles.
     return mesh;

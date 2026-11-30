@@ -108,7 +108,7 @@
     const THREE = window.THREE;
     if (!THREE?.Mesh || !scene || !trap.span) return null;
     wireGeometry ||= new THREE.CylinderGeometry(.012, .012, 1, 5, 1);
-    wireMaterial ||= new THREE.MeshBasicMaterial({ color: 0xb3a187 });
+    wireMaterial ||= new THREE.MeshBasicMaterial({ color: 0xb3a187, toneMapped: false });
     const a = new THREE.Vector3(trap.span.x1, floorY + WIRE_HEIGHT, trap.span.z1);
     const b = new THREE.Vector3(trap.span.x2, floorY + WIRE_HEIGHT, trap.span.z2);
     const difference = b.clone().sub(a);
@@ -117,6 +117,7 @@
     wire.position.copy(a).add(b).multiplyScalar(.5);
     wire.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), difference.clone().normalize());
     wire.scale.set(1, difference.length(), 1);
+    wire.userData.noOutline = true; // The thin trigger would be swallowed by a full-width generated outline.
     wire.userData.caveTripwireId = trap.id; // Identifies the visible trigger in mobile scene diagnostics.
     scene.add(wire);
     return wire;

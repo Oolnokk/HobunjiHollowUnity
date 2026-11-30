@@ -68,10 +68,11 @@
     scratchDir ||= new THREE.Vector3(); scratchUp ||= new THREE.Vector3(0, 1, 0);
     const mesh = window.DungeonRopeArt?.createRopePlane?.('hanging_rope_' + rope.id) || (() => {
       ropeGeometry ||= new THREE.CylinderGeometry(CONFIG.ropeRadius, CONFIG.ropeRadius, 1, 8, 1);
-      ropeMaterial ||= new THREE.MeshBasicMaterial({ color: CONFIG.ropeColor });
+      ropeMaterial ||= new THREE.MeshBasicMaterial({ color: CONFIG.ropeColor, toneMapped: false });
       return new THREE.Mesh(ropeGeometry, ropeMaterial);
     })();
     mesh.name = 'hanging_rope_' + rope.id;
+    mesh.userData.noOutline = true; // The authored rope ink (or thin fallback cylinder) must not receive a solid shell.
     mesh.userData.hangingRopeId = rope.id;
     rope.scene.add(mesh);
     return mesh;
