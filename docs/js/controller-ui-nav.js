@@ -195,6 +195,7 @@
   let lastCancelRoute = null; // Mobile diagnostics show whether Back left a nest, clicked a close button or delegated Escape.
   let focusPath = null; // Remembers the active control through in-panel DOM rebuilds.
   let scrolledSelection = null; // Reanchors the next directional input to the right-stick scroll host's visible controls.
+  let passiveRecoveredTarget = null; // A rebuilt selection may be offscreen after layout; reanchor only on the next actual directional input.
   const navigationPerf = { targetCount: 0, rectReads: 0 }; // Used by ControllerUI.debugState() to expose the most recent spatial-navigation scan cost without browser devtools.
 
   // Reconciliation checks panel roots and their ancestors so nested menus
@@ -584,6 +585,7 @@
 
   // ── focus application ───────────────────────────────────────────────
   function setFocus(el, opts = {}) { invalidateVisibility();
+    passiveRecoveredTarget = null; // Explicit navigation and panel/category changes supersede a passive rebuild recovery.
     if (currentTarget && currentTarget !== el) navClassRemove(currentTarget, 'ctrl-nav-focus');
     currentTarget = el || null;
     if (!currentTarget) { focusPath = null; return; }
@@ -600,7 +602,7 @@
     updateHintBar(activePanel());
   }
 
-  function refreshFocusIfStale(availableTargets = null) { invalidateVisibility();
+  function refreshFocusIfStale(availableTargets = null, passive = false) { invalidateVisibility();
     const panel = activePanel();
     if (!panel) return;
     const targets = availableTargets || navigationTargets(panel); // Reconcile scope before accepting a stale control.
@@ -608,7 +610,8 @@
       if (!currentTarget.classList.contains('ctrl-nav-focus')) navClassAdd(currentTarget, 'ctrl-nav-focus');
       return;
     }
-    setFocus(recoverFocusTarget(panel, targets) || pickDefaultTarget(panel, targets) || navigationRoot(panel), { scroll: !scrolledSelection });
+    setFocus(recoverFocusTarget(panel, targets) || pickDefaultTarget(panel, targets) || navigationRoot(panel), { scroll: !passive && !scrolledSelection });
+    if (passive) passiveRecoveredTarget = currentTarget; // Passive DOM repair must never drag a shop, inventory or other menu away from its reading position.
   }
 
   function visibleNavigationRect(el) {
@@ -720,6 +723,18 @@
     if (!panel) return false;
     const direction = normalizedDirection(x, y); // Reanchor before stale-focus recovery can scroll to a rebuilt/offscreen control.
     if (!direction) return false;
+    if (passiveRecoveredTarget) {
+      const recovered = passiveRecoveredTarget; // Check only on input, after deferred layout/scroll restoration has settled.
+      passiveRecoveredTarget = null;
+      if (recovered === currentTarget && !scrolledSelection && !controlOnScreen(recovered)) {
+        let host = navigationRoot(panel); // Prefer the recovered control's own scrollable region if it still exists.
+        for (let node = recovered.parentElement; node && panel.contains(node); node = node.parentElement) {
+          const style = getComputedStyle(node);
+          if (/auto|scroll|overlay/.test(style.overflowY || style.overflow || '') && node.scrollHeight > node.clientHeight) { host = node; break; }
+        }
+        scrolledSelection = { panel, host };
+      }
+    }
     if (reanchorAfterScroll(panel, direction)) return true;
     const targets = navigationTargets(panel); // Built once for this gesture/repeat and shared by focus validation plus candidate scoring.
     navigationPerf.targetCount = targets.length;
@@ -1420,6 +1435,7 @@
     const panel = activePanel();
     if (panel && isNavTarget(event.target) && belongsToNavigation(event.target, panel)) {
       adoptFocusedGroups(event.target, panel);
+      if (event.target !== currentTarget) passiveRecoveredTarget = null; // Native pointer/keyboard selection is deliberate, not a deferred rebuild.
       if (currentTarget && currentTarget !== event.target) navClassRemove(currentTarget, 'ctrl-nav-focus');
       currentTarget = event.target;
       rememberFocusPath(currentTarget);
@@ -1459,7 +1475,7 @@
           if (state) prepareSubtabsWithMemory(entry.node, panel, state.selected.id || null, state.selected.id ? 0 : state.sections.indexOf(state.selected), false);
         }
         // A DOM update must not steal native keyboard focus from a still-connected category button.
-        if (!(panel.id === 'menuPanel' && menuCategoryBar?.contains(document.activeElement) && isVisible(document.activeElement))) refreshFocusIfStale();
+        if (!(panel.id === 'menuPanel' && menuCategoryBar?.contains(document.activeElement) && isVisible(document.activeElement))) refreshFocusIfStale(null, true);
         updateHintBar(panel);
       }
     });
