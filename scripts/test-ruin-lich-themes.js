@@ -15,7 +15,7 @@ assert.match(ruinSource, /const theme = .*requestedSeed/, 'Ruin theme must remai
 assert.match(ruinSource, /puzzleOptions\.lavaBasin = theme === 'hronal'/, 'Only Hronal generates lava basins');
 assert.match(ruinSource, /getRuntimeContext:\(\)=>ruin\?\{[^}]*floorSet:ruin\.floorSet,[^}]*ceilingY:ruin\.ceilingY/, 'Composer must receive the authoritative walkable set and ceiling');
 assert.match(puzzlesSource, /state\?\.context\?\.theme !== 'hronal'\) return null/, 'Rope lava is Hronal-only');
-assert.match(fogSource, /tradition === 'kanthic' \? 1/, 'Kanthic rooms retain pure blackness');
+assert.match(fogSource, /kanthic: Object\.freeze\(\{ opacity:Object\.freeze\(\[\.42,\.78,1\]\), h:260,s:0,v:0,overlay:1 \}\)/, 'Kanthic default retains its solid black outer ring and darkness');
 assert.match(fogSource, /ruinTradition === 'tothal'\) return/, 'Tothal lantern illumination is disabled');
 assert.match(fogSource, /const KANTHIC_LANTERN_RADIUS_SCALE = 2 \/ 2\.4;/, 'Kanthic default radius is 2 tiles');
 assert.match(fogSource, /ruinLanternScale = ruinTradition === 'kanthic' \? KANTHIC_LANTERN_RADIUS_SCALE : 1/, 'Only Kanthic uses the 2-tile default radius for the shared feathered mask');
