@@ -10262,8 +10262,13 @@
               // this re-registration completes some shift, the Activity
               // Planner's WAITING_FOR_WORLD/replan handling now covers that
               // gap gracefully instead of the NPC needing to freeze or defer.
-              if (desk) stations.push({ id: 'station_researchers_tent_desk', label: "Garanki's Desk", area: zoneId, c: desk.x, r: desk.y, pose: 'stand', roles: ['garanki-research'] });
-              statues.forEach((s, i) => { if (s) stations.push({ id: `station_researchers_tent_statue_${i + 1}`, label: `Artifact Pedestal ${i + 1}`, area: zoneId, c: s.x, r: s.y, pose: 'stand', roles: ['garanki-research'] }); });
+              // The object origins are solid furniture, not standing stations.
+              // Use the authored NPC anchor at the desk and adjacent clear
+              // tiles beside the pedestals; positions are already final-grid.
+              const researcherAnchor = tentInstance.npcAnchors?.find(anchor => anchor.npcId === 'garanki_gabu');
+              if (desk) stations.push({ id: 'station_researchers_tent_desk', label: "Garanki's Desk", area: zoneId, c: researcherAnchor?.x ?? desk.x, r: researcherAnchor?.y ?? desk.y - 1, pose: 'stand', roles: ['garanki-research'] });
+              const specimenStandOffsets = [[-1, 0], [1, 0], [0, -1]]; // Adjacent tiles outside actual prop footprints.
+              statues.forEach((s, i) => { if (s) stations.push({ id: `station_researchers_tent_statue_${i + 1}`, label: `Artifact Pedestal ${i + 1}`, area: zoneId, c: s.x + specimenStandOffsets[i][0], r: s.y + specimenStandOffsets[i][1], pose: 'stand', roles: ['garanki-research'] }); });
               // station_researchers_tent_sleep is NOT registered here — it lives
               // inside config/maps/map_i_researchers_tent.json's own npcStations
               // (auto-registered by loadBuildingScene once that interior loads).
@@ -13284,6 +13289,19 @@
       // areaLinksFrom/findNpcAreaLink now live in js/npc-pathfinding.js —
       // aliased back below alongside isNpcTileWalkable/canNpcBeeline.
 
+      // Garanki's cot may be registered before the exterior camp exists.
+      // Never create his initial walker from that incomplete world.
+      function garankiCampReady() {
+        if (_tothalShiftInFlight) return false;
+        const zone = _zoneLayouts.get('map_northern_cliffs'); // Only the live generated camp and its real door qualify.
+        return !!(zone?.buildings?.some(b => b.id === 'bldg_researchers_tent')
+          && zone?.transitions?.some(t => t.id === 'sp_ncl_tent'));
+      }
+      function resolveScheduledNpcSpawnTarget(rec) {
+        if (rec?.id === 'garanki_gabu' && !garankiCampReady()) return null;
+        return resolveNpcScheduleTarget(rec);
+      }
+
       async function spawnScheduledNpcs(extraRecords) {
         if (!window.NpcAvatarPreview || !window.PNGPlaneAvatar) return;
         let dbNpcs = extraRecords || [];
@@ -13311,7 +13329,7 @@
         for (const rec of dbNpcs) {
           window.NpcWardrobe?.captureDefaultOutfitTraits?.(rec); // Freeze authored default-clothing traits before save restoration/manual outfit overrides can redefine this NPC's gift-acceptance style.
           if (rec?.id) scheduledNpcRecords.set(rec.id, rec);
-          const target = resolveNpcScheduleTarget(rec);
+          const target = resolveScheduledNpcSpawnTarget(rec);
           npcSpawnDiagnostics.set(rec.id, { stage: target ? 'Queued for avatar build' : 'No schedule target', error: null });
           if (!target) { if (!window.NpcScheduling.hasPresenceSchedule(rec)) deferred.push(rec); continue; }
           spawnable.push({ rec, target });
@@ -13329,7 +13347,9 @@
         let nextSpawn = 0;
         const spawnWorker = async () => {
           while (nextSpawn < spawnable.length) {
-            const { rec, target } = spawnable[nextSpawn++];
+            const { rec, target: queuedTarget } = spawnable[nextSpawn++];
+            const target = rec.id === 'garanki_gabu' ? resolveScheduledNpcSpawnTarget(rec) : queuedTarget; // A long avatar queue may cross a schedule change or Tothal Shift.
+            if (!target) { npcSpawnDiagnostics.set(rec.id, { stage: 'No schedule target', error: null }); deferred.push(rec); continue; }
             if (window.NpcScheduling.hasPresenceSchedule(rec)) visitorSpawnPending.add(rec.id);
             npcSpawnDiagnostics.set(rec.id, { stage: 'Building avatar', error: null });
             try {
@@ -13375,7 +13395,7 @@
           const stillDeferred = [];
           for (const rec of records) {
             if (npcWalkers.some(walker => walker.rec?.id === rec.id) || npcSpawnPromises.has(rec.id) || visitorSpawnPending.has(rec.id)) continue;
-            const target = resolveNpcScheduleTarget(rec);
+            const target = resolveScheduledNpcSpawnTarget(rec);
             if (!target) {
               npcSpawnDiagnostics.set(rec.id, { stage: attempt + 1 >= MAX_ATTEMPTS ? 'No schedule target; retries exhausted' : 'Waiting for schedule target', error: null });
               stillDeferred.push(rec); continue;
@@ -13415,7 +13435,8 @@
         if (!rec || rec.dead || rec.deceased) return false;
         const now = performance.now(); // Prevents repeated failed station/avatar retries on the festival polling cadence.
         if (now < (npcRecoveryRetryAfter.get(id) || 0)) return false;
-        const target = resolveNpcScheduleTarget(rec); // Event overrides take precedence over the ordinary agenda.
+        if (id === 'garanki_gabu' && npcSpawnDiagnostics.get(id)?.stage === 'Queued for avatar build') return false;
+        const target = resolveScheduledNpcSpawnTarget(rec); // Event overrides retain precedence, but Garanki requires a real camp.
         if (!target) {
           npcRecoveryRetryAfter.set(id, now + 2000);
           npcSpawnDiagnostics.set(id, { stage: 'Recovery waiting for schedule target', error: null });
@@ -14568,7 +14589,7 @@
           // loading. Recover through the same idempotent factory used by
           // doorstep visits, only when the real camp exists and no startup
           // worker owns the build. Reuse this existing four-second cadence.
-          if (tent && trans && !_tothalShiftInFlight && scheduledNpcRecords.has('garanki_gabu')
+          if (garankiCampReady() && scheduledNpcRecords.has('garanki_gabu')
               && spawn?.stage !== 'Queued for avatar build' && !npcSpawnPromises.has('garanki_gabu')) {
             void ensureScheduledNpcWalker('garanki_gabu').catch(error =>
               window.__farmLog?.(`[schedule] Garanki recovery failed: ${error?.message || error}`, 'warn'));

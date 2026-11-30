@@ -563,14 +563,19 @@
     const walkers = new Map(); // Live profiles and generated family members, indexed once per render.
     for (const walker of deps?.npcWalkers || []) {
       const rec = walker?.rec;
-      if (!rec?.id || walker._doorstepVisitor) continue;
-      if (rec.relationship === false && !records.has(rec.id)) continue;
+      if (!rec?.id || walker._doorstepVisitor || rec.relationship === false) continue;
       walkers.set(rec.id, walker);
       if (rec.relationship && !records.has(rec.id)) records.set(rec.id, rec);
     }
     const ids = new Set(window.SpouseSocialLife?.relatedNpcIds?.() || []); // Married relatives appear even before meeting.
     for (const [id, state] of dialogue?.npcDlgState || []) {
-      if (state?.memory?.length && records.has(id)) ids.add(id);
+      if (!state?.memory?.length) continue;
+      if (!records.has(id)) {
+        // A carried infant or temporarily unloaded child may have no live walker.
+        const child = window.RomanceFamily?.wardrobeRecordFor?.(id);
+        if (child?.id === id && child.isChild && child.relationship) records.set(id, child);
+      }
+      if (records.has(id)) ids.add(id);
     }
     return [...ids].map(npcId => {
       const walker = walkers.get(npcId);
