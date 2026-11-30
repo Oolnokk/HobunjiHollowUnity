@@ -1414,12 +1414,13 @@
     const steps = Math.max(1, Math.ceil(Math.hypot(moveX, moveY) / (deps.TILE * VAULT_STEP_TILES)),
       Math.ceil((Math.abs(startSpeed) * dt + 0.5 * VAULT_GRAVITY * dt * dt) / VAULT_STEP_TILES));
     let acceptedTime = 0;
+    let ceilingHit = false; // Cancels the upward component only when overhead geometry blocks the carrier itself.
     for (let i = 1; i <= steps; i++) {
       const fraction = i / steps, time = dt * fraction;
       const nextX = startX + moveX * fraction, nextY = startY + moveY * fraction;
       const feetY = startFeetY - startSpeed * time - 0.5 * VAULT_GRAVITY * time * time;
-      const ground = vaultGroundAt(nextX, nextY, Math.max(hop.feetY, feetY) + VAULT_LAND_TOLERANCE);
       const descending = startSpeed + VAULT_GRAVITY * time > 0;
+      const ground = descending ? vaultGroundAt(nextX, nextY, Math.max(hop.feetY, feetY) + VAULT_LAND_TOLERANCE) : null; // No landing-floor query on purely rising samples.
       if (descending && Number.isFinite(ground) && ground <= hop.feetY + 1e-8 && feetY <= ground && vaultAirClear(nextX, nextY, ground)) {
         // Exact quadratic contact time, not a chord approximation that varies with frame rate.
         const hitTime = deps.clamp((-startSpeed + Math.sqrt(Math.max(0, startSpeed * startSpeed + 2 * VAULT_GRAVITY * (startFeetY - ground)))) / VAULT_GRAVITY, acceptedTime, time);
@@ -1433,10 +1434,11 @@
         finishManualVault(m, hop, ground);
         return motion;
       }
-      const traversableCover = ground == null && window.PlayerJump?.canTraverseAirWithoutSupport?.(nextX / deps.TILE, nextY / deps.TILE);
+      const traversableCover = descending && ground == null && window.PlayerJump?.canTraverseAirWithoutSupport?.(nextX / deps.TILE, nextY / deps.TILE);
       if (!vaultAirClear(nextX, nextY, feetY) || (descending && ((!Number.isFinite(ground) && !traversableCover) || ground > Math.max(hop.feetY, feetY) + 1e-8))) {
         if (motion) motion.mountAcceptedFraction = acceptedTime / dt;
-        if (hop.blocked) {
+        ceilingHit = feetY > hop.feetY && !vaultAirClear(m.x, m.y, feetY); // A vertical probe distinguishes a ceiling from a wall ahead.
+        if (hop.blocked && !ceilingHit) {
           m.x = hop.safeX; m.y = hop.safeY;
           finishManualVault(m, hop, hop.safeGroundY);
           return motion;
@@ -1447,7 +1449,7 @@
       m.x = nextX; m.y = nextY; hop.feetY = feetY;
       acceptedTime = time;
     }
-    hop.fallSpeed = startSpeed + VAULT_GRAVITY * acceptedTime;
+    hop.fallSpeed = ceilingHit ? 0 : startSpeed + VAULT_GRAVITY * acceptedTime; // Release naturally downward after striking a ceiling.
     hop.fallElapsed += acceptedTime;
     const safeGround = vaultGroundAt(m.x, m.y, hop.feetY);
     if (Number.isFinite(safeGround) && vaultAirClear(m.x, m.y, safeGround)) {
