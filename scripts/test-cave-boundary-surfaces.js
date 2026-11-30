@@ -69,6 +69,28 @@ const assertRoofed=(map,label)=>{ // Each walkable tile sits under the faceted r
   assert(facets.reduce((sum,area)=>sum+area,0)>=roofArea*.6,`${label} most roof area lies on shared flat facets`);
   assert.equal(CavernGenerator.rockCoveredFloorTiles(map.floor,map.mesh,new Set([`${map.exitCol},${map.exitRow}`])).size,0,`${label} has no walkable tile inside rendered rock`);
 };
+require('../docs/js/cavern-entrance-light.js');
+const assertDaylightMouth = map => {
+  const exit = map.exits.find(record => !record.targetMap);
+  const keys = new Set(exit.tiles.map(tile=>tile.join(',')));
+  const mouth = CavernEntranceLight.__test.mouthBounds(keys,map,(c,r)=>map.floorSurfaceByTile[c+','+r]);
+  assert(mouth && mouth.z > map.exitRow+1 && mouth.z < map.exitRow+1.1,'mouth must back the generated south wall rather than sit on the floor');
+  const x=map.exitCol+.5, y=(map.floorSurfaceByTile[map.exitCol+','+map.exitRow]||0)+1, startZ=map.exitRow+.5;
+  assert(Math.abs(x-mouth.x)<mouth.width/2 && Math.abs(y-mouth.y)<mouth.height/2,'daylight mesh covers the actual walkable entrance at eye height');
+  // Intersect the real carved shell with the straight eye-height ray toward the aperture.
+  const P=map.mesh.positions,I=map.mesh.indices;
+  for(let i=0;i<I.length;i+=3){
+    const a=I[i]*3,b=I[i+1]*3,c=I[i+2]*3;
+    const den=(P[b+1]-P[c+1])*(P[a]-P[c])+(P[c]-P[b])*(P[a+1]-P[c+1]);
+    if(Math.abs(den)<1e-9)continue;
+    const wa=((P[b+1]-P[c+1])*(x-P[c])+(P[c]-P[b])*(y-P[c+1]))/den;
+    const wb=((P[c+1]-P[a+1])*(x-P[c])+(P[a]-P[c])*(y-P[c+1]))/den,wc=1-wa-wb;
+    if(Math.min(wa,wb,wc)<-1e-8)continue;
+    const z=wa*P[a+2]+wb*P[b+2]+wc*P[c+2];
+    assert(!(z>startZ+1e-5&&z<mouth.z),'carved rock occludes the aperture from the center of the actual exit');
+  }
+};
+assertDaylightMouth(caveMap);
 assertRoofed(caveMap,'ordinary cave');
 assert(generated.rockCoveredFloorTiles <= generated.floor.length*.03,`walls land on tile edges, so few tiles need the rock-covered collision fallback (${generated.rockCoveredFloorTiles})`);
 CaveSiteSystem.__test.sitesByMapId.set(caveMap.id,{mapId:caveMap.id,signature:caveMap.id,zoneId:'test-zone',denId:'den_0',contents:'ruin_entrance',inhabitant:'bandit_hideout'});
@@ -78,6 +100,7 @@ assert.equal(caveMap.cavernCarvedHeightScale,2.5,'the clearance recarve sweeps t
 assert.equal(caveMap.mesh.wallHeightScale,undefined,'ruin height is carved, never stretched from the shorter shell');
 assert(Math.max(...caveMap.mesh.positions.filter((_,i)=>i%3===1)) > 6,'the ruin recarve reaches the full 2.5x height');
 assertRoofed(caveMap,'ruin cave');
+assertDaylightMouth(caveMap); // The existing clearance recarve must leave the same outward visibility.
 { // Tall at the ruin door, about 60% of that far from it.
   const door=caveMap.caveRuinEntrance, roofAt=(col,row)=>nearestAbove(caveMap.mesh,col+.5,row+.5,1).y;
   const byDistance=caveMap.floor.map(([col,row])=>({col,row,d:Math.hypot(col-door.col,row-door.row)}));

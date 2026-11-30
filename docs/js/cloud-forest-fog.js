@@ -1872,8 +1872,9 @@
       source.mesh?.getWorldPosition?.(ambientWindowScratch);
       const transmission = interiorLightTransmission(ambientWindowScratch.x, ambientWindowScratch.z);
       if (transmission <= 0.005) continue;
-      const paneRange = Math.max(WINDOW_PANE_GLOW_RADIUS, finiteOr(source.radiusTiles, 2.8) * INTERIOR_LIGHT_RADIUS_MULTIPLIER); // Keep the small pane glow visible throughout the window's actual room-light range, including at night.
-      const pane = projectInteriorLightMask(ambientWindowScratch.x, ambientWindowScratch.y, ambientWindowScratch.z, WINDOW_PANE_GLOW_RADIUS, ctx, paneRange);
+      const paneGlowRadius = Math.max(WINDOW_PANE_GLOW_RADIUS, finiteOr(source.paneGlowRadius, WINDOW_PANE_GLOW_RADIUS)); // Wider cavern mouths reuse the same reveal without changing any authored window.
+      const paneRange = Math.max(paneGlowRadius, finiteOr(source.radiusTiles, 2.8) * INTERIOR_LIGHT_RADIUS_MULTIPLIER); // Keep the small pane glow visible throughout the window's actual room-light range, including at night.
+      const pane = projectInteriorLightMask(ambientWindowScratch.x, ambientWindowScratch.y, ambientWindowScratch.z, paneGlowRadius, ctx, paneRange);
       if (pane) {
         drawWindowRevealCircle(ctx, pane.center, pane.radius, WINDOW_PANE_GLOW_STRENGTH * transmission * pane.coverage, 0.55); // Pane glow: day and night, no spread.
         windowMaskStats.glows += 1;
@@ -1929,6 +1930,7 @@
     const surface = kanthicLateCanvasPaint ? null : window.WeatherFX?.ensurePresentationSurface?.({ reason: 'unified-lighting-draw' }); // Never repair/resize WebGL while the world depth target is bound.
     const rect = (kanthicLateCanvasPaint ? kanthicPreparedRect : surface?.rect) || lightingDeps.getThreeRect();
     ctx.clearRect(0, 0, rect.width, rect.height);unifiedLightingPaintRevision++;
+    windowMaskStats.sources = windowMaskStats.drawn = windowMaskStats.glows = windowMaskStats.colorAuras = windowMaskStats.daylight = 0; // Reset even on the fully-lit sanctum early return.
     if(clearedSanctum){
       lastInteriorDarknessDraw=null; // Fully clear, except for the existing transition fade.
       if(sceneTransAlpha>0){ctx.globalCompositeOperation='source-over';ctx.fillStyle='rgba(0,0,0,'+sceneTransAlpha+')';ctx.fillRect(0,0,rect.width,rect.height);}
@@ -1979,6 +1981,7 @@
       }); // Clip ONLY local light contributions; the tradition tint below always covers the whole viewport.
       if (ruinTradition&&!subtleRuin) paintRuinScreenTint(ctx,rect,ruinTradition); // Low-opacity full-screen ambience, with no rectangular room boundary.
       if (ordinaryBuildingInterior(currentArea) && !ruinTradition) drawWindowLightMasks();
+      else if (!ruinTradition && window.DaylightWindowRuntime?.getCavernEntrance?.(activeScene)) drawWindowLightMasks(); // Caves without mist use the same time/weather-dependent window masks.
       if (sceneTransAlpha > 0) {
         ctx.globalCompositeOperation = 'source-over';
         ctx.fillStyle = `rgba(0,0,0,${sceneTransAlpha})`;
@@ -2012,6 +2015,7 @@
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.RuinCheckpointTravel?.lightSources?.() || []); // Checkpoint light uses the same Kanthic proximity policy in actual fog.
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.SkeeriRuins?.eyeLights?.() || EMPTY_LIGHT_LIST);
     });
+    if (undergroundFog && window.DaylightWindowRuntime?.getCavernEntrance?.(activeScene)) drawWindowLightMasks(); // The fog-enabled cave still uses outdoor daylight, not its fixed underground midnight tint.
     if (currentArea === 'map_i_dev_random_ruin' && !kanthicVoid) paintRuinScreenTint(ctx,rect,activeRuinTradition()); // Fog-backed ruins receive the same low-opacity full-screen tint.
 
     if (lightningAlpha > 0) {
