@@ -12,7 +12,7 @@ class Vec{
   setFromMatrixColumn(){return this.set(1,0,0);} // Projects the test camera's horizontal screen axis in the real overlay method.
 }
 class Node{
-  constructor(){this.name='';this.children=[];this.position=new Vec();this.rotation={y:0};this.userData={};this.visible=true;}
+  constructor(){this.name='';this.children=[];this.position=new Vec();this.rotation={y:0};this.userData={};this.visible=true;this.layers={mask:1,enable(bit){this.mask|=1<<bit;}};}
   add(...nodes){for(const n of nodes){n.parent?.remove(n);this.children.push(n);n.parent=this;}}
   remove(n){const i=this.children.indexOf(n);if(i>=0){this.children.splice(i,1);n.parent=null;}}
   traverse(fn){fn(this);for(const n of this.children)n.traverse(fn);}
@@ -40,6 +40,7 @@ const cleanup=style.apply({rec:{scene},ruin,hub,seed:7,THREE,getPlayerY:()=>play
 const lights=style.lightSources(),sconces=lights.filter(l=>l.anchor);
 const braziers=ruin.controls.filter(c=>c.kind==='kanthicShaftBrazier');
 assert(sconces.length>=12,'giant sconces should occupy shaft walls, wings and towers');
+for(const {anchor} of sconces){assert.equal(anchor.getObjectByName('sconce-fire-bowl').layers.mask,3,'rounded sconce bowl joins outline pass');assert.equal(anchor.getObjectByName('sconce-wall-bracket').layers.mask,1,'flat carved bracket stays out');assert.equal(anchor.getObjectByName('kanthic-sconce-fire').layers.mask,1,'flame stays world-only');}
 assert.equal(braziers.length,0,'all stories use the shared checkpoint travel braziers, never overlapping Kanthic-only bowls');
 assert.equal(ruin.shaftConnection.kanthicSconces,sconces.length,'diagnostics report real sconce count');
 assert.equal(ruin.shaftConnection.kanthicOptionalBraziers,0,'Kanthic lighting creates no duplicate fire on the universal travel pedestal');

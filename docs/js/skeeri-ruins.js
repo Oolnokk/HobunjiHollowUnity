@@ -45,7 +45,7 @@
   const clamp = (v,a,b) => Math.max(a,Math.min(b,Number(v)||0));
   const hash = str => {let h=2166136261;for(const ch of String(str))h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;}; // Separate deterministic rolls do not perturb the generator RNG.
   const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z); // Flight/trigger distances are measured in world tiles.
-  const snapshot = {mounts:0,hatchesOpened:0,spawned:0,dives:0,hits:0,bombRuns:0,bombsDropped:0,orbits:0,failedSpawns:0,eyeMarkerPixels:0,furPatternPixels:0,prewarmRequests:0,prewarmReady:false,prewarmFailures:0,lastError:null}; // Readable on mobile without developer console.
+  const snapshot = {mounts:0,hatchesOpened:0,spawned:0,dives:0,hits:0,bombRuns:0,bombsDropped:0,orbits:0,flightCollisions:0,interruptedFlights:0,failedSpawns:0,eyeMarkerPixels:0,furPatternPixels:0,wingPatternPixels:0,bakedPalettes:0,prewarmRequests:0,prewarmReady:false,prewarmFailures:0,lastError:null}; // Readable on mobile without developer console.
   let deps = null; // Injected once by WildlifeSpawn.init: authoritative player, factory and hostile collection.
   let owner = null; // Exactly one disposable generated-ruin encounter session.
   let rigAssets = null; // Resolved shared masks allow prewarmed live birds to mount before their first draw.
@@ -94,26 +94,24 @@
       bodyDyeId:body?.id||null,patternDyeId:pattern?.id||null,eyeDyeId:eye?.id||null}; // Mobile diagnostics expose the exact three independently selected colors.
   }
 
+  const COAT_SHADE_REFERENCE=191; // Measured dominant RGB (153,191,153) in the three authored poses.
   function isGreenCoat(r,g,b) {
-    return r>=45 && b>=40 && g>=65 && g>r*1.045 && g>b*1.045; // Only the green fur family; neutral highlights, ink and accents are not coat.
+    // The source contains two green pigments, including very dark antialiased shadows.
+    // No independent green accent exists in these PNGs.
+    return g>r && g>b;
   }
-  function greenPeak(pixels) {
-    let peak=0; // Use genuine fur highlights, never white linework, as the shade reference.
-    for(let i=0;i<pixels.length;i+=4)
-      if(pixels[i+3]>20 && isGreenCoat(pixels[i],pixels[i+1],pixels[i+2]))
-        peak=Math.max(peak,pixels[i+1]);
-    return peak||255; // Safe fallback for unexpected/missing green artwork.
-  }
-  function shade(g,peak) {return Math.min(255,Math.round(255*g/peak));} // White/gray source reproduces the chosen tint without green-channel multiplication.
+  function shade(g,peak) {return Math.min(255,Math.round(255*g/peak));}
   function eyeMarkerShade(r,g,b) {
     // Same shaded #7F00FF marker-family rule as portrait-utils.js pixelDyeLayerImage:
     // the original source scaled by brightness, NOT any vaguely purple pixel.
     // Separates the VFX eye from mint body/markings before either receives tint.
     const k = Math.max(r,g,b) / 255; // Marker brightness retained in the independently tinted eye, including dark painted pixels.
-    return k >= .28 && k <= 1.04 && Math.abs(r - 127*k) <= 10
-      && Math.abs(g) <= 10 && Math.abs(b - 255*k) <= 10 ? Math.min(1,k) : 0;
+    // The raw PNG contains 1,922 blue-dominant pixels, all in the same eye
+    // rectangle. Include the measured antialias fringe (G reaches 11).
+    return k>0 && b>r && b>g && Math.abs(r-127*k)<=10
+      && g<=12 ? Math.min(1,k) : 0;
   }
-  function separateEyeMarker(image) {
+  function separateEyeMarker(image,extractEyes=true) {
     if(typeof document==='undefined')return {body:image,glow:null,pattern:null,details:null,marked:0,patternPixels:0,detailPixels:0};
     const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height; // Source-space masks share the pose's geometry exactly.
     const canvas=()=>Object.assign(document.createElement('canvas'),{width,height});
@@ -123,21 +121,24 @@
     const core=canvas(),coreCtx=core.getContext('2d'),eyes=coreCtx.getImageData(0,0,width,height);
     const marking=canvas(),markingCtx=marking.getContext('2d'),pattern=markingCtx.getImageData(0,0,width,height);
     const accents=canvas(),accentCtx=accents.getContext('2d'),details=accentCtx.getImageData(0,0,width,height);
-    const peak=greenPeak(pixels.data); // Ignore white eye/outline highlights when identifying dark fur.
+    const peak=COAT_SHADE_REFERENCE; // Use one reference across flying, folded and wing art.
+    const source=pixels.data.slice(),mask=new Uint8Array(source.length>>2); // Immutable source RGBA and compact per-pixel class for rig-mount baking.
     let marked=0,patternPixels=0,detailPixels=0;
     for(let i=0;i<pixels.data.length;i+=4) {
       const r=pixels.data[i],g=pixels.data[i+1],b=pixels.data[i+2],a=pixels.data[i+3];
       if(!a)continue;
-      const eyeShade = eyeMarkerShade(r,g,b); // The purple source swatch and its darker painted shades belong only to the eye/VFX layer.
+      const eyeShade = extractEyes?eyeMarkerShade(r,g,b):0; // The purple source swatch and its darker painted shades belong only to the eye/VFX layer.
       if(eyeShade) {
         eyes.data[i]=eyes.data[i+1]=eyes.data[i+2]=Math.round(255*eyeShade); // Preserve authored shaded eye contours rather than flattening every marked pixel to white.
         eyes.data[i+3]=a;
         pixels.data[i+3]=0; // Eyes are extracted before any fur or detail classification.
-        marked++;
+        mask[i>>2]=3;marked++;
       } else if(isGreenCoat(r,g,b)) {
         const gray=shade(g,peak); // Preserve natural shadow gradients while removing green pigment.
         pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=gray;
-        if(g<peak*.81 && r>55) {
+        mask[i>>2]=1;
+        if(g<peak*.81) {
+          mask[i>>2]=2;
           pattern.data[i]=pattern.data[i+1]=pattern.data[i+2]=gray; // Dark markings retain shade under the independent dye.
           pattern.data[i+3]=a;
           pixels.data[i+3]=0; // A pattern pixel belongs to its own tinted layer, never the underlying body as well.
@@ -156,24 +157,42 @@
     const glow=marked?canvas():null,ctx=glow?.getContext('2d'); // Reused eye mask; never rebuilt in the frame loop.
     if(ctx){
       ctx.filter='blur(12px)';ctx.globalAlpha=.8;ctx.drawImage(core,0,0);
-      ctx.filter='none';ctx.globalAlpha=1;ctx.drawImage(core,0,0);
+      ctx.filter='none';ctx.globalAlpha=1; // The baked opaque core already carries its exact dye; don't add a second full-strength core.
     }
-    return {body,glow,pattern:patternPixels?marking:null,details:detailPixels?accents:null,marked,patternPixels,detailPixels};
+    return {body,glow,pattern:patternPixels?marking:null,details:detailPixels?accents:null,marked,patternPixels,detailPixels,source,mask,width,height};
   }
-  function neutralizeWings(image) {
-    if(typeof document==='undefined')return image;
-    const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
-    const canvas=Object.assign(document.createElement('canvas'),{width,height});
-    const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0,width,height);
-    const data=ctx.getImageData(0,0,width,height),px=data.data,peak=greenPeak(px);
-    for(let i=0;i<px.length;i+=4){
-      if(!px[i+3])continue;
-      const gray=isGreenCoat(px[i],px[i+1],px[i+2])?shade(px[i+1],peak)
-        :Math.min(255,Math.round((.2126*px[i]+.7152*px[i+1]+.0722*px[i+2])*255/peak));
-      px[i]=px[i+1]=px[i+2]=gray; // One grayscale wing texture shared by all birds of every size.
+  function rgb(hex) {
+    return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)); // Validated per-bird dye swatches.
+  }
+  function paletteLookup(palette) {
+    // Only 256 possible intensities per dye: calculate the rounded RGB once,
+    // instead of repeating multiplication and rounding for every sprite pixel.
+    const table=new Uint8Array(4*256*3);
+    for(const [kind,hex] of [[1,palette.body],[2,palette.pattern],[3,palette.eyes]]){
+      const color=rgb(hex);
+      for(let level=0;level<256;level++){
+        const factor=kind===3?level/255:Math.min(1,level/COAT_SHADE_REFERENCE);
+        const i=(kind*256+level)*3;
+        table[i]=Math.round(color[0]*factor);table[i+1]=Math.round(color[1]*factor);table[i+2]=Math.round(color[2]*factor);
+      }
     }
-    ctx.putImageData(data,0,0);
-    return canvas;
+    return table;
+  }
+  function bakePose(prepared,palette,lookup=paletteLookup(palette)) {
+    if(!prepared?.source||!prepared.mask)return prepared?.body;
+    const canvas=Object.assign(document.createElement('canvas'),{width:prepared.width,height:prepared.height});
+    const ctx=canvas.getContext('2d'),frame=ctx.createImageData?.(canvas.width,canvas.height)||ctx.getImageData(0,0,canvas.width,canvas.height);
+    const data=frame.data;data.set(prepared.source);
+    for(let p=0,i=0;p<prepared.mask.length;p++,i+=4){
+      const kind=prepared.mask[p];if(!kind)continue;
+      const level=data[i+(kind===3?2:1)],offset=(kind*256+level)*3;
+      data[i]=lookup[offset];data[i+1]=lookup[offset+1];data[i+2]=lookup[offset+2];
+    } // Preserve alpha and neutral artwork; no green source multiplication or transparent holes in the eye core.
+    ctx.putImageData(frame,0,0);return canvas;
+  }
+  function retainedPose(prepared) {
+    const {source,mask,width,height,glow,body}=prepared; // Drop temporary split-mask canvases once the prewarm completes.
+    return {source,mask,width,height,glow,body:source?null:body};
   }
 
   function register(injected = {}) {
@@ -228,16 +247,15 @@
       await window.PixelWorkYield?.maybeYield?.(); // Keep ruin entry responsive between individual full-size PNG passes.
       const rest=separateEyeMarker(perched);
       await window.PixelWorkYield?.maybeYield?.();
-      const wingsNeutral=neutralizeWings(wings); // Share the neutral wing texture among all individually tinted Skeeri.
+      const wing=separateEyeMarker(wings,false); // The same two authored pigments occur on the skinned wings.
       await window.PixelWorkYield?.maybeYield?.();
       snapshot.eyeMarkerPixels=flight.marked+rest.marked;
       snapshot.furPatternPixels=flight.patternPixels+rest.patternPixels;
+      snapshot.wingPatternPixels=wing.patternPixels;
       if(!flight.marked||!rest.marked)window.__farmLog?.('[skeeri] planebent eye marker absent from a pose ('+EYE_MARKER+')','warn');
       return rigAssets={rig:window.FlyingAnimalRig.normalize({...raw,
         flying:'creaturesprites/skeeri_planebent_flying.png',perched:'creaturesprites/skeeri_planebent_perched.png'}),
-        images:{flying:flight.body,perched:rest.body,wings:wingsNeutral,
-          detailFlying:flight.details,detailPerched:rest.details,glowFlying:flight.glow,glowPerched:rest.glow,
-          patternFlying:flight.pattern,patternPerched:rest.pattern}};
+        poses:{flying:retainedPose(flight),perched:retainedPose(rest),wings:retainedPose(wing)}};
     }).catch(error=>{rigPromise=null;rigAssets=null;snapshot.lastError=String(error);throw error;});
     return rigPromise;
   }
@@ -251,11 +269,18 @@
     });
     return pending; // Entry calls this without awaiting; spawning continues only when createRig's same promise resolves.
   }
-  function buildRig(actor,{rig,images}) {
-    const instance=window.FlyingAnimalRig.create(rig,images); // Native actor group owns orientation, hit flashes and disposal.
-    const palette=actor?.skeeriPalette||paletteFor('hronal','preview');
-    instance.restoreTint=()=>instance.setPalette?.(palette.body,palette.eyes,palette.pattern)||false; // Restore after hit flashes; fur markings and eye glows retain independent swatches.
-    instance.restoreTint();
+  function buildRig(actor,{rig,poses}) {
+    let palette=actor?.skeeriPalette;
+    if(!palette||!['body','pattern','eyes'].every(key=>/^#[0-9a-f]{6}$/i.test(palette[key]||'')))
+      palette=paletteFor('hronal','preview'); // A malformed or absent appearance never produces a NaN pixel.
+    // Bake the three RGBA textures once per rig mount. The base card owns the entire
+    // opaque silhouette; no fur/detail overlay ordering or per-frame pixel work.
+    const lookup=paletteLookup(palette); // Reused for all three poses of this bird.
+    const images={flying:bakePose(poses.flying,palette,lookup),perched:bakePose(poses.perched,palette,lookup),
+      wings:bakePose(poses.wings,palette,lookup),glowFlying:poses.flying.glow,glowPerched:poses.perched.glow};
+    const instance=window.FlyingAnimalRig.create(rig,images);
+    instance.restoreTint=()=>instance.setPalette?.('#ffffff',palette.eyes)||false; // Baked body/markings only need a neutral material after hit flashes.
+    instance.restoreTint();snapshot.bakedPalettes++;
     return instance;
   }
   async function createRig(actor=null) {return buildRig(actor,await loadRig());}
@@ -268,6 +293,10 @@
     return owner===session && !session.disposed && deps?.getCurrentArea?.()===session.mapId;
   }
   function flightHeight(actor,session) {
+    const fallingY=actor._knockbackLedgeFall?.visualSurfaceY; // Eye light and diagnostic position follow the actual fall, not its future landing.
+    if(Number.isFinite(fallingY))return fallingY;
+    // A landed bird launches just above its real story surface rather than from a reset branch Y=0.
+    if(!actor.onBranch&&Number.isFinite(actor.shaftSupportY))return actor.shaftSupportY+.18;
     const flightY=actor.branchSurfaceY; // A legitimate Y=0 flight is ground-level; only an absent height falls back to the nest.
     return flightY!=null&&Number.isFinite(Number(flightY))?Number(flightY):session.nest.y;
   }
@@ -279,20 +308,22 @@
     const unit=Number(deps?.TILE)||64;
     return {x:location.x*unit,y:location.z*unit,worldY:location.y};
   }
-  function lineClear(a,b){
+  function lineClear(a,b,spec){
     const clear=window.DevRandomRuin?.flightClear; // Missing/unready voxel collision must not authorize a Skeeri wall-crossing flight.
-    return typeof clear==='function'&&clear(a.x,a.y,a.z,b.x,b.y,b.z)===true;
+    const half=Math.max(.18,(spec?.width||.65)*.29),height=Math.max(.25,half*.8); // Match the swoop's body-sized hit volume, with branch Y at the feet.
+    return typeof clear==='function'&&clear(a.x,a.y+height,a.z,b.x,b.y+height,b.z,half,height)===true;
   }
   function flightTo(session,state,to,phase,speed) {
     const actor=state.actor,start=actorLocation(actor,session);
-    if(!lineClear(start,to)){ // Never fly through stone: attacks wait for a clear line; a retreat backtracks along the line the bird came by.
-      if((phase==='return'||phase==='retreat')&&state.attackFrom&&lineClear(start,state.attackFrom))to=state.attackFrom;
+    if(!lineClear(start,to,state.spec)){ // Never fly through stone: attacks wait for a clear line; a retreat backtracks along the line the bird came by.
+      if((phase==='return'||phase==='retreat')&&state.attackFrom&&lineClear(start,state.attackFrom,state.spec))to=state.attackFrom;
       else return false;
     }
     if(phase==='dive'||phase==='approach')state.attackFrom={x:start.x,y:start.y,z:start.z};
     const spatial=Math.hypot(to.x-start.x,to.z-start.z,to.y-start.y); // 3D distance determines consistent travel speed for multi-story drops.
     const line=window.PerchSupport?.line?.(state.id+':flight:'+state.serial++,point(session,start),point(session,to));
     if(!line || !window.PerchSupport.attach(actor,line,0))return false;
+    actor.shaftSupportY=undefined; // The flight perch now owns elevation; never reuse a previous landing floor in a later fall.
     state.segment={from:start,to,elapsed:0,duration:Math.max(.36,spatial/Math.max(1,speed))};
     state.phase=phase;state.struck=false;
     actor.skeeriFlightPose='flap';
@@ -329,8 +360,17 @@
     const leg=state.segment;
     if(!leg)return false;
     const actor=state.actor,old=actorLocation(actor,session);
-    leg.elapsed=Math.min(leg.duration,leg.elapsed+dt);
-    actor.branchT=leg.elapsed/leg.duration; // Native branch/perch renderer uses this interpolation for both horizontal movement and height.
+    const nextElapsed=Math.min(leg.duration,leg.elapsed+dt),t=nextElapsed/leg.duration;
+    const next={x:leg.from.x+(leg.to.x-leg.from.x)*t,y:leg.from.y+(leg.to.y-leg.from.y)*t,z:leg.from.z+(leg.to.z-leg.from.z)*t}; // Short actual segment, including any gate that closed after takeoff.
+    if(!lineClear(old,next,state.spec)){
+      const perch=window.PerchSupport?.point?.(state.id+':blocked:'+state.serial++,actor.x,actor.y,old.y);
+      if(perch)window.PerchSupport.attach(actor,perch);
+      state.segment=null;state.phase='orbit';state.orbitRetryS=.65;
+      actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;snapshot.flightCollisions++;
+      return false;
+    }
+    leg.elapsed=nextElapsed;
+    actor.branchT=t; // Native branch/perch renderer uses this interpolation for both horizontal movement and height.
     if(!window.PerchSupport?.constrain?.(actor)){state.segment=null;return false;}
     actor.skeeriFlightPose=actor.branchT<.2||actor.branchT>.85?'flap':'glide';
     if(state.phase==='dive'){
@@ -637,6 +677,24 @@
     if(overheadBlocked(to.x,to.z,playerY,to.y+.5)||overheadBlocked(player.x,player.z,playerY,session.nest.y)){state.cooldown=1.5;return;} // Roofed over by a balcony: hold at the nest and retry shortly. // A fast attack pass descends to player height, then immediately retreats to the inaccessible balcony.
     if(!flightTo(session,state,to,'approach',state.spec.speed))state.cooldown=1.2; // Walls in the way: hold at the nest.
   }
+  // Above a genuine void there is no landing deck. A normal hit still shoves
+  // the bird, but may not eject it to the flattened ground projection.
+  function knockbackOverVoid(actor,fromX,fromY,speedPxS){
+    const session=owner;if(!session||!isActive(session)||actor.prone)return false;
+    let state=null;for(const item of session.actors)if(item.actor===actor){state=item;break;}
+    if(!state)return false;
+    const start=actorLocation(actor,session),unit=Number(deps?.TILE)||64;
+    const angle=Math.atan2(actor.y-fromY,actor.x-fromX),distance=Math.max(0,speedPxS)*.18/unit;
+    const dx=Math.cos(angle)*distance,dz=Math.sin(angle)*distance; // Compute the shove vector once per hit.
+    let lo=0,hi=1; // Binary clip only on the rare blocked shove, never on the frame loop.
+    const destination=t=>({x:start.x+dx*t,y:start.y,z:start.z+dz*t});
+    if(lineClear(start,destination(1),state.spec))lo=1;
+    else for(let i=0;i<8;i++){const mid=(lo+hi)*.5;if(lineClear(start,destination(mid),state.spec))lo=mid;else hi=mid;}
+    const to=destination(lo),perch=window.PerchSupport?.point?.(state.id+':shove:'+state.serial++,to.x*unit,to.z*unit,to.y);
+    if(perch)window.PerchSupport.attach(actor,perch);
+    state.segment=null;state.phase='orbit';state.orbitRetryS=.65;actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;
+    snapshot.interruptedFlights++;return true;
+  }
   function update(dt=0) {
     const session=owner;
     if(!session||!isActive(session))return;
@@ -646,6 +704,13 @@
     for(const hatch of session.hatches)updateHatch(session,hatch,step,player,playerY);
     for(const state of session.actors){
       if(!alive(session,state))continue;
+      const actor=state.actor; // The existing combat fall/prone owner must finish before a new aerial leg is attached.
+      if(actor._knockbackLedgeFall||actor.prone||actor.knockbackT>0||actor.proneThrowT>0||(state.segment&&!actor.onPerch)){
+        if(state.segment||state.phase!=='orbit'){
+          state.segment=null;state.phase='orbit';state.orbitRetryS=.65;snapshot.interruptedFlights++;
+        }
+        continue;
+      }
       if(state.size==='large')updateBomber(session,state,step,player,playerY);
       else updateDiver(session,state,step,player,playerY);
     }
@@ -682,5 +747,5 @@
       health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette}))};
   }
   window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,separateEyeMarker,register,init,prewarm,createRig,createReadyRig,mount,update,
-    activateCompartment,signalMechanism,eyeLights,debugSnapshot,get active(){return owner;}});
+    activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,get active(){return owner;}});
 })();

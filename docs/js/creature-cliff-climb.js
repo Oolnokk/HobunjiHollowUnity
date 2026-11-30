@@ -260,7 +260,7 @@
     return true;
   }
 
-  const entryDebug = { approaches: 0, hops: 0, failures: 0, retriesSkipped: 0 }; // Mobile snapshot identifies chosen route and navigation stalls.
+  const entryDebug = { approaches: 0, hops: 0, failures: 0, retriesSkipped: 0, budgetDeferred: 0 }; // Mobile snapshot identifies chosen route and navigation stalls.
 
   function networkForCurrentArea() {
     if (!deps?.isZoneArea?.(deps.getCurrentArea())) return null;
@@ -301,6 +301,7 @@
       c._cliffEntryPath = null;
       c._cliffEntryFailure = null;
       c._cliffClimbCooldownT = 0;
+      c.vx = 0; c.vy = 0; // Route handoff has not moved the actor yet.
       entryDebug.approaches++;
       return true;
     }
@@ -315,6 +316,7 @@
         entryDebug.retriesSkipped++;
         return false;
       }
+      if (deps.takeGroupCreatureSearchSlot?.(c, now) === false) { entryDebug.budgetDeferred++; return false; } // Share the ground planner's group budget.
       const component = window.CliffRouteNetwork.componentAt(net, startCol, startRow);
       const pathPerf = window.PerfProfiler?.begin('creature cliff entry search'); // Attributes collision-heavy searches in the in-game profiler.
       const path = window.TilePathfinding?.findPath?.(startCol, startRow, endCol, endRow, (col, row) => {
@@ -340,13 +342,15 @@
     }
     const waypoint = c._cliffEntryPath?.[0];
     if (!waypoint) return false;
-    const wx = (waypoint.col + 0.5) * deps.TILE, wy = (waypoint.row + 0.5) * deps.TILE;
+    const lastWaypoint = c._cliffEntryPath.length === 1; // The final approach must reach the authored hold, not repeatedly stop at its tile center.
+    const wx = lastWaypoint ? targetX : (waypoint.col + 0.5) * deps.TILE, wy = lastWaypoint ? targetY : (waypoint.row + 0.5) * deps.TILE;
     const dx = wx - c.x, dy = wy - c.y, length = Math.hypot(dx, dy);
-    if (length <= deps.TILE * 0.19) { c._cliffEntryPath.shift(); return true; }
+    if (length <= deps.TILE * 0.19) { c._cliffEntryPath.shift(); c.vx = 0; c.vy = 0; return true; }
     const step = Math.min(length, Math.max(0, speed * dt));
     const x = c.x + dx / length * step, y = c.y + dy / length * step;
     if (!deps.creatureCanEnterTile(c.def, x, y, c.x, c.y, c)) {
       c._cliffEntryPath = null;
+      c._cliffEntryFailure = { route, entry, col: Math.floor(c.x / deps.TILE), row: Math.floor(c.y / deps.TILE), retryAt: performance.now() + ENTRY_PATH_RETRY_MS }; // A route that fails during execution gets the same retry lease as an unreachable entry.
       entryDebug.failures++;
       c.vx = 0; c.vy = 0;
       return false;

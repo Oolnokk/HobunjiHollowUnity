@@ -168,25 +168,36 @@
     queues[id] = [...(queues[id] || []), ...accepted].slice(-99);
     writeQueues(storageKey, queues);
   }
-  function takeAppearance(storageKey, worldId) {
-    const queues = readQueues(storageKey), id = String(worldId || 'local');
-    const stored = (queues[id] || []).shift() || null;
-    if (queues[id] && !queues[id].length) delete queues[id];
-    if (stored != null) writeQueues(storageKey, queues); // Don't rewrite storage repeatedly when the bag has no queued appearance.
+  function listAppearances(storageKey, worldId) {
+    const entries = readQueues(storageKey)[String(worldId || 'local')]; // Snapshot for the house picker, never mutates storage.
+    return Array.isArray(entries) ? entries.map(normalizeAppearance) : [];
+  }
+  function normalizeAppearance(stored) {
     if (typeof stored === 'string') return { color: stored, genotype: null };
     return stored && typeof stored.color === 'string'
       ? { color: stored.color, genotype: stored.genotype || null } : null;
   }
+  function takeAppearance(storageKey, worldId, index = 0) {
+    const queues = readQueues(storageKey), id = String(worldId || 'local');
+    const entries = queues[id]; // Remove only the selected lineage; preserve order of all others.
+    if (!Array.isArray(entries) || !Number.isInteger(index) || index < 0 || index >= entries.length) return null;
+    const stored = entries.splice(index, 1)[0];
+    if (queues[id] && !queues[id].length) delete queues[id];
+    writeQueues(storageKey, queues);
+    return normalizeAppearance(stored);
+  }
   function queueEggAppearances(worldId, entries) { queueAppearances(EGG_QUEUE_KEY, worldId, entries); } // Legacy item queue.
-  function takeEggAppearance(worldId) { return takeAppearance(EGG_QUEUE_KEY, worldId); } // Legacy item queue.
+  function takeEggAppearance(worldId, index = 0) { return takeAppearance(EGG_QUEUE_KEY, worldId, index); } // Legacy item queue.
   function queueEggColors(worldId, colors) { queueEggAppearances(worldId, colors); } // Historical API contract.
   function takeEggColor(worldId) { return takeEggAppearance(worldId)?.color || null; } // Historical API contract.
   function queueQueenAppearances(worldId, entries) { queueAppearances(QUEEN_QUEUE_KEY, worldId, entries); } // New queen harvests only.
-  function takeQueenAppearance(worldId) { return takeAppearance(QUEEN_QUEUE_KEY, worldId); } // New queen houses only.
+  function takeQueenAppearance(worldId, index = 0) { return takeAppearance(QUEEN_QUEUE_KEY, worldId, index); } // New queen houses only.
 
   window.HoneyfuzzleColors = {
     queueEggColors, takeEggColor, queueEggAppearances, takeEggAppearance,
     queueQueenAppearances, takeQueenAppearance,
+    listQueenAppearances: worldId => listAppearances(QUEEN_QUEUE_KEY, worldId),
+    listEggAppearances: worldId => listAppearances(EGG_QUEUE_KEY, worldId),
     EXCLUDED_ZONES, REGIONS, ZONE_REGION, AUTHORED,
     hexToRgb, hexToHsl, classify, regionPalettes, zonePalette, isExcludedZone, pickForKey,
     resetCache: () => { cache = null; },

@@ -1015,13 +1015,20 @@
   // feel without that runaway tail.
   const EXHAUSTION_SPEED_FLOOR = 0.2;
 
+  // Black Stamina stores remaining recovery capacity, not debt. No debt means no penalty.
+  function exhaustionStatMultiplier(entity) {
+    if (!entity?.exhaustion?.active || entity.exhaustion.blackStamina >= 100) return 1;
+    return 0.75 * clamp(Number(entity.exhaustion.blackStamina) || 0, 0, 100) / 100;
+  }
+
+  function exhaustionIncomingMultiplier(entity) {
+    return 2 - exhaustionStatMultiplier(entity); // 1 normally, 1.25–2 while Exhausted.
+  }
+
   function getExhaustionSpeed(entity) {
     const alchemySpeed = entity === window.Combat?.deps?.player ? window.AlchemySystem?.getAttackSpeedMultiplier?.() || 1 : 1; // Central Quickness/Frenzy timing hook.
     const debuffSpeed = timedDebuffModifier(entity, "attackSpeed"); // Sluggish composes with exhaustion/alchemy instead of replacing either timing system.
-    if (!entity.exhaustion.active) return alchemySpeed * debuffSpeed;
-    const black = clamp(entity.exhaustion.blackStamina, 0, 100); // Existing Exhausted timing still supplies the resource-driven portion.
-    if (black >= 100) return alchemySpeed * debuffSpeed;
-    return clamp(black / 100, EXHAUSTION_SPEED_FLOOR, 1) * alchemySpeed * debuffSpeed;
+    return Math.max(EXHAUSTION_SPEED_FLOOR, exhaustionStatMultiplier(entity)) * alchemySpeed * debuffSpeed; // Finite attack playback even at zero remaining Black Stamina.
   }
 
   // A tiny overspend (e.g. just barely tipping over your last sliver of
@@ -1249,7 +1256,10 @@
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Newborns do not enter prone/footing damage from combat.
     if (entity.prone) return 0;
     if (!(amount > 0) || !Number.isFinite(entity.footing)) return 0;
-    if (!options.effectiveCost) amount *= footingLossMultiplier(entity); // Wind's accumulator already contains the mitigated cost; never apply resistance twice.
+    if (!options.effectiveCost) {
+      amount *= footingLossMultiplier(entity); // Wind's accumulator already contains the mitigated cost; never apply resistance twice.
+      if (reason === 'hit' || /impact|collision/i.test(reason)) amount *= exhaustionIncomingMultiplier(entity);
+    }
     const enhanced = resolveEnhancedResourceTransaction(entity, "footing", amount, { kind: "loss", reason }); // Resolute Footing absorbs at its authored 3:1 effective value.
     const ordinaryLoss = enhanced.ordinaryRemaining;
     const before = entity.footing;
@@ -1332,7 +1342,8 @@
   }
 
   function addAttackAffliction(entity, id, amount, opts) {
-    const added = window.ResourceSystem.addAffliction(entity, id, amount); // Actual capped buildup, including live compatibility adapters.
+    const vulnerability = AFFLICTIONS[id]?.family === 'enhanced' || AFFLICTIONS[id]?.immutable ? 1 : exhaustionIncomingMultiplier(entity); // Beneficial and immutable reserves are not incoming harmful buildup.
+    const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
     if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
       window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup itself is participation; later ticks need not guess who last hit.
     }
@@ -1374,7 +1385,7 @@
       }
     }
 
-    finalDamage *= statModifier(entity, 'incomingHealthDamage'); // Player trade-offs apply to actual direct Health damage (including heavy Bruised consumption), not raw affliction chances.
+    finalDamage *= exhaustionIncomingMultiplier(entity) * statModifier(entity, 'incomingHealthDamage'); // Player trade-offs apply to actual direct Health damage (including heavy Bruised consumption), not raw affliction chances.
     const transaction = resolvePlanarHealthTransaction(entity, finalDamage, opts);
     const before = entity.health;
     entity.health = round1(clamp(entity.health - transaction.ordinaryRemaining, 0, getEffectiveMax(entity, "health")));
@@ -1629,6 +1640,7 @@
     getProneRecoveryFootingTarget,
     applyHealthAfflictionDamage,
     getExhaustionSpeed,
+    exhaustionStatMultiplier, exhaustionIncomingMultiplier,
     getAfflictionRecoveryMultiplier,
     getAfflictionNaturalRecoveryScale,
     recoverAfflictionNaturally,

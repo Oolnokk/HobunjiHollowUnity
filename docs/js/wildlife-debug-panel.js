@@ -200,12 +200,15 @@
       + '<div style="font-weight:600">Skeeri aerial combat</div>'
       + '<div>Living flight actors: ' + (encounter.actors?.length || 0)
       + ' · no-perch orbits: ' + (encounter.orbits || 0) + '</div>'
+      + '<div>Flight collisions: ' + (encounter.flightCollisions || 0) + ' · interrupted: ' + (encounter.interruptedFlights || 0) + '</div>'
       + '<div>Appearance preload: ' + (encounter.prewarmReady ? 'ready' : 'not ready')
       + ' · ruin entries requested: ' + (encounter.prewarmRequests || 0)
       + ' · failures: ' + (encounter.prewarmFailures || 0)
       + ' · immediate rig mounts: ' + (visuals?.readySkeeriMounts || 0) + '</div>'
       + '<div>Separated original sprite pixels: eyes ' + (encounter.eyeMarkerPixels || 0)
-      + ' · fur markings ' + (encounter.furPatternPixels || 0) + '</div>' + actors + '</div>';
+      + ' · fur markings ' + (encounter.furPatternPixels || 0)
+      + ' · wing markings ' + (encounter.wingPatternPixels || 0)
+      + ' · palette bakes ' + (encounter.bakedPalettes || 0) + '</div>' + actors + '</div>';
   }
 
   function renderPingdortCensus() {

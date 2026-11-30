@@ -1363,6 +1363,12 @@
     const count = speciesOverride ? (3 + Math.floor(deps.rnd() * 3)) : (ROAMING_HERD_SIZE_MIN + Math.floor(deps.rnd() * (ROAMING_HERD_SIZE_MAX - ROAMING_HERD_SIZE_MIN + 1))); // Large Moot/Voorg-Ass herds; only dedicated foragers (Nazgraku) use 3-5 actors.
     const zoneData = deps.zoneLayouts.get(zoneId);
     const waterTile = nearestWaterTile(zoneData, anchor.x, anchor.y);
+    // Allocate nearby drinking slots once per herd. Keep the original nearest water body/locality rather than sending animals to distant rivers.
+    const drinkSlots = waterTile ? (zoneData?.tiles || []).filter(t =>
+      (t.type === deps.TileType.RIVER || t.type === deps.TileType.STREAM) &&
+      (t.c - waterTile.x) ** 2 + (t.r - waterTile.y) ** 2 <= 25
+    ).sort((a, b) => ((a.c - waterTile.x) ** 2 + (a.r - waterTile.y) ** 2) -
+      ((b.c - waterTile.x) ** 2 + (b.r - waterTile.y) ** 2)) : []; // Reused for every adult; no runtime neighbor scans.
     const motherConfig = ROAMING_HERD_MOTHERS[speciesKey] || null; // Only supported large roaming species receive a carrier.
     const motherIndex = motherConfig ? Math.floor(deps.rnd() * count) : -1; // Exactly one Herd-Mother per Moot or Voorg-Ass herd.
     const motherBabyCount = motherIndex >= 0 ? 2 + Math.floor(deps.rnd() * 3) : 0;
@@ -1373,9 +1379,12 @@
     for (let i = 0; i < count; i++) {
       const formationAngle = (i / Math.max(1, count)) * Math.PI * 2 + herdIndex * 0.47;
       const formationRadius = deps.TILE * (0.55 + (i % 3) * 0.35);
-      const tile = anchor.tiles?.length ? anchor.tiles[(i * 5 + herdIndex * 3) % anchor.tiles.length] : null;
-      const x = tile ? (tile.x + 0.5) * deps.TILE : anchor.x + Math.cos(formationAngle) * formationRadius;
-      const y = tile ? (tile.y + 0.5) * deps.TILE : anchor.y + Math.sin(formationAngle) * formationRadius;
+      const patchSize = anchor.tiles?.length || 0; // Spread spawn indices across the patch rather than cycling with a stride that can hit the same tile.
+      const tile = patchSize ? anchor.tiles[(Math.floor(i * patchSize / count) + herdIndex * 3) % patchSize] : null;
+      const subTileOffset = patchSize < count ? 0.22 : 0; // If there are fewer foliage tiles than adults, offset repeated positions within the tile.
+      const x = tile ? (tile.x + 0.5 + Math.cos(formationAngle) * subTileOffset) * deps.TILE : anchor.x + Math.cos(formationAngle) * formationRadius;
+      const y = tile ? (tile.y + 0.5 + Math.sin(formationAngle) * subTileOffset) * deps.TILE : anchor.y + Math.sin(formationAngle) * formationRadius;
+      const drinkSlot = drinkSlots.length ? drinkSlots[i % drinkSlots.length] : null; // Adjacent members use different nearby water tiles when available.
       const homeOffset = deps.TILE * (0.4 + (i % 4) * 0.18);
       const sleepAngle = formationAngle + 0.31;
       const sleepRadius = deps.TILE * (0.25 + (i % 4) / 4 * ROAMING_HERD_SLEEP_RADIUS_TILES);
@@ -1397,7 +1406,7 @@
         herdSleepOffsetY: Math.sin(sleepAngle) * sleepRadius,
         wanderRadiusPx: deps.TILE * ROAMING_HERD_WANDER_TILES,
         genotype,
-        ...(waterTile ? { waterTile } : {}),
+        ...(drinkSlot ? { waterTile: { x: drinkSlot.c, y: drinkSlot.r } } : waterTile ? { waterTile } : {}),
         ...(isMother ? {
           isHerdMother: true,
           herdMotherLabel: 'Herd-Mother',

@@ -98,8 +98,9 @@
     return scope?.characterId === current?.characterId && scope?.worldId === current?.worldId;
   }
 
+  function combatBlocked() { return window.GameplayInputRouter?.isInCombat?.() === true; } // Shared combat authority.
   function validSession(state) {
-    if (!scopeMatches(state.scope)) return false;
+    if (combatBlocked() || !scopeMatches(state.scope)) return false;
     try { return typeof state.valid !== 'function' || state.valid() !== false; }
     catch (error) { describeError(error); return false; }
   }
@@ -352,6 +353,7 @@
   function frame(now) {
     frameId=0;
     if(!session)return;
+    if(combatBlocked()){close('combat');return;}
     const gap = lastFrame ? Math.max(0, now-lastFrame) : 16;
     const stalled = gap > STUTTER_THRESHOLD_MS;
     const dt = stalled ? 0 : clamp(gap,0,50); // A long unrendered interval never rotates unseen targets or burns a slip deadline.
@@ -370,6 +372,7 @@
 
   function onKey(event) {
     if(!session)return;
+    if(combatBlocked()){close('combat');return;}
     if(!['keydown','keyup'].includes(event.type))return;
     const ring=KEYS.indexOf(event.code);
     if(ring<0 && event.code!=='Escape' && event.code!=='KeyB') {
@@ -386,7 +389,9 @@
   }
 
   function onPadFrame(padFrame){
-    if(!session || !padFrame?.focused)return;
+    if(!session)return;
+    if(combatBlocked()){close('combat');return;}
+    if(!padFrame?.focused)return;
     if(padFrame.pressed?.has('Button1')){close('cancelled');return;}
     for(let i=0;i<session.cfg.rings;i++){
       if(padFrame.pressed?.has(BUTTONS[i])){catchRing(i,'controller');break;}
@@ -436,7 +441,8 @@
     actionLock?.release?.();actionLock=null;
     if (window.ControllerInput?.owner === OWNER) {
       const restoreOwner = priorOwner || 'gameplay'; // Keep the final shoulder/trigger input owned until the current controller frame finishes.
-      queueMicrotask(() => {
+      if(outcome === 'combat') window.ControllerInput.setOwner(restoreOwner); // Relinquish control immediately if attacked.
+      else queueMicrotask(() => {
         if (!session && window.ControllerInput?.owner === OWNER) window.ControllerInput.setOwner(restoreOwner);
       }); // Synchronous restoration could forward the same winning press to a later gameplay subscriber.
     }
@@ -449,7 +455,7 @@
   }
 
   function open(options={}) {
-    if(session || typeof options.onSuccess!=='function')return false;
+    if(combatBlocked() || session || typeof options.onSuccess!=='function')return false;
     if(typeof options.valid==='function'){
       try {if(options.valid()===false)return false;}catch(error){describeError(error);return false;}
     }

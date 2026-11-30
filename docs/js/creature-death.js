@@ -322,6 +322,10 @@
   }
 
   function beginInternal(c, fromX, fromY) {
+    if(c.isRuinSkeeri&&c.onBranch&&Number.isFinite(c.branchSurfaceY)){
+      const landing=window.DevRandomRuin?.flightLandingY?.(c.x/deps.TILE,c.y/deps.TILE,c.branchSurfaceY);
+      c.shaftSupportY=Number.isFinite(landing)?landing:c.branchSurfaceY; // Capture the deck or real pit height before releasing the synthetic perch.
+    }
     window.PerchSupport?.release?.(c, 'died on perch'); // Bodies lose support immediately instead of freezing above the ground.
     window.MaskboundHeadtaker?.cancel?.(c, 'attacker-died'); // Death immediately releases a puppet's grapple, grips, foot IK and temporary head art.
     // A corpse doesn't get further updateCreatureMesh() calls to keep

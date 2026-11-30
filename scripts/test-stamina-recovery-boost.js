@@ -152,3 +152,16 @@ function makeEntity(overrides = {}) {
 }
 
 console.log('Stamina recovery x1.25 regression passed');
+
+// Exhaustion penalties apply once to each incoming hit channel, not self-costs.
+for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[99,true,.7425,1.2575],[50,true,.375,1.625],[0,true,0,2]]) {
+  const actor=makeEntity(); actor.exhaustion={active,blackStamina:black};
+  assert(Math.abs(ResourceSystem.exhaustionStatMultiplier(actor)-stat)<1e-9);
+  assert(Math.abs(ResourceSystem.exhaustionIncomingMultiplier(actor)-incoming)<1e-9);
+  assert(Math.abs(ResourceSystem.getExhaustionSpeed(actor)-Math.max(.2,stat))<1e-9);
+  const hit=ResourceSystem.applyDamage(actor,10,{fixedAfflictionBuildup:{bleedingHealth:10}});
+  assert(Math.abs(hit-10*incoming)<=.051);
+  assert(Math.abs(ResourceSystem.getAffliction(actor,'bleedingHealth')-10*incoming)<=.051);
+  assert(Math.abs(ResourceSystem.spendFooting(actor,10,'hit')-10*incoming)<=.051);
+  assert.equal(ResourceSystem.spendFooting(actor,5,'Living Gust self-Footing'),5);
+}

@@ -235,6 +235,7 @@
   }
 
   const _banditCampMeshes = new Map();
+  const _banditChestsByZone = new Map(); // Tile-indexed replacement chests; ordinary world-object probes avoid camp/hostile scans.
 
   function banditTentCenterPx(obj) {
     return { x: (obj.x + (obj.w || 1) / 2) * deps.TILE, y: (obj.y + (obj.h || 1) / 2) * deps.TILE };
@@ -279,6 +280,7 @@
   }
 
   function _disposeBanditProp(zoneId, entry) {
+    if (entry.chestTileKey) _banditChestsByZone.get(zoneId)?.delete(entry.chestTileKey);
     _restoreBanditTentGridCollision(zoneId, entry);
     if(entry.propId)window.CratePiles?.unregisterPile?.(zoneId,entry.propId);
     const zScene = deps.zoneScenes.get(zoneId)?.scene;
@@ -299,7 +301,13 @@
     const live = new Set();
     for (const rec of (_banditCampInstances.get(zoneId) || [])) {
       for (const obj of rec.props) {
-        if (obj.destroyed) continue;
+        if (obj.destroyed) {
+          if (obj.type === 'tent' && obj.chestRevealed && !obj.chestOpened) {
+            live.add(obj.id);
+            ensureBanditChestMesh(zoneId, rec, obj, zi, meshes);
+          }
+          continue;
+        }
         live.add(obj.id);
         const existing = meshes.get(obj.id);
         if (existing && existing.mesh.parent === zi.scene) continue;
@@ -479,7 +487,7 @@
       captainGender: rec.captainGender, captainNameSeed: rec.captainNameSeed, ranks,
       props: (rec.props || []).map(prop => ({
         id: prop.id, destroyed: !!prop.destroyed, burning: !!prop.burning,
-        lootable: prop.interactable?.lootable, burnable: prop.interactable?.burnable, crateCount: prop.crateCount,
+        lootable: prop.interactable?.lootable, burnable: prop.interactable?.burnable, crateCount: prop.crateCount, chestRevealed: !!prop.chestRevealed, chestOpened: !!prop.chestOpened,
       })),
     });
     retirementDirty = true;
@@ -1480,6 +1488,8 @@
         }
         if (state.destroyed) {
           obj.destroyed = true;
+          obj.chestRevealed = state.chestRevealed === true;
+          obj.chestOpened = state.chestOpened === true;
           removeBurnedTentFootprint(view, obj);
         } else if (state.burning && obj.type === 'tent') {
           obj.burning = true;
@@ -1644,6 +1654,7 @@
     for(const rec of _banditCampInstances.get(zoneId)||[])for(const obj of rec.props||[])
       if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
     _banditCampMeshes.delete(zoneId);
+    _banditChestsByZone.delete(zoneId);
     _banditCampInstances.delete(zoneId);
     _seededBanditZones.delete(zoneId);
     _pendingCampCollapseZones.delete(zoneId); // Drop physical records; same-cycle saved receipts can still restore, unlike a new Tothal cycle.
@@ -1689,42 +1700,8 @@
       .finally(() => _banditZoneWorkInFlight.delete(zoneId));
   }
 
-  const BANDIT_TENT_HOLD_S = 4;
   function banditTentNearPx() { return deps.TILE * 1.7; }
-  let _banditTentHoldT = 0;
-  let _banditTentHoldId = null;
-  let _banditTentHoldInterrupted = false;
-  let _tentActionHudEl = null;
-  let _tentActionLabelEl = null;
-  let _tentActionFillEl = null;
-  let _lastTentFocus = { result: 'not-checked', nearby: 0, hasRay: false, hasFocusApi: false }; // Mobile-readable focus plumbing/status for Pixel Probe.
-
-  function ensureTentActionHud() {
-    _tentActionHudEl ||= document.getElementById('tentActionHud');
-    _tentActionLabelEl ||= document.getElementById('tentActionLabel');
-    _tentActionFillEl ||= document.getElementById('tentActionFill');
-  }
-
-  let _tentActionHudHidden = false; // Tracked here, not read back from the DOM, so the per-frame hide is free once applied.
-  function hideTentActionHud() {
-    ensureTentActionHud();
-    // Called every frame while no tent is in reach; once hidden, rewriting the
-    // same attribute/width still queued a DOM mutation and a style recalc per frame.
-    if (_tentActionHudHidden && _tentActionHudEl) return;
-    _tentActionHudEl?.classList.remove('visible');
-    _tentActionHudEl?.setAttribute('aria-hidden', 'true');
-    if (_tentActionFillEl) _tentActionFillEl.style.width = '0%';
-    _tentActionHudHidden = !!_tentActionHudEl;
-  }
-
-  function showTentActionHud(label, percent) {
-    ensureTentActionHud();
-    if (_tentActionLabelEl) _tentActionLabelEl.textContent = label;
-    if (_tentActionFillEl) _tentActionFillEl.style.width = Math.min(100, Math.max(0, percent)) + '%';
-    _tentActionHudEl?.setAttribute('aria-hidden', 'false');
-    _tentActionHudEl?.classList.add('visible');
-    _tentActionHudHidden = false;
-  }
+  let _lastTentFocus = { result: 'not-checked', nearby: 0, hasRay: false, hasFocusApi: false }; // Mobile-readable torch targeting.
 
   const BANDIT_TENT_AIM_MAX_WORLD = 24; // Camera-ray intersection budget for the visible tent surface, matching the shared world-focus range.
   let _banditTentRaycaster = null; // Reused by aimedBanditTent so checking the target every frame does not allocate a Raycaster.
@@ -1795,37 +1772,79 @@
     return focus.candidate.data;
   }
 
-  function hasNearbyTent() {
-    const zoneId = deps?.getCurrentArea?.();
-    return !!(zoneId && deps.isZoneArea(zoneId) && aimedBanditTent(zoneId));
+  // The destroyed tent owns the revealed chest until the camp retires.
+  function banditChestTile(obj) {
+    const center = banditTentCenterPx(obj);
+    return { col: Math.floor(center.x / deps.TILE), row: Math.floor(center.y / deps.TILE) };
   }
 
-  function getNearbyTentAction() {
-    const zoneId = deps?.getCurrentArea?.();
-    if (!(zoneId && deps.isZoneArea(zoneId))) return null;
-    const tent = aimedBanditTent(zoneId);
-    if (!tent || !(tent.interactable?.lootable || tent.interactable?.burnable)) return null;
+  function ensureBanditChestMesh(zoneId, rec, obj, zi, meshes) {
+    if (meshes.get(obj.id)?.mesh?.parent === zi.scene) return;
+    const old = meshes.get(obj.id);
+    if (old) { _disposeBanditProp(zoneId, old); meshes.delete(obj.id); }
+    const mesh = window.WildTreasure?.buildChestMesh?.(1); // Reuse the normal wooden chest geometry.
+    if (!mesh) return;
+    const {col, row} = banditChestTile(obj);
+    const tile = zi.grid?.[row]?.[col];
+    mesh.position.set(col + .5, tile ? deps.tileSurfaceYInArea(tile, zoneId) : deps.NORMAL_TOP, row + .5);
+    deps.markOutline(mesh);
+    zi.scene.add(mesh);
+    const chestTileKey = col + ',' + row; // Stored on the mesh entry for exact removal on claim or camp collapse.
+    let lookup = _banditChestsByZone.get(zoneId);
+    if (!lookup) { lookup = new Map(); _banditChestsByZone.set(zoneId, lookup); }
+    lookup.set(chestTileKey, { rec, obj, mesh });
+    meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id, chestTileKey });
+  }
+
+  function chestObjectAt(zoneId, col, row) {
+    const entry = _banditChestsByZone.get(zoneId)?.get(col + ',' + row); // Cheap miss for every ordinary tile.
+    if (!entry) return null;
+    const { rec, obj, mesh } = entry;
+    const valid = () => deps.getCurrentArea() === zoneId && (_banditCampInstances.get(zoneId) || []).includes(rec)
+      && obj.chestRevealed && !obj.chestOpened && !!mesh?.parent
+      && Math.hypot(deps.player.x - (col+.5)*deps.TILE, deps.player.y - (row+.5)*deps.TILE) <= banditTentNearPx();
+    if (!valid() || window.GameplayInputRouter?.isInCombat?.()) return null;
+    const id = 'bandit-chest:' + zoneId + ':' + obj.id; // Stable lock progress for this camp instance.
     return {
-      icon: tent.interactable?.lootable ? '🪙' : '🔥',
-      label: tent.interactable?.lootable ? 'Loot Tent' : 'Burn Tent',
-      action: 'bandit_tent_interact',
-      style: 'primary',
-      allowed: true,
-      worldInteraction: true,
-      promptRoot: _banditCampMeshes.get(zoneId)?.get(tent.id)?.mesh || null,
+      id, col, row, mesh, type: 'treasure_chest', label: 'Bandit Chest',
+      getButtons: () => window.GameplayInputRouter?.isInCombat?.() ? [] : [{ icon:'🗝️', label:'Pick Bandit Chest Lock', action:'obj_pick_bandit_chest', allowed:true, style:'primary', worldInteraction:true, promptRoot:mesh }],
+      onAction(action) {
+        if (action !== 'obj_pick_bandit_chest' || !valid() || window.GameplayInputRouter?.isInCombat?.()) return {ok:false,message:'Chest unavailable.'};
+        const started = window.ChestLockpicking?.open?.({
+          id, title:'Bandit Chest', tier:1, valid,
+          onSuccess(award) {
+            if (!valid() || window.GameplayInputRouter?.isInCombat?.()) return;
+            const gained = deps.rollLootPool('banditChest', {zoneId});
+            obj.chestOpened = true; // Consume before reward callbacks can reenter the chest.
+            const parts = window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || [];
+            parts.push(...grantBanditLoot(gained));
+            const bonusCount = Math.min(4, Math.max(0, Math.floor(Number(award?.bonusDrops)||0))); // Match the lockpicking award cap.
+            for (let i=0; i<bonusCount; i++) {
+              const extraPool = deps.rollLootPool('banditChest', {zoneId, bonusReward:true});
+              const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
+              const trinkets = candidates.filter(([key]) => key.startsWith('trinket_')); // Preserve boosted trinket odds instead of diluting rare wins with guaranteed gold.
+              const options = trinkets.length ? trinkets : candidates;
+              const index = Math.min(options.length-1, Math.floor((window.GameRandom?.random?.() ?? Math.random()) * options.length));
+              const choice = options[index] || ['gold', 4]; // Each earned bonus is one selected reward, not another entire tent chest.
+              const extra = {[choice[0]]: choice[1]};
+              const grant = () => {
+                const labels = window.TrinketSystem?.claimLoot?.(extra, 'bandit-chest') || [];
+                for (const label of labels) window.WorldPopupText?.queueReward?.('loot', label, {bonusReward:true});
+                labels.push(...grantBanditLoot(extra));
+                parts.push(...labels.map(label => '✨ ' + label));
+              };
+              if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(grant); else grant();
+            }
+            removeBanditCampProp(zoneId, obj.id);
+            rememberRetirement(rec, true);
+            deps.refreshItemScroll(); deps.buildInventoryGrid(); deps.buildPackClothingSection?.(); deps.refreshActionBar();
+            (deps.scheduleLootMemberSave || deps.saveMemberWorldData)?.();
+            deps.showToast('Opened Bandit Chest: ' + parts.join(', '), true);
+          },
+        });
+        return {ok:false, deferMemberSave:true, message:started?'':'Lockpicking unavailable.'};
+      },
     };
-  }
-
-  function lootBanditTent(zoneId, obj) {
-    const gained = deps.rollLootPool('banditTent', { zoneId });
-    const parts = grantBanditLoot(gained);
-    if (obj.interactable) obj.interactable.lootable = false;
-    rememberRetirement((_banditCampInstances.get(zoneId) || []).find(rec => rec.instance.id === obj.temporaryLocaleInstanceId), true);
-    deps.refreshItemScroll(); deps.buildInventoryGrid(); deps.refreshActionBar();
-    (deps.scheduleLootMemberSave || deps.saveMemberWorldData)(); // Avoid a full player-save write on the tent-loot frame.
-    deps.showToast(parts.length
-      ? `Ransacked the tent: ${parts.join(' ')}`
-      : 'Nothing worth taking in the tent.', true);
   }
 
   function removeBurnedTentFootprint(view, obj) {
@@ -1847,6 +1866,7 @@
     obj.destroyed = true;
     removeBurnedTentFootprint(_banditZoneViews.get(zoneId), obj);
     removeBanditCampProp(zoneId, obj.id);
+    if (rec) { obj.chestRevealed = true; ensureBanditCampMeshes(zoneId); }
     if (amount > 0) {
       for (const id of ['spearhead_unumanuk', 'porakaneki_chief', 'omgurku_chief']) window.NpcRapport?.adjust?.(id, amount, 'bandit_tent_burned');
       window.SlagothimTraders?.awardBanditTentRapport?.(amount);
@@ -1930,37 +1950,6 @@
         if (tent.burning && performance.now() >= (tent.burnEndsAt || 0)) finishBurnBanditTent(zoneIdForBurn, tent);
       }
     }
-    const zoneId = deps.getCurrentArea();
-    const tent = deps.isZoneArea(zoneId) ? aimedBanditTent(zoneId) : null;
-    const actionHeldDown = deps.getActionHeldDown();
-    const holdAllowed = window.GameplayInputRouter?.canContinueHold?.('bandit_tent_interact', actionHeldDown) ?? actionHeldDown; // Combat interrupts tent looting/burning until release.
-    if (!actionHeldDown) _banditTentHoldInterrupted = false;
-    if (actionHeldDown && !holdAllowed) _banditTentHoldInterrupted = true;
-    const looting = !!tent?.interactable?.lootable;
-    const interacting = !!tent
-      && deps.getActiveAction() === 'bandit_tent_interact'
-      && holdAllowed
-      && !_banditTentHoldInterrupted;
-    if (!interacting) {
-      if (_banditTentHoldId !== null) { _banditTentHoldT = 0; _banditTentHoldId = null; }
-      hideTentActionHud();
-      return;
-    }
-    if (_banditTentHoldId !== tent.id) { _banditTentHoldId = tent.id; _banditTentHoldT = 0; }
-    const holdS = Number(tent.interactable?.holdSeconds) > 0
-      ? Number(tent.interactable.holdSeconds) : BANDIT_TENT_HOLD_S;
-    _banditTentHoldT += dt;
-    showTentActionHud(
-      looting ? 'Looting Tent...' : 'Burning Tent...',
-      (_banditTentHoldT / holdS) * 100,
-    );
-    if (_banditTentHoldT < holdS) return;
-    _banditTentHoldT = 0;
-    _banditTentHoldId = null;
-    _banditTentHoldInterrupted = true; // One press performs one action; release before burning a tent you just looted.
-    hideTentActionHud();
-    if (looting) lootBanditTent(zoneId, tent);
-    else burnBanditTent(zoneId, tent);
   }
 
   function grantBanditLoot(gained) {
@@ -2172,29 +2161,10 @@
     ensureCurrentZoneCamps: ensureCurrentZoneBanditCamps,
     updateTentInteraction: updateBanditTentInteraction,
     igniteAimedTentWithTorch, igniteTorchMelee, igniteTorchSegment, // Shared instant ignition for held and thrown lit torches.
-    hasNearbyTent,
-    getNearbyTentAction,
+    chestObjectAt,
     makeCorpseWorldObject: makeBanditCorpseWorldObject,
     markZoneEntered: (zoneId) => _banditZoneEntryPending.add(zoneId),
-    interruptTentHold: () => {
-      const wasHolding = _banditTentHoldId !== null
-        || (deps?.getActiveAction?.() === 'bandit_tent_interact' && deps?.getActionHeldDown?.());
-      _banditTentHoldT = 0;
-      _banditTentHoldId = null;
-      _banditTentHoldInterrupted = !!wasHolding;
-      hideTentActionHud();
-    },
-    get tentInteractionDebug() {
-      ensureTentActionHud();
-      return {
-        holdSeconds: _banditTentHoldT,
-        tentId: _banditTentHoldId,
-        interrupted: _banditTentHoldInterrupted,
-        hudReady: !!(_tentActionHudEl && _tentActionLabelEl && _tentActionFillEl),
-        hudVisible: !!_tentActionHudEl?.classList.contains('visible'),
-        focus: { ..._lastTentFocus },
-      };
-    },
+    get tentInteractionDebug() { return { focus: { ..._lastTentFocus } }; },
     get lastEnemyLootMs() { return lastEnemyLootMs; }, // Exposed for mobile performance reports.
     get campInstances() { return _banditCampInstances; },
     get perceivedThreats() { return _perceivedThreats; },

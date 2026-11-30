@@ -145,7 +145,8 @@ function harness({ rock = null, furniture = null, wall = null, pit = null, start
   const input = { x: 0, y: 0 }; // Mutable analog movement vector sampled every air/ground step.
   const furnitureNode = furniture && {
     name: furniture.name || 'test_furniture',
-    userData: { projectileCoverHeightTiles: furniture.top, projectileCoverRadiusTiles: furniture.radius },
+    userData: { projectileCoverHeightTiles: furniture.top, projectileCoverRadiusTiles: furniture.radius,
+      townBridgeCrossing: furniture.bridge === true }, // Mimics the placed bridge's opt-in exact collision metadata.
     position: { x: furniture.x, y: 0, z: furniture.z },
     scale: { x: 1, y: 1, z: 1 }, visible: true, children: [],
   };
@@ -796,3 +797,39 @@ function harness({ rock = null, furniture = null, wall = null, pit = null, start
 }
 
 console.log('player-jump ok');
+
+
+{
+  // The real authored bridge's rail top is higher than its deck. Its generic
+  // cover envelope must not create a phantom platform for a descending player.
+  const recipe = JSON.parse(read('docs/config/furniture-authored/townStairBridge.json'));
+  const topOf = part => part.transform.y + part.transform.sy / 2;
+  const deckY = topOf(recipe.parts.find(part => part.name.includes('bridge deck')));
+  const railY = Math.max(...recipe.parts.filter(part => part.railingCollision).map(topOf));
+  assert(railY > deckY, 'the regression uses the actual difference between rail and deck height');
+  const h = harness({ start: { x: 4.5, z: 3.5 },
+    furniture: { x: 4.5, z: 3.5, top: railY, radius: 4.5, bridge: true } });
+  h.setArea('town');
+  // The existing elevation provider owns the precise deck height; emulate its
+  // public support contract while executing the actual cover index and jump solver.
+  h.window.HobunjiWalkableElevation = {
+    worldSurfaceTopAt(x, z, base, area, maxY = Infinity) {
+      return area === 'town' && x >= 1.5 && x <= 7.5 && Math.abs(z - 3.5) <= 1.4
+        && deckY <= maxY ? deckY : base;
+    },
+  };
+  h.player.physicalFeetY = deckY;
+  assert.equal(h.window.NearbyVolumeCollision.movementCoverNear(4.5, 3.5).length, 0,
+    'bridge aggregate cover cannot block the middle or become jump support');
+  assert.equal(h.window.PlayerJump.canOccupyAir(4.5, 3.5, deckY + .05), true,
+    'the deck centre stays passable below the railing top');
+  for (let i = 0; i < 2; i++) {
+    assert.equal(h.window.PlayerJump.start(), true);
+    h.input.x = .2;
+    h.advance(1.2);
+    assert.equal(h.player._freeJump, null, 'jump ends on ordinary bridge ground, not elevated furniture');
+    assert(Math.abs(h.player.physicalFeetY - deckY) < .01, 'every jump returns to the actual deck');
+  }
+  assert(h.player.x > 4.5 * TILE, 'jumping along the bridge advances horizontally');
+  assert.equal(h.window.DevRandomRuin.groundLandings, 2);
+}

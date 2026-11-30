@@ -9,7 +9,7 @@ const start=runtime.indexOf('  const SHAFT_BODY_HEIGHT =');
 const end=runtime.indexOf('  function shaftCreatureCanEnter(',start);
 assert(start>=0&&end>start,'the runtime voxel/body and flight helpers must exist');
 const collisionCode=runtime.slice(start,end); // Reuses actual functions without starting the browser-only game runtime.
-const makeCollision=new Function('ruin','deps','window','MAP_ID',collisionCode+'\nreturn {shaftBodyBlocksAt,shaftVoxelBlocksAt,flightClear};');
+const makeCollision=new Function('ruin','deps','window','MAP_ID',collisionCode+'\nreturn {shaftBodyBlocksAt,shaftVoxelBlocksAt,flightClear,flightLandingY};');
 const TILE=64; // Game pixels per world tile in these forced movement fixtures.
 const blocks=new Set(['5,2,0','5,2,1','5,2,2','5,2,3','5,2,5']); // A wing border wall with one upper-story cell.
 const grid={
@@ -38,6 +38,24 @@ assert(collision.flightClear(4,1.5,2.5,6,1.5,2.5),'opened stone permits flight i
 scope.RuinJumpShaft={flightBlockedAt:(x,z,radius,y)=>x>=5&&x<=5.5&&z===2.5&&y>=2.5&&y<=3}; // A solid raised slab crossed by this bird.
 assert(!collision.flightClear(4,2.7,2.5,6,2.7,2.5),'Skeeri cannot fly through a jump-shaft slab');
 delete scope.RuinJumpShaft;
+const deck=new Set(['3,2','4,2']),roof=new Set(['3,2','4,2','5,2']); // One intentional floorless rope-pit cell, still roofed.
+ruin.shaftGrids.get('wing').flightShell={floorY:1,ceilingY:4.6,floorCells:deck,ceilingCells:roof};
+assert(!collision.flightClear(3.5,2,2.5,3.5,0,2.5),'wing floor stops downward flight');
+assert(!collision.flightClear(3.5,0,2.5,3.5,2,2.5),'wing floor stops upward flight');
+assert(!collision.flightClear(3.5,3,2.5,3.5,6,2.5),'wing ceiling stops upward flight');
+assert(!collision.flightClear(5.5,6,2.5,5.5,3,2.5),'rope-pit room retains its ceiling');
+assert(collision.flightClear(5.5,2,2.5,5.5,0,2.5),'deliberate rope pit has no fictitious floor');
+assert(collision.flightClear(3.5,2,2.5,4.5,2,2.5),'room interior remains flyable');
+assert(!collision.flightClear(3.5,4.25,2.5,4.5,4.25,2.5,.18,.5),'size-scaled body hits the roof before its center crosses');
+assert(collision.flightClear(3.5,4.25,2.5,4.5,4.25,2.5,.18,.18),'a smaller body still clears the roof');
+assert(!collision.flightClear(3.5,NaN,2.5,4.5,2,2.5),'invalid flight coordinates fail closed');
+assert.equal(collision.flightLandingY(3.5,2.5,3),1,'fall lands on the deck, not the roof overhead');
+assert.equal(collision.flightLandingY(3.5,2.5,6),4.6,'fall from outside stops on the roof');
+assert.equal(collision.flightLandingY(5.5,2.5,3),null,'no landing plane inside the actual rope pit');
+scope.DynamicSurfaces={sampleSupport:(_x,_z,{maxY})=>({y:maxY>=3?3:0})};
+assert.equal(collision.flightLandingY(3.5,2.5,3.5),3,'a real raised platform wins over the lower deck');
+delete scope.DynamicSurfaces;
+delete ruin.shaftGrids.get('wing').flightShell;
 assert(!collision.shaftBodyBlocksAt(5.5,2.5,.2,1),'opened stone permits player motion immediately');
 const duplicateWall={...grid,isSolid:(c,r,l)=>c===5&&r===2&&l===1}; // An uncarved wing allocation overlaps the real open hub portal.
 ruin.shaftGrids=new Map([
@@ -52,6 +70,13 @@ assert(collision.flightClear(4,1.5,2.5,6,1.5,2.5),
 scope.RuinLayerPlayable={selectGrid:()=>null};
 assert(collision.shaftBodyBlocksAt(5.5,2.5,.2,null),
   'unowned border stone still blocks where no playable grid claims the aperture');
+// A nearest-base selector can prefer an upper wing although the body is inside the lower wall.
+ruin.shaftGrids=new Map([
+  ['lower-wing',{grid:duplicateWall,contains:()=>true}],
+  ['upper-wing',{grid,contains:()=>true}],
+]);
+scope.RuinLayerPlayable={selectGrid:grids=>grids.get('upper-wing').grid};
+assert(!collision.flightClear(4,1.5,2.5,6,1.5,2.5),'stacked wing flight checks lower wall even when upper wing is selected');
 delete scope.RuinLayerPlayable;
 ruin.shaftGrids=new Map([['wing',{grid,contains:x=>x<5}]]);
 blocks.add('5,2,1');
@@ -90,6 +115,39 @@ assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:0},{nest:{y:20}}).y,0,'
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:null},{nest:{y:20}}).y,20,'null flight height uses nest fallback');
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:NaN},{nest:{y:20}}).y,20,'nonfinite flight height uses nest fallback');
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:3.5},{nest:{y:20}}).y,3.5,'positive flight height remains unchanged');
+assert.equal(actorLocation({x:TILE,y:TILE,shaftSupportY:12,branchSurfaceY:0,_knockbackLedgeFall:{visualSurfaceY:13}},{nest:{y:20}}).y,13,'falling Skeeri eye light follows physical descent');
+assert.equal(actorLocation({x:TILE,y:TILE,shaftSupportY:12,branchSurfaceY:0},{nest:{y:20}}).y,12.18,'landed flight starts from its true deck');
+// Run the actual gameplay knockback and airborne fall functions with a stacked-floor fixture.
+const game=read('docs/game.js');
+const section=(start,end)=>game.slice(game.indexOf(start),game.indexOf(end,game.indexOf(start)+start.length));
+const releases=[]; // Both ordinary hits and prone transitions must relinquish the old flight support.
+const fallScope={
+  DevRandomRuin:{flightLandingY:()=>12},
+  PerchSupport:{release(a){releases.push(a);a.onBranch=null;a.onPerch=null;a.branchSurfaceY=0;}},
+  FormatUtils:{clamp:(v,a,b)=>Math.max(a,Math.min(b,v))},KnockbackCollisionImpact:{cancel(){}},
+};
+const makeFall=new Function('window','player','TILE','PLATEAU_UNIT','KNOCKBACK_LEDGE_HEIGHT_EPSILON','knockbackSurfaceAtPixel',
+  section('function applyKnockback(','function startProneThrow(')+'\n'+
+  section('function beginProneAirFall(','// The same full breakThrow knockdown')+
+  '\nreturn {applyKnockback,beginProneAirFall};');
+const fall=makeFall(fallScope,{},TILE,1,.05,()=>0);
+const bird=(prone=false)=>({isRuinSkeeri:true,onBranch:{},onPerch:{},branchSurfaceY:14,x:TILE,y:TILE,health:20,prone});
+const normal=bird();fall.applyKnockback(normal,0,0,200);
+const prone=bird(true);assert(fall.beginProneAirFall(prone,false));
+for(const actor of [normal,prone]){
+  assert.equal(actor._knockbackLedgeFall.startSurfaceY,14,'fall starts at the actual flight height');
+  assert.equal(actor._knockbackLedgeFall.endSurfaceY,12,'fall stops on the correct wing floor rather than flat terrain');
+  assert.equal(actor.shaftSupportY,12,'landing retains the wing elevation after visual fall ends');
+}
+assert.equal(releases.length,2,'both interrupted flight supports are released exactly once');
+fallScope.DevRandomRuin.flightLandingY=()=>null;
+let voidShoves=0;fallScope.SkeeriRuins={knockbackOverVoid(){voidShoves++;}};
+const voidBird=bird();fall.applyKnockback(voidBird,0,0,200);
+assert.equal(voidShoves,1,'an airborne bird over a genuine void uses its collision-aware shove');
+assert(voidBird.onBranch&&!voidBird._knockbackLedgeFall,'no unsupported flat-map fall is created');
+const voidProne=bird(true);assert(fall.beginProneAirFall(voidProne,false));
+assert(voidProne._skeeriUnsupportedProne&&voidProne.onBranch,'prone in a void defers to pit-loot recovery at the real height');
+assert.equal(releases.length,2,'void shoves do not discard the real elevation');
 const fog=read('docs/js/cloud-forest-fog.js');
 const rooms=read('docs/js/ruin-room-system.js');
 assert(fog.includes('const mistActive = active;'),'Kanthic uses real Cloud Forest mist instead of suppressing its 3D layers');

@@ -147,3 +147,67 @@ snow=0;tick({timestamp:24085});
 assert.equal(newGrass.visible,true,'grass visibility restores after the storm');
 assert.equal(scene.children.length,1,'melt removes the snow mesh and its retained depth buffers');
 console.log('Tothal snow clear/storm/clear GPU geometry lifecycle and idle overhead passed.');
+
+// Actual event clock drives snow meshes on settlement tiles, including farmland.
+let day=28,hour=0;
+const calendar={get day(){return day;},isRaining:false,rainStrength:0};
+win.WeatherFX={getProjection:()=>({calendar})};
+win.CalendarSystem.getHour=()=>hour;
+vm.runInNewContext(fs.readFileSync('docs/js/tothal-blizzard.js','utf8'),{window:win});
+let time=25000; // Monotonically advances the real surface scheduler.
+for(const settlement of ['farm','town']){
+  area=settlement;day=28;hour=0;
+  grid=Array.from({length:5},()=>Array.from({length:5},()=>({type:'grass',elevTier:0})));
+  grid[1][1]={type:'tilled',elevTier:0,watered:false,crop:{growth:2,health:10}};
+  grid[1][2]={type:'raised',elevTier:0};
+  grid[1][3]={type:'trench',elevTier:0};
+  grid[2][2]={type:'water',elevTier:0};
+  grid[3][3]={type:'path',elevTier:0};
+  const before=JSON.stringify(grid); // Verify presentation never mutates tile or crop state.
+  tick({timestamp:time+=300});
+  assert.equal(surface.debugSnapshot().mode,'snow',settlement);
+  assert.equal(surface.debugSnapshot().builtTiles,24,'water excluded from snow mesh');
+  close(surface.projectionLiftAt(1.5,1.5),.22);
+  close(surface.cameraSurfaceYAt(2.5,1.5),.72);
+  close(surface.cameraSurfaceYAt(3.5,1.5),-.28);
+  assert.equal(surface.projectionLiftAt(2.5,2.5),0,'water stays uncovered');
+  assert.equal(JSON.stringify(grid),before);
+  day=29;hour=6;
+  tick({timestamp:time+=300});
+  close(surface.debugSnapshot().thickness,.22);
+  hour=9;tick({timestamp:time+=300});
+  close(surface.debugSnapshot().thickness,.11);
+  hour=12;tick({timestamp:time+=300});
+  assert.equal(surface.debugSnapshot().mode,'none');
+  assert.equal(surface.debugSnapshot().snowMeshCount,0);
+  assert.equal(scene.children.length,1,'only the restored grass remains');
+  assert.equal(JSON.stringify(grid),before);
+  assert.equal(calendar.isRaining,false);
+  assert.equal(calendar.rainStrength,0);
+}
+console.log('Real Tothal clock drives settlement snow accumulation and melt without tile mutation.');
+
+// The farm grid is signed and stays the same JS object when a section opens.
+area='farm';day=28;hour=0;
+grid=Array.from({length:5},()=>Array.from({length:5},()=>({type:'grass',elevTier:0})));
+{
+  const expansion={bounds:{minCol:-2,cols:5,rows:5}};
+  win.FarmExpansion=expansion;
+  win.GridTileAccessors.getActiveMinCol=()=>expansion.bounds.minCol;
+  grid[1][-2]={type:'grass',elevTier:1};
+  grid[1][-1]={type:'grass',elevTier:1};
+  tick({timestamp:time+=300});
+  assert.equal(surface.debugSnapshot().builtTiles,27,'western farm tiles receive snow; unpurchased gaps stay bare');
+  close(surface.cameraSurfaceYAt(-1.5,1.5),2.72);
+  close(surface.projectionLiftAt(-1.5,1.5),.22);
+  assert.equal(surface.cameraSurfaceYAt(-1.5,2.5),null,'no camera cover over unpurchased tiles');
+  const beforeBuild=surface.debugSnapshot().buildCount;
+  grid[2][-1]={type:'grass',elevTier:0};
+  expansion.bounds={...expansion.bounds}; // Completing a section can preserve outer dimensions.
+  tick({timestamp:time+=300});
+  assert.equal(surface.debugSnapshot().builtTiles,28,'in-place farm expansion invalidates the existing snow geometry');
+  assert.equal(surface.debugSnapshot().buildCount,beforeBuild+1);
+  close(surface.cameraSurfaceYAt(-.5,2.5),.22);
+  tick({timestamp:time+=300});
+  assert.equal(surface.debugSnapshot().buildCount,beforeBuild+1,'unchanged farm bounds do not rebuild snow');
+}

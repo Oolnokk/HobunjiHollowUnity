@@ -420,6 +420,23 @@ assert.equal(player.lungeDistancePx, 0, 'hop lunge freezes horizontal travel at 
 assert.equal(player.lungeHitTest, null, 'hop lunge stops re-testing once its horizontal endpoint is fixed');
 assert(nativeUpdateCalls >= 2, 'native Combat.update continues to run through the bridge');
 
+// A fast lunge may complete all movement before Combat.update observes it.
+player.x = 0;
+player.y = 0;
+player.lunging = false;
+perspectivePointY = 0.15;
+deps.beginCombatLunge(640, 0.1, 0, { rangePx: 64, halfConeRad: 0.2 });
+player.x = 320;
+player.lungeT = 0;
+player.lunging = false;
+windowStub.Combat.update(0.1);
+assert(player.x > 57 && player.x < 58.5, 'final-frame crossing still stops before the enemy');
+assert.equal(player.lunging, false);
+assert.equal(player.lungeHitTest, null);
+const finalStop = player.x; // A later unrelated movement must never reuse the completed sweep.
+player.x = finalStop + 150;
+windowStub.Combat.update(0.016);
+assert.equal(player.x, finalStop + 150);
 const debug = windowStub.HobunjiCombatCameraAlignment.debugSnapshot();
 assert.equal(debug.stagedActionCommitInstalled, true, 'staged strike ownership wrapper is installed');
 assert.equal(debug.exactReticleAlignmentInstalled, true);

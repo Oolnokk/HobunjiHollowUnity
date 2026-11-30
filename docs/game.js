@@ -832,6 +832,17 @@
           }
           return;
         }
+        // A synthetic Skeeri perch is airborne, not a ground-level tree branch.
+        // Transfer its actual world height to the existing fall/landing owner.
+        if (target.isRuinSkeeri && target.onBranch && Number.isFinite(target.branchSurfaceY)) {
+          const landingY = window.DevRandomRuin?.flightLandingY?.(target.x / TILE, target.y / TILE, target.branchSurfaceY);
+          if (Number.isFinite(landingY)) {
+            if (beginProneAirFall(target, false)) return;
+          } else {
+            if (!target.prone) window.SkeeriRuins?.knockbackOverVoid?.(target, fromX, fromY, speedPxS);
+            return; // No tree-perch fallback to an imaginary floor.
+          }
+        }
         if (target.prone) {
           if (target === player && player.somersaultRecovering) {
             player.somersaultRecovering = false; // Replacing a get-up animation cancels its completion callback; never strand the recovery flag.
@@ -1060,6 +1071,15 @@
       function beginProneAirFall(entity, isPlayer) {
         const perchedAirY = (entity.onBranch || entity.onPerch) && Number.isFinite(entity.branchSurfaceY)
           ? entity.branchSurfaceY : null; // Snapshot the carrier's talon/branch height before detaching either support.
+        const skeeriFlight = !isPlayer && entity.isRuinSkeeri && Number.isFinite(perchedAirY);
+        const flightLandingY = skeeriFlight ? window.DevRandomRuin?.flightLandingY?.(entity.x / TILE, entity.y / TILE, perchedAirY) : null;
+        if (skeeriFlight && !Number.isFinite(flightLandingY)) {
+          // A real pit has no arbitrary flat landing. Let the existing pit-loot
+          // handler resolve a knocked-down bird from its actual height next tick.
+          if (entity.prone) { entity._skeeriUnsupportedProne = true; return true; }
+          return false;
+        }
+        if (skeeriFlight) entity.shaftSupportY = flightLandingY;
         if (entity.tzatzulCapturedBy) window.TzatzulFlightRuntime?.releaseProneCaptive?.(entity);
         if (entity.onBranch || entity.onPerch) window.PerchSupport?.release?.(
           entity, 'knocked prone in air', { deferLegacyKnockback: true }); // No immediate flat injury: gravity and the cliff resolver will charge it once.
@@ -1115,7 +1135,7 @@
             return true;
           }
         }
-        const groundY = knockbackSurfaceAtPixel(entity.x, entity.y);
+        const groundY = Number.isFinite(flightLandingY) ? flightLandingY : knockbackSurfaceAtPixel(entity.x, entity.y);
         const airborneY = snapshotY ?? perchedAirY ?? (Number.isFinite(entity._climbLeap?.surfaceY) ? entity._climbLeap.surfaceY
           : Number.isFinite(groundY) ? groundY + Math.max(0, Number(entity._banditLungeHopCurrent) || 0) : null);
         if (!Number.isFinite(groundY) || !Number.isFinite(airborneY)
@@ -1174,7 +1194,6 @@
         if (isPlayer) {
           _nestHoldT = 0;
           player._nestTakeActive = false;
-          window.BanditCamps?.interruptTentHold?.();
           window.CorpseHoldLoot?.interrupt?.();
         } else {
           // Direct perk/buff applications must perform the same instantaneous
@@ -3752,15 +3771,21 @@
 
       function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy) {
         const air = entity?._knockbackLedgeAir;
+        const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Grounded Skeeri shoves must use their own story, not the player's.
         const occupancy = air
           ? (x, y) => knockbackAirborneCanOccupyAt(x, y, radiusPx, air)
-          : ordinaryCanOccupy;
+          : Number.isFinite(skeeriY) && window.DevRandomRuin?.flightClear
+            ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE, radiusPx / TILE, .35)
+              && Math.abs((window.DevRandomRuin.flightLandingY?.(x / TILE, y / TILE, skeeriY + .05) ?? -Infinity) - skeeriY) < .1
+              && window.DevRandomRuin.shaftCreatureCanEnter?.(entity, x, y) !== false
+            : ordinaryCanOccupy;
         let swept = sweptMove(entity.x, entity.y, desiredX, desiredY, occupancy, true);
         const fireHazards = window.BurningEntityHazards; // Fire contacts must preempt a future ledge transition if a burning body lies before that edge.
         const hazardWorld = { area: currentArea, player, hostileObjects, companionObjects, animalObjects, corpseObjects }; // Shared by the ground and airborne sweep probes.
         if (!air && (swept.blockedX || swept.blockedY)) {
           const beforeLedge = fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept);
           if (beforeLedge?.knockbackDescriptorOverride?.fireHazard === true) return beforeLedge; // Never start a ledge fall after an earlier fire impact.
+          if (Number.isFinite(skeeriY)) return swept; // Flat terrain ledge transit cannot override a height-aware Skeeri collision.
           if (tryStartKnockbackLedgeTransit(entity, swept, radiusPx, velocityX, velocityY)) {
             const startedAir = entity._knockbackLedgeAir; // Re-sweeps this same frame from the pre-edge point with only lower terrain ignored.
             swept = sweptMove(
@@ -5999,7 +6024,6 @@
         if (!environmentalImpact && !staggerless) {
           _nestHoldT = 0; // getting hit interrupts a den-nest egg/baby take
           player._nestTakeActive = false;
-          window.BanditCamps?.interruptTentHold(); // ...and a bandit-tent loot/burn, same reasoning
           window.CorpseHoldLoot?.interrupt(); // ...and a hold-to-loot body
         }
         window.Rootledoots?.noteDown?.(null, 0); // A new actual hit invalidates earlier down attribution; ResourceSystem records lethal Rootledoot overkill after mitigation.
@@ -6730,7 +6754,9 @@
         } else if (c._collisionRepositionDebug?.active) {
           c._collisionRepositionDebug.active = false;
         }
-        c.vx = motion?.wind && dt > 0 ? (c.x - prevX) / dt : motionNX * effectiveSpeed; c.vy = motion?.wind && dt > 0 ? (c.y - prevY) / dt : motionNY * effectiveSpeed;
+        // A blocked axis must not advertise a phantom movement direction to the shared animation rig.
+        const resolvedVelocity = dt > 0 && (motion?.wind || blockedX || blockedY || step < effectiveSpeed * dt); // Arrival and collision steps must not exaggerate movement speed.
+        c.vx = resolvedVelocity ? (c.x - prevX) / dt : motionNX * effectiveSpeed; c.vy = resolvedVelocity ? (c.y - prevY) / dt : motionNY * effectiveSpeed;
         if (motion?.wind) commitComposedMovement(c, motion, Math.hypot(motion.x, motion.y), moved);
         if (moved > 0) {
           window.DevRandomRuin?.syncShaftCreatureFloor?.(c);
@@ -6753,6 +6779,21 @@
       const CREATURE_PATH_SEARCH_PADDING_TILES = 6;
       const CREATURE_PATH_FAILURE_RETRY_MS = 1200; // Gives a repeatedly blocked ground route time to change before another A* search.
       const CREATURE_PATH_FAILURE_MAX_RETRY_MS = 4800; // Bounds the wait if a blocker is removed while the actor stands still.
+      const CREATURE_WAYPOINT_STUCK_S = 1.2; // An assigned route must make forward progress, not keep walking into an invalid edge.
+      const GROUP_CREATURE_SEARCH_INTERVAL_MS = 100; // Shares one short search window across herd and tribal ground/cliff detours.
+      const GROUP_CREATURE_SEARCH_LIMIT = 2; // At most two expensive synchronous searches in each window; ordinary movement is never throttled.
+      let groupCreatureSearchWindowEnd = -Infinity; // Monotonic deadline used only when a group member actually needs a search.
+      let groupCreatureSearchCount = 0; // Used by both the ground and cliff entry planners.
+      function takeGroupCreatureSearchSlot(c, now = performance.now()) {
+        if (!c.herdKey && !c.isTribeHunter) return true; // Preserve combat/companion and ordinary creature search cadence.
+        if (now >= groupCreatureSearchWindowEnd) {
+          groupCreatureSearchWindowEnd = now + GROUP_CREATURE_SEARCH_INTERVAL_MS;
+          groupCreatureSearchCount = 0;
+        }
+        if (groupCreatureSearchCount >= GROUP_CREATURE_SEARCH_LIMIT) return false;
+        groupCreatureSearchCount++;
+        return true;
+      }
 
       // Wraps moveCreatureToward for "travel to a fixed point" behaviors —
       // returning home, patrol legs, grazing/drinking trips, a companion
@@ -6771,25 +6812,37 @@
       function travelCreatureToward(c, tx, ty, speed, dt) {
         const dist = Math.hypot(tx - c.x, ty - c.y);
         if (dist < TILE * 0.5) {
-          c._travelPath = null; c._travelStuckT = 0;
+          c._travelPath = null; c._travelStuckT = 0; c._travelWaypointStuckT = 0;
           if (c._travelPathFailure) c._travelPathFailure = null;
           return moveCreatureToward(c, tx, ty, speed, dt);
         }
 
         if (c._travelPath && c._travelPath.length) {
-          if (!c._travelPathTarget || Math.hypot(tx - c._travelPathTarget.x, ty - c._travelPathTarget.y) > CREATURE_PATH_REPLAN_DIST_PX) {
+          if (!c._travelPathTarget || c._travelPathTarget.area !== currentArea || Math.hypot(tx - c._travelPathTarget.x, ty - c._travelPathTarget.y) > CREATURE_PATH_REPLAN_DIST_PX) {
+            c._travelWaypointStuckT = 0;
             c._travelPath = null; // real target moved on — stale path, fall through to a fresh attempt
           } else {
             const wp = c._travelPath[0];
             const wx = (wp.col + 0.5) * TILE, wy = (wp.row + 0.5) * TILE;
+            const before = Math.hypot(c.x - wx, c.y - wy); // Used to detect actual progress along the current route edge.
             const moving = moveCreatureToward(c, wx, wy, speed, dt);
-            if (Math.hypot(c.x - wx, c.y - wy) < TILE * 0.35) c._travelPath.shift();
+            const after = Math.hypot(c.x - wx, c.y - wy); // A slide away from the waypoint is not progress.
+            if (after < TILE * 0.35) { c._travelPath.shift(); c._travelWaypointStuckT = 0; }
+            else if (c._cliffClimb || c._cliffRouteTravel || after < before - TILE * 0.001) c._travelWaypointStuckT = 0;
+            else {
+              c._travelWaypointStuckT = (c._travelWaypointStuckT || 0) + dt;
+              if (c._travelWaypointStuckT >= CREATURE_WAYPOINT_STUCK_S) {
+                c._travelPath = null; c._travelWaypointStuckT = 0; c._travelStuckT = 0;
+                if (_isZoneArea(currentArea)) c._travelPathFailure = { area: currentArea, startCol: Math.floor(c.x / TILE), startRow: Math.floor(c.y / TILE), targetCol: Math.floor(tx / TILE), targetRow: Math.floor(ty / TILE), delay: CREATURE_PATH_FAILURE_RETRY_MS, retryAt: performance.now() + CREATURE_PATH_FAILURE_RETRY_MS }; // Do not immediately rebuild the same obstructed route.
+              }
+            }
             return moving;
           }
         }
 
         const moving = moveCreatureToward(c, tx, ty, speed, dt);
-        if (moving) {
+        // Sideways collision slides can report movement forever without getting closer.
+        if (c._cliffClimb || c._cliffRouteTravel || (moving && Math.hypot(tx - c.x, ty - c.y) < dist - TILE * 0.001)) {
           c._travelStuckT = 0;
           if (c._travelPathFailure) c._travelPathFailure = null;
           return moving;
@@ -6804,9 +6857,9 @@
           failure.startCol === startCol && failure.startRow === startRow &&
           failure.targetCol === targetCol && failure.targetRow === targetRow;
         if (sameFailure && performance.now() < failure.retryAt) return moving; // Uses real elapsed time even when the game limits simulation dt during a slow frame.
-        c._travelStuckT = 0;
         const pathfinder = window.TilePathfinding; // Uses the same grid solver as the cliff entry planner.
-        if (!pathfinder) return moving;
+        if (!pathfinder || !takeGroupCreatureSearchSlot(c)) return moving; // Retain the due stall timer so deferred actors get another opportunity next tick.
+        c._travelStuckT = 0;
         const pathPerf = window.PerfProfiler?.begin('creature ground detour search'); // Visible in the in-game profiler when searches contribute to a slow frame.
         const path = pathfinder.findPath(startCol, startRow, targetCol, targetRow, (col, row) => creatureTileWalkable(col, row, c), {
           bounds: pathfinder.boxAround(startCol, startRow, targetCol, targetRow, CREATURE_PATH_SEARCH_PADDING_TILES),
@@ -6815,7 +6868,7 @@
         window.PerfProfiler?.end(pathPerf);
         if (path?.length) {
           c._travelPathFailure = null;
-          c._travelPath = path; c._travelPathTarget = { x: tx, y: ty };
+          c._travelPath = path; c._travelPathTarget = { x: tx, y: ty, area: currentArea }; c._travelWaypointStuckT = 0;
         } else if (wilderness) {
           const delay = sameFailure ? Math.min(failure.delay * 2, CREATURE_PATH_FAILURE_MAX_RETRY_MS) : CREATURE_PATH_FAILURE_RETRY_MS; // Extends only repeat failures.
           c._travelPathFailure = { area: currentArea, startCol, startRow, targetCol, targetRow, delay, retryAt: performance.now() + delay };
@@ -6823,6 +6876,10 @@
           c._travelPathFailure = null;
         }
         return moving;
+      }
+
+      function creatureTravelAim(c) {
+        return Math.abs(c.vx || 0) + Math.abs(c.vy || 0) > 0.001 ? Math.atan2(c.vy, c.vx) : c.facing || 0;
       }
 
       function wanderTick(c, dt, anchorX, anchorY, radiusPx) {
@@ -7040,6 +7097,7 @@
         // the interior PNG plane, not the prism's spatial orientation or the
         // movement/targeting logic that drives aimAngle.
         if (headtakerOwnsFacing) { /* Skyfall/grapple already authored groupRot parallel to the target portrait, including its 15-degree forward lean. */ }
+        else if (c._enemyDodge?.animal) c.groupRot = rawTargetRotY; // Turn the body into the committed headward roll before pitching it.
         else if (kickPoseHeld) c.groupRot = rawTargetRotY; // Finish the 180° turn at impact rather than leaving the render rig slowly rotating through the held pose.
         else c.groupRot += angleDiff(rawTargetRotY, c.groupRot) * Math.min(1, dt * 10);
         grp.rotation.y = c.groupRot;
@@ -7064,6 +7122,8 @@
         const shoulderPetBypassesPlaneDeadzone = c.stableRole === 'shoulderPet';
         if (headtakerOwnsFacing) {
           c.pngRot = c.groupRot; // Portrait, legs, and hands stay in the grapple frame even while the victim turns or moves.
+        } else if (c._enemyDodge?.animal) {
+          c.pngRot = c.groupRot; // Keep the side plane aligned to the physical roll axis during the somersault.
         } else if (kickPoseHeld) {
           // Preserve the same camera-facing PNG orientation across the full kick hold. Camera deadzone easing must not keep turning a supposedly frozen silhouette.
         } else if (shoulderPetBypassesPlaneDeadzone) {
@@ -7584,13 +7644,31 @@
           // The canonical wildlife tick already moved this Tzatzul's body
           // before updateHostiles. Keep live vitals/LOD/portrait animation,
           // but do not let the ordinary ground AI move it a second time.
-          if (window.TzatzulFlightRuntime?.owns?.(c)) {
+          if (c.isRuinSkeeri && c._skeeriUnsupportedProne) {
+            c._skeeriUnsupportedProne = false;
+            if (c.prone && c.onPerch) {
+              const previousSupport=c.shaftSupportY; // The existing pit-loot probe must see the real airborne column.
+              c.shaftSupportY=c.branchSurfaceY;
+              if (checkCreaturePitDeath(c,c.x,c.y)) continue;
+              c.shaftSupportY=previousSupport;
+            }
+          }
+          if (c.isRuinSkeeri && c.onPerch && c.prone) {
+            // An unsupported knockdown with no recoverable pit loot must not
+            // fall back to flat-ground movement while the flight perch survives.
+            if (!tickCreatureResources(c, dt, false)) continue;
+            if (proneRecoveryReady(c)) beginCreatureSomersaultRecovery(c, nearestPlayer(c.x, c.y, { areaId: c.areaId }));
+            updateCreatureMesh(c, dt, c.facing);
+            updateCreatureAnimFrame(c, dt, false);
+            continue;
+          }
+          if (window.TzatzulFlightRuntime?.owns?.(c) || (c.isRuinSkeeri && !c.prone && !c._knockbackLedgeFall && !(c.knockbackT > 0) && !(c.proneThrowT > 0))) {
             const distanceTiles = Math.hypot(player.x - c.x, player.y - c.y) / TILE;
             updateWildlifeVisualLod(c, distanceTiles);
             if (!tickCreatureResources(c, dt, false)) continue;
             updateCreatureMesh(c, dt, c.facing);
-            updateCreatureAnimFrame(c, dt, c._tzFlight?.phase !== 'perched');
-            continue;
+            updateCreatureAnimFrame(c, dt, c.isRuinSkeeri ? !!c.onPerch && c.skeeriFlightPose !== 'perched' : c._tzFlight?.phase !== 'perched');
+            continue; // Landed Skeeri also belong to the flight owner; ground AI must not wander during its retry timer.
           }
           // Honeyfuzzle swarms fly home to their hive stump at dusk and tuck
           // inside it overnight (js/honeyfuzzle-hives.js) — hive-controlled
@@ -7620,7 +7698,7 @@
           }
           window.AnimalVocalizations?.tickCreature?.(c, entityDt);
           const def = c.def;
-          const attackSpeedMul = window.ResourceSystem?.timedDebuffModifier?.(c, 'attackSpeed') ?? 1; // Sluggish slows the shared hostile attack-cadence clock without slowing locomotion/AI simulation.
+          const attackSpeedMul = window.ResourceSystem?.getExhaustionSpeed?.(c) ?? 1; // Exhaustion and Sluggish share the hostile cadence clock.
           c.attackCooldownT = Math.max(0, c.attackCooldownT - entityDt * attackSpeedMul);
           const herdNight = !!c.herdKey && !!window.Music?.isNightTime?.(); // Used by open-air herd sleeping; unlike den packs these animals remain visible in a tight group.
           if (!herdNight && c._animalSleeping) {
@@ -7659,10 +7737,10 @@
           // leash and sight below must follow that actor, not the player.
           const chunkCombatTarget = c.isBandit && c._chunkCombatTarget?.health > 0 && c._chunkCombatTarget.areaId === c.areaId ? c._chunkCombatTarget : null;
           let targetPlayer = chunkCombatTarget || c.targetPlayer || nearestPlayer(c.x, c.y, { areaId: c.areaId }); // Scent priority can change this frame's active chase target before movement/attack.
-          if (window.ClimbSystem?.updateBranchDefender?.(c, entityDt, targetPlayer)) continue;
+          if (!c.isRuinSkeeri && window.ClimbSystem?.updateBranchDefender?.(c, entityDt, targetPlayer)) continue;
           // Attackers scale cliffs after a target that climbed away from them
           // (js/creature-cliff-climb.js); the scripted climb owns position.
-          if (window.CreatureCliffClimb?.update?.(c, entityDt, targetPlayer)) { updateCreatureMesh(c, entityDt, c.facing); continue; }
+          if (!c.isRuinSkeeri && window.CreatureCliffClimb?.update?.(c, entityDt, targetPlayer)) { updateCreatureMesh(c, entityDt, c.facing); continue; }
           // Cloud-forest schedule AI (js/wildlife-cloud-forest-behavior.js)
           // parks a drenkirra on a branch to forage/sleep, outside the
           // player-facing defend hop above — same "skip ordinary ground AI
@@ -7797,7 +7875,7 @@
             clearCreatureStage(c);
             if (c.isBandit) {
               c._banditAction?.cancel(); c._banditAction = null; c.telegraphState = null; c._banditComboIndex = 0; window.BanditCombat?.cancelLunge?.(c);
-              window.EnemyDodge?.cancel?.(c); // Dodge only advances inside chase AI; leaving chase mid-roll otherwise froze the avatar tilted.
+              // Committed dodges are advanced by the shared movement branch below even after leaving chase.
               // Defer the noncombat neck reset until movement has been resolved.
               // Resetting here and then reaiming later cancels the carrot every frame.
             }
@@ -7807,7 +7885,15 @@
           window.ResourceSystem?.beginMovementFrame?.(c);
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
           let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
-          if (c._knockbackLedgeFall) {
+          // Humanoids retain their ordinary chase wrapper; all other ground actors and staggered humanoids share this early dodge seam.
+          const dodgeInFlight = !!(c._enemyDodge || c._enemyDodgePending); // Committed reactions are advanced even if the actor leaves chase.
+          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c)));
+          const dodgeResult = earlyDodge && !c._knockbackLedgeFall && !jugEscape && !(c.combatTutorialTarget && !c.combatTutorialHostile)
+            ? window.EnemyDodge?.update?.(c, entityDt, targetPlayer, !c._animalSleeping && !visuallyLodSleeping && (c.state === 'chase' || c.state === 'patrol-chase' || (!c.isBandit && distToPlayer <= TILE * 8))) : null;
+          if ((c._knockbackLedgeFall || jugEscape) && dodgeInFlight) window.EnemyDodge?.cancel?.(c); // Physical fall/jug escape wins without leaving a frozen roll.
+          if (dodgeResult?.handled) {
+            moving = dodgeResult.moving; aimAngle = dodgeResult.aimAngle;
+          } else if (c._knockbackLedgeFall) {
             advanceKnockbackLedgeFall(c, entityDt);
           } else if (c.prone) {
             // The dedicated throw channel survives the general prone-motion
@@ -7863,7 +7949,7 @@
               aimAngle = idleCreatureAimAngle(c.groupRot);
             } else {
               moving = travelCreatureToward(c, c.homeX, c.homeY, def.chaseSpeed || def.moveSpeed, entityDt);
-              if (moving) aimAngle = Math.atan2(c.homeY - c.y, c.homeX - c.x);
+              if (moving) aimAngle = creatureTravelAim(c);
             }
           } else if (c.state === 'patrol-chase') {
             // A simplified creature-vs-creature chase (no telegraph/pounce
@@ -8056,9 +8142,12 @@
                 }
               }
             }
+          } else if (c.isTribeHunter && c._porakanekiPlannerControlled && c.state === 'idle') {
+            // The camp planner will provide the next destination. Never wander back to the position it sampled on its last coarse tick.
+            c.vx = 0; c.vy = 0;
           } else if (c.state === 'return') {
             moving = travelCreatureToward(c, c.homeX, c.homeY, def.moveSpeed, entityDt);
-            if (moving) aimAngle = Math.atan2(c.homeY - c.y, c.homeX - c.x);
+            if (moving) aimAngle = creatureTravelAim(c);
           } else if (c.herdKey && herdNight && c.state !== 'herd-panic') { // A spotted predator overrides the open-air herd's nightly settle/sleep schedule.
             // Roaming herds do not use dens. At night every member returns to
             // its own small slot around the herd's shared sleep center, stays
@@ -8072,7 +8161,7 @@
               c._animalSleeping = false;
               c.scaleY = 1;
               moving = travelCreatureToward(c, sleepX, sleepY, def.moveSpeed, entityDt);
-              if (moving) aimAngle = Math.atan2(sleepY - c.y, sleepX - c.x);
+              if (moving) aimAngle = creatureTravelAim(c);
             } else {
               c.x = sleepX; c.y = sleepY; c.vx = 0; c.vy = 0;
               c.state = 'herd-sleeping';
@@ -8096,7 +8185,7 @@
             const distFromDenMouth = Math.hypot(c.x - denX, c.y - denY);
             if (distFromDenMouth > DEN_SETTLE_RADIUS_PX) {
               moving = travelCreatureToward(c, denX, denY, def.moveSpeed, entityDt);
-              if (moving) aimAngle = Math.atan2(denY - c.y, denX - c.x);
+              if (moving) aimAngle = creatureTravelAim(c);
             } else {
               c.x = denX; c.y = denY;
               c._denHidden = true;
@@ -8124,7 +8213,7 @@
               if (distToWater > DEN_SETTLE_RADIUS_PX) {
                 c.state = 'traveling-to-drink';
                 moving = travelCreatureToward(c, wx, wy, def.moveSpeed, entityDt);
-                if (moving) aimAngle = Math.atan2(wy - c.y, wx - c.x);
+                if (moving) aimAngle = creatureTravelAim(c);
               } else {
                 c.state = 'drinking';
                 aimAngle = idleCreatureAimAngle(c.groupRot);
@@ -8142,7 +8231,7 @@
                 if (distToStation > DEN_SETTLE_RADIUS_PX) {
                   c.state = 'scheduled-travel-to-station';
                   moving = travelCreatureToward(c, stationX, stationY, def.moveSpeed, entityDt);
-                  if (moving) aimAngle = Math.atan2(stationY - c.y, stationX - c.x);
+                  if (moving) aimAngle = creatureTravelAim(c);
                 } else {
                   c.state = 'at-station-grazing';
                   aimAngle = idleCreatureAimAngle(c.groupRot);
@@ -8169,7 +8258,7 @@
               aimAngle = idleCreatureAimAngle(c.groupRot);
             } else {
               moving = travelCreatureToward(c, targetX, targetY, def.moveSpeed, entityDt);
-              if (moving) aimAngle = Math.atan2(targetY - c.y, targetX - c.x);
+              if (moving) aimAngle = creatureTravelAim(c);
             }
           } else {
             // Pack creatures roam a wider territory around their den by day
@@ -9383,7 +9472,11 @@
             if (window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);
             if (window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
           }
-          if (c._cliffClimb?.phase === 'fall') {
+          const enemyPetDodge = isBanditCompanion && !c._cliffClimb && !c._cliffRouteTravel && !c.onBranch && !c._knockbackLedgeFall
+            ? window.EnemyDodge?.update?.(c, dt, target || player, !!target) : null; // Beastmaster pets use the companion movement owner, not updateHostiles.
+          if (enemyPetDodge?.handled) {
+            moving = enemyPetDodge.moving; aimAngle = enemyPetDodge.aimAngle;
+          } else if (c._cliffClimb?.phase === 'fall') {
             _clearCompanionTreasureCue(c, dt, 'falling');
             _clearCompanionWatchIdle(c, 'falling');
             window.CreatureCliffClimb?.update?.(c, dt, target); // Companions are outside updateHostiles; they still need their own fall tick.
@@ -9554,12 +9647,12 @@
           c.facing = aimAngle;
           c.x = window.FormatUtils.clamp(c.x, window.GridTileAccessors.getActiveMinCol(c.areaId) * TILE, (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) * TILE);
           c.y = window.FormatUtils.clamp(c.y, 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) * TILE);
-          const recoveredAfterMove = !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
+          const recoveredAfterMove = !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
           if (recoveredAfterMove) {
             moving = false; runInPlace = false; // The invisible snap has already updated the animal's true and rendered positions.
           }
           if (def.isFlyingSpecies && c.stableRole === 'companion') {
-            const interrupted = !!(recoveredAfterMove || c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb || c._cliffRouteTravel || c.onBranch || c._downed || window.Combat?.animalAttacks?.isBusy(c) || window.Combat?.telegraph?.isBusy(c)); // Do not let follower flight override another physical or combat owner.
+            const interrupted = !!(enemyPetDodge?.handled || recoveredAfterMove || c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb || c._cliffRouteTravel || c.onBranch || c._downed || window.Combat?.animalAttacks?.isBusy(c) || window.Combat?.telegraph?.isBusy(c)); // Do not let follower flight override another physical or combat owner.
             const movedPx = moving ? Math.hypot(c.x - birdStartX, c.y - birdStartY) : 0; // Ground navigation already applied the actual collision-safe step.
             const flightClear = !interrupted && (directBirdFlight || ((movedPx > .08 || c._companionBirdMotion?.lift > 0) && companionBirdFlightClear(c, birdStartX, birdStartY, c.x, c.y))); // Same clearance owner as direct movement.
             const birdMotion = window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, movedPx, flightClear, interrupted);
@@ -10694,7 +10787,9 @@
         // dodge input routed to the same in-place recovery arc so an input on
         // the exact eligible frame never starts an ordinary moving dodge.
         if (player.prone) return beginSomersaultRecovery();
-        if (player.dodging || player.dodgeCooldownT > 0) return false;
+        if (player._knockbackLedgeFall || player._knockbackLedgeAir || window.ResourceSystem?.hasTimedDebuff?.(player, 'knockdown')) return false;
+        const escapingStagger = window.Combat?.isStaggered?.(player) === true; // A stagger escape bypasses only the ordinary cooldown.
+        if (player.dodging || (!escapingStagger && player.dodgeCooldownT > 0)) return false;
         let dirX, dirY;
         if (player.inputStrength > 0.001) {
           dirX = player.inputX;
@@ -10714,6 +10809,7 @@
         player._grappleEscapeDodgePaid = !!(dodgeSpendResult
           ? Number(dodgeSpendResult.excess) <= 0
           : normalDodgeStaminaBefore >= DODGE_STAMINA_COST); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
+        window.Combat?.escapeStaggerByDodge?.(player);
         window.KnockbackCollisionImpact?.coolBurningOnDodge?.(player);
         player.dodging = true;
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
@@ -10775,6 +10871,7 @@
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return; // Rope traversal outranks climb/door context while attached.
         if (window.ClimbSystem?.cliffDodge?.()) return; // On a cliff face or ledge, Dodge is a projectile-dodging sidestep and never lets go; leaving the rock is the Jump action.
         if (player.climbing || player.dodging) return;
+        if (!player.prone && window.Combat?.isStaggered?.(player)) { performDodge(); return; } // Stagger escape outranks a nearby door/exit.
         if (_pendingSpotTransition) { startSceneTransition(() => performTravel(_pendingSpotTransition)); return; }
         performDodge();
       }
@@ -17708,7 +17805,8 @@
           return window.FoliageFurnitureRuntime?.objectAt(currentArea, col, row)
               || _zoneReagentObjects.get(currentArea)?.get(col + ',' + row)
               || _zoneBerryObjects.get(currentArea)?.get(col + ',' + row)
-              || _zoneTreasureObjects.get(currentArea)?.get(col + ',' + row)
+              || window.BanditCamps?.chestObjectAt?.(currentArea, col, row)
+               || _zoneTreasureObjects.get(currentArea)?.get(col + ',' + row)
               || window.RuinSites?.objectAt?.(currentArea, col, row)
               || window.HobunjiCloudForestWildlife?.fruitObjectAt?.(currentArea, col, row)
               || null;
@@ -21428,6 +21526,7 @@
         return window.BandageSystem?.cancel?.(reason, { action }) === true; // Releases only the bandaging lock before the original action-owner check.
       }
       function useActiveAction() {
+        if (window.GameplayInputRouter?.isChestAction?.(activeAction) && isPlayerInCombat()) return; // Stale direct dispatch cannot open or claim a chest.
         // A stale bound button/press may arrive after combat began but before the next action-bar refresh.
         if (isPlayerInCombat() && (activeAction === npcDialogueAction() || activeAction === smithyAction() || activeAction === generalStoreAction() || activeAction === carpenterAction()
           || activeAction === 'npc_offer_alcohol_swig' || activeAction === 'npc_offer_gift' || activeAction === 'npc_open_wardrobe' || activeAction === 'npc_slagothim_trade'
@@ -21576,14 +21675,6 @@
         // The frame update owns the five-second aimed nest hold; do not let
         // the same physical Action 1 press fall through into a weapon swing.
         if (activeAction === 'nest_take') return;
-        // Same story as nest_take just above: updateBanditTentInteraction
-        // (bandit-camps.js) owns this hold-to-loot/burn timer entirely via
-        // deps.getActionHeldDown(), every frame. Without this guard a tap
-        // fell all the way through to the generic applyAction(tool, action,
-        // col, row) fallback below, which doesn't recognize
-        // 'bandit_tent_interact' as a real tile action and always failed
-        // with "...cannot be used on that tile."
-        if (activeAction === 'bandit_tent_interact') return;
         // Same again for hold-to-loot bodies (js/corpse-hold-loot.js owns the timer).
         if (activeAction === 'corpse_hold_loot') return;
         // Climb is no longer an Action 1/tool action. The dodge input owns
@@ -28199,14 +28290,6 @@
         const rootledootAction = window.Rootledoots?.action?.(reticle.col, reticle.row); // Same action bar and reticle on desktop, controller and touch.
         if (rootledootAction && eligibleWorldButtons([rootledootAction]).length) return [rootledootAction];
 
-        // Bandit tents are runtime props rather than worldObjects, so expose
-        // their context action explicitly. Pointer/keyboard holds still feed
-        // the shared actionHeldDown flag consumed by BanditCamps.
-        const banditTentAction = _isZoneArea(currentArea)
-          ? window.BanditCamps?.getNearbyTentAction?.()
-          : null;
-        if (banditTentAction && eligibleWorldButtons([banditTentAction]).length) return [banditTentAction];
-
         // A placed wilderness campfire, same runtime-prop pattern as bandit
         // tents above — walking up to it puts Save/Cook/Brew each on their
         // own action-bar slot (Return to Camp lives on the utilities wheel
@@ -28566,6 +28649,7 @@
             const _stack = document.getElementById('actionStack');
 
             function _abtFire() {
+              if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) return; // A stale release must not become an attack.
               const act = el.dataset.action;
               if (window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Ignore a stale touch action during equip refresh.
               if (!act || el.classList.contains('abt-hidden')) return;
@@ -28611,6 +28695,7 @@
             el.addEventListener('pointerdown', ev => {
               ev.preventDefault();
               ev.stopPropagation();
+              if (window.GameplayInputRouter?.isChestAction?.(el.dataset.action) && isPlayerInCombat()) refreshActionBar(); // Resolve stale chest slots before capturing a touch press.
               if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return;
               _ptId = ev.pointerId;
               mobileArchDragPointerId = ev.pointerId;
@@ -28661,7 +28746,7 @@
               // Continuous world interactions use the same press-time selected
               // action contract as Drenkirra nests, so their frame timers can
               // begin immediately instead of waiting for pointer release.
-              if (act === 'nest_take' || act === 'bandit_tent_interact' || act === 'corpse_hold_loot') activeAction = act;
+              if (act === 'nest_take' || act === 'corpse_hold_loot') activeAction = act;
               _flaskGesture = act === 'alchemy_flask_primary';
               _flaskCanceled = false;
               if (_flaskGesture && !window.AlchemyFlasks?.aiming) _abtFire(); // Mobile press enters aim without consuming.
@@ -29229,7 +29314,6 @@
       syncMobileAutoTargetButton();
 
       const desktopTapWindowMs = () => Number(desktopControlsConfig().tapWindowMs) || 350;
-      let desktopTentInteractHeld = false; // Used to reserve a held desktop Interact press for a nearby bandit tent instead of opening the Tool Select wheel.
       const desktopHoldKeys = {
         q: { down: false, held: false, timer: null, arc: 'item' },
         e: { down: false, held: false, timer: null, arc: 'tool' },
@@ -29465,7 +29549,7 @@
           if (actionId !== 'action1' && actionId !== 'action2') return false;
           const slot = actionId === 'action1' ? 1 : 2; // Only the first two physical slots may suppress attacks through contextual replacement.
           const button = document.getElementById('btnAction' + slot); // Already-rendered arch is authoritative; avoid recomputing world interactions every combat frame.
-          if (!button?.dataset?.action || button.classList.contains('abt-hidden')) return false; // Even an unavailable contextual action is not permission to attack.
+          if (!button?.dataset?.action || button.classList.contains('abt-hidden') || window.GameplayInputRouter?.canOfferWorldAction?.(button.dataset.action) === false) return false; // Even an unavailable contextual action is not permission to attack.
           if (heldMode === 'tool' && activeTool === 'weapon') return button.dataset.action !== toolActions.weapon[slot - 1];
           if (heldMode === 'tool' && activeTool === 'ranged') return button.dataset.action !== (slot === 1 ? 'shoot' : 'ammo_select');
           if (heldMode === 'tool' && activeTool === 'adventuring')
@@ -30138,13 +30222,6 @@
         if (key === 'e') {
           event.preventDefault();
           if (isDesktop) {
-            if (!event.repeat && !isPlayerInCombat() && window.BanditCamps?.hasNearbyTent?.()) {
-              desktopTentInteractHeld = true;
-              activeAction = 'bandit_tent_interact';
-              actionHeldDown = true;
-              useActiveAction();
-              return;
-            }
             startDesktopHoldKey('e', event);
             return;
           }
@@ -30254,11 +30331,6 @@
         }
         if (key === 'e' && isDesktop) {
           event.preventDefault();
-          if (desktopTentInteractHeld) {
-            desktopTentInteractHeld = false;
-            actionHeldDown = false;
-            return;
-          }
           const wasHeld = finishDesktopHoldKey('e');
           if (!wasHeld) runInteractAction();
           return;
@@ -33318,6 +33390,7 @@
         getActiveCols: window.GridTileAccessors.getActiveCols,
         getActiveRows: window.GridTileAccessors.getActiveRows,
         creatureCanEnterTile,
+        takeGroupCreatureSearchSlot,
       });
 
       window.LungeTargeting?.init({ player, getHostiles: () => hostileObjects, getCurrentArea: () => currentArea });

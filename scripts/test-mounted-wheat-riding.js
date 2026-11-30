@@ -3,7 +3,7 @@
 
 // Run the real riding and animal-vocalization modules without a browser.
 // This verifies that whistle audio, independent exertion pools, wheat charges,
-// autonomous travel and physical small-rock crossings share the existing owners.
+// input-driven travel, neutral coasting and physical small-rock crossings share the existing owners.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -166,6 +166,12 @@ assert.equal(vitalHud.children[0].children.length, 6, 'mounted display preserves
 assert.deepEqual(Array.from(claims['mount-riding'].map(x => x.actionId)), ['dodge', 'jump']);
 const mount = win.Mounts.rideEntity;
 mount.x = player.x; mount.y = player.y;
+// Neutral reins at a standstill must neither propel the animal nor auto-hop.
+const idleX = mount.x, idleY = mount.y;
+for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1 / 60);
+assert.equal(win.Mounts.ridingDebug.speedPxS, 0);
+assert.equal(mount.x, idleX); assert.equal(mount.y, idleY);
+input.x = 1; // Explicitly ask the mount to advance across the rock cluster.
 let autoHopSeen = false;
 let lifted = false;
 for (let frame = 0; frame < 300; frame++) {
@@ -185,29 +191,38 @@ assert.equal(win.Mounts.ridingDebug.autoRockJumps, 1, 'rock cluster is crossed w
 
 assert.match(read('docs/js/pixel-probe.js'), /coasting=\$\{!!mountedRide\.coasting\}/, 'mobile Pixel Probe renders real coasting state without requiring a console');
 
-// Manual jumps now commit a horse-like forward vault to camera yaw and pitch.
+// Manual jumps now commit an attack-speed vault to camera yaw and pitch.
 // Auto rock crossing remains independently authored; reins cannot bend a committed vault.
 mount.x = 12 * T; mount.y = 6.5 * T;
 input.x = 1; input.y = 0; // Hold forward throughout this jump, matching the reported input combination.
 const levelStartX = mount.x; // Compare the airborne displacement with the species' normal forward cruise.
 let manualPeak = 0; // Confirm the horizontal movement fix does not remove the vertical jump animation.
+let upPitch = 0, downPitch = 0; // Signed body alignment follows the actual vault tangent.
 assert.equal(win.Mounts.jumpMount(), true, 'forward riding still accepts a manual jump');
-for (let i = 0; i < 29; i++) {
+const baseDuration = win.Mounts.ridingDebug.lastVault.duration; // Same authored duration as the native animal attack burst.
+assert.equal(baseDuration, 0.12);
+let vaultFrames = 0;
+for (let i = 0; i < 29 && win.Mounts.ridingDebug.jumping; i++) {
+  vaultFrames++;
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
   manualPeak = Math.max(manualPeak, mount._banditLungeHopCurrent || 0);
+  upPitch = Math.max(upPitch, win.Mounts.ridingDebug.vaultBodyPitchDeg);
+  downPitch = Math.min(downPitch, win.Mounts.ridingDebug.vaultBodyPitchDeg);
   assert.equal(player.x, mount.x, 'rider remains attached while moving forward during jump');
 }
+assert.equal(vaultFrames, Math.ceil(baseDuration*60), 'unboosted vault completes within its fixed attack window');
 const airborneTravel = mount.x - levelStartX; // Unboosted vault length, used for comparison against earned gallop speed.
 assert(airborneTravel > 1.2 * T && airborneTravel < 2.1 * T, 'unboosted running jump is a modest horse vault');
 assert(manualPeak > 0.3, 'manual jump retains a visible airborne elevation arc');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'jump finishes without leaving stale airborne state');
+assert(upPitch > 10 && downPitch < -10, 'body follows ascending and descending travel instead of original aim pitch');
 
 const steerStartY = mount.y; // Reins and camera changes after takeoff cannot rotate the committed trajectory.
 input.x = 0; input.y = 1;
 assert.equal(win.Mounts.jumpMount(), true, 'a second manual jump can start after landing');
 deps.cameraFacingAngleRad = () => Math.PI / 2;
-for (let i = 0; i < 18; i++) {
+for (let i = 0; i < 18 && win.Mounts.ridingDebug.jumping; i++) {
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
 }
@@ -244,7 +259,10 @@ const beforeBindingJump = win.Mounts.ridingDebug.manualJumps; // A bound press m
 const boostedStartX = mount.x, boostedStartY = mount.y; // Verify a boosted jump keeps the wheat-boosted forward cruise.
 jump.onPress();
 assert.equal(win.Mounts.ridingDebug.manualJumps, beforeBindingJump + 1, 'jump binding initiates a manual mounted hop');
-for (let i = 0; i < 20; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
+assert.equal(win.Mounts.ridingDebug.lastVault.duration, baseDuration, 'wheat changes reach, not flight time');
+let boostedFrames = 0;
+for (let i = 0; i < 20 && win.Mounts.ridingDebug.jumping; i++) { boostedFrames++; now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
+assert.equal(boostedFrames, vaultFrames, 'boosted and ordinary jumps arrive on the same simulation frame');
 assert(Math.hypot(mount.x - boostedStartX, mount.y - boostedStartY) > airborneTravel,
   'earned wheat speed makes the vault visibly longer and faster than the unboosted one');
 for (let i = 20; i < 395; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
@@ -299,6 +317,7 @@ assert.equal(win.Mounts.ridingDebug.jumping, false, 'mounted manual hop complete
 grid[6][20] = { type: 'rock', rockKind: 'undiggableBoulder', boulderId: 'tall', projectileCoverHeightTiles: 1.8 };
 rockCells.add('20,6');
 mount.x = 18.5 * T; mount.y = 6.5 * T;
+input.x = 1; input.y = 0; // Collision must be exercised under real throttle, not obsolete automatic cruise.
 const beforeTallRock = win.Mounts.ridingDebug.autoRockJumps;
 for (let i = 0; i < 180; i++) {
   now += 1000 / 60;
@@ -310,7 +329,7 @@ assert(mount.x < 20 * T, 'the horse stops at the boulder instead of passing thro
 
 // A manual jump must not defeat the solid-boulder collision check.
 assert.equal(win.Mounts.jumpMount(), true, 'jump is available even while facing an impassable boulder');
-for (let i = 0; i < 29; i++) {
+for (let i = 0; i < 29 && win.Mounts.ridingDebug.jumping; i++) {
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
   assert(canOccupy(mount.x, mount.y), 'jumping against a tall boulder does not phase through it');
@@ -320,6 +339,8 @@ assert(mount.x < 20 * T, 'a manual hop cannot leap through the tall boulder');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'collision-limited jump still lands cleanly');
 
 // Mounted melee uses measured carrier velocity rather than target speed or a player lunge.
+// Move once on the ground after the collision-limited vault so the fixture below tests actual gallop velocity rather than the touchdown frame.
+input.x = 0; win.Mounts.updateMountedMovement(1/60);
 const normalMountedSpeed = win.Mounts.mountedTopSpeedPxS(); // Current player-run × 1.1 baseline; used throughout combat and coasting assertions instead of obsolete species mountSpeed.
 assert(Math.abs(normalMountedSpeed - deps.MOVE_SPEED * 1.1) < 1e-9, 'unperked mount baseline comes from current player running speed, not species mountSpeed');
 mount.vx = 0; mount.vy = 0;
@@ -440,6 +461,9 @@ win.RangedWeapons = {
   playerAimSolution: () => ({ reticleTarget: orbitEnemy }),
   playerLockRangePx: () => 7 * T,
 };
+mount.x = 28 * T; mount.y = 9 * T;
+input.x = 1; input.y = 0;
+for (let i = 0; i < 24; i++) win.Mounts.updateMountedMovement(1 / 60); // Earn momentum before releasing into optional ranged orbit.
 mount.x = 28 * T; mount.y = 9 * T;
 input.x = 0; input.y = 0;
 const orbitStartY = mount.y;
@@ -584,6 +608,7 @@ input.x = 0; input.y = 0;
   const buffedVault = win.Mounts.ridingDebug.lastVault;
   assert(buffedVault.distanceTiles > unbuffedVault.distanceTiles && buffedVault.takeoffSpeedPxS > unbuffedVault.takeoffSpeedPxS,
     'a buffed gallop produces a farther and faster vault rather than normalizing away player speed');
+  assert.equal(buffedVault.duration, unbuffedVault.duration, 'player speed buffs change distance only, never burst timing');
   assert(buffedVault.distanceTiles / buffedVault.duration > unbuffedVault.distanceTiles / unbuffedVault.duration, 'buffed vault has greater average travel speed');
   cooking = alchemy = rested = 1; // A potion expiring midair must not change the committed flight or instantaneously remove momentum.
   for (let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
@@ -631,6 +656,206 @@ input.x = 0; input.y = 0;
   win.Combat = priorCombat;
 }
 
+// Explicit reins, first wheat from rest, long neutral falloff, and pitch recovery.
+{
+  mount.x = player.x = 20*T; mount.y = player.y = 10*T;
+  input.x = 0; input.y = 1; // Raw back on the controller/touch stick, regardless of world heading.
+  const headingBeforeBrake = win.Mounts.heading;
+  for (let i = 0; i < 90; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'holding back brakes fully');
+  assert.equal(win.Mounts.heading, headingBeforeBrake, 'dedicated back brake never turns the animal around');
+  input.y = 0;
+  const stoppedX = mount.x, stoppedY = mount.y;
+  for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(mount.x, stoppedX); assert.equal(mount.y, stoppedY);
+  assert(win.Mounts.accelerateMount(), 'the first wheat can be used from a complete stop');
+  for (let i = 0; i < 12; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(win.Mounts.ridingDebug.speedPxS > 0, 'wheat itself accelerates without any direction held');
+  const priorKeyboard = deps.getKeyboardVector;
+  deps.getKeyboardVector = () => ({ active: true, x: 0, y: 1 }); // Keyboard S takes the identical raw-back path.
+  for (let i = 0; i < 90; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0);
+  assert.equal(win.Mounts.ridingDebug.boostSeconds, 0, 'braking cancels active wheat propulsion');
+  deps.getKeyboardVector = priorKeyboard;
+  for (let i = 0; i < 30; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'releasing brake cannot restart a stopped mount');
+  input.x = 1; input.y = 0;
+  for (let i = 0; i < 90; i++) win.Mounts.updateMountedMovement(1/60);
+  const coastStart = win.Mounts.ridingDebug.speedPxS;
+  assert(coastStart > 100);
+  input.x = 0;
+  mount.x = player.x = 20*T; mount.y = player.y = 10*T;
+  for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(win.Mounts.ridingDebug.speedPxS < coastStart && win.Mounts.ridingDebug.speedPxS > coastStart*0.65, 'neutral reins coast gently instead of sustaining or abruptly stopping');
+  for (let i = 0; i < 360; i++) {
+    if (mount.x > 65*T) mount.x = player.x = 20*T;
+    win.Mounts.updateMountedMovement(1/60);
+  }
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'passive coast eventually comes to a complete stop');
+  // A committed vault cannot be redirected, but braking in the air must drain
+  // stored momentum so releasing before touchdown does not resume the gallop.
+  input.x = 1; input.y = 0;
+  for (let i = 0; i < 45; i++) win.Mounts.updateMountedMovement(1/60);
+  mount.x = player.x = 20*T; mount.y = player.y = 10*T;
+  assert(win.Mounts.jumpMount(), 'running vault begins before air braking');
+  const plannedX = mount.x + win.Mounts.ridingDebug.lastVault.distanceTiles*T;
+  input.x = 0; input.y = 1;
+  const takeoffSpeed = win.Mounts.ridingDebug.speedPxS;
+  for (let i = 0; i < 4; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(win.Mounts.ridingDebug.jumping, 'air brake does not cancel the committed vault');
+  assert(win.Mounts.ridingDebug.speedPxS < takeoffSpeed, 'air brake drains stored ground momentum even in the shorter flight');
+  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(Math.abs(mount.x-plannedX)<1e-6, 'air brake leaves the collision-tested endpoint unchanged');
+  for (let i = 0; i < 30; i++) win.Mounts.updateMountedMovement(1/60);
+  const landedX = mount.x;
+  input.y = 0;
+  for (let i = 0; i < 30; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(mount.x, landedX, 'releasing a fully applied brake cannot restart propulsion');
+  // Exercise the actual render wrapper as well as its logical pitch. Minimal group
+  // records the world-axis rotation and fails if it is applied twice cumulatively.
+  const vec = (x=0,y=0,z=0) => ({x,y,z,set(a,b,c){this.x=a;this.y=b;this.z=c;return this;},clone(){return vec(this.x,this.y,this.z);}});
+  const quat = (angle=0) => ({angle,copy(q){this.angle=q.angle;return this;},clone(){return quat(this.angle);}});
+  const group = { position: vec(mount.x/T, 1, mount.y/T), quaternion: quat(), rotateOnWorldAxis(axis, angle){this.axis=axis.clone();this.quaternion.angle+=angle;} };
+  mount.avatarRef = {group};
+  mount.groundShadow = {position: vec()};
+  mount._ringHud = {position: vec()};
+  const normalRenderer = deps.updateCreatureMesh; // Check that native dependent frames see the exact transform.
+  let nativeX, nativeYaw;
+  deps.updateCreatureMesh = actor => { nativeX = actor.avatarRef.group.position.x; nativeYaw = actor.groupRot; };
+  mount.groupRot = -Math.PI/2; // Previously rendered heading faces away from the launch.
+  assert(win.Mounts.jumpMount(), 'standing vault still works');
+  win.Mounts.updateMountedMovement(1/60);
+  win.Mounts.updateMountRide(1/60);
+  assert(Math.abs(nativeX-mount.x/T)<1e-9 && Math.abs(nativeYaw-Math.PI/2)<1e-9, 'native rig sees vault XZ and yaw before its own update');
+  assert.equal(win.Mounts.mountedMeleeDamageMultiplier(), 1, 'standing vault cannot manufacture gallop damage');
+  assert.equal(mount.groundShadow.position.y, 0, 'airborne mount shadow stays on support');
+  assert.equal(mount._ringHud.position.y, 0, 'airborne mount resource rings stay on support');
+  assert(group.quaternion.angle > 0, 'animal root is actually pitched upward');
+  assert(Math.abs(group.position.x-mount.x/T)<1e-9 && Math.abs(group.position.y-player.physicalFeetY)<1e-9, 'fast vault bypasses ordinary mesh lag');
+  const renderedPitch = group.quaternion.angle;
+  win.Mounts.updateMountRide(1/60);
+  assert.equal(group.quaternion.angle, renderedPitch, 'rendering the same physics frame cannot accumulate tilt');
+  assert(Math.abs(Math.hypot(group.axis.x, group.axis.z)-1)<1e-9 && group.axis.y===0, 'world rotation axis is horizontal and unit length');
+  const riderMesh = {position: vec()};
+  assert(win.Mounts.pinMountedRiderMesh(riderMesh, 1));
+  assert(Math.hypot(riderMesh.position.x-group.position.x,riderMesh.position.z-group.position.z)>0, 'rider follows the tilted seat instead of floating above the old center');
+  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
+  assert(Math.abs(group.position.x-mount.x/T)<1e-9 && Math.abs(group.position.y-player.physicalFeetY)<1e-9, 'render reaches endpoint on touchdown rather than trailing');
+  assert.equal(win.Mounts.mountedMeleeDamageMultiplier(), 1, 'touchdown cannot grant standing-vault momentum damage either');
+  const landedRenderY = group.position.y;
+  win.Mounts.updateMountRide(1/60);
+  assert.equal(group.position.y, landedRenderY, 'repeated render cannot lose exact landing height');
+  deps.updateCreatureMesh = normalRenderer;
+  for (let i = 0; i < 24; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
+  assert.equal(win.Mounts.ridingDebug.vaultBodyPitchDeg, 0, 'grounded pose settles to exactly normal quickly');
+  assert.equal(group.quaternion.angle, 0, 'rendered group returns to its unmodified rotation');
+  // A whole vault can fit inside one stalled frame. Its collision sweep still
+  // has to follow the arc rather than cutting a straight chord through a rock.
+  const oldJump = win.PlayerJump; // Restore the normal support fixture afterwards.
+  const launchX = 20*T, launchY = 10*T;
+  mount.x = player.x = launchX; mount.y = player.y = launchY;
+  let highestChecked = 0;
+  win.PlayerJump = {
+    groundSupportYAt: () => 0,
+    canOccupyAir: (x, z, y) => {
+      highestChecked = Math.max(highestChecked, y);
+      return !(x > 20.35 && x < 20.85 && y < 0.25);
+    },
+  };
+  assert(win.Mounts.jumpMount(), 'vault planner accepts an arched path over low cover');
+  const expectedX = launchX + win.Mounts.ridingDebug.lastVault.distanceTiles*T;
+  assert(expectedX > 21*T, 'fixture requires crossing the low cover');
+  highestChecked = 0;
+  win.Mounts.updateMountedMovement(0.12);
+  win.Mounts.updateMountRide(0.12);
+  assert.equal(win.Mounts.ridingDebug.jumping, false, 'one slow frame completes the full unblocked burst');
+  assert(Math.abs(mount.x-expectedX)<1e-6 && highestChecked>0.5, 'runtime sweeps the arc and reaches the planned endpoint even in one frame');
+  assert(Math.abs(group.position.x-mount.x/T)<1e-9, 'single-frame burst also reaches its rendered endpoint');
+  win.PlayerJump = oldJump;
+  // A late frame with wind may spend only the remaining 20ms airborne.
+  const resourceSystem = win.ResourceSystem;
+  let windDt = 0, windReference = 0;
+  win.ResourceSystem = {
+    ...resourceSystem,
+    hasWindblown: () => true,
+    composeMountedMovement: (_rider, _mount, dx, dy, options) => {
+      windDt = options.dt; windReference = options.reference;
+      return {x: dx, y: dy}; // Neutral displacement isolates timing.
+    },
+    commitMountedMovement: () => {},
+  };
+  mount.x = player.x = launchX; mount.y = player.y = launchY;
+  assert(win.Mounts.jumpMount());
+  win.Mounts.updateMountedMovement(0.1);
+  assert(win.Mounts.ridingDebug.jumping);
+  win.Mounts.updateMountedMovement(0.05);
+  assert(Math.abs(windDt-0.02)<1e-9 && windReference>0, 'last frame clips wind to remaining committed burst');
+  assert.equal(win.Mounts.ridingDebug.jumping, false);
+  win.ResourceSystem = resourceSystem;
+  // Fixed timing and endpoint at common frame rates, with a raised landing floor.
+  const terrain = win.PlayerJump, terrainLift = win.HobunjiAnimalSubtleElevation;
+  win.PlayerJump = {
+    groundSupportYAt: () => 0.3,
+    canOccupyAir: (_x, _z, y) => y >= 0.3 - 1e-8,
+  };
+  win.HobunjiAnimalSubtleElevation = {totalLiftAt: () => 0.3};
+  for (const fps of [30,60,120]) {
+    mount.x = player.x = launchX; mount.y = player.y = launchY;
+    assert(win.Mounts.jumpMount());
+    const vault = win.Mounts.ridingDebug.lastVault;
+    let frames = 0;
+    while (win.Mounts.ridingDebug.jumping && frames < 30) {
+      frames++;
+      win.Mounts.updateMountedMovement(1/fps);
+      win.Mounts.updateMountRide(1/fps);
+    }
+    assert.equal(frames, Math.ceil(0.12*fps), 'fixed vault duration at '+fps+' FPS');
+    assert(Math.abs(mount.x-launchX-vault.distanceTiles*T)<1e-6, 'exact range at '+fps+' FPS');
+    assert(Math.abs(group.position.y)<1e-9, 'late terrain lift counted once on touchdown');
+    player.physicalFeetY = -1; // Simulate native player mesh resampling before pin.
+    assert(win.Mounts.pinMountedRiderMesh(riderMesh,1));
+    assert.equal(player.physicalFeetY, 0.3, 'touchdown pin preserves exact physical support');
+  }
+  win.HobunjiAnimalSubtleElevation = terrainLift;
+  // A newly introduced obstacle must stop a burst even if launch clearance passed.
+  let blocked = false;
+  win.PlayerJump = {
+    groundSupportYAt: x => blocked && x >= 20.45 ? null : 0,
+    canOccupyAir: x => !blocked || x < 20.45,
+  };
+  mount.x = player.x = launchX; mount.y = player.y = launchY;
+  assert(win.Mounts.jumpMount());
+  blocked = true;
+  win.Mounts.updateMountedMovement(0.12);
+  for(let i=0;i<120 && win.Mounts.ridingDebug.jumping;i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'dynamic obstacle settles instead of trapping the mount');
+  assert(win.Mounts.ridingDebug.lastVault.blocked && mount.x/T<20.45, 'runtime obstacle stops burst before barrier');
+  assert.equal(player.x,mount.x);
+  assert.equal(player.physicalFeetY,0);
+  win.PlayerJump = terrain;
+  // Check the long neutral coast at several update rates in an open corridor.
+  function neutralCoast(fps) {
+    input.x = 1; input.y = 0;
+    mount.x = player.x = 20*T; mount.y = player.y = 10*T;
+    for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
+    const start = win.Mounts.ridingDebug.speedPxS;
+    input.x = 0;
+    let secondSpeed = 0;
+    for (let i = 0; i < 6*fps; i++) {
+      if (mount.x > 65*T) mount.x = player.x = 20*T;
+      win.Mounts.updateMountedMovement(1/fps);
+      if (i === fps-1) secondSpeed = win.Mounts.ridingDebug.speedPxS;
+    }
+    assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'coasting reaches exactly zero at '+fps+' FPS');
+    return { start, secondSpeed };
+  }
+  const coast60 = neutralCoast(60);
+  for (const fps of [30, 120]) {
+    const coast = neutralCoast(fps);
+    assert(Math.abs(coast.start-coast60.start)<1e-6 && Math.abs(coast.secondSpeed-coast60.secondSpeed)<1e-6, 'neutral coast speed is independent of frame rate');
+  }
+}
+
 // Dismounting mid-jump releases visual hop state immediately, without losing the rider/mount transition.
 assert.equal(win.Mounts.jumpMount(), true, 'manual hop begins before dismount');
 assert.equal(win.Mounts.ridingDebug.jumping, true);
@@ -641,5 +866,6 @@ win.Mounts.updateMountRide(0);
 assert.equal(mountHudClasses.has('with-mounted-wheat'), false, 'dismount removes the wheat-only player-vitals visibility override');
 assert.equal(mount._mountHop, null, 'dismount cancels an in-progress rock hop');
 assert.equal(mount._banditLungeHopCurrent, 0, 'dismount clears airborne visual offset');
+assert.equal(mount._mountVaultPitch, 0, 'dismount clears pitch immediately');
 
 console.log('mounted wheat, whistles, rock and boulder collision, device input, dismount and animal exertion checks passed');

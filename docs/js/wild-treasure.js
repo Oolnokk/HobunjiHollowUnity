@@ -58,12 +58,13 @@
   }
 
   const TREASURE_TIERS = Object.freeze({
-    1: { label: 'Weathered', weight: 0.62, extraBars: 0, bonusGold: [0, 0], trinket: 0, scroll: 0, breeding: 0, enchanted: 0 },
-    2: { label: 'Reinforced', weight: 0.25, extraBars: 1, bonusGold: [20, 60], trinket: 0.12, scroll: 0.08, breeding: 0.20, enchanted: 0 },
-    3: { label: 'Ornate', weight: 0.10, extraBars: 2, bonusGold: [55, 110], trinket: 0.30, scroll: 0.20, breeding: 0.40, enchanted: 0.04 },
-    4: { label: 'Ancient', weight: 0.03, extraBars: 3, bonusGold: [110, 220], trinket: 0.50, scroll: 0.38, breeding: 0.60, enchanted: 0.10 },
+    1: { label: 'Weathered', weight: 0.62, extraBars: 0, bonusGold: [0, 0], trinket: 0.15, scroll: 0, breeding: 0, enchanted: 0 },
+    2: { label: 'Reinforced', weight: 0.25, extraBars: 1, bonusGold: [20, 60], trinket: 0.35, scroll: 0.08, breeding: 0.20, enchanted: 0 },
+    3: { label: 'Ornate', weight: 0.10, extraBars: 2, bonusGold: [55, 110], trinket: 0.60, scroll: 0.20, breeding: 0.40, enchanted: 0.04 },
+    4: { label: 'Ancient', weight: 0.03, extraBars: 3, bonusGold: [110, 220], trinket: 0.85, scroll: 0.38, breeding: 0.60, enchanted: 0.10 },
   }); // New buried chest rarity/loot progression; locks reuse ChestLockpicking's matching 1–4 tier presets.
   const BURIED_TRINKETS = Object.freeze({
+    1: ['wanderersAnklet', 'herbalistsPendant'], // Weathered chests share the inexpensive basic trinkets.
     2: ['wanderersAnklet', 'herbalistsPendant'],
     3: ['rangersBeads', 'brawlersRing', 'guardiansBrooch', 'fightersBelt', 'swiftbladeRing', 'defendersBrooch', 'steadfastBeads', 'runnersCord', 'masonsRing'],
     4: ['duelistsSignet', 'wardensAmulet'],
@@ -133,8 +134,20 @@
   // Roll higher-tier rewards only once at chest scatter and save them in the
   // ordinary placement. Reloads, interrupted locks and failed catches cannot
   // change the trinket or rare weapon that the player eventually receives.
+  function rollBuriedTrinket(tier, bonusReward = false) {
+    const options = BURIED_TRINKETS[tier].filter(id => window.TrinketSystem?.DEFINITIONS?.[id]); // Never award an undefined gear item.
+    if (!options.length) return null;
+    const chance = TREASURE_TIERS[tier].trinket; // The shared bonus rarity curve uses sqrt(p), as in LootRolling.
+    if (deps.rnd() >= (bonusReward ? Math.sqrt(chance) : chance)) return null;
+    return 'trinket_' + options[Math.floor(deps.rnd() * options.length)];
+  }
+
   function _addHigherTierTreasure(bundle, tier) {
-    if (tier === 1) return bundle;
+    if (tier === 1) {
+      const key = rollBuriedTrinket(tier);
+      if (key) bundle.trinketKey = key;
+      return bundle; // No other higher-tier rewards for Weathered chests.
+    }
     const config = TREASURE_TIERS[tier]; // Guaranteed bonus scales with the same tier that controls the lock.
     const [minGold, maxGold] = config.bonusGold; // Each additional gold roll uses an integer range per chest tier.
     bundle.gold += minGold + Math.floor(deps.rnd() * (maxGold - minGold + 1));
@@ -144,11 +157,8 @@
         if (metal) bundle.metalKeys.push(metal);
       }
     }
-    if (deps.rnd() < config.trinket) {
-      const options = BURIED_TRINKETS[tier].filter(id => window.TrinketSystem?.DEFINITIONS?.[id]); // Respect the actual loaded trinket catalog.
-      const id = options[Math.floor(deps.rnd() * options.length)];
-      if (id) bundle.trinketKey = 'trinket_' + id;
-    }
+    const trinketKey = rollBuriedTrinket(tier);
+    if (trinketKey) bundle.trinketKey = trinketKey;
     if (deps.rnd() < config.scroll) {
       const masteryPool = tier === 4 ? 'mastery_captain' : 'mastery_tent'; // Existing rank-2–3 and rank-3–4 mastery scroll tables.
       const rolled = window.LootRolling?.rollMasteryPool?.(masteryPool, { random: deps.rnd });
@@ -393,6 +403,17 @@
         const parts = [];
         const extraCount = Math.min(4, Math.max(0, Math.floor(Number(lockAward?.bonusDrops) || 0))); // At most four extra single rewards from the same town-value-gated treasure picker.
         for (let extra = 0; extra < extraCount; extra++) {
+          const trinketKey = rollBuriedTrinket(tier, true); // A successful bonus trinket replaces this single metal/gold bonus.
+          if (trinketKey && window.TrinketSystem?.claimLoot) {
+            const claim = () => {
+              const labels = window.TrinketSystem.claimLoot({ [trinketKey]: 1 }, 'buried-treasure');
+              for (const label of labels || []) window.WorldPopupText?.queueReward?.('loot', label, {bonusReward:true}); // Gear grants do not pass through the inventory popup proxy.
+              return labels;
+            };
+            const labels = window.WorldPopupText?.withBonusReward ? window.WorldPopupText.withBonusReward(claim) : claim();
+            parts.push(...(labels || []).map(label => '✨ ' + label));
+            continue;
+          }
           const metal = (!deps.getLootPools || _rollTreasureChance('metalBars', 1)) ? _rollTreasureMetalKeys(true)[0] : null; // Earned bars favor higher eligible metals without bypassing authored conditions or Town Value.
           const itemKey = metal && deps.metalBarItemKey(metal);
           if (itemKey) {
@@ -742,6 +763,7 @@
     rollTreasureTier,
     rollTreasureLootAsItems,
     rollTreasureMetalBarLoot,
+    buildChestMesh: _buildTreasureChestMesh, // Shared surface chest model for bandit camps.
     ensureZone,
     syncZoneInteractivity,
     nearestBuriedPixelPos,

@@ -17,10 +17,7 @@ const instrumented = source.replace(marker, `
     camps: _banditCampInstances,
     meshes: _banditCampMeshes,
     aim: aimedBanditTent,
-    nearby: hasNearbyTent,
-    action: getNearbyTentAction,
-    update: updateBanditTentInteraction,
-    hold: () => ({ time: _banditTentHoldT, id: _banditTentHoldId, interrupted: _banditTentHoldInterrupted }),
+    ignite: igniteAimedTentWithTorch,
   };
 ${marker}`);
 
@@ -115,13 +112,9 @@ api.meshes.set(zone, new Map([
 ]));
 
 assert.strictEqual(api.aim(zone), tentB, 'the closest real tent canvas hit wins, not a large proxy or the fire effect');
-assert.equal(api.action().label, 'Loot Tent', 'looking at canvas offers the held loot action');
-assert.equal(focusedCount, 2, 'both aim and prompt expose focused tent surfaces to hitbox debugging');
 
 ray.direction = { x: 0, y: 0, z: 1 };
 assert.equal(api.aim(zone), null, 'mere proximity cannot target a tent when aim misses the surface');
-assert.equal(api.nearby(), false, 'off-target tents are not considered available interactions');
-assert.equal(api.action(), null, 'off-target tents show neither Loot nor Burn prompts');
 
 ray.direction = { x: 1, y: 0, z: 0 };
 surfaceB.intersect = () => null;
@@ -134,13 +127,11 @@ assert.strictEqual(api.aim(zone), tentB, 'an enemy behind the tent does not stea
 hostileDistance = null;
 
 tentB.interactable.lootable = false;
-assert.equal(api.action().label, 'Burn Tent', 'ransacked tents offer burning while aimed');
 tentA.destroyed = false;
 tentB.burning = true;
 assert.equal(api.aim(zone), null, 'the foreground burning tent blocks interaction with an actionable tent behind it');
 tentB.burning = false;
 tentB.interactable.burnable = false;
-assert.equal(api.action(), null, 'the foreground non-interactable tent blocks burning the tent behind it');
 tentA.destroyed = true;
 tentB.interactable.burnable = true;
 api.meshes.get(zone).delete(tentB.id);
@@ -151,51 +142,56 @@ assert.equal(api.aim(zone), null, 'degenerate aim rays never interact');
 ray = null;
 assert.equal(api.aim(zone), null, 'missing rays never interact');
 
-// Run the real hold updater: aim loss, switching, release-to-rearm and loot -> burn.
+// Aiming alone never grants loot. Burn completion reveals the chest.
 ray = { origin: { x: 0, y: 1, z: 0 }, direction: { x: 1, y: 0, z: 0 } };
 tentA.destroyed = false;
 tentB.interactable.lootable = true;
 tentB.interactable.burnable = true;
 tentB.burning = false;
 held = true;
-api.update(1.5);
-assert.equal(api.hold().time, 1.5, 'holding while aiming advances the tent timer');
-assert.equal(api.hold().id, tentB.id, 'held action is bound to the aimed tent');
-assert.equal(inventory.gold || 0, 0, 'partial holds never loot');
-surfaceB.intersect = () => null;
-api.update(0.25);
-assert.equal(api.hold().id, tentA.id, 'switching aim switches held tent ownership');
-assert.equal(api.hold().time, 0.25, 'switching tents restarts hold progress');
-surfaceB.intersect = hitFor(3);
-api.update(0.5);
-assert.equal(api.hold().time, 0.5, 'switching back restarts the new hold');
-ray.direction = { x: 0, y: 0, z: 1 };
-api.update(0.25);
-assert.equal(api.hold().time, 0, 'looking away cancels accumulated hold time');
-assert.equal(api.hold().id, null, 'looking away clears the held tent');
-ray.direction = { x: 1, y: 0, z: 0 };
-api.update(2);
-assert.equal(inventory.gold || 0, 0, 're-aiming requires a fresh full hold');
-api.update(2.1);
-assert.equal(inventory.gold, 3, 'a complete aimed hold loots once');
-assert.equal(tentB.interactable.lootable, false, 'completed loot transitions the tent into its burnable state');
-assert.equal(api.hold().interrupted, true, 'a completed action locks out further hold progress until release');
-api.update(8);
-assert.equal(tentB.burning, false, 'continuing to hold after looting does not burn the tent');
-assert.equal(inventory.gold, 3, 'continuing to hold cannot grant loot twice');
-held = false;
-api.update(0.016);
-assert.equal(api.hold().interrupted, false, 'releasing the input rearms the interaction');
-held = true;
-api.update(4.1);
-assert.equal(tentB.burning, true, 'releasing and holding again burns the aimed, looted tent');
-assert.equal(toasts.length, 2, 'the two separate holds cause exactly one loot and one burn');
 
-assert(source.includes('_banditTentHoldInterrupted = true; // One press performs one action;'),
-  'a completed loot/burn requires release before the next tent action');
-assert(source.includes("if (_banditTentHoldId !== null) { _banditTentHoldT = 0; _banditTentHoldId = null; }"),
-  'losing focus clears the held tent and its progress');
-assert(source.includes('authored.userData.banditTentAimSurface = true;'),
-  'the runtime marks the authored canvas as the raycast target');
-
-console.log('bandit tent precise-aim and continuous-hold contracts passed');
+assert.equal(inventory.gold || 0, 0, 'aiming never grants loot');
+assert(source.includes('authored.userData.banditTentAimSurface = true;'));
+// Exercise the actual replacement and one-shot loot path, using only a scene/lock adapter.
+let combat = false, lockOptions = null;
+const awards = [], rolls = [];
+const scene = {add(mesh){mesh.parent=this;},remove(mesh){mesh.parent=null;}};
+const grid = Array.from({length:8},()=>Array.from({length:8},()=>({})));
+gameWindow.WildTreasure = {buildChestMesh(){return {position:{set(){}},parent:null};}};
+gameWindow.GameplayInputRouter = {isInCombat:()=>combat};
+gameWindow.ChestLockpicking = {open(options){lockOptions=options;return true;}};
+gameWindow.TrinketSystem = {
+  DEFINITIONS:{wanderersAnklet:{}},
+  claimLoot(bundle){if(!bundle.trinket_wanderersAnklet)return [];delete bundle.trinket_wanderersAnklet;awards.push('anklet');return ['Anklet'];}
+};
+api.setDeps({
+  TILE:10,player,getCurrentArea:()=>zone,isZoneArea:id=>id===zone,
+  zoneScenes:new Map([[zone,{grid,scene}]]),tileSurfaceYInArea:()=>0,markOutline(){},
+  inventory,hostileObjects:new Set(),
+  rollLootPool(id,ctx){rolls.push([id,!!ctx.bonusReward]);return ctx.bonusReward?{gold:5,trinket_wanderersAnklet:1}:{gold:3};},
+  refreshItemScroll(){},buildInventoryGrid(){},refreshActionBar(){},saveMemberWorldData(){},showToast(){},
+});
+tentA.destroyed=true;
+tentB.burning=true;
+gameWindow.BanditCamps._simpleHydra.finishBurnBanditTent(zone,tentB);
+assert.equal(tentB.destroyed,true);
+assert.equal(tentB.chestRevealed,true);
+const chest=gameWindow.BanditCamps.chestObjectAt(zone,4,2);
+assert(chest,'finished burn registers a replacement at the tent center');
+assert.equal(inventory.gold||0,0,'burning does not itself award loot');
+combat=true;
+assert.equal(gameWindow.BanditCamps.chestObjectAt(zone,4,2),null);
+assert.equal(chest.onAction('obj_pick_bandit_chest').ok,false);
+assert.equal(lockOptions,null);
+combat=false;
+assert.equal(chest.onAction('obj_pick_bandit_chest').ok,false);
+assert(lockOptions && lockOptions.valid());
+lockOptions.onSuccess({bonusDrops:1});
+assert.equal(inventory.gold,3,'one bonus trinket is awarded instead of the whole extra chest');
+assert.equal(awards.length,1);
+assert.deepEqual(rolls,[['banditChest',false],['banditChest',true]]);
+assert.equal(tentB.chestOpened,true);
+assert.equal(gameWindow.BanditCamps.chestObjectAt(zone,4,2),null);
+lockOptions.onSuccess({bonusDrops:1});
+assert.equal(awards.length,1,'stale success cannot pay twice');
+console.log('precise torch aim and locked bandit chest contracts passed');

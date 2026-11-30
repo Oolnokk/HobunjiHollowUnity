@@ -69,8 +69,19 @@ assert.match(gameSource, /tile\?\.type === TileType\.SHRUB[\s\S]{0,500}kind: 'wo
   'tree\/stump\/log\/bush collision is assigned the wood profile');
 assert.match(gameSource, /_banditTentCollisionId[\s\S]{0,100}kind: 'wood'/,
   'tent collision is assigned the wood profile');
-assert.match(gameSource, /performDodge[\s\S]{0,2400}coolBurningOnDodge/,
-  'player roll dodge cools Burning Health exactly once when the dodge starts');
+const rollStart = gameSource.indexOf('function performDodge()');
+const rollEnd = gameSource.indexOf('// Single dedicated "context action" button', rollStart);
+assert(rollStart >= 0 && rollEnd > rollStart);
+const roller = {stamina:100,angle:0};
+let rollCooling = 0;
+const startRoll = vm.runInNewContext('(' + gameSource.slice(rollStart,rollEnd).trim() + ')', {
+  player:roller, DODGE_STAMINA_COST:10, DODGE_DUR_S:.2, DODGE_COOLDOWN_S:.3, DODGE_IFRAME_MS:200,
+  performance:{now:()=>1000},
+  window:{KnockbackCollisionImpact:{coolBurningOnDodge(entity) { assert.equal(entity,roller); rollCooling++; }}},
+});
+assert.equal(startRoll(),true,'a regular ground roll starts');
+assert.equal(startRoll(),false,'duplicate input cannot start an overlapping roll');
+assert.equal(rollCooling,1,'player roll dodge cools Burning Health exactly once when a roll actually starts');
 
 assert.match(gameSource, /BurningAfflictionVfx\?\.syncEntity\?\.\(player, playerMesh\)/,
   'player visual update keeps Burning Health VFX attached to the live avatar root');

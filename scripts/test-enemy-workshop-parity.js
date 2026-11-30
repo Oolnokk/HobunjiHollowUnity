@@ -242,7 +242,7 @@ assert.equal(preview.actor._banditSwingDirSign, -1);
     shell.uniforms.uThickness.value,
     data.outline.shell.thicknessNdc,
   );
-  assert.ok(shell.vertexShader.includes('normalMatrix * normal'));
+  assert.match(shell.vertexShader, /normalMatrix\s*\*\s*objectNormal/, 'nonuniform scaling transforms the skinned normal with the inverse transpose');
   assert.ok(
     data.rangedItems.crossbow.loadedSprite.endsWith('_loaded.png'),
   );

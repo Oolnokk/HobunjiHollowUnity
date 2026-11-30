@@ -190,9 +190,9 @@ module.exports=async function runNativeV50Playthrough(page){
       if(!torch)fail('permanent adventuring torch is unavailable',record,stage);
       torch.onSelect(); // Equip through the actual tool registry, not a fabricated carried-weapon record.
       await put({...ordered[0].p,y:floorY(record)},record,stage);
-      // The same torch can still be burning after it was stowed on a previous story.
-      if(!adventuring.isHoldingTorch()||
-          (!adventuring.isLit()&&!hit.debugLightAdventuringTorchAtSource?.(ordered[0].object)))
+      // A stowed torch keeps burning. Top it up at the registered same-story source
+      // so a nearly expired flame cannot go out during the scripted move to the target.
+      if(!adventuring.isHoldingTorch()||!hit.debugLightAdventuringTorchAtSource?.(ordered[0].object))
         fail('could not ready a lit permanent torch',record,stage,{source:ordered[0].p,torch:adventuring.debug});
       await put({...target,y:floorY(record)},record,stage);
       if(!hit.debugIgniteTarget(actor)){
