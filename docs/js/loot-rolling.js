@@ -49,7 +49,8 @@
     const fortuneId = cacheSource ? 'treasureFortune' : 'battleFortune';
     const sourceChance = Number(config.chanceBySource?.[context.sourcePoolId] ?? config.chance) || 0; // A specific source can guarantee its scroll without raising the drop rate for other sources sharing this mastery pool.
     const guaranteedScroll = config.form === 'scroll' && sourceChance >= 1; // Only the requested scroll sources bypass fortune penalties; tablet drop rules keep their existing behavior.
-    const chance = guaranteedScroll ? 1 : Math.min(1, Math.max(0, sourceChance * (window.FestivalSystem?.fortuneMultiplier?.(fortuneId) || 1))); // Chance remains a source-specific configurable probability.
+    const baseChance = guaranteedScroll ? 1 : Math.min(1, Math.max(0, sourceChance * (window.FestivalSystem?.fortuneMultiplier?.(fortuneId) || 1))); // Ordinary loot retains its authored fortune odds.
+    const chance = context.bonusReward ? Math.sqrt(baseChance) : baseChance; // Chance remains a source-specific configurable probability.
     if (random() >= chance && chance < 1) { lastMasteryRoll = { poolId, dropped: false, chance, fortuneId }; return {}; }
     const ranks = Object.entries(config.rankWeights).filter(([, weight]) => Number(weight) > 0); // Weighted rank is rolled only after the single per-source drop chance succeeds.
     let roll = random() * ranks.reduce((sum, [, weight]) => sum + Number(weight), 0); // Unnormalized weights preserve the captain's stated 66:33 ratio.
@@ -198,16 +199,17 @@
     if (!pool) return masteryPool ? rollMasteryPool(masteryPool, { ...context, sourcePoolId: poolId }) : {}; // Preserve the original loot source for its authored mastery chance override.
     const world = _lootShopWorldState();
     const entries = pool.entries || [];
-    const eligible = window.ConditionRegistry.rollIndependentEligible(context.excludeTrinkets ? entries.filter(entry => !String(entry.itemKey || '').startsWith('trinket_')) : entries, world); // Ruin chests select their single equipment reward separately.
+    const candidates = context.excludeTrinkets ? entries.filter(entry => !String(entry.itemKey || '').startsWith('trinket_')) : entries; // Retain equipment exclusivity for bonus rolls.
+    const eligible = window.ConditionRegistry.rollIndependentEligible(context.bonusReward ? candidates.map(entry => ({ ...entry, chance: Math.sqrt(Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0))) })) : candidates, world); // Ruin chests select their single equipment reward separately.
     const gained = {};
     for (const entry of eligible) {
       if (entry.kind === 'generator' && entry.generatorKey === 'harlyaoArtifact') {
-        const artifacts = window.ArtifactCollection?.rollArtifacts?.(entry.tier) || {}; // Configured guaranteed batch of weighted Harlyao artifacts, alongside existing optional loot.
+        const artifacts = window.ArtifactCollection?.rollArtifacts?.(entry.tier, 'harlyao', context.bonusReward === true) || {}; // Configured guaranteed batch of weighted Harlyao artifacts, alongside existing optional loot.
         for (const [key, qty] of Object.entries(artifacts)) gained[key] = (gained[key] || 0) + qty;
         continue;
       }
       if (entry.kind === 'generator' && entry.generatorKey === 'dungeonMetalBars' && poolId.startsWith('dungeonChest_tier')) {
-        const bars = window.WildTreasure?.rollTreasureMetalBarLoot?.() || {}; // Shared buried-treasure picker respects Town Value and prefers lower-tier metals.
+        const bars = window.WildTreasure?.rollTreasureMetalBarLoot?.(context.bonusReward === true) || {}; // Shared buried-treasure picker respects Town Value and prefers lower-tier metals.
         for (const [key, qty] of Object.entries(bars)) if (qty > 0) gained[key] = (gained[key] || 0) + qty;
         continue;
       }

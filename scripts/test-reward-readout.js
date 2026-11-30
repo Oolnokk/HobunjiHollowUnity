@@ -221,6 +221,29 @@ hud.clear();
   scene.add = realAdd;
 }
 
+// Earned and normal copies of the same item retain independent presentation through the world-to-HUD handoff.
+world.clear();
+hud.clear();
+world.queueReward('loot', '+1 Bronze Coin');
+world.withBonusReward(() => world.queueReward('loot', '+1 Bronze Coin'));
+assert.throws(() => world.withBonusReward(() => { throw Error('grant failed'); }));
+world.queueReward('loot', '+1 Bronze Coin');
+flushMicrotasks();
+world.update(now + 3201);
+assert.deepEqual(Array.from(snapshot().visible, entry => entry.bonusReward), [false, true, false]);
+const rewardRows = body.children[0].children[1].children; // The actual readout rows, not only their metadata.
+assert.ok(rewardRows[1].style.textShadow.includes('#ffcf58'));
+assert.ok(!rewardRows[0].style.textShadow && !rewardRows[2].style.textShadow);
+hud.clear();
+for (let i = 0; i < 5; i++) hud.enqueue('loot', '+1 item');
+hud.enqueue('loot', '+1 Bronze Coin');
+hud.enqueue('loot', '+1 Bronze Coin', { bonusReward: true });
+hud.enqueue('loot', '+1 Bronze Coin', { bonusReward: true });
+assert.equal(snapshot().waitingGroups, 2, 'bonus and ordinary items cannot share an overflow group');
+advance(9000);
+assert.deepEqual(Array.from(snapshot().visible, entry => [entry.bonusReward, entry.count]), [[false, 1], [true, 2]]);
+hud.clear();
+
 const html = fs.readFileSync('docs/index.html', 'utf8'); // Ensures the browser loads the HUD before the world popup calls it.
 assert(html.indexOf('js/reward-readout.js?') < html.indexOf('js/world-popup-text.js?'));
 const css = fs.readFileSync('docs/style.css', 'utf8'); // Ensures missing HUD styling cannot silently ship.

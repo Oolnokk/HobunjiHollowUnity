@@ -204,15 +204,16 @@
     window.HobunjiActivityEvents?.emit('chest_opened', { buried: false, boss: !!chest.boss });
     const gained = chest.culture==='hachutu' ? (window.ArtifactCollection?.rollArtifacts?.(chest.tier,'hachutu') || {hachutuMoneyBones:1}) : (window.LootRolling?.rollLootPool?.(chest.poolId, { boss: chest.boss, theme: chest.theme, excludeTrinkets:true }) || {});
     const extraCount = Math.min(4, Math.max(0, Math.floor(Number(lockAward?.bonusDrops) || 0))); // At most four individually rolled bonus drops, never four complete boss rewards.
+    const earned = {}; // Separate quantities let the grant authority mark only the bonus acquisition popups.
     for (let bonusIndex = 0; bonusIndex < extraCount; bonusIndex++) {
       const bonusPool = chest.culture === 'hachutu'
-        ? (window.ArtifactCollection?.rollArtifacts?.(1, 'hachutu') || {})
-        : (window.LootRolling?.rollLootPool?.(chest.poolId, { boss:false, theme:chest.theme, excludeTrinkets:true }) || {});
+        ? (window.ArtifactCollection?.rollArtifacts?.(chest.tier, 'hachutu', true) || {})
+        : (window.LootRolling?.rollLootPool?.(chest.poolId, { boss:false, theme:chest.theme, excludeTrinkets:true, bonusReward:true }) || {});
       const options = Object.entries(bonusPool).filter(([key, count]) => !isTrinket(key) && Number(count) > 0); // Select one actual item per bonus roll, not a whole additional chest.
-      const choice = options[Math.floor(Math.random() * options.length)];
+      const choice = options[Math.floor((window.GameRandom?.random?.() ?? Math.random()) * options.length)];
       const key = choice?.[0] || (chest.culture === 'hachutu' ? 'hachutuMoneyBones' : 'harlyaoCopperCoin');
       const quantity = choice ? Math.max(1, Math.floor(Number(choice[1]) || 1)) : 1;
-      gained[key] = (Number(gained[key]) || 0) + quantity;
+      earned[key] = (Number(earned[key]) || 0) + quantity;
     }
     // Old/local pool overrides and config load failures still award a guaranteed artifact batch.
     if (!Object.keys(gained).some(key => window.ArtifactCollection?.ARTIFACTS?.[key] && gained[key] > 0)) {
@@ -222,7 +223,9 @@
       ? (chest.boss ? window.HachutuRelics?.grantBossWeapon?.() || [] : [])
       : grantChestEquipment(chest, gained);
     const trinketParts = window.TrinketSystem?.claimLoot?.(gained, chest.culture==='hachutu'?'hachutuRuin':'harlyaoRuin') || []; // Claim at most one equipment trinket, never an inventory stack.
-    const parts = [...(deps?.grantLoot?.(gained) || []), ...trinketParts, ...relicParts];
+    for (const [key, quantity] of Object.entries(earned)) gained[key] = (Number(gained[key]) || 0) + quantity;
+    const parts = [...(deps?.grantLoot?.(gained, earned) || []), ...trinketParts, ...relicParts];
+    chest.bonusLoot = earned; // Mobile chest snapshot distinguishes earned from ordinary rolls.
     chest.loot = gained;
     const title = `${chest.tierName} Dungeon Chest`;
     deps?.showToast?.(parts.length ? `${title}: ${parts.join(', ')}` : `${title}: artifact recovered.`, true);
@@ -258,6 +261,6 @@
     // Controls for chests still unopened; the owning puzzle module merges
     // these into its own interaction list.
     controlsFor:list => (list || []).filter(chest => chest && !chest.opened).map(chest => chest.control),
-    snapshot:() => [...chests].map(chest => ({ id:chest.id, tier:chest.tier, culture:chest.culture, theme:chest.theme, poolId:chest.poolId, opened:chest.opened, secret:chest.secret, equipmentReward:chest.equipmentReward || null, formulaTier:chest.formulaTier || null, loot:chest.loot, x:+chest.group.position.x.toFixed(3), y:+chest.group.position.y.toFixed(3), z:+chest.group.position.z.toFixed(3) })),
+    snapshot:() => [...chests].map(chest => ({ id:chest.id, tier:chest.tier, culture:chest.culture, theme:chest.theme, poolId:chest.poolId, opened:chest.opened, secret:chest.secret, equipmentReward:chest.equipmentReward || null, formulaTier:chest.formulaTier || null, loot:chest.loot, bonusLoot:chest.bonusLoot, x:+chest.group.position.x.toFixed(3), y:+chest.group.position.y.toFixed(3), z:+chest.group.position.z.toFixed(3) })),
   });
 })();

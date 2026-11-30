@@ -32583,12 +32583,21 @@
         getActiveCamera: () => camera, // Random Test Ruin anchors its interaction list at camera height.
         // Adds a rolled loot bundle ({ itemKey: qty }) to the inventory and
         // returns display parts; used by Random Test Ruin Dungeon Chests.
-        grantLoot: gained => {
+        grantLoot: (gained, bonus = {}) => {
           const parts = [];
           Object.entries(gained || {}).forEach(([key, qty]) => {
             if (!(qty > 0)) return;
-            if (key === 'gold') inventory.gold = (inventory.gold || 0) + qty;
-            else inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory[key] || 0) + qty);
+            const extra = Math.min(qty, Math.max(0, Number(bonus[key]) || 0)); // Splits ordinary and earned quantities before the inventory proxy announces each.
+            const add = amount => {
+              if (!(amount > 0)) return;
+              if (key === 'gold') inventory.gold = (inventory.gold || 0) + amount;
+              else inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory[key] || 0) + amount);
+            };
+            add(qty - extra);
+            if (extra > 0) {
+              if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(() => add(extra));
+              else add(extra);
+            }
             parts.push(itemIconForKey(key) + '×' + qty);
           });
           if (parts.length) { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); }
