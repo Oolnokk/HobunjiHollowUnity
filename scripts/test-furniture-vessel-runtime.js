@@ -72,7 +72,39 @@ assert.ok(Math.abs(surfaceHalfExtent(doubleBedProportioned, 'z') - 0.75) < 1e-6,
 assert.equal(doubleBedProportioned.parts[0].transform.sy, doubleBedSource.parts[0].transform.sy, 'double-bed Y scale remains unchanged by the footprint inset');
 const { source: bedrollSource, adjusted: bedrollProportioned } = proportionedFurniture('bedroll');
 assert.deepEqual(bedrollProportioned.parts.map(part => part.transform), bedrollSource.parts.map(part => part.transform),
-  'bedroll keeps its original dimensions');
+  'bedroll uses its authored dimensions without extra runtime scaling');
+// Bedroll's two parts fit its same two-tile footprint as a single bed in both authored and fallback paths.
+const bedrollGridWindow={};
+vm.runInNewContext(read('docs/js/interior-furniture-grid.js'),{window:bedrollGridWindow});
+const bedrollFoot=bedrollGridWindow.InteriorFurnitureGrid.placement({itemKey:'bedrollFurniture'});
+assert.equal(bedrollSource.footprint.w,bedrollFoot.gridW);
+assert.equal(bedrollSource.footprint.d,bedrollFoot.gridD);
+const singleBedFoot=bedrollGridWindow.InteriorFurnitureGrid.placement({itemKey:'basicBedFurniture'});
+assert.equal(bedrollFoot.gridW,singleBedFoot.gridW);
+assert.equal(bedrollFoot.gridD,singleBedFoot.gridD);
+const rotatedBedroll=bedrollGridWindow.InteriorFurnitureGrid.placement({itemKey:'bedrollFurniture',gridRot:90});
+assert.equal(rotatedBedroll.gridW,2);assert.equal(rotatedBedroll.gridD,1);
+assert.deepEqual(JSON.parse(JSON.stringify(bedrollGridWindow.InteriorFurnitureGrid.occupiedTiles({itemKey:'bedrollFurniture',col:3,row:4}))),[[3,4],[3,5]],'both bedroll tiles participate in collision');
+const bedrollPlaced=bedrollGridWindow.InteriorFurnitureGrid.legacyRecordFor({itemKey:'bedrollFurniture',col:3,row:4});
+assert.equal(bedrollPlaced.postX,0);assert.equal(bedrollPlaced.postZ,0); // Same centered placement convention as a single bed.
+
+const bedrollMat=bedrollSource.parts.find(p=>p.kind==='box').transform;
+const bedrollCylinder=bedrollSource.parts.find(p=>p.kind==='cylinder').transform;
+assert.equal(bedrollCylinder.rx,0);
+assert.equal(bedrollCylinder.ry,0);
+assert.equal(Math.abs(bedrollCylinder.rz),90,'cylinder long axis runs across the mat');
+assert.ok(Math.abs(bedrollCylinder.sy-bedrollMat.sx)<1e-9,'head roll spans the mat width');
+const bedrollMinZ=Math.min(bedrollMat.z-bedrollMat.sz/2,bedrollCylinder.z-bedrollCylinder.sz/2);
+const bedrollMaxZ=Math.max(bedrollMat.z+bedrollMat.sz/2,bedrollCylinder.z+bedrollCylinder.sz/2);
+assert.ok(bedrollMinZ>=-1&&bedrollMaxZ<=1&&Math.abs(bedrollMinZ+bedrollMaxZ)<1e-9,'bedroll stays centered across its two tiles');
+assert.ok(Math.abs(bedrollMat.x)+bedrollMat.sx/2<=.5&&Math.abs(bedrollCylinder.x)+bedrollCylinder.sy/2<=.5);
+assert.ok(bedrollCylinder.z+bedrollCylinder.sz/2>bedrollMat.z-bedrollMat.sz/2,'roll overlaps the fabric rather than floating apart');
+const bedrollRecipeSource=procedural.match(/CATALOG\.bedroll\s*=\s*(\[[\s\S]*?\]);/)[1];
+const fallbackBedroll=vm.runInNewContext(bedrollRecipeSource,{
+  box:(x,y,z,sx,sy,sz)=>({x,y,z,sx,sy,sz,rx:0,ry:0,rz:0}),
+  cyl:(x,y,z,sx,sy,sz,tint,extra)=>({x,y,z,sx,sy,sz,rx:0,ry:0,rz:0,...extra}),
+});
+for(const [i,part] of bedrollSource.parts.entries())for(const key of Object.keys(part.transform))assert.equal(fallbackBedroll[i][key],part.transform[key],`fallback bedroll part ${i} ${key} matches authored geometry`);
 
 // Every ordinary floor-rooted surface piece is shortened around the floor,
 // so its legs stay planted and its top remains at the new half-height.

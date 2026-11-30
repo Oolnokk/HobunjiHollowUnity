@@ -53,7 +53,7 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 #qhelpPopover .qhelp-close{position:absolute;top:5px;right:9px;cursor:pointer;color:var(--muted);font-weight:800;font-size:13px}
 #qhelpPopover .qhelp-close:hover{color:var(--text)}
 </style>
-<script src="../../js/panel-ui.js?v=20261128compositorMaterials2"></script>
+<script src="../../js/panel-ui.js?v=20261129bedrollPlacement2"></script>
 <script src="../../js/map-live-preview.js?v=20260910a"></script>
 <script src="../../js/table-chair-placement.js?v=20261102chairreview3"></script>
 </head>
@@ -121,6 +121,10 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
         <button id="toolEraseCollider">Erase collider</button>
         <button id="toolPaintDoor">Door tile</button>
         <button id="toolEraseDoor">Erase door</button>
+        <button id="toolJailBars">Jail bars</button>
+        <button id="toolJailDoor">Cell door</button>
+        <button id="toolEraseJail">Erase jail</button>
+        <label class="hint">Jail facing <select id="jailFacing"><option value="south">South (horizontal)</option><option value="north">North (horizontal)</option><option value="east">East (vertical)</option><option value="west">West (vertical)</option></select></label>
         <button id="toolFurniture">Place furniture</button>
         <button id="toolSelect">Select</button>
         <button id="toolErase">Erase furn</button>
@@ -419,21 +423,21 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 <script src="../../js/pattern-authoring.js?v=20261124patternNestAudit5"></script>
 <script src="../../js/clothing-weaving-system.js?v=20261118voorgCoatSeam2"></script>
 <script src="../../js/furniture-pattern-surfaces.js?v=20261128hd05951c"></script>
-<script src="../../js/procedural-furniture.js?v=20261122basketCup1"></script>
+<script src="../../js/procedural-furniture.js?v=20261129bedrollPlacement2"></script>
 <!-- Use the game\'s authored furniture meshes and live fallback upgrade for rug/pattern parity. -->
 <script>window.__hobunjiFurnitureConfigBase = "../../config/furniture-authored/";</script>
 <script src="../../js/furniture-tile-span.js?v=20261114vertical1"></script>
-<script src="../../js/authored-furniture-runtime.js?v=20261128compositorMaterials1"></script>
+<script src="../../js/authored-furniture-runtime.js?v=20261129bedrollPlacement2"></script>
 <script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
 <script src="../../js/furniture-vessel-runtime.js?v=20261119visualauth4"></script>
-<script src="../../js/interior-furniture-grid.js?v=20261114dbldim1"></script>
-<script src="../../js/interior-door-tiles.js?v=20261114dblleaf1"></script>
+<script src="../../js/interior-furniture-grid.js?v=20261129bedrollPlacement2"></script>
+<script src="../../js/interior-door-tiles.js?v=20261129jailAudit3"></script>
 <!-- These sidecars require Three.js and the editor's furniture builders above.
      Static order avoids the old map-live-preview injection race and gives
      nested tool pages the same wall/window runtime as the game. -->
 <script src="../../js/wall-ornament-placement.js?v=20261119torchPerch1"></script>
 <script src="../../js/daylight-window-runtime.js?v=20261027hglassB1"></script>
-<script src="../../js/building-interior-wall-ornament-editor.js?v=20261128compositorMaterials2"></script>
+<script src="../../js/building-interior-wall-ornament-editor.js?v=20261129bedrollPlacement2"></script>
 
 <script>
 (function () {
@@ -498,7 +502,7 @@ var CATALOG = [
   // ── Decorative ──────────────────────────────────────────────────────────────
   { key:'basicBedFurniture',      label:'Single Bed',       modelFile:'basicbed_single_refined.glb',   fw:1, fd:2, col:0x8b6540 },
   { key:'doubleBedFurniture',     label:'Double Bed',        modelFile:'basicbed_double_refined.glb',   fw:2, fd:2, col:0x8b6540 },
-  { key:'bedrollFurniture',       label:'Bedroll',           modelFile:'bedroll_folded.glb',            fw:1, fd:1, col:0x6b8c5e },
+  { key:'bedrollFurniture',       label:'Bedroll',           modelFile:'bedroll_folded.glb',            fw:1, fd:2, col:0x6b8c5e },
   { key:'benchFurniture',         label:'Short Bench',       modelFile:'bench_short.glb',               fw:2, fd:1, col:0x7a5c3a },
   { key:'bookshelfFurniture',     label:'Bookshelf',         modelFile:'bookshelf_low.glb',             fw:2, fd:1, col:0x6b4a28 },
   { key:'bucketFurniture',        label:'Tin Bucket',        modelFile:'bucket_tin.glb',                fw:1, fd:1, col:0x888888 },
@@ -563,6 +567,7 @@ function furnitureFitsFloor(f,col,row){
   for(var dc=0;dc<info.gridW;dc++) for(var dd=0;dd<info.gridD;dd++){
     var tc=col+dc,tr=row+dd;
     if(tc<0||tr<0||tc>=state.interior.cols||tr>=state.interior.rows||!isFloor(tc,tr)) return false;
+    if((state.interior.jailBarTiles||[]).some(function(p){return p[0]===tc&&p[1]===tr;})||(state.interior.jailDoorTiles||[]).some(function(p){return p[0]===tc&&p[1]===tr;}))return false;
   }
   return true;
 }
@@ -714,6 +719,7 @@ function editExitAt(ez,c,r,replaceAll){
     return false;
   }
   if(isExistingTile && (!replaceAll || ((ez.tiles||[]).length===1 && !(ez.doorwayTiles||[]).length)) && (placement.onFloor || placement.direction===ez.direction)) return false; // Dragging within one cell must not rebuild Three.js each pointermove.
+  if((state.interior.jailBarTiles||[]).concat(state.interior.jailDoorTiles||[]).some(function(p){return p[0]===c&&p[1]===r;})){log('Erase the jail piece before placing an exit here.','warn');return false;}
   var occupied=(state.interior.exits||[]).some(function(other){return other.id!==ez.id&&(other.tiles||[]).some(function(p){return p[0]===c&&p[1]===r;});});
   if(occupied){log('Another exit already owns grid tile '+c+','+r+'. Select that exit or erase its marker first.','warn');return false;}
   if(replaceAll){
@@ -770,11 +776,18 @@ function drawGrid(){
     gx.strokeStyle='#ff3333'; gx.lineWidth=1; gx.strokeRect(c*cw+0.5,r*ch+0.5,cw-1,ch-1);
   });
 
+  // Static bar tiles have striped markers and the same facing as gameplay.
+  InteriorDoorTiles.jailRecordsOf(state.interior,'jailBarTiles',state.floorSet).forEach(function(p){
+    var x=p.col*cw,y=p.row*ch,horizontal=p.direction==='north'||p.direction==='south'; // Width axis of the partition.
+    gx.fillStyle='#765332';gx.fillRect(x+1,y+1,cw-2,ch-2);gx.strokeStyle='#e6c59a';gx.lineWidth=2;
+    for(var i=1;i<=4;i++){gx.beginPath();if(horizontal){gx.moveTo(x+i*cw/5,y+ch*.3);gx.lineTo(x+i*cw/5,y+ch*.7);}else{gx.moveTo(x+cw*.3,y+i*ch/5);gx.lineTo(x+cw*.7,y+i*ch/5);}gx.stroke();}
+  });
+
   // Door tiles (brown, with a line toward the side the door faces)
   InteriorDoorTiles.doorGroupsOf(state.interior,state.floorSet).forEach(function(group){
     group.tiles.forEach(function(record){
       var c=record.col,r=record.row, o=InteriorDoorTiles.recordOrientation(state.floorSet,group); // Shared with the in-game door builder.
-      gx.fillStyle='rgba(160,105,55,0.85)'; gx.fillRect(c*cw+1,r*ch+1,cw-2,ch-2);
+      gx.fillStyle=group.jail?'#a67d49':'rgba(160,105,55,0.85)'; gx.fillRect(c*cw+1,r*ch+1,cw-2,ch-2);
       var vx=o.facing==='west'?-1:o.facing==='east'?1:0, vy=o.facing==='north'?-1:o.facing==='south'?1:0, mx=(c+0.5)*cw, my=(r+0.5)*ch;
       gx.strokeStyle='#2b1808'; gx.lineWidth=3; gx.beginPath();
       gx.moveTo(mx-vy*cw*0.4,my+vx*ch*0.4); gx.lineTo(mx+vy*cw*0.4,my-vx*ch*0.4); gx.stroke(); // door leaf spans perpendicular to its facing
@@ -956,6 +969,7 @@ function gridAction(e){
         return true;
       }));
       interior.doorTiles=(interior.doorTiles||[]).filter(function(p){return p[0]!==c||p[1]!==r;});
+      ['jailBarTiles','jailDoorTiles'].forEach(function(field){if(interior[field])interior[field]=interior[field].filter(function(p){return p[0]!==c||p[1]!==r;});});
       // Exit markers are allowed off floor: erasing an exit-only knob must
       // not silently delete its transition or move its authored coordinate.
       // Keep exterior markers only when they remain on the unpainted side of
@@ -971,6 +985,7 @@ function gridAction(e){
     if(!state.activeEntryId){ log('Select (or create) an entry point first.','warn'); return; }
     var ep=(interior.entryPoints||[]).filter(function(x){return x.id===state.activeEntryId;})[0]; if(!ep) return;
     if(!isFloor(c,r)){ log('Entry points must be on a floor tile.','warn'); return; }
+    if((interior.jailBarTiles||[]).concat(interior.jailDoorTiles||[]).some(function(p){return p[0]===c&&p[1]===r;})){log('Entry points cannot be on jail pieces.','warn');return;}
     ep.col=c; ep.row=r; $('entryCol').value=c; $('entryRow').value=r;
     drawGrid(); rebuild3D();
   }
@@ -1007,6 +1022,7 @@ function gridAction(e){
     if(f){ setActiveFurniture(activeFurniture().filter(function(x){return x.id!==f.id;})); if(state.selectedId===f.id) selectFurn(null); drawGrid(); rebuild3D(); }
   }
   else if(tool==='paintCollider'){
+    if((interior.jailBarTiles||[]).concat(interior.jailDoorTiles||[]).some(function(p){return p[0]===c&&p[1]===r;})){log('Jail pieces already own their collision.','warn');return;}
     if(!interior.colliders) interior.colliders=[];
     if(!interior.colliders.some(function(p){return p[0]===c&&p[1]===r;})){
       interior.colliders.push([c,r]); drawGrid(); rebuild3D();
@@ -1016,7 +1032,20 @@ function gridAction(e){
     interior.colliders=(interior.colliders||[]).filter(function(p){return p[0]!==c||p[1]!==r;});
     drawGrid(); rebuild3D();
   }
+  else if(tool==='jailBars'||tool==='jailDoor'||tool==='eraseJail'){
+    var same=function(p){return p[0]===c&&p[1]===r;}; // Shared coordinate matcher for repaint and erase.
+    if(tool==='eraseJail'&&!['jailBarTiles','jailDoorTiles'].some(function(field){return (interior[field]||[]).some(same);}))return; // Dragging over empty tiles must not rebuild 3D.
+    if(tool!=='eraseJail'){
+      if(!isFloor(c,r)||allFurnitureArrays().some(function(arr){return arr.some(function(f){return furnitureOccupiesTile(f,c,r);});})||(interior.doorTiles||[]).some(same)||(interior.colliders||[]).some(same)||(interior.exits||[]).some(function(exit){return (exit.tiles||[]).some(same);})||(interior.entryPoints||[]).concat(interior.npcStations||[]).some(function(p){return p.col===c&&p.row===r;})){log('Jail pieces need an unobstructed floor tile.','warn');return;}
+      var field=tool==='jailBars'?'jailBarTiles':'jailDoorTiles', direction=$('jailFacing').value; // Explicit facing works with floor on all sides.
+      if((interior[field]||[]).some(function(p){return same(p)&&p[2]===direction;})&&!(interior[field==='jailBarTiles'?'jailDoorTiles':'jailBarTiles']||[]).some(same))return;
+    }
+    ['jailBarTiles','jailDoorTiles'].forEach(function(k){if(interior[k])interior[k]=interior[k].filter(function(p){return !same(p);});});
+    if(tool!=='eraseJail')(interior[field]||(interior[field]=[])).push([c,r,direction]);
+    drawGrid(); rebuild3D(); refreshExport(); log('Jail '+tool+' at '+key);
+  }
   else if(tool==='paintDoor'){
+    if((interior.jailBarTiles||[]).concat(interior.jailDoorTiles||[]).some(function(p){return p[0]===c&&p[1]===r;})){log('Erase the jail piece before painting a normal door.','warn');return;}
     if(!state.floorSet.has(key)){ state.floorSet.add(key); syncFloorFromSet(); } // A door tile is always floor.
     if(!interior.doorTiles) interior.doorTiles=[];
     if(!interior.doorTiles.some(function(p){return p[0]===c&&p[1]===r;})){ interior.doorTiles.push([c,r]); drawGrid(); rebuild3D(); }
@@ -1155,7 +1184,7 @@ gc.addEventListener('pointermove',function(e){
     f.col=nc; f.row=nr;
     drawGrid();
   } else if(['paintFloor','eraseFloor','furniture','erase',
-             'paintCollider','eraseCollider','paintDoor','eraseDoor','paintExit','moveExit','eraseExit','paintVendor','eraseVendor'].indexOf(state.tool)>=0){
+             'paintCollider','eraseCollider','paintDoor','eraseDoor','jailBars','jailDoor','eraseJail','paintExit','moveExit','eraseExit','paintVendor','eraseVendor'].indexOf(state.tool)>=0){
     gridAction(e);
   }
 });
@@ -1169,7 +1198,7 @@ gc.addEventListener('pointerleave',function(){
 });
 
 // ─── Tools ────────────────────────────────────────────────────────────────────
-var TOOL_IDS={paintFloor:'toolPaintFloor',eraseFloor:'toolEraseFloor',paintCollider:'toolPaintCollider',eraseCollider:'toolEraseCollider',paintDoor:'toolPaintDoor',eraseDoor:'toolEraseDoor',furniture:'toolFurniture',select:'toolSelect',erase:'toolErase',paintExit:'toolPaintExit',moveExit:'toolMoveExit',eraseExit:'toolEraseExit',paintVendor:'toolPaintVendor',eraseVendor:'toolEraseVendor',placeEntry:'toolPlaceEntry',gable:'toolGable'};
+var TOOL_IDS={paintFloor:'toolPaintFloor',eraseFloor:'toolEraseFloor',paintCollider:'toolPaintCollider',eraseCollider:'toolEraseCollider',paintDoor:'toolPaintDoor',eraseDoor:'toolEraseDoor',jailBars:'toolJailBars',jailDoor:'toolJailDoor',eraseJail:'toolEraseJail',furniture:'toolFurniture',select:'toolSelect',erase:'toolErase',paintExit:'toolPaintExit',moveExit:'toolMoveExit',eraseExit:'toolEraseExit',paintVendor:'toolPaintVendor',eraseVendor:'toolEraseVendor',placeEntry:'toolPlaceEntry',gable:'toolGable'};
 function setTool(t){
   state.tool=t;
   Object.keys(TOOL_IDS).forEach(function(k){ $(TOOL_IDS[k]).classList.toggle('active',k===t); });
@@ -1377,6 +1406,7 @@ $('applyGridBtn').addEventListener('click',function(){
   (state.interior.entryPoints||[]).forEach(function(ep){ if(ep.col>=cols||ep.row>=rows){ep.col=0;ep.row=0;} });
   state.interior.colliders=(state.interior.colliders||[]).filter(function(p){return p[0]<cols&&p[1]<rows;});
   state.interior.doorTiles=(state.interior.doorTiles||[]).filter(function(p){return p[0]<cols&&p[1]<rows;});
+  ['jailBarTiles','jailDoorTiles'].forEach(function(k){if(state.interior[k])state.interior[k]=state.interior[k].filter(function(p){return p[0]>=0&&p[1]>=0&&p[0]<cols&&p[1]<rows;});});
   drawGrid(); rebuild3D(); log('Grid '+cols+'x'+rows);
 });
 $('fillRectBtn').addEventListener('click',function(){
@@ -1389,6 +1419,7 @@ $('clearFloorBtn').addEventListener('click',function(){
   pushUndo(); state.interior.floor=[]; syncFloorSet();
   allFurnitureArrays().forEach(function(arr){ arr.length=0; });
   state.interior.doorTiles=[];
+  delete state.interior.jailBarTiles; delete state.interior.jailDoorTiles;
   (state.interior.exits||[]).forEach(function(e){e.tiles=[];e.doorwayTiles=[];});
   (state.interior.vendorZones||[]).forEach(function(v){v.tiles=[];});
   selectFurn(null); drawGrid(); rebuild3D(); log('Floor cleared.');
@@ -1773,6 +1804,16 @@ function furnGroupFor(f){
 // height above the floor once real WallBuilder brick geometry was wired in.
 
 // ─── 3D rebuild ───────────────────────────────────────────────────────────────
+var jailPreviewLoads=new Map(); // One authored asset request per key, reused on every repaint.
+function jailPreviewGroup(key){
+  var runtime=window.AuthoredFurniture;
+  var data=runtime?.peek?.(key);
+  if(data?.parts?.length&&runtime?.buildGroup)return runtime.buildGroup(data,0x8b6540);
+  if(runtime?.load&&!jailPreviewLoads.has(key)){
+    jailPreviewLoads.set(key,runtime.load(key).then(function(result){if(result?.parts?.length)rebuild3D();else log('Could not load '+key+' preview.','warn');}).catch(function(e){log('Jail preview: '+e.message,'warn');}));
+  }
+  return null;
+}
 function rebuild3D(){
   if(previewGroup){ scene3.remove(previewGroup); previewGroup.traverse(function(o){if(o.geometry)o.geometry.dispose();}); }
   furnMeshes={};
@@ -1813,10 +1854,22 @@ function rebuild3D(){
     m.position.set(p[0]+0.5,0.15,p[1]+0.5); previewGroup.add(m);
   });
 
+  InteriorDoorTiles.jailRecordsOf(interior,'jailBarTiles',floorSet).forEach(function(record){
+    var group=jailPreviewGroup('jailBars'); // Actual authored furniture, not a solid placeholder.
+    if(!group)return;
+    var o=InteriorDoorTiles.recordOrientation(floorSet,record);
+    group.position.set(record.col+.5,0,record.row+.5);group.rotation.y=-o.rotationDeg*Math.PI/180;previewGroup.add(group);
+  });
+
   // Shared grouping shows paired leaves and one outer frame in the editor too.
   var doorMat3=new THREE.MeshLambertMaterial({color:0x9a6a37,transparent:true,opacity:0.8}); // Preview door wood.
   InteriorDoorTiles.doorGroupsOf(interior,floorSet).forEach(function(record){
     var o=InteriorDoorTiles.recordOrientation(floorSet,record),width=record.tiles.length; // Pair width and inward facing match gameplay.
+    if(record.jail){
+      var gate=jailPreviewGroup('jailDoor'); // Preview the authored barred leaf and frame.
+      if(gate){var pos=InteriorDoorTiles.doorPosition(record);gate.position.set(pos.x,0,pos.z);gate.rotation.y=-o.rotationDeg*Math.PI/180;previewGroup.add(gate);}
+      return;
+    }
     var doorway=new THREE.Group(); // One frame enclosing either one or two leaves.
     function addDoorPart(w,h,d,x,y){
       var mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),doorMat3); // Lightweight editor proxy in doorway-local space.
@@ -2118,6 +2171,7 @@ function afterLoad(){
   if(!i.exits) i.exits=[];
   if(!i.colliders) i.colliders=[];
   if(!i.doorTiles) i.doorTiles=[];
+  ['jailBarTiles','jailDoorTiles'].forEach(function(field){if(i[field]!=null&&!Array.isArray(i[field])){delete i[field];log('Ignored invalid '+field+' data.','warn');}});
   if(!i.vendorZones) i.vendorZones=[];
   if(!i.entryPoints) i.entryPoints=[];
   if(!i.layouts) i.layouts=[];
@@ -2141,7 +2195,14 @@ function afterLoad(){
   state.activeExitId=null; state.activeVendorId=null; state.activeEntryId=null; state.editingLayoutId=null;
   $('exitZoneFields').classList.add('hidden'); $('vendorZoneFields').classList.add('hidden');
   $('entryPointFields').classList.add('hidden'); $('layoutFields').classList.add('hidden');
-  syncFloorSet(); selectFurn(null); drawGrid(); rebuild3D(); refreshExport(); updateUR(); renderLib();
+  syncFloorSet();
+  ['jailDoorTiles','jailBarTiles'].forEach(function(field){
+    if(!Array.isArray(i[field]))return;
+    var before=i[field].length; // Report invalid, off-floor or overlapping records instead of letting them reappear after editing.
+    i[field]=InteriorDoorTiles.jailRecordsOf(i,field,state.floorSet).map(function(p){return [p.col,p.row,p.direction];});
+    if(i[field].length!==before)log('Removed '+(before-i[field].length)+' invalid/overlapping '+field+' marker(s).','warn');
+  });
+  selectFurn(null); drawGrid(); rebuild3D(); refreshExport(); updateUR(); renderLib();
   renderExitList(); renderVendorList(); renderEntryList(); renderLayoutsPanel();
 }
 

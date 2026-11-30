@@ -9,7 +9,7 @@
     incubatorLargeFurniture: [8, 4],
     basicBedFurniture: [1, 2],
     doubleBedFurniture: [2, 2],
-    bedrollFurniture: [1, 1],
+    bedrollFurniture: [1, 2],
     benchFurniture: [2, 1],
     bookshelfFurniture: [2, 1],
     bucketFurniture: [1, 1],
@@ -168,7 +168,19 @@
       seen.add(key);
       out.push([col, row]);
     }
-    const manualCount = out.length;
+    const manualCount = out.length; // Count generated bars as added colliders in the mobile diagnostic.
+    // Static jail panels occupy full collision tiles without a per-frame mechanism.
+    if (mapData?.jailBarTiles?.length) {
+      const floor = new Set((mapData.floor || []).map(tile => tile.join(','))); // Used only for maps containing jail panels.
+      const gates = new Set((mapData.doorTiles || []).concat((mapData.exits || []).flatMap(exit => exit.tiles || [])).filter(Array.isArray).map(tile => `${Math.round(Number(tile[0]))},${Math.round(Number(tile[1]))}`));
+      for (const tile of mapData.jailDoorTiles || []) if (Array.isArray(tile) && Number.isInteger(tile[0]) && Number.isInteger(tile[1]) && ['north','south','east','west'].includes(tile[2])) gates.add(`${tile[0]},${tile[1]}`); // Do not bake a gate or exit into static collision.
+      for (const tile of mapData.jailBarTiles) {
+        const [col,row,direction] = Array.isArray(tile) ? tile : [];
+        const key = `${col},${row}`; // Shared grid collider key.
+        if (!Number.isInteger(col) || !Number.isInteger(row) || !['north','south','east','west'].includes(direction) || !floor.has(key) || gates.has(key) || seen.has(key)) continue;
+        seen.add(key); out.push([col,row]);
+      }
+    }
     for (const piece of (Array.isArray(furniture) ? furniture : [])) {
       if (!providesCollision(piece) || isDynamicMechanism(piece)) continue; // Dynamic furniture owns these exact tiles through FurniturePuzzleRuntime instead of baking permanent colliders.
       for (const [col, row] of occupiedTiles(piece, furniture)) { // Broken links regain their physical grid collider instead of creating ghost walk-through chairs.
@@ -186,8 +198,8 @@
   }
 
   function adaptEffectiveMap(mapData) {
-    if (!isBuildingInterior(mapData) || !Array.isArray(mapData.furniture) || !mapData.furniture.length) return mapData;
-    const sourceFurniture = mapData.furniture;
+    if (!isBuildingInterior(mapData) || (!mapData.furniture?.length && !mapData.jailBarTiles?.length)) return mapData;
+    const sourceFurniture = Array.isArray(mapData.furniture) ? mapData.furniture : [];
     const transformedById = new Map(); // Used to shift sourceFurnitureId-bound NPC stations by the same grid-center delta as their furniture.
     let transformedCount = 0;
     let nonCollidingCount = 0;

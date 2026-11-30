@@ -9,8 +9,8 @@
     {"id": "f_watch_chair", "itemKey": "chairSimpleFurniture", "col": 9, "row": 11, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 180},
     {"id": "f_watch_bookshelf", "itemKey": "bookshelfFurniture", "col": 7, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_lamp", "itemKey": "standingLampFurniture", "col": 12, "row": 13, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
-    {"id": "f_watch_cell_a_roll", "itemKey": "bedrollFurniture", "col": 6, "row": 5, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
-    {"id": "f_watch_cell_b_roll", "itemKey": "bedrollFurniture", "col": 12, "row": 5, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
+    {"id": "f_watch_cell_a_roll", "itemKey": "bedrollFurniture", "col": 5, "row": 4, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
+    {"id": "f_watch_cell_b_roll", "itemKey": "bedrollFurniture", "col": 14, "row": 4, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_armory_crate1", "itemKey": "crateStackFurniture", "col": 2, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_armory_crate2", "itemKey": "crateStackFurniture", "col": 2, "row": 10, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
     {"id": "f_watch_armory_chest", "itemKey": "chestFurniture", "col": 4, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
@@ -18,7 +18,12 @@
     {"id": "f_watch_table", "itemKey": "tableLongFurniture", "col": 15, "row": 9, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 90, "gridW": 1, "gridD": 4},
     {"id": "f_watch_bench", "itemKey": "benchFurniture", "col": 16, "row": 10, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1, "gridRot": 90, "gridW": 1, "gridD": 2},
     {"id": "f_watch_mess_lamp", "itemKey": "standingLampFurniture", "col": 17, "row": 13, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
-    {"id": "f_watch_entry_bench", "itemKey": "benchFurniture", "col": 8, "row": 16, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1}
+    {"id": "f_watch_entry_bench", "itemKey": "benchFurniture", "col": 8, "row": 16, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
+    {"id": "f_watch_cell_a_bucket", "itemKey": "bucketFurniture", "col": 5, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
+    {"id": "f_watch_cell_b_bucket", "itemKey": "bucketFurniture", "col": 14, "row": 3, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0, "postSX": 1, "postSY": 1, "postSZ": 1},
+    {"id": "f_watch_records", "itemKey": "bookshelfFurniture", "col": 12, "row": 9, "gridRot": 0, "gridW": 2, "gridD": 1, "rotY": 0, "postX": 0, "postY": 0, "postZ": 0},
+    {"id": "f_watch_cell_corridor_torch_w", "itemKey": "wallTorchFurniture", "col": 5, "row": 7, "gridRot": 90, "rotY": 0, "postX": -0.28, "postY": 0.3, "postZ": 0, "nonColliding": true},
+    {"id": "f_watch_cell_corridor_torch_e", "itemKey": "wallTorchFurniture", "col": 14, "row": 7, "gridRot": 270, "rotY": 0, "postX": 0.28, "postY": 0.3, "postZ": 0, "nonColliding": true}
   ],
   "floor": [
   [
@@ -38,10 +43,6 @@
     3
   ],
   [
-    9,
-    3
-  ],
-  [
     10,
     3
   ],
@@ -75,10 +76,6 @@
   ],
   [
     8,
-    4
-  ],
-  [
-    9,
     4
   ],
   [
@@ -118,10 +115,6 @@
     5
   ],
   [
-    9,
-    5
-  ],
-  [
     10,
     5
   ],
@@ -155,10 +148,6 @@
   ],
   [
     8,
-    6
-  ],
-  [
-    9,
     6
   ],
   [
@@ -868,6 +857,8 @@
     12
   ]
 ],
+  "jailBarTiles": [[5,6,"south"],[6,6,"south"],[8,6,"south"],[10,6,"south"],[11,6,"south"],[13,6,"south"],[14,6,"south"]],
+  "jailDoorTiles": [[7,6,"south"],[12,6,"south"]],
   "exits": [
     {"id": "exit_watch_front", "label": "Front Door", "tiles": [[10, 19]], "targetMap": "", "spawnCol": 0, "spawnRow": 0,
  "direction": "north",

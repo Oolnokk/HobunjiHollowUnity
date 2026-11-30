@@ -340,7 +340,9 @@
       const part = object.userData.partById?.get?.(partId), base = part?.transform;
       if (!mesh || !base) continue;
       const a = states.off, b = states.on;
-      mesh.position.set(THREE.MathUtils.lerp(a.x,b.x,t), THREE.MathUtils.lerp(a.y,b.y,t), THREE.MathUtils.lerp(a.z,b.z,t));
+      const hinge = states.yawPivot ? api.hingedPartPosition(states,t) : null; // Only opt-in moving gate parts evaluate the arc.
+      if (hinge) mesh.position.set(hinge.x,hinge.y,hinge.z);
+      else mesh.position.set(THREE.MathUtils.lerp(a.x,b.x,t), THREE.MathUtils.lerp(a.y,b.y,t), THREE.MathUtils.lerp(a.z,b.z,t));
       mesh.rotation.set(THREE.MathUtils.lerp(a.rx,b.rx,t)*DEG, THREE.MathUtils.lerp(a.ry,b.ry,t)*DEG, THREE.MathUtils.lerp(a.rz,b.rz,t)*DEG, 'XYZ');
       mesh.scale.set(
         THREE.MathUtils.lerp(a.sx,b.sx,t)/Math.max(.001,Number(base.sx)||.001),

@@ -67,7 +67,7 @@ assert.equal(Doors.orientation(floorOf(['...', '#D#', '...']), 1, 1).rotationDeg
 
 // ── Layout checks ───────────────────────────────────────────────────────────
 const FOOT = {
-  doubleBedFurniture: [2, 2], basicBedFurniture: [1, 2], bedrollFurniture: [1, 1], wardrobeFurniture: [2, 1], chestFurniture: [1, 1], nightstandFurniture: [1, 1],
+  doubleBedFurniture: [2, 2], basicBedFurniture: [1, 2], bedrollFurniture: [1, 2], wardrobeFurniture: [2, 1], chestFurniture: [1, 1], nightstandFurniture: [1, 1],
   hearthFurniture: [2, 1], benchFurniture: [2, 1], bookshelfFurniture: [2, 1], deskFurniture: [2, 1], dresserFurniture: [2, 1],
   tableLongFurniture: [4, 1], counterFurniture: [3, 1], dryingRackFurniture: [2, 1], rugFurniture: [2, 2],
 };
@@ -179,7 +179,9 @@ for (const id of [
 // Public areas are now a few legible rooms, with no intervening maze.
 for (const id of ['map_i_unumanuk_household', 'map_i_watchhouse', 'map_i_carpenters']) {
   const a = analyse(id);
-  assert.ok(a.rooms <= 3, `${id} has at most three public rooms (found ${a.rooms})`);
+  const cellRooms = id === 'map_i_watchhouse' ? new Set(['7,5','12,5'].map(tile=>a.roomOf.get(tile))) : new Set(); // Intentional jail rooms are not public rooms.
+  if(id==='map_i_watchhouse')assert.ok(cellRooms.size===2&&!cellRooms.has(undefined),'the watchhouse has two distinct cell rooms');
+  assert.ok(a.rooms-cellRooms.size <= 3, `${id} has at most three public rooms (found ${a.rooms-cellRooms.size})`);
   assert.ok(a.m.doorTiles.length <= 2, `${id} has only the doors separating its public spaces`);
 }
 assert.equal(analyse('map_i_carpenters_F2').rooms, 1, 'family hall is one simple room');
@@ -191,6 +193,76 @@ assert.equal(analyse('map_i_carpenters_F2').rooms, 1, 'family hall is one simple
   const arena = map('map_i_watchhouse_arena');
   const back = arena.exits[0];
   assert.ok(a.floor.has(`${back.spawnCol},${back.spawnRow}`), 'arena stairs return to a watchhouse floor tile');
+}
+
+// Watchhouse cells stay separate with closed gates and accessible when opened.
+{
+  const a = analyse('map_i_watchhouse');
+  const bars = Doors.jailRecordsOf(a.m, 'jailBarTiles', a.floor);
+  const gates = Doors.doorGroupsOf(a.m,a.floor).filter(record => record.jail);
+  assert.equal(bars.length,7); assert.equal(gates.length,2);
+  const conflicting={floor:[[1,1],[2,1],[3,1]],doorTiles:[[1,1]],colliders:[[2,1]],exits:[{tiles:[[3,1]],generateDoor:false}],jailDoorTiles:[[1,1,'south'],[2,1,'south'],[3,1,'south']],jailBarTiles:[[1,1,'south'],[2,1,'south'],[3,1,'south']]};
+  assert.equal(Doors.jailRecordsOf(conflicting,'jailDoorTiles').length,0,'normal doors, colliders and travel exits take precedence over invalid imported gates');
+  assert.equal(Doors.jailRecordsOf(conflicting,'jailBarTiles').length,1,'a redundant static collider is safe, but a travel exit or ordinary door must stay clear');
+  assert.ok(gates.every(record => record.tiles.length===1 && record.direction==='south'));
+  vm.runInNewContext(fs.readFileSync(path.join(root,'docs/js/interior-furniture-grid.js'),'utf8'),sandbox);
+  const merged = sandbox.window.InteriorFurnitureGrid.mergedColliders(a.m);
+  const blocked = new Set(merged.colliders.map(tile=>tile.join(',')));
+  for(const bar of bars)assert.ok(blocked.has(`${bar.col},${bar.row}`));
+  for(const gate of gates)assert.ok(!blocked.has(`${gate.col},${gate.row}`));
+  const flood = (start,closed) => {
+    const seen=new Set(), pending=[start];
+    const solids=new Set(blocked);if(closed)for(const gate of gates)solids.add(`${gate.col},${gate.row}`);
+    while(pending.length){const key=pending.pop();if(seen.has(key)||!a.floor.has(key)||solids.has(key))continue;seen.add(key);const [c,r]=key.split(',').map(Number);for(const [dc,dr] of DIRS)pending.push(`${c+dc},${r+dr}`);}
+    return seen;
+  };
+  assert.ok(!flood('7,7',true).has('7,5')&&!flood('12,7',true).has('12,5'),'closed gates seal both cells');
+  assert.ok(flood('7,7',false).has('7,5')&&flood('12,7',false).has('12,5'),'open gates admit the player');
+  assert.ok(!flood('7,5',true).has('12,5'),'solid divider separates cells');
+  const gate=readJson('docs/config/furniture-authored/jailDoor.json');
+  const bar=readJson('docs/config/furniture-authored/jailBars.json');
+  assert.ok([...gate.parts,...bar.parts].every(part=>part.materialRole==='wood'&&part.materialTexture==='carved_smooth.png'));
+  assert.ok(gate.puzzle.blocksMovement&&gate.puzzle.directInteraction);
+  for(const part of gate.parts)assert.ok(gate.puzzle.motion.parts[part.id]);
+  // The authored leaf stays rigid through the entire hinge arc, not only at OFF and ON.
+  const gateWindow = {};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'docs/js/furniture-puzzle-properties.js'),'utf8'),{window:gateWindow});
+  const api=gateWindow.FurniturePuzzleProperties, motion=api.normalizePuzzle(gate.puzzle).motion;
+  const leaf=Object.values(motion.parts).filter(states=>states.yawPivot);
+  assert.equal(leaf.length,7);
+  for(const progress of [0,.25,.5,.75,1]) {
+    const poses=leaf.map(states=>api.hingedPartPosition(states,progress));
+    for(let i=1;i<poses.length;i++)assert.ok(Math.abs(Math.hypot(poses[i].x-poses[0].x,poses[i].z-poses[0].z)-Math.hypot(leaf[i].off.x-leaf[0].off.x,leaf[i].off.z-leaf[0].off.z))<1e-9,'rigid gate does not shear');
+    if(progress===1)for(let i=0;i<poses.length;i++)assert.ok(Math.hypot(poses[i].x-leaf[i].on.x,poses[i].z-leaf[i].on.z)<1e-9);
+  }
+  assert.equal(motion.collisionOpenProgress,.9);
+  assert.equal(api.hingedPartPosition(Object.values(motion.parts).find(states=>!states.yawPivot),.5),null);
+  const invalid=JSON.parse(JSON.stringify(gate.puzzle));const key=Object.keys(invalid.motion.parts).find(k=>invalid.motion.parts[k].yawPivot);invalid.motion.parts[key].on.x+=.5;
+  assert.ok(!api.normalizePuzzle(invalid).motion.parts[key].yawPivot,'an incompatible edited endpoint falls back to interpolation');
+
+  // Independent runtime harness; actual assets, explicit gate direction, collision and teardown.
+  vm.runInNewContext(fs.readFileSync(path.join(root,'docs/js/interior-door-tiles.js'),'utf8'),{window:gateWindow,console});
+  const gateDoors=gateWindow.InteriorDoorTiles, objects=new Map(), interaction=new Map(), loads=[], cleared=[];
+  let adds=0, registrations=0;
+  gateWindow.AuthoredFurniture={peek:key=>{loads.push(key);return key==='jailDoor'?gate:key==='jailBars'?bar:null;},buildGroup:data=>({userData:{blocksMovement:true},position:{set(){}},rotation:{},data})};
+  gateWindow.FurniturePuzzleRuntime={registerMap:(id,records,byId)=>{registrations++;for(const record of records)objects.set(record.id,byId.get(record.id));},setMechanism:(id,key,open)=>{objects.get(key).userData.blocksMovement=!open;},clearMap:id=>cleared.push(id)};
+  const scene={add(){adds++;}};
+  const data={floor:[[0,1],[1,1],[2,1]],jailBarTiles:[[0,1,'east'],[1,1,'south'],[2,1,'invalid']],jailDoorTiles:[[1,1,'south'],[1,1,'south']]};
+  (async()=>{
+    await gateDoors.build({scene,mapId:'cells',mapData:data,floorSet:new Set(data.floor.map(tile=>tile.join(','))),registerInteractable:(c,r,obj)=>interaction.set(c+','+r,obj)});
+    assert.equal(adds,2,'one panel and one gate, no overlapping or invalid geometry');assert.equal(registrations,1);
+    assert.equal(gateDoors.getLightBlockers('cells',scene).length,0,'barred gates do not behave like light-blocking slabs');
+    assert.ok(gateDoors.blocksBox('cells',1.5,1.5,.1));
+    gateDoors.tick('cells',1,[[1.5,.5]],null);
+    assert.ok(gateDoors.blocksBox('cells',1.5,1.5,.1),'passing guards do not automatically open cells');
+    assert.ok(interaction.get('1,1').onAction('obj_door_toggle').ok);assert.ok(!gateDoors.blocksBox('cells',1.5,1.5,.1));
+    gateDoors.tick('cells',1,[],[1.5,1.5]);assert.ok(!gateDoors.blocksBox('cells',1.5,1.5,.1),'player is not closed on');
+    gateDoors.tick('cells',1,[],[8,8]);assert.ok(gateDoors.blocksBox('cells',1.5,1.5,.1));
+    gateDoors.discard('cells');assert.equal(cleared.length,1);
+    await gateDoors.build({scene,mapId:'bars',mapData:{floor:[[0,1]],jailBarTiles:[[0,1,'south']]},floorSet:new Set(['0,1'])});
+    assert.equal(registrations,1,'bar-only interiors never register mechanisms');
+    assert.ok(!loads.includes('woodenDoor'),'jail-only maps do not load ordinary door assets');
+  })().catch(error=>{console.error(error);process.exitCode=1;});
 }
 
 // ── Beds, bedrolls, wardrobes and schedules ─────────────────────────────────
