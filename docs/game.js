@@ -7036,6 +7036,7 @@
         // the interior PNG plane, not the prism's spatial orientation or the
         // movement/targeting logic that drives aimAngle.
         if (headtakerOwnsFacing) { /* Skyfall/grapple already authored groupRot parallel to the target portrait, including its 15-degree forward lean. */ }
+        else if (c._enemyDodge?.animal) c.groupRot = rawTargetRotY; // Turn the body into the committed headward roll before pitching it.
         else if (kickPoseHeld) c.groupRot = rawTargetRotY; // Finish the 180° turn at impact rather than leaving the render rig slowly rotating through the held pose.
         else c.groupRot += angleDiff(rawTargetRotY, c.groupRot) * Math.min(1, dt * 10);
         grp.rotation.y = c.groupRot;
@@ -7060,6 +7061,8 @@
         const shoulderPetBypassesPlaneDeadzone = c.stableRole === 'shoulderPet';
         if (headtakerOwnsFacing) {
           c.pngRot = c.groupRot; // Portrait, legs, and hands stay in the grapple frame even while the victim turns or moves.
+        } else if (c._enemyDodge?.animal) {
+          c.pngRot = c.groupRot; // Keep the side plane aligned to the physical roll axis during the somersault.
         } else if (kickPoseHeld) {
           // Preserve the same camera-facing PNG orientation across the full kick hold. Camera deadzone easing must not keep turning a supposedly frozen silhouette.
         } else if (shoulderPetBypassesPlaneDeadzone) {
@@ -7793,7 +7796,7 @@
             clearCreatureStage(c);
             if (c.isBandit) {
               c._banditAction?.cancel(); c._banditAction = null; c.telegraphState = null; c._banditComboIndex = 0; window.BanditCombat?.cancelLunge?.(c);
-              window.EnemyDodge?.cancel?.(c); // Dodge only advances inside chase AI; leaving chase mid-roll otherwise froze the avatar tilted.
+              if (!c._enemyDodge && !c._enemyDodgePending) window.EnemyDodge?.cancel?.(c); // Committed dodges are advanced by the shared movement branch below even after leaving chase.
               // Defer the noncombat neck reset until movement has been resolved.
               // Resetting here and then reaiming later cancels the carrot every frame.
             }
@@ -7803,7 +7806,13 @@
           window.ResourceSystem?.beginMovementFrame?.(c);
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
           let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
-          if (c._knockbackLedgeFall) {
+          // Humanoids retain their ordinary chase wrapper; all other ground actors and staggered humanoids share this early dodge seam.
+          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (c._enemyDodge || c._enemyDodgePending));
+          const dodgeResult = earlyDodge && !c._knockbackLedgeFall && !jugEscape && !(c.combatTutorialTarget && !c.combatTutorialHostile)
+            ? window.EnemyDodge?.update?.(c, entityDt, targetPlayer, !c._animalSleeping && (!c.isBandit || c.state === 'chase' || c.state === 'patrol-chase')) : null;
+          if (dodgeResult?.handled) {
+            moving = dodgeResult.moving; aimAngle = dodgeResult.aimAngle;
+          } else if (c._knockbackLedgeFall) {
             advanceKnockbackLedgeFall(c, entityDt);
           } else if (c.prone) {
             // The dedicated throw channel survives the general prone-motion
@@ -10690,7 +10699,9 @@
         // dodge input routed to the same in-place recovery arc so an input on
         // the exact eligible frame never starts an ordinary moving dodge.
         if (player.prone) return beginSomersaultRecovery();
-        if (player.dodging || player.dodgeCooldownT > 0) return false;
+        if (player._knockbackLedgeFall || player._knockbackLedgeAir || window.ResourceSystem?.hasTimedDebuff?.(player, 'knockdown')) return false;
+        const escapingStagger = window.Combat?.isStaggered?.(player) === true; // A stagger escape bypasses only the ordinary cooldown.
+        if (player.dodging || (!escapingStagger && player.dodgeCooldownT > 0)) return false;
         let dirX, dirY;
         if (player.inputStrength > 0.001) {
           dirX = player.inputX;
@@ -10710,6 +10721,7 @@
         player._grappleEscapeDodgePaid = !!(dodgeSpendResult
           ? Number(dodgeSpendResult.excess) <= 0
           : normalDodgeStaminaBefore >= DODGE_STAMINA_COST); // Ordinary exhausted rolls still animate; only fully funded rolls break a lethal grab.
+        window.Combat?.escapeStaggerByDodge?.(player);
         window.KnockbackCollisionImpact?.coolBurningOnDodge?.(player);
         player.dodging = true;
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
@@ -10771,6 +10783,7 @@
         if (window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()) return; // Rope traversal outranks climb/door context while attached.
         if (window.ClimbSystem?.cliffDodge?.()) return; // On a cliff face or ledge, Dodge is a projectile-dodging sidestep and never lets go; leaving the rock is the Jump action.
         if (player.climbing || player.dodging) return;
+        if (!player.prone && window.Combat?.isStaggered?.(player)) { performDodge(); return; } // Stagger escape outranks a nearby door/exit.
         if (_pendingSpotTransition) { startSceneTransition(() => performTravel(_pendingSpotTransition)); return; }
         performDodge();
       }

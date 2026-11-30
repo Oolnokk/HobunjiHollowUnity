@@ -646,7 +646,7 @@
         enemyCombatants += 1;
       }
       if (entity.isBandit) window.BanditCombat?.setCombatExpression?.(entity, inCombat); // Bandit/Minion/Lich humanoids share this synchronous frown/resting portrait swap.
-      if (!afterimagesEnabled || !entity.isBandit || entity.health <= 0 || !entity.avatarRef?.group) continue; // Frown processing remains active even with ghosts off.
+      if (!afterimagesEnabled || entity.health <= 0 || !entity.avatarRef?.group || (!entity.isBandit && !entity.dodging && !enemyAfterimageMotion.has(entity))) continue; // Frown processing remains active even with ghosts off.
 
       let motion = enemyAfterimageMotion.get(entity);
       if (!motion) {

@@ -68,7 +68,9 @@
     return entity.outfitArmorStats;
   }
 
+  const UNARMORED_DODGE = Object.freeze({ weightUnits: 0, dodgeEfficacy: 1, combatMoveMul: 1, damageTakenMul: 1, footingTakenMul: 1 }); // Animals never enter humanoid outfit profiling.
   function armorStats(entity) {
+    if (!entity?.isBandit && !entity?.isTribeHunter) return UNARMORED_DODGE;
     return window.ClothingWeavingSystem?.armorStatsForEntity?.(entity)
       || entity?.outfitArmorStats
       || profileOutfit(entity);
@@ -121,7 +123,13 @@
     return best && best.clearDistance >= Math.min(deps.TILE * 0.18, travelPx * 0.35) ? best : null;
   }
 
+  function blockedDodge(entity) {
+    return !entity || entity.health <= 0 || entity.prone || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
+  }
+
   function beginDodge(entity, threat) {
+    entity._enemyDodgePending = null; // A rejected pending reaction cannot retry every frame.
+    if (blockedDodge(entity)) return false;
     const direction = chooseDodgeDirection(entity, threat); // Chosen immediately before movement so current obstructions are authoritative.
     if (!direction) {
       lastEvent = { at: Date.now(), enemy: entity.id, threat: threat.source, result: 'blocked' };
@@ -129,6 +137,7 @@
     }
     const efficacy = Math.max(0, Number(armorStats(entity)?.dodgeEfficacy) || 1); // Outfit weight shortens travel and invulnerability together.
     const durationS = tuning.durationS * efficacy; // Remaining movement time consumed by updateActiveDodge.
+    window.Combat?.escapeStaggerByDodge?.(entity);
     window.ResourceSystem?.spendStamina?.(entity, tuning.staminaCost, 'enemy dodge');
     window.KnockbackCollisionImpact?.coolBurningOnDodge?.(entity);
     entity.dodging = true;
@@ -137,7 +146,10 @@
     entity.dodgeDirY = direction.y;
     entity.invulnUntil = performance.now() + tuning.iframeMs * efficacy;
     entity._enemyDodgeCooldownT = tuning.cooldownS;
-    entity._enemyDodge = { threatId: threat.id, durationS, remainingS: durationS, spinSign: direction.sign || 1, source: threat.source };
+    const animal = !entity.isBandit && !entity.isTribeHunter; // Animal side-plane rolls pitch headward instead of using humanoid bank.
+    const heading = Math.atan2(direction.y, direction.x); // Actual committed movement bearing.
+    if (animal) entity.facing = heading;
+    entity._enemyDodge = { threatId: threat.id, durationS, remainingS: durationS, spinSign: direction.sign || 1, source: threat.source, animal, heading };
     window.FeyIllusions?.onDodgeStarted?.(entity); // Apply the complete panic distance multiplier before the first real NPC dodge sweep.
     entity._enemyDodgePending = null;
     window.CombatVocalizations?.playDodge?.(entity);
@@ -154,8 +166,9 @@
     entity.dodgeT = 0;
     entity.vx = 0;
     entity.vy = 0;
+    const animal = entity._enemyDodge?.animal; // Reset only the axis owned by this roll.
     entity._enemyDodge = null;
-    if (entity.avatarRef?.group?.rotation) entity.avatarRef.group.rotation.z = 0;
+    if (entity.avatarRef?.group?.rotation) entity.avatarRef.group.rotation[animal ? 'x' : 'z'] = 0;
   }
 
   // Drops an in-flight or pending dodge when the bandit leaves chase or dies,
@@ -169,6 +182,7 @@
   function updateActiveDodge(entity, dt, targetPlayer) {
     const state = entity._enemyDodge;
     if (!state) return null;
+    if (blockedDodge(entity)) { finishDodge(entity); return null; }
     const travelDt = Math.min(Math.max(0, dt), state.remainingS); // Never travel or incur wind costs after the committed dodge duration expires.
     state.remainingS = Math.max(0, state.remainingS - travelDt);
     entity.dodgeT = state.remainingS;
@@ -189,7 +203,7 @@
     if (entity.prone) { finishDodge(entity); return { handled: true, moving: false, aimAngle: entity.facing || 0 }; }
     deps.tickCreatureFootsteps?.(entity, stepPx);
     const progress = state.durationS > 0 ? 1 - state.remainingS / state.durationS : 1; // Full-body roll progress for the readable dodge animation.
-    if (entity.avatarRef?.group?.rotation) entity.avatarRef.group.rotation.z = progress * Math.PI * 2 * state.spinSign;
+    if (entity.avatarRef?.group?.rotation) entity.avatarRef.group.rotation[state.animal ? 'x' : 'z'] = progress * Math.PI * 2 * (state.animal ? 1 : state.spinSign);
     if ((swept.blockedX || swept.blockedY) && window.FeyIllusions?.isPanickedRolling?.(entity)) {
       const collision = window.Combat?.deps?.describeFeyDodgeCollision?.(entity, swept, deps.TILE * 0.32, entity.dodgeDirX, entity.dodgeDirY) || {};
       window.FeyIllusions?.onDodgeBlocked?.(entity, {
@@ -197,14 +211,24 @@
       }); // Only actual blocked swept movement triggers the same material-specific KnockbackCollisionImpact as player rolls.
     }
     if (state.remainingS <= 0 || stepPx < 0.01) finishDodge(entity);
-    return { handled: true, moving: !!entity._enemyDodge, aimAngle: Math.atan2(targetPlayer.y - entity.y, targetPlayer.x - entity.x) };
+    return { handled: true, moving: !!entity._enemyDodge, aimAngle: state.animal ? state.heading : Math.atan2(targetPlayer.y - entity.y, targetPlayer.x - entity.x) };
   }
 
-  function maybeReact(entity, dt, targetPlayer) {
+  function maybeReact(entity, dt, targetPlayer, allowThreat = true) {
+    if (!deps || blockedDodge(entity)) { cancel(entity); return null; }
     entity._enemyDodgeCooldownT = Math.max(0, (Number(entity._enemyDodgeCooldownT) || 0) - dt);
     const active = updateActiveDodge(entity, dt, targetPlayer);
     if (active) return active;
 
+    const stagger = window.Combat?.isStaggered?.(entity) === true; // A new stagger may be escaped even while ordinary dodge cooldown is active.
+    if (stagger && entity._lastDodgeStagger !== entity.staggered) {
+      entity._lastDodgeStagger = entity.staggered; // One decision per hit, not one random roll per frame.
+      const chance = dodgeChance(entity);
+      if (targetPlayer && (deps.rnd?.() ?? Math.random()) < chance) {
+        const threat = { id: -(++stagedThreatSerial), attacker: targetPlayer, source: 'stagger-escape' };
+        if (beginDodge(entity, threat)) return { handled: true, moving: true, aimAngle: entity.facing || 0 };
+      }
+    }
     const pending = entity._enemyDodgePending; // A short committed delay makes the response readable instead of instantaneous.
     if (pending) {
       pending.remainingS = Math.max(0, pending.remainingS - dt);
@@ -212,7 +236,7 @@
       return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
     }
 
-    if (entity._enemyDodgeCooldownT > 0 || entity.prone || entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0) return null;
+    if (!allowThreat || stagger || entity._enemyDodgeCooldownT > 0 || entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0 || window.Combat?.animalAttacks?.isBusy?.(entity) || window.Combat?.telegraph?.isBusy?.(entity)) return null;
     const threat = window.Combat?.currentPlayerMeleeThreat?.(); // Shared player windup metadata; absent outside a real authored melee attack.
     if (!threat || threat.id === entity._enemyDodgeLastThreatId) return null;
     const status = threatStatus(entity, threat); // Range+cone gate prevents off-axis or distant enemies reacting psychically.
@@ -237,10 +261,10 @@
     return clamp01(tuning.chanceByRank[entity?.banditRank] ?? tuning.chanceByRank.grunt);
   }
   function stageDodge(entity, attacker, timeToImpactS) {
-    if (!entity || !attacker || !deps || entity.health <= 0 || entity.tzatzulCapturedBy) return false; // Staged NPC duels cannot queue a fresh airborne escape roll.
+    if (!attacker || !deps || blockedDodge(entity)) return false; // Staged NPC duels cannot queue a fresh airborne escape roll.
     if (entity.state !== 'chase') return false; // A pending reaction only advances inside the chase AI; outside it, it would fire late.
     if (entity._enemyDodge || entity._enemyDodgePending || (Number(entity._enemyDodgeCooldownT) || 0) > 0) return false;
-    if (entity.prone || entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0) return false;
+    if (entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0 || window.Combat?.animalAttacks?.isBusy?.(entity) || window.Combat?.telegraph?.isBusy?.(entity)) return false;
     // Negative ids never collide with player threat ids and still vary the dodge side.
     const threat = { id: -(++stagedThreatSerial), attacker, source: 'npc-duel', timeToImpactS: Math.max(0, Number(timeToImpactS) || 0) };
     const delayS = Math.min(tuning.reactionDelayS, threat.timeToImpactS * 0.45);
@@ -282,7 +306,7 @@
   };
 
   function debugSnapshot() {
-    const enemies = deps?.hostileObjects ? [...deps.hostileObjects].filter(entity => entity?.isBandit).map(entity => ({
+    const enemies = deps?.hostileObjects ? [...deps.hostileObjects].filter(entity => entity?.isBandit || entity?._enemyDodge || entity?._enemyDodgeLastThreatId || entity?._lastDodgeStagger).map(entity => ({
       id: entity.id,
       rank: entity.banditRank,
       weightUnits: armorStats(entity).weightUnits,
@@ -294,6 +318,6 @@
     return { version: VERSION, ready: !!deps, tuning: { ...tuning, chanceByRank: { ...tuning.chanceByRank } }, dodgeCount, lastEvent, enemies };
   }
 
-  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, stageDodge });
+  window.EnemyDodge = Object.freeze({ version: VERSION, applyConfig, profileOutfit, armorStats, combatMoveMultiplier, threatStatus, cancel, debugSnapshot, dodgeChance, stageDodge, update: maybeReact });
   window.__enemyDodgeDebug = debugSnapshot;
 })();
