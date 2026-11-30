@@ -296,13 +296,27 @@
 
   function currentPlayerRunningSpeedPxS() {
     const computed = Number(window.CompanionMovementSpeed?.playerRunningSpeed?.(deps?.player)); // Uses the same live terrain/buff/footing target-speed formula as on-foot locomotion, even while riding.
-    return Number.isFinite(computed) && computed >= 0 ? computed : Math.max(0, Number(deps?.MOVE_SPEED) || 0) * (window.ResourceSystem?.movementMultiplier?.(deps?.player, 'walk') ?? 1); // Isolated preview fixtures can still ride before the companion service initializes.
+    if (Number.isFinite(computed) && computed >= 0) return computed;
+    // Isolated previews/early boot must also inherit live speed effects; Combat's public getter already includes rider resource mobility.
+    const combat = window.Combat?.getMovementSpeedMul;
+    const riderMobility = typeof combat === 'function' ? combat.call(window.Combat) : (window.ResourceSystem?.movementMultiplier?.(deps?.player, 'walk') ?? 1);
+    const potion = window.AlchemySystem?.getSpeedMul?.() ?? window.AlchemySystem?.getMovementSpeedMultiplier?.() ?? deps?.getAlchemySpeedMul?.() ?? 1;
+    return Math.max(0, Number(deps?.MOVE_SPEED) || 0) * riderMobility * potion
+      * (window.CookingSystem?.getSpeedMultiplier?.() ?? 1)
+      * (window.FestivalSystem?.blessingMultiplier?.('speed') ?? 1)
+      * (window.PerceptionMode?.speedMultiplier?.() ?? 1)
+      * (window.RangedWeapons?.movementSpeedMultiplier?.(deps?.player) ?? 1)
+      * (deps?.getDevGlobalSpeedMul?.() ?? 1);
   }
 
   function mountedTopSpeedPxS() {
     const training = Number(mountedTrainingModifiers().baseSpeed); // Fleet Stride applies once outside the animal's shared species definition.
     const carrierMobility = window.ResourceSystem?.movementMultiplier?.(mountRideEntity, 'walk') ?? 1; // Rider mobility already lives in playerRunningSpeed; the animal has its own independent resources.
     return currentPlayerRunningSpeedPxS() * MOUNT_PLAYER_RUN_RATIO * carrierMobility * (Number.isFinite(training) && training > 0 ? training : 1);
+  }
+
+  function mountedWheatPeakSpeedPxS(topSpeed = mountedTopSpeedPxS()) {
+    return topSpeed * BOOST_SPEED_RATIO; // Wheat multiplies the CURRENT player-buffed and trained cruising cap, never a static species speed.
   }
 
   function mountedMeleeStaminaMultiplier() {
@@ -1060,7 +1074,7 @@
     m.areaRows = deps.getActiveRows();
     m.areaId = deps.getCurrentArea();
     m.x = deps.player.x; m.y = deps.player.y;
-    clearMountHop(m, false); // Area transitions cancel flight without restoring coordinates in the old map.
+    m._mountHop = null; m._banditLungeHopCurrent = 0; // Relocation owns the new area's coordinates; do not settle back into the old map.
     mountRockScanS = 0;
     m.vx = 0; m.vy = 0;
     window.AudioSystem?.resetCreatureGait?.(m);
@@ -1177,8 +1191,9 @@
     const startGroundY = vaultGroundAt(m.x, m.y, Number.isFinite(m._mountedTownSurfaceY) && m.areaId === 'town'
       ? m._mountedTownSurfaceY + VAULT_LAND_TOLERANCE : Infinity);
     if (!Number.isFinite(startGroundY)) return null;
-    const topSpeed = mountedTopSpeedPxS(); // A spent wheat does not magically grant momentum before the carrier has accelerated.
-    const speedRatio = topSpeed > 1e-6 ? Math.max(0, mountCurrentSpeedPxS / topSpeed) : 0;
+    const topSpeed = mountedTopSpeedPxS(); // Live cap includes food, alchemy, resting and resource effects exactly once.
+    const nominalCruise = Math.max(1, (Number(deps.MOVE_SPEED) || topSpeed / MOUNT_PLAYER_RUN_RATIO) * MOUNT_PLAYER_RUN_RATIO); // Fixed ordinary unbuffed reference: a buff cannot normalize away real extra momentum or create extra reach when it expires.
+    const speedRatio = Math.max(0, mountCurrentSpeedPxS / nominalCruise); // Earned absolute speed drives vault distance, not wheat count or current target speed.
     const excess = Math.max(0, speedRatio - 1);
     const rangeTiles = Math.min(VAULT_MAX_TILES, 1.1 + (VAULT_BASE_TILES - 1.1) * Math.min(1, speedRatio) + VAULT_EXTRA_TILES_PER_SPEED_RATIO * excess);
     const basePx = rangeTiles * deps.TILE;
@@ -1207,7 +1222,7 @@
         duration: Math.min(1.4, 0.47 + Math.min(0.26, excess * 0.16) + Math.min(0.6, Math.max(0, -rise) * 0.12)),
         arc: Math.max(0.12, riseBudget - Math.max(0, rise) * 0.5),
         safeX: m.x, safeY: m.y, safeGroundY: startGroundY,
-        takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, blocked: false, falling: false, fallSpeed: 0,
+        takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, blocked: false, falling: false, fallSpeed: 0,
       }; // All launch geometry and speed are frozen once, like a committed attack lunge.
       const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2), Math.ceil((Math.abs(rise) + plan.arc * 4) / VAULT_STEP_TILES));
       let clear = true;
@@ -1231,7 +1246,7 @@
     mountAngle = m.facing = plan.yaw; // Turn the carrier forward into the committed camera bearing, never strafe along its old heading.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
-    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, blocked: false }; // Copyable mobile diagnostics.
+    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, blocked: false }; // Copyable mobile diagnostics.
     window.GroundObstacleAvoidance?.reset('mounted');
     return true;
   }
@@ -1434,9 +1449,9 @@
     const stepStartX = m.x, stepStartY = m.y;
     ridingDebug.orbitActive = false; // Reset the frame's steering diagnostic even when manual braking bypasses target pursuit.
     const boosting = mountBoostS > 0;
-    const desiredSpeed = topSpeed * Math.max(boosting ? BOOST_SPEED_RATIO : CRUISE_SPEED_RATIO,
-      mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0,
-      mountedWindupMultiplier); // Windup accelerates the real collision-tested carrier; Strike inherits only momentum already earned.
+    const desiredSpeed = Math.max(boosting ? mountedWheatPeakSpeedPxS(topSpeed) : topSpeed * CRUISE_SPEED_RATIO,
+      topSpeed * (mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0),
+      topSpeed * mountedWindupMultiplier); // Windup accelerates the real collision-tested carrier; Strike inherits only momentum already earned.
     // Backward reins brake only when substantially opposed to the current heading.
     // Releasing controls does not stop the mount: it continues along its heading.
     const braking = inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72;
@@ -1559,7 +1574,8 @@
     get renderSync() { return { ...mountRenderSync }; },
     get footstepDebug() { return { ...mountFootstepDebug }; },
     mountedTopSpeedPxS,
-    get ridingDebug() { return { ...ridingDebug, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted', jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
+    mountedWheatPeakSpeedPxS,
+    get ridingDebug() { return { ...ridingDebug, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted', jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
     accelerateMount, jumpMount,
     beginMountedCombatBurst, setMountedCombatWindupBoost, clearMountedCombatWindupBoost, mountedMeleeDamageMultiplier, mountedMeleeStaminaMultiplier,
   };
