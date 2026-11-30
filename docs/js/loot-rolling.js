@@ -60,7 +60,18 @@
     const weaponType = context.damageType || (entity && !entity.isHarlyaoLich ? deps?.weaponDamageTypeForTool?.(entity.def?.weaponKey) || entity.def?.attackTag : null); // Reuse the canonical tool definition lookup, with the combat definition as a fallback.
     const type = ['sharp', 'blunt'].includes(weaponType) ? weaponType : random() < 0.5 ? 'sharp' : 'blunt'; // Containers and non-weapon creatures can supply either damage type.
     const options = config.effects?.[rank]?.[type] || []; // No cross-pool fallback: a source never silently awards another activity's exclusive effect.
-    const effectId = options[Math.min(options.length - 1, Math.floor(random() * options.length))]; // One concrete effect+rank+damage-type item, never a generic random-unlock scroll.
+    const bias = config.effectBiasBySource?.[context.sourcePoolId]; // Optional source-specific access to an existing registered lesson without changing its canonical pool.
+    const effectRoll = random(); // Reuse the existing effect draw so seeded rolls and other loot remain stable.
+    let effectId;
+    if (bias?.type === type && bias.ranks?.includes(rank) && bias.effectId && Number(bias.chance) > 0) {
+      const chance = Math.min(1, Number(bias.chance)); // Used to split the effect draw between the favored lesson and the ordinary options.
+      const others = options.filter(id => id !== bias.effectId); // Keep every other lesson at equal weight within the remaining probability.
+      effectId = effectRoll >= 1 - chance || !others.length
+        ? bias.effectId
+        : others[Math.min(others.length - 1, Math.floor(effectRoll / (1 - chance) * others.length))];
+    } else {
+      effectId = options[Math.min(options.length - 1, Math.floor(effectRoll * options.length))];
+    } // One concrete effect+rank+damage-type item, never a generic random-unlock scroll.
     if (!effectId) { lastMasteryRoll = { poolId, rank, type, error: 'Empty authored mastery pool' }; return {}; }
     const key = window.CombatProgression?.itemKey?.(type, rank, effectId, config.form); // Ordinary inventory persistence stores all lesson metadata in the stable item key.
     lastMasteryRoll = { poolId, rank, type, effectId, theme: config.theme || null, key, dropped: !!key };
