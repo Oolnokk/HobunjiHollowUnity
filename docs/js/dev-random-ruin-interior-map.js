@@ -750,7 +750,7 @@
       const mayFall=block.userData?.findBlocksCanDrop===true && Number.isFinite(floorY) && face.y>floorY+.5
         && [[0,0],[-radius,-radius],[-radius,radius],[radius,-radius],[radius,radius]]
           .every(([dx,dz])=>DS.sampleSupport(x+dx,z+dz,{minY:floorY-.13,maxY:floorY+.13,pad:0}));
-      if ((!supported&&!mayFall) || DS.blockerAt(x,z,options)) {
+      if ((!supported&&!mayFall) || DS.blockerAt(x,z,options) || (block.userData?.broodStep===true&&shaftBodyBlocksAtFeet(x,z,radius,face.y))) {
         if (manual) deps.showToast?.('The stone block cannot move that way.',false);
         return false;
       }
@@ -2143,7 +2143,10 @@
         const floor=grid.floorLevelAt(col,row,level);
         const floorY=floor<0?null:grid.levelToY(floor); // Plate slabs sit on top of the voxel grid's structural floor.
         const plate=floorY==null?null:DS.samplePressurePlate?.(MAP_ID,x,z,floorY,Math.max(floorY,ruin.supportY)+MAX_STEP_HEIGHT+.02);
-        info={x,z,pit:false,support:plate||(floor<0?null:{id:`shaft:${col},${row},${floor}`,y:floorY})};
+        // A composed room's voxel floor is not the top of its real climbable brood stone.
+        // Restrict this override to the brood support scope, keeping other puzzle movement rules intact.
+        const brood=ruin.supportY>floorY+.35?DS.sampleSupport(x,z,{scope:'ruin-brood-climb',minY:floorY+.35,maxY:ruin.supportY+MAX_STEP_HEIGHT+.02,pad:.02}):null;
+        info={x,z,pit:false,support:brood||plate||(floor<0?null:{id:`shaft:${col},${row},${floor}`,y:floorY})};
       }
     }else info=positionInfo(deps.player.x,deps.player.y,ruin.levelRelativeSupport?ruin.supportY:null);
     if(grid && info.support && ruin.supportY-info.support.y>grid.cellHeight+.02){
