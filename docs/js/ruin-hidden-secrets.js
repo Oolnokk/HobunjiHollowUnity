@@ -11,7 +11,14 @@
   const hash=value=>{let h=2166136261;for(const ch of String(value))h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;};
   const unit=value=>hash(value)/4294967296; // Independent deterministic roll for each placement decision.
   const nearFloor=(getPlayerY,y)=>Math.abs(Number(getPlayerY?.())-y)<0.9;
-  function planForRoom(room,seed,theme){
+  function planForRoom(room,seed,theme,forceBrood=false){
+    // Mandatory fallback has no chest puzzle and may use smaller, flat goal rooms.
+    if(forceBrood){
+      if(!room||room.w<6||room.d<6||!(room.kind==='brazier-chamber'||room.kind==='challenge-room'&&SAFE_CHALLENGES.has(room.challenge)))return null;
+      const id=String(seed)+':'+String(room.id);
+      return {id:'secret-brood-'+room.id,roomId:String(room.id),theme:theme||'hronal',
+        corner:hash(id+':corner')%4,kind:null,trigger:null,suspension:null,tier:1,babies:1+hash(id+':babies')%3};
+    }
     if(!room||room.kind!=='challenge-room'||room.w<12||room.d<12||!SAFE_CHALLENGES.has(room.challenge))return null;
     const id=String(seed)+':'+String(room.id);
     const kindRoll=unit(id+':kind'),nestRoll=unit(id+':nest');
@@ -26,7 +33,7 @@
   }
   function create(options={}){
     const {room,seed,theme,parent,THREE,getPlayerPosition,getPlayerY,addControl,removeControl}=options;
-    const spec=planForRoom(room,seed,theme);
+    const spec=planForRoom(room,seed,theme,options.forceBrood===true);
     if(!spec||!parent||!THREE?.Group)return null;
     if(options.allowBrood===false){ // Large ruins use a bounded number of GPU-heavy individual flying rigs.
       spec.babies=0;
@@ -58,7 +65,20 @@
     }
     if(spec.kind&&chosenCorner<0)return null;
     if(chosenCorner>=0)spec.corner=chosenCorner;
-    if(spec.babies>0&&!supportedSite(spec.corner,room.w-1.2,room.d-1.2))spec.babies=0;
+    let broodCorner=-1; // Retry the entire grounded shelf footprint, not only its centre.
+    if(spec.babies>0){
+      for(let offset=0;offset<4;offset++){
+        const corner=((spec.corner^3)+offset)%4;
+        if(spec.kind&&corner===spec.corner)continue; // Do not overlap this room's optional cache.
+        const fits=[[1.2,1.2],[.14,1.2],[2.26,1.2],[1.2,.68],[1.2,1.72],[1.2,2.3]]
+          .every(([dx,dz])=>{
+            // Plinth reaches near the wall, but floor support is tested inside the visible wall clearance.
+            return supportedSite(corner,Math.max(.56,dx),dz);
+          });
+        if(fits){broodCorner=corner;break;}
+      }
+      if(broodCorner<0)spec.babies=0;
+    }
     if(!spec.kind&&!spec.babies)return null;
     const group=new THREE.Group();
     group.name='ruin-hidden-discoveries-'+room.id;parent.add(group);
@@ -314,20 +334,21 @@
     if(spec.babies){
       // A separate opposite corner shelf preserves the chest's hidden sightline and does
       // not overlap the main objective. These are real planebent flying rigs, not eggs.
-      const bx=left?room.x+room.w-1.2:room.x+1.2;
-      const bz=top?room.z+room.d-1.2:room.z+1.2;
+      const bx=(broodCorner&1)===0?room.x+1.2:room.x+room.w-1.2;
+      const bz=(broodCorner&2)===0?room.z+1.2:room.z+room.d-1.2;
+      const palette=root.SkeeriRuins?.dungeonPalette?.(spec.theme,seed)
+        ||root.SkeeriRuins?.paletteFor?.(spec.theme,String(Number(seed)>>>0)+':dungeon-skeeri'); // Shared by every size and egg in this dungeon.
       const shelf=box('secret-skeeri-grounded-plinth-'+rec.id,2.15,2.2,1.05,bx,floor+1.1,bz);
-      blocker('brood-plinth',bx,bz,2.15,1.05,()=>true); // A real solid column under the nest, not a floating slab in a narrow corner.
+      blocker('brood-plinth',bx,bz,2.15,1.05,2.2); // A real solid column under the nest, not a floating slab in a narrow corner.
       const nest=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044)
         ||box('secret-skeeri-nest-'+rec.id,1.45,.14,.85,bx,floor+2.27,bz,accent);
       if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,floor+2.19,bz);
         nest.scale.setScalar(.67);nest.userData.devRuinFootprintIgnore=true;group.add(nest);}
-      rec.nest={x:bx,z:bz,babies:spec.babies,loaded:0,shelf,nest,anim:[],elapsed:0,
+      rec.nest={x:bx,z:bz,palette,babies:spec.babies,loaded:0,shelf,nest,anim:[],elapsed:0,
         eggsRemaining:root.SkeeriLivestockRegistration?.remainingEggs?.({seed,roomId:String(room.id),count:spec.babies})??0}; // The clutch count survives ruin re-entry; it never changes the hatchling encounter.
 
       for(let i=0;i<spec.babies;i++){
         const identity=String(seed)+':'+room.id+':baby:'+i;
-        const palette=root.SkeeriRuins?.paletteFor?.(spec.theme,identity);
         Promise.resolve(root.SkeeriRuins?.createRig?.({skeeriPalette:palette})).then(rig=>{
           if(!rig?.root){return;}
           if(rec.disposed){rig.dispose?.();return;}
@@ -348,10 +369,8 @@
           +(rec.nest.eggsRemaining?' · '+rec.nest.eggsRemaining+' fertile egg'+(rec.nest.eggsRemaining===1?'':'s'):' · empty clutch'),
         onPress:()=>{
           rec.discovered=true;
-          const remaining=rec.nest.eggsRemaining; // Keeps the next egg's deterministic identity stable on re-entry.
           const result=root.SkeeriLivestockRegistration?.collectNestEgg?.({
             seed,roomId:String(room.id),count:spec.babies,theme:spec.theme,
-            identity:String(seed)+':'+room.id+':egg:'+(spec.babies-remaining),
           });
           if(result?.ok)rec.nest.eggsRemaining=result.remaining;
           options.showToast?.(result?.message||'A hidden brood of planebent Skeeri.',result?.ok===true);
@@ -411,7 +430,8 @@
       // Mobile Pixel Probe can identify texture-fallback cases without opening browser developer tools.
       chestOpened:rec.chest?.opened??null,babies:rec.babies,nestLoaded:rec.nest?.loaded||0,
       eggsRemaining:rec.nest?.eggsRemaining??0,
-      nestDiscovered:rec.discovered});
+      nestDiscovered:rec.discovered,nestPosition:rec.nest?{x:rec.nest.x,y:floor+2.2,z:rec.nest.z}:null,
+      nestPalette:rec.nest?.palette||null,guaranteedBrood:options.forceBrood===true});
     group.userData.ruinSecretSnapshot=rec.snapshot; // Pixel Probe resolves any clicked secret prop back to this room.
     rec.dispose=()=>{
       if(rec.disposed)return;rec.disposed=true;

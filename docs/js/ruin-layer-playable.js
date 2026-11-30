@@ -132,6 +132,7 @@
     const states=[],gridScopes=[],added=new Set(),surfaces=[]; // Runtime gate/puzzle records, registered voxel scopes, map floor keys and terrain rectangles.
     const ownedControls=new Set(); // Every wing brazier, fire-source and authored puzzle control is released on reroll or failed setup.
     const secrets=[]; // Optional per-room caches and Skeeri shelves; never count toward mandatory wing progression.
+    const broodCandidates=[]; // Grounded wing rooms retained only during generation for the mandatory fallback.
     function addControl(control){ruin.controls.push(control);ownedControls.add(control);}
     function removeControl(control){
       const i=ruin.controls.indexOf(control);if(i>=0)ruin.controls.splice(i,1);
@@ -474,6 +475,7 @@
             setGate(challenge,true,true); // Locked until this stage solves; afterward proximity controls it.
           }
           record.challenges.push(challenge);
+          broodCandidates.push({room,parent:activeRoot});
           if(secrets.length<6){ // Optional rewards have a bounded per-ruin footprint; even dense five-floor layouts stay mobile-safe.
             const secret=root.RuinHiddenSecrets?.create?.({room,seed:ruin.seed??plan.options?.seed??0,
               theme:ruin.theme,ruinTier:ruin.tier??plan.options?.tier,THREE,parent:activeRoot,DynamicSurfaces:DS,
@@ -484,6 +486,7 @@
           }
         }
         const goal=wing.rooms[wing.rooms.length-1],bx=goal.x+goal.w/2,bz=goal.z+goal.d/2;
+        broodCandidates.push({room:goal,parent:activeRoot});
         // The sanctum's stone-bowl brazier, bigger, burning in the lich's colour (the same
         // colour as the named-lich wall glow). Falls back to the plain cylinder if the
         // sanctum module is unavailable.
@@ -549,6 +552,25 @@
       }
       rec.cols=cols;rec.rows=rows;rec.mapData.cols=cols;rec.mapData.rows=rows;
       ruin.cols=cols;ruin.rows=rows;
+      // Preserve existing optional cache and brood rolls. If none yielded a brood,
+      // mount a standalone one in a real supported corner, preferring puzzle rooms.
+      if(root.RuinHiddenSecrets?.create&&!secrets.some(entry=>entry.babies>0)){
+        const occupied=new Set(secrets.map(entry=>entry.roomId)); // Never stack a new cache or nest on an existing secret.
+        const candidates=broodCandidates.filter(entry=>!occupied.has(String(entry.room.id)))
+          .sort((a,b)=>Number(a.room.kind==='brazier-chamber')-Number(b.room.kind==='brazier-chamber'));
+        for(const {room,parent} of candidates){
+          const brood=root.RuinHiddenSecrets.create({room,parent,forceBrood:true,
+            seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,
+            ruinTier:ruin.tier??plan.options?.tier,THREE,DynamicSurfaces:DS,
+            mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
+            addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange});
+          if(brood?.babies>0){secrets.push(brood);break;}
+        }
+        // A malformed physical map must not strand the player inside a failed scene transition.
+        if(!secrets.some(entry=>entry.babies>0))
+          root.__farmLog?.('[ruin-secrets] Mandatory Skeeri brood has no supported room corner.','warn');
+      }
+      broodCandidates.length=0;
       // The flat projection intentionally stays open even where a floor
       // above or below has a closed stone gate. CellGrid3D is the authority
       // for every individual story's passage blockers.
@@ -611,6 +633,7 @@
       challengesSolved:states.reduce((n,r)=>n+r.solved,0),
       challengesTotal:states.reduce((n,r)=>n+r.challenges.length,0),
       challengeKinds:states.flatMap(r=>r.challenges.map(c=>c.kind)),
+      skeeriBroods:secrets.filter(secret=>secret.babies>0).length, // Zero identifies a failed mandatory placement in mobile diagnostics.
       hiddenDiscoveries:secrets.map(secret=>secret.snapshot()), // Mobile debug includes each secret's activation and chest state.
       projectileTargetsLinked:states.reduce((n,r)=>n+r.challenges.filter(c=>c.linked).length,0),
       floorlessCells:states.reduce((n,r)=>n+r.voidCells,0),

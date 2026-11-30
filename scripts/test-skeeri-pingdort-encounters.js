@@ -294,6 +294,8 @@ async function check(){
     && w.SkeeriRuins.BODY_GROUPS.kanthic.includes(b.actor.skeeriPalette.body)),
     'all three bombers inherit stable natural Kanthic body palettes');
   assert.equal(ruin.hatches.length,5);assert.equal(ruin.bombers.length,3);
+  assert.deepEqual(ruin.palette,w.SkeeriRuins.dungeonPalette('kanthic',11));
+  assert(ruin.bombers.every(b=>b.actor.skeeriPalette===ruin.palette));
   { const eyes=w.SkeeriRuins.eyeLights(); assert.ok(eyes.length>=3,'every live ruin Skeeri contributes an eye light to the darkness overlay');
     for(const l of eyes){assert.ok(Number.isFinite(l.x)&&Number.isFinite(l.y)&&Number.isFinite(l.z)&&l.radius>0&&l.strength>0&&l.active===true&&l.color.length===3&&l.color.every(Number.isFinite),'finite light record in the lich eye colour');assert.equal(l.floorY,undefined,'eye lights are visible from other stories');} }
   const firstBomber=ruin.bombers[0].actor; // A zero-height flight must not project its glow onto the top-story nest.

@@ -94,6 +94,9 @@
       bodyDyeId:body?.id||null,patternDyeId:pattern?.id||null,eyeDyeId:eye?.id||null}; // Mobile diagnostics expose the exact three independently selected colors.
   }
 
+  function dungeonPalette(theme,seed){
+    return Object.freeze(paletteFor(theme,String(Number(seed)>>>0)+':dungeon-skeeri'));
+  } // One deterministic color family for every size, nest and egg in the same ruin.
   const COAT_SHADE_REFERENCE=191; // Measured dominant RGB (153,191,153) in the three authored poses.
   function isGreenCoat(r,g,b) {
     // The source contains two green pigments, including very dark antialiased shadows.
@@ -398,7 +401,7 @@
     actor.areaId=session.mapId;
     actor.senseRangeTiles=Math.max(30,session.shaftRadius*2.5); // Sense mode reveals ruin Skeeri (the bomber roosts high in the dark) across the whole shaft.
     actor.isRuinSkeeri=true; // Ground-AI arbitration can distinguish this intentional aerial movement.
-    actor.skeeriPalette=Object.freeze(paletteFor(session.theme,session.seed+':'+index)); // Per-instance palette from the actual lich hue family; never mutate the species or shared assets.
+    actor.skeeriPalette=session.palette; // Sizes remain distinct species; body, fur markings and eyes share the immutable dungeon palette.
     actor.skeeriFlightPose=size==='large'?'perched':'flap'; // Hatch exits are airborne hover points, not solid perches.
     const perch=window.PerchSupport?.point?.('skeeri:'+session.seed+':'+index,x*unit,z*unit,y);
     if(!perch || !window.PerchSupport.attach(actor,perch)){
@@ -495,6 +498,7 @@
     const session={mapId:rec.mapData?.id||MAP_ID,scene:rec.scene,seed:Number(seed)>>>0,
       getPlayerY,theme:traditionOf(options.theme),hatches:[],actors:new Set(),roots:[],materials:new Set(),disposed:false,
       shaftRadius,nestSetback,nest:{x:anchor.x,z:anchor.z-nestSetback,y:top.y+nestRise},bombers:[],lastSignal:0}; // All actor, hatch, nest and payload lifetime stays inside one generated map.
+    session.palette=dungeonPalette(session.theme,session.seed); // Compute once per dungeon, never per encounter or frame.
     session.hatchMaterial=window.ProceduralFurniture?.makePartMaterial?.({
       materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#6d6259',
     }) || new THREE.MeshBasicMaterial({color:0x6d6259});
@@ -741,11 +745,11 @@
   }
   const EMPTY_LIGHTS=Object.freeze([]);
   function debugSnapshot() {
-    return {...snapshot,active:!!owner,theme:owner?.theme||null,hatches:owner?.hatches.map(h=>({
+    return {...snapshot,active:!!owner,theme:owner?.theme||null,palette:owner?.palette||null,hatches:owner?.hatches.map(h=>({
       id:h.id,size:h.size,trigger:h.trigger,opened:h.opened,spawned:h.spawned}))||[],
     actors:[...(owner?.actors||[])].map(s=>({id:s.id,size:s.size,phase:s.phase,
       health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette}))};
   }
-  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,separateEyeMarker,register,init,prewarm,createRig,createReadyRig,mount,update,
+  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,register,init,prewarm,createRig,createReadyRig,mount,update,
     activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,get active(){return owner;}});
 })();

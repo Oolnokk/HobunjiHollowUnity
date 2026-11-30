@@ -102,6 +102,19 @@ const rigUpdates=[]; // Each baby must receive the actual rig's folded-wing hatc
 global.DevRandomRuinInteractions={activeCamera:()=>({getWorldPosition(){}})};
 global.SkeeriRuins={paletteFor:theme=>({theme}),createRig:async()=>({root:new Group(),update:(_camera,pose)=>rigUpdates.push(pose),dispose(){this.disposed=true;}})};
 const controls=new Set();
+const forcedRoom={...room,id:'guaranteed-small-room',w:9,d:11};
+assert.equal(api.planForRoom(forcedRoom,0,'kanthic'),null);
+for(let seed=0;seed<100;seed++){
+  const plan=api.planForRoom(forcedRoom,seed,'kanthic',true);
+  assert(plan&&plan.babies>=1&&plan.babies<=3&&!plan.kind,'guaranteed brood ignores chance and optional chest dimensions');
+}
+const forced=api.create({room:forcedRoom,seed:0,theme:'kanthic',forceBrood:true,parent:new Group(),THREE,
+  getPlayerY:()=>feetY,getPlayerPosition:()=>player,addControl:c=>controls.add(c),removeControl:c=>controls.delete(c)});
+assert(forced?.nest&&forced.snapshot().guaranteedBrood);
+assert.equal([...global.DynamicSurfaces.blockers.values()].find(b=>b.id.endsWith(':brood-plinth')).maxY,room.y+2.2);
+forced.dispose();
+assert.equal(controls.size,0);
+assert.equal(global.DynamicSurfaces.blockers.size,0);
 const noFloorSeed=found['closet:melody']; // A moving/raised, unreachable plate must be rejected, never painted into the air.
 global.DynamicSurfaces.sampleSupport=()=>({y:room.y+2});
 assert.equal(api.create({room,seed:noFloorSeed,theme:'kanthic',parent:new Group(),THREE}),null,
