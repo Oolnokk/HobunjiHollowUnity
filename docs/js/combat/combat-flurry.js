@@ -16,8 +16,8 @@
   let HALF_CONE_DEG_GROWTH_PER_STRIKE = 1.4;
   let SIDE_OFFSET_DEG = 15;
   let WINDUP_S = 0.0525, STRIKE_S = 0.085;
-  let LUNGE_TILE_MUL = 0.5; // First-strike travel budget: one third of the ordinary combo's 1.5-tile base.
-  let LUNGE_DISTANCE_GROWTH = 1.5; // Multiplies the unbuffed budget after each committed held strike.
+  let LUNGE_TILE_MUL = 1.5; // First-strike travel budget: the ordinary combo step's full base (not its doubled opener).
+  let LUNGE_DISTANCE_GROWTH = 1.1; // Multiplies the unbuffed budget after each committed held strike.
   let NEXT_STRIKE_MIN_S = 0.10, NEXT_STRIKE_BASE_S = 0.42, NEXT_STRIKE_DECAY_PER_STRIKE = 0.026;
   let MOVE_SPEED_MUL_BASE = 1.15, MOVE_SPEED_MUL_PER_STRIKE = 0.05, MOVE_SPEED_MUL_MAX = 1.9;
   let HOLD_S = 0.49125;
