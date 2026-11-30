@@ -751,7 +751,11 @@
       // damagePlayer for the local avatar, a remote-player handler for any other
       // player, and damageCreature for everything else. damagePlayer/damageCreature
       // are hoisted function declarations defined further down this closure.
-      window.DamageAuthority.init({ damageLocalPlayer: damagePlayer, damageCreature, getLocalPlayer: () => player });
+      // The local route is late-bound to the LIVE combat dependency, not the bare function: blink-dodge near-hit
+      // feedback, the trinket knockback modifier and the Shattercask back-burden hook all wrap
+      // Combat.deps.damagePlayer after this line runs, and a hit on the local avatar must pass through them
+      // whichever route carried it (a legacy `deps.damagePlayer` call or the authority).
+      window.DamageAuthority.init({ damageLocalPlayer: (...args) => (window.Combat?.deps?.damagePlayer || damagePlayer)(...args), damageCreature, getLocalPlayer: () => player });
 
       // Health/Stamina afflictions + Exhausted/black-stamina debt — see
       // docs/js/combat/resource-system.js. Adds player.afflictions/

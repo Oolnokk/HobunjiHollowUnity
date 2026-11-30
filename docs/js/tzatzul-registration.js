@@ -132,11 +132,18 @@
           state.hit = true; // Exactly one strike per peck, including multi-frame hitch cases.
           const target = state.target;
           const reach = Number(c.def?.attackRangePx) || (deps.TILE || 55) * .72;
-          if (target && (!Number.isFinite(target.health) || target.health > 0)
+          const registry = window.ActorRegistry; // Co-op: a guest is a registered player entity, not `deps.player` and not flagged `isPlayer`.
+          const isPlayerTarget = !!target && (target === deps.player || target.isPlayer || !!registry?.isPlayer?.(target));
+          const otherArea = isPlayerTarget && !!registry?.isElsewhere?.(target, c.areaId); // A guest on another map is out of reach, whatever their x/y are.
+          if (target && !otherArea && (!Number.isFinite(target.health) || target.health > 0)
             && Math.hypot((target.x || 0) - c.x, (target.y || 0) - c.y) <= reach) {
             const opts = { tag: 'sharp', afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag?.('sharp'), attacker: c };
-            if (target === deps.player || target.isPlayer) deps.damagePlayer?.(c.def?.attackDamage || 6, c.x, c.y, 75, opts);
-            else deps.damageCreature?.(target, c.def?.attackDamage || 6, c.x, c.y, 75, opts);
+            const damage = c.def?.attackDamage || 6;
+            if (isPlayerTarget) { // The player pecked takes it: a guest through the remote-player route, never the local player's damagePlayer.
+              if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, c.x, c.y, 75, opts);
+              else deps.damagePlayer?.(damage, c.x, c.y, 75, opts); // Workshop/legacy deps without the authority.
+            }
+            else deps.damageCreature?.(target, damage, c.x, c.y, 75, opts);
             deps.playCreatureClawHit?.(c);
           }
         }
