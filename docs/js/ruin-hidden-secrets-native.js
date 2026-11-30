@@ -15,6 +15,8 @@
   function buildLate(kit,context,_rng,usedRooms){
     if(context.singleRoomTrial||context.hachutu===true)return;
     const seed=Number(context.seed)||0,theme=context.theme||window.DevRandomRuin?.getState?.()?.theme||'hronal';
+    const active=window.SkeeriRuins?.active; // The wing connector owns the immutable palette before native V50 extras mount.
+    const skeeriPalette=active?.seed===(seed>>>0)&&active.theme===theme?active.palette:window.SkeeriRuins?.dungeonPalette?.(theme,seed);
     const rooms=(context.meta?.rooms||[]).filter(room=>!usedRooms.has(room.id));
     for(const room of rooms){
       if(placements.length>=3)break; // Cheaply cap animated secret mechanisms in an already busy V50 interior.
@@ -46,7 +48,7 @@
       const validCorner=Array.from({length:4},(_,offset)=>(planned.corner+offset)%4)
         .find(corner=>sites.every(([dx,dz])=>grounded(corner,dx,dz)));
       if(validCorner===undefined){refused.push(String(room.id)+': optional puzzle has no grounded, reachable corner');continue;}
-      const owner=secrets.create({room:roomSpec,seed,theme,ruinTier:context.tier,
+      const owner=secrets.create({room:roomSpec,seed,theme,skeeriPalette,ruinTier:context.tier,
         allowBrood:placements.filter(entry=>entry.babies>0).length<1, // Only one supplementary native-V50 brood per ruin.
         THREE:kit.THREE,parent:kit.group(),mapId:context.mapId||'map_i_dev_random_ruin',
         getPlayerPosition:()=>{const p=kit.playerWorld();return p&&{x:p.x,z:p.z};},

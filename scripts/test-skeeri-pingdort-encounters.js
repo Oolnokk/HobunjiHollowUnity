@@ -363,6 +363,11 @@ async function check(){
   player.x=110*64;player.y=110*64;
   for(let i=0;i<430;i++){w.SkeeriRuins.update(.1);if(i%80===0)await Promise.resolve();}
   assert(bombs>=1&&drops>=1,'large Skeeri drop ordinary Hronal witch-bombs');
+  // Open any remaining hatch to prove every actual size shares this exact palette, even if earlier proximity tests chose only small birds.
+  for(const remainingHatch of ruin.hatches.filter(h=>!h.opened))w.SkeeriRuins.activateCompartment(remainingHatch.id);
+  for(let i=0;i<10;i++)w.SkeeriRuins.update(.1);
+  assert.deepEqual([...new Set([...ruin.actors].map(state=>state.size))].sort(),['large','medium','small']);
+  assert([...ruin.actors].every(state=>state.actor.skeeriPalette===ruin.palette),'all three actual adult sizes share body, markings and eyes');
   ruin.dispose();assert.equal(hostileObjects.size,0,'ruin cleanup retires Skeeri');
 
   area='map_southern_cloud_forest';scene=new Root();zoneScenes.set(area,{scene});

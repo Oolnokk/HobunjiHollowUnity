@@ -1254,6 +1254,13 @@
     }
     const shaftRide=window.DevRandomRuinSimplePuzzles?.debugShaftRide?.(); // On-demand stick, pendulum and release diagnostics.
     if(shaftRide)lines.push('Shaft rope: '+JSON.stringify(shaftRide));
+    const ruinNetwork=window.DevRandomRuin?.getShaftNetworkState?.(); // On-demand census, even when the reticle is nowhere near a hidden nest.
+    if(Array.isArray(ruinNetwork?.hiddenDiscoveries)){
+      const broods=ruinNetwork.hiddenDiscoveries.filter(entry=>entry.babies>0);
+      const nativeBroods=(window.RuinHiddenSecretsNative?.snapshot?.()?.rooms||[]).filter(entry=>entry?.babies>0);
+      const concise=entry=>({room:entry.roomId,y:entry.floorY,position:entry.nestPosition,babies:entry.babies,loaded:entry.nestLoaded,eggs:entry.eggsRemaining,palette:entry.nestPalette,guaranteed:entry.guaranteedBrood});
+      lines.push('Skeeri broods: '+JSON.stringify({seed:window.DevRandomRuin?.getSeed?.(),count:broods.length+nativeBroods.length,wingBroods:broods.map(concise),nativeBroods:nativeBroods.map(concise),adultPalette:window.SkeeriRuins?.active?.palette||null}));
+    }
     for(const hit of hits){
       let owner=hit.object; // Resolve the clicked brazier, partition, or chest to its optional puzzle.
       while(owner&&!owner.userData?.ruinSecretSnapshot)owner=owner.parent;
