@@ -732,6 +732,29 @@ input.x = 0; input.y = 0;
   for (let i = 0; i < 24; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
   assert.equal(win.Mounts.ridingDebug.vaultBodyPitchDeg, 0, 'grounded pose settles to exactly normal quickly');
   assert.equal(group.quaternion.angle, 0, 'rendered group returns to its unmodified rotation');
+  // A whole vault can fit inside one stalled frame. Its collision sweep still
+  // has to follow the arc rather than cutting a straight chord through a rock.
+  const oldJump = win.PlayerJump; // Restore the normal support fixture afterwards.
+  const launchX = 20*T, launchY = 10*T;
+  mount.x = player.x = launchX; mount.y = player.y = launchY;
+  let highestChecked = 0;
+  win.PlayerJump = {
+    groundSupportYAt: () => 0,
+    canOccupyAir: (x, z, y) => {
+      highestChecked = Math.max(highestChecked, y);
+      return !(x > 20.35 && x < 20.85 && y < 0.25);
+    },
+  };
+  assert(win.Mounts.jumpMount(), 'vault planner accepts an arched path over low cover');
+  const expectedX = launchX + win.Mounts.ridingDebug.lastVault.distanceTiles*T;
+  assert(expectedX > 21*T, 'fixture requires crossing the low cover');
+  highestChecked = 0;
+  win.Mounts.updateMountedMovement(0.12);
+  win.Mounts.updateMountRide(0.12);
+  assert.equal(win.Mounts.ridingDebug.jumping, false, 'one slow frame completes the full unblocked burst');
+  assert(Math.abs(mount.x-expectedX)<1e-6 && highestChecked>0.5, 'runtime sweeps the arc and reaches the planned endpoint even in one frame');
+  assert(Math.abs(group.position.x-mount.x/T)<1e-9, 'single-frame burst also reaches its rendered endpoint');
+  win.PlayerJump = oldJump;
   // Check the long neutral coast at several update rates in an open corridor.
   function neutralCoast(fps) {
     input.x = 1; input.y = 0;
