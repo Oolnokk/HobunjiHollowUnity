@@ -462,7 +462,7 @@ context.HobunjiKnockdown = { enter: new Function('window', 'player', 'beginProne
 const fireGustStrike = new Function('window', 'deps',
   extractGustSource(coreSource, 'function fireStagedStrike(', 'function finishStagedAction(') + '\nreturn fireStagedStrike;'
 )(context, context.Combat.deps);
-Object.assign(player, { lunging: true, lungeT: .2, lungeHopCurrent: .1, lungeHitTest: {}, midairLungeWindowUntilMs: 2000, _lungeHitConfirmEligibleUntilMs: 2000 });
+Object.assign(player, { lunging: true, lungeT: .2, lungeHopCurrent: .1, lungeFlightWorldY: 0, lungeHitTest: {}, midairLungeWindowUntilMs: 2000, _lungeHitConfirmEligibleUntilMs: 2000 });
 const action = { attackContext: proneCtx, onStrike() {
   assert.equal(ES.beginLivingGustImpact(proneCtx), true);
   assert.equal(player.footing, 0);
