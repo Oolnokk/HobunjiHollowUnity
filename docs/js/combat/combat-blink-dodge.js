@@ -646,14 +646,21 @@
         enemyCombatants += 1;
       }
       if (entity.isBandit) window.BanditCombat?.setCombatExpression?.(entity, inCombat); // Bandit/Minion/Lich humanoids share this synchronous frown/resting portrait swap.
-      if (!afterimagesEnabled || entity.health <= 0 || !entity.avatarRef?.group || (!entity.isBandit && !entity.dodging && !enemyAfterimageMotion.has(entity))) continue; // Frown processing remains active even with ghosts off.
+      if (!afterimagesEnabled || entity.health <= 0 || !entity.avatarRef?.group) continue; // Frown processing remains active even with ghosts off.
+      const dodging = !!(entity.dodging || entity._enemyDodge); // Animals only need trail sampling while actually dodging.
+      if (!entity.isBandit && !dodging) {
+        if (enemyAfterimageMotion.has(entity)) {
+          enemyAfterimageMotion.delete(entity);
+          afterimageTravelByActor.delete(entity);
+        }
+        continue;
+      }
 
       let motion = enemyAfterimageMotion.get(entity);
       if (!motion) {
         motion = { dodgeActive: false, lungeActive: false, lastDodgeAtS: -Infinity, lastLungeAtS: -Infinity };
         enemyAfterimageMotion.set(entity, motion);
       }
-      const dodging = !!(entity.dodging || entity._enemyDodge);
       const travel = updateAfterimageTravel(entity, dodging, !!entity._banditLunging); // Enemy trails use the same actual-distance scale as the player.
       if (dodging && (!motion.dodgeActive || t - motion.lastDodgeAtS >= AFTERIMAGE_FORCED_MOVE_INTERVAL_S)) {
         motion.lastDodgeAtS = t;

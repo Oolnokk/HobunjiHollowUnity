@@ -7796,7 +7796,7 @@
             clearCreatureStage(c);
             if (c.isBandit) {
               c._banditAction?.cancel(); c._banditAction = null; c.telegraphState = null; c._banditComboIndex = 0; window.BanditCombat?.cancelLunge?.(c);
-              if (!c._enemyDodge && !c._enemyDodgePending) window.EnemyDodge?.cancel?.(c); // Committed dodges are advanced by the shared movement branch below even after leaving chase.
+              // Committed dodges are advanced by the shared movement branch below even after leaving chase.
               // Defer the noncombat neck reset until movement has been resolved.
               // Resetting here and then reaiming later cancels the carrot every frame.
             }
@@ -7807,7 +7807,7 @@
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
           let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
           // Humanoids retain their ordinary chase wrapper; all other ground actors and staggered humanoids share this early dodge seam.
-          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (c._enemyDodge || c._enemyDodgePending));
+          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (c._enemyDodge || c._enemyDodgePending || window.Combat?.isStaggered?.(c)));
           const dodgeResult = earlyDodge && !c._knockbackLedgeFall && !jugEscape && !(c.combatTutorialTarget && !c.combatTutorialHostile)
             ? window.EnemyDodge?.update?.(c, entityDt, targetPlayer, !c._animalSleeping && (!c.isBandit || c.state === 'chase' || c.state === 'patrol-chase')) : null;
           if (dodgeResult?.handled) {
@@ -9388,7 +9388,11 @@
             if (window.Combat?.animalAttacks?.isBusy(c)) window.Combat.animalAttacks.cancel(c);
             if (window.Combat?.telegraph?.isBusy(c)) window.Combat.telegraph.cancel(c);
           }
-          if (c._cliffClimb?.phase === 'fall') {
+          const enemyPetDodge = isBanditCompanion && !c._cliffClimb && !c._cliffRouteTravel && !c.onBranch && !c._knockbackLedgeFall
+            ? window.EnemyDodge?.update?.(c, dt, target || player, !!target) : null; // Beastmaster pets use the companion movement owner, not updateHostiles.
+          if (enemyPetDodge?.handled) {
+            moving = enemyPetDodge.moving; aimAngle = enemyPetDodge.aimAngle;
+          } else if (c._cliffClimb?.phase === 'fall') {
             _clearCompanionTreasureCue(c, dt, 'falling');
             _clearCompanionWatchIdle(c, 'falling');
             window.CreatureCliffClimb?.update?.(c, dt, target); // Companions are outside updateHostiles; they still need their own fall tick.
@@ -9559,12 +9563,12 @@
           c.facing = aimAngle;
           c.x = window.FormatUtils.clamp(c.x, window.GridTileAccessors.getActiveMinCol(c.areaId) * TILE, (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) * TILE);
           c.y = window.FormatUtils.clamp(c.y, 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) * TILE);
-          const recoveredAfterMove = !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
+          const recoveredAfterMove = !enemyPetDodge?.handled && !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
           if (recoveredAfterMove) {
             moving = false; runInPlace = false; // The invisible snap has already updated the animal's true and rendered positions.
           }
           if (def.isFlyingSpecies && c.stableRole === 'companion') {
-            const interrupted = !!(recoveredAfterMove || c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb || c._cliffRouteTravel || c.onBranch || c._downed || window.Combat?.animalAttacks?.isBusy(c) || window.Combat?.telegraph?.isBusy(c)); // Do not let follower flight override another physical or combat owner.
+            const interrupted = !!(enemyPetDodge?.handled || recoveredAfterMove || c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb || c._cliffRouteTravel || c.onBranch || c._downed || window.Combat?.animalAttacks?.isBusy(c) || window.Combat?.telegraph?.isBusy(c)); // Do not let follower flight override another physical or combat owner.
             const movedPx = moving ? Math.hypot(c.x - birdStartX, c.y - birdStartY) : 0; // Ground navigation already applied the actual collision-safe step.
             const flightClear = !interrupted && (directBirdFlight || ((movedPx > .08 || c._companionBirdMotion?.lift > 0) && companionBirdFlightClear(c, birdStartX, birdStartY, c.x, c.y))); // Same clearance owner as direct movement.
             const birdMotion = window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, movedPx, flightClear, interrupted);

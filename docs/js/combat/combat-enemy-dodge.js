@@ -148,8 +148,13 @@
     entity._enemyDodgeCooldownT = tuning.cooldownS;
     const animal = !entity.isBandit && !entity.isTribeHunter; // Animal side-plane rolls pitch headward instead of using humanoid bank.
     const heading = Math.atan2(direction.y, direction.x); // Actual committed movement bearing.
-    if (animal) entity.facing = heading;
-    entity._enemyDodge = { threatId: threat.id, durationS, remainingS: durationS, spinSign: direction.sign || 1, source: threat.source, animal, heading };
+    const rotation = entity.avatarRef?.group?.rotation; // Preserve the renderer's original Euler order after the animal's local pitch roll.
+    const rotationOrder = animal ? rotation?.order : null;
+    if (animal) {
+      entity.facing = heading;
+      if (rotationOrder) rotation.order = 'YXZ';
+    }
+    entity._enemyDodge = { threatId: threat.id, durationS, remainingS: durationS, spinSign: direction.sign || 1, source: threat.source, animal, heading, rotationOrder };
     window.FeyIllusions?.onDodgeStarted?.(entity); // Apply the complete panic distance multiplier before the first real NPC dodge sweep.
     entity._enemyDodgePending = null;
     window.CombatVocalizations?.playDodge?.(entity);
@@ -166,13 +171,16 @@
     entity.dodgeT = 0;
     entity.vx = 0;
     entity.vy = 0;
-    const animal = entity._enemyDodge?.animal; // Reset only the axis owned by this roll.
+    const state = entity._enemyDodge; // Reset only the axis and Euler order owned by this roll.
+    const rotation = entity.avatarRef?.group?.rotation;
     entity._enemyDodge = null;
-    if (entity.avatarRef?.group?.rotation) entity.avatarRef.group.rotation[animal ? 'x' : 'z'] = 0;
+    if (rotation) {
+      rotation[state?.animal ? 'x' : 'z'] = 0;
+      if (state?.rotationOrder) rotation.order = state.rotationOrder;
+    }
   }
 
-  // Drops an in-flight or pending dodge when the bandit leaves chase or dies,
-  // since updateActiveDodge only runs from inside the chase AI.
+  // Drops an in-flight or pending dodge when another movement owner takes over.
   function cancel(entity) {
     if (!entity) return;
     entity._enemyDodgePending = null;
