@@ -30,6 +30,51 @@ for(const area of areaNames)for(let slot=0;slot<2;slot++){
 
  assert(locale.cavern.features.tzatzulNest.hatchlings.length>=2,'mother has real hatchling adds specification');
 }
+
+// Exercise the real SDF and dual-contour pipeline, not just the authored footprint.
+// The renderer uses FrontSide, so projected hits must face the incoming ray.
+function hasFacingSurface(mesh, axis, origin, direction, minDistance, maxDistance) {
+ const p=mesh.positions, indices=mesh.indices; // Native carved vertices and triangle indices.
+ const u=(axis+1)%3, v=(axis+2)%3; // Cyclic projection preserves the normal's sign.
+ for(let k=0;k<indices.length;k+=3){
+  const a=indices[k]*3,b=indices[k+1]*3,c=indices[k+2]*3; // Three triangle offsets.
+  const bu=p[b+u]-p[a+u], bv=p[b+v]-p[a+v], cu=p[c+u]-p[a+u], cv=p[c+v]-p[a+v];
+  const det=bu*cv-bv*cu; // Normal component along the ray axis.
+  if(det*direction>=-1e-8)continue;
+  const ou=origin[u]-p[a+u], ov=origin[v]-p[a+v];
+  const wb=(ou*cv-ov*cu)/det,wc=(bu*ov-bv*ou)/det; // Barycentric coordinates of the projected ray.
+  if(wb< -1e-6||wc< -1e-6||wb+wc>1+1e-6)continue;
+  const distance=(p[a+axis]+wb*(p[b+axis]-p[a+axis])+wc*(p[c+axis]-p[a+axis])-origin[axis])*direction;
+  if(distance>=minDistance&&distance<=maxDistance)return true;
+ }
+ return false;
+}
+function verifyCavernShell(map,locale) {
+ const mesh=map.mesh, floor=new Set(map.floor.map(t=>t.join(','))); // Actual runtime floor and mesh.
+ assert(mesh.positions.length>0&&mesh.indices.length>0,map.id+' must have a carved shell');
+ assert(mesh.positions.every(Number.isFinite),map.id+' finite vertices');
+ assert(mesh.indices.every(i=>Number.isInteger(i)&&i>=0&&i*3+2<mesh.positions.length),map.id+' valid triangle indices');
+ const exit=locale.connectors[0], center=locale.cavern.features.tzatzulNest.arenaCenter;
+ for(const [col,row] of map.floor){
+  assert(hasFacingSurface(mesh,1,[col+.5,1,row+.5],-1,.5,1.5),map.id+' missing inward-facing floor at '+col+','+row);
+  for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   if(floor.has((col+dx)+','+(row+dz))||(col===exit.col&&row===exit.row&&dz===1))continue;
+   assert(hasFacingSurface(mesh,dx?0:2,[col+.5,1.4,row+.5],dx||dz,0,1.6),map.id+' missing inward-facing perimeter wall at '+col+','+row+' direction '+dx+','+dz);
+  }
+ }
+ assert(hasFacingSurface(mesh,1,[center.col+.5,0,center.row+.5],1,3,6.2),map.id+' must retain an inward-facing tall vault');
+}
+const carveWindow={}; // Isolated actual runtime generator, shared by all four nest definitions.
+for(const file of ['cavern-sculptor.js','cavern-generator.js']){
+ vm.runInNewContext(fs.readFileSync('docs/js/'+file,'utf8'),{window:carveWindow,console});
+}
+for(const area of areaNames)for(let slot=0;slot<2;slot++){
+ const locale=require('../docs/config/locales/locale_tzatzul_nest_'+area+'_'+slot+'.json');
+ const grid=locale.cavern.generation.gridN; // Octree must recursively split into integer lattice coordinates.
+ assert(grid>=16&&(grid&(grid-1))===0,'nest grid must be a power of two');
+ verifyCavernShell(carveWindow.CavernGenerator.synthesizeLocaleCavernMapData(locale),locale);
+}
+
 const supports={point:(id,x,y,worldY)=>({id,dimension:0,x,y,worldY}),register:()=>true};
 const w={PerchSupport:supports};
 const source=fs.readFileSync('docs/js/tzatzul-cliff-sites.js','utf8');
