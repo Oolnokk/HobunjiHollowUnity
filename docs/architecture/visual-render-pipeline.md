@@ -68,6 +68,10 @@ The shoulder pet stays upright with its grip on the authored perch. It switches 
 
 The base world draw sorts just the owner and pet as a pair, including their actual auxiliary and split cards. Paired color writes test against scene depth. The draw temporarily suppresses depth writes within the pair and restores the original material flags before the existing PNG outline-occlusion and mist depth work. Actor X-ray categories and terrain replays are independent of shoulder-pet coverage.
 
+### Volumetric growth and ruin fixtures
+
+Depth-mask participation is a construction-time choice: the shared ice/stone growth generator and the independent Tothal falling icicle builder enroll their depth-writing geometry with outward-facing triangles. Skinned skeleton growth retains the owner's front-portrait stencil in both outline modes so hidden spikes do not ink the portrait. The legacy shell shader uses Three's skinning chunks for normals and positions; interrupted draws release the owner stencil before switching render targets. Rounded basin walls, brazier bodies/rings and physical rods also use the existing generated outline layer. Flat water, flames, contact hitboxes, glyphs, and inked hard-edge masonry are excluded. No additional full-scene pass or frame scan is required; additional eligible mesh submissions occur only in the existing outline pass.
+
 ## 2. The owners
 
 | Concern | Owner | Global |

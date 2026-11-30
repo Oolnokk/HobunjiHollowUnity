@@ -117,6 +117,7 @@
       holder.position.set(at.x,at.y,at.z);holder.userData.devRuinFootprintIgnore=true; // Decorative low bowl: no new route blocker.
       function part(name,geometry,material,y,flat=false){
         const mesh=new THREE.Mesh(geometry,material);mesh.name=name;mesh.position.y=y;if(flat)mesh.rotation.x=-Math.PI/2;
+        if(!flat){mesh.layers?.enable?.(root.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);mesh.userData.shellOutline=true;} // Rounded stone body/base only; planar rim and water remain uninked by the depth pass.
         mesh.userData.devRuinFootprintIgnore=true;holder.add(mesh);return mesh;
       }
       part('water_basin_base',a.bottom,a.stone,.035);part('water_basin_wall',a.body,a.stone,.18);part('water_basin_rim',a.rim,a.stone,.33,true);

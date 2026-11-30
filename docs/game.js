@@ -832,6 +832,17 @@
           }
           return;
         }
+        // A synthetic Skeeri perch is airborne, not a ground-level tree branch.
+        // Transfer its actual world height to the existing fall/landing owner.
+        if (target.isRuinSkeeri && target.onBranch && Number.isFinite(target.branchSurfaceY)) {
+          const landingY = window.DevRandomRuin?.flightLandingY?.(target.x / TILE, target.y / TILE, target.branchSurfaceY);
+          if (Number.isFinite(landingY)) {
+            if (beginProneAirFall(target, false)) return;
+          } else {
+            if (!target.prone) window.SkeeriRuins?.knockbackOverVoid?.(target, fromX, fromY, speedPxS);
+            return; // No tree-perch fallback to an imaginary floor.
+          }
+        }
         if (target.prone) {
           if (target === player && player.somersaultRecovering) {
             player.somersaultRecovering = false; // Replacing a get-up animation cancels its completion callback; never strand the recovery flag.
@@ -1060,6 +1071,15 @@
       function beginProneAirFall(entity, isPlayer) {
         const perchedAirY = (entity.onBranch || entity.onPerch) && Number.isFinite(entity.branchSurfaceY)
           ? entity.branchSurfaceY : null; // Snapshot the carrier's talon/branch height before detaching either support.
+        const skeeriFlight = !isPlayer && entity.isRuinSkeeri && Number.isFinite(perchedAirY);
+        const flightLandingY = skeeriFlight ? window.DevRandomRuin?.flightLandingY?.(entity.x / TILE, entity.y / TILE, perchedAirY) : null;
+        if (skeeriFlight && !Number.isFinite(flightLandingY)) {
+          // A real pit has no arbitrary flat landing. Let the existing pit-loot
+          // handler resolve a knocked-down bird from its actual height next tick.
+          if (entity.prone) { entity._skeeriUnsupportedProne = true; return true; }
+          return false;
+        }
+        if (skeeriFlight) entity.shaftSupportY = flightLandingY;
         if (entity.tzatzulCapturedBy) window.TzatzulFlightRuntime?.releaseProneCaptive?.(entity);
         if (entity.onBranch || entity.onPerch) window.PerchSupport?.release?.(
           entity, 'knocked prone in air', { deferLegacyKnockback: true }); // No immediate flat injury: gravity and the cliff resolver will charge it once.
@@ -1115,7 +1135,7 @@
             return true;
           }
         }
-        const groundY = knockbackSurfaceAtPixel(entity.x, entity.y);
+        const groundY = Number.isFinite(flightLandingY) ? flightLandingY : knockbackSurfaceAtPixel(entity.x, entity.y);
         const airborneY = snapshotY ?? perchedAirY ?? (Number.isFinite(entity._climbLeap?.surfaceY) ? entity._climbLeap.surfaceY
           : Number.isFinite(groundY) ? groundY + Math.max(0, Number(entity._banditLungeHopCurrent) || 0) : null);
         if (!Number.isFinite(groundY) || !Number.isFinite(airborneY)
@@ -3751,15 +3771,21 @@
 
       function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy) {
         const air = entity?._knockbackLedgeAir;
+        const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Grounded Skeeri shoves must use their own story, not the player's.
         const occupancy = air
           ? (x, y) => knockbackAirborneCanOccupyAt(x, y, radiusPx, air)
-          : ordinaryCanOccupy;
+          : Number.isFinite(skeeriY) && window.DevRandomRuin?.flightClear
+            ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE, radiusPx / TILE, .35)
+              && Math.abs((window.DevRandomRuin.flightLandingY?.(x / TILE, y / TILE, skeeriY + .05) ?? -Infinity) - skeeriY) < .1
+              && window.DevRandomRuin.shaftCreatureCanEnter?.(entity, x, y) !== false
+            : ordinaryCanOccupy;
         let swept = sweptMove(entity.x, entity.y, desiredX, desiredY, occupancy, true);
         const fireHazards = window.BurningEntityHazards; // Fire contacts must preempt a future ledge transition if a burning body lies before that edge.
         const hazardWorld = { area: currentArea, player, hostileObjects, companionObjects, animalObjects, corpseObjects }; // Shared by the ground and airborne sweep probes.
         if (!air && (swept.blockedX || swept.blockedY)) {
           const beforeLedge = fireHazards?.resolveSweptImpact?.(entity, desiredX, desiredY, radiusPx, TILE, hazardWorld, swept);
           if (beforeLedge?.knockbackDescriptorOverride?.fireHazard === true) return beforeLedge; // Never start a ledge fall after an earlier fire impact.
+          if (Number.isFinite(skeeriY)) return swept; // Flat terrain ledge transit cannot override a height-aware Skeeri collision.
           if (tryStartKnockbackLedgeTransit(entity, swept, radiusPx, velocityX, velocityY)) {
             const startedAir = entity._knockbackLedgeAir; // Re-sweeps this same frame from the pre-edge point with only lower terrain ignored.
             swept = sweptMove(
@@ -7614,13 +7640,31 @@
           // The canonical wildlife tick already moved this Tzatzul's body
           // before updateHostiles. Keep live vitals/LOD/portrait animation,
           // but do not let the ordinary ground AI move it a second time.
-          if (window.TzatzulFlightRuntime?.owns?.(c)) {
+          if (c.isRuinSkeeri && c._skeeriUnsupportedProne) {
+            c._skeeriUnsupportedProne = false;
+            if (c.prone && c.onPerch) {
+              const previousSupport=c.shaftSupportY; // The existing pit-loot probe must see the real airborne column.
+              c.shaftSupportY=c.branchSurfaceY;
+              if (checkCreaturePitDeath(c,c.x,c.y)) continue;
+              c.shaftSupportY=previousSupport;
+            }
+          }
+          if (c.isRuinSkeeri && c.onPerch && c.prone) {
+            // An unsupported knockdown with no recoverable pit loot must not
+            // fall back to flat-ground movement while the flight perch survives.
+            if (!tickCreatureResources(c, dt, false)) continue;
+            if (proneRecoveryReady(c)) beginCreatureSomersaultRecovery(c, nearestPlayer(c.x, c.y, { areaId: c.areaId }));
+            updateCreatureMesh(c, dt, c.facing);
+            updateCreatureAnimFrame(c, dt, false);
+            continue;
+          }
+          if (window.TzatzulFlightRuntime?.owns?.(c) || (c.isRuinSkeeri && !c.prone && !c._knockbackLedgeFall && !(c.knockbackT > 0) && !(c.proneThrowT > 0))) {
             const distanceTiles = Math.hypot(player.x - c.x, player.y - c.y) / TILE;
             updateWildlifeVisualLod(c, distanceTiles);
             if (!tickCreatureResources(c, dt, false)) continue;
             updateCreatureMesh(c, dt, c.facing);
-            updateCreatureAnimFrame(c, dt, c._tzFlight?.phase !== 'perched');
-            continue;
+            updateCreatureAnimFrame(c, dt, c.isRuinSkeeri ? !!c.onPerch && c.skeeriFlightPose !== 'perched' : c._tzFlight?.phase !== 'perched');
+            continue; // Landed Skeeri also belong to the flight owner; ground AI must not wander during its retry timer.
           }
           // Honeyfuzzle swarms fly home to their hive stump at dusk and tuck
           // inside it overnight (js/honeyfuzzle-hives.js) — hive-controlled
@@ -7689,10 +7733,10 @@
           // leash and sight below must follow that actor, not the player.
           const chunkCombatTarget = c.isBandit && c._chunkCombatTarget?.health > 0 && c._chunkCombatTarget.areaId === c.areaId ? c._chunkCombatTarget : null;
           let targetPlayer = chunkCombatTarget || c.targetPlayer || nearestPlayer(c.x, c.y, { areaId: c.areaId }); // Scent priority can change this frame's active chase target before movement/attack.
-          if (window.ClimbSystem?.updateBranchDefender?.(c, entityDt, targetPlayer)) continue;
+          if (!c.isRuinSkeeri && window.ClimbSystem?.updateBranchDefender?.(c, entityDt, targetPlayer)) continue;
           // Attackers scale cliffs after a target that climbed away from them
           // (js/creature-cliff-climb.js); the scripted climb owns position.
-          if (window.CreatureCliffClimb?.update?.(c, entityDt, targetPlayer)) { updateCreatureMesh(c, entityDt, c.facing); continue; }
+          if (!c.isRuinSkeeri && window.CreatureCliffClimb?.update?.(c, entityDt, targetPlayer)) { updateCreatureMesh(c, entityDt, c.facing); continue; }
           // Cloud-forest schedule AI (js/wildlife-cloud-forest-behavior.js)
           // parks a drenkirra on a branch to forage/sleep, outside the
           // player-facing defend hop above — same "skip ordinary ground AI

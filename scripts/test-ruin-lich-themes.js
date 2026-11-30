@@ -40,7 +40,7 @@ class Vector {
   applyAxisAngle() { return this; }
 }
 class Node {
-  constructor() { this.children = []; this.position = new Vector(); this.rotation = new Vector(); this.scale = new Vector(); this.matrix = {}; this.visible = true; this.disposed=false; this.userData={}; }
+  constructor() { this.children = []; this.position = new Vector(); this.rotation = new Vector(); this.scale = new Vector(); this.matrix = {}; this.visible = true; this.disposed=false; this.userData={}; this.layers={mask:1,enable(bit){this.mask|=1<<bit;}}; }
   add(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
   remove(node) { this.children = this.children.filter(child => child !== node); node.parent = null; }
   traverse(visitor) { visitor(this); for (const child of this.children) child.traverse(visitor); }
@@ -283,10 +283,18 @@ function assertPlasmSeams(t) {
   t.kit.root.traverse(mesh => { if (mesh.name === 'tothal_falling_icicle') target.push(mesh); });
   assert.ok(target.length>=5,'Every 3x3 clear room cell should produce a cluster with just one draw call');
   for(const mesh of target){
+    assert.equal(mesh.layers.mask,3,'Room icicle retains world and outline layers');
     const attr=mesh.geometry.attributes.position;
     assert.ok(attr.count>=5*7*3,'Icicle meshes must contain several needles, batched in one mesh');
     const verts=attr.array;
     const triangles=verts.length/9;
+    // Each seven-triangle needle has a common top ring and tip. Signed volume about its top center must be positive.
+    for(let start=0;start<verts.length;start+=63){
+      const center=[0,0,0];for(let i=start;i<start+63;i+=9)for(let axis=0;axis<3;axis++)center[axis]+=verts[i+axis]/7;
+      let volume=0;
+      for(let i=start;i<start+63;i+=9){const a=verts.slice(i,i+3).map((v,j)=>v-center[j]),b=verts.slice(i+3,i+6).map((v,j)=>v-center[j]),d=verts.slice(i+6,i+9).map((v,j)=>v-center[j]);volume+=a[0]*(b[1]*d[2]-b[2]*d[1])+a[1]*(b[2]*d[0]-b[0]*d[2])+a[2]*(b[0]*d[1]-b[1]*d[0]);}
+      assert(volume>0,'Falling icicle must face outward');
+    }
     assert.ok(triangles>=35,'Each cluster contains at least five irregular cone needles');
   }
   const caps=[];
@@ -319,6 +327,7 @@ function assertPlasmSeams(t) {
   const bossMeshes=[];
   t.kit.root.traverse(node=>{if(node.name==='tothal_boss_falling_icicle')bossMeshes.push(node);});
   assert.equal(bossMeshes.length,1,'A trigger never builds the old 32-icicle room barrage');
+  assert.equal(bossMeshes[0].layers.mask,3,'Boss icicle uses the same depth outline layer');
   assert.equal(bossMeshes[0].geometry.attributes.position.count,7*3,'One drop has a single seven-triangle needle, not a batched cluster');
   assert.equal(bossMeshes[0].position.x,4,'The first icicle starts above Nanahi’s target');
   target.x=9*64;target.y=8*64;
