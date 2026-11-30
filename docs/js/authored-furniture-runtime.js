@@ -16,7 +16,7 @@
   'use strict';
 
   const CONFIG_BASE = window.__hobunjiFurnitureConfigBase || 'config/furniture-authored/';
-  const AUTHORED_ASSET_REVISIONS = Object.freeze({ festivalBlossoms:'20261118blossomVases1', bedroll:'20261129bedrollPlacement2', wallTorch:'20261130wallTorchGrip2', shattercaskBlasting:'20261128unlit1', ruinDefensePlinth:'20261128compositorMaterials1', burdenPlinth:'20261128compositorMaterials1', looseCrate:'20261128compositorMaterials1', lifeTotem:'20261128compositorMaterials1', mineLadder:'20261128compositorMaterials1', campfire:'20261128compositorMaterials1' }); // Returning players must receive the new petal-free authored vase, not a cached rigid-flower JSON. // Editor previews resolve the same repository assets from their own document root.
+  const AUTHORED_ASSET_REVISIONS = Object.freeze({ festivalBlossoms:'20261118blossomVases1', bedroll:'20261129bedrollPlacement2', wallTorch:'20261130wallTorchGrip2', shattercaskBlasting:'20261128unlit1', ruinDefensePlinth:'20261128compositorMaterials1', burdenPlinth:'20261128compositorMaterials1', looseCrate:'20261128compositorMaterials1', crateStack:'20261130caveMaterials1', lifeTotem:'20261128compositorMaterials1', mineLadder:'20261128compositorMaterials1', campfire:'20261128compositorMaterials1' }); // Returning players must receive the new petal-free authored vase, not a cached rigid-flower JSON. // Editor previews resolve the same repository assets from their own document root.
   let surfaceBuildAncestors = []; // Scoped synchronous construction context survives existing two-argument furniture/VFX wrappers.
   const _cache = new Map(); // furnitureKey -> Promise<data|null>, .__value set once resolved
 

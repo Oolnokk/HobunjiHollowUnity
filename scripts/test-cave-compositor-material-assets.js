@@ -5,7 +5,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const directory = path.join(__dirname, '../docs/config/furniture-authored'); // Source assets used by the real furniture runtime.
-const keys = new Set(['burdenPlinth', 'looseCrate', 'lifeTotem', 'wallTorch', 'mineLadder', 'campfire', 'shattercaskBlasting', 'keyStatue', 'keyStatueDispenser', 'artifactPedestal', 'stonePedestal', 'witchBombCeilingTube', 'hronalWitchBomb', 'tothalWitchBomb', 'kanthicWitchBomb']);
+const keys = new Set(['burdenPlinth', 'looseCrate', 'crateStack', 'lifeTotem', 'wallTorch', 'mineLadder', 'campfire', 'shattercaskBlasting', 'keyStatue', 'keyStatueDispenser', 'artifactPedestal', 'stonePedestal', 'witchBombCeilingTube', 'hronalWitchBomb', 'tothalWitchBomb', 'kanthicWitchBomb']);
 for (const file of fs.readdirSync(directory)) {
   if (/^ruin.*\.json$/.test(file)) keys.add(file.slice(0, -5)); // Cover future ruin assets as well.
 }
