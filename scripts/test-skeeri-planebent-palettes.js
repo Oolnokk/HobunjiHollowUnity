@@ -238,7 +238,7 @@ for(const key of ['flying','perched','wings']) {
   assert(covered > 100, key+' contains genuinely colored/outlined authored pixels');
   const probe={body:'#804020',pattern:'#204080',eyes:'#e04020'}; // No green-dominant dye: source green leakage is unmistakable.
   const baked=api.bakePose(extracted,probe).pixels;
-  let light=0,dark=0,ink=0;
+  let light=0,dark=0,ink=0,eye=0;
   for(let i=0;i<sprite.pixels.length;i+=4){
     const [r,g,b,a]=sprite.pixels.subarray(i,i+4);
     assert.equal(baked[i+3],a,key+' preserves source alpha exactly');
@@ -247,6 +247,11 @@ for(const key of ['flying','perched','wings']) {
       const pattern=g<191*.81,color=pattern?[32,64,128]:[128,64,32],factor=Math.min(1,g/191);
       for(let c=0;c<3;c++)assert.equal(baked[i+c],Math.round(color[c]*factor),key+' recolors every green source pixel');
       if(pattern)dark++;else light++;
+    }else if(key!=='wings'&&b>r&&b>g){
+      // The independently inspected PNG has no blue-dominant pixels outside
+      // the painted eye. This catches even the G=11 antialias fringe.
+      for(let c=0;c<3;c++)assert.equal(baked[i+c],Math.round([224,64,32][c]*b/255),key+' recolors every source eye pixel');
+      eye++;
     }else if(r===g&&g===b){
       assert.deepEqual(Array.from(baked.subarray(i,i+3)),[r,g,b],key+' preserves neutral ink/highlights');
       if(r===0)ink++;
@@ -254,6 +259,7 @@ for(const key of ['flying','perched','wings']) {
   }
   assert(light>10000&&dark>10000&&ink>10000,key+' exercises both real fur shades and authored black linework');
   if(key==='wings')assert(dark>40000,'wing markings are actually present and receive the pattern dye');
+  else assert.equal(eye,extracted.marked,key+' mask covers the entire authored eye including its antialias fringe');
 
 
 }

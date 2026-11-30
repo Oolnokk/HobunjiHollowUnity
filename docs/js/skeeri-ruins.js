@@ -106,8 +106,10 @@
     // the original source scaled by brightness, NOT any vaguely purple pixel.
     // Separates the VFX eye from mint body/markings before either receives tint.
     const k = Math.max(r,g,b) / 255; // Marker brightness retained in the independently tinted eye, including dark painted pixels.
-    return k>0 && b>r && b>g && Math.abs(r-127*k)<=Math.max(1,10*k)
-      && g<=Math.max(1,10*k) ? Math.min(1,k) : 0;
+    // The raw PNG contains 1,922 blue-dominant pixels, all in the same eye
+    // rectangle. Include the measured antialias fringe (G reaches 11).
+    return k>0 && b>r && b>g && Math.abs(r-127*k)<=10
+      && g<=12 ? Math.min(1,k) : 0;
   }
   function separateEyeMarker(image,extractEyes=true) {
     if(typeof document==='undefined')return {body:image,glow:null,pattern:null,details:null,marked:0,patternPixels:0,detailPixels:0};
@@ -155,24 +157,36 @@
     const glow=marked?canvas():null,ctx=glow?.getContext('2d'); // Reused eye mask; never rebuilt in the frame loop.
     if(ctx){
       ctx.filter='blur(12px)';ctx.globalAlpha=.8;ctx.drawImage(core,0,0);
-      ctx.filter='none';ctx.globalAlpha=1;ctx.drawImage(core,0,0);
+      ctx.filter='none';ctx.globalAlpha=1; // The baked opaque core already carries its exact dye; don't add a second full-strength core.
     }
     return {body,glow,pattern:patternPixels?marking:null,details:detailPixels?accents:null,marked,patternPixels,detailPixels,source,mask,width,height};
   }
   function rgb(hex) {
     return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)); // Validated per-bird dye swatches.
   }
-  function bakePose(prepared,palette) {
+  function paletteLookup(palette) {
+    // Only 256 possible intensities per dye: calculate the rounded RGB once,
+    // instead of repeating multiplication and rounding for every sprite pixel.
+    const table=new Uint8Array(4*256*3);
+    for(const [kind,hex] of [[1,palette.body],[2,palette.pattern],[3,palette.eyes]]){
+      const color=rgb(hex);
+      for(let level=0;level<256;level++){
+        const factor=kind===3?level/255:Math.min(1,level/COAT_SHADE_REFERENCE);
+        const i=(kind*256+level)*3;
+        table[i]=Math.round(color[0]*factor);table[i+1]=Math.round(color[1]*factor);table[i+2]=Math.round(color[2]*factor);
+      }
+    }
+    return table;
+  }
+  function bakePose(prepared,palette,lookup=paletteLookup(palette)) {
     if(!prepared?.source||!prepared.mask)return prepared?.body;
     const canvas=Object.assign(document.createElement('canvas'),{width:prepared.width,height:prepared.height});
     const ctx=canvas.getContext('2d'),frame=ctx.createImageData?.(canvas.width,canvas.height)||ctx.getImageData(0,0,canvas.width,canvas.height);
     const data=frame.data;data.set(prepared.source);
-    const colors=[null,rgb(palette.body),rgb(palette.pattern),rgb(palette.eyes)]; // One RGB table for the entire pose.
     for(let p=0,i=0;p<prepared.mask.length;p++,i+=4){
       const kind=prepared.mask[p];if(!kind)continue;
-      const factor=kind===3?eyeMarkerShade(data[i],data[i+1],data[i+2]):Math.min(1,data[i+1]/COAT_SHADE_REFERENCE);
-      const color=colors[kind];
-      data[i]=Math.round(color[0]*factor);data[i+1]=Math.round(color[1]*factor);data[i+2]=Math.round(color[2]*factor);
+      const level=data[i+(kind===3?2:1)],offset=(kind*256+level)*3;
+      data[i]=lookup[offset];data[i+1]=lookup[offset+1];data[i+2]=lookup[offset+2];
     } // Preserve alpha and neutral artwork; no green source multiplication or transparent holes in the eye core.
     ctx.putImageData(frame,0,0);return canvas;
   }
@@ -261,8 +275,9 @@
       palette=paletteFor('hronal','preview'); // A malformed or absent appearance never produces a NaN pixel.
     // Bake the three RGBA textures once per rig mount. The base card owns the entire
     // opaque silhouette; no fur/detail overlay ordering or per-frame pixel work.
-    const images={flying:bakePose(poses.flying,palette),perched:bakePose(poses.perched,palette),
-      wings:bakePose(poses.wings,palette),glowFlying:poses.flying.glow,glowPerched:poses.perched.glow};
+    const lookup=paletteLookup(palette); // Reused for all three poses of this bird.
+    const images={flying:bakePose(poses.flying,palette,lookup),perched:bakePose(poses.perched,palette,lookup),
+      wings:bakePose(poses.wings,palette,lookup),glowFlying:poses.flying.glow,glowPerched:poses.perched.glow};
     const instance=window.FlyingAnimalRig.create(rig,images);
     instance.restoreTint=()=>instance.setPalette?.('#ffffff',palette.eyes)||false; // Baked body/markings only need a neutral material after hit flashes.
     instance.restoreTint();snapshot.bakedPalettes++;
