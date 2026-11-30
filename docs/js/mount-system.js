@@ -57,7 +57,8 @@
   const VAULT_STEP_TILES = 0.18; // Sample the entire aimed flight, including intervening plateau collision.
   const VAULT_LAND_TOLERANCE = 0.06; // Small height tolerance for landing on the same support as ordinary movement.
   const MOUNT_IDLE_COAST_S = 5.5; // Seconds from ordinary running speed to rest without throttle.
-  const VAULT_PITCH_RESPONSE = 24; // Exponential airborne alignment and grounded recovery, per second.
+  const VAULT_PITCH_RESPONSE = 24; // Exponential grounded recovery, per second.
+  const MANUAL_VAULT_DURATION_S = 0.12; // Match animal combat lunges: all earned ranges complete in the same burst window.
   const MOUNT_PLAYER_RUN_RATIO = 1.1; // Baseline is the current full-input player run speed +10%, before stable perks and temporary boosts.
   const BOOST_SPEED_RATIO = 1.42; // Temporary peak-speed multiplier relative to the inherited player-running mount baseline.
   const MOUNT_COAST_DECEL_RATIO = 0.25; // Passive slowdown after wheat/combat acceleration, without weakening deliberate braking or collision stops.
@@ -1024,6 +1025,7 @@
     m._mountVaultRender = null;
     m._mountVaultPitch = 0;
     m._mountVaultHeading = 0;
+    m._mountVaultLandingY = null; // No pending exact render after dismissal or relocation.
   }
 
   function applyMountVaultTilt(m) {
@@ -1056,16 +1058,36 @@
     } else {
       m._mountVaultHeading = m.facing;
     }
-    const pitch = (m._mountVaultPitch || 0) + (target - (m._mountVaultPitch || 0)) * (1 - Math.exp(-VAULT_PITCH_RESPONSE * dt));
+    const response = m._mountHop?.manual ? 1 : 1 - Math.exp(-VAULT_PITCH_RESPONSE * dt); // Immediate airborne alignment, smooth grounded recovery.
+    const pitch = (m._mountVaultPitch || 0) + (target - (m._mountVaultPitch || 0)) * response;
     m._mountVaultPitch = Math.abs(pitch) < 0.003 && target === 0 ? 0 : pitch;
   }
 
   function updateMountedCreatureMesh(mount, dt, angle) {
     if (mount._mountVaultRender?.applied) removeMountVaultTilt(mount); // Never accumulate tilt or feed it into the native renderer.
-    deps.updateCreatureMesh(mount, dt, angle); // Existing creature renderer still owns pose, XZ smoothing and jump animation.
+    deps.updateCreatureMesh(mount, dt, angle); // Existing creature renderer still owns pose and normal locomotion smoothing.
+    const position = mount.avatarRef?.group?.position; // Manual attack bursts bypass the ordinary 100–140 ms position lag.
+    const manual = mount._mountHop?.manual ? mount._mountHop : null;
+    const landingY = mount._mountVaultLandingY;
+    if (position && (manual || Number.isFinite(landingY))) {
+      const x = mount.x / deps.TILE, z = mount.y / deps.TILE;
+      const rootHeight = (mount.groundLift ?? mount.halfHeight ?? 0) * (mount.scaleY ?? 1);
+      const lateLift = !manual && !mount._mountedTownSurfaceActive
+        ? Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(x, z, mount.areaId)) || 0 : 0; // Grounded late lift remains owned by the existing render hook.
+      position.set(x, (manual ? manual.feetY : landingY) + rootHeight - lateLift, z);
+      if (mount.groundShadow?.position) {
+        mount.groundShadow.position.x = x; mount.groundShadow.position.z = z;
+        if (!manual) mount.groundShadow.position.y = landingY + deps.characterGroundShadowSurfaceOffset() - lateLift;
+      }
+      if (!manual && mount._mountedTownSurfaceActive) {
+        mount._mountedTownRenderPrevious = { x, z, y: landingY }; // Start the next bridge interpolation at exact touchdown.
+      }
+      mount._mountVaultLandingY = null;
+      applyMountVaultTilt(mount);
+      return;
+    }
     applyMountVaultTilt(mount);
-    if (mount._mountHop?.manual || !mount._mountedTownSurfaceActive || !mount.avatarRef?.group?.position) return; // Airborne vault height supersedes the grounded bridge path.
-    const position = mount.avatarRef.group.position; // Actual smoothed carrier XZ that the rider pin follows.
+    if (manual || !mount._mountedTownSurfaceActive || !position) return; // Airborne vault height supersedes the grounded bridge path.
     const result = sampleMountedTownPath(mount, position.x, position.z,
       mount._mountedTownRenderPrevious, mount._mountedTownSurfaceY);
     if (!result) return;
@@ -1287,7 +1309,7 @@
       const plan = {
         manual: true, yaw, pitch, startGroundY, endGroundY, feetY: startGroundY,
         distancePx: travel, dirX, dirY, elapsed: 0,
-        duration: Math.min(1.4, 0.47 + Math.min(0.26, excess * 0.16) + Math.min(0.6, Math.max(0, -rise) * 0.12)),
+        duration: MANUAL_VAULT_DURATION_S,
         arc: Math.max(0.12, riseBudget - Math.max(0, rise) * 0.5),
         safeX: m.x, safeY: m.y, safeGroundY: startGroundY,
         takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, blocked: false, falling: false, fallSpeed: 0,
@@ -1311,6 +1333,7 @@
     const plan = planManualVault(m);
     if (!plan) return false;
     m._mountHop = plan;
+    m._mountVaultLandingY = null;
     m._mountVaultHeading = plan.yaw; // Even a vertical vault starts with the committed forward bearing.
     mountAngle = m.facing = plan.yaw; // Turn the carrier forward into the committed camera bearing, never strafe along its old heading.
     mountBreathClockS = 0;
@@ -1338,6 +1361,7 @@
 
   function finishManualVault(m, hop, groundY) {
     deps.player.physicalFeetY = groundY; // A raised/lowered destination becomes the rider's real footing on landing.
+    m._mountVaultLandingY = groundY; // Render the endpoint even if the hop begins and ends in one slow frame.
     if (m.areaId === 'town') {
       m._mountedTownSurfaceY = groundY;
       m._mountedTownSurfacePrevious = { x: m.x / deps.TILE, z: m.y / deps.TILE, y: groundY };
@@ -1367,10 +1391,20 @@
     const fromY = hop.feetY;
     if (hop.falling) hop.fallSpeed += 12 * dt; // Gravity only takes over if the actual landing is below the planned endpoint.
     const targetY = hop.falling ? fromY - hop.fallSpeed * dt : vaultFeetY(hop, t);
-    const steps = Math.max(1, Math.ceil(Math.hypot(moveX, moveY) / (deps.TILE * VAULT_STEP_TILES)), Math.ceil(Math.abs(targetY - fromY) / VAULT_STEP_TILES));
+    // A slow frame can span the apex or entire burst. Sweep the planned
+    // curved trajectory instead of interpolating straight through the arc.
+    const span = t - oldT; // Normalized portion of the committed flight advanced this tick.
+    const startX = m.x, startY = m.y;
+    const windX = moveX - dx, windY = moveY - dy;
+    const horizontalBudget = hop.falling ? Math.hypot(moveX, moveY) : 2 * hop.distancePx * span + Math.hypot(windX, windY);
+    const verticalBudget = hop.falling ? Math.abs(targetY - fromY) : (2 * Math.abs(hop.endGroundY - hop.startGroundY) + 4 * hop.arc) * span;
+    const steps = Math.max(1, Math.ceil(horizontalBudget / (deps.TILE * VAULT_STEP_TILES)), Math.ceil(verticalBudget / VAULT_STEP_TILES));
     for (let i = 1; i <= steps; i++) {
-      const nextX = m.x + moveX / steps, nextY = m.y + moveY / steps;
-      const feetY = fromY + (targetY - fromY) * i / steps;
+      const fraction = i / steps, q = oldT + span * fraction; // Sweep actual lunge progress, including its vertical arc.
+      const advance = hop.falling ? 0 : hop.distancePx * (vaultProgress(q) - vaultProgress(oldT));
+      const nextX = startX + hop.dirX * advance + windX * fraction;
+      const nextY = startY + hop.dirY * advance + windY * fraction;
+      const feetY = hop.falling ? fromY + (targetY - fromY) * fraction : vaultFeetY(hop, q);
       const landing = hop.falling || (t >= 1 && i === steps); // Only descending contact or the final committed sample may land.
       const ground = landing ? vaultGroundAt(nextX, nextY, Math.max(fromY, feetY) + VAULT_LAND_TOLERANCE) : null;
       if (Number.isFinite(ground) && feetY <= ground + VAULT_LAND_TOLERANCE && vaultAirClear(nextX, nextY, ground)) {
@@ -1535,6 +1569,7 @@
       topSpeed * (mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0),
       topSpeed * mountedWindupMultiplier) : 0; // Combat bonuses augment powered travel rather than hands-free cruise.
     const flight = m._mountHop; // Capture the height datum before the hop advances or clears.
+    if (!flight?.manual) m._mountVaultLandingY = null; // A later ground movement tick must not reuse an older landing height.
     const fromY = flight?.manual ? flight.feetY : (m._banditLungeHopCurrent || 0);
     const manualHop = flight?.manual;
     if (manualHop) {
