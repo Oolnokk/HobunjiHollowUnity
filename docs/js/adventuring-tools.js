@@ -90,9 +90,11 @@
       let parent = root;
       while (parent && parent !== scene && parent.visible !== false) parent = parent.parent;
       if (parent !== scene) return null;
-      root.updateWorldMatrix?.(true, true);
-      if (actorBox) box.copy(actorBox); // Actor hitboxes exclude decorative fire particles and use the same portrait geometry as melee attacks.
-      else box.setFromObject(root);
+      if (actorBox) box.copy(actorBox); // Explicit world-space bounds exclude decorative particles for actors and ground flames.
+      else {
+        root.updateWorldMatrix?.(true, true);
+        box.setFromObject(root);
+      }
       if (box.isEmpty()) return null;
       const acceptPoint = (origin, point) => {
         // Sight-mode cover is available even outside combat. Hitting the fixture's own surface counts.
@@ -139,6 +141,7 @@
       }
     } else if (!lit) {
       if (ruinPuzzles?.touchesIgnitionSource?.(contact)) source = 'ruin brazier';
+      else if (window.PersistentGroundFire?.touchesIgnitionSource?.(area, contact)) source = 'ground fire';
       else {
         const burning = window.BurningEntityHazards?.findTorchSource?.(contact, {
           area, player, hostileObjects: api.hostileObjects, companionObjects: api.companionObjects,

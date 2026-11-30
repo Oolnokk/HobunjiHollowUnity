@@ -13,6 +13,7 @@ class Vector3 {
 }
 class Box3 {
   setFromObject(object) { this.object = object; return this; }
+  copy(other) { this.object = other.object; return this; }
   isEmpty() { return false; }
 }
 
@@ -209,6 +210,36 @@ assert.equal(torch.entries().length, 2);
 assert.equal(torch.isLit(), false);
 heldMode = 'item';
 assert.equal(torch.canThrow(), false);
+
+// Reusable cave flames must use the same contact gate as existing fire furniture.
+heldMode='tool'; area='cave'; scene.children.length=0;
+const flame={name:'cave flame',parent:scene,visible:false,children:[]}; // Simulate the composer-owned lit/hidden flame.
+const wick={name:'stone-sconce-ignition',parent:flame,userData:{fireHazard:true},inCone:true}; // Fixed source bound, not particles.
+flame.children.push(wick); scene.children.push(flame);
+torch.init(deps);
+torch.swingAtAim(cone);
+assert.equal(torch.isLit(),false,'an unlit sconce cannot light the torch');
+flame.visible=true;
+covered=true;
+torch.swingAtAim(cone);
+assert.equal(torch.isLit(),false,'cover still blocks a lit sconce');
+covered=false;
+torch.swingAtAim(cone);
+assert.equal(torch.isLit(),true,'a visible sconce flame lights the held torch');
+assert.equal(torch.debug.lastStrike.source,'stone-sconce-ignition');
+torch.init(deps);
+scene.children.length=0;
+const tileAnchor={parent:scene,inCone:true}; // Ground contact supplies its own fixed world box.
+world.PersistentGroundFire={touchesIgnitionSource(map,matches){
+  return map==='cave'&&!!matches(tileAnchor,{object:tileAnchor});
+}};
+covered=true; torch.swingAtAim(cone);
+assert.equal(torch.isLit(),false,'cover still blocks ground fire');
+covered=false; tileAnchor.inCone=false; torch.swingAtAim(cone);
+assert.equal(torch.isLit(),false,'out-of-cone ground fire cannot ignite the torch');
+tileAnchor.inCone=true; torch.swingAtAim(cone);
+assert.equal(torch.isLit(),true,'unlit torch strikes can draw fire from a burning tile');
+assert.equal(torch.debug.lastStrike.source,'ground fire');
 
 const game = read('docs/game.js');
 const rangedCode = read('docs/js/combat/ranged-weapons.js'); // Static integration checks accompany the independent state-machine mock.
