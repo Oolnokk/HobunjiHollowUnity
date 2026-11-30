@@ -276,6 +276,7 @@ const rebuild = async target => { for (const observer of observers) observer([{ 
   press('confirm');
   assert.equal(replacementSelected.clicks, 0, 'Confirm does not activate a newly rebuilt button on the old focus press');
   assert.equal(ui.focusedElement(), replacementSelected, 'focus still recovers to the exact rebuilt button');
+  assert.equal(replacementSelected.scrollCalls || 0, 0, 'Confirm before observer delivery cannot scroll a menu to its replacement control');
   press('confirm');
   assert.equal(replacementSelected.clicks, 1, 'next deliberate Confirm activates the now-visible recovered button');
 
@@ -290,7 +291,7 @@ const rebuild = async target => { for (const observer of observers) observer([{ 
   close.x = 400;
 
   const scrollTopButton = button('scroll-top', 10, 10); // Offscreen old focus after scrolling must not drag the viewport back.
-  const scrollVisible = button('scroll-visible', 10, 50);
+  let scrollVisible = button('scroll-visible', 10, 50);
   const scrollOther = button('scroll-other', 10, 100);
   const scrollGroup = new Element('div', { id: 'scroll-group', 'data-ctrl-group': '' }, [scrollTopButton, scrollVisible, scrollOther], 10, 10);
   const scrollPanel = new Element('div', { id: 'scroll-panel', 'data-ctrl-panel': '' }, [scrollGroup]);
@@ -317,6 +318,26 @@ const rebuild = async target => { for (const observer of observers) observer([{ 
   assert.equal(scrollVisible.scrollCalls || 0, 0, 'first direction does not scroll even a partially visible control');
   assert.equal(scrollPanel.scrollTop, topBefore);
   assert.equal(ui.debugState().pendingScrollReanchor, false);
+
+  // Same-menu redraws occur for purchases, perk allocation, crafting and equipping.
+  // A stable ID can move above the viewport when the list reorders.
+  const oldScrollVisible = scrollVisible; // The selected control before the list refresh.
+  const beforePassiveRebuild = scrollPanel.scrollTop;
+  scrollVisible = button('scroll-visible', 10, 0);
+  scrollVisible.getBoundingClientRect = () => ({ left: scrollVisible.x, top: scrollVisible.y - scrollPanel.scrollTop, width: 80, height: 24 });
+  scrollGroup.children[1] = scrollVisible;
+  oldScrollVisible.parentElement = null;
+  scrollVisible.parentElement = scrollGroup;
+  await rebuild(scrollGroup);
+  assert.equal(ui.focusedElement(), scrollVisible, 'passive redraw recovers the same logical control even when reordered');
+  assert.equal(scrollVisible.scrollCalls || 0, 0, 'passive rebuild cannot automatically scroll to a reordered control');
+  assert.equal(scrollPanel.scrollTop, beforePassiveRebuild, 'passive focus recovery keeps the menu at its reading position');
+  press('confirm');
+  assert.equal(scrollVisible.clicks, 0, 'a recovered but clipped control is still protected against accidental Confirm');
+  press('down');
+  assert.equal(ui.focusedElement(), scrollOther, 'next directional input reanchors to a visible control after passive recovery');
+  assert.equal(scrollOther.scrollCalls || 0, 0, 'reanchoring does not drag the viewport back to the old selection');
+
   scrollPanel.scrollTop = 300;
   scrollTopButton.y = 10; scrollVisible.y = 350; scrollOther.y = 450;
   scrollFrame(-1);

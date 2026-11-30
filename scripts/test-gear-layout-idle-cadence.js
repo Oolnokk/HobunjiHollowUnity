@@ -39,7 +39,7 @@ let summary = {
   classList: { contains(name) { return name === 'gear-summary-panel'; } },
   scrollHeight: 400, clientHeight: 300,
 }; // Existing left summary rail, whose resize should never invalidate right-hand text.
-const owned = {
+let owned = {
   nodeType: 1,
   classList: { contains(name) { return name === 'gear-middle-inventory'; } },
   clientHeight: 300,
@@ -229,4 +229,41 @@ floor.dataset.menuFontFloor='1';
 observer.notify([mutation(floor,'attributes','data-menu-font-floor')]);
 flushFrames();
 assert(styleWrites>afterRelease,'external floor reapplication still fits the real content');
-console.log('Gear layout idle-cadence tests passed');
+// Equip/unequip destroys both rails, sometimes more than once before decoration.
+const gearApi = window.InventoryGearCompactEffects; // Exercise the real capture and deferred restore API.
+summary.scrollTop = 88;
+owned.scrollTop = 450;
+gearApi.captureScrollBeforeRebuild(section);
+const beforeSummary = summary; // Simulate the raw EquipmentPanel phase where neither compact rail exists.
+const beforeOwned = owned;
+summary = null;
+owned = null;
+gearApi.captureScrollBeforeRebuild(section);
+observer.notify([mutation(section, 'childList')]);
+flushFrames();
+assert.equal(gearApi.debugSnapshot().scrollRestorePending, true, 'raw Gear rebuild retains the original offsets until layout exists');
+summary = { ...beforeSummary, scrollTop: 0 };
+owned = { ...beforeOwned, scrollTop: 0 };
+observer.notify([mutation(section, 'childList')]);
+flushFrames();
+assert.equal(summary.scrollTop, 88, 'left effects rail retains its own scroll offset');
+assert.equal(owned.scrollTop, 450, 'middle inventory retains its scroll offset after equipping');
+assert.equal(gearApi.debugSnapshot().scrollRestorePending, false);
+owned.scrollTop = 225;
+observer.notify([mutation(section, 'childList')]);
+flushFrames();
+assert.equal(owned.scrollTop, 225, 'later presentation passes do not overwrite manual scrolling');
+
+// Leaving Gear cancels a pending restoration rather than applying it on a later visit.
+gearApi.captureScrollBeforeRebuild(section);
+pane.gear = false;
+observer.notify([mutation(pane)]);
+flushFrames();
+summary = { ...summary, scrollTop: 0 };
+owned = { ...owned, scrollTop: 0 };
+pane.gear = true;
+observer.notify([mutation(pane)]);
+flushFrames();
+assert.equal(owned.scrollTop, 0, 'no stale offset is applied after leaving Gear');
+assert.equal(summary.scrollTop, 0);
+console.log('Gear layout idle-cadence and scroll preservation tests passed');

@@ -5,9 +5,9 @@
 (() => {
   'use strict';
 
-  if (Number(window.DaylightWindowRuntime?.version) >= 5) return;
+  if (Number(window.DaylightWindowRuntime?.version) >= 6) return;
 
-  const VERSION = 5; // v5 removes obsolete floor-projection buffers and delegates blended glass colors to the shared daylight compositor.
+  const VERSION = 6; // Scene-owned cavern mouths share the existing outdoor tint and daylight masks.
   const ROLE = 'daylightWindow'; // Recognized-surface role authored by Furniture + Avatar Author.
   const PREVIEW_TINT = '#dce9f4'; // Neutral daylight shown by authored presets before runtime weather/time tinting.
   const DEFAULT_RADIUS_TILES = 2.8; // Used when an older authored daylight surface has no explicit radius.
@@ -16,6 +16,7 @@
   const WINDOW_KEYS = Object.freeze(['simpleWindow', 'crossbarWindow', 'wideWindow']); // First player/dev presets sharing this generic runtime.
   const moduleUrl = typeof document !== 'undefined' && document.currentScript?.src ? document.currentScript.src : ''; // Captured during evaluation so tool pages resolve shared assets from /docs/ rather than their own nested URL.
   const docsBaseUrl = moduleUrl ? new URL('../', moduleUrl) : null; // Base for assets shared by the game and Building Interior Editor.
+  const cavernSources = new WeakMap(); // Scene-local descriptors never keep a retired cavern alive or put cyclic Three objects in scene.userData.
   const registeredSources = new Set(); // All live pane source descriptors; detached roots are pruned lazily on query.
   const neutralTextureCache = new Map(); // Texture filename -> one grayscale CanvasTexture shared by all matching panes.
   let lightingDeps = null; // Captured from WeatherFX.init so the wrapper can project world-space window centers into the existing overlay.
@@ -205,6 +206,19 @@
     return node || null;
   }
 
+  function getCavernEntrance(scene) {
+    const source = scene ? cavernSources.get(scene) : null; // Weak scene ownership; an individually detached mesh no longer emits.
+    return source && rootOf(source.mesh) === scene ? source : null;
+  }
+
+  function registerCavernEntrance(scene, mesh, radiusTiles, paneGlowRadius) {
+    if (!scene?.isScene || !mesh || rootOf(mesh) !== scene) return null;
+    const source = { mesh, radiusTiles, paneGlowRadius, strength: 1, surfaceId: 'cavern-mouth', furnitureKey: null }; // Same descriptor consumed by the window mask renderer.
+    cavernSources.set(scene, source);
+    updatePaneTint(currentOutdoorLighting(), scene);
+    return source;
+  }
+
   function getActiveSources(activeScene = null) {
     const output = []; // Returned in stable registration order for deterministic debug readouts.
     for (const source of [...registeredSources]) {
@@ -215,19 +229,23 @@
       let ancestor=source.mesh,hidden=false;while(ancestor){if(ancestor.visible===false){hidden=true;break;}ancestor=ancestor.parent;}if(hidden)continue; // Hidden editor placeholders must not duplicate the visible window's projected light.
       output.push(source);
     }
+    const mouth = getCavernEntrance(activeScene); // Only the rendered cave contributes, even with many cached underground scenes.
+    if (mouth?.mesh.visible && activeScene.visible !== false) output.push(mouth);
     return output;
   }
 
   let paneTintScratch = null;
   const PANE_MIN_PEAK = 0.55; // Brightest channel floor for the pane tint, so night windows glow instead of reading black.
 
-  function updatePaneTint(state = currentOutdoorLighting()) {
+  function updatePaneTint(state = currentOutdoorLighting(), activeScene = lightingDeps?.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.()) {
     const THREE = window.THREE; // Color setter uses the active Three implementation.
     if (!THREE?.Color) return;
     if (!(paneTintScratch instanceof THREE.Color)) paneTintScratch = new THREE.Color(); // Reused by the 220ms scheduler tick.
     const tint = paneTintScratch.setRGB(clamp01(state.r / 255), clamp01(state.g / 255), clamp01(state.b / 255)); // Same RGB tint currently applied by the outdoor lighting overlay.
     const peak = Math.max(tint.r, tint.g, tint.b);
     if (peak > 0.0001 && peak < PANE_MIN_PEAK) tint.multiplyScalar(PANE_MIN_PEAK / peak); // Night keeps the sky's hue but stays a visible moonlit glow.
+    const mouth = getCavernEntrance(activeScene); // One scene-local aperture, updated by the existing 220ms pane scheduler.
+    if (mouth?.mesh.material?.color) mouth.mesh.material.color.copy(tint);
     for (const source of registeredSources) {
       const material = source.mesh?.material; // Each pane owns a material so opacity/debug can vary independently later.
       if (material?.color) { material.color.copy(tint); if(source.glassTint)material.color.multiply(source.glassTint); } // color is a uniform; needsUpdate would only force a needless program re-check every tick.
@@ -410,7 +428,7 @@
       version: VERSION,
       role: ROLE,
       registered: registeredSources.size,
-      active: getActiveSources(lightingDeps?.getActiveScene?.()).map(source => ({ furnitureKey: source.furnitureKey, surfaceId: source.surfaceId, radiusTiles: source.radiusTiles, strength: source.strength })),
+      active: getActiveSources(lightingDeps?.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.()).map(source => ({ furnitureKey: source.furnitureKey, surfaceId: source.surfaceId, radiusTiles: source.radiusTiles, strength: source.strength })),
       outdoorLighting: { ...state },
       lightingReady: !!lightingDeps,
       compositorHookReady: !!window.WeatherFX?.__daylightWindowAtmosphereHook,
@@ -438,6 +456,8 @@
     version: VERSION,
     role: ROLE,
     attachDaylightSurfaces,
+    registerCavernEntrance,
+    getCavernEntrance,
     getActiveSources,
     currentOutdoorLighting,
     updatePaneTint,

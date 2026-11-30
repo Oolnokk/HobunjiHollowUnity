@@ -2734,9 +2734,9 @@
   function automaticTapTiming(inputAt = nowMs()) {
     const clockNow = nowMs(); // Sample once: NPC tempo and phase must agree with the metronome.
     const clock = sharedTransportData(clockNow);
-    const elapsedNow = jamLeaderSync && !state.game.active ? clock.transportElapsedMs : clock.performanceElapsedMs;
+    const elapsedNow = clock.transportElapsedMs - (state.game.active ? clock.countInMs : 0); // The signed melody-relative grid keeps advancing during the count-in.
     const beatMs = clock.quarterBeatMs;
-    const elapsedAtInput = Math.max(0, elapsedNow - Math.max(0, clockNow - inputAt));
+    const elapsedAtInput = elapsedNow + inputAt - clockNow;
     const nearestBeatElapsed = Math.round(elapsedAtInput / beatMs) * beatMs;
     const beatAnchorAt = inputAt + (nearestBeatElapsed - elapsedAtInput);
     return {beatAnchorAt,errorMs:inputAt - beatAnchorAt,beatMs};
@@ -2745,9 +2745,9 @@
 
   function nextSharedBeatAt(referenceAt = nowMs()) {
     const sampledAt = nowMs();
-    const clock = sharedTransportData();
+    const clock = sharedTransportData(sampledAt);
     const beatMs = Math.max(1,clock.quarterBeatMs); // Preserve the existing Auto Pick note-value grid while the Kurraya metronome itself counts six eighth-note beats per measure.
-    const elapsedAtReference = (jamLeaderSync && !state.game.active ? clock.transportElapsedMs : clock.performanceElapsedMs) - (sampledAt - referenceAt); // Uses the leader's intro and melody clock for synchronized arpeggios.
+    const elapsedAtReference = clock.transportElapsedMs - (state.game.active ? clock.countInMs : 0) + referenceAt - sampledAt; // Keep the same grid in solo count-ins, songs and NPC jams.
     const remainder = ((elapsedAtReference % beatMs) + beatMs) % beatMs;
     const delay = remainder < 2 ? beatMs : beatMs - remainder;
     return referenceAt + delay;
@@ -2774,9 +2774,24 @@
     const interval = pluckIntervalMs(state.pluckInputMode); // Uses the same quarter-BPM subdivision grid as scheduled automatic plucks.
     if (!(interval > 0)) return referenceAt;
     const sampledAt = nowMs(); // Projects the shared harmony transport onto the input timestamp rather than restarting its phase.
-    const elapsedAtReference = sharedTransportData(sampledAt).performanceElapsedMs + (referenceAt - sampledAt);
+    const clock = sharedTransportData(sampledAt); // Release-tail recovery must use the same phase as the original tap and beat boundary.
+    const elapsedAtReference = clock.transportElapsedMs - (state.game.active ? clock.countInMs : 0) + referenceAt - sampledAt;
     const remainder = ((elapsedAtReference % interval) + interval) % interval;
     return referenceAt + (remainder < 2 ? interval : interval - remainder);
+  }
+
+  function realignAutomaticPulse() {
+    if (!state.pluckTimer || !state.pluckInputMode || state.paused) return;
+    const fret = automaticPlaybackFretData(); // Retains held-note voicing and the current pattern index across clock changes.
+    if (!fret) return;
+    const sampledAt = nowMs();
+    const timing = automaticTapTiming(sampledAt);
+    fret.beatAnchorAt = timing.beatAnchorAt;
+    fret.beatMs = timing.beatMs;
+    fret.beatStopAt = nextSharedBeatAt(sampledAt);
+    if (state.autoReleaseTail) state.autoReleaseTail.stopAt = fret.beatStopAt;
+    const target = nextAutomaticSubdivisionAt(sampledAt + (canUseCompatibilitySampler() ? 0 : PULSE_LOOKAHEAD_MS)); // Leave already queued Web Audio attacks alone; rejoin after their lookahead horizon.
+    armAutomaticPulseAt(Math.min(target,state.autoReleaseTail?.stopAt ?? Infinity));
   }
 
   function armAutomaticPulseAt(targetAt, generation = state.pluckGeneration) {
@@ -2923,6 +2938,7 @@
   }
 
   function playMetronomeClick(beatData = 0, force = false, whenMs = null) {
+    if (!force && (state.paused || document.hidden)) return; // The frame fallback must obey the same pause gate as scheduled transport audio.
     if (jamLeaderSync && !force && !state.ambientOnly) return; // The NPC already sounds this beat; spare a duplicate click/footstep voice and Web Audio node.
     // An ambient NPC performance (state.game.loopDemo — see startAmbientLead)
     // always keeps its footstep-sample beat regardless of the player's own
@@ -3920,6 +3936,7 @@
         refs.transportStatus.innerHTML = '<strong>Paused.</strong> Press Start to resume, or choose Free Play.';
         return;
       }
+      if (!state.game.backupAccompaniment) evaluateGameHit(noteIndex, modeOffsetSnapshot); // Judge the physical input before asynchronous sampler setup.
       if (!HOSTED_FLUTE_PERFORMANCE && state.playMode === 'pluck') { // Flute replacement is handled by the shared precise single-voice interrupter; do not pre-fade and overlap breaths.
         const previous = state.voices.get(voiceKey);
         if (previous) previous.forEach(voice => stopVoice(voice, 0.04));
@@ -3934,7 +3951,6 @@
       if (!voice) return;
       registerVoice(voiceKey, voice);
       flashTarget(noteIndex, modeOffsetSnapshot);
-      if (!state.game.backupAccompaniment) evaluateGameHit(noteIndex, modeOffsetSnapshot);
       refs.transportStatus.innerHTML = `<strong>${NOTE_GLYPHS[noteIndex]}:</strong> ${midiName(midi)} · melody note ${modeOffsetSnapshot + noteIndex + 1}/20 · ${modeLabelFromOffset(modeOffsetSnapshot)} bank · ${voice.kind === 'media' ? 'mobile output' : 'Web Audio'}`;
       log('Played note', `${modeOffsetSnapshot + noteIndex + 1}/20, ${NOTE_GLYPHS[noteIndex]}, ${midiName(midi)}, bank ${modeLabelFromOffset(modeOffsetSnapshot)}, ${voice.kind}`);
     } catch (error) {
@@ -3999,6 +4015,7 @@
         log('Arpeggio blocked', 'transport is manually paused');
         return;
       }
+      if (!state.game.backupAccompaniment) evaluateArpeggioHit(index); // Rotation follows the same physical-input judgment as a chord strum.
       let voice;
       const gainAmount = clamp(0.62 + velocity * 0.28, 0.62, 0.94);
       if (canUseCompatibilitySampler()) {
@@ -4007,7 +4024,6 @@
       } else voice = await startSamplerVoice(midi, voiceKey, gainAmount);
       if (!voice) return;
       registerVoice(voiceKey, voice);
-      if (!state.game.backupAccompaniment) evaluateArpeggioHit(index);
       restartCssAnimation(refs.arpPad, 'played');
       refs.transportStatus.innerHTML = `<strong>Rotation note:</strong> arpeggio slot ${index + 1} · ${midiName(midi)} · chord ${currentHarmonyData().degreeNumber}`;
       log('Played arpeggio note', `slot ${index + 1}, ${midiName(midi)}, rotation, ${voice.kind}`);
@@ -4065,7 +4081,7 @@
 
   function pluckIntervalMs(mode) {
     const definition = FRETTED_PLUCK_MODES[mode];
-    const bpm = clamp(state.game.active ? state.bpm : state.harmonyBpm, 40, 240);
+    const bpm = activeClockBpm(); // Auto Pick subdivisions use the same tempo as the audible transport, including an NPC leader.
     return definition ? (60000 / bpm) / definition.division : 0;
   }
 
@@ -4081,6 +4097,7 @@
     state.lastInput = `immediate melody ${midiName(midi)} · ${state.lastPluckTapErrorMs >= 0 ? '+' : ''}${state.lastPluckTapErrorMs.toFixed(1)} ms from nearest beat · ${sourceId}`;
     log('Immediate automatic melody input', state.lastInput);
     if (state.paused) return;
+    if (!state.game.backupAccompaniment) evaluateGameHit(fret.noteIndex,fret.modeOffset); // Score the physical attack, never the sampler's completion time.
     try {
       let voice;
       if (canUseCompatibilitySampler()) voice = startMediaVoice(midi,voiceKey,0.86);
@@ -4091,7 +4108,6 @@
       if (!voice) return;
       registerVoice(voiceKey, voice);
       flashTarget(fret.noteIndex,fret.modeOffset);
-      if (!state.game.backupAccompaniment) evaluateGameHit(fret.noteIndex,fret.modeOffset); // Backup accompaniment is freeplay; regular authored songs still judge this human attack.
       refs.transportStatus.innerHTML = `<strong>Immediate melody:</strong> ${midiName(midi)} · tap ${state.lastPluckTapErrorMs >= 0 ? '+' : ''}${Math.round(state.lastPluckTapErrorMs)} ms from nearest beat · filling remaining beat subdivisions`;
     } catch (error) {
       log('Immediate automatic melody failed', `${error.name}: ${error.message}`);
@@ -4122,10 +4138,12 @@
     // Arm the next pulse before awaiting sample setup: slow mobile audio must not break the beat grid.
     const interval = pluckIntervalMs(state.pluckInputMode);
     if (generation === state.pluckGeneration && interval > 0) {
-      let nextTarget = pulseTarget + interval;
-      while (nextTarget <= nowMs() + 2) {
-        nextTarget += interval;
-        state.pluckStep += 1; // Skips inaudible late pulses instead of letting asynchronous audio drift away from the beat grid.
+      let nextTarget = nextAutomaticSubdivisionAt(pulseTarget + interval * 0.5); // Reproject onto the shared phase, including soft NPC drift corrections.
+      const lateBy = nowMs() + 2 - nextTarget; // Used to skip missed subdivisions in constant time after a long stall.
+      if (lateBy >= 0) {
+        const skipped = Math.floor(lateBy / interval) + 1;
+        nextTarget += skipped * interval;
+        state.pluckStep += skipped;
       }
       if (state.autoReleaseTail && nextTarget >= state.autoReleaseTail.stopAt - 2) nextTarget = state.autoReleaseTail.stopAt; // Silent cleanup at the boundary, unless another melody arrives before it.
       state.pluckNextPulseAt = nextTarget;
@@ -7274,7 +7292,16 @@
   }
 
   function eventIsPlayableNow(event, time) {
-    if (state.visualPreset === 'lyre-view' && event?.inputType !== 'strum' && event?.lyrePath && event?.element) return lyreTargetInsidePrompt(event);
+    if (state.visualPreset === 'lyre-view' && event?.inputType !== 'strum' && event?.lyrePath && event?.element) {
+      const field = refs.lyreField?.getBoundingClientRect();
+      const rect = event.element.getBoundingClientRect();
+      if (field?.width && field.height && rect.width && rect.height) {
+        const offset = Math.max(-1,(time - event.time) / state.game.travelMs); // Project the prompt at the actual press, not its last rendered position.
+        const x = offset * field.width * (event.lyrePath.bottomX - event.lyrePath.topX) / 100;
+        const y = offset * field.height * (event.lyrePath.bottomY - event.lyrePath.topY) / 100;
+        return Math.abs(x) <= rect.width * .5 && Math.abs(y) <= rect.height * .5;
+      }
+    }
     return Math.abs(event.time - time) <= state.hitWindow;
   }
 
@@ -7299,8 +7326,8 @@
       return;
     }
     candidates.sort((a,b) => Math.abs(a.time-time) - Math.abs(b.time-time));
-    const event = candidates[0];
-    if (event.modeOffset !== modeOffset) {
+    const event = candidates.find(candidate => candidate.modeOffset === modeOffset); // Overlapping bank windows must not reject a valid matching note.
+    if (!event) {
       state.game.combo = 0;
       feedback('Wrong mode', '#ff6e7a');
       reportGameplayJudgment('wrong','Wrong mode');
@@ -7562,7 +7589,7 @@
       `Markers: ${marker.trimStart.toFixed(3)} > ${marker.loopIn.toFixed(3)} ⇄ ${marker.loopOut.toFixed(3)} > ${marker.trimEnd.toFixed(3)}`,
       `Note set: ${state.scaleName} ${midiName(state.tonicMidi)} | locked layout ${state.layoutPreset} | visual ${state.visualPreset}${state.visualPreset === 'timing-rings' ? ` (${state.timingPromptBeats} beats ahead)` : ''} | melody bank ${modeLabelFromOffset(currentModeOffset())} (notes ${currentModeOffset() + 1}–${currentModeOffset() + 4})${usesAutomaticPluckInput() && currentFretData() ? ` | held melody ${midiName(noteMidi(currentFretData().noteIndex,currentFretData().modeOffset))}` : ''}${state.autoReleaseTail ? ` | beat fill until boundary ${midiName(noteMidi(state.autoReleaseTail.fret.noteIndex,state.autoReleaseTail.fret.modeOffset))}` : ''}`,
       `Harmony: ${currentHarmonyData().source === 'song' ? `${songTitle(state.game.songType)} silent chords` : state.harmonyPattern} | step ${currentHarmonyStep() + 1}${activeSongChordTimeline() ? `/${activeSongChordTimeline().length}` : `/${(HARMONY_PATTERNS[state.harmonyPattern] || []).length}`} degree ${currentHarmonyData().degreeNumber} (${currentHarmonyData().romanNumeral}) · ${currentHarmonyData().chordName} | ${currentHarmonyBeatData().inCountIn ? 'intro ' : 'beat '}${currentHarmonyBeatData().beatInChord + 1}/${currentHarmonyBeatData().beatsPerChord} | shared ${activeClockBpm()} quarter-BPM ${sharedTransportData().meter.label} clock${sharedTransportData().meter.grouping.length>1 ? ` (${sharedTransportData().meter.grouping.join('+')})` : ''} | click ${state.auditoryMetronome ? (state.metronomeSampleBuffer ? 'sample' : 'synth') : 'off'} | root pad ${state.rootPadEnabled && !HOSTED_FLUTE_PERFORMANCE ? `${midiName(rootPadTargetMidi())} ${state.rootPadSampleBuffer ? 'sample' : 'kurraya'} @ ${Math.round((state.rootPadSampleBuffer ? state.rootPadSampleLevel : state.rootPadLevel) * 100)}%` : 'off'}`,
-      `Auto-pick phase: ${state.pluckNextPulseAt ? `${Math.round(state.pluckNextPulseAt - nowMs())} ms to next pulse` : 'idle'} | legato handoffs ${state.pluckLegatoHandoffs} | release tail ${state.autoReleaseTail ? 'active' : 'none'}`,
+      `Auto-pick phase: ${activeClockBpm()} shared quarter-BPM · ${Math.round(pluckIntervalMs(state.pluckInputMode))} ms subdivision · ${state.pluckNextPulseAt ? `${Math.round(state.pluckNextPulseAt - nowMs())} ms to next pulse` : 'idle'} | legato handoffs ${state.pluckLegatoHandoffs} | release tail ${state.autoReleaseTail ? 'active' : 'none'}`,
       `Arpeggio: ${isDualArpLayout() ? `L ${DUAL_ARP_LABELS.left[state.arpeggioIndex]} ${midiName(dualArpeggioMidi('left',state.arpeggioIndex))} | R ${DUAL_ARP_LABELS.right[state.rightArpeggioIndex]} ${midiName(dualArpeggioMidi('right',state.rightArpeggioIndex))}` : usesAutomaticPluckInput() ? `${automaticPluckLabel()} | step ${state.pluckStep}${currentFretData() ? ` | ${automaticPatternSteps(noteMidi(currentFretData().noteIndex,currentFretData().modeOffset),currentFretData(),state.pluckInputMode).label} | ${automaticPatternDefinition().kind}` : ''}` : `slot ${state.arpeggioIndex + 1} → ${midiName(arpeggioMidi())} | fixed register −1 oct`} | LS ${state.leftStick.map(value => value.toFixed(2)).join(', ')} | RS ${state.rightStick.map(value => value.toFixed(2)).join(', ')} | gesture channels ${state.gestureMediaChannels.size}`,
       `Four-way LS: selected ${['UP','RIGHT','DOWN','LEFT'][state.leftStickSector] || 'UP'} ${automaticPatternDefinition().short} | slots ${normalizeAutoPickSlots().map((id,index) => `${['U','R','D','L'][index]}:${automaticPatternDefinition(id).short}`).join(' · ')}`,
       `Held notes/automatic melodies: ${state.noteSources.map((set,index) => set.size ? index+1 : null).filter(Boolean).join(', ') || 'none'} | auto-pick sources ${state.frettedSources.size} | mode sources ${state.modeSources.size} | ordered shifts ${state.fourGroupShiftSources.size} | trigger gestures ${state.triggerGestures.size} | active voice groups ${state.voices.size} / voices ${activeVoiceCount()}`,
@@ -8145,6 +8172,7 @@
         state.kurrayaSongIntroSteps = normalizeKurrayaArrangementSteps(snapshot.introSteps,FIXED_HARMONY_SIX_EIGHT_CHORDS,KURRAYA_DEFAULT_INTRO_STEPS);
         state.kurrayaSongBodySteps = normalizeKurrayaArrangementSteps(snapshot.bodySteps,FIXED_HARMONY_THREE_FOUR_CHORDS,KURRAYA_DEFAULT_BODY_STEPS);
       }
+      if (hardReset) realignAutomaticPulse(); // New leader/tempo/loop changes the phase of any held automatic figure.
       if (hardReset || changedIntro || changedBody) {
         state.lastHarmonyStep = -1;
         state.lastRootPadKey = null; state.scheduledRootPadKey = null;
@@ -8160,6 +8188,7 @@
       state.harmonyStartTime = nowMs();
       state.kurrayaSongIntroSteps = original.introSteps;
       state.kurrayaSongBodySteps = original.bodySteps;
+      realignAutomaticPulse(); // Rejoin the restored solo transport without restarting the pattern.
       if (state.scaleName !== original.scaleName) applyPerformanceScale(original.scaleName,{persist:false});
       if (state.tonicMidi !== original.tonicMidi) applyPerformanceTonic(original.tonicMidi,{persist:false});
       state.lastHarmonyStep = -1;

@@ -15702,10 +15702,10 @@
               bScene.add(ceilingGroup);
             }
           }
-          // Den cavern entrance light + floor glow now live in js/cavern-entrance-light.js.
+          // Cavern mouth geometry and shared daylight aperture live in js/cavern-entrance-light.js.
           if (mapData.wallStyle === 'cavern') {
             window.CavernEntranceLight?.build?.({
-              THREE, scene: bScene, entranceTiles: entranceLightTileSet,
+              THREE, scene: bScene, entranceTiles: entranceLightTileSet, mapData,
               surfaceYAt: (col, row) => tileSurfaceYInArea(bGrid?.[row]?.[col], mapId),
             });
           }

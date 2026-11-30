@@ -127,11 +127,11 @@
         flurryHitIndex: strikeIndex,
         metadata: { attackAngle: strikeAngle, fundedTempo },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
-      const damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
-      const knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
+      let damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
+      let knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
       const modifiedLungePx = baseLungePx * (attackContext.modifiers?.lunge ?? 1); // Same shared lunge modifier path as combos.
       const lungePx = Number.isFinite(modifiedLungePx) ? Math.max(0, modifiedLungePx) : 0; // Never publish non-finite movement or enemy threat budgets.
-      const attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+      let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
       const dmgType = deps.currentWeaponDamageType();
       const impactSize = strikeIndex <= 2 ? 'small' : strikeIndex <= 5 ? 'medium' : 'large';
@@ -166,7 +166,14 @@
         recoverS: 0,
         onComplete: () => { strikePending = false; },
         onCancel: () => { strikePending = false; },
+        attackContext,
         onStrike: () => {
+          if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
+            damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
+            knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
+            attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+              || effects.afflictions;
+          }
           deps.clearVegetationInAttackCone?.(
             deps.player.x, deps.player.y, strikeAngle, rangePx, halfConeRad,
           );

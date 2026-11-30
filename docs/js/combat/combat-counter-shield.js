@@ -723,9 +723,9 @@
         halfConeRad,
         metadata: { attackAngle: deps.player.angle },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1 }, afflictionBonuses: effects.afflictions };
-      const damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
-      const knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
-      const attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+      let damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
+      let knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
+      let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
       const counterDurationS = (COUNTER_WINDUP_S + COUNTER_STRIKE_S) / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1));
 
@@ -746,7 +746,14 @@
         windupS: COUNTER_WINDUP_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
         strikeS: COUNTER_STRIKE_S / (shapeStats.speed * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1)),
         recoverS: 0,
+        attackContext,
         onStrike: () => {
+          if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
+            damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
+            knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
+            attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+              || effects.afflictions;
+          }
           deps.clearVegetationInAttackCone?.(
             deps.player.x, deps.player.y, deps.player.angle, rangePx, halfConeRad
           );

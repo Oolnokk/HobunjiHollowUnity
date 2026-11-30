@@ -43,6 +43,34 @@ async function main(){
     const result=await page.evaluate(async()=>{
       const THREE=window.THREE;
       if(!THREE?.Group||!window.RuinLayerChallenges?.compose)throw Error('Real Three/ruin composer missing');
+      // Exercise the real Three mesh + shared daylight registry in independent scenes.
+      const daylight=window.DaylightWindowRuntime, entrance=window.CavernEntranceLight;
+      if(!daylight?.getCavernEntrance||!entrance?.build)throw Error('Cave daylight runtime missing');
+      const caveScene=new THREE.Scene(), otherCave=new THREE.Scene();
+      const mouthTiles=new Set(['4,8','5,8']);
+      const caveMap={exits:[{tiles:[[4,8],[5,8]]}],mesh:{positions:[4,.2,9,5,3,9,6,.2,9]}};
+      const buildMouth=scene=>entrance.build({THREE,scene,entranceTiles:mouthTiles,mapData:caveMap,surfaceYAt:()=>.2});
+      const mouth=buildMouth(caveScene), otherMouth=buildMouth(otherCave);
+      if(!mouth?.isMesh||!mouth.material.depthWrite||mouth.material.side!==THREE.FrontSide||mouth.position.z<=9)
+        throw Error('Cave mouth is not an opaque inward-facing boundary mesh');
+      const inwardNormal=new THREE.Vector3(0,0,1).applyQuaternion(mouth.quaternion);
+      if(inwardNormal.z>-.99||buildMouth(caveScene)!==mouth)throw Error('Cave mouth orientation or idempotence failed');
+      if(daylight.getActiveSources(caveScene).length!==1||daylight.getActiveSources(otherCave)[0]?.mesh!==otherMouth)
+        throw Error('Cave daylight leaked into another scene');
+      daylight.updatePaneTint({r:255,g:180,b:100,a:0},caveScene);
+      const dayColor=mouth.material.color.clone();
+      daylight.updatePaneTint({r:40,g:60,b:120,a:.8},caveScene);
+      if(!(dayColor.r>dayColor.b&&mouth.material.color.b>mouth.material.color.r))
+        throw Error('Cave aperture does not follow outdoor tint');
+      JSON.stringify(caveScene.userData); // Scene metadata remains serializable; Three mesh references belong to the weak registry.
+      mouth.visible=false;
+      if(daylight.getActiveSources(caveScene).length)throw Error('Hidden cave mouth still emits light');
+      mouth.visible=true;
+      caveScene.remove(mouth);
+      if(daylight.getActiveSources(caveScene).length||daylight.getCavernEntrance(caveScene))throw Error('Removed cave mouth still emits light');
+      const rebuiltMouth=buildMouth(caveScene);
+      if(rebuiltMouth===mouth||daylight.getActiveSources(caveScene)[0]?.mesh!==rebuiltMouth)throw Error('Cave mouth failed to rebuild after removal');
+      for(const mesh of [mouth,otherMouth,rebuiltMouth]){mesh.parent?.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
       const group=new THREE.Group(); // Detached 3D test scene never interferes with the saved player's world.
       const caveShell=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0x514c44}));
       caveShell.userData.interiorCavernMaterialParity='farm-cliffs'; // Model the already-built native shell as the authoritative wall texture.

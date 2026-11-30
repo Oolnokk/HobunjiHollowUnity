@@ -196,6 +196,30 @@ function makeScene(initialChildren = []) {
     /if \(ordinaryBuildingInterior\(currentArea\) && !ruinTradition\) drawWindowLightMasks\(\)/,
     'shared 2D lighting must apply daylight-window masks to authored buildings');
 
+  const caveSource = read('docs/js/cavern-entrance-light.js');
+  const caveWindow = {};
+  vm.runInNewContext(caveSource, { window: caveWindow }, { filename: 'cavern-entrance-light.js' });
+  const { mouthBounds } = caveWindow.CavernEntranceLight.__test;
+  const tiles = new Set(['4,8','5,8']);
+  const mapData = { exits: [{ tiles: [[4,8],[5,8]] }], mesh: { positions: [4,0.2,9,5,3,9,6,0.2,9] } };
+  const mouth = mouthBounds(tiles, mapData, () => .2);
+  assert.equal(mouth.width, 2);
+  assert.equal(mouth.x, 5);
+  assert(mouth.z > 9 && mouth.z < 9.1, 'mesh is behind the real south boundary, not centered on a floor tile');
+  assert.equal(mouth.yaw, Math.PI);
+  assert(mouth.height > 2.8, 'top follows the carved shell, including taller entrances');
+  for (const [side,x,z,yaw] of [['north',4.5,7.985,0],['east',5.015,8.5,-Math.PI/2],['west',3.985,8.5,Math.PI/2]]) {
+    const one = mouthBounds(new Set(['4,8']), {exits:[{tiles:[[4,8]],side}]}, () => 1.5);
+    assert(Math.abs(one.x-x)<1e-9 && Math.abs(one.z-z)<1e-9);
+    assert.equal(one.yaw,yaw);
+    assert(one.y > 1.5,'floor height is respected');
+  }
+  assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]],targetMap:'map_i_other_cave'}]},()=>0),null);
+  assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]],requiresKeyItem:'secret'}]},()=>0),null);
+  assert(!/CircleGeometry|new THREE\.PointLight/.test(caveSource),'old permanent floor glow and local light must be removed');
+  assert.match(windowsSource,/registerCavernEntrance/);
+  assert.match(overlaySource,/undergroundFog && window\.DaylightWindowRuntime\?\.getCavernEntrance\?\.\(activeScene\)\) drawWindowLightMasks/);
+  assert.match(overlaySource,/else if \(!ruinTradition && window\.DaylightWindowRuntime\?\.getCavernEntrance\?\.\(activeScene\)\) drawWindowLightMasks/);
   console.log('overlay-only local lights + authored-building farmhouse lighting regression checks: PASS');
 })().catch(error => {
   console.error(error);

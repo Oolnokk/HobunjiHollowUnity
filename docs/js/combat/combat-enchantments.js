@@ -716,25 +716,52 @@
     context.modifiers.lunge *= 1 + (TUNING.LIVING_GUST_LUNGE_MULTIPLIER - 1) * power;
     context.modifiers.cone *= TUNING.LIVING_GUST_CONE_MULTIPLIER; // Widened value is used only by applyPeripheralGust(), never ordinary hit validity.
 
-    if (player && !context.metadata?.livingGustSelfFootingApplied) {
-      const beforeProne = !!player.prone;
-      const cost = scaled(def, context.weaponKey, TUNING.LIVING_GUST_SELF_FOOTING_COST, 'selfFootingCost');
-      const lost = window.ResourceSystem?.spendFooting?.(player, cost, 'Living Gust self-Footing') || 0;
-      // The ordinary prone owner may set prone after spendFooting returns. A
-      // zero Footing crossing is therefore authoritative even before that
-      // outer owner flips player.prone later in this frame.
-      const causedProne = !beforeProne && lost > 0 && Number(player.footing) <= 0;
-      context.causedAttackerProne = causedProne;
-      context.metadata.livingGustSelfFootingApplied = true;
-      context.metadata.livingGustSelfFootingLost = lost;
-      if (causedProne) {
-        context.modifiers.damage *= TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER;
-        context.modifiers.footingDamage *= TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER;
-        context.modifiers.affliction *= TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER;
-        context.modifiers.knockback *= TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER;
-        logEvent(`Living Gust prone bonus ×${TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER}`);
-      }
+    if (player) context.metadata.livingGustSelfFootingCost = scaled(def, context.weaponKey, TUNING.LIVING_GUST_SELF_FOOTING_COST, 'selfFootingCost'); // Snapshot cost at commitment, but spend only when the strike is actually released.
+  }
+
+  function beginLivingGustImpact(context) {
+    const metadata = context?.metadata; // Per-attack receipt; shared by every target in this strike.
+    const cost = metadata?.livingGustSelfFootingCost;
+    if (!(cost > 0) || metadata.livingGustSelfFootingApplied) return false;
+    metadata.livingGustSelfFootingApplied = true;
+    const player = context.attacker; // The attack owner, never a target or the currently selected weapon.
+    if (!player || player.prone || !(player.health > 0) || player._downed) return false;
+    const before = Number(player.footing); // Only a genuine positive-to-zero crossing earns the bonus.
+    const lost = window.ResourceSystem?.spendFooting?.(player, cost, 'Living Gust self-Footing') || 0;
+    metadata.livingGustSelfFootingLost = lost;
+    const causedProne = before > 0 && lost > 0 && Number(player.footing) <= 0;
+    context.causedAttackerProne = causedProne;
+    if (!causedProne) return false;
+    context.modifiers.damage *= TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER;
+    // hitResourceDamage derives Footing from the already-tripled damage. Multiplying its separate Footing ratio would produce ×9, not ×3.
+    context.modifiers.affliction *= TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER;
+    context.modifiers.knockback *= TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER;
+    logEvent(`Living Gust prone bonus ×${TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER}`);
+    return true;
+  }
+
+  function finishLivingGustImpact(context) {
+    if (!context?.causedAttackerProne || !context.metadata?.livingGustSelfFootingApplied || !(context.metadata.livingGustSelfFootingLost > 0) || context.metadata.livingGustProneFinished) return false;
+    context.metadata.livingGustProneFinished = true; // Set before the canonical owner cancels the staged action; no duplicate ragdoll or recursion.
+    const player = context.attacker; // The same owner who paid Footing at impact.
+    if (!player || player.prone || !(player.health > 0) || player._downed) return false;
+    // The normal knockdown owner uses a genuine full-recovery prone pose when
+    // Footing is zero. No artificial damage, timed debuff, or direct pose flag.
+    const entered = window.HobunjiKnockdown?.enter?.(player) === true;
+    if (entered) {
+      // The native owner has already handed any airborne height to its fall
+      // integrator. Retire unfinished horizontal lunge motion, including a
+      // grounded lunge whose timer otherwise freezes until prone recovery.
+      // Do not erase the height of any flight still owned by the native fall.
+      player.lunging = false;
+      player.lungeT = 0;
+      player.lungeHopCurrent = 0;
+      player.lungeHitTest = null;
+      player.midairLungeWindowUntilMs = 0;
+      player._lungeHitConfirmEligibleUntilMs = 0;
     }
+    logEvent(entered ? 'Living Gust self-knockdown: prone' : 'Living Gust self-knockdown: transition unavailable');
+    return entered;
   }
 
   function onPrepare(context) {
@@ -748,20 +775,21 @@
     const coffin=event.attacker?.ruinWallCoffin===true; // Read actor-local magic, not player gear sharing a crafted item key.
     const state=coffin?event.attacker.rosterRecord?.enchantedWeapon?.enchantments:stateFor(key);
     const baseIds=state?.base||[];
+    const gustBuildup = event.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1; // Applies only to hostile Base-enchantment buildup, not self-grants or proc chances.
     const ranks=coffin?null:state?.levels; // Reuse normalized state rather than rereading gear or allocating a per-hit closure.
     const alignment=coffin?DEFINITIONS[baseIds[0]]?.alignment:null; // Exactly one Base: one point of Immundanity for a planar enchantment.
     const power=coffin?1+(['Hronal','Tothal','Kanthic','Ohthic'].includes(alignment)?ENCHANTMENT_POWER_PER_IMMUNDANITY:0):getEnchantmentPowerMultiplier(key); // At most two equipped Base IDs; avoids scanning the expanded catalog on every hit.
     for (const id of baseIds) {
       const def = DEFINITIONS[id];
-      if (def?.hitAffliction) applyRealmHitAffliction(event, def, power*rankMultiplier(ranks?.[id],id));
+      if (def?.hitAffliction) applyRealmHitAffliction(event, def, power*rankMultiplier(ranks?.[id],id)*gustBuildup);
       if (def?.grantAffliction) applyRealmFlourish(event, def, power*rankMultiplier(ranks?.[id],id)); // Weightless is a self-grant on every Base hit.
     }
 
     if (baseIds.includes('burning')) {
-      applyAttributedAffliction(target, 'burningHealth', scaled(DEFINITIONS.burning, key, TUNING.BURNING_APPLICATION, 'amount', power*rankMultiplier(ranks?.burning,'burning')), event.attacker);
+      applyAttributedAffliction(target, 'burningHealth', scaled(DEFINITIONS.burning, key, TUNING.BURNING_APPLICATION, 'amount', power*rankMultiplier(ranks?.burning,'burning')*gustBuildup), event.attacker);
     }
     if (baseIds.includes('frostbitten')) {
-      applyAttributedAffliction(target, 'frostbittenStamina', scaled(DEFINITIONS.frostbitten, key, TUNING.FROSTBITTEN_APPLICATION, 'amount', power*rankMultiplier(ranks?.frostbitten,'frostbitten')), event.attacker);
+      applyAttributedAffliction(target, 'frostbittenStamina', scaled(DEFINITIONS.frostbitten, key, TUNING.FROSTBITTEN_APPLICATION, 'amount', power*rankMultiplier(ranks?.frostbitten,'frostbitten')*gustBuildup), event.attacker);
     }
     if (baseIds.includes('mirrored') && event.actualDamage > 0) {
       const amount = scaled(DEFINITIONS.mirrored, key, event.actualDamage * TUNING.MIRRORED_HEALTH_RATIO, 'amount', power*rankMultiplier(ranks?.mirrored,'mirrored'));
@@ -769,14 +797,14 @@
     }
     if (baseIds.includes('spiritHeal')) applySpiritHeal(event, power*rankMultiplier(ranks?.spiritHeal,'spiritHeal'));
     if (baseIds.includes('livingFlame')) {
-      const targetBurn = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION, 'burningAmount', power*rankMultiplier(ranks?.livingFlame,'livingFlame'));
+      const targetBurn = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION, 'burningAmount', power*rankMultiplier(ranks?.livingFlame,'livingFlame')*gustBuildup);
       const selfKindling = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_SELF_KINDLING_APPLICATION, 'kindlingAmount', power);
       applyAttributedAffliction(target, 'burningHealth', targetBurn, event.attacker);
       window.ResourceSystem?.addAffliction?.(event.attacker, 'kindlingHealth', selfKindling);
     }
 
     for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
-      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id],id) });
+      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id],id)*(id === 'feyTurnabout' ? 1 : gustBuildup) });
     }
     if(!event.attacker?.ruinWallCoffin)applyFlourish(event);
   }
@@ -844,6 +872,7 @@
     const widened = context.halfConeRad * TUNING.LIVING_GUST_CONE_MULTIPLIER;
     const strength = Math.max(0, context.knockbackPxS)
       * (1 + (TUNING.LIVING_GUST_KNOCKBACK_MULTIPLIER - 1) * getEnchantmentPowerMultiplier(context.weaponKey)*levelMultiplier(context.weaponKey,'livingGust'))
+      * (context.causedAttackerProne ? TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER : 1) // The same self-topple boosts peripheral knockback, never peripheral Health damage.
       * TUNING.LIVING_GUST_PERIPHERAL_KNOCKBACK_MULTIPLIER
       * (window.WeaponShapeStats?.forKey?.(context.weaponKey, deps.getWeaponDefinition?.(context.weaponKey))?.power || 1); // Peripheral knockback bypasses ordinary hit modifiers, so apply shape Power explicitly once.
     let affected = 0;
@@ -1153,6 +1182,8 @@
     getEnchantmentPowerMultiplier,
     getMasteryPowerMultiplier,
     flourishQualifies,
+    beginLivingGustImpact,
+    finishLivingGustImpact,
     applyPeripheralGust,
     applyRangedSpiritHeal,
     getCurrentSiccedTarget,

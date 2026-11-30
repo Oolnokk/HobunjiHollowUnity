@@ -363,6 +363,96 @@ const root = path.resolve(__dirname, '..');
       assert.deepEqual(nested,{openedParent:true,openedChild:true,backToParent:true,backToGrid:true,unrelatedOnly:true,sectionClosed:true,articleCount:4}, 'A opens and B collapses exactly one real clothing nest; section changes leave none open');
       assert.deepEqual(errors, []);
     }
+    // Exercise the shipped Gear owner and trinket actions with real Chromium scroll
+    // ranges, actual MutationObservers, and the two-stage inventory decoration.
+    const gearPage = await browser.newPage({ viewport: { width: 900, height: 500 } });
+    const gearErrors = []; // Report asynchronous renderer failures as test failures.
+    gearPage.on('pageerror', error => gearErrors.push(error.message));
+    await gearPage.setContent(`<div id="menuPanel" class="open" data-ctrl-panel>
+      <div id="mpInventory" class="mp-pane active inv-mode-gear" style="position:relative;width:820px;height:240px;--inv-col:16px;--inv-row:18px;--inv-gap:4px;--inv-pad:4px;--inv-radius:4px;--inv-font-xs:11px">
+        <div id="invEquipSection" class="inv-equip-section"></div>
+      </div>
+    </div>`);
+    for (const file of ['equipment-panel.js', 'trinket-system.js', 'inventory-ui.js', 'inventory-gear-compact-effects.js', 'controller-menu-dismissal.js', 'controller-ui-nav.js']) {
+      await gearPage.addScriptTag({ path: path.join(root, 'docs/js', file) });
+    }
+    // Constrain the fixture's scrollers without replacing any production render code.
+    await gearPage.addStyleTag({ content: `
+      #menuPanel #mpInventory.inv-mode-gear #invEquipSection {position:relative!important;top:0!important;left:0!important;bottom:auto!important;width:700px!important;height:180px!important;grid-template-columns:230px 460px!important;}
+      #menuPanel #mpInventory #invEquipSection > .gear-summary-panel,
+      #menuPanel #mpInventory #invEquipSection > .gear-middle-inventory {height:180px!important;box-sizing:border-box;overflow-y:auto!important;}
+      .ctrl-nav-subtab-hidden{display:none!important}
+    ` });
+    await gearPage.evaluate(() => {
+      const defs = Object.values(window.TrinketSystem.DEFINITIONS); // Distinct definitions generate a realistically long trinket list.
+      const gear = { tools: {}, clothing: {}, clothingItems: [], starterPantsGranted: true,
+        trinkets: defs.flatMap(def => [0, 1].map(i => ({ uid: def.id + '-' + i, id: def.id }))), equippedTrinkets: [] };
+      window.__scrollTestGear = gear;
+      window.TrinketSystem._setFallbackGear(gear);
+      window.WhistleEquip = { build() {} };
+      window.EquipmentPanel.__test.setCrownTestDeps({
+        getGearInventory: () => gear, getActiveTool: () => 'weapon', equipmentSlots: {},
+        TOOL_ITEM_DEFS: {}, saveGearInventory() {}, getPackClothing: () => [],
+      });
+      window.InventoryUI.init({ isDevMode: () => false });
+      window.EquipmentPanel.buildEquipmentSlots();
+    });
+    await gearPage.waitForFunction(() => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      return owned && summary && owned.scrollHeight > owned.clientHeight + 200 && summary.scrollHeight > summary.clientHeight;
+    });
+    const beforeEquip = await gearPage.evaluate(() => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      const buttons = [...owned.querySelectorAll('.trinket-inventory-row button:not(:disabled)')];
+      const button = buttons[Math.floor(buttons.length / 2)]; // Choose a middle available stack, not the first item.
+      owned.scrollTop += button.getBoundingClientRect().top - owned.getBoundingClientRect().top - 40;
+      summary.scrollTop = 65;
+      const before = { owned: owned.scrollTop, summary: summary.scrollTop };
+      button.focus({ preventScroll: true });
+      window.__oldOwned = owned;
+      button.click(); // Actual trinket Equip handler -> EquipmentPanel -> deferred compact layout.
+      return before;
+    });
+    assert(beforeEquip.owned > 100 && beforeEquip.summary > 0, 'fixture starts with both real Gear rails scrolled');
+    await gearPage.waitForFunction(before => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      return owned && summary && owned !== window.__oldOwned &&
+        Math.abs(owned.scrollTop - before.owned) <= 1 && Math.abs(summary.scrollTop - before.summary) <= 1;
+    }, beforeEquip);
+    assert.equal(await gearPage.evaluate(() => window.__scrollTestGear.equippedTrinkets.length), 1);
+    const beforeUnequip = await gearPage.evaluate(() => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      const button = owned.querySelector('.trinket-inventory-row.active-slot button');
+      owned.scrollTop += button.getBoundingClientRect().top - owned.getBoundingClientRect().top - 10;
+      const before = { owned: owned.scrollTop, summary: summary.scrollTop };
+      button.focus({ preventScroll: true });
+      window.__oldOwned = owned;
+      button.click();
+      window.EquipmentPanel.buildEquipmentSlots(); // Second rebuild before the first deferred layout completes.
+      return before;
+    });
+    await gearPage.waitForFunction(before => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      const summary = document.querySelector('.gear-summary-panel');
+      return owned && summary && owned !== window.__oldOwned &&
+        Math.abs(owned.scrollTop - Math.min(before.owned, owned.scrollHeight - owned.clientHeight)) <= 1 &&
+        Math.abs(summary.scrollTop - before.summary) <= 1;
+    }, beforeUnequip);
+    assert.equal(await gearPage.evaluate(() => window.__scrollTestGear.equippedTrinkets.length), 0);
+    const manualTop = await gearPage.evaluate(() => {
+      const owned = document.querySelector('.gear-middle-inventory');
+      owned.scrollTop = 160;
+      return owned.scrollTop;
+    });
+    await gearPage.waitForTimeout(100);
+    assert.equal(await gearPage.evaluate(() => document.querySelector('.gear-middle-inventory').scrollTop), manualTop,
+      'subsequent presentation passes cannot undo deliberate scrolling');
+    assert.deepEqual(gearErrors, []);
+    await gearPage.close();
     console.log('controller mastery inventory browser tests passed');
   } finally {
     await browser.close();
