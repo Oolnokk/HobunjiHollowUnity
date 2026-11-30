@@ -2557,8 +2557,10 @@
     const anchor=den?.approachAnchor||den?.mouthAnchor||profile.mouthAnchor||{x:1,y:1};
     const tileSize=Number(wildlifeDeps?.TILE)||32;
     const returnAnchor={area:profile.zoneId,x:(Number(anchor.x)+.5)*tileSize,y:(Number(anchor.y)+.5)*tileSize};
-    const canEnter=()=>String(wildlifeDeps?.getCurrentArea?.()||'')===id&&plansByMapId.get(id)===plan&&
-      sitesByMapId.get(id)===profile&&!state.ruinCompleted&&!!window.DelversGuild?.hasStone?.(); // A delayed generator cannot warp a player who left this cave.
+    const entryIdentity=currentStateIdentity(); // Capture the world/cycle and cave incarnation, not a replaceable profile object.
+    const sameIncarnation=()=>currentStateIdentity()===entryIdentity&&sitesByMapId.get(id)?.signature===profile.signature;
+    const canEnter=()=>String(wildlifeDeps?.getCurrentArea?.()||'')===id&&sameIncarnation()&&plansByMapId.get(id)===plan&&
+      !state.ruinCompleted&&!!window.DelversGuild?.hasStone?.(); // Ordinary profile refresh clones metadata; actual cave replacement or departure still cancels entry.
     const previousParent=ruinParentZone; // Failed generation must not leave a phantom occupied zone.
     ruinParentZone=profile.zoneId;
     const finishFailed=reason=>{
@@ -2570,7 +2572,7 @@
       Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:door.seed,caveMapId:id,zoneId:profile.zoneId,returnAnchor,canEnter}))
         .then(ok=>{
           if(!ok){finishFailed(ruin.caveEnterError?.()||'generation declined');return;}
-          if(sitesByMapId.get(id)===profile&&!state.ruinEntered){state.ruinEntered=true;persistState(true);}
+          if(sameIncarnation()&&!state.ruinEntered){state.ruinEntered=true;persistState(true);}
         })
         .catch(error=>finishFailed(error?.message||String(error)))
         .finally(()=>ruinTransitionMaps.delete(id));
