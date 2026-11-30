@@ -44,7 +44,8 @@ const w={PerchSupport:supports,__farmLog(){},
 vm.runInNewContext(file('docs/js/attack-readiness.js'),{window:w,Map,console});
 vm.runInNewContext(file('docs/js/flying-combat-orbit.js'),{window:w,Math,console});
 vm.runInNewContext(file('docs/js/tzatzul-flight-runtime.js'),{window:w,Math,Date,Set,Map,console});
-const deps={TILE:64,player,hostileObjects:creatures,companionObjects:companions,getCurrentArea:()=>zone,worldSurfaceY:()=>0,
+let currentArea=zone; // Exercise real outdoor suspension and re-entry through the existing update owner.
+const deps={TILE:64,player,hostileObjects:creatures,companionObjects:companions,getCurrentArea:()=>currentArea,worldSurfaceY:()=>0,
   makeCreatureEntity:(creatureKey,x,y,opts)=>({creatureKey,x,y,areaId:zone,
     health:100,maxHealth:100,def:{attackDamage:24},...opts})};
 assert(w.TzatzulFlightRuntime.init(deps));
@@ -354,6 +355,20 @@ assert.equal(farBird._tzFlight.target,null);
 assert(supports.attach(farBird,recoveredPoint));
 farBird._tzFlight.phase='perched'; farBird._tzFlight.segment=null; farBird._tzFlight.scoutIndex=scoutIndexBefore;
 player.x=localPlayerX; player.y=localPlayerY;
+w.Fishing.state=null;
+assert(w.TzatzulFlightRuntime.__test.swoop(farBird,player),'commit a real player-targeted dive before leaving');
+const beforeReentry=hits; // A suspended attack cannot hit or resume pursuit after a zone transition.
+currentArea='map_town'; w.TzatzulFlightRuntime.update(.1);
+player.x=farBird.x-20*64; player.y=farBird.y;
+currentArea=zone; w.TzatzulFlightRuntime.update(.1);
+assert.equal(farBird._tzFlight.phase,'return','re-entering abandons the previous player-directed dive');
+assert.equal(farBird._tzFlight.target,null);
+assert.equal(farBird._tzFlight.fallbackFoe,null,'re-entry cannot reacquire the player through stale combat fallback');
+assert.equal(hits,beforeReentry);
+assert(supports.attach(farBird,recoveredPoint));
+farBird._tzFlight.phase='perched'; farBird._tzFlight.segment=null;
+player.x=localPlayerX; player.y=localPlayerY;
+w.Fishing.state={phase:'active'};
 const hitsBeforeReady=hits;
 assert(w.TzatzulFlightRuntime.__test.seekFood(farBird),
   'the natural hunter decision starts a readying orbit rather than requiring a direct test-only swoop call');

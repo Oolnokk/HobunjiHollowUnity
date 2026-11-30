@@ -501,7 +501,9 @@
   function orbitCombatFoe(bird) {
     const previous = bird._tzFlight?.fallbackFoe; // Last committed dive opponent remains the foe after the return leg.
     if (previous?.health > 0 && (!previous.areaId || previous.areaId === bird.areaId)
-      && !previous._denHidden && previous.state !== 'dying') return previous;
+      && !previous._denHidden && previous.state !== 'dying'
+      && (bird._tzNestMother || previous !== deps.player || (deps.getCurrentArea?.() === bird.areaId
+        && nestExit?.area !== bird.areaId && !previous.tzatzulCapturedBy))) return previous;
     return bird._tzNestMother ? (deps?.player?.health > 0 ? deps.player : null)
       : choosePrey(bird);
   }
@@ -681,12 +683,13 @@
       } else if (!startCombatOrbit(bird)) mark(bird, 'lost roost; no combat foe to circle');
     }
   }
-  let lastArea = null; // Changed-zone detection disposes only old spire scene roots.
+  let lastArea = null; // Changed-zone detection refreshes scene roots and abandons previous player pursuit.
   function update(dt) {
     if (!deps?.hostileObjects) return;
     const step = Math.max(0, Math.min(.1, n(dt))); // Mobile tab resume cannot skip several seconds of flight.
     const area = deps.getCurrentArea?.();
     const stormShelter = !!window.TothalBlizzard?.isShelteringFor?.(area); // Exterior cliff birds shelter in their native cave throughout the storm.
+    const reenteredArea = lastArea !== null && area !== lastArea; // A frozen exterior pursuit must not resume against a newly arrived player.
     if (area !== lastArea) {
       nestExit = deps.player && ALLOWED_AREAS.has(area) && window.TzatzulNestInterior?.isNestMap?.(lastArea)
         ? { area, x: deps.player.x, y: deps.player.y } : null; // The native exit already restored the player's walkable exterior position.
@@ -706,6 +709,15 @@
       }
       const state = bird._tzFlight;
       if (!state) continue;
+      if (reenteredArea) {
+        if (state.fallbackFoe === deps.player) state.fallbackFoe = null;
+        if (state.target === deps.player && !state.captive) {
+          state.target = null; state.segment = null; state.phase = 'await-roost';
+          state.readyingReleaseArmed = false; state.readyingWarning = false; state.readyingActivity = null;
+          if (bird.onPerch && !bird.prone && !(bird.knockbackT > 0)) returnHome(bird);
+          continue; // Never advance a committed attack against the player's new entrance coordinates.
+        }
+      }
       if (state.phase === 'in-nest') {
         if (stormShelter) continue; // Suspend the normal 30-minute cave-stay deadline until 06:00.
         const now = clockHours(); // Thirty in-game minutes still elapse during a cave visit or clock skip.
