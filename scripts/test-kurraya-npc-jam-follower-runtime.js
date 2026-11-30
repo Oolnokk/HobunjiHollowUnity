@@ -133,6 +133,29 @@ for(const [start,end,judge] of [
 const rotation=section('    const index = clamp(Math.round(indexOverride), 0, 7);','  async function triggerDualArpeggioNote(');
 assert.ok(rotation.indexOf('evaluateArpeggioHit(index)')>=0 && rotation.indexOf('evaluateArpeggioHit(index)')<rotation.indexOf('await startSamplerVoice'),'rotation input is judged before sampler startup');
 assert.equal(visualRefreshes>=2,true,'jam start and stop refresh the harmony HUD');
+// Verify that the current clock, not a stale rendered rectangle, decides a Lyre hit.
+const prompt={time:1000,inputType:'note',noteIndex:0,modeOffset:0,state:'pending',
+  lyrePath:{topX:40,bottomX:60,topY:10,bottomY:90},
+  element:{getBoundingClientRect:()=>({left:500,right:520,top:500,bottom:560,width:20,height:60})}};
+const wrongBank={...prompt,time:1200,modeOffset:4}; // A closer prompt must not steal a valid input from another bank.
+const hits=[];
+const judgeState={visualPreset:'lyre-view',paused:false,hitWindow:170,game:{active:true,travelMs:3000,events:[wrongBank,prompt],attempts:0}};
+const judge={state:judgeState,refs:{lyreField:{getBoundingClientRect:()=>({width:400,height:400})}},
+  gameTime:()=>1200,scoreGameEvent:(event,time)=>hits.push([event,time]),feedback:()=>{},reportGameplayJudgment:()=>{},updateHUD:()=>{}};
+vm.runInNewContext(section('  function eventIsPlayableNow(','  function lyrePromptHasPassedTarget(')+
+  section('  function evaluateGameHit(','  function evaluateArpeggioHit(')+
+  '\nthis.playable=eventIsPlayableNow;this.hit=evaluateGameHit;',judge);
+assert.equal(judge.playable(prompt,1200),true,'the press is inside the projected prompt despite stale visual coordinates');
+assert.equal(judge.playable(prompt,1400),false,'the press is outside the projected spatial window');
+judge.hit(0,0);
+assert.equal(hits.length,1,'overlapping windows still produce exactly one judgment');
+assert.equal(hits[0][0],prompt,'the matching bank wins over a closer wrong-bank note');
+assert.equal(hits[0][1],1200,'the actual press time determines the grade');
+const pausedAudio={state:{paused:true},document:{hidden:false}};
+vm.runInNewContext(section('  function playMetronomeClick(','  function midiFrequency(')+'\nthis.click=playMetronomeClick;',pausedAudio);
+pausedAudio.click(); // No audio context or follower lookup is allowed through the paused frame fallback.
+pausedAudio.state.paused=false;pausedAudio.document.hidden=true;
+pausedAudio.click(); // Hidden transport is also silent; explicit Music Lab sample previews retain their force override.
 state.bpm=104;state.ambientOnly=true;state.game.active=true;
 state.game.songType='when-the-kininjis-bloom';
 state.game.startTime=5000;state.game.pauseAccum=0;state.game.pausedAt=0;
