@@ -70,6 +70,7 @@ const server = http.createServer((request, response) => {
       foliage.applySurfaceGrowth(furniture, [recipe]); // Existing editor/game runtime lifecycle owns this layer.
       const first = getLayer();
       const initialStats = { ...first.userData.surfaceGrowthStats };
+      const iceMesh=first.children[0],iceOutlined=iceMesh.layers.mask===3&&iceMesh.userData.shellOutline===true&&iceMesh.material.depthWrite&&!iceMesh.userData.bladedHazard; // Real geometry must remain visible and outline-eligible.
       const iceUsesBakedColor = first.children[0].material.isMeshBasicMaterial && first.children[0].material.vertexColors && first.children[0].material.opacity === recipe.iceOpacity; // Must render without Three scene lights.
       const stoneLayer = window.IceStalagmiteCoverage.build(T, furniture, {...recipe, kind:'stoneStalagmites'}); // Independent opaque stone path, using the same baked facet colors.
       const stoneMesh = stoneLayer.children[0];
@@ -162,10 +163,11 @@ const server = http.createServer((request, response) => {
       window.rebuildSurfaceFoliage = () => foliage.applySurfaceGrowth(window.root, window.state.surfaceGrowth);
       window.queueUndoHistory = () => { window.undoCalls = (window.undoCalls || 0) + 1; };
       window.log = () => {};
-      return {normalized: recipe, iceUsesBakedColor, stoneUsesBakedColor, initialStats, minY, maxY, minX, maxX, stable, persisted, missingTargetEmpty, capped, cleaned, selfTest, initialGlbEmpty, glbAfterReady, glbReadyPreservesCallback, sourceDimensions, generatedDoorIce, midpointCorrect, fullyMelted, restoredDoorIce, scaledSmallDoor, coveringDoorFace,ceilingDown,ceilingRetract,ceilingRestore};
+      return {normalized: recipe, iceOutlined, iceUsesBakedColor, stoneUsesBakedColor, initialStats, minY, maxY, minX, maxX, stable, persisted, missingTargetEmpty, capped, cleaned, selfTest, initialGlbEmpty, glbAfterReady, glbReadyPreservesCallback, sourceDimensions, generatedDoorIce, midpointCorrect, fullyMelted, restoredDoorIce, scaledSmallDoor, coveringDoorFace,ceilingDown,ceilingRetract,ceilingRestore};
     });
     assert.equal(geometryResult.normalized.kind, 'iceStalagmites', 'Normalization must retain the ice kind');
     assert.equal(geometryResult.normalized.iceFacets, 6, 'Ice-only settings must survive the common JSON schema');
+    assert(geometryResult.iceOutlined, 'Ice must be enrolled in the existing depth mask without becoming a stone hazard');
     assert(geometryResult.iceUsesBakedColor, 'Ice must retain baked facet colors without depending on scene lights');
     assert(geometryResult.stoneUsesBakedColor, 'Stone spikes must retain opaque baked colors without depending on scene lights');
     assert(geometryResult.initialStats.spikes > 0 && geometryResult.initialStats.triangles > 0, 'Expected real faceted Three geometry');
@@ -239,7 +241,7 @@ const server = http.createServer((request, response) => {
         }
         const attached=layer.parent===portrait;
         const growth={positions:Array.from(positions.array),normals:Array.from(mesh.geometry.attributes.normal.array),indices:Array.from(mesh.geometry.attributes.skinIndex.array),weights:Array.from(mesh.geometry.attributes.skinWeight.array),anchors:info.anchors,opacity:mesh.material.opacity,roughness:mesh.material.roughness,metalness:mesh.material.metalness,transparent:mesh.material.transparent,side:mesh.material.side,depthWrite:mesh.material.depthWrite,flatShading:mesh.material.flatShading,vertexColors:mesh.material.vertexColors};
-        const surface=!mesh.material.map&&!mesh.userData.facetedRock&&mesh.material.vertexColors===true;
+        const surface=!mesh.material.map&&!mesh.userData.facetedRock&&mesh.material.vertexColors===true&&mesh.layers.mask===3&&mesh.userData.shellOutline===true&&!mesh.userData.bladedHazard; // Both skinned variants inherit the world and outline layers.
         const geometryParity=referenceGrowth===null||JSON.stringify(referenceGrowth)===JSON.stringify(growth);referenceGrowth=growth;
         const dense=info.anchors.length>=8&&info.anchors.length<=18,poseUpdates=info.poseUpdates;
         dispose();results.push({theme,baseInside,baseVertices:positions.count,attached,unaffected,surface,geometryParity,dense,follows,moved,turned,aligned,poseUpdates,pants,pantsInk,pantsEffect,kanthicPants,disposed:layer.parent===null});
@@ -259,9 +261,13 @@ const server = http.createServer((request, response) => {
       const dispose=window.MinionCombat.installRuinFrontOcclusion(T,spike,front);
       renderer.render(scene,camera);const read=(x,y)=>{const a=new Uint8Array(4);renderer.readRenderTargetPixels(target,x,y,1,1,a);return Array.from(a.slice(0,3));};
       const masked=read(16,16),unmasked=read(48,16),other=read(16,48);
+      const depthMask=new T.MeshBasicMaterial({color:0xffffff,side:T.FrontSide});depthMask.userData.hobunjiScreenOutlineMask=true;
+      spike.layers.enable(1);camera.layers.set(1);scene.overrideMaterial=depthMask;
+      renderer.render(scene,camera);const maskHidden=read(16,16),maskVisible=read(48,16),maskRestored=!depthMask.stencilWrite;
+      scene.overrideMaterial=null;camera.layers.set(0);depthMask.dispose();
       dispose();renderer.render(scene,camera);const restored=read(16,16);
-      const ok=masked[2]>200&&masked[0]<10&&unmasked[0]>200&&other[1]>200&&restored[0]>200;
-      for(const object of [front,spike,unrelated]){object.geometry.dispose();object.material.dispose();}texture.dispose();target.dispose();renderer.dispose();return {ok,masked,unmasked,other,restored};
+      const ok=masked[2]>200&&masked[0]<10&&unmasked[0]>200&&other[1]>200&&restored[0]>200&&maskHidden[0]<10&&maskVisible[0]>200&&maskRestored;
+      for(const object of [front,spike,unrelated]){object.geometry.dispose();object.material.dispose();}texture.dispose();target.dispose();renderer.dispose();return {ok,masked,unmasked,other,restored,maskHidden,maskVisible,maskRestored};
     });
     assert(ownerMask.ok,'Owner-local front stencil failed: '+JSON.stringify(ownerMask));
     await page.evaluate(() => {
