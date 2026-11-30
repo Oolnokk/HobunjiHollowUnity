@@ -15402,6 +15402,7 @@
         return pending;
       }
 
+      let _generationLabelHolds = 0; // In-flight builds currently showing the shared "Generating…" overlay.
       async function buildBuildingScene(mapId, ticket) {
         const ensureCurrentBuildingLoad = () => {
           if (ticket.cancelled || _buildingSceneLoadTickets.get(mapId) !== ticket) {
@@ -15417,29 +15418,39 @@
         ensureCurrentBuildingLoad(); // A live layout rebuild might have discarded this room during the locale fetch.
         // The "Generating…" label belongs to the player's own entry (behind its transition fade). Background builds (an
         // NPC or creature transferring into an unvisited cave or mine floor) must not flash it over ordinary play.
-        const showGenerationLabel = _currentBuildingMapId === mapId;
+        // The "Generating…" label tells the player why the game is about to stop. Mine floors and locale caverns carve
+        // synchronously on the main thread, so they freeze play even when an NPC/creature transfer or a cutscene
+        // preload started them, and always show it. Den floors carve on a Web Worker; a background den build does not
+        // freeze anything, so only the player's own entry (or a no-worker synchronous fallback) shows it.
+        const playerEntry = _currentBuildingMapId === mapId;
+        const denCarveBlocks = !window.CavernGenerator?.canCarveOffThread?.();
+        const setGenerationLabel = (shown) => {
+          const label = document.getElementById('denLoadingLabel');
+          _generationLabelHolds = Math.max(0, _generationLabelHolds + (shown ? 1 : -1)); // Overlapping builds share one overlay.
+          if (label) label.style.display = _generationLabelHolds > 0 ? 'flex' : 'none';
+        };
         if (window.TownMine?.floorFromMapId?.(mapId)) {
-          const mineLoadingLabel = document.getElementById('denLoadingLabel'); // Used to give mobile players feedback during the reused synchronous Den carve.
-          if (mineLoadingLabel && showGenerationLabel) mineLoadingLabel.style.display = 'flex';
-          await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
-          mapData = await window.TownMine.synthesizeFloorMapData(mapId);
-          window.TownMine.recordFloorReached(mapData?.mineFloor);
-          loadSource = 'town-mine';
-          if (mineLoadingLabel && showGenerationLabel) mineLoadingLabel.style.display = 'none'; // Only the build that showed it hides it.
+          setGenerationLabel(true); // Synchronous carve: shown for every caller, since every caller freezes the game.
+          try {
+            await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+            mapData = await window.TownMine.synthesizeFloorMapData(mapId);
+            window.TownMine.recordFloorReached(mapData?.mineFloor);
+            loadSource = 'town-mine';
+          } finally { setGenerationLabel(false); }
         } else if (localeCavernDefinition) {
-          const caveLoadingLabel = document.getElementById('denLoadingLabel');
-          if (caveLoadingLabel && showGenerationLabel) caveLoadingLabel.style.display = 'flex';
-          await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
-          mapData = window.CavernGenerator.synthesizeLocaleCavernMapData(localeCavernDefinition);
-          loadSource = 'locale-cavern';
-          if (caveLoadingLabel && showGenerationLabel) caveLoadingLabel.style.display = 'none';
+          setGenerationLabel(true); // Synchronous carve: shown for every caller.
+          try {
+            await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+            mapData = window.CavernGenerator.synthesizeLocaleCavernMapData(localeCavernDefinition);
+            loadSource = 'locale-cavern';
+          } finally { setGenerationLabel(false); }
         } else if (mapId.startsWith('map_i_den_')) {
           // Carve ordinary den floors on a pure-data Web Worker. The SDF maze
           // used to monopolize the game/render thread for ~25-40 seconds.
           // The existing scene transition stays active while the background
           // job finishes; only the lightweight gameplay/den state joins here.
-          const denLoadingLabel = document.getElementById('denLoadingLabel');
-          if (denLoadingLabel && showGenerationLabel) denLoadingLabel.style.display = 'flex';
+          const showDenLabel = playerEntry || denCarveBlocks; // Worker carve in the background: nothing freezes, nothing to explain.
+          if (showDenLabel) setGenerationLabel(true);
           try {
             await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res))); // Let the label paint before generation.
             const floorData = window.CavernGenerator.generateCavernFloorAsync
@@ -15449,7 +15460,7 @@
             mapData = window.CavernGenerator.synthesizeCavernMapData(mapId, { floorData });
             loadSource = 'cavern';
           } finally {
-            if (denLoadingLabel && showGenerationLabel) denLoadingLabel.style.display = 'none'; // Never strand the loading overlay on worker failure.
+            if (showDenLabel) setGenerationLabel(false); // Never strand the loading overlay on worker failure.
           }
         } else if (mapId.startsWith('map_i_barn_')) {
           // A barn's interior is generated in-memory from its own exterior
