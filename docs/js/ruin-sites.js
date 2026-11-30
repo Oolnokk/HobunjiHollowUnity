@@ -743,25 +743,31 @@
     const targets = [];
     const themes = ['tothal','hronal','kanthic']; // Same seed-to-tradition mapping used by enterSite.
     const themeFor = id => themes[seedFor(id)%themes.length];
+    const progress=progressStore(); // One snapshot for all completion and relocation checks; sensing itself never writes saves.
     if (deps?._zoneLayouts?.has?.(area) || sitesByZone.has(area)) {
       const saved = state();
+      const relocated=new Set(Object.values(progress.authored).filter(record=>record?.buried).map(record=>record.siteId));
       for (const site of sitesByZone.get(area) || []) {
-        if (!saved.entrances[site.id]?.spent) targets.push({id:site.id,theme:themeFor(site.id),x:site.door.x,z:site.door.z,kind:'sealed ruin'});
+        if (!saved.entrances[site.id]?.spent && !relocated.has(site.id)) targets.push({id:site.id,theme:themeFor(site.id),x:site.door.x,z:site.door.z,kind:'sealed ruin'});
       }
       for (const [id,hole] of Object.entries(saved.holes || {})) {
-        if (hole.zoneId===area && hole.state==='open' && !hole.story && !hole.authoredTheme)
+        if (hole.zoneId===area && hole.state==='open' && !hole.story && !hole.authoredTheme && !relocated.has(id))
           targets.push({id,theme:themeFor(id),x:hole.col+.5,z:hole.row+.5,kind:'ruin burrow'});
       }
-      for (const record of authoredBuriedSites(area)) {
-        targets.push({id:record.siteId,theme:record.theme,x:record.col+.5,z:record.row+.5,kind:record.dug?'ruin burrow':'buried ruin'});
+      for (const [theme,record] of Object.entries(progress.authored)) {
+        if (!record || record.zoneId!==area || record.cycle!==cycle() || !record.buried || (record.completed&&!needsNamedHeart(theme))) continue;
+        targets.push({id:record.siteId,theme,x:record.col+.5,z:record.row+.5,kind:record.dug?'ruin burrow':'buried ruin'});
       }
+      const guild=window.DelversGuild; // Do not bypass the story talisman gate or generate a new dig spot from a sensing tick.
+      const vault=area===STORY_VAULT_ZONE&&guild?.hasTalisman?.()&&['search','report'].includes(guild?.vaultPhase?.())&&guild?.vaultSite?.();
+      if (vault?.zoneId===area&&vault.cycle===cycle()) targets.push({id:STORY_VAULT_ID,theme:'hronal',x:vault.col+.5,z:vault.row+.5,kind:vault.revealed?'vault burrow':'buried vault'});
       for (const placement of deps?._zoneTreasurePersist?.get?.(area)?.placements || []) {
         if (!placement.ruinHole || placement.found) continue;
         const id=holeId(area,placement.col,placement.row);
-        if (!saved.holes[id]) targets.push({id,theme:themeFor(id),x:placement.col+.5,z:placement.row+.5,kind:'buried ruin'});
+        if (!saved.holes[id] && !relocated.has(id)) targets.push({id,theme:themeFor(id),x:placement.col+.5,z:placement.row+.5,kind:'buried ruin'});
       }
     }
-    return targets.concat(window.CaveSiteSystem?.stoneRuinTargets?.(area) || []);
+    return targets.concat(window.CaveSiteSystem?.stoneRuinTargets?.(area,(signature,seed)=>isCaveRuinCompleted(signature,seed,progress)) || []);
   }
   function updateStoneSensing(dt,area,player) {
     stoneSenseTimer -= Math.max(0,Number(dt)||0);
@@ -771,26 +777,30 @@
     const service=window.HarlyaoRelics; // Character progression is shared with Garanki's upgrade panel.
     const radii=Object.fromEntries(['tothal','hronal','kanthic'].map(theme=>[theme,service?.stoneRadius?.(theme)||0]));
     if (!player || !Object.values(radii).some(Boolean) || !window.DelversGuild?.hasStone?.()) {
-      lastStoneSignal='';debug.stoneSense=null;return;
+      lastStoneSignal='';debug.stoneSense=null;debug.stoneSignals=[];return;
     }
     const tile=Number(deps?.TILE)||32;
     const px=player.x/tile,pz=player.y/tile;
-    let nearest=null; // Only the nearest eligible signal owns the alert.
+    const byTheme={}; // Nearest signal per unlocked tradition; a closer Hronal ruin must not mask a Kanthic one.
     for (const target of stoneTargets(String(area))) {
       const radius=radii[target.theme];
       if (!radius) continue;
       const dx=target.x-px,dz=target.z-pz,dist2=dx*dx+dz*dz;
-      if (!Number.isFinite(dist2)||dist2>radius*radius||(nearest&&dist2>=nearest.dist2)) continue;
-      nearest={...target,dx,dz,dist2};
+      if (!Number.isFinite(dist2)||dist2>radius*radius||(byTheme[target.theme]&&dist2>=byTheme[target.theme].dist2)) continue;
+      byTheme[target.theme]={...target,dx,dz,dist2};
     }
-    debug.stoneSense=nearest?{...nearest,distance:Math.sqrt(nearest.dist2)}:null;
-    if (!nearest) {lastStoneSignal='';return;}
-    const key=String(area)+'|'+nearest.id+'|'+nearest.theme;
+    const signals=Object.values(byTheme).sort((a,b)=>a.dist2-b.dist2).map(target=>({...target,distance:Math.sqrt(target.dist2)})); // At most three small records.
+    debug.stoneSignals=signals;debug.stoneSense=signals[0]||null;
+    if (!signals.length) {lastStoneSignal='';return;}
+    const key=String(area)+'|'+signals.map(target=>target.theme+':'+target.id).sort().join('|');
     if (key===lastStoneSignal && stoneReminder>0) return;
     lastStoneSignal=key;stoneReminder=8;
     const directions=['east','southeast','south','southwest','west','northwest','north','northeast'];
-    const direction=nearest.dist2<1?'here':directions[(Math.round(Math.atan2(nearest.dz,nearest.dx)/(Math.PI/4))+8)%8];
-    deps?.showToast?.(`Delver’s Stone: ${nearest.theme} resonance ${direction} (${nearest.kind}).`,true,true);
+    const describe=target=>{
+      const direction=target.dist2<1?'here':directions[(Math.round(Math.atan2(target.dz,target.dx)/(Math.PI/4))+8)%8];
+      return `${target.theme} resonance ${direction} (${target.kind})`;
+    };
+    deps?.showToast?.(`Delver’s Stone: ${signals.map(describe).join('; ')}.`,true,true);
   }
 
   function syncMapMarkers() {
@@ -830,8 +840,8 @@
   }
 
   // ── Entering / leaving ────────────────────────────────────────────────────
-  function isCaveRuinCompleted(signature,seed) {
-    const saved=progressStore().sites['cave-interior:'+signature];
+  function isCaveRuinCompleted(signature,seed,store=progressStore()) {
+    const saved=store.sites['cave-interior:'+signature];
     return saved?.completed===true&&Number(saved.seed)===Number(seed);
   }
   function visitBlocksEntry() {

@@ -2643,21 +2643,23 @@
     const activePuzzle=puzzleChallengesByMapId.get(mapId)?.challenge;
     if(activePuzzle){activePuzzle.tick(elapsed);activePuzzle.animate?.(elapsed);} // 100 BPM sixteenth-note windows need the unthrottled gameplay clock.
   }
-  function stoneRuinTargets(area) {
-    const themes = (window.DevRandomRuinConfig?.get?.('sanctum.boss.types',['tothal','hronal','kanthic']) || []).filter(t=>['tothal','hronal','kanthic'].includes(t));
+  function stoneRuinTargets(area,isCompleted=window.RuinSites?.isCaveRuinCompleted) {
+    const configured=window.DevRandomRuinConfig?.get?.('sanctum.boss.types',['tothal','hronal','kanthic']);
+    const themes = (Array.isArray(configured)?configured:['tothal','hronal','kanthic']).filter(t=>['tothal','hronal','kanthic'].includes(t));
     if (!themes.length) themes.push('tothal','hronal','kanthic'); // Mirror the generator's stable requested-seed selection.
     const result=[];
+    ensureStateLoaded(); // Read existing cave progress without materializing state for every unvisited cave.
     const add=(profile,plan,x,z,kind)=>{
       if (profile.contents!==TYPES.RUIN_ENTRANCE || (plan && !plan.ruinEntrance)) return;
       const seed=plan?.ruinEntrance?.seed ?? hashSeed(`${profile.signature}:ruin`);
-      if (stateFor(profile).ruinCompleted || window.RuinSites?.isCaveRuinCompleted?.(profile.signature,seed)) return;
+      if (runtimeStateBySignature.get(profile.signature)?.ruinCompleted || isCompleted?.(profile.signature,seed)) return;
       if (!Number.isFinite(x)||!Number.isFinite(z)) return;
       result.push({id:profile.mapId,theme:themes[(seed>>>0)%themes.length],x,z,kind});
     };
     const interior=plansByMapId.get(String(area));
     if (interior?.ruinEntrance) {
       const door=interior.ruinEntrance,profile=sitesByMapId.get(String(area));
-      if (profile) add(profile,interior,door.col+.5,door.row+.5,'cave ruin');
+      if (profile&&interior.profile?.signature===profile.signature) add(profile,interior,door.col+.5,door.row+.5,'cave ruin');
       return result;
     }
     const layout=zoneLayout(area); // Do not generate cave geometry merely to sense a distant entrance.
@@ -2669,7 +2671,8 @@
       if (!profile || profile.contents!==TYPES.RUIN_ENTRANCE) continue;
       const cached=plansByMapId.get(profile.mapId); // A reused cave map ID may still have the old incarnation's plan.
       const plan=cached?.profile?.signature===profile.signature?cached:null;
-      add(profile,plan,Number(den.x)+.5,Number(den.y)+.5,plan?'cave ruin':'possible cave ruin');
+      const mouth=den.mouthAnchor || profile.mouthAnchor || den; // Same exterior location used by cave discovery and hideout map markers.
+      add(profile,plan,Number(mouth.x)+.5,Number(mouth.y)+.5,plan?'cave ruin':'possible cave ruin');
     }
     return result;
   }

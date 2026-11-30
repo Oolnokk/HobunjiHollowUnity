@@ -251,6 +251,7 @@
       if (!ids.length || ids.some(id => ES()?.DEFINITIONS?.[id]?.alignment !== 'Fey')) return null;
     }
     const key = encodeBoundKey(relic);
+    if (isDelverRedeemed(relicToolKey({...relic,origin:shapeOrigin}),key)) return key; // Idempotent stale loot callback, never restore a surrendered item.
     ensureBoundItemDef(key);
     const previousQuantity = deps.inventory[key]; // Restored if the shared bound-weapon and quest save is explicitly rejected.
     deps.inventory[key] = 1;
@@ -380,6 +381,7 @@
     const g = gear();
     if (!g) return { ok: false, reason: 'gear' };
     const toolKey = relicToolKey(relic); // Stable derived key persists in character gear once the member's bound key is removed.
+    if (g.tools?.[toolKey] || isDelverRedeemed(toolKey,boundKey)) return {ok:false,reason:'already-owned-or-surrendered'};
     const result = window.GearMemberTransaction?.run?.({
       inventoryKeys: [boundKey],
       mutate: () => {
@@ -434,8 +436,9 @@
     return Number.isInteger(rank) && rank > 0 ? Math.min(rank, STONE_MAX_RANK) : 0;
   }
   function stoneRadius(theme) {
-    const rank = stoneRank(theme); // Nine tiles is the companion's existing dig-spot perception radius.
-    return rank ? 9 * (1.5 + (rank - 1) * .5) : 0;
+    const rank = stoneRank(theme);
+    const base = window.WildTreasure?.DIG_SPOT_PERCEPTION_TILES || 9; // Share the companion's treasure-hint radius when the wilderness module is loaded.
+    return rank ? base * (1.5 + (rank - 1) * .5) : 0;
   }
   function upgradeStone(theme) {
     if (!window.DelversGuild?.hasStone?.() || !STONE_TRADITIONS.includes(theme)) return {ok:false,reason:'license-or-tradition'};
@@ -449,29 +452,34 @@
     if (result.ok) afterEnchant(`Delver's Stone: ${theme} sensing now reaches ${stoneRadius(theme)} tiles.`);
     return result;
   }
+  function isDelverRedeemed(toolKey,boundKey) {
+    const ledger=gear()?.delverSurrenderedWeapons; // Physical gear key is identical before and after unbinding; exact old bound key handles earlier test builds.
+    return ledger?.[toolKey]===true || (!!boundKey && ledger?.[boundKey]===true);
+  }
   function creditCandidates() {
     const g = gear(); // Only canonical loot provenance is accepted; ordinary player-enchanted gear is never eligible.
     const found = [];
     for (const relic of boundRelicsInInventory()) {
       if (enchantmentCount(relic.enchantments) && (relic.origin !== 'Fey' || feyServiceUnlocked()))
-        found.push({key:relic.key,label:'Bound '+SHAPES[relic.shape].label,bound:true});
+        found.push({key:relic.key,toolKey:relicToolKey(relic),label:'Bound '+SHAPES[relic.shape].label,bound:true});
     }
     for (const {boundKey,record} of window.BanditCaptainArmaments?.boundWeaponsInInventory?.() || []) {
       if (enchantmentCount(record.enchantments) && (record.origin !== 'Fey' || feyServiceUnlocked()))
-        found.push({key:boundKey,label:window.BanditCaptainArmaments.boundLabel(record),bound:true});
+        found.push({key:boundKey,toolKey:record.key,label:window.BanditCaptainArmaments.boundLabel(record),bound:true});
     }
     for (const key of ownedWeaponKeys()) {
       const provenance = g?.harlyaoRelics?.[key] || g?.captainModularWeapons?.[key] || g?.hachutuRelics?.[key];
       if (!provenance || (provenance.origin === 'Fey' && !feyServiceUnlocked()) || g?.delverPlayerEnchanted?.[key]) continue;
       const current = g?.weaponEnchantments?.[key];
       if (!enchantmentCount(current)) continue;
-      const original = provenance.originalEnchantments;
-      if (original && ((current.base || []).some(id=>!original.base?.includes(id)) ||
-          Object.entries(current.flourishes || {}).some(([slot,id])=>original.flourishes?.[slot]!==id))) continue;
+      if (!provenance.originalEnchantments) continue; // Old loot without a verifiable original enchantment cannot prove it wasn't enchanted by the player.
+      const original = ES()?.cleanWeaponState?.(provenance.originalEnchantments) || provenance.originalEnchantments;
+      if ((current.base || []).some(id=>!original.base?.includes(id)) ||
+          Object.entries(current.flourishes || {}).some(([slot,id])=>original.flourishes?.[slot]!==id)) continue;
       // Stowing through Gear clears every equipment assignment before permanent surrender.
-      found.push({key,label:deps.TOOL_ITEM_DEFS[key].label,bound:false,stowed:g.archivedTools?.[key]===true});
+      found.push({key,toolKey:key,label:deps.TOOL_ITEM_DEFS[key].label,bound:false,stowed:g.archivedTools?.[key]===true});
     }
-    return found.filter(candidate=>!g?.delverSurrenderedWeapons?.[candidate.key]); // Redeemed unique loot cannot be submitted again after a stale corpse/reload.
+    return found.filter(candidate=>!isDelverRedeemed(candidate.toolKey,candidate.key) && (!candidate.bound || (!g?.tools?.[candidate.toolKey] && deps?.inventory?.[candidate.key]===1))); // One physical weapon, even if a stale bound copy exists.
   }
   function surrenderForCredit(key) {
     if (!window.DelversGuild?.hasStone?.()) return {ok:false,reason:'license'};
@@ -487,7 +495,7 @@
         for (const field of ['tools','archivedTools','toolMastery','toolPlating','weaponEnchantments','weaponEnchantmentVisuals','harlyaoRelics','captainModularWeapons','hachutuRelics','delverPlayerEnchanted']) delete g[field]?.[key];
       }
       g.delverSurrenderedWeapons ||= {}; // Record the unique physical weapon in the same transaction as its removal.
-      g.delverSurrenderedWeapons[key] = true;
+      g.delverSurrenderedWeapons[candidate.toolKey] = true;
       g.delverCredit = delverCredit() + 1; // A fixed award cannot be inflated by adding enchantments or formulas.
       return {ok:true,credit:1};
     }}) || {ok:false,reason:'unavailable'};
@@ -511,7 +519,7 @@
     for (const theme of STONE_TRADITIONS) {
       const rank=stoneRank(theme),price=rank+1;
       list.appendChild(row('🔴',theme[0].toUpperCase()+theme.slice(1),
-        rank ? `Rank ${rank}/${STONE_MAX_RANK} · ${stoneRadius(theme)} tiles` : 'Not attuned · unlock at 13.5 tiles',
+        rank ? `Rank ${rank}/${STONE_MAX_RANK} · ${stoneRadius(theme)} tiles` : 'Not attuned · unlock at '+((window.WildTreasure?.DIG_SPOT_PERCEPTION_TILES||9)*1.5)+' tiles',
         [button(rank===STONE_MAX_RANK?'Maximum range':`${rank?'Extend range':'Unlock sensing'} (${price} credit)`,
           ()=>upgradeStone(theme),rank===STONE_MAX_RANK||delverCredit()<price)]));
     }
@@ -859,7 +867,7 @@
     applyFlourish,
     clearSlot,
     ownedWeaponKeys,
-    delverCredit,stoneRank,stoneRadius,upgradeStone,creditCandidates,surrenderForCredit,
+    delverCredit,stoneRank,stoneRadius,upgradeStone,creditCandidates,surrenderForCredit,isDelverRedeemed,
     debugSnapshot,
   });
 })();

@@ -679,6 +679,11 @@ for (let i = 0; i < 40; i++) {
   assert.equal(HR.delverCredit(),1);
   inventory[key]=1;
   assert.equal(HR.surrenderForCredit(key).ok,false,'same unique surrendered loot cannot award credit again');
+  assert.equal(HR.unbind(key).ok,false,'surrendered loot cannot return to gear via a stale bound copy');
+  const alias=HR.encodeBoundKey({shape:'longsword',uid:'delvercredit1',enchantments:{base:['livingGust'],flourishes:{}}});
+  inventory[alias]=1;
+  assert.equal(HR.surrenderForCredit(alias).ok,false,'changing the bound payload cannot change physical identity');
+  delete inventory[alias];
   delete inventory[key];
   assert.equal(HR.upgradeStone('hronal').ok,true);
   assert.equal(HR.stoneRadius('hronal'),13.5);
@@ -695,7 +700,11 @@ for (let i = 0; i < 40; i++) {
   assert.equal(HR.upgradeStone('kanthic').ok,true);
   assert.equal(HR.stoneRadius('kanthic'),13.5);
   gear.archivedTools={[res.toolKey]:true};
+  inventory[boundKey]=1;
+  assert.equal(HR.surrenderForCredit(boundKey).ok,false,'cannot redeem a stale bound copy of a currently owned relic');
   assert.equal(HR.surrenderForCredit(res.toolKey).ok,true);
+  assert.equal(HR.surrenderForCredit(boundKey).ok,false,'bound and unbound copies share the same redemption identity');
+  delete inventory[boundKey];
   assert.equal(gear.tools[res.toolKey],undefined);
   assert.equal(gear.weaponEnchantments[res.toolKey],undefined);
   assert.equal(HR.delverCredit(),1);

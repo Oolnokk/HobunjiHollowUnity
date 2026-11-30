@@ -70,6 +70,11 @@ context.window.CaveSiteSystem={stoneRuinTargets:area=>area==='cave'?[{id:'hidden
 sensingRadius=13.5;
 api.updateStoneSensing(1,'cave',master);
 assert.equal(api.debugSnapshot().stoneSense.id,'hidden');
+context.window.HarlyaoRelics.stoneRadius=theme=>theme==='tothal'||theme==='hronal'?13.5:0;
+context.window.CaveSiteSystem.stoneRuinTargets=()=>[{id:'hidden',theme:'hronal',x:1,z:2,kind:'cave ruin'},{id:'other',theme:'tothal',x:4,z:0,kind:'cave ruin'}];
+api.updateStoneSensing(1,'cave',master);
+assert.equal(api.debugSnapshot().stoneSignals.length,2,'one tradition cannot mask another');
+assert.match(notices.at(-1),/hronal resonance.*tothal resonance/);
 
 (async () => {
   api.registerWorkspace('zone', { localeInstances: [instance] });
