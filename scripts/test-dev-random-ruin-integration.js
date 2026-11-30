@@ -291,7 +291,24 @@ assert(renderProxy.includes('allNativeMainRealmMaterials'), 'native render diagn
 assert(renderProxy.includes('litSourceMaterials:'), 'native render diagnostics must expose any accidentally relit source materials');
 assert(!renderProxy.includes('new THREE.Mesh(geometry, material)'), 'native render verifier must not allocate a duplicate visible mesh graph');
 assert(interior.includes('tools/debris-ifier/index.html?devRuntime=1'), 'hidden generator must request embedded V50 runtime mode');
-assert(interior.includes('await enterRuin(); updateBadge();'), 'generate must await the actual ruin transition midpoint before reporting success');
+assert(interior.includes('await enterRuin(opts.canEnter); updateBadge();'), 'generate must await the actual ruin transition midpoint before reporting success');
+{
+  // Exercise the actual scene-switch callback with a delayed transition, not a string-only assertion.
+  const start=interior.indexOf('  function enterRuin(canEnter) {');
+  const end=interior.indexOf('  function leaveRuin() {',start);
+  assert(start>=0&&end>start);
+  let stillInCave=true,midpoint=null,detaches=0;
+  const enter=vm.runInNewContext(interior.slice(start,end)+'\nenterRuin',{
+    ruin:{spawn:{x:0,z:0}},runSceneTransition:callback=>{midpoint=callback;},
+    playerSceneObjects:()=>[{}],detach:()=>{detaches++;},
+  });
+  enter(()=>stillInCave);
+  assert.equal(typeof midpoint,'function');
+  stillInCave=false;
+  assert.throws(()=>midpoint(),/left the cave entrance/);
+  assert.equal(detaches,0,'an abandoned cave generation must not detach or teleport the player');
+}
+
 assert(interior.includes('const entering=ruin;'), 'ruin entry transition must capture the generated instance it is entering');
 assert(interior.includes('if(!entering||ruin!==entering)return;'), 'stale ruin-entry transition callbacks must be identity-guarded');
 assert(interior.includes('if(removeMap) removeGeneratorFrame();'), 'rerolls must retain the V50 iframe while full clear/leave removes it');
@@ -459,7 +476,7 @@ const lootPools = JSON.parse(read('docs/config/loot/loot-pools.json')).pools;
 for (let tier = 1; tier <= 4; tier++) assert(Array.isArray(lootPools[`dungeonChest_tier${tier}`]?.entries), `Dungeon Chest tier ${tier} loot pool must exist (empty until authored)`);
 const ropeRewards = read('docs/js/dev-random-ruin-rope-rewards.js');
 assert(ropeRewards.includes("SimplePuzzles.registerComposer({ id:'ropeRewards'"), 'rope payoffs / lava basins must register as a simple-puzzle composer');
-assert(game.includes('grantLoot: gained =>'), 'DevSpawner deps must expose grantLoot for Dungeon Chests');
+assert(/\bgrantLoot\s*:\s*(?:\([^)]*\)|\w+)\s*=>/.test(game), 'DevSpawner deps must expose grantLoot for Dungeon Chests');
 new vm.Script(ropeRewards, { filename: 'dev-random-ruin-rope-rewards.js' });
 new vm.Script(read('docs/js/dev-random-ruin-dungeon-chests.js'), { filename: 'dev-random-ruin-dungeon-chests.js' });
 const sanctum = read('docs/js/dev-random-ruin-sanctum.js');

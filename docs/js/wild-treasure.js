@@ -85,13 +85,13 @@
   // Weighted toward common low-tier bars with a rare shot at a
   // higher-tier one — Math.pow(rnd(),2.2) biases the roll toward 0
   // (weakest) before scaling across the hierarchy.
-  function _rollTreasureMetalKeys() {
+  function _rollTreasureMetalKeys(bonusReward = false) {
     const count = 1 + Math.floor(deps.rnd() * 3); // 1-3 bars
     const eligibleMetalKeys = window.TownMine?.filterMetalKeysForTownValue?.(deps.VERDIGRIS_METAL_KEYS, window.TownMine.getTownValue()) || deps.VERDIGRIS_METAL_KEYS; // Used to gate chest metals by Town Value levels 0-9.
     if (!Array.isArray(eligibleMetalKeys) || !eligibleMetalKeys.length) return []; // An empty edited metal catalog cannot create undefined item rewards.
     const keys = [];
     for (let i = 0; i < count; i++) {
-      const idx = Math.min(eligibleMetalKeys.length - 1, Math.floor(Math.pow(deps.rnd(), 2.2) * eligibleMetalKeys.length));
+      const idx = Math.min(eligibleMetalKeys.length - 1, Math.floor(Math.pow(deps.rnd(), bonusReward ? 1.1 : 2.2) * eligibleMetalKeys.length));
       keys.push(eligibleMetalKeys[idx]);
     }
     return keys;
@@ -99,10 +99,10 @@
 
   // Reuses the buried-chest metal picker for dungeon loot, returning the
   // canonical smithing inventory keys rather than a wilderness-only bundle.
-  function rollTreasureMetalBarLoot() {
+  function rollTreasureMetalBarLoot(bonusReward = false) {
     if (!deps?.metalBarItemKey || !deps.VERDIGRIS_METAL_KEYS?.length) return {};
     const loot = {}; // Inventory-keyed bar counts passed into the shared dungeon chest loot roller.
-    for (const metalKey of _rollTreasureMetalKeys()) {
+    for (const metalKey of _rollTreasureMetalKeys(bonusReward)) {
       const barKey = deps.metalBarItemKey(metalKey); // Resolves the exact smithing/crafting inventory item for this metal.
       if (barKey) loot[barKey] = (loot[barKey] || 0) + 1;
     }
@@ -393,14 +393,16 @@
         const parts = [];
         const extraCount = Math.min(4, Math.max(0, Math.floor(Number(lockAward?.bonusDrops) || 0))); // At most four extra single rewards from the same town-value-gated treasure picker.
         for (let extra = 0; extra < extraCount; extra++) {
-          const metal = _rollTreasureMetalKeys()[0]; // Uses the existing buried-chest tier gate; does not reroll complete treasure bundles.
+          const metal = (!deps.getLootPools || _rollTreasureChance('metalBars', 1)) ? _rollTreasureMetalKeys(true)[0] : null; // Earned bars favor higher eligible metals without bypassing authored conditions or Town Value.
           const itemKey = metal && deps.metalBarItemKey(metal);
           if (itemKey) {
             const before = Math.max(0, Number(deps.inventory[itemKey]) || 0);
-            deps.inventory[itemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, before + 1);
+            const add = () => { deps.inventory[itemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, before + 1); }; // The inventory proxy emits the actual credited bonus quantity.
+            if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(add); else add();
             if (deps.inventory[itemKey] > before) parts.push('✨ ' + (deps.ITEM_DEFS[itemKey]?.label || deps.METAL_DEFS[metal]?.label + ' Bar'));
           } else {
-            deps.inventory.gold = (deps.inventory.gold || 0) + 12; // Fallback if no metals are enabled in a custom loot/shop configuration.
+            const add = () => { deps.inventory.gold = (deps.inventory.gold || 0) + 12; }; // Existing currency fallback, also marked as earned.
+            if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(add); else add();
             parts.push('✨ 12g');
           }
         }

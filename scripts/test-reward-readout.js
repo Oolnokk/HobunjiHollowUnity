@@ -11,6 +11,7 @@ let timerId = 0; // Test timer handles ensure time advances without waiting nine
 const timers = new Map(); // Timer callbacks keyed by id with their due timestamps.
 const listeners = new Map(); // Visibility listeners used to test tab-background reading pauses.
 const microtasks = []; // Deferred world popup batches under explicit test control.
+const drawnText = []; // Capture actual canvas fill operations and their shadow state.
 
 class Element {
   constructor(tag) {
@@ -24,7 +25,7 @@ class Element {
     this.isConnected = false;
     if (tag === 'canvas') this.getContext = () => ({
       measureText: text => ({ width: String(text).length * 10 }),
-      strokeText() {}, fillText() {},
+      strokeText() {}, fillText(text) { drawnText.push({ text, shadowColor: this.shadowColor, shadowBlur: this.shadowBlur }); },
     }); // Mimics only the text metrics and drawing needed to create actual popup planes.
   }
   setAttribute(key, value) { this.attributes[key] = value; }
@@ -54,7 +55,8 @@ const clearTimeoutFake = id => timers.delete(id); // Allows the readout to resch
 
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
-  setFromMatrixColumn() { return this; }
+  setFromMatrixColumn(matrix, axis) { this.x = axis === 0 ? 1 : 0; this.y = axis === 1 ? 1 : 0; this.z = axis === 2 ? 1 : 0; return this; }
+  copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
   normalize() { return this; }
   clone() { return new Vector3(this.x, this.y, this.z); }
   add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
@@ -65,7 +67,7 @@ class Plane {
   constructor(geometry, material) {
     this.geometry = geometry;
     this.material = material;
-    this.position = { copy() {} };
+    this.position = new Vector3();
     this.quaternion = { copy() {} };
     this.scale = { setScalar() {} };
     this.userData = {};
@@ -220,6 +222,42 @@ hud.clear();
   world.clear();
   scene.add = realAdd;
 }
+
+// Earned and normal copies of the same item retain independent presentation through the world-to-HUD handoff.
+world.clear();
+hud.clear();
+const earnedPlanes = []; // Actual planes added for this mixed reward burst.
+const oldSceneAdd = scene.add;
+scene.add = function (plane) { earnedPlanes.push(plane); return oldSceneAdd.call(this, plane); };
+drawnText.length = 0;
+world.queueReward('loot', '+1 Bronze Coin');
+world.withBonusReward(() => world.queueReward('loot', '+1 Bronze Coin'));
+assert.throws(() => world.withBonusReward(() => { throw Error('grant failed'); }));
+world.queueReward('loot', '+1 Bronze Coin');
+flushMicrotasks();
+scene.add = oldSceneAdd;
+assert.equal(drawnText.length, 3);
+assert.deepEqual(drawnText.map(entry => entry.shadowColor), [undefined, '#ffcf58', undefined], 'only earned text is painted with a glow');
+assert(drawnText[1].shadowBlur > 0);
+world.update(now + 1);
+const [firstY, bonusY, lastY] = earnedPlanes.map(plane => plane.position.y);
+assert(firstY > bonusY && bonusY > lastY, 'bonus text stays in its intended row');
+assert(Math.abs((firstY - bonusY) - (bonusY - lastY)) < 1e-9, 'bonus halo does not distort row spacing');
+assert(Math.abs(earnedPlanes[0].position.x - earnedPlanes[1].position.x) < 1e-9, 'same-length glyphs retain the original left alignment');
+world.update(now + 3201);
+assert.deepEqual(Array.from(snapshot().visible, entry => entry.bonusReward), [false, true, false]);
+const rewardRows = body.children[0].children[1].children; // The actual readout rows, not only their metadata.
+assert.ok(rewardRows[1].style.textShadow.includes('#ffcf58'));
+assert.ok(!rewardRows[0].style.textShadow && !rewardRows[2].style.textShadow);
+hud.clear();
+for (let i = 0; i < 5; i++) hud.enqueue('loot', '+1 item');
+hud.enqueue('loot', '+1 Bronze Coin');
+hud.enqueue('loot', '+1 Bronze Coin', { bonusReward: true });
+hud.enqueue('loot', '+1 Bronze Coin', { bonusReward: true });
+assert.equal(snapshot().waitingGroups, 2, 'bonus and ordinary items cannot share an overflow group');
+advance(9000);
+assert.deepEqual(Array.from(snapshot().visible, entry => [entry.bonusReward, entry.count]), [[false, 1], [true, 2]]);
+hud.clear();
 
 const html = fs.readFileSync('docs/index.html', 'utf8'); // Ensures the browser loads the HUD before the world popup calls it.
 assert(html.indexOf('js/reward-readout.js?') < html.indexOf('js/world-popup-text.js?'));

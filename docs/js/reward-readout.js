@@ -68,6 +68,7 @@
     el.className = 'reward-readout-row';
     el.textContent = entry.text + (entry.count > 1 ? ' ×' + entry.count : '');
     el.style.color = entry.color || COLORS[entry.kind] || '#ffffff';
+    if (entry.bonusReward) el.style.textShadow = '0 0 5px #ffcf58, 0 0 10px #ffad32, 0 1px 2px #171008'; // Static halo on earned drops only.
     rows.appendChild(el);
     visible.push({ ...entry, element: el, expiresAt: now + READ_MS });
   }
@@ -122,8 +123,9 @@
     const message = String(text ?? '').trim(); // Retains the exact existing floating-list copy.
     if (!GAIN_KINDS.has(kind) || !message || /^[-−]/.test(message)) return false;
     const last = queued[queued.length - 1]; // Adjacent duplicate gains share a waiting slot without losing their quantity.
-    if (last && last.kind === kind && last.text === message) last.count++;
-    else queued.push({ kind, text: message, color: options.color, count: 1 });
+    const bonusReward = options.bonusReward === true; // Identical normal and earned items must never be coalesced into one row.
+    if (last && last.kind === kind && last.text === message && last.bonusReward === bonusReward) last.count++;
+    else queued.push({ kind, text: message, color: options.color, count: 1, bonusReward });
     pendingCount++;
     drain();
     return true;
@@ -143,9 +145,9 @@
   function debugSnapshot() {
     const now = Date.now(); // Mobile debug surfaces can show remaining hold time without a console.
     return {
-      latestChange: 'Acquired items and XP move from the world popup to a five-row timed left-screen reading queue.',
+      latestChange: 'Earned chest loot retains its gold halo and separate queue group in the five-row reading list.',
       maxVisible: MAX_VISIBLE, readMs: READ_MS,
-      visible: visible.map(entry => ({ kind: entry.kind, text: entry.text, count: entry.count, remainingMs: Math.max(0, entry.expiresAt - now) })),
+      visible: visible.map(entry => ({ kind: entry.kind, text: entry.text, count: entry.count, bonusReward: entry.bonusReward, remainingMs: Math.max(0, entry.expiresAt - now) })),
       waiting: pendingCount, waitingGroups: queued.length, paused: pausedAt !== null,
     };
   }

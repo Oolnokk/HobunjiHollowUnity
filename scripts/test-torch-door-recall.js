@@ -123,7 +123,8 @@ const doorContext = vm.createContext({
   attackActionIconHTML: (tool, action) => action,
   canUseAction: () => true,
   getInteriorInteractableAt: () => wood,
-  _isBuildingArea: id => id === 'map_i_dev_random_ruin' || id === 'building',
+  _isBuildingArea: id => id === 'map_i_dev_random_ruin' || id === 'building' || id === 'map_i_den_test',
+  _isCavernBuildingArea: id => id === 'map_i_den_test', // Exercise the new cavern-only routing, not outdoor standing fallback.
   _buildingInteractables: new Map(),
 }); // One actual action provider tested across outdoor, farmhouse and V50 settings.
 const doorButtons = vm.runInContext(doorFunction + '\nadventuringToolActionButtons', doorContext);
@@ -149,6 +150,25 @@ assert.equal(entranceButtons[2].inputAction,'interact');
 assert.equal(entranceButtons[2].promptRoot,entrance.promptRoot);
 doorContext.player.x = 160;
 assert.equal(doorButtons().length,2,'walking away removes the entrance prompt');
+doorContext.currentArea='map_i_den_test';
+let aimedCaveDoor=entrance; // Simulates the live cave provider deciding whether the aim ray hits the entrance.
+doorContext.window.CaveSiteSystem={ruinDoorAt:(area,reticle)=>{
+  assert.equal(area,'map_i_den_test');
+  assert.equal(reticle.col,0);
+  return aimedCaveDoor;
+}};
+const caveButtons=doorButtons();
+assert.deepEqual(Array.from(caveButtons,x=>x.action),['torch_swing','torch_throw','obj_ruin_site_door']);
+assert.equal(caveButtons[2].inputAction,'interact');
+assert.equal(caveButtons[2].promptRoot,entrance.promptRoot);
+doorContext.window.AdventuringJug={held:()=>true,buttons:()=>[{action:'jug_primary'}]};
+const jugButtons=doorButtons();
+assert.equal(jugButtons[1].action,'obj_ruin_site_door');
+assert.equal(jugButtons[1].inputAction,'itemAction1');
+assert.equal(jugButtons[1].promptRoot,entrance.promptRoot);
+delete doorContext.window.AdventuringJug;
+aimedCaveDoor=null;
+assert.equal(doorButtons().length,2,'looking away removes the cave entrance prompt while holding a torch');
 
 const methods = sourceBetween(ruin, '    getDoorActionButtons() {', '    invoke(index = 0) {'); // Tests native-door filtering and exact onPress ownership.
 let opens = 0;

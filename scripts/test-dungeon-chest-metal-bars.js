@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const poolConfig = JSON.parse(fs.readFileSync('docs/config/loot/loot-pools.json', 'utf8')); // Authored pools loaded by the game.
 const metals = ['nativeCopper', 'lowTinBronze', 'tinBronze', 'highTinBronze']; // Representative ordered crafting metals for Town Value gating.
 let townValue = 0, randomValue = 0.5; // Controlled inputs for chest quality and material progression.
+const bonusGrants = []; // Earned quantities transmitted separately to the grant authority.
 const granted = [], toasts = []; // Observe the actual inventory grant and player feedback.
 const windowObject = { // Browser globals used by the four production modules under test.
   CalendarSystem: { currentWeekdayName: () => 'Anan', currentSeason: () => ({ name: 'Stormtide' }) },
@@ -31,7 +32,7 @@ for (const modulePath of ['condition-registry.js', 'wild-treasure.js', 'loot-rol
 windowObject.WildTreasure.init({ VERDIGRIS_METAL_KEYS: metals, rnd: () => randomValue, metalBarItemKey: key => 'bar_' + key });
 windowObject.LootRolling.init({ calendar: { weather: 'clear' }, getCurrentArea: () => 'ruin', getPlayerData: () => null, applyLoadedShopStock() {} });
 windowObject.DevSpawner.init({
-  grantLoot: loot => { granted.push({ ...loot }); return Object.keys(loot); },
+  grantLoot: (loot, bonus) => { bonusGrants.push({ ...bonus }); granted.push({ ...loot }); return Object.keys(loot); },
   showToast: message => toasts.push(message),
 });
 
@@ -75,7 +76,18 @@ windowObject.DevSpawner.init({
   const disabled = windowObject.LootRolling.rollLootPool('dungeonChest_tier1'); // Independent chance-zero roll must suppress only the metal generator.
   assert.equal(Object.keys(disabled).some(key => key.startsWith('bar_')), false);
   assert(disabled.harlyaoCopperCoin >= 1, 'disabling bars does not disable artifacts');
+  assert.equal(Object.keys(windowObject.LootRolling.rollLootPool('dungeonChest_tier1', { bonusReward: true })).some(key => key.startsWith('bar_')), false, 'bonus odds never enable disabled entries');
   metalEntry.chance = 1;
+  townValue = 3;
+  randomValue = 0.65;
+  assert.deepEqual(Object.keys(windowObject.WildTreasure.rollTreasureMetalBarLoot()), ['bar_lowTinBronze']);
+  assert.deepEqual(Object.keys(windowObject.WildTreasure.rollTreasureMetalBarLoot(true)), ['bar_tinBronze'], 'bonus roll favors higher eligible metal');
+  townValue = 0;
+  assert.deepEqual(Object.keys(windowObject.WildTreasure.rollTreasureMetalBarLoot(true)), ['bar_nativeCopper'], 'bonus cannot bypass Town Value');
+  assert.equal(windowObject.DevRandomRuinDungeonChests.open({ tier: 1, poolId: 'dungeonChest_tier1', tierName: 'Weathered', id: 'bonus-test' }, { bonusDrops: 2 }), true);
+  assert(Object.keys(bonusGrants.at(-1)).length > 0, 'earned items are identified separately');
+  for (const [key, qty] of Object.entries(bonusGrants.at(-1))) assert(granted.at(-1)[key] >= qty);
+  checked++;
 
   const wildernessPool = windowObject.LootRolling.rollLootPool('treasureChest'); // Wilderness uses its separate treasure bundle generator.
   assert.equal(Object.keys(wildernessPool).some(key => key.startsWith('bar_')), false, 'do not double-grant buried-chest bars');

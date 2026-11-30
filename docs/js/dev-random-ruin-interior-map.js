@@ -1163,6 +1163,7 @@
       lastGenerationAudit={requestedSeed,acceptedSeed:null,attempts:[]};
 
       for(let attempt=0;attempt<maxAttempts;attempt++){
+        if(opts.canEnter&&!opts.canEnter())throw new Error('The player left the cave entrance.'); // Stop abandoned cave builds before another retry.
         if(attempt>0) clearRuntime(false);
         entryPadX=PAD;entryPadZ=PAD;
         const candidateSeed=generationCandidateSeed(requestedSeed,attempt); // Deterministic retry seed so rejected layouts can be reproduced from diagnostics.
@@ -1295,7 +1296,7 @@
         registerUpperStoryCameraObstacles(ruin);
         lastGenerationAudit.acceptedSeed=candidateSeed;
         generationMark('entering-ruin');
-        await enterRuin(); updateBadge();
+        await enterRuin(opts.canEnter); updateBadge();
         generationMark('entered');
         const retryCount=attempt;
         if(singleRoomTrial)deps.showToast?.(soloChoice.kind==='nativePushBlock'
@@ -1633,12 +1634,13 @@
     return updateRuinFloorShellBacking(owner);
   }
 
-  function enterRuin() {
+  function enterRuin(canEnter) {
     const entering=ruin;
     return runSceneTransition(()=>{
       // A completed generate now awaits this callback, but keep the identity guard
       // so an explicit clear/leave during a transition cannot warp into stale data.
       if(!entering||ruin!==entering)return;
+      if(canEnter&&!canEnter())throw new Error('The player left the cave entrance.'); // Revalidate at the actual scene-switch midpoint, including transition fallback.
       for(const o of playerSceneObjects()) detach(o);
       deps.setCurrentArea(MAP_ID); deps.setCurrentBuildingMapId?.(MAP_ID);
       window.SkeeriRuins?.prewarm?.()?.catch?.(error => window.__farmLog?.('[skeeri] ruin-entry appearance prewarm failed: '+String(error?.message||error),'warn')); // Start shared pose/eye/fur-pattern artwork immediately; never hold the scene transition on texture I/O.

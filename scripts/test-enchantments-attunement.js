@@ -1585,18 +1585,18 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     ArtifactCollection:{ARTIFACTS:{coin:{}},rollArtifacts:()=>({coin:1})},
     TrinketSystem:{DEFINITIONS:{a:{id:'a',source:'harlyaoRuin'},b:{id:'b',source:'harlyaoRuin'}},
       claimLoot(gained){for(const key of Object.keys(gained))if(key.startsWith('trinket_')){trinkets.push([key,gained[key]]);delete gained[key];}return [];}},
-    LootRolling:{rollLootPool:()=>({coin:1,trinket_a:3,trinket_b:1}),getLootPools:()=>({dungeonChest_tier1:{entries:[{itemKey:'trinket_a',chance:.1},{itemKey:'trinket_b',chance:.1}]}})},
+    LootRolling:{rollLootPool:(pool,options)=>{rollContexts.push({pool,...options});return {coin:1,trinket_a:3,trinket_b:1};},getLootPools:()=>({dungeonChest_tier1:{entries:[{itemKey:'trinket_a',chance:.1},{itemKey:'trinket_b',chance:.1}]}})},
     HarlyaoRelics:{makeRelic(_shape,_origin,source,tier){return {source,tier};},grantBoundRelic(relic){weapons.push(relic);return 'bound';}},
     DevRandomRuin:{getRuntimeContext:()=>({tier:'hole'})}
   };
-  const weapons=[],trinkets=[],materials=[];
+  const weapons=[],trinkets=[],materials=[],rollContexts=[]; // Observe the actual normal and bonus loot pool context.
   rewardContext.window=rewardContext;
   vm.createContext(rewardContext);
   vm.runInContext(fs.readFileSync('docs/js/dev-random-ruin-dungeon-chests.js','utf8'),rewardContext);
   rewardContext.DevSpawner.init({grantLoot:gained=>(materials.push({...gained}),[])});
   const open=rewardContext.DevRandomRuinDungeonChests.open;
   for(const boss of [false,true])for(const secret of [false,true])for(const roll of [.25,.75]){
-    weapons.length=trinkets.length=materials.length=0;
+    weapons.length=trinkets.length=materials.length=rollContexts.length=0;
     rewardContext.GameRandom.random=()=>roll;
     const chest={id:'reward',tier:1,formulaTier:'lich',tierName:'Test',poolId:'dungeonChest_tier1',culture:'harlyao',boss,secret};
     assert.equal(open(chest,{bonusDrops:4}),true);
@@ -1605,6 +1605,9 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     if(roll<.5){assert.equal(weapons[0].source,boss?'final':'ruinChest');assert.equal(weapons[0].tier,'lich','captured ruin tier wins over current runtime');}
     else assert.equal(trinkets[0][1],1);
     assert.equal(materials[0].coin,5,'bonus drops keep ordinary materials');
+    assert.equal(rollContexts.length,5);
+    assert.equal(rollContexts[0].bonusReward,undefined);
+    assert(rollContexts.slice(1).every(context=>context.bonusReward===true&&context.boss===boss&&context.excludeTrinkets===true&&context.pool===chest.poolId),'earned drops use the same boss/non-boss loot pool without rerolling equipment');
     assert.equal(open(chest),false,'opened chest cannot grant again');
   }
   console.log('Ruin chest single equipment reward and bonus separation passed');
