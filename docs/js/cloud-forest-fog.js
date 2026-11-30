@@ -56,6 +56,40 @@
     Object.freeze({ radius: 4, opacity: 0.78 }),
     Object.freeze({ radius: 5.625, opacity: 1 }), // Match ordinary cave inner radii in ascending order; keep the opaque Kanthic outer boundary.
   ]); // Used by the existing three player-centered meshes only.
+  // Cloud Forest-style dungeon haze. Cave inner/outer bounds, with evenly spaced radii.
+  const DUNGEON_MIST_RADII = Object.freeze([3.7, 9.35, 15]);
+  const DUNGEON_MIST_DEFAULTS = Object.freeze({
+    hronal: Object.freeze({ opacity:Object.freeze([.10,.16,.22]), h:23,s:.58,v:.32,overlay:.24 }),
+    tothal: Object.freeze({ opacity:Object.freeze([.10,.16,.22]), h:215,s:.48,v:.39,overlay:.22 }),
+    kanthic: Object.freeze({ opacity:Object.freeze([.42,.78,1]), h:260,s:0,v:0,overlay:1 }),
+    other: Object.freeze({ opacity:Object.freeze([.10,.16,.22]), h:225,s:.20,v:.32,overlay:.24 }),
+  });
+  const dungeonMistOverrides = Object.create(null); // Dev-only in-memory overrides, indexed by tradition.
+  function dungeonMistKey(theme){return Object.hasOwn(DUNGEON_MIST_DEFAULTS,theme)?theme:'other';}
+  function compileDungeonMist(theme,raw={}){
+    raw=raw||{};
+    const key=dungeonMistKey(theme),base=DUNGEON_MIST_DEFAULTS[key];
+    const h=Math.max(0,Math.min(360,finiteOr(raw.h,base.h)));
+    const s=clamp01(finiteOr(raw.s,base.s)),v=clamp01(finiteOr(raw.v,base.v));
+    const opacity=base.opacity.map((fallback,i)=>Math.min(key==='kanthic'?1:.45,clamp01(finiteOr(raw.opacity?.[i],fallback))));
+    // Convert only when a profile is edited, not every rendered frame.
+    const hue=(h%360)/60,c=v*s,x=c*(1-Math.abs(hue%2-1)),m=v-c;
+    const channels=hue<1?[c,x,0]:hue<2?[x,c,0]:hue<3?[0,c,x]:hue<4?[0,x,c]:hue<5?[x,0,c]:[c,0,x];
+    const rgb=channels.map(n=>Math.round((n+m)*255));
+    return Object.freeze({opacity:Object.freeze(opacity),h,s,v,rgb:Object.freeze(rgb),hex:(rgb[0]<<16)|(rgb[1]<<8)|rgb[2],overlay:base.overlay});
+  }
+  let dungeonMistDefaultsCompiled=null; // Lazily compiled after the numeric helpers have initialized.
+  function dungeonMistProfile(theme){
+    dungeonMistDefaultsCompiled ||= Object.fromEntries(Object.keys(DUNGEON_MIST_DEFAULTS).map(key=>[key,compileDungeonMist(key)]));
+    const key=dungeonMistKey(theme);
+    return dungeonMistOverrides[key]||dungeonMistDefaultsCompiled[key];
+  }
+  function dungeonMistSnapshot(theme){
+    const key=dungeonMistKey(theme),p=dungeonMistProfile(key);
+    const legacy=key==='kanthic'&&!dungeonMistOverrides[key]; // Existing global Kanthic slider compatibility.
+    return {opacity:p.opacity.map((value,i)=>legacy?clamp01(value*layerLive[i].opacity/LAYER_CONFIG[i].defaultOpacity):value),h:p.h,s:p.s,v:p.v,
+      radii:key==='kanthic'?KANTHIC_MIST_PROFILE.map((layer,i)=>Math.max(.1,layer.radius*layerLive[i].radiusTiles/LAYER_CONFIG[i].defaultRadiusTiles)):[...DUNGEON_MIST_RADII],overlay:p.overlay};
+  }
   const KANTHIC_CAMERA_MIST_LEAD = 0.75; // Fallback only when neither the live player nor an applied shot focus is available.
   const KANTHIC_CAMERA_LANTERN_DEPTH = 2.25; // Fallback for legacy cinematic hosts without an applied focus point.
   const KANTHIC_LANTERN_RADIUS_SCALE = 2 / 2.4; // Default 2-tile radius; shared by the reveal, rope lighting and diagnostics.
@@ -402,7 +436,11 @@
     const underground = !cloudForest && !snowy && isUndergroundFogArea(currentArea);
     const active = cloudForest || underground || snowy;
     const mistActive = active; // Kanthic uses the actual Cloud Forest mist cylinders and underground depth fog.
-    const kanthicMist = underground && currentArea === 'map_i_dev_random_ruin'; // Underground ruin mist is already restricted to Kanthic by isUndergroundFogArea.
+    const ruinMist = underground && currentArea === 'map_i_dev_random_ruin'; // Same three meshes as the Cloud Forest.
+    const tradition = ruinMist ? activeRuinTradition() : null;
+    const kanthicMist = ruinMist && tradition === 'kanthic';
+    const dungeonProfile = ruinMist ? dungeonMistProfile(tradition) : null; // Cached HSV conversion and opacity values.
+    const editedDungeonProfile = ruinMist && !!dungeonMistOverrides[dungeonMistKey(tradition)]; // Dev sliders directly control actual opacity, without hidden multiplication by global mist settings.
     if (snowy) {
       const snowStrength = window.WeatherFX?.getPrecipitationStrength?.();
       slopePrecipitationStrength = Math.max(shiftBlizzard * 6, Number.isFinite(snowStrength) ? snowStrength
@@ -424,7 +462,7 @@
       activeScene?.add(group);
       attachedScene = activeScene;
     }
-    syncUndergroundFog(underground && mistActive ? activeScene : null); // Never replace the Western Slope's or Cloud Forest's native depth fog.
+    syncUndergroundFog(underground && mistActive && (!ruinMist || kanthicMist) ? activeScene : null); // Ordinary ruins use transparent texture only: no distance fog that can fully hide the world.
     group.visible = mistActive && (!westernSlope || slopeOpacityScale > 0.002); // Cloud Forest remains native; calm Slope skips mist.
     if (!active || (snowy && !group.visible)) return; // Calm air skips lighting colors as well as all geometry/outline work.
 
@@ -444,14 +482,17 @@
         fogResultColor.set(0xffffff).lerp(fogTimeColor, 0.3);
         for (const layer of layers) layer.material.color.copy(fogResultColor);
       }
+    } else if (ruinMist) {
+      // The ordinary dungeon tint belongs to the mist, not to the scene's native background.
+      fogResultColor.setHex(dungeonProfile.hex);
+      for (const layer of layers) layer.material.color.copy(fogResultColor);
+      if (kanthicMist) {
+        layers[layers.length-1].voidMaterial?.color.setHex(dungeonProfile.hex);
+        activeScene?.fog?.color?.setHex(dungeonProfile.hex);
+        if (activeScene?.background?.isColor) activeScene.background.setHex(dungeonProfile.hex);
+      }
     } else {
       updateFogLighting(activeScene, undergroundLightingForArea(currentArea));
-      if (kanthicMist) {
-        // Black mist only subtracts visibility; it cannot brighten the outer void.
-        for (const layer of layers) layer.material.color.setHex(0x000000);
-        activeScene?.fog?.color?.setHex(0x000000);
-        if (activeScene?.background?.isColor) activeScene.background.setHex(0x000000);
-      }
     }
 
     if (!group.visible) return; // Clear calm weather submits no mist meshes or outline redraw.
@@ -464,16 +505,18 @@
     for (let i = 0; i < layers.length; i++) {
       const { mesh, material, config, redrawMesh, voidMaterial } = layers[i];
       const live = layerLive[i];
-      const profile = kanthicMist ? KANTHIC_MIST_PROFILE[i] : null; // Retain relative slider control without affecting the outdoor defaults.
-      const useVoid = !!(profile && voidMaterial);
+      const radiusDefault = kanthicMist ? KANTHIC_MIST_PROFILE[i].radius : ruinMist ? DUNGEON_MIST_RADII[i] : config.defaultRadiusTiles; // Relative radius sliders retain their existing meaning.
+      const useVoid = !!(kanthicMist && voidMaterial);
       const effectiveMaterial = useVoid ? voidMaterial : material; // Shared by the base and outline redraw, with no new draw calls.
       mesh.material = redrawMesh.material = effectiveMaterial;
-      const opacity = clamp01(clamp01(live.opacity) * (profile ? profile.opacity / config.defaultOpacity : strengthScale));
+      const opacity = ruinMist
+        ? Math.min(clamp01(!kanthicMist || editedDungeonProfile ? dungeonProfile.opacity[i] : live.opacity * dungeonProfile.opacity[i] / config.defaultOpacity), kanthicMist?1:.45) // Ordinary haze cannot become opaque, even with global sliders.
+        : clamp01(clamp01(live.opacity) * strengthScale);
       effectiveMaterial.opacity = opacity;
       mesh.visible = opacity > 0.002;
       if (!mesh.visible) continue;
 
-      const radius = Math.max(0.1, profile ? live.radiusTiles * profile.radius / config.defaultRadiusTiles : live.radiusTiles);
+      const radius = Math.max(0.1, ruinMist&&!kanthicMist?radiusDefault:live.radiusTiles * radiusDefault / config.defaultRadiusTiles);
       const height = useVoid ? KANTHIC_VOID_HEIGHT : config.height; // Tall outer shell prevents the abyss showing through the open shaft sides.
       mesh.position.set(px, useVoid ? groundY : groundY + height * 0.5, pz);
       mesh.scale.set(radius, height, radius);
@@ -550,7 +593,7 @@
       const rawSeverity = Number(testSettings?.severity);
       const severity = Number.isFinite(rawSeverity) ? clamp01(rawSeverity) : 1;
       const tradition = window.DevRandomRuinLichThemes?.activeTheme?.() || window.DevRandomRuin?.getRuntimeContext?.()?.theme; // The lich's seeded tradition also owns darkness; no dev-only bright default in live ruins.
-      const base = tradition === 'kanthic' ? 1 : tradition === 'hronal' ? .91 : tradition === 'tothal' ? .73 : DEN_DARKNESS_OVERLAY_ALPHA;
+      const base = dungeonMistProfile(tradition).overlay; // Light screen tint; the three textured rings supply depth.
       return testSettings?.enabled === true ? base * severity : base;
     }
     if (isMineArea(area)) return MINE_DARKNESS_OVERLAY_ALPHA;
@@ -574,7 +617,7 @@
   }
   function isUndergroundFogArea(area) {
     const id = String(area || '').toLowerCase();
-    if (id === 'map_i_dev_random_ruin') return activeRuinTradition() === 'kanthic' && !isClearedKanthicSanctum(id);
+    if (id === 'map_i_dev_random_ruin') return !isClearedKanthicSanctum(id);
     return isMineArea(id) || isDenArea(id);
   }
 
@@ -839,7 +882,11 @@
     else if (playerValid) kanthicCameraMistCenter.set(px,py,pz);
     else kanthicCameraMistCenter.set(p.x+d.x*KANTHIC_CAMERA_MIST_LEAD,p.y+d.y*KANTHIC_CAMERA_MIST_LEAD,p.z+d.z*KANTHIC_CAMERA_MIST_LEAD);
     if (group?.visible && attachedScene === scene) {
-      for (const { mesh } of layers) mesh.position.copy(kanthicCameraMistCenter); // Reapply after gameplay's ordinary fog update, before either world draw.
+      const kanthic=isKanthicGlyphArea(); // Ordinary dungeon cylinders keep their Cloud Forest-style vertical placement.
+      for (const { mesh } of layers) {
+        mesh.position.copy(kanthicCameraMistCenter);
+        if(!kanthic)mesh.position.y+=mesh.scale.y*.5-.5;
+      }
     }
     if (changed) lastUnifiedLightingDraw = -Infinity; // Never retain the previous shot's darkness mask for a frame.
     return changed;
@@ -1193,7 +1240,7 @@
   const kanthicFadeViewOrigin=new window.THREE.Vector3(); // Shared view-space subject, uploaded once per material draw.
   function makeKanthicFadeState(){
     return {profile:null,roomLength:null,fullTiles:0,endTiles:0,invSpan:0,active:false,
-      range:{value:{x:0,y:0}},variants:new WeakMap()}; // Cache the range and one material variant per source.
+      range:{value:{x:0,y:0}},gain:{value:1},variants:new WeakMap()}; // Cache the range and one material variant per source.
   }
   const kanthicPiercingFades={patterns:makeKanthicFadeState(),fire:makeKanthicFadeState()};
   const KANTHIC_PIERCE_KINDS=['patterns','fire']; // Reused profile keys, no frame-local list allocation.
@@ -1202,15 +1249,17 @@
     const roomLength=Number(window.RuinRopeGeometry?.ROOM_LENGTH); // Same longitudinal footprint used by the wing generator, banks included.
     const origin=kanthicCameraValid?(kanthicLanternUsesCamera?kanthicCameraLantern:kanthicPlayerLanternValid?kanthicPlayerLantern:null):null;
     const valid=!!(origin&&camera?.matrixWorldInverse);
+    const subtle=!isKanthicGlyphArea(); // Ordinary ruins retain base glyphs; the replay adds only extra emission.
     if(valid)kanthicFadeViewOrigin.set(origin.x,origin.y,origin.z).applyMatrix4(camera.matrixWorldInverse);
     for(const kind of KANTHIC_PIERCE_KINDS){
       const state=kanthicPiercingFades[kind],profile=tuning.kanthicPiercing[kind];
-      if(state.profile!==profile||!Object.is(state.roomLength,roomLength)){
-        state.profile=profile;state.roomLength=roomLength;state.fullTiles=profile.fullTiles;
-        state.endTiles=profile.outerTiles??(Number.isFinite(roomLength)?roomLength*profile.outerRoomLengths:0);
+      if(state.profile!==profile||!Object.is(state.roomLength,roomLength)||state.subtle!==subtle){
+        state.profile=profile;state.roomLength=roomLength;state.subtle=subtle;state.fullTiles=profile.fullTiles;
+        state.endTiles=profile.outerTiles??(Number.isFinite(roomLength)?roomLength*profile.outerRoomLengths:subtle?DUNGEON_MIST_RADII[2]:0);
         state.invSpan=state.endTiles>state.fullTiles?1/(state.endTiles-state.fullTiles):0;
       }
       state.active=!!(valid&&profile.enabled&&state.invSpan>0);
+      state.gain.value=subtle ? .45 : 1; // Avoid doubling additive glyph brightness in ordinary ruins.
       state.range.value.x=state.active?state.endTiles:0;
       state.range.value.y=state.active?state.invSpan:0;
     }
@@ -1240,6 +1289,7 @@
         compile?.call(source,shader,renderer); // Preserve the engraving's alpha-only atlas shader and any authored material hook.
         shader.uniforms.kanthicPierceOrigin={value:kanthicFadeViewOrigin};
         shader.uniforms.kanthicPierceRange=state.range;
+        shader.uniforms.kanthicPierceGain=state.gain;
         // All supported r128 built-in mesh, sprite and points shaders share the fog and alpha-test chunks.
         // Sprites/points do not necessarily have the premultiplied-alpha chunk.
         if(!shader.vertexShader.includes('#include <fog_vertex>')||!shader.fragmentShader.includes('#include <alphatest_fragment>')){
@@ -1247,14 +1297,14 @@
         }
         shader.vertexShader='varying vec3 vKanthicPierceView;\n'+shader.vertexShader.replace(
           '#include <fog_vertex>','vKanthicPierceView = mvPosition.xyz;\n#include <fog_vertex>');
-        shader.fragmentShader='varying vec3 vKanthicPierceView;\nuniform vec3 kanthicPierceOrigin;\nuniform vec2 kanthicPierceRange;\n'+shader.fragmentShader.replace(
+        shader.fragmentShader='varying vec3 vKanthicPierceView;\nuniform vec3 kanthicPierceOrigin;\nuniform vec2 kanthicPierceRange;\nuniform float kanthicPierceGain;\n'+shader.fragmentShader.replace(
           '#include <alphatest_fragment>',`
           #include <alphatest_fragment>
           float pierceFade = clamp((kanthicPierceRange.x - length(vKanthicPierceView - kanthicPierceOrigin)) * kanthicPierceRange.y, 0.0, 1.0);
           if (pierceFade <= 0.0) discard;
-          diffuseColor.a *= pierceFade;`); // After authored alpha-test, before output/blending; preserves cutouts and linear opacity.
+          diffuseColor.a *= pierceFade * kanthicPierceGain;`); // After authored alpha-test, before output/blending; preserves cutouts and linear opacity.
       };
-      material.customProgramCacheKey=()=>`${source.customProgramCacheKey?.()||''}:kanthic-pierce-fade-v2`;
+      material.customProgramCacheKey=()=>`${source.customProgramCacheKey?.()||''}:kanthic-pierce-fade-v3`;
       entry={source,material,version:source.version};
       state.variants.set(source,entry);
       source.addEventListener?.('dispose',()=>{material.dispose();state.variants.delete(source);});
@@ -1265,6 +1315,7 @@
   const kanthicPendingAtlases=new WeakSet(); // Async engraving atlas promises invalidate discovery once, without a per-frame scene traversal.
   let kanthicFrustum=null,kanthicFrustumMatrix=null,kanthicLightingPrepared=false; // Scratch camera cull and pre-world lighting readiness.
   const ruinGlowStats={found:0,drawn:0,flamesDrawn:0,flamesCulled:0,triangles:0,examined:0,scans:0,region:null,roomCandidates:0,depthPasses:0,textureUploads:0,uploadPixels:0,lastError:null};
+  let ruinGlyphTradition=null; // Cache owner for the shared ruin glyph pass.
   let ruinGlowScene=null,ruinGlowNextScan=0,ruinGlowMeshes=[],kanthicIndexedScene=null; // Discovery follows scene/room lifecycle and delayed atlases.
   let kanthicRecords=[],kanthicActiveRecords=[],kanthicRegion=null,kanthicRegionBounds=null,kanthicFrame=false; // Room-local GPU candidates, rebuilt only on region change or discovery.
   let kanthicProxyScene=null,kanthicQuadScene=null,kanthicQuadCamera=null,kanthicTexture=null; // Borrowed geometry/materials and one reusable darkness quad.
@@ -1380,9 +1431,12 @@
   }
   function hasKanthicEmission(){return ruinGlowStats.drawn>0||ruinGlowStats.flamesDrawn>0;}
 
-  function isKanthicGlyphArea(){
+  function isRuinGlyphArea(){
     const area=lightingDeps?.getCurrentArea?.();
-    return area==='map_i_dev_random_ruin'&&activeRuinTradition()==='kanthic'&&!isClearedKanthicSanctum(area);
+    return area==='map_i_dev_random_ruin'&&!isClearedKanthicSanctum(area);
+  }
+  function isKanthicGlyphArea(){
+    return isRuinGlyphArea()&&activeRuinTradition()==='kanthic'; // Only this tradition suppresses ordinary fire/lantern illumination.
   }
   function glyphBounds(mesh){
     mesh.updateWorldMatrix?.(true,false);
@@ -1411,12 +1465,12 @@
   function scanRuinGlowMeshes(scene,now,force=false){
     if(!scene?.traverse)return false;
     if(!force&&ruinGlowScene===scene&&now<ruinGlowNextScan)return false;
-    const kanthic=isKanthicGlyphArea();
+    const glyphArea=isRuinGlyphArea();
     ruinGlowScene=scene;ruinGlowNextScan=now+5000;ruinGlowMeshes=[]; // Slow safety net for live rule edits; atlas completion and room registration invalidate sooner.
     scene.traverse(node=>{
       if(node.isMesh&&(node.name==='engraving-glyph-glow'||node.userData?.ruinLadderRuneGlow||node.userData?.ruinDoorRuneGlow)){ruinGlowMeshes.push(node);return;}
       const pending=node.userData?.patternReady;
-      if(kanthic&&node.userData?.furniturePattern?.mode==='engraving'&&!node.userData?.engravingGlowMesh
+      if(glyphArea&&node.userData?.furniturePattern?.mode==='engraving'&&!node.userData?.engravingGlowMesh
         &&pending?.then&&!kanthicPendingAtlases.has(pending)){
         kanthicPendingAtlases.add(pending);
         const invalidate=()=>{if(ruinGlowScene===scene)ruinGlowNextScan=0;};
@@ -1472,12 +1526,15 @@
       if(group&&attachedScene===scene)group.visible=false;
       syncUndergroundFog(null); // Same-frame victory even if fog.update ran earlier than the boss tick.
     }
-    if(!isKanthicGlyphArea()||!scene?.traverse){
+    if(!isRuinGlyphArea()||!scene?.traverse){
       kanthicCameraValid=false;kanthicCameraScene=null;kanthicRenderCamera=null;kanthicLanternUsesCamera=false;kanthicPlayerLanternValid=false;
       kanthicSelectedShot=null;kanthicAppliedShot=null;kanthicMaskProjected=false;kanthicPresentedPortrait=false;kanthicPreparedRect=null;
       if(kanthicIndexedScene||kanthicRecords.length||kanthicCanvas||kanthicRegion!==null)resetKanthicGlyphCache();
       return false;
     }
+    const tradition=activeRuinTradition(); // Rebuild borrowed proxy ownership if a dev host reuses the same scene for a different tradition.
+    if(ruinGlyphTradition!==tradition){resetKanthicGlyphCache();ruinGlyphTradition=tradition;}
+    const kanthic=tradition==='kanthic';
     kanthicDeferredLighting=!!window.RenderHooks?.isWorldFrameOpen?.(); // The real pipeline paints once, after the composed avatar is captured; standalone render hosts retain prepainting.
     const cameraMoved=syncKanthicCameraAtmosphere(scene,camera,kanthicDeferredLighting);
     if(kanthicDeferredLighting){
@@ -1538,15 +1595,18 @@
       }
       if(!proxy.visible)continue;
       proxy.geometry=mesh.geometry;proxy.material=mesh.material;proxy.renderOrder=mesh.renderOrder;
-      proxy.kanthicPierceKind=mesh.name==='engraving-glyph-glow'?'patterns':null; // Functional ladder and door runes keep their prior visibility.
+      proxy.kanthicPierceKind=!kanthic||mesh.name==='engraving-glyph-glow'?'patterns':null; // Functional ladder and door runes keep their prior visibility.
       proxy.matrix.copy(mesh.matrixWorld);proxy.matrixWorldNeedsUpdate=true;
       ruinGlowStats.drawn++;
     }
-    for(const record of kanthicRecords){
+    // Only the true void removes normal glyphs. Ordinary ruins retain the base draw
+    // at every distance, including transition frames and regions outside the replay clip.
+    if(kanthic)for(const record of kanthicRecords){
       record.hidden=record.mesh.visible!==false;
-      if(record.hidden)record.mesh.visible=false; // No base-pass emissive draw, including every off-room glyph.
+      if(record.hidden)record.mesh.visible=false;
     }
-    try{prepareKanthicFlames(scene,bounds,cull,camera);}
+    ruinGlowStats.flamesDrawn=ruinGlowStats.flamesCulled=0; // Only the black void tradition replays flames and rope hardware.
+    try{if(kanthic)prepareKanthicFlames(scene,bounds,cull,camera);}
     catch(error){
       // Optional emission must never prevent the first native gameplay draw. Restore originals and retire partial proxies.
       const message=String(error?.stack||error?.message||error);
@@ -1847,10 +1907,10 @@
     const lightningAlpha = lightingDeps.getLightningAlpha();
     const sceneTransAlpha = lightingDeps.getSceneTransAlpha();
     const currentArea = lightingDeps.getCurrentArea(); // Selects room darkness and detects transitions that must bypass the normal redraw throttle.
-    if(!isKanthicGlyphArea())restoreKanthicCanvas(); // Exiting a ruin restores the ordinary DOM lighting owner even before the next world frame.
+    if(!isRuinGlyphArea())restoreKanthicCanvas(); // Exiting a ruin restores the ordinary DOM lighting owner even before the next world frame.
     const activeScene = lightingDeps.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.() || null; // The rendered scene is authoritative if the area-id update trails a transition.
     const farmhouseSceneActive = activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true; // Keeps the farmhouse dark even during a temporarily stale outdoor area id.
-    if(isKanthicGlyphArea()&&!kanthicLateCanvasPaint)syncKanthicCameraAtmosphere(activeScene, kanthicFrame ? kanthicRenderCamera || lightingDeps.camera : lightingDeps.camera, kanthicPresentedPortrait); // Keep the exact rendered pose after the body compositor restores gameplay transforms.
+    if(isRuinGlyphArea()&&!kanthicLateCanvasPaint)syncKanthicCameraAtmosphere(activeScene, kanthicFrame ? kanthicRenderCamera || lightingDeps.camera : lightingDeps.camera, kanthicPresentedPortrait); // Keep the exact rendered pose after the body compositor restores gameplay transforms.
     const clearedSanctum=isClearedKanthicSanctum(currentArea); // Same decision used for the clear and redraw gate.
     if (now - lastUnifiedLightingDraw < LIGHTING_OVERLAY_MIN_INTERVAL_MS && lightningAlpha <= 0 && sceneTransAlpha <= 0
         && currentArea === lastUnifiedLightingArea && activeScene === lastUnifiedLightingScene && clearedSanctum===lastClearedSanctum) return;
@@ -1880,17 +1940,19 @@
     // (the Cloud Forest Mist setting can turn it off), else they keep the
     // flat darkness.
     const undergroundFog = !farmhouseSceneActive && isUndergroundFogArea(currentArea) && !!(group?.visible && attachedScene);
-    if (enclosed && !undergroundFog) {
+    const subtleRuin=!farmhouseSceneActive&&currentArea==='map_i_dev_random_ruin'&&activeRuinTradition()!=='kanthic'; // Keep existing tradition light pools; mist itself is a separate, transparent world effect.
+    if (enclosed && (!undergroundFog || subtleRuin)) {
       const darknessAlpha = enclosedDarknessOverlayAlpha(currentArea); // Existing mine/den/room darkness policy, preserved for every area.
       const effectiveDarknessAlpha = farmhouseSceneActive ? INTERIOR_DARKNESS_OVERLAY_ALPHA : darknessAlpha; // The farmhouse uses 80% base darkness regardless of a lagging outdoor area id.
       const roomAmbient = currentArea==='map_i_dev_random_ruin' ? window.RuinRoomSystem?.ambient?.() : null; // Room-specific ambient settings preserve the user's darkness preference.
-      const roomAlpha=clamp01(effectiveDarknessAlpha+(roomAmbient?.darknessOffset||0));
+      const roomAlpha=subtleRuin?Math.min(.32,clamp01(effectiveDarknessAlpha+(roomAmbient?.darknessOffset||0))):clamp01(effectiveDarknessAlpha+(roomAmbient?.darknessOffset||0));
       lastInteriorDarknessDraw = { area: currentArea, farmhouseSceneActive, alpha: roomAlpha,
         baseAlpha: effectiveDarknessAlpha, roomId: roomAmbient?.roomId||null,
         roomIllumination: roomAmbient?.illumination||0, at: now }; // Mobile Pixel Probe exposes the actual room-darkness result, not just its base setting.
       ctx.globalCompositeOperation = 'source-over';
       const ruinTradition = currentArea === 'map_i_dev_random_ruin' ? (window.DevRandomRuinLichThemes?.activeTheme?.() || window.DevRandomRuin?.getRuntimeContext?.()?.theme) : null;
-      ctx.fillStyle = roomAmbient?.color ? 'rgba('+roomAmbient.color.join(',')+','+roomAlpha+')'
+      ctx.fillStyle = subtleRuin ? 'rgba('+dungeonMistProfile(activeRuinTradition()).rgb.join(',')+','+roomAlpha+')'
+        : roomAmbient?.color ? 'rgba('+roomAmbient.color.join(',')+','+roomAlpha+')'
         :ruinTradition === 'tothal' ? 'rgba(6,18,44,'+effectiveDarknessAlpha+')'
         :ruinTradition === 'hronal' ? 'rgba(20,7,2,'+effectiveDarknessAlpha+')' : 'rgba(0,0,0,'+effectiveDarknessAlpha+')';
       ctx.fillRect(0, 0, rect.width, rect.height);
@@ -1910,7 +1972,7 @@
         if (ruinTradition) drawRuinTraditionLightMasks(window.RuinCheckpointTravel?.lightSources?.() || []); // White checkpoints keep their traditional pools outside Kanthic.
         if (ruinTradition) drawRuinTraditionLightMasks(window.SkeeriRuins?.eyeLights?.() || EMPTY_LIGHT_LIST); // Planebent Skeeri eyes pierce the dark.
       }); // Clip ONLY local light contributions; the tradition tint below always covers the whole viewport.
-      if (ruinTradition) paintRuinScreenTint(ctx,rect,ruinTradition); // Low-opacity full-screen ambience, with no rectangular room boundary.
+      if (ruinTradition&&!subtleRuin) paintRuinScreenTint(ctx,rect,ruinTradition); // Low-opacity full-screen ambience, with no rectangular room boundary.
       if (ordinaryBuildingInterior(currentArea) && !ruinTradition) drawWindowLightMasks();
       if (sceneTransAlpha > 0) {
         ctx.globalCompositeOperation = 'source-over';
@@ -1923,9 +1985,9 @@
     lastInteriorDarknessDraw = null; // Never report an interior base fill after returning outside.
     const { r, g, b, a } = undergroundFog ? undergroundLightingForArea(currentArea) : getFullDayLighting();
     const kanthicVoid = undergroundFog && currentArea === 'map_i_dev_random_ruin' && activeRuinTradition() === 'kanthic'; // A black overlay cannot add color back to the black outer shell.
-    const darknessAlpha = kanthicVoid ? Math.max(a, KANTHIC_STANDARD_DARKNESS_ALPHA) : a; // Stronger ordinary ambient darkness replaces the old hard circular cutout.
+    const darknessAlpha = kanthicVoid ? KANTHIC_STANDARD_DARKNESS_ALPHA*enclosedDarknessOverlayAlpha(currentArea) : a; // Stronger ordinary ambient darkness replaces the old hard circular cutout.
     ctx.globalCompositeOperation = darknessAlpha < 0.09 ? 'screen' : 'multiply';
-    ctx.fillStyle = kanthicVoid ? `rgba(0,0,0,${darknessAlpha})` : `rgba(${r}, ${g}, ${b}, ${darknessAlpha})`;
+    ctx.fillStyle = kanthicVoid ? `rgba(${dungeonMistProfile('kanthic').rgb.join(',')},${darknessAlpha})` : `rgba(${r}, ${g}, ${b}, ${darknessAlpha})`;
     ctx.fillRect(0, 0, rect.width, rect.height);
     ctx.globalCompositeOperation = 'source-over';
 
@@ -1986,6 +2048,12 @@
     if (layerLive[index]) layerLive[index].opacity = clamp01(value);
   }
 
+  function refreshDungeonMistPreview(theme){
+    if(deps?.getCurrentArea?.()!=='map_i_dev_random_ruin'||dungeonMistKey(activeRuinTradition())!==dungeonMistKey(theme))return;
+    if(group?.visible)update(0); // Live while settings are open; never reactivate disabled mist.
+    lastUnifiedLightingDraw=-Infinity;
+    window.WeatherFX?.drawLightingOverlay?.();
+  }
   window.CloudForestFog = {
     __test: Object.freeze({ undergroundLightingForArea, enclosedDarknessOverlayAlpha, westernSlopeSnowOpacity }), // Pure policy checks; the production overlay and mobile diagnostics use these same functions.
     init,
@@ -1995,6 +2063,10 @@
     invalidateKanthicGlyphs:()=>{ruinGlowNextScan=0;},
     setLayerRadius,
     setLayerOpacity,
+    getDungeonMistProfile: dungeonMistSnapshot,
+    setDungeonMistProfile: (theme,raw) => { dungeonMistOverrides[dungeonMistKey(theme)]=compileDungeonMist(theme,raw); refreshDungeonMistPreview(theme); return dungeonMistSnapshot(theme); },
+    resetDungeonMistProfile: theme => { delete dungeonMistOverrides[dungeonMistKey(theme)]; refreshDungeonMistPreview(theme); return dungeonMistSnapshot(theme); },
+    exportDungeonMistProfiles: () => ({schema:'hobunji.dungeon-mist.v1',profiles:Object.fromEntries(Object.keys(DUNGEON_MIST_DEFAULTS).map(theme=>[theme,dungeonMistSnapshot(theme)]))}),
     getKanthicLanternRadiusTiles:()=>tuning.lantern.radiusTiles*KANTHIC_LANTERN_RADIUS_SCALE, // Reports the same effective radius used by the shared compositor.
     refreshLightingOverlay: () => { lastUnifiedLightingDraw = -Infinity; window.WeatherFX?.drawLightingOverlay?.(); }, // Lets dev-only lighting controls redraw immediately without owning a second lighting path.
     projectLightMask: (x, y, z, radiusTiles, context) => lightingDeps ? projectLightMask(x, y, z, radiusTiles, context) : null, // Secondary gameplay overlays share this projection and coverage.
@@ -2032,10 +2104,11 @@
         fogColor: fogResultColor ? `#${fogResultColor.getHexString()}` : null,
         skydomeSuppressed: !!isNoSkyArea(debugArea),
         undergroundLanternArea: isUndergroundLanternArea(debugArea),
-        latestChange: 'Kanthic wall/ceiling engraving replay fades linearly by distance; fire and functional runes retain their previous visibility. No additional light pools or render passes.',
+        latestChange: 'Dungeon mist uses three textured tinted rings; wall and ceiling glyphs pierce with distance fade. Kanthic retains the solid void and its own fire policy.',
+        dungeonMistProfile: debugArea==='map_i_dev_random_ruin'?dungeonMistSnapshot(activeRuinTradition()):null,
         kanthicMistMode: debugArea === 'map_i_dev_random_ruin' && activeRuinTradition() === 'kanthic' ? (group?.visible ? 'cloud-forest-mist-and-underground-depth-fog' : 'mist-disabled-in-settings') : null, // Mobile Pixel Probe identifies the actual fog geometry policy.
         ruinLightOcclusion: window.RuinLightOcclusion?.debugSnapshot?.() || null, // Mobile debug readout counts scanned casters, firelight evaluations and clipped shadow projections.
-        ruinEngravingGlowMasks: { ...ruinGlowStats, mode:isKanthicGlyphArea()?'room-local-world-depth':'material-only',castsLight:false,occlusionChecks:0,platformClips:0,
+        ruinEngravingGlowMasks: { ...ruinGlowStats, mode:isRuinGlyphArea()?'room-local-world-depth':'material-only',castsLight:false,occlusionChecks:0,platformClips:0,
           distanceFade:Object.fromEntries(Object.entries(kanthicPiercingFades).map(([kind,state])=>[kind,{enabled:tuning.kanthicPiercing[kind].enabled,active:state.active,fullTiles:state.fullTiles,outerTiles:state.endTiles}])) }, // Mobile Pixel Probe exposes active region, candidates, GPU passes and texture uploads.
         kanthicFirelight: { ...ruinFireMaskStats, ...(window.RuinMultifloorV50Style?.lightDebug?.()||{}) }, // Both emitted/visible mask counts and actual ignited brazier counts are readable without devtools.
         interiorLightRadiusMultiplier: INTERIOR_LIGHT_RADIUS_MULTIPLIER,

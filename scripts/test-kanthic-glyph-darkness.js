@@ -140,12 +140,16 @@ area='farm';assert.equal(api.prepareKanthicGlyphFrame(scene,2070),false);assert.
 area='map_i_dev_random_ruin';
 for(const theme of ['hronal','tothal']){
   tradition=theme;
-  const scans=api.getDebugState().ruinEngravingGlowMasks.scans; // Other traditions keep ordinary authored glow without the auxiliary scan or light masks.
-  assert.equal(api.prepareKanthicGlyphFrame(scene,2080),false);
+  region='room:a';
+  assert.equal(api.prepareKanthicGlyphFrame(scene,2080),true);
   const info=api.getDebugState().ruinEngravingGlowMasks;
-  assert.equal(info.mode,'material-only');assert.equal(info.castsLight,false);
-  assert.equal(info.scans,scans,'non-Kanthic glyphs need no auxiliary scene scan');
-  assert(a.visible&&b.visible,'ordinary authored glyph meshes remain visible');
+  assert.equal(info.mode,'room-local-world-depth');assert.equal(info.castsLight,false);
+  assert.equal(info.flamesDrawn,0,'ordinary traditions do not replay Kanthic fire or rope hardware');
+  assert.equal(a.visible,true,'ordinary glyph retains its base draw when its piercing fades');
+  assert.equal(b.visible,true,'other room retains its ordinary authored glyph');
+  assert.equal(api.renderKanthicGlyphFrame(renderer,camera,scene),true);
+  api.endKanthicGlyphFrame();
+  assert(a.visible&&b.visible,'authored visibility restores after rendering');
 }
 // The real player's named avatar must win over a carried child's valid neck rig.
 {
