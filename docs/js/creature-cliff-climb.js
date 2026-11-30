@@ -56,13 +56,14 @@
   // different tier. Boundary escarpments are never climbable.
   function scanWall(g, startCol, startRow, dir) {
     const cols = deps.getActiveCols(), rows = deps.getActiveRows();
+    const minCol = window.GridTileAccessors?.getActiveMinCol?.() ?? 0; // Western farm sections use signed tile columns.
     const startTile = g[startRow]?.[startCol];
     if (!startTile || startTile.incline || isBoundary(startTile)) return null;
     const startTier = startTile.elevTier || 0;
     let col = startCol, row = startRow, wallTiles = 0;
     for (let step = 0; step < MAX_WALL_TILES; step++) {
       col += dir.x; row += dir.y;
-      if (col < 0 || row < 0 || col >= cols || row >= rows) return null;
+      if (col < minCol || row < 0 || col >= cols || row >= rows) return null;
       const t = g[row]?.[col];
       if (!t || isBoundary(t)) return null;
       if (!t.incline) {

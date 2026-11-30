@@ -9934,6 +9934,7 @@
         // otherwise; farm/town/interior/building sessions always start
         // inside the farmhouse (see spawnPlayerAvatar).
         member.lastPosition = { area: currentArea, x: player.x, y: player.y, angle: player.angle };
+        window.BanditCamps?.captureRetirements?.(world); // A consumed defeated-camp tent and its member reward share the same snapshot.
         return meta;
       }
 
@@ -9945,6 +9946,7 @@
           const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
           localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
+          window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); // Clear a pending camp receipt only after the canonical write succeeds.
           pendingLootMemberSave = false; // An ordinary explicit save also satisfies a pending member write.
           return true; // The imperial custody handoff must know the character inventory really reached persistent storage.
         } catch (error) {
@@ -27586,6 +27588,7 @@
 
       // Once per represented hour reached (info.hour is the new hour 0-23).
       function onClockHour(info) {
+        if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
         // (the pipeline runs onDay first), so crops are not ticked a second time here.
@@ -33467,6 +33470,10 @@
       // The world clock calls these once per represented hour / day reached, for every source of time
       // (natural frames, Sleep/Wait, dev skips, blackout) - see CalendarSystem "World clock".
       window.CalendarSystem?.registerClockHandlers?.({ onHour: onClockHour, onDay: onNewDay });
+      window.CalendarSystem?.onClockAdvance?.(record => {
+        if (record.kind === 'advance' && record.source !== 'natural' && farmExpansion.active)
+          farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Finish a fractional deadline at the end of an explicit skip; restore is not elapsed time.
+      });
 
       // Harlyao relic weapons + Garanki Gabu's unbinding/enchanting panel
       // now live in js/harlyao-relics.js.
@@ -34029,6 +34036,7 @@
         buildInventoryGrid,
         refreshActionBar,
         saveMemberWorldData,
+        captureMemberWorldData, // Rare retirement fallback writes the same canonical inventory/rapport snapshot as normal saves.
         scheduleLootMemberSave,
         isMenuOpen: () => menuOpen,
         despawnCreature,
