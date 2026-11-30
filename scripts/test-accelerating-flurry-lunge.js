@@ -1,0 +1,133 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const config = JSON.parse(fs.readFileSync('docs/config/combat/attack-values.json', 'utf8')); // Authored base tuning.
+const source = fs.readFileSync('docs/js/combat/combat-flurry.js', 'utf8'); // Execute the production ability.
+const tile = 64; // Test world tile size in pixels.
+let time = 0, ability, staggered = false, mastery = 0, modifier = 1, hits = 0, rejected = false; // Controlled clock, registered ability, and runtime modifiers.
+const lunges = [], actions = [], contexts = [], costs = [], visuals = []; // Calls observed at real production dependency boundaries.
+const player = { x: 0, y: 0, angle: 0, lunging: false }; // Native movement owns this flag.
+const target = { health: 1000, areaId: 'test', x: 20, y: 0, def: { label: 'Target' } }; // Real hit for aerial follow-up.
+const deps = {
+  player, TILE: tile, hostileObjects: [target], getCurrentArea: () => 'test',
+  currentWeaponKey: () => 'test', currentWeaponDamageType: () => 'sharp',
+  weaponAbility: () => ({ damage: 10, rangePx: 128, knockbackPxS: 100 }),
+  triggerWeaponSwingVisual(duration, options) { visuals.push({ duration, options }); }, showToast() {}, awardWeaponMasteryXp() {},
+  beginCombatLunge(distance, duration, hop, cone) { assert.equal(player.lunging, false); lunges.push({ distance, duration, hop, cone }); player.lunging = true; },
+  getPlayerMeleeAimPitch: () => 0.25,
+  damageCreature(c, damage) { if (rejected) return false; c.health -= damage; return true; },
+};
+const window = {
+  Combat: {
+    deps, abilities: { register(id, value) { assert.equal(id, 'acceleratingFlurry'); ability = value; } },
+    isStaggered: () => staggered, setMovementSpeedMul() {},
+    meleeHit(attacker, target, geometry) { assert.equal(attacker, player); assert.equal(geometry.pitch, 0.25); return true; },
+    beginStagedAction: action => actions.push(action),
+    playerMeleeThreat: (rangePx, halfConeRad, options) => ({ rangePx, halfConeRad, ...options }),
+  },
+  CombatProgression: { getEffects: () => ({ afflictions: {}, stats: { lungeMul: mastery } }) },
+  ResourceSystem: { spendStamina: (p, cost) => costs.push(cost), getExhaustionSpeed: () => 1 },
+  CombatAttackEvents: { prepare(context) { contexts.push(context); return { modifiers: { lunge: modifier }, afflictionBonuses: {} }; } },
+  PlayerLunge: { confirmEnemyHit() { hits++; } },
+};
+vm.runInNewContext(source, { window, performance: { now: () => time * 1000 }, console });
+window.Combat.applyFlurryConfig(config.flurry);
+assert.equal(config.flurry.LUNGE_TILE_MUL, config.combo.LUNGE_SCALE / 3);
+assert.equal(window.Combat.flurryData.LUNGE_TILE_MUL, 0.5);
+ability.onHoldStart();
+ability.onHoldUpdate();
+assert.equal(lunges.length, 0);
+time = 1;
+ability.onHoldUpdate();
+assert.equal(lunges.length, 1);
+assert.equal(lunges[0].distance, tile / 2);
+assert.equal(lunges[0].duration, config.flurry.WINDUP_S + config.flurry.STRIKE_S);
+assert.equal(lunges[0].hop, 0);
+assert.equal(lunges[0].cone.rangePx, contexts[0].rangePx);
+assert.equal(lunges[0].cone.halfConeRad, contexts[0].halfConeRad);
+assert.equal(actions[0].data.meleeThreat.lungePx, tile / 2);
+// Execute the real core stage tick: no damage at the old, early windup endpoint.
+const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8'); // Extract only the production stage clock, which has no rendering dependencies.
+const stageTickSource = core.slice(core.indexOf('  function updateStagedAction(action, dt) {'), core.indexOf('\n  function update(dt) {', core.indexOf('  function updateStagedAction(action, dt) {')));
+const tickStage = new Function('window', 'deps', 'fireStagedStrike', 'finishStagedAction', stageTickSource + '\nreturn updateStagedAction;')(window, deps,
+  a => { a.strikeFired = true; a.onStrike(); }, a => { a.phase = 'done'; a.onComplete(); });
+const firstAction = Object.assign(actions[0], { t: 0, totalS: actions[0].windupS + actions[0].strikeS }); // Minimal real action timing state.
+tickStage(firstAction, config.flurry.WINDUP_S);
+assert.equal(hits, 0);
+assert.equal(firstAction.strikeFired, undefined);
+tickStage(firstAction, firstAction.totalS - firstAction.t + 0.000001);
+assert.equal(hits, 1);
+assert.equal(firstAction.phase, 'done');
+time += 1;
+ability.onHoldUpdate(); // Previous movement has not yet finished: no duplicate payment or strike.
+assert.equal(lunges.length, 1);
+assert.equal(costs.length, 1);
+player.lunging = false;
+staggered = true;
+ability.onHoldUpdate();
+assert.equal(lunges.length, 1);
+assert.equal(costs.length, 1);
+staggered = false;
+for (let i = 1; i < 16; i++) {
+  player.lunging = false;
+  time += 1;
+  ability.onHoldUpdate();
+  assert.equal(lunges.length, i + 1);
+  assert.equal(actions.length, i + 1);
+  assert.equal(lunges[i].distance, tile / 2);
+  assert.equal(contexts[i].lungePx, tile / 2);
+  assert.equal(costs[i], config.flurry.COST_BASE + i * config.flurry.COST_PER_STRIKE);
+  const expectedDelay = Math.max(config.flurry.NEXT_STRIKE_MIN_S, config.flurry.NEXT_STRIKE_BASE_S - (i + 1) * config.flurry.NEXT_STRIKE_DECAY_PER_STRIKE); // Accelerated interval for this strike.
+  assert.equal(lunges[i].duration, Math.min(config.flurry.WINDUP_S + config.flurry.STRIKE_S, expectedDelay));
+  assert.equal(actions[i].windupS, lunges[i].duration);
+  assert.equal(actions[i].strikeS, 0);
+  assert.equal(visuals[i].duration, lunges[i].duration);
+  player.lunging = false;
+  time += expectedDelay + 0.001; // Make the next strike actually due while the previous stage remains pending.
+  ability.onHoldUpdate(); // Even an early movement stop cannot start a second paid strike before the first impact.
+  assert.equal(costs.length, i + 1);
+  actions[i].onComplete();
+}
+assert.equal(lunges[15].duration, config.flurry.NEXT_STRIKE_MIN_S);
+assert.equal(window.Combat.flurryDebug.snapshot().lastRequestedLungePx, tile / 2);
+player.lunging = false;
+mastery = 0.5;
+modifier = 2;
+time += 1;
+ability.onHoldUpdate();
+assert.equal(contexts[16].lungePx, tile * 0.75);
+assert.equal(lunges[16].distance, tile * 1.5);
+assert.equal(actions[16].data.meleeThreat.lungePx, tile * 1.5);
+rejected = true;
+actions[16].onStrike();
+assert.equal(hits, 1, 'rejected damage cannot grant an aerial hit confirmation');
+actions[16].onCancel();
+ability.onHoldEnd();
+time += 1;
+player.lunging = false;
+ability.onHoldUpdate();
+assert.equal(lunges.length, 17);
+window.Combat.applyFlurryConfig({ LUNGE_TILE_MUL: 0.25 });
+assert.equal(window.Combat.flurryData.LUNGE_TILE_MUL, 0.25);
+window.Combat.applyFlurryConfig({ LUNGE_TILE_MUL: -1 });
+assert.equal(window.Combat.flurryData.LUNGE_TILE_MUL, 0.25);
+// Verify the real HUD profile consumes the new base tuning, not its old range-as-lunge estimate.
+const hud = fs.readFileSync('docs/js/combat/melee-hud-reticle.js', 'utf8'); // Extract the read-only profile owner without booting the DOM.
+const profileSource = hud.slice(hud.indexOf('  function baseAttackProfile('), hud.indexOf('\n  function profiles()'));
+const profile = new Function('window', 'THREE', 'SLOT_IDS', 'SLOT_LABELS', profileSource + '\nreturn baseAttackProfile;')(window, { MathUtils: { degToRad: n => n * Math.PI / 180 } }, ['hold1'], ['Held 1']);
+window.Combat.applyFlurryConfig(config.flurry);
+mastery = 0;
+deps.getPlayerMeleeAimPitch = () => 0;
+const preview = profile('hold1', 'acceleratingFlurry', deps); // Initial ground-strike envelope.
+assert.equal(preview.lungePx, tile / 2);
+assert.equal(preview.attackRangePx, 128);
+assert.equal(preview.reachPx, 128 + tile / 2);
+assert.equal(preview.previewColliderRangePx, preview.reachPx);
+assert.equal(preview.halfConeRad, 29 * Math.PI / 180);
+mastery = 0.5;
+const masteredPreview = profile('hold1', 'acceleratingFlurry', deps); // Mastered approach must match attack preparation before cross-cutting modifiers.
+assert.equal(masteredPreview.lungePx, tile * 0.75);
+assert.equal(masteredPreview.reachPx, 128 + tile * 0.75);
+console.log('Accelerating Flurry per-strike lunge regression passed');

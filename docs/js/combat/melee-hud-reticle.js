@@ -164,6 +164,7 @@
     let halfConeRad = Math.PI / 8;
     let kind = attackId || 'empty';
     let sharedQuickProfile = null; // Both HUD and opportunity cue consume the actual quick attack profile.
+    let flurryReachPx = null, flurryPreviewRangePx = null; // Project the new approach and strike lengths for the held slot.
 
     if (slotId === 'tap1') {
       const steps = comboData[attackId];
@@ -193,9 +194,16 @@
       lungePx = rangePx;
       halfConeRad = THREE.MathUtils.degToRad(counterData.COUNTER_HALF_CONE_DEG ?? 35);
     } else if (attackId === 'acceleratingFlurry') {
-      rangePx = base.rangePx * (1 + (stats.rangeMul || 0));
-      lungePx = rangePx;
-      halfConeRad = THREE.MathUtils.degToRad(flurryData.HALF_CONE_DEG ?? 25);
+      const shapeRange = window.WeaponShapeStats?.current?.()?.range || 1; // Same initial strike length/width scale as Flurry.
+      rangePx = base.rangePx * (1 + (stats.rangeMul || 0)) * shapeRange;
+      lungePx = deps.TILE * (flurryData.LUNGE_TILE_MUL ?? 0.5) * Math.max(0, 1 + (stats.lungeMul || 0));
+      halfConeRad = THREE.MathUtils.degToRad(flurryData.HALF_CONE_DEG_BASE ?? 29) * shapeRange;
+      const pitch = Number(deps.getPlayerMeleeAimPitch?.()) || 0; // Read-only base readiness, never spends Footing by preparing an attack.
+      const projection = window.Combat.meleeLungeProfile?.(lungePx, pitch, 0, 1, pitch >= 0 ? 1 : 0, pitch >= 0 ? 1 : 0, pitch >= 0); // Match native camera travel projection.
+      lungePx = Math.max(0, projection?.distancePx ?? lungePx);
+      const pitchCos = Math.max(0, Math.cos(projection?.pitch ?? pitch)); // Horizontal component of the shared melee cone.
+      flurryReachPx = lungePx + Math.max(0, rangePx) * pitchCos;
+      flurryPreviewRangePx = pitchCos > 1e-6 ? rangePx + lungePx / pitchCos : rangePx;
     }
 
     halfConeRad = Math.min(Math.PI, halfConeRad * (1 + (stats.coneWidthMul || 0))); // Readiness uses the same AoE width perk as the live strike; reach remains unchanged.
@@ -205,7 +213,7 @@
       halfConeRad = sharedQuickProfile.halfConeRad;
     }
     const attackRangePx = Math.max(0, rangePx);
-    const reachPx = sharedQuickProfile?.reachPx ?? Math.max(attackRangePx, lungePx);
+    const reachPx = sharedQuickProfile?.reachPx ?? flurryReachPx ?? Math.max(attackRangePx, lungePx);
     return {
       slotId,
       slotLabel: SLOT_LABELS[SLOT_IDS.indexOf(slotId)],
@@ -214,7 +222,7 @@
       attackRangePx,
       lungePx: Math.max(0, lungePx),
       reachPx,
-      previewColliderRangePx: sharedQuickProfile?.previewColliderRangePx ?? reachPx, // The hitbox probe projects the vector length itself.
+      previewColliderRangePx: sharedQuickProfile?.previewColliderRangePx ?? flurryPreviewRangePx ?? reachPx, // The hitbox probe projects the vector length itself.
       halfConeRad,
       label: window.Combat.abilities?.get?.(attackId)?.label || attackId || 'Empty',
     };
