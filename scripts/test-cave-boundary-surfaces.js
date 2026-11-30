@@ -108,6 +108,11 @@ assertRoofed(caveMap,'ordinary cave');
   // The far side of the visual-only vestibule must be rock, not a second
   // way to see behind the window from an adjacent playable tile.
   const shell={positions:[0,-.1,1, 3,2.5,2, 0,2.5,2],indices:[0,1,2]};
+  const seal=CavernGenerator.__test.sealExteriorMouth;
+  assert.equal(seal(shell,undefined,[],[[0,0]]),shell,'absent entrance metadata preserves the existing exit-footprint fallback');
+  const noMouth=seal(shell,[],[],[[0,0]]);
+  assert.deepEqual(noMouth.exteriorMouth.tiles,[],'an explicit empty entrance must not invent a fallback aperture');
+  assert.equal(noMouth.positions,shell.positions,'an empty opening needs no new geometry');
   const sealed=CavernGenerator.__test.sealExteriorMouth(shell,[[0,0],[1,0],[2,0]],[[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]],[[0,0],[1,0],[2,0],[2,1],[2,2]],'south',[1,0]);
   assert.deepEqual(sealed.exteriorMouth.tiles,[[0,0],[1,0]],'outward walkable tile is not part of the visual opening');
   assert.equal(sealed.exteriorMouth.rockReturns,6,'a 2x2 visual vestibule has eight perimeter edges, minus the two mouth edges');

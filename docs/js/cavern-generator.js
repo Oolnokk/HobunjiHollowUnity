@@ -174,7 +174,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261130sealedRecess4'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261130h2efe512'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -253,6 +253,7 @@
   // opening may receive daylight. Close the non-walkable recess's other edges
   // with rock returns in the existing shell batch (not extra scene objects).
   function sealExteriorMouth(mesh, entranceTiles, vestibuleTiles, floor, side = 'south', primaryTile) {
+    if (!Array.isArray(entranceTiles)) return mesh; // No sculpted mouth metadata; preserve the existing exit-footprint fallback.
     const [dx,dz] = MOUTH_SIDES[side] || MOUTH_SIDES.south; // Outward direction in world tile coordinates.
     const tangent = dx ? 1 : 0; // Coordinate along the entrance strip.
     const floorKeys = new Set(floor.map(tile => tile.join(','))); // Authoritative playable area, unchanged by this helper.
