@@ -14,12 +14,16 @@ class Vector3 {
 class Box3 {
   setFromObject(object) { this.object = object; return this; }
   copy(other) { this.object = other.object; return this; }
+  min = { set: (...v) => { this.minimum = v; } };
+  max = { set: (...v) => { this.maximum = v; } };
+  applyMatrix4(matrix) { this.object = matrix.object; return this; }
   isEmpty() { return false; }
 }
 
 let activeTool = 'adventuring', heldMode = 'tool', area = 'farm';
 let fireContacts = 0, tentContacts = 0, ruinContacts = 0, throws = 0, persisted = [];
-let covered = false;
+let covered = false, raining = false, staggered = false;
+const swingSounds = []; // Standard combat swing cue must play once per accepted strike, including misses.
 let throwBeginCount = 0, throwCancelCount = 0, throwReleasePose = null; // Track press/release/cancel against the shared held pose.
 let heldTorchVisible = true; // Test the hatchet's hide-at-strike and restore-at-recovery ownership.
 let heldTorchMeshAvailable = true; // Exercises the throw recovery path before a torch PNG has loaded.
@@ -43,10 +47,11 @@ const world = {
       player, TILE: 64, hostileObjects: [nearEnemy, sideEnemy, farEnemy],
       weaponAbility: () => ({ rangePx: 128, damage: 6, knockbackPxS: 360 }),
       damageCreature: target => { hits.push(target); },
+      playWeaponSlashSfx: (...args) => swingSounds.push(args),
     },
     comboData: { swingCombo: [forehandStep], RANGE_SCALE: .6 },
     comboStepPose: () => world.AttackPoseTemplates.poseFor('hatchet_swing'),
-    isStaggered: () => false,
+    isStaggered: () => staggered,
     meleeHit(attacker, target, options) {
       assert.equal(attacker, player);
       const object = target || options.targetBox.object;
@@ -54,6 +59,7 @@ const world = {
     },
   },
   NearbyVolumeCollision: { segmentHit: () => covered ? { t: .25, object: {} } : null },
+  WeatherFX: { isRaining: () => raining },
   DungeonFire: { contactMelee() { fireContacts++; } },
   BanditCamps: { igniteTorchMelee() { if (area === 'farm') tentContacts++; } },
   DevRandomRuinHitPuzzles: {
@@ -240,6 +246,44 @@ assert.equal(torch.isLit(),false,'out-of-cone ground fire cannot ignite the torc
 tileAnchor.inCone=true; torch.swingAtAim(cone);
 assert.equal(torch.isLit(),true,'unlit torch strikes can draw fire from a burning tile');
 assert.equal(torch.debug.lastStrike.source,'ground fire');
+delete world.PersistentGroundFire;
+scene.children.length=0;
+// Fixed source metadata is independent of render particles and knockback hazard flags.
+const anchor={name:'wing flame',parent:scene,visible:false,inCone:true,userData:{torchIgnitionBounds:[-.4,-.08,-.4,.4,.85,.4]}};
+anchor.matrixWorld={object:anchor}; scene.children.push(anchor);
+torch.init(deps);
+const previousSoundCount=swingSounds.length;
+torch.swingAtAim(cone);
+assert.equal(torch.isLit(),false,'unlit goal flame cannot ignite a torch');
+assert.equal(swingSounds.length,previousSoundCount+1,'unlit miss plays a standard weapon swing');
+assert.equal(swingSounds.at(-1)[2],player,'swing originates from the player');
+anchor.visible=true;
+covered=true;torch.swingAtAim(cone);
+assert.equal(torch.isLit(),false,'fixed flame source honors cover');
+covered=false;torch.swingAtAim(cone);
+assert.equal(torch.isLit(),true,'completed wing flame ignites without particle geometry');
+const litSoundCount=swingSounds.length;
+torch.swingAtAim(cone);
+assert.equal(swingSounds.length,litSoundCount+1,'lit swings use the same cue once');
+staggered=true;torch.swingAtAim(cone);staggered=false;
+heldMode='item';torch.swingAtAim(cone);heldMode='tool';
+torch.swingAtAim(null);
+assert.equal(swingSounds.length,litSoundCount+1,'blocked, unequipped or invalid strikes are silent');
+torch.init(deps);scene.children.length=0;
+const wallTorch={name:'wall torch',parent:scene,userData:{},children:[]};
+const tip={parent:wallTorch,inCone:true};tip.matrixWorld={object:tip};
+wallTorch.userData.wallTorchFireAnchor=tip;wallTorch.children.push(tip);scene.children.push(wallTorch);
+torch.swingAtAim(cone);
+assert.equal(torch.isLit(),true,'wall torch uses its real tip rather than the bracket');
+torch.init(deps);scene.children.length=0;
+const cluster={name:'candle cluster',parent:scene,inCone:true,userData:{festivalWeatherFire:true,hobunjiAmbientFurnitureVfxKey:'candleCluster',
+  authoredFurnitureData:{parts:[{id:'wick',transform:{x:0,y:.3,z:0,sy:.1}}],particleEmitters:[{type:'fire',attachedPartId:'wick'}]}}};
+cluster.matrixWorld={object:cluster};scene.children.push(cluster);
+raining=true;torch.swingAtAim(cone);
+assert.equal(torch.isLit(),false,'rain-suppressed festival candles are not sources');
+raining=false;torch.swingAtAim(cone);
+assert.equal(torch.isLit(),true,'dry candle cluster supplies flame at authored wick height');
+
 
 const game = read('docs/game.js');
 const rangedCode = read('docs/js/combat/ranged-weapons.js'); // Static integration checks accompany the independent state-machine mock.

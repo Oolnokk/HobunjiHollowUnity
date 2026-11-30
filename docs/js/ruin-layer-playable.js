@@ -504,6 +504,7 @@
         const brazierLight={x:bx,y:floor.y+1.4,z:bz,floorY:floor.y,radius:10,strength:.98,roomBound:true,flameAnchor:flame,flameHalo:lichBrazier?.fire.halo,
           color:lichRgb.every(Number.isFinite)?lichRgb:[255,139,61],active:false}; // The compositor limits this Kanthic brazier to nearby light while replaying its original flame.
         if(ruin.theme==='kanthic')brazierLights.push(brazierLight);
+        flame.userData.torchIgnitionBounds=[-.40,-.08,-.40,.40,.85,.40]; // Only the visible completed-wing flame can relight a torch.
         const brazier={id:wing.goalBrazierId,wingId:wing.id,lit:false,flame,pedestal};
         brazier.restoreLit=()=>{
           if(brazier.lit)return false;

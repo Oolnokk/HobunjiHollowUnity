@@ -445,6 +445,7 @@
           new THREE.BoxGeometry(.64,.80,.64),contactMaterial,0,.12,0);
         flame.add(ignitionContact); // The existing flame visibility gates ignition, including solved caves restored from a save.
         ignitionContact.userData.fireHazard=true;
+        ignitionContact.raycast=()=>{}; // The invisible ignition helper must not steal targeting or cover rays.
         rec.sconces.push({index,x:px,z:pz,bracket,flame,ignitionContact,lit:false}); // The stone cup remains the incoming melee/projectile receiver.
       }
       lightCaveSconce=sconce=>{
