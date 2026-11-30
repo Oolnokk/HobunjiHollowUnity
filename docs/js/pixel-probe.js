@@ -1151,7 +1151,7 @@
       const lineage = window.LivestockItemGenotypePersistence?.getDebug?.(); // Read-only saved-offspring audit; never restores animals automatically.
       if (lineage) lines.push('Carried animal lineage custody: ' + JSON.stringify({
         installed: lineage.installed, queuedNow: lineage.queuedNow, lastItemKey: lineage.lastItemKey,
-        lastAction: lineage.lastAction, unbackedLineages: lineage.unbackedLineages,
+        lastAction: lineage.lastAction, lastNestOwner: lineage.lastNestOwner, unbackedLineages: lineage.unbackedLineages,
         queueCounts: Object.fromEntries(Object.entries(lineage.queues || {}).map(([key, genes]) => [key, genes.length])),
         recentErrors: (lineage.errors || []).slice(-3),
       })); // Counts and shortfalls are copyable on mobile without dumping every genotype.
