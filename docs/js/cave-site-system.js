@@ -938,9 +938,10 @@
             for(let x=tile.col-1;x<=tile.col+1;x++)for(let z=tile.row-1;z<=tile.row+1;z++)
               if(coffinBlocksBox(coffin,open,x+.5,z+.5,.32,null))footprint.push(tileKey(x,z));
             if(footprint.some(key=>reserved.has(key)))continue; // Do not cover another tomb, exit, mineral, nest or reserved escape.
+            // Additional tombs may share an open aisle tile, but never cover another exit with a lid or body.
             const exits=[{col:coffin.exitCol,row:coffin.exitRow},
               {col:coffin.exitCol+dr,row:coffin.exitRow-dc},{col:coffin.exitCol-dr,row:coffin.exitRow+dc}]
-              .filter(p=>floor.has(tileKey(p.col,p.row))&&!reserved.has(tileKey(p.col,p.row))&&!footprint.includes(tileKey(p.col,p.row)));
+              .filter(p=>floor.has(tileKey(p.col,p.row))&&!(base?(originalBlocked.has(tileKey(p.col,p.row))||occupied.has(tileKey(p.col,p.row))):reserved.has(tileKey(p.col,p.row)))&&!footprint.includes(tileKey(p.col,p.row)));
             if(!exits.length||exits[0].col!==coffin.exitCol||exits[0].row!==coffin.exitRow)continue;
             const nextOccupied=new Set([...occupied,...footprint]);
             if(components.some(component=>{
@@ -2874,7 +2875,7 @@
       ensureOccupants, stateFor, // Regression seam: real saved-slot lifecycle without geometry rendering.
       bodiesByMapId,
       bodySpawnPromises,
-      restlessBodyIds, // Regression seam for guaranteed quota and annex selection.
+      restlessBodyIds, addCatacombLayer, // Regression seams for guaranteed quota and dense collision-safe placement.
       coffinBlocksBox,
       coffinProgress,
       registerCoffinSupports,
