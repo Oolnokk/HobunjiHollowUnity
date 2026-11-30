@@ -727,11 +727,18 @@
     const far = sortTilesByDistance(candidates, mapData.exitCol, mapData.exitRow);
     const preferredCenter = far.find(tile => hasFeatureClearance(tile, blockedKeys, 2.2)
       && Math.hypot(tile.col-mapData.exitCol,tile.row-mapData.exitRow)>=4); // Spacious rooms retain the existing natural puzzle choices.
-    const fallbackTile = !preferredCenter ? far[0] : null; // A cramped or feature-blocked cave still deserves its one solvable challenge.
-    const center = preferredCenter || (fallbackTile
-      ? {col:Math.max(5,fallbackTile.col),row:Math.max(5,fallbackTile.row)}
-      : null); // Keep the nine-tile chamber inside positive map coordinates and attached to the furthest known floor tile.
-    if (!center) return false; // A cave without any walkable floor cannot host an interaction.
+    if (!far.length) return false; // A cave without any walkable floor cannot host an interaction.
+    // The shared challenge composer always puts the plate and score on the low-row
+    // side, and the gate at center.row+2.2. Distance alone says nothing about
+    // which side of that gate the cave's entrance will connect to.
+    const maxRow = far.reduce((max,tile)=>Math.max(max,tile.row),-Infinity); // Last original floor row; the reward-side wall must be beyond it.
+    const edge = far.find(tile=>tile.row===maxRow); // Deterministic: far already ranks the original floor by entrance distance.
+    const center = preferredCenter && preferredCenter.col>=5 && preferredCenter.row>=5
+      && preferredCenter.row+2>maxRow
+      ? preferredCenter
+      : {col:Math.max(5,edge.col),row:Math.max(5,maxRow+3)}; // Extend from the existing floor by two overlapping rows; the gate and reward occupy only the new dead-end annex.
+    // Do not rotate the individual fixtures: the plate, note-facing direction,
+    // wall, gate collision, supplies and treasure all retain their shared frame.
     const room = {id:'puzzle-cave-chamber',col:center.col-4,row:center.row-4,width:9,depth:9};
     plan.clearanceFootprints.push(room); // The existing CavernGenerator builds the floor/ceiling/walls in one pass.
     const shape = window.CavernGenerator?.caveShape?.() || {base:1.5,full:2.5}; // Canonical ordinary height used to demand at least twice as much puzzle headroom.
@@ -749,6 +756,26 @@
       blockedKeys.add(tileKey(col,row)); // No later features or occupant spawns can obstruct the score.
     mapData.cavePuzzle = clone(plan.puzzleCave); // Diagnostics and interior tools see the same planned room.
     return true;
+  }
+
+  function puzzleGateReachability(mapData, puzzle, treasure) {
+    const tiles=floorTiles(mapData), floorSet=new Set(tiles.map(t=>tileKey(t.col,t.row))); // Final carved, non-solid floor (including support-pillar collision).
+    const start=nearestFloorKey(tiles,mapData.exitCol,mapData.exitRow); // Real entry used by den_exit.
+    const closed=new Set(), open=new Set(); // Tile approximations of the shared challenge's locked slab and permanent rock flanks.
+    for(let dx=-4;dx<=4;dx++){
+      const key=tileKey(puzzle.col+dx,puzzle.row+2);
+      closed.add(key);
+      if(Math.abs(dx)>1)open.add(key); // Conservative central three tiles of the actual 4.78-tile opening.
+    }
+    const before=bfsKeys(start,floorSet,closed), after=bfsKeys(start,floorSet,open); // Generation-only; never queried in the gameplay loop.
+    const chestKey=tileKey(treasure.col,treasure.row); // Reward must be on the other side until the gate opens.
+    return {
+      plate:before.has(tileKey(puzzle.col,puzzle.row-2)),
+      leftFixture:before.has(tileKey(puzzle.col-3,puzzle.row+1)),
+      rightFixture:before.has(tileKey(puzzle.col+3,puzzle.row+1)),
+      treasureLocked:!before.has(chestKey),
+      treasureReachable:after.has(chestKey),
+    };
   }
 
   // Static stone columns in the approach half of a dedicated puzzle chamber.
@@ -1622,7 +1649,16 @@
 
     addSecondaryPocket(mapData, profile, awayFromEntrance, blockedKeys, plan); // After all existing objectives/inhabitants so spare rooms are the only candidates.
 
-    if (contents === TYPES.PUZZLE_CAVE) plan.puzzlePillars = addPuzzleCavePillars(mapData,plan); // After feature placement, so columns cannot displace puzzle supplies or change their RNG.
+    if (contents === TYPES.PUZZLE_CAVE) {
+      plan.puzzlePillars = addPuzzleCavePillars(mapData,plan); // After feature placement, so columns cannot displace puzzle supplies or change their RNG.
+      if(plan.puzzleCave&&plan.puzzleTreasure){
+        const reachability=puzzleGateReachability(mapData,plan.puzzleCave,plan.puzzleTreasure); // One-time mobile diagnostic for the actual final floor and gate.
+        plan.puzzleCave.gateReachability=reachability;
+        mapData.cavePuzzle=clone(plan.puzzleCave);
+        if(Object.values(reachability).some(value=>!value))window.__farmLog?.(
+          '[puzzle-cave] '+mapId+' gate reachability: '+JSON.stringify(reachability),'warn');
+      }
+    }
 
     if(profile.contents === TYPES.PUZZLE_CAVE && Number.isFinite(mapData.exitCol) && Number.isFinite(mapData.exitRow)) {
       mapData.entrySpots = {
