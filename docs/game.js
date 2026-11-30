@@ -5799,21 +5799,30 @@
         if (c?.combatTutorialTarget) { c.health = c.maxHealth; return false; } // Sparring partners never produce kills, corpses, or loot.
         if (!c || Number(c.health) > 0 || c._deathTransitionStarted) return false;
         if (window.CompanionDowned?.tryDown?.(c)) return false; // The player's animal companion is downed (js/companion-downed.js), never killed: no corpse, loot or removal.
-        window.WildlifeFoodWeb?.abandon?.(c); // Release reserved bushes when an animal dies or is forcibly removed.
-        c._deathTransitionStarted = true; // Prevents duplicate rewards/corpse creation when several lethal systems observe zero Health in one frame.
+        c._deathTransitionStarted = true; // Prevent duplicate rewards and corpse creation from overlapping lethal events.
+        // Allocated only on death. Optional callbacks cannot strand a dead actor outside both registries.
+        const deathStep = (phase, fn) => {
+          try { return fn(); }
+          catch (error) {
+            try { window.__farmLog?.(`[creature-death] ${c.id || c.def?.label || 'creature'} ${phase}: ${error?.stack || error}`, 'combat'); } catch (_) {}
+            return undefined;
+          }
+        };
+        deathStep('food web', () => window.WildlifeFoodWeb?.abandon?.(c));
         // damageCreature's lethal branch returns before its "every hit cancels
         // the attack" block, and bandit swings/ripostes tick from Combat.update
         // rather than the hostile loop -- without this a creature killed mid-
         // windup still landed its strike on the player from the corpse.
-        window.Combat?.telegraph?.cancel?.(c);
-        window.Combat?.animalAttacks?.cancel?.(c);
-        window.Combat?.cancelStagedForAttacker?.(c);
-        window.EnemyDodge?.cancel?.(c);
-        if (c.isBandit) { c._banditAction = null; window.RangedWeapons?.cancelBanditAction?.(c); window.BanditCombat?.cancelLunge?.(c); }
-        window.PorakanekiFactionRules?.noteCreatureDeath?.(c); // Resolve tribal reputation while the real dead actor and its camp context are still available.
+        deathStep('telegraph', () => window.Combat?.telegraph?.cancel?.(c));
+        deathStep('animal attack', () => window.Combat?.animalAttacks?.cancel?.(c));
+        deathStep('staged attack', () => window.Combat?.cancelStagedForAttacker?.(c));
+        deathStep('dodge', () => window.EnemyDodge?.cancel?.(c));
+        if (c.isBandit) { c._banditAction = null; deathStep('ranged action', () => window.RangedWeapons?.cancelBanditAction?.(c)); deathStep('bandit lunge', () => window.BanditCombat?.cancelLunge?.(c)); }
+        deathStep('faction', () => window.PorakanekiFactionRules?.noteCreatureDeath?.(c)); // Resolve tribal reputation while the real dead actor and its camp context are still available.
         hostileObjects.delete(c);
         companionObjects.delete(c);
-        window.AnimalVocalizations?.releaseCreature?.(c); // A dead creature is never ticked again, so nothing else would ever drop it from the vocalization scheduler's strong set.
+        deathStep('voice', () => window.AnimalVocalizations?.releaseCreature?.(c)); // A dead creature is never ticked again, so nothing else would ever drop it from the vocalization scheduler's strong set.
+        deathStep('mine descent', () => {
         const mineDeathArea = window.TownMine?.floorFromMapId?.(c.areaId) ? c.areaId : c.zoneId;
         if (!c.isCompanion && !c._mineDescentDeathRolled && window.TownMine?.floorFromMapId?.(mineDeathArea)) {
           c._mineDescentDeathRolled = true;
@@ -5823,25 +5832,34 @@
             showToast(`The ${c.def?.label || 'enemy'} fell through a patch of weak rock when it died!`, true);
           }
         }
+        });
         // A killed wild creature is the starting source of Motes of Prowess;
         // companions never award kill progression.
-        window.PlayerDowned?.noteKill?.(c); // Death of an enemy the player or companion damaged triggers Second Wind.
-        if (!c.isCompanion && (window.PlayerDowned?.isTeamKill?.(c) ?? true)) { // Shared participation rewards Motes and combat XP, never untouched NPC-vs-NPC deaths nearby.
-          awardMotesOfProwess(MOTES_PER_KILL, true);
-          if (window.SkillSystem?.awardCreatureKill) window.SkillSystem.awardCreatureKill(c); // Canonical shared credit, not the obsolete legacy tag-only notification.
-          else window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatKill || 8, 'defeated creature');
-          window.StableAnimalXpEvents?.handleEnemyDefeat?.(c); // Shared eligibility for companion/shoulder-pet training, including special non-corpse deaths.
+        deathStep('second wind', () => window.PlayerDowned?.noteKill?.(c)); // Death of an enemy the player or companion damaged triggers Second Wind.
+        if (!c.isCompanion && deathStep('kill eligibility', () => window.PlayerDowned?.isTeamKill?.(c) ?? true) === true) { // Shared participation rewards Motes and combat XP, never untouched NPC-vs-NPC deaths nearby.
+          deathStep('motes', () => awardMotesOfProwess(MOTES_PER_KILL, true));
+          deathStep('combat XP', () => {
+            if (window.SkillSystem?.awardCreatureKill) window.SkillSystem.awardCreatureKill(c);
+            else window.SkillSystem?.award?.('combat', window.SkillSystem?.XP_GAINS?.combatKill || 8, 'defeated creature');
+          });
+          deathStep('stable XP', () => window.StableAnimalXpEvents?.handleEnemyDefeat?.(c)); // Shared eligibility for companion/shoulder-pet training, including special non-corpse deaths.
         }
         if (!c.isCompanion) {
-          window.HobunjiActivityEvents?.emitCreatureKilled?.(c); // Kill attribution and barbarian/self-defense classification now live in js/activity-events.js.
+          deathStep('activity event', () => window.HobunjiActivityEvents?.emitCreatureKilled?.(c)); // Kill attribution and barbarian/self-defense classification now live in js/activity-events.js.
         }
-        if (window.Rootledoots?.onDeath?.(c)) return true; // Rootledoots leave no ordinary corpse; the boss becomes a harvestable root.
+        if (deathStep('rootledoot', () => window.Rootledoots?.onDeath?.(c))) return true; // Rootledoots leave no ordinary corpse; the boss becomes a harvestable root.
+        deathStep('restore visuals', () => {
         if (c._wildlifeVisualsReleased) {
           createCreatureVisuals(c); // Environmental/resource deaths still produce the normal visible, lootable corpse.
           c._wildlifeVisualLodHidden = false;
           c.avatarRef.group.visible = true;
         }
-        window.CreatureDeath.begin(c, fromX ?? c.x, fromY ?? c.y);
+        });
+        try {
+          window.CreatureDeath.begin(c, fromX ?? c.x, fromY ?? c.y);
+        } catch (error) {
+          window.CreatureDeath.recover(c, fromX ?? c.x, fromY ?? c.y, error);
+        }
         return true;
       }
 
@@ -5913,12 +5931,13 @@
         const appliedImpactHealth = environmentalImpact ? appliedHealth : 0;
         c.hitFlashT = 0.25;
         if (c.combatTutorialTarget && !environmentalImpact) window.CombatTutorial?.hit?.(c, dmgOpts);
-        spawnCreatureHitSpark(c);
         if (c.health <= 0) {
+          try { spawnCreatureHitSpark(c); } catch (error) { try { window.__farmLog?.('[creature-death] hit spark: ' + (error?.message || error), 'combat'); } catch (_) {} }
           const transitioned = transitionCreatureToDeath(c, fromX, fromY); // Shared with lethal resource ticks so every death reaches the corpse system once.
           if (environmentalImpact) return { applied: appliedImpactHealth, lethal: transitioned || c._deathTransitionStarted === true };
           return;
         }
+        spawnCreatureHitSpark(c);
         if (environmentalImpact) return { applied: appliedImpactHealth, lethal: false };
         const retaliatingPet = dmgOpts?.attacker; // An actual enemy of the player can recognize which ground companion just wounded it.
         if (window.EnemyPetTargeting?.shouldRetaliateToPetHit?.(c, retaliatingPet, players, currentArea) &&
@@ -7619,7 +7638,12 @@
         for (const c of hostileObjects) {
           if (c?.maskboundTroop === 'headtaker' && c.areaId && c.areaId !== currentArea &&
               window.MaskboundHeadtaker?.isActive?.(c)) window.MaskboundHeadtaker.cancel(c, 'area-changed'); // Cancel cross-area grips during the existing roster pass.
-          if (c.health <= 0 || c.areaId !== currentArea) continue;
+          if (c.areaId !== currentArea) continue;
+          if (c.health <= 0) {
+            // Repair a lethal hit interrupted before death authority, during the existing roster pass.
+            if (!c._downed && !c._deathTransitionStarted) transitionCreatureToDeath(c, c.x, c.y);
+            continue;
+          }
           currentHostilesFrame.push(c);
           if (c.def?.diet !== 'herbivore' || c.state !== 'at-station-grazing') continue;
           const patchPrey = grazingPreyByPatchFrame.get(c.grazingPatchId) || []; // Narrows predator scans to grazing herbivores at their linked patch.
@@ -7628,6 +7652,7 @@
         }
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
         for (const c of currentHostilesFrame) {
+          if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
           if (devEnemiesFrozen || (c.combatTutorialTarget && !c.combatTutorialHostile && !c.combatTutorialPreview)) {
             updateCreatureMesh(c, dt, c.facing); // Stationary exercises keep the humanoid renderer and real hitboxes.
             if (c.isBandit) { window.BanditCombat.updateToolMesh(c); window.BanditCombat.updateTrailArc(c, dt); }
@@ -7898,6 +7923,7 @@
             moving = dodgeResult.moving; aimAngle = dodgeResult.aimAngle;
           } else if (c._knockbackLedgeFall) {
             advanceKnockbackLedgeFall(c, entityDt);
+            if (c._deathTransitionStarted) continue; // Corpse playback owns the rest of this frame.
           } else if (c.prone) {
             // The dedicated throw channel survives the general prone-motion
             // cleanup adapters and moves through the same swept terrain test
@@ -7922,6 +7948,7 @@
             if (ckSwept.blockedX || ckSwept.blockedY) {
               const impact = resolveKnockbackCollision(c, ckSwept, TILE * 0.32, knockbackVX, knockbackVY);
               c.knockbackT = 0;
+              if (c._deathTransitionStarted) { clearKnockbackLedgeMotion(c); continue; } // Never run living pose/AI after a lethal collision.
               c.knockbackVX = 0; c.knockbackVY = 0;
               if (c._knockbackLedgeAir) {
                 if (impact?.lethal) clearKnockbackLedgeMotion(c);
@@ -9511,6 +9538,7 @@
             if (ckSwept.blockedX || ckSwept.blockedY) {
               const impact = resolveKnockbackCollision(c, ckSwept, TILE * 0.32, knockbackVX, knockbackVY);
               c.knockbackT = 0;
+              if (c._deathTransitionStarted) { clearKnockbackLedgeMotion(c); continue; } // Never run living pose/AI after a lethal collision.
               c.knockbackVX = 0; c.knockbackVY = 0;
               if (c._knockbackLedgeAir) {
                 if (impact?.lethal) clearKnockbackLedgeMotion(c);
