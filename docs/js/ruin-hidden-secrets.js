@@ -70,11 +70,8 @@
       for(let offset=0;offset<4;offset++){
         const corner=((spec.corner^3)+offset)%4;
         if(spec.kind&&corner===spec.corner)continue; // Do not overlap this room's optional cache.
-        const fits=[[1.2,1.2],[.14,1.2],[2.26,1.2],[1.2,.68],[1.2,1.72],[1.2,2.3]]
-          .every(([dx,dz])=>{
-            // Plinth reaches near the wall, but floor support is tested inside the visible wall clearance.
-            return supportedSite(corner,Math.max(.56,dx),dz);
-          });
+        const fits=[[1.75,1.2],[.675,.675],[2.825,.675],[.675,1.725],[2.825,1.725],[1.75,2.3]]
+          .every(([dx,dz])=>supportedSite(corner,dx,dz)); // Check all four real plinth corners and the approach.
         if(fits){broodCorner=corner;break;}
       }
       if(broodCorner<0)spec.babies=0;
@@ -334,7 +331,7 @@
     if(spec.babies){
       // A separate opposite corner shelf preserves the chest's hidden sightline and does
       // not overlap the main objective. These are real planebent flying rigs, not eggs.
-      const bx=(broodCorner&1)===0?room.x+1.2:room.x+room.w-1.2;
+      const bx=(broodCorner&1)===0?room.x+1.75:room.x+room.w-1.75;
       const bz=(broodCorner&2)===0?room.z+1.2:room.z+room.d-1.2;
       const palette=root.SkeeriRuins?.dungeonPalette?.(spec.theme,seed)
         ||root.SkeeriRuins?.paletteFor?.(spec.theme,String(Number(seed)>>>0)+':dungeon-skeeri'); // Shared by every size and egg in this dungeon.
@@ -461,5 +458,18 @@
     };
     return rec;
   }
-  return Object.freeze({planForRoom,create});
+  function ensureBrood(secrets,candidates,options={}){
+    const existing=secrets.find(entry=>entry.babies>0); // Natural broods satisfy the guarantee without adding another rig.
+    if(existing)return existing;
+    const occupied=new Set(secrets.map(entry=>entry.roomId)); // Keep the existing optional cache and puzzle layouts intact.
+    const eligible=candidates.filter(entry=>!occupied.has(String(entry.room.id)))
+      .sort((a,b)=>Number(a.room.kind==='brazier-chamber')-Number(b.room.kind==='brazier-chamber')
+        ||hash(options.seed+':'+a.room.id+':mandatory-brood')-hash(options.seed+':'+b.room.id+':mandatory-brood'));
+    for(const {room,parent} of eligible){
+      const brood=create({...options,room,parent,forceBrood:true,allowBrood:true});
+      if(brood?.babies>0){secrets.push(brood);return brood;}
+    }
+    return null; // A physically invalid map reports a placement failure rather than leaving a floating nest.
+  }
+  return Object.freeze({planForRoom,create,ensureBrood});
 });

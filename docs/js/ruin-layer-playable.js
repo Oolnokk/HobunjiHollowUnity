@@ -554,22 +554,12 @@
       ruin.cols=cols;ruin.rows=rows;
       // Preserve existing optional cache and brood rolls. If none yielded a brood,
       // mount a standalone one in a real supported corner, preferring puzzle rooms.
-      if(root.RuinHiddenSecrets?.create&&!secrets.some(entry=>entry.babies>0)){
-        const occupied=new Set(secrets.map(entry=>entry.roomId)); // Never stack a new cache or nest on an existing secret.
-        const candidates=broodCandidates.filter(entry=>!occupied.has(String(entry.room.id)))
-          .sort((a,b)=>Number(a.room.kind==='brazier-chamber')-Number(b.room.kind==='brazier-chamber'));
-        for(const {room,parent} of candidates){
-          const brood=root.RuinHiddenSecrets.create({room,parent,forceBrood:true,
-            seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,
-            ruinTier:ruin.tier??plan.options?.tier,THREE,DynamicSurfaces:DS,
-            mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
-            addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange});
-          if(brood?.babies>0){secrets.push(brood);break;}
-        }
-        // A malformed physical map must not strand the player inside a failed scene transition.
-        if(!secrets.some(entry=>entry.babies>0))
-          root.__farmLog?.('[ruin-secrets] Mandatory Skeeri brood has no supported room corner.','warn');
-      }
+      if(root.RuinHiddenSecrets?.ensureBrood&&!root.RuinHiddenSecrets.ensureBrood(secrets,broodCandidates,{
+        seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,
+        ruinTier:ruin.tier??plan.options?.tier,THREE,DynamicSurfaces:DS,
+        mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,
+        addControl,removeControl,showToast:options.showToast,onStateChange:options.onStateChange
+      }))root.__farmLog?.('[ruin-secrets] Mandatory Skeeri brood has no supported room corner.','warn');
       broodCandidates.length=0;
       // The flat projection intentionally stays open even where a floor
       // above or below has a closed stone gate. CellGrid3D is the authority

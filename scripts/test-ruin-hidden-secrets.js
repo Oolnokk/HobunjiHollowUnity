@@ -108,11 +108,29 @@ for(let seed=0;seed<100;seed++){
   const plan=api.planForRoom(forcedRoom,seed,'kanthic',true);
   assert(plan&&plan.babies>=1&&plan.babies<=3&&!plan.kind,'guaranteed brood ignores chance and optional chest dimensions');
 }
-const forced=api.create({room:forcedRoom,seed:0,theme:'kanthic',forceBrood:true,parent:new Group(),THREE,
-  getPlayerY:()=>feetY,getPlayerPosition:()=>player,addControl:c=>controls.add(c),removeControl:c=>controls.delete(c)});
+const forcedSecrets=[];
+const forcedOptions={seed:0,theme:'kanthic',THREE,getPlayerY:()=>feetY,getPlayerPosition:()=>player,
+  addControl:c=>controls.add(c),removeControl:c=>controls.delete(c)}; // Exercise the actual generation fallback with the real secret builder.
+const forced=api.ensureBrood(forcedSecrets,[{room:forcedRoom,parent:new Group()}],forcedOptions);
 assert(forced?.nest&&forced.snapshot().guaranteedBrood);
+assert.equal(forcedSecrets.length,1);
+assert.equal(api.ensureBrood(forcedSecrets,[],forcedOptions),forced,'existing broods are not duplicated');
+const goalRoom={...forcedRoom,id:'fallback-goal',kind:'brazier-chamber',challenge:null,x:80};
+const occupiedRoom={roomId:forcedRoom.id,babies:0}; // The only safe challenge already has a cache.
+const occupiedSecrets=[occupiedRoom];
+const goal=api.ensureBrood(occupiedSecrets,[{room:forcedRoom,parent:new Group()},{room:goalRoom,parent:new Group()}],forcedOptions);
+assert.equal(goal.roomId,goalRoom.id,'a brazier room supplies the brood when every challenge room is occupied');
+goal.dispose();
 assert.equal([...global.DynamicSurfaces.blockers.values()].find(b=>b.id.endsWith(':brood-plinth')).maxY,room.y+2.2);
 forced.dispose();
+const retryRoom={...forcedRoom,id:'retry-corner'};
+const nominal=api.planForRoom(retryRoom,0,'kanthic',true).corner^3; // Block the first choice and require a different corner.
+global.DevRandomRuinTileOccupancy={solidAt:(x,z)=>((x<retryRoom.x+retryRoom.w/2?0:1)|(z<retryRoom.z+retryRoom.d/2?0:2))===nominal};
+const retry=api.ensureBrood([],[{room:retryRoom,parent:new Group()}],forcedOptions);
+assert(retry?.nest,'a blocked preferred corner must not eliminate a guaranteed brood');
+assert.notEqual(((retry.nest.x<retryRoom.x+retryRoom.w/2?0:1)|(retry.nest.z<retryRoom.z+retryRoom.d/2?0:2)),nominal);
+retry.dispose();
+delete global.DevRandomRuinTileOccupancy;
 assert.equal(controls.size,0);
 assert.equal(global.DynamicSurfaces.blockers.size,0);
 const noFloorSeed=found['closet:melody']; // A moving/raised, unreachable plate must be rejected, never painted into the air.

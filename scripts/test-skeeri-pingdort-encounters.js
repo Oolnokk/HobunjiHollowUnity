@@ -308,6 +308,7 @@ async function check(){
   const before=ruin.actors.size;assert(w.SkeeriRuins.activateCompartment(hatch.id));
   for(let i=0;i<10;i++)w.SkeeriRuins.update(.1);
   assert.equal(ruin.actors.size-before,hatch.size==='small'?3:1);
+  assert([...ruin.actors].every(state=>state.actor.skeeriPalette===ruin.palette),'ambush divers and bombers share the same dungeon colors');
   const circlingBird=[...ruin.actors].find(state=>state.size==='small'||state.size==='medium');
   assert(circlingBird,'a spawned diving Skeeri can use the no-perch fallback');
   for(const state of ruin.actors){
