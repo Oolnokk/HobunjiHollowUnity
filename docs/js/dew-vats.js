@@ -57,8 +57,9 @@
     const orbit = Number.isFinite(orbitRadiusTiles) ? orbitRadiusTiles : 0.62;
     const angle = angleDeg * Math.PI / 180;
     const tileSize = 64; // Player positions in this bridge are world pixels; farm tile size is the game's canonical 64 px.
-    const col = Math.max(0, Math.min(COLS - 1, Math.floor((playerState.x + Math.cos(angle) * tileSize * orbit) / tileSize)));
-    const row = Math.max(0, Math.min(ROWS - 1, Math.floor((playerState.y + Math.sin(angle) * tileSize * orbit) / tileSize)));
+    const { minCol = 0, cols = COLS, rows = ROWS } = window.FarmExpansion?.bounds || {};
+    const col = Math.max(minCol, Math.min(cols - 1, Math.floor((playerState.x + Math.cos(angle) * tileSize * orbit) / tileSize)));
+    const row = Math.max(0, Math.min(rows - 1, Math.floor((playerState.y + Math.sin(angle) * tileSize * orbit) / tileSize)));
     const tile = debug.farmGridTileAt?.(col, row);
     return tile?.dewPile ? { col, row, colorKey: tile.dewPile } : null;
   }
@@ -225,8 +226,9 @@
       const [c, r] = key.split(',').map(Number);
       removeMesh(c, r);
     });
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
+    const { minCol = 0, cols = COLS, rows = ROWS } = window.FarmExpansion?.bounds || {};
+    for (let r = 0; r < rows; r++) {
+      for (let c = minCol; c < cols; c++) {
         if (grid[r]?.[c]?.dewPile) spawnMesh(c, r, grid[r][c].dewPile);
       }
     }
@@ -252,8 +254,9 @@
   function listPiles() {
     const grid = deps.getGrid();
     const piles = [];
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
+    const { minCol = 0, cols = COLS, rows = ROWS } = window.FarmExpansion?.bounds || {};
+    for (let r = 0; r < rows; r++) {
+      for (let c = minCol; c < cols; c++) {
         const colorKey = grid[r]?.[c]?.dewPile;
         if (colorKey) piles.push({ col: c, row: r, colorKey });
       }
@@ -268,9 +271,10 @@
   // case; a few missed rolls on a crowded farm just cost a handful of
   // cheap canPlaceAt checks.
   function dropOnRandomOpenTile(colorKey, maxAttempts = 60) {
+    const { minCol = 0, cols = COLS, rows = ROWS } = window.FarmExpansion?.bounds || {};
     for (let i = 0; i < maxAttempts; i++) {
-      const col = Math.floor(deps.rnd() * COLS);
-      const row = Math.floor(deps.rnd() * ROWS);
+      const col = minCol + Math.floor(deps.rnd() * (cols - minCol));
+      const row = Math.floor(deps.rnd() * rows);
       if (drop(col, row, colorKey)) return true;
     }
     return false;

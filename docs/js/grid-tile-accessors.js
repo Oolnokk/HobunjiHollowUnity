@@ -26,13 +26,16 @@
     return !!deps?._isBuildingArea?.(area);
   }
 
+  function getActiveMinCol(area = getCurrentArea()) {
+    return area === 'farm' ? (window.FarmExpansion?.bounds.minCol ?? 0) : 0;
+  }
   function getActiveCols() {
     const currentArea = deps.getCurrentArea();
     return currentArea === 'interior' ? deps.INTERIOR_COLS
       : currentArea === 'town' ? (deps.getTownZone()?.cols || 60)
       : deps._isBuildingArea(currentArea) ? (deps._buildingScenes.get(currentArea)?.cols || 20)
       : deps._isZoneArea(currentArea) ? (deps._zoneScenes.get(currentArea)?.cols || deps.EXTERIOR_ZONES[currentArea]?.cols || deps._zoneLayouts.get(currentArea)?.cols)
-      : deps.COLS;
+      : (window.FarmExpansion?.bounds.cols ?? deps.COLS);
   }
   function getActiveRows() {
     const currentArea = deps.getCurrentArea();
@@ -40,7 +43,7 @@
       : currentArea === 'town' ? (deps.getTownZone()?.rows || 50)
       : deps._isBuildingArea(currentArea) ? (deps._buildingScenes.get(currentArea)?.rows || 20)
       : deps._isZoneArea(currentArea) ? (deps._zoneScenes.get(currentArea)?.rows || deps.EXTERIOR_ZONES[currentArea]?.rows || deps._zoneLayouts.get(currentArea)?.rows)
-      : deps.ROWS;
+      : (window.FarmExpansion?.bounds.rows ?? deps.ROWS);
   }
   function getActiveGrid() {
     const currentArea = deps.getCurrentArea();
@@ -300,7 +303,7 @@
     isBuildingArea,
     isZoneArea(area = getCurrentArea()) { return !!deps?._isZoneArea?.(area); }, // Classifies a zone without constructing its scene.
     getBuildingWallStyle(area = getCurrentArea()) { return deps?._buildingScenes?.get?.(area)?.wallStyle ?? null; }, // Read-only interior danger/lighting metadata.
-    getActiveCols,
+    getActiveMinCol, getActiveCols,
     getActiveRows,
     getActiveGrid,
     getActiveScene,

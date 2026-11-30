@@ -223,8 +223,20 @@
     const canvas = document.getElementById('farmGlanceCanvas');
     if (!canvas) return;
     const FARM_GLANCE_TILE_COLORS = _tileColors();
-    canvas.width = deps.COLS * FARM_GLANCE_PX;
-    canvas.height = deps.ROWS * FARM_GLANCE_PX;
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    canvas.width = (cols - minCol) * FARM_GLANCE_PX;
+    canvas.height = rows * FARM_GLANCE_PX;
+    const expansion = window.FarmExpansion;
+    let progress = document.getElementById('farmExpansionStatus');
+    if (expansion?.active) {
+      if (!progress) {
+        progress = document.createElement('p');
+        progress.id = 'farmExpansionStatus';
+        canvas.parentElement.parentElement?.appendChild(progress);
+      }
+      progress.hidden = false;
+      progress.textContent = `Cliff excavation · ${expansion.remainingHours()} in-game hours remaining`;
+    } else if (progress) progress.hidden = true;
     canvas.dataset.iconMarkers = '1';
     const markers = document.getElementById('farmGlanceMarkers') || document.createElement('div'); // Independent DOM icons reuse the inventory renderers without tainting the map canvas.
     markers.id = 'farmGlanceMarkers';
@@ -233,18 +245,18 @@
     const marker = (col, row, label, icon) => {
       const element = document.createElement('span'); // Non-focusable map annotations never add navigation stops.
       element.className = 'farm-map-icon'; element.title = label; element.setAttribute('aria-label', label);
-      element.style.left = `${(col + 0.5) / deps.COLS * 100}%`;
-      element.style.top = `${(row + 0.5) / deps.ROWS * 100}%`;
+      element.style.left = `${(col - minCol + 0.5) / (cols - minCol) * 100}%`;
+      element.style.top = `${(row + 0.5) / rows * 100}%`;
       element.textContent = icon; markers.appendChild(element); return element;
     };
     const ctx = canvas.getContext('2d');
     const PX = FARM_GLANCE_PX;
     const grid = deps.getGrid();
-    for (let r = 0; r < deps.ROWS; r++) {
-      for (let c = 0; c < deps.COLS; c++) {
+    for (let r = 0; r < rows; r++) {
+      for (let c = minCol; c < cols; c++) {
         const tile = grid[r]?.[c];
         ctx.fillStyle = tile ? (FARM_GLANCE_TILE_COLORS[tile.type] || '#3c6e3f') : '#1a1a1a';
-        ctx.fillRect(c * PX, r * PX, PX, PX);
+        ctx.fillRect((c - minCol) * PX, r * PX, PX, PX);
         if (tile?.crop) {
           const key = deps.cropData?.[tile.crop]?.cropKey || tile.crop; // Harvest item identity drives the same icon as the bag.
           const def = deps.ITEM_DEFS[key] || {}; // Missing/modded crops retain a readable fallback.
@@ -254,7 +266,7 @@
         }
         if (deps.isHouseFootprint(c, r)) {
           ctx.fillStyle = 'rgba(120,90,60,0.9)';
-          ctx.fillRect(c * PX, r * PX, PX, PX);
+          ctx.fillRect((c - minCol) * PX, r * PX, PX, PX);
         }
         // Dew piles are tile data, not a worldObjects entry (see
         // dew-vats.js), so they'd otherwise never show up on this map at
@@ -263,7 +275,7 @@
         if (tile?.dewPile) {
           ctx.fillStyle = '#5fc9f5';
           ctx.beginPath();
-          ctx.arc(c * PX + PX / 2, r * PX + PX / 2, PX * 0.28, 0, Math.PI * 2);
+          ctx.arc((c - minCol) * PX + PX / 2, r * PX + PX / 2, PX * 0.28, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -280,7 +292,7 @@
       const [c, r] = key.split(',').map(Number);
       ctx.fillStyle = obj.type === 'processing_furniture' ? FARM_PROCESSOR_STATUS_COLORS[farmProcessorStatus(obj, _glanceLivestock).status]
         : WORLD_OBJECT_TYPE_COLORS[obj.type] || WORLD_OBJECT_TYPE_COLORS.default;
-      ctx.fillRect(c * PX, r * PX, PX, PX);
+      ctx.fillRect((c - minCol) * PX, r * PX, PX, PX);
     });
     // Shared chatheads preserve each animal's authored framing and genotype.
     deps.animalObjects.forEach(a => {
@@ -315,7 +327,8 @@
       canvas.addEventListener('click', (e) => {
         if ((!_farmPlacementMode && !window.FarmProduction?.hasPlacement()) || !deps.hasFarmPermission('alterFarm')) return;
         const rect = canvas.getBoundingClientRect();
-        const col = Math.floor((e.clientX - rect.left) * (canvas.width / rect.width) / PX);
+        const origin = window.FarmExpansion?.bounds.minCol ?? 0; // The bound handler survives map redraws.
+        const col = origin + Math.floor((e.clientX - rect.left) * (canvas.width / rect.width) / PX);
         const row = Math.floor((e.clientY - rect.top) * (canvas.height / rect.height) / PX);
         if (window.FarmProduction?.hasPlacement()) {
           const productionResult = window.FarmProduction.placeAt(col, row); // Uses this same map-click owner for multi-tile production buildings.
@@ -513,6 +526,8 @@
   // built) plus a fixed margin, clamped to the farm's own bounds — defines
   // the 3D camera's framing.
   function _houseLayoutViewBounds() {
+    const farm = _layoutAdapter?.kind === 'farm' ? window.FarmExpansion?.bounds : null;
+    if (farm) return { col: farm.minCol, row: 0, w: farm.cols - farm.minCol, h: farm.rows };
     const pieces = _layoutAdapter?.getViewPieces?.() || _layoutPieces(); // Include possible addition positions when framing the shared editor.
     if (!pieces.length) return { col: 0, row: 0, w: Math.min(deps.COLS, 10), h: Math.min(deps.ROWS, 10) };
     let minC = Infinity, minR = Infinity, maxC = -Infinity, maxR = -Infinity;
@@ -742,8 +757,9 @@
     const piece = _layoutPieces().find(p => p.id === _houseLayoutSelectedId) || _layoutPieces()[0];
     const targetCol = piece ? piece.col + Math.floor(piece.w / 2) : Math.floor(bounds.col + bounds.w / 2);
     const targetRow = piece ? piece.row + Math.floor(piece.h / 2) : Math.floor(bounds.row + bounds.h / 2);
-    _layoutCursor.col = Math.max(0, Math.min(deps.COLS - 1, targetCol));
-    _layoutCursor.row = Math.max(0, Math.min(deps.ROWS - 1, targetRow));
+    const farm = _layoutAdapter?.kind === 'farm' ? window.FarmExpansion?.bounds : null;
+    _layoutCursor.col = Math.max(farm?.minCol ?? 0, Math.min((farm?.cols ?? deps.COLS) - 1, targetCol));
+    _layoutCursor.row = Math.max(0, Math.min((farm?.rows ?? deps.ROWS) - 1, targetRow));
     _setLayoutCursorActive(true);
     _layoutCursor.confirmDown = true; // The opening A press must be released before A can pick up a room.
     _layoutCursor.cancelDown = false;
@@ -800,8 +816,9 @@
   }
 
   function _stepLayoutCursor(dx, dy) {
-    const col = Math.max(0, Math.min(deps.COLS - 1, _layoutCursor.col + dx)); // Snap to authored farm grid, never fractional world space.
-    const row = Math.max(0, Math.min(deps.ROWS - 1, _layoutCursor.row + dy));
+    const farm = _layoutAdapter?.kind === 'farm' ? window.FarmExpansion?.bounds : null;
+    const col = Math.max(farm?.minCol ?? 0, Math.min((farm?.cols ?? deps.COLS) - 1, _layoutCursor.col + dx)); // Snap to authored farm grid, never fractional world space.
+    const row = Math.max(0, Math.min((farm?.rows ?? deps.ROWS) - 1, _layoutCursor.row + dy));
     if (col === _layoutCursor.col && row === _layoutCursor.row) return;
     _layoutCursor.col = col;
     _layoutCursor.row = row;

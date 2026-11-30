@@ -90,6 +90,7 @@
     climbSafetyDebug.lastWallFacingCardinal = dir?.name || `${dir?.x ?? 0},${dir?.y ?? 0}`;
     const grid = deps.getActiveGrid();
     const aC = deps.getActiveCols(), aR = deps.getActiveRows();
+    const minCol = window.GridTileAccessors?.getActiveMinCol?.() ?? 0;
     const startCol = Math.floor(player.x / deps.TILE), startRow = Math.floor(player.y / deps.TILE);
     const startTile = grid[startRow]?.[startCol];
     if (!startTile || startTile.incline) return null;
@@ -97,8 +98,8 @@
     let col = startCol, row = startRow, wallTiles = 0;
     for (let steps = 0; steps < CLIMB_MAX_WALL_TILES; steps++) {
       col += dir.x; row += dir.y;
-      if (col < 0 || row < 0 || col >= aC || row >= aR) return null;
-      const t = grid[row][col];
+      if (col < minCol || row < 0 || col >= aC || row >= aR) return null;
+      const t = grid[row]?.[col];
       if (!t) return null;
       // Map-boundary escarpments (MapBoundaryGuard) are scenery, never a
       // route: neither their face nor their top can be climbed.

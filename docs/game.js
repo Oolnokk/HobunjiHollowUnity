@@ -482,6 +482,7 @@
       // ── World / physics constants ──
       const COLS = 36;
       const ROWS = 26;
+      const farmExpansion = window.FarmExpansion; // Authored starter coordinates stay fixed.
       const TILE = 55;          // birds-eye tile size in px
       const PLAYER_RADIUS = 15;
       const MOVE_SPEED    = 238;  // px/s world units; used by updateMovement() target velocity.
@@ -3561,7 +3562,7 @@
 
         const cols = window.GridTileAccessors.getActiveCols(), rows = window.GridTileAccessors.getActiveRows();
         const col = Math.floor(sampleX / TILE), row = Math.floor(sampleY / TILE);
-        if (col < 0 || row < 0 || col >= cols || row >= rows) {
+        if (col < window.GridTileAccessors.getActiveMinCol() || row < 0 || col >= cols || row >= rows) {
           if (_isBuildingArea(currentArea)) {
             const wallStyle = _rawMapDataByMapId.get(currentArea)?.wallStyle || (_isCavernBuildingArea(currentArea) ? 'cavern' : '');
             return wallStyle === 'canvas'
@@ -3654,7 +3655,7 @@
             for (let dc = -ring; dc <= ring; dc++) {
               if (Math.max(Math.abs(dc), Math.abs(dr)) !== ring) continue;
               const col = centerCol + dc, row = centerRow + dr;
-              if (col < 0 || row < 0 || col >= cols || row >= rows) continue;
+              if (col < window.GridTileAccessors.getActiveMinCol() || row < 0 || col >= cols || row >= rows) continue;
               const x = (col + 0.5) * TILE, y = (row + 0.5) * TILE;
               const forward = (x - ledgeX) * dirX + (y - ledgeY) * dirY;
               const lateral = Math.abs((x - ledgeX) * -dirY + (y - ledgeY) * dirX); // Keeps recovery on the shove's far-side corridor instead of snapping sideways to an unrelated valley tile.
@@ -3691,7 +3692,7 @@
           [wx - radiusPx, wy + radiusPx], [wx + radiusPx, wy + radiusPx],
         ];
         for (const [sx, sy] of samples) {
-          if (sx < 0 || sy < 0 || sx >= cols * TILE || sy >= rows * TILE) return false;
+          if (sx < window.GridTileAccessors.getActiveMinCol() * TILE || sy < 0 || sx >= cols * TILE || sy >= rows * TILE) return false;
           const col = Math.floor(sx / TILE), row = Math.floor(sy / TILE);
           const tile = window.GridTileAccessors.getActiveGrid()?.[row]?.[col];
           if (!tile) return false;
@@ -6568,7 +6569,7 @@
         // wrong (see audio-system.js's non-finite .volume guard).
         if (!Number.isFinite(wx) || !Number.isFinite(wy)) return false;
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
-        if (wx < 0 || wy < 0 || wx >= aC * TILE || wy >= aR * TILE) return false;
+        if (wx < window.GridTileAccessors.getActiveMinCol() * TILE || wy < 0 || wx >= aC * TILE || wy >= aR * TILE) return false;
         if (window.DevRandomRuin?.shaftCreatureCanEnter?.(actor, wx, wy, walkingPath) === false) return false;
         const col = Math.floor(wx / TILE), row = Math.floor(wy / TILE);
         if (actor?.stableRole === 'companion' && def?.isFlyingSpecies && (currentArea === 'interior' || _isBuildingArea(currentArea)) && currentArea !== 'map_i_dev_random_ruin') {
@@ -6580,7 +6581,7 @@
           if (!tile || tile.incline || isSolid(tile.type) || WATERWAY_TYPES.has(tile.type) || (Number(tile.water) || 0) >= 0.003) return false;
           if (!window.NpcPathfinding.isNpcPositionWalkable(currentArea, wx / TILE, wy / TILE, 0.12)) return false; // Check actual infant footprint, not just the tile center.
         }
-        if (currentArea === 'farm' && (worldObjects.has(col + ',' + row) || window.GridTileAccessors.isHouseFootprint(col, row))) return false;
+        if (currentArea === 'farm' && (!grid[row]?.[col] || worldObjects.has(col + ',' + row) || window.GridTileAccessors.isHouseFootprint(col, row))) return false;
         if (currentArea === 'town' && window.GridTileAccessors.isTownBuildingCollisionTile(col, row)) return false;
         if (_isZoneArea(currentArea) && window.GridTileAccessors.isTownBuildingCollisionTile(col, row, currentArea)) return false;
         // Map-boundary escarpments are airtight to creatures too (fromX/Y lets
@@ -6933,8 +6934,8 @@
         const isPerched = c.stableRole === 'shoulderPet'; // Keeps attachment rendering but bypasses ground-creature combat presentation.
         if (c._wildlifeVisualsReleased) return; // Coarse logical wildlife has no presentation to update.
         const g = c.areaGrid || grid;
-        const col = window.FormatUtils.clamp(Math.floor(c.x / TILE), 0, (c.areaCols || COLS) - 1);
-        const row = window.FormatUtils.clamp(Math.floor(c.y / TILE), 0, (c.areaRows || ROWS) - 1);
+        const col = window.FormatUtils.clamp(Math.floor(c.x / TILE), window.GridTileAccessors.getActiveMinCol(c.areaId), (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) - 1);
+        const row = window.FormatUtils.clamp(Math.floor(c.y / TILE), 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) - 1);
         // A creature stationed onBranch (see wildlife-spawn.js's Nestmother
         // spawn) uses that branch's own height instead of terrain-follow —
         // same override the player gets while climbing/on a branch. A mount
@@ -8245,8 +8246,8 @@
           window.HobunjiGrehlrForaging?.applyForagingPose?.(c, entityDt);
           if (driftIdleCreature(c, entityDt, windStartX, windStartY)) moving = true;
           if (c.onBranch) window.ClimbSystem?.constrainEntityToBranch?.(c);
-          c.x = window.FormatUtils.clamp(c.x, 0, (c.areaCols || COLS) * TILE);
-          c.y = window.FormatUtils.clamp(c.y, 0, (c.areaRows || ROWS) * TILE);
+          c.x = window.FormatUtils.clamp(c.x, window.GridTileAccessors.getActiveMinCol(c.areaId) * TILE, (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) * TILE);
+          c.y = window.FormatUtils.clamp(c.y, 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) * TILE);
 
           // One line per AI-state transition for den-spawned wildlife (not
           // scripted combat-card creatures, which have no denKey) — lets the
@@ -9547,8 +9548,8 @@
           }
           if (driftIdleCreature(c, dt, windStartX, windStartY)) moving = true;
           c.facing = aimAngle;
-          c.x = window.FormatUtils.clamp(c.x, 0, (c.areaCols || COLS) * TILE);
-          c.y = window.FormatUtils.clamp(c.y, 0, (c.areaRows || ROWS) * TILE);
+          c.x = window.FormatUtils.clamp(c.x, window.GridTileAccessors.getActiveMinCol(c.areaId) * TILE, (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) * TILE);
+          c.y = window.FormatUtils.clamp(c.y, 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) * TILE);
           const recoveredAfterMove = !hardCatchup && window.CompanionFollowNavigation.tickRecovery(c, master, followGoal, dt); // Also cancels any accumulated flight/hop elevation.
           if (recoveredAfterMove) {
             moving = false; runInPlace = false; // The invisible snap has already updated the animal's true and rendered positions.
@@ -9816,6 +9817,14 @@
         } catch { return null; }
       }
 
+      function snapshotWorldCalendar() {
+        return {
+          day: calendar.day, time01: calendar.time01, weather: calendar.weather,
+          isRaining: calendar.isRaining, rainStrength: calendar.rainStrength,
+          nextRainWindows: calendar.nextRainWindows, lastRainDay: calendar.lastRainDay,
+        };
+      }
+
       function _saveWorldCalendar() {
         const worldId = _tothalWorldId();
         if (!worldId) return;
@@ -9823,11 +9832,7 @@
           const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
           const world = (meta?.worlds || []).find(w => w.id === worldId);
           if (!world) return;
-          world.calendar = {
-            day: calendar.day, time01: calendar.time01, weather: calendar.weather,
-            isRaining: calendar.isRaining, rainStrength: calendar.rainStrength,
-            nextRainWindows: calendar.nextRainWindows, lastRainDay: calendar.lastRainDay,
-          };
+          world.calendar = snapshotWorldCalendar();
           localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
         } catch {}
       }
@@ -9846,6 +9851,16 @@
       // Jubmir's daily trader stock/shop page now lives in
       // js/jubmir-shop.js (window.JubmirShop) — see its init(deps) call
       // below for the shared game.js state it's threaded.
+
+      function restoreFarmExpansion() {
+        const worldId = _tothalWorldId(); // The farm is shared by members of the same world.
+        let saved = null;
+        try {
+          const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null');
+          saved = meta?.worlds?.find(world => world.id === worldId)?.farmExpansion;
+        } catch {}
+        farmExpansion.restore(saved);
+      }
 
       // Farm name, ownership and farmhand permissions (getFarmName,
       // setFarmName, getFarmOwnerName, defaultFarmhandPermissions,
@@ -9867,13 +9882,15 @@
       // directly, but under world.members[characterId] instead of the
       // character record — this is the data that stays behind in the world
       // when a character leaves, rather than following them.
-      function captureMemberWorldData(meta) {
+      function captureMemberWorldData(meta, saveClock = false) {
         const worldId = _tothalWorldId(); // Active world whose live member data replaces the snapshot's saved copy.
         const charId = (window.__hobunjiPlayerProfile || _playerData)?.characterId; // Active farmer captured by both browser and direct folder saves.
         if (!worldId || !charId) throw new Error('The active farmer/world is unavailable for save capture.');
         const world = (meta?.worlds || []).find(w => w.id === worldId);
         if (!world) throw new Error('The active world is missing from the save snapshot.');
         if (!world.members) world.members = {};
+        if (window.FarmExpansion) world.farmExpansion = window.FarmExpansion.serialize(); // Shares the wallet's transaction.
+        if (saveClock === true) world.calendar = snapshotWorldCalendar();
         if (typeof pendingOrdersWorldId !== 'undefined' && pendingOrdersWorldId === worldId) world.pendingSupplyOrders = pendingOrders.map(order => ({ ...order })); // World-scoped paid receipts survive reload and changes of player character.
         const member = world.members[charId] || (world.members[charId] = defaultWorldMemberState());
         member.nonGearInventory = { ...inventory };
@@ -9923,11 +9940,11 @@
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
-      function saveMemberWorldData() {
+      function saveMemberWorldData(saveClock = false) {
         try {
           const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
-          localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta)));
+          localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
           pendingLootMemberSave = false; // An ordinary explicit save also satisfies a pending member write.
           return true; // The imperial custody handoff must know the character inventory really reached persistent storage.
         } catch (error) {
@@ -10569,7 +10586,7 @@
       // recovery roll, so there's nothing else to drive here.
       function advancePlayerKnockback(dt) {
         player.knockbackT = Math.max(0, player.knockbackT - dt);
-        const minX = PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
+        const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
         const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
         const knockbackVX = player.knockbackVX, knockbackVY = player.knockbackVY; // Preserved until the collision resolver measures intended-vs-actual travel.
         const desiredX = window.FormatUtils.clamp(player.x + knockbackVX * dt, minX, maxX);
@@ -10594,7 +10611,7 @@
 
       function advancePlayerProneThrow(dt) {
         player.proneThrowT = Math.max(0, player.proneThrowT - dt);
-        const minX = PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
+        const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
         const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
         const throwVX = Number(player.proneThrowVX) || 0, throwVY = Number(player.proneThrowVY) || 0; // Preserved through the shared one-shot wall-impact resolver.
         const desiredX = window.FormatUtils.clamp(player.x + throwVX * dt, minX, maxX);
@@ -19588,7 +19605,8 @@
         _edNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
         _edRay.setFromCamera(_edNDC, camera);
         if (_edRay.ray.intersectPlane(_edPlane, _edHit)) {
-          return { col: window.FormatUtils.clamp(Math.floor(_edHit.x), 0, COLS - 1), row: window.FormatUtils.clamp(Math.floor(_edHit.z), 0, ROWS - 1) };
+          const { minCol, cols, rows } = farmExpansion.bounds; // Editor and field designation use world coordinates.
+          return { col: window.FormatUtils.clamp(Math.floor(_edHit.x), minCol, cols - 1), row: window.FormatUtils.clamp(Math.floor(_edHit.z), 0, rows - 1) };
         }
         return null;
       }
@@ -19603,7 +19621,7 @@
         _edNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
         _edRay.setFromCamera(_edNDC, camera);
         if (_edRay.ray.intersectPlane(_edPlane, _edHit)) {
-          return { col: window.FormatUtils.clamp(Math.floor(_edHit.x), 0, window.GridTileAccessors.getActiveCols() - 1), row: window.FormatUtils.clamp(Math.floor(_edHit.z), 0, window.GridTileAccessors.getActiveRows() - 1) };
+          return { col: window.FormatUtils.clamp(Math.floor(_edHit.x), window.GridTileAccessors.getActiveMinCol(), window.GridTileAccessors.getActiveCols() - 1), row: window.FormatUtils.clamp(Math.floor(_edHit.z), 0, window.GridTileAccessors.getActiveRows() - 1) };
         }
         return null;
       }
@@ -19626,6 +19644,8 @@
         const nextGrid = Array.from({ length: ROWS }, (_, row) => (
           Array.from({ length: COLS }, (_, col) => createDayOneTile(col, row))
         ));
+
+        farmExpansion.populateGrid(nextGrid, createDayOneTile);
 
         // Used to keep day-one from being visually uniform while still beginning mostly wild.
         const rocks  = [[1,1],[10,1],[15,2],[3,7],[13,9],[16,11],[20,2],[28,4],[33,1],[22,8],[30,10],[25,14],[7,18],[18,20],[31,22],[5,24],[14,16],[26,6],[32,18],[8,12]];
@@ -19669,9 +19689,13 @@
       }
 
       function createDayOneTile(col, row) {
-        const pattern = (col * 17 + row * 31 + col * row * 7) % 10;
+        const pattern = ((col * 17 + row * 31 + col * row * 7) % 10 + 10) % 10;
+        const extraLand = col < 0 || col >= COLS || row >= ROWS; // Starter rocky/shrub placements remain authored.
+        const scatter = extraLand ? ((Math.imul(col, 374761393) ^ Math.imul(row, 668265263)) >>> 0) % 101 : -1;
+        const interior = extraLand && col % COLS !== 0 && (col + 1) % COLS !== 0
+          && row % ROWS !== 0 && (row + 1) % ROWS !== 0; // Keep potential seams free of new rocks and shrubs.
         return {
-          type:      pattern < 7 ? TileType.WEEDS : TileType.GRASS,
+          type:      interior && scatter < 3 ? TileType.ROCK : interior && scatter < 6 ? TileType.SHRUB : pattern < 7 ? TileType.WEEDS : TileType.GRASS,
           water:     0.0,    // depth of water above floor surface (0..MAX_WATER)
           flow:      false,  // true when trench tile has active flow this tick
           depth:     0,      // trench depth 0..1 (1 = freshly dug); siltation lowers it over time
@@ -19809,7 +19833,7 @@
         if (player.dodging) {
           const travelDt = Math.min(Math.max(0, dt), Math.max(0, player.dodgeT)); // Final partial roll frame must not extend travel or wind cost.
           player.dodgeT -= travelDt;
-          const minX = PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
+          const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
           const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
           const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy reduces dodge travel over the unchanged dodge duration/iframe window.
           const dodgeSpeedPx = DODGE_SPEED_PX * heavyDistanceMul;
@@ -19899,7 +19923,7 @@
           player.lungeT = Math.max(0, player.lungeT - travelDt);
           const t = 1 - player.lungeT / player.lungeDur;
           const eased = 1 - Math.pow(1 - t, 3); // ease-out: fast off the top, settles into the landing
-          const minX = PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
+          const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
           const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
           const lungeStep = player.lungeDistancePx * Math.max(0, eased - priorProgress);
           const lungeMotion = window.ResourceSystem?.composeMovement?.(player, player.lungeDirX * lungeStep, player.lungeDirY * lungeStep, { mode: 'lunge', scalarApplied: true, rotationApplied: true, reference: lungeStep, dt: travelDt }); // A cone-halted lunge has no remaining horizontal budget.
@@ -20125,7 +20149,7 @@
 
         // ── Axis-separated collision ─────────────────────────
         // Tests the player center plus a tiny radius so corners feel less snaggy.
-        const minX = PLAYER_RADIUS;
+        const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS;
         const maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
         const minY = PLAYER_RADIUS;
         const maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
@@ -20222,7 +20246,7 @@
         }
 
         // ── Boundary clamp ────────────────────────────────────
-        player.x = window.FormatUtils.clamp(player.x, PLAYER_RADIUS, window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS);
+        player.x = window.FormatUtils.clamp(player.x, window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS);
         player.y = window.FormatUtils.clamp(player.y, PLAYER_RADIUS, window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS);
 
         tickPlayerFootsteps(_fsPrevX, _fsPrevY);
@@ -20234,7 +20258,8 @@
       // has run into something.
       function canOccupyAt(wx, wy, radius, worldY = null) {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
-        if (wx - radius < 0 || wy - radius < 0 || wx + radius >= aC * TILE || wy + radius >= aR * TILE) return false;
+        const minCol = window.GridTileAccessors.getActiveMinCol?.() ?? 0; // The farm can grow west of its original origin.
+        if (wx - radius < minCol * TILE || wy - radius < 0 || wx + radius >= aC * TILE || wy + radius >= aR * TILE) return false;
         // Sub-tile prop footprints (js/area-footprint-blockers.js) are tested
         // against the whole square, not just its corners, so props narrower
         // than the mover cannot slip between two corner samples. worldY is
@@ -20510,7 +20535,7 @@
 
       function getMacheteTargets(col, row, action) {
         const acols = window.GridTileAccessors.getActiveCols(), arows = window.GridTileAccessors.getActiveRows();
-        const clampedCenter = { col: window.FormatUtils.clamp(col, 0, acols - 1), row: window.FormatUtils.clamp(row, 0, arows - 1) };
+        const clampedCenter = { col: window.FormatUtils.clamp(col, window.GridTileAccessors.getActiveMinCol(), acols - 1), row: window.FormatUtils.clamp(row, 0, arows - 1) };
         if (action !== 'slash' && action !== 'hack') return [clampedCenter];
 
         // Slash uses a simple three-tile cone: the aimed tile plus its two side tiles relative to facing.
@@ -20522,7 +20547,7 @@
           { col: clampedCenter.col + side.x, row: clampedCenter.row + side.y },
           { col: clampedCenter.col - side.x, row: clampedCenter.row - side.y },
         ].filter(t => {
-          if (t.col < 0 || t.col >= acols || t.row < 0 || t.row >= arows) return false;
+          if (t.col < window.GridTileAccessors.getActiveMinCol() || t.col >= acols || t.row < 0 || t.row >= arows) return false;
           const key = `${t.col},${t.row}`;
           if (seen.has(key)) return false;
           seen.add(key);
@@ -20569,8 +20594,8 @@
         const cols = window.GridTileAccessors.getActiveCols(), rows = window.GridTileAccessors.getActiveRows();
         const radiusTiles = Math.max(0, rangePx) / TILE;
         const centerCol = fromX / TILE, centerRow = fromY / TILE;
-        const minCol = window.FormatUtils.clamp(Math.floor(centerCol - radiusTiles - 0.5), 0, cols - 1);
-        const maxCol = window.FormatUtils.clamp(Math.ceil(centerCol + radiusTiles - 0.5), 0, cols - 1);
+        const minCol = window.FormatUtils.clamp(Math.floor(centerCol - radiusTiles - 0.5), window.GridTileAccessors.getActiveMinCol(), cols - 1);
+        const maxCol = window.FormatUtils.clamp(Math.ceil(centerCol + radiusTiles - 0.5), window.GridTileAccessors.getActiveMinCol(), cols - 1);
         const minRow = window.FormatUtils.clamp(Math.floor(centerRow - radiusTiles - 0.5), 0, rows - 1);
         const maxRow = window.FormatUtils.clamp(Math.ceil(centerRow + radiusTiles - 0.5), 0, rows - 1);
         let cleared = 0;
@@ -21765,7 +21790,8 @@
           refreshActionBar();
           return;
         }
-        const tile = window.GridTileAccessors.getActiveGrid()[row][col];
+        const tile = window.GridTileAccessors.getActiveGrid()[row]?.[col];
+        if (!tile) return; // The reticle can point at an unexcavated cliff.
         let result;
         // place_campfire_kit is NOT handled here — it fires immediately from
         // useActiveAction() instead (see its own comment there): this
@@ -22072,7 +22098,7 @@
         const probeX = player.x + dir.x * TILE * orbitRadiusTiles;
         const probeY = player.y + dir.y * TILE * orbitRadiusTiles;
         return {
-          col: window.FormatUtils.clamp(Math.floor(probeX / TILE), 0, window.GridTileAccessors.getActiveCols() - 1),
+          col: window.FormatUtils.clamp(Math.floor(probeX / TILE), window.GridTileAccessors.getActiveMinCol(), window.GridTileAccessors.getActiveCols() - 1),
           row: window.FormatUtils.clamp(Math.floor(probeY / TILE), 0, window.GridTileAccessors.getActiveRows() - 1),
           dir,
           probeX,
@@ -22121,10 +22147,11 @@
 
       function tileSpeedAt(wx, wy, worldY = null) {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
-        if (wx < 0 || wy < 0 || wx >= aC * TILE || wy >= aR * TILE) return null;
+        if (wx < window.GridTileAccessors.getActiveMinCol() * TILE || wy < 0 || wx >= aC * TILE || wy >= aR * TILE) return null;
         const col  = Math.floor(wx / TILE);
         const row  = Math.floor(wy / TILE);
-        const tile = window.GridTileAccessors.getActiveGrid()[row][col];
+        const tile = window.GridTileAccessors.getActiveGrid()[row]?.[col];
+        if (!tile) return null; // Unexcavated sections inside the outer rectangle are cliff.
         const type = tile.type;
         // Runtime tent collision is metadata, not terrain. Keeping it out of
         // tile.type prevents the zone ground renderer from generating a rock
@@ -22493,7 +22520,7 @@
         window.VegetationCropRendering.updateCuttableBillboardGlow(0, 0, false);
       }
       function findTargetMeshes(col, row) {
-        const i = row * COLS + col;
+        const i = farmExpansion.tileIndex(col, row);
         const out = [];
         const obj = getWorldObjectAt(col, row);
         if (obj && obj.mesh) {
@@ -22507,7 +22534,7 @@
           if (out.length) return out;
         }
         const vegFoliageMeshes = window.VegetationCropRendering.vegFoliageMeshes;
-        if (vegFoliageMeshes[i]) {
+        if (vegFoliageMeshes[i]?.traverse) {
           vegFoliageMeshes[i].traverse(m => { if (m.isMesh) out.push(m); });
         }
         return out;
@@ -23771,7 +23798,7 @@
       reticleWavyGroup.visible = false;
 
       // ── Mesh stores ───────────────────────────────────────────────
-      // Tile meshes are indexed by row*COLS+col. Water is intentionally not:
+      // Tile meshes use the stable farm grid index. Water is intentionally not:
       // the simulation remains tile-based, but every wet tile contributes its
       // four height-aware vertices to one world-UV merged surface mesh (the
       // farm/town dynamic water meshes and far-terrain south aprons now live
@@ -23844,10 +23871,11 @@
           const crops = [];
           if (currentArea === 'farm') {
             const cropMeshes = window.VegetationCropRendering?.cropMeshes || [];
-            for (let row = 0; row < ROWS; row++) {
-              for (let col = 0; col < COLS; col++) {
+            const { minCol, cols, rows } = farmExpansion.bounds; // Sense crops in every purchased section.
+            for (let row = 0; row < rows; row++) {
+              for (let col = minCol; col < cols; col++) {
                 const tile = grid[row]?.[col];
-                const root = tile?.crop ? cropMeshes[row * COLS + col] : null;
+                const root = tile?.crop ? cropMeshes[farmExpansion.tileIndex(col, row)] : null;
                 if (root) crops.push({ col, row, root, tile, data: cropData[tile.crop], maxWater: MAX_WATER });
               }
             }
@@ -26044,7 +26072,7 @@
         // Convert 2D grid coords to 3D world coords
         const wx = player.x / TILE;  // world X (col)
         const wz = player.y / TILE;  // world Z (row)
-        const col = window.FormatUtils.clamp(Math.floor(wx), 0, window.GridTileAccessors.getActiveCols()-1);
+        const col = window.FormatUtils.clamp(Math.floor(wx), window.GridTileAccessors.getActiveMinCol(), window.GridTileAccessors.getActiveCols()-1);
         const row = window.FormatUtils.clamp(Math.floor(wz), 0, window.GridTileAccessors.getActiveRows()-1);
         const tile = window.GridTileAccessors.getActiveTileAt(col, row);
         // While climbing, the player is mid-crossing through impassable
@@ -26338,6 +26366,7 @@
         const reticle = getReticleTile();
         const tile    = window.GridTileAccessors.getActiveGrid()[reticle.row]?.[reticle.col];
         if (!tile) {
+          reticleMesh.visible = false;
           reticleCircleMesh.visible = false;
           reticleRingMesh.visible   = false;
           reticleWavyGroup.visible  = false;
@@ -26365,7 +26394,7 @@
         const isHoeWork  = onFarm && !weaponEquipped && allowed && activeTool === 'hoe';
         const showTile   = isExcavate || isHoeWork;
         const isObjTarget = onFarm && allowed && !showTile && !weaponEquipped;
-        const i = reticle.row * COLS + reticle.col;
+        const i = farmExpansion.tileIndex(reticle.col, reticle.row);
         const vegFoliageMeshes = window.VegetationCropRendering.vegFoliageMeshes;
         const cuttableTarget = onFarm && weaponEquipped && (tile.type === TileType.WEEDS || tile.type === TileType.SHRUB || !!vegFoliageMeshes[i]);
         const isWeedBlock = onFarm && !allowed && activeTool === 'hoe' && activeAction === 'till'
@@ -27552,6 +27581,7 @@
       // Sleep/Wait, a dev skip or a blackout. Handlers are registered right after CalendarSystem.init.
       function updateCalendar(dt) {
         window.CalendarSystem.tickNatural(dt);
+        if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Observe the authoritative clock, including fractional-hour deadlines.
       }
 
       // Once per represented hour reached (info.hour is the new hour 0-23).
@@ -27640,7 +27670,7 @@
       }
 
       function isInsideGrid(point) {
-        return point.col >= 0 && point.col < COLS && point.row >= 0 && point.row < ROWS;
+        return !!grid[point.row]?.[point.col];
       }
 
       function setActiveTool(tool, opts = {}) {
@@ -28185,7 +28215,7 @@
         // nearby trunk by accident — but a facing climb target also gets a
         // listed prompt here purely for discoverability, since the dodge
         // trigger itself is otherwise silent/undiscoverable.
-        const tile    = window.GridTileAccessors.getActiveGrid()[reticle.row][reticle.col];
+        const tile    = window.GridTileAccessors.getActiveTileAt(reticle.col, reticle.row);
         const btns    = [];
 
         if (_isZoneArea(currentArea) && !player.climbing) {
@@ -28941,13 +28971,16 @@
           showToast("Only the farm's owner can reset the farm.", false);
           return;
         }
+        const expansionClock = window.CalendarSystem.getAbsoluteGameHour(); // Preserve paid work across a calendar reset.
         window.CalendarSystem.restoreClock({ day: 1, time01: 0.30, source: 'farm-reset' }); // A reset is not time passing: no hour/day effects run.
+        farmExpansion.rebaseClock(expansionClock, window.CalendarSystem.getAbsoluteGameHour());
         calendar.weather = 'rain';
         calendar.isRaining = true;
         calendar.rainStrength = 2;
         calendar.nextRainWindows = [{ start: 8, end: 14, strength: 2 }];
         calendar.lastRainDay = 1;
-        _saveWorldCalendar();
+        if (farmExpansion.active) saveMemberWorldData(true);
+        else _saveWorldCalendar();
         Object.keys(inventory).forEach(key => { delete inventory[key]; });
         Object.assign(inventory, { ...STARTING_INVENTORY });
         clearPlacedProcessingFurniture();
@@ -30959,7 +30992,8 @@
         },
         findDewPileTiles: () => {
           const found = [];
-          for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (grid[r]?.[c]?.dewPile) found.push({ c, r, color: grid[r][c].dewPile });
+          const { minCol, cols, rows } = farmExpansion.bounds;
+          for (let r = 0; r < rows; r++) for (let c = minCol; c < cols; c++) if (grid[r]?.[c]?.dewPile) found.push({ c, r, color: grid[r][c].dewPile });
           return found;
         },
         currentArea: () => currentArea,
@@ -31330,7 +31364,7 @@
           const exact = window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, y / TILE); // True floor where an area's tiles are flat but its floor is not (ruin basins).
           if (Number.isFinite(exact)) return exact;
           const grid = window.GridTileAccessors.getActiveGrid();
-          const col = window.FormatUtils.clamp(Math.floor(x / TILE), 0, window.GridTileAccessors.getActiveCols() - 1);
+          const col = window.FormatUtils.clamp(Math.floor(x / TILE), window.GridTileAccessors.getActiveMinCol(), window.GridTileAccessors.getActiveCols() - 1);
           const row = window.FormatUtils.clamp(Math.floor(y / TILE), 0, window.GridTileAccessors.getActiveRows() - 1);
           const tile = grid[row]?.[col]; // Projectile ground is the floor beneath a rock; its raised cover is checked by canOccupyAt.
           if (tile?.type === TileType.ROCK && !Number.isFinite(Number(tile.surfaceY))) return NORMAL_TOP + (tile.elevTier || 0) * PLATEAU_UNIT;
@@ -31818,8 +31852,24 @@
         itemLabel: key => ITEM_DEFS[key]?.label || key, // Barter (tradeCost) rows name the goods they ask for.
       });
 
+      farmExpansion.init({
+        isOwner: isFarmOwner,
+        inventory,
+        now: window.CalendarSystem.getAbsoluteGameHour,
+        canStand: (col, row) => window.NpcPathfinding.isNpcTileWalkable('farm', col, row),
+        save: () => saveMemberWorldData(true),
+        onComplete: section => {
+          farmExpansion.populateSection(grid, section, createDayOneTile);
+          window.VegetationCropRendering.buildTileMeshes(section);
+          window.FarmBorderCliffEdge.rebuild();
+          window.WaterSystem.recomputeWater(false);
+          showToast(`${section.name} farm section is open!`, true);
+          debugLog(`Farm expansion completed: ${section.id}`);
+        },
+      });
       window.CarpenterShop?.init({
         inventory,
+        isFarmOwner,
         showToast,
         buildInventoryGrid,
         saveMemberWorldData,
@@ -34057,6 +34107,7 @@
           Object.assign(calendar, savedWeather);
           window.CalendarSystem.restoreClock({ day: savedDay, time01: savedTime01, source: 'load' }); // Loading is not time passing: no hour/day effects run.
         }
+        restoreFarmExpansion();
         pendingOrders = window.WorldMetaStore?.loadPendingSupplyOrders?.(_tothalWorldId()) || []; // Load paid Supply Box orders before any normal-play save can replace them.
         pendingOrdersWorldId = _tothalWorldId();
 
@@ -34109,8 +34160,13 @@
           supplyBoxObject = nb; worldObjects.set(nb.col + ',' + nb.row, nb);
         }
         const _worldLayout = window.FarmEditor.loadFarmLayout();
-        if (_worldLayout) window.FarmEditor.applyFarmLayoutToGrid(_worldLayout, { refreshVisuals: true });
-        else window.FarmPlotEditor?.restore?.(null); // A world with no saved layout has no family plots either.
+        const expandedFarm = farmExpansion.bounds.sections.length > 1; // Rebuild expanded saves in one pass.
+        if (_worldLayout) window.FarmEditor.applyFarmLayoutToGrid(_worldLayout, { refreshVisuals: !expandedFarm });
+        else window.FarmPlotEditor?.restore?.(null);
+        if (expandedFarm) {
+          window.VegetationCropRendering.buildTileMeshes();
+          window.FarmBorderCliffEdge.rebuild();
+        }
         window.FarmEditor.applyFarmLayoutObjects(_worldLayout);
         window.FarmProduction.load(_worldLayout?.productionBuildings || []); // repositions again if THIS world saved custom crate positions
         // Seed a starter bed in the farmhouse for a brand-new world — the Sleep passage

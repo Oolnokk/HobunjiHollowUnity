@@ -368,7 +368,7 @@
     const farmPlots = manager()?.plots?.() || [];
     const changed = visualPlots !== farmPlots || visualTiles.length !== farmPlots.length || visualTiles.some((tiles, i) => tiles !== farmPlots[i].tiles);
     if (!T || !scene) return;
-    const sample = (x, z) => (window.FarmSurfaceSample?.farmSurfaceYAtWorld?.(Math.min(ctx.cols - 0.001, Math.max(0.001, x)), Math.min(ctx.rows - 0.001, Math.max(0.001, z))) || 0) + 0.035;
+    const sample = (x, z) => (window.FarmSurfaceSample?.farmSurfaceYAtWorld?.(Math.min(ctx.cols - 0.001, Math.max((ctx.minCol ?? 0) + 0.001, x)), Math.min(ctx.rows - 0.001, Math.max(0.001, z))) || 0) + 0.035;
     if (scene === visualScene && !changed && lastVisualAt !== -Infinity) {
       if (now - lastVisualAt >= 350) {
         // Ground work can change soil/trench height. Update existing buffers, never rebuild GPU resources on a timer.
@@ -394,7 +394,8 @@
     const vertex = (x, z) => positions.push(x, sample(x, z), z);
     // A fine ground-following mesh carries a white line core plus a soft halo.
     // This intentionally uses an untextured shader, rather than the authored PNG-plane pipeline.
-    for (let r = 0; r < ctx.rows; r += 0.5) for (let c = 0; c < ctx.cols; c += 0.5) {
+    for (let r = 0; r < ctx.rows; r += 0.5) for (let c = ctx.minCol ?? 0; c < ctx.cols; c += 0.5) {
+      if (ctx.contains && !ctx.contains(Math.floor(c), Math.floor(r))) continue;
       vertex(c, r); vertex(c, r + 0.5); vertex(c + 0.5, r);
       vertex(c + 0.5, r); vertex(c, r + 0.5); vertex(c + 0.5, r + 0.5);
     }

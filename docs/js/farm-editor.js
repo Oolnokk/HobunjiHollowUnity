@@ -78,7 +78,7 @@
 
   function applyFarmEditBrush(col, row) {
     if (!deps.getFarmEditMode()) return;
-    if (col < 0 || col >= deps.COLS || row < 0 || row >= deps.ROWS) return;
+    if (!deps.getGrid()[row]?.[col]) return;
     if (deps.getCurrentArea() === 'farm' && deps.isHouseFootprint(col, row)) return;
     const grid = deps.getGrid();
     const tile = grid[row]?.[col];
@@ -274,9 +274,11 @@
     if (farmPlots?.length) layout.farmPlots = farmPlots; // Persist assigned family plot groups alongside normal layout.
     if (shippingBoxObject) layout.objects.sellCrate = [shippingBoxObject.col, shippingBoxObject.row];
     if (supplyBoxObject)   layout.objects.supplyBox = [supplyBoxObject.col, supplyBoxObject.row];
-    for (let r = 0; r < deps.ROWS; r++) {
-      for (let c = 0; c < deps.COLS; c++) {
-        const t = grid[r][c];
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    for (let r = 0; r < rows; r++) {
+      for (let c = minCol; c < cols; c++) {
+        const t = grid[r]?.[c];
+        if (!t) continue;
         const def = deps.createDayOneTile(c, r);
         if (t.type !== def.type || (t.crop && t.crop !== deps.CropType.NONE) || t.dewPile) {
           layout.tiles.push({ c, r, type: t.type, depth: t.type === deps.TileType.TRENCH && Number.isFinite(t.depth) ? window.FormatUtils.clamp(t.depth, 0, 1) : 0, crop: t.crop || '', dewPile: t.dewPile || '',
@@ -650,10 +652,11 @@
   function farmworkTileAccess() {
     if (!deps) return null;
     const editable = deps.getCurrentArea() === 'farm' && deps.isFarmOwner() && !deps.getFarmEditMode(); // Gameplay workers may modify only their owned farm.
-    const valid = (c, r) => Number.isInteger(c) && Number.isInteger(r) && c >= 0 && r >= 0 && c < deps.COLS && r < deps.ROWS;
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    const valid = (c, r) => Number.isInteger(c) && Number.isInteger(r) && !!deps.getGrid()[r]?.[c];
     const blockedTiles = new Set([deps.TileType.ROCK, deps.TileType.SHRUB, deps.TileType.WATER]); // Shared for all map buttons within this Farmwork render, avoiding per-tile allocations.
     return {
-      editable, cols: deps.COLS, rows: deps.ROWS, scene: deps.getScene(),
+      editable, minCol, cols, rows, scene: deps.getScene(), contains: valid,
       aimTile: () => deps.getReticleTile?.(),
       refreshActions: () => deps.refreshActionBar?.(),
       canDesignate: (c, r, kind) => {
@@ -685,8 +688,9 @@
     const grid = deps.getGrid(); // The owned farm's persistent grid remains authoritative even when the player is in town.
     if (!Array.isArray(grid)) return null;
     let count = 0; // Used only when spouse advice is selected, not every frame.
-    for (let row = 0; row < deps.ROWS; row++) {
-      for (let col = 0; col < deps.COLS; col++) {
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    for (let row = 0; row < rows; row++) {
+      for (let col = minCol; col < cols; col++) {
         const tile = grid[row]?.[col];
         if (tile?.crop && tile.cropReady && !assigned.has(col + ',' + row)) count++;
       }
