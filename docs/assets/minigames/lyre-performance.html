@@ -2734,9 +2734,9 @@
   function automaticTapTiming(inputAt = nowMs()) {
     const clockNow = nowMs(); // Sample once: NPC tempo and phase must agree with the metronome.
     const clock = sharedTransportData(clockNow);
-    const elapsedNow = jamLeaderSync && !state.game.active ? clock.transportElapsedMs : clock.performanceElapsedMs;
+    const elapsedNow = clock.transportElapsedMs - (state.game.active ? clock.countInMs : 0); // The signed melody-relative grid keeps advancing during the count-in.
     const beatMs = clock.quarterBeatMs;
-    const elapsedAtInput = Math.max(0, elapsedNow - Math.max(0, clockNow - inputAt));
+    const elapsedAtInput = elapsedNow + inputAt - clockNow;
     const nearestBeatElapsed = Math.round(elapsedAtInput / beatMs) * beatMs;
     const beatAnchorAt = inputAt + (nearestBeatElapsed - elapsedAtInput);
     return {beatAnchorAt,errorMs:inputAt - beatAnchorAt,beatMs};
@@ -2747,7 +2747,7 @@
     const sampledAt = nowMs();
     const clock = sharedTransportData(sampledAt);
     const beatMs = Math.max(1,clock.quarterBeatMs); // Preserve the existing Auto Pick note-value grid while the Kurraya metronome itself counts six eighth-note beats per measure.
-    const elapsedAtReference = (jamLeaderSync && !state.game.active ? clock.transportElapsedMs : clock.performanceElapsedMs) - (sampledAt - referenceAt); // Uses the leader's intro and melody clock for synchronized arpeggios.
+    const elapsedAtReference = clock.transportElapsedMs - (state.game.active ? clock.countInMs : 0) + referenceAt - sampledAt; // Keep the same grid in solo count-ins, songs and NPC jams.
     const remainder = ((elapsedAtReference % beatMs) + beatMs) % beatMs;
     const delay = remainder < 2 ? beatMs : beatMs - remainder;
     return referenceAt + delay;
@@ -2775,9 +2775,23 @@
     if (!(interval > 0)) return referenceAt;
     const sampledAt = nowMs(); // Projects the shared harmony transport onto the input timestamp rather than restarting its phase.
     const clock = sharedTransportData(sampledAt); // Release-tail recovery must use the same phase as the original tap and beat boundary.
-    const elapsedAtReference = (jamLeaderSync && !state.game.active ? clock.transportElapsedMs : clock.performanceElapsedMs) + (referenceAt - sampledAt);
+    const elapsedAtReference = clock.transportElapsedMs - (state.game.active ? clock.countInMs : 0) + referenceAt - sampledAt;
     const remainder = ((elapsedAtReference % interval) + interval) % interval;
     return referenceAt + (remainder < 2 ? interval : interval - remainder);
+  }
+
+  function realignAutomaticPulse() {
+    if (!state.pluckTimer || !state.pluckInputMode || state.paused) return;
+    const fret = automaticPlaybackFretData(); // Retains held-note voicing and the current pattern index across clock changes.
+    if (!fret) return;
+    const sampledAt = nowMs();
+    const timing = automaticTapTiming(sampledAt);
+    fret.beatAnchorAt = timing.beatAnchorAt;
+    fret.beatMs = timing.beatMs;
+    fret.beatStopAt = nextSharedBeatAt(sampledAt);
+    if (state.autoReleaseTail) state.autoReleaseTail.stopAt = fret.beatStopAt;
+    const target = nextAutomaticSubdivisionAt(sampledAt + (canUseCompatibilitySampler() ? 0 : PULSE_LOOKAHEAD_MS)); // Leave already queued Web Audio attacks alone; rejoin after their lookahead horizon.
+    armAutomaticPulseAt(Math.min(target,state.autoReleaseTail?.stopAt ?? Infinity));
   }
 
   function armAutomaticPulseAt(targetAt, generation = state.pluckGeneration) {
@@ -2924,6 +2938,7 @@
   }
 
   function playMetronomeClick(beatData = 0, force = false, whenMs = null) {
+    if (!force && (state.paused || document.hidden)) return; // The frame fallback must obey the same pause gate as scheduled transport audio.
     if (jamLeaderSync && !force && !state.ambientOnly) return; // The NPC already sounds this beat; spare a duplicate click/footstep voice and Web Audio node.
     // An ambient NPC performance (state.game.loopDemo — see startAmbientLead)
     // always keeps its footstep-sample beat regardless of the player's own
@@ -4123,10 +4138,12 @@
     // Arm the next pulse before awaiting sample setup: slow mobile audio must not break the beat grid.
     const interval = pluckIntervalMs(state.pluckInputMode);
     if (generation === state.pluckGeneration && interval > 0) {
-      let nextTarget = pulseTarget + interval;
-      while (nextTarget <= nowMs() + 2) {
-        nextTarget += interval;
-        state.pluckStep += 1; // Skips inaudible late pulses instead of letting asynchronous audio drift away from the beat grid.
+      let nextTarget = nextAutomaticSubdivisionAt(pulseTarget + interval * 0.5); // Reproject onto the shared phase, including soft NPC drift corrections.
+      const lateBy = nowMs() + 2 - nextTarget; // Used to skip missed subdivisions in constant time after a long stall.
+      if (lateBy >= 0) {
+        const skipped = Math.floor(lateBy / interval) + 1;
+        nextTarget += skipped * interval;
+        state.pluckStep += skipped;
       }
       if (state.autoReleaseTail && nextTarget >= state.autoReleaseTail.stopAt - 2) nextTarget = state.autoReleaseTail.stopAt; // Silent cleanup at the boundary, unless another melody arrives before it.
       state.pluckNextPulseAt = nextTarget;
@@ -7275,7 +7292,16 @@
   }
 
   function eventIsPlayableNow(event, time) {
-    if (state.visualPreset === 'lyre-view' && event?.inputType !== 'strum' && event?.lyrePath && event?.element) return lyreTargetInsidePrompt(event);
+    if (state.visualPreset === 'lyre-view' && event?.inputType !== 'strum' && event?.lyrePath && event?.element) {
+      const field = refs.lyreField?.getBoundingClientRect();
+      const rect = event.element.getBoundingClientRect();
+      if (field?.width && field.height && rect.width && rect.height) {
+        const offset = Math.max(-1,(time - event.time) / state.game.travelMs); // Project the prompt at the actual press, not its last rendered position.
+        const x = offset * field.width * (event.lyrePath.bottomX - event.lyrePath.topX) / 100;
+        const y = offset * field.height * (event.lyrePath.bottomY - event.lyrePath.topY) / 100;
+        return Math.abs(x) <= rect.width * .5 && Math.abs(y) <= rect.height * .5;
+      }
+    }
     return Math.abs(event.time - time) <= state.hitWindow;
   }
 
@@ -7300,8 +7326,8 @@
       return;
     }
     candidates.sort((a,b) => Math.abs(a.time-time) - Math.abs(b.time-time));
-    const event = candidates[0];
-    if (event.modeOffset !== modeOffset) {
+    const event = candidates.find(candidate => candidate.modeOffset === modeOffset); // Overlapping bank windows must not reject a valid matching note.
+    if (!event) {
       state.game.combo = 0;
       feedback('Wrong mode', '#ff6e7a');
       reportGameplayJudgment('wrong','Wrong mode');
@@ -8146,6 +8172,7 @@
         state.kurrayaSongIntroSteps = normalizeKurrayaArrangementSteps(snapshot.introSteps,FIXED_HARMONY_SIX_EIGHT_CHORDS,KURRAYA_DEFAULT_INTRO_STEPS);
         state.kurrayaSongBodySteps = normalizeKurrayaArrangementSteps(snapshot.bodySteps,FIXED_HARMONY_THREE_FOUR_CHORDS,KURRAYA_DEFAULT_BODY_STEPS);
       }
+      if (hardReset) realignAutomaticPulse(); // New leader/tempo/loop changes the phase of any held automatic figure.
       if (hardReset || changedIntro || changedBody) {
         state.lastHarmonyStep = -1;
         state.lastRootPadKey = null; state.scheduledRootPadKey = null;
@@ -8161,6 +8188,7 @@
       state.harmonyStartTime = nowMs();
       state.kurrayaSongIntroSteps = original.introSteps;
       state.kurrayaSongBodySteps = original.bodySteps;
+      realignAutomaticPulse(); // Rejoin the restored solo transport without restarting the pattern.
       if (state.scaleName !== original.scaleName) applyPerformanceScale(original.scaleName,{persist:false});
       if (state.tonicMidi !== original.tonicMidi) applyPerformanceTonic(original.tonicMidi,{persist:false});
       state.lastHarmonyStep = -1;
