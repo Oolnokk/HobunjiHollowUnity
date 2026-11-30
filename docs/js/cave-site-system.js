@@ -752,22 +752,28 @@
       col:center.col,row:center.row+3,tier:2}; // The bronze chest occupies the deep reward alcove, with real walking space behind the unbreakable, puzzle-locked wall.
     mapData.cavePuzzleTreasure=clone(plan.puzzleTreasure); // The chest has a real tile, a visible model and a separately claimable persistent reward.
     addProp(mapData,{...plan.puzzleTreasure,key:'ruinDungeonChestT2'}); // Reveal this normal chest only after the puzzle is solved.
+    // Natural ore was placed before this room existed; reserve the actual puzzle
+    // floor just as the ruin entrance carver clears its approach.
+    mapData.oreRocks=(mapData.oreRocks||[]).filter(rock=>
+      rock.col<room.col||rock.col>=room.col+room.width||rock.row<room.row||rock.row>=room.row+room.depth);
     for(const [col,row] of window.CavernSculptor.expandFootprint([], [room]))
-      blockedKeys.add(tileKey(col,row)); // No later features or occupant spawns can obstruct the score.
+      blockedKeys.add(tileKey(col,row)); // No earlier ore or later features can obstruct the score.
     mapData.cavePuzzle = clone(plan.puzzleCave); // Diagnostics and interior tools see the same planned room.
     return true;
   }
 
-  function puzzleGateReachability(mapData, puzzle, treasure) {
+  function puzzleGateBlockedKeys(puzzle, opened=false) {
+    const blocked=new Set(); // Tile approximation of the shared challenge's slab and permanent rock flanks.
+    for(let dx=-4;dx<=4;dx++){
+      if(!opened||Math.abs(dx)>1)blocked.add(tileKey(puzzle.col+dx,puzzle.row+2)); // Conservative central three tiles of the 4.78-tile opening.
+    }
+    return blocked;
+  }
+
+  function puzzleGateReachability(mapData, puzzle, treasure, charges=[]) {
     const tiles=floorTiles(mapData), floorSet=new Set(tiles.map(t=>tileKey(t.col,t.row))); // Final carved, non-solid floor (including support-pillar collision).
     const start=nearestFloorKey(tiles,mapData.exitCol,mapData.exitRow); // Real entry used by den_exit.
-    const closed=new Set(), open=new Set(); // Tile approximations of the shared challenge's locked slab and permanent rock flanks.
-    for(let dx=-4;dx<=4;dx++){
-      const key=tileKey(puzzle.col+dx,puzzle.row+2);
-      closed.add(key);
-      if(Math.abs(dx)>1)open.add(key); // Conservative central three tiles of the actual 4.78-tile opening.
-    }
-    const before=bfsKeys(start,floorSet,closed), after=bfsKeys(start,floorSet,open); // Generation-only; never queried in the gameplay loop.
+    const before=bfsKeys(start,floorSet,puzzleGateBlockedKeys(puzzle)), after=bfsKeys(start,floorSet,puzzleGateBlockedKeys(puzzle,true)); // Generation-only; never queried in the gameplay loop.
     const chestKey=tileKey(treasure.col,treasure.row); // Reward must be on the other side until the gate opens.
     return {
       plate:before.has(tileKey(puzzle.col,puzzle.row-2)),
@@ -775,6 +781,7 @@
       rightFixture:before.has(tileKey(puzzle.col+3,puzzle.row+1)),
       treasureLocked:!before.has(chestKey),
       treasureReachable:after.has(chestKey),
+      suppliesReachable:charges.every(charge=>before.has(tileKey(charge.col,charge.row))),
     };
   }
 
@@ -787,7 +794,10 @@
     if (!puzzle || !mesh?.positions?.length || !mesh?.indices?.length || !ceilingAt) return [];
     const tiles = floorTiles(mapData), floorSet = new Set(tiles.map(t => tileKey(t.col,t.row))); // Real, non-solid floor.
     const start = nearestFloorKey(tiles,mapData.exitCol,mapData.exitRow);
-    const reachable = bfsKeys(start,floorSet); // Preserve every originally accessible floor tile other than the pillar footprints.
+    const gateBlocks=puzzle.room?puzzleGateBlockedKeys(puzzle):new Set(); // The chamber's real closed gate must not provide a fictitious detour.
+    const reachable = bfsKeys(start,floorSet,gateBlocks); // Preserve every originally accessible approach tile other than the pillar footprints.
+    const openGateBlocks=puzzle.room?puzzleGateBlockedKeys(puzzle,true):new Set(); // Also preserve access to the reward when the gate opens.
+    const openReachable=bfsKeys(start,floorSet,openGateBlocks);
     const occupied = new Set(); // Actual placed objects, not the whole reserved puzzle-room footprint.
     for (const feature of [...(mapData.oreRocks || []), ...(mapData.furniture || []),
       ...(mapData.caveProps || []), ...(mapData.creatureSpawns || []), ...(plan.shattercasks || []),
@@ -807,7 +817,8 @@
         const groundY = mapData.floorSurfaceByTile?.[key]; // Same surface height used by the actual movement grid.
         if (!Number.isFinite(groundY)) continue;
         blocked.add(key);
-        if (bfsKeys(start,floorSet,blocked).size !== reachable.size-blocked.size) {
+        if (bfsKeys(start,floorSet,new Set([...gateBlocks,...blocked])).size !== reachable.size-blocked.size ||
+            bfsKeys(start,floorSet,new Set([...openGateBlocks,...blocked])).size !== openReachable.size-blocked.size) {
           blocked.delete(key);continue;
         }
         const x=tile.col+.5,z=tile.row+.5; // Roof probes in cave mesh coordinates, including the center and outer edge.
@@ -1610,6 +1621,7 @@
       // floor, so Fire Flasks are an alternative rather than a softlock requirement.
       const chamber=plan.puzzleCave; // Authoritative carved room and entrance-side supply center.
       const floorKeys=new Set(allTiles.map(tile=>tileKey(tile.col,tile.row))); // New floor after CavernGenerator expanded the room.
+      const approachKeys=bfsKeys(nearestFloorKey(allTiles,mapData.exitCol,mapData.exitRow),floorKeys,puzzleGateBlockedKeys(chamber)); // Only supplies reachable before solving the gate are useful.
       const rockKeys=new Set((mapData.oreRocks||[]).map(rock=>tileKey(rock.col,rock.row))); // Avoid pre-existing cave ore.
       const supplyCandidates=[
         {col:chamber.col-2,row:chamber.row-2},{col:chamber.col+2,row:chamber.row-2},
@@ -1620,7 +1632,7 @@
       for(const tile of supplyCandidates){
         if(plan.shattercasks.length>=2)break;
         const key=tileKey(tile.col,tile.row);
-        if(!floorKeys.has(key)||rockKeys.has(key)||
+        if(!approachKeys.has(key)||rockKeys.has(key)||
           (mapData.exits||[]).some(exit=>(exit.tiles||[]).some(pair=>tileKey(pair[0],pair[1])===key))||
           plan.shattercasks.some(charge=>Math.hypot(charge.col-tile.col,charge.row-tile.row)<2))continue;
         plan.shattercasks.push({id:'puzzle-flame-charge-'+(plan.shattercasks.length+1),
@@ -1652,7 +1664,7 @@
     if (contents === TYPES.PUZZLE_CAVE) {
       plan.puzzlePillars = addPuzzleCavePillars(mapData,plan); // After feature placement, so columns cannot displace puzzle supplies or change their RNG.
       if(plan.puzzleCave&&plan.puzzleTreasure){
-        const reachability=puzzleGateReachability(mapData,plan.puzzleCave,plan.puzzleTreasure); // One-time mobile diagnostic for the actual final floor and gate.
+        const reachability=puzzleGateReachability(mapData,plan.puzzleCave,plan.puzzleTreasure,plan.shattercasks); // One-time mobile diagnostic for the actual final floor and gate.
         plan.puzzleCave.gateReachability=reachability;
         mapData.cavePuzzle=clone(plan.puzzleCave);
         if(Object.values(reachability).some(value=>!value))window.__farmLog?.(
@@ -2652,7 +2664,7 @@
     return {
       ready: integrationsInstalled,
       currentArea,
-      latestChange: 'Restless catacomb skeletons stand up inside raised coffins, step over the rim and walk to a free tile before fighting.',
+      latestChange: 'Puzzle cave gates reserve an entrance-side approach; closed/open traversal validates plates, note pillars, supplies and the reward.',
       groundFire: window.PersistentGroundFire?.debugSnapshot?.() || null,
       caveTripwires: window.CaveTripwireTraps?.debugSnapshot?.(currentArea) || null, // Mobile-friendly armed/disarmed/rope state.
       cliffEntrances: window.PuzzleCaveEntrances?.debugSnapshot?.() || null, // Mobile-accessible outside score, raised support and gate lock state. // Mobile-safe inspection of active fire without devtools.

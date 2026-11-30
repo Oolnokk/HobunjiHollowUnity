@@ -256,6 +256,9 @@ for(const map of puzzleCaves){
     for(let col=puzzle.room.col;col<puzzle.room.col+9;col++)
       assert(floorKeys.has(col+','+row), 'the whole challenge room remains walkable after cavern collision carving');
   assert.equal(map.creatureSpawns.length,0,'Puzzle Cave contains no inherited Den-Mother spawns');
+  assert(map.oreRocks.every(rock=>rock.col<puzzle.room.col||rock.col>=puzzle.room.col+9||
+    rock.row<puzzle.room.row||rock.row>=puzzle.room.row+9),'natural ore cannot occupy the puzzle chamber');
+  assert(Object.values(puzzle.gateReachability).every(Boolean),'all generated puzzle variants pass the final closed/open traversal');
   const treasure=map.cavePuzzleTreasure; // The earned loot has a tangible authored chest even when it is initially concealed.
   assert(treasure&&floorKeys.has(treasure.col+','+treasure.row),'puzzle chest is on an actual carved floor tile');
   const gateZ=puzzle.room.row+9-2.8; // Same chamber gate depth used by the live puzzle compositor.
@@ -285,10 +288,13 @@ for(const bent of [false,true]){
   for(let row=9;row<=17;row++)for(let col=4;col<=6;col++)map.floor.push([col,row]);
   if(bent)for(let row=15;row<=17;row++)for(let col=7;col<=14;col++)map.floor.push([col,row]);
   map.exitCol=bent?14:5;map.exitRow=17;map.exits[0].tiles=[[map.exitCol,map.exitRow]];
-  map.cols=16;map.rows=19;map.oreRocks=[];
+  map.cols=16;map.rows=19;map.oreRocks=[{col:5,row:16,oreKind:'stone'},{col:5,row:3,oreKind:'stone'}];
   const originalMaxRow=Math.max(...map.floor.map(tile=>tile[1]));
   Cave.decorateCavernMapData(map.id,map);
   const puzzle=map.cavePuzzle;
+  assert(map.oreRocks.some(rock=>rock.row===3),'unrelated cave ore remains intact');
+  assert(map.oreRocks.every(rock=>rock.col<puzzle.room.col||rock.col>=puzzle.room.col+9||
+    rock.row<puzzle.room.row||rock.row>=puzzle.room.row+9),'reserved puzzle chamber contains no natural ore');
   assert(puzzle.row+2>originalMaxRow,'locked gate lies beyond the original floor, not across the entrance route');
   const walkable=new Set(Cave.__test.floorTiles(map).map(t=>t.col+','+t.row));
   const reach=opened=>{
