@@ -31,7 +31,7 @@
     const species = entity?.rosterRecord?.appearance?.speciesId || entity?.avatarRef?.speciesId || entity?.speciesId; // Shared humanoid combat shells retain species on their roster.
     if (species === 'ghoul') return 'mastery_ghoul';
     if (species?.includes('skeleton')) return 'mastery_skeleton';
-    if (poolId === 'banditTent') return 'mastery_tent';
+    if (poolId === 'banditTent' || poolId === 'banditChest') return 'mastery_tent';
     if (poolId?.startsWith('dungeonChest_tier')) {
       const theme = context.theme || window.DevRandomRuin?.getState?.()?.theme; // Every ruin chest reads the same theme that selected the lich.
       return theme ? `mastery_${context.boss ? 'final' : 'ruin'}_${theme}` : null;

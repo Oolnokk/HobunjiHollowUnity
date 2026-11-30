@@ -131,7 +131,7 @@
       }
       for (const id of ['shatteredStamina', 'bruisedHealth', 'bleedingHealth', 'woundedStamina', 'burningHealth']) {
         if (!(effects[id] > 0)) continue;
-        const added = resource?.addAffliction?.(entity, id, effects[id]) || 0;
+        const added = resource?.addAffliction?.(entity, id, effects[id] * (resource.exhaustionIncomingMultiplier?.(entity) ?? 1)) || 0; // Collision buildup is incoming too, without triggering a second hit or popup.
         if (added > 0) appliedEffects[id] = added;
       }
       resource?.enforceCaps?.(entity);

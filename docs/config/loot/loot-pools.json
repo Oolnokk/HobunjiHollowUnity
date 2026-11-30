@@ -300,6 +300,132 @@
         }
       ]
     },
+    "banditChest": {
+      "label": "Bandit Chest",
+      "entries": [
+        {
+          "id": "gold",
+          "itemKey": "gold",
+          "min": 4,
+          "max": 14,
+          "chance": 1,
+          "conditions": {}
+        },
+        {
+          "id": "scrapMetal",
+          "itemKey": "banditScrapMetal",
+          "min": 0,
+          "max": 2,
+          "chance": 1,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_wanderersAnklet",
+          "itemKey": "trinket_wanderersAnklet",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_herbalistsPendant",
+          "itemKey": "trinket_herbalistsPendant",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_rangersBeads",
+          "itemKey": "trinket_rangersBeads",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_brawlersRing",
+          "itemKey": "trinket_brawlersRing",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_guardiansBrooch",
+          "itemKey": "trinket_guardiansBrooch",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_duelistsSignet",
+          "itemKey": "trinket_duelistsSignet",
+          "min": 1,
+          "max": 1,
+          "chance": 0.012,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_wardensAmulet",
+          "itemKey": "trinket_wardensAmulet",
+          "min": 1,
+          "max": 1,
+          "chance": 0.012,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_fightersBelt",
+          "itemKey": "trinket_fightersBelt",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_swiftbladeRing",
+          "itemKey": "trinket_swiftbladeRing",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_defendersBrooch",
+          "itemKey": "trinket_defendersBrooch",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_steadfastBeads",
+          "itemKey": "trinket_steadfastBeads",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_runnersCord",
+          "itemKey": "trinket_runnersCord",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        },
+        {
+          "id": "trinket_masonsRing",
+          "itemKey": "trinket_masonsRing",
+          "min": 1,
+          "max": 1,
+          "chance": 0.035,
+          "conditions": {}
+        }
+      ],
+      "note": "Burned tent reward: original gold and scrap plus basic buried-treasure trinkets."
+    },
     "caveSkeletonBody": {
       "label": "Cave Catacomb Skeleton (Body)",
       "note": "Grave goods inside Mao'ao catacomb coffins. A 30% regional mastery roll is followed on a miss by a 40% ghoul tablet roll; the latter may teach either damage type. Other sources retain their existing chances.",

@@ -325,6 +325,24 @@ function makeElement() {
   assert.equal(folderWrites,0);
   assert.equal(lock.acquired,lock.released);
 
+  // Combat must deny initial lock ownership and immediately tear down active locks.
+  let inCombat = true;
+  window.GameplayInputRouter = {isInCombat: () => inCombat};
+  assert.equal(api.open({id:'combat-denied',onSuccess(){throw Error('combat loot');}}),false);
+  assert.equal(controller.owner,'gameplay');
+  inCombat=false;
+  let combatOutcome=null;
+  assert.equal(api.open({id:'combat-interrupt',tier:1,onSuccess(){throw Error('combat loot');},onCancel(reason){combatOutcome=reason;}}),true);
+  press('Button4');
+  inCombat=true;
+  nextFrameTick();
+  assert.equal(combatOutcome,'combat');
+  assert.equal(api.isActive(),false);
+  assert.equal(controller.owner,'gameplay','combat releases controller ownership without waiting for a microtask');
+  assert.equal(lock.acquired,lock.released);
+  assert.equal(queuedFrames.size,0);
+  inCombat=false;
+
   // Buried chest exercises the actual world action and existing async reward
   // callback, rather than testing the UI without granting real inventory.
   const area = 'zone_test';

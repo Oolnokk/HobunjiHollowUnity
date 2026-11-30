@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/input-hold-timing.js?v=20261116tapHoldAudit2",
     "js/combat/weapon-shape-stats.js?v=20261122hShapeFootingOnce",
-    "js/combat/combat-core.js?v=20261130h57eb172",
+    "js/combat/combat-core.js?v=20261130exhaustDodgeAudit3",
     "js/combat/enemy-search-ai.js?v=20261110h608e181",
     "js/combat/impact-blend-library.js?v=20260828b",
     "js/combat/impact-ragdoll-playback.js?v=20261123proneQuatNorm3",
@@ -26,7 +26,7 @@
     "js/combat/combat-quickattacks.js?v=20261126planarRebase1",
     "js/combat/combat-mounted.js?v=20261126planarRebase1",
     "js/combat/combat-counter-shield.js?v=20261126planarRebase1",
-    "js/combat/combat-blink-dodge.js?v=20261126planarRebase1",
+    "js/combat/combat-blink-dodge.js?v=20261130exhaustDodgeAudit3",
     "js/combat/combat-charged-breaker.js?v=20261126h22fa9c0",
     "js/combat/combat-flurry.js?v=20261126planarRebase1",
     "js/combat/combat-loadout-ui.js?v=20261130tzatzulEggAtomic2",
