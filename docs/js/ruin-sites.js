@@ -777,17 +777,24 @@
     return saved?.completed===true&&Number(saved.seed)===Number(seed);
   }
   async function enterCaveRuin({signature,seed,caveMapId,zoneId,returnAnchor}={}) {
-    if(activeVisit||!signature||!caveMapId||!Number.isFinite(seed)||!window.DelversGuild?.hasStone?.())return false;
-    if(isCaveRuinCompleted(signature,seed))return false;
+    delete debug.caveEnterError; // Clear the previous failed attempt before checking this entrance.
+    const decline=reason=>{debug.caveEnterError=reason;return false;};
+    if(activeVisit)return decline('Another ruin visit is active: '+activeVisit.id);
+    if(!signature||!caveMapId||!Number.isFinite(seed))return decline('Invalid cave ruin identity or seed');
+    if(!window.DelversGuild?.hasStone?.())return decline('Delver’s Stone missing');
+    if(isCaveRuinCompleted(signature,seed))return decline('This exact cave ruin is completed');
     const R=window.DevRandomRuin;
-    if(!R?.generate)return false;
+    if(!R?.generate)return decline('Ruin generator unavailable');
     const visit={kind:'cave-interior',id:'cave-interior:'+signature,seed,caveMapId,zoneId}; // Same progress owner, no named lich assignment.
     activeVisit=visit;
     debug.lastEnter={...visit,at:Date.now()};
     try{
       const ok=await R.generate(seed,{site:true,tier:'cave',label:'Ancient Ruin',returnAnchor});
-      if(!ok&&activeVisit===visit)activeVisit=null;
-      return !!ok;
+      if(!ok){
+        if(activeVisit===visit)activeVisit=null;
+        return decline('Ruin generator declined the cave layout');
+      }
+      return true;
     }catch(error){
       if(activeVisit===visit)activeVisit=null;
       debug.caveEnterError=String(error?.message||error);
@@ -1108,6 +1115,7 @@
     activeRuinProgress,saveActiveRuinProgress,isActiveRuinChestOpened,markActiveRuinChestOpened,enterCaveRuin,isCaveRuinCompleted,
     isActiveRuinBossDefeated,markActiveRuinBossDefeated, // World-scoped boss outcome survives re-entry until the site expires.
     isInSite:() => !!activeVisit,
+    caveEnterError:()=>debug.caveEnterError||null, // Lightweight failure reason for the cave-door interaction.
     debugSnapshot:() => ({
       ...debug, cycle:cycle(), active:activeVisit, rangedHookInstalled,
       zones:Object.fromEntries([...sitesByZone].map(([zoneId, sites]) => [zoneId, sites.map(site => ({ id:site.id, facing:site.facing, door:site.door, state:entranceState(site.id) }))])),
