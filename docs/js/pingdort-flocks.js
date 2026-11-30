@@ -125,6 +125,13 @@
     for(const nest of session.nests){
       nest.mesh?.parent?.remove?.(nest.mesh);
       if(nest.fallbackArt)nest.mesh?.traverse?.(node=>node.geometry?.dispose?.());
+      else if(nest.mesh?.userData?.pingdortNestFurniture){
+        nest.mesh.userData.authoredFurnitureDisposed=true; // Prevent a pending authored upgrade from allocating after this nest leaves the scene.
+        nest.mesh.traverse(node=>{
+          node.geometry?.dispose?.();
+          for(const material of (Array.isArray(node.material)?node.material:[node.material]))material?.dispose?.(); // Bark textures remain shared.
+        });
+      }
     }
     for(const material of session.materials)material.dispose?.();
     if(sessions.get(session.area)===session)sessions.delete(session.area);

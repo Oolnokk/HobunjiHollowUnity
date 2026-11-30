@@ -183,6 +183,8 @@
     const plinthMaterial = window.ProceduralFurniture?.makePartMaterial?.({ materialTexture:'carved_smooth.png', materialLighting:'unlit', materialFillMode:'never', color:'#7a746b' }) || new THREE.MeshBasicMaterial({ color:0x7a746b });
     const plinthHeight = .55 * Math.min(1.25, scale / 2);
     const plinth = new THREE.Mesh(new THREE.CylinderGeometry(.36 * scale / 2, .5 * scale / 2, plinthHeight, 10), plinthMaterial);
+    plinth.layers?.enable?.(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1); // Rounded stone support, not the glowing rim or flame.
+    plinth.userData.shellOutline=true;
     plinth.position.y = plinthHeight / 2; plinth.name = name + '-plinth'; holder.add(plinth);
     const bowl = stoneBowl(null); bowl.scale.setScalar(scale); bowl.position.y = plinthHeight; holder.add(bowl);
     const fire = createBlueFire(holder, scale * .95, palette); // Flame grows with the bowl: it was left at ~60% of the enlarged bowl's size.
@@ -247,8 +249,15 @@
     group.name = 'dev_ruin_blue_brazier_bowl';
     const profile = [[.05, 0], [.12, .02], [.2, .07], [.24, .15], [.22, .16], [.17, .09], [0, .08]].map(([x, y]) => new THREE.Vector2(x, y));
     const plain = color => new THREE.MeshBasicMaterial({ color }); // Used when no ruin kit exists (wing braziers).
-    const bowl = kit ? stone(kit, new THREE.LatheGeometry(profile, 18)) : new THREE.Mesh(new THREE.LatheGeometry(profile, 18), plain(0x808080));
-    const rim = kit ? stone(kit, new THREE.TorusGeometry(.232, .022, 6, 20)) : new THREE.Mesh(new THREE.TorusGeometry(.232, .022, 6, 20), plain(0x808080));
+    const roundStone = geometry => { // Curved bowl surfaces use native UVs and generated ink, not hard-face stretched borders.
+      const material = kit ? (window.ProceduralFurniture?.makePartMaterial?.({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#7a746b'}) || kit.makeBasic(0x808080)) : plain(0x808080);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.layers?.enable?.(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
+      mesh.userData.shellOutline=true;
+      return mesh;
+    };
+    const bowl = roundStone(new THREE.LatheGeometry(profile, 18));
+    const rim = roundStone(new THREE.TorusGeometry(.232, .022, 6, 20));
     rim.rotation.x = Math.PI / 2;
     rim.position.y = .155;
     const coals = new THREE.Mesh(new THREE.CircleGeometry(.17, 16), kit ? kit.makeBasic(0x141a24) : plain(0x141a24));

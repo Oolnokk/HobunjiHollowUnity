@@ -262,6 +262,7 @@
 
   function disposeObject(root) {
     if (!root) return;
+    if (root.userData) root.userData.authoredFurnitureDisposed = true; // Cancel pending cold furniture upgrades when the branch nest is replaced.
     root.parent?.remove?.(root);
     root.traverse?.(child => {
       child.geometry?.dispose?.();

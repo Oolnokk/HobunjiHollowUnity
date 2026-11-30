@@ -15,8 +15,8 @@
     "js/ruin-shaft-connector.js?v=20261128kanthicRopeAudit2",
     "js/ruin-v50-vestibule.js?v=20261122hbaa8809",
     "js/ruin-wall-coffins.js?v=20261129caveRenewalAudit1",
-    "js/ruin-multifloor-v50-style.js?v=20261129torchSourceAudit3",
-    "js/ruin-water-basins.js?v=20261128jugBasinAudit3",
+    "js/ruin-multifloor-v50-style.js?v=20261130spikeDepthAudit2",
+    "js/ruin-water-basins.js?v=20261130spikeDepthAudit2",
     "js/ruin-checkpoint-travel.js?v=20261128jugBasinAudit3"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

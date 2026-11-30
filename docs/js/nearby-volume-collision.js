@@ -614,15 +614,18 @@
     };
   }
 
-  // Read-only walking/jumping cover query. It intentionally uses the same
-  // authored/procedural furniture bounds as projectiles, even when combat is
-  // inactive or projectile collision is disabled by the player's settings.
+  // Read-only walking/jumping cover query. Ordinary props reuse projectile
+  // bounds even outside combat. The town bridge has exact oriented tread
+  // supports and narrow railing blockers in HobunjiWalkableElevation instead.
   function movementCoverNear(x, z, radius = 0.2) {
     if (!deps || !Number.isFinite(x) || !Number.isFinite(z)) return [];
     if (deps.getActiveScene?.() !== cachedScene) rebuild();
     return querySegmentCandidates({ x, z }, { x, z }, Math.max(0, radius))
       .filter(candidate => {
         if (candidate.node?.visible === false || !candidate.node?.parent) return false;
+        // The bridge's aggregate cover top is its railing height, not its deck.
+        // Keep it for projectile/sight queries, never as a movement volume or landing.
+        if (candidate.node.userData?.townBridgeCrossing === true) return false;
         if (candidate.shape === 'aabb') {
           return Math.abs(candidate.x - x) <= candidate.halfX + radius
             && Math.abs(candidate.z - z) <= candidate.halfZ + radius;

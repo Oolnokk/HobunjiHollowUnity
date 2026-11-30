@@ -39,7 +39,7 @@ const boss=read('docs/js/combat/combat-special-liches.js'),nest=read('docs/js/tz
 const html=read('docs/index.html');
 assert(html.indexOf('js/flying-combat-orbit.js')<html.indexOf('js/skeeri-ruins.js'),
   'shared geometry loads before Skeeri and Tzatzul');
-assert(skeeri.includes("flightTo(session,state,to,'orbit'")&&skeeri.includes("lineClear(start,to)"),
+assert(skeeri.includes("flightTo(session,state,to,'orbit'")&&/lineClear\(start,to,\s*state\.spec\)/.test(skeeri),
   'Skeeri must still use the real ruin voxel flight collision gate');
 assert(tzatzul.includes("startLeg(bird, endpoint, staging ? 'readying' : 'orbit'")
   && tzatzul.includes("clearAirPath?.(bird, endpoint)"),

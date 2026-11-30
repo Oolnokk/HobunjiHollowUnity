@@ -33,4 +33,19 @@ assert(free(3,3,0),'supporting floor is not a reserved prop');
 assert(free(.5,.5,0),'ordinary wall thickness does not reject all corner centers');
 assert(free(6.5,6.5,0),'upstairs furniture does not reserve downstairs');
 assert(!free(6.5,6.5,4));
-console.log('PASS Hronal water basin corner priority, occupancy, floor and mirrored door placement');
+// The live owner must tag rounded stone only; the flat rim/water cannot acquire solid-depth ink.
+class Node {
+  constructor(){this.children=[];this.position={set(){}};this.rotation={};this.userData={};this.layers={mask:1,enable(bit){this.mask|=1<<bit;}};}
+  add(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);}}
+  remove(node){this.children=this.children.filter(child=>child!==node);node.parent=null;}
+}
+class Mesh extends Node {constructor(geometry,material){super();this.geometry=geometry;this.material=material;}}
+class Geo {dispose(){}}
+class Mat {constructor(options){Object.assign(this,options);}dispose(){}}
+const T={Group:Node,Mesh,CylinderGeometry:Geo,RingGeometry:Geo,CircleGeometry:Geo,MeshBasicMaterial:Mat,DoubleSide:2};
+const owner=B.createOwner(T),parent=new Node(),basin=owner.add(parent,{x:4,y:0,z:4},'outline');
+assert(basin,'live fixture exists');
+for(const part of basin.children)assert.equal(part.layers.mask,part.name==='water_basin_base'||part.name==='water_basin_wall'?3:1,part.name+' outline policy');
+assert.equal(basin.children.find(part=>part.name==='water_basin_water').userData.adventuringLiquidSource,'water');
+owner.dispose();assert.equal(parent.children.length,0);
+console.log('PASS Hronal water basin corner priority, occupancy, floor, mirrored door placement and outline policy');

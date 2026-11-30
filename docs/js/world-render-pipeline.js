@@ -155,6 +155,8 @@
     // targets or screen-space sampling required.
     return new THREE.ShaderMaterial({
       side: THREE.BackSide,
+      skinning: true, // Three r128 compiles the skinning branch only for SkinnedMesh draws.
+      userData: { hobunjiGeneratedShellOutline: true }, // Owner-local portrait stencil also protects legacy shell ink.
       // fog:true + the merged UniformsLib.fog entries below are the
       // standard (only) way three.js feeds a raw ShaderMaterial the
       // active scene's actual fog uniforms — refreshed automatically from
@@ -178,14 +180,20 @@
         // outline for every InstancedMesh (wall bricks) using this material.
         uniform float uThickness;
         varying float vFogDepth;
+        #include <skinning_pars_vertex>
         void main() {
+          vec3 objectNormal = normal;
+          vec3 transformed = position;
+          #include <skinbase_vertex>
+          #include <skinnormal_vertex>
+          #include <skinning_vertex>
           #ifdef USE_INSTANCING
             mat4 mvMatrix = modelViewMatrix * instanceMatrix;
             // Wall-brick instances are only ever rotated/shifted per
             // instance, never non-uniformly scaled (see WallBuilder's
             // brickJitter), so the linear part of mvMatrix itself still
             // transforms a normal correctly here.
-            vec3 viewNormal = normalize(mat3(mvMatrix) * normal);
+            vec3 viewNormal = normalize(mat3(mvMatrix) * objectNormal);
           #else
             mat4 mvMatrix = modelViewMatrix;
             // normalMatrix (three.js's own inverse-transpose of
@@ -199,9 +207,9 @@
             // as a rescaled interior bench's shell outline bleeding onto
             // the player sprite regardless of actual depth (not a
             // depth-test bug at all: the shell geometry itself was wrong).
-            vec3 viewNormal = normalize(normalMatrix * normal);
+            vec3 viewNormal = normalize(normalMatrix * objectNormal);
           #endif
-          vec4 viewPos = mvMatrix * vec4(position, 1.0);
+          vec4 viewPos = mvMatrix * vec4(transformed, 1.0);
           vec4 clip  = projectionMatrix * viewPos;
           vec4 clipN = projectionMatrix * (viewPos + vec4(viewNormal, 0.0));
 
@@ -690,6 +698,7 @@
       camera.layers.set(SHELL_LAYER);
       renderer.render(scene, camera);
     } finally {
+      window.MinionCombat?.finishRuinFrontOcclusion?.(); // Recover an interrupted owner-mask draw before switching targets.
       scene.overrideMaterial = oldMaterial;
       scene.background = oldBackground;
       camera.layers.mask = oldMask;
@@ -799,8 +808,8 @@
     pass('main');
     const rpMainPerf = PerfProfiler?.begin('render: main scene');
     renderer.setRenderTarget(_mainRT);
-    renderer.render(activeScene, camera);
-    PerfProfiler?.end(rpMainPerf);
+    try { renderer.render(activeScene, camera); }
+    finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); PerfProfiler?.end(rpMainPerf); }
 
     // Preserve the colour/depth result while PNG silhouettes add only the
     // missing occlusion depth needed by both outline systems.
@@ -825,7 +834,7 @@
       camera.layers.set(SHELL_LAYER);
       const endShellPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << SHELL_LAYER); // Roots with no shell-tagged descendant.
       try { renderer.render(activeScene, camera); }
-      finally { endShellPrune?.(); camera.layers.enableAll(); activeScene.overrideMaterial = null; PerfProfiler?.end(rpShellPerf); }
+      finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); endShellPrune?.(); camera.layers.enableAll(); activeScene.overrideMaterial = null; PerfProfiler?.end(rpShellPerf); }
     } else if (generatedOutlineMode === 'screen') {
       pass('screenOutlineMask');
       const maskPerf = PerfProfiler?.begin('render: screen outline mask');
@@ -907,7 +916,8 @@
       window.PngPlaneOutlineOccluder.prune(); // Outlines off skips the pass that otherwise compacts this registry every frame.
       pass('main');
       renderer.setRenderTarget(null);
-      renderer.render(activeScene, camera);
+      try { renderer.render(activeScene, camera); }
+      finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); }
       pass('actorProbes');
       const actorProbePerf = PerfProfiler?.begin('render: actor occlusion probes');
       window.ActorRenderOcclusion?.probeAfterBase?.(); // Same visibility checks even with all shell outlines disabled.
