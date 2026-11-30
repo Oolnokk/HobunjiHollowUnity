@@ -270,6 +270,7 @@
     mountedWindupMultiplier = 0;
     mountedWindupSpentFraction = 0;
     ridingDebug.coasting = false; // A newly summoned mount must never inherit the previous rider's momentum diagnostic.
+    ridingDebug.lastVault = null; // Diagnostics belong to the current summoned mount.
     mountedOrbitTarget = null;
     mountedOrbitRadiusPx = 0;
     mountedOrbitScanS = 0;
@@ -684,8 +685,7 @@
     if (!mountRideEntity) { mountRideState = 'none'; refreshMountWheatHud(); return; }
     // Dismounting while a low-rock jump is still active must not leave the mount
     // permanently in an airborne hop or carry its visual lift into rush-out.
-    mountRideEntity._mountHop = null;
-    mountRideEntity._banditLungeHopCurrent = 0;
+    clearMountHop(mountRideEntity, true);
     mountRideState = 'dismountingDown';
     refreshMountWheatHud(); // Hide the mounted-only wheat override immediately, not one frame after the dismount starts.
     mountTransitionT = 0;
@@ -783,7 +783,7 @@
   function releaseProneMountedPair(m) {
     if (!m || !['mounted', 'mountingUp', 'climbLeap'].includes(mountRideState) || !(m.prone || deps.player.prone)) return false;
     m._climbLeap?.lock?.release?.();
-    m._mountHop = null; m._banditLungeHopCurrent = 0;
+    clearMountHop(m, true);
     window.GroundObstacleAvoidance?.reset('mounted');
     window.WorldActionInputClaims?.clearClaims?.('mount-riding');
     mountActionsClaimed = false;
@@ -807,7 +807,7 @@
     if (mountRideState === 'none') return;
     const m = mountRideEntity;
     if (!m || m.health <= 0) {
-      if (m) { m._mountHop = null; m._banditLungeHopCurrent = 0; m._climbLeap?.lock?.release?.(); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
+      if (m) { clearMountHop(m, m.areaId === deps.getCurrentArea()); m._climbLeap?.lock?.release?.(); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
       mountRideState = 'none'; mountRideEntity = null;
       return;
     }
@@ -1060,7 +1060,7 @@
     m.areaRows = deps.getActiveRows();
     m.areaId = deps.getCurrentArea();
     m.x = deps.player.x; m.y = deps.player.y;
-    m._mountHop = null; m._banditLungeHopCurrent = 0; // Area transitions cancel any in-flight wilderness hop before reseating the rider.
+    clearMountHop(m, false); // Area transitions cancel flight without restoring coordinates in the old map.
     mountRockScanS = 0;
     m.vx = 0; m.vy = 0;
     window.AudioSystem?.resetCreatureGait?.(m);
@@ -1140,7 +1140,10 @@
 
   function vaultGroundAt(x, y, maxY = Infinity) {
     const support = window.PlayerJump?.groundSupportYAt; // Reuse the same continuous terrain and raised-deck floor sampler as on-foot jumps.
-    if (support) return support(x / deps.TILE, y / deps.TILE, maxY);
+    if (support) {
+      const ground = support(x / deps.TILE, y / deps.TILE, maxY);
+      return Number.isFinite(ground) && ground <= maxY ? ground : null; // Base terrain itself may be higher than the query ceiling.
+    }
     const tile = deps.getActiveGrid()?.[Math.floor(y / deps.TILE)]?.[Math.floor(x / deps.TILE)]; // Standalone mount/editor fixtures lack PlayerJump.
     if (!tile || tile.incline || tile.mapBoundary || !deps.canPlayerOccupy(x, y)) return null;
     const floor = deps.tileSurfaceYInArea?.(tile, deps.getCurrentArea());
@@ -1233,6 +1236,21 @@
     return true;
   }
 
+  function clearMountHop(m, settle) {
+    const hop = m._mountHop; // Interrupted manual vaults must not strand the rider at an airborne height or inside a cliff.
+    if (hop?.manual && settle) {
+      let ground = vaultGroundAt(m.x, m.y, hop.feetY + VAULT_LAND_TOLERANCE);
+      if (!Number.isFinite(ground) || !vaultAirClear(m.x, m.y, ground)) {
+        m.x = hop.safeX; m.y = hop.safeY;
+        ground = hop.safeGroundY;
+      }
+      deps.player.x = m.x; deps.player.y = m.y;
+      if (Number.isFinite(ground)) deps.player.physicalFeetY = ground;
+    }
+    m._mountHop = null;
+    m._banditLungeHopCurrent = 0;
+  }
+
   function finishManualVault(m, hop, groundY) {
     deps.player.physicalFeetY = groundY; // A raised/lowered destination becomes the rider's real footing on landing.
     if (m.areaId === 'town') {
@@ -1268,9 +1286,9 @@
     for (let i = 1; i <= steps; i++) {
       const nextX = m.x + moveX / steps, nextY = m.y + moveY / steps;
       const feetY = fromY + (targetY - fromY) * i / steps;
-      const ground = vaultGroundAt(nextX, nextY, Math.max(fromY, feetY) + VAULT_LAND_TOLERANCE);
-      if (i > 0 && Number.isFinite(ground) && feetY <= ground + VAULT_LAND_TOLERANCE && (hop.falling || t >= 1)
-          && vaultAirClear(nextX, nextY, ground)) {
+      const landing = hop.falling || (t >= 1 && i === steps); // Only descending contact or the final committed sample may land.
+      const ground = landing ? vaultGroundAt(nextX, nextY, Math.max(fromY, feetY) + VAULT_LAND_TOLERANCE) : null;
+      if (Number.isFinite(ground) && feetY <= ground + VAULT_LAND_TOLERANCE && vaultAirClear(nextX, nextY, ground)) {
         m.x = nextX; m.y = nextY;
         finishManualVault(m, hop, ground);
         return motion;
@@ -1280,17 +1298,24 @@
         // A new obstacle may intercept the prevalidated path. Retain a real safe
         // footing rather than stranding the mount inside an incline or solid tile.
         const safe = vaultGroundAt(m.x, m.y, hop.feetY + VAULT_LAND_TOLERANCE);
-        if (!Number.isFinite(safe)) { m.x = hop.safeX; m.y = hop.safeY; }
+        if (!Number.isFinite(safe) || !vaultAirClear(m.x, m.y, safe)) { m.x = hop.safeX; m.y = hop.safeY; }
+        if (hop.falling) { // A second obstruction during descent cannot trap the mount in a perpetual falling state.
+          m.x = hop.safeX; m.y = hop.safeY;
+          finishManualVault(m, hop, hop.safeGroundY);
+          return motion;
+        }
         hop.falling = true; hop.fallSpeed = 0;
         break;
       }
       m.x = nextX; m.y = nextY; hop.feetY = feetY;
-      if (Number.isFinite(ground)) {
-        hop.safeX = m.x; hop.safeY = m.y; hop.safeGroundY = ground;
-      }
+    }
+    // Record an actually occupiable floor once per frame, rather than querying every airborne collision substep twice.
+    const safeGround = vaultGroundAt(m.x, m.y, hop.feetY + VAULT_LAND_TOLERANCE);
+    if (Number.isFinite(safeGround) && vaultAirClear(m.x, m.y, safeGround)) {
+      hop.safeX = m.x; hop.safeY = m.y; hop.safeGroundY = safeGround;
     }
     if (t >= 1 && !hop.falling) hop.falling = true; // Wind can change the floor beneath the original planned endpoint.
-    if (hop.falling && !Number.isFinite(vaultGroundAt(m.x, m.y, hop.feetY + VAULT_LAND_TOLERANCE))) {
+    if (hop.falling && !Number.isFinite(safeGround)) {
       m.x = hop.safeX; m.y = hop.safeY; // Fail closed at the last physically supported position if wind pushes the carrier over an unsupported edge.
     }
     m._banditLungeHopCurrent = Math.max(0, hop.feetY - hop.startGroundY); // Reuse creature presentation without adding the destination terrain height twice.
