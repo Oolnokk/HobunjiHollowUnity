@@ -3,7 +3,7 @@
 
 // Run the real riding and animal-vocalization modules without a browser.
 // This verifies that whistle audio, independent exertion pools, wheat charges,
-// input-driven travel, neutral coasting and physical small-rock crossings share the existing owners.
+// autonomous cruise, intentional braking and physical small-rock crossings share the existing owners.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -167,11 +167,19 @@ assert.equal(vitalHud.children[0].children.length, 6, 'mounted display preserves
 assert.deepEqual(Array.from(claims['mount-riding'].map(x => x.actionId)), ['dodge', 'jump']);
 const mount = win.Mounts.rideEntity;
 mount.x = player.x; mount.y = player.y;
-// Neutral reins at a standstill must neither propel the animal nor auto-hop.
-const idleX = mount.x, idleY = mount.y;
+// Boarding engages automatic cruise; explicit back brakes latch a stop.
+const idleX = mount.x;
+for (let i = 0; i < 12; i++) win.Mounts.updateMountedMovement(1 / 60);
+assert(win.Mounts.ridingDebug.cruise && win.Mounts.ridingDebug.speedPxS > 0, 'boarding engages hands-free propulsion');
+assert(mount.x > idleX, 'neutral cruising advances the mount');
+input.y = 1;
+for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1 / 60);
+input.y = 0;
+mount.x = player.x = idleX;
+const stoppedX0 = mount.x, stoppedY0 = mount.y;
 for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1 / 60);
 assert.equal(win.Mounts.ridingDebug.speedPxS, 0);
-assert.equal(mount.x, idleX); assert.equal(mount.y, idleY);
+assert.equal(mount.x, stoppedX0); assert.equal(mount.y, stoppedY0);
 input.x = 1; // Explicitly ask the mount to advance across the rock cluster.
 let autoHopSeen = false;
 let lifted = false;
@@ -704,24 +712,21 @@ input.x = 0; input.y = 0;
   assert(coastStart > 100);
   input.x = 0;
   mount.x = player.x = 20*T; mount.y = player.y = 10*T;
-  const coastHeading = win.Mounts.heading; // Neutral momentum must not authorize a pathfinding turn.
+  const cruiseHeading = win.Mounts.ridingDebug.cruiseHeadingDeg; // Detours never overwrite this requested bearing.
   const originalSteer = win.GroundObstacleAvoidance.steer, originalReset = win.GroundObstacleAvoidance.reset;
   let neutralSteerCalls = 0, neutralResetCalls = 0;
-  win.GroundObstacleAvoidance.steer = () => { neutralSteerCalls++; return { x: 0, y: -1 }; };
+  win.GroundObstacleAvoidance.steer = () => { neutralSteerCalls++; return { x: 1, y: -0.35 }; };
   win.GroundObstacleAvoidance.reset = () => { neutralResetCalls++; };
-  for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
-  assert.equal(win.Mounts.heading, coastHeading, 'released reins hold the last heading even if avoidance would turn');
-  assert.equal(neutralSteerCalls, 0, 'neutral coasting never invokes path steering');
-  assert.equal(neutralResetCalls, 1, 'releasing reins clears a cached detour exactly once');
-  assert.equal(win.Mounts.ridingDebug.steeringOwner, 'neutral');
+  for (let i = 0; i < 12; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(neutralSteerCalls > 0, 'released reins still invoke autonomous obstacle steering');
+  assert.equal(neutralResetCalls, 0, 'releasing reins preserves the existing detour');
+  assert.equal(win.Mounts.ridingDebug.cruiseHeadingDeg, cruiseHeading, 'avoidance does not overwrite requested heading');
+  assert.equal(win.Mounts.ridingDebug.steeringOwner, 'autonomous');
   win.GroundObstacleAvoidance.steer = originalSteer;
   win.GroundObstacleAvoidance.reset = originalReset;
-  assert(win.Mounts.ridingDebug.speedPxS < coastStart && win.Mounts.ridingDebug.speedPxS > coastStart*0.65, 'neutral reins coast gently instead of sustaining or abruptly stopping');
-  for (let i = 0; i < 360; i++) {
-    if (mount.x > 65*T) mount.x = player.x = 20*T;
-    win.Mounts.updateMountedMovement(1/60);
-  }
-  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'passive coast eventually comes to a complete stop');
+  for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(Math.abs(deps.angleDiff(win.Mounts.heading, cruiseHeading*Math.PI/180)) < .01, 'mount resumes the intended bearing when the path clears');
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - coastStart) < 1e-6, 'neutral reins sustain cruise');
   // A committed vault cannot be redirected, but braking in the air must drain
   // stored momentum so releasing before touchdown does not resume the gallop.
   input.x = 1; input.y = 0;
@@ -975,98 +980,54 @@ input.x = 0; input.y = 0;
   assert.equal(win.Mounts.ridingDebug.jumping,false);
   assert.equal(player.physicalFeetY,0);
   win.PlayerJump = terrain;
-  // Check the long neutral coast at several update rates in an open corridor.
-  function neutralCoast(fps) {
+  // Check sustained neutral cruise at several update rates.
+  function neutralCruise(fps) {
     input.x = 1; input.y = 0;
     mount.x = player.x = 20*T; mount.y = player.y = 10*T;
-    for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
+    for (let i = 0; i < 120; i++) win.Mounts.updateMountedMovement(1/60);
     const start = win.Mounts.ridingDebug.speedPxS;
     input.x = 0;
-    let secondSpeed = 0;
     for (let i = 0; i < 6*fps; i++) {
       if (mount.x > 65*T) mount.x = player.x = 20*T;
       win.Mounts.updateMountedMovement(1/fps);
-      if (i === fps-1) secondSpeed = win.Mounts.ridingDebug.speedPxS;
     }
-    assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'coasting reaches exactly zero at '+fps+' FPS');
-    return { start, secondSpeed };
+    assert(Math.abs(win.Mounts.ridingDebug.speedPxS-start)<1e-6, 'neutral cruise sustains speed at '+fps+' FPS');
+    return start;
   }
-  const coast60 = neutralCoast(60);
-  for (const fps of [30, 120]) {
-    const coast = neutralCoast(fps);
-    assert(Math.abs(coast.start-coast60.start)<1e-6 && Math.abs(coast.secondSpeed-coast60.secondSpeed)<1e-6, 'neutral coast speed is independent of frame rate');
-  }
+  const cruise60 = neutralCruise(60);
+  for (const fps of [30, 120]) assert(Math.abs(neutralCruise(fps)-cruise60)<1e-6);
 }
 
-// Shoulder-camera gameplay uses horse-relative reins, even when free-looking.
+// Shoulder-camera directional commands use camera aim, then release to independent cruise.
 {
   const oldShoulder = deps.isShoulderSurfMode, oldCamera = deps.cameraFacingAngleRad;
   deps.isShoulderSurfMode = () => true;
-  deps.cameraFacingAngleRad = () => win.Mounts.heading + Math.PI / 2; // Look broadside, not in the direction of travel.
+  deps.cameraFacingAngleRad = () => 0;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   input.x = 0; input.y = 1;
   for (let i = 0; i < 120; i++) win.Mounts.updateMountedMovement(1/60);
-  input.x = 1; input.y = 0;
-  const startX = mount.x, startY = mount.y, initialHeading = win.Mounts.heading;
+  input.y = -1;
+  for (let i = 0; i < 45; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(Math.abs(deps.angleDiff(win.Mounts.heading, 0)) < .01, 'forward command steers into camera bearing');
+  input.y = 0;
+  deps.cameraFacingAngleRad = () => -Math.PI/2;
   for (let i = 0; i < 12; i++) win.Mounts.updateMountedMovement(1/60);
-  assert.equal(mount.x, startX, 'side reins at rest do not strafe');
-  assert.equal(mount.y, startY, 'side reins at rest do not propel');
-  assert(deps.angleDiff(win.Mounts.heading, initialHeading) > 0.1, 'right reins turn the actual carrier heading');
-  input.x = 0; input.y = -1;
-  const forwardHeading = win.Mounts.heading;
-  for (let i = 0; i < 20; i++) win.Mounts.updateMountedMovement(1/60);
-  assert(Math.abs(deps.angleDiff(win.Mounts.heading, forwardHeading)) < 1e-8, 'looking sideways does not turn forward reins');
-  assert(win.Mounts.ridingDebug.speedPxS > 0, 'forward reins propel');
-  input.x = -1;
-  for (let i = 0; i < 12; i++) {
+  assert(Math.abs(deps.angleDiff(win.Mounts.heading, 0)) < .01, 'free-look alone does not redirect cruising');
+  input.y = -1;
+  for (let i = 0; i < 45; i++) {
     const x = mount.x, y = mount.y;
     win.Mounts.updateMountedMovement(1/60);
     const dx = mount.x - x, dy = mount.y - y;
-    if (Math.hypot(dx, dy) > 1e-6) assert(Math.abs(deps.angleDiff(Math.atan2(dy, dx), win.Mounts.heading)) < 1e-8, 'turning movement always follows the actual heading');
+    if (Math.hypot(dx,dy)>1e-6) assert(Math.abs(deps.angleDiff(Math.atan2(dy,dx),win.Mounts.heading))<1e-8,'mount never strafes while turning');
   }
-  assert(deps.angleDiff(win.Mounts.heading, forwardHeading) < -0.1, 'left reins steer continuously while traveling');
-  input.x = 0; input.y = 1;
+  assert(Math.abs(deps.angleDiff(win.Mounts.heading,-Math.PI/2))<.01,'new directional command steers into new camera bearing');
+  input.y = 1;
   for (let i = 0; i < 120; i++) win.Mounts.updateMountedMovement(1/60);
-  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back reins stop the mount');
+  assert.equal(win.Mounts.ridingDebug.speedPxS,0,'back reins stop the mount');
   input.y = 0;
   deps.isShoulderSurfMode = oldShoulder; deps.cameraFacingAngleRad = oldCamera;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
-}
-
-// Execute the actual camera synchronization function with simulated ride state,
-// manual yaw, sprite deadzones, wraparound and a scripted camera handoff.
-{
-  const source = read('docs/game.js');
-  const begin = source.indexOf('      let mountCameraEntity = null;');
-  const end = source.indexOf('      // Reused every frame by occlusionSafeCameraPosition', begin);
-  assert(begin >= 0 && end > begin);
-  const ride = { rideState: 'mounted', rideEntity: { pngRot: 0 }, heading: Math.PI - 0.1 };
-  const cameraCtx = vm.createContext({
-    window: { Mounts: ride }, activeCameraMode: 'shoulderSurf', SHOULDER_SURF_MODE: 'shoulderSurf',
-    characterViewMode: { enabled: false }, dialogueOpen: false, cutscenePreviewActive: false,
-    cameraAzimuthOffsetDeg: 0, _cachedPerspectiveTargetAt: 0,
-    cameraModeConfig: () => ({ azimuthDeg: 0 }),
-    wrapAzimuthDeg: d => ((d + 180) % 360 + 360) % 360 - 180,
-    angleDiff: deps.angleDiff,
-  });
-  vm.runInContext(source.slice(begin, end), cameraCtx);
-  const tick = () => vm.runInContext('syncMountedCameraHeading()', cameraCtx);
-  tick();
-  const mountedYaw = cameraCtx.cameraAzimuthOffsetDeg;
-  ride.rideEntity.pngRot += 1.5;
-  tick();
-  assert.equal(cameraCtx.cameraAzimuthOffsetDeg, mountedYaw, 'sprite deadzone does not rotate camera');
-  cameraCtx.cameraAzimuthOffsetDeg += 30; // Manual free-look offset.
-  ride.heading = -Math.PI + 0.1;
-  tick();
-  assert(Math.abs(cameraCtx.wrapAzimuthDeg(cameraCtx.cameraAzimuthOffsetDeg - mountedYaw - 30 + 0.2*180/Math.PI)) < 1e-8, 'carrier turn crosses the angle seam and retains manual yaw');
-  const beforeScript = cameraCtx.cameraAzimuthOffsetDeg;
-  cameraCtx.cutscenePreviewActive = true; ride.heading += 0.6; tick();
-  assert.equal(cameraCtx.cameraAzimuthOffsetDeg, beforeScript, 'scripted camera owns its own yaw');
-  cameraCtx.cutscenePreviewActive = false; tick();
-  assert.equal(cameraCtx.cameraAzimuthOffsetDeg, beforeScript, 'return from scripted camera rebases without catch-up turn');
-  ride.rideState = 'none'; tick(); ride.heading += 0.5; tick();
-  assert.equal(cameraCtx.cameraAzimuthOffsetDeg, beforeScript, 'dismount preserves the last world-facing view');
+  assert(!read('docs/game.js').includes('syncMountedCameraHeading'), 'mount movement must never drive camera orbit');
 }
 
 // Dismounting mid-jump releases visual hop state immediately, without losing the rider/mount transition.
