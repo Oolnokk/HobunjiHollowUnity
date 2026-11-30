@@ -8,7 +8,8 @@
   const STORAGE_KEY = 'hobunjiWorldPopupSettings.v1';
   const POPUP_FONT_FAMILY = "'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace"; // Used for popup measurement and canvas rendering.
   const TANKAN_FONT_FAMILY = "'TankanScript', 'KhymeryyanRomanLetters+Numbers', 'DM Mono', monospace"; // Used by the persistent Quick Attack condition callout.
-  const TANKAN_FONT_URL = 'assets/hud/tankanscript_rotated_flipped_horiz.otf'; // Existing HUD font used to render the vertical Hahai condition callout.
+  const TANKAN_FONT_URL = 'assets/hud/tankanscript_rotated_flipped_horiz.otf'; // Fallback path for the gameplay page and headless tests.
+  const tankanScriptSrc = typeof document !== 'undefined' ? document.currentScript?.src : ''; // Resolves the same font in nested authoring pages.
   const COMBAT_FLOAT_TEXT_SCALE = 0.65; // Used for damage/healing Float+ text, including the larger impact callout.
   const COMBAT_FLOAT_RADIUS_SCALE = 0.8; // Used for combat placement radius and spacing, independently of glyph size.
   const CENTERED_LIST_SCALE = 0.25; // Interaction, reward, and progression lists render at one quarter of their former world-space size.
@@ -43,6 +44,7 @@
   const POPUP_RENDER_ORDER = 1200; // Routes canvas meshes through the final world-popup overlay pass.
   const MAX_ICON_EFFECTS = 20; // Bounds live and loading icon effects in crowded scenes.
   let tankanFontPromise = null; // Used to load the existing Tankan OTF once before redrawing any persistent callout canvas.
+  let tankanFontState = 'idle'; // Used by the reward flush and mobile diagnostics to avoid baking a temporary fallback glyph.
 
   const clone = value => JSON.parse(JSON.stringify(value));
   const merge = (base, extra) => {
@@ -82,11 +84,17 @@
 
   function ensureTankanFont() {
     if (tankanFontPromise) return tankanFontPromise;
-    if (typeof FontFace !== 'function' || !document.fonts) return Promise.resolve(false);
-    tankanFontPromise = new FontFace('TankanScript', `url('${TANKAN_FONT_URL}')`, { weight: 'normal', style: 'normal' })
-      .load()
-      .then(font => { document.fonts.add(font); return true; })
-      .catch(() => false);
+    if (typeof FontFace !== 'function' || !document.fonts) {
+      tankanFontState = 'unsupported';
+      return (tankanFontPromise = Promise.resolve(false));
+    }
+    tankanFontState = 'loading';
+    const fontUrl = tankanScriptSrc && typeof URL === 'function'
+      ? new URL('../' + TANKAN_FONT_URL, tankanScriptSrc).href : TANKAN_FONT_URL; // Same authored font regardless of page depth.
+    tankanFontPromise = Promise.resolve()
+      .then(() => new FontFace('TankanScript', `url('${fontUrl}')`, { weight: 'normal', style: 'normal' }).load())
+      .then(font => { document.fonts.add(font); tankanFontState = 'loaded'; return true; })
+      .catch(() => { tankanFontState = 'error'; return false; });
     return tankanFontPromise;
   }
 
@@ -276,28 +284,64 @@
       limits: { materials: ICON_MATERIAL_POOL_MAX, geometries: ICON_GEOMETRY_POOL_MAX, textures: ICON_TEXTURE_CACHE_MAX } } : null;
   }
 
+  function popupCurrencyRuns(value) {
+    const text = String(value ?? '');
+    if (!/\d[ \t]*g\b/.test(text)) return null;
+    if (window.HobunjiCurrencyLore?.glyphRuns) return window.HobunjiCurrencyLore.glyphRuns(text);
+    // The standalone popup authoring editor does not initialize the gameplay HUD.
+    // Match its run boundaries exactly, including the sign and punctuation.
+    let runs = null; // Allocated only for actual currency.
+    let offset = 0; // Start of the next Roman-font run.
+    for (const match of text.matchAll(/(?<![\w.,])\d[\d,]*(?:\.\d+)?[ \t]*g\b/g)) {
+      const glyphIndex = match.index + match[0].length - 1;
+      if (!runs) runs = [];
+      if (glyphIndex > offset) runs.push({ text: text.slice(offset, glyphIndex), currency: false });
+      runs.push({ text: 'g', currency: true });
+      offset = glyphIndex + 1;
+    }
+    if (runs && offset < text.length) runs.push({ text: text.slice(offset), currency: false });
+    return runs;
+  }
+
   function makePlane(text, kind, layout, color, bonusReward = false) {
     const THREE = state.deps.THREE;
     const size = layout.worldHeight * (bonusReward ? 116 / 92 : 1); // Preserve glyph size despite the extra halo padding.
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     const fontPx = 64;
-    ctx.font = `900 ${fontPx}px ${POPUP_FONT_FAMILY}`;
-    const width = Math.ceil(ctx.measureText(text).width + (bonusReward ? 52 : 28)); // Extra transparent padding prevents clipping the baked glow.
+    const romanFont = `900 ${fontPx}px ${POPUP_FONT_FAMILY}`; // Keeps numbers and words in the original popup font.
+    const currencyFont = `${fontPx}px ${TANKAN_FONT_FAMILY}`; // Only the ganang suffix uses TankanScript.
+    const runs = popupCurrencyRuns(text); // Mixed-font measurement occurs only on currency-bearing popups.
+    ctx.font = romanFont;
+    const textWidth = runs ? runs.reduce((total, run) => {
+      ctx.font = run.currency ? currencyFont : romanFont;
+      run.width = ctx.measureText(run.text).width;
+      return total + run.width;
+    }, 0) : ctx.measureText(text).width;
+    const width = Math.ceil(textWidth + (bonusReward ? 52 : 28)); // Extra transparent padding prevents clipping the baked glow.
     canvas.width = Math.max(64, width);
     canvas.height = bonusReward ? 116 : 92;
-    ctx.font = `900 ${fontPx}px ${POPUP_FONT_FAMILY}`;
+    ctx.font = romanFont;
     const leftAligned = layout.textAlign === 'left';
     const textX = leftAligned ? (bonusReward ? 26 : 14) : canvas.width / 2;
-    ctx.textAlign = leftAligned ? 'left' : 'center';
+    ctx.textAlign = leftAligned || runs ? 'left' : 'center';
+    const paint = method => { // Shares the measured positions for both the stroke and fill passes.
+      if (!runs) { ctx[method](text, textX, canvas.height / 2); return; }
+      let x = leftAligned ? textX : textX - textWidth / 2;
+      for (const run of runs) {
+        ctx.font = run.currency ? currencyFont : romanFont;
+        ctx[method](run.text, x, canvas.height / 2);
+        x += run.width;
+      }
+    };
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 9;
     ctx.strokeStyle = 'rgba(15,10,8,.9)';
-    ctx.strokeText(text, textX, canvas.height / 2);
+    paint('strokeText');
     ctx.fillStyle = color || state.settings.colors[kind] || '#fff';
     if (bonusReward) { ctx.shadowColor = '#ffcf58'; ctx.shadowBlur = 14; } // Baked once into the existing popup canvas; no render pass or animation.
-    ctx.fillText(text, textX, canvas.height / 2);
+    paint('fillText');
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.minFilter = THREE.LinearFilter;
@@ -746,16 +790,25 @@
     bonusRewardDepth++;
     try { return grant(); } finally { bonusRewardDepth--; }
   }
+  function flushRewards() {
+    // Canvas textures retain whichever font was available at rasterization.
+    // Only a batch containing currency waits for the already-started font load.
+    if ((tankanFontState === 'idle' || tankanFontState === 'loading') &&
+        state.pending.some(entry => popupCurrencyRuns(entry.text))) {
+      ensureTankanFont().then(flushRewards);
+      return;
+    }
+    state.flushQueued = false;
+    const batch = state.pending.splice(0).sort((a, b) => (PRIORITY[a.kind] ?? 99) - (PRIORITY[b.kind] ?? 99));
+    batch.forEach(spawn);
+  }
+
   function queueReward(kind, text, options = {}) {
     const bonusReward = (kind === 'loot' || kind === 'currency') && (options.bonusReward === true || bonusRewardDepth > 0); // Capture the flag before the existing microtask flush.
-    state.pending.push({ kind, text: String(text), root: options.root || state.deps?.playerRoot, scene: options.scene, modeOverride: options.mode, bonusReward });
+    state.pending.push({ kind, text: String(text), root: options.root || state.deps?.playerRoot, scene: options.scene || state.deps?.getActiveScene?.(), modeOverride: options.mode, bonusReward });
     if (state.flushQueued) return;
     state.flushQueued = true;
-    queueMicrotask(() => {
-      state.flushQueued = false;
-      const batch = state.pending.splice(0).sort((a, b) => (PRIORITY[a.kind] ?? 99) - (PRIORITY[b.kind] ?? 99));
-      batch.forEach(spawn);
-    });
+    queueMicrotask(flushRewards);
   }
 
   function showFamilyUsefulness(root, amount) {
@@ -1344,6 +1397,7 @@
     defaults: clone(DEFAULTS), storageKey: STORAGE_KEY,
     debugSnapshot: () => ({
       latestChange: 'Earned chest rewards have a baked gold text halo with the original row spacing; bonus metadata survives the reward readout handoff.',
+      currencyFontState: tankanFontState, // Reports unsupported or failed font loads instead of silently hiding fallback use.
       activeBonusRewards: state.active.filter(event => event.bonusReward).map(event => event.text), // Inspect actual glowing world rows from mobile diagnostics.
       combatFloatTextScale: COMBAT_FLOAT_TEXT_SCALE,
       combatFloatRadiusScale: COMBAT_FLOAT_RADIUS_SCALE,

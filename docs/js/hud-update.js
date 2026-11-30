@@ -31,6 +31,7 @@
     digHookInstalled: false,
     textObserverInstalled: false,
     textRewriteCount: 0,
+    currencyGlyphCount: 0, // Counts newly styled numeric currency suffixes for mobile diagnostics.
     lastTextRewrite: null,
     lastDig: null,
   };
@@ -63,23 +64,70 @@
     return text;
   }
 
+  // Only amount suffixes are currency; never replace the g in ordinary words.
+  function currencyGlyphRuns(value) {
+    const text = String(value ?? '');
+    const pattern = /(?<![\w.,])\d[\d,]*(?:\.\d+)?[ \t]*g\b/g; // Finds compact or spaced ganang amounts, including signed amounts.
+    let offset = 0; // Tracks the start of the next Roman-font run.
+    let runs = null; // Allocated only when a currency suffix actually occurs.
+    for (const match of text.matchAll(pattern)) {
+      const glyphIndex = match.index + match[0].length - 1;
+      if (!runs) runs = [];
+      if (glyphIndex > offset) runs.push({ text: text.slice(offset, glyphIndex), currency: false });
+      runs.push({ text: 'g', currency: true });
+      offset = glyphIndex + 1;
+    }
+    if (runs && offset < text.length) runs.push({ text: text.slice(offset), currency: false });
+    return runs;
+  }
+
+  function installCurrencyGlyphStyle() {
+    if (!document.head?.appendChild || !document.createElement || document.getElementById?.('ganangCurrencyGlyphStyle')) return;
+    const style = document.createElement('style'); // Shared style for generated suffixes and existing shop/wallet suffix hosts.
+    style.id = 'ganangCurrencyGlyphStyle';
+    style.textContent = '@font-face{font-family:GanangCurrencyGlyph;src:url("assets/hud/tankanscript_rotated_flipped_horiz.otf") format("opentype");font-display:swap;unicode-range:U+0067}.ganang-currency-glyph,.wallet-unit,.sb-gold-suffix,.inv-wallet-suffix{font-family:GanangCurrencyGlyph,"KhymeryyanRomanLetters+Numbers",monospace!important;text-transform:none!important}';
+    document.head.appendChild(style);
+  }
+
   function rewriteCurrencyTextNode(node) {
     if (!node || node.nodeType !== 3 || typeof node.nodeValue !== 'string') return false;
     const before = node.nodeValue; // Used to preserve physical-metal wording whenever no currency-specific pattern matches.
-    if (!/gold/i.test(before)) return false; // Every translation requires "gold"; skip the regex pipeline for unrelated HUD text.
-    const after = formatCurrencyText(before); // Used to translate only unambiguous legacy money phrases into ganang.
-    if (after === before) return false;
-    node.nodeValue = after;
-    loreEconomyDebug.textRewriteCount++;
-    loreEconomyDebug.lastTextRewrite = { before, after, at: Date.now() };
+    if (!/gold|\d[ \t]*g\b/i.test(before)) return false;
+    const parent = node.parentElement; // Restricts presentation changes to ordinary rendered HTML text.
+    if (parent && (parent.isContentEditable ||
+        parent.closest?.('script,style,textarea,select,option,pre,code,.ganang-currency-glyph,.wallet-unit,.sb-gold-suffix,.inv-wallet-suffix'))) return false;
+    const after = /gold/i.test(before) ? formatCurrencyText(before) : before;
+    if (after !== before) {
+      node.nodeValue = after;
+      loreEconomyDebug.textRewriteCount++;
+      loreEconomyDebug.lastTextRewrite = { before, after, at: Date.now() };
+    }
+    // Preserve the legacy normalization of standalone text nodes, but only
+    // insert glyph markup into attached HTML text, never SVG or detached nodes.
+    if (!parent || parent.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+        !parent.replaceChild || !document.createDocumentFragment) return after !== before;
+    const runs = currencyGlyphRuns(after); // Preserve the exact textual value and wrap only the currency character.
+    if (!runs) return after !== before;
+    const fragment = document.createDocumentFragment();
+    for (const run of runs) {
+      if (!run.currency) {
+        fragment.appendChild(document.createTextNode(run.text));
+        continue;
+      }
+      const glyph = document.createElement('span');
+      glyph.className = 'ganang-currency-glyph';
+      glyph.textContent = run.text;
+      fragment.appendChild(glyph);
+      loreEconomyDebug.currencyGlyphCount++;
+    }
+    parent.replaceChild(fragment, node);
     return true;
   }
 
   function rewriteCurrencySubtree(root) {
-    if (!root) return 0;
-    // All translations need "gold". One native textContent read cheaply rejects
-    // irrelevant UI subtrees (especially damage numbers and combat HUD churn).
-    if (!/gold/i.test(root.textContent || '')) return 0;
+    if (!root || root.nodeType === 1 && root.matches?.('script,style,textarea,select,option,pre,code,.ganang-currency-glyph')) return 0;
+    // One native textContent read rejects unrelated HUD churn before traversing.
+    if (!/gold|\d[ \t]*g\b/i.test(root.textContent || '')) return 0;
     let changed = 0; // Counts rewritten text nodes for existing callers and diagnostics.
     const pendingNodes = [root]; // Traverses only once; the old recursion re-read textContent for every nested element, which could rescan descendants quadratically.
     while (pendingNodes.length) {
@@ -98,7 +146,8 @@
   function installCurrencyTextObserver() {
     if (currencyTextObserver) { loreEconomyDebug.textObserverInstalled = true; return true; }
     if (typeof MutationObserver !== 'function' || !document?.body) return false;
-    rewriteCurrencySubtree(document.body); // Normalizes any static or already-rendered currency copy before watching future menus/toasts/dialogue.
+    installCurrencyGlyphStyle();
+    rewriteCurrencySubtree(document.body); // Normalizes and styles existing currency copy before watching future menus/toasts/dialogue.
     currencyTextObserver = new MutationObserver(records => {
       for (const record of records || []) {
         if (record.type === 'characterData') rewriteCurrencyTextNode(record.target);
@@ -163,6 +212,7 @@
       kind: 'currency',
       suffix: 'g',
       formatText: formatCurrencyText,
+      glyphRuns: currencyGlyphRuns,
       rewriteSubtree: rewriteCurrencySubtree,
       installTextObserver: installCurrencyTextObserver,
     });
@@ -497,7 +547,7 @@
     formatCurrencyText,
     installCurrencyTextObserver,
     getDebug: () => ({ ...loreEconomyDebug, bronzeBarSellPrices: { ...loreEconomyDebug.bronzeBarSellPrices } }),
-    formatDebug: () => `Lore economy: Gold Ore ${loreEconomyDebug.goldOreSellPrice ?? '?'}g | Gold Bar ${loreEconomyDebug.goldBarSellPrice ?? '?'}g | dig hook ${loreEconomyDebug.digHookInstalled ? 'on' : 'off'} | text ${loreEconomyDebug.textObserverInstalled ? 'on' : 'off'} (${loreEconomyDebug.textRewriteCount}) | last dig ${loreEconomyDebug.lastDig ? JSON.stringify(loreEconomyDebug.lastDig) : 'none'}`,
+    formatDebug: () => `Lore economy: Gold Ore ${loreEconomyDebug.goldOreSellPrice ?? '?'}g | Gold Bar ${loreEconomyDebug.goldBarSellPrice ?? '?'}g | dig hook ${loreEconomyDebug.digHookInstalled ? 'on' : 'off'} | text ${loreEconomyDebug.textObserverInstalled ? 'on' : 'off'} (${loreEconomyDebug.textRewriteCount}; ${loreEconomyDebug.currencyGlyphCount} glyphs) | last dig ${loreEconomyDebug.lastDig ? JSON.stringify(loreEconomyDebug.lastDig) : 'none'}`,
   };
 
   window.HudUpdate = {
