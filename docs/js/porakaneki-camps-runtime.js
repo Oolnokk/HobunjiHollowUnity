@@ -36,6 +36,7 @@
   const NIGHT_HOME_RANGE=20, NIGHT_JOIN_RANGE=24, NIGHT_SEARCH_RANGE=14; // Bedtime planner distances, in tiles.
   const NIGHT_RETRY_MS=4000, NIGHT_SITE_CHECKS=12; // Site search throttle and candidate budget.
   let nextGlobalNightAttempt=0; // Spread expensive placement attempts across both tribes and all zones.
+  let nextNightRouteAt=0; // Global budget for the occasional blocked live hunter route search.
 
   let combatDeps = null; // Captured from BanditCombat.init; movement/scenes/terrain/tools/hostileObjects. Shared by every tribe.
   let schedulingDeps = null; // Captured from NpcScheduling.init; live named-chief walkers. Shared by every tribe.
@@ -1831,6 +1832,8 @@
     if(!(tile>0))return false;
     for(const player of players){
       if(!Number.isFinite(player?.x)||!Number.isFinite(player?.y))return false;
+      const px=player.x/tile,py=player.y/tile; // Never build over or immediately next to a player, even if an occluder intersects their sight origin.
+      if(px>=site.x-1&&px<=site.x+site.w+1&&py>=site.y-1&&py<=site.y+site.h+1)return false;
       for(let row=0;row<=site.h*2;row++)for(let col=0;col<=site.w*2;col++){
         if(row%2!==col%2&&row!==0&&col!==0&&row!==site.h*2&&col!==site.w*2)continue;
         const x=(site.x+col/2)*tile,y=(site.y+row/2)*tile;
@@ -1883,7 +1886,9 @@
       });
       if(!instance)continue;
       const camp=makeCamp(zoneState,instance,'overnight',0,instance.id,[]);
-      camp.nightView=view; // Own the exact reversible stamp view.
+      // This scratch view was never published to the terrain or used by another camp.
+      // Retain only the props and shared reservation, not a second entire tile grid.
+      camp.nightLayout=zoneState.layoutRef;
       camp.props=propsForInstance(view,instance);
       (zoneState.nightCamps||=[]).push(camp);
       try{if(currentArea()===zoneId)ensureCampMeshes(camp);}
@@ -1894,14 +1899,21 @@
     }
     return null; // No legal concealed site: walk home and retry later.
   }
-  function releaseNightCamp(camp){clearCampMeshes(camp);window.TemporaryLocales?.release?.(camp.nightView,camp.instance);}
+  function releaseNightCamp(camp){
+    clearCampMeshes(camp);
+    // The private stamp view was discarded; nothing in the source terrain was bulldozed.
+    window.WildernessObjectFootprints?.releaseTemporaryLocale?.(camp.nightLayout,camp.instance);
+    camp.nightLayout=null;
+  }
   function cleanupNightCamps(){
     for(const zoneState of state.zones.values()){
       const camps=zoneState.nightCamps||[];
       for(let i=camps.length-1;i>=0;i--){
         const camp=camps[i];
-        if(activeCamps(zoneState).some(home=>home.hunters.some(h=>!h.slain&&h.nightCamp===camp&&h.nightSheltered)))continue;
-        if(!nightSiteHidden(zoneState.zoneId,camp.instance.site))continue; // No visible pop-out at dawn.
+        if(activeCamps(zoneState).some(home=>home.hunters.some(h=>!h.slain&&!h.killCounted&&!(h.entity&&h.entity.health<=0)&&h.nightCamp===camp)))continue;
+        // A camp's own tent walls are not evidence that it is hidden. Wait until the zone is empty,
+        // which also avoids repeated multi-ray dawn cleanup in an occupied zone.
+        if(nightCampPlayers(zoneState.zoneId).length)continue;
         releaseNightCamp(camp);camps.splice(i,1);
       }
     }
@@ -1910,17 +1922,43 @@
     const tents=camp.props.filter(p=>p.type==='tent');
     if(!tents.length)return false;
     const tent=tents[hashSeed(hunter.id)%tents.length];
+    hunter.nightCamp=camp;
+    hunter.nightTent=makeNightTentPlan(tent);
+    hunter.nightRoute=null; // Destination changed; discard the previous navigation lease.
+    return true;
+  }
+  function makeNightTentPlan(tent){
     const center={col:tent.x+tent.w/2,row:tent.y+tent.h/2};
     const front=((Math.round(num(tent.rot,0)/90)%4)+4)%4;
     const [dx,dy]=[[0,tent.h/2+.65],[tent.w/2+.65,0],[0,-tent.h/2-.65],[-tent.w/2-.65,0]][front];
-    hunter.nightCamp=camp;
-    hunter.nightTent={center,approach:{col:center.col+dx,row:center.row+dy},inside:false}; // Open entrance, then interior.
-    return true;
+    return {center,approach:{col:center.col+dx,row:center.row+dy},inside:false}; // Open entrance, then interior.
   }
-  function nightTentTarget(hunter){
-    const tent=hunter.nightTent;
+  function nightTentTarget(hunter,tent=hunter.nightTent){
     if(!tent.inside&&Math.hypot(hunter.x-tent.approach.col,hunter.y-tent.approach.row)<.8)tent.inside=true;
     return tent.inside?tent.center:tent.approach;
+  }
+  // Feed a bounded, cached NPC grid route into the existing hostile return locomotion.
+  // The planner never moves live rigs itself. Clear approaches need no A* search.
+  function nightMovementTarget(hunter,goal){
+    const nav=window.NpcPathfinding;
+    if(!nav?.canNpcTraverse||!nav?.findNpcPath||!goal)return goal;
+    const zone=hunter.camp.zoneId, now=nowMs();
+    let route=hunter.nightRoute;
+    if(!route||route.goal!==goal){route=hunter.nightRoute={goal,points:null,index:0,retry:0,lastX:hunter.x,lastY:hunter.y,progressAt:now};}
+    if(Math.hypot(hunter.x-route.lastX,hunter.y-route.lastY)>.3){route.lastX=hunter.x;route.lastY=hunter.y;route.progressAt=now;}
+    if(route.points&&now-route.progressAt>2500){route.points=null;route.retry=0;route.progressAt=now;}
+    if(route.points){
+      while(route.index<route.points.length&&Math.hypot(hunter.x-route.points[route.index].col,hunter.y-route.points[route.index].row)<.65)route.index++;
+      if(route.index<route.points.length)return route.points[route.index];
+      return goal;
+    }
+    if(now<route.retry||now<nextNightRouteAt)return goal;
+    route.retry=now+3000; // Direct checks and failures are leased, not repeated at 5 Hz.
+    nextNightRouteAt=now+200;
+    if(nav.canNpcTraverse(zone,hunter.x,hunter.y,goal.col,goal.row))return goal;
+    const path=nav.findNpcPath(zone,hunter.x,hunter.y,Math.floor(goal.col),Math.floor(goal.row),{maxNodes:600,padding:5});
+    if(path?.length){route.points=path.map(p=>({col:p.col+.5,row:p.row+.5}));route.index=0;route.progressAt=now;return route.points[0];}
+    return goal; // Native movement still has a chance to take a ramp/drop; retry a failed route later.
   }
   function tryShelterNightHunter(hunter){
     const tent=hunter.nightTent;
@@ -1936,7 +1974,7 @@
   function wakeNightHunter(hunter){
     if(hunter.nightSheltered&&hunter.nightTent){hunter.x=hunter.nightTent.approach.col;hunter.y=hunter.nightTent.approach.row;}
     if(hunter.entity){hunter.entity._tribeSleepingInTent=false;hunter.nightSleepHealth=null;}
-    hunter.nightSheltered=false;hunter.nightCamp=null;hunter.nightTent=null;hunter.nightRetryAt=0;
+    hunter.nightSheltered=false;hunter.nightCamp=null;hunter.nightTent=null;hunter.homeNightTent=null;hunter.nightRoute=null;hunter.nightRetryAt=0;
     hunter.sleepDay=-1;hunter.sleepPoint=null;hunter.target=null;hunter.decisionT=0;hunter.activity='camp';
   }
 
@@ -1955,6 +1993,9 @@
         if(camp&&assignNightTent(hunter,camp))return nightTentTarget(hunter);
       }else hunter.nightRetryAt=now+250;
     }
+    if(hunter.homeNightTent)return nightTentTarget(hunter,hunter.homeNightTent);
+    const props=hunter.camp.props?.filter(p=>p.type==='tent'&&!p.destroyed); // Permanent camp occupants also approach the actual doorway, not a reserved-footprint fallback tile.
+    if(props?.length){hunter.homeNightTent=makeNightTentPlan(props[hashSeed(hunter.id)%props.length]);return nightTentTarget(hunter,hunter.homeNightTent);}
     if (hunter.sleepDay === gameDay() && hunter.sleepPoint) return hunter.sleepPoint;
     const tents = tentCenters(hunter.camp);
     const rng = seededRng(`${generationYear()}:${hunter.camp.id}:sleep:${gameDay()}:${hunter.index}`);
@@ -2233,6 +2274,7 @@
     if (sleeping) {
       // The combat gates above take precedence over tent entry.
       if(hunter.nightTent&&tryShelterNightHunter(hunter))return;
+      if(window.NpcPathfinding&&hunter.target)hunter.target=nightMovementTarget(hunter,hunter.target);
       makeNeutral(entity, hunter);
       maybeHunterGreeting(hunter);
       return;
@@ -2260,7 +2302,7 @@
       hunter.x = hunter.entity.x / combatDeps.TILE; hunter.y = hunter.entity.y / combatDeps.TILE;
       return; // Moving beyond the player's chunk must not retire, teleport or rematerialize a carried hunter.
     }
-    if(!sleeping&&(hunter.nightCamp||hunter.nightSheltered))wakeNightHunter(hunter);
+    if(!sleeping&&(hunter.nightCamp||hunter.nightSheltered||hunter.homeNightTent||hunter.nightRoute))wakeNightHunter(hunter);
     if(sleeping&&hunter.nightSheltered){retireDormantEntity(hunter);return;}
     if(hunter.entity?.areaId===hunter.camp.zoneId&&hunter.entity?.avatarRef?.group?.visible){hunter.x=hunter.entity.x/combatDeps.TILE;hunter.y=hunter.entity.y/combatDeps.TILE;}
     const observed = sharesPlayerChunk(hunter); // Shared distance/hysteresis gate for daytime and nighttime residents.
@@ -2286,6 +2328,7 @@
     for (const hunter of camp.hunters) {
       if (!hunter.slain || gameDay() - num(hunter.slainDay, 0) < days) continue;
       const spawn = randomCampPoint(camp);
+      wakeNightHunter(hunter);hunter.nightSleepHealth=null; // New resident must not inherit the deceased resident's shelter or health fraction.
       Object.assign(hunter, { slain: false, slainDay: null, activity: 'camp', target: null, x: spawn.col, y: spawn.row, decisionT: 0, lastHealth: null, combatGeneration: (hunter.combatGeneration || 0) + 1 }); // A genuinely new resident gets a new build seed.
     }
   }
@@ -2330,6 +2373,7 @@
   function slayHunter(hunter, reason = 'slain') {
     if (!hunter || hunter.slain || (hunter.entity && hunter.entity.health > 0 && detailedEntityActive(hunter))) return false;
     const party = huntingPartyFor(hunter); // A party below its minimum size disbands immediately when a member dies, even during coarse offscreen simulation.
+    wakeNightHunter(hunter);hunter.nightSleepHealth=null;
     hunter.slain = true;
     hunter.materializationLifeRevision = (hunter.materializationLifeRevision || 0) + 1; // Invalidate an in-flight avatar for the former resident, even after replacement.
     hunter.slainDay = gameDay();

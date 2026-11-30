@@ -145,13 +145,15 @@ let hidden=false,area='zone',rays=0,hiddenActors=0;
 const player={x:0,y:0},guest={x:10,y:10};
 const nightContext=vm.createContext({
   window:{ActorRegistry:{playersInArea:()=>[player,guest]},RangedWeapons:{hasTerrainLineOfSight:(observer)=>{rays++;return observer===guest&&!hidden;}}},
+  nowMs:()=>1000,nextNightRouteAt:0,
   currentArea:()=>area,combatDeps:{TILE:1,player,zoneScenes:new Map([['zone',{scene:{}}]])},
   hashSeed:()=>0,num:(v,f=0)=>Number.isFinite(Number(v))?Number(v):f,
   hideEntity:()=>{hiddenActors++;},
 });
-vm.runInContext(nightRuntime+'\nthis.hidden=nightSiteHidden;this.assign=assignNightTent;this.target=nightTentTarget;this.shelter=tryShelterNightHunter;this.wake=wakeNightHunter;',nightContext);
+vm.runInContext(nightRuntime+'\nthis.hidden=nightSiteHidden;this.assign=assignNightTent;this.target=nightTentTarget;this.route=nightMovementTarget;this.shelter=tryShelterNightHunter;this.wake=wakeNightHunter;',nightContext);
 assert.equal(nightContext.hidden('zone',{x:5,y:5,w:2,h:2}),false,'one guest seeing any sampled point blocks camp creation');
 hidden=true;rays=0;
+assert.equal(nightContext.hidden('zone',{x:9,y:9,w:2,h:2}),false,'a player inside the site blocks construction even with fully obstructed LOS');
 assert.equal(nightContext.hidden('zone',{x:5,y:5,w:2,h:2}),true,'both players must have obstructed sight');assert(rays>4);
 area='elsewhere';assert.equal(nightContext.hidden('zone',{x:5,y:5,w:2,h:2}),false,'remote occupied scene fails closed');
 const shelter={props:[{type:'tent',x:4,y:4,w:2,h:2,rot:0}]};
@@ -163,6 +165,14 @@ const inside=nightContext.target(sleeper);assert.equal(inside.col,5);assert.equa
 sleeper.x=inside.col;sleeper.y=inside.row;
 assert(nightContext.shelter(sleeper));assert.equal(sleeper.entity._tribeSleepingInTent,true);assert.equal(hiddenActors,1);
 nightContext.wake(sleeper);assert.equal(sleeper.entity._tribeSleepingInTent,false);assert.equal(sleeper.nightSheltered,false);assert.equal(sleeper.y,approach.row);
+// The actual route cache delegates only waypoints to native return movement.
+let routeSearches=0;
+nightContext.window.NpcPathfinding={canNpcTraverse:()=>false,findNpcPath:()=>{routeSearches++;return [{col:2,row:1},{col:3,row:1}];}};
+const walker={x:1,y:1,camp:{zoneId:'zone'}},goal={col:5,row:5};
+assert.equal(nightContext.route(walker,goal).col,2.5);
+walker.x=2.5;walker.y=1.5;
+assert.equal(nightContext.route(walker,goal).col,3.5,'advance waypoint without rebuilding route');
+assert.equal(routeSearches,1,'same route is cached between planner updates');
 const localeContext=vm.createContext({window:{},Date,Math});
 vm.runInContext(fs.readFileSync('docs/js/temporary-locales.js','utf8'),localeContext);
 const temporary=localeContext.window.TemporaryLocales;
