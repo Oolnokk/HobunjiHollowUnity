@@ -240,3 +240,41 @@ assert.equal(scene.children.filter(node => node.name === 'world_rain_planes').le
   'repeated init must not duplicate the weather scene root');
 assert.equal(rain.getDebugState().repeatedInitCount, 1);
 console.log('Rain and blizzard plane performance regression checks passed.');
+
+// Use the actual monthly clock and the actual renderer together in settlements.
+let shiftHour = 0; // Civil time can jump across storm and melt boundaries.
+calendar.day = 28;
+calendar.isRaining = false;
+calendar.rainStrength = 0;
+window.WeatherFX = { getProjection: () => ({ calendar }) };
+window.CalendarSystem = { getHour: () => shiftHour };
+vm.runInNewContext(fs.readFileSync('docs/js/tothal-blizzard.js','utf8'), { window });
+for (const settlement of ['town', 'farm']) {
+  calendar.day = 28; shiftHour = 0;
+  area = settlement; outdoor = true;
+  rain.update(1 / 60);
+  assert.equal(rain.getDebugState().activeContent, 'blizzard', settlement);
+  assert.equal(rain.getDebugState().strength, 6);
+  assert.ok(rain.getDebugState().layerCount > 0);
+  assert.ok(group.children.every(mesh => mesh.material.map.image.width === 640));
+  assert.equal(rain.getDebugState().precipitationTextureCount, 4);
+  assert.equal(geometryCreations, 1);
+  assert.equal(calendar.isRaining, false);
+  assert.equal(calendar.rainStrength, 0);
+  outdoor = false; area = 'map_i_farmhouse';
+  rain.update(1 / 60);
+  assert.equal(rain.getDebugState().layerCount, 0, 'interior remains dry');
+  outdoor = true; area = settlement;
+  rain.update(1 / 60);
+  assert.equal(rain.getDebugState().activeContent, 'blizzard');
+  calendar.day = 29; shiftHour = 6;
+  rain.update(1 / 60);
+  assert.equal(rain.getDebugState().layerCount, 0, 'snowfall ends at shift rollover');
+  assert.equal(window.TothalBlizzard.snowCoverageFor(settlement), 1, 'snow stays on the ground');
+  calendar.isRaining = true; calendar.rainStrength = 2;
+  rain.update(1 / 60);
+  assert.equal(rain.getDebugState().activeContent, 'rain', 'natural rain resumes independently');
+  assert.equal(group.children[0].material.map, rainTexture);
+  calendar.isRaining = false; calendar.rainStrength = 0;
+}
+console.log('Real Tothal clock drives settlement snowfall and pooled renderer transitions.');

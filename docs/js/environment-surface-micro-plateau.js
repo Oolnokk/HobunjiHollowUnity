@@ -91,6 +91,11 @@
     catch (_) { return null; }
   }
 
+  function currentMinCol(area) {
+    try { return Number(window.GridTileAccessors?.getActiveMinCol?.(area) || 0); }
+    catch (_) { return 0; }
+  }
+
   function currentCols() {
     try { return Number(window.GridTileAccessors?.getActiveCols?.() || 0); }
     catch (_) { return 0; }
@@ -141,7 +146,8 @@
   }
 
   function tileCovered(tile) {
-    const type = String(tile?.type || 'grass').toLowerCase();
+    if (!tile) return false; // Unpurchased portions of the expanded farm grid are sparse.
+    const type = String(tile.type || 'grass').toLowerCase();
     return LAND_TYPES.has(type) && !WATER_TYPES.has(type);
   }
 
@@ -277,8 +283,8 @@
   // height. The micro-plateau is then raised SURFACE_DEPTH above those
   // corners; cliff-side shaping never changes or borrows the base height.
   function tileSurfaceCorners(state, col, row) {
-    if (col < 0 || row < 0 || col >= state.cols || row >= state.rows) return null;
-    const cacheKey = row * state.cols + col;
+    if (col < state.minCol || row < 0 || col >= state.cols || row >= state.rows) return null;
+    const cacheKey = row * state.width + col - state.minCol;
     if (state.surfaceCache[cacheKey] !== undefined) return state.surfaceCache[cacheKey];
     const tile = state.grid?.[row]?.[col];
     if (!tileCovered(tile)) {
@@ -450,7 +456,7 @@
           exposed[side] = true;
           exposedEdges++;
         }
-        const tileIndex = row * state.cols + col; // Shared by camera heights and their depth mask.
+        const tileIndex = row * state.width + col - state.minCol; // Shared by camera heights and their depth mask.
         state.cameraHeights[tileIndex] = addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed,
           state.depthScale, lifted, state.cameraMasks, tileIndex);
         builtTiles++;
@@ -519,14 +525,15 @@
   // one connected pass so snow's texture reads as one continuous surface
   // instead of tiling once per render chunk (slush has no texture, so it
   // skips straight to the cheap planar UV).
-  function buildZoneSurface(scene, grid, cols, rows, mode) {
+  function buildZoneSurface(scene, grid, minCol, cols, rows, mode, farmBounds) {
     const started = now();
     const depth = depthForMode(mode); // Shared accumulation-step height for every tile in this zone build.
+    const width = cols - minCol; // Grid coordinates are signed; cols is the exclusive eastern bound.
     const state = {
-      grid, cols, rows, depth, depthScale: depth / SURFACE_DEPTH,
-      surfaceCache: new Array(cols * rows),
-      cameraHeights: new Array(cols * rows),
-      cameraMasks: mode === 'snow' ? new Uint16Array(cols * rows) : null,
+      grid, minCol, cols, width, rows, farmBounds, depth, depthScale: depth / SURFACE_DEPTH,
+      surfaceCache: new Array(width * rows),
+      cameraHeights: new Array(width * rows),
+      cameraMasks: mode === 'snow' ? new Uint16Array(width * rows) : null,
       depthBuffers: [],
     }; // Retains the snow buffers and original camera samples across depth changes.
     root = new window.THREE.Group();
@@ -547,7 +554,7 @@
     const lifted = mode === 'snow' ? [] : null; // Raised vertices in source index order, before UV mapping expands triangles.
     const chunkRanges = [];
     for (let row = 0; row < rows; row += CHUNK_TILES) {
-      for (let col = 0; col < cols; col += CHUNK_TILES) {
+      for (let col = minCol; col < cols; col += CHUNK_TILES) {
         const triStart = idx.length / 3;
         appendChunkGeometry(state, { col, row }, pos, idx, lifted);
         const triCount = idx.length / 3 - triStart;
@@ -635,7 +642,9 @@
       return;
     }
     const gridChanged = !!root && cameraSurfaceState?.grid !== currentGrid(); // A Tothal terrain regeneration may replace the grid without changing the scene identity.
-    if (scene !== activeScene || area !== activeArea || mode !== activeMode || gridChanged) resetForScene(scene, area, mode);
+    const farmBounds = area === 'farm' ? window.FarmExpansion?.bounds : undefined;
+    const farmExpanded = !!root && cameraSurfaceState?.farmBounds !== farmBounds; // In-place population may not replace the grid or change its outer extent.
+    if (scene !== activeScene || area !== activeArea || mode !== activeMode || gridChanged || farmExpanded) resetForScene(scene, area, mode);
     if (root) {
       if (mode === 'snow') {
         const depth = depthForMode(mode, area); // Snow depth changes independently of the terrain and UV topology.
@@ -652,9 +661,9 @@
       }
       return;
     }
-    const grid = currentGrid(), cols = currentCols(), rows = currentRows();
-    if (!grid || !cols || !rows) return;
-    buildZoneSurface(scene, grid, cols, rows, mode);
+    const grid = currentGrid(), minCol = currentMinCol(area), cols = currentCols(), rows = currentRows();
+    if (!grid || cols <= minCol || !rows) return;
+    buildZoneSurface(scene, grid, minCol, cols, rows, mode, farmBounds);
   }
 
   function forceRebuild() {
@@ -697,8 +706,8 @@
     if (!Number.isFinite(x) || !Number.isFinite(z) || !hasCameraSurface()) return null;
     const col = Math.floor(x), row = Math.floor(z); // Finds the built tile under the camera sample.
     const state = cameraSurfaceState; // Latest completed surface build, cleared on scene/season changes.
-    if (col < 0 || row < 0 || col >= state.cols || row >= state.rows) return null;
-    const tileIndex = row * state.cols + col; // Shared by the tile's height samples and depth mask.
+    if (col < state.minCol || row < 0 || col >= state.cols || row >= state.rows) return null;
+    const tileIndex = row * state.width + col - state.minCol; // Shared by the tile's height samples and depth mask.
     const heights = state.cameraHeights[tileIndex]; // Water and uncovered tiles have no camera surface.
     if (!heights) return null;
     const u = x - col, v = z - row; // Local coordinates in the tile's four-by-four vertex grid.
