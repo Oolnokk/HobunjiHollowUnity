@@ -3,8 +3,8 @@
   'use strict';
   if (window.SkeeriLivestockRegistration) return;
   const KIND = 'skeeri'; // Shared species key for livestock, breeding and Stable records.
-  const FERTILE_EGG = 'fertileSkeeriEgg'; // Collectible egg that becomes a domestic Skeeri.
-  const FARM_EGG = 'skeeriEgg'; // Ordinary unfertilized product from housed Skeeri.
+  const BABY_ITEM = 'fertileSkeeriEgg'; // Legacy saved inventory/genotype key; displayed and treated as a live Baby Skeeri.
+  const FARM_EGG = 'skeeriEgg'; // Legacy item only, retained so old bags do not lose inventory.
   const SPRITES = Object.freeze({
     flying: 'assets/creaturesprites/skeeri_planebent_flying.png',
     perched: 'assets/creaturesprites/skeeri_planebent_perched.png',
@@ -16,7 +16,7 @@
     ['indigo', '#56506b'], ['violet', '#6b536d'],
   ]); // Breedable coats drawn from the established three ruin tradition palettes.
   const memory = new Map(); // One clutch count per world, ruin seed and room within this session.
-  const debug = {registered:false, eggsCollected:0, clutchesExhausted:0, lastNest:null, lastError:null}; // Mobile-readable diagnostics.
+  const debug = {registered:false, babiesCollected:0, clutchesExhausted:0, lastNest:null, lastError:null}; // Mobile-readable diagnostics.
   let deps = null; // WildlifeSpawn's existing inventory, save, and HUD dependency seam.
   const validHex = value => /^#[0-9a-f]{6}$/i.test(String(value || ''));
   const validTheme = value => ['hronal', 'tothal', 'kanthic'].includes(value);
@@ -25,10 +25,10 @@
     const game = window.SCRATCHBONES_CONFIG?.game;
     if (!game) return false;
     const livestock = game.livestock || (game.livestock = {});
-    (livestock.itemKinds || (livestock.itemKinds = {}))[FERTILE_EGG] = KIND; // Item-to-animal mapping read by FarmAnimals.
+    (livestock.itemKinds || (livestock.itemKinds = {}))[BABY_ITEM] = KIND; // Item-to-animal mapping read by FarmAnimals.
     (livestock.animalWidths || (livestock.animalWidths = {}))[KIND] = .65; // Native small Skeeri width in barn pens.
     (livestock.diet || (livestock.diet = {}))[KIND] = 'predator'; // Same feed restrictions as Pingdort.
-    (livestock.resources || (livestock.resources = {}))[KIND] = {itemKey:FARM_EGG,cooldownDays:2}; // Same egg timer as Pingdort.
+    if(livestock.resources) delete livestock.resources[KIND]; // Live-bearing Skeeri never produce farm eggs.
     const genetics = game.creatureGenetics || (game.creatureGenetics = {});
     const palettes = genetics.palettes || (genetics.palettes = {});
     palettes[KIND] ||= COLORS.map(([id,hex]) => ({id,name:id,hex,weight:1})); // Existing genetics handles random coats and offspring.
@@ -52,17 +52,17 @@
       baseRecolorMinSaturationRatio:.4,baseShadeReferenceHex:'#9dc09c'}; // Farm/Nursery tint the green coat, not eye markers.
     const items = injected.ITEM_DEFS;
     if (items) {
-      items[FERTILE_EGG] = {...(items[FERTILE_EGG] || {}),label:'Fertile Skeeri Egg',
-        icon:'🥚',cat:'livestock',sellPrice:42,tags:['Livestock','Egg','Fertile','Skeeri'],
-        desc:'A hatchable egg from a hidden planebent Skeeri brood. Raise it on the farm or in your personal Stable.'};
-      items[FARM_EGG] = {...(items[FARM_EGG] || {}),label:'Skeeri Egg',
-        icon:'🥚',cat:'ingredient',sellPrice:8,tags:['Egg','Skeeri','Unfertilized'],
-        desc:'An ordinary edible egg laid by a housed Skeeri. Cannot hatch.'};
+      items[BABY_ITEM] = {...(items[BABY_ITEM] || {}),label:'Baby Skeeri',
+        icon:'🐾',cat:'livestock',sellPrice:42,tags:['Livestock','Baby','Skeeri'],
+        desc:'A live planebent Skeeri baby. Raise it on the farm or in your personal Stable.'};
+      items[FARM_EGG] = {...(items[FARM_EGG] || {}),label:'Legacy Skeeri Egg',
+        icon:'🥚',cat:'ingredient',sellPrice:8,tags:['Egg','Legacy'],
+        desc:'An obsolete inventory item retained for older saves. Skeeri no longer produce eggs.'};
     }
-    if (Array.isArray(injected.inventoryItems)) for (const key of [FERTILE_EGG,FARM_EGG])
+    if (Array.isArray(injected.inventoryItems)) for (const key of [BABY_ITEM,FARM_EGG])
       if (!injected.inventoryItems.some(item => item?.key === key))
-        injected.inventoryItems.push({key,icon:'🥚',
-          label:key===FERTILE_EGG?'FERTILE SKEERI EGG':'SKEERI EGG',max:99});
+        injected.inventoryItems.push({key,icon:key===BABY_ITEM?'🐾':'🥚',
+          label:key===BABY_ITEM?'BABY SKEERI':'LEGACY SKEERI EGG',max:99});
     debug.registered = true;
     return configureLivestock();
   }
@@ -76,11 +76,11 @@
     const world = String(window.__hobunjiPlayerProfile?.worldId || 'world');
     return 'skeeri:ruin-eggs:' + world + ':' + String(seed) + ':' + String(roomId);
   }
-  function remainingEggs({seed,roomId,count} = {}) {
+  function remainingBabies({seed,roomId,count} = {}) {
     const total = Math.max(0,Math.min(3,Math.floor(Number(count) || 0)));
     if (!roomId || !total) return 0;
     const key = nestKey(seed,roomId);
-    let saved = memory.has(key) ? memory.get(key) : null;
+    let saved = window.LivestockItemGenotypePersistence?.ruinBroodRemaining?.(key) ?? (memory.has(key) ? memory.get(key) : null);
     if (saved === null) {
       try {
         const raw = localStorage.getItem(key);
@@ -110,48 +110,47 @@
     if (validHex(donor.skeeriEyes)) child.skeeriEyes = donor.skeeriEyes;
     return child;
   }
-  function collectNestEgg({seed,roomId,count,theme,palette:broodPalette} = {}) {
-    const remaining = remainingEggs({seed,roomId,count});
-    if (!remaining) return {ok:false,remaining:0,message:'No fertile Skeeri eggs remain in this nest.'};
+  function collectNestBaby({seed,roomId,count,theme,palette:broodPalette} = {}) {
+    const remaining = remainingBabies({seed,roomId,count});
+    if (!remaining) return {ok:false,remaining:0,message:'No Skeeri babies remain in this nest.'};
     if (!deps?.inventory) {
       debug.lastError = 'Live Pack was not injected by either nest or wildlife initialization.';
       return {ok:false,remaining,message:'Inventory unavailable.'};
     }
     const bag = deps.inventory;
     const capacity = Math.max(1,Number(window.InventoryStacks?.MAX_TOTAL) || 99);
-    if ((Number(bag[FERTILE_EGG]) || 0) >= capacity)
-      return {ok:false,remaining,message:'No room for fertile Skeeri eggs.'};
+    if ((Number(bag[BABY_ITEM]) || 0) >= capacity)
+      return {ok:false,remaining,message:'No room for a Baby Skeeri.'};
     const genotype = window.CreatureGenetics?.makeDefaultGenotype?.(KIND);
     if (!genotype?.base) return {ok:false,remaining,message:'Skeeri genetics are not ready.'};
     const palette = (['body','pattern','eyes'].every(key=>validHex(broodPalette?.[key]))?broodPalette:null)
       || window.SkeeriRuins?.dungeonPalette?.(theme,seed)
       || window.SkeeriRuins?.paletteFor?.(theme,String(Number(seed)>>>0)+':dungeon-skeeri') || {}; // Match every wild size and the displayed hatchlings.
     if (validHex(palette.body)) genotype.base.color = palette.body;
-    genotype.sizeClass = 'small'; // Found eggs hatch small; breeding can produce companion-sized variants.
+    genotype.sizeClass = 'small'; // Found babies are small; breeding can produce companion-sized variants.
     genotype.skeeriTradition = validTheme(theme) ? theme : 'hronal';
     if (validHex(palette.pattern)) { genotype.secondary = { color: palette.pattern, copies: 2, inheritance: 'dominant' }; genotype.skeeriPattern = palette.pattern; }
     if (validHex(palette.eyes)) genotype.skeeriEyes = palette.eyes;
-    bag[FERTILE_EGG] = (Number(bag[FERTILE_EGG]) || 0) + 1;
     const next = remaining - 1;
-    const key = nestKey(seed,roomId);
-    memory.set(key,next);
-    try { localStorage.setItem(key,'n:'+next); } catch (error) { debug.lastError = String(error); }
-    window.FarmAnimals?.queueItemGenotype?.(FERTILE_EGG,genotype);
-    deps.saveMemberWorldData?.();
-    deps.refreshItemScroll?.();
-    deps.buildInventoryGrid?.();
-    deps.refreshActionBar?.();
+    const key = nestKey(seed,roomId); // Keep the existing per-world seed/room identity for old collected nests.
+    if(window.LivestockItemGenotypePersistence?.acquireNestItem?.(BABY_ITEM,genotype,bag,{
+      areaId:'map_i_dev_random_ruin',liveBirth:true,remaining:next,ruinBroodKey:key,
+    })!==true){
+      debug.lastError='Could not commit Baby Skeeri pickup.';
+      return {ok:false,remaining,message:'Could not save this baby. It remains in the nest.'};
+    }
+    memory.set(key,next); // The durable world record is authoritative; no separate clutch/inventory writes.
     debug.lastError = null;
-    debug.eggsCollected++;
+    debug.babiesCollected++;
     if (!next) debug.clutchesExhausted++;
     debug.lastNest = {world:window.__hobunjiPlayerProfile?.worldId || null,seed,roomId,remaining:next};
-    return {ok:true,remaining:next,message:'🥚 Took a fertile Skeeri egg.'};
+    return {ok:true,remaining:next,message:'🐾 Took a Baby Skeeri.'};
   }
 
   configureLivestock(); // Must run before game.js snapshots itemKinds, just like PingdortRegistration.
   window.SkeeriLivestockRegistration = Object.freeze({
-    KIND,FERTILE_EGG,FARM_EGG,SPRITES,configureLivestock,register,init,
-    remainingEggs,collectNestEgg,paletteForGenotype,inheritAppearance,
+    KIND,BABY_ITEM,FERTILE_EGG:BABY_ITEM,FARM_EGG,SPRITES,configureLivestock,register,init,
+    remainingBabies,collectNestBaby,paletteForGenotype,inheritAppearance,
     debugSnapshot:()=>({...debug,activeNests:memory.size}),
   });
 })();
