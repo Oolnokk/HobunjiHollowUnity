@@ -288,6 +288,13 @@ function assertPlasmSeams(t) {
     assert.ok(attr.count>=5*7*3,'Icicle meshes must contain several needles, batched in one mesh');
     const verts=attr.array;
     const triangles=verts.length/9;
+    // Each seven-triangle needle has a common top ring and tip. Signed volume about its top center must be positive.
+    for(let start=0;start<verts.length;start+=63){
+      const center=[0,0,0];for(let i=start;i<start+63;i+=9)for(let axis=0;axis<3;axis++)center[axis]+=verts[i+axis]/7;
+      let volume=0;
+      for(let i=start;i<start+63;i+=9){const a=verts.slice(i,i+3).map((v,j)=>v-center[j]),b=verts.slice(i+3,i+6).map((v,j)=>v-center[j]),d=verts.slice(i+6,i+9).map((v,j)=>v-center[j]);volume+=a[0]*(b[1]*d[2]-b[2]*d[1])+a[1]*(b[2]*d[0]-b[0]*d[2])+a[2]*(b[0]*d[1]-b[1]*d[0]);}
+      assert(volume>0,'Falling icicle must face outward');
+    }
     assert.ok(triangles>=35,'Each cluster contains at least five irregular cone needles');
   }
   const caps=[];
