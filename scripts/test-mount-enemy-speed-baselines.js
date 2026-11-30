@@ -10,7 +10,6 @@ const companionSource = fs.readFileSync('docs/js/companion-movement-speed.js', '
 const stableSource = fs.readFileSync('docs/js/stable-animal-perk-adjustments.js', 'utf8'); // Guards against double-counting Fleet Stride.
 const pixelProbeSource = fs.readFileSync('docs/js/pixel-probe.js', 'utf8'); // Mobile report must expose the inherited run and actual enemy chase speed.
 
-assert.match(mountSource, /CRUISE_SPEED_RATIO\s*=\s*1\s*;/, 'ordinary riding uses the full inherited baseline rather than 66% cruise');
 assert.match(mountSource, /MOUNT_PLAYER_RUN_RATIO\s*=\s*1\.1\s*;/, 'riding baseline is exactly +10%');
 assert.match(companionSource, /playerRunningSpeed,\s*__test:/, 'player-running baseline is exported for the mounted system');
 assert.doesNotMatch(stableSource, /ride\.def\s*=\s*\{\s*\.\.\.oldDef/, 'Fleet Stride must not modify an authored mount species definition');

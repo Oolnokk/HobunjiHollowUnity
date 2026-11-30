@@ -3,6 +3,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const vm = require('node:vm');
 
 const gameSource = fs.readFileSync('docs/game.js', 'utf8'); // Guards the rider pin call after ordinary player smoothing.
 const mountSource = fs.readFileSync('docs/js/mount-system.js', 'utf8'); // Guards steady-state carrier-authoritative positioning.
@@ -14,20 +15,38 @@ assert.match(gameSource,
 assert.match(gameSource,
   /const smoothedY = playerMesh\.position\.y \+ \(targetY - playerMesh\.position\.y\) \* _playerMeshSmoothY;[\s\S]{0,900}Mounts\?\.pinMountedRiderMesh\(playerMesh, mountSeatLift\);/,
   'the rider is pinned after its ordinary independent render lerp');
-assert.match(mountSource,
-  /mountRideState !== 'mounted'[\s\S]{0,2200}riderMesh\.position\.set\(carrierPosition\.x, targetY, carrierPosition\.z\);/,
-  'the mounted and climb-leap states both snap the rider to the final carrier mesh transform');
-assert.match(mountSource,
-  /const riderSeatOffsetY = \(Number\(seatLift\) \|\| 0\) - \(Number\(m\.groundLift \?\? m\.halfHeight\) \|\| 0\);/,
-  'the existing floor-relative saddle lift is converted to a carrier-center-relative rider offset');
+const start = mountSource.indexOf('  function pinMountedRiderMesh(');
+const end = mountSource.indexOf('  // Catch the mount up', start);
+assert(start >= 0 && end > start, 'extract the production rider pin');
+const player = {};
+const carrier = { avatarRef: { group: { position: { x: 4, y: 2, z: 6 } } }, groundLift: 0.5 };
+const mountRenderSync = {};
+const ctx = {
+  mountRideEntity: carrier, mountRideState: 'mounted', mountRenderSync, deps: { player },
+  window: { HobunjiAnimalSubtleElevation: { totalLiftAt: () => 0.25 } },
+};
+const pin = vm.runInNewContext('(' + mountSource.slice(start, end).trim() + ')', ctx);
+const pos = { x: -1, y: -1, z: -1, set(x,y,z) { Object.assign(this, {x,y,z}); } };
+const rider = { position: pos };
+const at = () => [pos.x, pos.y, pos.z];
+
+assert(pin(rider, 1.5));
+assert.deepEqual(at(), [4, 3.25, 6], 'mounted rider follows final carrier position, floor-relative saddle lift and one pending terrain lift');
+assert.equal(mountRenderSync.afterXzDriftTiles, 0);
+ctx.mountRideState = 'climbLeap';
+assert(pin(rider, 1.5));
+assert.deepEqual(at(), [4, 3.25, 6], 'climb leap retains the same saddle pin');
+carrier._mountedTownSurfaceActive = true;
+carrier._mountedTownSurfaceY = 1.75;
+assert(pin(rider, 1.5));
+assert.deepEqual(at(), [4, 3, 6], 'town deck is already physical, so pending terrain lift is not added');
+assert.equal(player.physicalFeetY, 1.75, 'dismount and jump inherit the actual deck elevation');
+ctx.mountRideState = 'none';
+assert.equal(pin(rider, 1.5), false);
+assert.equal(mountRenderSync.active, false);
 assert.match(mountSource,
   /get renderSync\(\) \{ return \{ \.\.\.mountRenderSync \}; \}/,
   'mount render synchronization exposes a read-only diagnostic snapshot');
-assert.match(mountSource,
-  /const laterAnimalLift = m\._mountedTownSurfaceActive \? 0[\s\S]{0,350}HobunjiAnimalSubtleElevation\?\.totalLiftAt/,
-  'rider mirrors only the pending non-town animal render lift, never the already physical bridge height');
-assert.match(mountSource, /deps\.player\.physicalFeetY = m\._mountedTownSurfaceY/,
-  'mounted rider feet are grounded on the same physical deck for later jump and dismount');
 assert.match(pixelProbeSource, /Mount render sync: pre-pin XZ drift=/,
   'Pixel Probe includes mobile-visible mounted rider drift diagnostics');
 

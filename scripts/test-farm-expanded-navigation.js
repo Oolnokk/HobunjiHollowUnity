@@ -38,14 +38,18 @@ mountedGrid[10][-18] = { surfaceY: 3 };
 mountedGrid[10][0] = { surfaceY: 0 };
 const moved = [];
 const scene = { add() {}, remove() {} };
-const returningMount = { avatarRef: { group: { position: { set: (...xyz) => moved.push(xyz) } } }, groundLift: 0.5 };
+const returningMount = { avatarRef: { group: { position: { set: (...xyz) => moved.push(xyz) } } }, groundLift: 0.5, _mountHop: { manual: true }, _mountVaultPitch: .4 };
 const relocation = { window, mountRockScanS: 0, mountFootstepDebug: {}, deps: { ...deps, scene,
   getCurrentArea: () => 'farm', getActiveScene: () => scene, getActiveGrid: () => mountedGrid,
   tileSurfaceYInArea: tile => tile.surfaceY } };
-vm.runInNewContext(between(mount, '  function relocateMountForAreaChange(', '  // The jump path') +
+vm.runInNewContext(between(mount, '  function removeMountVaultTilt(', '  function applyMountVaultTilt(') +
+  between(mount, '  function relocateMountForAreaChange(', '  // The jump path') +
   '\nthis.relocateMount = relocateMountForAreaChange;', relocation);
 relocation.relocateMount(returningMount);
 assert.deepEqual(moved[0], [-18, 3.5, 10], 'mount reseats at the western landing tile height');
+assert.equal(deps.player.physicalFeetY, 3, 'a vault crossing maps inherits the western tile physical height');
+assert.equal(returningMount._mountHop, null, 'relocation discards the previous map flight');
+assert.equal(returningMount._mountVaultPitch, 0, 'relocation resets the previous map vault pose');
 
 const cliff = read('docs/js/creature-cliff-climb.js');
 const g = [[]]; g[0][-1] = { elevTier: 0 }; g[0][-2] = { incline: true }; g[0][-3] = { elevTier: 1 };
