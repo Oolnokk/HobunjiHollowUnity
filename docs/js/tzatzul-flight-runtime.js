@@ -5,7 +5,7 @@
   if (window.TzatzulFlightRuntime) return;
 
   const ALLOWED_AREAS = new Set(['map_northern_cliffs', 'map_western_slope']); // Real cliff environments.
-  const HUNT_RANGE_TILES = 12; // A scouting hunter must approach this close before a body-first swoop.
+  const HUNT_RANGE_TILES = 12; // Local prey detection and body-first swoop range, not the entire hunting territory.
   const TERRITORY_TILES = 40; // Prey search stays within the home spire's territory.
   const SCOUT_RADIUS_TILES = 20; // Empty hunts sweep broad circuits instead of waiting on a perch.
   const NEST_STAY_HOURS = .5; // Successful deliveries keep the parent in its cave for thirty in-game minutes.
@@ -133,8 +133,8 @@
       && !other.onBranch && !other.onPerch && !other.tzatzulCapturedBy && !other._denHidden
       && !other._downed && other.state !== 'dying' && canCarry(other);
   }
-  function choosePrey(bird, rangeTiles = HUNT_RANGE_TILES) {
-    let target = null, best = tile() * rangeTiles;
+  function choosePrey(bird) {
+    let target = null, best = tile() * HUNT_RANGE_TILES;
     const roost = bird?._tzFlight?.roost || bird; // Do not chase indefinitely into neighboring territories.
     const player = deps.player;
     if (canAbductPlayer(bird) && player?.health > 0 && !player.tzatzulCapturedBy
@@ -370,17 +370,7 @@
     if (!state || state.captive || state.phase === 'in-nest') return false;
     const nearby = choosePrey(bird);
     if (nearby && swoop(bird, nearby)) return true;
-    const distant = choosePrey(bird, TERRITORY_TILES);
-    if (distant) {
-      const dx = distant.x - bird.x, dy = distant.y - bird.y;
-      const length = Math.max(1, Math.hypot(dx, dy));
-      const approach = Math.max(0, length - 7 * tile()); // Fly to a staging point above prey, then dive.
-      const position = scoutPosition(bird.areaId,
-        bird.x + dx / length * approach, bird.y + dy / length * approach); // Map boundaries constrain pursuit waypoints, too.
-      if (startLeg(bird, { ...position, worldY: Math.max(n(state.roost?.worldY), surface(position.x, position.y) + 5) }, 'search', distant)) {
-        stats.scouts++; return true;
-      }
-    }
+    // No prey in local detection range: scout independently of distant actor positions.
     const index = state.scoutIndex++; // Stable golden-angle circuits sample new hunting ground after each empty leg.
     const angle = index * 2.399963229728653; // Separates successive scouting spokes.
     const radius = SCOUT_RADIUS_TILES * (.65 + index % 3 * .2);
@@ -449,6 +439,7 @@
     state.segment.lastBody = bodyCenter(bird, state.segment); // Swept-body starting frame includes elevated roost height.
     state.elapsed = 0; state.phase = phase; state.target = target; state.struck = false;
     if (target?.health > 0) state.fallbackFoe = target; // Retain the foe across a return leg when the real landing perch vanishes.
+    else if (phase === 'search') state.fallbackFoe = null; // A fresh untargeted scout abandons the previous encounter.
     bird.tzatzulDivePitchRad = phase === 'swoop' ? Math.atan2(vertical, horizontal) : 0; // Rig pitches with the nose-first body on descent.
     bird.tzatzulFlightPose = 'flap';
     bird.state = 'idle'; // Avoid an additional ground-pathfinding owner for aerial movement.
@@ -510,9 +501,11 @@
   function orbitCombatFoe(bird) {
     const previous = bird._tzFlight?.fallbackFoe; // Last committed dive opponent remains the foe after the return leg.
     if (previous?.health > 0 && (!previous.areaId || previous.areaId === bird.areaId)
-      && !previous._denHidden && previous.state !== 'dying') return previous;
+      && !previous._denHidden && previous.state !== 'dying'
+      && (bird._tzNestMother || previous !== deps.player || (deps.getCurrentArea?.() === bird.areaId
+        && nestExit?.area !== bird.areaId && !previous.tzatzulCapturedBy))) return previous;
     return bird._tzNestMother ? (deps?.player?.health > 0 ? deps.player : null)
-      : choosePrey(bird, TERRITORY_TILES);
+      : choosePrey(bird);
   }
   function startCombatOrbit(bird, purpose = 'orbit', selectedFoe = null) {
     const state = bird?._tzFlight, orbit = window.FlyingCombatOrbit;
@@ -690,12 +683,13 @@
       } else if (!startCombatOrbit(bird)) mark(bird, 'lost roost; no combat foe to circle');
     }
   }
-  let lastArea = null; // Changed-zone detection disposes only old spire scene roots.
+  let lastArea = null; // Changed-zone detection refreshes scene roots and abandons previous player pursuit.
   function update(dt) {
     if (!deps?.hostileObjects) return;
     const step = Math.max(0, Math.min(.1, n(dt))); // Mobile tab resume cannot skip several seconds of flight.
     const area = deps.getCurrentArea?.();
     const stormShelter = !!window.TothalBlizzard?.isShelteringFor?.(area); // Exterior cliff birds shelter in their native cave throughout the storm.
+    const reenteredArea = lastArea !== null && area !== lastArea; // A frozen exterior pursuit must not resume against a newly arrived player.
     if (area !== lastArea) {
       nestExit = deps.player && ALLOWED_AREAS.has(area) && window.TzatzulNestInterior?.isNestMap?.(lastArea)
         ? { area, x: deps.player.x, y: deps.player.y } : null; // The native exit already restored the player's walkable exterior position.
@@ -715,6 +709,15 @@
       }
       const state = bird._tzFlight;
       if (!state) continue;
+      if (reenteredArea) {
+        if (state.fallbackFoe === deps.player) state.fallbackFoe = null;
+        if (state.target === deps.player && !state.captive) {
+          state.target = null; state.segment = null; state.phase = 'await-roost';
+          state.readyingReleaseArmed = false; state.readyingWarning = false; state.readyingActivity = null;
+          if (bird.onPerch && !bird.prone && !(bird.knockbackT > 0)) returnHome(bird);
+          continue; // Never advance a committed attack against the player's new entrance coordinates.
+        }
+      }
       if (state.phase === 'in-nest') {
         if (stormShelter) continue; // Suspend the normal 30-minute cave-stay deadline until 06:00.
         const now = clockHours(); // Thirty in-game minutes still elapse during a cave visit or clock skip.
