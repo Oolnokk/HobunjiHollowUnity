@@ -361,7 +361,7 @@
         block.userData.pushable=true;block.userData.broodStep=true;
         const blockId=rec.id+':brood-block-surface-'+index;
         const half=BROOD_BLOCK_SIZE*.5; // The live top follows the native slide; collision uses the same mesh dimensions.
-        DS?.registerSurface?.({id:blockId,scope:'ruin-brood-climb',priority:8,topY:floor+height,noClimb:true,
+        DS?.registerSurface?.({id:blockId,scope:'ruin-brood-climb',priority:8,topY:floor+height,noClimb:true,jumpStepBoost:1.22, // Standard .82 rise needs apex clearance in the discrete jump solver.
           bounds:()=>({minX:block.position.x-half,maxX:block.position.x+half,minZ:block.position.z-half,maxZ:block.position.z+half})});
         surfaces.push(blockId);
         const registered=root.DevRandomRuin?.registerLabPushBlock?.(block,.5)===true;
