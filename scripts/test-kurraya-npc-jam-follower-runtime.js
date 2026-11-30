@@ -33,6 +33,7 @@ function mixedPhase(quarter) {
 } // Predictable seam for the already-covered fixed mixed-meter helper, not a replacement for bridge methods.
 const context={
   state,nowMs:()=>clockMs,Date:{now:()=>epochMs},clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),
+  FRETTED_PLUCK_MODES:{'arp-forward-8':{division:2},'arp-forward-16':{division:4}}, // Used by the actual automatic-subdivision scheduler.
   stopRootPad:()=>{stoppedRootPads++;state.rootPadVoices=[];},
   stopSong:()=>{state.game.active=false;},
   updateHarmonyVisual:()=>visualRefreshes++,
@@ -56,6 +57,9 @@ const context={
 vm.runInNewContext(
   'let jamLeaderSync = null;\n' +
   section('  function activeClockBpm() {','  function harmonyElapsedMs() {') + '\n' +
+  section('  function pluckIntervalMs(mode) {','  async function playImmediateAutomaticMelody') + '\n' +
+  section('  function nextAutomaticSubdivisionAt(','  function armAutomaticPulseAt(') + '\n' +
+  'this.interval=pluckIntervalMs; this.nextSubdivision=nextAutomaticSubdivisionAt;\n' +
   'const bridge = {\n' +
   section('    jamLeaderSnapshot() {','    // Kept for standalone Music Lab preview compatibility') +
   section('    getState() {','  };\n\n  init();') +
@@ -76,6 +80,10 @@ assert.equal(state.tonicMidi,48,'player tonic follows the NPC without overwritin
 assert.equal(state.scaleName,'Pentatonic Minor','player note scale follows the NPC');
 assert.equal(state.kurrayaSongBodySteps[6],4,'NPC authored C chord is copied into the live follower');
 assert.equal(bridge.getState().bpm,120,'the public performance state advertises NPC tempo, not the old 104 BPM');
+assert.equal(context.interval('arp-forward-8'),250,'Auto Pick eighths follow the NPC BPM, not the solo 96 BPM');
+assert.equal(context.interval('arp-forward-16'),125,'sixteenths also follow the shared clock');
+state.pluckInputMode='arp-forward-8';
+assert.equal(context.nextSubdivision(clockMs+70),clockMs+250,'the next automatic pulse follows the NPC transport grid');
 assert.equal(bridge.getState().measureIndex,10,'the public measure index resolves the real NPC 3/4 song bar');
 assert.equal(bridge.getState().measurePhaseMs,0,'joining at an exact NPC bar starts on that bar beat');
 assert.equal(bridge.getState().measureDurationMs,1500,'a 3/4 bar at 120 quarter-BPM lasts 1500 ms');
@@ -96,6 +104,19 @@ assert.equal(state.tonicMidi,36,'the original solo tonic is restored');
 assert.equal(state.scaleName,'Major','the original solo note set is restored');
 assert.deepEqual(Array.from(state.kurrayaSongIntroSteps),baseIntro,'solo authored intro bars are restored');
 assert.equal(bridge.getState().bpm,96,'solo HUD reports the actual free-play harmony BPM, not the songbook BPM');
+assert.equal(context.interval('arp-forward-8'),312.5,'Auto Pick resumes the solo tempo after the NPC leaves');
+// Judgment must precede any awaited sampler startup in the three immediate input paths.
+for(const [start,end,judge] of [
+  ['  async function triggerNote(','  async function triggerArpeggioStrum(','evaluateGameHit('],
+  ['  async function playImmediateAutomaticMelody(','  async function playFrettedPluckPulse(','evaluateGameHit('],
+  ['      const gainAmount = clamp(0.62 + velocity','  async function triggerDualArpeggioNote(','evaluateArpeggioHit(']
+]) {
+  const source=section(start,end); // Rotation judgment is immediately before its gain setup; checked separately below.
+  if(judge==='evaluateArpeggioHit(') continue;
+  assert.ok(source.indexOf(judge)>=0 && source.indexOf(judge)<source.indexOf('await ensureAudio()'),'physical input is judged before sampler startup');
+}
+const rotation=section('    const index = clamp(Math.round(indexOverride), 0, 7);','  async function triggerDualArpeggioNote(');
+assert.ok(rotation.indexOf('evaluateArpeggioHit(index)')>=0 && rotation.indexOf('evaluateArpeggioHit(index)')<rotation.indexOf('await startSamplerVoice'),'rotation input is judged before sampler startup');
 assert.equal(visualRefreshes>=2,true,'jam start and stop refresh the harmony HUD');
 state.ambientOnly=true;state.game.active=true;
 state.game.songType='when-the-kininjis-bloom';
