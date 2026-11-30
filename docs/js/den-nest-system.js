@@ -18,7 +18,10 @@
   // uses. s_showInteractionRaycast/activeAction/actionHeldDown are `let`s
   // reassigned elsewhere but only ever read here, so plain getters suffice.
   let deps = null;
-  function init(injectedDeps) { deps = injectedDeps; }
+  function init(injectedDeps) {
+    deps = injectedDeps;
+    window.SkeeriLivestockRegistration?.init?.(injectedDeps); // The ordinary nest collector receives the live Pack and save/HUD callbacks.
+  }
 
   function _addPlayerToScene(toScene) {
     if (!toScene) return;
