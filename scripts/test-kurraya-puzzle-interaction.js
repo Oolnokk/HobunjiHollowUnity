@@ -107,6 +107,50 @@ function makeHost() {
 }
 
 (async()=>{
+  // Exercise the real selector release with the real music host. The menu callback
+  // is the only stub: each menu's concrete request is covered by its own UI test.
+  for (const [action,initialMode] of [['socialWheel','performance'],['toolSelect','puzzle']]) {
+    const handoff = makeHost(); // Independent controller/music ownership for each route.
+    const w = handoff.window;
+    let released = 0; // The selection lock must still be released after the music lock is acquired.
+    const acquire = w.CharacterActionLocks.acquire;
+    w.CharacterActionLocks.acquire = options => options.owner.startsWith('controller-selection:')
+      ? {release:()=>released++} : acquire(options);
+    w.ControllerInput.PRIORITY.selection = 20;
+    handoff.setControllerBindings({[action]:'Button5'});
+    const commit = selected => { if(selected) w.MusicMinigame.beginPlayerSession({initialMode}); };
+    w.SocialActionWheel = {open:()=>true,close:commit};
+    w.SharedSelectionArch = {openTool:noop,releaseSelection:()=>commit(true),close:noop};
+    vm.runInNewContext(read('docs/js/controller-selection-ui.js'),{window:w,performance:{now:()=>1000}});
+    const select = handoff.subscribers.get('controller-selection-ui'); // Actual shared-frame subscriber.
+    const frame = (down,now) => ({pad:{index:0,axes:[0,0,0,0]},now,pressed:new Set(down?['Button5']:[]),isDown:code=>down&&code==='Button5'});
+    select(frame(true,1000));
+    if(action==='toolSelect') select(frame(true,1400)); // Promote the pending tool press to the held arch.
+    assert.equal(w.ControllerInput.owner,action==='toolSelect'?'selection:tool':'selection:social');
+    select(frame(false,1500));
+    assert.equal(w.MusicMinigame.state.instrumentMode,initialMode);
+    assert.equal(w.ControllerInput.owner,'music-'+initialMode,'selector release must preserve the newly opened music owner');
+    assert.equal(w.ControllerInput.gameplaySuspended(),true);
+    assert.equal(released,1,'selector lock is released exactly once');
+    assert.equal(w.ControllerSelectionUI.active,false,'the selector no longer owns the gesture');
+    w.MusicMinigame.close();
+    assert.equal(w.ControllerInput.owner,'gameplay','closing music restores gameplay');
+  }
+
+  const directJam=makeHost(); // Opening Performance must not pause and recreate an already playing NPC.
+  directJam.setPerformers([{npcId:'foroji',name:'Foroji',area:'town',songId:'when-the-kininjis-bloom'}]);
+  directJam.window.MusicMinigame.tick(1.1);
+  directJam.setInstrument('flute');
+  assert.equal(directJam.window.MusicMinigame.beginPlayerSession({initialMode:'performance'}),true);
+  assert.equal(directJam.window.MusicMinigame.state.mode,'jam');
+  assert.equal(directJam.window.ControllerInput.owner,'music-performance');
+  assert.deepEqual(directJam.ambientCounts(),{created:1,removed:0},'opening Performance preserves independent NPC audio');
+  assert.equal(directJam.getPointerReleases(),0,'Performance never passes through Puzzle cursor handling');
+  directJam.frame.handlers.get('load')();
+  assert.equal(directJam.sync().count,1);
+  directJam.window.MusicMinigame.close();
+  assert.deepEqual(directJam.ambientCounts(),{created:1,removed:0});
+
   const loadingGame=makeHost(); // Note judging must not block on the iframe completing its first load.
   assert.equal(loadingGame.window.MusicMinigame.beginPlayerSession(),true);
   delete loadingGame.frame.contentWindow.HobunjiPuzzleInstrument.playNote;
@@ -116,6 +160,10 @@ function makeHost() {
   loadingGame.window.MusicMinigame.close();
 
   const game=makeHost();
+  game.window.Shattercasks = { heldBurdenInfo: () => ({ kind: 'familyBaby' }) };
+  assert.equal(game.window.MusicMinigame.beginPlayerSession(), false, 'music cannot take over the hands during toddler carry');
+  assert.equal(game.actions().instrumentLockCount, 0, 'a blocked start leaves gameplay controls alone');
+  game.window.Shattercasks = { heldBurdenInfo: () => null, backCarriedInfo: () => ({ kind: 'familyBaby' }) };
   assert.equal(game.window.MusicMinigame.beginPlayerSession(),true);
   assert.equal(game.window.MusicMinigame.state.instrumentMode,'puzzle');
   assert.equal(game.window.ControllerInput.owner,'music-puzzle','puzzle claims gameplay action inputs before the iframe loads');

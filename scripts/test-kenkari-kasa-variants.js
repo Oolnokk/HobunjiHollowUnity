@@ -45,7 +45,8 @@ for (const gender of ['male', 'female']) {
     const keys = Array.from(context.portraitVariantKeysForFighter({ speciesId, gender }, bowlOption)); // Prioritizes exact species+gender before the explicit fallback.
     assert.equal(keys.at(-1), fallback, speciesId + ' ' + gender + ' ends at its matching Kenkari fallback');
     const layers = Array.from(context.resolveOptionLayers(bowlOption, { speciesId, gender }));
-    assert(layers.some(layer => layer.url.includes('bowlkasa-front.png')), speciesId + ' ' + gender + ' can wear an un-authored Bowl-Kasa');
+    const expected = (bowlJson.speciesVariants[keys.find(key => bowlJson.speciesVariants[key])]?.parts?.head?.layers?.front?.image?.url || '').split('/').pop();
+    assert(expected && layers.some(layer => layer.url.includes(expected)), speciesId + ' ' + gender + ' resolves authored or fallback Bowl-Kasa art');
   }
   const legacyId = 'appearance::Kenkari_' + (gender === 'male' ? 'M' : 'F') + '::kenk_bowlkasa';
   assert(entries.some(entry => entry.id === legacyId && entry.legacyOnly === true),
@@ -71,10 +72,11 @@ for (const speciesId of ['kenkari', 'rakakoan']) {
 const future = JSON.parse(JSON.stringify(bowlJson)); // Simulates an artist providing a new species+gender image without adding a new shop item.
 future.speciesVariants['mao-ao_female'] = JSON.parse(JSON.stringify(future.speciesVariants.kenkari_female));
 future.speciesVariants['mao-ao_female'].parts.head.layers.front.image.url = './assets/cosmetics/clothes/hat/future-mao-f-bowl.png';
+delete future.speciesVariants['mao-ao_male']; // Simulate a missing exact variant despite newer authored artwork.
 const futureOption = context.portraitOptionFromJson(bowlEntry, future);
 assert(Array.from(context.resolveOptionLayers(futureOption, { speciesId: 'mao-ao', gender: 'female' })).some(layer => layer.url.includes('future-mao-f-bowl.png')),
   'future authored exact female species sprite supersedes the Kenkari fallback');
-assert(Array.from(context.resolveOptionLayers(futureOption, { speciesId: 'mao-ao', gender: 'male' })).some(layer => layer.url.includes('bowlkasa-front.png')),
+assert(Array.from(context.resolveOptionLayers(futureOption, { speciesId: 'mao-ao', gender: 'male' })).some(layer => layer.url.includes(future.speciesVariants.kenkari_male.parts.head.layers.front.image.url.split('/').pop())),
   'un-authored male species still falls back to Kenkari male');
 
 // Run the real NPC/player portrait adapter after explicit Gear equip, not just random generation.

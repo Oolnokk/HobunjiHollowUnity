@@ -60,6 +60,30 @@
     if (!on) trauma = 0;
   }
 
+  // ── Frame-time cap ─────────────────────────────────────────────────────
+  // gameLoop clamps each frame's dt so one hitch cannot teleport the simulation. At the default 40 ms the world runs in real time
+  // down to 25 fps and in slow motion below it (63% speed at 15.9 fps, 26% at 6.5 fps), while SimClock timers (combo windows,
+  // charge time, stamina windows) stay on the wall clock: below 25 fps movement/AI and those timers disagree about how long a
+  // second is. Raising the cap trades that for larger simulation steps (thin-target tunnelling, coarser AI) and cannot be judged
+  // without playing, so the default is unchanged and this is a per-device lever:
+  //   GameFeel.setMaxFrameDtMs(100)   // real-time simulation down to 10 fps; GameFeel.setMaxFrameDtMs(40) restores the default
+  // Stored as 'hobunjiMaxFrameDtMs'; accepted range 25-250 ms. See docs/architecture/aaa-architecture-comparison.md.
+  const MAX_DT_KEY = 'hobunjiMaxFrameDtMs';
+  const DEFAULT_MAX_FRAME_DT_MS = 40, MIN_MAX_FRAME_DT_MS = 25, MAX_MAX_FRAME_DT_MS = 250;
+  function clampMaxFrameDtMs(ms) {
+    const n = Number(ms);
+    return Number.isFinite(n) ? Math.min(MAX_MAX_FRAME_DT_MS, Math.max(MIN_MAX_FRAME_DT_MS, n)) : DEFAULT_MAX_FRAME_DT_MS;
+  }
+  let maxFrameDtS = DEFAULT_MAX_FRAME_DT_MS / 1000;
+  try { const stored = localStorage.getItem(MAX_DT_KEY); if (stored !== null) maxFrameDtS = clampMaxFrameDtMs(stored) / 1000; } catch (_) {}
+  function maxFrameDt() { return maxFrameDtS; } // Seconds; read by gameLoop once per frame.
+  function setMaxFrameDtMs(ms) {
+    const value = clampMaxFrameDtMs(ms);
+    maxFrameDtS = value / 1000;
+    try { if (value === DEFAULT_MAX_FRAME_DT_MS) localStorage.removeItem(MAX_DT_KEY); else localStorage.setItem(MAX_DT_KEY, String(value)); } catch (_) {}
+    return value;
+  }
+
   // ── Shake ──────────────────────────────────────────────────────────────
   function addTrauma(amount) {
     const a = Math.max(0, Number(amount) || 0);
@@ -524,7 +548,7 @@
   }
 
   window.GameFeel = Object.freeze({
-    init, frameDt, addTrauma, hitStop, playerHurt, puzzleSolved, mechanismMoved, solveChime, progressNote, blip, treasureFanfare, sinkAway, cancelSink,
+    init, frameDt, maxFrameDt, setMaxFrameDtMs, addTrauma, hitStop, playerHurt, puzzleSolved, mechanismMoved, solveChime, progressNote, blip, treasureFanfare, sinkAway, cancelSink,
     beginReveal, endReveal, isRevealing: () => !!reveal,
     shakeEnabled, setShakeEnabled,
     debugSnapshot: () => ({ ...debug, trauma, revealing: !!reveal, hitStopActive: performance.now() < hitStopUntil }),

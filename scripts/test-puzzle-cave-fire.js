@@ -45,6 +45,68 @@ for(let i=0;i<32;i++)assert.equal(fire.ignite({area,x:i*5,z:7,seconds:12}),true)
 assert(fire.debugSnapshot().count<=14,'mobile fire zones obey a strict object cap');
 fire.clear();
 assert.equal(fire.debugSnapshot().count,0,'the explicit cleanup path removes all cached patches');
+// Tile-specific water and exact square footprint regressions.
+assert(fire.ignite({area,x:5.5,z:7.5,y:0,square3x3:true,source:'adventuringTorch'}));
+assert.equal(fire.debugSnapshot().tileCount,9);
+assert(fire.isBurningTile({area,x:4,z:6,y:0}));
+assert(!fire.isBurningTile({area,x:3,z:6,y:0}));
+assert(!fire.extinguishTile({area,x:4,z:6,y:3}));
+assert(fire.extinguishTile({area,x:4,z:6,y:0}));
+assert.equal(fire.debugSnapshot().tileCount,8);
+assert(!fire.isBurningTile({area,x:4,z:6,y:0}));
+assert(fire.isBurningTile({area,x:5,z:6,y:0}));
+assert(fire.ignite({area,x:5.5,z:7.5,y:3,square3x3:true}));
+assert.equal(fire.debugSnapshot().tileCount,17);
+assert(fire.intersects(area,4.9,6.9,0,3),'exact tile lookup finds the upper floor');
+assert(!fire.intersects(area,4.9,6.9,0,0),'exact tile lookup does not revive an extinguished lower floor');
+assert(fire.intersects(area,4.9,6.9),'unspecified floor can find either story');
+assert(fire.intersects(area,3.9,6.5,.11,3),'nonzero range still measures the tile edge');
+assert(!fire.intersects(area,3.9,6.5,.09,3),'range smaller than edge distance does not intersect');
+assert(fire.extinguishTile({area,x:5,z:7,y:3}));
+assert(fire.isBurningTile({area,x:5,z:7,y:0}));
+fire.clear();
+
+// Compare the optimized exact and local queries to the former full-cell scan.
+for(const floor of [0,3]){
+  assert(fire.ignite({area,x:-2.5,z:-1.5,y:floor,radius:3.5}));
+}
+assert(fire.extinguishTile({area,x:-3,z:-2,y:0}));
+const cells=fire.debugSnapshot().zones.flatMap(zone=>zone.tiles);
+assert(cells.length>18,'large patches exercise the bounded-neighbor path');
+function referenceIntersects(x,z,radius,floorY){
+  return cells.some(cell=>{
+    if(Number.isFinite(floorY)&&Math.abs(cell.y-floorY)>.45)return false;
+    if(!radius)return Math.floor(x)===cell.x&&Math.floor(z)===cell.z;
+    const dx=Math.max(0,cell.x-x,x-cell.x-1),dz=Math.max(0,cell.z-z,z-cell.z-1);
+    return dx*dx+dz*dz<=radius*radius;
+  });
+}
+for(let x=-7;x<=2;x+=.25)for(let z=-6;z<=3;z+=.25)
+  for(const radius of [0,.16,.38,.5,.5001,2])for(const floorY of [null,0,.45,.451,3]){
+    assert.equal(fire.intersects(area,x,z,radius,floorY),referenceIntersects(x,z,radius,floorY),
+      'intersection parity '+[x,z,radius,floorY].join(','));
+  }
+fire.clear();
+
+// Both ignition orders must share damage without extending ordinary plasm cleansing.
+const overlapTile={area,x:5.5,z:7.5,y:0,radius:.3};
+const ordinary={...overlapTile,seconds:.6,source:'adventuringTorch'};
+const magical={...overlapTile,seconds:1.4,source:'lich-magic'};
+target.physicalFeetY=0;
+for(const pair of [[ordinary,magical],[magical,ordinary]]){
+  const start=burnCount;
+  for(const ignition of pair)assert(fire.ignite(ignition));
+  assert.equal(fire.debugSnapshot().tileCount,1,'overlapping fire owns one cell');
+  assert.equal(fire.plasmFireSources(area,null,null,64,0).length,1,'ordinary flame still cleanses plasm');
+  fire.update(.36);
+  assert.equal(burnCount,start+1,'one damage tick for overlapping ordinary and magical fire');
+  fire.update(.36);
+  assert.equal(burnCount,start+2,'magical fire keeps dealing damage after ordinary expiry');
+  assert.equal(fire.plasmFireSources(area,null,null,64,0).length,0,'cleansing stops at ordinary expiry');
+  assert(!fire.extinguishTile({...overlapTile,y:3}),'water on a different story must not extinguish the cell');
+  assert(fire.extinguishTile(overlapTile),'water can extinguish the remaining tile fire');
+}
+
 // Visual regression: the same authored campfire particle definition must drive a broad
 // flame-shattercask patch, not the old cone meshes and translucent cylinder.
 class Group {
@@ -69,10 +131,11 @@ window.AuthoredFurniture={
 fire.init({TILE:64,getCurrentArea:()=>area,getActiveScene:()=>scene,getSplashEntities:()=>[]});
 assert.equal(fire.ignite({area,x:5,z:7,radius:2.3,source:'flameShattercask'}),true);
 Promise.resolve().then(()=>{
-  assert.equal(particles,7,'area fire uses distributed authored campfire emitters instead of cone geometry');
+  assert.equal(particles,fire.debugSnapshot().tileCount,'each live tile owns one authored campfire emitter');
+  const tileCount=particles;
   fire.update(.016);
   assert.equal(fire.debugSnapshot().campfireTemplateReady,true,'mobile diagnostics identify the ready authored flame source');
   fire.clear();
-  assert.equal(disposals,7,'every fire patch particle renderer is disposed when the area is retired');
+  assert.equal(disposals,tileCount,'every fire tile particle renderer is disposed when the area is retired');
   console.log('PASS Puzzle Cave persistent ground fire: damage, sconce proximity, area ownership, campfire particles, real-time expiry, and mobile cap');
 });

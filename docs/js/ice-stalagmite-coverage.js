@@ -166,7 +166,10 @@
         const spread = j === 0 ? 0 : Math.sqrt(random()) * settings.radius * (1.0 + settings.iceCluster * .26);
         const height = (settings.iceHeightMin + random() * (settings.iceHeightMax - settings.iceHeightMin)) * (j ? .35 + random() * .48 : 1); // Satellites are shorter than the leader.
         const radius = settings.radius * (j ? .32 + random() * .48 : .67 + random() * .53); // Common base region ties clusters together.
-        appendSpike(T, positions, colors, anchors, random, origin.x + Math.cos(angle) * spread, origin.z + Math.sin(angle) * spread, height, radius, settings);
+        const x=origin.x+Math.cos(angle)*spread,z=origin.z+Math.sin(angle)*spread; // Default furniture remains unchanged; portrait growth projects each root back onto real opaque torso pixels.
+        const mapped=typeof settings.mapSpikeOrigin==='function'?settings.mapSpikeOrigin(x,z):null;
+        if(settings.mapSpikeOrigin&&!mapped)continue; // Mask exhausted: no floating or duplicate crystal roots.
+        appendSpike(T, positions, colors, anchors, random, mapped?.x??x,mapped?.z??z,height,Math.min(radius,mapped?.maxRadius??Infinity),settings);
         spikes++;
       }
     }
@@ -177,10 +180,11 @@
       geometry.userData.iceFullPositions = new Float32Array(positions); // Original authored crystal positions are the immutable lerp destinations.
       geometry.userData.iceGrowthAnchors = new Float32Array(anchors); // Each vertex retracts toward its own crystal's ground source.
       geometry.computeVertexNormals();
-      const material = new T.MeshStandardMaterial({ // Translucent, cold highlights with no external texture dependency.
-        vertexColors: true, color: 0xffffff, roughness: settings.iceRoughness, metalness: .02,
-        transparent: !isStone && settings.iceOpacity < 1, opacity: isStone ? 1 : settings.iceOpacity, depthWrite: true,
-        flatShading: true, side: T.DoubleSide
+      // Both ice and stone have baked facet and height shading in their vertex colors.
+      // The world darkness compositor owns lighting; stone remains fully opaque.
+      const material = new T.MeshBasicMaterial({
+        vertexColors: true, color: 0xffffff, transparent: !isStone && settings.iceOpacity < 1,
+        opacity: isStone ? 1 : settings.iceOpacity, depthWrite: true, side: T.DoubleSide
       });
       const mesh = new T.Mesh(geometry, material); // Rendering-only child never registers as a collision or surface target.
       mesh.name = isStone ? 'Faceted sharp cave stone' : 'Faceted ground ice';

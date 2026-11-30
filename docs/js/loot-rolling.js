@@ -197,7 +197,8 @@
     const masteryPool = masteryPoolForLoot(poolId, context); // Select the semantic source before ordinary pool inheritance obscures its identity.
     if (!pool) return masteryPool ? rollMasteryPool(masteryPool, { ...context, sourcePoolId: poolId }) : {}; // Preserve the original loot source for its authored mastery chance override.
     const world = _lootShopWorldState();
-    const eligible = window.ConditionRegistry.rollIndependentEligible(pool.entries || [], world);
+    const entries = pool.entries || [];
+    const eligible = window.ConditionRegistry.rollIndependentEligible(context.excludeTrinkets ? entries.filter(entry => !String(entry.itemKey || '').startsWith('trinket_')) : entries, world); // Ruin chests select their single equipment reward separately.
     const gained = {};
     for (const entry of eligible) {
       if (entry.kind === 'generator' && entry.generatorKey === 'harlyaoArtifact') {
@@ -221,7 +222,16 @@
       }
       if (qty > 0) gained[entry.itemKey] = (gained[entry.itemKey] || 0) + qty;
     }
-    if (masteryPool) Object.assign(gained, rollMasteryPool(masteryPool, { ...context, sourcePoolId: poolId })); // Lieutenants retain bandit-exclusive effects while using their own guaranteed chance.
+    if (masteryPool) {
+      const masteryContext = { ...context, sourcePoolId: poolId }; // Preserve source-specific chances and fortune for both mastery rolls.
+      let masteryDrops = rollMasteryPool(masteryPool, masteryContext);
+      if (poolId === 'caveSkeletonBody' && !Object.keys(masteryDrops).length) {
+        // Only Mao'ao catacomb grave goods get a second chance at the existing ghoul lessons.
+        // The buried lesson need not match the corpse's weapon; both sharp and blunt tablets are possible.
+        masteryDrops = rollMasteryPool('mastery_ghoul', { ...masteryContext, entity: null });
+      }
+      Object.assign(gained, masteryDrops); // At most one mastery item; ordinary grave goods and other sources remain unchanged.
+    }
     return gained;
   }
 

@@ -60,9 +60,9 @@
       flameAnchor.name='kanthic-sconce-fire';flameAnchor.position.set(0,.08,.69);group.add(flameAnchor);
       const effect=root.PersistentGroundFire?.attachCampfireFlame?.(flameAnchor,{scale:1.15,rateScale:.24});
       if(effect)flames.push(effect);
-      else addMesh(group,'sconce-flame-fallback',flameGeo,fire,0,.29,.69); // Authoring previews without the particle module still show a flame.
-      const source={x:0,y:0,z:0,anchor:group,story,floorY:grid.levelToY(story*o.spacing),
-        radius:tower?4.0:3.4,strength:tower?.48:.42,color:[255,121,41],active:true}; // Small, constantly lit guide pools; full illumination must be earned from braziers.
+      else addMesh(flameAnchor,'sconce-flame-fallback',flameGeo,fire,0,.21,0); // Authoring previews without the particle module still show a flame.
+      const source={x:0,y:0,z:0,anchor:group,flameAnchor,story,floorY:grid.levelToY(story*o.spacing),
+        radius:tower?1.05:0.85,strength:tower?.32:.26,color:[255,121,41],active:true}; // The shared Kanthic compositor uses flameAnchor for depth-tested emission and near-player light.
       lights.push(source);return group;
     }
     const wallNormals=[{side:'N',dx:0,dz:1},{side:'E',dx:-1,dz:0},
@@ -113,7 +113,7 @@
       const playerY=Number(getPlayerY?.());
       if(Number.isFinite(playerY))for(const [story,group] of floorRoots)group.visible=grid.levelToY(story*o.spacing)<=playerY+.8;
       for(const source of lights)if(source.anchor?.getWorldPosition){
-        source.anchor.getWorldPosition(worldPoint);
+        (source.flameAnchor||source.anchor).getWorldPosition(worldPoint);
         source.x=worldPoint.x;source.y=worldPoint.y;source.z=worldPoint.z;
       }
     };
@@ -242,7 +242,13 @@
     // Broad walls of the shaft and the puzzle wings: real flat faces (js/ruin-wall-faces.js), one mesh each in a group
     // flagged ruinFeatureWalls, engraved exactly like the older V50 rooms. Only those groups, never the plain strips or
     // climb markings beside them.
-    const featureGroups=[];rec.scene.traverse?.(node=>{if(node.userData?.ruinFeatureWalls===true)featureGroups.push(node);});
+    const featureGroups=[];rec.scene.traverse?.(node=>{
+      if(node.userData?.ruinFeatureWalls===true)featureGroups.push(node);
+      // Actual structural undersides only; a ceiling rail, rope mount or floor never enters this set.
+      if(ruin.theme==='kanthic'&&node.isMesh&&!node.isInstancedMesh&&/^(ruin-(?:room|wing-corridor|native-room)-ceiling-|ruin-corridor-ceiling$|shaft-hub-ledges$)/.test(node.name||'')){
+        node.userData.ruinCeilingPattern=true;featureGroups.push(node);
+      }
+    });
     const wallIds=[];
     for(const group of featureGroups){
       root.FurniturePatternSurfaces?.setRuinAwardTarget?.(group,ruin.localeRoot); // Broad wall groups are separate visual subtrees.

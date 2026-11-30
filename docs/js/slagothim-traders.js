@@ -1025,10 +1025,27 @@
     return spawnCaravan(day, nowHours);
   }
 
+  // Award abstract caravan members too; no walker needs to be materialized.
+  function awardBanditTentRapport(amount) {
+    const gain = Math.max(0, Number(amount) || 0); // Shared per-tent reward.
+    if (!gain) return;
+    if (!state.caravans.length) {
+      state.pendingTentRapport = (state.pendingTentRapport || 0) + gain;
+      return;
+    }
+    for (const caravan of state.caravans) {
+      for (const member of caravan.members) window.NpcRapport?.adjust?.(`slagothim_trader:${caravan.id}:${member.index}`, gain, 'bandit_tent_burned');
+    }
+  }
+
   function spawnCaravan(day = Math.floor((worldHours() ?? 24) / 24), nowHours = worldHours()) {
     if (!gridForArea(CLOUD_FOREST)) { state.lastReason = 'cloud forest not generated yet'; return null; }
     const caravan = createCaravan(day);
     state.caravans.push(caravan);
+    if (state.pendingTentRapport) {
+      awardBanditTentRapport(state.pendingTentRapport);
+      state.pendingTentRapport = 0;
+    }
     state.lastReason = `day ${day}: ${caravan.id} spawned (${caravan.destination || 'market only'})`;
     if (nowHours != null) announceArrival(caravan, nowHours);
     deps?.save?.();
@@ -1168,23 +1185,33 @@
           <div class="sh-price">${entry.price}g</div>
         </div>
         <button class="shop-buy-btn" type="button"${short ? ` disabled title="You need ${short}g more" style="opacity:.55"` : ''}>${short ? `Need ${short}g` : 'Buy'}</button>`;
-      row.querySelector('button').addEventListener('click', () => { buy(caravan.id, entry.id); });
+      window.ShopQuantity.attach(row.querySelector('button'), { maximum: () => purchaseLimit(entry),
+        price: entry.price, showControls: entry.kind === 'item' && entry.qty > 1,
+        unavailableLabel: () => num(deps.inventory.gold, 0) < entry.price ? `Need ${entry.price - num(deps.inventory.gold, 0)}g` : 'Unavailable',
+        purchase: quantity => buy(caravan.id, entry.id, quantity) });
       list.appendChild(row);
     }
   }
 
-  function buy(caravanId, entryId) {
+  function purchaseLimit(entry) {
+    return window.ShopQuantity.max(deps.inventory, { price: entry.price, limit: entry.kind === 'item' ? entry.qty : Math.min(1, entry.qty),
+      grants: entry.kind === 'item' ? { [entry.key]: 1 } : {} });
+  }
+
+  function buy(caravanId, entryId, quantity = 1) {
     const caravan = state.caravans.find(c => c.id === caravanId);
     const entry = caravan?.stock.find(e => e.id === entryId);
-    if (!caravan || !entry || entry.qty < 1 || !deps?.inventory) return { ok: false, reason: 'unavailable' };
+    if (!caravan || !entry || !['item', 'trinket', 'relic', 'clothing'].includes(entry.kind) || entry.qty < 1 || !deps?.inventory) return { ok: false, reason: 'unavailable' };
     const gold = num(deps.inventory.gold, 0);
-    if (gold < entry.price) { deps.showToast?.('Not enough ganang.', false); return { ok: false, reason: 'gold' }; }
-    let savedByClothingGrant = false; // The canonical Pack clothing grant writes the complete trade transaction once.
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > entry.qty || (entry.kind !== 'item' && quantity !== 1)) return { ok: false, reason: 'quantity' };
+    if (gold < entry.price * quantity) { deps.showToast?.('Not enough ganang.', false); return { ok: false, reason: 'gold' }; }
+    if (!window.ShopQuantity.valid(quantity, purchaseLimit(entry))) { deps.showToast?.('You cannot carry that many.', false); return { ok: false, reason: 'full' }; }
+    let savedByClothingGrant = false; // Pack grant owns the atomic member save.
     if (entry.kind === 'item') {
       const owned = num(deps.inventory[entry.key], 0);
       const maxTotal = num(window.InventoryStacks?.MAX_TOTAL, 9999); // Shared bag cap (js/inventory-stacks.js).
-      if (owned >= maxTotal) { deps.showToast?.('You cannot carry any more of that.', false); return { ok: false, reason: 'full' }; }
-      deps.inventory[entry.key] = owned + 1;
+      if (owned + quantity > maxTotal) { deps.showToast?.('You cannot carry any more of that.', false); return { ok: false, reason: 'full' }; }
+      deps.inventory[entry.key] = owned + quantity;
       if (entry.key.startsWith('cv_')) window.CropVarieties?.refreshBrushes?.(); // Imported seed becomes a farm-editor option immediately after buying.
     } else if (entry.kind === 'clothing') {
       // EquipmentPanel.grantPackClothing saves the member immediately, so stage the gold and quantity
@@ -1213,13 +1240,13 @@
       if (!window.HarlyaoRelics?.grantBoundRelic?.(entry.relic)) { deps.showToast?.('That blade is not available.', false); return { ok: false, reason: 'relic' }; }
     }
     if (!savedByClothingGrant) {
-      deps.inventory.gold = gold - entry.price;
-      entry.qty -= 1;
+      deps.inventory.gold = gold - entry.price * quantity;
+      entry.qty -= quantity;
     }
-    deps.showToast?.(`Bought ${entry.label} for ${entry.price}g.`, true);
+    deps.showToast?.(`Bought ${quantity}× ${entry.label} for ${entry.price * quantity}g.`, true);
     deps.buildInventoryGrid?.();
     deps.refreshActionBar?.();
-    if (!savedByClothingGrant) deps.save?.(); // The clothing grant already serialized stock and deducted money.
+    if (!savedByClothingGrant) deps.save?.();
     if (openCaravanId === caravanId) renderPanel();
     return { ok: true };
   }
@@ -1230,6 +1257,7 @@
       version: SAVE_VERSION,
       boneyShinjimi: window.BoneyShinjimiWilderness?.serialize?.() || null, // World-scoped moonlit encounter, saved with existing caravan record.
       lastRollDay: state.lastRollDay,
+      pendingTentRapport: state.pendingTentRapport || 0,
       seq: state.seq,
       caravans: state.caravans.map(caravan => ({
         id: caravan.id, day: caravan.day, legs: caravan.legs, destination: caravan.destination,
@@ -1244,6 +1272,7 @@
     state.caravans.forEach(release);
     state.caravans = [];
     state.lastRollDay = saved?.lastRollDay ?? null;
+    state.pendingTentRapport = Math.max(0, num(saved?.pendingTentRapport, 0));
     state.seq = Math.max(0, Math.floor(num(saved?.seq, 0)));
     for (const raw of (Array.isArray(saved?.caravans) ? saved.caravans : [])) {
       if (!Array.isArray(raw?.legs) || !raw.legs.length || !Array.isArray(raw.members)) continue;
@@ -1435,6 +1464,7 @@
     openTrade,
     closePanel,
     buy,
+    awardBanditTentRapport,
     spawnCaravan, // Dev/testing: force a caravan in at the southern road now.
     debugSnapshot,
     __test: Object.freeze({ setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, buildItinerary, createCaravan, rollMemberRoster, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),

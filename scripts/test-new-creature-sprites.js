@@ -69,12 +69,12 @@ assert.equal(render.genotypeSignature('grehlr', grehlrLegacyColor),
   'Changing only the obsolete beard dye does not make a distinct render cache key');
 const drenkirraSwapped = { base: { color: '#AABBCC' }, bodystripes: { color: '#334455', enabled: true, copies: 2 } }; // Swapped coat-color regression: body uses stripes pigment, stripes use base pigment.
 assert.equal(render.patternTintColor('drenkirra', 'bodystripes', drenkirraSwapped), drenkirraSwapped.base.color);
-assert.notEqual(render.genotypeSignature('drenkirra', drenkirraSwapped),
+assert.equal(render.genotypeSignature('drenkirra', drenkirraSwapped),
   render.genotypeSignature('drenkirra', { ...drenkirraSwapped, bodystripes: { ...drenkirraSwapped.bodystripes, color: '#DD8844' } }),
-  'Drenkirra cache signature must include the swapped body color, not only its stripe tint');
+  'Unused B pigment cannot invalidate a primary-only stripe composite');
 assert.notEqual(render.genotypeSignature('drenkirra', drenkirraSwapped),
   render.genotypeSignature('drenkirra', { ...drenkirraSwapped, bodystripes: { ...drenkirraSwapped.bodystripes, enabled: false } }),
-  'Disabling a swapped Drenkirra stripe also changes the rendered base color');
+  'Disabling Drenkirra stripes changes visible pattern expression');
 assert.match(read('docs/js/creature-genetics-render.js'), /paintRegionId = patternUsesBaseCoat \? 'base' : patternId/,
   'Color Pools paint on Grehlr beard must follow the base rather than a second independent dye');
 assert.deepEqual(Array.from(render.SPECIES.nelk.patterns), ['cape', 'brushtail', 'spectacles'],
@@ -220,6 +220,31 @@ for (const pose of ['idle', 'run1', 'run2']) {
   assert.equal(pixels.length, 750 * 562 * 4, 'Grehlr ' + pose + ' RGBA canvas');
 }
 
+// Detect an accidental run-frame interchange by comparing the actual painted regions.
+// Ignore faint antialiasing and black outlines; these thresholds allow normal edge noise.
+const grehlrMasks = JSON.parse(read('docs/config/creature-base-masks.json')).grehlr;
+for (const pose of ['run1', 'run2']) {
+  const body = rgbaPng('docs/assets/creaturesprites/grehlr_' + pose + '.png');
+  const mitts = rgbaPng('docs/assets/creaturesprites/patterns/grehlr_mitts_' + pose + '.png');
+  let paint = 0, covered = 0; // Counts meaningful mitt pigment against the matching opaque body.
+  for (let i = 0; i < mitts.length; i += 4) {
+    if (mitts[i + 3] <= 128 || mitts[i] + mitts[i+1] + mitts[i+2] < 60) continue;
+    paint++;
+    if (body[i + 3] > 128) covered++;
+  }
+  assert(paint > 0 && covered / paint >= 0.99, pose + ' mitts must match its body silhouette');
+  let maskPixels = 0, opaquePixels = 0; // Counts authored mask pixels against the same frame's alpha.
+  const runs = grehlrMasks[pose].runs;
+  for (let i = 0; i < runs.length; i += 2) {
+    for (let k = runs[i]; k < runs[i] + runs[i+1]; k++) {
+      maskPixels++;
+      if (body[k * 4 + 3] > 128) opaquePixels++;
+    }
+  }
+  assert.equal(maskPixels, grehlrMasks[pose].selectedPixels, pose + ' mask run count');
+  assert(maskPixels > 0 && opaquePixels / maskPixels >= 0.99, pose + ' fur mask must match its body silhouette');
+}
+
 const keyHsv = context.window.ColorFill.rgbToHsv(...render.hexToRgb(eyeKey.hex)); // Authored mint skin hue.
 const minSaturation = Math.max(0.04, keyHsv.s * eyeKey.minSaturationRatio); // Shared source-key selection rule.
 for (const pose of ['A','B','C','D']) {
@@ -271,6 +296,22 @@ assert.equal(typeof blink.getVisualState({}, 'gar-wolf', 0), 'boolean',
 genetics.init({ CREATURE_DB: { uumkaoii: { defaultSizeClass: 'large' },
   nelk: { defaultSizeClass: 'medium' }, nazgraku: { defaultSizeClass: 'large' } },
   clamp: (value, min, max) => Math.max(min, Math.min(max, value)) });
+// Shared colors are inherited once, independent of pattern visibility.
+for (const [kind, ids] of Object.entries(genetics.PATTERN_DEFS)) {
+  const a = genetics.makeDefaultGenotype(kind), b = genetics.makeDefaultGenotype(kind);
+  for (const genes of [a, b, genetics.crossOffspring(a, b, kind, 0), genetics.crossOffspring(a, b, kind, 1), genetics.makeRareGiftGenotype(kind, 3)]) {
+    assert(genes.base?.color && genes.secondary?.color, kind + ' has both body pigments');
+    for (const id of ids) {
+      const primary = (kind === 'grehlr' && id === 'beard') || (kind === 'drenkirra' && id === 'bodystripes');
+      assert.equal(genes[id].color, primary ? genes.base.color : genes.secondary.color, kind + ':' + id + ' shares its assigned body color');
+    }
+  }
+}
+const oldColors = { base: { color: '#112233' }, mitts: { color: '#445566', copies: 0, enabled: false }, spectacles: { color: '#778899', copies: 1, enabled: true } };
+const shared = genetics.normalizeLegacyGenotype('dabinggi-hound', oldColors);
+assert.equal(shared.secondary.color, '#445566', 'First pattern supplies B even when disabled');
+assert.equal(shared.spectacles.color, '#445566');
+assert.equal(oldColors.spectacles.color, '#778899', 'Read-time normalization never mutates source');
 const fresh = genetics.makeDefaultGenotype('uumkaoii');
 assert(fresh.base?.color);
 assert(fresh.shell?.color);

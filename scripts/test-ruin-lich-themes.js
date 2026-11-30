@@ -17,10 +17,15 @@ assert.match(ruinSource, /getRuntimeContext:\(\)=>ruin\?\{[^}]*floorSet:ruin\.fl
 assert.match(puzzlesSource, /state\?\.context\?\.theme !== 'hronal'\) return null/, 'Rope lava is Hronal-only');
 assert.match(fogSource, /tradition === 'kanthic' \? 1/, 'Kanthic rooms retain pure blackness');
 assert.match(fogSource, /ruinTradition === 'tothal'\) return/, 'Tothal lantern illumination is disabled');
-assert.match(fogSource, /ruinLanternScale = 1/, 'Kanthic lantern shares the normal feathered radius');
-assert.match(fogSource, /getKanthicLanternRadiusTiles:\(\)=>tuning\.lantern\.radiusTiles,/, 'Kanthic uses the ordinary full-radius lantern');
-assert.doesNotMatch(fogSource, /ctx\.clip\(/, 'No hard camera-centered lantern clipping circle may survive');
+assert.match(fogSource, /const KANTHIC_LANTERN_RADIUS_SCALE = 2 \/ 2\.4;/, 'Kanthic default radius is 2 tiles');
+assert.match(fogSource, /ruinLanternScale = ruinTradition === 'kanthic' \? KANTHIC_LANTERN_RADIUS_SCALE : 1/, 'Only Kanthic uses the 2-tile default radius for the shared feathered mask');
+assert.match(fogSource, /getKanthicLanternRadiusTiles:\(\)=>tuning\.lantern\.radiusTiles\*KANTHIC_LANTERN_RADIUS_SCALE,/, 'Kanthic exposes the same live radius to rope and ruin light consumers');
+const lanternMaskSource = fogSource.slice(fogSource.indexOf('function drawLanternMasksCompat('), fogSource.indexOf('function ruinShadowPolygons(')); // Only the lantern path is forbidden from using a hard camera-centered clipping circle.
+assert(lanternMaskSource.length > 0, 'Shared lantern-mask function is present');
+assert.doesNotMatch(lanternMaskSource, /ctx\.clip\(/, 'No hard camera-centered lantern clipping circle may survive');
+assert.match(fogSource, /function renderKanthicGlyphFrame\(/, 'Kanthic glyphs are composited with real world depth rather than triangle-shaped Canvas2D cutouts');
 assert.match(fogSource, /KANTHIC_STANDARD_DARKNESS_ALPHA = 0\.95/, 'Kanthic darkness uses the shared underground ambient rendering pass');
+assert.match(fogSource, /radiusTiles: 2\.4,/, 'default lantern tuning remains 2.4 tiles, or 2 in Kanthic');
 assert.match(fogSource, /drawRuinTraditionLightMasks/, 'Ruin sources must be drawn through the central 2D overlay');
 assert.match(bootstrapSource, /dev-random-ruin-lich-themes\.js/, 'Loader must include the theme composer');
 const interiorSource=fs.readFileSync('docs/js/dev-random-ruin-interior-map.js','utf8'); // Ground height remains separate from the renderer's sinking height.
@@ -42,13 +47,13 @@ class Node {
   updateMatrix() {}
   dispose() {this.disposed=true;}
 }
-class Geometry { constructor() {this.attributes={};this.indices=[];this.disposed=false;} rotateX(){return this;}rotateZ(){return this;}setAttribute(key,value){this.attributes[key]=value;return this;}getAttribute(key){return this.attributes[key];}setIndex(indices){this.indices=indices;return this;}dispose(){this.disposed=true;} }
+class Geometry { constructor() {this.attributes={};this.indices=[];this.disposed=false;} rotateX(){return this;}rotateY(){return this;}rotateZ(){return this;}translate(){return this;}setAttribute(key,value){this.attributes[key]=value;return this;}getAttribute(key){return this.attributes[key];}setIndex(indices){this.indices=indices;return this;}dispose(){this.disposed=true;} }
 class Material { constructor(options) { Object.assign(this, options); } clone() { return new Material(this); } dispose() {} }
 class Mesh extends Node { constructor(geometry, material) { super(); this.isMesh = true; this.geometry = geometry; this.material = material; } }
 class Instances extends Mesh { constructor(geometry, material, count) { super(geometry, material); this.count = count; this.instanceMatrix = {}; this.isInstancedMesh=true; this.matrixWrites=0; } setMatrixAt(){this.matrixWrites++;} }
 const THREE = {
   Group:Node, Object3D:Node, Vector3:Vector, Mesh, InstancedMesh:Instances,
-  PlaneGeometry:Geometry, ConeGeometry:Geometry, TetrahedronGeometry:Geometry, BoxGeometry:Geometry,
+  PlaneGeometry:Geometry, ConeGeometry:Geometry, TetrahedronGeometry:Geometry, BoxGeometry:Geometry, CylinderGeometry:Geometry,
   BufferGeometry:Geometry,Float32BufferAttribute:class {constructor(array,itemSize){this.array=array;this.itemSize=itemSize;this.count=array.length/itemSize;}getX(i){return this.array[i*this.itemSize];}getY(i){return this.array[i*this.itemSize+1];}getZ(i){return this.array[i*this.itemSize+2];}},
   MeshBasicMaterial:Material, DoubleSide:2, RepeatWrapping:1,
   TextureLoader:class { load(url, done) { const texture = {url,dispose(){}}; done?.(texture); return texture; } },
@@ -65,7 +70,8 @@ function setup(theme, playerX = 3.1, playerZ = 3.1, options = {}) {
   const presentationHeights=[]; // Detect hazards stealing rope/bridge presentation height.
   const player = {x:playerX * 64, y:playerZ * 64, health:100, facing:3};
   const window = {
-    THREE, DevRandomRuinSimplePuzzles:{registerComposer(next) { composer = next; },respawnAtCheckpoint:options.respawnAtCheckpoint},
+    THREE, PersistentGroundFire:options.fireSources?{plasmFireSources:options.fireSources}:null,
+    DevRandomRuinSimplePuzzles:{registerComposer(next) { composer = next; },respawnAtCheckpoint:options.respawnAtCheckpoint},
     DevRandomRuinTileOccupancy:{
       solidAt:() => false, refresh() {}, clearSolids() {},
       addSolidBox(_id, box, enabled) { footprint = {box,enabled}; },
@@ -75,7 +81,7 @@ function setup(theme, playerX = 3.1, playerZ = 3.1, options = {}) {
     DevRandomRuin:{syncPlayerPresentationHeight(y) {presentationHeights.push(y);},setPresentationSink(d) {presentationHeights.push(-d);}},
     DevRandomRuinSanctum:{getState:()=>options.arena ? {layout:{arena:options.arena}} : null}, // Only the boss-emitter tests opt into a real sanctum boundary.
     AudioSystem:{gameAudioConfig:() => ({sfxVolume:1})},
-    CloudForestFog:{getKanthicLanternRadiusTiles:()=>options.lanternRadius??.9}, // Default: 2.4 × .375. Cap stress tests may suppress visibility without changing production logic.
+    CloudForestFog:{getKanthicLanternRadiusTiles:()=>options.lanternRadius??.9}, // Fixed fixture radius; cap stress tests may override visibility independently of production tuning.
     HobunjiSurfaceStretchUV:{
       mapGeometry(geo,settings){
         // The real nine-slice mapper is independently covered by
@@ -116,6 +122,34 @@ function setup(theme, playerX = 3.1, playerZ = 3.1, options = {}) {
   const api = window.DevRandomRuinLichThemes;
   const tick = (frames, seconds = .25) => {for (let index = 0; index < frames; index++) composer.update(kit, index * seconds * 1000, seconds);};
   return {api,kit,context,composer,player,tick,damageEvents,get impactCount(){return impactCount;},get afflictionCount(){return afflictionCount;},get footprint(){return footprint;}, audioEvents,mappedPatches,presentationHeights};
+}
+
+// Both isolated death fixtures execute the real checkpoint and rope helpers.
+// Mock only the physical floor and visual boundary, not checkpoint validation.
+function checkpointRecovery(env) {
+  const slice=(first,next)=>{
+    const start=puzzlesSource.indexOf('  function '+first+'(');
+    const end=puzzlesSource.indexOf('  function '+next+'(',start+1);
+    assert(start>=0&&end>start,'checkpoint runtime helper '+first+' is present');
+    return puzzlesSource.slice(start,end);
+  };
+  const state=env.state;
+  state.ropes??=[]; // The lich fixture has no ropes unless explicitly supplied.
+  state.ropeChains??=[];
+  const point=state.checkpoints.active.point;
+  const core=require('../docs/js/rope-core.js');
+  const source=slice('insideRopeChain','crossedRopeChainDeathPlane')+
+    slice('safeCheckpointPoint','activateCheckpoint')+
+    slice('restoreRopeGeometry','resetDepartedRopes')+
+    slice('respawnAtCheckpoint','buildCheckpoints');
+  return vm.runInNewContext(source+'\nrespawnAtCheckpoint;',{
+    DS:{sampleSupport(x,z,{minY,maxY}){
+      return Math.abs(x-point.x)<.01&&Math.abs(z-point.z)<.01&&point.y>=minY&&point.y<=maxY?{y:point.y}:null;
+    }},
+    ROPE_COLLISION_RADIUS:core.COLLISION_RADIUS,ropeBlockedAt:()=>false,
+    updateRopeVisual:rope=>(rope.bob=core.bobAt(rope)), // Actual pendulum geometry without WebGL.
+    ...env,
+  });
 }
 
 // Execute the actual shard owner with renderer stand-ins: retire, reuse, and cap a burst style.
@@ -179,9 +213,9 @@ function assertPlasmSeams(t) {
   assert.equal(t.api.snapshot().plasmTiles,initial,'Even death leaves stationary patches untouched');
   for(let z=2;z<12;z++)for(let x=2;x<12;x++)assert.equal(t.api.isPlasmAt(x+.5,z+.5),seed.has(x+','+z));
   assertPlasmSeams(t);
-  const start=puzzlesSource.indexOf('  function respawnAtCheckpoint('),end=puzzlesSource.indexOf('\n  function buildCheckpoints(',start);
-  const recovery={checkpoints:{active:{point:{x:3,y:0,z:3}},respawnCount:0},context:t.context,kit:t.kit};
-  const respawn=vm.runInNewContext('('+puzzlesSource.slice(start,end)+')',{
+  const rope={anchor:{x:4,y:4,z:4},length:1.65,restLength:3,yaw:1,restYaw:0,angle:.2,launchAngle:.1,omega:.5,attached:true,braking:true};
+  const recovery={checkpoints:{active:{point:{x:3,y:0,z:3}},respawnCount:0},context:t.context,kit:t.kit,ropes:[rope],activeRope:rope};
+  const respawn=checkpointRecovery({
     inRuin:()=>true,state:recovery,deps:t.kit.deps,composers:[t.composer],MAP_ID:'map_i_dev_random_ruin',
     restorePlayerScene(){},clearPlayerAfflictions(){},setPlayerWorld(){},restoreRopeEquipment(){},
     clonePoint:p=>({...p}),CHECKPOINT_INVULN_MS:1000,performance:{now:()=>100},console,window:{},
@@ -189,6 +223,13 @@ function assertPlasmSeams(t) {
   t.player.maxHealth=100;t.player.health=0;
   assert.equal(respawn('combat'),true);
   assert.equal(t.player.health,50,'Checkpoint still restores health synchronously');
+  assert.equal(recovery.activeRope,null,'Combat death releases active rope ownership');
+  assert.equal(rope.length,3,'Combat death restores original rope length');
+  assert.equal(rope.yaw,0,'Combat death restores original rope yaw');
+  assert.equal(rope.angle,.1,'Combat death restores original rope angle');
+  assert.equal(rope.omega,0,'Combat death clears rope momentum');
+  assert.equal(rope.attached,false,'Combat death detaches rider');
+  assert.deepEqual(rope.bob,rope.lastSafeBob,'Death updates the rope collision origin');
   assert.equal(mesh(),original,'Respawn never reconstructs stationary plasm');
   const [x,z]=[...seed][0].split(',').map(Number);
   t.player.x=(x+.5)*64;t.player.y=(z+.5)*64;
@@ -443,6 +484,26 @@ function assertPlasmSeams(t) {
     'Friction decay must be frame-rate-independent at 30 and 60 fps');
   t.composer.clear();
 }
+{
+  const flames=[];
+  const t=setup('kanthic',11.5,11.5,{fireSources:()=>flames});
+  const lower=t.api.createPlasmPatch([{x:20,z:20,y:0},{x:21,z:20,y:0}],{ignoreClear:true,ttl:5});
+  const upper=t.api.createPlasmPatch([{x:20,z:20,y:8}],{ignoreClear:true,ttl:5});
+  assert(lower&&upper);
+  flames.push({x:20.5,z:20.5,y:0,radius:.6}); // Precisely one tile, on the lower story.
+  t.tick(1,.1);
+  assert(!lower.contains(20.5,20.5,0));
+  assert(lower.contains(21.5,20.5,0));
+  assert(upper.contains(20.5,20.5,8),'fire cannot cleanse an identical tile on a higher floor');
+  assert(lower.mesh.children.some(n=>n.name==='kanthic_plasm_seam_glow'),'partial timed cleanse preserves the animated seam');
+  flames[0].radius=1.5;t.tick(1,.1);
+  assert.equal(lower.isActive(),false,'last tile retires its timer and live handle');
+  assert(upper.isActive());
+  flames.length=0;
+  const renewed=t.api.createPlasmPatch([{x:20,z:20,y:0}],{ignoreClear:true,ttl:5});
+  assert(renewed?.isActive(),'new plasm can appear after fire is gone');
+  t.composer.clear();
+}
 console.log('Harlyao ruin lich-theme tests passed: static Kanthic patches, cached surfaces, shared lantern darkness, Tothal friction and icicles, teardown.');
 
 {
@@ -566,8 +627,7 @@ console.log('Harlyao ruin lich-theme tests passed: static Kanthic patches, cache
   jumpWindow.PlayerJump.init({player:t.player});
   const point={x:3.5,z:3.5,y:0}; // Simulated dry checkpoint below the elevated slab.
   const checkpoints={active:{point},respawnCount:0};
-  respawn=vm.runInNewContext(puzzlesSource.slice(puzzlesSource.indexOf('  function respawnAtCheckpoint('),
-    puzzlesSource.indexOf('  function buildCheckpoints('))+'\nrespawnAtCheckpoint;',{
+  respawn=checkpointRecovery({
     window:jumpWindow,inRuin:()=>true,deps:{player:t.player},state:{checkpoints,kit:t.kit},
     composers:[t.composer],MAP_ID:'ruin',CHECKPOINT_INVULN_MS:1200,performance,
     restorePlayerScene(){},clearPlayerAfflictions(){},restoreRopeEquipment(){},clonePoint:p=>({...p}),

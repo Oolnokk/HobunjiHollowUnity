@@ -107,7 +107,7 @@
     if(!plan?.ok||!api?.generateInteriorLocale||!api?.takePreviewRoots)
       throw new Error('Native V50 generation requires a valid plan and generator');
     for(const floor of plan.floors.filter(item=>item.nativePort)){
-      let failure=null; // Keep retries local to the failed floor; accepted snapshots belong to the caller's cleanup lifecycle.
+      let failure=null; // Keep the last error (including its retryable name) while accepted snapshots belong to the caller's cleanup lifecycle.
       for(let retry=0;retry<6;retry++){
         try{
           const generated=await api.generateInteriorLocale({
@@ -124,9 +124,13 @@
           api.snapMechanismState(0); // Preserve genuine unsolved V50 puzzles; the native game bridge now owns their interactive state.
           records.push({floor:floor.floor,generated,roots:api.takePreviewRoots({snapshot:true,floor:floor.floor})});
           failure=null;break;
-        }catch(error){failure=String(error?.message||error);}
+        }catch(error){failure=error||new Error('Unknown V50 generation failure');}
       }
-      if(failure)throw new Error('V50 could not generate traversable floor '+floor.floor+': '+failure);
+      if(failure){
+        const error=new Error('V50 could not generate traversable floor '+floor.floor+': '+String(failure?.message||failure));
+        if(failure.name==='V50PillarClearanceError')error.name=failure.name; // Exhausted local retries can reroll the parent ruin.
+        throw error;
+      }
     }
     return records;
   }
@@ -537,7 +541,7 @@
         const flameBright=(brightRGB[0]<<16)|(brightRGB[1]<<8)|brightRGB[2];
         const flameVisual=root.PersistentGroundFire?.attachCampfireFlame?.(flame,{scale:1.08,rateScale:.95,colorA:'#'+flameBright.toString(16).padStart(6,'0'),colorB:'#'+flameHex.toString(16).padStart(6,'0')}); // The shared emitter only accepts six-digit hex strings.
         if(flameVisual)nativeFlames.push(flameVisual);
-        const brazierLight={x:cx,y:goalY+1.4,z:cz,floorY:goalY,radius:10.5,strength:.98,
+        const brazierLight={x:cx,y:goalY+1.4,z:cz,floorY:goalY,radius:10.5,strength:.98,flameAnchor:flame,
           color:flameRGB,active:false}; // Uses actual raised support Y, not the nominal story level; otherwise native plateau light floats underground.
         if(ruin.theme==='kanthic')brazierLights.push(brazierLight);
         record.goalBrazier={pedestal,flame,restoreLit:()=>{

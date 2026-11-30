@@ -84,7 +84,7 @@
   const plansByMapId = new Map(); // cavern map id -> generated feature positions used by runtime traps/cache/bandits/ruin thresholds.
   const runtimeStateBySignature = new Map(); // site signature -> current-world persistent-ish discovery/interaction state.
   const banditSpawnPromises = new Map(); // map id -> in-flight BanditCombat creation promise, preventing duplicate async spawns.
-  const banditPopulatedMaps = new Set(); // Session-only map ids that actually spawned a hideout; used to distinguish kills from a fresh page reload.
+  const banditPopulatedMaps = new Set(); // Fully staged hideouts skip the recurring hostile roster scan until death or eviction.
   const ruinTransitionMaps = new Set(); // Map ids currently transitioning into a ruin; prevents repeated proximity triggers during the fade/generation handoff.
   let ruinLicensePromptAtMs = 0; // Throttles the missing-Stone warning while the player stands inside the automatic cave threshold.
   const mushroomMeshesByMapId = new Map(); // map id -> (cluster id -> scene group), so a pick can remove exactly that cluster.
@@ -226,6 +226,29 @@
     }));
   }
 
+  function cliffLifecycleKey(zoneId,shelfId){
+    return currentStateIdentity()+':'+zoneId+':puzzle-cliff:'+String(shelfId)+':lifecycle'; // Separate from the retired cave's save key.
+  }
+  function renewCompletedOutdoorPuzzles(zoneId,day=currentPuzzleDay()){
+    ensureStateLoaded();
+    if(!Number.isFinite(day))return false;
+    let changed=false;
+    for(const site of outdoorPuzzleSitesByZone.get(String(zoneId))||[]){
+      const state=runtimeStateBySignature.get(site.signature); // Do not create empty saves for every untouched shelf on arrival.
+      if(!state?.puzzleRewardClaimed||!Number.isFinite(state.puzzleCompletedDay)||day<=state.puzzleCompletedDay)continue;
+      const key=cliffLifecycleKey(zoneId,site.shelfId),prior=runtimeStateBySignature.get(key);
+      if(prior?.retiredSignature===site.signature)continue; // Rebuilding the same zone twice cannot reroll the same completion twice.
+      const generation=(Number(prior?.generation)||0)+1; // Fresh map ID and seed even if the shelf rolls another door.
+      const rng=makeRng(key+':'+generation+':'+day);
+      const reward=rng()<OUTDOOR_PUZZLE_DENSITY?'puzzle':rng()<.5?'buriedTreasure':rng()<.5?'oreRock':'herbCluster';
+      runtimeStateBySignature.set(key,{generation,reward,retiredSignature:site.signature});
+      window.CliffRouteNetwork?.resetReward?.(String(zoneId),site.shelfId);
+      changed=true;
+    }
+    if(changed)persistState();
+    return changed;
+  }
+
   function registerOutdoorPuzzleSites(zoneId, balconies = [], terrainGrid = null) {
     const key = String(zoneId || ''); // Separate zone key avoids ever replacing an ordinary den/cave profile.
     const candidates = (balconies || []).filter(shelf =>
@@ -246,7 +269,9 @@
     }
     ensureStateLoaded(); // Read this cycle's pre-upgrade solved cave records before choosing new cave ids.
     const legacySignatureFor = shelf => key + ':puzzle-cliff:' + String(shelf.id); // Original identity must survive a code update within the same Shift.
-    const retainedLegacy = candidates.filter(shelf => runtimeStateBySignature.has(legacySignatureFor(shelf))); // Existing player progress wins over a new concealment preference.
+    const retainedLegacy = candidates.filter(shelf => runtimeStateBySignature.has(legacySignatureFor(shelf))||
+      runtimeStateBySignature.has(currentStateIdentity()+':'+legacySignatureFor(shelf))||
+      runtimeStateBySignature.has(cliffLifecycleKey(key,shelf.id))); // Existing player progress wins over a new concealment preference.
     const ranked = outdoorPuzzleSeclusion(key, candidates, terrainGrid); // Re-rank valid real balcony positions, never invent unwalkable entrances.
     const rankedById = new Map(); // Selected profiles carry the measured seclusion for mobile debugging.
     let selected = rolled; // No runtime grid (e.g. unit tests): retain the existing deterministic roll.
@@ -271,10 +296,25 @@
     }
     if (retainedLegacy.length) {
       const saved = new Set(retainedLegacy.map(shelf => shelf.id)); // Earlier cave solves must not disappear just because visibility ranking was upgraded.
-      selected = [...retainedLegacy, ...selected.filter(shelf => !saved.has(shelf.id))].slice(0, rolled.length);
+      const selectedIds=new Set(selected.map(shelf=>shelf.id)); // Keep original selected shelf order and only replace unprotected slots when necessary.
+      for(const shelf of retainedLegacy){
+        if(selectedIds.has(shelf.id))continue;
+        const index=selected.findLastIndex(other=>!saved.has(other.id));
+        if(index>=0){selectedIds.delete(selected[index].id);selected[index]=shelf;selectedIds.add(shelf.id);}
+      }
     }
     const cycleIdentity = currentStateIdentity(); // New Shift incarnation owns fresh cave map IDs and unopened treasure.
-    const sites = selected.map(shelf => {
+    const sites = selected.flatMap(shelf => {
+      const lifecycle=runtimeStateBySignature.get(cliffLifecycleKey(key,shelf.id)); // Only the completed shelf's contents change.
+      if(lifecycle?.reward&&lifecycle.reward!=='puzzle'){
+        shelf.reward=lifecycle.reward;
+        return [];
+      }
+      if(lifecycle?.generation){
+        const signature=cycleIdentity+':'+key+':puzzle-cliff:'+String(shelf.id)+':renew:'+lifecycle.generation;
+        const denId='puzzle_cliff_'+hashSeed(signature).toString(36);
+        return puzzleProfile(key,denId,signature,'independent_cliff',{shelfId:shelf.id,mouthAnchor:{x:Math.floor(shelf.x),y:Math.floor(shelf.z)},seclusion:rankedById.get(shelf.id)||null});
+      }
       const oldSignature = legacySignatureFor(shelf); // Pre-upgrade save key is already isolated by the world|cycle cave-state payload.
       const existing = runtimeStateBySignature.has(oldSignature); // Preserve its map id and opened gate in this current Shift only.
       const denId = 'puzzle_cliff_' + hashSeed(existing ? key + ':' + shelf.id : cycleIdentity + ':' + key + ':' + shelf.id).toString(36);
@@ -667,16 +707,17 @@
   }
 
   function addBanditLayer(mapData, rng, candidates, blockedKeys, plan) {
-    const count = clamp(2 + Math.floor(rng() * 3), 2, 4); // Small hideout population reused by BanditCombat at runtime.
+    const count = 10; // Safe spawn positions for the full configured gang (not a separate shallow population).
     const picks = pickSpacedTiles(rng, sortTilesByDistance(candidates, mapData.exitCol, mapData.exitRow, true).slice(0, Math.max(8, Math.floor(candidates.length * 0.7))), count, blockedKeys, 2.2);
     // Extra cave charges reserve space near entrances. Keep the hideout's
     // established minimum bandit population by broadening its candidate pool
     // instead of overlapping those explosives or shrinking every encounter.
-    if (picks.length < Math.min(count,2)) {
+    if (picks.length < count) {
       picks.push(...pickSpacedTiles(rng,candidates.filter(tile=>!blockedKeys.has(tileKey(tile.col,tile.row))),
-        Math.min(count,2)-picks.length,blockedKeys,1.45));
+        count-picks.length,blockedKeys,1.45));
     }
-    plan.banditSpawns = picks.map((tile, index) => ({ col: tile.col, row: tile.row, rank: index === picks.length - 1 && picks.length >= 3 ? 'lieutenant' : 'grunt', tier: 1 + (rng() < 0.25 ? 1 : 0) }));
+    if (!picks.length) picks.push(...pickSpacedTiles(rng, candidates, 1, blockedKeys, 1)); // Preserve at least one reachable, unoccupied fighting position in cramped caves.
+    plan.banditSpawns = picks.map(tile => ({ col: tile.col, row: tile.row }));
     mapData.caveBanditSpawns = clone(plan.banditSpawns);
   }
 
@@ -708,6 +749,62 @@
       blockedKeys.add(tileKey(col,row)); // No later features or occupant spawns can obstruct the score.
     mapData.cavePuzzle = clone(plan.puzzleCave); // Diagnostics and interior tools see the same planned room.
     return true;
+  }
+
+  // Static stone columns in the approach half of a dedicated puzzle chamber.
+  // Append them to the carved rock shell so the normal cave material, camera
+  // occlusion and render batch are reused without another mesh or frame tick.
+  function addPuzzleCavePillars(mapData, plan) {
+    const puzzle = plan.puzzleCave, mesh = mapData.mesh; // Final expanded room and its actual carved roof.
+    const ceilingAt = window.CaveTripwireTraps?.ceilingAt; // Existing one-time triangle sampler used for hanging cave traps.
+    if (!puzzle || !mesh?.positions?.length || !mesh?.indices?.length || !ceilingAt) return [];
+    const tiles = floorTiles(mapData), floorSet = new Set(tiles.map(t => tileKey(t.col,t.row))); // Real, non-solid floor.
+    const start = nearestFloorKey(tiles,mapData.exitCol,mapData.exitRow);
+    const reachable = bfsKeys(start,floorSet); // Preserve every originally accessible floor tile other than the pillar footprints.
+    const occupied = new Set(); // Actual placed objects, not the whole reserved puzzle-room footprint.
+    for (const feature of [...(mapData.oreRocks || []), ...(mapData.furniture || []),
+      ...(mapData.caveProps || []), ...(mapData.creatureSpawns || []), ...(plan.shattercasks || []),
+      ...(plan.banditSpawns || []), ...(plan.traps || []), ...(plan.mushrooms || [])]) {
+      if (Number.isFinite(feature.col) && Number.isFinite(feature.row)) occupied.add(tileKey(feature.col,feature.row));
+    }
+    for (const exit of mapData.exits || []) for (const tile of exit.tiles || []) occupied.add(tileKey(tile[0],tile[1]));
+    if (start) occupied.add(start);
+    const ring = [[.5,.32],[.32,.5],[-.32,.5],[-.5,.32],[-.5,-.32],[-.32,-.5],[.32,-.5],[.5,-.32]]; // Near-full-tile octagonal stone footprint, aligned to existing tile collision.
+    const pillars = [], blocked = new Set(); // Accepted columns only; no ghost colliders if roof sampling fails.
+    for (const side of [-1,1]) {
+      for (const dz of [-3,-2]) {
+        const tile = {col:puzzle.col+side*3,row:puzzle.row+dz}; // Side aisles in front of the gate, away from melody/plate/sconce fixtures.
+        const key = tileKey(tile.col,tile.row);
+        if (!reachable.has(key) || !hasFeatureClearance(tile,occupied,1.4)) continue;
+        if (neighborsOf(key,floorSet).length !== 4) continue; // Freestanding only; skip tight wall edges and passage mouths.
+        const groundY = mapData.floorSurfaceByTile?.[key]; // Same surface height used by the actual movement grid.
+        if (!Number.isFinite(groundY)) continue;
+        blocked.add(key);
+        if (bfsKeys(start,floorSet,blocked).size !== reachable.size-blocked.size) {
+          blocked.delete(key);continue;
+        }
+        const x=tile.col+.5,z=tile.row+.5; // Roof probes in cave mesh coordinates, including the center and outer edge.
+        const roofs = [ceilingAt(mesh,x,z,groundY), ...ring.map(([dx,dz])=>ceilingAt(mesh,x+dx,z+dz,groundY))];
+        if (roofs.some(y=>!Number.isFinite(y))) {blocked.delete(key);continue;} // No guessed roof or floating half-pillar.
+        const bottomY=groundY-.35,topY=Math.max(...roofs)+.18; // Embed both ends in the existing rock, including sloping ceiling facets.
+        pillars.push({...tile,groundY,bottomY,topY,roofY:roofs[0]});
+        break; // At most one column per side; keep the room open for puzzle interactions.
+      }
+    }
+    if (!pillars.length) return pillars;
+    const positions = Array.from(mesh.positions), indices = Array.from(mesh.indices); // Never mutate the cached SDF shell.
+    for (const pillar of pillars) {
+      const base = positions.length/3, x=pillar.col+.5,z=pillar.row+.5; // Vertex offset for this column in the shared rock batch.
+      for (const y of [pillar.bottomY,pillar.topY]) for (const [dx,dz] of ring) positions.push(x+dx,y,z+dz);
+      const n=ring.length; // Outward-facing sides; end caps are embedded in the floor and roof.
+      for (let i=0;i<n;i++) {
+        const a=base+i,b=base+(i+1)%n;
+        indices.push(a,a+n,b+n,a,b+n,b);
+      }
+    }
+    mapData.mesh = {...mesh,positions,indices}; // Native cave rock material and static camera occlusion.
+    mapData.colliders = [...(mapData.colliders || []), ...pillars.map(p=>[p.col,p.row])]; // Existing full-height solid tile movement path, no new physics owner.
+    return pillars;
   }
 
   function addCacheLayer(mapData, rng, candidates, blockedKeys, plan, chestOnly = false, allowNearSide = false) {
@@ -755,27 +852,226 @@
     return true;
   }
 
-  function addCatacombLayer(mapData, rng, candidates, blockedKeys, plan) {
-    const count = clamp(Math.round(candidates.length / 11), 3, 7); // Coffin density scaled to chamber size but bounded for mobile scene cost.
-    const hidden = pickSpacedTiles(rng, extensionTiles(candidates, plan), 1, blockedKeys, 2.15); // At least one tomb is worth excavating toward.
-    const coffins = [...hidden, ...pickSpacedTiles(rng, candidates, count - hidden.length, blockedKeys, 2.15)];
-    plan.coffins = coffins.map((tile, index) => ({ id: `cave_coffin_${index + 1}`, col: tile.col, row: tile.row, rotY: Math.floor(rng() * 4) * 90 }));
-    for (const coffin of plan.coffins) addProp(mapData, { id: coffin.id, key: 'ruinSanctumCoffin', col: coffin.col, row: coffin.row, rotY: coffin.rotY });
+  const COFFIN_DIRECTIONS = Object.freeze([[0,1],[1,0],[0,-1],[-1,0]]); // Local +Z is the safe exit, opposite the sliding lid.
+  const COFFIN_HALF_LENGTH = .83, COFFIN_HALF_WIDTH = .48; // Authored plinth 1.66 x .96.
+  const COFFIN_LID_EXTENT = 1.08, COFFIN_HEIGHT = .56; // Conservative bounds for the tilted open lid.
+  const COFFIN_OPEN_S = .8, COFFIN_REACH_TILES = 1.65; // Authored animation duration and interaction range.
+  const COFFIN_RISE_S=.7, COFFIN_WALK_TILES_S=1.65; // Deliberate standing transition followed by ordinary walking pace.
+  const COFFIN_FLOOR_Y=.0541, COFFIN_RIM_Y=.41585; // Fallback authored plinth and south-panel top for headless/late asset loads.
 
-    // Mao'ao skeleton bodies lie among the coffins: lootable with a short
-    // hold, and now and then one gets back up (see updateBodies).
-    const bodyCandidates = candidates.filter(tile => !blockedKeys.has(tileKey(tile.col, tile.row)));
-    const targetBodies = clamp(Math.round(candidates.length / 14), 8, 16); // Keep the existing catacomb population even when a branch is walled off.
-    let bodies = []; // Best deterministic nonoverlapping placement of the scattered corpses.
-    for (let attempt = 0; attempt < 10 && bodies.length < targetBodies; attempt++) {
-      const tryBlocked = new Set(blockedKeys); // Trial picks must not reserve cells until their layout wins.
-      const bodyRng = attempt === 0 ? rng : makeRng(`${mapData.id}:catacomb-body-layout:${attempt}`); // Stable alternate distributions avoid unlucky greedy packing in compact caves.
-      const trial = pickSpacedTiles(bodyRng, bodyCandidates, targetBodies, tryBlocked, 1.4);
-      if (trial.length > bodies.length) bodies = trial;
+  function coffinOpenBounds(coffin){
+    const [dc,dr]=COFFIN_DIRECTIONS[coffin.rotY/90];
+    const x=coffin.col+.5,z=coffin.row+.5;
+    const alongX=Math.abs(dr)*COFFIN_HALF_LENGTH,alongZ=Math.abs(dc)*COFFIN_HALF_LENGTH;
+    return {minX:x-alongX+Math.min(-dc*COFFIN_LID_EXTENT,dc*COFFIN_HALF_WIDTH),maxX:x+alongX+Math.max(-dc*COFFIN_LID_EXTENT,dc*COFFIN_HALF_WIDTH),
+      minZ:z-alongZ+Math.min(-dr*COFFIN_LID_EXTENT,dr*COFFIN_HALF_WIDTH),maxZ:z+alongZ+Math.max(-dr*COFFIN_LID_EXTENT,dr*COFFIN_HALF_WIDTH)};
+  }
+
+  function addCatacombLayer(mapData,rng,candidates,blockedKeys,plan){
+    const target=clamp(Math.round(candidates.length/9),6,11);
+    const tiles=floorTiles(mapData),floor=new Set(tiles.map(tile=>tileKey(tile.col,tile.row)));
+    const components=[]; // Preserve every connected floor component, including annexes behind mineable barriers.
+    const unvisited=new Set(floor);
+    while(unvisited.size){const component=bfsKeys(unvisited.values().next().value,floor);components.push(component);for(const key of component)unvisited.delete(key);}
+    const originalBlocked=new Set(blockedKeys);
+    const eligible=candidates.filter(tile=>{
+      if(!hasFeatureClearance(tile,originalBlocked,1.4))return false;
+      for(let dc=-1;dc<=1;dc++)for(let dr=-1;dr<=1;dr++)if(!floor.has(tileKey(tile.col+dc,tile.row+dr)))return false;
+      return true;
+    });
+    const hidden=extensionTiles(eligible,plan);
+    function layout(random){
+      const chosen=[],reserved=new Set(originalBlocked),occupied=new Set(); // Occupied includes the lid's maximum sweep at walking clearance.
+      function place(pool,limit){
+        pool=[...pool];
+        while(pool.length&&chosen.length<limit){
+          const tile=pool.splice(Math.floor(random()*pool.length),1)[0];
+          if(reserved.has(tileKey(tile.col,tile.row)))continue;
+          const directions=COFFIN_DIRECTIONS.map(([dc,dr],i)=>({dc,dr,i}));
+          const offset=Math.floor(random()*directions.length);
+          for(let attempt=0;attempt<directions.length;attempt++){
+            const {dc,dr,i}=directions[(offset+attempt)%directions.length];
+            const coffin={id:'cave_coffin_'+(chosen.length+1),col:tile.col,row:tile.row,rotY:i*90,exitCol:tile.col+dc,exitRow:tile.row+dr};
+            const bounds=coffinOpenBounds(coffin);
+            if(chosen.some(other=>{const b=coffinOpenBounds(other);return bounds.minX<b.maxX+.05&&bounds.maxX>b.minX-.05&&bounds.minZ<b.maxZ+.05&&bounds.maxZ>b.minZ-.05;}))continue;
+            const open={openedCoffins:[coffin.id]},footprint=[];
+            for(let x=tile.col-1;x<=tile.col+1;x++)for(let z=tile.row-1;z<=tile.row+1;z++)
+              if(coffinBlocksBox(coffin,open,x+.5,z+.5,.32,null))footprint.push(tileKey(x,z));
+            if(footprint.some(key=>reserved.has(key)))continue; // Do not cover another tomb, exit, mineral, nest or reserved escape.
+            const exits=[{col:coffin.exitCol,row:coffin.exitRow},
+              {col:coffin.exitCol+dr,row:coffin.exitRow-dc},{col:coffin.exitCol-dr,row:coffin.exitRow+dc}]
+              .filter(p=>floor.has(tileKey(p.col,p.row))&&!reserved.has(tileKey(p.col,p.row))&&!footprint.includes(tileKey(p.col,p.row)));
+            if(!exits.length||exits[0].col!==coffin.exitCol||exits[0].row!==coffin.exitRow)continue;
+            const nextOccupied=new Set([...occupied,...footprint]);
+            if(components.some(component=>{
+              const remaining=[...component].filter(key=>!nextOccupied.has(key));
+              return remaining.length&&bfsKeys(remaining[0],component,nextOccupied).size!==remaining.length;
+            }))continue; // Opening every lid must still leave a continuous route around the tombs.
+            coffin.exits=exits.slice(0,2); // Reserve a second emergence tile when possible so the player need not move off the primary one.
+            chosen.push(coffin);
+            for(const key of footprint){occupied.add(key);reserved.add(key);}
+            for(const p of coffin.exits)reserved.add(tileKey(p.col,p.row));
+            break;
+          }
+        }
+      }
+      place(hidden,1);
+      place(eligible,target);
+      return {chosen,reserved};
     }
-    for (const tile of bodies) blockedKeys.add(tileKey(tile.col, tile.row));
-    plan.bodies = bodies.map((tile, index) => ({ id: `cave_body_${index + 1}`, col: tile.col, row: tile.row, yaw: rng() * Math.PI * 2 }));
-    mapData.caveBodies = clone(plan.bodies);
+    let best=layout(rng);
+    for(let attempt=1;attempt<7&&best.chosen.length<target;attempt++){
+      const candidate=layout(makeRng(mapData.id+':coffin-layout:'+attempt));
+      if(candidate.chosen.length>best.chosen.length)best=candidate;
+    }
+    const chosen=best.chosen;
+    for(const key of best.reserved)blockedKeys.add(key);
+    plan.coffins=chosen;
+    for(const coffin of chosen)addProp(mapData,{id:coffin.id,key:'ruinSanctumCoffin',col:coffin.col,row:coffin.row,rotY:coffin.rotY});
+    const occupied=Math.min(10,chosen.length>=6?chosen.length-1:chosen.length);
+    plan.bodies=chosen.slice(0,occupied).map((coffin,index)=>({
+      id:'cave_body_'+(index+1),coffinId:coffin.id,col:coffin.col,row:coffin.row,
+      yaw:coffin.rotY*Math.PI/180,exitCol:coffin.exitCol,exitRow:coffin.exitRow,exits:coffin.exits,
+    }));
+    mapData.caveBodies=clone(plan.bodies);
+  }
+
+  function coffinProgress(coffin,state) {
+    if(!coffin)return 1;
+    if(Number.isFinite(coffin.openStartedAt))return clamp((caveClock-coffin.openStartedAt)/COFFIN_OPEN_S,0,1);
+    return (state.openedCoffins||[]).includes(coffin.id)?1:0;
+  }
+
+  function coffinForBody(plan,body){return plan.coffins.find(coffin=>coffin.id===body.coffinId);}
+
+  function restoreCoffinState(plan,state) {
+    // Old saves only recorded searched bodies. Retain their spent rewards and reveal those lids.
+    for(const body of plan.bodies||[])if((state.lootedBodies||[]).includes(body.id)){
+      state.openedCoffins||=[];
+      if(!state.openedCoffins.includes(body.coffinId))state.openedCoffins.push(body.coffinId);
+    }
+  }
+
+  function coffinSupportId(mapId,coffin,partId){return 'cave-coffin:'+mapId+':'+coffin.id+':'+partId;}
+
+  function registerCoffinSupports(mapId,coffin,group,data,state){
+    const api=window.HobunjiWalkableElevation;
+    const parts=data.parts||[]; // Same authored geometry as the visible coffin; register floor and individual rims, not a fictitious solid deck.
+    const [dc,dr]=COFFIN_DIRECTIONS[coffin.rotY/90];
+    const floor=parts.find(p=>p.id==='plinth')?.transform;
+    if(floor)coffin.floorY=Number(floor.y)+Number(floor.sy)/2;
+    coffin.solidParts=[]; // Finite-height collision uses the same authored bounds as walkable support.
+    for(const part of parts){
+      const p=part.transform,id=coffinSupportId(mapId,coffin,part.id);
+      if(!p)continue;
+      const x=coffin.col+.5+p.x*dr+p.z*dc,z=coffin.row+.5-p.x*dc+p.z*dr;
+      const hx=(Math.abs(dr)*p.sx+Math.abs(dc)*p.sz)/2,hz=(Math.abs(dc)*p.sx+Math.abs(dr)*p.sz)/2;
+      const bounds={minX:x-hx,maxX:x+hx,minZ:z-hz,maxZ:z+hz,baseY:p.y-p.sy/2,topY:p.y+p.sy/2};
+      coffin.solidParts.push({id:part.id,...bounds});
+      if(part.id==='lid'&&(state.openedCoffins||[]).includes(coffin.id)){api?.unregister?.(id);continue;}
+      api?.registerBox?.(bounds,{id,kind:'cave-coffin',area:mapId,owner:group,sourceId:coffin.id,sourceKey:'ruinSanctumCoffin'});
+    }
+    const motion=data.puzzle?.motion?.parts?.lid?.on; // Tilted lid's conservative world-space bounds.
+    if(motion){
+      const angle=motion.rx*Math.PI/180,hx=motion.sx/2,hz=Math.abs(Math.cos(angle))*motion.sz/2+Math.abs(Math.sin(angle))*motion.sy/2;
+      const hy=Math.abs(Math.cos(angle))*motion.sy/2+Math.abs(Math.sin(angle))*motion.sz/2;
+      const x=coffin.col+.5+motion.x*dr+motion.z*dc,z=coffin.row+.5-motion.x*dc+motion.z*dr;
+      const wx=Math.abs(dr)*hx+Math.abs(dc)*hz,wz=Math.abs(dc)*hx+Math.abs(dr)*hz;
+      coffin.openLidBounds={minX:x-wx,maxX:x+wx,minZ:z-wz,maxZ:z+wz,baseY:motion.y-hy,topY:motion.y+hy};
+    }
+    coffin.supportParts=parts.map(p=>p.id); // Used to unregister every surface during cave renewal or rebuild.
+  }
+
+  function unregisterCoffinSupports(mapId,plan){
+    for(const coffin of plan?.coffins||[])for(const part of coffin.supportParts||[])
+      window.HobunjiWalkableElevation?.unregister?.(coffinSupportId(mapId,coffin,part));
+  }
+
+  function coffinFloorY(coffin){return Number.isFinite(coffin?.floorY)?coffin.floorY:COFFIN_FLOOR_Y;}
+
+  function syncCoffinVisual(mapId,coffin,state) {
+    const group=propMeshesByMapId.get(mapId)?.groups?.get(coffin.id);
+    const progress=coffinProgress(coffin,state);
+    if(!group||group.userData.caveCoffinProgress===progress)return;
+    const motion=group.userData.caveCoffinMotion;
+    const lid=group.userData.puzzlePartMeshes?.get?.('lid')||group.userData.meshById?.get?.('lid');
+    if(lid&&motion?.off&&motion?.on){
+      const a=motion.off,b=motion.on; // Shipped furniture asset defines actual travel and tilt.
+      const lerp=key=>Number(a[key])+(Number(b[key])-Number(a[key]))*progress;
+      lid.position.set(lerp('x'),lerp('y'),lerp('z'));
+      lid.rotation.set(lerp('rx')*Math.PI/180,lerp('ry')*Math.PI/180,lerp('rz')*Math.PI/180);
+      lid.updateMatrixWorld?.(true);
+    }
+    group.userData.caveCoffinProgress=progress;
+  }
+
+  function coffinBlocksBox(coffin,state,x,z,half,worldY) {
+    const opened=(state.openedCoffins||[]).includes(coffin.id);
+    if(worldY!=null&&coffin.solidParts?.length){
+      const overlaps=b=>worldY>=b.baseY&&worldY<=b.topY&&x+half>b.minX&&x-half<b.maxX&&z+half>b.minZ&&z-half<b.maxZ;
+      if(coffin.solidParts.some(b=>(b.id!=='lid'||!opened)&&overlaps(b)))return true;
+      if(opened&&coffin.openLidBounds){
+        const b=coffin.openLidBounds,closed=coffin.solidParts.find(part=>part.id==='lid');
+        // While sliding, reserve the whole swept envelope; afterward use the actual displaced lid.
+        if(Number.isFinite(coffin.openStartedAt)&&closed)return overlaps({minX:Math.min(b.minX,closed.minX),maxX:Math.max(b.maxX,closed.maxX),minZ:Math.min(b.minZ,closed.minZ),maxZ:Math.max(b.maxZ,closed.maxZ),baseY:Math.min(b.baseY,closed.baseY),topY:Math.max(b.topY,closed.topY)});
+        return overlaps(b);
+      }
+      return false;
+    }
+    if(worldY!=null&&worldY>COFFIN_HEIGHT)return false;
+    const dx=x-(coffin.col+.5),dz=z-(coffin.row+.5);
+    const [dc,dr]=COFFIN_DIRECTIONS[Math.round(coffin.rotY/90)%4];
+    const along=dx*dr-dz*dc,across=dx*dc+dz*dr;
+    return Math.abs(along)<COFFIN_HALF_LENGTH+half&&across<COFFIN_HALF_WIDTH+half&&across>-(opened?COFFIN_LID_EXTENT:COFFIN_HALF_WIDTH)-half;
+  }
+
+  function openCoffin(mapId,coffin,state) {
+    if(!coffin||Number.isFinite(coffin.openStartedAt)||(state.openedCoffins||[]).includes(coffin.id))return false;
+    const tile=Number(wildlifeDeps?.TILE)||32;
+    const opened={openedCoffins:[coffin.id]}; // Test the full lid sweep before making it solid.
+    function wouldTrap(actor,half){
+      return actor&&Number.isFinite(actor.x)&&Number.isFinite(actor.y)&&
+        coffinBlocksBox(coffin,opened,actor.x/tile,actor.y/tile,half,null)&&
+        !coffinBlocksBox(coffin,state,actor.x/tile,actor.y/tile,half,null);
+    }
+    const player=wildlifeDeps?.player; // A closed lid is now a real walkable support: don't pull it out from beneath the player.
+    const lid=coffin.solidParts?.find(part=>part.id==='lid');
+    if(lid&&player&&Number.isFinite(player.physicalFeetY)&&Math.abs(player.physicalFeetY-lid.topY)<.08&&
+      player.x/tile>=lid.minX-.12&&player.x/tile<=lid.maxX+.12&&player.y/tile>=lid.minZ-.12&&player.y/tile<=lid.maxZ+.12)return false;
+    if(wouldTrap(player,.3))return false;
+    for(const set of [wildlifeDeps?.hostileObjects,wildlifeDeps?.companionObjects])
+      for(const actor of set||[])if(actor.areaId===mapId&&actor.health>0&&wouldTrap(actor,.32))return false; // Do not trap another cave inhabitant under a moving lid.
+    for(const record of bodiesByMapId.get(mapId)||[])if(record.emergence&&wouldTrap(record.entity,.32))return false; // Staged actors are not in the hostile registry yet.
+    coffin.openStartedAt=caveClock;
+    state.openedCoffins||=[];
+    state.openedCoffins.push(coffin.id);
+    window.HobunjiWalkableElevation?.unregister?.(coffinSupportId(mapId,coffin,'lid')); // A moving lid cannot remain an invisible standing surface.
+    const group=propMeshesByMapId.get(mapId)?.groups?.get(coffin.id);
+    window.RuinInteractionAudio?.activator?.(group||null,{size:1.58,position:{x:coffin.col+.5,y:.4,z:coffin.row+.5}}); // Same cue as a successful ruin push block.
+    persistState(true);
+    return true;
+  }
+
+  function registerCoffinCollision(mapId,plan,state) {
+    const id='cave-coffins:'+mapId;
+    window.AreaFootprintBlockers?.remove?.(id);
+    if(!plan?.coffins?.length)return;
+    window.AreaFootprintBlockers?.register?.(id,{area:mapId,
+      enabled:()=>plansByMapId.get(mapId)===plan, // Reject a stale scene's provider after plan replacement.
+      blocksBox:(x,z,half,worldY)=>{
+        const current=runtimeStateBySignature.get(plan.profile.signature)||state; // Save restore can replace a state object without rebuilding its scene.
+        return plan.coffins.some(coffin=>coffinBlocksBox(coffin,current,x,z,half,worldY));
+      },
+    }); // Cached footprint data; no scene traversal.
+  }
+
+  function setBodySealed(entity,sealed) {
+    entity._caveCoffinSealed=sealed;
+    if(entity.avatarRef?.group)entity.avatarRef.group.visible=!sealed;
+    if(entity.groundShadow)entity.groundShadow.visible=false;
+    const corpses=devSpawnerDeps?.corpseObjects;
+    if(sealed)corpses?.delete?.(entity);
+    else corpses?.add?.(entity);
   }
 
   function caveMushroomKeys(zoneId, signature, count) {
@@ -952,13 +1248,21 @@
     for(const [propId,group] of propMeshesByMapId.get(id)?.groups||[])if(group.userData?.caveSiteProp?.key==='crateStack')
       window.CratePiles?.unregisterPile?.(id,propId);
     propMeshesByMapId.set(id, propRecord);
+    const plan=plansByMapId.get(id),state=trapProfile?stateFor(trapProfile):null;
+    if(plan&&state){unregisterCoffinSupports(id,plan);restoreCoffinState(plan,state);registerCoffinCollision(id,plan,state);}
     const A = window.AuthoredFurniture;
     if (!A?.load || !A?.buildGroup || !scene || !mapData?.caveProps?.length) return Promise.resolve(0);
-    return Promise.all(mapData.caveProps.map(prop => Promise.resolve(A.load(prop.key)).then(data => {
+    if(plan?.ruinEntrance&&state&&!state.ruinCompleted&&window.RuinSites?.isCaveRuinCompleted?.(trapProfile.signature,plan.ruinEntrance.seed)){
+      state.ruinCompleted=true;persistState(true);
+    }
+    return Promise.all(mapData.caveProps.map(original => {
+      const prop=original.key==='ruinEntranceDoor'&&state?.ruinCompleted?{...original,key:'ruinEntranceDoorRubble'}:original; // Cached generation data remains unchanged.
+      return Promise.resolve(A.load(prop.key)).then(data => {
       if (!data || propMeshesByMapId.get(id) !== propRecord) {
         if (!data) window.__farmLog?.(`[cave-sites] prop ${prop.key} has no authored data.`, 'warn');
         return 0;
       }
+      if(prop.key==='ruinEntranceDoor'&&state?.ruinCompleted)return 0;
       const group = A.buildGroup(prop.alwaysOpen ? {...data,puzzle:null} : data);
       if(prop.alwaysOpen) {
         const slab = group.userData?.meshById?.get?.('cliff_door_slab'); // Hidden stone door is already open after the surrounding mineable wall is cleared.
@@ -971,6 +1275,11 @@
       group.userData.caveSiteProp = { mapId, id: prop.id, key: prop.key };
       scene.add(group);
       propRecord.groups.set(prop.id, group); // Only actual, scene-attached props become candidate Sense Mode targets.
+      if(prop.key==='ruinSanctumCoffin'&&plan&&state){
+        group.userData.caveCoffinMotion=data.puzzle?.motion?.parts?.lid;
+        const coffin=plan.coffins.find(item=>item.id===prop.id);
+        if(coffin){registerCoffinSupports(id,coffin,group,data,state);syncCoffinVisual(id,coffin,state);}
+      }
       if(prop.id===plansByMapId.get(id)?.puzzleTreasure?.id)syncPuzzleTreasureVisual(id); // Late-loaded chests obey the already saved solve/claim state.
       if(prop.key==='crateStack'){
         const profile=sitesByMapId.get(id); // Cache cave crate counts in its existing world-save state.
@@ -984,7 +1293,7 @@
         });
       }
       return 1;
-    }))).then(built => built.reduce((sum, n) => sum + n, 0));
+    });})).then(built => built.reduce((sum, n) => sum + n, 0));
   }
 
   function syncPuzzleTreasureVisual(mapId) {
@@ -1015,6 +1324,7 @@
       const parts=window.TrinketSystem.claimLoot(gained,'puzzleCave')||[];
       if(!parts.length)return false; // Retry after inventory support becomes available; do not consume reward.
       state.puzzleRewardClaimed=true;state.puzzleRewardPending=false;
+      if(profile.source==='independent_cliff')state.puzzleCompletedDay=currentPuzzleDay(); // Start the renewal window only after treasure delivery.
       persistState();
       syncPuzzleTreasureVisual(profile.mapId); // Consuming the reward hides the single authored chest without removing unrelated cache meshes.
       wildlifeDeps?.showToast?.('Puzzle Cave treasure: '+parts.join(', '),true);
@@ -1050,6 +1360,11 @@
     try {
       const compose = challengeKind => creator({
         THREE:window.THREE,parent:scene,room,id:puzzle.id,kind:challengeKind,y:0,area:key,authoredCliffDoor:true,
+        sampleCaveFloorY:(x,z)=>{
+          const tileY=Number(mapData.floorSurfaceByTile?.[tileKey(Math.floor(x),Math.floor(z))]); // Same carved tile elevation used by the movement grid.
+          const caveFloorY=Number(mapData.floorSurfaceY); // Legacy caves can supply only a map-wide ground height.
+          return Number.isFinite(tileY)?tileY:Number.isFinite(caveFloorY)?caveFloorY:0;
+        },
         caveRoofHeight:Math.max(9,Number(mapData.mesh?.vaultCeiling?.topY)||0), // Seals the sculpted wall up to the new vaulted ceiling instead of leaving a jumpable gap.
         songOptions:{difficulty:puzzle.difficulty}, // Deterministic 1–2-measure challenge range, not a universal easy one-measure song.
         isActive:()=>String(wildlifeDeps?.getCurrentArea?.()||'')===key && puzzleChallengesByMapId.get(key)?.scene===scene,
@@ -1064,7 +1379,7 @@
           const p=wildlifeDeps?.player,t=Number(wildlifeDeps?.TILE)||32;
           return p?{x:Number(p.x)/t,z:Number(p.y)/t}:null;
         },
-        getPlayerY:()=>0, // Cave interiors are flat, level-zero generated slices.
+        getPlayerY:()=>0, // Preserve the cave puzzle’s level-zero activation datum.
         onMusicUnavailable:()=>wildlifeDeps?.showToast?.('Equip an instrument to attempt the stone song.',false),
       });
       let challenge;
@@ -1110,7 +1425,7 @@
     if (props?.scene === scene) for (const group of props.groups.values()) {
       if (group.parent !== scene) continue;
       const key = group.userData?.caveSiteProp?.key;
-      if (key === 'ruinEntranceDoor' ||
+      if ((key === 'ruinSanctumCoffin' && !(state.openedCoffins||[]).includes(group.userData.caveSiteProp.id)) || key === 'ruinEntranceDoor' ||
         (key === 'ruinDungeonChestT2' && (group.userData.caveSiteProp.id === plansByMapId.get(mapId)?.puzzleTreasure?.id
           ? state.puzzleSolved&&!state.puzzleRewardClaimed : !state.cacheOpened))) roots.push(group); // Puzzle chest is sensed only after the gate opens.
     }
@@ -1307,6 +1622,8 @@
 
     addSecondaryPocket(mapData, profile, awayFromEntrance, blockedKeys, plan); // After all existing objectives/inhabitants so spare rooms are the only candidates.
 
+    if (contents === TYPES.PUZZLE_CAVE) plan.puzzlePillars = addPuzzleCavePillars(mapData,plan); // After feature placement, so columns cannot displace puzzle supplies or change their RNG.
+
     if(profile.contents === TYPES.PUZZLE_CAVE && Number.isFinite(mapData.exitCol) && Number.isFinite(mapData.exitRow)) {
       mapData.entrySpots = {
         ...(mapData.entrySpots || {}),
@@ -1337,6 +1654,7 @@
       banditSpawns: clone(plan.banditSpawns), bodies: clone(plan.bodies), traps: clone(plan.traps), cache: clone(plan.cache),
       coffins: clone(plan.coffins), ruinEntrance: clone(plan.ruinEntrance), puzzleCave: clone(plan.puzzleCave), puzzleDoor:clone(plan.puzzleDoor), mushrooms: clone(plan.mushrooms), mineRockCount: plan.mineRocks.length,
       extension: plan.separator ? { contentType: contents, hiddenTiles: plan.separator.farKeys.length, rewardType:plan.hiddenReward?.type || null } : null,
+      puzzlePillars: clone(plan.puzzlePillars || []), // Actual floor/roof attachment and solid tile diagnostics.
       secondaryPocket: plan.secondaryPocket || null, // Lightweight reuse of leftover cave floor; report for the mobile Cave Site inspector.
     };
     plansByMapId.set(String(mapId), plan);
@@ -1415,6 +1733,8 @@
     rockPuzzleSitesByParent.clear(); // The restored parent profiles lazily recreate the correct hidden-door identities.
     savedCaveState = saved && typeof saved === 'object' && typeof saved.identity === 'string' && saved.sites && typeof saved.sites === 'object' ? clone(saved) : null;
     stateIdentity = null; // Next access reloads from the restored payload (or the legacy key).
+    banditPopulatedMaps.clear(); // A restored world must not inherit another session's materialization cache.
+    window.BanditCamps?.invalidateHideoutRegistrations?.();
     runtimeStateBySignature.clear();
     for(const profiles of sitesByZone.values())for(const profile of profiles)
       if(profile.contents!==TYPES.PUZZLE_CAVE) registerRockPuzzleSite(profile); // Rebind any already-loaded parent maps to their newly restored reciprocal door state.
@@ -1427,11 +1747,28 @@
     return runtimeStateBySignature.get(profile.signature);
   }
 
+  function minedCaveRockKeys(mapId){
+    const profile=sitesByMapId.get(String(mapId)); // Depletion is scoped to the generated cave incarnation.
+    return new Set(profile?Object.keys(stateFor(profile).minedOreRocks||{}):[]);
+  }
+  function recordMinedCaveRock(mapId,key){
+    const profile=sitesByMapId.get(String(mapId));
+    if(!profile)return false;
+    const state=stateFor(profile);
+    state.minedOreRocks||={};
+    if(state.minedOreRocks[key])return false;
+    state.minedOreRocks[key]=true;
+    persistState(true); // Coalesce full world writes outside the mining frame.
+    return true;
+  }
   function exteriorPuzzleState(mapId) {
     const site=sitesByMapId.get(String(mapId)); // Exterior cliff-gate and interior loot share the same persistent cave signature.
     if(!site)return {solved:false,tier:1};
     const state=stateFor(site);
-    return {solved:!!state.outdoorPuzzleSolved ||
+    if(state.puzzleRewardClaimed&&site.source==='independent_cliff'&&!Number.isFinite(state.puzzleCompletedDay)){
+      state.puzzleCompletedDay=currentPuzzleDay();persistState(true); // Legacy completed doors collapse now and wait until a later midnight.
+    }
+    return {spent:!!state.puzzleRewardClaimed&&site.source==='independent_cliff',solved:!!state.outdoorPuzzleSolved ||
       (exteriorPuzzleKind(site)==='cavePressurePlate' && !!state.discovered),
       tier:Number(state.outdoorPuzzleTier)||1}; // Older non-music doors were automatically open; an already-entered cave stays open after the plate update.
   }
@@ -1510,6 +1847,17 @@
     ensureStateLoaded();
     const profile = sitesByMapId.get(mapId); // Old signature's discovery/loot state must not follow the relocated cave slot.
     if (profile) runtimeStateBySignature.delete(profile.signature);
+    if (profile?.inhabitant === TYPES.BANDIT_HIDEOUT) {
+      // Retiring an incarnation must also retire its materialized fighters and
+      // corpses. Their old death callbacks must not touch the next gang.
+      const residents = new Set([...wildlifeDeps?.hostileObjects || [], ...devSpawnerDeps?.corpseObjects || []]);
+      for (const actor of residents) {
+        if (actor.caveSiteMapId !== mapId || actor.caveSiteSignature !== profile.signature) continue;
+        wildlifeDeps?.hostileObjects?.delete?.(actor);
+        devSpawnerDeps?.corpseObjects?.delete?.(actor);
+        devSpawnerDeps?.despawnCreature?.(actor);
+      }
+    }
     const child = rockPuzzleSitesByParent.get(mapId); // A relocated parent may not leave a walkable secret door behind.
     if(child){
       runtimeStateBySignature.delete(child.signature);
@@ -1517,7 +1865,7 @@
       rockPuzzleSitesByParent.delete(mapId);
     }
     for (const record of bodiesByMapId.get(mapId) || []) {
-      const resident = wildlifeDeps?.hostileObjects?.has?.(record.entity) || devSpawnerDeps?.corpseObjects?.has?.(record.entity); // Wildlife renewal may already have removed this entity through the shared despawn owner.
+      const resident = record.rising || record.entity?._caveCoffinSealed || wildlifeDeps?.hostileObjects?.has?.(record.entity) || devSpawnerDeps?.corpseObjects?.has?.(record.entity); // Wildlife renewal may already have removed this entity through the shared despawn owner.
       wildlifeDeps?.hostileObjects?.delete?.(record.entity);
       devSpawnerDeps?.corpseObjects?.delete?.(record.entity);
       if (resident) devSpawnerDeps?.despawnCreature?.(record.entity);
@@ -1526,12 +1874,15 @@
     puzzleChallengesByMapId.get(mapId)?.challenge?.dispose?.();
     puzzleChallengesByMapId.delete(mapId); // Retire the timed puzzle's listeners and authored meshes with the cavern.
     window.CavernOreRocks?.forgetMap?.(mapId); // Tear down the fused cave wall and its mineable indices when a relocated cave is retired.
+    unregisterCoffinSupports(mapId,plansByMapId.get(mapId));
     plansByMapId.delete(mapId);
+    window.AreaFootprintBlockers?.remove?.('cave-coffins:'+mapId);
     window.CaveTripwireTraps?.dispose?.(mapId); // The old cave's string meshes, pendulum, and physical cask cannot survive relocation.
     bodiesByMapId.delete(mapId);
     bodySpawnPromises.delete(mapId);
     banditSpawnPromises.delete(mapId);
     banditPopulatedMaps.delete(mapId);
+    window.BanditCamps?.forgetHideout?.(mapId);
     for (const oldGroup of mushroomMeshesByMapId.get(mapId)?.values() || []) oldGroup.parent?.remove(oldGroup);
     mushroomMeshesByMapId.delete(mapId);
     for(const [propId,group] of propMeshesByMapId.get(mapId)?.groups||[])if(group.userData?.caveSiteProp?.key==='crateStack')
@@ -1541,6 +1892,10 @@
     mushroomVisualDayByMapId.delete(mapId);
     ruinTransitionMaps.delete(mapId);
     sitesByMapId.delete(mapId);
+    if(profile?.source==='independent_cliff'&&wildlifeDeps?.getCurrentArea?.()!==mapId){
+      saveDeps?.discardBuildingScene?.(mapId); // Retired puzzle incarnations must not keep a cached room indefinitely.
+      window.CavernGenerator?.forgetCavernFloor?.(mapId);
+    }
     if (!options.skipSave) persistState(); // Bulk Tothal retirement writes once after the whole set is replaced.
   }
 
@@ -1561,48 +1916,95 @@
     window.__farmLog?.(`[cave-sites] entered ${name}: ${profile.contents}+${profile.inhabitant}`, 'world');
   }
 
-  function occupantSpawns(plan) {
-    return [...(plan.banditSpawns || [])];
+  function hideoutSitesForZone(zoneId) {
+    const dens = zoneLayout(zoneId)?.dens || []; // Resolve the actual mouth rather than the cave interior coordinates.
+    return zoneSites(zoneId).filter(p => p.inhabitant === TYPES.BANDIT_HIDEOUT).flatMap(profile => {
+      const den = dens.find(d => String(d.id) === String(profile.denId));
+      const x = Number(den?.mouthAnchor?.x ?? den?.x);
+      const y = Number(den?.mouthAnchor?.y ?? den?.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
+      return [{ profile, state: stateFor(profile), site: { x, y, w: 1, h: 1 } }];
+    });
   }
 
-  // Bandit hideout inhabitants are built by BanditCombat.makeEntity, spawned
-  // once per page session while the player is in the cave and marked cleared
-  // once every one of them has died.
+  // Track confirmed deaths per saved gang slot, never infer death from a
+  // missing/despawned actor. This prevents re-entry from farming a captain.
+  function recordHideoutDeath(actor) {
+    const profile = sitesByMapId.get(actor.caveSiteMapId);
+    if (!profile || actor.caveSiteSignature !== profile.signature) return false;
+    const state = stateFor(profile);
+    const gang = state.hideoutGang;
+    const slot = actor.hideoutSlot;
+    if (!gang || !Number.isInteger(slot) || !gang.ranks[slot] || gang.deadSlots.includes(slot)) return false;
+    gang.deadSlots.push(slot);
+    banditPopulatedMaps.delete(profile.mapId); // Make room for the next reserve member in a small hideout.
+    if (gang.ranks[slot] === 'captain') gang.captainDefeated = true;
+    state.occupantsCleared = gang.deadSlots.length >= gang.ranks.length;
+    persistState(true);
+    if (state.occupantsCleared) window.__farmLog?.(`[cave-sites] hideout cleared: ${profile.mapId}`, 'world');
+    return true;
+  }
+
   function ensureOccupants(profile, plan, state) {
-    const spawns = occupantSpawns(plan); // Logical tiles for every humanoid this cave history owns.
-    if (!spawns.length || state.occupantsCleared) return;
+    const spawns = plan.banditSpawns || []; // Safe walkable positions from cave generation.
+    if (profile.inhabitant !== TYPES.BANDIT_HIDEOUT || !spawns.length || (state.hideoutGang && state.occupantsCleared)) return;
     const mapId = profile.mapId;
     const hostileObjects = wildlifeDeps?.hostileObjects;
-    if (!hostileObjects) return;
-    for (const entity of hostileObjects) if (entity?.caveSiteMapId === mapId && entity.health > 0) return; // Hideout still active.
-    if (banditPopulatedMaps.has(mapId)) {
-      state.occupantsCleared = true;
-      persistState();
-      window.__farmLog?.(`[cave-sites] cave occupants cleared: ${mapId}`, 'world');
+    if (!hostileObjects || banditPopulatedMaps.has(mapId) || banditSpawnPromises.has(mapId) || !window.BanditCamps?.registerHideout) return;
+    const livingSlots = new Set(); // Occupied slots are skipped on subsequent visits and retry ticks.
+    for (const entity of hostileObjects) {
+      if (entity?.caveSiteMapId === mapId && entity.caveSiteSignature === profile.signature && entity.health > 0) livingSlots.add(entity.hideoutSlot);
+    }
+    if (state.hideoutGang && (livingSlots.size >= spawns.length || state.hideoutGang.ranks.every((_, i) => livingSlots.has(i) || state.hideoutGang.deadSlots.includes(i)))) {
+      banditPopulatedMaps.add(mapId);
       return;
     }
-    if (banditSpawnPromises.has(mapId) || !window.BanditCombat?.loadGangConfig || !window.BanditCombat?.makeEntity) return;
 
     const promise = (async () => {
-      const cfg = await window.BanditCombat.loadGangConfig(); // Existing gang config owns species/clothing/weapons instead of cave code duplicating bandit construction.
+      const cfg = await window.BanditCombat.loadGangConfig();
       if (wildlifeDeps?.getCurrentArea?.() !== mapId || plansByMapId.get(mapId) !== plan) return;
+      const entrance = hideoutSitesForZone(profile.zoneId).find(s => s.profile.mapId === mapId);
+      if (!entrance) return;
+      const rec = window.BanditCamps.registerHideout(profile, state, entrance.site, cfg);
+      if (!rec) return;
+      const gang = state.hideoutGang;
+      const deathCountAtStart = gang.deadSlots.length; // Death during an awaited build invalidates this pass's roster snapshot.
+      // Stage a full gang even when the cave is too small to hold every
+      // member simultaneously. Confirmed deaths release one occupied slot.
       const tileSize = Number(wildlifeDeps?.TILE) || 32;
-      let spawned = 0; // Number of actual entities created for this cave in the current page session.
-      for (const spawn of spawns) {
-        const x = (spawn.col + 0.5) * tileSize;
-        const y = (spawn.row + 0.5) * tileSize;
-        const opts = { zoneId: mapId, extra: { homeX: x, homeY: y, state: 'idle', caveSiteMapId: mapId } };
-        const entity = await window.BanditCombat.makeEntity(cfg, spawn.rank || 'grunt', spawn.tier || 1, x, y, opts);
-        if (wildlifeDeps?.getCurrentArea?.() !== mapId || plansByMapId.get(mapId) !== plan) { if (entity) devSpawnerDeps?.despawnCreature?.(entity); break; }
+      const usedPositions = new Set(); // Reserve the current residents' original spawn positions.
+      for (const entity of hostileObjects) {
+        if (entity?.caveSiteMapId === mapId && entity.caveSiteSignature === profile.signature && entity.health > 0)
+          usedPositions.add(entity.hideoutPositionIndex ?? entity.hideoutSlot);
+      }
+      let spawned = 0;
+      for (let slot = 0; slot < gang.ranks.length; slot++) {
+        if (livingSlots.has(slot) || gang.deadSlots.includes(slot)) continue;
+        const position = spawns.findIndex((_, index) => !usedPositions.has(index));
+        if (position < 0) break;
+        const spawn = spawns[position];
+        const entity = await window.BanditCamps.spawnHideoutMember(rec, slot, (spawn.col + .5) * tileSize, (spawn.row + .5) * tileSize);
+        if (wildlifeDeps?.getCurrentArea?.() !== mapId || plansByMapId.get(mapId) !== plan) {
+          if (entity) devSpawnerDeps?.despawnCreature?.(entity);
+          break;
+        }
         if (!entity) continue;
         entity.caveSiteMapId = mapId;
         entity.caveSiteSignature = profile.signature;
+        entity.hideoutSlot = slot;
+        entity.hideoutPositionIndex = position;
         hostileObjects.add(entity);
+        rec.gangIds.add(entity.id);
+        livingSlots.add(slot);
+        usedPositions.add(position);
         spawned++;
       }
-      if (spawned > 0 && plansByMapId.get(mapId) === plan) banditPopulatedMaps.add(mapId);
-      window.__farmLog?.(`[cave-sites] populated ${mapId} with ${spawned}/${spawns.length} occupant(s).`, 'world');
-    })().catch(error => window.__farmLog?.(`[cave-sites] occupant spawn failed for ${mapId}: ${error.message}`, 'warn'))
+      if (spawned > 0 && plansByMapId.get(mapId) === plan) {
+        if (gang.deadSlots.length === deathCountAtStart && (livingSlots.size >= spawns.length || gang.ranks.every((_, i) => livingSlots.has(i) || gang.deadSlots.includes(i)))) banditPopulatedMaps.add(mapId);
+        persistState(true);
+        window.__farmLog?.(`[cave-sites] hideout ${rec.captainName}, tier ${rec.tier + 1}: spawned ${spawned}/${gang.ranks.length}`, 'world');
+      }
+    })().catch(error => window.__farmLog?.(`[cave-sites] hideout spawn failed for ${mapId}: ${error.message}`, 'warn'))
       .finally(() => { if (banditSpawnPromises.get(mapId) === promise) banditSpawnPromises.delete(mapId); });
     banditSpawnPromises.set(mapId, promise);
   }
@@ -1646,6 +2048,10 @@
     window.__farmLog?.(`[cave-sites] opened cache ${plan.cache.id}: ${JSON.stringify(gained)}`, 'world');
   }
 
+  function currentPuzzleDay() {
+    const hour=window.CalendarSystem?.getAbsoluteGameHour?.(); // The game day rolls at 06:00; puzzle renewal must instead use actual midnight.
+    return Number.isFinite(hour)?Math.floor(hour/24):currentDay();
+  }
   function currentDay() {
     return Number(wildlifeDeps?.calendar?.day) || 0;
   }
@@ -1662,6 +2068,22 @@
     const plan = plansByMapId.get(id);
     if (!plan || String(wildlifeDeps?.getCurrentArea?.() || '') !== id) return null;
     const profile = sitesByMapId.get(id); // The cave profile validates both cache and Duskcap world interactions.
+    const coffin=plan.coffins?.find(item=>item.col===col&&item.row===row);
+    if(profile&&coffin){
+      const state=stateFor(profile);
+      if(coffinProgress(coffin,state)<1&&caveDistanceTiles(coffin)<=COFFIN_REACH_TILES){
+        return {id:coffin.id,type:'treasure_chest',col,row,label:'Stone Coffin',
+          promptRoot:propMeshesByMapId.get(id)?.groups?.get(coffin.id)||null,
+          getButtons:()=>Number.isFinite(coffin.openStartedAt)?[]:[{icon:'🪨',label:'Open Coffin',action:'obj_open_cave_coffin',style:'primary',allowed:true}],
+          onAction(action){
+            if(action!=='obj_open_cave_coffin'||String(wildlifeDeps?.getCurrentArea?.()||'')!==id||
+              plansByMapId.get(id)!==plan||caveDistanceTiles(coffin)>COFFIN_REACH_TILES)return {ok:false,message:'The coffin is out of reach.'};
+            const opened=openCoffin(id,coffin,stateFor(profile));
+            return {ok:opened,message:opened?'':'Move clear of the lid or wait for it to open.',deferMemberSave:true};
+          },
+        };
+      }
+    }
     const treasure=plan.puzzleTreasure; // The physical puzzle reward has its own visible chest and one-shot claim action.
     if(profile&&treasure&&treasure.col===col&&treasure.row===row&&stateFor(profile).puzzleSolved
       &&!stateFor(profile).puzzleRewardClaimed&&caveDistanceTiles(treasure)<=CACHE_OPEN_RADIUS_TILES){
@@ -1774,42 +2196,175 @@
     if (!plan.bodies?.length || bodiesByMapId.has(mapId) || bodySpawnPromises.has(mapId)) return;
     if (!window.MinionCombat?.makeEntity || !window.CreatureDeath?.settleAsCorpse) return;
     const tileSize = Number(wildlifeDeps?.TILE) || 32;
+    restoreCoffinState(plan,state);
     const looted = new Set(state.lootedBodies || []);
+    const records=[]; // Kept outside the async body so a rejected portrait build can dispose already-created occupants.
     const promise = (async () => {
-      const records = [];
       for (const body of plan.bodies) {
         const x = (body.col + 0.5) * tileSize, y = (body.row + 0.5) * tileSize;
         const entity = await makeSkeleton(mapId, x, y, { state: 'idle', caveBodyId: body.id });
         if (wildlifeDeps?.getCurrentArea?.() !== mapId || plansByMapId.get(mapId) !== plan) { if (entity) devSpawnerDeps?.despawnCreature?.(entity); break; }
         if (!entity) continue;
-        window.CreatureDeath.settleAsCorpse(entity, { yaw: body.yaw });
+        const group=entity.avatarRef?.group,authoredScaleY=group?.scale?.y; // Shared corpse settling resets scale.y to one; keep the authored humanoid silhouette.
+        window.CreatureDeath.settleAsCorpse(entity, { yaw: body.yaw, roll:0 });
+        if(group?.scale&&Number.isFinite(authoredScaleY))group.scale.y=authoredScaleY;
+        if(group?.position)group.position.y+=coffinFloorY(coffinForBody(plan,body)); // The corpse lies on the actual elevated plinth, not below it.
         if (looted.has(body.id)) entity.corpseLooted = true;
+        setBodySealed(entity,coffinProgress(coffinForBody(plan,body),state)<1);
         records.push({ body, entity, riser: Math.random() < BODY_RISE_CHANCE, armedAt: null, delay: 0, rising: false, risen: false });
       }
-      if (plansByMapId.get(mapId) === plan) bodiesByMapId.set(mapId, records);
+      if(plansByMapId.get(mapId)===plan&&wildlifeDeps?.getCurrentArea?.()===mapId)bodiesByMapId.set(mapId,records);
+      else for(const record of records){devSpawnerDeps?.corpseObjects?.delete?.(record.entity);devSpawnerDeps?.despawnCreature?.(record.entity);} // Leaving mid-load cannot cache a partial population.
       window.__farmLog?.(`[cave-sites] laid out ${records.length} skeleton bodies in ${mapId} (${records.filter(r => r.riser).length} restless).`, 'world');
-    })().catch(error => window.__farmLog?.(`[cave-sites] body spawn failed for ${mapId}: ${error.message}`, 'warn'))
+    })().catch(error => {
+      for(const record of records){devSpawnerDeps?.corpseObjects?.delete?.(record.entity);devSpawnerDeps?.despawnCreature?.(record.entity);}
+      window.__farmLog?.(`[cave-sites] body spawn failed for ${mapId}: ${error.message}`, 'warn');
+    })
       .finally(() => { if (bodySpawnPromises.get(mapId) === promise) bodySpawnPromises.delete(mapId); });
     bodySpawnPromises.set(mapId, promise);
   }
 
   // A restless body gets up the same way the sanctum lich raises its dead: a
   // fresh skeleton from the same roster replaces the corpse where it lies.
+  function emergenceActors(mapId,record){
+    const actors=[wildlifeDeps?.player]; // Staged actors are not registered with combat AI yet.
+    for(const set of [wildlifeDeps?.hostileObjects,wildlifeDeps?.companionObjects])
+      for(const actor of set||[])if(actor.areaId===mapId&&actor.health>0&&actor!==record.entity)actors.push(actor);
+    for(const other of bodiesByMapId.get(mapId)||[])if(other!==record&&other.emergence)actors.push(other.entity);
+    return actors;
+  }
+  function emergencePathClear(mapId,record,tx,ty){
+    const tile=Number(wildlifeDeps?.TILE)||32,actor=record.entity;
+    const dx=tx-actor.x,dy=ty-actor.y,span=dx*dx+dy*dy;
+    for(const other of emergenceActors(mapId,record)){
+      if(!other||!Number.isFinite(other.x)||!Number.isFinite(other.y))continue;
+      const u=span>0?clamp(((other.x-actor.x)*dx+(other.y-actor.y)*dy)/span,0,1):0;
+      const gap=Math.hypot(other.x-(actor.x+dx*u),other.y-(actor.y+dy*u));
+      const startGap=Math.hypot(other.x-actor.x,other.y-actor.y);
+      if(gap<tile*.7&&!(startGap<tile*.7&&Math.hypot(other.x-tx,other.y-ty)>startGap&&u===0))return false; // Permit moving away from existing overlap, never toward another body.
+    }
+    return true;
+  }
+  function clearEmergenceExit(mapId,record,preferred=null){
+    const tile=Number(wildlifeDeps?.TILE)||32;
+    const exits=preferred?[preferred]:(record.body.exits||[{col:record.body.exitCol,row:record.body.exitRow}]);
+    return exits.find(p=>{
+      const x=(p.col+.5)*tile,y=(p.row+.5)*tile;
+      if(window.AreaFootprintBlockers?.blocksBox?.(mapId,x/tile,y/tile,.32,null))return false;
+      if(emergenceActors(mapId,record).some(actor=>actor&&Math.hypot(x-actor.x,y-actor.y)<tile*.7))return false;
+      return emergencePathClear(mapId,record,x,y);
+    })||null;
+  }
+
+  const smoothCoffinStep=t=>{t=clamp(t,0,1);return t*t*(3-2*t);}; // No abrupt angular or height velocity at either end of the rise.
+  const shortestCoffinYaw=(from,to)=>Math.atan2(Math.sin(to-from),Math.cos(to-from));
+
   async function raiseBody(mapId, record) {
-    record.rising = true;
-    const corpse = record.entity;
-    const base = corpse.rosterRecord || null;
-    const roster = base ? (corpse.corpseLooted ? { ...base, equippedCosmetics: [], cosmeticSlots: {}, appliedDyes: {} } : base) : null; // Searched bodies rise without the rags the player took.
-    const minion = await makeSkeleton(mapId, corpse.x, corpse.y, { state: 'chase', caveBodyId: record.body.id }, roster);
-    if (!minion || wildlifeDeps?.getCurrentArea?.() !== mapId || !bodiesByMapId.get(mapId)?.includes(record)) { if (minion) devSpawnerDeps?.despawnCreature?.(minion); record.rising = false; return; }
-    if (corpse.corpseLooted) minion.corpseLooted = true; // Killing it again yields nothing new.
+    if(!clearEmergenceExit(mapId,record))return;
+    record.rising=true;
+    const corpse=record.entity;
+    corpse._caveBodyRising=true;
+    const base=corpse.rosterRecord||null;
+    const roster=base?(corpse.corpseLooted?{...base,equippedCosmetics:[],cosmeticSlots:{},appliedDyes:{},metalArmorItems:[]}:base):null;
+    const tile=Number(wildlifeDeps?.TILE)||32,body=record.body;
+    const x=(body.col+.5)*tile,y=(body.row+.5)*tile;
+    let minion;
+    try{minion=await makeSkeleton(mapId,x,y,{state:'chase',caveBodyId:body.id},roster);}
+    catch(error){window.__farmLog?.('[cave-sites] skeleton emergence failed: '+error.message,'warn');}
+    if(!minion||wildlifeDeps?.getCurrentArea?.()!==mapId||!bodiesByMapId.get(mapId)?.includes(record)){
+      if(minion)devSpawnerDeps?.despawnCreature?.(minion);
+      record.rising=false;corpse._caveBodyRising=false;return;
+    }
+    if(corpse.corpseLooted)minion.corpseLooted=true;
+    const group=minion.avatarRef?.group,old=corpse.avatarRef?.group;
+    const coffin=coffinForBody(plansByMapId.get(mapId),body);
+    const floor=coffinFloorY(coffin);
+    const half=Number(minion.groundLift??minion.halfHeight)||.5;
+    const startY=Number.isFinite(old?.position?.y)?old.position.y:floor+half*.12;
+    const startYaw=Number.isFinite(old?.rotation?.y)?old.rotation.y:body.yaw;
+    const startRoll=Number.isFinite(old?.rotation?.z)?old.rotation.z:Math.PI/2;
+    if(group){
+      group.position.set(x/tile,startY,y/tile);
+      group.rotation.set(0,startYaw,startRoll);
+      if(minion.avatarRef.frontPlane)minion.avatarRef.frontPlane.rotation.y=Math.PI/2;
+      if(minion.avatarRef.backPlane)minion.avatarRef.backPlane.rotation.y=-Math.PI/2;
+      minion.avatarRef.legs?.update?.(0,0,true);
+    }
+    if(minion.groundShadow)minion.groundShadow.visible=false;
+    for(const holder of [minion._banditToolHolder,minion._banditRangedToolHolder,minion._banditFlaskToolHolder])if(holder)holder.visible=false; // Never expose scene-sibling equipment at its uninitialized transform.
+    minion._caveBodyRising=true;
     devSpawnerDeps?.corpseObjects?.delete?.(corpse);
     devSpawnerDeps?.despawnCreature?.(corpse);
-    wildlifeDeps?.hostileObjects?.add(minion);
-    record.entity = minion;
-    record.rising = false;
-    record.risen = true;
-    window.__farmLog?.(`[cave-sites] ${record.body.id} rose in ${mapId}.`, 'world');
+    record.entity=minion;
+    record.emergence={phase:'rise',elapsed:0,x,y,floor,half,startY,startYaw,startRoll,exit:null,walk:0}; // No hostile AI until the complete staged exit.
+  }
+
+  function emergenceSurface(mapId,record,exit,p){
+    const e=record.emergence,body=record.body;
+    const dx=exit.col-body.col,dz=exit.row-body.row;
+    const [dc,dr]=COFFIN_DIRECTIONS[coffinForBody(plansByMapId.get(mapId),body).rotY/90];
+    const across=Math.abs(dx*dc+dz*dr)||1;
+    const rimPoint=.35/across; // South panel's authored local center; sample its actual walkable top.
+    const api=window.HobunjiWalkableElevation;
+    const rim=api?.worldSurfaceTopAt?.(body.col+.5+dx*rimPoint,body.row+.5+dz*rimPoint,COFFIN_RIM_Y,mapId)??COFFIN_RIM_Y;
+    const tile=record.entity.areaGrid?.[exit.row]?.[exit.col]; // Match the native combat renderer's ground datum at handoff.
+    const terrain=tile?Number(wildlifeDeps?.tileSurfaceYInArea?.(tile,mapId))||0:0;
+    const ground=api?.worldSurfaceTopAt?.(exit.col+.5,exit.row+.5,terrain,mapId)??terrain;
+    // Step up over the panel and down onto ordinary floor. Blend the narrow vertical ledge instead of snapping.
+    if(p<.12)return e.floor+(rim-e.floor)*smoothCoffinStep(p/.12);
+    const clearAt=.8; // Authored plinth extends .48 tiles plus .32 walking half-width on the exit axis.
+    if(p<clearAt)return rim;
+    return rim+(ground-rim)*smoothCoffinStep((p-clearAt)/(1-clearAt));
+  }
+
+  function animateEmergence(mapId,record,dt){
+    const e=record.emergence,c=record.entity;
+    if(!e||!record.rising)return;
+    const tile=Number(wildlifeDeps?.TILE)||32,g=c.avatarRef?.group;
+    if(e.phase==='rise'){
+      const consumed=Math.min(dt,COFFIN_RISE_S-e.elapsed); // Do not spend the same frame time on both the rise and the walk.
+      e.elapsed+=consumed;
+      dt-=consumed;
+      const p=smoothCoffinStep(e.elapsed/COFFIN_RISE_S);
+      if(g){g.position.set(e.x/tile,e.startY+(e.floor+e.half-e.startY)*p,e.y/tile);g.rotation.set(0,e.startYaw,e.startRoll*(1-p));}
+      c.avatarRef?.legs?.update?.(consumed,0,false,undefined,{combat:true});
+      c.avatarRef?.syncHandFrame?.();
+      if(e.elapsed<COFFIN_RISE_S)return;
+      e.phase='wait'; // The upright skeleton can wait inside its open coffin if the route is occupied.
+      c.groupRot=e.startYaw;c.pngRot=e.startYaw;
+    }
+    if(e.phase==='wait'){
+      e.exit=clearEmergenceExit(mapId,record);
+      if(!e.exit)return;
+      e.phase='walk';e.walk=0;
+    }
+    if(e.phase!=='walk'||dt<=0)return;
+    const exit=e.exit,tx=(exit.col+.5)*tile,ty=(exit.row+.5)*tile;
+    const distance=Math.hypot(tx-e.x,ty-e.y),direction=Math.atan2(ty-e.y,tx-e.x);
+    const clear=!!clearEmergenceExit(mapId,record,exit);
+    const step=dt*COFFIN_WALK_TILES_S*tile/Math.max(1,distance);
+    const old=e.walk;
+    const next=clamp(e.walk+(clear?step:-step),0,1);
+    if(clear||emergencePathClear(mapId,record,e.x+(tx-e.x)*next,e.y+(ty-e.y)*next))e.walk=next; // Retreat only along a clear route.
+    c.x=e.x+(tx-e.x)*e.walk;c.y=e.y+(ty-e.y)*e.walk;
+    c.vx=dt>0?(tx-e.x)*(e.walk-old)/dt:0;c.vy=dt>0?(ty-e.y)*(e.walk-old)/dt:0;
+    c.facing=direction;
+    const targetYaw=-(direction+(c.def?.aimAngleOffset||0))+Math.PI/2;
+    c.groupRot+=shortestCoffinYaw(c.groupRot,targetYaw)*Math.min(1,dt*10);c.pngRot=c.groupRot;
+    if(g){g.position.set(c.x/tile,emergenceSurface(mapId,record,exit,e.walk)+e.half,c.y/tile);g.rotation.set(0,c.groupRot,0);}
+    c.avatarRef?.legs?.update?.(dt,Math.hypot(c.vx,c.vy)/tile,false,undefined,{combat:true});
+    c.avatarRef?.syncHandFrame?.();
+    if(c._banditToolHolder)c._banditToolHolder.visible=true;
+    window.BanditCombat?.updateToolMesh?.(c);
+    if(!clear&&e.walk===0){e.phase='wait';e.exit=null;return;}
+    if(e.walk<1)return;
+    c.vx=0;c.vy=0;c.homeX=c.x;c.homeY=c.y;
+    c._caveBodyRising=false;c.state='chase';
+    if(c.groundShadow){c.groundShadow.visible=true; c.groundShadow.position?.set?.(c.x/tile,emergenceSurface(mapId,record,exit,1)+.01,c.y/tile);}
+    wildlifeDeps?.hostileObjects?.add(c);
+    record.emergence=null;record.rising=false;record.risen=true;
+    window.BanditCombat?.setCombatExpression?.(c,true); // After registry handoff so the native alert callback sees a live hostile.
+    window.__farmLog?.(`[cave-sites] ${record.body.id} stood and walked out in ${mapId}.`,'world');
   }
 
   function updateBodies(profile, plan, state) {
@@ -1817,6 +2372,12 @@
     if (!records?.length) return;
     let lootedChanged = false;
     for (const record of records) {
+      const coffin=coffinForBody(plan,record.body);
+      if(record.entity?._caveCoffinSealed){
+        const progress=coffinProgress(coffin,state);
+        if(progress>=1)setBodySealed(record.entity,false);
+        else if(progress>0&&record.entity.avatarRef?.group)record.entity.avatarRef.group.visible=true; // Reveal the body under the moving lid, but keep loot sealed until it stops.
+      }
       if (record.entity?.corpseLooted && !(state.lootedBodies || []).includes(record.body.id)) {
         state.lootedBodies = [...(state.lootedBodies || []), record.body.id];
         lootedChanged = true;
@@ -1829,13 +2390,61 @@
         record.delay = BODY_RISE_DELAY_S[0] + Math.random() * (BODY_RISE_DELAY_S[1] - BODY_RISE_DELAY_S[0]);
         continue;
       }
-      if (caveClock - record.armedAt >= record.delay && distance <= BODY_RISE_MAX_DISTANCE_TILES) raiseBody(profile.mapId, record);
+      if(caveClock-record.armedAt>=record.delay&&distance<=BODY_RISE_MAX_DISTANCE_TILES){
+        if(coffinProgress(coffin,state)<1){openCoffin(profile.mapId,coffin,state);continue;}
+        if(!clearEmergenceExit(profile.mapId,record))continue; // Wait instead of interrupting a search for a rise that cannot happen safely.
+        if(window.CorpseHoldLoot?.debugSnapshot?.()?.holdId==='corpse_'+record.entity.id)window.CorpseHoldLoot.interrupt();
+        raiseBody(profile.mapId,record);
+      }
     }
     if (lootedChanged) persistState();
   }
 
+  function canSearchBody(entity){
+    if(!entity?.caveBodyId||entity.state!=='corpse'||entity.corpseLooted||entity._caveBodyRising||entity._caveCoffinSealed)return false;
+    const mapId=entity.caveSiteMapId,player=wildlifeDeps?.player,tile=Number(wildlifeDeps?.TILE)||32;
+    if(wildlifeDeps?.getCurrentArea?.()!==mapId||!player||Math.hypot(player.x-entity.x,player.y-entity.y)>tile*2.25)return false;
+    const profile=sitesByMapId.get(mapId);
+    return !!profile&&!!bodiesByMapId.get(mapId)?.some(record=>record.entity===entity)&&
+      !(stateFor(profile).lootedBodies||[]).includes(entity.caveBodyId); // Validate the exact live record, not merely its reusable body ID.
+  }
+
+  function recordBodyLooted(entity){
+    if(!entity?.caveBodyId)return false;
+    const mapId=entity.caveSiteMapId,profile=sitesByMapId.get(mapId);
+    if(!profile||!bodiesByMapId.get(mapId)?.some(record=>record.entity===entity))return false;
+    const state=stateFor(profile);
+    state.lootedBodies||=[];
+    if(state.lootedBodies.includes(entity.caveBodyId))return false;
+    state.lootedBodies.push(entity.caveBodyId);
+    persistState(true); // Mark before the shared loot action schedules its save.
+    return true;
+  }
+
+  function markRuinCompleted(mapId,seed) {
+    const profile=sitesByMapId.get(String(mapId)),plan=plansByMapId.get(String(mapId)); // Reject reused cave slots.
+    if(!profile||!plan?.ruinEntrance||Number(plan.ruinEntrance.seed)!==Number(seed))return false;
+    const state=stateFor(profile);
+    if(state.ruinCompleted)return true;
+    state.ruinCompleted=true;
+    persistState();
+    const record=propMeshesByMapId.get(String(mapId)),door=plan.ruinEntrance;
+    const old=record?.groups.get(door.id);
+    if(old){old.parent?.remove(old);record.groups.delete(door.id);old.traverse?.(node=>node.geometry?.dispose?.());} // Release the retired entrance geometry.
+    const A=window.AuthoredFurniture;
+    if(record&&A?.load&&A?.buildGroup)Promise.resolve(A.load('ruinEntranceDoorRubble')).then(data=>{
+      if(!data||propMeshesByMapId.get(String(mapId))!==record||record.groups.has(door.id))return;
+      const group=A.buildGroup(data);
+      group.position.set(door.col+.5,0,door.row+.5);
+      group.rotation.y=(Number(door.rotY)||0)*Math.PI/180;
+      group.userData.caveSiteProp={mapId,id:door.id,key:'ruinEntranceDoorRubble'};
+      record.scene.add(group);record.groups.set(door.id,group);
+    }).catch(error=>window.__farmLog?.('[cave-sites] collapsed ruin art: '+error.message,'warn'));
+    return true;
+  }
+
   function maybeEnterRuin(profile, plan, state) {
-    if (!plan.ruinEntrance || ruinTransitionMaps.has(profile.mapId) || caveDistanceTiles(plan.ruinEntrance) > RUIN_TRIGGER_RADIUS_TILES) return;
+    if (!plan.ruinEntrance || state.ruinCompleted || ruinTransitionMaps.has(profile.mapId) || caveDistanceTiles(plan.ruinEntrance) > RUIN_TRIGGER_RADIUS_TILES) return;
     if (!window.DelversGuild?.hasStone?.()) {
       if (Date.now() - ruinLicensePromptAtMs > 8000) {
         ruinLicensePromptAtMs = Date.now();
@@ -1843,20 +2452,23 @@
       }
       return;
     }
-    const ruin = window.DevRandomRuin;
-    if (!ruin?.generate) {
+    const ruin = window.RuinSites;
+    if (!ruin?.enterCaveRuin) {
       wildlifeDeps?.showToast?.('An ancient worked passage continues beyond the cave.', false);
       return;
     }
-    state.ruinEntered = true; // Discovery/history flag only; revisiting the same threshold remains allowed after returning from the ruin.
-    persistState();
+    if(ruin.isCaveRuinCompleted?.(profile.signature,plan.ruinEntrance.seed)){
+      markRuinCompleted(profile.mapId,plan.ruinEntrance.seed);
+      return;
+    }
+    if(!state.ruinEntered){state.ruinEntered=true;persistState();} // Do not serialize the entire world on every unfinished ruin revisit.
     ruinTransitionMaps.add(profile.mapId);
     const den = zoneLayout(profile.zoneId)?.dens?.find(candidate => String(candidate.id) === String(profile.denId)); // Exterior cave anchor used as the safe existing return destination after the ruin.
     const anchor = den?.approachAnchor || den?.mouthAnchor || profile.mouthAnchor || { x: 1, y: 1 }; // Cliff dens' mouth is the entry transition itself; return in front of it.
     const tileSize = Number(wildlifeDeps?.TILE) || 32;
     ruinParentZone = profile.zoneId;
     const returnAnchor = { area: profile.zoneId, x: (Number(anchor.x) + 0.5) * tileSize, y: (Number(anchor.y) + 0.5) * tileSize };
-    Promise.resolve(ruin.generate(plan.ruinEntrance.seed, { site: true, tier: 'cave', label: 'Ancient Ruin', returnAnchor }))
+    Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:plan.ruinEntrance.seed,caveMapId:profile.mapId,zoneId:profile.zoneId,returnAnchor}))
       .then(ok => {
         if (!ok) wildlifeDeps?.showToast?.('The ancient passage cannot be entered right now.', false);
       })
@@ -1878,6 +2490,16 @@
     caveClock += elapsed;
     tickPuzzleRuntime(elapsed); // Legacy wildlife wrapper owns cave ecology; the puzzle clock can also run independently when AI is disabled.
     const mapId=String(wildlifeDeps?.getCurrentArea?.() || '');
+    const coffinPlan=plansByMapId.get(mapId),coffinProfile=coffinPlan?.coffins?.length&&sitesByMapId.get(mapId);
+    if(coffinProfile){
+      for(const record of bodiesByMapId.get(mapId)||[])if(record.emergence)animateEmergence(mapId,record,elapsed); // Only staged actors in the active map need per-frame interpolation.
+      const saved=stateFor(coffinProfile);
+      for(const coffin of coffinPlan.coffins)if(Number.isFinite(coffin.openStartedAt)){
+        const progress=coffinProgress(coffin,saved);
+        syncCoffinVisual(mapId,coffin,saved);
+        if(progress>=1)delete coffin.openStartedAt; // Saved openedCoffins is the settled authority; no permanent per-frame animation work.
+      }
+    }
     caveRuntimeTimer -= elapsed;
     if (caveRuntimeTimer > 0) return;
     caveRuntimeTimer = CAVE_RUNTIME_INTERVAL_S;
@@ -1994,7 +2616,7 @@
     return {
       ready: integrationsInstalled,
       currentArea,
-      latestChange: 'Wilderness caves favor dens and grow multiple native mushroom reagents; sparse second resource pockets reuse existing cave floor and harvest systems.',
+      latestChange: 'Restless catacomb skeletons stand up inside raised coffins, step over the rim and walk to a free tile before fighting.',
       groundFire: window.PersistentGroundFire?.debugSnapshot?.() || null,
       caveTripwires: window.CaveTripwireTraps?.debugSnapshot?.(currentArea) || null, // Mobile-friendly armed/disarmed/rope state.
       cliffEntrances: window.PuzzleCaveEntrances?.debugSnapshot?.() || null, // Mobile-accessible outside score, raised support and gate lock state. // Mobile-safe inspection of active fire without devtools.
@@ -2015,15 +2637,16 @@
         separator: plansByMapId.get(currentArea).separator && { col: plansByMapId.get(currentArea).separator.col, row: plansByMapId.get(currentArea).separator.row, cells: plansByMapId.get(currentArea).separator.cells, oreKind: plansByMapId.get(currentArea).separator.oreKind },
         banditSpawns: plansByMapId.get(currentArea).banditSpawns,
         bodies: plansByMapId.get(currentArea).bodies,
-        bodyStates: (bodiesByMapId.get(currentArea) || []).map(record => ({ id: record.body.id, riser: record.riser, armed: record.armedAt != null, risen: record.risen, looted: !!record.entity?.corpseLooted, state: record.entity?.state || null })),
+        bodyStates: (bodiesByMapId.get(currentArea) || []).map(record => ({ id: record.body.id, riser: record.riser, armed: record.armedAt != null, risen: record.risen, emergence: record.emergence?.phase||null, walkProgress: record.emergence?.walk??null, looted: !!record.entity?.corpseLooted, state: record.entity?.state || null })),
         shattercasks: plansByMapId.get(currentArea).shattercasks,
         traps: plansByMapId.get(currentArea).traps,
         cache: plansByMapId.get(currentArea).cache,
         hiddenReward: plansByMapId.get(currentArea).hiddenReward, // Direct mobile diagnostic for the room/door/chest that justifies a destructible barrier.
         puzzleDoor: plansByMapId.get(currentArea).puzzleDoor,
-        coffins: plansByMapId.get(currentArea).coffins,
+        coffins: plansByMapId.get(currentArea).coffins.map(coffin=>({...coffin,progress:coffinProgress(coffin,stateFor(sitesByMapId.get(currentArea)))})),
         ruinEntrance: plansByMapId.get(currentArea).ruinEntrance,
         puzzleCave: plansByMapId.get(currentArea).puzzleCave,
+        puzzlePillars: plansByMapId.get(currentArea).puzzlePillars || [],
         puzzleTreasure: plansByMapId.get(currentArea).puzzleTreasure, // Mobile diagnostics show the reward chest tile even if a model fails to load.
         puzzleProgress: puzzleChallengesByMapId.get(currentArea)?.challenge?.melodyState||null,
         puzzleActiveKind: puzzleChallengesByMapId.get(currentArea)?.challenge?.kind||null, // Mobile diagnostics show pressure-plate runtime fallback even when the seeded kind was music/fire.
@@ -2039,8 +2662,10 @@
     TYPE_LABELS,
     applyWorkspaceProfiles,
     registerOutdoorPuzzleSites,
-    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,
+    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
     sitesForZone,
+    hideoutSitesForZone, recordHideoutDeath, saveHideoutState: () => persistState(true),
+    invalidateHideoutPopulation: mapId => banditPopulatedMaps.delete(mapId), // Existing zone-cache eviction seam.
     outdoorPuzzleSitesForZone: zoneId => clone(outdoorPuzzleSitesByZone.get(String(zoneId || '')) || []), // Public, read-only generated cliff-door positions for terrain-grounded quests.
     profileForMapId,
     isAnimalDenSite,
@@ -2053,6 +2678,8 @@
     buildInteriorProps,
     senseTargets,
     objectAt,
+    canSearchBody,
+    recordBodyLooted,
     resetCave,
     isZoneOccupied,
     mapLabelFor,
@@ -2065,6 +2692,7 @@
       caveMushroomKeys, // Testable zone-native fungus selection without extra visual or interior generation.
       addSecondaryPocket, // Test spare-room reuse without building a whole cave scene.
       addPuzzleCaveLayer,
+      addPuzzleCavePillars,
       grantPuzzleCaveReward, // Testable exactly-once reward escrow, also called by completed cave challenges.
       puzzleChallengesByMapId,
       findMineableSeparator,
@@ -2087,8 +2715,14 @@
       ensureStateLoaded,
       persistState,
       banditPopulatedMaps,
+      ensureOccupants, stateFor, // Regression seam: real saved-slot lifecycle without geometry rendering.
       bodiesByMapId,
       bodySpawnPromises,
+      coffinBlocksBox,
+      coffinProgress,
+      registerCoffinSupports,
+      unregisterCoffinSupports,
+      clearEmergenceExit,
     }),
   });
 

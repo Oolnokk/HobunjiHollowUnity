@@ -513,8 +513,35 @@ windowObject.RangedWeapons.update(0.016);
 assert.strictEqual(windowObject.HobunjiRangedWeaponArchetypes.activeThrownChargeItemKey(), null, 'a released press must not start a windup on Neutral.');
 
 
+// NPC registration must not reset an unrelated player's loaded state or repaint their UI.
+{
+  const archetypes = windowObject.HobunjiRangedWeaponArchetypes;
+  const oldConfig = windowObject.RangedWeapons.config.bshuakauitl_copper;
+  const oldRefresh = windowObject.Combat.deps.refreshActionBar;
+  let refreshes = 0;
+  windowObject.Combat.deps.refreshActionBar = () => { refreshes++; };
+  loaded.set('bshuakauitl_copper', false);
+  loaded.set('kylie_copper', true);
+  const before = archetypes.debugSnapshot().reusedNpcRegistrations;
+  for (let i=0;i<5;i++) archetypes.patchGeneratedDefinitions({npcOnly:true, keys:['bshuakauitl_copper']});
+  assert.strictEqual(windowObject.RangedWeapons.config.bshuakauitl_copper,oldConfig);
+  assert.strictEqual(loaded.get('bshuakauitl_copper'),false);
+  assert.strictEqual(loaded.get('kylie_copper'),true);
+  assert.strictEqual(refreshes,0);
+  assert.ok(archetypes.debugSnapshot().reusedNpcRegistrations >= before+5);
+  const oldDef=toolDefs.bshuakauitl_copper;
+  toolDefs.bshuakauitl_copper={...oldDef,label:'Replacement Blowgun'};
+  archetypes.patchGeneratedDefinitions({npcOnly:true,keys:['bshuakauitl_copper']});
+  assert.strictEqual(windowObject.RangedWeapons.config.bshuakauitl_copper.label,'Replacement Blowgun');
+  assert.strictEqual(loaded.get('bshuakauitl_copper'),false);
+  toolDefs.bshuakauitl_copper=oldDef;
+  archetypes.patchGeneratedDefinitions();
+  assert.strictEqual(loaded.get('bshuakauitl_copper'),false,'explicit authored rebuild also preserves player state');
+  windowObject.Combat.deps.refreshActionBar=oldRefresh;
+}
+
 // Missing user-authored animation must NOT fall back to Drink's angled pose.
-// Run last because rebuilding ranged definitions changes the test's mock loaded states.
+// Run after the NPC idempotence checks; explicit rebuilds honor authored pose changes.
 {
   const original = windowObject.HeldActionAnimations.blowgunReady; // Restored below for any subsequent shared test initialization.
   windowObject.HeldActionAnimations.blowgunReady = null;
@@ -615,6 +642,7 @@ assert.strictEqual(windowObject.HobunjiRangedWeaponArchetypes.activeThrownCharge
   const aimContext=vm.createContext({
     THREE:{Vector3:TorchVector3,MathUtils:{clamp:(value,min,max)=>Math.max(min,Math.min(max,value))}},
     AIM_EPSILON:1e-6,
+    window:{}, // Allows the explicit shared surface resolver to be installed below.
     deps:{player:{},hostileObjects:[],getCurrentArea:()=>'cave',getPlayerInteractionRay:()=>centeredAvailable?{
       origin:cameraPosition,direction:centeredDirection,
     }:null,getPlayerAimRay:()=>({origin:cameraPosition,direction:{x:-1,y:0,z:0}}),
@@ -644,6 +672,16 @@ assert.strictEqual(windowObject.HobunjiRangedWeaponArchetypes.activeThrownCharge
   }
   centeredDirection={x:0,y:.6,z:.8};
   assert(aimContext.solveTorchAim('torch',heldPosition).direction.y>.4,'a raised camera pitch changes the torch elevation');
+  centeredDirection={x:0,y:0,z:1};
+  const surface=new TorchVector3(.25,2,2); // Nearby elevated puzzle fixture, not the far range point.
+  aimContext.window.HobunjiRangedCameraFocus={rangedInteractionAimTarget:(key,origin)=>{
+    assert.equal(key,'torch'); assert.equal(origin.x,.25);
+    return {point:surface,direction:surface.clone().sub(origin).normalize()};
+  }};
+  const focused=aimContext.solveTorchAim('torch',heldPosition);
+  assert.equal(focused.cameraRaySource,'shared-ranged-surface');
+  assert.equal(focused.targetPoint.z,2,'near surface is used instead of far camera point');
+  assert.ok(focused.direction.y>.4,'actual hand-to-surface elevation is respected');
   centeredAvailable=false;
   const fallback=aimContext.solveTorchAim('torch',heldPosition);
   assert.equal(fallback.cameraRaySource,'facing-fallback','a missing camera ray falls back to player facing, never the stale ranged-slot ray');

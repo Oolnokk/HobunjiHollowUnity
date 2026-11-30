@@ -37,6 +37,7 @@
   }
 
   function _actorHitbox(actor) {
+    if (actor?.stableRole === 'shoulderPet') return null; // Attachment geometry is not a physical collider.
     return window.RangedWeapons?.actorHitbox?.(actor) || null;
   }
 
@@ -344,7 +345,7 @@
   }
 
   function _activeShoulderPetAttachmentSnapshot() {
-    const pet = Array.from(deps?.companionObjects || []).find(c =>
+    const pet = Array.from(deps?.shoulderPetObjects || deps?.companionObjects || []).find(c =>
       c?.stableRole === 'shoulderPet'
       && c.health > 0
       && c.areaId === deps.getCurrentArea()

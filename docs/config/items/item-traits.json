@@ -25,6 +25,7 @@
     "processed":        { "label": "Processed Good",   "group": "type" },
     "furniture":        { "label": "Furniture",        "group": "type" },
     "tool":              { "label": "Tool",              "group": "type" },
+    "hat":              { "label": "Hat",              "group": "type" },
     "clothing":         { "label": "Clothing",         "group": "type" },
     "recipe":           { "label": "Recipe",           "group": "type" },
     "technique":        { "label": "Technique",        "group": "type" },
@@ -65,5 +66,16 @@
     "dark":             { "label": "Dark",             "group": "value" },
     "bright":           { "label": "Bright",           "group": "value" }
   },
-  "items": {}
+  "items": {
+    "appearance::hat::riverlandskasa_low": { "traits": ["hat"] },
+    "appearance::hat::riverlandskasa_tight": { "traits": ["hat"] },
+    "appearance::hat::riverlandskasa_wide": { "traits": ["hat"] },
+    "appearance::hat::old_highlands_kasa": { "traits": ["hat"] },
+    "appearance::Kenkari_M::kenk_riverlandskasa_low": { "traits": ["hat"] },
+    "appearance::Kenkari_M::kenk_riverlandskasa_wide": { "traits": ["hat"] },
+    "appearance::Kenkari_M::kenk_bowlkasa": { "traits": ["hat"] },
+    "appearance::Kenkari_F::kenk_riverlandskasa_low": { "traits": ["hat"] },
+    "appearance::Kenkari_F::kenk_riverlandskasa_wide": { "traits": ["hat"] },
+    "appearance::Kenkari_F::kenk_bowlkasa": { "traits": ["hat"] }
+  }
 }

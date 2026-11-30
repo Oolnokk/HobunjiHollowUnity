@@ -178,7 +178,8 @@ function testChallengeHandoff() {
     listInstrumentPerformers:()=>[],beginMusicCamera:noop,endMusicCamera:noop,
     refreshActionBar:noop,showToast:noop,
   });
-  assert.equal(win.MusicMinigame.beginPlayerSession({echoChallenge:{id:'test-echo',notes:[7,0,2,1]}}),true);
+  assert.equal(win.MusicMinigame.beginPlayerSession({initialMode:'performance',echoChallenge:{id:'test-echo',notes:[7,0,2,1]}}),true);
+  assert.equal(win.MusicMinigame.state.instrumentMode,'puzzle','echo sessions override a requested Performance start');
   assert.match(frame.src,/instrument=flute/);
   assert.equal(win.MusicMinigame.switchInstrumentMode('performance'),false,'challenge cannot switch to performance mode');
   loads.load();

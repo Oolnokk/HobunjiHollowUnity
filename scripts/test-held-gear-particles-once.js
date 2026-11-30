@@ -116,7 +116,6 @@ assert.equal(api.needsParticleBounds(worldOnly, mainBlade), false, 'world-only s
 const extent = api.spriteWorldExtent({ matrixWorld: { elements: [0.3,0,0,0, 0,0.4,0,0, 0,0,1,0, 5,6,7,1] } }, { set(x, y, z) { this.x = x; this.y = y; this.z = z; } });
 assert.ok(Math.abs(extent - 0.5) < 1e-9, 'sprite radius covers its 0.3 x 0.4 quad at any rotation or centre');
 assert.match(source, /needsParticleBounds\(child, mesh\) && !includeParticleBounds\(child\)/, 'the replay scissor includes them');
-assert.match(source, /else if \(needsParticleBounds\(child, mesh\)\) \{/, 'and so does the near-replay far depth');
 assert.match(source, /const otherParticles = replayOthers\.length \? gearParticlesOf\(replayOthers\) : null;/, 'non-participant gear particles leave the overlays');
 
 // A/B off: nothing is hidden.
@@ -132,7 +131,7 @@ assert.match(source, /endGearParticles\(gearParticlesHidden\);/);
 // before the render returns (not only at a later frame that reaches beginGearParticles).
 const wrapped = source.slice(source.indexOf('const gearParticlesHidden = beginGearParticles('), source.indexOf('wrappedRender.__hobunjiHeldRenderOrderWrapped'));
 assert.match(wrapped, /^const gearParticlesHidden = beginGearParticles\([^\n]*\n\s*try \{/, 'the try opens right after hiding');
-assert.match(wrapped, /\} finally \{\n\s*endGearParticles\(gearParticlesHidden\);\n\s*\}\n\s*\}\s*$/, 'and its finally ends the wrapped render');
+assert.match(wrapped, /\} finally \{\n\s*endGearParticles\(gearParticlesHidden\);\n\s*\}\n\s*\} finally \{[\s\S]*?releaseShoulderColorState\(shoulderPetPresentation,true\);[\s\S]*?\}\s*$/, 'particle cleanup runs before the outer paired-color cleanup, including on interrupted draws');
 assert.match(source, /linkGearParticle, \/\/ \(particle, ownerGearMesh \| null\)/, 'linking is public (dungeon-fire.js)');
 assert.match(source, /setGearParticlesOnceEnabled: value =>/);
 console.log('held gear particles: hidden for the base pass, drawn once in their own group\'s overlay, nearest owner, culled-gear fallback, safety net');

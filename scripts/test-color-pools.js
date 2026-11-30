@@ -153,7 +153,10 @@ const liveCompanion = { // Matching live companion used to exercise the exact Co
   _blinkAppliedShut: true,
 };
 context.Combat.deps.companionObjects.push(liveCompanion);
+const perchedPaintActor = { ...liveCompanion, stableRole: 'shoulderPet', currentFrameUrl: 'old-perched.png' }; // A separate registry must still receive repaint invalidation.
+context.Combat.deps.shoulderPetObjects = new Set([perchedPaintActor]);
 api.__test.invalidateLiveAnimal(stable[0]);
+assert.equal(perchedPaintActor.currentFrameUrl, null, 'repaint invalidates the presentation-only shoulder pet');
 assert.equal(typeof liveCompanion._genotypeLogged?.has, 'function', 'repaint invalidation preserves the Set-like genotype log contract used by the animation loop');
 assert.equal(liveCompanion._genotypeLogged.size, 0, 'repaint invalidation clears stale genotype log entries');
 assert.equal(liveCompanion._genotypeReadyFrames, null, 'repaint invalidation forces genotype frame recomposition');

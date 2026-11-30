@@ -81,7 +81,8 @@ const context = {
     deps: {
       player,
       TILE: 64,
-      companionObjects: new Set([companion, shoulder]),
+      companionObjects: new Set([companion]),
+      shoulderPetObjects: new Set([shoulder]), // Live presentation registry, separate from ground combatants.
       hostileObjects: hostiles,
       getCurrentArea: () => currentArea,
     },
@@ -148,6 +149,19 @@ hostiles.add(mother);
 gained = newAwards(() => context.CreatureDeath.begin(mother));
 assert.deepEqual(gained.map(x => [x.entry, x.amount]), [['companion-1', 20], ['shoulder-1', 4]], 'den-mother defeat combines enemy XP with companion den-mother bonus');
 
+// In actual gameplay the central shared death handler, rather than a corpse
+// hook, owns the training award. Test both untouched and contributed deaths.
+const credited = new WeakSet();
+context.PlayerDowned = { isTeamKill: target => credited.has(target), recordDamageContribution() {} };
+const untouched = { id: 'untouched-bandit', isBandit: true };
+hostiles.add(untouched);
+gained = newAwards(() => { api.handleEnemyDefeat(untouched); context.CreatureDeath.begin(untouched); });
+assert.equal(gained.length, 0, 'NPC-only deaths grant no animal training XP');
+const contributed = { id: 'contributed-wildlife', def: { hostile: true } };
+credited.add(contributed); // No longer in hostile roster, as in the real death transition.
+gained = newAwards(() => { api.handleEnemyDefeat(contributed); context.CreatureDeath.begin(contributed); });
+assert.deepEqual(gained.map(x => [x.entry, x.amount]), [['companion-1', 4], ['shoulder-1', 4]], 'shared wildlife kill awards once even after roster removal');
+delete context.PlayerDowned;
 gained = newAwards(() => context.NpcRapport.adjust('npc-a', 7, 'dance_with_player'));
 assert.deepEqual(gained.map(x => [x.entry, x.amount]), [['shoulder-1', 7]], 'positive Rapport awards shoulder-pet XP by actual Rapport gained');
 assert.equal(context.NpcRapport.adjust('npc-a', -4, 'bad_event'), -4, 'negative Rapport still passes through unchanged');

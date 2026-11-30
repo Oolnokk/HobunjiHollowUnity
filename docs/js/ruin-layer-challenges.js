@@ -72,7 +72,7 @@
           const kit={
             state:{controls:[]},group:()=>parent,
             deps:{showToast:(message,ok)=>options.showToast?.(message,ok)},
-            playerWorld:getPlayerPosition,
+            playerWorld:getPlayerPosition,playerY:getPlayerY,
             addControl:control=>options.addControl?.(control),
             removeControl:control=>options.removeControl?.(control),
             registerSurface:surface=>DS.registerSurface({...surface,scope}),
@@ -138,6 +138,8 @@
       ||typeof isActive!=='function'||typeof onSolved!=='function')
       throw new Error('Invalid layered ruin challenge '+id+' ('+kind+').');
     const cx=room.x+room.w/2,cz=room.z+room.d/2;
+    const cavePlateZ=cz-1.6; // Shared by the indoor melody and fallback plate.
+    const cavePlateFloorY=options.sampleCaveFloorY?.(cx,cavePlateZ)??y; // Prepared once at scene build from the tile under the slab.
     const caveGateZ=room.z+room.d-2.8; // Leave a genuinely reachable treasure alcove behind the slab; the whole door remains inside the carved nine-tile room.
     const caveWallHeight=Math.max(9,Number(options.caveRoofHeight)||0); // Shared roof-height boundary for the permanent stone and its collision, not recomputed on every movement probe.
     const owned=[],materials=[],targets=[],authoredVisuals=[]; // Each challenge owns its geometry, authored fixture instances and their per-room materials.
@@ -218,8 +220,12 @@
     }
     // V50 square pillar (docs/tools/debris-ifier createPillarNicheShortObeliskActivator envelope): 0.78 x 1.75 with base, collar,
     // shaft, collar and capital. With `opening` the shaft is a hollow housing open on that side, so a glyph target sits in a niche.
-    const squarePillar=(name,x,py0,z,opening=null)=>{
-      const part=(w,h,d,ox,oy,oz,label)=>body(name+'-'+label,new THREE.BoxGeometry(w,h,d),stone,x+ox,py0+oy,z+oz);
+    const squarePillar=(name,x,py0,z,opening=null,stoneBoxes=null)=>{
+      const part=(w,h,d,ox,oy,oz,label)=>{
+        const px=x+ox,py=py0+oy,pz=z+oz; // Shared centers for the visible stone and height-aware cover.
+        stoneBoxes?.push({minX:px-w/2,maxX:px+w/2,minY:py-h/2,maxY:py+h/2,minZ:pz-d/2,maxZ:pz+d/2});
+        return body(name+'-'+label,new THREE.BoxGeometry(w,h,d),stone,px,py,pz);
+      };
       const first=part(.78,.11,.78,0,.055,0,'base');
       part(.64,.07,.64,0,.145,0,'collar');
       part(.58,.10,.58,0,1.56,0,'collar-top');
@@ -245,11 +251,12 @@
         parent:group,name,x,y:py+.6,z
       }):null;
       let base,rune,plaque=null,hitMesh,visualRoot=null;
+      const stoneBoxes=[]; // The glyph hall sweeps shots against the solid housing pieces around the opening.
       if(hanging){
         visualRoot=hanging.object;base=visualRoot;rune=hanging.hitMesh;hitMesh=hanging.hitMesh;
         authoredVisuals.push(visualRoot); // Hanging fixture owns multiple meshes and a shared rune texture.
       }else{
-        base=squarePillar(name,x,y,z,SIDE_NAMES[side&3]); // Hollow square pillar, open on one face; the glyph sits inside the niche.
+        base=squarePillar(name,x,y,z,SIDE_NAMES[side&3],stoneBoxes); // Hollow square pillar, open on one face; the glyph sits inside the niche.
         rune=body(name+'-rune-hit',new THREE.BoxGeometry(.34,.4,.12),stone,x-SIDE[0]*.06,py,z-SIDE[1]*.06);
         rune.rotation.y=yaw;
         hitMesh=rune;
@@ -278,7 +285,7 @@
           options.onHit?.(rec,state);
           if(rec.hits===rec.targetCount)complete();
         },
-        base,rune,visualRoot,plaque,baseY:base.position.y,runeY:rune.position.y,origin:{x,z,y:visualRoot?py+.6:py},
+        base,rune,visualRoot,plaque,stoneBoxes,baseY:base.position.y,runeY:rune.position.y,origin:{x,z,y:visualRoot?py+.6:py},
       };
       if(plaque)root.DevRandomRuinFurniturePieces?.track?.(plaque,()=>state.active?1:0);
       targets.push(state);return state;
@@ -365,7 +372,7 @@
       flameRoot.name='ruin-fire-flame-'+id;
       flameRoot.position.set(cx-2.3,y+.42,cz);group.add(flameRoot);
       const flameVisual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flameRoot,{
-        scale:.94,rateScale:.8,
+        scale:.94,rateScale:.8,kanthicPuzzleBrazier:true,
       }); // AuthoredFurniture loads campfire_fire from the exact campfire furniture JSON.
       if(flameVisual)flameVisuals.push(flameVisual); // Shared update/dispose lifecycle below remains authoritative.
       const frozen=basic(0x9fdaed);
@@ -410,7 +417,7 @@
       const gateY=gate.position.y; // Only the physical slab rises; the sconces remain on the stone wall.
       if(kind==='cavePressurePlate'){
         const plate=body('puzzle-cave-simple-plate-'+id,
-          new THREE.CylinderGeometry(MELODY_PLATE_RADIUS,MELODY_PLATE_RADIUS,.15,24),plateMat,cx,y+.08,cz-1.6);
+          new THREE.CylinderGeometry(MELODY_PLATE_RADIUS,MELODY_PLATE_RADIUS,.15,24),plateMat,cx,cavePlateFloorY+.08,cavePlateZ);
         rec.plate=plate; // Used by the runtime occupancy check and the shared stepped-on SFX.
         rec.plateSignal=root.FurniturePatternSurfaces?.attachStoneSignal?.(plate,{
           width:.11,height:.11,idleColor:'#e5aa55',activeColor:'#65ffaf',
@@ -429,7 +436,7 @@
         flame.position.set(px,y+1.42,pz);
         flame.visible=false;
         group.add(flame);
-        const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65}); // Shared campfire emitter palette, lifetime and rise speed.
+        const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65,kanthicPuzzleBrazier:true}); // Shared campfire emitter palette, lifetime and rise speed.
         if(visual)flameVisuals.push(visual); // The cave's existing lifecycle ticks and disposes each torch's authored particles.
         bracket.userData.puzzleCaveSconce=true;
         rec.sconces.push({index,x:px,z:pz,bracket,flame,lit:false}); // The real stone cup is the shared melee/projectile contact surface.
@@ -454,9 +461,9 @@
       if(!composer?.generate||!composer?.createSession)throw new Error('PuzzleCaveMelody is not installed.');
       const song=composer.generate(id,options.songOptions||{}); // The cave's stable ID fixes the tune and reward tier on reload.
       const plate=body('puzzle-cave-music-plate-'+id,
-        new THREE.CylinderGeometry(MELODY_PLATE_RADIUS,MELODY_PLATE_RADIUS,.15,32),plateMat,cx,y+.08,cz-1.6);
+        new THREE.CylinderGeometry(MELODY_PLATE_RADIUS,MELODY_PLATE_RADIUS,.15,32),plateMat,cx,cavePlateFloorY+.08,cavePlateZ);
       rec.plate=plate;rec.attempts=0;rec.lastDown=false;
-      rec.melodyPlate={x:cx,z:cz-1.6,radius:MELODY_PLATE_RADIUS}; // Collision and visible stone agree on the same one-tile radius.
+      rec.melodyPlate={x:cx,y:cavePlateFloorY,z:cavePlateZ,radius:MELODY_PLATE_RADIUS}; // Collision and visible stone agree on the same one-tile radius.
       const plateSignal=root.FurniturePatternSurfaces?.attachStoneSignal?.(plate,{width:.11,height:.11,idleColor:'#e5aa55',activeColor:'#65ffaf'});
       if(plateSignal?.glyph)plateSignal.glyph.position.x=.31; // Small state rune sits outside the central Hao'uun ring.
       rec.plateSignal=plateSignal; // Both the musical session and an external result use the same glyph state.
@@ -552,20 +559,44 @@
       }
       for(let i=slots.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[slots[i],slots[j]]=[slots[j],slots[i]];}
       const hidden=Math.min(3,Math.max(1,slots.length-1));
+      const clearance=options.glyphClearance; // Compound chambers supply their real outer room and pre-existing solid columns.
+      const solidActive=()=>!rec.disposed&&(!!clearance||isActive()); // Nested pillars remain physical after the compound room is completed.
+      const directions=[[0,1],[1,0],[0,-1],[-1,0]]; // Same cardinal order as target().
+      const approachClear=(slot,side)=>{
+        if(!clearance)return true;
+        const [dx,dz]=directions[side],reach=1.2,pad=.15; // Shooter-sized corridor outside the .78-wide pillar.
+        const endX=slot.x+dx*reach,endZ=slot.z+dz*reach;
+        const minX=Math.min(slot.x,endX)-pad,maxX=Math.max(slot.x,endX)+pad;
+        const minZ=Math.min(slot.z,endZ)-pad,maxZ=Math.max(slot.z,endZ)+pad;
+        const outer=clearance.room;
+        if(minX<outer.x||maxX>outer.x+outer.w||minZ<outer.z||maxZ>outer.z+outer.d)return false;
+        return !clearance.obstacles.some(b=>maxX>=b.minX&&minX<=b.maxX&&maxZ>=b.minZ&&minZ<=b.maxZ);
+      };
+      const faces=slots.slice(0,hidden).map(slot=>{
+        const preferred=Math.floor(rnd()*4);
+        for(let offset=0;offset<4;offset++){
+          const side=(preferred+offset)%4;
+          if(approachClear(slot,side))return side;
+        }
+        throw new Error('No exposed glyph approach in '+id);
+      }); // Resolve every target before registering any colliders.
+      if(clearance&&slots.some(slot=>clearance.obstacles.some(b=>
+        slot.x+.4>b.minX&&slot.x-.4<b.maxX&&slot.z+.4>b.minZ&&slot.z-.4<b.maxZ)))
+        throw new Error('Overlapping compound glyph pillar in '+id);
       const footprintBoxes=[]; // Same boxes for ground movement (AreaFootprintBlockers): walking, dodges and lunges query THAT registry, not DynamicSurfaces.
       let blockerSerial=0;
-      const block=(px,pz,height)=>{footprintBoxes.push({minX:px-.4,maxX:px+.4,minZ:pz-.4,maxZ:pz+.4,top:y+height});return DS?.registerBlocker?.({id:scope+'-pillar-'+(blockerSerial++),scope,
+      const block=(px,pz,height,stoneBoxes)=>{footprintBoxes.push({minX:px-.4,maxX:px+.4,minZ:pz-.4,maxZ:pz+.4,top:y+height,stoneBoxes});return DS?.registerBlocker?.({id:scope+'-pillar-'+(blockerSerial++),scope,
         bounds:{minX:px-.4,maxX:px+.4,minZ:px-.4,maxZ:px+.4}, // DynamicSurfaces reads the footprint from `bounds`; bare minX/maxX meant an infinite, map-wide wall.
-        enabled:()=>!rec.disposed&&isActive(),
+        enabled:solidActive,
         blocksAt:(_x,_z,_h,_r,_radius,query)=>{ // Solid only from the floor up to the pillar top, and only on this story.
           const elevation=Number(query?.y??query?.floorY??query?.worldY);
           return !Number.isFinite(elevation)||(elevation>=y-.4&&elevation<=y+height);
         }});};
       slots.forEach((slot,index)=>{
         if(index<hidden){
-          const t=target(id+'-glyph'+index,slot.x,y+.95,slot.z,false,Math.floor(rnd()*4));
-          block(slot.x,slot.z,2.4);
-          return t;
+          const t=target(id+'-glyph'+index,slot.x,y+.95,slot.z,false,faces[index]);
+          block(slot.x,slot.z,2.4,t.stoneBoxes);
+          return;
         }
         const height=1.75;
         squarePillar(id+'-pillar'+index,slot.x,y,slot.z);
@@ -575,13 +606,20 @@
       const footprint=options.AreaFootprintBlockers||root.AreaFootprintBlockers;
       const footprintArea=options.area||options.mapId||'map_i_dev_random_ruin';
       rec.removePillarFootprints=footprint?.register?.(scope,{area:footprintArea,
-        enabled:()=>!rec.disposed&&isActive(),
+        enabled:solidActive,
         blocksBox:(bx,bz,half,worldY)=>{
           const feet=Number(getPlayerY?.());
           for(const b of footprintBoxes){
             if(bx+half<=b.minX||bx-half>=b.maxX||bz+half<=b.minZ||bz-half>=b.maxZ)continue;
-            if(worldY!=null){if(worldY<y-.4||worldY>b.top+.05)continue;}
-            else if(Number.isFinite(feet)&&Math.abs(feet-y)>2.5)continue; // A walker on another story is not on this floor's pillars.
+            if(worldY!=null){
+              if(b.stoneBoxes){
+                if(b.stoneBoxes.some(stone=>bx+half>stone.minX&&bx-half<stone.maxX
+                  &&bz+half>stone.minZ&&bz-half<stone.maxZ
+                  &&worldY+half>=stone.minY&&worldY-half<=stone.maxY))return true;
+                continue;
+              }
+              if(worldY<y-.4||worldY>b.top+.05)continue;
+            }else if(Number.isFinite(feet)&&Math.abs(feet-y)>2.5)continue; // A walker on another story is not on this floor's pillars.
             return true;
           }
           return false;
@@ -631,7 +669,7 @@
           new THREE.BoxGeometry(width,height,depth),stone,post.x,y+dy,post.z);
       } // Matching plinths and capitals identify the paired columns as one deliberately built puzzle fixture.
       const inscriptions=posts.map((post,column)=>root.RuinMelodyGlyphDecal?.create?.({
-        root:scoreRoot,plate:{x:cx,y,z:cz-1.6},
+        root:scoreRoot,plate:{x:cx,y:cavePlateFloorY,z:cavePlateZ},
         notes:notes.filter((_,index)=>index%2===column),maxColumns:1,
         surfaces:[{x:post.x,y:y+postHeight/2,z:post.z-.254,yaw:Math.PI}],
         sampleSupport:()=>({y}),
@@ -770,7 +808,7 @@
     if(rec.session&&rec.glyphs?.length){
       rec.releaseMelodyCamera=root.MelodyCameraFraming?.register?.({
         area:options.area||options.mapId,
-        plate:{...rec.melodyPlate,y},glyphs:rec.glyphs,
+        plate:{y,...rec.melodyPlate},glyphs:rec.glyphs,
         isActive:()=>!rec.disposed&&!rec.solved&&isActive()&&rec.lastDown,
       }); // One grouped view includes both of an interior cave's distant note columns.
     }
@@ -788,7 +826,7 @@
       }
       if(kind==='cavePressurePlate'&&!rec.solved&&isActive()){
         const standing=player&&Number.isFinite(currentY)&&Math.abs(currentY-y)<.75
-          &&Math.hypot(player.x-cx,player.z-(cz-1.6))<=MELODY_PLATE_RADIUS;
+          &&Math.hypot(player.x-cx,player.z-cavePlateZ)<=MELODY_PLATE_RADIUS;
         root.RuinInteractionAudio?.watchPlate?.(rec.plate,!!standing);
         if(standing)complete(); // One step permanently solves this cave instead of requiring a held timer or a second interaction.
       }

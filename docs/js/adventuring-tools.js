@@ -13,6 +13,8 @@
   let lastThrowOrigin='none'; // Pixel Probe/mobile debug identifies whether a launch sampled the held torch plane.
   function init(injected) {
     deps = injected; lit = false; litUntilMs = null; torchThrowHold = null; torchThrowPending = null; torchThrowRecovering = false; torchThrowHeldHidden = false; lastThrowOrigin = 'none'; lastStrike = null; lastEvent = 'ready'; unlocked.clear(); unlocked.add('torch');
+    // The jug is the second starter tool when the live game provides its equipment adapter.
+    if(typeof deps.selectJug==='function'){tools.set('jug',{id:'jug',label:'Jug',icon:'🏺',onSelect:()=>deps.selectJug()});unlocked.add('jug');}
     for (const key of (deps.getUnlocked?.() || [])) if (tools.has(key)) unlocked.add(key);
   }
   function register(def) { if (!def?.id || !def.label || typeof def.onSelect !== 'function') return false; tools.set(def.id,def); return true; }
@@ -45,9 +47,9 @@
     updateBurn();
     lastEvent = lit ? 'stowed on belt: still burning' : 'stowed: unlit torch hidden';
   }
-  function light() {
+  function light(renew = false) {
     updateBurn();
-    if (lit || !isHoldingTorch()) return false;
+    if ((lit && !renew) || !isHoldingTorch()) return false;
     lit = true; litUntilMs = nowMs() + TORCH_BURN_MS;
     lastEvent='lit from fire-hazard furniture'; deps?.refreshActionBar?.(); return true;
   }
@@ -130,7 +132,12 @@
     const contact = meleeFireContact(combat, player, hitOptions, scene);
     const ruinPuzzles = window.DevRandomRuinHitPuzzles;
     let source = null;
-    if (!lit) {
+    if (lit && area==='map_i_dev_random_ruin' && window.DevRandomRuinLichThemes?.activeTheme?.()==='kanthic') {
+      // Renew only on actual ordinary corner flame contact; never rescan all dungeon furniture on every lit swing.
+      for(const fixture of window.DevRandomRuinSanctum?.litOrdinaryFireObjects?.()||[]){
+        if(contact(fixture)){if(light(true))window.RuinInteractionAudio?.igniteTorch?.();break;}
+      }
+    } else if (!lit) {
       if (ruinPuzzles?.touchesIgnitionSource?.(contact)) source = 'ruin brazier';
       else {
         const burning = window.BurningEntityHazards?.findTorchSource?.(contact, {
@@ -157,7 +164,7 @@
     for (const target of api.hostileObjects) {
       if (target.health <= 0 || target.areaId !== area || !combat.meleeHit(player, target, hitOptions)) continue;
       const landed = api.damageCreature(target, Math.round(base.damage * step.damageMul), player.x, player.y,
-        base.knockbackPxS * step.knockbackMul, { abilityId: 'torch_swing', tag: 'blunt' });
+        base.knockbackPxS * step.knockbackMul, { abilityId: 'torch_swing', tag: 'blunt', attacker: player });
       if (landed === false) continue;
       hits++;
       api.playWeaponHitSfx?.('blunt', target.x, target.y, area);
@@ -182,12 +189,24 @@
     };
     if (deps?.beginThrowVisual?.(durationS, options) !== true) return false;
     window.ProceduralHandGripRuntime?.beginHeld?.('palm-parallel'); // Match the thrown hatchet's grip for the full held Windup and Strike.
-    torchThrowHold = { source, pointerId, startedAt: performance.now() };
+    torchThrowHold = { source, pointerId, startedAt: performance.now(), area: deps?.getCurrentArea?.() }; // Cancel a held aim if its owning area changes.
     lastEvent = 'torch throw: windup held';
     deps?.refreshActionBar?.();
     return true;
   }
 
+  function throwHoldInterrupted() {
+    return !isHoldingTorch() || !lit || (litUntilMs !== null && nowMs() >= litUntilMs) ||
+      deps?.getCurrentArea?.() !== torchThrowHold?.area ||
+      !!window.GameplayInputRouter?.isAttackBlocked?.() ||
+      !!window.CharacterActionLocks?.isLocked?.('player','actions') ||
+      !!window.CharacterActionLocks?.isLocked?.('player','tools');
+  }
+  function isThrowAiming() { return !!torchThrowHold && !throwHoldInterrupted(); } // Read-only: suppress aim immediately, even before the next animation update.
+  function getThrowAimOrigin() {
+    try { return deps?.getTorchProjectileVisual?.()?.sourceTransform?.position || null; }
+    catch (_) { return null; } // An unavailable held sprite uses the same actor-center fallback as release.
+  }
   function isThrowSequenceActive() {
     return !!torchThrowHold || !!torchThrowPending || torchThrowRecovering;
   }
@@ -211,6 +230,10 @@
   }
   function releaseThrow(source = 'release') {
     if (!torchThrowHold) return {ok:false,message:''};
+    if (throwHoldInterrupted()) {
+      cancelThrow('release-interrupted: ' + source);
+      return {ok:false,message:''};
+    }
     torchThrowHold = null;
     if (!canThrow() || window.GameplayInputRouter?.isAttackBlocked?.()) {
       deps?.cancelThrowVisual?.();
@@ -226,6 +249,10 @@
     return {ok:true,message:''};
   }
   function updateThrow({active=false,progress=0,strikeFrac=1}={}) {
+    if (torchThrowHold) {
+      if (!active || throwHoldInterrupted()) cancelThrow('windup-interrupted');
+      return; // An unreleased hold never spawns a projectile.
+    }
     if (!torchThrowPending && !torchThrowRecovering) return;
     if (!active || !isHoldingTorch() ||
         window.CharacterActionLocks?.isLocked?.('player','actions') ||
@@ -258,7 +285,7 @@
   }
   window.AdventuringTools=Object.freeze({
     init,register,unlock,entries,isLit,isHoldingTorch,canThrow,stow,light,updateBurn,forehandSwingVisual,swingAtAim,
-    beginThrow,releaseThrow,cancelThrow,throwLit,updateThrow,isThrowSequenceActive,
+    beginThrow,releaseThrow,cancelThrow,throwLit,updateThrow,isThrowSequenceActive,isThrowAiming,getThrowAimOrigin,
     get debug() {
       updateBurn(); // Pixel Probe reports the true clock even on a slow or resumed frame.
       const held = isHoldingTorch(); // Pixel Probe only samples the stance renderer when the adventuring torch is actually equipped.
@@ -267,9 +294,9 @@
         lit, held, onBelt: !held && lit, burnDurationMs: TORCH_BURN_MS,
         burnRemainingMs: lit ? Math.max(0, litUntilMs - nowMs()) : 0,
         throwCharging: !!torchThrowHold, throwPending:!!torchThrowPending, throwRecovering:torchThrowRecovering, throwHeldHidden:torchThrowHeldHidden, throwSource: torchThrowHold?.source || torchThrowPending?.source || null, throwLaunchOrigin:lastThrowOrigin,
-        unlocked: [...unlocked], lastEvent, lastStrike,
+        unlocked: [...unlocked], lastEvent, lastStrike, jug:window.AdventuringJug?.debug?.()||null,
         belt: window.AdventuringTorchBelt?.debug || null, // Pixel Probe includes actual belt attachment, texture and flame visibility on mobile.
-        lastProjectile: window.RangedWeapons?.lastTorchThrow || null, // Expose the actual reticle target, converged launch vector and sprite scale in the existing mobile Pixel Probe torch section.
+        lastProjectile: window.RangedWeapons?.lastTorchThrow || window.__rangedDebug?.lastTorchThrow || null, // Expose the actual reticle target, converged launch vector and sprite scale in the existing mobile Pixel Probe torch section.
         torchFire: held ? window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.()
           .find(entry => entry.itemKey === 'torch' && entry.attached)?.fire?.[0] || null : null,
         torchStance: stance ? {

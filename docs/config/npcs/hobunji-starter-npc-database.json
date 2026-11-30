@@ -8752,7 +8752,7 @@
                         }
                   },
                   "gifts": {
-                        "loved": ["food"],
+                        "loved": ["food","hat"],
                         "liked": ["hueGreen","hueBlue","muted","dark"],
                         "neutral": [],
                         "disliked": ["hueRed","hueViolet","hueOrange"],
@@ -9032,6 +9032,8 @@
                                                 }
                                           }
                                     },
+                                    {"id":"pe_takua_fey_and_hats","text":"I hear that trader Jubmir has you looking for the Great Fey. You know Fey aren't real, right? Come on, a Drenkirra wearing a hat? Whats he need a hat for? I don't even wear a hat. [color=#8bd5ff]Not that I wouldn't appreciate one as a gift, though.[/color]"},
+                                    {"id":"pe_takua_the_shift","text":"I heard you have amnesia, so just so you know, this \"shift\" that happens every so often out here is NOT normal. Then again, I lived my whole life in the city. Maybe there's other places like this."},
                                     {"id":"pe_takua_ao_hakaru_gift_hint_1","text":"<Something that indicates that I love receiving food as gifts.>"},
                                     {"id":"pe_takua_ao_hakaru_gift_hint_2","text":"<Something that indicates that I like gifts in green, blue colors.>"},
                                     {"id":"pe_takua_ao_hakaru_gift_hint_3","text":"<Something that indicates that I like fish dishes as gifts.>"},
@@ -13009,6 +13011,7 @@
                                                 }
                                           }
                                     },
+                                    {"id":"pe_binding_soil_and_trust","text":"Before we had to leave the mountains I had never once seen soil. I had heard of it, of course, but had never seen it.\n\nMistress Ginju was so gracious in giving me a chance as a farmer. Early on I struggled with the work, In fact I had all but ruined the crop the first season I was here.\n\nAnd even so, she forgave me and continued to let me work for her. And now I feel I've finally gotten a grasp of it. I finally understand the nature of this strange substance we stand on.\n\nMistress Ginju made a sacrifice in trusting me with her land, but by doing so let me learn through experience. And as a result she now has a loyal, skilled worker who she can always depend on."},
                                     {"id":"pe_binding_hatayap_gift_hint_1","text":"<Something that indicates that I love receiving crops as gifts.>"},
                                     {"id":"pe_binding_hatayap_gift_hint_2","text":"<Something that indicates that I like gifts in blue, green colors.>"},
                                     {"id":"pe_binding_hatayap_gift_hint_3","text":"<Something that indicates that I like meat dishes as gifts.>"}

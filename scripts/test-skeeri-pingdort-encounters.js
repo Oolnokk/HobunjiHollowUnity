@@ -156,6 +156,7 @@ const sweep=(start,end,half,box)=>{
   return entry<=1&&exit>=0?entry:null;
 };
 let area='map_i_dev_random_ruin',scene=new Root(),serial=0,bombs=0,drops=0,rocks=0;
+let lastBoulder=null,stoneSurfaces=0;const rockSounds=[],hits=[]; // Actual registered impact, texture, and damage callbacks.
 const hostileObjects=new Set(),companionObjects=new Set(),attacks=new Map(),factories=new Map();
 const inventory={},player={x:0,y:0,health:100},storage=new Map();
 const db={'gar-wolf':{modelWidth:1.9,defaultSizeClass:'medium',diet:'carnivore'},
@@ -164,9 +165,9 @@ const zoneScenes=new Map();
 const Shattercasks={
   registerBurdenFactory(kind,fn){factories.set(kind,fn);return true;},
   async createHangingBurden(o){const built=await factories.get(o.kind)(o);o.scene.add(built.group);
-    built.group.position.set(o.x,o.y,o.z);rocks++;return {id:o.id,mapId:o.mapId,group:built.group,kind:o.kind};},
+    built.group.position.set(o.x,o.y,o.z);rocks++;return lastBoulder={id:o.id,mapId:o.mapId,group:built.group,kind:o.kind,impact:built.onImpact};},
   releaseBurdenDownward(b){if(!b?.group?.parent)return false;drops++;b.flying=true;return true;},
-  discardBurden(b){b.group?.parent?.remove?.(b.group);return true;},
+  discardBurden(b){b.group?.parent?.remove?.(b.group);b.exploded=true;return true;},
 };
 const sourcePixels=Uint8ClampedArray.from([159,191,159,255,255,255,255,255,0,0,0,255,110,139,110,255]); // Green coat, white eye, black outline and shadow from authored PNG art.
 class TestImage{set src(_url){this.width=4;this.height=1;this.onload?.();}} // Tiny pose artwork for an actual keyed coat-color regression.
@@ -177,19 +178,21 @@ class TestCanvas{
 }
 const fakeDocument={createElement:tag=>{assert.equal(tag,'canvas');return new TestCanvas();}}; // Avoids Node DOM dependencies while testing pixels.
 
-const testFetch=async()=>({ok:true,json:async()=>({version:1})}); // The physical wing geometry is owned by FlyingAnimalRig, not this integration test.
+const testFetch=async()=>({ok:true,json:async()=>JSON.parse(read('docs/config/creatures/pingdort-flying-rig.json'))}); // Exercise the actual authored perch settings.
 const renderColors={SPECIES:{},
   hexToRgb:hex=>[parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5,7),16)],
   recolorPixels(data,color,predicate){for(let i=0;i<data.length;i+=4)if(predicate(i))for(let n=0;n<3;n++)data[i+n]=color[n];},
 }; // Real registration and pixel mask selection use the existing shared recolor interface.
 const w={THREE,PerchSupport,Shattercasks,CreatureGeneticsRender:renderColors,
+  FacetedRocks:{surfaceStone(mesh){stoneSurfaces++;mesh.userData.wildernessStone=true;},styleMesh(){}},
+  AudioSystem:{playObjectSfxKeyAt(...args){rockSounds.push(args);}},
   DevRandomRuin:{flightClear:()=>true}, // This isolated fixture has no ruin wall voxels: explicitly declare unobstructed air rather than relying on an absent collision API.
   HobunjiSpritePngSurface:{makeCanvasTexture(_three,canvas){return {image:canvas,dispose(){this.disposed=true;}};}},
   SCRATCHBONES_CONFIG:{game:{livestock:{itemKinds:{},animalWidths:{},diet:{},resources:{}}}},
   CreatureGenetics:{makeDefaultGenotype:()=>({base:{color:'#aaaaaa'},sizeClass:'small'}),
     creatureSizeClass:(_kind,g)=>g?.sizeClass||'small'},
   TzatzulFlightRuntime:{sweptBodyHit:sweep},RangedWeapons:{actorHitbox:()=>null},
-  Combat:{deps:{TILE:64,hostileObjects,damagePlayer(){},damageCreature(){},getGroundYAtWorld(){return 0;}},
+  Combat:{deps:{TILE:64,hostileObjects,damagePlayer(){},damageCreature(...args){hits.push(args);},getGroundYAtWorld(){return 0;}},
     animalAttacks:{register(key,impl){attacks.set(key,impl);}}},
   GridTileAccessors:{getActiveScene:()=>scene},TzatzulLiveVisuals:{release(){}},
   CliffRouteNetwork:{
@@ -227,9 +230,29 @@ async function check(){
   assert.equal(w.CreatureGeneticsRender.SPECIES.pingdort.baseRecolorKeyHex,'#9dc09c','Farm and Stable colors should target green feathers, not white eyes');
   const makeColor=()=>({value:'ffffff',getHexString(){return this.value;},set(hex){this.value=hex.slice(1).toLowerCase();}}); // Covers the existing material white-reset after damage.
   const materials=Object.fromEntries(['flying','perched','wings'].map(p=>[p,{color:makeColor(),map:null}])); // Actual pose material ownership, including the perched gripping alias.
-  w.FlyingAnimalRig={normalize:value=>value,create:(_settings,images)=>{for(const pose of Object.keys(materials))materials[pose].map={image:images[pose],dispose(){this.disposed=true;}};
+  w.FlyingAnimalRig={normalize:value=>value,create:(settings,images)=>{
+    assert.equal(settings.perchSpline?.afterPoints.length,7,'Wild Pingdorts curl into the authored perch on their nest shelf');
+    for(const pose of Object.keys(materials))materials[pose].map={image:images[pose],dispose(){this.disposed=true;}};
     return {root:{},bodyMaterials:materials,dispose(){}};}}; // Only geometry and GPU upload are stubbed, not Pingdort's pixel recolor or map-swapping code.
   const tintedRig=await w.PingdortRegistration.createRig({base:{color:'#485543'}});
+  const avatar={headRig:{},group:{parent:{}}}; // A mounted native shoulder card can receive the shared spline once its settings load.
+  const shoulder={stableRole:'shoulderPet',avatarRef:avatar};
+  const shoulderRig=w.PingdortRegistration.shoulderHeadRig(null);
+  let appliedRest;
+  w.AnimalShoulderSpline={decorateAvatar(_three,target,settings,options){
+    assert.equal(target,avatar);
+    assert.equal(options.fullSprite,true);
+    appliedRest=settings.shoulderRest;
+  }};
+  await w.PingdortRegistration.attachShoulderRest(shoulder,avatar,shoulderRig);
+  assert.equal(appliedRest.enabled,true);
+  assert.equal(appliedRest.afterPoints,(await w.PingdortRegistration.loadRig()).settings.perchSpline.afterPoints,
+    'the shoulder uses the same authored curl as a wild Pingdort');
+  appliedRest=null;
+  const obsolete=w.PingdortRegistration.attachShoulderRest(shoulder,avatar,shoulderRig);
+  shoulder.stableRole='companion';
+  await obsolete;
+  assert.equal(appliedRest,null,'a role switch invalidates a pending shoulder curl');
   for(const material of Object.values(materials)){
     assert.deepEqual([...material.map.image.pixels.slice(0,3)],[72,85,67],'Only approved moss-green plumage is recolored');
     assert.deepEqual([...material.map.image.pixels.slice(4,8)],[255,255,255,255],'The white eye remains white');
@@ -273,6 +296,11 @@ async function check(){
   assert.equal(ruin.hatches.length,5);assert.equal(ruin.bombers.length,3);
   { const eyes=w.SkeeriRuins.eyeLights(); assert.ok(eyes.length>=3,'every live ruin Skeeri contributes an eye light to the darkness overlay');
     for(const l of eyes){assert.ok(Number.isFinite(l.x)&&Number.isFinite(l.y)&&Number.isFinite(l.z)&&l.radius>0&&l.strength>0&&l.active===true&&l.color.length===3&&l.color.every(Number.isFinite),'finite light record in the lich eye colour');assert.equal(l.floorY,undefined,'eye lights are visible from other stories');} }
+  const firstBomber=ruin.bombers[0].actor; // A zero-height flight must not project its glow onto the top-story nest.
+  const previousHeight=firstBomber.branchSurfaceY;
+  firstBomber.branchSurfaceY=0;
+  assert.equal(w.SkeeriRuins.eyeLights()[0].y,.6,'eye light honors a valid zero elevation');
+  firstBomber.branchSurfaceY=previousHeight;
   assert.equal(ruin.hatches.map(h=>h.floor).join(','),'0,1,2,3,4','hatch difficulty follows floor index, not world elevation');
   const hatch=ruin.hatches.find(h=>h.size==='small')||ruin.hatches[0];
   const before=ruin.actors.size;assert(w.SkeeriRuins.activateCompartment(hatch.id));
@@ -280,6 +308,12 @@ async function check(){
   assert.equal(ruin.actors.size-before,hatch.size==='small'?3:1);
   const circlingBird=[...ruin.actors].find(state=>state.size==='small'||state.size==='medium');
   assert(circlingBird,'a spawned diving Skeeri can use the no-perch fallback');
+  for(const state of ruin.actors){
+    if(state.size==='large') continue;
+    assert.equal(state.actor.skeeriFlightPose,'flap','hatch divers must hover, never fold their wings in midair');
+    assert(Number.isFinite(state.cooldown),'string identity is not a numeric hatch cooldown');
+    assert(Object.isFrozen(state.actor.skeeriPalette),'per-bird appearance is fixed for its lifetime');
+  }
   const previousPlayer={x:player.x,y:player.y,floor:playerFloorY}; // Restore the real test encounter after forcing a blocked landing.
   const home=circlingBird.home,otherX=home.x+2; // Two tiles off its original room perch, facing a nearby live target.
   PerchSupport.attach(circlingBird.actor,PerchSupport.point('test:airborne',
@@ -301,6 +335,9 @@ async function check(){
   assert.equal(circlingBird.phase,'dive','a circling Skeeri still resumes its ordinary combat attacks');
   assert(circlingBird.segment,'dive from the orbit uses a native flight support');
   w.DevRandomRuin.flightClear=oldClear;
+  for(let i=0;i<120 && circlingBird.phase!=='rest';i++) w.SkeeriRuins.update(.1);
+  assert.equal(circlingBird.phase,'rest','diver returns to its home hover point');
+  assert.equal(circlingBird.actor.skeeriFlightPose,'flap','return to a hatch does not create a midair perch');
   circlingBird.phase='rest';circlingBird.segment=null;circlingBird.cooldown=99;
   PerchSupport.attach(circlingBird.actor,PerchSupport.point('test:roost',home.x*64,home.z*64,home.y));
   player.x=previousPlayer.x;player.y=previousPlayer.y;playerFloorY=previousPlayer.floor;
@@ -390,10 +427,10 @@ async function check(){
 
 
   area='farm';scene=new Root();zoneScenes.set(area,{scene});player.x=20*64;player.y=20*64;
-  const pet=deps.makeCreatureEntity('pingdort',21*64,20*64,{isCompanion:true,stableRole:'companion',master:player});
+  const pet=deps.makeCreatureEntity('pingdort',21*64,20*64,{isCompanion:true,stableRole:'companion',master:player,genotype:{sizeClass:'large'}});
   companionObjects.add(pet);
   const ability=attacks.get('pingdortBoulderBomb');assert(ability);
-  const state={},target={x:22*64,y:20*64,health:100};
+  const state={},target={x:22*64,y:20*64,health:100,areaId:area};
   ability.start(pet,state,{target});pet._animalAttack={id:'pingdortBoulderBomb',state,def:ability};
   let ended=false;const start=drops;
   for(let i=0;i<220;i++){ended=!ability.update(pet,state,.1,w.Combat.deps);
@@ -401,6 +438,33 @@ async function check(){
   assert(ended,'companion finishes its hit-and-run attack');
   assert(rocks>0&&drops>start,'companion fetched and dropped a physical Boulder burden');
   assert.equal(w.PingdortFlocks.debugSnapshot().bouldersDropped,1);
+  assert.equal(stoneSurfaces,1,'payload uses the wilderness stone surfacing pipeline');
+  assert(lastBoulder.group.children[0].userData.wildernessStone);
+  assert.equal(lastBoulder.group.position.x,target.x/64,'payload is released directly above the target, not one tile to the side');
+  hostileObjects.add(target);
+  lastBoulder.group.position.y=.36; // Shared fall resolver calls this handler at first contact.
+  const beforeImpact=hits.length;
+  assert.equal(lastBoulder.impact(lastBoulder,'pingdort-bomber-ground-impact'),true);
+  assert.equal(lastBoulder.group.parent,null,'contact destroys the boulder immediately');
+  assert.equal(rockSounds.length,1);assert.equal(rockSounds[0][0],'breakRock');
+  assert.equal(hits.length,beforeImpact+1);assert.equal(hits.at(-1)[5].attacker,pet);
+  assert.equal(lastBoulder.impact(lastBoulder,'duplicate'),false);assert.equal(rockSounds.length,1);
+  assert.equal(hits.length,beforeImpact+1,'duplicate contact does not deal damage twice');
+  hostileObjects.delete(target);
+  const medium=deps.makeCreatureEntity('pingdort',21*64,20*64,{isCompanion:true,stableRole:'companion',master:player,genotype:{sizeClass:'medium'}});
+  const dive=attacks.get('flyingCompanionDive');assert(dive);
+  for(const attack of [dive,ability]){ // Also exercise the legacy species attack ID used by old callers.
+    const diveState={},beforeRocks=rocks,beforeHits=hits.length;
+    medium.x=21*64;medium.y=20*64;
+    attack.start(medium,diveState,{target});medium._animalAttack={state:diveState,def:attack};
+    assert.equal(diveState.phase,'rise');
+    let done=false;
+    for(let i=0;i<100;i++){done=!attack.update(medium,diveState,.1,w.Combat.deps);if(done)break;}
+    assert(done,'medium flyer finishes a real dive and recovery');
+    assert.equal(rocks,beforeRocks,'medium flyer cannot fetch a boulder even using the legacy attack ID');
+    assert.equal(hits.length,beforeHits+1,'swept body hits only once');
+    assert.equal(hits.at(-1)[5].aerialSwoop,true);
+  }
   for (const kind of ['pingdort','skeeri']) {
     assert.equal(geneticsHost.CreatureGenetics.stableEntryRole({kind,genotype:{sizeClass:'large'}}),
       'companion',`${kind} Large variants must remain companions, never mounts`);

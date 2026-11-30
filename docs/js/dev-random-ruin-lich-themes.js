@@ -522,8 +522,7 @@
     if (box.isEmpty?.()) return false;
     const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
     if (!(size.y >= 1.7) || !(Math.max(size.x,size.z) > .1)) return false;
-    const cracks = []; // Native decals are separately owned and explicitly removed on a reroll.
-    for (let stage = 1; stage <= 3; stage++) cracks.push(crackRibbon(shaft,profile,stage,room.index)); // Three batched meshes, each drawing four crack faces.
+    const cracks = addPillarCracks(shaft, profile, room.index); // Native decals are separately owned and removed on a reroll.
     const light = addLight(center.x,center.y,center.z,2.2,.34,[255,109,28]); // Readable orange glow before the first pulse even under Hronal's heavy darkness.
     world.pillars.push({
       x:center.x,z:center.z,y:box.min.y,height:size.y,width:Math.max(size.x,size.z),
@@ -570,64 +569,100 @@
     let value=0;for(const ch of String(id))value=(Math.imul(value,31)+ch.charCodeAt(0))>>>0;
     return value%997;
   }
-  function platformPillarVisual(kit,height,id) {
-    // Shaft layout can contain many pillars; resolve the authored support ONCE instead of traversing the entire V50 scene for every platform.
-    if(!world.platformShaftTemplateResolved){
-      world.platformShaftTemplateResolved=true;
-      world.platformShaftTemplate=null;
-      world.context?.root?.traverse?.(node=>{
-        if(!world.platformShaftTemplate&&node.isMesh&&/square tapered shaft/i.test(String(node.name||''))&&node.geometry)
-          world.platformShaftTemplate=node;
-      });
-    }
-    const source=world.platformShaftTemplate; // Each platform owns a geometry/material clone, not the reusable source mesh.
-    let geometry=source?.geometry?.clone?.()||null;
-    if(geometry){
-      geometry.computeBoundingBox?.();
-      const bounds=geometry.boundingBox,size=bounds?.getSize?.(new THREE.Vector3()); // Normalize the original shaft to the unchanged platform hazard footprint.
-      if(!size||!(size.x>.01&&size.y>.1&&size.z>.01)){geometry.dispose?.();geometry=null;}
-      else{
-        geometry.translate?.(-.5*(bounds.min.x+bounds.max.x),-bounds.min.y,-.5*(bounds.min.z+bounds.max.z));
-        geometry.scale?.(.62/size.x,height/size.y,.62/size.z);
-      }
-    }
-    if(!geometry){ // If this seed contains no V50 square support, build a correctly centered carved tapered square, not an untextured box.
-      geometry=new THREE.CylinderGeometry(.39,.44,height,4);
-      geometry.rotateY(Math.PI/4); // The four corners form a 0.62-wide square, matching the authored hazard footprint.
-      geometry.translate(0,height/2,0); // CylinderGeometry is centre-origin; its base must rest on the platform.
-    }
-    const original=source?.material; // The platform owns its own disposable material; native V50 walls keep theirs.
-    const material=Array.isArray(original)?original.map(m=>m.clone?.()||m):original?.clone?.()
-      ||window.ProceduralFurniture?.makePartMaterial?.({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#726d63'})
-      ||kit.makeBasic(0x726d63);
-    const shaft=new THREE.Mesh(geometry,material);
-    shaft.name='hronal_authored_platform_pillar_'+id;
-    shaft.userData.devRuinFootprintIgnore=true;
-    const profile=crackSurfaceProfile(shaft),cracks=[];
-    if(profile)for(let stage=1;stage<=3;stage++)cracks.push(crackRibbon(shaft,profile,stage,hashPillar(id))); // The same staged, four-sided glowing cracks as exploding room pillars.
-    return {shaft,cracks};
+  function addPillarCracks(shaft, profile, salt) {
+    return [1, 2, 3].map(stage => crackRibbon(shaft, profile, stage, salt));
   }
-  function makeBoxExplodingPillar(kit,x,z,y,height,id,summoned=false,boss=null,options={}) {
-    const group=new THREE.Group();
-    group.position.set(x,y,z);group.name='hronal_exploding_pillar';
-    const authored=options.external===true?platformPillarVisual(kit,height,id):null; // Platforms share the original V50 silhouette; boss summons retain their authored combat geometry.
-    const shaft=authored?.shaft||new THREE.Mesh(new THREE.BoxGeometry(.62,height,.62),kit.makeBasic(0x65554b));
-    shaft.position.y=authored?0:height/2;group.add(shaft);
-    const cracks=authored?.cracks||[];
-    if(!authored)for(let face=0;face<4;face++) {
-      const crack=new THREE.Mesh(new THREE.PlaneGeometry(.045,height*.68),
-        new THREE.MeshBasicMaterial({color:0xff8a21,transparent:true,opacity:.14,depthWrite:false,side:THREE.DoubleSide}));
-      crack.position.set(0,height*.5,.319);crack.rotation.y=face*Math.PI/2;
-      crack.position.applyAxisAngle(new THREE.Vector3(0,1,0),face*Math.PI/2);
-      group.add(crack);cracks.push(crack);
+  function showPillarCracks(pillar) {
+    const stageCount = Math.max(1, pillar.pulses); // Keep the first fissure visible before the warning starts.
+    for (const crack of pillar.cracks) {
+      crack.visible = crack.userData.ruinCrackStage <= stageCount;
+      crack.material.opacity = crack.visible ? Math.min(.96, .48 + pillar.pulses * .16) : 0;
     }
+  }
+  let squarePillarParts = null; // Keep the authored recipe available after the first successful load.
+  let squarePillarRequest = null; // Coalesce requests from the ruin, shaft and arena, including a delayed retry.
+  const pendingDecoyUpgrades = new Map(); // Live placeholders wait for the next successful asset load.
+  function loadSquarePillar() {
+    const supports = window.RuinShaftSupportPillars;
+    if (squarePillarParts || squarePillarRequest || !supports?.loadSquarePillar) return;
+    squarePillarRequest = supports.loadSquarePillar().then(async source => {
+      if (!source && pendingDecoyUpgrades.size) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        if (pendingDecoyUpgrades.size) return supports.loadSquarePillar();
+      }
+      return source;
+    }).then(source => {
+      if (!Array.isArray(source?.parts) || !source.parts.some(part => part.id === 'pillar_square_shaft')) return;
+      squarePillarParts = source.parts;
+      for (const upgrade of pendingDecoyUpgrades.values()) upgrade();
+      pendingDecoyUpgrades.clear();
+    }).finally(() => { squarePillarRequest = null; }); // A later spawn can try again if the asset is still unavailable.
+  }
+  function buildDecoyVisual(kit, height, salt) {
+    const visual = new THREE.Group(); // Normalize the complete decoy, including the plinth, collar and capital.
+    const furniture = window.ProceduralFurniture;
+    let shaft;
+    if (squarePillarParts && furniture?.buildPartMesh) {
+      for (const part of squarePillarParts) {
+        const mesh = furniture.buildPartMesh({ ...part, materialLighting:'unlit' }, 0x7b7466);
+        window.RuinShaftSupportPillars.stretchStoneFaces(mesh);
+        mesh.userData.devRuinFootprintIgnore = true; // The hazard record is the sole gameplay blocker.
+        visual.add(mesh);
+        if (part.id === 'pillar_square_shaft') shaft = mesh;
+      }
+      const bounds = new THREE.Box3().setFromObject(visual);
+      const size = bounds.getSize(new THREE.Vector3()); // Stay inside the existing hazard footprint and vertical clearance.
+      const center = bounds.getCenter(new THREE.Vector3());
+      visual.scale.set(.62 / size.x, height / size.y, .62 / size.z);
+      visual.position.set(-center.x * visual.scale.x, -bounds.min.y * visual.scale.y, -center.z * visual.scale.z);
+      visual.userData.authoredDecoyPillar = true;
+    } else {
+      const geometry = new THREE.CylinderGeometry(.39, .44, height, 4); // Cracked tapered stone stays readable while the full model loads.
+      geometry.rotateY(Math.PI / 4);
+      geometry.translate(0, height / 2, 0);
+      shaft = new THREE.Mesh(geometry, furniture?.makePartMaterial?.({
+        materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#726d63',
+      }) || kit.makeBasic(0x726d63));
+      window.RuinShaftSupportPillars?.stretchStoneFaces?.(shaft);
+      shaft.userData.devRuinFootprintIgnore = true;
+      visual.add(shaft);
+    }
+    const profile = crackSurfaceProfile(shaft); // Native and spawned traps use the same surface-following warning art.
+    return {visual, cracks:profile ? addPillarCracks(shaft, profile, salt) : []};
+  }
+  function disposePillarVisual(visual) {
+    visual.traverse(node => {
+      if (!node.isMesh) return;
+      node.geometry?.dispose?.();
+      node.material?.dispose?.();
+    }); // Spawned parts own their geometry/materials. The furniture cache owns their shared texture.
+  }
+  function makeExplodingPillar(kit,x,z,y,height,id,{boss=null,external=false}={}) {
+    const summoned = !!boss;
+    const group = new THREE.Group();
+    group.position.set(x,y,z);group.name='hronal_exploding_pillar';
+    const salt = hashPillar(id); // Each pillar keeps the same crack pattern through the asset load.
+    const {visual, cracks} = buildDecoyVisual(kit, height, salt);
+    group.add(visual);
     group.scale.y=summoned?.001:1; // Group pivot stays at ground level so only the height rises visibly.
     world.group.add(group);
     const tag=summoned?'lich-theme-boss-'+id:'lich-theme-pillars'; // Separate tag allows single boss-pillar collision cleanup.
-    const pillar={x,z,y,height,width:.62,group,cracks,phase:summoned?'emerging':'idle',elapsed:0,pulses:0,riseElapsed:0,temporary:summoned,owner:boss,tag,arena:!!world.isTestingArena,external:options.external===true}; // Only generated ruins own DevRandomRuinTileOccupancy registration; shaft-platform pillars (external) are non-colliding and height-gated.
+    const pillar={x,z,y,height,width:.62,group,cracks,phase:summoned?'emerging':'idle',elapsed:0,pulses:0,riseElapsed:0,temporary:summoned,owner:boss,tag,arena:!!world.isTestingArena,external}; // Only generated ruins own DevRandomRuinTileOccupancy registration; shaft-platform pillars (external) are non-colliding and height-gated.
     world.pillars.push(pillar);
     if(!pillar.arena&&!pillar.external)window.DevRandomRuinTileOccupancy?.addSolidBox?.(id,
       {cx:x,cz:z,halfX:.31,halfZ:.31},()=>pillar.phase!=='spent'&&pillar.phase!=='emerging',tag); // Fixed footprint; the arena instead uses a live AreaFootprintBlockers provider.
+    if (!visual.userData.authoredDecoyPillar && window.ProceduralFurniture?.buildPartMesh) {
+      pendingDecoyUpgrades.set(pillar, () => {
+        if (!group.parent?.parent) return;
+        const authored = buildDecoyVisual(kit, height, salt); // Keep the existing rise, collision and charge state.
+        group.remove(visual);
+        disposePillarVisual(visual);
+        group.add(authored.visual);
+        pillar.cracks = authored.cracks;
+        showPillarCracks(pillar);
+      });
+      loadSquarePillar();
+    }
     return pillar;
   }
   // A shaft jump platform's pillar (js/ruin-jump-shaft.js): same charge/pulse/blast
@@ -636,7 +671,7 @@
   // share its X/Z).
   function addPlatformPillar({x,z,y,height=2.4,id='platform'}={}) {
     if(world?.theme!=='hronal'||!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(y))return null;
-    return makeBoxExplodingPillar(world.kit,x,z,y,height,'jump-'+id,false,null,{external:true});
+    return makeExplodingPillar(world.kit,x,z,y,height,'jump-'+id,{external:true});
   }
   function clearArenaBossPillars() {
     if(!arenaWorld)return;
@@ -715,20 +750,17 @@
       if(!clearAt(px,pz,ground)||world.pillars.some(p=>p.phase!=='spent'&&Math.hypot(p.x-px,p.z-pz)<1.2))continue;
       const height=Math.min(4.4,world.ceilingY-ground);
       if(height<1.7)continue;
-      makeBoxExplodingPillar(world.kit,px,pz,ground,height,'boss-'+sequence+'-'+k,true,boss);
+      makeExplodingPillar(world.kit,px,pz,ground,height,'boss-'+sequence+'-'+k,{boss});
       window.DevRandomRuinTileOccupancy?.refresh?.();lastEvent='hronal:azgarlu-pillar-rising';
       return 1;
     }
     return 0; // No pillar is created without a clear, real piece of ruin floor.
   }
   function releaseBossPillar(pillar) {
+    pendingDecoyUpgrades.delete(pillar);
     if(!pillar.arena)window.DevRandomRuinTileOccupancy?.clearSolids?.(pillar.tag); // Arena summons never touch the generated-ruin collision registry.
     pillar.group.parent?.remove?.(pillar.group);
-    pillar.group.traverse?.(node=>{
-      if(!node.isMesh)return;
-      node.geometry?.dispose?.();
-      for(const material of Array.isArray(node.material)?node.material:[node.material])material?.dispose?.();
-    }); // Per-summon meshes own their materials and do not survive combat.
+    disposePillarVisual(pillar.group);
   }
   function makePillars(kit) {
     const mixedRooms = findMixedPillarRooms(world.context); // Hollow-target rooms reuse their original non-target square support meshes.
@@ -736,7 +768,7 @@
       const mixed = mixedRooms.get(room.id); // Only exact authored square-pillar geometry qualifies in a room with real niche targets.
       if (mixed?.targets.length) {
         if (mixed.supports.length) convertMixedRoomDecoys(kit,room,mixed);
-        continue; // A room made entirely of real target housings must never gain an extra false generic box pillar.
+        continue; // A room made entirely of real target housings must never gain an extra decoy trap.
       }
       if (room.index % 2 !== 0) continue; // Other Hronal rooms retain the earlier supplemental corner hazard.
       const b = room.bounds;
@@ -748,7 +780,7 @@
       if (!point) continue;
       const y = floorY(kit, point.x, point.z), height = world.ceilingY - y;
       if (height < 1.7) continue;
-      makeBoxExplodingPillar(kit,point.x,point.z,y,height,'hronal-pillar-'+room.id); // Both ambient and summoned versions reuse one fixed-footprint recipe.
+      makeExplodingPillar(kit,point.x,point.z,y,height,'hronal-pillar-'+room.id);
     }
   }
   function playerFeetY(kit) {
@@ -781,21 +813,13 @@
         const gain = [.25, 1, 1.5][pillar.pulses]; // Author's exact three pulse gains.
         playRockPulse(gain);
         pillar.pulses++;
-        for (const crack of pillar.cracks) {
-          const stage = crack.userData?.ruinCrackStage; // Native square pillars reveal more glowing fracture branches each second.
-          if (stage) {
-            crack.visible = stage <= pillar.pulses;
-            crack.material.opacity = stage <= pillar.pulses ? Math.min(.96,.48 + pillar.pulses*.16) : 0;
-          } else {
-            crack.material.opacity = .14 + pillar.pulses * .25;
-            crack.scale.x = 1 + pillar.pulses * 1.5;
-          }
-        }
+        showPillarCracks(pillar);
         if (pillar.light) pillar.light.strength = .34 + pillar.pulses * .20;
         lastEvent = 'hronal:pulse-' + pillar.pulses;
       }
       if (pillar.elapsed < 3) continue; // Blast one second after the third pulse.
       pillar.phase = 'spent';
+      pendingDecoyUpgrades.delete(pillar);
       pillar.group.visible = false; // Existing V50 support footprints automatically become inactive when the ancestor is hidden.
       releasePillarCameraOcclusion(pillar); // Drop the matching source mesh from camera raycasting as well.
       if (pillar.light) pillar.light.strength = 0; // No ghost glow remains after the native pillar explodes.
@@ -833,7 +857,7 @@
           window.ResourceSystem?.addAffliction?.(actor, 'shatteredStamina', 13);
           window.ResourceSystem?.spendFooting?.(actor, 10, 'falling icicle');
           const fromX=spike.x*kit.deps.TILE,fromZ=spike.z*kit.deps.TILE; // Impact center produces outward canonical knockback.
-          const options={footingDamageMultiplier:0}; // Existing explicit footing cost remains the sole footing damage.
+          const options={footingDamageMultiplier:0,attacker:null}; // Unowned icicle hazard cannot be mistaken for a legacy player attack.
           const sourceX=actor.x===fromX&&actor.y===fromZ?fromX-1:fromX; // Exact-center hits still have a defined outward direction.
           if(actor===kit.deps.player)kit.deps.damagePlayer?.(18,sourceX,fromZ,220,options);
           else kit.deps.damageCreature?.(actor,18,sourceX,fromZ,220,options);
@@ -1048,7 +1072,7 @@
     // A finite tile patch uses the very same curved, textured surface as room plasm.
     for(let dz=0;dz<2;dz++)for(let dx=0;dx<2;dx++){
       const tx=baseX+dx,tz=baseZ+dz,y=floorY(kit,tx+.5,tz+.5);
-      if(protectedPlasmTile(kit,tx,tz)||!clearAt(tx+.5,tz+.5,y))continue;
+      if(protectedPlasmTile(kit,tx,tz)||!clearAt(tx+.5,tz+.5,y)||window.AdventuringJug?.isConsecrated?.({area:'map_i_dev_random_ruin',x:tx,z:tz,y}))continue;
       const key=tileKey(tx,tz),existing=plasmPatchAt(tx+.5,tz+.5,y);
       if(existing&&Math.abs(existing.plasmFloorY.get(key)-y)<.01)continue; // Never stack translucent copies of the same floor tile.
       patch.plasm.add(key);patch.plasmFloorY.set(key,y);
@@ -1058,13 +1082,13 @@
     world.group.add(patch.mesh);
     const owner=world;
     owner.spellPlasm.add(patch);
-    return {mesh:patch.mesh,contains(x,z,y){
+    return {get mesh(){return patch.mesh;},isActive:()=>owner.spellPlasm.has(patch)&&patch.plasm.size>0,contains(x,z,y){
       const key=tileKey(x,z);
       return owner.spellPlasm.has(patch)&&patch.plasm.has(key)&&
         (!Number.isFinite(y)||Math.abs(patch.plasmFloorY.get(key)-y)<.01);
     },dispose(){
       if(!owner.spellPlasm.delete(patch))return;
-      patch.mesh.parent?.remove(patch.mesh);patch.mesh.geometry.dispose?.();
+      patch.mesh?.parent?.remove(patch.mesh);patch.mesh?.geometry?.dispose?.();
     }};
   }
 
@@ -1079,6 +1103,7 @@
       const tx=Math.floor(Number(t.x)),tz=Math.floor(Number(t.z));
       if(!Number.isFinite(tx)||!Number.isFinite(tz))continue;
       const y=Number.isFinite(Number(t.y))?Number(t.y):floorY(kit,tx+.5,tz+.5);
+      if(window.AdventuringJug?.isConsecrated?.({area:'map_i_dev_random_ruin',x:tx,z:tz,y}))continue; // Even ignoreClear platform/drip/bomb deposits respect consecration.
       if(!opts.ignoreClear&&(protectedPlasmTile(kit,tx,tz)||!clearAt(tx+.5,tz+.5,y)))continue;
       const key=tileKey(tx,tz),existing=plasmPatchAt(tx+.5,tz+.5,y);
       if(existing&&Math.abs(existing.plasmFloorY.get(key)-y)<.01)continue;
@@ -1105,7 +1130,7 @@
       patch.mesh?.parent?.remove(patch.mesh);patch.mesh?.geometry?.dispose?.();patch.material?.dispose?.();patch.glowMaterial?.dispose?.();
     };
     patch.dispose=dispose;
-    return {mesh:patch.mesh,tiles:patch.plasm.size,contains(x,z,y){
+    return {get mesh(){return patch.mesh;},get tiles(){return patch.plasm.size;},isActive:()=>owner.spellPlasm.has(patch)&&patch.plasm.size>0,contains(x,z,y){
       const key=tileKey(x,z);
       return owner.spellPlasm.has(patch)&&patch.plasm.has(key)&&(!Number.isFinite(y)||Math.abs(patch.plasmFloorY.get(key)-y)<.01);
     },dispose};
@@ -1130,6 +1155,11 @@
       tiles.push({x:tx,z:tz,y:tileY});
     }
     return createPlasmPatch(tiles,{ttl,label:'bomb-puddle',ignoreClear:true});
+  }
+  function createSkeletonPlasmTile(tx,tz,y) {
+    if(world?.theme!=='kanthic'||![tx,tz,y].every(Number.isFinite)||protectedPlasmTile(world.kit,tx,tz))return null;
+    if(window.DevRandomRuinTileOccupancy?.solidAt?.(tx+.5,tz+.5,.27,y+.35))return null;
+    return createPlasmPatch([{x:tx,z:tz,y}],{ttl:5,label:'skeleton-drip',ignoreClear:true}); // Caller proved the support at this height; shaft platforms need not be in the floor-zero set.
   }
   function tickTimedPlasm(dt) {
     if(!world?.timedPlasm?.size)return;
@@ -1169,41 +1199,52 @@
     window.DevRandomRuinTileOccupancy?.refresh?.(); // Removed Azgarlu pillars must stop blocking dodges and projectiles immediately.
   }
 
-  function clearPlasmRadius(x,z,radius=2.4) {
-    if(world?.theme!=='kanthic'||!Number.isFinite(Number(x))||!Number.isFinite(Number(z)))return 0;
-    const kit=world.kit,range=Math.max(.1,Number(radius)||2.4),rangeSq=range*range;
-    let removed=0;
-    for(const room of world.rooms){
-      if(!room.plasm?.size)continue;
+  function clearPlasmSources(sources) {
+    if(world?.theme!=='kanthic'||!sources?.length)return 0;
+    const kit=world.kit;let removed=0;
+    function erase(patch){
+      if(!patch.plasm?.size)return false;
       let changed=false;
-      for(const key of [...room.plasm]){
-        const [tx,tz]=tileFromKey(key),dx=tx+.5-x,dz=tz+.5-z;
-        if(dx*dx+dz*dz>rangeSq)continue;
-        room.plasm.delete(key);room.plasmFloorY.delete(key);removed++;changed=true;
+      for(const source of sources){
+        const {x,z,y}=source,range=Math.max(.1,Number(source.radius)||1.5),rangeSq=range*range;
+        if(!Number.isFinite(x+z))continue;
+        // Look up only the handful of tiles near each flame; never scan a giant shaft patch.
+        for(let tz=Math.floor(z-range);tz<=Math.floor(z+range);tz++)for(let tx=Math.floor(x-range);tx<=Math.floor(x+range);tx++){
+          const key=tileKey(tx,tz);
+          if(!patch.plasm.has(key)||(tx+.5-x)**2+(tz+.5-z)**2>rangeSq)continue;
+          if(Number.isFinite(y)&&(!Number.isFinite(patch.plasmFloorY.get(key))||Math.abs(patch.plasmFloorY.get(key)-y)>(source.floorTolerance??1.2)))continue;
+          patch.plasm.delete(key);patch.plasmFloorY.delete(key);removed++;changed=true;
+        }
       }
-      if(changed){
-        updatePlasmMesh(kit,room); // Replace only this room's connected surface; other room patches retain their exact buffers.
-        room.plasmCleansed=(room.plasmCleansed||0)+1;
-      }
+      return changed;
     }
-    for(const patch of [...world.spellPlasm]){
-      if(!patch.plasm?.size)continue;
-      let changed=false;
-      for(const key of [...patch.plasm]){
-        const [tx,tz]=tileFromKey(key),dx=tx+.5-x,dz=tz+.5-z;
-        if(dx*dx+dz*dz>rangeSq)continue;
-        patch.plasm.delete(key);patch.plasmFloorY.delete(key);removed++;changed=true;
+    for(const room of world.rooms)if(erase(room)){
+      updatePlasmMesh(kit,room);room.plasmCleansed=(room.plasmCleansed||0)+1;
+    }
+    for(const patch of world.spellPlasm){
+      if(!erase(patch))continue;
+      if(!patch.plasm.size){
+        if(patch.dispose)patch.dispose();
+        else{patch.mesh?.parent?.remove(patch.mesh);patch.mesh?.geometry?.dispose?.();world.spellPlasm.delete(patch);}
+        continue;
       }
-      if(!changed)continue;
-      patch.mesh?.parent?.remove(patch.mesh);
-      patch.mesh?.geometry?.dispose?.();
-      if(patch.plasm.size){
-        patch.mesh=makePlasmSurface(kit,patch);
-        if(patch.mesh)world.group.add(patch.mesh);
-      }else world.spellPlasm.delete(patch);
+      const old=patch.mesh;
+      const next=makePlasmSurface(kit,patch,patch.timed);
+      if(next){
+        if(patch.timed){
+          next.material=patch.material;
+          const glow=new THREE.Mesh(next.geometry,patch.glowMaterial);
+          glow.position.y=.004;glow.frustumCulled=false;glow.name='kanthic_plasm_seam_glow';next.add(glow);
+        }
+        world.group.add(next);
+      }
+      old?.parent?.remove(old);old?.geometry?.dispose?.();patch.mesh=next;
     }
     if(removed)lastEvent='kanthic:cleansed-'+removed;
     return removed;
+  }
+  function clearPlasmRadius(x,z,radius=2.4) {
+    return clearPlasmSources([{x:Number(x),z:Number(z),radius}]); // Legacy puzzle cleanse retains its authored all-height behavior.
   }
 
   function plasmPatchAt(x,z,supportY) {
@@ -1307,7 +1348,7 @@
     world.group.name = 'dev_ruin_lich_theme_'+world.theme;
     kit.group().add(world.group);
     makeRoomLights(kit);
-    if (world.theme === 'hronal') { makePillars(kit); window.DevRandomRuinTileOccupancy?.refresh?.(); }
+    if (world.theme === 'hronal') { loadSquarePillar(); makePillars(kit); window.DevRandomRuinTileOccupancy?.refresh?.(); }
     if (world.theme === 'tothal') { makeIce(kit); makeIcicles(kit); preloadRockImpact(); }
     if (world.theme === 'kanthic') makePlasm(kit);
     lastEvent = 'generated:'+world.theme;
@@ -1321,7 +1362,25 @@
       for (const spike of world.icicles) if (spike.temporary && spike.phase === 'done') spike.mesh.parent?.remove?.(spike.mesh); // Shared geometry/material remain owned by the ruin.
       world.icicles = world.icicles.filter(spike => !spike.temporary || spike.phase !== 'done');
     }
-    if (world.theme === 'kanthic') { updatePlasm(kit,dt); tickTimedPlasm(dt); }
+    if (world.theme === 'kanthic') {
+      if(world.spellPlasm.size||world.rooms.some(room=>room.plasm?.size)){
+        const player=kit.deps.player;
+        const feet=Number(player?.physicalFeetY??window.DevRandomRuin?.getPlayerGroundSupportY?.()??kit.deps.playerMesh?.position?.y);
+        world.fireCleanseClock=(world.fireCleanseClock||0)+dt; // Batch remote fires at 10 Hz; a held/belt flame still protects the player before every immersion tick.
+        if(world.fireCleanseClock>=.1||world.lastFireCleanseAt==null){
+          world.fireCleanseClock=0;world.lastFireCleanseAt=now;
+          clearPlasmSources(window.PersistentGroundFire?.plasmFireSources?.('map_i_dev_random_ruin',window.DevRandomRuin?.getRuntimeContext?.()?.scene||world.context.scene||world.group.parent,player,kit.deps.TILE,feet)||[]);
+        }else if(player&&alive(player)&&window.AdventuringTools?.isLit?.()&&Number.isFinite(feet)){
+          // Only recompute when the flame actually enters a new tile or a hazard appears underfoot.
+          const tile=kit.deps.TILE,x=player.x/tile,z=player.y/tile;
+          const previous=world.lastTorchCleanse;
+          if(!previous||Math.hypot(x-previous.x,z-previous.z)>.20||Math.abs(feet-previous.y)>.2||plasmPatchAt(x,z,feet)?.plasm?.has(tileKey(x,z))){
+            clearPlasmSources([{x,z,y:feet,radius:1.5}]);world.lastTorchCleanse={x,z,y:feet};
+          }
+        }
+      }
+      updatePlasm(kit,dt);tickTimedPlasm(dt);
+    }
     updateBursts(dt);
     badgeClock += dt;
     if (badgeClock >= .25) { // The composer snapshot already feeds mobile Pixel Probe; echo a compact live state in the in-game badge.
@@ -1342,6 +1401,7 @@
     for (const burst of world.bursts)disposeShardBurst(burst);
     for (const retired of world.shardPool?.values()||[])for(const burst of retired)disposeShardBurst(burst);
     for (const pillar of world.pillars) {
+      pendingDecoyUpgrades.delete(pillar);
       if(pillar.temporary){releaseBossPillar(pillar);continue;} // Reroll/exit clears even partially emerged boss pillars.
       if (!pillar.sourcePillar) continue;
       pillar.sourcePillar.visible = true; // A reused V50 generator root must never retain the previous run's exploded state.
@@ -1388,7 +1448,7 @@
       plasmCapacity:world.rooms.reduce((n,r)=>n+(r.plasmCap||0),0),
       plasmCulled:world.rooms.reduce((n,r)=>n+(r.plasmCulls||0),0),
       plasmCleansed:world.rooms.reduce((n,r)=>n+(r.plasmCleansed||0),0),
-      plasmGrowthMs:0, plasmStatic:true, latestChange:'Static, checkpoint-safe seeded plasm; no automatic growth, lantern erasure or geometry rebuilds.',
+      plasmGrowthMs:0, plasmStatic:true, latestChange:'Hronal traps share the authored cracked decoy pillar, including Azgarlu summons and shaft platforms.',
       sinking:world.sink,lastEvent,
     } : {active:false,lastEvent};
   }
@@ -1399,12 +1459,13 @@
     snapshot,
     isIceAt:(x,z)=>!!world?.iceTiles?.has(tileKey(x,z)), // Identical coverage for rendering and native locomotion.
     movementPhysicsAt:(x,z)=>world?.theme==='tothal'&&(world.iceTiles.has(tileKey(x,z))||window.RuinJumpShaft?.isIceAt?.(x,z,window.DevRandomRuin?.getPlayerGroundSupportY?.()))?ICE_PHYSICS:null, // No allocations per game frame; jump-shaft ice platforms answer for their own height.
-    addPlatformPillar,createPlasmPatch,createPlasmPuddle,
+    addPlatformPillar,createPlasmPatch,createPlasmPuddle,createSkeletonPlasmTile,
     createSpellPlasm, // Lich drops share tile rendering, immersion and checkpoint recovery.
     trackBossBlizzard,stopBossBlizzard,triggerBossBlizzard,resetBossHazards, // Nanahi tracks one spawn point and releases one icicle into the ordinary hit/shatter handlers each time.
     spawnBossPillar,updateArenaBossPillars,clearArenaBossPillars, // Testing Arena and the real ruin use the same preset-footprint pillar charge and explosion pipeline.
     plasmTexture:() => world?.plasmMaterial?.map || null, // Shared Kanthic material source for headless Imlao's temporary body retexture.
     isPlasmAt:(x,z)=>!!plasmPatchAt(x,z), // Exact stationary render/physics occupancy.
+    clearPlasmTile:t=>t?.area==='map_i_dev_random_ruin'?clearPlasmSources([{x:Math.floor(t.x)+.5,z:Math.floor(t.z)+.5,y:t.y,radius:.1,floorTolerance:.2}]):0,
     clearPlasmRadius, // Dungeon Fire removes only live Kanthic tiles, rebuilding just the connected surfaces it actually changes.
     plasmTileCenters, // The cleansing-brazier composer chooses a reproducible location on real plasm rather than an arbitrary room floor.
     isProtectedPlasmAt:(x,z)=>!!(world?.theme==='kanthic'&&protectedPlasmTile(world.kit,Math.floor(x),Math.floor(z))), // Shared landing/doorway safety for both room and lich-spell plasm.

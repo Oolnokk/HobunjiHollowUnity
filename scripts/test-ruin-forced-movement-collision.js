@@ -82,17 +82,19 @@ assert.equal(typeof jump.flightBlockedAt,'function','Skeeri slab collision uses 
 assert(jumpSource.includes('footprintBlockers?.remove?.(slabBlockerId)'),'shaft side colliders are cleaned up on exit');
 assert(connector.includes('tradition:ruin.theme,getPlayerY'),'shaft side collision receives the actual player story height');
 const skeeri=read('docs/js/skeeri-ruins.js');
-const locationStart=skeeri.indexOf('  function actorLocation(');
+const locationStart=skeeri.indexOf('  function flightHeight('); // actorLocation uses the shared height helper, also consumed by the eye-light projection.
 const locationEnd=skeeri.indexOf('  function point(',locationStart);
 assert(locationStart>=0&&locationEnd>locationStart,'Skeeri real actorLocation implementation must be present');
 const actorLocation=new Function('deps',skeeri.slice(locationStart,locationEnd)+'return actorLocation;')({TILE});
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:0},{nest:{y:20}}).y,0,'Y=0 is valid flight height');
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:null},{nest:{y:20}}).y,20,'null flight height uses nest fallback');
+assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:NaN},{nest:{y:20}}).y,20,'nonfinite flight height uses nest fallback');
+assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:3.5},{nest:{y:20}}).y,3.5,'positive flight height remains unchanged');
 const fog=read('docs/js/cloud-forest-fog.js');
 const rooms=read('docs/js/ruin-room-system.js');
-assert(fog.includes("const mistActive = active && currentArea !== 'map_i_dev_random_ruin'"),'Kanthic no longer draws 3D mist tubes');
+assert(fog.includes('const mistActive = active;'),'Kanthic uses real Cloud Forest mist instead of suppressing its 3D layers');
 assert(fog.includes('syncUndergroundFog(underground && mistActive ? activeScene : null)'),
-  'Kanthic keeps no moving depth fog after cylinders are suppressed');
+  'restored Kanthic mist also uses the existing underground depth-fog path');
 assert(rooms.includes('withLightRegion(_ctx,_project,draw)')&&rooms.includes('roomIsolated:!!active'),
   'all ruin traditions isolate light sources by room without any projected screen-space frames');
 console.log('ruin-forced-movement-collision: wall borders, upper stories, swept lunges, Skeeri and shaft slabs OK');

@@ -727,8 +727,12 @@
     } else if (definition.application === 'restoreFooting') entity.footing = Math.min(window.ResourceSystem?.getEffectiveMax?.(entity, 'footing') ?? entity.maxFooting, (Number(entity.footing) || 0) + amount);
     else if (definition.application === 'cleanseFamily') window.ResourceSystem?.removeAfflictionsByFamily?.(entity, definition.family, amount);
     else if (definition.application === 'cleanseTag') window.ResourceSystem?.removeAfflictionsByTag?.(entity, definition.tag, amount);
-    else if (definition.application === 'affliction') window.ResourceSystem?.addAffliction?.(entity, definition.afflictionId, amount);
-    else if (definition.application === 'groundFire') window.ResourceSystem?.addAffliction?.(entity, 'burningHealth', amount); // Instant splash then the world patch persists on the ground.
+    else if (definition.application === 'affliction' || definition.application === 'groundFire') {
+      const id = definition.application === 'groundFire' ? 'burningHealth' : definition.afflictionId; // Instant splash; ground fire also persists in the world.
+      const resource = window.ResourceSystem;
+      if (options.killCreditAttacker && resource?.addAttackAffliction) resource.addAttackAffliction(entity, id, amount, { environmental: true, killCreditAttacker: options.killCreditAttacker }); // Uses actual damaging buildup, without a second popup or attack scaling.
+      else resource?.addAffliction?.(entity, id, amount);
+    }
     else if (definition.application === 'buff') addTimedEffect(definition, factor, options.potencyTier || 0);
     else if (definition.application === 'narcotic') {
       addTimedEffect(definition, factor, options.potencyTier || 0);
@@ -808,7 +812,9 @@
   function update() {
     const now = performance.now() / 1000; // Shared active-effect clock.
     const before = activeEffects.length; // Used to refresh the shared buff bar only on expiry.
-    activeEffects = activeEffects.filter(effect => effect.expiresAt > now);
+    let anyExpired = false; // Scan first so the common no-expiry frame allocates no filtered array.
+    for (let i = 0; i < activeEffects.length; i++) { if (!(activeEffects[i].expiresAt > now)) { anyExpired = true; break; } }
+    if (anyExpired) activeEffects = activeEffects.filter(effect => effect.expiresAt > now);
     const expired = before !== activeEffects.length;
     if (expired) window.EffectBuffBar?.refresh(true);
     // An expiry always forces an immediate re-check (rare, and the recipeId

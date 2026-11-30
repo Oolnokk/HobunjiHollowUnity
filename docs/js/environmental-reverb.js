@@ -181,7 +181,17 @@
     let stopped = false;
     let source = null;
     let send = null;
+    let currentVolume = clamp(finite(opts.volume, 1), 0, 2); // Latest owner volume also survives asynchronous buffer decoding.
     const handle = {
+      setVolume(value) {
+        if (stopped) return;
+        currentVolume = clamp(finite(value, currentVolume), 0, 2);
+        if (!send) return;
+        const param = send.send.gain; // Only the owned wet input changes; never alter the shared bus or its decay.
+        const gain = currentVolume * send.wet;
+        if (typeof param.setTargetAtTime === 'function') param.setTargetAtTime(gain, context.currentTime, 0.025);
+        else param.value = gain;
+      },
       stop() {
         if (stopped) return;
         stopped = true;
@@ -194,19 +204,27 @@
     activeWetSources.add(handle);
     decodeUrl(resolved, context).then(buffer => {
       if (stopped) return;
+      // Owned native fallback sounds may have finished while the wet clip decoded.
+      const liveOffset = typeof opts.getOffsetS === 'function' ? opts.getOffsetS() : opts.offsetS;
+      if (typeof opts.getOffsetS === 'function' && (liveOffset == null || !Number.isFinite(liveOffset) || liveOffset >= buffer.duration)) {
+        handle.stop(); return; // Do not inject a stale reflection into the shared room bus.
+      }
       source = context.createBufferSource();
       source.buffer = buffer;
       source.playbackRate.value = clamp(finite(opts.playbackRate, 1), 0.25, 4);
       send = connectWetNode(context, source, opts);
       if (!send) { handle.stop(); return; }
+      send.send.gain.value = currentVolume * send.wet; // The first reflected sample uses the most recent volume, with no startup gain spike.
       source.onended = () => {
+        if (stopped) return; // Cancelled wingbeats need no delayed cleanup timer; the shared bus already owns their tail.
         const tailMs = Math.ceil((send.profile.decayS + send.profile.preDelayMs / 1000 + 0.08) * 1000);
         setTimeout(() => handle.stop(), tailMs);
       };
       const startAt = context.currentTime + Math.max(0.004, finite(opts.startDelayS, 0.006));
-      const offsetS = clamp(finite(opts.offsetS, 0), 0, Math.max(0, buffer.duration - 0.001));
+      const offsetS = clamp(finite(liveOffset, 0), 0, Math.max(0, buffer.duration - 0.001));
       source.start(startAt, offsetS);
       wetPlayCount++;
+      try { opts.onStarted?.(send); } catch (_) {} // Optional owner diagnostics cannot break an already-started wet-only source.
     }).catch(error => {
       lastError = error;
       handle.stop();

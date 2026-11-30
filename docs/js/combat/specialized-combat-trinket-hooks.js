@@ -16,7 +16,7 @@
   }
 
   function onDodge(player) {
-    const travelMul = modifier('dodgeEfficacy') * modifier('dodgeTravel'); // Iron Anchor shortens travel without granting or shortening invulnerability.
+    const travelMul = modifier('dodgeEfficacy') * modifier('dodgeTravel'); // Anchor Talisman shortens travel without granting or shortening invulnerability.
     const iframeMul = modifier('dodgeEfficacy') * modifier('dodgeIframe'); // Fractured Guard extends i-frames independently from travel.
     if (!player || (travelMul === 1 && iframeMul === 1)) return;
     const now = performance.now(); // Common base for the remaining dodge invulnerability.

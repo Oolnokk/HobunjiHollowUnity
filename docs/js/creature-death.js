@@ -19,7 +19,7 @@
   const activeDyingCorpses = new Set(); // Tracks unfinished falls, avoiding a full scan of permanently lootable bodies per frame.
   let deps = null;
 
-  const deathDebug = { lastBegin: null, lastRecovery: null }; // Used by mobile diagnostics to expose chosen cause/clip and interrupted transitions.
+  const deathDebug = { lastBegin: null, lastRecovery: null, lastPitLoot: null }; // Used by mobile diagnostics to expose chosen cause/clip and interrupted transitions.
   function init(injectedDeps) { deps = injectedDeps; }
 
   function _deathCause(c) {
@@ -57,6 +57,7 @@
     const THREE = window.THREE;
     const grp = c.avatarRef?.group;
     if (!color || !THREE?.Points || !grp?.parent?.add || !THREE.BufferGeometry) return;
+    if (window.Combat?.shouldPresentCombatVfx?.(c) === false) return; // Cosmetic spray only; corpse logic still runs.
     const positions = new Float32Array(DEATH_BLOOD_PARTICLES * 3); // Local emitter positions animated in _updateSprays each frame.
     const velocities = new Float32Array(DEATH_BLOOD_PARTICLES * 3); // Single-use initial radial velocities for the same emitter.
     const away = Number(c.deathAwayAngle) || 0;
@@ -75,7 +76,7 @@
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const material = new THREE.PointsMaterial({
       color, size: 0.065, sizeAttenuation: true, transparent: true,
-      depthWrite: false, opacity: 0.98,
+      depthWrite: false, depthTest: true, fog: true, opacity: 0.98,
     });
     const points = new THREE.Points(geometry, material);
     points.position.copy(grp.position);
@@ -150,12 +151,12 @@
   // The tumble must not hop a wall: every point along the flight line has
   // to be open ground too, or a body could land in the next room/vault
   // (or inside rock) where it can never be reached or looted.
-  function _pathClear(fromX, fromY, toX, toY) {
+  function _pathClear(c, fromX, fromY, toX, toY) {
     const TILE = deps.TILE;
     const steps = Math.max(1, Math.ceil(Math.hypot(toX - fromX, toY - fromY) / (TILE * 0.2)));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      if (!deps.canOccupyAt(fromX + (toX - fromX) * t, fromY + (toY - fromY) * t, TILE * 0.2)) return false;
+      if (!canRestAt(c, fromX + (toX - fromX) * t, fromY + (toY - fromY) * t, TILE * 0.2)) return false;
     }
     return true;
   }
@@ -169,9 +170,155 @@
       const col = deps.clamp(Math.round(startCol + Math.cos(ang) * distTiles), 0, (c.areaCols || deps.COLS) - 1);
       const row = deps.clamp(Math.round(startRow + Math.sin(ang) * distTiles), 0, (c.areaRows || deps.ROWS) - 1);
       const cx = (col + 0.5) * TILE, cy = (row + 0.5) * TILE;
-      if (deps.canOccupyAt(cx, cy, TILE * 0.3) && _pathClear(c.x, c.y, cx, cy)) return { x: cx, y: cy, col, row };
+      if (!isUnsupportedPit(c,cx,cy) && canRestAt(c, cx, cy, TILE * 0.3) && _pathClear(c,c.x, c.y, cx, cy)) return { x: cx, y: cy, col, row };
     }
+    if (Number.isFinite(c.deathSurfaceY)) return {x:c.x,y:c.y,col:startCol,row:startRow}; // Never center-snap off a narrow upper platform.
     return { x: (startCol + 0.5) * TILE, y: (startRow + 0.5) * TILE, col: startCol, row: startRow };
+  }
+
+  // Recover the ordinary loot entitlement, not a second independent loot roll.
+  function actorFloor(c) {
+    if (Number.isFinite(c?.shaftSupportY)) return c.shaftSupportY;
+    const y=c?.surfaceYOverride?.(); // Ignore a non-finite override rather than discarding valid physical feet.
+    if (Number.isFinite(y)) return y;
+    if (Number.isFinite(c?.physicalFeetY)) return c.physicalFeetY;
+    return (c?.avatarRef?.group?.position?.y || 0)-(Number(c?.halfHeight)||0.3);
+  }
+  const CORPSE_FLOOR_TOLERANCE = 0.35; // Bounds same-story support checks during the short death slide.
+  function captureRuinFloor(c) {
+    if(c.areaId!=='map_i_dev_random_ruin')return undefined; // Preserve ordinary terrain and authored catacomb placement.
+    const floor=actorFloor(c); // Capture before the death pose changes the visual root.
+    return Number.isFinite(floor)?floor:undefined;
+  }
+  function tileFloor(c,col,row) {
+    const g=c.areaGrid||deps.getGrid();
+    return g?.[row]?.[col]?deps.tileSurfaceYInArea(g[row][col],c.areaId):0;
+  }
+  function sameStorySupport(c,x,y) {
+    const floor=c.deathSurfaceY,tile=deps.TILE,ds=window.DynamicSurfaces; // Never sample a lower or overhead story.
+    const support=ds?.sampleSupport?.(x/tile,y/tile,{minY:floor-CORPSE_FLOOR_TOLERANCE,maxY:floor+CORPSE_FLOOR_TOLERANCE,pad:0});
+    if(Number.isFinite(support?.y))return support.y;
+    if(ds?.pointInPit?.(x/tile,y/tile))return null;
+    const g=c.areaGrid||deps.getGrid(),col=Math.floor(x/tile),row=Math.floor(y/tile);
+    if(!g?.[row]?.[col])return null;
+    const flat=tileFloor(c,col,row); // Ordinary ground may be grid-owned.
+    return Math.abs(flat-floor)<=CORPSE_FLOOR_TOLERANCE?flat:null;
+  }
+  function canRestAt(c,x,y,radius) {
+    if(!Number.isFinite(c.deathSurfaceY))return deps.canOccupyAt(x,y,radius);
+    const support=sameStorySupport(c,x,y); // No slide into a void with only lower-story support.
+    if(!Number.isFinite(support))return false;
+    if(window.DevRandomRuin?.shaftCreatureCanEnter?.(c,x,y,true)===false)return false;
+    if(window.DevRandomRuin?.shaftBodyBlocksAtFeet?.(x/deps.TILE,y/deps.TILE,radius/deps.TILE,support))return false;
+    return deps.canOccupyAt(x,y,radius,support+0.25);
+  }
+  function corpseFloor(c,col,row) {
+    return Number.isFinite(c.deathSurfaceY)?c.deathSurfaceY:tileFloor(c,col,row);
+  }
+  function commitCorpseFloor(c) {
+    if(!Number.isFinite(c.deathSurfaceY))return;
+    c.shaftSupportY=c.deathSurfaceY;
+    c.physicalFeetY=c.deathSurfaceY; // Interaction and hazard consumers see the same floor as the corpse rig.
+  }
+  function localFloor() {
+    const y=window.DevRandomRuin?.getPlayerGroundSupportY?.(); // Avoid sinking/airborne presentation height.
+    return Number.isFinite(y)?y:actorFloor(deps.getPlayer?.());
+  }
+  function findPitLootRest(c,prevX,prevY) {
+    const tile=deps.TILE,grid=deps.getActiveGrid?.()||deps.getGrid(),ds=window.DynamicSurfaces; // Actual active ruin grid.
+    const player=deps.getPlayer?.(),floor=localFloor(); // The interacting player's story.
+    const queue=[],visited=new Set(); // Flood-fill once per lethal fall; no ongoing scan.
+    const plasm=new Set((window.DevRandomRuinLichThemes?.plasmTileCenters?.()||[])
+      .filter(p=>Math.abs(p.y-floor)<=0.35).map(p=>Math.floor(p.x)+','+Math.floor(p.z)));
+    function enqueue(col,row,seed=false) {
+      const key=col+','+row; // Cache rejected tiles as well as reachable tiles.
+      if(visited.has(key))return;
+      visited.add(key);
+      const cell=grid?.[row]?.[col],x=col+0.5,z=row+0.5;
+      if(!cell||cell.incline||cell.mapBoundary||(!seed&&plasm.has(key)))return;
+      const support=ds.sampleSupport(x,z,{minY:floor-0.35,maxY:floor+0.35,pad:0});
+      if(!support||!Number.isFinite(support.y))return;
+      if(window.DevRandomRuin?.shaftBodyBlocksAtFeet?.(x,z,0.2,support.y)||
+         window.DevRandomRuinTileOccupancy?.solidAt?.(x,z,0.2,support.y+0.35)||
+         ds.blockerAt?.(x,z,{radius:0.2,actorHeight:1.25,worldY:support.y,y:support.y})||
+         window.InteriorDoorTiles?.blocksBox?.(c.areaId,x,z,0.2)||
+         !deps.canOccupyAt(x*tile,z*tile,tile*0.2,support.y+0.25))return;
+      queue.push({x:x*tile,y:z*tile,col,row,surfaceY:support.y});
+    }
+    if(player)enqueue(Math.floor(player.x/tile),Math.floor(player.y/tile),true);
+    if(!queue.length&&Number.isFinite(prevX)&&Number.isFinite(prevY))enqueue(Math.floor(prevX/tile),Math.floor(prevY/tile),true);
+    if(!queue.length&&Number.isFinite(c.homeX)&&Number.isFinite(c.homeY))enqueue(Math.floor(c.homeX/tile),Math.floor(c.homeY/tile),true);
+    let best=null,bestDist=Infinity; // Closest Euclidean tile among connected, supported safe tiles.
+    for(let i=0;i<queue.length;i++){
+      const p=queue[i],dist=(p.x-c.x)**2+(p.y-c.y)**2;
+      if(!plasm.has(p.col+','+p.row)&&dist<bestDist){best=p;bestDist=dist;}
+      enqueue(p.col-1,p.row);enqueue(p.col+1,p.row);enqueue(p.col,p.row-1);enqueue(p.col,p.row+1);
+    }
+    return best;
+  }
+  function isUnsupportedPit(c,px=c?.x,py=c?.y) {
+    if(!deps||c?.isCompanion||c?.areaId!=='map_i_dev_random_ruin'||deps.getCurrentArea()!==c.areaId)return false;
+    const ds=window.DynamicSurfaces,x=px/deps.TILE,z=py/deps.TILE;
+    return !!ds?.pointInPit?.(x,z)&&!ds.sampleSupport(x,z,{maxY:actorFloor(c)+0.15,pad:0}); // Lower real platforms are not lethal.
+  }
+  function preparePitLoot(c,prevX,prevY) {
+    if(c?._pitLootRest)return true;
+    if(!isUnsupportedPit(c))return false;
+    const x=c.x/deps.TILE,z=c.y/deps.TILE; // Diagnostic fall point.
+    const rest=findPitLootRest(c,prevX,prevY);
+    deathDebug.lastPitLoot={creature:c.id,fallX:x,fallZ:z,rest:rest||null};
+    if(!rest)return false;
+    c._pitLootRest=rest;
+    return true;
+  }
+  function showPitLootBag(c) {
+    const rest=c._pitLootRest,avatar=c.avatarRef,THREE=window.THREE; // Existing corpse registry owns marker lifetime.
+    if(!rest||!avatar?.group)return false;
+    if(avatar.isPitLootBag)return true;
+    const parent=avatar.group.parent||c.scene||deps.getDefaultScene?.(); // Preserve scene ownership.
+    if(!parent?.add||!THREE?.Group||!THREE?.Sprite||!THREE?.TextureLoader||!deps.disposeCreaturePresentation)return false;
+    const texture=new THREE.TextureLoader().load('assets/objectsprites/pouch.png'); // Authored seed pouch.
+    const png=window.HobunjiSpritePngSurface;
+    png?.configureTexture?.(THREE,texture,'pit-loot-bag');
+    const mat=new THREE.SpriteMaterial({map:texture,transparent:true,alphaTest:png?.maskAlphaTest?.()??0.35,depthWrite:true,toneMapped:false});
+    const sprite=new THREE.Sprite(mat),group=new THREE.Group(); // No retained humanoid rig.
+    group.name='pit-loot-bag';group.userData.noOutline=true;group.userData.corpseNoSecondaryPasses=true;
+    sprite.name='pit-loot-pouch';sprite.userData.noOutline=true;sprite.layers?.set?.(0);
+    sprite.center.set(0.5,0);sprite.scale.set(0.65,0.65,1);
+    group.add(sprite);group.position.set(rest.x/deps.TILE,rest.surfaceY+0.02,rest.y/deps.TILE);
+    deps.disposeCreaturePresentation(c); // Canonical rig, shadow, weapon and effects teardown.
+    c.groundShadow=null;c._impactRagdollPlayback=null;c._deathRecordedThrow=null;c._deathScorch=null;c._carriedBabyVisuals=null;
+    parent.add(group);
+    let disposed=false; // Looting and ruin cleanup may both request teardown.
+    c.avatarRef={group,frontPlane:null,backPlane:null,isCorpseMarker:true,isPitLootBag:true,dispose(){
+      if(disposed)return;disposed=true;group.parent?.remove?.(group);mat.dispose();texture.dispose();
+    }};
+    c._banditCorpseRetired=true;c._corpseVisualRetired=true;c._wildlifeVisualsReleased=false;c._wildlifeVisualLodHidden=false;
+    return true;
+  }
+  function settlePitLoot(c) {
+    const p=c._pitLootRest;
+    c.x=p.x;c.y=p.y;c.corpseCol=p.col;c.corpseRow=p.row;
+    c.state='corpse';c.health=0;c.deathRecorded=false;c.keepCorpseAfterLoot=false;c.deathHadImpulse=false;
+    c.deathSurfaceY=p.surfaceY;commitCorpseFloor(c); // The loot bag retains its actual recovery floor.
+    activeDyingCorpses.delete(c);deps.corpseObjects.add(c);
+    try{
+      if(!showPitLootBag(c)&&c.avatarRef?.group)c.avatarRef.group.position.set(p.x/deps.TILE,p.surfaceY+(Number(c.halfHeight)||0.3)*0.12,p.y/deps.TILE);
+    }catch(error){console.warn('[CreatureDeath] pit loot bag visual failed',error);}
+    return true;
+  }
+  function canInteractWithLootBag(c) {
+    return !c?._pitLootRest||Math.abs(c._pitLootRest.surfaceY-localFloor())<=0.75;
+  }
+  function decorateLootBag(c,obj) {
+    if(!c?._pitLootRest||!obj)return obj;
+    const buttons=obj.getButtons.bind(obj),action=obj.onAction.bind(obj); // Preserve the canonical loot transaction.
+    obj.getButtons=()=>buttons().map(b=>({...b,icon:'👜',label:'Loot bag'}));
+    obj.onAction=(key,...args)=>{
+      if(!deps.corpseObjects.has(c)||c.corpseLooted||c.areaId!==deps.getCurrentArea()||!canInteractWithLootBag(c))return {ok:false,message:'Loot bag unavailable.'};
+      return action(key,...args);
+    };
+    return obj;
   }
 
   function beginInternal(c, fromX, fromY) {
@@ -190,6 +337,8 @@
     if (c._banditFlaskToolHolder) c._banditFlaskToolHolder.visible = false;
     if (c._banditTrailMesh) c._banditTrailMesh.visible = false;
     c.deathCause = _deathCause(c); // The genuinely lethal Health transaction wins over earlier afflictions or weapon hits.
+    c.deathSurfaceY=captureRuinFloor(c); // Persistent floor for the death, restore and retirement paths.
+    if (preparePitLoot(c)) return settlePitLoot(c);
     const sourceIsDistant = Number.isFinite(fromX) && Number.isFinite(fromY)
       && Math.hypot(c.x - fromX, c.y - fromY) > 1e-4; // A lethal DoT normally passes the victim's own coordinates; it has no impulse.
     const isDamageOverTime = /^(bleedingHealth|poisonedHealth|burningHealth|kindlingHealth)$/.test(String(c._lethalDamageCause || ''));
@@ -200,6 +349,7 @@
       col: deps.clamp(Math.floor(c.x / deps.TILE), 0, (c.areaCols || deps.COLS) - 1),
       row: deps.clamp(Math.floor(c.y / deps.TILE), 0, (c.areaRows || deps.ROWS) - 1),
     }; // Bleeding, poison, burning and unforced deaths collapse where they stood.
+    c.deathTargetSurfaceY=Number.isFinite(c.deathSurfaceY)&&hasImpactImpulse?(sameStorySupport(c,rest.x,rest.y)??c.deathSurfaceY):c.deathSurfaceY; // Sample once, not every animation frame.
     c.deathDirection = _impactDirection(c, fromX, fromY);
     c.deathAwayAngle = awayAngle;
     c.deathHadImpulse = hasImpactImpulse; // Mobile-readable proof of whether the corpse actually received a horizontal hit.
@@ -261,7 +411,9 @@
     window.BurningEntityHazards?.beginCorpse?.(c); // Recovery does not silently extinguish a fire death.
     window.BurningAfflictionVfx?.syncEntity?.(c, c.avatarRef?.group);
     c.corpseCol = col; c.corpseRow = row;
-    c.x = (col + 0.5) * TILE; c.y = (row + 0.5) * TILE;
+    if(!Number.isFinite(c.deathSurfaceY))c.deathSurfaceY=captureRuinFloor(c);
+    if(!Number.isFinite(c.deathSurfaceY)){c.x=(col+0.5)*TILE;c.y=(row+0.5)*TILE;}
+    commitCorpseFloor(c);
     c.vx = 0; c.vy = 0;
     c.knockbackT = 0;
     c.hitFlashT = 0;
@@ -271,8 +423,7 @@
     let visualError = null; // Used to retain a secondary fallback-pose failure without preventing corpse registration.
     try {
       if (grp) {
-        const g = c.areaGrid || deps.getGrid();
-        const surfY = g[row]?.[col] ? deps.tileSurfaceYInArea(g[row][col], c.areaId) : 0;
+        const surfY = corpseFloor(c,col,row);
         const restHeight = (Number(c.halfHeight) || 0) * 0.12;
         grp.position.set(c.x / TILE, surfY + restHeight, c.y / TILE);
         grp.rotation.set(0, Number(c.groupRot) || 0, Math.PI / 2);
@@ -289,11 +440,16 @@
   }
 
   function begin(c, fromX, fromY) {
+    if(c?._ruinWallCoffinKey!=null)window.RuinWallCoffins?.recordDefeat?.(c); // Persist before a player can exit or loot.
     deathDebug.lastBegin = { at: Date.now(), creature: c?.id || c?.def?.label || 'creature', areaId: c?.areaId || '', cause: _deathCause(c), recording: false };
+    c.deathSurfaceY=undefined; // A resurrected actor captures a fresh floor on its next death.
+    c.deathTargetSurfaceY=undefined;
     try {
       beginInternal(c, fromX, fromY);
       deathDebug.lastBegin.recording = !!c.deathRecorded;
       deathDebug.lastBegin.hadImpulse = !!c.deathHadImpulse;
+      deathDebug.lastBegin.surfaceY=c.deathSurfaceY;
+      deathDebug.lastBegin.targetSurfaceY=c.deathTargetSurfaceY;
       return true;
     } catch (error) {
       return recover(c, fromX, fromY, error);
@@ -330,10 +486,10 @@
       c.y = c.deathStartY + (c.deathTargetY - c.deathStartY) * eased;
 
       const grp = c.avatarRef.group;
-      const g = c.areaGrid || deps.getGrid();
       const col = deps.clamp(Math.floor(c.x / TILE), 0, (c.areaCols || deps.COLS) - 1);
       const row = deps.clamp(Math.floor(c.y / TILE), 0, (c.areaRows || deps.ROWS) - 1);
-      const surfY = g[row]?.[col] ? deps.tileSurfaceYInArea(g[row][col], c.areaId) : 0;
+      const surfY = Number.isFinite(c.deathTargetSurfaceY)&&Number.isFinite(c.deathSurfaceY)
+        ? c.deathSurfaceY+(c.deathTargetSurfaceY-c.deathSurfaceY)*eased : corpseFloor(c,col,row);
       const halfHeight = Number(c.halfHeight) || 0.3;
       const bodyHeightFraction = c.deathRecorded ? 1 - 0.18 * eased : 1 - 0.88 * eased; // Keeps recorded root offsets aligned, but lets fallback corpses descend continuously instead of snapping downward at the last frame.
       grp.position.set(c.x / TILE, surfY + halfHeight * bodyHeightFraction, c.y / TILE);
@@ -351,6 +507,8 @@
       if (t >= 1) {
         c.state = 'corpse';
         c.x = c.deathTargetX; c.y = c.deathTargetY;
+        if(Number.isFinite(c.deathTargetSurfaceY))c.deathSurfaceY=c.deathTargetSurfaceY;
+        commitCorpseFloor(c);
         grp.position.set(c.x / TILE, surfY + halfHeight * (c.deathRecorded ? 0.82 : 0.12), c.y / TILE);
         if (!c.deathRecorded) grp.rotation.set(c.deathRestRotX, c.deathRestRotY, c.deathRestRotZ);
         activeDyingCorpses.delete(c); // Settled corpses no longer require any simulation tick.
@@ -373,6 +531,8 @@
     if (c._banditTrailMesh) c._banditTrailMesh.visible = false;
     const col = deps.clamp(Math.floor(c.x / TILE), 0, (c.areaCols || deps.COLS) - 1);
     const row = deps.clamp(Math.floor(c.y / TILE), 0, (c.areaRows || deps.ROWS) - 1);
+    c.deathSurfaceY=captureRuinFloor(c);
+    commitCorpseFloor(c);
     c.health = 0;
     c.state = 'corpse';
     c.corpseCol = col; c.corpseRow = row;
@@ -387,8 +547,7 @@
     if (c.avatarRef.backPlane) c.avatarRef.backPlane.rotation.y = -Math.PI / 2;
     if (c.avatarRef.legsPivot) { c.avatarRef.legsPivot.rotation.y = 0; c.avatarRef.syncHandFrame?.(); }
     if (c.avatarRef.legs) c.avatarRef.legs.update(0, 0, true);
-    const g = c.areaGrid || deps.getGrid();
-    const surfY = g[row]?.[col] ? deps.tileSurfaceYInArea(g[row][col], c.areaId) : 0;
+    const surfY = corpseFloor(c,col,row);
     grp.position.set(c.x / TILE, surfY + c.halfHeight * 0.12, c.y / TILE);
     grp.rotation.set(c.deathRestRotX, c.deathRestRotY, c.deathRestRotZ);
     if (c.groundShadow) c.groundShadow.position.set(grp.position.x, surfY + deps.characterGroundShadowSurfaceOffset(), grp.position.z);
@@ -404,11 +563,11 @@
   // fallback, plus the fire char and the ground shadow position.
   function restoreSettledPose(c) {
     if (!deps || c?.state !== 'corpse' || !c.avatarRef?.group) return false;
+    if (c._pitLootRest) return showPitLootBag(c);
     const TILE = deps.TILE, grp = c.avatarRef.group;
     const col = deps.clamp(Math.floor(c.x / TILE), 0, (c.areaCols || deps.COLS) - 1);
     const row = deps.clamp(Math.floor(c.y / TILE), 0, (c.areaRows || deps.ROWS) - 1);
-    const g = c.areaGrid || deps.getGrid();
-    const surfY = g[row]?.[col] ? deps.tileSurfaceYInArea(g[row][col], c.areaId) : 0;
+    const surfY = corpseFloor(c,col,row);
     const halfHeight = Number(c.halfHeight) || 0.3;
     c.scaleY = 1;
     grp.scale.y = c.isBandit && Number(c.visualScaleY) > 0 ? c.visualScaleY : 1;
@@ -433,13 +592,17 @@
     init,
     getCorpseObjects: () => deps?.corpseObjects || null, // Render-only consumers reuse the canonical registry without taking ownership.
     begin,
+    preparePitLoot,
+    isUnsupportedPit,
+    decorateLootBag,
+    canInteractWithLootBag,
     restoreSettledPose,
     settleAsCorpse,
     recover,
     updateCorpses,
-    getDebug: () => ({ lastBegin: deathDebug.lastBegin && { ...deathDebug.lastBegin }, lastRecovery: deathDebug.lastRecovery && { ...deathDebug.lastRecovery }, activeDying: activeDyingCorpses.size, activeSprays: activeSprays.size }),
-    formatDebug: () => deathDebug.lastRecovery
+    getDebug: () => ({ lastBegin: deathDebug.lastBegin && { ...deathDebug.lastBegin }, lastRecovery: deathDebug.lastRecovery && { ...deathDebug.lastRecovery }, lastPitLoot: deathDebug.lastPitLoot, activeDying: activeDyingCorpses.size, activeSprays: activeSprays.size }),
+    formatDebug: () => deathDebug.lastPitLoot?.rest ? 'Pit loot: '+deathDebug.lastPitLoot.creature+' → '+deathDebug.lastPitLoot.rest.col+','+deathDebug.lastPitLoot.rest.row+' floor '+deathDebug.lastPitLoot.rest.surfaceY : deathDebug.lastRecovery
       ? `Creature death recovery: ${deathDebug.lastRecovery.creature} at ${deathDebug.lastRecovery.areaId}:${deathDebug.lastRecovery.col},${deathDebug.lastRecovery.row} | ${deathDebug.lastRecovery.reason}`
-      : `Creature death: last begin ${deathDebug.lastBegin?.creature || 'none'} (${deathDebug.lastBegin?.cause || 'unknown'}, recorded=${!!deathDebug.lastBegin?.recording}); no recovery needed`,
+      : `Creature death: last begin ${deathDebug.lastBegin?.creature || 'none'} (${deathDebug.lastBegin?.cause || 'unknown'}, recorded=${!!deathDebug.lastBegin?.recording}, floor=${deathDebug.lastBegin?.surfaceY ?? 'grid'}, target=${deathDebug.lastBegin?.targetSurfaceY ?? 'grid'}); no recovery needed`,
   };
 })();

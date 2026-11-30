@@ -61,7 +61,7 @@
     renderHookInstalled: false,
     priorGamepad: new Map(),
     debug: {
-      lastChange: 'Larger 20px social-wheel labels with unclipped mobile placement.',
+      lastChange: 'Play instrument opens Performance here; Adventuring Tools opens Puzzle.',
       lastOpenSource: null,
       lastAction: null,
       controllerOpenBinding: null,
@@ -589,12 +589,11 @@
     if (!action) return;
     state.debug.lastAction = action.label;
     if (action.kind === 'instrument') {
-      stopDance('instrument');
       if (!window.MusicMinigame?.beginPlayerSession) {
         toast('Instrument performance is not ready.', false);
         return;
       }
-      window.MusicMinigame.beginPlayerSession();
+      window.MusicMinigame.beginPlayerSession({ initialMode: 'performance' });
       updateDebug();
       return;
     }

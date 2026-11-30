@@ -22,7 +22,7 @@
     if (embeddedRuntime) {
       try {
         const request = new XMLHttpRequest(); // Used only by the hidden dev generator so the API bytes cannot be starved behind the live game's startup asset queue.
-        request.open('GET', 'debrisifier-v50-api.js?v=20261105soloPush2', false);
+        request.open('GET', 'debrisifier-v50-api.js?v=20261126pillarClearance2', false);
         request.send(null);
         const ok = (request.status >= 200 && request.status < 300) || (request.status === 0 && !!request.responseText);
         if (!ok) throw new Error(`V50 dev API HTTP ${request.status}`);
@@ -37,7 +37,7 @@
       return;
     }
     const api = document.createElement('script'); // Standalone editor usage keeps the ordinary external-script loader.
-    api.src = 'debrisifier-v50-api.js?v=20261105soloNative1';
+    api.src = 'debrisifier-v50-api.js?v=20261126pillarClearance2';
     api.onerror = () => fail('V50 dev API did not load.');
     document.head.appendChild(api);
   }
@@ -105,6 +105,8 @@ function runtimeChooseMechanismActivatorType(rng,forcedType=null,linkedCubeDoor=
     const bridgeSequenceReplacement = "else if(motion.type==='bridgeSequence'){const p=activation;";
     const glyphNicheNeedle = "const core=createShortObeliskCore(material,{bodyWidth:.21*.66,bodyDepth:.21*.66,bodyHeight:.47*.5,capWidth:.26*.66,capDepth:.26*.66,capHeight:.016,profile:'pillarHoused',hideDecals:true})";
     const glyphNicheReplacement = "const core=createShortObeliskCore(material,{bodyWidth:.21*.66,bodyDepth:.21*.66,bodyHeight:.47*.5,capWidth:.26*.66,capDepth:.26*.66,capHeight:.016,profile:'pillarHoused',hideDecals:false})";
+    const glyphMouthNeedle = "core.position.set(0,coreBottom,coreFrontZ);root.add(core);";
+    const glyphMouthReplacement = "core.position.set(0,coreBottom,coreFrontZ);core.userData.pillarNicheMouthZ=-shaftBottomD*.5;root.add(core);"; // Use the tapered side walls’ full depth, which also defines their collision bounds.
     const glyphGlowNeedle = "function setDecalMaterialsProgress(materials,progress){for(const mat of materials||[]){mat.color.set(progress>.001?mat.userData.activeColor||'#66aaff':mat.userData.baseColor||'#d7c4a4');}}";
     const glyphGlowReplacement = "function setDecalMaterialsProgress(materials,progress){const active=progress>.001;for(const mat of materials||[]){mat.color.set(active?(mat.userData.activeColor||'#66aaff'):(mat.userData.baseColor||'#ffffff'));mat.opacity=active?1:.82;mat.transparent=true;mat.depthWrite=false;mat.blending=active?THREE.AdditiveBlending:THREE.NormalBlending;mat.userData.devRuinGlyphGlow=active;mat.needsUpdate=true;}}";
     const pressureFallbackNeedle = "if(type==='pressurePlate'&&puzzleRoom){const puzzlePillarSlots=interiorSupportPillarSlots(puzzleRoom,network,plateauData,bridgeCorridors,true);pushPuzzle=pressurePuzzleLayout(puzzleRoom,anchorX,anchorZ,rotY,network,rng,plateauData,{pillarSlots:puzzlePillarSlots,bridgeCorridors});if(pushPuzzle){x=pushPuzzle.plate.x;z=pushPuzzle.plate.z;y=interiorFloorHeightAtWorld(x,z,network,plateauData);for(const point of pushPuzzle.reservedPoints||[])pushPuzzleReservedPoints.push({roomId:puzzleRoom.id,x:point.x,z:point.z,clearance:Math.max(pushPuzzle.pillarClearance||.7,pushPuzzle.pushUnit*.95)});for(let pathIndex=1;pathIndex<(pushPuzzle.path||[]).length;pathIndex++){const a=pushPuzzle.path[pathIndex-1],b=pushPuzzle.path[pathIndex];pushPuzzleReservedSegments.push({roomId:puzzleRoom.id,ax:a.x,az:a.z,bx:b.x,bz:b.z,clearance:Math.max(pushPuzzle.pillarClearance||.7,pushPuzzle.pushUnit*.95)});}}}";
@@ -180,6 +182,7 @@ function runtimeChooseMechanismActivatorType(rng,forcedType=null,linkedCubeDoor=
       ['puzzle bypass manual-state semantics', activationNeedle, activationReplacement],
       ['bridge-sequence linked activation', bridgeSequenceNeedle, bridgeSequenceReplacement],
       ['simple projectile glyphs keep decals in pillar niches', glyphNicheNeedle, glyphNicheReplacement],
+      ['projectile glyphs use the pillar niche opening', glyphMouthNeedle, glyphMouthReplacement],
       ['simple projectile glyph decals glow in unlit materials', glyphGlowNeedle, glyphGlowReplacement],
       ['invalid pressure-plate fallback', pressureFallbackNeedle, pressureFallbackReplacement],
       ['pressure-puzzle prior reserved space', pressureReservedSpaceNeedle, pressureReservedSpaceReplacement],
@@ -192,7 +195,9 @@ function runtimeChooseMechanismActivatorType(rng,forcedType=null,linkedCubeDoor=
       ['elevator socket first-push direction', elevatorSocketCallNeedle, elevatorSocketCallReplacement],
     ];
 
-    let patched = sourceText;
+    // Git/desktop packaging may convert the recovered source to CRLF. Normalize only
+    // line endings before exact guarded replacements; changed code still fails closed.
+    let patched = sourceText.replace(/\r\n/g, '\n');
     for (const [label, needle, replacement] of patches) {
       if (!patched.includes(needle)) throw new Error(`V50 ${label} changed; refusing an unverified embedded patch.`);
       patched = patched.replace(needle, replacement);

@@ -1301,7 +1301,11 @@
     audioDebug('ambient cue stage complete area=' + _ambientCueState.area + ' reason=' + reason, 'cue-stage-end-' + _ambientCueState.area, 0, 'cue');
   }
 
+  function lichFightMusicRequested(area=deps.getCurrentArea()) {
+    return area==='map_i_dev_random_ruin' && window.DevRandomRuinSanctum?.bossFightMusicActive?.()===true;
+  }
   function isCombatMusicRequested() {
+    if(lichFightMusicRequested())return true; // Encounter ownership is authoritative even between aggro ticks.
     // Spearhead's session includes explanations, practice, and the reward choice.
     if (window.CombatTutorial?.active?.()) return true;
     const now = performance.now();
@@ -1348,7 +1352,8 @@
       }
     }
 
-    if (ruinVaultSilencesAmbient(currentArea) || ruinShaftSilencesAmbient(currentArea)) {
+    const lichFight=lichFightMusicRequested(currentArea); // Live fight overrides mechanical silence.
+    if (!lichFight && (ruinVaultSilencesAmbient(currentArea) || ruinShaftSilencesAmbient(currentArea))) {
       const shaftRhythm = ruinShaftSilencesAmbient(currentArea); // Selects the longer musical fade only for the automatic shaft.
       const reason = shaftRhythm ? 'automatic shaft rhythm' : 'Great Door unlocked';
       const fadeMs = shaftRhythm ? musicFadeConfig().songFadeOutMs : musicFadeConfig().interruptFadeMs;
@@ -1376,7 +1381,7 @@
     }
 
     const combatMusicRequested = isCombatMusicRequested(); // Shared music demand keeps tutorial dialogue and pauses on the combat soundtrack.
-    const combatOverrideSuppressed = combatMusicRequested && ambientMusicOwnsSoundtrack(); // Existing exclusiveSoundtrack metadata keeps authored special music authoritative without a second exemption system.
+    const combatOverrideSuppressed = combatMusicRequested && !lichFight && ambientMusicOwnsSoundtrack(); // Existing exclusiveSoundtrack metadata keeps authored special music authoritative without a second exemption system.
     const combatOverrideActive = combatMusicRequested && !combatOverrideSuppressed; // Drives only the music override; gameplay combat state itself is untouched.
     if (combatOverrideActive !== _ambientCueState.combatOverrideActive) {
       _ambientCueState.combatOverrideActive = combatOverrideActive;
@@ -1398,10 +1403,13 @@
     }
 
     if (combatOverrideActive) {
-      if (_ambientCueState.currentCombatBgm && !isAudioEntryEligible(_ambientCueState.currentCombatBgm._musicEntry, currentArea)) {
+      const currentCombatEntry=_ambientCueState.currentCombatBgm?._musicEntry; // Retire previous track when encounter ownership changes.
+      if (_ambientCueState.currentCombatBgm && (!isAudioEntryEligible(currentCombatEntry, currentArea) || (!!currentCombatEntry?.lichFight!==lichFight))) {
         stopMusicSlot('currentCombatBgm', 'combat music conditions expired');
       }
-      const combatTracks = (audioCfg.combatBgm || []).filter(t => t?.url && isAudioEntryEligible(t, currentArea) && !audioUrlFailed(t.url));
+      const bossUrl='assets/audio/music/bgm/bgm_lichfight.m4a'; // User-authored replacement, with existing failed-URL fallback.
+      const combatTracks = lichFight && !audioUrlFailed(bossUrl) ? [{url:bossUrl,loop:true,lichFight:true}]
+        : (audioCfg.combatBgm || []).filter(t => t?.url && isAudioEntryEligible(t, currentArea) && !audioUrlFailed(t.url)).map(t=>lichFight?{...t,lichFight:true}:t);
       if (!_ambientCueState.currentCombatBgm && combatTracks.length && performance.now() >= _ambientCueState.blockUntil) {
         const track = combatTracks[Math.floor(Math.random() * combatTracks.length)];
         const fade = musicFadeConfig();
@@ -1423,7 +1431,8 @@
               && repeatWhileCombat
               && ownsSlot
               && isCombatMusicRequested()
-              && !ambientMusicOwnsSoundtrack()
+              && (!ambientMusicOwnsSoundtrack() || lichFightMusicRequested(liveArea))
+              && (!!track.lichFight===lichFightMusicRequested(liveArea))
               && isAudioEntryEligible(track, liveArea)
               && !audioUrlFailed(track.url)) {
             try { snd.currentTime = 0; } catch {}
@@ -1764,7 +1773,8 @@
     const weatherAudible = exterior || acoustics.indoors; // Wind crosses building entrances with the existing low-pass / attenuation, never leaking into unrelated dungeons.
     const windRegion = weatherRegionForArea(currentArea); // Uses the same parent-zone mapping as Western Slope snow and indoor blizzard audio.
     const actualWind = window.WeatherWind?.getStrengthForArea?.(windRegion, deps.calendar);
-    const wind01 = weatherAudible ? Math.max(0, Math.min(1, Number.isFinite(actualWind) ? actualWind : (deps.calendar.isRaining && windRegion === 'map_western_slope' ? 1 : (deps.calendar.isRaining ? (deps.calendar.rainStrength || 0) / 3 : 0)))) : 0;
+    const windCap = window.TothalBlizzard?.stormIntensityFor?.(windRegion) > 0 ? 1.85 : 1; // Extreme Tothal winds raise both existing wind-loop volumes above any ordinary blizzard.
+    const wind01 = weatherAudible ? Math.max(0, Math.min(windCap, Number.isFinite(actualWind) ? actualWind : (deps.calendar.isRaining && windRegion === 'map_western_slope' ? 1 : (deps.calendar.isRaining ? (deps.calendar.rainStrength || 0) / 3 : 0)))) : 0;
     // Existing two recordings now crossfade with real regional wind (including clear dry katabatic wind), not just rainfall.
     setLoopingBgs('wind1', bgs.wind1, (bgs.wind1Volume ?? 0.20) * Math.max(0, wind01 - 0.38) / 0.62 * acoustics.volume, acoustics.indoors);
     setLoopingBgs('wind2', bgs.wind2, (bgs.wind2Volume ?? 0.18) * wind01 * 0.8 * acoustics.volume, acoustics.indoors);
@@ -1804,7 +1814,8 @@
     }
     const outdoors = currentArea === 'farm' || currentArea === 'town' || deps._isZoneArea(currentArea);
     const acoustics = weatherAcousticsForArea(currentArea); // Keeps the outdoor rain mix alive, but muffled, throughout building interiors.
-    const intensity = ((outdoors || acoustics.indoors) && deps.calendar.isRaining && weatherRegionForArea(currentArea) !== 'map_western_slope')
+    const shiftBlizzard = window.TothalBlizzard?.stormIntensityFor?.(weatherRegionForArea(currentArea)) || 0; // Snow uses wind audio in all four zones, not the ordinary rain loops.
+    const intensity = ((outdoors || acoustics.indoors) && deps.calendar.isRaining && weatherRegionForArea(currentArea) !== 'map_western_slope' && shiftBlizzard === 0)
       ? Math.min(1, (deps.calendar.rainStrength || 0) / 3)
       : 0;
     const weights = rainLayerWeights(intensity);
@@ -1831,6 +1842,7 @@
       audio.playbackRate = Math.pow(2, semitones / 12);
     }
     const source = { area, x, z, range: Number(sfx.rangeTiles) || 5, maxVolume: Number(sfx.volume) || 0.7, semitones, audio };
+    if(typeof sfx.volumeAt==='function')source.volumeAt=sfx.volumeAt; // Optional source-specific distance policy, ordinary furniture remains unchanged.
     _furnitureSfxSources.push(source);
     audioDebug('registered furniture sfx area=' + area + ' url=' + audio.src + ' pos=' + x.toFixed(2) + ',' + z.toFixed(2) + ' range=' + source.range, 'furn-register-' + area + '-' + x + '-' + z, 0);
     return source;
@@ -1869,7 +1881,7 @@
       const dx = deps.player.x / deps.TILE - src.x;
       const dz = deps.player.y / deps.TILE - src.z;
       const dist = Math.hypot(dx, dz);
-      const v = active ? src.maxVolume * Math.max(0, 1 - dist / src.range) : 0;
+      const v = active ? src.maxVolume * (src.volumeAt ? Math.max(0, Math.min(1, Number(src.volumeAt(dist))||0)) : Math.max(0, 1 - dist / src.range)) : 0;
       src.audio.volume = Math.max(0, Math.min(1, v));
       if (v > 0.01 && src.audio.paused && !src.audio._gameAutoplayBlocked) {
         audioDebug('starting furniture sfx area=' + src.area + ' url=' + src.audio.src + ' volume=' + src.audio.volume.toFixed(2), 'furn-start-' + src.area + '-' + src.x + '-' + src.z, 3000);
@@ -1967,6 +1979,7 @@
     const sound = _ambientCueState.currentCombatBgm || _ambientCueState.currentBgm || _ambientCueState.currentCue; // Identifies the actual scheduler-owned transport.
     return {
       revision: 'cue-load-retry-2', area, stage: _ambientCueState.mode, cueIndex: indexId, audioContext: _musicAudioCtx?.state || 'none',
+      lichFightMusic: lichFightMusicRequested(area), // Mobile audio diagnostics show the encounter override.
       ruinVaultSilenced: ruinVaultSilencesAmbient(area), // Great Door sound ownership remains separately inspectable.
       ruinShaftSilenced: ruinShaftSilencesAmbient(area), // Mobile audio report identifies the automatic-pillar music fade.
       cueStageRemainingSec: Math.max(0, Math.round((_ambientCueState.cuePhaseEndsAt - performance.now()) / 1000)),

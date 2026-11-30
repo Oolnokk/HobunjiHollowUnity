@@ -6,17 +6,18 @@
     "js/puzzle-cave-melody.js?v=20261115tierMelody1",
     "js/puzzle-cave-plate-art.js?v=20261110tankanring1",
     "js/ruin-melody-glyph-decal.js?v=20261114ruinCaveParity1",
-    "js/ruin-layer-challenges.js?v=20261122h2f8f011",
-    "js/ruin-hidden-secrets.js?v=20261122h5fef1bb",
-    "js/ruin-room-system.js?v=20261122h0b048c1",
-    "js/ruin-layer-playable.js?v=20261122hd505b4d",
-    "js/ruin-v50-native-mechanisms.js?v=20261122hbc5c6e2",
-    "js/ruin-v50-native-floors.js?v=20261116ruinFloorXray2",
-    "js/ruin-shaft-connector.js?v=20261122hdc72cb7",
+    "js/ruin-layer-challenges.js?v=20261128h961214b",
+    "js/ruin-hidden-secrets.js?v=20261128kanthicOrientation2",
+    "js/ruin-room-system.js?v=20261128kanthicOrientation1",
+    "js/ruin-layer-playable.js?v=20261128kanthicOrientation4",
+    "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
+    "js/ruin-v50-native-floors.js?v=20261127brazierGlow1",
+    "js/ruin-shaft-connector.js?v=20261128kanthicRopeAudit2",
     "js/ruin-v50-vestibule.js?v=20261122hbaa8809",
-    "js/ruin-wall-coffins.js?v=20261122h1d3c3ab",
-    "js/ruin-multifloor-v50-style.js?v=20261117coffinRecess1",
-    "js/ruin-checkpoint-travel.js?v=20261122hbbb0141"
+    "js/ruin-wall-coffins.js?v=20261129caveRenewalAudit1",
+    "js/ruin-multifloor-v50-style.js?v=20261128kanthicTorchesCeilings1",
+    "js/ruin-water-basins.js?v=20261128jugBasinAudit3",
+    "js/ruin-checkpoint-travel.js?v=20261128jugBasinAudit3"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // Parser-time writing preserves blocking evaluation and dependencies of the former inline registrations.

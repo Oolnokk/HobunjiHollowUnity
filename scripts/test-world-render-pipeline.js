@@ -97,6 +97,23 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
   assert.equal(pipeline.hasTargetHighlights(), false);
 }
 
+// The production outline wrapper already blocks the retired material-ID source.
+// The pipeline should not allocate or clear its target just to submit a no-op.
+{
+  const h = createWorldRenderPipelineHarness({window:{OutlineRenderPerformance:{nonShellOutlinesSuppressed:true}}}).init();
+  h.settings.seamOutlines=true;
+  h.pipeline.resize(640,360);
+  assert.deepEqual([h.pipeline.targets.seamId.width,h.pipeline.targets.seamId.height],[1,1]);
+  const draws=h.renders(h.frame());
+  assert.equal(draws.length,4,'retired seam pass adds no native render');
+  assert.ok(!draws.some(draw=>draw.override===h.pipeline.materials.seamId));
+  assert.equal(h.pipeline.materials.composite.uniforms.uSeamOutlinesOn.value,0);
+  assert.equal(h.pipeline.snapshot().lastFrame.seamOutlines,false);
+  h.window.OutlineRenderPerformance.nonShellOutlinesSuppressed=false;
+  h.pipeline.resize(640,360);
+  assert.equal(h.renders(h.frame()).length,5,'a runtime that supports seams keeps its pass');
+}
+
 // ── Outlines off ───────────────────────────────────────────────────────────
 {
   const h = createWorldRenderPipelineHarness().init();
@@ -153,7 +170,7 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
   assert.ok(h.log.some(e => e.id === 'endFrame'), 'actor occlusion is released');
   assert.equal(undone, 1, 'frame hooks are undone');
   assert.equal(h.hooks.isWorldFrameOpen(), false, 'no world frame left open');
-  assert.equal(h.activeScene.overrideMaterial, h.pipeline.materials.shell, '(the failing pass left its override; the next frame resets it)');
+  assert.equal(h.activeScene.overrideMaterial, null, 'shell override is restored even when the draw throws');
   h.throwOn = null;
   h.frame();
   assert.equal(h.activeScene.overrideMaterial, null, 'a normal frame recovers');
@@ -178,10 +195,52 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
 // ── Frame capture ──────────────────────────────────────────────────────────
 {
   const h = createWorldRenderPipelineHarness().init();
+  const root = new h.THREE.Group();
+  root.name = 'Tree_12_34';
+  root.add(new h.THREE.Mesh());
+  h.activeScene.add(root);
+  h.activeScene.autoUpdate = true;
+  let audits=0;
+  h.window.DenseForestWallBatches = {
+    auditStaticMatrixBranches(scene) {
+      audits++;
+      assert.equal(scene,h.activeScene);
+      assert.equal(root.visible,false,'audit occurs inside main draw scopes');
+      assert.equal(h.log.at(-1).kind,'render','audit occurs after native submission');
+      assert.equal(h.log.at(-1).scene,'active');
+      assert.equal(h.log.at(-1).layers,0xFFFFFFFF);
+      return {ready:63,violations:0};
+    },
+    staticMatrixSnapshot:()=>({enabled:true}),
+  };
+  h.pipeline.registerRenderScope({id:'test-capture-hidden-root', order:10000, suspend:() => {
+    root.visible = false;
+    return () => {root.visible = true;};
+  }});
+  h.pipeline.registerRenderScope({id:'test-disabled-capture-scope', order:10001, suspend:() => {throw Error('disabled scope called');}});
+  h.pipeline.setScopeEnabled('test-disabled-capture-scope',false);
+  h.hooks.register({id:'test-capture-matrix-reuse',order:8000,
+    appliesTo:ctx=>ctx.scene===h.activeScene && ctx.camera.layers.mask===1<<4,
+    before:()=>{h.activeScene.autoUpdate=false;},
+    after:()=>{h.activeScene.autoUpdate=true;}});
   h.pipeline.captureFrame();
   h.frame();
   const capture = h.pipeline.lastCapture();
   assert.ok(capture && capture.outlines === true);
+  assert.equal(capture.completed,true);
+  assert.equal(audits,1);
+  assert.deepEqual(plain(capture.mainStaticWallAudit),{enabled:true,audit:{ready:63,violations:0}});
+  assert.equal(capture.mainMatrixCensus.nodes,2);
+  assert.equal(capture.mainMatrixCensus.hiddenNodes,2,'census sees temporary hidden root and child');
+  assert.equal(capture.mainMatrixCensus.largestBranches[0].category,'Tree','numbered names aggregate');
+  assert.equal(h.pipeline.sceneMatrixCensus(h.activeScene).hiddenNodes,0,'logical visibility restored');
+  assert.equal(root.visible,true);
+  assert.ok(capture.scopeTimings.some(s=>s.id==='test-capture-hidden-root' && s.failed===false && Number.isFinite(s.ms)));
+  assert.ok(!capture.scopeTimings.some(s=>s.id==='test-disabled-capture-scope'));
+  assert.equal(capture.passes.find(p=>p.pass==='main').worldScene,true);
+  assert.equal(capture.passes.find(p=>p.pass==='main').sceneAutoUpdate,true);
+  assert.equal(capture.passes.find(p=>p.pass==='pngDepth').sceneAutoUpdate,false,'actual pre-native flag');
+  assert.equal(capture.passes.find(p=>p.pass==='composite').worldScene,false);
   const passes = plain(capture.passes.map(p => p.pass));
   assert.deepEqual(passes, ['main', 'pngDepth', 'shell', 'composite'], 'capture labels each native render with its pass');
   assert.deepEqual(plain(capture.passes.find(p => p.pass === 'shell').layers), ['SHELL_OUTLINE']);
@@ -190,6 +249,13 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
   assert.ok(!h.hooks.list().includes('world-render-pipeline-capture'), 'the capture hook removes itself');
   h.frame();
   assert.equal(h.pipeline.lastCapture(), capture, 'capture is one-shot');
+  h.throwOn = (scene,camera)=>scene===h.activeScene && camera.layers.mask===1<<4;
+  h.pipeline.captureFrame();
+  assert.throws(()=>h.frame(),/synthetic native render failure/);
+  assert.equal(h.pipeline.lastCapture().completed,false);
+  assert.equal(h.activeScene.autoUpdate,true);
+  assert.equal(root.visible,true);
+  assert.ok(!h.hooks.list().includes('world-render-pipeline-capture'),'failed capture removes its hook');
 }
 
 // ── Tagging helpers ────────────────────────────────────────────────────────
@@ -251,3 +317,245 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
 }
 
 console.log('PASS world render pipeline: pass order, scopes, frame hooks, failure restore, capture, tagging, layers');
+
+
+// Compare all three generated outline modes without changing the master composite.
+{
+  const h = createWorldRenderPipelineHarness().init();
+  const p = h.pipeline, u = p.materials.composite.uniforms;
+  p.resize(640,360);
+  assert.equal(p.getGeneratedOutlineMode(),'shell');
+  assert.equal(p.setGeneratedOutlineMode('invalid'),'shell');
+  p.setGeneratedOutlineMode('screen');
+  const screen = h.renders(h.frame());
+  const mask = screen.find(r => r.layers === 1 << 1);
+  assert.ok(mask && mask.override !== p.materials.shell);
+  assert.equal(mask.override.side,h.THREE.FrontSide);
+  assert.notEqual(mask.target,p.targets.main);
+  assert.deepEqual([mask.target.width,mask.target.height],[640,360]);
+  assert.equal(u.tShellMaskDepth.value,mask.target.depthTexture);
+  assert.equal(u.uDepthOutlinesOn.value,1);
+  assert.equal(screen.at(-1).target,'canvas');
+  assert.equal(h.activeScene.overrideMaterial,null);
+  assert.equal(h.camera.layers.mask >>> 0,0xffffffff);
+  p.resize(320,180);
+  assert.deepEqual([mask.target.width,mask.target.height],[320,180]);
+  h.throwOn = (scene,camera) => scene === h.activeScene && camera.layers.mask === 1 << 1;
+  assert.throws(()=>h.frame(),/synthetic native render failure/);
+  assert.equal(h.renderer.getRenderTarget(),p.targets.main);
+  assert.equal(h.activeScene.overrideMaterial,null);
+  assert.equal(h.camera.layers.mask >>> 0,0xffffffff);
+  h.throwOn=null;
+  p.setGeneratedOutlineMode('none');
+  assert.equal(mask.target.disposed,true);
+  const none=h.renders(h.frame());
+  assert.equal(none.length,screen.length-1);
+  assert.equal(u.uDepthOutlinesOn.value,0);
+  assert.equal(none.at(-1).target,'canvas');
+  p.setGeneratedOutlineMode('shell');
+  assert.ok(h.renders(h.frame()).some(r=>r.override===p.materials.shell));
+}
+
+{
+  const h = createWorldRenderPipelineHarness({outlineMode:'default'}).init();
+  assert.equal(h.pipeline.defaultGeneratedOutlineMode,'screen');
+  assert.equal(h.pipeline.getGeneratedOutlineMode(),'screen');
+  assert.equal(h.pipeline.setGeneratedOutlineMode('invalid'),'screen');
+  assert.ok(!h.renders(h.frame()).some(r=>r.override===h.pipeline.materials.shell));
+}
+
+
+// Experiments survive pre-init setting restoration and never add a render pass.
+{
+  const h = createWorldRenderPipelineHarness({outlineMode:'default'});
+  const p = h.pipeline;
+  assert.equal(p.getDepthOutlineDistanceTaper(),false);
+  assert.equal(p.getDepthOutlineWobble(),false);
+  p.setDepthOutlineDistanceTaper(true); // Settings load before game init.
+  h.init(); p.resize(640,360);
+  const u = p.materials.composite.uniforms;
+  h.frame();
+  assert.equal(u.uDepthOutlineDistanceTaper.value,1,'setting restored before init survives first render');
+  p.setDepthOutlineDistanceTaper(false);
+  const baseline = h.renders(h.frame()).length; // Real both-off reference.
+  assert.equal(u.uDepthOutlineDistanceTaper.value,0);
+  assert.equal(u.uDepthOutlineWobble.value,0);
+  p.setDepthOutlineDistanceTaper(true);
+  assert.equal(h.renders(h.frame()).length,baseline);
+  assert.equal(u.uDepthOutlineDistanceTaper.value,1);
+  assert.equal(u.uDepthOutlineWobble.value,0);
+  p.setDepthOutlineDistanceTaper(false);
+  p.setDepthOutlineWobble(true);
+  assert.equal(h.renders(h.frame()).length,baseline);
+  assert.equal(u.uDepthOutlineDistanceTaper.value,0);
+  assert.equal(u.uDepthOutlineWobble.value,1);
+  const matrix = u.uOutlineClipToWorld.value;
+  assert.equal(matrix.a,h.camera.matrixWorld);
+  assert.equal(matrix.b,h.camera.projectionMatrixInverse);
+  const updates = matrix.updates;
+  p.setDepthOutlineDistanceTaper(true);
+  assert.equal(h.renders(h.frame()).length,baseline);
+  assert.equal(u.uDepthOutlineDistanceTaper.value,1);
+  assert.equal(u.uOutlineClipToWorld.value,matrix);
+  assert.ok(matrix.updates>updates);
+  p.setGeneratedOutlineMode('shell'); h.frame();
+  assert.equal(u.uDepthOutlineDistanceTaper.value,0);
+  assert.equal(u.uDepthOutlineWobble.value,0);
+  p.setGeneratedOutlineMode('screen'); h.frame();
+  assert.equal(u.uDepthOutlineDistanceTaper.value,1);
+  assert.equal(u.uDepthOutlineWobble.value,1);
+  assert.equal(p.snapshot().depthOutlineWobble,true);
+  assert.equal(p.snapshot().lastFrame.depthOutlineWobble,true);
+  h.settings.outlines=false; h.frame();
+  assert.equal(p.snapshot().lastFrame.depthOutlineDistanceTaper,false);
+  assert.equal(p.snapshot().lastFrame.depthOutlineWobble,false);
+  assert.equal(p.getDepthOutlineWobble(),true,'master toggle does not erase experiment preferences');
+  h.settings.outlines=true;
+  const inverse = h.camera.projectionMatrixInverse;
+  h.camera.projectionMatrixInverse=null; h.frame();
+  assert.equal(u.uDepthOutlineWobble.value,0,'unavailable camera matrix safely disables world reconstruction');
+  assert.equal(p.snapshot().lastFrame.depthOutlineWobble,false);
+  h.camera.projectionMatrixInverse=inverse; h.frame();
+  assert.equal(u.uDepthOutlineWobble.value,1,'valid camera restores requested wobble');
+  p.setDepthOutlineWobble(false); h.frame();
+  assert.equal(u.uDepthOutlineWobble.value,0);
+}
+
+// Screen ink must receive the same atmosphere as authored PNG ink.
+{
+  const h = createWorldRenderPipelineHarness({outlineMode:'default'}).init();
+  const p = h.pipeline, u = p.materials.composite.uniforms;
+  p.resize(640,360);
+  p.setDepthOutlineDistanceTaper(true);
+  p.setDepthOutlineWobble(true);
+  let kanthic = true, paintFirst = false;
+  h.window.PainterlyPostprocess = {getOutlineFirst:()=>!paintFirst};
+  h.window.CloudForestFog.hasKanthicLightingPass = ()=>kanthic;
+  h.window.CloudForestFog.renderKanthicGlyphFrame = ()=>h.log.push({id:'kanthicDraw',target:h.renderer.getRenderTarget()});
+  u.uHobunjiPaintMode = {value:2}; // Shader already patched on a prior frame.
+  const paintTexture={};u.tHobunjiPaint={value:paintTexture};
+  h.settings.cloudForestFog=false;
+  const seen = [];
+  const native = h.renderer.__hobunjiR128NativeRender;
+  h.renderer.__hobunjiR128NativeRender = function(scene,camera) {
+    if (scene.name === 'world_screen_ink_pre_atmosphere') {
+      assert.equal(u.uHobunjiPaintMode.value,0);
+      assert.equal(u.tHobunjiPaint.value,p.targets.main.texture,'disabled painterly sampler must remain safe');
+      assert.equal(u.uSeamOutlinesOn.value,0);
+      assert.equal(u.uDepthOutlinesOn.value,1);
+      assert.equal(u.uDepthOutlineDistanceTaper.value,1);
+      assert.equal(u.uDepthOutlineWobble.value,1);
+      assert.equal(u.uOutlineClipToWorld.value.a,h.camera.matrixWorld);
+      assert.equal(u.tColor.value,p.targets.main.texture);
+      assert.equal(u.tSceneDepth.value,p.targets.main.depthTexture);
+      assert.notEqual(h.renderer.getRenderTarget(),p.targets.main);
+      assert.equal(h.renderer.autoClear,false);
+      seen.push(h.renderer.getRenderTarget());
+    }
+    if (scene.name === 'world_screen_ink_copy') {
+      assert.equal(h.renderer.getRenderTarget(),p.targets.main);
+      assert.equal(scene.children[0].material.uniforms.tSource.value,seen.at(-1).texture);
+      assert.equal(scene.children[0].material.depthWrite,false);
+      assert.equal(scene.children[0].material.depthTest,false);
+      assert.equal(h.renderer.autoClearDepth,false);
+      assert.equal(h.renderer.autoClearStencil,false);
+    }
+    if (scene.name === 'world_render_composite') {
+      assert.equal(u.uHobunjiPaintMode.value,2);
+      const early = !paintFirst && (kanthic || (h.settings.cloudForestFog && h.fogActive));
+      assert.equal(u.uDepthOutlinesOn.value,p.getGeneratedOutlineMode()==='screen'&&!early?1:0);
+      assert.equal(u.uDepthOutlineDistanceTaper.value,p.getGeneratedOutlineMode()==='screen'?1:0);
+      assert.equal(u.uDepthOutlineWobble.value,p.getGeneratedOutlineMode()==='screen'?1:0);
+      assert.equal(p.materials.composite.userData.hobunjiScreenInkBeforeAtmosphere,p.getGeneratedOutlineMode()==='screen'&&early);
+      assert.equal(u.tHobunjiPaint.value,paintTexture);
+    }
+    return native.call(this,scene,camera);
+  };
+  const events=h.frame();
+  const at=id=>events.findIndex(e=>e.scene===id||e.id===id);
+  assert(at('world_screen_ink_pre_atmosphere')>0);
+  assert(at('world_screen_ink_pre_atmosphere')<at('world_screen_ink_copy'));
+  assert(at('world_screen_ink_copy')<at('kanthicDraw'));
+  assert(at('kanthicDraw')<at('world_render_composite'));
+  assert.equal(events.find(e=>e.id==='kanthicDraw').target,p.targets.main);
+  assert.equal(p.snapshot().lastFrame.screenInkBeforeAtmosphere,true);
+  assert.equal(p.materials.composite.userData.hobunjiScreenInkBeforeAtmosphere,false,'presentation marker never persists into another frame');
+  const scratch=seen[0];
+  h.frame(); assert.equal(seen.at(-1),scratch,'scratch reused across frames');
+  p.resize(320,180);h.frame();assert.deepEqual([scratch.width,scratch.height],[320,180]);
+  kanthic=false;h.settings.cloudForestFog=true;h.fogActive=true;
+  const mist=h.frame();assert(mist.findIndex(e=>e.scene==='world_screen_ink_copy')<mist.findIndex(e=>e.id==='mist'));
+  paintFirst=true;assert(!h.frame().some(e=>e.scene==='world_screen_ink_copy'),'paint-first A/B override');
+  paintFirst=false;h.fogActive=false;
+  assert(!h.frame().some(e=>e.scene==='world_screen_ink_copy'),'clear area has no extra fullscreen draws');
+  kanthic=true;
+  h.throwOn=scene=>scene.name==='world_screen_ink_copy';
+  assert.throws(()=>h.frame(),/synthetic native render failure/);
+  assert.equal(h.renderer.getRenderTarget(),p.targets.main);
+  assert.equal(u.uHobunjiPaintMode.value,2);
+  assert.equal(u.tHobunjiPaint.value,paintTexture);
+  h.throwOn=scene=>scene.name==='world_render_composite';
+  assert.throws(()=>h.frame(),/synthetic native render failure/);
+  assert.equal(p.materials.composite.userData.hobunjiScreenInkBeforeAtmosphere,false,'failed final draw restores presentation marker');
+  h.throwOn=null;h.frame();
+  p.setGeneratedOutlineMode('shell');
+  assert.equal(scratch.disposed,true);
+  assert(!h.frame().some(e=>e.scene==='world_screen_ink_copy'),'shell ink already in world color');
+  p.setGeneratedOutlineMode('none');
+  assert(!h.frame().some(e=>e.scene==='world_screen_ink_copy'));
+  h.settings.outlines=false;
+  assert(!h.frame().some(e=>e.scene==='world_screen_ink_copy'));
+}
+
+// The census includes hidden descendants, not just nodes the color pass draws.
+// It is strictly diagnostic and never changes transforms or visibility.
+{
+  const h=createWorldRenderPipelineHarness().init(), p=h.pipeline;
+  const scene={isScene:true,visible:true,children:[
+    {name:'WildernessChunk_0_2',visible:false,children:[
+      {isMesh:true,visible:true,matrixAutoUpdate:true,children:[]},
+      {isMesh:true,visible:true,matrixAutoUpdate:false,children:[]}
+    ]},
+    {userData:{hobunjiZonePropBatchHolder:true},visible:false,matrixAutoUpdate:false,children:[
+      {isMesh:true,visible:true,matrixAutoUpdate:false,children:[]}
+    ]},
+    {isMesh:true,name:'actor',visible:true,children:[]}
+  ]};
+  const census=p.sceneMatrixCensus(scene);
+  assert.equal(census.nodes,6);
+  assert.equal(census.meshes,4);
+  assert.equal(census.hiddenNodes,5);
+  assert.equal(census.hiddenMeshes,3);
+  assert.equal(census.autoLocalMatrices,3);
+  assert.equal(census.hiddenAutoLocalMatrices,2);
+  assert.equal(census.renderProxyNodes,2);
+  assert.equal(census.largestBranches[0].category,'wilderness chunk');
+  assert.equal(scene.children[0].children[0].visible,true);
+  assert.equal(p.sceneMatrixCensus({}),null);
+}
+
+// The gameplay pipeline, not the inner composite wrapper, owns the final text
+// draw after perception. Both render modes release reservations on failure.
+for (const outlines of [true,false]) {
+  const stages=[],scoreMeshes=[{}];
+  const h=createWorldRenderPipelineHarness({window:{PuzzleCaveEntrances:{activeScoreMeshes:()=>scoreMeshes},OutlineRenderPerformance:{
+    prepareWorldTextOverlay(renderer,scene,camera,scores) {
+      assert.equal(scores,scoreMeshes,'authoritative active score iterator reaches both render paths');
+      stages.push('reserve');
+      let finished=false;
+      return present=>{
+        if(finished)return false;
+        finished=true; stages.push(present?'present':'abort');
+        if(present) assert.equal(h.pipeline.currentPass(),'worldText');
+        return present;
+      };
+    }
+  },PerceptionMode:{renderOverlay(){stages.push('perception');}}}}).init();
+  h.settings.outlines=outlines;
+  h.frame();
+  assert.deepEqual(stages,['reserve','perception','present']);
+  stages.length=0;
+  h.throwOn=()=>true;
+  assert.throws(()=>h.frame(),/synthetic native render failure/);
+  assert.deepEqual(stages,['reserve','abort']);
+}

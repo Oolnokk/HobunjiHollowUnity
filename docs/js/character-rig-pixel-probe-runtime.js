@@ -52,7 +52,7 @@
           speciesId: appearance.speciesId, gender: appearance.gender, walker,
         };
       }
-      for (const creature of deps?.companionObjects || []) {
+      for (const creature of deps?.visualCompanionObjects || deps?.companionObjects || []) {
         if (node !== creature?.avatarRef?.group) continue;
         return {
           kind: 'creature', label: creature.creatureKey || 'creature', root: creature.avatarRef.group,

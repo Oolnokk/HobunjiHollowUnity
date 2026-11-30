@@ -234,7 +234,7 @@ Town Value (raised by extending the mine ladder, `docs/js/town-mine.js`) now pay
 ## Downed companion, downed player (Second Wind), companion resilience perks
 
 - `docs/js/companion-downed.js` (`window.CompanionDowned`): a player companion at 0 Health is *downed*, not killed (`transitionCreatureToDeath` asks `tryDown` first). It rises on its own after 60 s (Quick Rally perk: up to 50% sooner) beside its master, or by a held Interact on it (shared `corpse_hold_loot` hold contract; base 4 s). The owner dying and respawning, Return to Camp / Return to Farm, or a held Interact on a Root Totem (base 3 s; only offered while a companion is down) revives it and brings it to the owner. State is keyed by Stable id so it survives area changes.
-- `docs/js/player-downed.js` (`window.PlayerDowned`): lethal combat damage and bleeding/burning/poison ticks put the player down for 30 s instead of respawning. While down: crawl at 30% speed, ranged weapon only (`useActiveAction`, `performDodge`, `Combat.input` are gated), hits taken cost 2 s of timer, and a kill by the player or their companion within 8 s of its last hit gives Second Wind (half Health). A ranged hit while down focuses the companion on that enemy. Drowning/hazard/scripted deaths still call `respawnPlayer` directly.
+- `docs/js/player-downed.js` (`window.PlayerDowned`): lethal combat damage and bleeding/burning/poison ticks put the player down for 30 s instead of respawning. While down: crawl at 30% speed, ranged weapon only (`useActiveAction`, `performDodge`, `Combat.input` are gated), hits taken cost 2 s of timer, and the death of a hostile creature damaged by the player or their companion gives Second Wind (half Health), even if an NPC lands the final blow or a lingering affliction kills it. A ranged hit while down focuses the companion on that enemy. Drowning/hazard/scripted deaths still call `respawnPlayer` directly.
 - `docs/js/player-crawl.js` (`window.PlayerCrawl`): the downed player's procedural **left-side lean crawl**. A player-only composer channel (`crawl`) sets the body's absolute yaw so the head points along the crawl heading and rolls the body 68° onto its left flank; the equipped tool only gets a translation-only world channel (`crawl-weapon`), so neck and weapon aim stay on the camera. The left hand is claimed through `HobunjiFreeHandPose` (read by `procedural-hand-frame-driver.js`; the right hand keeps the weapon) and runs a reach -> grab -> pull cycle built on the Overhead Punch dance arm (two resting arm lengths of reach, sin^0.45 snap, ~20 degree tilt at full extension; the hand stays planted while the body slides toward it), the legs are posed with `applyRecordedLegPose` (top leg tucks and kicks, bottom leg trails). Speed follows the arm pull (one stride per cycle); inputs more than 55° off the reach axis cannot be crawled, so the body pivots first (a 180° input is a u-turn).
 - Recorded ragdoll/prone leg poses are avatar-local, so channels flagged `absoluteLegs` (the `ragdoll` channel) tilt only the body: the composer keeps the leg group's orientation and applies just the summed translation. Before this the legs were rotated twice and the feet hung ~0.7 above the ground.
 - `docs/js/stable-companion-resilience.js` (`window.CompanionResilience`) owns the offense/defense/revival/Guardian Fury perks appended to the companion training tree and every number they produce. Held-revive perks multiply: Heel to Master (owner only) x Rallying Presence (anyone) = 0.5 x 0.5 = 75% shorter at max.
@@ -413,3 +413,18 @@ while their head only shrinks to `childHeadScaleMultiplier` of an adult head:
 and toddlers), and `character-rig-scale.js` re-enlarges just the head at the
 neck rig's head-scale bone by head ÷ body — the same bone the rig editor's
 head scale drives. `character-dimensions.js` accounts for it.
+
+
+### Enchantment formula research
+
+Garanki studies a bound weapon when unbinding/re-registering it. Every enchantment has five distinct formulas; the number discovered determines its available level (I–V), independent of discovery order. Reapplying a learned enchantment upgrades that weapon to the highest known level using the normal service fee. Flourish-slot permissions remain independently learned. Level I retains the original effect and each additional level adds 25% numerical benefit (up to 2× at V); self-costs and planar alignment counts do not increase. Legacy saves and bound keys retain level/formula I.
+
+Formula roll per enchantment on a recovered weapon:
+- Bandit captains: I or II for every non-Fey enchantment; II chance 10%, 25%, 40%, 55% at 5–8 stars.
+- Solitary wall-coffin skeletons and non-final Harlyao chests: II/III/IV; III chance 12/24/36%, IV chance 1/2/3% at cave/hole/lich rarity. Ordinary skeletons do not enter this reward pool.
+- Lich corpses and final Harlyao chests: IV (96%) or V (4%).
+- Ordinary relics: I. Fey weapons have a separate I–V pool; Boney prioritizes still-missing Fey research.
+
+Every Harlyao chest (including secret and final chests) awards one equipment item: 50% bound weapon, 50% tier-weighted trinket. Artifacts, metal bars, mastery rewards and lockpicking material bonuses remain separate. The separate dev Hachutu temple retains its authored reward rules.
+
+The formula is part of the bound pack key, so pickup, custody, save/load and registration preserve its identity. Applied levels persist alongside the actual weapon enchantments and are visible in Garanki's services, the combat loadout and mobile diagnostics.

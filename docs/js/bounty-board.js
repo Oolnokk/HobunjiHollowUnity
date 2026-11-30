@@ -119,10 +119,20 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     return entries[entries.length - 1][0];
   }
 
+  function createCaptainIdentity(cfg) {
+    const forge = window.BanditNameForge;
+    if (!forge) return null;
+    const speciesId = _weightedSpeciesPick(cfg?.speciesWeights) || 'mao-ao'; // Same configured species mix as the roster.
+    const seed = forge.generateNicknameOnly().seed;
+    const identity = forge.generateCaptainIdentity({ speciesId, seed, nicknameOnlyChance: 0 });
+    return { captainName: identity.display, captainSpeciesId: identity.speciesId, captainGender: identity.gender, captainNameSeed: identity.seed };
+  }
+
   function _campRecordForSpawn(opts) {
     const instanceId = opts?.extra?.banditCampInstanceId; // Used to annotate the exact camp record after its captain is generated.
-    if (!instanceId || !opts?.zoneId) return null;
-    return (window.BanditCamps?.campInstances?.get(opts.zoneId) || []).find(rec => rec.instance?.id === instanceId) || null;
+    const zoneId = opts?.extra?.banditCampZoneId || opts?.zoneId; // Parent zone for cave gangs.
+    if (!instanceId || !zoneId) return null;
+    return (window.BanditCamps?.campInstances?.get(zoneId) || []).find(rec => rec.instance?.id === instanceId) || null;
   }
 
   function _annotateCampCaptain(opts, identity) {
@@ -131,16 +141,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     rec.captainSpeciesId = identity.speciesId;
     rec.captainGender = identity.gender;
     rec.captainNameSeed = identity.seed || null;
-  }
-
-  function _discardRejectedCaptain(candidate) {
-    // A rejected gender sample has not entered hostileObjects/camp gangIds yet;
-    // only makeEntity's scene-side avatar/tool/shadow need detaching.
-    candidate?.avatarRef?.group?.removeFromParent?.();
-    candidate?.avatarRef?.dispose?.();
-    candidate?._banditToolHolder?.removeFromParent?.();
-    candidate?._banditRangedToolHolder?.removeFromParent?.();
-    candidate?.groundShadow?.removeFromParent?.();
+    if (rec.hideoutState?.hideoutGang) Object.assign(rec.hideoutState.hideoutGang, { captainSpeciesId: rec.captainSpeciesId, captainGender: rec.captainGender, captainNameSeed: rec.captainNameSeed });
   }
 
   function _applyOrdinaryBanditCulturalName(entity, rank, opts, forge) {
@@ -176,31 +177,18 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     const originalRandomName = combat.randomName; // Preserved for compatibility callers without species/gender context.
 
     combat.makeEntity = async function(cfg, rank, tier, x, y, opts = {}) {
-      const bountyPin = rank === 'captain' && opts.nameOverride && opts.zoneId
-        ? window.BountyBoard?.activeBountyForZone?.(opts.zoneId)
-        : null; // Used below to force the already-posted captain's appearance as well as their name.
+      const candidatePin = rank === 'captain' && opts.nameOverride
+        ? window.BountyBoard?.activeBountyForZone?.(opts.extra?.banditCampZoneId || opts.zoneId) : null;
+      const bountyPin = candidatePin?.captainName === opts.nameOverride ? candidatePin : opts.captainIdentity || null; // Used below to force the already-posted captain's appearance as well as their name.
       const desiredSpecies = bountyPin?.captainSpeciesId;
       const desiredGender = bountyPin?.captainGender;
       let captain = null; // Holds the accepted generated entity returned to bandit-camps.
 
       if (desiredSpecies && (desiredGender === 'male' || desiredGender === 'female')) {
-        const forcedCfg = { ...cfg, speciesWeights: { [desiredSpecies]: 1 } }; // Forces species through the roster's existing weighted picker.
-        const MAX_GENDER_ATTEMPTS = 24;
-        for (let attempt = 1; attempt <= MAX_GENDER_ATTEMPTS; attempt++) {
-          const candidate = await originalMakeEntity.call(combat, forcedCfg, rank, tier, x, y, opts); // Reuses the normal roster/avatar pipeline; only mismatched gender samples are rejected.
-          if (!candidate) return null;
-          if (candidate.rosterRecord?.appearance?.gender === desiredGender) {
-            captain = candidate;
-            if (attempt > 1) deps?.debugLog?.(`[bandits] bounty captain gender pin matched after ${attempt} roster rolls (${desiredSpecies}/${desiredGender}).`, 'info');
-            break;
-          }
-          if (attempt === MAX_GENDER_ATTEMPTS) {
-            captain = candidate;
-            deps?.debugLog?.(`[bandits] bounty captain gender pin exhausted ${MAX_GENDER_ATTEMPTS} rolls; using generated ${candidate.rosterRecord?.appearance?.gender || 'unknown'} appearance.`, 'warn');
-            break;
-          }
-          _discardRejectedCaptain(candidate);
-        }
+        // The shared roster factory now accepts a forced gender. Avoid repeatedly
+        // constructing and discarding expensive avatars to match a wanted poster.
+        const forcedCfg = { ...cfg, speciesWeights: { [desiredSpecies]: 1 }, _enemyLoadoutGender: desiredGender };
+        captain = await originalMakeEntity.call(combat, forcedCfg, rank, tier, x, y, opts);
       } else {
         captain = await originalMakeEntity.call(combat, cfg, rank, tier, x, y, opts);
       }
@@ -267,7 +255,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
   // pressing Take Bounty.
   function _activeBountyForZone(zoneId) {
     for (const [id, st] of Object.entries(deps.getQuestProgress())) {
-      if (st.progress?.kind === 'bounty' && st.progress.zoneId === zoneId
+      if (st.progress?.kind === 'bounty' && st.progress.zoneId === zoneId && !st.progress.captainDefeated
           && (st.status === 'posted' || st.status === 'available')) {
         return { id, ...st.progress };
       }
@@ -307,7 +295,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     for (const [zoneId, recs] of window.BanditCamps.campInstances) {
       if (_zoneHasAnyBounty(zoneId)) continue;
       for (const rec of recs) {
-        if (rec.captainName && !window.BanditCamps.isCampCleared(rec)) {
+        if (rec.captainName && !rec.captainDefeated && !window.BanditCamps.isCampCleared(rec)) {
           liveCandidates.push({
             zoneId,
             tier: rec.tier,
@@ -331,7 +319,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
         deps.debugLog?.('Cannot post a bounty because the captain name forge or gang config is unavailable.', 'warn');
         return null;
       }
-      const zoneIds = Object.keys(deps.WMAP_ZONE_LABELS).filter(zoneId => !_zoneHasAnyBounty(zoneId));
+      const zoneIds = Object.keys(deps.WMAP_ZONE_LABELS).filter(zoneId => !_zoneHasAnyBounty(zoneId) && window.BanditCamps?.canSeedBounty?.(zoneId) !== false);
       if (!zoneIds.length) return null;
       const speciesId = _weightedSpeciesPick(cfg.speciesWeights) || 'mao-ao'; // Used immediately to choose the correct culture-specific name rules.
       const seedRecord = forge.generateNicknameOnly(); // Supplies a fresh forge seed; its nickname output itself is intentionally discarded.
@@ -414,14 +402,28 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     const st = deps.getQuestProgress()[taskId];
     if (!st || st.status !== 'posted' || st.progress?.kind !== 'bounty') return { ok: false, message: 'That bounty is no longer available.' };
     deps.setQuestStatus(taskId, 'available', {});
-    deps.showToast(`🎯 Bounty accepted — hunt down ${st.progress.captainName} and destroy their camp.`, true);
-    updateBountyTracking();
+    deps.showToast(`🎯 Bounty accepted — hunt down ${st.progress.captainName}`, true);
+    window.BountyBoard.updateTracking();
     return { ok: true, message: 'Bounty added to your log.' };
   }
 
   const _bountyMarkers = new Map(); // key: bounty taskId -> { zoneId, col, row, label }, consumed by map/minimap rendering.
   const BOUNTY_TRACKING_CHECK_INTERVAL_S = 1;
   let _bountyTrackingAccum = 0;
+
+  // Persist the death even if the camp is evicted before the next tracking tick.
+  function recordCaptainDeath(zoneId, name) {
+    if (!deps || !name) return;
+    let changed = false; // Avoid an unnecessary quest scan when no bounty matched.
+    for (const [id, st] of Object.entries(deps.getQuestProgress())) {
+      const b = st.progress;
+      if (b?.kind !== 'bounty' || b.zoneId !== zoneId || b.captainName !== name || b.captainDefeated ||
+          !['posted', 'available'].includes(st.status)) continue;
+      deps.setQuestStatus(id, st.status, { captainDefeated: true });
+      changed = true;
+    }
+    if (changed) window.BountyBoard.updateTracking();
+  }
 
   function updateBountyTracking(dt) {
     if (dt != null) {
@@ -434,14 +436,14 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
       if (st.status !== 'available') { _bountyMarkers.delete(id); continue; }
       const bounty = st.progress;
       const rec = (window.BanditCamps.campInstances.get(bounty.zoneId) || []).find(r => r.captainName === bounty.captainName);
-      if (!rec) continue;
-      if (window.BanditCamps.isCampCleared(rec)) {
-        deps.setQuestStatus(id, 'completed', {});
-        deps.inventory.gold = (deps.inventory.gold || 0) + bounty.rewardGold;
-        deps.showToast(`🎯 Bounty complete! ${bounty.captainName}'s camp is destroyed. +${bounty.rewardGold}g`, true);
+      if (bounty.captainDefeated || rec?.captainDefeated) {
+        deps.inventory.gold = (deps.inventory.gold || 0) + bounty.rewardGold; // Quest completion may save synchronously; include the gold in that save.
+        deps.setQuestStatus(id, 'completed', { captainDefeated: true });
+        deps.showToast(`🎯 Bounty complete! ${bounty.captainName} is defeated. +${bounty.rewardGold}g`, true);
         _bountyMarkers.delete(id);
         continue;
       }
+      if (!rec) { _bountyMarkers.delete(id); continue; }
       _bountyMarkers.set(id, {
         zoneId: bounty.zoneId,
         col: rec.instance.site.x + rec.instance.site.w / 2,
@@ -473,6 +475,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     reserveForRequest,
     cancelPosting,
     updateTracking: updateBountyTracking,
+    recordCaptainDeath, createCaptainIdentity,
     activeBountyForZone: _activeBountyForZone,
     debugCaptainNames,
     get markers() { return _bountyMarkers; },

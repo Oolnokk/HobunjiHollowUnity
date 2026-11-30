@@ -128,11 +128,13 @@
     const base = (relic.enchantments?.base || []).join('-');
     const flourishes = Object.entries(relic.enchantments?.flourishes || {}).map(([slot, id]) => `${slot}.${id}`).join('-');
     const prefix = SHAPES[relic?.shape]?.origin === 'Fey' ? FEY_BOUND_PREFIX : BOUND_PREFIX; // The origin is an explicit, save-stable bound-key distinction.
-    return `${prefix}${relic.shape}_${relic.uid}_B${base}_F${flourishes}${relic.visual ? encodeVisual(relic.visual) : ''}`;
+    const ids=new Set([...(relic.enchantments?.base||[]),...Object.values(relic.enchantments?.flourishes||{})]); // Ignore stale research from a replaced slot.
+    const formulas=Object.entries(relic.enchantments?.formulas||{}).filter(([id,n])=>ids.has(id)&&Number.isInteger(n)&&n>=1&&n<=5).map(([id,n])=>id+'.'+n).join('-'); // Optional suffix keeps old bound keys valid.
+    return `${prefix}${relic.shape}_${relic.uid}_B${base}_F${flourishes}${relic.visual ? encodeVisual(relic.visual) : ''}${formulas?'_R'+formulas:''}`;
   }
 
   function decodeBoundKey(key) {
-    const match = /^(harlyaoBound_|feyBound_)([a-z]+)_([a-z0-9]+)_B([A-Za-z-]*)_F([A-Za-z0-9.-]*)(?:_V(\d+)\.(\d+)\.(\d+)\.(\d+))?$/.exec(String(key || ''));
+    const match = /^(harlyaoBound_|feyBound_)([a-z]+)_([a-z0-9]+)_B([A-Za-z-]*)_F([A-Za-z0-9.-]*)(?:_V(\d+)\.(\d+)\.(\d+)\.(\d+))?(?:_R([A-Za-z0-9.-]+))?$/.exec(String(key || ''));
     if (!match || !SHAPES[match[2]]) return null;
     const origin = match[1] === 'feyBound_' ? 'Fey' : 'Harlyao'; // Self-contained codec also works in the GH minion/ghoul isolated-serialization harness. // A malformed item cannot claim the wrong shape/origin.
     if ((SHAPES[match[2]].origin || 'Harlyao') !== origin) return null;
@@ -142,6 +144,7 @@
       if (slot && id) flourishes[slot] = id;
     }
     const raw = { base: match[4] ? match[4].split('-') : [], flourishes };
+    if(match[10])raw.formulas=Object.fromEntries(match[10].split('-').map(pair=>{const [id,n]=pair.split('.');return [id,Number(n)];}));
     const enchantments = ES()?.cleanWeaponState ? ES().cleanWeaponState(raw) : raw;
     if (origin === 'Fey' && (
       enchantments.base.some(id => ES()?.DEFINITIONS?.[id]?.alignment !== 'Fey')
@@ -162,8 +165,8 @@
   function describeEnchantments(enchantments) {
     const defs = ES()?.DEFINITIONS || {};
     const parts = [];
-    for (const id of enchantments?.base || []) parts.push(`${defs[id]?.displayName || id} (Base · ${defs[id]?.alignment || '?'})`);
-    for (const [slot, id] of Object.entries(enchantments?.flourishes || {})) parts.push(`${defs[id]?.displayName || id} (${slot.toUpperCase()} Flourish · ${defs[id]?.alignment || '?'})`);
+    for (const id of enchantments?.base || []) parts.push(`${defs[id]?.displayName || id} (Base · ${defs[id]?.alignment || '?'} · Formula ${enchantments.formulas?.[id]||1})`);
+    for (const [slot, id] of Object.entries(enchantments?.flourishes || {})) parts.push(`${defs[id]?.displayName || id} (${slot.toUpperCase()} Flourish · ${defs[id]?.alignment || '?'} · Formula ${enchantments.formulas?.[id]||1})`);
     return parts;
   }
 
@@ -184,21 +187,29 @@
       if (options.length) base.push(pick(options));
     }
     const flourishes = {};
-    for (const slot of slotIds()) if (rnd() < TUNING.FLOURISH_SLOT_FILL_CHANCE && flourishIds.length) flourishes[slot] = pick(flourishIds);
+    const eligibleFlourishes = slot => flourishIds.filter(id => ES()?.allowsFlourishSlot?.(id, slot) !== false); // Loot never rolls an incompatible Flourish.
+    for (const slot of slotIds()) {
+      const eligible = eligibleFlourishes(slot);
+      if (rnd() < TUNING.FLOURISH_SLOT_FILL_CHANCE && eligible.length) flourishes[slot] = pick(eligible);
+    }
     // A relic is only worth unbinding if it teaches something: never roll an
     // empty one. Not every slot is filled, but at least one always is.
     if (!base.length && !Object.keys(flourishes).length) {
       if (rnd() < 0.5 && baseIds.length) base.push(pick(baseIds));
-      else if (flourishIds.length) flourishes[pick(slotIds())] = pick(flourishIds);
+      else if (flourishIds.length) {
+        const slot = pick(slotIds().filter(slot => eligibleFlourishes(slot).length));
+        if (slot) flourishes[slot] = pick(eligibleFlourishes(slot));
+      }
     }
     return { base, flourishes };
   }
 
-  function makeRelic(shape, origin = 'Harlyao') {
+  function makeRelic(shape, origin = 'Harlyao', source=origin==='Fey'?'fey':'common', difficulty) {
     const shapes = Object.keys(SHAPES).filter(id => (SHAPES[id].origin || 'Harlyao') === origin); // Boss-vault and Boney shape pools never overlap.
     if (!shapes.length) return null;
     const selected = shapes.includes(shape) ? shape : shapes[Math.floor(rnd() * shapes.length)];
-    return { shape: selected, origin, uid: newUid(), enchantments: rollEnchantments(origin) };
+    const state=rollEnchantments(origin); // Preserve source-specific research with this weapon.
+    return { shape: selected, origin, uid: newUid(), enchantments: source==='common'?state:(ES()?.rollFormulaState?.(state,source,difficulty,rnd)||state) };
   }
   function makeFeyRelic(shape) {
     return makeRelic(shape, 'Fey'); // Boney-specific reward generator; still uses real inventory, unbinding, gear and mastery.
@@ -206,6 +217,7 @@
 
   // ── World-inventory (bound) side ────────────────────────────────
   function ensureBoundItemDef(key) {
+    if (typeof key === 'string' && key.startsWith('captainBound_')) return window.BanditCaptainArmaments?.ensureBoundItemDef?.(key) || null;
     const relic = decodeBoundKey(key);
     if (!relic || !deps?.ITEM_DEFS) return null;
     const shape = SHAPES[relic.shape];
@@ -227,7 +239,7 @@
   }
 
   function ensureInventoryItemDefs(inventory = deps?.inventory) {
-    for (const key of Object.keys(inventory || {})) if (key.startsWith(BOUND_PREFIX) || key.startsWith(FEY_BOUND_PREFIX)) ensureBoundItemDef(key);
+    for (const key of Object.keys(inventory || {})) if (key.startsWith(BOUND_PREFIX) || key.startsWith(FEY_BOUND_PREFIX) || key.startsWith('captainBound_')) ensureBoundItemDef(key);
   }
 
   function grantBoundRelic(relic = makeRelic()) {
@@ -260,7 +272,7 @@
 
   function rollBossChestRelic() {
     if (rnd() >= TUNING.BOSS_CHEST_RELIC_CHANCE) return [];
-    const relic = makeRelic();
+    const relic = makeRelic(undefined,'Harlyao','final');
     const key = grantBoundRelic(relic);
     return key ? [`🗡️ Bound ${SHAPES[relic.shape].label}`] : [];
   }
@@ -391,7 +403,7 @@
             if (!es.addBase(toolKey, id, { deferSave: true })) throw new Error('Invalid bound Base enchantment');
           }
           for (const [slot, id] of Object.entries(relic.enchantments.flourishes)) {
-            if (!es.setFlourish(toolKey, slot, id, { deferSave: true })) throw new Error('Invalid bound Flourish');
+            if (!es.setFlourish(toolKey, slot, id, { deferSave: true, importLegacySlot: true })) throw new Error('Invalid bound Flourish'); // A pre-restriction relic must unbind without discarding its saved enchantments.
           }
         }
         const learned = es?.unlockFromState?.(relic.enchantments, { deferSave: true }) || [];
@@ -422,8 +434,9 @@
     if (!es.isBaseUnlocked(id)) return { ok: false, reason: 'locked' };
     if (isFeyEnchantment(id) && !requireFeyQuest()) return { ok: false, reason: 'quest' };
     const current = es.stateFor(weaponKey).base;
-    if (current[slotIndex] === id) return { ok: false, reason: 'unchanged' };
-    if (current.includes(id)) {
+    const level=es.formulaLevel?.(id)||1; // Combine all known distinct formulas when applying or upgrading.
+    if(current[slotIndex]===id&&(es.appliedLevel?.(weaponKey,id)||1)>=level)return {ok:false,reason:'unchanged'};
+    if (current.includes(id) && current[slotIndex] !== id) {
       deps?.showToast?.('That weapon already carries that enchantment.', false);
       return { ok: false, reason: 'duplicate' };
     }
@@ -432,7 +445,7 @@
     const result = window.GearMemberTransaction?.run?.({
       mutate: () => {
         if (!spendGold(price)) return { ok: false, reason: 'gold', price };
-        return es.equipBase(weaponKey, index, id, { deferSave: true })
+        return es.equipBase(weaponKey, index, id, { deferSave: true, level })
           ? { ok: true, price } : { ok: false, reason: 'enchant' };
       },
     }) || { ok: false, reason: 'unavailable' };
@@ -444,15 +457,16 @@
     if (!requireService('flourish')) return { ok: false, reason: 'collection' };
     const es = ES();
     if (!es || !ownedWeaponKeys().includes(weaponKey)) return { ok: false, reason: 'weapon' };
-    if (!slotIds().includes(slotId)) return { ok: false, reason: 'slot' };
+    if (!slotIds().includes(slotId) || es.allowsFlourishSlot?.(id, slotId) === false) return { ok: false, reason: 'slot' };
     if (!es.isFlourishUnlocked(id, slotId)) return { ok: false, reason: 'locked' };
     if (isFeyEnchantment(id) && !requireFeyQuest()) return { ok: false, reason: 'quest' };
-    if (es.flourishForSlot(slotId, weaponKey) === id) return { ok: false, reason: 'unchanged' };
+    const level=es.formulaLevel?.(id)||1; // Research is shared across the learned slots for this enchantment.
+    if(es.flourishForSlot(slotId,weaponKey)===id&&(es.appliedLevel?.(weaponKey,id,slotId)||1)>=level)return {ok:false,reason:'unchanged'};
     const price = feyServicePrice(TUNING.APPLY_FLOURISH_PRICE, isFeyEnchantment(id)); // Same Fey fee rules as Base enchanting.
     const result = window.GearMemberTransaction?.run?.({
       mutate: () => {
         if (!spendGold(price)) return { ok: false, reason: 'gold', price };
-        return es.setFlourish(weaponKey, slotId, id, { deferSave: true })
+        return es.setFlourish(weaponKey, slotId, id, { deferSave: true, level })
           ? { ok: true, price } : { ok: false, reason: 'enchant' };
       },
     }) || { ok: false, reason: 'unavailable' };
@@ -562,6 +576,22 @@
 
     window.TownMagicCheckpoint?.renderCustody?.(list, { heading, note, row, button, esc }); // Confiscated items stay visible first on small screens; Garanki owns the legal registration UI.
     window.ArtifactCollection?.render?.(list, { heading, note, row, button });
+    // Captain registration uses Garanki's existing licensed services without requiring artifact donations.
+    const captains = window.BanditCaptainArmaments;
+    const captainWeapons = captains?.boundWeaponsInInventory?.() || [];
+    if (captainWeapons.length) {
+      list.appendChild(heading('Captain weapon registration'));
+      list.appendChild(note("A Delver's Guild license permits re-registration. Garanki learns the weapon's enchantments when its binding is transferred to you."));
+      for (const { boundKey, record } of captainWeapons) {
+        const price = captains.registrationPrice(record);
+        const feyBlocked = record.origin === 'Fey' && !feyServiceUnlocked();
+        const licensed = window.DelversGuild?.isMember?.() === true;
+        list.appendChild(row('🗡️', esc(captains.boundLabel(record)),
+          esc(describeEnchantments(record.enchantments).join(' · ')),
+          [button(feyBlocked ? 'Finish The Knotworked Armament' : !licensed ? 'Guild license required' : `Re-register (${price}g)`,
+            () => captains.registerBoundWeapon(boundKey), !licensed || feyBlocked || !Number.isFinite(price) || (deps.inventory.gold || 0) < price)]));
+      }
+    }
     // Bound relics
     list.appendChild(heading(feyServiceUnlocked() ? 'Bound relics · Harlyao and Fey' : 'Bound relics · Harlyao'));
     if (!window.ArtifactCollection?.unlocked?.('unbind')) list.appendChild(note('Donate your first artifact to unlock weapon unbinding.'));
@@ -589,7 +619,7 @@
     // Enchant a weapon
     list.appendChild(heading('Enchant a weapon'));
     if (window.DelversGuild && !window.DelversGuild.canEnchant()) list.appendChild(note('New enchanting is illegal. Bring Garanki four distinct artifacts and speak with him privately at his tent to earn his trust.'));
-    const weapons = ownedWeaponKeys().filter(key => feyServiceUnlocked() || gear()?.harlyaoRelics?.[key]?.origin !== 'Fey'); // Hidden Fey gear cannot enter the service panel before the dialogue unlock.
+    const weapons = ownedWeaponKeys().filter(key => feyServiceUnlocked() || (gear()?.harlyaoRelics?.[key]?.origin !== 'Fey' && gear()?.captainModularWeapons?.[key]?.origin !== 'Fey')); // Hidden Fey gear cannot enter the service panel before the dialogue unlock.
     if (!weapons.length) { list.appendChild(note('You own no weapons.')); return; }
     const equipped = window.Combat?.deps?.currentWeaponKey?.();
     if (!weapons.includes(selectedWeaponKey)) selectedWeaponKey = weapons.includes(equipped) ? equipped : weapons[0];
@@ -609,36 +639,37 @@
     for (let i = 0; i < (es?.BASE_LIMIT || 2); i++) {
       const current = state.base[i] || '';
       const options = [{ value: '', label: '— choose a learned Base enchantment —' }]
-        .concat(unlocked.base.filter(id => id === current || !state.base.includes(id)).map(id => ({ value: id, label: `${defs[id].icon || ''} ${defs[id].displayName} · ${defs[id].alignment}` })));
+        .concat(unlocked.base.filter(id => id === current || !state.base.includes(id)).map(id => ({ value: id, label: `${defs[id].icon || ''} ${defs[id].displayName} · Lv ${es.formulaLevel?.(id)||1} · ${defs[id].alignment}` })));
       const pick = select(options, current);
       const apply = button('Apply', () => pick.value && applyBase(selectedWeaponKey, i, pick.value), !window.ArtifactCollection?.unlocked?.('base') || (window.DelversGuild && !window.DelversGuild.canEnchant()) || !unlocked.base.length); // Label reflects the currently selected Fey/planar origin.
-      const updateApplyLabel = () => { apply.textContent = `${isFeyEnchantment(pick.value) ? 'Pretend to enchant' : 'Apply'} (${feyServicePrice(TUNING.APPLY_BASE_PRICE, isFeyEnchantment(pick.value))}g)`; };
+      const updateApplyLabel = () => { const upgrade=pick.value===current && (es.formulaLevel?.(current)||1)>(es.appliedLevel?.(selectedWeaponKey,current)||1); apply.textContent = `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_BASE_PRICE, isFeyEnchantment(pick.value))}g)`; };
       pick.addEventListener('change', updateApplyLabel);
       updateApplyLabel();
       const controls = [pick, apply];
       if (current) controls.push(button(`${isFeyEnchantment(current) ? 'Pretend to remove' : 'Remove'} (${feyServicePrice(TUNING.REMOVE_PRICE, isFeyEnchantment(current))}g)`, () => clearSlot(selectedWeaponKey, 'base', i), !window.ArtifactCollection?.unlocked?.('remove') || (window.DelversGuild && !window.DelversGuild.isMember())));
       list.appendChild(row('✦', `Base Enchantment ${i + 1}`,
-        esc(current ? `${defs[current].displayName} (${defs[current].alignment}) — ${defs[current].description}` : 'Empty. Applies to every qualifying hit.'), controls));
+        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current)||1} (${defs[current].alignment}) — ${defs[current].description}` : 'Empty. Applies to every qualifying hit.'), controls));
     }
 
     for (const slotId of slotIds()) {
       const current = state.flourishes?.[slotId] || '';
       const options = [{ value: '', label: '— choose a learned Flourish —' }]
-        .concat(unlocked.flourish.filter(entry => entry.slotId === slotId).map(entry => ({ value: entry.id, label: `${defs[entry.id].icon || ''} ${defs[entry.id].displayName} · ${defs[entry.id].alignment}` })));
+        .concat(unlocked.flourish.filter(entry => entry.slotId === slotId && es?.allowsFlourishSlot?.(entry.id, slotId) !== false).map(entry => ({ value: entry.id, label: `${defs[entry.id].icon || ''} ${defs[entry.id].displayName} · Lv ${es.formulaLevel?.(entry.id)||1} · ${defs[entry.id].alignment}` })));
       const pick = select(options, current);
       const any = options.length > 1;
       const apply = button('Apply', () => pick.value && applyFlourish(selectedWeaponKey, slotId, pick.value), !window.ArtifactCollection?.unlocked?.('flourish') || (window.DelversGuild && !window.DelversGuild.canEnchant()) || !any); // Fey Flourishes use the same doubled fee and pretend label as Base magic.
-      const updateApplyLabel = () => { apply.textContent = `${isFeyEnchantment(pick.value) ? 'Pretend to enchant' : 'Apply'} (${feyServicePrice(TUNING.APPLY_FLOURISH_PRICE, isFeyEnchantment(pick.value))}g)`; };
+      const updateApplyLabel = () => { const upgrade=pick.value===current && (es.formulaLevel?.(current)||1)>(es.appliedLevel?.(selectedWeaponKey,current,slotId)||1); apply.textContent = `${isFeyEnchantment(pick.value) ? (upgrade?'Pretend to enhance':'Pretend to enchant') : (upgrade?'Enhance':'Apply')} (${feyServicePrice(TUNING.APPLY_FLOURISH_PRICE, isFeyEnchantment(pick.value))}g)`; };
       pick.addEventListener('change', updateApplyLabel);
       updateApplyLabel();
       const controls = [pick, apply];
       if (current) controls.push(button(`${isFeyEnchantment(current) ? 'Pretend to remove' : 'Remove'} (${feyServicePrice(TUNING.REMOVE_PRICE, isFeyEnchantment(current))}g)`, () => clearSlot(selectedWeaponKey, 'flourish', slotId), !window.ArtifactCollection?.unlocked?.('remove') || (window.DelversGuild && !window.DelversGuild.isMember())));
       list.appendChild(row('❋', `${esc(flourishTriggerLabel(slotId, selectedWeaponKey))} Flourish`,
-        esc(current ? `${defs[current].displayName} (${defs[current].alignment}) — ${defs[current].description}` : any ? 'Empty.' : `Garanki has not learned any Flourish for ${slotId.toUpperCase()} yet.`), controls));
+        esc(current ? `${defs[current].displayName} Lv ${es.appliedLevel?.(selectedWeaponKey,current,slotId)||1} (${defs[current].alignment}) — ${defs[current].description}` : any ? 'Empty.' : `Garanki has not learned any Flourish for ${slotId.toUpperCase()} yet.`), controls));
     }
 
     list.appendChild(heading('What Garanki has learned'));
-    const learned = [...unlocked.base.map(id => `${defs[id].displayName} (Base)`), ...unlocked.flourish.map(entry => `${defs[entry.id].displayName} (${entry.slotId.toUpperCase()} Flourish)`)];
+    list.appendChild(note('Each distinct formula unlocks one level. Apply or enhance a weapon to combine all formulas Garanki knows. Duplicates do not raise the level.'));
+    const learned=[...new Set([...unlocked.base,...unlocked.flourish.map(entry=>entry.id)])].map(id=>`${defs[id].displayName}: Lv ${es.formulaLevel?.(id)||1} — formulas ${(es.formulaIds?.(id)||[1]).join(', ')} / 5`);
     list.appendChild(note(learned.length ? learned.join(' · ') : 'Nothing yet — each relic you have him unbind teaches him its enchantments.'));
 
     if (deps.isDevMode?.()) {
@@ -650,9 +681,11 @@
   function debugSnapshot() {
     return {
       bound: boundRelicsInInventory().map(entry => ({ key: entry.key, shape: entry.shape, origin: entry.origin, enchantments: entry.enchantments, price: unbindPrice(entry.enchantments, entry.origin) })),
+      boundCaptains: window.BanditCaptainArmaments?.boundWeaponsInInventory?.() || [], // Mobile diagnostics include pending registrations.
       unbound: Object.keys(gear()?.harlyaoRelics || {}),
-      latestChange: 'Unbinding clears verdigris and resets Mastery to 0; bronze relics then age with their new owner.',
+      latestChange: 'Bound weapons carry source-specific enchantment formulas. Garanki combines distinct discoveries into levels I–V; applied levels persist per weapon and Flourish slot.',
       unlocks: ES()?.unlockedOptions?.() || null,
+      formulas: Object.fromEntries(Object.keys(ES()?.DEFINITIONS||{}).map(id=>[id,ES()?.formulaIds?.(id)||[]])), // Mobile research diagnostics.
       collection: window.ArtifactCollection?.debugSnapshot?.() || null,
       feyQuest: window.FeyArmamentQuest?.debugSnapshot?.() || null, // Visible through the existing mobile artifact/enchanting diagnostics.
     };

@@ -120,7 +120,7 @@
     }
     return {roomId:room.id,exposedWallEdges:exposed,missingWallEdges:missing,ok:missing===0};
   }
-  function makeShell({room,THREE,Faces,parent,material,supportedCells,grid,CG}){
+  function makeShell({room,THREE,Faces,parent,material,supportedCells,grid,CG,partitionRoot=null,wallMaterial=material}){
     const audit=floorAudit(room,supportedCells); // Published by the owner; missing walkable support is a hard generation error.
     if(!audit.ok)throw new Error('Ruin room '+room.id+' has '+audit.missingFloorTiles+' missing floor tiles');
     if(!THREE?.Mesh||!Faces?.buildQuads||!Faces?.toGeometry)return {audit,meshes:[]}; // Headless fixtures can audit without a renderer.
@@ -140,15 +140,23 @@
     const runs=[{along:e.across,line:e.line,from:e.lo,to:e.centre-1},
       {along:e.across,line:e.line,from:e.centre+2,to:e.hi}]
       .filter(run=>run.to>run.from);
-    const wall=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildEdgeWallQuads(runs,{
-      y0:room.y,y1:room.y+WALL_HEIGHT,thickness:.14,patch:{h:6,v:6},
-    })),material);
-    wall.name='ruin-room-entry-partition-'+room.id;
-    wall.userData.ruinRoomId=room.id;
-    parent.add(wall);
+    const wallOptions={y0:room.y,y1:room.y+WALL_HEIGHT,thickness:.14,patch:{h:6,v:6}};
+    // A pattern atlas must have one facing direction; opposite sides of a thin partition cannot share it.
+    const faces=partitionRoot?runs.flatMap(run=>[1,-1].map(side=>[{...run,side}])):[runs];
+    if(!faces.length)faces.push([]); // Retain the shell's original partition handle even for an empty opening.
+    const walls=faces.map((face,index)=>{
+      const mesh=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildEdgeWallQuads(face,wallOptions)),wallMaterial);
+      mesh.name=index===0?'ruin-room-entry-partition-'+room.id:'ruin-wing-partition-wall';
+      mesh.userData.ruinRoomId=room.id;
+      if(partitionRoot)mesh.userData.ruinOrientationWall=true; // Explicit structural eligibility overrides the floor ID in the name.
+      (partitionRoot||parent).add(mesh);
+      return mesh;
+    });
+    const wall=walls[0]; // Preserve the existing shell/door/collision contract.
     if(Faces.buildEdgeCapQuads&&runs.length){ // The partition's ends are its doorway jambs: cap them so they are not open slits.
       const ends=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildEdgeCapQuads(runs,{y0:room.y,y1:room.y+WALL_HEIGHT,thickness:.14})),material);
       ends.name='ruin-room-partition-jambs-'+room.id;ends.userData.ruinRoomId=room.id;
+      if(partitionRoot)ends.userData.ruinNoPattern=true; // Thin end caps remain plain; only navigable wall faces get atlases.
       wall.add(ends); // Child of the partition: shares its material, visibility and disposal.
     }
     if(grid?.set&&CG?.KIND){
@@ -157,7 +165,7 @@
         for(let level=0;level<Math.min(4,grid.levels||4);level++)grid.set(c,r,level,CG.KIND.SOLID);
       }
     }
-    return {audit,meshes:[roof,wall]};
+    return {audit,meshes:[roof,wall],patternFaces:partitionRoot?walls.length:0};
   }
 
   function doorNear(player,door,wasOpen=false,playerY=player?.y){
@@ -245,6 +253,22 @@
     // was the camera-moving coloured tunnel frame, not a necessary part of room light isolation.
     const byId=new Map(rooms.map(r=>[r.id,r])); // O(1) stable room-id lookup for encounters and diagnostics.
     const lookup=(x,z,y)=>roomAt(rooms,x,z,y);
+    const shaft=layout?.shaft; // The generated shaft is one vertical visual region, distinct from every room and corridor.
+    const glyphBounds=new Map(); // Cached region extents: a broad wall may belong to more than one room.
+    function registerGlyphBounds(room){
+      let low=room.y,high=room.y;
+      if(room.supportYAt)for(let z=Math.floor(room.z);z<room.z+room.d;z++)for(let x=Math.floor(room.x);x<room.x+room.w;x++){
+        const h=room.supportYAt(x+.5,z+.5);if(Number.isFinite(h)){low=Math.min(low,h);high=Math.max(high,h);}
+      }
+      glyphBounds.set('room:'+room.id,{minX:room.x-.16,maxX:room.x+room.w+.16,minZ:room.z-.16,maxZ:room.z+room.d+.16,minY:low-.65,maxY:high+WALL_HEIGHT+1});
+    }
+    if(shaft)glyphBounds.set('shaft',{minX:shaft.x-.16,maxX:shaft.x+shaft.w+.16,minZ:shaft.z-.16,maxZ:shaft.z+shaft.d+.16,minY:-Infinity,maxY:Infinity});
+    function glyphRegionAt(x,y,z){
+      if(![x,y,z].every(Number.isFinite))return null;
+      const room=lookup(x,z,y);
+      if(room)return 'room:'+room.id;
+      return shaft&&inside(shaft,x,z)?'shaft':null; // Unowned corridors never activate unrelated glyphs.
+    }
     const sleepingArea=SLEEP_AREA+mapId;
     function wake(record){
       if(!record.sleeping)return;
@@ -313,6 +337,7 @@
         for(const room of additional||[]){
           if(!room?.id||byId.has(room.id))continue;
           rooms.push(room);byId.set(room.id,room);
+          root.CloudForestFog?.invalidateKanthicGlyphs?.();
         }
       }, // Native V50 upper stories are registered after their meshes are mounted in the same scene.
       get activeRoomId(){return active?.id||null;},
@@ -320,12 +345,14 @@
       ambient(){
         if(!active?.ambient)return null;
         let illumination=0; // Stable per-room illumination lift used only by the full-viewport darkness pass.
+        const kanthic=(active.theme||root.DevRandomRuinLichThemes?.activeTheme?.()||root.DevRandomRuin?.getRuntimeContext?.()?.theme)==='kanthic';
         for(const sources of [
           root.DevRandomRuinLichThemes?.lightSources?.()||[],
           root.RuinLayerPlayable?.roomLights?.()||[],
           root.RuinMultifloorV50Style?.lightSources?.()||[],
           root.DevRandomRuinSanctum?.lightSources?.()||[], // Lit sanctum braziers and its temporary reveal source lift only their room's ambient darkness.
         ])for(const source of sources){
+          if(kanthic&&source?.flameAnchor)continue; // Braziers must never brighten the whole Kanthic chamber.
           if(source?.active===false||!Number.isFinite(source?.x)||!Number.isFinite(source?.z)
             ||!Number.isFinite(source?.y)||!inside(active,source.x,source.z))continue;
           if(source.y<active.y-.65||source.y>active.y+WALL_HEIGHT+1)continue;
@@ -336,6 +363,14 @@
           illumination,roomId:active.id}; // Only lit sources in the occupied room reduce its darkness uniformly.
       },
       roomAt:lookup,
+      glyphRegionAt,
+      glyphRegionBounds(id){
+        if(!glyphBounds.has(id)&&typeof id==='string'&&id.startsWith('room:')){
+          const room=byId.get(id.slice(5));if(room)registerGlyphBounds(room);
+        }
+        return glyphBounds.get(id)||null; // Build only a room the player actually visits, not every native room at startup.
+      },
+      activeGlyphRegion(){const p=getPlayerPosition?.();return p?glyphRegionAt(p.x,Number(getPlayerY?.()),p.z):null;},
       prepareLightClip(){}, // Compatibility hook: the full-screen tint has no projected box or feathered contour.
       withLightRegion(_ctx,_project,draw){
         if(typeof draw!=='function')return false;
@@ -381,6 +416,7 @@
           walker.area=record.area;walker.root.visible=record.originallyVisible;
         }
         walkersOwnership.clear();if(live===session)live=null;
+        root.CloudForestFog?.invalidateKanthicGlyphs?.();
       },
       snapshot(){return {activeRoomId:active?.id||null,totalRooms:rooms.length,
         sleepingEnemies:[...ownership.values()].filter(r=>r.sleeping).length,
@@ -390,13 +426,16 @@
         localLightBoundary:{mode:active?.theme==='kanthic'?'unclipped-kanthic-screen-overlay':active?.theme==='tothal'?'unclipped-tothal-overcast':'unclipped-hronal-screen-overlay',
           active:false,roomIsolated:!!active,canvasPasses:0,illumination:session.ambient()?.illumination||0}};},
     };
-    live=session;
+    live=session;root.CloudForestFog?.invalidateKanthicGlyphs?.();
     return session;
   }
   return Object.freeze({DOOR_SPAN,WALL_HEIGHT,planRooms,v50Rooms,projectedFloorArea,floorAudit,wallAudit,makeShell,roomAt,doorNear,mount,
     mounted:()=>!!live,
     isRoomActive:id=>live?.isRoomActive(id)===true,
     ambient:()=>live?.ambient()||null,
+    glyphRegionAt:(x,y,z)=>live?.glyphRegionAt(x,y,z)||null,
+    activeGlyphRegion:()=>live?.activeGlyphRegion()||null,
+    glyphRegionBounds:id=>live?.glyphRegionBounds(id)||null,
     lightAllowed:source=>live?live.lightAllowed(source):true,
     withLightClip:(ctx,light,project,draw)=>live?live.withLightClip(ctx,light,project,draw):(draw(),true),
     withLightRegion:(ctx,project,draw)=>live?live.withLightRegion(ctx,project,draw):(typeof draw==='function'?(draw(),true):false),

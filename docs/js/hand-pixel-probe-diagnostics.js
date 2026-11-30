@@ -27,7 +27,7 @@
       : 'Authored grips: migration module missing');
     const dual = window.HobunjiDualWieldWeaponVisuals?.debugSnapshot?.(); // Exposes whether the duplicate renderer found the weapon when hands claim dual-wield ownership.
     lines.push(dual
-      ? `Dual wield: active=${dual.active} source=${dual.source || '-'} plane=${dual.originalPlaneName || '-'} idleBlend=${dual.idleBlend} latest="Attached dual weapons survive temporary plane hiding during held-object render passes."`
+      ? `Dual wield: active=${dual.active} source=${dual.source || '-'} plane=${dual.originalPlaneName || '-'} idleBlend=${dual.idleBlend} reflectYawDeg=${dual.reflectionFrameYawDeg ?? '-'} bodyRootEulerDeg=${dual.bodyRootEulerDeg ? dual.bodyRootEulerDeg.join('/') : '-'} rootEulerFlipped=${dual.bodyRootEulerFlipped ? 1 : 0} latest="Attached dual weapons survive temporary plane hiding during held-object render passes."`
       : 'Dual wield: visual module missing');
 
     if (parity) {

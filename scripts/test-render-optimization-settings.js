@@ -26,7 +26,8 @@ const pane = new El('div'); pane.className = 'settings-pane';
 const performanceSection = new El('div'); performanceSection.id = 'settingsSection8';
 const painterlySection = new El('div'); painterlySection.id = 'settingsSection9';
 pane.append(performanceSection, painterlySection);
-const actorXray = { animals: true, enemies: true, player: true }; // Mock owner state for the regular Performance controls.
+const actorXrayDefaults = { animals: true, enemies: false, player: true }; // Shipped renderer defaults.
+const actorXray = { ...actorXrayDefaults }; // Mock owner state for the regular Performance controls.
 for (const group of Object.keys(actorXray)) {
   const control = new El('input');
   control.id = 'settingActorXray-' + group;
@@ -45,22 +46,37 @@ const document = {
 const calls = [];
 const log = (name, v) => { calls.push(name + ':' + v); return v; };
 let denMemo = true, wheelCross = true, leanSync = true, propOn = true, gearOnce = true, ownerLink = true, weaponLimit = 0, frameScope = true, treeOn = false, faceted = true;
+let mixedWaterPrune = false, replayRegistryMemo = false, slowClassificationFallback = false; // Independent replay pilots.
+let staticWallMatrices = false; // Independent experimental matrix branch owner.
+let localRing = true, realTimeShadows = false; // Owner state for the two new performance policies.
 const registered = [];
-const storage = new Map([['hobunjiRenderOptimizations', JSON.stringify({ propBatches: false, gearParticlesOnce: false, rainSheets: false, 'xray-enemies': false, unknownSwitch: false })]]);
+const storage = new Map([['hobunjiRenderOptimizations', JSON.stringify({ propBatches: false, gearParticlesOnce: false, rainSheets: false, 'xray-enemies': true, unknownSwitch: false })]]);
 const rain = { name: 'world_rain_planes', visible: true, parent: null };
 const scene = { isScene: true, getObjectByName: name => (name === 'world_rain_planes' ? rain : null) };
 rain.parent = scene;
+let outlineMode = 'screen'; // Fake pipeline owner for the experimental selector.
+let taper = false, wobble = false; // Independent screen ink experiments.
 const win = {
+  WorldRenderPipeline:{defaultGeneratedOutlineMode:'screen',getGeneratedOutlineMode:()=>outlineMode,setGeneratedOutlineMode:v=>outlineMode=v,
+    getDepthOutlineDistanceTaper:()=>taper,setDepthOutlineDistanceTaper:v=>taper=v===true,
+    getDepthOutlineWobble:()=>wobble,setDepthOutlineWobble:v=>wobble=v===true},
+  DenseForestWallBatches: { staticMatrixSnapshot:()=>({enabled:staticWallMatrices}), setStaticMatrixEnabled:v=>{staticWallMatrices=log('staticWallMatrices',v===true);return staticWallMatrices;} },
   ZonePropRenderBatches: { snapshot: () => ({ enabled: propOn }), setEnabled: v => { propOn = log('prop', v !== false); return propOn; } },
   HeldObjectRenderOrder: {
-    snapshot: () => ({ gearParticlesOnceEnabled: gearOnce, heldOwnerLinkEnabled: ownerLink, otherWeaponXrayLimit: weaponLimit, replayScissorEnabled: true }),
+    snapshot: () => ({ slowClassificationFallbackEnabled:slowClassificationFallback,mixedWaterBranchPruneEnabled:mixedWaterPrune, replayRegistryMemoEnabled:replayRegistryMemo, localReplayRingEnabled: localRing, gearParticlesOnceEnabled: gearOnce, heldOwnerLinkEnabled: ownerLink, otherWeaponXrayLimit: weaponLimit, replayScissorEnabled: true }),
+    setSlowClassificationFallbackEnabled:v=>slowClassificationFallback=log('slowClassificationFallback',v===true),
+    setMixedWaterBranchPruneEnabled:v=>mixedWaterPrune=log('mixedWaterPrune',v===true),
+    setReplayRegistryMemoEnabled:v=>replayRegistryMemo=log('replayRegistryMemo',v===true),
+    setLocalReplayRingEnabled: v => { localRing = log('localRing', v !== false); },
     setGearParticlesOnceEnabled: v => { gearOnce = log('gear', v !== false); return gearOnce; },
     setHeldOwnerLinkEnabled: v => { ownerLink = log('link', v !== false); return ownerLink; },
     setOtherWeaponXrayLimit: n => { weaponLimit = log('limit', n); return weaponLimit; },
     setReplayScissorEnabled: v => log('scissor', v),
+    actorXrayDefaults,
     getActorXrayEnabled: group => actorXray[group],
     setActorXrayEnabled: (group, on) => { actorXray[group] = on; },
   },
+  ShadowMapRefreshThrottle: { snapshot: () => ({ shadowRenderingEnabled:realTimeShadows }), setShadowRenderingEnabled: v => { realTimeShadows = log('shadows', v === true); } },
   RenderHooks: {
     register: hook => { registered.push(hook); return () => registered.splice(registered.indexOf(hook), 1); },
     getDebug: () => ({ frameScopeEnabled: frameScope }),
@@ -81,6 +97,13 @@ const context = vm.createContext({
 });
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../docs/js/render-optimization-settings.js'), 'utf8'), context, { filename: 'render-optimization-settings.js' });
 const S = win.RenderOptimizationSettings;
+const outlineSelect = document.getElementById('settingRenderOpt_generatedOutlineMode');
+assert.equal(outlineSelect.value,'screen');
+outlineSelect.value='shell'; outlineSelect.dispatch('change');
+assert.equal(outlineMode,'shell');
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).generatedOutlineMode,'shell');
+outlineSelect.value='none'; outlineSelect.dispatch('change');
+assert.equal(outlineMode,'none');
 
 // Stored choices were applied at load (unknown ids ignored).
 assert.equal(propOn, false, 'stored propBatches:false applied');
@@ -96,19 +119,46 @@ const input = id => document.getElementById('settingRenderOpt_' + id);
 for (const id of ['propBatches', 'denStateMemo', 'wheelListCrossFrame', 'leanDualWieldSync', 'gearParticlesOnce', 'npcWeaponsBasePass', 'replayScissor', 'frameScopedHooks', 'treeInstancing', 'facetedRocks', 'rainSheets', 'skyClouds']) assert.ok(input(id), id + ' has a toggle');
 for (const id of ['farmTileBatches', 'grassChunks', 'wildernessDistanceCull', 'hideFadedTrees', 'replayCull']) assert.equal(input(id), null, id + ': no owner here, no row');
 assert.equal(input('propBatches').checked, false, 'reflects the applied stored value');
+assert.equal(input('depthOutlineDistanceTaper').checked, false);
+assert.equal(input('depthOutlineWobble').checked, false);
+input('depthOutlineDistanceTaper').checked = true; input('depthOutlineDistanceTaper').dispatch('change');
+assert.equal(taper, true); assert.equal(wobble, false);
+input('depthOutlineWobble').checked = true; input('depthOutlineWobble').dispatch('change');
+assert.equal(wobble, true);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).depthOutlineDistanceTaper, true);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).depthOutlineWobble, true);
+taper = false; wobble = false;
+S.applyStored();
+assert.equal(taper, true); assert.equal(wobble, true);
+assert.equal(input('depthOutlineDistanceTaper').checked, true);
+assert.equal(input('depthOutlineWobble').checked, true);
 assert.equal(input('replayScissor').checked, true);
 assert.equal(input('treeInstancing').checked, false, 'tree instancing is off by default');
+assert.equal(input('staticWallMatrices').checked,false,'static wall experiment is off by default');
+input('staticWallMatrices').checked=true; input('staticWallMatrices').dispatch('change');
+assert.equal(staticWallMatrices,true);
+for(const id of ['mixedWaterPrune','replayRegistryMemo','slowClassificationFallback']) {assert.equal(input(id).checked,false);input(id).checked=true;input(id).dispatch('change');assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations'))[id],true);}
+assert.equal(mixedWaterPrune,true);assert.equal(replayRegistryMemo,true);assert.equal(slowClassificationFallback,true);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).staticWallMatrices,true);
 assert.equal(input('npcWeaponsBasePass').checked, true, 'NPC weapons in the base pass by default');
+
+assert.equal(input('localReplayRing').checked,true);
+assert.equal(input('realTimeShadows').checked,false);
+input('localReplayRing').checked = false; input('localReplayRing').dispatch('change');
+input('realTimeShadows').checked = true; input('realTimeShadows').dispatch('change');
+assert.equal(localRing,false); assert.equal(realTimeShadows,true);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).localReplayRing,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).realTimeShadows,true);
 
 // Regular Performance controls apply the stored choice and persist independently.
 const animalXray = document.getElementById('settingActorXray-animals');
 const enemyXray = document.getElementById('settingActorXray-enemies');
 const playerXray = document.getElementById('settingActorXray-player');
-assert.deepEqual([animalXray.checked, enemyXray.checked, playerXray.checked], [true, false, true]);
+assert.deepEqual([animalXray.checked, enemyXray.checked, playerXray.checked], [true, true, true]);
 assert.ok([animalXray, enemyXray, playerXray].every(control => control.parentElement === performanceSection));
 animalXray.checked = false;
 animalXray.dispatch('change');
-assert.deepEqual(actorXray, { animals: false, enemies: false, player: true });
+assert.deepEqual(actorXray, { animals: false, enemies: true, player: true });
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations'))['xray-animals'], false);
 
 // Toggling calls the owner and stores only values that differ from the default.
@@ -156,7 +206,22 @@ assert.equal(input('gearParticlesOnce').checked, true);
 document.getElementById('settingRenderOptResetDefaults').dispatch('click');
 assert.deepEqual([propOn, gearOnce, ownerLink, weaponLimit, frameScope, treeOn, faceted, registered.length, leanSync, wheelCross, denMemo], [true, true, true, 0, true, false, true, 0, true, true, true]);
 assert.equal(storage.has('hobunjiRenderOptimizations'), false);
-assert.ok([animalXray, enemyXray, playerXray].every(control => control.checked));
+assert.equal(outlineMode,'screen');
+assert.equal(outlineSelect.value,'screen');
+assert.equal(taper,false); assert.equal(wobble,false);
+assert.equal(input('depthOutlineDistanceTaper').checked,false);
+assert.equal(input('depthOutlineWobble').checked,false);
+assert.equal(localRing,true); assert.equal(realTimeShadows,false);
+assert.equal(staticWallMatrices,false,'reset disables static wall experiment');
+assert.equal(mixedWaterPrune,false);assert.equal(replayRegistryMemo,false);assert.equal(slowClassificationFallback,false);
+assert.deepEqual(actorXray, actorXrayDefaults);
+assert.deepEqual([animalXray.checked, enemyXray.checked, playerXray.checked], [true, false, true]);
+const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8'); // Verify defaults before the settings script starts.
+for (const [key, value] of Object.entries(actorXrayDefaults)) {
+  const input = html.match(new RegExp('<input[^>]+id="settingActorXray-' + key + '"[^>]*>'));
+  assert.ok(input, key + ' ships a Performance toggle');
+  assert.equal(/\bchecked\b/.test(input[0]), value, key + ' has the same HTML and renderer defaults');
+}
 assert.ok(S.list().every(t => t.value === t.default), 'list() reports defaults');
 
 // Wiring: last script of the render group (after every owner), before game.js.

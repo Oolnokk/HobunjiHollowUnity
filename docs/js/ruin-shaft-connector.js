@@ -76,7 +76,7 @@
     return root.ProceduralFurniture?.makePartMaterial?.({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#7a746b'})
       ||new THREE.MeshBasicMaterial({color:0x7a746b}); // Shared V50 ruin stone, not untextured shaft gray.
   }
-  function visual(tiles,THREE,parent,baseY,allWalkable){
+  function visual(tiles,THREE,parent,baseY,allWalkable,kanthic=false){
     const group=new THREE.Group(); // Owns all corridor meshes for one ruin session.
     group.name='ruin-physical-shaft-connector';
     const floorMat=stoneMaterial(THREE),wallMat=floorMat.clone();
@@ -123,9 +123,16 @@
     const roofMat=THREE.PlaneGeometry?floorMat.clone():null;
     if(roofMat){ // (Minimal headless THREE fixtures have no PlaneGeometry.)
       roofMat.side=THREE.FrontSide;
-      const roofGeometry=new THREE.PlaneGeometry(1,1);roofGeometry.rotateX(Math.PI/2); // Normal points down.
-      const roof=new THREE.InstancedMesh(roofGeometry,roofMat,tiles.length);
-      tiles.forEach(([c,r],i)=>roof.setMatrixAt(i,mat.makeTranslation(c+.5,baseY+HEIGHT,r+.5)));
+      const Faces=root.RuinWallFaces; // A continuous planar atlas cannot decorate per-cell instances.
+      let roof;
+      if(kanthic&&Faces?.buildQuads&&Faces?.toGeometry){
+        const rects=tiles.map(([c,r])=>({axis:'y',side:-1,plane:0,a0:c,a1:c+1,b0:r,b1:r+1}));
+        roof=new THREE.Mesh(Faces.toGeometry(THREE,Faces.buildQuads(rects,{origin:{x:0,y:baseY+HEIGHT,z:0},size:{x:1,y:1,z:1}})),roofMat);
+      }else{
+        const roofGeometry=new THREE.PlaneGeometry(1,1);roofGeometry.rotateX(Math.PI/2); // Normal points down.
+        roof=new THREE.InstancedMesh(roofGeometry,roofMat,tiles.length);
+        tiles.forEach(([c,r],i)=>roof.setMatrixAt(i,mat.makeTranslation(c+.5,baseY+HEIGHT,r+.5)));
+      }
       roof.name='ruin-corridor-ceiling';roof.layers?.disable?.(1); // Inked stone tile: no generated outline.
       group.add(roof);
     }
@@ -272,7 +279,7 @@
       bounds:{minX:bounds.minC,maxX:bounds.maxC+1,minZ:bounds.minR,maxZ:bounds.maxR+1},
       topY:placed.grid.baseY,priority:1}));
     ruin.shaftConnection.supportRects=corridorSupportRects.length;
-    const unmountVisual=visual(route.tiles.filter(([c,r])=>!oldFloor.has(key(c,r))),THREE,rec.scene,placed.grid.baseY,rec.floorSet);
+    const unmountVisual=visual(route.tiles.filter(([c,r])=>!oldFloor.has(key(c,r))),THREE,rec.scene,placed.grid.baseY,rec.floorSet,ruin.theme==='kanthic');
     let layerRuntime=null,nativeRuntime=null,obeliskRuntime=null,styleCleanup=null,skeeriRuntime=null,checkpointRuntime=null; // Gameplay mechanisms and aerial enemies share the shaft session lifecycle.
     ruin.shaftConnectorCleanup=()=>{checkpointRuntime?.dispose?.();skeeriRuntime?.dispose?.();styleCleanup?.();nativeRuntime?.dispose();layerRuntime?.dispose();obeliskRuntime?.dispose();ruin.shaftObeliskRuntime=null;ruin.checkpointRuntime=null;unmountVisual();DS.clearScope(scope);};
     const registered=ShaftHub.mount(placed,{THREE,parent:rec.scene,ClimbSurfaces,DynamicSurfaces:DS,DevRandomRuin});

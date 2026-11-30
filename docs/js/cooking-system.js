@@ -7,16 +7,16 @@
   const CATEGORY_ICONS = {
     mineral: '💎', material: '🔩', wool: '🧶', sweetPaste: '🍯', sweetLiquid: '🫙', liquor: '🍶', grain: '🌾', teaBlend: '🍃', powder: '🥣', curds: '🥛', mayonnaise: '🥚', mustardSeed: '🌱', pungentPaste: '🧄', noodleBase: '🍜', cheese: '🧀', poultry: '🍗', meat: '🥩', whiteMilk: '🥛', seeds: '🌱', spice: '🌶️', fish: '🐟', mollusk: '🐚', starchVegetable: '🥔', butter: '🧈', vegetable: '🥬', brothBase: '🫕', berry: '🫐', fruit: '🍎', flour: '🥣', bread: '🍞', oil: '🫗', nut: '🥜', egg: '🥚', dairy: '🥛', sauce: '🫙', juice: '🧃', wine: '🍷', mead: '🍯', herb: '🌿', crop: '🌾', processedCrop: '🥣', processedProtein: '🍖', uumkaoiiDew: '💧', uumkaoiiMilk: '🥛', uumkaoiiCurds: '🥣', uumkaoiiCheese: '🧀', whiteCurds: '🥣', whiteCheese: '🧀',
   }; // Used to give every prototype ingredient an inventory and picker icon.
-  const EFFECT_ICONS = { strength: '💪', fortitude: '🛡️', vigor: '⚡', speed: '🏃', perception: '👁️', clarity: '🧠', combat: '⚔️', farming: '🌾', fishing: '🎣', foraging: '🌿', cooking: '🍲', mining: '⛏️' }; // Used by food previews and the shared buff bar.
+  const EFFECT_ICONS = { strength: '💪', fortitude: '🛡️', vigor: '⚡', speed: '🏃', perception: '👁️', combat: '⚔️', farming: '🌾', fishing: '🎣', foraging: '🌿', cooking: '🍲', mining: '⛏️', feySight: '✨' }; // Used by food previews and the shared buff bar.
 
   const FOOD_EFFECT_BENEFITS = Object.freeze({
     strength: 'Increases outgoing damage.', fortitude: 'Reduces incoming Health damage.',
     vigor: 'Improves Stamina recovery.', speed: 'Increases movement speed.',
-    perception: 'Improves Perception checks and rare-fish encounters.',
-    clarity: 'Improves the chance to save ingredients while cooking.',
+    perception: 'Improves Perception checks, rare-fish encounters, and the chance to save cooking ingredients.',
     combat: 'Improves Combat skill bonuses.', farming: 'Improves Farming skill bonuses.',
     fishing: 'Improves Fishing skill bonuses.', foraging: 'Improves Foraging skill bonuses.',
     cooking: 'Improves Cooking skill bonuses.', mining: 'Improves Mining skill bonuses.',
+    feySight: 'Increases fey encounter chance by 100% per stack until a fey reward is received.',
   }); // Food effect keys translated into explanations for the active buff menu.
   let deps = null; // Used as the only bridge to inventory, saving, and the host game's UI refreshes.
   let selectedRecipeId = null; // Used to preserve the selected recipe while rerendering.
@@ -24,6 +24,8 @@
   let heldQuality = null; // Explicit Pack Hold selection; automatic consumption uses this tier while available.
   let qualityBuckets = {}; // Used to persist actual 1–5-star quantities without changing the game's stack inventory shape.
   let cookedDefinitions = {}; // Used to restore procedurally named food item definitions on reload.
+  const feyEncounterMultipliers = new Map(); // Future equipment, prayer and other providers can register independent chance multipliers.
+  let feySightStacks = 0; // Persistent member-world stacks; only a successful fey reward consumes them.
   let activeFoodEffects = []; // Used as an independent timed effect source beside alchemy.
   const externalFoodProviders = new Map(); // Independent festival meals augment cooked-food stats without refreshing or replacing real meal timers.
   let unlockedRecipeIds = new Set(); // Used to persist opt-in recipe templates such as Banubu's Three-Fish Pie.
@@ -34,12 +36,27 @@
 
   const data = () => window.HobunjiCookingData || { items: {}, recipes: [] }; // Used to keep this module inert if content fails to load.
   const canonicalKey = key => ITEM_ALIASES[key] || key; // Used whenever prototype ids cross into the game's inventory.
+  const FOOD_EFFECT_ALIASES = Object.freeze({ clarity: 'perception' }); // Legacy food keys migrate into the existing Perception stat, never a separate Clarity buff.
+  function canonicalFoodEffectKey(key) {
+    return FOOD_EFFECT_ALIASES[key] || key; // Shared by ingredient previews, restored meals, timed buffs, and festival rewards.
+  }
+  function normalizeFoodEffects(effects) {
+    const normalized = {}; // Canonical saved/processed food effects, summing any legacy Clarity and existing Perception stacks.
+    if (!effects || typeof effects !== 'object') return normalized;
+    for (const [effect, rawStacks] of Object.entries(effects)) {
+      const stacks = Number(rawStacks); // Keep valid processed fractional values while rejecting malformed old saves.
+      if (!Number.isFinite(stacks) || stacks <= 0) continue;
+      const canonical = canonicalFoodEffectKey(effect); // Legacy Clarity is never exposed as a second buff.
+      normalized[canonical] = (normalized[canonical] || 0) + stacks;
+    }
+    return normalized;
+  }
   const esc = value => String(value ?? '').replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]); // Used for all generated cooking markup.
 
   function currentGameHour() {
     const calendar = window.CalendarSystem; // Shared monotonic calendar clock; food timers must pause with the game.
     if (!calendar || calendar.isInitialized?.() === false) return NaN;
-    const snapshot = calendar.timeDebugSnapshot?.(); // rawDay/rawTime01 remain continuous across calendar month and year boundaries.
+    const snapshot = calendar.getRawClock?.() ?? calendar.timeDebugSnapshot?.(); // Preserve the food timer's existing raw-day/display-hour convention.
     const rawDay = Number(snapshot?.rawDay);
     const rawTime01 = Number(snapshot?.time01 ?? snapshot?.rawTime01);
     if (Number.isFinite(rawDay) && Number.isFinite(rawTime01)) {
@@ -101,12 +118,16 @@
       if (item.description && (!deps.ITEM_DEFS[key].desc || deps.ITEM_DEFS[key].desc.includes('source will be added'))) deps.ITEM_DEFS[key].desc = item.description;
       Object.assign(deps.ITEM_DEFS[key], {
         cookingCategories: categories,
-        cookingPrimaryEffect: item.primaryEffect,
+        cookingPrimaryEffect: canonicalFoodEffectKey(item.primaryEffect),
         cookingBaseBoost: Number(item.baseBoost) || 1,
         cookingProcessingTier: item.processingTier || 'raw',
         cookingDefaultStars: defaultStarsFor(item),
       });
-      if (!deps.inventoryItems.some(entry => entry.key === key)) deps.inventoryItems.push({ key, icon, label: item.name.toUpperCase(), max: 99 });
+      if (key === 'feyHeftroot') {
+        const ordinary = deps.ITEM_DEFS.heftroot; // Match ordinary root art and economics without inheriting its Fortitude effect.
+        Object.assign(deps.ITEM_DEFS[key], { icon: ordinary?.icon || icon, cat: ordinary?.cat || 'food', spriteIcon: ordinary?.spriteIcon || 'heftroot.png', spriteColor: ordinary?.spriteColor, spriteMode: ordinary?.spriteMode, ingredientColor: ordinary?.ingredientColor || 0xAAA07C, sellPrice: ordinary?.sellPrice || deps.ITEM_DEFS[key].sellPrice });
+      }
+      if (!deps.inventoryItems.some(entry => entry.key === key)) deps.inventoryItems.push({ key, icon: deps.ITEM_DEFS[key].icon || icon, label: item.name.toUpperCase(), max: 99 });
     });
 
     Object.entries(deps.ITEM_DEFS).forEach(([key, definition]) => {
@@ -132,6 +153,9 @@
     const recipe = data().recipes.find(candidate => candidate.id === recipeId); // Used to restore recipe-owned ingredient categories.
     const normalized = {
       ...definition,
+      ...(definition.foodEffects ? { foodEffects: normalizeFoodEffects(definition.foodEffects) } : {}),
+      ...(Object.prototype.hasOwnProperty.call(definition.foodEffects || {}, 'clarity')
+        ? { desc: String(definition.desc || '').replace(/\bClarity\b/g, 'Perception') } : {}),
       icon: definition.icon || recipe?.icon || '🍲', // Restores useful placeholders for legacy saved foods without an icon.
       ...(recipeId ? { recipeId } : {}),
       cookingCategories: definition.cookingCategories || recipe?.inventoryCategories || [],
@@ -299,10 +323,21 @@
     return !ancestors.some(source => typeof source === 'string' && /^food_/i.test(source));
   }
 
+  function isBasicNoodleBase(definition) {
+    return definition?.isCookedFood === true && definition.recipeId === 'basicNoodles' &&
+      definition.cookingCategories?.includes('noodleBase');
+  }
+
+  function ingredientMatchesSlot(definition, key, slot) {
+    // Only the authored noodle base may pass the cooked-food gate, and only in a noodle slot.
+    if (slot.accepts.includes('noodleBase')) return !!isBasicNoodleBase(definition);
+    return isUncookedIngredient(definition, key) &&
+      definition.cookingCategories?.some(category => slot.accepts.includes(category));
+  }
+
   function ingredientCandidates(slot) {
     return Object.entries(deps.ITEM_DEFS).filter(([key, definition]) =>
-      (deps.inventory[key] || 0) > 0 && isUncookedIngredient(definition, key) &&
-      definition.cookingCategories?.some(category => slot.accepts.includes(category))
+      (deps.inventory[key] || 0) > 0 && ingredientMatchesSlot(definition, key, slot)
     ).sort(([, a], [, b]) => String(a.label).localeCompare(String(b.label))); // Used to populate each category-constrained slot picker.
   }
 
@@ -330,6 +365,7 @@
   function listIngredientDefinitions(category = null) {
     return Object.entries(deps?.ITEM_DEFS || {}).filter(([key, definition]) => {
       const categories = definition?.cookingCategories || []; // Used to filter the full registered ingredient catalog by an optional cooking category.
+      if (isBasicNoodleBase(definition)) return !category || category === 'noodleBase';
       return isUncookedIngredient(definition, key) && categories.length && (!category || categories.includes(category));
     }).map(([key, definition]) => ({ key, definition }));
   }
@@ -360,7 +396,8 @@
   ]);
 
   function effectLabel(effectKey) {
-    return data().effectLabels?.[effectKey] || String(effectKey || ''); // Used by quests and diagnostics to present canonical cooking-effect names.
+    const canonical = canonicalFoodEffectKey(effectKey); // Legacy callers also see the Perception label.
+    return canonical === 'feySight' ? 'Fey-sight' : data().effectLabels?.[canonical] || String(canonical || ''); // Used by quests and diagnostics to present canonical cooking-effect names.
   }
 
   function effectStrengthLabel(stacks) {
@@ -392,14 +429,16 @@
     }
     if (definition.foodEffects && Object.keys(definition.foodEffects).length) {
       Object.entries(definition.foodEffects).forEach(([effect, amount]) => {
-        effects[effect] = roundedProcessedBuff(amount);
+        const canonical = canonicalFoodEffectKey(effect); // Collapses processed legacy Clarity into its Perception contribution.
+        effects[canonical] = (effects[canonical] || 0) + roundedProcessedBuff(amount);
       });
       return effects;
     }
     if (!definition.cookingPrimaryEffect) return effects;
     const safeStars = Math.max(1, Math.min(5, Math.round(Number(stars) || Number(definition.cookingDefaultStars) || 3))); // Keep the original quality curve.
     const prototypeQuality = 1 + (safeStars - 1) / 2;
-    effects[definition.cookingPrimaryEffect] = roundedProcessedBuff((definition.cookingBaseBoost || 1) * prototypeQuality);
+    const canonical = canonicalFoodEffectKey(definition.cookingPrimaryEffect); // Old raw/processed definitions retain their strengths, not their obsolete effect key.
+    effects[canonical] = roundedProcessedBuff((definition.cookingBaseBoost || 1) * prototypeQuality);
     return effects;
   }
 
@@ -423,8 +462,7 @@
     if (!recipe || !recipe.slots.every(slot => {
       const selected = slots[slot.id]; // Validate saved/favorited slot choices at the actual cook boundary, not only in the picker.
       const definition = selected ? deps.ITEM_DEFS[selected.key] : null;
-      return (!slot.required || !!selected) && (!selected || (isUncookedIngredient(definition, selected.key) &&
-        definition.cookingCategories?.some(category => slot.accepts.includes(category))));
+      return (!slot.required || !!selected) && (!selected || ingredientMatchesSlot(definition, selected.key, slot));
     })) return false;
     const required = {}; // Used to prevent one inventory unit from filling multiple recipe slots.
     recipe.slots.forEach(slot => {
@@ -447,7 +485,7 @@
       if (slot.contributesEffects === false) return; // Structural ingredients such as Nine Leaf Tea's milk can be required without adding an unrelated food buff.
       const selected = slots[slot.id];
       const definition = selected ? deps.ITEM_DEFS[selected.key] : null;
-      if (!isUncookedIngredient(definition, selected?.key)) return; // Stale UI selections must never preview inherited cooked-meal bonuses.
+      if (!ingredientMatchesSlot(definition, selected?.key, slot)) return; // Preview uses the same slot-specific eligibility as cooking.
       const ingredientEffects = ingredientEffectTotals(definition, selected?.stars); // Used to ensure the meal preview consumes the exact same per-ingredient buff math shown beside the ingredient.
       Object.entries(ingredientEffects).forEach(([effect, amount]) => {
         totals[effect] = (totals[effect] || 0) + amount;
@@ -586,6 +624,47 @@
     }, 1800);
   }
 
+  function grantFeySight(stacks = 1) {
+    const amount = Number(stacks); // Validate encounter and food grants before modifying the saved balance.
+    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(feySightStacks + amount)) return feySightStacks;
+    feySightStacks += amount;
+    window.EffectBuffBar?.refresh(true);
+    return feySightStacks;
+  }
+
+  function consumeFeySight() {
+    const consumed = feySightStacks; // Reward owners call after successful delivery and before saving.
+    feySightStacks = 0;
+    if (consumed) window.EffectBuffBar?.refresh(true);
+    return consumed;
+  }
+
+  function registerFeyEncounterMultiplier(id, provider) {
+    if (!id) return false;
+    if (typeof provider === 'function') feyEncounterMultipliers.set(String(id), provider);
+    else feyEncounterMultipliers.delete(String(id));
+    return true;
+  }
+
+  function feyEncounterChance(baseChance) {
+    const base = Number(baseChance); // Encounter owners supply a probability in [0,1].
+    if (!Number.isFinite(base) || base <= 0) return 0;
+    let chance = base * (1 + feySightStacks);
+    for (const provider of feyEncounterMultipliers.values()) {
+      try { const mul=Number(provider()); if(Number.isFinite(mul)&&mul>=0)chance=mul===0?0:chance*mul; }
+      catch(error) { window.__farmLog?.('[fey] chance provider failed: '+error.message,'warn'); }
+    }
+    return Math.min(1, chance);
+  }
+
+  function feySightEntries() {
+    return feySightStacks > 0 ? [{
+      key: 'feySight', label: 'Fey-sight', icon: '✨', kind: 'boon',
+      sourceLabel: 'Fey', description: 'Fey encounter chance +' + feySightStacks * 100 + '%. Lost only when a fey reward is received.',
+      stacks: feySightStacks, persistent: true, timeBasis: 'conditional', remainingLabel: 'Until fey reward',
+    }] : [];
+  }
+
   function eat(key, selectedStars = null) {
     const definition = deps.ITEM_DEFS[key];
     if (!definition?.isCookedFood || (deps.inventory[key] || 0) < 1) return { ok: false, message: 'Nothing edible is selected.' };
@@ -594,7 +673,8 @@
     if (!Number.isFinite(now)) return { ok: false, message: 'The game clock is not ready. Try eating again in a moment.' };
     if (!consumeQuality(key, quality, 1)) return { ok: false, message: 'That quality stack is no longer available.' };
     hydratePendingFoodTimers(now);
-    Object.entries(definition.foodEffects || {}).forEach(([effect, stacks]) => {
+    Object.entries(normalizeFoodEffects(definition.foodEffects)).forEach(([effect, stacks]) => {
+      if (effect === 'feySight') { grantFeySight(stacks); return; }
       const existing = activeFoodEffects.find(entry => entry.key === effect && entry.expiresAtGameHour > now);
       if (existing) { existing.stacks += Math.max(1, Number(stacks) || 1); existing.expiresAtGameHour = now + FOOD_DURATION_HOURS; }
       else activeFoodEffects.push({ key: effect, stacks: Math.max(1, Number(stacks) || 1), durationHours: FOOD_DURATION_HOURS, expiresAtGameHour: now + FOOD_DURATION_HOURS });
@@ -605,31 +685,46 @@
     deps.buildInventoryGrid();
     deps.refreshActionBar();
     deps.saveMemberWorldData();
-    return { ok: true, message: `Ate ${definition.label}. Food effects last ${FOOD_DURATION_HOURS} in-game hours.` };
+    return { ok: true, message: `Ate ${definition.label}. ${definition.foodEffects?.feySight ? 'Fey-sight lasts until a fey reward. Other effects last 24 in-game hours.' : `Food effects last ${FOOD_DURATION_HOURS} in-game hours.`}` };
   }
 
   function foodBuffEntries() {
-    if (!activeFoodEffects.length) return [];
+    if (!activeFoodEffects.length) return feySightEntries();
     const now = currentGameHour(); // HUD countdowns use the same in-game clock as effect expiry.
-    if (!Number.isFinite(now)) return [];
+    if (!Number.isFinite(now)) return feySightEntries();
     hydratePendingFoodTimers(now);
-    return activeFoodEffects.filter(effect => effect.expiresAtGameHour > now).map(effect => ({
-      key: effect.key, label: `${effectStrengthLabel(effect.stacks)} ${effectLabel(effect.key)}`, icon: EFFECT_ICONS[effect.key] || '🍲', kind: 'boon',
-      sourceLabel: 'Food', description: (FOOD_EFFECT_BENEFITS[effect.key] || 'Adds a temporary food skill or stat bonus.') + ` +${effect.stacks} food stacks.`, stacks: effect.stacks, durationS: FOOD_DURATION_HOURS * 3600, remainingS: (effect.expiresAtGameHour - now) * 3600,
-    }));
+    const displayed = new Map(); // One HUD icon per effect while independently expiring legacy meal stacks retain their original deadlines.
+    for (const effect of activeFoodEffects) {
+      if (effect.expiresAtGameHour <= now) continue;
+      const group = displayed.get(effect.key); // Only the display is combined; the underlying food timers stay separate.
+      if (group) {
+        group.stacks += effect.stacks;
+        group.nextExpiry = Math.min(group.nextExpiry, effect.expiresAtGameHour);
+        group.lastExpiry = Math.max(group.lastExpiry, effect.expiresAtGameHour);
+      } else displayed.set(effect.key, { stacks: effect.stacks, nextExpiry: effect.expiresAtGameHour, lastExpiry: effect.expiresAtGameHour });
+    }
+    return [...feySightEntries(), ...[...displayed].map(([key, effect]) => ({
+      key, label: `${effectStrengthLabel(effect.stacks)} ${effectLabel(key)}`, icon: EFFECT_ICONS[key] || '🍲', kind: 'boon',
+      sourceLabel: 'Food',
+      description: (FOOD_EFFECT_BENEFITS[key] || 'Adds a temporary food skill or stat bonus.') + ` +${effect.stacks} food stacks.`
+        + (effect.nextExpiry < effect.lastExpiry ? ' Some stacks expire earlier than others.' : ''),
+      stacks: effect.stacks, durationS: FOOD_DURATION_HOURS * 3600, remainingS: (effect.nextExpiry - now) * 3600,
+    }))];
   }
 
   function getFoodEffectStacks(effectKey) {
+    const canonical = canonicalFoodEffectKey(effectKey); // Read legacy requests through the same Perception tally.
+    if (canonical === 'feySight') return feySightStacks;
     let total = 0; // Food timers are only consulted while ordinary food buffs are actually active.
     if (activeFoodEffects.length) {
       const now = currentGameHour(); // Expiry and stat reads pause whenever the calendar clock pauses.
       if (Number.isFinite(now)) {
         hydratePendingFoodTimers(now);
-        total = activeFoodEffects.filter(effect => effect.key === effectKey && effect.expiresAtGameHour > now).reduce((sum, effect) => sum + effect.stacks, 0);
+        total = activeFoodEffects.filter(effect => effect.key === canonical && effect.expiresAtGameHour > now).reduce((sum, effect) => sum + effect.stacks, 0);
       }
     }
     for (const provider of externalFoodProviders.values()) {
-      try { total += Math.max(0, Number(provider(effectKey)) || 0); }
+      try { total += Math.max(0, Number(provider(canonical)) || 0); }
       catch (error) { window.__farmLog?.('[cooking] external food effect failed: ' + error.message, 'warn'); }
     }
     return total;
@@ -653,6 +748,7 @@
     const now = currentGameHour(); // Persist remaining game-hours, never wall-clock seconds.
     hydratePendingFoodTimers(now);
     return {
+      feySightStacks,
       qualityBuckets: JSON.parse(JSON.stringify(qualityBuckets)),
       cookedDefinitions: JSON.parse(JSON.stringify(cookedDefinitions)),
       processedDefinitions: window.ItemProcessing?.serializeProcessedDefinitions?.() || [], // Restore the buffs and provenance of completed ingredient batches.
@@ -673,6 +769,8 @@
   }
 
   function restore(saved = {}) {
+    const savedFeySight = Number(saved.feySightStacks); // Legacy saves default to zero.
+    feySightStacks = Number.isFinite(savedFeySight) ? Math.max(0, savedFeySight) : 0;
     if (cookTimer !== null) clearTimeout(cookTimer); // A pending batch belongs to the character who started it.
     cookTimer = null;
     selectedSlots = {};
@@ -694,13 +792,14 @@
     window.ItemProcessing?.restoreProcessedDefinitions?.(saved.processedDefinitions);
     repairPreservedInventory(); // The world-member inventory was loaded before CookingSystem.restore.
     const now = currentGameHour(); // New saves restore exact game-hours; legacy five-minute timers are upgraded to the new 24-hour rule.
-    activeFoodEffects = (saved.activeFoodEffects || []).filter(effect => Number(effect.remainingHours ?? effect.remainingS) > 0).map(effect => {
+    const restoredFoodEffects = (Array.isArray(saved.activeFoodEffects) ? saved.activeFoodEffects : []).filter(effect => Number(effect.remainingHours ?? effect.remainingS) > 0).map(effect => {
       const remainingHours = Number.isFinite(Number(effect.remainingHours))
         ? Math.min(FOOD_DURATION_HOURS, Number(effect.remainingHours))
         : FOOD_DURATION_HOURS; // Old saves used short real-time seconds; migrate active food buffs to one full in-game duration.
-      return { key: effect.key, stacks: Math.max(1, Number(effect.stacks) || 1), durationHours: FOOD_DURATION_HOURS,
+      return { key: canonicalFoodEffectKey(effect.key), stacks: Math.max(1, Number(effect.stacks) || 1), durationHours: FOOD_DURATION_HOURS,
         ...(Number.isFinite(now) ? { expiresAtGameHour: now + remainingHours } : { remainingHours }) };
     });
+    activeFoodEffects = restoredFoodEffects; // Old Clarity and Perception stacks share one stat, but each keeps its original expiry; foodBuffEntries groups only their icon.
     Object.keys(deps.inventory).forEach(reconcileQuality);
     window.EffectBuffBar?.refresh(true);
     window.SkillSystem?.render?.();
@@ -866,7 +965,8 @@
     init, restore, serialize, repairPreservedInventory, update, openAtHearth, close, isOpen, eat, recordItemQuality, consumeBestQuality,
     registerCookedDefinition, recordItemQuality, getFoodEffectStacks, getSpeedMultiplier, getStaminaRegenMultiplier, registerIngredientItems, availableQualityEntries,
     setHeldQuality, consumeQuality, consumeLowestQuality, consumeQualityByPolicy, peekLowestQuality, valueMultiplierForStars, cookedSellPrice,
-    registerExternalFoodProvider,
+    registerExternalFoodProvider, canonicalFoodEffectKey, normalizeFoodEffects,
+    grantFeySight, consumeFeySight, feyEncounterChance, registerFeyEncounterMultiplier,
     unlockRecipe, isRecipeUnlocked, listIngredientDefinitions, listCookedInventory, consumeCookedInventoryItem, effectLabel,
     FOOD_DURATION_HOURS, FOOD_EFFECT_STRENGTH_TIERS, effectStrengthLabel, formatEffectStrength, ingredientEffectTotals, ingredientBuffText,
     bestAvailableSelection, get favoriteRecipes() { return favoriteRecipes.map(entry => ({ ...entry, ingredients: { ...entry.ingredients } })); }, loadFavorite,

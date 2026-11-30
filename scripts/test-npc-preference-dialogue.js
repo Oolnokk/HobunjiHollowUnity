@@ -123,6 +123,7 @@ const deps = {
   fishingTimeOfDay: () => 'day', getCurrentArea: () => area,
   getPlayerData: () => ({ nickname: 'Farmer', appearance: { speciesId: 'mao-ao' } }),
   getDialogueOpen: () => true, getDialogueWalker: () => ({ rec: activeNPC }),
+  getCutscenePreviewActive: () => false,
   normalizeStationLabel: label => String(label || '').toLowerCase(),
   closeNpcDialogue() {}, openMenu: menuId => menus.push(menuId),
   getWaresPools: () => shopStock.shops,
@@ -236,6 +237,24 @@ activeNPC = spokenOverride;
 runtime.DialogueContent.resetDialogueState();
 runtime.DialogueContent.beginNpcConversation(spokenOverride);
 assert.equal(element('npcDialogueText').textContent, 'Hello from spoken dialogue.', 'Explicit dialogueLines must remain playable');
+
+// Force the actual Binding pool entry and advance through it without resolving another random line.
+activeNPC = byId.get('binding_hatayap');
+const bindingPool = activeNPC.phrasePools.find(pool => pool.id === 'pool_binding_greetings');
+const bindingStory = bindingPool.entries.find(entry => entry.id === 'pe_binding_soil_and_trust');
+const bindingState = runtime.DialogueContent.getNpcDlgState(activeNPC.id);
+bindingState.heardPoolEntries = bindingPool.entries.filter(entry => entry.id !== bindingStory.id).map(entry => entry.id);
+runtime.SCRATCHBONES_CONFIG.game.npcDialogue.text.maxCharsPerPage = 180;
+runtime.DialogueContent.resetDialogueState();
+runtime.DialogueContent.beginNpcConversation(activeNPC);
+const storyPages = [element('npcDialogueText').textContent];
+while (storyPages.join(' ').length < bindingStory.text.replace(/\s+/g, ' ').length && storyPages.length < 10) {
+  runtime.DialogueContent.advanceNpcDialogue();
+  storyPages.push(element('npcDialogueText').textContent);
+}
+assert.equal(storyPages.join(' '), bindingStory.text.replace(/\s+/g, ' '), 'ordinary random story pages preserve all words in order');
+assert(storyPages.every(page => page.length <= 180), 'ordinary pool pages respect the existing text limit');
+assert.equal(bindingState.heardPoolEntries.filter(id => id === bindingStory.id).length, 1, 'Continue never rerolls the chosen entry');
 
 console.log('NPC dialogue: ' + giftNPCs + ' giftable NPCs / ' + giftLines + ' gift hints, ' + dateNPCs +
   ' romanceable NPCs / ' + dateLines + ' date hints; merchant shop actions, Chat and map restrictions verified.');

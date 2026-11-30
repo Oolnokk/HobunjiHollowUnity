@@ -16,6 +16,7 @@ const audioSystem = fs.readFileSync(path.join(root,'docs/js/audio-system.js'),'u
 const flaskRuntime = fs.readFileSync(path.join(root,'docs/js/alchemy-flasks.js'),'utf8');
 const asset = JSON.parse(fs.readFileSync(path.join(root,'docs/config/furniture-authored/shattercaskBlasting.json'),'utf8'));
 assert.equal(asset.parts.length,3,'two-necked furniture retains all three authored pieces');
+assert(asset.parts.every(part => part.materialLighting === 'unlit' && part.materialTexture), 'Authored Shattercask textures must remain visible without Three scene lighting');
 assert(asset.recognizedSurfaces.length>0,'all original surface definitions survive import');
 assert(html.includes('src="js/shattercasks.js?v='),'shattercask runtime is loaded');
 assert(ranged.includes('Shattercasks?.projectileHit'),'ranged projectile segment detects shattercasks');
@@ -42,7 +43,7 @@ assert(detonateBody.includes('if(!cask||cask.exploded)return false;') &&
   code.includes("if(typeof handler==='function')return handler(burden,'projectile')!==false;") &&
   code.includes("return detonate(burden,'projectile',source);"),
   'one guarded detonation boundary plays the blast cue for thrown/melee hits, while projectile hits preserve generic Burden handlers and the guarded Shattercask fallback');
-assert(code.includes("triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution)") &&
+assert(code.includes("triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker)") &&
   code.includes("lastBlastAttribution={id:cask.id") &&
   code.includes("const flaskmasterFactor = key =>"),
   'player-provenance snapshots and Shattercask-only inheritance are exposed for mobile diagnostics');

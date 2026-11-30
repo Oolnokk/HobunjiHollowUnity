@@ -28,6 +28,7 @@
   "parts": [
     {
       "id": "wall_torch_plate",
+      "materialLighting": "unlit",
       "kind": "box",
       "name": "Wall Torch Plate",
       "transform": {
@@ -63,6 +64,7 @@
     },
     {
       "id": "wall_torch_arm",
+      "materialLighting": "unlit",
       "kind": "beam",
       "name": "Wall Torch Perch Arm",
       "transform": {
@@ -98,6 +100,7 @@
     },
     {
       "id": "wall_torch_rest",
+      "materialLighting": "unlit",
       "kind": "box",
       "name": "Wall Torch Tilted Handle Socket",
       "transform": {

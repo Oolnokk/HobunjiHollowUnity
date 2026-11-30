@@ -10,6 +10,7 @@
   'use strict';
 
   const ID = 'omgurku'; // Distinct NPC species key used by portraits, wardrobe, saves and gameplay.
+  const COLOR_SPECIES = 'mao-ao'; // Standard mammalian body swatches; independent of the borrowed Engh-sho anatomy.
   const BODY = 'engh-sho'; // Existing shoulder/hand/weapon/wardrobe rig donor for the humanoid half.
   const LOWER_RIG = 'voorg-ass'; // Existing animal plane/shoulder rig donor; never creates a Voorg-ass actor.
   const FRAMES = Object.freeze(['idle', 'run1', 'run2']); // Authored lower PNGs, decoded by the shared animal-plane texture cache.
@@ -56,7 +57,9 @@
     const config = window.SCRATCHBONES_CONFIG?.game; // Read the canonical mutable appearance config only after parser bootstrap.
     const species = config?.appearanceEditor?.species;
     if (species) {
-      species[ID] = { label: 'Omgurku', parentSpecies: BODY, genders: ['male'], npcOnly: true, playerSelectable: false };
+      species[ID] = { ...species[ID], label: 'Omgurku', parentSpecies: BODY, genders: ['male'], npcOnly: true, playerSelectable: false, swatchBase: species[COLOR_SPECIES]?.swatchBase || '#7dc89a' };
+      const palette = config.appearanceEditor.bodyPalettes; // Exposes the same finite mammalian swatches to NPC appearance tools.
+      if (palette?.[COLOR_SPECIES]?.male) palette[ID] = { male: palette[COLOR_SPECIES].male };
       status.registered = true;
     }
     const source = window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.[`${BODY}::male`];
@@ -117,7 +120,7 @@
       const cosmetics = await previous.apply(this, arguments);
       const map = cosmetics?.bodyColorRangesByGender;
       const fighters = window.getPortraitFighters?.() || [];
-      const donor = fighters.find(f => normalize(f.speciesId) === BODY && f.gender === 'male');
+      const donor = fighters.find(f => normalize(f.speciesId) === COLOR_SPECIES && f.gender === 'male');
       const ours = fighters.find(f => normalize(f.speciesId) === ID && f.gender === 'male');
       if (map && donor && ours && map[donor.id]) map[ours.id] = map[donor.id];
       return cosmetics;
@@ -126,6 +129,17 @@
     wrapped.__omgurkuPaletteOriginal = previous;
     window.loadPortraitCosmetics = wrapped;
     status.paletteInherited = true;
+  }
+
+  // A stable resident seed selects one existing authored swatch, bounding generated coat texture variants.
+  function bodyColorsForSeed(seed) {
+    const palettes = window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.bodyPalettes || window.HOBUNJI_COLOR_CONFIG?.bodyPalettes;
+    const palette = palettes?.[COLOR_SPECIES]?.male; // Canonical mammalian palette shared with Mao-ao.
+    if (!palette?.length) return null;
+    let hash = 2166136261; // FNV-1a index; a resident keeps its coat through rig rebuilds.
+    for (const ch of String(seed ?? ID)) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+    const { h, s, v } = palette[(hash >>> 0) % palette.length];
+    return { A: { h, s, v }, B: { h, s, v }, C: { h, s: Math.min(1, s + .05), v: Math.min(1, v + .18) } };
   }
 
   // Same body-color A descriptor normalization used by the procedural hands.
@@ -703,7 +717,7 @@
   window.HobunjiOmgurkuSpecies = Object.freeze({
     ready,
     id: ID, bodySpecies: BODY, lowerRigSpecies: LOWER_RIG, sprites: SPRITES, mounts: MOUNTS, mountPlacement,
-    install, setPlacement, setConnector, setPreviewFacing,
+    install, bodyColorsForSeed, setPlacement, setConnector, setPreviewFacing,
     setPreviewMotion(root,speed) { if(root?.userData?.omgurkuComposite)root.userData.omgurkuPreviewSpeed=Number.isFinite(speed)?Math.max(0,speed):undefined; }, saveLocalPlacement, clearLocalPlacement, defaultPlacement: DEFAULT_PLACEMENT,
     localPlacementKey: LOCAL_PLACEMENT_KEY, debugSnapshot,
   });

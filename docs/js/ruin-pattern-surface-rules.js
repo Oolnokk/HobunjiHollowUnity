@@ -36,7 +36,7 @@
   const DEFAULTS = { minSurfaceTiles: .25, maxAtlasPx: 512, tilePx: 256, defaultScale: 4, minRegionHeight: 1, minRegionWidth: .3 };
   const SCALE_STEPS = [.5, .75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8];
   const ALL_SCALES = [1, 1.5, 2, 3, 4, 6];
-  const CLASSES = ['broad', 'narrow', 'top', 'inner'];
+  const CLASSES = ['broad', 'narrow', 'top', 'bottom', 'inner'];
   const CLASS_LABELS = { broad: 'tall broad sides', narrow: 'small sides/trims', top: 'tops', bottom: 'undersides', inner: 'inner (hidden) faces' };
   const NAME_EXCLUDED = /seal|glyph|decal|fire|ceiling|floor|rune/i; // Never patterned by default, whatever their size.
 
@@ -78,8 +78,9 @@
   // Which face classes a type patterns, after defaults and rules.
   function classesFor(key, nameExcluded, source = local) {
     const rule = ruleFor(key, source);
-    if (rule.enabled === false) return { broad: false, narrow: false, top: false, inner: false };
-    return { broad: !nameExcluded || rule.enabled === true, narrow: false, top: false, inner: false, ...rule.classes };
+    if (rule.enabled === false) return { broad: false, narrow: false, top: false, bottom: false, inner: false };
+    if (key === 'kanthic ceiling') return { broad:false,narrow:false,top:false,bottom:true,inner:false,...rule.classes }; // Only the inward/downward face is decorative.
+    return { broad: !nameExcluded || rule.enabled === true, narrow: false, top: false, bottom: false, inner: false, ...rule.classes };
   }
 
   // Repeated-piece identity for a mesh: the V50 repo furniture piece (group
@@ -101,8 +102,10 @@
     let part = authored?.name || authored?.id || String(mesh.name || '') || `${owner || context || 'unnamed'} (part)`;
     if (!piece) part = part.replace(/(_[a-z]{1,2})?(_\d+)+$/i, '').replace(/_\d+(?= \(part\))/, '') || part; // ruin_wall_wn_0 -> ruin_wall
     if (housing && !piece) part = 'false pillar (part)'; // Hidden-target pillar housings read as their own type, not the generic ruin bucket.
-    const key = piece ? `${piece} › ${part}` : part;
-    return { key, piece, part, context, housing, nameExcluded: NAME_EXCLUDED.test(key) || NAME_EXCLUDED.test(path) };
+    const orientationWall=mesh.userData?.ruinOrientationWall===true; // Explicitly generated, planar Kanthic landmarks only.
+    const ceiling=mesh.userData?.ruinCeilingPattern===true; // Explicit structural roof, never a ceiling-mounted puzzle prop.
+    const key = ceiling ? 'kanthic ceiling' : orientationWall ? 'kanthic orientation wall' : piece ? `${piece} › ${part}` : part;
+    return { key, piece, part, context, housing, nameExcluded: !ceiling&&!orientationWall&&(NAME_EXCLUDED.test(key) || NAME_EXCLUDED.test(path)) };
   }
 
   // Groups a mesh's triangles into flat regions (same key surfaceGeometry
@@ -165,15 +168,16 @@
     const on = classesFor(key, nameExcluded);
     const sideRegions = regions.filter(region => (region.cls === 'broad' && on.broad) || (region.cls === 'narrow' && on.narrow) || (region.cls === 'inner' && on.inner)).map(region => region.key);
     const topRegions = on.top ? regions.filter(region => region.cls === 'top').map(region => region.key) : [];
+    const bottomRegions = on.bottom ? regions.filter(region => region.cls === 'bottom').map(region => region.key) : []; // Downward-only ceiling projection.
     return {
       key, label: key, context, nameExcluded,
       classes: [...new Set(regions.map(region => region.cls))],
-      enabled: sideRegions.length + topRegions.length > 0,
-      sideRegions, topRegions,
-      scale: Number(rule.scale) > 0 ? Number(rule.scale) : null,
+      enabled: sideRegions.length + topRegions.length + bottomRegions.length > 0,
+      sideRegions, topRegions, bottomRegions,
+      scale: Number(rule.scale) > 0 ? Number(rule.scale) : key==='kanthic ceiling' ? setting('defaultScale')*1.5 : null, // All generated wall panels inherit the same standard tile size.
       partScale,
       defaultScale: setting('defaultScale'),
-      maxAtlasPx: setting('maxAtlasPx'),
+      maxAtlasPx: mesh.userData?.ruinOrientationWall ? Math.min(256,setting('maxAtlasPx')) : setting('maxAtlasPx'), // Bound the additional landmark atlas cost.
       minSurfaceTiles: setting('minSurfaceTiles'),
       tilePx: setting('tilePx'),
     };
@@ -232,7 +236,7 @@
     editRule(key, { enabled: true });
     const type = typeInfo(key);
     if (type && !typeOn(key)) { // A type with no broad faces (a ladder, a trim) turns on its other side faces instead.
-      const cls = ['narrow', 'top'].find(name => type.classes.has(name));
+      const cls = ['narrow', 'top', 'bottom'].find(name => type.classes.has(name));
       if (cls) editRule(key, { classes: { [cls]: true } });
     }
   }

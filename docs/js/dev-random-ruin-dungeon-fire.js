@@ -24,8 +24,9 @@
   function material(color, options = {}) {
     const hex='#'+(Number(color)>>>0).toString(16).padStart(6,'0'); // Source tint for reused Furniture Editor PNG textures.
     const file=options.texture||(options.metalness>.4?'iridescent_sheen.png':'carved_smooth.png'); // Authored bronze sheen or carved stone; nets request boards.png.
+    const emissive = (options.emissiveIntensity ?? 0) > 0; // Preserve intentional ember emission; ordinary baked surfaces use compositor lighting.
     const authored=window.ProceduralFurniture?.makePartMaterial?.({
-      materialTexture:file,materialLighting:'lit',materialFillEnabled:true,
+      materialTexture:file,materialLighting:emissive?'lit':'unlit',materialFillEnabled:true,
       materialFillColor:hex,materialFillMode:'always',color:hex,
     }); // Avoid introducing a parallel untextured dungeon furniture material system.
     if(authored){
@@ -39,6 +40,10 @@
       authored.side=THREE.DoubleSide;
       return authored;
     }
+    if (!emissive) return new THREE.MeshBasicMaterial({
+      color,transparent:options.transparent===true,opacity:options.opacity??1,
+      depthWrite:options.depthWrite!==false,side:THREE.DoubleSide,
+    }); // Match the authored non-emissive fallback even when the furniture factory is unavailable.
     return new THREE.MeshStandardMaterial({
       color,metalness:options.metalness??0,roughness:options.roughness??.78,
       transparent:options.transparent===true,opacity:options.opacity??1,
@@ -114,7 +119,7 @@
     const anchor=new THREE.Group(); // Reuses the player's campfire_fire emitter, attached to the physical bronze bowl.
     anchor.name='dungeon_fire_authored_campfire';anchor.position.y=.48;anchor.visible=lit;group.add(anchor);
     const flame=window.PersistentGroundFire?.attachCampfireFlame?.(anchor,{
-      scale:.78,rateScale:.62,colorA,colorB,
+      scale:.78,rateScale:.62,colorA,colorB,kanthicPuzzleBrazier:true,
     }); // Theme recolors affect particles but never replace the campfire's authored speed, size or shape.
     if(flame)world?.flames?.push(flame);
     return anchor; // Cleansing braziers keep this hidden until their plasm is burned away.
@@ -395,9 +400,9 @@
     const targetMesh=group.userData.dungeonFireParts.collider;
     const record=addMechanismRecord({id:'dungeon-fire-cleansing-brazier-'+index,kind:'cleansingBrazier',group,hitObject:targetMesh,point,radius:CLEANSING_RADIUS,cleansed:0});
     registerFireTarget(record,brazier=>{
-      if(brazier.cleansed>0)return false;
+      if(brazier.activated)return false;
       brazier.cleansed=window.DevRandomRuinLichThemes?.clearPlasmRadius?.(point.x,point.z,brazier.radius)||0;
-      if(!brazier.cleansed){lastEvent='cleansing brazier burned but no plasm in radius';return false;}
+      brazier.activated=true; // Ordinary carried fire may already have cleared the tiles; a valid ignition must still complete the fixture.
       const parts=group.userData.dungeonFireParts;
       parts.ember.material.color.setHex(0x72ffbd);
       parts.pilot.visible=true;
@@ -509,7 +514,7 @@
       }
     }
     for(const record of world.records){
-      if(record.kind==='cleansingBrazier'&&record.cleansed>0){
+      if(record.kind==='cleansingBrazier'&&record.activated){
         const pilot=record.group.userData?.dungeonFireParts?.pilot;
         if(pilot)pilot.visible=true;
       }

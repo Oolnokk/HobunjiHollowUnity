@@ -4,6 +4,19 @@
 >
 > See [AGENTS.md](../../AGENTS.md) and [CLAUDE.md](../../CLAUDE.md). These requirements are project-wide unless the user explicitly changes them.
 
+## 2D beard / front-hood arbitration
+
+Authored with `docs/tools/beard-hood-cutout/` (Tools hub → Assets → Beard + Hood Cutout); runtime owner is `docs/js/beard-hood-cutout.js` (`window.PortraitBeardHoodCutout`), consumed by the shared portrait compositor in `docs/js/portrait-utils.js`. Every page that loads `portrait-utils.js` must load `beard-hood-cutout.js` first so tool previews match gameplay.
+
+The portrait remains authored 2D artwork. Do **not** introduce a 3D beard, head rig, new X-ray layer, or extra portrait silhouette planes for beard/hood interactions.
+
+- Facial-hair cosmetics may author `hoodCutoutMask` (200×200 run-length encoded pixels) requesting removal of front-hood pixels. A hood cosmetic may independently author `beardCutoutAllowedMask` in the same logical portrait coordinates.
+- A **missing** hood permission mask is backward-compatible: beard requests may remove any occupied front-hood pixel. An explicit **empty** mask protects all front-hood pixels. Painted partial masks permit only marked hood pixels to be removed.
+- At each valid overlap, permission granted means erase the **front hood** there. Permission refused means erase the **beard pixel** instead. Transparent hood pixels are never considered conflicts, and hoods tagged `hides-facial-hair` retain complete beard hiding. Rear hood art is unaffected.
+- Black 1-pixel 8-neighbor cut-edge outlines are drawn **inward** onto surviving non-black opaque beard pixels touching fresh rejected pixels; never repaint existing black outlines, uncut beard areas, or refused/transparent pixels. This avoids dark halos and keeps the line visible in front of intact cloth.
+- Work on separately reused beard/front-hood 2D scratch canvases; only composite those results at their original rendering stages. Hood permissions follow the existing tuft-root warp. Never apply an eraser to the entire portrait (eyes, skin, masks, and headwear must remain intact).
+- Per-species variant permission masks are legal, and the 2D editor exports **full, separate beard and hood cosmetic JSONs**. The editor is an approximate static preview of tinted/animated runtime art; inspect the gameplay portrait before merging.
+
 ## 1. The character's four visual components
 
 A humanoid visual is **not one 3D character mesh**. Its basic visible pieces are:
@@ -42,6 +55,8 @@ A low-poly **faceted** rock/wall and a genuinely **rounded** stone are different
 ## 4. PNG billboards NEVER receive generated outlines
 
 **Across the entire game, a PNG billboard/portrait/sprite/plane uses its authored alpha and black-ink pixels.** It must **not** participate in a generated visible outline shell, depth-edge stroke, or other extra outline pass. That includes character portrait/pants planes, foliage cards, prop sprites, placed decorative PNGs, held-item sprites, torch sprites, and any new billboard.
+
+**Big hats.** A hat may extend past the 200×200 portrait square and past its own standard layer canvas. Never grow the portrait canvas for it: hitboxes, hand/foot anchors, grounding and head detection are all measured from the portrait. Instead (a) a hat PNG may be padded beyond its standard canvas, with `image.frame` / `behindImage.frame` `{x, y, width, height}` giving where the standard canvas sits inside it (the clothing fitter writes this when a fit spills over), and (b) `docs/js/hat-overflow-plane.js` puts the hat pixels that fall outside the square on a separate front/back plane pair on the head bone — no outline, empty bounds, no raycast. Portrait textures clamp (`ClampToEdgeWrapping`), so art touching one edge never bleeds onto the other.
 
 Prefer `window.HobunjiSpritePngSurface` in `docs/js/portrait-utils.js` for PNG material/alpha behavior (see AGENTS.md). Transparent pixels are not 3D curved edges. Preserve legitimate depth-test/x-ray **occlusion** and camera-layer behavior, but never use an occlusion replay as an excuse to add a visible outline around already inked PNG art.
 

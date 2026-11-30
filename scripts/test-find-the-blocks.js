@@ -29,11 +29,23 @@ class Material{
 }
 class Geometry{}
 const THREE={
-  Group:Object3D,Mesh,BoxGeometry:Geometry,CylinderGeometry:Geometry,ConeGeometry:Geometry,
+  Group:Object3D,Mesh,BoxGeometry:Geometry,CylinderGeometry:Geometry,ConeGeometry:Geometry,Vector3:class{},
   MeshBasicMaterial:Material,MeshStandardMaterial:Material
 }; // Stand-ins only for construction, not graphics output.
 const source=fs.readFileSync(path.join(__dirname,'../docs/js/dev-ruin-find-blocks.js'),'utf8');
 new vm.Script(source,{filename:'dev-ruin-find-blocks.js'}); // Catch syntax errors before running any behavioral checks.
+const collisionSource=fs.readFileSync(path.join(__dirname,'../docs/js/dev-random-ruin-tile-occupancy.js'),'utf8'); // Exercise the exact native sliding-block collision predicate.
+const collisionBegin=collisionSource.indexOf('  function pushBlockBox(model, block)');
+const collisionEnd=collisionSource.indexOf('  function mergedSources(model)',collisionBegin);
+assert(collisionBegin>=0&&collisionEnd>collisionBegin,'native collision source seam exists');
+const nativeBlocksBox=vm.runInNewContext(collisionSource.slice(collisionBegin,collisionEnd)+'\npushBlocksBox',{});
+function nativeCollision(block,x,z,y=null,ignoreSource=''){
+  const mesh=block.mesh,p=mesh.position; // Cached bounds match the actual block mesh position; the production predicate owns all collision decisions.
+  mesh.userData.__devRuinOccupancySource='test:'+block.name;
+  const pose={x:p.x,y:p.y,z:p.z,parent:mesh.parent,px:0,py:0,pz:0,
+    box:{min:{x:p.x-.41,y:p.y-.41,z:p.z-.41},max:{x:p.x+.41,y:p.y+.41,z:p.z+.41}}};
+  return nativeBlocksBox({slidingPushBlocks:new Map([[mesh,pose]])},x,z,.2,y,ignoreSource);
+}
 
 function test(seed,size=24){
   const center=Math.floor(size*.5)+.5,offset=Math.max(4,Math.min(5,Math.floor(size*.29))); // Exercise both generous lab rooms and minimum-sized 18x18 shaft rooms.
@@ -41,6 +53,9 @@ function test(seed,size=24){
   const soloGroup=new Object3D(); // Parent scene has the same lifetime as one Puzzle Lab reroll.
   const subpuzzles=[]; // Every nested melody/glyph/rail challenge must be solved and disposed through its real callback seam.
   let solved=0,playerFloor=16,dispenseCount=0; // Count external glyph activations separately from legacy Action 1 prompts. // Simulates transitions between independently stacked dungeon stories for height-aware blockers.
+  let soloSolids; // The actual entry footprint set, not just a captured registration, is exercised below.
+  let playerPosition={x:0,y:0,z:0}; // Mutable player location used to reproduce an occupied block landing.
+  const landingSounds=[]; // Each physical stone contact requests the shared positional witch-bomb thud once.
   let flameUpdates=0,flameDisposals=0; // Verifies the permanent bowl emitter advances in revisited completed rooms and is released on teardown.
   const env={
     THREE,
@@ -51,8 +66,8 @@ function test(seed,size=24){
       isSlidingPushBlock(){return false;}
     },
     DevRandomRuinTileOccupancy:{
-      addSolidBox(id,box,enabled){barriers.push({id,box,enabled});return true;},
-      clearSolids(tag){cleared.push(tag);}
+      addSolidBox(id,box,enabled,tag){barriers.push({id,box,enabled});return soloSolids.addBox(id,box,enabled,tag);},
+      clearSolids(tag){cleared.push(tag);soloSolids.removeTag(tag);}
     },
     DynamicSurfaces:{
       sampleSupport(x,z){
@@ -80,6 +95,7 @@ function test(seed,size=24){
       armNextProjectile(){return true;}
     },
     HronalWitchBombs:{
+      playStoneLandingAt(x,z,mapId,y){landingSounds.push({x,z,mapId,y});},
       registerBreakable(_stone,options){breakablePillars.push(options);return ()=>cleared.push('breakable');},
       registerDispenser(){return true;},
       unregisterDispenser(){cleared.push('dispenser');},
@@ -109,6 +125,10 @@ function test(seed,size=24){
       }
     }
   }; // Each seed gets fresh services, so a previous variant cannot leak state into the next one.
+  env.window=env;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/area-footprint-blockers.js'),'utf8'),env);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/js/dev-random-ruin-solid-footprints.js'),'utf8'),env);
+  soloSolids=env.DevRandomRuinSolidFootprints.createSet();
   vm.runInNewContext(source,env,{filename:'dev-ruin-find-blocks.js'});
   const state={controls:[]}; // The test ensures controls are removed rather than accumulating between lab rerolls.
   const kit={
@@ -116,7 +136,7 @@ function test(seed,size=24){
     disposeObject:object=>object.parent?.remove(object), // Mimics the real SimplePuzzles mesh teardown after its GPU resources are disposed.
     registerSurface:surface=>surfaces.push(surface),
     registerProjectileTarget:target=>projectileTargets.push(target),
-    playerWorld:()=>({x:0,y:0,z:0}),deps:{showToast(){}}
+    playerWorld:()=>playerPosition,deps:{showToast(){}}
   };
   const room=env.DevRuinFindBlocks.create({
     THREE,kit,context:{seed,ceilingY:5},room:{x:0,z:0,w:size,d:size},y:0,
@@ -153,6 +173,11 @@ function test(seed,size=24){
   assert.equal(room.blocks[2].mesh.userData.findBlocksCanDrop,true);
   assert.equal(surfaces.length,9,'Seven stairs, their dais and tower support are registered');
   assert.equal(room.solved,false);
+  const column=named.get('find-blocks-blocker-0').position,tower=named.get('find-blocks-tall-pillar').position;
+  assert(soloSolids.blocksBox(column.x,column.z,.2),'solo lab has physical stone cover');
+  assert(soloSolids.blocksBox(column.x,column.z,.1,1),'solo lab blocks shots through the visible column');
+  assert(!soloSolids.blocksBox(column.x,column.z,.1,2.3),'solo shots clear the actual column top');
+  assert(soloSolids.blocksBox(tower.x,tower.z,.1,room.snapshot().initialPillarHeight-.2),'tower blocks shots below its live top');
 
   const net=fireTargets.find(item=>item.id.endsWith('-net'));
   if(room.netVariant==='fire'){
@@ -165,20 +190,52 @@ function test(seed,size=24){
     assert.equal(netUnlock.kind,room.netVariant==='glyphs'?'glyphObelisk':room.netVariant==='movingTargets'?'ceilingRailTargets':'timedMelody');
     netUnlock.solve();
   }
+  const netBlock=room.blocks[0]; // Occupied ceiling-block landing uses the same escape behavior as the ledge.
+  playerPosition={x:netBlock.mesh.position.x,y:0,z:netBlock.mesh.position.z};playerFloor=0;
+  for(let i=0;i<100;i++)room.tick(.05);
+  assert.equal(netBlock.phase,'falling','Net stone cannot solidify around the player');
+  assert.equal(landingSounds.length,1,'Occupied ceiling landing sounds once on contact, not on collision enable');
+  assert.equal(landingSounds[0].x,netBlock.mesh.position.x);assert.equal(landingSounds[0].z,netBlock.mesh.position.z);assert.equal(landingSounds[0].mapId,'map_i_dev_random_ruin');assert.equal(landingSounds[0].y,0);
+  assert.equal(nativeCollision(netBlock,playerPosition.x,playerPosition.z),false,'Actual movement collision permits escape');
+  playerPosition.x+=.8;room.tick(.05);
+  assert.equal(netBlock.phase,'ready','Net stone settles once clear');
+  assert.equal(landingSounds.length,1,'Clearing the occupied landing must not replay its thud');
   const ice=fireTargets.find(item=>item.id.endsWith('-ice'));
   assert(ice,'Ceiling icicles always use the existing DungeonFire system');
   assert.notEqual(ice.onBurn(),false);
+  playerPosition={x:room.blocks[1].mesh.position.x,y:16,z:room.blocks[1].mesh.position.z};playerFloor=16; // Same horizontal footprint on a different story is not an occupied landing.
   for(let i=0;i<100;i++)room.tick(.05);
+  assert.equal(room.blocks[1].mesh.userData.findBlocksLandingOccupied,false,'Another story cannot hold the ice block open');
   assert.equal(room.blocks[0].phase,'ready','Net block lands after fire');
   assert.equal(room.blocks[1].phase,'ready','Ice block lands after melting');
+  assert.equal(landingSounds.length,2,'Ice release produces its own physical contact');
 
   const ledge=room.blocks[2];
   assert.equal(ledge.phase,'ready','On the elevated dais the block must remain pushable');
   ledge.mesh.position.x+=2; // The real V50 pusher handles this horizontal move; this tests drop resolution.
   room.tick(.05);
   assert.equal(ledge.phase,'falling','Block leaves elevated support and begins falling');
+  assert.equal(landingSounds.length,2,'Leaving the ledge does not sound before ground impact');
+  playerPosition={x:ledge.mesh.position.x,y:0,z:ledge.mesh.position.z};
+  playerFloor=0; // The player reaches the lower floor before the ledge block does.
   for(let i=0;i<100;i++)room.tick(.05);
+  assert.equal(ledge.phase,'falling','An occupied landing cannot activate the solid block');
+  assert.equal(ledge.mesh.position.y,.41,'The stone still reaches its intended floor');
+  assert.equal(landingSounds.length,3,'Occupied ledge landing sounds exactly once');
+  assert.equal(ledge.mesh.userData.findBlocksLandingOccupied,true,'Native occupancy receives the escape grace flag');
+  assert.equal(ledge.mesh.userData.findBlocksAvailable,false,'An occupied block cannot be pushed or score a plate');
+  assert.equal(nativeCollision(ledge,playerPosition.x,playerPosition.z),false,'Actual heightless movement allows escape');
+  assert.equal(nativeCollision(ledge,playerPosition.x,playerPosition.z,0),false,'Height-aware movement allows escape too');
+  assert.equal(nativeCollision(ledge,playerPosition.x,playerPosition.z,0,'other-push-block'),true,'Other pushing stones still cannot overlap the occupied stone');
+  playerPosition.x+=.8; // Walk clear without changing the block lattice.
+  room.tick(.05);
+  assert.equal(ledge.mesh.userData.findBlocksLandingOccupied,false,'Collision is restored as soon as the player clears the footprint');
   assert.equal(ledge.phase,'ready','Block settles and re-enters the native pusher');
+  assert.equal(landingSounds.length,3,'Clearing the ledge block does not replay its impact');
+  assert.equal(nativeCollision(ledge,ledge.mesh.position.x,ledge.mesh.position.z),true,'Actual native collision returns after escape');
+  assert.equal(nativeCollision(ledge,playerPosition.x,playerPosition.z),false,'Player remains outside the restored block');
+  assert.equal(nativeCollision(ledge,ledge.mesh.position.x,ledge.mesh.position.z,16),false,'Other-story explicit-height probes clear the settled stone');
+  playerPosition={x:room.blocks[3].mesh.position.x,y:0,z:room.blocks[3].mesh.position.z};playerFloor=0;
   assert.equal(ledge.mesh.userData.findBlocksCanDrop,false,'Grounded blocks must not keep the ledge exception');
 
   if(room.variant==='melody'||room.variant==='ceilingRail'){
@@ -208,8 +265,18 @@ function test(seed,size=24){
     assert.equal(dispenseCount,2,'repeated ranged hits reach the bomb factory; its live-bomb lock owns refusal');
     breakablePillars[0].onBreak();
     for(let i=0;i<100;i++)room.tick(.05);
-    assert.equal(room.blocks[3].phase,'ready','A witch-bomb blast frees the fourth block');
+    assert.equal(room.blocks[3].phase,'falling','An occupied bomb-released block waits for clearance');
   }
+  assert.equal(room.blocks[3].phase,'falling','Every pillar variant, including sinking, waits for the player to clear');
+  const expectedLandings=room.variant==='witchBomb'?4:3; // A broken pillar drops its block; lowering a pillar gently does not.
+  assert.equal(landingSounds.length,expectedLandings,'Only a physical pillar fall sounds');
+  assert.equal(nativeCollision(room.blocks[3],playerPosition.x,playerPosition.z),false,'The fourth block has the same escape grace');
+  playerPosition.x+=.8;room.tick(.05);
+  assert.equal(room.blocks[3].phase,'ready','The fourth stone becomes pushable after escape');
+  assert.equal(landingSounds.length,expectedLandings,'Pillar escape must not replay the impact');
+  assert.equal(nativeCollision(room.blocks[3],tower.x,tower.z),true,'The fourth stone restores collision');
+  playerPosition={x:0,y:0,z:0};playerFloor=16;
+  assert(!soloSolids.blocksBox(tower.x,tower.z,.1,1),'lowered or destroyed tower no longer blocks the released block');
   assert.equal(room.solved,false,'Release subpuzzles never bypass the final four plates');
   const free=(x,z)=>{
     if(x<.5||x>size-.5||z<.5||z>size-.5)return false;
@@ -262,6 +329,7 @@ function test(seed,size=24){
   assert.equal(solved,1);
   room.dispose();
   assert.equal(flameDisposals,1,'teardown disposes the permanent bowl emitter exactly once');
+  assert.equal(soloSolids.count(),0,'solo static footprints are removed from the actual registry');
   assert.equal(unregisteredBlocks.length,4,'Every movable block unregisters from the native pusher and V50 occupancy');
   assert.equal(state.controls.length,0,'No ghost interaction controls remain after reroll');
   assert(cleared.some(id=>id.startsWith('find-the-blocks:')),'The specific chamber-owned blocker footprints are released');
@@ -280,12 +348,14 @@ function test(seed,size=24){
   tight.dispose();
   assert.equal(unregisteredBlocks.length,8,'A short-roof reroll releases its own four native push blocks');
   assert.equal(state.controls.length,0,'A short-roof reroll must also release every control');
-  if(seed===0){
-    const elevated=[]; // Test the separate collision authority used only in layered dungeon stories.
+  {
+    const elevated=[]; // Test both collision authorities used by layered dungeon stories.
+    let wingActive=true; // Completed/inactive rooms must retain their permanent stone.
+    const footprint=env.AreaFootprintBlockers,area='map_i_dev_random_ruin';
     const wingKit={...kit,registerBlocker:blocker=>elevated.push(blocker)};
     const upper=env.DevRuinFindBlocks.create({
       THREE,kit:wingKit,context:{seed,ceilingY:20.5},room:{id:'floor1-N-room1',x:0,z:0,w:18,d:18},y:16,
-      showGate:false,isActive:()=>true,onSolved:()=>{}
+      showGate:false,isActive:()=>wingActive,onSolved:()=>{}
     });
     assert(elevated.length>=3,'Pillars and block obstacles use height-aware collision in upper stories');
     const permanent=elevated.find(item=>item.id.endsWith('normal-pillar-0')); // Must remain solid even after the external progress gate opens.
@@ -298,18 +368,42 @@ function test(seed,size=24){
       assert.equal(obstacle.blocksAt(mx,mz,1,null,0,{worldY:0}),false,
         'Raised stone obstacles never produce invisible blockers at ground level');
     }
+    const b=permanent.bounds,mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2;
+    assert.equal(upper.snapshot().stoneCover.wingRegistered,true);
+    assert.equal(footprint.blocksBox(area,mx,mz,.2),true,'ordinary movement cannot walk inside the column');
+    assert.equal(footprint.blocksBox(area,mx,mz,.1,17),true,'projectiles collide with stone at glyph height');
+    assert.equal(footprint.blocksBox(area,mx,mz,.1,18.5),false,'projectiles clear the actual column top');
+    assert.equal(footprint.blocksBox(area,mx+1,mz,.2),false,'adjacent walkable space remains open');
     playerFloor=0;
-    assert.equal(permanent.enabled(),false,'Upper-story stone does not block actors exploring below');
+    assert.equal(footprint.blocksBox(area,mx,mz,.2),false,'lower-story movement is unaffected');
+    assert.equal(footprint.blocksBox(area,mx,mz,.1,17),true,'explicit shot height is independent of player story');
+    assert.equal(footprint.blocksBox(area,mx,mz,.1,1),false,'lower-story shots are unaffected');
+    assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{}),false,'unqualified dynamic probes use the lower story');
+    assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{worldY:16}),true,'explicit dynamic height is independent of player story');
+    assert.equal(permanent.blocksAt(mx,mz,1,null,.2,{worldY:18.05}),false,'a walker at the top is not blocked by its own support');
     playerFloor=16;
+    const upperLandingCount=landingSounds.length;
+    const upperLedge=upper.blocks[2];
+    upperLedge.mesh.position.x+=2; // An actual ledge drop in the elevated wing, not a flattened test fixture.
+    for(let i=0;i<100;i++)upper.tick(.05);
+    assert.equal(landingSounds.length,upperLandingCount+1,'Elevated ledge falls sound once');
+    assert.equal(landingSounds.at(-1).y,16,'Audio originates on the actual upper story rather than the base grid');
+    assert.equal(landingSounds.at(-1).x,upperLedge.mesh.position.x);
     upper.blocks.forEach((block,i)=>{
       block.phase='ready';block.mesh.position.set(upper.plates[i].x,16+.41,upper.plates[i].z);
     });
     upper.tick(.05);
     assert.equal(upper.solved,true,'Four filled plates can complete an elevated chamber');
     assert.equal(permanent.enabled(),true,'Visible permanent stone remains solid after the wing progression gate opens');
+    wingActive=false;
+    assert.equal(footprint.blocksBox(area,mx,mz,.2),true,'inactive completed room retains solid stone');
+    const stair=surfaces.find(surface=>surface.id.includes('floor1-N-room1-winding-step-0'));
+    assert(stair?.enabled(),'completed wing retains its walkable stone stairs');
     upper.dispose();
+    assert.equal(footprint.providerIds().length,0,'wing footprint unregisters on disposal');
     assert.equal(unregisteredBlocks.length,12,'An elevated chamber unregisters its four native push blocks');
     assert.equal(state.controls.length,0,'Elevated chamber cleanup removes all interactive controls');
+    if(seed!==0)return room.variant+'/'+room.netVariant; // The injected late failure is identical for every variant.
     const partialBefore=unregisteredBlocks.length; // A construction failure must roll back partially attached blocks and controls.
     assert.throws(()=>env.DevRuinFindBlocks.create({
       THREE,kit:{...kit,registerSurface(){throw new Error('injected-surface-failure');}},

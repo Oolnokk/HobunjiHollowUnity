@@ -355,3 +355,146 @@ assert.ok(orientationDot(
 ) > 1 - 1e-9, 'mobile debug reports the repaired applied orientation, not the false reflected source');
 
 console.log('production shoulder grip-pivot solver numerical cases passed');
+
+
+// Render-time shoulder correction follows the final posed pixel, not the
+// stale GPU palette or the simulation-time world position. The tiny fixture
+// uses the same cached triangle/skin interpolation as a real portrait.
+TestVector3.prototype.applyMatrix4=function(m){
+  const a=m.elements,{x,y,z}=this;
+  return this.set(a[0]*x+a[4]*y+a[8]*z+a[12],a[1]*x+a[5]*y+a[9]*z+a[13],a[2]*x+a[6]*y+a[10]*z+a[14]);
+};
+const translation=(x=0,y=0,z=0)=>({elements:[1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1]});
+let reads=0,fullUpdates=0,frameSamples=0,flipped=false;
+const attr=points=>({count:points.length,version:0,getX:i=>{reads++;return points[i][0];},getY:i=>{reads++;return points[i][1];},getZ:i=>{reads++;return points[i][2]||0;}});
+const coords=[[0,0],[1,0],[0,1],[1,0],[1,1],[0,1]];
+const attributes={position:attr(coords),uv:attr(coords.map(([x,y])=>[x,1-y])),skinIndex:{array:new Uint16Array(24),version:0},skinWeight:{array:new Float32Array(24),version:0}};
+for(let i=0;i<6;i++){attributes.skinIndex.array[i*4]=coords[i][0];attributes.skinWeight.array[i*4]=1;}
+const bone=(x=0,y=0,z=0)=>({x,y,z,matrixWorld:translation(x,y,z),updateWorldMatrix(){this.matrixWorld=translation(this.x,this.y,this.z);}});
+const torso=bone(10,0,0),neck=bone(10,4,0);
+const mesh={geometry:{userData:{portraitGridRows:[0,1],segmentsX:1,segmentsY:1},getAttribute:k=>attributes[k]},bindMatrix:translation(),bindMode:'attached',
+  skeleton:{bones:[torso,neck],boneInverses:[translation(),translation()],boneMatrices:new Float32Array(32),update(){fullUpdates++;}}};
+const owner={userData:{sourceCanvas:{width:100,height:100},neckRig:{available:true,skinnedPlane:mesh}},updateWorldMatrix(){},
+  getWorldQuaternion(){return yaw(0);},localToWorld(v){return v;},worldToLocal(v){return v;}};
+const win={PNGPlaneAvatar:{resolveSkinnedPortraitRoot:()=>owner,getPortraitsFlipped:()=>flipped,
+  resolveSkinnedPixelWorldPosition(){throw Error('regular grid must not use the full legacy sampler');},
+  resolveSkinnedPixelWorldFrame(){frameSamples++;throw Error('head mode must not compute five samples');}}};
+new Function('window',runtimeSource)(win);
+const sampler=win.ShoulderPetAttachmentRuntime.createPerchSampler(THREE);
+const pixel={x:25,y:25},out=new TestVector3();
+closeness(sampler(owner,pixel,out),new TestVector3(10.25,1.25,0),'weighted skin point matches barycentric triangle');
+const firstReads=reads;
+neck.y=8;
+closeness(sampler(owner,pixel,out),new TestVector3(10.25,2.25,0),'live neck matrix replaces stale skeleton palette');
+assert.equal(reads,firstReads,'same pixel never re-reads geometry attributes');
+assert.equal(fullUpdates,0,'no full skeleton update is needed');
+flipped=true;
+closeness(sampler(owner,pixel,out),new TestVector3(10.75,6.25,0),'mirrored source pixel recompiles the correct triangle');
+flipped=false;
+const runtime=win.ShoulderPetAttachmentRuntime.create({THREE,getOwnerMesh:()=>owner,getOwnerNeckJoint:()=>null,
+  getRotationSource:()=> 'head',getInvertRotationSource:()=>false,getCancelRotationalOffset:()=>false});
+const parent={scale:new TestVector3(-2,3,.5),offset:new TestVector3(3,4,5),getWorldQuaternion(){return yaw(0);},updateWorldMatrix(){},
+  localToWorld(v){return v.multiply(this.scale).add(this.offset);},
+  worldToLocal(v){v.sub(this.offset);return v.set(v.x/this.scale.x,v.y/this.scale.y,v.z/this.scale.z);}};
+const cachedWorldPose = { position: new TestVector3(), quaternion: yaw(0), scale: new TestVector3() }; // r128 updates this cache only on a world-matrix refresh.
+const group={isObject3D:true,visible:true,parent,position:new TestVector3(),quaternion:yaw(0),scale:new TestVector3(.5,.75,1.2),userData:{},
+  updateWorldMatrix(){
+    cachedWorldPose.position.copy(this.position);
+    cachedWorldPose.quaternion.copy(this.quaternion);
+    cachedWorldPose.scale.copy(this.scale);
+  },
+  updateMatrix(){},
+  localToWorld(v){
+    return parent.localToWorld(v.multiply(cachedWorldPose.scale).applyQuaternion(cachedWorldPose.quaternion).add(cachedWorldPose.position));
+  }};
+const pet={avatarRef:{group}};
+const grip={localPosition:new TestVector3(.12,-.34,.05),rotationDeg:{y:-61}};
+const perch={sourcePixel:pixel,x:.3,y:.5,z:.1};
+const pose=runtime.solveSurfaceTransform(perch,grip,pet);
+runtime.applyFinalTransform(pet,pose);
+closeness(group.localToWorld(grip.localPosition.clone()),pose.perchWorldPosition,'initial pin accounts for reflected nonuniform parent');
+assert.equal(frameSamples,0,'normal gameplay samples only the center pixel');
+const simPosition=group.position.clone(),simRotation=group.quaternion.clone();
+// Simulate late owner neck deformation and the pet's render-only body delta.
+neck.y=12;group.position.x+=.14;group.quaternion.copy(yaw(47));group.scale.y=.9;
+const composedPosition=group.position.clone(),composedRotation=group.quaternion.clone(),undo=[],renderDebug={};
+assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,undo,renderDebug),true);
+closeness(group.localToWorld(grip.localPosition.clone()),new TestVector3(10.25,3.25,0),'final composed grip follows live shoulder pixel');
+assert.deepEqual(group.quaternion,composedRotation,'translation correction does not change body rotation');
+assert.equal(group.scale.y,.9,'translation correction preserves live breathing scale');
+assert.ok(renderDebug.shoulderPerchPin.beforeError>.01);
+assert.ok(renderDebug.shoulderPerchPin.afterError<1e-9);
+assert.equal(undo.length,1);
+undo.pop()();
+closeness(group.position,composedPosition,'rollback restores the already composed transform, not the simulation root');
+closeness(group.localToWorld(grip.localPosition.clone()),
+  parent.localToWorld(grip.localPosition.clone().multiply(group.scale).applyQuaternion(composedRotation).add(composedPosition)),
+  'rollback restores the composed world transform immediately');
+group.position.copy(simPosition);group.quaternion.copy(simRotation);
+// A rigid owner can turn after the simulation pin without a neck or camera
+// zone. Preserve an unrelated composed delta when the source is stationary,
+// but apply the new owner reference exactly once when it actually changes.
+{
+  const originalOwnerQuaternion=owner.getWorldQuaternion;
+  const originalPosition=group.position.clone(),originalRotation=group.quaternion.clone();
+  owner.getWorldQuaternion=()=>yaw(40);
+  const u=[];
+  assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,renderDebug),true);
+  const expected=yaw(40).multiply(originalRotation);
+  closeness(new TestVector3(0,0,1).applyQuaternion(group.quaternion),new TestVector3(0,0,1).applyQuaternion(expected),'rigid fallback follows a late owner turn');
+  closeness(group.localToWorld(grip.localPosition.clone()),new TestVector3(10.25,3.25,0),'late rigid rotation preserves the authored grip');
+  while(u.length)u.pop()();
+  closeness(group.position,originalPosition,'rigid fallback position rollback');
+  assert.deepEqual(group.quaternion,originalRotation,'rigid fallback rotation rollback');
+  // The composer may already have propagated the same body rotation.
+  group.quaternion.copy(expected);
+  win.ShoulderPetAttachmentRuntime.repinForRender(group,u,renderDebug);
+  closeness(new TestVector3(0,0,1).applyQuaternion(group.quaternion),new TestVector3(0,0,1).applyQuaternion(expected),'late body turn is not doubled');
+  while(u.length)u.pop()();
+  group.quaternion.copy(originalRotation);
+  owner.getWorldQuaternion=originalOwnerQuaternion;
+}
+group.visible=false;
+assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,undo,renderDebug),false,'hidden pet does not incur a render pin');
+assert.equal(undo.length,0);
+const bridge=fs.readFileSync('docs/js/player-body-attachment-bridge.js','utf8');
+assert.match(bridge,/composer\.addPostHeadAimHook\?\.\(\(undo,renderDebug\)/,'late correction is attached to the existing final pose transaction');
+assert.match(bridge,/for\(const root of shoulderPetsForFrame\(\)\)repin\(root,undo,renderDebug\)/,'reuses active shoulder roots');
+console.log('cached source pixel, live skinning and render-only shoulder translation passed');
+
+
+// The pre-retirement pose stays upright even when the carrier's head pitches.
+const head = { isObject3D: true, quaternion: new TestQuaternion(), updateWorldMatrix() {} };
+const headFollow = win.ShoulderPetAttachmentRuntime.create({
+  THREE, getOwnerMesh: () => owner, getOwnerNeckJoint: () => head,
+  getRotationSource: () => 'head', getInvertRotationSource: () => false, getCancelRotationalOffset: () => false,
+});
+group.visible = true;
+for (const pitch of [-25, 25]) for (const inward of [false, true]) {
+  head.quaternion.setFromAxisAngle({x: 1, y: 0, z: 0}, degrees(pitch));
+  pet.__hobunjiShoulderFacingInward = inward;
+  const solved = headFollow.solveSurfaceTransform(perch, grip, pet);
+  closeness(new TestVector3(0, 1, 0).applyQuaternion(solved.worldQuaternion), new TestVector3(0, 1, 0), 'carrier pitch leaves both observation poses upright');
+  headFollow.applyFinalTransform(pet, solved);
+  closeness(group.localToWorld(grip.localPosition.clone()), solved.perchWorldPosition, 'upright pet stays on the authored grip');
+}
+
+// The final draw follows the composed neck without re-solving clearance.
+{
+  for(const inward of [false,true]){
+    pet.__hobunjiShoulderFacingInward=inward;head.quaternion.copy(yaw(0));
+    const fitted=headFollow.solveSurfaceTransform(perch,grip,pet);
+    headFollow.applyFinalTransform(pet,fitted);
+    const prior=group.position.clone(),priorQ=group.quaternion.clone(),u=[],debug={};
+    head.quaternion.copy(yaw(42));
+    assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,u,debug),true);
+    assert.equal(debug.shoulderPerchPin.finalFollowSource, 'player-head-neck');
+    closeness(new TestVector3(0, 1, 0).applyQuaternion(group.quaternion), new TestVector3(0, 1, 0), 'rendered pet remains upright');
+    const expected=yaw(42).multiply(priorQ);
+    closeness(new TestVector3(0,0,1).applyQuaternion(group.quaternion),new TestVector3(0,0,1).applyQuaternion(expected),'final composed neck delta applied exactly once');
+    closeness(group.localToWorld(grip.localPosition.clone()),fitted.perchWorldPosition,'authored grip remains pinned');
+    while(u.length)u.pop()();
+    closeness(group.position,prior,'render pin rolls back position');assert.deepEqual(group.quaternion,priorQ);
+  }
+}
+console.log('same-frame neck follow, no positional blend and rollback passed');

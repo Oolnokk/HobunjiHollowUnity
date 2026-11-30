@@ -10,6 +10,7 @@ const source = fs.readFileSync(path.join(__dirname, '../docs/js/action-arc-ui.js
 function makeHarness(initialBurden, initialTool = 'adventuring') {
   const elements = []; // Records DOM slots in rendered order for assertions.
   const selectedTools = []; // Detects accidental tool switches while browsing the burden.
+  const instrumentStarts = []; // Records the mode and whether the selector was closed before opening music.
   let burden = initialBurden; // Simulates the burden being picked up or removed between openings.
   let activeTool = initialTool; // Supplies the production selector's currently held tool.
   let takeCount = 0; // Counts actual take-from-back commits.
@@ -48,6 +49,7 @@ function makeHarness(initialBurden, initialTool = 'adventuring') {
     },
     Spyglass: { endAim() {}, stow() {} },
     AdventuringTools: { entries() { return []; } },
+    MusicMinigame: { beginPlayerSession(options) { instrumentStarts.push({mode:options.initialMode,menuOpen:window._desktopSelectionArc.entryMenuOpen()}); return true; } },
   }; // One shared namespace for the real selector and burden runtime contract.
   const toolBtn = { style: {}, addEventListener() {} }; // Listener registration is enough for the menu API.
   const equipmentSlots = { shovel: 'shovel', hoe: 'hoe', weapon: 'sword' }; // Ordinary tool positions must stay unchanged.
@@ -88,6 +90,7 @@ function makeHarness(initialBurden, initialTool = 'adventuring') {
     entryMenuOpen() { return window._desktopSelectionArc.entryMenuOpen(); },
     commit() { window._desktopSelectionArc.commit(); },
     selectedTools,
+    instrumentStarts,
     takeCount: () => takeCount,
     menuOpen: () => window._desktopSelectionArc.toolMenuOpen(),
     setBurden(next) { burden = next; },
@@ -138,9 +141,17 @@ gateway.open();
 gateway.movePointerTo('Adventuring Tools');
 gateway.commit();
 assert.equal(gateway.entryMenuOpen(), true, 'the gateway remains usable beside the burden');
-assert.deepEqual(gateway.labels(), ['Back to Tools'], 'the gateway exposes its return entry');
+assert.deepEqual(gateway.labels(), ['Back to Tools', 'Play instrument'], 'the gateway exposes its return entry and the instrument action');
 gateway.commit();
 assert.equal(gateway.menuOpen(), true, 'returning through the gateway reopens the tool arch');
 assert.deepEqual(gateway.labels(), ['Adventuring Tools', 'Shattercask', 'Shovel', 'Hoe', 'Weapon'],
   'returning from the sub-arch preserves the burden position');
+gateway.movePointerTo('Adventuring Tools');
+gateway.commit();
+gateway.movePointerTo('Play instrument');
+assert.deepEqual(gateway.instrumentStarts, [], 'highlighting does not start an instrument session');
+gateway.commit();
+assert.deepEqual(gateway.instrumentStarts, [{mode:'puzzle',menuOpen:false}], 'committing opens Puzzle after removing the arch');
+assert.deepEqual(gateway.selectedTools, [], 'instrument selection does not equip or remember a synthetic tool');
+assert.equal(gateway.entryMenuOpen(), false);
 console.log('Tool arch back-burden ordering and selection regression passed.');

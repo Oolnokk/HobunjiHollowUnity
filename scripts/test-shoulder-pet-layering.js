@@ -18,8 +18,6 @@ assert.match(game, /function updatePetLayering\(active, pet\)[\s\S]*?HeldObjectR
   'gameplay delegates player/pet visual decisions to the shared compositor');
 assert.doesNotMatch(game, /function _setLayerDepthWrite\(/, 'gameplay no longer writes shoulder-pet depth independently');
 assert.doesNotMatch(game, /function _setPlayerBodyRenderOrder\(/, 'gameplay no longer reorders shoulder-pet portraits independently');
-assert.match(render, /if \(baseWorldPass\) \{[^}]*syncShoulderPetLayering\(camera\)/,
-  'the compositor restores its shared policy immediately before a real world draw');
 assert.match(render, /const needsOwnerMask = held\.some\(isPortraitMaskedGear\)/,
   'held owners still receive front-art masks in scenes with no nearby ground/water');
 assert.match(render, /frontPortraitMaskReason: lastFrontPortraitMaskReason/,
@@ -49,7 +47,7 @@ const view = frontView => ({ getWorldPosition(point) { point.z = frontView ? 5 :
 const api = new Function('window', 'THREE', 'forEachMaterial', 'xrayRule', 'isFrontPortraitMesh',
   'hasLayer', 'frontPortraitRegistry', 'FRONT_PORTRAIT_MASK_LAYER', 'actorXrayEnabled',
   render.slice(start, end) +
-  '\nreturn { setShoulderPetLayering, syncShoulderPetLayering, compareShoulderPetDrawFaces, shoulderPetDrawFace, orders: SHOULDER_PET_RENDER_ORDERS, get state() { return lastShoulderPetDecision; } };')(
+  '\nreturn { setShoulderPetLayering, syncShoulderPetLayering, pairedShoulderDepthSources, releaseShoulderColorState, compareShoulderPetDrawFaces, shoulderPetDrawFace, orders: SHOULDER_PET_RENDER_ORDERS, get state() { return lastShoulderPetDecision; } };')(
     windowStub, three,
     (material, fn) => { for (const entry of Array.isArray(material) ? material : [material]) if (entry) fn(entry); },
     key => key === 'shoulderPet.presentation' ? mode : null,
@@ -66,10 +64,11 @@ const front = makeMesh('player_avatar_front_plane');
 front.matrixWorld = {}; // Identity in this camera-side fixture.
 front.updateWorldMatrix = () => {};
 const back = makeMesh('player_avatar_back_plane');
+back.renderOrder=api.orders.back; // Actual normal owner rear priority.
 const ownerHatFront = makeMesh('player_avatar_front_hat_xray_plane'); // Tests real auxiliary front portrait depth participation.
 const ownerHatBack = makeMesh('player_avatar_back_hat_xray_plane'); // Tests rear hat overlay parity independently.
 const unrelatedTransparent = makeMesh('ambient_transparent_effect'); // Unrelated item catches render-list cycles that pairwise tests miss.
-const ownerRoot = { children: [front, back, ownerHatFront, ownerHatBack] }; // Fake player's bounded portrait assembly.
+const ownerRoot = { isGroup:true,renderOrder:0,children: [front, back, ownerHatFront, ownerHatBack] }; // Fake player's bounded portrait assembly.
 for (const mesh of ownerRoot.children) mesh.parent = ownerRoot;
 ownerHatFront.renderOrder = 12; // Deliberately later than the foreground pet: the pair sort must still win.
 ownerHatBack.renderOrder = 12;
@@ -175,9 +174,11 @@ testFacing(true);
 // Exercise the common skinned owner, where one mesh has two material-group
 // render items. The compositor must classify by each group's real material.
 const sharedSkinnedOwner = makeMesh('player_avatar_skinned_plane');
+sharedSkinnedOwner.parent=ownerRoot;ownerRoot.children.push(sharedSkinnedOwner); // Actual skinned portrait shares the same owner assembly.
 // Material groups keep their face identity even if a live rebuild leaves names blank.
 const skinnedFrontMaterial = {depthWrite:true};
 const skinnedBackMaterial = {depthWrite:true};
+sharedSkinnedOwner.material=[skinnedFrontMaterial,skinnedBackMaterial];
 activeOwner.frontMesh = sharedSkinnedOwner;
 activeOwner.backMesh = sharedSkinnedOwner;
 api.setShoulderPetLayering(pet,sharedSkinnedOwner,sharedSkinnedOwner,skinnedFrontMaterial,skinnedBackMaterial);
@@ -206,13 +207,16 @@ const stateRef = { get pet() { return api.state.active ? pet : null; },
 const overrideRank = category => category === 'garment.headwear' ? 8 : 1; // Manual sorter deliberately prefers owner hat over pet front art.
 windowStub.XrayHierarchy = { layerRank: overrideRank };
 let useManual = false;
-const productionSort = new Function('window', 'xrayRule', 'visualLayerFor', 'protectedDrawPhase',
-  'comparePortraitDraws', 'shoulderPetPresentation', 'previouslyPresentedPet', 'shoulderPetDrawFace', 'compareShoulderPetDrawFaces', 'SHOULDER_PET_RENDER_ORDERS',
-  render.slice(faceRankStart, faceRankEnd) + render.slice(sorterStart,sorterEnd) + '\nreturn withVisualSort;')(
+const drawTransactionEnd = render.indexOf('  function rankedHeldOverlayOrder(', rankedSortEnd); // Includes the main draw's scoped material changes.
+const { withVisualSort: productionSort, withPortraitDrawOrder: productionDraw } = new Function('window', 'xrayRule', 'visualLayerFor', 'protectedDrawPhase',
+  'comparePortraitDraws', 'shoulderPetPresentation', 'previouslyPresentedPet', 'shoulderPetDrawFace', 'compareShoulderPetDrawFaces', 'SHOULDER_PET_RENDER_ORDERS', 'forEachMaterial',
+  render.slice(faceRankStart, faceRankEnd) + render.slice(sorterStart,sorterEnd)
+    + render.slice(rankedSortEnd, drawTransactionEnd) + '\nreturn { withVisualSort, withPortraitDrawOrder };')(
   windowStub, key => key === 'layers.manualOrder' && useManual ? 'on' : 'off',
   item => item.object === ownerHatFront ? 'garment.headwear' : 'actor.front',
   () => 0,
-  rankedPortraitCompare, stateRef, pet, api.shoulderPetDrawFace, api.compareShoulderPetDrawFaces, api.orders);
+  rankedPortraitCompare, stateRef, pet, api.shoulderPetDrawFace, api.compareShoulderPetDrawFaces, api.orders,
+  (material, fn) => fn(material));
 const sorterRenderer = {
   sort: null, setTransparentSort(value) { this.sort = value; },
   setOpaqueSort() {},
@@ -380,6 +384,77 @@ for (const inward of [false, true]) for (const manual of [false, true]) {
     }
   });
 }
+// Exercise both layout shapes with live back-stow classification and an unrelated hand-carried load.
+const stowedLoad = makeMesh('stowed_burden'); // Alternately represents ordinary furniture and a baby PNG.
+const babyHand = makeMesh('family_baby_left_hand'); // Modeled parts keep their real depth.
+babyHand.userData.shattercaskKeepsOwnDepth = true;
+babyHand.material.transparent = false;
+babyHand.material.depthTest = true;
+const heldLoad = makeMesh('hand_carried_burden'); // Must retain its original layer while the back is occupied.
+const rearReplacement = makeMesh('shattercask_carrier_rear_only_xray'); // Normal skinned owner's visible rear pass while stowed.
+rearReplacement.userData.shattercaskRearOverlay = true;
+stowedLoad.renderOrder = 2.15;
+heldLoad.renderOrder = 1.4;
+rearReplacement.renderOrder = 2.05;
+windowStub.Shattercasks = {
+  backCarriedInfo: () => ({ kind: stowedLoad.userData.hobunjiFamilyBabyPhysicalCarry ? 'familyBaby' : 'witchBomb' }),
+  isStowedSortMesh: mesh => mesh === stowedLoad || mesh === babyHand,
+  stowedDepthParts: () => stowedLoad.userData.hobunjiFamilyBabyPhysicalCarry ? [babyHand] : [],
+};
+for (const skinned of [false, true]) for (const inward of [false, true]) {
+  pet.__hobunjiShoulderFacingInward = inward;
+  use(pet, true);
+  if (skinned) {
+    activeOwner.frontMesh = sharedSkinnedOwner;
+    activeOwner.backMesh = sharedSkinnedOwner;
+    api.setShoulderPetLayering(pet, sharedSkinnedOwner, sharedSkinnedOwner, skinnedFrontMaterial, skinnedBackMaterial);
+  }
+  const frontItem = { ...drawItem(activeOwner.frontMesh), material: skinned ? skinnedFrontMaterial : front.material }; // The live carrier front.
+  const rearItem = drawItem(skinned ? rearReplacement : back); // The rear material is replaced only for the skinned carrier.
+  const petItems = pet.avatarRef.group.children.map(drawItem); // Check both faces and both split overlays.
+  const actor = { owner: { id: 1 }, depth: 0.3 }; // A nearby NPC activates the actor-depth comparison path.
+  const ranked = {
+    ranks: new Map([[activeOwner.frontMesh, actor], [rearItem.object, actor],
+      [nearbyNpcPortrait, { owner: { id: 2 }, depth: 0.7 }]]),
+    extras: new Map([[stowedLoad, actor], [heldLoad, actor]]),
+  };
+  for (const baby of [false, true]) for (const order of [null, ranked]) for (const manual of [false, true]) {
+    stowedLoad.userData.hobunjiFamilyBabyPhysicalCarry = baby;
+    useManual = manual;
+    productionDraw(sorterRenderer, order, () => {
+      const hand = drawItem(babyHand); // Checks the opaque-to-transparent handoff in the actual base-draw transaction.
+      const load = drawItem(stowedLoad); // The same sorter stage applies to ordinary furniture and babies.
+      const items = [frontItem, load, ...petItems, rearItem, drawItem(ownerHatBack), drawItem(ownerHatFront)];
+      if (baby) {
+        assert.equal(babyHand.material.transparent, true, 'the modeled limb joins the pet sort queue');
+        assert.equal(babyHand.material.depthWrite, true, 'the modeled limb retains depth writing');
+        assert.equal(babyHand.material.depthTest, true, 'the modeled limb retains its world depth test');
+        items.push(hand);
+      }
+      if (order) items.push(drawItem(nearbyNpcPortrait));
+      if (!manual) items.push(drawItem(heldLoad));
+      items.reverse().sort(sorterRenderer.sort);
+      for (const petItem of petItems) {
+        assert.ok(items.indexOf(rearItem) < items.indexOf(petItem), 'the rear portrait stays behind the pet');
+        assert.ok(items.indexOf(petItem) < items.indexOf(load), 'the stowed load paints over every pet card');
+        if (baby) assert.ok(items.indexOf(petItem) < items.indexOf(hand), 'baby limbs also paint over every pet card');
+      }
+      assert.ok(items.indexOf(load) < items.indexOf(frontItem), 'the carrier front still occludes the stowed load');
+      assert.ok(items.indexOf(load) < items.findIndex(item => item.object === ownerHatFront),
+        'the carrier front hat remains in front of the stowed load');
+      if (!manual) assert.ok(items.findIndex(item => item.object === heldLoad) < items.indexOf(load),
+        'the hand-carried load keeps its ordinary sort stage');
+      if (baby) assert.ok(items.indexOf(hand) < items.indexOf(load), 'the baby PNG can depth-test against the limbs');
+    }, true);
+    assert.equal(babyHand.material.transparent, false, 'the later shell and depth passes see the original material');
+  }
+}
+assert.throws(() => productionDraw(sorterRenderer, null, () => {
+  assert.equal(babyHand.material.transparent, true);
+  throw new Error('interrupted stowed baby draw');
+}, true), /interrupted stowed baby draw/);
+assert.equal(babyHand.material.transparent, false, 'an interrupted world draw restores the limb material');
+delete windowStub.Shattercasks;
 use(pet, true); // Restore the original rigid owner for detachment assertions.
 testFacing(true);
 use(pet, false);
@@ -427,4 +502,157 @@ actorXrayEnabled.animals = true;
 api.syncShoulderPetLayering(view(true));
 assert.equal(api.state.active, true, 're-enabling restores layering without detaching the pet');
 
-console.log('Shoulder pet paired front/back occlusion: ok');
+// Gameplay's paired color stack remains active without animal replay.
+actorXrayEnabled.animals=false;
+api.setShoulderPetLayering(pet,front,back,front.material,back.material,{pairedDepth:true});
+assert.equal(front.material.depthWrite,true,'gameplay update does not change depth state before rendering');
+for(const inward of [false,true]){
+  pet.__hobunjiShoulderFacingInward=inward;
+  for(const frontView of [false,true]){
+    api.syncShoulderPetLayering(view(frontView));
+    assert.equal(api.state.mode,'paired-portrait-depth');
+    assert.equal(api.state.pairedOnly,true);
+    assert.equal(actorXrayEnabled.animals,false);
+    assert.equal(front.material.depthWrite,false);
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,false);
+    assert.equal(api.state.frontForeground,inward);
+    assert.equal(api.state.backForeground,!inward);
+    assert.equal(masks.has(pet.avatarRef.frontPlane),false);
+    assert.equal(masks.has(pet.avatarRef.backPlane),false);
+    api.releaseShoulderColorState({pairedDepth:true},true);
+    assert.equal(front.material.depthWrite,true,'ordinary depth restored for later passes');
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
+    assert.equal(pet.avatarRef.splitFront.material.depthWrite,true);
+    assert.equal(api.shoulderPetDrawFace({object:pet.avatarRef.frontPlane}),null,'special sorting is scoped to base-world transaction');
+    assert.equal(pet.avatarRef.group.userData.hobunjiShoulderPetLayering.pairedOnly,true,'mobile diagnostic survives color-state restoration');
+  }
+}
+// A replacement material can appear between the gameplay update and the draw.
+const staleFront=front.material;
+const liveFront={depthWrite:true};front.material=liveFront;
+api.syncShoulderPetLayering(view(true));
+assert.equal(liveFront.depthWrite,false,'current material gets the paired rule');
+assert.equal(staleFront.depthWrite,true,'obsolete material stays untouched');
+const unrelatedHat=makeMesh('player_avatar_front_hat_xray_plane');
+assert.equal(api.shoulderPetDrawFace({object:unrelatedHat,material:unrelatedHat.material}),null,'a foreign actor cannot join the pair just by sharing a mesh name');
+api.releaseShoulderColorState({pairedDepth:true},true);
+assert.equal(liveFront.depthWrite,true);
+// A different Three Group must not override the directional stage, even
+// when the owner is skinned and there is no second ranked NPC.
+ownerRoot.renderOrder=7;
+pet.__hobunjiShoulderFacingInward=true;
+api.syncShoulderPetLayering(view(true));
+for(const manual of [false,true]){
+  useManual=manual;
+  productionSort(sorterRenderer,null,()=>{
+    const ownerItem={...drawItem(front),groupOrder:7};
+    const petItem={...drawItem(pet.avatarRef.frontPlane),groupOrder:-10};
+    assert.ok(sorterRenderer.sort(ownerItem,petItem)<0,'foreground pet follows owner stage across different Three groups');
+  });
+}
+// Mist depth helpers must not be ranked as ordinary actor art or sorted
+// behind the mist because their ancestor Group happens to differ.
+const mistDepth=makeMesh('cloud_forest_player_depth_occluder');
+mistDepth.userData.cloudForestAvatarDepthOccluder=true;mistDepth.renderOrder=889;
+const mistCylinder=makeMesh('cloud_forest_mist_0');mistCylinder.parent={name:'cloud_forest_mist_cylinders'};mistCylinder.renderOrder=890;
+const overlayDraw=makeMesh('late_overlay');overlayDraw.renderOrder=900;
+const sentinel=makeMesh('pose_sentinel');sentinel.renderOrder=-100000;
+const phaseItems=[
+  {...drawItem(sentinel),groupOrder:99,id:101},
+  {...drawItem(front),groupOrder:7,id:102},
+  {...drawItem(pet.avatarRef.frontPlane),groupOrder:-10,id:103},
+  {...drawItem(mistDepth),groupOrder:-100,id:104},
+  {...drawItem(mistCylinder),groupOrder:-200,id:105},
+  {...drawItem(overlayDraw),groupOrder:-300,id:106}
+];
+for(const manual of [false,true])for(const ranked of [false,true]){
+  useManual=manual;
+  const playerRank={owner:{id:17},depth:.3,close:true};
+  // Simulate a late replacement of both base material slots before the
+  // portrait registry catches up; a stored carrier rank remains authoritative.
+  const order=ranked?{ranks:new Map(),extras:new Map(),carrierRank:playerRank}:null;
+  productionSort(sorterRenderer,order,()=>{
+    for(let i=0;i<phaseItems.length;i++){
+      const perm=phaseItems.slice(i).concat(phaseItems.slice(0,i)).reverse();
+      assert.equal(perm.sort(sorterRenderer.sort).map(x=>x.id).join(','),'101,102,103,104,105,106','uniform phase order across manual, ranked and unranked sort paths');
+    }
+  });
+}
+ownerRoot.renderOrder=0;api.releaseShoulderColorState({pairedDepth:true},true);
+// A preview scene or hidden ancestor cannot acquire the gameplay pair.
+const activeScene={isScene:true},foreignScene={isScene:true};
+ownerRoot.parent=activeScene;pet.avatarRef.group.parent=activeScene;
+const overflow=makeMesh('hat_overflow_front_plane');
+overflow.userData.hatOverflowPlane=true;
+const overflowGroup={parent:ownerRoot,children:[overflow]};overflow.parent=overflowGroup;
+ownerRoot.userData={hatOverflowGroup:overflowGroup};
+windowStub.PNGPlaneAvatar={resolveSkinnedPortraitRoot:()=>ownerRoot};
+rearReplacement.parent=ownerRoot;ownerRoot.children.push(rearReplacement);
+const pending=api.pairedShoulderDepthSources(activeScene);
+for(const part of [front,back,ownerHatFront,overflow,rearReplacement,pet.avatarRef.frontPlane,pet.avatarRef.splitFront])
+  assert.ok(pending.includes(part),'exact paired mist source: '+part.name);
+assert.ok(!pending.includes(unrelatedHat));assert.equal(new Set(pending).size,pending.length);
+assert.equal(front.material.depthWrite,true,'mist preflight does not mutate live material');
+assert.equal(api.pairedShoulderDepthSources(foreignScene).length,0);
+api.syncShoulderPetLayering(view(true),foreignScene);
+assert.equal(front.material.depthWrite,true);
+assert.equal(api.state.xrayEnabled,false);
+ownerRoot.visible=false;
+api.syncShoulderPetLayering(view(true),activeScene);
+assert.equal(front.material.depthWrite,true);
+ownerRoot.visible=true;
+api.syncShoulderPetLayering(view(true),activeScene);
+assert.equal(front.material.depthWrite,false);
+api.releaseShoulderColorState({pairedDepth:true},true);
+assert.equal(overflow.material.depthWrite,true);assert.equal(rearReplacement.material.depthWrite,true);
+delete windowStub.PNGPlaneAvatar;delete ownerRoot.userData;ownerRoot.children.pop();delete rearReplacement.parent;
+delete ownerRoot.parent;delete pet.avatarRef.group.parent;
+// Execute the real all-off wrapper with a recording renderer: no extra
+// replay path, and restoration even when the native world render throws.
+const wrapperStart=render.indexOf('  function wrappedRender(scene, camera)');
+const wrapperEnd=render.indexOf('  wrappedRender.__hobunjiHeldRenderOrderWrapped',wrapperStart);
+assert.ok(wrapperStart>=0 && wrapperEnd>wrapperStart);
+let baseDraws=0,otherDraws=0,scans=0,fail=false;
+let pipelinePass = 'main'; // Fullscreen compositing uses the same default layer as the base draw.
+let pairingCalls = 0; // Verify auxiliary draws never enter the pairing transaction.
+const wrapped=new Function('window','internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','scanScene',
+  'syncShoulderPetLayering','renderWithoutActorXray','originalRender','shoulderPetPresentation','previouslyPresentedPet','releaseShoulderColorState',
+  render.slice(wrapperStart,wrapperEnd)+'\nreturn wrappedRender;')(
+  { WorldRenderPipeline: { currentPass: () => pipelinePass } },
+  false,new Set(),(_scene,camera)=>camera.base,true,()=>{scans++;},
+  (camera,scene)=>{
+    pairingCalls++;
+    api.syncShoulderPetLayering(camera,scene===testScene?null:scene);
+  },()=>{
+    baseDraws++;
+    const normalDepth = pipelinePass !== 'main'; // Only the paired color pass temporarily disables material depth writes.
+    assert.equal(front.material.depthWrite,normalDepth);
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,normalDepth);
+    if(fail)throw Error('synthetic base render failure');
+    return 'world';
+  },()=>{
+    otherDraws++;
+    assert.equal(front.material.depthWrite,true);
+    assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
+    return 'depth';
+  },{pairedDepth:true},pet,api.releaseShoulderColorState);
+const testScene={isScene:true};
+const worldCamera={isCamera:true,base:true},depthCamera={isCamera:true,base:false};
+assert.equal(wrapped(testScene,worldCamera),'world');
+assert.equal(front.material.depthWrite,true);
+assert.equal(wrapped(testScene,depthCamera),'depth');
+const mainDecision = api.state; // Last actual world decision must survive the fullscreen painterly stack.
+pipelinePass = 'composite';
+assert.equal(wrapped({isScene:true},worldCamera),'world');
+assert.equal(pairingCalls,1);
+assert.equal(api.state,mainDecision);
+pipelinePass = 'main';
+fail=true;assert.throws(()=>wrapped(testScene,worldCamera),/synthetic base render failure/);
+assert.equal(front.material.depthWrite,true,'failed base draw restores owner');
+assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true,'failed base draw restores pet');
+assert.equal(baseDraws,3);assert.equal(otherDraws,1);assert.equal(scans,3);assert.equal(pairingCalls,2);
+
+api.setShoulderPetLayering(null,front,back,front.material,back.material,{pairedDepth:true});
+assert.equal(front.material.depthWrite,true);
+assert.equal(pet.avatarRef.frontPlane.material.depthWrite,true);
+console.log('Shoulder pet paired front/back occlusion and independent gameplay depth: ok');

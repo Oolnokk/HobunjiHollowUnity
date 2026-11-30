@@ -335,6 +335,7 @@
     vase.emitters=null;
   }
   const backXray=new Map(),heldRenderOrders=new Map();
+  const stowedDepthMeshes=new Set(); // Modeled parts that keep depth even when sorted with the shoulder pet.
   const frontXray=new Map(); // Restores the rigid front PNG draw order when the back slot is emptied.
   const skinnedRearOverlays=new Map(); // One back-only skinned draw per currently held player's neck-rigged portrait.
   const rearHeadwearXray=new Map(); // Separate skinned rear HEAD and its headwear pass were missing from the vessel x-ray.
@@ -386,6 +387,8 @@
         headwearSeen.add(mesh);
         if(!rearHeadwearXray.has(mesh)){
           const materials=(Array.isArray(mesh.material)?mesh.material:[mesh.material]).filter(Boolean);
+          window.PngPlaneOutlineOccluder?.registerDepthMesh?.(mesh); // Rear headwear may disable visible depth writes during stow.
+          window.HobunjiPortraitOutlineParity?.installMeshHook?.(mesh);
           rearHeadwearXray.set(mesh,{order:mesh.renderOrder,materials:materials.map(material=>
             [material,{depthTest:material.depthTest,depthWrite:material.depthWrite}])});
         }
@@ -407,8 +410,11 @@
         rigidSeen.add(mesh);
         const material=Array.isArray(mesh.material)?mesh.material[0]:mesh.material;
         if(!material)return;
-        if(!backXray.has(mesh))backXray.set(mesh,{
-          material,depthTest:material.depthTest,depthWrite:material.depthWrite,order:mesh.renderOrder});
+        if(!backXray.has(mesh)){
+          window.PngPlaneOutlineOccluder?.registerDepthMesh?.(mesh);
+          window.HobunjiPortraitOutlineParity?.installMeshHook?.(mesh); // Idempotent for already registered rigid portraits.
+          backXray.set(mesh,{material,depthTest:material.depthTest,depthWrite:material.depthWrite,order:mesh.renderOrder});
+        }
         mesh.renderOrder=stowed?STOWED_REAR_RENDER_ORDER:CARRIED_REAR_RENDER_ORDER;
         // Keep world depth tests, but never let the rear PNG write depth over
         // a stowed Burden that must render in front of it.
@@ -451,6 +457,9 @@
         overlay.matrixWorld.copy(mesh.matrixWorld); // Follow live body/neck motion, not a frozen pickup pose.
       };
       mesh.parent.add(overlay);
+      // The visible rear-only replacement supplies depth at its actual color-pass pose, not the hidden original rear material.
+      window.PngPlaneOutlineOccluder?.registerDepthMesh?.(overlay);
+      window.HobunjiPortraitOutlineParity?.installMeshHook?.(overlay);
       skinnedRearOverlays.set(mesh,{overlay,backMaterial,wasVisible:backMaterial.visible,order:mesh.renderOrder});
       mesh.renderOrder=stowed?STOWED_FRONT_RENDER_ORDER:mesh.renderOrder;
       backMaterial.visible=false; // Original rear pass must not double-blend under the overlaid rear.
@@ -504,9 +513,12 @@
     // Points/Sprites/particle effects aren't part of the solid furniture pass.
     burden?.group?.traverse?.(node=>{
       if(!node?.isMesh||node.visible===false)return;
-      if(node.userData?.shattercaskKeepsOwnDepth)return; // Opaque 3D parts (a carried baby's kicking hands/feet) occlude correctly with real depth; no PNG sandwich.
       const materials=Array.isArray(node.material)?node.material:[node.material];
-      if(materials.some(material=>material&&material.visible!==false))meshes.add(node);
+      if(!materials.some(material=>material&&material.visible!==false))return;
+      if(node.userData?.shattercaskKeepsOwnDepth){
+        stowedDepthMeshes.add(node); // The compositor can order these parts without taking over their materials.
+        meshes.delete(node);
+      }else meshes.add(node);
     });
     return meshes;
   }
@@ -522,6 +534,7 @@
         }]);
   }
   function setHeldRearXray(cask) {
+    stowedDepthMeshes.clear();
     if(!cask) {
       for(const [mesh,v] of backXray) {
         mesh.renderOrder=v.order;
@@ -561,6 +574,7 @@
           .map(material=>[material,{depthWrite:material.depthWrite,depthTest:material.depthTest,transparent:material.transparent}])
       });
       const snapshot=heldRenderOrders.get(mesh);
+      snapshot.mode=mode; // The portrait sorter reads the live carry mode independently of raw draw order.
       syncCarriedMaterials(mesh,snapshot);
       // 1.5 is reserved for the weapon replay. A stowed Burden instead enters
       // the PNG transparent draw queue so renderOrder can place it between the
@@ -582,7 +596,8 @@
   }
   function carryDeps() { return window.ProceduralHandAttachments?.gameDeps || deps() || {}; }
   // Held and stowed Burdens share the species/gender-adjusted posterior frame.
-  // Stowed geometry follows the live portrait's facing after its body-frame pose is solved.
+  // Ordinary stowed furniture follows the live portrait; family babies remain on the
+  // carrier's body instead, preventing orbiting when the portrait turns independently.
   function backCarryRoot(){
     const composer=window.PlayerBodyTransformComposer; // Authoritative character root, used to locate the live portrait and resolve authored offsets.
     return typeof composer?.getPlayerMesh==='function'?composer.getPlayerMesh():carryDeps()?.playerMesh;
@@ -628,8 +643,8 @@
     for(const part of chain)quaternion.multiply(part.quaternion);
     return quaternion;
   }
-  // Re-parent a solved carry onto the carrier's portrait plane so it follows the portrait's own
-  // facing/deadzone yaw. Shared by the player's back stow and NPC carriers (FamilyBabyBurdens).
+  // Re-parent ordinary stowed furniture onto the player's portrait so it follows the
+  // portrait's own facing/deadzone yaw. Family babies deliberately skip this attachment.
   function mountCarryOnPortrait(group,body,portrait){
     body.updateWorldMatrix?.(true,false);
     portrait.updateWorldMatrix?.(true,false);
@@ -714,20 +729,29 @@
     const isBack=backCarried===vase;
     const body=isBack?backCarryRoot():carryDeps()?.playerMesh;
     if(!body||!vase?.group?.quaternion||!posteriorLocal)return false;
-    const portrait=isBack?backCarryPortrait(body):null; // Stowed-only artwork parent; held retains its original rig parent and pose.
-    if(portrait&&vase.group.parent===portrait)return true; // Preserve independent portrait rotation between animation frames.
-    if(vase.group.parent!==body)body.add(vase.group);
+    const bodyMountedBaby=isBack&&vase.kind==='familyBaby'; // Infant remains on the carrier's posterior, not the separately rotating head/portrait plane.
+    const portrait=isBack&&!bodyMountedBaby?backCarryPortrait(body):null; // Ordinary back-stowed furniture keeps its established portrait-facing behavior.
+    if(portrait&&vase.group.parent===portrait)return true; // Preserve the existing fast path: ordinary furniture never runs the baby-specific posture checks.
     const carryable=vase.data?.carryable||{}; // The back pose uses authored transforms, with an inverted held pose as its fallback.
+    const livePosterior=window.PlayerBodyTransformComposer?.getPosteriorY?.(); // One cheap height read; dynamically standing/sitting babies remain at the real posterior.
+    const liveY=Number.isFinite(livePosterior)?livePosterior:null;
+    const ud=body.userData||{};
+    const speciesId=ud.speciesId||ud.species,gender=ud.gender,modelHeight=ud.portraitModelHeight,handAttachY=ud.handAttachY;
+    const revision=Number(carryable._backCarryRevision)||0; // FamilyBabyCarryPose only advances this when its authored back transform changes.
+    const mounted=vase._backBodyMount; // Cached posterior mount inputs, avoiding expensive per-frame quaternion and species profile solves.
+    if(bodyMountedBaby&&vase.group.parent===body&&mounted?.body===body&&mounted.revision===revision
+      &&mounted.liveY===liveY&&mounted.modelHeight===modelHeight&&mounted.handAttachY===handAttachY
+      &&mounted.speciesId===speciesId&&mounted.gender===gender)return true;
+    if(vase.group.parent!==body)body.add(vase.group);
     // The playerMesh is the actual character/posterior frame. The renderer
     // already applies body yaw and camera deadzone to that whole hierarchy.
     // Never inherit the *generic held-item holder's* extra bottle/tool rotation
     // or its world position: doing so rotates authored Z clearance into a
     // different axis and makes authoring disagree with gameplay.
     carrierPosteriorLocal(posteriorLocal,{
-      speciesId:body.userData?.speciesId||body.userData?.species,gender:body.userData?.gender,
-      modelHeight:body?.userData?.portraitModelHeight,handAttachY:body?.userData?.handAttachY,
-      liveY:window.PlayerBodyTransformComposer?.getPosteriorY?.()}); // Live composer value is authoritative.
+      speciesId,gender,modelHeight,handAttachY,liveY}); // Live composer posterior is authoritative; changing it re-anchors the baby.
     solveCarryMount(vase.group,carryable,isBack,posteriorLocal);
+    vase._backBodyMount=bodyMountedBaby?{body,revision,liveY,modelHeight,handAttachY,speciesId,gender}:null; // Retrieval and avatar changes invalidate the cached body pose.
     if(isBack&&portrait)moveBackBurdenToPortrait(vase,body,portrait);
     const base=aimingThrow?.socketBase;
     if(aimingThrow?.vase===vase&&base){
@@ -745,7 +769,7 @@
   }
   function heldHandTarget(){
     return held?.group?.parent&&held.group.parent===carryDeps()?.playerMesh
-      ?{holder:held.group,mode:'authored-world',handTargets:held.data?.carryable?.handTargets||{}}:null;
+      ?{holder:held.group,mode:'authored-world',handTargets:held.data?.carryable?.handTargets||{},itemKey:held.kind,groundPoseIdle:!aimingThrow&&held.kind!=='familyBaby'}:null; // Static burdens can lift with both grips; the living infant and committed throw own their own pose.
   }
   function updateEmitters(dt,mapId,targetScene){
     const rec=records.get(mapId);
@@ -1044,6 +1068,7 @@
     if(!burden||burden.exploded)return false;
     if(held===burden){held=null;cancelShatterAim();setHeldRearXray(null);if(backCarried)setHeldRearXray(backCarried);prompt();deps()?.refreshActionBar?.();}
     if(backCarried===burden){backCarried=null;setHeldRearXray(null);if(held)setHeldRearXray(held);deps()?.refreshActionBar?.();}
+    if(flight?.vase===burden)flight=null; // Growing/restored infants cannot leave a disposed proxy in the live flight integrator.
     downwardFalls.delete(burden.id);fallingFruits.delete(burden.id);
     const rec=records.get(burden.mapId);
     if(rec?.vases.get(burden.id)===burden)rec.vases.delete(burden.id);
@@ -1271,10 +1296,14 @@
       item:d?.getActiveInventoryItem?.()?.key ?? null,
     };
   }
+  function stowEquipmentForCarry() {
+    if (window.MusicMinigame?.state?.active) window.MusicMinigame.close?.(); // Release instrument grips and the music action lock before claiming both hands.
+    window.ActionArcUI?.stowForCarry?.();
+  }
   function pickUp(cask) {
     if(!cask||cask.exploded||cask.flying||held||cask.mapId!==area())return false;
     // The contextual Tool Select press stows whatever is held automatically.
-    window.ActionArcUI?.stowForCarry?.();
+    stowEquipmentForCarry();
     held=cask;cask.carried=true;
     alignHeldVase(cask);
     setHeldRearXray(cask);
@@ -1315,7 +1344,7 @@
   }
   function takeFromBack(){
     if(held||!backCarried||backCarried.exploded||backCarried.mapId!==area())return false;
-    window.ActionArcUI?.stowForCarry?.();
+    stowEquipmentForCarry();
     const burden=backCarried;
     backCarried=null;held=burden;
     alignHeldVase(burden);
@@ -1450,7 +1479,7 @@
   }
   function retrievePlacedBurden(burden, anchor) {
     if (!burden || burden.exploded || !burden.plinthAttached || burden.group?.parent !== anchor || held || burden.mapId !== area()) return false;
-    window.ActionArcUI?.stowForCarry?.();
+    stowEquipmentForCarry();
     held = burden;
     burden.carried = true;
     burden.plinthAttached = false;
@@ -2253,11 +2282,14 @@
       const damage=Math.max(minimumDamage,blastDamage*(1-.55*dist/radius));
       const effects=options.afflictionBonuses||{bleedingHealth:.24,bruisedHealth:.18,woundedStamina:.22,shatteredStamina:.20};
       const reason=String(options.reason||'Shattercask blast');
-      const opts={tag:options.tag||'blunt',environmental:true,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)};
+      const opts={tag:options.tag||'blunt',environmental:true,killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)}; // Attribution is reward-only; blast combat modifiers stay environmental.
       if(actor===players)d?.damagePlayer?.(damage,x*t,z*t,knockback,opts);
       else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
-      if(Number(options.burningHealth)>0)window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth));
+      if(Number(options.burningHealth)>0){
+        const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth)); // Actual successful buildup, not requested fire strength.
+        window.PlayerDowned?.recordDamageContribution?.(actor,opts,added);
+      }
       const footingLoss=options.footingDamage!==undefined
         ?Math.max(0,Number(options.footingDamage)*(1-dist/radius))
         :Math.max(8,24*(1-dist/radius)); // Preserve Shattercask's original minimum Footing loss unless a new blast explicitly overrides it.
@@ -2399,14 +2431,16 @@
     else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
+    const killCreditAttacker=attribution?.rootId?deps()?.player:attacker?.isCompanion?attacker:null; // Reward ownership of direct blast, chain and fire; flaskmaster remains a separate player-only modifier.
     applyBlast(cask.mapId,x,z,{radius:RADIUS*flaskmasterRadius,damage:DAMAGE*flaskmasterPower,
       minimumDamage:8*flaskmasterPower,footingDamageScale:flaskmasterPower,
+      killCreditAttacker,
       ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26}:{})});
     if(isFlame)window.PersistentGroundFire?.ignite?.({area:cask.mapId,x,z,y:baseHeight(Math.floor(x),Math.floor(z)),
-      radius:2.3,seconds:12,source:'flameShattercask'});
+      radius:2.3,seconds:12,source:'flameShattercask',killCreditAttacker});
     lastBlastAttribution={id:cask.id,cause,rootId:attribution?.rootId||null,origin:attribution?.origin||'unattributed',power:flaskmasterPower,radius:flaskmasterRadius}; // Exposes player-only chain origin in the game's mobile diagnostics.
     const cleared=destroyTerrain(cask.mapId,rec,x,z); // The environmental terrain-clearing radius remains at its unmodified setting.
-    triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution); // A marked-exploded root cannot recursively detonate twice.
+    triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker); // A marked-exploded root cannot recursively detonate twice.
     lastEvent='blast '+cask.id+' via '+cause+', terrain='+cleared;
     window.__farmLog?.('[shattercask] '+lastEvent,'world');
     return true;
@@ -2568,12 +2602,12 @@
   }
   function tick(dt=0) {
     const mapId=area();
-    // The family-baby burden is confined to the settlement. Other carried items keep their original zone rules.
+    // Babies can visit the four wilderness zones; unsupported maps retain the safe basket fallback.
     for(const baby of [held,backCarried]){
       if(baby?.kind==='familyBaby' && baby.mapId!==mapId
           && !window.FamilyBabyBurdens?.isAllowedArea?.(mapId)){
         discardBurden(baby); // onLost returns the real family child safely to their basket.
-        deps()?.showToast?.('The baby must stay near home. You leave them safely in their basket.',false);
+        deps()?.showToast?.('The baby cannot enter this area. You leave them safely in their basket.',false);
       }
     }
     if(held && held.mapId!==mapId){
@@ -2582,7 +2616,14 @@
     }
     if(backCarried&&backCarried.mapId!==mapId)transferBackToArea(mapId);
     if(backCarried)alignHeldVase(backCarried); // Reattach after avatar and area rebuilds.
-    if(flight&&flight.vase.mapId!==mapId){flight.vase.flying=false;flight=null;}
+    if(flight&&flight.vase.mapId!==mapId){
+      const interrupted=flight;flight=null;interrupted.vase.flying=false;
+      if(interrupted.vase.kind==='familyBaby'){
+        // Resolve the infant's original-map landing even when the player crosses a portal mid-throw.
+        interrupted.vase.group.position.copy(interrupted.origin);
+        detonate(interrupted.vase,'throw-area-exit'); // Use the registered impactHandler, not the constructor option name.
+      }
+    }
     updateShatterThrow(dt);
     updateFruitFalls(Math.min(.1,Math.max(0,Number(dt)||0)));
     updateBurdenFalls(dt); // Net/icicle payloads share the same timed tick and live collision helpers as player-thrown Burdens.
@@ -2801,6 +2842,8 @@
     // (otherwise every portrait sorts at order 2 and a stowed Burden at 2.15 paints over the front face).
     // Shared carry pose for non-player carriers (FamilyBabyBurdens.spouseCarry): same math as the player.
     solveCarryMount,carrierPosteriorLocal,mountCarryOnPortrait,
+    isStowedSortMesh:mesh=>stowedDepthMeshes.has(mesh)||heldRenderOrders.get(mesh)?.mode==='stowed',
+    stowedDepthParts:()=>stowedDepthMeshes.values(),
     carrierSortMeshes:()=>[...heldRenderOrders.keys(),...[...skinnedRearOverlays.values()].map(record=>record.overlay),...rearHeadwearXray.keys()],
     registerHangingBurden,registerBurden:registerHangingBurden,createHangingBurden,createHangingShattercask,releaseBurdenDownward,releaseBurdenWithVelocity,detachHeldBurden,refreshBurdenBounds,discardBurden,registerBurdenFactory,registerBurdenImpactHandler,
     getBurden:(id,mapId=area())=>records.get(String(mapId))?.vases.get(String(id))||null,
@@ -2809,7 +2852,7 @@
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Stowed Burdens use the held pose species-adjusted posterior frame before following portrait facing.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.group?.parent===backCarryRoot(),collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Back-stowed infants follow the carrier posterior, not independent portrait yaw; ordinary furniture keeps portrait facing.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
       vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),

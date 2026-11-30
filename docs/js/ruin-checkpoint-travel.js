@@ -29,6 +29,7 @@
     })||new THREE.MeshBasicMaterial({color:0x6a6965}); // Preserve the ruin's carved-stone material.
     const bowl=new THREE.CylinderGeometry(.4,.34,.24,9); // Shared small checkpoint/shaft bowl.
     const foot=new THREE.CylinderGeometry(.25,.36,.59,8); // Shared narrow pedestal, non-colliding.
+    const waterApi=root.RuinWaterBasins,waterBasins=waterApi?.enabled(ruin)?waterApi.createOwner(THREE):null; // Static refill furniture follows this ruin's lifetime.
     const records=new Map(),controls=[],flames=[],lights=[],shaftBraziers=[]; // Session-owned destinations, input controls, particles, and light records.
     const unlockedShaftIds=new Set(); // Saved floor identities; only personally discovered shaft braziers may receive teleports.
     let disposed=false,activeId=null,shaftLit=false; // Existing floor-zero ignition and checkpoint save fields remain compatible.
@@ -55,7 +56,7 @@
         scale:scale*.7,rateScale:.46,...emberColors,
       });
       if(emitter)flames.push(emitter);
-      const light={x:at.x,y:at.y+1,z:at.z,floorY:at.y,floorTolerance:1.2,
+      const light={x:at.x,y:at.y+1,z:at.z,floorY:at.y,floorTolerance:1.2,flameAnchor:anchor,
         radius:kind==='shaft'?8:5,strength:kind==='shaft'?.98:.9,
         color:[240,248,255],active:false}; // Kanthic darkness compositing consumes cached scalar light records.
       lights.push(light);
@@ -76,7 +77,7 @@
       const next=records.get(id);
       if(!next||next.kind!=='small'||disposed)return false;
       if(activeId===id)return false; // Proximity can last many frames, but save writes must not.
-      if(activeId&&activeId!=='shaft')render(records.get(activeId),false);
+      if(activeId&&records.get(activeId)?.kind==='small')render(records.get(activeId),false);
       activeId=id;render(next,true);
       root.RuinInteractionAudio?.igniteTorch?.();
       showToast?.('Checkpoint attuned.',true);
@@ -156,6 +157,29 @@
       const loc=first&&root.RuinV50NativeFloors?.nativeRoom?.(first,record.place);
       if(loc)roomCheckpoint(loc,record.floorY??(plan.floors[record.floor]?.y||0),'native:'+record.floor,record.supportYAt);
     }
+    if(waterBasins){
+      // Checkpoints and existing wing/native challenges are all mounted first.
+      const free=waterApi.reservations(rec.scene,THREE,ruin.controls);
+      const clear=(x,z,y)=>free(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.42,y+.35)
+        &&![...records.values()].some(r=>Math.abs(r.at.y-y)<.8&&Math.hypot(r.at.x-x,r.at.z-z)<1.35);
+      for(const floor of plan.floors)for(const wing of floor.wings||[]){
+        for(const room of wing.rooms||[]){
+          waterBasins.room(group,{bounds:waterApi.roomBounds(room),seed:ruin.seed,id:'wing-'+wing.id+'-'+room.id,
+            supportY:(x,z)=>floorCanStand(x,z,floor.y)?floor.y:null,clear});
+        }
+      }
+      for(const record of ruin.nativeV50Runtime?.records||[]){
+        const rooms=record.meta?.rooms?.length?record.meta.rooms:[...(record.analysis?.stages||[]),record.analysis?.goalRoom].filter(Boolean);
+        for(const native of rooms){
+          const room=root.RuinV50NativeFloors?.nativeRoom?.(native,record.place);if(!room)continue;
+          waterBasins.room(group,{bounds:waterApi.roomBounds(room),seed:ruin.seed,id:'native-'+record.floor+'-'+room.id,
+            supportY:(x,z)=>{
+              const y=record.supportYAt?.(x,z);
+              return Number.isFinite(y)&&floorCanStand(x,z,y)?y:null;
+            },clear});
+        }
+      }
+    }
     function igniteShaft(record){
       if(disposed||!record||unlockedShaftIds.has(record.id))return false;
       unlockedShaftIds.add(record.id);render(record,true); // Every discovered story remains a permanently lit recovery destination.
@@ -232,7 +256,9 @@
         object:record.holder,promptRoot:record.holder,floorY:record.at.y,
         inputAction:'action1',range:1.8,priority:35,touchIcon:'✦',
         label:()=>record.kind==='shaft'?'Tap: checkpoint · Hold: shaft travel':'Hold: return to shaft',
+        ...(record.doorGated?{available:()=>record.lit&&root.DevRandomRuinSanctum?.isGreatDoorUnlocked?.()===true}:{}),
         onHoldStart:()=>{
+          if(record.doorGated&&(!record.lit||!root.DevRandomRuinSanctum?.isGreatDoorUnlocked?.()))return;
           pressedAt=now();
           if(timer!==null)clearTimeout(timer);
           wheelOpen=false;
@@ -243,7 +269,7 @@
           if(pressedAt===null)return;
           const held=now()-pressedAt;pressedAt=null;
           if(timer!==null){clearTimeout(timer);timer=null;}
-          const valid=!disposed&&!detail?.canceled&&!detail?.cancelled&&closeEnough(player(),record.at,2.1);
+          const valid=!disposed&&!detail?.canceled&&!detail?.cancelled&&(!record.doorGated||record.lit&&root.DevRandomRuinSanctum?.isGreatDoorUnlocked?.())&&closeEnough(player(),record.at,2.1);
           if(wheelOpen){
             wheelOpen=false;activeTravelWheel=null;
             travelPointerCleanup?.();travelPointerCleanup=null;
@@ -274,6 +300,44 @@
         label:'Return to shaft / entrance',onPress:()=>{if(origin.lit?.())toShaft(true);}};
       ruin.controls.push(control);controls.push(control);
     }
+    let deferredDoorCheckpoint=false; // Restored before the sanctum composer builds its door.
+    function registerDoorCheckpoint(site,width){
+      if(disposed||records.has('sanctum-door')||!site?.shaft)return false;
+      const n=site.normal,t=site.tangent,y=Number(site.floorY);
+      if(!n||!t||!Number.isFinite(y))return false;
+      const free=waterBasins?waterApi.reservations(rec.scene,THREE,ruin.controls):null;
+      const choices=[];
+      for(const sign of [1,-1]){
+        const x=site.x+t.x*sign*(width/2+.8),z=site.z+t.z*sign*(width/2+.8);
+        const at=point(x+n.x*1.35,z+n.z*1.35,y);
+        if(!floorCanStand(at.x,at.z,y))continue;
+        const basinAt=waterBasins?waterApi.oppositeDoorPoint(site,width,sign,(x,z,y)=>waterApi.supportedFootprint(x,z,y,(px,pz)=>floorCanStand(px,pz,y)?y:null)&&free(x,z,y)&&waterBasins.clear(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.42,y+.35)):null;
+        choices.push({x,z,at,basinAt}); // Evaluate both sides before committing the wall fixture.
+      }
+      if(waterBasins)choices.sort((a,b)=>Number(!!b.basinAt)-Number(!!a.basinAt));
+      for(const {x,z,at,basinAt} of choices){
+        const record=fixture('sanctum-door','small',at,.65);
+        if(!record)return false;
+        record.doorGated=true;
+        record.holder.position.set(x+n.x*.25,y+.45,z+n.z*.25); // Wall-side dish, with safe gallery respawn point separate from the mount.
+        record.holder.children[0].visible=false; // No standing pedestal on the wall.
+        const bracket=new THREE.Mesh(foot,stone);bracket.scale.set(.45,.35,.45);bracket.rotation.x=Math.PI/2;bracket.position.set(-n.x*.20,.10,-n.z*.20);bracket.rotation.z=n.x?Math.PI/2:0;record.holder.add(bracket); // Reuse the shared stone geometry for a wall support.
+        record.light.x=record.holder.position.x;record.light.z=record.holder.position.z;
+        if(basinAt)waterBasins.add(group,basinAt,'sanctum-door'); // Keep the real checkpoint and refill source opposite one another.
+        holdAction(record,null,()=>toShaft(false));
+        restoreDeferredDoorCheckpoint();
+        return true;
+      }
+      return false;
+    }
+    function restoreDeferredDoorCheckpoint(){
+      const record=records.get('sanctum-door');
+      if(!deferredDoorCheckpoint||!record||!root.DevRandomRuinSanctum?.isGreatDoorUnlocked?.())return false;
+      deferredDoorCheckpoint=false;
+      if(records.get(activeId)?.kind==='small')render(records.get(activeId),false);
+      activeId=record.id;render(record,true);
+      return true; // Previously attuned door is restored only after its actual unlock state is live.
+    }
     function restore(saved){
       if(!snapshotValid(saved,ruin.seed))return false;
       unlockedShaftIds.clear(); // Reroll/save restore must never carry travel access to a different seed.
@@ -284,18 +348,23 @@
       }
       if(saved.shaftLit===true){unlockedShaftIds.add('shaft');render(shaft,true);} // Version-1 worlds predate multi-floor unlocks.
       shaftLit=unlockedShaftIds.has('shaft');
+      if(records.get(activeId)?.kind==='small')render(records.get(activeId),false);
       activeId=null;
       const wanted=typeof saved.activeCheckpoint==='string'?saved.activeCheckpoint:null;
+      deferredDoorCheckpoint=wanted==='sanctum-door';
       if(records.get(wanted)?.kind==='shaft'&&unlockedShaftIds.has(wanted))activeId=wanted;
-      else if(records.get(wanted)?.kind==='small'){
+      else if(records.get(wanted)?.kind==='small'&&!deferredDoorCheckpoint){
         activeId=wanted;render(records.get(wanted),true);
       }else if(shaftLit)activeId='shaft';
       else activeId=shaftBraziers.find(record=>unlockedShaftIds.has(record.id))?.id||null;
+      restoreDeferredDoorCheckpoint();
       return true;
     }
     function tick(dt=0){
       if(disposed)return;
+      restoreDeferredDoorCheckpoint();
       const p=player();if(!p)return;
+      waterBasins?.visibility(p.y); // Same upper-story visibility gate as existing checkpoint props.
       for(const record of records.values()){
         const visible=record.at.y<=p.y+.8; // Match wing meshes: never render an upper-floor checkpoint through the floor below.
         if(record.holder.visible!==visible)record.holder.visible=visible;
@@ -306,6 +375,7 @@
         activeTravelWheel=null;travelPointerCleanup?.();travelPointerCleanup=null; // Backdrop cancel or Dodge must not strand the held input owner.
       }
       for(const record of records.values())if(record.kind==='small'
+        &&(!record.doorGated||root.DevRandomRuinSanctum?.isGreatDoorUnlocked?.())
         &&closeEnough(p,record.at,1.55)){becomeCheckpoint(record.id);break;}
       const t=now(); // One shared particle-update cadence; the caller need not supply a frame delta.
       if(t-lastBlink>80){const step=Math.min(.05,Math.max(0,Number(dt)||((t-lastBlink)/1000)));lastBlink=t;for(const f of flames)f.update?.(step);} 
@@ -329,14 +399,16 @@
       for(const c of controls){const index=ruin.controls.indexOf(c);if(index>=0)ruin.controls.splice(index,1);}
       for(const f of flames)f.dispose?.();
       for(const source of ignitionSources)source.holder.parent?.remove(source.holder); // Platform props have parents outside the checkpoint group's render tree.
+      waterBasins?.dispose();
       bowl.dispose();foot.dispose();stone.dispose?.();
       group.parent?.remove(group);
     }
-    const owner={tick,dispose,restore,serializeProgress,activeRespawnPoint,isActive:()=>!disposed&&root.DevRandomRuin?.getRuntimeContext?.()?.scene===rec.scene,lightSources:()=>lights,
+    const owner={tick,dispose,restore,serializeProgress,activeRespawnPoint,registerDoorCheckpoint,isActive:()=>!disposed&&root.DevRandomRuin?.getRuntimeContext?.()?.scene===rec.scene,lightSources:()=>lights,
       litSourceObjects:()=>disposed?[]:[...records.values()].filter(record=>record.lit).map(record=>record.holder), // Reuse the actual live furniture geometry instead of 2D tile lookups.
       getState:()=>({shaftLit,activeCheckpoint:activeId,
        shaftTravel:{wheelOpen:!!activeTravelWheel,unlocked:[...unlockedShaftIds],
          floors:shaftBraziers.map(r=>({id:r.id,floor:r.story+1,unlocked:unlockedShaftIds.has(r.id),x:r.at.x,z:r.at.z,y:r.at.y}))},
+       waterBasins:waterBasins?.snapshot()||[],
        ignitionSources:ignitionSources.map(r=>({id:r.id,x:r.at.x,z:r.at.z,y:r.at.y})),
        shaftIgnitionAvailable:false,shaftTorchFireAvailable:ignitionSources.length>0,checkpoints:[...records.values()].filter(r=>r.kind!=='source').map(r=>({id:r.id,lit:r.lit,x:r.at.x,z:r.at.z,y:r.at.y}))})};
     liveOwner=owner;
@@ -344,6 +416,7 @@
   }
   return Object.freeze({mount,closeEnough,snapshotValid,HOLD_MS,
     isActive:()=>liveOwner?.isActive?.()===true,activeRespawnPoint:()=>liveOwner?.isActive?.()?liveOwner.activeRespawnPoint():null,
+    registerDoorCheckpoint:(site,width)=>liveOwner?.registerDoorCheckpoint(site,width)??false,
     lightSources:()=>liveOwner?.lightSources?.()||[],
     litSourceObjects:()=>liveOwner?.isActive?.()?liveOwner.litSourceObjects():[]});
 });

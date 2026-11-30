@@ -1,0 +1,36 @@
+'use strict';
+const assert=require('node:assert/strict'),B=require('../docs/js/ruin-water-basins.js');
+assert(B.enabled({theme:'hronal'}));assert(!B.enabled({theme:'kanthic'}));assert(!B.enabled({theme:'hronal',hachutu:true}));
+const bounds={minX:0,maxX:8,minZ:0,maxZ:8},seed=731,id='room-1';
+const opts={bounds,seed,id,force:true,supportY:()=>3};
+const corners=B.cornerCandidates(bounds,seed,id);assert.equal(corners.length,12);
+assert.deepEqual(B.selectRoomPoint(opts),{...corners[0],y:3});
+const blocked=new Set(corners.slice(0,4).map(p=>p.x+','+p.z));
+assert.deepEqual(B.selectRoomPoint({...opts,clear:(x,z)=>!blocked.has(x+','+z)}),{...corners[4],y:3},'occupied corners move to a wall tile');
+assert.equal(B.selectRoomPoint({...opts,clear:()=>false}),null,'never overwrite reserved furniture');
+assert.equal(B.selectRoomPoint({...opts,supportY:()=>null}),null,'never spawn over a pit');
+assert(!B.supportedFootprint(.5,.5,0,(x,z)=>x<.4?null:0),'center support alone cannot place a bowl over a ledge');
+assert(!B.supportedFootprint(.5,.5,0,(x,z)=>x<.4?1:0),'uneven support cannot hold a bowl flat');
+assert.deepEqual(B.selectRoomPoint({...opts,supportY:(x,z)=>x===corners[0].x&&z===corners[0].z?null:7}),{...corners[1],y:7});
+let count=0;for(let i=0;i<100;i++)if(B.selectRoomPoint({...opts,id:'room'+i,force:false}))count++;
+assert(count>40&&count<90,'seeded room density');
+const site={x:10,z:20,floorY:4,normal:{x:0,z:1},tangent:{x:1,z:0}};
+assert.deepEqual(B.oppositeDoorPoint(site,3.2,1,()=>true),{x:7.6,z:21.35,y:4});
+assert.deepEqual(B.oppositeDoorPoint(site,3.2,-1,()=>true),{x:12.4,z:21.35,y:4});
+assert.equal(B.oppositeDoorPoint(site,3.2,1,()=>false),null);
+assert(B.oppositeDoorPoint(site,3.2,1,(x,z)=>x<10&&z>21.5).x<10,'fallback stays on opposite flank');
+// Hidden chests and wafer-thin pressure plates reserve their real world-space footprint.
+function mesh(name,min,max,parent=null){return {name,parent,isMesh:true,matrixWorld:{},visible:false,geometry:{boundingBox:{clone:()=>({min,max,applyMatrix4(){return this;}})}}};}
+const floor=mesh('ruin-floor',{x:0,y:-.1,z:0},{x:8,y:0,z:8},{name:'chest-puzzle'});
+const chest=mesh('closed_chest',{x:1,y:0,z:1},{x:2,y:.6,z:2});
+const plate=mesh('pressure_plate',{x:4,y:0,z:4},{x:5,y:.02,z:5});
+const upstairs=mesh('sarcophagus',{x:6,y:4,z:6},{x:7,y:5,z:7});
+const wall=mesh('wall',{x:-.06,y:0,z:0},{x:.06,y:3,z:8});
+const free=B.reservations({traverse(fn){for(const o of [floor,chest,plate,upstairs,wall])fn(o);}},{Box3:function(){}});
+assert(!free(1.5,1.5,0),'hidden chest keeps its corner');
+assert(!free(4.5,4.5,0),'non-solid puzzle plate keeps its tile');
+assert(free(3,3,0),'supporting floor is not a reserved prop');
+assert(free(.5,.5,0),'ordinary wall thickness does not reject all corner centers');
+assert(free(6.5,6.5,0),'upstairs furniture does not reserve downstairs');
+assert(!free(6.5,6.5,4));
+console.log('PASS Hronal water basin corner priority, occupancy, floor and mirrored door placement');

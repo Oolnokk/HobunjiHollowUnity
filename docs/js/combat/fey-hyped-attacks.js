@@ -242,6 +242,7 @@
     const afflictions = window.CombatAttackEvents?.scaleAfflictions?.(rawAfflictions, afflictionRatio)
       || Object.fromEntries(Object.entries(rawAfflictions || {}).map(([id, amount]) => [id, numeric(amount) * afflictionRatio]));
     const applied = deps.damageCreature(target, damage, numeric(attack.actor.x), numeric(attack.actor.y), knockback, {
+      attacker: attack.actor, // Explicit replay owner for damage and collision attribution.
       abilityId: attack.context.abilityId,
       tag: deps.currentWeaponDamageType?.() || 'sharp',
       heavy: !!attack.context.fullCharge || !!attack.context.comboFinisher,
@@ -253,7 +254,7 @@
     for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
       if (window.EnchantmentSystem?.hasBase?.(id, attack.context.weaponKey)) {
         window.FeyIllusions?.apply?.(id, target, {
-          weaponKey: attack.context.weaponKey, attacker: attack.actor, effectMultiplier: ratio,
+          weaponKey: attack.context.weaponKey, attacker: attack.actor, effectMultiplier: ratio*(window.EnchantmentSystem?.levelMultiplier?.(attack.context.weaponKey,id)||1),
         }); // Secondary illusion buildup and the 10% turning chance both scale by the echo's power.
       }
     }

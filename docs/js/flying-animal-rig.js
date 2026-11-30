@@ -328,6 +328,9 @@
       }
       return changed;
     }
+    const tintedOverlays = [glowFlying,glowPerched,patternFlying,patternPerched,detailFlying,detailPerched].filter(Boolean); // Only masked sprites need camera-side depth correction.
+    const overlayOffsets = tintedOverlays.map(mesh => Math.abs(mesh.position.z)); // Authored separation, stored once per rig.
+    let overlaySide = 1; // Last camera-facing side; no material/geometry rebuild when the camera crosses the card.
     let currentPerchSpline = rig.perchSpline; // Last applied seven-point pose, retained for geometry retessellation on the dev slider.
     function setPerchSpline(authored) {
       currentPerchSpline = authored;
@@ -404,7 +407,7 @@
       return window.PerpRotation.perpClamp(state, 0, perps, radius * DEG).effectiveTarget;
     }
 
-    function update(camera, pose, seconds, carrying = false, blinkShut = false) {
+    function update(camera, pose, seconds, carrying = false, blinkShut = false, footY = 0) {
       const grounded = pose === 'perched' || pose === 'hatchling'; // Hatchlings display perched pixels without the adult's bent pose.
       wings.visible = !grounded;
       flying.visible = !grounded && !carrying;
@@ -428,7 +431,19 @@
       root.worldToLocal(view);
       if (Math.hypot(view.x, view.z) > 1e-6) yaw.rotation.y = correct(yawState, Math.atan2(view.x, view.z), rig.yawDeadzone);
       const depth = view.x * Math.sin(yaw.rotation.y) + view.z * Math.cos(yaw.rotation.y); // Camera Z after applying yaw.
-      pitch.rotation.x = pose === 'perched' ? 0 : correct(pitchState, Math.atan2(-view.y, depth), rig.pitchDeadzone); // Hatchling camera orientation matches flight.
+      const pitchAngle = pose === 'perched' ? 0 : correct(pitchState, Math.atan2(-view.y, depth), rig.pitchDeadzone); // Hatchlings retain their camera tilt.
+      pitch.rotation.x = pitchAngle;
+      if (tintedOverlays.length) {
+        const facingDepth = depth * Math.cos(pitchAngle) - view.y * Math.sin(pitchAngle); // Camera Z in the final pitched card's local coordinates.
+        const side = Math.abs(facingDepth) > 1e-6 ? Math.sign(facingDepth) : overlaySide;
+        if (side !== overlaySide) {
+          overlaySide = side;
+          for (let i=0;i<tintedOverlays.length;i++) tintedOverlays[i].position.z = overlayOffsets[i]*side;
+        }
+      } // Keep the same eye/fur/detail layer order on either face of a double-sided card.
+      const pivotY = pose === 'hatchling' ? footY : 0; // Counter the movement caused by rotating the opaque foot edge about the sprite center.
+      pitch.position.y = pivotY ? pivotY * (1 - Math.cos(pitchAngle)) : 0;
+      pitch.position.z = pivotY ? -pivotY * Math.sin(pitchAngle) : 0;
       const angle = flapAngle(rig, pose, seconds); // Mirrored stroke about the two fore-aft axes.
       bones[0].rotation.x = angle;
       bones[1].rotation.x = -angle;
@@ -458,6 +473,7 @@
     }
 
     return { root, update, dispose, pitch, yaw, setPerchSpline, refreshPerchedDensity, setPalette, perched,
+      flapHz: rig.flapHz, // Runtime wingflap footsteps follow the same authored cycle as this wing pose.
       bodyMaterials: { flying: flying.material, perched: perched.material, wings: wings.material } }; // Live genotype recolors can replace the exact existing pose maps without disturbing the shared gripping mesh.
   }
 

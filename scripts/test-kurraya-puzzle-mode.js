@@ -44,7 +44,8 @@ const puzzle=fs.readFileSync('docs/assets/minigames/kurraya-puzzle.html','utf8')
 const lab=fs.readFileSync('docs/tools/kurraya-music-lab/index.html','utf8'); // Existing music tool hub workspace.
 const instrument=fs.readFileSync('docs/js/kurraya-instrument.js','utf8'); // Minimal legacy presentation owner.
 const index=fs.readFileSync('docs/index.html','utf8'); // Game script load order.
-assert.match(host,/switchInstrumentMode\('puzzle'\)/,'the default instrument mode is puzzle');
+assert.match(host,/const initialMode = !proposedEcho && options\?\.initialMode === 'performance' \? 'performance' : 'puzzle'/,'unspecified sessions and echoes default to puzzle');
+assert.match(host,/switchInstrumentMode\(initialMode\)/,'the requested initial mode is applied directly');
 assert.match(host,/PUZZLE_MINIGAME_SRC/);
 assert.match(host,/startPuzzleInputs\(\)/,'puzzle uses shared controller input');
 assert.match(host,/if \(event\.code === 'Escape'\)/,'Escape exits the puzzle');

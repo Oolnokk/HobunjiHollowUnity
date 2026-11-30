@@ -41,7 +41,11 @@ assert.match(author, /ore-rock-textures\.js\?v=[A-Za-z0-9_-]+/, 'author page mus
 const liveCacheVersion = environmentBootstrap.match(/western-slope-mountain-backdrops\.js\?v=([A-Za-z0-9_-]+)/)?.[1]; // Game and author must load the same cache-busted renderer.
 const authorCacheVersion = author.match(/western-slope-mountain-backdrops\.js\?v=([A-Za-z0-9_-]+)/)?.[1];
 assert.equal(liveCacheVersion, authorCacheVersion, 'author preview and game must share the same updated mountain-backdrop module');
-assert.equal(liveCacheVersion, '20261114farCull1', 'new distant-mountain fixes must bypass old mobile browser caches');
+// CI's cache-bust checker enforces token changes; editor/game parity above must survive future revisions.
+const gameIndex = fs.readFileSync('docs/index.html', 'utf8'); // Verify the underlying mine-rock material loader also stays in sync.
+const oreCacheVersion = /ore-rock-textures\.js\?v=([A-Za-z0-9_-]+)/;
+assert.match(gameIndex, oreCacheVersion, 'game must load a versioned shared ore material');
+assert.equal(author.match(oreCacheVersion)?.[1], gameIndex.match(oreCacheVersion)?.[1], 'author and game must use the same mine-rock material revision');
 assert.match(mountainAuthor, /8 decorative mine rocks/, 'author bridge must no longer present the PNG as the live scenery');
 assert.match(mountainAuthor, /mountainPosX/, 'author bridge must retain position controls');
 assert.match(mountainAuthor, /mountainRotY/, 'author bridge must retain rotation controls');
@@ -166,7 +170,7 @@ class LineSegments extends Node3D {
   constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; this.isLineSegments = true; }
 }
 
-const sharedMineMaterial = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, map: { shared: true } });
+const sharedMineMaterial = new MeshBasicMaterial({ color: 0xffffff, map: { shared: true } }); // Mirrors the real OreRockTextures material contract.
 const sharedSnowMaterial = new MeshBasicMaterial({ color: 0xffffff, map: { sharedSnow: true }, depthTest: true, depthWrite: true, fog: true });
 const snowMaterialBindings = new Set(); // Verifies the cap clone remains synchronized without changing the ground material.
 const sourceGeometries = [];
@@ -344,6 +348,7 @@ vm.runInNewContext(source, { window, document: snowDocument, console, Promise, M
   });
 
   const firstMaterial = root.children[0].children[0].children[0].material;
+  assert(firstMaterial instanceof MeshBasicMaterial, 'distant stone retains the shared unlit rock material');
   const skySource = fs.readFileSync('docs/js/sky-dome.js', 'utf8'); // Compare the real sky depth policy with the replacement rock material.
   const skyContext = { window: {}, console };
   vm.runInNewContext(skySource.replace('  installClockHook(); installWeatherHook(); installRainHook();',

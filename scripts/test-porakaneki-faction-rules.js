@@ -17,12 +17,21 @@ let attackOnSight = false;
 let sharedEnemyNearby = false; // Drives the new active-chunk crossfire forgiveness hook.
 let afflictionCalls = 0;
 const hostileObjects = new Set();
+const teamDamage = new WeakSet(); // Models the shared damage-credit authority in this isolated faction fixture.
 const player = { id: 'player', x: 10, y: 20, isPlayer: true };
 const resourceSystem = {
   AFFLICTIONS: { windedStamina: {} },
-  applyDamage(target, amount) {
+  applyDamage(target, amount, opts = {}) {
     const before = Number(target.health) || 0;
     target.health = Math.max(0, before - Math.max(0, Number(amount) || 0));
+    if (target.health < before && !opts.friendlyFire && (!opts.attacker || opts.attacker === player)) {
+      teamDamage.add(target);
+      window.PorakanekiFactionRules?.noteTeamDamage(target);
+    }
+    if (before > 0 && target.health <= 0) {
+      window.PorakanekiFactionRules?.noteCreatureDeath(target);
+      hostileObjects.delete(target); // Real death transition removes the actor synchronously before the next camp poll.
+    }
     return before - target.health;
   },
   addAffliction() { afflictionCalls++; return 1; },
@@ -53,6 +62,7 @@ const window = {
     loadNpcRelationships() {},
   },
   ResourceSystem: resourceSystem,
+  PlayerDowned: { isTeamKill: target => teamDamage.has(target) },
   SkillSystem: skillSystem,
   Combat: {
     deps: combatDeps,
@@ -273,6 +283,59 @@ assert(rules.killedInSelfDefense(provoked) === false, 'a fight the player starte
 assert(rules.killedInSelfDefense({ id: 'wolf' }) === false, 'non-tribe creatures are never classified');
 hostileObjects.delete(provoked);
 
+// A hostile NPC-only death must not penalize the player even in an aggressive camp.
+const npcOnly = hunter('npc-only', 'npc-only-camp');
+npcOnly._porakanekiPlannerControlled = false;
+hostileObjects.add(npcOnly);
+resetFavor();
+rules.syncNow();
+window.Combat.deps.damageCreature(npcOnly, 10, 999, 999, 0, { attacker: { id: 'rival' }, friendlyFire: true });
+assert(relationMap.get('porakaneki_chief').favor === 0, 'unassisted NPC death never changes favor');
+
+// A prior player hit still counts when another source lands the fatal blow.
+const assisted = hunter('assisted', 'assisted-camp');
+hostileObjects.add(assisted);
+rules.syncNow();
+window.Combat.deps.damageCreature(assisted, 1, player.x, player.y, 0, { attacker: player });
+assisted._porakanekiPlannerControlled = false;
+window.Combat.deps.damageCreature(assisted, 100, 999, 999, 0, { attacker: { id: 'rival' }, friendlyFire: true });
+assert(relationMap.get('porakaneki_chief').favor === -3, 'player-initiated assisted death still loses Favor');
+assert(relationMap.get('omgurku_chief').favor === 1, 'assisted death earns rival Favor');
+assert(rules.noteCreatureDeath(assisted) === false, 'repeated death notification is ignored');
+
+// The live point-based API must not clamp or reverse changes at the old limits.
+const exact = [];
+window.DialogueContent.adjustNpcFavor = (id, amount, reason, spillover, skipPositiveMultiplier) => {
+  exact.push({ id, amount, reason, spillover, skipPositiveMultiplier });
+  relationMap.get(id).favor += amount;
+  return amount;
+};
+relationMap.get('porakaneki_chief').favor = -20;
+relationMap.get('omgurku_chief').favor = 42;
+const points = hunter('points', 'points-camp');
+points._porakanekiPlannerControlled = false;
+hostileObjects.add(points);
+teamDamage.add(points);
+points.health = 0;
+hostileObjects.delete(points); // Even a removed actor can still be settled by its death event.
+assert(rules.noteCreatureDeath(points), 'death event does not depend on roster membership');
+assert(relationMap.get('porakaneki_chief').favor === -21, 'negative point balance does not suppress or reverse penalty');
+assert(relationMap.get('omgurku_chief').favor === 43, 'positive point balance does not reverse rival reward');
+assert(exact.every(entry => entry.skipPositiveMultiplier === true && entry.spillover === false), 'configured kill deltas are exact');
+// A real first hit can occur before the 5 Hz camp planner flips the neutral flag.
+const delayed = hunter('delayed', 'delayed-camp');
+hostileObjects.add(delayed);
+rules.syncNow();
+window.PlayerDowned.recordDamageContribution = () => true; // Live pipeline owns aggression; legacy pre-hit tags are disabled.
+window._duringTick = null;
+window.Combat.deps.damageCreature(delayed, 0, player.x, player.y, 0, { attacker: player });
+assert(!rules.debugSnapshot().campAggressionOrigin['delayed-camp'], 'blocked hit cannot start a player fight');
+window.Combat.deps.damageCreature(delayed, 1, player.x, player.y, 0, { attacker: player });
+window.BanditCamps.updateCampBanners(.016);
+assert(rules.debugSnapshot().campAggressionOrigin['delayed-camp'] === 'player', 'neutral planner delay cannot erase first blood');
+delayed._porakanekiPlannerControlled = false;
+window.BanditCamps.updateCampBanners(.2);
+assert(!rules.killedInSelfDefense(delayed), 'later retaliation is not reclassified as self-defense');
 const hooks = rules.debugSnapshot().hooks;
 assert(Object.values(hooks).every(Boolean), `all hooks installed: ${JSON.stringify(hooks)}`);
 

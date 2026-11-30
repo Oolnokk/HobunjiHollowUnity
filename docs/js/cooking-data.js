@@ -59,13 +59,13 @@
     "vigor": "Vigor",
     "speed": "Speed",
     "perception": "Perception",
-    "clarity": "Clarity",
     "combat": "Combat",
     "farming": "Farming",
     "fishing": "Fishing",
     "foraging": "Foraging",
     "cooking": "Cooking",
-    "mining": "Mining"
+    "mining": "Mining",
+    "feySight": "Fey-sight"
   },
   "effectPrefixVariants": {
     "strength": [
@@ -97,12 +97,6 @@
       "Watchful",
       "Sharp-Sensed",
       "Alert"
-    ],
-    "clarity": [
-      "Clear",
-      "Focused",
-      "Lucid",
-      "Bright-Minded"
     ],
     "combat": [
       "Fighter's",
@@ -279,7 +273,7 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Mire",
         "Pale Mushrooms",
@@ -517,7 +511,7 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "quick",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Uumkao’ii",
         "Dew",
@@ -536,7 +530,7 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "quick",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Uumkao’ii",
         "Dew",
@@ -578,6 +572,17 @@
         "Crop"
       ]
     },
+    "feyHeftroot": {
+      "id": "feyHeftroot",
+      "name": "Fey Heftroot",
+      "categories": ["starchVegetable", "vegetable", "crop"],
+      "quality": 2,
+      "baseBoost": 1,
+      "processingTier": "raw",
+      "primaryEffect": "feySight",
+      "tags": ["Root", "Crop", "Fey"],
+      "description": "A heftroot left by a Big Rootledoot. Its Fey-sight lasts until a fey reward is received."
+    },
     "garlink": {
       "id": "garlink",
       "name": "Garlink",
@@ -607,7 +612,7 @@
       "quality": 1,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Aromatic",
         "Crop"
@@ -675,7 +680,7 @@
       "quality": 2,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Berry",
         "White"
@@ -823,7 +828,7 @@
       "quality": 1,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Seed",
         "Berry",
@@ -1050,7 +1055,7 @@
       "quality": 2,
       "baseBoost": 1,
       "processingTier": "medium",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Fruit",
         "Mild",
@@ -1084,7 +1089,7 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "medium",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Fruit",
         "Preserve",
@@ -1847,7 +1852,7 @@
       "quality": 3,
       "baseBoost": 1,
       "processingTier": "raw",
-      "primaryEffect": "clarity",
+      "primaryEffect": "perception",
       "tags": [
         "Imported",
         "Rare",
@@ -2031,15 +2036,14 @@
     {
       "id": "spicyNoodles",
       "name": "Spicy Noodles",
-      "description": "Spicy noodles cooked from flour or uncooked noodle base, with vegetables and spice.",
+      "description": "Basic noodles cooked with vegetables and spice.",
       "baseOutputName": "Spicy Noodles",
       "slots": [
         {
           "id": "noodles",
-          "label": "Noodle Base / Flour",
+          "label": "Basic Noodles",
           "accepts": [
-            "noodleBase",
-            "flour"
+            "noodleBase"
           ],
           "required": true
         },
@@ -2068,15 +2072,14 @@
     {
       "id": "cheesyNoodles",
       "name": "Cheesy Noodles",
-      "description": "Comfort food made from flour or uncooked noodle base with cheese.",
+      "description": "Comfort food made from basic noodles and cheese.",
       "baseOutputName": "Cheesy Noodles",
       "slots": [
         {
           "id": "noodles",
-          "label": "Noodle Base / Flour",
+          "label": "Basic Noodles",
           "accepts": [
-            "noodleBase",
-            "flour"
+            "noodleBase"
           ],
           "required": true
         },
@@ -2339,15 +2342,14 @@
     {
       "id": "fishNoodles",
       "name": "Fish Noodles",
-      "description": "Flour or uncooked noodles, fish or mollusk, and broth make a seafood noodle soup.",
+      "description": "Basic noodles, fish or mollusk, and broth make a seafood noodle soup.",
       "baseOutputName": "Fish Noodles",
       "slots": [
         {
           "id": "noodles",
-          "label": "Noodle Base / Flour",
+          "label": "Basic Noodles",
           "accepts": [
-            "noodleBase",
-            "flour"
+            "noodleBase"
           ],
           "required": true
         },
@@ -2378,15 +2380,14 @@
     {
       "id": "meatNoodles",
       "name": "Meat Noodles",
-      "description": "Flour or uncooked noodles cooked with meat and spice or pungent paste.",
+      "description": "Basic noodles cooked with meat and spice or pungent paste.",
       "baseOutputName": "Meat Noodles",
       "slots": [
         {
           "id": "noodles",
-          "label": "Noodle Base / Flour",
+          "label": "Basic Noodles",
           "accepts": [
-            "noodleBase",
-            "flour"
+            "noodleBase"
           ],
           "required": true
         },

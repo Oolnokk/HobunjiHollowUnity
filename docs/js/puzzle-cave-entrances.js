@@ -18,6 +18,7 @@
   let deps=null; // WildlifeSpawn's existing game adapter, used for authoritative player, layouts and scene transitions.
   let lastArea=null; // Tracks the immediately previous area so returning from a cave can restore its actual elevated balcony support.
   const portalTag='puzzle-cave-cliff-door'; // Consistent debugging and collider identity for each generated entrance.
+  const MAX_PLATE_RADIUS=.46; // One-tile maximum; narrower caps may need a smaller but fully supported slab.
   const DOOR_WALL_CLEARANCE=.22; // The normal-size authored door sits slightly in front of mini-cliff rock, never buried in its surface.
   const hash=value=>{let h=2166136261>>>0;for(const c of String(value)){h^=c.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}return h>>>0;};
   const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
@@ -55,16 +56,22 @@
         const door={x:nearBack.x+normal.x*DOOR_WALL_CLEARANCE,z:nearBack.z+normal.z*DOOR_WALL_CLEARANCE,y:shelf.y}; // Offset toward the open balcony, preserving the same support and collider coordinates.
         const preferred={x:shelf.x+normal.x*Math.min(.68,shelf.depth*.36),
           z:shelf.z+normal.z*Math.min(.68,shelf.depth*.36)};
-        const samples=[]; // Valid footfall points: intersection of supported footprint cells and the irregular mini-cliff cap.
-        for(const tile of shelf.footprint)for(const dx of [0,-.28,.28])for(const dz of [0,-.28,.28]){
-          const x=tile.c+.5+dx,z=tile.r+.5+dz;
-          if(!supports(x,z)||Math.hypot(x-(entry.c+.5),z-(entry.r+.5))<=.65
-            ||Math.hypot(x-door.x,z-door.z)<=.58)continue; // Music plate and entry are physically separate interactions.
-          samples.push({x,z});
-        }
-        if(!samples.length)continue; // Try the next reachable balcony, not an unsupported plate that traps the cave.
-        samples.sort((a,b)=>distance(a,preferred)-distance(b,preferred));
-        const plate={...samples[0],y:shelf.y};
+        const samples=[]; // Valid footfall points and exact rim clearance on the irregular mini-cliff cap.
+        const addSamples=offsets=>{
+          for(const tile of shelf.footprint)for(const dx of offsets)for(const dz of offsets){
+            const x=tile.c+.5+dx,z=tile.r+.5+dz;
+            if(!supports(x,z)||Math.hypot(x-(entry.c+.5),z-(entry.r+.5))<=.65
+              ||Math.hypot(x-door.x,z-door.z)<=.58)continue; // Keep the plate separate from the transition.
+            const clearance=root.CliffRouteNetwork?.shelfClearanceAt?.(shelf,x,z) ?? MAX_PLATE_RADIUS+.02;
+            const radius=Math.min(MAX_PLATE_RADIUS,clearance-.02); // Small physical margin prevents stone from hanging over the cap.
+            if(radius>0)samples.push({x,z,radius});
+          }
+        };
+        addSamples([0,-.28,.28]); // Preserve the existing center preference where the full-size slab fits.
+        if(!samples.some(p=>p.radius===MAX_PLATE_RADIUS))addSamples([0,-.14,.14,-.28,.28,-.42,.42]);
+        if(!samples.length)continue; // Never mount a slab without a supported center.
+        samples.sort((a,b)=>b.radius-a.radius||distance(a,preferred)-distance(b,preferred));
+        const plate={...samples[0],y:shelf.y}; // Retain the entrance, shrinking only if no full-radius location fits.
         taken.add(shelf.id);
         const kind=root.CaveSiteSystem?.exteriorPuzzleKind?.(site)
           || (hash(site.signature+':outdoor-song')%2===0?'timedMelody':'cavePressurePlate'); // Share exterior choice with the cavern generator.
@@ -160,7 +167,7 @@
   function hasPortal(area,denId){
     return !!areas.get(safeArea(area))?.portals?.some(r=>String(r.denId)===String(denId));
   }
-  function isGateLocked(portal){return !portal.solved;} // The single-step plate also locks its stone door until completed.
+  function isGateLocked(portal){return portal.spent||!portal.solved;} // The single-step plate also locks its stone door until completed.
   function frameToShelf(model,portal){
     model.position.set(portal.door.x,portal.door.y,portal.door.z);
     model.rotation.y=Math.atan2(portal.normal.x,portal.normal.z);
@@ -431,7 +438,8 @@
     scene.add(group);portal.visualRoot=group;
     // The plate belongs on the registered cap, not at terrain height underneath.
     {
-      const plate=new THREE.Mesh(new THREE.CylinderGeometry(.46,.46,.09,24),
+      const radius=portal.plate.radius; // The exact same radius drives the mesh, support, artwork and trigger.
+      const plate=new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,.09,24),
         root.ProceduralFurniture?.makePartMaterial?.({
           materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#7a746b',
         })||new THREE.MeshBasicMaterial({color:0x7a746b})); // PNG stone even if the Tankan artwork loader is unavailable.
@@ -442,21 +450,22 @@
       const support=surfaces?.pressurePlateSurface?.(plate,{
         id:portalTag+':plate:'+portal.area+':'+portal.denId,
         scope:portalTag+':'+portal.area,plateArea:portal.area,
+        shelfId:portal.shelf.id, // The live slab and its structural cap share the cliff landing owner.
       });
       if(support){surfaces.registerSurface(support);portal.plateSurfaceId=support.id;}
       portal.plateArt=root.PuzzleCavePlateArt?.decorate?.(THREE,plate,{
-        radius:.46,thickness:.09,
+        radius,thickness:.09,
         toward:{x:portal.door.x-portal.plate.x,z:portal.door.z-portal.plate.z}
       })||null; // Furniture Author carved_smooth stone plus hao'uun in the shared Tankan font.
       portal.plateSignal=root.FurniturePatternSurfaces?.attachStoneSignal?.(plate,{
-        width:.11,height:.11,idleColor:'#a3dcc2',activeColor:'#ffe18a',
+        width:.11*radius/MAX_PLATE_RADIUS,height:.11*radius/MAX_PLATE_RADIUS,idleColor:'#a3dcc2',activeColor:'#ffe18a',
       }); // Small edge rune reports completion without covering the Tankan inscription or recoloring stone.
-      if(portal.plateSignal)portal.plateSignal.glyph.position.x=.31; // Center of the glyph sits safely within the circular plate's outer rim.
+      if(portal.plateSignal)portal.plateSignal.glyph.position.x=.31*radius/MAX_PLATE_RADIUS; // Center of the glyph sits safely within the circular plate's outer rim.
       if(portal.solved)portal.plateSignal?.setActive(true); // Persisted music and simple-plate completions light their rune upon re-entry.
     }
     const furniture=root.AuthoredFurniture;
     Promise.resolve(furniture?.load?.('cliffDoor')).then(data=>{
-      if(!data||portal.disposed||portal.visualRoot!==group||!furniture?.buildGroup)return;
+      if(!data||portal.disposed||portal.spent||portal.visualRoot!==group||!furniture?.buildGroup)return;
       const model=furniture.buildGroup({...data,puzzle:null}); // Locked doors cannot be toggled by ordinary furniture interactions.
       frameToShelf(model,portal);
       group.add(model);portal.doorModel=model;
@@ -465,6 +474,26 @@
       makeGlyphs(portal,group);
       moveSlab(portal);
     }).catch(e=>root.__farmLog?.('[puzzle-cave] cliff door failed: '+e.message,'warn'));
+  }
+  function collapsePortal(portal){
+    if(portal.spent)return;
+    portal.spent=true;portal.solved=true;portal.rise=1;
+    portal.releaseMelodyCamera?.();
+    if(portal.noteHandler)root.removeEventListener?.('hobunji-kurraya-puzzle-note',portal.noteHandler);
+    portal.noteHandler=null;portal.session=null;
+    if(portal.plateMesh)portal.plateMesh.visible=false;
+    if(portal.plateSurfaceId){root.DynamicSurfaces?.remove?.(portal.plateSurfaceId);portal.plateSurfaceId=null;}
+    if(portal.blockerId){root.DynamicSurfaces?.remove?.(portal.blockerId);portal.blockerId=null;} // Spent gates do not retain collision callbacks.
+    if(portal.scoreBoard)portal.scoreBoard.visible=false;
+    if(portal.doorModel)portal.doorModel.visible=false;
+    applyTransitions(portal.area,portal,false);syncTransitionRing(portal,false);
+    const furniture=root.AuthoredFurniture,group=portal.visualRoot;
+    Promise.resolve(furniture?.load?.('ruinEntranceDoorRubble')).then(data=>{
+      if(!data||portal.disposed||portal.visualRoot!==group||!group||!furniture?.buildGroup)return;
+      const model=furniture.buildGroup({...data,puzzle:null}); // Reuse authored rubble at the scale of the small stone door.
+      frameToShelf(model,portal);model.scale.setScalar(.34);
+      group.add(model);portal.doorModel=model;
+    }).catch(e=>root.__farmLog?.('[puzzle-cave] collapsed door art: '+e.message,'warn'));
   }
   function moveSlab(portal){
     if(portal.slab&&portal.slabMotion){
@@ -595,7 +624,7 @@
     areas.set(key,state);
     for(const portal of portals){
       ensureIndependentTransitions(key,portal); // Creates dedicated transitions in both layout and loaded scene without generating a den.
-      const saved=stateFor(portal);portal.solved=!!saved.solved;portal.rise=portal.solved?1:0;
+      const saved=stateFor(portal);portal.solved=!!saved.solved||!!saved.spent;portal.rise=portal.solved?1:0;
       if(portal.requiresSong&&!portal.solved){
         try{attachMusic(portal);}
         catch(error){
@@ -613,6 +642,7 @@
       }
       addPhysicalGate(portal);
       createPresentation(portal,scene);
+      if(saved.spent)collapsePortal(portal);
       concealDenFacade(portal); // Existing den facade is hidden; late-arriving meshes are checked on the runtime clock.
       applyTransitions(key,portal,false); // Default closed until player reaches the actual elevated entry tile.
     }
@@ -620,14 +650,21 @@
   }
   function playerOnPlate(portal,player,px,pz){
     return !!player&&player.onCliffBalcony===portal.shelf.id&&!player.climbing
-      &&Math.hypot(px-portal.plate.x,pz-portal.plate.z)<=.46; // Shared live plate boundary for the rhythm and attacker-readiness signals.
+      &&Math.hypot(px-portal.plate.x,pz-portal.plate.z)<=portal.plate.radius; // Shared live plate boundary for the rhythm and attacker-readiness signals.
   }
   function update(dt,activeArea=null){
     const area=safeArea(activeArea||deps?.getCurrentArea?.());
     const state=areas.get(area);
-    const wasInside=state?.portals.find(p=>p.mapId===lastArea); // Only a return from THIS cave should place the player on its elevated shelf.
+    const previousArea=lastArea;
+    const wasInside=previousArea!==area?state?.portals.find(p=>p.mapId===previousArea):null; // Only area transitions need a return-portal search.
+    // Preserve the observed source area for renewal eligibility. // Only an observed area change from outside this wilderness zone can renew a completed shelf.
     lastArea=area;
     if(!state)return;
+    if(previousArea&&previousArea!==area&&!wasInside&&root.CaveSiteSystem?.profileForMapId?.(previousArea)?.zoneId!==area&&
+      root.ZonePlateauMesa?.rebuildZoneMesaMeshes&&root.CaveSiteSystem?.renewCompletedOutdoorPuzzles?.(area)){
+      if (!root.ZonePlateauMesa.refreshCliffPuzzleRewards?.(area)) root.ZonePlateauMesa.rebuildZoneMesaMeshes(area); // No terrain regeneration on ordinary renewal.
+      return;
+    }
     const player=deps?.player,tile=Number(deps?.TILE)||64;
     if(wasInside&&player&&!player.climbing){
       player.x=(wasInside.entry.c+.5)*tile;player.y=(wasInside.entry.r+.5)*tile;
@@ -635,9 +672,13 @@
       player._cliffBalconyY=wasInside.shelf.y; // Restore the shelf beneath the returned player before sampling its plate.
       player.climbSurfaceY=wasInside.shelf.y; // Same exact elevation owner as the existing cliff climbing movement system.
     }
+    if(previousArea!==area){
+      for(const portal of state.portals)if(!portal.spent&&stateFor(portal).spent)collapsePortal(portal); // Covers death/teleport out of a completed cave followed by return to a cached zone.
+    }
     const px=Number(player?.x)/tile,pz=Number(player?.y)/tile;
     for(const portal of state.portals){
       if(portal.disposed)continue;
+      if(portal.spent)continue; // Collapsed gates do not run puzzle, plate, movement or proximity updates.
       ensureIndependentTransitions(area,portal); // Late scene copies still get their own player-only portal.
       const onShelf=player?.onCliffBalcony===portal.shelf.id && !player?.climbing;
       const down=playerOnPlate(portal,player,px,pz); // Live geometry also drives readying attacks, so no one-frame protected-activity lag.
@@ -701,7 +742,7 @@
   function debugSnapshot(){
     return {areas:[...areas.values()].map(state=>({area:state.area,count:state.portals.length,
       portals:state.portals.map(p=>({mapId:p.mapId,shelfId:p.shelf.id,door:p.door,
-        plate:p.plate,entry:p.entry,locked:isGateLocked(p),solved:p.solved,
+        plate:p.plate,entry:p.entry,locked:isGateLocked(p),solved:p.solved,spent:!!p.spent,
         challengeKind:p.requiresSong?'timedMelody':'cavePressurePlate', // In-game dev diagnostics distinguish the explicit fallback from a missing score.
         progress:p.progress,rewardTier:p.song?.rewardTier||null,modelReady:!!p.doorModel,
         scoreSurface:p.scoreSurface?.kind||null,scoreVisible:!!p.scoreBoard?.visible,

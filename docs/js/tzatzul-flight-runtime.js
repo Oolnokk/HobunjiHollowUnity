@@ -576,8 +576,8 @@
     const damage = Math.max(1, n(bird.def?.attackDamage, 24));
     const opts = { attacker: bird, tag: 'sharp', aerialSwoop: true, impactCollider: 'body' };
     let applied = false;
-    if (target === deps.player && typeof combat?.damagePlayer === 'function') {
-      combat.damagePlayer(damage, bird.x, bird.y, bird._tzNestMother ? 250 : 75, opts); applied = true; // Cave boss blasts the player across the arena; the existing wall knockback path owns any secondary collision.
+    if ((target === deps.player || window.ActorRegistry?.isPlayer(target)) && typeof combat?.damagePlayer === 'function') {
+      if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, bird.x, bird.y, bird._tzNestMother ? 250 : 75, opts); else combat.damagePlayer(damage, bird.x, bird.y, bird._tzNestMother ? 250 : 75, opts); applied = true; // Cave boss blasts the player across the arena; the existing wall knockback path owns any secondary collision.
     } else if (typeof combat?.damageCreature === 'function') {
       combat.damageCreature(target, damage, bird.x, bird.y, 75, opts); applied = true;
     } else if (target !== deps.player && window.WildlifeSpawn?.applyWildlifeSkirmishDamage) {
@@ -695,6 +695,7 @@
     if (!deps?.hostileObjects) return;
     const step = Math.max(0, Math.min(.1, n(dt))); // Mobile tab resume cannot skip several seconds of flight.
     const area = deps.getCurrentArea?.();
+    const stormShelter = !!window.TothalBlizzard?.isShelteringFor?.(area); // Exterior cliff birds shelter in their native cave throughout the storm.
     if (area !== lastArea) {
       nestExit = deps.player && ALLOWED_AREAS.has(area) && window.TzatzulNestInterior?.isNestMap?.(lastArea)
         ? { area, x: deps.player.x, y: deps.player.y } : null; // The native exit already restored the player's walkable exterior position.
@@ -715,9 +716,18 @@
       const state = bird._tzFlight;
       if (!state) continue;
       if (state.phase === 'in-nest') {
+        if (stormShelter) continue; // Suspend the normal 30-minute cave-stay deadline until 06:00.
         const now = clockHours(); // Thirty in-game minutes still elapse during a cave visit or clock skip.
         if (state.nestUntil === null ? (state.nestFallbackS -= step) > 0 : now === null || now < state.nestUntil) continue;
         leaveNest(bird);
+      }
+      if (stormShelter) {
+        state.retreating = true; // Existing return-home completion enters the actual Tzatzul nest rather than restarting a hunt.
+        if (state.captive) releaseCaptive(state.captive, 'fled carrying prey'); // No carried player/NPC teleports into a shelter.
+        if (state.phase === 'perched') enterNest(bird);
+        else if (state.phase === 'return') advance(bird, step);
+        else returnHome(bird);
+        continue;
       }
       const wounded = bird.health <= n(bird.maxHealth, 1) * .3;
       if (wounded && !state.retreating) {
@@ -764,6 +774,7 @@
   }
   window.TzatzulFlightRuntime = Object.freeze({
     init, ensureZone, update, onDayAdvance, debugSnapshot,
+    TERRITORY_TILES, // Audio uses the outdoor hunting extent; Tzatzul are populated per zone, not by player distance.
     hasCaptives: () => captured.size > 0, // Gate the wildlife draw hook without scanning the roster.
     releaseProneCaptive: prey => releaseCaptive(prey, 'knocked prone midair'), // Called only by the shared prone transition; preserves position for physical descent.
     carrierOf: prey => captured.get(prey)?.bird || null, // Direct lookup for player draw placement.
@@ -771,6 +782,7 @@
     owns: bird => !!(actors.has(bird) || window.TzatzulNestEncounter?.owns?.(bird)) && !!bird._tzFlight && bird.health > 0 && !!bird.onPerch && !bird.prone && (!(bird.knockbackT > 0) || (bird._tzFlight.captive && bird.health > n(bird.maxHealth, 1) * .3)), // Indoor mothers share the canonical flight/body owner; no competing ground movement.
     resistsCarryKnockback: bird => !!bird?._tzFlight?.captive && bird.health > n(bird.maxHealth, 1) * .3 && !bird.prone, // Small hits do not drop a carried victim until the bird flees.
     sweptBodyHit, // Nest obstacles use the exact same continuous body sweep as prey contact.
+    flightTargetBox: targetBox, // Trained flyers and boulder impacts share the arena's live target volume.
     flightBodyHalf: hitboxSize, // Nest collision preflight shares the real flying torso box instead of a guessed one.
     returnToRoost: returnHome, // Recovery uses the normal flight path after a genuine perch knock-off.
     beginNestDive: (bird,target) => bird?._tzNestMother === true && swoop(bird,target),

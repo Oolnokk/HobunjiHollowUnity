@@ -44,12 +44,13 @@
   }
 
   // game.js's transitionCreatureToDeath calls this for every non-companion
-  // death. Only the player's (or their companion's) own kills are announced:
-  // an NPC-vs-NPC fight nearby is not something the player did. Porakaneki /
+  // death. Only deaths the player or their companion contributed to are announced:
+  // an untouched NPC-vs-NPC fight nearby is not something the player did. Porakaneki /
   // Omgurku hunters are the setting's "barbarians"; killing one that was
   // already hostile and attacked first is flagged selfDefense.
   function emitCreatureKilled(c) {
     if (!c || c.isCompanion) return false;
+    window.BanditCamps?.recordDeath?.(c); // Actual death, independent of who landed the final blow.
     if (window.PlayerDowned?.isTeamKill && !window.PlayerDowned.isTeamKill(c)) return false;
     const isBarbarian = c.isTribeHunter === true || c.isPorakanekiHunter === true;
     return emit('creature_killed', {

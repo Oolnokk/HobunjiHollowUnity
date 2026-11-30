@@ -35,7 +35,7 @@
       : Number.isFinite(continuous) ? continuous : deps.tileSurfaceYInArea?.(tile, area);
     if (!Number.isFinite(baseY)) return null;
     const groundY = window.HobunjiWalkableElevation?.worldSurfaceTopAt?.(x, z, baseY, area, maxSupportY) ?? baseY; // Ignore raised decks that are still overhead.
-    return window.DynamicSurfaces?.samplePressurePlate?.(area, x, z, groundY, maxSupportY)?.y ?? groundY; // Jump takeoff and landing share the plate's live cap.
+    return window.DynamicSurfaces?.samplePressurePlate?.(area, x, z, groundY, Math.min(maxSupportY, groundY + CONFIG.maxStepUp))?.y ?? groundY; // Only a local step belongs to ordinary ground; elevated plates remain independent dynamic supports.
   }
 
   function coverAtTile(tile, col, row) {
@@ -73,7 +73,9 @@
       kind: window.HobunjiWalkableElevation?.isBalconyAt?.(x, z, floorY, deps.getCurrentArea()) ? 'balcony' : 'ground',
     } : null; // Keep a roof landing supported until the next jump or real fall-off.
     const dynamic = window.DynamicSurfaces?.sampleSupport?.(x, z, { maxY, minY: -Infinity, area: deps.getCurrentArea() });
-    if (dynamic && (!best || dynamic.y > best.y)) best = { y: dynamic.y, kind: 'dynamic', id: dynamic.id };
+    if (dynamic && (!best || dynamic.y > best.y || (dynamic.record?.shelfId && dynamic.y === best.y))) {
+      best = { y: dynamic.y, kind: 'dynamic', id: dynamic.id, shelfId: dynamic.record?.shelfId }; // A cliff plate or cap keeps its shelf identity even when the ground sampler returns the same height.
+    }
     const c0 = Math.floor(x - CONFIG.radius), c1 = Math.floor(x + CONFIG.radius);
     const r0 = Math.floor(z - CONFIG.radius), r1 = Math.floor(z + CONFIG.radius);
     for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
@@ -88,6 +90,8 @@
       if (!touchesCover(obstacle, x, z, -CONFIG.radius * 0.45)) continue;
       if (!best || obstacle.topY > best.y) best = { y: obstacle.topY, kind: obstacle.kind || 'furniture', id: obstacle.key };
     }
+    const landmark = window.AreaFootprintBlockers?.supportAt?.(deps.getCurrentArea(), x, z, maxY); // Same indexed physical footprint used by normal wilderness collision.
+    if (landmark && (!best || landmark.y > best.y)) best = landmark;
     return best;
   }
 
@@ -317,8 +321,11 @@
 
   function movementVector() {
     const input = deps.getMovementInput?.() || { x: 0, y: 0 };
-    const length = Math.hypot(number(input.x, 0), number(input.y, 0));
-    return length > 0.01 ? { x: input.x / length, z: input.y / length, strength: Math.min(1, length) }
+    const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(deps.player) ?? 1; // Match the ordinary locomotion input reversal.
+    const x = number(input.x, 0) * reverse, z = number(input.y, 0) * reverse;
+    const intent = window.ResourceSystem?.movementIntent?.(deps.player, x, z, input.rotationApplied === true) || { x, y: z }; // Shoulder input already contains Demented camera yaw.
+    const length = Math.hypot(intent.x, intent.y);
+    return length > 0.01 ? { x: intent.x / length, z: intent.y / length, strength: Math.min(1, length) }
       : { x: 0, z: 0, strength: 0 };
   }
 
@@ -399,7 +406,12 @@
     const carryZ = (number(state.vz, 0) + number(state.knockbackVZ, 0)) * seconds; // Existing rope momentum and hit impulses share the collision sweep.
     state.knockbackVX = number(state.knockbackVX, 0) * Math.exp(-9 * seconds);
     state.knockbackVZ = number(state.knockbackVZ, 0) * Math.exp(-9 * seconds); // Knockback decays; rope momentum remains untouched.
-    if (!direction.strength && !Math.hypot(carryX, carryZ)) { state.assist = null; return; }
+    const rs = window.ResourceSystem; // Native jump solver still owns elevation, gravity and collision.
+    const mobility = player.prone ? 1 : (rs?.movementMultiplier?.(player, 'walk') ?? 1);
+    const windy = !player.prone && !!rs?.hasWindblown?.(player);
+    const alteredSteering = windy || Math.abs(mobility - 1) > 1e-8 || !!window.FeyIllusions?.movementRotationRad?.(player);
+    if (alteredSteering) state.assist = null; // Fixed-target assistance cannot bypass a live mobility/steering modifier.
+    if (!direction.strength && !Math.hypot(carryX, carryZ) && !windy) { state.assist = null; return; }
     if (!direction.strength) state.assist = null;
     if (direction.strength) state.lastDirection = direction; // Falling beside the approached face can still catch it after movement input is released.
     if (state.assist && direction.strength) {
@@ -415,9 +427,15 @@
       }
     }
     const nativeSpeed = number(deps.getBaseMoveSpeedTiles?.(), speed); // Uses the same unbuffed speed as ordinary movement; fallback serves isolated tests.
-    const travel = (nativeSpeed > 0 ? nativeSpeed : speed) * seconds * direction.strength;
-    const dx = direction.x * travel + carryX, dz = direction.z * travel + carryZ;
+    const reference = (nativeSpeed > 0 ? nativeSpeed : speed) * seconds * mobility; // Tile units, already scaled once.
+    const travel = reference * direction.strength;
+    const motion = windy ? rs.composeMovement(player, direction.x * travel, direction.z * travel, { mode: 'walk', scalarApplied: true, rotationApplied: true, reference, dt: seconds, airborne: state.phase === 'air', voluntary: direction.strength > 0 }) : null;
+    // Rope launch and hit impulses are physical carry, not voluntary steering:
+    // they remain unscaled and never contribute to the wind alignment charge.
+    const dx = (motion?.x ?? direction.x * travel) + carryX, dz = (motion?.y ?? direction.z * travel) + carryZ;
     const segments = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
+    let traveled = 0; // Actual swept distance in tile units, including accepted wall slides.
+    try {
     for (let i = 0; i < segments; i++) {
       const x = player.x / deps.TILE + dx / segments;
       const z = player.y / deps.TILE + dz / segments;
@@ -430,20 +448,25 @@
         const slide = slideMovement(player.x / deps.TILE, player.y / deps.TILE,
           dx / segments, dz / segments, state.feetY); // Preserve tangential input while gravity continues.
         if (!slide) { state.vx = 0; state.vz = 0; break; } // A blocked rope launch cannot keep tunnelling into a wall.
+        traveled += Math.hypot(slide.x - player.x / deps.TILE, slide.z - player.y / deps.TILE);
         player.x = slide.x * deps.TILE; player.y = slide.z * deps.TILE;
         debug.slides++;
         if (state.phase === 'air' && tryAirGrab(state, direction.strength ? direction : state.lastDirection || direction, previousY)) return; // Also catch at the swept slide point, not only before the frame.
         continue;
       }
       if (state.phase === 'air' && state.obstaclePending) {
-        const target = player.prone ? null : findLandingAssist(state, direction); // Prone cannot use assisted ledge hops. // A collider's clearance opens a bounded, swept landing assist.
+        const target = player.prone || alteredSteering ? null : findLandingAssist(state, direction); // Prone cannot use assisted ledge hops. // A collider's clearance opens a bounded, swept landing assist.
         state.obstaclePending = false;
         state.blocked = null;
         if (target) { state.assist = { ...target, remaining: CONFIG.assistSeconds }; debug.assists++; }
       }
+      traveled += Math.hypot(dx, dz) / segments;
       player.x = x * deps.TILE; player.y = z * deps.TILE;
       state.lastX = x; state.lastZ = z;
       if (state.phase === 'air' && tryAirGrab(state, direction.strength ? direction : state.lastDirection || direction, previousY)) return; // Fast rope swings can cross a grip between frame starts; sample each swept movement segment.
+    }
+    } finally {
+      if (motion?.wind) rs.commitMovement?.(player, motion, Math.min(1, traveled / Math.max(1e-8, Math.hypot(dx, dz))));
     }
   }
 
@@ -465,6 +488,13 @@
     if (!blockingReason(tx, tz, top)) { player.x = tx * deps.TILE; player.y = tz * deps.TILE; debug.slides++; }
   }
 
+  function handOffBalcony(player, support) {
+    if (!support.shelfId || player.prone || player.dodging || !window.ClimbSystem?.acceptBalconyLanding?.(support.shelfId, support.y)) return false;
+    reset(player, 'landed on cliff balcony');
+    player.physicalFeetY = support.y; // Keep the exact slab or shelf top across the ownership transfer.
+    return true;
+  }
+
   function land(state, support) {
     const player = deps.player;
     state.feetY = support.y;
@@ -481,6 +511,7 @@
     });
     if (cliffImpact?.lethal) { reset(player, 'lethal prone cliff landing'); return; }
     state.proneFall = false; // A supported roof landing must not charge the impact again on its next tick.
+    if (handOffBalcony(player, support)) return;
     if (support.kind === 'ground') {
       window.DevRandomRuin?.acceptFreeJumpLanding?.(support.y); // Prevent multi-story ruins from charging the same drop a second time.
       reset(player, 'landed on ground');
@@ -547,11 +578,13 @@
           state.feetY + CONFIG.maxStepUp);
         if (after && after.y >= state.feetY - CONFIG.maxStepUp) {
           state.feetY = after.y;
+          if (handOffBalcony(player, after)) return !nativeDodge; // A recovered actor or a landing near the lip can transfer once safely inside the shelf.
           if (after.kind === 'ground') { reset(player, 'walked onto ground'); return !nativeDodge; }
           setElevation(player, state);
           player.vx = 0; player.vy = 0;
           return !nativeDodge; // Do not swallow the game's ordinary dodge update.
         }
+        if (!nativeDodge) remaining = 0; // The supported sweep already consumed this frame's horizontal time; never apply wind twice when stepping off an edge.
       }
       state.phase = 'air';
       state.vy = 0; // Walking off an object begins a normal gravitational fall.
@@ -560,6 +593,7 @@
       const step = Math.min(remaining, CONFIG.stepSeconds);
       remaining -= step;
       const previous = state.feetY;
+      const previousX=player.x/deps.TILE,previousZ=player.y/deps.TILE; // Sweep fatal-plane intersection across bank edges.
       state.vy -= CONFIG.gravity * (Motion?.gravityMultiplier?.() ?? 1) * step; // Future slow-fall never modifies baseline puzzle generation.
       state.feetY += state.vy * step;
       state.elapsed += step;
@@ -570,6 +604,9 @@
         state.safeX = player.x / deps.TILE; state.safeZ = player.y / deps.TILE; // Track the nearest walkable tile passed above during this jump.
       }
       const px = player.x / deps.TILE, pz = player.y / deps.TILE;
+      const ropePuzzles=window.DevRandomRuinSimplePuzzles; // Fatal abyss wins over lower-story supports.
+      if(state.vy<=0&&ropePuzzles?.crossedRopeChainDeathPlane?.(px,pz,previous,state.feetY,previousX,previousZ)&&
+          ropePuzzles.instantRopeChainDeath?.()===true)return true;
       const support = state.vy <= 0
         ? highestSupport(px, pz, previous + CONFIG.landingTolerance)
         : null;
@@ -633,6 +670,21 @@
     start, tick, beginFlight, beginRopeRide, setRopeRidePoint, airControl, receiveKnockback, knockProne,
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
     canOccupyAir: (x, z, feetY) => blockingReason(x, z, feetY) === null,
+    heldPoseGrounded() {
+      const flight=deps?.player?._freeJump;
+      return !!deps?.player&&flight?.phase!=='air'&&flight?.phase!=='rope'&&!(Number(deps.player.heightAboveGround)>0.05);
+    },
+    heldPoseGroundY() {
+      const player=deps?.player; // Physical support, never the cosmetic body sink or weapon transform.
+      if(!player||!(deps.TILE>0))return null;
+      const flight=player._freeJump;
+      const airborne=flight?.phase==='air'||flight?.phase==='rope';
+      const ruin=window.DevRandomRuin?.getPlayerGroundSupportY?.();
+      if(!airborne&&Number.isFinite(ruin))return ruin;
+      const feet=Number.isFinite(player.physicalFeetY)?player.physicalFeetY:(deps.playerMesh||window.PlayerBodyTransformComposer?.getPlayerMesh?.())?.position?.y;
+      if(!Number.isFinite(feet))return null;
+      return groundAt(player.x/deps.TILE,player.y/deps.TILE,feet+CONFIG.landingTolerance);
+    },
     hasJumpableSupportAhead, // Ground steering yields to objects the existing jump solver can actually land on.
     syncExternalFlight: flight => {
       const player = deps?.player;
@@ -644,7 +696,7 @@
     reset: () => reset(deps?.player),
     get debug() {
       const s = deps?.player?._freeJump;
-      return { ...debug, latestChange: 'Free-jump and rope elevation now land on the same physical town/porch/bridge supports as ordinary walking', active: !!s, phase: s?.phase || null, feetY: s?.feetY ?? null,
+      return { ...debug, latestChange: 'Free-jump and raised-support steering share the resource movement compositor; rope carry and gravity remain independent', movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, active: !!s, phase: s?.phase || null, feetY: s?.feetY ?? null,
         heightAboveGround: deps?.player?.heightAboveGround ?? 0,
         vy: s?.vy ?? 0, proneFall: !!s?.proneFall, proneFallStartY: s?.proneFallStartY ?? null,
         knockbackVX: s?.knockbackVX ?? 0, knockbackVZ: s?.knockbackVZ ?? 0,
