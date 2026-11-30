@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const config = JSON.parse(fs.readFileSync('docs/config/combat/attack-values.json', 'utf8')); // Authored base tuning.
 const source = fs.readFileSync('docs/js/combat/combat-flurry.js', 'utf8'); // Execute the production ability.
 const tile = 64; // Test world tile size in pixels.
+let denyLunge = false; // Simulate native aerial refusal without suppressing the attack.
 let time = 0, ability, staggered = false, mastery = 0, modifier = 1, hits = 0, rejected = false; // Controlled clock, registered ability, and runtime modifiers.
 const lunges = [], actions = [], contexts = [], costs = [], visuals = []; // Calls observed at real production dependency boundaries.
 const player = { x: 0, y: 0, angle: 0, lunging: false }; // Native movement owns this flag.
@@ -15,7 +16,7 @@ const deps = {
   currentWeaponKey: () => 'test', currentWeaponDamageType: () => 'sharp',
   weaponAbility: () => ({ damage: 10, rangePx: 128, knockbackPxS: 100 }),
   triggerWeaponSwingVisual(duration, options) { visuals.push({ duration, options }); }, showToast() {}, awardWeaponMasteryXp() {},
-  beginCombatLunge(distance, duration, hop, cone) { assert.equal(player.lunging, false); lunges.push({ distance, duration, hop, cone }); player.lunging = true; },
+  beginCombatLunge(distance, duration, hop, cone) { assert.equal(player.lunging, false); if (denyLunge) return false; lunges.push({ distance, duration, hop, cone }); player.lunging = true; return true; },
   getPlayerMeleeAimPitch: () => 0.25,
   damageCreature(c, damage) { if (rejected) return false; c.health -= damage; return true; },
 };
@@ -154,8 +155,32 @@ assert.equal(heldPreview.reachPx, 128 + tile * 0.75 * 1.5);
 assert.ok(Math.abs(heldPreview.halfConeRad - 30.4 * Math.PI / 180) < 1e-9);
 window.ResourceSystem.movementMultiplier = (_player, mode) => { assert.equal(mode, 'lunge'); return 2; };
 assert.equal(profile('hold1', 'acceleratingFlurry', deps).lungePx, tile * 0.75 * 1.5 * 2);
+window.EnchantmentSystem = { hasBase: () => true, getEnchantmentPowerMultiplier: () => 2, levelMultiplier: () => 1.5, TUNING: { LIVING_GUST_LUNGE_MULTIPLIER: 1.25 } };
+assert.equal(profile('hold1', 'acceleratingFlurry', deps).lungePx, tile * 0.75 * 1.5 * 2 * 1.75);
 ability.onHoldEnd();
 assert.equal(window.Combat.flurryData.getNextLungeMultiplier(), 1);
+actions.at(-1).onComplete();
+player.lunging = false;
+denyLunge = true;
+rejected = false;
+deps.getPlayerMeleeAimPitch = () => 0.25; // Restore the live hit fixture after horizontal HUD projections.
+const beforeDenied = lunges.length; // Denied movement can strike but cannot advance or borrow hit-confirm permission.
+ability.onHoldStart();
+time += 1;
+ability.onHoldUpdate();
+assert.equal(lunges.length, beforeDenied);
+assert.equal(window.Combat.flurryData.getNextLungeMultiplier(), 1);
+assert.equal(window.Combat.flurryDebug.snapshot().lastLungeStarted, false);
+assert.equal(actions.at(-1).data.meleeThreat.lungePx, 0);
+actions.at(-1).onStrike();
+assert.equal(hits, 1, 'denied lunge cannot confirm another lunge serial');
+actions.at(-1).onComplete();
+denyLunge = false;
+time += 1;
+ability.onHoldUpdate();
+assert.equal(lunges.at(-1).distance, tile * 1.5);
+assert.equal(window.Combat.flurryData.getNextLungeMultiplier(), 1.5);
+ability.onHoldEnd();
 window.Combat.applyFlurryConfig({ LUNGE_DISTANCE_GROWTH: 0.5 });
 assert.equal(window.Combat.flurryData.LUNGE_DISTANCE_GROWTH, 1.5);
 console.log('Accelerating Flurry per-strike lunge regression passed');

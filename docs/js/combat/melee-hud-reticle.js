@@ -198,7 +198,13 @@
       rangePx = base.rangePx * (1 + (stats.rangeMul || 0)) * shapeRange;
       const nextLungeMultiplier = flurryData.getNextLungeMultiplier?.() ?? 1; // Read the next held strike's already-computed growth (one when idle).
       const mobility = window.ResourceSystem?.movementMultiplier?.(deps.player, 'lunge') ?? 1; // Preview the same resource-driven travel modifier as the camera lunge.
-      lungePx = deps.TILE * (flurryData.LUNGE_TILE_MUL ?? 0.5) * nextLungeMultiplier * Math.max(0, 1 + (stats.lungeMul || 0)) * mobility;
+      const enchantment = window.EnchantmentSystem; // Read-only ranked Living Gust preview; never spend Footing or consume an attack event.
+      const weaponKey = deps.currentWeaponKey?.();
+      const hasGust = !!enchantment?.hasBase?.('livingGust', weaponKey);
+      const gustPower = hasGust ? (enchantment.getEnchantmentPowerMultiplier?.(weaponKey) ?? 1) * (enchantment.levelMultiplier?.(weaponKey, 'livingGust') ?? 1) : 0;
+      const gustMultiplier = 1 + ((enchantment?.TUNING?.LIVING_GUST_LUNGE_MULTIPLIER ?? 1) - 1) * gustPower;
+      lungePx = deps.TILE * (flurryData.LUNGE_TILE_MUL ?? 0.5) * nextLungeMultiplier * Math.max(0, 1 + (stats.lungeMul || 0)) * mobility * gustMultiplier;
+      if (!Number.isFinite(lungePx)) lungePx = 0;
       halfConeRad = THREE.MathUtils.degToRad((flurryData.HALF_CONE_DEG_BASE ?? 29) + Math.min(flurryData.HALF_CONE_DEG_MAX_GROWTH ?? 22, (flurryData.HALF_CONE_DEG_GROWTH_PER_STRIKE ?? 1.4) * (flurryData.getNextStrikeCount?.() ?? 0))) * shapeRange;
       const pitch = Number(deps.getPlayerMeleeAimPitch?.()) || 0; // Read-only base readiness, never spends Footing by preparing an attack.
       const projection = window.Combat.meleeLungeProfile?.(lungePx, pitch, 0, 1, pitch >= 0 ? 1 : 0, pitch >= 0 ? 1 : 0, pitch >= 0); // Match native camera travel projection.

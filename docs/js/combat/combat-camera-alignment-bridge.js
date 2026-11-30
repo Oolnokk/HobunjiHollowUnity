@@ -32,6 +32,7 @@
   let lastCameraRay = null; // Mobile-readable snapshot of the true centered camera ray handed to ranged-camera-focus.
   let lastLunge = null; // Mobile-readable snapshot of the latest camera-authored lunge direction/profile.
   let lastLungeSweep = null; // Mobile-readable snapshot of the latest swept lunge range-entry correction.
+  let lungeSweepOwner = null; // Serial and area of the native lunge; final-frame sweeping must not follow unrelated movement.
   let lungeSweepAnchor = null; // Previous post-movement player position used only while a combat lunge is active.
   let activePlayerAerial = null; // One player-lunge travel record reused by the normal Combat.update tick; no extra world scan.
   let playerAerialWallImpacts = 0; // Mobile diagnostics for confirmed stalled upward/airborne lunges.
@@ -454,6 +455,7 @@
           };
         }
         lungeSweepAnchor = { x: Number(player.x) || 0, y: Number(player.y) || 0 };
+        lungeSweepOwner = { player, serial: player._lungeSerial, area: liveDeps?.getCurrentArea?.() };
         if ((pitch > 0.03 || player.lungeHopUnits > 0.01) && player.lungeDistancePx > 0) {
           activePlayerAerial = {
             player, x: Number(player.x) || 0, y: Number(player.y) || 0,
@@ -581,25 +583,44 @@
   }
 
 
-  function hostileInsideLungeAt(liveDeps, player, hitTest, sampleX, sampleY) {
-    const collider = lungeColliderAt(liveDeps, player, hitTest, sampleX, sampleY);
-    if (!collider) return false;
-    const currentArea = liveDeps?.getCurrentArea?.();
+  function lungeSweepCandidates(liveDeps, hitTest, start, current) {
+    const tile = Number(liveDeps?.TILE) || 64; // Convert exact rendered Box3 bounds to logical pixels once for the entire movement segment.
+    const range = Math.max(0, Number(hitTest?.rangePx) || 0); // Conservative square enclosing the cone's horizontal projection.
+    const minX = Math.min(start.x, current.x) - range, maxX = Math.max(start.x, current.x) + range;
+    const minY = Math.min(start.y, current.y) - range, maxY = Math.max(start.y, current.y) + range;
+    const area = liveDeps?.getCurrentArea?.();
+    const candidates = []; // Only actors intersecting the expanded sweep bounds can enter a sample's attack volume.
     for (const target of liveDeps?.hostileObjects || []) {
-      if (!target || target.health <= 0 || target.areaId !== currentArea || target._denHidden) continue;
+      if (!target || target.health <= 0 || target.areaId !== area || target._denHidden) continue;
       const box = window.RangedWeapons?.actorHitbox?.(target)?.box;
-      if (finiteBox(box)) {
-        if (colliderIntersectsBox(collider, box)) return true;
+      const exact = finiteBox(box);
+      const x0 = exact ? box.min.x * tile : Number(target.x) || 0;
+      const x1 = exact ? box.max.x * tile : x0;
+      const y0 = exact ? box.min.z * tile : Number(target.y) || 0;
+      const y1 = exact ? box.max.z * tile : y0;
+      if (x1 < minX || x0 > maxX || y1 < minY || y0 > maxY) continue;
+      candidates.push({ box: exact ? box : null, x0, x1, y0, y1 });
+    }
+    return candidates;
+  }
+
+  function hostileInsideLungeAt(liveDeps, player, hitTest, sampleX, sampleY, candidates) {
+    const range = Math.max(0, Number(hitTest?.rangePx) || 0);
+    let collider = null; // Construct the re-rooted volume only for samples near an actual candidate.
+    for (const candidate of candidates) {
+      if (candidate.x1 < sampleX - range || candidate.x0 > sampleX + range ||
+          candidate.y1 < sampleY - range || candidate.y0 > sampleY + range) continue;
+      collider ||= lungeColliderAt(liveDeps, player, hitTest, sampleX, sampleY);
+      if (!collider) return false;
+      if (candidate.box) {
+        if (colliderIntersectsBox(collider, candidate.box)) return true;
         continue;
       }
-      // Same compatibility fallback as combat-core.meleeHit when an actor's
-      // portrait has not mounted yet.
-      const dx = (Number(target.x) || 0) - (Number(sampleX) || 0);
-      const dz = (Number(target.y) || 0) - (Number(sampleY) || 0);
+      const dx = candidate.x0 - sampleX, dz = candidate.y0 - sampleY;
       const distancePx = Math.hypot(dx, dz);
       const pointYaw = Math.atan2(dz, dx);
       const yawDelta = Math.abs(Math.atan2(Math.sin(pointYaw - collider.yaw), Math.cos(pointYaw - collider.yaw)));
-      if (distancePx <= Math.max(0, Number(hitTest?.rangePx) || 0) && yawDelta <= collider.halfConeRad) return true;
+      if (distancePx <= range && yawDelta <= collider.halfConeRad) return true;
     }
     return false;
   }
@@ -640,11 +661,22 @@
 
   function resolveSweptLungeEntry(liveDeps) {
     const player = liveDeps?.player;
-    if (!player?.lunging) {
+    const sameLunge = !!player && lungeSweepOwner?.player === player && lungeSweepOwner.serial === player._lungeSerial &&
+      lungeSweepOwner.area === liveDeps?.getCurrentArea?.();
+    const finishedThisFrame = sameLunge && !!lungeSweepAnchor && !player.lunging && player.lungeT === 0 && !!player.lungeHitTest &&
+      !player.prone && !player.dodging && !(player.knockbackT > 0); // Native movement clears lunging before Combat.update on the last elapsed frame.
+    if (!sameLunge || (!player.lunging && !finishedThisFrame)) {
+      lungeSweepOwner = null;
       lungeSweepAnchor = null;
-      activeLungeReticleTarget = null; // Natural lunge completion releases movement's frozen endpoint without touching the newest attack's strike target.
+      activeLungeReticleTarget = null; // Release only movement's frozen endpoint, not the staged strike target.
       return false;
     }
+    const clearCompletedSweep = () => { // A completed segment is consumed exactly once, even when there is no target.
+      if (!finishedThisFrame) return;
+      lungeSweepOwner = null;
+      lungeSweepAnchor = null;
+      activeLungeReticleTarget = null;
+    };
     const current = { x: Number(player.x) || 0, y: Number(player.y) || 0 };
     const hitTest = player.lungeHitTest;
     if (!hitTest) {
@@ -657,8 +689,11 @@
     const segmentLength = Math.hypot(segmentX, segmentY);
     if (!(segmentLength > EPSILON)) {
       lungeSweepAnchor = current;
+      clearCompletedSweep();
       return false;
     }
+    const candidates = lungeSweepCandidates(liveDeps, hitTest, start, current);
+    if (!candidates.length) { lungeSweepAnchor = current; clearCompletedSweep(); return false; }
 
     // Reuse the movement sweep's quarter-tile spatial resolution, then bisect
     // the first entering interval. This runs only while a combat lunge is
@@ -670,7 +705,7 @@
       const alpha = step / steps;
       const sampleX = start.x + segmentX * alpha;
       const sampleY = start.y + segmentY * alpha;
-      if (!hostileInsideLungeAt(liveDeps, player, hitTest, sampleX, sampleY)) {
+      if (!hostileInsideLungeAt(liveDeps, player, hitTest, sampleX, sampleY, candidates)) {
         previousAlpha = alpha;
         continue;
       }
@@ -681,12 +716,13 @@
         const mid = (low + high) * 0.5;
         const midX = start.x + segmentX * mid;
         const midY = start.y + segmentY * mid;
-        if (hostileInsideLungeAt(liveDeps, player, hitTest, midX, midY)) high = mid;
+        if (hostileInsideLungeAt(liveDeps, player, hitTest, midX, midY, candidates)) high = mid;
         else low = mid;
       }
       player.x = start.x + segmentX * high;
       player.y = start.y + segmentY * high;
-      stopLungeAtCurrentPosition(liveDeps, player);
+      if (finishedThisFrame) { player.lungeHitTest = null; player.lungeDistancePx = 0; } // Do not restart a completed flight or overwrite its landing state.
+      else stopLungeAtCurrentPosition(liveDeps, player);
       lungeSweepAnchor = { x: player.x, y: player.y };
       lungeEarlyStopCount++;
       lastLungeSweep = {
@@ -698,10 +734,12 @@
         cancelRangePx: Number(hitTest?.rangePx) || 0,
         halfConeRad: Number(hitTest?.halfConeRad) || 0,
       };
+      clearCompletedSweep();
       return true;
     }
 
     lungeSweepAnchor = current;
+    clearCompletedSweep();
     return false;
   }
 

@@ -25,7 +25,7 @@
   const GLOW_COLOR = 0xc7a7ff;
 
   let nextLungeMultiplier = 1; // Cached for the next committed strike and the read-only melee HUD.
-  let debugState = { active: false, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, nextLungeMultiplier: 1 }; // Used by mobile-friendly diagnostics.
+  let debugState = { active: false, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1 }; // Used by mobile-friendly diagnostics.
 
   function now() { return performance.now() / 1000; }
   function clamp01(value) { return Math.max(0, Math.min(1, Number(value) || 0)); }
@@ -129,7 +129,8 @@
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
       const damage = Math.round((attackContext.damage ?? baseDamage) * (attackContext.modifiers?.damage || 1));
       const knockbackPxS = (attackContext.knockbackPxS ?? baseKnockbackPxS) * (attackContext.modifiers?.knockback || 1);
-      const lungePx = baseLungePx * (attackContext.modifiers?.lunge ?? 1); // Same shared lunge modifier path as combos.
+      const modifiedLungePx = baseLungePx * (attackContext.modifiers?.lunge ?? 1); // Same shared lunge modifier path as combos.
+      const lungePx = Number.isFinite(modifiedLungePx) ? Math.max(0, modifiedLungePx) : 0; // Never publish non-finite movement or enemy threat budgets.
       const attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
       const dmgType = deps.currentWeaponDamageType();
@@ -151,7 +152,8 @@
       // Use the standard camera-directed, collision-aware attack lunge. At
       // high flurry tempo its travel must finish before the next strike starts.
       const lungeDurationS = attackDurationS; // Travel window for this strike only.
-      if (Number.isFinite(lungePx) && lungePx > 0 && lungeDurationS > 0) deps.beginCombatLunge(lungePx, lungeDurationS, 0, { rangePx, halfConeRad });
+      const lungeStarted = lungePx > 0 && lungeDurationS > 0 && deps.beginCombatLunge(lungePx, lungeDurationS, 0, { rangePx, halfConeRad }) !== false; // Native denial still permits the strike but not distance growth.
+      debugState.lastLungeStarted = lungeStarted;
       debugState.lastRequestedLungePx = lungePx;
       debugState.lastLungeDurationS = lungeDurationS;
 
@@ -204,7 +206,7 @@
           }
           window.EnchantmentSystem?.applyPeripheralGust?.(attackContext, ordinaryHitTargets);
           if (hits > 0) {
-            window.PlayerLunge?.confirmEnemyHit?.(); // Preserve the ordinary aerial follow-up on a real enemy hit.
+            if (lungeStarted) window.PlayerLunge?.confirmEnemyHit?.(); // Only a hit belonging to an accepted lunge may renew its aerial permission.
             deps.showToast(
               `Flurry Strike ${strikeIndex}: hit ${hits > 1 ? hits + ' creatures' : 'the ' + lastName}!`,
               true,
@@ -215,15 +217,15 @@
         data: {
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: strikeAngle,
-            lungePx,
+            lungePx: lungeStarted ? lungePx * (window.ResourceSystem?.movementMultiplier?.(deps.player, 'lunge') ?? 1) : 0, // Denied movement cannot threaten distant enemies.
             source: `Flurry Strike ${strikeIndex}`,
           }),
         },
       });
 
       count += 1;
-      const grownMultiplier = nextLungeMultiplier * LUNGE_DISTANCE_GROWTH; // Advance only after a strike is committed, never on a stalled update.
-      if (Number.isFinite(grownMultiplier)) nextLungeMultiplier = grownMultiplier;
+      const grownMultiplier = nextLungeMultiplier * LUNGE_DISTANCE_GROWTH; // Advance only after actual movement is accepted, never on a stalled or denied attempt.
+      if (lungeStarted && Number.isFinite(grownMultiplier)) nextLungeMultiplier = grownMultiplier;
       debugState.nextLungeMultiplier = nextLungeMultiplier;
       debugState.strikes = count;
       nextStrikeAt = now() + nextStrikeDelayS;
@@ -235,7 +237,7 @@
       nextLungeMultiplier = 1;
       startedAt = now();
       nextStrikeAt = startedAt + FIRST_STRIKE_DELAY_S / (window.WeaponShapeStats?.current?.()?.speed || 1);
-      debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, nextLungeMultiplier: 1 };
+      debugState = { active: true, heldSeconds: 0, glowIntensity: 0, strikes: 0, lastRequestedLungePx: 0, lastLungeDurationS: 0, lastLungeStarted: false, nextLungeMultiplier: 1 };
       setGlow(0);
       window.Combat.setMovementSpeedMul(speedMul);
       window.Combat.deps.showToast('Accelerating Flurry started.', true);
