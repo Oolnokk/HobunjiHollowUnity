@@ -119,6 +119,7 @@ const win = {
 };
 let now = 1000;
 const ctx = vm.createContext({ window: win, Math, console, performance: { now: () => now }, document });
+win.RopeCore = new Function('module', read('docs/js/rope-core.js') + '\nreturn module.exports;')({ exports: {} }); // Exercise the actual shared release math.
 vm.runInContext(read('docs/js/mount-system.js'), ctx);
 const input = { x: 0, y: 0 };
 const deps = {
@@ -199,6 +200,7 @@ const levelStartX = mount.x; // Compare the airborne displacement with the speci
 let manualPeak = 0; // Confirm the horizontal movement fix does not remove the vertical jump animation.
 let upPitch = 0, downPitch = 0; // Signed body alignment follows the actual vault tangent.
 assert.equal(win.Mounts.jumpMount(), true, 'forward riding still accepts a manual jump');
+const ordinaryRelease = {...win.Mounts.ridingDebug.lastVault}; // Compare actual swing-release momentum with gallop.
 const baseDuration = win.Mounts.ridingDebug.lastVault.duration; // Same authored duration as the native animal attack burst.
 assert.equal(baseDuration, 0.12);
 let vaultFrames = 0, burstFrames = 0; // Distinguish the launch window from the physical touchdown.
@@ -266,7 +268,7 @@ const beforeBindingJump = win.Mounts.ridingDebug.manualJumps; // A bound press m
 const boostedStartX = mount.x, boostedStartY = mount.y; // Verify a boosted jump keeps the wheat-boosted forward cruise.
 jump.onPress();
 assert.equal(win.Mounts.ridingDebug.manualJumps, beforeBindingJump + 1, 'jump binding initiates a manual mounted hop');
-assert.equal(win.Mounts.ridingDebug.lastVault.duration, baseDuration, 'wheat changes reach, not flight time');
+assert.equal(win.Mounts.ridingDebug.lastVault.duration, baseDuration, 'wheat changes reach and release momentum, not burst time');
 let boostedFrames = 0;
 let boostedBurstFrames = 0;
 for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
@@ -274,7 +276,9 @@ for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
   if (!boostedBurstFrames && win.Mounts.ridingDebug.lastVault.phase === 'fall') boostedBurstFrames = boostedFrames;
 }
 assert.equal(boostedBurstFrames, burstFrames, 'boosted and ordinary launches finish on the same simulation frame');
-assert(boostedFrames > boostedBurstFrames && Math.abs(boostedFrames-vaultFrames) <= 1, 'equal elevation has equal gravity descent time regardless of speed');
+assert(boostedFrames > boostedBurstFrames, 'boosted release remains airborne after the fixed burst');
+assert(win.Mounts.ridingDebug.lastVault.releaseForwardTilesS > ordinaryRelease.releaseForwardTilesS, 'earned range increases forward release momentum');
+assert(win.Mounts.ridingDebug.lastVault.releaseUpTilesS > ordinaryRelease.releaseUpTilesS, 'earned range increases upward release momentum');
 assert(Math.hypot(mount.x - boostedStartX, mount.y - boostedStartY) > airborneTravel,
   'earned wheat speed makes the vault visibly longer and faster than the unboosted one');
 for (let i = boostedFrames; i < 395; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
@@ -697,7 +701,18 @@ input.x = 0; input.y = 0;
   assert(coastStart > 100);
   input.x = 0;
   mount.x = player.x = 20*T; mount.y = player.y = 10*T;
+  const coastHeading = win.Mounts.heading; // Neutral momentum must not authorize a pathfinding turn.
+  const originalSteer = win.GroundObstacleAvoidance.steer, originalReset = win.GroundObstacleAvoidance.reset;
+  let neutralSteerCalls = 0, neutralResetCalls = 0;
+  win.GroundObstacleAvoidance.steer = () => { neutralSteerCalls++; return { x: 0, y: -1 }; };
+  win.GroundObstacleAvoidance.reset = () => { neutralResetCalls++; };
   for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.heading, coastHeading, 'released reins hold the last heading even if avoidance would turn');
+  assert.equal(neutralSteerCalls, 0, 'neutral coasting never invokes path steering');
+  assert.equal(neutralResetCalls, 1, 'releasing reins clears a cached detour exactly once');
+  assert.equal(win.Mounts.ridingDebug.steeringOwner, 'neutral');
+  win.GroundObstacleAvoidance.steer = originalSteer;
+  win.GroundObstacleAvoidance.reset = originalReset;
   assert(win.Mounts.ridingDebug.speedPxS < coastStart && win.Mounts.ridingDebug.speedPxS > coastStart*0.65, 'neutral reins coast gently instead of sustaining or abruptly stopping');
   for (let i = 0; i < 360; i++) {
     if (mount.x > 65*T) mount.x = player.x = 20*T;
@@ -785,6 +800,12 @@ input.x = 0; input.y = 0;
   assert(player.physicalFeetY > 0.5, 'burst endpoint is visibly airborne');
   assert(Math.abs(mount.x-expectedX)<1e-6 && highestChecked>0.5, 'runtime sweeps the arc and reaches the planned endpoint even in one frame');
   assert(Math.abs(group.position.x-mount.x/T)<1e-9, 'single-frame burst also reaches its rendered endpoint');
+  const releaseHeight = player.physicalFeetY; // Exact burst endpoint must preserve positive vertical momentum.
+  const releaseForward = win.Mounts.ridingDebug.lastVault.releaseForwardTilesS;
+  const releaseUp = win.Mounts.ridingDebug.lastVault.releaseUpTilesS;
+  win.Mounts.updateMountedMovement(1/60);
+  assert(Math.abs(player.physicalFeetY-releaseHeight-releaseUp/60+6/3600)<1e-8, 'free flight starts with rope release velocity and gravity, not a vertical stop');
+  assert(Math.abs(mount.x-expectedX-releaseForward*T/60)<1e-8, 'forward release is continuous with the committed burst endpoint');
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
   assert.equal(win.Mounts.ridingDebug.jumping, false);
   assert(mount.x > expectedX, 'after the full burst, a standing vault carries forward before contact');
@@ -884,7 +905,7 @@ input.x = 0; input.y = 0;
 
   // Descent must stop at a void, or at a ledge that is higher than the
   // current airborne feet even when the native air tolerance allows overlap.
-  for (const ledgeY of [null,0.65]) {
+  for (const ledgeY of [null,1.2]) {
     let edgeX = Infinity;
     mount.x = player.x = launchX; mount.y = player.y = launchY;
     const support = x => x >= edgeX ? ledgeY : 0;
