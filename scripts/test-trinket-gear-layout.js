@@ -68,7 +68,8 @@ class Element {
     return null;
   }
 
-  addEventListener() {}
+  addEventListener(type, handler) { this['on' + type] = handler; }
+  click() { if (!this.disabled) this.onclick?.({ stopPropagation() {} }); }
 }
 
 const documentStub = { createElement: tag => new Element(tag) }; // Supplies only the DOM operations the trinket module uses.
@@ -116,6 +117,56 @@ assert.equal(ownedSection.children.length, 1, 'direct rerender targets the exist
 assert(ownedSection.children[0].classList.contains('gear-owned-trinkets'), 'the new group is correctly nested');
 trinkets.renderEquipmentSection(equipment);
 assert.equal(ownedSection.children.length, 1, 'repeated refreshes do not duplicate trinket groups');
+
+// Duplicate copies remain separate gear UIDs; only the presentation is grouped.
+const stackGear = { trinkets: [
+  { uid: 'a', id: 'glassFang' }, { uid: 'b', id: 'glassFang' },
+  { uid: 'c', id: 'glassFang' }, { uid: 'd', id: 'unstableBalance' },
+  { uid: 'e', id: 'glassFang' }, { uid: 'f', id: 'glassFang' },
+], equippedTrinkets: ['a'] }; // Exercise pre-equipped duplicates and the real click/refresh path.
+trinkets._setFallbackGear(stackGear);
+windowStub.EquipmentPanel = { buildEquipmentSlots: () => trinkets.renderEquipmentSection(equipment) };
+trinkets.renderEquipmentSection(equipment);
+const currentRows = () => equipment.querySelector('.trinket-inventory-list').children.filter(card => card.classList.contains('trinket-inventory-row'));
+const equippedRows = () => currentRows().filter(card => card.classList.contains('active-slot'));
+const availableFang = () => currentRows().find(card => !card.classList.contains('active-slot') && /Glass Fang/.test(card.innerHTML));
+const action = row => row.children.find(child => child.tagName === 'BUTTON');
+assert.equal(currentRows().length, 3, 'one equipped copy, one duplicate stack, one distinct item');
+assert.match(availableFang().innerHTML, /×4/);
+assert.match(availableFang().style.cssText, /min-height:0!important/, 'trinkets override the square equipment tile minimum');
+assert.match(action(availableFang()).style.cssText, /min-height:36px/, 'compact action remains usable on touch');
+assert.equal(trinkets.usedAttunement(), 2);
+action(availableFang()).click();
+assert.equal(equippedRows().length, 2);
+assert.match(availableFang().innerHTML, /×3/);
+assert.deepEqual(stackGear.equippedTrinkets.slice(), ['a', 'b']);
+action(availableFang()).click();
+action(availableFang()).click();
+assert.equal(equippedRows().length, 4);
+assert.equal(trinkets.usedAttunement(), 8);
+assert(!/trinket-stack-count/.test(availableFang().innerHTML), 'one remaining copy has no redundant count');
+assert.equal(action(availableFang()).disabled, true, 'capacity still prevents equipping another copy');
+action(availableFang()).click();
+assert.equal(equippedRows().length, 4);
+action(equippedRows()[1]).click();
+assert.equal(equippedRows().length, 3);
+assert.match(availableFang().innerHTML, /×2/, 'unequipped copy immediately rejoins the available stack');
+assert.equal(trinkets.ownedEntries().length, 6, 'no owned item is lost or merged in storage');
+assert.equal(trinkets.usedAttunement(), 6);
+action(availableFang()).click();
+assert.equal(trinkets.usedAttunement(), 8);
+assert.equal(equippedRows().length, 4);
+assert.equal(ownedSection.children.length, 1, 'click refresh does not duplicate groups');
+
+// Test that the final available copy disappears on equip and returns on unequip.
+trinkets._setFallbackGear({ trinkets: [{ uid: 'only', id: 'glassFang' }], equippedTrinkets: [] });
+trinkets.renderEquipmentSection(equipment);
+action(availableFang()).click();
+assert.equal(availableFang(), undefined);
+assert.equal(equippedRows().length, 1);
+action(equippedRows()[0]).click();
+assert(availableFang(), 'final copy returns to available section');
+assert.equal(equippedRows().length, 0);
 
 trinkets._setFallbackGear({ trinkets: [], equippedTrinkets: [] });
 trinkets.renderEquipmentSection(equipment);
