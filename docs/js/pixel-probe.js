@@ -1449,7 +1449,7 @@
     }
     if (mountedRide && window.Mounts?.rideState !== 'none') {
       if (mountedRide.lastVault) lines.push(`Mount vault: ${JSON.stringify(mountedRide.lastVault)}`); // Phone-readable committed pitch, earned speed, travel and actual landing elevation.
-      lines.push(`Mount speed sources: playerRun=${Number(mountedRide.playerRunSpeedPxS || 0).toFixed(1)}px/s unboostedRiding=${Number(mountedRide.topSpeedPxS || 0).toFixed(1)}px/s (run x1.1 x training)`); // Phone-visible proof of current speed inheritance independent of actual coasting velocity.
+      lines.push(`Mount speed sources: playerRun=${Number(mountedRide.playerRunSpeedPxS || 0).toFixed(1)}px/s unboostedRiding=${Number(mountedRide.topSpeedPxS || 0).toFixed(1)}px/s wheatPeak=${Number(mountedRide.wheatPeakPxS || 0).toFixed(1)}px/s (live player run x1.1 x training x1.42 for wheat)`); // Phone-visible proof of current speed inheritance independent of actual coasting velocity.
     }
     const lastEnemyPursuit = window.__enemyPursuitSpeedDebug; // Shared hostile mover publishes the latest ordinary chase, without a frame-level console.
     if (lastEnemyPursuit?.lastEnemyId) {
