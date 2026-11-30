@@ -672,6 +672,11 @@
     byId('head-rope-x').disabled = byId('head-rope-y').disabled = !editable; // Only the selected combination can adjust the contact.
     byId('head-rope-scale').value = editable ? (pair.flailHeadScale ?? head.flailHeadScale ?? 1) : (authoredHead?.scale ?? 1);
     byId('head-rope-scale').disabled = !editable;
+    const restInput = byId('pair-ground-rest-angle'); // Blank means automatic; resolved angle is visible even for dedicated flail heads.
+    restInput.disabled = !editable;
+    restInput.value = editable && Number.isFinite(pair.groundRestAngleDeg) ? String(pair.groundRestAngleDeg) : '';
+    restInput.placeholder = authoredHead ? 'Auto: '+(authoredHead.groundRestAngleDeg ?? 90)+'°' : '';
+    byId('pair-ground-rest-status').textContent = authoredHead ? 'Effective ground-rest angle: '+(authoredHead.groundRestAngleDeg ?? 90)+'° above horizontal.' : 'Ground-rest angle applies only to flexible weapons.';
     byId('pair-damage-type').disabled = !editable;
     byId('pair-damage-type').value = editable ? (pair.dmgType || 'inherit') : 'inherit'; // Only selected flexible pair can alter damage typing.
     const actualType = api.weaponDamageType(byId('shaft').value,byId('head').value); // Same effective type used by combat and the smith.
@@ -1053,6 +1058,16 @@
     if(!raw||!Number.isFinite(value)||value<0.05||value>8) {drawIdentity();return;}
     (chosenShaft().overrides[byId('head').value] ||= {}).flailHeadScale=value;
     save({ preserveInputs: true }); // Preserve input identity and keyboard focus across head scale and pair scale edits.
+  };
+  byId('pair-ground-rest-angle').onchange = () => {
+    if (!shaftOwnsFlail()) {drawIdentity();return;}
+    const input=byId('pair-ground-rest-angle'); // Numeric entry or blank resets the selected pair to automatic.
+    const raw=input.value.trim(), value=Number(raw);
+    if(input.validity.badInput || (raw && (!Number.isFinite(value)||value<0||value>90))) {
+      drawIdentity();msg('Ground-rest angle must be between 0 and 90 degrees.');return;
+    }
+    (chosenShaft().overrides[byId('head').value] ||= {}).groundRestAngleDeg=raw ? value : 'inherit';
+    save({ preserveInputs: true });
   };
   byId('pair-damage-type').onchange = () => {
     if (!shaftOwnsFlail()) {drawIdentity();return;}
