@@ -56,7 +56,8 @@
   const VAULT_BASE_ARC = 0.61; // Natural rise at level aim, even before wheat has been spent.
   const VAULT_STEP_TILES = 0.18; // Sample the entire aimed flight, including intervening plateau collision.
   const VAULT_LAND_TOLERANCE = 0.06; // Small height tolerance for landing on the same support as ordinary movement.
-  const CRUISE_SPEED_RATIO = 1; // Unboosted travel uses the complete player-derived mount speed, not a reduced hands-free fraction.
+  const MOUNT_IDLE_COAST_S = 5.5; // Seconds from ordinary running speed to rest without throttle.
+  const VAULT_PITCH_RESPONSE = 24; // Exponential airborne alignment and grounded recovery, per second.
   const MOUNT_PLAYER_RUN_RATIO = 1.1; // Baseline is the current full-input player run speed +10%, before stable perks and temporary boosts.
   const BOOST_SPEED_RATIO = 1.42; // Temporary peak-speed multiplier relative to the inherited player-running mount baseline.
   const MOUNT_COAST_DECEL_RATIO = 0.25; // Passive slowdown after wheat/combat acceleration, without weakening deliberate braking or collision stops.
@@ -270,6 +271,7 @@
     mountedWindupMultiplier = 0;
     mountedWindupSpentFraction = 0;
     ridingDebug.coasting = false; // A newly summoned mount must never inherit the previous rider's momentum diagnostic.
+    ridingDebug.braking = false; ridingDebug.throttle = false;
     ridingDebug.lastVault = null; // Diagnostics belong to the current summoned mount.
     mountedOrbitTarget = null;
     mountedOrbitRadiusPx = 0;
@@ -742,6 +744,7 @@
       leapDurationS: deps.clamp(MOUNT_CLIMB_LEAP_BASE_S + (climb.wallTiles || 0) * MOUNT_CLIMB_LEAP_PER_WALL_TILE_S, MOUNT_CLIMB_LEAP_BASE_S, MOUNT_CLIMB_LEAP_MAX_S),
       lock,
     };
+    resetMountVaultPose(m);
     mountRideState = 'climbLeap';
     mountAngle = angle;
     m.facing = angle;
@@ -838,6 +841,7 @@
       // Covers rushing, mounting, mounted, and dismissing states alike; no
       // mount mesh is ever relocated into an interior scene.
       m._climbLeap?.lock?.release?.();
+      resetMountVaultPose(m);
       m._mountHop = null; m._banditLungeHopCurrent = 0; // No airborne presentation or stale vault on an indoor-dismissed carrier.
       deps.despawnCreature(m);
       deps.companionObjects.delete(m);
@@ -1007,8 +1011,60 @@
     return result.y;
   }
 
+  function removeMountVaultTilt(m) {
+    const pose = m._mountVaultRender; // Unmodified creature quaternion, retained only for the mount.
+    if (pose?.applied) {
+      pose.group.quaternion.copy(pose.base);
+      pose.applied = false;
+    }
+  }
+
+  function resetMountVaultPose(m) {
+    removeMountVaultTilt(m);
+    m._mountVaultRender = null;
+    m._mountVaultPitch = 0;
+    m._mountVaultHeading = 0;
+  }
+
+  function applyMountVaultTilt(m) {
+    const pitch = m._mountVaultPitch || 0; // Signed tangent to actual flight; zero means no render work.
+    const group = m.avatarRef?.group;
+    if (!pitch || !group?.quaternion?.clone || !group.position?.clone || !group.rotateOnWorldAxis) return;
+    let pose = m._mountVaultRender; // Reuse quaternion and axis, no per-frame allocations.
+    if (!pose || pose.group !== group) {
+      pose = m._mountVaultRender = { group, base: group.quaternion.clone(), axis: group.position.clone(), applied: false };
+    }
+    pose.base.copy(group.quaternion);
+    const yaw = m._mountVaultHeading || 0; // World X/Z bearing; positive pitch raises the forward direction.
+    pose.axis.set(-Math.sin(yaw), 0, Math.cos(yaw));
+    group.rotateOnWorldAxis(pose.axis, pitch);
+    pose.applied = true;
+  }
+
+  function updateMountVaultPose(m, dt, flight, movedDx, movedDy, fromY) {
+    if (!(dt > 0) || (!flight && !m._mountVaultPitch)) return;
+    let target = 0; // Grounded mount returns to its native gait pose.
+    if (flight && m._mountHop) {
+      const toY = m._mountHop.manual ? m._mountHop.feetY : (m._banditLungeHopCurrent || 0);
+      const horizontal = Math.hypot(movedDx, movedDy) / deps.TILE; // Convert horizontal px to the same world units as height.
+      const vertical = toY - fromY;
+      if (horizontal > 1e-6) m._mountVaultHeading = Math.atan2(movedDy, movedDx);
+      else if (!Number.isFinite(m._mountVaultHeading)) m._mountVaultHeading = mountAngle;
+      target = horizontal > 1e-6 || Math.abs(vertical) > 1e-6
+        ? Math.atan2(vertical, horizontal) : (m._mountVaultPitch || 0);
+      m.facing = m._mountVaultHeading; // Wind-composed motion may differ from committed launch yaw.
+    } else {
+      m._mountVaultHeading = m.facing;
+    }
+    const pitch = (m._mountVaultPitch || 0) + (target - (m._mountVaultPitch || 0)) * (1 - Math.exp(-VAULT_PITCH_RESPONSE * dt));
+    m._mountVaultPitch = Math.abs(pitch) < 0.003 && target === 0 ? 0 : pitch;
+    if (ridingDebug.lastVault) ridingDebug.lastVault.bodyPitchDeg = m._mountVaultPitch * 180 / Math.PI;
+  }
+
   function updateMountedCreatureMesh(mount, dt, angle) {
+    if (mount._mountVaultRender?.applied) removeMountVaultTilt(mount); // Never accumulate tilt or feed it into the native renderer.
     deps.updateCreatureMesh(mount, dt, angle); // Existing creature renderer still owns pose, XZ smoothing and jump animation.
+    applyMountVaultTilt(mount);
     if (mount._mountHop?.manual || !mount._mountedTownSurfaceActive || !mount.avatarRef?.group?.position) return; // Airborne vault height supersedes the grounded bridge path.
     const position = mount.avatarRef.group.position; // Actual smoothed carrier XZ that the rider pin follows.
     const result = sampleMountedTownPath(mount, position.x, position.z,
@@ -1047,7 +1103,11 @@
       : m._mountHop?.manual ? 0 // A manual vault already carries absolute terrain height; the late animal renderer skips it too.
       : Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(carrierPosition.x, carrierPosition.z, m.areaId));
     const visualLiftY = Number.isFinite(laterAnimalLift) ? laterAnimalLift : 0; // Preserve alignment when crossing farm hills without double-lifting the town bridge.
-    const targetY = carrierPosition.y + riderSeatOffsetY + visualLiftY;
+    const pitch = m._mountVaultRender?.applied ? m._mountVaultPitch : 0; // Follow the tilted seat without rotating the rider's independent attack/look pose.
+    const seatShift = pitch ? -riderSeatOffsetY * Math.sin(pitch) : 0;
+    const targetX = carrierPosition.x + seatShift * Math.cos(m._mountVaultHeading || 0);
+    const targetZ = carrierPosition.z + seatShift * Math.sin(m._mountVaultHeading || 0);
+    const targetY = carrierPosition.y + riderSeatOffsetY * Math.cos(pitch) + visualLiftY;
     if (m._mountHop?.manual) {
       deps.player.physicalFeetY = m._mountHop.feetY; // Rider interactions follow the actual airborne carrier, not the old terrain surface.
     } else if (m._mountedTownSurfaceActive && Number.isFinite(m._mountedTownSurfaceY)) {
@@ -1056,10 +1116,10 @@
     mountRenderSync.visualLiftY = visualLiftY; // Pixel Probe can distinguish renderer-time animal lift from physical bridge footing.
     mountRenderSync.surfaceGroundY = m._mountedTownSurfaceActive ? m._mountedTownSurfaceY : null; // Mobile ground diagnostic, no console required.
     mountRenderSync.active = true;
-    mountRenderSync.beforeXzDriftTiles = Math.hypot(riderMesh.position.x - carrierPosition.x, riderMesh.position.z - carrierPosition.z);
+    mountRenderSync.beforeXzDriftTiles = Math.hypot(riderMesh.position.x - targetX, riderMesh.position.z - targetZ);
     mountRenderSync.verticalCorrectionTiles = targetY - riderMesh.position.y;
-    riderMesh.position.set(carrierPosition.x, targetY, carrierPosition.z);
-    mountRenderSync.afterXzDriftTiles = Math.hypot(riderMesh.position.x - carrierPosition.x, riderMesh.position.z - carrierPosition.z);
+    riderMesh.position.set(targetX, targetY, targetZ);
+    mountRenderSync.afterXzDriftTiles = Math.hypot(riderMesh.position.x - targetX, riderMesh.position.z - targetZ);
     return true;
   }
 
@@ -1077,6 +1137,7 @@
     m.areaId = deps.getCurrentArea();
     m.x = deps.player.x; m.y = deps.player.y;
     const interruptedVault = !!m._mountHop?.manual; // Reset old absolute air height only when crossing areas mid-vault.
+    resetMountVaultPose(m);
     m._mountHop = null; m._banditLungeHopCurrent = 0; // Relocation owns the new area's coordinates; do not settle back into the old map.
     mountRockScanS = 0;
     m.vx = 0; m.vy = 0;
@@ -1247,6 +1308,7 @@
     const plan = planManualVault(m);
     if (!plan) return false;
     m._mountHop = plan;
+    m._mountVaultHeading = plan.yaw; // Even a vertical vault starts with the committed forward bearing.
     mountAngle = m.facing = plan.yaw; // Turn the carrier forward into the committed camera bearing, never strafe along its old heading.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
@@ -1268,6 +1330,7 @@
     }
     m._mountHop = null;
     m._banditLungeHopCurrent = 0;
+    resetMountVaultPose(m); // Interrupted flights cannot leak tilt into dismount, death or another area.
   }
 
   function finishManualVault(m, hop, groundY) {
@@ -1413,6 +1476,7 @@
     if (!m) { mountRideState = 'none'; return; }
     const currentArea = deps.getCurrentArea();
     if (!mountAllowedInArea(currentArea)) {
+      resetMountVaultPose(m);
       m._mountHop = null; m._banditLungeHopCurrent = 0; // Match updateMountRide's indoor-dismissal cleanup.
       deps.despawnCreature(m);
       deps.companionObjects.delete(m);
@@ -1427,6 +1491,7 @@
     const usingKeyboard = keyboardVector.active;
     let ix = usingKeyboard ? keyboardVector.x : deps.input.x;
     let iy = usingKeyboard ? keyboardVector.y : deps.input.y;
+    const backReins = iy > 0.2 && iy >= Math.abs(ix); // Raw S/downward stick, before camera or affliction transforms.
     const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(deps.player) ?? 1;
     ix *= reverse; iy *= reverse;
     const inputLen = Math.hypot(ix, iy);
@@ -1453,22 +1518,23 @@
     const topSpeed = mountedTopSpeedPxS(); // Player run ×1.1, then training; wheat and combat multipliers are applied below.
     const stepStartX = m.x, stepStartY = m.y;
     ridingDebug.orbitActive = false; // Reset the frame's steering diagnostic even when manual braking bypasses target pursuit.
+    const braking = backReins || (inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
+    if (braking) mountBoostS = 0; // Cancel wheat thrust even during a committed vault; releasing brake cannot restart it.
     const boosting = mountBoostS > 0;
-    const desiredSpeed = Math.max(boosting ? mountedWheatPeakSpeedPxS(topSpeed) : topSpeed * CRUISE_SPEED_RATIO,
+    const throttle = !braking && (inputStrength > 0.01 || boosting); // A wheat press propels from rest; neutral reins alone never propel.
+    const desiredSpeed = throttle ? Math.max(boosting ? mountedWheatPeakSpeedPxS(topSpeed) : topSpeed,
       topSpeed * (mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0),
-      topSpeed * mountedWindupMultiplier); // Windup accelerates the real collision-tested carrier; Strike inherits only momentum already earned.
-    // Backward reins brake only when substantially opposed to the current heading.
-    // Releasing controls does not stop the mount: it continues along its heading.
-    const braking = inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72;
-    const manualHop = m._mountHop?.manual; // A committed vault owns travel until landing, not the grounded steering controller.
+      topSpeed * mountedWindupMultiplier) : 0; // Combat bonuses augment powered travel rather than hands-free cruise.
+    const flight = m._mountHop; // Capture the height datum before the hop advances or clears.
+    const fromY = flight?.manual ? flight.feetY : (m._banditLungeHopCurrent || 0);
+    const manualHop = flight?.manual;
     if (manualHop) {
-      mountAngle = m._mountHop.yaw;
+      mountAngle = flight.yaw;
     } else if (braking && !m._mountHop?.overRock) {
       mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - deps.DECEL * dt * 1.3);
       window.GroundObstacleAvoidance?.reset('mounted');
-      if (mountCurrentSpeedPxS < 1) {
-        // Once fully stopped, allow an explicit opposite stick/key direction to turn around.
-        const desiredAngle = Math.atan2(iy, ix);
+      if (!backReins && mountCurrentSpeedPxS < 1) {
+        const desiredAngle = Math.atan2(iy, ix); // Opposing non-back steering can still turn a stopped mount.
         const diff = deps.angleDiff(desiredAngle, mountAngle);
         mountAngle += deps.clamp(diff, -MOUNT_TURN_RATE_MAX * dt, MOUNT_TURN_RATE_MAX * dt);
       }
@@ -1485,21 +1551,26 @@
         }
       }
       else if (mountCurrentSpeedPxS > desiredSpeed) {
-        const excessSpeed = mountCurrentSpeedPxS - desiredSpeed; // Existing physical momentum above the current wheat/combat/cruise target.
-        const softBandPxS = Math.max(1, topSpeed * MOUNT_COAST_SOFT_BAND_RATIO); // Species-relative range over which coasting settles gently into cruise.
-        const coastEase = 0.3 + 0.7 * deps.clamp(excessSpeed / softBandPxS, 0, 1); // Gradually reduce drag near target without asymptotic stalling.
-        mountCurrentSpeedPxS = Math.max(desiredSpeed, mountCurrentSpeedPxS - deps.DECEL * dt * MOUNT_COAST_DECEL_RATIO * coastEase);
+        if (!throttle) {
+          const idleDecel = Math.max(1, topSpeed, Number(deps.MOVE_SPEED) || 0) / MOUNT_IDLE_COAST_S; // Long, finite neutral coast.
+          mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - idleDecel * dt);
+        } else {
+          const excessSpeed = mountCurrentSpeedPxS - desiredSpeed; // Existing momentum above the powered speed target.
+          const softBandPxS = Math.max(1, topSpeed * MOUNT_COAST_SOFT_BAND_RATIO);
+          const coastEase = 0.3 + 0.7 * deps.clamp(excessSpeed / softBandPxS, 0, 1);
+          mountCurrentSpeedPxS = Math.max(desiredSpeed, mountCurrentSpeedPxS - deps.DECEL * dt * MOUNT_COAST_DECEL_RATIO * coastEase);
+        }
       }
       mountRockScanS -= dt;
-      const scanRocks = !m._mountHop && mountRockScanS <= 0;
+      const scanRocks = !m._mountHop && mountRockScanS <= 0 && mountCurrentSpeedPxS > Math.max(5, topSpeed * 0.2); // No idle scans or unsolicited hops from rest.
       if (scanRocks) mountRockScanS = MOUNT_ROCK_SCAN_INTERVAL_S;
       const rockPlan = scanRocks ? planMountHop(m, currentArea) : null;
       const autoHopped = !!rockPlan && beginMountHop(m, rockPlan, true);
-      const orbit = inputStrength <= 0.01 ? mountedRangedOrbit(m, dt) : null; // User steering always wins; auto orbit only uses free-cruise heading.
+      const orbit = !braking && inputStrength <= 0.01 && mountCurrentSpeedPxS > 5 ? mountedRangedOrbit(m, dt) : null; // Optional ranged auto-target steers existing motion only.
       ridingDebug.orbitActive = !!orbit; // Cached target existence alone does not mean the mount is currently auto-steering.
       const steerX = inputStrength > 0.01 ? ix : (orbit?.x ?? Math.cos(mountAngle));
       const steerY = inputStrength > 0.01 ? iy : (orbit?.y ?? Math.sin(mountAngle));
-      if (!m._mountHop?.overRock) {
+      if (!m._mountHop?.overRock && (inputStrength > 0.01 || mountCurrentSpeedPxS > 0.01)) {
         const assisted = autoHopped ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
         const desiredAngle = Math.atan2(assisted?.y ?? steerY, assisted?.x ?? steerX);
         const speedRatio = topSpeed > 0 ? deps.clamp(mountCurrentSpeedPxS / topSpeed, 0, 1) : 0;
@@ -1528,6 +1599,8 @@
     }
 
     ridingDebug.coasting = !braking && mountCurrentSpeedPxS > desiredSpeed + 0.5; // Report actual speed after braking/collisions, not the previous frame's prediction.
+    ridingDebug.braking = braking;
+    ridingDebug.throttle = throttle;
     const movedDx = m.x - stepStartX;
     const movedDy = m.y - stepStartY;
     const movedPx = Math.hypot(movedDx, movedDy);
@@ -1538,6 +1611,8 @@
       m.vx = 0; m.vy = 0;
     }
     m.facing = mountAngle;
+    if (!flight && m._mountHop) m._mountVaultHeading = mountAngle; // Rock hops may begin in this movement tick.
+    updateMountVaultPose(m, dt, flight || m._mountHop, movedDx, movedDy, fromY);
     deps.player.x = m.x; deps.player.y = m.y;
     deps.player.vx = 0; deps.player.vy = 0;
     if (motion) rs.commitMountedMovement?.(deps.player, m, motion, Math.min(1, movedPx / Math.max(1e-8, Math.hypot(motion.x, motion.y))));
@@ -1580,7 +1655,7 @@
     get footstepDebug() { return { ...mountFootstepDebug }; },
     mountedTopSpeedPxS,
     mountedWheatPeakSpeedPxS,
-    get ridingDebug() { return { ...ridingDebug, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted', jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
+    get ridingDebug() { return { ...ridingDebug, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && !!ridingDebug.throttle, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
     accelerateMount, jumpMount,
     beginMountedCombatBurst, setMountedCombatWindupBoost, clearMountedCombatWindupBoost, mountedMeleeDamageMultiplier, mountedMeleeStaminaMultiplier,
   };
