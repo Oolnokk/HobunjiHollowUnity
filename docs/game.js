@@ -6752,6 +6752,20 @@
       const CREATURE_PATH_FAILURE_RETRY_MS = 1200; // Gives a repeatedly blocked ground route time to change before another A* search.
       const CREATURE_PATH_FAILURE_MAX_RETRY_MS = 4800; // Bounds the wait if a blocker is removed while the actor stands still.
       const CREATURE_WAYPOINT_STUCK_S = 1.2; // An assigned route must make forward progress, not keep walking into an invalid edge.
+      const GROUP_CREATURE_SEARCH_INTERVAL_MS = 100; // Shares one short search window across herd and tribal ground/cliff detours.
+      const GROUP_CREATURE_SEARCH_LIMIT = 2; // At most two expensive synchronous searches in each window; ordinary movement is never throttled.
+      let groupCreatureSearchWindowEnd = -Infinity; // Monotonic deadline used only when a group member actually needs a search.
+      let groupCreatureSearchCount = 0; // Used by both the ground and cliff entry planners.
+      function takeGroupCreatureSearchSlot(c, now = performance.now()) {
+        if (!c.herdKey && !c.isTribeHunter) return true; // Preserve combat/companion and ordinary creature search cadence.
+        if (now >= groupCreatureSearchWindowEnd) {
+          groupCreatureSearchWindowEnd = now + GROUP_CREATURE_SEARCH_INTERVAL_MS;
+          groupCreatureSearchCount = 0;
+        }
+        if (groupCreatureSearchCount >= GROUP_CREATURE_SEARCH_LIMIT) return false;
+        groupCreatureSearchCount++;
+        return true;
+      }
 
       // Wraps moveCreatureToward for "travel to a fixed point" behaviors —
       // returning home, patrol legs, grazing/drinking trips, a companion
@@ -6815,9 +6829,9 @@
           failure.startCol === startCol && failure.startRow === startRow &&
           failure.targetCol === targetCol && failure.targetRow === targetRow;
         if (sameFailure && performance.now() < failure.retryAt) return moving; // Uses real elapsed time even when the game limits simulation dt during a slow frame.
-        c._travelStuckT = 0;
         const pathfinder = window.TilePathfinding; // Uses the same grid solver as the cliff entry planner.
-        if (!pathfinder) return moving;
+        if (!pathfinder || !takeGroupCreatureSearchSlot(c)) return moving; // Retain the due stall timer so deferred actors get another opportunity next tick.
+        c._travelStuckT = 0;
         const pathPerf = window.PerfProfiler?.begin('creature ground detour search'); // Visible in the in-game profiler when searches contribute to a slow frame.
         const path = pathfinder.findPath(startCol, startRow, targetCol, targetRow, (col, row) => creatureTileWalkable(col, row, c), {
           bounds: pathfinder.boxAround(startCol, startRow, targetCol, targetRow, CREATURE_PATH_SEARCH_PADDING_TILES),
@@ -33336,6 +33350,7 @@
         getActiveCols: window.GridTileAccessors.getActiveCols,
         getActiveRows: window.GridTileAccessors.getActiveRows,
         creatureCanEnterTile,
+        takeGroupCreatureSearchSlot,
       });
 
       window.LungeTargeting?.init({ player, getHostiles: () => hostileObjects, getCurrentArea: () => currentArea });
