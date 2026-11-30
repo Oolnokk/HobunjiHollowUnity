@@ -387,6 +387,32 @@
   const _banditZoneEntryPending = new Set();
   const _banditZoneWorkInFlight = new Set();
   const _seededBanditZones = new Set(); // Hideout-only registrations must not suppress later exterior seeding.
+  const _pendingCampCollapseZones = new Set(); // Only zones with a confirmed outdoor captain death need turnover checks.
+
+  function campCivilDay() {
+    const clock = window.CalendarSystem;
+    const raw = Number(clock?.getRawDay?.() ?? deps?.calendar?.day ?? 1);
+    const time = Number(clock?.getRawTime01?.() ?? deps?.calendar?.time01 ?? 0);
+    return Number(clock?.civilDayForRawDay?.(raw, time) ?? (raw + (time >= .75 ? 1 : 0)));
+  }
+
+  function campZoneOccupied(zoneId) {
+    const inZone = area => area === zoneId || window.WildlifeSpawn?.denCavernZoneOf?.(area) === zoneId
+      || window.CaveSiteSystem?.profileForMapId?.(area)?.zoneId === zoneId;
+    if (inZone(deps.getCurrentArea()) || window.CaveSiteSystem?.isZoneOccupied?.(zoneId)) return true;
+    for (const area of window.ActorRegistry?.occupiedAreas?.() || []) if (inZone(area)) return true;
+    return false;
+  }
+
+  function hasPendingCampCollapse(zoneId) { return _pendingCampCollapseZones.has(zoneId); }
+
+  function campCollapseDue(rec, day) {
+    return !rec.hideoutMapId && rec.captainDefeated === true && Number.isFinite(rec.collapseCivilDay) && day >= rec.collapseCivilDay;
+  }
+
+  function campWorkInFlight(rec) {
+    return rec.fireEscapeInFlight || rec.captainSpawnInFlight || rec.reinforcementSpawnInFlight || rec.initialGuardSpawnInFlight || rec.ambushSpawnInFlight;
+  }
 
   function _campDiscoveryKey(zoneId, slot) { return `camp:${zoneId}:slot:${slot}`; }
 
@@ -427,7 +453,14 @@
     if (actor.caveSiteMapId && window.CaveSiteSystem?.recordHideoutDeath?.(actor) !== true) return false; // A retired cave's late or duplicate death cannot complete a new encounter.
     const rank = actor.banditCampRank || rec?.activeRanksById?.get(actor.id) || actor.banditRank;
     if (rank !== 'captain' || rec?.captainDefeated) return false;
-    if (rec) rec.captainDefeated = true;
+    if (rec) {
+      rec.captainDefeated = true;
+      if (!rec.hideoutMapId) {
+        rec.collapseCivilDay = campCivilDay() + 1; // First civil midnight strictly after the confirmed death.
+        _pendingCampCollapseZones.add(zoneId);
+        window.__farmLog?.(`[bandits] ${rec.captainName}: camp collapse due civil day ${rec.collapseCivilDay}, once zone is empty.`, 'wildlife');
+      }
+    }
     window.BountyBoard?.recordCaptainDeath?.(zoneId, rec?.captainName || actor.name);
     return true;
   }
@@ -453,6 +486,7 @@
     _banditCampBannerAccum += dt;
     if (_banditCampBannerAccum < BANDIT_CAMP_BANNER_CHECK_INTERVAL_S) return;
     _banditCampBannerAccum = 0;
+    processPendingCampCollapses(); // Existing half-second local tick, including town/interiors; no ordinary-camp scan.
     if (!deps.isZoneArea(deps.getCurrentArea())) return;
     const live = new Set();
     for (const rec of (_banditCampInstances.get(deps.getCurrentArea()) || [])) {
@@ -581,7 +615,7 @@
   async function _spawnAmbushBandit(rec, x, y) {
     const c = await spawnConfiguredBandit(rec, 'grunt', x, y, {
       zoneId: rec.zoneId,
-      extra: { state: 'idle', isAmbushBandit: true },
+      extra: { state: 'idle', isAmbushBandit: true, banditAmbushSourceId: rec.instance.id }, // Retire surviving ambushers with their source camp.
     });
     if (!c) return null;
     deps.hostileObjects.add(c);
@@ -591,6 +625,8 @@
   async function _tryStartRoadAmbush(zoneId) {
     const rec = _ambushSourceCamp(zoneId);
     if (!rec) return;
+    rec.ambushSpawnInFlight = true; // Prevent camp retirement during an asynchronous ambush build.
+    try {
     const angle = deps.rnd() * Math.PI * 2;
     const dist = deps.TILE * (ENCOUNTER_MIN_SPAWN_TILES + deps.rnd() * (ENCOUNTER_MAX_SPAWN_TILES - ENCOUNTER_MIN_SPAWN_TILES));
     const originX = deps.player.x + Math.cos(angle) * dist;
@@ -608,6 +644,7 @@
     _activeAmbush = { campRec: rec, banditIds, elapsedS: 0 };
     deps.showToast('Bandits ambush you!', true);
     window.__farmLog?.('[bandits] road ambush: 2 grunts sprung near the player, tied to camp ' + rec.instance.id + '.', 'wildlife');
+    } finally { rec.ambushSpawnInFlight = false; }
   }
 
   function _resolveAmbushVictory(ambush) {
@@ -1346,16 +1383,31 @@
   // An invented bounty is only safe where a new captain can still be placed.
   function canSeedBounty(zoneId) {
     if (!_seededBanditZones.has(zoneId)) return true;
-    return (_banditCampInstances.get(zoneId) || []).some(r => !r.hideoutMapId && isBanditCampCleared(r));
+    return (_banditCampInstances.get(zoneId) || []).some(r => campCollapseDue(r, campCivilDay()));
   }
 
-  async function rerollBanditCamps(zoneId, clearedRecs) {
-    const [cfg, localeDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs()]);
-    if (!cfg || !localeDefs.length) return;
+  function releaseCollapsedBanditCamps(zoneId, clearedRecs) {
     const view = _banditZoneView(zoneId);
-    if (!view) return;
+    if (!view) return false;
     const tracked = _banditCampInstances.get(zoneId) || [];
+    const retiringIds = new Set(clearedRecs.map(rec => rec.instance.id)); // One roster pass for all retiring camps in the zone.
+    const residents = new Set();
+    for (const roster of [deps.hostileObjects, deps.corpseObjects, deps.companionObjects]) {
+      for (const actor of roster || []) {
+        if (retiringIds.has(actor.banditCampInstanceId) || retiringIds.has(actor.banditAmbushSourceId)) residents.add(actor);
+      }
+    }
+    for (const actor of residents) {
+      deps.hostileObjects?.delete(actor);
+      deps.corpseObjects?.delete(actor);
+      deps.companionObjects?.delete(actor);
+      deps.despawnCreature?.(actor);
+      window.BanditCaptainArmaments?.discard?.(actor);
+    }
     for (const rec of clearedRecs) {
+      _perceivedThreats.delete('camp:' + rec.instance.id);
+      _banditCampBannerInside.delete(rec.instance.id);
+      if (_activeAmbush?.campRec === rec) _activeAmbush = null;
       window.WildernessMap?.forgetDiscoveredThreat?.(rec.discoveryKey);
       for(const obj of rec.props||[])if(obj.key==='crateStack')window.CratePiles?.forgetPile?.(zoneId,obj.id);
       for (const id of rec.instance.stampedObjectIds) removeBanditCampProp(zoneId, id);
@@ -1365,7 +1417,21 @@
       if (idx >= 0) tracked.splice(idx, 1);
     }
     _banditCampInstances.set(zoneId, tracked);
-    await seedBanditCampsForZone(zoneId);
+    _seededBanditZones.delete(zoneId); // Refill the outdoor budget lazily on the next local visit.
+    window.__farmLog?.(`[bandits] ${clearedRecs.length} camp(s) collapsed in ${zoneId}; sites released.`, 'wildlife');
+    return true;
+  }
+
+  function processPendingCampCollapses() {
+    if (!_pendingCampCollapseZones.size) return;
+    const day = campCivilDay();
+    for (const zoneId of _pendingCampCollapseZones) {
+      if (_banditZoneWorkInFlight.has(zoneId) || campZoneOccupied(zoneId)) continue;
+      const tracked = _banditCampInstances.get(zoneId) || [];
+      const ready = tracked.filter(rec => campCollapseDue(rec, day) && !campWorkInFlight(rec));
+      if (ready.length) releaseCollapsedBanditCamps(zoneId, ready);
+      if (!tracked.some(rec => !rec.hideoutMapId && Number.isFinite(rec.collapseCivilDay))) _pendingCampCollapseZones.delete(zoneId);
+    }
   }
 
   function forgetZoneBanditState(zoneId) {
@@ -1375,6 +1441,7 @@
     _banditCampMeshes.delete(zoneId);
     _banditCampInstances.delete(zoneId);
     _seededBanditZones.delete(zoneId);
+    _pendingCampCollapseZones.delete(zoneId); // Explicit terrain/cache reset retires the old records.
     _banditZoneViews.delete(zoneId);
     _banditZoneEntryPending.delete(zoneId);
     if (tothalShelteredCampZones.has(zoneId)) {
@@ -1408,13 +1475,12 @@
     }
     ensureBanditCampMeshes(zoneId);
     if (!reentered) return;
-    const cleared = (_banditCampInstances.get(zoneId) || []).filter(rec => !rec.hideoutMapId && isBanditCampCleared(rec));
     const pin = deps.activeBountyForZone?.(zoneId);
     const missingPin = pin && !(_banditCampInstances.get(zoneId) || []).some(r => r.captainName === pin.captainName && !r.captainDefeated);
-    if (!cleared.length && !missingPin) return;
+    if (!missingPin) return;
     _banditZoneWorkInFlight.add(zoneId);
-    rerollBanditCamps(zoneId, cleared)
-      .catch(e => deps.debugLog('Bandits: camp re-roll failed: ' + e.message, 'warn'))
+    seedBanditCampsForZone(zoneId)
+      .catch(e => deps.debugLog('Bandits: camp seed failed: ' + e.message, 'warn'))
       .finally(() => _banditZoneWorkInFlight.delete(zoneId));
   }
 
@@ -1891,6 +1957,8 @@
     forgetDenPerception,
     updateRandomEncounters,
     forgetZoneState: forgetZoneBanditState,
+    hasPendingCampCollapse, // Cache-release guard; do not re-seed a defeated captain before midnight.
+    campCollapseDebug: () => [..._pendingCampCollapseZones].flatMap(zoneId => (_banditCampInstances.get(zoneId) || []).filter(r => Number.isFinite(r.collapseCivilDay)).map(r => ({ zoneId, captain: r.captainName, due: r.collapseCivilDay, occupied: campZoneOccupied(zoneId) }))),
     ensureCurrentZoneCamps: ensureCurrentZoneBanditCamps,
     updateTentInteraction: updateBanditTentInteraction,
     igniteAimedTentWithTorch, igniteTorchMelee, igniteTorchSegment, // Shared instant ignition for held and thrown lit torches.

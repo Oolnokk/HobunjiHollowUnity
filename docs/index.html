@@ -383,7 +383,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261129hydraRosterPerf1"></script>
+  <script src="js/bandit-camps.js?v=20261129midnightCollapse1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -472,7 +472,7 @@
   <!-- An old zone's bandits are released so the zone cache can evict it, and its camps
        re-seed on the next visit (window.ZoneBanditRelease); game.js calls init(...) and
        releaseZone(...) from trimZoneCache. -->
-  <script src="js/zone-bandit-release.js?v=20261106zbr1"></script>
+  <script src="js/zone-bandit-release.js?v=20261129midnightCollapse1"></script>
   <!-- Sell Crate + Supply Box farm world objects (window.FarmCrates) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
