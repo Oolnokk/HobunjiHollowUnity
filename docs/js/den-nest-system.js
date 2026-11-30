@@ -688,7 +688,7 @@
   // instead of every frame inside the per-frame sync above.
   function _tallyNestContentDebugCounts() {
     let renderedNests = 0, renderedContents = 0, eggContents = 0, babyContents = 0, pngEggs = 0, emojiEggs = 0;
-    for (const state of _activeNestContentStates) {
+    for (const state of [..._activeNestContentStates,..._externalNestStates]) {
       const live = state.records.filter(record => !record.disposed && record.root);
       if (live.length) renderedNests++;
       renderedContents += live.length;
@@ -988,7 +988,7 @@
     _syncCurrentNestContents();
     _tallyNestContentDebugCounts();
     const babyRecords = [];
-    for (const state of _activeNestContentStates) {
+    for (const state of [..._activeNestContentStates,..._externalNestStates]) {
       for (const record of state.records) {
         if (record.type !== 'baby') continue;
         babyRecords.push({
