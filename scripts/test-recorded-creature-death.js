@@ -219,9 +219,12 @@ for (let i = 0; i < 30; i++) windowStub.CreatureDeath.updateCorpses(0.04);
 assert.equal(windowStub.CreatureDeath.getDebug().activeSprays, 0);
 
 // A recorded pose can fail after begin succeeds. It must settle without blocking other deaths.
+windowStub.ImpactBlendLibrary.getClip = (id, direction) => id === 'breakThrow' ? bank[direction]?.clip : null; // Undo the missing-asset fixture above.
 const broken = makeActor('blunt'), healthy = makeActor('sharp');
 windowStub.CreatureDeath.begin(broken.actor);
 windowStub.CreatureDeath.begin(healthy.actor);
+assert.equal(broken.actor.deathRecorded, true);
+assert.equal(healthy.actor.deathRecorded, true);
 const sampleBeforeFailure = windowStub.ImpactRagdollPlayback.sampleCreatureDeath;
 windowStub.ImpactRagdollPlayback.sampleCreatureDeath = (actor, phase) => {
   if (actor === broken.actor) throw new Error('injected playback failure');
