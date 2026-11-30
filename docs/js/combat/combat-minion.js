@@ -245,7 +245,7 @@
       }
       indices[i*4]=id;weights[i*4]=1;
     }
-    // Both traditions retain the identical icicle vertices and faceted shader; no stone-specific UV or outline treatment.
+    // Both traditions retain the same faceted shader and generated-outline layer through skinning.
     geometry.rotateX(Math.PI/2);geometry.translate(footprint.x,footprint.y,.007); // Generator Y becomes rear-facing Z; base sits .008 inside the portrait.
     geometry.setAttribute('skinIndex',new THREE.BufferAttribute(indices,4));
     geometry.setAttribute('skinWeight',new THREE.BufferAttribute(weights,4));
@@ -275,7 +275,7 @@
       stencilFail:THREE.KeepStencilOp,stencilZFail:THREE.KeepStencilOp,stencilZPass:THREE.ReplaceStencilOp
     });
     const oldBefore=mesh.onBeforeRender,oldAfter=mesh.onAfterRender;
-    let active=null; // Only the current growth draw may use this mask.
+    let active=null,activeMaterial=null; // Scope the owner stencil to the current color or screen-depth draw.
     function clearBit(renderer){
       const state=renderer.state.buffers.stencil;
       state.setMask(bit);state.setClear(0);renderer.clear(false,false,true);state.setMask(0xff);
@@ -283,12 +283,14 @@
     function finish(){
       if(!active)return;
       const renderer=active;active=null;
-      material.stencilWrite=false;material.stencilWriteMask=0xff;
+      activeMaterial.stencilWrite=false;activeMaterial.stencilWriteMask=0xff;activeMaterial=null;
       clearBit(renderer);renderer.state.buffers.stencil.setTest(false);
     }
     mesh.onBeforeRender=function(renderer,scene,camera,geometry,drawMaterial,group){
       oldBefore?.call(this,renderer,scene,camera,geometry,drawMaterial,group);
-      if(drawMaterial!==material||scene.overrideMaterial||!(camera.layers.mask&1)||window.HeldObjectRenderOrder?.replayingDepth||!front.visible||!front.layers.test(camera.layers))return;
+      const screenMask=scene.overrideMaterial===drawMaterial&&drawMaterial?.userData?.hobunjiScreenOutlineMask===true; // Same owner silhouette in the existing screen-depth pass.
+      const colorDraw=drawMaterial===material&&!scene.overrideMaterial&&(camera.layers.mask&1);
+      if((!screenMask&&!colorDraw)||window.HeldObjectRenderOrder?.replayingDepth||!front.visible||!(screenMask?(front.layers.mask&1):front.layers.test(camera.layers)))return;
       for(let node=front.parent;node;node=node.parent)if(!node.visible)return;
       const source=Array.isArray(front.material)?front.material[0]:front.material;
       if(!source?.map||source.visible===false||!renderer.renderBufferDirect||!renderer.state?.buffers?.stencil)return;
@@ -300,14 +302,14 @@
       mask.alphaTest=Number(source.alphaTest)||.01;mask.opacity=source.opacity??1;
       mask.side=THREE.FrontSide;
       try{
-        clearBit(renderer);active=renderer;
+        clearBit(renderer);active=renderer;activeMaterial=drawMaterial;
         front.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse,front.matrixWorld);
         front.normalMatrix.getNormalMatrix(front.modelViewMatrix);
         if(skinning)front.skeleton.update(); // Front may not yet have been drawn, but uses the exact current rig.
         renderer.renderBufferDirect(camera,scene,front.geometry,mask,front,null);
-        material.stencilWrite=true;material.stencilWriteMask=0;material.stencilFunc=THREE.NotEqualStencilFunc;
-        material.stencilRef=bit;material.stencilFuncMask=bit;
-        material.stencilFail=material.stencilZFail=material.stencilZPass=THREE.KeepStencilOp;
+        drawMaterial.stencilWrite=true;drawMaterial.stencilWriteMask=0;drawMaterial.stencilFunc=THREE.NotEqualStencilFunc;
+        drawMaterial.stencilRef=bit;drawMaterial.stencilFuncMask=bit;
+        drawMaterial.stencilFail=drawMaterial.stencilZFail=drawMaterial.stencilZPass=THREE.KeepStencilOp;
       }catch(error){finish();report(error);}
     };
     mesh.onAfterRender=function(...args){try{finish();}finally{oldAfter?.apply(this,args);}};
