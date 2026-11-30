@@ -128,7 +128,9 @@
         throw new Error('Playable wing does not meet shaft portal: '+wing.id);
     }
     const pitDepths=planWingPitClearances(plan,{nativeFloors:options.nativeFloors,groundCeilingY:rec.ceilingY}); // Reject impossible clearance before allocating meshes or touching the scene.
-    const pendingRopes=new Set(); // Nearby rope chambers link once, regardless of puzzle completion or room activation.
+    const pendingRopes=new Set(); // Nearby rope chambers link once per native controller session.
+    const ropeRooms=[]; // Stable descriptors used only to requeue rooms when that controller is replaced.
+    let ropeSession=null; // Last native controller identity, checked without walking linked room records each frame.
     const pendingPitHazards=new Set(); // Unresolved plasm links retire after mounting.
     const scope='ruin-layer-playable'; // Private scope for all stacked floor supports, owned by this one ruin session.
     const group=new THREE.Group(); // All room/corridor meshes and mechanism markers for this ruin.
@@ -185,7 +187,7 @@
       for(const flame of wingFlameVisuals)flame.dispose?.(); // No stale authored GPU particles after a dungeon reroll.
       for(const control of [...ownedControls])removeControl(control);
       for(const scopeId of gridScopes)DevRandomRuin?.unregisterShaftGrid?.(scopeId);
-      DS.clearScope(scope);pendingRopes.clear();pendingPitHazards.clear();group.parent?.remove(group);
+      DS.clearScope(scope);pendingRopes.clear();ropeRooms.length=0;pendingPitHazards.clear();group.parent?.remove(group);
       const geometries=new Set();
       group.traverse(node=>{if(node.geometry)geometries.add(node.geometry);});
       for(const wall of cameraWalls){
@@ -497,7 +499,10 @@
           }
           record.challenges.push(challenge);
           if(challenge.attachPitHazard)pendingPitHazards.add(challenge);
-          if(challenge.ensureRopes)pendingRopes.add({challenge,room,floorY:floor.y});
+          if(challenge.ensureRopes){
+            const pending={challenge,room,floorY:floor.y}; // Shared descriptor for initial linking and native-session recovery.
+            ropeRooms.push(pending);pendingRopes.add(pending);
+          }
           broodCandidates.push({room,parent:activeRoot});
           if(secrets.length<6){ // Optional rewards have a bounded per-ruin footprint; even dense five-floor layouts stay mobile-safe.
             const secret=root.RuinHiddenSecrets?.create?.({room,seed:ruin.seed??plan.options?.seed??0,
@@ -605,6 +610,11 @@
       const player=getPlayerPosition(),y=Number(getPlayerY?.()); // Actor feet elevation disambiguates vertically overlapping room coordinates.
       if(!player||!Number.isFinite(y))return;
       roomSession.tick(dt);
+      const nativeSession=root.DevRandomRuinSimplePuzzles?.externalRopeSession?.()??null; // One identity lookup; no scene or linked-rope traversal.
+      if(nativeSession!==ropeSession){
+        ropeSession=nativeSession;
+        for(const pending of ropeRooms){pending.challenge.ropeLinked=false;pendingRopes.add(pending);}
+      }
       for(const pending of pendingRopes){
         const {challenge,room,floorY}=pending;
         // Link before crossing either doorway, on this story only; retire successful entries permanently.
