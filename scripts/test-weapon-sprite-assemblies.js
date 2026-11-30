@@ -453,8 +453,8 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   const block=source.slice(source.indexOf('      const contactDirection=seedOffhand?'),
     source.indexOf('      const actual=Math.hypot(trail.x,trail.y,trail.z);'));
   assert.ok(block.includes('resolveGroundSlack(trail,contactDirection'));
-  const solve=({height=.8,x=0,enabled=true,restTilt=tilt,alreadyResting=false,previous=null,freeDrop=.5,restDrop=.2,up=false,seedOffhand=false}={})=>{
-    const direction={x:0,y:up?1:-1,z:0},pivot={x,y:height,z:0},trail=previous?{...previous}:{grounded:false};
+  const solve=({height=.8,x=0,enabled=true,restTilt=tilt,alreadyResting=false,previous=null,freeDrop=.5,restDrop=.2,up=false,seedOffhand=false,directionY=up?1:-1}={})=>{
+    const direction={x:Math.sqrt(Math.max(0,1-directionY*directionY)),y:directionY,z:0},pivot={x,y:height,z:0},trail=previous?{...previous}:{grounded:false};
     const contact={restDrop},maxReach=1,floor=0,worldHeadScale=1;
     const liveDrop=alreadyResting?restDrop:freeDrop,available=height-.035-liveDrop;
     const state={groundRestEnabled:enabled,groundRestTilt:restTilt,groundResting:alreadyResting,direction,idleHeadMotion:{renderedYaw:.4}};
@@ -477,6 +477,11 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   close(2*Math.atan2(resting.idleQ.roll.z,resting.idleQ.roll.w),17*Math.PI/36);
   close(.8+resting.trail.y-resting.liveDrop,.035);
   assert.ok(Math.hypot(resting.trail.x,resting.trail.y,resting.trail.z)<=1);
+  const swinging=solve({directionY:-.4});
+  assert.equal(swinging.state.groundResting,true,'upright contact lowers the endpoint into the reachable flatter pose in one frame');
+  assert.equal(swinging.trail.grounded,true);
+  close(.8+swinging.trail.y-swinging.liveDrop,.035);
+  close(Math.hypot(swinging.trail.x,swinging.trail.y,swinging.trail.z),1);
   const marginal=solve({height:1.4});
   assert.equal(marginal.state.groundResting,false,'never stretch a rope merely to achieve the resting angle');
   assert.equal(solve({up:true}).state.groundResting,false,'suspended upward motion does not trigger rest');

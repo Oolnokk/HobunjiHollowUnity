@@ -1002,13 +1002,13 @@
 
   // A grounded head stays at its last world-space contact until the connector
   // reaches its maximum length. Project only the excess onto the floor disk.
-  function resolveGroundSlack(trail,direction,length,available,pivot) {
+  function resolveGroundSlack(trail,direction,length,available,pivot,restEncounter=false) {
     let x=direction.x*length,y=direction.y*length,z=direction.z*length;
     const reachable=Number.isFinite(available)&&available<=length;
     const floorY=reachable?Math.min(length,-available):-length;
     const dx=pivot.x-trail.px,dz=pivot.z-trail.pz;
     const keep=retainsGroundContact(trail,pivot);
-    const grounded=reachable&&(keep||y<=floorY+1e-8);
+    const grounded=reachable&&(keep||restEncounter||y<=floorY+1e-8); // A confirmed upright-floor encounter may lower the endpoint into its flatter rest silhouette.
     if(grounded){
       y=floorY;
       if(keep){x=trail.x-dx;z=trail.z-dz;} // Keep the head stationary in world space, not relative to the rotating haft.
@@ -1289,7 +1289,7 @@
           liveDrop=contact.restDrop;available=restAvailable;state.groundResting=true;
         }
       }
-      resolveGroundSlack(trail,contactDirection,maxReach,available,pivot); // Solve once, with the chosen head silhouette; never move the endpoint using a temporary upright radius.
+      resolveGroundSlack(trail,contactDirection,maxReach,available,pivot,state.groundResting); // Solve once, with the chosen head silhouette; never move the endpoint using a temporary upright radius.
       state.groundResting=state.groundResting&&trail.grounded;
       const actual=Math.hypot(trail.x,trail.y,trail.z);
       if(actual>1e-10)renderDirection.set(trail.x/actual,trail.y/actual,trail.z/actual);
