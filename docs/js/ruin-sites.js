@@ -45,6 +45,7 @@
   const rendered = new Map(); // zoneId -> { group, sites:[runtime] }
   const buildSerials = new Map(); // Each zone's latest async mesh build wins; reload/dig/shift callbacks cannot attach duplicate stale burrows.
   let activeVisit = null; // { kind:'entrance'|'hole', id, zoneId }
+  let pendingVisit = null; // Holds the entrance lock during asynchronous generation, including while the player is still outside.
   let rangedHookInstalled = false;
   const debug = { registered:0, rendered:0, lastEnter:null, lastExit:null, lastHit:null, holeRolls:0 };
 
@@ -776,10 +777,21 @@
     const saved=progressStore().sites['cave-interior:'+signature];
     return saved?.completed===true&&Number(saved.seed)===Number(seed);
   }
+  function visitBlocksEntry() {
+    if(pendingVisit)return true; // Never release a live generation just because the player is still in the source area.
+    if(!activeVisit)return false;
+    const area=deps?.getCurrentArea?.(); // A settled visit is stale if a nonstandard exit already moved the player outside the ruin.
+    if(area&&area!=='map_i_dev_random_ruin'){
+      debug.lastStaleVisit={id:activeVisit.id,area,at:Date.now()};
+      activeVisit=null; // Retain all persisted progress, including unlocked sanctum and checkpoint state.
+      return false;
+    }
+    return true;
+  }
   async function enterCaveRuin({signature,seed,caveMapId,zoneId,returnAnchor,canEnter}={}) {
     delete debug.caveEnterError; // Clear the previous failed attempt before checking this entrance.
     const decline=reason=>{debug.caveEnterError=reason;return false;};
-    if(activeVisit)return decline('Another ruin visit is active: '+activeVisit.id);
+    if(visitBlocksEntry())return decline('Another ruin visit is active: '+(pendingVisit||activeVisit).id);
     if(!signature||!caveMapId||!Number.isFinite(seed))return decline('Invalid cave ruin identity or seed');
     if(canEnter&&!canEnter())return decline('The player left the cave entrance');
     if(!window.DelversGuild?.hasStone?.())return decline('Delver’s Stone missing');
@@ -787,7 +799,7 @@
     const R=window.DevRandomRuin;
     if(!R?.generate)return decline('Ruin generator unavailable');
     const visit={kind:'cave-interior',id:'cave-interior:'+signature,seed,caveMapId,zoneId}; // Same progress owner, no named lich assignment.
-    activeVisit=visit;
+    activeVisit=pendingVisit=visit;
     debug.lastEnter={...visit,at:Date.now()};
     try{
       const ok=await R.generate(seed,{site:true,tier:'cave',label:'Ancient Ruin',returnAnchor,canEnter:()=>activeVisit===visit&&(!canEnter||canEnter())});
@@ -800,18 +812,25 @@
       if(activeVisit===visit)activeVisit=null;
       debug.caveEnterError=String(error?.message||error);
       return false;
+    }finally{
+      if(pendingVisit===visit)pendingVisit=null;
     }
   }
   function enterSite(visit) {
-    if(activeVisit) return false; // A second interaction while generation is in flight must not steal the first ruin's checkpoint/save owner.
+    if(visitBlocksEntry()) return false; // A second interaction while generation is in flight must not steal the first ruin's checkpoint/save owner.
     if (visit.kind === 'story-vault') {
       if (!window.DelversGuild?.hasTalisman?.()) return false;
       const R = window.DevRandomRuin;
       if (!R?.generateStoryVault) { deps?.showToast?.('The hidden vault is not ready.', false); return false; }
-      activeVisit = { ...visit };
+      const owner=activeVisit=pendingVisit={...visit}; // Exact owner of this asynchronous vault entry.
       const returnAnchor = { area:visit.zoneId, x:visit.returnAt.x * deps.TILE, y:visit.returnAt.z * deps.TILE };
-      Promise.resolve(R.generateStoryVault({returnAnchor})).then(ok => { if (!ok) activeVisit = null; }).catch(error => {
-        activeVisit = null; debug.storyVaultError = String(error?.message || error);
+      Promise.resolve().then(()=>R.generateStoryVault({returnAnchor})).then(ok => {
+        if(pendingVisit===owner)pendingVisit=null;
+        if(!ok&&activeVisit===owner)activeVisit=null;
+      }).catch(error => {
+        if(pendingVisit===owner)pendingVisit=null;
+        if(activeVisit===owner)activeVisit=null;
+        debug.storyVaultError = String(error?.message || error);
       });
       return true;
     }
@@ -840,7 +859,7 @@
         debug.progressSaveError='Named tomb reservation could not be saved';return false;
       }
     }
-    activeVisit = { ...visit, theme, specialBoss, relicReturn };
+    const owner=activeVisit=pendingVisit={...visit,theme,specialBoss,relicReturn}; // Exact visit owns generation and any rollback.
     debug.lastEnter = { ...visit, theme, specialBoss, relicReturn, at:Date.now() };
     const returnAnchor = { area:visit.zoneId, x:visit.returnAt.x * deps.TILE, y:visit.returnAt.z * deps.TILE };
     const tier = specialBoss ? 'lich' : visit.kind === 'cave' ? 'cave' : 'hole'; // Rarity sets size (RuinLayerPlan.TIERS): named lich tombs largest; cliff-entrance ruins and dug-hole ruins share the middle tier; CaveSiteSystem supplies the smallest tier when entering from inside a cave.
@@ -849,12 +868,15 @@
         const current=progressStore();
         if(current.authored[theme]?.siteId===visit.id){delete current.authored[theme];window.WorldMetaStore?.saveRuinProgress?.(worldId(),current);}
       }
-      activeVisit=null;
+      if(pendingVisit===owner)pendingVisit=null;
+      if(activeVisit===owner)activeVisit=null;
     };
     Promise.resolve(R.generate(siteSeed, { site:true, theme, specialBoss, tier,
       label:specialBoss ? authoredName(theme) : visit.kind==='hole' ? 'Buried Ruin' : 'Ancient Ruin',returnAnchor }))
       .then(ok => {
         if(!ok){rollback();return;}
+        if(pendingVisit===owner)pendingVisit=null;
+        if(activeVisit!==owner)return;
         if(specialBoss){
           const next=state();
           next.bossSites ||= {};
@@ -1118,7 +1140,7 @@
     isInSite:() => !!activeVisit,
     caveEnterError:()=>debug.caveEnterError||null, // Lightweight failure reason for the cave-door interaction.
     debugSnapshot:() => ({
-      ...debug, cycle:cycle(), active:activeVisit, rangedHookInstalled,
+      ...debug, cycle:cycle(), active:activeVisit, pending:pendingVisit?.id||null, rangedHookInstalled,
       zones:Object.fromEntries([...sitesByZone].map(([zoneId, sites]) => [zoneId, sites.map(site => ({ id:site.id, facing:site.facing, door:site.door, state:entranceState(site.id) }))])),
       rendered:Object.fromEntries([...rendered].map(([zoneId, runtime]) => [zoneId, { sites:runtime.sites.map(record => ({ id:record.site.id, doorPoint:record.layout.doorPoint, approach:record.layout.approach, y:record.y, pillars:record.pillars.map(p => ({ id:p.slot.id, x:p.slot.x, z:p.slot.z, struck:p.struck })), spent:!!record.rubble })), holes:runtime.holes.map(h => h.id), blockers:runtime.blockers.length, cells:runtime.cells.size }])),
       holes:state().holes, bossSites:state().bossSites||{},
