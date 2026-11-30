@@ -330,3 +330,53 @@ assert.match(manifest, /js\/adventuring-torch-belt\.js/, 'gameplay parser loads 
 assert(manifest.indexOf('js/stowed-torch-fire.js') < manifest.indexOf('js/adventuring-torch-belt.js'),
   'the fire adapter executes before the stowed torch presenter in the parser-time manifest');
 console.log('torch stow: independent recolored PNG, shared torch fire, posterior midpoint, 45 degrees, 30s expiry, draw/respawn and debug PASS');
+
+ 
+// Exercise the real held texture/geometry owner together with the live belt presenter.
+async function testJugParity() {
+  now = 70000; // Retire the torch so the following test isolates the jar.
+  sync({timestamp:now});
+  THREE.Texture = class { constructor(image) { this.image = image; } };
+  const empty = {width:450,height:1204,kind:'empty'}; // Authored empty sprite has the same source framing.
+  const water = {width:450,height:1204,kind:'water'};
+  const life = {width:450,height:1204,kind:'life'};
+  THREE.ImageLoader = class { async loadAsync(path) { assert.match(path,/jar_empty\.png$/); return empty; } };
+  world.HobunjiSpritePngSurface = {
+    configureTexture: (_three, texture) => texture,
+    makeMaterial: (_three, map, _key, options) => new Material({map,...options}),
+  };
+  let resolveWater; // Hold one stale recolor promise to verify out-of-order completion cannot overwrite new contents.
+  world.SpriteRecolor = {getRecoloredCanvas: (_sprite, color) =>
+    color === 0x112233 ? new Promise(resolve => { resolveWater=resolve; }) : Promise.resolve(life)};
+  vm.runInContext(fs.readFileSync('docs/js/character-held-tools.js','utf8'),context);
+  const tools = world.CharacterHeldTools;
+  tools.init({THREE,TOOL_ITEM_DEFS:{jug:{sprite:'jar.png'}},markPngPlane(){},playerMetalOptions:()=>null,playerMasteryLevel:()=>0});
+  let stowed = true; // Simulate loading a save with a full stowed jar before building any handheld copy.
+  world.AdventuringJug = {onBelt:()=>stowed};
+  tools.setJugLiquidColor(0x112233);
+  sync({timestamp:now});
+  const jar = belt.children.find(node=>node.name==='stowed_jug_png');
+  assert(jar,'belt jar can initialize without ever drawing the tool');
+  const held = tools.makeToolPlaneMesh('jug').userData.toolPlane;
+  assert.equal(jar.material.map,held.material.map,'held and belt use the exact same contents texture');
+  assert.notEqual(jar.material.map,tools.toolTextures.jug,'the original unrecolored source is not displayed on the belt');
+  assert.equal(jar.geometry.width,held.geometry.width);
+  assert.equal(jar.geometry.height,held.geometry.height);
+  assert(Math.abs(jar.geometry.width-.5*.6*.5)<1e-9,'width is halved relative to the old held jar');
+  assert(Math.abs(jar.geometry.height-.5*.6*1204/450*.67)<1e-9,'height is independently reduced by 33 percent');
+  tools.setJugLiquidColor(0x445566);
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(jar.material.map.image,life,'refill updates the cached belt image');
+  resolveWater(water);
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(jar.material.map.image,life,'late old recolor cannot overwrite the current contents');
+  tools.setJugLiquidColor(null);
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(jar.material.map.image,empty,'draining updates the same texture to the empty sprite');
+  stowed=false;sync({timestamp:now});
+  assert.equal(jar.visible,false,'drawing hides the belt copy');
+  stowed=true;sync({timestamp:now});
+  assert.equal(belt.children.find(node=>node.name==='stowed_jug_png'),jar,'restowing reuses the existing mesh');
+  console.log('jug belt: shared persistent texture, independent dimensions, cold stow, recolor race, empty and draw/stow PASS');
+}
+testJugParity().catch(error=>{console.error(error);process.exitCode=1;});
