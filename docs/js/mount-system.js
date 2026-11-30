@@ -48,7 +48,14 @@
   // `surfY` ternary.
   const WHEAT_MAX = 6; // Six OoT-style boost charges displayed by the riding HUD.
   const WHEAT_RECOVER_S = 3.3; // Seconds without an active surge before one spent charge regrows.
-  const BOOST_DURATION_S = 1.35; // One dodge/whistle accelerates the mount for this duration.
+  const BOOST_DURATION_S = 3.2; // One wheat sustains a gallop long enough to build and use its momentum.
+  const WHEAT_RAMP_S = 0.85; // Cruise-to-gallop ramp, separate from the faster normal/combat acceleration.
+  const VAULT_BASE_TILES = 1.7; // A full unboosted running vault spans roughly a horse length plus clearance.
+  const VAULT_EXTRA_TILES_PER_SPEED_RATIO = 7; // Only earned excess speed increases the vault's reach.
+  const VAULT_MAX_TILES = 7; // Cap manual travel/collision work even with unusually large combat speed modifiers.
+  const VAULT_BASE_ARC = 0.61; // Natural rise at level aim, even before wheat has been spent.
+  const VAULT_STEP_TILES = 0.18; // Sample the entire aimed flight, including intervening plateau collision.
+  const VAULT_LAND_TOLERANCE = 0.06; // Small height tolerance for landing on the same support as ordinary movement.
   const CRUISE_SPEED_RATIO = 1; // Unboosted travel uses the complete player-derived mount speed, not a reduced hands-free fraction.
   const MOUNT_PLAYER_RUN_RATIO = 1.1; // Baseline is the current full-input player run speed +10%, before stable perks and temporary boosts.
   const BOOST_SPEED_RATIO = 1.42; // Temporary peak-speed multiplier relative to the inherited player-running mount baseline.
@@ -646,6 +653,8 @@
     mountRideEntity = mount;
     const priorSurfaceOverride = mount.surfaceYOverride; // Preserves any authored dynamic height override outside town.
     mount.surfaceYOverride = () => {
+      const hop = mount._mountHop; // Manual vaults own absolute feet Y, even when flying between different terrain heights.
+      if (hop?.manual) return hop.feetY - (mount._banditLungeHopCurrent || 0);
       const townY = mountedTownSurfaceY(mount); // The creature mesh samples this on each pose update, before rider pinning.
       return Number.isFinite(townY) ? townY : priorSurfaceOverride?.call?.(mount);
     };
@@ -798,7 +807,7 @@
     if (mountRideState === 'none') return;
     const m = mountRideEntity;
     if (!m || m.health <= 0) {
-      if (m) { m._climbLeap?.lock?.release?.(); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
+      if (m) { m._mountHop = null; m._banditLungeHopCurrent = 0; m._climbLeap?.lock?.release?.(); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
       mountRideState = 'none'; mountRideEntity = null;
       return;
     }
@@ -985,7 +994,7 @@
 
   function updateMountedCreatureMesh(mount, dt, angle) {
     deps.updateCreatureMesh(mount, dt, angle); // Existing creature renderer still owns pose, XZ smoothing and jump animation.
-    if (!mount._mountedTownSurfaceActive || !mount.avatarRef?.group?.position) return;
+    if (mount._mountHop?.manual || !mount._mountedTownSurfaceActive || !mount.avatarRef?.group?.position) return; // Airborne vault height supersedes the grounded bridge path.
     const position = mount.avatarRef.group.position; // Actual smoothed carrier XZ that the rider pin follows.
     const result = sampleMountedTownPath(mount, position.x, position.z,
       mount._mountedTownRenderPrevious, mount._mountedTownSurfaceY);
@@ -1023,7 +1032,9 @@
       : Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(carrierPosition.x, carrierPosition.z, m.areaId));
     const visualLiftY = Number.isFinite(laterAnimalLift) ? laterAnimalLift : 0; // Preserve alignment when crossing farm hills without double-lifting the town bridge.
     const targetY = carrierPosition.y + riderSeatOffsetY + visualLiftY;
-    if (m._mountedTownSurfaceActive && Number.isFinite(m._mountedTownSurfaceY)) {
+    if (m._mountHop?.manual) {
+      deps.player.physicalFeetY = m._mountHop.feetY; // Rider interactions follow the actual airborne carrier, not the old terrain surface.
+    } else if (m._mountedTownSurfaceActive && Number.isFinite(m._mountedTownSurfaceY)) {
       deps.player.physicalFeetY = m._mountedTownSurfaceY; // Dismount, jumping, and reachable stair probes inherit the mount's actual floor.
     }
     mountRenderSync.visualLiftY = visualLiftY; // Pixel Probe can distinguish renderer-time animal lift from physical bridge footing.
@@ -1077,7 +1088,7 @@
     return Number.isFinite(top) && top > startY && top - startY <= MOUNT_HOP_MAX_ROCK_RISE;
   }
 
-  function planMountHop(m, area, allowOpenGround = false) {
+  function planMountHop(m, area) {
     if (!deps._isZoneArea?.(area)) return null; // Auto-rock hopping is wilderness only, never through indoor rock walls.
     const grid = deps.getActiveGrid();
     if (!Array.isArray(grid) || !grid.length) return null;
@@ -1110,9 +1121,7 @@
         }
       }
     }
-    if (!allowOpenGround || firstRock >= 0) return null;
-    const endX = m.x + dx * T * 0.8, endY = m.y + dy * T * 0.8;
-    return deps.canPlayerOccupy(endX, endY) ? { endX, endY, distanceTiles: 0.8, overRock: false } : null;
+    return null; // Manual vaults now use the camera-directed, height-aware planner below.
   }
 
   function beginMountHop(m, plan, automatic) {
@@ -1129,12 +1138,164 @@
     return true;
   }
 
+  function vaultGroundAt(x, y, maxY = Infinity) {
+    const support = window.PlayerJump?.groundSupportYAt; // Reuse the same continuous terrain and raised-deck floor sampler as on-foot jumps.
+    if (support) return support(x / deps.TILE, y / deps.TILE, maxY);
+    const tile = deps.getActiveGrid()?.[Math.floor(y / deps.TILE)]?.[Math.floor(x / deps.TILE)]; // Standalone mount/editor fixtures lack PlayerJump.
+    if (!tile || tile.incline || tile.mapBoundary || !deps.canPlayerOccupy(x, y)) return null;
+    const floor = deps.tileSurfaceYInArea?.(tile, deps.getCurrentArea());
+    return Number.isFinite(floor) && floor <= maxY ? floor : null;
+  }
+
+  function vaultAirClear(x, y, feetY) {
+    const air = window.PlayerJump?.canOccupyAir; // The existing physical plateau, tile-cover and volume collision authority.
+    return air ? air(x / deps.TILE, y / deps.TILE, feetY) : deps.canPlayerOccupy(x, y);
+  }
+
+  function vaultAim() {
+    const combat = window.Combat?.deps; // Native attack aim is camera-authored, not mount heading or rein direction.
+    const direction = combat?.getPlayerMeleeAimDirection?.();
+    const horizontal = Math.hypot(Number(direction?.x), Number(direction?.z));
+    const yaw = horizontal > 1e-6 ? Math.atan2(direction.z, direction.x) : Number(deps.cameraFacingAngleRad?.());
+    const pitch = Number.isFinite(horizontal) && Number.isFinite(direction?.y) && (horizontal > 1e-6 || Math.abs(direction.y) > 1e-6)
+      ? Math.atan2(direction.y, horizontal) : Number(combat?.getPlayerMeleeAimPitch?.()) || 0;
+    return { yaw: Number.isFinite(yaw) ? yaw : mountAngle, pitch: deps.clamp(pitch, -Math.PI / 2, Math.PI / 2) };
+  }
+
+  function vaultProgress(t) { return t * (2 - t); } // Same quick-launch/ease-out movement family as a weapon lunge.
+
+  function vaultFeetY(plan, t) {
+    const rise = plan.endGroundY - plan.startGroundY; // Absolute height, not a terrain-relative cosmetic hop.
+    return plan.startGroundY + rise * (rise < 0 ? t * t : t) + 4 * plan.arc * t * (1 - t);
+  }
+
+  function planManualVault(m) {
+    const { yaw, pitch } = vaultAim();
+    const startGroundY = vaultGroundAt(m.x, m.y, Number.isFinite(m._mountedTownSurfaceY) && m.areaId === 'town'
+      ? m._mountedTownSurfaceY + VAULT_LAND_TOLERANCE : Infinity);
+    if (!Number.isFinite(startGroundY)) return null;
+    const topSpeed = mountedTopSpeedPxS(); // A spent wheat does not magically grant momentum before the carrier has accelerated.
+    const speedRatio = topSpeed > 1e-6 ? Math.max(0, mountCurrentSpeedPxS / topSpeed) : 0;
+    const excess = Math.max(0, speedRatio - 1);
+    const rangeTiles = Math.min(VAULT_MAX_TILES, 1.1 + (VAULT_BASE_TILES - 1.1) * Math.min(1, speedRatio) + VAULT_EXTRA_TILES_PER_SPEED_RATIO * excess);
+    const basePx = rangeTiles * deps.TILE;
+    const direct = pitch >= 0 ? 1 : 0;
+    const profile = window.Combat?.meleeLungeProfile?.(basePx, pitch, 0, 1, direct, direct, !!direct);
+    const pitchFraction = Math.abs(pitch) / (Math.PI / 2); // Compatibility for isolated tools/fixtures before Combat initializes.
+    const distancePx = Math.max(0, Number(profile?.distancePx ?? (basePx * (pitch >= 0 ? (1 - 0.5 * pitchFraction) * Math.cos(pitch) : 1 - pitchFraction))));
+    const pitchRise = Math.max(0, Number(profile?.verticalTravelUnits ?? (rangeTiles * (1 - 0.5 * pitchFraction) * Math.sin(pitch))));
+    const naturalArc = VAULT_BASE_ARC * (1 - 0.65 * Math.max(0, -Math.sin(pitch)));
+    const riseBudget = naturalArc + pitchRise;
+    const dirX = Math.cos(yaw), dirY = Math.sin(yaw);
+    const distanceTiles = distancePx / deps.TILE;
+    // Try the intended endpoint first, then shorten in bounded increments until the full
+    // trajectory has clear air and a real landing floor. Nothing teleports through a cliff.
+    const attempts = Math.max(1, Math.ceil(distanceTiles / 0.28));
+    for (let i = 0; i <= attempts; i++) {
+      const travel = distancePx * (1 - i / attempts);
+      const endX = m.x + dirX * travel, endY = m.y + dirY * travel;
+      const endGroundY = vaultGroundAt(endX, endY, startGroundY + riseBudget + VAULT_LAND_TOLERANCE);
+      if (!Number.isFinite(endGroundY) || !vaultAirClear(endX, endY, endGroundY)) continue;
+      const rise = endGroundY - startGroundY;
+      if (rise > riseBudget + VAULT_LAND_TOLERANCE) continue;
+      const plan = {
+        manual: true, yaw, pitch, startGroundY, endGroundY, feetY: startGroundY,
+        distancePx: travel, dirX, dirY, elapsed: 0,
+        duration: Math.min(1.4, 0.47 + Math.min(0.26, excess * 0.16) + Math.min(0.6, Math.max(0, -rise) * 0.12)),
+        arc: Math.max(0.12, riseBudget - Math.max(0, rise) * 0.5),
+        safeX: m.x, safeY: m.y, safeGroundY: startGroundY,
+        takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, blocked: false, falling: false, fallSpeed: 0,
+      }; // All launch geometry and speed are frozen once, like a committed attack lunge.
+      const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2), Math.ceil((Math.abs(rise) + plan.arc * 4) / VAULT_STEP_TILES));
+      let clear = true;
+      for (let k = 1; k < samples; k++) {
+        const q = k / samples, progress = vaultProgress(q);
+        if (!vaultAirClear(m.x + dirX * travel * progress, m.y + dirY * travel * progress, vaultFeetY(plan, q))) {
+          clear = false; break;
+        }
+      }
+      if (clear) return plan;
+    }
+    return null;
+  }
+
   function jumpMount() {
-    if (mountRideState !== 'mounted' || !mountRideEntity || mountRideEntity._mountHop) return false;
-    const plan = planMountHop(mountRideEntity, deps.getCurrentArea(), true);
-    return beginMountHop(mountRideEntity, plan || {
-      endX: mountRideEntity.x, endY: mountRideEntity.y, distanceTiles: 0.8, overRock: false,
-    }, false); // On blocked ground a deliberate jump is vertical; it never phases through trees.
+    const m = mountRideEntity;
+    if (mountRideState !== 'mounted' || !m || m._mountHop) return false;
+    const plan = planManualVault(m);
+    if (!plan) return false;
+    m._mountHop = plan;
+    mountAngle = m.facing = plan.yaw; // Turn the carrier forward into the committed camera bearing, never strafe along its old heading.
+    mountBreathClockS = 0;
+    ridingDebug.manualJumps++;
+    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, blocked: false }; // Copyable mobile diagnostics.
+    window.GroundObstacleAvoidance?.reset('mounted');
+    return true;
+  }
+
+  function finishManualVault(m, hop, groundY) {
+    deps.player.physicalFeetY = groundY; // A raised/lowered destination becomes the rider's real footing on landing.
+    if (m.areaId === 'town') {
+      m._mountedTownSurfaceY = groundY;
+      m._mountedTownSurfacePrevious = { x: m.x / deps.TILE, z: m.y / deps.TILE, y: groundY };
+      m._mountedTownRenderPrevious = null;
+    }
+    m._banditLungeHopCurrent = 0;
+    m._mountHop = null;
+    if (ridingDebug.lastVault) {
+      ridingDebug.lastVault.blocked = hop.blocked;
+      ridingDebug.lastVault.landedY = groundY;
+    }
+  }
+
+  function updateManualVault(m, dt, rs, inputStrength) {
+    const hop = m._mountHop;
+    if (!(dt > 0)) return null;
+    const oldT = hop.elapsed / hop.duration; // Only the committed trajectory, not subsequent reins or camera motion, advances the jump.
+    hop.elapsed = Math.min(hop.duration, hop.elapsed + dt);
+    const t = hop.elapsed / hop.duration;
+    const advancePx = hop.blocked || hop.falling ? 0 : hop.distancePx * (vaultProgress(t) - vaultProgress(oldT));
+    const dx = hop.dirX * advancePx, dy = hop.dirY * advancePx;
+    const windy = !hop.blocked && !hop.falling && (!!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m));
+    const motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, {
+      reference: Math.max(hop.takeoffSpeedPxS, Math.abs(advancePx) / dt) * dt, dt, airborne: true, voluntary: inputStrength > 0.01,
+    }) : null; // Wind remains a shared rider/carrier affliction, not normal midair rein steering.
+    const moveX = motion?.x ?? dx, moveY = motion?.y ?? dy;
+    const fromY = hop.feetY;
+    if (hop.falling) hop.fallSpeed += 12 * dt; // Gravity only takes over if the actual landing is below the planned endpoint.
+    const targetY = hop.falling ? fromY - hop.fallSpeed * dt : vaultFeetY(hop, t);
+    const steps = Math.max(1, Math.ceil(Math.hypot(moveX, moveY) / (deps.TILE * VAULT_STEP_TILES)), Math.ceil(Math.abs(targetY - fromY) / VAULT_STEP_TILES));
+    for (let i = 1; i <= steps; i++) {
+      const nextX = m.x + moveX / steps, nextY = m.y + moveY / steps;
+      const feetY = fromY + (targetY - fromY) * i / steps;
+      const ground = vaultGroundAt(nextX, nextY, Math.max(fromY, feetY) + VAULT_LAND_TOLERANCE);
+      if (i > 0 && Number.isFinite(ground) && feetY <= ground + VAULT_LAND_TOLERANCE && (hop.falling || t >= 1)
+          && vaultAirClear(nextX, nextY, ground)) {
+        m.x = nextX; m.y = nextY;
+        finishManualVault(m, hop, ground);
+        return motion;
+      }
+      if (!vaultAirClear(nextX, nextY, feetY)) {
+        hop.blocked = true; mountCurrentSpeedPxS = 0;
+        // A new obstacle may intercept the prevalidated path. Retain a real safe
+        // footing rather than stranding the mount inside an incline or solid tile.
+        const safe = vaultGroundAt(m.x, m.y, hop.feetY + VAULT_LAND_TOLERANCE);
+        if (!Number.isFinite(safe)) { m.x = hop.safeX; m.y = hop.safeY; }
+        hop.falling = true; hop.fallSpeed = 0;
+        break;
+      }
+      m.x = nextX; m.y = nextY; hop.feetY = feetY;
+      if (Number.isFinite(ground)) {
+        hop.safeX = m.x; hop.safeY = m.y; hop.safeGroundY = ground;
+      }
+    }
+    if (t >= 1 && !hop.falling) hop.falling = true; // Wind can change the floor beneath the original planned endpoint.
+    if (hop.falling && !Number.isFinite(vaultGroundAt(m.x, m.y, hop.feetY + VAULT_LAND_TOLERANCE))) {
+      m.x = hop.safeX; m.y = hop.safeY; // Fail closed at the last physically supported position if wind pushes the carrier over an unsupported edge.
+    }
+    m._banditLungeHopCurrent = Math.max(0, hop.feetY - hop.startGroundY); // Reuse creature presentation without adding the destination terrain height twice.
+    deps.player.physicalFeetY = hop.feetY;
+    return motion;
   }
 
   function updateMountHop(m, dt) {
@@ -1254,7 +1415,10 @@
     // Backward reins brake only when substantially opposed to the current heading.
     // Releasing controls does not stop the mount: it continues along its heading.
     const braking = inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72;
-    if (braking && !m._mountHop?.overRock) {
+    const manualHop = m._mountHop?.manual; // A committed vault owns travel until landing, not the grounded steering controller.
+    if (manualHop) {
+      mountAngle = m._mountHop.yaw;
+    } else if (braking && !m._mountHop?.overRock) {
       mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - deps.DECEL * dt * 1.3);
       window.GroundObstacleAvoidance?.reset('mounted');
       if (mountCurrentSpeedPxS < 1) {
@@ -1264,7 +1428,17 @@
         mountAngle += deps.clamp(diff, -MOUNT_TURN_RATE_MAX * dt, MOUNT_TURN_RATE_MAX * dt);
       }
     } else {
-      if (mountCurrentSpeedPxS < desiredSpeed) mountCurrentSpeedPxS = Math.min(desiredSpeed, mountCurrentSpeedPxS + deps.ACCEL * dt);
+      if (mountCurrentSpeedPxS < desiredSpeed) {
+        const combatTarget = topSpeed * Math.max(1, mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0, mountedWindupMultiplier);
+        const fastTarget = Math.min(desiredSpeed, combatTarget); // Ordinary cruise/combat keeps its original acceleration; only wheat surplus ramps slowly.
+        const fastGain = Math.min(Math.max(0, fastTarget - mountCurrentSpeedPxS), deps.ACCEL * dt);
+        mountCurrentSpeedPxS += fastGain;
+        const remainingDt = Math.max(0, dt - fastGain / Math.max(1e-6, deps.ACCEL));
+        if (boosting && mountCurrentSpeedPxS < desiredSpeed && remainingDt > 0) {
+          const wheatAccel = Math.min(deps.ACCEL, topSpeed * (BOOST_SPEED_RATIO - 1) / WHEAT_RAMP_S * (Number(mountedTrainingModifiers().acceleration) || 1));
+          mountCurrentSpeedPxS = Math.min(desiredSpeed, mountCurrentSpeedPxS + wheatAccel * remainingDt);
+        }
+      }
       else if (mountCurrentSpeedPxS > desiredSpeed) {
         const excessSpeed = mountCurrentSpeedPxS - desiredSpeed; // Existing physical momentum above the current wheat/combat/cruise target.
         const softBandPxS = Math.max(1, topSpeed * MOUNT_COAST_SOFT_BAND_RATIO); // Species-relative range over which coasting settles gently into cruise.
@@ -1292,10 +1466,10 @@
 
     const crossingRocks = !!m._mountHop?.overRock; // Capture before the hop is cleared at landing; don't move twice on that frame.
     const airborneTravel = !!m._mountHop; // Capture flight before the landing tick clears it; the native hop owns height.
-    updateMountHop(m, dt);
+    if (!manualHop) updateMountHop(m, dt);
     const windy = !!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m);
-    let motion = null; // Retained until rider and mount have both been synchronized to the accepted position.
-    if (!crossingRocks && (mountCurrentSpeedPxS > 0.01 || windy)) {
+    let motion = manualHop ? updateManualVault(m, dt, rs, inputStrength) : null; // One composed, collision-tested movement owner per frame.
+    if (!manualHop && !crossingRocks && (mountCurrentSpeedPxS > 0.01 || windy)) {
       const dx = Math.cos(mountAngle) * mountCurrentSpeedPxS * dt, dy = Math.sin(mountAngle) * mountCurrentSpeedPxS * dt;
       motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, { reference: Math.max(topSpeed, mountCurrentSpeedPxS) * dt, dt, airborne: airborneTravel, voluntary: inputStrength > .01 && !braking }) : null;
       const desiredX = m.x + (motion?.x ?? dx);
@@ -1323,7 +1497,7 @@
     deps.player.vx = 0; deps.player.vy = 0;
     if (motion) rs.commitMountedMovement?.(deps.player, m, motion, Math.min(1, movedPx / Math.max(1e-8, Math.hypot(motion.x, motion.y))));
     if (releaseProneMountedPair(m)) return;
-    const airborne = !!m._mountHop || (m._banditLungeHopCurrent || 0) > 0; // Ground gait/footstep contacts must pause while the mount is visibly airborne.
+    const airborne = airborneTravel || !!m._mountHop || (m._banditLungeHopCurrent || 0) > 0; // Ground gait/footstep contacts must pause while the mount is visibly airborne.
     updateMountLocomotion(m, dt, !airborne && (windy ? movedPx / Math.max(.001, dt) : mountCurrentSpeedPxS) > 5 && movedPx > 0, airborne ? 0 : movedPx);
     updateWheatAndBreathing(m, dt, movedPx);
 
