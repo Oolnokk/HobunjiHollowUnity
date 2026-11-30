@@ -66,4 +66,36 @@ const shallow=shaft.buildDeathPit({THREE,group:new Group(),owned:[],materials:[]
 assert.ok(caveY+.04+iceMax<=6-.30+1e-9,'ice tips remain below the upper bank');
 assert.ok(caveY-shaft.PIT_UNDERSIDE>=rooms.WALL_HEIGHT+.25-1e-9,'basin underside clears lower ceiling');
 shallow.dispose();
-console.log('Wing death-pit story isolation and shared basin API passed');
+// Exercise the same preflight the mounted wing network consumes, including actual overlapping corridors.
+const playable=require('../docs/js/ruin-layer-playable.js');
+const challenges=require('../docs/js/ruin-layer-challenges.js');
+let overlapping=0;
+for(const tier of ['cave','hole','lich'])for(let seed=0;seed<100;seed++){
+  const layout=plan.compose({seed,anchorX:320,anchorZ:320,...plan.tierOptions(tier)});
+  assert.ok(layout.ok);
+  const clearances=playable.planWingPitClearances(layout);
+  const lower=[];
+  for(const floor of layout.floors){
+    for(const wing of floor.wings)for(const room of wing.rooms){
+      if(room.challenge!=='ropeChain')continue;
+      const pit=challenges.ropePitForRoom(room,wing.side),info=clearances.get(floor.floor);
+      assert.ok(info&&floor.y-info.depth-shaft.PIT_UNDERSIDE>=info.lowerRoof+shaft.WING_PIT_CLEARANCE-1e-9);
+      for(const story of lower){
+        let intersects=false;
+        for(let z=pit.minZ;z<pit.maxZ&&!intersects;z++)for(let x=pit.minX;x<pit.maxX;x++)if(story.tiles.has(x+','+z)){intersects=true;break;}
+        if(intersects){
+          overlapping++;
+          assert.ok(floor.y-info.depth-shaft.PIT_UNDERSIDE>=story.y+rooms.WALL_HEIGHT+shaft.WING_PIT_CLEARANCE-1e-9);
+        }
+      }
+    }
+    for(const wing of floor.wings)lower.push({y:floor.y,tiles:playable.collect(wing)});
+  }
+}
+assert.ok(overlapping>0,'test seeds must exercise genuinely overlapping stories');
+const fakePlan={options:{floorHeight:12},floors:[
+  {floor:0,y:0,wings:[]},{floor:1,y:12,wings:[{rooms:[{challenge:'ropeChain'}]}]}
+]};
+assert.equal(playable.planWingPitClearances(fakePlan,{groundCeilingY:9}).get(1).depth,2.33);
+assert.equal(playable.planWingPitClearances(fakePlan,{nativeFloors:[{floor:0,generated:{locale:{meta:{interiorShell:{floorSurfaceY:2,wallHeight:7}}}}}]}).get(1).depth,2.33);
+console.log('Wing death-pit story isolation, all traditions and 300 generated layouts passed');
