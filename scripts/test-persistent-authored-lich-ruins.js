@@ -49,6 +49,7 @@ function harness({ oldSite, oldProgress, enableHeart = false } = {}) {
     tiles:Array.from({length:60*60},(_,i)=>({c:i%60,r:Math.floor(i/60),type:'grass'}))}); // Available immediately after Tothal even without a zone scene.
   let currentCycle=oldSite?2:1;
   let currentWorld=world;
+  let currentArea=zone; // Simulate ordinary and abnormal area exits independently of the ruin manager.
   let zi=makeZone();
   const zones=new Map([[zone,zi]]);
   const layouts=new Map([[zone,makeLayout()]]);
@@ -77,7 +78,7 @@ function harness({ oldSite, oldProgress, enableHeart = false } = {}) {
     _zoneScenes:zones,_zoneLayouts:layouts,
     tothalWorldId:()=>currentWorld,currentTothalYear:()=>currentCycle,
     TileType:{TRENCH:'trench',GRASS:'grass',PATH:'path',RIVER:'river',STREAM:'stream',WATERFALL:'waterfall',RAMP:'ramp',ROCK:'rock'},
-    TRENCH_TOP:1,TILE:32,calendar:{day:12},getCurrentArea:()=>zone,
+    TRENCH_TOP:1,TILE:32,calendar:{day:12},getCurrentArea:()=>currentArea,
     findZoneFlatEmptyTiles:()=>exitsAvailable ? [{col:currentCycle>=3?32:25,row:currentCycle>=3?35:26}] : [],
     buildZoneScene:()=>zi,enterZone:()=>Promise.resolve(true),
     showToast(){},refreshActionBar(){},recordWildernessChunkTileDelta(){},
@@ -88,6 +89,7 @@ function harness({ oldSite, oldProgress, enableHeart = false } = {}) {
     saved:()=>savedWorlds.get(world),
     shift:()=>{currentCycle++;zi=makeZone();zones.set(zone,zi);return zi;},
     setWritable:value=>{writable=value;},
+    setArea:value=>{currentArea=value;},
     setExitsAvailable:value=>{exitsAvailable=value;},
     dropZoneScene:()=>{zones.delete(zone);}, // Simulates opening the Map tab before visiting this wilderness zone.
     restoreZoneScene:()=>{zones.set(zone,zi);},
@@ -98,6 +100,9 @@ function harness({ oldSite, oldProgress, enableHeart = false } = {}) {
   };
 }
 
+// The generator stub returns a host Promise, which the sandbox adopts before settling its visit lock.
+function settleGeneration() { return new Promise(resolve => setImmediate(resolve)); }
+
 async function main() {
   const h=harness();
   const ruins=h.window.RuinSites;
@@ -107,20 +112,20 @@ async function main() {
     .find(id=>hashString(`${h.world}|1|${id}`)%3===0);
   assert(first&&second);
   assert.equal(ruins.debugEnterVisit({kind:'entrance',id:first,zoneId:h.zone,returnAt:{x:10,z:12}}),true);
-  await Promise.resolve();
+  await settleGeneration();
   assert.equal(h.generated[0].opts.specialBoss,true);
   const seed=h.generated[0].seed;
   assert.equal(ruins.saveActiveRuinProgress({version:1,seed,travel:{activeCheckpoint:'wing-east'},openedChests:['chest-1']}),true);
   assert.equal(ruins.markActiveRuinBossDefeated(seed),true);
   ruins.onRuinLeft();
   assert.equal(ruins.debugEnterVisit({kind:'entrance',id:first,zoneId:h.zone,returnAt:{x:10,z:12}}),true);
-  await Promise.resolve();
+  await settleGeneration();
   assert.equal(h.generated[1].opts.specialBoss,true,'re-entering the original named tomb must keep its guardian');
   assert.equal(h.generated[1].opts.tier,'lich','same-cycle re-entry cannot downgrade the named tomb to a generic ruin');
   assert.equal(ruins.activeRuinProgress().travel.activeCheckpoint,'wing-east');
   ruins.onRuinLeft();
   assert.equal(ruins.debugEnterVisit({kind:'entrance',id:second,zoneId:h.zone,returnAt:{x:12,z:12}}),true);
-  await Promise.resolve();
+  await settleGeneration();
   assert.equal(h.generated[2].opts.specialBoss,false,'do not create a second Nanahi tomb in one cycle');
   ruins.onRuinLeft();
 
@@ -141,7 +146,7 @@ async function main() {
 
   assert.equal(ruins.debugEnterVisit({kind:'authored',theme:'tothal',id:first,zoneId:h.zone,
     returnAt:{x:buried[0].col+.5,z:buried[0].row+1.5}}),true);
-  await Promise.resolve();
+  await settleGeneration();
   assert.equal(h.generated[3].seed,seed,'same interior seed after a shift');
   assert.equal(h.generated[3].opts.specialBoss,true,'same named lich, not a new guardian assignment');
   assert.equal(ruins.activeRuinProgress().travel.activeCheckpoint,'wing-east');
@@ -173,7 +178,7 @@ async function main() {
   const third=Array.from({length:20},(_,i)=>'post-completion-'+i)
     .find(id=>hashString(`${h.world}|3|${id}`)%3===0);
   assert.equal(ruins.debugEnterVisit({kind:'entrance',id:third,zoneId:h.zone,returnAt:{x:12,z:12}}),true);
-  await Promise.resolve();
+  await settleGeneration();
   assert.equal(h.generated.at(-1).opts.specialBoss,false,'completed named tombs do not respawn on new sites');
   ruins.onRuinLeft();
 
@@ -217,7 +222,7 @@ async function main() {
   const visit={kind:'authored',theme:'tothal',id:clearedId,zoneId:cleared.zone,
     returnAt:{x:recovered[0].col+.5,z:recovered[0].row+1.5}};
   assert.equal(recovery.debugEnterVisit(visit),true);
-  await Promise.resolve();
+  await settleGeneration();
   assert.equal(cleared.generated.at(-1).opts.specialBoss,true,'recovery uses the original named sanctum, not a random ordinary ruin');
   assert.equal(cleared.generated.at(-1).seed,77,'recovery uses the original generated dungeon seed');
   assert.equal(recovery.activeRuinProgress().bossDefeated,true,'recovery must not resurrect an already defeated boss');
@@ -235,7 +240,7 @@ async function main() {
   assert.equal(cleared.saved().authored.tothal.completed,true,'the original world completion marker remains intact');
   assert.equal(recovery.authoredBuriedSites(cleared.zone).length,1,'an unclaimed relic remains accessible after a return to the surface');
   assert.equal(recovery.debugEnterVisit(visit),true,'the player can revisit the cleared sanctum to collect the missing heart');
-  await Promise.resolve();
+  await settleGeneration();
   cleared.claimHeart('tothal');
   cleared.shift(); // The shift can also occur immediately after picking up the heart but before using the ordinary return ladder.
   const claimedHeartExit=recovery.relocatedReturnAnchor();
@@ -254,12 +259,25 @@ async function main() {
   cave.window.CaveSiteSystem={markRuinCompleted:(mapId,seed)=>collapsed.push({mapId,seed})};
   const caveEntry={signature:'cave-incarnation',seed:123,caveMapId:'map_i_den_test',zoneId:cave.zone,
     returnAnchor:{area:cave.zone,x:32,y:32}};
-  assert.equal(await caveRuins.enterCaveRuin(caveEntry),true);
+  let stillInCave=true; // Controlled source-area validity for the actual generation callback.
+  assert.equal(await caveRuins.enterCaveRuin({...caveEntry,canEnter:()=>false}),false,'abandoned entry must not start generation');
+  assert.equal(cave.generated.length,0);
+  const opening=caveRuins.enterCaveRuin({...caveEntry,canEnter:()=>stillInCave});
+  assert.equal(await caveRuins.enterCaveRuin(caveEntry),false,'live generation retains its lock while still outside');
+  assert.equal(await opening,true);
+  assert.equal(cave.generated.length,1,'duplicate presses cannot start another generation');
+  cave.setArea('map_i_dev_random_ruin');
+  assert.equal(cave.generated[0].opts.canEnter(),true);
+  stillInCave=false;
+  assert.equal(cave.generated[0].opts.canEnter(),false,'pending scene switch must reject a departed player');
   assert.equal(cave.generated[0].opts.tier,'cave');
   assert.equal(cave.generated[0].opts.specialBoss,undefined,'ordinary cave ruins do not reserve a named tomb');
   assert.equal(caveRuins.saveActiveRuinProgress({version:1,seed:456,openedChests:['loot'],defeatedWallCoffins:['coffin']}),true);
-  caveRuins.onRuinLeft();
-  assert.equal(await caveRuins.enterCaveRuin(caveEntry),true);
+  assert.equal(await caveRuins.enterCaveRuin(caveEntry),false,'cannot replace a ruin while still inside it');
+  cave.setArea(caveEntry.caveMapId); // Abnormal exit intentionally skips onRuinLeft.
+  assert.equal(await caveRuins.enterCaveRuin(caveEntry),true,'settled stale visit must not block reentry');
+  assert.equal(caveRuins.debugSnapshot().lastStaleVisit.id,'cave-interior:'+caveEntry.signature);
+  cave.setArea('map_i_dev_random_ruin');
   assert.equal(caveRuins.activeRuinProgress().openedChests[0],'loot','checkpoint uses the accepted generation seed even when it differs from the entrance seed');
   assert.equal(caveRuins.activeRuinProgress().defeatedWallCoffins[0],'coffin');
   cave.setWritable(false);

@@ -17,7 +17,7 @@
 //   draws / triangles with grunts swing ~2x between runs (spawn positions and what is in view: 12 grunts gave 261-458 draws),
 //   so those ceilings are generous (~30% over the highest median seen) and only catch gross regressions.
 // When a change legitimately needs more, raise the number here IN THE SAME CHANGE and say why in the commit; do not loosen it
-// to get green. To retune: RENDER_BUDGET_REPORT_ONLY=1 prints the medians and asserts nothing.
+// to get green. To retune: RENDER_BUDGET_REPORT_ONLY=1 prints medians without enforcing budgets.
 // Needs Chromium + playwright; three comes from CDN unless HOBUNJI_THREE_TEST_ROOT points at a `three@0.128.0` install.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -141,27 +141,44 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
       return branch ? branch.roots : 0;
     });
     const scenarios = {};
+    const reportOnly = process.env.RENDER_BUDGET_REPORT_ONLY === '1'; // Retuning: skip budget assertions, not fixture validation.
+    assert.equal(await gruntCount(), 0, 'empty arena must not contain bandit avatar roots');
     scenarios['arena-empty'] = await capture('arena-empty');
     await page.evaluate(() => document.getElementById('devSpawnBtn')?.click());
-    await page.waitForTimeout(2000);
-    await page.evaluate(() => document.querySelector('[data-species="bandit:grunt"]')?.click());
-    await page.waitForTimeout(1500);
-    // Spawning is asynchronous and the panel ignores a click while the previous grunt is still building (slower CI runners lost
-    // up to 5 of 12 clicks at a fixed 2 s spacing), so wait for each grunt to exist and re-click a click that was dropped.
-    async function spawnOne() {
-      const before = await gruntCount();
-      for (let attempt = 0; attempt < 4; attempt++) {
-        await page.evaluate(() => document.getElementById('devSpawnBtnAction')?.click());
-        const deadline = Date.now() + 20000;
-        while (Date.now() < deadline) {
-          await page.waitForTimeout(500);
-          if (await gruntCount() > before) return;
+    await page.locator('[data-species="bandit:grunt"]').waitFor({ state: 'attached', timeout: 30000 });
+    await page.evaluate(() => document.querySelector('[data-species="bandit:grunt"]').click());
+
+    async function spawnOne(expected) {
+      // Wait for the exact UI request, not a change in the scene census. A slow build can
+      // complete between the last census poll and a retry, turning a retry into another spawn.
+      const serial = await page.evaluate(() => {
+        const before = window.DevSpawner.spawnSnapshot();
+        const button = document.getElementById('devSpawnBtnAction');
+        if (before.phase === 'pending' || !button || button.disabled) throw new Error('Arena spawn button is not ready');
+        button.click();
+        const after = window.DevSpawner.spawnSnapshot();
+        if (after.serial !== (before.serial ?? 0) + 1 || after.selected !== 'bandit:grunt') {
+          throw new Error('Expected one accepted grunt spawn request: ' + JSON.stringify(after));
         }
-      }
-      throw new Error(`grunt ${before + 1} never appeared after 4 spawn clicks`);
+        return after.serial;
+      });
+      const deadline = Date.now() + 120000;
+      let last;
+      do {
+        last = await page.evaluate(() => window.DevSpawner.spawnSnapshot());
+        assert.equal(last.serial, serial, 'another request must not overlap the current grunt spawn');
+        if (last.phase === 'failed') throw new Error('Arena grunt spawn failed: ' + last.error);
+        if (last.phase === 'complete') {
+          assert.equal(last.liveFromPanel, expected, 'one UI request must register exactly one grunt');
+          assert.equal(await gruntCount(), expected, 'each registered grunt must have exactly one arena avatar root');
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 250));
+      } while (Date.now() < deadline);
+      throw new Error('Arena grunt spawn did not settle: ' + JSON.stringify(last));
     }
     for (let spawned = 1; spawned <= 12; spawned++) {
-      await spawnOne();
+      await spawnOne(spawned);
       if (spawned === 6 || spawned === 12) {
         await page.waitForTimeout(6000);
         scenarios[`arena+${spawned}-grunts`] = await capture(`arena+${spawned}-grunts`);
@@ -171,7 +188,6 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
     }
 
     const failures = [];
-    const reportOnly = process.env.RENDER_BUDGET_REPORT_ONLY === '1'; // Retuning: print medians, assert nothing.
     for (const [name, ceiling] of Object.entries(BUDGET)) {
       if (name === 'perGrunt') continue;
       const measured = scenarios[name];

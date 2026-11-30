@@ -127,7 +127,7 @@
     // registering workers: a planting field wins over a trench to avoid crop loss.
     const owners = new Map(); // Tile key -> the one plot allowed to change this soil.
     for (const p of plots) for (const [c, r] of p.tiles) {
-      if (!Number.isInteger(c) || !Number.isInteger(r) || c < 0 || r < 0) continue;
+      if (!Number.isInteger(c) || !Number.isInteger(r) || c < (window.FarmExpansion?.bounds.minCol ?? 0) || r < 0) continue;
       const key = c + ',' + r;
       if (!owners.has(key) || (owners.get(key).kind === 'dig' && p.kind === 'till')) owners.set(key, p);
     }
@@ -196,7 +196,7 @@
   }
   function setFamilyTile(id, c, r, present, { deferSave = false } = {}) {
     const plot = plots.find(entry => entry.id === id);
-    if (!plot || !Number.isInteger(c) || !Number.isInteger(r) || c < 0 || r < 0) return false;
+    if (!plot || !Number.isInteger(c) || !Number.isInteger(r) || c < (window.FarmExpansion?.bounds.minCol ?? 0) || r < 0) return false;
     const exists = plot.tiles.some(t => t[0] === c && t[1] === r); // Painting a tile twice never toggles it unexpectedly.
     if (exists === !!present) return false;
     // Validate before transferring overlaps, so a rejected edit cannot change either plot.

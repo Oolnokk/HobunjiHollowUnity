@@ -72,6 +72,10 @@ const fire=compose({THREE,parent,room,id:'fire-test',kind:'fireSconces',y:0,area
 assert.equal(fire.sconces.length,2);
 assert.equal(torchEmitters.length,2,'two authored campfire emitters replace the old conical fire visuals');
 assert(torchEmitters.every(record=>record.anchor.visible===false),'unlit torches do not emit fire');
+assert(fire.sconces.every(s=>s.flame.userData.torchIgnitionBounds?.length===6&&!s.flame.visible),
+  'fixed outgoing ignition sources must be hidden with unlit flames');
+assert.deepEqual(fire.sconces[0].flame.userData.torchIgnitionBounds,[-.32,-.28,-.32,.32,.52,.32],
+  'sconce contact is a fixed local volume rather than an invisible mesh');
 assert.equal(blockers.size,2,'fire cave has one opening slab and one permanent carved stone wall, both physically registered');
 const fireCollider=[...blockers.values()].find(record=>!record.id.endsWith(':permanent-rock'));
 const stoneCollider=[...blockers.values()].find(record=>record.id.endsWith(':permanent-rock'));
@@ -97,6 +101,8 @@ assert.equal(completed,0,'one live flame is insufficient');
 hot.clear();
 fire.tick(.016);
 assert(fire.sconces[0].lit,'the first torch remains lit when its splash expires');
+assert(fire.sconces[0].flame.visible,'Shattercask-lit sconce becomes a reusable torch ignition source');
+assert(!fire.sconces[1].flame.visible,'the other sconce cannot give fire until lit');
 hot.add(fire.sconces[1].x+','+fire.sconces[1].z);
 fire.tick(.016);
 assert.equal(completed,1,'second torch unlocks the gate exactly once');

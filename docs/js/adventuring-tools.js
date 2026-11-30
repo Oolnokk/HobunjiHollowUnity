@@ -85,21 +85,32 @@
   function meleeFireContact(combat, player, hitOptions, scene) {
     const box = new deps.THREE.Box3(); // Shared by furniture, ruin and tent contact checks for a single strike.
     const contact = new deps.THREE.Vector3(); // Returned to the fire receiver synchronously for its feedback.
-    return (root, actorBox = null) => {
+    return (root, actorBox = null, localBounds = null, coverRoot = root) => {
       if (!root || !scene) return null;
       let parent = root;
-      while (parent && parent !== scene && parent.visible !== false) parent = parent.parent;
+      while (parent && parent !== scene && parent.visible !== false) {
+        // Festival candles are extinguished by real rain even though their holder remains visible.
+        if (parent.userData?.festivalWeatherFire && window.WeatherFX?.isRaining?.() === true) return null;
+        parent = parent.parent;
+      }
       if (parent !== scene) return null;
-      root.updateWorldMatrix?.(true, true);
-      if (actorBox) box.copy(actorBox); // Actor hitboxes exclude decorative fire particles and use the same portrait geometry as melee attacks.
-      else box.setFromObject(root);
+      if (actorBox) box.copy(actorBox); // Explicit world-space bounds exclude decorative particles for actors and ground flames.
+      else if (localBounds) {
+        root.updateWorldMatrix?.(true, false);
+        box.min.set(localBounds[0], localBounds[1], localBounds[2]);
+        box.max.set(localBounds[3], localBounds[4], localBounds[5]);
+        box.applyMatrix4(root.matrixWorld); // Fixed flame bounds follow the authored holder, including its scale and rotation.
+      } else {
+        root.updateWorldMatrix?.(true, true);
+        box.setFromObject(root);
+      }
       if (box.isEmpty()) return null;
       const acceptPoint = (origin, point) => {
         // Sight-mode cover is available even outside combat. Hitting the fixture's own surface counts.
-        const cover = window.NearbyVolumeCollision?.segmentHit?.(origin, point, 0, true);
+        const cover = window.NearbyVolumeCollision?.segmentSightHit?.(origin, point, 0); // Projectile puzzle wrappers do not preserve the fourth sight-mode argument.
         if (cover && cover.t < 1 - 1e-6) {
           let node = cover.object;
-          while (node && node !== root) node = node.parent;
+          while (node && node !== coverRoot) node = node.parent;
           if (!node) return false;
         }
         contact.copy(point);
@@ -109,9 +120,32 @@
     };
   }
 
+  function candleClusterBounds(data) {
+    // Use authored wick positions, not animated particle extents or the floor beneath a candle cluster.
+    const parts = new Map((data?.parts || []).map(part => [part.id, part.transform]));
+    const bounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; // Union of enabled candle-tip contacts.
+    for (const emitter of data?.particleEmitters || []) {
+      if (emitter.type !== 'fire' || emitter.enabled === false) continue;
+      const t = parts.get(emitter.attachedPartId);
+      if (!t) continue;
+      const x = Number(t.x) || 0, y = (Number(t.y) || 0) + (Number(t.sy) || 0) * .5 + .02, z = Number(t.z) || 0;
+      bounds[0] = Math.min(bounds[0], x-.09); bounds[1] = Math.min(bounds[1], y-.03); bounds[2] = Math.min(bounds[2], z-.09);
+      bounds[3] = Math.max(bounds[3], x+.09); bounds[4] = Math.max(bounds[4], y+.14); bounds[5] = Math.max(bounds[5], z+.09);
+    }
+    return Number.isFinite(bounds[0]) ? bounds : null;
+  }
+
   function findFireSource(root, contact) {
     if (!root || root.visible === false) return null;
-    if (root.userData?.fireHazard === true && contact(root)) return root;
+    const data = root.userData; // Existing authored metadata and explicit live flame anchors, never guesses from mesh names.
+    if (data?.torchIgnitionBounds && contact(root, null, data.torchIgnitionBounds,
+      data.torchIgnitionCoverParent ? root.parent : root)) return root;
+    if (data?.wallTorchFireAnchor && contact(data.wallTorchFireAnchor, null, [-.12,-.05,-.12,.12,.30,.12], root)) return root;
+    if (data?.hobunjiAmbientFurnitureVfxKey === 'candleCluster') {
+      const bounds = candleClusterBounds(data.authoredFurnitureData);
+      if (bounds && contact(root, null, bounds)) return root;
+    }
+    if (data?.fireHazard === true && contact(root)) return root;
     for (const child of root.children || []) {
       const source = findFireSource(child, contact); // Furniture mounted under another piece still owns its individual hitbox.
       if (source) return source;
@@ -126,6 +160,8 @@
     const api = combat?.deps;
     if (!cone || !api || combat.isStaggered(api.player)) return { ok: false, message: '' };
     const { player } = api;
+    // The tool's pending-action strike bypasses Combat's staged-weapon callback; use its same swing cue once, even on a miss.
+    api.playWeaponSlashSfx?.(undefined, undefined, player);
     const area = deps.getCurrentArea();
     const hitOptions = { rangePx: cone.rangePx, halfConeRad: cone.halfConeRad, yaw: cone.angle, pitch: cone.pitch };
     const scene = deps.getActiveScene();
@@ -139,9 +175,10 @@
       }
     } else if (!lit) {
       if (ruinPuzzles?.touchesIgnitionSource?.(contact)) source = 'ruin brazier';
+      else if (window.PersistentGroundFire?.touchesIgnitionSource?.(area, contact)) source = 'ground fire';
       else {
         const burning = window.BurningEntityHazards?.findTorchSource?.(contact, {
-          area, player, hostileObjects: api.hostileObjects, companionObjects: api.companionObjects,
+          area, player, hostileObjects: api.hostileObjects, companionObjects: api.companionObjects, animalObjects: api.animalObjects,
           corpseObjects: window.CreatureDeath?.getCorpseObjects?.(),
         }); // Shares the real 3D/contact-cover test with furniture; allies and corpses are not attack targets.
         if (burning) source = 'burning ' + (burning.name || burning.def?.label || burning.creatureKey || 'character');

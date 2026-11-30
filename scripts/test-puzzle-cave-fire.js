@@ -116,7 +116,13 @@ class Group {
 }
 let particles=0,disposals=0; // GPU emitter stub verifies lifecycle under area transitions on a low-memory device.
 const scene={add(group){group.parent=this;},remove(group){group.parent=null;}};
-window.THREE={Group};
+class Box3{
+  constructor(){
+    const vec=()=>({set(x,y,z){Object.assign(this,{x,y,z});}}); // Captures the actual production contact bounds.
+    this.min=vec();this.max=vec();
+  }
+}
+window.THREE={Group,Box3};
 window.AuthoredFurniture={
   peek:key=>key==='campfire'?{particleEmitters:[{type:'fire',enabled:true,id:'campfire_fire',
     position:{x:0,y:.17,z:0},radius:.13,size:.19,rate:38,lifetime:.72,speed:.7,spread:.3,
@@ -133,9 +139,17 @@ assert.equal(fire.ignite({area,x:5,z:7,radius:2.3,source:'flameShattercask'}),tr
 Promise.resolve().then(()=>{
   assert.equal(particles,fire.debugSnapshot().tileCount,'each live tile owns one authored campfire emitter');
   const tileCount=particles;
+  const checkTile=(anchor,box)=>anchor.parent?.parent===scene&&box.min.x===5&&box.min.z===7&&box.min.y===.03&&box.max.y===.8;
+  assert(fire.touchesIgnitionSource(area,checkTile),'Shattercask ground fire has fixed flame bounds independent of particle meshes');
+  assert(!fire.touchesIgnitionSource('other_area',()=>true),'ground ignition cannot cross areas');
+  assert(!fire.touchesIgnitionSource(area,()=>false),'a rejected melee contact never lights the torch');
+  assert(fire.extinguishTile({area,x:5,z:7,y:0}),'water extinguishes the selected burning tile');
+  assert(!fire.touchesIgnitionSource(area,checkTile),'a doused tile immediately ceases to be an ignition source');
+  assert(fire.touchesIgnitionSource(area,()=>true),'other still-burning tiles remain sources');
   fire.update(.016);
   assert.equal(fire.debugSnapshot().campfireTemplateReady,true,'mobile diagnostics identify the ready authored flame source');
   fire.clear();
   assert.equal(disposals,tileCount,'every fire tile particle renderer is disposed when the area is retired');
+  assert(!fire.touchesIgnitionSource(area,()=>true),'retired fire cannot light a torch');
   console.log('PASS Puzzle Cave persistent ground fire: damage, sconce proximity, area ownership, campfire particles, real-time expiry, and mobile cap');
 });

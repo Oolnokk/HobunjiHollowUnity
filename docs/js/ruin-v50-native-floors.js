@@ -534,6 +534,7 @@
         const flame=new THREE.Group(); // No solid cone: the same campfire visual as a player-placed brazier fire.
         flame.name='v50-native-brazier-flame-'+item.floor;
         flame.position.set(cx,goalY+1.22,cz);flame.visible=false;group.add(flame);
+        flame.userData.torchIgnitionBounds=[-.40,-.08,-.40,.40,.85,.40]; // Manual lighting and save restoration share the same visible flame gate.
         const flameTone=ruin.lichColor||({tothal:'#8fd6ff',hronal:'#ff8a3a',kanthic:'#b47bff'})[ruin.theme]||'#ff8b3d'; // Native upper-floor wing goals share the authored lich's real glow.
         const flameHex=/^#[a-f0-9]{6}$/i.test(String(flameTone))?parseInt(String(flameTone).slice(1),16):0xff8b3d;
         const flameRGB=[(flameHex>>16)&255,(flameHex>>8)&255,flameHex&255]; // Used by both campfire particles and the Kanthic darkness mask.

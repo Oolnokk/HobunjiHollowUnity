@@ -5,25 +5,63 @@
 // Requires a local docs/ server plus Playwright/Chromium.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
+const fs = require('node:fs');
 
-const TEST_URL = process.env.HOBUNJI_TEST_URL || 'http://127.0.0.1:8000/index.html';
+const TEST_URL = process.env.HOBUNJI_TEST_URL || 'http://127.0.0.1:8000/index.html?skipIntro=1';
 
 (async () => {
   const browser = await chromium.launch({ headless:true });
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport:{width:800,height:600} });
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
-  await page.addInitScript(() => localStorage.setItem('hobunjiDevMode', '1'));
+  // Use the same saved-profile bootstrap as the passing Hachutu and ruin construction browser checks.
+  for(const [url,file] of Object.entries({
+    'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js':'three/build/three.min.js',
+    'https://unpkg.com/three@0.128.0/build/three.min.js':'three/build/three.min.js',
+    'https://unpkg.com/three@0.128.0/examples/js/controls/TransformControls.js':'three/examples/js/controls/TransformControls.js',
+    'https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js':'three/examples/js/controls/OrbitControls.js',
+    'https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js':'three/examples/js/loaders/GLTFLoader.js',
+    'https://unpkg.com/three@0.128.0/examples/js/exporters/GLTFExporter.js':'three/examples/js/exporters/GLTFExporter.js',
+  }))await page.route(url,route=>route.fulfill({contentType:'application/javascript',body:fs.readFileSync(require.resolve(file))}));
+  await page.addInitScript(()=>{
+    window.__hobunjiPlayerProfile={
+      playerId:'ruin-collision-browser-player',characterId:'ruin-collision-browser-character',
+      worldId:'ruin-collision-browser-world',worldLabel:'Ruin Collision Browser',
+      worldOwnerCharacterId:'ruin-collision-browser-character',isWorldOwner:true,
+      nickname:'Ruin Collision Browser',farmhandPermissions:{},
+      appearance:{speciesId:'mao-ao',gender:'male',cosmetics:{}},
+      equippedCosmetics:[],appliedDyes:{},nonGearInventory:{},
+      packClothing:[],npcRelationships:{},questProgress:{},isNewWorld:false,
+    };
+    localStorage.setItem('hobunjiOpeningStory.v1:ruin-collision-browser-world','complete');
+    localStorage.setItem('hobunjiOpeningStory.v1:ruin-collision-browser-world:farm-tour','complete');
+    localStorage.setItem('hobunjiDevMode','1');
+    localStorage.removeItem('hobunji.devRandomRuinPuzzleOptions.v2');
+  });
   await page.goto(TEST_URL, { waitUntil:'domcontentloaded', timeout:30000 });
-  await page.waitForFunction(() => !!window.DevRandomRuin && !!window.DevRandomRuinTileOccupancy && !!window.DevRandomRuinCollisionPrecision, null, { timeout:30000 });
+  await page.waitForFunction(() => window.__hobunjiGameStarted === true && !!window.DevRandomRuin?.generate && !!window.DevRandomRuinTileOccupancy && !!window.DevRandomRuinCollisionPrecision, null, { timeout:120000, polling:250 });
+  await page.waitForFunction(() => window.GridTileAccessors?.getCurrentArea?.() === 'interior', null, { timeout:120000, polling:250 });
   await page.evaluate(() => window.HobunjiTitleScreen?.start?.());
-  await page.waitForFunction(() => !window.HobunjiTitleScreen?.isActive?.(), null, { timeout:5000 });
+  await page.waitForFunction(() => !window.HobunjiTitleScreen?.isActive?.(), null, { timeout:15000, polling:250 });
   const generated = await page.evaluate(async () => {
     const ok = await window.DevRandomRuin.generate(0x5eed1234);
-    return { ok, audit:window.DevRandomRuin.getLastSolvabilityAudit?.() || null };
+    return { ok, audit:window.DevRandomRuin.getLastSolvabilityAudit?.() || null, area:window.GridTileAccessors?.getCurrentArea?.() };
   });
   assert.equal(generated.ok, true, `fixed ruin seed should generate: ${JSON.stringify(generated.audit, null, 2)}`);
-  await page.waitForFunction(() => window.GridTileAccessors?.getCurrentArea?.() === 'map_i_dev_random_ruin', null, { timeout:30000 });
+  const enteredRuin = () => window.GridTileAccessors?.getCurrentArea?.() === 'map_i_dev_random_ruin';
+  // Generation already awaits entry. Check the live result before scheduling a browser poll:
+  // heavily loaded software WebGL can starve Playwright's polling even when the predicate is true.
+  if (!await page.evaluate(enteredRuin)) await page.waitForFunction(enteredRuin, null, { timeout:30000, polling:250 }).catch(async error => {
+    if (await page.evaluate(enteredRuin)) return; // The area really did change; the poll simply missed it.
+    const entry = await page.evaluate(() => ({
+      area:window.GridTileAccessors?.getCurrentArea?.(),
+      gameStarted:window.__hobunjiGameStarted,
+      generation:window.DevRandomRuin?.getGenerationProgress?.(),
+      hasRuin:!!window.DevRandomRuin?.getRuntimeContext?.(),
+      titleActive:window.HobunjiTitleScreen?.isActive?.(),
+    }));
+    throw new Error('Ruin generation did not enter its map: '+JSON.stringify({generated,entry,pageErrors:errors.slice(-12)}), {cause:error});
+  });
   const ruinReadiness = () => {
     const render = window.DevRandomRuinWallRenderProxy?.snapshot?.();
     const root = window.DevRandomRuin?.getRuntimeContext?.()?.root;
@@ -38,7 +76,7 @@ const TEST_URL = process.env.HOBUNJI_TEST_URL || 'http://127.0.0.1:8000/index.ht
       && render.visibleActivatorSources+hiddenPatternOverlays===render.sourceActivatorMeshes
       && collision?.blocked?.length>0&&render.totalProxyCount===0;
   }; // One identical predicate for polling and timeout verification prevents stale readiness diagnoses.
-  await page.waitForFunction(ruinReadiness, null, { timeout:60000, polling:500 }).catch(async error => { // Allow slow headless initialization, but still fail when the authoritative collision grid never appears.
+  if (!await page.evaluate(ruinReadiness)) await page.waitForFunction(ruinReadiness, null, { timeout:60000, polling:500 }).catch(async error => { // Avoid scheduling a redundant poll for an already-ready scene; retain all collision and visibility checks.
     // Keep the original assertion, but report the exact failed counts when CI
     // cannot display WebGL. These are also available from Pixel Probe in-game.
     const sceneDebug = await page.evaluate(() => ({

@@ -253,9 +253,9 @@ assert.match(fishingSource, /projectileVisuals:\s*FISHING_PROJECTILE_VISUALS/, '
 assert.match(rangedWeaponsSource, /Fishing\?\.projectileVisuals\?\.maceSpinRateDeg/, 'Thrown spin must read Fishing\'s authored mace spin rate instead of inventing a separate rate.');
 assert.match(rangedWeaponsSource, /textureSource\?\.clone[\s\S]*texture = textureSource\.clone\(\)/, 'Thrown projectiles must clone the exact held texture so metal and verdigris pattern match pixel-for-pixel.');
 assert.match(rangedWeaponsSource, /hasExactSourcePlane[\s\S]*new THREE\.PlaneGeometry\(projectilePlaneWidth, projectilePlaneHeight\)/, 'Thrown projectile geometry must use sampled held-plane dimensions when available.');
-assert.match(rangedWeaponsSource, /const fallbackEndFlip = !sourceTransform && def\.rangedType === 'thrown' && def\.toolEndFlip === true/, 'Only unsampled fallback thrown projectiles may synthesize the configured visible end flip.');
-assert.match(rangedWeaponsSource, /sourceTransform\?\.quaternion\?\.isQuaternion[\s\S]*sourceTransform\.quaternion\.clone\(\)/, 'Sampled player throws must preserve the exact held plane quaternion, including fishing-spear end orientation.');
-assert.match(rangedWeaponsSource, /_projectileLocalPlaneZ = new THREE\.Vector3\(0, 0, 1\)[\s\S]*_projectileFallbackEndFlipQuaternion[\s\S]*setFromAxisAngle\(_projectileLocalPlaneZ, Math\.PI\)[\s\S]*baseVisualQuaternion\.multiply\(_projectileFallbackEndFlipQuaternion\)/, 'Unsampled dagger/spear throws must reproduce the held visible tip↔handle reversal around the projectile PNG-plane normal.');
+assert.match(rangedWeaponsSource, /const fallbackEndFlip = !flightAlignedSpear && !sourceTransform && def\.rangedType === 'thrown' && def\.toolEndFlip === true/, 'Only unsampled fallback thrown projectiles may synthesize the configured visible end flip.');
+assert.match(rangedWeaponsSource, /sourceTransform\?\.quaternion\?\.isQuaternion[\s\S]*sourceTransform\.quaternion\.clone\(\)/, 'Sampled spinning throws preserve the exact held plane quaternion; straight spears use the velocity frame.');
+assert.match(rangedWeaponsSource, /_projectileLocalPlaneZ = new THREE\.Vector3\(0, 0, 1\)[\s\S]*_projectileFallbackEndFlipQuaternion[\s\S]*setFromAxisAngle\(_projectileLocalPlaneZ, Math\.PI\)[\s\S]*baseVisualQuaternion\.multiply\(_projectileFallbackEndFlipQuaternion\)/, 'Unsampled spinning dagger throws retain the visible end flip around the PNG-plane normal.');
 assert.doesNotMatch(rangedWeaponsSource, /uv\.setY\(i, 1 - uv\.getY\(i\)\)/, 'Thrown end flipping must not use a UV mirror; it is a true in-plane rotation consistent with the held weapon.');
 assert.match(rangedWeaponsSource, /sourceTransform:\s*heldTransform/, 'Player ranged projectiles must launch from the held plane transform sampled at the current release frame.');
 assert.match(rangedWeaponsSource, /projectileVisualWidthWorld:\.5, \/\/ Same 0\.5-unit held-tool plane width/, 'Thrown torch uses the exact held-tool base width, not an unrelated miniature projectile plane.');
@@ -263,6 +263,42 @@ assert.match(rangedWeaponsSource, /if \(weaponSprite && !hasExactSourcePlane\) p
 assert.match(rangedWeaponsSource, /const sourceTransform = heldTransform\?\.position \? \{ position: heldTransform\.position \} : null/, 'Torch retains its hand origin but strips the oversized held transform.');
 assert.match(rangedWeaponsSource, /const dir = aim.direction; \/\/ The shared reticle solver converges/, 'Torch uses the reticle solver to converge the camera ray on the held release point.');
 assert.match(rangedWeaponsSource, /visualScale: authoredScale, preserveSourceOrientation: false, dungeonFire: true/, 'Torch sprite faces its flight instead of inheriting the held world-facing quaternion.');
+// Execute the live spawn orientation block with deliberately wrong held-facing and legacy metadata.
+{
+  const start = rangedWeaponsSource.indexOf('    const flightAlignedSpear =');
+  const end = rangedWeaponsSource.indexOf('    const afflictionBonuses =', start);
+  assert.ok(start >= 0 && end > start);
+  const launch = new Function('def', 'shotOptions', 'sourceTransform', 'direction', 'mesh', 'THREE',
+    'flightVisualQuaternion', '_projectileFallbackEndFlipQuaternion', '_projectileBasisQuaternion', '_projectileLocalPlaneZ',
+    rangedWeaponsSource.slice(start, end) + '\nreturn { baseVisualQuaternion, launchTransformMode, fallbackEndFlip, projectileBasisDeg };');
+  const quaternion = kind => ({ kind, isQuaternion: true, clone() { return quaternion(kind); }, multiply() { this.kind += ':rotated'; return this; } });
+  const held = { quaternion: quaternion('held'), scale: { isVector3: true, x: 2, y: -3, z: 1 } };
+  function check(def, sourceTransform, preserveSourceOrientation) {
+    const mesh = { position: {}, userData: { visual: {
+      quaternion: { copy(q) { this.kind = q.kind; } },
+      scale: { copy(v) { Object.assign(this, v); } },
+    } } };
+    const result = launch(def, { preserveSourceOrientation }, sourceTransform, {}, mesh,
+      { Quaternion: function () {}, MathUtils: { degToRad: n => n * Math.PI / 180 } },
+      () => quaternion('flight'), {}, { setFromAxisAngle() {} }, {});
+    return { result, visual: mesh.userData.visual };
+  }
+  const spear = { rangedType: 'thrown', projectileWeaponShapeKey: 'fishingspear', toolEndFlip: true, projectileBasisDeg: -90, projectileLockLaunchAlignment: true };
+  for (const source of [held, null]) {
+    const { result, visual } = check(spear, source, true);
+    assert.equal(result.baseVisualQuaternion.kind, 'flight');
+    assert.equal(result.launchTransformMode, 'flight-frame');
+    assert.equal(result.fallbackEndFlip, false);
+    assert.equal(result.projectileBasisDeg, 0);
+    if (source) assert.equal(visual.scale.y, 3);
+  }
+  const arrow = check({ rangedType: 'reloadable' }, held, false);
+  assert.equal(arrow.result.baseVisualQuaternion.kind, 'flight');
+  const dagger = { rangedType: 'thrown', projectileWeaponShapeKey: 'dagger', toolEndFlip: true };
+  assert.equal(check(dagger, held, true).result.baseVisualQuaternion.kind, 'held');
+  assert.equal(check(dagger, null, true).result.baseVisualQuaternion.kind, 'flight:rotated');
+}
+assert.match(rangedWeaponsSource, /lockLaunchAlignment: !flightAlignedSpear && def\.projectileLockLaunchAlignment === true/);
 assert.match(rangedWeaponsSource, /launchTransformMode[^\n]*'held-strike-plane'/, 'Projectile debug state must identify exact held-plane launch transforms.');
 assert.match(rangedWeaponsSource, /facingSource:[^\n]*'sampled-held-plane'/, 'Projectile debug state must report when visible facing came directly from the sampled held weapon.');
 assert.match(rangedWeaponsSource, /const swingIndex = 2/, 'Thrown release must select melee swing variant 3 exactly, not a random swing.');
@@ -317,10 +353,10 @@ assert.doesNotMatch(rangedArchetypeSource, /PROJECTILE_SPINNING_THROWN_SHAPES/, 
 assert.strictEqual(windowObject.RangedWeapons.config.fishingspear?.rangedType, 'thrown', 'Mine ghouls must be able to throw the legacy Fishing Spear item, not merely hold it.');
 assert.strictEqual(windowObject.RangedWeapons.config.fishingspear?.projectileSprite, toolDefs.fishingspear.sprite, 'Mine spear uses the actual projectile sprite and authored throw animation.');
 assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.toolEndFlip, true, 'Fishing spear throw must retain the visible tip-to-handle end flip while using its offset spin.');
-assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.projectileVisualStyle, 'weapon', 'Fishing spear must freeze the sampled held alignment after release instead of tumbling in flight.');
+assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.projectileVisualStyle, 'weapon', 'Fishing spear must retain a non-spinning weapon plane rather than tumbling in flight.');
 assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.projectileSpinSource, null, 'Fishing spear projectile must not receive the generic local-Z tumble.');
-assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.projectileLockLaunchAlignment, true, 'Fishing spear projectile must lock the sampled release basis instead of receiving camera readability twist.');
-assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.projectileBasisDeg, -90, 'Fishing spear projectile must correct the current 90-degree in-plane mismatch without changing the held throw basis.');
+assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.projectileLockLaunchAlignment, true, 'Legacy spear preset retains its authored alignment metadata for editor compatibility; runtime overrides it for velocity alignment.');
+assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.projectileBasisDeg, -90, 'Legacy spear preset retains the old quarter-turn metadata; runtime ignores it for a straight spear.');
 assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.projectileSprite, toolDefs.fishingspear_copper.sprite, 'Fishing spear projectile still uses the real spear sprite.');
 assert.strictEqual(windowObject.RangedWeapons.config.kylie_copper.projectileSpeedMultiplier, 1.25, 'Thrown weapons should default slightly faster than the previous 1.15 global pace.');
 assert.strictEqual(windowObject.RangedWeapons.config.kylie_copper.projectileDropStartTiles, 6, 'Thrown reticle should remain straight-line accurate for roughly six tiles by default.');
@@ -350,11 +386,11 @@ assert.notStrictEqual(windowObject.RangedWeapons.config.fishingspear_copper.char
 assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.heldSpin, true, 'Fishing spear must still spin while held during its throw animation.');
 assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.heldSpinBasisDeg, 90, 'Fishing spear held spin basis must be 90 degrees counterclockwise from the generic thrown spin.');
 assert.strictEqual(windowObject.RangedWeapons.config.fishingspear_copper.heldSpinRevolutions, 2.5, 'Fishing spear should share the generic throw revolution count.');
-assert.match(heldActionSource, /weaponThrowSpearSpin[\s\S]*spinBasisDeg:\s*90[\s\S]*projectileSpin:\s*false/, 'Shared held-action library must expose a dedicated 90-degree spear throw whose projectile keeps its release alignment.');
+assert.match(heldActionSource, /weaponThrowSpearSpin[\s\S]*spinBasisDeg:\s*90[\s\S]*projectileSpin:\s*false/, 'Shared held-action library must expose the dedicated 90-degree held spear throw with non-spinning flight.');
 assert.match(heldActionSource, /weaponThrowSpin[\s\S]*windup:[\s\S]*shoulderAim:\s*\{\s*grip:\s*false,\s*palmNormal:\s*true\s*\}[\s\S]*strike:[\s\S]*shoulderAim:\s*\{\s*grip:\s*false,\s*palmNormal:\s*true\s*\}/, 'Thrown Windup and Strike must disable grip-axis targeting while preserving palm-normal targeting in the authored source used by both runtime and editor.');
-assert.match(heldActionSource, /weaponThrowSpearSpin[\s\S]*projectileLockAlignment:\s*true[\s\S]*projectileBasisDeg:\s*-90/, 'Fishing spear metadata must keep held alignment locking while applying the projectile-only clockwise quarter-turn correction.');
+assert.match(heldActionSource, /weaponThrowSpearSpin[\s\S]*projectileLockAlignment:\s*true[\s\S]*projectileBasisDeg:\s*-90/, 'Legacy authored spear preset retains its exported metadata without changing held throw pose.');
 assert.match(rangedWeaponsSource, /projectileBasisDeg[\s\S]*setFromAxisAngle\(_projectileLocalPlaneZ,[\s\S]*baseVisualQuaternion\.multiply\(_projectileBasisQuaternion\)/, 'Projectile basis correction must rotate the immutable launch frame around the PNG plane normal rather than altering held animation channels.');
-assert.match(rangedWeaponsSource, /if \(p\.lockLaunchAlignment\)[\s\S]*p\.facePivot\.rotation\.y = 0;[\s\S]*return;/, 'Locked spear projectiles must bypass the generic camera-readability twist after ballistic frame alignment.');
+assert.match(rangedWeaponsSource, /if \(p\.lockLaunchAlignment\)[\s\S]*p\.facePivot\.rotation\.y = 0;[\s\S]*return;/, 'Legacy locked projectile configurations bypass camera readability twist; spears must not be locked.');
 
 for (const key of ['dagger_copper', 'fishingspear_copper']) {
   const cfg = windowObject.RangedWeapons.config[key];

@@ -276,19 +276,19 @@
       limits: { materials: ICON_MATERIAL_POOL_MAX, geometries: ICON_GEOMETRY_POOL_MAX, textures: ICON_TEXTURE_CACHE_MAX } } : null;
   }
 
-  function makePlane(text, kind, layout, color) {
+  function makePlane(text, kind, layout, color, bonusReward = false) {
     const THREE = state.deps.THREE;
-    const size = layout.worldHeight;
+    const size = layout.worldHeight * (bonusReward ? 116 / 92 : 1); // Preserve glyph size despite the extra halo padding.
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     const fontPx = 64;
     ctx.font = `900 ${fontPx}px ${POPUP_FONT_FAMILY}`;
-    const width = Math.ceil(ctx.measureText(text).width + 28);
+    const width = Math.ceil(ctx.measureText(text).width + (bonusReward ? 52 : 28)); // Extra transparent padding prevents clipping the baked glow.
     canvas.width = Math.max(64, width);
-    canvas.height = 92;
+    canvas.height = bonusReward ? 116 : 92;
     ctx.font = `900 ${fontPx}px ${POPUP_FONT_FAMILY}`;
     const leftAligned = layout.textAlign === 'left';
-    const textX = leftAligned ? 14 : canvas.width / 2;
+    const textX = leftAligned ? (bonusReward ? 26 : 14) : canvas.width / 2;
     ctx.textAlign = leftAligned ? 'left' : 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
@@ -296,6 +296,7 @@
     ctx.strokeStyle = 'rgba(15,10,8,.9)';
     ctx.strokeText(text, textX, canvas.height / 2);
     ctx.fillStyle = color || state.settings.colors[kind] || '#fff';
+    if (bonusReward) { ctx.shadowColor = '#ffcf58'; ctx.shadowBlur = 14; } // Baked once into the existing popup canvas; no render pass or animation.
     ctx.fillText(text, textX, canvas.height / 2);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -501,7 +502,7 @@
   // RewardReadout excludes damage, non-acquisitions, and negative values.
   function forwardToReadout(event) {
     if (!event || event.kind === 'usefulnessXp' || event.interactionPrompt || !['centeredFiveRow', 'floatPlus'].includes(event.mode)) return; // Family gains never enter the player's acquisition readout.
-    window.RewardReadout?.enqueue(event.kind, event.text, { color: state.settings.colors[event.kind] });
+    window.RewardReadout?.enqueue(event.kind, event.text, { color: state.settings.colors[event.kind], bonusReward: event.bonusReward === true });
   }
 
   function listFor(root) {
@@ -581,9 +582,13 @@
     const planeCfg = mode === 'centeredFiveRow'
       ? { ...cfg, worldHeight: cfg.worldHeight * CENTERED_LIST_SCALE }
       : sizeMultiplier !== 1 ? { ...cfg, worldHeight: cfg.worldHeight * sizeMultiplier } : cfg;
-    const parts = makePlane(entry.text, entry.kind, planeCfg, entry.color);
-    const event = { ...entry, scene, ...parts, mode, sizeMultiplier, sequence: state.sequence++, startedAt: performance.now(), lifetimeMs: cfg.lifetimeMs, listSlot: -1, offsetX: 0, offsetY: 0 };
+    const parts = makePlane(entry.text, entry.kind, planeCfg, entry.color, entry.bonusReward);
+    const event = { ...entry, scene, ...parts, mode, sizeMultiplier: sizeMultiplier * (entry.bonusReward ? 116 / 92 : 1), sequence: state.sequence++, startedAt: performance.now(), lifetimeMs: cfg.lifetimeMs, listSlot: -1, offsetX: 0, offsetY: 0 };
     if (mode === 'centeredFiveRow') {
+      if (entry.bonusReward) {
+        event.rowHeight = planeCfg.worldHeight; // Original glyph grid, independent of the extra transparent halo.
+        event.rowWidth = Math.max(0, event.width - 24 * planeCfg.worldHeight / 92); // Keep the left glyph edge aligned with ordinary loot.
+      }
       const list = listFor(entry.root);
       if (list.length >= cfg.maxRows) {
         const oldest = list.reduce((candidate, item) => item.sequence < candidate.sequence ? item : candidate, list[0]);
@@ -736,8 +741,14 @@
     return true;
   }
 
+  let bonusRewardDepth = 0; // Synchronous inventory writes mark their own popup, never later unrelated rewards.
+  function withBonusReward(grant) {
+    bonusRewardDepth++;
+    try { return grant(); } finally { bonusRewardDepth--; }
+  }
   function queueReward(kind, text, options = {}) {
-    state.pending.push({ kind, text: String(text), root: options.root || state.deps?.playerRoot, scene: options.scene, modeOverride: options.mode });
+    const bonusReward = (kind === 'loot' || kind === 'currency') && (options.bonusReward === true || bonusRewardDepth > 0); // Capture the flag before the existing microtask flush.
+    state.pending.push({ kind, text: String(text), root: options.root || state.deps?.playerRoot, scene: options.scene, modeOverride: options.mode, bonusReward });
     if (state.flushQueued) return;
     state.flushQueued = true;
     queueMicrotask(() => {
@@ -1252,8 +1263,8 @@
         const centerSlot = event.interactionPrompt
           ? (Math.max(1, list.length) - 1) * 0.5
           : (state.settings.centeredFiveRow.maxRows - 1) * 0.5;
-        center.y += (centerSlot - event.listSlot) * event.height * state.settings.centeredFiveRow.rowSpacing * screenClamp;
-        if (state.settings.centeredFiveRow.textAlign === 'left') center.addScaledVector(cameraRight, event.width * 0.5 * screenClamp);
+        center.y += (centerSlot - event.listSlot) * (event.rowHeight ?? event.height) * state.settings.centeredFiveRow.rowSpacing * screenClamp;
+        if (state.settings.centeredFiveRow.textAlign === 'left') center.addScaledVector(cameraRight, (event.rowWidth ?? event.width) * 0.5 * screenClamp);
       }
       event.plane.position.copy(center);
       event.plane.quaternion.copy(camera.quaternion);
@@ -1323,7 +1334,7 @@
 
   const api = {
     releaseScene,
-    init, update, showChange, isLocalCombatSource, showCombatEffect, showImpactCallout, showFamilyUsefulness, queueReward, queueSocialGain, queueLevelUp,
+    init, update, showChange, isLocalCombatSource, showCombatEffect, showImpactCallout, showFamilyUsefulness, queueReward, withBonusReward, queueSocialGain, queueLevelUp,
     showIconEffect, countIconEffects, iconResourceSnapshot,
     setInteractionPrompts, syncInteractionPrompts, clearInteractionPrompts,
     setConditionCallout, clearConditionCallout,
@@ -1332,7 +1343,8 @@
     avatarCentroidWorld, loadSettings, applySettings, clear,
     defaults: clone(DEFAULTS), storageKey: STORAGE_KEY,
     debugSnapshot: () => ({
-      latestChange: 'Combat Float+ text is 65% of its previous size; candidate scatter radius is 80%; subsequent burst entries prefer the nearest clear position. Impact emphasis and overlap avoidance are retained.',
+      latestChange: 'Earned chest rewards have a baked gold text halo with the original row spacing; bonus metadata survives the reward readout handoff.',
+      activeBonusRewards: state.active.filter(event => event.bonusReward).map(event => event.text), // Inspect actual glowing world rows from mobile diagnostics.
       combatFloatTextScale: COMBAT_FLOAT_TEXT_SCALE,
       combatFloatRadiusScale: COMBAT_FLOAT_RADIUS_SCALE,
       lastCombatEffect: lastCombatEffect ? { ...lastCombatEffect } : null,
