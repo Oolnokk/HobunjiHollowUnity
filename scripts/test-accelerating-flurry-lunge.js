@@ -7,14 +7,14 @@ const config = JSON.parse(fs.readFileSync('docs/config/combat/attack-values.json
 const source = fs.readFileSync('docs/js/combat/combat-flurry.js', 'utf8'); // Execute the production ability.
 const tile = 64; // Test world tile size in pixels.
 let time = 0, ability, staggered = false, mastery = 0, modifier = 1, hits = 0, rejected = false; // Controlled clock, registered ability, and runtime modifiers.
-const lunges = [], actions = [], contexts = [], costs = []; // Calls observed at real production dependency boundaries.
+const lunges = [], actions = [], contexts = [], costs = [], visuals = []; // Calls observed at real production dependency boundaries.
 const player = { x: 0, y: 0, angle: 0, lunging: false }; // Native movement owns this flag.
 const target = { health: 1000, areaId: 'test', x: 20, y: 0, def: { label: 'Target' } }; // Real hit for aerial follow-up.
 const deps = {
   player, TILE: tile, hostileObjects: [target], getCurrentArea: () => 'test',
   currentWeaponKey: () => 'test', currentWeaponDamageType: () => 'sharp',
   weaponAbility: () => ({ damage: 10, rangePx: 128, knockbackPxS: 100 }),
-  triggerWeaponSwingVisual() {}, showToast() {}, awardWeaponMasteryXp() {},
+  triggerWeaponSwingVisual(duration, options) { visuals.push({ duration, options }); }, showToast() {}, awardWeaponMasteryXp() {},
   beginCombatLunge(distance, duration, hop, cone) { assert.equal(player.lunging, false); lunges.push({ distance, duration, hop, cone }); player.lunging = true; },
   getPlayerMeleeAimPitch: () => 0.25,
   damageCreature(c, damage) { if (rejected) return false; c.health -= damage; return true; },
@@ -83,7 +83,9 @@ for (let i = 1; i < 16; i++) {
   assert.equal(lunges[i].duration, Math.min(config.flurry.WINDUP_S + config.flurry.STRIKE_S, expectedDelay));
   assert.equal(actions[i].windupS, lunges[i].duration);
   assert.equal(actions[i].strikeS, 0);
+  assert.equal(visuals[i].duration, lunges[i].duration);
   player.lunging = false;
+  time += expectedDelay + 0.001; // Make the next strike actually due while the previous stage remains pending.
   ability.onHoldUpdate(); // Even an early movement stop cannot start a second paid strike before the first impact.
   assert.equal(costs.length, i + 1);
   actions[i].onComplete();
@@ -124,4 +126,8 @@ assert.equal(preview.attackRangePx, 128);
 assert.equal(preview.reachPx, 128 + tile / 2);
 assert.equal(preview.previewColliderRangePx, preview.reachPx);
 assert.equal(preview.halfConeRad, 29 * Math.PI / 180);
+mastery = 0.5;
+const masteredPreview = profile('hold1', 'acceleratingFlurry', deps); // Mastered approach must match attack preparation before cross-cutting modifiers.
+assert.equal(masteredPreview.lungePx, tile * 0.75);
+assert.equal(masteredPreview.reachPx, 128 + tile * 0.75);
 console.log('Accelerating Flurry per-strike lunge regression passed');
