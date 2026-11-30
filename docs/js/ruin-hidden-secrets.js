@@ -7,6 +7,7 @@
 })(typeof self!=='undefined'?self:globalThis,function(root){
   'use strict';
   const MAP_ID='map_i_dev_random_ruin'; // Same area as the live shaft rooms and their projectile/fire registries.
+  const BROOD_BLOCK_SIZE=.82; // Native Find the Blocks cube height/width; the tall stone doubles only its height.
   const SAFE_CHALLENGES=new Set(['pressurePlate','timedMelody','melodyEcho','ceilingRailTargets','dungeonFire','cavePressurePlate']);
   const hash=value=>{let h=2166136261;for(const ch of String(value))h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;};
   const unit=value=>hash(value)/4294967296; // Independent deterministic roll for each placement decision.
@@ -76,10 +77,10 @@
         if(start<3.75)continue;
         let laneClear=true; // Bake the swept block footprint and standing clearance at generation, not every frame.
         for(let z=2.25;z<=start+.8&&laneClear;z+=.25){
-          for(const x of [1.15,1.75,2.35]){
+          for(const x of [.65,1.25,1.75,2.25,2.85]){
             const px=(corner&1)===0?room.x+x:room.x+room.w-x;
             const pz=(corner&2)===0?room.z+z:room.z+room.d-z;
-            if(!supportedSite(corner,x,z)||DS?.blockerAt?.(px,pz,{radius:.08,actorHeight:1.1,y:floor,worldY:floor+.1})){laneClear=false;break;}
+            if(!supportedSite(corner,x,z)||DS?.blockerAt?.(px,pz,{radius:.08,actorHeight:2*BROOD_BLOCK_SIZE,y:floor,worldY:floor+.1})){laneClear=false;break;}
           }
         }
         if(fits&&laneClear){broodCorner=corner;broodBlockStart=start;break;}
@@ -350,20 +351,25 @@
       const shelfY=floor+2.2; // Physical landing shared by interaction and the climb system.
       const shelfBounds={minX:bx-1.075,maxX:bx+1.075,minZ:bz-.525,maxZ:bz+.525};
       const shelfId=rec.id+':brood-surface';
-      DS?.registerSurface?.({id:shelfId,scope:'ruin-brood-climb',bounds:shelfBounds,topY:shelfY,priority:8});
+      DS?.registerSurface?.({id:shelfId,scope:'ruin-brood-climb',bounds:shelfBounds,topY:shelfY,priority:8,noClimb:true});
       surfaces.push(shelfId);
       const blockZ=(broodCorner&2)===0?room.z+broodBlockStart:room.z+room.d-broodBlockStart;
-      const block=box('secret-skeeri-push-block-'+rec.id,1,1.1,1,bx,floor+.55,blockZ);
-      block.userData.pushable=true;block.userData.broodStep=true;
-      const blockId=rec.id+':brood-block-surface';
-      DS?.registerSurface?.({id:blockId,scope:'ruin-brood-climb',priority:8,topY:floor+1.1,
-        bounds:()=>({minX:block.position.x-.5,maxX:block.position.x+.5,minZ:block.position.z-.5,maxZ:block.position.z+.5})});
-      surfaces.push(blockId);
-      const pushRegistered=root.DevRandomRuin?.registerLabPushBlock?.(block,.5)===true;
-      if(!pushRegistered&&root.DevRandomRuin?.registerLabPushBlock){
-        root.__farmLog?.('[ruin-secrets] Skeeri push block registration failed: '+rec.id,'warn');
+      const sign=(broodCorner&1)===0?1:-1; // Reflect both independent push lanes with the chosen corner.
+      rec.broodBlocks=[];
+      for(const [index,height] of [BROOD_BLOCK_SIZE,2*BROOD_BLOCK_SIZE].entries()){
+        const block=box('secret-skeeri-push-block-'+rec.id+'-'+index,BROOD_BLOCK_SIZE,height,BROOD_BLOCK_SIZE,bx+sign*(index-.5),floor+height*.5,blockZ);
+        block.userData.pushable=true;block.userData.broodStep=true;
+        const blockId=rec.id+':brood-block-surface-'+index;
+        const half=BROOD_BLOCK_SIZE*.5; // The live top follows the native slide; collision uses the same mesh dimensions.
+        DS?.registerSurface?.({id:blockId,scope:'ruin-brood-climb',priority:8,topY:floor+height,noClimb:true,
+          bounds:()=>({minX:block.position.x-half,maxX:block.position.x+half,minZ:block.position.z-half,maxZ:block.position.z+half})});
+        surfaces.push(blockId);
+        const registered=root.DevRandomRuin?.registerLabPushBlock?.(block,.5)===true;
+        if(!registered&&root.DevRandomRuin?.registerLabPushBlock)root.__farmLog?.('[ruin-secrets] Skeeri push block registration failed: '+blockId,'warn');
+        rec.broodBlocks.push({block,height,registered});
       }
-      rec.broodBlock=block;rec.broodBlockRegistered=pushRegistered;
+      rec.broodBlock=rec.broodBlocks[0].block; // Retain the original mobile diagnostic field for older probes.
+      rec.broodBlockRegistered=rec.broodBlocks[0].registered;
       const nest=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044)
         ||box('secret-skeeri-nest-'+rec.id,1.45,.14,.85,bx,floor+2.27,bz,accent);
       if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,floor+2.19,bz);
@@ -463,11 +469,12 @@
       chestOpened:rec.chest?.opened??null,babies:rec.babies,nestLoaded:rec.nest?.loaded||0,
       eggsRemaining:rec.nest?.eggsRemaining??0,
       nestDiscovered:rec.discovered,nestPosition:rec.nest?{x:rec.nest.x,y:floor+2.2,z:rec.nest.z}:null,
-      nestPalette:rec.nest?.palette||null,broodBlock:rec.broodBlock?{x:rec.broodBlock.position.x,y:floor+1.1,z:rec.broodBlock.position.z,registered:rec.broodBlockRegistered}:null,guaranteedBrood:options.forceBrood===true});
+      nestPalette:rec.nest?.palette||null,broodBlock:rec.broodBlock?{x:rec.broodBlock.position.x,y:floor+BROOD_BLOCK_SIZE,z:rec.broodBlock.position.z,registered:rec.broodBlockRegistered}:null,
+       broodBlocks:(rec.broodBlocks||[]).map(({block,height,registered})=>({x:block.position.x,y:floor+height,z:block.position.z,height,registered,noClimb:true})),guaranteedBrood:options.forceBrood===true});
     group.userData.ruinSecretSnapshot=rec.snapshot; // Pixel Probe resolves any clicked secret prop back to this room.
     rec.dispose=()=>{
       if(rec.disposed)return;rec.disposed=true;
-      if(rec.broodBlockRegistered)root.DevRandomRuin?.unregisterLabPushBlock?.(rec.broodBlock);
+      for(const {block,registered} of rec.broodBlocks||[])if(registered)root.DevRandomRuin?.unregisterLabPushBlock?.(block);
       for(const control of controls)removeControl?.(control);
       for(const dispose of links)dispose();
       if(rec.fireId)fire?.unregisterTarget?.(rec.fireId);
@@ -492,7 +499,7 @@
       // The owner disposes all scene geometry after its puzzles; do not release
       // a shared authored chest texture or remove the group before that sweep.
     };
-    if(rec.broodBlock&&root.DevRandomRuin?.registerLabPushBlock&&!rec.broodBlockRegistered){rec.dispose();return null;}
+    if(root.DevRandomRuin?.registerLabPushBlock&&rec.broodBlocks?.some(entry=>!entry.registered)){rec.dispose();return null;}
     return rec;
   }
   function ensureBrood(secrets,candidates,options={}){
