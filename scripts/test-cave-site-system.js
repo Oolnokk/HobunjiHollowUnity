@@ -772,6 +772,12 @@ assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain t
   assert.equal(calls[0].seed,entrance.seed);
   assert.equal(calls[0].caveMapId,ruinMap.id);
   assert.equal(calls[0].canEnter(),true,'pending generation may enter this exact cave');
+  const originalProfile=Cave.__test.sitesByMapId.get(ruinMap.id); // Normal zone registration replaces the profile object with a clone.
+  Cave.__test.sitesByMapId.set(ruinMap.id,{...originalProfile});
+  assert.equal(calls[0].canEnter(),true,'refreshing equivalent cave metadata must not cancel the entry');
+  Cave.__test.sitesByMapId.set(ruinMap.id,{...originalProfile,signature:originalProfile.signature+'-new'});
+  assert.equal(calls[0].canEnter(),false,'a different cave incarnation still cancels the entry');
+  Cave.__test.sitesByMapId.set(ruinMap.id,originalProfile);
   assert.equal(Cave.markRuinCompleted(ruinMap.id,entrance.seed),true);
   assert.equal(door.getButtons()[0].allowed,false,'collapsed entrance displays a disabled prompt');
   assert.equal(door.getButtons()[0].showWhenUnavailable,true);
