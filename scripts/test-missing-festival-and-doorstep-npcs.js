@@ -86,9 +86,12 @@ async function testGameAvatarRecovery() {
   const start = game.indexOf('      async function ensureScheduledNpcWalker(npcId)');
   const end = game.indexOf('\n      // NPC scheduling (resolveNpcScheduleTarget', start);
   assert(start >= 0 && end > start, 'game exports a single recovery function before scheduler startup');
-  const helper = game.slice(start, end); // Evaluates the real helper in isolation without WebGL initialization.
+  const spawnStart = game.indexOf('      function garankiCampReady()');
+  const spawnEnd = game.indexOf('      async function spawnScheduledNpcs', spawnStart);
+  assert(spawnStart >= 0 && spawnEnd > spawnStart, 'recovery shares the real spawn readiness policy');
+  const helper = game.slice(spawnStart, spawnEnd) + game.slice(start, end); // Include the production dependency, not a bypass stub.
   const walkers = []; // Receives recovered world NPC actors.
-  const records = new Map([['pahu', {id: 'pahu'}], ['leaf', {id: 'leaf'}], ['missing', {id: 'missing'}]]);
+  const records = new Map([['pahu', {id: 'pahu'}], ['leaf', {id: 'leaf'}], ['missing', {id: 'missing'}], ['garanki_gabu', {id: 'garanki_gabu'}]]);
   const inFlight = new Map(); // Proves simultaneous recovery calls share the same pending build.
   const cooldowns = new Map(); // Holds retry cooldowns for unresolved targets.
   const diagnostics = new Map(); // Confirms recovery stages remain available to the mobile companion.
@@ -96,14 +99,16 @@ async function testGameAvatarRecovery() {
   let builds = 0; // Counts avatar builds to detect duplicates.
   const build = async rec => {builds++; await Promise.resolve(); return {rec, root: object3D(rec.id)};};
   const target = rec => rec.id === 'missing' ? null : {area: 'map_i_inn', c: 2, r: 3};
+  const zones = new Map(); // Real camp readiness is exercised through the production helper.
+  let now = 100; // Clock for the shared recovery cooldown.
   const recovery = new Function(
     'npcWalkers', 'scheduledNpcRecords', 'npcSpawnPromises', 'npcRecoveryRetryAfter',
     'npcSpawnDiagnostics', 'visitorSpawnPending', 'resolveNpcScheduleTarget',
-    'makeNpcWalker', 'window', 'performance', helper + '\nreturn ensureScheduledNpcWalker;'
+    'makeNpcWalker', 'window', 'performance', '_zoneLayouts', '_tothalShiftInFlight', helper + '\nreturn ensureScheduledNpcWalker;'
   )(
     walkers, records, inFlight, cooldowns, diagnostics, visitorPending, target, build,
     {NpcScheduling: {hasPresenceSchedule: () => false}, __farmLog() {}},
-    {now: () => 100}
+    {now: () => now}, zones, false
   );
 
   assert.deepEqual(await Promise.all([recovery('pahu'), recovery('pahu'), recovery('pahu')]), [true, true, true]);
@@ -115,6 +120,16 @@ async function testGameAvatarRecovery() {
   assert.equal(await recovery('leaf'), true, 'Leaf can be independently recovered');
   assert.equal(walkers.length, 2);
   assert.equal(diagnostics.get('leaf').stage, 'Walker recovered for event');
+  assert.equal(await recovery('garanki_gabu'), false, 'Garanki cannot recover before his camp is ready');
+  assert.equal(builds, 2, 'missing camp must not construct an avatar');
+  zones.set('map_northern_cliffs', {buildings: [{id: 'bldg_researchers_tent'}], transitions: [{id: 'sp_ncl_tent'}]});
+  now += 2001;
+  diagnostics.set('garanki_gabu', {stage: 'Queued for avatar build'});
+  assert.equal(await recovery('garanki_gabu'), false, 'startup owns the queued Garanki build');
+  diagnostics.delete('garanki_gabu');
+  assert.deepEqual(await Promise.all([recovery('garanki_gabu'), recovery('garanki_gabu')]), [true, true]);
+  assert.equal(builds, 3, 'a ready camp allows exactly one Garanki build');
+  assert.equal(walkers.filter(w => w.rec.id === 'garanki_gabu').length, 1);
 }
 
 async function testFestivalRecovery() {
