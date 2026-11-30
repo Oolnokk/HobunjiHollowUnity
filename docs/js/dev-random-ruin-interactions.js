@@ -528,7 +528,9 @@
       let remaining = list;
       while (remaining.length) {
         const hit = window.RangedWeapons?.focusCandidates?.(remaining, 6) || null;
-        if (!hit || doorHitAllowed(hit)) return hit;
+        if (!hit) return null;
+        const sight=window.RangedWeapons?.interactionSightClear; // Resolve only aimed, in-range candidates; never scan geometry for every room object.
+        if (doorHitAllowed(hit) && (typeof sight!=='function'||sight(hit,hit.candidate.data)===true)) return hit;
         remaining = remaining.filter(candidate => candidate !== hit.candidate);
       }
       return null;
