@@ -1,5 +1,19 @@
 # Performance investigation log
 
+## 30 Nov 2026: guest-zone build stepped across frames (headless, software GL; same probe before and after)
+
+`buildZoneScene` is now a generator that yields between its phases (`js/zone-build-driver.js`; design and rules in MULTIPLAYER.md, "Stepped guest-zone build"). Synchronous callers, including single-player `enterZone` behind its loading overlay, run it to completion exactly as before; the co-op host's guest-zone build (`RemoteAreaTick` -> `AreaScope.stepScene`) advances one phase every third frame.
+
+| `map_northern_cliffs`, first build | One call (before) | Stepped (after) |
+| --- | --- | --- |
+| Work in the build itself | 2174-2343 ms in one call | seven slices; one run: 13 / 180 / 96 / 615 / 104 / 278 / 255 ms (the mesa slice ranged 605-810 ms over three runs) |
+| Longest long task (includes queued microtask passes and one ~0.3-0.7 s software-GL frame) | 3079-3348 ms | 1517-1809 ms |
+
+- The longest slice is the plateau-mesa phase (615 ms of its own work) plus the natural-surface microtask passes the mesa wrappers queue, which run in the same task as the step; together with one rendered frame that is the 1.5 s long task. That part is a fixed cost until those wrappers get an incremental API.
+- **A stepped build must not collect its registries from the finished scene.** First attempt did, and the stepped scene registered 105 more `cullables` (all `PathBrickSurfaceChunk`s) and 8-100 more `occlusionMeshes` (ruin-site furniture, den entrances) than the one-call build, run to run: assets that load asynchronously landed in the frames between phases. Path-brick chunks carry a `cullSphere` but are culled by `updatePathBrickCulling`; handing them to `ZoneVegetationCull` would have started fading and hiding path ground. Fixed by collecting per phase from what each phase created (`createPhaseCollector`); after the fix stepped and one-call builds settle to identical counts (2 cullables, same occlusion list, same histogram, same UV checksum).
+- Measuring scene equality needs a control: two plain one-call builds of the same zone already differ by ~0.02% in vertex/position sums, so only structural counts, histograms and the UV checksum are comparable.
+- Single-player is unchanged: first entry still blocks behind the loading overlay (about 2.2 s here). Stepping that path too would only keep the overlay animating, and would need `enterZone` to drive `stepScene` instead of `buildZoneScene`.
+
 ## 30 Nov 2026: first zone build phase costs, and what a frame split would and would not buy (headless; nothing changed)
 
 Measured `AreaScope.ensureScene(zone)` (the co-op host's guest-zone build, which has no loading overlay) on the current tree, headless software GL, 320x200,
