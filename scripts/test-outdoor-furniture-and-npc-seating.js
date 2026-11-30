@@ -82,9 +82,27 @@ for (const id of ['station_temple_counsel_teacup', 'station_temple_counsel_ring_
 assert.match(gameSource,
   /pose: 'sit', furnitureKey, seatIndex: 0/,
   'chair-propagated stations retain the source furniture needed to resolve an authored seat');
-assert.match(gameSource,
-  /npcSeatTransformForTarget[\s\S]{0,900}resolveSeatWorldTransform/,
-  'NPCs reuse the player seat-anchor resolver');
+// Execute the live seat-owner function so the ground-seat path cannot mask a lost chair fallback.
+const vm = require('node:vm');
+const seatStart = gameSource.indexOf('      const npcFloorSeatTransforms =');
+const seatEnd = gameSource.indexOf('      function npcSeatNavigationTarget', seatStart);
+assert.ok(seatStart >= 0 && seatEnd > seatStart, 'the NPC seat owner can be isolated');
+const chair = { x: 4.5, z: 7.5, y: 0.5 };
+const seatCalls = [];
+const seatContext = {
+  window: { FurnitureTableSystem: { seatTransform: () => null } },
+  DECORATIVE_FURNITURE_DEFS: { testChair: { sit: true, fw: 2, fd: 1 } },
+  resolveSeatWorldTransform(...args) { seatCalls.push(args); return chair; },
+};
+const resolveNpcSeat = vm.runInNewContext(gameSource.slice(seatStart, seatEnd) + '\nnpcSeatTransformForTarget;', seatContext);
+const target = { pose: 'sit', furnitureKey: 'testChair', area: 'i_inn', c: 4, r: 7, rotY: 90, seatIndex: 1 };
+assert.equal(resolveNpcSeat(target), chair, 'unloaded chairs still use the shared player seat-anchor resolver');
+assert.deepEqual(seatCalls, [['testChair', 4, 7, 2, 1, 90, 1]], 'the shared resolver receives the authored NPC seat');
+seatContext.window.FurnitureTableSystem.requiresLiveSeat = () => true;
+assert.equal(resolveNpcSeat(target), null, 'a loaded map does not use stale coordinates for missing chairs');
+seatContext.window.FurnitureTableSystem.seatTransform = () => chair;
+assert.equal(resolveNpcSeat(target), chair, 'live chair transforms take priority over the fallback');
+assert.equal(seatCalls.length, 1);
 assert.match(gameSource,
   /this\.legs\.update\(dt, this\._moveSpeedTiles, !isVisibleArea, seatedPose, \{ allowSpeedRun: this\._npcRunning \}\)/,
   'NPC legs receive the same seated-pose data as player legs');
