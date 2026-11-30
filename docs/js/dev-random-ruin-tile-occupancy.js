@@ -315,7 +315,7 @@
       // Explicit block-to-block sweeps must still reject the occupied stone so two stones cannot stack on one tile.
       if (!ignoreSource && block.userData.findBlocksFalling===true && block.userData.findBlocksLandingOccupied===true) continue;
       const box = pushBlockBox(model, block);
-      if (!box || (worldY != null && (worldY + half < box.min.y || worldY - half > box.max.y))) continue;
+      if (!box || (worldY != null && (worldY + half < box.min.y || (block.userData?.broodStep===true?worldY>=box.max.y-.04:worldY - half > box.max.y)))) continue;
       if (x + half > box.min.x && x - half < box.max.x && z + half > box.min.z && z - half < box.max.z) return true;
     }
     return false;
