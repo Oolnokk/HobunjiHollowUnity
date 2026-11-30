@@ -1299,7 +1299,9 @@
     const nominalCruise = Math.max(1, (Number(deps.MOVE_SPEED) || topSpeed / MOUNT_PLAYER_RUN_RATIO) * MOUNT_PLAYER_RUN_RATIO); // Fixed ordinary unbuffed reference: a buff cannot normalize away real extra momentum or create extra reach when it expires.
     const speedRatio = Math.max(0, mountCurrentSpeedPxS / nominalCruise); // Earned absolute speed drives vault distance, not wheat count or current target speed.
     const excess = Math.max(0, speedRatio - 1);
-    const rangeTiles = Math.min(VAULT_MAX_TILES, 1.1 + (VAULT_BASE_TILES - 1.1) * Math.min(1, speedRatio) + VAULT_EXTRA_TILES_PER_SPEED_RATIO * excess);
+    const levelFlightSeconds = Math.sqrt(8 * VAULT_BASE_ARC / VAULT_GRAVITY); // Level-aim airtime sets a minimum momentum-preserving reach.
+    const naturalReach = 1.1 + (VAULT_BASE_TILES - 1.1) * Math.min(1, speedRatio) + VAULT_EXTRA_TILES_PER_SPEED_RATIO * excess;
+    const rangeTiles = Math.min(VAULT_MAX_TILES, Math.max(naturalReach, mountCurrentSpeedPxS * levelFlightSeconds / deps.TILE)); // Never shed normal running speed on an unobstructed level jump; respect the existing range cap.
     const basePx = rangeTiles * deps.TILE;
     const direct = pitch >= 0 ? 1 : 0;
     const profile = window.Combat?.meleeLungeProfile?.(basePx, pitch, 0, 1, direct, direct, !!direct);
