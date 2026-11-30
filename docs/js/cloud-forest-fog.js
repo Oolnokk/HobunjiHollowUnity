@@ -52,9 +52,9 @@
   // Independent Kanthic defaults, expressed relative to the shared live sliders.
   // Inner shells darken with the Cloud Forest texture; the outer shell is solid black.
   const KANTHIC_MIST_PROFILE = Object.freeze([
-    Object.freeze({ radius: 1.25, opacity: 0.42 }),
-    Object.freeze({ radius: 2.25, opacity: 0.78 }),
-    Object.freeze({ radius: 4.5, opacity: 1 }),
+    Object.freeze({ radius: 1.5625, opacity: 0.42 }),
+    Object.freeze({ radius: 2.8125, opacity: 0.78 }),
+    Object.freeze({ radius: 5.625, opacity: 1 }), // All three Kanthic radii are 25% wider; height, opacity and shared weather settings stay unchanged.
   ]); // Used by the existing three player-centered meshes only.
   const KANTHIC_CAMERA_MIST_LEAD = 0.75; // Fallback only when neither the live player nor an applied shot focus is available.
   const KANTHIC_CAMERA_LANTERN_DEPTH = 2.25; // Fallback for legacy cinematic hosts without an applied focus point.
