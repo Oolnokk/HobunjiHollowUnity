@@ -1790,7 +1790,7 @@
     if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return undefined;
     const source=actor?.shaftSupportY??actor?.surfaceYOverride?.()??actor?.supportY;
     const ref=Number.isFinite(Number(source))&&source!==null?Number(source):0; // Actor's own elevation selects between superimposed stories.
-    if(Number.isFinite(DS.pointInPit(x,z,0,ref)?.record?.storyY))return null; // Do not let implicit voxel bedrock bridge a rope-wing opening.
+    if(Number.isFinite(DS.pointInPit?.(x,z,0,ref)?.record?.storyY))return null; // Do not let implicit voxel bedrock bridge a rope-wing opening.
     const grid=shaftAt(x,z,ref); // No stacked floor here means ordinary movement owns this tile.
     if(!grid)return undefined;
     const col=grid.xToCol(x),row=grid.zToRow(z),level=grid.yToLevel(ref+1e-5);
@@ -2115,7 +2115,7 @@
     // DynamicSurfaces support, so test its height-aware fatal pit FIRST.
     // Rope flight/attached motion returns above and is handled exclusively by
     // the native V50 rope engine until a landing or failed catch occurs.
-    if(window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(x,z)||Number.isFinite(DS.pointInPit(x,z,0,ruin.supportY)?.record?.storyY)){
+    if(window.DevRandomRuinSimplePuzzles?.isInstantDeathPit?.(x,z)||Number.isFinite(DS.pointInPit?.(x,z,0,ruin.supportY)?.record?.storyY)){
       if(window.DevRandomRuinSimplePuzzles.instantRopeChainDeath?.()===true)return;
       return; // Never allow ordinary footing damage/downed state inside a floorless rope abyss.
     }
