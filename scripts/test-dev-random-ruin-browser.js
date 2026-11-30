@@ -443,6 +443,16 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
   assert.equal(mistCycle.data.profiles.hronal.h,120);
   assert.equal(mistCycle.reset.opacity[0],.10);
   assert.equal(mistCycle.reset.h,23);
+  const toggleCycle=await page.evaluate(()=>{
+    const input=document.getElementById('settingDungeonMist');
+    const api=window.CloudForestFog;
+    const initial=input.checked;
+    input.checked=false;input.dispatchEvent(new Event('change',{bubbles:true}));
+    const off={enabled:api.getDungeonMistEnabled(),stored:localStorage.getItem('hobunji.dungeonMist.enabled')};
+    input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));
+    return {initial,off,on:{enabled:api.getDungeonMistEnabled(),stored:localStorage.getItem('hobunji.dungeonMist.enabled')}};
+  });
+  assert.deepEqual(toggleCycle,{initial:true,off:{enabled:false,stored:'0'},on:{enabled:true,stored:'1'}});
   await page.evaluate(async () => window.DevRandomRuin.leave());
   await page.waitForFunction(() => window.GridTileAccessors.getCurrentArea() !== 'map_i_dev_random_ruin', null, { timeout:30000 });
 

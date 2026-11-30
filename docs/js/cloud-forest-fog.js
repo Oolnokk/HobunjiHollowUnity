@@ -16,6 +16,10 @@
   let fogTimeColor = null;
   let fogResultColor = null;
   let lastFogLightingBucket = '';
+  const DUNGEON_MIST_SETTING_KEY='hobunji.dungeonMist.enabled'; // Persistent player Visual Effects preference.
+  let dungeonMistEnabled=true;
+  try{dungeonMistEnabled=localStorage.getItem(DUNGEON_MIST_SETTING_KEY)!=='0';}catch(_){}
+  let dungeonFallbackLastTime=null; // Render-clock owner when legacy fog updates are off.
 
   // Layer radii used to be 5 / 8.33 / (tied 1:1 to the vegetation cull
   // radius, then 34) — scaled down here by the same ~0.44 ratio the cull
@@ -593,7 +597,8 @@
       const rawSeverity = Number(testSettings?.severity);
       const severity = Number.isFinite(rawSeverity) ? clamp01(rawSeverity) : 1;
       const tradition = window.DevRandomRuinLichThemes?.activeTheme?.() || window.DevRandomRuin?.getRuntimeContext?.()?.theme; // The lich's seeded tradition also owns darkness; no dev-only bright default in live ruins.
-      const base = dungeonMistProfile(tradition).overlay; // Light screen tint; the three textured rings supply depth.
+      const base = tradition==='kanthic'||dungeonMistEnabled ? dungeonMistProfile(tradition).overlay
+        : tradition==='hronal' ? .91 : tradition==='tothal' ? .73 : DEN_DARKNESS_OVERLAY_ALPHA; // Restore pre-mist lighting when disabled.
       return testSettings?.enabled === true ? base * severity : base;
     }
     if (isMineArea(area)) return MINE_DARKNESS_OVERLAY_ALPHA;
@@ -617,7 +622,7 @@
   }
   function isUndergroundFogArea(area) {
     const id = String(area || '').toLowerCase();
-    if (id === 'map_i_dev_random_ruin') return !isClearedKanthicSanctum(id);
+    if (id === 'map_i_dev_random_ruin') return !isClearedKanthicSanctum(id)&&(dungeonMistEnabled||activeRuinTradition()==='kanthic');
     return isMineArea(id) || isDenArea(id);
   }
 
@@ -1433,7 +1438,7 @@
 
   function isRuinGlyphArea(){
     const area=lightingDeps?.getCurrentArea?.();
-    return area==='map_i_dev_random_ruin'&&!isClearedKanthicSanctum(area);
+    return area==='map_i_dev_random_ruin'&&!isClearedKanthicSanctum(area)&&(dungeonMistEnabled||activeRuinTradition()==='kanthic');
   }
   function isKanthicGlyphArea(){
     return isRuinGlyphArea()&&activeRuinTradition()==='kanthic'; // Only this tradition suppresses ordinary fire/lantern illumination.
@@ -1940,7 +1945,7 @@
     // (the Cloud Forest Mist setting can turn it off), else they keep the
     // flat darkness.
     const undergroundFog = !farmhouseSceneActive && isUndergroundFogArea(currentArea) && !!(group?.visible && attachedScene);
-    const subtleRuin=!farmhouseSceneActive&&currentArea==='map_i_dev_random_ruin'&&activeRuinTradition()!=='kanthic'; // Keep existing tradition light pools; mist itself is a separate, transparent world effect.
+    const subtleRuin=dungeonMistEnabled&&!farmhouseSceneActive&&currentArea==='map_i_dev_random_ruin'&&activeRuinTradition()!=='kanthic'; // Keep existing tradition light pools; mist itself is a separate, transparent world effect.
     if (enclosed && (!undergroundFog || subtleRuin)) {
       const darknessAlpha = enclosedDarknessOverlayAlpha(currentArea); // Existing mine/den/room darkness policy, preserved for every area.
       const effectiveDarknessAlpha = farmhouseSceneActive ? INTERIOR_DARKNESS_OVERLAY_ALPHA : darknessAlpha; // The farmhouse uses 80% base darkness regardless of a lagging outdoor area id.
@@ -2048,6 +2053,50 @@
     if (layerLive[index]) layerLive[index].opacity = clamp01(value);
   }
 
+  function ordinaryDungeonArea(area){
+    return area==='map_i_dev_random_ruin'&&activeRuinTradition()!=='kanthic'&&!isClearedKanthicSanctum(area);
+  }
+  function isDungeonMistActive(){
+    return dungeonMistEnabled&&!!(group?.visible&&attachedScene)&&ordinaryDungeonArea(deps?.getCurrentArea?.());
+  }
+  function prepareDungeonMistFrame(now,cloudEnabled){
+    // Game loop owns updates while its legacy setting is on; only ordinary dungeon mist needs fallback.
+    if(cloudEnabled){dungeonFallbackLastTime=null;return;}
+    if(dungeonMistEnabled&&ordinaryDungeonArea(deps?.getCurrentArea?.())){
+      const dt=dungeonFallbackLastTime===null?0:Math.max(0,Math.min(.25,(now-dungeonFallbackLastTime)/1000));
+      dungeonFallbackLastTime=now;update(dt);
+    }else if(dungeonFallbackLastTime!==null){
+      dungeonFallbackLastTime=null;
+      if(group){group.visible=false;attachedScene?.remove(group);attachedScene=null;syncUndergroundFog(null);}
+    }
+  }
+  function setDungeonMistEnabled(enabled){
+    dungeonMistEnabled=!!enabled;
+    try{localStorage.setItem(DUNGEON_MIST_SETTING_KEY,dungeonMistEnabled?'1':'0');}catch(_){}
+    const input=typeof document!=='undefined'?document.getElementById?.('settingDungeonMist'):null;
+    if(input)input.checked=dungeonMistEnabled;
+    if(ordinaryDungeonArea(deps?.getCurrentArea?.())){
+      if(!dungeonMistEnabled){endKanthicGlyphFrame();resetKanthicGlyphCache();}
+      update(0); // Immediate geometry refresh, including while paused.
+      dungeonFallbackLastTime=null;lastUnifiedLightingDraw=-Infinity;
+      window.WeatherFX?.drawLightingOverlay?.();
+    }
+    return dungeonMistEnabled;
+  }
+  function bindDungeonMistSetting(){
+    if(typeof document==='undefined')return;
+    const input=document.getElementById?.('settingDungeonMist');
+    if(!input)return;
+    input.checked=dungeonMistEnabled;
+    if(input.dataset.dungeonMistBound)return;
+    input.dataset.dungeonMistBound='1';
+    input.addEventListener('change',()=>setDungeonMistEnabled(input.checked));
+  }
+  if(typeof document!=='undefined'){
+    if(document.readyState==='loading')document.addEventListener?.('DOMContentLoaded',bindDungeonMistSetting,{once:true});
+    else bindDungeonMistSetting();
+  }
+
   function refreshDungeonMistPreview(theme){
     if(deps?.getCurrentArea?.()!=='map_i_dev_random_ruin'||dungeonMistKey(activeRuinTradition())!==dungeonMistKey(theme))return;
     if(group?.visible)update(0); // Live while settings are open; never reactivate disabled mist.
@@ -2063,6 +2112,8 @@
     invalidateKanthicGlyphs:()=>{ruinGlowNextScan=0;},
     setLayerRadius,
     setLayerOpacity,
+    getDungeonMistEnabled:()=>dungeonMistEnabled,
+    setDungeonMistEnabled,isDungeonMistActive,prepareDungeonMistFrame,
     getDungeonMistProfile: dungeonMistSnapshot,
     setDungeonMistProfile: (theme,raw) => { dungeonMistOverrides[dungeonMistKey(theme)]=compileDungeonMist(theme,raw); refreshDungeonMistPreview(theme); return dungeonMistSnapshot(theme); },
     resetDungeonMistProfile: theme => { delete dungeonMistOverrides[dungeonMistKey(theme)]; refreshDungeonMistPreview(theme); return dungeonMistSnapshot(theme); },
@@ -2105,6 +2156,8 @@
         skydomeSuppressed: !!isNoSkyArea(debugArea),
         undergroundLanternArea: isUndergroundLanternArea(debugArea),
         latestChange: 'Dungeon mist uses three textured tinted rings; wall and ceiling glyphs pierce with distance fade. Kanthic retains the solid void and its own fire policy.',
+        dungeonMistEnabled,
+        dungeonMistActive:isDungeonMistActive(),
         dungeonMistProfile: debugArea==='map_i_dev_random_ruin'?dungeonMistSnapshot(activeRuinTradition()):null,
         kanthicMistMode: debugArea === 'map_i_dev_random_ruin' && activeRuinTradition() === 'kanthic' ? (group?.visible ? 'cloud-forest-mist-and-underground-depth-fog' : 'mist-disabled-in-settings') : null, // Mobile Pixel Probe identifies the actual fog geometry policy.
         ruinLightOcclusion: window.RuinLightOcclusion?.debugSnapshot?.() || null, // Mobile debug readout counts scanned casters, firelight evaluations and clipped shadow projections.

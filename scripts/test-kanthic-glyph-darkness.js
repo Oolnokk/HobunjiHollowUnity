@@ -150,6 +150,12 @@ for(const theme of ['hronal','tothal']){
   assert.equal(api.renderKanthicGlyphFrame(renderer,camera,scene),true);
   api.endKanthicGlyphFrame();
   assert(a.visible&&b.visible,'authored visibility restores after rendering');
+  api.setDungeonMistEnabled(false);
+  assert.equal(api.prepareKanthicGlyphFrame(scene,2081),false);
+  assert.equal(api.getDebugState().ruinEngravingGlowMasks.mode,'material-only');
+  assert.equal(canvas.style.visibility,'','toggle releases the canvas owner');
+  assert(a.visible&&b.visible);
+  api.setDungeonMistEnabled(true);
 }
 // The real player's named avatar must win over a carried child's valid neck rig.
 {
