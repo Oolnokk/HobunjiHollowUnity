@@ -587,6 +587,41 @@ input.x = 0; input.y = 0;
   cooking = alchemy = rested = 1; // A potion expiring midair must not change the committed flight or instantaneously remove momentum.
   while (win.Mounts.ridingDebug.jumping) advance(1);
   assert.equal(win.Mounts.ridingDebug.lastVault.distanceTiles, buffedVault.distanceTiles);
+  cooking=1.2; alchemy=1.15; rested=1.08;
+  // Exercise the actual PlayerJump height-aware collision and the native melee projection against a full three-unit plateau with a one-tile cliff face.
+  const plateau = Array.from({length:16}, () => Array.from({length:80}, (_, col) => ({type:'grass', incline: col === 41, surfaceY: col >= 42 ? 3 : 0})));
+  const mesaHeight = (x) => Math.max(0, Math.min(3, (x-41)*3));
+  win.ZonePlateauMesa = { hasTerrain: () => true, surfaceYAt: (_area,x) => mesaHeight(x) };
+  vm.runInContext(read('docs/js/player-jump.js'), ctx);
+  win.PlayerJump.init({ ...deps, getActiveGrid: () => plateau, isSolid: type => type === 'rock',
+    worldSurfaceY: x => mesaHeight(x/T), tileSurfaceYInArea: tile => tile.surfaceY, canPlayerOccupyAtHeight: () => true });
+  const core = read('docs/js/combat/combat-core.js');
+  const profileSource = core.slice(core.indexOf('  function meleeLungeProfile('), core.indexOf('  // Shared held-windup curve.'));
+  const profile = new Function('THREE','deps','MAX_MELEE_AIM_PITCH_RAD','MELEE_LEAP_START_PITCH_RAD',profileSource+'; return meleeLungeProfile;')(
+    {MathUtils:{clamp:deps.clamp,lerp:(a,b,t)=>a+(b-a)*t}},deps,Math.PI/2,Math.PI/15);
+  win.Combat.meleeLungeProfile = profile;
+  win.Combat.deps = {...win.Combat.deps, getPlayerMeleeAimDirection: () => ({x:Math.cos(Math.PI/4),y:Math.sin(Math.PI/4),z:0})};
+  mount.x = player.x = 40*T; mount.y = player.y = 10*T;
+  assert(win.Mounts.jumpMount(), 'accelerated upward vault can start at a real cliff approach');
+  assert.equal(win.Mounts.ridingDebug.lastVault.endY,3,'native PlayerJump and melee profile accept the full plateau tier');
+  for(let i=0;i<120 && win.Mounts.ridingDebug.jumping;i++) {
+    advance(1);
+    assert(win.PlayerJump.canOccupyAir(mount.x/T,mount.y/T,player.physicalFeetY),'every actual vault frame passes native terrain collision');
+  }
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'full-tier vault lands');
+  assert.equal(player.physicalFeetY,3,'full-tier vault actually reaches upper surface');
+  assert(mount.x>=42*T,'full-tier vault crosses the cliff face');
+  win.Combat.deps.getPlayerMeleeAimDirection = () => ({x:-1,y:-.18,z:0});
+  assert(win.Mounts.jumpMount(),'downhill vault starts from the upper tier');
+  for(let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'downhill vault lands');
+  assert.equal(player.physicalFeetY,0,'downhill vault reaches lower terrain');
+  assert(mount.x<41*T,'downhill vault traverses the cliff face');
+  delete win.PlayerJump; delete win.ZonePlateauMesa;
+  delete win.Combat.meleeLungeProfile; delete win.Combat.deps.getPlayerMeleeAimDirection;
+  input.x=1; input.y=0;
+  advance(100);
+  cooking=alchemy=rested=1;
   advance(480);
   assert(Math.abs(win.Mounts.ridingDebug.speedPxS - ordinaryCap) < 1e-6, 'expiry restores ordinary cap after coasting');
   win.CompanionMovementSpeed.dispose();
