@@ -232,13 +232,25 @@
     }
   }
 
+  // Read live material state only when mobile diagnostics are requested, never during trap simulation.
+  function materialSnapshot(mesh) {
+    if (!mesh?.material) return null;
+    const material = mesh.material; // Reports the actual rendered material, not just the intended configuration.
+    return { type: material.type || null, color: material.color?.getHexString?.() || null,
+      toneMapped: material.toneMapped ?? null, fog: material.fog ?? null,
+      noOutline: mesh.userData?.noOutline === true, layerMask: mesh.layers?.mask ?? null };
+  }
+
   function debugSnapshot(mapId) {
     const record = records.get(String(mapId));
-    return record ? { mapId: record.mapId, wires: record.entries.map(entry => ({
+    return record ? { mapId: record.mapId, latestChange: 'Cave trap wires and ropes retain their base colors without generated shell ink.', wires: record.entries.map(entry => ({
       id: entry.trap.id, drawn: !!entry.wire?.parent, pending: entry.pending,
       queued: !!entry.queuedDirection, cask: !!entry.burden && !entry.burden.exploded,
       swinging: !!entry.rope?.armed, anchorY: entry.anchorY, floorY: entry.groundY,
       span: entry.trap.span,
+      wireMaterial: materialSnapshot(entry.wire),
+      ropeMaterial: materialSnapshot(entry.rope?.mesh),
+      ropeTipMaterial: materialSnapshot(entry.rope?.mesh?.ropeBrushTip),
     })) } : { mapId: String(mapId), wires: [] };
   }
 

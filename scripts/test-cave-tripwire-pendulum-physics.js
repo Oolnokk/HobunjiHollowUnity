@@ -19,7 +19,8 @@ class V3 {
   copy(v) { return this.set(v.x, v.y, v.z); }
 }
 class Mesh {
-  constructor() {
+  constructor(geometry, material) {
+    this.geometry = geometry; this.material = material; // Observe the actual production visual arguments.
     this.position = new V3();
     this.scale = { set() {}, setScalar() {} };
     this.quaternion = { setFromUnitVectors() {}, identity() {} };
@@ -33,7 +34,7 @@ const scene = {
   remove(mesh) { mesh.parent = null; },
 };
 const THREE = { Vector3: V3, Mesh, CylinderGeometry: class {},
-  MeshLambertMaterial: class {}, MeshBasicMaterial: class {} };
+  MeshLambertMaterial: class {}, MeshBasicMaterial: class { constructor(options) { Object.assign(this, options); this.type = 'MeshBasicMaterial'; } } };
 const mapId = 'map_i_physical_trap_test';
 const impactFlights = []; // Captures the real HangingRopes.releaseBurdenWithVelocity call for assertions.
 let actualBurden = null; // Last registered physical Burden, whose position the genuine pendulum updates.
@@ -87,6 +88,14 @@ const save = () => {};
   assert(actualBurden, 'real swinging burden is present');
   const rope = context.HangingRopes.ropes.find(r => r.id === trap.id + '_rope');
   assert(rope?.burden === actualBurden, 'real HangingRopes registry owns the burden');
+  const materials = T.debugSnapshot(mapId).wires[0]; // Exercise the same live diagnostics available on mobile.
+  assert.equal(materials.wireMaterial.type, 'MeshBasicMaterial');
+  assert.equal(materials.wireMaterial.toneMapped, false);
+  assert.equal(materials.wireMaterial.noOutline, true);
+  assert.equal(materials.ropeMaterial.type, 'MeshBasicMaterial', 'fallback rope uses unlit material');
+  assert.equal(materials.ropeMaterial.toneMapped, false);
+  assert.equal(materials.ropeMaterial.noOutline, true);
+  assert.equal(materials.ropeTipMaterial, null, 'the fallback has no sprite brush tip');
   assert(Math.abs(rope.anchor.y - 4) < 1e-6, 'actual sampled floor and cave-vault heights determine anchor');
   T.tick(mapId, state, crossed, 32, .12, save);
   assert.deepEqual(Array.from(state.triggeredTraps), [trap.id], 'true crossing persisted');
