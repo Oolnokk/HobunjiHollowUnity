@@ -276,6 +276,11 @@ async function main() {
   assert.equal(api.debugSnapshot().reactiveTargets, 0, 'clear removes all fire-reactive targets');
   assert.equal(api.hasTarget('test-ceiling-target'), false, 'cached cave callers can notice a global registry reset');
 
+  const basketBuilder=mechanismCode.slice(mechanismCode.indexOf('function basketBrazier'),mechanismCode.indexOf('function attachBrazierFire')); // Rounded fixtures participate, but embers and contacts never become outline volumes.
+  assert.match(basketBuilder,/const foot = outlineRound\(new THREE\.Mesh/);
+  assert.match(basketBuilder,/const upperRing = outlineRound\(new THREE\.Mesh/);
+  assert.match(basketBuilder,/const collider = new THREE\.Mesh/);
+  assert.match(basketBuilder,/const ember = new THREE\.Mesh/);
   const sourceBuilder=mechanismCode.slice(mechanismCode.indexOf('function buildSourceBrazier'),mechanismCode.indexOf('function buildNet'));
   assert(sourceBuilder.includes('world.group.add(group)'),
     'the source brazier belongs to the composer-owned group and is removed on clear/reroll');
