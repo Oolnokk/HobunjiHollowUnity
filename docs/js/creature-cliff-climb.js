@@ -340,13 +340,15 @@
     }
     const waypoint = c._cliffEntryPath?.[0];
     if (!waypoint) return false;
-    const wx = (waypoint.col + 0.5) * deps.TILE, wy = (waypoint.row + 0.5) * deps.TILE;
+    const lastWaypoint = c._cliffEntryPath.length === 1; // The final approach must reach the authored hold, not repeatedly stop at its tile center.
+    const wx = lastWaypoint ? targetX : (waypoint.col + 0.5) * deps.TILE, wy = lastWaypoint ? targetY : (waypoint.row + 0.5) * deps.TILE;
     const dx = wx - c.x, dy = wy - c.y, length = Math.hypot(dx, dy);
-    if (length <= deps.TILE * 0.19) { c._cliffEntryPath.shift(); return true; }
+    if (length <= deps.TILE * 0.19) { c._cliffEntryPath.shift(); c.vx = 0; c.vy = 0; return true; }
     const step = Math.min(length, Math.max(0, speed * dt));
     const x = c.x + dx / length * step, y = c.y + dy / length * step;
     if (!deps.creatureCanEnterTile(c.def, x, y, c.x, c.y, c)) {
       c._cliffEntryPath = null;
+      c._cliffEntryFailure = { route, entry, col: Math.floor(c.x / deps.TILE), row: Math.floor(c.y / deps.TILE), retryAt: performance.now() + ENTRY_PATH_RETRY_MS }; // A route that fails during execution gets the same retry lease as an unreachable entry.
       entryDebug.failures++;
       c.vx = 0; c.vy = 0;
       return false;
