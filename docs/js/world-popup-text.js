@@ -284,12 +284,23 @@
       limits: { materials: ICON_MATERIAL_POOL_MAX, geometries: ICON_GEOMETRY_POOL_MAX, textures: ICON_TEXTURE_CACHE_MAX } } : null;
   }
 
-  function popupCurrencyRuns(text) {
-    if (!/(?<![\w.,])\d[\d,]*(?:\.\d+)?[ \t]*g\b/.test(text)) return null;
+  function popupCurrencyRuns(value) {
+    const text = String(value ?? '');
+    if (!/\d[ \t]*g\b/.test(text)) return null;
     if (window.HobunjiCurrencyLore?.glyphRuns) return window.HobunjiCurrencyLore.glyphRuns(text);
     // The standalone popup authoring editor does not initialize the gameplay HUD.
-    return String(text).split(/((?<![\w.,])\d[\d,]*(?:\.\d+)?[ \t]*g\b)/g).flatMap((part, index) =>
-      !part ? [] : index % 2 ? [{ text: part.slice(0, -1), currency: false }, { text: 'g', currency: true }] : [{ text: part, currency: false }]);
+    // Match its run boundaries exactly, including the sign and punctuation.
+    let runs = null; // Allocated only for actual currency.
+    let offset = 0; // Start of the next Roman-font run.
+    for (const match of text.matchAll(/(?<![\w.,])\d[\d,]*(?:\.\d+)?[ \t]*g\b/g)) {
+      const glyphIndex = match.index + match[0].length - 1;
+      if (!runs) runs = [];
+      if (glyphIndex > offset) runs.push({ text: text.slice(offset, glyphIndex), currency: false });
+      runs.push({ text: 'g', currency: true });
+      offset = glyphIndex + 1;
+    }
+    if (runs && offset < text.length) runs.push({ text: text.slice(offset), currency: false });
+    return runs;
   }
 
   function makePlane(text, kind, layout, color, bonusReward = false) {
