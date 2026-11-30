@@ -6511,18 +6511,12 @@
         if (!selected) return false;
         const maxDist = desktopLockOnActive ? Math.max(autoTargetRange(), TILE * LOCK_ON_ACQUIRE_TILES) : autoTargetRange(); // Desktop and mobile retain their authored ranges.
         const azimuth = activeCameraAzimuthRad(); // Camera-relative horizontal positions match what the player sees.
-        const rightX = Math.cos(azimuth), rightY = -Math.sin(azimuth); // Same camera axes as targetStickWorldAngle.
-        const screenX = c => (c.x - player.x) * rightX + (c.y - player.y) * rightY; // Sort target positions across the screen.
-        const candidates = hostileObjects.filter(c => (c === selected && autoTargetCandidateValid(c, autoTargetRetentionRange()))
-          || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c))); // Keep a valid retained lock in the cycle.
-        if (candidates.length < 2) return false;
-        candidates.sort((a, b) => screenX(a) - screenX(b)
-          || Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y)
-          || hostileObjects.indexOf(a) - hostileObjects.indexOf(b)); // Stable ties for actors with the same projected location.
-        const index = candidates.indexOf(selected);
-        const next = index < 0 ? candidates[direction > 0 ? 0 : candidates.length - 1]
-          : candidates[(index + (direction > 0 ? 1 : -1) + candidates.length) % candidates.length]; // Wrap in either direction.
-        if (next === selected) return false;
+        // Candidate ordering now lives in js/auto-target-cycle.js (window.AutoTargetCycle); hostileObjects is a Set.
+        const next = window.AutoTargetCycle.next(hostileObjects, selected,
+          c => (c === selected && autoTargetCandidateValid(c, autoTargetRetentionRange()))
+            || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c)), // Keep a valid retained lock in the cycle.
+          player, { x: Math.cos(azimuth), y: -Math.sin(azimuth) }, direction); // Same camera axes as targetStickWorldAngle.
+        if (!next) return false;
         manualAutoTarget = next;
         invalidateAutoTargetCache();
         return true;

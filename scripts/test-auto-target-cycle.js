@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+'use strict';
+
+// Executes docs/js/auto-target-cycle.js: lock-on cycling over the live hostile Set (the old inline code threw
+// "hostileObjects.filter is not a function" inside gameLoop), and checks game.js routes through it.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const win = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/auto-target-cycle.js'), 'utf8'), { window: win });
+const { next } = win.AutoTargetCycle;
+
+const origin = { x: 0, y: 0 }, right = { x: 1, y: 0 }; // Screen-right is +x.
+const a = { x: -2, y: 5 }, b = { x: 0, y: 5 }, c = { x: 3, y: 5 }, far = { x: 9, y: 5 };
+const hostiles = new Set([c, far, a, b]); // A Set, in insertion order unrelated to screen order: the real shape.
+const all = () => true;
+
+assert.equal(next(hostiles, b, all, origin, right, 1), c, 'right of b is c');
+assert.equal(next(hostiles, b, all, origin, right, -1), a, 'left of b is a');
+assert.equal(next(hostiles, far, all, origin, right, 1), a, 'cycling right from the rightmost wraps to the leftmost');
+assert.equal(next(hostiles, a, all, origin, right, -1), far, 'and left from the leftmost wraps to the rightmost');
+assert.equal(next(hostiles, b, x => x !== c, origin, right, 1), far, 'ineligible candidates are skipped');
+assert.equal(next(hostiles, b, x => x === b, origin, right, 1), null, 'fewer than two candidates: nothing to cycle to');
+assert.equal(next(hostiles, b, all, origin, right, 0), null, 'no direction: no change');
+assert.equal(next(hostiles, null, all, origin, right, 1), null, 'no current selection: no change');
+const outside = { x: 1, y: 1 };
+assert.equal(next(hostiles, outside, x => x !== outside, origin, right, 1), a, 'a selection outside the candidates starts from the leftmost going right');
+
+// Ties on screen position break by distance, then by collection order (stable).
+const near = { x: 1, y: 2 }, nearFar = { x: 1, y: 8 }, twinA = { x: 5, y: 5 }, twinB = { x: 5, y: 5 };
+const tie = new Set([twinB, nearFar, twinA, near]);
+assert.equal(next(tie, near, all, origin, right, 1), nearFar, 'same screen x: nearer first');
+assert.equal(next(tie, nearFar, all, origin, right, 1), twinB, 'identical positions: collection order');
+assert.equal(next(tie, twinB, all, origin, right, 1), twinA);
+// Arrays still work (any iterable).
+assert.equal(next([a, b, c], a, all, origin, right, 1), b);
+
+// game.js calls the helper with the live Set rather than array methods on it, and the page loads the helper first.
+const game = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf8');
+const body = game.slice(game.indexOf('function cycleAutoTarget('), game.indexOf('function requestMeleeAttackAlignment('));
+assert.ok(body.includes('window.AutoTargetCycle.next(hostileObjects'), 'cycleAutoTarget uses AutoTargetCycle');
+assert.ok(!/hostileObjects\.(filter|indexOf)\(/.test(body), 'no array methods on the hostile Set');
+const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
+assert.ok(html.indexOf('js/auto-target-cycle.js?v=') > 0 && html.indexOf('js/auto-target-cycle.js?v=') < html.indexOf('src="game.js?v='),
+  'helper loads before game.js');
+
+console.log('Auto-target cycle test passed');

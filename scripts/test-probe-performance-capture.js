@@ -79,7 +79,7 @@ fail=true;tick(300);fail=false;
 noWorld=true;tick(400);noWorld=false;
 tick(500);tick(600);
 observers[0].pending.push({name:'self',startTime:30,duration:60}, {name:'outside',startTime:-10,duration:55});
-observers[1].pending.push({startTime:100,duration:80,blockingDuration:30,styleAndLayoutStart:170,scripts:[{sourceURL:'https://example.com/docs/js/animals.js?query=secret',sourceFunctionName:'update',duration:70,forcedStyleAndLayoutDuration:2}]});
+observers[1].pending.push({startTime:100,duration:80,blockingDuration:30,renderStart:150,styleAndLayoutStart:170,scripts:[{sourceURL:'https://example.com/docs/js/animals.js?query=secret',sourceFunctionName:'update',duration:70,forcedStyleAndLayoutDuration:2}]});
 const report=P.finish();
 assert.equal(report.version,3);
 assert.equal(report.rafTimestampIntervals.meanMs,100);
@@ -87,6 +87,11 @@ assert.equal(report.browser.longtask.count,1);
 assert.equal(report.browser.longtask.totalMs,60);
 assert.equal(report.browser['long-animation-frame'].worst[0].scripts[0].source,'js/animals.js');
 assert.equal(report.browser['long-animation-frame'].worst[0].styleToEndMs,10);
+{ const frame = report.browser['long-animation-frame'].worst[0], total = report.browser['long-animation-frame'];
+  assert.equal(frame.preRenderMs, 50, 'time before the rendering phase began'); // renderStart 150 - start 100
+  assert.equal(frame.renderPhaseMs, 30, 'rendering phase: rAF callbacks, style/layout, paint, present'); // end 180 - 150
+  assert.equal(frame.scriptMs, 70); assert.equal(frame.unattributedMs, 10, 'frame time no script owned');
+  assert.equal(total.unattributedMs, 10); assert.equal(total.renderPhaseMs, 30); }
 assert(observers.every(o=>o.disconnected));
 assert.equal(report.slowFrameIntervals[0].intervalMs,100);
 assert.equal(report.slowFrameIntervals[0].betweenCallbacksMs,80);
