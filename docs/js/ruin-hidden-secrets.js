@@ -404,7 +404,7 @@
           if(!rig?.root)return;
           if(rec.disposed){rig.dispose?.();return;}
           rig.root.scale.setScalar(.27+(hash(identity)%4)*.025);
-          rig.root.scale.y*=.65; // Resting baby posture, following the ordinary live-birth nest presentation.
+          rig.root.scale.y*=Number(root.BARN_INCUBATOR_CONFIG?.visuals?.sleepScaleY)||.5; // Same resting baby flattening as the Grehlr nest.
           const offsets=[[0,-.10],[-.22,.10],[.22,.10]];
           rig.root.position.set(bx+offsets[i][0],floor+2.32,bz+offsets[i][1]);
           rig.root.rotation.y=(hash(identity+':yaw')%5-2)*.2;
@@ -414,7 +414,7 @@
             plane.userData.nestContentAlphaCanvas=canvas;
             plane.userData.nestContentAlphaMirrorX=false;
           }
-          const baby={id:identity,type:'baby',kind:'skeeri',rig,root:rig.root,hitPlanes:plane&&canvas?[plane]:[],
+          const baby={id:identity,type:'baby',kind:'skeeri',buildStage:'ready',rig,root:rig.root,hitPlanes:plane&&canvas?[plane]:[],
             alphaReady:!!(plane&&canvas),baseY:rig.root.position.y,baseYaw:rig.root.rotation.y,
             phase:(hash(identity+':phase')%628)/100};
           rec.nest.records.push(baby);rec.nest.anim.push(baby);rec.nest.loaded++;
