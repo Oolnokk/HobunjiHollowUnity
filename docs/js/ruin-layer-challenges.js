@@ -336,11 +336,12 @@
       }
       if(options.layeredWing){
         const shaft=root.RuinJumpShaft||(typeof require==='function'?require('./ruin-jump-shaft.js'):null);
-        const depth=shaft.WING_DEATH_DEPTH, tradition=String(options.theme||'hronal').toLowerCase();
+        const depth=options.pitClearance?.depth??shaft.WING_DEATH_DEPTH, tradition=String(options.theme||'hronal').toLowerCase();
         deathPit=shaft.buildDeathPit({THREE,group,owned,materials,DS:options.DynamicSurfaces||root.DynamicSurfaces,
           scope:'ruin-layer-death-pits',id:'ruin-wing-pit-'+id,bounds:pit,topY:y,bottomY:y-depth,storyY:y,
           tradition,seed:root.DevRandomRuin?.getSeed?.()??0,name:'ruin-abyss-'+id,plasmLabel:'wing-pit-'+id});
         rec.pitDepth=depth;rec.pitTradition=tradition;
+        rec.pitClearance=options.pitClearance?y-depth-shaft.PIT_UNDERSIDE-options.pitClearance.lowerRoof:null;
         rec.attachPitHazard=()=>deathPit.attachPlasm();
       }else{
         const fog=body('ruin-bottomless-abyss-'+id,
@@ -364,7 +365,7 @@
         }
       }
       rec.pit=pit;rec.ropesRequested=count;
-      rec.ropeGeometry={...math.snapshot(),pitDepth:rec.pitDepth??null,pitTradition:rec.pitTradition??null,lateralOffsets:anchors.map(p=>alongX?p.z-centerZ:p.x-centerX)}; // Mobile diagnostics show the actual seeded zigzag.
+      rec.ropeGeometry={...math.snapshot(),pitDepth:rec.pitDepth??null,lowerRoofClearance:rec.pitClearance??null,pitTradition:rec.pitTradition??null,lateralOffsets:anchors.map(p=>alongX?p.z-centerZ:p.x-centerX)}; // Mobile diagnostics show the actual seeded zigzag.
       rec.ropeSpec={id,roomId:id,bounds:pit,entry,exit,floorY:y,anchors,
         yaw:Math.atan2(side==='S'?1:side==='N'?-1:0,side==='E'?1:side==='W'?-1:0),
         length:math.ROPE_LENGTH,maxLength:math.MAX_LENGTH,parent:group};

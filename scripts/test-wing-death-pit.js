@@ -17,6 +17,22 @@ ds.registerPit({id:'shaft',scope:'test',bounds});
 assert.equal(ds.pointInPit(5,5,0,12).id,'shaft');
 ds.clearScope('test');
 const shaft=require('../docs/js/ruin-jump-shaft.js');
+const plan=require('../docs/js/ruin-layer-plan.js');
+const rooms=require('../docs/js/ruin-room-system.js');
+for(const [tier,expected] of [['cave',1.73],['hole',3],['lich',3]]){
+  const spacing=plan.TIERS[tier].floorHeight, roof=rooms.WALL_HEIGHT;
+  const depth=shaft.wingPitDepth(spacing,roof);
+  assert.ok(Math.abs(depth-expected)<1e-9,tier+' depth '+depth);
+  assert.ok(spacing-depth-shaft.PIT_UNDERSIDE-roof>=shaft.WING_PIT_CLEARANCE-1e-9,tier+' roof clearance');
+}
+assert.throws(()=>shaft.wingPitDepth(5,4),/Insufficient/);
+assert.equal(shaft.wingPitDepth(12,9),2.33);
+ds.registerPit({id:'wing',scope:'test',bounds,storyY:12,bottomY:9});
+assert.equal(ds.crossedStoryPit(5,5,12,11),true);
+assert.equal(ds.crossedStoryPit(5,5,6,5),false);
+assert.equal(ds.crossedStoryPit(1,5,12,11),false);
+assert.equal(ds.crossedStoryPit(9,5,12,11,1,5),true);
+ds.clearScope('test');
 assert.equal(shaft.WING_DEATH_DEPTH,3);
 assert.ok(shaft.WING_DEATH_DEPTH<shaft.DEATH_DEPTH);
 assert.equal(typeof shaft.buildDeathPit,'function');
@@ -30,9 +46,9 @@ class Geometry {constructor(...args){this.args=args;}dispose(){}}
 class Mesh extends Group {constructor(geometry,material){super();this.geometry=geometry;this.material=material;this.rotation={};this.userData={};this.isMesh=true;}}
 class Material {constructor(options){Object.assign(this,options);}dispose(){}}
 const THREE={Group,Mesh,BoxGeometry:Geometry,PlaneGeometry:Geometry,MeshBasicMaterial:Material};
-let iceCount=0,plasmCount=0,disposed=0,tiles=[];
-global.IceStalagmiteCoverage={build(){iceCount++;return new Group();}};
-global.DevRandomRuinLichThemes={activeTheme:()=> 'kanthic',createPlasmPatch(t){plasmCount++;tiles=t;return {dispose(){disposed++;}};}};
+let iceCount=0,plasmCount=0,disposed=0,tiles=[],iceMax=0,plasmParent=null;
+global.IceStalagmiteCoverage={build(_T,_source,settings){iceCount++;iceMax=settings.iceHeightMax;return new Group();}};
+global.DevRandomRuinLichThemes={activeTheme:()=> 'kanthic',createPlasmPatch(t,opts){plasmCount++;tiles=t;plasmParent=opts.parent;return {dispose(){disposed++;}};}};
 for(const tradition of ['hronal','tothal','kanthic']){
   const group=new Group(),owned=[],materials=[];
   const pit=shaft.buildDeathPit({THREE,group,owned,materials,DS:ds,id:tradition,scope:'test',bounds,topY:12,bottomY:9,storyY:12,tradition,name:'wing'});
@@ -43,6 +59,11 @@ for(const tradition of ['hronal','tothal','kanthic']){
   if(tradition!=='kanthic')assert.equal(group.children[1].position.y,9.03);
   pit.dispose();assert.equal(ds.pointInPit(5,5,0,12),null);
 }
-assert.equal(iceCount,1);assert.equal(plasmCount,1);assert.equal(disposed,1);
+assert.equal(iceCount,1);assert.ok(plasmParent instanceof Group);assert.equal(plasmCount,1);assert.equal(disposed,1);
 assert.equal(tiles.length,18);assert.ok(tiles.every(t=>t.y===9));
+const caveDepth=shaft.wingPitDepth(6,rooms.WALL_HEIGHT), caveY=6-caveDepth;
+const shallow=shaft.buildDeathPit({THREE,group:new Group(),owned:[],materials:[],DS:ds,id:'shallow',scope:'test',bounds,topY:6,bottomY:caveY,storyY:6,tradition:'tothal'});
+assert.ok(caveY+.04+iceMax<=6-.30+1e-9,'ice tips remain below the upper bank');
+assert.ok(caveY-shaft.PIT_UNDERSIDE>=rooms.WALL_HEIGHT+.25-1e-9,'basin underside clears lower ceiling');
+shallow.dispose();
 console.log('Wing death-pit story isolation and shared basin API passed');
