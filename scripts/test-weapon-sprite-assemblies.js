@@ -439,3 +439,42 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
     assert.ok(Math.abs(Math.hypot(x*scale.x,y*scale.y)-target)<2e-6);
   }
 }
+
+{ // Grounded modular heads lay down without changing the dedicated grapple/brazier pose or stretching the rope.
+  const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
+  const tilt=api.groundRestTilt({anchorLayer:'modular-head'});
+  close(tilt,Math.PI/3);
+  close(api.groundRestTilt(window.WEAPON_SPRITE_ASSEMBLY_CONFIG.weapons.grappleFlail.flail.head),0);
+  close(api.groundRestTilt(window.WEAPON_SPRITE_ASSEMBLY_CONFIG.weapons.hachutuTorchFlail.flail.head),0);
+  close(api.groundRestTilt({anchorLayer:'modular-head',groundRestAngleDeg:45}),Math.PI/4);
+  close(api.groundRestTilt({anchorLayer:'modular-head',groundRestAngleDeg:90}),0);
+  const block=source.slice(source.indexOf('      if(trail.grounded&&!state.groundResting&&state.groundRestTilt>0){'),
+    source.indexOf('      const actual=Math.hypot(trail.x,trail.y,trail.z);'));
+  assert.ok(block.includes('resolveGroundSlack(trail,state.direction'));
+  const solve=(height,grounded=true,restTilt=tilt,alreadyResting=false)=>{
+    const direction={x:0,y:-1,z:0},pivot={x:0,y:height,z:0},trail={grounded:false};
+    const contact={restDrop:.2},maxReach=1,floor=0,worldHeadScale=1;
+    let available=height-.035-.5;
+    api.resolveGroundSlack(trail,direction,maxReach,available,pivot);
+    trail.grounded=grounded&&trail.grounded;
+    const state={groundRestTilt:restTilt,groundResting:alreadyResting,direction,idleHeadMotion:{renderedYaw:.4}};
+    const q={axisUp:{},groundRollQ:{set(x,y,z,w){return {x,y,z,w};}},groundRestQ:{
+      setFromAxisAngle(axis,yaw){this.yaw=yaw;return this;},
+      multiply(roll){this.roll=roll;return this;}
+    }};
+    const idleQ={copy(value){this.roll=value.roll;this.yaw=value.yaw;}};
+    return vm.runInNewContext('let liveDrop=.5;'+block+';({state,trail,idleQ,available,liveDrop})',
+      {state,trail,pivot,contact,floor,worldHeadScale,maxReach,idleQ,q,available,resolveGroundSlack:api.resolveGroundSlack});
+  };
+  const resting=solve(.8);
+  assert.equal(resting.state.groundResting,true);
+  close(resting.idleQ.yaw,.4);
+  close(2*Math.atan2(resting.idleQ.roll.z,resting.idleQ.roll.w),Math.PI/3);
+  close(.8+resting.trail.y-resting.liveDrop,.035);
+  assert.ok(Math.hypot(resting.trail.x,resting.trail.y,resting.trail.z)<=1);
+  const marginal=solve(1.4);
+  assert.equal(marginal.state.groundResting,false,'never stretch a rope merely to achieve the resting angle');
+  assert.equal(solve(.8,false).state.groundResting,false,'airborne head must keep its normal motion');
+  assert.equal(solve(.8,true,0).state.groundResting,false,'upright special head retains existing orientation');
+  assert.equal(solve(.8,true,tilt,true).idleQ.roll,undefined,'pinned resting heads retain their orientation');
+}
