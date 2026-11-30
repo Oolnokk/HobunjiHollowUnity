@@ -46,6 +46,9 @@ assert(!collision.flightClear(3.5,3,2.5,3.5,6,2.5),'wing ceiling stops upward fl
 assert(!collision.flightClear(5.5,6,2.5,5.5,3,2.5),'rope-pit room retains its ceiling');
 assert(collision.flightClear(5.5,2,2.5,5.5,0,2.5),'deliberate rope pit has no fictitious floor');
 assert(collision.flightClear(3.5,2,2.5,4.5,2,2.5),'room interior remains flyable');
+assert(!collision.flightClear(3.5,4.25,2.5,4.5,4.25,2.5,.18,.5),'size-scaled body hits the roof before its center crosses');
+assert(collision.flightClear(3.5,4.25,2.5,4.5,4.25,2.5,.18,.18),'a smaller body still clears the roof');
+assert(!collision.flightClear(3.5,NaN,2.5,4.5,2,2.5),'invalid flight coordinates fail closed');
 assert.equal(collision.flightLandingY(3.5,2.5,3),1,'fall lands on the deck, not the roof overhead');
 assert.equal(collision.flightLandingY(3.5,2.5,6),4.6,'fall from outside stops on the roof');
 assert.equal(collision.flightLandingY(5.5,2.5,3),null,'no landing plane inside the actual rope pit');
@@ -67,6 +70,13 @@ assert(collision.flightClear(4,1.5,2.5,6,1.5,2.5),
 scope.RuinLayerPlayable={selectGrid:()=>null};
 assert(collision.shaftBodyBlocksAt(5.5,2.5,.2,null),
   'unowned border stone still blocks where no playable grid claims the aperture');
+// A nearest-base selector can prefer an upper wing although the body is inside the lower wall.
+ruin.shaftGrids=new Map([
+  ['lower-wing',{grid:duplicateWall,contains:()=>true}],
+  ['upper-wing',{grid,contains:()=>true}],
+]);
+scope.RuinLayerPlayable={selectGrid:grids=>grids.get('upper-wing').grid};
+assert(!collision.flightClear(4,1.5,2.5,6,1.5,2.5),'stacked wing flight checks lower wall even when upper wing is selected');
 delete scope.RuinLayerPlayable;
 ruin.shaftGrids=new Map([['wing',{grid,contains:x=>x<5}]]);
 blocks.add('5,2,1');

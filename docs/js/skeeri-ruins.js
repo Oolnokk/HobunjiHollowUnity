@@ -291,14 +291,15 @@
     const unit=Number(deps?.TILE)||64;
     return {x:location.x*unit,y:location.z*unit,worldY:location.y};
   }
-  function lineClear(a,b){
+  function lineClear(a,b,spec){
     const clear=window.DevRandomRuin?.flightClear; // Missing/unready voxel collision must not authorize a Skeeri wall-crossing flight.
-    return typeof clear==='function'&&clear(a.x,a.y,a.z,b.x,b.y,b.z)===true;
+    const half=Math.max(.18,(spec?.width||.65)*.29),height=Math.max(.25,half*.8); // Match the swoop's body-sized hit volume, with branch Y at the feet.
+    return typeof clear==='function'&&clear(a.x,a.y+height,a.z,b.x,b.y+height,b.z,half,height)===true;
   }
   function flightTo(session,state,to,phase,speed) {
     const actor=state.actor,start=actorLocation(actor,session);
-    if(!lineClear(start,to)){ // Never fly through stone: attacks wait for a clear line; a retreat backtracks along the line the bird came by.
-      if((phase==='return'||phase==='retreat')&&state.attackFrom&&lineClear(start,state.attackFrom))to=state.attackFrom;
+    if(!lineClear(start,to,state.spec)){ // Never fly through stone: attacks wait for a clear line; a retreat backtracks along the line the bird came by.
+      if((phase==='return'||phase==='retreat')&&state.attackFrom&&lineClear(start,state.attackFrom,state.spec))to=state.attackFrom;
       else return false;
     }
     if(phase==='dive'||phase==='approach')state.attackFrom={x:start.x,y:start.y,z:start.z};
@@ -343,7 +344,7 @@
     const actor=state.actor,old=actorLocation(actor,session);
     const nextElapsed=Math.min(leg.duration,leg.elapsed+dt),t=nextElapsed/leg.duration;
     const next={x:leg.from.x+(leg.to.x-leg.from.x)*t,y:leg.from.y+(leg.to.y-leg.from.y)*t,z:leg.from.z+(leg.to.z-leg.from.z)*t}; // Short actual segment, including any gate that closed after takeoff.
-    if(!lineClear(old,next)){
+    if(!lineClear(old,next,state.spec)){
       const perch=window.PerchSupport?.point?.(state.id+':blocked:'+state.serial++,actor.x,actor.y,old.y);
       if(perch)window.PerchSupport.attach(actor,perch);
       state.segment=null;state.phase='orbit';state.orbitRetryS=.65;
@@ -658,6 +659,24 @@
     if(overheadBlocked(to.x,to.z,playerY,to.y+.5)||overheadBlocked(player.x,player.z,playerY,session.nest.y)){state.cooldown=1.5;return;} // Roofed over by a balcony: hold at the nest and retry shortly. // A fast attack pass descends to player height, then immediately retreats to the inaccessible balcony.
     if(!flightTo(session,state,to,'approach',state.spec.speed))state.cooldown=1.2; // Walls in the way: hold at the nest.
   }
+  // Above a genuine void there is no landing deck. A normal hit still shoves
+  // the bird, but may not eject it to the flattened ground projection.
+  function knockbackOverVoid(actor,fromX,fromY,speedPxS){
+    const session=owner;if(!session||!isActive(session)||actor.prone)return false;
+    let state=null;for(const item of session.actors)if(item.actor===actor){state=item;break;}
+    if(!state)return false;
+    const start=actorLocation(actor,session),unit=Number(deps?.TILE)||64;
+    const angle=Math.atan2(actor.y-fromY,actor.x-fromX),distance=Math.max(0,speedPxS)*.18/unit;
+    const dx=Math.cos(angle)*distance,dz=Math.sin(angle)*distance; // Compute the shove vector once per hit.
+    let lo=0,hi=1; // Binary clip only on the rare blocked shove, never on the frame loop.
+    const destination=t=>({x:start.x+dx*t,y:start.y,z:start.z+dz*t});
+    if(lineClear(start,destination(1),state.spec))lo=1;
+    else for(let i=0;i<8;i++){const mid=(lo+hi)*.5;if(lineClear(start,destination(mid),state.spec))lo=mid;else hi=mid;}
+    const to=destination(lo),perch=window.PerchSupport?.point?.(state.id+':shove:'+state.serial++,to.x*unit,to.z*unit,to.y);
+    if(perch)window.PerchSupport.attach(actor,perch);
+    state.segment=null;state.phase='orbit';state.orbitRetryS=.65;actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;
+    snapshot.interruptedFlights++;return true;
+  }
   function update(dt=0) {
     const session=owner;
     if(!session||!isActive(session))return;
@@ -710,5 +729,5 @@
       health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette}))};
   }
   window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,separateEyeMarker,register,init,prewarm,createRig,createReadyRig,mount,update,
-    activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,get active(){return owner;}});
+    activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,get active(){return owner;}});
 })();

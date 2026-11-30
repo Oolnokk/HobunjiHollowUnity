@@ -1799,11 +1799,15 @@
 
   const SHAFT_BODY_HEIGHT = 1.25; // Used by the shared area-footprint movement check for rolls, lunges and ordinary walking.
   const SHAFT_FLIGHT_RADIUS = 0.16; // Used by Skeeri flight sweeps so their wings cannot skim through masonry at voxel edges.
-  function shaftVoxelBlocksAt(x,z,half,minY,maxY){
+  function shaftVoxelBlocksAt(x,z,half,minY,maxY,flight=false){
     if(!ruin?.shaftGrids?.size||deps.getCurrentArea?.()!==MAP_ID)return false;
     if(![x,z,half,minY,maxY].every(Number.isFinite)||minY>maxY)return false;
     const h=Math.max(.005,half); // Tested horizontal body extent, not a center-point-only wall probe.
-    const owner=window.RuinLayerPlayable?.selectGrid?.(ruin.shaftGrids,x,z,(minY+maxY)*.5)||null;
+    const selected=window.RuinLayerPlayable?.selectGrid?.(ruin.shaftGrids,x,z,(minY+maxY)*.5)||null;
+    // Flight may intersect a lower wall while an overlapping higher wing has the
+    // nearer baseY. Inspect all physical wing slices; only the real shaft hub
+    // retains priority at its shared portal.
+    const owner=flight&&selected!==ruin.shaftGrids.get('shaft-hub')?.grid?null:selected;
     // Two independently mounted grids overlap at the shaft/wing portal. Only the selected
     // physical owner may block that shared aperture; the other grid's unopened border
     // would otherwise create an invisible F2 wall despite a genuinely carved corridor.
@@ -1846,11 +1850,11 @@
         if(cells.has(c+','+r))return true;
     return false;
   }
-  function flightShellBlocksAt(x,z,radius,y){
+  function flightShellBlocksAt(x,z,radius,y,verticalRadius){
     for(const {flightShell:shell} of ruin?.shaftGrids?.values()||[]){
       if(!shell)continue;
-      if(Math.abs(y-shell.floorY)<radius&&flightMaskTouches(shell.floorCells,x,z,radius))return true;
-      if(Math.abs(y-shell.ceilingY)<radius&&flightMaskTouches(shell.ceilingCells,x,z,radius))return true;
+      if(Math.abs(y-shell.floorY)<verticalRadius&&flightMaskTouches(shell.floorCells,x,z,radius))return true;
+      if(Math.abs(y-shell.ceilingY)<verticalRadius&&flightMaskTouches(shell.ceilingCells,x,z,radius))return true;
     }
     return false;
   }
@@ -1869,15 +1873,16 @@
 
   // Skeeri flight is a volume sweep through the SAME live shaft/wing voxels that stop the player's
   // forced movement. Thin wall edges and solid 3D props must block the path as well as voxel centers.
-  function flightClear(ax,ay,az,bx,by,bz){
+  function flightClear(ax,ay,az,bx,by,bz,radius=SHAFT_FLIGHT_RADIUS,verticalRadius=radius){
     if(!ruin||deps.getCurrentArea?.()!==MAP_ID)return true;
-    const steps=Math.max(1,Math.ceil(Math.hypot(bx-ax,by-ay,bz-az)/.25));
+    if(![ax,ay,az,bx,by,bz,radius,verticalRadius].every(Number.isFinite)||radius<=0||verticalRadius<=0)return false;
+    const steps=Math.max(1,Math.ceil(Math.hypot(bx-ax,by-ay,bz-az)/Math.min(.25,2*verticalRadius,2*radius)));
     for(let i=1;i<=steps;i++){
       const t=i/steps,x=ax+(bx-ax)*t,y=ay+(by-ay)*t,z=az+(bz-az)*t;
-      if(shaftVoxelBlocksAt(x,z,SHAFT_FLIGHT_RADIUS,y-SHAFT_FLIGHT_RADIUS,y+SHAFT_FLIGHT_RADIUS)
-        ||flightShellBlocksAt(x,z,SHAFT_FLIGHT_RADIUS,y)
-        ||window.DevRandomRuinTileOccupancy?.solidAt?.(x,z,SHAFT_FLIGHT_RADIUS,y)
-        ||window.RuinJumpShaft?.flightBlockedAt?.(x,z,SHAFT_FLIGHT_RADIUS,y))return false; // Flying Skeeri cannot pass through elevated jump slabs either.
+      if(shaftVoxelBlocksAt(x,z,radius,y-verticalRadius,y+verticalRadius,true)
+        ||flightShellBlocksAt(x,z,radius,y,verticalRadius)
+        ||window.DevRandomRuinTileOccupancy?.solidAt?.(x,z,radius,y)
+        ||window.RuinJumpShaft?.flightBlockedAt?.(x,z,radius,y,verticalRadius))return false;
     }
     return true;
   }
