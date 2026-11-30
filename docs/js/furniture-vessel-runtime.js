@@ -143,7 +143,13 @@
   const existingAuthoredBuildGroup = authoredRuntime?.buildGroup;
   if (typeof existingAuthoredBuildGroup === 'function' && !existingAuthoredBuildGroup.__hobunjiFurnitureProportionsWrapped) {
     function buildGroupWithFurnitureProportions(data, ...args) {
-      return existingAuthoredBuildGroup.call(this, applyFurnitureProportions(data), ...args);
+      const group = existingAuthoredBuildGroup.call(this, applyFurnitureProportions(data), ...args);
+      if (data?.key === 'nest' || data?.key === 'nestBranch') {
+        const body = data.parts?.find(part => part.kind === 'cup');
+        const rim = data.parts?.find(part => part.kind === 'hoop');
+        applyWovenNest(group, data.key, body, group?.userData?.meshById?.get(body?.id), group?.userData?.meshById?.get(rim?.id));
+      }
+      return group;
     }
     buildGroupWithFurnitureProportions.__hobunjiFurnitureProportionsWrapped = true;
     buildGroupWithFurnitureProportions.__hobunjiFurnitureProportionsOriginal = existingAuthoredBuildGroup;
@@ -365,6 +371,41 @@
     });
   }
 
+  // Preserve the existing cup transform, authored part IDs and furniture
+  // root: nest-content placement, branch elevation and collision stay unchanged.
+  function applyWovenNest(group, key, bodyPart, bodyMesh, rimMesh) {
+    if (!group || !bodyMesh || !bodyPart || group.userData?.wovenNest) return false;
+    const build = window.LiveRootGrowth?.buildWovenNest; // Completed branch-only geometry, not an animated growth instance.
+    if (typeof build !== 'function') return false;
+    try {
+      const woven = build(THREE, bodyPart, key);
+      if (!woven) return false;
+      bodyMesh.geometry?.dispose?.();
+      for (const material of (Array.isArray(bodyMesh.material) ? bodyMesh.material : [bodyMesh.material]).filter(Boolean)) material.dispose?.();
+      bodyMesh.geometry = woven.geometry;
+      bodyMesh.material = woven.material;
+      bodyMesh.layers?.enable?.(1);
+      Object.assign(bodyMesh.userData, woven.userData);
+      // Retain the rim's authored transform/identity but remove it from both
+      // rendering and mesh raycasts. Only the actual wood tubes are visible.
+      if (rimMesh) {
+        rimMesh.visible = false;
+        rimMesh.geometry?.setDrawRange?.(0, 0);
+        rimMesh.layers?.disable?.(1);
+        rimMesh.userData.noOutline = true;
+      }
+      group.userData.wovenNest = true;
+      group.userData.wovenNestBranchCount = woven.userData.wovenNestBranchCount;
+      group.userData.wovenNestTriangles = woven.userData.wovenNestTriangles;
+      return true;
+    } catch (error) {
+      // Leave the original hollow cup usable if a renderer dependency failed.
+      group.userData.wovenNestError = String(error?.message || error);
+      console.warn('[woven nest]', group.userData.wovenNestError);
+      return false;
+    }
+  }
+
   function upgradeProceduralNestToOpenCup(group, key) {
     if (!group || (key !== 'nest' && key !== 'nestBranch')) return group;
     const recipe = furniture.CATALOG?.[key] || [];
@@ -405,6 +446,7 @@
     group.userData = group.userData || {};
     group.userData.hobunjiOpenNest = true;
     group.userData.hobunjiOpenNestSource = 'furniture-cup-preset';
+    applyWovenNest(group, key, cupPart, bodyMesh, rimMesh);
     return group;
   }
 
@@ -541,7 +583,7 @@
     createEmptyLiquidGeometry,
     adoptAuthoredVisual,
     applyFurnitureProportions,
-    latestChange: 'Floor-rooted tables/counters are half-height; bed meshes inset to a quarter-tile clear margin; candle and lantern accessories stay full-size and follow their lowered tables.',
+    latestChange: 'Ground and branch nests use static woven LiveRootGrowth branch geometry; authored transforms and open clutch basin are preserved.',
     liveAuthoredUpgrade: !!furniture.buildFurnitureGroup?.__hobunjiAuthoredLiveUpgradeWrapped,
   };
   loadInteriorFireFloorCompanions();
