@@ -254,7 +254,13 @@ async function main() {
   cave.window.CaveSiteSystem={markRuinCompleted:(mapId,seed)=>collapsed.push({mapId,seed})};
   const caveEntry={signature:'cave-incarnation',seed:123,caveMapId:'map_i_den_test',zoneId:cave.zone,
     returnAnchor:{area:cave.zone,x:32,y:32}};
-  assert.equal(await caveRuins.enterCaveRuin(caveEntry),true);
+  let stillInCave=true; // Controlled source-area validity for the actual generation callback.
+  assert.equal(await caveRuins.enterCaveRuin({...caveEntry,canEnter:()=>false}),false,'abandoned entry must not start generation');
+  assert.equal(cave.generated.length,0);
+  assert.equal(await caveRuins.enterCaveRuin({...caveEntry,canEnter:()=>stillInCave}),true);
+  assert.equal(cave.generated[0].opts.canEnter(),true);
+  stillInCave=false;
+  assert.equal(cave.generated[0].opts.canEnter(),false,'pending scene switch must reject a departed player');
   assert.equal(cave.generated[0].opts.tier,'cave');
   assert.equal(cave.generated[0].opts.specialBoss,undefined,'ordinary cave ruins do not reserve a named tomb');
   assert.equal(caveRuins.saveActiveRuinProgress({version:1,seed:456,openedChests:['loot'],defeatedWallCoffins:['coffin']}),true);
