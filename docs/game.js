@@ -27857,6 +27857,7 @@
       }
 
       function ruinEntranceAt(reticle = getReticleTile()) {
+        if (_isCavernBuildingArea(currentArea)) return window.CaveSiteSystem?.ruinDoorAt?.(currentArea, reticle) || null; // Same floating prompt, input binding and door dispatch as outdoor ruins, including held torch/jug.
         const sites = window.RuinSites; // Direct tile-index lookups only; no per-frame scan of wilderness sites.
         if (!sites?.objectAt) return null;
         const aimed = sites.objectAt(currentArea, reticle.col, reticle.row);
