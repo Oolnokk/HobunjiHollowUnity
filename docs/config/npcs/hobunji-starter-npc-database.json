@@ -728,7 +728,7 @@
                               "hairSide": null,
                               "hairSideL": null,
                               "eyes": null,
-                              "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard"
+                              "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard"
                         },
                         "bodyColors": {
                               "A": {
@@ -778,7 +778,7 @@
                                           "hairSide": null,
                                           "hairSideL": null,
                                           "eyes": null,
-                                          "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard"
+                                          "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard"
                                     },
                                     "bodyColors": {
                                           "A": {
@@ -2835,7 +2835,7 @@
                         "gender": "male",
                         "cosmetics": {
                               "eyes": "appearance::Engh-sho_M::engh_snowgoggles",
-                              "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                              "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                               "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                               "hairFront": "appearance::Mao-ao_M::mao-ao_forwardtuft_short",
                               "hairSide": "appearance::Mao-ao_M::mao-ao_shoulder_length_drape",
@@ -2843,14 +2843,14 @@
                         },
                         "bodyColors": {
                               "A": {
-                                    "h": 0,
-                                    "s": -0.7,
-                                    "v": -0.3
+                                    "h": 37,
+                                    "s": -0.6,
+                                    "v": -0.123
                               },
                               "B": {
-                                    "h": -85,
-                                    "s": -0.9,
-                                    "v": 0.35
+                                    "h": 37,
+                                    "s": -0.6,
+                                    "v": -0.123
                               },
                               "C": {
                                     "h": -85,
@@ -2900,7 +2900,7 @@
                                     "gender": "male",
                                     "cosmetics": {
                                           "eyes": "appearance::Engh-sho_M::engh_snowgoggles",
-                                          "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                                          "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                                           "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                                           "hairFront": "appearance::Mao-ao_M::mao-ao_forwardtuft_short",
                                           "hairSide": "appearance::Mao-ao_M::mao-ao_shoulder_length_drape",
@@ -2908,14 +2908,14 @@
                                     },
                                     "bodyColors": {
                                           "A": {
-                                                "h": 0,
-                                                "s": -0.7,
-                                                "v": -0.3
+                                                "h": 37,
+                                                "s": -0.6,
+                                                "v": -0.123
                                           },
                                           "B": {
-                                                "h": -85,
-                                                "s": -0.9,
-                                                "v": 0.35
+                                                "h": 37,
+                                                "s": -0.6,
+                                                "v": -0.123
                                           },
                                           "C": {
                                                 "h": -85,
@@ -6465,7 +6465,7 @@
                               "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                               "hairSide": "appearance::Mao-ao_M::mao-ao_braidcluster-R",
                               "hairSideL": "appearance::Mao-ao_M::mao-ao_braid-L",
-                              "facialHair": "appearance::Mashtzarr_M::mashtz_wildbeard"
+                              "facialHair": "appearance::Mashtzarr_M::mashtz_grandbeard"
                         },
                         "bodyColors": {
                               "A": {
@@ -6514,7 +6514,7 @@
                                           "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                                           "hairSide": "appearance::Mao-ao_M::mao-ao_braidcluster-R",
                                           "hairSideL": "appearance::Mao-ao_M::mao-ao_braid-L",
-                                          "facialHair": "appearance::Mashtzarr_M::mashtz_wildbeard"
+                                          "facialHair": "appearance::Mashtzarr_M::mashtz_grandbeard"
                                     },
                                     "bodyColors": {
                                           "A": {
@@ -7451,7 +7451,7 @@
                               "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                               "hairSide": "appearance::Mao-ao_M::mao-ao_braidcluster-R",
                               "hairSideL": "appearance::Mao-ao_M::mao-ao_braid-L",
-                              "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                              "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                               "eyes": "appearance::Mao-ao_M::mao-ao_circled_eyes",
                               "hairFront": "appearance::Mao-ao_M::mao-ao_forwardtuft_short"
                         },
@@ -7518,7 +7518,7 @@
                                           "hairBack": "appearance::Mao-ao_M::mao-ao_long_ponytail",
                                           "hairSide": "appearance::Mao-ao_M::mao-ao_braidcluster-R",
                                           "hairSideL": "appearance::Mao-ao_M::mao-ao_braid-L",
-                                          "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                                          "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                                           "eyes": "appearance::Mao-ao_M::mao-ao_circled_eyes",
                                           "hairFront": "appearance::Mao-ao_M::mao-ao_forwardtuft_short"
                                     },
@@ -9202,7 +9202,7 @@
                         "speciesId": "mao-ao",
                         "gender": "male",
                         "cosmetics": {
-                              "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                              "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                               "hairFront": "appearance::Mao-ao_M::mao-ao_tuft",
                               "hairBack": "appearance::Mao-ao_M::mao-ao_splayedknot_medium",
                               "hairSide": null,
@@ -9253,7 +9253,7 @@
                                     "speciesId": "mao-ao",
                                     "gender": "male",
                                     "cosmetics": {
-                                          "facialHair": "appearance::Mao-ao_M::mao-ao_wildbeard",
+                                          "facialHair": "appearance::Mao-ao_M::mao-ao_grandbeard",
                                           "hairFront": "appearance::Mao-ao_M::mao-ao_tuft",
                                           "hairBack": "appearance::Mao-ao_M::mao-ao_splayedknot_medium",
                                           "hairSide": null,
