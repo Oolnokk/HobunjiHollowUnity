@@ -207,23 +207,23 @@ for(const [theme,def] of Object.entries(families)){
   else assert(outsideFur>0 && outsideFur<60, 'adjacent-hue fur markings are occasional, not universal');
 }
 
-for(const key of ['flying','perched']) {
+for(const key of ['flying','perched','wings']) {
   const sprite=readRgbaPng(api.SPRITES[key]);
   for(const [x,y] of [[0,0],[sprite.width-1,0],[0,sprite.height-1],[sprite.width-1,sprite.height-1]]) {
     const i=(y*sprite.width+x)*4;
     assert.equal(sprite.pixels[i+3],0,
       key + ' artwork has an opaque corner matte at ('+x+','+y+') RGBA='+Array.from(sprite.pixels.slice(i,i+4)).join(','));
   }
-  const extracted=api.separateEyeMarker(sprite); // The REAL artist sprite, decoded from disk.
-  assert(extracted.marked>15 && extracted.marked<sprite.width*sprite.height*.03,
-    key+' must contain a localized purple eye marker');
+  const extracted=api.separateEyeMarker(sprite,key!=='wings'); // The REAL artist sprite, decoded from disk.
+  if(key==='wings')assert.equal(extracted.marked,0,'wing art contains no glowing eye');
+  else assert(extracted.marked>15 && extracted.marked<sprite.width*sprite.height*.03,key+' must contain a localized purple eye marker');
   assert(extracted.patternPixels>100 && extracted.patternPixels<sprite.width*sprite.height*.50,
     key+' must contain darker fur markings, not the entire sprite or zero pixels');
-  assert(extracted.pattern && extracted.glow, key+' includes both separately tintable layers');
+  assert(extracted.pattern && (key==='wings'||extracted.glow), key+' includes the independently tintable pigments');
   // Audit every actual artist pixel: mint body, mint markings, neutral details
   // and the shaded purple eye must form a disjoint, lossless source partition.
   const layers = [extracted.body.pixels, extracted.pattern.pixels,
-    extracted.details?.pixels, extracted.glow.pixels].filter(Boolean); // Shared source artwork is decoded only once.
+    extracted.details?.pixels, extracted.glow?.pixels].filter(Boolean); // Shared source artwork is decoded only once.
   let covered = 0, overlap = 0, missing = 0; // Renderer regression diagnostics for each real Skeeri pose.
   for (let i = 3; i < sprite.pixels.length; i += 4) {
     if (!sprite.pixels[i]) continue;
@@ -236,6 +236,25 @@ for(const key of ['flying','perched']) {
   assert.equal(missing, 0, key+' source art has no missing coat/eye/details pixels after recolor partition');
   assert.equal(overlap, 0, key+' source art is not double-painted by eye, body or pattern');
   assert(covered > 100, key+' contains genuinely colored/outlined authored pixels');
+  const probe={body:'#804020',pattern:'#204080',eyes:'#e04020'}; // No green-dominant dye: source green leakage is unmistakable.
+  const baked=api.bakePose(extracted,probe).pixels;
+  let light=0,dark=0,ink=0;
+  for(let i=0;i<sprite.pixels.length;i+=4){
+    const [r,g,b,a]=sprite.pixels.subarray(i,i+4);
+    assert.equal(baked[i+3],a,key+' preserves source alpha exactly');
+    if(!a)continue;
+    if(g>r&&g>b){
+      const pattern=g<191*.81,color=pattern?[32,64,128]:[128,64,32],factor=Math.min(1,g/191);
+      for(let c=0;c<3;c++)assert.equal(baked[i+c],Math.round(color[c]*factor),key+' recolors every green source pixel');
+      if(pattern)dark++;else light++;
+    }else if(r===g&&g===b){
+      assert.deepEqual(Array.from(baked.subarray(i,i+3)),[r,g,b],key+' preserves neutral ink/highlights');
+      if(r===0)ink++;
+    }
+  }
+  assert(light>10000&&dark>10000&&ink>10000,key+' exercises both real fur shades and authored black linework');
+  if(key==='wings')assert(dark>40000,'wing markings are actually present and receive the pattern dye');
+
 
 }
 
@@ -246,9 +265,9 @@ for(const key of ['flying','perched']) {
   await Promise.all(warming);
   assert.equal(pixelYieldChecks,3,'the source mask preparation offers a browser turn between flying/perched/wings passes');
   const readyRig=api.createReadyRig({skeeriPalette:palette}); // Prewarm permits mounting in the current frame.
-  assert.deepEqual(readyRig.palette,{body:palette.body,eyes:palette.eyes,pattern:palette.pattern});
+  assert.deepEqual(readyRig.palette,{body:'#ffffff',eyes:palette.eyes,pattern:undefined});
   const rig = await api.createRig({ skeeriPalette: palette });
-  assert.deepEqual(rig.palette, { body: palette.body, eyes: palette.eyes, pattern: palette.pattern }, 'body, eye and fur pattern use independent colors');
+  assert.deepEqual(rig.palette, { body: '#ffffff', eyes: palette.eyes, pattern: undefined }, 'baked RGB body and pattern are not multiplied again');
   assert.equal(captured.settings.flying, 'creaturesprites/skeeri_planebent_flying.png');
   assert.equal(captured.settings.perched, 'creaturesprites/skeeri_planebent_perched.png');
   assert.equal(captured.settings.wings, authoredRig.wings, 'normal Skeeri wings and hinge settings remain intact');
@@ -256,37 +275,29 @@ for(const key of ['flying','perched']) {
     api.SPRITES.flying, api.SPRITES.perched, api.SPRITES.wings,
   ]);
   assert(captured.images.glowFlying && captured.images.glowPerched, 'each pose has an independent glowing eye overlay');
-  assert(captured.images.patternFlying && captured.images.patternPerched, 'each pose retains its authored dark fur pattern as a separate tint layer');
-  assert(captured.images.detailFlying && captured.images.detailPerched, 'both poses retain untinted accent layers');
-  assert.equal(captured.images.flying.pixels[3], 0, 'marker pixels are removed from the naturally tinted body');
-  assert.equal(captured.images.perched.pixels[3], 0);
-  assert.equal(captured.images.flying.pixels[7], 0, 'neutral accents are removed from the dyed body');
-  assert.equal(captured.images.detailFlying.pixels[7], 255, 'neutral accents remain fully opaque on their own layer');
-  assert.equal(captured.images.detailFlying.pixels[4], 180, 'accent red channel is unchanged');
-  assert.equal(captured.images.detailFlying.pixels[5], 170, 'accent green channel is unchanged');
-  assert.equal(captured.images.flying.pixels[8], captured.images.flying.pixels[9], 'fur color channels are neutral');
-  assert.equal(captured.images.flying.pixels[9], captured.images.flying.pixels[10], 'source green no longer alters the selected dye');
-  assert.equal(captured.images.wings.pixels[8], captured.images.wings.pixels[9], 'wings are neutral too');
-  assert.equal(captured.images.wings.pixels[9], captured.images.wings.pixels[10], 'wings do not tint through green source art');
-  assert.equal(captured.images.glowFlying.pixels[3], 255, 'marked eyes appear in the independent glow mask');
-  assert.equal(captured.images.glowPerched.pixels[3], 255);
-  assert.equal(captured.images.patternFlying.pixels[11], 255, 'darker green fur pixels are isolated for the pattern dye');
-  assert.equal(captured.images.flying.pixels[11], 0, 'dyed markings do not also render the base fur underneath');
-  assert.equal(captured.images.patternFlying.pixels[8], captured.images.patternFlying.pixels[9], 'pattern mask has neutral shading');
-  assert(captured.images.patternFlying.pixels[8] < 255, 'dark fur patterns retain authored shadows');
-  assert.equal(captured.images.patternPerched.pixels[11], 255);
-  assert.equal(captured.images.patternFlying.pixels[3], 0, 'eye markers cannot be dyed as fur patterns');
-  assert.equal(captured.images.patternFlying.pixels[15], 0, 'light body pixels cannot become an unintended fur pattern');
+  assert(!captured.images.patternFlying&&!captured.images.patternPerched&&!captured.images.detailFlying&&!captured.images.detailPerched,
+    'coat and accents are baked into a single depth-writing pose, not stacked transparent planes');
+  const parse=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+  for(const key of ['flying','perched','wings']){
+    const px=captured.images[key].pixels;
+    assert.deepEqual(Array.from(px.subarray(4,8)),[180,170,160,255],'neutral details survive every pose without dye multiplication');
+    assert.deepEqual(Array.from(px.subarray(8,12)),[...parse(palette.pattern).map(v=>Math.round(v*140/191)),255],'dark fur uses the independent marking dye, including wings');
+    assert.deepEqual(Array.from(px.subarray(12,16)),[...parse(palette.body),255],'light fur uses the selected body swatch');
+  }
+  assert.deepEqual(Array.from(captured.images.flying.pixels.subarray(0,4)),[...parse(palette.eyes),255],'eye core uses its actual eye dye and preserves alpha');
+  assert.equal(captured.images.glowFlying.pixels[3],255,'independent additive eye glow remains');
   assert.equal(api.separateEyeMarker({ width: 4, height: 1, pixels: spritePixels }).marked, 1);
   rig.palette = null;
   rig.restoreTint();
-  assert.deepEqual(rig.palette, { body: palette.body, eyes: palette.eyes, pattern: palette.pattern }, 'hit-flash restoration keeps fur and strictly in-family eye colors separate');
+  assert.deepEqual(rig.palette, { body: '#ffffff', eyes: palette.eyes, pattern: undefined }, 'hit-flash restoration keeps baked pigments neutral and the eye glow independently dyed');
   assert.equal(api.debugSnapshot().eyeMarkerPixels, 2);
   assert.equal(api.debugSnapshot().furPatternPixels, 2);
+  assert.equal(api.debugSnapshot().wingPatternPixels,1);
+  assert.equal(api.debugSnapshot().bakedPalettes,2);
   assert.equal(api.debugSnapshot().prewarmRequests, 2);
   assert.equal(api.debugSnapshot().prewarmFailures, 0);
   assert.equal(api.debugSnapshot().prewarmReady, true);
-  assert.equal(pixelYieldChecks,3,'repeated entry and bird creation do not recolor the shared full-size source art');
+  assert.equal(pixelYieldChecks,3,'repeated entry and bird creation do not reclassify the shared full-size source art');
   const ruinEntry = fs.readFileSync(path.join(root, 'docs/js/dev-random-ruin-interior-map.js'),'utf8');
   assert.match(ruinEntry, /SkeeriRuins\?\.prewarm\?\.\(\)\?\.catch\?\.\(/, 'entry starts Skeeri caching without a new per-frame scan');
   const wildlifePanel = fs.readFileSync(path.join(root, 'docs/js/wildlife-debug-panel.js'), 'utf8');
