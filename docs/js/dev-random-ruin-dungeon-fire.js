@@ -52,11 +52,16 @@
     });
   }
 
+  function outlineRound(mesh) {
+    mesh.layers?.enable?.(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1); // Real curved furniture surfaces use the existing outline pass.
+    mesh.userData.shellOutline=true;
+    return mesh;
+  }
   function addRod(group, from, to, radius, mat, name) {
     const a = new THREE.Vector3(from.x,from.y,from.z), b = new THREE.Vector3(to.x,to.y,to.z);
     const direction = b.clone().sub(a), length = direction.length();
     if (length < .001) return null;
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,length,6),mat);
+    const mesh = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,length,6),mat));
     mesh.name = name || 'dungeonFire_rod';
     mesh.position.copy(a).add(b).multiplyScalar(.5);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction.normalize());
@@ -73,9 +78,9 @@
       group.userData.devRuinFootprintIgnore = true; // A low stone brazier must not create an invisible floor blocker.
       const stone = material(0x6a6965, {texture:'carved_smooth.png'}); // Shared regular carved-stone material for the short foot and bowl.
       const ash = material(0x42372c, {texture:'carved_smooth.png'}); // Visible coal bed indicates an always-lit heat source.
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(.21,.29,.23,8), stone); // Short foot just above the floor.
+      const foot = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(.21,.29,.23,8), stone)); // Short foot just above the floor.
       foot.name = 'regular_brazier_foot'; foot.position.y = .12; group.add(foot);
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(.42,.30,.18,9), stone); // Broad low bowl lets a swinging torch contact the flame.
+      const bowl = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(.42,.30,.18,9), stone)); // Broad low bowl lets a swinging torch contact the flame.
       bowl.name = 'regular_brazier_bowl'; bowl.position.y = .31; group.add(bowl);
       const coals = new THREE.Mesh(new THREE.CylinderGeometry(.29,.28,.035,9), ash); // Flame particle base, below the torch-contact surface.
       coals.name = 'regular_brazier_coals'; coals.position.y = .42; group.add(coals);
@@ -88,13 +93,13 @@
     const darkBronze = material(0x4a2c19,{metalness:.7,roughness:.48});
     const coal = material(kind==='cleansing'?0x1b3432:0x241c18,{roughness:.92,emissive:kind==='cleansing'?0x174f47:0x842600,emissiveIntensity:.5});
     const amber = material(kind==='cleansing'?0x51c9a0:0xff7a1b,{emissive:kind==='cleansing'?0x19896b:0xb62c00,emissiveIntensity:1.6,roughness:.38});
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(.23,.27,.10,10),darkBronze);
+    const base = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(.23,.27,.10,10),darkBronze));
     base.position.y=.055;base.name='bronze_brazier_foot';group.add(base);
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(.32,.205,.29,10,1,true),bronze);
+    const bowl = outlineRound(new THREE.Mesh(new THREE.CylinderGeometry(.32,.205,.29,10,1,true),bronze));
     bowl.position.y=.245;bowl.name='bronze_basket_bowl';group.add(bowl);
-    const lowerRing = new THREE.Mesh(new THREE.TorusGeometry(.22,.035,6,12),darkBronze);
+    const lowerRing = outlineRound(new THREE.Mesh(new THREE.TorusGeometry(.22,.035,6,12),darkBronze));
     lowerRing.rotation.x=Math.PI/2;lowerRing.position.y=.12;group.add(lowerRing);
-    const upperRing = new THREE.Mesh(new THREE.TorusGeometry(.315,.034,6,12),bronze);
+    const upperRing = outlineRound(new THREE.Mesh(new THREE.TorusGeometry(.315,.034,6,12),bronze));
     upperRing.rotation.x=Math.PI/2;upperRing.position.y=.39;group.add(upperRing);
     for(let i=0;i<9;i++){
       const angle=i*Math.PI*2/9;
