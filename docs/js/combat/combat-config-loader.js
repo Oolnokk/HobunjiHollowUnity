@@ -4,7 +4,7 @@
 
   const load = window.LocalDBOverrides
     ? window.LocalDBOverrides.loadDatabase('attackValues')
-    : fetch('config/combat/attack-values.json?v=20261130flurryGrowth3').then(response => response.ok ? response.json() : null);
+    : fetch('config/combat/attack-values.json?v=20261130flurryGrowth4').then(response => response.ok ? response.json() : null);
 
   window.__attackValuesConfigPromise = load.then(config => {
     if (!config) return null;
@@ -146,7 +146,7 @@
     // Den locale runtime is an ordinary sibling module, not a script injected
     // from inside Puktuk registration. Keeping one parser-owned loader prevents
     // den setup from perturbing held-item/stance bootstrap ordering.
-    ['js/den-locale-runtime.js?v=20261124spawnOnce1', () => Number(window.DenLocaleRuntime?.version) >= 5],
+    ['js/den-locale-runtime.js?v=20261130wovenNests2', () => Number(window.DenLocaleRuntime?.version) >= 5],
     ['js/puktuk-den-nest-registration.js?v=20261119dairyWild1', () => Number(window.PuktukDenNestRegistration?.version) >= 2],
     ['js/dev-arena-nest-spawner.js?v=20260914a', () => Number(window.DevArenaNestSpawner?.version) >= 1],
     ['js/wildlife-territorial.js?v=20261031honey3d1', () => !!window.HobunjiTerritorialWildlife],

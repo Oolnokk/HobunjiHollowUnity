@@ -988,6 +988,16 @@
     return {
       ..._nestContentDebug,
       furnitureRevision: 'direct-cavern-nest-v1',
+      wovenNestVisuals: [...new Set([
+        deps?._denNests?.get?.(deps?.getCurrentArea?.()),
+        ...Array.from(_activeNestContentStates, state => state.nest)
+      ].filter(Boolean))].filter(nest => nest.mesh).map(nest => ({
+        id: nest.id || null,
+        woven: nest.mesh.userData?.wovenNest === true,
+        branches: nest.mesh.userData?.wovenNestBranchCount || 0,
+        triangles: nest.mesh.userData?.wovenNestTriangles || 0,
+        error: nest.mesh.userData?.wovenNestError || null,
+      })), // Mobile Pixel Probe can verify the actual rendered nest, not merely the loaded script.
       currentNest: (() => {
         const nest = deps?._denNests?.get?.(deps?.getCurrentArea?.()); // Reports the actual cached record instead of inferring offspring from a visible mesh.
         return nest ? { itemKey: nest.itemKey || null, itemRegistered: !!deps?.ITEM_DEFS?.[nest.itemKey], mappedSpecies: window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[nest.itemKey] || null, remaining: nest.remaining, liveBirth: nest.liveBirth, hasGenotype: !!nest.genotype, mesh: nest.mesh?.name || null, meshAttached: !!nest.mesh?.parent } : null;
