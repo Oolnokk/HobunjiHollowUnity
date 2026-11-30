@@ -7,7 +7,7 @@ const path = require('node:path'); // Used to locate the runtime from the reposi
 const vm = require('node:vm'); // Used to exercise sky lighting without creating a browser or WebGL scene.
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'docs/js/sky-dome.js'), 'utf8'); // Authoritative sky/time/weather lighting code.
-const initHooks = '  installClockHook(); installWeatherHook(); installRainHook();'; // Swapped only inside this test harness to supply an in-memory calendar.
+const initHooks = '  installWeatherHook(); installRainHook();'; // Swapped only inside this test harness to supply an in-memory calendar.
 assert(source.includes(initHooks), 'sky dome initialization hooks should be reachable');
 const harnessHooks = `  window.__testSkyLighting = {
     attach(calendar) { deps = { calendar }; overcastLevel = 0; overcastInitialized = false; },

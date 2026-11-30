@@ -64,6 +64,29 @@ While knocked out the local avatar is flagged `_downed` (enemies and `nearestPla
 
 **Not done yet:** a revive interaction prompt for the local player (only the API and dev hooks exist), live-testing the bed and Wait/Sleep menu paths with a second real player. Natural real-time clock progression is deliberately not gated; only skips are.
 
+### World clock (`js/calendar-system.js`, "World clock" section; issue #2190)
+
+`TimeConsensus` decides *who may* advance time; the world clock is *the one place that does*. Until this change the clock had
+seven writers and three stacked `calendar.time01` accessors (CalendarSystem's 3/7 scale, `day-progress-review.js`'s midnight gate,
+`sky-dome.js`'s extra 2/3) that each guessed "natural frame tick vs explicit skip" from a `delta <= 0.02` heuristic, so a host
+could not own the clock and a guest could not follow it. Now `calendar.day`/`time01` are plain data and only these write them:
+
+| Call | Who uses it | Runs hour/day effects? |
+| --- | --- | --- |
+| `tickNatural(dt)` | the game loop (`updateCalendar`) | yes, for each edge crossed |
+| `advanceClock({ hours \| minutes, source })` | Sleep/Wait (`'sleep'`/`'wait'`, hour by hour), dev skips (`'dev'`), blackout and other forced skips (`'blackout'`) | yes |
+| `restoreClock({ day, time01, source })` | loading a world, farm reset, `__farmDebugTools.jumpTime`, a guest applying host time | **no** (not time passing) |
+
+- **Exactly-once boundaries.** Every whole represented hour reached runs the registered `onHour` handlers once; the 06:00 rollover runs `onDay` once, *then* that morning's `onHour` (the old frame order). `game.js` registers `onClockHour`/`onNewDay` (`registerClockHandlers`); the same two functions serve a 5 ms frame and a 24-hour blackout, so a skip can neither omit nor double a callback. No polling: the 30 ms/1.8 s "wait for `game.js` to finish the rollover" loops (two copies) are gone.
+- **One natural speed.** 1008 real seconds per represented 24-hour day at 1x (the product of the three old factors), `CalendarSystem.constants.TARGET_DAY_LENGTH_SECONDS`. `getNaturalGameHoursPerSecond()` (water) is now the true clock rate; it used to ignore sky-dome's 2/3 and ran water 1.5x too fast. The full-day clock (`NIGHT_HOUR = MORNING_HOUR + 24`, wrapped `getHour`, `getRepresentedHour`, snapshot fields) moved from `sky-dome.js`'s `CalendarSystem.init` patch into `CalendarSystem` itself.
+- **Holds are gates, not writers.** `registerClockGate({ id, natural(ctx), beforePassageHour(ctx) })`. The midnight Day Review is one: it holds natural frames at 24:00 and is awaited before the Sleep/Wait hour that crosses it. `day-progress-review.js` lost its own accessor and its second copy of the whole Sleep/Wait runner (it hijacked the Confirm button in the capture phase, so a **co-op queued passage skipped the review entirely**; it now goes through the same gate).
+- **Co-op seam.** `setClockAuthority('guest')` makes `tickNatural`/`advanceClock` refuse (a guest renders host time delivered through `restoreClock`; the host relays a decided advance with `{ authoritative: true }`). `onClockAdvance(fn)` publishes every applied advance/restore as `{ seq, source, kind, requestedMinutes, actualMinutes, from, to, hourBoundaries, dayBoundaries, boundaryHours, errors }`: the record a host broadcasts and the basis for #2191's completion event (the `hobunji-time-passage` event now also carries `requestedHours` and `from`). A passage cancelled before its first hour reports `hours: 0, cancelled: true`.
+- Tests: `scripts/test-world-clock.js` runs the shipped module (natural vs skipped equivalence, multi-day, dawn/midnight, landing exactly on an edge, pause/dev speed, gates, restore, guest refusal, re-entrancy, handler errors) and drives the **real Sleep/Wait modal** with virtual timers (cancellation, gate order, a co-op vote).
+
+**Behaviour that changed on purpose** (all were silent omissions; reproduced in the real game before the change): skipped hours now credit the hourly effects (morning storm check, pending supply orders at 06:00, `FarmAnimals.tickBreedingProgress`) and a blackout across a day boundary now runs the day rollover (crops, weather, regrowth, Tothal check). So **sleeping now advances livestock breeding** per skipped hour, as the old code comments said it should. The dev festival preview now starts at 15:00 (its `getHour(1) - getHour(0)` formula divided by zero under the wrapped hour, saved `null`, and booted at 06:00).
+
+**Not done / noticed, not changed:** nothing broadcasts the records yet (needs the transport); `game.js`'s aging-job `elapsedToday` still multiplies `time01` by 16 (`NIGHT_HOUR - MORNING_HOUR` of its own constant) on a 24-hour clock; `farm-animals.js` `GESTATION_HOURS_PER_DAY = 16` against 24 hourly edges a day (gestation takes ~2 days, not 3); every skipped hour runs `_saveWorldCalendar()` (24 `localStorage` writes for a day skip); `devAdvanceHours` keeps its 168 h cap; `map-layout-system.js` still wraps `timeDebugSnapshot`; #2191 (one authoritative completion event, bed identity, zero-hour sleep benefits) is the next step and consumes the record above.
+
 ### Cutscenes (`js/shared-cutscene.js`, `window.SharedCutscene`)
 
 Design decisions: a cutscene **pauses everyone** and **everyone can watch it, no matter where they are**.
@@ -171,6 +194,7 @@ keyed to the *local* player/camera on purpose — each client renders for itself
 
 ### Still singleton-bound (next up)
 
+- **Attackers that pick a player target but still damage through `deps.damagePlayer`** (found by audit, not yet migrated to `DamageAuthority.hit`). Open-world first: `combat-grehlr-burrow.js` (`resolveBite`) and `combat-drenkirra-pellet.js` (`applyProjectileHit`) already choose from `deps.players`, so a guest they pick would be bitten **through the local player's `damagePlayer`** (the host takes the hit); `tzatzul-registration.js` peck tests `target === deps.player || target.isPlayer` (a remote entity has no `isPlayer`; use `ActorRegistry.isPlayer`); `combat-maskbound-headtaker.js` `player()` is `actor === deps().player` and its kill calls `PlayerDowned.dieImmediately`. Ruin-only (blocked on "every player in the ruin"): `combat-lich.js`, `combat-special-liches.js` (`target === deps.player`, `shockwave` victims `[deps.player, ...hostiles]`), `shattercasks.js`, `dev-random-ruin-lich-themes.js`. Migration pattern: `if (window.DamageAuthority) DamageAuthority.hit(target, ...) else deps.damagePlayer(...)`, as in `combat-attach.js`/`combat-animal-attacks.js`.
 - Deliberately local-only (they are the local avatar's own action): `skeeri-ruins.js` swoop, `combat-camera-alignment-bridge.js` aerial wall impact, ruin/cave-trap deps in `game.js`, `respawnPlayer`/`PlayerDowned`/`GameFeel.playerHurt`. Ruin hazards must become "every player in the ruin" before co-op ruins.
 - Other `performance.now()` gameplay timers (`invulnUntil` on the local player, `combat-input.js`, stamina windows set from `game.js`) are still wall-clock.
 - `nearestPlayer` callers should switch to `strict: true` once hostiles in other zones are simulated.

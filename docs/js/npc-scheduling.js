@@ -780,10 +780,15 @@
   // instrument performance. Always-on, matching window.__farmLog's existing
   // always-available debug surface — not gated behind a dev-mode flag.
   window.__farmDebugTools = {
-    // Jumps the calendar directly rather than waiting real time out.
+    // Jumps the calendar directly rather than waiting real time out. A jump is a clock restore (the
+    // world clock's non-progressing write), so it runs no hour/day effects; use CalendarSystem.advanceClock
+    // or devAdvanceHours to have the skipped time actually pass.
     jumpTime(day, time01) {
-      if (Number.isFinite(day)) deps.calendar.day = Math.max(1, Math.round(day));
-      if (Number.isFinite(time01)) deps.calendar.time01 = Math.max(0, Math.min(0.999, time01));
+      window.CalendarSystem.restoreClock({
+        day: Number.isFinite(day) ? day : undefined,
+        time01: Number.isFinite(time01) ? Math.max(0, Math.min(0.999, time01)) : undefined,
+        source: 'debug-jump',
+      });
       targetRevision++;
       return { day: deps.calendar.day, time01: deps.calendar.time01, hour: window.CalendarSystem?.getHour?.() };
     },
