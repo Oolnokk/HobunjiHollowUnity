@@ -67,6 +67,7 @@
     "bright":           { "label": "Bright",           "group": "value" }
   },
   "items": {
+    "appearance::hat::bowlkasa": { "traits": ["hat"] },
     "appearance::hat::riverlandskasa_low": { "traits": ["hat"] },
     "appearance::hat::riverlandskasa_tight": { "traits": ["hat"] },
     "appearance::hat::riverlandskasa_wide": { "traits": ["hat"] },

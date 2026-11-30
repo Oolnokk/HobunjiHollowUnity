@@ -179,6 +179,12 @@
     "icon": "👕",
     "cat": "clothing"
   },
+  "cosmetic:appearance::hat::bowlkasa": {
+    "key": "cosmetic:appearance::hat::bowlkasa",
+    "label": "Bowlkasa",
+    "icon": "👕",
+    "cat": "clothing"
+  },
   "cosmetic:appearance::hat::leather_headband": {
     "key": "cosmetic:appearance::hat::leather_headband",
     "label": "Leather Headband",
