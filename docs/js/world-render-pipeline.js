@@ -364,11 +364,23 @@
   function stampSeamIdColor(mesh, idColor) {
     if (!mesh) return;
     mesh.layers.enable(SEAM_ID_LAYER);
-    mesh.onBeforeRender = function (_renderer, _scene, _camera, _geometry, material) {
+    // Chain onto the mesh's own hook instead of replacing it: replacing silently froze the persistent waterfall
+    // sheet, whose hook advances its scroll clock (zone-terrain-features.js). Re-stamping wraps the original once.
+    const current = mesh.onBeforeRender;
+    const own = current?.__hobunjiSeamIdHook === true ? current.__hobunjiSeamChained
+      : (typeof current === 'function' && current !== (THREE || window.THREE).Object3D.prototype.onBeforeRender ? current : null);
+    const hook = function (renderer, scene, camera, geometry, material, group) {
+      if (own) own.call(this, renderer, scene, camera, geometry, material, group);
       if (!_furnitureIdMat || material !== _furnitureIdMat) return;
       _furnitureIdMat.uniforms.uIdColor.value.copy(idColor);
       _furnitureIdMat.uniformsNeedUpdate = true;
     };
+    hook.__hobunjiSeamIdHook = true;
+    hook.__hobunjiSeamChained = own;
+    // The seam part only writes the seam pass's override material, so held-object replays may prune around it
+    // (held-object-render-order.js) unless the chained hook itself is not known to be uniform-only.
+    hook.__hobunjiReplaySafeHook = !own || own.__hobunjiReplaySafeHook === true;
+    mesh.onBeforeRender = hook;
   }
 
   // Furniture parts: every mesh child gets its own unique ID colour

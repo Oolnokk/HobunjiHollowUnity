@@ -2049,8 +2049,10 @@
       const parity = object.__hobunjiXrayBoundParity; // Exact local-only pose lock/restore pair from portrait-plane-outline-parity.
       if (parity?.localRestoreHook && parity.hook === object.onBeforeRender &&
           parity.localRestoreHook === object.onAfterRender) return false;
-      return (object.onBeforeRender && object.onBeforeRender !== objectProto.onBeforeRender)
-        || (object.onAfterRender && object.onAfterRender !== objectProto.onAfterRender);
+      // A hook flagged __hobunjiReplaySafeHook only updates its own material uniforms (e.g. a scroll clock): it cannot
+      // change visibility, transforms or other objects, so it does not make the branch prune unsafe.
+      const custom = hook => hook && hook !== objectProto.onBeforeRender && hook !== objectProto.onAfterRender && hook.__hobunjiReplaySafeHook !== true;
+      return custom(object.onBeforeRender) || custom(object.onAfterRender);
     };
     // A pending manual shadow update can still render casters even with
     // shadowMap.autoUpdate disabled by the replay transaction.
