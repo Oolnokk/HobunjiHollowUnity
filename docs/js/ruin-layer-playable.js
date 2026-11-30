@@ -128,6 +128,7 @@
         throw new Error('Playable wing does not meet shaft portal: '+wing.id);
     }
     const pitDepths=planWingPitClearances(plan,{nativeFloors:options.nativeFloors,groundCeilingY:rec.ceilingY}); // Reject impossible clearance before allocating meshes or touching the scene.
+    const pendingRopes=new Set(); // Nearby rope chambers link once, regardless of puzzle completion or room activation.
     const pendingPitHazards=new Set(); // Unresolved plasm links retire after mounting.
     const scope='ruin-layer-playable'; // Private scope for all stacked floor supports, owned by this one ruin session.
     const group=new THREE.Group(); // All room/corridor meshes and mechanism markers for this ruin.
@@ -184,7 +185,7 @@
       for(const flame of wingFlameVisuals)flame.dispose?.(); // No stale authored GPU particles after a dungeon reroll.
       for(const control of [...ownedControls])removeControl(control);
       for(const scopeId of gridScopes)DevRandomRuin?.unregisterShaftGrid?.(scopeId);
-      DS.clearScope(scope);pendingPitHazards.clear();group.parent?.remove(group);
+      DS.clearScope(scope);pendingRopes.clear();pendingPitHazards.clear();group.parent?.remove(group);
       const geometries=new Set();
       group.traverse(node=>{if(node.geometry)geometries.add(node.geometry);});
       for(const wall of cameraWalls){
@@ -496,6 +497,7 @@
           }
           record.challenges.push(challenge);
           if(challenge.attachPitHazard)pendingPitHazards.add(challenge);
+          if(challenge.ensureRopes)pendingRopes.add({challenge,room,floorY:floor.y});
           broodCandidates.push({room,parent:activeRoot});
           if(secrets.length<6){ // Optional rewards have a bounded per-ruin footprint; even dense five-floor layouts stay mobile-safe.
             const secret=root.RuinHiddenSecrets?.create?.({room,seed:ruin.seed??plan.options?.seed??0,
@@ -603,6 +605,11 @@
       const player=getPlayerPosition(),y=Number(getPlayerY?.()); // Actor feet elevation disambiguates vertically overlapping room coordinates.
       if(!player||!Number.isFinite(y))return;
       roomSession.tick(dt);
+      for(const pending of pendingRopes){
+        const {challenge,room,floorY}=pending;
+        // Link before crossing either doorway, on this story only; retire successful entries permanently.
+        if(Math.abs(y-floorY)<3&&player.x>=room.x-4&&player.x<=room.x+room.w+4&&player.z>=room.z-4&&player.z<=room.z+room.d+4&&challenge.ensureRopes())pendingRopes.delete(pending);
+      }
       for(const challenge of pendingPitHazards){
         if(!challenge.attachPitHazard||challenge.attachPitHazard()){challenge.attachPitHazard=null;pendingPitHazards.delete(challenge);}
       } // One-time theme registration even for already-solved or not-yet-entered rooms.
