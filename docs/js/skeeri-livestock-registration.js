@@ -110,8 +110,9 @@
     if (validHex(donor.skeeriEyes)) child.skeeriEyes = donor.skeeriEyes;
     return child;
   }
-  function collectNestBaby({seed,roomId,count,theme,palette:broodPalette} = {}) {
+  function collectNestBaby({seed,roomId,count,theme,palette:broodPalette,expectedRemaining} = {}) {
     const remaining = remainingBabies({seed,roomId,count});
+    if(expectedRemaining!=null&&expectedRemaining!==remaining)return {ok:false,remaining,message:'This brood has changed; revisit the nest.'};
     if (!remaining) return {ok:false,remaining:0,message:'No Skeeri babies remain in this nest.'};
     if (!deps?.inventory) {
       debug.lastError = 'Live Pack was not injected by either nest or wildlife initialization.';
