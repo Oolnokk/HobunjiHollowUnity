@@ -849,7 +849,67 @@ input.x = 0; input.y = 0;
     assert(Math.abs(landing.x-landings[0].x) < 0.1, 'descent distance is stable across frame rates');
     assert(Math.abs(landing.seconds-landings[0].seconds) < 0.005, 'descent time is stable across frame rates');
   }
+  // Wind is still active during descent, but neither its displacement budget
+  // nor its Footing charge may depend on a frame crossing the burst boundary.
+  const windResults = [];
+  for (const fps of [30,60,120,0]) {
+    mount.x = player.x = launchX; mount.y = player.y = launchY;
+    let chargedSeconds = 0; // Observe the real mounted commit's accepted duration, not requested frame time.
+    win.ResourceSystem = {
+      ...resourceSystem,
+      hasWindblown: () => true,
+      composeMountedMovement: (_rider, _mount, dx, dy, options) => ({
+        x: dx, y: dy + options.reference * 0.25, seconds: options.dt,
+      }),
+      commitMountedMovement: (_rider, _mount, motion, acceptedFraction) => {
+        chargedSeconds += motion.seconds * acceptedFraction;
+      },
+    };
+    assert(win.Mounts.jumpMount());
+    if (!fps) win.Mounts.updateMountedMovement(0.25); // Stalled frame crosses both phases.
+    const step = 1 / (fps || 60);
+    for (let i = 0; i < 240 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(step);
+    assert.equal(win.Mounts.ridingDebug.jumping, false);
+    const vault = win.Mounts.ridingDebug.lastVault;
+    assert(mount.y > launchY, 'wind continues to displace the carrier while airborne');
+    assert(Math.abs(chargedSeconds-vault.duration-vault.descentSeconds)<1e-7, 'wind Footing cost ends at the actual contact time');
+    windResults.push({x:mount.x,y:mount.y,chargedSeconds});
+  }
+  win.ResourceSystem = resourceSystem;
+  for (const result of windResults.slice(1)) {
+    assert(Math.hypot(result.x-windResults[0].x,result.y-windResults[0].y)<0.15, 'wind displacement is frame independent');
+    assert(Math.abs(result.chargedSeconds-windResults[0].chargedSeconds)<0.005, 'airborne wind duration is frame independent');
+  }
   win.HobunjiAnimalSubtleElevation = terrainLift;
+
+  // Descent must stop at a void, or at a ledge that is higher than the
+  // current airborne feet even when the native air tolerance allows overlap.
+  for (const ledgeY of [null,0.65]) {
+    let edgeX = Infinity;
+    mount.x = player.x = launchX; mount.y = player.y = launchY;
+    const support = x => x >= edgeX ? ledgeY : 0;
+    win.PlayerJump = {
+      groundSupportYAt: (x,z,maxY) => {
+        const y = support(x);
+        return y !== null && y <= maxY ? y : null;
+      },
+      canOccupyAir: (x,z,feetY) => support(x) === null || feetY >= support(x)-0.045,
+    };
+    assert(win.Mounts.jumpMount());
+    edgeX = launchX/T + win.Mounts.ridingDebug.lastVault.distanceTiles + 0.05;
+    win.Mounts.updateMountedMovement(0.12);
+    assert.equal(win.Mounts.ridingDebug.lastVault.phase,'fall');
+    const descentX = mount.x;
+    for(let i=0;i<120 && win.Mounts.ridingDebug.jumping;i++) {
+      win.Mounts.updateMountedMovement(1/60);
+      assert(mount.x/T<edgeX, 'descent does not enter unsupported or rising terrain');
+      assert.equal(player.x,mount.x);
+    }
+    assert.equal(win.Mounts.ridingDebug.jumping,false);
+    assert.equal(player.physicalFeetY,0);
+    assert(win.Mounts.ridingDebug.lastVault.blocked);
+    assert(mount.x>=descentX,'descent obstruction does not reset the launch');
+  }
   // A newly introduced obstacle must stop a burst even if launch clearance passed.
   let blocked = false;
   win.PlayerJump = {
