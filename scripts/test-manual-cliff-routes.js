@@ -257,6 +257,24 @@ for (const kind of ['creature', 'npc']) {
   assert.equal(attempt(), true, kind + ' resumes as soon as its retry becomes due');
   const debug = kind === 'creature' ? runtime.debug : runtime.debugSnapshot().cliffRoutes; // Exposed in navigation diagnostics.
   assert.equal(debug.retriesSkipped, 2);
+  if (kind === 'creature') {
+    deps.creatureCanEnterTile = () => false; // Runtime collision invalidates an already successful search.
+    const beforeBlock = searches; // Count only fresh searches after execution fails.
+    assert.equal(attempt(), false);
+    now += 100;
+    assert.equal(attempt(), false);
+    assert.equal(searches, beforeBlock, 'blocked approach execution uses a retry lease');
+    deps.creatureCanEnterTile = () => true;
+    now += retryMs;
+    assert.equal(attempt(), true, 'approach can resume after a transient collision');
+
+    creature.x = 4.5; creature.y = 1.5;
+    creature._cliffEntryPath = null;
+    edge = { route: { id: 1, nodes: [{ x: 4.95, z: 1.95 }] }, entry: 0 }; // Authored off-center entry in the actor's current tile.
+    win.TilePathfinding.findPath = () => [];
+    assert.equal(attempt(), true);
+    assert(creature.x > 4.5 && creature.y > 1.5, 'same-tile final approach moves toward the actual hold instead of the tile center');
+  }
 }
 
 class Attribute {

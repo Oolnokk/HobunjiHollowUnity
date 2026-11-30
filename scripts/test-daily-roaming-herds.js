@@ -28,7 +28,7 @@ let nextId = 0; // Distinguishes newly created actors from surviving ones.
 const zone = { roamingHerdSpecies:['voorg-ass','moot'], roamingHerdCount:2,
   roamingForagerSpecies:['nazgraku'], roamingForagerCount:1,
   denSpecies:[], cols:100, rows:100 }; // Post-registration Northern Cliffs species and counts.
-const layout = { cols:100,rows:100,dens:[],tiles:[],foliagePatches:[
+const layout = { cols:100,rows:100,dens:[],tiles:[{c:20,r:23,type:'river'},{c:21,r:23,type:'river'},{c:22,r:23,type:'river'},{c:80,r:83,type:'river'},{c:81,r:83,type:'river'},{c:82,r:83,type:'river'}],foliagePatches:[
   {centroid:{x:20,y:20},tiles:[{x:20,y:20},{x:21,y:20}]},
   {centroid:{x:80,y:80},tiles:[{x:80,y:80},{x:81,y:80}]},
   {centroid:{x:50,y:50},tiles:[{x:50,y:50},{x:51,y:50}]},
@@ -66,6 +66,10 @@ tick();
 assert.deepEqual(Array.from(herds(), herd => herd.species),['moot','moot']);
 assert(herds().every(h=>h.adults===12&&h.mothers===1&&h.carriedBabies===4),'Moot herds have 8-12 adults and one mother carrying 2-4 babies');
 assert.equal([...hostiles].filter(c=>c.creatureKey==='moot-herd-mother').length,2,'one Moot Herd-Mother is a living member of each herd');
+const localAdults = [...hostiles].filter(c=>c.herdKey&&c.x<300); // First herd's adults, excluding distant herds and foragers.
+assert.equal(localAdults.length,12);
+assert.equal(new Set(localAdults.map(c=>c.x+','+c.y)).size,12,'small foliage patches no longer spawn adults on identical coordinates');
+assert.equal(new Set(localAdults.map(c=>c.waterTile.x+','+c.waterTile.y)).size,3,'herd members distribute over nearby water slots');
 assert([...hostiles].filter(c=>c.isHerdMother).every(c=>c.carriedBabyItemKey==='mootBaby'),'wild Moot mothers carry recoverable Moot babies');
 const firstMootMother=[...hostiles].find(c=>c.creatureKey==='moot-herd-mother'); // Real mock world creature used to verify post-stream visual restoration.
 assert.equal(firstMootMother._carriedBabyVisuals.length,4,'Moot babies receive actual three-dimensional attachments');

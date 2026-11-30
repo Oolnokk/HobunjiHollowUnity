@@ -6724,7 +6724,9 @@
         } else if (c._collisionRepositionDebug?.active) {
           c._collisionRepositionDebug.active = false;
         }
-        c.vx = motion?.wind && dt > 0 ? (c.x - prevX) / dt : motionNX * effectiveSpeed; c.vy = motion?.wind && dt > 0 ? (c.y - prevY) / dt : motionNY * effectiveSpeed;
+        // A blocked axis must not advertise a phantom movement direction to the shared animation rig.
+        const resolvedVelocity = dt > 0 && (motion?.wind || blockedX || blockedY || step < effectiveSpeed * dt); // Arrival and collision steps must not exaggerate movement speed.
+        c.vx = resolvedVelocity ? (c.x - prevX) / dt : motionNX * effectiveSpeed; c.vy = resolvedVelocity ? (c.y - prevY) / dt : motionNY * effectiveSpeed;
         if (motion?.wind) commitComposedMovement(c, motion, Math.hypot(motion.x, motion.y), moved);
         if (moved > 0) {
           window.DevRandomRuin?.syncShaftCreatureFloor?.(c);
@@ -6747,6 +6749,7 @@
       const CREATURE_PATH_SEARCH_PADDING_TILES = 6;
       const CREATURE_PATH_FAILURE_RETRY_MS = 1200; // Gives a repeatedly blocked ground route time to change before another A* search.
       const CREATURE_PATH_FAILURE_MAX_RETRY_MS = 4800; // Bounds the wait if a blocker is removed while the actor stands still.
+      const CREATURE_WAYPOINT_STUCK_S = 1.2; // An assigned route must make forward progress, not keep walking into an invalid edge.
 
       // Wraps moveCreatureToward for "travel to a fixed point" behaviors —
       // returning home, patrol legs, grazing/drinking trips, a companion
@@ -6765,25 +6768,37 @@
       function travelCreatureToward(c, tx, ty, speed, dt) {
         const dist = Math.hypot(tx - c.x, ty - c.y);
         if (dist < TILE * 0.5) {
-          c._travelPath = null; c._travelStuckT = 0;
+          c._travelPath = null; c._travelStuckT = 0; c._travelWaypointStuckT = 0;
           if (c._travelPathFailure) c._travelPathFailure = null;
           return moveCreatureToward(c, tx, ty, speed, dt);
         }
 
         if (c._travelPath && c._travelPath.length) {
-          if (!c._travelPathTarget || Math.hypot(tx - c._travelPathTarget.x, ty - c._travelPathTarget.y) > CREATURE_PATH_REPLAN_DIST_PX) {
+          if (!c._travelPathTarget || c._travelPathTarget.area !== currentArea || Math.hypot(tx - c._travelPathTarget.x, ty - c._travelPathTarget.y) > CREATURE_PATH_REPLAN_DIST_PX) {
+            c._travelWaypointStuckT = 0;
             c._travelPath = null; // real target moved on — stale path, fall through to a fresh attempt
           } else {
             const wp = c._travelPath[0];
             const wx = (wp.col + 0.5) * TILE, wy = (wp.row + 0.5) * TILE;
+            const before = Math.hypot(c.x - wx, c.y - wy); // Used to detect actual progress along the current route edge.
             const moving = moveCreatureToward(c, wx, wy, speed, dt);
-            if (Math.hypot(c.x - wx, c.y - wy) < TILE * 0.35) c._travelPath.shift();
+            const after = Math.hypot(c.x - wx, c.y - wy); // A slide away from the waypoint is not progress.
+            if (after < TILE * 0.35) { c._travelPath.shift(); c._travelWaypointStuckT = 0; }
+            else if (c._cliffClimb || c._cliffRouteTravel || after < before - TILE * 0.001) c._travelWaypointStuckT = 0;
+            else {
+              c._travelWaypointStuckT = (c._travelWaypointStuckT || 0) + dt;
+              if (c._travelWaypointStuckT >= CREATURE_WAYPOINT_STUCK_S) {
+                c._travelPath = null; c._travelWaypointStuckT = 0; c._travelStuckT = 0;
+                if (_isZoneArea(currentArea)) c._travelPathFailure = { area: currentArea, startCol: Math.floor(c.x / TILE), startRow: Math.floor(c.y / TILE), targetCol: Math.floor(tx / TILE), targetRow: Math.floor(ty / TILE), delay: CREATURE_PATH_FAILURE_RETRY_MS, retryAt: performance.now() + CREATURE_PATH_FAILURE_RETRY_MS }; // Do not immediately rebuild the same obstructed route.
+              }
+            }
             return moving;
           }
         }
 
         const moving = moveCreatureToward(c, tx, ty, speed, dt);
-        if (moving) {
+        // Sideways collision slides can report movement forever without getting closer.
+        if (c._cliffClimb || c._cliffRouteTravel || (moving && Math.hypot(tx - c.x, ty - c.y) < dist - TILE * 0.001)) {
           c._travelStuckT = 0;
           if (c._travelPathFailure) c._travelPathFailure = null;
           return moving;
@@ -6809,7 +6824,7 @@
         window.PerfProfiler?.end(pathPerf);
         if (path?.length) {
           c._travelPathFailure = null;
-          c._travelPath = path; c._travelPathTarget = { x: tx, y: ty };
+          c._travelPath = path; c._travelPathTarget = { x: tx, y: ty, area: currentArea }; c._travelWaypointStuckT = 0;
         } else if (wilderness) {
           const delay = sameFailure ? Math.min(failure.delay * 2, CREATURE_PATH_FAILURE_MAX_RETRY_MS) : CREATURE_PATH_FAILURE_RETRY_MS; // Extends only repeat failures.
           c._travelPathFailure = { area: currentArea, startCol, startRow, targetCol, targetRow, delay, retryAt: performance.now() + delay };
@@ -6817,6 +6832,10 @@
           c._travelPathFailure = null;
         }
         return moving;
+      }
+
+      function creatureTravelAim(c) {
+        return Math.abs(c.vx || 0) + Math.abs(c.vy || 0) > 0.001 ? Math.atan2(c.vy, c.vx) : c.facing || 0;
       }
 
       function wanderTick(c, dt, anchorX, anchorY, radiusPx) {
@@ -7868,7 +7887,7 @@
               aimAngle = idleCreatureAimAngle(c.groupRot);
             } else {
               moving = travelCreatureToward(c, c.homeX, c.homeY, def.chaseSpeed || def.moveSpeed, entityDt);
-              if (moving) aimAngle = Math.atan2(c.homeY - c.y, c.homeX - c.x);
+              if (moving) aimAngle = creatureTravelAim(c);
             }
           } else if (c.state === 'patrol-chase') {
             // A simplified creature-vs-creature chase (no telegraph/pounce
@@ -8061,9 +8080,12 @@
                 }
               }
             }
+          } else if (c.isTribeHunter && c._porakanekiPlannerControlled && c.state === 'idle') {
+            // The camp planner will provide the next destination. Never wander back to the position it sampled on its last coarse tick.
+            c.vx = 0; c.vy = 0;
           } else if (c.state === 'return') {
             moving = travelCreatureToward(c, c.homeX, c.homeY, def.moveSpeed, entityDt);
-            if (moving) aimAngle = Math.atan2(c.homeY - c.y, c.homeX - c.x);
+            if (moving) aimAngle = creatureTravelAim(c);
           } else if (c.herdKey && herdNight && c.state !== 'herd-panic') { // A spotted predator overrides the open-air herd's nightly settle/sleep schedule.
             // Roaming herds do not use dens. At night every member returns to
             // its own small slot around the herd's shared sleep center, stays
@@ -8077,7 +8099,7 @@
               c._animalSleeping = false;
               c.scaleY = 1;
               moving = travelCreatureToward(c, sleepX, sleepY, def.moveSpeed, entityDt);
-              if (moving) aimAngle = Math.atan2(sleepY - c.y, sleepX - c.x);
+              if (moving) aimAngle = creatureTravelAim(c);
             } else {
               c.x = sleepX; c.y = sleepY; c.vx = 0; c.vy = 0;
               c.state = 'herd-sleeping';
@@ -8101,7 +8123,7 @@
             const distFromDenMouth = Math.hypot(c.x - denX, c.y - denY);
             if (distFromDenMouth > DEN_SETTLE_RADIUS_PX) {
               moving = travelCreatureToward(c, denX, denY, def.moveSpeed, entityDt);
-              if (moving) aimAngle = Math.atan2(denY - c.y, denX - c.x);
+              if (moving) aimAngle = creatureTravelAim(c);
             } else {
               c.x = denX; c.y = denY;
               c._denHidden = true;
@@ -8129,7 +8151,7 @@
               if (distToWater > DEN_SETTLE_RADIUS_PX) {
                 c.state = 'traveling-to-drink';
                 moving = travelCreatureToward(c, wx, wy, def.moveSpeed, entityDt);
-                if (moving) aimAngle = Math.atan2(wy - c.y, wx - c.x);
+                if (moving) aimAngle = creatureTravelAim(c);
               } else {
                 c.state = 'drinking';
                 aimAngle = idleCreatureAimAngle(c.groupRot);
@@ -8147,7 +8169,7 @@
                 if (distToStation > DEN_SETTLE_RADIUS_PX) {
                   c.state = 'scheduled-travel-to-station';
                   moving = travelCreatureToward(c, stationX, stationY, def.moveSpeed, entityDt);
-                  if (moving) aimAngle = Math.atan2(stationY - c.y, stationX - c.x);
+                  if (moving) aimAngle = creatureTravelAim(c);
                 } else {
                   c.state = 'at-station-grazing';
                   aimAngle = idleCreatureAimAngle(c.groupRot);
@@ -8174,7 +8196,7 @@
               aimAngle = idleCreatureAimAngle(c.groupRot);
             } else {
               moving = travelCreatureToward(c, targetX, targetY, def.moveSpeed, entityDt);
-              if (moving) aimAngle = Math.atan2(targetY - c.y, targetX - c.x);
+              if (moving) aimAngle = creatureTravelAim(c);
             }
           } else {
             // Pack creatures roam a wider territory around their den by day

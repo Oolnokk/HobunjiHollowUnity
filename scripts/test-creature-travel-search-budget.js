@@ -121,3 +121,35 @@ for (now = 13000; now <= 17800; now += 600) {
 assert.equal(searches - beforePack, 24 * 3, '24 blocked actors each search three times instead of nine');
 assert.deepEqual(timed, Array(searches).fill('creature ground detour search'));
 console.log('Creature travel retry timing, route parity and profiler wiring passed');
+
+// A path that was valid during planning can still be blocked during execution.
+const stalled = { x: 2.5, y: 5.5, def: {} }; // Fresh actor isolates cached waypoint recovery.
+routeClear = true; movementClear = false; now = 19000;
+travel(stalled, 9.5, 5.5, 2, 0.6);
+assert(stalled._travelPath?.length);
+const beforeStall = searches; // No searches should occur during the failed path's lease.
+now += 600; travel(stalled, 9.5, 5.5, 2, 0.6);
+assert(stalled._travelPath?.length, 'brief waypoint stalls do not discard a route');
+now += 600; travel(stalled, 9.5, 5.5, 2, 0.6);
+assert.equal(stalled._travelPath, null, 'a persistently blocked waypoint releases the stale path');
+now += 600; travel(stalled, 9.5, 5.5, 2, 0.6);
+assert.equal(searches, beforeStall, 'a blocked cached route cannot trigger immediate repeated A*');
+now += 600; travel(stalled, 9.5, 5.5, 2, 0.6);
+assert.equal(searches, beforeStall + 1, 'a route can be retried after its failure lease');
+assert(stalled._travelPath?.length);
+context.currentArea = 'other-wilderness'; now += 600;
+travel(stalled, 9.5, 5.5, 2, 0.6);
+assert.equal(stalled._travelPathTarget.area, 'other-wilderness', 'cached path does not leak into another area');
+console.log('Cached waypoint stall, retry and area transfer passed');
+
+// A direct slide at constant radius is movement, but not travel progress.
+const sliding = { x: 2.5, y: 5.5, def: {} }; // New actor isolates direct progress detection.
+context.moveCreatureToward = (c, tx, ty) => { c.y = 2 * ty - c.y; return true; }; // Oscillates around the goal's horizontal axis without closing distance.
+sliding.y = 5.75; now += 600;
+const beforeSlide = searches; // Count searches triggered by false-progress movement.
+travel(sliding, 9.5, 5.5, 2, 0.6);
+assert.equal(searches, beforeSlide + 1, 'sideways oscillation eventually triggers detour planning');
+const aim = vm.runInContext('creatureTravelAim', context); // The travel fixture has already loaded both real helpers into this VM.
+assert.equal(aim({vx:0,vy:0,facing:1.2}),1.2,'stationary route handoff preserves facing');
+assert.equal(aim({vx:0,vy:2,facing:0}),Math.PI/2,'route facing follows actual movement');
+assert(game.includes("c.isTribeHunter && c._porakanekiPlannerControlled && c.state === 'idle'"), 'neutral hunters must wait for the planner, not fall back to stale wandering');
