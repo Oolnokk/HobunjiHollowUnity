@@ -202,7 +202,9 @@ let upPitch = 0, downPitch = 0; // Signed body alignment follows the actual vaul
 assert.equal(win.Mounts.jumpMount(), true, 'forward riding still accepts a manual jump');
 const ordinaryRelease = {...win.Mounts.ridingDebug.lastVault}; // Compare actual swing-release momentum with gallop.
 const baseDuration = win.Mounts.ridingDebug.lastVault.duration; // Full flat-ground ballistic flight.
-assert(baseDuration > 0.5 && baseDuration < 0.9);
+assert(baseDuration > 0.30 && baseDuration < 0.44, 'level vault is a fast burst with visible air time');
+assert.equal(ordinaryRelease.speedMultiplier, 1.75, 'vault is deliberately time-compressed');
+assert(ordinaryRelease.releaseForwardTilesS*T >= 1.75 * ordinaryRelease.takeoffSpeedPxS - 1e-8, 'level launch accelerates beyond the ground run rather than bleeding momentum');
 let vaultFrames = 0, apexFrame = 0; // Count frames before and after the apex.
 let fallStartX = null, fallStartHeight = null;
 for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
@@ -802,9 +804,9 @@ input.x = 0; input.y = 0;
   assert(Math.abs(mount.x-launchX-vault.releaseForwardTilesS*T*0.12)<1e-6 && mount.x<expectedX, 'impulse does not teleport to endpoint');
   assert(Math.abs(group.position.x-mount.x/T)<1e-9, 'render tracks actual airborne position');
   const previousX = mount.x, previousHeight = player.physicalFeetY;
-  const verticalSpeed = vault.releaseUpTilesS-12*0.12;
+  const verticalSpeed = vault.releaseUpTilesS-vault.gravityTilesS2*0.12;
   win.Mounts.updateMountedMovement(1/60);
-  assert(Math.abs(player.physicalFeetY-previousHeight-verticalSpeed/60+6/3600)<1e-8, 'gravity integrates continuously');
+  assert(Math.abs(player.physicalFeetY-previousHeight-verticalSpeed/60+0.5*vault.gravityTilesS2/3600)<1e-8, 'fast vault still integrates the smooth quadratic vertical arc continuously');
   assert(Math.abs(mount.x-previousX-vault.releaseForwardTilesS*T/60)<1e-8, 'constant forward momentum');
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
   assert.equal(win.Mounts.ridingDebug.jumping, false);
@@ -830,8 +832,20 @@ input.x = 0; input.y = 0;
   assert(Math.abs(windDt-0.05)<1e-9 && windReference>0, 'wind remains active during flight');
   assert.equal(win.Mounts.ridingDebug.jumping, true);
   assert.equal(win.Mounts.ridingDebug.lastVault.phase, 'rise');
-  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
+  const heightSamples = []; // Record the actual height from the apex through touchdown at the faster speed.
+  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
+    win.Mounts.updateMountedMovement(1/60);
+    if (win.Mounts.ridingDebug.lastVault.phase !== 'rise') heightSamples.push(player.physicalFeetY);
+  }
   assert.equal(win.Mounts.ridingDebug.jumping, false);
+  assert(heightSamples.length >= 8, 'fall remains visible across multiple frames');
+  assert.equal(heightSamples[heightSamples.length - 1], 0, 'descent resolves to real support');
+  for (let i = 1; i < heightSamples.length; i++) {
+    assert(heightSamples[i] <= heightSamples[i-1] + 1e-8, 'descent continuously approaches support');
+    if (i > 1 && i < heightSamples.length - 1) {
+      assert(heightSamples[i-1]-heightSamples[i] >= heightSamples[i-2]-heightSamples[i-1]-1e-8, 'fall accelerates smoothly before touchdown');
+    }
+  }
   win.ResourceSystem = resourceSystem;
   // Fixed timing and endpoint at common frame rates, with a raised landing floor.
   const terrain = win.PlayerJump, terrainLift = win.HobunjiAnimalSubtleElevation;
