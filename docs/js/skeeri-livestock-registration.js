@@ -68,7 +68,7 @@
   }
 
   function init(injected = {}) {
-    if (injected.inventory) deps = injected; // Keep the authoritative live Pack from DenNestSystem even if wildlife initializes later without one.
+    if (injected.inventory) deps = {...deps,...injected}; // Keep the live Pack and callbacks supplied by both canonical runtime initialization seams.
     debug.inventoryReady = !!deps?.inventory;
     return configureLivestock();
   }
