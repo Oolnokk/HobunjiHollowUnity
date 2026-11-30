@@ -680,26 +680,56 @@ const census = context.WildlifeSpawn.denNestCensus('map_test_wilds');
 assert.equal(census.caveCount, workspace.animalDens.length, 'wildlife diagnostics expose generic cave total');
 assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain true animal-den count');
 
-// Exercise the live cave threshold, including the license check and generator arguments.
+// Exercise the real aimed door prompt and explicit action, including all four orientations.
 {
-  const previousArea = deps.getCurrentArea;
-  const entrance = Cave.__test.plansByMapId.get(ruinMap.id).ruinEntrance;
-  const calls = [];
-  context.RuinSites = { enterCaveRuin(options) { calls.push(options); return true; } };
-  deps.getCurrentArea = () => ruinMap.id;
-  deps.player.x = (entrance.col + 0.5) * deps.TILE;
-  deps.player.y = (entrance.row + 0.5) * deps.TILE;
+  const previousArea=deps.getCurrentArea;
+  const entrance=Cave.__test.plansByMapId.get(ruinMap.id).ruinEntrance;
+  const originalRotation=entrance.rotY, calls=[];
+  const action='obj_ruin_site_door';
+  context.RuinSites={enterCaveRuin(options){calls.push(options);return true;}};
+  deps.getCurrentArea=()=>ruinMap.id;
+  let aim;
+  for(const rotY of [0,90,180,270]){
+    entrance.rotY=rotY;
+    const angle=rotY*Math.PI/180,dx=Math.sin(angle),dz=Math.cos(angle);
+    deps.player.x=(entrance.col+.5+dx*1.75)*deps.TILE;
+    deps.player.y=(entrance.row+.5+dz*1.75)*deps.TILE;
+    aim={dir:{x:-dx,y:-dz}};
+    const door=Cave.ruinDoorAt(ruinMap.id,aim);
+    assert(door,'door is reachable from beyond the former 0.9-tile trigger');
+    assert.equal(door.getButtons()[0].action,action);
+    assert.equal(door.getButtons()[0].allowed,false,'unlicensed player still sees a locked prompt');
+    assert.equal(door.onAction(action).ok,false);
+    assert.equal(Cave.ruinDoorAt(ruinMap.id,{dir:{x:dx,y:dz}}),null,'looking away hides the prompt');
+    assert.equal(Cave.ruinDoorAt(ruinMap.id,{dir:{x:dz,y:-dx}}),null,'looking sideways hides the prompt');
+    deps.player.x=(entrance.col+.5+dx*3)*deps.TILE;
+    deps.player.y=(entrance.row+.5+dz*3)*deps.TILE;
+    assert.equal(Cave.ruinDoorAt(ruinMap.id,aim),null,'out of range');
+    deps.player.x=(entrance.col+.5-dx)*deps.TILE;
+    deps.player.y=(entrance.row+.5-dz)*deps.TILE;
+    assert.equal(Cave.ruinDoorAt(ruinMap.id,{dir:{x:dx,y:dz}}),null,'embedded rear approach is rejected');
+  }
+  entrance.rotY=originalRotation;
+  const angle=originalRotation*Math.PI/180,dx=Math.sin(angle),dz=Math.cos(angle);
+  deps.player.x=(entrance.col+.5+dx*.8)*deps.TILE;
+  deps.player.y=(entrance.row+.5+dz*.8)*deps.TILE;
+  aim={dir:{x:-dx,y:-dz}};
+  context.DelversGuild={hasStone:()=>true};
   Cave.updateCurrentCaveRuntime(1);
-  assert.equal(calls.length, 0, 'the ruin still requires a Delver’s Stone');
-  context.DelversGuild = { hasStone: () => true };
-  Cave.updateCurrentCaveRuntime(1);
-  assert.equal(calls.length, 1, 'the licensed passage starts generation once');
-  assert.equal(calls[0].seed, entrance.seed, 'the cave keeps its deterministic entrance seed');
-  assert.equal(calls[0].caveMapId,ruinMap.id,'the threshold uses the persistent site owner');
+  assert.equal(calls.length,0,'even a licensed player never enters automatically');
+  const door=Cave.ruinDoorAt(ruinMap.id,aim);
+  assert.equal(door.getButtons()[0].allowed,true);
+  assert.equal(door.onAction(action).ok,true);
+  assert.equal(calls.length,1,'explicit interaction starts generation once');
+  assert.equal(door.onAction(action).ok,false,'duplicate actions cannot start another generation');
+  assert.equal(calls[0].seed,entrance.seed);
+  assert.equal(calls[0].caveMapId,ruinMap.id);
   assert.equal(Cave.markRuinCompleted(ruinMap.id,entrance.seed),true);
-  Cave.updateCurrentCaveRuntime(1);
+  assert.equal(door.getButtons()[0].allowed,false,'collapsed entrance displays a disabled prompt');
+  assert.equal(door.onAction(action).ok,false);
   assert.equal(calls.length,1,'completed ruin cannot regenerate');
-  deps.getCurrentArea = previousArea;
+  deps.getCurrentArea=previousArea;
+  assert.equal(door.onAction(action).ok,false,'stale prompt cannot enter from another map');
   delete context.DelversGuild;
   delete context.RuinSites;
 }
