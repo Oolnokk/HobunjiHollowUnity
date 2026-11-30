@@ -776,11 +776,12 @@
     const saved=progressStore().sites['cave-interior:'+signature];
     return saved?.completed===true&&Number(saved.seed)===Number(seed);
   }
-  async function enterCaveRuin({signature,seed,caveMapId,zoneId,returnAnchor}={}) {
+  async function enterCaveRuin({signature,seed,caveMapId,zoneId,returnAnchor,canEnter}={}) {
     delete debug.caveEnterError; // Clear the previous failed attempt before checking this entrance.
     const decline=reason=>{debug.caveEnterError=reason;return false;};
     if(activeVisit)return decline('Another ruin visit is active: '+activeVisit.id);
     if(!signature||!caveMapId||!Number.isFinite(seed))return decline('Invalid cave ruin identity or seed');
+    if(canEnter&&!canEnter())return decline('The player left the cave entrance');
     if(!window.DelversGuild?.hasStone?.())return decline('Delver’s Stone missing');
     if(isCaveRuinCompleted(signature,seed))return decline('This exact cave ruin is completed');
     const R=window.DevRandomRuin;
@@ -789,7 +790,7 @@
     activeVisit=visit;
     debug.lastEnter={...visit,at:Date.now()};
     try{
-      const ok=await R.generate(seed,{site:true,tier:'cave',label:'Ancient Ruin',returnAnchor});
+      const ok=await R.generate(seed,{site:true,tier:'cave',label:'Ancient Ruin',returnAnchor,canEnter:()=>activeVisit===visit&&(!canEnter||canEnter())});
       if(!ok){
         if(activeVisit===visit)activeVisit=null;
         return decline('Ruin generator declined the cave layout');
