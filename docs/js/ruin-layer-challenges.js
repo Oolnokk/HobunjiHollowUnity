@@ -165,6 +165,7 @@
     let lightCaveSconce=null; // Shared ignition callback for ground-fire patches, swung torches and thrown torch projectiles.
     let deathPit=null; // Shared shaft basin and its permanent tradition hazard are owned by this room.
     let ropeChain=null; // Native V50 rope controller owns all rope physics and checkpoint updates after registration.
+    let ropeSession=null; // Native runtime identity for invalidating a cached chain after controller teardown.
     let icePlacement=null; // The existing door-ice generator owns the visible stalagmites over the fire target.
     let flameVisuals=[]; // Authored particle emitters are ticked and disposed with their puzzle, never left running after a reroll.
     const body=(name,geometry,mat,x,py,z)=>{
@@ -828,7 +829,9 @@
     rec.targetCount=targets.length;
     if(kind==='ropeChain')rec.ensureRopes=()=>{
       if(rec.disposed)return false;
-      if(ropeChain)return true;
+      const session=bus?.externalRopeSession?.()??null; // Compare only identity; never scan rope meshes.
+      if(ropeChain&&(!bus?.externalRopeSession||session===ropeSession))return true;
+      ropeChain=null;rec.ropeLinked=false;ropeSession=session;
       if(bus?.hasActiveRuinState?.()!==true){rec.error='Native rope controller is not attached to this ruin scene';return false;}
       ropeChain=bus.registerExternalRopeChain?.(rec.ropeSpec)||null;
       rec.ropeLinked=!!ropeChain;
