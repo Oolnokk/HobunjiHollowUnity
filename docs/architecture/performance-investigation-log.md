@@ -1,5 +1,27 @@
 # Performance investigation log
 
+## 30 Nov 2026: first zone build phase costs, and what a frame split would and would not buy (headless; nothing changed)
+
+Measured `AreaScope.ensureScene(zone)` (the co-op host's guest-zone build, which has no loading overlay) on the current tree, headless software GL, 320x200,
+by wrapping the window-level builders `buildZoneScene` calls. Longtask observer and rAF gaps agree (the rAF gap is the build plus one ordinary ~1 s software-GL frame).
+
+| Zone | Total | `buildZoneMesaMeshes` | `buildZoneBorderTerrain` | `WildernessChunks.createZone` (arrival chunks) | `buildPathNetworkGeo` | `buildRootTotemMeshes` | other / glue |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `map_northern_cliffs` | 2042 ms | 762 | 322 | 407 (350 of it `buildWaterfallCurtainMeshes`) | 246 | 87 | ~190 |
+| `map_western_slope` | 1736 ms | 721 | 277 | 276 (212 of it waterfall curtains) | 182 | 78 | ~170 |
+
+- **Phase-level yielding is the cheap split**: `buildZoneScene` is a straight sequence of those phases, so a generator with a `yield` between them would cut the worst
+  slice from ~2.0 s to ~0.75 s (the mesa phase).
+- **The mesa phase cannot be cut finer without redesigning a wrapper chain.** `ZonePlateauMesa.buildZoneMesaMeshes` loops over hundreds of mesas (Western Slope ~770, ~1 ms
+  each), but `wilderness-cliff-surface-parity.js` and `natural-surface-stretch-post-jigsaw.js` wrap it and rely on getting the *complete* mesh list from one call (cross-mesh
+  UV passes, material parity, microtask passes scheduled around it), and the cliff route network needs every mesa before it can start.
+- **Single-player first entry is already hidden**: `enterZone` awaits `LoadingScreenRuntime.show()` (two painted frames) before the synchronous build, so the stall is a
+  frozen loading screen, not a gameplay hitch. A split would mainly keep that overlay animating. The visible hitch is the co-op guest-zone build, and that path is opt-in
+  (`?remoteAreaTick=1`).
+- **Furniture/action-prompt lookup is not a hot path** (checked for issue #2193): `computeActionButtons` averaged 0.12 ms in town and 0.05 ms in the farmhouse in-game
+  (`PerfProfiler`, 513 and 1130 calls), 0.007-0.012 ms per call in a tight loop. That test world has one furniture object, so a fully furnished house costs more, but the lookup
+  is a linear `find`, so it stays far below 1% of a 16.7 ms frame. #2193 is a consistency/ownership refactor, not a performance one.
+
 ## 29 Nov 2026: one-level-deeper aux-pass prune measured, not kept
 
 The outline pass still walks most static nodes because a chunk that holds even one outlined tree is kept whole (town 1,695 of 2,352 nodes, Cloud Forest 2,320 of 5,783). Tried hiding, inside a kept static root, each direct child whose own subtree has nothing on the pass's layer. Headless, 200 renders per pass, 0 differing pixels throughout:
