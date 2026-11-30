@@ -259,12 +259,19 @@
         const a=side*Math.PI*2/7,b=(side+1)*Math.PI*2/7;
         const pa=[cx+Math.cos(a)*radius,top,cz+Math.sin(a)*radius];
         const pb=[cx+Math.cos(b)*radius,top,cz+Math.sin(b)*radius];
-        vertices.push(...pa,cx+jitter*.035,height*-1+top,cz+jitter*.03,...pb);
+        vertices.push(...pa,...pb,cx+jitter*.035,height*-1+top,cz+jitter*.03); // Outward-facing sides match the screen-depth mask.
       }
     }
     const geo=new THREE.BufferGeometry();
     geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    geo.computeVertexNormals?.(); // Also supports the legacy generated shell mode.
     return {geometry:geo,deepest};
+  }
+  function makeIcicleMesh(geometry) {
+    const mesh=new THREE.Mesh(geometry,world.icicleMaterial); // Hanging and boss-dropped ice use the same outline enrollment.
+    mesh.layers?.enable(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
+    mesh.userData.shellOutline=true;
+    return mesh;
   }
   function makeIcicles(kit) {
     const variants=Array.from({length:5},(_,i)=>clusterGeometry(i));
@@ -295,7 +302,7 @@
           if(world.ceilingY-ground<2.1)continue;
           const variant=Math.floor(seeded(x*17+z*29,room.index+0x1817)*variants.length);
           const shape=variants[variant];
-          const mesh=new THREE.Mesh(shape.geometry,world.icicleMaterial);
+          const mesh=makeIcicleMesh(shape.geometry);
           mesh.position.set(p.x,world.ceilingY-.04,p.z);
           mesh.name='tothal_falling_icicle';
           world.group.add(mesh);
@@ -339,7 +346,7 @@
     const x = emitter.x, z = emitter.z, ground = floorY(kit,x,z);
     if (!clearAt(x,z,ground)) return 0; // Never conjure an icicle over a blocked/nonexistent floor cell.
     const shape = world.bossIcicleVariants[emitter.sequence % world.bossIcicleVariants.length]; // Each release is one tapered needle, with no runtime geometry rebuild.
-    const mesh = new THREE.Mesh(shape.geometry,world.icicleMaterial);
+    const mesh = makeIcicleMesh(shape.geometry);
     const ceiling = Math.max(world.ceilingY,(Number(world.context.meta?.floorSurfaceY)||0)+4.2);
     mesh.position.set(x,ceiling-.05,z);
     mesh.name = 'tothal_boss_falling_icicle';
