@@ -127,7 +127,7 @@
       && walker.rec?.appearance?.avatarType !== 'animal';
   }
   function isPeopleHostile(actor) {
-    return !!actor && actor.areaId === ZONE && actor.health > 0 &&
+    return !!actor && actor.areaId === ZONE && actor._tribeSleepingInTent !== true && actor.health > 0 &&
       (actor.isBandit === true || actor.isTribeHunter === true || actor.isBarbarian === true ||
        actor.rosterRecord?.appearance?.speciesId && actor.avatarRef?.group && !actor.creatureKey);
   }

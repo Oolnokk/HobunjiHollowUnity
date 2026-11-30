@@ -256,6 +256,9 @@ for(const map of puzzleCaves){
     for(let col=puzzle.room.col;col<puzzle.room.col+9;col++)
       assert(floorKeys.has(col+','+row), 'the whole challenge room remains walkable after cavern collision carving');
   assert.equal(map.creatureSpawns.length,0,'Puzzle Cave contains no inherited Den-Mother spawns');
+  assert(map.oreRocks.every(rock=>rock.col<puzzle.room.col||rock.col>=puzzle.room.col+9||
+    rock.row<puzzle.room.row||rock.row>=puzzle.room.row+9),'natural ore cannot occupy the puzzle chamber');
+  assert(Object.values(puzzle.gateReachability).every(Boolean),'all generated puzzle variants pass the final closed/open traversal');
   const treasure=map.cavePuzzleTreasure; // The earned loot has a tangible authored chest even when it is initially concealed.
   assert(treasure&&floorKeys.has(treasure.col+','+treasure.row),'puzzle chest is on an actual carved floor tile');
   const gateZ=puzzle.room.row+9-2.8; // Same chamber gate depth used by the live puzzle compositor.
@@ -271,6 +274,49 @@ for(const map of puzzleCaves){
     assert(Math.hypot(charges[0].col-charges[1].col,charges[0].row-charges[1].row)>=2,
       'two charges do not overlap');
   }
+}
+
+// Reproduce a cave whose entrance is on the high-row side of the old chamber:
+ // its farthest floor is at low rows, so distance-only selection puts the player
+ // behind the closed stone wall. Also cover a bent approach from the side.
+for(const bent of [false,true]){
+  const p=profile('map_i_test_gate_approach_'+bent,'puzzle_cave');
+  installProfile(p);
+  const map=baseMap(p.mapId);
+  map.floor=[];
+  for(let row=1;row<=8;row++)for(let col=1;col<=9;col++)map.floor.push([col,row]);
+  for(let row=9;row<=17;row++)for(let col=4;col<=6;col++)map.floor.push([col,row]);
+  if(bent)for(let row=15;row<=17;row++)for(let col=7;col<=14;col++)map.floor.push([col,row]);
+  map.exitCol=bent?14:5;map.exitRow=17;map.exits[0].tiles=[[map.exitCol,map.exitRow]];
+  map.cols=16;map.rows=19;map.oreRocks=[{col:5,row:16,oreKind:'stone'},{col:5,row:3,oreKind:'stone'}];
+  const originalMaxRow=Math.max(...map.floor.map(tile=>tile[1]));
+  Cave.decorateCavernMapData(map.id,map);
+  const puzzle=map.cavePuzzle;
+  assert(map.oreRocks.some(rock=>rock.row===3),'unrelated cave ore remains intact');
+  assert(map.oreRocks.every(rock=>rock.col<puzzle.room.col||rock.col>=puzzle.room.col+9||
+    rock.row<puzzle.room.row||rock.row>=puzzle.room.row+9),'reserved puzzle chamber contains no natural ore');
+  assert(puzzle.row+2>originalMaxRow,'locked gate lies beyond the original floor, not across the entrance route');
+  const walkable=new Set(Cave.__test.floorTiles(map).map(t=>t.col+','+t.row));
+  const reach=opened=>{
+    const gateRow=puzzle.row+2,seen=new Set([map.exitCol+','+map.exitRow]),queue=[ [map.exitCol,map.exitRow] ];
+    for(let i=0;i<queue.length;i++){
+      const [c,r]=queue[i];
+      for(const [dc,dr] of [[-1,0],[1,0],[0,-1],[0,1]]){
+        const x=c+dc,z=r+dr,key=x+','+z;
+        if(!walkable.has(key)||seen.has(key))continue;
+        if(z===gateRow&&Math.abs(x-puzzle.col)<=4&&(!opened||Math.abs(x-puzzle.col)>1))continue;
+        seen.add(key);queue.push([x,z]);
+      }
+    }
+    return seen;
+  };
+  const before=reach(false),after=reach(true);
+  assert(before.has(puzzle.col+','+(puzzle.row-2)),'pressure plate can be reached with the slab closed');
+  for(const dx of [-3,3])assert(before.has((puzzle.col+dx)+','+(puzzle.row+1)),'both note/sconce fixture approaches are reachable');
+  const chest=map.cavePuzzleTreasure,colrow=chest.col+','+chest.row;
+  assert(!before.has(colrow)&&after.has(colrow),'chest stays gated until the central passage opens');
+  for(const charge of map.caveShattercasks||[])assert(before.has(charge.col+','+charge.row),'fire supplies are on the accessible side');
+  assert(Object.values(puzzle.gateReachability).every(Boolean),'generation diagnostics agree with independent traversal');
 }
 
 // The real cave-site owner must not select an unplayable fire gate when a

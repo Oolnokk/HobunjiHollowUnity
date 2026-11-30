@@ -1562,19 +1562,13 @@
     return Math.min(BLACKOUT_TIME_HARD_CAP_MINUTES, Math.round(softened));
   }
 
+  // A blackout is time passing, so it goes through the world clock like Sleep/Wait does: every hour and
+  // day boundary it crosses runs its world effects exactly once (it used to rewrite calendar.day/time01
+  // directly and skip crops, weather, regrowth and the hourly ticks). Returns the minutes that elapsed.
   function applyBlackoutMinutes(skippedMinutes) {
-    if (!calendarDeps?.calendar) return 0;
-    const morning = Number(calendarDeps.MORNING_HOUR) || 6;
-    const night = Number(calendarDeps.NIGHT_HOUR) || 22;
-    const playableMinutesPerDay = Math.max(60, (night - morning) * 60);
-    const calendar = calendarDeps.calendar;
-    let total = (Number(calendar.time01) || 0) + skippedMinutes / playableMinutesPerDay;
-    while (total >= 1) {
-      total -= 1;
-      calendar.day = (Number(calendar.day) || 1) + 1;
-    }
-    calendar.time01 = Math.max(0, total);
-    return skippedMinutes;
+    if (!calendarDeps?.calendar || !window.CalendarSystem?.advanceClock) return 0;
+    const record = window.CalendarSystem.advanceClock({ minutes: skippedMinutes, source: 'blackout' });
+    return record.applied ? record.actualMinutes : 0;
   }
 
   function skipBlackoutTime(severityPercent) {

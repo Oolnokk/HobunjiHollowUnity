@@ -365,7 +365,7 @@ const stoneArt={geometry:new Geometry(),material:new Material({})}; // Verify ro
 const storage = new Map();
 const localStorage = {getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)};
 const area='map_i_den_shattercask_test';
-async function scenario(reloading=false) {
+async function scenario(reloading=false,coop=false) {
   const tiles=Array.from({length:12},()=>Array.from({length:12},()=>({type:'grass'})));
   tiles[3][5]={type:'rock',rockKind:'diggableRockOre',caveSeparator:true};
   tiles[3][6]={type:'tree',treeKind:'pine'};
@@ -382,7 +382,7 @@ async function scenario(reloading=false) {
   };
   const game={
     OreRockTextures:{smallStoneArt:()=>stoneArt},
-    console,THREE,localStorage,__hobunjiPlayerProfile:{worldId:'regression'},
+    console,THREE,localStorage,__hobunjiPlayerProfile:{worldId:coop?'regression-coop':'regression'},
     Combat:{deps,init(){},update(){},beginStagedAction(options){return options;},
       spawnMeleeTrail(){},meleeColliderVolume(){return null;}},
     GridTileAccessors:{getActiveScene:()=>scene,getActiveGrid:()=>tiles},
@@ -396,6 +396,15 @@ async function scenario(reloading=false) {
   game.window=game;
   vm.createContext(game);
   vm.runInContext(claimsCode,game,{filename:'world-action-input-claims.js'});
+  // Co-op: the real registry + authority, wired as game.js wires them (the local damagePlayer is both the dep and the local route).
+  const remoteHits=[],guestNear={x:4*64,y:4*64,health:100,areaId:area},guestFar={x:11*64,y:11*64,health:100,areaId:area},guestElsewhere={x:3.8*64,y:3.5*64,health:100,areaId:'map_elsewhere'};
+  if(coop) {
+    for(const file of ['actor-registry','damage-authority'])vm.runInContext(fs.readFileSync(path.join(root,'docs/js/'+file+'.js'),'utf8'),game,{filename:file+'.js'});
+    game.ActorRegistry.registerPlayer(player,{playerId:'local',local:true,getArea:()=>area});
+    for(const [id,guest] of [['near',guestNear],['far',guestFar],['elsewhere',guestElsewhere]])game.ActorRegistry.registerPlayer(guest,{playerId:id});
+    game.DamageAuthority.init({damageLocalPlayer:deps.damagePlayer,damageCreature:()=>{},getLocalPlayer:()=>player});
+    game.DamageAuthority.setRemotePlayerHandler((target,amount)=>{remoteHits.push({target,amount});return{applied:true};});
+  }
   vm.runInContext(code,game,{filename:'shattercasks.js'});
   game.Combat.update(.18);
   // Furniture loading and the async spawn's continuation run on separate
@@ -436,6 +445,12 @@ async function scenario(reloading=false) {
     'one blast rebuilds rubble instances only after all destroyed tiles are registered');
   assert.deepEqual(playedSfx,['shattercaskBlast'],'weapon-triggered detonation plays the dedicated Shattercask cue once');
   assert.equal(damage.length,1,'player is hurt by own nearby charge');
+  if(coop) {
+    assert.equal(remoteHits.length,1,'exactly one guest is in the blast: the one standing in the radius');
+    assert.equal(remoteHits[0].target,guestNear,'the guest in the radius is hurt through the remote-player route');
+    assert(remoteHits[0].amount>=8,'with the same minimum blast damage as the host');
+    assert.equal(damage.length,1,"the local player's damagePlayer is charged once, for their own hit only");
+  }
   assert.equal(tiles[3][5].type,'grass','blast opens the mineable wall');
   assert.equal(tiles[3][6].type,'grass','blast cuts down the tree');
   assert.equal(game.Shattercasks.debugSnapshot().rubble.length,2,'rock and tree each create one loot pile');
@@ -461,7 +476,7 @@ async function scenario(reloading=false) {
   assert.equal(game.Shattercasks.debugSnapshot().performance.pileSaveQueued,true,
     'collecting rubble queues a save without serializing its history on the pickup frame');
   assert.equal(deferredSaves.length,1,'rubble collection uses one browser idle callback');
-  const savedPileKey='hobunji.shattercasks.piles.v1:regression|1'; // Compare persisted history before and after pagehide.
+  const savedPileKey='hobunji.shattercasks.piles.v1:'+(coop?'regression-coop':'regression')+'|1'; // Compare persisted history before and after pagehide.
   const savedBefore=JSON.parse(storage.get(savedPileKey));
   assert.equal(Object.keys(savedBefore[area]).length,2,'storage still has both rubble drops until the deferred save flushes');
   pagehideCallbacks.forEach(cb=>cb()); // Simulated browser exit must save the newly collected rubble.
@@ -745,5 +760,6 @@ async function arenaScenario() {
   await arenaScenario();
   await scenario(false);
   await scenario(true);
+  await scenario(false,true); // Co-op: guests in, out of, and on another map from the radius.
   console.log('PASS shattercasks: model silhouette raycast + 5-tile area effect + loot + reload');
 })().catch(error=>{console.error(error);process.exitCode=1;});

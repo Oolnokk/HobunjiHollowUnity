@@ -41,7 +41,7 @@
       yield {actor:w,x:p.x,z:p.z};
     }
     for(const collection of actors||[])for(const c of collection||[]){
-      if(c?.areaId!==zone||!(c.health>0)||!isHumanoidActor(c)||exclude(c)||!Number.isFinite(c.x)||!Number.isFinite(c.y))continue;
+      if(c?.areaId!==zone||c._tribeSleepingInTent===true||!(c.health>0)||!isHumanoidActor(c)||exclude(c)||!Number.isFinite(c.x)||!Number.isFinite(c.y))continue;
       yield {actor:c,x:c.x/tileSize,z:c.y/tileSize};
     }
   }

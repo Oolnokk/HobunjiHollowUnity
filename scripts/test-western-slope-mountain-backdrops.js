@@ -351,7 +351,7 @@ vm.runInNewContext(source, { window, document: snowDocument, console, Promise, M
   assert(firstMaterial instanceof MeshBasicMaterial, 'distant stone retains the shared unlit rock material');
   const skySource = fs.readFileSync('docs/js/sky-dome.js', 'utf8'); // Compare the real sky depth policy with the replacement rock material.
   const skyContext = { window: {}, console };
-  vm.runInNewContext(skySource.replace('  installClockHook(); installWeatherHook(); installRainHook();',
+  vm.runInNewContext(skySource.replace(/^ {2}installWeatherHook\(\); installRainHook\(\);.*$/m,
     '  window.testSkyDepth = { setSkyLayerDepth, CLOUD_DEPTH_NDC, CELESTIAL_DEPTH_NDC };'), skyContext);
   const skyDepth = skyContext.window.testSkyDepth;
   assert.equal(firstMaterial.fog, false, 'distant rock ridges must not inherit near-ground fog');

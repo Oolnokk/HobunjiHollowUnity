@@ -356,7 +356,10 @@
       afflictionBonuses: { corrodedHealth: tuning.CORRODED_HEALTH_MULTIPLIER },
       attacker: creature,
     }; // Used to make the projectile affliction-heavy while explicitly preserving zero default ranged Footing damage.
-    if (targetEntry.kind === 'player') deps.damagePlayer?.(damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
+    if (targetEntry.kind === 'player') { // The player the pellet struck takes it: a guest through the remote-player route, never the local player's damagePlayer.
+      if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
+      else deps.damagePlayer?.(damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options); // Workshop/legacy deps without the authority.
+    }
     else if (window.CompanionOffense && deps.damageCreature) window.CompanionOffense.damageCreature(deps.damageCreature, creature, target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options); // Companion drenkirra share Whistle/Sicced scaling.
     else deps.damageCreature?.(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
     state.lastResult = `HIT ${targetEntry.kind}`;
@@ -436,6 +439,7 @@
         const target = targetEntry.ref;
         if (!target || target._downed || target._denHidden || target._deathTransitionStarted || (Number.isFinite(target.health) && target.health <= 0)) continue;
         if (targetEntry.kind === 'creature' && target.areaId != null && creature.areaId != null && target.areaId !== creature.areaId) continue;
+        if (targetEntry.kind === 'player' && window.ActorRegistry?.isElsewhere?.(target, creature.areaId)) continue; // A guest on another map is not on this map's line of fire, whatever their x/y are.
         const hitRadius = hitRadiusFor(target, targetEntry.kind, deps); // Used as the target-plus-projectile swept collision radius.
         const horizontalHit = pointSegmentDistanceSqT(target.x, target.y, projectile.prevX, projectile.prevY, projectile.x, projectile.y);
         if (horizontalHit.distSq > hitRadius * hitRadius) continue;

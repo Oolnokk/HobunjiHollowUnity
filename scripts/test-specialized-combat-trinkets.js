@@ -101,7 +101,7 @@ function chain(mode,{visualFailure=false}={}){
     window:{WorldEvents:{emit:(_type,data)=>events.push(data)},
       AudioSystem:{playObjectSfxKey(){}},ResourceSystem:{spendFooting(){}},__farmLog(){}},
   };
-  const a=shatter.indexOf('  function applyBlast('),b=shatter.indexOf('\n  function applyFruitBlast(',a);
+  const a=shatter.indexOf('  // Everyone a blast can hurt among the players'),b=shatter.indexOf('\n  function applyFruitBlast(',a); // Starts at the blast victim/routing helpers that sit beside applyBlast, so the production victim list runs too.
   const d=shatter.indexOf('  function detonate(cask,'),e=shatter.indexOf('\n  function sweepMelee(',d);
   assert(a>=0&&b>a&&d>=0&&e>d);
   vm.createContext(ctx);

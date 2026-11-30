@@ -118,6 +118,16 @@
     return out;
   }
 
+  // True when `entity` is a registered player KNOWN to be somewhere other than `areaId`. A non-player, an unknown
+  // area, or no `areaId` is never "elsewhere" (stay conservative). Attacks use this so a co-op guest on another map
+  // is not struck just because their x/y coincide with the attacker's map; the local avatar resolves to the live
+  // area, so single player never trips it.
+  function isElsewhere(entity, areaId) {
+    if (areaId == null || !entity || !playerMeta.has(entity)) return false;
+    const a = areaOf(entity);
+    return a != null && a !== areaId;
+  }
+
   // Nearest player to (x, y). With `areaId`, players known to be elsewhere are
   // skipped; `strict: false` (default) falls back to the nearest player in
   // any area when nobody is in that area, which keeps single-player identical
@@ -183,7 +193,7 @@
     assignId, idOf, getById,
     registerPlayer, unregisterPlayer, onPlayersChanged,
     getPlayers, getLocalPlayer, isPlayer, isLocalPlayer, playerCount,
-    setLocalAreaResolver, areaOf, playersInArea, isAnyPlayerInArea, occupiedAreas, nearestPlayer, distanceToNearestPlayer,
+    setLocalAreaResolver, areaOf, isElsewhere, playersInArea, isAnyPlayerInArea, occupiedAreas, nearestPlayer, distanceToNearestPlayer,
     ownerOf, ownerPlayerOf, getDebug,
   };
 })();
