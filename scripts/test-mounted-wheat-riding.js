@@ -345,7 +345,7 @@ assert(mount.x < 20 * T, 'the horse stops at the boulder instead of passing thro
 
 // A manual jump must not defeat the solid-boulder collision check.
 assert.equal(win.Mounts.jumpMount(), true, 'jump is available even while facing an impassable boulder');
-for (let i = 0; i < 29 && win.Mounts.ridingDebug.jumping; i++) {
+for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) { // Release momentum can extend airtime; keep checking every frame until contact.
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
   assert(canOccupy(mount.x, mount.y), 'jumping against a tall boulder does not phase through it');
@@ -944,6 +944,7 @@ input.x = 0; input.y = 0;
   for(let i=0;i<120 && win.Mounts.ridingDebug.jumping;i++) win.Mounts.updateMountedMovement(1/60);
   assert.equal(win.Mounts.ridingDebug.jumping,false,'dynamic obstacle settles instead of trapping the mount');
   assert(win.Mounts.ridingDebug.lastVault.blocked && mount.x/T<20.45, 'runtime obstacle stops burst before barrier');
+  assert(win.Mounts.ridingDebug.lastVault.descentSeconds > 0, 'blocked launch still resolves through gravity rather than teleporting');
   assert.equal(player.x,mount.x);
   assert.equal(player.physicalFeetY,0);
   win.PlayerJump = terrain;
