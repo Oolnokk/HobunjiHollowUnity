@@ -65,14 +65,20 @@
     }
     if(spec.kind&&chosenCorner<0)return null;
     if(chosenCorner>=0)spec.corner=chosenCorner;
-    let broodCorner=-1; // Retry the entire grounded shelf footprint, not only its centre.
+    let broodCorner=-1,broodBlockStart=0; // A brood needs a grounded push lane as well as its shelf.
     if(spec.babies>0){
       for(let offset=0;offset<4;offset++){
         const corner=((spec.corner^3)+offset)%4;
-        if(spec.kind&&corner===spec.corner)continue; // Do not overlap this room's optional cache.
+        if(spec.kind&&(corner&1)===(spec.corner&1))continue; // Keep the entire block lane away from the cache's side.
         const fits=[[1.75,1.2],[.675,.675],[2.825,.675],[.675,1.725],[2.825,1.725],[1.75,2.3]]
           .every(([dx,dz])=>supportedSite(corner,dx,dz)); // Check all four real plinth corners and the approach.
-        if(fits){broodCorner=corner;break;}
+        const start=2.25+.5*Math.floor((room.d-4)/.5); // Start near the opposite wall on the half-tile push lattice.
+        if(start<3.75)continue;
+        let laneClear=true; // Bake the swept block footprint and standing clearance at generation, not every frame.
+        for(let z=2.25;z<=start+.8&&laneClear;z+=.25){
+          for(const x of [1.15,1.75,2.35])if(!supportedSite(corner,x,z)){laneClear=false;break;}
+        }
+        if(fits&&laneClear){broodCorner=corner;broodBlockStart=start;break;}
       }
       if(broodCorner<0)spec.babies=0;
     }
@@ -109,7 +115,7 @@
         for(const record of colliders){
           const {bounds,minY,maxY}=record; // Skip distant props before reading their animated state.
           if(x+half>bounds.minX&&x-half<bounds.maxX&&z+half>bounds.minZ&&z-half<bounds.maxZ
-            &&probeY+half>=minY&&probeY-half<maxY&&record.enabled())return true;
+            &&probeY+half>=minY&&(record.id.endsWith(':brood-plinth')?probeY<maxY-.04:probeY-half<maxY)&&record.enabled())return true;
         }
         return false;
       },
@@ -142,7 +148,7 @@
         enabled:()=>!rec.disposed&&enabled(),
         blocksAt:(_x,_z,actorHeight,_record,radius,query)=>{
           const y=query?.worldY??query?.y??query?.floorY??getPlayerY?.(); // Dynamic queries can include the pusher's height.
-          return Number.isFinite(y)&&y+Math.max(actorHeight,radius)>=floor&&y-radius<floor+height;
+          return Number.isFinite(y)&&y+Math.max(actorHeight,radius)>=floor&&(name==='brood-plinth'?y<floor+height-.04:y-radius<floor+height);
         },
       };
       DS?.registerBlocker?.(record);
@@ -337,6 +343,23 @@
         ||root.SkeeriRuins?.paletteFor?.(spec.theme,String(Number(seed)>>>0)+':dungeon-skeeri'); // Shared by every size and egg in this dungeon.
       const shelf=box('secret-skeeri-grounded-plinth-'+rec.id,2.15,2.2,1.05,bx,floor+1.1,bz);
       blocker('brood-plinth',bx,bz,2.15,1.05,2.2); // A real solid column under the nest, not a floating slab in a narrow corner.
+      const shelfY=floor+2.2; // Physical landing shared by interaction and the climb system.
+      const shelfBounds={minX:bx-1.075,maxX:bx+1.075,minZ:bz-.525,maxZ:bz+.525};
+      const shelfId=rec.id+':brood-surface';
+      DS?.registerSurface?.({id:shelfId,scope:options.scope||area,bounds:shelfBounds,topY:shelfY,priority:8});
+      surfaces.push(shelfId);
+      const blockZ=(broodCorner&2)===0?room.z+broodBlockStart:room.z+room.d-broodBlockStart;
+      const block=box('secret-skeeri-push-block-'+rec.id,1,1.1,1,bx,floor+.55,blockZ);
+      block.userData.pushable=true;block.userData.broodStep=true;
+      const blockId=rec.id+':brood-block-surface';
+      DS?.registerSurface?.({id:blockId,scope:options.scope||area,priority:8,topY:floor+1.1,
+        bounds:()=>({minX:block.position.x-.5,maxX:block.position.x+.5,minZ:block.position.z-.5,maxZ:block.position.z+.5})});
+      surfaces.push(blockId);
+      const pushRegistered=root.DevRandomRuin?.registerLabPushBlock?.(block,.5)===true;
+      if(!pushRegistered&&root.DevRandomRuin?.registerLabPushBlock){
+        root.__farmLog?.('[ruin-secrets] Skeeri push block registration failed: '+rec.id,'warn');
+      }
+      rec.broodBlock=block;rec.broodBlockRegistered=pushRegistered;
       const nest=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044)
         ||box('secret-skeeri-nest-'+rec.id,1.45,.14,.85,bx,floor+2.27,bz,accent);
       if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,floor+2.19,bz);
@@ -359,12 +382,18 @@
           if(camera?.getWorldPosition)rig.update?.(camera,'hatchling',rec.nest.elapsed); // FlyingAnimalRig otherwise shows the default adult flying sprites.
         }).catch(error=>root.__farmLog?.('[ruin-secrets] Baby Skeeri rig: '+error.message,'warn'));
       }
-      registerControl({kind:'ruinSkeeriNest',object:nest,promptRoot:nest,floorY:floor,
+      const canReachNest=()=>{ // Require physical feet on the shelf, not a camera pointed upward from the floor or step.
+        const p=getPlayerPosition?.(),y=getPlayerY?.();
+        return !rec.disposed&&Number.isFinite(y)&&Math.abs(y-shelfY)<.18&&!!p
+          &&p.x>=shelfBounds.minX-.08&&p.x<=shelfBounds.maxX+.08&&p.z>=shelfBounds.minZ-.08&&p.z<=shelfBounds.maxZ+.08;
+      };
+      registerControl({kind:'ruinSkeeriNest',object:nest,promptRoot:nest,floorY:shelfY,
         range:2,priority:16,touchIcon:'🐣', // Inspect uses normal Interact; a nearby nest must not override torch/combat Action 1.
-        available:()=>!rec.disposed&&nearFloor(getPlayerY,floor),
+        available:canReachNest,
         label:()=>spec.babies+' Planebent Skeeri Hatchling'+(spec.babies===1?'':'s')
           +(rec.nest.eggsRemaining?' · '+rec.nest.eggsRemaining+' fertile egg'+(rec.nest.eggsRemaining===1?'':'s'):' · empty clutch'),
         onPress:()=>{
+          if(!canReachNest())return false; // Recheck stale or directly invoked controls before granting an egg.
           rec.discovered=true;
           const result=root.SkeeriLivestockRegistration?.collectNestEgg?.({
             seed,roomId:String(room.id),count:spec.babies,theme:spec.theme,palette:rec.nest.palette,
@@ -428,10 +457,11 @@
       chestOpened:rec.chest?.opened??null,babies:rec.babies,nestLoaded:rec.nest?.loaded||0,
       eggsRemaining:rec.nest?.eggsRemaining??0,
       nestDiscovered:rec.discovered,nestPosition:rec.nest?{x:rec.nest.x,y:floor+2.2,z:rec.nest.z}:null,
-      nestPalette:rec.nest?.palette||null,guaranteedBrood:options.forceBrood===true});
+      nestPalette:rec.nest?.palette||null,broodBlock:rec.broodBlock?{x:rec.broodBlock.position.x,y:floor+1.1,z:rec.broodBlock.position.z,registered:rec.broodBlockRegistered}:null,guaranteedBrood:options.forceBrood===true});
     group.userData.ruinSecretSnapshot=rec.snapshot; // Pixel Probe resolves any clicked secret prop back to this room.
     rec.dispose=()=>{
       if(rec.disposed)return;rec.disposed=true;
+      if(rec.broodBlockRegistered)root.DevRandomRuin?.unregisterLabPushBlock?.(rec.broodBlock);
       for(const control of controls)removeControl?.(control);
       for(const dispose of links)dispose();
       if(rec.fireId)fire?.unregisterTarget?.(rec.fireId);
@@ -456,6 +486,7 @@
       // The owner disposes all scene geometry after its puzzles; do not release
       // a shared authored chest texture or remove the group before that sweep.
     };
+    if(rec.broodBlock&&root.DevRandomRuin?.registerLabPushBlock&&!rec.broodBlockRegistered){rec.dispose();return null;}
     return rec;
   }
   function ensureBrood(secrets,candidates,options={}){
