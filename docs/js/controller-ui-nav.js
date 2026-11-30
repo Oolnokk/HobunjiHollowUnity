@@ -652,7 +652,7 @@
     const candidates = navigationTargets(panel).map(el => ({ el, rect: visibleNavigationRect(el) })).filter(candidate => candidate.rect); // Manual scrolling reanchors inside the entered scope; only Back leaves it.
     if (!candidates.length) return true; // Keep the pending reanchor until more controls become visible; never jump offscreen.
     const current = candidates.find(candidate => candidate.el === currentTarget); // A still-visible selection keeps normal directional intent within visible candidates.
-    const hostRect = visibleNavigationRect(scrolledSelection.host) || panel.getBoundingClientRect(); // Anchors a lost selection in the region the player just scrolled.
+    const hostRect = (panel.contains(scrolledSelection.host) && visibleNavigationRect(scrolledSelection.host)) || panel.getBoundingClientRect(); // Anchors a lost selection in the region the player just scrolled.
     const origin = current?.rect || { left: hostRect.left + hostRect.width / 2, top: hostRect.top + hostRect.height / 2, width: 0, height: 0 };
     const best = bestVectorCandidate(candidates, origin, dir, CONE_HALF_ANGLE)
       || bestVectorCandidate(candidates, origin, dir, WIDE_CONE_HALF_ANGLE)
@@ -726,7 +726,7 @@
     if (passiveRecoveredTarget) {
       const recovered = passiveRecoveredTarget; // Check only on input, after deferred layout/scroll restoration has settled.
       passiveRecoveredTarget = null;
-      if (recovered === currentTarget && !scrolledSelection && !controlOnScreen(recovered)) {
+      if (recovered === currentTarget && (!scrolledSelection || !panel.contains(scrolledSelection.host)) && !controlOnScreen(recovered)) {
         let host = navigationRoot(panel); // Prefer the recovered control's own scrollable region if it still exists.
         for (let node = recovered.parentElement; node && panel.contains(node); node = node.parentElement) {
           const style = getComputedStyle(node);
@@ -807,7 +807,7 @@
     const panel = activePanel();
     if (!panel || panelOwnsAction(panel, 'confirm')) return; // Opt-in reader panels own semantic Confirm; they do not click the focused DOM button.
     const intendedTarget = currentTarget; // Captures the user's selected button before dynamic panel updates can recover focus elsewhere.
-    refreshFocusIfStale();
+    refreshFocusIfStale(null, true); // Confirm on a stale control is blocked, not an instruction to scroll to its replacement.
     if (intendedTarget && currentTarget !== intendedTarget) {
       lastBlockedActivation = { action: 'confirm', id: intendedTarget.id || null, tag: intendedTarget.tagName || null, reason: 'focus-recovered' };
       return; // Never activate a different button on the press intended for a hidden, removed, or rebuilt selection.

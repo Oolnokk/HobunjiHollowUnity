@@ -276,6 +276,7 @@ const rebuild = async target => { for (const observer of observers) observer([{ 
   press('confirm');
   assert.equal(replacementSelected.clicks, 0, 'Confirm does not activate a newly rebuilt button on the old focus press');
   assert.equal(ui.focusedElement(), replacementSelected, 'focus still recovers to the exact rebuilt button');
+  assert.equal(replacementSelected.scrollCalls || 0, 0, 'Confirm before observer delivery cannot scroll a menu to its replacement control');
   press('confirm');
   assert.equal(replacementSelected.clicks, 1, 'next deliberate Confirm activates the now-visible recovered button');
 
