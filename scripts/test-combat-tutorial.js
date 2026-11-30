@@ -270,11 +270,16 @@ function harness() {
   const partnerModule = partnerWindow.CombatTutorialPartner;
   partnerModule.init({ TILE: 32 });
   const hostiles = new Set(); // Registration and cleanup use the ordinary combat collection.
+  const furunjiFixture={rec:JSON.parse(fs.readFileSync('docs/config/npcs/hobunji-starter-npc-database.json')).npcs.find(npc=>npc.id==='furunji_funji'),root:{visible:true}};
+  const actorWindow={Combat:{},CombatTutorialPartner:partnerModule};
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-progression.js','utf8'),{window:actorWindow,document:{addEventListener(){}},console});
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/npc-combat-profiles.js','utf8'),{window:actorWindow});
   let spawnOptions, disposed = false, cancelled = 0; // Capture rendering/combat boundary effects without replacing adapter behavior.
-  const adapter = vm.runInNewContext('(()=>{'+lifecycleSource+'\nreturn ({'+adapterSource+', spawnNamedSparringTarget, removeSparringTarget});})()', {
-    npcWalkers: [oddclaw], scheduledNpcRecords: new Map(), TILE: 32, structuredClone,
+  const adapter = vm.runInNewContext('(()=>{'+lifecycleSource+'\nreturn ({'+adapterSource+'\nspawnNamedSparringTarget, removeSparringTarget});})()', {
+    npcWalkers: [oddclaw,furunjiFixture], scheduledNpcRecords: new Map(), TILE: 32, structuredClone,
+    TOOL_ITEM_DEFS:{daggerSword_nativeCopper:{slots:['weapon'],dmgType:'sharp'}},
     hostileObjects: hostiles, markDisposed() { disposed = true; },
-    window: { CombatTutorialPartner: partnerModule, BanditCombat: { loadGangConfig: async () => ({}), makeEntity: async (config, rank, tier, x, y, options) => { spawnOptions = options; return { x, y, maxHealth: 10000, maxStamina: 100, ...options.extra }; } } },
+    window: Object.assign(actorWindow,{BanditCombat:{loadGangConfig:async()=>({}),makeEntity:async(config,rank,tier,x,y,options)=>{spawnOptions=options;return {x,y,maxHealth:10000,maxStamina:100,...options.extra};}}}),
   }); // The live game supplies the actual bandit mesh, collision, animation, and combat executor.
   const sparring = await adapter.spawnTarget(); // Spawn exactly one named humanoid, not an animal with a renamed label.
   assert.equal(spawnOptions.rosterOverride.id, 'oddclaw_unumanuk');
@@ -301,6 +306,13 @@ function harness() {
   assert.equal(disposed, true);
   assert.equal(oddclaw.combatTutorialSuspended, false);
   assert.equal(oddclaw.root.visible, true, 'leaving restores the ordinary named NPC');
+  actorWindow.NpcCombatProfiles.init({spawnTarget:adapter.spawnNamedSparringTarget,removeTarget:adapter.removeSparringTarget,getArea:()=> 'town'});
+  const furunjiFighter=await adapter.spawnTarget({area:'town',c:10,r:11},'furunji_funji');
+  assert.equal(spawnOptions.npcCombatProfile.weaponKey,'daggerSword_nativeCopper');assert.equal(spawnOptions.npcCombatProfile.weaponMastery,5);
+  assert.equal(spawnOptions.rosterOverride.id,'furunji_funji');assert.equal(furunjiFixture.root.visible,false);assert.equal(oddclaw.root.visible,true);
+  assert.equal(await adapter.spawnTarget({area:'town',c:10,r:11},'furunji_funji'),null,'duplicate encounter refused');
+  assert.equal(actorWindow.NpcCombatProfiles.activate(furunjiFighter),true);assert.equal(furunjiFighter.combatTutorialHostile,true);
+  adapter.removeTarget(furunjiFighter);assert.equal(furunjiFixture.root.visible,true);assert.equal(hostiles.size,0);assert.equal(actorWindow.NpcCombatProfiles.diagnostics().active.length,0);
 
   const master = { x: 0, y: 0, angle: 0 }; // Player identity for the actual companion synchronization function.
   const companions = new Set([{ master, stableRole: 'companion' }, { master: {}, stableRole: 'companion' }]); // Other owners must retain their companions.

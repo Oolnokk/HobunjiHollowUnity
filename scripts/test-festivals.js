@@ -258,4 +258,22 @@ inventory.festivalSweet=9998;assert.equal(api.greetHachutukara(donor),true,'free
 assert.equal(api.claimed('sweet:friend'),false,'full bag never consumes candy claim');
 inventory.festivalSweet=0;assert.equal(api.greetHachutukara(donor),true);assert.equal(api.claimed('sweet:friend'),true);
 assert.equal(inventory.festivalSweet,3);assert.equal(api.greetHachutukara(donor),false);
+// Actual cooked-food engine, not the festival inventory stub.
+{
+  let foodHour=17;const foodInventory={festivalSweet:3},foodDefs={},inventoryItems=[];
+  const candyWindow={CalendarSystem:{isInitialized:()=>true,getRawClock:()=>({rawDay:Math.floor(foodHour/24),time01:foodHour%24/24}),getHour:()=>foodHour%24}};
+  const foodContext=vm.createContext({window:candyWindow,document:{getElementById:()=>({})},console});
+  load(foodContext,'cooking-system');
+  const cooking=candyWindow.CookingSystem;
+  cooking.init({ITEM_DEFS:foodDefs,inventory:foodInventory,inventoryItems,clampInventoryStack(){},refreshItemScroll(){},buildInventoryGrid(){},refreshActionBar(){},saveMemberWorldData(){}});
+  cooking.registerCookedDefinition('festivalSweet',api.SWEET_DEFINITION);cooking.recordItemQuality('festivalSweet',5,3);
+  assert.equal(cooking.eat('festivalSweet',5).ok,true);assert.equal(foodInventory.festivalSweet,2);
+  for(const [key,value] of Object.entries(api.SWEET_DEFINITION.foodEffects))assert.equal(cooking.getFoodEffectStacks(key),value);
+  assert.equal(cooking.getSpeedMultiplier(),1.2);assert.equal(cooking.getStaminaRegenMultiplier(),1.8);
+  foodHour+=12;const midCandy=cooking.serialize();cooking.restore(midCandy);
+  assert.equal(cooking.getFoodEffectStacks('strength'),20);assert.equal(cooking.availableQualityEntries('festivalSweet')[0].count,2);
+  foodHour+=11.99;assert.equal(cooking.getFoodEffectStacks('strength'),20);
+  foodHour+=.02;assert.equal(cooking.getFoodEffectStacks('strength'),0);assert.equal(foodInventory.festivalSweet,2);
+}
+defs.festivalSweet.foodEffects={vigor:1};assert.equal(api.refreshSavedCandy(),true);assert.equal(defs.festivalSweet.foodEffects.strength,20);assert.equal(inventory.festivalSweet,3);
 console.log('Festival calendars, buffs, fixed Five Blossoms menu, annual rewards, Hachutukara save and remembrance passed.');

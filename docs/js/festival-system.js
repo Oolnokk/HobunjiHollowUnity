@@ -1285,6 +1285,11 @@
     mark(`gift:${rec.id}`);
     return commit(`${rec.name || rec.displayName || rec.id} gives you 2 × ${deps.getItemDefs()[key].label}.`);
   });
+  function refreshSavedCandy() { // Restore the canonical potent definition even for legacy candy already in a returning player's pack.
+    if (!(deps?.inventory?.festivalSweet > 0)) return false;
+    window.CookingSystem?.registerCookedDefinition?.('festivalSweet',SWEET_DEFINITION);
+    return true;
+  }
   // The ordinary Talk entry calls this once; no activity wheel, modal, or dedicated input.
   function greetHachutukara(walker) {
     if (festival()?.id !== 'hachutukara' || !hachutukaraOpen() || deps?.getArea?.() !== 'town' || walker?.area !== 'town' || walker._doorstepVisitor || walker.rec?.dead || walker.rec?.deceased) return false;
@@ -1324,7 +1329,7 @@
     return {ok:true};
   });
   registerActivity('liquor', () => takeOrRefillCup()); // The festival keg: a free temporary cup, not a bottle for the bag.
-  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, greetHachutukara,
+  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, greetHachutukara, refreshSavedCandy,
     socialOptionsFor, festivalHours, gatheringHoursLabel, shopsClosedFor, silencesTownMusic, musicPlaying, feastMenu, feastDishDetails, contestStandings, festivalBowl, festivalCup, heldVessel, vesselDef, takeOrRefillCup, takeFestivalBowl, fillFestivalBowl, eatFestivalBowl, currentFullness, addFestivalFun, askFestivalDance, festivalFoodStacks,
     discardFestivalBowl, potIndexAtAim, seatedMealAction, toggleSeatedMeal, isDiningSeat, settleTestRewards, get pendingDance() { return pendingDance; }, get dance() { return dance; }, getNpcs: () => deps?.getNpcs?.() || [] };
 })();
