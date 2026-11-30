@@ -739,6 +739,11 @@ input.x = 0; input.y = 0;
   for (let i = 0; i < 4; i++) win.Mounts.updateMountedMovement(1/60);
   assert(win.Mounts.ridingDebug.jumping, 'air brake does not cancel the committed vault');
   assert(win.Mounts.ridingDebug.speedPxS < takeoffSpeed, 'air brake drains stored ground momentum even in the shorter flight');
+  input.y = 0; // Release while still airborne; the latched stop must keep draining ground momentum.
+  const speedAfterAirBrake = win.Mounts.ridingDebug.speedPxS;
+  win.Mounts.updateMountedMovement(1/60);
+  assert(win.Mounts.ridingDebug.speedPxS < speedAfterAirBrake, 'released air brake keeps draining stored momentum');
+  assert.equal(win.Mounts.ridingDebug.cruiseEnabled, false);
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
   assert(Math.abs(mount.x - plannedX) < 0.1, 'air brake preserves the committed flight range');
   for (let i = 0; i < 30; i++) win.Mounts.updateMountedMovement(1/60);
