@@ -2321,7 +2321,7 @@
           if(!isCurrent()){if(entity)dispose(entity);break;}
           if(!entity)throw new Error('no entity returned');
           const group=entity.avatarRef?.group,authoredScaleY=group?.scale?.y;
-          window.CreatureDeath.settleAsCorpse(entity,{yaw:body.yaw,roll:0});
+          if(!window.CreatureDeath.settleAsCorpse(entity,{yaw:body.yaw,roll:0}))throw new Error('could not settle skeleton corpse');
           if(group?.scale&&Number.isFinite(authoredScaleY))group.scale.y=authoredScaleY;
           if(group?.position)group.position.y+=coffinFloorY(coffinForBody(plan,body));
           const currentState=stateFor(profile); // A lid may have opened during the awaited build.
