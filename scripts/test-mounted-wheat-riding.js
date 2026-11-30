@@ -546,6 +546,7 @@ input.x = 0; input.y = 0;
   win.Combat = { ...priorCombat, getMovementSpeedMul: () => rested * win.ResourceSystem.movementMultiplier(player, 'walk') };
   vm.runInContext(read('docs/js/companion-movement-speed.js'), ctx);
   win.CompanionMovementSpeed.init({ ...deps, getPlayerTerrainSpeedMul: () => 1 });
+  player.footing = player.maxFooting; // Isolate speed buffs from the earlier real windblown Footing damage.
   input.x = 1; input.y = 0;
   const advance = (frames) => {
     for (let i = 0; i < frames; i++) {
