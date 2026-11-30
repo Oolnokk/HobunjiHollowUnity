@@ -9,8 +9,7 @@ const ctx = vm.createContext(browser); // Production scripts register on window.
 for (const name of ['festival-calendar','map-layout-system','festival-locale-activities'])
   vm.runInContext(fs.readFileSync('docs/js/'+name+'.js','utf8'),ctx,{filename:name+'.js'});
 const calendar=browser.window.FestivalCalendar, maps=browser.window.MapLayoutSystem, api=browser.window.FestivalLocaleActivities;
-const activityKinds={hachutukara:['mask-dance','sparring','story-circle'],
-  tzizkhanash:['ancestor-offerings','remembrance'],
+const activityKinds={tzizkhanash:['ancestor-offerings','remembrance'],
   mountaindawn:['gift-exchange']}; // Only rituals use this adapter; Gorkunash and Five Blossoms use NpcSharedMeals.
 for (const [event,kinds] of Object.entries(activityKinds)) {
   const def=calendar.get(event), ordinal=calendar.ordinal(def.month,def.day);
@@ -72,6 +71,8 @@ for (const [event,kinds] of Object.entries(activityKinds)) {
   }
 
 }
+// Hachutukara now uses the same autonomous gathering scheduler as the feasts.
+select('hachutukara');api.update();assert(records.every(rec=>api.targetFor(rec)===null));assert(!layout.decor.some(p=>p.activity));assert(layout.decor.some(p=>p.festivalLocale?.kind==='dance'));assert(layout.decor.some(p=>p.festivalLocale?.kind==='bandstand'));
 // Both shared feasts must bypass legacy fixed activity targets entirely.
 select('five_blossoms');api.update();
 assert(records.every(rec=>api.targetFor(rec)===null),'Five Blossoms uses the shared meal and dance scheduler, not ritual standing slots');

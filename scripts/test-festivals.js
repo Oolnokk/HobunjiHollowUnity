@@ -34,7 +34,7 @@ window.FurnitureTableSystem={registerService:(id,provider)=>mealServices.set(id,
 const api = window.FestivalSystem, calendar = window.FestivalCalendar; // Production APIs under test.
 api.init({ getHeldMealChoice:()=>heldChoice, inventory, getItemDefs: () => defs, getNpcs: () => npcs, getWalkers: () => npcs.map(rec => ({ rec, area: 'town' })), getTownMap: () => town, getArea: () => area, getPlayerTile: () => position, getDecorSize: key => ({ fw: key === 'tableLong' ? 4 : key === 'rug' ? 2 : 1, fd: key === 'rug' ? 2 : 1 }), isBlocked: () => blocked, refresh() {}, save: () => { saved++; }, toast() {}, grantMask: () => true, tellStory: () => ({ ok: true }) });
 function visit(id, type) {
-  hour=17; // All joinable festival locales use the shared 15:00–01:00 gathering window.
+  hour=17; // Within every ordinary festival gathering, including Hachutukara's evening window.
   const def = calendar.get(id); // Move time and feet to the real authored interaction anchor.
   civilDay = calendar.ordinal(def.month, def.day);
   if(id==='gorkunash'&&type==='potluck')return {id:'gorkunash_feast',activity:{type:'potluck'},directMeal:true};
@@ -56,7 +56,7 @@ for (const festival of calendar.festivals) {
       assert(active.decor.some(p=>p.serviceId===serviceId),festival.id+' has a real serving table');
       assert(active.decor.some(p=>p.festivalLocale?.kind==='dance'),festival.id+' has a movable paired-dance floor');
       assert(!active.decor.some(p=>p.activity?.type==='welcome'),festival.id+' has no activity board');
-    } else for (const type of festival.activities) assert(active.decor.some(p => p.activity?.type === type), festival.id+'/'+type+' missing');
+    } else if(festival.id==='hachutukara') { assert(!active.decor.some(p=>p.activity),'no activity anchor'); assert(active.decor.some(p=>p.festivalLocale?.kind==='dance')); assert(active.decor.some(p=>p.festivalLocale?.kind==='bandstand')); } else for (const type of festival.activities) assert(active.decor.some(p => p.activity?.type === type), festival.id+'/'+type+' missing');
     assert.strictEqual(active.transitions, town.transitions, 'all exits stay unchanged');
     assert.strictEqual(active.buildings, town.buildings, 'all original buildings stay open');
     assert.strictEqual(active.routes, town.routes, 'all original roads stay unchanged');
@@ -155,15 +155,21 @@ civilDay++;assert.equal(api.fortuneMultiplier('treasureFortune'),1,'fortune expi
 api.restore({ blessing: { stat: 'goodwill', level: 3, expiresDay: year*336+calendar.ordinal(7,22) + 10 } });
 assert.equal(api.blessingMultiplier('goodwill'),1.15,'older ancestor blessings still restore with their original meaning');
 api.restore({ blessing: { stat: 'speed', level: 'broken', expiresDay: Infinity } }); assert.equal(api.blessingMultiplier('speed'), 1);
-// Masks stay a render copy; sweeets/masks cannot be farmed by repeating the menu.
-prop = visit('hachutukara', 'masks');
-const original = { id: 'friend', equippedCosmetics: ['old_hood', 'robe'], appearance: { speciesId: 'mao-ao' } };
-const dressed = costume(original); assert.notStrictEqual(dressed, original); assert.deepEqual(original.equippedCosmetics, ['old_hood', 'robe']); assert(dressed.equippedCosmetics.some(id => id.startsWith('festivalmask_')));
-assert.equal(perform(prop, { mask: 'gar-wolf' }).ok, true);
-assert.equal(perform(prop, { mask: 'grehlr' }).ok, false);
-prop = visit('hachutukara', 'sweets'); assert.equal(perform(prop, { npcId: 'friend' }).ok, true); assert.equal(inventory.festivalSweet, 1); assert.equal(perform(prop, { npcId: 'friend' }).ok, false);
-prop = visit('hachutukara', 'duel'); assert.equal(perform(prop), true); assert(duelQuest.transient); assert.equal(duelQuest.practice.area, 'town'); assert(duelQuest.isAvailable());
-civilDay += 7; assert.equal(duelQuest.isAvailable(), false);
+// Hachutukara has no activity UI. Ordinary Talk owns annual gifts; masks stay render copies.
+civilDay=calendar.ordinal(1,22);hour=17;position={c:30,r:30};
+const original={id:'friend',equippedCosmetics:['old_hood','robe'],appearance:{speciesId:'mao-ao'}};
+const dressed=costume(original);assert.notStrictEqual(dressed,original);assert.deepEqual(original.equippedCosmetics,['old_hood','robe']);
+assert(dressed.equippedCosmetics.some(id=>id.startsWith('festivalmask_')));
+const visiting={id:'farfriend',equippedCosmetics:['robe'],appearance:{speciesId:'mao-ao'}};
+assert(costume(visiting).equippedCosmetics.some(id=>id.startsWith('festivalmask_')),'visiting NPC wears a mask too');
+const donor={rec:npcs[0],area:'town',root:{position:{x:30,z:30}}};
+assert.equal(api.actionButton(),null);assert.equal(api.activityProps().length,0);assert.equal(api.npcRewardAction(donor),null);
+assert.equal(api.perform('duel',{propId:'festival_hachutukara_18'}).ok,false);assert.equal(duelQuest,null);
+hour=16.99;assert.equal(api.greetHachutukara(donor),false);assert.strictEqual(costume(original),original);
+hour=17;assert.equal(api.greetHachutukara(donor),true);assert.equal(inventory.festivalSweet,3);assert.equal(buckets.festivalSweet[5],3);assert.equal(defs.festivalSweet.foodEffects.strength,20);
+assert.equal(api.greetHachutukara(donor),false);assert.equal(api.receiveNpcReward(donor,'festival_npc_sweet').ok,false);
+assert.equal(api.greetHachutukara({...donor,rec:npcs[1],root:{position:{x:100,z:100}}}),false);
+hour=22;assert.equal(api.greetHachutukara({...donor,rec:npcs[1]}),false);assert.strictEqual(costume(original),original);assert.strictEqual(costume(visiting),visiting,'visitor restores ordinary clothing at closing');
 // Five Blossoms is a static buffet and free-form dancing; the board cannot grant an old flat Favor reward.
 civilDay=calendar.ordinal(9,15);hour=17;
 assert.equal(api.actionButton(),null,'Five Blossoms has no activity board');
@@ -236,4 +242,38 @@ assert.equal(api.claimed('remembrance'),false,'canceled observance cannot claim 
 civilDay=calendar.ordinal(9,15);hour=17;time+=1000;api.update();
 assert.equal(api.actionButton(),null,'music does not resurrect an activity prompt');
 assert.equal(api.claimed('music'),false,'old music completion reward is gone');
-console.log('Festival calendars, buffs, fixed Five Blossoms menu, annual rewards and remembrance passed.');
+// Hachutukara's social Fun survives reload, caps once per event, and cannot steal the later Gorkunash payout.
+year++;civilDay=calendar.ordinal(1,22);hour=17;api.restore({});time+=1000;api.update();
+const hEvent=year+':hachutukara:friend',gEvent=year+':gorkunash:friend';
+assert.equal(api.addFestivalFun('friend',96),96);
+api.restore(api.serialize());assert.equal(api.addFestivalFun('friend',1),0,'reloading cannot reset Hachutukara cap');
+const beforeH=deltas.length;civilDay++;time+=1000;api.update();
+assert.equal(api.serialize().festivalFunPaid[hEvent],19.2);assert.equal(deltas.slice(beforeH).filter(d=>d.reason==='festival_fun_rollover').reduce((n,d)=>n+d.amount,0),19.2);
+civilDay=calendar.ordinal(5,8);time+=1000;api.update();assert.equal(api.addFestivalFun('friend',25),25);
+const beforeG=deltas.length;api.restore(api.serialize());civilDay++;time+=1000;api.update();
+assert.equal(api.serialize().festivalFunPaid[gEvent],5);assert.equal(api.serialize().festivalFunPaid[hEvent],19.2);
+assert.equal(deltas.slice(beforeG).filter(d=>d.reason==='festival_fun_rollover').reduce((n,d)=>n+d.amount,0),5);
+civilDay=calendar.ordinal(1,22);hour=17;year++;position={c:30,r:30};
+inventory.festivalSweet=9998;assert.equal(api.greetHachutukara(donor),true,'free mask may still fit');
+assert.equal(api.claimed('sweet:friend'),false,'full bag never consumes candy claim');
+inventory.festivalSweet=0;assert.equal(api.greetHachutukara(donor),true);assert.equal(api.claimed('sweet:friend'),true);
+assert.equal(inventory.festivalSweet,3);assert.equal(api.greetHachutukara(donor),false);
+// Actual cooked-food engine, not the festival inventory stub.
+{
+  let foodHour=17;const foodInventory={festivalSweet:3},foodDefs={},inventoryItems=[];
+  const candyWindow={CalendarSystem:{isInitialized:()=>true,getRawClock:()=>({rawDay:Math.floor(foodHour/24),time01:foodHour%24/24}),getHour:()=>foodHour%24}};
+  const foodContext=vm.createContext({window:candyWindow,document:{getElementById:()=>({})},console});
+  load(foodContext,'cooking-system');
+  const cooking=candyWindow.CookingSystem;
+  cooking.init({ITEM_DEFS:foodDefs,inventory:foodInventory,inventoryItems,clampInventoryStack(){},refreshItemScroll(){},buildInventoryGrid(){},refreshActionBar(){},saveMemberWorldData(){}});
+  cooking.registerCookedDefinition('festivalSweet',api.SWEET_DEFINITION);cooking.recordItemQuality('festivalSweet',5,3);
+  assert.equal(cooking.eat('festivalSweet',5).ok,true);assert.equal(foodInventory.festivalSweet,2);
+  for(const [key,value] of Object.entries(api.SWEET_DEFINITION.foodEffects))assert.equal(cooking.getFoodEffectStacks(key),value);
+  assert.equal(cooking.getSpeedMultiplier(),1.2);assert.equal(cooking.getStaminaRegenMultiplier(),1.8);
+  foodHour+=12;const midCandy=cooking.serialize();cooking.restore(midCandy);
+  assert.equal(cooking.getFoodEffectStacks('strength'),20);assert.equal(cooking.availableQualityEntries('festivalSweet')[0].count,2);
+  foodHour+=11.99;assert.equal(cooking.getFoodEffectStacks('strength'),20);
+  foodHour+=.02;assert.equal(cooking.getFoodEffectStacks('strength'),0);assert.equal(foodInventory.festivalSweet,2);
+}
+defs.festivalSweet.foodEffects={vigor:1};assert.equal(api.refreshSavedCandy(),true);assert.equal(defs.festivalSweet.foodEffects.strength,20);assert.equal(inventory.festivalSweet,3);
+console.log('Festival calendars, buffs, fixed Five Blossoms menu, annual rewards, Hachutukara save and remembrance passed.');
