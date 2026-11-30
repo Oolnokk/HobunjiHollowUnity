@@ -147,6 +147,7 @@ const tailState = {
 };
 const tailHarness = {
   state:tailState,
+  jamLeaderSync:null, // This fixture exercises the solo tail clock, not NPC follow.
   nowMs:() => tailNow,
   PULSE_LOOKAHEAD_MS:90,
   pluckIntervalMs:() => 125,
