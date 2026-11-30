@@ -43,7 +43,6 @@
   const TARGET_DAY_LENGTH_SECONDS = 1008; // Real seconds per represented day at normal clock speed; also reported as constants.TARGET_DAY_LENGTH_SECONDS.
   const CLOCK_EPSILON_MINUTES = 1e-6; // Absorbs float dust so an advance that lands on an hour edge is counted as reaching it exactly once.
   const PLAYER_ACTION_LOCK_ID = 'player'; // Used while the sleep/wait modal or iris transition owns input.
-  const BED_SLEEP_TOKEN = '__hobunjiOwnedBedSleepPending'; // Shared bed provenance; retained only by an active menu or queued bed vote.
   const MAX_PASSAGE_HOURS = 16; // Used by the shared duration selector; matches the game's represented 6:00→22:00 clock span.
   const TIME_PASSAGE_FIRST_TICK_MS = 1000; // Used so the first fully-black countdown hour remains visible for one complete real second.
   const TIME_PASSAGE_TICK_DECAY = 0.8; // Used to shorten each subsequent countdown interval by exactly 20 percent.
@@ -65,6 +64,7 @@
   let _passageCancelled = false; // Stops the hourly loop before its next clock write.
   let _passageElapsedHours = 0; // Reports the actual elapsed duration after early cancellation.
   let _selectedPassageHours = 1; // Used by duration controls and the live target-date preview.
+  let _passageContext = null; // { bed } handed to openTimePassage by whoever initiated it (the bed interactable); frozen into the participant record at confirmation.
   let _timePassageLock = null; // CharacterActionLocks handle held while the open modal/transition owns player input.
   let _passagePreviewTimer = 0; // Interval id used to keep the modal's current-time line live while open.
   let _syncingSeatedWait = false; // MutationObserver recursion guard while injecting Action 2's seated Wait button.
@@ -713,10 +713,13 @@
     _timePassageLock = null;
   }
 
-  function openTimePassage(kind = 'wait') {
+  // `context` describes what initiated the passage: { bed } from the farmhouse bed the Sleep action targeted.
+  // It is captured here, at initiation, and frozen into the participant record at confirmation.
+  function openTimePassage(kind = 'wait', context = null) {
     if (_passageRunning) return false;
     buildTimePassageUi();
     if (!_timePassageUi?.backdrop) return false;
+    _passageContext = context && typeof context === 'object' ? { bed: normalizeBed(context.bed) } : null;
     _timePassageKind = kind === 'sleep' ? 'sleep' : 'wait';
     _selectedPassageHours = _timePassageKind === 'sleep' ? 8 : 1;
     _timePassageUi.backdrop.classList.remove('transitioning');
@@ -740,7 +743,7 @@
     _passagePreviewTimer = 0;
     if (!options.keepLock) releaseTimePassageLock();
     if (!options.keepKind) _timePassageKind = null;
-    window[BED_SLEEP_TOKEN] = null; // Cancel or completed passage must not confer bed benefits on later unrelated sleep.
+    _passageContext = null; // A cancelled or finished passage must not confer its bed on a later unrelated one.
   }
 
   function setSelectedPassageHours(value) {
@@ -757,7 +760,7 @@
 
   function updateTimePassageBenefitPreview() {
     if (!_timePassageUi || !_timePassageKind) return;
-    const benefit = window.TemplePrayerRestBlessings?.previewTimePassageRest?.(_timePassageKind, _selectedPassageHours); // The rest authority checks the bed token and eight-hour threshold.
+    const benefit = window.TemplePrayerRestBlessings?.previewTimePassageRest?.(_timePassageKind, _selectedPassageHours, { bed: _passageContext?.bed || null, seat: _timePassageKind === 'wait' ? seatSnapshot() : null }); // The rest authority checks the bed token and eight-hour threshold.
     const name = benefit ? `${benefit.label} · Lasts ${benefit.durationHours} in-game hours` : 'Rest benefit loading…'; // Keeps the buff's name and fixed duration together above the selection bar.
     const description = benefit?.previewDescription || benefit?.description || ''; // Compact copy remains owned by the actual rest-buff module.
     if (_timePassageUi.benefitName.textContent !== name) _timePassageUi.benefitName.textContent = name;
@@ -794,6 +797,106 @@
     _passageRunning = false;
   }
 
+  // ── Passage completion ─────────────────────────────────────────────
+  // The ONE record that a Sleep / Wait / dev passage finished. The DOM event 'hobunji-time-passage' carries it as
+  // `detail`; onPassageComplete(fn) hands it to code that would rather not listen to the DOM. Consumers (rest buffs, the
+  // family dream, waking yawns, shipping settlement, the town layout swap) decide eligibility from THIS record and nothing
+  // else: no global provenance token, no "what area am I in now", no live seat query.
+  //
+  //   { version: 1, id,                   // unique and increasing: the dedupe key against a repeated delivery
+  //     kind: 'sleep'|'wait'|'dev',       // what the passage was (the owner's, or the winning vote's)
+  //     source: 'menu'|'dummy'|'dev'|..., // who asked for it
+  //     requestedHours, actualHours,      // what was chosen vs what really elapsed
+  //     result: 'completed'|'cancelled',  // cancelled with actualHours > 0 is a genuine partial; actualHours === 0 changed nothing
+  //     from: { day, time01 }, to: { day, time01 },
+  //     participants: [{ playerId, characterId, local, kind, location: { areaId, x, y }, bed, seat }] }
+  //
+  // A participant is someone who took part in THIS passage with the context they captured when they lay down, including a
+  // co-op sleeper whose own vote lost to a longer skip. `local` is relative to this client. `bed` is the farmhouse bed they
+  // used ({ id, key, areaId, col, row, ownerPieceId }) or null; `seat` is the seat of a seated Wait or null. Beds have no
+  // per-player owner today: ownership is the participant (characterId) plus the house piece (ownerPieceId) the bed is in.
+  // A zero-hour passage is a no-op: it grants no benefit, yawn, dream or settlement.
+  const completionListeners = new Set();
+  let _completionSeq = 0;
+  let lastCompletion = null;
+
+  const finiteOrNull = value => (Number.isFinite(Number(value)) && value !== null && value !== '' ? Number(value) : null);
+
+  function normalizeBed(bed) {
+    if (!bed || typeof bed !== 'object') return null;
+    return Object.freeze({
+      id: bed.id ?? null, key: String(bed.key || ''), areaId: bed.areaId ?? bed.area ?? null,
+      col: finiteOrNull(bed.col), row: finiteOrNull(bed.row), ownerPieceId: bed.ownerPieceId ?? null,
+    });
+  }
+
+  // The seat a seated Wait is taken from, or null when the player is not seated.
+  function seatSnapshot() {
+    const sit = window.__hobunjiFurnitureDebug?.sitState;
+    if (sit && sit.phase !== 'out') {
+      return Object.freeze({ furnitureKey: sit.furnitureKey ?? null, furnitureId: sit.furnitureId ?? null, col: finiteOrNull(sit.col), row: finiteOrNull(sit.row), seatIndex: finiteOrNull(sit.seatIndex) });
+    }
+    return isSeatedReady() ? Object.freeze({ furnitureKey: null, furnitureId: null, col: null, row: null, seatIndex: null }) : null;
+  }
+
+  // Everything about THIS player's passage that must not change while it runs or waits in a co-op queue.
+  function captureParticipantContext(kind) {
+    const reg = window.ActorRegistry;
+    const me = window.PlayerSocialPoses?.getPlayerEntity?.() || reg?.getLocalPlayer?.() || null;
+    const passageKind = kind === 'sleep' ? 'sleep' : 'wait';
+    return Object.freeze({
+      kind: passageKind,
+      playerId: (me && reg?.idOf?.(me)) || null,
+      characterId: window.__hobunjiPlayerProfile?.characterId ?? null,
+      location: Object.freeze({ areaId: (me && reg?.areaOf?.(me)) ?? window.Combat?.deps?.getCurrentArea?.() ?? null, x: finiteOrNull(me?.x), y: finiteOrNull(me?.y) }),
+      bed: passageKind === 'sleep' ? (_passageContext?.bed || null) : null,
+      seat: passageKind === 'wait' ? seatSnapshot() : null,
+    });
+  }
+
+  function participantRecord(playerId, kind, context, local) {
+    return Object.freeze({
+      playerId, characterId: context?.characterId ?? null, local, kind: context?.kind || kind || null,
+      location: context?.location || null, bed: context?.bed || null, seat: context?.seat || null,
+    });
+  }
+
+  // A sleeper's health and stamina come back with the passage, for the local participant only and only for time that
+  // really elapsed. This used to live in the local runner, so a sleeper whose vote lost never got it.
+  function restoreLocalSleeper(record) {
+    const me = record.participants.find(participant => participant.local);
+    if (record.actualHours > 0 && me?.kind === 'sleep') restorePlayerAfterSleep();
+  }
+
+  function emitPassageCompletion({ kind, source, requestedHours, actualHours, cancelled, from, context, resolution }) {
+    const reg = window.ActorRegistry;
+    const localId = (reg && reg.idOf(reg.getLocalPlayer?.())) || null;
+    const participants = resolution?.participants?.length
+      ? resolution.participants.map(p => participantRecord(p.id, p.kind, p.context, p.id != null && p.id === localId))
+      : (context ? [participantRecord(context.playerId, context.kind, context, true)] : []);
+    const record = Object.freeze({
+      version: 1, id: ++_completionSeq, kind, source: source || null,
+      requestedHours: Number(requestedHours) || 0, actualHours: Math.max(0, Number(actualHours) || 0),
+      result: cancelled ? 'cancelled' : 'completed',
+      from: Object.freeze({ day: from?.day ?? null, time01: from?.time01 ?? null }),
+      to: Object.freeze({ day: deps.calendar.day, time01: deps.calendar.time01 }),
+      participants: Object.freeze(participants),
+    });
+    lastCompletion = record;
+    restoreLocalSleeper(record);
+    for (const listener of Array.from(completionListeners)) {
+      try { listener(record); } catch (error) { debugLog(`passage listener failed: ${error?.message || error}`, 'warn'); }
+    }
+    window.dispatchEvent(new CustomEvent('hobunji-time-passage', { detail: record }));
+    return record;
+  }
+
+  function onPassageComplete(listener) {
+    if (typeof listener !== 'function') return () => {};
+    completionListeners.add(listener);
+    return () => completionListeners.delete(listener);
+  }
+
   // Co-op: Wait/Sleep only advances time once every player is resting (js/time-consensus.js).
   // Confirming registers this player's vote and closes the menu; the passage runs when the vote
   // completes (as the winning skip) or is superseded by a longer skip from another player.
@@ -802,8 +905,8 @@
     const me = window.PlayerSocialPoses?.getPlayerEntity?.();
     if (tc?.shouldGate() && me && _timePassageKind && _timePassageUi && !_passageRunning) {
       const kind = _timePassageKind, hours = _selectedPassageHours;
-      const bedToken = kind === 'sleep' ? window[BED_SLEEP_TOKEN] : null; // Capture provenance with this particular queued vote.
-      const result = tc.requestRest(me, { kind, source: 'menu', minutes: hours * 60, run: () => { void runQueuedTimePassage(kind, hours, bedToken); } });
+      const context = captureParticipantContext(kind); // Frozen with THIS vote: it survives the queue, and comes back in resolution.participants even if another player's longer skip wins.
+      const result = tc.requestRest(me, { kind, source: 'menu', minutes: hours * 60, context, run: resolution => { void runQueuedTimePassage(context, hours, resolution); } });
       if (result.state === 'waiting') (window.Combat?.deps?.showToast || window.showToast)?.(`💤 ${kind === 'sleep' ? 'Sleeping' : 'Resting'} — waiting for the others…`, true);
       if (!_passageRunning) closeTimePassageMenu(); // A winning vote already started the passage; do not cancel it.
       return;
@@ -812,20 +915,21 @@
   }
 
   // The consensus decided this player's passage is the one that happens. The menu may have been closed while waiting.
-  async function runQueuedTimePassage(kind, hours, bedToken = null) {
+  async function runQueuedTimePassage(context, hours, resolution = null) {
     if (_passageRunning) return;
-    window[BED_SLEEP_TOKEN] = bedToken;
+    const kind = context?.kind === 'sleep' ? 'sleep' : 'wait';
     if (_timePassageKind !== kind || !_timePassageUi?.backdrop?.classList?.contains('open')) {
-      if (!openTimePassage(kind)) { window[BED_SLEEP_TOKEN] = null; return; }
+      if (!openTimePassage(kind, { bed: context?.bed })) return;
     }
     setSelectedPassageHours(hours);
-    return runTimePassage();
+    return runTimePassage({ context, resolution });
   }
 
-  async function runTimePassage() {
+  async function runTimePassage(options = {}) {
     if (!beginTimePassageRun()) return;
     const kind = _timePassageKind; // Captured because the shared modal state is cleared after transition completion.
     const hours = _selectedPassageHours; // Captured so the selected duration cannot change during the iris transition.
+    const context = options.context || captureParticipantContext(kind); // Where, in what bed or seat and as whom this passage is being taken; fixed now, not re-read when it ends.
     _timePassageUi.confirm.disabled = true;
     _timePassageUi.backdrop.classList.add('transitioning');
     clearInterval(_passagePreviewTimer);
@@ -834,12 +938,9 @@
       await runIrisTransition(async () => {
         const from = { day: deps.calendar.day, time01: deps.calendar.time01 }; // Reported so completion consumers see where the passage began.
         await advanceBySelectedHours(kind, hours, remaining => renderTimePassageTick(remaining));
-        if (kind === 'sleep' && _passageElapsedHours > 0) restorePlayerAfterSleep();
         persistCalendarSnapshot();
         window.WeatherFX?.updateRainState?.();
-        window.dispatchEvent(new CustomEvent('hobunji-time-passage', {
-          detail: { kind, hours: _passageElapsedHours, requestedHours: hours, cancelled: _passageCancelled, from, day: deps.calendar.day, time01: deps.calendar.time01 },
-        }));
+        emitPassageCompletion({ kind, source: options.resolution?.winner?.source || 'menu', requestedHours: hours, actualHours: _passageElapsedHours, cancelled: _passageCancelled, from, context, resolution: options.resolution });
       });
       debugLog(`${kind} advanced ${_passageElapsedHours}h -> ${formatCalendarDateTimeFull()}`);
     } catch (error) {
@@ -892,7 +993,7 @@
   // content. Same pipeline as Wait (so crops, schedules, weather and day
   // rollovers all run), just without the modal's paced countdown.
   let _devAdvanceBusy = false;
-  async function devAdvanceHours(hours) {
+  async function devAdvanceHours(hours, options = {}) {
     if (_devAdvanceBusy) return { ok: false, error: 'A time skip is already running.' };
     if (_timePassageKind) return { ok: false, error: 'The Wait/Sleep menu is open.' };
     const total = Math.max(1, Math.min(24 * 7, Math.round(Number(hours) || 1)));
@@ -903,9 +1004,8 @@
       if (!record.applied) return { ok: false, error: `Time skip refused: ${record.reason}` };
       persistCalendarSnapshot();
       window.WeatherFX?.updateRainState?.();
-      window.dispatchEvent(new CustomEvent('hobunji-time-passage', {
-        detail: { kind: 'dev', hours: total, requestedHours: total, cancelled: false, from, day: deps.calendar.day, time01: deps.calendar.time01 },
-      }));
+      const resolution = options.resolution || null; // A co-op vote another player won: everyone who took part (with their own bed/seat) is in resolution.participants.
+      emitPassageCompletion({ kind: resolution?.winner?.kind || 'dev', source: resolution?.winner?.source || 'dev', requestedHours: total, actualHours: total, cancelled: false, from, context: null, resolution });
       debugLog(`dev companion advanced ${total}h -> ${formatCalendarDateTimeFull()}`);
       return { ok: true, hours: total, now: formatCalendarDateTimeFull() };
     } catch (error) {
@@ -1315,6 +1415,7 @@
       naturalClockScale: naturalClockScale(), devTimeSpeed,
       fullDayClock: true, representedHour: getHour(), dayRolloverHour: morningHour(), effectiveDaySeconds: TARGET_DAY_LENGTH_SECONDS, // Folded in from sky-dome.js's former snapshot patch: other modules read these.
       clock: { role: clockRole, seq: clockSeq },
+      lastCompletion: lastCompletion ? { id: lastCompletion.id, kind: lastCompletion.kind, source: lastCompletion.source, actualHours: lastCompletion.actualHours, result: lastCompletion.result, participants: lastCompletion.participants.length } : null,
       modalKind: _timePassageKind,
       selectedHours: _selectedPassageHours,
       passageRunning: _passageRunning, passageCancelled: _passageCancelled, elapsedHours: _passageElapsedHours,
@@ -1383,6 +1484,7 @@
     getRepresentedHour, // Continuous hour (24 = midnight); getHour() wraps to 0..24.
     advanceClock, tickNatural, restoreClock,
     registerClockHandlers, registerClockGate, onClockAdvance,
+    onPassageComplete, getLastPassageCompletion: () => lastCompletion, // The one Sleep/Wait/dev completion record (see "Passage completion").
     setClockAuthority, getClockAuthority, getClockDebug,
     copyTimeDebug,
     timeDebugSnapshot,

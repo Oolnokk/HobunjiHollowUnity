@@ -38,7 +38,7 @@
   }
 
   function timeSkip(kind, minutes) {
-    return { kind, source: 'dummy', minutes, run: () => { void window.CalendarSystem?.devAdvanceHours?.(Math.max(1, Math.round(minutes / 60))); } };
+    return { kind, source: 'dummy', minutes, run: resolution => { void window.CalendarSystem?.devAdvanceHours?.(Math.max(1, Math.round(minutes / 60)), { resolution }); } }; // The resolution names everyone who took part, so a sleeper whose own skip lost is still credited.
   }
 
   function spawn(opts = {}) {

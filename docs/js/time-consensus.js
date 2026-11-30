@@ -20,7 +20,10 @@
   // shouldGate() and keep their original immediate code path.
   //
   // A skip is a descriptor supplied by whoever requested it:
-  //   { kind, source, minutes, run(resolution), onResolved(resolution), onRevived(by) }
+  //   { kind, source, minutes, context, run(resolution), onResolved(resolution), onRevived(by) }
+  // `context` is whatever the requester captured when they lay down (their bed, seat, location, character): it is kept
+  // immutable with their vote and handed back in resolution.participants, so the player whose skip LOST still gets
+  // credited with their own context when someone else's longer skip is the one that happens.
   // `minutes` only ranks skips against each other. Only the WINNER's run() is
   // called (it applies the global time change); every participant's onResolved()
   // is called afterwards for that player's own side effects (travel, healing).
@@ -83,7 +86,7 @@
     const resolution = {
       reason, seq: ++seq,
       winner: { id: registry()?.idOf(winner.player) || null, kind: winner.desc.kind, source: winner.desc.source || null, minutes: lengthOf(winner.desc) },
-      participants: queued.map(q => ({ id: registry()?.idOf(q.player) || null, type: q.type, kind: q.desc.kind, minutes: lengthOf(q.desc) })),
+      participants: queued.map(q => ({ id: registry()?.idOf(q.player) || null, type: q.type, kind: q.desc.kind, source: q.desc.source || null, minutes: lengthOf(q.desc), context: q.desc.context ?? null })),
     };
     const wasKnockedOut = queued.filter(q => q.type === 'knockout');
     entries.clear();

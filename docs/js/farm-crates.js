@@ -168,7 +168,7 @@
     const life = lifecycleCfg();
     window.addEventListener(life.timePassageEvent, event => {
       const kind = event?.detail?.kind;
-      if (!life.resolveOnTimePassageKinds.includes(kind)) return;
+      if (!life.resolveOnTimePassageKinds.includes(kind) || !(Number(event.detail.actualHours) > 0)) return; // A passage cancelled before its first hour moved nothing, so it settles nothing.
       captureMidnightCutoff();
       settlePendingShippingSale(kind);
     });

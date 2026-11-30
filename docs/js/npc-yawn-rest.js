@@ -580,7 +580,9 @@
     description: 'NPC rested timers, five-second poses, untrimmed intensity-5 breath at 0.350x tempo and daily Koma drink',
   });
   window.addEventListener?.('hobunji-time-passage', event => {
-    if (event?.detail?.kind === 'sleep' && Number(event.detail.hours) > 0) playerWakePending = true; // Only actual completed player Sleep, never Wait or dev time skips.
+    const detail = event?.detail; // The passage completion record: this player's own participant entry says whether THEY slept, for real hours.
+    const me = Array.isArray(detail?.participants) ? detail.participants.find(participant => participant.local) : null;
+    if (me?.kind === 'sleep' && Number(detail.actualHours) > 0) playerWakePending = true; // Only an actual Sleep this player took, never a zero-hour cancel, a Wait or a dev time skip.
   });
   window.addEventListener?.('beforeunload', flush);
   window.NpcYawnRest = Object.freeze({

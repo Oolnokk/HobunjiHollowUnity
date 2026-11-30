@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { completion, participant, FARMHOUSE_BED, SEAT } = require('./lib/passage-completion'); // The record CalendarSystem emits for a finished passage.
 
 async function main() {
   const expectedYawnBreathUrl = 'assets/audio/sfx/combat/sfx_heavybreath_intensity5.m4a'; // Shared test source for configured, hardcoded, and player yawn fallback playback.
@@ -278,12 +279,21 @@ async function main() {
   assert.equal(toasts.length, 0, 'no NPC toast even when an interrupted ceremony is successfully retried');
 
   const sleepEvent = listeners['hobunji-time-passage'];
+  // A finished passage as the local player took it: their own participant entry says whether they slept (in a bed) or waited (seated).
+  const passage = (kind, hours, extra = {}) => ({ detail: completion({ kind, actualHours: hours, result: hours > 0 ? 'completed' : 'cancelled',
+    participants: [participant({ kind, bed: kind === 'sleep' ? FARMHOUSE_BED : null, seat: kind === 'wait' ? SEAT : null })], ...extra }) });
   assert.equal(typeof sleepEvent, 'function', 'the system must listen for actual player sleep completion');
-  sleepEvent({ detail: { kind: 'wait', hours: 8 } });
+  sleepEvent(passage('wait', 8));
   hour = 41; ms = 39000; frame({ timestamp: ms });
   assert.equal(runtime.debugSnapshot().playerWakePending, false, 'waiting does not make the player yawn');
+  sleepEvent(passage('sleep', 0)); // A sleep cancelled before its first hour: nothing elapsed, so no waking yawn.
+  assert.equal(runtime.debugSnapshot().playerWakePending, false, 'a zero-hour cancelled sleep never makes the player yawn');
+  sleepEvent({ detail: completion({ participants: [participant({ local: false })] }) }); // Someone else's sleep.
+  assert.equal(runtime.debugSnapshot().playerWakePending, false, 'a sleep this player did not take part in never makes them yawn');
+  sleepEvent({ detail: completion({ kind: 'dev', actualHours: 8, participants: [] }) });
+  assert.equal(runtime.debugSnapshot().playerWakePending, false, 'a developer time skip never makes the player yawn');
 
-  sleepEvent({ detail: { kind: 'sleep', hours: 8 } });
+  sleepEvent(passage('sleep', 8));
   hour = 42; ms = 40000; frame({ timestamp: ms });
   assert.equal(runtime.debugSnapshot().lastYawn.reason, 'player waking');
   assert.equal(ceremonies, 4, 'Mao-ao players never chew ceremonial Koma');
@@ -302,7 +312,7 @@ async function main() {
 
   for (const species of ['tletingan', 'nuhongan', 'longoran']) {
     window.__hobunjiPlayerProfile.appearance.speciesId = species; // Simulates each playable subspecies in turn without rebuilding the harness.
-    sleepEvent({ detail: { kind: 'sleep', hours: 8 } });
+    sleepEvent(passage('sleep', 8));
     hour += 25; ms += 6500; frame({ timestamp: ms });
     assert.equal(toasts.length, ['tletingan', 'nuhongan', 'longoran'].indexOf(species) + 1, 'each eligible player subspecies receives exactly its own successful-chew toast');
     assert.equal(toasts.at(-1), 'You chew your daily koma leaves so that you may run and jump as the outlanders do.');
@@ -310,12 +320,12 @@ async function main() {
     ms += 5100; frame({ timestamp: ms });
   }
   window.__hobunjiPlayerProfile.appearance.speciesId = 'slagothim';
-  sleepEvent({ detail: { kind: 'sleep', hours: 8 } });
+  sleepEvent(passage('sleep', 8));
   hour += 25; ms += 6500; frame({ timestamp: ms });
   assert.equal(toasts.length, 3, 'generic Slagothim are not an eligible player subspecies');
   ms += 5100; frame({ timestamp: ms });
   window.__hobunjiPlayerProfile.appearance.speciesId = 'tletingan';
-  sleepEvent({ detail: { kind: 'sleep', hours: 8 } }); // CalendarSystem is the sole waking event owner.
+  sleepEvent(passage('sleep', 8)); // CalendarSystem is the sole waking event owner.
   hour += 25; ms += 6500; frame({ timestamp: ms });
   assert.ok(runtime.debugSnapshot().active.some(entry => entry.npcId === '__player_daily_koma__'),
     'Sleep passage wake animates the player even when other NPCs also yawn in the same frame');

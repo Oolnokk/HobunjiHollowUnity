@@ -30,6 +30,7 @@
   let doorstepRegistered = false;
   let frameRegistered = false;
   let uiOverlay = null;
+  let lastDreamCompletionId = 0; // Highest passage completion already considered: one passage can open a dream or a birth at most once.
   let pendingBabyPromptScheduled = false; // Prevents the lifecycle tick from racing an already queued birth/naming overlay.
   let registeredSocialGraph = null; // Previously linked social graph, used to detect world changes.
   const DEFAULT_CHILD_FRIENDS = Object.freeze(['gantami_ginju']); // Stable fallback for the family friendship graph.
@@ -319,14 +320,20 @@
   }
 
   // ── Births (first farmhouse sleep after the one-month pregnancy) ──────
+  // Driven by the passage completion record (CalendarSystem "Passage completion"): the sleeper's OWN participant entry says
+  // which bed they slept in and for how many hours actually elapsed, so a sleep cancelled before its first hour, a seated
+  // Wait, or a sleep anywhere but a farmhouse bed can never deliver a baby or open the adoption dream.
   function onTimePassage(event) {
-    resetCarryRapport(); // Sleep/wait/blackout must not award passive care for skipped time.
     const detail = event?.detail || {};
-    if (detail.kind !== 'sleep') return;
+    if (Number(detail.actualHours) > 0) resetCarryRapport(); // Skipped time must not award passive care; a passage that skipped nothing resets nothing.
+    const me = Array.isArray(detail.participants) ? detail.participants.find(participant => participant.local) : null;
+    if (!me || me.kind !== 'sleep' || !(Number(detail.actualHours) > 0)) return;
+    if (Number.isFinite(detail.id)) { if (detail.id <= lastDreamCompletionId) return; lastDreamCompletionId = detail.id; }
+    const day = Number(detail.to?.day); // The day the sleeper woke on: the due date is judged against it, not against whenever this handler happens to run.
     const p = fam.pregnancy;
-    if (!p || p.born || H.rawDay() < p.dueRawDay) return;
-    if (p.kind === 'adoption' && H.rawDay() < num(p.nextDreamRawDay, p.dueRawDay)) return; // Save-compatible deferred dream.
-    if (deps().getCurrentArea?.() !== 'interior') return; // Only sleeping in your own farmhouse bed counts.
+    if (!p || p.born || !Number.isFinite(day) || day < p.dueRawDay) return;
+    if (p.kind === 'adoption' && day < num(p.nextDreamRawDay, p.dueRawDay)) return; // Save-compatible deferred dream.
+    if (me.bed?.areaId !== 'interior') return; // Only sleeping in your own farmhouse bed counts (the bed the sleeper used, not where they happen to stand afterwards).
     if (!p.announced) p.announced = true;
     const spouseName = H.npcName(p.spouseId);
     if (p.kind === 'adoption') {
