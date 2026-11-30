@@ -421,6 +421,105 @@
     return result;
   }
 
+  // Credit and sensing ranks live in the same character gear transaction as surrendered weapons.
+  const STONE_TRADITIONS = Object.freeze(['tothal', 'hronal', 'kanthic']); // One independent upgrade track per ruin tradition.
+  const STONE_MAX_RANK = 5; // Caps the radius at 31.5 tiles.
+  function delverCredit() {
+    const value = Number(gear()?.delverCredit);
+    return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  }
+  function stoneRank(theme) {
+    if (!STONE_TRADITIONS.includes(theme)) return 0;
+    const rank = Number(gear()?.delverStoneRanks?.[theme]);
+    return Number.isInteger(rank) && rank > 0 ? Math.min(rank, STONE_MAX_RANK) : 0;
+  }
+  function stoneRadius(theme) {
+    const rank = stoneRank(theme); // Nine tiles is the companion's existing dig-spot perception radius.
+    return rank ? 9 * (1.5 + (rank - 1) * .5) : 0;
+  }
+  function upgradeStone(theme) {
+    if (!window.DelversGuild?.hasStone?.() || !STONE_TRADITIONS.includes(theme)) return {ok:false,reason:'license-or-tradition'};
+    const g = gear(), rank = stoneRank(theme), price = rank + 1;
+    if (!g || rank >= STONE_MAX_RANK || delverCredit() < price) return {ok:false,reason:'rank-or-credit'};
+    const result = window.GearMemberTransaction?.run?.({mutate(){
+      g.delverCredit = delverCredit() - price;
+      g.delverStoneRanks = {...g.delverStoneRanks, [theme]:rank + 1};
+      return {ok:true,rank:rank+1,price};
+    }}) || {ok:false,reason:'unavailable'};
+    if (result.ok) afterEnchant(`Delver's Stone: ${theme} sensing now reaches ${stoneRadius(theme)} tiles.`);
+    return result;
+  }
+  function creditCandidates() {
+    const g = gear(); // Only canonical loot provenance is accepted; ordinary player-enchanted gear is never eligible.
+    const found = [];
+    for (const relic of boundRelicsInInventory()) {
+      if (enchantmentCount(relic.enchantments) && (relic.origin !== 'Fey' || feyServiceUnlocked()))
+        found.push({key:relic.key,label:'Bound '+SHAPES[relic.shape].label,bound:true});
+    }
+    for (const {boundKey,record} of window.BanditCaptainArmaments?.boundWeaponsInInventory?.() || []) {
+      if (enchantmentCount(record.enchantments) && (record.origin !== 'Fey' || feyServiceUnlocked()))
+        found.push({key:boundKey,label:window.BanditCaptainArmaments.boundLabel(record),bound:true});
+    }
+    for (const key of ownedWeaponKeys()) {
+      const provenance = g?.harlyaoRelics?.[key] || g?.captainModularWeapons?.[key] || g?.hachutuRelics?.[key];
+      if (!provenance || (provenance.origin === 'Fey' && !feyServiceUnlocked()) || g?.delverPlayerEnchanted?.[key]) continue;
+      const current = g?.weaponEnchantments?.[key];
+      if (!enchantmentCount(current)) continue;
+      const original = provenance.originalEnchantments;
+      if (original && ((current.base || []).some(id=>!original.base?.includes(id)) ||
+          Object.entries(current.flourishes || {}).some(([slot,id])=>original.flourishes?.[slot]!==id))) continue;
+      // Stowing through Gear clears every equipment assignment before permanent surrender.
+      found.push({key,label:deps.TOOL_ITEM_DEFS[key].label,bound:false,stowed:g.archivedTools?.[key]===true});
+    }
+    return found;
+  }
+  function surrenderForCredit(key) {
+    if (!window.DelversGuild?.hasStone?.()) return {ok:false,reason:'license'};
+    const g = gear(), candidate = creditCandidates().find(item=>item.key===key);
+    if (!g || !candidate || (!candidate.bound && !candidate.stowed)) return {ok:false,reason:'not-eligible'};
+    if (delverCredit() >= Number.MAX_SAFE_INTEGER) return {ok:false,reason:'credit-limit'};
+    const result = window.GearMemberTransaction?.run?.({inventoryKeys:candidate.bound?[key]:[],mutate(){
+      if (candidate.bound) {
+        if (deps.inventory[key] !== 1) return {ok:false,reason:'not-owned'};
+        delete deps.inventory[key];
+      } else {
+        if (!g.tools?.[key] || g.archivedTools?.[key]!==true) return {ok:false,reason:'not-owned'};
+        for (const field of ['tools','archivedTools','toolMastery','toolPlating','weaponEnchantments','weaponEnchantmentVisuals','harlyaoRelics','captainModularWeapons','hachutuRelics','delverPlayerEnchanted']) delete g[field]?.[key];
+      }
+      g.delverCredit = delverCredit() + 1; // A fixed award cannot be inflated by adding enchantments or formulas.
+      return {ok:true,credit:1};
+    }}) || {ok:false,reason:'unavailable'};
+    if (result.ok) {
+      deps.buildInventoryGrid?.();
+      deps.buildEquipmentSlots?.();
+      afterEnchant('Weapon surrendered permanently. +1 Delver’s Credit.');
+    }
+    return result;
+  }
+  function markPlayerEnchanted(g,key) {
+    if (g?.harlyaoRelics?.[key] || g?.captainModularWeapons?.[key] || g?.hachutuRelics?.[key]) {
+      g.delverPlayerEnchanted ||= {}; // Persistent disqualification survives stripping or replacing the enchantment.
+      g.delverPlayerEnchanted[key] = true;
+    }
+  }
+  function renderDelverCredit(list) {
+    list.appendChild(heading("Delver's Credit & Stone"));
+    if (!window.DelversGuild?.hasStone?.()) {list.appendChild(note("Join the Guild and obtain your Delver's Stone first."));return;}
+    list.appendChild(note(`${delverCredit()} Delver’s Credit · Surrender looted enchanted weapons permanently for 1 credit each. Stow equipped relics in Gear first.`));
+    for (const theme of STONE_TRADITIONS) {
+      const rank=stoneRank(theme),price=rank+1;
+      list.appendChild(row('🔴',theme[0].toUpperCase()+theme.slice(1),
+        rank ? `Rank ${rank}/${STONE_MAX_RANK} · ${stoneRadius(theme)} tiles` : 'Not attuned · unlock at 13.5 tiles',
+        [button(rank===STONE_MAX_RANK?'Maximum range':`${rank?'Extend range':'Unlock sensing'} (${price} credit)`,
+          ()=>upgradeStone(theme),rank===STONE_MAX_RANK||delverCredit()<price)]));
+    }
+    const candidates=creditCandidates(); // Compute eligibility only when opening or refreshing the service panel.
+    if (!candidates.length) list.appendChild(note('No eligible looted enchanted weapons.'));
+    for (const candidate of candidates) list.appendChild(row('🗡️',esc(candidate.label),
+      candidate.bound?'Bound loot · surrender instead of unbinding':candidate.stowed?'Stowed relic':'Stow in Gear before surrendering',
+      [button('Surrender permanently (+1 credit)',()=>surrenderForCredit(candidate.key),!candidate.bound&&!candidate.stowed)]));
+  }
+
   function ownedWeaponKeys() {
     const g = gear();
     return Object.keys(g?.tools || {}).filter(key => g.tools[key] && deps?.TOOL_ITEM_DEFS?.[key]?.slots?.includes('weapon'));
@@ -445,8 +544,9 @@
     const result = window.GearMemberTransaction?.run?.({
       mutate: () => {
         if (!spendGold(price)) return { ok: false, reason: 'gold', price };
-        return es.equipBase(weaponKey, index, id, { deferSave: true, level })
-          ? { ok: true, price } : { ok: false, reason: 'enchant' };
+        if (!es.equipBase(weaponKey, index, id, { deferSave: true, level })) return {ok:false,reason:'enchant'};
+        markPlayerEnchanted(gear(),weaponKey);
+        return {ok:true,price};
       },
     }) || { ok: false, reason: 'unavailable' };
     if (result.ok) afterEnchant(`Garanki ${isFeyEnchantment(id) ? 'pretends to enchant' : 'enchants'} the weapon with ${es.DEFINITIONS[id].displayName}.`);
@@ -466,8 +566,9 @@
     const result = window.GearMemberTransaction?.run?.({
       mutate: () => {
         if (!spendGold(price)) return { ok: false, reason: 'gold', price };
-        return es.setFlourish(weaponKey, slotId, id, { deferSave: true, level })
-          ? { ok: true, price } : { ok: false, reason: 'enchant' };
+        if (!es.setFlourish(weaponKey, slotId, id, { deferSave: true, level })) return {ok:false,reason:'enchant'};
+        markPlayerEnchanted(gear(),weaponKey);
+        return {ok:true,price};
       },
     }) || { ok: false, reason: 'unavailable' };
     if (result.ok) afterEnchant(`Garanki ${isFeyEnchantment(id) ? 'pretends to bind' : 'binds'} a ${es.DEFINITIONS[id].displayName} Flourish to ${slotId.toUpperCase()}.`);
@@ -590,6 +691,7 @@
 
     window.TownMagicCheckpoint?.renderCustody?.(list, { heading, note, row, button, esc }); // Confiscated items stay visible first on small screens; Garanki owns the legal registration UI.
     window.ArtifactCollection?.render?.(list, { heading, note, row, button });
+    renderDelverCredit(list);
     // Captain registration uses Garanki's existing licensed services without requiring artifact donations.
     const captains = window.BanditCaptainArmaments;
     const captainWeapons = captains?.boundWeaponsInInventory?.() || [];
@@ -711,7 +813,8 @@
       bound: boundRelicsInInventory().map(entry => ({ key: entry.key, shape: entry.shape, origin: entry.origin, enchantments: entry.enchantments, price: unbindPrice(entry.enchantments, entry.origin) })),
       boundCaptains: window.BanditCaptainArmaments?.boundWeaponsInInventory?.() || [], // Mobile diagnostics include pending registrations.
       unbound: Object.keys(gear()?.harlyaoRelics || {}),
-      latestChange: 'Enchanting previews show ranked amounts and projected Immundanity before spending gold; applied amounts appear in Loadout.',
+      latestChange: 'Garanki exchanges looted enchanted weapons for Delver’s Credit and upgrades individual Stone traditions.',
+      delverCredit:delverCredit(),stoneRanks:Object.fromEntries(STONE_TRADITIONS.map(t=>[t,stoneRank(t)])),creditCandidates:creditCandidates(),
       unlocks: ES()?.unlockedOptions?.() || null,
       formulas: Object.fromEntries(Object.keys(ES()?.DEFINITIONS||{}).map(id=>[id,ES()?.formulaIds?.(id)||[]])), // Mobile research diagnostics.
       collection: window.ArtifactCollection?.debugSnapshot?.() || null,
@@ -754,6 +857,7 @@
     applyFlourish,
     clearSlot,
     ownedWeaponKeys,
+    delverCredit,stoneRank,stoneRadius,upgradeStone,creditCandidates,surrenderForCredit,
     debugSnapshot,
   });
 })();

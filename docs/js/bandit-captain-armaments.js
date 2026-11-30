@@ -384,7 +384,7 @@
       g.tools ||= {}; g.toolMastery ||= {}; g.captainModularWeapons ||= {};
       g.weaponEnchantments ||= {}; g.weaponEnchantmentVisuals ||= {};
       const { shaft, head, metal, uid, stars, donors, origin } = record;
-      g.captainModularWeapons[record.key] = { shaft, head, metal, uid, stars, donors, origin };
+      g.captainModularWeapons[record.key] = { shaft, head, metal, uid, stars, donors, origin, originalEnchantments:record.enchantments }; // Retain the loot provenance for Guild surrender.
       g.tools[record.key] = true;
       g.toolMastery[record.key] = { xp: 0 };
       g.weaponEnchantments[record.key] = { base:[...record.enchantments.base], flourishes:{...record.enchantments.flourishes} }; // Research identity is consumed at registration, not an applied rank.

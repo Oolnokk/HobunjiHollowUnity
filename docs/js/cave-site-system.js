@@ -2643,9 +2643,40 @@
     const activePuzzle=puzzleChallengesByMapId.get(mapId)?.challenge;
     if(activePuzzle){activePuzzle.tick(elapsed);activePuzzle.animate?.(elapsed);} // 100 BPM sixteenth-note windows need the unthrottled gameplay clock.
   }
+  function stoneRuinTargets(area) {
+    const themes = (window.DevRandomRuinConfig?.get?.('sanctum.boss.types',['tothal','hronal','kanthic']) || []).filter(t=>['tothal','hronal','kanthic'].includes(t));
+    if (!themes.length) themes.push('tothal','hronal','kanthic'); // Mirror the generator's stable requested-seed selection.
+    const result=[];
+    const add=(profile,plan,x,z,kind)=>{
+      if (profile.contents!==TYPES.RUIN_ENTRANCE || (plan && !plan.ruinEntrance)) return;
+      const seed=plan?.ruinEntrance?.seed ?? hashSeed(`${profile.signature}:ruin`);
+      if (stateFor(profile).ruinCompleted || window.RuinSites?.isCaveRuinCompleted?.(profile.signature,seed)) return;
+      if (!Number.isFinite(x)||!Number.isFinite(z)) return;
+      result.push({id:profile.mapId,theme:themes[(seed>>>0)%themes.length],x,z,kind});
+    };
+    const interior=plansByMapId.get(String(area));
+    if (interior?.ruinEntrance) {
+      const door=interior.ruinEntrance,profile=sitesByMapId.get(String(area));
+      if (profile) add(profile,interior,door.col+.5,door.row+.5,'cave ruin');
+      return result;
+    }
+    const layout=zoneLayout(area); // Do not generate cave geometry merely to sense a distant entrance.
+    if (!layout) return result;
+    zoneSites(area);
+    for (const den of layout.caveAnchors || layout.dens || []) {
+      if (den.collapsed) continue;
+      const profile=den.caveSite || sitesByMapId.get(caveMapId(area,den.id));
+      if (!profile || profile.contents!==TYPES.RUIN_ENTRANCE) continue;
+      const plan=plansByMapId.get(profile.mapId);
+      add(profile,plan,Number(den.x)+.5,Number(den.y)+.5,plan?'cave ruin':'possible cave ruin');
+    }
+    return result;
+  }
+
   function updateCurrentCaveRuntime(dt = 0) {
     const elapsed=Math.max(0,Number(dt)||0);
     caveClock += elapsed;
+    window.RuinSites?.updateStoneSensing?.(elapsed,wildlifeDeps?.getCurrentArea?.(),wildlifeDeps?.player); // Own one throttled scan even without an animal companion.
     tickPuzzleRuntime(elapsed); // Legacy wildlife wrapper owns cave ecology; the puzzle clock can also run independently when AI is disabled.
     const mapId=String(wildlifeDeps?.getCurrentArea?.() || '');
     const coffinPlan=plansByMapId.get(mapId),coffinProfile=coffinPlan?.coffins?.length&&sitesByMapId.get(mapId);
@@ -2827,7 +2858,7 @@
     applyWorkspaceProfiles,
     registerOutdoorPuzzleSites,
     exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
-    sitesForZone,
+    sitesForZone,stoneRuinTargets,
     hideoutSitesForZone, recordHideoutDeath, saveHideoutState: () => persistState(true),
     invalidateHideoutPopulation: mapId => banditPopulatedMaps.delete(mapId), // Existing zone-cache eviction seam.
     outdoorPuzzleSitesForZone: zoneId => clone(outdoorPuzzleSitesByZone.get(String(zoneId || '')) || []), // Public, read-only generated cliff-door positions for terrain-grounded quests.

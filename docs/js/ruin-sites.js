@@ -736,6 +736,63 @@
     }
   }
 
+  let stoneSenseTimer = 0; // Existing cave/wilderness interval drives sensing; no scene traversal or frame-rate scan.
+  let lastStoneSignal = ''; // Suppress duplicate alerts until the target or area changes.
+  let stoneReminder = 0; // Refresh the directional cue at most once every eight seconds.
+  function stoneTargets(area) {
+    const targets = [];
+    const themes = ['tothal','hronal','kanthic']; // Same seed-to-tradition mapping used by enterSite.
+    const themeFor = id => themes[seedFor(id)%themes.length];
+    if (deps?._zoneLayouts?.has?.(area) || sitesByZone.has(area)) {
+      const saved = state();
+      for (const site of sitesByZone.get(area) || []) {
+        if (!saved.entrances[site.id]?.spent) targets.push({id:site.id,theme:themeFor(site.id),x:site.door.x,z:site.door.z,kind:'sealed ruin'});
+      }
+      for (const [id,hole] of Object.entries(saved.holes || {})) {
+        if (hole.zoneId===area && hole.state==='open' && !hole.story && !hole.authoredTheme)
+          targets.push({id,theme:themeFor(id),x:hole.col+.5,z:hole.row+.5,kind:'ruin burrow'});
+      }
+      for (const record of authoredBuriedSites(area)) {
+        targets.push({id:record.siteId,theme:record.theme,x:record.col+.5,z:record.row+.5,kind:record.dug?'ruin burrow':'buried ruin'});
+      }
+      for (const placement of deps?._zoneTreasurePersist?.get?.(area)?.placements || []) {
+        if (!placement.ruinHole || placement.found) continue;
+        const id=holeId(area,placement.col,placement.row);
+        if (!saved.holes[id]) targets.push({id,theme:themeFor(id),x:placement.col+.5,z:placement.row+.5,kind:'buried ruin'});
+      }
+    }
+    return targets.concat(window.CaveSiteSystem?.stoneRuinTargets?.(area) || []);
+  }
+  function updateStoneSensing(dt,area,player) {
+    stoneSenseTimer -= Math.max(0,Number(dt)||0);
+    if (stoneSenseTimer>0) return;
+    stoneSenseTimer=1;
+    stoneReminder=Math.max(0,stoneReminder-1);
+    const service=window.HarlyaoRelics; // Character progression is shared with Garanki's upgrade panel.
+    const radii=Object.fromEntries(['tothal','hronal','kanthic'].map(theme=>[theme,service?.stoneRadius?.(theme)||0]));
+    if (!player || !Object.values(radii).some(Boolean) || !window.DelversGuild?.hasStone?.()) {
+      lastStoneSignal='';debug.stoneSense=null;return;
+    }
+    const tile=Number(deps?.TILE)||32;
+    const px=player.x/tile,pz=player.y/tile;
+    let nearest=null; // Only the nearest eligible signal owns the alert.
+    for (const target of stoneTargets(String(area))) {
+      const radius=radii[target.theme];
+      if (!radius) continue;
+      const dx=target.x-px,dz=target.z-pz,dist2=dx*dx+dz*dz;
+      if (!Number.isFinite(dist2)||dist2>radius*radius||(nearest&&dist2>=nearest.dist2)) continue;
+      nearest={...target,dx,dz,dist2};
+    }
+    debug.stoneSense=nearest?{...nearest,distance:Math.sqrt(nearest.dist2)}:null;
+    if (!nearest) {lastStoneSignal='';return;}
+    const key=String(area)+'|'+nearest.id+'|'+nearest.theme;
+    if (key===lastStoneSignal && stoneReminder>0) return;
+    lastStoneSignal=key;stoneReminder=8;
+    const directions=['east','southeast','south','southwest','west','northwest','north','northeast'];
+    const direction=nearest.dist2<1?'here':directions[(Math.round(Math.atan2(nearest.dz,nearest.dx)/(Math.PI/4))+8)%8];
+    deps?.showToast?.(`Delver’s Stone: ${nearest.theme} resonance ${direction} (${nearest.kind}).`,true,true);
+  }
+
   function syncMapMarkers() {
     const layouts = deps?._zoneLayouts;
     if (!layouts) return;
@@ -1134,7 +1191,7 @@
   window.RuinSites = Object.freeze({
     init, registerWorkspace, sourceCensus, expandLocaleDefs, buildZoneMeshes, objectAt, completeActiveRuin, onRuinLeft, relocatedReturnAnchor,
     openHole, holeAt, treasureHoleChance, syncMapMarkers, installRangedHook, trackNearby,
-    authoredBuriedSites,authoredDigSpots,authoredDigCheck,
+    authoredBuriedSites,authoredDigSpots,authoredDigCheck,updateStoneSensing,stoneTargets,
     storyVaultSite, storyVaultDigCheck, refreshStoryVault,
     activeRuinProgress,saveActiveRuinProgress,isActiveRuinChestOpened,markActiveRuinChestOpened,enterCaveRuin,isCaveRuinCompleted,
     isActiveRuinBossDefeated,markActiveRuinBossDefeated, // World-scoped boss outcome survives re-entry until the site expires.
