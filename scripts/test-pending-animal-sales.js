@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { completion } = require('./lib/passage-completion'); // The record CalendarSystem emits for a finished passage.
 const vm = require('node:vm');
 
 const pendingSource = fs.readFileSync('docs/js/pending-animal-sales.js', 'utf8');
@@ -37,6 +38,7 @@ function harness({ animals = [original, second], day = 15, gold = 20 } = {}) {
   let currentDay = day; // Drives the same calendar cutoff consumed by FarmCrates.
   let area = 'farm'; // Drives the real farm/away collection transition.
   let pulse = null; // Captured from FarmCrates' existing 500-ms interval.
+  const listeners = {}; // Window listeners FarmCrates registered (the passage completion).
   let walletSaves = 0; // Distinguishes a failed pre-save from a completed settlement.
   let visualRemovals = []; // Tracks FarmPanel mesh disposal after atomic commit.
   let farmRenders = 0; // Tracks roster re-render after a real collection.
@@ -65,7 +67,7 @@ function harness({ animals = [original, second], day = 15, gold = 20 } = {}) {
       render() { farmRenders++; },
     },
     LivestockNursery: { rerollSwarm() {} },
-    addEventListener() {},
+    addEventListener(type, handler) { listeners[type] = handler; }, // FarmCrates' passage lifecycle hook.
     setInterval(callback) { pulse = callback; return 1; },
   };
   win.window = win;
@@ -108,6 +110,7 @@ function harness({ animals = [original, second], day = 15, gold = 20 } = {}) {
     changeDay(value) { currentDay = value; },
     changeArea(value) { area = value; },
     tick() { assert.equal(typeof pulse, 'function'); pulse(); },
+    passage(detail) { assert.equal(typeof listeners['hobunji-time-passage'], 'function'); listeners['hobunji-time-passage']({ detail }); },
   };
 }
 
@@ -239,5 +242,19 @@ assert.match(bridgeSource, /barn-incubator\.js\?v=[A-Za-z0-9_-]+/);
 assert.match(loaderSource, /farm-panel-core\.js\?v=[A-Za-z0-9_-]+/);
 assert.match(shippingUiSource, /pendingAnimalSales:\s*standaloneDebugVisible/, 'animal sale diagnostics are on-demand in the mobile shipping window');
 assert.match(indexSource, /shipping-panel\.js\?v=[A-Za-z0-9_-]+/);
+
+// A passage settles midnight sales only if time really passed: one cancelled before its first hour pays out nothing.
+{
+  const p = harness();
+  assert.equal(p.win.PendingAnimalSales.queue('animal_7', 700).ok, true);
+  p.changeDay(16); // midnight has crossed; the sale is now collectable
+  const before = p.inventory.gold;
+  p.passage(completion({ actualHours: 0, requestedHours: 8, result: 'cancelled' }));
+  assert.equal(p.inventory.gold, before, 'a sleep cancelled before its first hour settles nothing');
+  p.passage(completion({ kind: 'dev', actualHours: 3 }));
+  assert.equal(p.inventory.gold, before, 'a developer skip is not a Sleep/Wait and settles nothing');
+  p.passage(completion({ actualHours: 3, requestedHours: 8, result: 'cancelled' }));
+  assert.ok(p.inventory.gold > before, 'a sleep that really elapsed (even cancelled part-way) settles the sale');
+}
 
 console.log('atomic reversible animal sales regression checks passed');

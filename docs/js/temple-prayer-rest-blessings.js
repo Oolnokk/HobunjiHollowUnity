@@ -18,7 +18,6 @@
   const WELL_RESTED_BENEFIT = Object.freeze({ label: 'Well Rested', durationHours: WELL_RESTED_DURATION_HOURS, description: WELL_RESTED_DESCRIPTION, previewDescription: WELL_RESTED_PREVIEW_DESCRIPTION }); // Bed-exclusive buff details stay with their gameplay owner.
   const ACTION_ID = 'temple_pray'; // Used by Action 3 while the player is seated in a temple pew on Anan.
   const ACTION_BUTTON_ID = 'btnAction3'; // Leaves Action 1 Stand and Action 2 Wait untouched while seated.
-  const OWNED_BED_SLEEP_PENDING_KEY = '__hobunjiOwnedBedSleepPending'; // One-shot token armed only by the player's real bed Sleep interaction.
   const DOT_AFFLICTIONS = new Set(['bleedingHealth', 'poisonedHealth', 'burningHealth', 'kindlingHealth', 'corrodedHealth']); // Narshangetic resistance applies only to Health DoT buildup, not every Damage-family affliction.
   const CHANGE_SUMMARY = 'Rested: three in-game hours without yawning after any positive Sleep or seated Wait; Well Rested: 24h bonuses only after eight hours of sleep.'; // Shown in mobile-readable diagnostics.
 
@@ -34,7 +33,8 @@
   let actionInjected = false; // Prevents repeated snapshots while the prompt sync loop is active.
   let lastPromptEligible = false; // Exposed in diagnostics to make mobile day/seat failures visible.
   let lastPrayerWeekday = null; // Exposed in diagnostics to show the calendar weekday used for prayer eligibility.
-  let lastRestSource = null; // Exposed in diagnostics to prove Well Rested came from the player-bed token.
+  let lastRestSource = null; // Exposed in diagnostics to prove Well Rested came from the participant's bed.
+  let lastRestCompletionId = 0; // Highest passage completion this player was AWARDED for (a zero-hour passage awards nothing and is not recorded): a repeated delivery of one passage cannot award twice.
   let lastError = null; // Captures nonfatal hook/storage errors for the in-game debug report.
   let resourceHooksInstalled = false; // Ensures ResourceSystem wrappers install once after late game boot.
   let cookingHookInstalled = false; // Ensures food/skill stack wrapping installs once.
@@ -461,36 +461,34 @@
     openMenu();
   }
 
-  function consumeOwnedBedSleepToken() {
-    const token = window[OWNED_BED_SLEEP_PENDING_KEY]; // Token exists only when the visible player-bed Sleep interaction was activated.
-    window[OWNED_BED_SLEEP_PENDING_KEY] = null;
-    if (!token || token.source !== 'player-bed') return false;
-    lastRestSource = token.source;
-    return true;
-  }
-
-  function previewTimePassageRest(kind, hours) {
-    const duration = Number(hours); // Only valid, positive selections can preview an earned rest buff.
+  // What a passage earns: the one rule, shared by the menu preview and the real award. Rested for any real rest (a seated Wait or
+  // any Sleep); Well Rested only for Sleep in a bed for at least eight ACTUAL hours.
+  function restBenefitFor(kind, hours, { bed = null, seat = null } = {}) {
+    const duration = Number(hours);
     if ((kind !== 'sleep' && kind !== 'wait') || !Number.isFinite(duration) || duration <= 0) return null;
-    const fromPlayerBed = kind === 'sleep' && window[OWNED_BED_SLEEP_PENDING_KEY]?.source === 'player-bed'; // Matches the actual bed-owned token check without consuming it.
-    return fromPlayerBed && duration + SLEEP_HOUR_EPSILON >= WELL_RESTED_MIN_SLEEP_HOURS ? WELL_RESTED_BENEFIT : RESTED_BENEFIT;
+    if (kind === 'wait') return seat ? RESTED_BENEFIT : null; // Seat ownership, not generic time passage, earns Rested.
+    return bed && duration + SLEEP_HOUR_EPSILON >= WELL_RESTED_MIN_SLEEP_HOURS ? WELL_RESTED_BENEFIT : RESTED_BENEFIT;
   }
 
+  // The menu preview: the bed the open passage captured. The Wait menu only opens while seated, so a preview assumes the seat;
+  // the award itself re-checks the seat captured at confirmation.
+  const PREVIEW_SEAT = Object.freeze({ preview: true });
+  function previewTimePassageRest(kind, hours, context = null) {
+    return restBenefitFor(kind, hours, { bed: context?.bed || null, seat: kind === 'wait' ? (context?.seat || PREVIEW_SEAT) : null });
+  }
+
+  // Applies the passage completion record (CalendarSystem "Passage completion") to THIS player only: their own participant
+  // entry says whether they slept or waited, in which bed or seat, and for how many hours actually elapsed.
   function onTimePassage(event) {
     const detail = event?.detail || {};
-    const kind = detail.kind;
-    if (kind !== 'sleep' && kind !== 'wait') return; // Dev-time skips never restore fatigue.
-    const sleepFromBed = kind === 'sleep' && consumeOwnedBedSleepToken(); // Only a real bed can award the stronger buff.
-    const duration = Number(detail.hours); // Uses hours actually elapsed, not the sleep selector's requested duration.
-    if (!Number.isFinite(duration) || duration <= 0) return; // Cancelled sleeps and waits grant neither buff.
-    if (kind === 'wait') {
-      const seat = window.__hobunjiFurnitureDebug?.sitState || window.__hobunjiFurnitureDebug?.sitInteraction;
-      const seated = (!!seat && seat.phase !== 'out') || window.CalendarSystem?.timeDebugSnapshot?.()?.seatedWaitReady === true; // Seat ownership, not generic time passage, earns Rested.
-      if (!seated) return;
-    }
-    lastRestSource = kind === 'wait' ? 'seated-wait' : (sleepFromBed ? 'player-bed' : 'sleep');
+    const me = Array.isArray(detail.participants) ? detail.participants.find(participant => participant.local) : null;
+    if (!me || (me.kind !== 'sleep' && me.kind !== 'wait')) return; // Not a passage this player took part in (or a dev skip).
+    const benefit = restBenefitFor(me.kind, detail.actualHours, { bed: me.bed, seat: me.seat }); // Hours actually elapsed, never the selector's request: a cancelled-before-the-first-hour passage earns nothing.
+    if (!benefit) return;
+    if (Number.isFinite(detail.id)) { if (detail.id <= lastRestCompletionId) return; lastRestCompletionId = detail.id; } // One award per passage: this id is now applied.
+    lastRestSource = me.kind === 'wait' ? 'seated-wait' : (me.bed ? 'player-bed' : 'sleep');
     grantRested();
-    if (kind === 'sleep' && sleepFromBed && duration + SLEEP_HOUR_EPSILON >= WELL_RESTED_MIN_SLEEP_HOURS) grantWellRested();
+    if (benefit === WELL_RESTED_BENEFIT) grantWellRested();
   }
 
   function installDebugHook() {
@@ -519,7 +517,7 @@
       prayer: state.prayer ? { ...state.prayer, name: PRAYERS[state.prayer.id]?.name || state.prayer.id, remainingHours: Math.max(0, state.prayer.expiresAtGameHour - currentGameHour()) } : null,
       rested: state.rested ? { ...state.rested, remainingHours: Math.max(0, state.rested.expiresAtGameHour - currentGameHour()) } : null,
       wellRested: state.wellRested ? { ...state.wellRested, remainingHours: Math.max(0, state.wellRested.expiresAtGameHour - currentGameHour()) } : null,
-      ownedBedSleepPending: !!window[OWNED_BED_SLEEP_PENDING_KEY], lastRestSource,
+      lastRestSource, lastRestCompletionId,
       hooks: { resourceHooksInstalled, cookingHookInstalled, alchemyHooksInstalled, hudProviderInstalled },
       currentBonuses: {
         healingMultiplier: activePrayer()?.healingMultiplier || 1,
@@ -570,6 +568,6 @@
     debugSnapshot,
     openMenu,
     getPrayerAction,
-    _test: Object.freeze({ choosePrayer, grantRested, grantWellRested, onTimePassage, currentGameHour, activeTemplePrayerDay, activeTempleService: activeTemplePrayerDay, seatedInTemplePew, promptEligible, expireState, strengthenPotionMultiplier, consumeOwnedBedSleepToken, sync }),
+    _test: Object.freeze({ choosePrayer, grantRested, grantWellRested, onTimePassage, currentGameHour, activeTemplePrayerDay, activeTempleService: activeTemplePrayerDay, seatedInTemplePew, promptEligible, expireState, strengthenPotionMultiplier, restBenefitFor, sync }),
   });
 })();

@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { completion, participant, FARMHOUSE_BED, SEAT } = require('./lib/passage-completion'); // The record CalendarSystem emits; each participant carries its own bed/seat.
 
 const root = path.resolve(__dirname, '..'); // All assertions evaluate the shipped scripts, not duplicate rest rules.
 const read = file => fs.readFileSync(path.join(root, file), 'utf8'); // Source loader for isolated browser VMs.
@@ -48,10 +49,13 @@ const context = {
 vm.runInNewContext(coreSource, context, { filename: 'temple-prayer-rest-blessings.js' });
 const rest = window.TemplePrayerRestBlessings;
 assert.equal(rest.version, 4);
-const send = (kind, hours, extra = {}) => {
+// Delivers a passage completion record, as CalendarSystem does. `bed` puts the local participant in a farmhouse bed; a Wait is seated
+// when the scenario says so. A dev skip has no participants at all.
+const send = (kind, hours, { bed = false, detail = null } = {}) => {
   const handler = handlers.get('hobunji-time-passage'); // Production CalendarSystem emits this event.
   assert.equal(typeof handler, 'function');
-  handler({ detail: { kind, hours, ...extra } });
+  const participants = kind === 'dev' ? [] : [participant({ kind, bed: kind === 'sleep' && bed ? FARMHOUSE_BED : null, seat: kind === 'wait' && seated ? SEAT : null })];
+  handler({ detail: detail || completion({ kind, actualHours: hours, result: hours > 0 ? 'completed' : 'cancelled', participants }) });
 };
 const entries = () => restProvider?.() || []; // Reads the game buff provider rather than hand-built test badges.
 const buff = name => entries().find(item => item.id === name); // Looks up a named effect without relying on HUD ordering.
@@ -60,14 +64,12 @@ assert.equal(rest.previewTimePassageRest('wait', 1)?.label, 'Rested', 'one-hour 
 assert.equal(rest.previewTimePassageRest('wait', 16)?.durationHours, 3, 'seated Wait always previews three hours of Rested');
 assert.match(rest.previewTimePassageRest('sleep', 1)?.description || '', /yawns/, 'short Sleep describes Rested');
 assert.equal(rest.previewTimePassageRest('sleep', 8)?.label, 'Rested', 'unowned Sleep never promises bed-exclusive Well Rested');
-window.__hobunjiOwnedBedSleepPending = { source: 'player-bed' };
-assert.equal(rest.previewTimePassageRest('sleep', 7)?.label, 'Rested', 'seven hours in bed still previews Rested');
-assert.equal(rest.previewTimePassageRest('sleep', 8)?.label, 'Well Rested', 'eight hours in bed previews Well Rested');
-assert.equal(rest.previewTimePassageRest('sleep', 16)?.durationHours, 24, 'longer sleep does not extend the Well Rested duration');
-assert.match(rest.previewTimePassageRest('sleep', 8)?.previewDescription || '', /\+8% movement speed.*\+30% stamina recovery/, 'compact preview explains actual stat bonuses');
+const inBed = { bed: FARMHOUSE_BED }; // The bed the open passage captured at initiation.
+assert.equal(rest.previewTimePassageRest('sleep', 7, inBed)?.label, 'Rested', 'seven hours in bed still previews Rested');
+assert.equal(rest.previewTimePassageRest('sleep', 8, inBed)?.label, 'Well Rested', 'eight hours in bed previews Well Rested');
+assert.equal(rest.previewTimePassageRest('sleep', 16, inBed)?.durationHours, 24, 'longer sleep does not extend the Well Rested duration');
+assert.match(rest.previewTimePassageRest('sleep', 8, inBed)?.previewDescription || '', /\+8% movement speed.*\+30% stamina recovery/, 'compact preview explains actual stat bonuses');
 assert.equal(rest.previewTimePassageRest('wait', 16)?.label, 'Rested', 'seated Wait never upgrades to Well Rested');
-assert.equal(window.__hobunjiOwnedBedSleepPending?.source, 'player-bed', 'preview must not consume the pending bed token');
-window.__hobunjiOwnedBedSleepPending = null;
 assert.equal(rest.previewTimePassageRest('sleep', 0), null, 'zero-hour sleep grants no preview');
 assert.equal(rest.previewTimePassageRest('dev', 8), null, 'dev time skip grants no rest preview');
 
@@ -103,21 +105,16 @@ send('sleep', 1);
 assert.equal(rest.isRested(), true, 'any positive amount of sleep, even without a bed-owned token, grants Rested');
 assert.equal(rest.isWellRested(), false, 'one hour is not enough for Well Rested');
 hour = 108;
-window.__hobunjiOwnedBedSleepPending = { source: 'player-bed' };
-send('sleep', 7);
-assert.equal(window.__hobunjiOwnedBedSleepPending, null, 'a real bed sleep token is consumed exactly once');
+send('sleep', 7, { bed: true });
 assert.equal(rest.isWellRested(), false, 'seven hours of bed sleep remains too short for Well Rested');
-send('sleep', 8); // This generic unowned sleep cannot exploit the previous consumed bed token.
+send('sleep', 8); // An eight-hour sleep that did not start in a bed cannot borrow the previous passage's bed.
 assert.equal(rest.isWellRested(), false, 'generic eight-hour sleep does not counterfeit a player-owned bed');
-window.__hobunjiOwnedBedSleepPending = { source: 'player-bed' };
-send('sleep', 7.999);
+send('sleep', 7.999, { bed: true });
 assert.equal(rest.isWellRested(), false, 'genuinely short sleep must not cross the eight-hour threshold');
-window.__hobunjiOwnedBedSleepPending = { source: 'player-bed' };
-send('sleep', 8 - 1e-10); // Exactly eight hours may round slightly below 8 when raw time01 crosses the dawn boundary.
+send('sleep', 8 - 1e-10, { bed: true }); // Exactly eight hours may round slightly below 8 when raw time01 crosses the dawn boundary.
 assert.equal(rest.isWellRested(), true, 'calendar floating-point error must not deprive an exact eight-hour sleeper');
 hour += .01;
-window.__hobunjiOwnedBedSleepPending = { source: 'player-bed' };
-send('sleep', 8);
+send('sleep', 8, { bed: true });
 assert.equal(rest.isWellRested(), true, 'eight completed hours from the real bed grants Well Rested');
 assert.equal(rest.isRested(), true);
 assert.equal(rest.movementSpeedMultiplier(), 1.08, 'existing Well Rested speed bonus is preserved');
@@ -147,16 +144,13 @@ assert.equal(rest.isWellRested(), false, 'Well Rested expires at exactly 24 elap
 assert.equal(rest.isRested(), false);
 assert.ok(Math.abs(window.Combat.getMovementSpeedMul() - .8) < 1e-9, 'full movement speed returns after yawning and Well Rested expire');
 
-window.__hobunjiOwnedBedSleepPending = { source: 'player-bed' };
-send('sleep', 0);
+send('sleep', 0, { bed: true });
 assert.equal(rest.isRested(), false, 'zero-hour bed sleep never grants Rested');
-assert.equal(window.__hobunjiOwnedBedSleepPending, null, 'zero-hour sleep consumes its provenance');
 send('sleep', 2);
 assert.equal(rest.isRested(), true, 'positive Sleep grants three-hour Rested');
 assert.equal(rest.isWellRested(), false);
 hour = wellRestedExpiresAt + 3.5;
-window.__hobunjiOwnedBedSleepPending = { source: 'player-bed' };
-send('sleep', 8);
+send('sleep', 8, { bed: true });
 assert.equal(rest.isWellRested(), true, 'eight-hour owned-bed Sleep grants Well Rested');
 assert.equal(rest.isRested(), true);
 
@@ -166,6 +160,28 @@ assert.equal(rest.isWellRested(), false, 'Well Rested does not leak to another s
 window.__hobunjiPlayerProfile.characterId = 'farmer-a';
 assert.equal(rest.isWellRested(), true, 'Well Rested restores from the original character save');
 assert.equal(rest.isRested(), true, 'Rested restores from the original character save');
+
+// One passage is one award, and only the local participant is credited.
+{
+  const readExpiry = () => JSON.parse(storage.get('hobunjiSaveMeta')).characters[0].templePrayerRestBlessings.wellRested?.expiresAtGameHour;
+  hour += 40; // everything from before has expired
+  const handler = handlers.get('hobunji-time-passage');
+  const passage = completion({ actualHours: 8, participants: [participant({ bed: FARMHOUSE_BED })] });
+  handler({ detail: passage });
+  const granted = readExpiry();
+  assert.ok(Number.isFinite(granted), 'the eight-hour bed passage granted Well Rested');
+  hour += 5;
+  handler({ detail: passage }); // a repeated delivery of the SAME passage
+  assert.equal(readExpiry(), granted, 'a repeated delivery of one passage does not re-grant or extend Well Rested');
+  hour += 40;
+  const someoneElse = completion({ actualHours: 8, participants: [participant({ local: false, bed: FARMHOUSE_BED }), participant({ local: false, playerId: 'player:2', kind: 'wait', bed: null, seat: SEAT })] });
+  handler({ detail: someoneElse });
+  assert.equal(rest.isRested(), false, 'a passage this player did not take part in grants them nothing');
+  const partial = completion({ requestedHours: 8, actualHours: 3, result: 'cancelled', participants: [participant({ bed: FARMHOUSE_BED })] });
+  handler({ detail: partial });
+  assert.equal(rest.isRested(), true, 'a cancelled sleep that really elapsed 3 hours is a genuine partial: Rested');
+  assert.equal(rest.isWellRested(), false, 'and is not eight hours, so not Well Rested');
+}
 
 const calendarSource = read('docs/js/calendar-system.js'); // Verifies the real calendar selector uses the new compact buff preview in the requested position.
 const hoursMarkupIndex = calendarSource.indexOf('id="timePassageHours"'); // Checks visual order of hours, benefits and slider in the actual modal markup.
@@ -180,12 +196,12 @@ function selectorFunction(name) {
   return calendarSource.slice(start, end);
 }
 const display = { hours: { textContent: '' }, benefitName: { textContent: '' }, benefitDescription: { textContent: '' }, slider: { value: '' }, confirm: { textContent: '' } }; // Minimal DOM-like nodes updated by the calendar helper without opening a real game window.
-const selectorContext = { window, _selectedPassageHours: 1, _timePassageKind: 'wait', _timePassageUi: display, MAX_PASSAGE_HOURS: 16, refreshTimePassagePreview() {} }; // The selector's real update path is exercised against the genuine rest authority.
+const selectorContext = { window, _selectedPassageHours: 1, _timePassageKind: 'wait', _timePassageUi: display, _passageContext: null, seatSnapshot: () => null, MAX_PASSAGE_HOURS: 16, refreshTimePassagePreview() {} }; // The selector's real update path is exercised against the genuine rest authority.
 vm.runInNewContext(`${selectorFunction('updateTimePassageBenefitPreview')}\n${selectorFunction('setSelectedPassageHours')}\nglobalThis.chooseHours = setSelectedPassageHours;`, selectorContext);
 selectorContext.chooseHours(16);
 assert.match(display.benefitName.textContent, /^Rested · Lasts 3 in-game hours$/, 'Wait stays Rested even at maximum hours');
 assert.equal(display.benefitDescription.textContent, rest.previewTimePassageRest('wait', 16).previewDescription, 'selector uses the authoritative compact description');
-window.__hobunjiOwnedBedSleepPending = { source: 'player-bed' };
+selectorContext._passageContext = { bed: FARMHOUSE_BED };
 selectorContext._timePassageKind = 'sleep';
 selectorContext.chooseHours(7);
 assert.match(display.benefitName.textContent, /^Rested/, 'seven bed-sleep hours still select Rested');
@@ -195,6 +211,6 @@ assert.match(display.benefitDescription.textContent, /\+8% movement speed/, 'the
 selectorContext._timePassageKind = 'wait';
 selectorContext.chooseHours(8);
 assert.match(display.benefitName.textContent, /^Rested/, 'switching back to a seat removes the full-rest preview');
-window.__hobunjiOwnedBedSleepPending = null;
+selectorContext._passageContext = null;
 
 console.log('Rested/Well Rested: time passage UI order, compact descriptions, hour selection, seated Wait, 8h bed threshold, HUD, save and movement OK');

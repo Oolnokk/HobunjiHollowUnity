@@ -3957,14 +3957,18 @@
         if (o.key === 'loom') return makeLoomInteractable(false); // Simple Loom keeps the ordinary one-pattern weaving rules.
         if (o.key === 'advancedLoom') return makeLoomInteractable(true); // Advanced Loom opts the shared panel into overpass authoring and doubled overpass costs.
         if (o.key === 'basicBed' || o.key === 'doubleBed' || o.key === 'bedroll') {
+          // The bed this Sleep action is: handed to the passage so the completion record can say which bed (and room) the
+          // sleeper used, instead of an anonymous global flag saying "some bed".
+          const bed = { id: o.id ?? null, key: o.key, areaId: o.area, col: o.col, row: o.row, ownerPieceId: o.ownerPieceId ?? null };
           return {
             interactIcon: '😴',
             interactLabel: 'Sleep',
+            bed,
             onAction(action) {
               if (action !== 'obj_interact') return { ok: false, message: 'Unknown action.' };
               if (sitInteraction || dialogueOpen || window.FarmAnimals.isHarvesting() || (window.Mounts?.rideState ?? 'none') !== 'none') return { ok: false, message: 'Cannot lie down right now.' };
               // Every input, including generic Interact (controller A), must use the chosen-duration passage.
-              const opened = window.HobunjiSleepPassageActionBridge?.openSharedSleepPassage?.();
+              const opened = window.HobunjiSleepPassageActionBridge?.openSharedSleepPassage?.({ bed });
               return opened ? { ok: true, message: '', deferMemberSave: true } : { ok: false, message: 'Sleep is not available right now.' };
             },
           };
@@ -16297,7 +16301,7 @@
         performLiveLayoutSwap(currentArea);
       }
 
-      window.addEventListener('hobunji-time-passage', checkMapLayoutChanges);
+      window.addEventListener('hobunji-time-passage', event => { if (Number(event?.detail?.actualHours) > 0) checkMapLayoutChanges(); }); // A zero-hour passage moved no clock, so no scheduled layout can have changed.
 
       function exitBuilding(exitTransition = null) {
         if (!_isBuildingArea(currentArea)) return;
@@ -33543,6 +33547,13 @@
       // The world clock calls these once per represented hour / day reached, for every source of time
       // (natural frames, Sleep/Wait, dev skips, blackout) - see CalendarSystem "World clock".
       window.CalendarSystem?.registerClockHandlers?.({ onHour: onClockHour, onDay: onNewDay });
+      // A Sleep key/pointer press is intercepted by the bridge before the bed's own onAction runs; it asks which bed the Sleep
+      // button currently targets (the interactable under the reticle) so every input path hands CalendarSystem the same bed.
+      window.HobunjiSleepPassageActionBridge?.setSleepTargetProvider?.(() => {
+        if (currentArea !== 'interior') return null;
+        const reticle = getReticleTile();
+        return getInteriorInteractableAt(reticle.col, reticle.row)?.bed || null;
+      });
       window.CalendarSystem?.onClockAdvance?.(record => {
         if (record.kind === 'advance' && record.source !== 'natural' && farmExpansion.active)
           farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Finish a fractional deadline at the end of an explicit skip; restore is not elapsed time.

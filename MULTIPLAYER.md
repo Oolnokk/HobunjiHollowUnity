@@ -86,7 +86,27 @@ could not own the clock and a guest could not follow it. Now `calendar.day`/`tim
 
 **Behaviour that changed on purpose** (all were silent omissions; reproduced in the real game before the change): skipped hours now credit the hourly effects (morning storm check, pending supply orders at 06:00, `FarmAnimals.tickBreedingProgress`) and a blackout across a day boundary now runs the day rollover (crops, weather, regrowth, Tothal check). So **sleeping now advances livestock breeding** per skipped hour, as the old code comments said it should. The dev festival preview now starts at 15:00 (its `getHour(1) - getHour(0)` formula divided by zero under the wrapped hour, saved `null`, and booted at 06:00).
 
-**Not done / noticed, not changed:** nothing broadcasts the records yet (needs the transport); `game.js`'s aging-job `elapsedToday` still multiplies `time01` by 16 (`NIGHT_HOUR - MORNING_HOUR` of its own constant) on a 24-hour clock; `farm-animals.js` `GESTATION_HOURS_PER_DAY = 16` against 24 hourly edges a day (gestation takes ~2 days, not 3); every skipped hour runs `_saveWorldCalendar()` (24 `localStorage` writes for a day skip); `devAdvanceHours` keeps its 168 h cap; `map-layout-system.js` still wraps `timeDebugSnapshot`; #2191 (one authoritative completion event, bed identity, zero-hour sleep benefits) is the next step and consumes the record above.
+**Not done / noticed, not changed:** nothing broadcasts the records yet (needs the transport); `game.js`'s aging-job `elapsedToday` still multiplies `time01` by 16 (`NIGHT_HOUR - MORNING_HOUR` of its own constant) on a 24-hour clock; `farm-animals.js` `GESTATION_HOURS_PER_DAY = 16` against 24 hourly edges a day (gestation takes ~2 days, not 3); every skipped hour runs `_saveWorldCalendar()` (24 `localStorage` writes for a day skip); `devAdvanceHours` keeps its 168 h cap; `map-layout-system.js` still wraps `timeDebugSnapshot`; #2191 (the one authoritative completion event) is done: see "Passage completion" below, which is built on the record above.
+
+### Passage completion (`js/calendar-system.js`, "Passage completion"; issue #2191)
+
+Sleep, Wait and dev skips finish with ONE record, delivered as the `hobunji-time-passage` event's `detail` and through `CalendarSystem.onPassageComplete(fn)`. Each consumer used to re-decide eligibility from ambient state (a global bed flag, "what area am I in now", a live seat query), which is why a **zero-hour cancelled sleep delivered a baby / opened the adoption dream** (reproduced), why a passage cancelled before its first hour still settled the shipping box, and why a co-op sleeper whose vote lost got nothing.
+
+```
+{ version: 1, id,                    // unique, increasing: the dedupe key
+  kind: 'sleep'|'wait'|'dev',        // the owner's / winning vote's passage
+  source: 'menu'|'dummy'|'dev'|...,  // who asked
+  requestedHours, actualHours,       // chosen vs really elapsed
+  result: 'completed'|'cancelled',   // cancelled with actualHours > 0 is a genuine partial; 0 changed nothing
+  from: { day, time01 }, to: { day, time01 },
+  participants: [{ playerId, characterId, local, kind, location: { areaId, x, y }, bed, seat }] }
+```
+
+- **Context is captured, not read later.** The bed interactable (`game.js`) is the bed: it hands `{ id, key, areaId, col, row, ownerPieceId }` to `openTimePassage('sleep', { bed })`; an intercepted Sleep press asks the registered provider for the bed under the reticle. At confirmation `CalendarSystem` freezes the participant's context (character, location, bed or seat). It travels with the vote through `TimeConsensus` (`desc.context`, returned in `resolution.participants[].context`), so a superseded sleeper still appears **with their own bed**; the passage that happens lists everyone who took part. `local` is relative to the client reading the record.
+- **Consumers read their own participant entry and `actualHours`**: rest buffs (Rested for any real rest; Well Rested only for a bed and >= 8 actual hours; a Wait needs its captured seat), the family birth / adoption dream (a farmhouse bed, the day the sleeper woke), the wake yawn, shipping settlement and the town layout swap (both need `actualHours > 0`). The rest buffs and the dream each apply one passage once (`id`). Health/stamina restoration moved into completion handling, so it also reaches a sleeper whose vote lost.
+- **Removed:** the global `__hobunjiOwnedBedSleepPending` token (armed by the bridge, restored by hand through the co-op queue, consumed before the duration check) and its diagnostics; the old event fields (`hours`, `cancelled`, `day`, `time01`). The "animation counter polling" from the issue was already gone (#2187). Beds have **no per-player owner** today: ownership is the participant (`characterId`) plus the house piece the bed is in (`ownerPieceId`).
+- Tests: `scripts/test-passage-completion.js` (real modal; capture at initiation and immutability, a menu closed without confirming leaks nothing, partial vs zero-hour, a co-op vote the dummy wins and one the local player wins), plus each consumer's own test (`test-player-rested-tiers`, `test-romance-dating`, `test-npc-yawn-rest`, `test-pending-animal-sales`, `test-sleep-passage-action-bridge`). Each consumer test fails against the old consumer.
+- **Not done:** broadcasting the record (needs the transport; a remote client would rebuild `local` for itself); a revive/blackout is still not a "passage" and emits no record; `DevDummyPlayer` carries no bed, so a remote participant's bed only exists once a real remote client supplies its own context.
 
 ### Cutscenes (`js/shared-cutscene.js`, `window.SharedCutscene`)
 

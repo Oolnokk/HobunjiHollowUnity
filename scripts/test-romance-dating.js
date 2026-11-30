@@ -8,6 +8,7 @@
 // lifecycle phases, and the tap-vs-hold input claim.
 
 const assert = require('node:assert/strict');
+const { completion, participant, FARMHOUSE_BED, SEAT } = require('./lib/passage-completion'); // The record CalendarSystem emits for a finished passage.
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -580,11 +581,29 @@ player.area = 'interior';
 assert.equal(fam.postponeDream(1), true);
 assert.equal(dream.nextDreamRawDay, clock.rawDay + 1, 'one-day postponement persists as an absolute game day');
 let beforeDreamTimers = timeouts.length;
-W.dispatchEvent(new context.CustomEvent('hobunji-time-passage', { detail: { kind: 'sleep' } }));
+// A finished sleep as the local player took it, waking on the current raw day. `participants` overrides who took part and how.
+const slept = (over = {}) => new context.CustomEvent('hobunji-time-passage', { detail: completion({ actualHours: 8, to: { day: clock.rawDay, time01: 0.1 }, ...over }) });
+W.dispatchEvent(slept());
 assert.equal(timeouts.length, beforeDreamTimers, 'postponed dream does not immediately reappear on sleep');
 clock.rawDay += 1;
-W.dispatchEvent(new context.CustomEvent('hobunji-time-passage', { detail: { kind: 'sleep' } }));
+// The dream is due now (the postponed day has arrived). Only a real farmhouse sleep may open it.
+for (const [why, event] of [
+  ['a sleep cancelled before its first hour (nothing elapsed)', slept({ actualHours: 0, result: 'cancelled' })],
+  ['a seated Wait', slept({ kind: 'wait', participants: [participant({ kind: 'wait', bed: null, seat: SEAT })] })],
+  ['a sleep with no bed', slept({ participants: [participant({ bed: null })] })],
+  ['a sleep in a bed outside the farmhouse', slept({ participants: [participant({ bed: { ...FARMHOUSE_BED, areaId: 'map_i_inn' } })] })],
+  ['someone else\'s sleep', slept({ participants: [participant({ local: false })] })],
+  ['a developer time skip', slept({ kind: 'dev', participants: [] })],
+  ['a sleep that woke before the due day', slept({ to: { day: clock.rawDay - 3, time01: 0.1 } })],
+]) {
+  W.dispatchEvent(event);
+  assert.equal(timeouts.length, beforeDreamTimers, why + ' never opens the dream');
+}
+const dreamNight = slept();
+W.dispatchEvent(dreamNight);
 assert.equal(timeouts.length, beforeDreamTimers + 1, 'dream is offered after the postponed day and a farmhouse sleep');
+W.dispatchEvent(dreamNight); // the same passage delivered twice
+assert.equal(timeouts.length, beforeDreamTimers + 1, 'one passage opens the dream at most once');
 assert.equal(dream.born, false, 'the dream cannot mark an adoption complete before character creation');
 assert.equal(fam.postponeDream(14), true);
 assert.equal(dream.nextDreamRawDay, clock.rawDay + 14, 'two-week postponement uses fourteen game days');

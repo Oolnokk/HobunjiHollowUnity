@@ -1,13 +1,12 @@
 (() => {
   'use strict';
 
-  const VERSION = 4; // Used by the parser-time guard and mobile-visible diagnostics for this input-routing revision.
+  const VERSION = 5; // Used by the parser-time guard and mobile-visible diagnostics for this input-routing revision.
   if (Number(window.HobunjiSleepPassageActionBridge?.version) >= VERSION) return;
 
   const ACTION_BUTTON_IDS = Object.freeze(['btnAction1', 'btnAction2', 'btnAction3', 'btnItemAction1', 'btnItemAction2']); // Existing action-bar slots searched for the live Sleep interaction.
   const KEY_CODE_BY_LABEL = Object.freeze({ E: 'KeyE', Q: 'KeyQ', F3: 'F3', F4: 'F4' }); // Mirrors game.js DESK_KEYS without assuming Sleep always occupies Action 1.
-  const OWNED_BED_SLEEP_PENDING_KEY = '__hobunjiOwnedBedSleepPending'; // One-shot token consumed by the blessing core only after Sleep was initiated from the player's bed interaction.
-  const CHANGE_SUMMARY = 'All bed inputs use the shared duration selector; failed opens restore the pending rest token and blocked prompts cannot initiate sleep.'; // Mobile-visible diagnostics summary.
+  const CHANGE_SUMMARY = 'All bed inputs use the shared duration selector and hand CalendarSystem the bed they targeted; there is no global bed token, and blocked prompts cannot initiate sleep.'; // Mobile-visible diagnostics summary.
   const BRIDGE_SCRIPT_URL = document.currentScript?.src || document.baseURI || ''; // Used to resolve the companion devotion/rest runtime beside this bridge regardless of deployment base path.
 
   let armedKeyCode = null; // Sleep key held until release so the shared passage opens on release rather than allowing legacy sleep to run on press.
@@ -17,7 +16,7 @@
   let interceptedKeyboardCount = 0; // Diagnostic count of legacy keyboard sleeps prevented by this bridge.
   let interceptedPointerCount = 0; // Diagnostic count of pointer releases routed to shared Sleep before legacy bed handlers can run.
   let interceptedClickCount = 0; // Diagnostic count of legacy/synthetic clicks prevented by this bridge.
-  let ownedBedSleepArmCount = 0; // Diagnostic count proving real bed interactions, rather than generic Sleep events, armed Well Rested.
+  let sleepTargetProvider = null; // () => the bed the Sleep action currently targets, registered by game.js; asked when a Sleep press is intercepted before the bed's own onAction runs.
 
   function actionButtonFromTarget(target) {
     const button = target?.closest?.('button'); // Nested icon/label taps normalize to their action button.
@@ -55,24 +54,20 @@
     event?.stopImmediatePropagation?.();
   }
 
-  function armOwnedBedSleep() {
-    window[OWNED_BED_SLEEP_PENDING_KEY] = { source: 'player-bed', armedAtMs: Date.now() }; // Consumed exactly once by the completed Sleep passage event.
-    ownedBedSleepArmCount += 1;
-    return true;
+  function setSleepTargetProvider(provider) {
+    sleepTargetProvider = typeof provider === 'function' ? provider : null;
   }
 
-  function openSharedSleepPassage() {
+  // The bed is part of the request, not ambient state: the bed interactable passes the one it is, and an intercepted press
+  // (keyboard/pointer on the Sleep button, which fires before that interactable's onAction) asks the game which bed the
+  // button targets. CalendarSystem captures it with the passage; nothing is left armed if the open is refused.
+  function openSharedSleepPassage(context = null) {
     if (passageIsOpen()) return true;
-    const open = window.CalendarSystem?.openTimePassage; // CalendarSystem remains the single owner of selector, iris, hourly passage, and sleep restoration.
+    const open = window.CalendarSystem?.openTimePassage; // CalendarSystem remains the single owner of selector, iris, hourly passage, sleep restoration and the completion record.
     if (typeof open !== 'function') return false;
-    const previousToken = window[OWNED_BED_SLEEP_PENDING_KEY]; // Restore provenance if CalendarSystem refuses the request.
-    armOwnedBedSleep();
-    if (open.call(window.CalendarSystem, 'sleep') === false) {
-      window[OWNED_BED_SLEEP_PENDING_KEY] = previousToken;
-      ownedBedSleepArmCount -= 1;
-      return false;
-    }
-    return true;
+    let bed = context?.bed ?? null;
+    if (!bed && sleepTargetProvider) { try { bed = sleepTargetProvider() || null; } catch { bed = null; } }
+    return open.call(window.CalendarSystem, 'sleep', { bed }) !== false;
   }
 
   function holdArcForKeyCode(code) {
@@ -182,7 +177,7 @@
     if (!document?.createElement || !document.head || document.querySelector?.('script[data-hobunji-devotion-rest="1"]')) return false;
     const script = document.createElement('script'); // Used to keep the prayer/rest feature modular while piggybacking on the existing guaranteed sleep bridge bootstrap.
     script.dataset.hobunjiDevotionRest = '1';
-    script.src = new URL('devotion-rest-buffs.js?v=20261126bedNpcOnly1', BRIDGE_SCRIPT_URL || document.baseURI).href;
+    script.src = new URL('devotion-rest-buffs.js?v=20261130h400aad8', BRIDGE_SCRIPT_URL || document.baseURI).href;
     document.head.appendChild(script);
     return true;
   }
@@ -199,8 +194,7 @@
       armedHoldArc,
       armedWasHeld,
       passageOpen: passageIsOpen(),
-      ownedBedSleepPending: !!window[OWNED_BED_SLEEP_PENDING_KEY],
-      ownedBedSleepArmCount,
+      sleepTarget: (() => { try { return sleepTargetProvider ? sleepTargetProvider() : null; } catch { return null; } })(),
       interceptedKeyboardCount,
       interceptedPointerCount,
       interceptedClickCount,
@@ -220,8 +214,9 @@
   window.HobunjiSleepPassageActionBridge = Object.freeze({
     version: VERSION,
     openSharedSleepPassage,
+    setSleepTargetProvider,
     debugSnapshot,
-    _test: Object.freeze({ buttonShowsSleep, displayedKeyCode, armOwnedBedSleep, holdArcForKeyCode }),
+    _test: Object.freeze({ buttonShowsSleep, displayedKeyCode, holdArcForKeyCode }),
   });
   window.__sleepPassageActionDebug = debugSnapshot;
 })();
