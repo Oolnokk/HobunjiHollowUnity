@@ -133,13 +133,17 @@ const availableFang = () => currentRows().find(card => !card.classList.contains(
 const action = row => row.children.find(child => child.tagName === 'BUTTON');
 assert.equal(currentRows().length, 3, 'one equipped copy, one duplicate stack, one distinct item');
 assert.match(availableFang().innerHTML, /×4/);
+assert.equal(availableFang().id, 'gear-trinket-stack-glassFang');
+assert.equal(equippedRows()[0].id, 'gear-trinket-equipped-a');
 assert.match(availableFang().style.cssText, /min-height:0!important/, 'trinkets override the square equipment tile minimum');
 assert.match(action(availableFang()).style.cssText, /min-height:36px/, 'compact action remains usable on touch');
 assert.equal(trinkets.usedAttunement(), 2);
 action(availableFang()).click();
 assert.equal(equippedRows().length, 2);
 assert.match(availableFang().innerHTML, /×3/);
-assert.deepEqual(stackGear.equippedTrinkets.slice(), ['a', 'b']);
+assert.equal(availableFang().id, 'gear-trinket-stack-glassFang', 'stack identity survives a changed representative UID and shifted row position');
+assert.equal(equippedRows()[1].id, 'gear-trinket-equipped-b', 'separate copies have distinct controller identities');
+assert.deepEqual(Array.from(stackGear.equippedTrinkets), ['a', 'b']); // Normalize the VM-created array into the test's Node realm.
 action(availableFang()).click();
 action(availableFang()).click();
 assert.equal(equippedRows().length, 4);
@@ -167,6 +171,26 @@ assert.equal(equippedRows().length, 1);
 action(equippedRows()[0]).click();
 assert(availableFang(), 'final copy returns to available section');
 assert.equal(equippedRows().length, 0);
+
+// Unknown legacy IDs remain distinct from real definitions, and are never equipable.
+const legacyGear = { trinkets: [
+  { uid: 'legacy1', id: 'removed-old-trinket', source: 'legacy' },
+  { uid: 'legacy2', id: 'removed-old-trinket', source: 'legacy' },
+  { uid: 'legacy3', id: 'another-removed-trinket' },
+  { uid: 'known', id: 'glassFang', source: 'loot' },
+], equippedTrinkets: ['legacy1'] }; // The old equipped copy must remain individually removable.
+trinkets._setFallbackGear(legacyGear);
+trinkets.renderEquipmentSection(equipment);
+assert.equal(currentRows().length, 4);
+const byId = id => currentRows().find(row => row.id === id);
+assert.equal(action(byId('gear-trinket-stack-removed-old-trinket')).disabled, true);
+action(byId('gear-trinket-equipped-legacy1')).click();
+assert.match(byId('gear-trinket-stack-removed-old-trinket').innerHTML, /×2/);
+assert(byId('gear-trinket-stack-another-removed-trinket'), 'different unknown IDs never coalesce');
+trinkets.grant('glassFang', 'dev');
+assert.match(availableFang().innerHTML, /×2/, 'new grants join an existing available stack');
+assert.equal(legacyGear.trinkets.length, 5);
+assert.equal(legacyGear.trinkets.find(entry => entry.uid === 'known').source, 'loot', 'per-copy metadata survives grouping');
 
 trinkets._setFallbackGear({ trinkets: [], equippedTrinkets: [] });
 trinkets.renderEquipmentSection(equipment);

@@ -581,6 +581,7 @@
     const ownedSection = sec.querySelector?.(':scope > .gear-owned-section'); // Uses the decorated Gear inventory when it already exists.
     const group = document.createElement('div'); // Keeps every trinket row, empty state and diagnostic together for Gear layout placement.
     group.className = 'gear-owned-group gear-owned-trinkets';
+    group.id = 'gear-owned-trinket-group'; // Stable controller focus path across full Gear rebuilds.
     (ownedSection || sec).appendChild(group);
     const used = usedAttunement();
     const cap = capacity();
@@ -652,6 +653,7 @@
         used + cost > cap ? { ok: false, reason: 'insufficient-attunement', free: Math.max(0, cap - used) } : { ok: true };
       const row = document.createElement('div');
       row.className = 'inv-equip-slot trinket-inventory-row' + (equipped ? ' active-slot occupied' : '');
+      row.id = equipped ? 'gear-trinket-equipped-' + entry.uid : 'gear-trinket-stack-' + entry.id; // ControllerUI restores a stack by definition, not a shifting row index.
       // Override the compact Gear workspace's !important minimum for square gear tiles.
       row.style.cssText = 'display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px;padding:3px 5px;flex:0 0 auto;width:100%;height:auto;min-height:0!important;box-sizing:border-box;text-align:left;justify-content:flex-start;cursor:default;';
       row.innerHTML = `<span style="font-size:1.15em;flex:0 0 auto">${def?.icon || '❔'}</span>
