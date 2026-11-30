@@ -2508,7 +2508,7 @@
     try{
       Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:door.seed,caveMapId:id,zoneId:profile.zoneId,returnAnchor}))
         .then(ok=>{
-          if(!ok){finishFailed(ruin.debugSnapshot?.()?.caveEnterError||'generation declined');return;}
+          if(!ok){finishFailed(ruin.caveEnterError?.()||'generation declined');return;}
           if(sitesByMapId.get(id)===profile&&!state.ruinEntered){state.ruinEntered=true;persistState(true);}
         })
         .catch(error=>finishFailed(error?.message||String(error)))
@@ -2691,7 +2691,7 @@
           distanceTiles:caveDistanceTiles(plansByMapId.get(currentArea).ruinEntrance),
           inReach:ruinDoorInReach(plansByMapId.get(currentArea).ruinEntrance),
           hasStone:!!window.DelversGuild?.hasStone?.(),transitioning:ruinTransitionMaps.has(currentArea),
-          manager:window.RuinSites?.debugSnapshot?.()||null,
+          managerError:window.RuinSites?.caveEnterError?.()||null,
         }:null, // Mobile inspector exposes why an intact entrance cannot be used.
         puzzleCave: plansByMapId.get(currentArea).puzzleCave,
         puzzlePillars: plansByMapId.get(currentArea).puzzlePillars || [],
