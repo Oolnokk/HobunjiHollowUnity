@@ -35,6 +35,7 @@
   const NIGHT_CAMP_LIMIT=3; // Combined rival-tribe cap per zone.
   const NIGHT_HOME_RANGE=20, NIGHT_JOIN_RANGE=24, NIGHT_SEARCH_RANGE=14; // Bedtime planner distances, in tiles.
   const NIGHT_RETRY_MS=4000, NIGHT_SITE_CHECKS=12; // Site search throttle and candidate budget.
+  let nextGlobalNightAttempt=0; // Spread expensive placement attempts across both tribes and all zones.
 
   let combatDeps = null; // Captured from BanditCombat.init; movement/scenes/terrain/tools/hostileObjects. Shared by every tribe.
   let schedulingDeps = null; // Captured from NpcScheduling.init; live named-chief walkers. Shared by every tribe.
@@ -1854,8 +1855,10 @@
     const zoneState=hunter.camp.zoneState,zoneId=zoneState.zoneId;
     if(!window.TemporaryLocales?.findSite||!window.TemporaryLocales?.stamp||!zoneState.layoutRef)return null;
     if(tribeRuntimes.reduce((sum,api)=>sum+(api.nightCampCount?.(zoneId)||0),0)>=NIGHT_CAMP_LIMIT)return null;
-    if(nowMs()<(zoneState.nextNightAttempt||0))return null;
-    zoneState.nextNightAttempt=nowMs()+NIGHT_RETRY_MS;
+    const now=nowMs();
+    if(now<(zoneState.nextNightAttempt||0)||now<nextGlobalNightAttempt)return null;
+    zoneState.nextNightAttempt=now+NIGHT_RETRY_MS;
+    nextGlobalNightAttempt=now+250; // At most one actual site search per quarter second across the world.
     const players=nightCampPlayers(zoneId);
     if(players.length&&(currentArea()!==zoneId||!window.RangedWeapons?.hasTerrainLineOfSight||!combatDeps?.zoneScenes?.get?.(zoneId)?.scene))return null;
     const view=buildZoneView(zoneId,zoneState.layoutRef); // Fresh cave/terrain occupancy, not a stale permanent-camp view.
@@ -1942,9 +1945,15 @@
     const far=Math.hypot(hunter.x-hunter.camp.center.col,hunter.y-hunter.camp.center.row)>NIGHT_HOME_RANGE;
     const storm=(window.TothalBlizzard?.currentState?.()?.storm||0)>.01;
     if(far&&!storm&&nowMs()>=(hunter.nightRetryAt||0)){
-      hunter.nightRetryAt=nowMs()+NIGHT_RETRY_MS; // No expensive per-tick retry.
-      const camp=nearestNightCamp(hunter)||tryStampNightCamp(hunter);
-      if(camp&&assignNightTent(hunter,camp))return nightTentTarget(hunter);
+      // Joining is cheap; stagger failed attempts so a global lease does not starve later zones.
+      const existing=nearestNightCamp(hunter);
+      if(existing&&assignNightTent(hunter,existing))return nightTentTarget(hunter);
+      const now=nowMs();
+      if(now>=nextGlobalNightAttempt&&now>=(hunter.camp.zoneState.nextNightAttempt||0)){
+        hunter.nightRetryAt=now+NIGHT_RETRY_MS;
+        const camp=tryStampNightCamp(hunter);
+        if(camp&&assignNightTent(hunter,camp))return nightTentTarget(hunter);
+      }else hunter.nightRetryAt=now+250;
     }
     if (hunter.sleepDay === gameDay() && hunter.sleepPoint) return hunter.sleepPoint;
     const tents = tentCenters(hunter.camp);
@@ -2539,7 +2548,7 @@
   function campCenters() {
     const zones = {};
     for (const [zoneId, zoneState] of state.zones) {
-      zones[zoneId] = { camps: physicalCamps(zoneState).map(camp => ({ id: camp.id, kind: camp.kind, center: { col: Number(camp.center.col.toFixed(1)), row: Number(camp.center.row.toFixed(1)) } })) };
+      zones[zoneId] = { camps: activeCamps(zoneState).map(camp => ({ id: camp.id, kind: camp.kind, center: { col: Number(camp.center.col.toFixed(1)), row: Number(camp.center.row.toFixed(1)) } })) };
     }
     return { zones };
   }

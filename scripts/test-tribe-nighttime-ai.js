@@ -174,4 +174,27 @@ assert.equal(checks,2);assert.equal(openZone.objects.length,0,'rejected sites ne
 const site=temporary.findSite(openZone,locale,{preferredPoint:{col:10,row:10},searchRadiusTiles:3,acceptSite:s=>s.x>=11});
 assert(site&&Math.hypot(site.x+.5-10,site.y+.5-10)<=3,'accepted site must remain close to requester');
 
+
+// Reuse the real bedtime selection with a controlled camp/clock fixture.
+const existingCamp={id:'shared',center:{col:32,row:0},props:[{type:'tent',x:31,y:1,w:2,h:2,rot:0}]};
+const homeCamp={id:'home',center:{col:0,row:0},zoneState:{nightCamps:[existingCamp],nextNightAttempt:0}};
+let attempts=0;
+const selectionContext=vm.createContext({
+  window:{},NIGHT_HOME_RANGE:20,NIGHT_JOIN_RANGE:24,NIGHT_RETRY_MS:4000,
+  nextGlobalNightAttempt:0,nowMs:()=>1000,gameDay:()=>1,generationYear:()=>1,seededRng:()=>()=>.5,
+  tentCenters:()=>[{col:1,row:1}],nearestOpenPoint:(_zone,col,row)=>({col,row}),
+  tryStampNightCamp:()=>{attempts++;return null;},hashSeed:()=>0,num:(v,f=0)=>Number.isFinite(Number(v))?Number(v):f,
+});
+vm.runInContext(sourceBetween(runtime,'  function nearestNightCamp(', '  function tryStampNightCamp(')
+  +sourceBetween(runtime,'  function assignNightTent(', '  function tryShelterNightHunter(')
+  +sourceBetween(runtime,'  function sleepPointFor(', '  function advanceAbstractHunter(')
+  +'\nthis.sleepPointFor=sleepPointFor;',selectionContext);
+const closeHunter={id:'close',camp:homeCamp,x:4,y:0};
+assert.equal(selectionContext.sleepPointFor(closeHunter).col,1,'nearby hunters head home');assert.equal(attempts,0);
+const farHunter={id:'far',camp:homeCamp,x:30,y:0};
+selectionContext.sleepPointFor(farHunter);assert.equal(farHunter.nightCamp,existingCamp,'nearby tribal camp is shared, not restamped');assert.equal(attempts,0);
+const straggler={id:'straggler',camp:homeCamp,x:90,y:0};
+assert.equal(selectionContext.sleepPointFor(straggler).col,1,'unplaceable stragglers fall back to home');assert.equal(attempts,1);
+selectionContext.sleepPointFor(straggler);assert.equal(attempts,1,'failed placements cannot retry every tick');
+
 console.log('tribe night, combat, greeting and AI LOD regressions passed');
