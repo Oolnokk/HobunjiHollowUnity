@@ -670,6 +670,7 @@
     start, tick, beginFlight, beginRopeRide, setRopeRidePoint, airControl, receiveKnockback, knockProne,
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
     canOccupyAir: (x, z, feetY) => blockingReason(x, z, feetY) === null,
+    groundSupportYAt: (x, z, maxY = Infinity) => groundAt(x, z, maxY), // Mounted vaults reuse real continuous ground; rock/prop tops are not mount landing pads.
     heldPoseGrounded() {
       const flight=deps?.player?._freeJump;
       return !!deps?.player&&flight?.phase!=='air'&&flight?.phase!=='rope'&&!(Number(deps.player.heightAboveGround)>0.05);

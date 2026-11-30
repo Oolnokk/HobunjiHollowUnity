@@ -185,9 +185,8 @@ assert.equal(win.Mounts.ridingDebug.autoRockJumps, 1, 'rock cluster is crossed w
 
 assert.match(read('docs/js/pixel-probe.js'), /coasting=\$\{!!mountedRide\.coasting\}/, 'mobile Pixel Probe renders real coasting state without requiring a console');
 
-// A manual jump on clear ground must retain normal forward speed and airborne steering.
-// The rock-crossing hop above stays a scripted traversal, but ordinary air time
-// must not replace the riding controller with the old 0.8-tile horizontal lerp.
+// Manual jumps now commit a horse-like forward vault to camera yaw and pitch.
+// Auto rock crossing remains independently authored; reins cannot bend a committed vault.
 mount.x = 12 * T; mount.y = 6.5 * T;
 input.x = 1; input.y = 0; // Hold forward throughout this jump, matching the reported input combination.
 const levelStartX = mount.x; // Compare the airborne displacement with the species' normal forward cruise.
@@ -199,19 +198,21 @@ for (let i = 0; i < 29; i++) {
   manualPeak = Math.max(manualPeak, mount._banditLungeHopCurrent || 0);
   assert.equal(player.x, mount.x, 'rider remains attached while moving forward during jump');
 }
-const airborneTravel = mount.x - levelStartX; // Expected: close to cruise speed × 29 frames, not a fixed 0.8 tile.
-assert(airborneTravel > 1.2 * T, 'manual jump keeps cruising forward instead of replacing motion with a fixed short hop');
+const airborneTravel = mount.x - levelStartX; // Unboosted vault length, used for comparison against earned gallop speed.
+assert(airborneTravel > 1.2 * T && airborneTravel < 2.1 * T, 'unboosted running jump is a modest horse vault');
 assert(manualPeak > 0.3, 'manual jump retains a visible airborne elevation arc');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'jump finishes without leaving stale airborne state');
 
-const steerStartY = mount.y; // Turning the reins in midair should still alter the actual travel vector.
+const steerStartY = mount.y; // Reins and camera changes after takeoff cannot rotate the committed trajectory.
 input.x = 0; input.y = 1;
 assert.equal(win.Mounts.jumpMount(), true, 'a second manual jump can start after landing');
+deps.cameraFacingAngleRad = () => Math.PI / 2;
 for (let i = 0; i < 18; i++) {
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
 }
-assert(mount.y > steerStartY + T * 0.2, 'ordinary airborne mounted steering still changes direction');
+assert(Math.abs(mount.y - steerStartY) < 1e-6, 'midair rein/camera changes do not redirect a committed vault');
+deps.cameraFacingAngleRad = () => 0;
 for (let i = 0; i < 20 && win.Mounts.ridingDebug.jumping; i++) {
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
@@ -234,14 +235,19 @@ assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'duplicate press is debou
 now += 300;
 boost.onPress(); now += 300; boost.onPress(); now += 300; boost.onPress();
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 2, 'each genuine additional press uses exactly one charge');
+const speedBeforeRamp = win.Mounts.ridingDebug.speedPxS; // Wheat starts a gradual real-speed gain, not an instantaneous dash.
+for (let i = 0; i < 6; i++) win.Mounts.updateMountedMovement(1 / 60);
+assert(win.Mounts.ridingDebug.speedPxS - speedBeforeRamp < 35, 'wheat gallop ramps gradually during its first tenth of a second');
+for (let i = 0; i < 55; i++) win.Mounts.updateMountedMovement(1 / 60);
+assert(win.Mounts.ridingDebug.speedPxS > win.Mounts.mountedTopSpeedPxS() * 1.25, 'wheat reaches a sustained gallop before the jump');
 const beforeBindingJump = win.Mounts.ridingDebug.manualJumps; // A bound press must add one hop regardless of earlier regression jumps.
 const boostedStartX = mount.x, boostedStartY = mount.y; // Verify a boosted jump keeps the wheat-boosted forward cruise.
 jump.onPress();
 assert.equal(win.Mounts.ridingDebug.manualJumps, beforeBindingJump + 1, 'jump binding initiates a manual mounted hop');
 for (let i = 0; i < 20; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
-assert(Math.hypot(mount.x - boostedStartX, mount.y - boostedStartY) > T * 1.5,
-  'wheat boost still provides high-speed travel during the jump');
-for (let i = 20; i < 340; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
+assert(Math.hypot(mount.x - boostedStartX, mount.y - boostedStartY) > airborneTravel,
+  'earned wheat speed makes the vault visibly longer and faster than the unboosted one');
+for (let i = 20; i < 395; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
 assert(breaths > 0, 'partially spent wheat produces periodic species exertion calls');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'manual hop finishes and clears its visual arc');
 assert(win.Mounts.ridingDebug.wheatRemaining > 2, 'wheat charges regenerate after the surge ends');
@@ -404,7 +410,9 @@ mount.x = 22 * T; mount.y = 9 * T;
 for (let i = 0; i < 240; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
 const wheatBeforeExpiryCheck = win.Mounts.ridingDebug.wheatRemaining; // Wheat tests must consume one charge and cannot reuse combat boost state.
 assert.equal(win.Mounts.accelerateMount(), true);
-for (let i = 0; i < 82; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
+for (let i = 0; i < 120; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
+assert(win.Mounts.ridingDebug.boostSeconds > 0.9, 'wheat gallop still has sustained duration after two seconds');
+for (let i = 0; i < 74; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
 assert.equal(win.Mounts.ridingDebug.boostSeconds, 0, 'wheat surge ends normally rather than lingering after its duration');
 const wheatReleaseSpeed = win.Mounts.ridingDebug.speedPxS; // Surviving physical forward momentum when the wheat timer expires.
 for (let i = 0; i < 30; i++) { now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60); }
@@ -495,6 +503,132 @@ input.x = 0; input.y = 0;
   rs.composeMountedMovement=compose; delete win.FeyIllusions;
   for(let i=0;i<40 && win.Mounts.ridingDebug.jumping;i++) win.Mounts.updateMountedMovement(1/60);
   input.x=0;input.y=0;
+}
+
+// Real world-Y vault planning: use the same ground/air API that PlayerJump exports.
+{
+  const floor = (x, z) => x >= 42 ? 1.15 : 0; // A low plateau east of the launch.
+  win.PlayerJump = {
+    groundSupportYAt: (x, z, maxY) => floor(x, z) <= maxY ? floor(x, z) : null,
+    canOccupyAir: (x, z, feetY) => x >= 1 && x < 79 && z >= 1 && z < 15 && feetY >= floor(x, z) - 0.001,
+  };
+  const priorCombat = win.Combat;
+  win.Combat = { deps: { getPlayerMeleeAimDirection: () => ({x: Math.cos(Math.PI/3), y: Math.sin(Math.PI/3), z: 0}) } };
+  mount.x = player.x = 41.55*T; mount.y = player.y = 8*T;
+  assert(win.Mounts.jumpMount(), 'upward pitched vault starts from the low terrain');
+  const uphill = win.Mounts.ridingDebug.lastVault;
+  assert(uphill.pitchDeg > 55, 'vault uses the attack camera pitch, not rein input');
+  let peak = 0;
+  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
+    win.Mounts.updateMountedMovement(1/60);
+    peak = Math.max(peak, player.physicalFeetY);
+    assert.equal(player.x, mount.x);
+  }
+  assert(peak > 0.65, 'upward camera aim produces real vertical travel');
+  assert.equal(win.Mounts.ridingDebug.jumping, false);
+  assert.equal(player.physicalFeetY, floor(mount.x/T, mount.y/T), 'landing uses destination floor');
+  // A sufficiently close, reachable plateau must be crossed rather than merely hopped against.
+  assert(mount.x >= 42*T && player.physicalFeetY === 1.15, 'pitched jump lands on the higher plateau');
+  win.Combat = { deps: { getPlayerMeleeAimDirection: () => ({x: -1, y: -0.15, z: 0}) } };
+  assert(win.Mounts.jumpMount(), 'downward aim launches toward the lower plateau');
+  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(mount.x < 42*T && player.physicalFeetY === 0, 'downward vault lands at the lower real elevation');
+  win.Combat = priorCombat;
+  delete win.PlayerJump;
+}
+
+// Exercise the real shared player-speed service against the actual mounted controller.
+{
+  const priorCombat = win.Combat; // Keep the existing mounted auto-target fixture independent.
+  let cooking = 1, alchemy = 1, rested = 1; // Independently mutable player-only speed effects.
+  win.CookingSystem = { getSpeedMultiplier: () => cooking };
+  win.AlchemySystem = { getSpeedMul: () => alchemy };
+  win.Combat = { ...priorCombat, getMovementSpeedMul: () => rested * win.ResourceSystem.movementMultiplier(player, 'walk') };
+  vm.runInContext(read('docs/js/companion-movement-speed.js'), ctx);
+  win.CompanionMovementSpeed.init({ ...deps, getPlayerTerrainSpeedMul: () => 1 });
+  player.footing = player.maxFooting; // Isolate speed buffs from the earlier real windblown Footing damage.
+  input.x = 1; input.y = 0;
+  const advance = (frames) => {
+    for (let i = 0; i < frames; i++) {
+      // Recenter a long clear corridor without perturbing the carrier's earned speed.
+      if (mount.x > 68*T) mount.x = player.x = 32*T;
+      win.Mounts.updateMountedMovement(1/60);
+    }
+  };
+  mount.x = player.x = 32*T; mount.y = player.y = 10*T;
+  advance(480);
+  const ordinaryCap = win.Mounts.mountedTopSpeedPxS();
+  assert(Math.abs(ordinaryCap - deps.MOVE_SPEED*1.1) < 1e-6);
+  assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS() - ordinaryCap*1.42) < 1e-6);
+  assert(win.Mounts.accelerateMount());
+  advance(120);
+  const unbuffedPeak = win.Mounts.ridingDebug.speedPxS;
+  assert(Math.abs(unbuffedPeak - ordinaryCap*1.42) < 1e-6, 'actual unbuffed wheat speed reaches its live target');
+  mount.x = player.x = 32*T; mount.y = player.y = 10*T;
+  assert(win.Mounts.jumpMount());
+  const unbuffedVault = win.Mounts.ridingDebug.lastVault;
+  for (let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'unbuffed gallop vault lands');
+  advance(480);
+  cooking = 1.2; alchemy = 1.15; rested = 1.08;
+  const playerBuff = cooking*alchemy*rested; // The same multiplicative player-run pipeline, not an additional mounted-only copy.
+  advance(120);
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - ordinaryCap*playerBuff) < 1e-6, 'food, potion and rest raise real mounted cruising speed');
+  assert(win.Mounts.accelerateMount());
+  advance(120);
+  const buffedPeak = win.Mounts.ridingDebug.speedPxS;
+  assert(Math.abs(buffedPeak - unbuffedPeak*playerBuff) < 1e-6, 'player buffs also raise the actual reached wheat peak exactly once');
+  assert(Math.abs(win.Mounts.ridingDebug.wheatPeakPxS - buffedPeak) < 1e-6, 'mobile diagnostics report the same buffed peak');
+  mount.x = player.x = 32*T; mount.y = player.y = 10*T;
+  assert(win.Mounts.jumpMount());
+  const buffedVault = win.Mounts.ridingDebug.lastVault;
+  assert(buffedVault.distanceTiles > unbuffedVault.distanceTiles && buffedVault.takeoffSpeedPxS > unbuffedVault.takeoffSpeedPxS,
+    'a buffed gallop produces a farther and faster vault rather than normalizing away player speed');
+  assert(buffedVault.distanceTiles / buffedVault.duration > unbuffedVault.distanceTiles / unbuffedVault.duration, 'buffed vault has greater average travel speed');
+  cooking = alchemy = rested = 1; // A potion expiring midair must not change the committed flight or instantaneously remove momentum.
+  for (let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'buffed gallop vault lands');
+  assert.equal(win.Mounts.ridingDebug.lastVault.distanceTiles, buffedVault.distanceTiles);
+  cooking=1.2; alchemy=1.15; rested=1.08;
+  // Exercise the actual PlayerJump height-aware collision and the native melee projection against a full three-unit plateau with a one-tile cliff face.
+  const plateau = Array.from({length:16}, () => Array.from({length:80}, (_, col) => ({type:'grass', incline: col === 41, surfaceY: col >= 42 ? 3 : 0})));
+  const mesaHeight = (x) => Math.max(0, Math.min(3, (x-41)*3));
+  win.ZonePlateauMesa = { hasTerrain: () => true, surfaceYAt: (_area,x) => mesaHeight(x) };
+  vm.runInContext(read('docs/js/player-jump.js'), ctx);
+  win.PlayerJump.init({ ...deps, getActiveGrid: () => plateau, isSolid: type => type === 'rock',
+    worldSurfaceY: x => mesaHeight(x/T), tileSurfaceYInArea: tile => tile.surfaceY, canPlayerOccupyAtHeight: () => true });
+  const core = read('docs/js/combat/combat-core.js');
+  const profileSource = core.slice(core.indexOf('  function meleeLungeProfile('), core.indexOf('  // Shared held-windup curve.'));
+  const profile = new Function('THREE','deps','MAX_MELEE_AIM_PITCH_RAD','MELEE_LEAP_START_PITCH_RAD',profileSource+'; return meleeLungeProfile;')(
+    {MathUtils:{clamp:deps.clamp,lerp:(a,b,t)=>a+(b-a)*t}},deps,Math.PI/2,Math.PI/15);
+  win.Combat.meleeLungeProfile = profile;
+  win.Combat.deps = {...win.Combat.deps, getPlayerMeleeAimDirection: () => ({x:Math.cos(Math.PI/4),y:Math.sin(Math.PI/4),z:0})};
+  mount.x = player.x = 40*T; mount.y = player.y = 10*T;
+  assert(win.Mounts.jumpMount(), 'accelerated upward vault can start at a real cliff approach');
+  assert.equal(win.Mounts.ridingDebug.lastVault.endY,3,'native PlayerJump and melee profile accept the full plateau tier');
+  for(let i=0;i<120 && win.Mounts.ridingDebug.jumping;i++) {
+    advance(1);
+    assert(win.PlayerJump.canOccupyAir(mount.x/T,mount.y/T,player.physicalFeetY),'every actual vault frame passes native terrain collision');
+  }
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'full-tier vault lands');
+  assert.equal(player.physicalFeetY,3,'full-tier vault actually reaches upper surface');
+  assert(mount.x>=42*T,'full-tier vault crosses the cliff face');
+  win.Combat.deps.getPlayerMeleeAimDirection = () => ({x:-1,y:-.18,z:0});
+  assert(win.Mounts.jumpMount(),'downhill vault starts from the upper tier');
+  for(let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'downhill vault lands');
+  assert.equal(player.physicalFeetY,0,'downhill vault reaches lower terrain');
+  assert(mount.x<41*T,'downhill vault traverses the cliff face');
+  delete win.PlayerJump; delete win.ZonePlateauMesa;
+  delete win.Combat.meleeLungeProfile; delete win.Combat.deps.getPlayerMeleeAimDirection;
+  input.x=1; input.y=0;
+  advance(100);
+  cooking=alchemy=rested=1;
+  advance(480);
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - ordinaryCap) < 1e-6, 'expiry restores ordinary cap after coasting');
+  win.CompanionMovementSpeed.dispose();
+  delete win.CompanionMovementSpeed; delete win.CookingSystem; delete win.AlchemySystem;
+  win.Combat = priorCombat;
 }
 
 // Dismounting mid-jump releases visual hop state immediately, without losing the rider/mount transition.
