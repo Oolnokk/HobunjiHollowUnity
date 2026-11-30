@@ -95,7 +95,37 @@ assert.strictEqual(counts.disposed, counts.materials, 'disposing the emitter rel
 assert.strictEqual(emitter.group.parent, null, 'the emitter group leaves the weapon plane');
 assert.strictEqual(plane.userData.hobunjiHeldOverlayVfxPadding, undefined, 'disposing an aura leaves no stale replay padding');
 
-// The sampled metal determines the origin only: a crosswind streak can leave
+// Existing saved visual IDs resolve to the four cached curled sprites, not a flattened streak.
+const curlStyle = api.ALIGNMENTS.Tothal.effects.find(effect => effect.id === 'wind-streak'); // Legacy save ID must stay valid.
+assert.equal(curlStyle.label, 'Crosswind Curls');
+assert.equal(curlStyle.shape, 'wind-curl');
+const curlPlane = Object.assign(new THREE.Group(), { geometry: { parameters: { width: 0.4, height: 1.2 } } }); // Exercises the actual shared emitter, including its sprite pool.
+const curlEmitter = makeEmitter(curlPlane);
+const curlSnapshot = { ...snapshot, visual: { alignment: 'Tothal', effectId: 'wind-streak', dyeId: api.ALIGNMENTS.Tothal.dyeIds[0] }, counts: { Tothal: 1 } }; // A previously saved crosswind appearance.
+const curlTextures = new Set(); // Collect the actual map identities across multiple lifetimes.
+const beforeCurlMaterials = counts.materials; // Used to verify the new variants still share the existing bounded sprite pool.
+for (let frame = 0; frame < 120; frame++) {
+  updateEmitters(0.05, curlSnapshot, [curlEmitter]);
+  for (const particle of curlEmitter.particles) {
+    curlTextures.add(particle.sprite.material.map);
+    assert.equal(particle.motion, 'crosswind');
+    assert.equal(particle.sprite.name, 'weapon_enchantment_wind-streak');
+    if (particle.age > 0) {
+      assert.ok(Math.abs(particle.sprite.scale.x / particle.sprite.scale.y - 1.15) < 1e-9, 'curl stays open rather than stretching flat');
+      assert.ok(Math.abs(particle.sprite.material.rotation - (particle.vx < 0 ? Math.PI : 0)) <= 0.280001, 'curl points along lateral drift with bounded wobble');
+    }
+  }
+}
+assert.equal(curlTextures.size, 4, 'four silhouette textures are cached and reused over multiple lifetimes');
+assert.ok(counts.materials - beforeCurlMaterials <= 24, 'curl variants retain the bounded sprite pool');
+const anotherCurlEmitter = makeEmitter(curlPlane); // A separate held/preview emitter must reuse the same global silhouette textures.
+updateEmitters(0.5, curlSnapshot, [anotherCurlEmitter]);
+assert.ok(anotherCurlEmitter.particles.length >= 4);
+assert.ok(anotherCurlEmitter.particles.every(p => curlTextures.has(p.sprite.material.map)), 'curl textures are shared across emitters');
+disposeEmitter(anotherCurlEmitter);
+disposeEmitter(curlEmitter);
+
+// The sampled metal determines the origin only: a crosswind curl can leave
 // the blade in local XY and expand its billboard independently of that mask.
 const edgePlane = new THREE.Group(); // Used to test a thin blade that cannot contain the entire animated effect.
 edgePlane.geometry = { parameters: { width: 0.2, height: 0.6 } };
@@ -109,7 +139,7 @@ freeParticle.motion = 'crosswind'; freeParticle.speed = 0.45; freeParticle.vx = 
 updateEmitters(0.45, edgeSnapshot, [edgeEmitter]);
 assert.ok(freeParticle.sprite.position.x < -0.1, 'a particle may move outside the blade instead of being constrained to metal pixels');
 assert.ok(freeParticle.sprite.scale.x > freeParticle.baseSize, 'growth is not limited to the originating metal pixel');
-assert.ok(edgePlane.userData.hobunjiHeldOverlayVfxPadding > 0.1, 'screen-space replay coverage tracks the complete out-of-blade streak');
+assert.ok(edgePlane.userData.hobunjiHeldOverlayVfxPadding > 0.1, 'screen-space replay coverage tracks the complete out-of-blade curl');
 disposeEmitter(edgeEmitter);
 
 // HeldObjectRenderOrder redraws held planes in its own overlay pass (layer 29);
