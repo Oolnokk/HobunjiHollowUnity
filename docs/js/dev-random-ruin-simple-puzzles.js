@@ -423,7 +423,8 @@
     restoreRopeEquipment();
     for (const rope of state.ropes) {
       window.HangingRopes?.removeRope?.(rope); // Release shared burden-hook registrations before a reroll destroys their scene.
-      window.RuinRopeTorch?.dispose?.(rope.torch); // Retire flames and cloned head textures before removing the whole scene.
+      if(rope.externalRopeChain)disposeRopeObject(rope); // Wing ropes were reparented outside state.group; retire them explicitly.
+      else window.RuinRopeTorch?.dispose?.(rope.torch); // Retire flames and cloned head textures before removing the whole scene.
     }
     for (const set of state.chordPlateSets) {
       set.releaseMelodyCamera?.(); // The retiring room cannot keep its note-focused shot active.
@@ -2895,13 +2896,14 @@
           angle:i===0?-.12:i===spec.anchors.length-1?.12:0,
           grabPoint:bank?{...bank,y:Number(spec.floorY)+.92}:null,
         });
+        ropes.push(rope); // Own the candidate before visual updates or adoption can fail.
         rope.ropeChainHallId=id; // Enables both-way aerial catching through the canonical V50 release-flight loop.
         rope.externalRopeChain=true;
         rope.lastSafeBob=clonePoint(updateRopeVisual(rope));
         // Upper-story rope visuals disappear along with their owning story's
         // room meshes, instead of hanging visibly above the camera.
         for(const object of [rope.mesh,rope.marker,rope.mount])spec.parent?.add?.(object);
-        registerRuinRope(rope);ropes.push(rope);
+        registerRuinRope(rope);
       }
       const chain={id,external:true,scopeRoot:state.root,ropes,doorIds:new Set(),
         axis:spec.bounds.axis||'x',
@@ -2958,6 +2960,7 @@
   window.DevRandomRuinSimplePuzzles=Object.freeze({
     getInteractionControls,
     addFurnitureRope,removeFurnitureRope,registerExternalProjectileTarget,
+    externalRopeSession:()=>state&&inRuin()&&state.root===window.DevRandomRuin?.getRuntimeContext?.()?.root?state.group:null, // Identity only; changes when the native controller rebuilds.
     lastExternalRopeError:()=>lastExternalRopeError, // Dev-mobile diagnostic access for failed rope registrations.
     registerExternalRopeChain,removeExternalRopeChain,
     hasActiveRuinState:()=>!!state&&inRuin()&&state.root===window.DevRandomRuin?.getRuntimeContext?.()?.root, // External fire/ranged challenges must not bind to an old generation.
