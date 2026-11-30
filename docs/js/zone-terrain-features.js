@@ -658,6 +658,7 @@
     mesh.onBeforeRender = () => {
       mat.uniforms.uTime.value = performance.now() * 0.001;
     };
+    mesh.onBeforeRender.__hobunjiReplaySafeHook = true; // Uniform-only clock: held-object water replays may prune around this sheet (held-object-render-order.js).
     hostScene.add(mesh);
     deps.markTerrainEdgeId(mesh, 'water');
 

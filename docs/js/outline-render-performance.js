@@ -993,6 +993,19 @@
         result = originalRender.call(renderer, scene, camera);
       }
 
+      // The explicit (pipeline-owned) world-text overlay may reuse the world scene's matrices at its final draw only if
+      // it knows when they were last computed. Stamp that after ANY render of the reserved scene that really walked its
+      // matrices, whatever the pass classification: the stamp above only ran for passes classified exactly 'base' or
+      // 'postOrDirect', which the pipeline's main pass never was, so every frame with a popup paid a second full scene
+      // matrix walk for ~1 draw (device Pixel Probe, 30 Nov: worldText "matrix-walk", ~6 ms per call).
+      if (hadSceneAutoUpdate && !canReuseBaseState && scene) {
+        const reserved = pendingWorldTextOverlayByRenderer.get(renderer);
+        if (reserved?.explicit && reserved.scene === scene) {
+          reserved.matrixEpoch = matrixEpochOf(scene);
+          reserved.baseAt = performance.now();
+        }
+      }
+
       if (pass === 'target' && targetAlphaFillEntries.length) {
         // Restore the target bit before the temporary layer-30 fill draw so the
         // mesh returns to exactly the caller-owned layer state when this pass ends.
