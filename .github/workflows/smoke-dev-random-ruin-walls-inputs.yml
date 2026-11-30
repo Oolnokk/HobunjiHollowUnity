@@ -176,8 +176,10 @@ jobs:
               const aimedExit = await page.evaluate(() => {
                 const ranged = window.RangedWeapons;
                 const original = ranged.focusCandidates;
+                const originalSight = ranged.interactionSightClear; // This fixture tests popup wiring, not physical visibility.
                 try {
-                  ranged.focusCandidates = candidates => {
+                  ranged.interactionSightClear = hit => !!hit?.candidate; // The real occlusion path has separate behavioral regressions.
+                ranged.focusCandidates = candidates => {
                     const candidate = candidates.find(entry => typeof entry.data === 'string' && entry.data.includes('|exit|'));
                     return candidate ? {candidate, point:candidate.box.getCenter(new THREE.Vector3()), distanceWorld:1} : null;
                   };
@@ -185,6 +187,7 @@ jobs:
                   return {interactions:window.DevRandomRuinInteractions.snapshot(),popup:window.WorldPopupText.debugSnapshot()};
                 } finally {
                   ranged.focusCandidates = original;
+                ranged.interactionSightClear = originalSight;
                   window.DevRandomRuinInteractions.refresh();
                 }
               });
