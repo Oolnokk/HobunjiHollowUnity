@@ -3659,7 +3659,7 @@
     }
     if(authoredRule?.ranged || authoredRule?.rangedChance != null)def.rangedWeaponKey=rolledDefinition.rangedWeaponKey;
     def = loadoutRules?.applyDefinition(loadoutKind, def, deps.rnd) || def;
-    if (opts.npcCombatProfile) { const p=opts.npcCombatProfile; def.banditAbilityLoadout={...p.loadout}; def.weaponMasteryLevel=p.weaponMastery; def.npcCombatMasteryEffects=p.effects; }
+    if (opts.npcCombatProfile) { const p=opts.npcCombatProfile; for (const key of ['weaponKey','weaponShapeKey','weaponMetalKey','weaponShapeStats','attackTag','attackDamage','attackRangePx','attackStaminaCost','attackCooldownS']) def[key]=rolledDefinition[key]; def.rangedWeaponKey=null; def.banditAbilityLoadout={...p.loadout}; def.weaponMasteryLevel=p.weaponMastery; def.npcCombatMasteryEffects=p.effects; }
     if(opts.extra?.rootledoot){def.weaponKey=rolledDefinition.weaponKey;def.rangedWeaponKey=null;if(def.banditAbilityLoadout)def.banditAbilityLoadout.tap1=rolledDefinition.banditAbilityLoadout.tap1;} // Workshop rules cannot substitute a forbidden weapon or ranged item.
     if (def.rangedWeaponKey && !window.RangedWeapons?.config?.[def.rangedWeaponKey]) {
       // The Fishing Spear is registered by the existing dual-role projectile archetype, not the base crossbow table.

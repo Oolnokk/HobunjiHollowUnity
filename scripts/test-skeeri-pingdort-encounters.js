@@ -294,6 +294,8 @@ async function check(){
     && w.SkeeriRuins.BODY_GROUPS.kanthic.includes(b.actor.skeeriPalette.body)),
     'all three bombers inherit stable natural Kanthic body palettes');
   assert.equal(ruin.hatches.length,5);assert.equal(ruin.bombers.length,3);
+  assert.deepEqual(ruin.palette,w.SkeeriRuins.dungeonPalette('kanthic',11));
+  assert(ruin.bombers.every(b=>b.actor.skeeriPalette===ruin.palette));
   { const eyes=w.SkeeriRuins.eyeLights(); assert.ok(eyes.length>=3,'every live ruin Skeeri contributes an eye light to the darkness overlay');
     for(const l of eyes){assert.ok(Number.isFinite(l.x)&&Number.isFinite(l.y)&&Number.isFinite(l.z)&&l.radius>0&&l.strength>0&&l.active===true&&l.color.length===3&&l.color.every(Number.isFinite),'finite light record in the lich eye colour');assert.equal(l.floorY,undefined,'eye lights are visible from other stories');} }
   const firstBomber=ruin.bombers[0].actor; // A zero-height flight must not project its glow onto the top-story nest.
@@ -306,6 +308,7 @@ async function check(){
   const before=ruin.actors.size;assert(w.SkeeriRuins.activateCompartment(hatch.id));
   for(let i=0;i<10;i++)w.SkeeriRuins.update(.1);
   assert.equal(ruin.actors.size-before,hatch.size==='small'?3:1);
+  assert([...ruin.actors].every(state=>state.actor.skeeriPalette===ruin.palette),'ambush divers and bombers share the same dungeon colors');
   const circlingBird=[...ruin.actors].find(state=>state.size==='small'||state.size==='medium');
   assert(circlingBird,'a spawned diving Skeeri can use the no-perch fallback');
   for(const state of ruin.actors){
@@ -313,6 +316,7 @@ async function check(){
     assert.equal(state.actor.skeeriFlightPose,'flap','hatch divers must hover, never fold their wings in midair');
     assert(Number.isFinite(state.cooldown),'string identity is not a numeric hatch cooldown');
     assert(Object.isFrozen(state.actor.skeeriPalette),'per-bird appearance is fixed for its lifetime');
+    assert.equal(state.actor.skeeriPalette,ruin.palette,'all spawned sizes use the same palette object');
   }
   const previousPlayer={x:player.x,y:player.y,floor:playerFloorY}; // Restore the real test encounter after forcing a blocked landing.
   const home=circlingBird.home,otherX=home.x+2; // Two tiles off its original room perch, facing a nearby live target.
@@ -359,6 +363,11 @@ async function check(){
   player.x=110*64;player.y=110*64;
   for(let i=0;i<430;i++){w.SkeeriRuins.update(.1);if(i%80===0)await Promise.resolve();}
   assert(bombs>=1&&drops>=1,'large Skeeri drop ordinary Hronal witch-bombs');
+  // Open any remaining hatch to prove every actual size shares this exact palette, even if earlier proximity tests chose only small birds.
+  for(const remainingHatch of ruin.hatches.filter(h=>!h.opened))w.SkeeriRuins.activateCompartment(remainingHatch.id);
+  for(let i=0;i<10;i++)w.SkeeriRuins.update(.1);
+  assert.deepEqual([...new Set([...ruin.actors].map(state=>state.size))].sort(),['large','medium','small']);
+  assert([...ruin.actors].every(state=>state.actor.skeeriPalette===ruin.palette),'all three actual adult sizes share body, markings and eyes');
   ruin.dispose();assert.equal(hostileObjects.size,0,'ruin cleanup retires Skeeri');
 
   area='map_southern_cloud_forest';scene=new Root();zoneScenes.set(area,{scene});

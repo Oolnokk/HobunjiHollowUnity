@@ -64,6 +64,7 @@ assert.equal(api.remainingEggs(nest),0);
 assert.equal(api.collectNestEgg(nest).ok,false,'exhaustion cannot duplicate eggs');
 assert.equal(stats.saves,3);
 assert.equal(stats.genotypes.length,3);
+assert(stats.genotypes.every(entry=>entry.genotype.base.color===stats.genotypes[0].genotype.base.color&&entry.genotype.secondary.color===stats.genotypes[0].genotype.secondary.color&&entry.genotype.skeeriEyes===stats.genotypes[0].genotype.skeeriEyes),'every egg in the ruin inherits the same three colors');
 const nextNest={seed:145,roomId:'wing-3',count:2,theme:'hronal'};
 assert.equal(api.collectNestEgg(nextNest).ok,false,'a full inventory must not consume a nest egg');
 assert.equal(api.remainingEggs(nextNest),2);

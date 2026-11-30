@@ -555,13 +555,50 @@
     return report;
   }
 
+  // Dialogue memory also belongs to temporary visitors and quest actors.
+  // Only canonical NPCs and relationship-capable generated walkers qualify.
+  function relationshipRoster() {
+    const dialogue = window.DialogueContent;
+    const records = new Map((deps?.getNpcRecords?.() || []).filter(rec => rec?.id && rec.relationship !== false).map(rec => [rec.id, rec])); // Canonical roster independent of the active area.
+    const walkers = new Map(); // Live profiles and generated family members, indexed once per render.
+    for (const walker of deps?.npcWalkers || []) {
+      const rec = walker?.rec;
+      if (!rec?.id || walker._doorstepVisitor || rec.relationship === false) continue;
+      walkers.set(rec.id, walker);
+      if (rec.relationship && !records.has(rec.id)) records.set(rec.id, rec);
+    }
+    const ids = new Set(window.SpouseSocialLife?.relatedNpcIds?.() || []); // Married relatives appear even before meeting.
+    for (const [id, state] of dialogue?.npcDlgState || []) {
+      if (!state?.memory?.length) continue;
+      if (!records.has(id)) {
+        // A carried infant or temporarily unloaded child may have no live walker.
+        const child = window.RomanceFamily?.wardrobeRecordFor?.(id);
+        if (child?.id === id && child.isChild && child.relationship) records.set(id, child);
+      }
+      if (records.has(id)) ids.add(id);
+    }
+    return [...ids].map(npcId => {
+      const walker = walkers.get(npcId);
+      return { npcId, rec: walker?.rec || records.get(npcId), profile: walker?.profile };
+    });
+  }
+
+  function debugRoster() {
+    const shown = relationshipRoster().map(entry => entry.npcId); // Used to diagnose admitted and excluded dialogue IDs.
+    const shownSet = new Set(shown);
+    const hidden = [...(window.DialogueContent?.npcDlgState || [])]
+      .filter(([id, state]) => state?.memory?.length && !shownSet.has(id)).map(([id]) => id);
+    const report = { shown, hidden };
+    window.__farmLog?.(`[Relationships] Roster ${JSON.stringify(report)}`, 'info', 'ui');
+    return report;
+  }
+
   function renderRelationshipsPanel() {
     const list = document.getElementById('relationshipsList');
     if (!list) return;
     ensureKeepsakeStyles();
     list.innerHTML = '';
-    const dlgState = window.DialogueContent?.npcDlgState;
-    const knownIds = [...new Set([...(dlgState ? [...dlgState.keys()].filter(id => (dlgState.get(id).memory || []).length > 0) : []), ...(window.SpouseSocialLife?.relatedNpcIds?.() || [])])]; // Married relatives enter the list even when they have not been met.
+    const roster = relationshipRoster(); // Used for both the empty state and personal relationship rows.
     const factions = window.NpcFavorBalance?.factionStandings?.() || []; // Group standings have their own rank; individual friendship is never copied to other members.
     if (factions.length) {
       const section = document.createElement('div'); // Renders standing in the existing Relationships tab for mobile/controller players.
@@ -580,15 +617,12 @@
       }
       list.appendChild(section);
     }
-    if (!knownIds.length) {
+    if (!roster.length) {
       if (!factions.length) list.innerHTML = '<div class="delivery-row"><span class="dr-icon">💬</span><span class="dr-name">You haven\'t talked to anyone yet.</span><span class="dr-eta">—</span></div>';
       return;
     }
-    knownIds
-      .map(npcId => {
-        const walker = deps.npcWalkers.find(w => w.rec?.id === npcId);
-        return { npcId, rec: walker?.rec, profile: walker?.profile, relation: window.SpouseSocialLife?.relationshipFor?.(npcId) || null, ...window.ProceduralTasks.friendshipTierProgress(npcId) };
-      })
+    roster
+      .map(entry => ({ ...entry, relation: window.SpouseSocialLife?.relationshipFor?.(entry.npcId) || null, ...window.ProceduralTasks.friendshipTierProgress(entry.npcId) }))
       .sort((a, b) => Number(b.relation === 'Spouse') - Number(a.relation === 'Spouse') || b.favor - a.favor)
       .forEach(({ npcId, rec, profile, tier, favor, next, relation }) => {
         ensureChathead(npcId, profile);
@@ -658,5 +692,6 @@
     registerKeepsakeProvider,
     getKeepsakesForNpc,
     debugKeepsakes,
+    debugRoster,
   };
 })();

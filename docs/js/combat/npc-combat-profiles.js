@@ -20,7 +20,8 @@
   const active = new Map(), pending = new Set(); // Encounter lifetime, not persistent NPC state.
   let deps, lastError = ''; // Engine adapter and mobile diagnostic.
   function resolve(record, toolDefs) {
-    const raw = record?.combatProfile ?? defaults[record?.id];
+    if (!record?.id || record.dead || record.deceased || String(record.role || '').includes('deceased')) return null;
+    const raw = record.combatProfile ?? defaults[record.id];
     if (!raw?.enabled) return null;
     const item = toolDefs?.[raw.weaponKey], rank = raw.weaponMastery;
     if (!item?.slots?.includes('weapon') || !Number.isInteger(rank) || rank < 0 || rank > 5) throw Error('Invalid NPC weapon/mastery: '+record.id);

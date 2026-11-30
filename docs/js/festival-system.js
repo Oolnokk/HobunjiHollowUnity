@@ -28,7 +28,7 @@
   const handlers = new Map(); // Extensible activity handler registry; no second action dispatcher in the UI.
   const HOME_IDS = new Set(['ginju_farmstead', 'little_swamp_house', 'general_store', 'smithy', 'inn', 'temple', 'potion_shop', 'carpenters', 'unumanuk_household']); // Existing resident households invited to town festivities.
   const MASKS = ['gar-wolf', 'grehlr', "uumkao'ii", 'voorg-ass']; // Existing festival cosmetics, granted as normal wearable clothing.
-  const SWEET_COUNT = 3; // Annual per-resident candy grant; shared by the table and direct interaction.
+  const SWEET_COUNT = 3; // Annual per-resident candy grant through ordinary Talk.
   const SWEET_DEFINITION = Object.freeze({ label: 'Hachutukara Sweet', icon: '🍬', desc: 'A ridiculous little animal made of sweet paste. A rare, potent day-long blessing; save these for difficult days.', sellPrice: 8, foodQuality: 5, cookingDefaultStars: 5, cookingCategories: [], foodEffects: Object.freeze({ strength:20, fortitude:20, vigor:20, speed:10, perception:10 }) }); // Canonical candy effects, registered in the ordinary cooking inventory.
   const STORY = [ // Placeholder prose preserves the user’s story without inventing another kingdom or protagonist.
     'When the last Mao’ao kingdom stood against the Hachutu, people feared the dark magic of their masks.',
@@ -1015,8 +1015,10 @@
     }
     if (deps && now - lastCostumeTick >= 2000) {
       lastCostumeTick = now;
+      const maskHours = festival()?.id === 'hachutukara' && festivalHours();
+      const maskedResidents = new Set(maskHours ? residents().map(rec=>rec.id) : []); // One resident lookup per costume refresh pass.
       for (const walker of deps.getWalkers()) {
-        const costume = festival()?.id === 'hachutukara' && festivalHours() && maskEligible(walker.rec) && (walker.area==='town' || residents().some(rec=>rec.id===walker.rec.id)) ? 'hachutukara' : ''; // All living town NPCs, including visitors, and residents arriving from indoors.
+        const costume = maskHours && maskEligible(walker.rec) && (walker.area==='town' || maskedResidents.has(walker.rec.id)) ? 'hachutukara' : ''; // All living town NPCs, including visitors, and residents arriving from indoors.
         if (costumeState.get(walker) !== costume && (costume || costumeState.has(walker))) {
           costumeState.set(walker, costume); // Claim before the async bake; retry a failed render on the existing two-second tick.
           Promise.resolve(window.NpcWardrobe?.refreshWalkerAppearance?.(walker)).then(ok=>{if(ok===false && costumeState.get(walker)===costume)costumeState.set(walker, costume ? '' : 'hachutukara');}).catch(error=>{if(costumeState.get(walker)===costume)costumeState.set(walker, costume ? '' : 'hachutukara');window.__farmLog?.('[festival mask] '+String(error),'social');});
