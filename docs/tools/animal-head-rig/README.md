@@ -49,6 +49,28 @@ paint, pose, undo history, and two canvases remain intact when switching tabs.
    only the currently selected animal's hat fit from the independent preview
    store; **Clear all in-game previews** clears both hat and neck previews.
 
+### Committed species fits
+
+Every head-rigged species in `config/creatures/hobunji-creature-bestiary.json` now carries an
+authored `hatAttachment` (exactly what **Download animal record** serializes), so animals wear
+hats without anyone saving a browser preview. Grehlr/Drenkirra Den-Mothers and the Gar-wolf Alpha
+share their base species' sprite and **inherit** its fit (`AnimalNpcHeadwear.attachmentForKind`
+resolves the base species through `baseSpeciesFor`, the same way the browser previews do); don't
+copy a fit onto those records.
+
+Constraints the fits are tuned around, and that `scripts/test-animal-hat-fits.js` enforces for every
+catalog hat layer:
+
+- **The hat is baked into the creature sprite canvas and can't grow it.** The in-world plane and the
+  head-rig weight maps are tied to the canvas' exact size, so any hat pixel past the edge is simply
+  clipped. Species whose head touches the top of the sprite (Nazgraku, Puktuk, Moot, Uumkao'ii) get a
+  narrower hat seated at the brow rather than a full-size one perched on the crown. Keep a few pixels
+  of gap; `heightScale` below 1 is the other lever, but it flattens every hat, so prefer a narrower
+  `width`.
+- **The anchor must be on the animal in every frame** (idle and both run frames), otherwise the hat
+  drifts off the head while it moves.
+- When re-fitting, check against the tallest catalog hat (the citywatch helmet), not just a kasa.
+
 The lower image canvas rejects pictures larger than 2048 px on either axis or
 2 megapixels total to bound browser memory use, especially on mobile.
 

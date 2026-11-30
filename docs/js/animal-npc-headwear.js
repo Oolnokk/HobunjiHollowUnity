@@ -173,7 +173,10 @@
     }
     const committed = await loadBestiary();
     const record = committed?.[normalized];
-    const authored = record?.hatAttachment || record?.headRig?.hatAttachment || liveRig?.hatAttachment || null;
+    const base = normalizeKind(window.HobunjiAnimalHeadRigSpecies?.baseSpeciesFor?.(normalized) || normalized);
+    const baseRecord = base !== normalized ? committed?.[base] : null; // Den-Mothers and alpha variants share the base sprite, so they inherit its committed hat fit like the browser previews do.
+    const authored = record?.hatAttachment || record?.headRig?.hatAttachment || liveRig?.hatAttachment
+      || baseRecord?.hatAttachment || baseRecord?.headRig?.hatAttachment || null;
     debugState.lastAttachmentSource = authored ? 'authored' : 'derived-head-rig';
     return normalizeAttachment(authored, previewRig || liveRig);
   }

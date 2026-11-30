@@ -307,6 +307,23 @@
           "coordinateSpace": "sprite-normalized-top-left"
         },
         "babyAbdomenScale": 1.32
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.205,
+          "y": 0.27
+        },
+        "width": 0.18,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -14,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -4020,6 +4037,23 @@
           "coordinateSpace": "sprite-normalized-top-left"
         },
         "babyAbdomenScale": 1.64
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.26,
+          "y": 0.4
+        },
+        "width": 0.26,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -6,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -4342,6 +4376,23 @@
         "restDeg": 0,
         "turnSpeedDeg": 120,
         "meshResolution": 48
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.3,
+          "y": 0.4
+        },
+        "width": 0.2,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -8,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -4834,6 +4885,23 @@
         },
         "babyHeadUseCustomFrame": false,
         "babyAbdomenEnabled": false
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.185,
+          "y": 0.28
+        },
+        "width": 0.17,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -16,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -15144,6 +15212,23 @@
         },
         "babyHeadUseCustomFrame": false,
         "babyAbdomenEnabled": false
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.27,
+          "y": 0.215
+        },
+        "width": 0.228,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -20,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -17113,6 +17198,23 @@
         },
         "babyHeadUseCustomFrame": false,
         "babyAbdomenEnabled": false
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.29,
+          "y": 0.265
+        },
+        "width": 0.266,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -12,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -17758,6 +17860,23 @@
           "coordinateSpace": "sprite-normalized-top-left"
         },
         "babyAbdomenScale": 1.05
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.345,
+          "y": 0.205
+        },
+        "width": 0.128,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -4,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -19135,6 +19254,23 @@
           "coordinateSpace": "sprite-normalized-top-left"
         },
         "babyAbdomenScale": 1.15
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.27,
+          "y": 0.195
+        },
+        "width": 0.209,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -12,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -20385,6 +20521,23 @@
           "coordinateSpace": "sprite-normalized-top-left"
         },
         "babyAbdomenScale": 1.01
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.255,
+          "y": 0.26
+        },
+        "width": 0.2,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -10,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -21523,6 +21676,23 @@
         },
         "babyHeadUseCustomFrame": false,
         "babyAbdomenEnabled": false
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.33,
+          "y": 0.225
+        },
+        "width": 0.15,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -6,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     },
     {
@@ -22509,6 +22679,23 @@
           "coordinateSpace": "sprite-normalized-top-left"
         },
         "babyAbdomenEnabled": false
+      },
+      "hatAttachment": {
+        "enabled": true,
+        "coordinateSpace": "sprite-normalized-top-left",
+        "anchor": {
+          "x": 0.185,
+          "y": 0.325
+        },
+        "width": 0.2,
+        "heightScale": 1,
+        "skewXDeg": 0,
+        "rotationDeg": -9,
+        "flipX": false,
+        "artAnchor": {
+          "x": 0.5,
+          "y": 0.86
+        }
       }
     }
   ]
