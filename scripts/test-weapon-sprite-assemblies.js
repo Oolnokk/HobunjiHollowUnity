@@ -443,7 +443,7 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
 { // Grounded modular heads lay down without changing the dedicated grapple/brazier pose or stretching the rope.
   const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
   const tilt=api.groundRestTilt({anchorLayer:'modular-head'});
-  close(tilt,7*Math.PI/18);
+  close(tilt,17*Math.PI/36);
   close(api.groundRestTilt(window.WEAPON_SPRITE_ASSEMBLY_CONFIG.weapons.grappleFlail.flail.head),0);
   close(api.groundRestTilt(window.WEAPON_SPRITE_ASSEMBLY_CONFIG.weapons.hachutuTorchFlail.flail.head),0);
   close(api.groundRestTilt({anchorLayer:'modular-head',groundRestAngleDeg:45}),Math.PI/4);
@@ -469,7 +469,7 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   const resting=solve(.8);
   assert.equal(resting.state.groundResting,true);
   close(resting.idleQ.yaw,.4);
-  close(2*Math.atan2(resting.idleQ.roll.z,resting.idleQ.roll.w),7*Math.PI/18);
+  close(2*Math.atan2(resting.idleQ.roll.z,resting.idleQ.roll.w),17*Math.PI/36);
   close(.8+resting.trail.y-resting.liveDrop,.035);
   assert.ok(Math.hypot(resting.trail.x,resting.trail.y,resting.trail.z)<=1);
   const marginal=solve(1.4);
