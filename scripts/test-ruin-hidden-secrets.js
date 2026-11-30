@@ -24,7 +24,7 @@ for(const key of ['pillar','closet:projectile','closet:fire','closet:melody','su
  assert(Number.isInteger(found[key]),'missing deterministic '+key);
 class Group{
  constructor(){this.children=[];this.parent=null;this.position={set(x,y,z){Object.assign(this,{x,y,z})},y:0};
- this.rotation={};this.scale={setScalar(){}};this.userData={};this.visible=true;}
+ this.rotation={};this.scale={y:1,setScalar(n){this.y=n;}};this.userData={};this.visible=true;}
  add(child){child.parent?.remove(child);this.children.push(child);child.parent=this;}
  remove(child){this.children=this.children.filter(v=>v!==child);child.parent=null;}
  traverse(fn){fn(this);for(const child of this.children)child.traverse(fn);}
@@ -104,6 +104,8 @@ const rigUpdates=[]; // Each baby must receive the actual rig's folded-wing hatc
 global.DevRandomRuinInteractions={activeCamera:()=>({getWorldPosition(){}})};
 global.SkeeriRuins={paletteFor:theme=>({theme}),createRig:async()=>({root:new Group(),update:(_camera,pose)=>rigUpdates.push(pose),dispose(){this.disposed=true;}})};
 const controls=new Set();
+const externalNests=new Set(); // The shared hold API registers/disposes with the room.
+global.DenNestSystem={registerExternalNest(nest){externalNests.add(nest);return()=>externalNests.delete(nest);}};
 const forcedRoom={...room,id:'guaranteed-small-room',w:9,d:11};
 assert.equal(api.planForRoom(forcedRoom,0,'kanthic'),null);
 for(let seed=0;seed<100;seed++){
@@ -121,12 +123,16 @@ assert.equal(forced.snapshot().roomId,forcedRoom.id);
 assert.equal(forced.snapshot().floorY,room.y);
 assert.equal(forced.snapshot().broodBlock.registered,true);
 assert(pushBlocks.has(forced.broodBlock));
-const nestControl=[...controls].find(c=>c.kind==='ruinSkeeriNest');
-assert.equal(nestControl.floorY,room.y+2.2);
+const nestControl=forced.nest;
+assert(nestControl.liveBirth,'the ordinary live-birth nest contract owns the take action');
+assert.equal(forced.broodBlocks.length,2);
+assert.deepEqual(forced.broodBlocks.map(b=>b.height),[.82,1.64]);
+assert(forced.broodBlocks.every(b=>pushBlocks.has(b.block)));
+assert([...DynamicSurfaces.surfaces.values()].every(s=>s.noClimb===true),'all three surfaces reject auto-mantling');
 player={x:forced.nest.x,z:forced.nest.z};feetY=room.y;
 assert.equal(nestControl.available(),false,'nest cannot be reached through the platform');
-assert.equal(nestControl.onPress(),false,'direct/stale input cannot take an egg through stone');
-feetY=room.y+1.1;assert.equal(nestControl.available(),false,'standing on the block is not enough');
+assert.equal(nestControl.acquire(0),false,'direct/stale input cannot take a baby through stone');
+feetY=room.y+1.64;assert.equal(nestControl.available(),false,'standing on the taller block is not enough');
 feetY=room.y+2.2;assert.equal(nestControl.available(),true,'standing on the shelf permits normal aimed collection');
 global.Combat={deps:{player:{climbing:true}}};
 assert.equal(nestControl.available(),false,'an unfinished mantle cannot collect a nest');
@@ -137,7 +143,8 @@ assert([...DynamicSurfaces.surfaces.values()].every(s=>s.scope==='ruin-brood-cli
 player={x:forced.nest.x+3,z:forced.nest.z};assert.equal(nestControl.available(),false);
 feetY=room.y;
 assert([...DynamicSurfaces.surfaces.values()].some(s=>s.topY===room.y+2.2));
-assert([...DynamicSurfaces.surfaces.values()].some(s=>s.topY===room.y+1.1));
+assert([...DynamicSurfaces.surfaces.values()].some(s=>s.topY===room.y+.82));
+assert([...DynamicSurfaces.surfaces.values()].some(s=>s.topY===room.y+1.64));
 assert.equal(forcedSecrets.length,1);
 assert.equal(api.ensureBrood(forcedSecrets,[],forcedOptions),forced,'existing broods are not duplicated');
 const goalRoom={...forcedRoom,id:'fallback-goal',kind:'brazier-chamber',challenge:null,x:80};
@@ -148,7 +155,8 @@ assert.equal(goal.roomId,goalRoom.id,'a brazier room supplies the brood when eve
 goal.dispose();
 assert.equal([...global.DynamicSurfaces.blockers.values()].find(b=>b.id.endsWith(':brood-plinth')).maxY,room.y+2.2);
 forced.dispose();
-assert.equal(pushBlocks.size,0,'room disposal unregisters the sliding stone');
+assert.equal(pushBlocks.size,0,'room disposal unregisters both sliding stones');
+assert.equal(externalNests.size,0,'room disposal removes both external nest hold targets');
 const retryRoom={...forcedRoom,id:'retry-corner'};
 const nominal=api.planForRoom(retryRoom,0,'kanthic',true).corner^3; // Block the first choice and require a different corner.
 global.DevRandomRuinTileOccupancy={solidAt:(x,z)=>((x<retryRoom.x+retryRoom.w/2?0:1)|(z<retryRoom.z+retryRoom.d/2?0:2))===nominal};
@@ -286,6 +294,7 @@ const seed=found.babies,brood=api.create({room,seed,theme:'kanthic',parent:new G
   addControl:c=>controls.add(c),removeControl:c=>controls.delete(c)});
 Promise.resolve().then(()=>Promise.resolve()).then(()=>{
   assert.equal(brood.nest.loaded,brood.babies,'all hatchling rigs resolve into their grounded plinth');
+  assert.equal(brood.nest.records.length,brood.babies,'one visible record per live baby');
   assert.equal(brood.nest.shelf.position.y,room.y+1.1,'the physical nest pedestal is built up from ground level');
   brood.tick(.05);
   assert(rigUpdates.length>=brood.babies&&rigUpdates.every(pose=>pose==='hatchling'),
