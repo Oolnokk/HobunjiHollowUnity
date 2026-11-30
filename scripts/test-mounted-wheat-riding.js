@@ -166,6 +166,12 @@ assert.equal(vitalHud.children[0].children.length, 6, 'mounted display preserves
 assert.deepEqual(Array.from(claims['mount-riding'].map(x => x.actionId)), ['dodge', 'jump']);
 const mount = win.Mounts.rideEntity;
 mount.x = player.x; mount.y = player.y;
+// Neutral reins at a standstill must neither propel the animal nor auto-hop.
+const idleX = mount.x, idleY = mount.y;
+for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1 / 60);
+assert.equal(win.Mounts.ridingDebug.speedPxS, 0);
+assert.equal(mount.x, idleX); assert.equal(mount.y, idleY);
+input.x = 1; // Explicitly ask the mount to advance across the rock cluster.
 let autoHopSeen = false;
 let lifted = false;
 for (let frame = 0; frame < 300; frame++) {
@@ -191,17 +197,21 @@ mount.x = 12 * T; mount.y = 6.5 * T;
 input.x = 1; input.y = 0; // Hold forward throughout this jump, matching the reported input combination.
 const levelStartX = mount.x; // Compare the airborne displacement with the species' normal forward cruise.
 let manualPeak = 0; // Confirm the horizontal movement fix does not remove the vertical jump animation.
+let upPitch = 0, downPitch = 0; // Signed body alignment follows the actual vault tangent.
 assert.equal(win.Mounts.jumpMount(), true, 'forward riding still accepts a manual jump');
 for (let i = 0; i < 29; i++) {
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
   manualPeak = Math.max(manualPeak, mount._banditLungeHopCurrent || 0);
+  upPitch = Math.max(upPitch, win.Mounts.ridingDebug.vaultBodyPitchDeg);
+  downPitch = Math.min(downPitch, win.Mounts.ridingDebug.vaultBodyPitchDeg);
   assert.equal(player.x, mount.x, 'rider remains attached while moving forward during jump');
 }
 const airborneTravel = mount.x - levelStartX; // Unboosted vault length, used for comparison against earned gallop speed.
 assert(airborneTravel > 1.2 * T && airborneTravel < 2.1 * T, 'unboosted running jump is a modest horse vault');
 assert(manualPeak > 0.3, 'manual jump retains a visible airborne elevation arc');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'jump finishes without leaving stale airborne state');
+assert(upPitch > 10 && downPitch < -10, 'body follows ascending and descending travel instead of original aim pitch');
 
 const steerStartY = mount.y; // Reins and camera changes after takeoff cannot rotate the committed trajectory.
 input.x = 0; input.y = 1;
@@ -299,6 +309,7 @@ assert.equal(win.Mounts.ridingDebug.jumping, false, 'mounted manual hop complete
 grid[6][20] = { type: 'rock', rockKind: 'undiggableBoulder', boulderId: 'tall', projectileCoverHeightTiles: 1.8 };
 rockCells.add('20,6');
 mount.x = 18.5 * T; mount.y = 6.5 * T;
+input.x = 1; input.y = 0; // Collision must be exercised under real throttle, not obsolete automatic cruise.
 const beforeTallRock = win.Mounts.ridingDebug.autoRockJumps;
 for (let i = 0; i < 180; i++) {
   now += 1000 / 60;
@@ -440,6 +451,9 @@ win.RangedWeapons = {
   playerAimSolution: () => ({ reticleTarget: orbitEnemy }),
   playerLockRangePx: () => 7 * T,
 };
+mount.x = 28 * T; mount.y = 9 * T;
+input.x = 1; input.y = 0;
+for (let i = 0; i < 24; i++) win.Mounts.updateMountedMovement(1 / 60); // Earn momentum before releasing into optional ranged orbit.
 mount.x = 28 * T; mount.y = 9 * T;
 input.x = 0; input.y = 0;
 const orbitStartY = mount.y;
@@ -631,6 +645,65 @@ input.x = 0; input.y = 0;
   win.Combat = priorCombat;
 }
 
+// Explicit reins, first wheat from rest, long neutral falloff, and pitch recovery.
+{
+  mount.x = player.x = 20*T; mount.y = player.y = 10*T;
+  input.x = 0; input.y = 1; // Raw back on the controller/touch stick, regardless of world heading.
+  const headingBeforeBrake = win.Mounts.heading;
+  for (let i = 0; i < 90; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'holding back brakes fully');
+  assert.equal(win.Mounts.heading, headingBeforeBrake, 'dedicated back brake never turns the animal around');
+  input.y = 0;
+  const stoppedX = mount.x, stoppedY = mount.y;
+  for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(mount.x, stoppedX); assert.equal(mount.y, stoppedY);
+  assert(win.Mounts.accelerateMount(), 'the first wheat can be used from a complete stop');
+  for (let i = 0; i < 12; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(win.Mounts.ridingDebug.speedPxS > 0, 'wheat itself accelerates without any direction held');
+  const priorKeyboard = deps.getKeyboardVector;
+  deps.getKeyboardVector = () => ({ active: true, x: 0, y: 1 }); // Keyboard S takes the identical raw-back path.
+  for (let i = 0; i < 90; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0);
+  assert.equal(win.Mounts.ridingDebug.boostSeconds, 0, 'braking cancels active wheat propulsion');
+  deps.getKeyboardVector = priorKeyboard;
+  for (let i = 0; i < 30; i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'releasing brake cannot restart a stopped mount');
+  input.x = 1; input.y = 0;
+  for (let i = 0; i < 90; i++) win.Mounts.updateMountedMovement(1/60);
+  const coastStart = win.Mounts.ridingDebug.speedPxS;
+  assert(coastStart > 100);
+  input.x = 0;
+  mount.x = player.x = 20*T; mount.y = player.y = 10*T;
+  for (let i = 0; i < 60; i++) win.Mounts.updateMountedMovement(1/60);
+  assert(win.Mounts.ridingDebug.speedPxS < coastStart && win.Mounts.ridingDebug.speedPxS > coastStart*0.65, 'neutral reins coast gently instead of sustaining or abruptly stopping');
+  for (let i = 0; i < 360; i++) {
+    if (mount.x > 65*T) mount.x = player.x = 20*T;
+    win.Mounts.updateMountedMovement(1/60);
+  }
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'passive coast eventually comes to a complete stop');
+  // Exercise the actual render wrapper as well as its logical pitch. Minimal group
+  // records the world-axis rotation and fails if it is applied twice cumulatively.
+  const vec = (x=0,y=0,z=0) => ({x,y,z,set(a,b,c){this.x=a;this.y=b;this.z=c;return this;},clone(){return vec(this.x,this.y,this.z);}});
+  const quat = (angle=0) => ({angle,copy(q){this.angle=q.angle;return this;},clone(){return quat(this.angle);}});
+  const group = { position: vec(mount.x/T, 1, mount.y/T), quaternion: quat(), rotateOnWorldAxis(axis, angle){this.axis=axis.clone();this.quaternion.angle+=angle;} };
+  mount.avatarRef = {group};
+  assert(win.Mounts.jumpMount(), 'standing vault still works');
+  win.Mounts.updateMountedMovement(1/60);
+  win.Mounts.updateMountRide(1/60);
+  assert(group.quaternion.angle > 0, 'animal root is actually pitched upward');
+  const renderedPitch = group.quaternion.angle;
+  win.Mounts.updateMountRide(1/60);
+  assert.equal(group.quaternion.angle, renderedPitch, 'rendering the same physics frame cannot accumulate tilt');
+  assert(Math.abs(Math.hypot(group.axis.x, group.axis.z)-1)<1e-9 && group.axis.y===0, 'world rotation axis is horizontal and unit length');
+  const riderMesh = {position: vec()};
+  assert(win.Mounts.pinMountedRiderMesh(riderMesh, 1));
+  assert(Math.hypot(riderMesh.position.x-group.position.x,riderMesh.position.z-group.position.z)>0, 'rider follows the tilted seat instead of floating above the old center');
+  for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
+  for (let i = 0; i < 24; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
+  assert.equal(win.Mounts.ridingDebug.vaultBodyPitchDeg, 0, 'grounded pose settles to exactly normal quickly');
+  assert.equal(group.quaternion.angle, 0, 'rendered group returns to its unmodified rotation');
+}
+
 // Dismounting mid-jump releases visual hop state immediately, without losing the rider/mount transition.
 assert.equal(win.Mounts.jumpMount(), true, 'manual hop begins before dismount');
 assert.equal(win.Mounts.ridingDebug.jumping, true);
@@ -641,5 +714,6 @@ win.Mounts.updateMountRide(0);
 assert.equal(mountHudClasses.has('with-mounted-wheat'), false, 'dismount removes the wheat-only player-vitals visibility override');
 assert.equal(mount._mountHop, null, 'dismount cancels an in-progress rock hop');
 assert.equal(mount._banditLungeHopCurrent, 0, 'dismount clears airborne visual offset');
+assert.equal(mount._mountVaultPitch, 0, 'dismount clears pitch immediately');
 
 console.log('mounted wheat, whistles, rock and boulder collision, device input, dismount and animal exertion checks passed');
