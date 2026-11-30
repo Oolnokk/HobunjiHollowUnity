@@ -97,6 +97,8 @@ assert.equal(bridge.followJamLeader({...leader,elapsedMs:2500,sampledEpochMs:epo
 assert.equal(bridge.getState().measureIndex,1,'the follower resets into the NPC 6/8 intro instead of continuing a stale 3/4 bar');
 assert.equal(bridge.getState().measureDurationMs,1500,'the 6/8 measure still contains three quarter-note units');
 assert.equal(bridge.getState().measurePhaseMs,1000,'the mixed-meter phase resolves the intro measure offset');
+clockMs+=80;epochMs+=80;
+assert.equal(context.nextSubdivision(clockMs+70),clockMs+170,'subdivisions keep advancing during the NPC intro, before the melody begins');
 assert.equal(bridge.stopJamFollow(),true,'leaving the NPC restores a solo instrument');
 assert.equal(bridge.stopJamFollow(),false,'repeated cleanup is idempotent');
 assert.equal(context.follower(),null,'no NPC time remains after closing the follower');
@@ -108,11 +110,9 @@ assert.equal(context.interval('arp-forward-8'),312.5,'Auto Pick resumes the solo
 // Judgment must precede any awaited sampler startup in the three immediate input paths.
 for(const [start,end,judge] of [
   ['  async function triggerNote(','  async function triggerArpeggioStrum(','evaluateGameHit('],
-  ['  async function playImmediateAutomaticMelody(','  async function playFrettedPluckPulse(','evaluateGameHit('],
-  ['      const gainAmount = clamp(0.62 + velocity','  async function triggerDualArpeggioNote(','evaluateArpeggioHit(']
+  ['  async function playImmediateAutomaticMelody(','  async function playFrettedPluckPulse(','evaluateGameHit(']
 ]) {
-  const source=section(start,end); // Rotation judgment is immediately before its gain setup; checked separately below.
-  if(judge==='evaluateArpeggioHit(') continue;
+  const source=section(start,end); // Exercise the actual direct and automatic melody entry points.
   assert.ok(source.indexOf(judge)>=0 && source.indexOf(judge)<source.indexOf('await ensureAudio()'),'physical input is judged before sampler startup');
 }
 const rotation=section('    const index = clamp(Math.round(indexOverride), 0, 7);','  async function triggerDualArpeggioNote(');
