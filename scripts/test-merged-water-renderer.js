@@ -196,7 +196,7 @@ assert.match(waterSystemSource,
   /FLOOD_PLANE_MIN_WET_FRACTION = 0\.25/,
   'sparse water has an explicit density gate before becoming a map-wide flood');
 assert.match(waterSystemSource,
-  /const minimumFloodWetCells = Math\.ceil\(rows \* cols \* FLOOD_PLANE_MIN_WET_FRACTION\);[\s\S]{0,280}?cells\.length < minimumFloodWetCells[\s\S]{0,280}?_dryRenderBaseline\(\)/,
+  /const minimumFloodWetCells = Math\.ceil\(tileCount \* FLOOD_PLANE_MIN_WET_FRACTION\);[\s\S]{0,280}?cells\.length < minimumFloodWetCells[\s\S]{0,280}?_dryRenderBaseline\(\)/,
   'the sparse collector returns directly to local-water rendering before allocating flood baseline samples');
 assert.match(waterSystemSource,
   /function _newBaselineSamples\(\)[\s\S]{0,900}?wet:\s*\[\][\s\S]{0,900}?dryCount:/,

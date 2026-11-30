@@ -82,7 +82,9 @@
       const definition = catalog[record.key]; // Reject malformed footprints before touching occupancy.
       const rot = Number.isInteger(record.rot) ? ((record.rot % 4) + 4) % 4 : 0; // Older saves have no rotation.
       const size = footprint(record.key, rot);
-      if (record.col < 0 || record.row < 0 || record.col + size.w > deps.COLS || record.row + size.h > deps.ROWS) continue;
+      const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+      if (record.col < minCol || record.row < 0 || record.col + size.w > cols || record.row + size.h > rows) continue;
+      if (window.FarmExpansion?.bounds.sections.length > 1 && !deps.getGrid()[record.row]?.[record.col]) continue;
       const entry = { id: String(record.id || 'production_' + record.key + '_' + record.col + '_' + record.row), key: record.key, col: record.col, row: record.row, rot,
         queue: (record.queue || []).filter(batch => Number.isSafeInteger(batch.count) && batch.count > 0 && Array.isArray(batch.outputs)).map(copy),
         ready: (record.ready || []).filter(batch => Number.isSafeInteger(batch.count) && batch.count > 0).map(copy),

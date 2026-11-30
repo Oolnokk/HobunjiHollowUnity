@@ -115,7 +115,10 @@
       noPermissionHint: "Only the farm's owner (or a granted farmhand) can rearrange the farm.",
       getPieces: pieces,
       refresh: () => { cached = null; },
-      getViewPieces: () => [{ col: 0, row: 0, w: deps.COLS, h: deps.ROWS }], // Frame the whole farm.
+      getViewPieces: () => {
+        const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+        return [{ col: minCol, row: 0, w: cols - minCol, h: rows }]; // Frame the whole farm.
+      },
       label, icon,
       canDrag: () => canAlter(),
       resolveMove: (piece, col, row) => ({ col, row, w: piece.w, h: piece.h }),

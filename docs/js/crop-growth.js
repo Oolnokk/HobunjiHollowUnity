@@ -36,9 +36,11 @@
   function tickCropDay() {
     const grid = deps.getGrid();
     window.FarmProduction?.irrigate(grid, deps.getCalendar(), deps.RAIN_RATE, true); // Analytic irrigation handles sleep/day skips before crops evaluate their water.
-    for (let row = 0; row < deps.ROWS; row++) {
-      for (let col = 0; col < deps.COLS; col++) {
-        const tile = grid[row][col];
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    for (let row = 0; row < rows; row++) {
+      for (let col = minCol; col < cols; col++) {
+        const tile = grid[row]?.[col];
+        if (!tile) continue;
         if (!tile.crop) continue;
         const data = deps.cropData[tile.crop] || (window.CropVarieties?.ensure?.(tile.crop) && deps.cropData[tile.crop]);
         if (!data) continue;

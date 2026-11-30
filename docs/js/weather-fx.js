@@ -382,9 +382,11 @@
 
     const grid = deps.getGrid();
     let trenchesHit = 0, raisedHit = 0;
-    for (let row = 0; row < deps.ROWS; row++) {
-      for (let col = 0; col < deps.COLS; col++) {
-        const tile = grid[row][col];
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    for (let row = 0; row < rows; row++) {
+      for (let col = minCol; col < cols; col++) {
+        const tile = grid[row]?.[col];
+        if (!tile) continue;
         const hitRoll = deps.seededRandom(col * 17 + row * 31 + calendar.day * 7);
         if (tile.type === deps.TileType.TRENCH && hitRoll < 0.22) {
           tile.type = deps.TileType.GRASS; tile.water = 0.6; tile.flow = false;
@@ -722,9 +724,8 @@
       // Kill if out of life or off a flowing trench
       const pc = Math.floor(p.wx / deps.TILE);
       const pr = Math.floor(p.wy / deps.TILE);
-      const aGrid = deps.getActiveGrid(), aC = deps.getActiveCols(), aR = deps.getActiveRows();
-      const onFlow = pc >= 0 && pc < aC && pr >= 0 && pr < aR
-        && aGrid[pr][pc].type === deps.TileType.TRENCH && aGrid[pr][pc].flow;
+      const tile = deps.getActiveGrid()[pr]?.[pc]; // Works for signed columns and stepped farm edges.
+      const onFlow = tile?.type === deps.TileType.TRENCH && tile.flow;
       if (p.life >= p.maxLife || !onFlow) waterParticles.splice(i, 1);
     }
   }
@@ -739,9 +740,11 @@
 
   function spawnRipples() {
     const aGrid = deps.getActiveGrid(), aC = deps.getActiveCols(), aR = deps.getActiveRows();
+    const minCol = window.GridTileAccessors?.getActiveMinCol?.() ?? 0;
     for (let row = 0; row < aR; row++) {
-      for (let col = 0; col < aC; col++) {
-        const tile = aGrid[row][col];
+      for (let col = minCol; col < aC; col++) {
+        const tile = aGrid[row]?.[col];
+        if (!tile) continue;
         const isWet = (tile.type === deps.TileType.PADDY && tile.water >= 0.5)
           || (tile.type !== deps.TileType.TRENCH && tile.water >= 0.7);
         if (!isWet) continue;

@@ -498,7 +498,7 @@
       .filter(d => d.dc || d.dr);
     for (const d of dirs) {
       const nc = animal.col + d.dc, nr = animal.row + d.dr;
-      if (nc < 0 || nc >= deps.COLS || nr < 0 || nr >= deps.ROWS) continue;
+      if (!deps.getGrid()[nr]?.[nc]) continue;
       if (!canSpawnAt(nc, nr)) continue;
       if (isBlocked?.(nc, nr)) continue;
       const oldCol = animal.col, oldRow = animal.row;
@@ -690,7 +690,7 @@
       const dr = Math.round((deps.rnd() * 2 - 1) * FARM_ANIMAL_WANDER_RADIUS_TILES);
       if (!dc && !dr) continue;
       const nc = animal.homeCol + dc, nr = animal.homeRow + dr;
-      if (nc < 0 || nc >= deps.COLS || nr < 0 || nr >= deps.ROWS) continue;
+      if (!deps.getGrid()[nr]?.[nc]) continue;
       const travelTiles = Math.hypot(nc - animal.col, nr - animal.row); // Used to reject tiny one-tile shuffles that made livestock look indecisive.
       if (travelTiles < FARM_ANIMAL_WANDER_MIN_TRAVEL_TILES) continue;
       if (!canSpawnAt(nc, nr) || _tileTouchesAnyBarn(nc, nr)) continue;
@@ -802,7 +802,7 @@
     for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) {
       if (!dc && !dr) continue;
       const col = mate.col + dc, row = mate.row + dr;
-      if (col >= 0 && col < deps.COLS && row >= 0 && row < deps.ROWS && isWalkable(col, row)) {
+      if (isWalkable(col, row)) {
         candidates.push({ col, row, distance: Math.hypot(col - animal.col, row - animal.row) });
       }
     }

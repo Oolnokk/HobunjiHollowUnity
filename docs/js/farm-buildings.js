@@ -67,7 +67,8 @@
   function canPlaceAt(col, row, w, h, excludeId) {
     if (!Number.isFinite(col) || !Number.isFinite(row)) return false;
     const excluded = id => excludeId instanceof Set ? excludeId.has(id) : id === excludeId;
-    if (col < 0 || row < 0 || col + w > deps.COLS || row + h > deps.ROWS) return false;
+    const { minCol = 0, cols = deps.COLS, rows = deps.ROWS } = window.FarmExpansion?.bounds || {};
+    if (col < minCol || row < 0 || col + w > cols || row + h > rows) return false;
     const grid = deps.getGrid();
     for (let r = row; r < row + h; r++) {
       for (let c = col; c < col + w; c++) {
@@ -602,7 +603,7 @@
       for (let r = rMin; r <= rMax; r++) {
         for (let c = cMin; c <= cMax; c++) {
           const onRing = r === rMin || r === rMax || c === cMin || c === cMax;
-          if (!onRing || c < 0 || r < 0 || c >= deps.COLS || r >= deps.ROWS) continue;
+          if (!onRing || !deps.getGrid()[r]?.[c]) continue;
           if (window.FarmAnimals.canSpawnAt(c, r)) return { col: c, row: r };
         }
       }

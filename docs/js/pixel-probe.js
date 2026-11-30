@@ -1302,6 +1302,8 @@
     if (animalSleepLines) lines.push(...animalSleepLines);
     const controllerUiDebug = window.ControllerUI?.debugState?.(); // Confirms that ordinary gameplay reads the cached closed-panel state instead of forcing layout.
     if (controllerUiDebug) lines.push(`Controller UI cache: panels=${controllerUiDebug.knownPanels} active=${controllerUiDebug.stackDepth} top=${controllerUiDebug.panelId || 'none'} nest=${controllerUiDebug.groupDepth || 0}:${controllerUiDebug.groupId || 'root'} target=${controllerUiDebug.targetId || controllerUiDebug.targetText || 'none'}`);
+    const farmExpansion = window.FarmExpansion?.debugSnapshot?.(); // Mobile-readable world deadline and work tiles.
+    if (farmExpansion) lines.push('Farm expansion: ' + JSON.stringify(farmExpansion));
     const gridDebug = window.GridTileAccessors?.debugSnapshot?.(); // Makes building-footprint cache effectiveness visible during movement without a console.
     if (gridDebug) lines.push(`Building footprint cache: builds=${gridDebug.buildingFootprintCacheBuilds} hits=${gridDebug.buildingFootprintCacheHits}`);
     const farmhouseLightingDebug = window.FarmhouseFlatLighting?.debugSnapshot?.(); // Player farmhouse scene tagging and flat-overlay installation diagnostics for mobile testers.

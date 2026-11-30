@@ -195,9 +195,10 @@
     const textureTileSize = Math.max(0.001, Number.isFinite(options.textureTileSize)
       ? options.textureTileSize
       : DEFAULT_TEXTURE_TILE_SIZE); // Used to preserve the same world-space water texture scale across the whole map.
-    const mapRectangle = { col: 0, row: 0, width: cols, height: rows }; // Used to emit exactly one quad spanning the playable map.
-    appendFlatRectangle(data, mapRectangle, baseline, yOffset, textureTileSize);
-    data.baselineRectangles = 1;
+    const rectangles = options.rectangles || [{ col: 0, row: 0, width: cols, height: rows }];
+    for (const rectangle of rectangles) appendFlatRectangle(data, rectangle, baseline, yOffset, textureTileSize);
+    data.baselineRectangles = rectangles.length;
+    data.tileCount = rectangles.reduce((total, rect) => total + rect.width * rect.height, 0);
     return data;
   }
 
@@ -533,6 +534,12 @@
         waterTileFootprint.bounds[2] = Math.max(waterTileFootprint.bounds[2], col + 1);
         waterTileFootprint.bounds[3] = Math.max(waterTileFootprint.bounds[3], row + 1);
       }
+    }
+    if (options.mapWidePlane && options.rectangles?.length) {
+      waterTileFootprint.bounds = [
+        Math.min(...options.rectangles.map(rect => rect.col)), 0,
+        Math.max(...options.rectangles.map(rect => rect.col + rect.width)), Number(options.rows) || 0,
+      ];
     }
     waterTileFootprint.tileMaxY = data.tileMaxY;
     const yOffset = Number.isFinite(options.yOffset) ? options.yOffset : 0.015; // Same vertical offset used by flat baseline vertices.

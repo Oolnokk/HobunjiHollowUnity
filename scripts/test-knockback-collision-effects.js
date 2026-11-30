@@ -32,7 +32,7 @@ assert.match(sweptMoveSource, /function sweptMove\([^)]*stopOnBlock = false\)[\s
   'shared swept collision can stop forced movement at the first rejected position and expose that impact point');
 assert.match(gameSource, /function sweepKnockbackMotion[\s\S]{0,1800}tryStartKnockbackLedgeTransit/,
   'forced knockback owns a shared ledge-aware sweep before ordinary collision resolution');
-assert.match(gameSource, /function knockbackAirborneCanOccupyAt[\s\S]{0,1800}obstacleSurfaceY >= originSurfaceY/,
+assert.match(gameSource, /function knockbackAirborneCanOccupyAt[\s\S]{0,2200}obstacleSurfaceY >= originSurfaceY/,
   'airborne ledge knockback ignores lower terrain but still collides with same/higher obstructions');
 assert.match(gameSource, /function findClosestKnockbackLedgeLanding[\s\S]{0,2200}canOccupyAt\(x, y, radiusPx\)/,
   'ledge falls require a strict safe lower landing tile on the far side of the cliff');

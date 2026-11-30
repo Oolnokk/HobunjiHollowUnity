@@ -166,7 +166,7 @@ const movementContext = {
   _isZoneArea: () => true, _isCavernBuildingArea: () => false,
   furnitureBlocksMovementAt: () => false, tileSurfaceYInArea: tile => (tile.elevTier || 0) * 0.5,
   window: { GridTileAccessors: {
-    getActiveCols: () => generatedMerge.cols, getActiveRows: () => generatedMerge.rows,
+    getActiveMinCol: () => 0, getActiveCols: () => generatedMerge.cols, getActiveRows: () => generatedMerge.rows,
     getActiveGrid: () => gameGrid, isHouseFootprint: () => false,
     isFarmBuildingCollisionTile: () => false, isTownBuildingCollisionTile: () => false,
   }, AreaFootprintBlockers: { blocksBox: () => false },

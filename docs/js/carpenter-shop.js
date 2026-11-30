@@ -126,6 +126,46 @@
     deps.saveMemberWorldData();
   }
 
+  function renderFarmExpansions(list) {
+    const expansion = window.FarmExpansion;
+    if (!expansion) return;
+    const header = document.createElement('div');
+    header.className = 'shop-section-label';
+    header.textContent = 'Farm Expansions';
+    list.appendChild(header);
+    const options = expansion.options(); // Only land sharing a cliff face with the farm can be purchased.
+    if (expansion.active || !options.length || !deps.isFarmOwner()) {
+      const status = document.createElement('div');
+      status.className = 'shop-row';
+      status.textContent = expansion.active ? `Excavation underway · ${expansion.remainingHours()} in-game hours remaining`
+        : !options.length ? 'All six farm sections are open.' : 'The farm owner can commission an expansion.';
+      list.appendChild(status);
+      return;
+    }
+    for (const section of options) {
+      const row = document.createElement('div');
+      row.className = 'shop-row';
+      row.innerHTML = `
+        <div class="sh-icon">⛏️</div>
+        <div class="sh-info">
+          <div class="sh-name">${deps.esc(section.name)} Section</div>
+          <div class="sh-desc">Dzibim and Nashkha clear the adjoining cliff in three in-game days.</div>
+          <div class="sh-price">${expansion.price.toLocaleString()}g</div>
+        </div>
+        <button class="shop-buy-btn" type="button">Expand</button>
+      `;
+      const button = row.querySelector('button');
+      button.disabled = (Number(deps.inventory.gold) || 0) < expansion.price;
+      button.addEventListener('click', () => {
+        const result = expansion.buy(section.id);
+        deps.showToast(result.message, result.ok);
+        if (result.ok) deps.buildInventoryGrid();
+        renderCarpenterShopPage();
+      });
+      list.appendChild(row);
+    }
+  }
+
   function renderCarpenterShopPage() {
     const goldEl = document.getElementById('cpGoldDisplay');
     if (goldEl) goldEl.innerHTML = `${deps.inventory.gold || 0}<span class="wallet-unit">g</span>`;
@@ -133,6 +173,7 @@
     if (!list) return;
     list.innerHTML = '';
     const world = deps.lootShopWorldState();
+    renderFarmExpansions(list);
 
     const planHdr = document.createElement('div');
     planHdr.className = 'shop-section-label';

@@ -79,7 +79,7 @@
   // Track foliage-generator groups by tile index for rotation-based sway;
   // sized in init() once ROWS/COLS are known.
   const vegFoliageMeshes = [];
-  // Tile meshes indexed by row*COLS+col — sized in init() as well.
+  // Tile meshes use stable farm coordinates through tileIndex().
   let tileMeshes = null;
   // Sparse index of occupied vegFoliageMeshes slots, kept in sync by setVegFoliageMesh(),
   // so the per-frame wind-sway loop only visits live entries instead of all 936 slots.
@@ -376,9 +376,16 @@
   // (every farm tile being that type), so edits just refill the buffer and
   // adjust .count rather than recreating the mesh.
   let farmGrassBillMesh = null, farmWeedBillMesh = null;
+  let farmBillboardCapacity = 0; // Grows only when the farm adds land.
   function _ensureFarmBillboardMeshes() {
-    if (farmGrassBillMesh) return;
-    const cap = deps.ROWS * deps.COLS * 28;
+    const cap = (window.FarmExpansion?.bounds.tileCount ?? deps.ROWS * deps.COLS) * 28;
+    if (farmBillboardCapacity >= cap) return;
+    for (const mesh of [farmGrassBillMesh, farmWeedBillMesh]) {
+      if (!mesh) continue;
+      deps.scene.remove(mesh);
+      mesh.dispose?.();
+    }
+    farmBillboardCapacity = cap;
     farmGrassBillMesh = new THREE.InstancedMesh(_grassBladeGeo, grassBillboardMat, cap);
     farmGrassBillMesh.frustumCulled = false;
     farmGrassBillMesh.count = 0;
@@ -396,6 +403,7 @@
     deps.scene.add(farmWeedBillMesh);
     window.GrassBillboardRenderChunks?.register(farmWeedBillMesh); // Drawn as camera-cullable chunks (js/grass-billboard-render-chunks.js).
 
+    if (cuttableBillboardGlowMesh) return;
     cuttableBillboardGlowMesh = new THREE.InstancedMesh(_grassBladeGeo, cuttableBillboardGlowMat || grassBillboardMat, 28);
     cuttableBillboardGlowMesh.frustumCulled = false;
     cuttableBillboardGlowMesh.count = 0;
@@ -404,15 +412,25 @@
     deps.scene.add(cuttableBillboardGlowMesh);
   }
 
+  function farmBounds() {
+    return window.FarmExpansion?.bounds || { minCol: 0, cols: deps.COLS, rows: deps.ROWS };
+  }
+
+  function tileIndex(col, row) {
+    return window.FarmExpansion?.tileIndex(col, row) ?? row * deps.COLS + col;
+  }
+
   function _rebuildFarmBillboards() {
     if (!grassBillboardMat) return;
     _ensureFarmBillboardMeshes();
     const dummy = new THREE.Object3D();
     let gi = 0, wi = 0;
     const grid = deps.getGrid();
-    for (let row = 0; row < deps.ROWS; row++) {
-      for (let col = 0; col < deps.COLS; col++) {
-        const tile = grid[row][col];
+    const { minCol, cols, rows } = farmBounds();
+    for (let row = 0; row < rows; row++) {
+      for (let col = minCol; col < cols; col++) {
+        const tile = grid[row]?.[col];
+        if (!tile) continue;
         const tierY = (tile.elevTier || 0) * deps.PLATEAU_UNIT;
         const pavedRoad = window.FarmPathBricks?.suppressesGrassAt?.(col, row); // Keeps billboard grass off visual road tiles without rewriting their saved terrain type.
         if (tile.type === deps.TileType.GRASS && !tile.crop && !pavedRoad) {
@@ -482,10 +500,11 @@
 
   function _rebuildWeedTiles() {
     const grid = deps.getGrid();
-    for (let r = 0; r < deps.ROWS; r++)
-      for (let c = 0; c < deps.COLS; c++) {
-        if (grid[r][c].type !== deps.TileType.WEEDS) continue;
-        const i = r * deps.COLS + c;
+    const { minCol, cols, rows } = farmBounds();
+    for (let r = 0; r < rows; r++)
+      for (let c = minCol; c < cols; c++) {
+        if (grid[r]?.[c]?.type !== deps.TileType.WEEDS) continue;
+        const i = tileIndex(c, r);
         if (tileMeshes[i])       { deps.scene.remove(tileMeshes[i]);       tileMeshes[i]       = null; }
         if (vegFoliageMeshes[i]) { deps.scene.remove(vegFoliageMeshes[i]); setVegFoliageMesh(i, null); }
         _buildOneTileMesh(c, r);
@@ -525,9 +544,10 @@
     if (_cropTileIndices !== null) return;
     _cropTileIndices = [];
     const grid = deps.getGrid();
-    for (let row = 0; row < deps.ROWS; row++)
-      for (let col = 0; col < deps.COLS; col++)
-        if (grid[row][col].crop) _cropTileIndices.push(row * deps.COLS + col);
+    const { minCol, cols, rows } = farmBounds();
+    for (let row = 0; row < rows; row++)
+      for (let col = minCol; col < cols; col++)
+        if (grid[row]?.[col]?.crop) _cropTileIndices.push(tileIndex(col, row));
   }
 
 
@@ -825,8 +845,8 @@
     const grid = deps.getGrid();
     const _now = performance.now();
     for (const i of _cropTileIndices) {
-      const col  = i % deps.COLS;
-      const row  = (i / deps.COLS) | 0;
+      const col  = window.FarmExpansion?.indexCol(i) ?? i % deps.COLS;
+      const row  = window.FarmExpansion?.indexRow(i) ?? ((i / deps.COLS) | 0);
       const tile = grid[row][col];
 
       // Stale entry (crop was harvested since last list rebuild) — clean up.
@@ -949,9 +969,10 @@
 
   function _buildOneTileMesh(col, row) {
     const TileType = deps.TileType;
-    const i    = row * deps.COLS + col;
+    const i    = tileIndex(col, row);
     const grid = deps.getGrid();
-    const tile = grid[row][col];
+    const tile = grid[row]?.[col];
+    if (!tile) return;
     const mat  = deps.resolveTileMat('farm', tile.type);
 
     if (tile.type === TileType.ROCK) {
@@ -981,7 +1002,8 @@
         m.position.set(col + 0.5, deps.NORMAL_TOP, row + 0.5);
         _addFarmTileObject(m);
         deps.markTerrainEdgeId(m, TileType.GRASS);
-        if (!moundRoot) moundRoot = m;
+        if (moundRoot) moundRoot._farmRockBaseMesh = m; // Retire the ground skin with its rock.
+        else moundRoot = m;
       }
       if (moundRoot) moundRoot._windAmp = 0;  // wind loop skips _windAmp=0
       setVegFoliageMesh(i, moundRoot || { _windAmp: 0 });
@@ -1025,7 +1047,7 @@
         const vegGroup = new THREE.Group();
         vegGroup.position.set(col + 0.5, deps.tileSurfaceY(tile.type), row + 0.5);
         const rng   = _mbRng(((col * 31337 + row * 1009) >>> 0));
-        const count = 3 + ((col * 7 + row * 13) % 3);  // 3–5 plants
+        const count = 3 + (((col * 7 + row * 13) % 3 + 3) % 3);  // 3–5 plants
         for (let p = 0; p < count; p++) {
           const wm = window.FoliageGenerator.buildWeedsMesh(col * 50 + p, row * 50 + p);
           if (wm) {
@@ -1123,29 +1145,39 @@
     }
   }
 
-  function buildTileMeshes() {
-    window.WaterSystem.resetFarmWaterMesh();
-    for (let row = 0; row < deps.ROWS; row++) {
-      for (let col = 0; col < deps.COLS; col++) {
-        const i = row * deps.COLS + col;
-        if (tileMeshes[i])     { deps.scene.remove(tileMeshes[i]);     tileMeshes[i]     = null; }
-        if (cropMeshes[i])          { deps.scene.remove(cropMeshes[i]);          cropMeshes[i]          = null; }
-        if (vegFoliageMeshes[i])    { deps.scene.remove(vegFoliageMeshes[i]);    setVegFoliageMesh(i, null); }
-        cropGrowthBucket[i] = -1;
-        _buildOneTileMesh(col, row);
-      }
+  let builtBounds = null; // Previous footprint for a world reload or reset.
+
+  function rebuildTile(col, row) {
+    const i = tileIndex(col, row);
+    if (tileMeshes[i]) { deps.scene.remove(tileMeshes[i]); tileMeshes[i] = null; }
+    if (cropMeshes[i]) { deps.scene.remove(cropMeshes[i]); cropMeshes[i] = null; }
+    if (vegFoliageMeshes[i]) {
+      const foliage = vegFoliageMeshes[i];
+      deps.scene.remove(foliage);
+      if (foliage._farmRockBaseMesh) deps.scene.remove(foliage._farmRockBaseMesh);
+      setVegFoliageMesh(i, null);
     }
+    cropGrowthBucket[i] = -1;
+    _buildOneTileMesh(col, row);
+  }
+
+  function buildTileMeshes(section) {
+    window.WaterSystem.resetFarmWaterMesh();
+    const bounds = farmBounds();
+    const minCol = section?.col ?? Math.min(bounds.minCol, builtBounds?.minCol ?? 0);
+    const maxCol = section ? section.col + deps.COLS : Math.max(bounds.cols, builtBounds?.cols ?? 0);
+    const minRow = section?.row ?? 0;
+    const maxRow = section ? section.row + deps.ROWS : Math.max(bounds.rows, builtBounds?.rows ?? 0);
+    for (let row = minRow; row < maxRow; row++) {
+      for (let col = minCol; col < maxCol; col++) rebuildTile(col, row);
+    }
+    builtBounds = bounds;
+    _invalidateCropList();
     _rebuildFarmBillboards();
   }
 
-  // Update a single tile mesh (called after shovel actions)
   function refreshTileMesh(col, row) {
-    const i = row * deps.COLS + col;
-    if (tileMeshes[i])     { deps.scene.remove(tileMeshes[i]);     tileMeshes[i]     = null; }
-    if (cropMeshes[i])          { deps.scene.remove(cropMeshes[i]);          cropMeshes[i]          = null; }
-    if (vegFoliageMeshes[i])    { deps.scene.remove(vegFoliageMeshes[i]);    setVegFoliageMesh(i, null); }
-    cropGrowthBucket[i] = -1;
-    _buildOneTileMesh(col, row);
+    rebuildTile(col, row);
     _rebuildFarmBillboards();
   }
 
