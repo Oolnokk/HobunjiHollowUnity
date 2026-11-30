@@ -72,7 +72,7 @@
   const BODY_RISE_DELAY_S = Object.freeze([3, 12]); // ...which fires after a random delay, once the player has relaxed...
   const BODY_RISE_MAX_DISTANCE_TILES = 9; // ...provided they are still around to see it.
   const CACHE_OPEN_RADIUS_TILES = 1.05; // Used by runtime proximity interaction for hidden caches without adding another central getWorldObjectAt branch.
-  const RUIN_TRIGGER_RADIUS_TILES = 0.90; // Used by the deep ruin threshold; entering is deliberately close-range.
+  const RUIN_DOOR_REACH_TILES = 2.25; // Aimed cave-door interaction reaches the accessible approach, not just the slab centre.
   const CAVE_RUNTIME_INTERVAL_S = 0.12; // Used to keep cave proximity checks cheap on mobile while still feeling immediate.
   const CACHE_RELIC_CHANCE = 0.28; // Used by cache loot; Harlyao relic logic already owns enchanted-weapon construction/persistence.
   const CACHE_NARCOTIC_CHANCE = 0.35; // Used by cache loot; AlchemySystem authors the actual narcotic recipe item.
@@ -85,8 +85,7 @@
   const runtimeStateBySignature = new Map(); // site signature -> current-world persistent-ish discovery/interaction state.
   const banditSpawnPromises = new Map(); // map id -> in-flight BanditCombat creation promise, preventing duplicate async spawns.
   const banditPopulatedMaps = new Set(); // Fully staged hideouts skip the recurring hostile roster scan until death or eviction.
-  const ruinTransitionMaps = new Set(); // Map ids currently transitioning into a ruin; prevents repeated proximity triggers during the fade/generation handoff.
-  let ruinLicensePromptAtMs = 0; // Throttles the missing-Stone warning while the player stands inside the automatic cave threshold.
+  const ruinTransitionMaps = new Set(); // Map ids currently transitioning into a ruin; prevents duplicate door actions during the fade/generation handoff.
   const mushroomMeshesByMapId = new Map(); // map id -> (cluster id -> scene group), so a pick can remove exactly that cluster.
   const propMeshesByMapId = new Map(); // Map id -> scene and built authored props; the live chest/ruin threshold can be sensed without scanning the cave shell.
   const puzzleChallengesByMapId = new Map(); // Map id -> single instantiated playable challenge, scene owner and disposal lifecycle.
@@ -2068,6 +2067,30 @@
     const plan = plansByMapId.get(id);
     if (!plan || String(wildlifeDeps?.getCurrentArea?.() || '') !== id) return null;
     const profile = sitesByMapId.get(id); // The cave profile validates both cache and Duskcap world interactions.
+    const door=plan.ruinEntrance; // The authored entrance spans three tiles; use its real orientation.
+    if(profile&&door&&ruinDoorTarget(door,col,row)&&ruinDoorInReach(door)){
+      const state=stateFor(profile);
+      const group=propMeshesByMapId.get(id)?.groups?.get(door.id)||null;
+      const valid=()=>String(wildlifeDeps?.getCurrentArea?.()||'')===id&&
+        plansByMapId.get(id)===plan&&sitesByMapId.get(id)===profile&&ruinDoorInReach(door);
+      return {
+        id:door.id,type:'ruin_door',col:door.col,row:door.row,label:'🏛️ Ancient Ruin',
+        mesh:group,promptRoot:group,
+        getButtons(){
+          if(!valid())return [];
+          const action='obj_enter_cave_ruin'; // The shared aimed world-object action dispatcher forwards this to onAction.
+          if(state.ruinCompleted)return [{icon:'🪨',label:'Collapsed — the passage is choked with rubble',action,style:'secondary',allowed:false}];
+          if(ruinTransitionMaps.has(id))return [{icon:'🚪',label:'Entering the ruin…',action,style:'secondary',allowed:false}];
+          if(!window.DelversGuild?.hasStone?.())return [{icon:'🔒',label:"A licensed Delver's Stone is required",action,style:'secondary',allowed:false}];
+          return [{icon:'🚪',label:state.ruinEntered?'Enter the ruin':"Unlock with Delver's Stone",action,style:'primary',allowed:true}];
+        },
+        onAction(action){
+          if(action!=='obj_enter_cave_ruin')return {ok:false,message:'Unknown action.'};
+          if(!valid())return {ok:false,message:'The ruin door is out of reach.'};
+          return enterCaveRuin(profile,plan,state);
+        },
+      };
+    }
     const coffin=plan.coffins?.find(item=>item.col===col&&item.row===row);
     if(profile&&coffin){
       const state=stateFor(profile);
@@ -2443,39 +2466,59 @@
     return true;
   }
 
-  function maybeEnterRuin(profile, plan, state) {
-    if (!plan.ruinEntrance || state.ruinCompleted || ruinTransitionMaps.has(profile.mapId) || caveDistanceTiles(plan.ruinEntrance) > RUIN_TRIGGER_RADIUS_TILES) return;
-    if (!window.DelversGuild?.hasStone?.()) {
-      if (Date.now() - ruinLicensePromptAtMs > 8000) {
-        ruinLicensePromptAtMs = Date.now();
-        wildlifeDeps?.showToast?.("A Delver's Stone is required to unlock the Harlyao ruin beyond this cave.", false);
-      }
-      return;
+  function ruinDoorTarget(door,col,row) {
+    const angle=(Number(door.rotY)||0)*Math.PI/180; // Door faces the approach along local +Z.
+    const dx=col-door.col,dz=row-door.row;
+    const across=dx*Math.cos(angle)-dz*Math.sin(angle),depth=dx*Math.sin(angle)+dz*Math.cos(angle);
+    return Math.abs(across)<=1.001&&depth>=-.001&&depth<=1.001; // Three slab tiles and their immediate approach.
+  }
+
+  function ruinDoorInReach(door) {
+    const player=wildlifeDeps?.player,tileSize=Number(wildlifeDeps?.TILE)||32;
+    if(!player||caveDistanceTiles(door)>RUIN_DOOR_REACH_TILES)return false;
+    const angle=(Number(door.rotY)||0)*Math.PI/180; // Reject interactions from the embedded rear tunnel.
+    const dx=player.x/tileSize-door.col-.5,dz=player.y/tileSize-door.row-.5;
+    return dx*Math.sin(angle)+dz*Math.cos(angle)>=-.05;
+  }
+
+  function enterCaveRuin(profile,plan,state) {
+    const door=plan.ruinEntrance, id=profile.mapId;
+    const result=(ok,message='')=>({ok,message,deferMemberSave:true}); // The ruin manager owns persistence; no speculative action save.
+    if(!door||state.ruinCompleted)return result(false,'The way in has collapsed.');
+    if(ruinTransitionMaps.has(id))return result(false,'');
+    if(!window.DelversGuild?.hasStone?.())return result(false,"A Delver's Stone is required to enter this ruin.");
+    const ruin=window.RuinSites;
+    if(!ruin?.enterCaveRuin)return result(false,'The ancient passage cannot be entered right now.');
+    if(ruin.isCaveRuinCompleted?.(profile.signature,door.seed)){
+      markRuinCompleted(id,door.seed);
+      return result(false,'The way in has collapsed.');
     }
-    const ruin = window.RuinSites;
-    if (!ruin?.enterCaveRuin) {
-      wildlifeDeps?.showToast?.('An ancient worked passage continues beyond the cave.', false);
-      return;
+    ruinTransitionMaps.add(id);
+    const den=zoneLayout(profile.zoneId)?.dens?.find(candidate=>String(candidate.id)===String(profile.denId)); // Preserve the existing safe wilderness return anchor.
+    const anchor=den?.approachAnchor||den?.mouthAnchor||profile.mouthAnchor||{x:1,y:1};
+    const tileSize=Number(wildlifeDeps?.TILE)||32;
+    const returnAnchor={area:profile.zoneId,x:(Number(anchor.x)+.5)*tileSize,y:(Number(anchor.y)+.5)*tileSize};
+    const previousParent=ruinParentZone; // Failed generation must not leave a phantom occupied zone.
+    ruinParentZone=profile.zoneId;
+    const finishFailed=reason=>{
+      ruinParentZone=previousParent;
+      window.__farmLog?.(`[cave-sites] ruin transition failed for ${id}: ${reason}`,'warn');
+      if(wildlifeDeps?.getCurrentArea?.()===id)wildlifeDeps?.showToast?.('The ancient passage cannot be entered right now.',false);
+    };
+    try{
+      Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:door.seed,caveMapId:id,zoneId:profile.zoneId,returnAnchor}))
+        .then(ok=>{
+          if(!ok){finishFailed(ruin.debugSnapshot?.()?.caveEnterError||'generation declined');return;}
+          if(sitesByMapId.get(id)===profile&&!state.ruinEntered){state.ruinEntered=true;persistState(true);}
+        })
+        .catch(error=>finishFailed(error?.message||String(error)))
+        .finally(()=>ruinTransitionMaps.delete(id));
+    }catch(error){
+      ruinTransitionMaps.delete(id);
+      finishFailed(error?.message||String(error));
+      return result(false);
     }
-    if(ruin.isCaveRuinCompleted?.(profile.signature,plan.ruinEntrance.seed)){
-      markRuinCompleted(profile.mapId,plan.ruinEntrance.seed);
-      return;
-    }
-    if(!state.ruinEntered){state.ruinEntered=true;persistState();} // Do not serialize the entire world on every unfinished ruin revisit.
-    ruinTransitionMaps.add(profile.mapId);
-    const den = zoneLayout(profile.zoneId)?.dens?.find(candidate => String(candidate.id) === String(profile.denId)); // Exterior cave anchor used as the safe existing return destination after the ruin.
-    const anchor = den?.approachAnchor || den?.mouthAnchor || profile.mouthAnchor || { x: 1, y: 1 }; // Cliff dens' mouth is the entry transition itself; return in front of it.
-    const tileSize = Number(wildlifeDeps?.TILE) || 32;
-    ruinParentZone = profile.zoneId;
-    const returnAnchor = { area: profile.zoneId, x: (Number(anchor.x) + 0.5) * tileSize, y: (Number(anchor.y) + 0.5) * tileSize };
-    Promise.resolve(ruin.enterCaveRuin({signature:profile.signature,seed:plan.ruinEntrance.seed,caveMapId:profile.mapId,zoneId:profile.zoneId,returnAnchor}))
-      .then(ok => {
-        if (!ok) wildlifeDeps?.showToast?.('The ancient passage cannot be entered right now.', false);
-      })
-      .catch(error => {
-        window.__farmLog?.(`[cave-sites] ruin transition failed for ${profile.mapId}: ${error.message}`, 'warn');
-      })
-      .finally(() => ruinTransitionMaps.delete(profile.mapId));
+    return result(true);
   }
 
   function tickPuzzleRuntime(dt = 0) {
@@ -2529,7 +2572,6 @@
     }
     ensureBodies(profile, plan, state);
     updateBodies(profile, plan, state);
-    maybeEnterRuin(profile, plan, state);
   }
 
   function wrapInit(api, capture, marker) {
@@ -2616,7 +2658,7 @@
     return {
       ready: integrationsInstalled,
       currentArea,
-      latestChange: 'Restless catacomb skeletons stand up inside raised coffins, step over the rim and walk to a free tile before fighting.',
+      latestChange: 'Cave ruin doors use an aimed Delver’s Stone prompt; only completed ruins are sealed.',
       groundFire: window.PersistentGroundFire?.debugSnapshot?.() || null,
       caveTripwires: window.CaveTripwireTraps?.debugSnapshot?.(currentArea) || null, // Mobile-friendly armed/disarmed/rope state.
       cliffEntrances: window.PuzzleCaveEntrances?.debugSnapshot?.() || null, // Mobile-accessible outside score, raised support and gate lock state. // Mobile-safe inspection of active fire without devtools.
@@ -2645,6 +2687,12 @@
         puzzleDoor: plansByMapId.get(currentArea).puzzleDoor,
         coffins: plansByMapId.get(currentArea).coffins.map(coffin=>({...coffin,progress:coffinProgress(coffin,stateFor(sitesByMapId.get(currentArea)))})),
         ruinEntrance: plansByMapId.get(currentArea).ruinEntrance,
+        ruinDoorInteraction: plansByMapId.get(currentArea).ruinEntrance ? {
+          distanceTiles:caveDistanceTiles(plansByMapId.get(currentArea).ruinEntrance),
+          inReach:ruinDoorInReach(plansByMapId.get(currentArea).ruinEntrance),
+          hasStone:!!window.DelversGuild?.hasStone?.(),transitioning:ruinTransitionMaps.has(currentArea),
+          manager:window.RuinSites?.debugSnapshot?.()||null,
+        }:null, // Mobile inspector exposes why an intact entrance cannot be used.
         puzzleCave: plansByMapId.get(currentArea).puzzleCave,
         puzzlePillars: plansByMapId.get(currentArea).puzzlePillars || [],
         puzzleTreasure: plansByMapId.get(currentArea).puzzleTreasure, // Mobile diagnostics show the reward chest tile even if a model fails to load.
