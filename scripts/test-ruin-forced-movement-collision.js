@@ -105,6 +105,29 @@ assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:0},{nest:{y:20}}).y,0,'
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:null},{nest:{y:20}}).y,20,'null flight height uses nest fallback');
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:NaN},{nest:{y:20}}).y,20,'nonfinite flight height uses nest fallback');
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:3.5},{nest:{y:20}}).y,3.5,'positive flight height remains unchanged');
+// Run the actual gameplay knockback and airborne fall functions with a stacked-floor fixture.
+const game=read('docs/game.js');
+const section=(start,end)=>game.slice(game.indexOf(start),game.indexOf(end,game.indexOf(start)+start.length));
+const releases=[]; // Both ordinary hits and prone transitions must relinquish the old flight support.
+const fallScope={
+  DevRandomRuin:{flightLandingY:()=>12},
+  PerchSupport:{release(a){releases.push(a);a.onBranch=null;a.onPerch=null;a.branchSurfaceY=0;}},
+  FormatUtils:{clamp:(v,a,b)=>Math.max(a,Math.min(b,v))},KnockbackCollisionImpact:{cancel(){}},
+};
+const makeFall=new Function('window','player','TILE','PLATEAU_UNIT','KNOCKBACK_LEDGE_HEIGHT_EPSILON','knockbackSurfaceAtPixel',
+  section('function applyKnockback(','function startProneThrow(')+'\n'+
+  section('function beginProneAirFall(','// The same full breakThrow knockdown')+
+  '\nreturn {applyKnockback,beginProneAirFall};');
+const fall=makeFall(fallScope,{},TILE,1,.05,()=>0);
+const bird=(prone=false)=>({isRuinSkeeri:true,onBranch:{},onPerch:{},branchSurfaceY:14,x:TILE,y:TILE,health:20,prone});
+const normal=bird();fall.applyKnockback(normal,0,0,200);
+const prone=bird(true);assert(fall.beginProneAirFall(prone,false));
+for(const actor of [normal,prone]){
+  assert.equal(actor._knockbackLedgeFall.startSurfaceY,14,'fall starts at the actual flight height');
+  assert.equal(actor._knockbackLedgeFall.endSurfaceY,12,'fall stops on the correct wing floor rather than flat terrain');
+  assert.equal(actor.shaftSupportY,12,'landing retains the wing elevation after visual fall ends');
+}
+assert.equal(releases.length,2,'both interrupted flight supports are released exactly once');
 const fog=read('docs/js/cloud-forest-fog.js');
 const rooms=read('docs/js/ruin-room-system.js');
 assert(fog.includes('const mistActive = active;'),'Kanthic uses real Cloud Forest mist instead of suppressing its 3D layers');
