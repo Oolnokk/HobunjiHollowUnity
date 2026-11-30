@@ -59,6 +59,7 @@
     let count = 0;
     let nextStrikeAt = -99;
     let startedAt = -1;
+    let strikePending = false; // Prevent a new payment while a committed strike still awaits impact.
 
     function speedMul() {
       return active
@@ -72,7 +73,7 @@
       if (window.Combat.isStaggered(deps.player)) return;
       // Native movement owns the previous lunge until it ends. Do not spend
       // another strike while that lunge is still active (including frame quantization).
-      if (LUNGE_TILE_MUL > 0 && deps.player.lunging) return;
+      if (strikePending || (LUNGE_TILE_MUL > 0 && deps.player.lunging)) return;
 
       const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Held flurry strikes share the current weapon's physical stat profile.
       const effects = window.CombatProgression?.getEffects(
@@ -92,7 +93,8 @@
       const windupS = WINDUP_S * timeScale / fundedTempo;
       const strikeS = STRIKE_S * timeScale / fundedTempo;
       const nextStrikeDelayS = Math.max(NEXT_STRIKE_MIN_S, NEXT_STRIKE_BASE_S - (count + 1) * NEXT_STRIKE_DECAY_PER_STRIKE) * timeScale / fundedTempo; // Shared cadence for the lunge duration cap and next strike.
-      window.FeyIllusions?.setActionDuration?.(deps.player, windupS + strikeS); // Each Flurry expenditure owns a precise drift interpolation until its corresponding strike.
+      const attackDurationS = Math.min(windupS + strikeS, nextStrikeDelayS); // Align travel, visual endpoint and impact at the fastest cadence.
+      window.FeyIllusions?.setActionDuration?.(deps.player, attackDurationS); // Each Flurry expenditure owns a precise drift interpolation until its corresponding strike.
       const dirSign = count % 2 === 0 ? -1 : 1;
 
       const baseAbil = deps.weaponAbility('cut')
@@ -131,7 +133,7 @@
       const dmgType = deps.currentWeaponDamageType();
       const impactSize = strikeIndex <= 2 ? 'small' : strikeIndex <= 5 ? 'medium' : 'large';
 
-      deps.triggerWeaponSwingVisual(windupS + strikeS, {
+      deps.triggerWeaponSwingVisual(attackDurationS, {
         anim: 'sweep',
         dirSign,
         windupFrac: windupS / (windupS + strikeS),
@@ -146,29 +148,37 @@
 
       // Use the standard camera-directed, collision-aware attack lunge. At
       // high flurry tempo its travel must finish before the next strike starts.
-      const lungeDurationS = Math.min(windupS + strikeS, nextStrikeDelayS); // Travel window for this strike only.
+      const lungeDurationS = attackDurationS; // Travel window for this strike only.
       if (lungePx > 0 && lungeDurationS > 0) deps.beginCombatLunge(lungePx, lungeDurationS, 0, { rangePx, halfConeRad });
       debugState.lastRequestedLungePx = lungePx;
       debugState.lastLungeDurationS = lungeDurationS;
 
+      strikePending = true;
       window.Combat.beginStagedAction({
-        windupS,
-        strikeS,
+        // Combat fires onStrike at windupS, not at windupS + strikeS.
+        // Like combo attacks, resolve damage at the visual/lunge endpoint.
+        windupS: attackDurationS,
+        strikeS: 0,
         recoverS: 0,
+        onComplete: () => { strikePending = false; },
+        onCancel: () => { strikePending = false; },
         onStrike: () => {
           deps.clearVegetationInAttackCone?.(
             deps.player.x, deps.player.y, strikeAngle, rangePx, halfConeRad,
           );
           let hits = 0, lastName = '';
           const ordinaryHitTargets = new Set(); // Used to keep Living Gust's widened cone knockback-only.
+          const aim = deps.getPlayerMeleeAimDirection?.(); // Shared camera/committed reticle aim at the impact position.
+          const impactYaw = Number.isFinite(aim?.x) && Number.isFinite(aim?.z) && Math.hypot(aim.x, aim.z) > 1e-6
+            ? Math.atan2(aim.z, aim.x) + dirSign * SIDE_OFFSET_DEG * Math.PI / 180 : strikeAngle; // Keep the alternating authored sweep offset.
+          const hitGeometry = { rangePx, halfConeRad, yaw: impactYaw, pitch: deps.getPlayerMeleeAimPitch?.() || 0 }; // One 3D cone reused for all candidates, including aerial lunges.
+          const area = deps.getCurrentArea(); // Snapshot the current area once for this strike.
           for (const c of deps.hostileObjects) {
-            if (c.health <= 0 || c.areaId !== deps.getCurrentArea()) continue;
-            if (!deps.inCone(
-              deps.player.x, deps.player.y, strikeAngle, c.x, c.y, rangePx, halfConeRad,
-            )) continue;
+            if (c.health <= 0 || c.areaId !== area) continue;
+            if (!window.Combat.meleeHit(deps.player, c, hitGeometry)) continue;
 
             const healthBefore = Math.max(0, Number(c.health) || 0); // Used by Mirrored Health to reward only damage that truly landed.
-            deps.damageCreature(c, damage, deps.player.x, deps.player.y, knockbackPxS, {
+            const applied = deps.damageCreature(c, damage, deps.player.x, deps.player.y, knockbackPxS, { // Explicit false means a dodge or otherwise rejected hit.
               attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
               abilityId: 'acceleratingFlurry', // Identifies the committed hit for authored training objectives.
               tag: dmgType,
@@ -176,6 +186,7 @@
               footingDamageMultiplier: attackContext.modifiers?.footingDamage || 1,
               afflictionBonuses: attackAfflictions,
             });
+            if (applied === false) continue;
             ordinaryHitTargets.add(c);
             window.CombatAttackEvents?.hit?.(attackContext, {
               target: c,

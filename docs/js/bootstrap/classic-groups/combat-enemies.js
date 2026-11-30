@@ -4,7 +4,7 @@
   const scriptUrls = [
     "js/combat/ranged-weapons.js?v=20261130spearFlight1",
     "js/combat/ranged-hud-reticle.js?v=20261128torchAimAudit2",
-    "js/combat/melee-hud-reticle.js?v=20261125deepAudit1",
+    "js/combat/melee-hud-reticle.js?v=20261130flurryLunge2",
     "js/combat/enemy-loadout-rules.js?v=20261127ruinViewer1",
     "js/combat/npc-duel-staging.js?v=20261122h2eade76",
     "js/combat/combat-bandit.js?v=20261129captainHideoutConfig1",
