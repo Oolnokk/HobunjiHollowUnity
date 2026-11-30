@@ -350,13 +350,13 @@
       const shelfY=floor+2.2; // Physical landing shared by interaction and the climb system.
       const shelfBounds={minX:bx-1.075,maxX:bx+1.075,minZ:bz-.525,maxZ:bz+.525};
       const shelfId=rec.id+':brood-surface';
-      DS?.registerSurface?.({id:shelfId,scope:options.scope||area,bounds:shelfBounds,topY:shelfY,priority:8});
+      DS?.registerSurface?.({id:shelfId,scope:'ruin-brood-climb',bounds:shelfBounds,topY:shelfY,priority:8});
       surfaces.push(shelfId);
       const blockZ=(broodCorner&2)===0?room.z+broodBlockStart:room.z+room.d-broodBlockStart;
       const block=box('secret-skeeri-push-block-'+rec.id,1,1.1,1,bx,floor+.55,blockZ);
       block.userData.pushable=true;block.userData.broodStep=true;
       const blockId=rec.id+':brood-block-surface';
-      DS?.registerSurface?.({id:blockId,scope:options.scope||area,priority:8,topY:floor+1.1,
+      DS?.registerSurface?.({id:blockId,scope:'ruin-brood-climb',priority:8,topY:floor+1.1,
         bounds:()=>({minX:block.position.x-.5,maxX:block.position.x+.5,minZ:block.position.z-.5,maxZ:block.position.z+.5})});
       surfaces.push(blockId);
       const pushRegistered=root.DevRandomRuin?.registerLabPushBlock?.(block,.5)===true;
@@ -388,6 +388,8 @@
       }
       const canReachNest=()=>{ // Require physical feet on the shelf, not a camera pointed upward from the floor or step.
         const p=getPlayerPosition?.(),y=getPlayerY?.();
+        const actor=root.Combat?.deps?.player; // A jump or scripted mantle has not completed collection access yet.
+        if(actor?.climbing||actor?.onClimbSurface||actor?._freeJump?.phase==='air')return false;
         return !rec.disposed&&Number.isFinite(y)&&Math.abs(y-shelfY)<.18&&!!p
           &&p.x>=shelfBounds.minX-.08&&p.x<=shelfBounds.maxX+.08&&p.z>=shelfBounds.minZ-.08&&p.z<=shelfBounds.maxZ+.08;
       };
