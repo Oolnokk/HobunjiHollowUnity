@@ -58,7 +58,9 @@
   const VAULT_LAND_TOLERANCE = 0.06; // Small height tolerance for landing on the same support as ordinary movement.
   const MOUNT_IDLE_COAST_S = 5.5; // Seconds from ordinary running speed to rest without throttle.
   const VAULT_PITCH_RESPONSE = 24; // Exponential grounded recovery, per second.
-  const MANUAL_VAULT_DURATION_S = 0.12; // Match animal combat lunges: all earned ranges complete in the same burst window.
+  const MANUAL_VAULT_DURATION_S = 0.12; // All earned ranges complete the launch burst in the same window, not the landing.
+  const VAULT_GRAVITY = 12; // World-height units/s² during the free descent.
+  const VAULT_DRIFT_TIME_S = 2.4; // A modest range-scaled forward carry after the burst, independent of ground throttle.
   const MOUNT_PLAYER_RUN_RATIO = 1.1; // Baseline is the current full-input player run speed +10%, before stable perks and temporary boosts.
   const BOOST_SPEED_RATIO = 1.42; // Temporary peak-speed multiplier relative to the inherited player-running mount baseline.
   const MOUNT_COAST_DECEL_RATIO = 0.25; // Passive slowdown after wheat/combat acceleration, without weakening deliberate braking or collision stops.
@@ -1289,7 +1291,9 @@
 
   function vaultFeetY(plan, t) {
     const rise = plan.endGroundY - plan.startGroundY; // Absolute height, not a terrain-relative cosmetic hop.
-    return plan.startGroundY + rise * (rise < 0 ? t * t : t) + 4 * plan.arc * t * (1 - t);
+    // End the attack-speed burst in the air. A downhill aim spends only part of
+    // the drop during launch; the remaining elevation is resolved by gravity.
+    return plan.startGroundY + rise * (rise < 0 ? 0.25 * t * t : vaultProgress(t)) + plan.arc * (1 - (1 - t) ** 3);
   }
 
   function planManualVault(m) {
@@ -1325,6 +1329,7 @@
       const plan = {
         manual: true, yaw, pitch, startGroundY, endGroundY, feetY: startGroundY,
         distancePx: travel, dirX, dirY, elapsed: 0,
+        driftSpeedPxS: travel / VAULT_DRIFT_TIME_S, fallElapsed: 0, // Frozen forward carry and elapsed descent; no added ground acceleration.
         duration: MANUAL_VAULT_DURATION_S,
         arc: Math.max(0.12, riseBudget - Math.max(0, rise) * 0.5),
         safeX: m.x, safeY: m.y, safeGroundY: startGroundY,
@@ -1354,7 +1359,7 @@
     mountAngle = m.facing = plan.yaw; // Turn the carrier forward into the committed camera bearing, never strafe along its old heading.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
-    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, blocked: false }; // Copyable mobile diagnostics.
+    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, phase: 'burst', descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
     window.GroundObstacleAvoidance?.reset('mounted');
     return true;
   }
@@ -1388,74 +1393,106 @@
     if (ridingDebug.lastVault) {
       ridingDebug.lastVault.blocked = hop.blocked;
       ridingDebug.lastVault.landedY = groundY;
+      ridingDebug.lastVault.phase = 'landed';
+      ridingDebug.lastVault.descentSeconds = hop.fallElapsed;
     }
   }
 
   function updateManualVault(m, dt, rs, inputStrength) {
     const hop = m._mountHop;
     if (!(dt > 0)) return null;
-    const oldElapsed = hop.elapsed; // Keep the precise remaining burst time for wind and collision budgets.
-    const oldT = oldElapsed / hop.duration;
-    hop.elapsed = Math.min(hop.duration, oldElapsed + dt);
-    const t = hop.elapsed / hop.duration;
-    const burstDt = hop.elapsed - oldElapsed; // No airborne wind for time after the committed endpoint.
-    const advancePx = hop.blocked || hop.falling ? 0 : hop.distancePx * (vaultProgress(t) - vaultProgress(oldT));
-    const dx = hop.dirX * advancePx, dy = hop.dirY * advancePx;
-    const windy = burstDt > 0 && !hop.blocked && !hop.falling && (!!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m));
+    const oldT = hop.elapsed / hop.duration; // Launch clock stops at the committed attack endpoint.
+    const burstDt = hop.falling ? 0 : Math.min(dt, Math.max(0, hop.duration - hop.elapsed));
+    const t = Math.min(1, (hop.elapsed + burstDt) / hop.duration);
+    const fallDt = Math.max(0, dt - burstDt); // A slow frame can contain both phases.
+    const burstPx = hop.distancePx * (vaultProgress(t) - vaultProgress(oldT));
+    const driftPx = hop.blocked ? 0 : hop.driftSpeedPxS * fallDt;
+    const dx = hop.dirX * (burstPx + driftPx), dy = hop.dirY * (burstPx + driftPx);
+    const windy = !hop.blocked && (!!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m));
     const motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, {
-      reference: Math.max(hop.takeoffSpeedPxS * burstDt, Math.abs(advancePx)), dt: burstDt, airborne: true, voluntary: inputStrength > 0.01,
-    }) : null; // Wind remains a shared rider/carrier affliction, not normal midair rein steering.
-    const moveX = motion?.x ?? dx, moveY = motion?.y ?? dy;
-    const fromY = hop.feetY;
-    if (hop.falling) hop.fallSpeed += 12 * dt; // Gravity only takes over if the actual landing is below the planned endpoint.
-    const targetY = hop.falling ? fromY - hop.fallSpeed * dt : vaultFeetY(hop, t);
-    // A slow frame can span the apex or entire burst. Sweep the planned
-    // curved trajectory instead of interpolating straight through the arc.
-    const span = t - oldT; // Normalized portion of the committed flight advanced this tick.
+      reference: Math.max(hop.takeoffSpeedPxS * dt, Math.abs(burstPx + driftPx)), dt, airborne: true, voluntary: inputStrength > 0.01,
+    }) : null; // One shared rider/carrier wind sample per physics frame, including free descent.
+    const windX = (motion?.x ?? dx) - dx, windY = (motion?.y ?? dy) - dy;
     const startX = m.x, startY = m.y;
-    const windX = moveX - dx, windY = moveY - dy;
-    const horizontalBudget = hop.falling ? Math.hypot(moveX, moveY) : 2 * hop.distancePx * span + Math.hypot(windX, windY);
-    const verticalBudget = hop.falling ? Math.abs(targetY - fromY) : (2 * Math.abs(hop.endGroundY - hop.startGroundY) + 4 * hop.arc) * span;
-    const steps = Math.max(1, Math.ceil(horizontalBudget / (deps.TILE * VAULT_STEP_TILES)), Math.ceil(verticalBudget / VAULT_STEP_TILES));
-    for (let i = 1; i <= steps; i++) {
-      const fraction = i / steps, q = oldT + span * fraction; // Sweep actual lunge progress, including its vertical arc.
-      const advance = hop.falling ? 0 : hop.distancePx * (vaultProgress(q) - vaultProgress(oldT));
-      const nextX = startX + hop.dirX * advance + windX * fraction;
-      const nextY = startY + hop.dirY * advance + windY * fraction;
-      const feetY = hop.falling ? fromY + (targetY - fromY) * fraction : vaultFeetY(hop, q);
-      const landing = hop.falling || (t >= 1 && i === steps); // Only descending contact or the final committed sample may land.
-      const ground = landing ? vaultGroundAt(nextX, nextY, Math.max(fromY, feetY) + VAULT_LAND_TOLERANCE) : null;
-      if (Number.isFinite(ground) && feetY <= ground + VAULT_LAND_TOLERANCE && vaultAirClear(nextX, nextY, ground)) {
-        m.x = nextX; m.y = nextY;
-        finishManualVault(m, hop, ground);
-        return motion;
-      }
-      if (!vaultAirClear(nextX, nextY, feetY)) {
-        hop.blocked = true; mountCurrentSpeedPxS = 0;
-        // A new obstacle may intercept the prevalidated path. Retain a real safe
-        // footing rather than stranding the mount inside an incline or solid tile.
-        const safe = vaultGroundAt(m.x, m.y, hop.feetY + VAULT_LAND_TOLERANCE);
-        if (!Number.isFinite(safe) || !vaultAirClear(m.x, m.y, safe)) { m.x = hop.safeX; m.y = hop.safeY; }
-        if (hop.falling) { // A second obstruction during descent cannot trap the mount in a perpetual falling state.
-          m.x = hop.safeX; m.y = hop.safeY;
-          finishManualVault(m, hop, hop.safeGroundY);
+    const startFallY = hop.falling ? hop.feetY : vaultFeetY(hop, 1);
+    const startFallSpeed = hop.fallSpeed;
+    let stopped = false; // A collision aborts the remaining sweep, never the airborne state.
+    // Sweep both phases separately so a stalled frame samples the exact burst
+    // endpoint and cannot cut a straight chord through a raised cliff or cover.
+    for (let phase = 0; phase < 2 && !stopped; phase++) {
+      const falling = phase === 1;
+      const phaseDt = falling ? fallDt : burstDt;
+      if (!(phaseDt > 0)) continue;
+      const timeOffset = falling ? burstDt : 0;
+      const span = t - oldT;
+      const horizontalBudget = (falling ? driftPx : 2 * hop.distancePx * span) + Math.hypot(windX, windY) * phaseDt / dt;
+      const verticalBudget = falling
+        ? startFallSpeed * fallDt + 0.5 * VAULT_GRAVITY * fallDt * fallDt
+        : (2 * Math.abs(hop.endGroundY - hop.startGroundY) + 3 * hop.arc) * span;
+      const steps = Math.max(1, Math.ceil(horizontalBudget / (deps.TILE * VAULT_STEP_TILES)), Math.ceil(verticalBudget / VAULT_STEP_TILES));
+      for (let i = 1; i <= steps; i++) {
+        const fraction = i / steps, q = oldT + span * fraction;
+        const localTime = phaseDt * fraction, windFraction = (timeOffset + localTime) / dt;
+        const advance = falling ? burstPx + driftPx * fraction : hop.distancePx * (vaultProgress(q) - vaultProgress(oldT));
+        const nextX = startX + hop.dirX * advance + windX * windFraction;
+        const nextY = startY + hop.dirY * advance + windY * windFraction;
+        const feetY = falling ? startFallY - startFallSpeed * localTime - 0.5 * VAULT_GRAVITY * localTime * localTime : vaultFeetY(hop, q);
+        const ground = falling ? vaultGroundAt(nextX, nextY, Math.max(hop.feetY, feetY) + VAULT_LAND_TOLERANCE) : null;
+        if (Number.isFinite(ground) && feetY <= ground + VAULT_LAND_TOLERANCE && vaultAirClear(nextX, nextY, ground)) {
+          // Interpolate the contact within the swept sample on continuous support;
+          // retain the sampled point at a support edge rather than landing in air.
+          const contact = deps.clamp((hop.feetY - ground) / Math.max(1e-8, hop.feetY - feetY), 0, 1);
+          const cx = m.x + (nextX - m.x) * contact, cy = m.y + (nextY - m.y) * contact;
+          const contactGround = vaultGroundAt(cx, cy, ground + VAULT_LAND_TOLERANCE);
+          const onSameFloor = Number.isFinite(contactGround) && Math.abs(contactGround - ground) < 1e-6 && vaultAirClear(cx, cy, ground);
+          m.x = onSameFloor ? cx : nextX; m.y = onSameFloor ? cy : nextY;
+          hop.fallElapsed += localTime;
+          finishManualVault(m, hop, ground);
           return motion;
         }
-        hop.falling = true; hop.fallSpeed = 0;
-        break;
+        if (!vaultAirClear(nextX, nextY, feetY)) {
+          // Stop forward carry against newly introduced or descent-side geometry.
+          // Only a repeated purely vertical obstruction uses the old safe-footing fallback.
+          const alreadyBlocked = hop.blocked;
+          hop.blocked = true; mountCurrentSpeedPxS = 0;
+          hop.falling = true; hop.elapsed = hop.duration;
+          if (alreadyBlocked) {
+            m.x = hop.safeX; m.y = hop.safeY;
+            finishManualVault(m, hop, hop.safeGroundY);
+            return motion;
+          }
+          if (falling) {
+            const acceptedTime = phaseDt * (i - 1) / steps;
+            hop.fallSpeed = startFallSpeed + VAULT_GRAVITY * acceptedTime;
+            hop.fallElapsed += acceptedTime;
+          }
+          stopped = true;
+          break;
+        }
+        m.x = nextX; m.y = nextY; hop.feetY = feetY;
       }
-      m.x = nextX; m.y = nextY; hop.feetY = feetY;
+      if (falling && !stopped) {
+        hop.fallSpeed = startFallSpeed + VAULT_GRAVITY * phaseDt;
+        hop.fallElapsed += phaseDt;
+      }
     }
-    // Record an actually occupiable floor once per frame, rather than querying every airborne collision substep twice.
+    hop.elapsed = stopped ? hop.duration : Math.min(hop.duration, hop.elapsed + burstDt);
+    if (hop.elapsed >= hop.duration) hop.falling = true;
+    // Record one genuinely occupiable support per frame. Unsupported edges
+    // retain the existing fail-closed position instead of falling forever.
     const safeGround = vaultGroundAt(m.x, m.y, hop.feetY + VAULT_LAND_TOLERANCE);
     if (Number.isFinite(safeGround) && vaultAirClear(m.x, m.y, safeGround)) {
       hop.safeX = m.x; hop.safeY = m.y; hop.safeGroundY = safeGround;
+    } else if (hop.falling && !Number.isFinite(safeGround)) {
+      m.x = hop.safeX; m.y = hop.safeY;
+      hop.blocked = true; mountCurrentSpeedPxS = 0;
     }
-    if (t >= 1 && !hop.falling) hop.falling = true; // Wind can change the floor beneath the original planned endpoint.
-    if (hop.falling && !Number.isFinite(safeGround)) {
-      m.x = hop.safeX; m.y = hop.safeY; // Fail closed at the last physically supported position if wind pushes the carrier over an unsupported edge.
+    if (ridingDebug.lastVault) {
+      ridingDebug.lastVault.phase = hop.falling ? 'fall' : 'burst';
+      ridingDebug.lastVault.descentSeconds = hop.fallElapsed;
+      ridingDebug.lastVault.blocked = hop.blocked;
     }
-    m._banditLungeHopCurrent = Math.max(0, hop.feetY - hop.startGroundY); // Reuse creature presentation without adding the destination terrain height twice.
+    m._banditLungeHopCurrent = Math.max(0, hop.feetY - hop.startGroundY);
     deps.player.physicalFeetY = hop.feetY;
     return motion;
   }
