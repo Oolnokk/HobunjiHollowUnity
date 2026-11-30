@@ -76,7 +76,11 @@
         if(start<3.75)continue;
         let laneClear=true; // Bake the swept block footprint and standing clearance at generation, not every frame.
         for(let z=2.25;z<=start+.8&&laneClear;z+=.25){
-          for(const x of [1.15,1.75,2.35])if(!supportedSite(corner,x,z)){laneClear=false;break;}
+          for(const x of [1.15,1.75,2.35]){
+            const px=(corner&1)===0?room.x+x:room.x+room.w-x;
+            const pz=(corner&2)===0?room.z+z:room.z+room.d-z;
+            if(!supportedSite(corner,x,z)||DS?.blockerAt?.(px,pz,{radius:.08,actorHeight:1.1,y:floor,worldY:floor+.1})){laneClear=false;break;}
+          }
         }
         if(fits&&laneClear){broodCorner=corner;broodBlockStart=start;break;}
       }
