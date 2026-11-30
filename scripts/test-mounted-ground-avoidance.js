@@ -89,7 +89,7 @@ for (let frame = 0; frame < 360; frame++) {
 assert(redirected, 'mount visibly steers around the solid rock');
 assert(clearedRock, 'held forward input reaches clear tiles beyond the obstacle');
 
-input.x = 0; // Releasing the reins now preserves autonomous forward cruise and routing.
+input.x = 0; // Releasing the reins preserves only earned forward momentum and routing while coasting.
 const releasedX = mount.x;
 window.Mounts.updateMountedMovement(1 / 60);
 assert(mount.x > releasedX, 'mount continues traveling forward when directional input is released');
