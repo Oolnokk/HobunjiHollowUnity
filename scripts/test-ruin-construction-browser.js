@@ -83,7 +83,7 @@ const URL=process.env.HOBUNJI_TEST_URL||'http://127.0.0.1:8000/index.html?skipIn
       for(const nativeRoot of nativeRoots)nativeRoot.traverse(scanV50);
       const cubeSolversLive=document.getElementById('devRandomRuinGeneratorFrame')?.contentWindow?.DebrisifierV50?.getState?.()?.linkedCubeSolverRoots??null; // Assert original V50 source registry, not a game-side approximation.
       const broodCount=window.DevRandomRuin.getShaftNetworkState()?.skeeriBroods||0; // Native upper stories still share the shaft-wing brood guarantee.
-      return {broodCount,broodControls:controls.filter(c=>c.kind==='ruinSkeeriNest').length,native:{...state.nativeV50Runtime,
+      return {broodCount,broodControls:window.DenNestSystem.externalNestSnapshot().filter(n=>n.areaId==='map_i_dev_random_ruin'&&n.liveBirth&&n.holdSeconds===5).length,native:{...state.nativeV50Runtime,
         brazierControls:controls.filter(control=>control.kind==='v50NativeBrazier').length,
         gateMeshes:nativeGates,registeredPuzzleRoots:nativeRoots.length,
         actualPuzzleFamilies:[...actualFamilies].sort(),cubeSolversExpected,cubeSolversLive},ok:!!state.shaftHub&&state.shaftConnection?.physical&&!hasTeleport&&state.shaftLayerPlan?.floorCount>=3&&!!state.shaftNavigation?.length,
@@ -92,7 +92,7 @@ const URL=process.env.HOBUNJI_TEST_URL||'http://127.0.0.1:8000/index.html?skipIn
         standing:window.DevRandomRuin.getPlayerSupportY?.()??null};
     },nativeSeed);
     assert(shaft.ok&&shaft.surfaces>=2&&shaft.topLevel>=8,'the live multi-floor shaft must expose its physical climb faces: '+JSON.stringify(shaft));
-    assert(shaft.broodCount>=1&&shaft.broodCount===shaft.broodControls,'full native V50 ruin must mount a real Skeeri nest control: '+JSON.stringify(shaft));
+    assert(shaft.broodCount>=1&&shaft.broodCount===shaft.broodControls,'full native V50 ruin must register the shared live-baby hold: '+JSON.stringify(shaft));
     const greatDoorReady=()=>{
       const sanctum=window.DevRandomRuinSanctum?.getState?.();
       return sanctum?.built===true&&!!sanctum.door; // Built alone is insufficient: a rejected door site can set built without mounting a door.

@@ -172,7 +172,14 @@
     return true;
   }
 
-  function acquireNestItem(itemKey, genotype, inventory, { areaId = '', liveBirth = false, remaining = 0 } = {}) {
+  function ruinBroodRemaining(key) {
+    const ids=currentIds(); // Same world identity as the atomic nest transaction.
+    const world=(loadMeta()?.worlds||[]).find(entry=>entry.id===ids.worldId);
+    const value=world?.skeeriBroods?.[key];
+    return Number.isSafeInteger(value)&&value>=0?value:null;
+  }
+
+  function acquireNestItem(itemKey, genotype, inventory, { areaId = '', liveBirth = false, remaining = 0, ruinBroodKey = null } = {}) {
     // One saved metadata write owns the new bag unit, its inherited bloodline, and the cave's reduced clutch.
     // Independent writes can leave a phantom baby, or duplicate an already collected one, after a quota failure.
     const liveCount = inventory?.[itemKey] ?? 0; // The live bag can change between saves, including when livestock is moved out of the Pack.
@@ -205,8 +212,19 @@
     member.nonGearInventory[itemKey] = nextCount; // Commit the exact live bag count in the SAME metadata write as its genes.
     const isCavern = typeof areaId === 'string' && areaId.startsWith('map_i_den_'); // Ordinary cave clutch records live on the world.
     const isTzatzulNest = window.TzatzulNestInterior?.isNestMap?.(areaId) === true; // Authored nests have an independent member-scoped persistence owner.
-    debug.lastNestOwner = isTzatzulNest ? 'tzatzul-encounter' : isCavern ? 'den-turnover' : 'other';
-    if (isTzatzulNest) {
+    debug.lastNestOwner = ruinBroodKey ? 'skeeri-brood' : isTzatzulNest ? 'tzatzul-encounter' : isCavern ? 'den-turnover' : 'other';
+    if (ruinBroodKey) {
+      if(!liveBirth||areaId!=='map_i_dev_random_ruin'||itemKey!==window.SkeeriLivestockRegistration?.BABY_ITEM||
+         typeof ruinBroodKey!=='string'||!ruinBroodKey.startsWith('skeeri:ruin-eggs:'+ids.worldId+':'))return false;
+      const broods=world.skeeriBroods||(world.skeeriBroods={}); // World-owned count, committed together with member inventory and genes.
+      if(!copy||remaining>2)return false;
+      let previous=broods[ruinBroodKey];
+      if(previous==null){ // Honor old per-room counts before the first atomic save migrates the brood.
+        try{const legacy=localStorage.getItem(ruinBroodKey);if(legacy?.startsWith('n:'))previous=Number(legacy.slice(2));}catch{return false;}
+      }
+      if(previous!=null&&previous!==remaining+1)return false;
+      broods[ruinBroodKey]=remaining;
+    } else if (isTzatzulNest) {
       if (copy || liveBirth || window.TzatzulNestEncounter?.stageEggCollection?.(member, areaId, itemKey, remaining) !== true) {
         debug.errors.push('nest-acquire: Tzatzul clutch transaction rejected for ' + areaId);
         return false;
@@ -396,7 +414,7 @@
     install,
     groupsFor,
     consumeVariant,
-    acquireNestItem,
+    acquireNestItem, ruinBroodRemaining,
     flush: saveQueues,
     reload() { activeIdentity = null; return ensureLoaded(); },
     getDebug() {

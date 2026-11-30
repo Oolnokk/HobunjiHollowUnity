@@ -160,6 +160,20 @@
     return sampleFrom(surfaces.values(), x, z, options);
   }
 
+  function jumpStepBoostAt(x,z,feetY) {
+    let boost=1; // Queried only on Jump input; no render- or movement-frame work.
+    for(const record of surfaces.values()){
+      if(!record.jumpStepBoost||!recordEnabled(record))continue;
+      const b=recordBounds(record);
+      const px=Math.max(b.minX,Math.min(b.maxX,x)),pz=Math.max(b.minZ,Math.min(b.maxZ,z));
+      if(Math.hypot(x-px,z-pz)>1.25)continue; // The player must be approaching a real step, not on another story.
+      const rise=surfaceTopY(record,px,pz)-feetY;
+      if(rise<.65||rise>.9)continue; // Never let a grounded player skip the double-height block.
+      boost=Math.max(boost,record.jumpStepBoost);
+    }
+    return boost;
+  }
+
   function samplePressurePlate(area, x, z, minY, maxY) {
     const records = platesByArea.get(area);
     return records ? sampleFrom(records.values(), x, z, { area, minY, maxY }) : null;
@@ -264,7 +278,7 @@
 
   window.DynamicSurfaces = Object.freeze({
     registerSurface, pressurePlateSurface, samplePressurePlate, registerBlocker, registerPit,
-    remove, clearScope, sampleSupport, pointInPit, crossedStoryPit, blockerAt,
+    remove, clearScope, sampleSupport, jumpStepBoostAt, pointInPit, crossedStoryPit, blockerAt,
     addBlockerFilter, addBeforeRenderClient, debugSnapshot,
   });
 

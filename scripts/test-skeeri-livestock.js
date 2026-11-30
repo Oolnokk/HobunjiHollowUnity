@@ -19,6 +19,16 @@ const W = {
   SkeeriRuins:{paletteFor:(theme,id)=>({body:theme==='tothal'?'#497a75':'#854e48',
     pattern:'#5f788d',eyes:'#2b98ff',identity:id})},
   FarmAnimals:{queueItemGenotype:(itemKey,genotype)=>stats.genotypes.push({itemKey,genotype})},
+  LivestockItemGenotypePersistence:{
+    ruinBroodRemaining:key=>store.get(key)??null,
+    acquireNestItem(itemKey,genotype,bag,{liveBirth,remaining,ruinBroodKey}){
+      assert.equal(liveBirth,true);
+      if(stats.reject)return false;
+      assert(ruinBroodKey.startsWith('skeeri:ruin-eggs:'+W.__hobunjiPlayerProfile.worldId+':'));
+      bag[itemKey]=(bag[itemKey]||0)+1;stats.genotypes.push({itemKey,genotype});
+      store.set(ruinBroodKey,remaining);stats.saves++;return true;
+    },
+  },
 };
 vm.runInNewContext(read('docs/js/skeeri-livestock-registration.js'),{
   window:W,console,localStorage:{
@@ -29,8 +39,7 @@ const api=W.SkeeriLivestockRegistration;
 assert(api,'domestic registration must install before game.js');
 assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.itemKinds.fertileSkeeriEgg,'skeeri');
 assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.itemKinds.skeeriEgg,undefined,'ordinary eggs must never hatch');
-assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.resources.skeeri.itemKey,'skeeriEgg');
-assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.resources.skeeri.cooldownDays,2);
+assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.resources.skeeri,undefined,'live-bearing Skeeri never produce eggs');
 assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.diet.skeeri,'predator');
 assert.equal(W.SCRATCHBONES_CONFIG.game.creatureGenetics.palettes.skeeri.length,6);
 const db={'gar-wolf':{label:'Gar-wolf'}},defs={},bagItems=[]; // Registration matches WildlifeSpawn's injected registries.
@@ -39,6 +48,9 @@ assert.equal(db.skeeri.hostile,false);
 assert.equal(db.skeeri.defaultSizeClass,'small');
 assert.equal(db.skeeri.isFlyingSpecies,true);
 assert.equal(defs.fertileSkeeriEgg.cat,'livestock');
+assert.equal(defs.fertileSkeeriEgg.label,'Skeeri Baby');
+assert(defs.fertileSkeeriEgg.tags.includes('Baby'));
+assert(!defs.fertileSkeeriEgg.tags.includes('Egg'));
 assert.equal(defs.skeeriEgg.cat,'ingredient');
 assert.equal(bagItems.length,2);
 assert.equal(W.CreatureGeneticsRender.SPECIES.skeeri.base.idle,
@@ -52,8 +64,13 @@ W.DenNestSystem.init({inventory,saveMemberWorldData:()=>stats.saves++,refreshIte
 api.init({CREATURE_DB:db,ITEM_DEFS:defs}); // Wildlife has no live inventory; must not erase the nest dependency.
 assert.equal(api.debugSnapshot().inventoryReady,true);
 const nest={seed:145,roomId:'wing-2',count:3,theme:'tothal'}; // The largest collectible brood.
-assert.equal(api.remainingEggs(nest),3);
-const first=api.collectNestEgg({...nest,identity:'egg-1'});
+assert.equal(api.remainingBabies(nest),3);
+stats.reject=true;
+assert.equal(api.collectNestBaby(nest).ok,false,'rejected save leaves the baby and bag untouched');
+assert.equal(api.remainingBabies(nest),3);
+assert.equal(inventory.fertileSkeeriEgg,undefined);
+stats.reject=false;
+const first=api.collectNestBaby({...nest,identity:'baby-1'});
 assert(first.ok);
 assert.equal(first.remaining,2);
 assert.equal(inventory.fertileSkeeriEgg,1);
@@ -61,26 +78,26 @@ assert.equal(stats.genotypes[0].itemKey,'fertileSkeeriEgg');
 assert.equal(stats.genotypes[0].genotype.base.color,'#497a75','eggs retain source-tradition coat color');
 assert.equal(stats.genotypes[0].genotype.skeeriEyes,'#2b98ff');
 assert.equal(stats.genotypes[0].genotype.sizeClass,'small');
-assert.equal(api.remainingEggs(nest),2);
-assert(api.collectNestEgg({...nest,identity:'egg-2'}).ok);
-assert(api.collectNestEgg({...nest,identity:'egg-3'}).ok);
-assert.equal(api.remainingEggs(nest),0);
-assert.equal(api.collectNestEgg(nest).ok,false,'exhaustion cannot duplicate eggs');
+assert.equal(api.remainingBabies(nest),2);
+assert(api.collectNestBaby({...nest,identity:'egg-2'}).ok);
+assert(api.collectNestBaby({...nest,identity:'egg-3'}).ok);
+assert.equal(api.remainingBabies(nest),0);
+assert.equal(api.collectNestBaby(nest).ok,false,'exhaustion cannot duplicate eggs');
 assert.equal(stats.saves,3);
 assert.equal(stats.genotypes.length,3);
 assert(stats.genotypes.every(entry=>entry.genotype.base.color===stats.genotypes[0].genotype.base.color&&entry.genotype.secondary.color===stats.genotypes[0].genotype.secondary.color&&entry.genotype.skeeriEyes===stats.genotypes[0].genotype.skeeriEyes),'every egg in the ruin inherits the same three colors');
 const nextNest={seed:145,roomId:'wing-3',count:2,theme:'hronal'};
-assert.equal(api.collectNestEgg(nextNest).ok,false,'a full inventory must not consume a nest egg');
-assert.equal(api.remainingEggs(nextNest),2);
+assert.equal(api.collectNestBaby(nextNest).ok,false,'a full inventory must not consume a nest egg');
+assert.equal(api.remainingBabies(nextNest),2);
 inventory.fertileSkeeriEgg=0; // The existing farm/stable transfer consumes the egg stack.
-assert(api.collectNestEgg(nextNest).ok);
-assert.equal(api.remainingEggs(nextNest),1);
+assert(api.collectNestBaby(nextNest).ok);
+assert.equal(api.remainingBabies(nextNest),1);
 W.__hobunjiPlayerProfile.worldId='world-beta';
-assert.equal(api.remainingEggs(nest),3,'clutch counts must not leak across different worlds');
+assert.equal(api.remainingBabies(nest),3,'clutch counts must not leak across different worlds');
 W.__hobunjiPlayerProfile.worldId='world-alpha';
-assert.equal(api.remainingEggs(nest),0,'returning to the first world must recover its exhausted clutch');
+assert.equal(api.remainingBabies(nest),0,'returning to the first world must recover its exhausted clutch');
 assert.equal(api.paletteForGenotype(stats.genotypes[0].genotype,'bird-1').body,'#497a75');
-assert.equal(api.debugSnapshot().eggsCollected,4);
+assert.equal(api.debugSnapshot().babiesCollected,4);
 assert.equal(api.debugSnapshot().clutchesExhausted,1);
 
 const actualGeneticsHost = {
@@ -133,10 +150,10 @@ assert(geneticsSource.includes("kind === 'skeeri'") && geneticsSource.includes("
 const farmSource=read('docs/js/farm-animals.js');
 assert(farmSource.includes('skeeri: makeSkeeriAnimal'),'farm assignment and world-load factory must exist');
 const nestSource=read('docs/js/ruin-hidden-secrets.js');
-assert(nestSource.includes('SkeeriLivestockRegistration?.collectNestEgg'),
-  'inspecting a ruin brood must grant a fertile egg, not only display text');
-assert(nestSource.includes('eggsRemaining:rec.nest?.eggsRemaining'),
-  'mobile diagnostics must expose per-brood egg counts');
+assert(nestSource.includes('registerExternalNest?.(rec.nest)')&&nestSource.includes('livestock?.collectNestBaby'),
+  'a Skeeri baby uses the shared individual nest hold and atomic pickup');
+assert(nestSource.includes('babiesRemaining:rec.nest?.remaining'),
+  'mobile diagnostics must expose the remaining live babies');
 const visuals=read('docs/js/tzatzul-live-visuals.js');
 assert(visuals.includes("kind(actor) === 'skeeri' && actor?.isCompanion === true"),
   'trained domestic birds must receive their real authored flying rig');
@@ -179,12 +196,12 @@ assert.equal(farms[0].barnId,null,'new livestock waits in stasis until housed');
 assert.deepEqual(JSON.parse(JSON.stringify(farms[0].genotype)),JSON.parse(JSON.stringify(bloodline)));
 assert.equal(farmBag.fertileSkeeriEgg,1);
 realFarm.tickResources();
-assert.equal(farms[0].daysUntilResource,2,'unhoused Skeeri must not lay eggs or advance cooldowns');
+assert.equal(farms[0].daysUntilResource,null,'live-bearing Skeeri have no egg cooldown');
 farms[0].barnId='test_barn'; // Simulates existing farm menu barn assignment, not a second housing implementation.
 realFarm.tickResources();
-assert.equal(farms[0].daysUntilResource,1);
+assert.equal(farms[0].daysUntilResource,null);
 realFarm.tickResources();
-assert.equal(farms[0].resourceReady,true,'housed Skeeri lay after the shared two-day cooldown');
+assert.equal(farms[0].resourceReady,false,'housed Skeeri never produce eggs');
 const stableResult=realFarm.addToStable('fertileSkeeriEgg',{carriedGenotype:bloodline});
 assert(stableResult.ok,'fertile Skeeri eggs must also enter a personal Stable');
 assert.equal(personalStable.length,1);

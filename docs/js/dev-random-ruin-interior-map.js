@@ -788,7 +788,7 @@
       const mayFall=block.userData?.findBlocksCanDrop===true && Number.isFinite(floorY) && face.y>floorY+.5
         && [[0,0],[-radius,-radius],[-radius,radius],[radius,-radius],[radius,radius]]
           .every(([dx,dz])=>DS.sampleSupport(x+dx,z+dz,{minY:floorY-.13,maxY:floorY+.13,pad:0}));
-      if ((!supported&&!mayFall) || DS.blockerAt(x,z,options) || (block.userData?.broodStep===true&&shaftBodyBlocksAtFeet(x,z,radius,face.y))) {
+      if ((!supported&&!mayFall) || DS.blockerAt(x,z,options) || (block.userData?.broodStep===true&&shaftVoxelBlocksAt(x,z,radius,face.y+.055,face.y+Math.max(face.height,SHAFT_BODY_HEIGHT)))) {
         if (manual) deps.showToast?.('The stone block cannot move that way.',false);
         return false;
       }
