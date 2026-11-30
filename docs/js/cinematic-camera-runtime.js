@@ -190,6 +190,8 @@
     // Apply a signed start offset before the first frame, so reversing direction also reverses its lead-in.
     const initialAngle = baseAngle + finite(options.startOffsetDeg, 0) * Math.PI / 180;
     const elapsed = () => Math.max(0, (performance.now() - started) / 1000);
+    const orbitStartDelaySeconds = Math.max(0, finite(options.orbitStartDelaySeconds, 0)); // Optional stationary lead-in lets a cinematic blend reach the starting side before orbiting.
+    const orbitElapsed = () => Math.max(0, elapsed() - orbitStartDelaySeconds);
     function arcPoint(angle, out) {
       updateMidpoint();
       const dx = pB.x - pA.x, dz = pB.z - pA.z, span = Math.hypot(dx, dz);
@@ -205,7 +207,7 @@
       );
     }
     const targetProvider = () => {
-      if (heightMode === 'oppositeFaceArc') return arcPoint(initialAngle + elapsed() * speedRad + Math.PI, target);
+      if (heightMode === 'oppositeFaceArc') return arcPoint(initialAngle + orbitElapsed() * speedRad + Math.PI, target);
       updateMidpoint();
       target.copy(mid);
       if (focusActor) {
@@ -215,7 +217,7 @@
       return target;
     };
     const positionProvider = () => {
-      const angle = initialAngle + elapsed() * speedRad;
+      const angle = initialAngle + orbitElapsed() * speedRad;
       if (heightMode === 'oppositeFaceArc') return arcPoint(angle, position);
       updateMidpoint();
       const height = heightMode === 'focusFace' || heightMode === 'focusFaceOffset'
@@ -235,7 +237,7 @@
       horizontalCameraCollision: options.horizontalCameraCollision === true, // Passed to game.js's camera collision solve only for requesting shots.
       orbitDebug: {
         actors: subjects.map(actor => String(actor.id)), focusActorId: focusActorId || null,
-        zoomPercent, radius, speedDegPerSec: speedRad * 180 / Math.PI,
+        zoomPercent, radius, speedDegPerSec: speedRad * 180 / Math.PI, orbitStartDelaySeconds,
         direction: speedRad < 0 ? 'clockwise' : 'counterclockwise',
         startOffsetDeg: finite(options.startOffsetDeg, 0),
         heightMode, faceHeightOffset, targetMode: heightMode === 'oppositeFaceArc' ? 'antipodal' : 'eased-focus',

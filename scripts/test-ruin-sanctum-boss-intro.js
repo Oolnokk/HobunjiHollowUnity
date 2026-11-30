@@ -129,6 +129,7 @@ async function run(){
   assert.equal(state.introLight.x,state.boss.x/64,'temporary light follows the actual boss position');
   assertProjectedRevealLight(win.DevRandomRuinSanctum.lightSources(),state.introLight); // Verify actual projection, not only the source's active flag.
   assert.equal(enemies.size,0,'boss cannot simulate during the reveal');
+  assert.equal(win.DevRandomRuinSanctum.bossFightMusicActive(),true,'boss music is requested as soon as the reveal starts, even with no hostile AI');
   assert.equal(state.boss.x/64,18.5,'one-and-a-half tiles behind arena center');
   assert.equal(state.coffins[0].open,false,'coffins must remain closed during reveal');
   assert.equal(skeletons,0,'intro may not summon coffin skeletons');
@@ -138,21 +139,22 @@ async function run(){
     {id:'a',root:{position:new OrbitVec(10,0,12)}},{id:'b',root:{position:new OrbitVec(11,0,12)}}
   ],1); // Compare the actual stage defaults, not a copied magic number.
   assert.equal(active.camera.fovDeg,regularOrbit.fovDeg,'lich inherits the standard orbit field of view');
-  assert.equal(active.camera.orbitDebug.radius,regularOrbit.orbitDebug.radius,'lich inherits the standard orbit camera distance');
-  assert.equal(active.camera.orbitDebug.zoomPercent,regularOrbit.orbitDebug.zoomPercent,'lich inherits the standard orbit zoom');
+  assert.equal(active.camera.orbitDebug.zoomPercent,112,'only the lich intro uses a modest zoom');
+  assert(Math.abs(active.camera.orbitDebug.radius-regularOrbit.orbitDebug.radius/1.12)<1e-8,'lich camera moves closer without changing the lens');
   assert.equal(realCameraRuntime.appliedRecordFor(view,active.areaId),null,'a selected reveal does not claim the lantern before the camera applies');
   assert(blend.apply());
   assert.equal(realCameraRuntime.appliedRecordFor(view,active.areaId),active,'the actual camera override owns the reveal');
   assert.equal(realCameraRuntime.appliedFocusFor(view,active.areaId).x,lookPoint.x,'at blend start use the actual previous look point, not the distant lich');
   assert.equal(realCameraRuntime.appliedRecordFor({},active.areaId),null,'a different render camera cannot claim the light');
-  assert.equal(active.camera.orbitDebug.speedDegPerSec,6,'reuse ordinary cutscene orbit speed');
+  assert(Math.abs(active.camera.orbitDebug.speedDegPerSec-150/2.65)<1e-8,'sweep spans 150 degrees after blending');
+  assert.equal(active.camera.orbitDebug.orbitStartDelaySeconds,.95,'hold the left-side shot through the blend');
   assert.equal(active.camera.orbitDebug.actors.length,1,'only the lich is the focus');
   assert.equal(active.camera.horizontalCameraCollision,true,'arena camera uses the shared collision squeeze');
   const orbitStart=active.camera.positionProvider().clone(), orbitAim=active.camera.targetProvider().clone();
   assert(Math.abs(orbitAim.x-state.boss.x/64)<1e-8&&Math.abs(orbitAim.z-state.boss.y/64)<1e-8,'orbit looks at the boss instead of the player/boss midpoint');
   const dx=orbitStart.x-orbitAim.x,dz=orbitStart.z-orbitAim.z;
-  assert(Math.abs(Math.hypot(dx,dz)-regularOrbit.orbitDebug.radius)<1e-8,'camera starts at ordinary distance');
-  assert(Math.abs(Math.atan2(dx,dz)-Math.atan2(-4.8,.55))<1e-8,'camera retains the original approach angle');
+  assert(Math.abs(Math.hypot(dx,dz)-active.camera.orbitDebug.radius)<1e-8,'camera starts at the zoomed distance');
+  assert(Math.abs(Math.atan2(dx,dz)+165*Math.PI/180)<1e-8,'camera begins near the left wall on the entrance-facing side');
   const initialFacing=state.boss.facing; // The boss starts mostly turned away before the reveal's face-to-face beat.
   const initialYaw=state.boss.avatarRef.group.rotation.y;
   const initialWeaponPoseUpdates=weaponPoseUpdates;
@@ -160,8 +162,7 @@ async function run(){
   assert(Math.abs(initialFacing-bearingToPlayer)>2,'lich should enter the shot turned away from the player');
   await advance(850);
   const orbitNext=active.camera.positionProvider().clone(), orbitNextAim=active.camera.targetProvider().clone();
-  const orbitRadius=active.camera.orbitDebug.radius; // Exact arc chord verifies movement and a stable boom during the existing title delay.
-  assert(Math.abs(Math.hypot(orbitNext.x-orbitStart.x,orbitNext.z-orbitStart.z)-2*orbitRadius*Math.sin(.85*6*Math.PI/360))<1e-8,'camera continuously orbits as the title enters');
+  assert(Math.hypot(orbitNext.x-orbitStart.x,orbitNext.z-orbitStart.z)<1e-8,'left endpoint stays fixed while the title enters during the blend');
   assert(Math.hypot(orbitNextAim.x-orbitAim.x,orbitNextAim.y-orbitAim.y,orbitNextAim.z-orbitAim.z)<1e-8,'focus does not drift off the lich');
   const title=nodes.find(node=>node.id==='ruin-sanctum-boss-title');
   assert(title,'name banner appears after camera begins zooming');
@@ -195,8 +196,16 @@ async function run(){
   for(let i=0;i<60;i++)win.DevRandomRuinSanctum.debugUpdateIntro(clock+16*i);
   assert.equal(weaponPoseUpdates,settledPoseCount,'settled cinematic consumes no extra weapon-pose work');
   assert.equal(state.intro.shriekPlayed,true,'mobile debug records the shriek');
-  await advance(2650);
+  await advance(1325);
+  const orbitMid=active.camera.positionProvider().clone(); // Halfway through the sweep the camera is directly in front of the lich.
+  assert(Math.abs(orbitMid.z-orbitAim.z)<1e-8&&orbitMid.x<orbitAim.x,'sweep passes through the front rather than behind the boss');
+  await advance(1324);
+  const orbitEnd=active.camera.positionProvider().clone(); // Sample the last millisecond before combat takes camera ownership.
+  assert(orbitEnd.z>orbitAim.z&&orbitEnd.x<orbitAim.x,'sweep reaches the opposite wall without crossing behind the lich');
+  assert(Math.abs(Math.atan2(orbitEnd.x-orbitAim.x,orbitEnd.z-orbitAim.z)+15*Math.PI/180)<.002,'sweep finishes at the right-side endpoint');
+  await advance(1);
   assert.equal(state.intro,null);
+  assert.equal(win.DevRandomRuinSanctum.bossFightMusicActive(),true,'music ownership remains uninterrupted into combat');
   assert.equal(introSounds.length,5,'one original shriek plus four extraordinary echoes, never a second attack shriek');
   assert.deepEqual(Array.from(introSounds,entry=>Math.round(entry.at)),[2700,3100,3570,4150,4770],'echoes keep their distinct long-delay pattern');
   assert.deepEqual(Array.from(introSounds,entry=>entry.opts.volumeScale),[1,.55,.32,.18,.09],'echo falls away without raising the master SFX volume');
@@ -214,6 +223,7 @@ async function run(){
   assert.equal(blend.apply(),false,'camera returns to normal gameplay after the introduction');
   composer.onPlayerDeath();
   assert.equal(state.boss,null);
+  assert.equal(win.DevRandomRuinSanctum.bossFightMusicActive(),false,'death releases boss music ownership');
   assert.equal(arenaLight.active,false,'death resets arena lighting rather than leaking light to an empty room');
   assert.equal(state.coffins[0].open,false);
   assert.equal(state.coffins[0].skeleton,null);

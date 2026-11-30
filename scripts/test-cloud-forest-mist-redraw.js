@@ -217,10 +217,11 @@ assert.equal(worldMist.parent, ruin);
 assert(worldMist.visible);
 assert.equal(worldMist.children.length, 3);
 const expectedOpacity = [0.42, 0.78, 1];
-const expectedRadius = [1.25, 2.25, 4.5];
+const expectedRadius = [3.7, 4, 5.625]; // Match ordinary cave inner radii while retaining the Kanthic outer boundary.
 for (const [i, mesh] of worldMist.children.entries()) {
   assert(Math.abs(mesh.material.opacity - expectedOpacity[i]) < 1e-9);
   assert(Math.abs(mesh.scale.x - expectedRadius[i]) < 1e-9);
+  assert(Math.abs(mesh.scale.z - expectedRadius[i]) < 1e-9,'both horizontal axes widen equally');
   assert.equal(mesh.material.color.getHex(), 0);
   assert.equal(!!mesh.material.map, i < 2, 'only the outer shell removes transparent texture holes');
   assert.equal(mesh.material.depthTest, true, 'nearer walls and actors retain depth occlusion');
@@ -236,7 +237,7 @@ fog.renderOutlineMist(renderer, camera, ruin);
 assert.equal(fog.getDebugState().outlineMistRedrawLayers, 3);
 fog.setLayerRadius(0, 6);
 fog.update(0.016);
-assert.equal(worldMist.children[0].scale.x, 1.875, 'radius sliders retain their relative effect');
+assert(Math.abs(worldMist.children[0].scale.x - 5.55)<1e-9, 'radius sliders retain their relative effect');
 fog.setLayerRadius(0, 4);
 fog.setLayerOpacity(0, 0);
 fog.setLayerOpacity(1, 0.8);
