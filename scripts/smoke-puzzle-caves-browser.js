@@ -51,8 +51,8 @@ async function main(){
       const caveMap={exits:[{tiles:[[4,8],[5,8]]}],mesh:{positions:[4,.2,9,5,3,9,6,.2,9]}};
       const buildMouth=scene=>entrance.build({THREE,scene,entranceTiles:mouthTiles,mapData:caveMap,surfaceYAt:()=>.2});
       const mouth=buildMouth(caveScene), otherMouth=buildMouth(otherCave);
-      if(!mouth?.isMesh||!mouth.material.depthWrite||mouth.material.side!==THREE.FrontSide||mouth.position.z<=9)
-        throw Error('Cave mouth is not an opaque inward-facing boundary mesh');
+      if(!mouth?.isMesh||!mouth.material.depthWrite||mouth.material.side!==THREE.DoubleSide||mouth.position.z<=9.2||mouth.position.z>=9.4)
+        throw Error('Cave mouth is not a recessed, double-sided opaque seal');
       const inwardNormal=new THREE.Vector3(0,0,1).applyQuaternion(mouth.quaternion);
       if(inwardNormal.z>-.99||buildMouth(caveScene)!==mouth)throw Error('Cave mouth orientation or idempotence failed');
       if(daylight.getActiveSources(caveScene).length!==1||daylight.getActiveSources(otherCave)[0]?.mesh!==otherMouth)

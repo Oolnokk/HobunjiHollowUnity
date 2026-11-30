@@ -74,9 +74,13 @@ const assertDaylightMouth = map => {
   const exit = map.exits.find(record => !record.targetMap);
   const keys = new Set(exit.tiles.map(tile=>tile.join(',')));
   const mouth = CavernEntranceLight.__test.mouthBounds(keys,map,(c,r)=>map.floorSurfaceByTile[c+','+r]);
-  assert(mouth && mouth.z > map.exitRow+1 && mouth.z < map.exitRow+1.1,'mouth must back the generated south wall rather than sit on the floor');
+  assert(mouth && mouth.z > map.exitRow+1.2 && mouth.z < map.exitRow+1.4,'mouth must seal the throat of the generated south vestibule rather than sit on the floor');
   const x=map.exitCol+.5, y=(map.floorSurfaceByTile[map.exitCol+','+map.exitRow]||0)+1, startZ=map.exitRow+.5;
   assert(Math.abs(x-mouth.x)<mouth.width/2 && Math.abs(y-mouth.y)<mouth.height/2,'daylight mesh covers the actual walkable entrance at eye height');
+  // The pane perimeter extends into the rock around the entire transition footprint.
+  const minX=Math.min(...exit.tiles.map(tile=>tile[0])), maxX=Math.max(...exit.tiles.map(tile=>tile[0]))+1;
+  assert(mouth.x-mouth.width/2<minX && mouth.x+mouth.width/2>maxX,'daylight pane embeds into both sides of the actual doorway');
+  assert(mouth.y-mouth.height/2<(map.floorSurfaceByTile[map.exitCol+','+map.exitRow]||0),'daylight pane embeds below the walkable floor');
   // Intersect the real carved shell with the straight eye-height ray toward the aperture.
   const P=map.mesh.positions,I=map.mesh.indices;
   for(let i=0;i<I.length;i+=3){
