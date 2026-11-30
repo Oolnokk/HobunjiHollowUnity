@@ -11199,6 +11199,33 @@
       // upward pitch uses the wider shooter-style limit from desktopControls.
       let cameraAzimuthOffsetDeg = 0;
       let cameraAngleOffsetDeg   = 0;
+      let mountCameraEntity = null; // Tracks a single boarding session so a new mount can center the camera once.
+      let mountCameraHeading = null; // Last logical carrier heading sampled by the mounted camera owner.
+      function syncMountedCameraHeading() {
+        const mounts = window.Mounts;
+        const riding = mounts?.rideState === 'mounted' || mounts?.rideState === 'climbLeap';
+        const entity = riding ? mounts.rideEntity : null;
+        if (!entity) { mountCameraEntity = null; mountCameraHeading = null; return; }
+        const heading = mounts.heading; // Never use pngRot, groupRot, or the billboard's deadzone.
+        if (!Number.isFinite(heading)) { mountCameraHeading = null; return; }
+        const gameplay = activeCameraMode === SHOULDER_SURF_MODE && !characterViewMode.enabled && !dialogueOpen
+          && !cutscenePreviewActive && !window.AuthoredCutsceneRuntime?.isActive?.()
+          && !window.CinematicCameraRuntime?.isActive?.() && !window.__mapEditorOrbitActive
+          && !window.DevInspectTools?.ownsCamera?.();
+        if (!gameplay) { mountCameraEntity = entity; mountCameraHeading = null; return; }
+        if (mountCameraEntity !== entity) {
+          // First boarding: center behind the mount, preserving the rider's pitch.
+          cameraAzimuthOffsetDeg = wrapAzimuthDeg(270 - heading * 180 / Math.PI - (cameraModeConfig(SHOULDER_SURF_MODE).azimuthDeg ?? 0));
+          _cachedPerspectiveTargetAt = -1;
+        } else if (mountCameraHeading !== null && heading !== mountCameraHeading) {
+          // World-facing yaw is the negative of the camera's orbit azimuth.
+          // Apply only the shortest carrier turn, preserving manual free-look.
+          cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - angleDiff(heading, mountCameraHeading) * 180 / Math.PI);
+          _cachedPerspectiveTargetAt = -1;
+        }
+        mountCameraEntity = entity;
+        mountCameraHeading = heading;
+      }
       // Reused every frame by occlusionSafeCameraPosition — a fresh
       // THREE.Raycaster per call would just be needless per-frame garbage.
       const _cameraOcclusionRaycaster = new THREE.Raycaster();
@@ -27361,6 +27388,7 @@
             pollControllerInput();
             applyControllerCameraLook(dt);
             updateMovement(dt);
+            syncMountedCameraHeading(); // Update before carrier/creature sprite presentation and the normal camera solve.
           }
           if (window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.()) {
             window.WallOrnamentPlacement.updatePlayerReticlePreview?.(); // Touch camera/movement retargets wall preview even without a connected controller.
@@ -27404,7 +27432,9 @@
           window.PlayerCrawl?.update?.(dt); // Lean/lowering channels and blend for the downed crawl (js/player-crawl.js).
           // Runs in every area so any phase of a mount transition is cleared
           // immediately on entering an interior. Mounts remain exterior-only.
+          const rideStateBeforeUpdate = window.Mounts?.rideState; // Boarding/dismissal can complete after the movement step.
           window.Mounts?.updateMountRide(dt);
+          if (window.Mounts?.rideState !== rideStateBeforeUpdate) syncMountedCameraHeading();
           window.PerfProfiler?.end(companionPerf);
 
           // Dev Testing Switchbox "NPC & Creature AI" switch: freezes wildlife/
@@ -31067,7 +31097,7 @@
         get sitState() { return sitInteraction; },
         bedPose: () => ({ passage: window.CalendarSystem?.timeDebugSnapshot?.() || null, npcs: window.BedLiePose?.npcDebug?.(npcWalkers) || [] }), // Current time passage and NPC mattress presentation for mobile diagnostics.
         get playerState() { return { x: player.x, y: player.y, angle: player.angle }; },
-        get camState() { return { mode: activeCameraMode, azimuthOffsetDeg: cameraAzimuthOffsetDeg, position: { x: camera.position.x, y: camera.position.y, z: camera.position.z } }; },
+        get camState() { return { mode: activeCameraMode, azimuthOffsetDeg: cameraAzimuthOffsetDeg, mountHeadingDeg: mountCameraHeading === null ? null : mountCameraHeading * 180 / Math.PI, mountRelativeYawDeg: mountCameraHeading === null ? null : angleDiff(cameraFacingAngleRad(), mountCameraHeading) * 180 / Math.PI, position: { x: camera.position.x, y: camera.position.y, z: camera.position.z } }; },
         foliageFurniture: (mapId = currentArea) => window.FoliageFurnitureRuntime?.debugState(mapId) || [],
         worldObjectAt: getWorldObjectAt,
         farmWorldObjectAt: (col, row) => worldObjects.get(col + ',' + row),

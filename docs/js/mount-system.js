@@ -1570,8 +1570,10 @@
       ix /= inputLen; iy /= inputLen;
     }
 
-    if (deps.isShoulderSurfMode() && (ix !== 0 || iy !== 0)) {
-      const aim = deps.cameraFacingAngleRad();
+    const relativeReins = deps.isShoulderSurfMode(); // Gameplay reins use the carrier's logical heading, never the independently orbiting camera.
+    const forwardReins = iy < -0.01; // Forward alone urges ground travel; lateral reins steer without commanding a strafe.
+    if (relativeReins && (ix !== 0 || iy !== 0)) {
+      const aim = mountAngle;
       const s = Math.sin(aim), c = Math.cos(aim);
       const rIx = -ix * s - iy * c;
       const rIy =  ix * c - iy * s;
@@ -1588,7 +1590,7 @@
     const stepStartX = m.x, stepStartY = m.y;
     ridingDebug.orbitActive = false; // Reset the frame's steering diagnostic even when manual braking bypasses target pursuit.
     ridingDebug.steeringOwner = 'neutral'; // Mobile diagnostic: only reins, ranged orbit and committed vaults authorize turning.
-    const braking = backReins || (inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
+    const braking = backReins || (!relativeReins && inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
     if (braking) {
       ridingDebug.hadSteeringIntent = false; // Braking already resets avoidance below.
       mountBoostS = 0; // Cancel wheat thrust; releasing the brake cannot restart it.
@@ -1598,7 +1600,7 @@
       window.GroundObstacleAvoidance?.reset('mounted');
     }
     const boosting = mountBoostS > 0;
-    const throttle = !braking && (inputStrength > 0.01 || boosting); // A wheat press propels from rest; neutral reins alone never propel.
+    const throttle = !braking && (boosting || (inputStrength > 0.01 && (!relativeReins || forwardReins))); // Lateral reins turn/coast; wheat still propels from rest.
     const desiredSpeed = throttle ? Math.max(boosting ? mountedWheatPeakSpeedPxS(topSpeed) : topSpeed,
       topSpeed * (mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0),
       topSpeed * mountedWindupMultiplier) : 0; // Combat bonuses augment powered travel rather than hands-free cruise.
@@ -1666,6 +1668,7 @@
       }
     }
 
+    if (relativeReins) mountAngle = deps.angleDiff(mountAngle, 0); // Bound accumulated turns so repeated circles cannot make angle wrapping progressively more expensive.
     const crossingRocks = !!m._mountHop?.overRock; // Capture before the hop is cleared at landing; don't move twice on that frame.
     const airborneTravel = !!m._mountHop; // Capture flight before the landing tick clears it; the native hop owns height.
     if (!manualHop) updateMountHop(m, dt);
@@ -1680,8 +1683,21 @@
       const minY = deps.PLAYER_RADIUS, maxY = deps.getActiveRows() * deps.TILE - deps.PLAYER_RADIUS;
       const nextX = deps.clamp(desiredX, minX, maxX), nextY = deps.clamp(desiredY, minY, maxY);
       const collisionBleedRate = Math.exp(-55 * dt); // Fixed per-second collision drag instead of framerate-sensitive *=0.4.
-      if (deps.canPlayerOccupy(nextX, m.y)) m.x = nextX; else mountCurrentSpeedPxS *= collisionBleedRate;
-      if (deps.canPlayerOccupy(m.x, nextY)) m.y = nextY; else mountCurrentSpeedPxS *= collisionBleedRate;
+      if (relativeReins && !windy) {
+        // Ordinary reins cannot slide along a wall on just one axis. Accept a
+        // single forward displacement, proportionally shortened at map bounds.
+        const fractionX = dx ? Math.abs((nextX - m.x) / dx) : 1;
+        const fractionY = dy ? Math.abs((nextY - m.y) / dy) : 1;
+        const fraction = Math.min(1, fractionX, fractionY);
+        const travelX = m.x + dx * fraction, travelY = m.y + dy * fraction;
+        if (deps.canPlayerOccupy(travelX, travelY)) { m.x = travelX; m.y = travelY; }
+        else mountCurrentSpeedPxS *= collisionBleedRate;
+        if (fraction < 1) mountCurrentSpeedPxS *= collisionBleedRate;
+      } else {
+        // External wind is allowed to displace the carrier sideways.
+        if (deps.canPlayerOccupy(nextX, m.y)) m.x = nextX; else mountCurrentSpeedPxS *= collisionBleedRate;
+        if (deps.canPlayerOccupy(m.x, nextY)) m.y = nextY; else mountCurrentSpeedPxS *= collisionBleedRate;
+      }
     }
 
     ridingDebug.coasting = !braking && mountCurrentSpeedPxS > desiredSpeed + 0.5; // Report actual speed after braking/collisions, not the previous frame's prediction.
@@ -1690,6 +1706,9 @@
     const movedDx = m.x - stepStartX;
     const movedDy = m.y - stepStartY;
     const movedPx = Math.hypot(movedDx, movedDy);
+    ridingDebug.reinsRelative = relativeReins; // Copyable riding diagnostics distinguish rein intent and physical travel from sprite yaw.
+    ridingDebug.headingDeg = mountAngle * 180 / Math.PI;
+    ridingDebug.travelHeadingDeg = movedPx > 1e-6 ? Math.atan2(movedDy, movedDx) * 180 / Math.PI : null;
     if (dt > 0 && movedPx > 0) {
       m.vx = movedDx / dt;
       m.vy = movedDy / dt;
