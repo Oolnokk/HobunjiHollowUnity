@@ -73,7 +73,7 @@
   function release(actor) { if (!actor || active.get(actor.npcId)!==actor) return false; detach(actor); deps.removeTarget(actor); return true; }
   function activate(actor, enabled=true) {
     if (!actor || active.get(actor.npcId)!==actor) return false;
-    if (!enabled) { actor._banditAction?.cancel(); actor._banditAction=null; }
+    if (!enabled) { actor._banditAction?.cancel(); actor._banditAction=null; window.BanditCombat?.cancelLunge?.(actor); window.BanditCombat?.finishAction?.(actor); window.Combat?.telegraph?.cancel?.(actor); } // Stop prepared charges, airborne movement and telegraphs when the encounter pauses.
     actor.combatTutorialHostile=!!enabled; return true;
   }
   window.NpcCombatProfiles={init:adapter=>{deps=adapter;},resolve,scale,afflictions,spawn,activate,release,detach,diagnostics:()=>({active:[...active.keys()],pending:[...pending],lastError})};

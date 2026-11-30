@@ -242,4 +242,20 @@ assert.equal(api.claimed('remembrance'),false,'canceled observance cannot claim 
 civilDay=calendar.ordinal(9,15);hour=17;time+=1000;api.update();
 assert.equal(api.actionButton(),null,'music does not resurrect an activity prompt');
 assert.equal(api.claimed('music'),false,'old music completion reward is gone');
-console.log('Festival calendars, buffs, fixed Five Blossoms menu, annual rewards and remembrance passed.');
+// Hachutukara's social Fun survives reload, caps once per event, and cannot steal the later Gorkunash payout.
+year++;civilDay=calendar.ordinal(1,22);hour=17;api.restore({});time+=1000;api.update();
+const hEvent=year+':hachutukara:friend',gEvent=year+':gorkunash:friend';
+assert.equal(api.addFestivalFun('friend',96),96);
+api.restore(api.serialize());assert.equal(api.addFestivalFun('friend',1),0,'reloading cannot reset Hachutukara cap');
+const beforeH=deltas.length;civilDay++;time+=1000;api.update();
+assert.equal(api.serialize().festivalFunPaid[hEvent],19.2);assert.equal(deltas.slice(beforeH).filter(d=>d.reason==='festival_fun_rollover').reduce((n,d)=>n+d.amount,0),19.2);
+civilDay=calendar.ordinal(5,8);time+=1000;api.update();assert.equal(api.addFestivalFun('friend',25),25);
+const beforeG=deltas.length;api.restore(api.serialize());civilDay++;time+=1000;api.update();
+assert.equal(api.serialize().festivalFunPaid[gEvent],5);assert.equal(api.serialize().festivalFunPaid[hEvent],19.2);
+assert.equal(deltas.slice(beforeG).filter(d=>d.reason==='festival_fun_rollover').reduce((n,d)=>n+d.amount,0),5);
+civilDay=calendar.ordinal(1,22);hour=17;year++;position={c:30,r:30};
+inventory.festivalSweet=9998;assert.equal(api.greetHachutukara(donor),true,'free mask may still fit');
+assert.equal(api.claimed('sweet:friend'),false,'full bag never consumes candy claim');
+inventory.festivalSweet=0;assert.equal(api.greetHachutukara(donor),true);assert.equal(api.claimed('sweet:friend'),true);
+assert.equal(inventory.festivalSweet,3);assert.equal(api.greetHachutukara(donor),false);
+console.log('Festival calendars, buffs, fixed Five Blossoms menu, annual rewards, Hachutukara save and remembrance passed.');

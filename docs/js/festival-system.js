@@ -373,19 +373,33 @@
     if (!Number.isFinite(state.funDay)) { state.funDay=today; return; }
     if (today<=state.funDay && !force) return;
     const awarded = []; // Permanent Favor follows the same overnight conversion without losing sub-heart Festival Fun.
+    // Index the saved per-event ledger once, not once per guest. Civil festival order is not alphabetical.
+    const earnedByNpc = new Map();
+    for (const key of Object.keys(state.festivalFunEarned)) {
+      const id = key.slice(key.lastIndexOf(':')+1);
+      if (!Object.hasOwn(state.festivalFun,id)) continue;
+      if (!earnedByNpc.has(id)) earnedByNpc.set(id,[]);
+      earnedByNpc.get(id).push(key);
+    }
     for (const [id, raw] of Object.entries(state.festivalFun || {})) {
-      const keys = Object.keys(state.festivalFunEarned).filter(key => key.endsWith(':' + id)); // A character's earned ledger is event-scoped; settled credits never borrow a future event.
-      const event = keys.sort().at(-1) || (eventKey() + ':' + id);
-      const paid = Math.max(0, Number(state.festivalFunPaid[event]) || 0);
-      const earned = Math.max(0, Number(state.festivalFunEarned[event]) || Number(raw) || 0);
-      const total = Math.round(earned / FESTIVAL_FUN_PER_FAVOR * 10000) / 10000; // Cumulative rounding makes exactly 70 meals produce 19.2, not 19.2003.
-      const points = Math.round(Math.max(0, total - paid) * 10000) / 10000;
-      if (points > 0) {
-        giveFavor(id, points, 'fun_rollover');
-        state.festivalFunPaid[event] = total;
-        awarded.push(id + ' +' + points + ' Favor');
+      const events = earnedByNpc.get(id) || [];
+      if (!events.length && socialGathering()) {
+        const event=eventKey()+':'+id; // Migration of older saves with pending Fun but no event ledger.
+        state.festivalFunEarned[event]=Math.min(GORKUNASH_MAX_FUN,Math.max(0,Number(raw)||0));
+        events.push(event);
       }
-      delete state.festivalFun[id]; // Pending Fun is settled once, even when rounding yielded no payable points.
+      if (!events.length) {
+        const points=Math.round(Math.max(0,Number(raw)||0)/FESTIVAL_FUN_PER_FAVOR*10000)/10000;
+        if(points>0){giveFavor(id,points,'fun_rollover');awarded.push(id+' +'+points+' Favor');}
+      }
+      for (const event of events) {
+        const paid = Math.max(0, Number(state.festivalFunPaid[event]) || 0);
+        const earned = Math.max(0, Number(state.festivalFunEarned[event]) || 0);
+        const total = Math.round(earned / FESTIVAL_FUN_PER_FAVOR * 10000) / 10000;
+        const points = Math.round(Math.max(0,total-paid)*10000)/10000;
+        if (points>0) { giveFavor(id,points,'fun_rollover'); state.festivalFunPaid[event]=total; awarded.push(id+' +'+points+' Favor'); }
+      }
+      delete state.festivalFun[id];
     }
     state.funDay = today;
     if (awarded.length) commit('Festival Fun converted overnight: ' + awarded.join(', ') + '.');
@@ -677,12 +691,12 @@
     window.FestivalLocaleActivities?.clear?.();
     if(saved?.festivalFun&&typeof saved.festivalFun==='object')for(const [id,points] of Object.entries(saved.festivalFun))if(/^[a-z0-9_-]+$/i.test(id)&&Number.isFinite(points))state.festivalFun[id]=Math.min(GORKUNASH_MAX_FUN,Math.max(0,points));
     if (saved?.festivalFunEarned && typeof saved.festivalFunEarned === 'object')
-      for (const [key, points] of Object.entries(saved.festivalFunEarned)) if (/^\d+:(?:gorkunash|five_blossoms):[a-z0-9_-]+$/i.test(key) && Number.isFinite(points)) state.festivalFunEarned[key] = Math.min(GORKUNASH_MAX_FUN, Math.max(0, points));
+      for (const [key, points] of Object.entries(saved.festivalFunEarned)) if (/^\d+:(?:gorkunash|five_blossoms|hachutukara):[a-z0-9_-]+$/i.test(key) && Number.isFinite(points)) state.festivalFunEarned[key] = Math.min(GORKUNASH_MAX_FUN, Math.max(0, points));
     if (saved?.festivalFunPaid && typeof saved.festivalFunPaid === 'object')
-      for (const [key, points] of Object.entries(saved.festivalFunPaid)) if (/^\d+:(?:gorkunash|five_blossoms):[a-z0-9_-]+$/i.test(key) && Number.isFinite(points)) state.festivalFunPaid[key] = Math.min(FESTIVAL_MAX_FAVOR, Math.max(0, points));
+      for (const [key, points] of Object.entries(saved.festivalFunPaid)) if (/^\d+:(?:gorkunash|five_blossoms|hachutukara):[a-z0-9_-]+$/i.test(key) && Number.isFinite(points)) state.festivalFunPaid[key] = Math.min(FESTIVAL_MAX_FAVOR, Math.max(0, points));
     if (saved?.festivalMealPortions && typeof saved.festivalMealPortions === 'object')
       for (const [key, count] of Object.entries(saved.festivalMealPortions)) if (/^\d+:(?:gorkunash|five_blossoms):\d+:[a-z0-9_-]+$/i.test(key) && Number.isFinite(count)) state.festivalMealPortions[key] = Math.max(0, Math.min(MAX_FOOD_PORTIONS, Math.trunc(count)));
-    if (!saved?.festivalFunEarned && festival()?.id === 'gorkunash') for (const [id, pending] of Object.entries(state.festivalFun)) {
+    if (!saved?.festivalFunEarned && socialGathering()) for (const [id, pending] of Object.entries(state.festivalFun)) {
       state.festivalFunEarned[eventKey() + ':' + id] = Math.min(GORKUNASH_MAX_FUN, pending); // Migrated old saves cannot re-earn their still-pending progress.
     }
     if(Number.isFinite(saved?.funDay))state.funDay=saved.funDay;

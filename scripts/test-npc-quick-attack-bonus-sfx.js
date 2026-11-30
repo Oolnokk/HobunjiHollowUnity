@@ -42,7 +42,7 @@ function sliceBetween(source, start, end) {
 const damageSource = sliceBetween(banditSource, '  function damageBanditCombatTarget(', '  // Mirrors combat-quickattacks.js');
 const conditionSource = sliceBetween(banditSource, '  function banditBehindTarget(', "  // The weapon's own natural"); // Includes the shared facing/behind predicate now reused by Quick Attack and tactical backstab flanking.
 const attackSource = sliceBetween(banditSource, '  function fireBanditQuickAttack(', '  function fireBanditChargedBreaker(');
-const paymentSource = sliceBetween(banditSource, '  function payBanditAttack(', '  function fireBanditComboStep('); // Use the same payment helper as the live NPC quick attack.
+const paymentSource = sliceBetween(banditSource, '  function namedMasteryScale(', '  function fireBanditComboStep('); // Use the same payment helper as the live NPC quick attack.
 const deps = {
   TILE: 64,
   damageCreature(target, amount) { damageEvents.push({ route: 'creature', name: target.name, amount }); target.health -= amount; },

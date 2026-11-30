@@ -258,8 +258,12 @@ function harness() {
   assert.equal(travelling.walker.area, 'map_i_watchhouse');
 
   const gameSource = fs.readFileSync('docs/game.js', 'utf8'); // Execute the production humanoid adapter with the rendering boundary stubbed.
-  const adapterStart = gameSource.search(/spawnTarget:\s*async\b/); // Limits the VM to the injected arena partner callbacks.
-  const adapterSource = gameSource.slice(adapterStart, gameSource.indexOf('\n      });', adapterStart)); // Keeps spawn, pause, reset, maintain and removal together.
+  const spawnStart = gameSource.indexOf('      async function spawnNamedSparringTarget('), spawnEnd=gameSource.indexOf('      window.NpcCombatProfiles?.init(',spawnStart);
+  const adapterStart = gameSource.indexOf('        spawnTarget: (practice, npcId)',spawnEnd);
+  const adapterSource = gameSource.slice(adapterStart,gameSource.indexOf('\n      });',adapterStart));
+  const cleanupStart=gameSource.indexOf('      function despawnCreature(c) {'),cleanupEnd=gameSource.indexOf('        if (c?.maskboundTroop',cleanupStart);
+  assert(spawnStart>=0&&spawnEnd>spawnStart&&adapterStart>spawnEnd&&cleanupStart>=0&&cleanupEnd>cleanupStart,'real extracted encounter adapter and civilian restore seam');
+  const lifecycleSource=gameSource.slice(spawnStart,spawnEnd)+gameSource.slice(cleanupStart,cleanupEnd)+'\nmarkDisposed(); }';
   const oddclaw = { rec: JSON.parse(fs.readFileSync('docs/config/npcs/hobunji-starter-npc-database.json')).npcs.find(npc => npc.id === 'oddclaw_unumanuk'), root: { visible: true } }; // Authored identity, appearance, and dyes must reach the shared combat renderer intact.
   const partnerWindow = {}; // The extracted partner module supplies pause/reset/maintain to the adapter.
   vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-tutorial-partner.js', 'utf8'), { window: partnerWindow });
@@ -267,9 +271,9 @@ function harness() {
   partnerModule.init({ TILE: 32 });
   const hostiles = new Set(); // Registration and cleanup use the ordinary combat collection.
   let spawnOptions, disposed = false, cancelled = 0; // Capture rendering/combat boundary effects without replacing adapter behavior.
-  const adapter = vm.runInNewContext('({' + adapterSource + '})', {
+  const adapter = vm.runInNewContext('(()=>{'+lifecycleSource+'\nreturn ({'+adapterSource+', spawnNamedSparringTarget, removeSparringTarget});})()', {
     npcWalkers: [oddclaw], scheduledNpcRecords: new Map(), TILE: 32, structuredClone,
-    hostileObjects: hostiles, despawnCreature() { disposed = true; },
+    hostileObjects: hostiles, markDisposed() { disposed = true; },
     window: { CombatTutorialPartner: partnerModule, BanditCombat: { loadGangConfig: async () => ({}), makeEntity: async (config, rank, tier, x, y, options) => { spawnOptions = options; return { x, y, maxHealth: 10000, maxStamina: 100, ...options.extra }; } } },
   }); // The live game supplies the actual bandit mesh, collision, animation, and combat executor.
   const sparring = await adapter.spawnTarget(); // Spawn exactly one named humanoid, not an animal with a renamed label.
