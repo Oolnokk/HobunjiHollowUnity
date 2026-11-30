@@ -338,4 +338,18 @@ const childUndo=step();
 assert(left.children[0].visible && independent.visible,'source with an independently drawn child leaves the batch immediately');
 assert(left.children.slice(1).every(m=>!m.visible),'other leaf sources remain batched');
 childUndo();
+// Discovery cadence: a full owner/group collect is a fixed cost, so at low frame rates it must not land on most frames.
+{
+  const run = (dtMs, frames) => {
+    const before = Batches.snapshot().fullCollects;
+    for (let i = 0; i < frames; i++) { scene.updateMatrixWorld(); Batches.suspendForRender(scene, { isZone: true })?.(); clock += dtMs; }
+    return Batches.snapshot().fullCollects - before;
+  };
+  clock += 2000; run(16, 3); // Settle, then measure from a fresh collect.
+  const slow = run(200, 25); // ~5 fps for 5 s.
+  assert(slow <= 6, `at 5 fps full collects wait for frames or the 1 s ceiling (${slow} in 25 frames; time-only cadence did ~12)`);
+  assert(slow >= 4, `the 1 s ceiling still rediscovers props at low frame rates (${slow})`);
+  const fast = run(16, 60); // ~60 fps for ~1 s: the 300 ms cadence is unchanged.
+  assert(fast >= 2 && fast <= 4, `ordinary frame rates keep the 300 ms discovery cadence (${fast} in 60 frames)`);
+}
 console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);

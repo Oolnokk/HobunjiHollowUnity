@@ -1,5 +1,15 @@
 # Performance investigation log
 
+## 30 Nov 2026: wilderness prop-batch discovery no longer lands on most frames at low fps
+
+Device Pixel Probe (GTX 1060, Cloud Forest fight, ~5 fps): `render scope: zone-prop-batches` 2.6 ms/frame with 40 full owner/group collects in 77 frames. `zone-prop-render-batches.js` re-ran full discovery whenever 300 ms (`STABLE_COLLECT_MS`) had passed: every ~18 frames at 60 fps, every ~2 frames at 5 fps. Discovery is a fixed cost, so the slowest machines paid it most often.
+
+Change: between 300 ms and `STABLE_COLLECT_MAX_MS` (1 s) a full collect also waits for `STABLE_COLLECT_MIN_FRAMES` (8) rendered frames; past 1 s it always runs. Above ~27 fps the frame minimum is met within 300 ms, so ordinary play is unchanged. Props not yet discovered draw as their own meshes, and the fast path still repairs changed batches every frame.
+
+Measured headless (Cloud Forest, ~5 fps, 20 s): full collects 50 → 18 in ~100 frames; draws saved by batching unchanged (322 → 323). `test-zone-prop-render-batches.js` covers both cadences (12 collects in 25 slow frames before, ≤ 6 now; 300 ms cadence kept at 60 fps).
+
+Also checked, not changed: furniture-table collision queries (33 M in a 21-minute session) go through a per-frame spatial index and mostly end at an empty bucket; `wilderness-distance-cull` rescans on chunk-residency changes with time floors, not on a wall-clock cadence.
+
 ## 30 Nov 2026: guest-zone build stepped across frames (headless, software GL; same probe before and after)
 
 `buildZoneScene` is now a generator that yields between its phases (`js/zone-build-driver.js`; design and rules in MULTIPLAYER.md, "Stepped guest-zone build"). Synchronous callers, including single-player `enterZone` behind its loading overlay, run it to completion exactly as before; the co-op host's guest-zone build (`RemoteAreaTick` -> `AreaScope.stepScene`) advances one phase every third frame.

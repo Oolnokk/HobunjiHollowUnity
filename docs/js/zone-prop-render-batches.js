@@ -57,6 +57,12 @@
   const OWNER_NAME_PREFIXES = [['puzzle-cave-cliff-door-puzzle', 'cliffDoorPuzzle']];
   const RESCAN_MS = 1000; // Owner roots are found by a full scene walk at most this often; each frame walks only their subtrees.
   const STABLE_COLLECT_MS = 300; // Full owner/group discovery is spaced out only while existing batch members remain valid.
+  // Discovery is a fixed cost, so a purely time-based cadence lands on most frames exactly when the game is slowest
+  // (device probe, 30 Nov: 40 full collects in 77 frames at ~5 fps). Between STABLE_COLLECT_MS and STABLE_COLLECT_MAX_MS
+  // it also waits for STABLE_COLLECT_MIN_FRAMES rendered frames; past the max it always runs. Above ~27 fps the frame
+  // minimum is met within 300 ms, so ordinary play is unchanged. Undiscovered props simply draw as their own meshes.
+  const STABLE_COLLECT_MIN_FRAMES = 8;
+  const STABLE_COLLECT_MAX_MS = 1000;
   // Ancestor flags copied onto a batch so the held-object/x-ray classifiers treat it like its members.
   const CARRIED_FLAG_PATTERN = /^(hobunji|is|surface|ground|background|noOutline|skipOcclusionFade|terrain|cameraObstacle)/;
 
@@ -582,7 +588,9 @@
   // Empty collections also observe the discovery cadence, avoiding repeated
   // traversal in scenes that currently have no eligible settled groups.
   function reuseSettledBatches(scene, record, t) {
-    if (t - record.collectedAt >= STABLE_COLLECT_MS) return undefined;
+    const sinceCollect = t - record.collectedAt;
+    if (sinceCollect >= STABLE_COLLECT_MAX_MS
+      || (sinceCollect >= STABLE_COLLECT_MS && (record.framesSinceCollect || 0) >= STABLE_COLLECT_MIN_FRAMES)) return undefined;
     if (!record.batches.size) { stats.emptyReuseFrames++; return null; }
     const hidden = []; // Validate/repair every group before hiding any originals.
     let repaired = false;
@@ -631,9 +639,11 @@
     // World matrices are last render's (no extra scene-wide update): a prop that starts moving this frame is drawn one frame
     // at its previous pose, then its changed matrix drops it out of the batch until it settles again.
     const record = recordFor(scene);
+    record.framesSinceCollect = (record.framesSinceCollect || 0) + 1;
     const fastRestore = reuseSettledBatches(scene, record, t); // Skips per-frame owner scans and grouping when unchanged.
     if (fastRestore !== undefined) return fastRestore;
     record.collectedAt = t;
+    record.framesSinceCollect = 0;
     stats.fullCollects++;
     const groups = new Map();
     if (!collect(scene, record, t, groups)) {
@@ -680,6 +690,6 @@
   window.ZonePropRenderBatches = {
     suspendForRender,
     setEnabled,
-    snapshot: () => ({ enabled, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
+    snapshot: () => ({ enabled, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
   };
 })();
