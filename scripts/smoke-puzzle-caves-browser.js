@@ -70,7 +70,7 @@ async function main(){
       if(daylight.getActiveSources(caveScene).length||daylight.getCavernEntrance(caveScene))throw Error('Removed cave mouth still emits light');
       const rebuiltMouth=buildMouth(caveScene);
       if(rebuiltMouth===mouth||daylight.getActiveSources(caveScene)[0]?.mesh!==rebuiltMouth)throw Error('Cave mouth failed to rebuild after removal');
-      for(const mesh of [mouth,otherMouth,rebuiltMouth]){mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();}
+      for(const mesh of [mouth,otherMouth,rebuiltMouth]){mesh.parent?.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
       const group=new THREE.Group(); // Detached 3D test scene never interferes with the saved player's world.
       const caveShell=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0x514c44}));
       caveShell.userData.interiorCavernMaterialParity='farm-cliffs'; // Model the already-built native shell as the authoritative wall texture.
