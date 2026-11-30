@@ -267,4 +267,41 @@ Combat.input.update(0.3);
 assert.equal(Combat.input.getState(1).down, false, 'cliff crossing does not leave a pending heavy hold');
 assert.equal(lunges, cliffLungesBefore, 'cliff traversal cannot trigger an on-foot lunge');
 riding = 'none';
+// Now run the actual enchantment prepare and impact listeners on the real
+// mounted ability (the preceding checks isolate the ordinary mount behavior).
+for (const file of ['docs/js/combat/combat-attack-events.js','docs/js/combat/combat-enchantments.js']) vm.runInContext(read(file), context, { filename: file });
+window.EnchantmentSystem.load({ 'test-hatchet': { base: ['livingGust'], flourishes: {} } });
+let gustPayments = 0; // Counts real self-cost requests from the mounted strike.
+Object.assign(player, { health: 100, footing: 5, prone: false });
+window.ResourceSystem.spendFooting = (actor, amount) => { gustPayments++; const before = actor.footing; actor.footing = Math.max(0, before - amount); return before - actor.footing; };
+window.HobunjiKnockdown = { enter(actor) { actor.prone = true; return true; } }; // The attunement suite separately executes the real pose owner.
+const stageSource = read('docs/js/combat/combat-core.js');
+const fireStart = stageSource.indexOf('function fireStagedStrike('), fireEnd = stageSource.indexOf('function finishStagedAction(', fireStart);
+const fireStrike = new Function('window','deps',stageSource.slice(fireStart,fireEnd)+'\nreturn fireStagedStrike;')(window,deps);
+riding = 'mounted';
+timeMs += 1000;
+Combat.input.fireTap(1);
+const gustMounted = strikes.at(-1);
+assert.equal(gustMounted.attackContext.causedAttackerProne, false);
+assert.equal(gustPayments, 0, 'mounted windup is not the impact');
+foe.health = 1000;
+const gustHitsBefore = hits.length;
+fireStrike(gustMounted);
+assert.equal(gustPayments, 1);
+assert.equal(hits.length, gustHitsBefore + 1);
+assert.equal(hits.at(-1).amount, Math.round(20 * Combat.comboData.pokeCombo[0].damageMul * 1.2 * momentum * 3));
+assert.equal(hits.at(-1).opts.footingDamageMultiplier, 1, 'already tripled raw damage also triples Footing');
+assert.equal(player.prone, true, 'mounted impact must finish its own knockdown');
+gustMounted.onCancel();
+player.prone = false; player.footing = 5;
+timeMs += 1000;
+Combat.input.fireTap(1);
+const dismountedGust = strikes.at(-1);
+assert.notEqual(dismountedGust, gustMounted);
+riding = 'none';
+fireStrike(dismountedGust);
+dismountedGust.onComplete();
+assert.equal(gustPayments, 1, 'dismount before impact does not pay Footing');
+assert.equal(player.footing, 5);
+assert.equal(player.prone, false);
 console.log('mounted combat loadout, real combo/quick/heavy abilities, momentum, dismount and cliff safety passed');

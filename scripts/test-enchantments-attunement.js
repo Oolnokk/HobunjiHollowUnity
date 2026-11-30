@@ -462,6 +462,7 @@ context.HobunjiKnockdown = { enter: new Function('window', 'player', 'beginProne
 const fireGustStrike = new Function('window', 'deps',
   extractGustSource(coreSource, 'function fireStagedStrike(', 'function finishStagedAction(') + '\nreturn fireStagedStrike;'
 )(context, context.Combat.deps);
+Object.assign(player, { lunging: true, lungeT: .2, lungeHopCurrent: .1, lungeHitTest: {}, midairLungeWindowUntilMs: 2000, _lungeHitConfirmEligibleUntilMs: 2000 });
 const action = { attackContext: proneCtx, onStrike() {
   assert.equal(ES.beginLivingGustImpact(proneCtx), true);
   assert.equal(player.footing, 0);
@@ -483,6 +484,9 @@ const action = { attackContext: proneCtx, onStrike() {
 fireGustStrike(action);
 assert.equal(player.prone, true, 'the real prone owner entered its full knockdown pose');
 assert.equal(player._temporaryKnockdownProne, false, 'self-toppling requires genuine Footing recovery');
+assert.equal(player.lunging, false, 'grounded lunge cannot resume after recovery');
+for (const field of ['lungeT','lungeHopCurrent','midairLungeWindowUntilMs','_lungeHitConfirmEligibleUntilMs']) assert.equal(player[field], 0, field + ' retired');
+assert.equal(player.lungeHitTest, null);
 same(gustOrder, ['strike', 'throw', 'cancel', 'breakThrow'], 'impact precedes the self-knockdown and interruption');
 assert.equal(ES.finishLivingGustImpact(proneCtx), false, 'duplicate completion cannot replay the fall');
 assert.match(log(), /Living Gust prone bonus ×3/);
@@ -494,6 +498,23 @@ CAE.hit(CAE.prepare({ abilityId: 'swingCombo' }), { target: plainBurn, actualDam
 CAE.hit(proneCtx, { target: gustBurn, actualDamage: 1 });
 assert.ok(Math.abs(RS.getAffliction(gustBurn, 'burningHealth') - 3 * RS.getAffliction(plainBurn, 'burningHealth')) < 0.21, 'self-topple triples hostile enchantment buildup too');
 ES.equipBase('sword', 1, '');
+// A missed swing is still a committed swing. The shared stage must finish
+// self-toppling without an enemy or any hit-event listener.
+player.prone = false; player.footing = 5;
+const missedGust = CAE.prepare({ abilityId: 'swingCombo' });
+const stageFactory = new Function('window', 'deps', 'fireStagedStrike', 'finishStagedAction',
+  'let stagedActionSerial = 0; const activeStaged = new Set();\n' +
+  extractGustSource(coreSource, 'function beginStagedAction(', 'function playerMeleeThreat(') +
+  '\nreturn beginStagedAction;'
+)(context, context.Combat.deps, fireGustStrike, () => {});
+const cancelledGust = stageFactory({ attackContext: missedGust, windupS: .5, onStrike() { throw Error('cancelled strike must not fire'); } });
+cancelledGust.cancel();
+assert.equal(player.footing, 5);
+assert.equal(player.prone, false);
+const missStage = stageFactory({ attackContext: missedGust, onStrike() { assert.equal(ES.beginLivingGustImpact(missedGust), true); } });
+assert.equal(missStage.strikeFired, true);
+assert.equal(player.prone, true, 'a miss still topples the wielder');
+assert.equal(player.footing, 0);
 context.Combat.cancelAllStaged = priorCancel;
 context.ImpactRagdollPlayback = priorRagdoll;
 context.HobunjiKnockdown = priorKnockdown;

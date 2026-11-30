@@ -741,13 +741,25 @@
   }
 
   function finishLivingGustImpact(context) {
-    if (!context?.causedAttackerProne || context.metadata?.livingGustProneFinished) return false;
+    if (!context?.causedAttackerProne || !context.metadata?.livingGustSelfFootingApplied || !(context.metadata.livingGustSelfFootingLost > 0) || context.metadata.livingGustProneFinished) return false;
     context.metadata.livingGustProneFinished = true; // Set before the canonical owner cancels the staged action; no duplicate ragdoll or recursion.
     const player = context.attacker; // The same owner who paid Footing at impact.
     if (!player || player.prone || !(player.health > 0) || player._downed) return false;
     // The normal knockdown owner uses a genuine full-recovery prone pose when
     // Footing is zero. No artificial damage, timed debuff, or direct pose flag.
     const entered = window.HobunjiKnockdown?.enter?.(player) === true;
+    if (entered) {
+      // The native owner has already handed any airborne height to its fall
+      // integrator. Retire unfinished horizontal lunge motion, including a
+      // grounded lunge whose timer otherwise freezes until prone recovery.
+      // Do not erase the height of any flight still owned by the native fall.
+      player.lunging = false;
+      player.lungeT = 0;
+      player.lungeHopCurrent = 0;
+      player.lungeHitTest = null;
+      player.midairLungeWindowUntilMs = 0;
+      player._lungeHitConfirmEligibleUntilMs = 0;
+    }
     logEvent(entered ? 'Living Gust self-knockdown: prone' : 'Living Gust self-knockdown: transition unavailable');
     return entered;
   }
