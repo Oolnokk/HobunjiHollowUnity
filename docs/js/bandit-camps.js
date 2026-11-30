@@ -1484,8 +1484,6 @@
         }
       }
     }
-    ensureBanditCampMeshes(zoneId);
-
     const composition = saved ? Object.fromEntries(['grunt', 'flasker', 'lieutenant', 'captain'].map(rank =>
       [rank, rank === 'captain' ? 0 : Math.min(64, Math.max(0, Math.floor(Number(saved.ranks?.[rank]) || 0)))]))
       : rollGangComposition(cfg); // Same ranks and proportions as cave hideouts.
@@ -1496,6 +1494,7 @@
     rec.captainSpeciesId = identity?.captainSpeciesId || null;
     rec.captainGender = identity?.captainGender || null;
     rec.captainNameSeed = identity?.captainNameSeed || null;
+    ensureBanditCampMeshes(zoneId); // Crate rehydration may write a receipt synchronously; the restored roster and identity must already be complete.
     const initialGuardCount = Math.min(3, rec.reserveByRank.grunt);
     if (saved && !initialGuardCount && simpleHydraRank(rec)) rec.reinforcementPending = true; // Restage a surviving specialist even when all grunts were killed.
     let initialGuards = 0;

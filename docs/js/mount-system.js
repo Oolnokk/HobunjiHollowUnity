@@ -1054,7 +1054,8 @@
     m.vx = 0; m.vy = 0;
     window.AudioSystem?.resetCreatureGait?.(m);
     mountFootstepDebug.surfaceKey = null;
-    const col = deps.clamp(Math.floor(m.x / deps.TILE), 0, m.areaCols - 1);
+    const minCol = window.GridTileAccessors?.getActiveMinCol?.(m.areaId) ?? 0;
+    const col = deps.clamp(Math.floor(m.x / deps.TILE), minCol, m.areaCols - 1);
     const row = deps.clamp(Math.floor(m.y / deps.TILE), 0, m.areaRows - 1);
     const surfY = m.areaGrid[row]?.[col] ? deps.tileSurfaceYInArea(m.areaGrid[row][col], m.areaId) : 0;
     m.avatarRef.group.position.set(m.x / deps.TILE, surfY + (m.groundLift ?? m.halfHeight) * (m.scaleY ?? 1), m.y / deps.TILE);

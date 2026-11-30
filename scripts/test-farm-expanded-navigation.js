@@ -22,13 +22,31 @@ const point = mountContext.spawnPoint();
 assert.ok(point.x < 0 && point.x !== deps.player.x, 'summon chooses a real western tile rather than the old positive boundary or player fallback');
 const motionBlock = between(mount, '      const minX = (window.GridTileAccessors', '\n    }\n\n    ridingDebug.coasting');
 const rider = { x: -18 * 55, y: 10 * 55 };
-const rideContext = { window, deps: { ...deps, canPlayerOccupy: () => true }, m: rider,
-  desiredX: rider.x - 20, desiredY: rider.y, dt: 1/60, mountCurrentSpeedPxS: 100 };
-vm.runInNewContext(motionBlock, rideContext);
+// Each production movement sample gets a fresh lexical scope, as it does in the live tick.
+const runRideStep = new vm.Script('{\n' + motionBlock + '\n}', { filename: 'mounted-movement-fixture.js' });
+const rideContext = vm.createContext({ window, deps: { ...deps, canPlayerOccupy: () => true }, m: rider,
+  desiredX: rider.x - 20, desiredY: rider.y, dt: 1/60, mountCurrentSpeedPxS: 100 });
+runRideStep.runInContext(rideContext);
 assert.equal(rider.x, -18 * 55 - 20, 'riding west cannot snap to col zero');
 rideContext.desiredX = -100 * 55;
-vm.runInNewContext(motionBlock, rideContext);
+runRideStep.runInContext(rideContext);
 assert.equal(rider.x, -36 * 55 + 15, 'mounted movement still clamps to the real outer boundary');
+// Entering the farm while mounted must read the actual western tile for the mount and shadow.
+const mountedGrid = [];
+mountedGrid[10] = [];
+mountedGrid[10][-18] = { surfaceY: 3 };
+mountedGrid[10][0] = { surfaceY: 0 };
+const moved = [];
+const scene = { add() {}, remove() {} };
+const returningMount = { avatarRef: { group: { position: { set: (...xyz) => moved.push(xyz) } } }, groundLift: 0.5 };
+const relocation = { window, mountRockScanS: 0, mountFootstepDebug: {}, deps: { ...deps, scene,
+  getCurrentArea: () => 'farm', getActiveScene: () => scene, getActiveGrid: () => mountedGrid,
+  tileSurfaceYInArea: tile => tile.surfaceY } };
+vm.runInNewContext(between(mount, '  function relocateMountForAreaChange(', '  // The jump path') +
+  '\nthis.relocateMount = relocateMountForAreaChange;', relocation);
+relocation.relocateMount(returningMount);
+assert.deepEqual(moved[0], [-18, 3.5, 10], 'mount reseats at the western landing tile height');
+
 const cliff = read('docs/js/creature-cliff-climb.js');
 const g = [[]]; g[0][-1] = { elevTier: 0 }; g[0][-2] = { incline: true }; g[0][-3] = { elevTier: 1 };
 const cliffContext = { window, deps: { ...deps, isSolid: () => false }, isBoundary: () => false, MAX_WALL_TILES: 6 };

@@ -18,18 +18,24 @@ async function main() {
     objects: [
       { id: 'a', kind: 'tent', col: 0, row: 0, w: 2, h: 2, interactable: { lootable: true, burnable: true } },
       { id: 'b', kind: 'tent', col: 2, row: 2, w: 2, h: 2, interactable: { lootable: true, burnable: true } },
+      { id: 'supplies', kind: 'decor', key: 'crateStack', col: 2, row: 0, w: 1, h: 1 },
     ],
   };
   const cfg = { gangComposition: { gruntsMin: 3, gruntsMax: 3, lieutenantsMin: 1, lieutenantsMax: 1, captains: 1 },
     campLifecycle: { maxCampsPerZone: 1 } };
 
-  function harness(worldId = world, blockedSite = null, recoverBounty = false, maxCamps = 1, atomicRewards = false) {
+  function harness(worldId = world, blockedSite = null, recoverBounty = false, maxCamps = 1, atomicRewards = false, crateCountOnReload = null) {
     let area = zone, guest = false, bountyDeaths = 0, pin = recoverBounty ? { captainName: 'Captain Test', tier: 1 } : null;
     const actors = new Set();
     const warnings = [], forgotten = [];
     let rapport = 0;
+    const scene = { add(mesh) { mesh.parent = this; }, remove(mesh) { mesh.parent = null; } };
     const window = {
       __hobunjiPlayerProfile: { worldId }, CalendarSystem: { civilDayForRawDay: () => civilDay, tothalCycle: () => cycle, getRawDay: () => rawDay, getRawTime01: () => time01 },
+      AuthoredFurniture: { peek: () => ({}), buildGroup: () => ({ position: { set() {} } }) },
+      CratePiles: { registerPile: ({ count, onChange }) => {
+        if (crateCountOnReload !== null && count !== crateCountOnReload) onChange(crateCountOnReload);
+      } },
       WildernessMap: { forgetDiscoveredThreat: key => forgotten.push(key) },
       NpcRapport: { adjust: (_id, amount) => { rapport += amount; } },
       ActorRegistry: { occupiedAreas: () => new Set(guest ? [zone] : []) }, performance: { now: () => ms },
@@ -58,7 +64,7 @@ async function main() {
     };
     camps.init({ ...(atomicRewards ? { captureMemberWorldData } : {}), TILE: 1, rnd: () => .25, clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
       getCurrentArea: () => area, isZoneArea: a => a === zone,
-      zoneLayouts: new Map([[zone, layout]]), zoneScenes: new Map(), EXTERIOR_ZONES: {}, WATERWAY_TYPES: new Set(),
+      zoneLayouts: new Map([[zone, layout]]), zoneScenes: new Map([[zone, { scene }]]), markOutline() {}, EXTERIOR_ZONES: {}, WATERWAY_TYPES: new Set(),
       TileType: { GRASS: 'grass', ROCK: 'rock', SHRUB: 'shrub', PATH: 'path', RAMP: 'ramp', WATERFALL: 'waterfall' },
       hostileObjects: actors, player: { x: 0, y: 0 }, activeBountyForZone: () => pin,
       debugLog: message => warnings.push(message), showToast() {}, showZoneBanner() {}, scheduleLootMemberSave() {} });
@@ -105,7 +111,7 @@ async function main() {
   assert.equal(first.store.loadBanditRetirements('other-world'), null);
 
   ms += 10000;
-  const restored = harness();
+  const restored = harness(world, null, false, 1, false, 1);
   await restored.seed();
   assert.equal(restored.records().length, 1, restored.warnings.join('; '));
   const restoredRec = restored.records()[0];
@@ -119,6 +125,10 @@ async function main() {
   assert.equal(restored.actors.size, 1, 'only the surviving exterior guard is restaged');
   assert.equal(restoredRec.reserveByRank.lieutenant, 1, 'remaining specialist stays in reserve');
   assert.equal(restored.bountyDeaths, 0, 'restoration is not a second kill');
+  const afterCrateSync = restored.saved().camps[0];
+  assert.equal(afterCrateSync.props.find(prop => prop.id.endsWith('_supplies')).crateCount, 1);
+  assert.equal(afterCrateSync.captainName, saved.camps[0].captainName, 'crate registration cannot save a partial captain identity');
+  assert.deepEqual({ ...afterCrateSync.ranks }, { ...saved.camps[0].ranks }, 'crate registration cannot drop survivors before their roster is restored');
 
   // If an old footprint is unsafe, retain its budget slot rather than spawning a new captain.
   const blocked = harness(world, site);
