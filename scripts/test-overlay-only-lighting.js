@@ -218,8 +218,8 @@ function makeScene(initialChildren = []) {
   assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]],requiresKeyItem:'secret'}]},()=>0),null);
   assert(!/CircleGeometry|new THREE\.PointLight/.test(caveSource),'old permanent floor glow and local light must be removed');
   assert.match(windowsSource,/registerCavernEntrance/);
-  assert.match(overlaySource,/undergroundFog && activeScene\?\.userData\?\.cavernDaylightSource\) drawWindowLightMasks/);
-  assert.match(overlaySource,/else if \(!ruinTradition && activeScene\?\.userData\?\.cavernDaylightSource\) drawWindowLightMasks/);
+  assert.match(overlaySource,/undergroundFog && window\.DaylightWindowRuntime\?\.getCavernEntrance\?\.\(activeScene\)\) drawWindowLightMasks/);
+  assert.match(overlaySource,/else if \(!ruinTradition && window\.DaylightWindowRuntime\?\.getCavernEntrance\?\.\(activeScene\)\) drawWindowLightMasks/);
   console.log('overlay-only local lights + authored-building farmhouse lighting regression checks: PASS');
 })().catch(error => {
   console.error(error);

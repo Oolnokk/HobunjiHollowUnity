@@ -46,7 +46,10 @@
 
   function build({ THREE, scene, entranceTiles, surfaceYAt, mapData }) {
     if (!THREE || !scene || !entranceTiles?.size || !mapData) return null;
-    if (scene.userData?.cavernDaylightSource) return scene.userData.cavernDaylightSource.mesh; // Idempotent scene-local construction.
+    const runtime = window.DaylightWindowRuntime; // Existing shared source registry is the only lighting owner.
+    if (!runtime?.registerCavernEntrance) return null;
+    const existing = runtime.getCavernEntrance?.(scene); // Idempotent scene-local construction; detached apertures may be rebuilt.
+    if (existing) return existing.mesh;
     const bounds = mouthBounds(entranceTiles, mapData, surfaceYAt);
     if (!bounds) return null;
     const material = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.FrontSide, depthWrite: true }); // Solid sky-colored backing behind the real opening, not transparent glass.
@@ -57,7 +60,8 @@
     mesh.raycast = () => {}; // The existing transition and rock collision remain authoritative; this is a visual aperture, never an interaction blocker.
     mesh.userData.cavernExteriorDaylight = true;
     scene.add(mesh);
-    window.DaylightWindowRuntime?.registerCavernEntrance?.(scene, mesh, RADIUS_TILES);
+    const paneGlowRadius = Math.max(0.55, Math.min(2, Math.hypot(bounds.width, bounds.height) / 2)); // Scale the existing small moonlit pane reveal to the mouth silhouette, bounded to avoid a second large light pool.
+    runtime.registerCavernEntrance(scene, mesh, RADIUS_TILES, paneGlowRadius);
     return mesh;
   }
 
