@@ -142,7 +142,7 @@ assert.equal(api.aim(zone), null, 'degenerate aim rays never interact');
 ray = null;
 assert.equal(api.aim(zone), null, 'missing rays never interact');
 
-// Run the real hold updater: aim loss, switching, release-to-rearm and loot -> burn.
+// Aiming alone never grants loot. Burn completion reveals the chest.
 ray = { origin: { x: 0, y: 1, z: 0 }, direction: { x: 1, y: 0, z: 0 } };
 tentA.destroyed = false;
 tentB.interactable.lootable = true;
@@ -152,4 +152,46 @@ held = true;
 
 assert.equal(inventory.gold || 0, 0, 'aiming never grants loot');
 assert(source.includes('authored.userData.banditTentAimSurface = true;'));
-console.log('precise torch aim contracts passed');
+// Exercise the actual replacement and one-shot loot path, using only a scene/lock adapter.
+let combat = false, lockOptions = null;
+const awards = [], rolls = [];
+const scene = {add(mesh){mesh.parent=this;},remove(mesh){mesh.parent=null;}};
+const grid = Array.from({length:8},()=>Array.from({length:8},()=>({})));
+gameWindow.WildTreasure = {buildChestMesh(){return {position:{set(){}},parent:null};}};
+gameWindow.GameplayInputRouter = {isInCombat:()=>combat};
+gameWindow.ChestLockpicking = {open(options){lockOptions=options;return true;}};
+gameWindow.TrinketSystem = {
+  DEFINITIONS:{wanderersAnklet:{}},
+  claimLoot(bundle){if(!bundle.trinket_wanderersAnklet)return [];delete bundle.trinket_wanderersAnklet;awards.push('anklet');return ['Anklet'];}
+};
+api.setDeps({
+  TILE:10,player,getCurrentArea:()=>zone,isZoneArea:id=>id===zone,
+  zoneScenes:new Map([[zone,{grid,scene}]]),tileSurfaceYInArea:()=>0,markOutline(){},
+  inventory,hostileObjects:new Set(),
+  rollLootPool(id,ctx){rolls.push([id,!!ctx.bonusReward]);return ctx.bonusReward?{gold:5,trinket_wanderersAnklet:1}:{gold:3};},
+  refreshItemScroll(){},buildInventoryGrid(){},refreshActionBar(){},saveMemberWorldData(){},showToast(){},
+});
+tentA.destroyed=true;
+tentB.burning=true;
+gameWindow.BanditCamps._simpleHydra.finishBurnBanditTent(zone,tentB);
+assert.equal(tentB.destroyed,true);
+assert.equal(tentB.chestRevealed,true);
+const chest=gameWindow.BanditCamps.chestObjectAt(zone,4,2);
+assert(chest,'finished burn registers a replacement at the tent center');
+assert.equal(inventory.gold||0,0,'burning does not itself award loot');
+combat=true;
+assert.equal(gameWindow.BanditCamps.chestObjectAt(zone,4,2),null);
+assert.equal(chest.onAction('obj_pick_bandit_chest').ok,false);
+assert.equal(lockOptions,null);
+combat=false;
+assert.equal(chest.onAction('obj_pick_bandit_chest').ok,false);
+assert(lockOptions && lockOptions.valid());
+lockOptions.onSuccess({bonusDrops:1});
+assert.equal(inventory.gold,3,'one bonus trinket is awarded instead of the whole extra chest');
+assert.equal(awards.length,1);
+assert.deepEqual(rolls,[['banditChest',false],['banditChest',true]]);
+assert.equal(tentB.chestOpened,true);
+assert.equal(gameWindow.BanditCamps.chestObjectAt(zone,4,2),null);
+lockOptions.onSuccess({bonusDrops:1});
+assert.equal(awards.length,1,'stale success cannot pay twice');
+console.log('precise torch aim and locked bandit chest contracts passed');

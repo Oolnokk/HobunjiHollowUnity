@@ -1817,9 +1817,16 @@
             parts.push(...grantBanditLoot(gained));
             const bonusCount = Math.min(4, Math.max(0, Math.floor(Number(award?.bonusDrops)||0))); // Match the lockpicking award cap.
             for (let i=0; i<bonusCount; i++) {
-              const extra = deps.rollLootPool('banditChest', {zoneId, bonusReward:true});
+              const extraPool = deps.rollLootPool('banditChest', {zoneId, bonusReward:true});
+              const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
+              const trinkets = candidates.filter(([key]) => key.startsWith('trinket_')); // Preserve boosted trinket odds instead of diluting rare wins with guaranteed gold.
+              const options = trinkets.length ? trinkets : candidates;
+              const index = Math.min(options.length-1, Math.floor((window.GameRandom?.random?.() ?? Math.random()) * options.length));
+              const choice = options[index] || ['gold', 4]; // Each earned bonus is one selected reward, not another entire tent chest.
+              const extra = {[choice[0]]: choice[1]};
               const grant = () => {
                 const labels = window.TrinketSystem?.claimLoot?.(extra, 'bandit-chest') || [];
+                for (const label of labels) window.WorldPopupText?.queueReward?.('loot', label, {bonusReward:true});
                 labels.push(...grantBanditLoot(extra));
                 parts.push(...labels.map(label => '✨ ' + label));
               };

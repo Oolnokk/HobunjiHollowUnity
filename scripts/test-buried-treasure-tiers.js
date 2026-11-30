@@ -51,6 +51,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const calendar = { day: 1 }; // Controlled test calendar for same-week returns and next-week respawn.
   const itemDefs = { tinBar: { label: 'Tin Bar' } }; // Game canonical definitions used for reward labels.
   const masteryRolls = []; // Inspects rank tables used for rare mastery scrolls.
+  let lootRandom = .01; // Override only after scatter to exercise exact bonus chance boundaries.
 
   if (legacyPlacement) persist.set(mapId, { week: 0, placements: [legacyPlacement] });
   const context = {
@@ -82,7 +83,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   vm.runInNewContext(source, vm.createContext(context), { filename: 'wild-treasure.js' });
   const api = context.window.WildTreasure; // The actual browser-facing API under test.
   const deps = {
-    calendar, rnd: () => 0.01, getLootPools: () => ({
+    calendar, rnd: () => lootRandom, getLootPools: () => ({
       treasureChest: { entries: [{ id: 'metalBars', chance: disableMetals ? 0 : 1 }, { id: 'potion', chance: 0 }, { id: 'clothing', chance: 0 }, { id: 'combatManual', chance: 0 }] },
     }), lootShopWorldState: () => ({}),
     VERDIGRIS_METAL_KEYS: ['tin'], MYSTERY_DYE_ITEM_KEY_BY_POOL: { test: 'dyeTest' },
@@ -103,6 +104,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const placement = persist.get(mapId).placements[0]; // Reads the actual saved placement, not test-generated loot.
   return {
     api, mapId, tile, objects, meshes, persist, placement, inventory, calendar, started, claimed, acquired, flushed, masteryRolls,
+    setLootRandom(value) { lootRandom = value; },
     dig() { tile.type = TILE.TRENCH; api.syncZoneInteractivity(mapId); return objects.get(mapId)?.get('0,0'); },
     moveScatterToAlternateTile() { scatterCols = twoChests ? [1, 0] : [1]; }, // Regression for a plant or berry placement that changes the eligible chest coordinates.
   };
@@ -144,6 +146,9 @@ for (const [roll, tier] of [[0, 1], [0.619, 1], [0.62, 2], [0.869, 2], [0.87, 3]
 for (const [roll,tier] of [[0,1],[.62,2],[.87,3],[.97,4]]) {
   const h = harness(roll);
   h.dig().onAction('obj_open_treasure_chest');
+  const chance = h.api.TREASURE_TIERS[tier].trinket;
+  assert.equal(chance, [.15,.35,.60,.85][tier-1]);
+  h.setLootRandom((chance + Math.sqrt(chance))/2); // Loses the ordinary chance but wins the boosted chance.
   h.started[0].onSuccess({bonusDrops:1});
   assert.equal(h.claimed.length,2,'tier '+tier+' can award an additional trinket for lockpicking');
   assert.equal(h.inventory.tinBar,tier,'bonus trinket is one extra reward, not an additional metal roll');

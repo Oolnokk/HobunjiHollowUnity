@@ -405,7 +405,11 @@
         for (let extra = 0; extra < extraCount; extra++) {
           const trinketKey = rollBuriedTrinket(tier, true); // A successful bonus trinket replaces this single metal/gold bonus.
           if (trinketKey && window.TrinketSystem?.claimLoot) {
-            const claim = () => window.TrinketSystem.claimLoot({ [trinketKey]: 1 }, 'buried-treasure');
+            const claim = () => {
+              const labels = window.TrinketSystem.claimLoot({ [trinketKey]: 1 }, 'buried-treasure');
+              for (const label of labels || []) window.WorldPopupText?.queueReward?.('loot', label, {bonusReward:true}); // Gear grants do not pass through the inventory popup proxy.
+              return labels;
+            };
             const labels = window.WorldPopupText?.withBonusReward ? window.WorldPopupText.withBonusReward(claim) : claim();
             parts.push(...(labels || []).map(label => '✨ ' + label));
             continue;
