@@ -46,7 +46,7 @@ assert.equal(W.CreatureGeneticsRender.SPECIES.skeeri.base.idle,
 api.register({CREATURE_DB:db,ITEM_DEFS:defs,inventoryItems:bagItems});
 assert.equal(bagItems.length,2,'repeated registration must not duplicate item catalog entries');
 // Exercise the actual canonical nest initializer, followed by the production wildlife init order.
-vm.runInNewContext(read('docs/js/den-nest-system.js'),{window:W,console});
+vm.runInNewContext(read('docs/js/den-nest-system.js'),{window:W,console,document:{getElementById:()=>null}});
 W.DenNestSystem.init({inventory,saveMemberWorldData:()=>stats.saves++,refreshItemScroll:()=>stats.refreshes++,
   buildInventoryGrid(){},refreshActionBar(){}});
 api.init({CREATURE_DB:db,ITEM_DEFS:defs}); // Wildlife has no live inventory; must not erase the nest dependency.
