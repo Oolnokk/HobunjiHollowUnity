@@ -36,13 +36,37 @@ const beardSlot = {slot:'facialHair',label:'Facial Hair',options:[{id:null,label
 const SPECIES_DATA = Object.fromEntries(fighters.map(f=>[f.speciesId,{male:{slots:[beardSlot]},female:{slots:[]}}]));
 SPECIES_DATA['mao-ao'].male.slots = [{...beardSlot,options:[...beardSlot.options,{id:mao,label:'Grand Beard'}]}];
 const cosmetics = {indexEntries:ids.map(id=>({id})),optionCache:new Map(ids.map(id=>[id,{id:short(id)}])),allowedCosmeticsByFighter:Object.fromEntries(fighters.map(f=>[f.id,{set:new Set(getAllowed(f.speciesId).map(short))}])),forcedCosmeticsByFighter:{},exclusiveCosmeticsByFighter:Object.fromEntries(fighters.map(f=>[f.id,species(f.speciesId).male?.exclusiveSlotCosmetics || {}]))};
-const context = vm.createContext({SPECIES_DATA,_cosmetics:cosmetics,window:{getPortraitFighters:()=>fighters},normalizeSpeciesKey:s=>String(s||'').toLowerCase().replace(/_/g,'-'),portraitVariantKeysForFighter:f=>[f.speciesId,...(species(f.speciesId).parentSpecies?[species(f.speciesId).parentSpecies]:[])].map(s=>s+'_male')});
+// Execute the actual portrait resolver rather than emulating its priority order.
+const portraitSource = read('docs/js/portrait-utils.js');
+const portraitContext = vm.createContext({window:{},console});
+vm.runInContext(portraitSource, portraitContext);
+const speciesData = Object.fromEntries(fighters.map(f=>[f.speciesId,species(f.speciesId)]));
+portraitContext.speciesData = speciesData;
+portraitContext.fallbackGroups = JSON.parse(read('docs/config/species/cosmetic-fallback-groups.json'));
+vm.runInContext('LAST_SPECIES_DATA_BY_ID = speciesData; LAST_COSMETIC_FALLBACK_GROUPS = fallbackGroups;', portraitContext);
+for (const entry of JSON.parse(read('docs/config/cosmetics/index.json')).entries.filter(e=>ids.includes(e.id))) {
+  const art = JSON.parse(read('docs/config/cosmetics/' + entry.path.replace('./','')));
+  const option = portraitContext.portraitOptionFromJson(entry, art);
+  assert(option.layers.length, entry.id + ' actual artwork');
+  cosmetics.optionCache.set(entry.id, option);
+}
+// Porakaneki has an additional runtime clamp, not just inherited JSON permissions.
+cosmetics.allowedCosmeticsByFighter.porakaneki_male.set = new Set(['tl_wildbeard']);
+const context = vm.createContext({SPECIES_DATA,_cosmetics:cosmetics,window:{getPortraitFighters:()=>fighters},normalizeSpeciesKey:s=>String(s||'').toLowerCase().replace(/_/g,'-'),portraitVariantKeysForFighter:portraitContext.portraitVariantKeysForFighter});
 vm.runInContext(html.slice(start,end),context);
 const options = (id,gender='male')=>Array.from(context.appearanceSlotsFor(id,gender).find(s=>s.slot==='facialHair')?.options || [],o=>o.id);
-for (const [id, expected] of Object.entries({'mao-ao':mao,'engh-sho':mao,tletingan:tl,kenkari:kenk,mashtzarr:mashtz,rakakoan:kenk,mammakhbuur:mashtz,longoran:tl,nuhongan:tl,porakaneki:kenk})) {
+for (const [id, expected] of Object.entries({'mao-ao':mao,'engh-sho':mao,tletingan:tl,kenkari:kenk,mashtzarr:mashtz,rakakoan:kenk,mammakhbuur:mashtz,longoran:tl,nuhongan:tl})) {
   assert.deepEqual(options(id),[null,expected],id);
 }
-for(const id of ['harlyao','omgurku']) assert.deepEqual(options(id),[null],id+' restricted');
+for(const id of ['harlyao','omgurku','porakaneki']) assert.deepEqual(options(id),[null],id+' restricted');
 assert.deepEqual(options('engh-sho','female'),[]);
+SPECIES_DATA['engh-sho'].male.slots = [{...beardSlot,options:[...beardSlot.options,{id:mao,label:'Grand Beard'}]}];
+cosmetics.forcedCosmeticsByFighter['engh-sho_male'] = {facialHair:'none'};
+assert.deepEqual(options('engh-sho'),[null],'forced empty slot removes a stale static Grand Beard');
+delete cosmetics.forcedCosmeticsByFighter['engh-sho_male'];
+cosmetics.exclusiveCosmeticsByFighter['engh-sho_male'] = {facialHair:['none']};
+assert.deepEqual(options('engh-sho'),[null],'exclusive empty slot removes stale static option');
+delete cosmetics.exclusiveCosmeticsByFighter['engh-sho_male'];
+assert.deepEqual(options('engh-sho'),[null,mao],'option restores when allowed');
 assert.deepEqual(beardSlot.options,[{id:null,label:'None'}],'shared slot definitions remain immutable');
 console.log('Named NPC grandbeards and inherited editor choices passed');

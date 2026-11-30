@@ -1271,24 +1271,25 @@ function renderSpeciesControls() {
 function appearanceSlotsFor(speciesId, gender) {
   const slots = SPECIES_DATA[speciesId]?.[gender]?.slots || [];
   if (gender !== 'male' || !_cosmetics) return slots;
-  const fighter = window.getPortraitFighters?.().find(f =>
+  const fighter = (window.getPortraitFighters?.() || []).find(f =>
     normalizeSpeciesKey(f.speciesId) === normalizeSpeciesKey(speciesId) &&
     (f.gender || (f.id === 'M' ? 'male' : f.id === 'F' ? 'female' : null)) === gender);
   if (!fighter) return slots;
   const forced = _cosmetics.forcedCosmeticsByFighter?.[fighter.id] || {};
   const exclusive = _cosmetics.exclusiveCosmeticsByFighter?.[fighter.id]?.facialHair;
-  if (Object.prototype.hasOwnProperty.call(forced, 'facialHair')) return slots;
   const allowedEntry = _cosmetics.allowedCosmeticsByFighter?.[fighter.id];
   const allowed = allowedEntry instanceof Set ? allowedEntry : allowedEntry?.set;
   if (!allowed) return slots;
   const beardSlot = slots.find(slot => slot.slot === 'facialHair');
-  const candidates = (_cosmetics.indexEntries || []).filter(entry => {
-    if (!/grandbeard$/i.test(entry.id)) return false;
-    const option = _cosmetics.optionCache?.get(entry.id);
-    return option && allowed.has(option.id) &&
-      (!exclusive?.length || exclusive.includes(option.id));
-  });
-  if (!candidates.length || beardSlot?.options?.some(o => candidates.some(c => c.id === o.id))) return slots;
+  const isGrandBeard = id => /grandbeard$/i.test(id || '');
+  // Remove stale static choices as well as suppressing new ones for restricted fighters.
+  const candidates = Object.prototype.hasOwnProperty.call(forced, 'facialHair') ? [] :
+    (_cosmetics.indexEntries || []).filter(entry => {
+      if (!isGrandBeard(entry.id)) return false;
+      const option = _cosmetics.optionCache?.get(entry.id);
+      return option && allowed.has(option.id) &&
+        (!exclusive?.length || exclusive.includes(option.id));
+    });
   const keys = typeof portraitVariantKeysForFighter === 'function'
     ? portraitVariantKeysForFighter(fighter, { slot: 'facialHair' }) : [];
   const rank = entry => {
@@ -1296,10 +1297,14 @@ function appearanceSlotsFor(speciesId, gender) {
     const index = keys.findIndex(key => normalizeSpeciesKey(key.replace(/_male$/i, '')) === donor && /_male$/i.test(key));
     return index < 0 ? Number.MAX_SAFE_INTEGER : index;
   };
-  const preferred = candidates.slice().sort((a, b) => rank(a) - rank(b))[0];
-  const option = { id: preferred.id, label: 'Grand Beard' };
-  if (!beardSlot) return [...slots, { slot: 'facialHair', label: 'Facial Hair', options: [{ id: null, label: 'None' }, option] }];
-  return slots.map(slot => slot === beardSlot ? { ...slot, options: [...slot.options, option] } : slot);
+  // Stable ordering even when the parallel cosmetic loader finishes out of order.
+  const preferred = candidates.slice().sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id))[0];
+  const options = (beardSlot?.options || []).filter(o => !isGrandBeard(o.id));
+  if (preferred) options.push({ id: preferred.id, label: 'Grand Beard' });
+  if (!beardSlot) {
+    return preferred ? [...slots, { slot: 'facialHair', label: 'Facial Hair', options: [{ id: null, label: 'None' }, ...options] }] : slots;
+  }
+  return slots.map(slot => slot === beardSlot ? { ...slot, options } : slot);
 }
 
 function renderCosmeticControls() {
