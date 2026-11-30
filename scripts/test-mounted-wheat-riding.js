@@ -203,14 +203,14 @@ assert.equal(win.Mounts.jumpMount(), true, 'forward riding still accepts a manua
 const ordinaryRelease = {...win.Mounts.ridingDebug.lastVault}; // Compare actual swing-release momentum with gallop.
 const baseDuration = win.Mounts.ridingDebug.lastVault.duration; // Full flat-ground ballistic flight.
 assert(baseDuration > 0.5 && baseDuration < 0.9);
-let vaultFrames = 0, burstFrames = 0; // Count frames before and after the apex.
+let vaultFrames = 0, apexFrame = 0; // Count frames before and after the apex.
 let fallStartX = null, fallStartHeight = null;
 for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
   vaultFrames++;
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
   if (win.Mounts.ridingDebug.lastVault.phase === 'fall' && fallStartX === null) {
-    burstFrames = vaultFrames;
+    apexFrame = vaultFrames;
     fallStartX = mount.x; fallStartHeight = player.physicalFeetY;
   }
   manualPeak = Math.max(manualPeak, mount._banditLungeHopCurrent || 0);
@@ -218,11 +218,12 @@ for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
   downPitch = Math.min(downPitch, win.Mounts.ridingDebug.vaultBodyPitchDeg);
   assert.equal(player.x, mount.x, 'rider remains attached while moving forward during jump');
 }
-assert(Math.abs(burstFrames - baseDuration*30) <= 2, 'apex occurs halfway through flat-ground flight');
-assert(vaultFrames > burstFrames && fallStartHeight > 0.3 && mount.x > fallStartX, 'mount travels forward on both sides of the apex');
+assert(Math.abs(apexFrame - baseDuration*30) <= 2, 'apex occurs halfway through flat-ground flight');
+assert(vaultFrames > apexFrame && fallStartHeight > 0.3 && mount.x > fallStartX, 'mount travels forward on both sides of the apex');
 assert.equal(player.physicalFeetY, 0, 'gravity resolves a real flat-ground touchdown');
 const airborneTravel = mount.x - levelStartX; // Unboosted vault length, used for comparison against earned gallop speed.
-assert(airborneTravel > 1.2 * T && airborneTravel < 2.1 * T, 'unboosted running jump is a modest horse vault');
+assert(airborneTravel > 1.2 * T && airborneTravel < 3.1 * T, 'unboosted running jump is a modest horse vault');
+assert(ordinaryRelease.releaseForwardTilesS*T >= ordinaryRelease.takeoffSpeedPxS - 1e-8, 'level launch preserves running momentum');
 assert(manualPeak > 0.3, 'manual jump retains a visible airborne elevation arc');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'jump finishes without leaving stale airborne state');
 assert(upPitch > 10 && downPitch < -10, 'body follows ascending and descending travel instead of original aim pitch');
@@ -268,15 +269,15 @@ const beforeBindingJump = win.Mounts.ridingDebug.manualJumps; // A bound press m
 const boostedStartX = mount.x, boostedStartY = mount.y; // Verify a boosted jump keeps the wheat-boosted forward cruise.
 jump.onPress();
 assert.equal(win.Mounts.ridingDebug.manualJumps, beforeBindingJump + 1, 'jump binding initiates a manual mounted hop');
-assert.equal(win.Mounts.ridingDebug.lastVault.duration, baseDuration, 'wheat changes reach and release momentum, not burst time');
+assert.equal(win.Mounts.ridingDebug.lastVault.duration, baseDuration, 'wheat changes reach and launch momentum, not level airtime');
 let boostedFrames = 0;
-let boostedBurstFrames = 0;
+let boostedApexFrame = 0;
 for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
   boostedFrames++; now += 1000 / 60; win.Mounts.updateMountedMovement(1 / 60);
-  if (!boostedBurstFrames && win.Mounts.ridingDebug.lastVault.phase === 'fall') boostedBurstFrames = boostedFrames;
+  if (!boostedApexFrame && win.Mounts.ridingDebug.lastVault.phase === 'fall') boostedApexFrame = boostedFrames;
 }
-assert.equal(boostedBurstFrames, burstFrames, 'boosted and ordinary launches finish on the same simulation frame');
-assert(boostedFrames > boostedBurstFrames, 'boosted release remains airborne after the fixed burst');
+assert.equal(boostedApexFrame, apexFrame, 'boosted and ordinary level jumps reach their apex on the same frame');
+assert(boostedFrames > boostedApexFrame, 'boosted mount keeps traveling after the apex');
 assert(win.Mounts.ridingDebug.lastVault.releaseForwardTilesS > ordinaryRelease.releaseForwardTilesS, 'earned range increases forward release momentum');
 assert.equal(win.Mounts.ridingDebug.lastVault.releaseUpTilesS, ordinaryRelease.releaseUpTilesS, 'wheat increases horizontal velocity without changing level jump height');
 assert(Math.hypot(mount.x - boostedStartX, mount.y - boostedStartY) > airborneTravel,
@@ -624,7 +625,7 @@ input.x = 0; input.y = 0;
   const buffedVault = win.Mounts.ridingDebug.lastVault;
   assert(buffedVault.distanceTiles > unbuffedVault.distanceTiles && buffedVault.takeoffSpeedPxS > unbuffedVault.takeoffSpeedPxS,
     'a buffed gallop produces a farther and faster vault rather than normalizing away player speed');
-  assert.equal(buffedVault.duration, unbuffedVault.duration, 'player speed buffs change distance only, never burst timing');
+  assert.equal(buffedVault.duration, unbuffedVault.duration, 'player speed buffs change reach, not level airtime');
   assert(buffedVault.distanceTiles / buffedVault.duration > unbuffedVault.distanceTiles / unbuffedVault.duration, 'buffed vault has greater average travel speed');
   cooking = alchemy = rested = 1; // A potion expiring midair must not change the committed flight or instantaneously remove momentum.
   for (let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
@@ -776,8 +777,7 @@ input.x = 0; input.y = 0;
   for (let i = 0; i < 24; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
   assert.equal(win.Mounts.ridingDebug.vaultBodyPitchDeg, 0, 'grounded pose settles to exactly normal quickly');
   assert.equal(group.quaternion.angle, 0, 'rendered group returns to its unmodified rotation');
-  // The launch burst can fit inside one stalled frame. Its collision sweep still
-  // has to follow the arc rather than cutting a straight chord through a rock.
+  // A stalled frame advances the ballistic arc without teleporting across a rock.
   const oldJump = win.PlayerJump; // Restore the normal support fixture afterwards.
   const launchX = 20*T, launchY = 10*T;
   mount.x = player.x = launchX; mount.y = player.y = launchY;
@@ -810,7 +810,7 @@ input.x = 0; input.y = 0;
   assert.equal(win.Mounts.ridingDebug.jumping, false);
   assert(Math.abs(mount.x-expectedX)<1e-6, 'full flight reaches the planned landing');
   win.PlayerJump = oldJump;
-  // A frame crossing the burst boundary is still airborne during its descent.
+  // Wind composition stays active throughout airborne travel.
   const resourceSystem = win.ResourceSystem;
   let windDt = 0, windReference = 0;
   win.ResourceSystem = {
@@ -827,7 +827,7 @@ input.x = 0; input.y = 0;
   win.Mounts.updateMountedMovement(0.1);
   assert(win.Mounts.ridingDebug.jumping);
   win.Mounts.updateMountedMovement(0.05);
-  assert(Math.abs(windDt-0.05)<1e-9 && windReference>0, 'wind remains airborne across the burst-to-fall boundary');
+  assert(Math.abs(windDt-0.05)<1e-9 && windReference>0, 'wind remains active during flight');
   assert.equal(win.Mounts.ridingDebug.jumping, true);
   assert.equal(win.Mounts.ridingDebug.lastVault.phase, 'rise');
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
@@ -851,7 +851,7 @@ input.x = 0; input.y = 0;
       win.Mounts.updateMountedMovement(step); elapsed += step;
       win.Mounts.updateMountRide(step);
     }
-    assert.equal(win.Mounts.ridingDebug.jumping, true, 'fixed burst ends airborne at '+fps+' FPS');
+    assert.equal(win.Mounts.ridingDebug.jumping, true, 'mount remains airborne at apex at '+fps+' FPS');
     assert(Math.abs(mount.x-launchX-vault.distanceTiles*T*0.5)<1e-6, 'half range at apex at '+fps+' FPS');
     let frames = 0;
     while (win.Mounts.ridingDebug.jumping && frames++ < 2*fps) {
@@ -870,8 +870,7 @@ input.x = 0; input.y = 0;
     assert(Math.abs(landing.x-landings[0].x) < 0.1, 'descent distance is stable across frame rates');
     assert(Math.abs(landing.seconds-landings[0].seconds) < 0.005, 'descent time is stable across frame rates');
   }
-  // Wind is still active during descent, but neither its displacement budget
-  // nor its Footing charge may depend on a frame crossing the burst boundary.
+  // Wind displacement and Footing cost remain independent of frame size.
   const windResults = [];
   for (const fps of [30,60,120,0]) {
     mount.x = player.x = launchX; mount.y = player.y = launchY;
@@ -887,7 +886,7 @@ input.x = 0; input.y = 0;
       },
     };
     assert(win.Mounts.jumpMount());
-    if (!fps) win.Mounts.updateMountedMovement(0.25); // Stalled frame crosses both phases.
+    if (!fps) win.Mounts.updateMountedMovement(0.25); // Stalled frame covers a substantial part of ascent.
     const step = 1 / (fps || 60);
     for (let i = 0; i < 240 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(step);
     assert.equal(win.Mounts.ridingDebug.jumping, false);
@@ -931,7 +930,7 @@ input.x = 0; input.y = 0;
     assert(win.Mounts.ridingDebug.lastVault.blocked);
     assert(mount.x>=descentX,'descent obstruction does not reset the launch');
   }
-  // A newly introduced obstacle must stop a burst even if launch clearance passed.
+  // A newly introduced obstacle must stop horizontal flight even if launch clearance passed.
   let blocked = false;
   win.PlayerJump = {
     groundSupportYAt: x => blocked && x >= 20.45 ? null : 0,
@@ -943,7 +942,7 @@ input.x = 0; input.y = 0;
   win.Mounts.updateMountedMovement(0.12);
   for(let i=0;i<120 && win.Mounts.ridingDebug.jumping;i++) win.Mounts.updateMountedMovement(1/60);
   assert.equal(win.Mounts.ridingDebug.jumping,false,'dynamic obstacle settles instead of trapping the mount');
-  assert(win.Mounts.ridingDebug.lastVault.blocked && mount.x/T<20.45, 'runtime obstacle stops burst before barrier');
+  assert(win.Mounts.ridingDebug.lastVault.blocked && mount.x/T<20.45, 'runtime obstacle stops flight before barrier');
   assert(win.Mounts.ridingDebug.lastVault.descentSeconds > 0, 'blocked launch still resolves through gravity rather than teleporting');
   assert.equal(player.x,mount.x);
   assert.equal(player.physicalFeetY,0);
