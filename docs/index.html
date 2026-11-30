@@ -337,7 +337,7 @@
   <script src="onboarding.js?v=20261127driveCutover1"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
-  <script src="js/actor-registry.js?v=20261124mp1"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
+  <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
   <script src="js/damage-authority.js?v=20261124mp1"></script> <!-- Target-aware damage routing; initialised by game.js. -->
   <script src="js/time-consensus.js?v=20261125mp2"></script> <!-- Co-op rules for who may advance time (sleep consensus, knock-out revive window, longest skip wins). Initialised by game.js. -->
   <script src="js/time-consensus-hud.js?v=20261125mp3"></script> <!-- Countdown panel for the co-op revive window and sleep votes (needs TimeConsensus + RuntimeFrameScheduler at load). -->
@@ -524,7 +524,7 @@
        relative to the other systems above doesn't matter; must load before
        game.js, which calls window.CalendarSystem.init(...) during its own
        setup. -->
-  <script src="js/calendar-system.js?v=20261126bedPassageAudit2"></script>
+  <script src="js/calendar-system.js?v=20261130habd3979"></script>
   <script src="js/tothal-blizzard.js?v=20261127TothalClock1"></script> <!-- Deterministic Tothal storm timing shared by weather and sheltering AI. -->
   <!-- Resolves a map/interior's active alternate `layouts` entry (see
        docs/config/maps/map_i_temple.json's spirit_communion layout) against
@@ -616,7 +616,7 @@
   <script src="js/perp-rotation.js?v=20261129perchedAudit1"></script>
   <script src="js/animal-shoulder-spline.js?v=20261126hc84ce7c"></script> <!-- Required by the actual seven-point flying rig perch deformation. -->
   <script src="js/flying-animal-rig.js?v=20261128skeeriFace1"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
-  <script src="js/tzatzul-registration.js?v=20261119dairyWild1"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
+  <script src="js/tzatzul-registration.js?v=20261130h671df59"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
   <script src="js/skeeri-ruins.js?v=20261128skeeriHover2"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
   <script src="js/tzatzul-live-visuals.js?v=20261128skeeriAudioAudit2"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
@@ -893,7 +893,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261128sharedCredit3"></script>
+  <script src="js/shattercasks.js?v=20261130h6518368"></script>
   <script src="js/crate-piles.js?v=20261128sharedCredit3"></script>
   <script src="js/hronal-witch-bombs.js?v=20261128stoneLanding1"></script>
   <script src="js/pingdort-flocks.js?v=20261129wingRange1"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -3012,7 +3012,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups2" data-classic-group="render"></script>
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261127rootAnatomyRevert16"></script>
-  <script src="game.js?v=20261129bedrollPlacement2"></script>
+  <script src="game.js?v=20261130hb402b41"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

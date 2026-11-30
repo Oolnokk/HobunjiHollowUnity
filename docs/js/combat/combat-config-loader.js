@@ -120,7 +120,7 @@
     ['js/hud-x-control-polish.js?v=20260915a', () => Number(window.HudXControlPolish?.version) >= 1],
     ['js/favor-popup-points-bridge.js?v=20261024h4181e78', () => Number(window.FavorPopupPointsBridge?.version) >= 2],
     ['js/sleep-passage-action-bridge.js?v=20261126bedNpcOnly1', () => Number(window.HobunjiSleepPassageActionBridge?.version) >= 4],
-    ['js/day-progress-review.js?v=20261017h455b5d7', () => Number(window.DayProgressReview?.version) >= 1],
+    ['js/day-progress-review.js?v=20261130hc5b4c94', () => Number(window.DayProgressReview?.version) >= 1],
     ['js/day-progress-review-relationship-ui.js?v=20261016h4aa30ec', () => Number(window.DayProgressReviewRelationshipUi?.version) >= 1],
     ['js/menu-tab-icon-only.js?v=20261111worldProgress2', () => Number(window.HobunjiMenuTabIcons?.version) >= 1],
     ['js/npc-social-seating-bridge.js?v=20261021h5c4cd26', () => !!window.HobunjiNpcSocialSeating],
@@ -136,12 +136,12 @@
     ['js/drunk-prone-composition-bridge.js?v=20261119h8e395a6', () => !!window.HobunjiDrunkProneCompositionBridge],
     ['js/prone-motion-exclusivity.js?v=20261105perchAudit3', () => !!window.HobunjiProneMotionExclusivity],
     ['js/footing-damage-recovery-bridge.js?v=20261126planarRebase1', () => !!window.HobunjiFootingDamageRecovery],
-    ['js/combat/combat-grehlr-burrow.js?v=20261128compositorMaterials1', () => !!window.HobunjiGrehlrBurrow],
+    ['js/combat/combat-grehlr-burrow.js?v=20261130h9c39292', () => !!window.HobunjiGrehlrBurrow],
     ['js/combat/combat-grehlr-stink.js?v=20261117hypedCreature6', () => !!window.HobunjiGrehlrStink],
     ['js/combat/combat-corroded-health.js?v=20261026renthealth1', () => !!window.HobunjiCorrodedHealth],
     ['js/combat/enemy-combat-health-recovery.js?v=20260924combatheal2', () => Number(window.CombatHealthRecoveryPolicy?.version || window.EnemyCombatHealthRecoveryPolicy?.version) >= 2],
     ['js/combat/combat-death-mark.js?v=20261119h95d93c3', () => !!window.HobunjiDeathMark],
-    ['js/combat/combat-drenkirra-pellet.js?v=20261123companionAudit4', () => !!window.HobunjiDrenkirraPellet],
+    ['js/combat/combat-drenkirra-pellet.js?v=20261130h3ef3597', () => !!window.HobunjiDrenkirraPellet],
     ['js/combat/combat-grehlr-drenkirra-followup.js?v=20260826drenkirra1', () => !!window.HobunjiGrehlrDrenkirraFollowup],
     // Den locale runtime is an ordinary sibling module, not a script injected
     // from inside Puktuk registration. Keeping one parser-owned loader prevents

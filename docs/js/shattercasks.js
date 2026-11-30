@@ -2261,19 +2261,31 @@
       else window.ZoneRegrowth?.refreshZoneGroundVisuals?.(mapId);
     }
   }
+  // Everyone a blast can hurt among the players: the local avatar and every co-op guest (ActorRegistry), or just
+  // deps.player where the registry is not loaded. A guest in the radius takes the blast like the host does.
+  function blastPlayers(d) {
+    const registered=window.ActorRegistry?.getPlayers?.();
+    return registered&&registered.length?registered:(d?.player?[d.player]:[]);
+  }
+  const isBlastPlayer=(d,actor)=>actor===d?.player||!!window.ActorRegistry?.isPlayer?.(actor);
+  // The victim is hurt through DamageAuthority (a guest through the remote-player route, never the local damagePlayer).
+  function hurtBlastPlayer(d,actor,damage,x,y,knockback,opts) {
+    if(window.DamageAuthority?.hit&&window.ActorRegistry?.isPlayer?.(actor))return window.DamageAuthority.hit(actor,damage,x,y,knockback,opts);
+    return d?.damagePlayer?.(damage,x,y,knockback,opts);
+  }
   function applyBlast(mapId,x,z,options={}) {
     const radius=Math.max(.1,Number(options.radius)||RADIUS);
     window.WorldEvents?.emit('blast',{scope:String(mapId),x,z,y:Number.isFinite(Number(options.y))?Number(options.y):undefined,radius,tag:options.tag||'blunt',sourceId:options.sourceId||null}); // Every explosion passes here, so subscribers (cracked props, mechanisms) see them all.
     const blastDamage=Math.max(0,Number(options.damage??DAMAGE)||0);
     const minimumDamage=Math.max(0,Number(options.minimumDamage??8)||0);
     const knockback=Math.max(0,Number(options.knockbackPxS??220)||0);
-    const d=deps(),t=tileSize(),players=d?.player,targets=[];
-    if(players)targets.push(players);
+    const d=deps(),t=tileSize(),targets=[];
+    for(const player of blastPlayers(d))targets.push(player);
     for(const actor of d?.hostileObjects||[])targets.push(actor);
     for(const actor of d?.npcWalkers||[])targets.push(actor);
     const seen=new Set();
     for(const actor of targets) {
-      if(!actor||actor===options.excludeActor||seen.has(actor)||actor.health<=0||actor.areaId && actor.areaId!==mapId||actor.area&&actor.area!==mapId)continue;
+      if(!actor||actor===options.excludeActor||seen.has(actor)||actor.health<=0||actor.areaId && actor.areaId!==mapId||actor.area&&actor.area!==mapId||window.ActorRegistry?.isElsewhere?.(actor,mapId))continue;
       seen.add(actor);
       const ax=Number(actor.x)/t, az=Number(actor.y)/t;
       if(!Number.isFinite(ax)||!Number.isFinite(az))continue;
@@ -2283,7 +2295,7 @@
       const effects=options.afflictionBonuses||{bleedingHealth:.24,bruisedHealth:.18,woundedStamina:.22,shatteredStamina:.20};
       const reason=String(options.reason||'Shattercask blast');
       const opts={tag:options.tag||'blunt',environmental:true,killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)}; // Attribution is reward-only; blast combat modifiers stay environmental.
-      if(actor===players)d?.damagePlayer?.(damage,x*t,z*t,knockback,opts);
+      if(isBlastPlayer(d,actor))hurtBlastPlayer(d,actor,damage,x*t,z*t,knockback,opts);
       else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
       if(Number(options.burningHealth)>0){
@@ -2319,17 +2331,17 @@
   }
 
   function applyFruitBlast(mapId,x,z) {
-    const d=deps(),tile=tileSize(),player=d?.player;
-    const targets=[player,...(d?.hostileObjects||[]),...(d?.npcWalkers||[])];
+    const d=deps(),tile=tileSize();
+    const targets=[...blastPlayers(d),...(d?.hostileObjects||[]),...(d?.npcWalkers||[])];
     const seen=new Set();
     for(const actor of targets) {
-      if(!actor||seen.has(actor)||actor.health<=0||(actor.areaId&&actor.areaId!==mapId)||(actor.area&&actor.area!==mapId))continue;
+      if(!actor||seen.has(actor)||actor.health<=0||(actor.areaId&&actor.areaId!==mapId)||(actor.area&&actor.area!==mapId)||window.ActorRegistry?.isElsewhere?.(actor,mapId))continue;
       seen.add(actor);
       const dist=Math.hypot(Number(actor.x)/tile-x,Number(actor.y)/tile-z);
       if(!Number.isFinite(dist)||dist>FRUIT_RADIUS)continue;
       const damage=Math.max(2,FRUIT_DAMAGE*(1-.65*dist/FRUIT_RADIUS));
       const opts={tag:'blunt',environmental:true,reason:'Soursap Fruit impact'};
-      if(actor===player)d?.damagePlayer?.(damage,x*tile,z*tile,125,opts);
+      if(isBlastPlayer(d,actor))hurtBlastPlayer(d,actor,damage,x*tile,z*tile,125,opts);
       else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*tile,z*tile,125,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
       window.ResourceSystem?.spendFooting?.(actor,Math.max(5,15*(1-dist/FRUIT_RADIUS)),'Soursap impact');

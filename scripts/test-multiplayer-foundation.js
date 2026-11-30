@@ -66,6 +66,21 @@ assert.deepEqual(Array.from(reg.playersInArea('cave')), [guest]);
   reg.unregisterPlayer(nowhere);
 }
 
+// isElsewhere: attacks skip a registered player known to be on another map; everything uncertain counts as "here".
+{
+  assert.equal(reg.isElsewhere(guest, 'town'), true, 'a guest in the cave is elsewhere from a town attacker');
+  assert.equal(reg.isElsewhere(guest, 'cave'), false, 'and not from a cave attacker');
+  assert.equal(reg.isElsewhere(local, 'town'), false, 'the local avatar resolves to the live area: single player never trips it');
+  assert.equal(reg.isElsewhere(local, 'cave'), true, 'while a creature in another zone is not near the local avatar');
+  assert.equal(reg.isElsewhere(guest, null), false, 'no attacker area: stay conservative');
+  assert.equal(reg.isElsewhere({ x: 0, y: 0, areaId: 'mine' }, 'town'), false, 'an unregistered entity (creature, NPC) is never "elsewhere"');
+  assert.equal(reg.isElsewhere(null, 'town'), false);
+  const unknownArea = { x: 0, y: 0, health: 1 };
+  reg.registerPlayer(unknownArea, { playerId: 'unknown-area' });
+  assert.equal(reg.isElsewhere(unknownArea, 'town'), false, 'a player with no known area is treated as here');
+  reg.unregisterPlayer(unknownArea);
+}
+
 // Ownership: companion master / projectile owner resolve to a player.
 assert.equal(reg.ownerPlayerOf({ master: guest }), guest);
 assert.equal(reg.ownerPlayerOf({ owner: local }), local);
@@ -90,6 +105,17 @@ const opts = { attacker: wolf, tag: 'sharp' };
 assert.equal(dmg.hit(local, 7, 1, 2, 30, opts), 'L');
 assert.deepEqual(calls.pop(), ['local', 7, 1, 2, 30, opts]);
 
+{ // game.js late-binds the local route to the live Combat.deps.damagePlayer: wrappers (dodge feedback, trinket knockback,
+  // back-burden) are installed on that dep AFTER init, so every hit on the local avatar must call the route fresh.
+  let live = () => 'bare';
+  const holder = { fn: (...x) => live(...x) };
+  dmg.init({ damageLocalPlayer: (...x) => holder.fn(...x) });
+  assert.equal(dmg.hit(local, 1, 0, 0, 0, opts), 'bare');
+  const bare = live;
+  live = (...x) => 'wrapped:' + bare(...x); // a wrapper installed later
+  assert.equal(dmg.hit(local, 1, 0, 0, 0, opts), 'wrapped:bare', 'a hit on the local player reaches a wrapper installed after init');
+  dmg.init({ damageLocalPlayer: (...a) => { calls.push(['local', ...a]); return 'L'; } }); // restore the spy for the checks below
+}
 assert.equal(dmg.hit(guest, 9, 1, 2, 30, opts), undefined, 'no remote handler: unhandled');
 assert.equal(calls.length, 0, 'a hit on a remote player must never damage the local player');
 assert.equal(dmg.getRecent().pop().outcome, 'unhandled');

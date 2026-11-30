@@ -6,9 +6,6 @@
   const STORAGE_VERSION = 1; // Used to invalidate incompatible persisted daily-ledger shapes cleanly.
   const STORAGE_PREFIX = 'hobunji_day_progress_review_v1'; // Used to keep one resumable ledger per world.
   const CIVIL_MIDNIGHT_HOUR = 24; // Continuous review-clock midnight; public CalendarSystem.getHour intentionally wraps this same instant to 0.
-  const NATURAL_WRITE_MAX = 0.02; // Mirrors CalendarSystem's natural-frame write discriminator so explicit time skips remain untouched.
-  const PASSAGE_FIRST_TICK_MS = 1000; // Mirrors CalendarSystem's private first sleep/wait tick so this review-aware confirm preserves pacing.
-  const PASSAGE_TICK_DECAY = 0.8; // Mirrors CalendarSystem's private 20% per-hour acceleration for sleep/wait.
   const PLAYER_ACTION_LOCK_ID = 'player'; // Used to suppress movement/tools/actions while the midnight review owns the screen.
   const REVIEW_STYLE_ID = 'hobunji-day-progress-review-style'; // Used to make injected review styles idempotent.
   const REVIEW_ROOT_ID = 'hobunjiDayProgressReview'; // Used to reuse one full-screen modal across every midnight.
@@ -17,13 +14,12 @@
   const CHANGE_SUMMARY = 'Day review now advances individual cave deadlines at civil midnight and reports named caves that will collapse, have collapsed, or are awaiting wilderness exit.'; // Exposed in debug output as the latest change summary.
 
   let calendarApi = null; // Captured CalendarSystem namespace used by civil-time checks and formatting.
-  let calendarDeps = null; // Captured CalendarSystem.init dependencies used by the review-aware sleep/wait passage runner.
+  let calendarDeps = null; // Captured CalendarSystem.init dependencies (live calendar object, hour constants) used by the day-key and represented-hour helpers.
   let activeReviewPromise = null; // Shared promise returned to every caller while one midnight review is already open.
   let activeReviewResolve = null; // Resolver used by the Continue button to release the paused clock/passage.
   let activeReviewLock = null; // CharacterActionLocks handle held while the review modal is visible.
   let activeReviewMarksDay = true; // Controls whether closing the current modal consumes the real midnight review for this civil day.
   let activeReviewPreviousReviewedDayKey = null; // Preserves the real reviewed-day marker while a debug-only preview is open.
-  let calendarNaturalWriteScale = 1; // Cached CalendarSystem natural clock multiplier used by the per-frame midnight gate without rebuilding a debug snapshot.
   let revealGeneration = 0; // Incremented to invalidate an older staged reveal when a review closes or is fast-forwarded.
   let fastForwardReveal = false; // Set by a tap during the reveal so all remaining rows appear immediately.
   let persistTimer = 0; // Debounces high-frequency Rapport changes before writing the ledger to localStorage.
@@ -397,16 +393,6 @@
     });
   }
 
-  function naturalClockScale() {
-    return calendarNaturalWriteScale > 0 ? calendarNaturalWriteScale : 1;
-  }
-
-  function passageOwnsClock() {
-    const backdropOpen = !!document.querySelector?.('.time-passage-backdrop.open'); // Existing CalendarSystem passage modal is the authoritative selector/transition ownership signal.
-    const iris = document.querySelector?.('.time-iris-overlay'); // Existing sleep/wait iris checked for its active inline display state.
-    return backdropOpen || iris?.style?.display === 'block';
-  }
-
   function crossesCivilMidnight(fromHour, toHour) {
     const from = finiteNumber(fromHour, NaN); // Starting continuous represented hour used by both natural and sleep/wait crossing checks.
     const to = finiteNumber(toHour, NaN); // Proposed continuous represented hour used by both natural and sleep/wait crossing checks.
@@ -420,207 +406,30 @@
     return state.reviewedDayKey !== dayKey;
   }
 
-  function installNaturalMidnightGate(calendar) {
-    if (!calendar || calendar.__dayProgressReviewTimeGate) return false;
-    const descriptor = Object.getOwnPropertyDescriptor(calendar, 'time01'); // CalendarSystem's existing configurable natural-rate accessor wrapped below.
-    if (!descriptor?.get || !descriptor?.set || descriptor.configurable === false) {
-      log('calendar time01 accessor unavailable; natural-midnight review gate was not installed', 'warn');
-      return false;
-    }
-
-    Object.defineProperty(calendar, 'time01', {
-      configurable: true,
-      enumerable: descriptor.enumerable !== false,
-      get() { return descriptor.get.call(calendar); },
-      set(nextValue) {
-        const before = finiteNumber(descriptor.get.call(calendar), 0); // Current backing value before CalendarSystem applies its own scaling.
-        const numeric = Number(nextValue); // Proposed write used to recognize normal frame drift without blocking explicit passage jumps.
-        if (!Number.isFinite(numeric)) return descriptor.set.call(calendar, nextValue);
-        const delta = numeric - before; // Raw frame delta compared with CalendarSystem's same natural-write threshold.
-        const isNaturalFrameWrite = window.__hobunjiGameStarted === true && delta > 0 && delta <= NATURAL_WRITE_MAX;
-        if (!isNaturalFrameWrite) return descriptor.set.call(calendar, nextValue);
-        // passageOwnsClock() runs two document-wide selector queries, and this
-        // setter fires on every frame of natural clock drift. Its answer only
-        // changes the outcome when a review is pinning the clock or this write
-        // would cross midnight, so it is consulted only in those two cases.
-        if (activeReviewPromise) {
-          if (passageOwnsClock()) return descriptor.set.call(calendar, nextValue);
-          return; // Natural clock remains pinned immediately before midnight until Continue resolves the review.
-        }
-
-        const scaledNext = before + delta * naturalClockScale(); // Exact value CalendarSystem's underlying setter would accept for this frame.
-        const fromHour = representedHour(before); // Continuous start hour used because public CalendarSystem.getHour wraps midnight to 0.
-        const toHour = representedHour(scaledNext); // Continuous scaled destination used to detect the actual 24:00 crossing.
-        if (crossesCivilMidnight(fromHour, toHour) && passageOwnsClock()) return descriptor.set.call(calendar, nextValue);
-        if (shouldPauseNaturalMidnight(fromHour, toHour)) {
-          requestMidnightReview({ source: 'natural', day: calendarDeps?.calendar?.day, time01: before });
-          return;
-        }
-        descriptor.set.call(calendar, nextValue);
-      },
-    });
-
-    Object.defineProperty(calendar, '__dayProgressReviewTimeGate', { configurable: true, value: true });
-    log('natural midnight clock gate installed');
-    return true;
-  }
-
-  function activeClockHours() {
-    return finiteNumber(calendarDeps?.NIGHT_HOUR, 30) - finiteNumber(calendarDeps?.MORNING_HOUR, 6);
-  }
-
   function delayMs(ms) {
     return new Promise(resolve => setTimeout(resolve, Math.max(0, finiteNumber(ms, 0))));
   }
 
-  function renderPassageTick(kind, remainingHours) {
-    const title = document.getElementById('timePassageTitle'); // Existing passage heading updated to preserve CalendarSystem's current progress presentation.
-    const live = document.getElementById('timePassageLive'); // Existing live date/time line updated after each review-aware hour.
-    const hours = document.getElementById('timePassageHours'); // Existing remaining-hour count updated after each review-aware hour.
-    if (title) title.textContent = `${kind === 'sleep' ? 'Sleeping' : 'Waiting'}…`;
-    if (live) live.textContent = calendarApi?.formatCalendarDateTimeFull?.(calendarDeps?.calendar?.day, calendarDeps?.calendar?.time01) || '';
-    if (hours) hours.textContent = `${remainingHours} ${remainingHours === 1 ? 'hour' : 'hours'}`;
-  }
-
-  async function advanceOnePassageHour(kind) {
-    const calendar = calendarDeps?.calendar; // Shared calendar state advanced by exactly one represented hour.
-    if (!calendar || !calendarApi?.previewAfterHours) return;
-    const startDay = finiteNumber(calendar.day, 1); // Raw simulation day before this passage hour.
-    const startTime = finiteNumber(calendar.time01, 0); // Normalized clock position before this passage hour.
-    const target = calendarApi.previewAfterHours(1, startDay, startTime); // CalendarSystem's own exact one-hour destination.
-    const fromHour = representedHour(startTime); // Continuous starting hour; player-facing getHour() wraps 24:00 to 0:00.
-    const toHour = target.day === startDay ? representedHour(target.time01) : fromHour; // Same-raw-day target hour; raw rollover at 06:00 is not a civil midnight.
-
-    if (target.day === startDay && crossesCivilMidnight(fromHour, toHour)) {
-      await requestMidnightReview({ source: kind, day: startDay, time01: startTime });
-    }
-
-    if (target.day === startDay) {
-      calendar.time01 = target.time01;
-      return;
-    }
-
-    calendar.time01 = startTime + 1 / activeClockHours();
-    const timeoutAt = performance.now() + 1800; // Same visible-failure bound used by CalendarSystem's private passage runner.
-    while ((finiteNumber(calendar.day, startDay) < target.day || finiteNumber(calendar.time01, 0) >= 1) && performance.now() < timeoutAt) {
-      await new Promise(resolve => setTimeout(resolve, 30)); // Condition-wait for game.js's private day-rollover to finish, not genuine per-frame work.
-    }
-    if (finiteNumber(calendar.day, startDay) < target.day) throw new Error(`day rollover stalled at raw day ${calendar.day}; expected ${target.day}`);
-    calendar.time01 = target.time01;
-  }
-
-  async function advancePassageHours(kind, totalHours) {
-    const hours = Math.max(1, Math.round(finiteNumber(totalHours, 1))); // Selected sleep/wait duration advanced one represented hour at a time.
-    let elapsedHours = 0; // Reports actual committed time when Cancel stops this review-aware loop.
-    let tickDurationMs = PASSAGE_FIRST_TICK_MS; // Current black-screen hold duration shortened after each displayed hour.
-    renderPassageTick(kind, hours);
-    for (let elapsed = 1; elapsed <= hours; elapsed++) {
-      if (calendarApi?.isTimePassageCancelled?.()) break;
-      await delayMs(tickDurationMs);
-      if (calendarApi?.isTimePassageCancelled?.()) break;
-      await advanceOnePassageHour(kind);
-      elapsedHours = elapsed;
-      calendarApi?.recordTimePassageHour?.(elapsed);
-      const remaining = hours - elapsed; // Remaining selected hours displayed after this completed tick.
-      renderPassageTick(kind, remaining);
-      tickDurationMs *= PASSAGE_TICK_DECAY;
-    }
-    return elapsedHours;
-  }
-
-  function restorePlayerAfterSleep() {
-    const player = window.PlayerSocialPoses?.getPlayerEntity?.(); // Existing player-runtime boundary used by CalendarSystem's own sleep restoration.
-    if (!player) return;
-    if (Number.isFinite(player.maxHealth)) player.health = player.maxHealth;
-    if (Number.isFinite(player.maxStamina)) player.stamina = player.maxStamina;
-    window.ResourceSystem?.enforceCaps?.(player); // Prevents sleep restoration from exposing regular Stamina while Black Stamina debt is still active.
-  }
-
-  function persistCalendarSnapshot() {
-    const activeWorldId = window.__hobunjiPlayerProfile?.worldId; // Active save-world id whose calendar snapshot is updated after a custom passage run.
-    if (!activeWorldId || !calendarDeps?.calendar) return;
-    try {
-      const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null'); // Existing save metadata preserved except for the active world's calendar fields.
-      const world = (meta?.worlds || []).find(entry => entry.id === activeWorldId); // Active world record receiving the advanced clock state.
-      if (!world) return;
-      const calendar = calendarDeps.calendar; // Current authoritative calendar values serialized below.
-      world.calendar = {
-        day: calendar.day,
-        time01: calendar.time01,
-        weather: calendar.weather,
-        isRaining: calendar.isRaining,
-        rainStrength: calendar.rainStrength,
-        nextRainWindows: calendar.nextRainWindows,
-        lastRainDay: calendar.lastRainDay,
-      };
-      localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
-    } catch (error) {
-      log(`calendar save failed after passage: ${error?.message || error}`, 'warn');
-    }
-  }
-
-  function releaseCalendarPassageFallback() {
-    const locks = window.CharacterActionLocks?.getDebug?.() || []; // Active lock records searched only if the normal Cancel cleanup button is unavailable.
-    for (const lock of locks) if (lock?.owner === 'calendar-time-passage') window.CharacterActionLocks?.release?.(lock.token);
-  }
-
-  function closePassageUiFallback() {
-    document.querySelector?.('.time-passage-backdrop')?.classList?.remove('open', 'transitioning');
-    releaseCalendarPassageFallback();
-  }
-
-  async function runReviewAwarePassage(event) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (!calendarApi || !calendarDeps?.calendar) return;
-    const debug = calendarApi.timeDebugSnapshot?.() || {}; // Existing modal state supplies the selected sleep/wait kind and duration.
-    const kind = debug.modalKind === 'sleep' ? 'sleep' : debug.modalKind === 'wait' ? 'wait' : null; // Active passage kind required before taking over Confirm.
-    if (!kind) return;
-    const slider = document.getElementById('timePassageSlider'); // Existing duration input remains the single source of truth for selected hours.
-    const selectedHours = Math.max(1, Math.round(finiteNumber(slider?.value ?? debug.selectedHours, 1))); // Current selected duration captured before transition begins.
-    const confirm = document.getElementById('timePassageConfirm'); // Existing Confirm button disabled during the review-aware passage run.
-    const cancel = document.getElementById('timePassageCancel'); // Existing Cancel listener reused afterward for private timer/lock cleanup.
-    const backdrop = document.querySelector?.('.time-passage-backdrop'); // Existing passage modal switched into its normal transitioning presentation.
-    if (confirm?.dataset.dayProgressReviewRunning === '1') return;
-    if (calendarApi.beginTimePassageRun?.() === false) return;
-    if (confirm) {
-      confirm.dataset.dayProgressReviewRunning = '1';
-      confirm.disabled = true;
-    }
-    backdrop?.classList?.add('transitioning');
-
-    try {
-      await calendarApi.runScreenTransition?.(async () => {
-        const elapsedHours = await advancePassageHours(kind, selectedHours); // Shared cancellation leaves the clock at the most recent displayed hour.
-        if (kind === 'sleep' && elapsedHours > 0) restorePlayerAfterSleep();
-        persistCalendarSnapshot();
-        window.WeatherFX?.updateRainState?.();
-        window.dispatchEvent?.(new CustomEvent('hobunji-time-passage', {
-          detail: { kind, hours: elapsedHours, cancelled: !!calendarApi.isTimePassageCancelled?.(), day: calendarDeps.calendar.day, time01: calendarDeps.calendar.time01 },
-        }));
-      });
-      log(`${kind} passage ended at ${calendarApi.formatCalendarDateTimeFull?.() || 'current hour'} with midnight review gate`);
-    } catch (error) {
-      log(`${kind} passage failed: ${error?.message || error}`, 'error');
-    } finally {
-      if (confirm) {
-        delete confirm.dataset.dayProgressReviewRunning;
-        confirm.disabled = false;
-      }
-      calendarApi.finishTimePassageRun?.();
-      if (cancel) cancel.click();
-      else closePassageUiFallback();
-    }
-  }
-
-  function installPassageConfirmGate() {
-    const confirm = document.getElementById('timePassageConfirm'); // Existing CalendarSystem button intercepted in capture phase before its private listener.
-    if (!confirm || confirm.dataset.dayProgressReviewGate === '1') return false;
-    confirm.dataset.dayProgressReviewGate = '1';
-    confirm.addEventListener('click', runReviewAwarePassage, true);
-    log('sleep/wait confirm gate installed');
-    return true;
-  }
+  // The review is a hold point on the world clock (CalendarSystem.registerClockGate), not a second
+  // writer of it: the clock owner asks the gate before it moves.
+  //  - natural(ctx): a natural frame that would carry the clock across civil midnight is held (and the
+  //    review opened) until the player continues; while a review is open the clock stays pinned.
+  //  - beforePassageHour(ctx): Sleep/Wait awaits the review before it advances the hour that crosses
+  //    midnight. A step that wraps to the next raw day (06:00) never contains midnight.
+  // Sleep/Wait hands the clock over (natural ticks stand still), so the two never fight over midnight.
+  const clockGate = {
+    id: 'day-progress-review',
+    natural(ctx) {
+      if (activeReviewPromise) return true; // Natural clock remains pinned immediately before midnight until Continue resolves the review.
+      if (!crossesCivilMidnight(ctx.fromHour, ctx.toHour) || !shouldPauseNaturalMidnight(ctx.fromHour, ctx.toHour)) return false;
+      requestMidnightReview({ source: 'natural', day: ctx.day, time01: ctx.fromTime01 });
+      return true;
+    },
+    async beforePassageHour(ctx) {
+      if ((ctx.kind !== 'sleep' && ctx.kind !== 'wait') || ctx.wrapsDay || !crossesCivilMidnight(ctx.fromHour, ctx.toHour)) return;
+      await requestMidnightReview({ source: ctx.kind, day: ctx.day, time01: ctx.fromTime01 });
+    },
+  };
 
   function patchCalendarSystem(api) {
     if (!api || api.__dayProgressReviewPatched || typeof api.init !== 'function') return api;
@@ -629,17 +438,14 @@
       const result = originalInit.call(this, injectedDeps, ...args);
       calendarApi = api;
       calendarDeps = injectedDeps;
-      const reportedScale = finiteNumber(api.timeDebugSnapshot?.()?.naturalClockScale, 1); // Existing CalendarSystem multiplier cached once so the natural setter stays cheap every frame.
-      calendarNaturalWriteScale = reportedScale > 0 ? reportedScale : 1;
       loadState();
       syncLedgerDay();
-      installNaturalMidnightGate(injectedDeps?.calendar);
-      installPassageConfirmGate();
       installDebugButton();
       return result;
     };
     api.__dayProgressReviewPatched = true;
     calendarApi = api;
+    api.registerClockGate?.(clockGate);
     return api;
   }
 
@@ -1059,9 +865,8 @@
       reviewedDayKey: state?.reviewedDayKey || null,
       blocking: !!activeReviewPromise,
       interruptionBlocked: reviewInterruptionBlocked(),
-      latestChange: 'Day review claims controller focus on opening; Cancel stops review-aware waiting at the displayed hour.',
-      naturalGateInstalled: !!calendarDeps?.calendar?.__dayProgressReviewTimeGate,
-      passageGateInstalled: document.getElementById('timePassageConfirm')?.dataset?.dayProgressReviewGate === '1',
+      latestChange: 'The review is now a CalendarSystem clock gate (natural ticks and Sleep/Wait hours), not a second clock writer or passage runner.',
+      clockGateRegistered: !!calendarApi?.getClockDebug?.()?.gates?.includes(clockGate.id),
       ledger: state ? JSON.parse(JSON.stringify(state.ledger)) : null,
     };
   }

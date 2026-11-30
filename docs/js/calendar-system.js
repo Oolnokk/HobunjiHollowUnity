@@ -2,9 +2,13 @@
   'use strict';
 
   // Khymeryyan civil calendar (day/week/month/year derivations + regional
-  // seasons), Calendar tab UI, and player-facing time passage. game.js owns
-  // private world/day rollover hooks; this module owns the civil epoch,
-  // date/time formatting, sleep/wait menu, and natural clock-rate shim.
+  // seasons), Calendar tab UI, player-facing time passage, and THE WORLD CLOCK:
+  // the one place that moves `calendar.day`/`calendar.time01` forward. game.js
+  // registers its hour/day world effects as handlers (registerClockHandlers);
+  // every writer (natural frame tick, Sleep/Wait, dev skips, blackout and other
+  // forced skips) calls advanceClock/tickNatural, and loads/resets/debug jumps
+  // call restoreClock (see the "World clock" section). This module owns the
+  // civil epoch, date/time formatting and the sleep/wait menu.
   //
   // calendar.day remains the world's monotonic gameplay day counter. Game
   // day 1 intentionally stays Waxingheat 1 at the existing time01, but the
@@ -29,15 +33,15 @@
   const GAME_START_MONTH_INDEX = 3; // Used by civilDayOffset() so raw game day 1 remains Waxingheat 1.
   const GAME_START_CIVIL_DAY_OFFSET = GAME_START_MONTH_INDEX * DAYS_PER_MONTH; // Used by every civil year/month derivation.
 
-  // game.js currently advances one represented 6:00→22:00 day in 288 real
-  // seconds. A Stardew-like pace for those 16 represented clock-hours is
-  // about 672 seconds, so natural time writes are scaled to 3/7 of the old
-  // rate. Explicit loads, sleep/wait skips, and rollover subtraction bypass
-  // this shim.
-  const BASE_DAY_LENGTH_SECONDS = 288; // Used only to derive the compatibility scale from game.js's existing private clock constant.
-  const TARGET_DAY_LENGTH_SECONDS = 672; // Used by natural-time scaling and the mobile-visible time debug report.
-  const NATURAL_TIME_WRITE_SCALE = BASE_DAY_LENGTH_SECONDS / TARGET_DAY_LENGTH_SECONDS; // Applied only to tiny positive frame-to-frame time01 writes.
-  const MAX_NATURAL_TIME_WRITE = 0.02; // Used by the time01 setter to distinguish normal frame ticks from explicit jumps.
+  // The represented day is a full 24-hour cycle that rolls over at MORNING_HOUR
+  // (06:00 → 06:00; time01 0..1). It used to be reached by three stacked
+  // time01 accessors (game.js 288 s/day x 3/7 here x 2/3 in sky-dome.js); the
+  // product is one constant: 1008 real seconds per represented day at 1x, i.e.
+  // ~42 s per represented hour. There are no accessors any more, so nothing has
+  // to guess whether a write was a "natural frame tick" or an explicit skip.
+  const FULL_DAY_HOURS = 24; // Represented hours per time01 unit (MORNING_HOUR..MORNING_HOUR+24).
+  const TARGET_DAY_LENGTH_SECONDS = 1008; // Real seconds per represented day at normal clock speed; also reported as constants.TARGET_DAY_LENGTH_SECONDS.
+  const CLOCK_EPSILON_MINUTES = 1e-6; // Absorbs float dust so an advance that lands on an hour edge is counted as reaching it exactly once.
   const PLAYER_ACTION_LOCK_ID = 'player'; // Used while the sleep/wait modal or iris transition owns input.
   const BED_SLEEP_TOKEN = '__hobunjiOwnedBedSleepPending'; // Shared bed provenance; retained only by an active menu or queued bed vote.
   const MAX_PASSAGE_HOURS = 16; // Used by the shared duration selector; matches the game's represented 6:00→22:00 clock span.
@@ -55,8 +59,6 @@
   ]; // Used by weather/season display and existing regional simulation callers.
 
   let devTimeSpeed = 1; // Companion-only natural clock multiplier; reload restores the normal player pace.
-  let _rawTimeWrite = false; // Used by setTime01Raw() so explicit time jumps are not slowed by the natural-time accessor.
-  let _timeScaleInstalled = false; // Used by installNaturalTimeScale() to avoid redefining calendar.time01 on repeated init calls.
   let _timePassageUi = null; // Populated by buildTimePassageUi(); reused by both Sleep and seated Wait.
   let _timePassageKind = null; // 'sleep'|'wait'; used by shared modal copy/confirm text and sleep-only resource restoration.
   let _passageRunning = false; // Keeps cancellation from releasing the clock/input lock during the iris transition.
@@ -81,14 +83,16 @@
 
   function init(injectedDeps) {
     deps = injectedDeps;
-    installNaturalTimeScale();
+    // The live clock is the full 24-hour cycle (sky-dome.js used to rewrite NIGHT_HOUR in a
+    // CalendarSystem.init patch). Other modules read NIGHT_HOUR from this same deps object.
+    deps.NIGHT_HOUR = morningHour() + FULL_DAY_HOURS;
     bindMonthNav();
     installTimePassageRuntime();
     registerDevCompanionPanel();
     debugLog('Sleep/Wait tap actions trigger on input release; hold selectors remain press-driven');
     debugLog(`calendar epoch ready: game day 1 = Waxingheat 1, ${FIRST_AOT_YEAR} AoT; Firstrise 1 begins each civil year`);
     debugLog(`Tothal cycle ${tothalCycle()} (monthly) in ${aotYearNumber()} AoT; deterministic y${tothalCycle()} seed`);
-    debugLog(`natural clock target: ${TARGET_DAY_LENGTH_SECONDS}s per represented day (${NATURAL_TIME_WRITE_SCALE.toFixed(3)}x previous clock rate)`);
+    debugLog(`world clock: ${FULL_DAY_HOURS}-hour cycle ${morningHour()}:00→${morningHour()}:00, ${TARGET_DAY_LENGTH_SECONDS}s per represented day at 1x`);
   }
 
   function positiveModulo(value, modulus) {
@@ -109,19 +113,27 @@
     return (day - 1) + GAME_START_CIVIL_DAY_OFFSET;
   }
 
-  function getHour(time01 = deps?.calendar?.time01 ?? 0) {
-    const morningHour = Number.isFinite(Number(deps?.MORNING_HOUR)) ? Number(deps.MORNING_HOUR) : 6; // Parser-time callers use the authored opening-hour fallback until game.js injects live calendar deps.
-    const nightHour = Number.isFinite(Number(deps?.NIGHT_HOUR)) ? Number(deps.NIGHT_HOUR) : 22; // Paired fallback keeps pre-init clock reads deterministic without pretending runtime state exists.
+  function morningHour() {
+    const hour = Number(deps?.MORNING_HOUR);
+    return Number.isFinite(hour) ? hour : 6; // Parser-time callers use the authored opening-hour fallback until game.js injects live calendar deps.
+  }
+
+  // Continuous represented hour: morningHour..morningHour+24 (so 24:00 midnight is 24, not 0).
+  // The midnight Day Review and every "did this step cross midnight" test needs this unwrapped form.
+  function getRepresentedHour(time01 = deps?.calendar?.time01 ?? 0) {
     const normalizedTime = Number.isFinite(Number(time01)) ? Number(time01) : 0; // Invalid/pre-init time reads resolve to the start of the represented day.
-    return morningHour + normalizedTime * (nightHour - morningHour);
+    return morningHour() + normalizedTime * FULL_DAY_HOURS;
+  }
+
+  // Player-facing wall-clock hour, 0..24 (wraps at midnight).
+  function getHour(time01 = deps?.calendar?.time01 ?? 0) {
+    return positiveModulo(getRepresentedHour(time01), 24);
   }
 
   function getAbsoluteGameHour() {
     if (!isInitialized()) return NaN;
     const day = Number(deps.calendar.day), fraction = Number(deps.calendar.time01); // Monotonic 06:00-based absolute hour used by processing deadlines, NPC fatigue, and daily Koma.
-    const morning = Number(deps.MORNING_HOUR), span = Number(deps.NIGHT_HOUR) - morning; // The sky-dome extends the live clock to 24 hours; getHour() alone wraps at midnight.
-    return Number.isFinite(day) && Number.isFinite(fraction) && Number.isFinite(morning) && span > 0
-      ? day * 24 + morning + fraction * span : NaN;
+    return Number.isFinite(day) && Number.isFinite(fraction) ? day * 24 + morningHour() + fraction * FULL_DAY_HOURS : NaN;
   }
 
   // ── Calendar derivations ───────────────────────────────────────────
@@ -269,54 +281,214 @@
     return currentYearStart > day ? currentYearStart : absDayForMonthStart(displayYear + 1, 0);
   }
 
-  // ── Natural clock rate ─────────────────────────────────────────────
-  // game.js owns `calendar.time01 += dt / DAY_LENGTH_SECONDS`; because that
-  // state object is injected here, a narrow accessor can scale only those
-  // tiny frame-to-frame positive writes. Loads happen before
-  // __hobunjiGameStarted, while explicit skips use setTime01Raw().
-  function installNaturalTimeScale() {
-    if (_timeScaleInstalled || !deps?.calendar) return;
-    const calendar = deps.calendar; // Used as the accessor target shared with game.js.
-    let value = Number(calendar.time01) || 0; // Backing value read/written by the accessor below.
-    Object.defineProperty(calendar, 'time01', {
-      configurable: true,
-      enumerable: true,
-      get() { return value; },
-      set(nextValue) {
-        const numeric = Number(nextValue); // Used as the normalized candidate time written by game.js or a loader.
-        if (!Number.isFinite(numeric)) return;
-        const delta = numeric - value; // Used to distinguish natural frame increments from explicit jumps/wrap subtraction.
-        const isNaturalFrameWrite = !_rawTimeWrite
-          && window.__hobunjiGameStarted === true
-          && delta > 0
-          && delta <= MAX_NATURAL_TIME_WRITE;
-        value = isNaturalFrameWrite
-          ? value + delta * naturalClockScale()
-          : numeric;
-      },
-    });
-    _timeScaleInstalled = true;
+  // ── World clock ────────────────────────────────────────────────────
+  // The ONE chronological advancement pipeline. `calendar.day` / `calendar.time01`
+  // are plain data; nothing may write them except this section:
+  //
+  //   tickNatural(dt)        the game loop's frame tick (natural speed, dev speed, paused by Sleep/Wait)
+  //   advanceClock({...})    every explicit progression: Sleep/Wait hours, dev skips, blackout and other
+  //                          forced skips. Walks hour by hour, so
+  //   restoreClock({...})    loading a save, resetting the farm, a debug jump: sets the clock WITHOUT
+  //                          running any boundary effect (it is not time passing).
+  //
+  // Every whole represented hour reached runs the registered `onHour` handlers exactly once and the
+  // 06:00 rollover runs `onDay` exactly once (then that morning's `onHour`), in chronological order,
+  // synchronously, whatever asked for the time - a 5-minute natural frame and a 24-hour blackout take
+  // the same road, so a skip can neither omit nor double a callback. There is no polling and no
+  // "natural vs explicit write" guesswork: callers say which one they are.
+  //
+  // Co-op: the host's clock is the world clock. A guest runs setClockAuthority('guest'), which makes
+  // tickNatural/advanceClock refuse (the guest renders host time delivered through restoreClock), and
+  // every applied change is published to onClockAdvance listeners as a small record the host can broadcast.
+  const clockHandlers = []; // { onHour(info), onDay(info) } registered by the world owner (game.js); run in registration order.
+  const clockGates = []; // { id, natural(ctx), beforePassageHour(ctx) } hold points such as the midnight Day Review.
+  const clockListeners = new Set(); // Observers of applied advances/restores (host broadcast seam, completion events).
+  const naturalGateCtx = { day: 1, fromTime01: 0, toTime01: 0, fromHour: 0, toHour: 0, minutes: 0 }; // Reused every frame: the natural gate check must not allocate.
+  let clockRole = 'host'; // 'host' (also single player) or 'guest'.
+  let clockSeq = 0; // Monotonic id of the latest applied advance/restore.
+  let clockAdvancing = false; // A boundary handler must never advance the clock it is being called for.
+  let lastClockRecord = null; // Latest non-natural record (diagnostics).
+
+  function registerClockHandlers(handlers) {
+    if (!handlers || (typeof handlers.onHour !== 'function' && typeof handlers.onDay !== 'function')) return () => {};
+    clockHandlers.push(handlers);
+    return () => { const i = clockHandlers.indexOf(handlers); if (i >= 0) clockHandlers.splice(i, 1); };
+  }
+
+  // A gate can hold the clock: `natural(ctx)` returning true freezes this frame's natural tick (the
+  // midnight Day Review pins the clock at 24:00 until the player continues); `beforePassageHour(ctx)` may
+  // return a promise that the Sleep/Wait loop awaits before it advances that represented hour.
+  function registerClockGate(gate) {
+    if (!gate || typeof gate !== 'object') return () => {};
+    const existing = gate.id ? clockGates.findIndex(entry => entry.id === gate.id) : -1;
+    if (existing >= 0) clockGates[existing] = gate; else clockGates.push(gate);
+    return () => { const i = clockGates.indexOf(gate); if (i >= 0) clockGates.splice(i, 1); };
+  }
+
+  function onClockAdvance(listener) {
+    if (typeof listener !== 'function') return () => {};
+    clockListeners.add(listener);
+    return () => clockListeners.delete(listener);
+  }
+
+  function setClockAuthority(role) { clockRole = role === 'guest' ? 'guest' : 'host'; return clockRole; }
+  function getClockAuthority() { return clockRole; }
+
+  function emitClockRecord(record) {
+    lastClockRecord = record;
+    for (const listener of clockListeners) {
+      try { listener(record); } catch (error) { debugLog(`clock listener failed: ${error?.message || error}`, 'warn'); }
+    }
+  }
+
+  function clockPoint(day, minuteOfDay) {
+    const time01 = minuteOfDay / (FULL_DAY_HOURS * 60);
+    return { day, time01, hour: getHour(time01) };
+  }
+
+  function runClockHandlers(kind, info) {
+    let errors = 0;
+    for (const handlers of clockHandlers.slice()) {
+      const fn = handlers[kind];
+      if (typeof fn !== 'function') continue;
+      try { fn(info); } catch (error) { errors++; console.error(`[time] ${kind} handler failed`, error); }
+    }
+    return errors;
+  }
+
+  // Moves the clock forward `requestedMinutes` represented minutes, stopping at every whole-hour edge to
+  // run its callbacks. The write position is tracked in minutes-since-morning so edges are exact integers.
+  function stepClock(requestedMinutes, source) {
+    const calendar = deps.calendar;
+    const span = FULL_DAY_HOURS * 60;
+    let day = Math.max(1, Math.floor(Number(calendar.day)) || 1);
+    let minute = Math.min(span, Math.max(0, (Number(calendar.time01) || 0) * span));
+    const nearestEdge = Math.round(minute / 60) * 60;
+    if (Math.abs(minute - nearestEdge) <= CLOCK_EPSILON_MINUTES) minute = nearestEdge; // Starting on an edge is not crossing it.
+    if (minute >= span) { minute = 0; day += 1; } // Defensive: a clock saved exactly on the rollover resumes in the morning.
+    const record = {
+      seq: 0, source, kind: 'advance', applied: true, requestedMinutes, actualMinutes: 0,
+      from: clockPoint(day, minute), to: null, hourBoundaries: 0, dayBoundaries: 0, boundaryHours: [], errors: 0,
+    };
+    let left = requestedMinutes;
+    clockAdvancing = true;
+    try {
+      while (left > CLOCK_EPSILON_MINUTES) {
+        const edge = (Math.floor(minute / 60) + 1) * 60; // First whole represented hour strictly after `minute` (the day end is one).
+        const step = Math.min(left, edge - minute);
+        minute += step;
+        left -= step;
+        record.actualMinutes += step;
+        const reached = edge - minute <= CLOCK_EPSILON_MINUTES;
+        if (reached) minute = edge;
+        calendar.day = day;
+        calendar.time01 = minute / span;
+        if (!reached) continue;
+        const hour = positiveModulo(morningHour() + Math.round(edge / 60), 24); // The wall-clock hour just entered, from the exact integer edge (never from a float time01).
+        if (minute >= span) { // The 06:00 rollover: new day first, then that morning's hour.
+          day += 1; minute = 0; calendar.day = day; calendar.time01 = 0;
+          record.dayBoundaries++;
+          record.errors += runClockHandlers('onDay', { source, day, time01: 0, hour });
+        }
+        record.hourBoundaries++;
+        if (source !== 'natural') record.boundaryHours.push(hour);
+        record.errors += runClockHandlers('onHour', { source, day, time01: calendar.time01, hour, isMorning: hour === morningHour() });
+      }
+    } finally { clockAdvancing = false; }
+    record.to = clockPoint(day, minute);
+    record.seq = ++clockSeq;
+    return record;
+  }
+
+  // Explicit progression. `request`: { hours | minutes, source }. Returns the applied record (actualMinutes is
+  // what really elapsed), or { applied: false, reason } when refused (guest, bad input, re-entrant call).
+  function advanceClock(request = {}) {
+    const source = String(request.source || 'explicit');
+    if (!deps?.calendar) return { applied: false, reason: 'uninitialized', source };
+    const requestedMinutes = request.minutes != null ? Number(request.minutes) : Number(request.hours) * 60;
+    if (!Number.isFinite(requestedMinutes) || requestedMinutes < 0 || requestedMinutes > FULL_DAY_HOURS * 60 * 400) return { applied: false, reason: 'invalid', source, requestedMinutes };
+    if (clockRole === 'guest' && request.authoritative !== true) return { applied: false, reason: 'guest', source, requestedMinutes };
+    if (clockAdvancing) return { applied: false, reason: 'reentrant', source, requestedMinutes };
+    const record = stepClock(requestedMinutes, source);
+    emitClockRecord(record);
+    return record;
+  }
+
+  // The game loop's frame tick. Returns the record only when a boundary was crossed (most frames cross none
+  // and allocate nothing), `null` otherwise.
+  function tickNatural(dtSeconds) {
+    if (!deps?.calendar || clockRole !== 'host' || clockAdvancing || window.__hobunjiGameStarted !== true) return null;
+    const dt = Number(dtSeconds);
+    if (!(dt > 0)) return null;
+    const scale = naturalClockScale();
+    if (!(scale > 0)) return null; // Sleep/Wait owns the clock, or the dev companion paused it.
+    const span = FULL_DAY_HOURS * 60;
+    const minutes = dt * scale * span / TARGET_DAY_LENGTH_SECONDS;
+    const calendar = deps.calendar;
+    const fromTime01 = Number(calendar.time01) || 0;
+    if (clockGates.length) {
+      const ctx = naturalGateCtx;
+      ctx.day = calendar.day; ctx.fromTime01 = fromTime01; ctx.toTime01 = fromTime01 + minutes / span;
+      ctx.fromHour = getRepresentedHour(fromTime01); ctx.toHour = getRepresentedHour(ctx.toTime01); ctx.minutes = minutes;
+      for (let i = 0; i < clockGates.length; i++) {
+        let held = false;
+        try { held = clockGates[i].natural?.(ctx) === true; } catch (error) { debugLog(`clock gate ${clockGates[i].id || i} failed: ${error?.message || error}`, 'warn'); }
+        if (held) return null; // Frame dropped on purpose: the clock stays pinned while the gate holds it.
+      }
+    }
+    const minute = fromTime01 * span;
+    const edge = (Math.floor(minute / 60) + 1) * 60;
+    if (minute + minutes < edge - CLOCK_EPSILON_MINUTES) { calendar.time01 = (minute + minutes) / span; return null; } // Fast path: no boundary this frame.
+    const record = stepClock(minutes, 'natural');
+    emitClockRecord(record);
+    return record;
+  }
+
+  // Sets the clock to a saved/known value WITHOUT running boundary effects: loading a world, resetting the
+  // farm, host time sync on a guest, debug jumps. This is not time passing, so nothing is "caught up".
+  function restoreClock(snapshot = {}) {
+    if (!deps?.calendar) return { applied: false, reason: 'uninitialized' };
+    const day = Number(snapshot.day), time01 = Number(snapshot.time01);
+    if (!Number.isFinite(day) && !Number.isFinite(time01)) return { applied: false, reason: 'invalid' };
+    const calendar = deps.calendar;
+    const from = clockPoint(calendar.day, (Number(calendar.time01) || 0) * FULL_DAY_HOURS * 60);
+    let nextDay = Number.isFinite(day) ? Math.max(1, Math.round(day)) : calendar.day;
+    let nextTime = Number.isFinite(time01) ? Math.max(0, time01) : calendar.time01;
+    if (nextTime >= 1) { nextDay += Math.floor(nextTime); nextTime -= Math.floor(nextTime); } // A saved "1.0" is the next morning, not an out-of-range clock.
+    calendar.day = nextDay;
+    calendar.time01 = nextTime;
+    const record = {
+      seq: ++clockSeq, source: String(snapshot.source || 'restore'), kind: 'restore', applied: true, requestedMinutes: 0, actualMinutes: 0,
+      from, to: clockPoint(nextDay, nextTime * FULL_DAY_HOURS * 60), hourBoundaries: 0, dayBoundaries: 0, boundaryHours: [], errors: 0,
+    };
+    emitClockRecord(record);
+    return record;
+  }
+
+  // Sleep/Wait (the modal or its iris transition) owns the clock: the natural tick stands still while it runs.
+  function passageOwnsClock() {
+    return !!_timePassageKind && !!_timePassageUi
+      && (_timePassageUi.backdrop.classList.contains('open') || _timePassageUi.iris.style.display === 'block');
   }
 
   function naturalClockScale() {
-    const passageOwnsClock = !!_timePassageKind && !!_timePassageUi
-      && (_timePassageUi.backdrop.classList.contains('open') || _timePassageUi.iris.style.display === 'block'); // Shared by natural calendar writes and clock-driven simulation rates.
-    return passageOwnsClock ? 0 : NATURAL_TIME_WRITE_SCALE * devTimeSpeed;
+    return passageOwnsClock() ? 0 : devTimeSpeed; // Also the rate consumed by clock-driven simulation (water).
   }
 
   function getNaturalGameHoursPerSecond() {
-    return (getHour(1) - getHour(0)) / BASE_DAY_LENGTH_SECONDS * naturalClockScale();
-  }
-
-  function setTime01Raw(value) {
-    if (!deps?.calendar || !Number.isFinite(Number(value))) return;
-    _rawTimeWrite = true;
-    try { deps.calendar.time01 = Number(value); }
-    finally { _rawTimeWrite = false; }
+    return FULL_DAY_HOURS / TARGET_DAY_LENGTH_SECONDS * naturalClockScale();
   }
 
   function activeClockHours() {
-    return deps.NIGHT_HOUR - deps.MORNING_HOUR;
+    return FULL_DAY_HOURS;
+  }
+
+  function getClockDebug() {
+    return {
+      role: clockRole, seq: clockSeq, advancing: clockAdvancing, fullDayHours: FULL_DAY_HOURS,
+      targetDayLengthSeconds: TARGET_DAY_LENGTH_SECONDS, naturalScale: naturalClockScale(), handlers: clockHandlers.length,
+      gates: clockGates.map(gate => gate.id || '(anonymous)'), listeners: clockListeners.size, last: lastClockRecord,
+    };
   }
 
   function previewAfterHours(hours, day = deps?.calendar?.day ?? 1, time01 = deps?.calendar?.time01 ?? 0) {
@@ -660,12 +832,13 @@
     _passagePreviewTimer = 0;
     try {
       await runIrisTransition(async () => {
-        await advanceBySelectedHours(hours, remaining => renderTimePassageTick(remaining));
+        const from = { day: deps.calendar.day, time01: deps.calendar.time01 }; // Reported so completion consumers see where the passage began.
+        await advanceBySelectedHours(kind, hours, remaining => renderTimePassageTick(remaining));
         if (kind === 'sleep' && _passageElapsedHours > 0) restorePlayerAfterSleep();
         persistCalendarSnapshot();
         window.WeatherFX?.updateRainState?.();
         window.dispatchEvent(new CustomEvent('hobunji-time-passage', {
-          detail: { kind, hours: _passageElapsedHours, cancelled: _passageCancelled, day: deps.calendar.day, time01: deps.calendar.time01 },
+          detail: { kind, hours: _passageElapsedHours, requestedHours: hours, cancelled: _passageCancelled, from, day: deps.calendar.day, time01: deps.calendar.time01 },
         }));
       });
       debugLog(`${kind} advanced ${_passageElapsedHours}h -> ${formatCalendarDateTimeFull()}`);
@@ -681,7 +854,7 @@
     }
   }
 
-  async function advanceBySelectedHours(hours, onHourTick) {
+  async function advanceBySelectedHours(kind, hours, onHourTick) {
     const totalHours = Math.max(1, Math.min(MAX_PASSAGE_HOURS, Math.round(Number(hours) || 1))); // Used to keep the fully-black progress loop bounded to the selector's legal duration.
     let tickDurationMs = TIME_PASSAGE_FIRST_TICK_MS; // Current visual hold duration; multiplied by 0.8 after every displayed hour.
     onHourTick?.(totalHours); // Shows the starting time and complete remaining count for the full first one-second tick.
@@ -689,7 +862,9 @@
       if (_passageCancelled) break;
       await delayMs(tickDurationMs);
       if (_passageCancelled) break;
-      await advanceOnePassageHour();
+      await runPassageGates(kind, elapsed); // E.g. the midnight Day Review holds the clock at 24:00 until the player continues.
+      const record = advanceClock({ hours: 1, source: kind }); // One represented hour through the shared pipeline: hour/day effects run exactly once.
+      if (!record.applied) throw new Error(`time passage refused: ${record.reason}`);
       _passageElapsedHours = elapsed;
       const remainingHours = totalHours - elapsed; // Used as the direct countdown value instead of an elapsed/total fraction.
       onHourTick?.(remainingHours);
@@ -697,31 +872,25 @@
     }
   }
 
-  async function advanceOnePassageHour() {
-    const target = previewAfterHours(1); // Exact next-hour state used after any private game.js day rollover completes.
-    if (target.day === deps.calendar.day) {
-      setTime01Raw(target.time01);
-      return;
+  // Awaits every gate that wants to act before the next passage hour is advanced. The gate sees the
+  // represented-hour span of that step; a step that wraps to the next raw day never contains midnight.
+  async function runPassageGates(kind, hourIndex) {
+    if (!clockGates.length) return;
+    const target = previewAfterHours(1);
+    const fromTime01 = deps.calendar.time01;
+    const ctx = {
+      kind, source: kind, hourIndex, day: deps.calendar.day, fromTime01, toTime01: target.time01, target,
+      fromHour: getRepresentedHour(fromTime01), toHour: getRepresentedHour(target.time01), wrapsDay: target.day !== deps.calendar.day,
+    };
+    for (const gate of clockGates.slice()) {
+      if (typeof gate.beforePassageHour !== 'function') continue;
+      try { await gate.beforePassageHour(ctx); } catch (error) { debugLog(`clock gate ${gate.id || '?'} failed: ${error?.message || error}`, 'warn'); }
     }
-
-    // Let game.js perform its private advanceDay() work at the exact hour that
-    // crosses the represented 22:00→next-day-06:00 boundary. This keeps crop,
-    // weather, Tothal, livestock, respawn, and procedural daily systems in
-    // step with the visible Skyrim-style hourly count.
-    setTime01Raw(deps.calendar.time01 + 1 / activeClockHours());
-    const timeoutAt = performance.now() + 1800; // Used to fail visibly instead of holding complete black forever if the private rollover loop stops.
-    while ((deps.calendar.day < target.day || deps.calendar.time01 >= 1) && performance.now() < timeoutAt) {
-      await new Promise(resolve => setTimeout(resolve, 30)); // Condition-wait for game.js's private day-rollover to finish, not genuine per-frame work.
-    }
-    if (deps.calendar.day < target.day) {
-      throw new Error(`day rollover stalled at raw day ${deps.calendar.day}; expected ${target.day}`);
-    }
-    setTime01Raw(target.time01); // Removes tiny frame dt accumulated while the masked rollover completed.
   }
 
   // ── Dev Companion: time controls for testing time/weekday/season-gated
-  // content. Same hour-by-hour path as Wait (so crops, schedules, weather and
-  // day rollovers all run), just without the modal's paced countdown.
+  // content. Same pipeline as Wait (so crops, schedules, weather and day
+  // rollovers all run), just without the modal's paced countdown.
   let _devAdvanceBusy = false;
   async function devAdvanceHours(hours) {
     if (_devAdvanceBusy) return { ok: false, error: 'A time skip is already running.' };
@@ -729,11 +898,13 @@
     const total = Math.max(1, Math.min(24 * 7, Math.round(Number(hours) || 1)));
     _devAdvanceBusy = true;
     try {
-      for (let step = 0; step < total; step++) await advanceOnePassageHour();
+      const from = { day: deps.calendar.day, time01: deps.calendar.time01 };
+      const record = advanceClock({ hours: total, source: 'dev' });
+      if (!record.applied) return { ok: false, error: `Time skip refused: ${record.reason}` };
       persistCalendarSnapshot();
       window.WeatherFX?.updateRainState?.();
       window.dispatchEvent(new CustomEvent('hobunji-time-passage', {
-        detail: { kind: 'dev', hours: total, day: deps.calendar.day, time01: deps.calendar.time01 },
+        detail: { kind: 'dev', hours: total, requestedHours: total, cancelled: false, from, day: deps.calendar.day, time01: deps.calendar.time01 },
       }));
       debugLog(`dev companion advanced ${total}h -> ${formatCalendarDateTimeFull()}`);
       return { ok: true, hours: total, now: formatCalendarDateTimeFull() };
@@ -1115,7 +1286,8 @@
         rawDay: null, time01: null, shortDate: null, fullDateTime: null, aotYear: null, tothalCycle: null, civilDayOfYear: null,
         monthNumber: null, monthName: null, dayOfMonth: null, regionalSeason: null, regionalSeasonWeek: null, isFirstriseNewYear: null,
         nextTothalShiftRawDay: null, nextTothalShiftDate: null, nextTothalSeedCycle: null,
-        naturalClockTargetSecondsPerRepresentedDay: TARGET_DAY_LENGTH_SECONDS, naturalClockScale: NATURAL_TIME_WRITE_SCALE, devTimeSpeed,
+        naturalClockTargetSecondsPerRepresentedDay: TARGET_DAY_LENGTH_SECONDS, naturalClockScale: naturalClockScale(), devTimeSpeed,
+        fullDayClock: true, representedHour: getHour(), dayRolloverHour: morningHour(), effectiveDaySeconds: TARGET_DAY_LENGTH_SECONDS,
         modalKind: _timePassageKind, selectedHours: _selectedPassageHours, preview: null, seatedWaitReady: false, sleepTargetReady: false,
         playerRuntimeReady: !!window.PlayerSocialPoses?.getPlayerEntity?.(), worldId: window.__hobunjiPlayerProfile?.worldId || null, initialized: false,
       }; // Diagnostics are polled during parser/startup time; expose "not ready" state instead of dereferencing null deps.
@@ -1140,7 +1312,9 @@
       nextTothalShiftDate: deps ? formatCalendarDateFull(nextShiftDay) : null,
       nextTothalSeedCycle: deps ? tothalCycle(nextShiftDay) : null,
       naturalClockTargetSecondsPerRepresentedDay: TARGET_DAY_LENGTH_SECONDS,
-      naturalClockScale: NATURAL_TIME_WRITE_SCALE, devTimeSpeed,
+      naturalClockScale: naturalClockScale(), devTimeSpeed,
+      fullDayClock: true, representedHour: getHour(), dayRolloverHour: morningHour(), effectiveDaySeconds: TARGET_DAY_LENGTH_SECONDS, // Folded in from sky-dome.js's former snapshot patch: other modules read these.
+      clock: { role: clockRole, seq: clockSeq },
       modalKind: _timePassageKind,
       selectedHours: _selectedPassageHours,
       passageRunning: _passageRunning, passageCancelled: _passageCancelled, elapsedHours: _passageElapsedHours,
@@ -1203,12 +1377,13 @@
     nextCivilYearStartDay,
     previewAfterHours,
     openTimePassage,
-    beginTimePassageRun,
-    finishTimePassageRun,
     isTimePassageActive: () => !!(_timePassageKind || _passageRunning || _devAdvanceBusy || _timePassageUi?.iris.style.display === 'block'), // Actual modal/transition ownership, independent of developer clock speed.
-    isTimePassageCancelled: () => _passageCancelled,
-    recordTimePassageHour: elapsed => { _passageElapsedHours = Math.max(0, Number(elapsed) || 0); }, // Review-aware passage shares this owner's cancellation, clock lock and diagnostics.
     devAdvanceHours,
+    // The world clock (see "World clock" above): the only writers of calendar.day/time01.
+    getRepresentedHour, // Continuous hour (24 = midnight); getHour() wraps to 0..24.
+    advanceClock, tickNatural, restoreClock,
+    registerClockHandlers, registerClockGate, onClockAdvance,
+    setClockAuthority, getClockAuthority, getClockDebug,
     copyTimeDebug,
     timeDebugSnapshot,
     renderCalendarPanel,
@@ -1225,6 +1400,8 @@
       YEAR_LENGTH_DAYS,
       MONTH_NAMES: [...MONTH_NAMES],
       TARGET_DAY_LENGTH_SECONDS,
+      FULL_DAY_CYCLE: true, // The represented day is the full 24 hours (folded in from sky-dome.js's former constants patch).
+      DAY_ROLLOVER_HOUR: 6,
     }),
   };
 })();

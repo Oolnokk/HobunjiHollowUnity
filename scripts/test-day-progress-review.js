@@ -73,13 +73,42 @@ assert.equal(test.crossesCivilMidnight(24, 25), false, 'post-midnight clock move
 assert.equal(test.rapportConversion(37, 0.10), 4, 'Rapport conversion uses the same Math.round behavior as NpcRapport.settle');
 assert.equal(test.rapportConversion(4, 0.10), 0, 'sub-half Favor conversion rounds to zero exactly like the social bridge');
 
-assert(source.includes('const fromHour = representedHour(before)'), 'natural midnight gate derives an unwrapped hour directly from time01');
-assert(source.includes('const fromHour = representedHour(startTime)'), 'sleep/wait midnight gate derives an unwrapped hour directly from time01');
-assert(!source.includes('const fromHour = calendarApi.getHour(startTime)'), 'sleep/wait gate must not use the wrapped public 0-23 display clock');
-assert(source.includes("confirm.addEventListener('click', runReviewAwarePassage, true)"), 'sleep/wait Confirm is intercepted in capture phase before CalendarSystem private listener');
-assert(source.includes("await requestMidnightReview({ source: kind"), 'sleep/wait hourly passage explicitly awaits the midnight review');
-assert(source.includes("requestMidnightReview({ source: 'natural'"), 'natural clock gate opens the same shared midnight review');
-assert(source.includes("if (cancel) cancel.click()"), 'custom sleep/wait path reuses CalendarSystem Cancel cleanup for private timer/lock release');
+// The review is a hold point REGISTERED on the world clock, not a second clock writer / passage runner: no time01 accessor, no
+// capture-phase hijack of the Sleep/Wait Confirm button. Execute the registered gate the way CalendarSystem calls it.
+const gates = [];
+windowStub.CalendarSystem = { init() {}, registerClockGate(gate) { gates.push(gate); return () => {}; } };
+assert.equal(gates.length, 1, 'the module registers exactly one clock gate when CalendarSystem appears');
+const gate = gates[0];
+assert.equal(gate.id, 'day-progress-review');
+let playerBusy = true; // A busy player (menu/dialogue/combat): a natural review waits.
+windowStub.CalendarSystem.init({ calendar: { day: 5, time01: 0.5 }, MORNING_HOUR: 6, NIGHT_HOUR: 30, isReviewBlocked: () => playerBusy });
+const cavePrompts = []; // advanceCaveMidnight runs at the start of every real review request: proof one was requested.
+windowStub.WildlifeSpawn = { advanceCaveMidnight(day) { cavePrompts.push(day); return []; } };
+const frame = (fromHour, toHour) => ({ day: 5, fromTime01: (fromHour - 6) / 24, toTime01: (toHour - 6) / 24, fromHour, toHour, minutes: (toHour - fromHour) * 60 });
+assert.equal(gate.natural(frame(15.6, 15.84)), false, 'an ordinary natural frame is never held');
+assert.equal(gate.natural(frame(23.99, 24.01)), true, 'a natural frame that would cross midnight is held (the clock stays pinned until the review is done)');
+assert.equal(cavePrompts.length, 0, 'a busy player (menu/dialogue/combat) is not interrupted: the clock waits at the boundary and retries');
+playerBusy = false; // The module keeps these deps; later checks in this file expect an idle player.
+const passageStep = (kind, fromHour, toHour, wrapsDay = false) => ({ kind, source: kind, day: 5, fromTime01: (fromHour - 6) / 24, toTime01: (toHour - 6) / 24, fromHour, toHour, wrapsDay });
+let gateChecksDone = false; // The async checks below must really finish: an unresolved await would otherwise exit 0 silently.
+process.on('exit', () => { if (!gateChecksDone) { console.error('day-progress-review clock gate checks did not complete'); process.exitCode = 1; } });
+(async () => {
+  await null; // An async function runs synchronously up to its first await: yield so the rest of this file's synchronous cave checks have finished reassigning WildlifeSpawn.
+  windowStub.WildlifeSpawn = { advanceCaveMidnight(day) { cavePrompts.push(day); return []; }, caveReviewStatuses: () => [] }; // Observe the review request (the synchronous cave checks above use their own WildlifeSpawn).
+  const pending = step => Promise.resolve(gate.beforePassageHour(step)).catch(() => {}); // The presentation layer is absent here; the request itself is what is observable.
+  await pending(passageStep('dev', 23, 24));
+  await pending(passageStep('blackout', 23, 24));
+  assert.equal(cavePrompts.length, 0, 'dev skips and blackouts never open the review');
+  await pending(passageStep('sleep', 21, 22));
+  await pending(passageStep('wait', 29.5, 30.5, true));
+  assert.equal(cavePrompts.length, 0, 'a step that does not contain midnight, or wraps to the next raw day, does not either');
+  const awaited = gate.beforePassageHour(passageStep('sleep', 23, 24)); // The review stays open until the player continues, so this promise is the review itself: do not await it here.
+  assert.equal(cavePrompts.length, 1, 'the Sleep/Wait hour that crosses midnight requests the review before the hour is advanced');
+  assert.equal(typeof awaited.then, 'function', 'and hands CalendarSystem a promise to await');
+  assert.equal(gate.natural(frame(15.6, 15.84)), true, 'while that review is open even an ordinary natural frame is held: the clock stays pinned until Continue');
+  gateChecksDone = true;
+  console.log('day-progress-review clock gate passed');
+})().catch(error => { console.error(error); process.exitCode = 1; });
 
 console.log('day-progress-review regression tests passed');
 
