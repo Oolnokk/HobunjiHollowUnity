@@ -625,7 +625,7 @@
     debugLightAdventuringTorchAtSource:object=>{
       if(window.localStorage?.getItem('hobunjiDevMode')!=='1')return false;
       return torchSources.includes(object) && worldDistanceTo(object)<=CONTROL_RANGE
-        && window.AdventuringTools?.isHoldingTorch?.()===true && window.AdventuringTools.light()===true;
+        && window.AdventuringTools?.isHoldingTorch?.()===true && window.AdventuringTools.light(true)===true; // Match topping up at a real fire source.
     },
     debugIgniteTarget:object=>{
       if(window.localStorage?.getItem('hobunjiDevMode')!=='1')return false;
