@@ -60,9 +60,10 @@ global.DungeonRopeArt={createNetFrustum(w,d,drop,bottomScale){
   return net;
 }};
 global.DynamicSurfaces={
+ registerSurface(x){this.ids.add(x.id);this.surfaces.set(x.id,x);},
  registerBlocker(x){this.ids.add(x.id);this.blockers.set(x.id,x);},
- remove(id){this.ids.delete(id);this.blockers.delete(id);},
- sampleSupport:()=>({y:room.y}),ids:new Set(),blockers:new Map(),
+ remove(id){this.ids.delete(id);this.blockers.delete(id);this.surfaces.delete(id);},
+ sampleSupport:()=>({y:room.y}),ids:new Set(),blockers:new Map(),surfaces:new Map(),
 }; // The real walkable floor and scoped blockers share one placement authority.
 global.DevRandomRuinDungeonChests={create(o){
  const group=new Group();group.position.set(o.x,o.y,o.z);o.parent.add(group);
@@ -78,7 +79,8 @@ require('../docs/js/persistent-ground-fire.js');
 const groundFire=global.PersistentGroundFire; // Run the production height query and patch deduplication.
 const fireActors=[12,17,22].map(shaftSupportY=>({x:0,y:0,health:10,shaftSupportY})); // Three actors stand at the same test tile on distinct floors.
 const burned=[]; // Check that adding overlapping patches does not multiply damage across floors.
-global.DevRandomRuin={};
+const pushBlocks=new Set();
+global.DevRandomRuin={registerLabPushBlock(block,step){assert.equal(step,.5);pushBlocks.add(block);return true;},unregisterLabPushBlock(block){pushBlocks.delete(block);}};
 global.ResourceSystem={addAffliction:actor=>burned.push(actor)};
 groundFire.init({TILE:1,getCurrentArea:()=>area,getSplashEntities:()=>fireActors});
 global.PersistentGroundFire={...groundFire,attachCampfireFlame(anchor){
@@ -117,6 +119,19 @@ assert(forced?.nest&&forced.snapshot().guaranteedBrood);
 assert.equal(forced.nest.palette,sharedPalette);
 assert.equal(forced.snapshot().roomId,forcedRoom.id);
 assert.equal(forced.snapshot().floorY,room.y);
+assert.equal(forced.snapshot().broodBlock.registered,true);
+assert(pushBlocks.has(forced.broodBlock));
+const nestControl=[...controls].find(c=>c.kind==='ruinSkeeriNest');
+assert.equal(nestControl.floorY,room.y+2.2);
+player={x:forced.nest.x,z:forced.nest.z};feetY=room.y;
+assert.equal(nestControl.available(),false,'nest cannot be reached through the platform');
+assert.equal(nestControl.onPress(),false,'direct/stale input cannot take an egg through stone');
+feetY=room.y+1.1;assert.equal(nestControl.available(),false,'standing on the block is not enough');
+feetY=room.y+2.2;assert.equal(nestControl.available(),true,'standing on the shelf permits normal aimed collection');
+player={x:forced.nest.x+3,z:forced.nest.z};assert.equal(nestControl.available(),false);
+feetY=room.y;
+assert([...DynamicSurfaces.surfaces.values()].some(s=>s.topY===room.y+2.2));
+assert([...DynamicSurfaces.surfaces.values()].some(s=>s.topY===room.y+1.1));
 assert.equal(forcedSecrets.length,1);
 assert.equal(api.ensureBrood(forcedSecrets,[],forcedOptions),forced,'existing broods are not duplicated');
 const goalRoom={...forcedRoom,id:'fallback-goal',kind:'brazier-chamber',challenge:null,x:80};
@@ -127,6 +142,7 @@ assert.equal(goal.roomId,goalRoom.id,'a brazier room supplies the brood when eve
 goal.dispose();
 assert.equal([...global.DynamicSurfaces.blockers.values()].find(b=>b.id.endsWith(':brood-plinth')).maxY,room.y+2.2);
 forced.dispose();
+assert.equal(pushBlocks.size,0,'room disposal unregisters the sliding stone');
 const retryRoom={...forcedRoom,id:'retry-corner'};
 const nominal=api.planForRoom(retryRoom,0,'kanthic',true).corner^3; // Block the first choice and require a different corner.
 global.DevRandomRuinTileOccupancy={solidAt:(x,z)=>((x<retryRoom.x+retryRoom.w/2?0:1)|(z<retryRoom.z+retryRoom.d/2?0:2))===nominal};
