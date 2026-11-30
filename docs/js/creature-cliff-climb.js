@@ -301,6 +301,7 @@
       c._cliffEntryPath = null;
       c._cliffEntryFailure = null;
       c._cliffClimbCooldownT = 0;
+      c.vx = 0; c.vy = 0; // Route handoff has not moved the actor yet.
       entryDebug.approaches++;
       return true;
     }

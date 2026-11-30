@@ -141,3 +141,15 @@ context.currentArea = 'other-wilderness'; now += 600;
 travel(stalled, 9.5, 5.5, 2, 0.6);
 assert.equal(stalled._travelPathTarget.area, 'other-wilderness', 'cached path does not leak into another area');
 console.log('Cached waypoint stall, retry and area transfer passed');
+
+// A direct slide at constant radius is movement, but not travel progress.
+const sliding = { x: 2.5, y: 5.5, def: {} }; // New actor isolates direct progress detection.
+context.moveCreatureToward = (c, tx, ty) => { c.y = 2 * ty - c.y; return true; }; // Oscillates around the goal's horizontal axis without closing distance.
+sliding.y = 5.75; now += 600;
+const beforeSlide = searches; // Count searches triggered by false-progress movement.
+travel(sliding, 9.5, 5.5, 2, 0.6);
+assert.equal(searches, beforeSlide + 1, 'sideways oscillation eventually triggers detour planning');
+const aim = vm.runInNewContext(game.slice(start, end) + '\ncreatureTravelAim;', context);
+assert.equal(aim({vx:0,vy:0,facing:1.2}),1.2,'stationary route handoff preserves facing');
+assert.equal(aim({vx:0,vy:2,facing:0}),Math.PI/2,'route facing follows actual movement');
+assert(game.includes("c.isTribeHunter && c._porakanekiPlannerControlled && c.state === 'idle'"), 'neutral hunters must wait for the planner, not fall back to stale wandering');
