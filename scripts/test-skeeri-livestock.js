@@ -45,8 +45,12 @@ assert.equal(W.CreatureGeneticsRender.SPECIES.skeeri.base.idle,
  'assets/creaturesprites/skeeri_planebent_perched.png');
 api.register({CREATURE_DB:db,ITEM_DEFS:defs,inventoryItems:bagItems});
 assert.equal(bagItems.length,2,'repeated registration must not duplicate item catalog entries');
-api.init({inventory,saveMemberWorldData:()=>stats.saves++,refreshItemScroll:()=>stats.refreshes++,
+// Exercise the actual canonical nest initializer, followed by the production wildlife init order.
+vm.runInNewContext(read('docs/js/den-nest-system.js'),{window:W,console});
+W.DenNestSystem.init({inventory,saveMemberWorldData:()=>stats.saves++,refreshItemScroll:()=>stats.refreshes++,
   buildInventoryGrid(){},refreshActionBar(){}});
+api.init({CREATURE_DB:db,ITEM_DEFS:defs}); // Wildlife has no live inventory; must not erase the nest dependency.
+assert.equal(api.debugSnapshot().inventoryReady,true);
 const nest={seed:145,roomId:'wing-2',count:3,theme:'tothal'}; // The largest collectible brood.
 assert.equal(api.remainingEggs(nest),3);
 const first=api.collectNestEgg({...nest,identity:'egg-1'});
