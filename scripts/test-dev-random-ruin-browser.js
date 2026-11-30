@@ -214,6 +214,56 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
   await page.waitForFunction(()=>{const broods=window.DevRandomRuin.getShaftNetworkState()?.hiddenDiscoveries?.filter(b=>b.babies>0)||[];return broods.length>0&&broods.every(b=>b.nestLoaded===b.babies);},null,{timeout:60000}); // Confirm actual asynchronous hatchling rigs, not only metadata.
   console.log('[F2 portal probe passed]',JSON.stringify({seed:cavePortals.seed,portals:cavePortals.portals,checked:cavePortals.checked}));
 
+  // Exercise the actual block controller and shared climb targeting; grounded
+  // fixture placements independently verify the two post-climb support heights.
+  const broodAccess=await page.evaluate(async()=>{
+    const api=window.DevRandomRuin,player=window.Combat?.deps?.player,tile=window.Combat?.deps?.TILE||64;
+    const brood=api.getShaftNetworkState()?.hiddenDiscoveries?.find(b=>b.babies>0);
+    const controls=api.getInteractionControls();
+    const push=controls.find(c=>c.kind==='pushBlock'&&c.object?.userData?.broodStep===true&&c.object.name.endsWith(brood?.id||'!'));
+    const nest=controls.find(c=>c.kind==='ruinSkeeriNest'&&Math.abs(c.floorY-(brood?.nestPosition?.y??Infinity))<.01
+      && Math.hypot(c.object.position.x-brood.nestPosition.x,c.object.position.z-brood.nestPosition.z)<.1);
+    if(!player||!brood||!push||!nest)return {missing:true,brood,push:!!push,nest:!!nest};
+    const original={x:player.x/tile,z:player.y/tile,y:api.getPlayerGroundSupportY(),angle:player.angle};
+    const block=push.object,position=()=>block.getWorldPosition(new THREE.Vector3());
+    const before=position(),direction=Math.sign(brood.nestPosition.z-before.z);
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const result={registered:brood.broodBlock?.registered,distance:Math.abs(before.z-brood.nestPosition.z)};
+    try{
+      api.setPlayerWorldPoint({x:before.x,z:before.z-direction*.78,y:brood.floorY},{grounded:true,snapCamera:false});
+      result.belowDenied=!nest.available();
+      result.pushStarted=push.onPress()===true;
+      for(let i=0;i<40&&api.isSlidingPushBlock(block);i++)await frame();
+      const after=position();
+      result.pushDistance=(after.z-before.z)*direction;
+      result.finished=!api.isSlidingPushBlock(block);
+      player.angle=Math.atan2(direction,0);
+      const ledge=window.ClimbSystem.getWorldClimbTarget?.()?.ledge;
+      result.firstClimb=!!ledge&&Math.abs(ledge.topY-(brood.floorY+1.1))<.08;
+      api.setPlayerWorldPoint({x:after.x,z:after.z,y:brood.floorY+1.1},{grounded:true,snapCamera:false});
+      await frame();await frame();
+      result.blockSupport=api.getPlayerGroundSupportY();
+      result.blockDenied=!nest.available();
+      api.setPlayerWorldPoint(brood.nestPosition,{grounded:true,snapCamera:false});
+      await frame();await frame();
+      result.shelfSupport=api.getPlayerGroundSupportY();
+      result.shelfAvailable=nest.available();
+      result.expectedBlock=brood.floorY+1.1;
+      result.expectedShelf=brood.floorY+2.2;
+      return result;
+    }finally{
+      api.setPlayerWorldPoint(original,{grounded:true,snapCamera:false});
+      player.angle=original.angle;
+    }
+  });
+  assert(broodAccess.registered&&broodAccess.distance>2.5&&broodAccess.belowDenied&&broodAccess.pushStarted&&broodAccess.finished
+    &&Math.abs(broodAccess.pushDistance-.5)<.05&&broodAccess.firstClimb
+    &&Math.abs(broodAccess.blockSupport-broodAccess.expectedBlock)<.08&&broodAccess.blockDenied
+    &&Math.abs(broodAccess.shelfSupport-broodAccess.expectedShelf)<.08&&broodAccess.shelfAvailable,
+    'real brood block must move, expose a climb target, and preserve both standing heights: '+JSON.stringify(broodAccess));
+  console.log('[Skeeri brood access passed]',JSON.stringify(broodAccess));
+
+
   // Reproduce the original F2 balcony failure through the ACTUAL game updateMovement loop:
   // PlayerJump preserves vertical physics, then native game.js must still consume the dodge dash/timer.
   const airborneDodge=await page.evaluate(async()=>{
@@ -388,7 +438,7 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
   assert.match(constrained.badge, /solvable ✓/, constrained.badge);
   assert.match(constrained.badge, /puzzles \d+\/1 max-room/, constrained.badge);
   assert.deepEqual(constrained.darkness, { enabled:false, severity:1 }, JSON.stringify(constrained));
-  const constrainedBaseDarkness={hronal:.91,tothal:.73,kanthic:1}[constrained.theme];
+  const constrainedBaseDarkness={hronal:.24,tothal:.22,kanthic:1}[constrained.theme];
   assert.ok(Number.isFinite(constrainedBaseDarkness),'constrained ruin must use a recognized lich theme: '+JSON.stringify(constrained));
   assert.ok(Math.abs(constrained.darknessDebug?.undergroundDarknessOverlayAlpha-constrainedBaseDarkness)<.002,
     'ruin default lighting must follow its lich theme instead of the retired bright-mode default: '+JSON.stringify(constrained.darknessDebug));
@@ -417,6 +467,42 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
   assert.equal(darknessCycle.off.settings.enabled,false,JSON.stringify(darknessCycle));
   assert.ok(Math.abs(darknessCycle.off.debug.undergroundDarknessOverlayAlpha-constrainedBaseDarkness)<.002,
     'disabling the test override must restore the original lich-themed darkness: '+JSON.stringify(darknessCycle));
+  const mistCycle=await page.evaluate(async()=>{
+    const panel=document.getElementById('devDungeonMistControls');
+    const theme=panel.querySelector('[data-mist-theme]');
+    theme.value='hronal';theme.dispatchEvent(new Event('change'));
+    const opacity=panel.querySelector('[data-mist-field="opacity0"]');
+    opacity.value='31';opacity.dispatchEvent(new Event('input'));
+    const hue=panel.querySelector('[data-mist-field="h"]');
+    hue.value='120';hue.dispatchEvent(new Event('input'));
+    // Capture the actual Blob produced by the export button without opening the download UI.
+    let blob;const oldURL=URL.createObjectURL,oldClick=HTMLAnchorElement.prototype.click,oldRevoke=URL.revokeObjectURL;
+    try {
+      URL.createObjectURL=b=>{blob=b;return 'blob:mist-test';};
+      URL.revokeObjectURL=()=>{};HTMLAnchorElement.prototype.click=function(){};
+      panel.querySelector('[data-mist-export]').click();
+    } finally {URL.createObjectURL=oldURL;URL.revokeObjectURL=oldRevoke;HTMLAnchorElement.prototype.click=oldClick;}
+    const json=await blob.text();
+    if(!json.endsWith('\n'))throw Error('Mist export must end with a real newline');
+    const data=JSON.parse(json);
+    panel.querySelector('[data-mist-reset]').click();
+    return {data,reset:window.CloudForestFog.getDungeonMistProfile('hronal')};
+  });
+  assert.equal(mistCycle.data.schema,'hobunji.dungeon-mist.v1');
+  assert.equal(mistCycle.data.profiles.hronal.opacity[0],.31);
+  assert.equal(mistCycle.data.profiles.hronal.h,120);
+  assert.equal(mistCycle.reset.opacity[0],.10);
+  assert.equal(mistCycle.reset.h,23);
+  const toggleCycle=await page.evaluate(()=>{
+    const input=document.getElementById('settingDungeonMist');
+    const api=window.CloudForestFog;
+    const initial=input.checked;
+    input.checked=false;input.dispatchEvent(new Event('change',{bubbles:true}));
+    const off={enabled:api.getDungeonMistEnabled(),stored:localStorage.getItem('hobunji.dungeonMist.enabled')};
+    input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));
+    return {initial,off,on:{enabled:api.getDungeonMistEnabled(),stored:localStorage.getItem('hobunji.dungeonMist.enabled')}};
+  });
+  assert.deepEqual(toggleCycle,{initial:true,off:{enabled:false,stored:'0'},on:{enabled:true,stored:'1'}});
   await page.evaluate(async () => window.DevRandomRuin.leave());
   await page.waitForFunction(() => window.GridTileAccessors.getCurrentArea() !== 'map_i_dev_random_ruin', null, { timeout:30000 });
 

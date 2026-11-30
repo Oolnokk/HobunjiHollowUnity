@@ -67,7 +67,7 @@
     const floor=window.DevRandomRuin?.getPlayerGroundSupportY?.(); // Every stacked room checks the actor's real occupied story.
     const actualY=Number.isFinite(floor)?floor:p.y;
     for(const owner of placements)
-      if(Math.abs(Number(actualY)-owner.y)<1.25&&Math.hypot(p.x-owner.x,p.z-owner.z)<20)
+      if(Math.abs(Number(actualY)-owner.y)<2.65&&Math.hypot(p.x-owner.x,p.z-owner.z)<20)
         owner.tick?.(dt); // Room-local optional input and fire checks never scan faraway inactive rooms.
   }
   function snapshot(){

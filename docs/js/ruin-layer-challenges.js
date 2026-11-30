@@ -163,6 +163,7 @@
     let fireTargetId=null; // Registered only when the correct ruin's projectile runtime is live; removed on teardown.
     const caveFireTargetIds=[]; // The cave's two DungeonFire contact targets are released alongside its scene.
     let lightCaveSconce=null; // Shared ignition callback for ground-fire patches, swung torches and thrown torch projectiles.
+    let deathPit=null; // Shared shaft basin and its permanent tradition hazard are owned by this room.
     let ropeChain=null; // Native V50 rope controller owns all rope physics and checkpoint updates after registration.
     let icePlacement=null; // The existing door-ice generator owns the visible stalagmites over the fire target.
     let flameVisuals=[]; // Authored particle emitters are ticked and disposed with their puzzle, never left running after a reroll.
@@ -333,27 +334,38 @@
           stone,alongX?anchor.x:centerX+sideways/2,y+3.4,alongX?centerZ+sideways/2:anchor.z);
         rib.userData.devRuinCeilingBeam=true; // Presentation-only support above the traversable swing envelope.
       }
-      const fog=body('ruin-bottomless-abyss-'+id,
-        new THREE.PlaneGeometry(pit.maxX-pit.minX,pit.maxZ-pit.minZ),
-        basic(0x08090b),centerX,y-.15,centerZ);
-      fog.rotation.x=-Math.PI/2;fog.userData.devRuinBottomlessFog=true;
-      // Stone sides from the floor edge down past the hazard sheet: without them the 0.15 drop to the abyss plane
-      // left a slit of black void under every wall and along both banks.
-      const Faces=root.RuinWallFaces;
-      if(Faces?.pitWallQuads&&THREE.BufferGeometry){
-        const sides=body('ruin-abyss-walls-'+id,Faces.toGeometry(THREE,Faces.pitWallQuads({minX:pit.minX,minZ:pit.minZ,
-          sizeX:pit.maxX-pit.minX,sizeZ:pit.maxZ-pit.minZ,bottom:y-2.45,top:y})),stone,0,0,0);
-        sides.layers?.disable?.(1); // Stretched carved-stone patches carry their own ink: no generated outline.
-      }
-      // The abyss shows the ruin's own hazard: lava (Hronal), ice (Tothal) or plasm-dark oil (Kanthic) far below the ropes.
-      const hazardColor={hronal:0xff4215,tothal:0xb7ecfa,kanthic:0x2a1a4a}[options.theme];
-      if(hazardColor){
-        const sheet=body('ruin-abyss-hazard-'+(options.theme||'')+'-'+id,
-          new THREE.PlaneGeometry(pit.maxX-pit.minX,pit.maxZ-pit.minZ),basic(hazardColor),centerX,y-2.4,centerZ);
-        sheet.rotation.x=-Math.PI/2;sheet.userData.devRuinAbyssHazard=options.theme;
+      if(options.layeredWing){
+        const shaft=root.RuinJumpShaft||(typeof require==='function'?require('./ruin-jump-shaft.js'):null);
+        const depth=options.pitClearance?.depth??shaft.WING_DEATH_DEPTH, tradition=String(options.theme||'hronal').toLowerCase();
+        deathPit=shaft.buildDeathPit({THREE,group,owned,materials,DS:options.DynamicSurfaces||root.DynamicSurfaces,
+          scope:'ruin-layer-death-pits',id:'ruin-wing-pit-'+id,bounds:pit,topY:y,bottomY:y-depth,storyY:y,
+          tradition,seed:root.DevRandomRuin?.getSeed?.()??0,name:'ruin-abyss-'+id,plasmLabel:'wing-pit-'+id});
+        rec.pitDepth=depth;rec.pitTradition=tradition;
+        rec.pitClearance=options.pitClearance?y-depth-shaft.PIT_UNDERSIDE-options.pitClearance.lowerRoof:null;
+        rec.attachPitHazard=()=>deathPit.attachPlasm();
+      }else{
+        const fog=body('ruin-bottomless-abyss-'+id,
+          new THREE.PlaneGeometry(pit.maxX-pit.minX,pit.maxZ-pit.minZ),
+          basic(0x08090b),centerX,y-.15,centerZ);
+        fog.rotation.x=-Math.PI/2;fog.userData.devRuinBottomlessFog=true;
+        // Stone sides from the floor edge down past the hazard sheet: without them the 0.15 drop to the abyss plane
+        // left a slit of black void under every wall and along both banks.
+        const Faces=root.RuinWallFaces;
+        if(Faces?.pitWallQuads&&THREE.BufferGeometry){
+          const sides=body('ruin-abyss-walls-'+id,Faces.toGeometry(THREE,Faces.pitWallQuads({minX:pit.minX,minZ:pit.minZ,
+            sizeX:pit.maxX-pit.minX,sizeZ:pit.maxZ-pit.minZ,bottom:y-2.45,top:y})),stone,0,0,0);
+          sides.layers?.disable?.(1); // Stretched carved-stone patches carry their own ink: no generated outline.
+        }
+        // The abyss shows the ruin's own hazard: lava (Hronal), ice (Tothal) or plasm-dark oil (Kanthic) far below the ropes.
+        const hazardColor={hronal:0xff4215,tothal:0xb7ecfa,kanthic:0x2a1a4a}[options.theme];
+        if(hazardColor){
+          const sheet=body('ruin-abyss-hazard-'+(options.theme||'')+'-'+id,
+            new THREE.PlaneGeometry(pit.maxX-pit.minX,pit.maxZ-pit.minZ),basic(hazardColor),centerX,y-2.4,centerZ);
+          sheet.rotation.x=-Math.PI/2;sheet.userData.devRuinAbyssHazard=options.theme;
+        }
       }
       rec.pit=pit;rec.ropesRequested=count;
-      rec.ropeGeometry={...math.snapshot(),lateralOffsets:anchors.map(p=>alongX?p.z-centerZ:p.x-centerX)}; // Mobile diagnostics show the actual seeded zigzag.
+      rec.ropeGeometry={...math.snapshot(),pitDepth:rec.pitDepth??null,lowerRoofClearance:rec.pitClearance??null,pitTradition:rec.pitTradition??null,lateralOffsets:anchors.map(p=>alongX?p.z-centerZ:p.x-centerX)}; // Mobile diagnostics show the actual seeded zigzag.
       rec.ropeSpec={id,roomId:id,bounds:pit,entry,exit,floorY:y,anchors,
         yaw:Math.atan2(side==='S'?1:side==='N'?-1:0,side==='E'?1:side==='W'?-1:0),
         length:math.ROPE_LENGTH,maxLength:math.MAX_LENGTH,parent:group};
@@ -816,6 +828,7 @@
     rec.targetCount=targets.length;
     rec.tick=(dt)=>{
       if(rec.disposed)return;
+      if(rec.attachPitHazard?.())rec.attachPitHazard=null;
       for(const emitter of flameVisuals)emitter.update?.(Math.max(0,Math.min(.05,Number(dt)||0)),true); // Reuse the authored fire renderer's own particle lifecycle.
       const player=getPlayerPosition?.(),currentY=getPlayerY?.();
       if(kind==='pressurePlate'&&isActive()&&!rec.solved){
@@ -941,6 +954,7 @@
     const animateCompleted=rec.animate; // Existing ice/gate completion motion continues unchanged.
     rec.animate=dt=>{
       if(rec.disposed)return;
+      if(rec.attachPitHazard?.())rec.attachPitHazard=null;
       animateCompleted?.(dt);
       if(rec.solved)for(const emitter of flameVisuals)
         emitter.update?.(Math.max(0,Math.min(.05,Number(dt)||0)),true); // Permanent bowls/sconces stay animated after the puzzle no longer ticks.
@@ -960,6 +974,7 @@
       rec.removeFootprintGate?.(); // Release the real player/NPC occupancy blocker before this scene is reused.
       if(rec.colliderId)(options.DynamicSurfaces||root.DynamicSurfaces)?.remove?.(rec.colliderId); // One owner for both collision removal and room teardown.
       if(ropeChain)bus?.removeExternalRopeChain?.(ropeChain);
+      deathPit?.dispose();
       rec.inscription?.dispose?.();
       if(timedNoteListener)events?.removeEventListener?.('hobunji-kurraya-puzzle-note',timedNoteListener);
       if(plateSupport)plateSurfaces.remove(plateSupport.id);

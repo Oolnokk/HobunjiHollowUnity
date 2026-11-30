@@ -767,6 +767,7 @@
     ensureZone,
     syncZoneInteractivity,
     nearestBuriedPixelPos,
+    DIG_SPOT_PERCEPTION_TILES:TREASURE_SPARKLE_RANGE_PX_MUL, // Shared Stone range anchor, in logical tiles.
     respawnAll,
     serializeState,
     restoreState,

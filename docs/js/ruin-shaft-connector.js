@@ -312,7 +312,7 @@
     ruin.shaftConnection.entranceRoomIds=initialRooms.map(room=>room.id); // In-game ruin diagnostics expose the entrance's enclosed room identities.
     const skeeriPalette=root.SkeeriRuins?.dungeonPalette?.(ruin.theme,seed); // Compute the ruin's single immutable palette before either broods or adults mount.
     layerRuntime=RuinLayerPlayable.mount({
-      rec,ruin,plan,hub:placed,makeTile,THREE,DynamicSurfaces:DS,CellGrid3D,initialRooms,skeeriPalette,
+      rec,ruin,plan,hub:placed,makeTile,THREE,DynamicSurfaces:DS,CellGrid3D,initialRooms,skeeriPalette,nativeFloors,
       RuinShaftCorridor,RuinLayerChallenges,RuinLayerDefense,DevRandomRuin,getPlayerPosition,getPlayerY,showToast,onStateChange:onMechanismStateChange,onProgressChange:saveProgress
     }); // Mounts 1–4 stone puzzle wings and one interactive brazier per story-side.
     ruin.shaftLayerRuntime=layerRuntime;

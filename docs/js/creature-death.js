@@ -198,7 +198,7 @@
     const floor=c.deathSurfaceY,tile=deps.TILE,ds=window.DynamicSurfaces; // Never sample a lower or overhead story.
     const support=ds?.sampleSupport?.(x/tile,y/tile,{minY:floor-CORPSE_FLOOR_TOLERANCE,maxY:floor+CORPSE_FLOOR_TOLERANCE,pad:0});
     if(Number.isFinite(support?.y))return support.y;
-    if(ds?.pointInPit?.(x/tile,y/tile))return null;
+    if(ds?.pointInPit?.(x/tile,y/tile,0,floor))return null;
     const g=c.areaGrid||deps.getGrid(),col=Math.floor(x/tile),row=Math.floor(y/tile);
     if(!g?.[row]?.[col])return null;
     const flat=tileFloor(c,col,row); // Ordinary ground may be grid-owned.
@@ -259,7 +259,7 @@
   function isUnsupportedPit(c,px=c?.x,py=c?.y) {
     if(!deps||c?.isCompanion||c?.areaId!=='map_i_dev_random_ruin'||deps.getCurrentArea()!==c.areaId)return false;
     const ds=window.DynamicSurfaces,x=px/deps.TILE,z=py/deps.TILE;
-    return !!ds?.pointInPit?.(x,z)&&!ds.sampleSupport(x,z,{maxY:actorFloor(c)+0.15,pad:0}); // Lower real platforms are not lethal.
+    return !!ds?.pointInPit?.(x,z,0,actorFloor(c))&&!ds.sampleSupport(x,z,{maxY:actorFloor(c)+0.15,pad:0}); // Lower real platforms are not lethal.
   }
   function preparePitLoot(c,prevX,prevY) {
     if(c?._pitLootRest)return true;

@@ -159,7 +159,7 @@
       const surface = DS?.sampleSupport?.(tx / tile, ty / tile, {
         minY: ownerSurface - Y_TOLERANCE, maxY: ownerSurface + Y_TOLERANCE, pad: 0,
       });
-      return !!surface && Math.abs(surface.y - ownerSurface) <= Y_TOLERANCE && !DS?.pointInPit?.(tx / tile, ty / tile, 0.12) &&
+      return !!surface && Math.abs(surface.y - ownerSurface) <= Y_TOLERANCE && !DS?.pointInPit?.(tx / tile, ty / tile, 0.12, ownerSurface) &&
         !DS?.blockerAt?.(tx / tile, ty / tile, { radius: 0.2, actorHeight: 1.25, worldY: surface.y, y: surface.y }) &&
         !window.DevRandomRuin?.shaftBodyBlocksAtFeet?.(tx / tile, ty / tile, 0.2, ownerSurface) &&
         window.DevRandomRuin?.shaftCreatureCanEnter?.(probe, tx, ty, true) !== false &&
@@ -185,7 +185,7 @@
         const support = DS?.sampleSupport?.(x, z,
           { minY: ownerSurface - Y_TOLERANCE, maxY: ownerSurface + Y_TOLERANCE, pad: 0 });
         if (!support || !Number.isFinite(support.y) || Math.abs(support.y - ownerSurface) > Y_TOLERANCE ||
-            DS?.pointInPit?.(x, z, 0.12) ||
+            DS?.pointInPit?.(x, z, 0.12, ownerSurface) ||
             window.DevRandomRuin?.shaftBodyBlocksAtFeet?.(x, z, 0.2, ownerSurface)) continue;
         landingY = support.y; // Snap to the actual candidate floor, not the owner's approximate Y.
         if (!hiddenAt(camera, x, z, landingY, c, planes)) continue;

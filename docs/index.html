@@ -97,7 +97,7 @@
        extracted out of game.js. Must load before game.js, which calls
        window.DenNestSystem.init(...) (binds its own devTeleportDenBtn/
        wildlifeDenList listeners) during its own setup. -->
-  <script src="js/den-nest-system.js?v=20261130wovenNests2"></script>
+  <script src="js/den-nest-system.js?v=20261130skeeriAccessAudit4"></script>
   <script src="js/corpse-hold-loot.js?v=20261113inputrouter1"></script>
   <script src="js/companion-downed.js?v=20261024downed1"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
   <script src="js/player-downed.js?v=20261129killFavorAudit2"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
@@ -239,7 +239,7 @@
        other), but they're a matched pair. -->
   <script src="js/voorg-ass-registration.js?v=20261122herdPanic1"></script> <!-- Shared Voorg-Ass creature/renderer/herd registration used by the three scripts below. -->
   <script src="js/pingdort-registration.js?v=20261126ha3f2b70"></script> <!-- Early hatchable egg and livestock config, before the game snapshots item kinds. -->
-  <script src="js/skeeri-livestock-registration.js?v=20261130skeeriBroodAudit2"></script> <!-- Register fertile ruin eggs before the game snapshots livestock item kinds. -->
+  <script src="js/skeeri-livestock-registration.js?v=20261130skeeriAccessAudit4"></script> <!-- Register fertile ruin eggs before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261123h75e7502"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261127flyerImpactAudit2"></script>
   <script src="js/animal-hides.js?v=20261119dairyWild1"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
@@ -402,7 +402,7 @@
   <script src="js/skill-system.js?v=20261129killFavorAudit2"></script>
   <script src="js/perk-system.js?v=20261125enemyClassAudit2"></script>
   <!-- Trinkets + base 8-point Attunement budget (expanded by character-owned Lich-hearts). -->
-  <script src="js/trinket-system.js?v=20261128anchorTalisman1"></script>
+  <script src="js/trinket-system.js?v=20261130trinketStacks2"></script>
   <!-- Wearer-only trinket hooks: imported from PR #1421 and child #1426, before Combat.init in game.js. -->
   <script src="js/combat/specialized-combat-trinket-hooks.js?v=20261128anchorTalisman1"></script>
   <script src="js/combat/double-edged-combat-trinkets.js?v=20261106trinkets20"></script>
@@ -465,7 +465,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.CreatureDeath.init(...) during
        its own setup. -->
-  <script src="js/creature-death.js?v=20261130skeeriShell4"></script>
+  <script src="js/creature-death.js?v=20261130wingDeathPit1"></script>
   <!-- Old, un-looted bandit corpses swap their full humanoid rig for a flat marker
        (window.BanditCorpseRetirement); game.js calls init(...) and tick(...). -->
   <!-- Corpse-only, single-pass baking of final skinned pants; live pants are unchanged. -->
@@ -507,7 +507,7 @@
   <script src="js/npc-dialogue-entry-router.js?v=20261118hunundiTurnIn1"></script> <!-- Contextual turn-ins, story priority, favors and merchant entry. -->
   <script src="js/quest-progress-store.js?v=20261116decouple1"></script> <!-- Per-member active quest state; canonical game save still serializes. -->
   <script src="js/gear-member-transaction.js?v=20261116decouple1"></script> <!-- Atomic Garanki gear/inventory write via CharacterMetaSave. -->
-  <script src="js/harlyao-relics.js?v=20261130enchantPreview3"></script>
+  <script src="js/harlyao-relics.js?v=20261130delverCredit3"></script>
   <script src="js/fey-armament-quest.js?v=20261127captainRegistration1"></script> <!-- Garanki/Jubmir Fey-knot investigation; member-scoped story quest. -->
   <!-- Smithy / General Store / Carpenter shop-counter buttons (window.NpcShopButtons),
        initialized by game.js. -->
@@ -577,16 +577,16 @@
   <script src="js/cliff-route-network.js?v=20261129caveRenewalAudit1"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261109actualMoveSpeed2"></script>
-  <script src="js/player-jump.js?v=20261130pitchedVault2"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/player-jump.js?v=20261130wingDeathPit1"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261130farmRebase1"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261114footYaw1"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261130hf534789"></script>
-  <script src="js/companion-follow-navigation.js?v=20261124companionCatchup5"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
+  <script src="js/companion-follow-navigation.js?v=20261130wingDeathPit1"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
   <!-- Cubic 3D cell grid (window.CellGrid3D): the tile grid plus a level axis.
        Pure data/math with no dependencies, so load order doesn't matter.
        See docs/architecture/vertical-grid.md. -->
   <script src="js/cell-grid-3d.js?v=20261103he7fa634"></script>
-  <script src="js/dynamic-surfaces.js?v=20261122h3263ed2"></script> <!-- Shared dynamic cliff balcony support, raised doors, moving ruin blockers and collision diagnostics; must exist before the wilderness mounts. -->
+  <script src="js/dynamic-surfaces.js?v=20261130wingPitClearance2"></script> <!-- Shared dynamic cliff balcony support, raised doors, moving ruin blockers and collision diagnostics; must exist before the wilderness mounts. -->
   <script src="js/cliff-elevated-surfaces.js?v=20261106miniplateau1"></script> <!-- Wilderness balconies reuse CellGrid3D and scoped DynamicSurfaces; terrain heightfield stays intact. -->
   <!-- Climbable wall surfaces (window.ClimbSurfaces): attach + move along a wall.
        Needs ClimbSystem (registered as a world-climb provider by game.js). -->
@@ -594,7 +594,7 @@
   <script src="js/ruin-wall-faces.js?v=20261122hbe445a3"></script> <!-- Merged stretch-to-fit wall faces; shaft-hub.js builds its stone from them. -->
   <script src="js/ruin-reaching-obelisks.js?v=20261122h9db07df"></script> <!-- Complete stateful vertical traversal, after CellGrid3D and the climb pipeline. -->
   <script src="js/ruin-shaft-support-pillars.js?v=20261127hc667397"></script> <!-- Original square furniture, vertical IKMC-style span, slim square bases. -->
-  <script src="js/ruin-jump-shaft.js?v=20261130skeeriShell3"></script> <!-- Free-jump platform staircase shaft traversal (replaces the reaching obelisks for generated ruins); before shaft-hub.js. -->
+  <script src="js/ruin-jump-shaft.js?v=20261130wingPitClearance2"></script> <!-- Free-jump platform staircase shaft traversal (replaces the reaching obelisks for generated ruins); before shaft-hub.js. -->
   <script src="js/ruin-rope-shaft.js?v=20261122h3c9a090"></script> <!-- Default central-shaft puzzle: spaced-out slabs + swing ropes (window.RuinRopeShaft); after ruin-jump-shaft.js, before shaft-hub.js. -->
   <script src="js/shaft-hub.js?v=20261122h7fb6f80"></script>
   <script src="js/ruin-layer-plan.js?v=20261122hdf993f1"></script>
@@ -676,7 +676,7 @@
   <script src="config/modular-weapons.js?v=20261127spikedSweep1"></script>
   <script src="js/modular-weapon-bridge-fill.js?v=20261109boreflex1"></script>
   <script src="js/modular-weapons.js?v=20261130flailRestAngle1"></script>
-  <script src="js/bandit-captain-armaments.js?v=20261127formulaAudit4"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
+  <script src="js/bandit-captain-armaments.js?v=20261130delverCredit3"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261016proposals1"></script>
   <script src="js/foundry-shop.js?v=20261116subtiers1"></script>
   <script src="js/metal-reinforcement.js?v=20261116bar50PowerRange075150"></script>
@@ -764,7 +764,7 @@
   <!-- Shared Cloud Forest mist cylinders: always in the forest, and wind-driven
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
-  <script src="js/cloud-forest-fog.js?v=20261129kanthicCaveMist2"></script>
+  <script src="js/cloud-forest-fog.js?v=20261130dungeonMistToggle3"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -895,7 +895,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261130h6518368"></script>
+  <script src="js/shattercasks.js?v=20261130wingDeathPit1"></script>
   <script src="js/crate-piles.js?v=20261128sharedCredit3"></script>
   <script src="js/hronal-witch-bombs.js?v=20261128stoneLanding1"></script>
   <script src="js/pingdort-flocks.js?v=20261130wovenNests2"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -1858,6 +1858,13 @@
               <div class="settings-desc">Dark border on rocks, crops and terrain steps</div>
             </div>
             <span class="settings-toggle"><input type="checkbox" id="settingOutlines" checked><span class="toggle-slider"></span></span>
+          </label>
+          <label class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Dungeon Mist</div>
+              <div class="settings-desc">Tinted mist and distance-fading rune glow in ordinary dungeons. Off restores traditional lighting; Kanthic darkness is unchanged.</div>
+            </div>
+            <span class="settings-toggle"><input type="checkbox" id="settingDungeonMist" checked><span class="toggle-slider"></span></span>
           </label>
           <label class="settings-row">
             <div class="settings-label">

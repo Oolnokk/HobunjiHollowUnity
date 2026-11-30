@@ -8,6 +8,7 @@ const path = require('node:path');
 const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 const jumpSource = read('docs/js/player-jump.js'); // Shared airborne state under test.
 const ropeSource = read('docs/js/hanging-ropes.js'); // Outdoor rope riding and automatic catch owner.
+const surfaceSource = read('docs/js/dynamic-surfaces.js'); // Actual story-pit registry used by fatal plane detection.
 const ruinSource = read('docs/js/dev-random-ruin-simple-puzzles.js'); // Ruin integration must retain special hazards.
 for (const [name, source] of [['player-jump',jumpSource],['hanging-ropes',ropeSource],['ruin-ropes',ruinSource]]) {
   new vm.Script(source, { filename:name });
@@ -16,6 +17,12 @@ assert(ruinSource.includes('catchAirborneRope, // Called by PlayerJump'), 'ruins
 assert(ruinSource.includes('external:true, source:\'ruin rope swing\''), 'ruin release creates shared airborne state');
 assert(ruinSource.includes('PlayerJump?.airControl?.(0.6)'), 'ruin free flight allows direction while retaining the release velocity');
 assert(ruinSource.includes('PlayerJump?.syncExternalFlight?.(f)'), 'ruin renderer receives the shared physical feet');
+
+function storySurfaces(){
+  const window={}; // Each test owns its pit records; no shared state between fixtures.
+  vm.runInNewContext(surfaceSource,{window,console},{filename:'dynamic-surfaces.js'});
+  return window.DynamicSurfaces;
+}
 
 const TILE=64; // Same unit conversion as the live game's player coordinates.
 function world() {
@@ -344,14 +351,22 @@ console.log('shared airborne rope ok');
   const to=ruinSource.indexOf('  function instantRopeChainDeath(',from);
   const bounds={minX:0,maxX:4,minZ:0,maxZ:4};
   const state={ropeChains:[{floorY:0,bounds},{floorY:6,bounds,external:true}]};
-  const {ropeChainPitAt,crossedRopeChainDeathPlane:cross}=new Function('state','inRuin',
-    ruinSource.slice(from,to)+'\nreturn {ropeChainPitAt,crossedRopeChainDeathPlane};')(state,()=>true);
+  const DS=storySurfaces();
+  const {ropeChainPitAt,crossedRopeChainDeathPlane:cross}=new Function('state','inRuin','DS',
+    ruinSource.slice(from,to)+'\nreturn {ropeChainPitAt,crossedRopeChainDeathPlane};')(state,()=>true,DS);
   assert.equal(ropeChainPitAt(2,2,6).floorY,6,'upper story is not claimed by native lower hall');
   assert.equal(ropeChainPitAt(2,2,3),null,'space between stories is not ground');
   assert.equal(cross(2,2,6,5.4),true,'upper abyss kills before lower landing');
   assert.equal(cross(2,2,5,4.8),false,'fall below unrelated upper pit is not fatal');
   assert.equal(cross(4.2,2,6,5,3.6,2),true,'crossing below pit before exiting bank is fatal');
   assert.equal(cross(4.2,2,6,5,4.1,2),false,'safe bank fall is not a pit death');
+  // A physical wing pit exists before its rope-chain runtime is linked.
+  DS.registerPit({id:'unlinked-wing',scope:'test',bounds,storyY:12,bottomY:9});
+  assert.equal(cross(2,2,12,11.4),true,'unlinked wing pit kills before lower-story landing');
+  assert.equal(cross(2,2,11,10.8),false,'unrelated elevations do not trigger the upper pit');
+  assert.equal(cross(4.2,2,12,11,3.6,2),true,'swept edge crossing also works before rope linking');
+  DS.clearScope('test');
+  assert.equal(cross(2,2,12,11.4),false,'disposed wing pit no longer kills');
 }
 // Room departure resets physical and visible rope geometry, but never steals a burden.
 {
@@ -376,8 +391,10 @@ console.log('shared airborne rope ok');
   const t=world(),player=t.player;
   const from=ruinSource.indexOf('  function insideRopeChain(');
   const to=ruinSource.indexOf('  function instantRopeChainDeath(',from);
-  const state={ropeChains:[{floorY:4,bounds:{minX:2,maxX:3,minZ:3,maxZ:4},external:true}]};
-  const cross=new Function('state','inRuin',ruinSource.slice(from,to)+'\nreturn crossedRopeChainDeathPlane;')(state,()=>true);
+  const state={ropeChains:[]}; // Deliberately unlinked: PlayerJump must honor the physical registry alone.
+  const DS=storySurfaces();
+  DS.registerPit({id:'flight-wing',scope:'test',bounds:{minX:2,maxX:3,minZ:3,maxZ:4},storyY:4,bottomY:2});
+  const cross=new Function('state','inRuin','DS',ruinSource.slice(from,to)+'\nreturn crossedRopeChainDeathPlane;')(state,()=>true,DS);
   let deaths=0,landings=0;
   t.window.FallSystem.land=()=>{landings++;};
   t.window.DevRandomRuinSimplePuzzles={crossedRopeChainDeathPlane:cross,instantRopeChainDeath(){

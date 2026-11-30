@@ -315,7 +315,10 @@
       // Explicit block-to-block sweeps must still reject the occupied stone so two stones cannot stack on one tile.
       if (!ignoreSource && block.userData.findBlocksFalling===true && block.userData.findBlocksLandingOccupied===true) continue;
       const box = pushBlockBox(model, block);
-      if (!box || (worldY != null && (worldY + half < box.min.y || worldY - half > box.max.y))) continue;
+      if (!box) continue;
+      const brood=block.userData?.broodStep===true; // For ordinary movement, use physical feet rather than treating a block on another story as infinite height.
+      const probeY=worldY??(brood?window.DevRandomRuin?.getPlayerGroundSupportY?.():null);
+      if (Number.isFinite(probeY) && (probeY + half < box.min.y || (brood?probeY>=box.max.y-.04:probeY - half > box.max.y))) continue;
       if (x + half > box.min.x && x - half < box.max.x && z + half > box.min.z && z - half < box.max.z) return true;
     }
     return false;

@@ -151,8 +151,15 @@ assert.equal(releases.length,2,'void shoves do not discard the real elevation');
 const fog=read('docs/js/cloud-forest-fog.js');
 const rooms=read('docs/js/ruin-room-system.js');
 assert(fog.includes('const mistActive = active;'),'Kanthic uses real Cloud Forest mist instead of suppressing its 3D layers');
-assert(fog.includes('syncUndergroundFog(underground && mistActive ? activeScene : null)'),
-  'restored Kanthic mist also uses the existing underground depth-fog path');
+// Verify the actual selection expression across traditions, not the old pre-mist source text.
+const depthFogSelection=fog.match(/syncUndergroundFog\((underground && mistActive[^\n]+?)\);/);
+assert(depthFogSelection,'shared underground depth-fog call must remain');
+const chooseDepthFog=new Function('underground','mistActive','ruinMist','kanthicMist','activeScene','return '+depthFogSelection[1]);
+const sentinel={};
+assert.equal(chooseDepthFog(true,true,true,true,sentinel),sentinel,'Kanthic mist retains depth fog');
+assert.equal(chooseDepthFog(true,true,true,false,sentinel),null,'ordinary dungeon mist must not add opaque depth fog');
+assert.equal(chooseDepthFog(true,true,false,false,sentinel),sentinel,'ordinary caves retain depth fog');
+assert.equal(chooseDepthFog(true,false,true,true,sentinel),null,'disabled mist cannot leave residual depth fog');
 assert(rooms.includes('withLightRegion(_ctx,_project,draw)')&&rooms.includes('roomIsolated:!!active'),
   'all ruin traditions isolate light sources by room without any projected screen-space frames');
 console.log('ruin-forced-movement-collision: wall borders, upper stories, swept lunges, Skeeri and shaft slabs OK');

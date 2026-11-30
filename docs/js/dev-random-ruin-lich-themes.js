@@ -235,7 +235,7 @@
     const pitAt=window.DynamicSurfaces?.pointInPit;
     for(const key of world.context.floorSet || []){
       const [x,z]=tileFromKey(key);
-      if(pitAt?.(x+.5,z+.5))continue;
+      if(pitAt?.(x+.5,z+.5,0,floorY(kit,x+.5,z+.5)))continue;
       world.iceTiles.add(key);
     }
     if(!world.iceTiles.size)return;
@@ -1105,7 +1105,7 @@
   // slabs float over empty shaft air); timed patches fade out over their last second.
   function createPlasmPatch(tiles,opts={}) {
     if(world?.theme!=='kanthic'||!Array.isArray(tiles)||!tiles.length)return null;
-    const kit=world.kit,patch={index:opts.label||'tiles',plasm:new Set(),plasmFloorY:new Map(),timed:false};
+    const kit=world.kit,patch={index:opts.label||'tiles',plasm:new Set(),plasmFloorY:new Map(),timed:false,parent:opts.parent||world.group};
     for(const t of tiles){
       const tx=Math.floor(Number(t.x)),tz=Math.floor(Number(t.z));
       if(!Number.isFinite(tx)||!Number.isFinite(tz))continue;
@@ -1129,7 +1129,7 @@
       glow.position.y=.004;glow.frustumCulled=false;glow.name='kanthic_plasm_seam_glow';patch.mesh.add(glow);
       (world.timedPlasm||(world.timedPlasm=new Set())).add(patch);
     }
-    world.group.add(patch.mesh);
+    patch.parent.add(patch.mesh); // Wing pit art follows its story's existing visibility root.
     const owner=world;owner.spellPlasm.add(patch);
     const dispose=()=>{
       if(!owner.spellPlasm.delete(patch))return;
@@ -1243,7 +1243,7 @@
           const glow=new THREE.Mesh(next.geometry,patch.glowMaterial);
           glow.position.y=.004;glow.frustumCulled=false;glow.name='kanthic_plasm_seam_glow';next.add(glow);
         }
-        world.group.add(next);
+        (patch.parent||world.group).add(next); // A partially cleansed pit retains its original story owner.
       }
       old?.parent?.remove(old);old?.geometry?.dispose?.();patch.mesh=next;
     }
@@ -1427,6 +1427,7 @@
     world.group.parent?.remove(world.group);
     const icicleMeshes=new Set(world.icicles.map(spike=>spike.mesh));
     const burstMeshes=new Set(world.bursts.map(b=>b.mesh));
+    for(const patch of world.spellPlasm)if(patch.parent&&patch.parent!==world.group)patch.dispose?.(); // Externally parented wing pits are not traversed below.
     world.spellPlasm.clear(); // The traversal below owns all remaining spell geometry.
     world.group.traverse(obj=>{
       if(!obj.isMesh||icicleMeshes.has(obj)||burstMeshes.has(obj))return;

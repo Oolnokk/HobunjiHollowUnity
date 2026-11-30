@@ -1502,6 +1502,7 @@
       const middle = (interval.enter + interval.exit) / 2;
       nearest = {
         candidate, interval,
+        rayOrigin: cameraRay.origin, // Used by world interaction occlusion to test the actual reticle segment.
         rayDirection: cameraRay.direction, // Reuse the actual interaction ray for player-relative reach/facing checks.
         distanceWorld: interval.enter * distance,
         point: cameraRay.origin.clone().lerp(rayEnd, middle),
@@ -2065,7 +2066,7 @@
     return true;
   }
 
-  function sceneGeometrySightBlock(segment) {
+  function sceneGeometrySightBlock(segment, ignoredOwner = null) {
     const obstacles = deps.getSightOccluders?.() || [];
     if (!obstacles.length) return null;
     _enemySightDirection.subVectors(segment.end, segment.start);
@@ -2077,8 +2078,30 @@
     _enemySightRaycaster.far = Math.max(0.02, distance - 0.03); // Ignore the observer and target's own surface volumes.
     _enemySightHits.length = 0;
     _enemySightRaycaster.intersectObjects(obstacles, true, _enemySightHits);
-    const hit = _enemySightHits.find(entry => entry?.object && sightObjectIsVisible(entry.object));
+    const hit = _enemySightHits.find(entry => entry?.object && sightObjectIsVisible(entry.object) && !belongsToInteractionOwner(entry.object,ignoredOwner));
     return hit ? { clear: false, kind: 'geometry', id: hit.object.name || 'opaque-geometry' } : null;
+  }
+
+  function belongsToInteractionOwner(object,owner) {
+    if(!owner)return false;
+    for(let node=object;node;node=node.parent)if(node===owner)return true;
+    return false;
+  }
+
+  // Opt-in for world mechanisms: ordinary social/hostile focus keeps its existing rules.
+  function interactionSightClear(hit,owner) {
+    if(!hit?.rayOrigin||!hit?.rayDirection||!Number.isFinite(hit.distanceWorld))return false;
+    const distance=Math.max(0,hit.distanceWorld-.035); // End just before the selected volume, not inside its own solid geometry.
+    if(distance<.04)return true;
+    const start=hit.rayOrigin,end=start.clone().addScaledVector(hit.rayDirection,distance);
+    const shaftT=shaftCoverT(start,end,0);
+    if(shaftT!==null&&shaftT<.985)return false;
+    if(sceneGeometrySightBlock({start,end},owner))return false;
+    const coverQuery=window.NearbyVolumeCollision?.segmentSightHit||window.NearbyVolumeCollision?.segmentHit;
+    const cover=coverQuery?.call(window.NearbyVolumeCollision,start,end,0);
+    if(cover&&cover.t<.985&&!belongsToInteractionOwner(cover.object,owner))return false;
+    const floorT=dynamicSupportHitT(start,end,0);
+    return floorT===null||floorT>=.985;
   }
 
   function computeBanditLos(c, targetPlayer, def) {
@@ -2496,7 +2519,7 @@
       previous: { x: p.prevX / deps.TILE, y: p.prevWorldY, z: p.prevY / deps.TILE },
     })),
     wouldHitHostile,wouldHitShattercask, playerAimSolution, actorHitbox, hasLineOfSight, hasTerrainLineOfSight,
-    focusCandidates, focusedHostile, meleeReachCheck, canMeleeReach,
+    focusCandidates, focusedHostile, interactionSightClear, meleeReachCheck, canMeleeReach,
     ammoChoices, activeAmmoId, setActiveAmmo, cycleAmmo, ammoActionLabel,
     engagementRangePx, rangedAttackRadiusPx,
     setBasicEffect, setSpecialSlot, specialAmmoCount, grantSpecialAmmo, rollSpecialAmmoLoot,

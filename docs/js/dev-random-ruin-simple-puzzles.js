@@ -785,6 +785,7 @@
 
   function crossedRopeChainDeathPlane(x,z,previousY,feetY,previousX=x,previousZ=z) {
     if(!inRuin()||!state||!Number.isFinite(previousY)||!Number.isFinite(feetY)||feetY>=previousY)return false;
+    if(DS.crossedStoryPit?.(x,z,previousY,feetY,previousX,previousZ))return true;
     for(const chain of state.ropeChains){
       const plane=chain.floorY-.5; // Test each actual story rather than a first matching X/Z band.
       if(previousY<plane||feetY>=plane)continue;

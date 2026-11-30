@@ -744,6 +744,44 @@ const census = context.WildlifeSpawn.denNestCensus('map_test_wilds');
 assert.equal(census.caveCount, workspace.animalDens.length, 'wildlife diagnostics expose generic cave total');
 assert.equal(census.denCount, expectedAnimalDens, 'wildlife diagnostics retain true animal-den count');
 
+// Stone senses actual deterministic cave traditions without constructing interiors.
+{
+  const area='map_test_stone_sensing', id='map_i_den_map_test_stone_sensing_probe';
+  const template=Cave.__test.sitesByMapId.get(ruinMap.id);
+  const profile={...template,mapId:id,zoneId:area,denId:'probe',signature:'stone-sensing-probe',mouthAnchor:{x:8,y:9}};
+  const den={id:'probe',x:0,y:0,mouthAnchor:{x:8,y:9},caveSite:profile};
+  zoneLayouts.set(area,{dens:[den]});
+  Cave.__test.sitesByZone.set(area,[profile]);
+  Cave.__test.sitesByMapId.set(id,profile);
+  const seed=Cave.__test.hashSeed(profile.signature+':ruin');
+  const target=()=>Cave.stoneRuinTargets(area,()=>false);
+  let result=target()[0];
+  assert.equal(result.kind,'possible cave ruin');
+  assert.equal(result.x,8.5);
+  assert.equal(result.z,9.5);
+  assert.equal(result.theme,['tothal','hronal','kanthic'][seed%3]);
+  const actual=Cave.__test.sitesByMapId.get(id);
+  Cave.__test.plansByMapId.set(id,{profile:actual,ruinEntrance:{seed,col:4,row:5}});
+  result=target()[0];
+  assert.equal(result.kind,'cave ruin');
+  const inside=Cave.stoneRuinTargets(id,()=>false)[0];
+  assert.equal(inside.x,4.5);
+  assert.equal(inside.z,5.5);
+  assert.equal(inside.theme,result.theme);
+  assert.equal(Cave.stoneRuinTargets(area,(s,n)=>s===actual.signature&&n===seed).length,0);
+  assert.equal(Cave.stoneRuinTargets(id,()=>true).length,0);
+  Cave.__test.plansByMapId.set(id,{profile:actual,ruinEntrance:null});
+  assert.equal(target().length,0,'actual cave without a valid doorway is not sensed');
+  Cave.__test.plansByMapId.set(id,{profile:{...actual,signature:'retired'},ruinEntrance:null});
+  assert.equal(target()[0].kind,'possible cave ruin','old cached plan cannot hide a new cave incarnation');
+  den.collapsed=true;
+  assert.equal(target().length,0);
+  Cave.__test.plansByMapId.delete(id);
+  Cave.__test.sitesByMapId.delete(id);
+  Cave.__test.sitesByZone.delete(area);
+  zoneLayouts.delete(area);
+}
+
 // Exercise the real aimed door prompt and explicit action, including all four orientations.
 {
   const previousArea=deps.getCurrentArea;

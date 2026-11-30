@@ -42,6 +42,11 @@
   const FIXTURE_MARGIN = .12; // Keeps central fixtures inside each slab's walkable perimeter, including the smallest ice pads.
   const SAFE_GAP_FRACTION = 0.85;
   const FALL_SAFE_DROP = 3, FALL_DAMAGE_PER_UNIT = 3.2;
+  const WING_DEATH_DEPTH = 3; // Preferred depth, reduced when a lower story's ceiling needs room.
+  const PIT_BASIN_THICKNESS=.4, PIT_BASIN_CENTER_OFFSET=.22; // Shared visual basin dimensions.
+  const PIT_UNDERSIDE=PIT_BASIN_THICKNESS/2+PIT_BASIN_CENTER_OFFSET;
+  const WING_PIT_CLEARANCE=.25; // Minimum vertical air gap between basin underside and lower roof.
+  const MIN_WING_PIT_DEPTH=.75; // The fatal plane is .5 below the bank; never build a shallower hazard than that.
   const DEATH_DEPTH = 8; // Pit bottom sits this far below the ground gallery.
 
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -273,6 +278,78 @@
     return false;
   }
 
+  function wingPitDepth(storySpacing,lowerCeilingHeight){
+    if(![storySpacing,lowerCeilingHeight].every(Number.isFinite))throw new Error('Invalid wing pit clearance inputs');
+    const available=storySpacing-lowerCeilingHeight-PIT_UNDERSIDE-WING_PIT_CLEARANCE;
+    const depth=Math.min(WING_DEATH_DEPTH,Math.floor((available+1e-9)*100)/100); // Round down, never exceed clearance.
+    if(depth<MIN_WING_PIT_DEPTH)throw new Error('Insufficient vertical clearance for a wing death pit: '+available);
+    return depth;
+  }
+
+  // Both the shaft and wing rooms own this exact tradition-specific basin; the bed is never a walkable support.
+  function buildDeathPit({THREE,group,owned,materials,DS,scope,id,bounds,topY,bottomY,tradition,seed=0,name='death-pit',plasmLabel=id,storyY}) {
+    const basic=(color,extra={})=>{const m=new THREE.MeshBasicMaterial({color,...extra});materials.push(m);return m;};
+    const makeStone=()=>root.ProceduralFurniture?.makePartMaterial?.({materialTexture:'carved_smooth.png',materialLighting:'unlit',materialFillMode:'never',color:'#726d63'})||new THREE.MeshBasicMaterial({color:0x726d63});
+    const firstOwned=owned.length; // Mark only this basin's meshes as non-navigation geometry.
+    const pitY = bottomY, sizeX = bounds.maxX-bounds.minX, sizeZ = bounds.maxZ-bounds.minZ; // Rectangular wings and square shafts share the same geometry.
+    const cx=(bounds.minX+bounds.maxX)/2, cz=(bounds.minZ+bounds.maxZ)/2;
+    const basin = new THREE.Mesh(new THREE.BoxGeometry(sizeX, PIT_BASIN_THICKNESS, sizeZ), basic(0x211c1b));
+    basin.position.set(cx, pitY - PIT_BASIN_CENTER_OFFSET, cz); basin.name = name+'-death-pit'; group.add(basin); owned.push(basin);
+    // The basin's four sides, from below its bed up to the ground gallery. Without them the 8-unit drop was open
+    // to the black void on every side (and a fall showed straight past the gallery). Same patch-stretched carved
+    // stone as the shaft masonry (RuinWallFaces); faces point into the pit only. Visual only: the pit stays fatal.
+    const Faces = root.RuinWallFaces || (typeof module === 'object' && module.exports ? require('./ruin-wall-faces.js') : null);
+    if (Faces?.pitWallQuads && THREE.BufferGeometry) {
+      const wallStone = makeStone(); materials.push(wallStone); // Own material: the slab floor x-ray uniforms must not reach the pit walls.
+      const pitWalls = new THREE.Mesh(Faces.toGeometry(THREE, Faces.pitWallQuads({ minX: bounds.minX, minZ: bounds.minZ, sizeX, sizeZ, bottom: pitY - PIT_UNDERSIDE, top: topY })), wallStone);
+      pitWalls.name = name+'-death-pit-walls';
+      pitWalls.layers?.disable?.(1); // Each stretched carved-stone patch carries its own ink: no generated shell outline.
+      group.add(pitWalls); owned.push(pitWalls);
+    }
+    if (tradition !== 'kanthic') {
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(sizeX, sizeZ), basic(tradition === 'tothal' ? 0xb7ecfa : 0xff4215));
+      sheet.rotation.x = -Math.PI / 2; sheet.position.set(cx, pitY + .03, cz); sheet.name = name+'-' + tradition + '-hazard'; group.add(sheet); owned.push(sheet);
+    }
+    if (tradition === 'tothal' && root.IceStalagmiteCoverage?.build) {
+      const iceScale=Math.min(1,(topY-bottomY-.30-.04)/2.2); // Tips remain >= .30 below the bank, including their .04 lift.
+      const ice = root.IceStalagmiteCoverage, tempMaterial = basic(0xffffff, { transparent: true, opacity: 0, depthWrite: false });
+      const chunk = 8, width = Math.floor(sizeX), depth = Math.floor(sizeZ), baseX = cx-width/2, baseZ = cz-depth/2;
+      for (let dz = 0; dz < depth; dz += chunk) for (let dx = 0; dx < width; dx += chunk) {
+        const source = new THREE.Group(), cubes = [];
+        for (let zz = dz; zz < Math.min(depth, dz + chunk); zz++) for (let xx = dx; xx < Math.min(width, dx + chunk); xx++) {
+          const cube = new THREE.Mesh(new THREE.BoxGeometry(1, .02, 1), tempMaterial);
+          cube.position.set(xx + .5, 0, zz + .5); cube.userData.authoredPartId = 'ice-death-cube-' + xx + '-' + zz; source.add(cube); cubes.push(cube);
+        }
+        const growth = ice.build(THREE, source, { kind: 'iceStalagmites', seed: seed + dx * 131 + dz * 17, count: Math.min(64, cubes.length), density: 1, iceCluster: 3, radius: .28,
+          iceHeightMin: .65*iceScale, iceHeightMax: 2.2*iceScale, iceRoughness: .27, iceOpacity: .92, color: '#c2e8fb', iceEngulf: .45, iceFootprintPadding: .06, iceFacets: 5, iceTipSharpness: .84, iceLean: .14, target: 'all' });
+        growth.position.set(baseX + dx, pitY + .04, baseZ + dz); group.add(growth);
+        growth.traverse(node => { if (node.isMesh) {owned.push(node);if(node.material)materials.push(node.material);} });
+        for (const cube of cubes) cube.geometry.dispose();
+      }
+    }
+    for(let i=firstOwned;i<owned.length;i++){
+      owned[i].userData ||= {};
+      owned[i].userData.devRuinFootprintIgnore=true;
+    }
+    DS?.registerPit?.({id,scope,bounds,storyY,bottomY});
+    let plasm=null; // The canonical Kanthic patch is mounted once the theme world exists.
+    let disposed=false;
+    return {
+      attachPlasm(){
+        if(disposed)return false;
+        if(tradition!=='kanthic'||plasm)return true;
+        const themes=root.DevRandomRuinLichThemes;
+        if(themes?.activeTheme?.()!==tradition)return false;
+        const tiles=[];
+        for(let z=Math.floor(bounds.minZ);z<Math.ceil(bounds.maxZ);z++)for(let x=Math.floor(bounds.minX);x<Math.ceil(bounds.maxX);x++)tiles.push({x,z,y:bottomY});
+        plasm=themes.createPlasmPatch?.(tiles,{permanent:true,ignoreClear:true,label:plasmLabel,...(Number.isFinite(storyY)?{parent:group}:{})})||null;
+        return !!plasm;
+      },
+      plasmAttached:()=>!!plasm,
+      dispose(){if(disposed)return;disposed=true;plasm?.dispose?.();plasm=null;DS?.remove?.(id);}
+    };
+  }
+
   function mount(plan, deps = {}) {
     if (!plan?.ok) throw new Error('Cannot mount an unverified jump shaft.');
     const { THREE, DynamicSurfaces: DS, parent } = deps;
@@ -291,46 +368,9 @@
     const tradeTrim = { tothal: 0xb7ecfa, hronal: 0xff7a30 }[tradition] || 0xb7ecfa;
     const trimMaterial = tradition === 'kanthic' ? null : basic(tradeTrim, { transparent: true, opacity: .55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); // Offset keeps the sheet from flickering against the slab top.
     const cx = plan.centre.x, cz = plan.centre.z, half = plan.central / 2;
-    // ── Death pit under the whole central chamber ─────────────────────────
-    // The ground story is a gallery around it. Nothing is registered as support in the
-    // pit, so walking off the edge or missing a jump falls to the bottom (fatal). Registering
-    // it as a DynamicSurfaces pit also stops free jumps counting the ruin's ground tile as a
-    // landing floor. Hazard art follows the tradition: lava, ice spikes or real plasm.
-    const pitY = plan.pit.bottomY, pitSize = plan.central;
-    const basin = new THREE.Mesh(new THREE.BoxGeometry(pitSize, .4, pitSize), basic(0x211c1b));
-    basin.position.set(cx, pitY - .22, cz); basin.name = 'jump-shaft-death-pit'; group.add(basin); owned.push(basin);
-    // The basin's four sides, from below its bed up to the ground gallery. Without them the 8-unit drop was open
-    // to the black void on every side (and a fall showed straight past the gallery). Same patch-stretched carved
-    // stone as the shaft masonry (RuinWallFaces); faces point into the pit only. Visual only: the pit stays fatal.
-    const Faces = root.RuinWallFaces || (typeof module === 'object' && module.exports ? require('./ruin-wall-faces.js') : null);
-    if (Faces?.pitWallQuads && THREE.BufferGeometry) {
-      const wallStone = makeStone(); materials.push(wallStone); // Own material: the slab floor x-ray uniforms must not reach the pit walls.
-      const pitWalls = new THREE.Mesh(Faces.toGeometry(THREE, Faces.pitWallQuads({ minX: cx - half, minZ: cz - half, size: pitSize, bottom: pitY - .42, top: plan.options.baseY })), wallStone);
-      pitWalls.name = 'jump-shaft-death-pit-walls';
-      pitWalls.layers?.disable?.(1); // Each stretched carved-stone patch carries its own ink: no generated shell outline.
-      group.add(pitWalls); owned.push(pitWalls);
-    }
-    if (tradition !== 'kanthic') {
-      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(pitSize, pitSize), basic(tradition === 'tothal' ? 0xb7ecfa : 0xff4215));
-      sheet.rotation.x = -Math.PI / 2; sheet.position.set(cx, pitY + .03, cz); sheet.name = 'jump-shaft-' + tradition + '-hazard'; group.add(sheet); owned.push(sheet);
-    }
-    if (tradition === 'tothal' && root.IceStalagmiteCoverage?.build) {
-      const ice = root.IceStalagmiteCoverage, tempMaterial = basic(0xffffff, { transparent: true, opacity: 0, depthWrite: false });
-      const chunk = 8, size = Math.floor(pitSize), baseX = cx - size / 2, baseZ = cz - size / 2;
-      for (let dz = 0; dz < size; dz += chunk) for (let dx = 0; dx < size; dx += chunk) {
-        const source = new THREE.Group(), cubes = [];
-        for (let zz = dz; zz < Math.min(size, dz + chunk); zz++) for (let xx = dx; xx < Math.min(size, dx + chunk); xx++) {
-          const cube = new THREE.Mesh(new THREE.BoxGeometry(1, .02, 1), tempMaterial);
-          cube.position.set(xx + .5, 0, zz + .5); cube.userData.authoredPartId = 'ice-death-cube-' + xx + '-' + zz; source.add(cube); cubes.push(cube);
-        }
-        const growth = ice.build(THREE, source, { kind: 'iceStalagmites', seed: plan.options.seed + dx * 131 + dz * 17, count: Math.min(64, cubes.length), density: 1, iceCluster: 3, radius: .28,
-          iceHeightMin: .65, iceHeightMax: 2.2, iceRoughness: .27, iceOpacity: .92, color: '#c2e8fb', iceEngulf: .45, iceFootprintPadding: .06, iceFacets: 5, iceTipSharpness: .84, iceLean: .14, target: 'all' });
-        growth.position.set(baseX + dx, pitY + .04, baseZ + dz); group.add(growth);
-        growth.traverse(node => { if (node.isMesh) owned.push(node); });
-        for (const cube of cubes) cube.geometry.dispose();
-      }
-    }
-    DS.registerPit?.({ id: scope + '-death-pit', scope, bounds: { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half } });
+    const deathPit = buildDeathPit({THREE, group, owned, materials, DS, scope, id:scope+'-death-pit',
+      bounds:{minX:cx-half,maxX:cx+half,minZ:cz-half,maxZ:cz+half}, topY:plan.options.baseY,
+      bottomY:plan.pit.bottomY, tradition, seed:plan.options.seed, name:'jump-shaft', plasmLabel:'shaft-pit'});
     for (const p of plan.platforms) {
       const holder = new THREE.Group(); holder.name = p.id; holder.position.set(p.x, p.y, p.z); group.add(holder);
       const slab = new THREE.Mesh(new THREE.BoxGeometry(p.w, THICKNESS, p.d), stone);
@@ -376,7 +416,6 @@
       },
     });
     const pillarRecords = [], attachedPillars = new Set(), attachedPlasm = new Set(); // Retry an incomplete theme mount without duplicating hazards.
-    let pitPlasmAttached = false; // Kanthic's permanent pit patch must be registered exactly once.
     // The theme composer (lich-themes) owns pillar/plasm behaviour; it may not
     // have built its world yet when the shaft mounts, so attach on first ticks.
     const attachHazards = () => {
@@ -389,13 +428,7 @@
           attachedPillars.add(p.id); pillarRecords.push(record);
         }
       } else if (tradition === 'kanthic') {
-        if (!pitPlasmAttached) {
-          const pitTiles = []; // The permanent pit patch persists across retry attempts, including partial failures.
-          for (let tz = Math.floor(cz - half); tz < Math.ceil(cz + half); tz++) for (let tx = Math.floor(cx - half); tx < Math.ceil(cx + half); tx++) pitTiles.push({ x: tx, z: tz, y: plan.pit.bottomY });
-          const pitPlasm = themes.createPlasmPatch?.(pitTiles, { permanent: true, ignoreClear: true, label: 'shaft-pit' });
-          if (!pitPlasm) return false;
-          pitPlasmAttached = true; plasmHandles.push(pitPlasm);
-        }
+        if (!deathPit.attachPlasm()) return false;
         for (const p of plan.platforms) if (p.kind === 'plasm' && !attachedPlasm.has(p.id)) {
           const handle = themes.createPlasmPatch?.(p.tiles.map(t => ({ x: t.x, z: t.z, y: p.y })), { permanent: true, ignoreClear: true });
           if (!handle) return false;
@@ -423,6 +456,7 @@
     const dispose = () => {
       if (disposed) return; disposed = true;
       plan.mounted = false; // The live scene no longer owns the slots, but hazardsMounted remains an explicit historical guard.
+      deathPit.dispose();
       DS.clearScope(scope);
       footprintBlockers?.remove?.(slabBlockerId); // No slab side collision may outlive its jump-shaft geometry.
       for (const handle of plasmHandles) handle?.dispose?.();
@@ -446,7 +480,7 @@
         && !['explodingPillar','plasm'].includes(p.fixtureSlot.occupiedBy)).map(p => [p.id, p.fixtureSlot.occupiedBy, p.originalKind || null]),
       route0: plan.platforms.filter(p => p.floor === 0).map(p => [p.kind, +p.x.toFixed(2), +p.z.toFixed(2), +p.y.toFixed(2), +p.w.toFixed(2), +p.d.toFixed(2)]), // Compact layout for on-device checks and headless drivers.
       pillars: pillarRecords.length, supportPillars: platformSupports?.getState?.() || null,
-      plasmSlabs: plasmHandles.length, iceTiles: plan.platforms.filter(p => p.kind === 'ice').length, pit: 'death-pit' });
+      plasmSlabs: plasmHandles.length+(deathPit.plasmAttached()?1:0), iceTiles: plan.platforms.filter(p => p.kind === 'ice').length, pit: 'death-pit' });
     plan.mounted = true; // Future Hronal/Kanthic requests cannot swap out already-rendered hazards.
     return {
       plan, method: TRAVERSAL, tick, dispose, columns, supportAt, isVoidAt, isIceAt, tradition, pitY: plan.pit.bottomY, softLanding: true,
@@ -460,7 +494,7 @@
   let active = null;
   const mountTracked = (plan, deps) => { active?.dispose?.(); const runtime = mount(plan, deps); const dispose = runtime.dispose; active = runtime; runtime.dispose = () => { if (active === runtime) active = null; dispose(); }; return runtime; };
   return Object.freeze({
-    TRAVERSAL, RISE, GALLERY, PILLAR_RADIUS, reach, compose, verify, assignFixture, mount: mountTracked, plasmTiles, platformSlabBlocksAt, // Pure helper is also used by platform regression tests.
+    buildDeathPit, wingPitDepth, WING_DEATH_DEPTH, PIT_UNDERSIDE, WING_PIT_CLEARANCE, TRAVERSAL, RISE, GALLERY, PILLAR_RADIUS, reach, compose, verify, assignFixture, mount: mountTracked, plasmTiles, platformSlabBlocksAt, // Pure helper is also used by platform regression tests.
     THICKNESS, EDGE, FIXTURE_MARGIN, SAFE_GAP_FRACTION, DEATH_DEPTH, perimeterPoint, edgeGap, // Shared layout primitives for js/ruin-rope-shaft.js (same slabs, other layout).
     isIceAt: (x, z, y) => !!active?.isIceAt?.(x, z, y),
     flightBlockedAt:(x,z,radius,y,verticalRadius=radius)=>!!active&&platformSlabBlocksAt(active.plan.platforms,x,z,radius,y,verticalRadius), // Skeeri hit the same real slab volume as other flying projectiles.

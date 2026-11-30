@@ -165,13 +165,27 @@
     return records ? sampleFrom(records.values(), x, z, { area, minY, maxY }) : null;
   }
 
-  function pointInPit(x, z, pad = 0) {
+  function pointInPit(x, z, pad = 0, worldY = null) {
     for (const record of pits.values()) {
       if (!recordEnabled(record)) continue;
+      // A wing opening belongs only to its own story; legacy shaft pits remain height-independent.
+      if(Number.isFinite(record.storyY)&&Number.isFinite(worldY)&&Math.abs(worldY-record.storyY)>.75)continue;
       const bounds = recordBounds(record);
       if (contains(bounds, x, z, pad)) return { id: record.id, bounds, record };
     }
     return null;
+  }
+
+  function crossedStoryPit(x,z,previousY,feetY,previousX=x,previousZ=z){
+    if(![x,z,previousY,feetY,previousX,previousZ].every(Number.isFinite)||feetY>=previousY)return false;
+    for(const record of pits.values()){
+      if(!Number.isFinite(record.storyY)||!recordEnabled(record))continue;
+      const plane=record.storyY-.5; // Same fatal plane as the native rope-chain runtime, even before rope objects link.
+      if(previousY<plane||feetY>=plane)continue;
+      const t=(previousY-plane)/(previousY-feetY);
+      if(contains(recordBounds(record),previousX+(x-previousX)*t,previousZ+(z-previousZ)*t))return true;
+    }
+    return false;
   }
 
   function addBlockerFilter(fn) {
@@ -224,7 +238,7 @@
     return {
       surfaces: [...surfaces.values()].map(record => ({ id: record.id, scope: record.scope, enabled: recordEnabled(record), bounds: recordBounds(record) })),
       blockers: [...blockers.values()].map(record => ({ id: record.id, scope: record.scope, enabled: recordEnabled(record), bounds: recordBounds(record) })),
-      pits: [...pits.values()].map(record => ({ id: record.id, scope: record.scope, enabled: recordEnabled(record), bounds: recordBounds(record) })),
+      pits: [...pits.values()].map(record => ({ id: record.id, scope: record.scope, enabled: recordEnabled(record), bounds: recordBounds(record), storyY:record.storyY??null, bottomY:record.bottomY??null })),
       frameClients: beforeRenderClients.size,
       blockerFilters: blockerFilters.size,
     };
@@ -250,7 +264,7 @@
 
   window.DynamicSurfaces = Object.freeze({
     registerSurface, pressurePlateSurface, samplePressurePlate, registerBlocker, registerPit,
-    remove, clearScope, sampleSupport, pointInPit, blockerAt,
+    remove, clearScope, sampleSupport, pointInPit, crossedStoryPit, blockerAt,
     addBlockerFilter, addBeforeRenderClient, debugSnapshot,
   });
 

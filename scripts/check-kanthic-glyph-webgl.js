@@ -56,6 +56,15 @@ const {chromium}=require('playwright');
       const fadeDirect=frame(true);
       fadeDeps.player.y=13;const fadeFar=frame(false);
       fadeDeps.player.x=-12;fadeDeps.player.y=0;const fadeAcross=frame(false);
+      // Ordinary ruins retain a darkened base glyph at all distances. Only its extra
+      // emission is faded, and that replay must still respect the world depth buffer.
+      window.DevRandomRuinLichThemes.activeTheme=()=> 'hronal';
+      fadeDeps.player.x=-1.5;fadeDeps.player.y=0;
+      obstacle.visible=true;
+      const ordinaryNear=frame(false);
+      fadeDeps.player.y=13;
+      const ordinaryFar=frame(false),ordinaryDirect=frame(true);
+      window.DevRandomRuinLichThemes.activeTheme=()=> 'kanthic';obstacle.visible=false;
       // Default fire is still bright outside the engraving radius; explicit opt-in fades both real particle types.
       const fireAnchor=new T.Group();fireAnchor.position.set(-1.5,0,.2);scene.add(fireAnchor);
       const flameSprite=new T.Sprite(new T.SpriteMaterial({color:0xff0000,transparent:true,depthWrite:false}));flameSprite.scale.set(.3,.3,1);fireAnchor.add(flameSprite);
@@ -198,7 +207,7 @@ const {chromium}=require('playwright');
       }
       const composedGpu=composedSample(true),composedDom=composedSample(false);
       rt.dispose();renderer.dispose();
-      return {a,b,c,d,spriteTarget,spriteDirect,restored,voidTarget,voidDirect,cameraSamples,composedGpu,composedDom,fadeNear,fadeMiddle,fadeDirect,fadeFar,fadeAcross,fadeRestored,fireUnrestricted,fireFar,fireNear};
+      return {a,b,c,d,spriteTarget,spriteDirect,restored,voidTarget,voidDirect,cameraSamples,composedGpu,composedDom,fadeNear,fadeMiddle,fadeDirect,fadeFar,fadeAcross,fadeRestored,fireUnrestricted,fireFar,fireNear,ordinaryNear,ordinaryFar,ordinaryDirect};
     });
     for(const x of [results.a,results.b]){
       assert(x.left[1]>150,'unoccluded active-room glyph is bright: '+JSON.stringify(x));
@@ -218,6 +227,10 @@ const {chromium}=require('playwright');
     assert(fadeFar.left[1]<25,'beyond the outer radius no glyph emission remains');
     assert(fadeAcross.left[1]>fadeAcross.covered[1]+15,'different fragments of one wall fade independently: '+JSON.stringify(fadeAcross));
     assert(fadeRestored.left[1]>150,'unconfigured replay keeps its original material and brightness');
+    assert(results.ordinaryFar.left[1]>4,'distant ordinary glyph retains its darkened base draw');
+    assert(results.ordinaryNear.left[1]>results.ordinaryFar.left[1]+20,'ordinary glyph gains extra piercing only near the player');
+    assert(results.ordinaryNear.covered[1]<25,'foreground solid geometry blocks the ordinary replay');
+    assert(Math.abs(results.ordinaryDirect.left[1]-results.ordinaryFar.left[1])<8,'ordinary glyph fade matches on the direct render path');
     assert(results.fireUnrestricted.left[0]>150&&results.fireUnrestricted.covered[2]>150,'default fire sprites and points retain their brightness beyond the pattern range');
     assert(results.fireFar.left[0]<25&&results.fireFar.covered[2]<25,'opted-in fire sprites and points respect the cutoff');
     assert(results.fireNear.left[0]>150&&results.fireNear.covered[2]>150,'configured fire retains full clarity within three tiles');

@@ -68,7 +68,8 @@
   }
 
   function init(injected = {}) {
-    deps = injected; // Same runtime lifecycle and inventory object as PingdortFlocks.
+    if (injected.inventory) deps = {...deps,...injected}; // Keep the live Pack and callbacks supplied by both canonical runtime initialization seams.
+    debug.inventoryReady = !!deps?.inventory;
     return configureLivestock();
   }
   function nestKey(seed,roomId) {
@@ -112,7 +113,10 @@
   function collectNestEgg({seed,roomId,count,theme,palette:broodPalette} = {}) {
     const remaining = remainingEggs({seed,roomId,count});
     if (!remaining) return {ok:false,remaining:0,message:'No fertile Skeeri eggs remain in this nest.'};
-    if (!deps?.inventory) return {ok:false,remaining,message:'Inventory unavailable.'};
+    if (!deps?.inventory) {
+      debug.lastError = 'Live Pack was not injected by either nest or wildlife initialization.';
+      return {ok:false,remaining,message:'Inventory unavailable.'};
+    }
     const bag = deps.inventory;
     const capacity = Math.max(1,Number(window.InventoryStacks?.MAX_TOTAL) || 99);
     if ((Number(bag[FERTILE_EGG]) || 0) >= capacity)
@@ -137,6 +141,7 @@
     deps.refreshItemScroll?.();
     deps.buildInventoryGrid?.();
     deps.refreshActionBar?.();
+    debug.lastError = null;
     debug.eggsCollected++;
     if (!next) debug.clutchesExhausted++;
     debug.lastNest = {world:window.__hobunjiPlayerProfile?.worldId || null,seed,roomId,remaining:next};
