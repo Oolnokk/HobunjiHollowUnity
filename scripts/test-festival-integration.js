@@ -75,15 +75,15 @@ const start = editor.indexOf('let editingLayoutId =');
 const end = editor.indexOf('// Every decor array', start);
 vm.runInContext(editor.slice(start, end), editorContext);
 editorContext.map = structuredClone(town);
-const maskId = town.layouts[0].decor.find(prop => prop.activity?.type === 'masks')?.id;
-assert(maskId, 'first festival must provide a mask activity');
+const maskId = town.layouts[0].decor.find(prop => prop.festivalLocale?.kind === 'dance')?.id;
+assert(maskId, 'first festival must provide a dance floor');
 editorContext.maskId = maskId;
 vm.runInContext(`editingLayoutId = map.layouts[0].id; activeDecor(map).find(prop => prop.id === maskId).col = 31; activeStations(map)[0].col = 29;`, editorContext);
 assert.equal(editorContext.map.layouts[0].decor.find(prop => prop.id === maskId).col, 31);
 assert.deepEqual(editorContext.map.npcStations, town.npcStations);
 assert.deepEqual(editorContext.map.decor, town.decor);
 editorContext.exported = JSON.parse(JSON.stringify(editorContext.map));
-assert.equal(editorContext.exported.layouts[0].decor.find(prop => prop.id === maskId).activity.type, 'masks');
+assert.equal(editorContext.exported.layouts[0].decor.find(prop => prop.id === maskId).festivalLocale.kind, 'dance');
 vm.runInContext(`editingLayoutId = null; setActiveStations(map, [{ id: 'newBase', col: 1, row: 1 }]);`, editorContext);
 assert.equal(editorContext.map.layouts[0].npcStations[0].col, 29);
 // Map-owned station replacement removes expired festival roles, preserving stations owned by other areas/tools.

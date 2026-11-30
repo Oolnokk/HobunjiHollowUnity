@@ -404,6 +404,7 @@
           return;
         }
 
+        if (dialogueOpen && _dialogueWalker === walker) window.FestivalSystem?.greetHachutukara?.(walker); // Ordinary Talk awards candy; synthetic choices never do.
         // Content/priority/merchant selection is feature-owned; this function keeps staging and camera duties.
         if (window.NpcDialogueEntryRouter?.route) await window.NpcDialogueEntryRouter.route(rec, walker);
         else window.DialogueContent?.beginNpcConversation(rec);

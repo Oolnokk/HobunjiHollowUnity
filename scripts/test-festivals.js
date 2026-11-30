@@ -56,7 +56,7 @@ for (const festival of calendar.festivals) {
       assert(active.decor.some(p=>p.serviceId===serviceId),festival.id+' has a real serving table');
       assert(active.decor.some(p=>p.festivalLocale?.kind==='dance'),festival.id+' has a movable paired-dance floor');
       assert(!active.decor.some(p=>p.activity?.type==='welcome'),festival.id+' has no activity board');
-    } else for (const type of festival.activities) assert(active.decor.some(p => p.activity?.type === type), festival.id+'/'+type+' missing');
+    } else if(festival.id==='hachutukara') { assert(!active.decor.some(p=>p.activity),'no activity anchor'); assert(active.decor.some(p=>p.festivalLocale?.kind==='dance')); assert(active.decor.some(p=>p.festivalLocale?.kind==='bandstand')); } else for (const type of festival.activities) assert(active.decor.some(p => p.activity?.type === type), festival.id+'/'+type+' missing');
     assert.strictEqual(active.transitions, town.transitions, 'all exits stay unchanged');
     assert.strictEqual(active.buildings, town.buildings, 'all original buildings stay open');
     assert.strictEqual(active.routes, town.routes, 'all original roads stay unchanged');
@@ -155,19 +155,19 @@ civilDay++;assert.equal(api.fortuneMultiplier('treasureFortune'),1,'fortune expi
 api.restore({ blessing: { stat: 'goodwill', level: 3, expiresDay: year*336+calendar.ordinal(7,22) + 10 } });
 assert.equal(api.blessingMultiplier('goodwill'),1.15,'older ancestor blessings still restore with their original meaning');
 api.restore({ blessing: { stat: 'speed', level: 'broken', expiresDay: Infinity } }); assert.equal(api.blessingMultiplier('speed'), 1);
-// Masks stay a render copy; sweeets/masks cannot be farmed by repeating the menu.
-prop = visit('hachutukara', 'masks');
-const original = { id: 'friend', equippedCosmetics: ['old_hood', 'robe'], appearance: { speciesId: 'mao-ao' } };
-const dressed = costume(original); assert.notStrictEqual(dressed, original); assert.deepEqual(original.equippedCosmetics, ['old_hood', 'robe']); assert(dressed.equippedCosmetics.some(id => id.startsWith('festivalmask_')));
-assert.equal(perform(prop, { mask: 'gar-wolf' }).ok, true);
-assert.equal(perform(prop, { mask: 'grehlr' }).ok, false);
-prop = visit('hachutukara', 'sweets');
-assert(!api.activityProps().some(p=>p.activity.type==='welcome'),'Hachutukara has no guide board');
-hour=16.99; assert.equal(api.actionButton(),null); assert.equal(perform(prop,{npcId:'friend'}).ok,false); assert.strictEqual(costume(original),original);
-hour=17; assert.equal(perform(prop, { npcId: 'friend' }).ok, true); assert.equal(inventory.festivalSweet, 3); assert.equal(buckets.festivalSweet[5],3); assert.equal(defs.festivalSweet.foodEffects.strength,20); assert.equal(perform(prop, { npcId: 'friend' }).ok, false);
-hour=22; assert.equal(perform(prop,{npcId:'newfriend'}).ok,false); assert.strictEqual(costume(original),original);
-prop = visit('hachutukara', 'duel'); assert.equal(perform(prop), true); assert(duelQuest.transient); assert.equal(duelQuest.practice.area, 'town'); assert(duelQuest.isAvailable());
-civilDay += 7; assert.equal(duelQuest.isAvailable(), false);
+// Hachutukara has no activity UI. Ordinary Talk owns annual gifts; masks stay render copies.
+civilDay=calendar.ordinal(1,22);hour=17;position={c:30,r:30};
+const original={id:'friend',equippedCosmetics:['old_hood','robe'],appearance:{speciesId:'mao-ao'}};
+const dressed=costume(original);assert.notStrictEqual(dressed,original);assert.deepEqual(original.equippedCosmetics,['old_hood','robe']);
+assert(dressed.equippedCosmetics.some(id=>id.startsWith('festivalmask_')));
+const donor={rec:npcs[0],area:'town',root:{position:{x:30,z:30}}};
+assert.equal(api.actionButton(),null);assert.equal(api.activityProps().length,0);assert.equal(api.npcRewardAction(donor),null);
+assert.equal(api.perform('duel',{propId:'festival_hachutukara_18'}).ok,false);assert.equal(duelQuest,null);
+hour=16.99;assert.equal(api.greetHachutukara(donor),false);assert.strictEqual(costume(original),original);
+hour=17;assert.equal(api.greetHachutukara(donor),true);assert.equal(inventory.festivalSweet,3);assert.equal(buckets.festivalSweet[5],3);assert.equal(defs.festivalSweet.foodEffects.strength,20);
+assert.equal(api.greetHachutukara(donor),false);assert.equal(api.receiveNpcReward(donor,'festival_npc_sweet').ok,false);
+assert.equal(api.greetHachutukara({...donor,rec:npcs[1],root:{position:{x:100,z:100}}}),false);
+hour=22;assert.equal(api.greetHachutukara({...donor,rec:npcs[1]}),false);assert.strictEqual(costume(original),original);
 // Five Blossoms is a static buffet and free-form dancing; the board cannot grant an old flat Favor reward.
 civilDay=calendar.ordinal(9,15);hour=17;
 assert.equal(api.actionButton(),null,'Five Blossoms has no activity board');

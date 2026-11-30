@@ -38,6 +38,7 @@
   ];
   const SHARED_FEAST_IDS = new Set(['gorkunash','five_blossoms']); // Both feasts share serving, social rewards and dance behavior.
   function sharedFeast() { return SHARED_FEAST_IDS.has(festival()?.id); }
+  function socialGathering() { return sharedFeast() || festival()?.id === 'hachutukara'; } // Shared music/dance only; meals remain exclusive to the two feasts.
   function feastServiceId() { return festival()?.id === 'five_blossoms' ? 'five-blossoms-feast' : 'gorkunash-feast'; }
   function festival() { return window.FestivalCalendar.current(); }
   function year() { return window.CalendarSystem.aotYearNumber(); }
@@ -356,7 +357,7 @@
     return commit(meal.label + ': +' + FOOD_PORTION_HOURS + ' in-game hours of meal effects; fullness ' + currentFullness() + '/10; ' + companions + ' tablemates share a serving.');
   }
   function addFestivalFun(id,amount) {
-    if (!id || !Number.isFinite(amount) || amount <= 0 || !['gorkunash','five_blossoms'].includes(festival()?.id)) return 0; // Event-scoped eligibility remains self-contained for social gain feedback.
+    if (!id || !Number.isFinite(amount) || amount <= 0 || !socialGathering()) return 0; // Event-scoped eligibility remains self-contained for social gain feedback.
     const key = eventKey() + ':' + id; // Event-scoped cap lets every NPC earn independently across seven days.
     const earned = Math.max(0, Number(state.festivalFunEarned[key]) || 0);
     const credited = Math.min(amount, Math.max(0, GORKUNASH_MAX_FUN - earned)); // Buffet, dance/music and keg share one participation budget.
@@ -428,7 +429,7 @@
   function clearPendingDance() { if(!pendingDance)return; pendingDance=null;window.WorldActionInputClaims?.clearClaims?.('dance-invitation');deps?.refreshActions?.(); }
   function askFestivalDance(walker) {
     const id=walker?.rec?.id;
-    if (!sharedFeast()||!festivalHours()||deps?.isFestivalSuspended?.()||!isRomanceable(walker?.rec)
+    if (!socialGathering()||!festivalHours()||deps?.isFestivalSuspended?.()||!isRomanceable(walker?.rec)
       ||walker.area!=='town'||!walker.root?.position||!deps?.getPlayerTile?.())return fail('Approach someone you would like to dance with.');
     if(dance||pendingDance)return fail('Finish your current dance invitation first.');
     const player=deps.getPlayerTile(), reach=Number(window.SCRATCHBONES_CONFIG?.game?.movement?.npc?.socialInteractionRadiusTiles)||6;
@@ -465,7 +466,7 @@
   }
 
   function socialOptionsFor(walker) {
-    return sharedFeast() && festivalHours() && isRomanceable(walker?.rec) && walker.area==='town'
+    return socialGathering() && festivalHours() && !deps?.isFestivalSuspended?.() && isRomanceable(walker?.rec) && walker.area==='town'
       ? [{id:'dance-together',icon:'💃',label:'Ask to dance',run:()=>askFestivalDance(walker)}] : [];
   }
   function registerActivity(id, handler) { if (id && typeof handler === 'function') { handlers.set(id, handler); return true; } return false; }
@@ -476,7 +477,7 @@
     if (!effectiveCache || effectiveCache.raw !== raw || effectiveCache.id !== id) effectiveCache = { raw, id, data: window.MapLayoutSystem?.getEffectiveMapData(raw) };
     return effectiveCache.data;
   }
-  function activityProps() { return (layout()?.decor || []).filter(p => p.activity?.type && festival()?.activities.includes(p.activity.type)); }
+  function activityProps() { if (festival()?.id === 'hachutukara') return []; return (layout()?.decor || []).filter(p => p.activity?.type && festival()?.activities.includes(p.activity.type)); }
   function propCenter(prop) {
     const size = deps?.getDecorSize?.(prop.key) || {}; // Matches makeDecorativeFurnitureMesh's unrotated placement anchor.
     return { c: prop.col + (size.fw || 1) * .5 + (Number(prop.postX) || 0), r: prop.row + (size.fd || 1) * .5 + (Number(prop.postZ) || 0) };
@@ -497,7 +498,7 @@
   function actionButton() {
     if (dance||pendingDance||remembrance) return { icon: '■', label: remembrance?'Stop remembering':pendingDance?'Cancel invitation':'Stop dancing', action: 'festival_stop_dance', allowed: true, style: 'secondary' };
     if (!hachutukaraOpen()) return null;
-    if (sharedFeast()) return null; // Both feasts use ordinary tables and social-wheel dancing, without activity boards.
+    if (socialGathering()) return null; // No Hachutukara venue prompts, including legacy locally edited maps.
     const prop = festival()?.id === 'tzizkhanash' ? activityProps().find(p=>p.activity.type !== 'remembrance' && atProp(p)) : nearestActivity(); // Offering remains directly usable even when remembrance radii overlap.
     if (festival()?.id === 'tzizkhanash' && prop?.activity?.type === 'remembrance') return null; // Standing at the shrine automatically joins the observance.
     if (prop?.festivalLocale && ['dance','story','duel','music','remembrance'].includes(prop.activity.type)
@@ -517,7 +518,6 @@
     if(sharedFeast())return null;
     const id = walker.rec.id; // Same annual claims as the gift table, so the two routes cannot duplicate rewards.
     if (festival()?.id === 'mountaindawn' && favorHearts(id) >= 3 && !claimed(`gift:${id}`)) return { icon: '🎁', label: 'Receive Mountaindawn gift', action: 'festival_npc_gift', style: 'secondary', allowed: true };
-    if (festival()?.id === 'hachutukara' && hachutukaraOpen() && deps.getArea?.() === 'town' && residents().some(rec => rec.id === id) && !claimed(`sweet:${id}`)) return { icon: '🍬', label: 'Ask for sweets', action: 'festival_npc_sweet', style: 'secondary', allowed: true };
     return null;
   }
   function receiveNpcReward(walker, action) {
@@ -527,9 +527,10 @@
     if(festival()?.id==='five_blossoms' && walker.rec.id==='father_hunundi_hodu' && action==='festival_npc_gift')
       return window.FestivalBlossomHunt?.turnInAtHunundi?.(walker); // Same Action 3/secondary NPC path as the established NPC festival reward.
     if(festival()?.id==='gorkunash'&&action==='festival_npc_gift')return askFestivalDance(walker);
-    return handlers.get(action === 'festival_npc_gift' ? 'gifts' : 'sweets')({ npcId: walker.rec.id });
+    return handlers.get('gifts')({ npcId: walker.rec.id }); // Legacy sweets action has no offer and is rejected above.
   }
   function perform(type, payload = {}) {
+    if (festival()?.id === 'hachutukara') return {ok:false,message:'Enjoy the festivities through ordinary social interactions.'}; // Reject stale modal actions without a prompt or toast.
     const f = festival(); // Recheck everything on commit, including stale UI after midnight or travel.
     const prop = activityProps().find(p => p.id === payload.propId && p.activity.type === type);
     if (!f || !f.activities.includes(type) || !atProp(prop) || deps?.isBlocked?.() || !hachutukaraOpen()) return fail('Return to this festival activity area to take part.');
@@ -742,7 +743,7 @@
   // The regular town soundtrack gives way to the live band for Gorkunash's gathering hours (15:00 inclusive to 01:00 exclusive).
   function silencesTownMusic(area) {
     if (area !== 'town' && area !== 'map_hobunji_town') return false;
-    return sharedFeast() && festivalHours();
+    return socialGathering() && festivalHours();
   }
   const gatheringAssignments = new Map(); // Stable per-shift destinations avoid aliasing occupied stations or flickering between locales.
   function musicianAbsent(id) { // Dead, or not loaded at all: the other musician must cover so the festival is never silent.
@@ -772,7 +773,7 @@
   }
   // A musician who cannot walk to the stage (blocked route, trapped in a building) is relieved so the festival is never silent.
   function watchStage() {
-    if (!sharedFeast()) { dutyWatch.clear(); return; }
+    if (!socialGathering()) { dutyWatch.clear(); return; }
     const now = worldHour();
     for (const id of MUSICIANS) {
       const rec = (deps.getNpcs?.()||[]).find(npc=>npc.id===id), walker = (deps.getWalkers?.()||[]).find(w=>w.rec?.id===id);
@@ -823,7 +824,7 @@
     }
     if (pendingDance?.targetNpcId === rec.id) return window.NpcFollowing?.target?.(rec,pendingDance.followSession,1.5) || pendingDance.waitTarget;
     if (dance?.targetNpcId === rec.id) return dance.holdTarget; // Do not resume dining, mingling or a separate NPC dance under the live paired-pose lock.
-    if (sharedFeast() && stageDuty(rec)) {
+    if ((sharedFeast() || festival()?.id === 'hachutukara') && stageDuty(rec)) {
       const station = layout()?.npcStations?.find(s=>s.festivalNpcId===rec.id && s.festivalLocaleKind==='bandstand');
       const target = station && window.NpcScheduling?.resolveNpcStationTarget?.(station.id);
       if (target) { release(); return faceFestivalBandToDancefloor(target); } // Keep ordinary stage pathfinding, but face the live dance floor.
@@ -836,7 +837,7 @@
         return window.FestivalDialogue?.homeTarget?.(rec) || null;
       }
     }
-    if (sharedFeast() && window.NpcSharedMeals) return window.NpcSharedMeals.targetFor(rec); // Cached multi-step meals still use ordinary scheduler/pathfinding targets.
+    if ((sharedFeast() || festival()?.id === 'hachutukara') && window.NpcSharedMeals) return window.NpcSharedMeals.targetFor(rec); // Cached multi-step meals still use ordinary scheduler/pathfinding targets.
     if (!sharedFeast()) {
       const localeTarget = window.FestivalLocaleActivities?.targetFor?.(rec); // Cached, role-specific festival stations instead of generic standing still.
       if (localeTarget) return localeTarget;
@@ -968,7 +969,7 @@
     window.FestivalLocaleActivities?.update?.(); // Same 200ms tick drives other festivals; schedule reads stay cached.
     recoverMissingFestivalGuests(now); // Festival NPCs remain present even after a lazy den/NPC initialization failure.
     const playing = window.SocialActionWheel?.isDancing?.() || window.MusicMinigame?.state?.active; // Both established social paths remain free to start anywhere.
-    if (sharedFeast() && festivalHours() && deps?.getArea?.() === 'town' && playing && !deps?.socialPaused?.() && !document.hidden) {
+    if (socialGathering() && festivalHours() && deps?.getArea?.() === 'town' && playing && !deps?.socialPaused?.() && !document.hidden) {
       socialParticipationS += elapsed;
       if (socialParticipationS >= 1) {
         const seconds = Math.floor(socialParticipationS), position = deps.getPlayerTile(); // Award only actual played whole seconds with nearby company.
@@ -1059,7 +1060,7 @@
       gatheringActive:festivalHours(),gatheringHours:gatheringHoursLabel(),shopsClosed:!deps?.isFestivalSuspended?.() && festivalHours(),
       blossomHost:festival()?.id === 'five_blossoms' ? {ready:blossomHostReady(),target:blossomHostReady()?blossomHostTownTarget():null,walkers:(deps?.getWalkers?.()||[]).filter(w=>w.rec?.id==='father_hunundi_hodu').map(w=>({area:w.area,x:w.root?.position?.x,z:w.root?.position?.z}))} : null, // Dev Companion: determine whether the real host is absent, indoors, or walking to the movable stage.
       fortune:state.blessing?{id:state.blessing.stat,bonus:fortuneBonus(state.blessing.stat),target:window.FestivalCalendar?.blessings?.[state.blessing.stat]?.target}:null,
-      latestChange:festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
+      latestChange:festival()?.id === 'hachutukara' ? 'Ambient mask celebration: shared dance/mingle scheduler, annual sweets on ordinary Talk, no activity prompts.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
   }
   // The combat loader installs the alcohol bridge asynchronously, so registration is retried until it exists.
   let cupProviderRegistered = false;
@@ -1112,7 +1113,8 @@
       resolve:id=>window.NpcScheduling?.resolveNpcStationTarget?.(id),
     });
     window.NpcSharedMeals?.init?.({
-      enabled: () => sharedFeast() && festivalHours() && !deps.isFestivalSuspended?.(),
+      enabled: () => socialGathering() && festivalHours() && !deps.isFestivalSuspended?.(),
+      mealsEnabled: sharedFeast, // Hachutukara has no buffet, bowl queue or keg.
       musicOn: musicPlaying,
       getLayout: layout, getWalkers: deps.getWalkers, minutes: () => worldHour()*60, paused: deps.socialPaused,
       owner:'festivals', canStandAt:deps.canStandAt,
@@ -1260,38 +1262,26 @@
     mark(`gift:${rec.id}`);
     return commit(`${rec.name || rec.displayName || rec.id} gives you 2 × ${deps.getItemDefs()[key].label}.`);
   });
-  registerActivity('sweets', payload => {
-    if (festival()?.id !== 'hachutukara' || !hachutukaraOpen()) return fail('Come back during the evening festivities.');
-    const rec = residents().find(npc => npc.id === payload.npcId);
-    if (!rec) return fail('Choose a townsfolk to collect sweets from.');
-    if (claimed(`sweet:${rec.id}`)) return fail('You have already collected this friend’s sweets this year.');
-    window.CookingSystem?.registerCookedDefinition?.('festivalSweet', SWEET_DEFINITION); // Save the definition and exact quality with the normal cooking inventory.
-    if (!grantItem('festivalSweet', SWEET_COUNT, 5)) return fail('Make room for all three sweets first.');
-    mark(`sweet:${rec.id}`);
-    return commit(`${rec.name || rec.id} gives you ${SWEET_COUNT} powerful animal-shaped sweets.`);
-  });
-  registerActivity('masks', payload => {
-    if (!MASKS.includes(payload.mask)) return fail('Choose one of the festival masks.');
-    if (claimed('mask')) return fail('You have already chosen your free mask this year.');
-    const id = `festivalmask_${payload.mask}`; // Existing mask cosmetic retains all authored tint layers and species variants.
-    if (!deps.grantMask?.(id)) return fail('The mask is unavailable. Try again once its assets have loaded.');
-    window.HobunjiQuickSave?.recordFestivalMask?.(id); // Keep only this earned cosmetic when the tester opts into rewards.
-    mark('mask');
-    return commit('Your silly animal mask is in your clothing inventory. Equip it from the item panel.');
-  });
-  registerActivity('story', (payload, prop) => {
-    if (prop.festivalLocale && (!festivalHours() || Number(window.CalendarSystem?.getHour?.()) >= 22)) return fail('The storyteller has finished for today.');
-    const walker = deps.getWalkers().find(w => w.rec?.id === 'father_hunundi_hodu' && w.area === 'town');
-    if (!walker) return fail('Father Hunundi tells the story here during the evening festivities (17:00–22:00).');
-    window.FestivalUI.close();
-    const started=deps.tellStory(walker, STORY);
-    if (started && !claimed('story')) { // Reward attending Hunundi, using the same yearly-claim ledger as other activities.
-      mark('story');
-      giveFavor('father_hunundi_hodu',2,'story');
-      deps.save?.();
+  // The ordinary Talk entry calls this once; no activity wheel, modal, or dedicated input.
+  function greetHachutukara(walker) {
+    if (festival()?.id !== 'hachutukara' || !hachutukaraOpen() || deps?.getArea?.() !== 'town' || walker?.area !== 'town' || walker._doorstepVisitor || walker.rec?.dead || walker.rec?.deceased) return false;
+    const rec = residents().find(npc=>npc.id===walker.rec?.id);
+    const position = deps?.getPlayerTile?.(), target = walker.root?.position; // Prevent a remote or stale conversation collecting candy.
+    if (!rec || !position || !target || !Number.isFinite(position.c) || !Number.isFinite(position.r) || !Number.isFinite(target.x) || !Number.isFinite(target.z) || Math.hypot(position.c-target.x,position.r-target.z)>6) return false;
+    const gifts = []; // Only successfully granted items consume annual claims.
+    if (!claimed(`sweet:${rec.id}`)) {
+      window.CookingSystem?.registerCookedDefinition?.('festivalSweet', SWEET_DEFINITION);
+      if (grantItem('festivalSweet', SWEET_COUNT, 5)) { mark(`sweet:${rec.id}`); gifts.push(`${SWEET_COUNT} Hachutukara sweets`); }
     }
-    return started;
-  });
+    if (!claimed('mask')) {
+      const index = [...rec.id].reduce((sum,letter)=>sum+letter.charCodeAt(0),0)%MASKS.length; // Same stable mask as the celebrating donor.
+      const id = `festivalmask_${MASKS[index]}`;
+      if (deps.grantMask?.(id)) { mark('mask'); window.HobunjiQuickSave?.recordFestivalMask?.(id); gifts.push('an animal mask'); }
+    }
+    if (!gifts.length) return false;
+    commit(`${rec.name || rec.displayName || rec.id} gives you ${gifts.join(' and ')}. Happy Hachutukara!`);
+    return true;
+  }
   registerActivity('dance', (payload, prop) => {
     if (prop.festivalLocale && !festivalHours()) return fail('The dance gathering has not begun.');
     if (dance || remembrance) return fail('Finish your current activity first.');
@@ -1311,18 +1301,7 @@
     return {ok:true};
   });
   registerActivity('liquor', () => takeOrRefillCup()); // The festival keg: a free temporary cup, not a bottle for the bag.
-  registerActivity('duel', (payload, prop) => {
-    if (prop.festivalLocale && (!festivalHours() || Number(window.CalendarSystem?.getHour?.()) >= 22)) return fail('The sparring exhibition is over for today.');
-    const walker = deps.getWalkers().find(w => w.rec?.id === 'spearhead_unumanuk' && w.area === 'town');
-    if (!walker) return fail('Spearhead supervises the friendly duels here during the evening festivities (17:00–22:00).');
-    if (window.CombatTutorial?.active()) return fail('Finish your current practice first.');
-    window.FestivalUI.close();
-    const arena = { area: 'town', ...propCenter(prop) }; // Moves with the editor-authored ring; the existing training system owns combat and cleanup.
-    const duelEvent = eventKey(); // Availability and rewards remain tied to the event that actually started this round.
-    const quest = { isAvailable: () => eventKey() === duelEvent && hachutukaraOpen(), id: `festival_duel_${year()}`, title: 'Hachutukara — Laugh at Fear', opponentNpcId: 'oddclaw_unumanuk', transient: true, practice: arena, steps: [{ id: 'fearless', title: 'Friendly duel', text: 'Stand calmly against Oddclaw. Land three ordinary hits while he spars back. Our borrowed weapons cannot cost you your belongings, and we restore your resources when you finish or leave.', check: 'hit', count: 3, hostile: true, goal: 'Land three hits on Oddclaw', weapon: 'hatchet' }], onComplete: () => { if (eventKey() === duelEvent && hachutukaraOpen() && !claimed('duel')) { mark('duel'); giveFavor('spearhead_unumanuk', FESTIVAL_MAX_FAVOR, 'duel'); giveFavor('oddclaw_unumanuk', FESTIVAL_MAX_FAVOR, 'duel'); commit('Fear faced! +' + FESTIVAL_MAX_FAVOR + ' Favor with Spearhead and Oddclaw.'); } } };
-    return window.CombatTutorial.start(quest, walker);
-  });
-  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen,
+  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, greetHachutukara,
     socialOptionsFor, festivalHours, gatheringHoursLabel, shopsClosedFor, silencesTownMusic, musicPlaying, feastMenu, feastDishDetails, contestStandings, festivalBowl, festivalCup, heldVessel, vesselDef, takeOrRefillCup, takeFestivalBowl, fillFestivalBowl, eatFestivalBowl, currentFullness, addFestivalFun, askFestivalDance, festivalFoodStacks,
     discardFestivalBowl, potIndexAtAim, seatedMealAction, toggleSeatedMeal, isDiningSeat, settleTestRewards, get pendingDance() { return pendingDance; }, get dance() { return dance; }, getNpcs: () => deps?.getNpcs?.() || [] };
 })();
