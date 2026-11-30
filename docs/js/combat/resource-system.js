@@ -1017,7 +1017,7 @@
 
   // Black Stamina stores remaining recovery capacity, not debt. No debt means no penalty.
   function exhaustionStatMultiplier(entity) {
-    if (!entity?.exhaustion?.active) return 1;
+    if (!entity?.exhaustion?.active || entity.exhaustion.blackStamina >= 100) return 1;
     return 0.75 * clamp(Number(entity.exhaustion.blackStamina) || 0, 0, 100) / 100;
   }
 
@@ -1342,7 +1342,8 @@
   }
 
   function addAttackAffliction(entity, id, amount, opts) {
-    const added = window.ResourceSystem.addAffliction(entity, id, amount * exhaustionIncomingMultiplier(entity)); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
+    const vulnerability = AFFLICTIONS[id]?.family === 'enhanced' || AFFLICTIONS[id]?.immutable ? 1 : exhaustionIncomingMultiplier(entity); // Beneficial and immutable reserves are not incoming harmful buildup.
+    const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
     if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
       window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup itself is participation; later ticks need not guess who last hit.
     }

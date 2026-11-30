@@ -7619,7 +7619,7 @@
           }
           window.AnimalVocalizations?.tickCreature?.(c, entityDt);
           const def = c.def;
-          const attackSpeedMul = window.ResourceSystem?.timedDebuffModifier?.(c, 'attackSpeed') ?? 1; // Sluggish slows the shared hostile attack-cadence clock without slowing locomotion/AI simulation.
+          const attackSpeedMul = window.ResourceSystem?.getExhaustionSpeed?.(c) ?? 1; // Exhaustion and Sluggish share the hostile cadence clock.
           c.attackCooldownT = Math.max(0, c.attackCooldownT - entityDt * attackSpeedMul);
           const herdNight = !!c.herdKey && !!window.Music?.isNightTime?.(); // Used by open-air herd sleeping; unlike den packs these animals remain visible in a tight group.
           if (!herdNight && c._animalSleeping) {
@@ -7807,9 +7807,11 @@
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
           let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
           // Humanoids retain their ordinary chase wrapper; all other ground actors and staggered humanoids share this early dodge seam.
-          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (c._enemyDodge || c._enemyDodgePending || window.Combat?.isStaggered?.(c)));
+          const dodgeInFlight = !!(c._enemyDodge || c._enemyDodgePending); // Committed reactions are advanced even if the actor leaves chase.
+          const earlyDodge = !c.isBandit || c.knockbackT > 0 || c.prone || (c.state !== 'chase' && (dodgeInFlight || window.Combat?.isStaggered?.(c)));
           const dodgeResult = earlyDodge && !c._knockbackLedgeFall && !jugEscape && !(c.combatTutorialTarget && !c.combatTutorialHostile)
-            ? window.EnemyDodge?.update?.(c, entityDt, targetPlayer, !c._animalSleeping && (!c.isBandit || c.state === 'chase' || c.state === 'patrol-chase')) : null;
+            ? window.EnemyDodge?.update?.(c, entityDt, targetPlayer, !c._animalSleeping && !visuallyLodSleeping && (c.state === 'chase' || c.state === 'patrol-chase' || (!c.isBandit && distToPlayer <= TILE * 8))) : null;
+          if ((c._knockbackLedgeFall || jugEscape) && dodgeInFlight) window.EnemyDodge?.cancel?.(c); // Physical fall/jug escape wins without leaving a frozen roll.
           if (dodgeResult?.handled) {
             moving = dodgeResult.moving; aimAngle = dodgeResult.aimAngle;
           } else if (c._knockbackLedgeFall) {

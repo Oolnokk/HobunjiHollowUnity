@@ -124,7 +124,7 @@
   }
 
   function blockedDodge(entity) {
-    return !entity || entity.health <= 0 || entity.prone || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
+    return !entity || entity.health <= 0 || entity.prone || entity._downed || entity.tzatzulCapturedBy || entity._knockbackLedgeAir || entity._knockbackLedgeFall || entity.onBranch || entity._cliffClimb || entity._attachment || window.ResourceSystem?.hasTimedDebuff?.(entity, "knockdown");
   }
 
   function beginDodge(entity, threat) {
@@ -218,13 +218,17 @@
         ...collision, remainingPx: Math.max(0, state.remainingS) * dodgeSpeedPxS,
       }); // Only actual blocked swept movement triggers the same material-specific KnockbackCollisionImpact as player rolls.
     }
-    if (state.remainingS <= 0 || stepPx < 0.01) finishDodge(entity);
-    return { handled: true, moving: !!entity._enemyDodge, aimAngle: state.animal ? state.heading : Math.atan2(targetPlayer.y - entity.y, targetPlayer.x - entity.x) };
+    if (state.remainingS <= 0 || (travelDt > 0 && stepPx < 0.01)) finishDodge(entity);
+    return { handled: true, moving: !!entity._enemyDodge, aimAngle: state.animal ? state.heading : targetPlayer ? Math.atan2(targetPlayer.y - entity.y, targetPlayer.x - entity.x) : entity.facing || 0 };
   }
 
   function maybeReact(entity, dt, targetPlayer, allowThreat = true) {
-    if (!deps || blockedDodge(entity)) { cancel(entity); return null; }
-    entity._enemyDodgeCooldownT = Math.max(0, (Number(entity._enemyDodgeCooldownT) || 0) - dt);
+    if (!deps || !entity) return null;
+    const hasDodge = !!(entity._enemyDodge || entity._enemyDodgePending); // Idle distant wildlife needs no threat or status queries.
+    const mayEscape = !!entity.staggered?.active;
+    if (!hasDodge && !mayEscape && !allowThreat && !(entity._enemyDodgeCooldownT > 0)) return null;
+    if (blockedDodge(entity)) { if (hasDodge) cancel(entity); return null; }
+    if (entity._enemyDodgeCooldownT > 0) entity._enemyDodgeCooldownT = Math.max(0, entity._enemyDodgeCooldownT - dt);
     const active = updateActiveDodge(entity, dt, targetPlayer);
     if (active) return active;
 
@@ -239,14 +243,20 @@
     }
     const pending = entity._enemyDodgePending; // A short committed delay makes the response readable instead of instantaneous.
     if (pending) {
+      const attacker = pending.threat.attacker; // A delayed reaction cannot outlive the attacker or its actual windup.
+      const live = pending.threat.source === 'npc-duel' ? pending.threat : window.Combat?.currentPlayerMeleeThreat?.();
+      if (!allowThreat || !attacker || attacker.health <= 0 || (attacker.areaId && entity.areaId && attacker.areaId !== entity.areaId) || !live || live.id !== pending.threat.id) {
+        entity._enemyDodgePending = null;
+        return null;
+      }
       pending.remainingS = Math.max(0, pending.remainingS - dt);
-      if (pending.remainingS <= 0) beginDodge(entity, pending.threat);
+      if (pending.remainingS <= 0 && !beginDodge(entity, live)) return null;
       return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
     }
 
     if (!allowThreat || stagger || entity._enemyDodgeCooldownT > 0 || entity._banditAction || entity._banditPreparedCharge || entity._banditLunging || entity._rangedAction || entity.retreatT > 0 || window.Combat?.animalAttacks?.isBusy?.(entity) || window.Combat?.telegraph?.isBusy?.(entity)) return null;
     const threat = window.Combat?.currentPlayerMeleeThreat?.(); // Shared player windup metadata; absent outside a real authored melee attack.
-    if (!threat || threat.id === entity._enemyDodgeLastThreatId) return null;
+    if (!threat || !threat.attacker || (threat.attacker.areaId && entity.areaId && threat.attacker.areaId !== entity.areaId) || threat.id === entity._enemyDodgeLastThreatId) return null;
     const status = threatStatus(entity, threat); // Range+cone gate prevents off-axis or distant enemies reacting psychically.
     if (!status.exposed) return null;
     entity._enemyDodgeLastThreatId = threat.id;
@@ -257,7 +267,7 @@
     }
     const delayS = Math.min(tuning.reactionDelayS, Math.max(0, threat.timeToImpactS) * 0.45); // Never spends most of a short windup merely waiting to react.
     entity._enemyDodgePending = { threat, remainingS: delayS };
-    if (delayS <= 0) beginDodge(entity, threat);
+    if (delayS <= 0 && !beginDodge(entity, threat)) return null;
     return { handled: true, moving: !!entity._enemyDodge, aimAngle: entity.facing || 0 };
   }
 
