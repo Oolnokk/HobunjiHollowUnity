@@ -426,7 +426,7 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   const states=new Map([[shared.dualWieldReplicas[0],{groundTrail:{grounded:true}}]]);
   const trail=off,sharedPhysics=shared,maxReach=1,available=.4;
   // Evaluate the actual production seed predicate and use its chosen direction.
-  const seedSource=source.slice(source.indexOf('      const peers=sharedPhysics?.dualWieldReplicas;'),source.indexOf('      resolveGroundSlack(trail,seedOffhand'));
+  const seedSource=source.slice(source.indexOf('      const peers=sharedPhysics?.dualWieldReplicas;'),source.indexOf('      const contactDirection=seedOffhand'));
   const seed=vm.runInNewContext(seedSource+';seedOffhand',{sharedPhysics,trail,root,states,maxReach,available});
   assert.equal(seed,true,'grounded main hand permits an independent offhand ground seed');
   api.resolveGroundSlack(off,seed?d:kicked,1,.4,{x:2,y:0,z:0});
@@ -440,41 +440,67 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   }
 }
 
-{ // Grounded modular heads lay down without changing the dedicated grapple/brazier pose or stretching the rope.
+{ // Grounded heads use exact requested angles, with a single endpoint solve at the chosen silhouette.
   const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
   const tilt=api.groundRestTilt({anchorLayer:'modular-head'});
   close(tilt,17*Math.PI/36);
   close(api.groundRestTilt(window.WEAPON_SPRITE_ASSEMBLY_CONFIG.weapons.grappleFlail.flail.head),0);
   close(api.groundRestTilt(window.WEAPON_SPRITE_ASSEMBLY_CONFIG.weapons.hachutuTorchFlail.flail.head),0);
+  close(api.groundRestTilt({anchorLayer:'modular-head',groundRestAngleDeg:30}),Math.PI/3);
   close(api.groundRestTilt({anchorLayer:'modular-head',groundRestAngleDeg:45}),Math.PI/4);
   close(api.groundRestTilt({anchorLayer:'modular-head',groundRestAngleDeg:90}),0);
-  const block=source.slice(source.indexOf('      if(trail.grounded&&!state.groundResting&&state.groundRestTilt>0){'),
+  close(api.groundRestTilt({anchorLayer:'modular-head',groundRestAngleDeg:0}),Math.PI/2);
+  const block=source.slice(source.indexOf('      const contactDirection=seedOffhand?'),
     source.indexOf('      const actual=Math.hypot(trail.x,trail.y,trail.z);'));
-  assert.ok(block.includes('resolveGroundSlack(trail,state.direction'));
-  const solve=(height,grounded=true,restTilt=tilt,alreadyResting=false)=>{
-    const direction={x:0,y:-1,z:0},pivot={x:0,y:height,z:0},trail={grounded:false};
-    const contact={restDrop:.2},maxReach=1,floor=0,worldHeadScale=1;
-    let available=height-.035-.5;
-    api.resolveGroundSlack(trail,direction,maxReach,available,pivot);
-    trail.grounded=grounded&&trail.grounded;
-    const state={groundRestTilt:restTilt,groundResting:alreadyResting,direction,idleHeadMotion:{renderedYaw:.4}};
+  assert.ok(block.includes('resolveGroundSlack(trail,contactDirection'));
+  const solve=({height=.8,x=0,enabled=true,restTilt=tilt,alreadyResting=false,previous=null,freeDrop=.5,restDrop=.2,up=false,seedOffhand=false}={})=>{
+    const direction={x:0,y:up?1:-1,z:0},pivot={x,y:height,z:0},trail=previous?{...previous}:{grounded:false};
+    const contact={restDrop},maxReach=1,floor=0,worldHeadScale=1;
+    const liveDrop=alreadyResting?restDrop:freeDrop,available=height-.035-liveDrop;
+    const state={groundRestEnabled:enabled,groundRestTilt:restTilt,groundResting:alreadyResting,direction,idleHeadMotion:{renderedYaw:.4}};
     const q={axisUp:{},groundRollQ:{set(x,y,z,w){return {x,y,z,w};}},groundRestQ:{
       setFromAxisAngle(axis,yaw){this.yaw=yaw;return this;},
       multiply(roll){this.roll=roll;return this;}
     }};
     const idleQ={copy(value){this.roll=value.roll;this.yaw=value.yaw;}};
-    return vm.runInNewContext('let liveDrop=.5;'+block+';({state,trail,idleQ,available,liveDrop})',
-      {state,trail,pivot,contact,floor,worldHeadScale,maxReach,idleQ,q,available,resolveGroundSlack:api.resolveGroundSlack});
+    const renderDirection={set(x,y,z){return {x,y,z};}};
+    let solves=0;
+    const result=vm.runInNewContext('let liveDrop=initialDrop;'+block+';({state,trail,idleQ,available,liveDrop})',
+      {state,trail,pivot,contact,floor,worldHeadScale,maxReach,idleQ,q,available,initialDrop:liveDrop,seedOffhand,renderDirection,
+        canUseGroundRest:api.canUseGroundRest,resolveGroundSlack(...args){solves++;return api.resolveGroundSlack(...args);}});
+    assert.equal(solves,1,'a temporary upright orientation must not clamp the actual floor endpoint');
+    return result;
   };
-  const resting=solve(.8);
+  const resting=solve();
   assert.equal(resting.state.groundResting,true);
   close(resting.idleQ.yaw,.4);
   close(2*Math.atan2(resting.idleQ.roll.z,resting.idleQ.roll.w),17*Math.PI/36);
   close(.8+resting.trail.y-resting.liveDrop,.035);
   assert.ok(Math.hypot(resting.trail.x,resting.trail.y,resting.trail.z)<=1);
-  const marginal=solve(1.4);
+  const marginal=solve({height:1.4});
   assert.equal(marginal.state.groundResting,false,'never stretch a rope merely to achieve the resting angle');
-  assert.equal(solve(.8,false).state.groundResting,false,'airborne head must keep its normal motion');
-  assert.equal(solve(.8,true,0).state.groundResting,false,'upright special head retains existing orientation');
-  assert.equal(solve(.8,true,tilt,true).idleQ.roll,undefined,'pinned resting heads retain their orientation');
+  assert.equal(solve({up:true}).state.groundResting,false,'suspended upward motion does not trigger rest');
+  assert.equal(solve({enabled:false,restTilt:0}).state.groundResting,false,'dedicated heads preserve their original orientation');
+  const upright=solve({restTilt:0});
+  assert.equal(upright.state.groundResting,true,'explicit modular 90-degree angle locks upright even while dragging');
+  close(upright.idleQ.roll.z,0);
+  const flat=solve({restTilt:Math.PI/2});
+  close(2*Math.atan2(flat.idleQ.roll.z,flat.idleQ.roll.w),Math.PI/2);
+  const pinned=solve({previous:resting.trail,alreadyResting:true,x:.2});
+  assert.equal(pinned.idleQ.roll,undefined,'a pinned head keeps its last rendered quaternion');
+  close(pinned.trail.x+.2,0);
+  const pulled=solve({previous:resting.trail,x:1.5});
+  assert.equal(pulled.state.groundResting,true,'taut dragging keeps the authored angle');
+  close(Math.hypot(pulled.trail.x,pulled.trail.y,pulled.trail.z),1);
+  const lifted=solve({previous:resting.trail,height:2});
+  assert.equal(lifted.state.groundResting,false);
+  assert.equal(lifted.trail.grounded,false);
+  const widerRest=solve({previous:resting.trail,x:.9,freeDrop:.2,restDrop:.6});
+  close(widerRest.trail.x+.9,0); // The real rest disk is wider; no premature upright clamp.
+  const offhand=solve({up:true,seedOffhand:true});
+  assert.equal(offhand.state.groundResting,true,'offhand floor seed uses the same downward direction for rest detection');
+  assert.equal(solve({previous:resting.trail,x:10,up:true}).state.groundResting,false,'teleports must not retain the old floor contact');
+  close(api.groundRestFitDrop({drop:.5,restDrop:.2},true),.2);
+  close(api.groundRestFitDrop({drop:.2,restDrop:.5},true),.2);
+  close(api.groundRestFitDrop({drop:.5,restDrop:.2},false),.5);
 }

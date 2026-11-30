@@ -335,6 +335,7 @@
         +' · connector reach '+result.reach.toFixed(1)+' px'
         +' · connector width '+result.width.toFixed(1)+' px'
         +' · head scale ×'+result.headScale.toFixed(2)
+        +' · ground-rest angle '+(flail.head.groundRestAngleDeg??90)+'° (preview shows free suspension)'
         +(guides?' · gold: shaft anchor / cyan: head contact':' · guides hidden')
         +'. Swipe/tap the haft editor to modify its mount; the preview refreshes from the game recipe.';
     } catch(error) {
