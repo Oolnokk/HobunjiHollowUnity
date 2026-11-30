@@ -773,7 +773,7 @@
   function groundRestTilt(head) {
     const angle = head?.groundRestAngleDeg;
     const degrees = Number.isFinite(angle) ? Math.max(0, Math.min(90, angle))
-      : head?.anchorLayer === 'modular-head' ? 30 : 90;
+      : head?.anchorLayer === 'modular-head' ? 20 : 90;
     return (90 - degrees) * Math.PI / 180;
   }
 
