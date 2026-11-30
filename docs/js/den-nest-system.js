@@ -792,6 +792,11 @@
       }
     }
     if (!best) return null;
+    if(state.mode==='external'){
+      const sight=window.RangedWeapons?.interactionSightClear;
+      if(typeof sight==='function'&&!sight({rayOrigin:raycaster.ray.origin,rayDirection:raycaster.ray.direction,
+        distanceWorld:best.hit.distance},best.record.root))return null; // Never take a baby through solid ruin geometry.
+    }
     const hostile = window.RangedWeapons?.focusedHostile?.(NEST_CONTENT_MAX_RAY_DISTANCE);
     if (hostile && hostile.distanceWorld <= best.hit.distance + 0.05) return null;
     return best;
@@ -819,6 +824,14 @@
     const state={nest,mode:'external',records:nest.records}; // The room owns rig animation, disposal and the persistent count.
     _externalNestStates.add(state);
     return ()=>_externalNestStates.delete(state);
+  }
+
+  function externalNestSnapshot() {
+    return Array.from(_externalNestStates,({nest,records})=>({
+      id:nest.id,areaId:nest.areaId,remaining:nest.remaining,liveBirth:nest.liveBirth,itemKey:nest.itemKey,
+      available:nest.available(),ready:records.filter(r=>r.alphaReady&&!r.disposed&&r.root?.parent).length,
+      holdSeconds:NEST_TAKE_HOLD_S,
+    })); // Read-only mobile/CI diagnostic; no traversal or allocation in the movement loop.
   }
 
   function _currentAimedNestContent() {
@@ -1054,6 +1067,7 @@
     if (!deps || !scene) return [];
     const area = deps.getCurrentArea?.(); // The player can only interact with clutches in the current cave/zone.
     const roots = []; // Rendered nest furniture, not phantom eggs or an entire tree/cavern.
+    for(const {nest} of _externalNestStates)if(nest.areaId===area&&nest.remaining>0&&nest.mesh?.parent)roots.push(nest.mesh);
     const cavern = deps._denNests?.get?.(area);
     if (Number(cavern?.remaining) > 0 && cavern.mesh) roots.push(cavern.mesh);
     for (const branch of window.ClimbSystem?.debugBranchesFor?.(area) || []) {
@@ -1067,7 +1081,7 @@
   }
 
   window.DenNestSystem = {
-    ensureCavernNestFurniture, createExteriorNestFurniture, senseTargets, registerExternalNest,
+    ensureCavernNestFurniture, createExteriorNestFurniture, senseTargets, registerExternalNest, externalNestSnapshot,
     init: (injectedDeps) => { init(injectedDeps); _bindListeners(); },
     teleportToRandomDen, warpToDenAnchor,
     isPlayerNearDenNest, aimedCavernNest, currentAimedNest,
