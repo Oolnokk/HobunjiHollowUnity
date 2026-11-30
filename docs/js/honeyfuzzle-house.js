@@ -279,9 +279,9 @@
       for (const choice of choices) {
         const { appearance, itemKey, index } = choice; // Individual lineage and item label for this button.
         const label = itemKey === QUEEN_ITEM ? 'Queen' : 'Fertile Egg (Legacy)';
-        const genotype = appearance?.genotype;
-        const pigments = [['Coat', appearance?.color], ['Tail', genotype?.tailfeathers?.color], ['Spectacles', genotype?.spectacles?.color]]
-          .filter(([, color]) => /^#[0-9a-f]{6}$/i.test(color || '')); // Show known inherited colors without guessing unknown ones.
+        const visible = appearance && window.HoneyfuzzleSwarm?.appearanceColors?.(appearance.color, appearance.genotype); // Reuse the actual swarm renderer's expressed/shared pigment rules.
+        const pigments = [['Coat', appearance?.color], ['Tail', visible?.distinctTail ? visible.tailColor : null], ['Spectacles', visible?.spectaclesColor]]
+          .filter(([, color]) => /^#[0-9a-f]{6}$/i.test(color || '')); // Show visible inherited colors without guessing unknown ones.
         const details = pigments.map(([part, color]) => `${part} ${color}`).join(' · ') || 'Unknown appearance';
         const b = button(`Place ${label} ${index + 1} — ${details}`, act(() => placeQueen(entry, choice)), !deps.hasFarmPermission('livestock'));
         b.style.cssText = 'display:block;width:100%;margin:6px 0;white-space:normal;text-align:left;min-height:44px';
