@@ -352,6 +352,7 @@
       headRoot: null, headAnchorImage: null, chainImage: null,
       direction: new THREE.Vector3(0, -1, 0), strikeStartDirection: new THREE.Vector3(0, -1, 0), lastPivot: new THREE.Vector3(), hasPivot: false, // Preserves the gravitational chain orientation only when the strike begins.
       groundTrail:{grounded:false,x:0,y:0,z:0,px:0,py:0,pz:0}, // Per-hand world-space slack endpoint; never feeds the shared pendulum.
+      groundRestTilt:groundRestTilt(config.flail?.head), groundResting:false, // Immutable head-specific resting tilt and live contact state.
       idleHeadMotion:{yaw:null,leanX:0,leanZ:0,renderedYaw:null,side:0,perp:null,tipReady:false,tipX:0,tipZ:0,tipY:0,returnX:0,returnZ:0,previousAttack:false,previousProgress:0,sawStrike:false,source:'initial'}, cameraPosition:null, // Retained logical heading and smoothed lean, separate from pendulum.
       lastMovementPosition: new THREE.Vector3(), hasMovementPosition: false, movementPosition: null, movementRoot:null, turnRoot:null, turnYaw:null, turnRate:0, // Character movement source supplied by gameplay, not the weapon's animated joint.
       angularVelocity: new THREE.Vector3(), pivotVelocity: new THREE.Vector3(), hasPhysicsVelocity: false, physicsLength: 0, // Persistent world-space pendulum momentum and measured lever length.
@@ -373,6 +374,7 @@
         inverseRootMatrix: new THREE.Matrix4(), // Converts both suspended parts back into their own baked holder frame without invoking worldToLocal().
         rootInverseWorld: new THREE.Matrix4(), partWorldMatrix: new THREE.Matrix4(), partWorldScale: new THREE.Vector3(), // Exact world-space rope/head transforms cancel non-uniform species body scaling.
         worldQ: new THREE.Quaternion(), headQ: new THREE.Quaternion(), correction: new THREE.Quaternion(),
+        groundRestQ: new THREE.Quaternion(), groundRollQ: new THREE.Quaternion(), // Reused only when a grounded head changes its orientation.
         deltaQ: new THREE.Quaternion(), stepQ: new THREE.Quaternion(), basis: new THREE.Matrix4(),
       }, // Reused by every animation frame, avoiding repeated vector/quaternion/matrix allocations.
       attacking: false, progress: 0, wf: 0.16, sf: 0.28, hf: 0.68, pitchTravelRad: null, yawTravelRad: 0, detachedAt: 0, dead: false, // Per-weapon attack timing supplied by player, enemies, or editor.
@@ -766,6 +768,15 @@
     return group; // The grapple head replaces the ruin rope's brush-shaped grip tip.
   }
 
+  // Ordinary modular replacement heads lay over; dedicated layered grapple/brazier heads retain their upright pose.
+  // The optional angle is measured above the ground, not from vertical.
+  function groundRestTilt(head) {
+    const angle = head?.groundRestAngleDeg;
+    const degrees = Number.isFinite(angle) ? Math.max(0, Math.min(90, angle))
+      : head?.anchorLayer === 'modular-head' ? 30 : 90;
+    return (90 - degrees) * Math.PI / 180;
+  }
+
   function relativePartScale(part) {
     const n = Number(part?.scale ?? 1); // Reads the Tool Hub's chain/head scale in handle-relative units (1 = identical proportional scale).
     return Number.isFinite(n) ? Math.max(0.05, Math.min(8, n)) : 1;
@@ -923,8 +934,11 @@
       :pixelPoint(state.headAnchorImage,state.headAnchor,unit,head.layers[index]?.offsetPx,state.scratch.headAnchorLocal);
     const anchorY=ty(a.x,a.y);
     const anchorX=tx(a.x,a.y),dx=(Number(visual?.x)||0)*unit,dy=(Number(visual?.y)||0)*unit;
-    let lower=Infinity,minX=Infinity,maxX=-Infinity,maxY=-Infinity;
-    const include=(x,y)=>{const xx=tx(x,y)-anchorX+dx,yy=ty(x,y)-anchorY-dy;minX=Math.min(minX,xx);maxX=Math.max(maxX,xx);maxY=Math.max(maxY,yy);lower=Math.min(lower,ty(x,y));}; // Cached contact-relative transformed bounds.
+    let lower=Infinity,minX=Infinity,maxX=-Infinity,maxY=-Infinity,restLower=Infinity;
+    const restSin=Math.sin(state.groundRestTilt),restCos=Math.cos(state.groundRestTilt); // Resting roll's world-Y coefficients; computed only on a contact-cache miss.
+    const include=(x,y)=>{const xx=tx(x,y)-anchorX+dx,yy=ty(x,y)-anchorY-dy;minX=Math.min(minX,xx);maxX=Math.max(maxX,xx);maxY=Math.max(maxY,yy);lower=Math.min(lower,ty(x,y));
+      restLower=Math.min(restLower,xx*restSin+yy*restCos); // Exact resting silhouette support, not the corner of an empty bounding rectangle.
+    }; // Cached contact-relative transformed bounds.
     const auto=state.headParts.map(part=>{
       if(!part.geometry.boundingBox)part.geometry.computeBoundingBox();
       return global.HeldGroundPose?.autoContact?.(part.material?.map?.image,part.geometry.boundingBox,[]);
@@ -946,7 +960,7 @@
       for(const x of [b.min.x,b.max.x])for(const y of [b.min.y,b.max.y])include(part.position.x+x,part.position.y+y);
     }
     const drop=anchorY-lower+(Number(visual?.y)||0)*unit;
-    const result=Number.isFinite(drop)?{drop,minX,maxX,maxY,authored,traced}:null;
+    const result=Number.isFinite(drop)?{drop,minX,maxX,maxY,restDrop:-restLower,authored,traced}:null;
     state.groundHeadContact={profile,unit,parts:state.headParts.map(p=>({geometry:p.geometry,image:p.material?.map?.image})),result};
     return result;
   }
@@ -991,7 +1005,7 @@
 
   function trailCanPin(state,pivot,length,floor,contact,scale) {
     return state.groundTrail.grounded&&canPinGroundHead(state.groundTrail,pivot,length,
-      pivot.y-(floor+.035+tiltedHeadDrop(contact,state.scratch.headQ)*scale));
+      pivot.y-(floor+.035+(state.groundResting?contact.restDrop:tiltedHeadDrop(contact,state.scratch.headQ))*scale));
   }
 
   // A grounded head stays at its last world-space contact until the connector
@@ -1261,8 +1275,10 @@
     // Keep the last rendered quaternion while the grounded head is not being pulled.
     const pinned=contact&&trailCanPin(state,pivot,maxReach,floor,contact,attachmentScale*headScale);
     const idleQ=!state.attacking?(pinned?q.headQ:idleHeadQuaternion(state,pivot,normal,q.headQ,dt)):null;
-    const liveDrop=contact&&idleQ?tiltedHeadDrop(contact,idleQ):null;
-    const available=contact?pivot.y-(floor+.035+liveDrop*attachmentScale*headScale):null;
+    state.groundResting=!!pinned&&state.groundResting; // An airborne or pulled head returns to its existing locomotion orientation.
+    const worldHeadScale=attachmentScale*headScale; // Both upright and resting contacts use the same world-space head size.
+    let liveDrop=contact&&idleQ?(state.groundResting?contact.restDrop:tiltedHeadDrop(contact,idleQ)):null;
+    let available=contact?pivot.y-(floor+.035+liveDrop*worldHeadScale):null;
     const renderDirection=q.target.copy(state.direction); // Reuse post-physics scratch; do not mutate the shared direction.
     const trail=state.groundTrail;
     if(!state.attacking&&!state.fishingFlailHeadSpin&&Number.isFinite(available)){
@@ -1272,6 +1288,17 @@
       const peers=sharedPhysics?.dualWieldReplicas; // Existing pair registry; no second physics simulation.
       const seedOffhand=!trail.grounded&&peers?.[1]===root&&states.get(peers[0])?.groundTrail.grounded&&Math.abs(available)<=maxReach;
       resolveGroundSlack(trail,seedOffhand?renderDirection.set(0,-1,0):state.direction,maxReach,available,pivot);
+      if(trail.grounded&&!state.groundResting&&state.groundRestTilt>0){
+        const restAvailable=pivot.y-(floor+.035+contact.restDrop*worldHeadScale); // Re-evaluate reach against the tilted silhouette before changing the head.
+        if(Math.abs(restAvailable)<=maxReach){
+          const yaw=state.idleHeadMotion.renderedYaw??0; // Same portrait-facing yaw; only the floor-resting roll changes.
+          q.groundRestQ.setFromAxisAngle(q.axisUp,yaw).multiply(q.groundRollQ.set(0,0,Math.sin(state.groundRestTilt/2),Math.cos(state.groundRestTilt/2)));
+          idleQ.copy(q.groundRestQ);
+          liveDrop=contact.restDrop;available=restAvailable;state.groundResting=true;
+          resolveGroundSlack(trail,state.direction,maxReach,available,pivot); // Preserve the per-hand endpoint and clamp the new rope reach.
+        }
+      }
+      state.groundResting=state.groundResting&&trail.grounded;
       const actual=Math.hypot(trail.x,trail.y,trail.z);
       if(actual>1e-10)renderDirection.set(trail.x/actual,trail.y/actual,trail.z/actual);
       if(trail.grounded&&!sharedPhysics){ // Match the old ground-contact damping; lift-off starts from the last visible direction.
@@ -1283,8 +1310,8 @@
         topLocal.x*=ratio.x;bottomLocal.x*=ratio.x;topLocal.y*=ratio.y;bottomLocal.y*=ratio.y;
         chainSpan.copy(topLocal).sub(bottomLocal).normalize();
       }
-      if(Number.isFinite(available))state.groundClearance={length:actual,maxLength:maxReach,fittedScale:fixedScale,trailing:trail.grounded,slack:maxReach-actual,headContact:contact.traced?'auto-alpha':contact.authored?'authored-edge':'bounds',floor,headMinY:pivot.y+trail.y-liveDrop*attachmentScale*headScale,reason:-available>maxReach?'unreachable':'solved'};
-    }else{trail.grounded=false;}
+      if(Number.isFinite(available))state.groundClearance={length:actual,maxLength:maxReach,fittedScale:fixedScale,trailing:trail.grounded,slack:maxReach-actual,headContact:contact.traced?'auto-alpha':contact.authored?'authored-edge':'bounds',restAngleDeg:state.groundResting?90-state.groundRestTilt*180/Math.PI:null,floor,headMinY:pivot.y+trail.y-liveDrop*attachmentScale*headScale,reason:-available>maxReach?'unreachable':'solved'};
+    }else{trail.grounded=false;state.groundResting=false;}
     const worldQ = planeQuaternion(q.headUp.copy(renderDirection).negate(), normal, q.worldQ, q);
     worldQ.multiply(q.correction.setFromUnitVectors(chainSpan, q.axisUp)); // Align both opaque chain endpoints, not the image rectangle.
     const chainCenterWorld = q.chainCenter.copy(pivot).sub(q.tmp.copy(topLocal).multiplyScalar(attachmentScale).applyQuaternion(worldQ)); // Keep the already axis-scaled top contact pinned to the haft.
@@ -1514,7 +1541,7 @@
 
   global.HobunjiWeaponSpriteAssemblies = {
     definitions: DEF, assemblyKind, isGroundNonSolidChild, groundFitSpec, groundStatus:root=>states.get(root)?.groundClearance||null, decorate, setAction, tick, drop, syncDualWield, scheduleTickAfterPose, debugSnapshot, previewParts, enchantmentTargets, dualWieldEnchantmentTargets, bakedPoint,
-    playerGroundSlot, idleGroundContactAllowed, resolveGroundSlack, canPinGroundHead, slackConnectorScale, opaqueAt, anchor, refreshWorldMatrix, definitionFor, ropeSpriteSizing, ropeOpaqueBounds, tintRopePixels, stepPendulum, bodyYawRate, flailDamping, flailStrikeStraightening, flailYawTravel, fishingFlailHeadDirection, clampIdleHeadYaw, easeIdleHeadYaw, stepIdleHeadMotion, advanceIdleHeadMotion, resetIdleHeadMotion, leanHeadBasis, tiltedHeadDrop, // Pure sizing and phase helpers have regression tests.
+    playerGroundSlot, idleGroundContactAllowed, resolveGroundSlack, canPinGroundHead, slackConnectorScale, opaqueAt, anchor, refreshWorldMatrix, definitionFor, ropeSpriteSizing, ropeOpaqueBounds, tintRopePixels, stepPendulum, bodyYawRate, flailDamping, flailStrikeStraightening, flailYawTravel, fishingFlailHeadDirection, clampIdleHeadYaw, easeIdleHeadYaw, stepIdleHeadMotion, advanceIdleHeadMotion, resetIdleHeadMotion, leanHeadBasis, tiltedHeadDrop, groundRestTilt, // Pure sizing and phase helpers have regression tests.
   };
   global.HobunjiCacheAudit?.register('weapon assemblies (weak owner registry)', () => { let count = 0; for (const entry of records) if (liveState(entry)) count++; return count; });
   if (global.RuntimeFrameScheduler?.register) {
