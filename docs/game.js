@@ -13641,13 +13641,18 @@
       const NPC_OFF_AREA_LEGS_INTERVAL_S = 0.5; // Off-area walkers' procedural legs only settle their resting pose at this cadence.
       const NPC_LOD_FAR_TILES = 28;
 
+      const npcFloorSeatTransforms = new WeakMap(); // Ground-seat collision and surface checks are reused for the existing schedule-decision lease.
       function npcSeatTransformForTarget(target) {
-        if (target?.pose === 'sit' && (target.floorSeat || (!target.furnitureKey && !target.furnitureId))) {
-          if (!window.NpcPathfinding.isNpcTileWalkable(target.area,target.c,target.r)) return null;
-          const floorY = npcSurfaceY(target.area,target.c,target.r); // Ground-wide virtual seat feeds the same humanoid hip and leg solver as chairs.
-          return {x:target.c+.5,z:target.r+.5,y:0,worldY:floorY,
+        if (target?.pose === 'sit' && (target.floorSeat || (!target.furnitureKey && !target.furnitureId && target.area))) {
+          if (!Number.isFinite(target.c) || !Number.isFinite(target.r)) return null;
+          if (npcFloorSeatTransforms.has(target)) return npcFloorSeatTransforms.get(target);
+          const valid = window.NpcPathfinding.isNpcTileWalkable(target.area,target.c,target.r);
+          const floorY = valid ? npcSurfaceY(target.area,target.c,target.r) : 0; // Ground-wide virtual seat feeds the existing humanoid hip and leg solver.
+          const transform = valid ? {x:target.c+.5,z:target.r+.5,y:0,worldY:floorY,
             facingRad:Math.PI/2-THREE.MathUtils.degToRad(target.rotY||0),
-            normalDeg:{x:0,z:0},footprintHalfDepth:1000,anchorZ:0};
+            normalDeg:{x:0,z:0},footprintHalfDepth:1000,anchorZ:0} : null;
+          npcFloorSeatTransforms.set(target,transform);
+          return transform;
         }
         if (target?.pose !== 'sit' || !target.furnitureKey) return null;
         const def = DECORATIVE_FURNITURE_DEFS[target.furnitureKey];

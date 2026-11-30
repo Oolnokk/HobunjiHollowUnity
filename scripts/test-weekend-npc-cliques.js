@@ -14,6 +14,19 @@ W.CalendarSystem.getHour=()=>hour;
 const groups=W.WeekendNpcCliques.groups, venues=new Set();
 const inn=JSON.parse(read('docs/config/maps/map_i_inn.json'));
 const furniture=new Map(inn.furniture.map(f=>[f.id,f]));
+const town=JSON.parse(read('docs/config/maps/hobunji_hollow_town.map.json')); // Real map terrain and room floor data.
+const maps=new Map();
+const checkedTiles=new Set();
+function checkTile(target) {
+  const key=target.area+':'+target.c+','+target.r;
+  if(checkedTiles.has(key))return;
+  checkedTiles.add(key);
+  if(target.area==='town'){assert.notEqual(town.tiles[target.c+','+target.r]?.type,'stream','outdoor destinations must be on land');return;}
+  if(!maps.has(target.area))maps.set(target.area,JSON.parse(read('docs/config/maps/'+target.area+'.json')));
+  const map=maps.get(target.area);
+  assert(map.floor.some(([c,r])=>c===target.c&&r===target.r),key+' on authored floor');
+  assert(!map.colliders?.some(([c,r])=>c===target.c&&r===target.r),key+' avoids authored colliders');
+}
 for(day=1;day<=336;day++){
   const weekend=['Anan','Tothu','Uung'].includes(weekday(day));
   for(hour of [12,13,15,17]){
@@ -26,7 +39,7 @@ for(day=1;day<=336;day++){
       assert.equal(new Set(targets.map(t=>t.c+','+t.r)).size,targets.length,'no overlapping group tiles');
       assert.equal(W.provider({id:group.members[0]}).weekendVenue,targets[0].weekendVenue);
       venues.add(targets[0].weekendVenue);
-      for(const t of targets)if(t.furnitureId){const f=furniture.get(t.furnitureId);assert(f&&f.col===t.c&&f.row===t.r&&f.tableId===t.tableId,'seat ID, tile and table match inn')}
+      for(const t of targets){checkTile(t);if(t.furnitureId){const f=furniture.get(t.furnitureId);assert(f&&f.col===t.c&&f.row===t.r&&f.tableId===t.tableId,'seat ID, tile and table match inn')}}
       all.push(...targets);
     }
     assert.equal(new Set(all.map(t=>t.area+':'+t.c+','+t.r)).size,all.length,'cliques have distinct tiles when sharing a venue');
@@ -66,4 +79,12 @@ assert.equal(W.OffAreaNpcTick.logicalStep(walker),false,'remote player visibilit
 delete W.ActorRegistry;
 W.CharacterActionLocks={isLocked:()=>true};assert.equal(W.OffAreaNpcTick.logicalStep(walker),false);delete W.CharacterActionLocks;
 assert.equal(W.OffAreaNpcTick.logicalStep({...walker,rec:{id:'visitor',visitorPresence:{},agenda:[{}]}}),false);
-console.log('Weekend NPC clique calendar, seat allocation and logical scheduling passed.');
+const game=read('docs/game.js');
+assert.match(game,/npcFloorSeatTransforms = new WeakMap/,'ground-seat clearance is cached');
+assert.match(game,/footprintHalfDepth:1000/,'ground seating keeps calves on the broad seat surface');
+assert.match(game,/OffAreaNpcTick\.logicalStep\(w\)/,'logical schedule mode is integrated in the actual walker loop');
+assert.match(game,/WeekendNpcCliques\?\.syncPresentation\?\.\(w,currentArea\)/,'visible drinking uses the actual walker loop');
+const personality=JSON.parse(read('docs/config/npcs/schedule-overrides.json')).personalityOverrides;
+const n=personality.find(x=>x.npcId==='namui_u_hakaru').personality,t=personality.find(x=>x.npcId==='takua_ao_hakaru').personality;
+assert(n.sociability>t.sociability&&n.shyness<t.shyness&&n.inhibition<t.inhibition);
+console.log('Weekend NPC clique calendar, authored destination tiles, seating, personalities and logical scheduling passed.');
