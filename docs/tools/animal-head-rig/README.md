@@ -29,11 +29,26 @@ paint, pose, undo history, and two canvases remain intact when switching tabs.
    or supply a PNG path/import a local PNG. Cosmetics with multiple front/back art
    layers remain individually selectable and exportable. The upper hat canvas previews
    the hat against the current animal and accepts pointer/touch anchor dragging.
-3. Adjust anchor X/Y, relative width, vertical scale, rotation, horizontal skew, pivot
-   within the cropped art, and mirroring. These settings are reversible geometric
-   transforms, not destructive pixel edits. `heightScale` (default 1) and `skewXDeg`
-   (default 0) are optional backward-compatible `hatAttachment` properties used by
-   the named-animal headwear renderer.
+3. Fit the hat with the **head-frame** controls. Every portrait hat is authored on the same
+   234x173 canvas around a standard ~70px-wide head, so a hat keeps its authored proportion to
+   the head (a headband hugs it, a kasa is about twice as wide) and only the *animal's* head has
+   to be described: **Brow X/Y** (where the hat's brow point lands on the sprite; drag on the
+   preview), **Head width** (sprite widths the standard head spans, i.e. how wide this animal's
+   head is at the hat line), **Rotation**, and the warps below. **Front layers draw over the
+   animal and back layers behind it**, through one shared transform, so a kasa's rear half stays
+   registered with its front. All of these are reversible geometric transforms, not pixel edits:
+   - **Vertical scale** (`heightScale`) flattens or stretches the hat. Wide hats on low heads
+     need it (about 0.7 for the current fits).
+   - **Bend** drops (+) or lifts (-) the hat's left and right edges relative to the brow,
+     quadratically, so it wraps a rounded skull instead of floating over it.
+   - **Taper** makes one side taller (+ right, - left): perspective for a head seen at an angle.
+   - **Horizontal / vertical skew** shear the hat; vertical skew lifts one side without
+     tilting the hat's verticals the way rotation does.
+   - **Brow on hat art** moves the standard head's brow point on the hat canvas (rarely needed).
+   - **Mirror** flips the hat; the warp follows the screen side, not the art side.
+   The preview badge warns when the hat reaches past the sprite edge (see below). Fits saved
+   in the older crop-based model (no `fit: "head-frame"`) still render for existing browser
+   previews but can't be mapped onto the new model, so the tab re-derives them for you to refit.
 4. Paint the lower hat canvas using **Smudge**, **Plow**, or **Restore**. The Smudge and
    Plow algorithms come from `modular-weapon-bridge-fill.js`, but the hat workbench
    classifies *all opaque hat pixels* as movable instead of filtering only metal
@@ -51,7 +66,7 @@ paint, pose, undo history, and two canvases remain intact when switching tabs.
 
 ### Committed species fits
 
-Every head-rigged species in `config/creatures/hobunji-creature-bestiary.json` now carries an
+Every head-rigged species in `config/creatures/hobunji-creature-bestiary.json` carries an
 authored `hatAttachment` (exactly what **Download animal record** serializes), so animals wear
 hats without anyone saving a browser preview. Grehlr/Drenkirra Den-Mothers and the Gar-wolf Alpha
 share their base species' sprite and **inherit** its fit (`AnimalNpcHeadwear.attachmentForKind`
@@ -59,17 +74,22 @@ resolves the base species through `baseSpeciesFor`, the same way the browser pre
 copy a fit onto those records.
 
 Constraints the fits are tuned around, and that `scripts/test-animal-hat-fits.js` enforces for every
-catalog hat layer:
+**obtainable** hat layer (hats the player can't get, like the citywatch helmet, are not fitted and
+are not offered for animals; see `NOT_FOR_ANIMALS` in `animal-npc-headwear.js`):
 
 - **The hat is baked into the creature sprite canvas and can't grow it.** The in-world plane and the
   head-rig weight maps are tied to the canvas' exact size, so any hat pixel past the edge is simply
-  clipped. Species whose head touches the top of the sprite (Nazgraku, Puktuk, Moot, Uumkao'ii) get a
-  narrower hat seated at the brow rather than a full-size one perched on the crown. Keep a few pixels
-  of gap; `heightScale` below 1 is the other lever, but it flattens every hat, so prefer a narrower
-  `width`.
-- **The anchor must be on the animal in every frame** (idle and both run frames), otherwise the hat
-  drifts off the head while it moves.
-- When re-fitting, check against the tallest catalog hat (the citywatch helmet), not just a kasa.
+  clipped. Keep at least 3px of gap. Species whose head touches the top of the sprite (Nazgraku,
+  Puktuk, Moot, Uumkao'ii) are why Vertical scale and Bend exist: flatten and wrap the hat rather
+  than shrinking it, so it keeps the same hat-to-head proportion as everyone else.
+- **The brow point must be on the animal in every frame** (idle and both run frames), otherwise the
+  hat drifts off the head while it moves.
+- **Dialogue portraits.** The authored chathead crops are tight to the face, so a hat sized to the
+  head is partly outside them. `composeWithHat` therefore publishes the normalized rect the hat
+  covers (`__hobunjiAnimalNpcHat.bounds`) and `named-animal-npc.js` widens the portrait crop to
+  include it.
+- When re-fitting, check against the widest/tallest obtainable hats (the riverland kasas) as well as
+  the headband and crown.
 
 The lower image canvas rejects pictures larger than 2048 px on either axis or
 2 megapixels total to bound browser memory use, especially on mobile.

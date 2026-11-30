@@ -248,8 +248,14 @@
 
   function drawChathead(source, canvas, kind, opacity = 1) {
     const resolved = window.AnimalChatheadFrame?.frameForKind?.(kind);
-    const frame = resolved?.frame || resolved;
+    let frame = resolved?.frame || resolved;
     if (!frame) return drawFullFrame(source, canvas, opacity);
+    const hat = source?.__hobunjiAnimalNpcHat?.bounds; // A worn hat can reach past the authored head crop (its fit is sized to the head, the crop to the face): widen the crop to show it.
+    if (hat) {
+      const pad = 0.02, x0 = Math.max(0, Math.min(frame.x, hat.x - pad)), y0 = Math.max(0, Math.min(frame.y, hat.y - pad));
+      const x1 = Math.min(1, Math.max(frame.x + frame.width, hat.x + hat.width + pad)), y1 = Math.min(1, Math.max(frame.y + frame.height, hat.y + hat.height + pad));
+      frame = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+    }
     const sourceWidth = Number(source?.width || source?.naturalWidth) || 0;
     const sourceHeight = Number(source?.height || source?.naturalHeight) || 0;
     const targetWidth = Number(canvas?.width) || 200;

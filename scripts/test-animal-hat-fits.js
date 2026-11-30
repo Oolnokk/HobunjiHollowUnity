@@ -1,15 +1,20 @@
 'use strict';
 
 // Committed animal hat fits (hatAttachment in the creature bestiary), authored in the
-// Animal Head Rig Painter's Hats tab. Runs the real runtime normalizer / loader against
-// the real bestiary, sprite PNGs and hat catalog art.
+// Animal Head Rig Painter's Hats tab with the head-frame model. Runs the real runtime
+// (normalizer, loader, projection, compositor) against the real bestiary, sprite PNGs and
+// hat catalog art.
 //
 // Why these invariants:
-//  * The hat is baked into the creature sprite canvas, and both the in-world plane and
-//    the head-rig weight maps are tied to that canvas' exact size. A hat that spills past
-//    the canvas is clipped, it can never grow the canvas. So no catalog hat may leave it.
-//  * The anchor is the point the hat's art pivot sits on, so it must be on the animal in
-//    every frame (idle + run), or the hat floats away from the head while moving.
+//  * Hats keep their authored size relative to a standard head and scale with the animal's head
+//    (`headWidth`), so a headband hugs the head and a kasa is ~2x as wide on every species.
+//  * The hat is baked into the creature sprite canvas, and both the in-world plane and the
+//    head-rig weight maps are tied to that canvas' exact size. A hat that spills past the canvas
+//    is clipped, it can never grow the canvas. So no obtainable hat may leave it.
+//  * The brow point is where the hat's art pivot sits, so it must be on the animal in every frame
+//    (idle + run), or the hat floats away from the head while moving.
+//  * Back layers are drawn behind the animal and front layers over it, through one shared
+//    transform so the two stay registered.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -76,19 +81,10 @@ function catalogHatLayers() {
     const parts = json?.parts?.head?.layers || json?.parts?.hat?.layers || {};
     for (const layer of Object.values(parts)) {
       const url = layer?.image?.url;
-      if (url && !layers.has(url)) layers.set(url, { url, entry: entry.id });
+      if (url && !layers.has(url)) layers.set(url, { url, entry: entry.id, frame: layer.image.frame || null });
     }
   }
   return [...layers.values()];
-}
-
-function opaqueCrop(png) { // Same >= 8 alpha crop the runtime and the workbench use.
-  let x0 = png.width, y0 = png.height, x1 = -1, y1 = -1;
-  for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) {
-    if (png.alpha[y * png.width + x] < 8) continue;
-    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-  }
-  return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
 }
 
 const bestiaryFile = path.join(docs, 'config/creatures/hobunji-creature-bestiary.json');
@@ -98,31 +94,121 @@ const byId = new Map(bestiary.creatures.map(record => [record.id, record]));
 // Runtime under test, loaded the way the Hats tab / game load it.
 const runtimeSource = fs.readFileSync(path.join(docs, 'js/animal-npc-headwear.js'), 'utf8');
 const VARIANT_BASE = { 'grehlr-den-mother': 'grehlr', 'drenkirra-den-mother': 'drenkirra', 'gar-wolf-alpha': 'gar-wolf' };
-const context = {
-  window: { HobunjiAnimalHeadRigSpecies: { baseSpeciesFor: id => VARIANT_BASE[id] || id } },
-  document: { currentScript: { src: 'https://example.test/docs/js/animal-npc-headwear.js' } },
+const ops = []; // Recorded canvas calls from the compositor.
+let matrix = [1, 0, 0, 1, 0, 0];
+const matrixStack = [];
+const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+  m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+const apply = (m, x, y) => ({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] });
+const recordingContext = (record = true) => ({
+  save: () => matrixStack.push(matrix.slice()),
+  restore: () => { matrix = matrixStack.pop(); },
+  translate: (x, y) => { matrix = mul(matrix, [1, 0, 0, 1, x, y]); },
+  rotate: a => { matrix = mul(matrix, [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]); },
+  scale: (x, y) => { matrix = mul(matrix, [x, 0, 0, y, 0, 0]); },
+  transform: (...m) => { matrix = mul(matrix, m); },
+  drawImage: (source, ...args) => { if (record) ops.push({ source, args, matrix: matrix.slice() }); },
+  set imageSmoothingEnabled(_) {},
+});
+const makeContext = (extra = {}) => ({
+  window: { HobunjiAnimalHeadRigSpecies: { baseSpeciesFor: id => VARIANT_BASE[id] || id }, ...(extra.window || {}) },
+  document: {
+    currentScript: { src: 'https://example.test/docs/js/animal-npc-headwear.js' },
+    // Scratch canvases the runtime reads pixels back from (willReadFrequently) aren't the composited output, so they aren't recorded.
+    createElement: () => { const canvas = { width: 0, height: 0 }; canvas.getContext = (_type, options) => recordingContext(!options?.willReadFrequently); return canvas; },
+  },
   fetch: async () => ({ ok: true, json: async () => bestiary }),
-  URL, console,
+  URL, console, ...(extra.globals || {}),
+});
+const load = extra => {
+  const context = makeContext(extra);
+  vm.createContext(context);
+  vm.runInContext(runtimeSource, context, { filename: 'animal-npc-headwear.js' });
+  return context;
 };
-vm.createContext(context);
-vm.runInContext(runtimeSource, context, { filename: 'animal-npc-headwear.js' });
+const context = load();
 const hats = context.window.AnimalNpcHeadwear;
 assert(hats, 'runtime hat adapter must register');
+const { HAT_CANVAS } = hats;
 
-const catalog = catalogHatLayers().map(layer => {
-  const png = decodeRgbaPng(assetPath(layer.url));
-  return { ...layer, png, crop: opaqueCrop(png) };
-});
-assert(catalog.length >= 10, `expected the hat catalog art, found ${catalog.length} layers`);
+// Obtainable hats only (the runtime says which ones are offered for animals).
+const catalog = catalogHatLayers().filter(layer => hats.isHatForAnimals(layer.entry)).map(layer => ({ ...layer, png: decodeRgbaPng(assetPath(layer.url)) }));
+assert(catalog.length >= 15, `expected the obtainable hat art, found ${catalog.length} layers`);
+assert(!catalog.some(layer => /citywatch/.test(layer.url)), 'the citywatch helmet cannot be obtained in game and is not fitted to animals');
+assert(!hats.isHatForAnimals('citywatch_helmet'), 'unobtainable hats are not offered for animals');
+assert(hats.isHatForAnimals('kenk_riverlandskasa_wide') && hats.isHatForAnimals('appearance::hat::bowlkasa'));
 
 const rigged = bestiary.creatures.filter(record => record.headRig);
 assert(rigged.length >= 11, 'bestiary lists the head-rigged species');
 
+// --- the compositor: back behind the animal, front over it, one shared transform -----------------
+async function compositeOrder() {
+  class FakeImage {
+    constructor() { this.naturalWidth = this.width = HAT_CANVAS.width; this.naturalHeight = this.height = HAT_CANVAS.height; }
+    set src(value) { this.path = value; queueMicrotask(() => this.onload?.()); }
+  }
+  const fakeContext = load({
+    globals: { Image: FakeImage },
+    window: { NpcAvatarPreview: { ensurePortraitCosmetics: async () => ({
+      optionCache: new Map([['two-layer-hat', { id: 'two-layer-hat', layers: [
+        { url: './assets/test-front.png', pos: 'front' }, { url: './assets/test-back.png', pos: 'back' }] }]]) }) } },
+  });
+  const api = fakeContext.window.AnimalNpcHeadwear;
+  const animal = { width: 400, height: 200 };
+  ops.length = 0; matrix = [1, 0, 0, 1, 0, 0];
+  const attachment = { fit: 'head-frame', anchor: { x: .3, y: .4 }, headWidth: .2, rotationDeg: -10, bend: 12 };
+  await api.composeWithHat(animal, 'test-kind', 'two-layer-hat', { attachment });
+  const sources = ops.map(op => op.source === animal ? 'animal' : String(op.source.path).includes('back') ? 'back' : 'front');
+  const firstFront = sources.indexOf('front'), lastBack = sources.lastIndexOf('back');
+  assert(sources.includes('back') && sources.includes('front'), 'both the back and the front hat layer are used');
+  assert(lastBack < sources.indexOf('animal'), 'back layers are drawn behind the animal');
+  assert(firstFront > sources.indexOf('animal'), 'front layers are drawn over the animal');
+  const stripOps = layer => ops.filter(op => String(op.source.path || '').includes(layer)).map(op => ({ args: op.args, matrix: op.matrix }));
+  assert.deepEqual(stripOps('back'), stripOps('front'), 'front and back layers share one frame, so they stay registered');
+  assert(stripOps('front').length === HAT_CANVAS.width, 'a warped hat is drawn as one column per hat-canvas pixel');
+  assert(api.getDebug().lastHatId === 'two-layer-hat');
+}
+
+// --- drawHeadFrameLayer must land pixels where hatPointToSprite says (the clip check relies on it) ---
+function drawMatchesProjection() {
+  const W = 1000, H = 500;
+  for (const flipX of [false, true]) {
+    const a = hats.normalizeAttachment({ fit: 'head-frame', anchor: { x: .31, y: .42 }, headWidth: .17, heightScale: .7, skewXDeg: 9,
+      skewYDeg: -6, bend: 21, taper: .35, rotationDeg: -13, flipX });
+    ops.length = 0; matrix = [1, 0, 0, 1, 0, 0];
+    hats.drawHeadFrameLayer(recordingContext(), { width: HAT_CANVAS.width, height: HAT_CANVAS.height }, a, W, H);
+    assert.equal(ops.length, HAT_CANVAS.width);
+    for (const column of [0, 37, 96, 150, 233]) {
+      const { args, matrix: m } = ops[column];
+      const [, , , , dx, dy, dw, dh] = args;
+      const top = apply(m, dx + dw / 2, dy), bottom = apply(m, dx + dw / 2, dy + dh);
+      const x = column + .5;
+      const expectTop = hats.hatPointToSprite(a, W, H, x, 0), expectBottom = hats.hatPointToSprite(a, W, H, x, HAT_CANVAS.height);
+      for (const [got, want] of [[top, expectTop], [bottom, expectBottom]])
+        assert(Math.hypot(got.x - want.x, got.y - want.y) < 1e-6, `column ${column} (flipX ${flipX}) is drawn where hatPointToSprite puts it`);
+    }
+    // Unwarped hats take the single-drawImage path and must agree too.
+    const plainFit = hats.normalizeAttachment({ fit: 'head-frame', anchor: { x: .4, y: .3 }, headWidth: .2, heightScale: .8, rotationDeg: 5, flipX });
+    ops.length = 0; matrix = [1, 0, 0, 1, 0, 0];
+    hats.drawHeadFrameLayer(recordingContext(), { width: HAT_CANVAS.width, height: HAT_CANVAS.height }, plainFit, W, H);
+    assert.equal(ops.length, 1);
+    const [, , , , dx, dy, dw, dh] = ops[0].args;
+    for (const [px, py, cx, cy] of [[dx, dy, 0, 0], [dx + dw, dy + dh, HAT_CANVAS.width, HAT_CANVAS.height]]) {
+      const got = apply(ops[0].matrix, px, py), want = hats.hatPointToSprite(plainFit, W, H, cx, cy);
+      assert(Math.hypot(got.x - want.x, got.y - want.y) < 1e-6, 'single-draw path agrees with hatPointToSprite');
+    }
+  }
+}
+
 (async () => {
+  drawMatchesProjection();
+  await compositeOrder();
+
   for (const record of rigged) {
     const id = record.id;
     const raw = record.hatAttachment;
     assert(raw, `${id}: head-rigged species needs an authored hatAttachment (Animal Head Rig Painter → Hats tab)`);
+    assert.equal(raw.fit, 'head-frame', `${id}: fit must use the head-frame model so hats keep their proportion to the head`);
     const fit = plain(hats.normalizeAttachment(raw));
     assert.deepEqual(fit, raw, `${id}: hatAttachment must be stored exactly as the Hats tab serializes it`);
     assert.equal(fit.enabled, true, `${id}: hats are enabled`);
@@ -132,26 +218,20 @@ assert(rigged.length >= 11, 'bestiary lists the head-rigged species');
       const png = decodeRgbaPng(assetPath(sprite));
       const ax = Math.min(png.width - 1, Math.floor(fit.anchor.x * png.width));
       const ay = Math.min(png.height - 1, Math.floor(fit.anchor.y * png.height));
-      assert(png.alpha[ay * png.width + ax] >= 128, `${id} ${frame}: hat anchor must sit on the animal, not in empty space`);
+      assert(png.alpha[ay * png.width + ax] >= 128, `${id} ${frame}: hat brow point must sit on the animal, not in empty space`);
       if (frame !== 'idle') continue;
 
-      // Mirror of drawAttachedLayer(): crop → width×aspect×heightScale about the art anchor, rotated + skewed about the anchor.
-      const rot = fit.rotationDeg * Math.PI / 180, cos = Math.cos(rot), sin = Math.sin(rot), skew = Math.tan(fit.skewXDeg * Math.PI / 180);
       for (const layer of catalog) {
-        const { crop, png: hat } = layer;
-        const drawW = fit.width * png.width, drawH = drawW * crop.h / crop.w * fit.heightScale;
+        const { png: hat } = layer, f = layer.frame;
+        const kx = HAT_CANVAS.width / (f ? f.width : hat.width), ky = HAT_CANVAS.height / (f ? f.height : hat.height);
         let minX = Infinity, minY = Infinity, maxX = -Infinity;
-        for (let y = 0; y < crop.h; y++) for (let x = 0; x < crop.w; x++) {
-          if (hat.alpha[(crop.y + y) * hat.width + crop.x + x] < 8) continue;
-          let px = (x / crop.w - fit.artAnchor.x) * drawW * (fit.flipX ? -1 : 1);
-          const py = (y / crop.h - fit.artAnchor.y) * drawH;
-          px += skew * py;
-          const X = fit.anchor.x * png.width + px * cos - py * sin;
-          const Y = fit.anchor.y * png.height + px * sin + py * cos;
-          if (X < minX) minX = X; if (X > maxX) maxX = X; if (Y < minY) minY = Y;
+        for (let y = 0; y < hat.height; y++) for (let x = 0; x < hat.width; x++) {
+          if (hat.alpha[y * hat.width + x] < 8) continue;
+          const p = hats.hatPointToSprite(fit, png.width, png.height, (x - (f?.x || 0)) * kx, (y - (f?.y || 0)) * ky);
+          if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minY) minY = p.y;
         }
         assert(minY >= EDGE_MARGIN_PX && minX >= EDGE_MARGIN_PX && maxX <= png.width - EDGE_MARGIN_PX,
-          `${id}: catalog hat ${layer.url} reaches the sprite canvas edge (top ${minY.toFixed(1)}px, left ${minX.toFixed(1)}px, right ${(png.width - maxX).toFixed(1)}px; need ${EDGE_MARGIN_PX}px) and would be clipped`);
+          `${id}: ${layer.url} reaches the sprite canvas edge (top ${minY.toFixed(1)}px, left ${minX.toFixed(1)}px, right ${(png.width - maxX).toFixed(1)}px; need ${EDGE_MARGIN_PX}px) and would be clipped`);
       }
     }
   }
@@ -166,5 +246,5 @@ assert(rigged.length >= 11, 'bestiary lists the head-rigged species');
   }
   assert.equal(hats.getDebug().lastAttachmentSource, 'authored');
 
-  console.log(`animal hat fits ok: ${rigged.length} species × ${catalog.length} catalog hat layers, no clipping`);
+  console.log(`animal hat fits ok: ${rigged.length} species × ${catalog.length} obtainable hat layers, none within ${EDGE_MARGIN_PX}px of the canvas edge`);
 })().catch(error => { console.error(error); process.exit(1); });

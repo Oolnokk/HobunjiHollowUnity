@@ -45,17 +45,20 @@
     '<div><h2>Hat attachment and geometric deformation</h2>',
     '<label class="row"><input id="hatEnabled" type="checkbox" checked> Hat attachment enabled</label>',
     '<div class="grid2">',
-    '<label>Anchor X (0–1)<input id="hatAnchorX" type="number" min="0" max="1" step=".005" value=".5"></label>',
-    '<label>Anchor Y (0–1)<input id="hatAnchorY" type="number" min="0" max="1" step=".005" value=".2"></label>',
-    '<label>Width / sprite width<input id="hatWidth" type="number" min=".02" max="2" step=".01" value=".34"></label>',
+    '<label>Brow X (0–1 of sprite)<input id="hatAnchorX" type="number" min="0" max="1" step=".005" value=".3"></label>',
+    '<label>Brow Y (0–1 of sprite)<input id="hatAnchorY" type="number" min="0" max="1" step=".005" value=".3"></label>',
+    '<label>Head width (sprite widths)<input id="hatWidth" type="number" min=".02" max="1" step=".005" value=".16"></label>',
     '<label>Vertical scale<input id="hatHeightScale" type="number" min=".2" max="3" step=".05" value="1"></label>',
     '<label>Rotation °<input id="hatRotation" type="number" min="-180" max="180" step="1" value="0"></label>',
     '<label>Horizontal skew °<input id="hatSkew" type="number" min="-45" max="45" step="1" value="0"></label>',
-    '<label>Hat art pivot X<input id="hatArtX" type="number" min="0" max="1" step=".01" value=".5"></label>',
-    '<label>Hat art pivot Y<input id="hatArtY" type="number" min="0" max="1" step=".01" value=".86"></label>',
+    '<label>Vertical skew °<input id="hatSkewY" type="number" min="-45" max="45" step="1" value="0"></label>',
+    '<label>Bend (px, + = edges droop)<input id="hatBend" type="number" min="-150" max="150" step="1" value="0"></label>',
+    '<label>Taper (+ = right side taller)<input id="hatTaper" type="number" min="-.8" max=".8" step=".05" value="0"></label>',
+    '<label>Brow on hat art X<input id="hatArtX" type="number" min="0" max="1" step=".005" value=".528"></label>',
+    '<label>Brow on hat art Y<input id="hatArtY" type="number" min="0" max="1" step=".005" value=".387"></label>',
     '</div><label class="row"><input id="hatFlip" type="checkbox"> Mirror hat horizontally</label>',
     '<div class="row"><button id="hatPlace" class="active">Drag hat position on preview</button><button id="hatResetFit">Reset fit from neck rig</button></div>',
-    '<div class="hint">Geometry is non-destructive and saved as <code>hatAttachment</code>. Drag the hat on the animal preview, or enter exact values.</div></div>',
+    '<div class="hint">Hats keep their authored size relative to a standard head (a headband hugs it, a kasa is about twice as wide), so <b>Head width</b> is how wide this animal\'s head is at the hat line and every hat scales with it. <b>Bend</b> wraps the hat over a rounded skull, <b>Taper</b> adds perspective, and the skews/rotation follow the head\'s slope. Back layers draw behind the animal, front layers over it. Geometry is non-destructive and saved as <code>hatAttachment</code>. Drag the brow point on the animal preview, or enter exact values.</div></div>',
     '<div><h2>Pixel deformation brushes</h2>',
     '<div class="row"><button id="hatSmudge" class="active">Smudge</button><button id="hatPlow">Plow</button><button id="hatRestore">Restore</button></div>',
     '<label>Radius <span id="hatRadiusText">12 px</span><input id="hatRadius" type="range" min="1" max="128" value="12"></label>',
@@ -101,11 +104,15 @@
 
   function attachmentFromControls() {
     return hatApi.normalizeAttachment({
+      fit: 'head-frame',
       enabled: el('hatEnabled').checked,
       anchor: { x: bounds(el('hatAnchorX').value, 0, 1), y: bounds(el('hatAnchorY').value, 0, 1) },
-      width: bounds(el('hatWidth').value, .02, 2),
+      headWidth: bounds(el('hatWidth').value, .02, 1),
       heightScale: bounds(el('hatHeightScale').value, .2, 3),
       skewXDeg: bounds(el('hatSkew').value, -45, 45),
+      skewYDeg: bounds(el('hatSkewY').value, -45, 45),
+      bend: bounds(el('hatBend').value, -150, 150),
+      taper: bounds(el('hatTaper').value, -.8, .8),
       rotationDeg: bounds(el('hatRotation').value, -180, 180),
       flipX: el('hatFlip').checked,
       artAnchor: { x: bounds(el('hatArtX').value, 0, 1), y: bounds(el('hatArtY').value, 0, 1) }
@@ -117,9 +124,12 @@
     el('hatEnabled').checked = a.enabled;
     el('hatAnchorX').value = a.anchor.x;
     el('hatAnchorY').value = a.anchor.y;
-    el('hatWidth').value = a.width;
+    el('hatWidth').value = a.headWidth;
     el('hatHeightScale').value = a.heightScale;
     el('hatSkew').value = a.skewXDeg;
+    el('hatSkewY').value = a.skewYDeg;
+    el('hatBend').value = a.bend;
+    el('hatTaper').value = a.taper;
     el('hatRotation').value = a.rotationDeg;
     el('hatFlip').checked = a.flipX;
     el('hatArtX').value = a.artAnchor.x;
@@ -127,11 +137,13 @@
     drawSoon();
   }
   function readAnimal(record) {
-    const raw = record?.hatAttachment || record?.headRig?.hatAttachment || null;
+    const stored = record?.hatAttachment || record?.headRig?.hatAttachment || null;
+    const legacy = !!stored && stored.fit !== 'head-frame'; // Older crop-based fits can't be mapped onto the head-frame model (it depends on which hat they were tuned for).
+    const raw = legacy ? null : stored;
     view.authored = !!raw;
     fillAttachment(raw);
     el('hatSpeciesLabel').textContent = (record?.label || record?.id || 'New animal') +
-      (view.authored ? ' · authored hat fit' : ' · derived from head rig until edited');
+      (view.authored ? ' · authored hat fit' : legacy ? ' · older crop-based fit ignored; re-fit it here' : ' · derived from head rig until edited');
     syncSpecies();
     updateOutput(); // Original applyRecord serialized before this tab restored the selected animal's fit.
   }
@@ -145,6 +157,7 @@
   applyRigToPaint = function applyRigToPaintWithHats(rig) {
     const result = originalApplyRigToPaint(rig);
     if (!view.authored) fillAttachment(null); // Refresh derived hat position once the new sprite/pivot and weight map are ready.
+    else drawSoon(); // An authored fit still needs the preview redrawn once its sprite has loaded, or the canvas stays blank.
     return result;
   };
   const originalApplyRecord = applyRecord; // Integrates imports, bestiary selection and blank records without replacing neck behavior.
@@ -187,8 +200,8 @@
   el('hatLoadBestiary').onclick = () => loadRepoBestiary();
   el('hatLoadJson').onclick = () => el('loadJsonButton').click();
 
-  ['hatEnabled', 'hatAnchorX', 'hatAnchorY', 'hatWidth', 'hatHeightScale', 'hatSkew',
-    'hatRotation', 'hatArtX', 'hatArtY', 'hatFlip'].forEach(id => {
+  ['hatEnabled', 'hatAnchorX', 'hatAnchorY', 'hatWidth', 'hatHeightScale', 'hatSkew', 'hatSkewY',
+    'hatBend', 'hatTaper', 'hatRotation', 'hatArtX', 'hatArtY', 'hatFlip'].forEach(id => {
     el(id).addEventListener('input', changedFit);
     el(id).addEventListener('change', changedFit);
   });
@@ -241,7 +254,7 @@
       for (const spec of specs) {
         const layer = await loadHatImage(spec.path, spec.role, spec.label || spec.path);
         if (token !== view.token) return;
-        if (layer) layers.push(layer);
+        if (layer) { layer.frame = spec.frame || null; layers.push(layer); }
       }
       if (!layers.length) throw new Error('No usable image layers were found for that hat.');
       view.layers = layers;
@@ -280,7 +293,7 @@
     const fallbackLayers = Object.keys(layers).length ? layers :
       Object.values(variants).map(v => v?.parts?.head?.layers).find(v => v && Object.keys(v).length) || {};
     return Object.entries(fallbackLayers).filter(([, v]) => v?.image?.url)
-      .map(([role, v]) => ({ path: v.image.url, role, label: role }));
+      .map(([role, v]) => ({ path: v.image.url, role, label: role, frame: v.image.frame || null })); // Padded PNGs say where the standard hat canvas sits inside them.
   }
   function niceLabel(entry) {
     return String(entry.id || '').split('::').pop().replace(/[_-]/g, ' ');
@@ -523,18 +536,22 @@
     return layer.cropCache;
   }
   function drawAttached(ctx, layer, s, a) {
-    if (!layer || !a.enabled) return;
-    const b = cropRect(layer);
-    if (!b) return;
-    const w = a.width * s.width, h = w * b.h / Math.max(1, b.w) * a.heightScale;
-    ctx.save();
-    ctx.translate(a.anchor.x * s.width, a.anchor.y * s.height);
-    ctx.rotate(a.rotationDeg * Math.PI / 180);
-    ctx.transform(1, 0, Math.tan(a.skewXDeg * Math.PI / 180), 1, 0, 0);
-    if (a.flipX) ctx.scale(-1, 1);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(layer.canvas, b.x, b.y, b.w, b.h, -a.artAnchor.x * w, -a.artAnchor.y * h, w, h);
-    ctx.restore();
+    if (layer) hatApi.drawHeadFrameLayer(ctx, layer.canvas, a, s.width, s.height, layer.frame); // Same function the game's compositor uses.
+  }
+  // How far the drawn hat reaches past the sprite canvas (px, positive = clipped away in game): the hat is baked into the sprite and can't grow it.
+  function overflow(s, a) {
+    let top = 0, left = 0, right = 0;
+    for (const layer of view.layers) {
+      const b = cropRect(layer);
+      if (!b) continue;
+      for (let y = 0; y < b.h; y += 3) for (let x = 0; x < b.w; x += 3) {
+        if (layer.pixels[((b.y + y) * layer.canvas.width + b.x + x) * 4 + 3] < 8) continue;
+        const f = layer.frame, k = f ? f.width / hatApi.HAT_CANVAS.width : 1;
+        const p = hatApi.hatPointToSprite(a, s.width, s.height, (b.x + x - (f?.x || 0)) / k, (b.y + y - (f?.y || 0)) / k);
+        top = Math.max(top, -p.y); left = Math.max(left, -p.x); right = Math.max(right, p.x - s.width);
+      }
+    }
+    return { top, left, right, any: Math.max(top, left, right) > 0 };
   }
   function drawNow() {
     view.redraw = false;
@@ -575,8 +592,11 @@
     placementCtx.beginPath(); placementCtx.moveTo(x - 8, y); placementCtx.lineTo(x + 8, y);
     placementCtx.moveTo(x, y - 8); placementCtx.lineTo(x, y + 8); placementCtx.stroke();
     placementCtx.restore();
+    const spill = a.enabled && view.layers.length ? overflow(s, a) : null;
     el('hatPlacementBadge').textContent = (el('animalId').value || 'Animal') +
-      (view.authored ? ' · authored fit' : ' · derived fit');
+      (view.authored ? ' · authored fit' : ' · derived fit') +
+      (spill?.any ? ' · ⚠ clipped by sprite edge (' + [['top', spill.top], ['left', spill.left], ['right', spill.right]]
+        .filter(entry => entry[1] > 0).map(entry => entry[0] + ' ' + Math.ceil(entry[1]) + 'px').join(', ') + ')' : '');
   }
   function drawSoon() {
     if (view.redraw || workspace.hidden) return;

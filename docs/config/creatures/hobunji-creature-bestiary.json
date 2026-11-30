@@ -311,18 +311,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.205,
+          "x": 0.215,
           "y": 0.27
         },
-        "width": 0.18,
-        "heightScale": 1,
+        "headWidth": 0.125,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -14,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -10,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -4041,18 +4045,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
           "x": 0.26,
-          "y": 0.4
+          "y": 0.43
         },
-        "width": 0.26,
-        "heightScale": 1,
+        "headWidth": 0.2,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -6,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -4,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -4380,18 +4388,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.3,
+          "x": 0.31,
           "y": 0.4
         },
-        "width": 0.2,
-        "heightScale": 1,
+        "headWidth": 0.18,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -8,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -6,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -4889,18 +4901,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.185,
+          "x": 0.17,
           "y": 0.28
         },
-        "width": 0.17,
-        "heightScale": 1,
+        "headWidth": 0.145,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -16,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -14,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -15216,18 +15232,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.27,
-          "y": 0.215
+          "x": 0.2,
+          "y": 0.27
         },
-        "width": 0.228,
-        "heightScale": 1,
+        "headWidth": 0.2,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -20,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -18,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -17202,18 +17222,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.29,
-          "y": 0.265
+          "x": 0.26,
+          "y": 0.33
         },
-        "width": 0.266,
-        "heightScale": 1,
+        "headWidth": 0.23,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -12,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -10,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -17864,18 +17888,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.345,
-          "y": 0.205
+          "x": 0.34,
+          "y": 0.17
         },
-        "width": 0.128,
-        "heightScale": 1,
+        "headWidth": 0.14,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -4,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -3,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -19258,18 +19286,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.27,
-          "y": 0.195
+          "x": 0.28,
+          "y": 0.24
         },
-        "width": 0.209,
-        "heightScale": 1,
+        "headWidth": 0.26,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -12,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -8,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -20525,18 +20557,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.255,
-          "y": 0.26
+          "x": 0.25,
+          "y": 0.27
         },
-        "width": 0.2,
-        "heightScale": 1,
+        "headWidth": 0.16,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -10,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -8,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -21680,18 +21716,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.33,
-          "y": 0.225
+          "x": 0.32,
+          "y": 0.24
         },
-        "width": 0.15,
-        "heightScale": 1,
+        "headWidth": 0.17,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -6,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -5,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     },
@@ -22683,18 +22723,22 @@
       "hatAttachment": {
         "enabled": true,
         "coordinateSpace": "sprite-normalized-top-left",
+        "fit": "head-frame",
         "anchor": {
-          "x": 0.185,
-          "y": 0.325
+          "x": 0.195,
+          "y": 0.31
         },
-        "width": 0.2,
-        "heightScale": 1,
+        "headWidth": 0.175,
+        "heightScale": 0.72,
         "skewXDeg": 0,
-        "rotationDeg": -9,
+        "skewYDeg": 0,
+        "bend": 18,
+        "taper": 0,
+        "rotationDeg": -10,
         "flipX": false,
         "artAnchor": {
-          "x": 0.5,
-          "y": 0.86
+          "x": 0.528,
+          "y": 0.387
         }
       }
     }
