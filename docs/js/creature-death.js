@@ -403,29 +403,32 @@
     const TILE = deps.TILE;
     const col = deps.clamp(Math.floor((Number(c.x) || 0) / TILE), 0, (c.areaCols || deps.COLS) - 1); // Used as the guaranteed fallback corpse column.
     const row = deps.clamp(Math.floor((Number(c.y) || 0) / TILE), 0, (c.areaRows || deps.ROWS) - 1); // Used as the guaranteed fallback corpse row.
-    try { window.ResourceRings?.disposeRingHud(c); } catch (_) {}
-    if (c._banditToolHolder) c._banditToolHolder.visible = false;
-    if (c._banditRangedToolHolder) c._banditRangedToolHolder.visible = false;
-    if (c._banditFlaskToolHolder) c._banditFlaskToolHolder.visible = false;
-    if (c._banditTrailMesh) c._banditTrailMesh.visible = false;
-    window.ImpactRagdollPlayback?.stopCreatureDeath?.(c); // A failed particle/path setup cannot leave the fallback corpse with a half-played recorded pivot.
-    c.deathRecorded = false;
+    const errors = [error]; // Preserve each secondary recovery error for the existing Pixel Probe.
+    const attempt = fn => { try { return fn(); } catch (caught) { errors.push(caught); } };
     c.health = 0;
     c.state = 'corpse';
-    window.BurningEntityHazards?.beginCorpse?.(c); // Recovery does not silently extinguish a fire death.
-    window.BurningAfflictionVfx?.syncEntity?.(c, c.avatarRef?.group);
+    c.deathRecorded = false;
     c.corpseCol = col; c.corpseRow = row;
-    if(!Number.isFinite(c.deathSurfaceY))c.deathSurfaceY=captureRuinFloor(c);
-    if(!Number.isFinite(c.deathSurfaceY)){c.x=(col+0.5)*TILE;c.y=(row+0.5)*TILE;}
-    commitCorpseFloor(c);
     c.vx = 0; c.vy = 0;
     c.knockbackT = 0;
     c.hitFlashT = 0;
     c.telegraphState = null;
-    deps.corpseObjects.add(c);
+    deps.corpseObjects.add(c); // Authoritative ownership precedes fallible pose, fire and terrain work.
+    attempt(() => window.ResourceRings?.disposeRingHud(c));
+    if (c._banditToolHolder) c._banditToolHolder.visible = false;
+    if (c._banditRangedToolHolder) c._banditRangedToolHolder.visible = false;
+    if (c._banditFlaskToolHolder) c._banditFlaskToolHolder.visible = false;
+    if (c._banditTrailMesh) c._banditTrailMesh.visible = false;
+    attempt(() => window.ImpactRagdollPlayback?.stopCreatureDeath?.(c)); // Release partial recorded pose ownership.
+    attempt(() => window.BurningEntityHazards?.beginCorpse?.(c)); // Fire deaths retain their hazard.
+    attempt(() => window.BurningAfflictionVfx?.syncEntity?.(c, c.avatarRef?.group));
+    attempt(() => {
+      if(!Number.isFinite(c.deathSurfaceY))c.deathSurfaceY=captureRuinFloor(c);
+      if(!Number.isFinite(c.deathSurfaceY)){c.x=(col+0.5)*TILE;c.y=(row+0.5)*TILE;}
+      commitCorpseFloor(c);
+    });
     const grp = c.avatarRef?.group; // Used to force the fallback corpse into a visible lying pose.
-    let visualError = null; // Used to retain a secondary fallback-pose failure without preventing corpse registration.
-    try {
+    attempt(() => {
       if (grp) {
         const surfY = corpseFloor(c,col,row);
         const restHeight = (Number(c.halfHeight) || 0) * 0.12;
@@ -436,10 +439,10 @@
         if (c.avatarRef.legsPivot) { c.avatarRef.legsPivot.rotation.y = 0; c.avatarRef.syncHandFrame?.(); }
         if (c.avatarRef.legs) c.avatarRef.legs.update(0, 0, true);
       }
-    } catch (caught) { visualError = caught; }
-    const reason = [error, visualError].filter(Boolean).map(value => value?.stack || value?.message || String(value)).join(' | ') || 'unknown death-transition interruption'; // Used in the copyable mobile debug record.
+    });
+    const reason = errors.filter(Boolean).map(value => value?.stack || value?.message || String(value)).join(' | ') || 'unknown death-transition interruption'; // Used in the copyable mobile debug record.
     deathDebug.lastRecovery = { at: Date.now(), creature: c.id || c.def?.label || 'creature', areaId: c.areaId || '', col, row, reason };
-    window.__farmLog?.(`[creature-death] recovered ${deathDebug.lastRecovery.creature} as a corpse after: ${reason}`, 'combat');
+    try { window.__farmLog?.(`[creature-death] recovered ${deathDebug.lastRecovery.creature} as a corpse after: ${reason}`, 'combat'); } catch (_) {}
     return true;
   }
 
@@ -482,40 +485,45 @@
         activeDyingCorpses.delete(c); // An external cleanup or settle operation has already finished it.
         continue;
       }
-      const outsideArea = c.areaId !== currentArea; // Finish offscreen falls at their final pose instead of retaining them forever.
-      c.deathT = outsideArea ? c.deathDurationS : Math.min(c.deathDurationS, c.deathT + Math.max(0, Number(dt) || 0));
-      const t = Math.min(1, c.deathT / c.deathDurationS);
-      const eased = 1 - Math.pow(1 - t, 2); // Short grounded slide; no ballistic arc.
-      c.x = c.deathStartX + (c.deathTargetX - c.deathStartX) * eased;
-      c.y = c.deathStartY + (c.deathTargetY - c.deathStartY) * eased;
-
-      const grp = c.avatarRef.group;
-      const col = deps.clamp(Math.floor(c.x / TILE), 0, (c.areaCols || deps.COLS) - 1);
-      const row = deps.clamp(Math.floor(c.y / TILE), 0, (c.areaRows || deps.ROWS) - 1);
-      const surfY = Number.isFinite(c.deathTargetSurfaceY)&&Number.isFinite(c.deathSurfaceY)
-        ? c.deathSurfaceY+(c.deathTargetSurfaceY-c.deathSurfaceY)*eased : corpseFloor(c,col,row);
-      const halfHeight = Number(c.halfHeight) || 0.3;
-      const bodyHeightFraction = c.deathRecorded ? 1 - 0.18 * eased : 1 - 0.88 * eased; // Keeps recorded root offsets aligned, but lets fallback corpses descend continuously instead of snapping downward at the last frame.
-      grp.position.set(c.x / TILE, surfY + halfHeight * bodyHeightFraction, c.y / TILE);
-      if (c.groundShadow) c.groundShadow.position.set(grp.position.x, surfY + deps.characterGroundShadowSurfaceOffset(), grp.position.z);
-
-      if (c.deathRecorded) {
-        window.ImpactRagdollPlayback.sampleCreatureDeath(c, _recordedPhase(c, t));
-      } else {
-        // Missing/unloaded recording: simply fall in place and lie flat,
-        // rather than restoring the obsolete multi-flip sky-launch.
-        grp.rotation.set(0, c.deathRestRotY, c.deathRestRotZ * eased);
-        c.avatarRef.legs?.update?.(dt, 0, true);
-      }
-      _updateScorch(c);
-      if (t >= 1) {
-        c.state = 'corpse';
-        c.x = c.deathTargetX; c.y = c.deathTargetY;
-        if(Number.isFinite(c.deathTargetSurfaceY))c.deathSurfaceY=c.deathTargetSurfaceY;
-        commitCorpseFloor(c);
-        grp.position.set(c.x / TILE, surfY + halfHeight * (c.deathRecorded ? 0.82 : 0.12), c.y / TILE);
-        if (!c.deathRecorded) grp.rotation.set(c.deathRestRotX, c.deathRestRotY, c.deathRestRotZ);
-        activeDyingCorpses.delete(c); // Settled corpses no longer require any simulation tick.
+      try {
+        if (!(Number.isFinite(c.deathDurationS) && c.deathDurationS > 0 && Number.isFinite(c.deathT))) throw new Error('Invalid death animation clock');
+        const outsideArea = c.areaId !== currentArea; // Finish offscreen falls at their final pose instead of retaining them forever.
+        c.deathT = outsideArea ? c.deathDurationS : Math.min(c.deathDurationS, c.deathT + Math.max(0, Number(dt) || 0));
+        const t = Math.min(1, c.deathT / c.deathDurationS);
+        const eased = 1 - Math.pow(1 - t, 2); // Short grounded slide; no ballistic arc.
+        c.x = c.deathStartX + (c.deathTargetX - c.deathStartX) * eased;
+        c.y = c.deathStartY + (c.deathTargetY - c.deathStartY) * eased;
+  
+        const grp = c.avatarRef.group;
+        const col = deps.clamp(Math.floor(c.x / TILE), 0, (c.areaCols || deps.COLS) - 1);
+        const row = deps.clamp(Math.floor(c.y / TILE), 0, (c.areaRows || deps.ROWS) - 1);
+        const surfY = Number.isFinite(c.deathTargetSurfaceY)&&Number.isFinite(c.deathSurfaceY)
+          ? c.deathSurfaceY+(c.deathTargetSurfaceY-c.deathSurfaceY)*eased : corpseFloor(c,col,row);
+        const halfHeight = Number(c.halfHeight) || 0.3;
+        const bodyHeightFraction = c.deathRecorded ? 1 - 0.18 * eased : 1 - 0.88 * eased; // Keeps recorded root offsets aligned, but lets fallback corpses descend continuously instead of snapping downward at the last frame.
+        grp.position.set(c.x / TILE, surfY + halfHeight * bodyHeightFraction, c.y / TILE);
+        if (c.groundShadow) c.groundShadow.position.set(grp.position.x, surfY + deps.characterGroundShadowSurfaceOffset(), grp.position.z);
+  
+        if (c.deathRecorded) {
+          window.ImpactRagdollPlayback.sampleCreatureDeath(c, _recordedPhase(c, t));
+        } else {
+          // Missing/unloaded recording: simply fall in place and lie flat,
+          // rather than restoring the obsolete multi-flip sky-launch.
+          grp.rotation.set(0, c.deathRestRotY, c.deathRestRotZ * eased);
+          c.avatarRef.legs?.update?.(dt, 0, true);
+        }
+        _updateScorch(c);
+        if (t >= 1) {
+          c.state = 'corpse';
+          c.x = c.deathTargetX; c.y = c.deathTargetY;
+          if(Number.isFinite(c.deathTargetSurfaceY))c.deathSurfaceY=c.deathTargetSurfaceY;
+          commitCorpseFloor(c);
+          grp.position.set(c.x / TILE, surfY + halfHeight * (c.deathRecorded ? 0.82 : 0.12), c.y / TILE);
+          if (!c.deathRecorded) grp.rotation.set(c.deathRestRotX, c.deathRestRotY, c.deathRestRotZ);
+          activeDyingCorpses.delete(c); // Settled corpses no longer require any simulation tick.
+        }
+      } catch (error) {
+        recover(c, c.x, c.y, error); // One broken pose cannot stall this corpse or other dying actors.
       }
     }
   }

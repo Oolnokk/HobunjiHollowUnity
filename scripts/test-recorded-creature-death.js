@@ -218,4 +218,31 @@ assert.equal(windowStub.CreatureDeath.getDebug().activeDying, 0);
 for (let i = 0; i < 30; i++) windowStub.CreatureDeath.updateCorpses(0.04);
 assert.equal(windowStub.CreatureDeath.getDebug().activeSprays, 0);
 
+// A recorded pose can fail after begin succeeds. It must settle without blocking other deaths.
+const broken = makeActor('blunt'), healthy = makeActor('sharp');
+windowStub.CreatureDeath.begin(broken.actor);
+windowStub.CreatureDeath.begin(healthy.actor);
+const sampleBeforeFailure = windowStub.ImpactRagdollPlayback.sampleCreatureDeath;
+windowStub.ImpactRagdollPlayback.sampleCreatureDeath = (actor, phase) => {
+  if (actor === broken.actor) throw new Error('injected playback failure');
+  return sampleBeforeFailure(actor, phase);
+};
+windowStub.BurningEntityHazards = { beginCorpse(actor) { if (actor === broken.actor) throw new Error('injected recovery hazard failure'); } };
+windowStub.CreatureDeath.updateCorpses(0.04);
+assert.equal(broken.actor.state, 'corpse');
+assert.ok(corpses.has(broken.actor));
+assert.ok(windowStub.CreatureDeath.getDebug().lastRecovery.reason.includes('injected playback failure'));
+assert.ok(windowStub.CreatureDeath.getDebug().lastRecovery.reason.includes('injected recovery hazard failure'));
+for (let i = 0; i < 40; i++) windowStub.CreatureDeath.updateCorpses(0.04);
+assert.equal(healthy.actor.state, 'corpse');
+assert.equal(windowStub.CreatureDeath.getDebug().activeDying, 0);
+windowStub.ImpactRagdollPlayback.sampleCreatureDeath = sampleBeforeFailure;
+delete windowStub.BurningEntityHazards;
+const invalidClock = makeActor('sharp');
+windowStub.CreatureDeath.begin(invalidClock.actor);
+invalidClock.actor.deathDurationS = NaN;
+windowStub.CreatureDeath.updateCorpses(0.04);
+assert.equal(invalidClock.actor.state, 'corpse');
+assert.ok(corpses.has(invalidClock.actor));
+assert.equal(windowStub.CreatureDeath.getDebug().activeDying, 0);
 console.log('Recorded creature death: causes, recoil, spray, scorch, loot, fallback, offscreen and cleanup passed');

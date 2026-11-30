@@ -5865,6 +5865,7 @@
 
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
         if (c?.stableRole === 'shoulderPet') return false; // Reject before hit effects, knockback, credit or resource transactions.
+        if (c?._deathTransitionStarted || c?.state === 'dying' || c?.state === 'corpse') return false; // Late committed attacks cannot mutate a corpse.
         if(c?.ruinSkeletonTheme==='kanthic'&&dmgOpts?.tag==='kanthic-plasm')return false; // Native plasm immunity.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Wall/furniture collision damage keeps death cleanup but is not a second attack.
         if (!environmentalImpact && performance.now() < (Number(c?.invulnUntil) || 0) && !dmgOpts?.ignoreDodge) return false; // Enemy dodge iframes reject the complete direct hit before damage, afflictions, Footing, or stagger side effects.
@@ -9514,10 +9515,12 @@
             _clearCompanionTreasureCue(c, dt, 'falling');
             _clearCompanionWatchIdle(c, 'falling');
             advanceKnockbackLedgeFall(c, dt);
+            if (c._deathTransitionStarted || c._downed) continue; // Landing can kill a bandit pet or down a stable companion.
           } else if (c.prone) {
             _clearCompanionTreasureCue(c, dt, 'prone');
             _clearCompanionWatchIdle(c, 'prone');
             advanceCreatureProneThrow(c, dt);
+            if (c._deathTransitionStarted || c._downed) continue;
             if (proneRecoveryReady(c) && !(c.proneThrowT > 0) && !c._knockbackLedgeFall) {
               c.prone = false;
               c._temporaryKnockdownProne = false; // Companion standing back up also clears the temporary prone source.
@@ -9538,7 +9541,7 @@
             if (ckSwept.blockedX || ckSwept.blockedY) {
               const impact = resolveKnockbackCollision(c, ckSwept, TILE * 0.32, knockbackVX, knockbackVY);
               c.knockbackT = 0;
-              if (c._deathTransitionStarted) { clearKnockbackLedgeMotion(c); continue; } // Never run living pose/AI after a lethal collision.
+              if (c._deathTransitionStarted || c._downed) { clearKnockbackLedgeMotion(c); continue; } // Never run living pose/AI after a lethal collision.
               c.knockbackVX = 0; c.knockbackVY = 0;
               if (c._knockbackLedgeAir) {
                 if (impact?.lethal) clearKnockbackLedgeMotion(c);
