@@ -17,6 +17,7 @@
   let inventoryMutationObserver = null; // Watches Gear rebuilds, item-detail changes, and readability-floor annotations.
   let fitQueued = false; // Coalesces rebuild/resize/orientation bursts into one presentation pass.
   let lastDebug = null; // Mobile-friendly snapshot of the latest workspace + item-detail fit.
+  let pendingGearScroll = null; // One rebuild's two scroll offsets, retained until the replacement rails are ready.
   let detailFitInvalidated = true; // Item-detail mutations, visibility changes, or resizes require a new measured font fit.
   let lastFittedInfo = null; // The specific detail node whose most recent fit can be reused during left-rail updates.
   let lastDetailFit = null; // Result reused when only the independent Gear summary/inventory changes.
@@ -449,6 +450,32 @@
       && menu?.classList.contains('open'));
   }
 
+  function captureScrollBeforeRebuild(section) {
+    if (!gearActuallyVisible(document.getElementById('mpInventory'))) {
+      pendingGearScroll = null;
+      return;
+    }
+    const summary = section?.querySelector?.(':scope > .gear-loadout-grid'); // Existing left rail, before EquipmentPanel clears the section.
+    const owned = section?.querySelector?.(':scope > .gear-owned-section'); // Existing middle rail, including the trinket collection.
+    if (!summary?.classList.contains('gear-summary-panel') || !owned?.classList.contains('gear-middle-inventory')) return; // Another rebuild may already be awaiting decoration; keep its original offsets.
+    pendingGearScroll = { section, summary: summary.scrollTop || 0, owned: owned.scrollTop || 0 };
+  }
+
+  function restoreGearScroll(workspace) {
+    if (!pendingGearScroll || !workspace) return;
+    const saved = pendingGearScroll; // Consume only once, so later observer passes cannot pull the user back after a manual scroll.
+    pendingGearScroll = null;
+    if (workspace.section !== saved.section) return;
+    // A fresh left rail may still contain the placeholder instead of its dynamic effects.
+    // Populate the existing effects owner before scrolling deep into that rail.
+    if (saved.summary > 0 && !workspace.summary.querySelector?.('.gear-character-effects-final')) {
+      window.InventoryCharacterEffects?.refresh?.();
+    }
+    // The browser clamps offsets naturally if equipping/unequipping changes the number of rows.
+    if (workspace.summary.scrollTop !== saved.summary) workspace.summary.scrollTop = saved.summary;
+    if (workspace.owned.scrollTop !== saved.owned) workspace.owned.scrollTop = saved.owned;
+  }
+
   function refreshPresentation() {
     fitQueued = false;
     if (typeof document === 'undefined') return null;
@@ -458,6 +485,7 @@
       // Do not measure/reflow a hidden detail panel or keep resize observers
       // attached; the pane's Gear-mode class change schedules the next fit.
       fitStats.inactiveSkips++;
+      pendingGearScroll = null; // Leaving Gear ends the in-place refresh transaction; never restore into a later visit.
       hookResizeTargets(null, null);
       lastFittedInfo = null;
       lastDetailFit = null;
@@ -469,6 +497,7 @@
     const workspace = ensureGearWorkspace();
     const info = document.getElementById('invInfo');
     hookResizeTargets(workspace, info);
+    restoreGearScroll(workspace); // Compact classes and the new independent scrollers now exist.
     if (detailFitInvalidated || info !== lastFittedInfo) {
       lastDetailFit = fitInfoPanel(info);
       lastFittedInfo = info;
@@ -572,6 +601,9 @@
       snapshot.summaryScrollHeight = Number((summary?.scrollHeight || 0).toFixed?.(2) || 0);
       snapshot.summaryClientHeight = Number((summary?.clientHeight || 0).toFixed?.(2) || 0);
       snapshot.ownedClientHeight = Number((owned?.clientHeight || 0).toFixed?.(2) || 0);
+      snapshot.summaryScrollTop = summary?.scrollTop || 0; // On-demand mobile diagnostics for both restored rails.
+      snapshot.ownedScrollTop = owned?.scrollTop || 0;
+      snapshot.scrollRestorePending = !!pendingGearScroll;
       snapshot.detailWidth = Number((info?.getBoundingClientRect?.().width || 0).toFixed?.(2) || 0);
     }
     return snapshot;
@@ -582,7 +614,7 @@
     return debugSnapshot(); // Explicit developer refresh retains the old measured diagnostics.
   }
 
-  window.InventoryGearCompactEffects = Object.freeze({ version:VERSION, refresh, debugSnapshot });
+  window.InventoryGearCompactEffects = Object.freeze({ version:VERSION, refresh, debugSnapshot, captureScrollBeforeRebuild });
   window.__inventoryGearCompactEffectsDebug = debugSnapshot;
 
   if (typeof document !== 'undefined') {
