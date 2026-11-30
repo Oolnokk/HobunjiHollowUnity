@@ -839,7 +839,7 @@
     if (_projectileFaceNormal.lengthSq() < AIM_EPSILON) {
       _projectileFaceNormal.copy(_projectileWorldUp).addScaledVector(forward, -_projectileWorldUp.dot(forward));
     }
-    if (_projectileFaceNormal.lengthSq() < AIM_EPSILON) _projectileFaceNormal.set(0, 0, 1);
+    if (_projectileFaceNormal.lengthSq() < AIM_EPSILON) _projectileFaceNormal.set(0, 0, 1).addScaledVector(forward, -forward.z); // Keep even nearly vertical shots exactly perpendicular.
     _projectileFaceNormal.normalize(); // local +Z = sprite face normal
     _projectileFrameRight.crossVectors(forward, _projectileFaceNormal).normalize(); // x × y = z when x = y × z
     _projectileBasisMatrix.makeBasis(_projectileFrameRight, forward, _projectileFaceNormal);
@@ -1162,25 +1162,28 @@
       Math.sin(pitch),
       Math.sin(angle) * Math.cos(pitch)
     ).normalize();
-    const baseVisualQuaternion = (shotOptions?.preserveSourceOrientation && sourceTransform?.quaternion?.isQuaternion)
+    const flightAlignedSpear = def.projectileWeaponShapeKey === 'fishingspear'; // Straight spears share the raw tip-down arrow basis, independent of the held animation.
+    const preserveSourceOrientation = !flightAlignedSpear && shotOptions?.preserveSourceOrientation && sourceTransform?.quaternion?.isQuaternion; // Only other throws inherit the sampled release facing.
+    const baseVisualQuaternion = preserveSourceOrientation
       ? sourceTransform.quaternion.clone()
       : flightVisualQuaternion(direction, mesh.position, new THREE.Quaternion());
-    const fallbackEndFlip = !sourceTransform && def.rangedType === 'thrown' && def.toolEndFlip === true;
+    const fallbackEndFlip = !flightAlignedSpear && !sourceTransform && def.rangedType === 'thrown' && def.toolEndFlip === true;
     if (fallbackEndFlip) {
       // Unsampled enemy/fallback throws have no held plane quaternion to copy.
       // Tool End Flip is now a visible in-plane 180° turn, so reproduce it on
       // the projectile's local PNG-plane normal—not around its length axis.
       baseVisualQuaternion.multiply(_projectileFallbackEndFlipQuaternion);
     }
-    const projectileBasisDeg = Number(def.projectileBasisDeg) || 0; // Projectile-only in-plane correction; does not modify the held throw spin or Tool End Flip.
+    const projectileBasisDeg = flightAlignedSpear ? 0 : (Number(def.projectileBasisDeg) || 0); // Projectile-only in-plane correction; does not modify the held throw spin or Tool End Flip.
     if (projectileBasisDeg) {
       _projectileBasisQuaternion.setFromAxisAngle(_projectileLocalPlaneZ, THREE.MathUtils.degToRad(projectileBasisDeg));
       baseVisualQuaternion.multiply(_projectileBasisQuaternion);
     }
-    const launchTransformMode = shotOptions?.preserveSourceOrientation && hasSourcePosition ? 'held-strike-plane' : 'flight-frame'; // Used by the mobile-safe ranged debug snapshot to identify exact held-transform launches.
+    const launchTransformMode = preserveSourceOrientation ? 'held-strike-plane' : 'flight-frame'; // Used by the mobile-safe ranged debug snapshot to identify exact held-transform launches.
     mesh.userData.visual.quaternion.copy(baseVisualQuaternion);
     if (shotOptions?.preserveSourceOrientation && sourceTransform?.scale?.isVector3) {
       mesh.userData.visual.scale.copy(sourceTransform.scale);
+      if (flightAlignedSpear) mesh.userData.visual.scale.y = Math.abs(mesh.userData.visual.scale.y); // A signed held scale must not reverse the tip-down flight axis.
     }
     if (Number.isFinite(shotOptions?.visualScale)) {
       mesh.userData.visual.scale.setScalar(Math.min(3, Math.max(.1, shotOptions.visualScale))); // Explicit, bounded Neutral scale replaces an oversized held throw transform for the adventuring torch.
@@ -1214,7 +1217,8 @@
       areaId: deps.getCurrentArea(), dead: false,
       baseVisualQuaternion,
       launchTransformMode,
-      lockLaunchAlignment: def.projectileLockLaunchAlignment === true,
+      lockLaunchAlignment: !flightAlignedSpear && def.projectileLockLaunchAlignment === true,
+      fallbackEndFlip, // Reports whether a legacy unsampled throw actually applied an end flip.
       faceTwistRad: 0,
       spinRad: 0,
       spinRateRad: mesh.userData.spinningWeapon ? fishingMaceSpinRateRad() : 0,
@@ -1851,7 +1855,7 @@
     }
     p.facePivot.rotation.z = 0;
     if (p.lockLaunchAlignment) {
-      p.facePivot.rotation.y = 0; // Fishing Spear keeps the exact sampled held-plane release basis; only the whole launch frame bends with the physical ballistic arc above.
+      p.facePivot.rotation.y = 0; // Legacy authored locked projectiles keep their launch-frame facing.
       return;
     }
 
@@ -2507,7 +2511,7 @@
   window.__rangedDebug = {
     get projectilePool() { return { ...projectilePoolStats, materials: projectileMaterialPool.length, geometries: projectileGeometryPool.length, trails: projectileTrailPool.length }; }, // Read only when mobile diagnostics are opened.
     get hitboxWork() { return { builds: actorHitboxBuilds, reuses: actorHitboxReuses }; }, // Shared CPU-work evidence, available without browser devtools.
-    get projectiles() { return projectiles.map(p => ({ itemKey: p.itemKey, team: p.team, ammoId: p.ammoId, x: p.x, y: p.y, vx: p.vx, vy: p.vy, worldY: p.worldY, vyWorld: p.vyWorld, distancePx: p.distancePx, flightDistancePx: p.flightDistancePx, projectileSpeedPxS: p.projectileSpeedPxS, projectileSpeedMultiplier: p.projectileSpeedMultiplier, projectileDropStartTiles: p.projectileDropStartTiles, projectileGravityWorldS2: p.projectileGravityWorldS2, lockLaunchAlignment: p.lockLaunchAlignment, embedded: p.embedded, embeddedAgeS: p.embeddedAgeS, impactKind: p.impactKind, fading: p.fading, fadeReason: p.fadeReason, launchTransformMode: p.launchTransformMode, facingSource: p.launchTransformMode === 'held-strike-plane' ? 'sampled-held-plane' : (p.def?.toolEndFlip === true ? 'config-flip-fallback' : 'flight-frame'), spinAxis: p.spinRateRad ? 'png-local-z' : null, collisionRadiusWorld: projectileCollisionRadiusWorld(p), opaqueBounds: p.mesh?.userData?.projectilePlane?.userData?.opaqueBounds || null, trailAfflictionIds: [...p.trailAfflictionIds] })); },
+    get projectiles() { return projectiles.map(p => ({ itemKey: p.itemKey, team: p.team, ammoId: p.ammoId, x: p.x, y: p.y, vx: p.vx, vy: p.vy, worldY: p.worldY, vyWorld: p.vyWorld, distancePx: p.distancePx, flightDistancePx: p.flightDistancePx, projectileSpeedPxS: p.projectileSpeedPxS, projectileSpeedMultiplier: p.projectileSpeedMultiplier, projectileDropStartTiles: p.projectileDropStartTiles, projectileGravityWorldS2: p.projectileGravityWorldS2, lockLaunchAlignment: p.lockLaunchAlignment, embedded: p.embedded, embeddedAgeS: p.embeddedAgeS, impactKind: p.impactKind, fading: p.fading, fadeReason: p.fadeReason, launchTransformMode: p.launchTransformMode, facingSource: p.launchTransformMode === 'held-strike-plane' ? 'sampled-held-plane' : (p.fallbackEndFlip ? 'config-flip-fallback' : 'flight-frame'), spinAxis: p.spinRateRad ? 'png-local-z' : null, collisionRadiusWorld: projectileCollisionRadiusWorld(p), opaqueBounds: p.mesh?.userData?.projectilePlane?.userData?.opaqueBounds || null, trailAfflictionIds: [...p.trailAfflictionIds] })); },
     get playerAction() { return playerAction ? { ...playerAction, def: undefined, releaseAtS: playerAction.durationS * fireReleaseFrac(playerAction.def) } : null; },
     get lastEvent() { return lastEvent; },
     get lastAudioEvent() { return lastAudioEvent; },
@@ -2551,7 +2555,7 @@
     firePlayer: (itemKey) => startPlayerAction(itemKey),
     idlePose: itemKey => ({ ...idlePose(itemKey) }),
     snapshot: () => ({
-      latestChange: 'Bounded projectile material, exact-size geometry and trail buffer pools retain independent shot artwork and fade.',
+      latestChange: 'Fishing spears use the same tip-down flight frame as arrows; held spin, release position, texture and size are retained.',
       staminaCosts: { loadFraction: DEFAULT_RANGED_LOAD_STAMINA_FRACTION, thrownChargeReady: chargeStaminaCostForPose(window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE), thrownChargeFull: chargeStaminaCostForPose(1), thrownChargeReadyPose: window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE },
       lastEvent, lastAudioEvent, lastTerrainImpact: lastTerrainImpact ? { ...lastTerrainImpact } : null, lastTorchThrow, fireTriggerToProjectileMaxMs: MAX_FIRE_TRIGGER_TO_PROJECTILE_S * 1000, projectileDeadzoneDeg: PROJECTILE_PERP_DEAD_DEG, defaultProjectileSpeedMultiplier: DEFAULT_PROJECTILE_SPEED_MULTIPLIER,
       equippedRanged: deps?.getEquippedRangedKey?.() || null,
