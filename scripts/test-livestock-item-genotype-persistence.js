@@ -11,9 +11,10 @@ const vm = require('vm');
 // give up after ~10s" behavior.
 
 let storage = {};
+let rejectStorage = false; // Simulates a quota error during the atomic nest pickup.
 const localStorageStub = {
   getItem: key => (key in storage ? storage[key] : null),
-  setItem: (key, value) => { storage[key] = String(value); },
+  setItem: (key, value) => { if (rejectStorage) throw new Error('quota'); storage[key] = String(value); },
 };
 
 let now = 1000;
@@ -69,6 +70,79 @@ windowStub.FarmAnimals = { // Becomes available mid-retry, matching the real scr
 assert(flushOneTimeout(), 'third retry fires');
 assert.equal(api.getDebug().installed, true, 'installs as soon as FarmAnimals is available');
 assert.equal(timeoutQueue.length, 0, 'no further retry is queued once installed');
+
+// Exercise the real authored nest owner and the real atomic writer together.
+const areaId = 'map_i_den_tzatzul_map_western_slope_0'; // The reported failing den.
+const otherArea = 'map_i_den_tzatzul_map_northern_cliffs_0'; // Another nest must not be overwritten.
+const denNests = new Map(); // Same live collection shared by both nest systems in gameplay.
+windowStub.__hobunjiPlayerProfile = { worldId: 'w', characterId: 'c' };
+vm.runInContext(fs.readFileSync('docs/js/tzatzul-nest-interior.js', 'utf8'), context);
+vm.runInContext(fs.readFileSync('docs/js/tzatzul-nest-encounter.js', 'utf8'), context);
+const encounter = windowStub.TzatzulNestEncounter;
+const deps = { denNests }; // Only the real nest persistence and construction APIs are needed.
+const data = { cavernFeatures: { tzatzulNest: { arenaCenter: { col: 13, row: 13 } } } };
+const readMember = () => JSON.parse(storage.hobunjiSaveMeta).worlds[0].members.c;
+const ordinaryArea = 'map_i_den_map_western_slope_animalDen_3';
+storage.hobunjiSaveMeta = JSON.stringify({ worlds: [{ id: 'w', members: { c: {
+  nonGearInventory: { tzatzulEgg: 18, nelkBaby: 1 }, livestockItemGenotypes: { nelkBaby: [{ old: true }] },
+  tzatzulNestState: { version: 1, nests: [{ mapId: otherArea, eggs: 1, completed: true, victims: [] }] },
+} }, denTurnover: { records: [{ cavernMapId: ordinaryArea, clutch: { itemKey: 'nelkBaby', remaining: 2 } }] } }] });
+encounter.init(deps);
+encounter.restore(readMember().tzatzulNestState);
+let nest = encounter.buildNest(areaId, data, {});
+const bag = { ...readMember().nonGearInventory }; // Mirrors the live Pack, including the previously held eggs.
+const collect = remaining => api.acquireNestItem('tzatzulEgg', null, bag, { areaId, remaining });
+const publish = remaining => { nest.remaining = remaining; nest.onEggCollected(nest); }; // Shared collector's post-commit publication.
+const savedBefore = storage.hobunjiSaveMeta;
+rejectStorage = true;
+assert.equal(collect(2), false, 'quota failure must leave inventory and clutch intact');
+assert.equal(storage.hobunjiSaveMeta, savedBefore);
+assert.equal(bag.tzatzulEgg, 18);
+assert.equal(nest.remaining, 3);
+assert.equal(api.acquireNestItem('nelkBaby', { fresh: true }, bag, { areaId, remaining: 2 }), false, 'wrong item/genes cannot be credited from a Tzatzul clutch');
+assert.equal(api.acquireNestItem('tzatzulEgg', null, bag, { areaId, liveBirth: true, remaining: 2 }), false, 'authored food eggs cannot enter the live-birth path');
+assert.equal(encounter.serialize().nests.find(n => n.mapId === areaId).eggs, 3);
+rejectStorage = false;
+assert.equal(collect(2), true, 'first authored egg works without an ordinary turnover record');
+assert.equal(api.getDebug().lastNestOwner, 'tzatzul-encounter');
+assert.equal(readMember().nonGearInventory.tzatzulEgg, 19);
+assert.equal(readMember().tzatzulNestState.nests.find(n => n.mapId === areaId).eggs, 2);
+assert.equal(readMember().tzatzulNestState.nests.find(n => n.mapId === otherArea).eggs, 1);
+assert.deepStrictEqual(readMember().livestockItemGenotypes, { nelkBaby: [{ old: true }] }, 'food eggs never modify carried genetics');
+assert.equal(collect(2), false, 'a duplicate transaction cannot credit an already saved egg');
+publish(2);
+// Simulate a reload using the production restore and construction path.
+denNests.clear();
+encounter.init(deps);
+encounter.restore(readMember().tzatzulNestState);
+nest = encounter.buildNest(areaId, data, {});
+assert.equal(nest.remaining, 2, 'the collected egg does not regenerate on reload');
+assert.equal(collect(0), false, 'a mismatched live clutch is rejected');
+assert.equal(collect(1), true); publish(1);
+assert.equal(collect(0), true); publish(0);
+assert.equal(bag.tzatzulEgg, 21);
+assert.equal(collect(0), false, 'empty nest cannot grant additional eggs');
+assert.equal(readMember().tzatzulNestState.nests.find(n => n.mapId === areaId).eggs, 0);
+assert.equal(api.acquireNestItem('nelkBaby', { fresh: true }, bag, { areaId: ordinaryArea, liveBirth: true, remaining: 1 }), true);
+assert.equal(api.getDebug().lastNestOwner, 'den-turnover');
+assert.equal(JSON.parse(storage.hobunjiSaveMeta).worlds[0].denTurnover.records[0].clutch.remaining, 1);
+assert.equal(readMember().livestockItemGenotypes.nelkBaby.length, 2);
+assert.equal(api.acquireNestItem('nelkBaby', { fresh: true }, bag, { areaId: 'map_i_den_missing', remaining: 1 }), false,
+  'unregistered ordinary caves still fail closed');
+const freshArea = 'map_i_den_tzatzul_map_western_slope_1'; // A member with no saved authored encounter state at all.
+const freshSave = JSON.parse(storage.hobunjiSaveMeta);
+delete freshSave.worlds[0].members.c.tzatzulNestState;
+storage.hobunjiSaveMeta = JSON.stringify(freshSave);
+denNests.clear();
+encounter.init(deps);
+encounter.restore(null);
+const freshNest = encounter.buildNest(freshArea, data, {});
+assert.equal(api.acquireNestItem('tzatzulEgg', null, bag, { areaId: freshArea, remaining: 2 }), true);
+freshNest.remaining = 2;
+freshNest.onEggCollected(freshNest);
+assert.equal(readMember().tzatzulNestState.nests[0].mapId, freshArea);
+assert.equal(readMember().tzatzulNestState.nests[0].eggs, 2);
+assert.equal(bag.tzatzulEgg, 22);
 
 // The give-up timeout is honored too: a FarmAnimals that never shows up
 // stops retrying once INSTALL_RETRY_TIMEOUT_MS has elapsed.
