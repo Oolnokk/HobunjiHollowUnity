@@ -567,7 +567,8 @@ input.x = 0; input.y = 0;
   mount.x = player.x = 32*T; mount.y = player.y = 10*T;
   assert(win.Mounts.jumpMount());
   const unbuffedVault = win.Mounts.ridingDebug.lastVault;
-  while (win.Mounts.ridingDebug.jumping) advance(1);
+  for (let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'unbuffed gallop vault lands');
   advance(480);
   cooking = 1.2; alchemy = 1.15; rested = 1.08;
   const playerBuff = cooking*alchemy*rested; // The same multiplicative player-run pipeline, not an additional mounted-only copy.
@@ -585,7 +586,8 @@ input.x = 0; input.y = 0;
     'a buffed gallop produces a farther and faster vault rather than normalizing away player speed');
   assert(buffedVault.distanceTiles / buffedVault.duration > unbuffedVault.distanceTiles / unbuffedVault.duration, 'buffed vault has greater average travel speed');
   cooking = alchemy = rested = 1; // A potion expiring midair must not change the committed flight or instantaneously remove momentum.
-  while (win.Mounts.ridingDebug.jumping) advance(1);
+  for (let i=0;i<150 && win.Mounts.ridingDebug.jumping;i++) advance(1);
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'buffed gallop vault lands');
   assert.equal(win.Mounts.ridingDebug.lastVault.distanceTiles, buffedVault.distanceTiles);
   cooking=1.2; alchemy=1.15; rested=1.08;
   // Exercise the actual PlayerJump height-aware collision and the native melee projection against a full three-unit plateau with a one-tile cliff face.
