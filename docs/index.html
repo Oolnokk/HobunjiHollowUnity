@@ -248,7 +248,7 @@
   <script src="js/creature-genetics-render.js?v=20261124sharedBodyColors2"></script>
   <script src="js/baby-animal-head-warp.js?v=20261119h47dfbdf"></script> <!-- Idle chathead alpha mask for babies and eligible genetically Small pet variants; final art includes coat patterns and eyes. -->
   <script src="js/honeyfuzzle-swarm.js?v=20261124sharedBodyColors2"></script> <!-- Honeyfuzzle swarm renderer: instanced translucent fly-pose blend plus genotype-tinted tail/spectacles; wild and stable creatures link through shared Combat deps. -->
-  <script src="js/honeyfuzzle-colors.js?v=20261114queenPerf1"></script> <!-- Honeyfuzzle color regions and backward-compatible queen genetics FIFO. -->
+  <script src="js/honeyfuzzle-colors.js?v=20261130queenSelect1"></script> <!-- Honeyfuzzle color regions and backward-compatible queen genetics FIFO. -->
   <script src="js/honeyfuzzle-hives.js?v=20261124sharedBodyColors2Tothal1127"></script> <!-- Hive stumps: indexed defender lookup, one queen + honey per harvest, collapse. Initialized by game.js. -->
   <!-- Shared per-frame "where is this creature/character's head" cache — see
        its own file header for why. No dependencies of its own; must load
@@ -454,7 +454,7 @@
        doesn't matter; must load before game.js, which calls
        window.FarmAnimals.init(...) during its own setup. -->
   <script src="js/farm-production.js?v=20261130farmRebase1"></script>
-  <script src="js/honeyfuzzle-house.js?v=20261114queenPerf1"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
+  <script src="js/honeyfuzzle-house.js?v=20261130queenSelect1"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261130farmRebase1"></script>
   <script src="js/world-meta-store.js?v=20261130retirementAudit2"></script>
   <script src="js/farm-animals.js?v=20261130farmRebase1"></script>
