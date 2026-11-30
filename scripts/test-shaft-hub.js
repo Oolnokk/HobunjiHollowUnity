@@ -472,6 +472,24 @@ const Defense={create:options=>({
   y=8;crossing.tick(.05);assert(crossing.solved&&solved===1,
     'only reaching the opposite supported bank at the right elevation opens the challenge gate');
   crossing.dispose();assert.equal(removed,1,'rider ropes unregister with the physical chamber');
+  let ready=false,attempts=0,links=0,restoredSolved=0;
+  const revisit=Challenges.compose({THREE,parent,room,side:'E',id:'rope-restored',
+    kind:'ropeChain',y:8,getPlayerPosition:()=>player,getPlayerY:()=>y,
+    projectileBus:{hasActiveRuinState:()=>ready,registerExternalRopeChain(spec){attempts++;return attempts===1?null:{external:true,...spec};},
+      removeExternalRopeChain(){return true;}},isActive:()=>false,onSolved:()=>restoredSolved++,onLink:()=>links++});
+  assert.equal(revisit.ensureRopes(),false,'early physical link waits for the native runtime');
+  assert.equal(attempts,0);
+  ready=true;
+  assert.equal(revisit.ensureRopes(),false,'failed native registration remains retryable');
+  revisit.animate(.05); // Restored stages only animate, rather than running active puzzle ticks.
+  assert.equal(revisit.ropeLinked,true,'restored room has native traversal even when puzzle is inactive');
+  assert.equal(revisit.ensureRopes(),true);
+  revisit.animate(.05);
+  assert.equal(attempts,2,'successful registration is not repeated');
+  assert.equal(links,1);
+  assert.equal(restoredSolved,0,'linking ropes never advances an inactive puzzle');
+  revisit.dispose();
+  assert.equal(revisit.ensureRopes(),false,'disposed room cannot re-register');
 }
 
 // Dungeon fire puzzles require a genuinely ignited player projectile to
