@@ -826,6 +826,16 @@
       }); // One grouped view includes both of an interior cave's distant note columns.
     }
     rec.targetCount=targets.length;
+    if(kind==='ropeChain')rec.ensureRopes=()=>{
+      if(rec.disposed)return false;
+      if(ropeChain)return true;
+      if(bus?.hasActiveRuinState?.()!==true){rec.error='Native rope controller is not attached to this ruin scene';return false;}
+      ropeChain=bus.registerExternalRopeChain?.(rec.ropeSpec)||null;
+      rec.ropeLinked=!!ropeChain;
+      rec.error=ropeChain?null:bus.lastExternalRopeError?.()||'Rope controller declined the room';
+      if(ropeChain)options.onLink?.(rec);
+      return !!ropeChain;
+    }; // Permanent traversal hardware is independent of the current puzzle stage.
     rec.tick=(dt)=>{
       if(rec.disposed)return;
       if(rec.attachPitHazard?.())rec.attachPitHazard=null;
@@ -911,13 +921,7 @@
         }
       }
       if(kind==='ropeChain'){
-        if(!ropeChain&&bus?.hasActiveRuinState?.()!==true)rec.error='Native rope controller is not attached to this ruin scene';
-        if(!ropeChain&&bus?.hasActiveRuinState?.()===true){
-          ropeChain=bus?.registerExternalRopeChain?.(rec.ropeSpec)||null;
-          rec.ropeLinked=!!ropeChain;
-          rec.error=ropeChain?null:bus?.lastExternalRopeError?.()||'Rope controller declined the room'; // Surface registration failures in the mobile challenge badge.
-          if(ropeChain)options.onLink?.(rec);
-        }
+        rec.ensureRopes();
         if(ropeChain&&!rec.solved&&isActive()&&player&&Number.isFinite(currentY)
           &&Math.abs(currentY-y)<.9){
           const finish=rec.ropeSpec.exit;
@@ -955,6 +959,7 @@
     rec.animate=dt=>{
       if(rec.disposed)return;
       if(rec.attachPitHazard?.())rec.attachPitHazard=null;
+      rec.ensureRopes?.(); // A previously solved room still needs traversable ropes after loading.
       animateCompleted?.(dt);
       if(rec.solved)for(const emitter of flameVisuals)
         emitter.update?.(Math.max(0,Math.min(.05,Number(dt)||0)),true); // Permanent bowls/sconces stay animated after the puzzle no longer ticks.
