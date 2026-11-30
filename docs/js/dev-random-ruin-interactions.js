@@ -428,11 +428,11 @@
         const rise = Number(support?.y) - floorY;
         if (!(rise > .2)) { if (!openAt(x, z, .05) && t > .3) break; continue; } // Solid wall before any ledge: nothing to climb here.
         if (rise <= minClimbRise || rise > maxRise) break; // Easy jumps stay jumps; taller reachable ledges still use the mantle.
-        if (window.DevRandomRuinSimplePuzzles?.isNoClimbSurface?.(support.id)) break; // Rope platforms/balconies/vaults: reached only by rope.
+        if (support.record?.noClimb || window.DevRandomRuinSimplePuzzles?.isNoClimbSurface?.(support.id)) break; // Rope platforms/balconies/vaults: reached only by rope.
         if (/^devruin-mech-/.test(String(support.id || ''))) break; // Puzzle machinery (a raised dais the glyphs bring down, bridges, stairs) moves only through its puzzle.
         const land = { x:x + dx * .45, z:z + dz * .45 };
         const landSupport = DS.sampleSupport?.(land.x, land.z, { minY:floorY - 8, maxY:floorY + maxRise + .05, pad:.02 });
-        if (!landSupport || Math.abs(Number(landSupport.y) - Number(support.y)) > .2 || !openAt(land.x, land.z,.2,Number(landSupport.y))) break; // Landing clearance belongs to the destination elevation, not the feet below the ledge.
+        if (!landSupport || landSupport.record?.noClimb || window.DevRandomRuinSimplePuzzles?.isNoClimbSurface?.(landSupport.id) || Math.abs(Number(landSupport.y) - Number(support.y)) > .2 || !openAt(land.x, land.z,.2,Number(landSupport.y))) break; // Landing clearance belongs to the destination elevation, not the feet below the ledge.
         if (!best || t < best.t) best = { t, x, z, land, topY:Number(support.y), floorY, dx, dz, angle };
         break;
       }
