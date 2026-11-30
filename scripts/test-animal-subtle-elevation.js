@@ -131,7 +131,14 @@ assert.equal(observed.companion, 1.35, 'ordinary town companions continue receiv
 assert.equal(mount.avatarRef.group.position.y, 2, 'physically grounded mount remains unchanged after render restoration');
 debug = context.window.HobunjiAnimalSubtleElevation.getDebug();
 assert.equal(debug.skippedMountedPhysicalGround, 1, 'mobile animal diagnostics report the mounted physical-ground skip');
-mount._mountedTownSurfaceActive = false; // Restore ordinary non-mounted animal behavior for the remaining test.
+mount._mountedTownSurfaceActive = false; // The airborne vault owns absolute height even without town bridge support.
+mount._mountHop = { manual: true, feetY: 1.5 };
+renderer.render();
+assert.equal(observed.mount, 2, 'manual mounted flight must not receive a second terrain/support lift');
+assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().skippedMountedPhysicalGround, 1);
+mount._mountHop = null;
+renderer.render();
+assert.equal(observed.mount, 2.35, 'ordinary grounded animal lift resumes after the vault');
 delete context.window.Mounts;
 
 
