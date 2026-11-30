@@ -645,7 +645,7 @@
 
     const angle = random() * Math.PI * 2; // Used by radial/swirling plane-local motion families.
     const speed = effect.speed * Math.max(size.width, size.height) * FREE_DRIFT_FACTOR * (0.65 + random() * 0.7); // Metal is only the birth mask; motion is free to leave its boundary.
-    emitter.particles.push({
+    const particle = { // Used for the live sprite's age, motion, and initial curl orientation.
       sprite,
       age: 0,
       life: effect.life * (0.78 + random() * 0.48),
@@ -660,7 +660,12 @@
       effectId: effect.id,
       motion: effect.motion,
       maxOpacity: Math.max(0.6, effectOpacity * (effect.opacity === 1 ? 1 : (0.85 + random() * 0.15))), // Fireflies retain full brightness; other particles retain their variation.
-    });
+    };
+    if (particle.motion === 'crosswind') {
+      sprite.material.rotation = (particle.vx < 0 ? Math.PI : 0) + Math.sin(particle.phase) * 0.28;
+      sprite.material.opacity = 0; // The curl fades in instead of flashing for its first frame.
+    }
+    emitter.particles.push(particle);
   }
 
   function updateParticle(particle, dt) {
@@ -676,7 +681,7 @@
       y += particle.vy * particle.age + Math.cos(particle.phase + particle.age * 7) * particle.speed * 0.45;
     } else if (particle.motion === 'crosswind') {
       x += (particle.vx >= 0 ? 1 : -1) * particle.speed * particle.age * 1.55;
-      y += wave * particle.speed * 0.22;
+      y += wave * particle.speed * 0.22 * Math.min(1, particle.age * 8); // Ease the curl away from its exact metal birth pixel.
     } else if (particle.motion === 'sleet') {
       x += particle.vx * particle.age * 0.35;
       y -= Math.abs(particle.speed) * particle.age * 1.15;
@@ -715,11 +720,12 @@
     sprite.position.x = x;
     sprite.position.y = y;
     const firefly = particle.motion === 'firefly'; // Very small points avoid ordinary particle bloom and keep a separate twinkle curve.
+    const crosswind = particle.motion === 'crosswind'; // Used for a soft fade and an open, directionally oriented curl silhouette.
+    const lifePulse = firefly ? 0 : Math.sin(Math.PI * t); // Shared lifetime envelope for non-firefly opacity and scale.
     sprite.material.opacity = firefly
       ? particle.maxOpacity * (0.83 + 0.17 * Math.sin(particle.phase + particle.age * 22)) * Math.min(1, t * 16, (1 - t) * 16) // Luminous, gently blinking, with short birth/death fades.
-      : Math.max(0.6, particle.maxOpacity * Math.sin(Math.PI * t)); // Existing particle opacity unchanged.
-    const scalePulse = firefly ? (0.90 + 0.10 * Math.sin(particle.phase + particle.age * 18)) : 0.65 + 1.65 * Math.sin(Math.PI * t); // Used to bloom well beyond the source pixel without clipping to the metal mask.
-    const crosswind = particle.motion === 'crosswind'; // Used to preserve the open curl silhouette and orient it along its lateral travel.
+      : crosswind ? particle.maxOpacity * lifePulse : Math.max(0.6, particle.maxOpacity * lifePulse); // Only wind curls gain transparent endpoints; other effects retain their opacity floor.
+    const scalePulse = firefly ? (0.90 + 0.10 * Math.sin(particle.phase + particle.age * 18)) : 0.65 + 1.65 * lifePulse; // Used to bloom beyond the source pixel.
     const stretchX = crosswind ? 1.15 : (particle.motion === 'thread' || particle.motion === 'wisp' ? 0.66 : 1);
     const stretchY = particle.motion === 'thread' || particle.motion === 'wisp' ? 1.35 + 0.7 * t : 1;
     sprite.scale.set(particle.baseSize * scalePulse * stretchX, particle.baseSize * scalePulse * stretchY, 1);
@@ -1045,7 +1051,8 @@
       visual: state ? { ...state, colorHex: dyeHex(state.dyeId),
         opacity: styleFor(state)?.opacity ?? ALIGNMENTS[state.alignment]?.opacity ?? null,
         blend: styleFor(state)?.blend || 'normal', toneMapped: styleFor(state)?.toneMapped !== false,
-        particleSize: styleFor(state)?.size ?? null } : null, // Mobile diagnostics show actual chosen effect brightness and size, not only origin defaults.
+        particleSize: styleFor(state)?.size ?? null, shape: styleFor(state)?.shape ?? null,
+        shapeVariants: styleFor(state)?.shape === 'wind-curl' ? WIND_CURL_VARIANTS : 1 } : null, // Mobile diagnostics show actual chosen effect brightness and size, not only origin defaults.
       sourceSprite: sourceSpriteForWeapon(key),
       heldVisualFound: !!heldVisualForWeapon(key),
       currentHeldVisualMatchesSnapshot: !!activeSnapshot?.heldVisual && activeSnapshot.heldVisual === heldVisualForWeapon(key), // True only when a real current visual matches a live snapshot.
@@ -1059,7 +1066,7 @@
       overlayPadding: [...EMITTERS.values()].map(emitter => Number((emitter.plane?.userData?.hobunjiHeldOverlayVfxPadding || 0).toFixed(4))), // Reveals the live out-of-weapon overdraw envelope on mobile.
       dualWield: window.HobunjiDualWieldWeaponVisuals?.debugSnapshot?.() || null,
       metalDetection: { sourceHex: SOURCE_HEX, hueToleranceDeg: SOURCE_HUE_TOL_DEG, saturationTolerance: SOURCE_SAT_TOL, alphaMin: SOURCE_ALPHA_MIN },
-      latestChange: 'An aura requires the exact player-held melee mesh and EquipmentPanel sprite source; slot, holster and same-key mesh rebuilds invalidate old emitters.',
+      latestChange: 'Crosswind Curls use four cached directional gust shapes, soft lifetime fades and the original wind-streak save ID. Held-slot and mesh rebuild invalidation remains unchanged.',
       lastEvent,
     };
   }
