@@ -77,6 +77,12 @@ const server = http.createServer((request, response) => {
       const stoneUsesBakedColor = !!stoneMesh?.material.isMeshBasicMaterial && stoneMesh.material.vertexColors && !stoneMesh.material.transparent && stoneMesh.material.opacity === 1 && stoneMesh.material.depthWrite;
       stoneMesh?.geometry.dispose(); stoneMesh?.material.dispose();
       const firstPositions = first.children[0].geometry.attributes.position;
+      const anchorsForWinding=iceMesh.geometry.userData.iceGrowthAnchors; // Signed tetrahedral volumes about each root detect reversed winding, even on uncapped bases.
+      let signedVolume=0;
+      for(let i=0;i<firstPositions.array.length;i+=9){
+        const a=new T.Vector3().fromArray(firstPositions.array,i),b=new T.Vector3().fromArray(firstPositions.array,i+3),d=new T.Vector3().fromArray(firstPositions.array,i+6),root=new T.Vector3().fromArray(anchorsForWinding,i);
+        signedVolume+=a.sub(root).dot(b.sub(root).cross(d.sub(root)));
+      }
       let minY = Infinity, maxY = -Infinity, minX = Infinity, maxX = -Infinity;
       for (let i = 0; i < firstPositions.count; i++) {
         minY = Math.min(minY, firstPositions.getY(i));
@@ -163,10 +169,11 @@ const server = http.createServer((request, response) => {
       window.rebuildSurfaceFoliage = () => foliage.applySurfaceGrowth(window.root, window.state.surfaceGrowth);
       window.queueUndoHistory = () => { window.undoCalls = (window.undoCalls || 0) + 1; };
       window.log = () => {};
-      return {normalized: recipe, iceOutlined, iceUsesBakedColor, stoneUsesBakedColor, initialStats, minY, maxY, minX, maxX, stable, persisted, missingTargetEmpty, capped, cleaned, selfTest, initialGlbEmpty, glbAfterReady, glbReadyPreservesCallback, sourceDimensions, generatedDoorIce, midpointCorrect, fullyMelted, restoredDoorIce, scaledSmallDoor, coveringDoorFace,ceilingDown,ceilingRetract,ceilingRestore};
+      return {normalized: recipe, signedVolume, iceOutlined, iceUsesBakedColor, stoneUsesBakedColor, initialStats, minY, maxY, minX, maxX, stable, persisted, missingTargetEmpty, capped, cleaned, selfTest, initialGlbEmpty, glbAfterReady, glbReadyPreservesCallback, sourceDimensions, generatedDoorIce, midpointCorrect, fullyMelted, restoredDoorIce, scaledSmallDoor, coveringDoorFace,ceilingDown,ceilingRetract,ceilingRestore};
     });
     assert.equal(geometryResult.normalized.kind, 'iceStalagmites', 'Normalization must retain the ice kind');
     assert.equal(geometryResult.normalized.iceFacets, 6, 'Ice-only settings must survive the common JSON schema');
+    assert(geometryResult.signedVolume>0,'Shared crystal triangles must have outward winding');
     assert(geometryResult.iceOutlined, 'Ice must be enrolled in the existing depth mask without becoming a stone hazard');
     assert(geometryResult.iceUsesBakedColor, 'Ice must retain baked facet colors without depending on scene lights');
     assert(geometryResult.stoneUsesBakedColor, 'Stone spikes must retain opaque baked colors without depending on scene lights');
@@ -249,6 +256,20 @@ const server = http.createServer((request, response) => {
       return results;
     });
     for(const result of skeletonResult)assert(result.baseInside&&result.baseVertices>0&&result.attached&&result.unaffected&&result.surface&&result.geometryParity&&result.dense&&result.follows&&result.moved&&result.turned&&result.aligned&&result.pants&&result.pantsInk&&result.pantsEffect&&result.kanthicPants&&result.disposed,'Real torso geometry failed: '+JSON.stringify(result));
+    await page.addScriptTag({url:'/docs/js/world-render-pipeline.js'});
+    const legacyRig=await page.evaluate(()=>{
+      const T=THREE,renderer=new T.WebGLRenderer({antialias:false}),scene=new T.Scene(),camera=new T.OrthographicCamera(-2,2,2,-2,.1,10),target=new T.WebGLRenderTarget(80,80);
+      camera.position.z=4;camera.lookAt(0,0,0);renderer.setRenderTarget(target);renderer.setClearColor(0xffffff,1);
+      const geometry=new T.BoxGeometry(.5,.5,.5),n=geometry.attributes.position.count,indices=new Uint16Array(n*4),weights=new Float32Array(n*4);
+      for(let i=0;i<n;i++)weights[i*4]=1;
+      geometry.setAttribute('skinIndex',new T.BufferAttribute(indices,4));geometry.setAttribute('skinWeight',new T.BufferAttribute(weights,4));
+      const material=window.WorldRenderPipeline.createShellOutlineMaterial(T); // Actual shader, not a copied implementation.
+      const mesh=new T.SkinnedMesh(geometry,material),bone=new T.Bone();mesh.add(bone);mesh.bind(new T.Skeleton([bone]));scene.add(mesh);bone.position.x=1;
+      renderer.render(scene,camera);const pixels=new Uint8Array(80*80*4);renderer.readRenderTargetPixels(target,0,0,80,80,pixels);
+      let original=0,shifted=0;for(let y=30;y<50;y++)for(let x=0;x<80;x++){if(pixels[(y*80+x)*4]<40){if(x>=34&&x<=46)original++;if(x>=54&&x<=66)shifted++;}}
+      mesh.skeleton.dispose();material.dispose();geometry.dispose();target.dispose();renderer.dispose();return {original,shifted};
+    });
+    assert(legacyRig.shifted>20&&legacyRig.original===0,'Legacy shell must follow real bone deformation: '+JSON.stringify(legacyRig));
     const ownerMask=await page.evaluate(()=>{
       const T=THREE,renderer=new T.WebGLRenderer({stencil:true,antialias:false}),scene=new T.Scene();
       const target=new T.WebGLRenderTarget(64,64,{stencilBuffer:true}),camera=new T.OrthographicCamera(-1,1,1,-1,.1,10);
@@ -263,11 +284,18 @@ const server = http.createServer((request, response) => {
       const masked=read(16,16),unmasked=read(48,16),other=read(16,48);
       const depthMask=new T.MeshBasicMaterial({color:0xffffff,side:T.FrontSide});depthMask.userData.hobunjiScreenOutlineMask=true;
       spike.layers.enable(1);camera.layers.set(1);scene.overrideMaterial=depthMask;
-      renderer.render(scene,camera);const maskHidden=read(16,16),maskVisible=read(48,16),maskRestored=!depthMask.stencilWrite;
+      const stateKeys=['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
+      const beforeStencil=stateKeys.map(key=>depthMask[key]);
+      renderer.render(scene,camera);const maskHidden=read(16,16),maskVisible=read(48,16),maskRestored=stateKeys.every((key,i)=>depthMask[key]===beforeStencil[i]);
+      // Simulate a renderer abort after onBeforeRender but before onAfterRender: the pass finally hook must release the shared material.
+      spike.onBeforeRender(renderer,scene,camera,spike.geometry,depthMask,null);
+      const armed=depthMask.stencilWrite;
+      window.MinionCombat.finishRuinFrontOcclusion();
+      const recovered=armed&&stateKeys.every((key,i)=>depthMask[key]===beforeStencil[i]);
       scene.overrideMaterial=null;camera.layers.set(0);depthMask.dispose();
       dispose();renderer.render(scene,camera);const restored=read(16,16);
-      const ok=masked[2]>200&&masked[0]<10&&unmasked[0]>200&&other[1]>200&&restored[0]>200&&maskHidden[0]<10&&maskVisible[0]>200&&maskRestored;
-      for(const object of [front,spike,unrelated]){object.geometry.dispose();object.material.dispose();}texture.dispose();target.dispose();renderer.dispose();return {ok,masked,unmasked,other,restored,maskHidden,maskVisible,maskRestored};
+      const ok=masked[2]>200&&masked[0]<10&&unmasked[0]>200&&other[1]>200&&restored[0]>200&&maskHidden[0]<10&&maskVisible[0]>200&&maskRestored&&recovered;
+      for(const object of [front,spike,unrelated]){object.geometry.dispose();object.material.dispose();}texture.dispose();target.dispose();renderer.dispose();return {ok,masked,unmasked,other,restored,maskHidden,maskVisible,maskRestored,recovered};
     });
     assert(ownerMask.ok,'Owner-local front stencil failed: '+JSON.stringify(ownerMask));
     await page.evaluate(() => {
