@@ -260,7 +260,7 @@
     return true;
   }
 
-  const entryDebug = { approaches: 0, hops: 0, failures: 0, retriesSkipped: 0 }; // Mobile snapshot identifies chosen route and navigation stalls.
+  const entryDebug = { approaches: 0, hops: 0, failures: 0, retriesSkipped: 0, budgetDeferred: 0 }; // Mobile snapshot identifies chosen route and navigation stalls.
 
   function networkForCurrentArea() {
     if (!deps?.isZoneArea?.(deps.getCurrentArea())) return null;
@@ -316,6 +316,7 @@
         entryDebug.retriesSkipped++;
         return false;
       }
+      if (deps.takeGroupCreatureSearchSlot?.(c, now) === false) { entryDebug.budgetDeferred++; return false; } // Share the ground planner's group budget.
       const component = window.CliffRouteNetwork.componentAt(net, startCol, startRow);
       const pathPerf = window.PerfProfiler?.begin('creature cliff entry search'); // Attributes collision-heavy searches in the in-game profiler.
       const path = window.TilePathfinding?.findPath?.(startCol, startRow, endCol, endRow, (col, row) => {
