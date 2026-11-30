@@ -467,7 +467,13 @@ const action = { attackContext: proneCtx, onStrike() {
   assert.equal(player.footing, 0);
   assert.equal(player.prone, false, 'the outgoing strike must resolve before action-cancelling prone');
   assert.equal(proneCtx.causedAttackerProne, true);
-  for (const key of ['damage', 'footingDamage', 'affliction']) assert.equal(proneCtx.modifiers[key], 3);
+  for (const key of ['damage', 'affliction']) assert.equal(proneCtx.modifiers[key], 3);
+  assert.equal(proneCtx.modifiers.footingDamage, 1, 'Footing derives from the already tripled raw damage, never ×9');
+  const splitDamage = new Function('window', extractGustSource(gameSource, 'function hitResourceDamage(', '// Footing loss + stagger lockout') + '\nreturn hitResourceDamage;')(context); // Actual game damage split.
+  const normalSplit = splitDamage(20, { tag: 'sharp' });
+  const gustSplit = splitDamage(20 * proneCtx.modifiers.damage, { tag: 'sharp', footingDamageMultiplier: proneCtx.modifiers.footingDamage });
+  assert.equal(gustSplit.health, normalSplit.health * 3);
+  assert.equal(gustSplit.footing, normalSplit.footing * 3);
   assert.ok(Math.abs(proneCtx.modifiers.knockback - (1 + .25 * gustPower) * 3) < 1e-9);
   knockbacks.length = 0;
   ES.applyPeripheralGust(proneCtx, hitSet);
@@ -481,6 +487,13 @@ same(gustOrder, ['strike', 'throw', 'cancel', 'breakThrow'], 'impact precedes th
 assert.equal(ES.finishLivingGustImpact(proneCtx), false, 'duplicate completion cannot replay the fall');
 assert.match(log(), /Living Gust prone bonus ×3/);
 assert.match(log(), /Living Gust self-knockdown: prone/);
+// A second offensive Base must inherit the same buildup boost without multiplying self-grants.
+assert.equal(ES.addBase('sword', 'burning'), true);
+const plainBurn = makeEntity(), gustBurn = makeEntity(); // Separate targets avoid caps and stacking effects.
+CAE.hit(CAE.prepare({ abilityId: 'swingCombo' }), { target: plainBurn, actualDamage: 1 });
+CAE.hit(proneCtx, { target: gustBurn, actualDamage: 1 });
+assert.ok(Math.abs(RS.getAffliction(gustBurn, 'burningHealth') - 3 * RS.getAffliction(plainBurn, 'burningHealth')) < 0.21, 'self-topple triples hostile enchantment buildup too');
+ES.equipBase('sword', 1, '');
 context.Combat.cancelAllStaged = priorCancel;
 context.ImpactRagdollPlayback = priorRagdoll;
 context.HobunjiKnockdown = priorKnockdown;
