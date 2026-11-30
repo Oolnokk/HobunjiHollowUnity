@@ -266,16 +266,20 @@
     }
     return {mesh,roots,update,tracker,dispose(){mesh.skeleton.dispose?.();geometry.dispose();material.dispose();}};
   }
+  let pendingRuinFrontOcclusion=null; // At most one synchronous mesh draw can own this stencil bit; pass finally blocks can unwind an aborted draw.
+  function finishRuinFrontOcclusion(){pendingRuinFrontOcclusion?.();}
   function installRuinFrontOcclusion(THREE,mesh,front){
     if(!front?.isMesh||!mesh?.material)return ()=>{};
-    const bit=0x80; // Temporary owner mask in the base color pass only; released before the held/water replay uses its owner bits.
+    const bit=0x80; // Temporary owner mask in base or outline draw; released before held/water replay uses its owner bits.
     const material=mesh.material,mask=new THREE.MeshBasicMaterial({
       name:'ruin-own-front-stencil',colorWrite:false,depthTest:false,depthWrite:false,side:THREE.FrontSide,
       stencilWrite:true,stencilWriteMask:bit,stencilFunc:THREE.AlwaysStencilFunc,stencilRef:bit,stencilFuncMask:bit,
       stencilFail:THREE.KeepStencilOp,stencilZFail:THREE.KeepStencilOp,stencilZPass:THREE.ReplaceStencilOp
     });
     const oldBefore=mesh.onBeforeRender,oldAfter=mesh.onAfterRender;
-    let active=null,activeMaterial=null; // Scope the owner stencil to the current color or screen-depth draw.
+    let active=null,activeMaterial=null; // Scope the owner stencil to the current color or generated-outline draw.
+    const savedStencil={}; // Reused per mesh; preserve every stencil field on the shared override as well as the base material.
+    const stencilKeys=['stencilWrite','stencilWriteMask','stencilFunc','stencilRef','stencilFuncMask','stencilFail','stencilZFail','stencilZPass'];
     function clearBit(renderer){
       const state=renderer.state.buffers.stencil;
       state.setMask(bit);state.setClear(0);renderer.clear(false,false,true);state.setMask(0xff);
@@ -283,14 +287,17 @@
     function finish(){
       if(!active)return;
       const renderer=active;active=null;
-      activeMaterial.stencilWrite=false;activeMaterial.stencilWriteMask=0xff;activeMaterial=null;
-      clearBit(renderer);renderer.state.buffers.stencil.setTest(false);
+      const drawMaterial=activeMaterial;activeMaterial=null;
+      if(pendingRuinFrontOcclusion===finish)pendingRuinFrontOcclusion=null;
+      for(const key of stencilKeys)drawMaterial[key]=savedStencil[key];
+      try{clearBit(renderer);renderer.state.buffers.stencil.setTest(false);}catch(error){report(error);} // Restore JS state even if the GL context was lost.
     }
     mesh.onBeforeRender=function(renderer,scene,camera,geometry,drawMaterial,group){
+      finishRuinFrontOcclusion(); // Fail-safe before reusing a shared override after an interrupted submission.
       oldBefore?.call(this,renderer,scene,camera,geometry,drawMaterial,group);
-      const screenMask=scene.overrideMaterial===drawMaterial&&drawMaterial?.userData?.hobunjiScreenOutlineMask===true; // Same owner silhouette in the existing screen-depth pass.
+      const outlineDraw=scene.overrideMaterial===drawMaterial&&(drawMaterial?.userData?.hobunjiScreenOutlineMask===true||drawMaterial?.userData?.hobunjiGeneratedShellOutline===true); // Both outline modes use the same owner silhouette.
       const colorDraw=drawMaterial===material&&!scene.overrideMaterial&&(camera.layers.mask&1);
-      if((!screenMask&&!colorDraw)||window.HeldObjectRenderOrder?.replayingDepth||!front.visible||!(screenMask?(front.layers.mask&1):front.layers.test(camera.layers)))return;
+      if((!outlineDraw&&!colorDraw)||window.HeldObjectRenderOrder?.replayingDepth||!front.visible||!(outlineDraw?(front.layers.mask&1):front.layers.test(camera.layers)))return;
       for(let node=front.parent;node;node=node.parent)if(!node.visible)return;
       const source=Array.isArray(front.material)?front.material[0]:front.material;
       if(!source?.map||source.visible===false||!renderer.renderBufferDirect||!renderer.state?.buffers?.stencil)return;
@@ -302,7 +309,9 @@
       mask.alphaTest=Number(source.alphaTest)||.01;mask.opacity=source.opacity??1;
       mask.side=THREE.FrontSide;
       try{
-        clearBit(renderer);active=renderer;activeMaterial=drawMaterial;
+        for(const key of stencilKeys)savedStencil[key]=drawMaterial[key];
+        active=renderer;activeMaterial=drawMaterial;pendingRuinFrontOcclusion=finish;
+        clearBit(renderer);
         front.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse,front.matrixWorld);
         front.normalMatrix.getNormalMatrix(front.modelViewMatrix);
         if(skinning)front.skeleton.update(); // Front may not yet have been drawn, but uses the exact current rig.
@@ -470,7 +479,7 @@
     shamblingFootingFraction: SHAMBLING_FOOTING_FRACTION,
     dyeWeights: DYE_WEIGHTS,
     rollRoster,
-    coffinWeaponShapes:Object.keys(COFFIN_SHAPES),ruinHealth:RUIN_HEALTH,paintRuinPortraits,paintRuinPants,paintRuinPixels,ruinTorsoFootprint,installRuinFrontOcclusion,attachRuinBackSpikes,trailMovement,emitRuinEnchantedHit,ruinDebugSnapshot:()=>({...debug}),
+    coffinWeaponShapes:Object.keys(COFFIN_SHAPES),ruinHealth:RUIN_HEALTH,paintRuinPortraits,paintRuinPants,paintRuinPixels,ruinTorsoFootprint,installRuinFrontOcclusion,finishRuinFrontOcclusion,attachRuinBackSpikes,trailMovement,emitRuinEnchantedHit,ruinDebugSnapshot:()=>({...debug}),
     makeEntity,
     makeDemolitionist, // Explicit ruin-only Harlyao archetype; future challenge composers call this rather than changing ordinary Minion spawns.
   });
