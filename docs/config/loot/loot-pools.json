@@ -428,7 +428,7 @@
     },
     "caveSkeletonBody": {
       "label": "Cave Catacomb Skeleton (Body)",
-      "note": "Grave goods inside Mao'ao catacomb coffins. A 30% regional mastery roll is followed on a miss by a 40% ghoul tablet roll; the latter may teach either damage type. Other sources retain their existing chances.",
+      "note": "Grave goods inside Mao'ao catacomb coffins. A 30% regional mastery roll is followed on a miss by a 40% ghoul tablet roll; the latter may teach either damage type, with blunt Knockdown available at ranks I–III and favored on blunt rolls. Other sources retain their existing chances.",
       "entries": [
         {
           "id": "gold",
@@ -2012,6 +2012,14 @@
         },
         "chanceBySource": {
           "caveSkeletonBody": 0.4
+        },
+        "effectBiasBySource": {
+          "caveSkeletonBody": {
+            "type": "blunt",
+            "ranks": [1, 2, 3],
+            "effectId": "debuff_durationS_1_id_knockdown",
+            "chance": 0.75
+          }
         }
       }
     },
