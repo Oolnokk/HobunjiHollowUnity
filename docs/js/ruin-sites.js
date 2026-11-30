@@ -825,7 +825,7 @@
       if (!R?.generateStoryVault) { deps?.showToast?.('The hidden vault is not ready.', false); return false; }
       const owner=activeVisit=pendingVisit={...visit}; // Exact owner of this asynchronous vault entry.
       const returnAnchor = { area:visit.zoneId, x:visit.returnAt.x * deps.TILE, y:visit.returnAt.z * deps.TILE };
-      Promise.resolve().then(()=>R.generateStoryVault({returnAnchor})).then(ok => {
+      Promise.resolve(R.generateStoryVault({returnAnchor})).then(ok => {
         if(pendingVisit===owner)pendingVisit=null;
         if(!ok&&activeVisit===owner)activeVisit=null;
       }).catch(error => {
