@@ -396,6 +396,14 @@
     {
       "key": "woodenDoor",
       "file": "config/furniture-authored/woodenDoor.json"
+    },
+    {
+      "key": "jailBars",
+      "file": "config/furniture-authored/jailBars.json"
+    },
+    {
+      "key": "jailDoor",
+      "file": "config/furniture-authored/jailDoor.json"
     }
   ]
 }
