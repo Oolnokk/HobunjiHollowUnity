@@ -485,6 +485,17 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   close(api.groundRestHeadDrop(.5,Math.PI/2),0);
   close(.8+resting.trail.y-resting.liveDrop,.035);
   assert.ok(Math.hypot(resting.trail.x,resting.trail.y,resting.trail.z)<=1);
+  for(const angle of [5,10,30,90]){
+    const authoredTilt=api.groundRestTilt({groundRestAngleDeg:angle}); // Exercise the production contact and rotation path at authored angles.
+    const authoredDrop=api.groundRestHeadDrop(.5,authoredTilt);
+    const result=solve({restTilt:authoredTilt,restDrop:authoredDrop});
+    assert.equal(result.state.groundResting,true);
+    const {x,y,z,w}=result.idleQ.pitch; // Local head orientation before yaw; yaw preserves the vertical projection.
+    close(y,0);close(z,0);
+    close(1-2*x*x,Math.sin(angle*Math.PI/180));
+    close(-2*x*w,Math.cos(angle*Math.PI/180));
+    close(.8+result.trail.y-result.liveDrop,.035);
+  }
   const swinging=solve({directionY:-.4});
   assert.equal(swinging.state.groundResting,true,'upright contact lowers the endpoint into the reachable flatter pose in one frame');
   assert.equal(swinging.trail.grounded,true);

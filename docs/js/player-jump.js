@@ -304,10 +304,13 @@
         : (launchSurfaceY ?? deps.worldSurfaceY?.(player.x, player.y)));
     if (!Number.isFinite(baseY)) return false;
     const launchGround = launchSurfaceY ?? baseY;
+    const launchSpeed=Motion?.jumpLaunchSpeed?.() ?? CONFIG.launchSpeed; // Real jump input alone receives any authored platform clearance.
+    const stepBoost=deps.getCurrentArea()==='map_i_dev_random_ruin'
+      ? window.DynamicSurfaces?.jumpStepBoostAt?.(x,z,baseY)??1 : 1;
     const state = {
       area: deps.getCurrentArea(), phase: 'air', feetY: baseY,
       takeoffY: baseY, // Ruin wall catches compare with jump launch height, not the inflated midair feet height.
-      launchGround, vy: Motion?.jumpLaunchSpeed?.() ?? CONFIG.launchSpeed, vx: 0, vz: 0, elapsed: 0, blocked: null, source: 'free jump',
+      launchGround, vy: launchSpeed*Math.sqrt(stepBoost), vx: 0, vz: 0, elapsed: 0, blocked: null, source: 'free jump',
       lastX: x, lastZ: z, safeX: x, safeZ: z, // Last verified walkable point for fallback when no area-specific abyss physics exists.
     }; // Sole airborne state; kept off save data and discarded on area changes.
     player._freeJump = state; // Independent of player.climbing so the player can use ordinary actions while elevated.
