@@ -247,6 +247,156 @@
 
   // ---- management panel ----------------------------------------------------
 
+  function choiceLabel(choice) {
+    return `${choice.itemKey === QUEEN_ITEM ? 'Honeyfuzzle Queen' : 'Fertile Honeyfuzzle Egg (Legacy)'} ${choice.index + 1}`;
+  }
+
+  function previewGenotype(choice) {
+    if (!choice.appearance) return null;
+    const genotype = choice.appearance.genotype || {}; // Preserve all alleles while using the saved swarm color as primary.
+    return { ...genotype, base: { ...genotype.base, color: choice.appearance.color } };
+  }
+
+  function renderPlacementPicker(panel, entry, act) {
+    const choices = placementChoices(); // Snapshot used by this modal; confirmation revalidates against live inventory.
+    if (!choices.length) {
+      const empty = document.createElement('p');
+      empty.className = 'farm-note';
+      empty.textContent = 'No Honeyfuzzle Queens or fertile Honeyfuzzle eggs in your bag.';
+      panel.append(empty);
+      return;
+    }
+    const permitted = deps.hasFarmPermission('livestock'); // Read-only farmhands can still inspect the bag.
+    const pageSize = 12; // Bounded portrait composition and controller targets, matching compact inventory-style pages.
+    let page = 0, selected = null, selectedCard = null; // Local selection, never spends an item on focus or click.
+    const layout = document.createElement('div');
+    layout.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,42%);gap:8px;align-items:start';
+    const left = document.createElement('div');
+    left.style.minWidth = '0';
+    const hint = document.createElement('div');
+    hint.className = 'farm-note';
+    hint.textContent = 'Select a portrait to inspect it, then choose Place.';
+    left.append(hint);
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px';
+    grid.setAttribute('data-ctrl-transparent', '');
+    left.append(grid);
+    const pages = document.createElement('div');
+    pages.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:4px;margin:6px 0';
+    left.append(pages);
+    const detail = document.createElement('div');
+    detail.id = 'honeyfuzzlePlacementDetail';
+    detail.setAttribute('data-ctrl-detail-panel', '');
+    detail.style.cssText = 'min-width:0;border-left:1px solid var(--border,#444);padding-left:8px;overflow-wrap:anywhere';
+    const portrait = document.createElement('div');
+    portrait.style.cssText = 'height:70px;border-radius:6px;background:rgba(0,0,0,.18) center/contain no-repeat;display:grid;place-items:center;font-size:30px';
+    const name = document.createElement('strong');
+    const traits = document.createElement('div');
+    traits.className = 'farm-note';
+    const place = document.createElement('button');
+    place.type = 'button';
+    place.className = 'settings-small-btn';
+    place.textContent = 'Place';
+    place.setAttribute('data-ctrl-default', '');
+    place.disabled = true;
+    place.onclick = () => { if (selected) act(() => placeQueen(entry, selected))(); };
+    detail.append(portrait, name, traits, place);
+    layout.append(left, detail);
+    panel.append(layout);
+
+    function loadPortrait(target, choice, isCurrent) {
+      const genotype = previewGenotype(choice); // Use the same cached, recolored head art as Pack and Nursery.
+      target.textContent = choice.itemKey === QUEEN_ITEM ? '👑' : '🥚';
+      target.style.backgroundImage = '';
+      if (!genotype) return; // Missing saved lineage must not be depicted as a known color.
+      window.InventoryStacks?.headIcon?.(KIND, genotype)?.then(url => {
+        if (!url || !target.isConnected || !isCurrent()) return;
+        target.textContent = '';
+        target.style.backgroundImage = `url("${url}")`;
+      });
+    }
+
+    function select(choice, card) {
+      if (selected === choice && selectedCard === card) return; // Native focus and controller focus can both fire.
+      selectedCard?.classList.remove('selected');
+      selectedCard?.setAttribute('aria-pressed', 'false');
+      selected = choice;
+      selectedCard = card;
+      card.classList.add('selected');
+      card.setAttribute('aria-pressed', 'true');
+      name.textContent = choiceLabel(choice);
+      place.disabled = !permitted;
+      traits.replaceChildren();
+      const genotype = previewGenotype(choice);
+      const visible = choice.appearance && window.HoneyfuzzleSwarm?.appearanceColors?.(choice.appearance.color, genotype); // Actual expressed colors, not stale per-pattern mirrors.
+      const genetics = genotype && window.CreatureGenetics?.genotypeTraits?.(KIND, genotype);
+      const addTrait = (label, color) => {
+        const row = document.createElement('div');
+        if (/^#[0-9a-f]{6}$/i.test(color || '')) {
+          const swatch = document.createElement('span');
+          swatch.style.cssText = `display:inline-block;width:9px;height:9px;border:1px solid #999;border-radius:50%;margin-right:4px;background:${color}`;
+          row.append(swatch);
+        }
+        row.append(document.createTextNode(label));
+        traits.append(row);
+      };
+      if (!genotype) addTrait('Unknown appearance — determined when placed.');
+      else {
+        const color = choice.appearance.color;
+        addTrait(`Coat: ${genetics?.colors?.find(c => c.id === 'base')?.colorName || color}`, color);
+        if (visible?.distinctTail) addTrait('Tailfeathers', visible.tailColor);
+        if (visible?.spectaclesColor) addTrait('Spectacles', visible.spectaclesColor);
+        for (const pattern of genetics?.patterns || []) if (pattern.carrier && !pattern.enabled) addTrait(`${pattern.label} carrier`, pattern.color);
+      }
+      loadPortrait(portrait, choice, () => selected === choice);
+    }
+
+    function renderPage(nextPage) {
+      page = nextPage;
+      selected = selectedCard = null;
+      place.disabled = true;
+      grid.replaceChildren();
+      pages.replaceChildren();
+      const first = page * pageSize;
+      for (const choice of choices.slice(first, first + pageSize)) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'inv-item-box';
+        card.style.cssText = 'height:auto;aspect-ratio:1;min-width:0;font-size:26px;background-position:center;background-repeat:no-repeat;background-size:contain';
+        card.setAttribute('data-key', `${choice.itemKey}:${choice.index}`);
+        card.setAttribute('data-ctrl-detail', detail.id);
+        card.setAttribute('aria-label', choiceLabel(choice));
+        card.setAttribute('aria-pressed', 'false');
+        card.onclick = () => select(choice, card);
+        card.addEventListener('focus', () => select(choice, card));
+        card.addEventListener('hobunji-controller-focus', () => select(choice, card));
+        loadPortrait(card, choice, () => true);
+        grid.append(card);
+        if (grid.children.length === 1) {
+          card.setAttribute('data-ctrl-default', '');
+          select(choice, card);
+        }
+      }
+      if (choices.length <= pageSize) return;
+      const pager = (label, target, disabled) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'settings-small-btn';
+        b.textContent = label;
+        b.disabled = disabled;
+        b.onclick = () => { renderPage(target); grid.firstElementChild?.focus({ preventScroll: true }); };
+        pages.append(b);
+      };
+      pager('‹', page - 1, page === 0);
+      const counter = document.createElement('span');
+      counter.className = 'farm-note';
+      counter.textContent = `${page + 1}/${Math.ceil(choices.length / pageSize)}`;
+      pages.append(counter);
+      pager('›', page + 1, first + pageSize >= choices.length);
+    }
+    renderPage(0);
+  }
+
   function open(entry) {
     if (!deps || !deps.hasFarmPermission('storage')) return;
     ensure(entry);
@@ -259,8 +409,10 @@
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-label', 'Honeyfuzzle House');
     const panel = document.createElement('div');
-    panel.style.cssText = 'background:#27231e;color:#eee;padding:18px;border:1px solid #89785d;border-radius:12px;max-height:85vh;overflow:auto;width:min(520px,90vw)';
+    panel.style.cssText = 'background:#27231e;color:#eee;padding:12px;border:1px solid #89785d;border-radius:12px;max-height:85vh;overflow:auto;width:min(520px,90vw);box-sizing:border-box';
+    panel.setAttribute('data-ctrl-scroll', '');
     const title = document.createElement('h3');
+    title.className = 'menu-section-title';
     title.textContent = '🍯 Honeyfuzzle House';
     panel.append(title);
     const line = text => { const p = document.createElement('p'); p.textContent = text; panel.append(p); return p; };
@@ -274,29 +426,11 @@
     const current = phase(entry);
     if (current === 'empty') {
       line('Empty. Place one Honeyfuzzle Queen here to establish a swarm, or use a Growth Tonic to speed colony formation.');
-      const choices = placementChoices(); // Both queens and legacy eggs appear independently.
-      if (!choices.length) line('No Honeyfuzzle Queens or fertile Honeyfuzzle eggs in your bag.');
-      for (const choice of choices) {
-        const { appearance, itemKey, index } = choice; // Individual lineage and item label for this button.
-        const label = itemKey === QUEEN_ITEM ? 'Queen' : 'Fertile Egg (Legacy)';
-        const visible = appearance && window.HoneyfuzzleSwarm?.appearanceColors?.(appearance.color, appearance.genotype); // Reuse the actual swarm renderer's expressed/shared pigment rules.
-        const pigments = [['Coat', appearance?.color], ['Tail', visible?.distinctTail ? visible.tailColor : null], ['Spectacles', visible?.spectaclesColor]]
-          .filter(([, color]) => /^#[0-9a-f]{6}$/i.test(color || '')); // Show visible inherited colors without guessing unknown ones.
-        const details = pigments.map(([part, color]) => `${part} ${color}`).join(' · ') || 'Unknown appearance';
-        const b = button(`Place ${label} ${index + 1} — ${details}`, act(() => placeQueen(entry, choice)), !deps.hasFarmPermission('livestock'));
-        b.style.cssText = 'display:block;width:100%;margin:6px 0;white-space:normal;text-align:left;min-height:44px';
-        for (const [part, color] of pigments) {
-          const swatch = document.createElement('span'); // Inline swatches distinguish lineage visually on touch and controller.
-          swatch.style.cssText = `display:inline-block;width:14px;height:14px;margin-left:5px;border:1px solid #999;border-radius:3px;background:${color}`;
-          swatch.title = `${part}: ${color}`;
-          swatch.setAttribute('aria-hidden', 'true');
-          b.append(swatch);
-        }
-      }
+      renderPlacementPicker(panel, entry, act);
     } else if (current === 'queen') {
       const left = Math.max(0, Math.ceil(entry.house.queen.readyAt - window.FarmProduction.now()));
       line(`👑 A queen is establishing her colony. It forms in about ${left} day${left === 1 ? '' : 's'}.`);
-      button(`Use Growth Tonic (${bagCount(tonicKey())} in bag)`, act(() => useTonic(entry)), bagCount(tonicKey()) < 1);
+      button(`Use Growth Tonic (${bagCount(tonicKey())} in bag)`, act(() => useTonic(entry)), bagCount(tonicKey()) < 1 || !deps.hasFarmPermission('livestock'));
     } else {
       const record = swarmRecord(entry);
       line(`${record?.name || 'A honeyfuzzle swarm'} lives here.`);
@@ -304,6 +438,15 @@
     }
     const close = button('Close', () => modal.remove());
     close.setAttribute('data-ctrl-cancel', '');
+    const debug = document.createElement('details'); // On-device diagnostics use the same disclosure pattern as other production buildings.
+    const heading = document.createElement('summary');
+    heading.textContent = 'House diagnostics';
+    heading.setAttribute('tabindex', '0');
+    const report = document.createElement('pre');
+    report.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere';
+    report.textContent = JSON.stringify({ mostRecentChange: 'Inventory portrait picker with explicit placement confirmation.', phase: current, queenCount: bagCount(QUEEN_ITEM), legacyEggCount: bagCount(LEGACY_EGG_ITEM), house: entry.house, rosterReadError }, null, 2);
+    debug.append(heading, report);
+    panel.append(debug);
     modal.append(panel);
     document.body.append(modal);
   }
