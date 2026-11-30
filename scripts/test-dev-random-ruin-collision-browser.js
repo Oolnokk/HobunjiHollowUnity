@@ -48,7 +48,11 @@ const TEST_URL = process.env.HOBUNJI_TEST_URL || 'http://127.0.0.1:8000/index.ht
     return { ok, audit:window.DevRandomRuin.getLastSolvabilityAudit?.() || null, area:window.GridTileAccessors?.getCurrentArea?.() };
   });
   assert.equal(generated.ok, true, `fixed ruin seed should generate: ${JSON.stringify(generated.audit, null, 2)}`);
-  await page.waitForFunction(() => window.GridTileAccessors?.getCurrentArea?.() === 'map_i_dev_random_ruin', null, { timeout:30000, polling:250 }).catch(async error => {
+  const enteredRuin = () => window.GridTileAccessors?.getCurrentArea?.() === 'map_i_dev_random_ruin';
+  // Generation already awaits entry. Check the live result before scheduling a browser poll:
+  // heavily loaded software WebGL can starve Playwright's polling even when the predicate is true.
+  if (!await page.evaluate(enteredRuin)) await page.waitForFunction(enteredRuin, null, { timeout:30000, polling:250 }).catch(async error => {
+    if (await page.evaluate(enteredRuin)) return; // The area really did change; the poll simply missed it.
     const entry = await page.evaluate(() => ({
       area:window.GridTileAccessors?.getCurrentArea?.(),
       gameStarted:window.__hobunjiGameStarted,
@@ -72,7 +76,7 @@ const TEST_URL = process.env.HOBUNJI_TEST_URL || 'http://127.0.0.1:8000/index.ht
       && render.visibleActivatorSources+hiddenPatternOverlays===render.sourceActivatorMeshes
       && collision?.blocked?.length>0&&render.totalProxyCount===0;
   }; // One identical predicate for polling and timeout verification prevents stale readiness diagnoses.
-  await page.waitForFunction(ruinReadiness, null, { timeout:60000, polling:500 }).catch(async error => { // Allow slow headless initialization, but still fail when the authoritative collision grid never appears.
+  if (!await page.evaluate(ruinReadiness)) await page.waitForFunction(ruinReadiness, null, { timeout:60000, polling:500 }).catch(async error => { // Avoid scheduling a redundant poll for an already-ready scene; retain all collision and visibility checks.
     // Keep the original assertion, but report the exact failed counts when CI
     // cannot display WebGL. These are also available from Pixel Probe in-game.
     const sceneDebug = await page.evaluate(() => ({
