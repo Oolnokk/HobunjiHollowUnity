@@ -2960,7 +2960,7 @@
   window.DevRandomRuinSimplePuzzles=Object.freeze({
     getInteractionControls,
     addFurnitureRope,removeFurnitureRope,registerExternalProjectileTarget,
-    externalRopeSession:()=>state&&inRuin()&&state.root===window.DevRandomRuin?.getRuntimeContext?.()?.root?state.group:null, // Identity only; changes when the native controller rebuilds.
+    externalRopeSession:()=>state&&inRuin()?state.group:null, // Allocation-free identity; registration itself validates the active scene root.
     lastExternalRopeError:()=>lastExternalRopeError, // Dev-mobile diagnostic access for failed rope registrations.
     registerExternalRopeChain,removeExternalRopeChain,
     hasActiveRuinState:()=>!!state&&inRuin()&&state.root===window.DevRandomRuin?.getRuntimeContext?.()?.root, // External fire/ranged challenges must not bind to an old generation.
