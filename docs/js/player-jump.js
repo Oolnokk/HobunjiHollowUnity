@@ -671,6 +671,13 @@
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
     canOccupyAir: (x, z, feetY) => blockingReason(x, z, feetY) === null,
     groundSupportYAt: (x, z, maxY = Infinity) => groundAt(x, z, maxY), // Mounted vaults reuse real continuous ground; rock/prop tops are not mount landing pads.
+    canTraverseAirWithoutSupport: (x, z) => {
+      const tile = tileAt(x, z); // Inclines and finite cover are traversable in air, never landing pads.
+      if (!tile || tile.mapBoundary || window.MapBoundaryGuard?.isBoundaryTile?.(tile)
+          || ['void', 'pit'].includes(String(tile.type).toLowerCase())) return false;
+      if (tile.incline) return !!window.ZonePlateauMesa?.hasTerrain?.(deps.getCurrentArea());
+      return Number.isFinite(coverAtTile(tile, Math.floor(x), Math.floor(z)));
+    },
     heldPoseGrounded() {
       const flight=deps?.player?._freeJump;
       return !!deps?.player&&flight?.phase!=='air'&&flight?.phase!=='rope'&&!(Number(deps.player.heightAboveGround)>0.05);
