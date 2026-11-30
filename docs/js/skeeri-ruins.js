@@ -293,6 +293,8 @@
     return owner===session && !session.disposed && deps?.getCurrentArea?.()===session.mapId;
   }
   function flightHeight(actor,session) {
+    const fallingY=actor._knockbackLedgeFall?.visualSurfaceY; // Eye light and diagnostic position follow the actual fall, not its future landing.
+    if(Number.isFinite(fallingY))return fallingY;
     // A landed bird launches just above its real story surface rather than from a reset branch Y=0.
     if(!actor.onBranch&&Number.isFinite(actor.shaftSupportY))return actor.shaftSupportY+.18;
     const flightY=actor.branchSurfaceY; // A legitimate Y=0 flight is ground-level; only an absent height falls back to the nest.
@@ -321,6 +323,7 @@
     const spatial=Math.hypot(to.x-start.x,to.z-start.z,to.y-start.y); // 3D distance determines consistent travel speed for multi-story drops.
     const line=window.PerchSupport?.line?.(state.id+':flight:'+state.serial++,point(session,start),point(session,to));
     if(!line || !window.PerchSupport.attach(actor,line,0))return false;
+    actor.shaftSupportY=undefined; // The flight perch now owns elevation; never reuse a previous landing floor in a later fall.
     state.segment={from:start,to,elapsed:0,duration:Math.max(.36,spatial/Math.max(1,speed))};
     state.phase=phase;state.struck=false;
     actor.skeeriFlightPose='flap';

@@ -115,6 +115,8 @@ assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:0},{nest:{y:20}}).y,0,'
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:null},{nest:{y:20}}).y,20,'null flight height uses nest fallback');
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:NaN},{nest:{y:20}}).y,20,'nonfinite flight height uses nest fallback');
 assert.equal(actorLocation({x:TILE,y:TILE,branchSurfaceY:3.5},{nest:{y:20}}).y,3.5,'positive flight height remains unchanged');
+assert.equal(actorLocation({x:TILE,y:TILE,shaftSupportY:12,branchSurfaceY:0,_knockbackLedgeFall:{visualSurfaceY:13}},{nest:{y:20}}).y,13,'falling Skeeri eye light follows physical descent');
+assert.equal(actorLocation({x:TILE,y:TILE,shaftSupportY:12,branchSurfaceY:0},{nest:{y:20}}).y,12.18,'landed flight starts from its true deck');
 // Run the actual gameplay knockback and airborne fall functions with a stacked-floor fixture.
 const game=read('docs/game.js');
 const section=(start,end)=>game.slice(game.indexOf(start),game.indexOf(end,game.indexOf(start)+start.length));
