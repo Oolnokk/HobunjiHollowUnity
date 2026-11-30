@@ -330,6 +330,13 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   caravan.stock = [entry];
   const goldBefore = inventory.gold; // Purchase debit must be part of the Pack grant's own save.
   const savesBefore = saves(); // Used to prove the caravan does not write a second expensive full-member save.
+  entry.qty = 2; // Even malformed or legacy stock must not enable a bulk clothing grant.
+  assert.equal(T.buy(caravan.id, entry.id, 2).reason, 'quantity');
+  assert.equal(inventory.gold, goldBefore);
+  assert.equal(entry.qty, 2);
+  assert.equal(packClothing.length, 0);
+  assert.equal(saves(), savesBefore);
+  entry.qty = 1;
   assert.equal(T.buy(caravan.id, entry.id).ok, true);
   assert.equal(inventory.gold, goldBefore - 121);
   assert.equal(entry.qty, 0);

@@ -37,6 +37,7 @@ assert.match(read('docs/js/portrait-utils.js'), /if \(!entry\.legacyOnly\) index
 assert(bowlEntry?.path === './kenk_bowlkasa.json', 'one canonical Bowl-Kasa uses the existing artwork file');
 assert.equal(catalog.filter(item => item.id === bowlId).length, 1, 'single canonical Bowl-Kasa in the clothing shop catalogue');
 assert(!catalog.some(item => /^appearance::Kenkari_[MF]::kenk_bowlkasa$/.test(item.id)), 'legacy gendered kasas are not separate sale items');
+assert.equal(JSON.parse(read('docs/config/items/item-index.json'))['cosmetic:' + bowlId]?.cat, 'clothing', 'canonical hat appears in the item trait editor');
 const bowlOption = context.portraitOptionFromJson(bowlEntry, bowlJson); // Actual profile option parser drives both normal and NPC portrait rendering.
 for (const gender of ['male', 'female']) {
   const fallback = bowlJson.fallbackVariantByGender[gender]; // Each gender has a distinct authoring slot, currently reusing Kenkari PNGs.
@@ -52,6 +53,16 @@ for (const gender of ['male', 'female']) {
   assert(entries.some(entry => entry.id === legacyId && entry.legacyOnly === true),
     'saved legacy Bowl-Kasas remain loadable but hidden from new authoring choices');
   assert.equal(context.window.canonicalRiverlandKasaId(legacyId), bowlId, 'legacy equipped Bowl-Kasa maps to one item');
+}
+// Verify every authored wearer-specific front and back layer directly, independently of candidate ordering.
+for (const [key, variant] of Object.entries(bowlJson.speciesVariants)) {
+  const split = key.lastIndexOf('_'); // Separates the authored species key from its gender suffix.
+  const fighter = { speciesId: key.slice(0, split), gender: key.slice(split + 1) }; // Actual wearer supplied to the production resolver.
+  const resolved = Array.from(context.resolveOptionLayers(bowlOption, fighter));
+  for (const side of ['front', 'back']) {
+    const expected = variant.parts.head.layers[side].image.url.split('/').pop();
+    assert(resolved.some(layer => layer.url.endsWith(expected)), key + ' preserves its authored ' + side + ' artwork');
+  }
 }
 // All authored Kenkari-family hat rules must follow the same short ID used by the newly canonical option.
 for (const speciesId of ['kenkari', 'rakakoan']) {
