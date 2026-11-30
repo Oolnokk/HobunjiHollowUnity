@@ -52,7 +52,7 @@ async function main() {
     POPUP_FONT_FAMILY: 'KhymeryyanRomanLetters+Numbers',
     TANKAN_FONT_FAMILY: 'TankanScript',
     TANKAN_FONT_URL: 'assets/hud/tankanscript_rotated_flipped_horiz.otf',
-    tankanScriptSrc: 'https://example.test/docs/js/world-popup-text.js?v=test',
+    tankanScriptSrc: 'https://example.test/docs/js/world-popup-text.js?fixture=popup',
     tankanFontPromise: null,
     tankanFontState: 'idle',
     POPUP_RENDER_ORDER: 1200,
