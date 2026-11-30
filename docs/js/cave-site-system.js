@@ -2497,7 +2497,7 @@
     const result=(ok,message='')=>({ok,message,deferMemberSave:true}); // The ruin manager owns persistence; no speculative action save.
     if(!door||state.ruinCompleted)return result(false,'The way in has collapsed.');
     if(ruinTransitionMaps.has(id))return result(false,'');
-    if(!window.DelversGuild?.hasStone?.())return result(false,"A Delver's Stone is required to enter this ruin.");
+    if (!window.DelversGuild?.hasStone?.()) return result(false,"A Delver's Stone is required to enter this ruin.");
     const ruin=window.RuinSites;
     if(!ruin?.enterCaveRuin)return result(false,'The ancient passage cannot be entered right now.');
     if(ruin.isCaveRuinCompleted?.(profile.signature,door.seed)){
