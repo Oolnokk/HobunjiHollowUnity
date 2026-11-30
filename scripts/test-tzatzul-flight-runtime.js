@@ -336,6 +336,24 @@ w.TzatzulNestInterior={isNestMap:id=>id==='test-nest'};
 deps.enterBuilding=()=>{};
 assert.strictEqual(w.TzatzulFlightRuntime.__test.choosePrey(farBird),player,
   'normal Tzatzul prey selection identifies the player when a valid nest is available');
+// A player inside the home territory but outside local detection must not steer a fresh scout.
+const scoutIndexBefore=farBird._tzFlight.scoutIndex; // Restore the deterministic circuit for the following combat test.
+const localPlayerX=player.x, localPlayerY=player.y; // Restore the nearby fishing target after the independent scouting checks.
+player.x=farBird.x-20*64; player.y=farBird.y;
+assert.equal(w.TzatzulFlightRuntime.__test.choosePrey(farBird),null,'territory is not an automatic detection radius');
+assert(w.TzatzulFlightRuntime.__test.seekFood(farBird),'distant player does not prevent natural scouting');
+assert.equal(farBird._tzFlight.phase,'search');
+assert.equal(farBird._tzFlight.target,null,'a distant player cannot be acquired for a directed approach');
+const firstScout=farBird._tzFlight.segment.to; // Identical scout index must give identical waypoint regardless of player location.
+assert(supports.attach(farBird,recoveredPoint));
+farBird._tzFlight.phase='perched'; farBird._tzFlight.segment=null; farBird._tzFlight.scoutIndex=scoutIndexBefore;
+player.x=farBird.x; player.y=farBird.y+20*64;
+assert(w.TzatzulFlightRuntime.__test.seekFood(farBird));
+assert.deepEqual(farBird._tzFlight.segment.to,firstScout,'scout waypoint is independent of distant player coordinates');
+assert.equal(farBird._tzFlight.target,null);
+assert(supports.attach(farBird,recoveredPoint));
+farBird._tzFlight.phase='perched'; farBird._tzFlight.segment=null; farBird._tzFlight.scoutIndex=scoutIndexBefore;
+player.x=localPlayerX; player.y=localPlayerY;
 const hitsBeforeReady=hits;
 assert(w.TzatzulFlightRuntime.__test.seekFood(farBird),
   'the natural hunter decision starts a readying orbit rather than requiring a direct test-only swoop call');

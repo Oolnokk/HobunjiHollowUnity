@@ -114,7 +114,8 @@ player.x+=13*64;
 W.TzatzulFlightRuntime.update(.1);
 W.PerchSupport.attach(bird,perch);
 assert.equal(W.TzatzulFlightRuntime.debugSnapshot().nestExitProtected,false,'moving away clears exit protection');
-assert.equal(W.TzatzulFlightRuntime.__test.choosePrey(bird,40),player,'ordinary outdoor hunting resumes after the player clears the exit');
+player.x=bird.x+4*64; player.y=bird.y; // Once exit protection is cleared, return to genuine local detection range.
+assert.equal(W.TzatzulFlightRuntime.__test.choosePrey(bird),player,'ordinary local hunting resumes after the player clears the exit');
 area=nestId; // Subsequent assertions exercise the original interior egg/victim state.
 
 W.TzatzulNestEncounter.buildNest(nestId,{cavernFeatures:{tzatzulNest:plan},floorSurfaceY:0},scene);
