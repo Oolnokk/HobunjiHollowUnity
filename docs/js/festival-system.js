@@ -1019,7 +1019,7 @@
         const costume = festival()?.id === 'hachutukara' && festivalHours() && maskEligible(walker.rec) && (walker.area==='town' || residents().some(rec=>rec.id===walker.rec.id)) ? 'hachutukara' : ''; // All living town NPCs, including visitors, and residents arriving from indoors.
         if (costumeState.get(walker) !== costume && (costume || costumeState.has(walker))) {
           costumeState.set(walker, costume); // Claim before the async bake; retry a failed render on the existing two-second tick.
-          Promise.resolve(window.NpcWardrobe?.refreshWalkerAppearance?.(walker)).then(ok=>{if(ok===false && costumeState.get(walker)===costume)costumeState.delete(walker);}).catch(error=>{if(costumeState.get(walker)===costume)costumeState.delete(walker);window.__farmLog?.('[festival mask] '+String(error),'social');});
+          Promise.resolve(window.NpcWardrobe?.refreshWalkerAppearance?.(walker)).then(ok=>{if(ok===false && costumeState.get(walker)===costume)costumeState.set(walker, costume ? '' : 'hachutukara');}).catch(error=>{if(costumeState.get(walker)===costume)costumeState.set(walker, costume ? '' : 'hachutukara');window.__farmLog?.('[festival mask] '+String(error),'social');});
         } else costumeState.set(walker,costume);
       }
     }

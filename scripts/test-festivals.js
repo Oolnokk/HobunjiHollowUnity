@@ -160,6 +160,8 @@ civilDay=calendar.ordinal(1,22);hour=17;position={c:30,r:30};
 const original={id:'friend',equippedCosmetics:['old_hood','robe'],appearance:{speciesId:'mao-ao'}};
 const dressed=costume(original);assert.notStrictEqual(dressed,original);assert.deepEqual(original.equippedCosmetics,['old_hood','robe']);
 assert(dressed.equippedCosmetics.some(id=>id.startsWith('festivalmask_')));
+const visiting={id:'farfriend',equippedCosmetics:['robe'],appearance:{speciesId:'mao-ao'}};
+assert(costume(visiting).equippedCosmetics.some(id=>id.startsWith('festivalmask_')),'visiting NPC wears a mask too');
 const donor={rec:npcs[0],area:'town',root:{position:{x:30,z:30}}};
 assert.equal(api.actionButton(),null);assert.equal(api.activityProps().length,0);assert.equal(api.npcRewardAction(donor),null);
 assert.equal(api.perform('duel',{propId:'festival_hachutukara_18'}).ok,false);assert.equal(duelQuest,null);
@@ -167,7 +169,7 @@ hour=16.99;assert.equal(api.greetHachutukara(donor),false);assert.strictEqual(co
 hour=17;assert.equal(api.greetHachutukara(donor),true);assert.equal(inventory.festivalSweet,3);assert.equal(buckets.festivalSweet[5],3);assert.equal(defs.festivalSweet.foodEffects.strength,20);
 assert.equal(api.greetHachutukara(donor),false);assert.equal(api.receiveNpcReward(donor,'festival_npc_sweet').ok,false);
 assert.equal(api.greetHachutukara({...donor,rec:npcs[1],root:{position:{x:100,z:100}}}),false);
-hour=22;assert.equal(api.greetHachutukara({...donor,rec:npcs[1]}),false);assert.strictEqual(costume(original),original);
+hour=22;assert.equal(api.greetHachutukara({...donor,rec:npcs[1]}),false);assert.strictEqual(costume(original),original);assert.strictEqual(costume(visiting),visiting,'visitor restores ordinary clothing at closing');
 // Five Blossoms is a static buffet and free-form dancing; the board cannot grant an old flat Favor reward.
 civilDay=calendar.ordinal(9,15);hour=17;
 assert.equal(api.actionButton(),null,'Five Blossoms has no activity board');
