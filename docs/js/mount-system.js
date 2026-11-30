@@ -328,7 +328,8 @@
 
   function mountedMeleeDamageMultiplier() {
     if (mountRideState !== 'mounted' || !mountRideEntity) return 1;
-    const currentSpeed = Math.hypot(Number(mountRideEntity.vx) || 0, Number(mountRideEntity.vy) || 0); // Actual carrier displacement, not an intended or visually boosted speed.
+    const measuredSpeed = Math.hypot(Number(mountRideEntity.vx) || 0, Number(mountRideEntity.vy) || 0); // Actual collision-tested carrier displacement.
+    const currentSpeed = mountRideEntity._mountVaultMotionFrame ? Math.min(measuredSpeed, mountCurrentSpeedPxS) : measuredSpeed; // Scripted burst velocity cannot manufacture gallop damage; brakes and collisions still lower the bonus.
     const baseSpeed = mountedTopSpeedPxS(); // Damage uses the same unboosted mount cap as actual riding.
     const ratio = currentSpeed / Math.max(1, baseSpeed); // Preserves extra damage from genuinely high boosted velocity, and zero bonus against collisions.
     return (1 + Math.min(1.8, Math.max(0, ratio) * 0.65)) * (Number(mountedTrainingModifiers().meleeDamage) || 1);
@@ -1026,6 +1027,7 @@
     m._mountVaultPitch = 0;
     m._mountVaultHeading = 0;
     m._mountVaultLandingY = null; // No pending exact render after dismissal or relocation.
+    m._mountVaultMotionFrame = false; // No stale combat momentum cap after cancelling a vault.
   }
 
   function applyMountVaultTilt(m) {
@@ -1065,25 +1067,37 @@
 
   function updateMountedCreatureMesh(mount, dt, angle) {
     if (mount._mountVaultRender?.applied) removeMountVaultTilt(mount); // Never accumulate tilt or feed it into the native renderer.
-    deps.updateCreatureMesh(mount, dt, angle); // Existing creature renderer still owns pose and normal locomotion smoothing.
-    const position = mount.avatarRef?.group?.position; // Manual attack bursts bypass the ordinary 100–140 ms position lag.
     const manual = mount._mountHop?.manual ? mount._mountHop : null;
     const landingY = mount._mountVaultLandingY;
-    if (position && (manual || Number.isFinite(landingY))) {
+    const exactVault = !!manual || Number.isFinite(landingY); // Manual bursts and their touchdown bypass ordinary pose lag.
+    const priorPosition = mount.avatarRef?.group?.position;
+    if (exactVault) {
+      // Seed the native prism yaw before it computes plane deltas, legs and
+      // hands. The PNG camera deadzone itself remains native.
+      mount.groupRot = -((angle ?? 0) + (mount.def?.aimAngleOffset || 0)) + Math.PI / 2;
+      if (priorPosition) {
+        priorPosition.x = mount.x / deps.TILE;
+        priorPosition.z = mount.y / deps.TILE;
+      }
+    }
+    deps.updateCreatureMesh(mount, dt, angle); // Native rig, HUD and normal locomotion remain authoritative.
+    const position = mount.avatarRef?.group?.position;
+    if (position && exactVault) {
       const x = mount.x / deps.TILE, z = mount.y / deps.TILE;
       const rootHeight = (mount.groundLift ?? mount.halfHeight ?? 0) * (mount.scaleY ?? 1);
       const lateLift = !manual && !mount._mountedTownSurfaceActive
         ? Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(x, z, mount.areaId)) || 0 : 0; // Grounded late lift remains owned by the existing render hook.
       position.set(x, (manual ? manual.feetY : landingY) + rootHeight - lateLift, z);
-      if (mount.groundShadow?.position) {
-        mount.groundShadow.position.x = x; mount.groundShadow.position.z = z;
-        if (!manual) mount.groundShadow.position.y = landingY + deps.characterGroundShadowSurfaceOffset() - lateLift;
-      }
+      // Ground siblings do not follow the airborne body's surface override.
+      // Reuse its last sampled safe support while crossing unsupported cells.
+      const supportY = manual ? manual.safeGroundY : landingY;
+      const shadowY = supportY + deps.characterGroundShadowSurfaceOffset() - lateLift;
+      mount.groundShadow?.position?.set(x, shadowY, z);
+      mount._ringHud?.position?.set(x, shadowY, z);
       if (!manual && mount._mountedTownSurfaceActive) {
         mount._mountedTownRenderPrevious = { x, z, y: landingY }; // Start the next bridge interpolation at exact touchdown.
       }
-      mount._mountVaultLandingY = null;
-      applyMountVaultTilt(mount);
+      applyMountVaultTilt(mount); // Landing remains exact through repeated render calls until the next physics tick.
       return;
     }
     applyMountVaultTilt(mount);
@@ -1378,14 +1392,16 @@
   function updateManualVault(m, dt, rs, inputStrength) {
     const hop = m._mountHop;
     if (!(dt > 0)) return null;
-    const oldT = hop.elapsed / hop.duration; // Only the committed trajectory, not subsequent reins or camera motion, advances the jump.
-    hop.elapsed = Math.min(hop.duration, hop.elapsed + dt);
+    const oldElapsed = hop.elapsed; // Keep the precise remaining burst time for wind and collision budgets.
+    const oldT = oldElapsed / hop.duration;
+    hop.elapsed = Math.min(hop.duration, oldElapsed + dt);
     const t = hop.elapsed / hop.duration;
+    const burstDt = hop.elapsed - oldElapsed; // No airborne wind for time after the committed endpoint.
     const advancePx = hop.blocked || hop.falling ? 0 : hop.distancePx * (vaultProgress(t) - vaultProgress(oldT));
     const dx = hop.dirX * advancePx, dy = hop.dirY * advancePx;
-    const windy = !hop.blocked && !hop.falling && (!!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m));
+    const windy = burstDt > 0 && !hop.blocked && !hop.falling && (!!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m));
     const motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, {
-      reference: Math.max(hop.takeoffSpeedPxS, Math.abs(advancePx) / dt) * dt, dt, airborne: true, voluntary: inputStrength > 0.01,
+      reference: Math.max(hop.takeoffSpeedPxS * burstDt, Math.abs(advancePx)), dt: burstDt, airborne: true, voluntary: inputStrength > 0.01,
     }) : null; // Wind remains a shared rider/carrier affliction, not normal midair rein steering.
     const moveX = motion?.x ?? dx, moveY = motion?.y ?? dy;
     const fromY = hop.feetY;
@@ -1569,6 +1585,7 @@
       topSpeed * (mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0),
       topSpeed * mountedWindupMultiplier) : 0; // Combat bonuses augment powered travel rather than hands-free cruise.
     const flight = m._mountHop; // Capture the height datum before the hop advances or clears.
+    m._mountVaultMotionFrame = !!flight?.manual; // Include touchdown until the next ordinary movement sample.
     if (!flight?.manual) m._mountVaultLandingY = null; // A later ground movement tick must not reuse an older landing height.
     const fromY = flight?.manual ? flight.feetY : (m._banditLungeHopCurrent || 0);
     const manualHop = flight?.manual;

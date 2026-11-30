@@ -339,6 +339,8 @@ assert(mount.x < 20 * T, 'a manual hop cannot leap through the tall boulder');
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'collision-limited jump still lands cleanly');
 
 // Mounted melee uses measured carrier velocity rather than target speed or a player lunge.
+// Move once on the ground after the collision-limited vault so the fixture below tests actual gallop velocity rather than the touchdown frame.
+input.x = 0; win.Mounts.updateMountedMovement(1/60);
 const normalMountedSpeed = win.Mounts.mountedTopSpeedPxS(); // Current player-run × 1.1 baseline; used throughout combat and coasting assertions instead of obsolete species mountSpeed.
 assert(Math.abs(normalMountedSpeed - deps.MOVE_SPEED * 1.1) < 1e-9, 'unperked mount baseline comes from current player running speed, not species mountSpeed');
 mount.vx = 0; mount.vy = 0;
@@ -715,9 +717,19 @@ input.x = 0; input.y = 0;
   const quat = (angle=0) => ({angle,copy(q){this.angle=q.angle;return this;},clone(){return quat(this.angle);}});
   const group = { position: vec(mount.x/T, 1, mount.y/T), quaternion: quat(), rotateOnWorldAxis(axis, angle){this.axis=axis.clone();this.quaternion.angle+=angle;} };
   mount.avatarRef = {group};
+  mount.groundShadow = {position: vec()};
+  mount._ringHud = {position: vec()};
+  const normalRenderer = deps.updateCreatureMesh; // Check that native dependent frames see the exact transform.
+  let nativeX, nativeYaw;
+  deps.updateCreatureMesh = actor => { nativeX = actor.avatarRef.group.position.x; nativeYaw = actor.groupRot; };
+  mount.groupRot = -Math.PI/2; // Previously rendered heading faces away from the launch.
   assert(win.Mounts.jumpMount(), 'standing vault still works');
   win.Mounts.updateMountedMovement(1/60);
   win.Mounts.updateMountRide(1/60);
+  assert(Math.abs(nativeX-mount.x/T)<1e-9 && Math.abs(nativeYaw-Math.PI/2)<1e-9, 'native rig sees vault XZ and yaw before its own update');
+  assert.equal(win.Mounts.mountedMeleeDamageMultiplier(), 1, 'standing vault cannot manufacture gallop damage');
+  assert.equal(mount.groundShadow.position.y, 0, 'airborne mount shadow stays on support');
+  assert.equal(mount._ringHud.position.y, 0, 'airborne mount resource rings stay on support');
   assert(group.quaternion.angle > 0, 'animal root is actually pitched upward');
   assert(Math.abs(group.position.x-mount.x/T)<1e-9 && Math.abs(group.position.y-player.physicalFeetY)<1e-9, 'fast vault bypasses ordinary mesh lag');
   const renderedPitch = group.quaternion.angle;
@@ -729,6 +741,11 @@ input.x = 0; input.y = 0;
   assert(Math.hypot(riderMesh.position.x-group.position.x,riderMesh.position.z-group.position.z)>0, 'rider follows the tilted seat instead of floating above the old center');
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
   assert(Math.abs(group.position.x-mount.x/T)<1e-9 && Math.abs(group.position.y-player.physicalFeetY)<1e-9, 'render reaches endpoint on touchdown rather than trailing');
+  assert.equal(win.Mounts.mountedMeleeDamageMultiplier(), 1, 'touchdown cannot grant standing-vault momentum damage either');
+  const landedRenderY = group.position.y;
+  win.Mounts.updateMountRide(1/60);
+  assert.equal(group.position.y, landedRenderY, 'repeated render cannot lose exact landing height');
+  deps.updateCreatureMesh = normalRenderer;
   for (let i = 0; i < 24; i++) { win.Mounts.updateMountedMovement(1/60); win.Mounts.updateMountRide(1/60); }
   assert.equal(win.Mounts.ridingDebug.vaultBodyPitchDeg, 0, 'grounded pose settles to exactly normal quickly');
   assert.equal(group.quaternion.angle, 0, 'rendered group returns to its unmodified rotation');
@@ -755,6 +772,26 @@ input.x = 0; input.y = 0;
   assert(Math.abs(mount.x-expectedX)<1e-6 && highestChecked>0.5, 'runtime sweeps the arc and reaches the planned endpoint even in one frame');
   assert(Math.abs(group.position.x-mount.x/T)<1e-9, 'single-frame burst also reaches its rendered endpoint');
   win.PlayerJump = oldJump;
+  // A late frame with wind may spend only the remaining 20ms airborne.
+  const resourceSystem = win.ResourceSystem;
+  let windDt = 0, windReference = 0;
+  win.ResourceSystem = {
+    ...resourceSystem,
+    hasWindblown: () => true,
+    composeMountedMovement: (_rider, _mount, dx, dy, options) => {
+      windDt = options.dt; windReference = options.reference;
+      return {x: dx, y: dy}; // Neutral displacement isolates timing.
+    },
+    commitMountedMovement: () => {},
+  };
+  mount.x = player.x = launchX; mount.y = player.y = launchY;
+  assert(win.Mounts.jumpMount());
+  win.Mounts.updateMountedMovement(0.1);
+  assert(win.Mounts.ridingDebug.jumping);
+  win.Mounts.updateMountedMovement(0.05);
+  assert(Math.abs(windDt-0.02)<1e-9 && windReference>0, 'last frame clips wind to remaining committed burst');
+  assert.equal(win.Mounts.ridingDebug.jumping, false);
+  win.ResourceSystem = resourceSystem;
   // Check the long neutral coast at several update rates in an open corridor.
   function neutralCoast(fps) {
     input.x = 1; input.y = 0;
