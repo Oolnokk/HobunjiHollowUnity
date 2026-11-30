@@ -537,6 +537,62 @@ input.x = 0; input.y = 0;
   delete win.PlayerJump;
 }
 
+// Exercise the real shared player-speed service against the actual mounted controller.
+{
+  const priorCombat = win.Combat; // Keep the existing mounted auto-target fixture independent.
+  let cooking = 1, alchemy = 1, rested = 1; // Independently mutable player-only speed effects.
+  win.CookingSystem = { getSpeedMultiplier: () => cooking };
+  win.AlchemySystem = { getSpeedMul: () => alchemy };
+  win.Combat = { ...priorCombat, getMovementSpeedMul: () => rested * win.ResourceSystem.movementMultiplier(player, 'walk') };
+  vm.runInContext(read('docs/js/companion-movement-speed.js'), ctx);
+  win.CompanionMovementSpeed.init({ ...deps, getPlayerTerrainSpeedMul: () => 1 });
+  input.x = 1; input.y = 0;
+  const advance = (frames) => {
+    for (let i = 0; i < frames; i++) {
+      // Recenter a long clear corridor without perturbing the carrier's earned speed.
+      if (mount.x > 68*T) mount.x = player.x = 32*T;
+      win.Mounts.updateMountedMovement(1/60);
+    }
+  };
+  mount.x = player.x = 32*T; mount.y = player.y = 10*T;
+  advance(480);
+  const ordinaryCap = win.Mounts.mountedTopSpeedPxS();
+  assert(Math.abs(ordinaryCap - deps.MOVE_SPEED*1.1) < 1e-6);
+  assert(Math.abs(win.Mounts.mountedWheatPeakSpeedPxS() - ordinaryCap*1.42) < 1e-6);
+  assert(win.Mounts.accelerateMount());
+  advance(120);
+  const unbuffedPeak = win.Mounts.ridingDebug.speedPxS;
+  assert(Math.abs(unbuffedPeak - ordinaryCap*1.42) < 1e-6, 'actual unbuffed wheat speed reaches its live target');
+  mount.x = player.x = 32*T; mount.y = player.y = 10*T;
+  assert(win.Mounts.jumpMount());
+  const unbuffedVault = win.Mounts.ridingDebug.lastVault;
+  while (win.Mounts.ridingDebug.jumping) advance(1);
+  advance(480);
+  cooking = 1.2; alchemy = 1.15; rested = 1.08;
+  const playerBuff = cooking*alchemy*rested; // The same multiplicative player-run pipeline, not an additional mounted-only copy.
+  advance(120);
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - ordinaryCap*playerBuff) < 1e-6, 'food, potion and rest raise real mounted cruising speed');
+  assert(win.Mounts.accelerateMount());
+  advance(120);
+  const buffedPeak = win.Mounts.ridingDebug.speedPxS;
+  assert(Math.abs(buffedPeak - unbuffedPeak*playerBuff) < 1e-6, 'player buffs also raise the actual reached wheat peak exactly once');
+  assert(Math.abs(win.Mounts.ridingDebug.wheatPeakPxS - buffedPeak) < 1e-6, 'mobile diagnostics report the same buffed peak');
+  mount.x = player.x = 32*T; mount.y = player.y = 10*T;
+  assert(win.Mounts.jumpMount());
+  const buffedVault = win.Mounts.ridingDebug.lastVault;
+  assert(buffedVault.distanceTiles > unbuffedVault.distanceTiles && buffedVault.takeoffSpeedPxS > unbuffedVault.takeoffSpeedPxS,
+    'a buffed gallop produces a farther and faster vault rather than normalizing away player speed');
+  assert(buffedVault.distanceTiles / buffedVault.duration > unbuffedVault.distanceTiles / unbuffedVault.duration, 'buffed vault has greater average travel speed');
+  cooking = alchemy = rested = 1; // A potion expiring midair must not change the committed flight or instantaneously remove momentum.
+  while (win.Mounts.ridingDebug.jumping) advance(1);
+  assert.equal(win.Mounts.ridingDebug.lastVault.distanceTiles, buffedVault.distanceTiles);
+  advance(480);
+  assert(Math.abs(win.Mounts.ridingDebug.speedPxS - ordinaryCap) < 1e-6, 'expiry restores ordinary cap after coasting');
+  win.CompanionMovementSpeed.dispose();
+  delete win.CompanionMovementSpeed; delete win.CookingSystem; delete win.AlchemySystem;
+  win.Combat = priorCombat;
+}
+
 // Dismounting mid-jump releases visual hop state immediately, without losing the rider/mount transition.
 assert.equal(win.Mounts.jumpMount(), true, 'manual hop begins before dismount');
 assert.equal(win.Mounts.ridingDebug.jumping, true);
