@@ -1174,7 +1174,6 @@
         if (isPlayer) {
           _nestHoldT = 0;
           player._nestTakeActive = false;
-          window.BanditCamps?.interruptTentHold?.();
           window.CorpseHoldLoot?.interrupt?.();
         } else {
           // Direct perk/buff applications must perform the same instantaneous
@@ -5995,7 +5994,6 @@
         if (!environmentalImpact && !staggerless) {
           _nestHoldT = 0; // getting hit interrupts a den-nest egg/baby take
           player._nestTakeActive = false;
-          window.BanditCamps?.interruptTentHold(); // ...and a bandit-tent loot/burn, same reasoning
           window.CorpseHoldLoot?.interrupt(); // ...and a hold-to-loot body
         }
         window.Rootledoots?.noteDown?.(null, 0); // A new actual hit invalidates earlier down attribution; ResourceSystem records lethal Rootledoot overkill after mitigation.
@@ -17704,7 +17702,8 @@
           return window.FoliageFurnitureRuntime?.objectAt(currentArea, col, row)
               || _zoneReagentObjects.get(currentArea)?.get(col + ',' + row)
               || _zoneBerryObjects.get(currentArea)?.get(col + ',' + row)
-              || _zoneTreasureObjects.get(currentArea)?.get(col + ',' + row)
+              || window.BanditCamps?.chestObjectAt?.(currentArea, col, row)
+               || _zoneTreasureObjects.get(currentArea)?.get(col + ',' + row)
               || window.RuinSites?.objectAt?.(currentArea, col, row)
               || window.HobunjiCloudForestWildlife?.fruitObjectAt?.(currentArea, col, row)
               || null;
@@ -21572,14 +21571,6 @@
         // The frame update owns the five-second aimed nest hold; do not let
         // the same physical Action 1 press fall through into a weapon swing.
         if (activeAction === 'nest_take') return;
-        // Same story as nest_take just above: updateBanditTentInteraction
-        // (bandit-camps.js) owns this hold-to-loot/burn timer entirely via
-        // deps.getActionHeldDown(), every frame. Without this guard a tap
-        // fell all the way through to the generic applyAction(tool, action,
-        // col, row) fallback below, which doesn't recognize
-        // 'bandit_tent_interact' as a real tile action and always failed
-        // with "...cannot be used on that tile."
-        if (activeAction === 'bandit_tent_interact') return;
         // Same again for hold-to-loot bodies (js/corpse-hold-loot.js owns the timer).
         if (activeAction === 'corpse_hold_loot') return;
         // Climb is no longer an Action 1/tool action. The dodge input owns
@@ -28195,14 +28186,6 @@
         const rootledootAction = window.Rootledoots?.action?.(reticle.col, reticle.row); // Same action bar and reticle on desktop, controller and touch.
         if (rootledootAction && eligibleWorldButtons([rootledootAction]).length) return [rootledootAction];
 
-        // Bandit tents are runtime props rather than worldObjects, so expose
-        // their context action explicitly. Pointer/keyboard holds still feed
-        // the shared actionHeldDown flag consumed by BanditCamps.
-        const banditTentAction = _isZoneArea(currentArea)
-          ? window.BanditCamps?.getNearbyTentAction?.()
-          : null;
-        if (banditTentAction && eligibleWorldButtons([banditTentAction]).length) return [banditTentAction];
-
         // A placed wilderness campfire, same runtime-prop pattern as bandit
         // tents above — walking up to it puts Save/Cook/Brew each on their
         // own action-bar slot (Return to Camp lives on the utilities wheel
@@ -28562,6 +28545,7 @@
             const _stack = document.getElementById('actionStack');
 
             function _abtFire() {
+              if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) refreshActionBar(); // Refresh stale chest buttons before touch claims input.
               const act = el.dataset.action;
               if (window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Ignore a stale touch action during equip refresh.
               if (!act || el.classList.contains('abt-hidden')) return;
@@ -28657,7 +28641,7 @@
               // Continuous world interactions use the same press-time selected
               // action contract as Drenkirra nests, so their frame timers can
               // begin immediately instead of waiting for pointer release.
-              if (act === 'nest_take' || act === 'bandit_tent_interact' || act === 'corpse_hold_loot') activeAction = act;
+              if (act === 'nest_take' || act === 'corpse_hold_loot') activeAction = act;
               _flaskGesture = act === 'alchemy_flask_primary';
               _flaskCanceled = false;
               if (_flaskGesture && !window.AlchemyFlasks?.aiming) _abtFire(); // Mobile press enters aim without consuming.
@@ -29225,7 +29209,6 @@
       syncMobileAutoTargetButton();
 
       const desktopTapWindowMs = () => Number(desktopControlsConfig().tapWindowMs) || 350;
-      let desktopTentInteractHeld = false; // Used to reserve a held desktop Interact press for a nearby bandit tent instead of opening the Tool Select wheel.
       const desktopHoldKeys = {
         q: { down: false, held: false, timer: null, arc: 'item' },
         e: { down: false, held: false, timer: null, arc: 'tool' },
@@ -29461,7 +29444,7 @@
           if (actionId !== 'action1' && actionId !== 'action2') return false;
           const slot = actionId === 'action1' ? 1 : 2; // Only the first two physical slots may suppress attacks through contextual replacement.
           const button = document.getElementById('btnAction' + slot); // Already-rendered arch is authoritative; avoid recomputing world interactions every combat frame.
-          if (!button?.dataset?.action || button.classList.contains('abt-hidden')) return false; // Even an unavailable contextual action is not permission to attack.
+          if (!button?.dataset?.action || button.classList.contains('abt-hidden') || window.GameplayInputRouter?.canOfferWorldAction?.(button.dataset.action) === false) return false; // Even an unavailable contextual action is not permission to attack.
           if (heldMode === 'tool' && activeTool === 'weapon') return button.dataset.action !== toolActions.weapon[slot - 1];
           if (heldMode === 'tool' && activeTool === 'ranged') return button.dataset.action !== (slot === 1 ? 'shoot' : 'ammo_select');
           if (heldMode === 'tool' && activeTool === 'adventuring')
@@ -30134,13 +30117,6 @@
         if (key === 'e') {
           event.preventDefault();
           if (isDesktop) {
-            if (!event.repeat && !isPlayerInCombat() && window.BanditCamps?.hasNearbyTent?.()) {
-              desktopTentInteractHeld = true;
-              activeAction = 'bandit_tent_interact';
-              actionHeldDown = true;
-              useActiveAction();
-              return;
-            }
             startDesktopHoldKey('e', event);
             return;
           }
@@ -30250,11 +30226,6 @@
         }
         if (key === 'e' && isDesktop) {
           event.preventDefault();
-          if (desktopTentInteractHeld) {
-            desktopTentInteractHeld = false;
-            actionHeldDown = false;
-            return;
-          }
           const wasHeld = finishDesktopHoldKey('e');
           if (!wasHeld) runInteractAction();
           return;

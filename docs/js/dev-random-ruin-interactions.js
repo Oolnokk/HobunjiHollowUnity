@@ -371,6 +371,7 @@
           focusTarget, focusBox, manualDoor, range, // Used by live ray selection to recheck the actual hit against player reach.
           distance,
           priority:Number(control.priority)||0,
+          chestInteraction: kind === 'dungeonchest', // Marks dynamic action IDs for combat gating.
           inputAction:control.claimAction1===true?'action1':(control.inputAction || null), // claimAction1 is an opt-in contextual override: the shared registry suppresses weapon Action 1 while this visible interaction owns it.
           nativeInput:control.nativeInput === true,
           onPress:control.onPress,
@@ -649,6 +650,7 @@
     const torchHeld = window.AdventuringTools?.isHoldingTorch?.() === true; // Preserve Torch Swing on Action 1; doors remain available through Interact or the touch arch.
     const claims=rows.filter(row=>!row.nativeInput&&row.inputAction && !(torchHeld && PROXIMITY_DOOR_KINDS.has(row.kind))).map(row=>({
       actionId:row.inputAction,
+      chestInteraction:row.chestInteraction === true,
       label:row.label,
       priority:1000+(Number(row.priority)||0), // World interactions intentionally outrank ordinary gameplay for an explicitly claimed input while remaining below menus/selectors in game.js.
       showInArch:typeof row.onHoldStart==='function' && typeof row.onPress!=='function', // Hold-only rope adjustment needs the shared pointerdown/up arch, never the tap-only invokeAction fallback.
@@ -677,6 +679,7 @@
       action:row.action,
       style:index===0?'primary':'secondary',
       allowed:true,
+      chestInteraction:row.chestInteraction === true,
       worldInteraction:true,
       promptRoot:promptAnchor, // Game.js's own popup pass anchors to the same camera-level point.
       inputAction:row.inputAction, // Normal refreshActionBar uses this exact semantic slot for popup glyph/color and physical arch placement.
@@ -773,8 +776,9 @@
     getActionButtons() {
       // Called from game.js's action bar every frame; rows only need the 12.5 Hz refresh below.
       const rows = inRuin() && performance.now() - lastRowsAt < 80 ? lastRows : refreshRows(false);
-      return actionButtonsFromRows(rows);
+      return actionButtonsFromRows(rows).filter(button=>window.GameplayInputRouter?.canOfferWorldAction?.(button)!==false);
     },
+    isChestAction(action) { return lastRows.some(row=>row.action===action && row.chestInteraction); },
     getDoorActionButtons() {
       if (!inRuin()) return [];
       const rows = performance.now() - lastRowsAt < 80 ? lastRows : refreshRows(false); // Reuse the interaction provider's already validated distance/facing checks.

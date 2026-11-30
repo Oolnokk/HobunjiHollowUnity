@@ -742,6 +742,7 @@
     rollTreasureTier,
     rollTreasureLootAsItems,
     rollTreasureMetalBarLoot,
+    buildChestMesh: _buildTreasureChestMesh, // Shared surface chest model for bandit camps.
     ensureZone,
     syncZoneInteractivity,
     nearestBuriedPixelPos,

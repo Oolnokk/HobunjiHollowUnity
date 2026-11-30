@@ -17,10 +17,7 @@ const instrumented = source.replace(marker, `
     camps: _banditCampInstances,
     meshes: _banditCampMeshes,
     aim: aimedBanditTent,
-    nearby: hasNearbyTent,
-    action: getNearbyTentAction,
-    update: updateBanditTentInteraction,
-    hold: () => ({ time: _banditTentHoldT, id: _banditTentHoldId, interrupted: _banditTentHoldInterrupted }),
+    ignite: igniteAimedTentWithTorch,
   };
 ${marker}`);
 
@@ -115,13 +112,9 @@ api.meshes.set(zone, new Map([
 ]));
 
 assert.strictEqual(api.aim(zone), tentB, 'the closest real tent canvas hit wins, not a large proxy or the fire effect');
-assert.equal(api.action().label, 'Loot Tent', 'looking at canvas offers the held loot action');
-assert.equal(focusedCount, 2, 'both aim and prompt expose focused tent surfaces to hitbox debugging');
 
 ray.direction = { x: 0, y: 0, z: 1 };
 assert.equal(api.aim(zone), null, 'mere proximity cannot target a tent when aim misses the surface');
-assert.equal(api.nearby(), false, 'off-target tents are not considered available interactions');
-assert.equal(api.action(), null, 'off-target tents show neither Loot nor Burn prompts');
 
 ray.direction = { x: 1, y: 0, z: 0 };
 surfaceB.intersect = () => null;
@@ -134,13 +127,11 @@ assert.strictEqual(api.aim(zone), tentB, 'an enemy behind the tent does not stea
 hostileDistance = null;
 
 tentB.interactable.lootable = false;
-assert.equal(api.action().label, 'Burn Tent', 'ransacked tents offer burning while aimed');
 tentA.destroyed = false;
 tentB.burning = true;
 assert.equal(api.aim(zone), null, 'the foreground burning tent blocks interaction with an actionable tent behind it');
 tentB.burning = false;
 tentB.interactable.burnable = false;
-assert.equal(api.action(), null, 'the foreground non-interactable tent blocks burning the tent behind it');
 tentA.destroyed = true;
 tentB.interactable.burnable = true;
 api.meshes.get(zone).delete(tentB.id);
@@ -158,44 +149,7 @@ tentB.interactable.lootable = true;
 tentB.interactable.burnable = true;
 tentB.burning = false;
 held = true;
-api.update(1.5);
-assert.equal(api.hold().time, 1.5, 'holding while aiming advances the tent timer');
-assert.equal(api.hold().id, tentB.id, 'held action is bound to the aimed tent');
-assert.equal(inventory.gold || 0, 0, 'partial holds never loot');
-surfaceB.intersect = () => null;
-api.update(0.25);
-assert.equal(api.hold().id, tentA.id, 'switching aim switches held tent ownership');
-assert.equal(api.hold().time, 0.25, 'switching tents restarts hold progress');
-surfaceB.intersect = hitFor(3);
-api.update(0.5);
-assert.equal(api.hold().time, 0.5, 'switching back restarts the new hold');
-ray.direction = { x: 0, y: 0, z: 1 };
-api.update(0.25);
-assert.equal(api.hold().time, 0, 'looking away cancels accumulated hold time');
-assert.equal(api.hold().id, null, 'looking away clears the held tent');
-ray.direction = { x: 1, y: 0, z: 0 };
-api.update(2);
-assert.equal(inventory.gold || 0, 0, 're-aiming requires a fresh full hold');
-api.update(2.1);
-assert.equal(inventory.gold, 3, 'a complete aimed hold loots once');
-assert.equal(tentB.interactable.lootable, false, 'completed loot transitions the tent into its burnable state');
-assert.equal(api.hold().interrupted, true, 'a completed action locks out further hold progress until release');
-api.update(8);
-assert.equal(tentB.burning, false, 'continuing to hold after looting does not burn the tent');
-assert.equal(inventory.gold, 3, 'continuing to hold cannot grant loot twice');
-held = false;
-api.update(0.016);
-assert.equal(api.hold().interrupted, false, 'releasing the input rearms the interaction');
-held = true;
-api.update(4.1);
-assert.equal(tentB.burning, true, 'releasing and holding again burns the aimed, looted tent');
-assert.equal(toasts.length, 2, 'the two separate holds cause exactly one loot and one burn');
 
-assert(source.includes('_banditTentHoldInterrupted = true; // One press performs one action;'),
-  'a completed loot/burn requires release before the next tent action');
-assert(source.includes("if (_banditTentHoldId !== null) { _banditTentHoldT = 0; _banditTentHoldId = null; }"),
-  'losing focus clears the held tent and its progress');
-assert(source.includes('authored.userData.banditTentAimSurface = true;'),
-  'the runtime marks the authored canvas as the raycast target');
-
-console.log('bandit tent precise-aim and continuous-hold contracts passed');
+assert.equal(inventory.gold || 0, 0, 'aiming never grants loot');
+assert(source.includes('authored.userData.banditTentAimSurface = true;'));
+console.log('precise torch aim contracts passed');
