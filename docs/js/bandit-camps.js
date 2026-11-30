@@ -1812,13 +1812,19 @@
           onSuccess(award) {
             if (!valid() || window.GameplayInputRouter?.isInCombat?.()) return;
             const gained = deps.rollLootPool('banditChest', {zoneId});
-            for (let i=0; i<(award?.bonusDrops||0); i++) {
-              const extra = deps.rollLootPool('banditChest', {zoneId, bonusReward:true});
-              for (const [key,qty] of Object.entries(extra)) gained[key]=(gained[key]||0)+qty;
-            }
             obj.chestOpened = true; // Consume before reward callbacks can reenter the chest.
             const parts = window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || [];
             parts.push(...grantBanditLoot(gained));
+            const bonusCount = Math.min(4, Math.max(0, Math.floor(Number(award?.bonusDrops)||0))); // Match the lockpicking award cap.
+            for (let i=0; i<bonusCount; i++) {
+              const extra = deps.rollLootPool('banditChest', {zoneId, bonusReward:true});
+              const grant = () => {
+                const labels = window.TrinketSystem?.claimLoot?.(extra, 'bandit-chest') || [];
+                labels.push(...grantBanditLoot(extra));
+                parts.push(...labels.map(label => '✨ ' + label));
+              };
+              if (window.WorldPopupText?.withBonusReward) window.WorldPopupText.withBonusReward(grant); else grant();
+            }
             removeBanditCampProp(zoneId, obj.id);
             rememberRetirement(rec, true);
             deps.refreshItemScroll(); deps.buildInventoryGrid(); deps.buildPackClothingSection?.(); deps.refreshActionBar();

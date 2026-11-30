@@ -133,7 +133,7 @@ for (const [roll, tier] of [[0, 1], [0.619, 1], [0.62, 2], [0.869, 2], [0.87, 3]
   assert.equal(h.started[0].valid(), false, 'already-claimed chest locks become invalid');
   assert.equal(h.inventory.tinBar, 1 + (tier - 1), 'metal bar guarantees scale by tier');
   assert.ok((h.inventory.gold || 0) >= [10, 30, 65, 120][tier - 1], 'guaranteed high-tier bonus gold increases');
-  assert.equal(h.claimed.length, tier >= 2 ? 1 : 0, 'new curios are granted through TrinketSystem, not the ordinary bag');
+  assert.equal(h.claimed.length, 1, 'new curios are granted through TrinketSystem, not the ordinary bag');
   assert.equal(h.masteryRolls.length, tier >= 2 ? 1 : 0, 'higher-tier mastery scrolls use existing authored scroll pool');
   if (tier === 4) assert.equal(h.masteryRolls[0], 'mastery_captain', 'ancient chests can roll the stronger rank-3–4 scroll');
   if (tier >= 3) assert.equal(h.inventory.harlyaoBound_longsword_static1, 1, 'rare enchanted relic uses persisted inventory key');
@@ -141,6 +141,13 @@ for (const [roll, tier] of [[0, 1], [0.619, 1], [0.62, 2], [0.869, 2], [0.87, 3]
   assert.equal(chest.onAction('obj_open_treasure_chest').ok, false, 'stale action cannot duplicate the relic or other rewards');
 }
 
+for (const [roll,tier] of [[0,1],[.62,2],[.87,3],[.97,4]]) {
+  const h = harness(roll);
+  h.dig().onAction('obj_open_treasure_chest');
+  h.started[0].onSuccess({bonusDrops:1});
+  assert.equal(h.claimed.length,2,'tier '+tier+' can award an additional trinket for lockpicking');
+  assert.equal(h.inventory.tinBar,tier,'bonus trinket is one extra reward, not an additional metal roll');
+}
 const disabledMetals = harness(0.999, null, true); // Simulates an editor-authored metalBars entry explicitly disabled while rolling a rare Ancient chest.
 assert.equal(disabledMetals.placement.tier, 4);
 assert.equal(disabledMetals.placement.loot.metalKeys.length, 0, 'higher-tier extra bars respect a disabled base metal loot roll');
@@ -154,8 +161,8 @@ legacyChest.onAction('obj_open_treasure_chest');
 assert.equal(legacy.started[0].tier, 1, 'legacy chest without tier retains two-ring lock');
 legacy.started[0].onSuccess({ bonusDrops: 1 });
 assert.equal(legacy.inventory.gold, 4);
-assert.equal(legacy.inventory.tinBar, 2);
-assert.equal(legacy.claimed.length, 0);
+assert.equal(legacy.inventory.tinBar, 1);
+assert.equal(legacy.claimed.length, 1, 'a legacy chest keeps its base loot but earns a new bonus trinket');
 // The scene cache may discard the zone's entire placement record after an opened chest disappears.
 const visit = harness(0); // One real buried chest, deterministically generated at 0,0.
 const dugChest = visit.dig(); // Only the actual successful lock callback should create a claim.
