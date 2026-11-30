@@ -113,4 +113,46 @@ assert.equal(nick.gantami_ginju?.gorobi_ginju, 'Papa');
 assert.equal(nick.takua_ao_hakaru?.namui_u_hakaru, 'Sis');
 assert.equal(nick.namui_u_hakaru?.takua_ao_hakaru, 'Tak');
 
-console.log('Ambient Dialogue editor and indexed animal voice checks passed.');
+
+const weekdayNames = ['Anan', 'Hronu', 'Kruru', 'Muunu', 'Naru', 'Tothu', 'Uung']; // Calendar order, starting on raw day 1.
+assert.deepEqual(Object.keys(config.weekdayGreetings), weekdayNames);
+for (const dayName of weekdayNames) {
+  assert.equal(config.weekdayGreetings[dayName].length, 3);
+  assert(config.weekdayGreetings[dayName].every(line => line.includes(dayName)), dayName + ': each remark teaches its own weekday');
+}
+const weekdayWindow = {}; // Isolated production selection and template helpers with real authored config.
+const weekdayRuntime = runtime.replace('window.AmbientDialogue = api;', 'window.testWeekday = { state, weekdayGreetingFor, templateLine, mergeSettings }; window.AmbientDialogue = api;');
+vm.runInNewContext(weekdayRuntime, { window: weekdayWindow });
+const weekdayHelpers = weekdayWindow.testWeekday;
+weekdayHelpers.state.settings = weekdayHelpers.mergeSettings(config);
+weekdayHelpers.state.deps = { getWeekDay: day => weekdayNames[(day - 1) % weekdayNames.length] };
+for (let day = 1; day <= 14; day++) {
+  const expected = config.weekdayGreetings[weekdayNames[(day - 1) % 7]];
+  let selected = 0; // Count selected ordinary greetings to ensure the pool is occasional, not universal.
+  const variants = new Set();
+  for (let i = 0; i < 100; i++) {
+    const walker = { rec: { id: 'weekday-test-' + i } };
+    const line = weekdayHelpers.weekdayGreetingFor(walker, 'player', day);
+    assert.equal(weekdayHelpers.weekdayGreetingFor(walker, 'player', day), line, 'same NPC/day is deterministic');
+    assert.equal(weekdayHelpers.weekdayGreetingFor(walker, 'other-npc', day), null);
+    assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { ...walker.rec, isChild: true } }, 'player', day), null);
+    if (!line) continue;
+    selected++;
+    variants.add(line);
+    assert(expected.includes(line), 'only the current weekday can be selected');
+    assert.equal(weekdayHelpers.templateLine('', walker.rec.id, 'player', day, { walker, weekdayLine: line, omitTargetName: true }), line);
+    weekdayWindow.RomanceSystem = { spouseDialogueFor: () => ({ greetings: ['Spouse greeting'] }) };
+    assert.equal(weekdayHelpers.weekdayGreetingFor(walker, 'player', day), null, 'authored spouse greetings retain priority');
+    delete weekdayWindow.RomanceSystem;
+    weekdayWindow.DialogueContent = { contextGreeting: () => 'Context greeting' };
+    assert.equal(weekdayHelpers.templateLine('', walker.rec.id, 'player', day, { walker, weekdayLine: line }), 'Context greeting');
+    delete weekdayWindow.DialogueContent;
+  }
+  assert(selected >= 15 && selected <= 35, 'roughly a quarter of eligible daily greetings');
+  assert.equal(variants.size, 3, 'every line is reachable');
+}
+weekdayHelpers.state.deps.getWeekDay = () => 'Unknown';
+assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { id: 'test' } }, 'player', 1), null);
+assert.match(runtime, /const weekdayLine = override\?\.text \? null : weekdayGreetingFor/);
+
+console.log('Ambient Dialogue editor, weekday greetings and indexed animal voice checks passed.');

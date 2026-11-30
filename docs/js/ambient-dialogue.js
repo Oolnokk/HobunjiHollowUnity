@@ -16,6 +16,7 @@
     friendGroups: [],
     npcNicknames: {},
     npcGreetings: {},
+    weekdayGreetings: {}, // Optional shared, calendar-keyed proximity greeting lines.
     npcAlcoholOffers: {
       default: {
         acceptMode: 'always',
@@ -113,6 +114,18 @@
     return list[seededIndex(seed, list.length)];
   }
 
+  function weekdayGreetingFor(walker, targetId, day) {
+    const speakerId = walker?.rec?.id; // Stable speaker/day identity for the occasional weekday greeting.
+    if (!speakerId || targetId !== 'player' || walker.rec.isChild || window.RomanceSystem?.spouseDialogueFor?.(speakerId)?.greetings?.length) return null;
+    const weekday = state.deps?.getWeekDay?.(day); // Uses the same authoritative in-game calendar as greeting placeholders.
+    const lines = state.settings.weekdayGreetings?.[weekday]; // Only the current day's authored pool is eligible.
+    if (!Array.isArray(lines) || !lines.length) return null;
+    const seed = `weekday:${speakerId}:${day}`; // One deterministic opportunity per NPC per in-game day.
+    if (seededIndex(seed, 4) !== 0) return null; // Roughly one quarter of ordinary player greetings; no extra scan or timer.
+    const line = pick(lines, seed + ':line'); // Separate seed for variation within the eligible weekday.
+    return typeof line === 'string' && line.trim() ? line : null;
+  }
+
   function greetingLinesFor(speakerId, targetId) {
     const spouseLines = targetId === 'player' ? window.RomanceSystem?.spouseDialogueFor?.(speakerId)?.greetings : null; // Only the player's married partner receives the post-wedding pool.
     if (spouseLines?.length) return spouseLines;
@@ -186,7 +199,7 @@
       weekDay: String(state.deps?.getWeekDay?.(day) || 'day'),
       dayPart: String(state.deps?.getDayPart?.() || 'day'),
     }; // Used here and by diagnostics to resolve every supported greeting placeholder.
-    const pickedSource = pick(greetingLinesFor(speakerId, targetId), `${speakerId}:${targetId}:${day}`); // Used as the unchanged authored greeting before optional low-favor name removal.
+    const pickedSource = options.weekdayLine || pick(greetingLinesFor(speakerId, targetId), `${speakerId}:${targetId}:${day}`); // Used as the unchanged authored greeting before optional low-favor name removal.
     const source = options.omitTargetName ? omitGreetingTargetName(pickedSource) : pickedSource; // Used for placeholder diagnostics and final greeting interpolation.
     const unresolved = [...source.matchAll(/\{([A-Za-z][A-Za-z0-9_]*)\}/g)]
       .map(match => match[1]).filter(key => !(key in values));
@@ -963,11 +976,14 @@
     state.lastAddressDebug = { speakerId, targetId, targetName, relation: targetId === 'player'
       ? (window.CharacterNicknames?.isAffectionateSpeaker?.(speakerId) ? 'affectionate' : (playerGreetingFavor(walker) >= 2 ? 'friend' : 'other'))
       : (window.CharacterNicknames?.npcBond?.(speakerId, targetId) || (friendSetFor(speakerId).has(targetId) ? 'friend' : 'other')) }; // Captured only for an actual greeting, not during the proximity scan.
+    const weekdayLine = override?.text ? null : weekdayGreetingFor(walker, targetId, day); // Quest call-outs keep priority over calendar chatter.
     const line = override?.text
       ? (mayUseActualPlayerName ? override.text : rewriteResolvedGreetingTargetName(override.text, configuredPlayerGreetingName(), lowFavorNickname))
-      : templateLine(targetName, speakerId, targetId, day, { omitTargetName, walker });
+      : templateLine(targetName, speakerId, targetId, day, { omitTargetName, walker, weekdayLine });
+    const isWeekdayGreeting = !!weekdayLine && line === weekdayLine; // Context-provider greetings can still override the standard line.
     show(walker.root, line, {
       speakerId,
+      vocabulary: isWeekdayGreeting ? false : undefined, // Preserve recognizable weekday sayings exactly.
       vocabularyProtectedNames: targetName ? [targetName] : [], // The resolved greeting addressee is a proper name, not a vocabulary source word.
       profile: walker.profile,
       mode: 'chathead',
@@ -978,7 +994,7 @@
       faceWalker: walker,
       faceTarget: target.root ? { root: target.root } : { x: target.x, z: target.z },
       faceMode: 'head', // Walking and seated greetings to either the player or another NPC preserve body/seat heading and use only the neck.
-      traceSource: override ? 'pending-request call-over line (procedural task)' : (window.RomanceSystem?.spouseDialogueFor?.(speakerId) && targetId === 'player' ? 'config/romance-config.js married spouse greeting' : `config/dialogue/ambient-dialogue.json greeting template${lowFavorNickname ? ' + NPC "Nicknames" phrase pool (below +1 heart)' : ''}`),
+      traceSource: override ? 'pending-request call-over line (procedural task)' : isWeekdayGreeting ? 'config/dialogue/ambient-dialogue.json weekdayGreetings' : (window.RomanceSystem?.spouseDialogueFor?.(speakerId) && targetId === 'player' ? 'config/romance-config.js married spouse greeting' : `config/dialogue/ambient-dialogue.json greeting template${lowFavorNickname ? ' + NPC "Nicknames" phrase pool (below +1 heart)' : ''}`),
     });
     return true;
   }
