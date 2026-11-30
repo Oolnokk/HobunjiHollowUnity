@@ -125,10 +125,9 @@
     root.visible=stowed||jugStowed;
     art.visible=stowed;
     if(jugStowed&&!jugArt){
-      const texture=global.CharacterHeldTools?.toolTextures?.jug;
-      const image=texture?.image;
-      if(image?.width&&image?.height&&global.HobunjiSpritePngSurface?.makeMaterial){
-        const width=.32,height=width*image.height/image.width;
+      const visual=global.CharacterHeldTools?.getJugVisual?.(); // Same persistent texture and source dimensions as the held jar.
+      if(visual&&global.HobunjiSpritePngSurface?.makeMaterial){
+        const {texture,width,height}=visual;
         const material=global.HobunjiSpritePngSurface.makeMaterial(THREE,texture,'stowed-jug',{side:THREE.DoubleSide,depthWrite:false});
         jugArt=new THREE.Mesh(new THREE.PlaneGeometry(width,height),material);
         jugArt.name='stowed_jug_png';jugArt.userData.noOutline=true;jugArt.raycast=()=>{};jugArt.renderOrder=2.16;
@@ -170,6 +169,8 @@
       return {
         visible: !!root?.visible && !!art?.visible && !!root.parent,
         jugVisible:!!root?.visible&&!!jugArt?.visible&&!!root.parent,
+        jugDimensions:jugArt?.geometry?.parameters||null, // Pixel Probe: base geometry matches the handheld jar.
+        jugTextureReady:!!jugArt?.material?.map?.image, // Pixel Probe: shared contents texture has an image.
         attachedToPlayer: !!root && ownerBody === playerBody() && belongsToBody(root, ownerBody),
         attachedToPortrait: !!portraitMount && root?.parent === portraitMount,
         fireVisible: !!root?.visible && !!fireDebug.fireVisible,
