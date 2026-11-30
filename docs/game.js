@@ -404,6 +404,7 @@
           return;
         }
 
+        if (dialogueOpen && _dialogueWalker === walker) window.FestivalSystem?.greetHachutukara?.(walker); // Ordinary Talk awards candy; synthetic choices never do.
         // Content/priority/merchant selection is feature-owned; this function keeps staging and camera duties.
         if (window.NpcDialogueEntryRouter?.route) await window.NpcDialogueEntryRouter.route(rec, walker);
         else window.DialogueContent?.beginNpcConversation(rec);
@@ -5603,6 +5604,8 @@
       }
 
       function despawnCreature(c) {
+        window.NpcCombatProfiles?.detach(c);
+        if (c?.trainingWalker) { c.trainingWalker.combatTutorialSuspended=false; c.trainingWalker.root.visible=c.trainingWalkerVisible; c.trainingWalker=null; } // Release civilian ownership even on zone cleanup.
         if (c?.maskboundTroop === 'headtaker') window.MaskboundHeadtaker?.cancel?.(c, 'despawn'); // Release the player's neck/input lock before removing this attacker and its visual rig.
         clearKnockbackLedgeMotion(c);
         window.AnimalVocalizations?.releaseCreature?.(c); // Drops the scheduler's strong tracking-set reference; without this every despawned wild animal (and its whole rig object graph) stayed reachable forever.
@@ -32311,6 +32314,48 @@
         save: saveMemberWorldData,
         getPlayerTile: () => ({ c: player.x / TILE, r: player.y / TILE }), // Feet position in the same tile units as HousePieces door tiles.
       });
+      async function spawnNamedSparringTarget(practice, profileId = null) {
+          const npcId = profileId || 'oddclaw_unumanuk'; // Ordinary tutorials keep their original training configuration.
+          const walker = npcWalkers.find(w => w.rec?.id === npcId); // Preserve the named NPC's live wardrobe and ordinary schedule.
+          let record = walker?.rec || scheduledNpcRecords.get(npcId); // Fall back to the same authored database if his scheduled walker is not loaded yet.
+          if (!record) {
+            const database = window.LocalDBOverrides ? await window.LocalDBOverrides.loadDatabase('npcDatabase') : await fetch('config/npcs/hobunji-starter-npc-database.json').then(response => response.json()); // Honors local NPC edits like the normal spawn path.
+            record = database.npcs?.find(npc => npc.id === npcId);
+          }
+          if (!record?.appearance || record.dead || record.deceased || String(record.role||'').includes('deceased') || walker?.combatTutorialSuspended) throw new Error('NPC unavailable for combat: '+npcId);
+          const profile = profileId ? window.NpcCombatProfiles.resolve(record, TOOL_ITEM_DEFS) : null; // Validate before allocating a hostile rig.
+          if (profileId && !profile) throw new Error('NPC combat is not enabled: '+npcId);
+          const config = await window.BanditCombat.loadGangConfig(); // Reuses the shared humanoid renderer, hands, weapon poses and attack executor.
+          const target = await window.BanditCombat.makeEntity(config, 'grunt', 0, (practice?.c ?? 10.5) * TILE, (practice?.r ?? 11.5) * TILE, {
+            zoneId: practice?.area || 'map_i_watchhouse_arena',
+            rosterOverride: structuredClone(record),
+            ...(profile ? {npcCombatProfile:profile, enemyLoadoutKind:'named-npc:'+npcId,preserveRoster:true,disableCombatClass:true} : {}),
+            enemyClass: 'sparring-partner',
+            defOverride: profile ? {label:record.name || npcId,weaponKey:profile.weaponKey,attackTag:profile.attackTag,rangedWeaponKey:null,maxHealth:10000,lootPool:null,leashRangePx:TILE*30} : { label: 'Oddclaw', weaponKey: 'fishingspear', attackTag: 'sharp', rangedWeaponKey: null, maxHealth: 10000, attackDamage: 2, attackCooldownS: 2,
+              banditAbilityLoadout: { tap1: 'pokeCombo', tap2: null, hold1: null, hold2: null }, lootPool: null, leashRangePx: TILE * 30 },
+            extra: { combatTutorialTarget: true, combatTutorialHostile: false, npcId, name: profile ? (record.name || npcId) : 'Oddclaw', combatRoleLabel: 'Sparring Partner' },
+          });
+          if (!target) return null;
+          // Resolve again after the async build in case the ordinary NPC finished spawning meanwhile.
+          target.trainingWalker = npcWalkers.find(w => w.rec?.id === npcId) || null;
+          if (target.trainingWalker?.combatTutorialSuspended) { target.trainingWalker=null; despawnCreature(target); return null; }
+          if (target.trainingWalker) {
+            target.trainingWalkerVisible = target.trainingWalker.root.visible;
+            target.trainingWalker.combatTutorialSuspended = true;
+            target.trainingWalker.root.visible = false;
+          }
+          hostileObjects.add(target);
+          return target;
+      }
+      function removeSparringTarget(target) {
+          target._banditAction?.cancel(); target._banditAction = null;
+          window.RangedWeapons?.cancelBanditAction?.(target);
+          window.Combat?.telegraph?.cancel(target);
+          window.Combat?.animalAttacks?.cancel(target);
+          hostileObjects.delete(target);
+          despawnCreature(target);
+      }
+      window.NpcCombatProfiles?.init({spawnTarget:spawnNamedSparringTarget,removeTarget:removeSparringTarget,getArea:()=>currentArea});
       window.CombatTutorial?.init?.({
         getQuestProgress: () => window.QuestProgressStore.snapshot(),
         save: saveMemberWorldData,
@@ -32372,50 +32417,12 @@
           rebuildToolMeshes();
           setActiveTool(slot, { silent: true });
         },
-        spawnTarget: async practice => {
-          const walker = npcWalkers.find(w => w.rec?.id === 'oddclaw_unumanuk'); // Preserve the named NPC's live wardrobe and ordinary schedule.
-          let record = walker?.rec || scheduledNpcRecords.get('oddclaw_unumanuk'); // Fall back to the same authored database if his scheduled walker is not loaded yet.
-          if (!record) {
-            const database = window.LocalDBOverrides ? await window.LocalDBOverrides.loadDatabase('npcDatabase') : await fetch('config/npcs/hobunji-starter-npc-database.json').then(response => response.json()); // Honors local NPC edits like the normal spawn path.
-            record = database.npcs?.find(npc => npc.id === 'oddclaw_unumanuk');
-          }
-          if (!record?.appearance) throw new Error('Oddclaw’s appearance is unavailable.');
-          const config = await window.BanditCombat.loadGangConfig(); // Reuses the shared humanoid renderer, hands, weapon poses and attack executor.
-          const target = await window.BanditCombat.makeEntity(config, 'grunt', 0, (practice?.c ?? 10.5) * TILE, (practice?.r ?? 11.5) * TILE, {
-            zoneId: practice?.area || 'map_i_watchhouse_arena',
-            rosterOverride: structuredClone(record),
-            enemyClass: 'sparring-partner',
-            defOverride: { label: 'Oddclaw', weaponKey: 'fishingspear', attackTag: 'sharp', rangedWeaponKey: null, maxHealth: 10000, attackDamage: 2, attackCooldownS: 2,
-              banditAbilityLoadout: { tap1: 'pokeCombo', tap2: null, hold1: null, hold2: null }, lootPool: null, leashRangePx: TILE * 30 },
-            extra: { combatTutorialTarget: true, combatTutorialHostile: false, npcId: 'oddclaw_unumanuk', name: 'Oddclaw', combatRoleLabel: 'Sparring Partner' },
-          });
-          if (!target) return null;
-          // Resolve again after the async build in case the ordinary NPC finished spawning meanwhile.
-          target.trainingWalker = npcWalkers.find(w => w.rec?.id === 'oddclaw_unumanuk') || null;
-          if (target.trainingWalker) {
-            target.trainingWalkerVisible = target.trainingWalker.root.visible;
-            target.trainingWalker.combatTutorialSuspended = true;
-            target.trainingWalker.root.visible = false;
-          }
-          hostileObjects.add(target);
-          return target;
-        },
+        spawnTarget: (practice, npcId) => npcId ? window.NpcCombatProfiles.spawn(npcId,practice) : spawnNamedSparringTarget(practice),
         // Oddclaw's pause/reset/per-frame lesson conditions now live in js/combat/combat-tutorial-partner.js
         pauseTarget: window.CombatTutorialPartner?.pause,
         resetTarget: window.CombatTutorialPartner?.reset,
         maintainTarget: window.CombatTutorialPartner?.maintain,
-        removeTarget: target => {
-          target._banditAction?.cancel(); target._banditAction = null;
-          window.RangedWeapons?.cancelBanditAction?.(target);
-          if (target.trainingWalker) {
-            target.trainingWalker.combatTutorialSuspended = false;
-            target.trainingWalker.root.visible = target.trainingWalkerVisible;
-          }
-          window.Combat?.telegraph?.cancel(target);
-          window.Combat?.animalAttacks?.cancel(target);
-          hostileObjects.delete(target);
-          despawnCreature(target);
-        },
+        removeTarget: target => { if (!window.NpcCombatProfiles?.release(target)) removeSparringTarget(target); },
       });
 
       window.BanubuQuestline?.init?.({
@@ -34349,6 +34356,7 @@
         window.NpcGifting?.restoreDiscoveredPrefs?.(playerData.npcDiscoveredGiftTraits);
         packClothing = [...(playerData.packClothing || [])];
         window.CookingSystem.restore(playerData.cookingState);
+        window.FestivalSystem?.refreshSavedCandy?.(); // Existing sweets use the current potent recipe, preserving saved count and quality.
         window.Rootledoots?.restore?.(playerData.rootledootState);
         window.AnimalHides?.restore?.(playerData.isNewWorld ? null : playerData.animalHides, inventory); // Restore coat records only after the authoritative bag counts load.
         window.SkillSystem.restore(playerData);
