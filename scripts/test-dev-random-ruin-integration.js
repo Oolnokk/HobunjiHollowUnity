@@ -226,7 +226,23 @@ assert(interior.includes("DEFAULT_DARKNESS_SETTINGS = Object.freeze({ enabled:fa
 assert(interior.includes('devRandomRuinDarknessEnabled') && interior.includes('devRandomRuinDarknessSeverity'), 'Random Test Ruin Settings must expose a darkness toggle and severity slider');
 assert(interior.includes('getDarknessSettings'), 'Random Test Ruin must expose its live darkness settings to the shared lighting authority');
 assert(cloudFog.includes("window.DevRandomRuin?.getDarknessSettings?.()"), 'shared enclosed lighting must consult the Random Test Ruin override');
-assert(cloudFog.includes("return testSettings?.enabled === true ? base * severity : base;") && cloudFog.includes("tradition === 'kanthic' ? 1") && cloudFog.includes("tradition === 'hronal' ? .91"), 'the ruin uses its active lich darkness by default, with an optional severity override instead of the deprecated bright-mode default');
+// Execute the actual darkness policy with the production profile compiler and constants,
+ // rather than requiring the pre-mist ternary expression to remain verbatim.
+const darknessScope={window:{DevRandomRuinLichThemes:{activeTheme:()=>theme},DevRandomRuin:{getDarknessSettings:()=>settings}},THREE:null};
+let theme='hronal',settings={enabled:false,severity:.5};
+const darknessCode=cloudFog.slice(cloudFog.indexOf('  function enclosedDarknessOverlayAlpha('),cloudFog.indexOf('  function enclosedDarknessKind('));
+const profileCode=cloudFog.slice(cloudFog.indexOf('  const DUNGEON_MIST_DEFAULTS ='),cloudFog.indexOf('  function dungeonMistSnapshot('));
+const policy=new Function('window','dungeonMistEnabled','DEN_DARKNESS_OVERLAY_ALPHA','clamp01','finiteOr',profileCode+'\n'+darknessCode+'\nreturn enclosedDarknessOverlayAlpha("map_i_dev_random_ruin");');
+const clamp=value=>Math.max(0,Math.min(1,Number(value)||0));
+const sample=enabled=>policy(darknessScope.window,enabled,.91,clamp,(value,fallback)=>Number.isFinite(Number(value))?Number(value):fallback);
+for(const [tradition,on,off] of [['hronal',.24,.91],['tothal',.22,.73],['kanthic',1,1]]){
+  theme=tradition;settings={enabled:false,severity:.5};
+  assert.strictEqual(sample(true),on,'mist-on darkness follows '+theme);
+  assert.strictEqual(sample(false),off,'mist-off restores authored darkness for '+theme);
+  settings.enabled=true;
+  assert.strictEqual(sample(true),on*.5,'dev severity scales mist-on darkness');
+  assert.strictEqual(sample(false),off*.5,'dev severity scales mist-off darkness');
+}
 assert(cloudFog.includes('refreshLightingOverlay'), 'test lighting controls must be able to redraw the existing lighting overlay immediately');
 assert(interior.includes('puzzles:singleVestibule?{') && interior.includes('...Object.fromEntries(Object.keys(puzzleOptions).map(key=>[key,false]))')
   && interior.includes('...(nativeSoloType?{[nativeSoloType]:true')

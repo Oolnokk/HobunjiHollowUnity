@@ -585,7 +585,8 @@ assert.match(overlayScheduler, /setInterval\(updatePaneTint, PANE_TINT_MS\)/, 'p
 assert.doesNotMatch(overlayScheduler, /baseDraw|daylightDraw|drawLightingOverlay\s*=|WINDOW_REDRAW_MS/, 'scheduler must not alternate base-only and window-composited overlay frames');
 const cloudFog = read('docs/js/cloud-forest-fog.js'); // Shared compositor must keep enclosed rooms stable while local light masks reveal nearby sources.
 assert.match(cloudFog, /const darknessAlpha = enclosedDarknessOverlayAlpha\(currentArea\)/, 'enclosed interiors must retain the established darkness baseline');
-const enclosedBranchStart = cloudFog.indexOf('if (enclosed && !undergroundFog) {');
+const enclosedBranchStart = cloudFog.indexOf('if (enclosed && (!undergroundFog || subtleRuin)) {'); // Ordinary ruins keep the same lantern/furniture path even with mist.
+assert(enclosedBranchStart >= 0, 'enclosed lighting branch must exist');
 const enclosedBranchEnd = cloudFog.indexOf('    lastInteriorDarknessDraw = null; // Never report an interior base fill after returning outside.', enclosedBranchStart); // Split at the actual enclosed/underground branch boundary, regardless of underground tint selection.
 const enclosedBranch = cloudFog.slice(enclosedBranchStart, enclosedBranchEnd);
 assert.match(enclosedBranch, /drawLanternMasksCompat\(1\)/, 'ordinary interiors must retain the stable positional carried-lantern reveal');
