@@ -259,8 +259,11 @@
           iceRoot.add(iceLayer);
         }else iceLayer=null;
       }
-      if(!iceLayer)newMesh('fallback-icicle',new THREE.ConeGeometry(.55,1.65,7),mat(COLOR.ice,0,'ice'),
-        0,.9,0,iceRoot);
+      if(!iceLayer){
+        const fallback=newMesh('fallback-icicle',new THREE.ConeGeometry(.55,1.65,7),mat(COLOR.ice,0,'ice'),0,.9,0,iceRoot);
+        fallback.layers?.enable(root.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1); // Only the visible fallback ice, never its fire-contact proxy.
+        fallback.userData.shellOutline=true;
+      }
       const hit=cube('find-blocks-ice-fire-hit',x,z,ceiling-1.92,1.05,1.65,1.05,COLOR.ice,0,group,'ice');
       hit.material.transparent=true;hit.material.opacity=0;hit.material.depthWrite=false;
       registerBurn('ice',hit,()=>{
