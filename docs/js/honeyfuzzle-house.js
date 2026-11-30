@@ -278,7 +278,7 @@
     hint.textContent = 'Select a portrait to inspect it, then choose Place.';
     left.append(hint);
     const grid = document.createElement('div');
-    grid.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px';
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px';
     grid.setAttribute('data-ctrl-transparent', '');
     left.append(grid);
     const pages = document.createElement('div');
@@ -370,7 +370,14 @@
         card.onclick = () => select(choice, card);
         card.addEventListener('focus', () => select(choice, card));
         card.addEventListener('hobunji-controller-focus', () => select(choice, card));
-        loadPortrait(card, choice, () => true);
+        const icon = document.createElement('span'); // Portrait remains independent of the type badge and slot identity.
+        icon.style.cssText = 'position:absolute;inset:2px;display:grid;place-items:center;background:center/contain no-repeat;pointer-events:none';
+        loadPortrait(icon, choice, () => true);
+        const badge = document.createElement('span');
+        badge.className = 'iib-count';
+        badge.style.cssText = 'color:#fff;text-shadow:0 1px 2px #000;font-size:11px';
+        badge.textContent = choice.itemKey === QUEEN_ITEM ? '👑' : '🥚';
+        card.append(icon, badge);
         grid.append(card);
         if (grid.children.length === 1) {
           card.setAttribute('data-ctrl-default', '');
@@ -383,6 +390,7 @@
         b.type = 'button';
         b.className = 'settings-small-btn';
         b.textContent = label;
+        b.setAttribute('aria-label', target < page ? 'Previous page' : 'Next page');
         b.disabled = disabled;
         b.onclick = () => { renderPage(target); grid.firstElementChild?.focus({ preventScroll: true }); };
         pages.append(b);
