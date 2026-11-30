@@ -174,7 +174,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261129caveRenewalAudit1'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261130h2efe512'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -242,6 +242,73 @@
     }); // Only the owner may remove an in-flight cache entry.
     if (useCache) _asyncCavernFloors.set(cacheKey, job);
     return job;
+  }
+
+  const MOUTH_SIDES = Object.freeze({ north:[0,-1], east:[1,0], south:[0,1], west:[-1,0] }); // Cardinal outward direction for the exterior recess.
+  const MOUTH_NEIGHBORS = [[1,0],[-1,0],[0,1],[0,-1]]; // Edges of each visual-only vestibule cell.
+
+  // The sculptor may put part of its nominal vestibule inside a neighboring
+  // playable tunnel, and a clearance recarve may use a one-tile mouth instead
+  // of the original multi-tile transition. Only the actual exterior-facing
+  // opening may receive daylight. Close the non-walkable recess's other edges
+  // with rock returns in the existing shell batch (not extra scene objects).
+  function sealExteriorMouth(mesh, entranceTiles, vestibuleTiles, floor, side = 'south', primaryTile) {
+    if (!Array.isArray(entranceTiles)) return mesh; // No sculpted mouth metadata; preserve the existing exit-footprint fallback.
+    const [dx,dz] = MOUTH_SIDES[side] || MOUTH_SIDES.south; // Outward direction in world tile coordinates.
+    const tangent = dx ? 1 : 0; // Coordinate along the entrance strip.
+    const floorKeys = new Set(floor.map(tile => tile.join(','))); // Authoritative playable area, unchanged by this helper.
+    const recess = new Set(vestibuleTiles.map(tile => tile.join(',')).filter(key => !floorKeys.has(key))); // Never add rock inside a playable tile.
+    const candidates = entranceTiles.filter(([c,r]) => floorKeys.has(c+','+r) && recess.has((c+dx)+','+(r+dz)))
+      .sort((a,b) => a[tangent] - b[tangent]); // Only tiles with a genuine exterior-facing recess.
+    const runs = []; // A single light source must not bridge a playable gap between disjoint openings.
+    for (const tile of candidates) {
+      const last = runs[runs.length-1];
+      if (last && tile[tangent] === last[last.length-1][tangent]+1 && tile[1-tangent] === last[0][1-tangent]) last.push(tile);
+      else runs.push([tile]);
+    }
+    const primaryKey = primaryTile?.join(','); // Prefer the actual spawn/connector's run when possible.
+    const mouth = runs.find(run => run.some(tile => tile.join(',') === primaryKey)) || runs.sort((a,b) => b.length-a.length)[0] || [];
+    const exteriorMouth = { tiles: mouth, side, rockReturns: 0 }; // Serializable geometry diagnostics and authoritative runtime aperture footprint.
+    if (!mouth.length || !mesh?.positions?.length) return { ...mesh, exteriorMouth };
+
+    // Use a local vertical rock envelope, not the height of a distant tall
+    // ruin chamber. Roof/floor remain the original sculpted surfaces.
+    const cells = [...recess].map(key => key.split(',').map(Number)); // Non-walkable vestibule cells only.
+    const x0 = Math.min(...cells.map(cell=>cell[0]))-1, x1 = Math.max(...cells.map(cell=>cell[0]))+2;
+    const z0 = Math.min(...cells.map(cell=>cell[1]))-1, z1 = Math.max(...cells.map(cell=>cell[1]))+2;
+    let bottom = Infinity, top = -Infinity;
+    const source = mesh.positions; // Sample the untouched carved shell before appending any rock.
+    for (let i=0;i+2<source.length;i+=3) {
+      if (source[i]<x0 || source[i]>x1 || source[i+2]<z0 || source[i+2]>z1) continue;
+      bottom = Math.min(bottom,source[i+1]); top = Math.max(top,source[i+1]);
+    }
+    if (!Number.isFinite(bottom) || !(top>bottom+.5)) { bottom=0; top=2.4; }
+    bottom -= .05; top += .05; // Embed the return panels into the original floor and roof.
+    const openEdges = new Set(mouth.map(([c,r]) => (c+dx)+','+(r+dz)+':'+(-dx)+','+(-dz))); // The only recess edges not closed with rock.
+    const positions = Array.from(source), indices = Array.from(mesh.indices || []); // Never mutate a cached raw sculptor mesh.
+    exteriorMouth.shellIndexCount = indices.length; // Daylight sizing ignores our added vertical rock returns.
+    exteriorMouth.shellPositionCount = positions.length; // Legacy vertex fallback also ignores the returns.
+    const inset = .012; // Seat the new returns just inside the recess to avoid coplanar fights with existing rock.
+    const appendFace = (ax,az,bx,bz) => {
+      // The carved shell renders FrontSide. Give each side its own vertices
+      // so opposite normals do not cancel and either approach is occluded.
+      const k=positions.length/3;
+      positions.push(ax,bottom,az,bx,bottom,bz,bx,top,bz,ax,top,az,
+        ax,bottom,az,bx,bottom,bz,bx,top,bz,ax,top,az);
+      indices.push(k,k+1,k+2,k,k+2,k+3,k+4,k+6,k+5,k+4,k+7,k+6);
+      exteriorMouth.rockReturns++;
+    };
+    for (const [c,r] of cells) for (const [dc,dr] of MOUTH_NEIGHBORS) {
+      if (recess.has((c+dc)+','+(r+dr)) || openEdges.has(c+','+r+':'+dc+','+dr)) continue;
+      if (dc) {
+        const x=c+(dc>0?1:0)-dc*inset; // Vertical return stays on the non-walkable side of its tile boundary.
+        appendFace(x,r-inset,x,r+1+inset);
+      } else {
+        const z=r+(dr>0?1:0)-dr*inset; // Same for a north/south boundary.
+        appendFace(c-inset,z,c+1+inset,z);
+      }
+    }
+    return { ...mesh, positions, indices, exteriorMouth };
   }
 
   function generateCavernFloor(seedText, generationOptions = {}) {
@@ -333,7 +400,8 @@
       nestCol, nestRow,
       disconnectedFloorTilesRemoved: connected.removed,
       rockCoveredFloorTiles: rockCovered.size,
-      mesh: { positions, indices: result.mesh.indices, vaultCeiling: result.vaultCeiling },
+      mesh: sealExteriorMouth({ positions, indices: result.mesh.indices, vaultCeiling: result.vaultCeiling }, exitTiles,
+        (result.vestibuleTiles || []).map(([c,r]) => [c+shiftX,r+shiftY]), floor, 'south', spawnTile),
     };
     if (useCache) _cavernFloorCache.set(cacheKey, floorResult);
     return floorResult;
@@ -563,6 +631,10 @@
       makeRng(seedText + '_locale_cavern')
     );
     const floorSurface = floorSurfaceMap(floor, generated.mesh); // Couples logical standing height to the actual carved mesh instead of an invisible Y=0 plane.
+    if (!primary.targetMap && !primary.requiresKeyItem && !primary.hiddenUntilKeyItem) {
+      generated.mesh = sealExteriorMouth(generated.mesh, generated.entranceTiles, generated.vestibuleTiles || [], floor,
+        String(primary.side || 'south').toLowerCase(), [Number(primary.col),Number(primary.row)]); // Only an outdoor connector gets the sealed daylight recess.
+    }
     const surfaceMaterial = String(cavern.surfaceMaterial || ''); // Carried on the mesh so the shared interior renderer can opt only this authored locale into farm-cliff material/stretch parity.
     if (surfaceMaterial) generated.mesh.surfaceMaterial = surfaceMaterial;
     generated.mesh.caveBiome = String(cavern.biomeId || ''); // Authored caves use their originating zone, not their generic interior map name.
@@ -686,7 +758,11 @@
     mapData.rows = Math.max(mapData.rows, ...mapData.outerRimTiles.map(tile => tile[1] + 2), ...floor.map(tile => tile[1] + 2));
     mapData.floorSurfaceByTile = surface.byTile;
     mapData.floorSurfaceY = surface.median;
-    mapData.mesh = { ...generated.mesh, vaultCeiling: generated.vaultCeiling, surfaceMaterial: mapData.mesh?.surfaceMaterial,
+    const exteriorExit = (mapData.exits || []).find(exit => !exit.targetMap && !exit.requiresKeyItem && !exit.hiddenUntilKeyItem &&
+      (exit.tiles || []).some(([c,r]) => c === mapData.exitCol && r === mapData.exitRow)); // Clearance recarves keep the actual primary outdoor connector only.
+    const recarvedMesh = exteriorExit ? sealExteriorMouth(generated.mesh, generated.entranceTiles, generated.vestibuleTiles || [], floor,
+      String(exteriorExit.side || 'south').toLowerCase(), [mapData.exitCol,mapData.exitRow]) : generated.mesh; // Rebuild the visual mouth against the new carved shell, never the old transition span.
+    mapData.mesh = { ...recarvedMesh, vaultCeiling: generated.vaultCeiling, surfaceMaterial: mapData.mesh?.surfaceMaterial,
       caveBiome: mapData.mesh?.caveBiome || caveBiomeForMapId(mapData.id), caveGrowthSeed: mapData.id }; // Persist biome through feature-driven shell recarves.
     mapData.cavernCarvedHeightScale = heightScale;
     mapData.cavernClearanceFootprints = clearances;
@@ -759,5 +835,6 @@
     loadLocaleCavernDefinition,
     synthesizeLocaleCavernMapData,
     isLocaleCavernMapId,
+    __test: Object.freeze({ sealExteriorMouth }), // Pure geometry helper for targeted regression coverage.
   };
 })();

@@ -203,17 +203,28 @@ function makeScene(initialChildren = []) {
   const tiles = new Set(['4,8','5,8']);
   const mapData = { exits: [{ tiles: [[4,8],[5,8]] }], mesh: { positions: [4,0.2,9,5,3,9,6,0.2,9] } };
   const mouth = mouthBounds(tiles, mapData, () => .2);
-  assert.equal(mouth.width, 2);
+  assert(mouth.width > 2.3, 'the backing overlaps the rock at both edges');
   assert.equal(mouth.x, 5);
-  assert(mouth.z > 9 && mouth.z < 9.1, 'mesh is behind the real south boundary, not centered on a floor tile');
+  assert(mouth.z > 9.2 && mouth.z < 9.4, 'mesh is recessed just into the carved nook, not at its far end');
   assert.equal(mouth.yaw, Math.PI);
   assert(mouth.height > 2.8, 'top follows the carved shell, including taller entrances');
-  for (const [side,x,z,yaw] of [['north',4.5,7.985,0],['east',5.015,8.5,-Math.PI/2],['west',3.985,8.5,Math.PI/2]]) {
+  for (const [side,x,z,yaw] of [['north',4.5,7.72,0],['east',5.28,8.5,-Math.PI/2],['west',3.72,8.5,Math.PI/2]]) {
     const one = mouthBounds(new Set(['4,8']), {exits:[{tiles:[[4,8]],side}]}, () => 1.5);
     assert(Math.abs(one.x-x)<1e-9 && Math.abs(one.z-z)<1e-9);
     assert.equal(one.yaw,yaw);
     assert(one.y > 1.5,'floor height is respected');
   }
+  // An indexed facet can cut across the nook without a single vertex near its plane.
+  const angled = mouthBounds(tiles,{exits:[{tiles:[[4,8],[5,8]]}],mesh:{
+    positions:[3.6,0,8,3.6,4,10.56,6.4,4,10.56,6.4,0,8],
+    indices:[0,1,2,0,2,3],wallHeightScale:2
+  }},()=>0);
+  assert(angled.x-angled.width/2 < 3.6 && angled.x+angled.width/2 > 6.4, 'the backing overlaps diagonal wall/roof facets beyond both tile edges');
+  assert(angled.y+angled.height/2 > 4, 'cross-section intersections honor the renderer wall height scale');
+  assert(angled.y-angled.height/2 < 0, 'the backing overlaps the floor');
+  const recarved=mouthBounds(tiles,{exits:[{tiles:[[4,8],[5,8]]}],floor:[[4,8],[5,8],[5,9]],mesh:{exteriorMouth:{tiles:[[4,8]],side:'south'}}},()=>0);
+  assert(recarved.x+recarved.width/2<=5+1e-9,'one-tile recarve does not spill into the adjacent floor');
+  assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]]}],floor:[[4,8],[4,9]],mesh:{exteriorMouth:{tiles:[],side:'south'}}},()=>0),null,'an interior-facing connector cannot become a daylight plane across a room');
   assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]],targetMap:'map_i_other_cave'}]},()=>0),null);
   assert.equal(mouthBounds(tiles,{exits:[{tiles:[[4,8]],requiresKeyItem:'secret'}]},()=>0),null);
   assert(!/CircleGeometry|new THREE\.PointLight/.test(caveSource),'old permanent floor glow and local light must be removed');

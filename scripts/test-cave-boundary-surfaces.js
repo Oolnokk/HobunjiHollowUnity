@@ -74,9 +74,20 @@ const assertDaylightMouth = map => {
   const exit = map.exits.find(record => !record.targetMap);
   const keys = new Set(exit.tiles.map(tile=>tile.join(',')));
   const mouth = CavernEntranceLight.__test.mouthBounds(keys,map,(c,r)=>map.floorSurfaceByTile[c+','+r]);
-  assert(mouth && mouth.z > map.exitRow+1 && mouth.z < map.exitRow+1.1,'mouth must back the generated south wall rather than sit on the floor');
+  assert(mouth && mouth.z > map.exitRow+1.2 && mouth.z < map.exitRow+1.4,'mouth must seal the throat of the generated south vestibule rather than sit on the floor');
   const x=map.exitCol+.5, y=(map.floorSurfaceByTile[map.exitCol+','+map.exitRow]||0)+1, startZ=map.exitRow+.5;
   assert(Math.abs(x-mouth.x)<mouth.width/2 && Math.abs(y-mouth.y)<mouth.height/2,'daylight mesh covers the actual walkable entrance at eye height');
+  // The pane perimeter extends into the rock around the entire transition footprint.
+  const carved=map.mesh.exteriorMouth;
+  assert(carved?.tiles.length && carved.rockReturns>0,'real sculpted recess has a sealed rock perimeter and an explicit aperture');
+  const minX=Math.min(...carved.tiles.map(tile=>tile[0])), maxX=Math.max(...carved.tiles.map(tile=>tile[0]))+1;
+  const left=mouth.x-mouth.width/2,right=mouth.x+mouth.width/2;
+  assert(left<=minX+1e-8 && right>=maxX-1e-8,'daylight pane spans the actual sculpted doorway');
+  for(const [c,r] of map.floor) if(r===map.exitRow+1) {
+    assert(right<=c+1e-8 || left>=c+1-1e-8,'the recessed pane must not cross adjacent playable floor');
+  }
+  assert.equal(map.mesh.indices.length-carved.shellIndexCount,carved.rockReturns*12,'all rock returns are in the existing shell batch with both windings');
+  assert(mouth.y-mouth.height/2<(map.floorSurfaceByTile[map.exitCol+','+map.exitRow]||0),'daylight pane embeds below the walkable floor');
   // Intersect the real carved shell with the straight eye-height ray toward the aperture.
   const P=map.mesh.positions,I=map.mesh.indices;
   for(let i=0;i<I.length;i+=3){
@@ -92,6 +103,28 @@ const assertDaylightMouth = map => {
 };
 assertDaylightMouth(caveMap);
 assertRoofed(caveMap,'ordinary cave');
+{
+  // Reproduce a nominal exit strip whose last tile opens into another room.
+  // The far side of the visual-only vestibule must be rock, not a second
+  // way to see behind the window from an adjacent playable tile.
+  const shell={positions:[0,-.1,1, 3,2.5,2, 0,2.5,2],indices:[0,1,2]};
+  const seal=CavernGenerator.__test.sealExteriorMouth;
+  assert.equal(seal(shell,undefined,[],[[0,0]]),shell,'absent entrance metadata preserves the existing exit-footprint fallback');
+  const noMouth=seal(shell,[],[],[[0,0]]);
+  assert.deepEqual(noMouth.exteriorMouth.tiles,[],'an explicit empty entrance must not invent a fallback aperture');
+  assert.equal(noMouth.positions,shell.positions,'an empty opening needs no new geometry');
+  const sealed=CavernGenerator.__test.sealExteriorMouth(shell,[[0,0],[1,0],[2,0]],[[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]],[[0,0],[1,0],[2,0],[2,1],[2,2]],'south',[1,0]);
+  assert.deepEqual(sealed.exteriorMouth.tiles,[[0,0],[1,0]],'outward walkable tile is not part of the visual opening');
+  assert.equal(sealed.exteriorMouth.rockReturns,6,'a 2x2 visual vestibule has eight perimeter edges, minus the two mouth edges');
+  assert.equal(shell.positions.length,9,'sealing must not mutate the cached shell');
+  assert.equal(shell.indices.length,3);
+  const pane=CavernEntranceLight.__test.mouthBounds(new Set(['0,0','1,0','2,0']),{exits:[{tiles:[[0,0],[1,0],[2,0]]}],floor:[[0,0],[1,0],[2,0],[2,1],[2,2]],mesh:sealed},()=>0);
+  assert(pane.x+pane.width/2<=2+1e-8,'no part of the pane crosses the neighboring room');
+  assert(pane.x-pane.width/2<0,'the opposite pane edge still embeds into rock');
+  // The return on the right runs across both non-walkable recess cells.
+  const newPositions=sealed.positions.slice(shell.positions.length);
+  for(const z of [1.5,2.5]) assert(newPositions.some((x,i)=>i%3===0 && Math.abs(x-1.988)<1e-8 && Math.abs(newPositions[i+2]-z)<.52),'rock return spans the shared boundary to neighboring floor');
+}
 assert(generated.rockCoveredFloorTiles <= generated.floor.length*.03,`walls land on tile edges, so few tiles need the rock-covered collision fallback (${generated.rockCoveredFloorTiles})`);
 CaveSiteSystem.__test.sitesByMapId.set(caveMap.id,{mapId:caveMap.id,signature:caveMap.id,zoneId:'test-zone',denId:'den_0',contents:'ruin_entrance',inhabitant:'bandit_hideout'});
 CaveSiteSystem.decorateCavernMapData(caveMap.id,caveMap);
@@ -100,7 +133,8 @@ assert.equal(caveMap.cavernCarvedHeightScale,2.5,'the clearance recarve sweeps t
 assert.equal(caveMap.mesh.wallHeightScale,undefined,'ruin height is carved, never stretched from the shorter shell');
 assert(Math.max(...caveMap.mesh.positions.filter((_,i)=>i%3===1)) > 6,'the ruin recarve reaches the full 2.5x height');
 assertRoofed(caveMap,'ruin cave');
-assertDaylightMouth(caveMap); // The existing clearance recarve must leave the same outward visibility.
+assertDaylightMouth(caveMap); // The clearance recarve must derive its aperture from the newly carved connector.
+assert.equal(caveMap.mesh.exteriorMouth.tiles.length,1,'clearance recarve has a one-tile sculpted connector, not the old wide transition');
 { // Tall at the ruin door, about 60% of that far from it.
   const door=caveMap.caveRuinEntrance, roofAt=(col,row)=>nearestAbove(caveMap.mesh,col+.5,row+.5,1).y;
   const byDistance=caveMap.floor.map(([col,row])=>({col,row,d:Math.hypot(col-door.col,row-door.row)}));
