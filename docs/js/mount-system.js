@@ -1287,13 +1287,22 @@
     return { yaw: Number.isFinite(yaw) ? yaw : mountAngle, pitch: deps.clamp(pitch, -Math.PI / 2, Math.PI / 2) };
   }
 
-  function vaultProgress(t) { return t * (2 - t); } // Same quick-launch/ease-out movement family as a weapon lunge.
+  const VAULT_END_SLOPE = MANUAL_VAULT_DURATION_S / VAULT_DRIFT_TIME_S; // Match the launch's final velocity to the free-fall forward carry.
+  function vaultProgress(t) { return t * (2 - t) - VAULT_END_SLOPE * t * (1 - t); } // Attack-like ease-out, with a continuous handoff into descent.
+
+  function vaultBurstWindReference(hop, from, to) {
+    if (!(to > from)) return 0;
+    const baseline = hop.takeoffSpeedPxS * hop.duration; // Minimum wind budget per unit of normalized launch time.
+    if (!(hop.distancePx > 0)) return baseline * (to - from);
+    const crossover = deps.clamp((2 - VAULT_END_SLOPE - baseline / hop.distancePx) / (2 * (1 - VAULT_END_SLOPE)), from, to);
+    return hop.distancePx * (vaultProgress(crossover) - vaultProgress(from)) + baseline * (to - crossover); // Exact integral of max(launch velocity, takeoff speed), independent of frame splits.
+  }
 
   function vaultFeetY(plan, t) {
     const rise = plan.endGroundY - plan.startGroundY; // Absolute height, not a terrain-relative cosmetic hop.
     // End the attack-speed burst in the air. A downhill aim spends only part of
     // the drop during launch; the remaining elevation is resolved by gravity.
-    return plan.startGroundY + rise * (rise < 0 ? 0.25 * t * t : vaultProgress(t)) + plan.arc * (1 - (1 - t) ** 3);
+    return plan.startGroundY + rise * (rise < 0 ? 0.25 * t * t * (3 - 2 * t) : t * (2 - t)) + plan.arc * (1 - (1 - t) ** 3); // Both vertical curves reach zero velocity at the gravity handoff.
   }
 
   function planManualVault(m) {
@@ -1337,7 +1346,7 @@
       }; // All launch geometry and speed are frozen once, like a committed attack lunge.
       const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2), Math.ceil((Math.abs(rise) + plan.arc * 4) / VAULT_STEP_TILES));
       let clear = true;
-      for (let k = 1; k < samples; k++) {
+      for (let k = 1; k <= samples; k++) {
         const q = k / samples, progress = vaultProgress(q);
         if (!vaultAirClear(m.x + dirX * travel * progress, m.y + dirY * travel * progress, vaultFeetY(plan, q))) {
           clear = false; break;
@@ -1409,9 +1418,13 @@
     const driftPx = hop.blocked ? 0 : hop.driftSpeedPxS * fallDt;
     const dx = hop.dirX * (burstPx + driftPx), dy = hop.dirY * (burstPx + driftPx);
     const windy = !hop.blocked && (!!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m));
+    const burstWindReference = windy ? vaultBurstWindReference(hop, oldT, t) : 0; // Budget the eased burst independently from descent.
+    const fallWindRate = windy ? Math.max(hop.takeoffSpeedPxS, hop.driftSpeedPxS) : 0;
+    const windReference = burstWindReference + fallWindRate * fallDt;
     const motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, {
-      reference: Math.max(hop.takeoffSpeedPxS * dt, Math.abs(burstPx + driftPx)), dt, airborne: true, voluntary: inputStrength > 0.01,
+      reference: windReference, dt, airborne: true, voluntary: inputStrength > 0.01,
     }) : null; // One shared rider/carrier wind sample per physics frame, including free descent.
+    if (motion) motion.mountAcceptedFraction = 1; // The touchdown or collision sweep shortens the actual airborne Footing charge.
     const windX = (motion?.x ?? dx) - dx, windY = (motion?.y ?? dy) - dy;
     const startX = m.x, startY = m.y;
     const startFallY = hop.falling ? hop.feetY : vaultFeetY(hop, 1);
@@ -1425,20 +1438,22 @@
       if (!(phaseDt > 0)) continue;
       const timeOffset = falling ? burstDt : 0;
       const span = t - oldT;
-      const horizontalBudget = (falling ? driftPx : 2 * hop.distancePx * span) + Math.hypot(windX, windY) * phaseDt / dt;
+      const phaseWindReference = falling ? fallWindRate * fallDt : burstWindReference;
+      const horizontalBudget = (falling ? driftPx : 2 * hop.distancePx * span) + Math.hypot(windX, windY) * (windReference > 0 ? phaseWindReference / windReference : 0);
       const verticalBudget = falling
         ? startFallSpeed * fallDt + 0.5 * VAULT_GRAVITY * fallDt * fallDt
         : (2 * Math.abs(hop.endGroundY - hop.startGroundY) + 3 * hop.arc) * span;
       const steps = Math.max(1, Math.ceil(horizontalBudget / (deps.TILE * VAULT_STEP_TILES)), Math.ceil(verticalBudget / VAULT_STEP_TILES));
       for (let i = 1; i <= steps; i++) {
         const fraction = i / steps, q = oldT + span * fraction;
-        const localTime = phaseDt * fraction, windFraction = (timeOffset + localTime) / dt;
+        const localTime = phaseDt * fraction;
+        const windFraction = windReference > 0 ? (falling ? burstWindReference + fallWindRate * localTime : vaultBurstWindReference(hop, oldT, q)) / windReference : 0; // Wind follows the same integrated velocity budget at every substep.
         const advance = falling ? burstPx + driftPx * fraction : hop.distancePx * (vaultProgress(q) - vaultProgress(oldT));
         const nextX = startX + hop.dirX * advance + windX * windFraction;
         const nextY = startY + hop.dirY * advance + windY * windFraction;
         const feetY = falling ? startFallY - startFallSpeed * localTime - 0.5 * VAULT_GRAVITY * localTime * localTime : vaultFeetY(hop, q);
         const ground = falling ? vaultGroundAt(nextX, nextY, Math.max(hop.feetY, feetY) + VAULT_LAND_TOLERANCE) : null;
-        if (Number.isFinite(ground) && feetY <= ground && vaultAirClear(nextX, nextY, ground)) {
+        if (Number.isFinite(ground) && ground <= hop.feetY + 1e-8 && feetY <= ground && vaultAirClear(nextX, nextY, ground)) {
           // Interpolate the contact within the swept sample on continuous support;
           // retain the sampled point at a support edge rather than landing in air.
           const contact = deps.clamp((hop.feetY - ground) / Math.max(1e-8, hop.feetY - feetY), 0, 1);
@@ -1446,14 +1461,17 @@
           const contactGround = vaultGroundAt(cx, cy, ground + VAULT_LAND_TOLERANCE);
           const onSameFloor = Number.isFinite(contactGround) && Math.abs(contactGround - ground) < 1e-6 && vaultAirClear(cx, cy, ground);
           m.x = onSameFloor ? cx : nextX; m.y = onSameFloor ? cy : nextY;
-          hop.fallElapsed += onSameFloor ? localTime - (1 - contact) * phaseDt / steps : localTime;
+          const contactTime = onSameFloor ? localTime - (1 - contact) * phaseDt / steps : localTime;
+          hop.fallElapsed += contactTime;
+          if (motion) motion.mountAcceptedFraction = (timeOffset + contactTime) / dt;
           finishManualVault(m, hop, ground);
           return motion;
         }
-        if (!vaultAirClear(nextX, nextY, feetY)) {
+        if ((falling && (!Number.isFinite(ground) || ground > hop.feetY + 1e-8)) || !vaultAirClear(nextX, nextY, feetY)) {
           // Stop forward carry against newly introduced or descent-side geometry.
           // Only a repeated purely vertical obstruction uses the old safe-footing fallback.
           const alreadyBlocked = hop.blocked;
+          if (motion) motion.mountAcceptedFraction = (timeOffset + phaseDt * (i - 1) / steps) / dt;
           hop.blocked = true; mountCurrentSpeedPxS = 0;
           hop.falling = true; hop.elapsed = hop.duration;
           if (alreadyBlocked) {
@@ -1486,6 +1504,12 @@
     } else if (hop.falling && !Number.isFinite(safeGround)) {
       m.x = hop.safeX; m.y = hop.safeY;
       hop.blocked = true; mountCurrentSpeedPxS = 0;
+      // A wind-displaced burst may end over an unsupported tile. Its previous
+      // safe floor must never leave the carrier embedded or below the support.
+      if (hop.feetY <= hop.safeGroundY || !vaultAirClear(m.x, m.y, hop.feetY)) {
+        finishManualVault(m, hop, hop.safeGroundY);
+        return motion;
+      }
     }
     if (ridingDebug.lastVault) {
       ridingDebug.lastVault.phase = hop.falling ? 'fall' : 'burst';
@@ -1713,7 +1737,7 @@
     updateMountVaultPose(m, dt, flight || m._mountHop, movedDx, movedDy, fromY);
     deps.player.x = m.x; deps.player.y = m.y;
     deps.player.vx = 0; deps.player.vy = 0;
-    if (motion) rs.commitMountedMovement?.(deps.player, m, motion, Math.min(1, movedPx / Math.max(1e-8, Math.hypot(motion.x, motion.y))));
+    if (motion) rs.commitMountedMovement?.(deps.player, m, motion, motion.mountAcceptedFraction ?? Math.min(1, movedPx / Math.max(1e-8, Math.hypot(motion.x, motion.y))));
     if (releaseProneMountedPair(m)) return;
     const airborne = airborneTravel || !!m._mountHop || (m._banditLungeHopCurrent || 0) > 0; // Ground gait/footstep contacts must pause while the mount is visibly airborne.
     updateMountLocomotion(m, dt, !airborne && (windy ? movedPx / Math.max(.001, dt) : mountCurrentSpeedPxS) > 5 && movedPx > 0, airborne ? 0 : movedPx);
