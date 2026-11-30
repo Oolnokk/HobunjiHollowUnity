@@ -192,10 +192,11 @@
       lastDebug.skippedShoulderPets++;
       return false;
     }
-    if (area === 'town' && actor === window.Mounts?.rideEntity && actor._mountedTownSurfaceActive === true) {
-      // Mounts now sample the same absolute bridge/porch height as the player's
-      // physical feet. Lifting the carrier again here (after rider pinning)
-      // would both double-raise it and visibly detach its rider.
+    if ((area === 'town' && actor === window.Mounts?.rideEntity && actor._mountedTownSurfaceActive === true)
+        || (actor === window.Mounts?.rideEntity && actor._mountHop?.manual === true)) {
+      // The town support sampler and manual vaults already provide absolute feet Y.
+      // A late terrain/support offset would raise both above the actual collision path
+      // and potentially detach the rider when passing over another surface.
       lastDebug.skippedMountedPhysicalGround++;
       return false;
     }

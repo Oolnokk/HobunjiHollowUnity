@@ -439,7 +439,8 @@
         const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65,kanthicPuzzleBrazier:true}); // Shared campfire emitter palette, lifetime and rise speed.
         if(visual)flameVisuals.push(visual); // The cave's existing lifecycle ticks and disposes each torch's authored particles.
         bracket.userData.puzzleCaveSconce=true;
-        rec.sconces.push({index,x:px,z:pz,bracket,flame,lit:false}); // The real stone cup is the shared melee/projectile contact surface.
+        flame.userData.torchIgnitionBounds=[-.32,-.28,-.32,.32,.52,.32]; // Visibility gates this fixed flame-height contact, even after save restoration; no helper mesh.
+        rec.sconces.push({index,x:px,z:pz,bracket,flame,lit:false}); // The stone cup remains the incoming melee/projectile receiver.
       }
       lightCaveSconce=sconce=>{
         if(rec.disposed||rec.solved||!isActive()||sconce.lit)return false;

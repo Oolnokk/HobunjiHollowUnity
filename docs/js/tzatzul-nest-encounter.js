@@ -33,6 +33,8 @@
       row: finite(plan.arenaCenter?.row, 13) + 2, w: 2, h: 2,
       itemKey: 'tzatzulEgg', liveBirth: false, remaining: stateFor(mapId).eggs,
       floorY: finite(mapData.floorSurfaceY) };
+    // The shared collector calls this only after the inventory + clutch write succeeds.
+    nest.onEggCollected = collected => { stateFor(mapId).eggs = collected.remaining; };
     deps.denNests.set(mapId, nest);
     window.DenNestSystem?.ensureCavernNestFurniture?.(nest, scene, deps.buildFurnitureVisual);
     return nest;
@@ -151,6 +153,23 @@
       }
     }
     return { version: 1, nests: [...saved].map(([mapId, state]) => ({ mapId, ...state })) };
+  }
+  // Stage the authored encounter's existing member save inside the caller's atomic bag transaction.
+  // This never decrements a live clutch or writes storage; the shared collector owns publication.
+  function stageEggCollection(member, mapId, itemKey, remaining) {
+    if (!window.TzatzulNestInterior?.isNestMap?.(mapId) || !member ||
+        itemKey !== 'tzatzulEgg' || !Number.isSafeInteger(remaining) || remaining < 0 || remaining >= 3) return false;
+    const nest = deps?.denNests?.get(mapId); // The active physical clutch must back the requested pickup.
+    if (!saved.has(mapId) || nest?.itemKey !== itemKey || nest.remaining !== remaining + 1) return false;
+    const prior = member.tzatzulNestState; // Preserve other authored nests and reject stale saved counts.
+    if (prior != null && (prior.version !== 1 || !Array.isArray(prior.nests))) return false;
+    const previous = prior?.nests?.find(entry => entry?.mapId === mapId);
+    if (previous && previous.eggs !== remaining + 1) return false;
+    const current = serialize().nests.find(entry => entry.mapId === mapId); // Capture current mother/add/victim flags without decrementing the live nest.
+    if (!current) return false;
+    const entries = (prior?.nests || []).filter(entry => entry?.mapId !== mapId); // Existing unrelated nests stay intact.
+    member.tzatzulNestState = { version: 1, nests: [...entries, { ...current, eggs: remaining }] };
+    return true;
   }
   function restore(data) {
     saved.clear();
@@ -375,6 +394,6 @@
       complete:room.completed, lastEvent:room.lastEvent,
     })) };
   }
-  window.TzatzulNestEncounter=Object.freeze({init,update,owns,ensure,resolveTerrainImpact,clearAirPath,recordOrbitDive,debugSnapshot,buildNest,storeVictim,serialize,restore,
+  window.TzatzulNestEncounter=Object.freeze({init,update,owns,ensure,resolveTerrainImpact,clearAirPath,recordOrbitDive,debugSnapshot,buildNest,storeVictim,serialize,restore,stageEggCollection,
     __test:Object.freeze({nearestObstacle,impactDamage})});
 })();

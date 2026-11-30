@@ -27,6 +27,7 @@
     loads: 0,
     lastItemKey: null,
     lastAction: null,
+    lastNestOwner: null, // Reports the persistence route selected by the latest nest acquisition.
     errors: [],
   }; // Used by mobile-safe diagnostics when console access is unavailable.
 
@@ -202,8 +203,15 @@
       ? member.nonGearInventory : {};
     const nextCount = liveCount + 1; // The cave clutch comparison below guards against collecting the same baby twice.
     member.nonGearInventory[itemKey] = nextCount; // Commit the exact live bag count in the SAME metadata write as its genes.
-    const isCavern = typeof areaId === 'string' && areaId.startsWith('map_i_den_'); // Cave clutch records live on the world rather than on the character.
-    if (isCavern) {
+    const isCavern = typeof areaId === 'string' && areaId.startsWith('map_i_den_'); // Ordinary cave clutch records live on the world.
+    const isTzatzulNest = window.TzatzulNestInterior?.isNestMap?.(areaId) === true; // Authored nests have an independent member-scoped persistence owner.
+    debug.lastNestOwner = isTzatzulNest ? 'tzatzul-encounter' : isCavern ? 'den-turnover' : 'other';
+    if (isTzatzulNest) {
+      if (copy || liveBirth || window.TzatzulNestEncounter?.stageEggCollection?.(member, areaId, itemKey, remaining) !== true) {
+        debug.errors.push('nest-acquire: Tzatzul clutch transaction rejected for ' + areaId);
+        return false;
+      }
+    } else if (isCavern) {
       const record = world.denTurnover?.records?.find(entry => entry?.cavernMapId === areaId); // Existing cave identity is required to prevent a collected baby respawning after reload.
       if (!record) {
         debug.errors.push('nest-acquire: saved cave turnover record missing for ' + areaId);
