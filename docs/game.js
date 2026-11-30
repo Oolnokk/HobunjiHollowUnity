@@ -13603,7 +13603,7 @@
       // (the walker's only LOD gate before this) left every NPC on the far
       // side of a large area paying full gait/wander cost for no reason.
       const NPC_LOD_NEAR_TILES = 24; // Nearer wake boundary so a walker doesn't flicker in and out of the cheap tier at one exact distance.
-      // Opt-in coarse ticking of off-area walkers now lives in js/offarea-npc-tick.js (window.OffAreaNpcTick).
+      // Logical off-map schedule resolution and the legacy coarse experiment live in js/offarea-npc-tick.js.
       // On-screen bodies for non-local players (guests, the dev dummy) now live in js/remote-player-avatar.js: the same makeNpcWalker rig the cutscene player stand-in uses, mirrored from the player's simulation entity.
       window.RemotePlayerAvatar.init({
         TILE, makeNpcWalker, despawnWalker: despawnNpcVisitor, npcSurfaceY,
@@ -13611,11 +13611,44 @@
         getActiveScene: () => window.GridTileAccessors.getActiveScene(),
         getLocalProfile: () => window.EquipmentPanel?.applyGearClothingToPlayerData?.(_playerData || window.__hobunjiPlayerProfile) || null,
       });
-      window.OffAreaNpcTick.init({ getCurrentArea: () => currentArea, isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive });
+      window.OffAreaNpcTick.init({
+        getCurrentArea: () => currentArea,
+        isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive,
+        resolveLogicalTarget: rec => window.NpcScheduling.resolveNpcScheduleTarget(rec, { logical: true }),
+        relocateLogical: (w, target, landing) => {
+          const area = normalizeNpcArea(target.area); // Unseen source actors use logical targets; visible arrivals use the real entry tile.
+          if (!w.root?.position || !Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
+          w._exitSpot = null; w._entrySpot = null; w._exitToArea = null;
+          if (w.area !== area) w.transferToArea(area, landing);
+          if (w.area !== area) return false;
+          const tile = window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
+          w.resetRouteState?.();
+          if (w._bedLieActive) {
+            window.BedLiePose?.releaseNpc?.(w);
+            w._npcCharacterRigRoot?.position?.set?.(0,0,0);
+            w._npcCharacterRigRoot?.quaternion?.identity?.();
+            w._bedLieActive = false;
+          }
+          w._bedLieSurface = null;
+          w._seatedStationKey = null;
+          w.root.position.set(tile.c + .5, npcSurfaceY(area,tile.c,tile.r), tile.r + .5);
+          w._legsPrevX = w.root.position.x; w._legsPrevZ = w.root.position.z; w._moveSpeedTiles = 0;
+          w.currentScheduleTarget = target;
+          window.FurnitureTableSystem?.setSeatTarget(w.rec.id,target);
+          return true;
+        },
+      });
       const NPC_OFF_AREA_LEGS_INTERVAL_S = 0.5; // Off-area walkers' procedural legs only settle their resting pose at this cadence.
       const NPC_LOD_FAR_TILES = 28;
 
       function npcSeatTransformForTarget(target) {
+        if (target?.pose === 'sit' && (target.floorSeat || (!target.furnitureKey && !target.furnitureId))) {
+          if (!window.NpcPathfinding.isNpcTileWalkable(target.area,target.c,target.r)) return null;
+          const floorY = npcSurfaceY(target.area,target.c,target.r); // Ground-wide virtual seat feeds the same humanoid hip and leg solver as chairs.
+          return {x:target.c+.5,z:target.r+.5,y:0,worldY:floorY,
+            facingRad:Math.PI/2-THREE.MathUtils.degToRad(target.rotY||0),
+            normalDeg:{x:0,z:0},footprintHalfDepth:1000,anchorZ:0};
+        }
         if (target?.pose !== 'sit' || !target.furnitureKey) return null;
         const def = DECORATIVE_FURNITURE_DEFS[target.furnitureKey];
         if (!def?.sit) return null;
@@ -14645,13 +14678,18 @@
             if (w.combatTutorialSuspended) { w.root.visible = false; continue; } // Oddclaw's combat rig temporarily owns his presence.
             if (window.FestivalWheelDanceRuntime?.isPartner?.(w)) continue; // Paired dance owns this avatar's visual transform and temporarily suspends only its walker AI.
             if (w._npcUpdateError?.retryAt > npcUpdateNowMs) continue;
-            const walkerDt = window.OffAreaNpcTick.step(w, dt); // Off-area walkers get a coarse, accumulated dt (opt-in); null skips this frame.
-            if (walkerDt === null) continue;
             try {
+              if (window.OffAreaNpcTick.logicalStep(w)) {
+                if (w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
+                continue; // Unseen ordinary residents resolve a location, never simulate locomotion or procedural pose every frame.
+              }
+              const walkerDt = window.OffAreaNpcTick.step(w, dt); // Exceptional actors retain the existing simulation path.
+              if (walkerDt === null) continue;
               const oldHeadX = w.root?.position?.x, oldHeadZ = w.root?.position?.z; // Real travel this frame drives the head target, not a stale requested speed.
               const oldHeadArea = w.area; // Area transfers must never be mistaken for extreme one-frame movement.
               w.update(walkerDt);
               if (npcWalkers[i] === w) {
+                if (w.currentScheduleTarget?.weekendClique || w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
                 if (!w._familyBabyFollowing) window.BedLiePose?.syncNpc?.(w, w.currentScheduleTarget, walkerDt, w._bedLieSurface); // Humanoid NPCs use real schedule-driven lie/stand poses.
                 npcMovementHeadLookOptions.currentArea = currentArea;
                 npcMovementHeadLookOptions.hasScriptedGaze = cutscenePreviewActive

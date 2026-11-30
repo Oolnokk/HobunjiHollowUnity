@@ -206,6 +206,7 @@
       c, r,
       rotY: Number.isFinite(station.rotY) ? station.rotY : 0,
       pose: station.pose || 'stand',
+      floorSeat: station.floorSeat === true, // Authored ground seats use the existing seated pose without a furniture instance.
       furnitureKey: (deps.decorativeFurnitureDefs?.[station.furnitureKey] ? station.furnitureKey : '')
         || deps.getDecorativeFurnitureKeyByItemKey?.(station.furnitureKey)
         || station.furnitureKey
@@ -710,7 +711,7 @@
       plannerSource: 'tothal-blizzard', tothalBlizzardShelter: true };
   }
 
-  function resolveNpcScheduleTarget(rec) {
+  function resolveNpcScheduleTarget(rec, options = {}) {
     const overrideTarget = resolveTargetOverride(rec);
     if (overrideTarget) {
       // Preserve main's normal override precedence outside the Tothal event.
@@ -738,7 +739,7 @@
       ? resolveLegacyNpcScheduleTarget(rec)
       : window.NpcActivityPlanner.resolveNpcTarget(rec, {
           legacyResolve: resolveLegacyNpcScheduleTarget,
-          hasExistingWalker: hasExistingNpcWalker(rec),
+          hasExistingWalker: !options.logical && hasExistingNpcWalker(rec), // Unobserved residents use authored destinations without live reactive free-time decisions.
         }) || null; // Used to preserve the NPC's intended schedule location as the anchor for choosing the nearest flood shelter.
     return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, normalTarget));
   }
