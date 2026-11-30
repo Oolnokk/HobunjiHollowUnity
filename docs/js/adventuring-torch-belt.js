@@ -7,6 +7,7 @@
   const SAMPLE_INTERVAL_MS = 100; // Resample the posterior rig at 10 Hz; avoid repeated profile lookup on each frame.
   let root = null; // One stowed attachment root, kept alive across drawing/stowing transitions.
   let jugArt = null; // Reuses the held jug texture and shared posterior attachment; never allocates per frame.
+  let jugMount = null; // Cancels torch-only authored belt scaling before the jar's own rotation.
   let art = null; // The reusable authored PNG owned by HobunjiBeltStowTorchDisplay.
   let fire = null; // Independent HobunjiStowedTorchFire adapter for PNG loading, tinting, motes and their lifetime.
   let lastSampleAt = -Infinity; // Throttles posterior profile lookup while preserving the live character height.
@@ -56,6 +57,13 @@
     if (rigged?.parent && belongsToBody(rigged, avatar)) return rigged;
     return avatar; // Rigid portraits already follow their group: no per-frame mesh traversal or stale plane cache.
   }
+  function syncJugMountScale() {
+    if (!jugMount) return;
+    // Keep the belt position and rotation, but not the torch author's size multiplier.
+    // Inverse scale belongs before the jar rotation, including for nonuniform profiles.
+    jugMount.scale.set(1 / root.scale.x, 1 / root.scale.y, 1 / root.scale.z);
+  }
+
   function positionAtPosterior(body, timestamp, target) {
     if (timestamp - lastSampleAt < SAMPLE_INTERVAL_MS && root.parent === target) return;
     lastSampleAt = timestamp;
@@ -83,6 +91,7 @@
     if (root.parent !== body) body.add(root); // First express the stowed torch in the anatomical player's body space.
     root.matrixAutoUpdate = true; // A previous portrait mount may have used an exact affine matrix rather than local TRS.
     rig?.placeRoot?.(root, pose);
+    syncJugMountScale(); // Runs only when the authored pose or parent changes.
     placement = configured ? 'authored beltStow override' : 'anatomical posterior, behind portrait';
     portraitMount = null;
     if (target && target !== body && typeof target.matrixWorld?.copy === 'function' && global.THREE?.Matrix4
@@ -131,8 +140,11 @@
         const material=global.HobunjiSpritePngSurface.makeMaterial(THREE,texture,'stowed-jug',{side:THREE.DoubleSide,depthWrite:false});
         jugArt=new THREE.Mesh(new THREE.PlaneGeometry(width,height),material);
         jugArt.name='stowed_jug_png';jugArt.userData.noOutline=true;jugArt.raycast=()=>{};jugArt.renderOrder=2.16;
-        jugArt.position.set(.22,.12,.025);jugArt.rotation.z=Math.PI/4; // Offset on the opposite belt side and cancel the default torch tilt.
-        root.add(jugArt);
+        jugMount=new THREE.Group();
+        jugMount.position.set(.22,.12,.025); // Keep the existing opposite-side belt attachment offset.
+        jugArt.rotation.z=Math.PI/4; // Cancel the default torch tilt independently of the torch's scale.
+        jugMount.add(jugArt);root.add(jugMount);
+        syncJugMountScale(); // A late-loaded jar may appear after the authored rig has already been applied.
       }
     }
     if(jugArt)jugArt.visible=jugStowed;
