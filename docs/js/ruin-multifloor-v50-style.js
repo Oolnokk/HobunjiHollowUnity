@@ -59,6 +59,7 @@
       const flameAnchor=new THREE.Group(); // Every large sconce reuses the player's authentic fire emitter at a reduced particle rate.
       flameAnchor.name='kanthic-sconce-fire';flameAnchor.position.set(0,.08,.69);group.add(flameAnchor);
       flameAnchor.userData.torchIgnitionBounds=[-.32,-.08,-.32,.32,.70,.32]; // Real wall flame, not rune glow or distant darkness mask.
+      flameAnchor.userData.torchIgnitionCoverParent=true; // Its own bracket can be contacted; unrelated masonry still blocks.
       const effect=root.PersistentGroundFire?.attachCampfireFlame?.(flameAnchor,{scale:1.15,rateScale:.24});
       if(effect)flames.push(effect);
       else addMesh(flameAnchor,'sconce-flame-fallback',flameGeo,fire,0,.21,0); // Authoring previews without the particle module still show a flame.

@@ -143,6 +143,9 @@ Promise.resolve().then(()=>{
   assert(fire.touchesIgnitionSource(area,checkTile),'Shattercask ground fire has fixed flame bounds independent of particle meshes');
   assert(!fire.touchesIgnitionSource('other_area',()=>true),'ground ignition cannot cross areas');
   assert(!fire.touchesIgnitionSource(area,()=>false),'a rejected melee contact never lights the torch');
+  assert(fire.extinguishTile({area,x:5,z:7,y:0}),'water extinguishes the selected burning tile');
+  assert(!fire.touchesIgnitionSource(area,checkTile),'a doused tile immediately ceases to be an ignition source');
+  assert(fire.touchesIgnitionSource(area,()=>true),'other still-burning tiles remain sources');
   fire.update(.016);
   assert.equal(fire.debugSnapshot().campfireTemplateReady,true,'mobile diagnostics identify the ready authored flame source');
   fire.clear();

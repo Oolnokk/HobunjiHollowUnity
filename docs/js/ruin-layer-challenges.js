@@ -439,14 +439,8 @@
         const visual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flame,{scale:.8,rateScale:.65,kanthicPuzzleBrazier:true}); // Shared campfire emitter palette, lifetime and rise speed.
         if(visual)flameVisuals.push(visual); // The cave's existing lifecycle ticks and disposes each torch's authored particles.
         bracket.userData.puzzleCaveSconce=true;
-        const contactMaterial=basic(0xffffff); // Owned, invisible gameplay-only contact volume, not a new flame renderer.
-        contactMaterial.visible=false;
-        const ignitionContact=body('stone-sconce-ignition-'+id+'-'+index,
-          new THREE.BoxGeometry(.64,.80,.64),contactMaterial,0,.12,0);
-        flame.add(ignitionContact); // The existing flame visibility gates ignition, including solved caves restored from a save.
-        ignitionContact.userData.fireHazard=true;
-        ignitionContact.raycast=()=>{}; // The invisible ignition helper must not steal targeting or cover rays.
-        rec.sconces.push({index,x:px,z:pz,bracket,flame,ignitionContact,lit:false}); // The stone cup remains the incoming melee/projectile receiver.
+        flame.userData.torchIgnitionBounds=[-.32,-.28,-.32,.32,.52,.32]; // Visibility gates this fixed flame-height contact, even after save restoration; no helper mesh.
+        rec.sconces.push({index,x:px,z:pz,bracket,flame,lit:false}); // The stone cup remains the incoming melee/projectile receiver.
       }
       lightCaveSconce=sconce=>{
         if(rec.disposed||rec.solved||!isActive()||sconce.lit)return false;

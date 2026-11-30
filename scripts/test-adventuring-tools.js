@@ -58,7 +58,10 @@ const world = {
       return object.inCone && (!options.acceptPoint || options.acceptPoint({}, {}));
     },
   },
-  NearbyVolumeCollision: { segmentHit: () => covered ? { t: .25, object: {} } : null },
+  NearbyVolumeCollision: {
+    segmentHit: () => { throw Error('projectile cover wrapper is not a sight query'); },
+    segmentSightHit: () => covered ? { t: .25, object: {} } : null,
+  },
   WeatherFX: { isRaining: () => raining },
   DungeonFire: { contactMelee() { fireContacts++; } },
   BanditCamps: { igniteTorchMelee() { if (area === 'farm') tentContacts++; } },
@@ -219,9 +222,9 @@ assert.equal(torch.canThrow(), false);
 
 // Reusable cave flames must use the same contact gate as existing fire furniture.
 heldMode='tool'; area='cave'; scene.children.length=0;
-const flame={name:'cave flame',parent:scene,visible:false,children:[]}; // Simulate the composer-owned lit/hidden flame.
-const wick={name:'stone-sconce-ignition',parent:flame,userData:{fireHazard:true},inCone:true}; // Fixed source bound, not particles.
-flame.children.push(wick); scene.children.push(flame);
+const flame={name:'sconce-flame-cave',parent:scene,visible:false,children:[],inCone:true,
+  userData:{torchIgnitionBounds:[-.32,-.28,-.32,.32,.52,.32]}}; // Matches the composer-owned lit/hidden flame, without a helper mesh.
+flame.matrixWorld={object:flame}; scene.children.push(flame);
 torch.init(deps);
 torch.swingAtAim(cone);
 assert.equal(torch.isLit(),false,'an unlit sconce cannot light the torch');
@@ -232,7 +235,7 @@ assert.equal(torch.isLit(),false,'cover still blocks a lit sconce');
 covered=false;
 torch.swingAtAim(cone);
 assert.equal(torch.isLit(),true,'a visible sconce flame lights the held torch');
-assert.equal(torch.debug.lastStrike.source,'stone-sconce-ignition');
+assert.equal(torch.debug.lastStrike.source,'sconce-flame-cave');
 torch.init(deps);
 scene.children.length=0;
 const tileAnchor={parent:scene,inCone:true}; // Ground contact supplies its own fixed world box.
@@ -283,6 +286,18 @@ raining=true;torch.swingAtAim(cone);
 assert.equal(torch.isLit(),false,'rain-suppressed festival candles are not sources');
 raining=false;torch.swingAtAim(cone);
 assert.equal(torch.isLit(),true,'dry candle cluster supplies flame at authored wick height');
+// Ordinary animals are forwarded to the existing burning-body source authority, not simulated by the torch.
+torch.init(deps);scene.children.length=0;
+const animal={name:'burning livestock',avatarRef:{group:{parent:scene,inCone:true}}};
+world.Combat.deps.animalObjects=new Set([animal]);
+world.BurningEntityHazards={findTorchSource(matches,registry){
+  assert.equal(registry.animalObjects,world.Combat.deps.animalObjects);
+  return matches(animal.avatarRef.group)?animal:null;
+}};
+torch.swingAtAim(cone);
+assert.equal(torch.isLit(),true,'ordinary burning animals are eligible sources');
+assert.equal(torch.debug.lastStrike.source,'burning burning livestock');
+delete world.BurningEntityHazards;
 
 
 const game = read('docs/game.js');

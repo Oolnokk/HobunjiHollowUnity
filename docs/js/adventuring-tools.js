@@ -107,7 +107,7 @@
       if (box.isEmpty()) return null;
       const acceptPoint = (origin, point) => {
         // Sight-mode cover is available even outside combat. Hitting the fixture's own surface counts.
-        const cover = window.NearbyVolumeCollision?.segmentHit?.(origin, point, 0, true);
+        const cover = window.NearbyVolumeCollision?.segmentSightHit?.(origin, point, 0); // Projectile puzzle wrappers do not preserve the fourth sight-mode argument.
         if (cover && cover.t < 1 - 1e-6) {
           let node = cover.object;
           while (node && node !== coverRoot) node = node.parent;
