@@ -946,6 +946,20 @@ input.x = 0; input.y = 0;
   assert(win.Mounts.ridingDebug.lastVault.descentSeconds > 0, 'blocked launch still resolves through gravity rather than teleporting');
   assert.equal(player.x,mount.x);
   assert.equal(player.physicalFeetY,0);
+  // A ceiling appearing after takeoff should stop upward motion, not snap to the floor.
+  mount.x = player.x = launchX; mount.y = player.y = launchY;
+  let ceiling = Infinity;
+  win.PlayerJump = {groundSupportYAt: () => 0, canOccupyAir: (_x,_z,y) => y <= ceiling};
+  assert(win.Mounts.jumpMount());
+  win.Mounts.updateMountedMovement(0.08);
+  ceiling = player.physicalFeetY + 0.01;
+  win.Mounts.updateMountedMovement(1/60);
+  const beforeCeilingDrop = player.physicalFeetY;
+  win.Mounts.updateMountedMovement(1/60);
+  assert(win.Mounts.ridingDebug.jumping && player.physicalFeetY > beforeCeilingDrop - 0.03, 'ceiling collision falls naturally, without snapping to floor');
+  for(let i=0;i<120 && win.Mounts.ridingDebug.jumping;i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.jumping,false);
+  assert.equal(player.physicalFeetY,0);
   win.PlayerJump = terrain;
   // Check the long neutral coast at several update rates in an open corridor.
   function neutralCoast(fps) {
