@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
+const w={Combat:{},CombatProgression:{getTree:()=>[[{afflictions:{bleed:.2}}],[{stat:{damageMul:.1}},{stat:{rangeMul:.12}}],[{afflictions:{bleed:.1}}],[{afflictions:{bleed:.1}}],[{},{},{stat:{damageMul:.15}}]]}};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/npc-combat-profiles.js','utf8'),{window:w});
+const api=w.NpcCombatProfiles, tools={hatchet:{slots:['weapon'],dmgType:'sharp'},fishingspear:{slots:['weapon'],dmgType:'sharp'}};
+const p=api.resolve({id:'oddclaw_unumanuk'},tools);
+assert.equal(p.weaponMastery,3);assert.equal(p.loadout.tap1,'swingCombo');assert.equal(p.effects.swingCombo.stats.rangeMul,.12);
+assert.equal(api.scale({npcCombatMasteryEffects:p.effects},'swingCombo','rangeMul'),1.12);
+assert.equal(api.resolve({id:'civilian'},tools),null);
+assert.throws(()=>api.resolve({id:'oddclaw_unumanuk',combatProfile:{enabled:true,weaponKey:'hatchet',weaponMastery:9}},tools));
+(async()=>{let removed=0;api.init({getArea:()=> 'town',spawnTarget:async(_,id)=>({npcId:id}),removeTarget:()=>removed++});const a=await api.spawn('oddclaw_unumanuk',{area:'town',c:1,r:2});assert(a);assert.equal(await api.spawn(a.npcId,{area:'town',c:1,r:2}),null);assert(api.activate(a));assert(a.combatTutorialHostile);assert(api.release(a));assert.equal(removed,1);assert.equal(api.diagnostics().active.length,0);console.log('NPC combat profile tests passed');})().catch(e=>{console.error(e);process.exitCode=1;});
