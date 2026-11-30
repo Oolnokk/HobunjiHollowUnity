@@ -120,14 +120,18 @@ for (const dayName of weekdayNames) {
   assert.equal(config.weekdayGreetings[dayName].length, 3);
   assert(config.weekdayGreetings[dayName].every(line => line.includes(dayName)), dayName + ': each remark teaches its own weekday');
 }
+const calendarWindow = {}; // Actual calendar classifier, not a duplicate formula.
+vm.runInNewContext(read('docs/js/calendar-system.js'), { window: calendarWindow, THREE: { Color: class { setHSL() { return this; } } } });
+const weekdayForDay = calendarWindow.CalendarSystem.weekdayNameForDay;
+assert.deepEqual(weekdayNames, weekdayNames.map((_, i) => weekdayForDay(i + 1)));
 const weekdayWindow = {}; // Isolated production selection and template helpers with real authored config.
-const weekdayRuntime = runtime.replace('window.AmbientDialogue = api;', 'window.testWeekday = { state, weekdayGreetingFor, templateLine, mergeSettings }; window.AmbientDialogue = api;');
-vm.runInNewContext(weekdayRuntime, { window: weekdayWindow });
+const weekdayRuntime = runtime.replace('window.AmbientDialogue = api;', 'window.testWeekday = { state, weekdayGreetingFor, templateLine, mergeSettings, tryGreeting, setShow: fn => { show = fn; } }; window.AmbientDialogue = api;');
+vm.runInNewContext(weekdayRuntime, { window: weekdayWindow, localStorage: { setItem() {}, getItem() { return null; } } });
 const weekdayHelpers = weekdayWindow.testWeekday;
 weekdayHelpers.state.settings = weekdayHelpers.mergeSettings(config);
-weekdayHelpers.state.deps = { getWeekDay: day => weekdayNames[(day - 1) % weekdayNames.length] };
-for (let day = 1; day <= 14; day++) {
-  const expected = config.weekdayGreetings[weekdayNames[(day - 1) % 7]];
+weekdayHelpers.state.deps = { getWeekDay: weekdayForDay };
+for (const day of [...Array.from({ length: 14 }, (_, i) => i + 1), 28, 29, 335, 336, 337, 338]) {
+  const expected = config.weekdayGreetings[weekdayForDay(day)];
   let selected = 0; // Count selected ordinary greetings to ensure the pool is occasional, not universal.
   const variants = new Set();
   for (let i = 0; i < 100; i++) {
@@ -140,12 +144,17 @@ for (let day = 1; day <= 14; day++) {
     selected++;
     variants.add(line);
     assert(expected.includes(line), 'only the current weekday can be selected');
-    assert.equal(weekdayHelpers.templateLine('', walker.rec.id, 'player', day, { walker, weekdayLine: line, omitTargetName: true }), line);
+    const selection = {}; // Source metadata follows rendered text.
+    assert.equal(weekdayHelpers.templateLine('', walker.rec.id, 'player', day, { walker, weekdayLine: line, omitTargetName: true, selection }), line);
+    assert.equal(selection.weekday, true);
+    assert.equal(weekdayHelpers.templateLine('Player', walker.rec.id, 'player', day, { walker, weekdayLine: 'Happy {weekDay}, {targetName}!', selection }), 'Happy ' + weekdayForDay(day) + ', Player!');
+    assert.equal(selection.weekday, true);
     weekdayWindow.RomanceSystem = { spouseDialogueFor: () => ({ greetings: ['Spouse greeting'] }) };
     assert.equal(weekdayHelpers.weekdayGreetingFor(walker, 'player', day), null, 'authored spouse greetings retain priority');
     delete weekdayWindow.RomanceSystem;
     weekdayWindow.DialogueContent = { contextGreeting: () => 'Context greeting' };
-    assert.equal(weekdayHelpers.templateLine('', walker.rec.id, 'player', day, { walker, weekdayLine: line }), 'Context greeting');
+    assert.equal(weekdayHelpers.templateLine('', walker.rec.id, 'player', day, { walker, weekdayLine: line, selection }), 'Context greeting');
+    assert.equal(selection.weekday, false);
     delete weekdayWindow.DialogueContent;
   }
   assert(selected >= 15 && selected <= 35, 'roughly a quarter of eligible daily greetings');
@@ -154,5 +163,60 @@ for (let day = 1; day <= 14; day++) {
 weekdayHelpers.state.deps.getWeekDay = () => 'Unknown';
 assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { id: 'test' } }, 'player', 1), null);
 assert.match(runtime, /const weekdayLine = override\?\.text \? null : weekdayGreetingFor/);
+
+
+weekdayHelpers.state.deps = { getWeekDay: weekdayForDay, getCurrentArea: () => 'town', getPlayerName: () => 'Player' };
+const greetingDay = 2; // Hronu, selected through the real calendar.
+const eligibleId = Array.from({ length: 100 }, (_, i) => 'weekday-test-' + i).find(id => weekdayHelpers.weekdayGreetingFor({ rec: { id } }, 'player', greetingDay));
+assert(eligibleId, 'find an eligible ordinary speaker');
+const speaker = { rec: { id: eligibleId }, area: 'town', root: { position: { x: 0, z: 0 } } };
+const target = { id: 'player', x: 1, z: 0 };
+let spoken = null; // Capture actual tryGreeting output without constructing WebGL.
+weekdayHelpers.setShow((root, text, options) => { spoken = { root, text, options }; return true; });
+function greet(override = null) {
+  weekdayHelpers.state.greeted.clear();
+  weekdayHelpers.state.proximity.clear();
+  weekdayHelpers.state.lastGreetingAt = 0;
+  spoken = null;
+  assert.equal(weekdayHelpers.tryGreeting(speaker, target, 2000, greetingDay, override), false, 'existing dwell gate');
+  assert.equal(weekdayHelpers.tryGreeting(speaker, target, 2400, greetingDay, override), true);
+  assert.equal(weekdayHelpers.tryGreeting(speaker, target, 5000, greetingDay, override), false, 'existing once-per-day greeting ledger');
+  return spoken;
+}
+let event = greet();
+assert(config.weekdayGreetings.Hronu.includes(event.text));
+assert.equal(event.options.vocabulary, false);
+assert.match(event.options.traceSource, /weekdayGreetings/);
+event = greet({ text: 'Quest call-over!' });
+assert.equal(event.text, 'Quest call-over!');
+assert.equal(event.options.tone, 'quest');
+weekdayWindow.DialogueContent = { contextGreeting: () => 'Context greeting' };
+event = greet();
+assert.equal(event.text, 'Context greeting');
+assert.equal(event.options.vocabulary, undefined);
+delete weekdayWindow.DialogueContent;
+weekdayHelpers.state.settings.weekdayGreetings.Hronu = [];
+event = greet();
+assert.equal(event.options.vocabulary, undefined, 'empty pools fall back');
+
+assert.match(editor, /data-mode="weekday"/);
+assert.match(editor, /state\.config\.weekdayGreetings\[day\]=lines/);
+const editorScript = editor.match(/<script>\s*([\s\S]*?)<\/script>/)[1]; // Execute authoring helpers with a small DOM fixture.
+const editorPrefix = editorScript.slice(0, editorScript.indexOf("document.querySelectorAll('[data-mode]')"));
+const elements = { status: {}, weekdayLines: { value: 'Happy {weekDay}!' }, editor: { lastElementChild: { querySelector: () => elements.preview } }, preview: {} };
+const authorWindow = {};
+vm.runInNewContext(editorPrefix + '\nwindow.testWeekdayEditor={state, normalizeConfig, renderWeekday, WEEKDAYS};', { window: authorWindow, document: { getElementById: id => elements[id] } });
+const author = authorWindow.testWeekdayEditor;
+assert.deepEqual(Array.from(author.WEEKDAYS), weekdayNames);
+author.state.config = author.normalizeConfig({});
+author.state.selected = 'Naru';
+author.renderWeekday();
+assert.equal(elements.preview.textContent, 'Happy Naru!');
+elements.weekdayLines.oninput();
+assert.equal(author.state.config.weekdayGreetings.Naru[0], 'Happy {weekDay}!');
+assert.equal(Object.keys(author.state.config.weekdayGreetings).length, 1);
+elements.weekdayLines.value = '';
+elements.weekdayLines.oninput();
+assert.equal(author.state.config.weekdayGreetings.Naru.length, 0);
 
 console.log('Ambient Dialogue editor, weekday greetings and indexed animal voice checks passed.');

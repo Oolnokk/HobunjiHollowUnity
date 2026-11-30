@@ -205,9 +205,11 @@
       .map(match => match[1]).filter(key => !(key in values));
     if (unresolved.length) state.deps?.debugLog?.(`[ambient-dialogue] Unknown placeholder(s) for ${speakerId}: ${[...new Set(unresolved)].join(', ')}`, 'warn');
     const standardGreeting = source.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (token, key) => key in values ? values[key] : token);
-    return targetId === 'player' && options.walker?.rec
+    const line = targetId === 'player' && options.walker?.rec
       ? window.DialogueContent?.contextGreeting?.(options.walker.rec, { standardGreeting, targetName: values.targetName, day, omitTargetName: !!options.omitTargetName }) || standardGreeting
-      : standardGreeting;
+      : standardGreeting; // Context providers still override weekday greetings.
+    if (options.selection) options.selection.weekday = !!options.weekdayLine && line === standardGreeting; // Tracks the source after interpolation.
+    return line;
   }
 
   function friendSetFor(npcId) {
@@ -977,10 +979,11 @@
       ? (window.CharacterNicknames?.isAffectionateSpeaker?.(speakerId) ? 'affectionate' : (playerGreetingFavor(walker) >= 2 ? 'friend' : 'other'))
       : (window.CharacterNicknames?.npcBond?.(speakerId, targetId) || (friendSetFor(speakerId).has(targetId) ? 'friend' : 'other')) }; // Captured only for an actual greeting, not during the proximity scan.
     const weekdayLine = override?.text ? null : weekdayGreetingFor(walker, targetId, day); // Quest call-outs keep priority over calendar chatter.
+    const selection = {}; // Used to distinguish rendered weekday templates from contextual overrides.
     const line = override?.text
       ? (mayUseActualPlayerName ? override.text : rewriteResolvedGreetingTargetName(override.text, configuredPlayerGreetingName(), lowFavorNickname))
-      : templateLine(targetName, speakerId, targetId, day, { omitTargetName, walker, weekdayLine });
-    const isWeekdayGreeting = !!weekdayLine && line === weekdayLine; // Context-provider greetings can still override the standard line.
+      : templateLine(targetName, speakerId, targetId, day, { omitTargetName, walker, weekdayLine, selection });
+    const isWeekdayGreeting = selection.weekday === true;
     show(walker.root, line, {
       speakerId,
       vocabulary: isWeekdayGreeting ? false : undefined, // Preserve recognizable weekday sayings exactly.
