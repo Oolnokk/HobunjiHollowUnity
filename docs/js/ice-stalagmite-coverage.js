@@ -101,7 +101,7 @@
 
   function appendTriangle(T, position, color, anchors, a, b, c, tint, shade, origin) {
     const faceColor = new T.Color(tint).multiplyScalar(shade); // Facet variation provides crystalline planes without texture loading.
-    for (const point of [a, b, c]) {
+    for (const point of [a, c, b]) { // Outward winding: the front-face depth mask must match the double-sided color pass.
       position.push(point.x, point.y, point.z);
       anchors.push(origin.x, -.015, origin.z); // A separate ground anchor per vertex reverses each spike's own growth without pulling clusters toward the furniture center.
       const brightness = point.tip ? 1.22 : point.middle ? 1.06 : .77; // Frost-dark bases fade to pale sharp tips.
@@ -190,11 +190,9 @@
       mesh.name = isStone ? 'Faceted sharp cave stone' : 'Faceted ground ice';
       mesh.userData.surfaceFoliage = true;
       mesh.userData.iceCoverage = true;
-      if (isStone) {
-        mesh.layers.enable(1); // Existing inverted-shell outline pass on faceted volumetric stone.
-        mesh.userData.bladedHazard = true; // Matches the enclosing furniture's Bladed Hazard collision profile.
-        mesh.userData.shellOutline = true;
-      }
+      mesh.layers.enable(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1); // Both depth-writing volumes enter the existing generated-outline mask.
+      mesh.userData.shellOutline = true;
+      if (isStone) mesh.userData.bladedHazard = true; // Only authored stone is a Bladed Hazard.
       group.add(mesh);
     }
     group.userData.surfaceGrowthStats = { parts: sources.length, clusters, spikes, triangles: positions.length / 9 }; // Counts power in-editor diagnostics.
@@ -267,11 +265,13 @@
     const stoneOk = !!stoneMesh && hiddenStone.userData.stoneStalagmites === true
       && stoneMesh.material.transparent === false && stoneMesh.material.opacity === 1
       && (stoneMesh.layers.mask & (1 << 1)) !== 0 && stoneMesh.userData.bladedHazard === true; // Compatible with Three r128: Layers has .mask and .enable(), not .isEnabled().
-    const ok = stoneOk && deterministic && floorAnchored && midway && fullyRetracted && restored && !noSelected.children.length && first.userData.surfaceGrowthStats.spikes > 0;
+    const iceMesh = first.children[0]; // Mobile self-test also checks the ordinary ice outline enrollment.
+    const iceOutlineOk = !!iceMesh && (iceMesh.layers.mask & (1 << (window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1))) !== 0 && iceMesh.userData.shellOutline === true && iceMesh.material.depthWrite === true && !iceMesh.userData.bladedHazard;
+    const ok = iceOutlineOk && stoneOk && deterministic && floorAnchored && midway && fullyRetracted && restored && !noSelected.children.length && first.userData.surfaceGrowthStats.spikes > 0;
     for (const layer of [first, second, noSelected, hiddenStone]) layer.traverse(node => { node.geometry?.dispose?.(); node.material?.dispose?.(); });
     box.geometry.dispose();
     box.material.dispose();
-    return { ok, message: ok ? 'PASS: deterministic geometry, ground anchoring, selected/hidden stone supports, sharp opaque stone shells and reversible crystal growth.' : 'FAIL: seeded geometry, anchoring, selected/hidden stone supports, stone shells or reversible growth.' };
+    return { ok, message: ok ? 'PASS: deterministic geometry, ground anchoring, selected/hidden stone supports, ice and stone outline enrollment and reversible crystal growth.' : 'FAIL: seeded geometry, anchoring, selected/hidden stone supports, outline enrollment or reversible growth.' };
   }
 
   // Ceiling icicles use the furniture editor's exact upright growth geometry.
