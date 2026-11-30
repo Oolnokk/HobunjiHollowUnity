@@ -278,7 +278,7 @@
         metadata: { attackAngle: deps.player.angle, mounted },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
       const lungePx = mounted ? 0 : baseLungePx * (attackContext.modifiers?.lunge || 1);
-      const attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+      let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
 
       // All quick attacks are aimed jabs — mirror the shovel's straight thrust.
@@ -312,8 +312,13 @@
           }
           window.Mounts?.setMountedCombatWindupBoost?.(quickWindupOwner, mountedPeakMultiplier, Math.min(1, action.t / Math.max(1e-6, windupS)));
         },
+        attackContext,
         onStrike: () => {
           if (mounted && window.Mounts?.rideState !== 'mounted') return; // A dismount mid-windup cannot turn the scheduled mounted jab into a foot strike.
+          if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
+            attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+              || effects.afflictions;
+          }
           const vegetationCleared = deps.clearVegetationInAttackCone?.(deps.player.x, deps.player.y, deps.player.angle, rangePx, halfConeRad) || 0; // Used for accurate hit feedback when the cone only cuts growth.
           let hits = 0, lastName = '', conditionalHits = 0, bonusEffectProcs = 0, conditionalText = '';
           const ordinaryHitTargets = new Set(); // Used by Living Gust after real Quick Attack hit validity has already been resolved.

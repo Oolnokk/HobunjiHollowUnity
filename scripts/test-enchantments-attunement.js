@@ -418,6 +418,12 @@ const outside = makeEntity({ name: 'Outside', x: 60 * Math.cos(1.2), y: 60 * Mat
 hostileObjects.push(center, periph, outside);
 knockbacks.length = 0;
 const gustCtx = CAE.prepare({ abilityId: 'swingCombo', rangePx: 100, halfConeRad: 0.4, knockbackPxS: 200, metadata: { attackAngle: 0 } });
+assert.equal(player.footing, 100, 'Living Gust windup does not spend Footing');
+assert.equal(ES.beginLivingGustImpact(gustCtx), false, 'standing impact pays once without a bonus');
+const afterGustCost = player.footing; // Used to verify repeated callbacks cannot spend twice.
+assert.ok(afterGustCost < 100);
+assert.equal(ES.beginLivingGustImpact(gustCtx), false);
+assert.equal(player.footing, afterGustCost);
 const hitSet = new Set([center]);
 const affected = ES.applyPeripheralGust(gustCtx, hitSet);
 assert.equal(affected, 1, '19. only the peripheral target gets the gust');
@@ -429,16 +435,103 @@ assert.ok(gustCtx.modifiers.lunge > 1.24, '21. lunge goes through the attack con
 assert.equal(gustCtx.causedAttackerProne, false, '20. no ×3 while Footing stays above zero');
 assert.equal(gustCtx.modifiers.damage, 1);
 player.footing = 5; player.prone = false;
-const proneCtx = CAE.prepare({ abilityId: 'swingCombo' });
-assert.equal(proneCtx.causedAttackerProne, true, '20. its own Footing cost toppled the wielder');
-assert.equal(proneCtx.modifiers.damage, 3, '20. ×3 offensive payload');
-assert.equal(proneCtx.modifiers.affliction, 3);
+const proneCtx = CAE.prepare({ abilityId: 'swingCombo', rangePx: 100, halfConeRad: 0.4, knockbackPxS: 200, metadata: { attackAngle: 0 } });
+assert.equal(player.footing, 5, 'an interrupted windup cannot consume the self-cost');
+assert.equal(proneCtx.causedAttackerProne, false);
+// Exercise the real game prone owner and staged strike completion, not a
+// fabricated prone flag. Airborne physics and throw motion have their own tests.
+const gameSource = fs.readFileSync('docs/game.js', 'utf8');
+const coreSource = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8');
+function extractGustSource(source, start, end) {
+  const a = source.indexOf(start), b = source.indexOf(end, a);
+  assert.ok(a >= 0 && b > a, start + ' source boundaries');
+  return source.slice(a, b);
+}
+const gustOrder = [];
+const priorCancel = context.Combat.cancelAllStaged;
+const priorRagdoll = context.ImpactRagdollPlayback;
+const priorKnockdown = context.HobunjiKnockdown;
+context.Combat.cancelAllStaged = () => gustOrder.push('cancel');
+context.ImpactRagdollPlayback = { trigger: bank => gustOrder.push(bank) };
+context.HobunjiKnockdown = { enter: new Function('window', 'player', 'beginProneAirFall', 'startProneThrow', 'hitDirectionRelativeToFacing',
+  'let _nestHoldT = 0;\n' +
+  extractGustSource(gameSource, 'function enterPronePose(', '// Normal 0-Footing hits') +
+  extractGustSource(gameSource, 'function enterTimedKnockdown(', 'window.HobunjiKnockdown =') +
+  '\nreturn enterTimedKnockdown;'
+)(context, player, () => false, () => gustOrder.push('throw'), () => 'front') };
+const fireGustStrike = new Function('window', 'deps',
+  extractGustSource(coreSource, 'function fireStagedStrike(', 'function finishStagedAction(') + '\nreturn fireStagedStrike;'
+)(context, context.Combat.deps);
+Object.assign(player, { lunging: true, lungeT: .2, lungeHopCurrent: .1, lungeFlightWorldY: 0, lungeHitTest: {}, midairLungeWindowUntilMs: 2000, _lungeHitConfirmEligibleUntilMs: 2000 });
+const action = { attackContext: proneCtx, onStrike() {
+  assert.equal(ES.beginLivingGustImpact(proneCtx), true);
+  assert.equal(player.footing, 0);
+  assert.equal(player.prone, false, 'the outgoing strike must resolve before action-cancelling prone');
+  assert.equal(proneCtx.causedAttackerProne, true);
+  for (const key of ['damage', 'affliction']) assert.equal(proneCtx.modifiers[key], 3);
+  assert.equal(proneCtx.modifiers.footingDamage, 1, 'Footing derives from the already tripled raw damage, never ×9');
+  const splitDamage = new Function('window', extractGustSource(gameSource, 'function hitResourceDamage(', '// Footing loss + stagger lockout') + '\nreturn hitResourceDamage;')(context); // Actual game damage split.
+  const normalSplit = splitDamage(20, { tag: 'sharp' });
+  const gustSplit = splitDamage(20 * proneCtx.modifiers.damage, { tag: 'sharp', footingDamageMultiplier: proneCtx.modifiers.footingDamage });
+  assert.equal(gustSplit.health, normalSplit.health * 3);
+  assert.equal(gustSplit.footing, normalSplit.footing * 3);
+  assert.ok(Math.abs(proneCtx.modifiers.knockback - (1 + .25 * gustPower) * 3) < 1e-9);
+  knockbacks.length = 0;
+  ES.applyPeripheralGust(proneCtx, hitSet);
+  assert.ok(Math.abs(knockbacks[0].speed - 200 * (1 + .25 * gustPower) * .5 * 3) < 1e-9);
+  gustOrder.push('strike');
+} };
+fireGustStrike(action);
+assert.equal(player.prone, true, 'the real prone owner entered its full knockdown pose');
+assert.equal(player._temporaryKnockdownProne, false, 'self-toppling requires genuine Footing recovery');
+assert.equal(player.lunging, false, 'grounded lunge cannot resume after recovery');
+for (const field of ['lungeT','lungeHopCurrent','midairLungeWindowUntilMs','_lungeHitConfirmEligibleUntilMs']) assert.equal(player[field], 0, field + ' retired');
+assert.equal(player.lungeHitTest, null);
+same(gustOrder, ['strike', 'throw', 'cancel', 'breakThrow'], 'impact precedes the self-knockdown and interruption');
+assert.equal(ES.finishLivingGustImpact(proneCtx), false, 'duplicate completion cannot replay the fall');
 assert.match(log(), /Living Gust prone bonus ×3/);
+assert.match(log(), /Living Gust self-knockdown: prone/);
+// A second offensive Base must inherit the same buildup boost without multiplying self-grants.
+assert.equal(ES.addBase('sword', 'burning'), true);
+const plainBurn = makeEntity(), gustBurn = makeEntity(); // Separate targets avoid caps and stacking effects.
+CAE.hit(CAE.prepare({ abilityId: 'swingCombo' }), { target: plainBurn, actualDamage: 1 });
+CAE.hit(proneCtx, { target: gustBurn, actualDamage: 1 });
+assert.ok(Math.abs(RS.getAffliction(gustBurn, 'burningHealth') - 3 * RS.getAffliction(plainBurn, 'burningHealth')) < 0.21, 'self-topple triples hostile enchantment buildup too');
+ES.equipBase('sword', 1, '');
+// A missed swing is still a committed swing. The shared stage must finish
+// self-toppling without an enemy or any hit-event listener.
+player.prone = false; player.footing = 5;
+const missedGust = CAE.prepare({ abilityId: 'swingCombo' });
+const stageFactory = new Function('window', 'deps', 'fireStagedStrike', 'finishStagedAction',
+  'let stagedActionSerial = 0; const activeStaged = new Set();\n' +
+  extractGustSource(coreSource, 'function beginStagedAction(', 'function playerMeleeThreat(') +
+  '\nreturn beginStagedAction;'
+)(context, context.Combat.deps, fireGustStrike, () => {});
+const cancelledGust = stageFactory({ attackContext: missedGust, windupS: .5, onStrike() { throw Error('cancelled strike must not fire'); } });
+cancelledGust.cancel();
+assert.equal(player.footing, 5);
+assert.equal(player.prone, false);
+const missStage = stageFactory({ attackContext: missedGust, onStrike() { assert.equal(ES.beginLivingGustImpact(missedGust), true); } });
+assert.equal(missStage.strikeFired, true);
+assert.equal(player.prone, true, 'a miss still topples the wielder');
+assert.equal(player.footing, 0);
+context.Combat.cancelAllStaged = priorCancel;
+context.ImpactRagdollPlayback = priorRagdoll;
+context.HobunjiKnockdown = priorKnockdown;
 player.footing = 0; player.prone = true;
 const alreadyProne = CAE.prepare({ abilityId: 'swingCombo' });
+assert.equal(ES.beginLivingGustImpact(alreadyProne), false);
 assert.equal(alreadyProne.causedAttackerProne, false, '20. being prone already is not enough');
 assert.equal(alreadyProne.modifiers.damage, 1);
 player.footing = 100; player.prone = false;
+player.footing = 5;
+RS.addEnhancedResource(player, 'resoluteFooting', 10);
+const absorbedGust = CAE.prepare({ abilityId: 'swingCombo' });
+assert.equal(ES.beginLivingGustImpact(absorbedGust), false, 'Resolute Footing can absorb the self-cost');
+assert.ok(player.footing >= 4.8, 'Resolute absorbs the cost apart from resource transaction rounding');
+assert.ok(RS.getAffliction(player, 'resoluteFooting') < 10, 'the enhanced reserve actually paid the cost');
+RS.removeAffliction(player, 'resoluteFooting', 100);
+player.footing = 100;
 
 // ── 13 + 25: Sicced targeting and Engraved Whistle stacking ───────
 reset();

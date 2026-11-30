@@ -225,10 +225,10 @@
         comboFinisher: isFinisher,
         metadata: { attackAngle: deps.player.angle },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
-      const damage = Math.round((attackContext.damage ?? baseAbil.damage * step.damageMul * (1 + (effects.stats.damageMul || 0))) * (attackContext.modifiers?.damage || 1));
-      const knockbackPxS = (attackContext.knockbackPxS ?? baseAbil.knockbackPxS * step.knockbackMul * (1 + (effects.stats.knockbackMul || 0))) * (attackContext.modifiers?.knockback || 1);
+      let damage = Math.round((attackContext.damage ?? baseAbil.damage * step.damageMul * (1 + (effects.stats.damageMul || 0))) * (attackContext.modifiers?.damage || 1));
+      let knockbackPxS = (attackContext.knockbackPxS ?? baseAbil.knockbackPxS * step.knockbackMul * (1 + (effects.stats.knockbackMul || 0))) * (attackContext.modifiers?.knockback || 1);
       const lungePx = baseLungePx * (attackContext.modifiers?.lunge || 1);
-      const attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+      let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
 
       // returnS (set on a combo's final step) stretches the cosmetic swing's
@@ -268,7 +268,14 @@
         windupS: impactAtS,
         strikeS: 0,
         recoverS: 0,
+        attackContext,
         onStrike: () => {
+          if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
+            damage = Math.round((attackContext.damage ?? baseAbil.damage * step.damageMul * (1 + (effects.stats.damageMul || 0))) * (attackContext.modifiers?.damage || 1));
+            knockbackPxS = (attackContext.knockbackPxS ?? baseAbil.knockbackPxS * step.knockbackMul * (1 + (effects.stats.knockbackMul || 0))) * (attackContext.modifiers?.knockback || 1);
+            attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
+              || effects.afflictions;
+          }
           const vegetationCleared = deps.clearVegetationInAttackCone?.(deps.player.x, deps.player.y, deps.player.angle, rangePx, halfConeRad) || 0; // Used for accurate hit feedback when the cone only cuts growth.
           let hits = 0, lastName = '';
           const ordinaryHitTargets = new Set(); // Used after the ordinary hit loop so Living Gust can affect only the widened peripheral cone without duplicating normal damage.
