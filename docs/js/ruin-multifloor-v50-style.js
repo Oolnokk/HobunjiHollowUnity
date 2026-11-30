@@ -55,7 +55,9 @@
       group.position.set(x,y,z);group.rotation.y=Math.atan2(dx,dz);group.userData.devRuinFootprintIgnore=true;parent.add(group);
       addMesh(group,'sconce-wall-bracket',bracketGeo,stone,0,-.58,.17);
       addMesh(group,'sconce-protruding-arm',armGeo,bronze,0,-.23,.39);
-      addMesh(group,'sconce-fire-bowl',sconceBowlGeo,bronze,0,-.32,.67);
+      const bowl=addMesh(group,'sconce-fire-bowl',sconceBowlGeo,bronze,0,-.32,.67); // The rounded bowl needs generated ink; the flat masonry brackets and fire stay out.
+      bowl.layers?.enable?.(root.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
+      bowl.userData.shellOutline=true;
       const flameAnchor=new THREE.Group(); // Every large sconce reuses the player's authentic fire emitter at a reduced particle rate.
       flameAnchor.name='kanthic-sconce-fire';flameAnchor.position.set(0,.08,.69);group.add(flameAnchor);
       flameAnchor.userData.torchIgnitionBounds=[-.32,-.08,-.32,.32,.70,.32]; // Real wall flame, not rune glow or distant darkness mask.
