@@ -695,7 +695,7 @@
     block.userData.previewMotion={type:'pushPuzzleBlock'}; // Selected by both the V50 push controller and dynamic occupancy.
     if(!ruin.occupancy.registerSlidingPushBlock(block))return false;
     ruin.pushBlocks.push(block);
-    const pusher={block,localStep:Math.max(.5,Number(worldStep)||1)/RUIN_TILE_SCALE}; // Native pusher stores generator-local step sizes.
+    const pusher={block,worldStep:Math.max(.5,Number(worldStep)||1)}; // Late-built blocks may be under a world-space wing, not the scaled V50 root.
     ruin.blockPushers.push(pusher);
     const control={kind:'pushBlock',object:block,label:'Push Stone Block',range:.36,touchIcon:'✋',
       onPress:()=>pushBlock(pusher,getPushFace(pusher,.36),true)}; // This specific block owns its push interaction.
@@ -737,7 +737,7 @@
   function pushBlock(pusher, face, manual = false) {
     if (ruin.blockSlide || !face) return false;
     const {block,localStep} = pusher;
-    const worldStep = localStep*RUIN_TILE_SCALE;
+    const worldStep = pusher.worldStep??localStep*RUIN_TILE_SCALE;
     const radius = Math.max(.02,Math.max(face.halfX,face.halfZ)-.035); // Small clearance keeps a V50 cube from scraping the walls of a one-cell route.
     const options = {radius, actorHeight:face.height, y:face.y, worldY:face.y+.1,
       ignoreRuinSource:block.userData.__devRuinOccupancySource};
@@ -755,7 +755,11 @@
         return false;
       }
     }
-    ruin.blockSlide={block,x:block.position.x,z:block.position.z,dx:face.sx*localStep,dz:face.sz*localStep,elapsed:0};
+    // Convert the requested world displacement to the actual parent-local coordinate frame.
+    const move=pusher.worldStep!=null&&block.parent?.worldToLocal
+      ? block.parent.worldToLocal(new THREE.Vector3(face.x+face.sx*worldStep,face.y,face.z+face.sz*worldStep))
+        .sub(block.parent.worldToLocal(new THREE.Vector3(face.x,face.y,face.z))) : null;
+    ruin.blockSlide={block,x:block.position.x,z:block.position.z,dx:move?move.x:face.sx*localStep,dz:move?move.z:face.sz*localStep,elapsed:0};
     window.RuinInteractionAudio?.activator?.(block); // A successful physical push sounds once, never while bracing against blocked stone.
     ruin.blockBrace=null;
     return true;
