@@ -27392,6 +27392,7 @@
             pollControllerInput();
             applyControllerCameraLook(dt);
             updateMovement(dt);
+            window.MountedCameraFollow?.sync(dt); // After the mount has moved: the view turns with the carrier's logical heading, never its billboard deadzone.
           }
           if (window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.()) {
             window.WallOrnamentPlacement.updatePlayerReticlePreview?.(); // Touch camera/movement retargets wall preview even without a connected controller.
@@ -31098,7 +31099,7 @@
         get sitState() { return sitInteraction; },
         bedPose: () => ({ passage: window.CalendarSystem?.timeDebugSnapshot?.() || null, npcs: window.BedLiePose?.npcDebug?.(npcWalkers) || [] }), // Current time passage and NPC mattress presentation for mobile diagnostics.
         get playerState() { return { x: player.x, y: player.y, angle: player.angle }; },
-        get camState() { return { mode: activeCameraMode, azimuthOffsetDeg: cameraAzimuthOffsetDeg, position: { x: camera.position.x, y: camera.position.y, z: camera.position.z } }; },
+        get camState() { return { mode: activeCameraMode, azimuthOffsetDeg: cameraAzimuthOffsetDeg, mountFollow: window.MountedCameraFollow?.debug?.() || null, position: { x: camera.position.x, y: camera.position.y, z: camera.position.z } }; },
         foliageFurniture: (mapId = currentArea) => window.FoliageFurnitureRuntime?.debugState(mapId) || [],
         worldObjectAt: getWorldObjectAt,
         farmWorldObjectAt: (col, row) => worldObjects.get(col + ',' + row),
@@ -31738,6 +31739,20 @@
         getMouseLookAngle: () => mouseLookAngle,
         isShoulderSurfMode: () => activeCameraMode === SHOULDER_SURF_MODE,
         cameraFacingAngleRad,
+      });
+
+      // The shoulder camera follows a ridden mount's turns (js/mounted-camera-follow.js).
+      // It reads only Mounts.heading and adds heading deltas to cameraAzimuthOffsetDeg, so free-look is kept.
+      window.MountedCameraFollow?.init({
+        isGameplayCamera: () => activeCameraMode === SHOULDER_SURF_MODE && !characterViewMode.enabled && !dialogueOpen
+          && !cutscenePreviewActive && !window.AuthoredCutsceneRuntime?.isActive?.()
+          && !window.CinematicCameraRuntime?.isActive?.() && !window.__mapEditorOrbitActive
+          && !window.DevInspectTools?.ownsCamera?.(), // Scripted/menu/editor camera owners keep their own yaw.
+        getAzimuthOffsetDeg: () => cameraAzimuthOffsetDeg,
+        setAzimuthOffsetDeg: deg => { cameraAzimuthOffsetDeg = deg; },
+        wrapAzimuthDeg,
+        angleDiff,
+        invalidatePerspective: () => { _cachedPerspectiveTargetAt = -1; },
       });
 
       window.Fishing?.init({
