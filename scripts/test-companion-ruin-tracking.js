@@ -48,6 +48,29 @@ api.registerWorkspace('zone', { localeInstances: [{ ...instance, localeId: 'far'
 api.trackNearby(actor, master, 1);
 assert.equal(notices.length, 1, 'distant ruins are not tracked');
 
+// The Stone uses independent per-tradition radii and does not require a companion.
+let sensingRadius=13.5;
+context.window.HarlyaoRelics={stoneRadius:theme=>theme==='hronal'?sensingRadius:0};
+context.window.DelversGuild={hasStone:()=>true};
+api.registerWorkspace('zone',{localeInstances:[instance]});
+api.updateStoneSensing(1,'zone',master);
+assert.equal(api.debugSnapshot().stoneSense,null,'cliff entrance outside initial range');
+sensingRadius=18;
+api.updateStoneSensing(1,'zone',master);
+assert.equal(api.debugSnapshot().stoneSense.id,'ruin');
+assert.match(notices.at(-1),/hronal resonance southeast/);
+const afterSense=notices.length;
+api.updateStoneSensing(1,'zone',master);
+assert.equal(notices.length,afterSense,'repeated scan does not spam a toast');
+sensingRadius=0;
+api.updateStoneSensing(1,'zone',master);
+assert.equal(api.debugSnapshot().stoneSense,null);
+// Cave target uses a separate active-area roster, including hidden doors.
+context.window.CaveSiteSystem={stoneRuinTargets:area=>area==='cave'?[{id:'hidden',theme:'hronal',x:1,z:2,kind:'cave ruin'}]:[]};
+sensingRadius=13.5;
+api.updateStoneSensing(1,'cave',master);
+assert.equal(api.debugSnapshot().stoneSense.id,'hidden');
+
 (async () => {
   api.registerWorkspace('zone', { localeInstances: [instance] });
   const scene = new Group(); scene.type = 'Scene'; // Zone renderer supplied through the public API; no private source extraction.

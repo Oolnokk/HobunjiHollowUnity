@@ -2667,7 +2667,8 @@
       if (den.collapsed) continue;
       const profile=den.caveSite || sitesByMapId.get(caveMapId(area,den.id));
       if (!profile || profile.contents!==TYPES.RUIN_ENTRANCE) continue;
-      const plan=plansByMapId.get(profile.mapId);
+      const cached=plansByMapId.get(profile.mapId); // A reused cave map ID may still have the old incarnation's plan.
+      const plan=cached?.profile?.signature===profile.signature?cached:null;
       add(profile,plan,Number(den.x)+.5,Number(den.y)+.5,plan?'cave ruin':'possible cave ruin');
     }
     return result;

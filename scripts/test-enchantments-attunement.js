@@ -660,6 +660,48 @@ for (let i = 0; i < 40; i++) {
   assert.ok(rolled.base.length + Object.keys(rolled.flourishes).length >= 1, 'a relic always teaches something');
 }
 
+// Delver credit uses the existing transaction, not a second inventory or save.
+{
+  const oldGear=gear, oldSave=context.CharacterMetaSave.update;
+  gear=JSON.parse(JSON.stringify(gear));
+  context.DelversGuild={hasStone:()=>true,isMember:()=>true,canEnchant:()=>true};
+  const key=HR.encodeBoundKey({shape:'longsword',uid:'delvercredit1',origin:'Harlyao',enchantments:{base:['burning'],flourishes:{}}});
+  inventory[key]=1;
+  assert.equal(HR.creditCandidates().some(item=>item.key==='sword'),false,'self-enchanted ordinary weapon is not eligible');
+  assert.equal(HR.surrenderForCredit(res.toolKey).ok,false,'must stow an unbound weapon first');
+  context.CharacterMetaSave.update=()=>false;
+  assert.equal(HR.surrenderForCredit(key).ok,false);
+  assert.equal(inventory[key],1,'failed save restores the loot');
+  assert.equal(HR.delverCredit(),0);
+  context.CharacterMetaSave.update=oldSave;
+  assert.equal(HR.surrenderForCredit(key).ok,true);
+  assert.equal(inventory[key],undefined);
+  assert.equal(HR.delverCredit(),1);
+  inventory[key]=1;
+  assert.equal(HR.surrenderForCredit(key).ok,false,'same unique surrendered loot cannot award credit again');
+  delete inventory[key];
+  assert.equal(HR.upgradeStone('hronal').ok,true);
+  assert.equal(HR.stoneRadius('hronal'),13.5);
+  assert.equal(HR.stoneRadius('kanthic'),0);
+  assert.equal(HR.upgradeStone('hronal').ok,false);
+  gear.delverCredit=3;
+  context.CharacterMetaSave.update=()=>false;
+  assert.equal(HR.upgradeStone('hronal').ok,false);
+  assert.equal(HR.stoneRadius('hronal'),13.5);
+  assert.equal(HR.delverCredit(),3);
+  context.CharacterMetaSave.update=oldSave;
+  assert.equal(HR.upgradeStone('hronal').ok,true);
+  assert.equal(HR.stoneRadius('hronal'),18);
+  assert.equal(HR.upgradeStone('kanthic').ok,true);
+  assert.equal(HR.stoneRadius('kanthic'),13.5);
+  gear.archivedTools={[res.toolKey]:true};
+  assert.equal(HR.surrenderForCredit(res.toolKey).ok,true);
+  assert.equal(gear.tools[res.toolKey],undefined);
+  assert.equal(gear.weaponEnchantments[res.toolKey],undefined);
+  assert.equal(HR.delverCredit(),1);
+  gear=oldGear;
+  delete context.DelversGuild;
+}
 console.log('enchantments / immundanity / enhanced resources / attunement / Harlyao relics checks passed');
 
 

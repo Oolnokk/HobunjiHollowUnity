@@ -471,7 +471,7 @@
       // Stowing through Gear clears every equipment assignment before permanent surrender.
       found.push({key,label:deps.TOOL_ITEM_DEFS[key].label,bound:false,stowed:g.archivedTools?.[key]===true});
     }
-    return found;
+    return found.filter(candidate=>!g?.delverSurrenderedWeapons?.[candidate.key]); // Redeemed unique loot cannot be submitted again after a stale corpse/reload.
   }
   function surrenderForCredit(key) {
     if (!window.DelversGuild?.hasStone?.()) return {ok:false,reason:'license'};
@@ -486,6 +486,8 @@
         if (!g.tools?.[key] || g.archivedTools?.[key]!==true) return {ok:false,reason:'not-owned'};
         for (const field of ['tools','archivedTools','toolMastery','toolPlating','weaponEnchantments','weaponEnchantmentVisuals','harlyaoRelics','captainModularWeapons','hachutuRelics','delverPlayerEnchanted']) delete g[field]?.[key];
       }
+      g.delverSurrenderedWeapons ||= {}; // Record the unique physical weapon in the same transaction as its removal.
+      g.delverSurrenderedWeapons[key] = true;
       g.delverCredit = delverCredit() + 1; // A fixed award cannot be inflated by adding enchantments or formulas.
       return {ok:true,credit:1};
     }}) || {ok:false,reason:'unavailable'};
