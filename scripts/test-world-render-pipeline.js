@@ -288,6 +288,18 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
   seamMat.uniformsNeedUpdate = false;
   a.onBeforeRender(null, null, null, null, {});
   assert.equal(seamMat.uniformsNeedUpdate, false, 'ordinary passes do not touch the seam uniform');
+  // An existing hook (the waterfall's scroll clock) survives seam stamping and runs on every pass.
+  const sheet = new THREE.Mesh(); let ticks = 0;
+  sheet.onBeforeRender = () => { ticks++; }; sheet.onBeforeRender.__hobunjiReplaySafeHook = true;
+  pipeline.stampSeamIdColor(sheet, { h: 1 });
+  pipeline.stampSeamIdColor(sheet, { h: 2 }); // Re-stamping wraps the original once, never a previous seam hook.
+  sheet.onBeforeRender(null, null, null, null, {});
+  assert.equal(ticks, 1, 'the original hook still runs (and only once) after one or more seam stamps');
+  assert.equal(sheet.onBeforeRender.__hobunjiReplaySafeHook, true, 'uniform-only hook chain stays replay-safe');
+  const unknown = new THREE.Mesh(); unknown.onBeforeRender = () => {};
+  pipeline.stampSeamIdColor(unknown, { h: 3 });
+  assert.equal(unknown.onBeforeRender.__hobunjiReplaySafeHook, false, 'an unknown chained hook keeps replays conservative');
+  assert.equal(a.onBeforeRender.__hobunjiReplaySafeHook, true, 'a plain seam hook is replay-safe');
   assert.equal(h.window.HobunjiOutlines.markShellOutline, pipeline.markShellOutline, 'legacy HobunjiOutlines global still points here');
 }
 

@@ -36,7 +36,7 @@ class Renderer {
   clearDepth() { this.calls.push({kind:'clearDepth',target:this._target}); } // A compositor actor-mask pass clears depth but preserves the fully rendered canvas color.
 }
 Renderer.prototype.render = function render(scene, camera) {
-  this.calls.push({ scene: scene?.name || '', mask: Number(camera?.layers?.mask ?? 0) >>> 0, target: this._target,
+  this.calls.push({ scene: scene?.name || '', mask: Number(camera?.layers?.mask ?? 0) >>> 0, target: this._target, autoUpdate: scene?.autoUpdate,
     popupVisible:scene?.testPopup?.visible, popupLayers:scene?.testPopup?.layers?.mask,
     popupOrder:scene?.testPopup?.renderOrder, noteOrder:scene?.scoreNote?.renderOrder,
     secondNoteOrder:scene?.secondNote?.renderOrder, secondNoteDepthTest:scene?.secondNote?.material?.depthTest,
@@ -443,6 +443,31 @@ for (const outlined of [true, false]) {
   assert.equal(popup.visible,true); assert.equal(popup.layers.mask,1);
 }
 console.log('Explicit world text presentation passed');
+
+// The pipeline's main pass need not be classified 'base' (its camera mask can exclude helper/overlay-only light bits).
+// Any real matrix walk of the reserved scene must still let the final text draw reuse those matrices instead of
+// re-walking the whole scene for ~1 draw (device Pixel Probe, 30 Nov: worldText 'matrix-walk' every popup frame).
+{
+  const renderer = new Renderer(), popup = makePopupMesh();
+  const scene = makeWorldScene('walk-world', popup); scene.testPopup = popup; scene.autoUpdate = true;
+  const camera = { layers: new Layers(0x7FFFFFFF) }; // Not MASK_ALL: classified 'other', like the live main pass.
+  const finish = api.prepareWorldTextOverlay(renderer, scene, camera);
+  renderer.setRenderTarget({ texture: {} });
+  renderer.render(scene, camera); // Real walk: scene.autoUpdate is on.
+  renderer.setRenderTarget(null);
+  assert.equal(finish(true), true);
+  const last = renderer.calls.at(-1);
+  assert.equal(last.mask, 1 << 6, 'final text draw');
+  assert.equal(last.autoUpdate, false, 'final text draw reuses the matrices the main pass just computed');
+  assert.equal(scene.autoUpdate, true, 'and restores autoUpdate afterwards');
+  // Without any walk since preparation, nothing is stamped and the text draw must walk for itself.
+  const next = api.prepareWorldTextOverlay(renderer, scene, camera);
+  scene.autoUpdate = false; renderer.setRenderTarget({ texture: {} }); renderer.render(scene, camera); scene.autoUpdate = true;
+  renderer.setRenderTarget(null);
+  next(true);
+  assert.equal(renderer.calls.at(-1).autoUpdate, true, 'no stale stamp: a render that reused matrices does not mark them fresh');
+}
+console.log('Explicit world text reuses the main pass matrices passed');
 
 // Active notes are discovered immediately from the plate owner, even when
 // the previous full-scene candidate scan did not include their new meshes.
