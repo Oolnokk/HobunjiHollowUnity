@@ -1149,6 +1149,8 @@
     }
     if (m._mountHop?.manual) {
       deps.player.physicalFeetY = m._mountHop.feetY; // Rider interactions follow the actual airborne carrier, not the old terrain surface.
+    } else if (Number.isFinite(m._mountVaultLandingY)) {
+      deps.player.physicalFeetY = m._mountVaultLandingY; // Native player mesh may resample another floor before saddle pin.
     } else if (m._mountedTownSurfaceActive && Number.isFinite(m._mountedTownSurfaceY)) {
       deps.player.physicalFeetY = m._mountedTownSurfaceY; // Dismount, jumping, and reachable stair probes inherit the mount's actual floor.
     }

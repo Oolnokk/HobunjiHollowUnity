@@ -792,6 +792,47 @@ input.x = 0; input.y = 0;
   assert(Math.abs(windDt-0.02)<1e-9 && windReference>0, 'last frame clips wind to remaining committed burst');
   assert.equal(win.Mounts.ridingDebug.jumping, false);
   win.ResourceSystem = resourceSystem;
+  // Fixed timing and endpoint at common frame rates, with a raised landing floor.
+  const terrain = win.PlayerJump, terrainLift = win.HobunjiAnimalSubtleElevation;
+  win.PlayerJump = {
+    groundSupportYAt: () => 0.3,
+    canOccupyAir: (_x, _z, y) => y >= 0.3 - 1e-8,
+  };
+  win.HobunjiAnimalSubtleElevation = {totalLiftAt: () => 0.3};
+  for (const fps of [30,60,120]) {
+    mount.x = player.x = launchX; mount.y = player.y = launchY;
+    assert(win.Mounts.jumpMount());
+    const vault = win.Mounts.ridingDebug.lastVault;
+    let frames = 0;
+    while (win.Mounts.ridingDebug.jumping && frames < 30) {
+      frames++;
+      win.Mounts.updateMountedMovement(1/fps);
+      win.Mounts.updateMountRide(1/fps);
+    }
+    assert.equal(frames, Math.ceil(0.12*fps), 'fixed vault duration at '+fps+' FPS');
+    assert(Math.abs(mount.x-launchX-vault.distanceTiles*T)<1e-6, 'exact range at '+fps+' FPS');
+    assert(Math.abs(group.position.y)<1e-9, 'late terrain lift counted once on touchdown');
+    player.physicalFeetY = -1; // Simulate native player mesh resampling before pin.
+    assert(win.Mounts.pinMountedRiderMesh(riderMesh,1));
+    assert.equal(player.physicalFeetY, 0.3, 'touchdown pin preserves exact physical support');
+  }
+  win.HobunjiAnimalSubtleElevation = terrainLift;
+  // A newly introduced obstacle must stop a burst even if launch clearance passed.
+  let blocked = false;
+  win.PlayerJump = {
+    groundSupportYAt: x => blocked && x >= 20.45 ? null : 0,
+    canOccupyAir: x => !blocked || x < 20.45,
+  };
+  mount.x = player.x = launchX; mount.y = player.y = launchY;
+  assert(win.Mounts.jumpMount());
+  blocked = true;
+  win.Mounts.updateMountedMovement(0.12);
+  for(let i=0;i<120 && win.Mounts.ridingDebug.jumping;i++) win.Mounts.updateMountedMovement(1/60);
+  assert.equal(win.Mounts.ridingDebug.jumping,false,'dynamic obstacle settles instead of trapping the mount');
+  assert(win.Mounts.ridingDebug.lastVault.blocked && mount.x/T<20.45, 'runtime obstacle stops burst before barrier');
+  assert.equal(player.x,mount.x);
+  assert.equal(player.physicalFeetY,0);
+  win.PlayerJump = terrain;
   // Check the long neutral coast at several update rates in an open corridor.
   function neutralCoast(fps) {
     input.x = 1; input.y = 0;
