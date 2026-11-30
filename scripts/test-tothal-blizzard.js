@@ -41,3 +41,32 @@ day=29;hour=12;assert.equal(live.currentState().active,false);
 day=12;assert.equal(live.currentState().active,false);
 day=56;hour=0;assert.equal(live.currentState().storm,1);
 console.log('Tothal ordinary-day clock and discontinuous-time regression passed.');
+
+// Settlements share the same visual curve without becoming wildlife zones.
+for (const area of ['town', 'farm']) {
+  day=28; hour=0;
+  assert.equal(live.stormIntensityFor(area), 1);
+  assert.equal(live.snowCoverageFor(area), 1);
+  assert.equal(live.wilderness(area), false);
+  assert.equal(live.ZONES.includes(area), false);
+  assert.equal(live.isShelteringFor(area), false);
+  assert.equal(live.debugSnapshot(area).effectiveStorm, 1);
+  assert.equal(live.debugSnapshot(area).effectiveSnow, 1);
+  assert.equal(live.debugSnapshot(area).visualWeather, true);
+  day=29; hour=6;
+  assert.equal(live.stormIntensityFor(area), 0);
+  assert.equal(live.snowCoverageFor(area), 1);
+  hour=9;
+  assert(live.snowCoverageFor(area)>0 && live.snowCoverageFor(area)<1);
+  hour=12;
+  assert.equal(live.snowCoverageFor(area), 0);
+}
+day=28; hour=0;
+assert.equal(live.isShelteringFor('map_western_slope'), true);
+for (const area of ['map_i_farmhouse', 'map_i_house', 'map_opening_cloud_forest', null]) {
+  assert.equal(live.stormIntensityFor(area), 0);
+  assert.equal(live.snowCoverageFor(area), 0);
+  assert.equal(live.isShelteringFor(area), false);
+  assert.equal(live.debugSnapshot(area).visualWeather, false);
+}
+console.log('Settlement-only visual weather and wilderness shelter separation passed.');

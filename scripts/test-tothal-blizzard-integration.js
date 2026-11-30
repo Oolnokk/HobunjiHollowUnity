@@ -5,15 +5,18 @@ const load=(file,window,extras={})=>{vm.runInNewContext(fs.readFileSync('docs/js
   {window,console,performance:{now:()=>0},URL,...extras},{filename:file});return window;};
 const zones=['map_western_slope','map_northern_cliffs','map_southern_cloud_forest','map_eastern_mire'];
 {
-  let storm=0;const calendar={isRaining:true,rainStrength:3};
-  const win={WeatherFX:{getProjection:()=>({calendar})},
-    TothalBlizzard:{stormIntensityFor:area=>zones.includes(area)?storm:0}};
+  const calendar={day:12,isRaining:false,rainStrength:0}; // Real clock and unchanged rain forecast.
+  const win={WeatherFX:{getProjection:()=>({calendar})},CalendarSystem:{getHour:()=>0}};
+  load('tothal-blizzard.js',win);
   load('weather-wind.js',win);
-  const ordinary=zones.map(a=>win.WeatherWind.getStrengthForArea(a,calendar,0));
-  storm=1;
-  zones.forEach((area,i)=>assert(win.WeatherWind.getStrengthForArea(area,calendar,0)>ordinary[i]+.6,
-    'shift storm must beat ordinary blizzard wind in '+area));
-  assert(win.WeatherWind.getStrengthForArea('farm',calendar,0)<=1,'ordinary farm wind remains bounded');
+  const outdoorAreas=[...zones,'town','farm']; // All six locations share the storm's presentation.
+  const ordinary=outdoorAreas.map(a=>win.WeatherWind.getStrengthForArea(a,calendar,0));
+  assert(ordinary.every(strength=>strength<=1),'ordinary wind remains bounded');
+  calendar.day=28;
+  outdoorAreas.forEach((area,i)=>assert(win.WeatherWind.getStrengthForArea(area,calendar,0)>ordinary[i]+.6,
+    'shift storm must beat ordinary wind in '+area));
+  assert.equal(calendar.isRaining,false,'visual snow never activates rain-driven farming or flooding');
+  assert.equal(calendar.rainStrength,0);
 }
 {
   let area='map_western_slope',snow=0;
@@ -26,7 +29,7 @@ const zones=['map_western_slope','map_northern_cliffs','map_southern_cloud_fores
   assert(Math.abs(surface.debugSnapshot().thickness-.22)<1e-9,'ordinary slope snow');
   snow=1;
   assert(Math.abs(surface.debugSnapshot().thickness-.33)<1e-9,'slope gains 50% snow depth');
-  for(const zone of zones.slice(1)){area=zone;
+  for(const zone of [...zones.slice(1),'town','farm']){area=zone;
     assert.equal(surface.debugSnapshot().mode,'snow','temporary snow in '+zone);
     assert(Math.abs(surface.debugSnapshot().thickness-.22)<1e-9);
   }

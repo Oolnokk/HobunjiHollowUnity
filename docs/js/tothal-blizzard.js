@@ -1,4 +1,4 @@
-// Tothal Shift's deterministic, month-boundary wilderness weather event.
+// Tothal Shift's deterministic, month-boundary outdoor weather event.
 // Calendar raw days run 06:00→06:00; the shift itself is day 1 at 06:00.
 // Thus the storm starts at civil midnight on day 28 (30h before the shift),
 // peaks at civil midnight on day 1 (6h before the shift), stops at 06:00,
@@ -12,7 +12,7 @@
   const ZONES = Object.freeze([
     'map_western_slope', 'map_northern_cliffs',
     'map_southern_cloud_forest', 'map_eastern_mire',
-  ]); // Exact four wilderness destinations; no town/farm/interior precipitation.
+  ]); // Exact four wilderness destinations; wildlife shelter eligibility stays unchanged.
   const MONTH_DAYS = 28; // Matches CalendarSystem's monthly Tothal seed cycle.
   const ROLLOVER_HOUR = 6; // Same day boundary as SkyDome and CalendarSystem.
   const START_TO_PEAK_HOURS = 24; // Slow rising action before shift midnight.
@@ -66,14 +66,17 @@
     return lastState;
   }
   const wilderness = area => ZONES.includes(String(area || ''));
-  function stormIntensityFor(area) { return wilderness(area) ? currentState().storm : 0; }
-  function snowCoverageFor(area) { return wilderness(area) ? currentState().snow : 0; }
-  function isShelteringFor(area) { return wilderness(area) && stormIntensityFor(area) > 0.01; }
+  // Presentation includes settlements; do not expand wildlife shelter or map regeneration.
+  const visualArea = area => area === 'town' || area === 'farm' || wilderness(area);
+  function stormIntensityFor(area) { return visualArea(area) ? currentState().storm : 0; }
+  function snowCoverageFor(area) { return visualArea(area) ? currentState().snow : 0; }
+  function isShelteringFor(area) { return wilderness(area) && currentState().storm > 0.01; }
   function debugSnapshot(area = root?.GridTileAccessors?.getCurrentArea?.()) {
     const state = currentState(); // One coherent clock sample per mobile diagnostic.
     const inWilderness = wilderness(area);
-    return { ...state, zone: String(area || ''), wilderness: inWilderness,
-      effectiveStorm: inWilderness ? state.storm : 0, effectiveSnow: inWilderness ? state.snow : 0,
+    const hasVisualWeather = visualArea(area); // Pixel Probe reports actual precipitation and snow eligibility.
+    return { ...state, zone: String(area || ''), wilderness: inWilderness, visualWeather: hasVisualWeather,
+      effectiveStorm: hasVisualWeather ? state.storm : 0, effectiveSnow: hasVisualWeather ? state.snow : 0,
       westernSlopeDepthMultiplier: 1 + 0.5 * state.snow,
       note: 'Rises day-28 midnight → shift midnight; wind ends 06:00, snow melts by noon' };
   }
