@@ -493,7 +493,7 @@ async function main() {
         'Vocabulary must avoid known unnatural greeting/pet substitutions: ' + npcId + ':' + spoken);
     }
   }
-  assert.equal(engine.rewrite('Hey-hey {targetName}!', 'takua_ao_hakaru', () => 0),
+  assert.equal(engine.rewrite('Hey-hey {targetName}!', 'father_hunundi_hodu', () => 0),
     'Hey there {targetName}!', 'Whole repeated greeting must take priority over separately rewritten hey words');
   assert.equal(engine.rewrite('How long has {animalName} been up there?', 'gorobi_ginju', () => 0),
     "How long's {animalName} been up there?", 'Duration question must keep its interrogative grammar');

@@ -30,10 +30,10 @@
     "js/combat/combat-charged-breaker.js?v=20261126h22fa9c0",
     "js/combat/combat-flurry.js?v=20261130flurryGrowth3",
     "js/combat/combat-loadout-ui.js?v=20261130tzatzulEggAtomic2",
-    "js/combat/combat-enchantments.js?v=20261127formulaAudit4",
+    "js/combat/combat-enchantments.js?v=20261130enchantPreview3",
     "js/combat/fey-illusions.js?v=20261127h64ecb2f",
     "js/combat/fey-hyped-attacks.js?v=20261127formulaProgress1",
-    "js/combat/weapon-enchantment-vfx.js?v=20261128indigo1",
+    "js/combat/weapon-enchantment-vfx.js?v=20261130crosswindCurlAudit2",
     "js/combat/loadout-weapon-preview.js?v=20261118instrumentSubtabPreview1"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

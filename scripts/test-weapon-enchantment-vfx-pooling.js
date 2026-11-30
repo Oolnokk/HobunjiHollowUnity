@@ -46,14 +46,22 @@ const THREE = {
   },
 };
 const translation = (x, y, z) => ({ elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1] });
-const noopContext = new Proxy({}, { get: () => () => ({ addColorStop() {} }), set: () => true });
+function fakeCanvas() {
+  const paths = []; // Records the actual authored curves used by each cached canvas texture.
+  const context2d = new Proxy({}, { get: (_, key) => (...args) => {
+    if (key === 'bezierCurveTo' || key === 'moveTo') paths.push([key, ...args]);
+    return { addColorStop() {} };
+  }, set: () => true });
+  return { width: 0, height: 0, paths, getContext: () => context2d };
+}
+const gear = {}; // Persistent gear fixture for real saved-appearance normalization and preview tests.
 const context = {
   window: {
-    Combat: { deps: { getGearInventory: () => ({}), saveGearInventory() {}, currentWeaponKey: () => 'dagger_copper' } },
+    Combat: { deps: { getGearInventory: () => gear, saveGearInventory() {}, currentWeaponKey: () => 'dagger_copper' } },
     EnchantmentSystem: { PLANES: ['Tothal', 'Hronal', 'Kanthic', 'Ohthic'], planarCounts: () => ({ Tothal: 0, Hronal: 0, Kanthic: 0, Ohthic: 1 }) },
     RuntimeFrameScheduler: { register() {} },
   },
-  document: { readyState: 'loading', createElement: () => ({ width: 0, height: 0, getContext: () => noopContext }) },
+  document: { readyState: 'loading', createElement: fakeCanvas },
   THREE,
   performance: { now: () => 1000 },
   requestAnimationFrame: () => 0,
@@ -95,21 +103,79 @@ assert.strictEqual(counts.disposed, counts.materials, 'disposing the emitter rel
 assert.strictEqual(emitter.group.parent, null, 'the emitter group leaves the weapon plane');
 assert.strictEqual(plane.userData.hobunjiHeldOverlayVfxPadding, undefined, 'disposing an aura leaves no stale replay padding');
 
-// The sampled metal determines the origin only: a crosswind streak can leave
+// Existing saved visual IDs resolve to the four cached curled sprites, not a flattened streak.
+const curlStyle = api.ALIGNMENTS.Tothal.effects.find(effect => effect.id === 'wind-streak'); // Legacy save ID must stay valid.
+assert.equal(curlStyle.label, 'Crosswind Curls');
+assert.equal(curlStyle.shape, 'wind-curl');
+const curlPlane = Object.assign(new THREE.Group(), { geometry: { parameters: { width: 0.4, height: 1.2 } } }); // Exercises the actual shared emitter, including its sprite pool.
+const curlEmitter = makeEmitter(curlPlane);
+const curlSnapshot = { ...snapshot, visual: { alignment: 'Tothal', effectId: 'wind-streak', dyeId: api.ALIGNMENTS.Tothal.dyeIds[0] }, counts: { Tothal: 1 } }; // A previously saved crosswind appearance.
+const curlTextures = new Set(); // Collect the actual map identities across multiple lifetimes.
+const beforeCurlMaterials = counts.materials; // Used to verify the new variants still share the existing bounded sprite pool.
+for (let frame = 0; frame < 120; frame++) {
+  updateEmitters(0.05, curlSnapshot, [curlEmitter]);
+  for (const particle of curlEmitter.particles) {
+    curlTextures.add(particle.sprite.material.map);
+    assert.equal(particle.motion, 'crosswind');
+    assert.equal(particle.sprite.name, 'weapon_enchantment_wind-streak');
+    assert.ok(Math.abs(particle.sprite.material.rotation - (particle.vx < 0 ? Math.PI : 0)) <= 0.280001, 'curl points along lateral drift even on its first frame');
+    assert.ok(particle.sprite.material.opacity >= 0 && particle.sprite.material.opacity <= 1, 'curl fade remains bounded');
+    if (particle.age > 0) {
+      assert.ok(Math.abs(particle.sprite.scale.x / particle.sprite.scale.y - 1.15) < 1e-9, 'curl stays open rather than stretching flat');
+      assert.ok(particle.sprite.material.opacity > 0, 'live curl fades into view');
+    } else {
+      assert.equal(particle.sprite.material.opacity, 0, 'new curls do not flash at full opacity');
+    }
+  }
+}
+assert.equal(curlTextures.size, 4, 'four silhouette textures are cached and reused over multiple lifetimes');
+assert.equal(new Set([...curlTextures].map(texture => JSON.stringify(texture.image.paths))).size, 4, 'all four cached maps have distinct authored curves');
+assert.ok([...curlTextures].every(texture => texture.image.width === 64 && texture.image.height === 64 && texture.image.paths.filter(call => call[0] === 'bezierCurveTo').length >= 3), 'every map is a small multi-curve gust, not a straight streak');
+assert.ok(counts.materials - beforeCurlMaterials <= 24, 'curl variants retain the bounded sprite pool');
+const anotherCurlEmitter = makeEmitter(curlPlane); // A separate held/preview emitter must reuse the same global silhouette textures.
+updateEmitters(0.5, curlSnapshot, [anotherCurlEmitter]);
+assert.ok(anotherCurlEmitter.particles.length >= 4);
+assert.ok(anotherCurlEmitter.particles.every(p => curlTextures.has(p.sprite.material.map)), 'curl textures are shared across emitters');
+disposeEmitter(anotherCurlEmitter);
+clearEmitter(curlEmitter);
+updateEmitters(0.5, snapshot, [curlEmitter]);
+assert.ok(curlEmitter.particles.length > 0 && curlEmitter.particles.every(p => !curlTextures.has(p.sprite.material.map)), 'recycled sprites switch to the selected non-wind texture');
+clearEmitter(curlEmitter);
+updateEmitters(0.5, curlSnapshot, [curlEmitter]);
+assert.ok(curlEmitter.particles.every(p => curlTextures.has(p.sprite.material.map)), 'recycled sprites switch back to cached wind curls');
+disposeEmitter(curlEmitter);
+
+// Restore a legacy saved ID through the actual gear state and multi-layer preview path.
+const originalCounts = context.window.EnchantmentSystem.planarCounts; // Restore the baseline fixture for subsequent Ohthic tests.
+context.window.EnchantmentSystem.planarCounts = () => ({ Tothal: 1 });
+gear.weaponEnchantmentVisuals = { dagger_copper: { ...curlSnapshot.visual, colorAlignment: 'Tothal' } };
+assert.equal(api.stateFor('dagger_copper').effectId, 'wind-streak', 'normalization preserves existing saved crosswind appearances');
+const curlPreviewPlane = Object.assign(new THREE.Group(), { isObject3D: true, geometry: { parameters: { width: 0.4, height: 1.2 } } });
+const curlPreview = api.createPreviewEmitter(curlPreviewPlane, 'dagger_copper', [{ plane: curlPreviewPlane, mask: snapshot.mask }]);
+assert.ok(curlPreview);
+for (let i = 0; i < 15; i++) curlPreview.update(0.05);
+assert.ok(curlPreviewPlane.children[0].children.length > 0 && curlPreviewPlane.children[0].children.every(sprite => curlTextures.has(sprite.material.map)), 'real equipment preview shares the cached curl textures');
+curlPreview.dispose();
+assert.equal(curlPreviewPlane.children.length, 0);
+delete gear.weaponEnchantmentVisuals;
+context.window.EnchantmentSystem.planarCounts = originalCounts;
+
+// The sampled metal determines the origin only: a crosswind curl can leave
 // the blade in local XY and expand its billboard independently of that mask.
 const edgePlane = new THREE.Group(); // Used to test a thin blade that cannot contain the entire animated effect.
 edgePlane.geometry = { parameters: { width: 0.2, height: 0.6 } };
 const edgeEmitter = makeEmitter(edgePlane); // Used to verify free motion and growing replay coverage on the same live sprite.
-const edgeSnapshot = { ...snapshot, mask: { indices: [0], width: 2, height: 2 } }; // Forces the metal origin to the upper-left source pixel.
+const edgeSnapshot = { ...curlSnapshot, mask: { indices: [0], width: 2, height: 2 } }; // Forces the metal origin to the upper-left source pixel.
 updateEmitters(0.15, edgeSnapshot, [edgeEmitter]);
 const freeParticle = edgeEmitter.particles[0]; // Used to drive a deterministic crosswind across the blade's left edge.
 assert.ok(freeParticle, 'the metal source pixel still emits a particle');
 assert.strictEqual(freeParticle.baseX, -0.05, 'the particle starts on the selected source-metal pixel');
-freeParticle.motion = 'crosswind'; freeParticle.speed = 0.45; freeParticle.vx = -0.45; freeParticle.life = 2;
+assert.equal(freeParticle.motion, 'crosswind');
+freeParticle.speed = 0.45; freeParticle.vx = -0.45; freeParticle.life = 2;
 updateEmitters(0.45, edgeSnapshot, [edgeEmitter]);
 assert.ok(freeParticle.sprite.position.x < -0.1, 'a particle may move outside the blade instead of being constrained to metal pixels');
 assert.ok(freeParticle.sprite.scale.x > freeParticle.baseSize, 'growth is not limited to the originating metal pixel');
-assert.ok(edgePlane.userData.hobunjiHeldOverlayVfxPadding > 0.1, 'screen-space replay coverage tracks the complete out-of-blade streak');
+assert.ok(edgePlane.userData.hobunjiHeldOverlayVfxPadding > 0.1, 'screen-space replay coverage tracks the complete out-of-blade curl');
 disposeEmitter(edgeEmitter);
 
 // HeldObjectRenderOrder redraws held planes in its own overlay pass (layer 29);

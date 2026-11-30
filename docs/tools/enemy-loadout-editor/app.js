@@ -1,4 +1,4 @@
-import { EnemyPreview } from './preview.js?v=20261130namedNpcAudit2';
+import { EnemyPreview } from './preview.js?v=20261130FlailRestLoader1';
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = 'hobunji.enemyLoadoutWorkshop.v1';
 const state = {

@@ -18,7 +18,8 @@
     FLURRY_FLOURISH_NUMERIC_MULTIPLIER,
     FLURRY_FLOURISH_PROC_CHANCE,
     ENCHANTMENT_POWER_PER_IMMUNDANITY,
-    FORMULA_LEVEL_STEP:0.25, // Applied magnitude increases by 25% for each additional distinct formula.
+    FORMULA_LEVEL_STEP:0.25, // Ordinary non-affliction numerical benefits gain 25% per extra formula.
+    AFFLICTION_FORMULA_LEVEL_STEP:0.50, // Affliction buildup, reserve grants and Sicced power gain 50% per extra formula.
     MASTERY_POWER_LOSS_PER_IMMUNDANITY,
 
     SICCED_DURATION_S: 8, // Used as the transient target-lock lifetime for Sicced.
@@ -92,17 +93,17 @@
     mirrored: Object.freeze({
       id: 'mirrored', displayName: 'Mirrored', type: 'Base', alignment: 'Kanthic',
       icon: '◈', scalable: Object.freeze({ amount: true }),
-      description: 'Actual Health damage dealt grants an equal amount of Mirrored Health.',
+      description: 'Actual Health damage dealt grants Mirrored Health, which absorbs incoming damage.',
     }),
     spiritHeal: Object.freeze({
       id: 'spiritHeal', displayName: 'Spirit Heal', type: 'Base', alignment: 'Ohthic',
       icon: '♡', scalable: Object.freeze({ amount: true }),
-      description: 'Restores 5% of actual Health damage to the wielder and 15% independently to each nearby living ally within 12 tiles. Values scale with Immundanity.',
+      description: 'Restores a share of actual Health damage to the wielder and independently to each nearby living ally. Values scale with Immundanity.',
     }),
     livingFlame: Object.freeze({
       id: 'livingFlame', displayName: 'Living Flame', type: 'Base', alignment: 'Hronal',
       icon: '♨', scalable: Object.freeze({ burningAmount: true, kindlingAmount: true }),
-      description: 'Hits burn enemies and kindle the wielder. Rolling away Burning throws three times the cured fire into nearby enemies.',
+      description: 'Hits burn enemies and kindle the wielder. Rolling away Burning transfers amplified cured fire into nearby enemies.',
     }),
     livingGust: Object.freeze({
       id: 'livingGust', displayName: 'Living Gust', type: 'Base', alignment: 'Tothal',
@@ -113,50 +114,50 @@
       id: 'stormwake', displayName: 'Windblown', type: 'Base', alignment: 'Tothal',
       icon: '🌊', scalable: Object.freeze({ amount: true }),
       hitAffliction: Object.freeze({ id: 'windblownStamina', amount: 6 }),
-      description: 'Each hit adds 6 Windblown Stamina and changes the world-space wind direction. The wind adds movement up to 50% of available speed on the ground or 75% in midair at 100 points; moving with it costs Footing (50% more in midair), moving against it slows travel. Naturally fades. Values scale with Immundanity.',
+      description: 'Each hit adds Windblown Stamina and changes the world-space wind direction. The wind adds movement up to 50% of available speed on the ground or 75% in midair at 100 points; moving with it costs Footing (50% more in midair), moving against it slows travel. Naturally fades. Values scale with Immundanity.',
     }),
     stonebind: Object.freeze({
       id: 'stonebind', displayName: 'Leadbound', type: 'Base', alignment: 'Hronal',
       icon: '⛰', scalable: Object.freeze({ amount: true }),
       hitAffliction: Object.freeze({ id: 'leadboundStamina', amount: 5 }),
-      description: 'Each hit adds 5 Leadbound Stamina. Movement speed, dodge speed and lunge distance fall by 0.75% per point, up to 75%. Ordinary Stamina expenditure removes it first; it also naturally recovers. Values scale with Immundanity.',
+      description: 'Each hit adds Leadbound Stamina. Movement speed, dodge speed and lunge distance fall by 0.75% per point, up to 75%. Ordinary Stamina expenditure removes it first; it also naturally recovers. Values scale with Immundanity.',
     }),
     soulweight: Object.freeze({
       id: 'soulweight', displayName: 'Soulweight', type: 'Base', alignment: 'Kanthic',
       icon: '◉', scalable: Object.freeze({ amount: true }),
       hitAffliction: Object.freeze({ id: 'soulweightedHealth', amount: 6 }),
-      description: 'Each hit adds 6 Soulweighted Health. Subsequent direct Health loss discharges Soulweight into equal ordinary Stamina loss, without creating Exhaustion. Values scale with Immundanity.',
+      description: 'Each hit adds Soulweighted Health. Subsequent direct Health loss discharges Soulweight into equal ordinary Stamina loss, without creating Exhaustion. Values scale with Immundanity.',
     }),
     ancestralSight: Object.freeze({
       id: 'ancestralSight', displayName: 'Weightless', type: 'Base', alignment: 'Ohthic',
       icon: '◈', scalable: Object.freeze({ amount: true }),
       grantAffliction: Object.freeze({ id: 'weightlessStamina', amount: 5 }),
-      description: 'Each successful hit grants the wielder 5 Weightless Stamina. Movement, dodge speed and lunge distance gain +2% per point, up to +200%. It naturally fades and is spent last.'
+      description: 'Each successful hit grants the wielder Weightless Stamina. Movement, dodge speed and lunge distance gain +2% per point, up to +200%. It naturally fades and is spent last.'
     }),
     stormRenewal: Object.freeze({
       id: 'stormRenewal', displayName: 'Storm Renewal', type: 'Flourish', alignment: 'Tothal',
       icon: '↻', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
       grantAffliction: Object.freeze({ id: 'currentStamina', amount: 8 }),
-      description: 'Grants 8 Current Stamina, usable exclusively for dodge costs at two ordinary Stamina per point. Values scale with Immundanity; Flurry hits grant one quarter.',
+      description: 'Grants Current Stamina, usable exclusively for dodge costs at two ordinary Stamina per point. Values scale with Immundanity; Flurry hits grant one quarter.',
     }),
     bedrock: Object.freeze({
       id: 'bedrock', displayName: 'Tempered', type: 'Flourish', alignment: 'Hronal',
       icon: '◆', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
       grantAffliction: Object.freeze({ id: 'temperedFooting', amount: 10 }),
-      description: 'Grants 10 Tempered Footing. Each point increases Attack Power (affliction buildup) by 2%, up to +200%. Each point absorbs one Footing damage; it does not naturally decay. Values scale with Immundanity; Flurry hits grant one quarter.',
+      description: 'Grants Tempered Footing. Each point increases Attack Power (affliction buildup) by 2%, up to +200%. Each point absorbs one Footing damage; it does not naturally decay. Values scale with Immundanity; Flurry hits grant one quarter.',
     }),
     blackBargain: Object.freeze({
       id: 'blackBargain', displayName: 'Black Bargain', type: 'Flourish', alignment: 'Kanthic',
       icon: '☾', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
       grantAffliction: Object.freeze({ id: 'pactHealth', amount: 8 }),
-      description: 'Grants 8 Pact Health, which absorbs two direct Health damage per point. Every point spent adds one Soulweighted Health to the wielder. Values scale with Immundanity; Flurry hits grant one quarter.',
+      description: 'Grants Pact Health, which absorbs two direct Health damage per point. Every point spent adds one Soulweighted Health to the wielder. Values scale with Immundanity; Flurry hits grant one quarter.',
     }),
     ancestralMercy: Object.freeze({
       id: 'ancestralMercy', displayName: 'Unshackled', type: 'Flourish', alignment: 'Ohthic',
       icon: '✧', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
       allowedSlots: Object.freeze(['tap2', 'hold1', 'hold2']),
       grantAffliction: Object.freeze({ id: 'unshackledStamina', amount: 8 }),
-      description: 'Quick and Held Flourishes grant 8 Unshackled Stamina. Combo attacks snapshot +2% speed per point (up to +200%) before spending it. Flurry grants one quarter.'
+      description: 'Quick and Held Flourishes grant Unshackled Stamina. Combo attacks snapshot +2% speed per point (up to +200%) before spending it. Flurry grants one quarter.'
     }),
     feyDementedStamina: Object.freeze({
       id: 'feyDementedStamina', displayName: 'Demented Stamina', type: 'Base', alignment: 'Fey',
@@ -168,7 +169,7 @@
     }),
     feyTurnabout: Object.freeze({
       id: 'feyTurnabout', displayName: 'False Bearing', type: 'Base', alignment: 'Fey',
-      icon: '↻', description: 'Every successful hit has a seeded 10% chance to rotate the target 180°.',
+      icon: '↻', description: 'Every successful hit has a seeded chance to rotate the target 180°.',
     }),
     feyHypedPulse: Object.freeze({
       id: 'feyHypedPulse', displayName: 'Hyped Pulse', type: 'Flourish', alignment: 'Fey',
@@ -179,6 +180,12 @@
       icon: '☾', flurryBehavior: 'proc', description: 'A qualifying strike adds a stronger burst of Panicked Stamina, making the target’s next dodge dangerous.',
     }),
   });
+
+  const AFFLICTION_RANK_IDS = new Set([
+    'burning', 'frostbitten', 'mirrored', 'livingFlame', 'stormwake', 'stonebind', 'soulweight', 'ancestralSight',
+    'sicced', 'fury', 'moralized', 'resolve', 'stormRenewal', 'bedrock', 'blackBargain', 'ancestralMercy',
+    'feyDementedStamina', 'feyPanickedStamina', 'feyHypedPulse', 'feyDreadPulse',
+  ]); // Used by rankMultiplier for affliction-producing enchantments only; no extra work in resource ticks.
 
   const LEGACY_FEY_IDS = Object.freeze({
     feyPhantomWound: 'feyDementedStamina',
@@ -357,10 +364,12 @@
   }
   function levelMultiplier(key,id,slotId){
     if(window.BanditCaptainArmaments?.unlootedEnchantmentState?.(key))return 1;
-    return rankMultiplier(appliedLevel(key,id,slotId));
+    return rankMultiplier(appliedLevel(key,id,slotId),id);
   }
-  function rankMultiplier(rank){
-    return Number.isInteger(rank)&&rank>=2&&rank<=5?1+(rank-1)*TUNING.FORMULA_LEVEL_STEP:1;
+  function rankMultiplier(rank,id){
+    if (!Number.isInteger(rank) || rank < 2 || rank > 5) return 1;
+    const step = AFFLICTION_RANK_IDS.has(id) ? TUNING.AFFLICTION_FORMULA_LEVEL_STEP : TUNING.FORMULA_LEVEL_STEP; // Applied once per eligible attack or preview.
+    return 1 + (rank - 1) * step;
   }
   function writeLevel(state,key,rank){
     if(Number.isInteger(rank)&&rank>=2&&rank<=5)(state.levels||={})[key]=rank;
@@ -450,7 +459,10 @@
   }
 
   function activeDefinitions(key = weaponKey()) {
-    const state = stateFor(key);
+    return definitionsForState(stateFor(key));
+  }
+
+  function definitionsForState(state) {
     const active = []; // Base first, then eligible flourishes in their existing property order.
     for (const id of state.base) if (id && DEFINITIONS[id]) active.push(DEFINITIONS[id]);
     for (const slot of Object.keys(state.flourishes)) {
@@ -462,8 +474,12 @@
 
   function getWeaponImmundanity(input = weaponKey()) {
     const key = typeof input === 'string' ? input : input?.key || input?.id || weaponKey();
+    return immundanityForDefinitions(activeDefinitions(key));
+  }
+
+  function immundanityForDefinitions(definitions) {
     const counts = { Tothal: 0, Hronal: 0, Kanthic: 0, Ohthic: 0 };
-    for (const def of activeDefinitions(key)) if (counts[def.alignment] != null) counts[def.alignment]++; // Fey does not have an opposed Immundanity count.
+    for (const def of definitions) if (counts[def.alignment] != null) counts[def.alignment]++; // Fey does not have an opposed Immundanity count.
     return Math.abs(counts.Tothal - counts.Hronal) + Math.abs(counts.Kanthic - counts.Ohthic);
   }
 
@@ -737,30 +753,30 @@
     const power=coffin?1+(['Hronal','Tothal','Kanthic','Ohthic'].includes(alignment)?ENCHANTMENT_POWER_PER_IMMUNDANITY:0):getEnchantmentPowerMultiplier(key); // At most two equipped Base IDs; avoids scanning the expanded catalog on every hit.
     for (const id of baseIds) {
       const def = DEFINITIONS[id];
-      if (def?.hitAffliction) applyRealmHitAffliction(event, def, power*rankMultiplier(ranks?.[id]));
-      if (def?.grantAffliction) applyRealmFlourish(event, def, power*rankMultiplier(ranks?.[id])); // Weightless is a self-grant on every Base hit.
+      if (def?.hitAffliction) applyRealmHitAffliction(event, def, power*rankMultiplier(ranks?.[id],id));
+      if (def?.grantAffliction) applyRealmFlourish(event, def, power*rankMultiplier(ranks?.[id],id)); // Weightless is a self-grant on every Base hit.
     }
 
     if (baseIds.includes('burning')) {
-      applyAttributedAffliction(target, 'burningHealth', scaled(DEFINITIONS.burning, key, TUNING.BURNING_APPLICATION, 'amount', power*rankMultiplier(ranks?.burning)), event.attacker);
+      applyAttributedAffliction(target, 'burningHealth', scaled(DEFINITIONS.burning, key, TUNING.BURNING_APPLICATION, 'amount', power*rankMultiplier(ranks?.burning,'burning')), event.attacker);
     }
     if (baseIds.includes('frostbitten')) {
-      applyAttributedAffliction(target, 'frostbittenStamina', scaled(DEFINITIONS.frostbitten, key, TUNING.FROSTBITTEN_APPLICATION, 'amount', power*rankMultiplier(ranks?.frostbitten)), event.attacker);
+      applyAttributedAffliction(target, 'frostbittenStamina', scaled(DEFINITIONS.frostbitten, key, TUNING.FROSTBITTEN_APPLICATION, 'amount', power*rankMultiplier(ranks?.frostbitten,'frostbitten')), event.attacker);
     }
     if (baseIds.includes('mirrored') && event.actualDamage > 0) {
-      const amount = scaled(DEFINITIONS.mirrored, key, event.actualDamage * TUNING.MIRRORED_HEALTH_RATIO, 'amount', power*rankMultiplier(ranks?.mirrored));
+      const amount = scaled(DEFINITIONS.mirrored, key, event.actualDamage * TUNING.MIRRORED_HEALTH_RATIO, 'amount', power*rankMultiplier(ranks?.mirrored,'mirrored'));
       applyEnhanced(event.attacker, 'mirroredHealth', amount, 'Mirrored');
     }
-    if (baseIds.includes('spiritHeal')) applySpiritHeal(event, power*rankMultiplier(ranks?.spiritHeal));
+    if (baseIds.includes('spiritHeal')) applySpiritHeal(event, power*rankMultiplier(ranks?.spiritHeal,'spiritHeal'));
     if (baseIds.includes('livingFlame')) {
-      const targetBurn = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION, 'burningAmount', power*rankMultiplier(ranks?.livingFlame));
+      const targetBurn = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION, 'burningAmount', power*rankMultiplier(ranks?.livingFlame,'livingFlame'));
       const selfKindling = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_SELF_KINDLING_APPLICATION, 'kindlingAmount', power);
       applyAttributedAffliction(target, 'burningHealth', targetBurn, event.attacker);
       window.ResourceSystem?.addAffliction?.(event.attacker, 'kindlingHealth', selfKindling);
     }
 
     for (const id of ['feyDementedStamina', 'feyPanickedStamina', 'feyTurnabout']) {
-      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id]) });
+      if (baseIds.includes(id)) window.FeyIllusions?.apply?.(id, target, { weaponKey: key, attacker: event.attacker, effectMultiplier: rankMultiplier(ranks?.[id],id) });
     }
     if(!event.attacker?.ruinWallCoffin)applyFlourish(event);
   }
@@ -887,12 +903,87 @@
     return Object.values(DEFINITIONS).filter(def => def.type === type);
   }
 
+  // Menu-only preview: no equip, save, RNG, resource transaction or frame listener.
+  const formatEffect = n => String(Number(n.toFixed(4))); // Human-readable nominal values, without floating-point noise.
+  function effectSummary(id, rank, immundanity, slotId) {
+    const def = DEFINITIONS[id];
+    if (!def) return '';
+    if (def.type === 'Flourish' && !allowsFlourishSlot(id,slotId)) return 'Inactive legacy Flourish in this slot';
+    const planar = 1 + immundanity * ENCHANTMENT_POWER_PER_IMMUNDANITY; // Same weapon-wide multiplier as real hits.
+    const ranked = rankMultiplier(rank,id); // Shared formula policy; Fey deliberately ignores planar power.
+    const p = ranked * (def.alignment === 'Fey' ? 1 : planar);
+    const n = value => formatEffect(value * p); // Scales authored benefit constants only.
+    const label = effect => window.ResourceSystem?.AFFLICTIONS?.[effect]?.name || effect;
+    const grant = (amount, name) => '+' + n(amount) + ' ' + name;
+    let summary = '';
+    if (def.hitAffliction) summary = grant(def.hitAffliction.amount, label(def.hitAffliction.id)) + ' to target';
+    else if (def.grantAffliction) summary = grant(def.grantAffliction.amount, label(def.grantAffliction.id)) + ' to wielder';
+    else if (def.alignment === 'Fey') {
+      const effect = window.FeyIllusions?.EFFECTS?.[id]; // Read the actual Fey application table, never duplicate its values.
+      if (effect?.chance != null) summary = formatEffect(Math.min(1,effect.chance*p)*100) + '% chance to turn target 180°';
+      else if (effect) summary = grant(effect.buildup,label(effect.grant || effect.affliction)) + (effect.grant ? ' to wielder' : ' to target');
+    } else switch (id) {
+      case 'burning': summary = grant(TUNING.BURNING_APPLICATION,'Burning Health') + ' to target'; break;
+      case 'frostbitten': summary = grant(TUNING.FROSTBITTEN_APPLICATION,'Frostbitten Stamina') + ' to target'; break;
+      case 'mirrored': summary = n(TUNING.MIRRORED_HEALTH_RATIO*100) + '% of actual damage as Mirrored Health'; break;
+      case 'spiritHeal': summary = n(TUNING.SPIRIT_HEAL_SELF_RATIO*100) + '% of actual damage healed to self; ' + n(TUNING.SPIRIT_HEAL_ALLY_RATIO*100) + '% to each eligible ally within ' + TUNING.SPIRIT_HEAL_RADIUS_TILES + ' tiles'; break;
+      case 'livingFlame': summary = grant(TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION,'Burning Health') + ' to target per hit; +' + formatEffect(TUNING.LIVING_FLAME_SELF_KINDLING_APPLICATION*planar) + ' Kindling Health to self per hit; roll transfers ×' + n(TUNING.LIVING_FLAME_ROLL_TRANSFER_MULTIPLIER) + ' cured Burning within ' + TUNING.LIVING_FLAME_ROLL_TRANSFER_RADIUS_TILES + ' tiles'; break;
+      case 'livingGust': summary = '+' + n((TUNING.LIVING_GUST_KNOCKBACK_MULTIPLIER-1)*100) + '% knockback; +' + n((TUNING.LIVING_GUST_LUNGE_MULTIPLIER-1)*100) + '% lunge; ×' + TUNING.LIVING_GUST_CONE_MULTIPLIER + ' gust cone; peripheral knockback ' + formatEffect((1+(TUNING.LIVING_GUST_KNOCKBACK_MULTIPLIER-1)*p)*TUNING.LIVING_GUST_PERIPHERAL_KNOCKBACK_MULTIPLIER*100) + '% of base (before weapon shape); costs ' + formatEffect(TUNING.LIVING_GUST_SELF_FOOTING_COST*planar) + ' Footing per attack; ×' + TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER + ' offense if self-toppled'; break;
+      case 'sicced': summary = '+' + n(TUNING.SICCED_COMPANION_POWER_BONUS*100) + '% companion damage, Footing damage, buildup and knockback for ' + TUNING.SICCED_DURATION_S + ' s'; break;
+      case 'fury': summary = grant(TUNING.FURIOUS_STAMINA_AMOUNT,'Furious Stamina') + ' to wielder and eligible companions'; break;
+      case 'moralized': summary = grant(TUNING.MORALIZED_STAMINA_AMOUNT,'Moralized Stamina') + ' to wielder and eligible companions'; break;
+      case 'resolve': summary = grant(TUNING.RESOLUTE_HEALTH_AMOUNT,'Resolute Health') + ' and ' + grant(TUNING.RESOLUTE_FOOTING_AMOUNT,'Resolute Footing') + ' to wielder and eligible companions'; break;
+    }
+    if (def.type === 'Base') return summary ? (id === 'livingGust' || id === 'livingFlame' ? summary : summary + ' per successful hit') : 'Effect details unavailable';
+    // Display only triggers that the selected slot can actually use.
+    if (slotId === 'tap1') return summary + ' on combo finishers';
+    if (slotId === 'tap2') return summary + ' on qualifying Quick Attack bonuses';
+    if (slotId === 'hold1' || slotId === 'hold2') {
+      summary += ' on fully charged hits';
+      if (slotId === 'hold2' && def.alignment !== 'Fey' && id !== 'ancestralMercy' && id !== 'fury') summary += ' or successful defensive blocks/near-hit dodges';
+      if (def.flurryBehavior === 'numeric' && def.grantAffliction) {
+        summary += '; Flurry: ' + grant(def.grantAffliction.amount*FLURRY_FLOURISH_NUMERIC_MULTIPLIER,label(def.grantAffliction.id)) + ' per hit';
+      } else if (def.flurryBehavior === 'proc') {
+        summary += '; Flurry: ' + formatEffect(FLURRY_FLOURISH_PROC_CHANCE*100) + '% chance per hit for full effect';
+      }
+    }
+    return summary || 'Effect details unavailable';
+  }
+
+  function appliedEffectSummary(key,id,slotId) {
+    return effectSummary(id,appliedLevel(key,id,slotId),getWeaponImmundanity(key),slotId);
+  }
+
+  function previewSelection(key,id,slot) {
+    const def = DEFINITIONS[id];
+    if (!def) return null;
+    const state = cleanWeaponState(store()[key]); // Copy saved state; never normalize or edit the equipped record for a preview.
+    const previous = def.type === 'Base' ? state.base[slot] : state.flourishes[slot];
+    if (def.type === 'Base') {
+      if (!Number.isInteger(slot) || slot < 0 || slot >= BASE_LIMIT || (state.base.includes(id) && previous !== id)) return null;
+      state.base[Math.min(slot,state.base.length)] = id;
+    } else {
+      if (!(window.Combat?.loadout?.SLOT_IDS || ['tap1','tap2','hold1','hold2']).includes(slot) || !allowsFlourishSlot(id,slot)) return null;
+      state.flourishes[slot] = id;
+    }
+    const rank = Math.max(formulaLevel(id)||1, previous === id ? appliedLevel(key,id,def.type === 'Flourish' ? slot : undefined) : 1); // Match upgrade-only service; never advertise a downgrade.
+    const immundanity = immundanityForDefinitions(definitionsForState(state)); // Includes every other currently active slot.
+    const isChange = previous !== id || rank > appliedLevel(key,id,def.type === 'Flourish' ? slot : undefined); // Same upgrade-only rule as Garanki's payment handler.
+    return { id, rank, isChange, immundanity, enchantmentPower:1+immundanity*ENCHANTMENT_POWER_PER_IMMUNDANITY,
+      masteryPower:Math.max(0,1-immundanity*MASTERY_POWER_LOSS_PER_IMMUNDANITY),
+      summary:effectSummary(id,rank,immundanity,def.type === 'Flourish' ? slot : undefined) };
+  }
+
   function readOnlyValue(id,key,slotId) {
     const el = document.createElement('div');
     el.className = 'settings-desc';
     const def = DEFINITIONS[id];
     el.textContent = def ? `${def.icon || ''} ${def.displayName} · Lv ${appliedLevel(key,id,slotId)} · ${def.alignment}` : '— Empty —';
-    if (def) el.title = def.description;
+    if (def) {
+      el.textContent += '\n' + appliedEffectSummary(key,id,slotId) + '\n' + def.description;
+      el.style.whiteSpace = 'pre-line'; // Always readable on touch devices, without hovering over a tooltip.
+      el.style.overflowWrap = 'anywhere';
+    }
     return el;
   }
 
@@ -908,6 +999,9 @@
       `Immundanity: ${getWeaponImmundanity(key)}`,
       `Enchantment power: ×${getEnchantmentPowerMultiplier(key).toFixed(2)}`,
       `Mastery effects: ×${getMasteryPowerMultiplier(key).toFixed(2)}`,
+      `Affliction formula bonuses (I–V): ×1 / ×1.5 / ×2 / ×2.5 / ×3; non-affliction effects retain ×1 to ×2. Self-costs unchanged by level.`,
+      ...state.base.map(id => `${DEFINITIONS[id].displayName}: ${appliedEffectSummary(key,id)}`),
+      ...Object.entries(state.flourishes).map(([slot,id]) => `${slot}: ${DEFINITIONS[id].displayName}: ${appliedEffectSummary(key,id,slot)}`),
       `Sicced target: ${getCurrentSiccedTarget() ? targetName(getCurrentSiccedTarget()) : 'none'}`,
       ...attunement,
       `Movement compositor: ${JSON.stringify(window.ResourceSystem?.movementDebug?.(window.Combat?.deps?.player) || {})}`,
@@ -1044,6 +1138,7 @@
     formulaIds, formulaLevel, formulaNumber, rollFormulaState, appliedLevel, levelMultiplier,
     cleanWeaponState,
     diagnosticsLines,
+    appliedEffectSummary, previewSelection,
     getCompanionTargetPowerMultiplier,
     stateFor,
     equipBase,

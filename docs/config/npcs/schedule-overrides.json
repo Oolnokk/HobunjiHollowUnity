@@ -1,6 +1,10 @@
 {
   "schema": "hobunji_npc_schedule_overrides.v1",
   "note": "Small runtime NPC corrections that depend on map layout, other NPC schedules, or authoritative living/deceased state. Applied by LocalDBOverrides after the NPC database loads so these tweaks stay out of game.js and the large NPC database.",
+  "personalityOverrides": [
+    { "npcId": "takua_ao_hakaru", "personality": { "sociability": 0.22, "shyness": 0.78, "inhibition": 82 } },
+    { "npcId": "namui_u_hakaru", "personality": { "sociability": 0.86, "shyness": 0.18, "inhibition": 40 } }
+  ],
   "removeNpcIds": [
     "hammerhead_tuhupnuk"
   ],
