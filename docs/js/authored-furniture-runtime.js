@@ -41,8 +41,8 @@
 
 
   const wallTorchSpriteUrl = typeof document !== 'undefined' && document.currentScript?.src
-    ? new URL('../assets/toolsprites/torch.png', document.currentScript.src).href
-    : 'assets/toolsprites/torch.png'; // Existing handheld PNG resolves relative to this script from the game and editors.
+    ? new URL('../assets/toolsprites/torch_wall.png', document.currentScript.src).href
+    : 'assets/toolsprites/torch_wall.png'; // Offline copy of torch.png with the held torch's off-white fuel tint; raw markers remain in the handheld source.
   const wallTorchArtCaches = new WeakMap(); // One torch texture and mesh/material pair per Three.js instance, not per fixture.
   function getWallTorchArt(Three) {
     if (wallTorchArtCaches.has(Three)) return wallTorchArtCaches.get(Three);
@@ -69,7 +69,7 @@
     if (previous) return previous; // Avoid duplicate decorative lights on reattachment.
     const shared = getWallTorchArt(Three);
     if (!shared) return null;
-    const origin = options.position || [0,.82,.31]; // Perch contacts the bottom of the PNG handle, not the flame.
+    const origin = options.position || [0,.865,.34]; // Baked grip pivot at the unchanged wall_torch_rest box centroid.
     const scale = Number.isFinite(Number(options.scale)) ? Math.min(3,Math.max(.2,Number(options.scale))) : 1;
     const pivot = new Three.Group(); // Parent transform follows arbitrary wall yaw and support adjustment.
     pivot.name = 'wall_torch_handheld_sprite';
@@ -79,7 +79,9 @@
     const png = new Three.Mesh(shared.geometry,shared.material);
     png.name = 'wall_torch_actual_handheld_png';
     png.rotation.z = Math.PI; // torch.png's business end is image -Y: DOWN on the artwork is UP when mounted.
-    png.position.set(0,.35,.017);
+    // Baked from the authored hand grip (-.08, 0, -.05), its .5 x (1204/900) plane,
+    // the .26 x .70 furniture plane and PI sprite flip. The grip is now exactly the pivot.
+    png.position.set(-.0416,.0261627907,0);
     png.userData.nonInteractive = true;
     png.raycast = () => {}; // Pixel art never blocks fixture selection or game interactions.
     png.userData.noOutline = true; // The authored torch PNG already has its own black silhouette ink.
@@ -88,14 +90,14 @@
     pivot.add(png);
     const flameAnchor = new Three.Group(); // World/player-campfire particles follow the torch's existing tilted grip.
     flameAnchor.name = 'wall_torch_campfire_flame_anchor';
-    flameAnchor.position.set(0,.73,.038);
+    flameAnchor.position.set(-.0337484383,.2692937755,.021); // Baked original purple-mask centroid, relative to the grip; retain the front-of-art depth.
     pivot.add(flameAnchor);
     group.userData = group.userData || {};
     group.userData.wallTorchFireAnchor = flameAnchor; // InteriorFireFloorRuntime uses this anchor for the canonical emitter.
     if (Three.PointLight && options.light !== false) {
       const light = new Three.PointLight(0xffa04a,.85,5,2); // Preserve existing wall-torch light mask behavior.
       light.name = 'WallTorchLight';
-      light.position.set(0,.69,.06);
+      light.position.set(-.0337484383,.2692937755,.043); // Move the existing light with the corrected wick; no extra light.
       light.userData.intentionalFakeLightSource = true;
       light.userData.furnitureLightMask = true;
       window.FurnitureLightRegistry?.register?.(light);

@@ -21,8 +21,8 @@
     torch: { width: .18, height: .54 }
   });
   const torchSpriteUrl = typeof document !== 'undefined' && document.currentScript?.src
-    ? new URL('../assets/toolsprites/torch.png',document.currentScript.src).href
-    : 'assets/toolsprites/torch.png'; // Isolated editors load the same handheld PNG even without AuthoredFurniture.
+    ? new URL('../assets/toolsprites/torch_wall.png',document.currentScript.src).href
+    : 'assets/toolsprites/torch_wall.png'; // Isolated editors use the same precolored handheld art as AuthoredFurniture.
   const torchSpriteTextures = new WeakMap(); // One texture per Three instance for house fixtures whose authored runtime is absent.
   const isWindow = fixture => WINDOWS.has(fixture?.key);
   const validFace = face => face?.tag === 'wall' && Array.isArray(face.v) && face.v.length === 4
@@ -518,9 +518,9 @@
         addBox(0,-h*.39,.11,w*.21,h*.09,.21,bracket); // Perch projects toward the room.
         const handleRest=addBox(0,-h*.40,.21,w*.55,h*.16,.08,bracket); // Solid 3D socket supports the leaning handle.
         handleRest.rotation.x=Math.PI/6; // Match the torch's 30° outward lean, not a flat ledge.
-        const spriteOptions={position:[0,-h*.42,.23],scale:h/.72}; // Keeps the tip within the saved fixture's height.
+        const spriteOptions={position:[0,-h*.40,.21],scale:h/.72}; // The unchanged house socket centroid is the baked grip pivot.
         if(!global.AuthoredFurniture?.attachWallTorchSprite?.(mount,THREE,spriteOptions)){
-          // House Piece Author may not load AuthoredFurniture; use the same torch.png and inverted sprite directly.
+          // House Piece Author may not load AuthoredFurniture; use the same precolored PNG and baked grip directly.
           if(THREE.TextureLoader && THREE.PlaneGeometry && THREE.MeshBasicMaterial){
             let texture=torchSpriteTextures.get(THREE);
             if(!texture){texture=new THREE.TextureLoader().load(torchSpriteUrl);torchSpriteTextures.set(THREE,texture);}
@@ -535,9 +535,9 @@
             art.rotation.z=Math.PI; // Burning end is PNG -Y; flip to world +Y.
             const tilt=new THREE.Group(); // The standalone House Editor follows the same tilted grip as AuthoredFurniture.
             tilt.name='wall_torch_handheld_sprite';
-            tilt.position.set(0,-h*.42,.23);
+            tilt.position.set(0,-h*.40,.21); // Match the existing handleRest centroid.
             tilt.rotation.x=Math.PI/6; // +X pitches the torch's upper end outward toward the room.
-            art.position.set(0,spriteHeight*.5,.017*(h/.72)); // Identical scaled handle pivot to the shared authored renderer.
+            art.position.set(-.0416*(h/.72),.0261627907*(h/.72),0); // Baked grip offset, scaled by the existing house fixture size.
             art.raycast=()=>{};
             tilt.add(art);
             mount.add(tilt);

@@ -8,6 +8,8 @@ on:
       - 'docs/js/wall-ornament-placement.js'
       - 'docs/js/house-wall-fixtures.js'
       - 'docs/config/furniture-authored/wallTorch.json'
+      - 'docs/assets/toolsprites/torch.png'
+      - 'docs/assets/toolsprites/torch_wall.png'
       - 'scripts/test-torch-lantern-furniture.js'
   workflow_dispatch:
 
