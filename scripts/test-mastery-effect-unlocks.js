@@ -205,6 +205,22 @@ async function main() {
   }
   const knockdownTablet = api.itemKey('blunt', 1, 'debuff_durationS_1_id_knockdown', 'tablet');
   assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.31, 0.39, 0, 0.75, 0.99]), [knockdownTablet], 'a sharp-wielding catacomb corpse can yield blunt Knockdown after a regional miss');
+  const bias = pools.mastery_ghoul.mastery.effectBiasBySource.caveSkeletonBody; // Verify the authored rank-specific exception against the actual item catalog.
+  assert.deepEqual(bias.ranks, [1, 2, 3]);
+  assert.equal(bias.chance, 0.75);
+  const rankMidpoints = [0.225, 0.625, 0.9]; // Midpoints of the existing 45:35:20 rank weights.
+  for (const [index, rankRoll] of rankMidpoints.entries()) {
+    const rank = index + 1; // The sampled rank is used to verify the exact readable lesson.
+    const key = api.itemKey('blunt', rank, bias.effectId, 'tablet');
+    assert.ok(items.ITEM_DEFS[key]?.masteryUnlock, 'every catacomb Knockdown rank is a registered lesson');
+    assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.31, 0.39, rankRoll, 0.75, 0.25]), [key], 'catacomb blunt bias includes its lower boundary');
+    const ordinary = catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.31, 0.39, rankRoll, 0.75, 0.249]);
+    assert.notEqual(ordinary[0], key, 'the remaining quarter of blunt rolls still awards other ghoul lessons');
+    const ghoul = catacombRoll('mastery_ghoul', { damageType: 'blunt' }, [0, rankRoll, 0.99]);
+    assert.equal(ghoul[0], api.itemKey('blunt', rank, pools.mastery_ghoul.mastery.effects[rank].blunt.at(-1), 'tablet'), 'ordinary ghoul loot retains its canonical effects');
+  }
+  const knockdownOdds = Object.values(pools.mastery_ghoul.mastery.rankWeights).map(weight => (1 - 0.3) * 0.4 * weight / 100 * 0.5 * bias.chance);
+  assert.ok(knockdownOdds[0] > knockdownOdds[1] && knockdownOdds[1] > knockdownOdds[2] && knockdownOdds[2] >= 0.02, 'higher Knockdown ranks are progressively rarer but rank III remains reasonably obtainable');
   assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.31, 0.39, 0, 0.25, 0]), [api.itemKey('sharp', 1, 'aff_poisonedHealth_0p378', 'tablet')], 'sharp ghoul tablets remain possible');
   assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0, 0, 0]), [api.itemKey('sharp', 1, pools.mastery_cave_map_eastern_mire.mastery.effects[1].sharp[0], 'tablet')], 'successful regional loot does not roll or add a second tablet');
   assert.deepEqual(catacombRoll('caveSkeletonBody', { entity: catacombBody }, [0.3, 0.4]), [], 'both optional rolls can fail at their configured boundaries');
