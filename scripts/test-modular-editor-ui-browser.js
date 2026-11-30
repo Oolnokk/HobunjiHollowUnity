@@ -239,6 +239,25 @@ async function ready(page) {
     assert.equal(await page.locator('#head-kind').isDisabled(),true,'rigid mounting type is locked while hanging from a flail');
     assert.equal(await page.locator('#head-rope-x').inputValue(),'185','weight/sleeve contact defaults to the original head.mount END');
     assert.equal(await page.locator('#head-rope-y').inputValue(),'894');
+    const restAngle=page.locator('#pair-ground-rest-angle'); // Exercise actual touch-compatible input, save and pair isolation.
+    assert.equal(await restAngle.isEnabled(),true);
+    assert.equal(await restAngle.inputValue(),'');
+    assert.equal(await restAngle.getAttribute('placeholder'),'Auto: 30°');
+    await restAngle.fill('12.5');await restAngle.press('Tab');
+    assert.equal(await page.evaluate(()=>window.ModularWeapons.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg),12.5);
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('hobunji.modularWeapons.v5')).shafts['grapple-flail'].overrides['fishing-mace'].groundRestAngleDeg),12.5);
+    await page.locator('#head').selectOption('dagger');
+    assert.equal(await restAngle.getAttribute('placeholder'),'Auto: 5°');
+    assert.equal(await restAngle.inputValue(),'');
+    await page.locator('#head').selectOption('fishing-mace');
+    assert.equal(await restAngle.inputValue(),'12.5');
+    await restAngle.fill('91');await restAngle.press('Tab');
+    assert.equal(await restAngle.inputValue(),'12.5','out-of-range input must not be persisted');
+    await restAngle.fill('0');await restAngle.press('Tab');
+    assert.equal(await page.evaluate(()=>window.ModularWeapons.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg),0);
+    await restAngle.fill('');await restAngle.press('Tab');
+    assert.equal(await restAngle.getAttribute('placeholder'),'Auto: 30°');
+    assert.equal(await page.evaluate(()=>window.ModularWeapons.flailRecipe('grapple-flail','fishing-mace').flail.head.groundRestAngleDeg),30);
     const originalRigidMount=await page.evaluate(() => JSON.stringify(window.ModularWeapons.getConfig().heads['fishing-mace'].mount));
     await page.locator('#head-rope-x').fill('199');
     await page.locator('#head-rope-x').press('Tab'); // Native blur commits once without a second synthetic change.
@@ -315,6 +334,8 @@ async function ready(page) {
     assert.equal(await page.locator('#head-rope-y').inputValue(),'623');
     await page.locator('#shaft').selectOption('fishing-mace');
     await page.locator('#head').selectOption('grapple-flail');
+    assert.equal(await restAngle.isDisabled(),true,'dedicated grapple head uses its own protected recipe');
+    assert.match(await page.locator('#pair-ground-rest-status').innerText(),/90°/);
     assert.equal(await page.locator('#flail-authoring-panel').evaluate(section=>section.open),true,
       'active flail controls are open while unrelated systems remain collapsible');
     assert.match(await page.locator('.rig-legend').innerText(),/Gold ring.*Cyan ring.*Purple dashed ruler/,
