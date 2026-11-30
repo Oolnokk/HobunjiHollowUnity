@@ -33,7 +33,9 @@
 
   // Reference width in world units; height follows the image aspect ratio.
   const TOOL_MODEL_WIDTH = 0.5;
-  const JUG_MODEL_SCALE = 0.6; // Applies to the plane geometry and therefore the pour aperture.
+  const JUG_MODEL_SCALE = 0.6; // Prior jug scale, before the independent width and height reductions.
+  const JUG_WIDTH_SCALE = JUG_MODEL_SCALE * 0.5; // Held and belt jar width, including the physical pour aperture.
+  const JUG_HEIGHT_SCALE = JUG_MODEL_SCALE * 0.67; // Held and belt jar height; independent of its reduced width.
   const EMPTY_JUG_SPRITE = 'assets/objectsprites/jar_empty.png'; // Uses the filled jar's canvas framing and mouth position.
   const JUG_LIQUID_RECOLOR_OPTIONS = Object.freeze({ hueTolerance: 20 }); // Keeps the jar's dark cork and outline pixels outside the green liquid key.
   // Tool planes and held bag-item planes sit above resource-ring layers (<1.1)
@@ -45,16 +47,21 @@
   // config: { THREE, defs, ensureTexture(key), textures, renderOrder,
   //           markPngPlane(root), metalOptions(key), masteryLevel(key),
   //           modularGeometries?: Map, textureFor?(key, opts) }
+  function toolPlaneDimensions(itemKey, def) {
+    const aspect = (def?._imgH || 1) / (def?._imgW || 1); // Source PNG aspect, not the currently recolored canvas.
+    return {
+      width: TOOL_MODEL_WIDTH * (itemKey === 'jug' ? JUG_WIDTH_SCALE : 1),
+      height: TOOL_MODEL_WIDTH * aspect * (itemKey === 'jug' ? JUG_HEIGHT_SCALE : 1),
+    };
+  }
+
   function createToolPlaneFactory(config) {
     const T = config.THREE;
     const modularGeometries = config.modularGeometries || new Map();
     return function makeToolPlaneMesh(itemKey, opts = {}) {
       if (!itemKey || !config.ensureTexture(itemKey)) return null;
       const def = config.defs[itemKey];
-      const imgW = def?._imgW || 1;
-      const imgH = def?._imgH || 1;
-      const planeW = TOOL_MODEL_WIDTH * (itemKey === 'jug' ? JUG_MODEL_SCALE : 1);
-      const planeH = planeW * (imgH / imgW); // e.g. 450×1204 → 0.5 × 1.338
+      const { width: planeW, height: planeH } = toolPlaneDimensions(itemKey, def); // Same geometry authority for held and belt jars.
       const texture = (config.textureFor && config.textureFor(itemKey, opts)) || config.textures[itemKey];
       const g = new T.Group();
       let geo = def?.modular ? modularGeometries.get(itemKey) : null; // Reuse the same geometry object so existing dual-wield copies receive layout updates.
@@ -173,11 +180,7 @@
   // A non-player holder's view of a smithed metal item: its own recolour.
   function textureFor(itemKey, opts) {
     if (itemKey === 'jug' && isPlayerHolder(opts.holder)) {
-      if (!jugTexture) {
-        jugTexture = window.HobunjiSpritePngSurface.configureTexture(THREE, new THREE.Texture(toolTextures.jug.image), 'jug');
-        updateJugTexture();
-      }
-      return jugTexture;
+      return ensureJugTexture();
     }
     if (isPlayerHolder(opts.holder)) return null;
     const def = deps.TOOL_ITEM_DEFS[itemKey];
@@ -195,6 +198,24 @@
       stats.holderVariants++;
     }
     return texture;
+  }
+
+  function ensureJugTexture() {
+    if (!jugTexture) {
+      jugTexture = window.HobunjiSpritePngSurface.configureTexture(THREE, new THREE.Texture(toolTextures.jug.image), 'jug');
+      updateJugTexture();
+    }
+    return jugTexture;
+  }
+
+  // The belt may be visible after loading a save, before any handheld mesh has been built.
+  // Wait for the original PNG dimensions, then share the persistent contents texture.
+  function getJugVisual() {
+    if (!factory) return null;
+    const base = ensureToolTexture('jug'); // Initiates a single cached source load if the jug has never been drawn.
+    const def = deps.TOOL_ITEM_DEFS.jug;
+    if (!base?.image || !def?._imgW || !def?._imgH) return null;
+    return { texture: ensureJugTexture(), ...toolPlaneDimensions('jug', def) };
   }
 
   function updateJugTexture() {
@@ -281,6 +302,7 @@
     refreshMetalToolWorldTexture,
     makeToolPlaneMesh,
     setJugLiquidColor,
+    getJugVisual,
     setToolMeshLoadedState,
     snapshot: () => ({ ...stats, playerTextures: Object.keys(toolTextures).length, holderVariantTextures: holderVariantTextures.size }),
   };
