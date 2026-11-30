@@ -144,6 +144,31 @@ assert.equal(readMember().tzatzulNestState.nests[0].mapId, freshArea);
 assert.equal(readMember().tzatzulNestState.nests[0].eggs, 2);
 assert.equal(bag.tzatzulEgg, 22);
 
+// Real Skeeri brood transaction: legacy migration, storage rejection, stale replay and reload.
+windowStub.SkeeriLivestockRegistration={BABY_ITEM:'fertileSkeeriEgg'};
+const broodKey='skeeri:ruin-eggs:w:145:wing-2';
+storage[broodKey]='n:2';
+const broodGenes={base:{color:'#627e8c'},secondary:{color:'#38708c'},skeeriEyes:'#00ffff'};
+const takeBaby=remaining=>api.acquireNestItem('fertileSkeeriEgg',broodGenes,bag,{areaId:'map_i_dev_random_ruin',liveBirth:true,remaining,ruinBroodKey:broodKey});
+assert.equal(takeBaby(2),false,'legacy count rejects stale initial take');
+const beforeBaby=storage.hobunjiSaveMeta;
+rejectStorage=true;
+assert.equal(takeBaby(1),false);
+assert.equal(storage.hobunjiSaveMeta,beforeBaby);
+assert.equal(bag.fertileSkeeriEgg,undefined);
+rejectStorage=false;
+assert.equal(takeBaby(1),true);
+assert.equal(api.ruinBroodRemaining(broodKey),1);
+assert.equal(readMember().nonGearInventory.fertileSkeeriEgg,1);
+assert.deepStrictEqual(readMember().livestockItemGenotypes.fertileSkeeriEgg,[broodGenes]);
+assert.equal(takeBaby(1),false,'stale retry must not duplicate a baby');
+api.reload();
+assert.equal(api.ruinBroodRemaining(broodKey),1,'durable count overrides legacy storage after reload');
+assert.equal(takeBaby(0),true);
+assert.equal(takeBaby(0),false,'empty brood rejects replay');
+assert.equal(bag.fertileSkeeriEgg,2);
+assert.equal(readMember().livestockItemGenotypes.fertileSkeeriEgg.length,2);
+
 // The give-up timeout is honored too: a FarmAnimals that never shows up
 // stops retrying once INSTALL_RETRY_TIMEOUT_MS has elapsed.
 storage = {};
