@@ -157,6 +157,24 @@
     if(touched)lastIgnition={area,x:px,z:pz,radius:patch.radius,source,tiles:touched,square3x3};
     return touched>0;
   }
+  // Test live tile flames using their physical world-space extent, never asynchronous particle bounds.
+  // Called only when an unlit torch strikes; no new render objects or frame work.
+  function touchesIgnitionSource(area,contact){
+    const scene=deps?.getActiveScene?.(); // Reject retained patches from a previous cave or scene.
+    if(!scene||typeof contact!=='function'||!window.THREE?.Box3||!zones.length)return false;
+    let box=null; // One scratch AABB per strike, allocated only when a live tile is available.
+    for(const zone of zones){
+      if(zone.area!==area||zone.scene!==scene)continue;
+      for(const cell of zone.cells.values()){
+        if(cell.remaining<=0||!cell.anchor)continue;
+        box ||= new window.THREE.Box3();
+        box.min.set(cell.x,cell.y+.03,cell.z);
+        box.max.set(cell.x+1,cell.y+.8,cell.z+1);
+        if(contact(cell.anchor,box))return true; // Shared melee cone, elevation, scene visibility and cover checks.
+      }
+    }
+    return false;
+  }
   function extinguishTile({area,x,z,y}={}){
     if(![x,z,y].every(Number.isFinite))return false;
     const key=tileKey(x,z);let removed=false;
@@ -288,7 +306,7 @@
     }
   }
   window.PersistentGroundFire=Object.freeze({
-    init(injected){deps=injected||null;},ignite,intersects,extinguishTile,isBurningTile,update,clear,attachCampfireFlame,plasmFireSources,lightSources:()=>puzzleBrazierLights,
+    init(injected){deps=injected||null;},ignite,intersects,touchesIgnitionSource,extinguishTile,isBurningTile,update,clear,attachCampfireFlame,plasmFireSources,lightSources:()=>puzzleBrazierLights,
     debugSnapshot:()=>({count:zones.length,tileCount:tileCount(),campfireTemplateReady:!!campfireTemplate,lastIgnition,zones:zones.map(z=>({
       area:z.area,x:z.x,y:z.y,z:z.z,remaining:+Math.max(...[...z.cells.values()].map(c=>c.remaining)).toFixed(1),source:z.source,
       tiles:[...z.cells.values()].map(c=>({x:c.x,y:c.y,z:c.z,remaining:+c.remaining.toFixed(1)}))

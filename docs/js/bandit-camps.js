@@ -176,6 +176,9 @@
         group.add(flame);
       }
       group.scale.setScalar(scale);
+      group.name='bandit fire';
+      group.userData.torchIgnitionBounds=[-.30,0,-.30,.30,.70,.30]; // Fixed local flame extent follows campfire or burning tent scale.
+      group.userData.torchIgnitionCoverParent=true; // A burning tent's own canvas is not unrelated cover.
       group.userData.banditFireEffect = { flames, elapsed: deps?.rnd?.() * 10 || 0 };
       _banditFireEffects.add(group);
       return group;
