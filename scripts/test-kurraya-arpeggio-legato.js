@@ -142,7 +142,7 @@ assert.match(host,/lyre-performance\.html\?v=[A-Za-z0-9_-]+/,
 let tailNow = 300; // Controlled transport timestamp used to reproduce a lost pulse timer and later re-entry.
 const armedTailTimers = []; // Records the actual subdivision targets and deadlines without starting browser timers.
 const tailState = {
-  pluckInputMode:'arp-forward-8', pluckGeneration:6, pluckStep:7, pluckLegatoHandoffs:0,
+  game:{active:false}, pluckInputMode:'arp-forward-8', pluckGeneration:6, pluckStep:7, pluckLegatoHandoffs:0,
   pluckTimer:null, pluckNextPulseAt:0, autoReleaseTail:null
 };
 const tailHarness = {
@@ -150,7 +150,7 @@ const tailHarness = {
   nowMs:() => tailNow,
   PULSE_LOOKAHEAD_MS:90,
   pluckIntervalMs:() => 125,
-  sharedTransportData:()=>({performanceElapsedMs:tailNow}),
+  sharedTransportData:()=>({transportElapsedMs:tailNow,countInMs:0}),
   nextSharedBeatAt:()=>1000,
   canUseCompatibilitySampler:() => false, // AudioContext mode must not apply lookahead to silent end-of-beat cleanup.
   setTimeout:(callback,delay) => {armedTailTimers.push({callback,delay});return armedTailTimers.length;},
