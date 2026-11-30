@@ -51,4 +51,33 @@ assert.equal(traitsForDye('dye:CLOTH:dark_muted_blue').saturation, 'hot', 'named
 assert.equal(traitsForDye('dye:CLOTH:dusty_indigo').saturation, 'muted', 'dusty dyes are runtime-muted at 30% saturation');
 assert.equal(traitsForDye('dye:CLOTH:smoky_green').saturation, 'muted', 'smoky dyes are runtime-muted at 30% saturation');
 
-console.log('NPC worn-outfit gift color preferences passed.');
+
+const takua = byId.get('takua_ao_hakaru');
+assert.ok(takua.gifts.loved.includes('hat'), 'Taku’a loves actual hats');
+const itemTraits = JSON.parse(fs.readFileSync('docs/config/items/item-traits.json', 'utf8'));
+const cosmetics = JSON.parse(fs.readFileSync('docs/config/cosmetics/index.json', 'utf8'));
+for (const entry of cosmetics.entries.filter(entry => /kasa|headband/i.test(entry.id))) {
+  assert.equal((itemTraits.items[entry.id]?.traits || []).includes('hat'), /kasa/i.test(entry.id), entry.id + ': distinguish hats from headbands');
+}
+const bindingSpeech = byId.get('binding_hatayap').phrasePools.find(pool => pool.id === 'pool_binding_greetings').entries.find(entry => entry.id === 'pe_binding_soil_and_trust');
+assert.equal(bindingSpeech.text.split('\n\n').length, 4, 'Binding’s story remains one four-paragraph entry');
+const takuaSpeech = takua.phrasePools.find(pool => pool.id === 'pool_takua_greetings').entries;
+assert.match(takuaSpeech.find(entry => entry.id === 'pe_takua_fey_and_hats').text, /\[color=#8bd5ff\]Not that I wouldn't appreciate one as a gift, though\.\[\/color\]$/);
+assert.ok(takuaSpeech.some(entry => entry.id === 'pe_takua_the_shift'), 'shift dialogue is independently selectable');
+
+// Run the production trait and gifting modules against ordinary and unique loom IDs.
+(async () => {
+  const vm = require('node:vm');
+  const runtime = { LocalDBOverrides: { loadDatabase: async () => itemTraits } };
+  vm.runInNewContext(fs.readFileSync('docs/js/item-traits.js', 'utf8'), { window: runtime });
+  await runtime.ItemTraits.init({ getItemDefs: () => ({}) });
+  vm.runInNewContext(fs.readFileSync('docs/js/npc-gifting.js', 'utf8'), { window: runtime, console });
+  for (const entry of cosmetics.entries.filter(entry => /kasa|headband/i.test(entry.id))) {
+    for (const article of [{ cosmeticId: entry.id, slot: 'hat' }, { cosmeticId: entry.id + '#loom:test', baseCosmeticId: entry.id, slot: 'hat' }, { cosmeticId: entry.id + '#loom:legacy', slot: 'hat' }]) {
+      const evaluation = runtime.NpcGifting.evaluateHeldGift(takua, { kind: 'clothing', instance: article });
+      assert.equal(evaluation.matches.loved.includes('hat'), /kasa/i.test(entry.id), article.cosmeticId);
+      assert.equal(evaluation.tier, /kasa/i.test(entry.id) ? 'loved' : 'neutral', article.cosmeticId);
+    }
+  }
+  console.log('NPC worn-outfit gift color preferences passed.');
+})().catch(error => { console.error(error); process.exitCode = 1; });
