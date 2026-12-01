@@ -105,7 +105,7 @@
     ['js/held-seed-action-bridge.js?v=20261119hb63b4be', () => !!window.HobunjiHeldSeedActionBridge],
     ['js/held-seed-desktop-capture.js?v=20260814a', () => !!window.HobunjiHeldSeedDesktopCapture],
     ['js/held-item-action-input.js?v=20261116holdReleaseAudit3', () => !!window.HeldItemActionInput],
-    ['js/alcohol-gameplay-bridge.js?v=20261114perfumesAudit3', () => !!window.HobunjiDrunkGameplayBridge],
+    ['js/alcohol-gameplay-bridge.js?v=20261201quickPotion1', () => !!window.HobunjiDrunkGameplayBridge],
     ['config/npcs/food-gift-preferences.js?v=20261001foodgift1', () => Number(window.HobunjiNpcFoodGiftPreferences?.version) >= 1],
     ['js/npc-food-gift-preferences.js?v=20261001foodgift2', () => Number(window.NpcFoodGiftPreferences?.version) >= 1],
     ['js/npc-gifting.js?v=20261122tribalHeldMerge1', () => !!window.NpcGifting],
