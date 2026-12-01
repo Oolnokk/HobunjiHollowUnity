@@ -448,7 +448,6 @@ assert.equal(debug.lastLunge.cancelRangePx, 32, 'debug exposes the half-length l
 assert.equal(debug.lungeSweepMode, 'piggyback-existing-combat-update-no-independent-loop');
 console.log('exact reticle hitbox + half-range swept lunge-stop regression passed');
 
- 
 // Golden reference: the restored v7 collision implementation, retained in
 // the regression only. It must not track future optimized implementations.
 const legacyGeometry = String.raw`  function boxSamplePoints(box, origin) {
@@ -643,7 +642,7 @@ referenceSource = replaceSection(referenceSource, '  function resolveSweptLungeE
 function parityWorld(text) {
   const counts = { base: 0, hitbox: 0 };
   const world = {
-    RangedWeapons: { actorHitbox(actor) { counts.hitbox++; return actor.box ? { box: actor.box } : null; } },
+    RangedWeapons: { actorHitbox(actor) { counts.hitbox++; return actor.__targetableHitbox ? actor.__targetableHitbox() : actor.box ? { box: actor.box } : null; } },
     Combat: {
       meleeColliderVolume(actor, opts) {
         counts.base++;
@@ -736,3 +735,100 @@ assert(sweepStops > 500 && sweepStops < 1600, 'fixture includes both stops and m
 assert(after.counts.base < before.counts.base / 2, 'base collider work falls substantially');
 assert(after.counts.hitbox < before.counts.hitbox / 2, 'repeated hitbox work falls substantially');
 console.log('lunge parity: 22000 box cases, 1600 sweeps; work counts', before.counts, after.counts);
+
+
+// The actual game uses a Set. A sweep must never retain an actor's box,
+// missing-box fallback, health/area/den eligibility, or the player's base
+// height across frames. Exercise a single continuous lunge with no re-anchoring.
+function sequenceFixture(implementation) {
+  const actor = { x: 0, y: 0, height: .5, halfHeight: .5, lunging: true,
+    lungeAimPitch: 0, lungeDirX: 1, lungeDirY: 0, lungeHitTest: { rangePx: 32, halfConeRad: .3 },
+    lungeHopUnits: 0, lungeDistancePx: 200 };
+  const target = { x: 200, y: 0, health: 100, areaId: 'a', box: null };
+  const removed = { x: 20, y: 0, health: 0, areaId: 'a', box: parityBox(.3, .5, 0, .2, .4, .1) };
+  const roster = new Set([removed, target]);
+  const deps = { TILE: 64, player: actor, hostileObjects: roster, getCurrentArea: () => 'a' };
+  implementation.setAnchor({ x: 0, y: 0 });
+  implementation.setTarget(null);
+  const frames = [];
+  const step = (x) => {
+    actor.x = x;
+    const result = implementation.resolveSweptLungeEntry(deps);
+    frames.push({ result, x: actor.x, lunging: actor.lunging });
+  };
+  step(16); // No rendered box; the far logical position must miss.
+  target.box = parityBox(.6, 2.5, 0, .05, .1, .1);
+  actor.height = .5;
+  step(32); // New box horizontally nearby but vertically unreachable.
+  target.box = parityBox(.95, 2.5, 0, .05, .1, .1);
+  target._denHidden = true;
+  actor.height = 2.5;
+  roster.delete(removed);
+  step(48); // Now reachable in 3D, but hidden.
+  target._denHidden = false;
+  target.areaId = 'other';
+  step(64); // Other area cannot halt the lunge.
+  target.areaId = 'a';
+  target.box = parityBox(1.75, 2.5, 0, .05, .1, .1); // Moved between frames.
+  step(96);
+  step(110); // Completed movement cannot rewind an unrelated move.
+  return frames;
+}
+const referenceFrames = sequenceFixture(before);
+const optimizedFrames = sequenceFixture(after);
+assert.deepEqual(optimizedFrames, referenceFrames);
+assert.deepEqual(optimizedFrames.map(f => f.result), [false, false, false, false, true, false]);
+assert(Math.abs(optimizedFrames[4].x - 76.8) < .1, 'latest box and new player elevation determine contact');
+assert.equal(optimizedFrames[5].x, 110);
+
+// A custom hitbox provider may return a different box or a shared scratch
+// object on repeated reads. Retain the original per-sample behavior for it.
+function customFixture(implementation) {
+  const actor = { x: 128, y: 0, height: .5, halfHeight: .5, lunging: true,
+    lungeAimPitch: 0, lungeDirX: 1, lungeDirY: 0,
+    lungeHitTest: { rangePx: 32, halfConeRad: .2 }, lungeHopUnits: 0, lungeDistancePx: 128 };
+  let reads = 0;
+  const target = { x: 200, y: 0, health: 100, areaId: 'a',
+    __targetableHitbox() {
+      reads++;
+      return { box: reads < 2 ? parityBox(20, .5, 0, .1, .2, .1) : parityBox(.7, .5, 0, .1, .2, .1) };
+    } };
+  implementation.setAnchor({ x: 0, y: 0 });
+  implementation.setTarget(null);
+  const result = implementation.resolveSweptLungeEntry({ TILE: 64, player: actor,
+    hostileObjects: new Set([target]), getCurrentArea: () => 'a' });
+  return { result, reads, x: actor.x };
+}
+const customBefore = customFixture(before), customAfter = customFixture(after);
+assert.deepEqual(customAfter, customBefore);
+assert(customAfter.result && customAfter.reads > 1, 'custom hitbox changes are not cached');
+assert.equal(after.debug().lastLungeSweepWork.stopped, true);
+assert.equal(after.debug().lastLungeSweepWork.hitboxLookups, customAfter.reads);
+assert.equal(after.debug().lastLungeSweepWork.baseColliderBuilds, 1);
+assert.equal(after.debug().lastLungeSweepWork.segmentLengthPx, 128);
+
+// Exact contact boundaries, degenerate boxes, the vertical-axis epsilon and
+// zero range are poorly represented by continuous random input.
+let boundaryCases = 0;
+for (const pitch of [-Math.PI / 2, -Math.PI / 2 + 1e-7, 0, Math.PI / 2 - 1e-7, Math.PI / 2]) {
+  for (const range of [0, 1e-7, 1, 4]) {
+    for (const halfConeRad of [0, 1e-7, .2, Math.PI]) {
+      const collider = { origin: { x: 0, y: .5, z: 0 },
+        direction: { x: Math.cos(pitch), y: Math.sin(pitch), z: 0 },
+        yaw: 0, pitch, rangeWorld: range, horizontalRangeWorld: range * Math.cos(pitch),
+        verticalRiseWorld: range * Math.sin(pitch), halfConeRad, halfHeightWorld: .5 };
+      for (const radial of [0, 1e-6, .5, 1, 1 + 1e-12]) {
+        for (const heightOffset of [-.5 - 1e-12, -.5, 0, .5, .5 + 1e-12]) {
+          const distance = collider.horizontalRangeWorld * radial;
+          const box = parityBox(Math.cos(halfConeRad) * distance,
+            .5 + collider.verticalRiseWorld * radial + heightOffset,
+            Math.sin(halfConeRad) * distance, 0, 0, 0);
+          assert.equal(after.colliderIntersectsBox(collider, box), before.colliderIntersectsBox(collider, box),
+            'exact degenerate contact boundary ' + boundaryCases++);
+        }
+      }
+    }
+  }
+}
+assert.equal(boundaryCases, 2000);
+console.log('lunge audit: multi-frame Set roster, custom provider, and 2000 exact boundary cases passed');
