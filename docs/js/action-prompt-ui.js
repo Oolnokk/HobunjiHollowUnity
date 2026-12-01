@@ -118,11 +118,14 @@
       || b.action === 'consume_held_item' || b.action === 'consume_food_item' || b.action === 'play_instrument'
       || b.action.startsWith('alchemy_flask_') || b.action.startsWith('plant_')
       || b.action.startsWith('place_') || b.action.startsWith('spawn_'); // Item-owned actions use separate arch slots in tool mode.
-    const toolBtns = nonClimbBtns.filter(b => !isItemButton(b)); // Used by active-action selection and the physical tool arch.
-    const itemBtns = nonClimbBtns.filter(isItemButton); // Used by the physical item arch.
+    const navigation = nonClimbBtns.find(b => b.navigationAction); // Action 3 is reserved even when the door is the only row.
+    const ordinary = navigation ? nonClimbBtns.filter(b => !b.navigationAction && b.inputAction !== 'action3') : nonClimbBtns;
+    const toolBtns = ordinary.filter(b => !isItemButton(b)); // Used by active-action selection and the physical tool arch.
+    const itemBtns = ordinary.filter(isItemButton); // Used by the physical item arch.
     const slots = heldMode === 'item' && !sitInteraction
-      ? [nonClimbBtns[0], nonClimbBtns[1], nonClimbBtns[2], nonClimbBtns[3], nonClimbBtns[4]]
+      ? (navigation ? [ordinary[0], ordinary[1], navigation, ordinary[2], ordinary[3]] : [ordinary[0], ordinary[1], ordinary[2], ordinary[3], ordinary[4]])
       : [toolBtns[0], toolBtns[1], toolBtns[2], itemBtns[0], itemBtns[1]]; // One layout supplies both the buttons and their floating hints.
+    if (navigation) slots[2] = navigation;
     const contextualButtons = activeArchClaimButtons(); // Cached by router revision so this adds no per-frame claim-owner scans.
     for (let i = 0; i < contextualButtons.length; i++) {
       if (contextualButtons[i]) slots[i] = contextualButtons[i];

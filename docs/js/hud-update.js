@@ -315,7 +315,7 @@
 
     // Action buttons → key prompts: first = [Space/E], second = [Q]
     btns.forEach((b, idx) => {
-      const keyLabel = idx === 0 ? 'E' : idx === 1 ? 'Q' : `F${idx}`;
+      const keyLabel = b.navigationAction ? (window.ActionPromptUI?.actionPromptGlyph?.('action3', null, 'desktop') || 'Action 3') : idx === 0 ? 'E' : idx === 1 ? 'Q' : `F${idx}`;
       const blocked  = !b.allowed;
       parts.push(
         `<div class="kh-group">` +
