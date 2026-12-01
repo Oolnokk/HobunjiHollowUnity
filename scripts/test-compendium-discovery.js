@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync('docs/js/compendium-discovery.js','utf8');
+const notices = [], saves = [];
+const player = {};
+const w = {
+  __hobunjiPlayerProfile: {characterId:'a'}, __hobunjiGameStarted:true,
+  ResourceSystem: {AFFLICTIONS:{burningHealth:{name:'Burning Health'}, weightlessStamina:{name:'Weightless Stamina'}}, TIMED_DEBUFFS:{exposed:{name:'Exposed'}}},
+  Combat:{deps:{player}},
+  CharacterMetaSave:{schedule: value=>saves.push(value)},
+  RewardReadout:{enqueueDiscovery: value=>notices.push(value), clearDiscoveries:()=>{notices.length=0;}},
+  EnchantmentSystem:{DEFINITIONS:{burning:{}, ancestralSight:{grantAffliction:{id:'weightlessStamina'}}}, cleanWeaponState:r=>r},
+  CreatureGenetics:{genotypeTraits:()=>({colors:[{id:'base',color:'#112233'},{id:'secondary',color:'#445566'}],patterns:[{id:'visible',label:'Stripe',enabled:true,color:'#445566'},{id:'carrier',label:'Hidden',enabled:false,color:'#778899'}]})},
+  OffscreenRigLod:{inView:()=>true}
+};
+const context = vm.createContext({window:w, localStorage:{getItem:()=>null}});
+vm.runInContext(source,context);
+const api = w.CompendiumDiscovery;
+const state = ()=>JSON.parse(JSON.stringify(api.snapshot()));
+api.playerEffect({},'burningHealth');
+assert.equal(api.hasEffect('burningHealth'),false,'enemy effects do not reveal player statuses');
+api.playerEffect(player,'burningHealth');
+api.playerEffect(player,'burningHealth');
+assert.equal(notices.filter(n=>n==='Burning Health').length,1);
+assert.equal(api.hasEffect('burningHealth'),true);
+api.masteryOption({quickBonusDebuff:{id:'exposed'}},true);
+assert.equal(api.hasEffect('exposed'),true);
+api.gearChanged({tools:{enemy:false},weaponEnchantments:{enemy:{base:['ancestralSight']}}});
+assert.equal(api.hasEffect('weightlessStamina'),false);
+api.gearChanged({tools:{owned:true},weaponEnchantments:{owned:{base:['ancestralSight']}}});
+assert.equal(api.hasEffect('weightlessStamina'),true);
+api.dialogue("I picked up a leaf and hurt my tooth in the hollow.");
+assert.equal(state().lore.length,0,'common nouns must not unlock proper-noun entries');
+api.dialogue("Spearhead warned me about the Harlyao Ghost Army.");
+api.dialogue("The Ghost Army, again.");
+assert.deepEqual(state().lore,['Spearhead','Harlyao Ghost Army']);
+assert.ok(api.loreEntries().every(r=>r.description===''));
+const actor={creatureKey:'gar-wolf',def:{label:'Gar-wolf'},genotype:{},areaId:'forest',health:20,x:3,y:0,avatarRef:{group:{visible:true,position:{x:0,y:0,z:0}}}};
+const deps={player:{x:0,y:0},TILE:1,hostileObjects:[actor]};
+w.OffscreenRigLod.inView=()=>false;
+api.scanWildlife(deps,'forest');
+assert.equal(Object.keys(state().wildlife).length,0);
+w.OffscreenRigLod.inView=()=>true;
+api.scanWildlife(deps,'forest');
+const seen=state().wildlife['gar-wolf'];
+assert.deepEqual(seen.patterns,['Stripe']);
+assert.deepEqual(seen.primary,['#112233']);
+assert.deepEqual(seen.secondary,['#445566']);
+const before=saves.length;
+api.scanWildlife(deps,'forest');
+assert.equal(saves.length,before,'repeated observation cannot save or notify');
+const saved=state();
+w.__hobunjiPlayerProfile={characterId:'b'};
+assert.equal(api.hasEffect('burningHealth'),false);
+assert.equal(state().lore.length,0);
+w.__hobunjiPlayerProfile={characterId:'a',compendiumDiscoveries:saved};
+assert.equal(api.hasEffect('burningHealth'),true);
+assert.deepEqual(state().wildlife['gar-wolf'],seen);
+console.log('Compendium discovery ledger passed.');

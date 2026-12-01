@@ -138,7 +138,7 @@
         {
           title: 'Stamina', icon: '◆', iconColor: ringColors.stamina, kicker: 'Effort · Yellow-gold',
           text: 'Attacks and other strenuous actions spend Stamina. It normally refills when you have room to recover.',
-          notes: ['Winded Stamina lowers your effective Stamina maximum.', 'Several Stamina afflictions turn spending afflicted portions into other penalties.'],
+          notes: ['Some discovered Stamina afflictions reduce your effective maximum or turn spending into other penalties.'],
           keywords: ['yellow ring energy attacks dodge'],
         },
         {

@@ -332,6 +332,7 @@
     const lesson = itemDeps?.ITEM_DEFS?.[key]?.masteryUnlock; // Only an actual owned registered item can teach an unlock.
     if (!lesson || !(Number(itemDeps?.inventory?.[key]) > 0) || !validUnlock(lesson.type, lesson.rank, lesson.effectId) || hasEffectUnlock(lesson.type, lesson.rank, lesson.effectId)) return false;
     effectUnlocks.add(unlockKey(lesson.type, lesson.rank, lesson.effectId));
+    discoverLessonEffects(lesson, true); // Reading a restored lesson also teaches its statuses.
     itemDeps.inventory[key] = Math.max(0, Number(itemDeps.inventory[key]) - 1); // Consume exactly one successful mastery read, never a known or invalid lesson.
     itemDeps.clampInventoryStack?.(key);
     if (!(itemDeps.inventory[key] > 0)) {
@@ -597,12 +598,23 @@
     }
   }
   const discoveredRanks = new WeakMap(); // Gear identity caches the highest already examined rank per weapon family.
+  const discoveredRanged = new WeakMap(); // Per-gear ranged types already examined at their first Basic Ammo rank.
   function discoverDefaultEffects(gear, notify) {
     const deps = window.Combat?.deps;
     if (!gear || !deps) return;
     const ranks = { sharp: 0, blunt: 0 };
+    const ranged = discoveredRanged.get(gear) || new Set(); // Rank one exposes all compatible Basic Ammo choices.
     for (const key of Object.keys(gear.toolMastery || {})) {
-      if (!gear.tools?.[key] || !deps.getWeaponDefinition?.(key)?.slots?.includes('weapon')) continue;
+      if (!gear.tools?.[key]) continue;
+      const def = deps.getWeaponDefinition?.(key);
+      const rank = masteryLevel(key);
+      if (def?.slots?.includes('ranged') && rank >= 1 && window.RangedWeapons?.BASIC_AMMO_EFFECTS && !ranged.has(def.rangedType)) {
+        for (const effect of window.RangedWeapons.BASIC_AMMO_EFFECTS) {
+          if (effect.afflictionId && (!effect.onlyRangedType || effect.onlyRangedType === def.rangedType)) window.CompendiumDiscovery?.discoverEffect?.(effect.afflictionId, notify);
+        }
+        ranged.add(def.rangedType);
+      }
+      if (!def?.slots?.includes('weapon')) continue;
       const type = weaponTypeForTool(key);
       if (type in ranks) ranks[type] = Math.max(ranks[type], masteryLevel(key));
     }
@@ -613,6 +625,7 @@
       }
     }
     discoveredRanks.set(gear, {sharp:Math.max(prior.sharp,ranks.sharp),blunt:Math.max(prior.blunt,ranks.blunt)});
+    discoveredRanged.set(gear, ranged);
   }
   window.CombatProgression = {
     discoverLessonEffects, discoverLearnedEffects, discoverDefaultEffects,

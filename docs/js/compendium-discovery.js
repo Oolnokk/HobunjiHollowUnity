@@ -3,7 +3,7 @@
   'use strict';
   if (window.CompendiumDiscovery) return;
   const LORE = Object.freeze([
-    ['Hobunji Hollow','Hollow','Hobunji'], ['Harugasirri Highlands','Harugasirri','Highlands'], ['Cloud Forest'],
+    ['Hobunji Hollow','Hollow','Hobunji'], ['Harugasirri Highlands','Harugasirri','Highlands'],
     ['Nanjiri Farmstead'], ['Northern Cliffs'], ['Western Slope'], ['Eastern Mire'],
     ['Imperial Khanibarri Mining Company','Imperial Khannibarri Mining Company','Mining Company','The Company'],
     ['Harlyao Ghost Army','Ghost Army'], ['Harlyao'], ['Great Fey'], ['Fey'],
@@ -12,13 +12,17 @@
     ['Old Man Nohuknuk','Nohuknuk'], ['Mother Rahayobi','Rahayobi'], ['Hiki-hiki'],
     ['Eldress Teacup','Teacup'], ['Father Hunundi','Hunundi'], ['Surveyor Harkhanash','Harkhanash'],
     ['Spearhead','Captain Spearhead'], ['Jubmir'], ['Garanki Gabu','Professor Gabu','Garanki'],
-    ['Pahu'], ['Leaf'], ['Mistress Ginju'], ['Kzubug'], ['Sloomi'], ['Hreesh'], ['Inishka'],
+    ['Pahu'], ['Mistress Ginju'], ['Kzubug'], ['Sloomi'], ['Hreesh'], ['Inishka'],
     ['Tower of Learning'], ["Delver's Guild"], ["Delver's Stone"], ['King Khanibarr'],
     ['Kumapirra'], ['Azgarlu'], ['Nanahi the Unsleeping','Nanahi'], ['Imlao the Sightless','Imlao'],
     ['Harlyao Key Talisman'], ["Nao'ung"], ['Naoungine'], ['Oliphanti'], ['Omgurku Exodus'],
-    ['Highplains'], ['Spirit Communions'], ['Tanka'], ['Mao’ao','Mao-ao'], ['Kenkari'], ['Gorkunash'], ['Hachutukara','Hachutukaya'],
+    ['Highplains'], ['Spirit Communions'], ['Gorkunash'], ['Hachutukara','Hachutukaya'],
     ['The Breath','Breath'], ['Hronu'], ['Kruru'], ['Muunu'], ['Naru'], ['Tothu'], ['Uung'], ['Anan'],
     ['Drenkirra'], ['Fey-knot'], ['Three-Fish Pie'], ['Nine Leaf Tea'], ['Boney Shinjimi'],
+    ['Cloud Forest'], ['Tanka'], ['Mao’ao','Mao-ao'], ['Kenkari'], ['Tletingan'], ['Rakakoan'],
+    ['Grehlr'], ['Dabinggi-hound'], ['Gar-wolf'], ['Uumkao’ii','Uumkaoii'], ['Puktuk'], ['Pingdort'], ['Skeeri'], ['Tzatzul'],
+    ['Moot'], ['Voorg-Ass'], ['Honeyfuzzle'], ['Nazgraku'], ['Hronal'], ['Tothal'], ['Kanthic'], ['Ohthic'],
+    ['Leaf'], ['Tea Grinder'], ['Shattercasks','Shattercask'], ['Hrekemgi'], ['Pakapohi'],
     ['Gorobi Ginju','Gorobi'], ['Gikali Ginju','Gikali'], ['Aliri Ginju','Aliri'],
     ['Gantami Ginju','Gantami'], ['Furunji Funji','Furunji'], ['Foroji Funji','Foroji'],
     ['Namu’i u Hakaru','Namu’i'], ['Taku’a ao Hakaru','Taku’a'], ['Kaboku Kunji','Kaboku'],
@@ -37,11 +41,13 @@
     feyPanickedStamina: ['panickedStamina'], feyHypedPulse: ['hypedStamina'],
     feyDreadPulse: ['panickedStamina'],
   }); // Legacy enchantments whose produced resource IDs are implemented by their trigger handlers rather than definition fields.
-  const normalize = text => String(text || '').replace(/[’‘]/g, "'"); // Preserve capitalization: ordinary tooth, breath, binding and hollow are not names.
+  const normalize = text => String(text || '').normalize('NFC').replace(/[’‘]/g, "'"); // Ordinary leaf, tooth, hollow and binding are not lore.
   const escape = text => text.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
-  const loreMatchers = LORE.map(entry => [entry, new RegExp('(?:^|[^\\p{L}\\p{N}])(?:' +
-    entry.aliases.map(alias => escape(normalize(alias))).sort((a,b) => b.length-a.length).join('|') +
-    ')(?=$|[^\\p{L}\\p{N}])', 'u')]); // Compile once, not on each dialogue line.
+  const loreNames = new Map(); // Canonical titles shared by spelling variants.
+  for (const entry of LORE) for (const alias of entry.aliases) loreNames.set(normalize(alias), entry.title);
+  const lorePattern = new RegExp('(?<![\\p{L}\\p{N}])(?:' +
+    [...loreNames.keys()].sort((a,b) => b.length-a.length).map(escape).join('|') +
+    ')(?![\\p{L}\\p{N}])', 'gu'); // Longest match avoids unlocking incidental substrings.
   let identity = null; // Active character ID; no cross-character discoveries.
   let state = null; // Character's in-memory discovery sets.
   let observed = new WeakSet(); // Only inspect each visible creature once per character.
@@ -49,13 +55,12 @@
   let dirty = false; // Only first-time additions require save work.
   let lastEvent = null; // Mobile diagnostics.
   const validStrings = list => (Array.isArray(list) ? list.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 200) : []);
-  const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   function load() {
     const profile = window.__hobunjiPlayerProfile;
     const id = profile?.characterId;
     if (!id || window.__hobunjiCutscenePreview) return null;
     if (identity === id && state) return state;
-    if (identity !== null) window.RewardReadout?.clearDiscoveries?.();
+    window.RewardReadout?.clearDiscoveries?.();
     identity = id;
     observed = new WeakSet();
     dirty = false;
@@ -64,8 +69,8 @@
       raw = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null')?.characters?.find(ch => ch.id === id)?.compendiumDiscoveries;
     } catch (_) {}
     state = { effects: new Set(validStrings(raw?.effects)), lore: new Set(validStrings(raw?.lore)), wildlife: new Map() };
-    for (const [kind, row] of Object.entries(raw?.wildlife || {})) {
-      if (!row || typeof row.label !== 'string') continue;
+    for (const [kind, row] of Object.entries(raw?.wildlife && typeof raw.wildlife === 'object' ? raw.wildlife : {})) {
+      if (!kind || !row || typeof row.label !== 'string') continue;
       state.wildlife.set(kind, { label: row.label, patterns: new Set(validStrings(row.patterns)), primary: new Set(validStrings(row.primary)), secondary: new Set(validStrings(row.secondary)) });
     }
     return state;
@@ -125,7 +130,7 @@
     if (!load()) return;
     batch(() => {
       if (def?.masteryUnlock) window.CombatProgression?.discoverLessonEffects?.(def.masteryUnlock, notify);
-      if (typeof key === 'string' && (def?.harlyaoBoundRelic || key.startsWith('captainBound_'))) {
+      if (typeof key === 'string' && (def?.harlyaoBoundRelic || /^(captainBound_|harlyaoBound_|feyBound_)/.test(key))) {
         const relic = key.startsWith('captainBound_') ? window.BanditCaptainArmaments?.decodeBoundKey?.(key) : window.HarlyaoRelics?.decodeBoundKey?.(key);
         enchantments(relic?.enchantments, notify);
       }
@@ -155,12 +160,13 @@
   function dialogue(text) {
     const s = load();
     if (!s || window.__hobunjiGameStarted !== true || !text) return;
-    const message = normalize(text);
+    const message = normalize(text).replace(/<[^>]*>/g, '');
     batch(() => {
-      for (const [entry, matcher] of loreMatchers) {
-        if (s.lore.has(entry.title) || !matcher.test(message)) continue;
-        s.lore.add(entry.title);
-        changed(entry.title, true);
+      for (const match of message.matchAll(lorePattern)) {
+        const title = loreNames.get(match[0]);
+        if (!title || s.lore.has(title)) continue;
+        s.lore.add(title);
+        changed(title, true);
       }
     });
   }
@@ -173,11 +179,14 @@
     const kind = /^skeeri-(small|medium|large)$/.test(raw) ? 'skeeri' : genetics?.SPECIES_ALIAS?.[raw] || raw;
     const hasAnimalTraits = actor.genotype || actor.skeeriPalette || actor.tzatzulIdentity || genetics?.PATTERN_DEFS?.[kind] || actor.def?.diet;
     if (!hasAnimalTraits) return;
-    const traits = actor.genotype ? genetics?.genotypeTraits?.(kind, actor.genotype) : null;
+    let traits = null; // Uninitialized genetics must not interrupt world updates.
+    try { if (actor.genotype) traits = genetics?.genotypeTraits?.(kind, actor.genotype); } catch (_) { return; }
+    if (actor.genotype && !traits && !actor.skeeriPalette && !actor.tzatzulIdentity) return;
     const colors = traits?.colors || [];
-    const patterns = (traits?.patterns || []).filter(layer => layer.enabled).map(layer => layer.label || layer.id);
+    const expressed = (traits?.patterns || []).filter(layer => layer.enabled); // Carried but unexpressed alleles are not observations.
+    const patterns = expressed.map(layer => layer.label || layer.id);
     const primary = colors.filter(color => color.id === 'base').map(color => color.color);
-    const secondary = colors.filter(color => color.id === 'secondary').map(color => color.color);
+    const secondary = colors.filter(color => color.id === 'secondary' && expressed.some(layer => layer.color === color.color)).map(color => color.color);
     if (actor.skeeriPalette) { primary.push(actor.skeeriPalette.body); secondary.push(actor.skeeriPalette.pattern); patterns.push('Skeeri markings'); }
     if (actor.tzatzulIdentity?.tintHex) primary.push(actor.tzatzulIdentity.tintHex);
     observed.add(actor);
@@ -205,19 +214,22 @@
     });
   }
   function scanWildlife(deps, area) {
-    if (!window.__hobunjiGameStarted || !deps?.player || !deps.TILE || !load()) return;
+    if (!window.__hobunjiGameStarted || !deps?.player || !deps.TILE || deps.getCutscenePreviewActive?.() || !load()) return;
     const maxDistance = (12 * deps.TILE) ** 2; // Nearby rendered wildlife only; uses existing two-second spawn scan.
     batch(() => {
       for (const actor of deps.hostileObjects || []) {
         if (observed.has(actor) || actor.areaId !== area || !(actor.health > 0) || actor._denHidden || actor._wildlifeVisualLodHidden || actor._wildlifeVisualsReleased || !actor.avatarRef?.group?.visible) continue;
-        if ((actor.x - deps.player.x) ** 2 + (actor.y - deps.player.y) ** 2 <= maxDistance) observe(actor);
+        if ((actor.x - deps.player.x) ** 2 + (actor.y - deps.player.y) ** 2 > maxDistance) continue;
+        const position = actor.avatarRef.group.position; // Reuse the existing camera-frustum check.
+        if (position && window.OffscreenRigLod?.inView?.(position.x, position.y, position.z) === false) continue;
+        observe(actor);
       }
     });
   }
   window.CompendiumDiscovery = Object.freeze({
     playerEffect, discoverEffect, masteryOption, inventoryItem, gearChanged, seedOwned, dialogue, scanWildlife,
     hasEffect: id => load()?.effects.has(id) === true,
-    loreEntries: () => LORE.filter(entry => load()?.lore.has(entry.title)).map(({title,description}) => ({title,description})),
+    loreEntries: () => { const s = load(); return LORE.filter(entry => s?.lore.has(entry.title)).map(({title,description}) => ({title,description})); },
     wildlifeEntries: () => Object.values(snapshot().wildlife),
     snapshot, debugSnapshot: () => ({...snapshot(), characterId: identity, lastEvent}),
   });

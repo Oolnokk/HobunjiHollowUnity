@@ -309,7 +309,7 @@ Object.assign(window, {
   CharacterMetaSave: { schedule: patch => discoveryNotices.push(patch) },
   CreatureGenetics: {
     PATTERN_DEFS: { wolf: [] },
-    genotypeTraits: () => ({ colors:[{id:'base',color:'#AABBCC'},{id:'secondary',color:'#112233'}], patterns:[{enabled:true,label:'Stripe'},{enabled:false,label:'Carrier only'}] }),
+    genotypeTraits: () => ({ colors:[{id:'base',color:'#AABBCC'},{id:'secondary',color:'#112233'}], patterns:[{enabled:true,label:'Stripe',color:'#112233'},{enabled:false,label:'Carrier only',color:'#998877'}] }),
   },
   EnchantmentSystem: { DEFINITIONS: { burning: {}, frostbitten:{} } },
 });

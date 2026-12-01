@@ -768,6 +768,7 @@
     entity._immutableAfflictions ||= {}; // Runtime lock table used by get/set/add/remove and cap enforcement.
     entity._immutableAfflictions[id] = locked;
     entity.afflictions[id] = locked;
+    if (locked > 0 && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
     return locked;
   }
 
