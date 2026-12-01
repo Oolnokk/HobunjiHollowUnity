@@ -127,7 +127,11 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   ruinWindow.WildTreasure.syncZoneInteractivity(zone); // Exactly the normal post-dig terrain callback.
   assert.equal(site.revealed,true);
   assert(layouts.get(zone).localeInstances.some(entry=>entry.localeId==='garanki_story_vault'));
+  sites.registerWorkspace(zone,{localeInstances:[]}); // The original registered terrain belongs to year one.
   year=2;
+  assert.equal(sites.storyVaultSite(),null,'old active grid must not generate a new-cycle vault');
+  sites.registerWorkspace(zone,{localeInstances:[]});
+  assert.equal(sites.storyVaultSite(),null,'new layout registration does not make the old scene current');
   zones.set(zone,zoneScene={grid:grid(),cols:55,rows:55,scene:null});
   assert.equal(sites.storyVaultSite().col,35);
   assert.equal(site.revealed,true);
