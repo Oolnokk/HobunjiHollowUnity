@@ -179,7 +179,7 @@
       if (!source) { release(record); continue; }
       records[kept++] = record;
       if (!source.parent) { if (record.built) release(record); continue; } // Replaced or evicted mesh: drop its copies.
-      if (!(source.count > 0) || drawnRoot(source) !== activeScene) continue;
+      if (!(source.count > 0) || source.material?.visible === false || drawnRoot(source) !== activeScene) continue; // Season-hidden grass does not even build/swap render chunks.
       if (!isCurrent(record, source)) rebuild(record, source);
       syncPresentation(record, source);
       record.holder.visible = true;

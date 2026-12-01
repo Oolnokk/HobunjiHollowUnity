@@ -63,7 +63,14 @@ const grass = veg.getGrassBillboardMat();
 assert.ok(grass, 'the shared grass billboard material is built');
 assert.equal(grass.defines.HOBUNJI_GRASS_DISTANCE_LOD, 1, 'grass material opts into distance thinning');
 assert.match(grass.vertexShader, /#ifdef HOBUNJI_GRASS_DISTANCE_LOD[\s\S]*uniform vec3 uGrassLod/, 'LOD uniform is declared only under the define');
-const others = materials.filter(m => m !== grass && m.vertexShader === grass.vertexShader);
+const weed = materials.find(m => m.name === 'hobunjiFarmWeedBillboard');
+assert.ok(weed && weed !== grass, 'harvestable weeds own a separate visibility material');
+assert.equal(grass.name, 'hobunjiSeasonalGrassBillboard');
+assert.equal(weed.uniforms, grass.uniforms, 'weed and grass share live wind, tint, fog and density uniforms');
+assert.equal(weed.defines.HOBUNJI_GRASS_DISTANCE_LOD, 1, 'weeds retain the same distance thinning');
+assert.equal(weed.vertexShader, grass.vertexShader);
+assert.equal(weed.fragmentShader, grass.fragmentShader);
+const others = materials.filter(m => m !== grass && m !== weed && m.vertexShader === grass.vertexShader);
 assert.ok(others.length >= 1, 'the cuttable glow reuses the same vertex shader');
 for (const m of others) {
   assert.ok(!m.defines.HOBUNJI_GRASS_DISTANCE_LOD, 'other users of the vertex shader keep the original path (they carry no uGrassLod)');

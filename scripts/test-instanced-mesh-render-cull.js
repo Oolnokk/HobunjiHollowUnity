@@ -235,7 +235,11 @@ chunks.suspendForRender(farm)();
 assert.equal(chunks.snapshot().rebuilds, rebuilds + 1, 'a source write triggers one rebuild');
 assert.equal(holder.children.reduce((n, c) => n + c.count, 0), 10);
 assert.equal(holder.children.length, 4, 'emptied cells are dropped');
-grass.material = { id: 'seasonal' };
+grass.material = { id: 'seasonal', visible: false };
+assert.equal(chunks.suspendForRender(farm), null, 'season-hidden grass material skips the chunk submission entirely');
+assert.equal(holder.visible, false);
+assert.equal(grass.visible, true, 'season visibility never overwrites the grass settings toggle');
+grass.material.visible = true;
 chunks.suspendForRender(farm)();
 assert(holder.children.every(c => c.material === grass.material), 'material swaps follow without a rebuild');
 grass.visible = false; // Settings > Grass off.
