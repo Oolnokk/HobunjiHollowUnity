@@ -173,7 +173,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       camera.lookAt(0, 0, 0);
       camera.updateMatrixWorld(true);
       const output = {}; // Capture cold and warm RGBA reads from each independent framebuffer and scene.
-      for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'player-off', 'actor-defaults']) {
+      for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults']) {
         const scene = new T.Scene(), player = new T.Group(), holder = new T.Group();
         scene.add(player, holder);
         holder.userData.hobunjiHeldPortraitOwner = player; // The main-hand holder is a scene sibling in gameplay.
@@ -208,9 +208,20 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         const wall = plane(0xffff00, 1.05, 1.25, 0.3); // Unregistered solid scenery must retain ordinary occlusion.
         held.markHeldPlane(plane(0xff0000, 1.05, 0.55, 0.25, holder));
         let water = null; // Water should tint the unobstructed weapon independently of ground depth.
-        if (mode === 'water') {
-          water = plane(0x0000ff, visibleWeapon.position.x, 1.1, 0.4);
-          water.userData.waterSurfaceRole = 'test-cover';
+        if (mode === 'water' || mode === 'slush') {
+          // Two wet gear islands at z=0 and z=0.5 guarantee that the
+          // unmarked gap at z=0.25 lies INSIDE their union replay bounds.
+          const secondWeapon = plane(0xff0000, 0, 1.05, 0.2, holder);
+          secondWeapon.position.z = 0.5;
+          secondWeapon.userData.hobunjiDualWieldDuplicate = true;
+          held.markHeldPlane(secondWeapon);
+          water = plane(0x0000ff, visibleWeapon.position.x, 1.1, 0.8);
+          water.position.z = 0.25;
+          if (mode === 'water') water.userData.waterSurfaceRole = 'test-cover';
+          else {
+            water.userData.environmentSurfaceMicroPlateau = true;
+            water.material.userData.environmentSurfaceMicroPlateauMaterial = 'slush';
+          }
           Object.assign(water.material, { transparent: true, opacity: 0.5, depthWrite: false });
         }
         if (mode === 'actor-defaults') {
@@ -240,6 +251,29 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           renderer.readRenderTargetPixels(target, Math.floor((x + 3) * 128 / 6), 64, 1, 1, pixel);
           return [...pixel.slice(0, 3)];
         };
+        // Sample the actual post-replay depth texture in a different target,
+        // exactly as the screen-depth outline composite does. The threshold
+        // is between gear and wet surface, so red requires actual cover depth.
+        const probeTarget = water ? new T.WebGLRenderTarget(128, 128) : null;
+        const probeScene = water ? new T.Scene() : null;
+        const probeCamera = water ? new T.Camera() : null;
+        const probeMaterial = water ? new T.ShaderMaterial({
+          uniforms: { sceneDepth: { value: target.depthTexture }, threshold: { value: (6 - 1.075 - 0.1) / (20 - 0.1) } },
+          vertexShader: 'varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}',
+          fragmentShader: 'uniform sampler2D sceneDepth; uniform float threshold; varying vec2 vUv; void main(){float hit=1.0-step(threshold,texture2D(sceneDepth,vUv).r);gl_FragColor=vec4(hit,0.0,0.0,1.0);}',
+          depthTest: false, depthWrite: false,
+        }) : null;
+        const probeQuad = water ? new T.Mesh(new T.PlaneGeometry(2,2), probeMaterial) : null;
+        if (probeQuad) { probeQuad.frustumCulled = false; probeScene.add(probeQuad); }
+        function readWetDepth() {
+          renderer.setRenderTarget(probeTarget);
+          renderer.render(probeScene, probeCamera);
+          const readAtZ = z => {
+            renderer.readRenderTargetPixels(probeTarget,64,Math.floor((3-z)*128/6),1,1,pixel);
+            return pixel[0] > 127;
+          };
+          return [readAtZ(0), readAtZ(0.25), readAtZ(0.5), readAtZ(0.9)];
+        }
         output[mode] = [];
         for (let frame = 0; frame < 2; frame++) {
           renderer.setRenderTarget(target);
@@ -250,22 +284,24 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
             visibleWeapon: read(visibleWeapon.position.x), wall: read(wall.position.x),
             ...(mode === 'actor-defaults' && { npc: read(-1), animal: read(1.35) }),
             ...(water && { waterDepthWrite: water.material.depthWrite }),
-            stencil: depth.stencilBits });
+            stencil: depth.stencilBits,
+            ...(water && { wetDepth: readWetDepth() }) });
         }
         renderer.setRenderTarget(null);
         target.dispose();
+        if (probeTarget) { probeTarget.dispose(); probeMaterial.dispose(); probeQuad.geometry.dispose(); }
         held.forgetScene(scene);
       }
       renderer.dispose();
       return output;
     });
-    for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'player-off', 'actor-defaults']) {
+    for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults']) {
       const green = [0, 255, 0], yellow = [255, 255, 0]; // Physical floor and scenery colors.
       const expected = { weapon: green, flail: green, hand: green, wall: yellow,
-        visibleWeapon: mode === 'water' ? [128, 0, 128] : [255, 0, 0],
+        visibleWeapon: mode === 'water' || mode === 'slush' ? [128, 0, 128] : [255, 0, 0],
         stencil: mode === 'no-stencil' ? 0 : 8,
         ...(mode === 'actor-defaults' && { npc: green, animal: green }),
-        ...(mode === 'water' && { waterDepthWrite: false }) };
+        ...((mode === 'water' || mode === 'slush') && { waterDepthWrite: false, wetDepth: [true, false, true, false] }) };
       for (const [frame, pixels] of heldPixels[mode].entries()) {
         assert.deepEqual(pixels, expected, mode + ' held world depth, frame ' + frame);
       }
