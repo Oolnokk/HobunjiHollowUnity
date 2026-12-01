@@ -123,6 +123,7 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert.equal(zoneScene.grid[23][20].type,'path','repair must not excavate or overwrite the road');
   assert.equal(sites.storyVaultSite().col,25,'valid repaired save stays put');
   zoneScene.grid[26][25].type=trench;
+  zoneScene.grid[26][25].water=.5; // A flooded excavation is still the correct dig site.
   ruinWindow.WildTreasure.syncZoneInteractivity(zone); // Exactly the normal post-dig terrain callback.
   assert.equal(site.revealed,true);
   assert(layouts.get(zone).localeInstances.some(entry=>entry.localeId==='garanki_story_vault'));
