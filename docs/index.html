@@ -97,7 +97,7 @@
        extracted out of game.js. Must load before game.js, which calls
        window.DenNestSystem.init(...) (binds its own devTeleportDenBtn/
        wildlifeDenList listeners) during its own setup. -->
-  <script src="js/den-nest-system.js?v=20261130skeeriAccessAudit4"></script>
+  <script src="js/den-nest-system.js?v=20261130skeeriPlatformBabiesAudit5"></script>
   <script src="js/corpse-hold-loot.js?v=20261113inputrouter1"></script>
   <script src="js/companion-downed.js?v=20261024downed1"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
   <script src="js/player-downed.js?v=20261129killFavorAudit2"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
@@ -239,7 +239,7 @@
        other), but they're a matched pair. -->
   <script src="js/voorg-ass-registration.js?v=20261122herdPanic1"></script> <!-- Shared Voorg-Ass creature/renderer/herd registration used by the three scripts below. -->
   <script src="js/pingdort-registration.js?v=20261126ha3f2b70"></script> <!-- Early hatchable egg and livestock config, before the game snapshots item kinds. -->
-  <script src="js/skeeri-livestock-registration.js?v=20261130skeeriAccessAudit4"></script> <!-- Register fertile ruin eggs before the game snapshots livestock item kinds. -->
+  <script src="js/skeeri-livestock-registration.js?v=20261130skeeriPlatformBabiesAudit5"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261123h75e7502"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261127flyerImpactAudit2"></script>
   <script src="js/animal-hides.js?v=20261119dairyWild1"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
@@ -364,7 +364,7 @@
   <script src="js/combat/shared-attack-pose.js?v=20261126flailHeadLean1"></script>
   <script src="config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script> <!-- Authoritative multi-sprite weapon recipes shared with Tool Hub. -->
   <script src="js/weapon-layer-effects.js?v=20261128h2e1628d"></script> <!-- Recolor, visibility masks and fire behind head overlays. -->
-  <script src="js/weapon-sprite-assemblies.js?v=20261130ModularGroundRest5"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
+  <script src="js/weapon-sprite-assemblies.js?v=20261130flailRestPitch1"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
   <script src="js/tool-activity-stages.js?v=20261111modToolWork2"></script> <!-- NPC dig/tool-action stages. -->
   <!-- Combat stats, core, attack processing, player abilities, loadout and enchantment systems. Edit js/bootstrap/classic-groups/combat-main.js instead of this entrypoint. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="combat-main"></script>
@@ -577,7 +577,7 @@
   <script src="js/cliff-route-network.js?v=20261129caveRenewalAudit1"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
   <script src="js/fall-system.js?v=20261107fall1"></script>
   <script src="js/player-air-motion-config.js?v=20261109actualMoveSpeed2"></script>
-  <script src="js/player-jump.js?v=20261130ballisticGlide1"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
+  <script src="js/player-jump.js?v=20261130skeeriPlatformBabies4"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261130farmRebase1"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261114footYaw1"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261130hf534789"></script>
@@ -586,7 +586,7 @@
        Pure data/math with no dependencies, so load order doesn't matter.
        See docs/architecture/vertical-grid.md. -->
   <script src="js/cell-grid-3d.js?v=20261103he7fa634"></script>
-  <script src="js/dynamic-surfaces.js?v=20261130wingPitClearance2"></script> <!-- Shared dynamic cliff balcony support, raised doors, moving ruin blockers and collision diagnostics; must exist before the wilderness mounts. -->
+  <script src="js/dynamic-surfaces.js?v=20261130skeeriPlatformBabies4"></script> <!-- Shared dynamic cliff balcony support, raised doors, moving ruin blockers and collision diagnostics; must exist before the wilderness mounts. -->
   <script src="js/cliff-elevated-surfaces.js?v=20261106miniplateau1"></script> <!-- Wilderness balconies reuse CellGrid3D and scoped DynamicSurfaces; terrain heightfield stays intact. -->
   <!-- Climbable wall surfaces (window.ClimbSurfaces): attach + move along a wall.
        Needs ClimbSystem (registered as a world-climb provider by game.js). -->
@@ -3021,7 +3021,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups2" data-classic-group="render"></script>
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261127rootAnatomyRevert16"></script>
-  <script src="game.js?v=20261130autonomousMount1"></script>
+  <script src="game.js?v=20261130undergroundCompanionRevive1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

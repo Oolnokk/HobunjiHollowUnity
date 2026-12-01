@@ -375,7 +375,7 @@
         inverseRootMatrix: new THREE.Matrix4(), // Converts both suspended parts back into their own baked holder frame without invoking worldToLocal().
         rootInverseWorld: new THREE.Matrix4(), partWorldMatrix: new THREE.Matrix4(), partWorldScale: new THREE.Vector3(), // Exact world-space rope/head transforms cancel non-uniform species body scaling.
         worldQ: new THREE.Quaternion(), headQ: new THREE.Quaternion(), correction: new THREE.Quaternion(),
-        groundRestQ: new THREE.Quaternion(), groundRollQ: new THREE.Quaternion(), // Reused only when a grounded head changes its orientation.
+        groundRestQ: new THREE.Quaternion(), groundPitchQ: new THREE.Quaternion(), // Reused only when a grounded head changes its orientation.
         deltaQ: new THREE.Quaternion(), stepQ: new THREE.Quaternion(), basis: new THREE.Matrix4(),
       }, // Reused by every animation frame, avoiding repeated vector/quaternion/matrix allocations.
       attacking: false, progress: 0, wf: 0.16, sf: 0.28, hf: 0.68, pitchTravelRad: null, yawTravelRad: 0, detachedAt: 0, dead: false, // Per-weapon attack timing supplied by player, enemies, or editor.
@@ -926,10 +926,8 @@
       :pixelPoint(state.headAnchorImage,state.headAnchor,unit,head.layers[index]?.offsetPx,state.scratch.headAnchorLocal);
     const anchorY=ty(a.x,a.y);
     const anchorX=tx(a.x,a.y),dx=(Number(visual?.x)||0)*unit,dy=(Number(visual?.y)||0)*unit;
-    let lower=Infinity,minX=Infinity,maxX=-Infinity,maxY=-Infinity,restLower=Infinity;
-    const restSin=Math.sin(state.groundRestTilt),restCos=Math.cos(state.groundRestTilt); // Resting roll's world-Y coefficients; computed only on a contact-cache miss.
+    let lower=Infinity,minX=Infinity,maxX=-Infinity,maxY=-Infinity;
     const include=(x,y)=>{const xx=tx(x,y)-anchorX+dx,yy=ty(x,y)-anchorY-dy;minX=Math.min(minX,xx);maxX=Math.max(maxX,xx);maxY=Math.max(maxY,yy);lower=Math.min(lower,ty(x,y));
-      restLower=Math.min(restLower,xx*restSin+yy*restCos); // Exact resting silhouette support, not the corner of an empty bounding rectangle.
     }; // Cached contact-relative transformed bounds.
     const auto=state.headParts.map(part=>{
       if(!part.geometry.boundingBox)part.geometry.computeBoundingBox();
@@ -952,7 +950,7 @@
       for(const x of [b.min.x,b.max.x])for(const y of [b.min.y,b.max.y])include(part.position.x+x,part.position.y+y);
     }
     const drop=anchorY-lower+(Number(visual?.y)||0)*unit;
-    const result=Number.isFinite(drop)?{drop,minX,maxX,maxY,restDrop:-restLower,authored,traced}:null;
+    const result=Number.isFinite(drop)?{drop,minX,maxX,maxY,restDrop:groundRestHeadDrop(drop,state.groundRestTilt),authored,traced}:null;
     state.groundHeadContact={profile,unit,parts:state.headParts.map(p=>({geometry:p.geometry,image:p.material?.map?.image})),result};
     return result;
   }
@@ -1283,8 +1281,8 @@
       if(state.groundRestEnabled&&!state.groundResting){
         const restAvailable=pivot.y-(floor+.035+contact.restDrop*worldHeadScale); // Test actual tilted silhouette reach before changing the head.
         if(canUseGroundRest(trail,contactDirection,maxReach,available,restAvailable,pivot)){
-          const yaw=state.idleHeadMotion.renderedYaw??0; // Same portrait-facing yaw; only the floor-resting roll changes.
-          q.groundRestQ.setFromAxisAngle(q.axisUp,yaw).multiply(q.groundRollQ.set(0,0,Math.sin(state.groundRestTilt/2),Math.cos(state.groundRestTilt/2)));
+          const yaw=state.idleHeadMotion.renderedYaw??0; // Retain portrait yaw; pitch about its local horizontal axis, with the art facing upward.
+          q.groundRestQ.setFromAxisAngle(q.axisUp,yaw).multiply(q.groundPitchQ.set(-Math.sin(state.groundRestTilt/2),0,0,Math.cos(state.groundRestTilt/2)));
           idleQ.copy(q.groundRestQ);
           liveDrop=contact.restDrop;available=restAvailable;state.groundResting=true;
         }
@@ -1540,6 +1538,11 @@
     return (90 - degrees) * Math.PI / 180;
   }
 
+  // Head meshes lie in local XY (Z=0). Local X pitch leaves width horizontal and scales every contact-relative Y by cos(tilt), regardless of yaw.
+  function groundRestHeadDrop(drop,tilt) {
+    return drop*Math.cos(tilt); // Cached silhouette support; no per-frame trace or extra allocations.
+  }
+
   // Do not permanently shorten a connector to a taller silhouette than the head actually needs.
   function groundRestFitDrop(contact,enabled) {
     return enabled?Math.min(contact.drop,contact.restDrop):contact.drop;
@@ -1556,7 +1559,7 @@
 
   global.HobunjiWeaponSpriteAssemblies = {
     definitions: DEF, assemblyKind, isGroundNonSolidChild, groundFitSpec, groundStatus:root=>states.get(root)?.groundClearance||null, decorate, setAction, tick, drop, syncDualWield, scheduleTickAfterPose, debugSnapshot, previewParts, enchantmentTargets, dualWieldEnchantmentTargets, bakedPoint,
-    playerGroundSlot, idleGroundContactAllowed, resolveGroundSlack, canPinGroundHead, slackConnectorScale, opaqueAt, anchor, refreshWorldMatrix, definitionFor, ropeSpriteSizing, ropeOpaqueBounds, tintRopePixels, stepPendulum, bodyYawRate, flailDamping, flailStrikeStraightening, flailYawTravel, fishingFlailHeadDirection, clampIdleHeadYaw, easeIdleHeadYaw, stepIdleHeadMotion, advanceIdleHeadMotion, resetIdleHeadMotion, leanHeadBasis, tiltedHeadDrop, groundRestTilt, groundRestFitDrop, canUseGroundRest, // Pure sizing and phase helpers have regression tests.
+    playerGroundSlot, idleGroundContactAllowed, resolveGroundSlack, canPinGroundHead, slackConnectorScale, opaqueAt, anchor, refreshWorldMatrix, definitionFor, ropeSpriteSizing, ropeOpaqueBounds, tintRopePixels, stepPendulum, bodyYawRate, flailDamping, flailStrikeStraightening, flailYawTravel, fishingFlailHeadDirection, clampIdleHeadYaw, easeIdleHeadYaw, stepIdleHeadMotion, advanceIdleHeadMotion, resetIdleHeadMotion, leanHeadBasis, tiltedHeadDrop, groundRestTilt, groundRestHeadDrop, groundRestFitDrop, canUseGroundRest, // Pure sizing and phase helpers have regression tests.
   };
   global.HobunjiCacheAudit?.register('weapon assemblies (weak owner registry)', () => { let count = 0; for (const entry of records) if (liveState(entry)) count++; return count; });
   if (global.RuntimeFrameScheduler?.register) {

@@ -21,8 +21,8 @@ const alignmentIndex = loader.indexOf('js/combat/combat-camera-alignment-bridge.
 const dualRoleIndex = loader.indexOf('js/combat/ranged-dual-role-anim-style.js?v=');
 assert(focusIndex >= 0 && alignmentIndex > focusIndex && dualRoleIndex > alignmentIndex,
   'camera authority bridge loads after ranged focus and before later ranged adapters');
-assert.match(loader, /HobunjiCombatCameraAlignment\?\.version\) >= 6/,
-  'loader requires camera-alignment bridge v6 frozen melee endpoint API');
+assert.match(loader, /HobunjiCombatCameraAlignment\?\.version\) >= 7/,
+  'loader requires camera-alignment bridge v7 restored lunge-stop behavior');
 assert.doesNotMatch(source, /setInterval\s*\(/, 'alignment bridge adds no polling interval');
 assert.doesNotMatch(source, /requestAnimationFrame\s*\(/, 'alignment bridge adds no animation-frame loop');
 assert.doesNotMatch(source, /\.update\s*=\s*function/, 'alignment bridge does not wrap a per-frame update');
@@ -256,7 +256,7 @@ const windowStub = {
 const context = { window: windowStub, Date, Math, console };
 vm.runInNewContext(source, context, { filename: 'combat-camera-alignment-bridge.js' });
 
-assert.equal(windowStub.HobunjiCombatCameraAlignment.version, 6);
+assert.equal(windowStub.HobunjiCombatCameraAlignment.version, 7);
 assert.equal(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().updateMode,
   'initialization-only-no-frame-hook');
 

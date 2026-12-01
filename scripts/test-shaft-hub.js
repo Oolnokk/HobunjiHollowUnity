@@ -472,6 +472,32 @@ const Defense={create:options=>({
   y=8;crossing.tick(.05);assert(crossing.solved&&solved===1,
     'only reaching the opposite supported bank at the right elevation opens the challenge gate');
   crossing.dispose();assert.equal(removed,1,'rider ropes unregister with the physical chamber');
+  let ready=false,attempts=0,links=0,restoredSolved=0,session={}; // Mutable identity simulates a native controller rebuild.
+  const revisit=Challenges.compose({THREE,parent,room,side:'E',id:'rope-restored',
+    kind:'ropeChain',y:8,getPlayerPosition:()=>player,getPlayerY:()=>y,
+    projectileBus:{hasActiveRuinState:()=>ready,externalRopeSession:()=>ready?session:null,registerExternalRopeChain(spec){attempts++;return attempts===1?null:{external:true,...spec};},
+      removeExternalRopeChain(){return true;}},isActive:()=>false,onSolved:()=>restoredSolved++,onLink:()=>links++});
+  assert.equal(revisit.ensureRopes(),false,'early physical link waits for the native runtime');
+  assert.equal(attempts,0);
+  ready=true;
+  assert.equal(revisit.ensureRopes(),false,'failed native registration remains retryable');
+  revisit.animate(.05); // Restored stages only animate, rather than running active puzzle ticks.
+  assert.equal(revisit.ropeLinked,true,'restored room has native traversal even when puzzle is inactive');
+  assert.equal(revisit.ensureRopes(),true);
+  revisit.animate(.05);
+  assert.equal(attempts,2,'successful registration is not repeated');
+  assert.equal(links,1);
+  assert.equal(restoredSolved,0,'linking ropes never advances an inactive puzzle');
+  ready=false;
+  assert.equal(revisit.ensureRopes(),false,'cleared native controller invalidates its old chain');
+  assert.equal(revisit.ropeLinked,false);
+  ready=true;session={};
+  revisit.animate(.05);
+  assert.equal(revisit.ropeLinked,true,'recreated native controller receives a fresh chain');
+  assert.equal(attempts,3);
+  assert.equal(links,2);
+  revisit.dispose();
+  assert.equal(revisit.ensureRopes(),false,'disposed room cannot re-register');
 }
 
 // Dungeon fire puzzles require a genuinely ignited player projectile to
@@ -589,8 +615,10 @@ const Defense={create:options=>({
 // test double records the same per-chamber registration/removal boundaries.
 const savedSimplePuzzles=globalThis.DevRandomRuinSimplePuzzles; // Restored at test exit to avoid leaking registry state.
 const liveChains=new Set();
+let nativeRopeSession={}; // Test registry identity is replaced when the native puzzle controller rebuilds.
 globalThis.DevRandomRuinSimplePuzzles={
   hasActiveRuinState:()=>true,
+  externalRopeSession:()=>nativeRopeSession,
   registerExternalRopeChain:spec=>{
     const chain={external:true,...spec};liveChains.add(chain);return chain;
   },
@@ -685,6 +713,27 @@ for(const side of ['north','east','south','west']){
     assert(wall.userData.ruinCameraStoryRoot,'each boundary follows its story visibility');
   }
   network.tick(0);
+  if(side==='east'){ // Hronal, real generated multi-stage wing; approach a later rope room before its puzzle becomes active.
+    const target=network.states.flatMap(record=>record.challenges.slice(1)).find(stage=>stage.kind==='ropeChain'&&stage.floorY>0);
+    assert(target,'seed 23 must contain an upper-story later-stage rope room');
+    const layoutRoom=connected.plan.floors.flatMap(floor=>floor.wings.flatMap(wing=>wing.rooms)).find(room=>room.id===target.id);
+    const originalPlayer=player; // Restore the original ground-floor fixture before subsequent visibility and gate checks.
+    player={x:layoutRoom.x-2,z:layoutRoom.z+layoutRoom.d/2,y:target.floorY};
+    assert.notEqual(target.ropeLinked,true,'remote rope room has not allocated native traversal yet');
+    network.tick(0);
+    assert.notEqual(network.getState().roomEnclosures.activeRoomId,target.id,'approach remains outside the rope chamber');
+    assert.equal(target.ropeLinked,true,'native ropes link before the inactive later room is entered');
+    assert.equal(target.solved,false,'early hardware registration cannot complete the stage');
+    const firstChain=[...liveChains].find(chain=>chain.id===target.id);
+    assert(firstChain&&firstChain.anchors.length>=3,'actual wing descriptor supplies all rope anchors');
+    liveChains.clear();nativeRopeSession={}; // Native teardown has released every old rope and replaced its owning session.
+    network.tick(0);
+    const replacement=[...liveChains].find(chain=>chain.id===target.id);
+    assert(replacement&&replacement!==firstChain,'nearby wing re-links after native controller replacement');
+    network.tick(0);
+    assert.equal([...liveChains].filter(chain=>chain.id===target.id).length,1,'recovery never duplicates a chain');
+    player=originalPlayer;network.tick(0);
+  }
   // Wings draw their stone as merged stretch-to-fit faces too, with a capped handful of engravable feature walls each.
   const wingBoxes=[],wingFloors=[],wingWalls=[],wingFeatureGroups=[];
   network.group.traverse(node=>{
