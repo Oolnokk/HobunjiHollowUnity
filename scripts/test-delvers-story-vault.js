@@ -219,8 +219,13 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert.equal(gridData[13][6].type,'grass'); // Shattered threshold is walkable even while debris is visible.
 
   // Pure signal cadence: strictly faster near the target, without revealing bearing.
-  const signalWindow={BanditCombat:{init(){}},RuntimeFrameScheduler:{register(){}},DevCompanion:{registerStateProvider(){}}};
-  const signalContext=vm.createContext({window:signalWindow,document:{readyState:'loading',addEventListener(){}},performance:{now:()=>0},console});
+  let signalNow=1000,signalArea=zone; // Control the real update loop instead of only testing its period formula.
+  const signalPlayer={x:9.9,y:10.5},signalScene=new Node(); // Cross the exact tile boundary without needing GPU geometry.
+  const signalWindow={BanditCombat:{init(){}},RuntimeFrameScheduler:{register(){}},DevCompanion:{registerStateProvider(){}},
+    THREE:{...T,TorusGeometry:class{},SphereGeometry:class{},AdditiveBlending:1},
+    RuinSites:{storyVaultSite:()=>({col:10,row:10})},
+    DelversGuild:{vaultPhase:()=> 'search',hasTalisman:()=>true}};
+  const signalContext=vm.createContext({window:signalWindow,document:{readyState:'loading',addEventListener(){}},performance:{now:()=>signalNow},console});
   vm.runInContext(source('delvers-vault-signal'),signalContext);
   const signal=signalWindow.DelversVaultSignal;
   assert.equal(signal.periodForDistance(0),380);
@@ -229,6 +234,23 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert(signal.periodForDistance(30)<signal.periodForDistance(85));
   assert.equal(signal.periodForDistance(0,true),190,'exact tile doubles center pulse frequency');
   assert.equal(signal.periodForDistance(.5,true),signal.periodForDistance(.5)/2,'same distance receives exactly double frequency only inside target tile');
+  signalWindow.BanditCombat.init({player:signalPlayer,TILE:1,getCurrentArea:()=>signalArea,getActiveScene:()=>signalScene,getActiveGrid:()=>[]});
+  signal.update();
+  assert.equal(signal.debugSnapshot().pulses,1);
+  signalPlayer.x=10.5;signalNow=1020;signal.update();
+  assert.equal(signal.debugSnapshot().pulses,2,'entry interrupts the previous slower timer immediately');
+  assert.equal(signal.debugSnapshot().periodMs,190);
+  signalNow=1209;signal.update();
+  assert.equal(signal.debugSnapshot().pulses,2);
+  signalNow=1210;signal.update();
+  assert.equal(signal.debugSnapshot().pulses,3,'the next pulse occurs exactly at the doubled frequency');
+  signalPlayer.x=9.9;signalNow=1220;signal.update();
+  assert.equal(signal.debugSnapshot().onVaultTile,false);
+  assert(signal.debugSnapshot().periodMs>380);
+  signalNow=1400;signal.update();
+  assert.equal(signal.debugSnapshot().pulses,3,'leaving cancels the pending accelerated interval');
+  signalArea='other';signal.update();
+  assert.equal(signal.debugSnapshot().periodMs,null,'off-zone search feedback clears');
 
   assert(fs.existsSync('docs/assets/textures/decals/footprint_hachutu.png'),
     'the authored toe-up bird footprint asset must be present on the branch');
