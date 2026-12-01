@@ -34,7 +34,7 @@
     if (seasonal) seasonal.textContent = 'Environmental surface preview';
     const cardBody = seasonal?.parentElement?.querySelector('.card-body');
     const help = cardBody?.querySelector('.help');
-    if (help) help.innerHTML = '<b>Coldmuck is not winter.</b> Coldmuck slush is a low-opacity black wet layer over the <b>Deadgrass-season grass surface</b>, with that underlying surface slightly desaturated. The Western Slope instead carries persistent deep snow deposited by avalanches from extremely high altitude. Neither preview changes collision or exported workspace data.';
+    if (help) help.innerHTML = '<b>Coldmuck is not winter.</b> Coldmuck slush is a translucent black wet layer over the <b>Deadgrass-season grass surface</b>, with that underlying surface slightly desaturated. The Western Slope instead carries persistent deep snow deposited by avalanches from extremely high altitude. Neither preview changes collision or exported workspace data.';
 
     const enabledLabel = document.querySelector('label[for="winterEnabled"]');
     if (enabledLabel) enabledLabel.textContent = 'Enable surface layer';
@@ -69,7 +69,7 @@
     const next = { ...settings };
     if (next.preset === 'slush') {
       const requestedOpacity = Number(next.opacity);
-      next.opacity = Number.isFinite(requestedOpacity) && requestedOpacity < 0.85 ? requestedOpacity : 0.22; // Low-opacity black reads as waterlogged slush over the Deadgrass base rather than pale ice.
+      next.opacity = Number.isFinite(requestedOpacity) && requestedOpacity < 0.85 ? requestedOpacity : 0.70; // Legacy fallback mirrors the live Coldmuck preset.
       next.height = Math.min(0.32, Math.max(0.06, Number(next.height) || 0.18)); // Slush is shallow, lumpy three-dimensional accumulation that the player visually wades through.
       next.noise = Number(next.noise) || 1.6;
       next.bulge = Math.min(0.78, Number(next.bulge) || 0.52);
@@ -227,8 +227,8 @@
     preset.value = kind;
     enabled.checked = true;
     if (kind === 'slush') {
-      if (opacity) opacity.value = '0.22';
-      if (opacityNum) opacityNum.value = '0.22';
+      if (opacity) opacity.value = '0.70';
+      if (opacityNum) opacityNum.value = '0.70';
       if (height) height.value = '0.18';
       if (heightNum) heightNum.value = '0.18';
       if (target) { target.value = 'grass'; target.disabled = false; }
@@ -305,5 +305,5 @@
   installEnvironmentUiBehavior();
   installCurrentMainLiveRecipeRouting();
   loadSharedEntryCorridor();
-  console.log(`[WildernessLab] Coldmuck preview: black slush at low opacity over Deadgrass HSL(45, 0.40, 0.34) with ${Math.round(COLDMUCK_DESATURATION * 100)}% extra desaturation.`);
+  console.log(`[WildernessLab] Coldmuck preview: translucent black slush over Deadgrass HSL(45, 0.40, 0.34) with ${Math.round(COLDMUCK_DESATURATION * 100)}% extra desaturation.`);
 })();

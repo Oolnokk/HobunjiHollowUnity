@@ -1617,6 +1617,15 @@
       lines.push(`Bandage: ${bandageDebug.active ? 'ACTIVE' : 'idle'} elapsed=${(Number(bandageDebug.elapsedMs || 0) / 1000).toFixed(2)}s/${(Number(bandageDebug.durationMs || 8000) / 1000).toFixed(2)}s hp=${healthNow}/${healthMax} curve=${Math.round(Number(bandageDebug.curveProgress || 0) * 100)}% hands=${bandageDebug.playerHandCaptured ? 'yes' : 'no'} lock=${bandageDebug.actionLocked ? 'yes' : 'no'} last=${bandageEnd} error=${bandageDebug.lastError || '-'}`);
     }
     const selectorDebug = window.ContextualPotionSelector?.diagnostics?.(); // Lets a phone report prove whether the quick Potion Select gesture was classified as a bandage tap.
+    const quickDrink = selectorDebug?.lastSelection; // Existing selector diagnostics expose the exact key and completed outcome.
+    if (quickDrink?.commitPath === 'quick-flask') {
+      const result = selectorDebug.lastRestore;
+      lines.push(`Quick flask: key=${quickDrink.itemKey} active=${window.AlchemyFlasks?.isQuickFlaskActive?.() ? 'yes' : 'no'} prior=${quickDrink.priorSlot || '-'} result=${result ? result.reason : 'readied'} restored=${result?.restored === true ? 'yes' : 'no'} error=${selectorDebug.lastError || '-'}`);
+    }
+    if (quickDrink?.commitPath === 'animated-quick-drink') {
+      const result = selectorDebug.lastRestore;
+      lines.push(`Quick potion: key=${quickDrink.itemKey} active=${window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.() ? 'yes' : 'no'} prior=${quickDrink.priorSlot || '-'} result=${result ? (result.ok ? 'consumed' : 'not-consumed') + '/' + result.reason : 'pending'} returned=${result?.restoredSlot || '-'} error=${selectorDebug.lastError || '-'}`);
+    }
     const tapBandage = selectorDebug?.lastTapBandage; // Most recent tap-routing result, separate from the longer-lived bandage runtime state.
     if (tapBandage) lines.push(`Potion Select bandage tap: started=${tapBandage.started ? 'yes' : 'no'} downFor=${(Number(tapBandage.elapsedMs || 0) / 1000).toFixed(3)}s prior=${tapBandage.priorSlot || '-'} reason=${tapBandage.reason || '-'}`);
     if (held?.npcDrinkInteractions?.length) {

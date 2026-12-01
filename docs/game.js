@@ -164,6 +164,8 @@
       let menuOpen = false;
       let mainMenuOpen = false; // True only for the real main menu panel (not modal gates that reuse menuOpen); drives the world-render throttle.
       function openMenu(targetPanel = 'inventory') {
+        finishQuickHeldDrink('interrupted');
+        window.AlchemyFlasks?.cancelQuickFlask?.('menu');
         menuOpen = true;
         mainMenuOpen = true;
         // Release shoulder-surf's Pointer Lock (see requestShoulderSurfPointerLock
@@ -17695,6 +17697,7 @@
 
       // ── Scene transition fade ─────────────────────────────────────
       function startSceneTransition(callback) {
+        window.AlchemyFlasks?.cancelQuickFlask?.('scene-transition');
         sceneTransAlpha = 0;
         sceneTransDir   = 1;
         sceneTransCb    = callback;
@@ -25028,6 +25031,7 @@
       //   'toStrike'      — playing forward toward strike/recovery; commits once at strikeFrac.
       //   'canceling'     — easing back to neutral (tap released before the hold armed); never commits.
       let _heldDrinkPhase = null;
+      let _quickHeldDrink = null; // Visual-only potion session, owned by updateToolMesh.
       let _heldDrinkProgress = 0; // 0..1 forward progress through the authored drink animation.
       let _heldDrinkApply = null; // Used to apply the held-item effect at the authored drink strike.
       let _heldDrinkApplied = false; // Used to guarantee at most one commit callback per drink animation.
@@ -25304,6 +25308,130 @@
         _heldDrinkIdleStart.active = false; // Aborted holds must not reuse a previous item's grip.
       }
 
+      function quickHeldDrinkInterrupted(allowFlaskAim = false) {
+        // Movement remains free, but incompatible poses and transition owners cannot share the hands.
+        return menuOpen || dialogueOpen || paused || document.hidden || sceneTransDir !== 0
+          || cutscenePreviewActive || player.prone || player.dodging || player.climbing || player.onRope || player._onRope
+          || player.health <= 0 || window.PlayerDowned?.isDowned?.() || window.Combat?.isStaggered?.(player)
+          || window.MusicMinigame?.state?.active || window.Fishing?.state?.active
+          || window.Shattercasks?.heldHandTarget?.() || (!allowFlaskAim && window.AlchemyFlasks?.aiming);
+      }
+
+      function cancelQuickEquipmentActions() {
+        window.Combat?.input?.abortAllPresses?.();
+        window.Combat?.cancelStagedForAttacker?.(player);
+        window.RangedWeapons?.cancelPlayerHold?.();
+        window.RangedWeapons?.cancelPlayerAction?.();
+        cancelChargeAction('quick potion');
+        heldChargeInputId = null;
+        actionHeldDown = false;
+        cancelWeaponSwingHold();
+        cancelPlayerToolAnimationForInteraction();
+      }
+
+      function canContinueQuickFlask() {
+        const locks = window.CharacterActionLocks; // A new interaction may take ownership after the flask was readied.
+        return !quickHeldDrinkInterrupted(true) && !locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
+          && !locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions');
+      }
+
+      // A flask keeps the normal item-mode aim/throw controls, but remembers the exact drawn combat slot.
+      function equipQuickFlask(itemKey) {
+        if (heldMode !== 'tool' || (activeTool !== 'weapon' && activeTool !== 'ranged')
+            || _quickHeldDrink || _heldDrinkPhase || _heldThrowAimT || window.HeldItemActionInput?.isActive?.()
+            || quickHeldDrinkInterrupted() || !(inventory[itemKey] > 0)) return null;
+        const index = getInventoryStackItems().findIndex(entry => entry.key === itemKey); // Authoritative inventory slot, not a UI label.
+        if (index < 0) return null;
+        const priorSlot = activeTool; // Restored directly after launch, never by toggling the weapon button.
+        interruptBandagingForAction('alchemy_flask_primary');
+        cancelQuickEquipmentActions();
+        window.Spyglass?.stow?.('quick flask selected');
+        releaseManualClothingForEquipmentSwitch();
+        activeItemIndex = index;
+        heldMode = 'item';
+        toolHolder.visible = false;
+        window.HudUpdate.refreshItemScroll();
+        refreshActionBar();
+        return priorSlot;
+      }
+
+      function restoreQuickFlask(priorSlot) {
+        if (heldMode !== 'item' || activeTool !== priorSlot || (priorSlot !== 'weapon' && priorSlot !== 'ranged')) return false;
+        _heldThrowAimT = 0;
+        _heldThrowAnimProgress = 0;
+        heldItemHolder.visible = false;
+        setActiveTool(priorSlot, { silent: true }); // Normal equip path restores HUD, mesh and exact melee/ranged slot.
+        return true;
+      }
+
+      // Claim actions immediately; defer only presentation until the selector relinquishes its lock.
+      function queueQuickHeldDrinkAnimation(itemKey, applyAtStrike, onFinish) {
+        if (_quickHeldDrink || _heldDrinkPhase || _heldThrowAimT || window.HeldItemActionInput?.isActive?.()
+            || quickHeldDrinkInterrupted() || !window.HeldActionAnimations?.drink || !(inventory[itemKey] > 0)) return false;
+        const item = getInventoryStackItems().find(entry => entry.key === itemKey);
+        if (!item) return false;
+        interruptBandagingForAction('consume_held_item'); // The chosen drink supersedes a previously started bandage.
+        const lock = window.CharacterActionLocks?.acquire?.({ owner: 'quick-potion-drink',
+          participants: [{ id: PLAYER_ACTION_LOCK_ID, channels: ['actions'] }],
+          reason: 'Quick potion drink' }); // Blocks weapon presses even before the next gameplay frame.
+        if (!lock) return false;
+        _quickHeldDrink = { item, applyAtStrike, onFinish, area: currentArea, mode: heldMode,
+          tool: activeTool, itemIndex: activeItemIndex, lock, started: false };
+        return true;
+      }
+
+      function finishQuickHeldDrink(reason) {
+        const session = _quickHeldDrink;
+        if (!session) return;
+        _quickHeldDrink = null;
+        if (session.started && _heldDrinkPhase) abortHeldDrinkAnimation();
+        session.lock?.release?.();
+        heldItemHolder.visible = false;
+        session.onFinish?.(reason);
+      }
+
+      function updateQuickHeldDrink(dt) {
+        const session = _quickHeldDrink;
+        if (!session) return false;
+        const locks = window.CharacterActionLocks;
+        if (quickHeldDrinkInterrupted() || currentArea !== session.area
+            || heldMode !== session.mode || activeTool !== session.tool
+            || (heldMode === 'item' && (!session.started || !_heldDrinkApplied) && activeItemIndex !== session.itemIndex)
+            || locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
+            || locks?.isLockedIgnoringOwner?.(PLAYER_ACTION_LOCK_ID, 'actions', 'quick-potion-drink')) {
+          finishQuickHeldDrink('interrupted');
+          return false;
+        }
+        try {
+          if (!session.started) {
+            if (!(inventory[session.item.key] > 0) || _heldDrinkPhase || window.HeldItemActionInput?.isActive?.()) {
+              finishQuickHeldDrink('unavailable');
+              return false;
+            }
+            cancelQuickEquipmentActions();
+            toolHolder.visible = false;
+            updateHeldItemHolder(0, session.item);
+            if (!beginHeldDrinkAnimation(session.item.key, session.applyAtStrike)) {
+              finishQuickHeldDrink('animation-unavailable');
+              return false;
+            }
+            session.started = true;
+            continueHeldDrinkAnimation();
+          }
+          toolHolder.visible = false;
+          updateHeldItemHolder(dt, session.item);
+          if (!_heldDrinkPhase) {
+            finishQuickHeldDrink('finished');
+            return false;
+          }
+          return true;
+        } catch (error) {
+          finishQuickHeldDrink('error');
+          window.__farmLog?.('[quick-potion] ' + String(error), 'warn');
+          return false;
+        }
+      }
+
       function getPlayerDrinkSourceTransform(itemKey, neutralPose) {
         const sourceProbe = new THREE.Group(); // Fallback hand transform when the rendered held plane has not appeared yet.
         playerMesh.add(sourceProbe);
@@ -25353,10 +25481,10 @@
         log: (message, level) => window.__farmLog?.(message, level),
       });
 
-      function updateHeldItemHolder(dt = 0) {
+      function updateHeldItemHolder(dt = 0, overrideItem = null) {
         _heldAttachStamp++;
         const vessel = heldMode === 'item' ? window.FestivalSystem?.heldVessel?.() : null; // Display the festival bowl or keg cup as a genuine held sprite while item mode is selected.
-        const item = window.MusicMinigame?.state?.instrumentItem
+        const item = overrideItem || window.MusicMinigame?.state?.instrumentItem
           || (vessel || getVisibleInventoryItem()); // The displayed Pack garment, gift resolver and hand pose now agree on one actual held object.
         if (_heldDrinkPhase && _heldItemPlane) {
           const animation = window.HeldActionAnimations.drink;
@@ -25680,6 +25808,7 @@
         _toolPoseCentroidDebug.reticleOrbitPitchDeg = 0;
         _toolPoseCentroidDebug.reticleOrbitYawDeg = 0;
         _toolPoseCentroidDebug.reticleTargetWorld = null;
+        if (typeof _quickHeldDrink !== 'undefined' && _quickHeldDrink && updateQuickHeldDrink(dt)) return;
         const musicInstrument = window.MusicMinigame?.state?.instrumentKey || null; // A live music session owns its prop without unlocking ordinary combat/tools.
         if (window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
             && (musicInstrument !== 'kurraya' ||
@@ -29657,6 +29786,7 @@
       // HobunjiDrunkGameplayBridge (food/drink) and makeProcessingFurniture
       // (processor insertion) respectively.
       function beginHeldItemActionDescriptor(action) {
+        if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
         if (action === 'consume_held_item' || action.startsWith('obj_process_')) interruptBandagingForAction(action); // Free both hands before a food/drink/processor hold starts.
         if (action === 'consume_held_item') return !!window.HobunjiDrunkGameplayBridge?.beginHeldItemAction?.();
         if (action.startsWith('obj_process_')) return beginHeldProcessorInsertion(action);
@@ -29687,6 +29817,7 @@
         return (action && buttons.find(b => b.action === action)) || buttons[slotIndex - 1] || null;
       }
       function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
+        if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         const btn = actionButtonForPhysicalSlot(slotIndex);
         if (!btn || btn.allowed === false || btn.navigationAction) return; // Only the router executes navigation.
         activeAction = btn.action;
@@ -29704,6 +29835,7 @@
         useActiveAction();
       }
       function runInteractAction() {
+        if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         // Interact is reserved for world targets such as doors, NPCs, and
         // furniture. Tool swings and every held-item action use action slots.
         // Desktop E taps arrive here directly (not via runInputAction), so
@@ -29766,6 +29898,7 @@
         },
       });
       function dispatchWorldInputClaim(actionId, phase = 'press', source = 'gameplay') {
+        if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
         if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton());
         const consumed=window.GameplayInputRouter?.route?.(actionId,phase,{source}); // One shared input router arbitrates world claims for keyboard, mouse, touch and controller.
         if(consumed&&actionId==='action1')actionHeldDown=false;
@@ -29798,6 +29931,8 @@
           && computeActionButtons().some(button => button.action === 'potion_select' && button.allowed);
       }
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
+        if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()
+            && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
         if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton()); // Reserve before potion/jug selection.
         if (window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
@@ -32104,7 +32239,10 @@
         isShoulderView: () => activeCameraMode === SHOULDER_SURF_MODE || !isDesktop || lastInputDevice === 'controller' || !!mobileArchCombatAim,
         makeFlaskProjectile: itemKey => makeHeldItemPlaneMesh({ key: itemKey }),
         disposeFlaskProjectile: disposeHeldItemPlaneMesh,
-        getSelectedItemKey: () => getActiveInventoryItem()?.key || null,
+        getSelectedItemKey: () => heldMode === 'item' ? getActiveInventoryItem()?.key || null : null,
+        equipQuickFlask,
+        restoreQuickFlask,
+        canContinueQuickFlask,
         getHeldWorldPosition: () => {
           const position = new THREE.Vector3(); // Used to release the rendered flask from the player's hand.
           heldItemHolder.getWorldPosition(position);
@@ -32120,7 +32258,15 @@
           fx.particles = weaponTrailParticleSeeds(fx);
           weaponTrailEffects.push(fx);
         },
-        startThrowWindup: () => { _heldThrowAimT = 1; },
+        startThrowWindup: itemKey => {
+          const item = getActiveInventoryItem(); // Resolve the actual current stack even on a press before the next render.
+          if (item?.key !== itemKey) return false;
+          _heldThrowAimT = 0;
+          updateHeldItemHolder(0, item); // Build the correct bottle before the animation can reuse an older held plane.
+          _heldThrowAimT = 1;
+          updateHeldItemHolder(0, item); // Sample the windup now; an immediate input release cannot start at stale progress.
+          return true;
+        },
         confirmThrowAnimation: () => { _heldThrowAimT = 2; },
         cancelThrowWindup: () => { _heldThrowAimT = 0; },
         refreshItemScroll: window.HudUpdate.refreshItemScroll,
@@ -34267,7 +34413,10 @@
         continueHeldDrinkAnimation,
         cancelHeldDrinkAnimation,
         abortHeldDrinkAnimation,
+        queueQuickHeldDrinkAnimation,
       });
+      window.addEventListener('blur', () => finishQuickHeldDrink('interrupted'));
+      document.addEventListener('visibilitychange', () => { if (document.hidden) finishQuickHeldDrink('interrupted'); });
 
       // A held-item action mid-hold must not survive losing input ownership
       // to a menu/dialogue/pause — abort back to neutral rather than leaving
