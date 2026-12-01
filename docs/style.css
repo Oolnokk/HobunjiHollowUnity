@@ -4205,3 +4205,36 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
   top: max(2dvh, env(safe-area-inset-top)); right: max(2vw, env(safe-area-inset-right));
   width: clamp(36px, 9vmin, 52px); height: clamp(36px, 9vmin, 52px);
 }
+
+/* Smith/foundry: independently scrolling controls, narrow persistent sprite preview. */
+#mpMetalCraftShop.active:has(> #smithyShopControls) {
+  display: flex; align-items: stretch; overflow: hidden;
+}
+#smithyShopControls {
+  flex: 1 1 72%; min-width: 0; min-height: 0; overflow-y: auto;
+  overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin;
+}
+#smithyItemPreview {
+  flex: 0 0 28%; max-width: 230px; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  border-left: 1px solid var(--border-bright);
+  background: radial-gradient(ellipse at 50% 44%, rgba(110,136,137,.14), rgba(8,12,19,.35) 66%);
+}
+#smithyPreviewStage {
+  position: relative; flex: 1 1 auto; min-height: 0; min-width: 0;
+  padding: clamp(3px, 1vmin, 12px);
+}
+#smithyPreviewImage {
+  position: absolute; inset: 4px; width: calc(100% - 8px); height: calc(100% - 8px);
+  object-fit: contain; image-rendering: auto;
+}
+#smithyPreviewImage[hidden] { display: none; }
+#smithyPreviewStatus {
+  flex: 0 0 auto; font-size: clamp(9px, 1.5vmin, 12px); text-align: center;
+  color: var(--muted); padding: 4px; overflow-wrap: anywhere;
+}
+#mpMetalCraftShop .smithy-preview-selected { outline: 1px solid var(--accent); outline-offset: -1px; }
+#smithyShopControls .shop-row { min-width: 0; }
+#smithyShopControls .sh-info { min-width: 0; overflow-wrap: anywhere; }
+#smithyShopControls .mc-tool-controls { flex-wrap: wrap; }
+#smithyShopControls .mc-tool-controls select { min-width: 0; max-width: 100%; }
