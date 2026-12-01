@@ -372,7 +372,11 @@
       actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;snapshot.flightCollisions++;
       return false;
     }
-    if(!flight.move(actor,leg,t)){state.segment=null;return false;} // Same native interpolation and wing cadence as Tzatzul.
+    if(!flight.move(actor,leg,t)){
+      state.segment=null;state.phase='orbit';state.orbitRetryS=.65; // Resume the normal recovery route after an interrupted leg.
+      actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;snapshot.interruptedFlights++;
+      return false;
+    } // Same native interpolation and wing cadence as Tzatzul.
     if(state.phase==='dive'){
       const from={x:old.x,y:old.y+.35,z:old.z},next=actorLocation(actor,session);
       touchPlayer(session,state,from,{x:next.x,y:next.y+.35,z:next.z}); // The same Tzatzul swept-body collider, never a scripted impact timer.
