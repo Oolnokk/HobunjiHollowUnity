@@ -1425,8 +1425,8 @@
       const makeMaterial = window.ProceduralFurniture?.makePartMaterial;
       if (!Faces?.buildQuads || !furniture?.load || !furniture?.buildGroup || !makeMaterial)
         throw new Error('Shared ruin masonry or furniture runtime is unavailable.');
-      const [greatDoorData, rubbleData, pedestalData] = await Promise.all(
-        ['ruinGreatDoor','ruinRubblePile','ruinDisplayPedestal'].map(key => furniture.load(key)));
+      const [greatDoorData, rubbleData, pedestalData, passageData, pillarData, brazierData] = await Promise.all(
+        ['ruinGreatDoor','ruinRubblePile','ruinDisplayPedestal','ruinPassageDoor','ruinTargetPillar','ruinStandingBrazier'].map(key => furniture.load(key)));
       if (![greatDoorData,rubbleData,pedestalData].every(data => data?.parts?.length))
         throw new Error('Could not load the authored vault furniture.');
       const scene = new THREE.Scene(), root = new THREE.Group(), particles = new THREE.Group();
@@ -1505,6 +1505,47 @@
       buildProp(rubbleData,'story_vault_door_rubble_right',7.65,doorZ-.53,.9,.7,.85,-.6);
       buildProp(rubbleData,'story_vault_door_rubble_outer',7.72,doorZ+.79,.65,.6,.75,1.2);
       const pedestal=buildProp(pedestalData,'story_vault_empty_altar',6.5,5.4,1.5,.8,1.45);
+
+      // Borrow the generated ruin's architectural rhythm, but leave the quest's
+      // two footprint lanes, interaction radius, and the entire center aisle clear.
+      // Extra visual assets are optional: a missing decorative asset cannot prevent quest entry.
+      const accents={passageFrames:0,pilasters:0,unlitBraziers:0,blockers:0,missing:[]};
+      const staticPartBlocker=(name,part,x,z,sx,sy,sz)=>{
+        const p=part.transform; // New accents use axis-aligned authored parts; no per-frame mesh bounds.
+        if(!p||[p.rx,p.ry,p.rz].some(value=>Math.abs(Number(value)||0)>1e-6))return;
+        const cx=x+p.x*sx,cz=z+p.z*sz,halfX=p.sx*sx/2,halfZ=p.sz*sz/2;
+        const minY=(p.y-p.sy/2)*sy,maxY=(p.y+p.sy/2)*sy;
+        DS.registerBlocker({id:name+'-'+part.id,scope:SCOPE,
+          bounds:{minX:cx-halfX,maxX:cx+halfX,minZ:cz-halfZ,maxZ:cz+halfZ},
+          blocksAt:(_x,_z,height,_record,_radius,options)=>{
+            const feet=Number(options.worldY??options.y??0);
+            return feet<maxY-1e-5&&feet+height>minY+1e-5;
+          }});
+        accents.blockers++;
+      };
+      const placeAccent=(data,name,x,z,sx,sy,sz)=>{
+        buildProp(data,name,x,z,sx,sy,sz);
+        for(const part of data.parts)staticPartBlocker(name,part,x,z,sx,sy,sz);
+      };
+      if(passageData?.parts?.length){
+        const frame={...passageData,parts:passageData.parts.filter(part=>['post_left','post_right','lintel'].includes(part.id))};
+        for(const z of [18.5,23.5]){
+          placeAccent(frame,'story_vault_open_passage_'+z,6.5,z,1.1,wallHeight/2.4,1);
+          accents.passageFrames++;
+        } // Posts sit mostly inside the sidewalls, and the overhead lintels meet the ceiling.
+      }else accents.missing.push('ruinPassageDoor');
+      if(pillarData?.parts?.length){
+        for(const x of [2.04,10.96])for(const z of [5.5,10.5]){
+          placeAccent(pillarData,'story_vault_chamber_pilaster_'+x+'_'+z,x,z,.76,wallHeight/2.57,.85);
+          accents.pilasters++;
+        } // Recessed supports articulate the chamber perimeter without crowding the altar.
+      }else accents.missing.push('ruinTargetPillar');
+      if(brazierData?.parts?.length){
+        for(const x of [4,9]){
+          placeAccent(brazierData,'story_vault_unlit_brazier_'+x,x,4.25,1,1,1);
+          accents.unlitBraziers++;
+        } // Empty, cold standing braziers; no new flames, light sources, or puzzle interactions.
+      }else accents.missing.push('ruinStandingBrazier');
       
       const footprintOwners = []; // PNG-projected floor planes are updated together when the async decal mask finishes loading.
       const footprintMaterial = new THREE.MeshBasicMaterial({color:0x080808,transparent:true,opacity:0,
@@ -1570,7 +1611,8 @@
         supportY:0,supportId:null,falling:null,solvability:{ok:true,story:true},storyVaultDecalReady:false,
         storyVaultFootprintCount:footprintOwners.length, // Mobile diagnostics expose the fixed trail and shared visual assets.
         storyVaultVisuals:{stoneTexture:'carved_smooth.png',floorCells:walkable.size,wallRuns:runs.length,
-          ceilingY:wallHeight,furniture:['ruinGreatDoor','ruinRubblePile','ruinDisplayPedestal'],wallPatterns:false},
+          ceilingY:wallHeight,furniture:['ruinGreatDoor','ruinRubblePile','ruinDisplayPedestal',
+            'ruinPassageDoor','ruinTargetPillar','ruinStandingBrazier'],wallPatterns:false,accents},
         lastAcceptedPx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE},
         lastSafePx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE}};
       decalImage.src='assets/textures/decals/footprint_hachutu.png';
