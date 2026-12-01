@@ -475,9 +475,9 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   assert.equal(resting.state.groundResting,true);
   close(resting.idleQ.yaw,.4);
   const pitch=resting.idleQ.pitch; // Verify the actual production quaternion rotates out of the sprite plane, not within it.
-  close(-2*Math.atan2(pitch.x,pitch.w),17*Math.PI/36);
+  close(2*Math.atan2(pitch.x,pitch.w),17*Math.PI/36);
   close(pitch.y,0);close(pitch.z,0);
-  close(-2*pitch.x*pitch.w,Math.sin(tilt)); // The local +Z artwork normal points upward; yaw cannot change this Y component.
+  close(-2*pitch.x*pitch.w,-Math.sin(tilt)); // The local +Z artwork normal points downward; yaw cannot change this Y component.
   close(api.groundRestHeadDrop(.5,tilt),.5*Math.sin(5*Math.PI/180));
   close(api.groundRestHeadDrop(.5,api.groundRestTilt({groundRestAngleDeg:10})),.5*Math.sin(10*Math.PI/180));
   close(api.groundRestHeadDrop(.5,api.groundRestTilt({groundRestAngleDeg:30})),.25);
@@ -493,7 +493,7 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
     const {x,y,z,w}=result.idleQ.pitch; // Local head orientation before yaw; yaw preserves the vertical projection.
     close(y,0);close(z,0);
     close(1-2*x*x,Math.sin(angle*Math.PI/180));
-    close(-2*x*w,Math.cos(angle*Math.PI/180));
+    close(-2*x*w,-Math.cos(angle*Math.PI/180));
     close(.8+result.trail.y-result.liveDrop,.035);
   }
   const swinging=solve({directionY:-.4});
@@ -509,8 +509,8 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   assert.equal(upright.state.groundResting,true,'explicit modular 90-degree angle locks upright even while dragging');
   close(upright.idleQ.pitch.x,0);close(upright.idleQ.pitch.z,0);
   const flat=solve({restTilt:Math.PI/2});
-  close(-2*Math.atan2(flat.idleQ.pitch.x,flat.idleQ.pitch.w),Math.PI/2);
-  close(-2*flat.idleQ.pitch.x*flat.idleQ.pitch.w,1); // Completely horizontal at 0 degrees.
+  close(2*Math.atan2(flat.idleQ.pitch.x,flat.idleQ.pitch.w),Math.PI/2);
+  close(-2*flat.idleQ.pitch.x*flat.idleQ.pitch.w,-1); // Completely horizontal, facing downward at 0 degrees.
   const pinned=solve({previous:resting.trail,alreadyResting:true,x:.2});
   assert.equal(pinned.idleQ.pitch,undefined,'a pinned head keeps its last rendered quaternion');
   close(pinned.trail.x+.2,0);
