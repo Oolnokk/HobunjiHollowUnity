@@ -294,16 +294,26 @@
     const migrationKey = 'hobunjiIndependentExtremityAxes.v1'; // Prevents an intentional later edit to a former default from being reset.
     const defaults = window.HobunjiCharacterRigScaleDefaults;
     if (!defaults?.migrateLegacyPartAxes) return;
+    const scalarMigrationKey = 'hobunjiAuthoredExtremityScalars.v1'; // One-time upgrade of untouched previous scalar defaults only.
     try {
-      if (localStorage.getItem(migrationKey)) return;
+      const migrateAxes = !localStorage.getItem(migrationKey);
+      const migrateScalars = !localStorage.getItem(scalarMigrationKey);
+      if (!migrateAxes && !migrateScalars) return;
       const migrate = (key, anatomy) => {
         if (!anatomy) return false;
         const [species, gender] = key.split('::');
         let changed = false;
         for (const field of limbAxisFields) {
           const previous = anatomy[field];
-          const next = defaults.migrateLegacyPartAxes(species, gender, field === 'handScaleAxes' ? 'hand' : 'foot', previous);
+          const part = field === 'handScaleAxes' ? 'hand' : 'foot';
+          const next = migrateAxes ? defaults.migrateLegacyPartAxes(species, gender, part, previous) : previous;
           if (next !== previous) { anatomy[field] = { ...next }; changed = true; }
+          const scalarField = part + 'Scale';
+          if (migrateScalars && defaults.migrateLegacyLimbScalar) {
+            const oldScalar = anatomy[scalarField];
+            const scalar = defaults.migrateLegacyLimbScalar(species, gender, part, oldScalar, next);
+            if (scalar !== oldScalar) { anatomy[scalarField] = scalar; changed = true; }
+          }
         }
         return changed;
       };
@@ -323,6 +333,7 @@
         if (changed) localStorage.setItem(storageKey, JSON.stringify(parsed));
       }
       localStorage.setItem(migrationKey, '1');
+      localStorage.setItem(scalarMigrationKey, '1');
     } catch (_) {} // Storage may be disabled; fresh runtime defaults still remain correct.
   }
 
