@@ -5,12 +5,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const game = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf8');
 const bridge = fs.readFileSync(path.join(__dirname, '../docs/js/alcohol-gameplay-bridge.js'), 'utf8');
+const stances = fs.readFileSync(path.join(__dirname, '../docs/js/weapon-tool-stances.js'), 'utf8');
 // Execute the production queue, strike, recovery and bridge functions with minimal visual dependencies.
 const native = game.slice(game.indexOf('function beginHeldDrinkAnimation('), game.indexOf('function getPlayerDrinkSourceTransform('));
 const holderStart = game.indexOf('function updateHeldItemHolder(');
 const holder = game.slice(holderStart, game.indexOf('        const throwAnimation =', holderStart)) +
   '        _heldItemPlane = {}; _heldItemKey = item.key; heldItemHolder.visible = true; }';
 const consumption = bridge.slice(bridge.indexOf('function commitDrinkByKey('), bridge.indexOf('function commitHeldConsumable('));
+const stanceFns = stances.slice(stances.indexOf('function idleBodyYawSnapshot('), stances.indexOf('  function init(injectedDeps)'));
 const run = new Function('assert', `
   const inventory = { potion: 3, flask: 1 };
   const document = { hidden: false };
@@ -28,6 +30,9 @@ const run = new Function('assert', `
   const player = { health: 100, prone: false, dodging: false }; // Simulated actual pose owner.
   let heldChargeInputId = 'action1', actionHeldDown = true, chargeCancels = 0, swingCancels = 0;
   let heldMode = 'tool', activeTool = 'ranged', activeItemIndex = 8;
+  const deps = { getHeldMode: () => heldMode, getActiveTool: () => activeTool, equipmentSlots: { weapon: 'sword' }, TOOL_ITEM_DEFS: { sword: {} } };
+  const combatVisualState = null, idleStances = { lightWeapon: { bodyYaw: 17 } };
+  const weaponIdleClass = () => 'light';
   let locked = false, otherLocked = false, strikes = 0, quickPotionActive = false, consumeLockUntil = 0;
   let saves = 0, outcome = null;
   const window = {
@@ -54,6 +59,8 @@ const run = new Function('assert', `
   ${native}
   ${holder}
   ${consumption}
+  ${stanceFns}
+  window.HobunjiDrunkGameplayBridge = { isQuickPotionActive: () => quickPotionActive };
   const done = result => { outcome = result; };
   assert.equal(queueQuickPotion('flask', done), false);
   assert.equal(queueQuickPotion('missing', done), false);
@@ -121,6 +128,18 @@ const run = new Function('assert', `
   assert.equal(updateQuickHeldDrink(0.8), false, 'Missing stack before start cancels');
   assert.equal(strikes, 2);
   assert.equal(locked, false);
+  inventory.potion = 1;
+  activeTool = 'weapon';
+  assert.equal(stanceEngaged(), true);
+  assert.equal(idleBodyYawSnapshot().yawDeg, 17);
+  assert.equal(queueQuickPotion('potion', done), true);
+  assert.equal(updateQuickHeldDrink(0.2), true);
+  assert.equal(stanceEngaged(), false, 'Hidden weapon must not drive knee sink');
+  assert.equal(idleBodyYawSnapshot().yawDeg, 0, 'Hidden weapon must not turn the drink pose');
+  assert.equal(updateQuickHeldDrink(0.9), false);
+  assert.equal(stanceEngaged(), true);
+  assert.equal(idleBodyYawSnapshot().yawDeg, 17);
+  assert.equal(strikes, 3);
 `);
 run(assert);
 console.log('Quick potion native animation and consumption checks passed.');
