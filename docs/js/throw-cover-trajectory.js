@@ -164,7 +164,8 @@
       return { target: requested, blocked: false, kind: null };
     }
     const groundAt = opts.groundAt || (() => 0);
-    let target = { x: requested.x, y: finite(requested.y, groundAt(requested.x, requested.z)), z: requested.z };
+    const landingAt = opts.landingAt || groundAt; // Centered physical burdens may rest above the ground reticle and terrain collision plane.
+    let target = { x: requested.x, y: finite(requested.y, landingAt(requested.x, requested.z)), z: requested.z };
     const directionX = target.x - origin.x, directionZ = target.z - origin.z;
     const originalDistance = Math.hypot(directionX, directionZ);
     if (originalDistance < 0.001) return { target, blocked: false, kind: null };
@@ -181,7 +182,7 @@
       kind = impact.kind;
       const traveled = Math.max(0, Math.min(distance, Math.hypot(impact.x - origin.x, impact.z - origin.z) - 0.14));
       const shortened = { x: origin.x + unitX * traveled, z: origin.z + unitZ * traveled };
-      shortened.y = finite(groundAt(shortened.x, shortened.z));
+      shortened.y = finite(landingAt(shortened.x, shortened.z));
       if (Math.hypot(target.x - shortened.x, target.z - shortened.z) < 0.005) break;
       target = shortened;
     }
