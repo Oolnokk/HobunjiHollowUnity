@@ -132,17 +132,24 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   class Node {
     constructor() {
       this.children=[];this.parent=null;this.userData={};this.visible=true;this.name='';
-      this.position={set(){}};
+      this.position={set(x,y,z){Object.assign(this,{x,y,z});}};
       this.rotation={x:0,y:0,z:0};
-      this.scale={set(){},setScalar(){}};
+      this.scale={set(x,y,z){Object.assign(this,{x,y,z});},setScalar(){}};
     }
     add(...nodes){for(const n of nodes){n.parent=this;this.children.push(n);}}
     remove(n){this.children=this.children.filter(child=>child!==n);n.parent=null;}
     traverse(fn){fn(this);for(const child of this.children)child.traverse(fn);}
   }
   class Mesh extends Node {constructor(geometry,material){super();this.isMesh=true;this.geometry=geometry;this.material=material;}}
-  const T={Group:Node,Scene:Node,Mesh,BoxGeometry:class{},PlaneGeometry:class{},MeshBasicMaterial:class{
+  class Geometry {
+    constructor(){this.attributes={};}
+    setAttribute(key,value){this.attributes[key]=value;}
+    setIndex(value){this.index=value;}
+  }
+  class Attribute {constructor(array,itemSize){this.array=array;this.itemSize=itemSize;}}
+  const T={Group:Node,Scene:Node,Mesh,BoxGeometry:class{},PlaneGeometry:class{},BufferGeometry:Geometry,BufferAttribute:Attribute,MeshBasicMaterial:class{
     constructor(raw){Object.assign(this,raw);}
+    clone(){return new this.constructor({...this});}
   },Box3:class{},Color:class{},DoubleSide:2,SRGBColorSpace:'srgb'};
   let area=zone, imageSource=null;
   const buildingScenes=new Map(),player={x:22*32,y:23*32,vx:0,vy:0};
@@ -172,7 +179,15 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
       return {plan:{floorCount:4},route:{ok:true}};
     },
   }; // The story-vault unit fixture asserts connector wiring; full geometry is covered by test-shaft-hub.js.
+  const authoredBuilds=[],materialRequests=[]; // Observe production calls with real shipped furniture definitions and the real face mesher.
   const ruinRuntimeWindow={
+    RuinWallFaces:require('../docs/js/ruin-wall-faces.js'),
+    RuinRoomSystem:{WALL_HEIGHT:3.6},
+    ProceduralFurniture:{makePartMaterial(part){materialRequests.push(part);return new T.MeshBasicMaterial({map:{userData:{furnitureTexture:part.materialTexture}}});}},
+    AuthoredFurniture:{
+      load:async key=>JSON.parse(fs.readFileSync('docs/config/furniture-authored/'+key+'.json','utf8')),
+      buildGroup(data){authoredBuilds.push(data);const group=new Node();for(const part of data.parts){const mesh=new Mesh(null,null);mesh.name=part.id;group.add(mesh);}return group;},
+    },
     DynamicSurfaces:DS,DevSpawner:{init(){}},GridTileAccessors:{init(){}},
     DevRandomRuinTileOccupancy:{},DevRandomRuinSolvability:{},
     DelversGuild:{hasTalisman:()=>true,vaultPhase:()=> 'search'},ShaftHub,RuinShaftConnector,
@@ -197,13 +212,41 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   const names=[];
   current.root.traverse(node=>{if(node.name)names.push(node.name);});
   assert.equal(names.filter(n=>n.startsWith('hachutu_bird_footprint_')).length,66);
-  assert.equal(names.filter(n=>n.startsWith('noncolliding_great_door_fragment_')).length,18);
+  assert.equal(names.filter(n=>n.startsWith('story_vault_door_rubble_')).length,3);
   assert(names.includes('story_vault_empty_altar'));
+  assert(names.includes('story_vault_shattered_great_door'));
+  assert(!names.includes('leaf'),'shattered door must not contain an intact blocking slab');
+  assert.equal(authoredBuilds.filter(data=>data.key==='ruinRubblePile').length,3);
+  assert.deepEqual(Array.from(authoredBuilds[0].parts,p=>p.id),['post_left','post_right','lintel']);
+  assert(authoredBuilds.every(data=>!data.puzzle&&!data.decals.length&&!data.itemPlacements.length),'story furniture must be inert, empty and undecorated');
+  assert.equal(materialRequests.length,1,'reuse one stone material request for the entire fixed shell');
+  assert.equal(materialRequests[0].materialTexture,'carved_smooth.png');
+  assert.equal(materialRequests[0].materialLighting,'unlit');
+  assert.equal(materialRequests[0].materialFillMode,'never');
+  const nodes=[];current.root.traverse(node=>nodes.push(node));
+  const floorNode=nodes.find(node=>node.name==='story_vault_floor');
+  const roofNode=nodes.find(node=>node.name==='story_vault_ceiling');
+  const areaOf=mesh=>{
+    const p=mesh.geometry.attributes.position.array,idx=mesh.geometry.index.array;
+    let area=0;for(let i=0;i<idx.length;i+=3){
+      const a=idx[i]*3,b=idx[i+1]*3,c=idx[i+2]*3;
+      area+=Math.abs((p[b]-p[a])*(p[c+2]-p[a+2])-(p[c]-p[a])*(p[b+2]-p[a+2]))/2;
+    }return area;
+  }; // Check real emitted triangles, not just the expected number of cells.
+  assert.equal(areaOf(floorNode),135);
+  assert.equal(areaOf(roofNode),135);
+  assert.equal(floorNode.geometry.attributes.normal.array[1],1);
+  assert.equal(roofNode.geometry.attributes.normal.array[1],-1);
+  assert.equal(ruin.getState().storyVault.visuals.wallPatterns,false);
+  assert(nodes.filter(node=>node.name.startsWith('story_vault_wall_')).every(node=>node.userData.ruinNoPattern));
+  assert.equal(ruin.getTitle(),'Forgotten Harlyao Vault');
   assert.equal(ruin.getInteractionControls().length,1);
   assert(!ruin.getInteractionControls().some(c=>c.kind==='shaft-passage'),'story vault must not offer teleport prompts');
   assert(ruin.getState().shaftConnection?.physical,'story vault must expose a physical connector');
   assert.equal(imageSource,'assets/textures/decals/footprint_hachutu.png');
   assert.equal(current.puzzleOptions.sanctum,undefined);
+  assert.equal(ruin.getState().storyVault.visuals.floorCells,135);
+  assert.equal(ruin.getState().storyVault.visuals.ceilingY,3.6);
   assert.equal(current.specialBoss,false);
   const gridData=buildingScenes.get('map_i_dev_random_ruin').grid;
   assert.equal(gridData[13][6].type,'grass'); // Shattered threshold is walkable even while debris is visible.
