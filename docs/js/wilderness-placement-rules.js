@@ -9,11 +9,20 @@
   'use strict';
 
   function canPlaceBuried(tile,types,allowTrench=false){
-    if(!tile||!types||tile.water||tile.incline||tile.skipFloor||tile.mapBoundary)return false;
+    if(!tile||!types||tile.water||tile.incline||tile.skipFloor||tile.mapBoundary||tile.crop)return false;
     // An existing excavation can remain usable; a new tomb must be intact soil.
     return (types.GRASS!=null&&tile.type===types.GRASS)
       ||(types.WEEDS!=null&&tile.type===types.WEEDS)
       ||(allowTrench&&types.TRENCH!=null&&tile.type===types.TRENCH);
+  }
+
+  function canKeepBuried(tile,types){
+    if(!tile||!types||tile.incline||tile.skipFloor||tile.mapBoundary||tile.crop)return false;
+    // Exposed trenches remain interactable even when rainwater collects in them.
+    if(types.TRENCH!=null&&tile.type===types.TRENCH)return true;
+    // The actual shovel action permits worked but unplanted soil as well.
+    if(!tile.water&&((types.TILLED!=null&&tile.type===types.TILLED)||(types.RAISED!=null&&tile.type===types.RAISED)))return true;
+    return canPlaceBuried(tile,types);
   }
 
   function inside(col,row,cols,rows,margin=0){
@@ -41,5 +50,5 @@
     return blocked;
   }
 
-  return Object.freeze({canPlaceBuried,inside,clearOf,blockedBuriedTiles});
+  return Object.freeze({canPlaceBuried,canKeepBuried,inside,clearOf,blockedBuriedTiles});
 });
