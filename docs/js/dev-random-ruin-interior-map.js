@@ -1479,6 +1479,13 @@
         wall.userData.ruinInteriorWall=true;occlusionMeshes.push(wall);
       }
       masonry('story_vault_wall_ends',Faces.buildEdgeCapQuads(runs,wallOptions),wallStone);
+      const corridorHeight=window.RuinShaftConnector?.CORRIDOR_HEIGHT || 2.4; // Seal above the lower, shared shaft connector roof.
+      if(corridorHeight<wallHeight) {
+        const lintel=masonry('story_vault_exit_lintel',Faces.buildEdgeWallQuads([
+          {along:'x',line:28,from:6,to:7,side:-1}
+        ],{...wallOptions,y0:corridorHeight}),wallStone);
+        lintel.userData.ruinInteriorWall=true;occlusionMeshes.push(lintel);
+      }
 
       // Authored furniture is visual-only here: strip the intact door leaf, its
       // puzzle/decals, and all item placements. The existing walkable threshold
