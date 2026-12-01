@@ -1281,8 +1281,8 @@
       if(state.groundRestEnabled&&!state.groundResting){
         const restAvailable=pivot.y-(floor+.035+contact.restDrop*worldHeadScale); // Test actual tilted silhouette reach before changing the head.
         if(canUseGroundRest(trail,contactDirection,maxReach,available,restAvailable,pivot)){
-          const yaw=state.idleHeadMotion.renderedYaw??0; // Retain portrait yaw; pitch about its local horizontal axis, with the art facing upward.
-          q.groundRestQ.setFromAxisAngle(q.axisUp,yaw).multiply(q.groundPitchQ.set(-Math.sin(state.groundRestTilt/2),0,0,Math.cos(state.groundRestTilt/2)));
+          const yaw=state.idleHeadMotion.renderedYaw??0; // Retain portrait yaw; pitch about its local horizontal axis, with the art facing downward.
+          q.groundRestQ.setFromAxisAngle(q.axisUp,yaw).multiply(q.groundPitchQ.set(Math.sin(state.groundRestTilt/2),0,0,Math.cos(state.groundRestTilt/2)));
           idleQ.copy(q.groundRestQ);
           liveDrop=contact.restDrop;available=restAvailable;state.groundResting=true;
         }
