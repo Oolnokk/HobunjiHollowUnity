@@ -589,7 +589,12 @@
     const limit = leg.travelFraction; // Indoor dive ends at the cave rim, with its original speed and distance commitment.
     const t = flight.progress(leg, dt, limit);
     state.elapsed = leg.elapsed;
-    flight.move(bird, leg, t); // Preserve the existing Tzatzul terrain/capture transition behavior.
+    if (!flight.move(bird, leg, t)) {
+      state.segment = null; state.phase = 'await-roost'; state.orbitRetryS = .65; // Never sweep damage or change elevation after native flight ownership was revoked.
+      bird.tzatzulDivePitchRad = 0; bird.tzatzulFlightPose = 'glide';
+      if (state.captive) releaseCaptive(state.captive, 'flight support lost');
+      return;
+    }
     if (!bird._tzNestMother) bird.branchSurfaceY = flightHeightAt(state.segment, t); // Avoid straight-line tunnelling through plateau rock.
     if (state.phase === 'swoop' && state.segment.diveAimFraction < 1) {
       const leg = state.segment; // Follow the frozen descending line to prey height, then continue level toward the far wall.
@@ -733,7 +738,7 @@
       }
       if (!bird.onPerch || bird.prone || (bird.knockbackT > 0 && !state.captive)) {
         if (state.captive) releaseCaptive(state.captive, 'carrier knocked from perch');
-        state.phase = 'await-roost';
+        state.phase = 'await-roost'; state.segment = null; bird.tzatzulDivePitchRad = 0; // A canceled segment cannot block the bounded orbit recovery.
         continue;
       }
       if (state.phase === 'await-roost') {
