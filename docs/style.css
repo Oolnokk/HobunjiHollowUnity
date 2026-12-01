@@ -412,10 +412,19 @@
     /* Affliction name printed centrally on its segment. The label has its own overflow:hidden box over the segment,
        so a long name is clipped by the segment's edges (and the bar's) without clipping droplets or shapes. */
     #vitalsBar .vb-name { display: none; }
+    #vitalsBar.vb-fx-names {
+      --vb-name-size: clamp(9px, 1.5dvh, 15px); /* Shared by label text and track height. */
+    }
+    #vitalsBar.vb-fx-names .vb-track {
+      /* Reserve both .556dvh rims plus room for the size-adjusted font, bold glyphs and ink outline.
+         Keep all rows equally tall; disabling names restores the original compact tracks. */
+      height: max(2.29dvh, calc(1.112dvh + var(--vb-name-size) * 1.4));
+    }
     #vitalsBar.vb-fx-names .vb-name {
       display: flex;
       align-items: center;
       justify-content: center;
+      justify-content: safe center; /* Keep the beginning of a name visible when the segment is too narrow. */
       position: absolute;
       inset: 0;
       z-index: 41; /* Above the drop pseudo-elements (40) and the inline SVG shapes. */
@@ -423,8 +432,8 @@
       pointer-events: none;
       white-space: nowrap;
       font-family: 'KhymeryyanRomanLetters+Numbers', 'DM Mono', ui-monospace, monospace;
-      /* Larger, bold glyphs within the existing track height; tighter spacing helps short segments. */
-      font-size: clamp(9px, 1.5dvh, 15px);
+      /* Larger, bold glyphs; tighter spacing helps short segments. */
+      font-size: var(--vb-name-size);
       font-weight: 700;
       line-height: 1;
       letter-spacing: .01em;
