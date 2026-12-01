@@ -323,16 +323,14 @@
       else return false;
     }
     if(phase==='dive'||phase==='approach')state.attackFrom={x:start.x,y:start.y,z:start.z};
-    const spatial=Math.hypot(to.x-start.x,to.z-start.z,to.y-start.y); // 3D distance determines consistent travel speed for multi-story drops.
-    const line=window.PerchSupport?.line?.(state.id+':flight:'+state.serial++,point(session,start),point(session,to));
-    if(!line || !window.PerchSupport.attach(actor,line,0))return false;
+    const leg=window.FlyingAnimalFlight?.start(actor,state.id+':flight:'+state.serial++,point(session,start),point(session,to),{
+      unit:Number(deps?.TILE)||64,speed:Math.max(1,speed),minDuration:.36,
+      poseKey:'skeeriFlightPose',pitchKey:'skeeriDivePitchRad',dive:phase==='dive',
+    }); // Preserve 3D speed and room collision rules while sharing Tzatzul's pose and heading.
+    if(!leg)return false;
     actor.shaftSupportY=undefined; // The flight perch now owns elevation; never reuse a previous landing floor in a later fall.
-    state.segment={from:start,to,elapsed:0,duration:Math.max(.36,spatial/Math.max(1,speed))};
+    state.segment={...leg,from:start,to};
     state.phase=phase;state.struck=false;
-    actor.skeeriFlightPose='flap';
-    const dx=to.x-start.x,dz=to.z-start.z,horizontal=Math.hypot(dx,dz); // Committed leg direction in the native creature facing frame.
-    if(horizontal>1e-6)actor.facing=Math.atan2(dz,dx); // Match Tzatzul's beak-first flight; vertical legs retain their last valid heading.
-    actor.skeeriDivePitchRad=Math.atan2(to.y-start.y,horizontal)*(phase==='dive'?1:.7);
     return true;
   }
   function targetBox(session) {
@@ -365,7 +363,7 @@
     const leg=state.segment;
     if(!leg)return false;
     const actor=state.actor,old=actorLocation(actor,session);
-    const nextElapsed=Math.min(leg.duration,leg.elapsed+dt),t=nextElapsed/leg.duration;
+    const flight=window.FlyingAnimalFlight,t=flight.progress(leg,dt); // Predict the committed position before the ruin's live collision gate.
     const next={x:leg.from.x+(leg.to.x-leg.from.x)*t,y:leg.from.y+(leg.to.y-leg.from.y)*t,z:leg.from.z+(leg.to.z-leg.from.z)*t}; // Short actual segment, including any gate that closed after takeoff.
     if(!lineClear(old,next,state.spec)){
       const perch=window.PerchSupport?.point?.(state.id+':blocked:'+state.serial++,actor.x,actor.y,old.y);
@@ -374,10 +372,7 @@
       actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;snapshot.flightCollisions++;
       return false;
     }
-    leg.elapsed=nextElapsed;
-    actor.branchT=t; // Native branch/perch renderer uses this interpolation for both horizontal movement and height.
-    if(!window.PerchSupport?.constrain?.(actor)){state.segment=null;return false;}
-    actor.skeeriFlightPose=actor.branchT<.2||actor.branchT>.85?'flap':'glide';
+    if(!flight.move(actor,leg,t)){state.segment=null;return false;} // Same native interpolation and wing cadence as Tzatzul.
     if(state.phase==='dive'){
       const from={x:old.x,y:old.y+.35,z:old.z},next=actorLocation(actor,session);
       touchPlayer(session,state,from,{x:next.x,y:next.y+.35,z:next.z}); // The same Tzatzul swept-body collider, never a scripted impact timer.
