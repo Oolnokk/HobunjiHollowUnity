@@ -28040,7 +28040,7 @@
       // trace through the file.
       function isAreaNavigationAction(action) {
         return action === 'use_spot' || action === 'obj_exit_house' || action === 'obj_door_toggle'
-          || action === 'obj_ruin_site_door' || String(action || '').startsWith('dev_ruin_world_door_');
+          || action === 'obj_ruin_site_door' || action === 'obj_ruin_hole' || String(action || '').startsWith('dev_ruin_world_door_');
       }
       function areaNavigationAvailable() {
         return !menuOpen && !dialogueOpen && !paused && !farmEditMode && sceneTransDir === 0
@@ -28179,9 +28179,9 @@
         const sites = window.RuinSites; // Direct tile-index lookups only; no per-frame scan of wilderness sites.
         if (!sites?.objectAt) return null;
         const aimed = sites.objectAt(currentArea, reticle.col, reticle.row);
-        if (aimed?.type === 'ruin_door') return aimed;
+        if (aimed?.type === 'ruin_door' || aimed?.type === 'ruin_hole') return aimed; // Dug-up burrows enter an area just like a surface or cave entrance.
         const standing = sites.objectAt(currentArea, Math.floor(player.x / TILE), Math.floor(player.y / TILE));
-        return standing?.type === 'ruin_door' ? standing : null;
+        return standing?.type === 'ruin_door' || standing?.type === 'ruin_hole' ? standing : null;
       }
 
       function computeActionButtonsImpl(context = null) {

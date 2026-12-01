@@ -171,6 +171,13 @@ doorWindow.RuinSites={objectAt:(area,col,row)=>area==='zone-test'&&col===3&&row=
 assertDoor(buttons(),'obj_ruin_site_door');assert.equal(buttons()[2].promptRoot,entrance.promptRoot);
 claim();assert.equal(press('action3','controller:2'),true);assert.equal(opens,3);
 dc.player.x=160;claim();assert.equal(buttons().length,2);assert.equal(press('action3'),false,'walk away removes the entrance claim');
+let burrowEntries=0;
+const burrow={type:'ruin_hole',getButtons:()=>[{action:'obj_ruin_hole',label:'Climb down into the ruin',allowed:true}],onAction(action){assert.equal(action,'obj_ruin_hole');burrowEntries++;return {ok:true};}};
+doorWindow.RuinSites={objectAt:(area,col,row)=>area==='zone-test'&&col===5&&row===2?burrow:null};
+assertDoor(buttons(),'obj_ruin_hole');claim();
+assert.equal(press('action1'),false);assert.equal(press('interact'),false);assert.equal(burrowEntries,0);
+assert.equal(press('action3'),true);assert.equal(burrowEntries,1,'dug-up burrow uses Action 3');
+assert.equal(vm.runInContext("isAreaNavigationAction('obj_ruin_hole')",dc),true,'generic Action 1 dispatcher rejects burrow entry');
 dc.currentArea='map_i_den_test';
 let caveDoor=entrance;
 doorWindow.CaveSiteSystem={ruinDoorAt:()=>caveDoor};
