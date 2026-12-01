@@ -13,6 +13,7 @@ const window = {
 };
 vm.runInNewContext(fs.readFileSync('docs/js/environment-surface-micro-plateau.js', 'utf8'), {window});
 const api = window.EnvironmentSurfaceMicroPlateau; // Actual owner under test.
+assert.strictEqual(api.debugSnapshot().opacity, 1, 'permanent snow remains opaque');
 assert.strictEqual(api.projectionLiftAt(.5,.5), .22);
 for (const x of [2.5,3.5]) assert.strictEqual(api.projectionLiftAt(x,.5), .22);
 for (const x of [1.5,4.5,-.5,NaN,Infinity]) assert.strictEqual(api.projectionLiftAt(x,.5), 0);
@@ -41,6 +42,7 @@ assert.strictEqual(api.projectionLiftAt(.5,.5),0);
 area='farm';
 assert.strictEqual(api.projectionLiftAt(.5,.5),0);
 season='Coldmuck';
+assert.strictEqual(api.debugSnapshot().opacity, .70, 'Coldmuck slush uses 70% opacity');
 assert.strictEqual(api.projectionLiftAt(.5,.5),.22);
 season='Longpour';
 mesh.onBeforeRender(null,scene);

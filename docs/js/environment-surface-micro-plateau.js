@@ -42,7 +42,7 @@
 
   const MODE_PRESETS = Object.freeze({
     snow: Object.freeze({ color: 0xffffff, opacity: 1, transparent: false, textured: true, depthWrite: true }),
-    slush: Object.freeze({ color: 0x000000, opacity: 0.22, transparent: true, textured: false, depthWrite: false }),
+    slush: Object.freeze({ color: 0x000000, opacity: 0.70, transparent: true, textured: false, depthWrite: false }),
   });
 
   let activeScene = null;
@@ -773,7 +773,7 @@
       groundProjectionLift: activeDepth || depthForMode(mode),
       shiftSnowFraction: window.TothalBlizzard?.snowCoverageFor?.(currentArea()) || 0,
       cameraCollision: hasCameraSurface(),
-      latestChange: 'Camera terrain collision includes rendered snow/slush caps and inclined edges; player collision stays at the authored ground.',
+      latestChange: 'Coldmuck slush opacity increased to 70%; snow and camera collision unchanged.',
       edgeWidth: EDGE_WIDTH,
       opacity: MODE_PRESETS[mode]?.opacity ?? null,
       builtTiles,
