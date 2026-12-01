@@ -14,7 +14,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 35; // 2026-11-25: user-uploaded 26-profile Full Character Scale export is the approved adult baseline.
+  const VERSION = 36; // Adult limb geometry no longer inherits an implicit body-size multiplier.
   const NUHONGAN_PART_SCALE_AXES = Object.freeze({ x: 31 / 24, y: 31 / 24, z: 31 / 24 }); // Mean of prior inverse 0.8/0.75 adjustments: keep donor-sized extremities without stretching one axis.
   const NUHONGAN_HAND_SCALE_AXES = Object.freeze({ x: 31 / 24 * 0.88, y: 31 / 24 * 0.88, z: 31 / 24 * 0.88 }); // Nov 22: Nuhongan hands a little smaller (88%) than the shared extremity size; feet keep NUHONGAN_PART_SCALE_AXES.
   // Longoran extremities are thinner, never shorter (lanky look). Axes are in the
@@ -98,20 +98,26 @@
     return raw === 'female' || raw === 'f' ? 'female' : 'male';
   };
   const scaleFor = (species, gender) => VALUES[`${normalizeSpecies(species)}::${normalizeGender(gender)}`] || { x: 1, y: 1, head: 1, offsetY: 0 };
-  const adultPartAxes = new Map(); // Snapshot the previous visual size once, independently of editable body proportions.
-  for (const [key, body] of Object.entries(UPLOADED_SCALE_RESTORE)) {
-    const mean = (body.x + body.y) / 2;
-    const species = key.split('::')[0];
-    const oldHand = species === 'longoran' ? LONGORAN_HAND_SCALE_AXES : species === 'nuhongan' ? NUHONGAN_HAND_SCALE_AXES : null;
-    const oldFoot = species === 'longoran' ? LONGORAN_FOOT_SCALE_AXES : species === 'nuhongan' ? NUHONGAN_PART_SCALE_AXES : null;
-    const uniform = prior => {
-      const size = mean * (prior ? (prior.x + prior.y + prior.z) / 3 : 1);
-      return Object.freeze({ x: size, y: size, z: size });
-    };
-    adultPartAxes.set(key, { hand: uniform(oldHand), foot: uniform(oldFoot) });
+  const neutralPartAxes = Object.freeze({ x: 1, y: 1, z: 1 }); // The authored scalar is the final default limb size.
+  const uniformAxes = prior => {
+    if (!prior) return neutralPartAxes;
+    const size = (prior.x + prior.y + prior.z) / 3; // Explicit species-specific extremity styling, never derived from body size.
+    return Object.freeze({ x: size, y: size, z: size });
+  };
+  const explicitPartAxes = Object.freeze({
+    longoran: Object.freeze({ hand: uniformAxes(LONGORAN_HAND_SCALE_AXES), foot: uniformAxes(LONGORAN_FOOT_SCALE_AXES) }),
+    nuhongan: Object.freeze({ hand: uniformAxes(NUHONGAN_HAND_SCALE_AXES), foot: uniformAxes(NUHONGAN_PART_SCALE_AXES) }),
+  }); // Preserve intentional Longoran/Nuhongan styling independent of body proportions.
+  const partAxesFor = (species, gender, part) => explicitPartAxes[normalizeSpecies(species)]?.[part] || neutralPartAxes;
+
+  function migrateLegacyPartAxes(species, gender, part, axes) {
+    const baseline = UPLOADED_SCALE_RESTORE[`${normalizeSpecies(species)}::${normalizeGender(gender)}`];
+    if (!baseline || !axes) return axes;
+    const next = partAxesFor(species, gender, part);
+    const oldMean = (baseline.x + baseline.y) / 2; // Only used once to recognize stale saved v35 defaults, never for rendering.
+    const old = next.x * oldMean;
+    return ['x', 'y', 'z'].every(axis => Math.abs(Number(axes[axis]) - old) <= .000051) ? next : axes;
   }
-  const neutralPartAxes = Object.freeze({ x: 1, y: 1, z: 1 }); // Model baseline for unregistered actors.
-  const partAxesFor = (species, gender, part) => adultPartAxes.get(`${normalizeSpecies(species)}::${normalizeGender(gender)}`)?.[part] || neutralPartAxes;
   const uniformScaleFor = (species, gender) => scaleFor(species, gender).x; // Back-compat for readers that only need one scalar.
 
   function applyMaoaoFootScaleTuning() {
@@ -140,5 +146,6 @@
     scaleFor,
     uniformScaleFor,
     partAxesFor,
+    migrateLegacyPartAxes,
   });
 })();

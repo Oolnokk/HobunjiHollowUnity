@@ -855,6 +855,21 @@
     return true;
   }
 
+  function armorPreview(item, choice, label) {
+    const blueprintId = baseCosmeticId(item); // Current artwork and the existing metal-layer visual policy.
+    let state = portraitStateForItem(item);
+    let note = 'Current finish';
+    if (choice === 'clear') { state.smithTreatment = null; note = 'Proposed: live verdigris'; }
+    else if (choice === 'resistant') { state.smithTreatment = { mode: 'resistant' }; note = 'Proposed: resistant coat'; }
+    else if (choice?.startsWith('cosmetic:')) { state.smithTreatment = { mode: 'cosmetic', metalKey: choice.slice(9) }; note = 'Proposed: cosmetic plating'; }
+    else if (choice?.startsWith('library-pattern:')) {
+      state.smithTreatment = { mode: 'pattern', patternLibraryId: choice.slice('library-pattern:'.length) };
+      note = 'Proposed: verdigris removal';
+    }
+    return { label, sprite: item.sprite || currentPlayerSprite(blueprintId), options: visualOptions(state),
+      note: blueprintId === HELM_BLUEPRINT_ID ? note + ' · metal faceguard' : note };
+  }
+
   function renderSmithySection(list) {
     if (!list || !deps) return false;
     const blueprints = Object.values(ARMOR_BLUEPRINTS);
@@ -895,6 +910,12 @@
           <button class="shop-buy-btn" data-metal-armor-blueprint="${blueprint.id}" data-metal-armor-metal="${metalKey}" ${!unlocked || alreadyOwned || !affordable ? 'disabled' : ''}>${!unlocked ? 'Locked' : alreadyOwned ? 'Owned' : 'Smith'}</button>
         `;
         row.querySelector('[data-metal-armor-blueprint]')?.addEventListener('click', () => craft(blueprint.id, metalKey, woolId || 'light'));
+        window.SmithyItemPreview?.register(row, 'armor-forge:' + blueprint.id + ':' + metalKey + ':' + (woolId || ''), () => {
+          const preview = armorPreview({ baseCosmeticId: blueprint.id, slot: blueprint.slot, metalKey, temperXp: 0 }, undefined,
+            metal.label + ' ' + blueprint.label + (wool ? ' — ' + wool.label : ''));
+          preview.note = blueprint.id === HELM_BLUEPRINT_ID ? 'Newly forged · metal faceguard' : 'Newly forged';
+          return preview;
+        });
         list.appendChild(row);
       }
       }
@@ -929,8 +950,12 @@
           ${controls}
         </div>
       `;
+      const previewKey = 'armor:' + (item.uid || item.cosmeticId); // Duplicate armor recipes still have distinct saved articles.
+      window.SmithyItemPreview?.register(row, previewKey, choice => armorPreview(item, choice, metal.label + ' ' + (blueprint?.label || item.baseLabel || 'Metal Armor')));
+      row.querySelector('.mc-metal-armor-treatment-select')?.addEventListener('change', event => window.SmithyItemPreview?.choose(previewKey, event.target.value));
       row.querySelector('.mc-metal-armor-treatment-btn')?.addEventListener('click', () => {
         const choice = row.querySelector('.mc-metal-armor-treatment-select')?.value;
+        window.SmithyItemPreview?.choose(previewKey, choice);
         if (choice === 'pattern') openVerdigrisPatternEditor(item);
         else if (choice?.startsWith('library-pattern:')) {
           const patternId = choice.slice('library-pattern:'.length); // Selected owned library motif; no authoring panel is needed.
@@ -950,6 +975,7 @@
             const active = treatment(item);
             if (active?.mode !== 'pattern') return;
             commitTreatment(item, { ...active, pattern: clone(pattern) }, null, { rerenderSmith: false }); // Keeps the paid treatment and library provenance, editing only this armor's placement.
+            window.SmithyItemPreview?.saved(previewKey);
           },
         });
       }

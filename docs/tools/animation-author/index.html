@@ -1227,7 +1227,7 @@ const STORAGE_KEY = 'hobunjiNpcPlaneAvatarRepoViewer.source.v1';
 const KURRAYA_STORAGE_KEY = 'hobunjiNpcPlaneAvatarRepoViewer.kurrayaProfiles.v1';
 const CREATURE_STORAGE_KEY = 'hobunjiGameplayBackdropRepoViewer.creatureProfiles.v1';
 const CREATURE_RENDER_SCRIPT = 'js/creature-genetics-render.js';
-const AUTHOR_HAND_RUNTIME_SCRIPT = new URL('../../js/held-action-animations.js?v=20261129bowlKasaSync1', location.href).href; // Keeps the hand preview paired with this exact Animation Author build instead of an older selected repository ref.
+const AUTHOR_HAND_RUNTIME_SCRIPT = new URL('../../js/held-action-animations.js?v=20261201limbParity2', location.href).href; // Keeps the hand preview paired with this exact Animation Author build instead of an older selected repository ref.
 const AUTHOR_PORTRAIT_RUNTIME_SCRIPT = new URL('../../js/png-plane-avatar.js?v=20261129perchedAudit1', location.href).href; // Always pair the editor controls with the local portrait-density/wireframe API, even when previewing older repository art.
 const AUTHOR_SPINE_RUNTIME_SCRIPT = new URL('../../js/character-spine.js?v=20261126neckBlendConsolidate3', location.href).href; // The paired Longoran preview must load the same real spline solver as gameplay before it builds a skinned portrait.
 const AUTHOR_LEG_BONES_SCRIPT = new URL('../../js/leg-bones.js?v=20260821a', location.href).href; // Supplies the exact invisible two-bone solver used by the paired feet preview.
@@ -7818,12 +7818,13 @@ function renderAttachmentRigInspector() {
   }));
   $('maaRigSpaceBtn').addEventListener('click', toggleAnimationGizmoSpace);
   inspector.querySelectorAll('[data-maa-rig-kind]').forEach(input => input.addEventListener('input', event => {
-    const anchorName = selectedRigAnchorName(actor);
-    const group = actor.rigAnchors[anchorName];
-    const value = Number(event.currentTarget.value);
-    if (!group || !Number.isFinite(value) || event.currentTarget.readOnly) return;
-    const axis = event.currentTarget.dataset.maaRigAxis;
-    if (event.currentTarget.dataset.maaRigKind === 'position') group.position[axis] = value;
+    const field = event.currentTarget; // The field belongs to the actor and anchor rendered in this inspector, not a later selection.
+    if (selectedAnimationActor() !== actor || selectedRigAnchorName(actor) !== selected) return;
+    const group = actor.rigAnchors[selected];
+    const value = field.valueAsNumber;
+    if (!group || !Number.isFinite(value) || field.readOnly) return;
+    const axis = field.dataset.maaRigAxis;
+    if (field.dataset.maaRigKind === 'position') group.position[axis] = value;
     else group.rotation[axis] = degToRad(value);
     handleAnimationTransformChanged('rig coordinate numeric edit', 'rigAnchor');
   }));
@@ -7909,14 +7910,25 @@ attachAnimationGizmo = function() {
 handleAnimationTransformChanged = function(source, changedTarget = animationAuthor.editTarget) {
   const actor = selectedAnimationActor();
   if (actor && (animationAuthor.mode === 'rig' || changedTarget === 'rigAnchor')) {
-    const profile = attachmentRigProfileForActor(actor);
     const name = selectedRigAnchorName(actor);
-    if (profile?.anchors?.[name] && actor.rigAnchors?.[name]) {
+    const group = actor.rigAnchors?.[name]; // Capture the edited transform before any legacy profile getter can apply a default.
+    const edited = group ? normalizeTransformSnapshot(transformSnapshot(group), 1) : null;
+    const profile = actor.source.type === 'creature'
+      ? animationAuthor.attachmentRigProfiles.creatures?.[actor.source.kind] || attachmentRigProfileForActor(actor)
+      : attachmentRigProfileForActor(actor);
+    if (profile?.anchors?.[name] && group && edited) {
       const derivedPosterior = actor.source.type === 'npc' && name === 'posterior';
       const resolved = derivedPosterior
-        ? updateCharacterPosteriorRuleFromGroup(actor, profile, actor.rigAnchors[name])
+        ? updateCharacterPosteriorRuleFromGroup(actor, profile, group)
         : null;
-      if (!derivedPosterior) profile.anchors[name] = normalizeTransformSnapshot(transformSnapshot(actor.rigAnchors[name]), 1);
+      if (!derivedPosterior) {
+        profile.anchors[name] = edited;
+        if (actor.source.type === 'creature' && name === 'shoulderGrip') {
+          profile.shoulderGripRule = { ...(profile.shoulderGripRule || {}), source: 'rig-anchor-gizmo', authoredFixed: true, recalculateOnPreview: false,
+            defaultRuleVersion: Math.max(Number(profile.shoulderGripRule?.defaultRuleVersion) || 0, ATTACHMENT_DEFAULT_RULE_VERSION),
+            authoredDefaultVersion: Math.max(Number(profile.shoulderGripRule?.authoredDefaultVersion) || 0, APPROVED_RIG_DEFAULT_VERSION_V1524) };
+        }
+      }
       for (const candidate of animationAuthor.actors) {
         const same = actor.source.type === 'creature'
           ? candidate.source.type === 'creature' && candidate.source.kind === actor.source.kind
@@ -7953,6 +7965,7 @@ syncAnimationTransformFields = function() {
   const scaleInput = $('maaShoulderPetScale'); // Keeps the numeric shoulder size multiplier synchronized after changing actors and rig pivots.
   if (scaleInput && document.activeElement !== scaleInput) scaleInput.value = Number(snap.scale.x).toFixed(3);
   document.querySelectorAll('[data-maa-rig-kind]').forEach(input => {
+    if (!input.readOnly && document.activeElement === input) return; // Never replace a partially typed mobile value with the last rendered transform.
     const kind = input.dataset.maaRigKind;
     input.value = Number(snap[kind][input.dataset.maaRigAxis]).toFixed(kind === 'rotationDeg' ? 2 : 3);
   });

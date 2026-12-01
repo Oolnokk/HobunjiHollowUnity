@@ -22,6 +22,7 @@
     // the page. Reset the observed key so the new runtime gets one immediate
     // texture refresh even if it happens to load at the same clock hour.
     lastObservedClockKey = null;
+    window.SmithyItemPreview?.reset();
     window.MetalArmorSystem?.init?.({ ...injectedDeps, rerenderSmith: renderMetalCraftShopPage }); // Reuses the smith's inventory/save/avatar adapters without growing another game.js dependency bundle.
     window.FoundryShop?.init?.({ ...injectedDeps, rerender: renderMetalCraftShopPage });
     installHourlyMetalRefresh();
@@ -278,6 +279,32 @@
     deps.saveMemberWorldData();
   }
 
+  // Uses the same recolorer, source sprite and oxidation cadence as the metal icon/editor.
+  function toolPreview(itemKey, choice, fresh = false) {
+    const def = deps.TOOL_ITEM_DEFS[itemKey]; // Literal modular or ordinary equipment definition.
+    if (!def) return null;
+    const base = deps.METAL_DEFS[def.metalKey]; // The weapon's actual underlying alloy.
+    if (!base) return null;
+    let active = fresh ? null : deps.toolPlating(itemKey);
+    let note = fresh ? 'Newly forged' : 'Current finish';
+    if (choice === 'clear') { active = null; note = 'Proposed: live verdigris'; }
+    else if (choice === 'resistant') { active = { mode: 'resistant' }; note = 'Proposed: resistant coat'; }
+    else if (choice?.startsWith('cosmetic:')) { active = { mode: 'cosmetic', metalKey: choice.slice(9) }; note = 'Proposed: cosmetic plating'; }
+    else if (choice?.startsWith('library-pattern:')) {
+      active = { mode: 'pattern', patternLibraryId: choice.slice('library-pattern:'.length) };
+      note = 'Proposed: verdigris removal';
+    }
+    const metal = active?.mode === 'cosmetic' ? (deps.METAL_DEFS[active.metalKey] || base) : base;
+    const pattern = active?.mode === 'pattern' ? (active.pattern || window.PatternLibrary?.getById?.(active.patternLibraryId) || null) : null;
+    const amount = fresh ? 0 : Math.round(deps.toolVerdigrisFraction(itemKey) * 10) / 10;
+    const clean = active?.mode === 'cosmetic' || active?.mode === 'resistant';
+    const assembly = def.weaponAssembly?.flail ? def.weaponAssembly : window.WEAPON_SPRITE_ASSEMBLY_CONFIG?.weapons?.[def.shapeKey];
+    return { label: def.label, sprite: def.sprite, note, assembly: assembly?.flail ? assembly : null, options: {
+      targetHex: metal.hex, verdigrisHex: clean ? null : base.verdigrisHex,
+      oxidationAmount: clean ? 0 : pattern ? 1 : amount, authoredPattern: pattern,
+    } };
+  }
+
   function renderMetalCraftShopPage() {
     window.WeaponTrustVisits?.syncSmithingShapeUnlocks?.();
     if (!deps.UNLOCKED_TOOL_SHAPES.includes(metalCraftActiveShape)) metalCraftActiveShape = deps.UNLOCKED_TOOL_SHAPES[0];
@@ -287,6 +314,9 @@
     if (title) title.textContent = window.TownMine?.hasImprovement?.('foundry') ? "Sloomi & Kzubug's Foundry" : "Sloomi & Kzubug's Smithing Counter";
     const list = document.getElementById('metalCraftShopList');
     if (!list) return;
+    const scrollHost = document.getElementById('smithyShopControls'); // Preserve the player's reading position when the list is rebuilt.
+    const scrollTop = scrollHost?.scrollTop || 0;
+    window.SmithyItemPreview?.begin();
     list.innerHTML = '';
     window.FoundryShop?.render?.(list);
     const gearInventory = deps.getGearInventory();
@@ -303,7 +333,12 @@
       btn.type = 'button';
       btn.className = 'supply-tab' + (shapeKey === metalCraftActiveShape ? ' active' : '');
       btn.textContent = deps.TOOL_SHAPE_DEFS[shapeKey].label;
-      btn.onclick = () => { metalCraftActiveShape = shapeKey; renderMetalCraftShopPage(); };
+      btn.onclick = () => {
+        metalCraftActiveShape = shapeKey;
+        renderMetalCraftShopPage();
+        const firstMetal = deps.VERDIGRIS_METAL_KEYS[0]; // Show the newly selected shape rather than falling back to the Foundry builder.
+        if (firstMetal) window.SmithyItemPreview?.saved('forge:' + deps.craftedToolItemKey(shapeKey, firstMetal));
+      };
       shapeTabs.appendChild(btn);
     });
     list.appendChild(shapeTabs);
@@ -326,6 +361,7 @@
         <button class="shop-buy-btn" data-metal="${metalKey}" ${alreadyOwned ? 'disabled' : ''}>${alreadyOwned ? 'Owned' : 'Smith'}</button>
       `;
       row.querySelector('[data-metal]')?.addEventListener('click', () => craftMetalTool(metalCraftActiveShape, metalKey));
+      window.SmithyItemPreview?.register(row, 'forge:' + itemKey, () => toolPreview(itemKey, undefined, true));
       list.appendChild(row);
     });
 
@@ -386,8 +422,12 @@
             <div class="sh-desc">Next step: ${deps.esc(nextReinforcement.label)} · ${nextBarsOwned}/${nextReinforcement.bars} bars owned · Power ${reinforcement.multiplier.toFixed(3)}× → ${nextReinforcement.multiplier.toFixed(3)}×</div>` : '<div class="sh-desc">Maximum metal reinforcement reached.</div>'}
           </div>
         `;
+        const previewKey = 'tool:' + itemKey; // Stable selection for this literal owned weapon.
+        window.SmithyItemPreview?.register(row, previewKey, choice => toolPreview(itemKey, choice));
+        row.querySelector('.mc-plate-select')?.addEventListener('change', event => window.SmithyItemPreview?.choose(previewKey, event.target.value));
         row.querySelector('.mc-plate-btn')?.addEventListener('click', () => {
           const choice = row.querySelector('.mc-plate-select').value;
+          window.SmithyItemPreview?.choose(previewKey, choice);
           if (choice === 'pattern') { openVerdigrisPatternEditor(itemKey); return; }
           if (choice.startsWith('library-pattern:')) {
             const patternId = choice.slice('library-pattern:'.length); // Selected owned library motif, without the authoring editor.
@@ -398,7 +438,10 @@
           }
           applyMetalToolPlating(itemKey, choice);
         });
-        row.querySelector('.mc-reinforce-btn')?.addEventListener('click', () => reinforceMetalTool(itemKey));
+        row.querySelector('.mc-reinforce-btn')?.addEventListener('click', () => {
+          window.SmithyItemPreview?.saved(previewKey);
+          reinforceMetalTool(itemKey);
+        });
         if (plating?.mode === 'pattern') {
           window.PatternQuickControls?.mount(row.querySelector('.sh-info') || row, {
             title: 'Verdigris pattern placement',
@@ -406,12 +449,16 @@
               const active = deps.toolPlating(itemKey);
               return active?.mode === 'pattern' ? (active.pattern || window.PatternLibrary?.getById?.(active.patternLibraryId) || null) : null;
             },
-            onChange: pattern => updateToolPatternPlacement(itemKey, pattern), // No second plating charge for instance placement edits.
+            onChange: pattern => {
+              if (updateToolPatternPlacement(itemKey, pattern)) window.SmithyItemPreview?.saved(previewKey);
+            }, // No second plating charge for instance placement edits.
           });
         }
         list.appendChild(row);
       });
     }
+    window.SmithyItemPreview?.finish();
+    if (scrollHost) scrollHost.scrollTop = scrollTop;
   }
 
   window.MetalCraftShop = {
