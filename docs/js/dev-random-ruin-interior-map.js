@@ -1500,10 +1500,53 @@
       const doorZ=12.95; // Original story threshold between the hall and altar chamber.
       buildProp({...greatDoorData,parts:greatDoorData.parts.filter(part=>part.id!=='leaf')},
         'story_vault_shattered_great_door',6.5,doorZ,.95,wallHeight/3.74,1);
-      // Three authored rubble piles on the threshold flanks, never a blocking intact slab.
-      buildProp(rubbleData,'story_vault_door_rubble_left',5.35,doorZ+.58,.85,.7,.9,.4);
-      buildProp(rubbleData,'story_vault_door_rubble_right',7.65,doorZ-.53,.9,.7,.85,-.6);
-      buildProp(rubbleData,'story_vault_door_rubble_outer',7.72,doorZ+.79,.65,.6,.75,1.2);
+      // The original leaf was smashed inward centuries ago. Use its authored
+      // dimensions as the source of settled, broken slabs rather than intact
+      // furniture or a freshly destroyed door animation. Most mass lies inside
+      // the chamber; only small spill fragments remain on the hallway sides.
+      const breach={generator:'DebrisifierV50',clusters:0,triangles:0,fallback:false,error:null}; // Mobile vault diagnostics.
+      const breachMeshes=[]; // Stage all geometry before mounting, so a failed pass can fall back atomically.
+      const leaf=greatDoorData.parts.find(part=>part.id==='leaf')?.transform;
+      const sites=[
+        {x:4.4,z:11.95,w:1.5,d:1.35,h:.65,f:.55,rubble:23},
+        {x:8.65,z:12.0,w:1.8,d:1.45,h:.7,f:.65,rubble:26},
+        {x:5.32,z:13.65,w:.52,d:1.1,h:.22,f:.23,rubble:12},
+        {x:7.68,z:14.15,w:.52,d:1.1,h:.24,f:.25,rubble:14},
+      ]; // Hard envelopes keep the ancient debris off both footprint lanes and the middle of the doorway.
+      try {
+        if(!leaf)throw new Error('Authored Great Door leaf missing');
+        const api=await ensureGeneratorFrame();
+        if(!api.damageStaticSlab)throw new Error('V50 static fracture API unavailable');
+        for(const [i,site] of sites.entries()){
+          const geometry=api.damageStaticSlab({size:[leaf.sx*site.f,leaf.sz,leaf.sy*site.f],
+            seed:'harlyao-keystone-ancient-breach-'+i,recipe:{rubble:site.rubble,cut:i%2?58:42}}); // A fallen leaf is fractured horizontally on the floor.
+          try{
+            geometry.computeBoundingBox();
+            const box=geometry.boundingBox,dx=box.max.x-box.min.x,dz=box.max.z-box.min.z;
+            const dy=Math.max(.001,box.max.y); // Keep original floor datum: partially buried rubble stays buried.
+            if(![dx,dz,dy,box.min.y].every(Number.isFinite)||dx<=0||dz<=0||box.max.y<=0)
+              throw new Error('Invalid settled slab bounds');
+            const fit=Math.min(1,site.w/dx,site.d/dz,site.h/dy);
+            geometry.translate(-(box.min.x+box.max.x)/2,0,-(box.min.z+box.max.z)/2);
+            geometry.scale(fit,fit,fit);geometry.computeBoundingBox();geometry.computeBoundingSphere();
+            const mesh=new THREE.Mesh(geometry,stone);
+            mesh.name='story_vault_ancient_breach_'+i;mesh.position.set(site.x,0,site.z);
+            Object.assign(mesh.userData,{ruinNoPattern:true,devRuinFootprintIgnore:true,ancientBreach:true});
+            mesh.castShadow=false;mesh.receiveShadow=false;mesh.layers?.disable(1);
+            breachMeshes.push(mesh);
+            breach.triangles+=geometry.attributes.position.count/3;
+          }catch(error){geometry.dispose?.();throw error;}
+        }
+        for(const mesh of breachMeshes)root.add(mesh);
+        breach.clusters=breachMeshes.length;
+      }catch(error){
+        for(const mesh of breachMeshes){mesh.parent?.remove(mesh);mesh.geometry.dispose?.();}
+        breach.fallback=true;breach.error=String(error?.message||error);breach.triangles=0;
+        window.__farmLog?.('[Harlyao story vault] Ancient breach fallback: '+breach.error,'warn');
+        buildProp(rubbleData,'story_vault_door_rubble_left',5.35,doorZ+.58,.85,.7,.9,.4);
+        buildProp(rubbleData,'story_vault_door_rubble_right',7.65,doorZ-.53,.9,.7,.85,-.6);
+        buildProp(rubbleData,'story_vault_door_rubble_outer',7.72,doorZ+.79,.65,.6,.75,1.2);
+      }
       const pedestal=buildProp(pedestalData,'story_vault_empty_altar',6.5,5.4,1.5,.8,1.45);
 
       // Borrow the generated ruin's architectural rhythm, but leave the quest's
@@ -1612,7 +1655,7 @@
         storyVaultFootprintCount:footprintOwners.length, // Mobile diagnostics expose the fixed trail and shared visual assets.
         storyVaultVisuals:{stoneTexture:'carved_smooth.png',floorCells:walkable.size,wallRuns:runs.length,
           ceilingY:wallHeight,furniture:['ruinGreatDoor','ruinRubblePile','ruinDisplayPedestal',
-            'ruinPassageDoor','ruinTargetPillar','ruinStandingBrazier'],wallPatterns:false,accents},
+            'ruinPassageDoor','ruinTargetPillar','ruinStandingBrazier'],wallPatterns:false,accents,breach},
         lastAcceptedPx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE},
         lastSafePx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE}};
       decalImage.src='assets/textures/decals/footprint_hachutu.png';
