@@ -44,7 +44,7 @@
   const status = { // Surfaced by the in-page mobile debugger and debugSnapshot().
     registered: false, rigProfiles: 0, handInherited: false, wardrobeInherited: false,
     paletteInherited: false, lowerRig: LOWER_RIG, lastError: null, builds: 0, disposals: 0,
-    tintedFrames: 0, coatColor: null, facingUpdates: 0,
+    tintedFrames: 0, coatColor: null, facingUpdates: 0, facingReuses: 0,
   };
   const normalize = value => String(value || '').trim().toLowerCase().replace(/_/g, '-');
   const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
@@ -292,7 +292,12 @@
     const c = record.root.userData.omgurkuComposite;
     if (!c || !camera?.getWorldPosition) return;
     const now = performance.now();
+    // Both halves' planes call this from every render pass. On a slow frame those passes span far more than the 4 ms
+    // window, so also reuse the solve for the rest of this frame's passes through the same camera.
+    const frameId = window.RuntimeFrameScheduler?.frameId?.();
+    if (frameId != null && c.lastFaceFrameId === frameId && c.lastFaceCamera === camera) { status.facingReuses++; return; }
     if (now - c.lastFaceSample < 4) return;
+    c.lastFaceFrameId = frameId; c.lastFaceCamera = camera;
     const dt = c.lastFaceSample ? Math.min(.1,(now - c.lastFaceSample) / 1000) : 1/60;
     c.lastFaceSample = now;
     const perp = window.PerpRotation;

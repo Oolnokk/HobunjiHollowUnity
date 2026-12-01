@@ -21,7 +21,7 @@
     new URL('longoran-species-runtime.js?v=20261126h58b0f37', base).href,
     new URL('harlyao-species-runtime.js?v=20261126neckAudit2', base).href,
     new URL('omgurku-connector-rig.js?v=20261022pantsFallback1', base).href,
-    new URL('omgurku-species-runtime.js?v=20261129omgurkuCoat1', base).href,
+    new URL('omgurku-species-runtime.js?v=20261201h4c5ca09', base).href,
     new URL('bipedal-monster-assembler.js?v=20261109nohuknuk1', base).href,
     new URL('skeleton-species-runtime.js?v=20261115worldPerch1', base).href,
     new URL('harlyao-skeleton-species-runtime.js?v=20261126neckAudit2', base).href,

@@ -3474,3 +3474,35 @@ That is a separate, larger candidate for building interiors.
 
 Ideas not yet tried: write `buildPlateauMesa`'s grass/stone indices straight into typed arrays (it builds two plain arrays, `concat`s them, then copies
 into a Uint16/Uint32 array), and pool the per-chunk typed buffers to cut GC.
+
+### Large-battle pass (2026-12-01, dev arena, 30 mixed fighters, headless software GL)
+
+Harness: dev arena, 10 each of bandit grunts / Porakaneki hunters / Omgurku hunters spawned around the player, player health topped up,
+30 s CPU profile. Boot through the real post-creator resume path (saved profile + `hobunjiOnboardingPostCreatorReload.v1` marker) so
+`hobunjiPlayerReady` fires: the older test fixture that only sets `window.__hobunjiPlayerProfile` never fires it, which leaves the
+character-creator preview render loop and weapon-view loop running underneath the game (~15 ms/frame of fake cost, including a
+`getObjectByProperty` per render call from the creator camera composition). The Cutscene Director "Preview in game" path boots the same way.
+
+Software GL dominates the absolute frame time (`(program)` ~2/3 of samples), so compare per-function times. Per frame, before:
+procedural hand sync ~10.6 ms (the pre-render solve plus the deliberate render-time sentinel re-solve, ~0.17 ms per rig per solve),
+`updateHostiles` ~9.8 ms (diffuse: creature mesh 3.1, enemy tool mesh 2.3, wander 0.9, ...), three.js self time ~20 ms
+(four main-scene matrix walks from the base renders, projection), `hand-tool-grips.js` self 2.0 ms.
+
+Changed:
+- `HobunjiHandToolGrips.ensureTool` re-normalized its entry (fresh transform objects) on every grip/scale/span lookup, several per rig per
+  frame. Entries normalized under the current `data` are now returned as-is; every edit path rebuilds `data`, so edited entries are new
+  objects and miss the memo. `toolKeyFor`'s string → shape-key mapping is memoized after the live `ModularWeapons.sourceShape` lookup.
+  ensureTool 1.26 -> 0.14 ms/frame, toolKeyFor 0.73 -> 0.17.
+- Hand socket lookups (`getObjectByName`, recursive) in the scale-free placement and shoulder-aim solvers are cached per rig group and
+  re-validated by ancestry. With the above, `syncRigToTool` 10.6 -> ~8.5-9.5 ms/frame (run-to-run spread is about 1 ms).
+- Omgurku split-facing ran from every plane's `onBeforeRender` behind a 4 ms window; slow frames' passes span far more than 4 ms, so it
+  re-solved (with forced subtree matrix updates) per pass. It now also reuses the solve for the rest of the frame through the same camera:
+  10 solves + ~75 reuses per frame for 10 Omgurku, 1.6 -> 1.05 ms/frame.
+- Non-player footsteps beyond 3 tiles share a rolling 6-voice / 250 ms budget (each starts its own HRTF voice; ~60/s in a big fight).
+  Near steps, heavy lunge thuds and the player's own steps are never limited. The arena test keeps everyone within 3 tiles, so it shows no
+  change there; it applies to spread-out fights.
+
+Left alone on purpose: the render-time hand re-solve (tool holders' `updateMatrixWorld` overrides finalize during render; removing either
+solve risks the one-frame hand pop the driver's comments describe), and per-call profile reads in `species-pose-scaling.js` /
+`character-rig-scale.js` (live-editable profiles; ~0.5 ms total). Next candidates: skip the render-time hand re-solve only when its inputs
+(holder and rig parent world matrices) are bit-identical to the pre-render solve's, and per-frame memo of `heightMetrics`/`shoulderOrbitGeometry`.

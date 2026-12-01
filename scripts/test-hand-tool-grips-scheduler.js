@@ -226,3 +226,24 @@ assertWrapperInteropStable(['forearm', 'grips']);
 assertWrapperInteropStable(['grips', 'forearm']);
 
 console.log('hand tool grips install/visual scheduler split passed');
+
+// --- Per-frame lookup memoization (large-battle profile) --------------------
+// ensureTool/toolKeyFor run several times per hand rig per frame. A normalized entry is returned as-is until an
+// edit replaces `data`; edits made through mutate() must still be visible to the very next lookup.
+{
+  const { windowObject } = buildFixture({ withScheduler: true, pathname: '/index.html' });
+  const grips = windowObject.HobunjiHandToolGrips;
+  assert.equal(grips.toolKeyFor('Iron Hatchet'), 'hatchet', 'shape keys still resolve through the memo');
+  assert.equal(grips.toolKeyFor('Iron Hatchet'), 'hatchet', 'a repeated lookup returns the memoized key');
+  const first = grips.ensureTool('hatchet');
+  const primary = first.primaryGrip;
+  const second = grips.ensureTool('hatchet');
+  assert.equal(second, first, 'a normalized entry is returned unchanged');
+  assert.equal(second.primaryGrip, primary, 'repeat lookups no longer reallocate the normalized grip transform');
+  grips.mutate(() => { grips.ensureTool('hatchet').toolScale = 1.7; });
+  const edited = grips.ensureTool('hatchet');
+  assert.notEqual(edited, first, 'mutate() replaces the entry, so the memo cannot serve the pre-edit object');
+  assert.equal(edited.toolScale, 1.7, 'an edit made through mutate() is visible to the next lookup');
+  assert.equal(grips.toolScaleForTool('hatchet'), 1.7, 'derived lookups read the edited, normalized entry');
+  console.log('hand-tool-grips per-frame lookup memo: PASS');
+}
