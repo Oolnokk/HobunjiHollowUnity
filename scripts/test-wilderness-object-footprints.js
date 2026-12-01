@@ -36,6 +36,7 @@ assert.deepEqual(workspace.furniture, [{generatedObjectId:'B'}]);
 // whose visual boulder was exported without an occupiedBy object proxy.
 const browser = { WildernessObjectFootprints: policy }; // Injected window namespace matches the production loader.
 browser.window = browser;
+browser.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInNewContext(fs.readFileSync('docs/js/temporary-locales.js', 'utf8'), browser, { filename:'temporary-locales.js' });
 const ghostZone = { cols:4, rows:4, tiles: Array.from({length:4}, () => Array.from({length:4}, () => ({
   terrain:'rock', rockKind:'undiggableBoulder', boulderId:'ghost', height:0
