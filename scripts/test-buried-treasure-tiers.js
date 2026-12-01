@@ -33,10 +33,10 @@ class Mesh { constructor(geometry, material) { this.geometry = geometry; this.ma
 class Material { constructor({ color }) { this.color = color; } }
 class TextureLoader { load(path) { return { path }; } }
 
-function harness(roll, legacyPlacement = null, disableMetals = false, twoChests = false) {
+function harness(roll, legacyPlacement = null, disableMetals = false, twoChests = false, invalidFirst = false) {
   const mapId = 'buried_tier_test'; // Shared active zone ID used by scatter, lock targeting, and chest removal.
-  const TILE = { GRASS: 'grass', TRENCH: 'trench' }; // Distinguishes a buried chest from one ready to open.
-  const tile = { type: TILE.GRASS, elevTier: 0 }; // First legal treasure tile, where the original chest is opened.
+  const TILE = { GRASS: 'grass', TRENCH: 'trench', PATH:'path' }; // Distinguishes a buried chest from one ready to open.
+  const tile = { type: invalidFirst ? TILE.PATH : TILE.GRASS, elevTier: 0 }; // First legal treasure tile, where the original chest is opened.
   const alternateTile = { type: TILE.GRASS, elevTier: 0 }; // A distinct legal tile to simulate rescatters after changing berry/reagent exclusions.
   let scatterCols = twoChests ? [0, 1] : [0]; // Controls legal sites returned on regeneration without changing their scatter-slot identity.
   const scene = { add() {}, remove() {} }; // World mesh hooks used by production ensureZone.
@@ -211,6 +211,11 @@ assert.equal(reusedScene.meshes.has(reusedScene.mapId), false, 'restoring a save
 reusedScene.api.ensureZone(reusedScene.mapId);
 assert.deepEqual(reusedScene.persist.get(reusedScene.mapId).placements.map(p => p.col), [1], 'the restored chest is built at the saved tile, not the previous character tile');
 assert.equal(reusedScene.objects.get(reusedScene.mapId).size, 0, 'the previous Open prompt does not persist into the newly loaded character');
+
+// A defective picker returning an invalid first tile must not renumber the legal second slot.
+const rejected = harness(0, null, false, true, true);
+assert.deepEqual(Array.from(rejected.persist.get(rejected.mapId).placements,p=>p.slot),[1]);
+assert.equal(rejected.persist.get(rejected.mapId).placements[0].col,1);
 
 // Two chests may exchange locations after a berry/reagent rescatters: preserve the unclaimed slot.
 const two = harness(0, null, false, true); // A large zone normally spawns two independently claimable weekly chests.
