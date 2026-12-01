@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 8;
+  const VERSION = 9;
   const EPSILON = 1e-8;
   const LUNGE_CANCEL_RANGE_MULTIPLIER = 0.5; // Used only by lunge stop tests; authored strike/hit reach remains full length.
   const MELEE_RETICLE_COMMIT_PAD_MS = 450; // Keeps one frozen reticle endpoint alive through the staged strike without following a moving target.
@@ -552,9 +552,9 @@
     const candidates = []; // Eligible roster only; no coordinate/range culling.
     for (const target of liveDeps?.hostileObjects || []) {
       if (!target || target.health <= 0 || target.areaId !== currentArea || target._denHidden) continue;
-      candidates.push({ target, box: undefined }); // Lazily read each exact hitbox only if a sample actually visits it.
+      candidates.push({ target, box: undefined, customHitbox: typeof target.__targetableHitbox === 'function' }); // Ordinary actor boxes are stable within a synchronous sweep; custom providers have no such contract.
     }
-    const work = { candidates: candidates.length, baseColliderBuilds: 1, samples: 0, hitboxLookups: 0, boxTests: 0 };
+    const work = { candidates: candidates.length, baseColliderBuilds: 1, samples: 0, hitboxLookups: 0, boxTests: 0, stopped: false };
     return {
       base, yaw, pitch, candidates, work,
       tile: Number(liveDeps?.TILE) || 64,
@@ -600,14 +600,16 @@
     sweep.work.samples++;
     for (const candidate of sweep.candidates) {
       const { target } = candidate;
-      if (candidate.box === undefined) {
-        const box = window.RangedWeapons?.actorHitbox?.(target)?.box;
-        candidate.box = finiteBox(box) ? box : null;
+      let box = candidate.box; // Used immediately, never retain a custom provider's possibly shared scratch box.
+      if (box === undefined || candidate.customHitbox) {
+        const liveBox = window.RangedWeapons?.actorHitbox?.(target)?.box;
+        box = finiteBox(liveBox) ? liveBox : null;
+        if (!candidate.customHitbox) candidate.box = box;
         sweep.work.hitboxLookups++;
       }
-      if (candidate.box) {
+      if (box) {
         sweep.work.boxTests++;
-        if (colliderIntersectsBox(collider, candidate.box)) return true;
+        if (colliderIntersectsBox(collider, box)) return true;
         continue;
       }
       // Same compatibility fallback as combat-core.meleeHit when an actor's
@@ -683,7 +685,9 @@
     // active and uses Combat's already-existing once-per-frame tick.
     const sweep = createLungeSweep(liveDeps, player, hitTest);
     lastLungeSweepWork = sweep?.work || null;
-    if (!sweep || !sweep.candidates.length) { lungeSweepAnchor = current; return false; }
+    if (!sweep) { lungeSweepAnchor = current; return false; }
+    sweep.work.segmentLengthPx = segmentLength; // Distinguish a recent miss from a previous successful clamp in the mobile report.
+    if (!sweep.candidates.length) { lungeSweepAnchor = current; return false; }
     const maxStepPx = Math.max(1, (Number(liveDeps?.TILE) || 64) * 0.25);
     const steps = Math.max(1, Math.ceil(segmentLength / maxStepPx));
     let previousAlpha = 0;
@@ -708,6 +712,7 @@
       player.x = start.x + segmentX * high;
       player.y = start.y + segmentY * high;
       stopLungeAtCurrentPosition(liveDeps, player);
+      sweep.work.stopped = true;
       lungeSweepAnchor = { x: player.x, y: player.y };
       lungeEarlyStopCount++;
       lastLungeSweep = {
