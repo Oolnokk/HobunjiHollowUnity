@@ -40,7 +40,7 @@ assert.equal(world.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet
 assert.equal(config.worldHeightCalibration,undefined,'do not reintroduce abandoned global 6ft3 factor');
 assert.equal(config.maleHeightFeet,undefined,'do not reintroduce abandoned fixed species-height goals');
 assert.equal(config.rawHeadScale,undefined,'do not override uploaded individual head sizes with blanket 65 percent');
-const start=editorSource.indexOf('  function applyUploadedAdultScales()');
+const start=editorSource.indexOf('  function applyUploadedAdultScales(');
 const end=editorSource.indexOf('  // Discards every author override',start);
 assert(start>=0 && end>start,'approved-scale import action exists');
 const saved=[]; // Each host scale write is captured; only the last must persist.
@@ -60,6 +60,14 @@ assert.equal(local.runImport(),26,'import stores all 26 profiles');
 assert.equal(saved.length,26,'every uploaded adult is persisted once');
 assert.equal(saved.filter(x=>x.persist).length,1,'bulk import writes localStorage once, not per profile');
 assert.equal(handWrites.length,1,'hands are updated in one bulk pass');
+for (const row of saved) {
+  const [species, gender] = row.key.split('::');
+  assert.deepEqual(JSON.parse(JSON.stringify(row.value.footScaleAxes)), JSON.parse(JSON.stringify(config.partAxesFor(species, gender, 'foot'))), 'explicit restore resets foot axes');
+  assert.deepEqual(JSON.parse(JSON.stringify(row.value.handScaleAxes)), JSON.parse(JSON.stringify(config.partAxesFor(species, gender, 'hand'))), 'explicit restore resets hand axes');
+}
+saved.length = 0;
+assert.equal(local.runImport({ resetPartAxes: false }),26,'automatic migration still imports every scalar');
+assert(saved.every(row => !('handScaleAxes' in row.value) && !('footScaleAxes' in row.value)), 'automatic restore does not replace custom limb axes');
 assert.deepEqual(ageModifiers,{baby:{width:.24,height:.38,head:.5},toddler:{width:.38,height:.47}},'adult import leaves global age settings untouched');
 assert.equal(npcHunch.hunch,.31,'adult import leaves individual hunch intact');
 assert.match(editorSource,/Apply uploaded character scales/,'button must advertise actual uploaded baseline');
@@ -71,7 +79,7 @@ const map=new Map(); // A phone's old Raw Githack scale overrides survive across
 const storage={getItem:key=>map.get(key)||null,setItem:(key,v)=>map.set(key,v)};
 let applied=0;
 const fixture={localStorage:storage,UPLOADED_SCALE_MIGRATION_KEY:'approved-upload-3-test',
-  RIG_SAVE_KEY:'hobunjiAttachmentRigProfiles.v2',applyUploadedAdultScales(){applied++;return 26;}};
+  RIG_SAVE_KEY:'hobunjiAttachmentRigProfiles.v2',applyUploadedAdultScales(options){assert.equal(options?.resetPartAxes,false,'automatic migration must preserve authored axes');applied++;return 26;}};
 vm.runInNewContext(editorSource.slice(migrationStart,migrationEnd)+'\nthis.migrate=migratePersistedUploadedScalesOnce;',fixture);
 assert.equal(fixture.migrate(),false,'fresh devices are not given redundant saved overrides');
 map.set('hobunjiFullCharacterRigScales.v2','{"longoran::male":{"y":2}}');

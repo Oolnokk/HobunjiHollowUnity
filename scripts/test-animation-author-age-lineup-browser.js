@@ -180,6 +180,9 @@ async function main() {
     assert.equal(Number(original), 0.01, 'restored master Grehlr X is visible in editor');
     const next = (Number(original) + 0.05).toFixed(3);
     await coordinateX.fill(next);
+    assert.equal(Number(await coordinateX.inputValue()), Number(next), 'direct grip edit remains visible while the field is focused');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(Number(await coordinateX.inputValue()), Number(next), 'render updates must not overwrite a focused coordinate field');
     await chooseAnchor('saddle');
     await chooseAnchor('shoulderGrip');
     assert.equal(Number(await coordinateX.inputValue()), Number(next), 'direct grip edit survives anchor selection');
