@@ -5,6 +5,7 @@
   'use strict';
   if (window.FlyingAnimalFlight) return;
   const FLAP_START = .15, FLAP_END = .85; // Tzatzul's takeoff/glide/recovery cadence.
+  const counts = Object.create(null); // Per-species launch counts for the existing mobile wildlife debug panel.
   function start(actor, id, from, to, options) {
     const perch = window.PerchSupport;
     if (!perch || !actor || ![from?.x, from?.y, from?.worldY, to?.x, to?.y, to?.worldY].every(Number.isFinite)) return null;
@@ -21,7 +22,8 @@
     if (horizontal > 1e-6) actor.facing = Math.atan2(dz, dx); // Vertical travel retains the previous valid heading.
     actor[pitchKey] = options.dive ? Math.atan2(dy, horizontal) : 0;
     actor[poseKey] = 'flap';
-    return { duration, heading, elapsed: 0, poseKey, pitchKey };
+    counts[poseKey] = (counts[poseKey] || 0) + 1; // Once per committed flight, never in the frame loop.
+    return { duration, heading, elapsed: 0, poseKey };
   }
   function progress(leg, dt, limit = 1) {
     leg.elapsed = Math.min(leg.duration, leg.elapsed + Math.max(0, Number(dt) || 0));
@@ -33,5 +35,5 @@
     actor[leg.poseKey] = t < FLAP_START || t > FLAP_END ? 'flap' : 'glide';
     return true;
   }
-  window.FlyingAnimalFlight = Object.freeze({ start, progress, move });
+  window.FlyingAnimalFlight = Object.freeze({ start, progress, move, debugSnapshot: () => ({ ...counts }) });
 })();
