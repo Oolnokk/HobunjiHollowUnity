@@ -14,7 +14,7 @@
       new URL('../config/romance-config.js?v=20261127infantHead65', base).href, // Authoring stage defaults precede lineup registration.
       new URL('character-age-rig-config.js?v=20261127infantHead65', base).href, // Shared runtime/author age proportions.
     ] : []),
-    new URL('attachment-rig-latest-authored-snapshot-core.js?v=20261201bakedLimbs1', base).href,
+    new URL('attachment-rig-latest-authored-snapshot-core.js?v=20261201bakedLimbs2', base).href,
     new URL('character-rig-maoao-authored-20260905.js?v=20260905b', base).href,
     new URL('mammakhbuur-species-runtime.js?v=20261126neckAudit2', base).href,
     new URL('nuhongan-species-runtime.js?v=20261126h1748a4f', base).href,
@@ -51,9 +51,10 @@
   if (document.readyState === 'loading' && document.currentScript) {
     window.HobunjiLatestAuthoredRigReady = Promise.resolve();
     for (const src of urls) document.write(`<script src="${src}"><\/script>`);
+    window.addEventListener('DOMContentLoaded', () => window.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED?.apply?.(), { once: true }); // All late-installed rigs are present before normal startup.
   } else {
     window.__enemyWorkshopPreloadScripts?.(urls); // Workshop-only download hints; preserve the ordered rig installation.
-    const ready = loadSequentially(urls);
+    const ready = loadSequentially(urls).then(() => window.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED?.apply?.()); // Publish late-installed profiles before dynamic tools build actors.
     window.HobunjiLatestAuthoredRigReady = ready;
     ready.catch(error => console.warn('[attachment-rig-bootstrap]', error));
   }

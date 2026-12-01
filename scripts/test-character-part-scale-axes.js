@@ -215,5 +215,13 @@ for (const [key, profile] of Object.entries(snapshotWindow.HOBUNJI_ATTACHMENT_RI
 assert.equal(publications, 1);
 snapshotWindow.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED.apply();
 assert.equal(publications, 1, 'steady-state snapshot polling must not reapply anatomy');
+const lateProfileKey = 'longoran::male';
+const retainedProfile = snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters['engh-sho::male'];
+retainedProfile.anatomy.handScale = 1.21; // A custom edit made after the first application is not a new profile.
+snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[lateProfileKey] = { species: 'longoran', gender: 'male', anatomy: { handScale: .95, footScale: .95 } };
+snapshotWindow.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED.apply();
+assert.equal(publications, 2);
+assert.equal(retainedProfile.anatomy.handScale, 1.21);
+assert.equal(snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[lateProfileKey].anatomy.handScale, defaults.uploadedScaleRestoreValues[lateProfileKey].handScale);
 const comparisonSource = fs.readFileSync('docs/js/character-scale-comparison.js', 'utf8');
 assert.ok(comparisonSource.includes('applyUploadedAdultScales({ resetPartAxes: false })'), 'automatic adult migration must not reset explicitly authored limb axes');

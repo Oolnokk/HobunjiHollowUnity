@@ -32,7 +32,6 @@
     for (const [key, authored] of Object.entries(OVERRIDES)) {
       if (library.characters[key] && !appliedTargets.has(library.characters[key])) {
         applyOne(library.characters[key], authored);
-
       }
     }
     for (const [alias, source] of Object.entries(ALIASES)) {
@@ -185,6 +184,7 @@
       applied,
       zeroPosteriorPositionsIgnored: true,
       zeroCreatureGroundOffsetsIgnored: true,
+      authoredLimbScaleVersion: window.HobunjiCharacterRigScaleDefaults?.version ?? null, // Mobile rig diagnostics identify the baked data revision.
     };
     window.applyHobunjiAttachmentRigProfileCorrections?.(); // Publish the same authored limb percentages to both runtime lookup tables once per snapshot replacement.
     window.ProceduralHandFrameDriver?.syncNow?.();
