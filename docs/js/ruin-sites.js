@@ -47,6 +47,7 @@
   let activeVisit = null; // { kind:'entrance'|'hole', id, zoneId }
   let pendingVisit = null; // Holds the entrance lock during asynchronous generation, including while the player is still outside.
   let rangedHookInstalled = false;
+  let vaultFailedSearch = null; // Throttle failed placement/repair attempts from the per-frame talisman caller.
   const debug = { registered:0, rendered:0, lastEnter:null, lastExit:null, lastHit:null, holeRolls:0 };
 
   // ── Persistent per-world, per-cycle state ─────────────────────────────────
@@ -202,6 +203,10 @@
       if (window.WildernessPlacementRules.canPlaceBuried(savedTile,deps.TileType,true)) return saved;
     }
     if (!zi?.grid) return null;
+    const searchWorld = worldId(), searchCycle = cycle(), now = Date.now(); // Scope a failed search to this exact world/grid incarnation.
+    if (vaultFailedSearch?.grid === zi.grid && vaultFailedSearch.world === searchWorld
+      && vaultFailedSearch.cycle === searchCycle && now < vaultFailedSearch.retryAt) return null;
+    const retryLater = () => { vaultFailedSearch = {grid:zi.grid,world:searchWorld,cycle:searchCycle,retryAt:now+1000}; }; // Recover promptly if the terrain or save becomes available.
     const rng = rngFor('story-vault-position'); // Deterministic for a world/Tothal cycle without consuming normal treasure streams.
     const layout = deps?._zoneLayouts?.get?.(zoneId);
     const avoid = [...(layout?.dens || []), ...(layout?.buildings || []), ...(layout?.localeInstances || [])].map(o => ({
@@ -212,9 +217,10 @@
       &&!record.completed&&record.buried); // Read metadata once rather than parsing it on every candidate tile.
     const treasure = deps?._zoneTreasurePersist?.get?.(zoneId)?.placements || []; // Cache occupied positions once per placement or repair.
     const openHoles = Object.values(state().holes || {}).filter(hole => hole.zoneId === zoneId && hole.state === 'open'); // Avoid existing open entrances.
-    let picks = deps?.findZoneFlatEmptyTiles?.(zoneId, 48, rng, avoid) || [];
+    const rules = window.WildernessPlacementRules; // Use the same blocked-terrain input as the weekly treasure picker.
+    const pickerAvoid = [...avoid,...treasure,...openHoles,...namedBurrows,...rules.blockedBuriedTiles(zi,deps.TileType)]; // Exclude invalid tiles before sampling instead of exhausting the sample on roads.
+    let picks = deps?.findZoneFlatEmptyTiles?.(zoneId, 48, rng, pickerAvoid) || [];
     const viableFrom = candidates => candidates.filter(({col,row}) => {
-      const rules = window.WildernessPlacementRules; // Shared placement policy; this vault owns only its margins and buffers.
       if (!rules.inside(col,row,zi.cols,zi.rows,8)) return false;
       if (!rules.canPlaceBuried(zi.grid[row]?.[col],deps.TileType)) return false;
       if (!rules.clearOf(col,row,avoid,6)) return false;
@@ -225,13 +231,14 @@
     });
     let viable = viableFrom(picks);
     if (!viable.length) {
-      picks = deps?.findZoneFlatEmptyTiles?.(zoneId, 160, rng, avoid) || []; // Retry a wider standard flat-tile sample before declaring a dense/cliff-heavy map impossible.
+      picks = deps?.findZoneFlatEmptyTiles?.(zoneId, 160, rng, pickerAvoid) || []; // Retry a wider standard flat-tile sample before declaring a dense/cliff-heavy map impossible.
       viable = viableFrom(picks);
     }
     const selected = viable[0];
-    if (!selected) { debug.storyVaultError = 'No safe Western Slope dig tile was selected'; return null; }
+    if (!selected) { debug.storyVaultError = 'No safe Western Slope dig tile was selected'; retryLater(); return null; }
     const site = { zoneId, col:selected.col, row:selected.row, cycle:cycle(), revealed:previous?.revealed === true };
-    if (!guild.saveVaultSite?.(site)) { debug.storyVaultError = 'World-scoped vault position save failed'; return null; }
+    if (!guild.saveVaultSite?.(site)) { debug.storyVaultError = 'World-scoped vault position save failed'; retryLater(); return null; }
+    vaultFailedSearch = null;
     if (currentSaved) debug.storyVaultRepair = { from:{col:saved.col,row:saved.row}, to:{col:site.col,row:site.row}, cycle:site.cycle }; // Visible in the existing mobile diagnostic.
     if (site.revealed) {
       const tile = zi.grid[site.row]?.[site.col]; // A previously unearthed vault stays a visible open shaft after the burrow relocates with Tothal.
@@ -482,6 +489,12 @@
       }
     }
     const storySite = storyVaultSite(zoneId);
+    const storyTile = storySite?.revealed ? zGrid?.[storySite.row]?.[storySite.col] : null; // Restore an already revealed excavation on a rebuilt scene, but never dig a road.
+    if (storyTile && storyTile.type !== deps.TileType?.TRENCH && window.WildernessPlacementRules.canPlaceBuried(storyTile,deps.TileType)) {
+      storyTile.type=deps.TileType.TRENCH;storyTile.depth=1;
+      deps.recordWildernessChunkTileDelta?.(zoneId,storySite.col,storySite.row);
+      setTimeout(()=>window.ZoneRegrowth?.refreshZoneGroundVisuals?.(zoneId,storySite.col,storySite.row),0);
+    }
     if (storySite && !storySite.revealed && zGrid?.[storySite.row]?.[storySite.col]?.type === deps.TileType?.TRENCH) {
       storyVaultDigCheck(zoneId); // A previously dug tile should also reveal the story shaft after reload.
       return;
