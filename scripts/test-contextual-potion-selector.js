@@ -267,6 +267,9 @@ selector.scrollEntries(-1); // Enter Buffs.
 selector.scrollEntries(-1); // Strength is nearest Cancel after display reversal.
 assert.strictEqual(debug().active, 'Potion of Strength ×1', 'Strength must be the highlighted buff');
 selector.releaseSelection();
+assert.strictEqual(selector.openPotions(), false, 'Repeated selection cannot replace an active drink');
+selector.releaseSelection();
+assert.strictEqual(bandageStarts, 1, 'Repeated quick tap cannot bandage during the active drink');
 finishQuickPotion(strength.itemKey);
 assert.strictEqual(debug().lastSelection.itemKey, strength.itemKey, 'diagnostics must report the exact selected Strength key');
 
