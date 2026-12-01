@@ -172,7 +172,7 @@
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
   <script src="config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
-  <link rel="stylesheet" href="style.css?v=20261130smithPreview1">
+  <link rel="stylesheet" href="style.css?v=20261130smithPreview3">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
@@ -682,8 +682,8 @@
   <script src="js/foundry-shop.js?v=20261130smithPreview2"></script>
   <script src="js/metal-reinforcement.js?v=20261116bar50PowerRange075150"></script>
   <script src="tools/modular-weapon-editor/full-assembly-preview.js?v=20261127destinationMount1"></script>
-  <script src="js/smithy-item-preview.js?v=20261130smithPreview2"></script>
-  <script src="js/metal-craft-shop.js?v=20261130smithPreview2"></script>
+  <script src="js/smithy-item-preview.js?v=20261130smithPreview3"></script>
+  <script src="js/metal-craft-shop.js?v=20261130smithPreview3"></script>
   <!-- Ambient wildlife den spawning, per-den shared genotype rolls, and
        wildlife-vs-wildlife skirmish damage (window.WildlifeSpawn) — reads
        window.BanditCamps/window.CreatureGenetics/window.CreatureGeneticsRender
@@ -1737,7 +1737,7 @@
            from dug-up metal bars, then plate/clear/reinforce them; see
            renderMetalCraftShopPage() in game.js. ───────────────────────── -->
       <div class="mp-pane" id="mpMetalCraftShop">
-        <div id="smithyShopControls">
+        <div id="smithyShopControls" data-ctrl-scroll>
         <div class="supply-top-row">
           <div class="wallet-display"><div class="wallet-icon">💰</div><div class="wallet-label">Current bronze</div><div class="wallet-amount" id="mcGoldDisplay">0<span class="wallet-unit">g</span></div></div>
         </div>
@@ -1747,9 +1747,9 @@
         </div>
         </div>
         <aside id="smithyItemPreview" role="group" aria-label="Smithy item preview">
-          <div class="loadout-preview-title">Item preview <span id="smithyPreviewName">Select an item</span></div>
+          <div class="loadout-preview-title" tabindex="0">Item preview <span id="smithyPreviewName">Select an item</span></div>
           <div id="smithyPreviewStage"><img id="smithyPreviewImage" alt="" hidden></div>
-          <div id="smithyPreviewStatus" role="status">Select a recipe or treatment.</div>
+          <div id="smithyPreviewStatus" role="status" tabindex="0">Select a recipe or treatment.</div>
         </aside>
       </div><!-- /mpMetalCraftShop -->
 

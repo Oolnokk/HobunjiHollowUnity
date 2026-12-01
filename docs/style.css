@@ -4213,15 +4213,22 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
 #smithyShopControls {
   flex: 1 1 72%; min-width: 0; min-height: 0; overflow-y: auto;
   overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin;
+  padding: clamp(4px, 0.8vmin, 10px);
+  container-type: inline-size; /* Respond to the actual left column, not the physical display width. */
 }
 #smithyItemPreview {
   flex: 0 0 28%; max-width: 230px; min-width: 0; min-height: 0;
-  display: flex; flex-direction: column; overflow: hidden;
+  display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden;
+  scrollbar-width: thin; overscroll-behavior: contain;
   border-left: 1px solid var(--border-bright);
   background: radial-gradient(ellipse at 50% 44%, rgba(110,136,137,.14), rgba(8,12,19,.35) 66%);
 }
+#smithyItemPreview .loadout-preview-title {
+  max-height: 36%; overflow-y: auto; overflow-x: hidden;
+  overflow-wrap: anywhere; scrollbar-width: thin; padding: 4px 3px;
+}
 #smithyPreviewStage {
-  position: relative; flex: 1 1 auto; min-height: 0; min-width: 0;
+  position: relative; flex: 1 0 48px; min-height: 48px; min-width: 0;
   padding: clamp(3px, 1vmin, 12px);
 }
 #smithyPreviewImage {
@@ -4232,9 +4239,39 @@ body:not([data-dev-mode="true"]) [data-dev-only] { display: none !important; }
 #smithyPreviewStatus {
   flex: 0 0 auto; font-size: clamp(9px, 1.5vmin, 12px); text-align: center;
   color: var(--muted); padding: 4px; overflow-wrap: anywhere;
+  max-height: 24%; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
 }
 #mpMetalCraftShop .smithy-preview-selected { outline: 1px solid var(--accent); outline-offset: -1px; }
-#smithyShopControls .shop-row { min-width: 0; }
-#smithyShopControls .sh-info { min-width: 0; overflow-wrap: anywhere; }
+/* The left column is the sole shop scroll owner: no nested list clipping. */
+#mpMetalCraftShop #smithyShopControls #metalCraftShopList { overflow: visible; padding-right: 0; }
+#smithyShopControls :is(.shop-row, .sh-info, .menu-section, .supply-top-row, .supply-tabs, .wallet-display) { min-width: 0; }
+#smithyShopControls :is(.sh-info, .shop-section-label, .menu-section-title, .foundry-section, .wallet-display) { overflow-wrap: anywhere; }
+#smithyShopControls .supply-top-row { grid-template-columns: minmax(0,1fr); }
+#smithyShopControls .wallet-display { flex-wrap: wrap; padding: 6px 8px; gap: 4px 8px; }
+#smithyShopControls .wallet-label { min-width: 0; }
+#smithyShopControls .wallet-amount { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+#smithyShopControls .supply-tabs { grid-template-columns: repeat(auto-fit,minmax(min(100%,90px),1fr)); }
+#smithyShopControls .supply-tab { white-space: normal; overflow-wrap: anywhere; min-height: 34px; padding: 4px; }
+#smithyShopControls .shop-row { flex-wrap: wrap; padding: 8px; }
+#smithyShopControls .shop-row .sh-info { flex: 1 1 100px; }
+#smithyShopControls :is(.mc-tool-row,.mc-metal-armor-treatment-row) { flex-direction: column; align-items: stretch; }
+#smithyShopControls :is(.mc-tool-row,.mc-metal-armor-treatment-row) .sh-info { flex: 1 1 auto; }
+#smithyShopControls :is(.mc-tool-row,.mc-metal-armor-treatment-row) .sh-icon { align-self: flex-start; }
+#smithyShopControls :is(.shop-buy-btn,.pattern-random-frame,summary) {
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+#smithyShopControls :is(.shop-buy-btn,.pattern-random-frame) { min-height: 44px !important; }
 #smithyShopControls .mc-tool-controls { flex-wrap: wrap; }
-#smithyShopControls .mc-tool-controls select { min-width: 0; max-width: 100%; }
+#smithyShopControls .mc-tool-controls select { flex: 1 1 145px; min-width: 0; max-width: 100%; min-height: 34px; }
+#smithyShopControls .pattern-quick-controls { min-width: 0; max-width: 100%; }
+#smithyShopControls .pattern-quick-controls > div > span {
+  min-width: 0; max-width: 100%; flex-wrap: wrap;
+}
+#smithyShopControls .pattern-quick-controls input { min-width: 0; max-width: 100%; }
+@container (max-width: 330px) {
+  #smithyShopControls .shop-row > .shop-buy-btn { flex: 1 1 100%; }
+  #smithyShopControls .mc-tool-controls > * { flex: 1 1 100%; width: 100%; }
+  #smithyShopControls .foundry-section label { grid-template-columns: minmax(0,1fr); }
+  #smithyShopControls .pattern-quick-controls > div > span { width: 100%; }
+}
+

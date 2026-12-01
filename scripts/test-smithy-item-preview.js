@@ -29,7 +29,7 @@ const canvas = id => ({ toDataURL: () => id });
   assert.equal(nodes['#smithyPreviewImage'].src,'new','late old frame cannot win');
   preview.choose('tool:axe','resistant'); await tick(); assert.equal(calls[2].options.choice,'resistant');
   pattern = {frameScale:.5}; preview.saved('tool:axe'); await tick(); assert.equal(calls[3].options.choice,undefined);
-  b.listeners.click(); await tick(); calls[4].resolve(canvas('armor')); await tick();
+  b.listeners['hobunji-controller-focus'](); await tick(); calls[4].resolve(canvas('armor')); await tick();
   calls[3].resolve(canvas('axe')); await tick();
   assert.equal(nodes['#smithyPreviewImage'].src,'armor','switching rows invalidates prior preview');
   preview.begin(); a=row(); b=row(); preview.register(a,'tool:axe',visual); preview.register(b,'armor:1',()=>({label:'Armor',sprite:'armor',options:{}})); preview.finish();

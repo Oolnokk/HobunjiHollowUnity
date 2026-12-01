@@ -314,6 +314,8 @@
     if (title) title.textContent = window.TownMine?.hasImprovement?.('foundry') ? "Sloomi & Kzubug's Foundry" : "Sloomi & Kzubug's Smithing Counter";
     const list = document.getElementById('metalCraftShopList');
     if (!list) return;
+    const scrollHost = document.getElementById('smithyShopControls'); // Preserve the player's reading position when the list is rebuilt.
+    const scrollTop = scrollHost?.scrollTop || 0;
     window.SmithyItemPreview?.begin();
     list.innerHTML = '';
     window.FoundryShop?.render?.(list);
@@ -331,7 +333,12 @@
       btn.type = 'button';
       btn.className = 'supply-tab' + (shapeKey === metalCraftActiveShape ? ' active' : '');
       btn.textContent = deps.TOOL_SHAPE_DEFS[shapeKey].label;
-      btn.onclick = () => { metalCraftActiveShape = shapeKey; renderMetalCraftShopPage(); };
+      btn.onclick = () => {
+        metalCraftActiveShape = shapeKey;
+        renderMetalCraftShopPage();
+        const firstMetal = deps.VERDIGRIS_METAL_KEYS[0]; // Show the newly selected shape rather than falling back to the Foundry builder.
+        if (firstMetal) window.SmithyItemPreview?.saved('forge:' + deps.craftedToolItemKey(shapeKey, firstMetal));
+      };
       shapeTabs.appendChild(btn);
     });
     list.appendChild(shapeTabs);
@@ -451,6 +458,7 @@
       });
     }
     window.SmithyItemPreview?.finish();
+    if (scrollHost) scrollHost.scrollTop = scrollTop;
   }
 
   window.MetalCraftShop = {

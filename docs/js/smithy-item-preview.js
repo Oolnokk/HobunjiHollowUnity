@@ -78,8 +78,18 @@
     const name = host.querySelector('#smithyPreviewName');
     const image = host.querySelector('#smithyPreviewImage');
     const status = host.querySelector('#smithyPreviewStatus');
-    const visual = entry?.visual(choice);
+    let visual;
+    try { visual = entry?.visual(choice); }
+    catch (error) {
+      serial++; displayed = null; image.hidden = true; image.removeAttribute('src');
+      name.textContent = 'Item preview';
+      status.textContent = 'Preview unavailable: ' + (error?.message || error);
+      window.__farmLog?.('[smithy-preview] ' + status.textContent, 'warn');
+      return;
+    }
     name.textContent = visual?.label || 'Select an item';
+    name.parentElement?.scrollTo?.(0, 0); // A newly selected long caption starts at its first line.
+    status.scrollTop = 0;
     image.alt = visual?.label || '';
     if (!visual?.sprite) {
       serial++; displayed = null; image.hidden = true; image.removeAttribute('src');
@@ -125,6 +135,7 @@
     if (first === null) first = key;
     const select = () => { if (entries.get(key)?.row === row) activate(key); };
     row.addEventListener('focusin', select);
+    row.addEventListener('hobunji-controller-focus', select); // The game's controller can focus controls without a native focus transition.
     row.addEventListener('pointerdown', select);
     row.addEventListener('click', select); // Synthetic/controller click may not produce pointerdown or focus.
     if (!row.querySelector('button:not([disabled]), select:not([disabled]), input:not([disabled])')) row.tabIndex = 0;
