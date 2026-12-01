@@ -752,6 +752,52 @@ async function arenaScenario() {
   assert.equal(game.Shattercasks.getBurden(spare.id,currentArea),null,'the real charge is consumed exactly once');
   assert.equal(blasts[backBlastIndex]?.x,carrierX,'back explosion uses the carrier exact world X');
   assert.equal(blasts[backBlastIndex]?.z,carrierZ,'back explosion uses the carrier exact world Z');
+  // Real held Burden input and flight, with a deterministic raised-floor profile for each Witch-bomb tradition.
+  delete game.HeldActionAnimations;delete game.RangedWeapons;
+  game.performance={now:()=>1000}; // VM has no browser clock; registration captures an unchanged fuse origin.
+  const bombKinds=['hronalWitchBomb','tothalWitchBomb','kanthicWitchBomb']; // Same production kind keys used by the fuse module.
+  game.HronalWitchBombs={isWitchBombKind:kind=>bombKinds.includes(kind),LANDING_CENTER_HEIGHT:.45,BLAST_RADIUS:4.4};
+  vm.runInContext(fs.readFileSync(path.join(root,'docs/js/throw-cover-trajectory.js'),'utf8'),game,{filename:'throw-cover-trajectory.js'});
+  player.x=1.5*64;player.y=1.5*64;body.position.set(1.5,4,1.5);
+  deps.getGroundYAtWorld=()=>0;
+  deps.getPlayerInteractionRay=()=>({origin:{x:1.5,y:5.5,z:1.5},direction:{x:1,y:-.5,z:0}});
+  for(const kind of bombKinds){
+    const group=authoredGroup(),impacts=[]; // Record actual shared throw resolution, not a synthetic call to the impact handler.
+    group.position.set(1.5,4.45,1.5);
+    const bomb=game.Shattercasks.registerHangingBurden({id:'throw-'+kind,mapId:currentArea,scene:activeScene,group,data:asset,kind,hanging:false,fuseSeconds:10,fallGroundY:()=>4.45,onImpact:(record,cause)=>{impacts.push({cause,y:record.group.position.y});return false;}});
+    const fuseStart=bomb.spawnedAtMs;
+    assert(game.Shattercasks.pickUp(bomb));
+    assert(game.Shattercasks.startShatterAim());
+    assert.equal(game.Shattercasks.debugSnapshot().throwPreview.radius,4.4,'preview uses the actual Witch-bomb blast radius');
+    assert.equal(game.Shattercasks.debugSnapshot().throwAim.target.y,4.45,'preview aims at the sphere center above the raised floor');
+    assert(game.Shattercasks.releaseShatterAim());
+    let flew=false;for(let i=0;i<20;i++){game.Shattercasks.tick(.1);flew ||= !!game.Shattercasks.debugSnapshot().throwFlight;}
+    assert(flew,'all three traditions use the native ballistic throw');
+    assert.deepEqual(impacts,[{cause:'throw-ground-impact',y:4.45}],'landing resolves once at the actual story elevation');
+    assert.equal(bomb.flying,false);assert.equal(bomb.exploded,false);assert.equal(bomb.spawnedAtMs,fuseStart);
+    assert.equal(bomb.col,Math.floor(bomb.group.position.x),'landed bomb is interactable on its new column');
+    assert.equal(bomb.row,Math.floor(bomb.group.position.z),'landed bomb is interactable on its new row');
+    assert.notEqual(bomb.col,1,'test flight actually left its original tile');
+    game.Shattercasks.discardBurden(bomb);
+  }
+  // A door/wall appearing after release must stop the arc at contact and let the intact bomb fall, not teleport.
+  for(const burden of game.Shattercasks.activeBurdenRecords())game.Shattercasks.discardBurden(burden); // Isolate this physical collision from earlier arena targets.
+  const coverGroup=authoredGroup(),coverImpacts=[]; // Record only the real shared falling-burden contact.
+  coverGroup.position.set(1.5,4.45,1.5);
+  const coverBomb=game.Shattercasks.registerHangingBurden({id:'throw-live-cover',mapId:currentArea,scene:activeScene,group:coverGroup,data:asset,kind:'hronalWitchBomb',hanging:false,fuseSeconds:10,fallGroundY:()=>4.45,onImpact:(record,cause)=>{coverImpacts.push({cause,y:record.group.position.y});return false;}});
+  assert(game.Shattercasks.pickUp(coverBomb));assert(game.Shattercasks.startShatterAim());assert(game.Shattercasks.releaseShatterAim());
+  for(let i=0;i<10&&!game.Shattercasks.debugSnapshot().throwFlight;i++)game.Shattercasks.tick(.1);
+  const launched=game.Shattercasks.debugSnapshot().throwFlight;
+  assert(launched,'test wall closes only after launch');
+  const coverX=launched.origin.x+(launched.target.x-launched.origin.x)*.75;
+  deps.canOccupyAt=x=>x/64<coverX;
+  for(let i=0;i<30;i++)game.Shattercasks.tick(.1);
+  delete deps.canOccupyAt;
+  assert.equal(coverBomb.flying,false);assert.equal(coverBomb.exploded,false);
+  assert(coverBomb.group.position.x<coverX,'live cover keeps the bomb on the near side');
+  assert.deepEqual(coverImpacts,[{cause:'throw-cover-ground-impact',y:4.45}],'cover hit falls to the proper story and lands once');
+  assert.equal(coverBomb.col,Math.floor(coverBomb.group.position.x));
+  game.Shattercasks.discardBurden(coverBomb);
   for(let r=1;r<8;r++)for(let c=1;c<8;c++)tiles[r][c]={type:'rock'};
   await assert.rejects(game.Shattercasks.spawnRandomInDevArena(),/No unoccupied walkable tile/);
   assert.equal(modelBuilds,5,'no art created for rejected requests');

@@ -19,6 +19,7 @@ const windowObject={
   DenNestSystem:{createExteriorNestFurniture:()=>({userData:{},parent:{remove(){}}})},
   PerchSupport:{point:()=>({}),attach:()=>true},
 };
+vm.runInNewContext(fs.readFileSync('docs/js/flying-animal-flight.js','utf8'),{window:windowObject,console});
 vm.runInNewContext(fs.readFileSync('docs/js/pingdort-flocks.js','utf8'),
   {window:windowObject,console},{filename:'pingdort-flocks.js'});
 windowObject.PingdortFlocks.init({
