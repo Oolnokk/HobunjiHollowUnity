@@ -190,12 +190,23 @@
     return entry.entrances[id];
   }
 
+  function storyVaultDiggableTile(tile) {
+    const types = deps.TileType; // Match the grass/weeds substrate used by buried named tombs.
+    return !!tile && !tile.water && !tile.incline && !tile.skipFloor && !tile.mapBoundary
+      && (tile.type === types.GRASS || (types.WEEDS != null && tile.type === types.WEEDS));
+  }
+
   function storyVaultSite(zoneId = STORY_VAULT_ZONE) {
     const guild = window.DelversGuild;
     if (zoneId !== STORY_VAULT_ZONE || !['search','report'].includes(guild?.vaultPhase?.()) || !guild?.hasTalisman?.()) return null;
     const saved = guild.vaultSite?.();
-    if (saved?.zoneId === zoneId && Number(saved.cycle) === cycle() && Number.isInteger(saved.col) && Number.isInteger(saved.row)) return saved;
     const zi = deps?._zoneScenes?.get?.(zoneId); // Choose only after the genuine generated Western Slope grid is available.
+    const currentSaved = saved?.zoneId === zoneId && Number(saved.cycle) === cycle() && Number.isInteger(saved.col) && Number.isInteger(saved.row); // Validate existing saves only when terrain is available.
+    if (currentSaved) {
+      if (!zi?.grid) return saved;
+      const savedTile = zi.grid[saved.row]?.[saved.col]; // Keep a freshly dug trench until the normal post-dig callback reveals the vault.
+      if (storyVaultDiggableTile(savedTile) || (savedTile && savedTile.type === deps.TileType.TRENCH)) return saved;
+    }
     if (!zi?.grid) return null;
     const rng = rngFor('story-vault-position'); // Deterministic for a world/Tothal cycle without consuming normal treasure streams.
     const layout = deps?._zoneLayouts?.get?.(zoneId);
@@ -205,14 +216,16 @@
     const previous = saved?.zoneId === zoneId ? saved : null; // A revealed hole remains revealed if the terrain moves on a Shift.
     const namedBurrows=Object.values(progressStore().authored).filter(record=>record?.zoneId===zoneId&&record?.cycle===cycle()
       &&!record.completed&&record.buried); // Read metadata once rather than parsing it on every candidate tile.
+    const treasure = deps?._zoneTreasurePersist?.get?.(zoneId)?.placements || []; // Cache occupied positions once per placement or repair.
+    const openHoles = Object.values(state().holes || {}).filter(hole => hole.zoneId === zoneId && hole.state === 'open'); // Avoid existing open entrances.
     let picks = deps?.findZoneFlatEmptyTiles?.(zoneId, 48, rng, avoid) || [];
     const viableFrom = candidates => candidates.filter(({col,row}) => {
       if (!Number.isInteger(col) || !Number.isInteger(row) || col < 8 || row < 8 || col >= zi.cols - 8 || row >= zi.rows - 8) return false;
       const tile = zi.grid[row]?.[col];
-      if (!tile || tile.water || tile.incline || tile.type === deps.TileType?.TRENCH || tile.type === deps.TileType?.RAMP || tile.type === deps.TileType?.ROCK) return false;
+      if (!storyVaultDiggableTile(tile)) return false;
       if (avoid.some(point => Math.hypot(point.col - col, point.row - row) < 6)) return false;
-      if ((deps?._zoneTreasurePersist?.get?.(zoneId)?.placements || []).some(p => p.col === col && p.row === row)) return false;
-      if (Object.values(state().holes || {}).some(hole => hole.zoneId === zoneId && hole.state === 'open' && hole.col === col && hole.row === row)) return false;
+      if (treasure.some(p => p.col === col && p.row === row)) return false;
+      if (openHoles.some(hole => hole.col === col && hole.row === row)) return false;
       if(namedBurrows.some(record=>record.col===col&&record.row===row))return false; // Story and named Lich burrows must never share a buried entrance tile.
       return true;
     });
@@ -225,6 +238,7 @@
     if (!selected) { debug.storyVaultError = 'No safe Western Slope dig tile was selected'; return null; }
     const site = { zoneId, col:selected.col, row:selected.row, cycle:cycle(), revealed:previous?.revealed === true };
     if (!guild.saveVaultSite?.(site)) { debug.storyVaultError = 'World-scoped vault position save failed'; return null; }
+    if (currentSaved) debug.storyVaultRepair = { from:{col:saved.col,row:saved.row}, to:{col:site.col,row:site.row}, cycle:site.cycle }; // Visible in the existing mobile diagnostic.
     if (site.revealed) {
       const tile = zi.grid[site.row]?.[site.col]; // A previously unearthed vault stays a visible open shaft after the burrow relocates with Tothal.
       if (tile && tile.type !== deps.TileType?.TRENCH) {
@@ -1214,7 +1228,7 @@
       holes:state().holes, bossSites:state().bossSites||{},
       authored:progressStore().authored, // In-game debug snapshot shows original seeds, completion and current buried coordinates.
       progress:activeRuinProgress()?{seed:activeRuinProgress().seed,checkpoint:activeRuinProgress().travel?.activeCheckpoint}:null, // Mobile-readable evidence of the three unique key-guardian graves.
-      storyVault: { phase:window.DelversGuild?.vaultPhase?.(), site:window.DelversGuild?.vaultSite?.(), error:debug.storyVaultError || null },
+      storyVault: { phase:window.DelversGuild?.vaultPhase?.(), site:window.DelversGuild?.vaultSite?.(), error:debug.storyVaultError || null, repair:debug.storyVaultRepair || null },
       mapMarkers:[...(deps?._zoneLayouts?.values?.() || [])].reduce((sum, layout) => sum + (layout?.localeInstances || []).filter(instance => instance?.[MARKER_FLAG]).length, 0),
     }),
     debugStrikeAll(zoneId) {
