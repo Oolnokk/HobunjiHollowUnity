@@ -36,6 +36,7 @@
   let lastPlayerY = null;
   let lastPostAt = performance.now();
   let consumeLockUntil = 0;
+  let quickPotionActive = false; // Guards the visual-only potion session until recovery or interruption.
   let bottleSwigs = {}; // Persisted by game.js; stores { remaining, total, stars } for each stack's currently open bottle.
   let npcAlcoholState = {}; // Persisted by game.js; stores NPC sobriety and no-teleport blackout deadlines.
   let virtualDrink = null; // Optional temporary held drink with no inventory entry (the Gorkunash keg cup); see registerVirtualDrink.
@@ -692,6 +693,38 @@
   // Revalidates the held item/key fresh rather than trusting whatever was
   // true back when the press began — the player could have switched stacks,
   // spent the last one elsewhere, or lost the selection entirely mid-hold.
+  function commitDrinkByKey(key) {
+    const result = window.AlchemySystem?.drinkPotion?.(key);
+    if (!result) return null;
+    itemDeps.showToast?.(result.message, result.ok !== false);
+    itemDeps.refreshItemScroll?.();
+    itemDeps.buildInventoryGrid?.();
+    itemDeps.refreshActionBar?.();
+    itemDeps.saveMemberWorldData?.();
+    return result;
+  }
+
+  function queueQuickPotion(key, onFinish) {
+    if (quickPotionActive || performance.now() < consumeLockUntil || window.HeldItemActionInput?.isActive?.()
+        || !(itemDeps?.inventory?.[key] > 0)) return false;
+    const A = window.AlchemySystem;
+    const payload = A?.POTION_ITEMS?.[key] || A?.parseBrewedItemKey?.(key);
+    if (A?.RECIPE_DEFS?.[payload?.recipeId]?.useMode !== 'drink') return false;
+    let result = null;
+    let committed = false; // Ensures only one inventory mutation per animation, even on a repeated callback.
+    quickPotionActive = true;
+    const queued = itemDeps.queueQuickHeldDrinkAnimation?.(key, () => {
+      if (!quickPotionActive || committed) return;
+      committed = true;
+      result = commitDrinkByKey(key);
+    }, reason => {
+      quickPotionActive = false;
+      onFinish?.({ reason, ok: !!result?.ok });
+    });
+    if (!queued) quickPotionActive = false;
+    return !!queued;
+  }
+
   function commitHeldConsumable(expectedKey) {
     const held = getHeldConsumable();
     if (!held || held.key !== expectedKey || (held.kind !== 'drink' && held.kind !== 'food')) {
@@ -710,14 +743,7 @@
         itemDeps?.saveMemberWorldData?.();
         return result;
       }
-      const result = window.AlchemySystem?.drinkPotion?.(key);
-      if (!result) return null;
-      itemDeps.showToast?.(result.message, result.ok !== false);
-      itemDeps.refreshItemScroll?.();
-      itemDeps.buildInventoryGrid?.();
-      itemDeps.refreshActionBar?.();
-      itemDeps.saveMemberWorldData?.();
-      return result;
+      return commitDrinkByKey(key);
     }
 
     inventory[key]--;
@@ -778,7 +804,7 @@
   // held-item-action-input.js), committing once at its strike frame via
   // commitHeldConsumable above.
   function beginHeldItemAction() {
-    if (performance.now() < consumeLockUntil) return false;
+    if (quickPotionActive || performance.now() < consumeLockUntil) return false;
     const held = getHeldConsumable();
     if (!held) return false;
 
@@ -810,7 +836,7 @@
   // beginHeldItemAction's hold controller path first, so this can't
   // double-consume or leave an item stuck mid-hold with nothing to release it.
   function consumeHeldItemImmediate() {
-    if (performance.now() < consumeLockUntil) return false;
+    if (quickPotionActive || performance.now() < consumeLockUntil) return false;
     const held = getHeldConsumable();
     if (!held) return false;
     const immediate = commitImmediateIfReagentOrRecipe(held);
@@ -863,6 +889,8 @@
   window.HobunjiDrunkGameplayBridge = {
     beginHeldItemAction,
     consumeHeldItemImmediate,
+    queueQuickPotion,
+    isQuickPotionActive: () => quickPotionActive,
     consumeBottleSwig,
     getHeldItemAction,
     getBottleSwigStatus,
@@ -898,6 +926,7 @@
         hasMountDeps: !!mountDeps,
         hasItemDeps: !!itemDeps,
         heldItemAction: heldItemActionDebug(),
+        quickPotionActive,
         playerAttached: !!composer?.playerAttached,
         bodyChannels: composer?.channels || [],
         bottleSwigs: serializeBottleSwigs(),
