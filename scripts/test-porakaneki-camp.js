@@ -299,6 +299,7 @@ const contextWindow = {
 contextWindow.window = contextWindow;
 let fakeNowMs = 1000;
 const context = vm.createContext({ window: contextWindow, fetch: contextWindow.fetch, console, Date, Math, Set, Map, Promise, performance: { now: () => fakeNowMs } });
+contextWindow.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInContext(runtimeSource, context, { filename: 'porakaneki-camps-runtime.js' });
 
 const randomValues = [0.91, 0.91, 0.12, 0.4, 0.6, 0.2, 0.8, 0.3, 0.7, 0.1];
