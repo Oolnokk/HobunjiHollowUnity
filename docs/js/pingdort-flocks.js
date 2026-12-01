@@ -62,7 +62,8 @@
     return result; // Medium/large predators frighten the flock; nonpredatory medium/large animals do not.
   }
   function flight(actor,state,to,phase,speed=6.5){
-    const from={...tilePos(actor),y:Number.isFinite(actor.branchSurfaceY)&&actor.onBranch?actor.branchSurfaceY:state.home.y};
+    const at=tilePos(actor); // Grounded wild birds recover from their actual landing tile, not the distant nest height.
+    const from={...at,y:Number.isFinite(actor.branchSurfaceY)&&actor.onBranch?actor.branchSurfaceY:state.phase==='recover'?groundAt(at.x,at.z):state.home.y};
     const leg=window.FlyingAnimalFlight?.start(actor,state.id+':flight:'+state.serial++,
       {x:from.x*unit(),y:from.z*unit(),worldY:from.y},
       {x:to.x*unit(),y:to.z*unit(),worldY:to.y},
@@ -411,12 +412,19 @@
       }
       if(state.leg){
         const done=advance(a,state,dt,state.phase==='dive'?state.target:null);
-        if(!done)continue;
+        if(!done){
+          if(!state.leg){state.phase='recover';a.pingdortDivePitchRad=0;} // A lost support cannot leave the flock permanently in an empty dive phase.
+          continue;
+        }
         if(state.phase==='dive'||state.phase==='flee'){
           flight(a,state,state.home,'return',7);continue;
         }
         state.phase='rest';state.cooldown=2.5+hash(state.id+debug.dives)%4;
         a.pingdortFlightPose='perched';a.pingdortDivePitchRad=0;
+        continue;
+      }
+      if(state.phase==='recover'){
+        if(!a.prone&&!a._knockbackLedgeFall&&!a._knockbackLedgeAir&&!(a.knockbackT>0))flight(a,state,state.home,'return',7);
         continue;
       }
       if(state.phase!=='rest')continue;
