@@ -32,7 +32,7 @@ const window = {
   ResourceRings: null,
 };
 const context = vm.createContext({ window, performance: { now: () => 0 }, Math });
-for (const name of ['tile-pathfinding', 'ground-obstacle-avoidance', 'mount-system']) {
+for (const name of ['tile-pathfinding', 'ground-obstacle-avoidance', 'mount-system', 'mounted-camera-follow']) {
   vm.runInContext(read('docs/js/' + name + '.js'), context, { filename: name + '.js' });
 }
 const deps = {
@@ -129,6 +129,44 @@ assert(mount.x > stoppedX, 'directional command restarts travel');
 assert.notEqual(window.GroundObstacleAvoidance.debugSnapshot().mounted.status, 'idle', 'directional command restores obstacle avoidance');
 input.x = 0;
 window.Mounts.updateMountedMovement(1/60);
+
+// Shoulder reins steer the INTENDED heading; an automatic detour around the rock only deflects the body, so neither the
+// intent nor the camera view swings, and the body returns to the intent once clear.
+{
+  let azimuthOffsetDeg = 0;
+  const wrap = d => { let r = d % 360; if (r > 180) r -= 360; if (r <= -180) r += 360; return r; };
+  window.MountedCameraFollow.init({
+    isGameplayCamera: () => true, getAzimuthOffsetDeg: () => azimuthOffsetDeg, setAzimuthOffsetDeg: d => { azimuthOffsetDeg = d; },
+    wrapAzimuthDeg: wrap, angleDiff: deps.angleDiff, invalidatePerspective() {},
+  });
+  deps.isShoulderSurfMode = () => true;
+  window.GroundObstacleAvoidance.reset('mounted');
+  player.x = mount.x = 3.5 * TILE; player.y = mount.y = 6.5 * TILE;
+  input.x = 0; input.y = -1; // Forward only: no turning rein, so the intent is whatever the ride already had (east, toward the rock).
+  window.Mounts.updateMountedMovement(1 / 60); window.MountedCameraFollow.sync(1 / 60);
+  const intent0 = window.Mounts.intendedHeading;
+  assert(Math.abs(deps.angleDiff(intent0, 0)) < 0.3, 'the ride is heading toward the rock');
+  const az0 = azimuthOffsetDeg;
+  let maxDeflection = 0;
+  for (let frame = 0; frame < 240 && mount.x < 9 * TILE; frame++) {
+    window.Mounts.updateMountedMovement(1 / 60); window.MountedCameraFollow.sync(1 / 60);
+    maxDeflection = Math.max(maxDeflection, Math.abs(deps.angleDiff(window.Mounts.heading, intent0)));
+    assert(Math.abs(deps.angleDiff(window.Mounts.intendedHeading, intent0)) < 1e-12, 'a detour never changes the intended heading');
+    assert.equal(azimuthOffsetDeg, az0, 'a detour never swings the camera view');
+  }
+  assert(maxDeflection > 0.2, 'the body really did deflect around the rock (' + maxDeflection.toFixed(2) + ' rad)');
+  assert(mount.x > 8 * TILE, 'and got past it');
+  for (let frame = 0; frame < 120; frame++) window.Mounts.updateMountedMovement(1 / 60);
+  assert(Math.abs(deps.angleDiff(window.Mounts.heading, intent0)) < 0.05, 'the body returns to the intent once clear');
+  // Now a right rein: the intent turns and the view follows it.
+  input.x = 1; input.y = 0;
+  for (let frame = 0; frame < 20; frame++) { window.Mounts.updateMountedMovement(1 / 60); window.MountedCameraFollow.sync(1 / 60); }
+  assert(deps.angleDiff(window.Mounts.intendedHeading, intent0) > 0.3, 'a right rein turns the intent');
+  assert(Math.abs(azimuthOffsetDeg - az0) > 5, 'and the camera follows that turn');
+  input.x = 0; input.y = 0;
+  deps.isShoulderSurfMode = () => false;
+  window.GroundObstacleAvoidance.reset('mounted');
+}
 
 // Reuse the same live mounted-state fixture for a real town bridge vertical
 // integration pass (rather than checking a string/regular expression only).
