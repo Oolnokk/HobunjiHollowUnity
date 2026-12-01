@@ -61,7 +61,51 @@ assert.match(author, /animationAuthor\.mode === 'rig' \? window\.HobunjiRigPrevi
 assert.match(author, /id="maaShoulderPetScale"/, 'character shoulder-perch inspector needs a visible multiplier');
 assert.match(author, /shoulder\.scale\.setScalar\(multiplier\)/, 'X/Y/Z must scale uniformly');
 assert.match(author, /multiplier < 0\.05 \|\| multiplier > 4/, 'bad scale inputs must be rejected');
-assert.match(author, /profile\.anchors\[name\] = normalizeTransformSnapshot\(transformSnapshot\(actor\.rigAnchors\[name\]\), 1\)/, 'authored scale must persist through export');
+// Exercise the real save handler and base rig serializer, rather than pinning the
+// exact assignment expression. The edit must be captured before any default getter.
+const editStart = author.indexOf('handleAnimationTransformChanged = function(source, changedTarget = animationAuthor.editTarget) {');
+const editEnd = author.indexOf('\nsyncAnimationTransformFields = function()', editStart);
+const serializeStart = author.indexOf('function serializeAttachmentRigLibrary() {');
+const serializeEnd = author.indexOf('\nconst COMPATIBLE_ATTACHMENT_RIG_SCHEMAS', serializeStart);
+assert.ok(editStart >= 0 && editEnd > editStart && serializeStart >= 0 && serializeEnd > serializeStart);
+for (const [type, name, key] of [['npc', 'shoulderPerch', 'mao-ao::male'], ['creature', 'shoulderGrip', 'grehlr']]) {
+  const edited = { position: { x: .06, y: -.258, z: .091 }, rotationDeg: { x: 0, y: -61, z: 0 }, scale: { x: .65, y: .65, z: .65 } }; // Authored numeric/gizmo result.
+  const actor = { source: { type, kind: key }, rigAnchors: { [name]: edited } };
+  const previous = { position: { x: .01, y: -.258, z: .091 }, rotationDeg: { x: 0, y: -61, z: 0 }, scale: { x: 1, y: 1, z: 1 } };
+  const profile = { anchors: { [name]: previous }, shoulderGripRule: { authoredDefaultVersion: 7 } };
+  const profiles = { characters: {}, creatures: {} };
+  const family = type === 'npc' ? 'characters' : 'creatures';
+  profiles[family][key] = profile;
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const scope = {
+    animationAuthor: { mode: 'rig', editTarget: 'rigAnchor', attachmentRigProfiles: profiles, actors: [actor], attachmentRigSchema: 'hobunji.attachment-rig-profiles.v10' },
+    selectedAnimationActor: () => actor,
+    selectedRigAnchorName: () => name,
+    characterRigProfileKey: () => key,
+    transformSnapshot: clone,
+    normalizeTransformSnapshot: clone,
+    structuredCloneSafe: clone,
+    attachmentRigProfileForActor: () => {
+      assert.equal(type, 'npc', 'existing creature edits must bypass legacy default getters');
+      return profile;
+    },
+    ATTACHMENT_DEFAULT_RULE_VERSION: 5,
+    APPROVED_RIG_DEFAULT_VERSION_V1524: 6,
+    updateActorAttachmentAlignment() {},
+    syncAnimationTransformFields() {},
+    scheduleAnimationProjectSave() {},
+    setAnimationRecentChange() {},
+  };
+  const exported = vm.runInNewContext('let handleAnimationTransformChanged;\n' + author.slice(editStart, editEnd) + '\n' +
+    author.slice(serializeStart, serializeEnd) + '\nhandleAnimationTransformChanged("test edit", "rigAnchor");\nserializeAttachmentRigLibrary();', scope);
+  assert.deepEqual(clone(exported.profiles[family][key].anchors[name]), edited, type + ' complete XYZ/rotation/scale survives export');
+  assert.notStrictEqual(profile.anchors[name], edited, 'saved transform must be a separate snapshot');
+  if (type === 'creature') {
+    assert.equal(profile.shoulderGripRule.authoredFixed, true);
+    assert.equal(profile.shoulderGripRule.recalculateOnPreview, false);
+    assert.equal(profile.shoulderGripRule.authoredDefaultVersion, 7, 'newer authored rules must never be downgraded');
+  }
+}
 assert.match(author, /const authoredScale = target\.characters\[key\]\?\.anchors\?\.shoulderPerch\?\.scale/, 'rig autosave migrations must preserve custom grip multipliers');
 assert.match(author, /CREATURE_DEFAULTS\[baseKind\]/, 'alpha animal previews must inherit the source species color instead of gray');
 
