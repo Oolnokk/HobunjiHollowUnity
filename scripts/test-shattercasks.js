@@ -780,6 +780,24 @@ async function arenaScenario() {
     assert.notEqual(bomb.col,1,'test flight actually left its original tile');
     game.Shattercasks.discardBurden(bomb);
   }
+  // A door/wall appearing after release must stop the arc at contact and let the intact bomb fall, not teleport.
+  for(const burden of game.Shattercasks.activeBurdenRecords())game.Shattercasks.discardBurden(burden); // Isolate this physical collision from earlier arena targets.
+  const coverGroup=authoredGroup(),coverImpacts=[]; // Record only the real shared falling-burden contact.
+  coverGroup.position.set(1.5,4.45,1.5);
+  const coverBomb=game.Shattercasks.registerHangingBurden({id:'throw-live-cover',mapId:currentArea,scene:activeScene,group:coverGroup,data:asset,kind:'hronalWitchBomb',hanging:false,fuseSeconds:10,fallGroundY:()=>4.45,onImpact:(record,cause)=>{coverImpacts.push({cause,y:record.group.position.y});return false;}});
+  assert(game.Shattercasks.pickUp(coverBomb));assert(game.Shattercasks.startShatterAim());assert(game.Shattercasks.releaseShatterAim());
+  for(let i=0;i<10&&!game.Shattercasks.debugSnapshot().throwFlight;i++)game.Shattercasks.tick(.1);
+  const launched=game.Shattercasks.debugSnapshot().throwFlight;
+  assert(launched,'test wall closes only after launch');
+  const coverX=launched.origin.x+(launched.target.x-launched.origin.x)*.75;
+  deps.canOccupyAt=x=>x/64<coverX;
+  for(let i=0;i<30;i++)game.Shattercasks.tick(.1);
+  delete deps.canOccupyAt;
+  assert.equal(coverBomb.flying,false);assert.equal(coverBomb.exploded,false);
+  assert(coverBomb.group.position.x<coverX,'live cover keeps the bomb on the near side');
+  assert.deepEqual(coverImpacts,[{cause:'throw-cover-ground-impact',y:4.45}],'cover hit falls to the proper story and lands once');
+  assert.equal(coverBomb.col,Math.floor(coverBomb.group.position.x));
+  game.Shattercasks.discardBurden(coverBomb);
   for(let r=1;r<8;r++)for(let c=1;c<8;c++)tiles[r][c]={type:'rock'};
   await assert.rejects(game.Shattercasks.spawnRandomInDevArena(),/No unoccupied walkable tile/);
   assert.equal(modelBuilds,5,'no art created for rejected requests');
