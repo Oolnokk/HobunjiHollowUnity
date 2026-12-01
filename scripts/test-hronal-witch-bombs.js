@@ -321,6 +321,16 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
   'a solid elevated ruin platform catches a falling bomb even above a void base-grid tile');
  assert.deepEqual(positionedSfx.at(-1),{x:5,z:6,mapId:testArea,y:4,reverse:false,pitch:Math.pow(2,-9/12)},
   'the 3D impact comes from the shaft platform height rather than from the pit below');
+ runtimeWindow.HronalWitchBombs.tick(.016);
+ assert.equal(elevated.exploded,false,'settled elevated bombs survive the subsequent fuse tick above base-grid void');
+ for(const variant of ['hronal','tothal','kanthic']){
+  const thrown=await runtimeWindow.HronalWitchBombs.spawn({variant,mapId:testArea,scene,x:5,y:4.45,z:6,fuseSeconds:120});
+  const spawnTime=thrown.spawnedAtMs,sounds=playedSfx.length; // A successful throw lands without resetting its live fuse.
+  assert.equal(thrown.onImpact(thrown,'throw-ground-impact'),false);
+  assert.equal(playedSfx.length,sounds+1,'every thrown tradition has exactly one landing thud');
+  assert.equal(thrown.spawnedAtMs,spawnTime);
+  assert.equal(thrown.fallGroundY({x:5,y:5,z:6,mapId:testArea}),4.45);
+ }
  supportAt=null;
  const fallingIntoVoid=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:4.45,z:6,fuseSeconds:120});
  const beforeVoid=playedSfx.length;
