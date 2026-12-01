@@ -25306,14 +25306,27 @@
         _heldDrinkIdleStart.active = false; // Aborted holds must not reuse a previous item's grip.
       }
 
-      // Queue until the next game frame so controller selection can release its action lock.
+      function quickHeldDrinkInterrupted() {
+        // Movement remains free, but incompatible poses and transition owners cannot share the hands.
+        return menuOpen || dialogueOpen || paused || document.hidden || sceneTransDir !== 0
+          || cutscenePreviewActive || player.prone || player.dodging || player.climbing || player.onRope || player._onRope
+          || player.health <= 0 || window.PlayerDowned?.isDowned?.() || window.Combat?.isStaggered?.(player)
+          || window.MusicMinigame?.state?.active || window.Fishing?.state?.active
+          || window.Shattercasks?.heldHandTarget?.() || window.AlchemyFlasks?.aiming;
+      }
+
+      // Claim actions immediately; defer only presentation until the selector relinquishes its lock.
       function queueQuickHeldDrinkAnimation(itemKey, applyAtStrike, onFinish) {
         if (_quickHeldDrink || _heldDrinkPhase || _heldThrowAimT || window.HeldItemActionInput?.isActive?.()
-            || !window.HeldActionAnimations?.drink || !(inventory[itemKey] > 0)) return false;
+            || quickHeldDrinkInterrupted() || !window.HeldActionAnimations?.drink || !(inventory[itemKey] > 0)) return false;
         const item = getInventoryStackItems().find(entry => entry.key === itemKey);
         if (!item) return false;
+        const lock = window.CharacterActionLocks?.acquire?.({ owner: 'quick-potion-drink',
+          participants: [{ id: PLAYER_ACTION_LOCK_ID, channels: ['actions'] }],
+          reason: 'Quick potion drink' }); // Blocks weapon presses even before the next gameplay frame.
+        if (!lock) return false;
         _quickHeldDrink = { item, applyAtStrike, onFinish, area: currentArea, mode: heldMode,
-          tool: activeTool, itemIndex: activeItemIndex, lock: null, started: false };
+          tool: activeTool, itemIndex: activeItemIndex, lock, started: false };
         return true;
       }
 
@@ -25331,10 +25344,9 @@
         const session = _quickHeldDrink;
         if (!session) return false;
         const locks = window.CharacterActionLocks;
-        if (menuOpen || dialogueOpen || paused || document.hidden || currentArea !== session.area
+        if (quickHeldDrinkInterrupted() || currentArea !== session.area
             || heldMode !== session.mode || activeTool !== session.tool
-            || (heldMode === 'item' && !_heldDrinkApplied && activeItemIndex !== session.itemIndex)
-            || window.MusicMinigame?.state?.instrumentKey
+            || (heldMode === 'item' && (!session.started || !_heldDrinkApplied) && activeItemIndex !== session.itemIndex)
             || locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
             || locks?.isLockedIgnoringOwner?.(PLAYER_ACTION_LOCK_ID, 'actions', 'quick-potion-drink')) {
           finishQuickHeldDrink('interrupted');
@@ -25342,21 +25354,18 @@
         }
         try {
           if (!session.started) {
-            if (!(inventory[session.item.key] > 0) || !locks?.acquire) {
+            if (!(inventory[session.item.key] > 0) || _heldDrinkPhase || window.HeldItemActionInput?.isActive?.()) {
               finishQuickHeldDrink('unavailable');
               return false;
             }
-            session.lock = locks.acquire({ owner: 'quick-potion-drink',
-              participants: [{ id: PLAYER_ACTION_LOCK_ID, channels: ['actions'] }],
-              reason: 'Quick potion drink' });
-            if (!session.lock) {
-              finishQuickHeldDrink('unavailable');
-              return false;
-            }
-            window.Combat?.input?.cancelPress?.(1);
-            window.Combat?.input?.cancelPress?.(2);
-            window.Combat?.cancelAllStaged?.();
+            window.Combat?.input?.abortAllPresses?.();
+            window.Combat?.cancelStagedForAttacker?.(player);
+            window.RangedWeapons?.cancelPlayerHold?.();
             window.RangedWeapons?.cancelPlayerAction?.();
+            cancelChargeAction('quick potion');
+            heldChargeInputId = null;
+            actionHeldDown = false;
+            cancelWeaponSwingHold();
             cancelPlayerToolAnimationForInteraction();
             toolHolder.visible = false;
             updateHeldItemHolder(0, session.item);
@@ -29735,6 +29744,7 @@
       // HobunjiDrunkGameplayBridge (food/drink) and makeProcessingFurniture
       // (processor insertion) respectively.
       function beginHeldItemActionDescriptor(action) {
+        if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
         if (action === 'consume_held_item' || action.startsWith('obj_process_')) interruptBandagingForAction(action); // Free both hands before a food/drink/processor hold starts.
         if (action === 'consume_held_item') return !!window.HobunjiDrunkGameplayBridge?.beginHeldItemAction?.();
         if (action.startsWith('obj_process_')) return beginHeldProcessorInsertion(action);
@@ -29765,6 +29775,7 @@
         return (action && buttons.find(b => b.action === action)) || buttons[slotIndex - 1] || null;
       }
       function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
+        if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         const btn = actionButtonForPhysicalSlot(slotIndex);
         if (!btn || btn.allowed === false || btn.navigationAction) return; // Only the router executes navigation.
         activeAction = btn.action;
@@ -29782,6 +29793,7 @@
         useActiveAction();
       }
       function runInteractAction() {
+        if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         // Interact is reserved for world targets such as doors, NPCs, and
         // furniture. Tool swings and every held-item action use action slots.
         // Desktop E taps arrive here directly (not via runInputAction), so
@@ -29844,6 +29856,7 @@
         },
       });
       function dispatchWorldInputClaim(actionId, phase = 'press', source = 'gameplay') {
+        if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
         if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton());
         const consumed=window.GameplayInputRouter?.route?.(actionId,phase,{source}); // One shared input router arbitrates world claims for keyboard, mouse, touch and controller.
         if(consumed&&actionId==='action1')actionHeldDown=false;
@@ -29876,6 +29889,8 @@
           && computeActionButtons().some(button => button.action === 'potion_select' && button.allowed);
       }
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
+        if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()
+            && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
         if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton()); // Reserve before potion/jug selection.
         if (window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
