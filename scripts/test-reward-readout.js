@@ -141,6 +141,40 @@ advance(1);
 assert.equal(snapshot().visible.length, 0);
 assert.equal(body.children[0].hidden, true, 'empty HUD never covers the gameplay view');
 
+// The discovery feed must not consume an item row or require any item gains.
+hud.enqueueDiscovery('Great Fey');
+hud.enqueueDiscovery('Great Fey');
+hud.enqueueDiscovery('Burning Health');
+for (let i = 0; i < 5; i++) hud.enqueue('loot', '+1 item ' + i);
+assert.equal(snapshot().visible.length, 5);
+assert.equal(snapshot().discovery.text, 'Great Fey');
+assert.equal(snapshot().discoveriesWaiting, 1);
+assert.equal(body.children[0].children[2].children.length, 1, 'only one discovery row beneath Found');
+assert.match(body.children[0].children[2].children[0].textContent, /Compendium updated: Great Fey/);
+advance(9000);
+assert.equal(snapshot().visible.length, 0);
+assert.equal(snapshot().discovery.text, 'Burning Health');
+assert.equal(body.children[0].hidden, false, 'discovery remains visible when Found is empty');
+assert.equal(body.children[0].children[0].style.display, 'none');
+document.hidden = true;
+listeners.get('visibilitychange')();
+advance(20000);
+document.hidden = false;
+listeners.get('visibilitychange')();
+advance(8999);
+assert.equal(snapshot().discovery.text, 'Burning Health', 'background time is excluded');
+advance(1);
+assert.equal(snapshot().discovery, null);
+assert.equal(body.children[0].hidden, true);
+hud.enqueue('loot', '+1 leaf');
+hud.enqueueDiscovery('Northern Cliffs');
+hud.enqueueDiscovery('Tothal');
+hud.clearDiscoveries();
+assert.equal(snapshot().discoveriesWaiting, 0);
+assert.equal(snapshot().discovery, null);
+assert.equal(snapshot().visible.length, 1, 'clearing discoveries does not clear Found');
+hud.clear();
+
 execute('docs/js/world-popup-text.js');
 const world = window.WorldPopupText; // Real five-row world list being integrated with the readout.
 world.init({ THREE, playerRoot, camera: { matrixWorld: {}, quaternion: {} }, getActiveScene: () => scene });
