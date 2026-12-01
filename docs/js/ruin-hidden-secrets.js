@@ -370,17 +370,28 @@
       }
       rec.broodBlock=rec.broodBlocks[0].block; // Retain the original mobile diagnostic field for older probes.
       rec.broodBlockRegistered=rec.broodBlocks[0].registered;
-      const resetReach=1; // Reach from the pedestal's ground-level faces, including the narrow space behind either stone.
-      const canResetStones=()=>{
-        if(rec.disposed||!root.DevRandomRuin?.resetBroodPushBlocks||!rec.broodBlocks.every(b=>b.registered))return false;
-        if(root.GridTileAccessors?.getCurrentArea?.()&&root.GridTileAccessors.getCurrentArea()!==area)return false;
-        const p=getPlayerPosition?.(),y=getPlayerY?.();
-        if(!p||!Number.isFinite(y)||Math.abs(y-floor)>.18)return false;
-        if(Math.hypot(Math.max(shelfBounds.minX-p.x,0,p.x-shelfBounds.maxX),Math.max(shelfBounds.minZ-p.z,0,p.z-shelfBounds.maxZ))>resetReach)return false;
-        return rec.broodBlocks.some(b=>Math.abs(b.block.position.x-b.homeX)>.001||Math.abs(b.block.position.z-b.homeZ)>.001);
+      const resetReach=1; // Local recovery remains reachable even when the trapped player's camera is inside a stone.
+      const displaced=b=>Math.abs(b.block.position.x-b.homeX)>.001||Math.abs(b.block.position.z-b.homeZ)>.001;
+      const resetDistance=()=>{
+        const p=getPlayerPosition?.(),y=getPlayerY?.(),actor=root.Combat?.deps?.player;
+        if(rec.disposed||!p||!Number.isFinite(p.x)||!Number.isFinite(p.z)||!Number.isFinite(y)||Math.abs(y-floor)>.18
+          ||actor?.climbing||actor?.onClimbSurface||actor?._freeJump?.phase==='air')return Infinity;
+        if(root.GridTileAccessors?.getCurrentArea?.()&&root.GridTileAccessors.getCurrentArea()!==area)return Infinity;
+        if(p.x<room.x||p.x>room.x+room.w||p.z<room.z||p.z>room.z+room.d)return Infinity;
+        const distance=(minX,maxX,minZ,maxZ)=>Math.hypot(Math.max(minX-p.x,0,p.x-maxX),Math.max(minZ-p.z,0,p.z-maxZ)); // Tiny scalar AABB checks, no scene traversal.
+        let best=distance(shelfBounds.minX,shelfBounds.maxX,shelfBounds.minZ,shelfBounds.maxZ);
+        for(const b of rec.broodBlocks){
+          if(!displaced(b))continue;
+          const {x,z}=b.block.position,half=BROOD_BLOCK_SIZE*.5;
+          best=Math.min(best,distance(x-half,x+half,z-half,z+half));
+        }
+        return best;
       };
+      const canResetStones=()=>!rec.disposed&&!!root.DevRandomRuin?.resetBroodPushBlocks
+        &&rec.broodBlocks.every(b=>b.registered)&&rec.broodBlocks.some(displaced)&&resetDistance()<=resetReach;
       registerControl({kind:'skeeriNestReset',object:shelf,label:'Reset Nest Stones',touchIcon:'↻',floorY:floor,range:resetReach,
-        available:canResetStones,onPress:()=>canResetStones()&&root.DevRandomRuin.resetBroodPushBlocks(rec.broodBlocks.map(b=>b.block))}); // Aimed, explicit recovery; no auto-climb or automatic puzzle reset.
+        priority:-10,inputAction:'itemAction2',resetDistance,available:canResetStones,
+        onPress:()=>canResetStones()&&root.DevRandomRuin.resetBroodPushBlocks(rec.broodBlocks.map(b=>b.block))}); // Explicit proximity recovery only; no auto-climb, weapon-action override or reward interaction.
       const nest=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044)
         ||box('secret-skeeri-nest-'+rec.id,1.45,.14,.85,bx,floor+2.27,bz,accent);
       if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,floor+2.19,bz);

@@ -350,7 +350,9 @@
         const focusTarget = control.focusTarget || owner; // Doorway aperture can be independent of animated leaf/decorative owner.
         const range = Math.min(manualDoor ? DOOR_INTERACTION_REACH : Infinity, Math.max(.1, Number(control.range) || LADDER_RANGE));
         const focusBox = manualDoor ? (control.focusBox || ownerBox(focusTarget, true)) : null; // One tight, shared doorway box for reach and ray; no second hierarchy scan.
-        const distance = manualDoor
+        const distance = kind==='skeerinestreset'
+          ? (typeof control.resetDistance==='function'?control.resetDistance():Infinity) // Recovery is local to the nest or displaced stones, not dependent on an occluded pedestal ray.
+          : manualDoor
           ? (focusBox ? Math.hypot(Math.max(focusBox.min.x-player.x,0,player.x-focusBox.max.x),Math.max(focusBox.min.z-player.z,0,player.z-focusBox.max.z)) : Infinity)
           : control.point
             ? (point ? Math.hypot(point.x - player.x, point.z - player.z) : Infinity)
@@ -387,8 +389,8 @@
     return rows;
   }
 
-  // Only controls of an already attached rope are not world-object selections.
-  const AMBIENT_KINDS = new Set(['roperelease', 'ropebrake']);
+  // Attached ropes and the bounded, non-reward nest escape action are the only camera-independent controls.
+  const AMBIENT_KINDS = new Set(['roperelease', 'ropebrake', 'skeerinestreset']);
   const promptAnchor = new THREE.Object3D(); // One plain anchor (no scale/rotation) so the list sits at camera height beside what is aimed at, never at an object's pivot (door pivots sit at the top of the frame).
   promptAnchor.name = 'dev_ruin_interaction_prompt_anchor';
   let focusDebug = null;
@@ -561,7 +563,7 @@
     const player = playerWorldPosition();
     let x = aimPoint?.x, z = aimPoint?.z;
     if (!Number.isFinite(x)) {
-      const box = ownerBox(owner || rows[0]?.owner);
+      const box = !owner&&rows[0]?.kind==='skeerinestreset'?null:ownerBox(owner || rows[0]?.owner); // A trapped player needs the reset hint at their own position, not behind the obstruction.
       if (box && player) { x = Math.max(box.min.x, Math.min(player.x, box.max.x)); z = Math.max(box.min.z, Math.min(player.z, box.max.z)); }
       else if (player) { x = player.x; z = player.z; }
     }

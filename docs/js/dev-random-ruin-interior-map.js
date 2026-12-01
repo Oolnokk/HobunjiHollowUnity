@@ -763,7 +763,7 @@
     if(!ruin?.occupancy||!Array.isArray(blocks)||blocks.length!==2||blocks[0]===blocks[1])return false;
     if(deps.getCurrentArea?.()!==MAP_ID||ruin.blockSlide||ruin.falling)return false;
     const pushers=blocks.map(block=>ruin.blockPushers.find(p=>p.block===block&&p.broodHome)); // Only registered Skeeri stones may reset.
-    if(pushers.some(p=>!p||!p.block.parent))return false;
+    if(pushers.some(p=>!p||!p.block.parent)||pushers[0].block.parent!==pushers[1].block.parent)return false; // Never combine stones from different brood rooms.
     const player=deps.player;
     if(player.climbing||player.onClimbSurface||player._freeJump?.phase==='air'||player.dodging||player.lunging||player.knockbackT>0)return false;
     const px=player.x/deps.TILE,pz=player.y/deps.TILE,py=ruin.supportY;
@@ -784,7 +784,9 @@
           &&py+SHAFT_BODY_HEIGHT>=y&&py<=box.max.y+.18)return false;
         const supported=[[0,0],[-radius,-radius],[-radius,radius],[radius,-radius],[radius,radius]]
           .every(([dx,dz])=>DS.sampleSupport(x+dx,z+dz,{minY:y-.13,maxY:y+.13}));
-        return supported&&!DS.blockerAt(x,z,{radius,actorHeight:height,y,worldY:y+.1,ignoreRuinSource:block.userData.__devRuinOccupancySource})
+        const options={radius,actorHeight:height,y,worldY:y+.1,ignoreRuinSource:block.userData.__devRuinOccupancySource}; // Same ignore-self contract as normal pushing.
+        // Check the native sliding-block ledger explicitly: upper wings can extend outside the entrance grid's broad-phase bounds.
+        return supported&&!ruin.occupancy.blocksAt?.(x,z,radius,options)&&!DS.blockerAt(x,z,options)
           &&!shaftVoxelBlocksAt(x,z,radius,y+.055,y+Math.max(height,SHAFT_BODY_HEIGHT));
       });
     } finally {
