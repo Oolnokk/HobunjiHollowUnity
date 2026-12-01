@@ -754,6 +754,7 @@ async function arenaScenario() {
   assert.equal(blasts[backBlastIndex]?.z,carrierZ,'back explosion uses the carrier exact world Z');
   // Real held Burden input and flight, with a deterministic raised-floor profile for each Witch-bomb tradition.
   delete game.HeldActionAnimations;delete game.RangedWeapons;
+  game.performance={now:()=>1000}; // VM has no browser clock; registration captures an unchanged fuse origin.
   const bombKinds=['hronalWitchBomb','tothalWitchBomb','kanthicWitchBomb']; // Same production kind keys used by the fuse module.
   game.HronalWitchBombs={isWitchBombKind:kind=>bombKinds.includes(kind),LANDING_CENTER_HEIGHT:.45,BLAST_RADIUS:4.4};
   vm.runInContext(fs.readFileSync(path.join(root,'docs/js/throw-cover-trajectory.js'),'utf8'),game,{filename:'throw-cover-trajectory.js'});
