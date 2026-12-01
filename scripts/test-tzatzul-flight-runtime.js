@@ -43,6 +43,7 @@ const w={PerchSupport:supports,__farmLog(){},
 };
 vm.runInNewContext(file('docs/js/attack-readiness.js'),{window:w,Map,console});
 vm.runInNewContext(file('docs/js/flying-combat-orbit.js'),{window:w,Math,console});
+vm.runInNewContext(file('docs/js/flying-animal-flight.js'),{window:w,Math,Date,Set,Map,console});
 vm.runInNewContext(file('docs/js/tzatzul-flight-runtime.js'),{window:w,Math,Date,Set,Map,console});
 let currentArea=zone; // Exercise real outdoor suspension and re-entry through the existing update owner.
 const deps={TILE:64,player,hostileObjects:creatures,companionObjects:companions,getCurrentArea:()=>currentArea,worldSurfaceY:()=>0,

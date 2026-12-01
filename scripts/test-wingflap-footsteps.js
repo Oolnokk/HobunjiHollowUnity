@@ -55,7 +55,7 @@ window.window = window;
 vm.runInNewContext(audioCode, context, { filename: 'audio-system.js' });
 vm.runInNewContext(voiceCode, context, { filename: 'animal-vocalizations.js' });
 window.AnimalVocalizations.setAuthoredProfiles(config.animalVocalizations);
-for (const file of ['tzatzul-flight-runtime.js', 'pingdort-flocks.js']) {
+for (const file of ['flying-animal-flight.js', 'tzatzul-flight-runtime.js', 'pingdort-flocks.js']) {
   vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js', file), 'utf8'), context, { filename: file });
 }
 assert.equal(window.TzatzulFlightRuntime.TERRITORY_TILES, 40);

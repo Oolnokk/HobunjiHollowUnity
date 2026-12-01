@@ -212,7 +212,7 @@ const w={THREE,PerchSupport,Shattercasks,CreatureGeneticsRender:renderColors,
   InventoryStacks:{MAX_TOTAL:99},FarmAnimals:{queueItemGenotype(){}},
   __hobunjiPlayerProfile:{worldId:'unit'},__farmLog(){}};
 vm.runInNewContext(read('docs/js/flying-combat-orbit.js'),{window:w,Math});
-for(const name of ['skeeri-ruins','pingdort-registration','pingdort-flocks'])
+for(const name of ['flying-animal-flight','skeeri-ruins','pingdort-registration','pingdort-flocks'])
   vm.runInNewContext(read('docs/js/'+name+'.js'),{window:w,Image:TestImage,document:fakeDocument,fetch:testFetch,performance:{now:()=>1000},
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,val)=>storage.set(key,String(val))},
     console,Promise},{filename:name+'.js'});
@@ -338,6 +338,9 @@ async function check(){
   for(let i=0;i<20&&circlingBird.phase==='orbit';i++)w.SkeeriRuins.update(.1);
   assert.equal(circlingBird.phase,'dive','a circling Skeeri still resumes its ordinary combat attacks');
   assert(circlingBird.segment,'dive from the orbit uses a native flight support');
+  const {from,to}=circlingBird.segment; // Actual committed dive, not the target's later position.
+  assert(Math.abs(circlingBird.actor.facing-Math.atan2(to.z-from.z,to.x-from.x))<1e-9,'Skeeri body faces along the flight heading');
+  assert(Math.abs(circlingBird.actor.skeeriDivePitchRad-Math.atan2(to.y-from.y,Math.hypot(to.x-from.x,to.z-from.z)))<1e-9,'nose points along the dive angle');
   w.DevRandomRuin.flightClear=oldClear;
   for(let i=0;i<120 && circlingBird.phase!=='rest';i++) w.SkeeriRuins.update(.1);
   assert.equal(circlingBird.phase,'rest','diver returns to its home hover point');

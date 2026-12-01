@@ -62,15 +62,15 @@
     return result; // Medium/large predators frighten the flock; nonpredatory medium/large animals do not.
   }
   function flight(actor,state,to,phase,speed=6.5){
-    const from={...tilePos(actor),y:Number.isFinite(actor.branchSurfaceY)&&actor.onBranch?actor.branchSurfaceY:state.home.y};
-    const line=window.PerchSupport?.line?.(state.id+':flight:'+state.serial++,
+    const at=tilePos(actor); // Grounded wild birds recover from their actual landing tile, not the distant nest height.
+    const from={...at,y:Number.isFinite(actor.branchSurfaceY)&&actor.onBranch?actor.branchSurfaceY:state.phase==='recover'?groundAt(at.x,at.z):state.home.y};
+    const leg=window.FlyingAnimalFlight?.start(actor,state.id+':flight:'+state.serial++,
       {x:from.x*unit(),y:from.z*unit(),worldY:from.y},
-      {x:to.x*unit(),y:to.z*unit(),worldY:to.y});
-    if(!line||!window.PerchSupport.attach(actor,line,0))return false;
-    const distance=Math.hypot(to.x-from.x,to.z-from.z,to.y-from.y);
-    state.leg={from,to,elapsed:0,duration:Math.max(.28,distance/speed)};
-    state.phase=phase;state.struck=false;actor.pingdortFlightPose='flap';
-    actor.pingdortDivePitchRad=Math.atan2(to.y-from.y,Math.hypot(to.x-from.x,to.z-from.z))*.7;
+      {x:to.x*unit(),y:to.z*unit(),worldY:to.y},
+      {unit:unit(),speed,minDuration:.28,poseKey:'pingdortFlightPose',pitchKey:'pingdortDivePitchRad',dive:phase==='dive'});
+    if(!leg)return false;
+    state.leg={...leg,from,to};
+    state.phase=phase;state.struck=false;
     return true;
   }
   function hitTarget(actor,state,target,from,to){
@@ -93,9 +93,8 @@
     const leg=state.leg;
     if(!leg)return false;
     const start=tilePos(actor),before={x:start.x,z:start.z,y:(Number(actor.branchSurfaceY)||0)+.3};
-    leg.elapsed=Math.min(leg.duration,leg.elapsed+dt);actor.branchT=leg.elapsed/leg.duration;
-    if(!window.PerchSupport?.constrain?.(actor)){state.leg=null;return false;}
-    actor.pingdortFlightPose=actor.branchT<.16||actor.branchT>.86?'flap':'glide';
+    const flight=window.FlyingAnimalFlight,t=flight.progress(leg,dt); // Shared takeoff, glide, recovery and native branch movement.
+    if(!flight.move(actor,leg,t)){state.leg=null;return false;}
     if(target && state.phase==='dive'){
       const end=tilePos(actor);
       hitTarget(actor,state,target,{x:before.x,y:before.y,z:before.z},
@@ -413,12 +412,19 @@
       }
       if(state.leg){
         const done=advance(a,state,dt,state.phase==='dive'?state.target:null);
-        if(!done)continue;
+        if(!done){
+          if(!state.leg){state.phase='recover';a.pingdortDivePitchRad=0;} // A lost support cannot leave the flock permanently in an empty dive phase.
+          continue;
+        }
         if(state.phase==='dive'||state.phase==='flee'){
           flight(a,state,state.home,'return',7);continue;
         }
         state.phase='rest';state.cooldown=2.5+hash(state.id+debug.dives)%4;
         a.pingdortFlightPose='perched';a.pingdortDivePitchRad=0;
+        continue;
+      }
+      if(state.phase==='recover'){
+        if(!a.prone&&!a._knockbackLedgeFall&&!a._knockbackLedgeAir&&!(a.knockbackT>0))flight(a,state,state.home,'return',7);
         continue;
       }
       if(state.phase!=='rest')continue;
@@ -509,8 +515,7 @@
     const fromY=Number.isFinite(actor.branchSurfaceY)&&actor.onBranch?actor.branchSurfaceY:state.home.y; // Actual support, including zero elevation.
     if(state.area==='map_i_dev_random_ruin'&&window.DevRandomRuin?.flightClear?.(from.x,fromY,from.z,to.x,to.y,to.z)===false){state.phase='failed';return false;}
     if(!flight(actor,state,to,phase,speed)){state.phase='failed';return false;}
-    if(dist(from,to)>.001)actor.facing=Math.atan2(to.z-from.z,to.x-from.x);
-    companionPose(actor);
+    companionPose(actor); // Publish the canonical flight pose through the existing companion compatibility fields.
     return true;
   }
   function companionAdvance(actor,state,step){

@@ -53,4 +53,46 @@ assert(mobileDebug.includes('all orbits: ')&&mobileDebug.includes('readying legs
   'Tzatzul normal/readying orbit counters and Skeeri state remain visible on mobile');
 assert(/wildlife-debug-panel[.]js[?]v=[A-Za-z0-9_-]+/.test(html),
   'the deployed mobile diagnostics use a properly versioned debug-panel asset');
-console.log('Flying combat orbital evasion geometry and collision integrations PASS');
+// Exercise the actual native perch adapter and the one flight controller, not a mocked trajectory.
+vm.runInNewContext(read('docs/js/perch-support.js'),{window,Math});
+vm.runInNewContext(read('docs/js/flying-animal-flight.js'),{window,Math});
+const flight=window.FlyingAnimalFlight;
+const from={x:64,y:128,worldY:6},to={x:256,y:384,worldY:2}; // 3-4-5 horizontal run, four tiles of descent.
+const expectedYaw=Math.atan2(4,3),expectedPitch=Math.atan2(-4,5);
+for(const species of ['tzatzul','skeeri','pingdort']){
+  const actor={health:20,facing:-2}; // All authored species must use the same beak axis.
+  const opts={unit:64,speed:7,minDuration:.28,poseKey:species+'FlightPose',pitchKey:species+'DivePitchRad',dive:true};
+  const leg=flight.start(actor,species,from,to,opts);
+  assert(leg);
+  assert(Math.abs(actor.facing-expectedYaw)<1e-12);
+  assert(Math.abs(actor[opts.pitchKey]-expectedPitch)<1e-12);
+  assert.equal(actor[opts.poseKey],'flap');
+  assert(Math.abs(leg.duration-Math.sqrt(41)/7)<1e-12);
+  assert(flight.move(actor,leg,flight.progress(leg,leg.duration/2)));
+  assert.equal(actor.x,160);assert.equal(actor.y,256);assert.equal(actor.branchSurfaceY,4);
+  assert.equal(actor[opts.poseKey],'glide');
+  assert(flight.move(actor,leg,flight.progress(leg,10)));
+  assert.equal(actor.x,to.x);assert.equal(actor.y,to.y);assert.equal(actor.branchSurfaceY,to.worldY);
+  assert.equal(actor[opts.poseKey],'flap');
+  const vertical=flight.start(actor,species+'-vertical',to,{...to,worldY:8},{...opts,dive:false});
+  assert(vertical);assert.equal(actor.facing,expectedYaw,'pure vertical movement does not snap yaw');
+  assert.equal(actor[opts.pitchKey],0,'ordinary flight stays level like Tzatzul');
+  const replacement=window.PerchSupport.point(species+'-replacement',900,800,3);
+  assert(window.PerchSupport.attach(actor,replacement));
+  assert.equal(flight.move(actor,vertical,.5),false,'an old leg cannot move a replacement perch');
+  assert.equal(actor.x,900);assert.equal(actor.y,800);assert.equal(actor.branchSurfaceY,3);
+  const resumed=flight.start(actor,species+'-resume',{x:900,y:800,worldY:3},to,opts);
+  assert(resumed);actor.prone=true;
+  assert.equal(flight.move(actor,resumed,.5),false,'a prone bird relinquishes aerial movement');
+  actor.prone=false;window.PerchSupport.forget(actor);
+  assert.equal(flight.move(actor,resumed,.5),false,'lost support does not move a bird through geometry');
+  assert.equal(flight.start(actor,'invalid-speed',from,to,{...opts,speed:0}),null,'invalid speed cannot attach a flight');
+}
+const legacy=flight.start({health:20},'tzatzul-timing',from,to,{unit:64,speed:7,minDuration:.55,maxDuration:5,horizontalTiming:true,poseKey:'tzatzulFlightPose',pitchKey:'tzatzulDivePitchRad',dive:true});
+assert(Math.abs(legacy.duration-5/7)<1e-12,'Tzatzul retains its original horizontal pacing');
+assert.equal(flight.progress(legacy,10,.6),.6,'indoor mother retains its committed travel limit');
+for(const [path,source] of [['skeeri-ruins.js',skeeri],['tzatzul-flight-runtime.js',tzatzul],['pingdort-flocks.js',read('docs/js/pingdort-flocks.js')]]){
+  assert(source.includes('FlyingAnimalFlight'),'every aerial flight owner delegates to the shared controller: '+path);
+  assert(html.indexOf('js/flying-animal-flight.js')<html.indexOf('js/'+path),'shared controller loads first: '+path);
+}
+console.log('Flying combat orbital evasion, unified aerial flight and collision integrations PASS');

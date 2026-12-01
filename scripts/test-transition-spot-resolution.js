@@ -44,7 +44,11 @@ assert.equal(finds - f, 5, 'a pending spot re-resolves every frame, exactly as b
 sb.player.x = 0.5; sb.player.y = 0.5; now += 5; run();
 assert.equal(sb._pendingSpotTransition, null, 'leaving the spot clears it');
 const g = finds; hasKey = false; sb.player.x = 4.5; sb.player.y = 4.5; run();
+hasKey = true; listeners['hobunji:key-item-granted']({}); run();
+assert.equal(sb._pendingSpotTransition,spot,'a live offer exists before the latch is rewritten');
+const barsBeforeLatch=bars;
 sb._transitionLatch = 'farm:4,4'; sb._spotResolveDirty = true; run();
+assert.equal(bars,barsBeforeLatch+1,'invalidating a live offer refreshes the HUD once');
 assert.equal(sb._pendingSpotTransition, null, 'a rewritten latch suppresses the spot it was set on');
 const b = bars; now += 5; run(); assert.equal(bars, b, 'latched frames do not touch the action bar (unchanged behaviour)');
 sb._transitionLatch = null; hasKey = true; now += 300; run();

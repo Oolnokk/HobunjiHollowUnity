@@ -654,7 +654,8 @@
   function syncInputClaims(rows) {
     const registry=window.WorldActionInputClaims;
     if(!registry)return;
-    const claims=rows.filter(row=>!row.nativeInput&&row.inputAction).map(row=>({
+    const torchHeld=window.AdventuringTools?.isHoldingTorch?.()===true; // Keep claim ownership consistent with the visible torch arch.
+    const claims=rows.filter(row=>!row.nativeInput&&row.inputAction&&(!torchHeld||(row.inputAction!=='action1'&&row.inputAction!=='action2'))).map(row=>({
       actionId:row.inputAction,
       chestInteraction:row.chestInteraction === true,
       label:row.label,

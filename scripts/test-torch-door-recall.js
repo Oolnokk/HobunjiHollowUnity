@@ -205,7 +205,7 @@ let liveNativeRows=nativeRows, lastPopup=null, torchHeld=true, available=true;
 const nativeWindow={addEventListener(){}, AdventuringTools:{isHoldingTorch:()=>torchHeld},
   WorldPopupText:{syncInteractionPrompts(value){lastPopup=value;}},
   InputBindings:{getCurrentBindings:()=>({desktop:{action3:'KeyF'}}),buttonLabel:code=>code==='KeyF'?'F':code}};
-const nc=vm.createContext({window:nativeWindow,console,inRuin:()=>true,currentRows:()=>liveNativeRows,refreshRows:()=>liveNativeRows,
+const nc=vm.createContext({window:nativeWindow,document:{getElementById:()=>({}),addEventListener(){}},console,inRuin:()=>true,currentRows:()=>liveNativeRows,refreshRows:()=>liveNativeRows,
   performance:{now:()=>100},lastRowsAt:100,lastRows:nativeRows,
   deps:{canUseAreaNavigation:()=>available},INPUT_CLAIM_OWNER:'dev-random-ruin',
   promptAnchor:{parent:true},lastAnchor:null,ruinRoot:()=>null,currentDevice:()=> 'desktop',activeScene:()=>({})});
@@ -233,7 +233,8 @@ available=true;
 vm.runInContext('syncWorldPopup(lastRows)',nc);
 assert.equal(lastPopup.promptInputs.length,1);assert.equal(lastPopup.promptInputs[0].actionId,'action3');
 assert.equal(lastPopup.promptInputs[0].label,'F');
-torchHeld=false;vm.runInContext('syncWorldPopup(lastRows)',nc);
+torchHeld=false;vm.runInContext('syncWorldPopup(lastRows);syncInputClaims(lastRows)',nc);
 assert.equal(lastPopup.promptInputs[0].actionId,'action3','stowing torch does not change door binding');
+assert.equal(nativeWindow.GameplayInputRouter.claimFor('action1')?.label,'Mechanism','stowing torch restores ordinary contextual Action 1');
 assert.match(game,/window\.AdventuringTools\?\.stow\?\.\(\)/,'holster paths retain torch stow callback');
 console.log('torch recall and exclusive Action 3 door routing: PASS');
