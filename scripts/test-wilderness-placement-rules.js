@@ -95,10 +95,11 @@ assert.deepEqual(rules.findFlatEmptyTiles(scatterZone,scatterLayout,3,seeded(),s
 assert.deepEqual(rules.findFlatEmptyTiles(null,null,3,seeded(),[],types,()=>false),[]);
 const index=require('./classic-script-group-index.js').expandClassicScriptGroups(); // Verify the actual game loader runs the shared owner before both callers.
 for(const consumer of ['wild-treasure','ruin-sites','wilderness-map-generator','den-cliff-placement','locale-terrain-placement','temporary-locales','wildlife-spawn','bandit-camps','wilderness-encounter-runtime','rootledoot-encounter']){
-  assert(index.includes('js/'+consumer+'.js'));
-  assert(index.indexOf('js/wilderness-placement-rules.js')>=0);
-  assert(index.indexOf('js/wilderness-placement-rules.js')<index.indexOf('js/'+consumer+'.js'));
-  assert(fs.readFileSync('docs/js/'+consumer+'.js','utf8').includes('WildernessPlacementRules'));
+  const consumerAt=index.indexOf('src="js/'+consumer+'.js?');
+  const rulesAt=index.indexOf('src="js/wilderness-placement-rules.js?');
+  assert(consumerAt>=0,consumer+' is loaded');
+  assert(rulesAt>=0&&rulesAt<consumerAt,consumer+' loads after placement rules');
+  assert(fs.readFileSync('docs/js/'+consumer+'.js','utf8').includes('WildernessPlacementRules'),consumer+' uses the shared rules');
 }
 assert.equal((index.match(/src="js\/wilderness-placement-rules\.js\?/g)||[]).length,1,'load one placement owner');
 assert(fs.readFileSync('docs/game.js','utf8').includes('window.WildernessPlacementRules.findFlatEmptyTiles'));
