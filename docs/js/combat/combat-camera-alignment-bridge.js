@@ -198,12 +198,14 @@
   }
 
   function lungeEffect(key) {
-    return Math.max(0, (Number(window.TrinketSystem?.combatMultiplier?.(key)) || 1) - 1);
+    const value = Number(window.TrinketSystem?.combatMultiplier?.(key)); // Reject corrupt/nonfinite gear values rather than emitting an infinite shove.
+    return Number.isFinite(value) ? Math.max(0, value - 1) : 0;
   }
 
   function noteHostileLungeStop(player, target) {
     const record = activeLungeMomentum; // Native pre-move and swept entry share one immutable attack budget.
-    if (!record || record.player !== player || record.target || !target || !(target.health > 0) || target.areaId !== record.area) return;
+    if (!record || record.player !== player || record.closed || record.target || !target || !(target.health > 0)
+      || target.areaId !== record.area || window.Combat?.deps?.getCurrentArea?.() !== record.area) return;
     const traveledPx = Math.hypot(player.x - record.x, player.y - record.y); // Actual stop position, before any lunge fields are zeroed.
     record.remainingPx = Math.max(0, record.plannedPx - traveledPx);
     record.target = target;
@@ -211,8 +213,9 @@
 
   function takeLungeMomentumKnockback(target) {
     const record = activeStrikeMomentum; // A denied, unrelated or later attack cannot borrow a previous lunge.
-    if (!record || record.target !== target || record.consumed || !(record.remainingPx > 0) || !(target.health > 0)
-      || target.areaId !== record.area || target.isCompanion) return 0;
+    if (!record || record.closed || record.target !== target || record.consumed || !(record.remainingPx > 0) || !(target.health > 0)
+      || target.areaId !== record.area || target.isCompanion || window.Combat?.deps?.getCurrentArea?.() !== record.area
+      || !(record.player.health > 0) || window.PlayerDowned?.isDowned?.()) return 0;
     record.consumed = true; // One transfer to the actual stopping enemy, not every bystander in a wide cone.
     const bonusPxS = record.remainingPx * record.efficacy / KNOCKBACK_DURATION_S;
     lastLungeMomentum = { at: Date.now(), target: String(target.id || target.creatureKey || 'enemy'),
@@ -230,14 +233,27 @@
     }
 
     function reticleCommittedStagedAction(options = {}) {
+      // A hostile/NPC stage started synchronously by another wrapper cannot steal a player's pending lunge.
+      const actor = options.attackContext?.attacker || options.data?.attacker; // Explicit staged attack ownership where available.
+      if (options.data?.isBandit || (actor && actor !== window.Combat?.deps?.player)) return previousBegin.apply(this, arguments);
       const pending = pendingStagedMeleeCommit;
       pendingStagedMeleeCommit = null; // Exactly one staged action can claim the immediately preceding player lunge request.
       if (!pending) return previousBegin.apply(this, arguments);
 
       const rawStrike = options?.onStrike;
+      const rawCancel = options?.onCancel;
+      const closeMomentum = () => {
+        if (!pending.momentum) return;
+        pending.momentum.closed = true; // A canceled or completed strike cannot later record or spend movement from its old lunge.
+        if (activeLungeMomentum === pending.momentum) activeLungeMomentum = null;
+      };
       const strikeTarget = cloneReticleTarget(pending.target); // Captured now, never re-read from a moving enemy or a later attack.
       const wrappedOptions = {
         ...options,
+        onCancel: pending.momentum ? function reticleCommittedCancel(...args) {
+          closeMomentum();
+          return rawCancel?.apply(this, args);
+        } : rawCancel,
         onStrike: typeof rawStrike === 'function' ? function reticleCommittedStrike(...args) {
           const previousContext = stagedStrikeContextActive;
           const previousTarget = activeStrikeReticleTarget;
@@ -250,6 +266,7 @@
           } finally {
             activeStrikeReticleTarget = previousTarget;
             activeStrikeMomentum = previousMomentum;
+            closeMomentum();
             stagedStrikeContextActive = previousContext;
           }
         } : rawStrike,
@@ -420,7 +437,7 @@
         activeLungeMomentum = stagedCommit.momentum = {
           player, area: liveDeps.getCurrentArea?.(), x: player.x, y: player.y,
           plannedPx: Math.max(0, Number(player.lungeDistancePx) || 0), efficacy,
-          target: null, remainingPx: 0, consumed: false,
+          target: null, remainingPx: 0, consumed: false, closed: false,
         };
       }
 
@@ -499,7 +516,7 @@
         lungeSweepAnchor = { x: Number(player.x) || 0, y: Number(player.y) || 0 };
         if ((pitch > 0.03 || player.lungeHopUnits > 0.01) && player.lungeDistancePx > 0) {
           activePlayerAerial = {
-            player, x: Number(player.x) || 0, y: Number(player.y) || 0,
+            player, area: liveDeps.getCurrentArea?.(), x: Number(player.x) || 0, y: Number(player.y) || 0,
             plannedPx: player.lungeDistancePx, blockedFrames: 0,
             collisionEfficacy: lungeEffect('lungeMomentumCollision'), // Zero by default, one additional full penalty per equipped copy.
           }; // Pitch alone makes a forward/upward lunge airborne; a flat ground dash must never take self-impact.
@@ -784,7 +801,7 @@
   function checkPlayerAerialWall(liveDeps, enteredTargetVolume) {
     const player = liveDeps?.player, state = activePlayerAerial;
     if (!state || !player || state.player !== player) return false;
-    if (enteredTargetVolume || player.lungeDistancePx <= 0 || !player.lunging) {
+    if (enteredTargetVolume || player.lungeDistancePx <= 0 || !player.lunging || state.area !== liveDeps.getCurrentArea?.()) {
       activePlayerAerial = null;
       return false;
     }
@@ -803,28 +820,32 @@
     activePlayerAerial = null;
     activeLungeMomentum = null; // Obstruction is not an enemy contact and cannot transfer its lost travel.
     if (!(deficitPx > 0.001)) return false;
+    // End the old movement before a lethal Health impact can synchronously respawn the player.
+    player.lunging = false;
+    player.lungeHopCurrent = 0;
+    player.lungeVerticalTravelUnits = 0;
+    player.lungeFlightWorldY = null;
+    activeLungeReticleTarget = null;
+    lungeSweepAnchor = null;
     const measurement = { airborne: true, lungeMaxDistancePx: state.plannedPx, lungeTraveledPx: traveledPx };
     const impact = state.collisionEfficacy > 0 ? window.KnockbackCollisionImpact?.resolveAerialLunge?.(
       player, measurement, { kind: 'stone', label: 'Airborne player lunge into terrain' },
       Number(liveDeps.TILE) || 64, {
         dealHealthDamage(target, amount) {
           const before = Math.max(0, Number(target.health) || 0);
-          if (typeof liveDeps.damagePlayer === 'function') liveDeps.damagePlayer(amount, target.x, target.y, 0,
-            { tag: 'blunt', environmentalImpact: true });
-          else window.ResourceSystem?.applyDamage?.(target, amount, { tag: 'blunt', source: 'aerial wall impact' });
-          const after = Math.max(0, Number(target.health) || 0);
-          return { applied: Math.min(before, Math.max(0, before - after) || amount),
-            lethal: before > 0 && (amount >= before || after <= 0) };
+          const result = typeof liveDeps.damagePlayer === 'function'
+            ? liveDeps.damagePlayer(amount, target.x, target.y, 0, { tag: 'blunt', environmentalImpact: true })
+            : window.ResourceSystem?.applyDamage?.(target, amount, { tag: 'blunt', source: 'aerial wall impact' });
+          // Production damagePlayer returns the actual applied loss and lethal flag, including synchronous respawn.
+          if (result && typeof result === 'object' && Number.isFinite(result.applied))
+            return { applied: Math.max(0, result.applied), lethal: result.lethal === true };
+          const after = Math.max(0, Number(target.health) || 0); // Legacy/test hooks may return nothing; never invent unapplied damage.
+          return { applied: Math.max(0, before - after), lethal: before > 0 && after <= 0 };
         },
       },
       state.collisionEfficacy,
     ) : null;
-    player.lunging = false; // Stop this committed flight; never repeatedly strike the same wall.
-    player.lungeHopCurrent = 0;
-    player.lungeVerticalTravelUnits = 0;
-    player.lungeFlightWorldY = null;
-    activeLungeReticleTarget = null;
-    lungeSweepAnchor = null;
+    if (impact?.lethal) window.Combat?.cancelAllStaged?.(); // Never let the old attack land from the respawn point.
     if (impact) playerAerialWallImpacts++;
     lastPlayerAerialImpact = { at: Date.now(), progress, intendedPx: state.plannedPx,
       traveledPx, shortfall, deficitTiles: deficitPx / (Number(liveDeps.TILE) || 64),
