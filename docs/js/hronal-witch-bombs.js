@@ -16,6 +16,7 @@
   const KIND = 'hronalWitchBomb'; // Original/default kind; see VARIANTS below.
   const DEFAULT_FUSE_SECONDS = 10;
   const BLAST_RADIUS = 4.4;
+  const LANDING_CENTER_HEIGHT = .45; // Existing fuse-bomb resting height, shared by ceiling drops and player throw endpoints.
   const BLAST_SFX_KEY = 'witchBombBlast'; // Used once for every successful Witch-bomb detonation.
   const GROUND_HIT_SFX_KEY = 'witchBombGroundHit'; // Landing thud for any tradition's physical bomb, separate from the fuse blast.
   const GROUND_HIT_PITCH = Math.pow(2, -9 / 12); // Nine semitones below the recorded large blunt impact.
@@ -69,18 +70,18 @@
   function groundY({x,z,mapId,y:fromY}) {
     if (String(mapId)===RUIN_MAP_ID && Number.isFinite(Number(fromY))) { // Ruin stories and shaft platforms are dynamic supports, not tile heights.
       const support=window.DynamicSurfaces?.sampleSupport?.(x,z,{minY:Number(fromY)-40,maxY:Number(fromY)+.3,pad:.02});
-      if (support) return support.y+.45;
+      if (support) return support.y+LANDING_CENTER_HEIGHT;
     }
     const tile=tileAt(mapId,x,z),hazard=tileHazard(tile);
     if (hazard==='void') return -8; // Keep falling visibly through a bottomless tile before retiring the burden.
     if (hazard) {
       const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64;
       const y=Number(deps?.getGroundYAtWorld?.(x,z) ?? deps?.getGroundY?.(x*TILE,z*TILE));
-      return (Number.isFinite(y)?y:0)+.45;
+      return (Number.isFinite(y)?y:0)+LANDING_CENTER_HEIGHT;
     }
     const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64;
     const y=Number(deps?.getGroundYAtWorld?.(x,z) ?? deps?.getGroundY?.(x*TILE,z*TILE));
-    return (Number.isFinite(y)?y:0)+.45; // Sphere center rests one radius above the sampled support.
+    return (Number.isFinite(y)?y:0)+LANDING_CENTER_HEIGHT; // Sphere center rests one radius above the sampled support.
   }
   function clearDispenserSlot(dispenserId,bomb) {
     const dispenser=dispensers.get(String(dispenserId));
@@ -106,7 +107,7 @@
       hazard=''; // A shaft platform is solid even if the shared 2D ruin tile directly beneath it is void.
     return hazard;
   }
-  function playGroundHit(bomb,point,centerHeight=.45) {
+  function playGroundHit(bomb,point,centerHeight=LANDING_CENTER_HEIGHT) {
     if(!point || !Number.isFinite(point.x) || !Number.isFinite(point.z) || landingHazard(bomb,point)) return;
     playStoneLandingAt(point.x,point.z,bomb.mapId,point.y-centerHeight);
   }
@@ -346,7 +347,7 @@
     for (const variant of Object.values(VARIANTS)) window.Shattercasks.registerBurdenFactory(variant.kind,async()=>{
       const data=await window.AuthoredFurniture?.load?.(variant.furnitureKey);
       if (!data || !window.AuthoredFurniture?.buildGroup) throw new Error(variant.displayName+' authored sphere failed to load.');
-      return {group:window.AuthoredFurniture.buildGroup(data),data,displayName:variant.displayName,onImpact:impact};
+      return {group:window.AuthoredFurniture.buildGroup(data),data,displayName:variant.displayName,onImpact:impact,fallGroundY:groundY};
     });
   }
   async function spawn(options={}) {
@@ -475,7 +476,7 @@
     bomb.group.scale.setScalar(1); // Restore the normal world scale after detaching from the enemy's scaled body rig.
     const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64;
     const y=Number(deps?.getGroundYAtWorld?.(p.x,p.z)??deps?.getGroundY?.(p.x*TILE,p.z*TILE));
-    bomb.group.position.y=(Number.isFinite(y)?y:0)+.45;
+    bomb.group.position.y=(Number.isFinite(y)?y:0)+LANDING_CENTER_HEIGHT;
     bomb.carried=false;bomb.enemyCarrier=null;
     bomb.col=Math.floor(p.x);bomb.row=Math.floor(p.z);
     playGroundHit(bomb,bomb.group.position); // Enemy-held bombs are placed straight onto the ground instead of passing through Burden flight.
@@ -498,7 +499,7 @@
       if (!bomb.group?.parent) {window.Shattercasks.discardBurden(bomb);continue;}
       if (!bomb.carried && !bomb.flying) {
         const position=bomb.group.getWorldPosition(new THREE.Vector3());
-        if (tileHazard(tileAt(mapId,position.x,position.z))) {
+        if (landingHazard(bomb,position)) {
           window.Shattercasks.discardBurden(bomb); // A dropped bomb is destroyed by water/lava/void even when it did not arrive through a ceiling fall.
           continue;
         }
@@ -553,7 +554,7 @@
   }
   function debugSnapshot() {
     return {
-      latestChange:'Witch-bomb ground contacts play a spatial large-blunt impact pitched down nine semitones; blasts keep their independent positional cue and Kanthic reverse.',
+      latestChange:'All Witch-bombs share Shattercask aiming, arc and cover; intact landings use the bomb center height, actual elevated support, spatial thud and unchanged fuse.',
       blastSfxKey:BLAST_SFX_KEY,groundHitSfxKey:GROUND_HIT_SFX_KEY,groundHitPitchSemitones:-9,
       dispensers:[...dispensers.values()].map(item=>({id:item.id,mapId:item.mapId,activeBombId:item.activeBombId,dispensing:item.dispensing,fuseSeconds:item.fuseSeconds})),
       variants:Object.keys(VARIANTS),ruinVariant:ruinVariantId(currentArea()),dissolving:dissolving.size,
@@ -569,7 +570,7 @@
   }
   createGroupFactory();
   window.HronalWitchBombs=Object.freeze({
-    installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,BLAST_RADIUS,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
+    installed:true,KIND,KINDS,VARIANTS,DEFAULT_FUSE_SECONDS,BLAST_RADIUS,LANDING_CENTER_HEIGHT,isWitchBombKind:kind=>KINDS.has(kind),variantFor:ruinVariantId,dissolveWithPlasm,
     spawn,registerDispenser,unregisterDispenser,dispenseFromMechanism,spawnCarriedByEnemy,
     registerBreakable,dropEnemyBomb,playStoneLandingAt,tick,debugSnapshot,
   });
