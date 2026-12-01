@@ -201,7 +201,7 @@
   // An aerial attacker blocked by terrain takes the same collision payload as a
   // knocked-back target. Horizontal lunges and successful target contacts do not
   // call this; each committed movement owner reports its own *actual* travel.
-  function resolveAerialLunge(entity, state, descriptor, tilePx, hooks = {}) {
+  function resolveAerialLunge(entity, state, descriptor, tilePx, hooks = {}, strengthMultiplier = 1) {
     if (!entity || !state || state._aerialCollisionResolved) return null;
     const isAirborne = state.airborne === true || (Number(state.lungeProfile?.hopUnits) || 0) > 0.01
       || (Number(state.lungeProfile?.directFlightStrength) || 0) > 0.01;
@@ -210,10 +210,11 @@
     const traveledPx = Math.max(0, finite(state.lungeTraveledPx));
     const deficitPx = Math.max(0, intendedPx - traveledPx);
     state._aerialCollisionResolved = true; // Stops repeated wall damage during a multi-frame lunge.
-    if (!(deficitPx > 0.001)) return null;
+    const strengthScale = Math.max(0, finite(strengthMultiplier, 1)); // Player trinket copies add linearly; existing NPC callers retain 1×.
+    if (!(deficitPx > 0.001) || !(strengthScale > 0)) return null;
     const tile = Math.max(0.001, finite(tilePx, 1));
     return applyResolvedImpact(entity, descriptor || { kind: 'stone', label: 'Airborne lunge impact' },
-      tile, hooks, deficitPx / tile, { intendedPx, traveledPx },
+      tile, hooks, deficitPx / tile * strengthScale, { intendedPx, traveledPx },
       { mode: 'aerial-lunge', clearState: false });
   }
 
