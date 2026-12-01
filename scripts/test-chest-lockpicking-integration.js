@@ -24,14 +24,16 @@ function makeElement() {
 }
 
 (async () => {
-  // The shipping wilderness-treasure manifest owns both scripts in their former order.
+  // The shipping wilderness-treasure manifest loads both prerequisites before the consumer.
   const groupManifest = fs.readFileSync(path.resolve(__dirname, '..', 'docs/js/bootstrap/classic-groups/wilderness-treasure.js'), 'utf8');
   const manifestWrites = []; // Captures the parser-blocking child tags emitted by the actual manifest.
   vm.runInNewContext(groupManifest, {
     document: { readyState:'loading', write(html) { manifestWrites.push(html); } },
   });
   const actualUrls = [...manifestWrites.join('').matchAll(/src="([^"]+)"/g)].map(match => match[1].split('?')[0]);
-  assert.deepEqual(actualUrls, ['js/chest-lockpicking.js', 'js/wild-treasure.js'], 'the lock loads before its buried-treasure consumer');
+  for (const prerequisite of ['js/chest-lockpicking.js','js/wilderness-placement-rules.js']) {
+    assert(actualUrls.includes(prerequisite) && actualUrls.indexOf(prerequisite)<actualUrls.indexOf('js/wild-treasure.js'), prerequisite+' loads before its buried-treasure consumer');
+  }
   const liveHtml = fs.readFileSync(path.resolve(__dirname, '..', 'docs/index.html'), 'utf8');
   assert(liveHtml.includes('data-classic-group="wilderness-treasure"'), 'the page uses the shared parser-time group loader');
   assert(!liveHtml.includes('src="js/chest-lockpicking.js?v='), 'feature script versions stay out of the shared index');
@@ -363,6 +365,7 @@ function makeElement() {
     HobunjiActivityEvents: { emit(name, detail) { activity.push([name, detail]); } },
   };
   const treasureContext = { window: treasureWindow, console };
+  treasureWindow.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
   vm.runInNewContext(read('wild-treasure.js'), vm.createContext(treasureContext), { filename: 'wild-treasure.js' });
   treasureWindow.WildTreasure.init({
     calendar: { day: 1 },
