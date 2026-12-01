@@ -242,13 +242,14 @@
     const rng = deps._mbRng(deps._seedFromString(mapId + ':treasure:' + weekIndex()));
     const rules = window.WildernessPlacementRules; // Weekly chests and ruins share the same substrate constraints.
     const blockedTerrainTiles = rules.blockedBuriedTiles(zi,deps.TileType,true); // Weekly respawns may reuse an existing excavation.
-    const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ..._ruinReservations(mapId)];
+    const ruinReservations=_ruinReservations(mapId); // Hidden and open ruin positions have priority over weekly treasure.
+    const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...ruinReservations];
     const spots = deps.findZoneFlatEmptyTiles(mapId, targetCount, rng, avoid)
       .map(({col,row},slot)=>({col,row,slot})); // Preserve deterministic weekly claim identity even if a candidate is rejected.
     const holeChance = Number(window.RuinSites?.treasureHoleChance?.()) || 0; // Rare: the "treasure" is the roof of a buried ruin (js/ruin-sites.js).
     const holeRng = deps._mbRng(deps._seedFromString(mapId + ':treasure-ruin-hole:' + weekIndex())); // Ruin-hole placement stays on its independent world-seeded stream.
     const tierRng = deps._mbRng(deps._seedFromString(mapId + ':treasure-tier:' + weekIndex())); // Tier stream does not alter scatter locations or hole rarity.
-    return spots.filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true)).map(({ col, row, slot }) => {
+    return spots.filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true)&&rules.clearOf(col,row,ruinReservations,1)).map(({ col, row, slot }) => {
       const ruinHole = holeRng() < holeChance; // A buried ruin replaces the chest; don't roll (or serialize) loot that can never be claimed.
       if (ruinHole) return { col, row, slot, found: false, ruinHole: true };
       const tier = rollTreasureTier(tierRng);
@@ -265,15 +266,17 @@
     const zi = deps._zoneScenes.get(mapId); // Used to inspect the current authored terrain beneath persisted treasure.
     if (!zi?.grid || !persisted?.placements?.length) return 0;
     const rules = window.WildernessPlacementRules; // Save repair uses precisely the same policy as weekly scatter.
-    const blocked = persisted.placements.filter(placement => !placement.found && !rules.canKeepBuried(zi.grid?.[placement.row]?.[placement.col],deps.TileType));
+    const ruinReservations=_ruinReservations(mapId); // Repair legacy overlaps, not only invalid terrain.
+    const blocked = persisted.placements.filter(placement => !placement.found &&
+      (!rules.canKeepBuried(zi.grid?.[placement.row]?.[placement.col],deps.TileType)||!rules.clearOf(placement.col,placement.row,ruinReservations,1)));
     if (!blocked.length) return 0;
     const blockedSet = new Set(blocked); // Used to retain all unaffected placements without relying on coordinate equality.
     const kept = persisted.placements.filter(placement => !blockedSet.has(placement)); // Used as the repaired placement list and as occupied positions during replacement search.
     const blockedTerrainTiles = rules.blockedBuriedTiles(zi,deps.TileType,true); // Reserve every invalid terrain tile before sampling.
-    const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...kept, ..._ruinReservations(mapId)];
+    const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...kept, ...ruinReservations];
     const rng = deps._mbRng(deps._seedFromString(mapId + ':treasure-access-repair:' + weekIndex())); // Used to make save repair deterministic for this zone/week.
     const replacements = deps.findZoneFlatEmptyTiles(mapId, blocked.length, rng, avoid)
-      .filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true)); // Retain only legal replacement sites.
+       .filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true)&&rules.clearOf(col,row,ruinReservations,1)&&rules.clearOf(col,row,kept,1)); // Retain only legal, unreserved replacement sites.
     let repaired = 0; // Used for repair diagnostics and to distinguish relocated chests from dropped inaccessible ones.
     for (let i = 0; i < blocked.length; i++) {
       const replacement = replacements[i]; // Used to move this legacy chest while preserving its existing loot bundle.
