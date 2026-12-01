@@ -330,7 +330,9 @@
     state.segment={from:start,to,elapsed:0,duration:Math.max(.36,spatial/Math.max(1,speed))};
     state.phase=phase;state.struck=false;
     actor.skeeriFlightPose='flap';
-    actor.skeeriDivePitchRad=Math.atan2(to.y-start.y,Math.hypot(to.x-start.x,to.z-start.z))*.7;
+    const dx=to.x-start.x,dz=to.z-start.z,horizontal=Math.hypot(dx,dz); // Committed leg direction in the native creature facing frame.
+    if(horizontal>1e-6)actor.facing=Math.atan2(dz,dx); // Match Tzatzul's beak-first flight; vertical legs retain their last valid heading.
+    actor.skeeriDivePitchRad=Math.atan2(to.y-start.y,horizontal)*(phase==='dive'?1:.7);
     return true;
   }
   function targetBox(session) {
@@ -711,7 +713,7 @@
       const actor=state.actor; // The existing combat fall/prone owner must finish before a new aerial leg is attached.
       if(actor._knockbackLedgeFall||actor.prone||actor.knockbackT>0||actor.proneThrowT>0||(state.segment&&!actor.onPerch)){
         if(state.segment||state.phase!=='orbit'){
-          state.segment=null;state.phase='orbit';state.orbitRetryS=.65;snapshot.interruptedFlights++;
+          state.segment=null;state.phase='orbit';state.orbitRetryS=.65;actor.skeeriDivePitchRad=0;snapshot.interruptedFlights++;
         }
         continue;
       }
@@ -748,7 +750,8 @@
     return {...snapshot,active:!!owner,theme:owner?.theme||null,palette:owner?.palette||null,hatches:owner?.hatches.map(h=>({
       id:h.id,size:h.size,trigger:h.trigger,opened:h.opened,spawned:h.spawned}))||[],
     actors:[...(owner?.actors||[])].map(s=>({id:s.id,size:s.size,phase:s.phase,
-      health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette}))};
+      health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette,
+      facingRad:s.actor.facing,divePitchRad:s.actor.skeeriDivePitchRad,flightHeadingRad:s.segment?Math.atan2(s.segment.to.z-s.segment.from.z,s.segment.to.x-s.segment.from.x):null}))};
   }
   window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,register,init,prewarm,createRig,createReadyRig,mount,update,
     activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,get active(){return owner;}});
