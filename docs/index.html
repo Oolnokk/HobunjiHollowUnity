@@ -291,7 +291,8 @@
        headless Wilderness Map Generator core (Tothal Shift wilderness reroll) -->
   <script src="js/map-boundary-guard.js?v=1"></script>
   <script src="js/terrain-preview.js?v=20261111mesaPreview1"></script>
-  <script src="js/den-cliff-placement.js?v=20261028localeopen1"></script>
+  <script src="js/wilderness-placement-rules.js?v=20261201placement3"></script>
+  <script src="js/den-cliff-placement.js?v=20261201placement3"></script>
   <script src="js/wilderness-archipelago.js?v=20261020islandatlas1"></script>
   <!-- Shared seclusion scorer, procedural generation and terrain-aware authored locales. Script versions live in the feature manifest, with parser-blocking ordering. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="wilderness-generation"></script>
@@ -300,7 +301,7 @@
   <!-- Generic post-generation locale placement (window.TemporaryLocales) —
        scans an already-generated wilderness zone for a site instead of
        reserving one before generation; used by bandit camps. -->
-  <script src="js/temporary-locales.js?v=20261129nightCamps1"></script>
+  <script src="js/temporary-locales.js?v=20261201placement3"></script>
   <!-- Banubu's quest dialogue defaults load before LocalDBOverrides so the
        editor/runtime database composition can replace his generic chatter. -->
   <script src="js/banubu-quest-content.js?v=20260925banubuvisual2"></script>
@@ -385,7 +386,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261130hfa53aa3"></script>
+  <script src="js/bandit-camps.js?v=20261201placement3"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -517,7 +518,7 @@
        Slagothim culture names for caravan members. -->
   <script src="js/scratchbones-name-generator.js?v=20261108harlyao2"></script>
   <script src="js/boney-shinjimi-rewards.js?v=20261127formulaAudit4"></script> <!-- Existing museum/relic/trinket reward adapters. -->
-  <script src="js/wilderness-encounter-runtime.js?v=20261129nightCamps1"></script>
+  <script src="js/wilderness-encounter-runtime.js?v=20261201placement3"></script>
   <script src="js/boney-shinjimi-wilderness.js?v=20261124moonCatchup2"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
   <script src="js/slagothim-traders.js?v=20261129bowlKasaSync1"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
@@ -690,7 +691,7 @@
        at call time (already global by then), so load order relative to the
        other systems above doesn't matter; must load before game.js, which
        calls window.WildlifeSpawn.init(...) during its own setup. -->
-  <script src="js/wildlife-spawn.js?v=20261130sharedTravelAudit2"></script>
+  <script src="js/wildlife-spawn.js?v=20261201placement3"></script>
   <!-- Town/zone building mesh spawning + decorative furniture/prop spawning
        (window.TownZoneBuildings) — reads globally-loaded HousePieceGen/
        WallBuilder/BuildingDoor/window.ProceduralFurniture/window.Music at
@@ -3030,8 +3031,8 @@
   <script src="js/lunge-targeting.js?v=20261121lungeAoeAudit2"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups2" data-classic-group="render"></script>
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
-  <script src="js/rootledoot-encounter.js?v=20261127rootAnatomyRevert16"></script>
-  <script src="game.js?v=20261201quickFlaskAudit2"></script>
+  <script src="js/rootledoot-encounter.js?v=20261201placement3"></script>
+  <script src="game.js?v=20261201placement3"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
