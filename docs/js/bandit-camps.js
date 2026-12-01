@@ -860,9 +860,7 @@
           if (x >= tent.x && x < right && y >= tent.y && y < bottom && !tent.destroyed) continue;
           const tile = view.tiles[y]?.[x];
           const runtimeTile = grid?.[y]?.[x];
-          if (!tile || tile.water || tile.waterfall || tile.borderEscarpment || tile.ramp ||
-              (baseHeight != null && tile.height !== baseHeight) ||
-              (tile.occupiedBy && tile.occupiedBy !== rec.instance.id) || runtimeTile?._banditTentCollisionId) continue;
+          if (!window.WildernessPlacementRules.tentEscapeTerrainAllowed(tile,runtimeTile,baseHeight,rec.instance.id)) continue;
           const px = (x + .5) * deps.TILE, py = (y + .5) * deps.TILE;
           candidates.push({ x: px, y: py, distance: Math.hypot(px - rec.homeX, py - rec.homeY) });
         }
