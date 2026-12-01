@@ -228,38 +228,18 @@
     return keys;
   }
 
-  // Treasure has to be recoverable by digging its own tile. PATH and the
-  // wilderness waterway family are all non-diggable, so treat them as one
-  // blocked-terrain set for both fresh weekly scatters and save repair.
-  function _isTreasureBlockedTileType(type) {
-    return type === deps.TileType.PATH
-      || type === deps.TileType.RIVER
-      || type === deps.TileType.STREAM
-      || type === deps.TileType.WATERFALL;
-  }
-
-  function _treasureBlockedTerrainTiles(zi) {
-    const blockedTiles = []; // Used by new scatters and legacy-placement repair to reserve every non-diggable road/water tile.
-    const rowCount = zi.rows ?? zi.grid?.length ?? 0; // Used to scan every row in the active wilderness-zone grid.
-    for (let row = 0; row < rowCount; row++) {
-      const colCount = zi.cols ?? zi.grid?.[row]?.length ?? 0; // Used to scan every tile in this row for blocked terrain.
-      for (let col = 0; col < colCount; col++) {
-        if (_isTreasureBlockedTileType(zi.grid?.[row]?.[col]?.type)) blockedTiles.push({ col, row });
-      }
-    }
-    return blockedTiles;
-  }
-
   function _scatterTreasureForZone(mapId) {
     const zi = deps._zoneScenes.get(mapId);
     if (!zi) return [];
     const targetCount = 1 + Math.floor((zi.cols * zi.rows) / 3200); // rare — usually 1-2 per zone
     const rng = deps._mbRng(deps._seedFromString(mapId + ':treasure:' + weekIndex()));
-    const blockedTerrainTiles = _treasureBlockedTerrainTiles(zi); // Used to keep the shared flat-empty picker from selecting non-diggable roads or waterways.
+    const rules = window.WildernessPlacementRules; // Weekly chests and ruins share the same substrate constraints.
+    const blockedTerrainTiles = rules.blockedBuriedTiles(zi,deps.TileType,true); // Weekly respawns may reuse an existing excavation.
     const storyVaultSite = window.RuinSites?.storyVaultSite?.(mapId); // Keep weekly diggable treasure off the world-persistent Harlyao vault's one hidden tile.
     const authoredDigSpots=window.RuinSites?.authoredDigSpots?.(mapId)||[]; // Keep weekly treasure off named tomb excavation sites.
     const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...(storyVaultSite ? [storyVaultSite] : []),...authoredDigSpots];
-    const spots = deps.findZoneFlatEmptyTiles(mapId, targetCount, rng, avoid);
+    const spots = deps.findZoneFlatEmptyTiles(mapId, targetCount, rng, avoid)
+      .filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true));
     const holeChance = Number(window.RuinSites?.treasureHoleChance?.()) || 0; // Rare: the "treasure" is the roof of a buried ruin (js/ruin-sites.js).
     const holeRng = deps._mbRng(deps._seedFromString(mapId + ':treasure-ruin-hole:' + weekIndex())); // Ruin-hole placement stays on its independent world-seeded stream.
     const tierRng = deps._mbRng(deps._seedFromString(mapId + ':treasure-tier:' + weekIndex())); // Tier stream does not alter scatter locations or hole rarity.
@@ -278,16 +258,19 @@
   // placement rather than leaving companion hints pointed at an impossible site.
   function _repairBlockedTreasurePlacements(mapId, persisted) {
     const zi = deps._zoneScenes.get(mapId); // Used to inspect the current authored terrain beneath persisted treasure.
-    if (!zi || !persisted?.placements?.length) return 0;
-    const blocked = persisted.placements.filter(placement => !placement.found && _isTreasureBlockedTileType(zi.grid?.[placement.row]?.[placement.col]?.type)); // Used as the set of inaccessible legacy road/water placements that need relocation.
+    if (!zi?.grid || !persisted?.placements?.length) return 0;
+    const rules = window.WildernessPlacementRules; // Save repair uses precisely the same policy as weekly scatter.
+    const blocked = persisted.placements.filter(placement => !placement.found && !rules.canPlaceBuried(zi.grid?.[placement.row]?.[placement.col],deps.TileType,true));
     if (!blocked.length) return 0;
     const blockedSet = new Set(blocked); // Used to retain all unaffected placements without relying on coordinate equality.
     const kept = persisted.placements.filter(placement => !blockedSet.has(placement)); // Used as the repaired placement list and as occupied positions during replacement search.
-    const blockedTerrainTiles = _treasureBlockedTerrainTiles(zi); // Used to prevent replacement candidates from landing on any road or waterway tile.
+    const blockedTerrainTiles = rules.blockedBuriedTiles(zi,deps.TileType,true); // Reserve every invalid terrain tile before sampling.
+    const storyVaultSite = window.RuinSites?.storyVaultSite?.(mapId); // Repairs, like fresh scatter, cannot claim the unique vault tile.
     const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...kept,
-      ...(window.RuinSites?.authoredDigSpots?.(mapId)||[])]; // Keep repair placements away from named Lich burrows.
+      ...(storyVaultSite?[storyVaultSite]:[]), ...(window.RuinSites?.authoredDigSpots?.(mapId)||[])];
     const rng = deps._mbRng(deps._seedFromString(mapId + ':treasure-access-repair:' + weekIndex())); // Used to make save repair deterministic for this zone/week.
-    const replacements = deps.findZoneFlatEmptyTiles(mapId, blocked.length, rng, avoid); // Used one-for-one to relocate as many blocked chests as the zone can legally fit.
+    const replacements = deps.findZoneFlatEmptyTiles(mapId, blocked.length, rng, avoid)
+      .filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true)); // Retain only legal replacement sites.
     let repaired = 0; // Used for repair diagnostics and to distinguish relocated chests from dropped inaccessible ones.
     for (let i = 0; i < blocked.length; i++) {
       const replacement = replacements[i]; // Used to move this legacy chest while preserving its existing loot bundle.
