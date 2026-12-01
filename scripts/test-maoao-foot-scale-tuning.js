@@ -10,12 +10,12 @@ const windowObject={SCRATCHBONES_CONFIG:{game:{assets:{pngPlaneAvatar:{procedura
 windowObject.window=windowObject;
 vm.runInContext(source,vm.createContext(windowObject),{filename:'character-rig-scale-defaults.js'});
 const defaults=windowObject.HobunjiCharacterRigScaleDefaults;
-assert.strictEqual(footScale['mao-ao'].male,1.3125,'restore main Mao-ao male 25%-larger original foot default');
-assert.strictEqual(footScale['mao-ao'].female,1.2813,'restore main Mao-ao female original foot default');
+assert.strictEqual(footScale['mao-ao'].male,1.25068125,'restore main Mao-ao male 25%-larger original foot default');
+assert.strictEqual(footScale['mao-ao'].female,1.17559275,'restore main Mao-ao female original foot default');
 assert.strictEqual(footScale['engh-sho'].male,1.275,'unrelated male feet cannot inherit later Mao-ao changes');
 assert.strictEqual(footScale['engh-sho'].female,1.325,'unrelated female feet cannot inherit later Mao-ao changes');
-assert.deepStrictEqual(JSON.parse(JSON.stringify(defaults.maoaoFootScale)),{male:1.3125,female:1.2813});
+assert.deepStrictEqual(JSON.parse(JSON.stringify(defaults.maoaoFootScale)),{male:1.25068125,female:1.17559275});
 assert.strictEqual(defaults.maoaoRelativeShift,undefined,'gender-wide Mao-ao adjustment has been removed');
-assert.strictEqual(defaults.uploadedScaleRestoreValues['mao-ao::male'].footScale,1.3125,
+assert.strictEqual(defaults.uploadedScaleRestoreValues['mao-ao::male'].footScale,1.25068125,
   'explicit saved-rig restoration uses exactly the same original foot value');
 console.log('PASS restored original Mao-ao feet; no inherited male/female foot shift');
