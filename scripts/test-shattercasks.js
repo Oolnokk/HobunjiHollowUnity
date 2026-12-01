@@ -775,6 +775,9 @@ async function arenaScenario() {
     assert(flew,'all three traditions use the native ballistic throw');
     assert.deepEqual(impacts,[{cause:'throw-ground-impact',y:4.45}],'landing resolves once at the actual story elevation');
     assert.equal(bomb.flying,false);assert.equal(bomb.exploded,false);assert.equal(bomb.spawnedAtMs,fuseStart);
+    assert.equal(bomb.col,Math.floor(bomb.group.position.x),'landed bomb is interactable on its new column');
+    assert.equal(bomb.row,Math.floor(bomb.group.position.z),'landed bomb is interactable on its new row');
+    assert.notEqual(bomb.col,1,'test flight actually left its original tile');
     game.Shattercasks.discardBurden(bomb);
   }
   for(let r=1;r<8;r++)for(let c=1;c<8;c++)tiles[r][c]={type:'rock'};
