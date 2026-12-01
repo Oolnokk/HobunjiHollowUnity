@@ -164,6 +164,7 @@
       let menuOpen = false;
       let mainMenuOpen = false; // True only for the real main menu panel (not modal gates that reuse menuOpen); drives the world-render throttle.
       function openMenu(targetPanel = 'inventory') {
+        finishQuickHeldDrink('interrupted');
         menuOpen = true;
         mainMenuOpen = true;
         // Release shoulder-surf's Pointer Lock (see requestShoulderSurfPointerLock
@@ -25028,6 +25029,7 @@
       //   'toStrike'      — playing forward toward strike/recovery; commits once at strikeFrac.
       //   'canceling'     — easing back to neutral (tap released before the hold armed); never commits.
       let _heldDrinkPhase = null;
+      let _quickHeldDrink = null; // Visual-only potion session, owned by updateToolMesh.
       let _heldDrinkProgress = 0; // 0..1 forward progress through the authored drink animation.
       let _heldDrinkApply = null; // Used to apply the held-item effect at the authored drink strike.
       let _heldDrinkApplied = false; // Used to guarantee at most one commit callback per drink animation.
@@ -25304,6 +25306,81 @@
         _heldDrinkIdleStart.active = false; // Aborted holds must not reuse a previous item's grip.
       }
 
+      // Queue until the next game frame so controller selection can release its action lock.
+      function queueQuickHeldDrinkAnimation(itemKey, applyAtStrike, onFinish) {
+        if (_quickHeldDrink || _heldDrinkPhase || _heldThrowAimT || window.HeldItemActionInput?.isActive?.()
+            || !window.HeldActionAnimations?.drink || !(inventory[itemKey] > 0)) return false;
+        const item = getInventoryStackItems().find(entry => entry.key === itemKey);
+        if (!item) return false;
+        _quickHeldDrink = { item, applyAtStrike, onFinish, area: currentArea, mode: heldMode,
+          tool: activeTool, itemIndex: activeItemIndex, lock: null, started: false };
+        return true;
+      }
+
+      function finishQuickHeldDrink(reason) {
+        const session = _quickHeldDrink;
+        if (!session) return;
+        _quickHeldDrink = null;
+        if (session.started && _heldDrinkPhase) abortHeldDrinkAnimation();
+        session.lock?.release?.();
+        heldItemHolder.visible = false;
+        session.onFinish?.(reason);
+      }
+
+      function updateQuickHeldDrink(dt) {
+        const session = _quickHeldDrink;
+        if (!session) return false;
+        const locks = window.CharacterActionLocks;
+        if (menuOpen || dialogueOpen || paused || document.hidden || currentArea !== session.area
+            || heldMode !== session.mode || activeTool !== session.tool
+            || (heldMode === 'item' && !_heldDrinkApplied && activeItemIndex !== session.itemIndex)
+            || window.MusicMinigame?.state?.instrumentKey
+            || locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
+            || locks?.isLockedIgnoringOwner?.(PLAYER_ACTION_LOCK_ID, 'actions', 'quick-potion-drink')) {
+          finishQuickHeldDrink('interrupted');
+          return false;
+        }
+        try {
+          if (!session.started) {
+            if (!(inventory[session.item.key] > 0) || !locks?.acquire) {
+              finishQuickHeldDrink('unavailable');
+              return false;
+            }
+            session.lock = locks.acquire({ owner: 'quick-potion-drink',
+              participants: [{ id: PLAYER_ACTION_LOCK_ID, channels: ['actions'] }],
+              reason: 'Quick potion drink' });
+            if (!session.lock) {
+              finishQuickHeldDrink('unavailable');
+              return false;
+            }
+            window.Combat?.input?.cancelPress?.(1);
+            window.Combat?.input?.cancelPress?.(2);
+            window.Combat?.cancelAllStaged?.();
+            window.RangedWeapons?.cancelPlayerAction?.();
+            cancelPlayerToolAnimationForInteraction();
+            toolHolder.visible = false;
+            updateHeldItemHolder(0, session.item);
+            if (!beginHeldDrinkAnimation(session.item.key, session.applyAtStrike)) {
+              finishQuickHeldDrink('animation-unavailable');
+              return false;
+            }
+            session.started = true;
+            continueHeldDrinkAnimation();
+          }
+          toolHolder.visible = false;
+          updateHeldItemHolder(dt, session.item);
+          if (!_heldDrinkPhase) {
+            finishQuickHeldDrink('finished');
+            return false;
+          }
+          return true;
+        } catch (error) {
+          finishQuickHeldDrink('error');
+          window.__farmLog?.('[quick-potion] ' + String(error), 'warn');
+          return false;
+        }
+      }
+
       function getPlayerDrinkSourceTransform(itemKey, neutralPose) {
         const sourceProbe = new THREE.Group(); // Fallback hand transform when the rendered held plane has not appeared yet.
         playerMesh.add(sourceProbe);
@@ -25353,10 +25430,10 @@
         log: (message, level) => window.__farmLog?.(message, level),
       });
 
-      function updateHeldItemHolder(dt = 0) {
+      function updateHeldItemHolder(dt = 0, overrideItem = null) {
         _heldAttachStamp++;
         const vessel = heldMode === 'item' ? window.FestivalSystem?.heldVessel?.() : null; // Display the festival bowl or keg cup as a genuine held sprite while item mode is selected.
-        const item = window.MusicMinigame?.state?.instrumentItem
+        const item = overrideItem || window.MusicMinigame?.state?.instrumentItem
           || (vessel || getVisibleInventoryItem()); // The displayed Pack garment, gift resolver and hand pose now agree on one actual held object.
         if (_heldDrinkPhase && _heldItemPlane) {
           const animation = window.HeldActionAnimations.drink;
@@ -25680,6 +25757,7 @@
         _toolPoseCentroidDebug.reticleOrbitPitchDeg = 0;
         _toolPoseCentroidDebug.reticleOrbitYawDeg = 0;
         _toolPoseCentroidDebug.reticleTargetWorld = null;
+        if (typeof _quickHeldDrink !== 'undefined' && _quickHeldDrink && updateQuickHeldDrink(dt)) return;
         const musicInstrument = window.MusicMinigame?.state?.instrumentKey || null; // A live music session owns its prop without unlocking ordinary combat/tools.
         if (window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
             && (musicInstrument !== 'kurraya' ||
@@ -34267,7 +34345,10 @@
         continueHeldDrinkAnimation,
         cancelHeldDrinkAnimation,
         abortHeldDrinkAnimation,
+        queueQuickHeldDrinkAnimation,
       });
+      window.addEventListener('blur', () => finishQuickHeldDrink('interrupted'));
+      document.addEventListener('visibilitychange', () => { if (document.hidden) finishQuickHeldDrink('interrupted'); });
 
       // A held-item action mid-hold must not survive losing input ownership
       // to a menu/dialogue/pause — abort back to neutral rather than leaving
