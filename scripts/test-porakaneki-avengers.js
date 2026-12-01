@@ -391,6 +391,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   // portrait and landscape wilderness maps, including after regeneration.
   contextWindow.WildernessObjectFootprints = require('../docs/js/wilderness-object-footprints.js'); // The real temporary-camp test uses the same rock footprint helper as browser production.
   const realPlacementContext = vm.createContext({ window: contextWindow, globalThis: contextWindow, console, Math, Set, Map, Object, Date }); // Shared window permits the real placement modules to replace the earlier test-only stamper.
+  contextWindow.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
   vm.runInContext(read('docs/js/temporary-locales.js'), realPlacementContext);
   vm.runInContext(read('docs/js/porakaneki-camp-placement-policy.js'), realPlacementContext);
   for (const { cols, rows } of [{ cols: 96, rows: 96 }, { cols: 64, rows: 96 }, { cols: 96, rows: 64 }]) {
