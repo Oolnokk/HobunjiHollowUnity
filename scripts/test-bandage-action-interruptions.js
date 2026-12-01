@@ -83,7 +83,38 @@ assert.equal(helper('obj_door_toggle'), false, 'duplicate action ownership canno
 
 // Guard the early-return integration points without reimplementing their action semantics.
 assert.match(gameSource, /interruptBandagingForAction\(activeAction, attackAction \? 'attack' : 'action'\);[\s\S]{0,300}isLocked/);
-assert.match(gameSource, /function beginHeldItemActionDescriptor\(action\) \{\s*if \(action === 'consume_held_item' \|\| action\.startsWith\('obj_process_'\)\) interruptBandagingForAction/);
+// Execute the real held-action gate: quick drinks own the hands, otherwise bandaging
+// must still end before the selected food or processor hold begins.
+const heldBegin = gameSource.indexOf('function beginHeldItemActionDescriptor(');
+const heldEnd = gameSource.indexOf('\n      // Whether', heldBegin);
+assert(heldBegin >= 0 && heldEnd > heldBegin, 'locate the real held-item dispatcher');
+let quickDrinkActive = false; // Models the temporary action owner during a quick drink.
+const heldCalls = []; // Verifies dispatch order, including both supported hold types.
+window.HobunjiDrunkGameplayBridge = {
+  isQuickPotionActive: () => quickDrinkActive,
+  beginHeldItemAction() { heldCalls.push('consume'); assert.equal(bandaging, false); return true; },
+};
+const beginHeld = vm.runInNewContext('(' + gameSource.slice(heldBegin, heldEnd) + ')', {
+  window,
+  interruptBandagingForAction: helper,
+  beginHeldProcessorInsertion(action) { heldCalls.push(action); assert.equal(bandaging, false); return true; },
+});
+for (const action of ['consume_held_item', 'obj_process_insert']) {
+  bandaging = true;
+  quickDrinkActive = true;
+  const priorCalls = heldCalls.length;
+  const priorCancels = cancellations.length;
+  assert.equal(beginHeld(action), false, 'quick drink blocks competing held-item action');
+  assert.equal(heldCalls.length, priorCalls);
+  assert.equal(cancellations.length, priorCancels);
+  assert.equal(bandaging, true, 'blocked action must not interrupt bandaging');
+  quickDrinkActive = false;
+  assert.equal(beginHeld(action), true);
+  assert.equal(heldCalls.length, priorCalls + 1);
+  assert.equal(cancellations.length, priorCancels + 1);
+  assert.equal(cancellations.at(-1).detail.action, action);
+}
+assert.deepEqual(heldCalls, ['consume', 'obj_process_insert']);
 assert.match(gameSource, /if \(btn\.action === 'campfire_menu'\) \{\s*if \(window\.WildernessCampfire\?\.beginInteractionHold/, 'campfire action routes through its own interruptible hold owner');
 assert.match(gameSource, /if \(!btn\) \{ performJumpAction\(\); return; \}/, 'an empty Interact still falls back to Jump');
 

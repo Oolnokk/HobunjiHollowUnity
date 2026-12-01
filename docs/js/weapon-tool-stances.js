@@ -727,6 +727,7 @@
   }
 
   function idleBodyYawSnapshot(target = {}) {
+    if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) { target.active = false; target.yawDeg = 0; target.reason = 'quick-potion-drink'; return target; }
     if (window.__hobunjiFurnitureDebug?.sitInteraction && window.__hobunjiFurnitureDebug.sitInteraction.phase !== 'out') { target.active = false; target.yawDeg = 0; target.reason = 'seated-body'; return target; }
     const heldMode = deps?.getHeldMode?.(); // EquipmentPanel/game inject this so holstered tools cannot leave an invisible weapon stance rotating the body.
     if (heldMode != null && heldMode !== 'tool') {
@@ -761,6 +762,7 @@
   // True while the player holds a weapon in its Light/Heavy idle stance or is mid-attack with it: the poses the stance-drop runtime
   // (weapon-stance-drop-runtime.js) lowers the whole body for. Allocation-free; same put-away/seated gates as idleBodyYawSnapshot.
   function stanceEngaged() {
+    if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false; // The held bottle, not the hidden weapon, owns the live pose.
     if (window.__hobunjiFurnitureDebug?.sitInteraction && window.__hobunjiFurnitureDebug.sitInteraction.phase !== 'out') return false;
     const heldMode = deps?.getHeldMode?.();
     if (heldMode != null && heldMode !== 'tool') return false;
