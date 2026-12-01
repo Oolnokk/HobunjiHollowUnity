@@ -160,4 +160,27 @@ assert.ok(
   'legacy repair reports its relocation through the existing debug log',
 );
 
+// A saved chest on an occupied ruin tile must move, preserving its loot and slot.
+const overlapContext=createContext();
+const overlapHarness=createHarness(overlapContext,{week:0,placements:[{col:1,row:0,slot:7,found:false,loot:legacyLoot}]});
+overlapContext.window.RuinSites={buriedReservations:()=>[{col:1,row:0}]};
+overlapContext.window.WildTreasure.ensureZone(overlapHarness.mapId);
+const moved=overlapHarness.treasurePersist.get(overlapHarness.mapId).placements[0];
+assert.deepEqual({col:moved.col,row:moved.row},{col:0,row:1});
+assert.equal(moved.slot,7);
+assert.equal(moved.loot,legacyLoot);
+assert.ok(overlapHarness.avoidSnapshots[0].has('1,0'),'exposed ruin entrance is reserved');
+assert.equal(overlapContext.window.WildTreasure.placementReservations(overlapHarness.mapId)[0],moved);
+
+// Rainwater must not relocate an already dug chest.
+const wetContext=createContext();
+const wetHarness=createHarness(wetContext,{week:0,placements:[{col:1,row:0,slot:2,found:false,loot:legacyLoot}]});
+Object.assign(wetHarness.grid[0][1],{type:wetHarness.TileType.TRENCH,water:.5,depth:1});
+wetContext.window.WildTreasure.ensureZone(wetHarness.mapId);
+const wet=wetHarness.treasurePersist.get(wetHarness.mapId).placements[0];
+assert.equal(wet.col,1);
+assert.equal(wet.row,0);
+assert.equal(wet.slot,2);
+assert.equal(wetHarness.avoidSnapshots.length,0,'valid wet trench does not trigger relocation');
+
 console.log('Wild treasure road-spawn regression checks passed.');
