@@ -169,10 +169,10 @@
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
   <script src="js/pixel-work-yield.js?v=20261126h097bdbf"></script>
   <script src="js/tool-metal-recolor.js?v=20261127ruinBlotchLift6"></script>
-  <script src="js/metal-armor-system.js?v=20261124patternNestAudit2"></script>
+  <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
   <script src="config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
-  <link rel="stylesheet" href="style.css?v=20261124bulkRebase4">
+  <link rel="stylesheet" href="style.css?v=20261130smithPreview3">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
@@ -679,9 +679,11 @@
   <script src="js/modular-weapons.js?v=20261130flailRestAngle1"></script>
   <script src="js/bandit-captain-armaments.js?v=20261130delverCredit3"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261016proposals1"></script>
-  <script src="js/foundry-shop.js?v=20261116subtiers1"></script>
+  <script src="js/foundry-shop.js?v=20261130smithPreview2"></script>
   <script src="js/metal-reinforcement.js?v=20261116bar50PowerRange075150"></script>
-  <script src="js/metal-craft-shop.js?v=20261124patternNestAudit3"></script>
+  <script src="tools/modular-weapon-editor/full-assembly-preview.js?v=20261127destinationMount1"></script>
+  <script src="js/smithy-item-preview.js?v=20261130smithPreview3"></script>
+  <script src="js/metal-craft-shop.js?v=20261130smithPreview3"></script>
   <!-- Ambient wildlife den spawning, per-den shared genotype rolls, and
        wildlife-vs-wildlife skirmish damage (window.WildlifeSpawn) — reads
        window.BanditCamps/window.CreatureGenetics/window.CreatureGeneticsRender
@@ -1735,6 +1737,7 @@
            from dug-up metal bars, then plate/clear/reinforce them; see
            renderMetalCraftShopPage() in game.js. ───────────────────────── -->
       <div class="mp-pane" id="mpMetalCraftShop">
+        <div id="smithyShopControls" data-ctrl-scroll>
         <div class="supply-top-row">
           <div class="wallet-display"><div class="wallet-icon">💰</div><div class="wallet-label">Current bronze</div><div class="wallet-amount" id="mcGoldDisplay">0<span class="wallet-unit">g</span></div></div>
         </div>
@@ -1742,6 +1745,12 @@
           <div class="menu-section-title">Sloomi &amp; Kzubug's Smithing Counter</div>
           <div id="metalCraftShopList" class="supply-list"></div>
         </div>
+        </div>
+        <aside id="smithyItemPreview" role="group" aria-label="Smithy item preview">
+          <div class="loadout-preview-title" tabindex="0">Item preview <span id="smithyPreviewName">Select an item</span></div>
+          <div id="smithyPreviewStage"><img id="smithyPreviewImage" alt="" hidden></div>
+          <div id="smithyPreviewStatus" role="status" tabindex="0">Select a recipe or treatment.</div>
+        </aside>
       </div><!-- /mpMetalCraftShop -->
 
       <!-- ── Garanki Gabu's unbinding & enchanting pane (no tab button — opened

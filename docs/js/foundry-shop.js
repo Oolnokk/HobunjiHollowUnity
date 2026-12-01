@@ -54,7 +54,7 @@
       option.value = key; input.appendChild(option);
     }
     input.value = value;
-    input.onchange = () => { changed(input.value); deps.rerender(); };
+    input.onchange = () => { global.SmithyItemPreview?.saved('foundry-builder'); changed(input.value); deps.rerender(); };
     wrapper.appendChild(input);
     return wrapper;
   }
@@ -102,6 +102,11 @@
     button.onclick = () => { const result = craft(selection.shaft, selection.head, selection.metal); deps.showToast(result.message, result.ok); deps.rerender(); };
     section.appendChild(button);
     if (owned || shortages.length) section.appendChild(element('p', owned ? 'This exact combination is already in your equipment.' : `To forge, you still need: ${shortages.join(', ')}.`, 'foundry-craft-status'));
+    const sharedPreview = global.SmithyItemPreview?.register(section, 'foundry-builder', () => ({
+      label: definition.label, sprite: item, options: { targetHex: deps.METAL_DEFS[selection.metal].hex },
+      assembly: definition.weaponAssembly?.flail ? definition.weaponAssembly : null, note: 'Newly forged',
+    })); // Real shop uses the shared right panel; standalone builder retains its existing inline image.
+    if (!sharedPreview) {
     const image = document.createElement('img'); // Cached composition uses exactly the runtime sprite; metal uses the existing recolorer.
     const serial = ++previewSerial; // Ignore older selections resolving after the current one.
     image.alt = 'Custom weapon preview'; image.style.cssText = 'height:clamp(100px,22vh,170px);width:min(100px,100%);object-fit:contain;justify-self:center';
@@ -109,6 +114,7 @@
     global.ToolMetalRecolor.getRecoloredCanvas(item, { targetHex: deps.METAL_DEFS[selection.metal].hex }).then(canvas => {
       if (serial === previewSerial && image.isConnected) image.src = canvas.toDataURL('image/png');
     }).catch(error => { if (serial === previewSerial && image.isConnected) { image.alt = error.message; deps.showToast(error.message, false); } }); // Ignore an outdated preview failure.
+    }
     const donor = config.shafts[selection.shaft].sourceShape; // Explain the donor rules before spending resources.
     const handMode = global.HobunjiHandToolGrips?.weaponHandModeForTool?.(donor) || 'two-hand'; // Shared runtime handedness.
     const weaponDetails = element('details', '', 'foundry-weapon-details'); // Long technical descriptions stay available without pushing the primary action off a phone screen.
@@ -117,7 +123,7 @@
     if (definition.slots.some(slot => slot !== 'weapon'))
       weaponDetails.appendChild(element('p', 'This head supplies utility abilities on a tool-worthy haft. Each tool slot uses its existing action-specific Mastery XP source and amount.'));
     if (definition.weaponAssembly?.flail)
-      weaponDetails.appendChild(element('p', 'Flexible rope/chain: attached to the haft and head with live swinging physics. The still image previews the haft; the head is rendered separately while equipped.'));
+      weaponDetails.appendChild(element('p', 'Flexible rope/chain: attached to the haft and head with live swinging physics. ' + (sharedPreview ? 'The shop preview shows the head in its suspended rest pose.' : 'The still image previews the haft; the head is rendered separately while equipped.')));
     section.appendChild(weaponDetails);
     const debug = element('details', '', 'foundry-weapon-diagnostics'); // Console-free mobile diagnostics, opened only on demand.
     debug.appendChild(element('summary', 'Weapon assembly diagnostics'));
