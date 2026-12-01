@@ -77,8 +77,16 @@ for(const species of ['tzatzul','skeeri','pingdort']){
   const vertical=flight.start(actor,species+'-vertical',to,{...to,worldY:8},{...opts,dive:false});
   assert(vertical);assert.equal(actor.facing,expectedYaw,'pure vertical movement does not snap yaw');
   assert.equal(actor[opts.pitchKey],0,'ordinary flight stays level like Tzatzul');
-  window.PerchSupport.forget(actor);
-  assert.equal(flight.move(actor,vertical,.5),false,'lost support does not move a bird through geometry');
+  const replacement=window.PerchSupport.point(species+'-replacement',900,800,3);
+  assert(window.PerchSupport.attach(actor,replacement));
+  assert.equal(flight.move(actor,vertical,.5),false,'an old leg cannot move a replacement perch');
+  assert.equal(actor.x,900);assert.equal(actor.y,800);assert.equal(actor.branchSurfaceY,3);
+  const resumed=flight.start(actor,species+'-resume',{x:900,y:800,worldY:3},to,opts);
+  assert(resumed);actor.prone=true;
+  assert.equal(flight.move(actor,resumed,.5),false,'a prone bird relinquishes aerial movement');
+  actor.prone=false;window.PerchSupport.forget(actor);
+  assert.equal(flight.move(actor,resumed,.5),false,'lost support does not move a bird through geometry');
+  assert.equal(flight.start(actor,'invalid-speed',from,to,{...opts,speed:0}),null,'invalid speed cannot attach a flight');
 }
 const legacy=flight.start({health:20},'tzatzul-timing',from,to,{unit:64,speed:7,minDuration:.55,maxDuration:5,horizontalTiming:true,poseKey:'tzatzulFlightPose',pitchKey:'tzatzulDivePitchRad',dive:true});
 assert(Math.abs(legacy.duration-5/7)<1e-12,'Tzatzul retains its original horizontal pacing');
