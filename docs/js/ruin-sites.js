@@ -276,7 +276,7 @@
     if (zoneId !== STORY_VAULT_ZONE) return false;
     const site = storyVaultSite(zoneId);
     if (!site || site.revealed) return false;
-    const zi = deps?._zoneScenes?.get?.(zoneId);
+    const zi = currentZoneInfo(zoneId);
     if (zi?.grid?.[site.row]?.[site.col]?.type !== deps.TileType?.TRENCH) return false;
     if (!window.DelversGuild?.uncoverVault?.()) return false;
     deps?.showToast?.('The talisman flashes! Beneath the earth is an ancient stone shaft.', true);
@@ -374,7 +374,7 @@
     return [...(story?[story]:[]),...named,...holes];
   }
   function authoredDigCheck(zoneId) {
-    const zi=deps?._zoneScenes?.get?.(zoneId);
+    const zi=currentZoneInfo(zoneId);
     if(!zi?.grid)return false;
     const ready=authoredBuriedSites(zoneId).filter(record=>!record.dug&&zi.grid[record.row]?.[record.col]?.type===deps.TileType?.TRENCH);
     if(!ready.length)return false;
@@ -531,8 +531,7 @@
       setTimeout(()=>window.ZoneRegrowth?.refreshZoneGroundVisuals?.(zoneId,storySite.col,storySite.row),0);
     }
     if (storySite && !storySite.revealed && zGrid?.[storySite.row]?.[storySite.col]?.type === deps.TileType?.TRENCH) {
-      storyVaultDigCheck(zoneId); // A previously dug tile should also reveal the story shaft after reload.
-      return;
+      if(storyVaultDigCheck(zoneId))return; // A previously dug tile reveals the shaft once its scene is registered.
     }
     if (!zScene || (!sites.length && !holes.length && !storySite?.revealed && !authored.some(record=>record.dug))) return;
     ensurePieces().then(() => {
