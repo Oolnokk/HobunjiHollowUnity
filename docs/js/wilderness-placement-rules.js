@@ -54,7 +54,7 @@
   // all use this before their individual habitat/spacing filters. Exceptions
   // deliberately remain opt-in (e.g. cliff-backed entrances).
   function sourceTileAllowed(tile,options=NO_EXCEPTIONS){
-    return !!tile
+    return !!(tile
       && (options.allowWater||!tile.water)
       && (options.allowPath||!tile.path)
       && (options.allowRamp||!tile.ramp)
@@ -64,7 +64,7 @@
       && (options.allowBorderEscarpment||!tile.distantBoundaryLandscape)
       && (options.allowPlateauRing||!tile.plateauRing||tile.ramp)
       && (options.allowDesignReserve||!tile.designReserve)
-      && (options.allowOccupied||!tile.occupiedBy);
+      && (options.allowOccupied||!tile.occupiedBy));
   }
 
   const NO_EXCEPTIONS=Object.freeze({}); // Shared default for high-volume footprint scans.
