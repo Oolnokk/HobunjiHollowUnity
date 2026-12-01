@@ -153,7 +153,7 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   },Box3:class{},Color:class{},DoubleSide:2,SRGBColorSpace:'srgb'};
   let area=zone, imageSource=null;
   const buildingScenes=new Map(),player={x:22*32,y:23*32,vx:0,vy:0};
-  const DS={clearScope(){},registerSurface(){},sampleSupport:()=>({id:'floor',y:0}),addBeforeRenderClient(){}};
+  const DS={clearScope(){},registerSurface(){},sampleSupport:()=>({id:'floor',y:0}),addBeforeRenderClient(){},debugSnapshot:()=>({})};
   let shaftMounts=0; // Tests the fixed vault's additional composed hub without requiring three.js or GPU geometry.
   const ShaftHub={
     compose({originX,originZ}){
