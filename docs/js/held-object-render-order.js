@@ -2139,16 +2139,15 @@
   }
 
   function prepareTintCoverDepthMaterials(covers) {
-    const states = new Map();
-    for (const object of covers) {
-      forEachMaterial(object.material, material => {
-        saveMaterialState(states, material);
-        material.colorWrite = false;
-        material.depthTest = true;
-        material.depthWrite = true; // Real foreground cover depth for held weapons/hands.
-        material.stencilWrite = false;
-        setSurfaceOcclusionDepthOnly(material, true);
-      });
+    // Use the exact same read-only actor stencil as the tint draw. Writing
+    // cover depth across the entire replay scissor (or clipped wet tile ring)
+    // creates a depth discontinuity at its artificial rectangular boundary.
+    // Only pixels whose visible actor/gear was eligible for tint need new depth.
+    const states = prepareOverlayCoverTintMaterials(covers);
+    for (const material of states.keys()) {
+      material.colorWrite = false;
+      material.depthWrite = true;
+      setSurfaceOcclusionDepthOnly(material, true);
     }
     return states;
   }

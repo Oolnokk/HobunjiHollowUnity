@@ -799,7 +799,24 @@ assert.equal(coverMaterial.stencilFuncMask, 1, 'only visible held, hand or foot 
 const depthStates = coverFns.prepareTintCoverDepthMaterials([{material: coverMaterial}]);
 assert.equal(coverMaterial.colorWrite, false, 'cover depth is restored without double-applying the color');
 assert.equal(coverMaterial.depthWrite, true, 'cover depth protects held weapons');
-assert.equal(coverMaterial.stencilWrite, false, 'cover depth writes are not restricted to foot pixels');
+assert.equal(coverMaterial.stencilWrite, true, 'cover depth uses the same read-only actor stencil as tint');
+assert.equal(coverMaterial.stencilWriteMask, 0, 'depth restoration cannot alter actor or owner stencil bits');
+assert.equal(coverMaterial.stencilFunc, 514, 'depth restoration requires the wet actor bit');
+assert.equal(coverMaterial.stencilFuncMask, 1, 'owner bits must not qualify unrelated pixels for depth restoration');
+assert.equal(coverMaterial.stencilRef, 1, 'depth restoration requires the same bit as tint');
+assert.equal(coverMaterial.stencilZPass, 7680, 'depth restoration keeps existing stencil values');
+// Model three pixels inside the replay scissor and one just outside it.
+// The old unmasked depth restore changes unrelated terrain inside the box.
+const coverDepth = [0.8, 0.7, 0.8, 0.8]; // Existing scene depth.
+const coverStencil = [0, 1, 0xfc, 1]; // Dry, wet actor, unrelated owner bits, outside scissor.
+for (let pixel = 0; pixel < 3; pixel++) {
+  if (!coverMaterial.stencilWrite ||
+      (coverStencil[pixel] & coverMaterial.stencilFuncMask) === (coverMaterial.stencilRef & coverMaterial.stencilFuncMask)) {
+    coverDepth[pixel] = Math.min(coverDepth[pixel], 0.4);
+  }
+}
+assert.deepEqual(coverDepth, [0.8, 0.4, 0.8, 0.8],
+  'water/slush replay leaves unrelated scene depth intact on both sides of its artificial box boundary');
 assert.equal(handStates.size, 1, 'held/hand/foot material state can be restored');
 assert.equal(tintStates.size, 1, 'tint material state can be restored');
 assert.equal(depthStates.size, 1, 'depth replay material state can be restored');
