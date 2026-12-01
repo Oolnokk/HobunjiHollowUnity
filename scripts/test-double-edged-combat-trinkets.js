@@ -12,7 +12,7 @@ const R=w.ResourceSystem,player={health:100,maxHealth:100,stamina:100,maxStamina
 R.initEntity(player);
 const gear={trinkets:[],equippedTrinkets:[]},calls=[];
 const deps={player,getGearInventory:()=>gear,saveGearInventory(){},showToast(){},
-  damageCreature:(target,amount,fromX,fromY,knockback,options)=>{calls.push({target,amount,options});return amount;},
+  damageCreature:(target,amount,fromX,fromY,knockback,options)=>{calls.push({target,amount,knockback,options});return amount;},
   damagePlayer:(amount,fromX,fromY,knockback,options)=>{calls.push({amount,knockback,options});return amount;}};
 w.Combat={deps,init(injected){this.deps=injected;},update(){}};
 load('docs/js/activity-events.js');load('docs/js/trinket-system.js');
@@ -21,7 +21,7 @@ load('docs/js/combat/double-edged-combat-trinkets.js');
 w.Combat.init(deps);
 const T=w.TrinketSystem,E=w.DoubleEdgedCombatTrinkets;
 const names=['unstableBalance','glassFang','leadKnuckles','bloodrush','ironAnchor','hollowLungs',
-  'falseCourage','fracturedGuard','venomousBlood','berserkersBargain','shatterheart','deathsMomentum','gamblersEye'];
+  'falseCourage','fracturedGuard','venomousBlood','berserkersBargain','shatterheart','deathsMomentum','gamblersEye','reboundTalisman'];
 const loot=JSON.parse(read('docs/config/loot/loot-pools.json'));
 const game=read('docs/game.js'); // Extracts the real Health/Footing routing rather than treating modifier fields as sufficient proof.
 const gameHitMarker='function hitResourceDamage(amount, dmgOpts) {'; // Exact utility invoked by actual damageCreature and damagePlayer.
@@ -239,4 +239,45 @@ assert.equal(calls[0].amount,16,'unequipping Gambler in flight does not erase it
 assert(Math.abs(sampleSpeed('player')-805)<1e-8,'player projectile launches at normal speed after unequipping Gambler');
 assert(read('docs/js/combat/ranged-weapons.js').includes("team === 'player' ? (window.DoubleEdgedCombatTrinkets?.modifier?.('rangedProjectileSpeed') || 1) : 1"));
 assert(read('docs/index.html').includes('src="js/combat/double-edged-combat-trinkets.js?'));
-console.log('13 double-edged combat trinkets: effects, equip/unequip and zero loot sources passed');
+// Run the real movement/staged-strike bridge against the actual gear and hit wrapper.
+w.RangedWeapons = {init() {}};
+w.Combat.beginStagedAction = opts => ({ fire: () => opts.onStrike?.() });
+w.Combat.meleeLungeProfile = distancePx => ({distancePx, pitch: 0, hopUnits: 0, directFlightStrength: 0});
+w.Combat.meleeHit = () => true;
+Object.assign(deps, {
+  TILE: 64, hostileObjects: [], getCurrentArea: () => 'arena',
+  getPlayerPerspectiveTarget: () => ({point:{x:10,y:0,z:0}}),
+  beginCombatLunge(distancePx, durationS, hopUnits, hitTest) {
+    if (player.lunging) return false;
+    Object.assign(player, {lunging:true,lungeDistancePx:distancePx,lungeDur:durationS,lungeT:durationS,lungeHitTest:hitTest});
+    return true;
+  },
+});
+load('docs/js/combat/combat-camera-alignment-bridge.js');
+w.Combat.init(deps);
+w.self = w; load('docs/js/lunge-targeting.js');
+const contact = {health:100,areaId:'arena'}, bystander = {health:100,areaId:'arena'};
+deps.hostileObjects.push(contact);
+w.LungeTargeting.init({player,getHostiles:()=>deps.hostileObjects,getCurrentArea:()=> 'arena'});
+const attack = (copies, stop=true) => {
+  player.x=0;player.y=0;player.lunging=false;
+  deps.beginCombatLunge(128,.4,0,{rangePx:64,halfConeRad:.4});
+  const strike = w.Combat.beginStagedAction({onStrike:()=>{
+    deps.damageCreature(bystander,10,player.x,player.y,100,{attacker:player});
+    deps.damageCreature(contact,10,player.x,player.y,100,{attacker:player});
+    deps.damageCreature(contact,10,player.x,player.y,100,{attacker:player});
+  }});
+  player.x=stop?64:128;
+  if(stop)assert(w.LungeTargeting.hasTargetInCone(player.lungeHitTest));
+  player.lunging=false;w.Combat.update(0);
+  calls.length=0;strike.fire();
+  close(calls[0].knockback,100,'bystander never inherits transferred travel');
+  close(calls[1].knockback,100+(stop?64*copies/.18:0),'each equipped copy adds exact unused-travel knockback');
+  close(calls[2].knockback,100,'same strike cannot transfer twice');
+};
+attack(0);
+const reboundA=wear('reboundTalisman');attack(1);
+const reboundB=wear('reboundTalisman');attack(2);attack(2,false);
+close(T.combatMultiplier('lungeMomentumCollision'),3,'two copies add 200% drawback');
+unwear(reboundB);attack(1);unwear(reboundA);attack(0);
+console.log('14 double-edged combat trinkets: effects, equip/unequip, loot and lunge momentum passed');
