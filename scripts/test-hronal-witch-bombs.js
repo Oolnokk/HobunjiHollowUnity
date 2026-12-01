@@ -83,7 +83,7 @@ assert(bombs.includes('function clearEnemyGrip('),'enemy hand ownership has an e
 assert(bombs.includes('bomb.onPickup=record=>{try{previousPickup?.(record);}finally{clearEnemyGrip(record);}}'),'player pickup clears the previous carrier hand target');
 assert(bombs.includes('bomb.onLost=(record,cause)=>{try{previousLost?.(record,cause);}finally{clearEnemyGrip(record);}}'),'burden loss clears the previous carrier hand target');
 assert(bombs.includes("clearEnemyGrip(bomb); // An explosion must release the carrier's procedural two-hand target"),'detonation clears enemy hand state before removing the mesh');
-assert(bombs.includes("tileHazard(tileAt(mapId,position.x,position.z))"),'water, lava and void also destroy a dropped bomb');
+assert(bombs.includes('landingHazard(bomb,position)'),'settled bombs use the same height-aware hazard policy as falling bombs');
 assert(bombs.includes("glow:'#ff7417'"),'the Hronal glyph glow colour is unchanged');
 
 const carry=read('docs/js/shattercasks.js');
@@ -163,7 +163,7 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
    releaseBurdenDownward(burden){releases++;burden.flying=true;return true;},
    getBurden(id){return burdens.get(id)||null;},
    discardBurden(burden){burden.exploded=true;burden.group.parent?.remove(burden.group);burden.onLost?.(burden,'discarded');return true;},
-   activeBurdenRecords:()=>[...burdens.values()],
+   activeBurdenRecords:(mapId=testArea)=>[...burdens.values()].filter(bomb=>bomb.mapId===mapId),
    applyBlast(){},triggerBurdenBlastAt(){},
   },
   FurniturePatternSurfaces:{setGlowState(_root,state){glowStates.push(state);}},
@@ -314,6 +314,12 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  const directWater=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:0,z:6,fuseSeconds:120});
  directWater.onDrop(directWater); // The player's direct floor placement must obey the same hazard guard as a falling Burden.
  assert.equal(playedSfx.length,beforeWater,'Action 2 in water cannot manufacture a stone-impact sound');
+ runtimeWindow.HronalWitchBombs.tick(.016);
+ assert.equal(directWater.exploded,true,'a settled bomb in water is discarded on its fuse tick');
+ hazardousGrid[6][5]={type:'lava'};
+ const directLava=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:.45,z:6,fuseSeconds:120});
+ runtimeWindow.HronalWitchBombs.tick(.016);
+ assert.equal(directLava.exploded,true,'a settled bomb in lava is discarded on its fuse tick');
  hazardousGrid[6][5]={type:'void'};
  testArea='map_i_dev_random_ruin';supportAt=()=>({y:4});
  const elevated=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:4.45,z:6,fuseSeconds:120});
@@ -337,6 +343,9 @@ assert(/furniture-pattern-surfaces\.js\?v=[A-Za-z0-9_-]+/.test(html));
  assert.equal(fallingIntoVoid.onImpact(fallingIntoVoid,'ceiling-witch-bomb-ground-impact'),true,
   'a genuinely unsupported ruin void disposes of the burden');
  assert.equal(playedSfx.length,beforeVoid,'a bottomless pit makes no artificial stone thud');
+ const directVoid=await runtimeWindow.HronalWitchBombs.spawn({mapId:testArea,scene,x:5,y:.45,z:6,fuseSeconds:120});
+ runtimeWindow.HronalWitchBombs.tick(.016);
+ assert.equal(directVoid.exploded,true,'unsupported settled bombs are discarded by the same hazard check');
  console.log('Hronal Witch-bomb runtime: tube world transform, configured fuse, single-payload lock, accelerating glyph pulse and blast cleanup/unlock/re-dispense PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 
