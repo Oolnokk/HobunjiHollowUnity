@@ -165,6 +165,7 @@
     let lightCaveSconce=null; // Shared ignition callback for ground-fire patches, swung torches and thrown torch projectiles.
     let deathPit=null; // Shared shaft basin and its permanent tradition hazard are owned by this room.
     let ropeChain=null; // Native V50 rope controller owns all rope physics and checkpoint updates after registration.
+    let ropeSession=null; // Native runtime identity for invalidating a cached chain after controller teardown.
     let icePlacement=null; // The existing door-ice generator owns the visible stalagmites over the fire target.
     let flameVisuals=[]; // Authored particle emitters are ticked and disposed with their puzzle, never left running after a reroll.
     const body=(name,geometry,mat,x,py,z)=>{
@@ -826,6 +827,18 @@
       }); // One grouped view includes both of an interior cave's distant note columns.
     }
     rec.targetCount=targets.length;
+    if(kind==='ropeChain')rec.ensureRopes=()=>{
+      if(rec.disposed)return false;
+      const session=bus?.externalRopeSession?.()??null; // Compare only identity; never scan rope meshes.
+      if(ropeChain&&(!bus?.externalRopeSession||session===ropeSession))return true;
+      ropeChain=null;rec.ropeLinked=false;ropeSession=session;
+      if(bus?.hasActiveRuinState?.()!==true){rec.error='Native rope controller is not attached to this ruin scene';return false;}
+      ropeChain=bus.registerExternalRopeChain?.(rec.ropeSpec)||null;
+      rec.ropeLinked=!!ropeChain;
+      rec.error=ropeChain?null:bus.lastExternalRopeError?.()||'Rope controller declined the room';
+      if(ropeChain)options.onLink?.(rec);
+      return !!ropeChain;
+    }; // Permanent traversal hardware is independent of the current puzzle stage.
     rec.tick=(dt)=>{
       if(rec.disposed)return;
       if(rec.attachPitHazard?.())rec.attachPitHazard=null;
@@ -911,13 +924,7 @@
         }
       }
       if(kind==='ropeChain'){
-        if(!ropeChain&&bus?.hasActiveRuinState?.()!==true)rec.error='Native rope controller is not attached to this ruin scene';
-        if(!ropeChain&&bus?.hasActiveRuinState?.()===true){
-          ropeChain=bus?.registerExternalRopeChain?.(rec.ropeSpec)||null;
-          rec.ropeLinked=!!ropeChain;
-          rec.error=ropeChain?null:bus?.lastExternalRopeError?.()||'Rope controller declined the room'; // Surface registration failures in the mobile challenge badge.
-          if(ropeChain)options.onLink?.(rec);
-        }
+        rec.ensureRopes();
         if(ropeChain&&!rec.solved&&isActive()&&player&&Number.isFinite(currentY)
           &&Math.abs(currentY-y)<.9){
           const finish=rec.ropeSpec.exit;
@@ -955,6 +962,7 @@
     rec.animate=dt=>{
       if(rec.disposed)return;
       if(rec.attachPitHazard?.())rec.attachPitHazard=null;
+      rec.ensureRopes?.(); // A previously solved room still needs traversable ropes after loading.
       animateCompleted?.(dt);
       if(rec.solved)for(const emitter of flameVisuals)
         emitter.update?.(Math.max(0,Math.min(.05,Number(dt)||0)),true); // Permanent bowls/sconces stay animated after the puzzle no longer ticks.
