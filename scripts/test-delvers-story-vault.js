@@ -153,7 +153,10 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   },Box3:class{},Color:class{},DoubleSide:2,SRGBColorSpace:'srgb'};
   let area=zone, imageSource=null;
   const buildingScenes=new Map(),player={x:22*32,y:23*32,vx:0,vy:0};
-  const DS={clearScope(){},registerSurface(){},sampleSupport:()=>({id:'floor',y:0}),addBeforeRenderClient(){},debugSnapshot:()=>({})};
+  const staticBlockers=[]; // Capture real registered blockers and exercise their height filters against the trail.
+  const DS={clearScope(scope){for(let i=staticBlockers.length-1;i>=0;i--)if(staticBlockers[i].scope===scope)staticBlockers.splice(i,1);},
+    registerSurface(){},registerBlocker(record){staticBlockers.push(record);},
+    sampleSupport:()=>({id:'floor',y:0}),addBeforeRenderClient(){},debugSnapshot:()=>({})};
   let shaftMounts=0; // Tests the fixed vault's additional composed hub without requiring three.js or GPU geometry.
   const ShaftHub={
     compose({originX,originZ}){
@@ -217,6 +220,25 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert(names.includes('story_vault_shattered_great_door'));
   assert(!names.includes('leaf'),'shattered door must not contain an intact blocking slab');
   assert.equal(authoredBuilds.filter(data=>data.key==='ruinRubblePile').length,3);
+  assert.equal(authoredBuilds.filter(data=>data.key==='ruinPassageDoor').length,2);
+  assert.equal(authoredBuilds.filter(data=>data.key==='ruinTargetPillar').length,4);
+  assert.equal(authoredBuilds.filter(data=>data.key==='ruinStandingBrazier').length,2);
+  assert(authoredBuilds.filter(data=>data.key==='ruinPassageDoor').every(data=>data.parts.every(p=>!['leaf','sill','recess'].includes(p.id))));
+  const accents=ruin.getState().storyVault.visuals.accents;
+  assert.equal(accents.passageFrames,2);assert.equal(accents.pilasters,4);assert.equal(accents.unlitBraziers,2);
+  assert.equal(accents.blockers,staticBlockers.length);
+  assert.equal(accents.missing.length,0);
+  const blocked=(x,z,feet=0,radius=.28)=>staticBlockers.some(record=>{
+    const b=record.bounds;
+    return x>=b.minX-radius&&x<=b.maxX+radius&&z>=b.minZ-radius&&z<=b.maxZ+radius&&
+      record.blocksAt(x,z,1.25,record,radius,{worldY:feet});
+  });
+  for(let z=6.35;z<=26.9;z+=.05)for(const x of [5.90,6.18,6.5,6.81,7.09])
+    assert(!blocked(x,z),'new accents must not block the footprint lanes or their center aisle at '+x+','+z);
+  assert(blocked(4,4.25),'standing brazier has a ground-level blocker');
+  assert(!blocked(4,4.25,2),'brazier blocker respects elevation');
+  assert(blocked(6.5,18.5,2.5),'passage lintel blocks the upper body at its actual height');
+  assert(!blocked(6.5,18.5,0),'open arch remains walkable at floor level');
   assert.deepEqual(Array.from(authoredBuilds[0].parts,p=>p.id),['post_left','post_right','lintel']);
   assert(authoredBuilds.every(data=>!data.puzzle&&!data.decals.length&&!data.itemPlacements.length),'story furniture must be inert, empty and undecorated');
   assert.equal(materialRequests.length,1,'reuse one stone material request for the entire fixed shell');
