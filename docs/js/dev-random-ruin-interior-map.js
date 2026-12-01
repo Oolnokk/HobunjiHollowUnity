@@ -734,6 +734,7 @@
     if(!ruin.occupancy.registerSlidingPushBlock(block))return false;
     ruin.pushBlocks.push(block);
     const pusher={block,worldStep:Math.max(.5,Number(worldStep)||1)}; // Late-built blocks may be under a world-space wing, not the scaled V50 root.
+    if(block.userData.broodStep===true)pusher.broodHome={x:block.position.x,z:block.position.z}; // Original local position for the nest-only recovery action.
     ruin.blockPushers.push(pusher);
     const control={kind:'pushBlock',object:block,label:'Push Stone Block',range:.36,touchIcon:'✋',
       onPress:()=>pushBlock(pusher,getPushFace(pusher,.36),true)}; // This specific block owns its push interaction.
@@ -754,6 +755,45 @@
     if(ruin.blockBrace?.pusher===pusher)ruin.blockBrace=null;
     if(ruin.blockSlide?.block===block)ruin.blockSlide=null;
     ruin.occupancy?.unregisterSlidingPushBlock?.(block); // Removal updates the shared V50 collider ledger without destroying other puzzles.
+    return true;
+  }
+
+  // Explicit nest recovery only; never run collision searches during ordinary movement.
+  function resetBroodPushBlocks(blocks) {
+    if(!ruin?.occupancy||!Array.isArray(blocks)||blocks.length!==2||blocks[0]===blocks[1])return false;
+    if(deps.getCurrentArea?.()!==MAP_ID||ruin.blockSlide||ruin.falling)return false;
+    const pushers=blocks.map(block=>ruin.blockPushers.find(p=>p.block===block&&p.broodHome)); // Only registered Skeeri stones may reset.
+    if(pushers.some(p=>!p||!p.block.parent))return false;
+    const player=deps.player;
+    if(player.climbing||player.onClimbSurface||player._freeJump?.phase==='air'||player.dodging||player.lunging||player.knockbackT>0)return false;
+    const px=player.x/deps.TILE,pz=player.y/deps.TILE,py=ruin.supportY;
+    if(![px,pz,py].every(Number.isFinite))return false;
+    const prior=pushers.map(({block})=>({x:block.position.x,z:block.position.z})); // Rollback keeps both stones unchanged if either home is obstructed.
+    const move=(p,position)=>{p.block.position.x=position.x;p.block.position.z=position.z;p.block.updateMatrixWorld?.(true);};
+    let valid=false;
+    try {
+      // Move both provisionally so one stone's old position cannot falsely obstruct the other's home.
+      pushers.forEach(p=>move(p,p.broodHome));
+      valid=pushers.every(({block})=>{
+        const box=ruin.occupancy.pushBlockBox(block);
+        if(!box)return false;
+        const x=(box.min.x+box.max.x)/2,z=(box.min.z+box.max.z)/2,y=box.min.y,height=box.max.y-y;
+        const radius=Math.max(.02,Math.max(box.max.x-box.min.x,box.max.z-box.min.z)/2-.035);
+        // Never place a stone over, underneath, or through the player.
+        if(px+PLAYER_RADIUS>box.min.x&&px-PLAYER_RADIUS<box.max.x&&pz+PLAYER_RADIUS>box.min.z&&pz-PLAYER_RADIUS<box.max.z
+          &&py+SHAFT_BODY_HEIGHT>=y&&py<=box.max.y+.18)return false;
+        const supported=[[0,0],[-radius,-radius],[-radius,radius],[radius,-radius],[radius,radius]]
+          .every(([dx,dz])=>DS.sampleSupport(x+dx,z+dz,{minY:y-.13,maxY:y+.13}));
+        return supported&&!DS.blockerAt(x,z,{radius,actorHeight:height,y,worldY:y+.1,ignoreRuinSource:block.userData.__devRuinOccupancySource})
+          &&!shaftVoxelBlocksAt(x,z,radius,y+.055,y+Math.max(height,SHAFT_BODY_HEIGHT));
+      });
+    } finally {
+      if(!valid)pushers.forEach((p,i)=>move(p,prior[i]));
+    }
+    if(!valid){deps.showToast?.('The nest stones cannot reset while their starting spaces are blocked.',false);return false;}
+    if(pushers.some(p=>ruin.blockBrace?.pusher===p))ruin.blockBrace=null;
+    window.RuinInteractionAudio?.activator?.(blocks[0]);
+    deps.showToast?.('Nest stones reset.',true);
     return true;
   }
 
@@ -2529,7 +2569,7 @@
     const half=plan.options.shaftSize/2+1.5,x=deps.player.x/deps.TILE-plan.shaft.anchor.x,z=deps.player.y/deps.TILE-plan.shaft.anchor.z;
     return Math.abs(x)<=half&&Math.abs(z)<=half;
   }
-  window.DevRandomRuin=Object.freeze({isPlayerInShaft,getLichName:()=>ruin?.lichName||null,setDebugBadgeEnabled,getSeed:()=>ruin?.seed??null,getTitle:()=>ruin?arrivalTitle(ruin):'',getVestibuleRoots:()=>ruin?{stone:ruin.vestibuleStone||null,props:ruin.stoneAgeStats?.props||0,bindings:ruin.rootGrowthBindings?.length||0,rooted:!!ruin.rootedMechanisms,ms:ruin.vestibuleRootMs||0,error:ruin.vestibuleRootError||null}:null,generate,generateStoryVault,reroll:()=>ruin?.shaftTest?generateShaftTest():generate(randomSeed(),ruin?.singleRoomTrial?{singleRoomTrial:true,puzzleType:ruin.singleRoomTrial.mode==='weighted'?'weighted':ruin.singleRoomTrial.kind}:{hachutu:ruin?.hachutu===true,rootMechanisms:ruin?.rootedMechanisms===true,stoneAge:ruin?.stoneAgeRequested===true,composedTrial:ruin?.composedTrialForced===true?true:undefined}),clear:()=>{if(deps?.getCurrentArea?.()===MAP_ID)leaveRuin();else clearRuntime(true);},leave:leaveRuin,exitTo,getInteractionControls:()=>ruin?ruin.controls.filter(control=>control.kind!=='story-vault-pedestal'||window.DelversGuild?.vaultPhase?.()==='search').map(control=>({...control,range:Number.isFinite(Number(control.range))?Number(control.range):CONTROL_RANGE})):[],registerLabPushBlock,unregisterLabPushBlock,getNativeV50TestRuntime:()=>devModeEnabled()?ruin?.nativeV50Runtime||null:null, // Developer-mode-only diagnostic handle for Playwright to exercise the actual generated puzzle controls and stage gates; not a gameplay solver.
+  window.DevRandomRuin=Object.freeze({isPlayerInShaft,getLichName:()=>ruin?.lichName||null,setDebugBadgeEnabled,getSeed:()=>ruin?.seed??null,getTitle:()=>ruin?arrivalTitle(ruin):'',getVestibuleRoots:()=>ruin?{stone:ruin.vestibuleStone||null,props:ruin.stoneAgeStats?.props||0,bindings:ruin.rootGrowthBindings?.length||0,rooted:!!ruin.rootedMechanisms,ms:ruin.vestibuleRootMs||0,error:ruin.vestibuleRootError||null}:null,generate,generateStoryVault,reroll:()=>ruin?.shaftTest?generateShaftTest():generate(randomSeed(),ruin?.singleRoomTrial?{singleRoomTrial:true,puzzleType:ruin.singleRoomTrial.mode==='weighted'?'weighted':ruin.singleRoomTrial.kind}:{hachutu:ruin?.hachutu===true,rootMechanisms:ruin?.rootedMechanisms===true,stoneAge:ruin?.stoneAgeRequested===true,composedTrial:ruin?.composedTrialForced===true?true:undefined}),clear:()=>{if(deps?.getCurrentArea?.()===MAP_ID)leaveRuin();else clearRuntime(true);},leave:leaveRuin,exitTo,getInteractionControls:()=>ruin?ruin.controls.filter(control=>control.kind!=='story-vault-pedestal'||window.DelversGuild?.vaultPhase?.()==='search').map(control=>({...control,range:Number.isFinite(Number(control.range))?Number(control.range):CONTROL_RANGE})):[],registerLabPushBlock,unregisterLabPushBlock,resetBroodPushBlocks,getNativeV50TestRuntime:()=>devModeEnabled()?ruin?.nativeV50Runtime||null:null, // Developer-mode-only diagnostic handle for Playwright to exercise the actual generated puzzle controls and stage gates; not a gameplay solver.
     setPuzzleLabStatus,excludeFloorShellArea,
     getRuntimeContext:()=>ruin?{scene:ruin.scene,grid:ruin.grid,root:ruin.localeRoot,meta:ruin.meta,floorSet:ruin.floorSet,floorScope:SCOPE,ceilingY:ruin.ceilingY,spawn:{...ruin.spawn},cols:ruin.cols,rows:ruin.rows,sanctumMapSize:ruin.sanctumMapSize,sanctumPlan:ruin.sanctumPlan||null,lichColor:ruin.lichColor||null, // Shared actual ruin magic color for the hood emission bake.
     shaftEntrance:ruin.compactVestibule?window.RuinShaftConnector?.entranceOutside?.(ruin.meta,{x:entryPadX,z:entryPadZ},RUIN_TILE_SCALE)||null:null,seed:ruin.seed,theme:ruin.theme,tier:ruin.tier||null,specialBoss:ruin.specialBoss,ruinName:ruin.ruinName,hachutu:!!ruin.hachutu,stoneAge:!!ruin.stoneAge,stoneAgeStats:ruin.stoneAgeStats||null,shaftHub:!!ruin.shaftHub,singleRoomTrial:ruin.singleRoomTrial||null,labFurniture:ruin.labFurniture,noLoot:ruin.noLoot===true,puzzleOptions:{...ruin.puzzleOptions}}:null,getPuzzleGenerationOptions:()=>readPuzzleGenerationOptions(),setPuzzleGenerationOptions:options=>savePuzzleGenerationOptions(options),getOccupancySnapshot:()=>ruin?.occupancy?.snapshot?.()||null,hasOccupancy:()=>!!ruin?.occupancy?.snapshot,debugPlayerCollision:()=>{ // Pixel Probe readout: the 3D voxel grid (not the footprint registry) is what snaps to whole tiles.

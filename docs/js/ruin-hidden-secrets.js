@@ -366,10 +366,21 @@
         surfaces.push(blockId);
         const registered=root.DevRandomRuin?.registerLabPushBlock?.(block,.5)===true;
         if(!registered&&root.DevRandomRuin?.registerLabPushBlock)root.__farmLog?.('[ruin-secrets] Skeeri push block registration failed: '+blockId,'warn');
-        rec.broodBlocks.push({block,height,registered});
+        rec.broodBlocks.push({block,height,registered,homeX:block.position.x,homeZ:block.position.z}); // Home coordinates also drive the recovery prompt and mobile diagnostics.
       }
       rec.broodBlock=rec.broodBlocks[0].block; // Retain the original mobile diagnostic field for older probes.
       rec.broodBlockRegistered=rec.broodBlocks[0].registered;
+      const resetReach=1; // Reach from the pedestal's ground-level faces, including the narrow space behind either stone.
+      const canResetStones=()=>{
+        if(rec.disposed||!root.DevRandomRuin?.resetBroodPushBlocks||!rec.broodBlocks.every(b=>b.registered))return false;
+        if(root.GridTileAccessors?.getCurrentArea?.()&&root.GridTileAccessors.getCurrentArea()!==area)return false;
+        const p=getPlayerPosition?.(),y=getPlayerY?.();
+        if(!p||!Number.isFinite(y)||Math.abs(y-floor)>.18)return false;
+        if(Math.hypot(Math.max(shelfBounds.minX-p.x,0,p.x-shelfBounds.maxX),Math.max(shelfBounds.minZ-p.z,0,p.z-shelfBounds.maxZ))>resetReach)return false;
+        return rec.broodBlocks.some(b=>Math.abs(b.block.position.x-b.homeX)>.001||Math.abs(b.block.position.z-b.homeZ)>.001);
+      };
+      registerControl({kind:'skeeriNestReset',object:shelf,label:'Reset Nest Stones',touchIcon:'↻',floorY:floor,range:resetReach,
+        available:canResetStones,onPress:()=>canResetStones()&&root.DevRandomRuin.resetBroodPushBlocks(rec.broodBlocks.map(b=>b.block))}); // Aimed, explicit recovery; no auto-climb or automatic puzzle reset.
       const nest=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044)
         ||box('secret-skeeri-nest-'+rec.id,1.45,.14,.85,bx,floor+2.27,bz,accent);
       if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,floor+2.19,bz);
@@ -479,7 +490,7 @@
       babiesRemaining:rec.nest?.remaining??0,
       nestDiscovered:rec.discovered,nestPosition:rec.nest?{x:rec.nest.x,y:floor+2.2,z:rec.nest.z}:null,
       nestPalette:rec.nest?.palette||null,broodBlock:rec.broodBlock?{x:rec.broodBlock.position.x,y:floor+BROOD_BLOCK_SIZE,z:rec.broodBlock.position.z,registered:rec.broodBlockRegistered}:null,
-       broodBlocks:(rec.broodBlocks||[]).map(({block,height,registered})=>({x:block.position.x,y:floor+height,z:block.position.z,height,registered,noClimb:true})),guaranteedBrood:options.forceBrood===true});
+       broodBlocks:(rec.broodBlocks||[]).map(({block,height,registered,homeX,homeZ})=>({x:block.position.x,y:floor+height,z:block.position.z,height,registered,noClimb:true,homeX,homeZ})),guaranteedBrood:options.forceBrood===true});
     group.userData.ruinSecretSnapshot=rec.snapshot; // Pixel Probe resolves any clicked secret prop back to this room.
     rec.dispose=()=>{
       if(rec.disposed)return;rec.disposed=true;
