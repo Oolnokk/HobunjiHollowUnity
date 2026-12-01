@@ -52,6 +52,7 @@
     dodgeEfficacy: 'Dodge travel & i-frames', dodgeTravel: 'Dodge travel',
     dodgeIframe: 'Dodge i-frames', dodgeStaminaCost: 'Dodge Stamina cost',
     knockbackDistance: 'Knockback received',
+    lungeMomentumKnockback: 'Unused lunge converted to knockback', lungeMomentumCollision: 'Self lunge collision effects',
     outgoingHealthDamage: 'Weapon Health damage', outgoingFootingDamage: 'Weapon Footing damage',
     incomingHealthDamage: 'Health damage taken', incomingFootingDamage: 'Footing damage taken',
     heavyFootingDamage: 'Heavy Footing damage', heavyAttackStaminaCost: 'Heavy Stamina cost',
@@ -66,7 +67,7 @@
   const TRINKET_LOWER_IS_BETTER = new Set([
     'footingRecoveryDelay', 'knockbackDistance', 'dodgeStaminaCost',
     'heavyAttackStaminaCost', 'attackStaminaCost', 'incomingHealthDamage',
-    'incomingFootingDamage', 'incomingAffliction',
+    'incomingFootingDamage', 'incomingAffliction', 'lungeMomentumCollision',
   ]); // Distinguishes reduced incoming damage/cost/delay from drawbacks when coloring combined trinket-only effects.
 
   function trinketPercent(multiplier) {
@@ -94,7 +95,8 @@
       for (const [key, raw] of Object.entries(def.effects?.stats || {})) {
         const value = Number(raw); // Ignores invalid or non-positive channels just like the gameplay provider.
         if (!Number.isFinite(value) || value <= 0) continue;
-        stats.set(key, (stats.get(key) || 1) * value);
+        const additiveMomentum = key === 'lungeMomentumKnockback' || key === 'lungeMomentumCollision'; // Both sides of Rebound stack linearly from zero efficacy.
+        stats.set(key, additiveMomentum ? (stats.get(key) || 1) + value - 1 : (stats.get(key) || 1) * value);
         if (!contributors.has(key)) contributors.set(key, []);
         contributors.get(key).push(def.displayName || entry.id || key);
       }

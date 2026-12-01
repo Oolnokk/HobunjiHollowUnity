@@ -155,9 +155,14 @@ assert.equal(w.KnockbackCollisionImpact.resolveAerialLunge(collided,
 
 const player = { x: 0, y: 0, health: 100, footing: 100, lunging: false, lungeT: 0, lungeDur: 0, lungeHeightUnits: 1 };
 let pointY = 4; // Switches between upward aim and flat aim in the same injected camera contract.
-let healthHits = 0; // Confirms exactly one environmental Health impact after sustained wall obstruction.
+let healthHits = 0; // Confirms exactly one environmental Health impact per obstruction.
+let collisionEfficacy = 0; // Fixture supplies the equipped-copy total, not a default vulnerability.
+let damageMode = 'normal'; // Exercises the actual damagePlayer result contract, including respawn.
+let stagedCancellations = 0; // Lethal terrain collisions cannot land an old attack after respawning.
+let area = 'arena'; // Map transfers must not be misclassified as terrain stalls.
+w.TrinketSystem = { combatMultiplier: key => key === 'lungeMomentumCollision' ? 1 + collisionEfficacy : 1 };
 const combatDeps = {
-  player, TILE: tile, hostileObjects: [], getCurrentArea: () => 'arena',
+  player, TILE: tile, hostileObjects: [], getCurrentArea: () => area,
   getActorWorldY: () => 0,
   getPlayerPerspectiveTarget: () => ({ point: { x: 9, y: pointY, z: 0 } }),
   beginCombatLunge(distance, duration, hop, hitTest) {
@@ -167,11 +172,23 @@ const combatDeps = {
     player.lungeDistancePx = distance; player.lungeHitTest = hitTest;
     return true;
   },
-  damagePlayer(amount) { healthHits++; player.health -= amount; },
+  damagePlayer(amount) {
+    healthHits++;
+    if (damageMode === 'mitigated') return { applied: 0, lethal: false };
+    if (damageMode === 'respawn') {
+      const applied = player.health; // Synchronous respawn replaces zero Health and resets movement.
+      player.health = 100; player.footing = 100; player.afflictions = {};
+      player.lungeFlightWorldY = 5;
+      return { applied, lethal: true };
+    }
+    player.health -= amount;
+    return { applied: amount, lethal: false };
+  },
 };
 w.Combat = {
   init(injected) { this.deps = injected; },
   update() {},
+  cancelAllStaged() { stagedCancellations++; },
   meleeLungeProfile(distance, pitch) {
     return { distancePx: 128, pitch, hopUnits: 0, directFlightStrength: 1, verticalTravelUnits: 2 };
   },
@@ -184,8 +201,20 @@ combatDeps.beginCombatLunge(128, 0.4, 0, hitTest());
 player.lungeT = 0.3; w.Combat.update(0.016);
 player.lungeT = 0.2; w.Combat.update(0.016);
 assert.equal(player.lunging, false, 'blocked upward player lunge stops');
-assert.equal(player.health, 92, 'unused two-tile travel applies shared stone collision Health once');
-assert.equal(healthHits, 1);
+assert.equal(player.health, 100, 'unequipped player stops without any self-impact damage');
+assert.equal(healthHits, 0);
+for (const copies of [1, 2, 3]) {
+  collisionEfficacy = copies;
+  player.lunging = false; player.x = 0; player.y = 0; player.health = 100; player.footing = 100; player.afflictions = {};
+  combatDeps.beginCombatLunge(128, .4, 0, hitTest());
+  player.lungeT = .3; w.Combat.update(.016);
+  player.lungeT = .2; w.Combat.update(.016);
+  assert.equal(player.health, 100 - 8 * copies, 'each copy adds one full Health collision');
+  assert.equal(player.footing, 100 - 20 * copies, 'Footing penalty stacks linearly too');
+  assert.equal(player.afflictions.shatteredStamina, 10 * copies);
+  assert.equal(player.afflictions.bruisedHealth, 8 * copies);
+  assert.equal(healthHits, copies, 'one damage call per collision');
+}
 assert.equal(w.KnockbackCollisionImpact.debugSnapshot().mode, 'aerial-lunge');
 // Normal unblocked travel follows the same cubic curve and must not get
 // mistaken for a collision; the reticle volume contains no hostile in this fixture.
@@ -193,20 +222,45 @@ player.x = 0; player.y = 0; player.lunging = false; player.health = 100;
 combatDeps.beginCombatLunge(128, 0.4, 0, hitTest());
 player.lungeT = 0.3; player.x = 128 * (1 - 0.75 ** 3); w.Combat.update(0.016);
 player.lungeT = 0.2; player.x = 128 * (1 - 0.5 ** 3); w.Combat.update(0.016);
-assert.equal(healthHits, 1, 'unblocked upward travel has no wall impact');
+assert.equal(healthHits, 3, 'unblocked upward travel has no wall impact');
 // Explicit strike-volume stop is intentional, not a wall collision.
 player.lunging = false; player.x = 0; player.health = 100;
 combatDeps.beginCombatLunge(128, 0.4, 0, hitTest());
 player.lungeDistancePx = 0; player.lungeHitTest = null;
 player.lungeT = .3; w.Combat.update(.016);
 player.lungeT = .2; w.Combat.update(.016);
-assert.equal(healthHits, 1, 'enemy-range lunge stop does not rebound');
+assert.equal(healthHits, 3, 'enemy-range lunge stop does not rebound');
 // Direct-flight strength alone is insufficient: horizontal aim is grounded.
 player.lunging = false; player.x = 0; pointY = 0.55;
 combatDeps.beginCombatLunge(128, .4, 0, hitTest());
 player.lungeT = .3; w.Combat.update(.016);
 player.lungeT = .2; w.Combat.update(.016);
-assert.equal(healthHits, 1, 'flat player lunge is excluded');
+assert.equal(healthHits, 3, 'flat player lunge is excluded');
+
+// A map transition cannot inherit a stale collision budget.
+player.lunging = false; player.x = 0; pointY = 4; player.health = 100;
+combatDeps.beginCombatLunge(128, .4, 0, hitTest());
+player.lungeT = .3; w.Combat.update(.016);
+area = 'other'; player.lungeT = .2; w.Combat.update(.016);
+assert.equal(healthHits, 3, 'area change invalidates the old collision');
+area = 'arena';
+// Authoritative damage hooks can reject or mitigate a requested impact.
+player.lunging = false; player.x = 0; damageMode = 'mitigated';
+combatDeps.beginCombatLunge(128, .4, 0, hitTest());
+player.lungeT = .3; w.Combat.update(.016);
+player.lungeT = .2; w.Combat.update(.016);
+assert.equal(w.KnockbackCollisionImpact.debugSnapshot().appliedEffects.health, undefined, 'no imaginary Health loss');
+// At high stacking strength a fatal collision may synchronously restore Health at a checkpoint.
+player.lunging = false; player.x = 0; player.health = 4; damageMode = 'respawn';
+combatDeps.beginCombatLunge(128, .4, 0, hitTest());
+player.lungeT = .3; w.Combat.update(.016);
+player.lungeT = .2; w.Combat.update(.016);
+assert.equal(w.KnockbackCollisionImpact.debugSnapshot().lethal, true, 'use the engine lethal flag despite restored Health');
+assert.equal(w.KnockbackCollisionImpact.debugSnapshot().appliedEffects.health, 4);
+assert.equal(player.footing, 100, 'no Footing loss after respawn');
+assert.deepEqual(player.afflictions, {}, 'no afflictions applied to respawned player');
+assert.equal(player.lungeFlightWorldY, 5, 'old collision cannot overwrite new movement state');
+assert.equal(stagedCancellations, 1, 'no post-respawn strike');
 
 const editor = read('docs/tools/furniture-avatar-author/index.html');
 const spikes = read('docs/tools/furniture-avatar-author/ice-stalagmites.js');

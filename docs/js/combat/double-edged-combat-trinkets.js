@@ -59,10 +59,13 @@
       adjusted.fixedAfflictionBuildup = Object.fromEntries(Object.entries(options.fixedAfflictionBuildup)
         .map(([id, value]) => [id, (Number(value) || 0) * multipliers.affliction]));
     }
-    lastHit = { damageMultiplier: multipliers.health, footingMultiplier: multipliers.footing,
+    const lungeMomentumBonusPxS = options.ranged || options.noStagger ? 0
+      : (window.HobunjiCombatCameraAlignment?.takeLungeMomentumKnockback?.(target) || 0); // The staged contact owns this bonus; projectiles and incidental damage cannot borrow it.
+    const adjustedKnockback = lungeMomentumBonusPxS > 0 ? (Number(knockback) || 0) + lungeMomentumBonusPxS : knockback;
+    lastHit = { lungeMomentumBonusPxS, damageMultiplier: multipliers.health, footingMultiplier: multipliers.footing,
       afflictionMultiplier: multipliers.affliction, heavy: !!options.heavy, ranged: !!options.ranged,
       proneTarget: !!target?.prone, lowHealth: multipliers.lowHealth }; // Testable in the in-game trinket diagnostics.
-    return next(target, Number(amount) * multipliers.health, fromX, fromY, knockback, adjusted);
+    return next(target, Number(amount) * multipliers.health, fromX, fromY, adjustedKnockback, adjusted);
   }
 
   function onActivity(event) {

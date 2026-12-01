@@ -243,6 +243,7 @@
     return { enabled: v.y > v.x, near: v.x, far: v.y, minKeep: v.z };
   }
   let grassBillboardMat = null;
+  let weedBillboardMat = null; // Same shader and uniforms, separate visibility for interactive farm weeds.
   let cuttableBillboardGlowMat = null;
   let cuttableBillboardGlowMesh = null;
   // Cached grass-leaf silhouette texture, reused (re-tinted per reagent)
@@ -275,14 +276,16 @@
       });
       const grassUniforms = sharedUniforms();
       grassUniforms.uGrassLod = { value: _grassLodUniformValue }; // Shared vector: setGrassDistanceLod() retunes every outdoor map at once.
-      grassBillboardMat = new THREE.ShaderMaterial({
+      const billboardOptions = { // Both materials share the exact shader program and live uniform slots.
         fog: true, // see _grassBillFrag's USE_FOG block — refreshed from whichever scene is active
-        defines: { HOBUNJI_GRASS_DISTANCE_LOD: 1 }, // Only this material: other users of _grassBillVert (glow, reagent plants) declare no uGrassLod.
+        defines: { HOBUNJI_GRASS_DISTANCE_LOD: 1 }, // Grass and weeds thin identically; glow/reagents have no uGrassLod.
         uniforms:       grassUniforms,
         vertexShader:   _grassBillVert,
         fragmentShader: _grassBillFrag,
         alphaTest: 0.5, side: THREE.DoubleSide, depthWrite: true,
-      });
+      };
+      grassBillboardMat = new THREE.ShaderMaterial({ ...billboardOptions, name: 'hobunjiSeasonalGrassBillboard' });
+      weedBillboardMat = new THREE.ShaderMaterial({ ...billboardOptions, name: 'hobunjiFarmWeedBillboard' });
       deps.applySeasonalGrassAppearance();
       cuttableBillboardGlowMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -395,7 +398,7 @@
     deps.scene.add(farmGrassBillMesh);
     window.GrassBillboardRenderChunks?.register(farmGrassBillMesh); // Drawn as camera-cullable chunks (js/grass-billboard-render-chunks.js).
 
-    farmWeedBillMesh = new THREE.InstancedMesh(_grassBladeGeo, grassBillboardMat, cap);
+    farmWeedBillMesh = new THREE.InstancedMesh(_grassBladeGeo, weedBillboardMat, cap);
     farmWeedBillMesh.frustumCulled = false;
     farmWeedBillMesh.count = 0;
     farmWeedBillMesh.userData.isBillboard = true;

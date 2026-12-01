@@ -30,23 +30,33 @@
   function applyToLibrary(library) {
     if (!library?.characters) return false;
     for (const [key, authored] of Object.entries(OVERRIDES)) {
-      if (library.characters[key]) {
+      if (library.characters[key] && !appliedTargets.has(library.characters[key])) {
         applyOne(library.characters[key], authored);
-        const approved = window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues?.[key]; // Latest Full Character Scale upload supersedes older snapshot limb percentages.
-        if (approved) {
-          library.characters[key].anatomy.handScale = approved.handScale;
-          library.characters[key].anatomy.footScale = approved.footScale;
-        }
       }
     }
     for (const [alias, source] of Object.entries(ALIASES)) {
-      if (library.characters[alias] && library.characters[source]) {
+      if (library.characters[alias] && library.characters[source] && !appliedTargets.has(library.characters[alias])) {
         const keepSpecies = library.characters[alias].species;
         const keepGender = library.characters[alias].gender;
         library.characters[alias] = clone(library.characters[source]);
         if (keepSpecies) library.characters[alias].species = keepSpecies;
         if (keepGender) library.characters[alias].gender = keepGender;
       }
+    }
+    // Include later-installed species and skeletons, not just the ten historical snapshot entries.
+    for (const [key, authored] of Object.entries(window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues || {})) {
+      const target = library.characters[key];
+      if (!target || appliedTargets.has(target)) continue;
+      target.anatomy ||= {};
+      target.anatomy.handScale = authored.handScale;
+      target.anatomy.footScale = authored.footScale;
+    }
+    // Aliases copy the canonical limbs after the canonical values are installed.
+    for (const [alias, source] of Object.entries(ALIASES)) {
+      const target = library.characters[alias], original = library.characters[source];
+      if (!target || !original || appliedTargets.has(target)) continue;
+      target.anatomy.handScale = original.anatomy.handScale;
+      target.anatomy.footScale = original.anatomy.footScale;
     }
     return true;
   }
@@ -153,10 +163,11 @@
   // forcing a hand-rig resync each tick was a steady startup cost, so it only
   // happens when a profile entry this snapshot overrides is new or replaced.
   const appliedTargets = new WeakSet();
+  const snapshotKeys = () => [...new Set([...Object.keys(OVERRIDES), ...Object.keys(ALIASES), ...Object.keys(window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues || {})])]; // Newly installed auxiliary rigs are processed once.
   function libraryNeedsApply(library) {
     const characters = library?.characters;
     if (!characters) return false;
-    for (const key of [...Object.keys(OVERRIDES), ...Object.keys(ALIASES)]) {
+    for (const key of snapshotKeys()) {
       const target = characters[key];
       if (target && !appliedTargets.has(target)) return true;
     }
@@ -166,13 +177,14 @@
     const library = window.HOBUNJI_ATTACHMENT_RIG_PROFILES;
     if (!libraryNeedsApply(library)) return !!library?.characters;
     const applied = applyToLibrary(library);
-    for (const key of [...Object.keys(OVERRIDES), ...Object.keys(ALIASES)]) if (library.characters[key]) appliedTargets.add(library.characters[key]);
+    for (const key of snapshotKeys()) if (library.characters[key]) appliedTargets.add(library.characters[key]);
     window.HOBUNJI_ATTACHMENT_RIG_PROFILE_STATUS ||= {};
     window.HOBUNJI_ATTACHMENT_RIG_PROFILE_STATUS.latestAuthoredSnapshot = {
       version: SNAPSHOT_VERSION,
       applied,
       zeroPosteriorPositionsIgnored: true,
       zeroCreatureGroundOffsetsIgnored: true,
+      authoredLimbScaleVersion: window.HobunjiCharacterRigScaleDefaults?.version ?? null, // Mobile rig diagnostics identify the baked data revision.
     };
     window.applyHobunjiAttachmentRigProfileCorrections?.(); // Publish the same authored limb percentages to both runtime lookup tables once per snapshot replacement.
     window.ProceduralHandFrameDriver?.syncNow?.();

@@ -21,8 +21,11 @@ for(const [species,genders] of Object.entries(uploaded)) for(const [gender,sourc
   const key=species+'::'+gender;
   const approved=config.uploadedScaleRestoreValues[key];
   assert(approved, 'missing uploaded identity '+key);
-  for(const [from,to] of [['x','x'],['y','y'],['legLength','legLength'],['head','head'],['offsetY','offsetY'],['handScale','handScale'],['footScale','footScale']])
+  for(const [from,to] of [['x','x'],['y','y'],['legLength','legLength'],['head','head'],['offsetY','offsetY']])
     assert.equal(approved[to],source[from],key+' '+to+' exactly preserves imported value');
+  const mean = (source.x + source.y) / 2;
+  assert.ok(Math.abs(approved.handScale - source.handScale * mean) < 1e-8, key+' old effective hand scale');
+  assert.ok(Math.abs(approved.footScale - (species === 'engh-sho' ? approved.handScale * 1.1 : source.footScale * mean)) < 1e-8, key+' old effective foot scale or Engh-sho exception');
   if(config.values[key]){
     assert.equal(config.values[key].x,source.x,key+' gameplay width');
     assert.equal(config.values[key].y,source.y,key+' gameplay height');
@@ -35,8 +38,8 @@ assert.equal(config.scaleFor('longoran','male').y,2.45,'uploaded longoran male h
 assert.equal(config.scaleFor('longoran','female').y,2.78,'uploaded longoran female height');
 assert.equal(config.scaleFor('engh-sho','male').x,.7,'uploaded Engh-sho male width');
 assert.equal(config.scaleFor('engh-sho','female').y,.765,'uploaded Engh-sho female height');
-assert.equal(config.maoaoFootScale.female,1.2813,'gameplay female Maoao foot uses EXACT uploaded rounding');
-assert.equal(world.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet.footScale['mao-ao'].female,1.2813,'runtime foot config agrees');
+assert.equal(config.maoaoFootScale.female,1.17559275,'gameplay female Maoao foot uses EXACT uploaded rounding');
+assert.equal(world.SCRATCHBONES_CONFIG.game.assets.pngPlaneAvatar.proceduralFeet.footScale['mao-ao'].female,1.17559275,'runtime foot config agrees');
 assert.equal(config.worldHeightCalibration,undefined,'do not reintroduce abandoned global 6ft3 factor');
 assert.equal(config.maleHeightFeet,undefined,'do not reintroduce abandoned fixed species-height goals');
 assert.equal(config.rawHeadScale,undefined,'do not override uploaded individual head sizes with blanket 65 percent');
