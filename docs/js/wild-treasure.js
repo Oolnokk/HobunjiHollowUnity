@@ -265,7 +265,7 @@
     const zi = deps._zoneScenes.get(mapId); // Used to inspect the current authored terrain beneath persisted treasure.
     if (!zi?.grid || !persisted?.placements?.length) return 0;
     const rules = window.WildernessPlacementRules; // Save repair uses precisely the same policy as weekly scatter.
-    const blocked = persisted.placements.filter(placement => !placement.found && !rules.canPlaceBuried(zi.grid?.[placement.row]?.[placement.col],deps.TileType,true));
+    const blocked = persisted.placements.filter(placement => !placement.found && !rules.canKeepBuried(zi.grid?.[placement.row]?.[placement.col],deps.TileType));
     if (!blocked.length) return 0;
     const blockedSet = new Set(blocked); // Used to retain all unaffected placements without relying on coordinate equality.
     const kept = persisted.placements.filter(placement => !blockedSet.has(placement)); // Used as the repaired placement list and as occupied positions during replacement search.
@@ -751,6 +751,7 @@
     rollTreasureMetalBarLoot,
     buildChestMesh: _buildTreasureChestMesh, // Shared surface chest model for bandit camps.
     ensureZone,
+    placementReservations: mapId => deps?._zoneTreasurePersist?.get(mapId)?.placements?.filter(p=>!p.found)||[], // Read-only positions used by ruin placement; do not initialize or rescatters here.
     syncZoneInteractivity,
     nearestBuriedPixelPos,
     DIG_SPOT_PERCEPTION_TILES:TREASURE_SPARKLE_RANGE_PX_MUL, // Shared Stone range anchor, in logical tiles.
