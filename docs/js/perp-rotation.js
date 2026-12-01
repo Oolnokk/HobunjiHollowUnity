@@ -134,9 +134,9 @@
   // Edge (+1/-1) of perp P that the corrective yaw points to, keeping
   // previousSide while the direction is ambiguous (within the center band of
   // either P or its antipode, where the sign of angleDiff is noise).
-  function correctiveSideForPerp(correctiveYaw, P, previousSide, centerBandRad = PERP_CENTER_HYSTERESIS_RAD) {
+  function correctiveSideForPerp(correctiveYaw, P, previousSide) {
     const d = deps.angleDiff(correctiveYaw, P);
-    const ambiguous = Math.abs(d) < centerBandRad || Math.PI - Math.abs(d) < centerBandRad;
+    const ambiguous = Math.abs(d) < PERP_CENTER_HYSTERESIS_RAD || Math.PI - Math.abs(d) < PERP_CENTER_HYSTERESIS_RAD;
     if (ambiguous && previousSide !== null && previousSide !== undefined) return previousSide;
     return d >= 0 ? 1 : -1;
   }
@@ -368,10 +368,7 @@
     // snapping again immediately if it keeps going past the far edge.
     const previousSide = state.perpSides[nearestI]; // Retained within the center band to prevent side chatter.
     const candidateSide = nearestDT > 0 ? 1 : -1; // Used once aim clearly crosses beyond the center band.
-    // A subject that lives on its camera's axis (a ridden mount under the following chase camera) may widen the
-    // band through state.centerHysteresisRad so only a deliberate turn through the axis flips its card.
-    const centerBandRad = Number(state.centerHysteresisRad) > PERP_CENTER_HYSTERESIS_RAD ? Number(state.centerHysteresisRad) : PERP_CENTER_HYSTERESIS_RAD;
-    const nearestEdgeSide = previousSide !== null && Math.abs(nearestDT) < centerBandRad
+    const nearestEdgeSide = previousSide !== null && Math.abs(nearestDT) < PERP_CENTER_HYSTERESIS_RAD
       ? previousSide
       : candidateSide;
     // Inside the zone, the corrective-direction hierarchy (movement >
@@ -379,7 +376,7 @@
     // it the side just tracks rawTarget so leaving/entering stays continuous.
     const correctiveYaw = isLocked ? resolveCorrectiveYaw(state) : null;
     const correctiveSource = correctiveYaw === null ? 'nearest-edge' : resolvedCorrectiveSource;
-    const newSide = correctiveYaw !== null ? correctiveSideForPerp(correctiveYaw, P, previousSide, centerBandRad) : nearestEdgeSide;
+    const newSide = correctiveYaw !== null ? correctiveSideForPerp(correctiveYaw, P, previousSide) : nearestEdgeSide;
     // Only a side change observed against the SAME perp as the previous call
     // is a real crossing through that dead zone. perpSides[i] is left behind
     // whenever rawTarget wanders over to the other perp, so when it later

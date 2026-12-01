@@ -35,7 +35,8 @@
   let mountRideEntity = null;
   let mountAngle = 0;              // the mount's own heading; momentum-turned in updateMountedMovement
   let mountCruiseHeading = 0; // Persistent requested world bearing, independent of camera, detours and temporary ranged orbit.
-  let mountHeadingRebased = false; // Set when the heading is re-aimed to a bearing the camera already looks along (vault commit); MountedCameraFollow must not turn the view for it.
+  let reinCameraAim = null;  // Camera bearing the HELD stick is measured against; frozen while the stick stays put (see reinCameraBearing).
+  let reinStickAngle = 0;    // Raw stick direction at the moment that camera bearing was captured.
   let mountCruiseEnabled = false; // Latched automatic propulsion; back reins disengage it until a direction or wheat is requested.
   let mountCurrentSpeedPxS = 0;    // the mount's current forward speed (momentum — see MOUNT_TURN_RATE_MIN/MAX)
   let mountTransitionT = 0;        // 0..1 progress through the current mountingUp/dismountingDown lerp
@@ -135,8 +136,7 @@
   // for the speed a mount gives you (see updateMountedMovement).
   const MOUNT_TURN_RATE_MAX = Math.PI * 3.2; // rad/s at a standstill
   const MOUNT_TURN_RATE_MIN = Math.PI * 0.9; // rad/s at full player-derived mount speed
-  const MOUNT_REIN_TURN_DEADZONE_RAD = 0.22; // ~12.6deg: stick/keys this close to dead ahead hold course instead of nudging the heading.
-  const MOUNT_PERP_CENTER_HYSTERESIS_RAD = 0.5; // ~29deg: a ridden mount's card keeps its side until a deliberate turn crosses this far (see perp-rotation.js).
+  const MOUNT_REIN_RELATCH_RAD = 0.2; // ~11.5deg: the stick must move this far before the camera's current bearing is adopted again.
 
   // This is the existing Farm tab's actual PNG (and mask technique), not a new carrot asset.
   function ensureMountWheatHud() {
@@ -689,6 +689,7 @@
     resetMountRidingResource();
     whistleMount('sfx_whistle2.m4a');
     window.GroundObstacleAvoidance?.reset('mounted'); // A summoned animal starts with no steering history from a prior ride.
+    reinCameraAim = null; // Nor a stale captured camera bearing.
     mountRideState = 'rushingIn';
     mountCruiseHeading = mountAngle = deps.player.angle;
     mountCurrentSpeedPxS = 0;
@@ -1080,7 +1081,6 @@
     const landingY = mount._mountVaultLandingY;
     const exactVault = !!manual || Number.isFinite(landingY); // Manual bursts and their touchdown bypass ordinary pose lag.
     const priorPosition = mount.avatarRef?.group?.position;
-    if (mount.perpState) mount.perpState.centerHysteresisRad = MOUNT_PERP_CENTER_HYSTERESIS_RAD; // A ridden mount runs along the chase camera's axis; keep its card's side instead of flipping on every small correction.
     if (exactVault) {
       // Seed the native prism yaw before it computes plane deltas, legs and
       // hands. The PNG camera deadzone itself remains native.
@@ -1366,7 +1366,6 @@
     m._mountVaultLandingY = null;
     m._mountVaultHeading = plan.yaw; // Even a vertical vault starts with the committed forward bearing.
     mountCruiseHeading = mountAngle = m.facing = plan.yaw; // Turn the carrier forward into the committed camera bearing, never strafe along its old heading.
-    mountHeadingRebased = true; // The camera already looks along plan.yaw; following this snap would swing the view by the free-look offset.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
     ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: VAULT_SPEED_MULTIPLIER, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
@@ -1549,6 +1548,20 @@
     return { x: (tangentX - outwardX * inward) / length, y: (tangentY - outwardY * inward) / length };
   }
 
+  // The shoulder camera is free-looking, so a camera-relative stick cannot be re-read against the live camera every
+  // frame: while a stick is held, panning the camera would keep re-aiming the mount and it would circle like a top
+  // (the camera and the held direction chase each other). Instead the camera bearing is captured when the stick is
+  // pushed and kept while it stays put; only MOVING the stick (or letting go and pushing again) adopts the camera's
+  // current bearing. Panning the camera alone therefore never steers the mount.
+  function reinCameraBearing(ix, iy) {
+    const stick = Math.atan2(iy, ix); // Raw stick direction, before any camera rotation.
+    if (reinCameraAim === null || Math.abs(deps.angleDiff(stick, reinStickAngle)) > MOUNT_REIN_RELATCH_RAD) {
+      reinCameraAim = deps.cameraFacingAngleRad();
+      reinStickAngle = stick;
+    }
+    return reinCameraAim;
+  }
+
   // Replaces game.js's normal on-foot updateMovement while mounted.
   function updateMountedMovement(dt) {
     const m = mountRideEntity;
@@ -1580,12 +1593,10 @@
       ix /= inputLen; iy /= inputLen;
     }
 
-    // Shoulder camera: reins are relative to the carrier's OWN heading (left/right turn it, ahead holds course,
-    // back brakes). They are never relative to the free-looking camera, which follows the mount's turns
-    // (js/mounted-camera-follow.js) — a camera-relative stick plus a following camera would feed back into a spin.
-    const cameraReins = deps.isShoulderSurfMode();
+    const cameraReins = deps.isShoulderSurfMode(); // Directional commands use the independent camera, never the mount's turning heading.
+    if (!cameraReins || (ix === 0 && iy === 0)) reinCameraAim = null; // Letting go (or leaving the shoulder camera) forgets the captured bearing.
     if (cameraReins && (ix !== 0 || iy !== 0)) {
-      const aim = mountAngle;
+      const aim = reinCameraBearing(ix, iy); // Frozen while the stick is steady, so camera pans never redirect it.
       const s = Math.sin(aim), c = Math.cos(aim);
       const rIx = -ix * s - iy * c;
       const rIy =  ix * c - iy * s;
@@ -1662,24 +1673,19 @@
       const orbit = !m._mountHop?.overRock && inputStrength <= 0.01 && mountCurrentSpeedPxS > 5 ? mountedRangedOrbit(m, dt) : null; // Optional ranged auto-target steers existing motion only.
       ridingDebug.orbitActive = !!orbit; // Cached target existence alone does not mean the mount is currently auto-steering.
       const manualSteering = inputStrength > 0.01; // Only an intentional direction can rewrite the persistent route bearing.
-      const reinBearing = manualSteering ? Math.atan2(iy, ix) : 0;
-      // Relative reins: a rein pulled clearly to a side TURNS the carrier from its current heading (no obstacle
-      // planner involved, the rider is steering); near dead-ahead it just holds the current course.
-      const turningReins = cameraReins && manualSteering && Math.abs(deps.angleDiff(reinBearing, mountAngle)) > MOUNT_REIN_TURN_DEADZONE_RAD;
-      if (manualSteering && !m._mountHop?.overRock) mountCruiseHeading = cameraReins && !turningReins ? mountAngle : reinBearing;
+      if (manualSteering && !m._mountHop?.overRock) mountCruiseHeading = Math.atan2(iy, ix);
       if (!m._mountHop?.overRock) {
         ridingDebug.hadSteeringIntent = true;
         ridingDebug.steeringOwner = manualSteering ? 'reins' : orbit ? 'ranged-orbit' : 'autonomous';
         const steerX = orbit?.x ?? Math.cos(mountCruiseHeading);
         const steerY = orbit?.y ?? Math.sin(mountCruiseHeading);
         // The existing planner throttles scans/replans; feed it the requested bearing, not its own detour output.
-        const assisted = autoHopped || turningReins ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
+        const assisted = autoHopped ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
         const desiredAngle = Math.atan2(assisted?.y ?? steerY, assisted?.x ?? steerX);
         const speedRatio = topSpeed > 0 ? deps.clamp(mountCurrentSpeedPxS / topSpeed, 0, 1) : 0;
         const turnRate = MOUNT_TURN_RATE_MAX - (MOUNT_TURN_RATE_MAX - MOUNT_TURN_RATE_MIN) * speedRatio;
         const diff = deps.angleDiff(desiredAngle, mountAngle);
         mountAngle += deps.clamp(diff, -turnRate * dt, turnRate * dt);
-        if (turningReins) mountCruiseHeading = mountAngle; // Letting go of the reins keeps the course the carrier has actually turned onto.
       }
     }
 
@@ -1769,7 +1775,6 @@
     get rideState() { return mountRideState; },
     get rideEntity() { return mountRideEntity; },
     get heading() { return mountAngle; },
-    consumeHeadingRebase() { const rebased = mountHeadingRebased; mountHeadingRebased = false; return rebased; }, // One-shot: true once after a heading snap the camera already matches.
     get renderSync() { return { ...mountRenderSync }; },
     get footstepDebug() { return { ...mountFootstepDebug }; },
     mountedTopSpeedPxS,

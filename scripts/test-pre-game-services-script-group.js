@@ -13,7 +13,7 @@ const toolIcon = fs.readFileSync(path.join(root, 'docs/js/tool-icon-render.js'),
 const groups = {
   'pre-game-render': ['surface-occlusion-composer', 'held-object-render-order'],
   'pre-game-item-art': ['tool-icon-render', 'sprite-recolor', 'object-sprite-catalog'],
-  'pre-game-services': ['mount-system', 'mounted-camera-follow', 'companion-movement-speed', 'audio-system', 'honeyfuzzle-audio',
+  'pre-game-services': ['mount-system', 'companion-movement-speed', 'audio-system', 'honeyfuzzle-audio',
     'scratchbones-emoji-reactions', 'animal-vocalizations', 'music-system', 'audio-track-gain-settings'],
   'pre-game-diagnostics': ['transform-dump-utils', 'rig-transform-dump', 'scene-load-summary', 'probe-performance-capture', 'pixel-probe'],
 }; // Four independent cache-token owners and the original required startup order.
