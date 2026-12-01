@@ -54,6 +54,7 @@ const run = new Function('assert', `
   function getVisibleInventoryItem() { throw Error('Quick potion must use the exact override item'); }
   function applyHeldDrinkPose() {}
   function cancelPlayerToolAnimationForInteraction() {}
+  function interruptBandagingForAction() {}
   function cancelChargeAction() { chargeCancels++; }
   function cancelWeaponSwingHold() { swingCancels++; }
   ${native}

@@ -265,7 +265,7 @@
     aimState = { ...held, area: deps.getCurrentArea?.(), targetX: player.x + Math.cos(direction) * distance, targetY: player.y + Math.sin(direction) * distance, phase: 'aim', releaseT: 0 };
     setCoveredAimTarget(aimState.targetX, aimState.targetY); // Respect cover even before the first camera/stick update.
     syncShoulderRayTarget();
-    deps.startThrowWindup?.(held.itemKey);
+    if (deps.startThrowWindup?.(held.itemKey) === false) { cancelAim('flask-pose-unavailable'); return false; }
     emitSfx('aimStart', { itemKey: held.itemKey, recipeId: held.definition.id });
     syncTargetRing();
     deps.refreshActionBar?.();

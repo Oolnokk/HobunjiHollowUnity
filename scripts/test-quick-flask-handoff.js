@@ -7,6 +7,8 @@ const game = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf8');
 const flask = fs.readFileSync(path.join(__dirname, '../docs/js/alchemy-flasks.js'), 'utf8');
 // Use the actual native equipment handoff and the entire production flask owner, with rendering adapters only mocked.
 const native = game.slice(game.indexOf('function quickHeldDrinkInterrupted('), game.indexOf('// Claim actions immediately;'));
+const windupStart = game.indexOf('startThrowWindup: itemKey => {');
+const windup = game.slice(windupStart, game.indexOf('        confirmThrowAnimation:', windupStart));
 const run = new Function('assert', `
   const inventory = { flask3: 1, flask0: 3, potion: 1, other: 1 }; // Strongest stack is exhausted on the first throw.
   const player = { x: 0, y: 0, angle: 0, health: 100, dodging: false };
@@ -14,6 +16,9 @@ const run = new Function('assert', `
   let _quickHeldDrink = null, _heldDrinkPhase = null, _heldThrowAimT = 0, _heldThrowAnimProgress = 0;
   let sceneTransDir = 0, cutscenePreviewActive = false, menuOpen = false, dialogueOpen = false, paused = false;
   let heldChargeInputId = null, actionHeldDown = false;
+  const PLAYER_ACTION_LOCK_ID = 'player';
+  let interactionLocked = false, bandageCancels = 0; // Simulates a competing pose owner.
+  const holderSamples = []; // Actual windup adapter must sample exact item twice before any frame.
   let restored = [], launched = [], outcomes = [], scans = 0;
   const toolHolder = { visible: true }, heldItemHolder = { visible: false };
   const events = [], listeners = {};
@@ -36,6 +41,7 @@ const run = new Function('assert', `
   const scene = new Group();
   const window = {
     HudUpdate: { refreshItemScroll() {} },
+    CharacterActionLocks: { isLocked: () => interactionLocked },
     AlchemySystem: {
       POTION_ITEMS: { flask3: { recipeId:'venom', potencyTier:3 }, flask0: { recipeId:'venom', potencyTier:0 }, potion:{ recipeId:'drink' } },
       RECIPE_DEFS: { venom:{ id:'venom',useMode:'throw',splashRadius:2 }, drink:{ id:'drink',useMode:'drink' } },
@@ -44,6 +50,8 @@ const run = new Function('assert', `
   };
   function getInventoryStackItems() { scans++; return Object.keys(inventory).filter(key => inventory[key] > 0).map(key => ({key})); }
   function getActiveInventoryItem() { return getInventoryStackItems()[activeItemIndex] || null; }
+  function interruptBandagingForAction() { bandageCancels++; }
+  function updateHeldItemHolder(dt, item) { holderSamples.push({key:item.key, aim:_heldThrowAimT}); }
   function cancelChargeAction() {}
   function cancelWeaponSwingHold() {}
   function cancelPlayerToolAnimationForInteraction() {}
@@ -57,8 +65,8 @@ const run = new Function('assert', `
     THREE: { Group, Mesh, RingGeometry:Geometry, SphereGeometry:Geometry, MeshBasicMaterial:Material },
     TILE:64, inventory, getPlayer:() => player, getCurrentArea:() => currentArea, getActiveScene:() => scene,
     getSelectedItemKey:() => heldMode === 'item' ? getActiveInventoryItem()?.key || null : null,
-    equipQuickFlask, restoreQuickFlask, canContinueQuickFlask:() => !quickHeldDrinkInterrupted(true),
-    startThrowWindup:() => { _heldThrowAimT = 1; },
+    equipQuickFlask, restoreQuickFlask, canContinueQuickFlask,
+    ${windup}
     confirmThrowAnimation:() => { _heldThrowAimT = 2; },
     cancelThrowWindup:() => { _heldThrowAimT = 0; },
     makeFlaskProjectile:key => { launched.push({key,count:inventory[key]}); return new Mesh(new Geometry(), new Material({})); },
@@ -76,6 +84,8 @@ const run = new Function('assert', `
   assert.equal(F.diagnostics().aiming, false);
   assert.equal(F.selectQuickFlask('flask0', finish), false);
   assert.equal(F.beginAim(), true);
+  assert.deepEqual(holderSamples, [{key:'flask3',aim:0}, {key:'flask3',aim:1}], 'Fast aim starts with the exact new sprite and authored windup even without a render');
+  assert.equal(bandageCancels, 1);
   assert.equal(F.confirmThrow(), true);
   F.update(.27);
   assert.equal(inventory.flask3, 1, 'No debit before release frame');
@@ -122,6 +132,15 @@ const run = new Function('assert', `
   listeners.blur();
   assert.equal(heldMode, 'tool', 'Focus loss cancels a ready flask even before aiming');
   assert.equal(inventory.flask0, 3);
+  assert.equal(F.selectQuickFlask('flask0', finish), true);
+  assert.equal(F.beginAim(), true);
+  assert.equal(F.confirmThrow(), true);
+  interactionLocked = true;
+  F.update(.3);
+  assert.equal(inventory.flask0, 3, 'Competing action/tool ownership cancels a release before debit');
+  assert.equal(heldMode, 'tool');
+  assert.equal(outcomes.at(-1).ok, false);
+  interactionLocked = false;
   const scansBeforeIdle = scans;
   F.update(0);
   assert.equal(scans, scansBeforeIdle, 'No added inventory scans when no quick flask is readied');
