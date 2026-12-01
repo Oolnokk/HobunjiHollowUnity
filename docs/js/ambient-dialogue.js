@@ -807,7 +807,8 @@
     window.HobunjiEmojiReactions?.reactToDialogue?.(speechRoot, { ...options, tone: event.tone }); // NPC greeting, acceptance/refusal and personality reactions reuse the one emoji owner.
     drawText(event, '');
     if (!event.revealSchedule.length) {
-      drawRevealedText(event, message, message);
+      drawText(event, message);
+      if (event.directedAtPlayer) window.CompendiumDiscovery?.dialogue?.(message);
     } else {
       let visibleText = '';
       for (const unit of event.revealSchedule) {
