@@ -458,11 +458,11 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
     const contact={restDrop},maxReach=1,floor=0,worldHeadScale=1;
     const liveDrop=alreadyResting?restDrop:freeDrop,available=height-.035-liveDrop;
     const state={groundRestEnabled:enabled,groundRestTilt:restTilt,groundResting:alreadyResting,direction,idleHeadMotion:{renderedYaw:.4}};
-    const q={axisUp:{},groundRollQ:{set(x,y,z,w){return {x,y,z,w};}},groundRestQ:{
+    const q={axisUp:{},groundPitchQ:{set(x,y,z,w){return {x,y,z,w};}},groundRestQ:{
       setFromAxisAngle(axis,yaw){this.yaw=yaw;return this;},
-      multiply(roll){this.roll=roll;return this;}
+      multiply(pitch){this.pitch=pitch;return this;}
     }};
-    const idleQ={copy(value){this.roll=value.roll;this.yaw=value.yaw;}};
+    const idleQ={copy(value){this.pitch=value.pitch;this.yaw=value.yaw;}};
     const renderDirection={set(x,y,z){return {x,y,z};}};
     let solves=0;
     const result=vm.runInNewContext('let liveDrop=initialDrop;'+block+';({state,trail,idleQ,available,liveDrop})',
@@ -474,9 +474,28 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   const resting=solve();
   assert.equal(resting.state.groundResting,true);
   close(resting.idleQ.yaw,.4);
-  close(2*Math.atan2(resting.idleQ.roll.z,resting.idleQ.roll.w),17*Math.PI/36);
+  const pitch=resting.idleQ.pitch; // Verify the actual production quaternion rotates out of the sprite plane, not within it.
+  close(-2*Math.atan2(pitch.x,pitch.w),17*Math.PI/36);
+  close(pitch.y,0);close(pitch.z,0);
+  close(-2*pitch.x*pitch.w,Math.sin(tilt)); // The local +Z artwork normal points upward; yaw cannot change this Y component.
+  close(api.groundRestHeadDrop(.5,tilt),.5*Math.sin(5*Math.PI/180));
+  close(api.groundRestHeadDrop(.5,api.groundRestTilt({groundRestAngleDeg:10})),.5*Math.sin(10*Math.PI/180));
+  close(api.groundRestHeadDrop(.5,api.groundRestTilt({groundRestAngleDeg:30})),.25);
+  close(api.groundRestHeadDrop(.5,0),.5);
+  close(api.groundRestHeadDrop(.5,Math.PI/2),0);
   close(.8+resting.trail.y-resting.liveDrop,.035);
   assert.ok(Math.hypot(resting.trail.x,resting.trail.y,resting.trail.z)<=1);
+  for(const angle of [5,10,30,90]){
+    const authoredTilt=api.groundRestTilt({groundRestAngleDeg:angle}); // Exercise the production contact and rotation path at authored angles.
+    const authoredDrop=api.groundRestHeadDrop(.5,authoredTilt);
+    const result=solve({restTilt:authoredTilt,restDrop:authoredDrop});
+    assert.equal(result.state.groundResting,true);
+    const {x,y,z,w}=result.idleQ.pitch; // Local head orientation before yaw; yaw preserves the vertical projection.
+    close(y,0);close(z,0);
+    close(1-2*x*x,Math.sin(angle*Math.PI/180));
+    close(-2*x*w,Math.cos(angle*Math.PI/180));
+    close(.8+result.trail.y-result.liveDrop,.035);
+  }
   const swinging=solve({directionY:-.4});
   assert.equal(swinging.state.groundResting,true,'upright contact lowers the endpoint into the reachable flatter pose in one frame');
   assert.equal(swinging.trail.grounded,true);
@@ -488,11 +507,12 @@ checkEnemyWeaponCleanup().catch(error => { console.error(error); process.exitCod
   assert.equal(solve({enabled:false,restTilt:0}).state.groundResting,false,'dedicated heads preserve their original orientation');
   const upright=solve({restTilt:0});
   assert.equal(upright.state.groundResting,true,'explicit modular 90-degree angle locks upright even while dragging');
-  close(upright.idleQ.roll.z,0);
+  close(upright.idleQ.pitch.x,0);close(upright.idleQ.pitch.z,0);
   const flat=solve({restTilt:Math.PI/2});
-  close(2*Math.atan2(flat.idleQ.roll.z,flat.idleQ.roll.w),Math.PI/2);
+  close(-2*Math.atan2(flat.idleQ.pitch.x,flat.idleQ.pitch.w),Math.PI/2);
+  close(-2*flat.idleQ.pitch.x*flat.idleQ.pitch.w,1); // Completely horizontal at 0 degrees.
   const pinned=solve({previous:resting.trail,alreadyResting:true,x:.2});
-  assert.equal(pinned.idleQ.roll,undefined,'a pinned head keeps its last rendered quaternion');
+  assert.equal(pinned.idleQ.pitch,undefined,'a pinned head keeps its last rendered quaternion');
   close(pinned.trail.x+.2,0);
   const pulled=solve({previous:resting.trail,x:1.5});
   assert.equal(pulled.state.groundResting,true,'taut dragging keeps the authored angle');
