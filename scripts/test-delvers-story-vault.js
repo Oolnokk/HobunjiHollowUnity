@@ -200,7 +200,19 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
     showToast(){},refreshActionBar(){},closeMenu(){},_snapCameraTarget(){},setCurrentBuildingMapId(){},
     TileType:{GRASS:'grass',ROCK:'rock'}};
   class ImageStub {set src(src){imageSource=src;}} // We test path/orientation, not browser PNG decoding in Node.
-  const runtimeContext=vm.createContext({window:ruinRuntimeWindow,document:{readyState:'loading',addEventListener(){},getElementById(){return null;}},
+  const damageCalls=[]; // The real bridge has a separate fracture solver test; exercise actual vault wiring here.
+  const debrisApi={sourceSha256:'038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40',
+    damageStaticSlab(request){
+      damageCalls.push(request);
+      const g=new Geometry();g.attributes.position={count:12};
+      const b={min:{x:-2,y:-.2,z:-1},max:{x:2,y:1,z:1}};
+      g.boundingBox=b;g.computeBoundingBox=()=>{};g.computeBoundingSphere=()=>{};
+      g.translate=(x,y,z)=>{for(const v of [b.min,b.max]){v.x+=x;v.y+=y;v.z+=z;}};
+      g.scale=(x,y,z)=>{for(const v of [b.min,b.max]){v.x*=x;v.y*=y;v.z*=z;}};
+      g.dispose=()=>{};return g;
+    }};
+  const runtimeContext=vm.createContext({window:ruinRuntimeWindow,document:{readyState:'loading',addEventListener(){},getElementById(){return null;},
+    body:{appendChild(frame){frame.isConnected=true;}},createElement(){return {style:{},setAttribute(){},remove(){},contentWindow:{DebrisifierV50:debrisApi}};}},
     THREE:T,performance:{now:()=>1000},Image:ImageStub,localStorage:{getItem:()=>null},setTimeout,console});
   vm.runInContext(source('dev-random-ruin-interior-map'),runtimeContext);
   ruinRuntimeWindow.GridTileAccessors.init({_buildingScenes:buildingScenes});
@@ -215,11 +227,25 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   const names=[];
   current.root.traverse(node=>{if(node.name)names.push(node.name);});
   assert.equal(names.filter(n=>n.startsWith('hachutu_bird_footprint_')).length,66);
-  assert.equal(names.filter(n=>n.startsWith('story_vault_door_rubble_')).length,3);
+  assert.equal(names.filter(n=>n.startsWith('story_vault_door_rubble_')).length,0);
+  assert.equal(names.filter(n=>n.startsWith('story_vault_ancient_breach_')).length,4);
+  assert.equal(damageCalls.length,4);
+  assert.equal(new Set(damageCalls.map(c=>c.seed)).size,4);
+  assert(damageCalls.every(c=>c.size[1]===.26&&c.recipe.rubble>0));
+  const breach=ruin.getState().storyVault.visuals.breach;
+  assert.equal(breach.clusters,4);assert.equal(breach.fallback,false);assert.equal(breach.triangles,16);
+  current.root.traverse(node=>{
+    if(!node.userData.ancientBreach)return;
+    const b=node.geometry.boundingBox,p=node.position;
+    assert(b.min.y<0,'buried fragments retain the original floor datum');
+    assert(b.max.y<=.7+1e-9);
+    assert(p.x+b.max.x<5.62||p.x+b.min.x>7.37,'fractured debris remains outside footprint clearance');
+    assert(node.userData.ruinNoPattern&&node.userData.devRuinFootprintIgnore);
+  });
   assert(names.includes('story_vault_empty_altar'));
   assert(names.includes('story_vault_shattered_great_door'));
   assert(!names.includes('leaf'),'shattered door must not contain an intact blocking slab');
-  assert.equal(authoredBuilds.filter(data=>data.key==='ruinRubblePile').length,3);
+  assert.equal(authoredBuilds.filter(data=>data.key==='ruinRubblePile').length,0);
   assert.equal(authoredBuilds.filter(data=>data.key==='ruinPassageDoor').length,2);
   assert.equal(authoredBuilds.filter(data=>data.key==='ruinTargetPillar').length,4);
   assert.equal(authoredBuilds.filter(data=>data.key==='ruinStandingBrazier').length,2);
