@@ -48,13 +48,8 @@
   function hash(text){let h=2166136261;for(const c of String(text))h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;}
   function chunkOf(c,r,size){return {c:Math.floor(c/size),r:Math.floor(r/size)};}
   function sameChunk(c,r,chunk,size){const p=chunkOf(c,r,size);return p.c===chunk.c&&p.r===chunk.r;}
-  function flatFootprint(c,r,{tileAt,eligible,radius=1}) {
-    const t=tileAt(c,r);if(!t)return false;
-    const elev=Number(t.elevTier)||0;
-    for(let dr=-radius;dr<=radius;dr++)for(let dc=-radius;dc<=radius;dc++){
-      const v=tileAt(c+dc,r+dr);if(!v||!eligible(c+dc,r+dr)||(Number(v.elevTier)||0)!==elev)return false;
-    }
-    return true;
+  function flatFootprint(c,r,options) {
+    return window.WildernessPlacementRules.flatFootprint(c,r,options);
   }
   function siteInChunk({chunk,size,cols,rows,seed,radius=1,jitter=2,eligible}) {
     const minC=chunk.c*size+radius,minR=chunk.r*size+radius;
