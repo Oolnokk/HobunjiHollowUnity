@@ -50,7 +50,7 @@
     ')(?![\\p{L}\\p{N}])', 'gu'); // Longest match avoids unlocking incidental substrings.
   let identity = null; // Active character ID; no cross-character discoveries.
   let state = null; // Character's in-memory discovery sets.
-  let observed = new WeakSet(); // Only inspect each visible creature once per character.
+  let observed = new WeakSet(); // Only inspect each encountered specimen once per character.
   let batchDepth = 0; // Coalesce a burst into one saved snapshot.
   let dirty = false; // Only first-time additions require save work.
   let lastEvent = null; // Mobile diagnostics.
@@ -130,6 +130,7 @@
     if (!load()) return;
     batch(() => {
       if (def?.masteryUnlock) window.CombatProgression?.discoverLessonEffects?.(def.masteryUnlock, notify);
+      if (notify && window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds?.[key] && (def?.tags?.includes('Baby') || def?.tags?.includes('Fertile'))) offspring(key, null); // Generic new offspring reveal species only; the lineage transaction records exact traits.
       if (typeof key === 'string' && (def?.harlyaoBoundRelic || /^(captainBound_|harlyaoBound_|feyBound_)/.test(key))) {
         const relic = key.startsWith('captainBound_') ? window.BanditCaptainArmaments?.decodeBoundKey?.(key) : window.HarlyaoRelics?.decodeBoundKey?.(key);
         enchantments(relic?.enchantments, notify);
@@ -172,7 +173,7 @@
   }
   function observe(actor) {
     const s = load();
-    if (!s || !actor || observed.has(actor) || actor.isBandit || actor.isCompanion || actor.combatTutorialTarget) return;
+    if (!window.__hobunjiGameStarted || !s || !actor || observed.has(actor) || actor.isBandit || actor.isCompanion || actor.combatTutorialTarget) return;
     const raw = actor.creatureKey;
     if (!raw || actor.def?.humanoid || actor.isMinion || /skeleton|lich|bandit|maskbound|rootledoot/i.test(raw)) return;
     const genetics = window.CreatureGenetics;
@@ -213,21 +214,24 @@
       add(row.secondary, secondary, 'secondary color', true);
     });
   }
-  function scanWildlife(deps, area) {
-    if (!window.__hobunjiGameStarted || !deps?.player || !deps.TILE || deps.getCutscenePreviewActive?.() || !load()) return;
-    const maxDistance = (12 * deps.TILE) ** 2; // Nearby rendered wildlife only; uses existing two-second spawn scan.
-    batch(() => {
-      for (const actor of deps.hostileObjects || []) {
-        if (observed.has(actor) || actor.areaId !== area || !(actor.health > 0) || actor._denHidden || actor._wildlifeVisualLodHidden || actor._wildlifeVisualsReleased || !actor.avatarRef?.group?.visible) continue;
-        if ((actor.x - deps.player.x) ** 2 + (actor.y - deps.player.y) ** 2 > maxDistance) continue;
-        const position = actor.avatarRef.group.position; // Reuse the existing camera-frustum check.
-        if (position && window.OffscreenRigLod?.inView?.(position.x, position.y, position.z) === false) continue;
-        observe(actor);
-      }
-    });
+  // Only successful gameplay interactions, never a world/visibility tick.
+  function wildlifeCombat(target, attacker) {
+    const player = window.Combat?.deps?.player; // Local player identity; AI battles and remote players do not teach us.
+    if (!player || !target || !attacker) return;
+    if (attacker === player) observe(target);
+    else if (target === player) observe(attacker);
+  }
+  function offspring(itemKey, genotype) {
+    if (!window.__hobunjiGameStarted) return;
+    const kinds = window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds; // Canonical hatchable and baby item mapping.
+    const kind = kinds?.[itemKey] || (itemKey === 'tzatzulEgg' ? 'tzatzul' : null);
+    if (!kind) return; // Ordinary eggs, hides, meat and unrelated pickups are not offspring.
+    const skeeriPalette = kind === 'skeeri' && genotype?.base?.color
+      ? { body:genotype.base.color, pattern:genotype.skeeriPattern || genotype.secondary?.color } : null; // Saved brood colors, not a new roll.
+    observe({creatureKey:kind, genotype, skeeriPalette, def:{diet:'offspring'}});
   }
   window.CompendiumDiscovery = Object.freeze({
-    playerEffect, discoverEffect, masteryOption, inventoryItem, gearChanged, seedOwned, dialogue, scanWildlife,
+    playerEffect, discoverEffect, masteryOption, inventoryItem, gearChanged, seedOwned, dialogue, wildlifeCombat, wildlifeLoot: observe, offspring,
     hasEffect: id => load()?.effects.has(id) === true,
     loreEntries: () => { const s = load(); return LORE.filter(entry => s?.lore.has(entry.title)).map(({title,description}) => ({title,description})); },
     wildlifeEntries: () => Object.values(snapshot().wildlife),

@@ -168,6 +168,7 @@
     debug.queued++;
     debug.lastItemKey = itemKey;
     debug.lastAction = 'queue';
+    window.CompendiumDiscovery?.offspring?.(itemKey, copy); // Only after the lineage write succeeded.
     window.__farmLog?.('[genotype] persisted carried lineage for ' + itemKey + ' (' + list.length + ' queued)', 'wildlife');
     return true;
   }
@@ -262,6 +263,7 @@
     debug.saves++;
     debug.lastItemKey = itemKey;
     debug.lastAction = 'nest-acquire';
+    window.CompendiumDiscovery?.offspring?.(itemKey, copy); // Atomic pickup committed, not a failed or previewed nest.
     try { window.__farmLog?.('[genotype] committed den pickup for ' + itemKey + ', saved count=' + nextCount + ', cave=' + (isCavern ? areaId : 'other'), 'wildlife'); }
     catch (_) { /* A diagnostic sink must never turn an already-committed pickup into a retry. */ }
     return true;

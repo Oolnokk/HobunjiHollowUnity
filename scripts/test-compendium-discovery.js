@@ -14,7 +14,7 @@ const w = {
   RewardReadout:{enqueueDiscovery: value=>notices.push(value), clearDiscoveries:()=>{notices.length=0;}},
   EnchantmentSystem:{DEFINITIONS:{burning:{}, ancestralSight:{grantAffliction:{id:'weightlessStamina'}}}, cleanWeaponState:r=>r},
   CreatureGenetics:{genotypeTraits:()=>({colors:[{id:'base',color:'#112233'},{id:'secondary',color:'#445566'}],patterns:[{id:'visible',label:'Stripe',enabled:true,color:'#445566'},{id:'carrier',label:'Hidden',enabled:false,color:'#778899'}]})},
-  OffscreenRigLod:{inView:()=>true}
+  SCRATCHBONES_CONFIG:{game:{livestock:{itemKinds:{wolfBaby:'gar-wolf'}}}}
 };
 const context = vm.createContext({window:w, localStorage:{getItem:()=>null}});
 vm.runInContext(source,context);
@@ -39,19 +39,29 @@ api.dialogue("The Ghost Army, again.");
 assert.deepEqual(state().lore,['Spearhead','Harlyao Ghost Army']);
 assert.ok(api.loreEntries().every(r=>r.description===''));
 const actor={creatureKey:'gar-wolf',def:{label:'Gar-wolf'},genotype:{},areaId:'forest',health:20,x:3,y:0,avatarRef:{group:{visible:true,position:{x:0,y:0,z:0}}}};
-const deps={player:{x:0,y:0},TILE:1,hostileObjects:[actor]};
-w.OffscreenRigLod.inView=()=>false;
-api.scanWildlife(deps,'forest');
-assert.equal(Object.keys(state().wildlife).length,0);
-w.OffscreenRigLod.inView=()=>true;
-api.scanWildlife(deps,'forest');
+assert.equal(api.scanWildlife,undefined,'there is no proximity discovery API');
+api.wildlifeCombat(actor,{});
+assert.equal(Object.keys(state().wildlife).length,0,'AI combat is not discovery');
+api.wildlifeCombat(actor,player);
 const seen=state().wildlife['gar-wolf'];
 assert.deepEqual(seen.patterns,['Stripe']);
 assert.deepEqual(seen.primary,['#112233']);
 assert.deepEqual(seen.secondary,['#445566']);
 const before=saves.length;
-api.scanWildlife(deps,'forest');
-assert.equal(saves.length,before,'repeated observation cannot save or notify');
+api.wildlifeCombat(player,actor);
+api.wildlifeLoot(actor);
+assert.equal(saves.length,before,'repeat interactions cannot save or notify');
+const second={...actor,creatureKey:'grehlr',def:{label:'Grehlr'}};
+api.wildlifeCombat(player,second);
+assert.ok(state().wildlife.grehlr,'incoming attacks teach the attacker');
+api.wildlifeLoot({...actor,creatureKey:'puktuk',def:{label:'Puktuk'}});
+assert.ok(state().wildlife.puktuk,'butchering teaches the actual specimen');
+api.offspring('wolfBaby',{});
+api.offspring('tzatzulEgg',null);
+assert.ok(state().wildlife.tzatzul,'successful egg acquisition teaches species without inventing coat colors');
+assert.deepEqual(state().wildlife.tzatzul.primary,[]);
+api.offspring('ordinaryEgg',{});
+assert.equal(Object.keys(state().wildlife).length,4);
 const saved=state();
 w.__hobunjiPlayerProfile={characterId:'b'};
 assert.equal(api.hasEffect('burningHealth'),false);

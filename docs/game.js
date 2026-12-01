@@ -5730,6 +5730,7 @@
             }
             const specialAmmo = window.RangedWeapons?.rollSpecialAmmoLoot?.() || 0; // Every creature corpse gets the same high-chance shared-ammo roll as bandits.
             if (specialAmmo) parts.push(`🏹 Special Ammo×${specialAmmo}`);
+            window.CompendiumDiscovery?.wildlifeLoot?.(c); // Completed butcher action, including an empty corpse.
             scheduleLootMemberSave(); // Normal animal butcher loot uses the same deferred member save as enemy corpses.
             if (c.keepCorpseAfterLoot) c.corpseLooted = true; // Tzatzul victim piles retain their bodies and one-shot searched state.
             else { corpseObjects.delete(c); despawnCreature(c); }
@@ -5928,6 +5929,9 @@
         const creditOpts = sourceNearPlayer && !environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.source && !dmgOpts?.attacker && !dmgOpts?.fromCompanion &&
           !dmgOpts?.friendlyFire && !dmgOpts?.factionCombat && !(dmgOpts && Object.hasOwn(dmgOpts, 'attacker'))
           ? { ...dmgOpts, killCreditLegacyAttack: true } : (dmgOpts || {});
+        if (!environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.noStagger && !dmgOpts?.fromCompanion && !dmgOpts?.friendlyFire && !dmgOpts?.factionCombat && (dmgOpts?.attacker === player || creditOpts.killCreditLegacyAttack === true)) {
+          window.CompendiumDiscovery?.wildlifeCombat?.(c, player); // Accepted direct hit, not a nearby spawn or AI-only fight.
+        }
         if (!environmentalImpact && !c.isCompanion) window.PlayerDowned?.noteTeamHit?.(c, creditOpts, false);
         const healthBeforeImpact = Math.max(0, Number(c.health) || 0); // Used for both actual participation and collision results.
         if (window.ResourceSystem) window.ResourceSystem.applyDamage(c, resourceDamage.health, creditOpts);
@@ -6047,6 +6051,7 @@
         // Lets a held defensive ability (Counter Shield) absorb the hit and
         // riposte instead of applying damage normally — only one hold
         // ability can be active at a time, so this is a single settable slot.
+        if (!environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.noStagger && dmgOpts?.attacker) window.CompendiumDiscovery?.wildlifeCombat?.(player, dmgOpts.attacker); // A blocked attack also counts as an encounter.
         if (!environmentalImpact && window.Combat?.tryInterceptPlayerDamage?.(resourceDamage.health, fromX, fromY)) return;
         const staggerless = dmgOpts?.noStagger === true; // Damage-over-time ticks (a Swarm sitting on the player) do not interrupt or stagger.
         if (!environmentalImpact && !staggerless) {

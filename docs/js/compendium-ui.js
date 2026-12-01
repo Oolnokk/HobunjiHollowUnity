@@ -553,7 +553,7 @@
   }
 
   function wildlifeSection() {
-    return section({id:'wildlife', icon:'🐾', title:'Wildlife', intro:'Species and visible coat traits you have encountered.', entries:
+    return section({id:'wildlife', icon:'🐾', title:'Wildlife', intro:'Species and visible coat traits learned by fighting, being attacked, butchering a corpse, or obtaining offspring.', entries:
       (window.CompendiumDiscovery?.wildlifeEntries?.() || []).map(row => ({
         title:row.label, icon:'🐾', kicker:'Discovered species',
         notes:row.patterns.length ? ['Patterns: ' + row.patterns.join(', ')] : [],
