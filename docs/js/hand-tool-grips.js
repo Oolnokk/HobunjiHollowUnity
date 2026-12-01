@@ -308,9 +308,24 @@
     return LEGACY_OFFHAND_IDLE_SPECIES.has(normalizeKey(speciesId));
   }
 
+  // toolKeyFor runs several times per hand rig per frame (every grip/scale/span lookup); the
+  // string → shape-key mapping below is pure, so memoize it after the live donor lookup.
+  const toolKeyCache = new Map();
   function toolKeyFor(value) {
     const source = global.ModularWeapons?.sourceShape?.(value); // Custom gear inherits the live donor grip and scale rather than copying stale values.
-    const key = normalizeKey(source || value).replace(CRAFTED_METAL_SUFFIX, '');
+    const raw = source || value;
+    if (typeof raw === 'string') {
+      const hit = toolKeyCache.get(raw);
+      if (hit !== undefined) return hit;
+      const key = shapeKeyFor(raw);
+      if (toolKeyCache.size < 2048) toolKeyCache.set(raw, key);
+      return key;
+    }
+    return shapeKeyFor(raw);
+  }
+
+  function shapeKeyFor(raw) {
+    const key = normalizeKey(raw).replace(CRAFTED_METAL_SUFFIX, '');
     // Unbound relic instance IDs must share their shape's editable grip, not create one grip per dropped relic.
     if (key === 'torch' || key === 'harlyaolongsword' || key === 'harlyao-longsword' || key.startsWith('harlyaorelic-longsword-')) return 'harlyaolongsword';
     if (key === 'harlyaobroadsword' || key === 'harlyao-broadsword' || key.startsWith('harlyaorelic-broadsword-')) return 'harlyaobroadsword';
@@ -3606,11 +3621,16 @@
     return output;
   }
 
+  // Entries already normalized under the current `data`. Every edit path (mutate/replace/clearLocal) rebuilds
+  // `data` through normalizeData's clone, so replaced entries are new objects and miss this set; re-normalizing an
+  // unchanged entry on every per-frame grip lookup only allocated fresh transforms (≈1 ms/frame in a 30-fighter fight).
+  const normalizedToolEntries = new WeakSet();
   function ensureTool(value) {
     const key = toolKeyFor(value);
     if (!key) return null;
     if (!data.tools[key]) data.tools[key] = {};
     const entry = data.tools[key];
+    if (normalizedToolEntries.has(entry)) return entry;
     const fallbackEntry = DEFAULT_DATA.tools[key] || {}; // Used when older data does not yet carry the shape's base scale.
     entry.toolScale = normalizeToolScale(entry.toolScale, fallbackEntry.toolScale ?? 1);
     entry.aperture = normalizeAperture(entry.aperture ?? fallbackEntry.aperture);
@@ -3628,6 +3648,7 @@
       primaryGrip: entry.rangedPrimaryGrip,
     });
     entry.rangedGripMode = normalizeGripMode(entry.rangedGripMode ?? entry.gripMode);
+    normalizedToolEntries.add(entry);
     return entry;
   }
 

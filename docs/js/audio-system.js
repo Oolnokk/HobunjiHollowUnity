@@ -25,6 +25,26 @@
   const animalVoicePreloads = new Map(); // Keeps species calls decoded/ready before a semantic vocal intent fires.
   const footstepAudioPools = new Map(); // URL -> reusable preloaded native-audio voices used by every recorded footstep.
   let footstepUnlockListenersInstalled = false; // Prevents duplicate touch/key priming listeners if AudioSystem.init is wrapped or repeated.
+  // Non-player footstep voice budget. Every hostile/NPC footfall starts its own HRTF-positioned voice, so a 30-fighter
+  // brawl started ~60 spatial voices a second (main-thread node setup plus heavy audio-thread HRTF on mobile) that blur
+  // into one wash anyway. Steps within NEAR_FOOTSTEP_ALWAYS_TILES always play (they are positional gameplay cues);
+  // farther ones share a small rolling budget of roughly one clip's audible length. The player's own steps are never limited.
+  const NEAR_FOOTSTEP_ALWAYS_TILES = 3;
+  const FAR_FOOTSTEP_VOICE_WINDOW_MS = 250;
+  const FAR_FOOTSTEP_VOICE_CAP = 6;
+  const farFootstepStarts = []; // Start times inside the current window, oldest first.
+  let farFootstepsDropped = 0;
+  function nonPlayerFootstepVoiceAvailable(source) {
+    const player = deps?.player;
+    const tile = deps?.TILE || 64;
+    if (player && Number.isFinite(source?.x) && Number.isFinite(source?.y)
+      && Math.hypot(source.x - player.x, source.y - player.y) <= NEAR_FOOTSTEP_ALWAYS_TILES * tile) return true;
+    const now = performance.now();
+    while (farFootstepStarts.length && now - farFootstepStarts[0] > FAR_FOOTSTEP_VOICE_WINDOW_MS) farFootstepStarts.shift();
+    if (farFootstepStarts.length >= FAR_FOOTSTEP_VOICE_CAP) { farFootstepsDropped++; return false; }
+    farFootstepStarts.push(now);
+    return true;
+  }
   let footstepPlayRequestCount = 0; // Shown in mobile diagnostics to prove cadence reached actual media playback.
   let footstepPlayStartedCount = 0; // Shown in mobile diagnostics to distinguish successful starts from requested footsteps.
   let footstepPlayFailureCount = 0; // Shown in mobile diagnostics when native media playback rejects or throws.
@@ -619,6 +639,7 @@
     if (audioCfg.enabled === false) return;
     const footstepCfg = audioCfg.footsteps || {};
     if (footstepCfg.enabled === false) return;
+    if (opts.source && opts.source !== deps.player && !opts.heavy && !nonPlayerFootstepVoiceAvailable(opts.source)) return; // Far crowd steps share a voice budget; lunge thuds are combat cues.
     const heavy = !!opts.heavy;
     const surfaceKey = footstepSurfaceKey(area, tile?.type ?? null);
     const wetFraction = deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
@@ -833,6 +854,7 @@
     return {
       ...(lastFootstepSfxDebug ? { ...lastFootstepSfxDebug } : {}),
       playbackRequests: footstepPlayRequestCount,
+      farCrowdStepsDropped: farFootstepsDropped, // Non-player steps beyond 3 tiles skipped by the rolling voice budget.
       playbackStarts: footstepPlayStartedCount,
       playbackFailures: footstepPlayFailureCount,
       primeFailures: footstepPrimeFailureCount,

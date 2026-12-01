@@ -5,7 +5,7 @@
     "js/mount-system.js?v=20261201h646ab9a",
     "js/mounted-camera-follow.js?v=20261201h63d8e36",
     "js/companion-movement-speed.js?v=20261124companionRebase1",
-    "js/audio-system.js?v=20261129wingRange2",
+    "js/audio-system.js?v=20261201h1784348",
     "js/honeyfuzzle-audio.js?v=20261114queenPerf1",
     "js/scratchbones-emoji-reactions.js?v=20261124iconPools2",
     "js/animal-vocalizations.js?v=20261129wingRange2",
