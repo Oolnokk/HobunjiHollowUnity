@@ -24,6 +24,9 @@ const run = new Function('assert', `
   let _heldDrinkAnimDuration = 0, _heldAttachStamp = 0;
   const _heldDrinkIdleStart = { position: copy, quaternion: copy, scale: copy };
   let menuOpen = false, dialogueOpen = false, paused = false, currentArea = 'farm';
+  let sceneTransDir = 0, cutscenePreviewActive = false;
+  const player = { health: 100, prone: false, dodging: false }; // Simulated actual pose owner.
+  let heldChargeInputId = 'action1', actionHeldDown = true, chargeCancels = 0, swingCancels = 0;
   let heldMode = 'tool', activeTool = 'ranged', activeItemIndex = 8;
   let locked = false, otherLocked = false, strikes = 0, quickPotionActive = false, consumeLockUntil = 0;
   let saves = 0, outcome = null;
@@ -46,6 +49,8 @@ const run = new Function('assert', `
   function getVisibleInventoryItem() { throw Error('Quick potion must use the exact override item'); }
   function applyHeldDrinkPose() {}
   function cancelPlayerToolAnimationForInteraction() {}
+  function cancelChargeAction() { chargeCancels++; }
+  function cancelWeaponSwingHold() { swingCancels++; }
   ${native}
   ${holder}
   ${consumption}
@@ -54,6 +59,7 @@ const run = new Function('assert', `
   assert.equal(queueQuickPotion('missing', done), false);
   otherLocked = true; // Controller still owns selection synchronously.
   assert.equal(queueQuickPotion('potion', done), true);
+  assert.equal(locked, true, 'Action lock must be synchronous with selection');
   assert.equal(strikes, 0);
   assert.equal(queueQuickPotion('potion', done), false);
   otherLocked = false;
@@ -61,6 +67,10 @@ const run = new Function('assert', `
   assert.equal(locked, true);
   assert.equal(heldItemHolder.visible, true);
   assert.equal(toolHolder.visible, false);
+  assert.equal(heldChargeInputId, null);
+  assert.equal(actionHeldDown, false);
+  assert.equal(chargeCancels, 1);
+  assert.equal(swingCancels, 1);
   assert.equal(strikes, 0);
   assert.equal(updateQuickHeldDrink(0.4), true);
   assert.equal(strikes, 1);
@@ -90,6 +100,26 @@ const run = new Function('assert', `
   assert.equal(strikes, 2);
   assert.equal(outcome.ok, true);
   assert.equal(quickPotionActive, false);
+  assert.equal(locked, false);
+  menuOpen = false;
+  assert.equal(queueQuickPotion('potion', done), true);
+  player.prone = true;
+  assert.equal(updateQuickHeldDrink(0.8), false, 'Knockdown before strike cancels');
+  assert.equal(strikes, 2);
+  assert.equal(locked, false);
+  assert.equal(queueQuickPotion('potion', done), false, 'Cannot drink while prone');
+  player.prone = false;
+  assert.equal(queueQuickPotion('potion', done), true);
+  updateQuickHeldDrink(0.2);
+  sceneTransDir = 1;
+  assert.equal(updateQuickHeldDrink(0.8), false, 'Scene fade cancels before consumption');
+  assert.equal(strikes, 2);
+  assert.equal(locked, false);
+  sceneTransDir = 0;
+  assert.equal(queueQuickPotion('potion', done), true);
+  inventory.potion = 0;
+  assert.equal(updateQuickHeldDrink(0.8), false, 'Missing stack before start cancels');
+  assert.equal(strikes, 2);
   assert.equal(locked, false);
 `);
 run(assert);
