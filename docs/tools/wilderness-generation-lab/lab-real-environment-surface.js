@@ -52,6 +52,16 @@
 
   function refresh() {
     applyOverridesFromUi();
+    // The live material owns opacity; these former legacy editor inputs are
+    // now readouts, not independently editable preview settings.
+    const opacity = window.EnvironmentSurfaceMicroPlateau?.debugSnapshot?.().opacity;
+    for (const id of ['winterOpacity', 'winterOpacityNum']) {
+      const control = document.getElementById(id); // Displays the live preset.
+      if (!control) continue;
+      control.disabled = true;
+      control.title = 'Opacity is set by the live game material';
+      if (Number.isFinite(opacity)) control.value = String(opacity);
+    }
     rebuildShimGrid();
     // forceRebuild() only tears down an existing build when a surface is
     // actually still active; if the layer just got disabled, the real

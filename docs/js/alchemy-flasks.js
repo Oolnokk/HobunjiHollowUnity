@@ -6,6 +6,7 @@
 
   let deps = null; // Runtime/Three/inventory adapters injected by game.js.
   let aimState = null; // {itemKey,payload,definition,targetX,targetY,phase,releaseT}.
+  let quickFlask = null; // Owns only an arch-selected flask's temporary combat-slot handoff.
   const projectiles = []; // Active deterministic hand-to-ground flask flights.
   let targetRing = null; // Green ground ring shown only while aiming/releasing.
   let lastImpact = null; // Mobile-accessible impact diagnostic snapshot.
@@ -52,6 +53,49 @@
     const payload = window.AlchemySystem?.POTION_ITEMS?.[itemKey] || window.AlchemySystem?.parseBrewedItemKey?.(itemKey); // Stored recipe/potency.
     const definition = payload && window.AlchemySystem?.RECIPE_DEFS?.[payload.recipeId]; // Explicit use-mode source.
     return itemKey && definition?.useMode === 'throw' && (deps?.inventory?.[itemKey] || 0) > 0 ? { itemKey, payload, definition } : null;
+  }
+
+  function selectQuickFlask(itemKey, onFinish) {
+    const A = window.AlchemySystem; // Exact potency key must refer to an owned throwable.
+    const payload = A?.POTION_ITEMS?.[itemKey] || A?.parseBrewedItemKey?.(itemKey);
+    if (quickFlask || aimState || A?.RECIPE_DEFS?.[payload?.recipeId]?.useMode !== 'throw'
+        || !(deps?.inventory?.[itemKey] > 0)) return false;
+    const priorSlot = deps.equipQuickFlask?.(itemKey); // Game's own inventory and equipment transition.
+    if (!priorSlot) return false;
+    quickFlask = { itemKey, priorSlot, area: deps.getCurrentArea?.(), selectedAt: Date.now(), onFinish };
+    return true;
+  }
+
+  function quickFlaskCurrent() {
+    return !!quickFlask && deps.getSelectedItemKey?.() === quickFlask.itemKey;
+  }
+
+  function quickFlaskInterrupted() {
+    return !!quickFlask && (quickFlask.area !== deps.getCurrentArea?.()
+      || !quickFlaskCurrent() || deps.canContinueQuickFlask?.() === false
+      || !(deps.inventory?.[quickFlask.itemKey] > 0));
+  }
+
+  function finishQuickFlask(reason, released = false) {
+    const session = quickFlask; // Capture before restoring equipment; callbacks cannot replay this session.
+    if (!session) return false;
+    const ownsSelection = released || quickFlaskCurrent();
+    quickFlask = null;
+    const restored = ownsSelection && deps.restoreQuickFlask?.(session.priorSlot) === true;
+    session.onFinish?.({ reason, ok: released, restored, priorSlot: session.priorSlot });
+    return true;
+  }
+
+  function cancelQuickFlask(reason = 'cancelled') {
+    if (!quickFlask) return false;
+    if (aimState) return cancelAim(reason);
+    return finishQuickFlask(reason);
+  }
+
+  function quickSelectionSnapshot() {
+    if (!quickFlask) return null;
+    const { itemKey, priorSlot, area, selectedAt } = quickFlask; // Plain diagnostics, never expose the callback.
+    return { itemKey, priorSlot, area, selectedAt };
   }
 
   function clampTarget(worldX, worldY) {
@@ -212,6 +256,7 @@
   }
 
   function beginAim() {
+    if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     const held = heldPayload(); // Flask selected through the ordinary item flow.
     if (!held || aimState) return false;
     const player = deps.getPlayer?.(); // Default target origin/direction.
@@ -220,7 +265,7 @@
     aimState = { ...held, area: deps.getCurrentArea?.(), targetX: player.x + Math.cos(direction) * distance, targetY: player.y + Math.sin(direction) * distance, phase: 'aim', releaseT: 0 };
     setCoveredAimTarget(aimState.targetX, aimState.targetY); // Respect cover even before the first camera/stick update.
     syncShoulderRayTarget();
-    deps.startThrowWindup?.(held.itemKey);
+    if (deps.startThrowWindup?.(held.itemKey) === false) { cancelAim('flask-pose-unavailable'); return false; }
     emitSfx('aimStart', { itemKey: held.itemKey, recipeId: held.definition.id });
     syncTargetRing();
     deps.refreshActionBar?.();
@@ -244,18 +289,20 @@
     return setTarget(player.x + dx / length * distance, player.y + dy / length * distance);
   }
 
-  function cancelAim() {
+  function cancelAim(reason = 'flask-aim-cancel') {
     if (!aimState) return false;
     const itemKey = aimState.itemKey; // Used in cancellation diagnostics.
     aimState = null;
     if (targetRing) targetRing.visible = false;
     deps.cancelThrowWindup?.();
+    finishQuickFlask(typeof reason === 'string' ? reason : 'flask-aim-cancel');
     deps.refreshActionBar?.();
     document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail: { type: 'flask-aim-cancel', itemKey } }));
     return true;
   }
 
   function confirmThrow() {
+    if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
     if (!aimState || aimState.phase !== 'aim') return false;
     syncShoulderRayTarget(); // Freeze the live camera target on release.
     setCoveredAimTarget(aimState.requestedX ?? aimState.targetX, aimState.requestedY ?? aimState.targetY);
@@ -336,6 +383,8 @@
   function releaseProjectile() {
     if (!aimState || aimState.phase !== 'releasing') return false;
     const state = aimState; // Captured aim state becomes immutable projectile data.
+    if (quickFlaskInterrupted()) { cancelQuickFlask('interrupted'); return false; }
+    const isQuickRelease = quickFlask?.itemKey === state.itemKey; // Snapshot ownership before debiting the final bottle.
     if ((deps.inventory?.[state.itemKey] || 0) < 1) { cancelAim(); return false; }
     // Build the flight sprite before debiting the inventory: a throw that changes the
     // stack's majority must retain the color of the bottle that was thrown.
@@ -352,6 +401,10 @@
     emitSfx('release', { itemKey: state.itemKey, recipeId: state.definition.id, x: origin.x, y: origin.y, z: origin.z });
     aimState = null;
     if (targetRing) targetRing.visible = false;
+    if (isQuickRelease) {
+      deps.cancelThrowWindup?.();
+      finishQuickFlask('flask-release', true); // Projectile is airborne; return weapon before the next render, even for the last stack item.
+    }
     deps.refreshItemScroll?.(); deps.refreshActionBar?.(); deps.saveMemberWorldData?.();
     document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail: { type: 'flask-release', itemKey: state.itemKey } }));
     return true;
@@ -508,6 +561,7 @@
   function update(dt) {
     if (!Number.isFinite(dt) || dt < 0) return;
     window.PersistentGroundFire?.update?.(dt); // Fire patches continue ticking with no flask in flight.
+    if (quickFlaskInterrupted()) cancelQuickFlask('interrupted'); // Also handles a readied but not yet aimed flask.
     if (aimState && (aimState.area !== deps.getCurrentArea?.() || heldPayload()?.itemKey !== aimState.itemKey)) cancelAim(); // Selection/map changes cannot release a stale held flask.
     if (aimState?.phase === 'releasing') {
       aimState.releaseT -= Math.max(0, dt); // Windup→strike release countdown.
@@ -586,9 +640,10 @@
   function primaryAction() { return aimState ? confirmThrow() : beginAim(); }
   function diagnostics() { return { aiming: !!aimState, phase: aimState?.phase || null, itemKey: aimState?.itemKey || null, target: aimState ? { x: aimState.targetX, y: aimState.targetY } : null, latestChange:'Flasks and NPC throws respect finite-height tile/semantic cover; ground preview is clipped and outlined in black.', coverBlocked:!!aimState?.coverBlocked, coverKind:aimState?.coverKind || null, previewRadius:aimState ? splashRadius(aimState.definition) : null, shoulderRayTargeting:!!(aimState && shoulderViewActive()), projectileCount: projectiles.length, projectileVisuals:projectiles.map(projectile => projectile.visual), trailCount:projectileTrails.length, impactEffectCount:impactEffects.length, lastNpcThrow, lastSfxCue, lastImpact }; }
 
-  addEventListener('blur', cancelAim); // Losing input focus cancels without consuming a flask.
+  addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
+  document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { flightDuration,flightPosition,init, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { flightDuration,flightPosition,init, selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both
@@ -603,7 +658,7 @@ addEventListener('load', () => {
   }
   if (!document.querySelector('script[data-mobile-potion-category-drag]')) {
     const mobileTap = document.createElement('script'); // Loads the shared contextual Potion Select adapter once the base action arc exists.
-    mobileTap.src = 'js/mobile-potion-category-drag.js?v=20261118flaskTier1';
+    mobileTap.src = 'js/mobile-potion-category-drag.js?v=20261201quickFlask1';
     mobileTap.dataset.mobilePotionCategoryDrag = '1';
     mobileTap.async = false;
     document.head.appendChild(mobileTap);
