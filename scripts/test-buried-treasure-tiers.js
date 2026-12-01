@@ -80,6 +80,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
       },
     },
   };
+  context.window.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
   vm.runInNewContext(source, vm.createContext(context), { filename: 'wild-treasure.js' });
   const api = context.window.WildTreasure; // The actual browser-facing API under test.
   const deps = {
