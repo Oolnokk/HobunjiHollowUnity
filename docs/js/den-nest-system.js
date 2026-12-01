@@ -158,6 +158,7 @@
     [0, -0.10], [-0.22, 0.10], [0.22, 0.10], [0, 0.25],
   ];
   const _nestContentStates = new WeakMap(); // Nest -> session-only rendered clutch records used by per-item raycast interaction.
+  const _externalNestStates = new Set(); // Room-owned nests provide their native rendered babies and share the normal hold controller.
   const _activeNestContentStates = new Set(); // Enumerable companion to the WeakMap, used to clean scene-local visuals on map/chunk changes.
   const _alphaCanvasCache = new WeakMap(); // Canvas -> cached ImageData used by opaque-pixel ray hits without repeated readback.
   let _nestContentSerial = 0; // Used to give every visible egg/baby a stable session id for hold-target tracking and debug output.
@@ -636,6 +637,7 @@
   function _removeContentRecord(state, record) {
     const index = state.records.indexOf(record);
     if (index >= 0) state.records.splice(index, 1);
+    if(state.mode==='external'){state.nest.removeContent(record);return;}
     _disposeContentRecord(record);
     _layoutNestContent(state);
   }
@@ -686,7 +688,7 @@
   // instead of every frame inside the per-frame sync above.
   function _tallyNestContentDebugCounts() {
     let renderedNests = 0, renderedContents = 0, eggContents = 0, babyContents = 0, pngEggs = 0, emojiEggs = 0;
-    for (const state of _activeNestContentStates) {
+    for (const state of [..._activeNestContentStates,..._externalNestStates]) {
       const live = state.records.filter(record => !record.disposed && record.root);
       if (live.length) renderedNests++;
       renderedContents += live.length;
@@ -790,6 +792,11 @@
       }
     }
     if (!best) return null;
+    if(state.mode==='external'){
+      const sight=window.RangedWeapons?.interactionSightClear;
+      if(typeof sight==='function'&&!sight({rayOrigin:raycaster.ray.origin,rayDirection:raycaster.ray.direction,
+        distanceWorld:best.hit.distance},best.record.root))return null; // Never take a baby through solid ruin geometry.
+    }
     const hostile = window.RangedWeapons?.focusedHostile?.(NEST_CONTENT_MAX_RAY_DISTANCE);
     if (hostile && hostile.distanceWorld <= best.hit.distance + 0.05) return null;
     return best;
@@ -813,6 +820,20 @@
     return _lastFocusedNestContent;
   }
 
+  function registerExternalNest(nest) {
+    const state={nest,mode:'external',records:nest.records}; // The room owns rig animation, disposal and the persistent count.
+    _externalNestStates.add(state);
+    return ()=>_externalNestStates.delete(state);
+  }
+
+  function externalNestSnapshot() {
+    return Array.from(_externalNestStates,({nest,records})=>({
+      id:nest.id,areaId:nest.areaId,remaining:nest.remaining,liveBirth:nest.liveBirth,itemKey:nest.itemKey,
+      available:nest.available(),ready:records.filter(r=>r.alphaReady&&!r.disposed&&r.root?.parent).length,
+      holdSeconds:NEST_TAKE_HOLD_S,
+    })); // Read-only mobile/CI diagnostic; no traversal or allocation in the movement loop.
+  }
+
   function _currentAimedNestContent() {
     _syncCurrentNestContents();
     _lastFocusedNestContent = null;
@@ -820,6 +841,12 @@
     _nestContentDebug.lastFocusedType = null;
     _nestContentDebug.lastFocusedAlpha = null;
     _nestContentDebug.lastFocusedAssisted = false;
+
+    for(const state of _externalNestStates){
+      if(state.nest.areaId!==deps.getCurrentArea()||state.nest.remaining<=0||!state.nest.available())continue;
+      const focused=_focusNestState(state);
+      if(focused)return focused;
+    }
 
     const branch = deps.player?.onBranch;
     const branchNest = branch?.nest;
@@ -926,9 +953,10 @@
       const remainingAfterPickup = Math.max(0, Number(nest.remaining) - 1); // Target clutch count, staged without removing a visible baby.
       let committed = false; // A failed write leaves the bag, clutch count and visuals untouched.
       try {
-        committed = window.LivestockItemGenotypePersistence.acquireNestItem(itemKey, nest.genotype, deps.inventory, {
-          areaId, liveBirth: !!nest.liveBirth, remaining: remainingAfterPickup,
-        }) === true;
+        committed = typeof nest.acquire==='function' ? nest.acquire(remainingAfterPickup)===true
+          : window.LivestockItemGenotypePersistence.acquireNestItem(itemKey, nest.genotype, deps.inventory, {
+            areaId, liveBirth: !!nest.liveBirth, remaining: remainingAfterPickup,
+          }) === true;
       } catch (error) {
         _nestContentDebug.lastError = 'Nest pickup threw: ' + String(error?.message || error);
         window.__farmLog?.('[nest-content] ' + _nestContentDebug.lastError, 'warn');
@@ -948,7 +976,8 @@
       _removeContentRecord(state, content);
       nest.remaining = remainingAfterPickup;
       try {
-        if (typeof nest.onEggCollected === 'function') nest.onEggCollected(nest);
+        if (typeof nest.onCollected === 'function') nest.onCollected(nest);
+        else if (typeof nest.onEggCollected === 'function') nest.onEggCollected(nest);
         else window.WildlifeSpawn?.updateDenClutchState?.(areaId, nest, { persist: false }); // Already saved atomically; only refresh the in-memory turnover owner.
       } catch (error) {
         _nestContentDebug.lastError = 'Pickup saved, but nest runtime sync failed: ' + String(error?.message || error);
@@ -958,8 +987,8 @@
         liveBirth: !!nest.liveBirth, itemKey,
         speciesKind: _babyKindForNest(nest), // Nearby wild adults are alerted only for their own stolen offspring.
         areaId: deps.getCurrentArea(),
-        x: Number.isFinite(nest.x) ? nest.x : (nest.col + nest.w / 2) * deps.TILE,
-        y: Number.isFinite(nest.y) ? nest.y : (nest.row + nest.h / 2) * deps.TILE,
+        x: Number.isFinite(nest.worldX) ? nest.worldX*deps.TILE : Number.isFinite(nest.x) ? nest.x : (nest.col + nest.w / 2) * deps.TILE,
+        y: Number.isFinite(nest.worldZ) ? nest.worldZ*deps.TILE : Number.isFinite(nest.y) ? nest.y : (nest.row + nest.h / 2) * deps.TILE,
       });
       deps.clampInventoryStack(itemKey);
       deps.buildInventoryGrid(); deps.refreshItemScroll(); deps.refreshActionBar();
@@ -972,7 +1001,7 @@
     _syncCurrentNestContents();
     _tallyNestContentDebugCounts();
     const babyRecords = [];
-    for (const state of _activeNestContentStates) {
+    for (const state of [..._activeNestContentStates,..._externalNestStates]) {
       for (const record of state.records) {
         if (record.type !== 'baby') continue;
         babyRecords.push({
@@ -1038,6 +1067,7 @@
     if (!deps || !scene) return [];
     const area = deps.getCurrentArea?.(); // The player can only interact with clutches in the current cave/zone.
     const roots = []; // Rendered nest furniture, not phantom eggs or an entire tree/cavern.
+    for(const {nest} of _externalNestStates)if(nest.areaId===area&&nest.remaining>0&&nest.mesh?.parent)roots.push(nest.mesh);
     const cavern = deps._denNests?.get?.(area);
     if (Number(cavern?.remaining) > 0 && cavern.mesh) roots.push(cavern.mesh);
     for (const branch of window.ClimbSystem?.debugBranchesFor?.(area) || []) {
@@ -1051,7 +1081,7 @@
   }
 
   window.DenNestSystem = {
-    ensureCavernNestFurniture, createExteriorNestFurniture, senseTargets,
+    ensureCavernNestFurniture, createExteriorNestFurniture, senseTargets, registerExternalNest, externalNestSnapshot,
     init: (injectedDeps) => { init(injectedDeps); _bindListeners(); },
     teleportToRandomDen, warpToDenAnchor,
     isPlayerNearDenNest, aimedCavernNest, currentAimedNest,

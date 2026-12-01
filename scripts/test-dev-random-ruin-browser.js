@@ -198,12 +198,12 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       if(hit?.tag==='v50-structural-wall')wallCollision.blocked++;
     });
     const network=api.getShaftNetworkState(),broods=(network?.hiddenDiscoveries||[]).filter(entry=>entry.babies>0);
-    const controls=api.getInteractionControls().filter(c=>c.kind==='ruinSkeeriNest'); // Real gameplay control registry, not just the room planner.
+    const controls=window.DenNestSystem.externalNestSnapshot().filter(n=>n.areaId==='map_i_dev_random_ruin'); // Actual shared hold registry, not just room metadata.
     const palette=window.SkeeriRuins.dungeonPalette(state.theme,state.seed);
     const broodAudit={count:network?.skeeriBroods,diagnosticCount:api.getState().shaftLayerRuntime?.skeeriBroods,
       controls:controls.length,broods,matched:broods.every(b=>['body','pattern','eyes'].every(k=>b.nestPalette?.[k]===palette[k])),
       supported:broods.every(b=>{const p=b.nestPosition;return p&&Math.abs((window.DynamicSurfaces.sampleSupport(p.x,p.z,{minY:b.floorY-.1,maxY:b.floorY+.1})?.y??Infinity)-b.floorY)<.1;}),
-      noActionOverride:controls.every(c=>!c.claimAction1&&c.inputAction!=='action1')};
+      noActionOverride:controls.every(c=>c.liveBirth&&c.holdSeconds===5&&c.itemKey===window.SkeeriLivestockRegistration.BABY_ITEM)&&!api.getInteractionControls().some(c=>c.kind==='ruinSkeeriNest')};
     return {seed:state.seed,requestedSeed,portals:floor.sides,checked:floor.sides.length*(wall+1),probe,failures,wallCollision,broodAudit};
   });
   assert.deepEqual(cavePortals.failures,[], 'real two-door F2 cave remains physically blocked: '+JSON.stringify(cavePortals));
@@ -211,44 +211,45 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
     'visible V50 entrance masonry must participate in the actual collision-footprint registry: '+JSON.stringify(cavePortals.wallCollision));
 
   assert(cavePortals.broodAudit.count>=1&&cavePortals.broodAudit.count===cavePortals.broodAudit.controls&&cavePortals.broodAudit.diagnosticCount===cavePortals.broodAudit.count&&cavePortals.broodAudit.matched&&cavePortals.broodAudit.supported&&cavePortals.broodAudit.noActionOverride,'generated cave must have a supported and correctly colored interactive brood: '+JSON.stringify(cavePortals.broodAudit));
-  await page.waitForFunction(()=>{const broods=window.DevRandomRuin.getShaftNetworkState()?.hiddenDiscoveries?.filter(b=>b.babies>0)||[];return broods.length>0&&broods.every(b=>b.nestLoaded===b.babies);},null,{timeout:60000}); // Confirm actual asynchronous hatchling rigs, not only metadata.
+  await page.waitForFunction(()=>{const broods=window.DevRandomRuin.getShaftNetworkState()?.hiddenDiscoveries?.filter(b=>b.babies>0)||[];const holds=window.DenNestSystem.externalNestSnapshot();return broods.length>0&&broods.every(b=>b.nestLoaded===b.babiesRemaining&&holds.some(h=>h.id===b.id&&h.ready===b.babiesRemaining));},null,{timeout:60000}); // Confirm actual asynchronous hatchling rigs, not only metadata.
   console.log('[F2 portal probe passed]',JSON.stringify({seed:cavePortals.seed,portals:cavePortals.portals,checked:cavePortals.checked}));
 
-  // Exercise the actual block controller and shared climb targeting; grounded
-  // fixture placements independently verify the two post-climb support heights.
+  // Use actual generated blocks, native push controls, live support and shared nest hold registry.
   const broodAccess=await page.evaluate(async()=>{
     const api=window.DevRandomRuin,player=window.Combat?.deps?.player,tile=window.Combat?.deps?.TILE||64;
     const brood=api.getShaftNetworkState()?.hiddenDiscoveries?.find(b=>b.babies>0);
     const controls=api.getInteractionControls();
-    const push=controls.find(c=>c.kind==='pushBlock'&&c.object?.userData?.broodStep===true&&c.object.name.endsWith(brood?.id||'!'));
-    const nest=controls.find(c=>c.kind==='ruinSkeeriNest'&&Math.abs(c.floorY-(brood?.nestPosition?.y??Infinity))<.01
-      && Math.hypot(c.object.position.x-brood.nestPosition.x,c.object.position.z-brood.nestPosition.z)<.1);
-    if(!player||!brood||!push||!nest)return {missing:true,brood,push:!!push,nest:!!nest};
+    const pushes=[0,1].map(i=>controls.find(c=>c.kind==='pushBlock'&&c.object?.userData?.broodStep===true&&c.object.name.endsWith(brood?.id+'-'+i)));
+    const nest=()=>window.DenNestSystem.externalNestSnapshot().find(n=>n.id===brood?.id);
+    if(!player||!brood||pushes.some(p=>!p)||!nest())return {missing:true,brood,pushes:pushes.map(Boolean),nest:!!nest()};
     const original={x:player.x/tile,z:player.y/tile,y:api.getPlayerGroundSupportY(),angle:player.angle};
-    const block=push.object,position=()=>block.getWorldPosition(new THREE.Vector3());
-    const before=position(),direction=Math.sign(brood.nestPosition.z-before.z);
     const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
-    const result={registered:brood.broodBlock?.registered,distance:Math.abs(before.z-brood.nestPosition.z)};
+    const result={steps:[],ready:nest().ready,expectedReady:brood.babiesRemaining};
     try{
-      api.setPlayerWorldPoint({x:before.x,z:before.z-direction*.78,y:brood.floorY},{grounded:true,snapCamera:false});
-      result.belowDenied=!nest.available();
-      result.pushStarted=push.onPress()===true;
-      for(let i=0;i<40&&api.isSlidingPushBlock(block);i++)await frame();
-      const after=position();
-      result.pushDistance=(after.z-before.z)*direction;
-      result.finished=!api.isSlidingPushBlock(block);
-      player.angle=Math.atan2(direction,0);
-      const ledge=window.ClimbSystem.getWorldClimbTarget?.()?.ledge;
-      result.firstClimb=!!ledge&&Math.abs(ledge.topY-(brood.floorY+1.1))<.08;
-      api.setPlayerWorldPoint({x:after.x,z:after.z,y:brood.floorY+1.1},{grounded:true,snapCamera:false});
-      await frame();await frame();
-      result.blockSupport=api.getPlayerGroundSupportY();
-      result.blockDenied=!nest.available();
+      for(let i=0;i<pushes.length;i++){
+        const push=pushes[i],block=push.object,position=()=>block.getWorldPosition(new THREE.Vector3());
+        const before=position(),direction=Math.sign(brood.nestPosition.z-before.z);
+        const expected=brood.floorY+[.82,1.64][i];
+        api.setPlayerWorldPoint({x:before.x,z:before.z-direction*.65,y:brood.floorY},{grounded:true,snapCamera:false});
+        const belowDenied=!nest().available;
+        const pushStarted=push.onPress()===true;
+        for(let n=0;n<80&&api.isSlidingPushBlock(block);n++)await frame();
+        const after=position(),finished=!api.isSlidingPushBlock(block);
+        api.setPlayerWorldPoint({x:after.x,z:after.z-direction*.65,y:brood.floorY},{grounded:true,snapCamera:false});
+        player.angle=Math.atan2(direction,0);
+        const ledge=window.ClimbSystem.getWorldClimbTarget?.()?.ledge;
+        const noClimb=!ledge||Math.abs(ledge.topY-expected)>.08;
+        const support=window.DynamicSurfaces.sampleSupport(after.x,after.z,{minY:expected-.04,maxY:expected+.04});
+        api.setPlayerWorldPoint({x:after.x,z:after.z,y:expected},{grounded:true,snapCamera:false});
+        await frame();await frame();
+        result.steps.push({registered:brood.broodBlocks[i]?.registered,belowDenied,pushStarted,finished,
+          pushDistance:(after.z-before.z)*direction,noClimb,surfaceNoClimb:support?.record?.noClimb===true,
+          blockSupport:api.getPlayerGroundSupportY(),expected,blockDenied:!nest().available});
+      }
       api.setPlayerWorldPoint(brood.nestPosition,{grounded:true,snapCamera:false});
       await frame();await frame();
       result.shelfSupport=api.getPlayerGroundSupportY();
-      result.shelfAvailable=nest.available();
-      result.expectedBlock=brood.floorY+1.1;
+      result.shelfAvailable=nest().available;
       result.expectedShelf=brood.floorY+2.2;
       return result;
     }finally{
@@ -256,11 +257,11 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       player.angle=original.angle;
     }
   });
-  assert(broodAccess.registered&&broodAccess.distance>2.5&&broodAccess.belowDenied&&broodAccess.pushStarted&&broodAccess.finished
-    &&Math.abs(broodAccess.pushDistance-.5)<.05&&broodAccess.firstClimb
-    &&Math.abs(broodAccess.blockSupport-broodAccess.expectedBlock)<.08&&broodAccess.blockDenied
+  assert(broodAccess.steps?.length===2&&broodAccess.ready===broodAccess.expectedReady&&broodAccess.steps.every(s=>
+    s.registered&&s.belowDenied&&s.pushStarted&&s.finished&&Math.abs(s.pushDistance-.5)<.05&&s.noClimb&&s.surfaceNoClimb
+    &&Math.abs(s.blockSupport-s.expected)<.08&&s.blockDenied)
     &&Math.abs(broodAccess.shelfSupport-broodAccess.expectedShelf)<.08&&broodAccess.shelfAvailable,
-    'real brood block must move, expose a climb target, and preserve both standing heights: '+JSON.stringify(broodAccess));
+    'both real brood blocks slide, reject mantle, support feet and enforce grounded nest access: '+JSON.stringify(broodAccess));
   console.log('[Skeeri brood access passed]',JSON.stringify(broodAccess));
 
 

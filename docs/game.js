@@ -28324,6 +28324,11 @@
             return [{ icon, label, action: 'use_spot', style: 'primary', allowed: true }];
           }
           if (heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Torch fire takes priority over contextual ruin buttons, so swinging can ignite mechanisms.
+          // The building branch returns before the outdoor revival prompt. Use the same
+          // downed-companion hold contract here, before other holds that share Action 1.
+          const reviveReticle = context?.reticle || getReticleTile(); // Shares the current action-bar aim probe.
+          const indoorReviveButton = window.CompanionDowned?.getHoldButton?.(reviveReticle.col, reviveReticle.row);
+          if (indoorReviveButton && eligibleWorldButtons([indoorReviveButton]).length) return [indoorReviveButton];
           // Corpses settle in dens, mine floors and the test ruin too, but
           // this early-return branch never asked for them, so indoor kills
           // (skeletons, liches, bandits, den creatures) were never lootable.
@@ -33344,6 +33349,11 @@
         getAimedHoldCorpse: () => {
           if (window.PlayerDowned?.isDowned?.()) return null; // A downed player cannot loot, harvest or revive.
           const reticle = getReticleTile(); // Same aimed/sticky corpse lookup the Loot button uses.
+          // Match the indoor prompt's priority: a nearby corpse must not steal a companion's revive hold.
+          if (_isBuildingArea(currentArea)) {
+            const indoorReviveTarget = window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row); // Same reach and aim rules as its prompt.
+            if (indoorReviveTarget) return indoorReviveTarget;
+          }
           const obj = getCorpseObjectForAction('obj_loot_corpse', reticle.col, reticle.row);
           if (obj?.holdSeconds > 0) return obj;
           return window.HoneyfuzzleHives?.getHoldTarget(reticle.col, reticle.row) || window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row) || null; // Hive stumps and downed companions / Root Totems reuse the same hold contract.
