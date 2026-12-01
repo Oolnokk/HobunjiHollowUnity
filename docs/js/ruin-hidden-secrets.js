@@ -366,10 +366,32 @@
         surfaces.push(blockId);
         const registered=root.DevRandomRuin?.registerLabPushBlock?.(block,.5)===true;
         if(!registered&&root.DevRandomRuin?.registerLabPushBlock)root.__farmLog?.('[ruin-secrets] Skeeri push block registration failed: '+blockId,'warn');
-        rec.broodBlocks.push({block,height,registered});
+        rec.broodBlocks.push({block,height,registered,homeX:block.position.x,homeZ:block.position.z}); // Home coordinates also drive the recovery prompt and mobile diagnostics.
       }
       rec.broodBlock=rec.broodBlocks[0].block; // Retain the original mobile diagnostic field for older probes.
       rec.broodBlockRegistered=rec.broodBlocks[0].registered;
+      const resetReach=1; // Local recovery remains reachable even when the trapped player's camera is inside a stone.
+      const displaced=b=>Math.abs(b.block.position.x-b.homeX)>.001||Math.abs(b.block.position.z-b.homeZ)>.001;
+      const resetDistance=()=>{
+        const p=getPlayerPosition?.(),y=getPlayerY?.(),actor=root.Combat?.deps?.player;
+        if(rec.disposed||!p||!Number.isFinite(p.x)||!Number.isFinite(p.z)||!Number.isFinite(y)||Math.abs(y-floor)>.18
+          ||actor?.climbing||actor?.onClimbSurface||actor?._freeJump?.phase==='air')return Infinity;
+        if(root.GridTileAccessors?.getCurrentArea?.()&&root.GridTileAccessors.getCurrentArea()!==area)return Infinity;
+        if(p.x<room.x||p.x>room.x+room.w||p.z<room.z||p.z>room.z+room.d)return Infinity;
+        const distance=(minX,maxX,minZ,maxZ)=>Math.hypot(Math.max(minX-p.x,0,p.x-maxX),Math.max(minZ-p.z,0,p.z-maxZ)); // Tiny scalar AABB checks, no scene traversal.
+        let best=distance(shelfBounds.minX,shelfBounds.maxX,shelfBounds.minZ,shelfBounds.maxZ);
+        for(const b of rec.broodBlocks){
+          if(!displaced(b))continue;
+          const {x,z}=b.block.position,half=BROOD_BLOCK_SIZE*.5;
+          best=Math.min(best,distance(x-half,x+half,z-half,z+half));
+        }
+        return best;
+      };
+      const canResetStones=()=>!rec.disposed&&!!root.DevRandomRuin?.resetBroodPushBlocks
+        &&rec.broodBlocks.every(b=>b.registered)&&rec.broodBlocks.some(displaced)&&resetDistance()<=resetReach;
+      registerControl({kind:'skeeriNestReset',object:shelf,label:'Reset Nest Stones',touchIcon:'↻',floorY:floor,range:resetReach,
+        priority:-10,inputAction:'itemAction2',resetDistance,available:canResetStones,
+        onPress:()=>canResetStones()&&root.DevRandomRuin.resetBroodPushBlocks(rec.broodBlocks.map(b=>b.block))}); // Explicit proximity recovery only; no auto-climb, weapon-action override or reward interaction.
       const nest=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044)
         ||box('secret-skeeri-nest-'+rec.id,1.45,.14,.85,bx,floor+2.27,bz,accent);
       if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,floor+2.19,bz);
@@ -479,7 +501,7 @@
       babiesRemaining:rec.nest?.remaining??0,
       nestDiscovered:rec.discovered,nestPosition:rec.nest?{x:rec.nest.x,y:floor+2.2,z:rec.nest.z}:null,
       nestPalette:rec.nest?.palette||null,broodBlock:rec.broodBlock?{x:rec.broodBlock.position.x,y:floor+BROOD_BLOCK_SIZE,z:rec.broodBlock.position.z,registered:rec.broodBlockRegistered}:null,
-       broodBlocks:(rec.broodBlocks||[]).map(({block,height,registered})=>({x:block.position.x,y:floor+height,z:block.position.z,height,registered,noClimb:true})),guaranteedBrood:options.forceBrood===true});
+       broodBlocks:(rec.broodBlocks||[]).map(({block,height,registered,homeX,homeZ})=>({x:block.position.x,y:floor+height,z:block.position.z,height,registered,noClimb:true,homeX,homeZ})),guaranteedBrood:options.forceBrood===true});
     group.userData.ruinSecretSnapshot=rec.snapshot; // Pixel Probe resolves any clicked secret prop back to this room.
     rec.dispose=()=>{
       if(rec.disposed)return;rec.disposed=true;

@@ -77,7 +77,7 @@ transit.owner.box=new Box3(new Vector3(-.25,3,1.75),new Vector3(.25,5,2.25));
 assert.equal(focusRows([transit]).map(row=>row.kind).join(','),'transitdoor','open doorway retains its closed-slab interaction target');
 // Run the production provider as well as the selector to exercise real range/floor filtering.
 const providerRows=new Function('window','playerWorldPosition','controlWorldPoint','ownerBox','horizontalDistanceToOwner','LADDER_RANGE','nearestOwnerForKind',
-  ruin.slice(ruin.indexOf('  const DOOR_INTERACTION_REACH'),ruin.indexOf('  // Only controls of an already attached rope'))+'return providerRows;')(
+  ruin.slice(ruin.indexOf('  const DOOR_INTERACTION_REACH'),ruin.indexOf('  const AMBIENT_KINDS'))+'return providerRows;')(
   window,()=>player,(control,owner)=>control.point || owner?.box?.min,owner=>owner.box,()=>0,1.7,()=>null);
 let floor=0, pressed=0;
 const control={kind:'sanctumReturn',object:returnDoor.owner,focusTarget:returnDoor.focusTarget,floorY:0,range:2.3,claimAction1:true,label:'Return to the Ruin',onPress:()=>pressed++};
@@ -113,6 +113,20 @@ assert.equal(exitRows[0]?.navigationAction,true);
 player=new Vector3(0,2,1);
 assert.equal(providerRows(0).length,0,'point-only exit cannot activate from a stacked floor');
 player=new Vector3(0,0,1);
+// A softlocked player must be able to reset even with no usable camera ray.
+let localDistance=.3,resetCount=0;
+const resetControl={kind:'skeeriNestReset',object:object('nest pedestal',9,9),floorY:0,range:1,
+  resetDistance:()=>localDistance,available:()=>localDistance<=1,inputAction:'itemAction2',onPress:()=>resetCount++};
+window.DevRandomRuin.getInteractionControls=()=>[resetControl,exitControl];
+ray=null;
+const recovery=focusRows(providerRows(0));
+assert.equal(recovery.map(r=>r.kind).join(','),'skeerinestreset','local reset works without focus, while exit remains aimed');
+assert.equal(recovery[0].inputAction,'itemAction2');
+const resetHandler=liveClaimHandlers(recovery[0]);resetHandler.onPress();assert.equal(resetCount,1);
+localDistance=2;resetHandler.onPress();assert.equal(resetCount,1,'stale reset fails outside local reach');
+localDistance=.3;floor=4;assert.equal(focusRows(providerRows(0)).length,0,'other story cannot offer recovery');
+floor=0;window.DevRandomRuin.getInteractionControls=()=>[resetControl];
 delete window.RangedWeapons;
+assert.equal(focusRows(providerRows(0))[0]?.kind,'skeerinestreset','escape does not require the ray API');
 assert.equal(kinds(),'ropebrake','missing focus API must fail closed, not fall back to proximity');
 console.log('Ruin manual interaction camera-ray selection: PASS');

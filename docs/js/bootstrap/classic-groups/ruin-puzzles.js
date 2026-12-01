@@ -7,7 +7,7 @@
     "js/puzzle-cave-plate-art.js?v=20261110tankanring1",
     "js/ruin-melody-glyph-decal.js?v=20261114ruinCaveParity1",
     "js/ruin-layer-challenges.js?v=20261201h6daa818",
-    "js/ruin-hidden-secrets.js?v=20261130skeeriPlatformBabiesAudit5",
+    "js/ruin-hidden-secrets.js?v=20261201skeeriStoneResetAudit2",
     "js/ruin-room-system.js?v=20261128kanthicOrientation1",
     "js/ruin-layer-playable.js?v=20261201h735355b",
     "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
