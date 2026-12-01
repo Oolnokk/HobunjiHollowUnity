@@ -203,6 +203,23 @@ async function main() {
   assert.equal(older.saved().authored.tothal.progress.travel.activeCheckpoint,'shaft');
   assert(fs.readFileSync(path.join(__dirname,'../docs/js/dev-random-ruin-interior-map.js'),'utf8').includes('window.RuinSites?.relocatedReturnAnchor?.()'),
     'ordinary exit must consult the shifted named tomb, not only the story vault');
+  // Same-cycle terrain repair must not reset a named tomb or overwrite an obstructing road.
+  const obstructed=harness({oldProgress:{version:1,cycle:1,sites:{},authored:{tothal:{
+    siteId:'blocked-nanahi',zoneId:'map_western_slope',seed:1234,cycle:1,
+    buried:true,dug:true,completed:false,col:15,row:15,
+    progress:{version:1,seed:1234,travel:{activeCheckpoint:'shaft'}},
+  }}}});
+  obstructed.grid()[15][15].type='path';
+  const fixed=obstructed.window.RuinSites.authoredBuriedSites(obstructed.zone)[0]; // Live terrain, not the older layout snapshot.
+  assert.equal(fixed.col,25);
+  assert.equal(fixed.row,26);
+  assert.equal(fixed.seed,1234);
+  assert.equal(fixed.dug,true,'an exposed tomb stays exposed after repair');
+  assert.equal(fixed.progress.travel.activeCheckpoint,'shaft');
+  assert.equal(obstructed.grid()[15][15].type,'path');
+  assert.equal(obstructed.window.RuinSites.authoredDigSpots(obstructed.zone).length,0,'dug tombs are not advertised as hidden dig hints');
+  assert(obstructed.window.RuinSites.buriedReservations(obstructed.zone).some(p=>p.col===25&&p.row===26),'dug tombs still reserve their surface tile');
+
   // A world completed before Lich-hearts were introduced must still offer the missing personal relic.
   const clearedId='legacy-completed-nanahi';
   const cleared=harness({enableHeart:true,oldProgress:{
