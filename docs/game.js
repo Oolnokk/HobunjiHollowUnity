@@ -25329,6 +25329,12 @@
         cancelPlayerToolAnimationForInteraction();
       }
 
+      function canContinueQuickFlask() {
+        const locks = window.CharacterActionLocks; // A new interaction may take ownership after the flask was readied.
+        return !quickHeldDrinkInterrupted(true) && !locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'tools')
+          && !locks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions');
+      }
+
       // A flask keeps the normal item-mode aim/throw controls, but remembers the exact drawn combat slot.
       function equipQuickFlask(itemKey) {
         if (heldMode !== 'tool' || (activeTool !== 'weapon' && activeTool !== 'ranged')
@@ -25337,6 +25343,7 @@
         const index = getInventoryStackItems().findIndex(entry => entry.key === itemKey); // Authoritative inventory slot, not a UI label.
         if (index < 0) return null;
         const priorSlot = activeTool; // Restored directly after launch, never by toggling the weapon button.
+        interruptBandagingForAction('alchemy_flask_primary');
         cancelQuickEquipmentActions();
         window.Spyglass?.stow?.('quick flask selected');
         releaseManualClothingForEquipmentSwitch();
@@ -25363,6 +25370,7 @@
             || quickHeldDrinkInterrupted() || !window.HeldActionAnimations?.drink || !(inventory[itemKey] > 0)) return false;
         const item = getInventoryStackItems().find(entry => entry.key === itemKey);
         if (!item) return false;
+        interruptBandagingForAction('consume_held_item'); // The chosen drink supersedes a previously started bandage.
         const lock = window.CharacterActionLocks?.acquire?.({ owner: 'quick-potion-drink',
           participants: [{ id: PLAYER_ACTION_LOCK_ID, channels: ['actions'] }],
           reason: 'Quick potion drink' }); // Blocks weapon presses even before the next gameplay frame.
@@ -32234,7 +32242,7 @@
         getSelectedItemKey: () => heldMode === 'item' ? getActiveInventoryItem()?.key || null : null,
         equipQuickFlask,
         restoreQuickFlask,
-        canContinueQuickFlask: () => !quickHeldDrinkInterrupted(true),
+        canContinueQuickFlask,
         getHeldWorldPosition: () => {
           const position = new THREE.Vector3(); // Used to release the rendered flask from the player's hand.
           heldItemHolder.getWorldPosition(position);
@@ -32250,7 +32258,15 @@
           fx.particles = weaponTrailParticleSeeds(fx);
           weaponTrailEffects.push(fx);
         },
-        startThrowWindup: () => { _heldThrowAimT = 1; },
+        startThrowWindup: itemKey => {
+          const item = getActiveInventoryItem(); // Resolve the actual current stack even on a press before the next render.
+          if (item?.key !== itemKey) return false;
+          _heldThrowAimT = 0;
+          updateHeldItemHolder(0, item); // Build the correct bottle before the animation can reuse an older held plane.
+          _heldThrowAimT = 1;
+          updateHeldItemHolder(0, item); // Sample the windup now; an immediate input release cannot start at stale progress.
+          return true;
+        },
         confirmThrowAnimation: () => { _heldThrowAimT = 2; },
         cancelThrowWindup: () => { _heldThrowAimT = 0; },
         refreshItemScroll: window.HudUpdate.refreshItemScroll,
