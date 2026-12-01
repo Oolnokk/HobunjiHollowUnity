@@ -104,6 +104,7 @@ const context = vm.createContext({
   String,
 });
 
+context.window.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInContext(temporaryLocalesSource, context, { filename: 'temporary-locales.js' });
 vm.runInContext(policySource, context, { filename: 'porakaneki-camp-placement-policy.js' });
 
