@@ -191,13 +191,17 @@
     if (!encounter?.active) return '';
     const escape = value => deps.esc(String(value ?? 'none')); // Reuse the existing escaped mobile debug formatter.
     const visuals = window.TzatzulLiveVisuals?.snapshot?.(); // Existing presenter records distinguish immediate mounts from asynchronous fallback.
+    const shared = window.FlyingAnimalFlight?.debugSnapshot?.(); // Launch counts only sampled when this mobile panel is open.
     const actors = (encounter.actors || []).map(bird =>
       '<div>' + escape(bird.id) + ' · ' + escape(bird.size) + ' · ' + escape(bird.phase)
       + ' · pose ' + escape(bird.pose) + ' · rest timer ' + escape(Number.isFinite(bird.cooldown) ? bird.cooldown.toFixed(2) : 'invalid')
+      + ' · yaw ' + escape(Number.isFinite(bird.facingRad) ? (bird.facingRad*180/Math.PI).toFixed(0)+'°' : 'n/a')
+      + ' · pitch ' + escape(Number.isFinite(bird.divePitchRad) ? (bird.divePitchRad*180/Math.PI).toFixed(0)+'°' : 'n/a')
       + ' · body ' + escape(bird.palette?.body) + ' · pattern ' + escape(bird.palette?.pattern)
       + ' · eyes ' + escape(bird.palette?.eyes) + '</div>').join('');
     return '<div style="padding:8px 10px;margin-bottom:8px;border:1px solid rgba(145,179,222,.3);border-radius:6px;font-size:12px">'
       + '<div style="font-weight:600">Skeeri aerial combat</div>'
+      + '<div>Shared flight controller: ' + (shared ? 'active · '+(shared.skeeriFlightPose||0)+' Skeeri legs' : 'missing') + '</div>'
       + '<div>Living flight actors: ' + (encounter.actors?.length || 0)
       + ' · no-perch orbits: ' + (encounter.orbits || 0) + '</div>'
       + '<div>Flight collisions: ' + (encounter.flightCollisions || 0) + ' · interrupted: ' + (encounter.interruptedFlights || 0) + '</div>'
