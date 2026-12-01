@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 7;
+  const VERSION = 8;
   const EPSILON = 1e-8;
   const LUNGE_CANCEL_RANGE_MULTIPLIER = 0.5; // Used only by lunge stop tests; authored strike/hit reach remains full length.
   const MELEE_RETICLE_COMMIT_PAD_MS = 450; // Keeps one frozen reticle endpoint alive through the staged strike without following a moving target.
@@ -32,6 +32,7 @@
   let lastCameraRay = null; // Mobile-readable snapshot of the true centered camera ray handed to ranged-camera-focus.
   let lastLunge = null; // Mobile-readable snapshot of the latest camera-authored lunge direction/profile.
   let lastLungeSweep = null; // Mobile-readable snapshot of the latest swept lunge range-entry correction.
+  let lastLungeSweepWork = null; // Mobile-readable work counts for the most recent nonzero movement sweep.
   let lungeSweepAnchor = null; // Previous post-movement player position used only while a combat lunge is active.
   let activePlayerAerial = null; // One player-lunge travel record reused by the normal Combat.update tick; no extra world scan.
   let playerAerialWallImpacts = 0; // Mobile diagnostics for confirmed stalled upward/airborne lunges.
@@ -491,24 +492,24 @@
     return true;
   }
 
-  function boxSamplePoints(box, origin) {
-    const center = {
-      x: (box.min.x + box.max.x) * 0.5,
-      y: (box.min.y + box.max.y) * 0.5,
-      z: (box.min.z + box.max.z) * 0.5,
-    };
-    const closest = {
-      x: Math.max(box.min.x, Math.min(box.max.x, origin.x)),
-      y: Math.max(box.min.y, Math.min(box.max.y, origin.y)),
-      z: Math.max(box.min.z, Math.min(box.max.z, origin.z)),
-    };
-    const points = [closest];
-    for (const x of [box.min.x, center.x, box.max.x]) {
-      for (const y of [box.min.y, center.y, box.max.y]) {
-        for (const z of [box.min.z, center.z, box.max.z]) points.push({ x, y, z });
-      }
-    }
-    return points;
+  // All three heights share the same horizontal distance, angle and pitched
+  // center. Keep the original 28 sample points (closest + 3x3x3 grid),
+  // but compute their horizontal geometry once per column, without arrays.
+  function boxColumnIntersectsCollider(collider, x, z, y0, y1, y2) {
+    const dx = x - collider.origin.x;
+    const dz = z - collider.origin.z;
+    const horizontalDistance = Math.hypot(dx, dz);
+    const radialFraction = collider.horizontalRangeWorld > 1e-6
+      ? horizontalDistance / collider.horizontalRangeWorld
+      : (horizontalDistance <= 1e-6 ? 0 : Infinity);
+    if (!(radialFraction <= 1)) return false;
+    const pointYaw = horizontalDistance > 1e-6 ? Math.atan2(dz, dx) : collider.yaw;
+    const yawDelta = Math.abs(Math.atan2(Math.sin(pointYaw - collider.yaw), Math.cos(pointYaw - collider.yaw)));
+    if (!(yawDelta <= collider.halfConeRad)) return false;
+    const centerY = collider.origin.y + collider.verticalRiseWorld * radialFraction;
+    return Math.abs(y0 - centerY) <= collider.halfHeightWorld ||
+      Math.abs(y1 - centerY) <= collider.halfHeightWorld ||
+      Math.abs(y2 - centerY) <= collider.halfHeightWorld;
   }
 
   function colliderIntersectsBox(collider, box) {
@@ -516,27 +517,30 @@
     const direct = rayBoxInterval({ origin: collider.origin, direction: collider.direction }, box);
     if (direct && direct.enter <= collider.rangeWorld) return true;
 
-    for (const point of boxSamplePoints(box, collider.origin)) {
-      const dx = point.x - collider.origin.x;
-      const dz = point.z - collider.origin.z;
-      const horizontalDistance = Math.hypot(dx, dz);
-      const pointYaw = horizontalDistance > 1e-6 ? Math.atan2(dz, dx) : collider.yaw;
-      const yawDelta = Math.abs(Math.atan2(Math.sin(pointYaw - collider.yaw), Math.cos(pointYaw - collider.yaw)));
-      const radialFraction = collider.horizontalRangeWorld > 1e-6
-        ? horizontalDistance / collider.horizontalRangeWorld
-        : (horizontalDistance <= 1e-6 ? 0 : Infinity);
-      const centerY = collider.origin.y + collider.verticalRiseWorld * radialFraction;
-      const verticalOffset = Math.abs(point.y - centerY);
-      if (radialFraction <= 1 && yawDelta <= collider.halfConeRad && verticalOffset <= collider.halfHeightWorld) return true;
+    const closestX = Math.max(box.min.x, Math.min(box.max.x, collider.origin.x));
+    const closestY = Math.max(box.min.y, Math.min(box.max.y, collider.origin.y));
+    const closestZ = Math.max(box.min.z, Math.min(box.max.z, collider.origin.z));
+    if (boxColumnIntersectsCollider(collider, closestX, closestZ, closestY, closestY, closestY)) return true;
+    const centerX = (box.min.x + box.max.x) * 0.5;
+    const centerY = (box.min.y + box.max.y) * 0.5;
+    const centerZ = (box.min.z + box.max.z) * 0.5;
+    for (let ix = 0; ix < 3; ix++) {
+      const x = ix === 0 ? box.min.x : ix === 1 ? centerX : box.max.x;
+      for (let iz = 0; iz < 3; iz++) {
+        const z = iz === 0 ? box.min.z : iz === 1 ? centerZ : box.max.z;
+        if (boxColumnIntersectsCollider(collider, x, z, box.min.y, centerY, box.max.y)) return true;
+      }
     }
     return false;
   }
 
-  function lungeColliderAt(liveDeps, player, hitTest, sampleX, sampleY) {
+  function createLungeSweep(liveDeps, player, hitTest) {
     const combat = window.Combat;
     if (typeof combat?.meleeColliderVolume !== 'function') return null;
     const yaw = Math.atan2(Number(player.lungeDirY) || 0, Number(player.lungeDirX) || 0);
     const pitch = Number(player.lungeAimPitch) || 0;
+    // The real player doesn't move during the synchronous sweep/bisection.
+    // Retain the original non-scratch core solution (including its rounding).
     const base = combat.meleeColliderVolume(player, {
       rangePx: hitTest?.rangePx,
       halfConeRad: hitTest?.halfConeRad,
@@ -544,62 +548,76 @@
       pitch,
     });
     if (!base?.origin || !base?.direction) return null;
-    const tile = Number(liveDeps?.TILE) || 64;
-    const origin = {
-      x: (Number(sampleX) || 0) / tile,
-      y: Number(base.origin.y) || 0,
-      z: (Number(sampleY) || 0) / tile,
-    }; // Logical lunge position replaces the render-frame-cached player X/Z.
-    const committedTarget = activeLungeTarget();
-    let direction = {
-      x: Number(base.direction.x) || 0,
-      y: Number(base.direction.y) || 0,
-      z: Number(base.direction.z) || 0,
-    };
-    let resolvedYaw = Number(base.yaw) || yaw;
-    let resolvedPitch = Number(base.pitch) || pitch;
+    const currentArea = liveDeps?.getCurrentArea?.();
+    const candidates = []; // Eligible roster only; no coordinate/range culling.
+    for (const target of liveDeps?.hostileObjects || []) {
+      if (!target || target.health <= 0 || target.areaId !== currentArea || target._denHidden) continue;
+      candidates.push({ target, box: undefined }); // Lazily read each exact hitbox only if a sample actually visits it.
+    }
+    const work = { candidates: candidates.length, baseColliderBuilds: 1, samples: 0, hitboxLookups: 0, boxTests: 0 };
+    return {
+      base, yaw, pitch, candidates, work,
+      tile: Number(liveDeps?.TILE) || 64,
+      rangePx: Math.max(0, Number(hitTest?.rangePx) || 0),
+      committedTarget: activeLungeTarget(),
+      collider: { ...base, origin: { x: 0, y: 0, z: 0 }, direction: { x: 0, y: 0, z: 0 } },
+    }; // Owned by this one synchronous sweep, never reused across movement frames.
+  }
+
+  function lungeColliderAt(sweep, sampleX, sampleY) {
+    const { base, collider, tile, committedTarget } = sweep;
+    const { origin, direction } = collider;
+    origin.x = (Number(sampleX) || 0) / tile;
+    origin.y = Number(base.origin.y) || 0;
+    origin.z = (Number(sampleY) || 0) / tile;
+    direction.x = Number(base.direction.x) || 0;
+    direction.y = Number(base.direction.y) || 0;
+    direction.z = Number(base.direction.z) || 0;
+    let resolvedYaw = Number(base.yaw) || sweep.yaw;
+    let resolvedPitch = Number(base.pitch) || sweep.pitch;
     if (committedTarget?.point) {
       const dx = committedTarget.point.x - origin.x;
       const dy = committedTarget.point.y - origin.y;
       const dz = committedTarget.point.z - origin.z;
       const length = Math.hypot(dx, dy, dz);
       if (length > EPSILON) {
-        direction = { x: dx / length, y: dy / length, z: dz / length };
+        direction.x = dx / length;
+        direction.y = dy / length;
+        direction.z = dz / length;
         resolvedYaw = Math.atan2(direction.z, direction.x);
         resolvedPitch = Math.asin(Math.max(-1, Math.min(1, direction.y)));
       }
     }
-    return {
-      ...base,
-      origin,
-      direction,
-      yaw: resolvedYaw,
-      pitch: resolvedPitch,
-      horizontalRangeWorld: (Number(base.rangeWorld) || 0) * Math.cos(resolvedPitch),
-      verticalRiseWorld: (Number(base.rangeWorld) || 0) * Math.sin(resolvedPitch),
-    }; // Every sweep sample re-roots toward the frozen endpoint instead of drifting back to the old horizon direction.
+    collider.yaw = resolvedYaw;
+    collider.pitch = resolvedPitch;
+    collider.horizontalRangeWorld = (Number(base.rangeWorld) || 0) * Math.cos(resolvedPitch);
+    collider.verticalRiseWorld = (Number(base.rangeWorld) || 0) * Math.sin(resolvedPitch);
+    return collider; // Re-root toward the same frozen endpoint at every sample.
   }
 
-
-  function hostileInsideLungeAt(liveDeps, player, hitTest, sampleX, sampleY) {
-    const collider = lungeColliderAt(liveDeps, player, hitTest, sampleX, sampleY);
-    if (!collider) return false;
-    const currentArea = liveDeps?.getCurrentArea?.();
-    for (const target of liveDeps?.hostileObjects || []) {
-      if (!target || target.health <= 0 || target.areaId !== currentArea || target._denHidden) continue;
-      const box = window.RangedWeapons?.actorHitbox?.(target)?.box;
-      if (finiteBox(box)) {
-        if (colliderIntersectsBox(collider, box)) return true;
+  function hostileInsideLungeAt(sweep, sampleX, sampleY) {
+    const collider = lungeColliderAt(sweep, sampleX, sampleY);
+    sweep.work.samples++;
+    for (const candidate of sweep.candidates) {
+      const { target } = candidate;
+      if (candidate.box === undefined) {
+        const box = window.RangedWeapons?.actorHitbox?.(target)?.box;
+        candidate.box = finiteBox(box) ? box : null;
+        sweep.work.hitboxLookups++;
+      }
+      if (candidate.box) {
+        sweep.work.boxTests++;
+        if (colliderIntersectsBox(collider, candidate.box)) return true;
         continue;
       }
       // Same compatibility fallback as combat-core.meleeHit when an actor's
-      // portrait has not mounted yet.
+      // portrait has not mounted yet. Retain exact pixel-space geometry.
       const dx = (Number(target.x) || 0) - (Number(sampleX) || 0);
       const dz = (Number(target.y) || 0) - (Number(sampleY) || 0);
       const distancePx = Math.hypot(dx, dz);
       const pointYaw = Math.atan2(dz, dx);
       const yawDelta = Math.abs(Math.atan2(Math.sin(pointYaw - collider.yaw), Math.cos(pointYaw - collider.yaw)));
-      if (distancePx <= Math.max(0, Number(hitTest?.rangePx) || 0) && yawDelta <= collider.halfConeRad) return true;
+      if (distancePx <= sweep.rangePx && yawDelta <= collider.halfConeRad) return true;
     }
     return false;
   }
@@ -663,6 +681,9 @@
     // Reuse the movement sweep's quarter-tile spatial resolution, then bisect
     // the first entering interval. This runs only while a combat lunge is
     // active and uses Combat's already-existing once-per-frame tick.
+    const sweep = createLungeSweep(liveDeps, player, hitTest);
+    lastLungeSweepWork = sweep?.work || null;
+    if (!sweep || !sweep.candidates.length) { lungeSweepAnchor = current; return false; }
     const maxStepPx = Math.max(1, (Number(liveDeps?.TILE) || 64) * 0.25);
     const steps = Math.max(1, Math.ceil(segmentLength / maxStepPx));
     let previousAlpha = 0;
@@ -670,7 +691,7 @@
       const alpha = step / steps;
       const sampleX = start.x + segmentX * alpha;
       const sampleY = start.y + segmentY * alpha;
-      if (!hostileInsideLungeAt(liveDeps, player, hitTest, sampleX, sampleY)) {
+      if (!hostileInsideLungeAt(sweep, sampleX, sampleY)) {
         previousAlpha = alpha;
         continue;
       }
@@ -681,7 +702,7 @@
         const mid = (low + high) * 0.5;
         const midX = start.x + segmentX * mid;
         const midY = start.y + segmentY * mid;
-        if (hostileInsideLungeAt(liveDeps, player, hitTest, midX, midY)) high = mid;
+        if (hostileInsideLungeAt(sweep, midX, midY)) high = mid;
         else low = mid;
       }
       player.x = start.x + segmentX * high;
@@ -859,6 +880,7 @@
       lungeAuthorityCount,
       reticleBoxHitCount,
       lungeEarlyStopCount,
+      lastLungeSweepWork: lastLungeSweepWork ? { ...lastLungeSweepWork } : null,
       playerAerialWallImpacts,
       lastPlayerAerialImpact: lastPlayerAerialImpact ? { ...lastPlayerAerialImpact } : null,
       playerAerialWallActive: !!activePlayerAerial,
