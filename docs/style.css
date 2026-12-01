@@ -423,9 +423,11 @@
       pointer-events: none;
       white-space: nowrap;
       font-family: 'KhymeryyanRomanLetters+Numbers', 'DM Mono', ui-monospace, monospace;
-      font-size: clamp(7px, 1.2dvh, 12px);
+      /* Larger, bold glyphs within the existing track height; tighter spacing helps short segments. */
+      font-size: clamp(9px, 1.5dvh, 15px);
+      font-weight: 700;
       line-height: 1;
-      letter-spacing: .04em;
+      letter-spacing: .01em;
       color: #fff;
       /* Thin black outline on the glyphs themselves, in the HUD's own ink, so the name reads on any affliction colour.
          The stroke is painted beneath the fill (paint-order) so only its outer half shows and the letters keep their
