@@ -253,6 +253,7 @@ async function checkFlyingBoulder(){
   deps.damageCreature=(...args)=>hits.push(args);
   const enemy={x:15*64,y:15*64,health:100,areaId:area},bomber={id:'large-flyer'};
   deps.hostileObjects.add(enemy);
+  vm.runInContext(read('js/flying-animal-flight.js'),game);
   vm.runInContext(read('js/pingdort-flocks.js'),game);
   game.PingdortFlocks.init({TILE:64,player,zoneScenes:new Map([[area,{scene}]]),getCurrentArea:()=>area});
   const rock=await Sh.createHangingBurden({kind:game.PingdortFlocks.BOULDER_KIND,id:'flight-rock',mapId:area,scene,x:15,y:4,z:15,fallGroundY:()=>1.36});
