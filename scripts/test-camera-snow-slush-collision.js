@@ -90,6 +90,14 @@ Object.assign(context,{
 vm.runInContext(game.slice(updateStart,game.indexOf('      updateCameraPosition();',updateStart))+'\nthis.update=updateCameraPosition;',context);
 for (const mode of ['snow','slush']) {
   if (mode === 'slush') { area='farm'; season='Coldmuck'; tick({timestamp:200}); }
+  const surfaceMaterial = scene.children[0].children[0].material; // Actual constructed render material, not the debug preset.
+  assert.equal(surfaceMaterial.opacity, mode === 'slush' ? .70 : 1);
+  assert.equal(surfaceMaterial.color, mode === 'slush' ? 0x000000 : 0xffffff);
+  assert.equal(surfaceMaterial.transparent, mode === 'slush');
+  assert.equal(surfaceMaterial.depthWrite, mode === 'snow');
+  assert.equal(surfaceMaterial.depthTest, true);
+  assert.equal(surfaceMaterial.userData.environmentSurfaceMicroPlateauMaterial, mode);
+  if (mode === 'slush') assert.equal(surfaceMaterial.map, null, 'slush remains untextured');
   context.cameraAngleOffsetDeg = -14;
   context.update();
   assert.ok(Math.abs(Math.atan2(camera.target.y-camera.position.y,Math.hypot(camera.position.x-camera.target.x,camera.position.z-camera.target.z))*180/Math.PI-5)<1e-7,
