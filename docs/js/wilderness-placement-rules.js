@@ -53,7 +53,7 @@
   // Source-grid rules: structures, fixed locales, dens, vegetation and resources
   // all use this before their individual habitat/spacing filters. Exceptions
   // deliberately remain opt-in (e.g. cliff-backed entrances).
-  function sourceTileAllowed(tile,options){
+  function sourceTileAllowed(tile,options=NO_EXCEPTIONS){
     return !!tile
       && (options.allowWater||!tile.water)
       && (options.allowPath||!tile.path)
@@ -130,7 +130,7 @@
   function denConnectivityAllowed(tile){
     const type=String(tile?.type||'').toLowerCase();
     // Connectivity may include water; the den footprint itself cannot.
-    return type!=='rock'&&type!=='shrub'&&!tile?.incline&&!tile?.mapBoundary&&!tile?._banditTentCollisionId;
+    return !!tile&&type!=='rock'&&type!=='shrub'&&!tile.incline&&!tile.mapBoundary&&!tile._banditTentCollisionId;
   }
 
   const WATERWAY_TYPES=new Set(['river','stream','waterfall']); // Exported workspace terrain vocabulary.
@@ -186,6 +186,13 @@
     return !!tile&&!tile.mapBoundary&&!tile.incline&&!(tile.water>0);
   }
 
+  function tribePointAllowed(tile,col,row,avoidPoints,minSeparation){
+    // A tribe can stand on its own camp's routes; only occupied/wet cells
+    // and neighboring actors fail this point-placement policy.
+    return !!tile&&!tile.water&&!tile.waterfall&&!tile.occupiedBy
+      &&clearOf(col,row,avoidPoints||[],minSeparation);
+  }
+
   function tentEscapeTerrainAllowed(tile,runtimeTile,baseHeight,ownId){
     return !!tile&&!tile.water&&!tile.waterfall&&!tile.borderEscarpment&&!tile.ramp
       &&(baseHeight==null||tile.height===baseHeight)
@@ -205,5 +212,5 @@
     sourceTileAllowed,sourceAreaFree,footprintBBox,rectsOverlap,copseTerrainAllowed,
     temporaryTerrainAllowed,temporaryOccupantAllowed,denBoundary,denCliffFootprintAllowed,
     denCliffApproachAllowed,runtimeDenTerrainAllowed,denConnectivityAllowed,waterwayKind,
-    canCoverExportedTerrain,flatScatterAllowed,findFlatEmptyTiles,groundEnemyAllowed,tentEscapeTerrainAllowed,flatFootprint});
+    canCoverExportedTerrain,flatScatterAllowed,findFlatEmptyTiles,groundEnemyAllowed,tribePointAllowed,tentEscapeTerrainAllowed,flatFootprint});
 });
