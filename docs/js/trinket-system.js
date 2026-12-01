@@ -190,6 +190,11 @@
     // ── Double-edged combat trinkets (definitions only; no acquisition source) ──
     // Trade-offs consume 1-2 Attunement. Risky alternatives with comparable
     // upside to a clean 2-point trinket cost 1, not 2.
+    reboundTalisman: {
+      id: 'reboundTalisman', displayName: 'Rebound Talisman', icon: '💥', attunementCost: 2,
+      category: 'combat', description: 'Convert 100% of the unused lunge travel into extra knockback on the enemy that stops your attack, but suffer 100% of unused-travel collision effects when an aerial lunge hits terrain. Each equipped copy adds another 100% to both.',
+      effects: { stats: { lungeMomentumKnockback: 2, lungeMomentumCollision: 2 } },
+    },
     unstableBalance: {
       id: 'unstableBalance', displayName: 'Unstable Balance', icon: '⚖️', attunementCost: 1,
       category: 'combat', description: 'Your weapon hits deal 25% more Footing damage, but you receive 25% more Footing damage.',
@@ -695,7 +700,7 @@
     for (const entry of equipped) lines.push(`• ${entry.def?.displayName || entry.id} — ${costOf(entry.id)}`);
     if (!equipped.length) lines.push('• (no trinkets equipped)');
     if (p) {
-      const mods = ['maxHealth', 'maxStamina', 'maxFooting', 'healthRegen', 'healthRegenInCombat', 'staminaRegen', 'footingRegen', 'outgoingHealthDamage', 'outgoingFootingDamage', 'incomingHealthDamage', 'incomingFootingDamage', 'attackSpeed', 'attackStaminaCost', 'heavyAttackStaminaCost', 'dodgeTravel', 'dodgeIframe', 'dodgeStaminaCost', 'exhaustionRecovery', 'ordinaryStaminaRegen', 'outgoingAffliction', 'incomingAffliction', 'lowHealthDamage', 'lowHealthHealing', 'proneTargetDamage', 'killStaminaRestore', 'rangedDamage', 'rangedProjectileSpeed']
+      const mods = ['maxHealth', 'maxStamina', 'maxFooting', 'healthRegen', 'healthRegenInCombat', 'staminaRegen', 'footingRegen', 'outgoingHealthDamage', 'outgoingFootingDamage', 'incomingHealthDamage', 'incomingFootingDamage', 'attackSpeed', 'attackStaminaCost', 'heavyAttackStaminaCost', 'dodgeTravel', 'dodgeIframe', 'dodgeStaminaCost', 'exhaustionRecovery', 'ordinaryStaminaRegen', 'outgoingAffliction', 'incomingAffliction', 'lowHealthDamage', 'lowHealthHealing', 'proneTargetDamage', 'killStaminaRestore', 'rangedDamage', 'rangedProjectileSpeed', 'lungeMomentumKnockback', 'lungeMomentumCollision']
         .map(key => [key, statMultiplier(p, key)]).filter(([, v]) => v !== 1).map(([k, v]) => `${k} ×${v.toFixed(2)}`);
       if (mods.length) lines.push(`Stat mods: ${mods.join(', ')}`);
     }
@@ -707,7 +712,7 @@
     const doubleEdgedDebug = window.DoubleEdgedCombatTrinkets?.debugSnapshot?.(); // Makes recent weapon-hit and kill-refund attribution visible on mobile in Gear diagnostics.
     if (doubleEdgedDebug?.lastHit) {
       const hit = doubleEdgedDebug.lastHit; // Most recent wearer-attributed hit after resolving player gear.
-      lines.push(`Last combat hit: Health ×${hit.damageMultiplier.toFixed(2)}, Footing ×${hit.footingMultiplier.toFixed(2)}, Affliction ×${hit.afflictionMultiplier.toFixed(2)}; heavy=${hit.heavy}, ranged=${hit.ranged}, prone=${hit.proneTarget}`);
+      lines.push(`Last combat hit: Health ×${hit.damageMultiplier.toFixed(2)}, Footing ×${hit.footingMultiplier.toFixed(2)}, Affliction ×${hit.afflictionMultiplier.toFixed(2)}; heavy=${hit.heavy}, ranged=${hit.ranged}, prone=${hit.proneTarget}; lunge bonus=${Number(hit.lungeMomentumBonusPxS || 0).toFixed(1)}px/s`);
     }
     if (doubleEdgedDebug?.lastKill) {
       const kill = doubleEdgedDebug.lastKill; // Most recent credited hostile kill with Death's Momentum equipped.

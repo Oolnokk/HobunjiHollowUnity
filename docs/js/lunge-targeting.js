@@ -41,7 +41,11 @@
     let hostileHit = false;
     for (const c of deps.getHostiles()) {
       if (c.health <= 0 || c.areaId !== area || c._denHidden) continue;
-      if (root.Combat?.meleeHit?.(player, c, opts)) { hostileHit = true; break; }
+      if (root.Combat?.meleeHit?.(player, c, opts)) {
+        hostileHit = true;
+        if (player.lunging === true) root.HobunjiCombatCameraAlignment?.noteHostileLungeStop?.(player, c);
+        break;
+      }
     }
     const burdenHit = root.Targetables?.firstInCone?.(player, opts, root.Targetables.CAPS.LUNGE_STOP, area);
     const crateHit = root.CratePiles?.hasLungeTarget?.(player, opts) === true;
