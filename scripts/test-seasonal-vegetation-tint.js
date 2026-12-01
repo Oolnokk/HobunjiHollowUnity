@@ -96,16 +96,20 @@ assert.equal(context.SeasonalVegetationTint.status().lastAppliedTint, `#${autumn
 const createMaterial = values => context.THREE.Material.prototype.setValues.call({}, values);
 const ground = createMaterial({ isMeshBasicMaterial: true, color: new Color(0xffffff),
   map: { userData: { hobunjiSourceUrl: 'assets/textures/wavy_surface.png' } } });
-const billboard = createMaterial({ isShaderMaterial: true, visible: true, defines: { HOBUNJI_GRASS_DISTANCE_LOD: 1 },
+const billboard = createMaterial({ isShaderMaterial: true, name: 'hobunjiSeasonalGrassBillboard', visible: true, defines: { HOBUNJI_GRASS_DISTANCE_LOD: 1 },
   uniforms: { uGrassTex: { value: { userData: { hobunjiSourceUrl: 'assets/leaves/grass_1.png' } } },
     uTint: { value: new Color() }, uDensity: { value: 1 } } });
+const weed = createMaterial({ isShaderMaterial: true, name: 'hobunjiFarmWeedBillboard', visible: true,
+  defines: billboard.defines, uniforms: billboard.uniforms }); // Mirrors the actual shared wind, fog and density slots.
 const winterLeafTint = new Color(0x62827a);
 const winterGroundTint = new Color(0x846d43);
-context.CalendarSystem.currentSeason = () => ({ grassColor: winterLeafTint, grassSurfaceColor: winterGroundTint, grassDensity: 0 });
+context.CalendarSystem.currentSeason = () => ({ grassColor: winterLeafTint, grassSurfaceColor: winterGroundTint, grassDensity: 0.45, hideGrassBillboards: true });
 watchdog();
 assert.equal(ground.color.getHex(), winterGroundTint.getHex(), 'ground receives the independent substrate tint');
-assert.equal(billboard.visible, false, 'zero-density shared billboard material submits no draws');
-assert.equal(billboard.uniforms.uDensity.value, 0);
+assert.equal(billboard.visible, false, 'decorative grass submits no draws');
+assert.equal(weed.visible, true, 'interactive weeds remain visible');
+assert.equal(billboard.uniforms.uDensity.value, 0.45, 'preserve the original Coldmuck weed/highlight density');
+assert.equal(weed.uniforms.uDensity, billboard.uniforms.uDensity);
 assert.equal(billboard.uniforms.uTint.value.getHex(), winterLeafTint.getHex(), 'ordinary seasonal tint stays separate');
 ground.color.copy(winterLeafTint); billboard.visible = true;
 watchdog();
@@ -120,4 +124,5 @@ assert.equal(ground.color.getHex(), summerTint.getHex(), 'ordinary grass tint re
 assert.equal(lateGround.color.getHex(), summerTint.getHex());
 assert.equal(billboard.visible, true, 'grass draws return after Coldmuck');
 assert.equal(billboard.uniforms.uDensity.value, 0.8);
+assert.equal(weed.visible, true);
 console.log('seasonal vegetation tint scheduler migration passed');

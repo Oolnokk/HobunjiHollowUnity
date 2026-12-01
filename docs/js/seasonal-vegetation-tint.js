@@ -60,6 +60,7 @@
   let lastAppliedTintHex = null;
   let lastAppliedGroundHex = null; // Detects a change to the separate seasonal substrate tint.
   let lastAppliedDensity = null;
+  let lastAppliedGrassHidden = null; // Tracks decorative grass visibility independently of weed density.
   let lastLoggedSignature = '';
   let syncQueued = false;
 
@@ -106,18 +107,18 @@
     }
   }
 
-  function currentSeasonTint() {
-    const color = currentSeason()?.grassColor;
+  function currentSeasonTint(season = currentSeason()) {
+    const color = season?.grassColor;
     return color?.isColor ? color : null;
   }
 
-  function currentGrassSurfaceTint(fallback) {
-    const color = currentSeason()?.grassSurfaceColor; // Optional ground-only override; leaves retain the ordinary seasonal tint.
+  function currentGrassSurfaceTint(fallback, season = currentSeason()) {
+    const color = season?.grassSurfaceColor; // Optional ground-only override; leaves retain the ordinary seasonal tint.
     return color?.isColor ? color : fallback;
   }
 
-  function currentSeasonDensity() {
-    const density = Number(currentSeason()?.grassDensity);
+  function currentSeasonDensity(season = currentSeason()) {
+    const density = Number(season?.grassDensity);
     return Number.isFinite(density) ? density : 1;
   }
 
@@ -230,7 +231,7 @@
     material.needsUpdate = true;
   }
 
-  function applyTintToMaterial(material, tint, density, groundTint = currentGrassSurfaceTint(tint)) {
+  function applyTintToMaterial(material, tint, density, groundTint = currentGrassSurfaceTint(tint), hideGrass = currentSeason()?.hideGrassBillboards === true) {
     if (!material || !tint?.isColor) return null;
     registerTargets(material);
 
@@ -246,7 +247,7 @@
       const uniforms = material.uniforms;
       if (uniforms?.uTint?.value?.isColor) uniforms.uTint.value.copy(tint);
       if (uniforms?.uDensity) uniforms.uDensity.value = density;
-      if (material.defines?.HOBUNJI_GRASS_DISTANCE_LOD) material.visible = density > 0; // Skip shared grass/weed draw submissions entirely in Coldmuck.
+      if (material.name === 'hobunjiSeasonalGrassBillboard') material.visible = !hideGrass; // Only decorative grass; weeds share uniforms but have their own draw material.
       return 'grassBillboard';
     }
     if (weedFloorMaterials.has(material)) {
@@ -269,19 +270,22 @@
   }
 
   function syncAll(force = false, reason = 'season') {
-    const tint = currentSeasonTint();
+    const season = currentSeason(); // Resolve all appearance properties from one calendar snapshot.
+    const tint = currentSeasonTint(season);
     if (!tint) return { tint: null };
-    const density = currentSeasonDensity();
+    const density = currentSeasonDensity(season);
+    const hideGrass = season?.hideGrassBillboards === true;
     const tintHex = tint.getHex();
-    const groundTint = currentGrassSurfaceTint(tint); // Resolved once for this material sync.
+    const groundTint = currentGrassSurfaceTint(tint, season); // Resolved once for this material sync.
     const groundHex = groundTint.getHex();
 
-    if (!force && tintHex === lastAppliedTintHex && groundHex === lastAppliedGroundHex && density === lastAppliedDensity) {
+    if (!force && tintHex === lastAppliedTintHex && groundHex === lastAppliedGroundHex && density === lastAppliedDensity && hideGrass === lastAppliedGrassHidden) {
       return { tint: `#${tint.getHexString()}` };
     }
     lastAppliedTintHex = tintHex;
     lastAppliedGroundHex = groundHex;
     lastAppliedDensity = density;
+    lastAppliedGrassHidden = hideGrass;
 
     const counts = {
       grassSurface: 0,
@@ -294,12 +298,12 @@
     };
 
     for (const material of trackedMaterials) {
-      const kind = applyTintToMaterial(material, tint, density, groundTint);
+      const kind = applyTintToMaterial(material, tint, density, groundTint, hideGrass);
       if (kind && Object.prototype.hasOwnProperty.call(counts, kind)) counts[kind]++;
     }
 
     const signature = [
-      tintHex, groundHex, density,
+      tintHex, groundHex, density, hideGrass,
       counts.grassSurface, counts.plainGrassFloor, counts.grassBillboard,
       counts.weedFloor, counts.weedFoliage, counts.leafCard, counts.shrubLeaf,
     ].join(':');
@@ -307,7 +311,7 @@
     if (signature !== lastLoggedSignature) {
       lastLoggedSignature = signature;
       window.__farmLog?.(
-        `[seasonal vegetation] ${reason}: #${tint.getHexString()} ground=#${groundTint.getHexString()} density=${density.toFixed(2)} -> `
+        `[seasonal vegetation] ${reason}: #${tint.getHexString()} ground=#${groundTint.getHexString()} density=${density.toFixed(2)} grassHidden=${hideGrass} -> `
           + `${counts.grassSurface} grass surface, ${counts.plainGrassFloor} plain grass/vegetation floor, `
           + `${counts.grassBillboard} grass billboard, ${counts.weedFloor} weed floor, `
           + `${counts.weedFoliage} weed foliage, ${counts.leafCard} leaf card, `
@@ -427,7 +431,7 @@
 
   // Per-frame work touches only the tiny registered target sets. There is no
   // scene traversal and no scan of the full tracked-material registry.
-  function registeredTargetDrifted(tint, density, groundHex) {
+  function registeredTargetDrifted(tint, density, groundHex, hideGrass) {
     const tintHex = tint.getHex();
     for (const material of grassSurfaceMaterials) {
       if (material?.color?.isColor && material.color.getHex() !== groundHex) return true;
@@ -452,19 +456,21 @@
       const liveTint = uniforms?.uTint?.value;
       if (!liveTint?.isColor || liveTint.getHex() !== tintHex) return true;
       if (uniforms?.uDensity && Number(uniforms.uDensity.value) !== density) return true;
-      if (material.defines?.HOBUNJI_GRASS_DISTANCE_LOD && material.visible !== (density > 0)) return true;
+      if (material.name === 'hobunjiSeasonalGrassBillboard' && material.visible !== !hideGrass) return true;
     }
     return false;
   }
 
   function watchSeasonTint() {
-    const tint = currentSeasonTint();
+    const season = currentSeason(); // Existing watchdog; one calendar lookup for all appearance properties.
+    const tint = currentSeasonTint(season);
     if (tint) {
-      const density = currentSeasonDensity();
-      const groundHex = currentGrassSurfaceTint(tint).getHex(); // Existing seasonal watchdog also compares the ground override.
-      if (tint.getHex() !== lastAppliedTintHex || groundHex !== lastAppliedGroundHex || density !== lastAppliedDensity) {
+      const density = currentSeasonDensity(season);
+      const hideGrass = season?.hideGrassBillboards === true;
+      const groundHex = currentGrassSurfaceTint(tint, season).getHex();
+      if (tint.getHex() !== lastAppliedTintHex || groundHex !== lastAppliedGroundHex || density !== lastAppliedDensity || hideGrass !== lastAppliedGrassHidden) {
         syncAll(true, 'season changed');
-      } else if (registeredTargetDrifted(tint, density, groundHex)) {
+      } else if (registeredTargetDrifted(tint, density, groundHex, hideGrass)) {
         syncAll(true, 'registered target drift corrected');
       }
     }
@@ -488,6 +494,7 @@
       source: currentSeasonTint() ? 'CalendarSystem.currentSeason().grassColor' : null,
       tint: currentSeasonTint()?.getHexString?.() ? `#${currentSeasonTint().getHexString()}` : null,
       grassSurfaceTint: lastAppliedGroundHex == null ? null : `#${lastAppliedGroundHex.toString(16).padStart(6, '0')}`,
+      grassBillboardsHidden: lastAppliedGrassHidden,
       density: currentSeasonDensity(),
       trackedMaterials: trackedMaterials.size,
       targets: {

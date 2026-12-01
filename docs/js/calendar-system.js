@@ -55,7 +55,7 @@
     { name: 'Stormtide', emoji: '⛈️', rainChance: 0.35, stormChance: 0.30, startWeek: 47, endWeek: 14, grassColor: new THREE.Color().setHSL(108 / 360, 0.58, 0.28), grassDensity: 1.00 },
     { name: 'Deadgrass', emoji: '☀️', rainChance: 0.06, stormChance: 0.01, startWeek: 15, endWeek: 22, grassColor: new THREE.Color().setHSL(45 / 360, 0.40, 0.34), grassDensity: 0.40 },
     { name: 'Longpour', emoji: '🌧️', rainChance: 0.70, stormChance: 0.05, startWeek: 23, endWeek: 38, grassColor: new THREE.Color().setHSL(122 / 360, 0.55, 0.22), grassDensity: 1.00 },
-    { name: 'Coldmuck', emoji: '🌬️', rainChance: 0.12, stormChance: 0.10, startWeek: 39, endWeek: 46, grassColor: new THREE.Color().setHSL(165 / 360, 0.15, 0.46), grassSurfaceColor: new THREE.Color().setHSL(48 / 360, 0.40, 0.31), grassDensity: 0 },
+    { name: 'Coldmuck', emoji: '🌬️', rainChance: 0.12, stormChance: 0.10, startWeek: 39, endWeek: 46, grassColor: new THREE.Color().setHSL(165 / 360, 0.15, 0.46), grassSurfaceColor: new THREE.Color().setHSL(48 / 360, 0.40, 0.31), grassDensity: 0.45, hideGrassBillboards: true },
   ]; // Used by weather/season display and existing regional simulation callers.
 
   let devTimeSpeed = 1; // Companion-only natural clock multiplier; reload restores the normal player pace.

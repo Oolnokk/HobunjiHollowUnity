@@ -5,7 +5,7 @@
     "js/npc-view-frustum-cull.js?v=20261110frustumWire1",
     "js/instanced-mesh-view-cull.js?v=20261125sceneRegistry1",
     "js/instanced-brick-lod.js?v=20261125sceneRegistry1", // Render scope: far default-brick meshes draw an octant-hull brick (world-render-pipeline.js).
-    "js/grass-billboard-render-chunks.js?v=20261112grasschunk1",
+    "js/grass-billboard-render-chunks.js?v=20261201coldmuckGround2",
     "js/actor-render-occlusion.js?v=20261127boundedProbes1",
     "js/outline-composite-material.js?v=20261128depthInkAudit2",
     "js/character-visuals.js?v=20261124h21ad2df", // Character enumeration + visual capability table; game.js registers the provider.
