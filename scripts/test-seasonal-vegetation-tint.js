@@ -19,6 +19,7 @@ class Color {
   constructor(hex = 0x000000) { this.isColor = true; this.setHex(hex); }
   setHex(hex) { this._hex = hex >>> 0; return this; }
   setHSL() { return this; } // Only used at module-load time for constant colors; the exact value doesn't matter for this test.
+  copy(color) { return this.setHex(color.getHex()); }
   getHex() { return this._hex; }
   getHexString() { return this._hex.toString(16).padStart(6, '0'); }
 }
@@ -91,4 +92,32 @@ context.CalendarSystem.currentSeason = () => ({ grassColor: autumnTint, grassDen
 watchdog();
 assert.equal(context.SeasonalVegetationTint.status().lastAppliedTint, `#${autumnTint.getHexString()}`, 'a season change is detected on the next scheduled watchdog call');
 
+// Real grass classification and season transitions, including materials constructed mid-season.
+const createMaterial = values => context.THREE.Material.prototype.setValues.call({}, values);
+const ground = createMaterial({ isMeshBasicMaterial: true, color: new Color(0xffffff),
+  map: { userData: { hobunjiSourceUrl: 'assets/textures/wavy_surface.png' } } });
+const billboard = createMaterial({ isShaderMaterial: true, visible: true, defines: { HOBUNJI_GRASS_DISTANCE_LOD: 1 },
+  uniforms: { uGrassTex: { value: { userData: { hobunjiSourceUrl: 'assets/leaves/grass_1.png' } } },
+    uTint: { value: new Color() }, uDensity: { value: 1 } } });
+const winterLeafTint = new Color(0x62827a);
+const winterGroundTint = new Color(0x846d43);
+context.CalendarSystem.currentSeason = () => ({ grassColor: winterLeafTint, grassSurfaceColor: winterGroundTint, grassDensity: 0 });
+watchdog();
+assert.equal(ground.color.getHex(), winterGroundTint.getHex(), 'ground receives the independent substrate tint');
+assert.equal(billboard.visible, false, 'zero-density shared billboard material submits no draws');
+assert.equal(billboard.uniforms.uDensity.value, 0);
+assert.equal(billboard.uniforms.uTint.value.getHex(), winterLeafTint.getHex(), 'ordinary seasonal tint stays separate');
+ground.color.copy(winterLeafTint); billboard.visible = true;
+watchdog();
+assert.equal(ground.color.getHex(), winterGroundTint.getHex(), 'existing watchdog repairs a ground-only override');
+assert.equal(billboard.visible, false, 'existing watchdog repairs visibility drift');
+const lateGround = createMaterial({ isMeshBasicMaterial: true, color: new Color(0xffffff),
+  map: { userData: { hobunjiSourceUrl: 'assets/textures/wavy_surface.png' } } });
+assert.equal(lateGround.color.getHex(), winterGroundTint.getHex(), 'late-created grass gets Coldmuck tint');
+context.CalendarSystem.currentSeason = () => ({ grassColor: summerTint, grassDensity: 0.8 });
+watchdog();
+assert.equal(ground.color.getHex(), summerTint.getHex(), 'ordinary grass tint returns after Coldmuck');
+assert.equal(lateGround.color.getHex(), summerTint.getHex());
+assert.equal(billboard.visible, true, 'grass draws return after Coldmuck');
+assert.equal(billboard.uniforms.uDensity.value, 0.8);
 console.log('seasonal vegetation tint scheduler migration passed');
