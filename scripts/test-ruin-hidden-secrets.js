@@ -80,7 +80,8 @@ const groundFire=global.PersistentGroundFire; // Run the production height query
 const fireActors=[12,17,22].map(shaftSupportY=>({x:0,y:0,health:10,shaftSupportY})); // Three actors stand at the same test tile on distinct floors.
 const burned=[]; // Check that adding overlapping patches does not multiply damage across floors.
 const pushBlocks=new Set();
-global.DevRandomRuin={registerLabPushBlock(block,step){assert.equal(step,.5);pushBlocks.add(block);return true;},unregisterLabPushBlock(block){pushBlocks.delete(block);}};
+let resetRequests=0; // Verify the room's explicit aimed recovery delegates only its own stones.
+global.DevRandomRuin={resetBroodPushBlocks(blocks){assert.equal(blocks.length,2);assert(blocks.every(b=>pushBlocks.has(b)));resetRequests++;return true;},registerLabPushBlock(block,step){assert.equal(step,.5);pushBlocks.add(block);return true;},unregisterLabPushBlock(block){pushBlocks.delete(block);}};
 global.ResourceSystem={addAffliction:actor=>burned.push(actor)};
 groundFire.init({TILE:1,getCurrentArea:()=>area,getSplashEntities:()=>fireActors});
 global.PersistentGroundFire={...groundFire,attachCampfireFlame(anchor){
@@ -128,6 +129,22 @@ assert(nestControl.liveBirth,'the ordinary live-birth nest contract owns the tak
 assert.equal(forced.broodBlocks.length,2);
 assert.deepEqual(forced.broodBlocks.map(b=>b.height),[.82,1.64]);
 assert(forced.broodBlocks.every(b=>pushBlocks.has(b.block)));
+const resetControl=[...controls].find(c=>c.kind==='skeeriNestReset');
+assert(resetControl,'a real pedestal interaction provides recovery');
+player={x:forced.nest.x,z:forced.nest.z+.7};feetY=room.y;
+assert.equal(resetControl.available(),false,'unmoved stones do not need reset');
+const movedStone=forced.broodBlocks[1];
+movedStone.block.position.z=movedStone.homeZ-.5;
+assert.equal(resetControl.available(),true,'ground-level approach can reset displaced stones');
+assert.equal(resetControl.onPress(),true);assert.equal(resetRequests,1);
+feetY=room.y+1.64;assert.equal(resetControl.onPress(),false,'cannot reset while standing on a stone');
+feetY=room.y;player={x:movedStone.block.position.x,z:movedStone.block.position.z};
+assert.equal(resetControl.available(),true,'a displaced stone also supplies a local escape prompt');
+assert.equal(resetControl.inputAction,'itemAction2','recovery does not reserve a weapon or navigation button');
+player={x:forcedRoom.x+forcedRoom.w+1,z:forced.nest.z};assert.equal(resetControl.onPress(),false,'stale remote input is rejected');
+global.Combat={deps:{player:{_freeJump:{phase:'air'}}}};player={x:forced.nest.x,z:forced.nest.z+.7};
+assert.equal(resetControl.available(),false,'airborne recovery is hidden');delete global.Combat;
+movedStone.block.position.z=movedStone.homeZ;
 assert([...DynamicSurfaces.surfaces.values()].every(s=>s.noClimb===true),'all three surfaces reject auto-mantling');
 player={x:forced.nest.x,z:forced.nest.z};feetY=room.y;
 assert.equal(nestControl.available(),false,'nest cannot be reached through the platform');
@@ -155,6 +172,8 @@ assert.equal(goal.roomId,goalRoom.id,'a brazier room supplies the brood when eve
 goal.dispose();
 assert.equal([...global.DynamicSurfaces.blockers.values()].find(b=>b.id.endsWith(':brood-plinth')).maxY,room.y+2.2);
 forced.dispose();
+assert.equal(resetControl.onPress(),false,'disposed reset cannot act');
+assert(!controls.has(resetControl),'reset control is removed with the room');
 assert.equal(pushBlocks.size,0,'room disposal unregisters both sliding stones');
 assert.equal(externalNests.size,0,'room disposal removes both external nest hold targets');
 const retryRoom={...forcedRoom,id:'retry-corner'};
