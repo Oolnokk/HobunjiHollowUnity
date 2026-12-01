@@ -963,7 +963,10 @@
     _npcDialogueSequenceId++;
     for (const timer of _npcDialogueTypeTimers) clearTimeout(timer);
     _npcDialogueTypeTimers = [];
-    if (showFullText && _npcDialogueTypeText) window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns);
+    if (showFullText && _npcDialogueTypeText) {
+      window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns);
+      window.CompendiumDiscovery?.dialogue?.(_npcDialogueTypeText); // Skipping the typewriter displays the whole line.
+    }
     _npcDialogueTypeText = '';
     _npcDialogueTypeIndex = 0;
     _npcDialogueTypeUnits = [];
@@ -986,11 +989,11 @@
     _npcDialogueColorRuns = window.DialogueRichText.parse(_wowDrunkifyNpcSpeech(text));
     const resolvedText = window.DialogueRichText.plain(_npcDialogueColorRuns); // Speech timing and mouth motion never count markup characters.
     _npcDialogueVisibleCharacters = 0;
-    window.CompendiumDiscovery?.dialogue?.(resolvedText);
     _applyNpcDialogueLinePresentation(resolvedText, node);
     const cfg = npcDialogueTypewriterConfig();
     if (!cfg.enabled) {
       window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns);
+      window.CompendiumDiscovery?.dialogue?.(resolvedText);
       window.portraitBreathingComposer?.scheduleYapSequence(
         dialogueSeatId(), resolvedText, npcDialoguePortraitConfig().yap || {}
       );
@@ -1008,6 +1011,7 @@
         _npcDialogueVisibleCharacters += unit.text.length;
         window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns, _npcDialogueVisibleCharacters);
         _npcDialogueTypeIndex++;
+        if (_npcDialogueVisibleCharacters >= resolvedText.length) window.CompendiumDiscovery?.dialogue?.(resolvedText); // Announce after the complete line becomes visible.
       }, unit.revealAtMs));
       for (let index = 0; index < unit.vowels.length; index++) {
         const pulseAtMs = unit.revealAtMs + (unit.pulseOffsetsMs[index] || 0);

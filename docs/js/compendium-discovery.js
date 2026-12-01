@@ -3,7 +3,7 @@
   'use strict';
   if (window.CompendiumDiscovery) return;
   const LORE = Object.freeze([
-    ['Hobunji Hollow','Hollow','Hobunji'], ['Harugasirri Highlands','Harugasirri','Highlands'],
+    ['Hobunji Hollow','Hollow','Hobunji'], ['Harugasirri Highlands','Harugasirri','Highlands'], ['Cloud Forest'],
     ['Nanjiri Farmstead'], ['Northern Cliffs'], ['Western Slope'], ['Eastern Mire'],
     ['Imperial Khanibarri Mining Company','Imperial Khannibarri Mining Company','Mining Company','The Company'],
     ['Harlyao Ghost Army','Ghost Army'], ['Harlyao'], ['Great Fey'], ['Fey'],
@@ -12,11 +12,11 @@
     ['Old Man Nohuknuk','Nohuknuk'], ['Mother Rahayobi','Rahayobi'], ['Hiki-hiki'],
     ['Eldress Teacup','Teacup'], ['Father Hunundi','Hunundi'], ['Surveyor Harkhanash','Harkhanash'],
     ['Spearhead','Captain Spearhead'], ['Jubmir'], ['Garanki Gabu','Professor Gabu','Garanki'],
-    ['Pahu'], ['Mistress Ginju'], ['Kzubug'], ['Sloomi'], ['Hreesh'], ['Inishka'],
+    ['Pahu'], ['Leaf'], ['Mistress Ginju'], ['Kzubug'], ['Sloomi'], ['Hreesh'], ['Inishka'],
     ['Tower of Learning'], ["Delver's Guild"], ["Delver's Stone"], ['King Khanibarr'],
     ['Kumapirra'], ['Azgarlu'], ['Nanahi the Unsleeping','Nanahi'], ['Imlao the Sightless','Imlao'],
-    ['Harlyao Key Talisman'], ["Nao'ung",'Naoungine'], ['Oliphanti'], ['Omgurku Exodus'],
-    ['Highplains'], ['Spirit Communions'], ['Gorkunash'], ['Hachutukara'],
+    ['Harlyao Key Talisman'], ["Nao'ung"], ['Naoungine'], ['Oliphanti'], ['Omgurku Exodus'],
+    ['Highplains'], ['Spirit Communions'], ['Tanka'], ['Mao’ao','Mao-ao'], ['Kenkari'], ['Gorkunash'], ['Hachutukara','Hachutukaya'],
     ['The Breath','Breath'], ['Hronu'], ['Kruru'], ['Muunu'], ['Naru'], ['Tothu'], ['Uung'], ['Anan'],
     ['Drenkirra'], ['Fey-knot'], ['Three-Fish Pie'], ['Nine Leaf Tea'], ['Boney Shinjimi'],
     ['Gorobi Ginju','Gorobi'], ['Gikali Ginju','Gikali'], ['Aliri Ginju','Aliri'],
@@ -29,15 +29,15 @@
     ['Chief Nakaraka','Nakaraka'], ['Hrekemgi Omgurku'], ['Pakapohi Porakaneki'],
   ].map(([title,...aliases]) => Object.freeze({ title, description: '', aliases: [title,...aliases] }))); // Authored names and aliases; descriptions deliberately blank.
   const ENCHANT_EFFECTS = Object.freeze({
-    sicced: ['sicced'], fury: ['furiousStamina'], moralized: ['moralizedStamina'],
+    fury: ['furiousStamina'], moralized: ['moralizedStamina'],
     resolve: ['resoluteFooting','resoluteHealth'], burning: ['burningHealth'],
     frostbitten: ['frostbittenStamina'], mirrored: ['mirroredHealth'],
-    livingFlame: ['burningHealth','kindlingHealth'], livingGust: ['knockdown'],
+    livingFlame: ['burningHealth','kindlingHealth'],
     blackBargain: ['soulweightedHealth'], feyDementedStamina: ['dementedStamina'],
     feyPanickedStamina: ['panickedStamina'], feyHypedPulse: ['hypedStamina'],
     feyDreadPulse: ['panickedStamina'],
   }); // Legacy enchantments whose produced resource IDs are implemented by their trigger handlers rather than definition fields.
-  const normalize = text => String(text || '').replace(/[’‘]/g, "'").toLowerCase();
+  const normalize = text => String(text || '').replace(/[’‘]/g, "'"); // Preserve capitalization: ordinary tooth, breath, binding and hollow are not names.
   const escape = text => text.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
   const loreMatchers = LORE.map(entry => [entry, new RegExp('(?:^|[^\\p{L}\\p{N}])(?:' +
     entry.aliases.map(alias => escape(normalize(alias))).sort((a,b) => b.length-a.length).join('|') +
