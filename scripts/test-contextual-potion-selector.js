@@ -208,6 +208,27 @@ window.HobunjiDrunkGameplayBridge = {
     return true;
   },
 };
+let quickFlaskPending = null; // Models the native exact-slot flask handoff, not synthetic DOM clicks.
+window.AlchemyFlasks = {
+  isQuickFlaskActive: () => !!quickFlaskPending,
+  quickSelectionSnapshot: () => quickFlaskPending,
+  selectQuickFlask(itemKey, onFinish) {
+    const entry = allItems.find(item => item.itemKey === itemKey && item.count > 0);
+    if (!entry || quickFlaskPending || heldMode !== 'tool') return false;
+    quickFlaskPending = { itemKey, priorSlot: activeCombatSlot, onFinish };
+    equipExact(entry);
+    return true;
+  },
+};
+function finishQuickFlask(reason = 'flask-release') {
+  const pending = quickFlaskPending;
+  assert.ok(pending, 'A flask must have been readied first');
+  quickFlaskPending = null;
+  heldMode = 'tool';
+  heldItemKey = null;
+  activeCombatSlot = pending.priorSlot;
+  pending.onFinish({ reason, ok: reason === 'flask-release', restored: true, priorSlot: pending.priorSlot });
+}
 window.AlchemySystem = {
   RECIPE_DEFS:defs,
   POTION_ITEMS:Object.fromEntries(allItems.map(entry => [entry.itemKey, entry.payload])),
@@ -313,8 +334,10 @@ selector.scrollEntries(1);
 selector.scrollEntries(1);
 selector.releaseSelection();
 assert.strictEqual(heldItemKey, venom.itemKey, 'Flask selection must equip the exact Flask key');
-assert.strictEqual(debug().lastSelection.commitPath, 'legacy-exact', 'Flasks must use exact-key routing');
-document.dispatchEvent(new CustomEvent('hobunji-alchemy-change', { detail:{ type:'flask-release', itemKey:venom.itemKey } }));
+assert.strictEqual(debug().lastSelection.commitPath, 'quick-flask', 'Flasks must use native exact-key routing');
+assert.strictEqual(heldMode, 'item', 'First selection only readies the flask');
+assert.strictEqual(selector.openPotions(), false, 'Cannot replace a readied flask with a second quick gesture');
+finishQuickFlask();
 assert.strictEqual(activeCombatSlot, 'ranged', 'flask release must restore prior ranged slot');
 
 // Flask choices collapse by recipe, but the exact strongest key must still route
@@ -329,7 +352,9 @@ selector.scrollEntries(1); // Highlight strongest Venom rather than the older we
 assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'visible flask label uses actual strongest potency and quantity');
 selector.releaseSelection();
 assert.strictEqual(heldItemKey, venomStrong.itemKey, 'flask commit equips exact strongest owned potion stack');
-assert.strictEqual(debug().lastSelection.commitPath, 'legacy-exact', 'strongest flask still uses exact-key authoritative selection');
+assert.strictEqual(debug().lastSelection.commitPath, 'quick-flask', 'strongest flask still uses exact-key authoritative selection');
+finishQuickFlask('flask-aim-cancel');
+assert.strictEqual(debug().lastRestore.restored, true);
 selector.openPotions();
 selector.scrollEntries(1);
 selector.scrollEntries(1);
@@ -337,6 +362,7 @@ selector.scrollEntries(1); // Move past Venom to the other available flask recip
 assert.strictEqual(debug().active, 'Fire Flask · Potency 2 ×1', 'second type remains independently selectable');
 selector.releaseSelection();
 assert.strictEqual(heldItemKey, fireFlask.itemKey, 'other flask types still equip their exact item key');
+finishQuickFlask();
 assert.strictEqual(flasks.length, 4, 'filtering the wheel never removes weaker flasks from inventory');
 venomStrong.count = 0; // Simulates the last strongest flask being thrown while weaker copies are still owned.
 assert.deepStrictEqual(debug().flasks.map(entry => entry.itemKey), [venomWeak.itemKey, fireFlask.itemKey],
@@ -346,6 +372,7 @@ selector.scrollEntries(1);
 selector.scrollEntries(1);
 selector.releaseSelection();
 assert.strictEqual(heldItemKey, venomWeak.itemKey, 'fallback flask selects its exact remaining inventory stack');
+finishQuickFlask();
 venomStrong.count = 2; // Restore the fixture before the original no-flask scenario.
 
 
@@ -363,6 +390,6 @@ assert.strictEqual(debug().active, 'Cancel', 'empty clockwise side must bounce t
 assert.ok(!debug().rootOrder.some(label => /medicine|utility/i.test(label)), 'legacy Medicine/Utility labels must not leak into contextual root diagnostics');
 selector.releaseSelection();
 
-assert.ok(weaponSwitchClicks >= 2, 'restoration must use the existing weapon quick-switch path');
+assert.strictEqual(weaponSwitchClicks, 0, 'Restoration never uses synthetic weapon-switch button clicks');
 assert.strictEqual(debug().mode, 'hold-scroll-contextual', 'diagnostics must identify contextual selector mode');
 console.log('Contextual potion selector exact-key tests passed.');

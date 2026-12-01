@@ -165,6 +165,7 @@
       let mainMenuOpen = false; // True only for the real main menu panel (not modal gates that reuse menuOpen); drives the world-render throttle.
       function openMenu(targetPanel = 'inventory') {
         finishQuickHeldDrink('interrupted');
+        window.AlchemyFlasks?.cancelQuickFlask?.('menu');
         menuOpen = true;
         mainMenuOpen = true;
         // Release shoulder-surf's Pointer Lock (see requestShoulderSurfPointerLock
@@ -17696,6 +17697,7 @@
 
       // ── Scene transition fade ─────────────────────────────────────
       function startSceneTransition(callback) {
+        window.AlchemyFlasks?.cancelQuickFlask?.('scene-transition');
         sceneTransAlpha = 0;
         sceneTransDir   = 1;
         sceneTransCb    = callback;
@@ -25306,13 +25308,53 @@
         _heldDrinkIdleStart.active = false; // Aborted holds must not reuse a previous item's grip.
       }
 
-      function quickHeldDrinkInterrupted() {
+      function quickHeldDrinkInterrupted(allowFlaskAim = false) {
         // Movement remains free, but incompatible poses and transition owners cannot share the hands.
         return menuOpen || dialogueOpen || paused || document.hidden || sceneTransDir !== 0
           || cutscenePreviewActive || player.prone || player.dodging || player.climbing || player.onRope || player._onRope
           || player.health <= 0 || window.PlayerDowned?.isDowned?.() || window.Combat?.isStaggered?.(player)
           || window.MusicMinigame?.state?.active || window.Fishing?.state?.active
-          || window.Shattercasks?.heldHandTarget?.() || window.AlchemyFlasks?.aiming;
+          || window.Shattercasks?.heldHandTarget?.() || (!allowFlaskAim && window.AlchemyFlasks?.aiming);
+      }
+
+      function cancelQuickEquipmentActions() {
+        window.Combat?.input?.abortAllPresses?.();
+        window.Combat?.cancelStagedForAttacker?.(player);
+        window.RangedWeapons?.cancelPlayerHold?.();
+        window.RangedWeapons?.cancelPlayerAction?.();
+        cancelChargeAction('quick potion');
+        heldChargeInputId = null;
+        actionHeldDown = false;
+        cancelWeaponSwingHold();
+        cancelPlayerToolAnimationForInteraction();
+      }
+
+      // A flask keeps the normal item-mode aim/throw controls, but remembers the exact drawn combat slot.
+      function equipQuickFlask(itemKey) {
+        if (heldMode !== 'tool' || (activeTool !== 'weapon' && activeTool !== 'ranged')
+            || _quickHeldDrink || _heldDrinkPhase || _heldThrowAimT || window.HeldItemActionInput?.isActive?.()
+            || quickHeldDrinkInterrupted() || !(inventory[itemKey] > 0)) return null;
+        const index = getInventoryStackItems().findIndex(entry => entry.key === itemKey); // Authoritative inventory slot, not a UI label.
+        if (index < 0) return null;
+        const priorSlot = activeTool; // Restored directly after launch, never by toggling the weapon button.
+        cancelQuickEquipmentActions();
+        window.Spyglass?.stow?.('quick flask selected');
+        releaseManualClothingForEquipmentSwitch();
+        activeItemIndex = index;
+        heldMode = 'item';
+        toolHolder.visible = false;
+        window.HudUpdate.refreshItemScroll();
+        refreshActionBar();
+        return priorSlot;
+      }
+
+      function restoreQuickFlask(priorSlot) {
+        if (heldMode !== 'item' || activeTool !== priorSlot || (priorSlot !== 'weapon' && priorSlot !== 'ranged')) return false;
+        _heldThrowAimT = 0;
+        _heldThrowAnimProgress = 0;
+        heldItemHolder.visible = false;
+        setActiveTool(priorSlot, { silent: true }); // Normal equip path restores HUD, mesh and exact melee/ranged slot.
+        return true;
       }
 
       // Claim actions immediately; defer only presentation until the selector relinquishes its lock.
@@ -25358,15 +25400,7 @@
               finishQuickHeldDrink('unavailable');
               return false;
             }
-            window.Combat?.input?.abortAllPresses?.();
-            window.Combat?.cancelStagedForAttacker?.(player);
-            window.RangedWeapons?.cancelPlayerHold?.();
-            window.RangedWeapons?.cancelPlayerAction?.();
-            cancelChargeAction('quick potion');
-            heldChargeInputId = null;
-            actionHeldDown = false;
-            cancelWeaponSwingHold();
-            cancelPlayerToolAnimationForInteraction();
+            cancelQuickEquipmentActions();
             toolHolder.visible = false;
             updateHeldItemHolder(0, session.item);
             if (!beginHeldDrinkAnimation(session.item.key, session.applyAtStrike)) {
@@ -32197,7 +32231,10 @@
         isShoulderView: () => activeCameraMode === SHOULDER_SURF_MODE || !isDesktop || lastInputDevice === 'controller' || !!mobileArchCombatAim,
         makeFlaskProjectile: itemKey => makeHeldItemPlaneMesh({ key: itemKey }),
         disposeFlaskProjectile: disposeHeldItemPlaneMesh,
-        getSelectedItemKey: () => getActiveInventoryItem()?.key || null,
+        getSelectedItemKey: () => heldMode === 'item' ? getActiveInventoryItem()?.key || null : null,
+        equipQuickFlask,
+        restoreQuickFlask,
+        canContinueQuickFlask: () => !quickHeldDrinkInterrupted(true),
         getHeldWorldPosition: () => {
           const position = new THREE.Vector3(); // Used to release the rendered flask from the player's hand.
           heldItemHolder.getWorldPosition(position);
