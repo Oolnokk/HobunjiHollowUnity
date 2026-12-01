@@ -5,7 +5,7 @@
   'use strict';
   const ID = 'delvers-vault-talisman-signal'; // Reused scheduler identity; exactly one pulse system per game session.
   const ZONE = 'map_western_slope'; // No off-zone beacon can disclose the hidden burrow's position.
-  const MIN_PERIOD_MS = 380; // Audible/visible pulses at the location itself.
+  const MIN_PERIOD_MS = 380; // Base period at zero distance before the exact-tile bonus.
   const MAX_PERIOD_MS = 3700; // Sparse pulses at distances of 100+ tiles.
   const PULSE_DURATION_MS = 710; // Ring expands independently of its distance-based repeat frequency.
   let deps = null; // BanditCombat's existing live-area/player/terrain dependencies; no second player state.
@@ -15,6 +15,8 @@
   let audioContext = null; // Lazily unlocked in the player-initiated game session, shared between beeps.
   let lastError = null; // Mobile-visible diagnostics rather than a console-only failure.
   let lastDistance = null; // Exact player-to-target tile distance for balancing search cadence.
+  let lastOnTile = false; // Exact-tile transition triggers the immediate confirmation pulse.
+  let lastPeriod = null; // Actual audible/visible cadence for mobile diagnostics.
   let pulses = 0; // Cumulative signals this session, exposed to DevCompanion.
   let installed = false; // Scheduler and BanditCombat-init wrapping must remain idempotent.
 
@@ -24,9 +26,10 @@
     return window.RuinSites?.storyVaultSite?.(ZONE) || null;
   }
 
-  function periodForDistance(distance) {
+  function periodForDistance(distance, onTile = false) {
     const fraction = Math.max(0, Math.min(1, (Number(distance) || 0) / 95)); // One smooth easing curve, never a direction indicator.
-    return Math.round(MIN_PERIOD_MS + (MAX_PERIOD_MS - MIN_PERIOD_MS) * Math.pow(fraction, 0.72));
+    const basePeriod = Math.round(MIN_PERIOD_MS + (MAX_PERIOD_MS - MIN_PERIOD_MS) * Math.pow(fraction, 0.72)); // Preserve the existing smooth approach curve.
+    return onTile ? basePeriod / 2 : basePeriod;
   }
 
   function ensureVisual() {
@@ -76,17 +79,24 @@
     const scene = deps?.getActiveScene?.();
     if (!site || !scene) {
       visual?.root?.parent?.remove?.(visual.root);
-      nextPulseAt = 0;lastDistance = null;
+      nextPulseAt = 0;lastDistance = null;lastOnTile = false;lastPeriod = null;
       return;
     }
     const x = deps.player.x / deps.TILE, z = deps.player.y / deps.TILE; // Canonical pixel-to-world tile transform.
     const distance = Math.hypot(site.col+.5-x,site.row+.5-z);
     lastDistance = distance;
     const now = performance.now();
-    const period = periodForDistance(distance);
+    const onTile = Math.floor(x) === site.col && Math.floor(z) === site.row; // Same tile coordinates as the digging system.
+    const period = periodForDistance(distance,onTile); // Double the instantaneous base rate only on the correct tile.
     const v = ensureVisual();
     if (!v) return;
     if (v.root.parent !== scene) { v.root.parent?.remove?.(v.root); scene.add(v.root); nextPulseAt=0; }
+    if (onTile !== lastOnTile) {
+      nextPulseAt = onTile ? now : pulseAt + period; // Confirm immediately on entry; resume ordinary cadence when leaving.
+    } else if (onTile && nextPulseAt) {
+      nextPulseAt = pulseAt + period; // Track the doubled period as the player moves within the tile.
+    }
+    lastOnTile = onTile;lastPeriod = period;
     const grid = deps.getActiveGrid?.();
     const tile = grid?.[Math.floor(z)]?.[Math.floor(x)];
     const ground = tile ? (Number(deps.tileSurfaceYInArea?.(tile,ZONE)) || 0) : 0;
@@ -94,7 +104,8 @@
     if (!nextPulseAt || now >= nextPulseAt) {
       pulseAt=now;nextPulseAt=now+period;pulses++;beep();
     }
-    const fraction = Math.max(0,Math.min(1,(now-pulseAt)/PULSE_DURATION_MS));
+    const visualDuration = onTile ? Math.min(PULSE_DURATION_MS,period) : PULSE_DURATION_MS; // Keep each accelerated flash distinct instead of constantly restarting a long glow.
+    const fraction = Math.max(0,Math.min(1,(now-pulseAt)/visualDuration));
     const remaining = Math.pow(1-fraction,1.5);
     v.ring.scale.setScalar(0.45+fraction*3.5);
     v.ring.material.opacity=0.76*remaining;
@@ -124,7 +135,7 @@
 
   function debugSnapshot() {
     return {installed,active:!!target(),site:target(),distanceTiles:lastDistance,
-      periodMs:lastDistance===null?null:periodForDistance(lastDistance),
+      periodMs:lastPeriod,onVaultTile:lastOnTile,
       asset:'Harlyao Key Talisman',pulses,audioState:audioContext?.state||'not-started',lastError};
   }
 
