@@ -16654,7 +16654,7 @@
       // stopping at the first hit, since we want many scattered spots.
       function findZoneFlatEmptyTiles(mapId, count, rng, extraOccupied) {
         return window.WildernessPlacementRules.findFlatEmptyTiles(
-          _zoneScenes.get(mapId),_zoneLayouts.get(mapId),count,rng,extraOccupied,TileType,isSolid);
+          _zoneScenes.get(mapId),_zoneLayouts.get(mapId),count,rng,extraOccupied,TileType,isSolid,window.WildernessObjectFootprints);
       }
 
       function wildernessChunkTileSize() {
@@ -34131,6 +34131,7 @@
         getStoreClothingPieces: () => STORE_CLOTHING_PIECES,
         clothingSpriteForCosmetic: window.EquipmentPanel.clothingSpriteForCosmetic,
         _zoneScenes,
+        _zoneLayouts, // Saved treasure repair checks the same live footprint registry as new scatter.
         _mbRng: window.VegetationCropRendering.mbRng,
         _seedFromString,
         _zoneReagentPersist,
