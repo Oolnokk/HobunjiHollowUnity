@@ -73,6 +73,7 @@ function harness({ oldSite, oldProgress, enableHeart = false } = {}) {
     has:theme=>ownedHearts.has(theme),
   }; // The production site logic only needs the character's KeyItemSystem-backed entitlement API.
   const ctx=vm.createContext({window,localStorage,THREE,console,setTimeout:()=>{}});
+  window.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
   vm.runInContext(source,ctx);
   const deps={
     _zoneScenes:zones,_zoneLayouts:layouts,
