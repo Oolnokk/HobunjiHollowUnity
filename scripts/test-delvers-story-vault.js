@@ -106,6 +106,7 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
     WildTreasure:{syncZoneInteractivity(){}},DelversGuild:story};
   const localStorage = {getItem:()=>null,setItem(){}};
   const siteContext = vm.createContext({window:ruinWindow,localStorage,setTimeout:fn=>fn(),console});
+  vm.runInContext(source('wilderness-placement-rules'),siteContext);
   vm.runInContext(source('ruin-sites'),siteContext);
   const sites = ruinWindow.RuinSites;
   sites.init({_zoneScenes:zones,_zoneLayouts:layouts,tothalWorldId:()=>profile.worldId,
