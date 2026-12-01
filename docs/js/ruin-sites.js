@@ -190,12 +190,6 @@
     return entry.entrances[id];
   }
 
-  function storyVaultDiggableTile(tile) {
-    const types = deps.TileType; // Match the grass/weeds substrate used by buried named tombs.
-    return !!tile && !tile.water && !tile.incline && !tile.skipFloor && !tile.mapBoundary
-      && (tile.type === types.GRASS || (types.WEEDS != null && tile.type === types.WEEDS));
-  }
-
   function storyVaultSite(zoneId = STORY_VAULT_ZONE) {
     const guild = window.DelversGuild;
     if (zoneId !== STORY_VAULT_ZONE || !['search','report'].includes(guild?.vaultPhase?.()) || !guild?.hasTalisman?.()) return null;
@@ -205,7 +199,7 @@
     if (currentSaved) {
       if (!zi?.grid) return saved;
       const savedTile = zi.grid[saved.row]?.[saved.col]; // Keep a freshly dug trench until the normal post-dig callback reveals the vault.
-      if (storyVaultDiggableTile(savedTile) || (savedTile && savedTile.type === deps.TileType.TRENCH)) return saved;
+      if (window.WildernessPlacementRules.canPlaceBuried(savedTile,deps.TileType,true)) return saved;
     }
     if (!zi?.grid) return null;
     const rng = rngFor('story-vault-position'); // Deterministic for a world/Tothal cycle without consuming normal treasure streams.
@@ -220,10 +214,10 @@
     const openHoles = Object.values(state().holes || {}).filter(hole => hole.zoneId === zoneId && hole.state === 'open'); // Avoid existing open entrances.
     let picks = deps?.findZoneFlatEmptyTiles?.(zoneId, 48, rng, avoid) || [];
     const viableFrom = candidates => candidates.filter(({col,row}) => {
-      if (!Number.isInteger(col) || !Number.isInteger(row) || col < 8 || row < 8 || col >= zi.cols - 8 || row >= zi.rows - 8) return false;
-      const tile = zi.grid[row]?.[col];
-      if (!storyVaultDiggableTile(tile)) return false;
-      if (avoid.some(point => Math.hypot(point.col - col, point.row - row) < 6)) return false;
+      const rules = window.WildernessPlacementRules; // Shared placement policy; this vault owns only its margins and buffers.
+      if (!rules.inside(col,row,zi.cols,zi.rows,8)) return false;
+      if (!rules.canPlaceBuried(zi.grid[row]?.[col],deps.TileType)) return false;
+      if (!rules.clearOf(col,row,avoid,6)) return false;
       if (treasure.some(p => p.col === col && p.row === row)) return false;
       if (openHoles.some(hole => hole.col === col && hole.row === row)) return false;
       if(namedBurrows.some(record=>record.col===col&&record.row===row))return false; // Story and named Lich burrows must never share a buried entrance tile.
@@ -286,9 +280,8 @@
     const candidates=[]; // Shuffled once at relocation, not at every Map-tab render or active companion frame.
     for(const tile of layout.tiles){
       const col=Number(tile.c),row=Number(tile.r);
-      if(!Number.isInteger(col)||!Number.isInteger(row)||col<4||row<4||col>=layout.cols-4||row>=layout.rows-4)continue;
-      if(tile.incline||tile.water||tile.skipFloor||tile.mapBoundary||used.has(`${col},${row}`))continue;
-      if(tile.type!==deps.TileType.GRASS&&tile.type!==deps.TileType.WEEDS)continue; // Only ordinary, shovel-diggable ground.
+      if(!window.WildernessPlacementRules.inside(col,row,layout.cols,layout.rows,4))continue;
+      if(used.has(`${col},${row}`)||!window.WildernessPlacementRules.canPlaceBuried(tile,deps.TileType))continue;
       candidates.push({col,row});
     }
     for(let i=candidates.length-1;i>0;i--){
@@ -321,13 +314,10 @@
         const picks=layoutCandidates?layoutCandidates.slice(0,count):deps?.findZoneFlatEmptyTiles?.(zoneId,count,rng,avoid)||[];
         selected=picks.find(({col,row})=>{
           const cols=zi?.cols??layout?.cols,rows=zi?.rows??layout?.rows;
-          if(!Number.isInteger(col)||!Number.isInteger(row)||col<4||row<4||col>=cols-4||row>=rows-4)return false;
+          const rules=window.WildernessPlacementRules; // Layout and scene fallback must agree on terrain legality.
+          if(!rules.inside(col,row,cols,rows,4))return false;
           const tile=rawTileByPos?.get(`${col},${row}`)||zi?.grid?.[row]?.[col]; // Scene data may lag one shift behind the published map layout.
-          if(!tile||tile.water||tile.incline||tile.skipFloor||tile.mapBoundary||tile.type===deps.TileType?.TRENCH
-            ||tile.type===deps.TileType?.RAMP||tile.type===deps.TileType?.ROCK||tile.type===deps.TileType?.SHRUB
-            ||tile.type===deps.TileType?.PATH||tile.type===deps.TileType?.RIVER
-            ||tile.type===deps.TileType?.STREAM||tile.type===deps.TileType?.WATERFALL)return false;
-          return !avoid.some(point=>Math.hypot(point.col-col,point.row-row)<5);
+          return rules.canPlaceBuried(tile,deps.TileType)&&rules.clearOf(col,row,avoid,5);
         });
         if(selected)break;
       }
