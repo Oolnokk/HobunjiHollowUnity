@@ -523,15 +523,10 @@
   }
 
   const MIN_HUNTER_SEPARATION_TILES = 0.75;
-  function _tooCloseToAvoidPoint(col, row, avoidPoints) {
-    if (!avoidPoints || !avoidPoints.length) return false;
-    for (const p of avoidPoints) if (Math.hypot(col - p.col, row - p.row) < MIN_HUNTER_SEPARATION_TILES) return true;
-    return false;
-  }
   function pointIsOpen(zoneState, col, row, avoidPoints) {
     const c = Math.floor(col), r = Math.floor(row);
     const tile = zoneState?.view?.tiles?.[r]?.[c];
-    return !!tile && !tile.water && !tile.waterfall && !tile.occupiedBy && !_tooCloseToAvoidPoint(col, row, avoidPoints);
+    return window.WildernessPlacementRules.tribePointAllowed(tile,col,row,avoidPoints,MIN_HUNTER_SEPARATION_TILES);
   }
   function nearestOpenPoint(zoneState, col, row, avoidPoints) {
     const cols = zoneState?.view?.cols || 1, rows = zoneState?.view?.rows || 1;
