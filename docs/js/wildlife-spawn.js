@@ -591,16 +591,14 @@
     }
   }
 
-  function rectsOverlap(a, b, margin = 0) {
-    return a.x - margin < b.x + b.w && a.x + a.w + margin > b.x
-      && a.y - margin < b.y + b.h && a.y + a.h + margin > b.y;
+  function rectsOverlap(a,b,margin=0) {
+    return window.WildernessPlacementRules.rectsOverlap(a,b,margin);
   }
 
   function largestWalkableDenComponent(layout, tileMap) {
     const walkable = new Set(); // Runtime movement-equivalent terrain used to reject isolated relocation pockets without rebuilding generator navigation.
     for (const [key, tile] of tileMap) {
-      const type = String(tile?.type || '').toLowerCase();
-      if (type === 'rock' || type === 'shrub' || tile?.incline || tile?.mapBoundary || tile?._banditTentCollisionId) continue;
+      if (!window.WildernessPlacementRules.denConnectivityAllowed(tile)) continue;
       walkable.add(key);
     }
     let largest = new Set();
@@ -694,8 +692,7 @@
     cells.push({ col: mouth.x, row: mouth.y });
     for (const cell of cells) {
       const tile = tiles.get(`${cell.col},${cell.row}`);
-      if (!tile || String(tile.type || '').toLowerCase() !== 'grass') return false;
-      if (tile.mapBoundary || tile.generatedObjectId || tile.generatedObjectType || tile.water || tile.waterfall || tile.incline || tile.ramp || tile.path || tile.invisiblePath || tile.bridge || tile.navBridge) return false;
+      if (!window.WildernessPlacementRules.runtimeDenTerrainAllowed(tile)) return false;
       const elev = Number(tile.elevTier ?? tile.elevation ?? tile.height ?? 0);
       minElev = Math.min(minElev, elev);
       maxElev = Math.max(maxElev, elev);
