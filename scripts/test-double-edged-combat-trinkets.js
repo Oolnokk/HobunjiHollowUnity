@@ -241,7 +241,7 @@ assert(read('docs/js/combat/ranged-weapons.js').includes("team === 'player' ? (w
 assert(read('docs/index.html').includes('src="js/combat/double-edged-combat-trinkets.js?'));
 // Run the real movement/staged-strike bridge against the actual gear and hit wrapper.
 w.RangedWeapons = {init() {}};
-w.Combat.beginStagedAction = opts => ({ fire: () => opts.onStrike?.() });
+w.Combat.beginStagedAction = opts => ({ fire: () => opts.onStrike?.(), cancel: () => opts.onCancel?.() });
 w.Combat.meleeLungeProfile = distancePx => ({distancePx, pitch: 0, hopUnits: 0, directFlightStrength: 0});
 w.Combat.meleeHit = () => true;
 Object.assign(deps, {
@@ -256,7 +256,7 @@ Object.assign(deps, {
 load('docs/js/combat/combat-camera-alignment-bridge.js');
 w.Combat.init(deps);
 w.self = w; load('docs/js/lunge-targeting.js');
-const contact = {health:100,areaId:'arena'}, bystander = {health:100,areaId:'arena'};
+const contact = {health:100,areaId:'arena',x:96,y:0}, bystander = {health:100,areaId:'arena'};
 deps.hostileObjects.push(contact);
 w.LungeTargeting.init({player,getHostiles:()=>deps.hostileObjects,getCurrentArea:()=> 'arena'});
 const attack = (copies, stop=true) => {
@@ -279,5 +279,20 @@ attack(0);
 const reboundA=wear('reboundTalisman');attack(1);
 const reboundB=wear('reboundTalisman');attack(2);attack(2,false);
 close(T.combatMultiplier('lungeMomentumCollision'),3,'two copies add 200% drawback');
+// Denied overlapping attacks cannot spend the accepted movement's unused budget.
+player.x=0; player.y=0; player.lunging=false;
+const begin = () => deps.beginCombatLunge(128,.4,0,{rangePx:64,halfConeRad:.4});
+const stage = () => w.Combat.beginStagedAction({onStrike:()=>deps.damageCreature(contact,10,player.x,player.y,100,{attacker:player})});
+assert.equal(begin(),true); const owner = stage();
+assert.equal(begin(),false); const denied = stage();
+player.x=64; assert(w.LungeTargeting.hasTargetInCone(player.lungeHitTest));
+calls.length=0; denied.fire(); close(calls[0].knockback,100,'denied attack cannot borrow old movement');
+calls.length=0; owner.fire(); close(calls[0].knockback,100+128/.18,'accepted attack retains its own transfer');
+// Canceling the owner invalidates the budget even if its callback is erroneously fired later.
+player.x=0; player.lunging=false; assert.equal(begin(),true); const canceled=stage();
+player.x=64; assert(w.LungeTargeting.hasTargetInCone(player.lungeHitTest)); canceled.cancel();
+calls.length=0; canceled.fire(); close(calls[0].knockback,100,'canceled strike cannot transfer');
+player.lunging=false;
+
 unwear(reboundB);attack(1);unwear(reboundA);attack(0);
 console.log('14 double-edged combat trinkets: effects, equip/unequip, loot and lunge momentum passed');
