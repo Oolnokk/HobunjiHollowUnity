@@ -27,6 +27,7 @@
   let lastHeading = null;  // Intended heading sampled on the previous sync, null while the camera is not ours.
   let pendingRad = 0;      // Heading change not yet applied to the camera yaw.
   const FOLLOW_RATE_PER_S = 14; // ~70ms time constant: reads as locked to the mount, without a one-frame whip.
+  const SETTLE_RAD = 0.01 * Math.PI / 180;
   const debug = { active: false, appliedDeg: 0, pendingDeg: 0, rebases: 0, lastReason: 'idle' };
 
   function init(injected) {
@@ -59,14 +60,25 @@
     }
     entity = carrier; lastHeading = heading;
     debug.active = true;
-    const step = pendingRad === 0 ? 0 : pendingRad * (1 - Math.exp(-FOLLOW_RATE_PER_S * Math.max(0, Number(dt) || 0)));
-    if (step !== 0) {
-      pendingRad -= step;
-      // World-facing yaw is the negative of the camera's orbit azimuth.
-      deps.setAzimuthOffsetDeg(deps.wrapAzimuthDeg(deps.getAzimuthOffsetDeg() - step * 180 / Math.PI));
-      deps.invalidatePerspective?.();
-      debug.appliedDeg += step * 180 / Math.PI;
-      debug.lastReason = 'following';
+    if (pendingRad === 0) { debug.pendingDeg = 0; return; }
+    const elapsed = Math.max(0, Number(dt) || 0);
+    if (elapsed > 0) {
+      // Apply the whole subvisual tail instead of invalidating perspective forever
+      // or dropping small angles that would accumulate across repeated turns.
+      const step = Math.abs(pendingRad) <= SETTLE_RAD ? pendingRad : pendingRad * -Math.expm1(-FOLLOW_RATE_PER_S * elapsed);
+      if (step !== 0) {
+        pendingRad -= step;
+        const stepDeg = step * 180 / Math.PI;
+        // World-facing yaw is the negative of the camera's orbit azimuth.
+        const previous = deps.getAzimuthOffsetDeg();
+        const next = deps.wrapAzimuthDeg(previous - stepDeg);
+        if (next !== previous) {
+          deps.setAzimuthOffsetDeg(next);
+          deps.invalidatePerspective?.();
+        }
+        debug.appliedDeg += stepDeg;
+        debug.lastReason = 'following';
+      }
     }
     debug.pendingDeg = pendingRad * 180 / Math.PI;
   }
