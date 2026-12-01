@@ -418,21 +418,18 @@
     return Math.max(linear, terrainHeight); // No sudden plateau-edge teleport, and the bird stays clear of the rock body.
   }
   function startLeg(bird, endpoint, phase, target = null) {
-    const state = bird._tzFlight, perch = window.PerchSupport;
-    if (!state || !perch) return false;
+    const state = bird._tzFlight, flight = window.FlyingAnimalFlight;
+    if (!state || !flight) return false;
     const start = { x: n(bird.x), y: n(bird.y),
       worldY: bird.onBranch || bird.onPerch ? n(bird.branchSurfaceY, surface(bird.x, bird.y)) : surface(bird.x, bird.y) };
     const end = { x: n(endpoint.x), y: n(endpoint.y), worldY: n(endpoint.worldY, start.worldY) };
-    const support = perch.line('tzatzul:flight:' + ++flightSerial + ':' + state.identity.id, start, end);
-    if (!perch.attach(bird, support, 0)) return false;
-    const horizontal = Math.hypot(end.x - start.x, end.y - start.y) / tile();
-    const vertical = end.worldY - start.worldY;
-    const length = Math.max(1e-6, Math.hypot(horizontal, vertical));
-    const heading = { x: (end.x - start.x) / (tile() * length), y: vertical / length,
-      z: (end.y - start.y) / (tile() * length) }; // 3D beak-first facing follows the dive, not the talon pose.
+    const leg = flight.start(bird, 'tzatzul:flight:' + ++flightSerial + ':' + state.identity.id, start, end, {
+      unit: tile(), speed: SPEED_TILES_PER_SECOND, minDuration: .55, maxDuration: 5, horizontalTiming: true,
+      poseKey: 'tzatzulFlightPose', pitchKey: 'tzatzulDivePitchRad', dive: phase === 'swoop',
+    }); // Canonical facing, pitch, timing and native perch attachment.
+    if (!leg) return false;
     const half = hitboxSize(bird); // Freeze body dimensions for this leg; no expensive mesh reads each frame.
-    state.segment = { duration: Math.max(.55, Math.min(5, distance(start, end) / (tile() * SPEED_TILES_PER_SECOND))),
-      half, heading, from: start, to: end, mode: phase,
+    state.segment = { ...leg, half, from: start, to: end, mode: phase,
       terrain: bird._tzNestMother ? null : terrainFlightProfile(start, end, half),
       diveAimFraction: endpoint.diveAimFraction || 1,
       travelFraction: endpoint.travelFraction ?? 1, lastBody: null }; // Retain the full intended leg for cave wall impact damage.
@@ -440,10 +437,7 @@
     state.elapsed = 0; state.phase = phase; state.target = target; state.struck = false;
     if (target?.health > 0) state.fallbackFoe = target; // Retain the foe across a return leg when the real landing perch vanishes.
     else if (phase === 'search') state.fallbackFoe = null; // A fresh untargeted scout abandons the previous encounter.
-    bird.tzatzulDivePitchRad = phase === 'swoop' ? Math.atan2(vertical, horizontal) : 0; // Rig pitches with the nose-first body on descent.
-    bird.tzatzulFlightPose = 'flap';
     bird.state = 'idle'; // Avoid an additional ground-pathfinding owner for aerial movement.
-    bird.facing = Math.atan2(end.y - start.y, end.x - start.x);
     stats.flights++;
     if (phase !== 'readying') mark(bird, phase); // Long minigames must not flood the mobile log every short circling leg.
     return true;
@@ -591,11 +585,16 @@
       state.readyingReleaseArmed = true; // The interaction can begin after the dive was committed.
       if (startCombatOrbit(bird, 'readying', state.target)) return; // Redirect smoothly from the current airborne position before contact.
     }
-    state.elapsed = Math.min(state.segment.duration, state.elapsed + dt);
-    const limit = state.segment.travelFraction; // Indoor dive ends at the cave rim, with its original speed and distance commitment.
-    const t = Math.max(0, Math.min(limit, state.elapsed / state.segment.duration));
-    bird.branchT = t;
-    window.PerchSupport?.constrain?.(bird); // Reuses native onBranch and branchSurfaceY movement/portrait height.
+    const flight = window.FlyingAnimalFlight, leg = state.segment; // Shared movement clock; terrain correction remains Tzatzul-specific.
+    const limit = leg.travelFraction; // Indoor dive ends at the cave rim, with its original speed and distance commitment.
+    const t = flight.progress(leg, dt, limit);
+    state.elapsed = leg.elapsed;
+    if (!flight.move(bird, leg, t)) {
+      state.segment = null; state.phase = 'await-roost'; state.orbitRetryS = .65; // Never sweep damage or change elevation after native flight ownership was revoked.
+      bird.tzatzulDivePitchRad = 0; bird.tzatzulFlightPose = 'glide';
+      if (state.captive) releaseCaptive(state.captive, 'flight support lost');
+      return;
+    }
     if (!bird._tzNestMother) bird.branchSurfaceY = flightHeightAt(state.segment, t); // Avoid straight-line tunnelling through plateau rock.
     if (state.phase === 'swoop' && state.segment.diveAimFraction < 1) {
       const leg = state.segment; // Follow the frozen descending line to prey height, then continue level toward the far wall.
@@ -603,7 +602,6 @@
       bird.branchSurfaceY = leg.from.worldY + (leg.to.worldY - leg.from.worldY) * descent;
     }
     carryCaptive(bird); // Prey uses the same elevated support as the flying body.
-    bird.tzatzulFlightPose = t < .15 || t > .85 ? 'flap' : 'glide';
     if (state.phase === 'swoop') {
       const previous = state.segment.lastBody;
       const current = bodyCenter(bird, state.segment);
@@ -740,7 +738,7 @@
       }
       if (!bird.onPerch || bird.prone || (bird.knockbackT > 0 && !state.captive)) {
         if (state.captive) releaseCaptive(state.captive, 'carrier knocked from perch');
-        state.phase = 'await-roost';
+        state.phase = 'await-roost'; state.segment = null; bird.tzatzulDivePitchRad = 0; // A canceled segment cannot block the bounded orbit recovery.
         continue;
       }
       if (state.phase === 'await-roost') {

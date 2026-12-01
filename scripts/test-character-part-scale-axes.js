@@ -175,3 +175,42 @@ assert.equal(JSON.stringify(imported.handScaleAxes),JSON.stringify(axes));
 assert.equal(imported.armLengthHeightPercentOffset,6);
 const exported=JSON.parse(JSON.stringify(imported)); // Persisted anatomy survives the next editor import.
 assert.equal(JSON.stringify(editorContext.configuredCharacterAnatomyV1530('nuhongan','male',{anatomy:exported}).footScaleAxes),JSON.stringify(axes));
+
+const bridgeSource = fs.readFileSync('docs/js/character-scale-comparison-host-bridge.js', 'utf8');
+const savedScales = 'hobunjiFullCharacterRigScales.v2'; // Both independent storage and the older native Rig backup may contain generated defaults.
+const savedRig = 'hobunjiAttachmentRigProfiles.v2';
+const staleAxes = { x: .7125, y: .7125, z: .7125 };
+const intentionalAxes = { x: .8, y: .9, z: 1.1 };
+const store = new Map([
+  [savedScales, JSON.stringify({ 'engh-sho::male': { footScaleAxes: staleAxes, handScaleAxes: intentionalAxes } })],
+  [savedRig, JSON.stringify({ profiles: { characters: { 'engh-sho::male': { anatomy: { footScaleAxes: staleAxes, handScaleAxes: intentionalAxes } } } } })],
+]);
+const storage = { getItem: key => store.get(key) || null, setItem: (key, value) => store.set(key, String(value)) };
+const migrationContext = { window: windowObject, localStorage: storage, RIG_SCALE_STORAGE_KEY: savedScales, LEGACY_SCALE_STORAGE_KEY_V1: 'unused', LEGACY_RIG_SAVE_KEY: savedRig, limbAxisFields: ['handScaleAxes', 'footScaleAxes'], profileKeyFromEntry: key => key };
+vm.createContext(migrationContext);
+vm.runInContext(bridgeSource.slice(bridgeSource.indexOf('  function migrateStoredPartAxesOnce('), bridgeSource.indexOf('  function restorePersistedRigScales(')), migrationContext);
+migrationContext.migrateStoredPartAxesOnce();
+for (const record of [JSON.parse(store.get(savedScales))['engh-sho::male'], JSON.parse(store.get(savedRig)).profiles.characters['engh-sho::male'].anatomy]) {
+  assert.deepEqual(record.footScaleAxes, { x: 1, y: 1, z: 1 });
+  assert.deepEqual(record.handScaleAxes, intentionalAxes);
+}
+store.set(savedScales, JSON.stringify({ 'engh-sho::male': { footScaleAxes: staleAxes } }));
+migrationContext.migrateStoredPartAxesOnce();
+assert.deepEqual(JSON.parse(store.get(savedScales))['engh-sho::male'].footScaleAxes, staleAxes, 'a later deliberate edit must survive the one-time migration');
+const snapshotSource = fs.readFileSync('docs/js/attachment-rig-latest-authored-snapshot-core.js', 'utf8');
+const snapshotWindow = { HobunjiCharacterRigScaleDefaults: defaults, HOBUNJI_ATTACHMENT_RIG_PROFILES: { characters: {} } };
+for (const gender of ['male', 'female']) for (const species of ['engh-sho', 'mao-ao']) {
+  snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters[species + '::' + gender] = { species, gender, anatomy: {} };
+}
+let publications = 0; // Snapshot application must update the shared runtime tables, but not republish every timer tick.
+snapshotWindow.applyHobunjiAttachmentRigProfileCorrections = () => { publications++; };
+vm.runInNewContext(snapshotSource, { window: snapshotWindow, setInterval: () => 1 });
+for (const [key, profile] of Object.entries(snapshotWindow.HOBUNJI_ATTACHMENT_RIG_PROFILES.characters)) {
+  assert.equal(profile.anatomy.footScale, defaults.uploadedScaleRestoreValues[key].footScale);
+  assert.equal(profile.anatomy.handScale, defaults.uploadedScaleRestoreValues[key].handScale);
+}
+assert.equal(publications, 1);
+snapshotWindow.HOBUNJI_ATTACHMENT_RIG_LATEST_AUTHORED.apply();
+assert.equal(publications, 1, 'steady-state snapshot polling must not reapply anatomy');
+const comparisonSource = fs.readFileSync('docs/js/character-scale-comparison.js', 'utf8');
+assert.ok(comparisonSource.includes('applyUploadedAdultScales({ resetPartAxes: false })'), 'automatic adult migration must not reset explicitly authored limb axes');

@@ -1286,7 +1286,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
 
   // Restore the 26 user-uploaded adult silhouettes, rather than an older main checkpoint.
   // A saved local rig can outlive new defaults, so provide an explicit adult-only import action.
-  function applyUploadedAdultScales() {
+  function applyUploadedAdultScales({ resetPartAxes = true } = {}) {
     if (!active) return;
     ageConvergenceBasis = null; stageBasisCache=null; // Imported adult values change the shared reference.
     const baseline = window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues; // All 18 canonical plus 8 auxiliary identities; each adult part comes from the approved upload.
@@ -1305,9 +1305,11 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
         x: original.x, y: original.y, legLength: original.legLength ?? original.y,
         head: original.head, offsetY: original.offsetY,
         handScale: original.handScale, footScale: original.footScale,
-        handScaleAxes: window.HobunjiCharacterRigScaleDefaults.partAxesFor(species, gender, 'hand'),
-        footScaleAxes: window.HobunjiCharacterRigScaleDefaults.partAxesFor(species, gender, 'foot'),
-      }; // Explicit reset restores independent shipped limb axes, not stale body-derived multipliers.
+        ...(resetPartAxes ? {
+          handScaleAxes: window.HobunjiCharacterRigScaleDefaults.partAxesFor(species, gender, 'hand'),
+          footScaleAxes: window.HobunjiCharacterRigScaleDefaults.partAxesFor(species, gender, 'foot'),
+        } : {}),
+      }; // Only explicit reset replaces custom XYZ axes; the legacy autosave migration leaves them intact.
       if (bridge.setRigScale(species, gender, next, { persist: i === items.length - 1 }) != null) count++;
     }
     const pngFeet = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.proceduralFeet?.footScale; // Keep newly spawned gameplay feet consistent with restored author scales.
@@ -1351,7 +1353,7 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
         .some(key => !!localStorage.getItem(key)); // Only already-persisted local rigs require corrective migration.
     } catch (_) { return false; } // Storage may be disabled on mobile private browsing.
     if (!saved) return false;
-    const restored = applyUploadedAdultScales(); // All 26 approved profiles, without touching age-stage drafts or NPC hunch.
+    const restored = applyUploadedAdultScales({ resetPartAxes: false }); // Automatic baseline migration must preserve custom XYZ axes as well as age-stage drafts and NPC hunch.
     if (!(restored > 0)) return false;
     try { localStorage.setItem(UPLOADED_SCALE_MIGRATION_KEY, 'uploaded-v3'); } catch (_) {}
     return true;

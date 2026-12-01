@@ -35,6 +35,7 @@
   let mountRideEntity = null;
   let mountAngle = 0;              // the mount's own heading; momentum-turned in updateMountedMovement
   let mountCruiseHeading = 0; // Persistent requested world bearing, independent of camera, detours and temporary ranged orbit.
+  let mountHeadingRebased = false; // Set when the heading is re-aimed to a bearing the camera already looks along (vault commit); MountedCameraFollow must not turn the view for it.
   let mountCruiseEnabled = false; // Latched automatic propulsion; back reins disengage it until a direction or wheat is requested.
   let mountCurrentSpeedPxS = 0;    // the mount's current forward speed (momentum — see MOUNT_TURN_RATE_MIN/MAX)
   let mountTransitionT = 0;        // 0..1 progress through the current mountingUp/dismountingDown lerp
@@ -134,6 +135,7 @@
   // for the speed a mount gives you (see updateMountedMovement).
   const MOUNT_TURN_RATE_MAX = Math.PI * 3.2; // rad/s at a standstill
   const MOUNT_TURN_RATE_MIN = Math.PI * 0.9; // rad/s at full player-derived mount speed
+  const MOUNT_REIN_DEADZONE = 0.2; // Sideways stick below this turns nothing (thumb rest / drift); the rest of the throw scales 0..1.
 
   // This is the existing Farm tab's actual PNG (and mask technique), not a new carrot asset.
   function ensureMountWheatHud() {
@@ -1362,6 +1364,7 @@
     m._mountVaultLandingY = null;
     m._mountVaultHeading = plan.yaw; // Even a vertical vault starts with the committed forward bearing.
     mountCruiseHeading = mountAngle = m.facing = plan.yaw; // Turn the carrier forward into the committed camera bearing, never strafe along its old heading.
+    mountHeadingRebased = true; // The camera already looks along plan.yaw; following this snap would swing the view by the free-look offset.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
     ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: VAULT_SPEED_MULTIPLIER, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
@@ -1575,26 +1578,30 @@
       ix /= inputLen; iy /= inputLen;
     }
 
-    const cameraReins = deps.isShoulderSurfMode(); // Directional commands use the independent camera, never the mount's turning heading.
-    if (cameraReins && (ix !== 0 || iy !== 0)) {
-      const aim = deps.cameraFacingAngleRad();
-      const s = Math.sin(aim), c = Math.cos(aim);
-      const rIx = -ix * s - iy * c;
-      const rIy =  ix * c - iy * s;
-      ix = rIx; iy = rIy;
-    }
+    // Shoulder camera: the camera is never part of steering. It is free to look around and aim, and it follows the
+    // INTENDED heading instead (js/mounted-camera-follow.js). Left/right do not point the body anywhere: they rotate
+    // the intended heading (mountCruiseHeading, "where the mount is trying to go"). The body then turns toward that
+    // intent through the same obstacle pathing as hands-free travel, so a detour never changes the intent or the view.
+    // Letting go keeps the intent; back brakes. (Other camera modes keep world-axis reins.)
+    const relativeReins = deps.isShoulderSurfMode();
+    let reinTurn = 0; // Signed sideways rein, -1 (full left) .. +1 (full right), after the deadzone.
     if (inputStrength > .001) {
-      const riderIntent = rs?.movementIntent?.(deps.player, ix, iy, deps.isShoulderSurfMode()) || { x: ix, y: iy }; // Shoulder input has inherited rider yaw already.
+      const riderIntent = rs?.movementIntent?.(deps.player, ix, iy) || { x: ix, y: iy }; // Afflictions act on the raw stick; the camera has no say.
       const carrierIntent = rs?.movementIntent?.(m, riderIntent.x, riderIntent.y) || riderIntent;
       ix = carrierIntent.x; iy = carrierIntent.y;
+      if (relativeReins) {
+        const lateral = ix * inputStrength; // Right of the stick is the rider's right, in the rider's own frame.
+        reinTurn = Math.abs(lateral) < MOUNT_REIN_DEADZONE ? 0 : Math.sign(lateral) * (Math.abs(lateral) - MOUNT_REIN_DEADZONE) / (1 - MOUNT_REIN_DEADZONE);
+      }
     }
-    deps.player.inputX = ix; deps.player.inputY = iy; deps.player.inputStrength = inputStrength;
+    if (!relativeReins) { deps.player.inputX = ix; deps.player.inputY = iy; } // Relative reins publish the intended heading below, once steering has run.
+    deps.player.inputStrength = inputStrength;
 
     const topSpeed = mountedTopSpeedPxS(); // Player run ×1.1, then training; wheat and combat multipliers are applied below.
     const stepStartX = m.x, stepStartY = m.y;
     ridingDebug.orbitActive = false; // Reset the frame's steering diagnostic even when manual braking bypasses target pursuit.
     ridingDebug.steeringOwner = 'neutral'; // Mobile diagnostic: stopped, reins, autonomous navigation, ranged orbit, or vault.
-    const braking = backReins || (!cameraReins && inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
+    const braking = backReins || (!relativeReins && inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
     if (braking) mountCruiseEnabled = false; // A brake command remains effective after the input is released.
     else if (inputStrength > 0.01 || mountBoostS > 0) mountCruiseEnabled = true;
     if (braking) {
@@ -1654,7 +1661,12 @@
       const orbit = !m._mountHop?.overRock && inputStrength <= 0.01 && mountCurrentSpeedPxS > 5 ? mountedRangedOrbit(m, dt) : null; // Optional ranged auto-target steers existing motion only.
       ridingDebug.orbitActive = !!orbit; // Cached target existence alone does not mean the mount is currently auto-steering.
       const manualSteering = inputStrength > 0.01; // Only an intentional direction can rewrite the persistent route bearing.
-      if (manualSteering && !m._mountHop?.overRock) mountCruiseHeading = Math.atan2(iy, ix);
+      const speedRatio = topSpeed > 0 ? deps.clamp(mountCurrentSpeedPxS / topSpeed, 0, 1) : 0;
+      const turnRate = MOUNT_TURN_RATE_MAX - (MOUNT_TURN_RATE_MAX - MOUNT_TURN_RATE_MIN) * speedRatio; // The faster it already runs, the more sluggishly it turns.
+      if (!relativeReins && manualSteering && !m._mountHop?.overRock) mountCruiseHeading = Math.atan2(iy, ix); // World-axis reins (non-shoulder camera modes).
+      if (relativeReins && reinTurn !== 0 && !m._mountHop?.overRock) {
+        mountCruiseHeading = deps.angleDiff(mountCruiseHeading + reinTurn * turnRate * dt, 0); // Left/right turn the intent at the body's own turn rate; the pathing below steers the body after it.
+      }
       if (!m._mountHop?.overRock) {
         ridingDebug.hadSteeringIntent = true;
         ridingDebug.steeringOwner = manualSteering ? 'reins' : orbit ? 'ranged-orbit' : 'autonomous';
@@ -1663,14 +1675,13 @@
         // The existing planner throttles scans/replans; feed it the requested bearing, not its own detour output.
         const assisted = autoHopped ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
         const desiredAngle = Math.atan2(assisted?.y ?? steerY, assisted?.x ?? steerX);
-        const speedRatio = topSpeed > 0 ? deps.clamp(mountCurrentSpeedPxS / topSpeed, 0, 1) : 0;
-        const turnRate = MOUNT_TURN_RATE_MAX - (MOUNT_TURN_RATE_MAX - MOUNT_TURN_RATE_MIN) * speedRatio;
         const diff = deps.angleDiff(desiredAngle, mountAngle);
         mountAngle += deps.clamp(diff, -turnRate * dt, turnRate * dt);
       }
     }
 
     if (mountAngle < -Math.PI || mountAngle > Math.PI) mountAngle = deps.angleDiff(mountAngle, 0); // Bound accumulated turns so repeated circles cannot make angle wrapping progressively more expensive.
+    if (relativeReins) { deps.player.inputX = inputStrength > .001 ? Math.cos(mountCruiseHeading) : 0; deps.player.inputY = inputStrength > .001 ? Math.sin(mountCruiseHeading) : 0; } // World-space intent, as world-axis reins publish.
     const crossingRocks = !!m._mountHop?.overRock; // Capture before the hop is cleared at landing; don't move twice on that frame.
     const airborneTravel = !!m._mountHop; // Capture flight before the landing tick clears it; the native hop owns height.
     if (!manualHop) updateMountHop(m, dt);
@@ -1756,6 +1767,8 @@
     get rideState() { return mountRideState; },
     get rideEntity() { return mountRideEntity; },
     get heading() { return mountAngle; },
+    get intendedHeading() { return mountCruiseHeading; }, // Where the mount is trying to go; the camera follows this, never the detouring body.
+    consumeHeadingRebase() { const rebased = mountHeadingRebased; mountHeadingRebased = false; return rebased; }, // One-shot: true once after an intent snap the camera already matches.
     get renderSync() { return { ...mountRenderSync }; },
     get footstepDebug() { return { ...mountFootstepDebug }; },
     mountedTopSpeedPxS,
