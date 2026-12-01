@@ -47,7 +47,9 @@
   let activeVisit = null; // { kind:'entrance'|'hole', id, zoneId }
   let pendingVisit = null; // Holds the entrance lock during asynchronous generation, including while the player is still outside.
   let rangedHookInstalled = false;
-  let vaultFailedSearch = null; // Throttle failed placement/repair attempts from the per-frame talisman caller.
+  const vaultFailedSearch = new WeakMap(); // Throttle failed searches without retaining an evicted wilderness grid.
+  const workspaceEpochs = new Map(); // Zone -> latest published world/cycle, preventing old scenes from driving placement during a Shift.
+  const obsoleteGrids = new WeakSet(); // Registration precedes replacement of the previously loaded scene.
   const debug = { registered:0, rendered:0, lastEnter:null, lastExit:null, lastHit:null, holeRolls:0 };
 
   // ── Persistent per-world, per-cycle state ─────────────────────────────────
@@ -191,22 +193,38 @@
     return entry.entrances[id];
   }
 
+  function workspaceCurrent(zoneId) {
+    const epoch=workspaceEpochs.get(zoneId); // No epoch is expected in isolated fixtures and unregistered preview zones.
+    return !epoch||(epoch.world===worldId()&&epoch.cycle===cycle());
+  }
+
+  function currentZoneInfo(zoneId) {
+    const zi=deps?._zoneScenes?.get?.(zoneId); // The active zone can retain its previous grid until the new scene is built.
+    return workspaceCurrent(zoneId)&&(!zi?.grid||!obsoleteGrids.has(zi.grid))?zi:null;
+  }
+
+  function treasureReservations(zoneId) {
+    // RuinSites' actual game.js dependency injection does not include _zoneTreasurePersist.
+    return window.WildTreasure?.placementReservations?.(zoneId) ?? deps?._zoneTreasurePersist?.get?.(zoneId)?.placements ?? [];
+  }
+
   function storyVaultSite(zoneId = STORY_VAULT_ZONE) {
     const guild = window.DelversGuild;
     if (zoneId !== STORY_VAULT_ZONE || !['search','report'].includes(guild?.vaultPhase?.()) || !guild?.hasTalisman?.()) return null;
+    if (!workspaceCurrent(zoneId)) return null;
     const saved = guild.vaultSite?.();
-    const zi = deps?._zoneScenes?.get?.(zoneId); // Choose only after the genuine generated Western Slope grid is available.
+    const zi = currentZoneInfo(zoneId); // Choose only after the genuine generated Western Slope grid is available.
     const currentSaved = saved?.zoneId === zoneId && Number(saved.cycle) === cycle() && Number.isInteger(saved.col) && Number.isInteger(saved.row); // Validate existing saves only when terrain is available.
     if (currentSaved) {
       if (!zi?.grid) return saved;
       const savedTile = zi.grid[saved.row]?.[saved.col]; // Keep a freshly dug trench until the normal post-dig callback reveals the vault.
-      if (window.WildernessPlacementRules.canPlaceBuried(savedTile,deps.TileType,true)) return saved;
+      if (window.WildernessPlacementRules.canKeepBuried(savedTile,deps.TileType)) return saved;
     }
     if (!zi?.grid) return null;
     const searchWorld = worldId(), searchCycle = cycle(), now = Date.now(); // Scope a failed search to this exact world/grid incarnation.
-    if (vaultFailedSearch?.grid === zi.grid && vaultFailedSearch.world === searchWorld
-      && vaultFailedSearch.cycle === searchCycle && now < vaultFailedSearch.retryAt) return null;
-    const retryLater = () => { vaultFailedSearch = {grid:zi.grid,world:searchWorld,cycle:searchCycle,retryAt:now+1000}; }; // Recover promptly if the terrain or save becomes available.
+    const failed=vaultFailedSearch.get(zi.grid); // One weakly held retry record per loaded grid.
+    if (failed?.world === searchWorld && failed.cycle === searchCycle && now < failed.retryAt) return null;
+    const retryLater = () => { vaultFailedSearch.set(zi.grid,{world:searchWorld,cycle:searchCycle,retryAt:now+1000}); }; // Recover promptly if the terrain or save becomes available.
     const rng = rngFor('story-vault-position'); // Deterministic for a world/Tothal cycle without consuming normal treasure streams.
     const layout = deps?._zoneLayouts?.get?.(zoneId);
     const avoid = [...(layout?.dens || []), ...(layout?.buildings || []), ...(layout?.localeInstances || [])].map(o => ({
@@ -215,7 +233,7 @@
     const previous = saved?.zoneId === zoneId ? saved : null; // A revealed hole remains revealed if the terrain moves on a Shift.
     const namedBurrows=Object.values(progressStore().authored).filter(record=>record?.zoneId===zoneId&&record?.cycle===cycle()
       &&record.buried); // Reserve completed relic-recovery tombs too; their entrance can still be needed.
-    const treasure = deps?._zoneTreasurePersist?.get?.(zoneId)?.placements || []; // Cache occupied positions once per placement or repair.
+    const treasure = treasureReservations(zoneId); // Cache occupied positions once per placement or repair.
     const openHoles = Object.values(state().holes || {}).filter(hole => hole.zoneId === zoneId && hole.state === 'open'); // Avoid existing open entrances.
     const rules = window.WildernessPlacementRules; // Use the same blocked-terrain input as the weekly treasure picker.
     const pickerAvoid = [...avoid,...treasure,...openHoles,...namedBurrows,...rules.blockedBuriedTiles(zi,deps.TileType)]; // Exclude invalid tiles before sampling instead of exhausting the sample on roads.
@@ -238,7 +256,7 @@
     if (!selected) { debug.storyVaultError = 'No safe Western Slope dig tile was selected'; retryLater(); return null; }
     const site = { zoneId, col:selected.col, row:selected.row, cycle:cycle(), revealed:previous?.revealed === true };
     if (!guild.saveVaultSite?.(site)) { debug.storyVaultError = 'World-scoped vault position save failed'; retryLater(); return null; }
-    vaultFailedSearch = null;
+    vaultFailedSearch.delete(zi.grid);
     if (currentSaved) debug.storyVaultRepair = { from:{col:saved.col,row:saved.row}, to:{col:site.col,row:site.row}, cycle:site.cycle }; // Visible in the existing mobile diagnostic.
     if (site.revealed) {
       const tile = zi.grid[site.row]?.[site.col]; // A previously unearthed vault stays a visible open shaft after the burrow relocates with Tothal.
@@ -297,7 +315,8 @@
     return candidates.slice(0,160);
   }
   function authoredBuriedSites(zoneId, includeActiveRelic = false) { // An active relic-recovery visit also needs its relocated exit after the player picks up the heart.
-    const store=progressStore(),zi=deps?._zoneScenes?.get?.(zoneId);
+    if(!workspaceCurrent(zoneId))return [];
+    const store=progressStore(),zi=currentZoneInfo(zoneId);
     const layout=deps?._zoneLayouts?.get?.(zoneId);
     let changed=false;
     const unavailable=new Set(); // Do not publish a known-invalid tomb when repair cannot find a replacement.
@@ -307,10 +326,10 @@
     for(const [theme,record] of Object.entries(store.authored)) {
       if(!record||record.zoneId!==zoneId||!accessible(theme,record)||(!zi?.grid&&!layout?.tiles?.length))continue;
       const sameCycle=record.cycle===cycle(); // Current-cycle buried records can need the same save repair as the story vault.
-      const repair=sameCycle&&record.buried&&zi?.grid&&!rules.canPlaceBuried(zi.grid[record.row]?.[record.col],deps.TileType,true);
+      const repair=sameCycle&&record.buried&&zi?.grid&&!rules.canKeepBuried(zi.grid[record.row]?.[record.col],deps.TileType);
       if(sameCycle&&(record.buried||!record.completed)&&!repair)continue;
       const avoided=[...(layout?.dens||[]),...(layout?.buildings||[]),...(layout?.localeInstances||[]),
-        ...(deps?._zoneTreasurePersist?.get?.(zoneId)?.placements||[]),
+        ...treasureReservations(zoneId),
         ...Object.values(state().holes||{}).filter(hole=>hole.zoneId===zoneId),
         ...Object.values(store.authored).filter(other=>other?.cycle===cycle()&&other.zoneId===zoneId&&other!==record),
         ...[window.DelversGuild?.vaultSite?.()].filter(other=>other?.cycle===cycle()&&other.zoneId===zoneId)];
@@ -400,6 +419,11 @@
 
   // ── Locale registration (called from performTothalShift per zone) ────────
   function registerWorkspace(zoneId, workspace) {
+    if(deps){
+      const previous=deps._zoneScenes?.get?.(zoneId)?.grid; // The generator calls this immediately before publishing the new layout.
+      if(previous)obsoleteGrids.add(previous);
+      workspaceEpochs.set(zoneId,{world:worldId(),cycle:cycle()});
+    }
     const sites = [];
     for (const instance of workspace?.localeInstances || []) {
       if (instance?.category !== RL.CATEGORY) continue;
@@ -493,7 +517,7 @@
     }
     for(const record of authored.filter(record=>record.dug)) {
       const tile=zGrid?.[record.row]?.[record.col];
-      if(tile&&tile.type!==deps.TileType?.TRENCH&&window.WildernessPlacementRules.canPlaceBuried(tile,deps.TileType)){ // Restore only diggable soil, never overwrite roads or other invalid terrain.
+      if(tile&&tile.type!==deps.TileType?.TRENCH&&window.WildernessPlacementRules.canKeepBuried(tile,deps.TileType)){ // Restore only diggable soil, never overwrite roads or other invalid terrain.
         tile.type=deps.TileType.TRENCH;tile.depth=1;
         deps.recordWildernessChunkTileDelta?.(zoneId,record.col,record.row);
         setTimeout(()=>window.ZoneRegrowth?.refreshZoneGroundVisuals?.(zoneId,record.col,record.row),0); // Restore the visible open shaft after reloading a dug tomb.
@@ -501,7 +525,7 @@
     }
     const storySite = storyVaultSite(zoneId);
     const storyTile = storySite?.revealed ? zGrid?.[storySite.row]?.[storySite.col] : null; // Restore an already revealed excavation on a rebuilt scene, but never dig a road.
-    if (storyTile && storyTile.type !== deps.TileType?.TRENCH && window.WildernessPlacementRules.canPlaceBuried(storyTile,deps.TileType)) {
+    if (storyTile && storyTile.type !== deps.TileType?.TRENCH && window.WildernessPlacementRules.canKeepBuried(storyTile,deps.TileType)) {
       storyTile.type=deps.TileType.TRENCH;storyTile.depth=1;
       deps.recordWildernessChunkTileDelta?.(zoneId,storySite.col,storySite.row);
       setTimeout(()=>window.ZoneRegrowth?.refreshZoneGroundVisuals?.(zoneId,storySite.col,storySite.row),0);
