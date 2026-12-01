@@ -344,9 +344,31 @@
       stage = null;
       baseClose();
 
-      // Buffs, flasks, Healing potions, and Cures use game.js's authoritative
-      // exact-key callback. Stamina/Footing restoratives are not represented in
-      // that old hierarchy, so only those use the ordinary item arc fallback.
+      const bridge = window.HobunjiDrunkGameplayBridge;
+      if (bridge?.isQuickPotionActive?.()) {
+        selectionOriginSlot = null;
+        lastError = 'A quick potion is already being consumed.';
+        return false;
+      }
+      if (entryDefinition(entry)?.useMode === 'drink') {
+        const itemKey = entry.itemKey;
+        selectionOriginSlot = null;
+        const queued = bridge?.queueQuickPotion?.(itemKey, outcome => {
+          lastRestore = { itemKey, priorSlot, restoredSlot: currentCombatSlot(),
+            reason: outcome.reason, ok: outcome.ok, at: Date.now() };
+          lastError = outcome.ok ? null : 'Quick potion did not consume: ' + outcome.reason;
+        });
+        if (!queued) {
+          lastError = 'Quick potion unavailable: ' + targetLabel;
+          return false;
+        }
+        lastSelection = { itemKey, label: targetLabel, priorSlot, commitPath: 'animated-quick-drink', at: Date.now() };
+        lastRestore = null;
+        lastError = null;
+        return true;
+      }
+
+      // Throwable flasks retain the original exact-stack held-item selection.
       let commitPath = 'legacy-exact';
       let committed = commitViaLegacyExactKey(entry.itemKey);
       if (!committed) {
