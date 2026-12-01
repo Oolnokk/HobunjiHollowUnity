@@ -1124,6 +1124,8 @@
     if(!burden||burden.exploded)return false;
     burden.hanging=false;
     if(Number.isFinite(groundY))burden.group.position.y=groundY;
+    // Intact physical burdens must be interactable at the landing tile, not at their release/pickup tile.
+    burden.col=Math.floor(burden.group.position.x);burden.row=Math.floor(burden.group.position.z);
     const handler=burden.impactHandler||BURDEN_IMPACT_HANDLERS.get(burden.kind)||burden.data?.carryable?.impactHandler;
     if(typeof handler==='function'){
       const accepted=handler(burden,cause); // Keep flying=true through the callback so existing impact resolvers use the live world-space collision height.
@@ -1787,8 +1789,10 @@
       if(ratio>=1) {
         flight=null;
         if(f.profile)resolveDownwardImpact(c,'throw-ground-impact',f.target.y); // Intact fuse bombs use their normal landing sound and hazard checks.
-        else detonate(c,'throw-impact'); // Custom Burdens resolve their own impact and may remain intact on ordinary ground.
-        if(!c.exploded){c.flying=false;refreshMeshBounds(c);}
+        else {
+          detonate(c,'throw-impact'); // Other custom Burdens may also remain intact on ordinary ground.
+          if(!c.exploded){c.flying=false;c.col=Math.floor(c.group.position.x);c.row=Math.floor(c.group.position.z);refreshMeshBounds(c);}
+        }
       }
     }
   }
