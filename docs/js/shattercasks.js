@@ -1558,14 +1558,27 @@
     const angle=Number(d?.getAimAngle?.()??p?.angle??0);
     return {x:Math.cos(angle),z:Math.sin(angle),source:'player-aim'};
   }
-  function resolveShatterCover(target,origin=null){
+  function throwSurfaceProfile(burden,fromY){
+    const bombs=window.HronalWitchBombs; // All three traditions use the same physical sphere landing profile.
+    if(!bombs?.isWitchBombKind?.(burden?.kind)||!burden.fallGroundY)return null;
+    const centerHeight=bombs.LANDING_CENTER_HEIGHT; // Ground preview and trajectory endpoint intentionally differ by this amount.
+    const landingAt=(x,z)=>{
+      const y=burden.fallGroundY({x,y:fromY,z,mapId:burden.mapId,cause:'player-throw'});
+      return Number.isFinite(y)?y:thrownGround(x,z)+centerHeight;
+    };
+    return {landingAt,groundAt:(x,z)=>landingAt(x,z)-centerHeight,centerHeight,radius:Number(burden.impactRadius)||.22};
+  }
+  function resolveShatterCover(target,origin=null,profile=null){
     if(!target)return null;
     const p=playerPosition(),d=deps();
     const hand=origin||held?.group?.getWorldPosition?.(new THREE.Vector3())
       ||(p?{x:p.x,y:thrownGround(p.x,p.z)+1.05,z:p.z}:null);
-    const requested={x:target.x,y:thrownGround(target.x,target.z),z:target.z}; // Shared world-height landing representation.
+    profile=profile||throwSurfaceProfile(held,hand?.y); // Resolve the same physical landing profile during preview and at release.
+    const groundAt=profile?.groundAt||thrownGround;
+    const landingAt=profile?.landingAt||groundAt;
+    const requested={x:target.x,y:landingAt(target.x,target.z),z:target.z};
     const result=window.ThrowCoverTrajectory?.resolve?.(hand,requested,{
-      deps:d,tile:tileSize(),groundAt:thrownGround,
+      deps:d,tile:tileSize(),groundAt,landingAt,radius:profile?.radius,
       flightPosition:window.AlchemyFlasks?.flightPosition,
     });
     if(aimingThrow){aimingThrow.coverBlocked=!!result?.blocked;aimingThrow.coverKind=result?.kind||null;}
@@ -1575,6 +1588,8 @@
     const p=playerPosition(),d=deps();
     if(!p)return null;
     if(aimingThrow?.manualTarget)return resolveShatterCover(aimingThrow.manualTarget);
+    const profile=throwSurfaceProfile(held,held?.group?.getWorldPosition?.(new THREE.Vector3())?.y); // Project bomb aim onto the current story, not the ground story.
+    const groundAt=profile?.groundAt||thrownGround;
     const heading=throwHeading();
     let x=p.x+heading.x*3,z=p.z+heading.z*3;
     const ray=d?.getPlayerInteractionRay?.()||carryDeps()?.getPlayerInteractionRay?.()
@@ -1583,7 +1598,7 @@
       let prev=null,found=false;
       for(let t=0;t<=36;t+=.22){
         const px=ray.origin.x+ray.direction.x*t,pz=ray.origin.z+ray.direction.z*t;
-        const gap=ray.origin.y+ray.direction.y*t-thrownGround(px,pz);
+        const gap=ray.origin.y+ray.direction.y*t-groundAt(px,pz);
         if(gap<=.035&&prev?.gap>.035){
           const ratio=prev.gap/(prev.gap-gap||1);
           x=prev.x+(px-prev.x)*ratio;z=prev.z+(pz-prev.z)*ratio;
@@ -1606,7 +1621,7 @@
       dx=x-p.x;dz=z-p.z;len=Math.hypot(dx,dz);
     }
     if(len>MAX_THROW_RADIUS){x=p.x+dx*MAX_THROW_RADIUS/len;z=p.z+dz*MAX_THROW_RADIUS/len;}
-    return resolveShatterCover({x,y:thrownGround(x,z),z});
+    return resolveShatterCover({x,y:groundAt(x,z),z},null,profile);
   }
   function showThrowRing(target){
     if(!target||!THREE.RingGeometry||!THREE.MeshBasicMaterial)return;
@@ -1624,8 +1639,10 @@
     }
     const active=scene();if(!active)return;
     if(throwRing.parent!==active)active.add(throwRing);
-    const groundY=thrownGround(target.x,target.z); // Same landing surface used by the physical throw.
-    const previewRadius=held?.kind==='soursap'?FRUIT_RADIUS:held?.kind==='looseCrate'?1:RADIUS;
+    const profile=throwSurfaceProfile(held,held?.group?.getWorldPosition?.(new THREE.Vector3())?.y); // Reuse the bomb's floor-aware landing sampler for the ground decal.
+    const groundAt=profile?.groundAt||thrownGround;
+    const groundY=profile?target.y-profile.centerHeight:groundAt(target.x,target.z);
+    const previewRadius=profile?window.HronalWitchBombs.BLAST_RADIUS:held?.kind==='soursap'?FRUIT_RADIUS:held?.kind==='looseCrate'?1:RADIUS;
     const changed=throwRing.userData.targetX!==target.x||throwRing.userData.targetZ!==target.z
       ||throwRing.userData.groundY!==groundY
       ||throwRing.userData.radius!==previewRadius; // Resample only when the target or its terrain height changes.
@@ -1635,13 +1652,13 @@
       const positions=throwRing.geometry.attributes?.position; // Local Z becomes height after the ground-plane rotation.
       if(positions){
         for(let index=0;index<positions.count;index++){
-          positions.setZ(index,(thrownGround(target.x+positions.getX(index)*previewRadius,
+          positions.setZ(index,(groundAt(target.x+positions.getX(index)*previewRadius,
             target.z-positions.getY(index)*previewRadius)-groundY)/previewRadius);
         }
         positions.needsUpdate=true;
         throwRing.geometry.computeBoundingSphere?.();
       }
-      window.ThrowCoverTrajectory?.projectOutline?.(throwRing,previewRadius,groundY,thrownGround); // Both rings drape over elevated terrain.
+      window.ThrowCoverTrajectory?.projectOutline?.(throwRing,previewRadius,groundY,groundAt); // Both rings drape over elevated terrain.
       Object.assign(throwRing.userData,{targetX:target.x,targetZ:target.z,groundY,radius:previewRadius});
     }
     throwRing.visible=true;
@@ -1701,7 +1718,8 @@
       target={x:origin.x+heading.x*distance,z:origin.z+heading.z*distance};
       target.y=thrownGround(target.x,target.z);
     }
-    target=resolveShatterCover(target,origin); // Live release socket and current cover own the final physical impact point.
+    const profile=throwSurfaceProfile(c,origin.y); // Freeze the story reference at release; live cover still follows the ballistic arc.
+    target=resolveShatterCover(target,origin,profile); // Live release socket and current cover own the final physical impact point.
     const active=records.get(c.mapId)?.scene||scene();
     if(!active)return false;
     if(c.kind==='shattercask') c._flaskmasterSource = {power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:c.id,origin:'player-throw'}; // Capture launch-time bonus before the equipment can change in flight.
@@ -1712,7 +1730,7 @@
     if(backCarried)setHeldRearXray(backCarried);
     prompt();deps()?.refreshActionBar?.(); // Return the ordinary actions when the thrown cask leaves the hand.
     const distanceTiles=Math.hypot(target.x-origin.x,target.z-origin.z);
-    flight={vase:c,origin,target,distanceTiles,
+    flight={vase:c,origin,target,distanceTiles,profile,
       duration:window.AlchemyFlasks?.flightDuration?.(distanceTiles)
         ??Math.min(.9,Math.max(.42,.42+distanceTiles*.034)),t:0};
     try{c.onThrow?.(c,active);}catch(error){console.warn('[burden] throw callback failed',error);}
@@ -1745,11 +1763,20 @@
           f.origin.z+(f.target.z-f.origin.z)*ratio);
       }
       const coverHit=window.ThrowCoverTrajectory?.sweepFlight?.(f.origin,f.target,before,ratio,{
-        deps:deps(),tile:tileSize(),groundAt:thrownGround,
+        deps:deps(),tile:tileSize(),groundAt:f.profile?.groundAt||thrownGround,radius:f.profile?.radius,
         flightPosition:window.AlchemyFlasks?.flightPosition,
       }); // Same ballistic arc as the ground preview, even after a long frame.
       c.group.rotation.set(f.t*8,0,f.t*5);
       if(coverHit){
+        if(f.profile){
+          // A live fuse survives a wall hit. Drop from the real contact height on the near side instead of teleporting to the ground story.
+          const dx=coverHit.x-f.origin.x,dz=coverHit.z-f.origin.z,distance=Math.hypot(dx,dz);
+          const backoff=distance>1e-6?Math.min(1,(f.profile.radius+.04)/distance):0;
+          c.group.position.set(coverHit.x-dx*backoff,coverHit.y,coverHit.z-dz*backoff);
+          flight=null;c.flying=false;
+          if(!releaseBurdenDownward(c,'throw-cover'))resolveDownwardImpact(c,'throw-cover-impact',c.group.position.y);
+          return;
+        }
         c.group.position.set(coverHit.x,thrownGround(coverHit.x,coverHit.z)+.12,coverHit.z); // Impact on the near side, never on the far side of cover.
         flight=null;
         detonate(c,'throw-cover-impact');
@@ -1759,7 +1786,8 @@
       // There is no heldHandTarget after launch: hands stay on the player.
       if(ratio>=1) {
         flight=null;
-        detonate(c,'throw-impact'); // Custom Burdens resolve their own impact and may remain intact on ordinary ground.
+        if(f.profile)resolveDownwardImpact(c,'throw-ground-impact',f.target.y); // Intact fuse bombs use their normal landing sound and hazard checks.
+        else detonate(c,'throw-impact'); // Custom Burdens resolve their own impact and may remain intact on ordinary ground.
         if(!c.exploded){c.flying=false;refreshMeshBounds(c);}
       }
     }
@@ -2869,7 +2897,7 @@
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Back-stowed infants follow the carrier posterior, not independent portrait yaw; ordinary furniture keeps portrait facing.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Witch-bomb throws share Shattercask aiming and arc with story-aware landing height, sphere clearance, actual blast radius and intact fuse.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
       vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),
@@ -2889,7 +2917,7 @@
         activePileDrawCalls:records.get(area())?.pileVisuals.size||0,
         activeDebrisInstances:[...(records.get(area())?.pileVisuals.values()||[])].reduce((sum,state)=>sum+state.mesh.count,0),
         cachedPlacementAreas:placementCache.size},
-      throwPreview:{visible:!!throwRing?.visible,radius:RADIUS,terrainProjected:!!throwRing?.userData.environmentGroundProjection,blackOutline:!!throwRing?.userData?.throwCoverOutline},
+      throwPreview:{visible:!!throwRing?.visible,radius:throwRing?.userData?.radius??RADIUS,terrainProjected:!!throwRing?.userData.environmentGroundProjection,blackOutline:!!throwRing?.userData?.throwCoverOutline},
       throwAim:aimingThrow?{phase:aimingThrow.phase,target:aimingThrow.target,manual:!!aimingThrow.manualTarget,
         heading:throwHeading(),sharedPose:aimingThrow.sharedPose,coverBlocked:!!aimingThrow.coverBlocked,coverKind:aimingThrow.coverKind||null}:null,
       throwFlight:flight?{origin:{x:flight.origin.x,y:flight.origin.y,z:flight.origin.z},target:flight.target,
