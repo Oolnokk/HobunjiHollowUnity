@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hobunji Hollow — random player portraits</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#191c1a;color:#e9e4d5}*{box-sizing:border-box}body{margin:0 auto;padding:20px;max-width:1200px}h1{font:600 26px Georgia,serif;margin:0 0 6px}p{color:#b7b7a7;margin:0 0 16px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}button{font:inherit;color:#f4e8ce;background:#363e32;border:1px solid #777d60;border-radius:8px;padding:10px 14px;cursor:pointer}button:disabled{opacity:.5;cursor:wait}#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px}article{background:#252a25;border:1px solid #485044;border-radius:10px;overflow:hidden;text-align:center}canvas{display:block;width:100%;height:auto;aspect-ratio:1;background:radial-gradient(ellipse,#555b49,#2c322b 75%)}.label{padding:9px 5px;font-size:13px;color:#d5d4c6}.error{color:#ffb8a9;font-size:12px;overflow-wrap:anywhere}details{margin:18px 0;color:#b7b7a7}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}@media(max-width:460px){body{padding:12px}#grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
+</style></head><body>
+<header><div><h1>Random player portraits</h1><p>Hobunji Hollow · actual layered game sprites</p></div><div><button id="reroll" disabled>Reroll all</button> <button id="save" disabled>Save PNG sheet</button></div></header>
+<p id="status" role="status" aria-live="polite">Loading portrait registry…</p><main id="grid"></main>
+<details><summary>Diagnostics</summary><pre id="log"></pre></details>
+<script>
+window.addEventListener('error',e=>{document.getElementById('log').textContent+='\n'+(e.message||e.target?.src||'Resource failed');},true);
+window.addEventListener('unhandledrejection',e=>{document.getElementById('log').textContent+='\n'+String(e.reason);});
+</script>
+<script src="../../config/scratchbones-config.js"></script>
+<script src="../../config/colors/config.js"></script>
+<script src="../../js/color-fill.js"></script>
+<script src="../../js/beard-hood-cutout.js"></script>
+<script src="../../js/portrait-utils.js"></script>
+<script src="../../js/portrait-arm-cloud-mask.js"></script>
+<script>
+(async function(){
+'use strict';
+const $=id=>document.getElementById(id);
+const grid=$('grid'), status=$('status'), reroll=$('reroll'), save=$('save'), log=$('log'); // Gallery elements and mobile diagnostics.
+const count=12, size=400; // Number and resolution of the rendered portrait canvases.
+const species=new Map([['mao-ao','Mao’ao'],['tletingan','Tletingan'],['kenkari','Kenkari'],['engh-sho','Engh-sho'],['mashtzarr','Mashtzarr'],['mammakhbuur','Mammakhbuur'],['nuhongan','Nuhongan'],['longoran','Longoran'],['rakakoan','Rakako’an']]); // Creator-supported and player-transform species, excluding monster-only entries.
+const norm=x=>String(x||'').toLowerCase().replace(/_/g,'-');
+const clamp=x=>Math.max(-1,Math.min(1,x));
+const pick=(a,r)=>a[Math.floor(r()*a.length)];
+let registry, groups, seed=20261201, finished=[]; // Shared loaded registry, available player species, reproducible batch seed and exportable renders.
+function rngFor(s){return ()=>{s=(s+0x6D2B79F5)|0;let t=Math.imul(s^(s>>>15),1|s);t=(t+Math.imul(t^(t>>>7),61|t))^t;return ((t^(t>>>14))>>>0)/4294967296;};}
+function shuffled(a,r){a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function buildProfile(f,r){
+ const c=registry; // Canonical registry, including compatibility/mandatory cosmetic constraints.
+ const profile=window.randomPortraitProfileSeeded(r,[f],c.hairFrontOptions,c.hairBackOptions,c.hairSideOptions,c.hairSideLOptions,c.eyesOptions,c.upperFaceOptions,c.facialHairOptions,c.bodyColorRangesByGender,c.allowedCosmeticsByFighter,c.hatOptions,c.hoodOptions,c.cosmeticWeightsByFighter,c.torsoPortraitOptions,c.armPortraitOptions,c.forcedCosmeticsByFighter,c.conditionalCosmeticsByFighter,c.randomizationRulesByFighter,c.mandatoryCosmeticSlotsByFighter,c.exclusiveCosmeticsByFighter);
+ if(!profile)throw Error('No profile returned');
+ const p=window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.bodyPalettes||{}; // Use player-creator color swatches where available.
+ const k=norm(f.speciesId), g=f.gender, donor={nuhongan:'tletingan',longoran:'tletingan',mammakhbuur:'mashtzarr',rakakoan:'kenkari'}[k];
+ const swatches=p[k]?.[g]||p[donor]?.[g];
+ if(swatches?.length&&!c.bodyColorRangesByGender?.[f.id]?.fixedHex){const a=pick(swatches,r),b=pick(swatches,r);profile.bodyColors={...profile.bodyColors,A:{h:a.h,s:a.s,v:a.v},B:{h:b.h,s:b.s,v:b.v},C:{h:a.h,s:clamp(a.s+.05),v:clamp(a.v+.18)}};}
+ return profile;
+}
+function card(f){const article=document.createElement('article'), canvas=document.createElement('canvas'), label=document.createElement('div');canvas.width=canvas.height=size;canvas.setAttribute('aria-label',species.get(norm(f.speciesId))+' '+f.gender);label.className='label';label.textContent=species.get(norm(f.speciesId))+' · '+f.gender;article.append(canvas,label);grid.append(article);return{canvas,label};}
+async function generate(){
+ reroll.disabled=save.disabled=true;grid.replaceChildren();finished=[];log.textContent='Batch seed: '+seed;
+ const r=rngFor(seed), order=shuffled(groups,r), selection=[]; // Cover available species once before filling the remaining random slots.
+ for(let i=0;i<count;i++){const group=i<order.length?order[i]:pick(order,r);selection.push(pick(group,r));}
+ const cards=selection.map(card);let failed=0;
+ try{
+ for(let i=0;i<selection.length;i++){const f=selection[i],{canvas,label}=cards[i];status.textContent='Rendering '+(i+1)+' / '+selection.length+' · seed '+seed;
+ try{const profile=buildProfile(f,r);await window.renderPortraitProfile(canvas,profile,{forceEyesOpen:true,portraitView:'front'});const data=canvas.getContext('2d').getImageData(0,0,size,size).data;let visible=false;for(let j=3;j<data.length;j+=4){if(data[j]){visible=true;break;}}if(!visible)throw Error('Portrait is transparent (asset load failed)');finished.push({canvas,label:label.textContent});}
+ catch(error){failed++;label.classList.add('error');label.textContent+=' — '+error.message;log.textContent+='\n'+f.id+': '+String(error.stack||error);}
+ await new Promise(resolve=>requestAnimationFrame(resolve)); // Yield between portraits for mobile responsiveness.
+ }
+ status.textContent=finished.length+' / '+selection.length+' rendered · seed '+seed+(failed?' · see diagnostics for '+failed+' failure(s)':'');
+ }finally{reroll.disabled=false;save.disabled=!finished.length;}
+}
+reroll.onclick=()=>{seed=(seed+1)>>>0;generate().catch(e=>{status.textContent=String(e);reroll.disabled=false;});};
+save.onclick=()=>{try{const cols=4, cell=size, footer=32, sheet=document.createElement('canvas');sheet.width=cols*cell;sheet.height=Math.ceil(finished.length/cols)*(cell+footer);const ctx=sheet.getContext('2d');ctx.fillStyle='#252a25';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#e9e4d5';ctx.font='17px system-ui';ctx.textAlign='center';finished.forEach((row,i)=>{const x=i%cols*cell,y=Math.floor(i/cols)*(cell+footer);ctx.drawImage(row.canvas,x,y);ctx.fillText(row.label,x+cell/2,y+cell+23);});sheet.toBlob(blob=>{if(!blob){status.textContent='PNG export failed';return;}const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='hobunji-portraits-'+seed+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);},'image/png');}catch(e){status.textContent='PNG export failed: '+e.message;}};
+try{
+ window.setPortraitAssetBase('../../assets/');
+ registry=await window.loadPortraitCosmetics('../../config/');
+ const grouped=new Map(); // Group the actual registered fighter definitions by player species.
+ for(const f of window.getPortraitFighters()){const key=norm(f.speciesId);if(!species.has(key)||!f.headUrl||!['male','female'].includes(f.gender))continue;if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(f);}
+ groups=[...grouped.values()];if(!groups.length)throw Error('No playable portrait fighters found');
+ await generate();
+}catch(e){status.textContent='Gallery failed: '+e.message;log.textContent+='\n'+String(e.stack||e);}
+})();
+</script></body></html>
