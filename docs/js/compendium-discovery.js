@@ -10,9 +10,9 @@
     ['Slagothim'], ['Porakaneki'], ['Omgurku'], ['Baruhi'], ['Mashtzarr'], ['Engh-sho','Engh-Sho'],
     ['Unumanuk'], ['Ikthi'], ['Banubu the Sleeping Grehlr','Lord Banubu','Banubu'],
     ['Old Man Nohuknuk','Nohuknuk'], ['Mother Rahayobi','Rahayobi'], ['Hiki-hiki'],
-    ['Eldress Teacup','Teacup'], ['Father Hunundi','Hunundi'], ['Surveyor Harkhanash','Harkhanash'],
-    ['Spearhead','Captain Spearhead'], ['Jubmir'], ['Garanki Gabu','Professor Gabu','Garanki'],
-    ['Pahu'], ['Mistress Ginju'], ['Kzubug'], ['Sloomi'], ['Hreesh'], ['Inishka'],
+    ['Eldress Teacup','Eldress Teacup Unumanuk','Teacup'], ['Father Hunundi','Father Hunundi Hodu','Hunundi'], ['Surveyor Harkhanash','Harkhanash'],
+    ['Spearhead','Spearhead Unumanuk','Captain Spearhead'], ['Jubmir'], ['Garanki Gabu','Professor Gabu','Garanki'],
+    ['Pahu'], ['Mistress Ginju'], ['Kzubug'], ['Sloomi'], ['Hreesh','Hreesh Nakheez'], ['Inishka'],
     ['Tower of Learning'], ["Delver's Guild"], ["Delver's Stone"], ['King Khanibarr'],
     ['Kumapirra'], ['Azgarlu'], ['Nanahi the Unsleeping','Nanahi'], ['Imlao the Sightless','Imlao'],
     ['Harlyao Key Talisman'], ["Nao'ung"], ['Naoungine'], ['Oliphanti'], ['Omgurku Exodus'],
@@ -27,10 +27,10 @@
     ['Gantami Ginju','Gantami'], ['Furunji Funji','Furunji'], ['Foroji Funji','Foroji'],
     ['Namu’i u Hakaru','Namu’i'], ['Taku’a ao Hakaru','Taku’a'], ['Kaboku Kunji','Kaboku'],
     ['Kinami Kunji','Kinami'], ['Dzibim Khibu','Dzibim'], ['Dzahiri Khibu','Dzahiri'],
-    ['Nashka Khibu','Nashka','Nashkha'], ['Binding Hatayap','Binding'], ['Oddclaw'],
+    ['Nashka Khibu','Nashka','Nashkha'], ['Binding Hatayap','Binding'], ['Oddclaw','Oddclaw Unumanuk'],
     ['Tooth Hatayap','Tooth'], ['Hammerhead Tuhupnuk','Hammerhead'], ['Talisman Hatayap'],
-    ['Bowstring Hatayap','Bowstring'], ['Bird Bone'], ['Khazud'], ['Chief Unek-tai','Unek-tai'],
-    ['Chief Nakaraka','Nakaraka'], ['Hrekemgi Omgurku'], ['Pakapohi Porakaneki'],
+    ['Bowstring Hatayap','Bowstring'], ['Bird Bone'], ['Khazud'], ['Chief Unek-tai','Chief Unek-tai of the Hrekemgi Omgurku','Unek-tai'],
+    ['Chief Nakaraka','Chief Nakaraka of the Pakapohi Porakaneki','Nakaraka'], ['Hrekemgi Omgurku'], ['Pakapohi Porakaneki'],
   ].map(([title,...aliases]) => Object.freeze({ title, description: '', aliases: [title,...aliases] }))); // Authored names and aliases; descriptions deliberately blank.
   const ENCHANT_EFFECTS = Object.freeze({
     fury: ['furiousStamina'], moralized: ['moralizedStamina'],
@@ -50,7 +50,7 @@
     ')(?![\\p{L}\\p{N}])', 'gu'); // Longest match avoids unlocking incidental substrings.
   let identity = null; // Active character ID; no cross-character discoveries.
   let state = null; // Character's in-memory discovery sets.
-  let observed = new WeakSet(); // Only inspect each encountered specimen once per character.
+  let observed = new WeakMap(); // Cache the exact appearance refs seen for each encountered specimen.
   let batchDepth = 0; // Coalesce a burst into one saved snapshot.
   let dirty = false; // Only first-time additions require save work.
   let lastEvent = null; // Mobile diagnostics.
@@ -63,7 +63,7 @@
     if (identity === id && state) return state;
     try { window.RewardReadout?.clearDiscoveries?.(); } catch (error) { lastError = String(error); }
     identity = id;
-    observed = new WeakSet();
+    observed = new WeakMap();
     dirty = false;
     let raw = profile.compendiumDiscoveries;
     if (!raw) try {
@@ -160,6 +160,7 @@
       window.CombatProgression?.discoverLearnedEffects?.(false);
       const player = window.Combat?.deps?.player;
       for (const [id, amount] of Object.entries(player?.afflictions || {})) if (amount > 0) discoverEffect(id, false);
+      for (const effect of window.ResourceSystem?.getTimedDebuffs?.(player) || []) if (effect.remainingS > 0) discoverEffect(effect.id, false);
     });
   }
   function dialogue(text) {
@@ -177,7 +178,9 @@
   }
   function observe(actor) {
     const s = load();
-    if (!window.__hobunjiGameStarted || !s || !actor || observed.has(actor) || actor.isBandit || actor.isCompanion || actor.combatTutorialTarget) return;
+    if (!window.__hobunjiGameStarted || !s || !actor || actor.isBandit || actor.isCompanion || actor.combatTutorialTarget) return;
+    const previous = observed.get(actor); // A later-assigned genotype or rendered palette must be discoverable on the next valid encounter.
+    if (previous && previous.genotype === actor.genotype && previous.skeeriPalette === actor.skeeriPalette && previous.tzatzulIdentity === actor.tzatzulIdentity) return;
     const raw = actor.creatureKey;
     if (!raw || actor.def?.humanoid || actor.isMinion || /skeleton|lich|bandit|maskbound|rootledoot/i.test(raw)) return;
     const genetics = window.CreatureGenetics;
@@ -199,7 +202,7 @@
     }
     if (actor.skeeriPalette) { primary.push(actor.skeeriPalette.body); if (actor.skeeriPalette.pattern) { secondary.push(actor.skeeriPalette.pattern); patterns.push('Skeeri markings'); } }
     if (actor.tzatzulIdentity?.tintHex) primary.push(actor.tzatzulIdentity.tintHex);
-    observed.add(actor);
+    observed.set(actor, {genotype:actor.genotype, skeeriPalette:actor.skeeriPalette, tzatzulIdentity:actor.tzatzulIdentity});
     batch(() => {
       let row = s.wildlife.get(kind);
       if (!row) {

@@ -74,6 +74,12 @@ w.RewardReadout.enqueueDiscovery=()=>{throw Error('HUD unavailable');};
 api.dialogue('Kenkari');
 assert.ok(state().lore.includes('Kenkari'),'HUD failure cannot lose a discovery');
 assert.match(api.debugSnapshot().lastError,/HUD unavailable/);
+// A species can be encountered before a late-mounted visual identity is assigned.
+const bird={creatureKey:'tzatzul',def:{diet:'predator'}};
+api.wildlifeCombat(bird,player);
+bird.tzatzulIdentity={tintHex:'#334455'};
+api.wildlifeLoot(bird);
+assert.deepEqual(state().wildlife.tzatzul.primary,['#334455']);
 const saved=state();
 w.__hobunjiPlayerProfile={characterId:'b'};
 assert.equal(api.hasEffect('burningHealth'),false);

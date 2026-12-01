@@ -361,32 +361,6 @@
     return result;
   }
 
-  function patchCompendiumPersistenceNote(root = document) {
-    const nodes = root.querySelectorAll?.('.compendium-notes li') || [];
-    for (const node of nodes) {
-      if (!node.textContent?.startsWith('Important: the exact stolen genotype is currently carried in a same-session queue')) continue;
-      node.textContent = 'The exact stolen genotype is saved with your character in this world, so saving/reloading before deploying the egg or baby preserves that bloodline.';
-    }
-  }
-
-  function installCompendiumCorrection() {
-    patchCompendiumPersistenceNote();
-    const observer = new MutationObserver(records => {
-      for (const record of records) {
-        for (const node of record.addedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          patchCompendiumPersistenceNote(node);
-          if (node.matches?.('#mpCompendium, .compendium-content')) patchCompendiumPersistenceNote(node);
-        }
-      }
-    });
-    // #mpCompendium/.compendium-content only ever get inserted inside
-    // #menuPanel (static markup, present from load), so watching
-    // document.documentElement's entire page meant any unrelated DOM
-    // insertion anywhere queued this scan for no reason.
-    observer.observe(document.getElementById('menuPanel') || document.documentElement, { childList: true, subtree: true });
-  }
-
   function install() {
     debug.installAttempts++;
     const farmAnimals = window.FarmAnimals;
@@ -450,8 +424,6 @@
       ].join('\n');
     },
   };
-
-  installCompendiumCorrection();
 
   if (!install()) {
     // Same script-order race every other late-loaded module hits (FarmAnimals

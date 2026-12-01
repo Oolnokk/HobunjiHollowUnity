@@ -463,8 +463,12 @@
         {
           title: 'Wild Nests & Fertile Eggs', icon: '🪺', kicker: 'Steal a wild bloodline',
           text: 'Den-Mothers and Nestmothers guard nests that can yield undeployed eggs or babies. A nest reward carries the same family genotype used by that den or nest’s wild family, letting you bring those genes into your Farm or personal Stable.',
-          notes: ['Drenkirra nests occur on climbable shadewood branches in the Southern Cloud Forest: climb onto the branch and focus the nest itself to take its clutch.', 'Wild nest guardians make stealing from a nest dangerous; the creature item is what you later deploy through the Farm or Stable UI.', 'Important: the exact stolen genotype is currently carried in a same-session queue, not saved per item. If you save/reload before deploying that egg or baby, it falls back to a fresh genotype roll.'],
-          keywords: ['steal stealing fertile egg eggs nest den mother denmother nestmother drenkirra branch shadewood wild genotype bloodline clutch baby'],
+          notes: [
+            ...(window.CompendiumDiscovery?.snapshot?.().wildlife?.drenkirra ? ['Drenkirra nests occur on climbable shadewood branches in the Southern Cloud Forest: climb onto the branch and focus the nest itself to take its clutch.'] : []),
+            'Wild nest guardians make stealing from a nest dangerous; the creature item is what you later deploy through the Farm or Stable UI.',
+            'The exact stolen genotype, when supplied by the nest, is saved with your character in this world. Saving and reloading before deploying the egg or baby preserves that bloodline.'
+          ],
+          keywords: ['steal stealing fertile egg eggs nest den mother denmother nestmother wild genotype bloodline clutch baby'],
         },
         {
           title: 'Setting a Breeding Pair', icon: '♥', kicker: 'Two selected parents',
@@ -544,9 +548,9 @@
           keywords: ['breeding stable parent farm newborn cross'],
         },
         {
-          title: 'Stable Levels', icon: '☆', kicker: 'Not active progression yet',
-          text: 'Stable rows currently show a level value, but the Stable UI explicitly marks creature leveling as coming later. Do not expect that number to advance through normal play yet.',
-          keywords: ['level leveling xp coming soon'],
+          title: 'Stable Levels', icon: '☆', kicker: 'Companion training and tactics',
+          text: 'Animal companions train up to level 30; mounts and shoulder pets retain a level 10 cap. All gain XP while active from role-specific activities. Mounts train through exploration, travel, and completed quests. Animal companions train through enemy defeats, buried treasure, bandit camps, Den-Mothers, and stolen den eggs or babies. Shoulder pets train through enemy defeats and positive Rapport gains. Each level grants a training point. Tap an animal in the Stable to expand its perk tree; companions also have species-specific combat training and a saved Tactical Loadout. Cycle each existing move’s relative frequency and effect focus, plus combat tempo. Relentless attacks more often at higher base Stamina cost; Measured conserves base Stamina with longer recovery. Cooldowns and special attack costs still apply.',
+          keywords: ['level leveling xp training perks tactics'],
         },
       ],
     });
