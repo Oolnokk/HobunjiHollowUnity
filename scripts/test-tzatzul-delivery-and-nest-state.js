@@ -26,7 +26,7 @@ const W = { __farmLog(){}, TzatzulRegistration:{identityFor:(id,slot,parent)=>pa
   CreatureDeath:{settleAsCorpse(prey){prey.health=0;prey.state='corpse';corpses.add(prey);return true;}},
 };
 const context = {window:W,Math,Date,Set,Map,console};
-for (const name of ['perch-support','tzatzul-flight-runtime','tzatzul-nest-encounter'])
+for (const name of ['perch-support','flying-animal-flight','tzatzul-flight-runtime','tzatzul-nest-encounter'])
   vm.runInNewContext(fs.readFileSync('docs/js/'+name+'.js','utf8'),context);
 const perch = W.PerchSupport.point('spire',128,128,6); // Repeated zone checks receive the same cached physical support.
 const roosts = [{id:'spire',support:perch,caveMapId:nestId}]; // Add a neighboring hunter for the cave transition regression.
