@@ -9,6 +9,7 @@
   function start(actor, id, from, to, options) {
     const perch = window.PerchSupport;
     if (!perch || !actor || ![from?.x, from?.y, from?.worldY, to?.x, to?.y, to?.worldY].every(Number.isFinite)) return null;
+    if (!options || !Number.isFinite(options.unit) || options.unit <= 0 || !Number.isFinite(options.speed) || options.speed <= 0 || !Number.isFinite(options.minDuration) || options.minDuration <= 0 || (options.maxDuration != null && (!Number.isFinite(options.maxDuration) || options.maxDuration < options.minDuration))) return null; // Reject an invalid leg before mutating native support.
     const unit = Math.max(1, options.unit); // Native pixels per world tile.
     const dx = (to.x - from.x) / unit, dz = (to.y - from.y) / unit;
     const dy = to.worldY - from.worldY, horizontal = Math.hypot(dx, dz);
@@ -23,13 +24,14 @@
     actor[pitchKey] = options.dive ? Math.atan2(dy, horizontal) : 0;
     actor[poseKey] = 'flap';
     counts[poseKey] = (counts[poseKey] || 0) + 1; // Once per committed flight, never in the frame loop.
-    return { duration, heading, elapsed: 0, poseKey };
+    return { duration, heading, elapsed: 0, poseKey, pitchKey, support }; // A leg may move only the exact native support that it acquired.
   }
   function progress(leg, dt, limit = 1) {
     leg.elapsed = Math.min(leg.duration, leg.elapsed + Math.max(0, Number(dt) || 0));
     return Math.max(0, Math.min(limit, leg.elapsed / leg.duration));
   }
   function move(actor, leg, t) {
+    if (actor.onPerch !== leg.support || actor.prone || !(actor.health > 0)) return false; // Knockback, death or a replacement support revokes the old flight.
     actor.branchT = t;
     if (!window.PerchSupport?.constrain?.(actor)) return false;
     actor[leg.poseKey] = t < FLAP_START || t > FLAP_END ? 'flap' : 'glide';
