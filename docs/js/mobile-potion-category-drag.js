@@ -248,6 +248,10 @@
     }
 
     function openRoot() {
+      if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) {
+        closeSelector(); // A second potion gesture cannot start bandaging or replace the active drink.
+        return false;
+      }
       stage = 'root';
       selectionOriginSlot = currentCombatSlot();
       rootOpenedAt = performance.now();
