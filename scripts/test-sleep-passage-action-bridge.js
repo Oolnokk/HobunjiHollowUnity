@@ -207,8 +207,11 @@ const interactStart = gameSource.indexOf('function runInteractAction()');
 const interactEnd = gameSource.indexOf('function cycleActiveTool(', interactStart);
 assert.ok(interactStart >= 0 && interactEnd > interactStart);
 let jumpCount = 0;
+let quickDrinkActive = false; // Supplies the real Interact dispatcher's quick-potion ownership check.
+let claimCount = 0; // Confirms a blocked Interact does not even reach the world router.
 const dispatchContext = {
-  dispatchWorldInputClaim: () => false,
+  window: { HobunjiDrunkGameplayBridge: { isQuickPotionActive: () => quickDrinkActive } },
+  dispatchWorldInputClaim: () => { claimCount++; return false; },
   toolActions: { weapon: ['attack'] },
   computeActionButtons: () => [{ allowed: true, action: 'obj_interact' }],
   performJumpAction: () => { jumpCount++; },
@@ -218,7 +221,14 @@ const dispatchContext = {
 const runInteract = vm.runInNewContext('(' + gameSource.slice(interactStart, interactEnd) + ')', dispatchContext);
 passageOpen = false;
 opened = [];
+quickDrinkActive = true;
 runInteract();
+assert.deepEqual(opened, [], 'active quick drink blocks generic bed Interact');
+assert.equal(jumpCount, 0, 'blocked Interact does not jump');
+assert.equal(claimCount, 0, 'blocked Interact cannot claim a world action');
+quickDrinkActive = false;
+runInteract();
+assert.equal(claimCount, 1, 'normal Interact reaches world routing again');
 assert.deepEqual(opened, ['sleep'], 'controller A generic Interact reaches the same duration selector');
 assert.equal(jumpCount, 0);
 passageOpen = false;
