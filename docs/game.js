@@ -16653,42 +16653,8 @@
       // a single tile), but scans the whole grid and shuffles instead of
       // stopping at the first hit, since we want many scattered spots.
       function findZoneFlatEmptyTiles(mapId, count, rng, extraOccupied) {
-        const zi = _zoneScenes.get(mapId);
-        const grid = zi?.grid;
-        if (!grid) return [];
-        const cols = zi.cols, rows = zi.rows;
-        const zoneData = _zoneLayouts.get(mapId);
-        const occupied = Array.from({ length: rows }, () => new Array(cols).fill(false));
-        const markOccupied = (col, row, ow, oh) => {
-          for (let r = Math.max(0, row); r < Math.min(rows, row + (oh || 1)); r++)
-            for (let c = Math.max(0, col); c < Math.min(cols, col + (ow || 1)); c++) { if (occupied[r]) occupied[r][c] = true; }
-        };
-        for (const b of (zoneData?.buildings || [])) markOccupied(b.gridX || 0, b.gridZ || 0, b.footprintW ?? b.w ?? 1, b.footprintD ?? b.h ?? 1);
-        for (const d of (zoneData?.dens || [])) markOccupied(d.x, d.y, d.w || 1, d.h || 1);
-        for (const d of (zoneData?.decor || [])) markOccupied(d.col, d.row, 1, 1);
-        for (const f of (zoneData?.furniture || [])) markOccupied(f.col, f.row, 1, 1);
-        for (const f of (zoneData?.wildernessFoliageFurniture || [])) markOccupied(f.col, f.row, f.footprintW || 1, f.footprintD || 1);
-        // Lets a second scatter system (wild berries) avoid the tiles another
-        // one (reagents) already claimed for the same day — see
-        // scatterBerriesForZone.
-        for (const p of (extraOccupied || [])) markOccupied(p.col, p.row, 1, 1);
-
-        const candidates = [];
-        for (let r = 1; r < rows - 1; r++) {
-          for (let c = 1; c < cols - 1; c++) {
-            if (occupied[r][c]) continue;
-            const tile = grid[r][c];
-            if (!tile || tile.water || tile.incline) continue;
-            if (tile.type === TileType.RAMP) continue;
-            if (isSolid(tile.type)) continue;
-            candidates.push({ col: c, row: r });
-          }
-        }
-        for (let i = candidates.length - 1; i > 0; i--) { // seeded Fisher-Yates
-          const j = Math.floor(rng() * (i + 1));
-          [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-        }
-        return candidates.slice(0, count);
+        return window.WildernessPlacementRules.findFlatEmptyTiles(
+          _zoneScenes.get(mapId),_zoneLayouts.get(mapId),count,rng,extraOccupied,TileType,isSolid);
       }
 
       function wildernessChunkTileSize() {
