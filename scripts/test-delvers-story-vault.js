@@ -91,6 +91,8 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   const zone = 'map_western_slope', trench = 'trench';
   const grid = () => Array.from({length:55},()=>Array.from({length:55},()=>({type:'grass',water:0})));
   let zoneScene = {grid:grid(),cols:55,rows:55,scene:null};
+  zoneScene.grid[15][15].type='path'; // Force the candidate picker to offer a non-diggable road first.
+  zoneScene.grid[16][16].type='stream'; // Waterway type must be rejected even without a water flag.
   const zones = new Map([[zone,zoneScene]]);
   const layouts = new Map([[zone,{objects:[],dens:[],buildings:[],localeInstances:[]}]]);
   const story = {
@@ -107,12 +109,19 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   vm.runInContext(source('ruin-sites'),siteContext);
   const sites = ruinWindow.RuinSites;
   sites.init({_zoneScenes:zones,_zoneLayouts:layouts,tothalWorldId:()=>profile.worldId,
-    currentTothalYear:()=>year,TileType:{TRENCH:trench,GRASS:'grass',ROCK:'rock',RAMP:'ramp'},
-    findZoneFlatEmptyTiles:()=>[{col:year===1?20:35,row:year===1?23:36}],
+    currentTothalYear:()=>year,TileType:{TRENCH:trench,GRASS:'grass',WEEDS:'weeds',PATH:'path',STREAM:'stream',ROCK:'rock',RAMP:'ramp'},
+    findZoneFlatEmptyTiles:()=>year===1?[{col:15,row:15},{col:16,row:16},{col:20,row:23},{col:25,row:26}]:[{col:35,row:36}],
     getCurrentArea:()=>zone,showToast(){},refreshActionBar(){}});
   assert.equal(sites.storyVaultSite().col,20);
   assert.equal(site.revealed,false);
-  zoneScene.grid[23][20].type=trench;
+  zoneScene.grid[23][20].type='path'; // Simulate a legacy world whose saved entrance is underneath a road.
+  assert.equal(sites.storyVaultSite().col,25,'same-cycle blocked entrance must repair without waiting for a Shift');
+  assert.equal(site.row,26);
+  assert.equal(site.cycle,1);
+  assert.equal(site.revealed,false);
+  assert.equal(zoneScene.grid[23][20].type,'path','repair must not excavate or overwrite the road');
+  assert.equal(sites.storyVaultSite().col,25,'valid repaired save stays put');
+  zoneScene.grid[26][25].type=trench;
   ruinWindow.WildTreasure.syncZoneInteractivity(zone); // Exactly the normal post-dig terrain callback.
   assert.equal(site.revealed,true);
   assert(layouts.get(zone).localeInstances.some(entry=>entry.localeId==='garanki_story_vault'));
@@ -217,6 +226,8 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert.equal(signal.periodForDistance(95),3700);
   assert(signal.periodForDistance(7)<signal.periodForDistance(30));
   assert(signal.periodForDistance(30)<signal.periodForDistance(85));
+  assert.equal(signal.periodForDistance(0,true),190,'exact tile doubles center pulse frequency');
+  assert.equal(signal.periodForDistance(.5,true),signal.periodForDistance(.5)/2,'same distance receives exactly double frequency only inside target tile');
 
   assert(fs.existsSync('docs/assets/textures/decals/footprint_hachutu.png'),
     'the authored toe-up bird footprint asset must be present on the branch');
