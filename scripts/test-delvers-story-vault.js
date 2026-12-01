@@ -103,7 +103,8 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   const ruinWindow = {THREE:{},RuinSiteLocales:{CATEGORY:'ruin_entrance',
     hashString(text){let n=2166136261;for(const char of text)n=Math.imul(n^char.charCodeAt(0),16777619)>>>0;return n;}},
     AuthoredFurniture:{load:()=>Promise.resolve({})},
-    WildTreasure:{syncZoneInteractivity(){}},DelversGuild:story};
+    WildTreasure:{syncZoneInteractivity(){}},DelversGuild:story,
+    WildernessObjectFootprints:require('../docs/js/wilderness-object-footprints.js')};
   const localStorage = {getItem:()=>null,setItem(){}};
   const siteContext = vm.createContext({window:ruinWindow,localStorage,setTimeout:fn=>fn(),console});
   vm.runInContext(source('wilderness-placement-rules'),siteContext);
@@ -111,8 +112,10 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   const sites = ruinWindow.RuinSites;
   sites.init({_zoneScenes:zones,_zoneLayouts:layouts,tothalWorldId:()=>profile.worldId,
     currentTothalYear:()=>year,TileType:{TRENCH:trench,GRASS:'grass',WEEDS:'weeds',PATH:'path',STREAM:'stream',ROCK:'rock',RAMP:'ramp'},
-    findZoneFlatEmptyTiles:()=>year===1?[{col:15,row:15},{col:16,row:16},{col:20,row:23},{col:25,row:26}]:[{col:35,row:36}],
+    findZoneFlatEmptyTiles:()=>year===1?[{col:15,row:15},{col:16,row:16},{col:20,row:23},{col:25,row:26},{col:30,row:30}]:[{col:35,row:36}],
     getCurrentArea:()=>zone,showToast(){},refreshActionBar(){}});
+  assert.equal(sites.knownBuriedReservations(zone).length,0,'camp reservation query cannot create a new story vault');
+  assert.equal(site,null);
   assert.equal(sites.storyVaultSite().col,20);
   assert.equal(site.revealed,false);
   zoneScene.grid[23][20].type='path'; // Simulate a legacy world whose saved entrance is underneath a road.
@@ -122,8 +125,14 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert.equal(site.revealed,false);
   assert.equal(zoneScene.grid[23][20].type,'path','repair must not excavate or overwrite the road');
   assert.equal(sites.storyVaultSite().col,25,'valid repaired save stays put');
-  zoneScene.grid[26][25].type=trench;
-  zoneScene.grid[26][25].water=.5; // A flooded excavation is still the correct dig site.
+  assert.equal(sites.knownBuriedReservations(zone)[0].col,25,'read-only query returns the existing hidden vault');
+  const oldLayout=layouts.get(zone),camp={id:'legacy-camp',site:{x:25,y:26,w:1,h:1}};
+  ruinWindow.WildernessObjectFootprints.reserveTemporaryLocale(oldLayout,camp);
+  assert.equal(sites.storyVaultSite().col,30,'legacy camp overlap repairs the vault even if the runtime tile is still grass');
+  assert.equal(zoneScene.grid[26][25].type,'grass','repair does not dig or bulldoze the campsite');
+  ruinWindow.WildernessObjectFootprints.releaseTemporaryLocale(oldLayout,camp);
+  zoneScene.grid[30][30].type=trench;
+  zoneScene.grid[30][30].water=.5; // A flooded excavation is still the correct dig site.
   ruinWindow.WildTreasure.syncZoneInteractivity(zone); // Exactly the normal post-dig terrain callback.
   assert.equal(site.revealed,true);
   assert(layouts.get(zone).localeInstances.some(entry=>entry.localeId==='garanki_story_vault'));

@@ -40,7 +40,7 @@ class FakeTextureLoader {
 
 function createContext() {
   const context = { // Used as the browser-like global scope for the real wild-treasure module.
-    window: {},
+    window: {WildernessObjectFootprints:require('../docs/js/wilderness-object-footprints.js')},
     console,
     Math,
     WildernessMapGenerator: {},
@@ -74,6 +74,7 @@ function createHarness(context, persistedState = null) {
     },
   };
   const zoneScenes = new Map([[mapId, { cols: 2, rows: 2, grid, scene }]]); // Used by scatter, road scanning, burial depth, and save repair.
+  const layout = {cols:2,rows:2}; // Same identity the footprint registry and live picker use.
   const treasurePersist = new Map(); // Used as the live persistence store read/written by WildTreasure.
   if (persistedState) treasurePersist.set(mapId, persistedState);
   const treasureMeshGroups = new Map(); // Used by ensureZone to track built chest meshes and decide whether rebuilding is necessary.
@@ -85,6 +86,9 @@ function createHarness(context, persistedState = null) {
 
   function findZoneFlatEmptyTiles(_mapId, count, _rng, extraOccupied = []) {
     const occupied = new Set(extraOccupied.map(({ col, row }) => `${col},${row}`)); // Used to emulate the production picker's extraOccupied contract.
+    context.window.WildernessObjectFootprints.visitPlacementReservations(layout,(x,y,w,h)=>{
+      for(let r=y;r<y+h;r++)for(let c=x;c<x+w;c++)occupied.add(c+','+r);
+    });
     avoidSnapshots.push(occupied);
     const spots = []; // Used to collect the first available coordinates in deterministic row-major order.
     for (let row = 0; row < grid.length && spots.length < count; row++) {
@@ -103,6 +107,7 @@ function createHarness(context, persistedState = null) {
     lootShopWorldState: () => ({}),
     MYSTERY_DYE_ITEM_KEY_BY_POOL: { default: 'mystery_dye_test' },
     _zoneScenes: zoneScenes,
+    _zoneLayouts: new Map([[mapId,layout]]),
     _zoneTreasurePersist: treasurePersist,
     _zoneTreasureMeshGroups: treasureMeshGroups,
     _zoneTreasureObjects: treasureObjects,
@@ -119,7 +124,7 @@ function createHarness(context, persistedState = null) {
   };
 
   context.window.WildTreasure.init(deps);
-  return { mapId, TileType, grid, treasurePersist, sceneAdds, debugMessages, avoidSnapshots };
+  return { mapId, TileType, grid, layout, treasurePersist, sceneAdds, debugMessages, avoidSnapshots };
 }
 
 const freshContext = createContext(); // Used for the brand-new weekly scatter regression case.
@@ -171,6 +176,17 @@ assert.equal(moved.slot,7);
 assert.equal(moved.loot,legacyLoot);
 assert.ok(overlapHarness.avoidSnapshots[0].has('1,0'),'exposed ruin entrance is reserved');
 assert.equal(overlapContext.window.WildTreasure.placementReservations(overlapHarness.mapId)[0],moved);
+
+// A legacy camp can cover an otherwise diggable saved chest.
+const campContext=createContext();
+const campHarness=createHarness(campContext,{week:0,placements:[{col:1,row:0,slot:9,found:false,loot:legacyLoot}]});
+campContext.window.WildernessObjectFootprints.reserveTemporaryLocale(campHarness.layout,{id:'camp',site:{x:1,y:0,w:1,h:1}});
+campContext.window.WildTreasure.ensureZone(campHarness.mapId);
+const repairedCampChest=campHarness.treasurePersist.get(campHarness.mapId).placements[0];
+assert.deepEqual({col:repairedCampChest.col,row:repairedCampChest.row},{col:0,row:1});
+assert.equal(repairedCampChest.slot,9);
+assert.equal(repairedCampChest.loot,legacyLoot);
+assert.equal(campHarness.grid[0][1].type,'grass','repair does not mutate campsite terrain');
 
 // Rainwater must not relocate an already dug chest.
 const wetContext=createContext();

@@ -97,13 +97,13 @@
     const layout = sourceLayout(zone);
     const sites = temporaryLocaleSites.get(layout);
     if (!sites?.size) return false;
-    if (margin === 0) {
+    if (margin === 0 && Number.isInteger(col) && Number.isInteger(row)) {
       let cells = exactTemporaryCells.get(layout); // Lazily materialize exact cells after the last footprint mutation.
       if (!cells) {
         cells = new Set();
         for (const site of sites.values()) {
-          for (let r = Math.floor(site.y); r < site.y + site.h; r++)
-            for (let c = Math.floor(site.x); c < site.x + site.w; c++) cells.add(c + ',' + r);
+          for (let r = Math.ceil(site.y); r < site.y + site.h; r++)
+            for (let c = Math.ceil(site.x); c < site.x + site.w; c++) cells.add(c + ',' + r);
         }
         exactTemporaryCells.set(layout, cells);
       }

@@ -604,7 +604,11 @@
   }
   function teardownZone(zoneState) {
     if (!zoneState) return;
-    for (const camp of zoneState.smallCamps) teardownCamp(camp);
+    for (const camp of zoneState.smallCamps) {
+      window.WildernessObjectFootprints?.releaseTemporaryLocale?.(zoneState.view,camp.instance);
+      teardownCamp(camp);
+    }
+    window.WildernessObjectFootprints?.releaseTemporaryLocale?.(zoneState.view,zoneState.chiefReservation);
     teardownCamp(zoneState.chiefCamp);
     for(const camp of zoneState.nightCamps||[]) releaseNightCamp(camp);
     if(zoneState.nightCamps) zoneState.nightCamps.length=0;

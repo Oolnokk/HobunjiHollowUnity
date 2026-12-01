@@ -78,6 +78,45 @@ policy.releaseTemporaryLocale(syntheticCampView,{id:'tribal-stamp'});
 assert.equal(policy.isTemporaryLocaleReserved(sourceZone,1,3),false,
   'camp migration or release removes the reservation rather than leaving permanent vacant exclusions');
 
+// Independent camp views and live scatter share the source layout's reservations.
+const shared={cols:8,rows:8};
+const makeView=()=>({zoneId:'shared',sourceLayout:shared,cols:8,rows:8,
+  tiles:Array.from({length:8},()=>Array.from({length:8},()=>({height:0,terrain:'grass'}))),objects:[]});
+const fixed={clearanceTiles:0,searchRadiusTiles:0,requiresFlatGround:false,rng:()=>0}; // Exact candidate instead of depending on random order.
+const at=(x,y)=>({...fixed,preferredPoint:{col:x+.5,row:y+.5}});
+const firstView=makeView(),secondView=makeView();
+let knownCalls=0,treasureCalls=0;
+browser.RuinSites={knownBuriedReservations:zoneId=>{assert.equal(zoneId,'shared');knownCalls++;return [{col:2,row:2}];},
+  buriedReservations(){throw Error('camp search must not generate or relocate ruins');}};
+browser.WildTreasure={placementReservations:zoneId=>{assert.equal(zoneId,'shared');treasureCalls++;return [{col:3,row:2}];}};
+assert.equal(browser.TemporaryLocales.findSite(firstView,locale,at(2,2)),null,'saved hidden ruin is a hard reservation');
+assert.equal(browser.TemporaryLocales.findSite(firstView,locale,at(3,2)),null,'buried chest is a hard reservation');
+assert.equal(knownCalls,2,'read known ruin positions once per search');
+assert.equal(treasureCalls,2,'read treasure positions once per search');
+const firstCamp=browser.TemporaryLocales.stamp(firstView,locale,{...at(4,4),instanceId:'first'});
+assert(firstCamp);
+assert.equal(policy.isTemporaryLocaleReserved(shared,4,4,0),true);
+assert.equal(policy.isTemporaryLocaleReserved(shared,4.5,4.5,0),true,'fractional geometry queries preserve their original semantics');
+assert.equal(policy.isTemporaryLocaleReserved(shared,5,4,0),false,'exact cells do not expand the camp footprint');
+assert.equal(browser.TemporaryLocales.findSite(secondView,locale,at(4,4)),null,'separate camp views cannot claim the same footprint');
+const rules=browser.WildernessPlacementRules;
+const scatter={cols:8,rows:8,grid:Array.from({length:8},()=>Array.from({length:8},()=>({type:'grass'})))};
+const find=()=>rules.findFlatEmptyTiles(scatter,shared,1000,()=>0,[],{RAMP:'ramp'},()=>false,policy);
+assert(!find().some(p=>p.col===4&&p.row===4),'buried and forage scatter cannot select a stamped camp tile');
+policy.reserveScenery(shared,[{point:{col:5,row:5}}]);
+assert(!find().some(p=>p.col===6&&p.row===6),'scenery overhang is reserved in scatter too');
+policy.reserveScenery(shared,[]);
+browser.TemporaryLocales.release(firstView,firstCamp);
+assert.equal(policy.isTemporaryLocaleReserved(shared,4,4,0),false,'release invalidates cached exact cells');
+assert(find().some(p=>p.col===4&&p.row===4),'released campsite becomes eligible again');
+assert(browser.TemporaryLocales.findSite(secondView,locale,at(4,4)),'separate view can reclaim released site');
+const secondCamp=browser.TemporaryLocales.stamp(secondView,locale,{...at(5,4),instanceId:'second'});
+assert(secondCamp);
+assert.equal(policy.isTemporaryLocaleReserved(shared,5,4,0),true,'new stamp invalidates old cached cell set');
+assert.equal(policy.isTemporaryLocaleReserved({cols:8,rows:8},5,4,0),false,'no cross-layout or cross-world reservation leak');
+browser.TemporaryLocales.release(secondView,secondCamp);
+delete browser.RuinSites;delete browser.WildTreasure;
+
 const stamped = browser.TemporaryLocales.stamp(ghostZone,locale,{rng:()=>0});
 assert(stamped, 'a previously unreserved ground cell permits a real temporary locale');
 assert.equal(policy.isTemporaryLocaleReserved(ghostZone,3,3),true,
