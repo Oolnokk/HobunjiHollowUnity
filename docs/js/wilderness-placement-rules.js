@@ -152,6 +152,34 @@
     return !!tile&&!tile.water&&!tile.incline&&tile.type!==types.RAMP&&!isSolid(tile.type);
   }
 
+  // Shared point placement for berries, reagents, buried treasure and ruin
+  // entrances. Callers keep their own RNG and additional reservations.
+  function findFlatEmptyTiles(zone,layout,count,rng,extraOccupied,types,isSolid){
+    const grid=zone?.grid;
+    if(!grid)return [];
+    const cols=zone.cols,rows=zone.rows;
+    const occupied=Array.from({length:rows},()=>new Uint8Array(cols)); // Temporary occupancy mask; never retained after generation.
+    function mark(col,row,w,h){
+      for(let r=Math.max(0,row);r<Math.min(rows,row+(h||1));r++)
+        for(let c=Math.max(0,col);c<Math.min(cols,col+(w||1));c++)if(occupied[r])occupied[r][c]=1;
+    }
+    for(const b of layout?.buildings||[])mark(b.gridX||0,b.gridZ||0,b.footprintW??b.w??1,b.footprintD??b.h??1);
+    for(const d of layout?.dens||[])mark(d.x,d.y,d.w||1,d.h||1);
+    for(const d of layout?.decor||[])mark(d.col,d.row,1,1);
+    for(const f of layout?.furniture||[])mark(f.col,f.row,1,1);
+    for(const f of layout?.wildernessFoliageFurniture||[])mark(f.col,f.row,f.footprintW||1,f.footprintD||1);
+    for(const p of extraOccupied||[])mark(p.col,p.row,1,1);
+    const candidates=[]; // Row-major collection + original seeded shuffle preserves deterministic selection.
+    for(let r=1;r<rows-1;r++)for(let c=1;c<cols-1;c++){
+      if(!occupied[r][c]&&flatScatterAllowed(grid[r]?.[c],types,isSolid))candidates.push({col:c,row:r});
+    }
+    for(let i=candidates.length-1;i>0;i--){
+      const j=Math.floor(rng()*(i+1));
+      [candidates[i],candidates[j]]=[candidates[j],candidates[i]];
+    }
+    return candidates.slice(0,count);
+  }
+
   function groundEnemyAllowed(tile){
     // Ground emergence must be dry and not a boundary; caller supplies
     // movement collision, elevation, and bare-ground rules separately.
@@ -177,5 +205,5 @@
     sourceTileAllowed,sourceAreaFree,footprintBBox,rectsOverlap,copseTerrainAllowed,
     temporaryTerrainAllowed,temporaryOccupantAllowed,denBoundary,denCliffFootprintAllowed,
     denCliffApproachAllowed,runtimeDenTerrainAllowed,denConnectivityAllowed,waterwayKind,
-    canCoverExportedTerrain,flatScatterAllowed,groundEnemyAllowed,tentEscapeTerrainAllowed,flatFootprint});
+    canCoverExportedTerrain,flatScatterAllowed,findFlatEmptyTiles,groundEnemyAllowed,tentEscapeTerrainAllowed,flatFootprint});
 });
