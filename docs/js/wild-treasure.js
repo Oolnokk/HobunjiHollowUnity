@@ -239,11 +239,11 @@
     const authoredDigSpots=window.RuinSites?.authoredDigSpots?.(mapId)||[]; // Keep weekly treasure off named tomb excavation sites.
     const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...(storyVaultSite ? [storyVaultSite] : []),...authoredDigSpots];
     const spots = deps.findZoneFlatEmptyTiles(mapId, targetCount, rng, avoid)
-      .filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true));
+      .map(({col,row},slot)=>({col,row,slot})); // Preserve deterministic weekly claim identity even if a candidate is rejected.
     const holeChance = Number(window.RuinSites?.treasureHoleChance?.()) || 0; // Rare: the "treasure" is the roof of a buried ruin (js/ruin-sites.js).
     const holeRng = deps._mbRng(deps._seedFromString(mapId + ':treasure-ruin-hole:' + weekIndex())); // Ruin-hole placement stays on its independent world-seeded stream.
     const tierRng = deps._mbRng(deps._seedFromString(mapId + ':treasure-tier:' + weekIndex())); // Tier stream does not alter scatter locations or hole rarity.
-    return spots.map(({ col, row }, slot) => {
+    return spots.filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true)).map(({ col, row, slot }) => {
       const ruinHole = holeRng() < holeChance; // A buried ruin replaces the chest; don't roll (or serialize) loot that can never be claimed.
       if (ruinHole) return { col, row, slot, found: false, ruinHole: true };
       const tier = rollTreasureTier(tierRng);
@@ -282,7 +282,7 @@
       repaired++;
     }
     persisted.placements = kept;
-    deps.debugLog?.(`repairZoneTreasureAccess(${mapId}): relocated ${repaired}, dropped ${blocked.length - repaired} inaccessible road/water chest(s)`);
+    deps.debugLog?.(`repairZoneTreasureAccess(${mapId}): relocated ${repaired}, dropped ${blocked.length - repaired} inaccessible road/water/terrain chest(s)`);
     return blocked.length;
   }
 
@@ -553,7 +553,7 @@
       const before = persisted.placements.length; // An old state restore cannot reinstate a chest that this character already opened.
       persisted.placements = persisted.placements.filter(placement => !wasClaimed(mapId, placement));
       suppressedClaims = before - persisted.placements.length;
-      const repairedBlockedPlacements = _repairBlockedTreasurePlacements(mapId, persisted); // Keep existing road/water relocation logic for unclaimed chests.
+      const repairedBlockedPlacements = _repairBlockedTreasurePlacements(mapId, persisted); // Repair invalid saved terrain without changing claimed slots.
       if (deps._zoneTreasureMeshGroups.has(mapId) && repairedBlockedPlacements === 0 && suppressedClaims === 0) return;
     } else {
       const scattered = _scatterTreasureForZone(mapId); // Regeneration may happen after the zone's original placement record was disposed.
