@@ -3937,7 +3937,7 @@
         const houseDoor = _farmhouseDoorInteractables.get(col + ',' + row); // A partition's opening uses the same wooden-door interaction as a town interior.
         if (houseDoor?.getButtons?.().length) {
           const button = houseDoor.getButtons()[0]; // Live Open/Close name follows its animation state.
-          return { interactIcon: button.icon, interactLabel: button.label, onAction: () => houseDoor.onAction('obj_door_toggle') };
+          return { interactIcon: button.icon, interactLabel: button.label, getButtons: () => houseDoor.getButtons(), onAction: action => houseDoor.onAction(action) };
         }
         const derivedHearth = _derivedHearthMeshes.find(hearth => {
           const dx = col + 0.5 - hearth.cx, dz = row + 0.5 - hearth.cz;
@@ -10863,24 +10863,7 @@
         return true;
       }
 
-      // Single dedicated "context action" button — takes a pending entrance/
-      // exit spot transition when standing on one, climbs a cliff-face wall
-      // when facing one, otherwise dodges evasively. Spot transitions take
-      // top priority so this always works as an "unstuck" input even when
-      // the primary action bar is showing something else entirely (e.g. an
-      // NPC standing near a doorway hijacks the action bar into an NPC
-      // dialogue button instead of the door's Exit/Enter prompt — see
-      // computeActionButtons' nearbyNpcWalker branch — which used to leave
-      // no way to actually walk through that doorway without shoving the
-      // NPC out of the way first). getClimbTarget() has always been
-      // direction-agnostic (it lands on whatever elevation is on the far
-      // side of the wall, higher or lower — see its own comment), so "jump
-      // off a ledge" falls out of the exact same crossing for free once
-      // it's reachable from here rather than only the primary action bar's
-      // climb prompt. Walking/dodging straight into a river or stream to
-      // start swimming needs no separate trigger of its own now that water
-      // is a real (slow, non-swimmer) crossing instead of a hard block —
-      // see tileSpeedAt.
+      // Dodge owns evasion and existing traversal releases; doors and deliberate area transitions use Action 3.
       function dodgeInputIsForward() {
         const kb = getKeyboardVector();
         const ix = kb.active ? kb.x : input.x;
@@ -10911,7 +10894,6 @@
         if (window.ClimbSystem?.cliffDodge?.()) return; // On a cliff face or ledge, Dodge is a projectile-dodging sidestep and never lets go; leaving the rock is the Jump action.
         if (player.climbing || player.dodging) return;
         if (!player.prone && window.Combat?.isStaggered?.(player)) { performDodge(); return; } // Stagger escape outranks a nearby door/exit.
-        if (_pendingSpotTransition) { startSceneTransition(() => performTravel(_pendingSpotTransition)); return; }
         performDodge();
       }
 
@@ -11333,6 +11315,7 @@
       let _spotResolveDirty = true; // Declared with the latch: travel/enter code rewrites the latch and must force the next spot resolution.
       let _transitionLatch     = null; // 'area:c,r' — player must leave this tile before spots re-arm
       let _pendingSpotTransition = null; // spot the player is currently standing on; awaits input to fire
+      let areaNavigationClaimKey = ''; // Cache the Action 3 claim signature across HUD updates.
       // ── Town zone ──────────────────────────────────────────────────
       let _townZone          = null;   // parsed hobunji_town_v1 layout
       let townGrid           = [];     // 2-D tile array for the town map
@@ -12557,7 +12540,12 @@
         }
         _spotResolveDirty = false; _spotLastArea = area; _spotLastCol = pc; _spotLastRow = pr; _spotResolvedAt = nowMs;
         const key = area + ':' + pc + ',' + pr;
-        if (key === _transitionLatch) { _pendingSpotTransition = null; _spotReachedBar = false; return; }
+        if (key === _transitionLatch) {
+          const hadPending = !!_pendingSpotTransition; // Refresh once when invalidating a previously offered transition; do not poll the HUD while latched.
+          _pendingSpotTransition = null; _spotReachedBar = false;
+          if (hadPending) refreshActionBar();
+          return;
+        }
         _transitionLatch = null;
         let pool;
         if (_isBuildingArea(area)) pool = _buildingScenes.get(area)?.transitions || [];
@@ -12585,8 +12573,7 @@
         // no-change path must stay free of unconditional DOM writes.
         _spotReachedBar = true;
         refreshActionBar();
-        // Farm interior exit fires automatically (legacy behaviour)
-        if (t && area === 'interior') startSceneTransition(() => performTravel(t));
+        // Standing on a transition only advertises Action 3.
       }
 
       function _returnToFarmMeshes() {
@@ -21698,6 +21685,7 @@
         return window.BandageSystem?.cancel?.(reason, { action }) === true; // Releases only the bandaging lock before the original action-owner check.
       }
       function useActiveAction() {
+        if (isAreaNavigationAction(activeAction)) return; // Legacy generic action callers cannot execute Action 3 navigation.
         if (window.GameplayInputRouter?.isChestAction?.(activeAction) && isPlayerInCombat()) return; // Stale direct dispatch cannot open or claim a chest.
         // A stale bound button/press may arrive after combat began but before the next action-bar refresh.
         if (isPlayerInCombat() && (activeAction === npcDialogueAction() || activeAction === smithyAction() || activeAction === generalStoreAction() || activeAction === carpenterAction()
@@ -21863,18 +21851,7 @@
           if (climb) window.ClimbSystem.startClimb(climb);
           return;
         }
-        if (activeAction === 'obj_ruin_site_door' || activeAction === 'obj_door_toggle') {
-          const door = activeAction === 'obj_ruin_site_door' ? ruinEntranceAt() : resolveObjActionTarget(activeAction); // Existing authored-wooden-door target and onAction own opening/collision.
-          const result = door?.onAction?.(activeAction) || { ok: false, message: 'No door here.' };
-          if (result.message) showToast(result.message, result.ok !== false);
-          if (result.ok !== false && !result.deferMemberSave) saveMemberWorldData();
-          refreshActionBar();
-          return; // Door handling never starts a torch forehand or extinguishes its flame.
-        }
-        if (activeAction.startsWith('dev_ruin_world_') && window.DevRandomRuinInteractions?.invokeDoorAction?.(activeAction)) {
-          refreshActionBar(); // Native ruin transit doors use the same validated world-interaction owner.
-          return; // Do not queue a torch strike when opening a door.
-        }
+        // Manual doors are dispatched by the canonical Action 3 claim.
         if (activeAction.startsWith('dev_ruin_world_')) {
           if (window.DevRandomRuinInteractions?.invokeAction?.(activeAction)) refreshActionBar();
           return; // Unknown or stale ruin actions must never fall through to a terrain swing.
@@ -21985,19 +21962,7 @@
         strikeFired = false;
         pendingAction = null;
 
-        // Spot transitions require explicit input
-        if (activeAction === 'use_spot' && _pendingSpotTransition) {
-          startSceneTransition(() => performTravel(_pendingSpotTransition));
-          return;
-        }
-
-        // Immediate actions (navigation / world-object interactions)
-        if (activeAction === 'obj_exit_house') {
-          exitInterior();
-          lastActionMessage = 'Stepped outside.';
-          showToast(lastActionMessage, true);
-          return;
-        }
+        // Immediate world-object interactions (area travel is routed separately).
         if (activeAction.startsWith('obj_')) {
           const _o = resolveObjActionTarget(activeAction);
           const _res = _o ? _o.onAction(activeAction) : { ok: false, message: 'No object here.' };
@@ -27483,13 +27448,7 @@
             if (_isZoneArea(currentArea)) window.BanditCamps.updateTentInteraction(dt);
           }
 
-          // Interior exit detection: player walks onto any door's exit-nub
-          // threshold (see js/house-pieces.js's computeInteriorLayout()).
-          if (!localPaused && currentArea === 'interior' && sceneTransDir === 0) {
-            const iCol = Math.floor(player.x / TILE), iRow = Math.floor(player.y / TILE);
-            if (_interiorExitTiles.has(iCol + ',' + iRow)) exitInterior();
-          }
-
+          // Farmhouse thresholds are advertised by the same Action 3 navigation owner.
           // Transition spots (farm ↔ interior ↔ town ↔ building)
           if (!localPaused && sceneTransDir === 0) checkTransitionSpots(); // Never walk through a door because the player stands on it while a menu is open.
 
@@ -28085,13 +28044,96 @@
       // it. This wrapper measures computeActionButtons()'s own real call
       // frequency directly instead of guessing further from a 40+-call-site
       // trace through the file.
+      function isAreaNavigationAction(action) {
+        return action === 'use_spot' || action === 'obj_exit_house' || action === 'obj_door_toggle'
+          || action === 'obj_ruin_site_door' || action === 'obj_ruin_hole' || String(action || '').startsWith('dev_ruin_world_door_');
+      }
+      function areaNavigationAvailable() {
+        return !menuOpen && !dialogueOpen && !paused && !farmEditMode && sceneTransDir === 0
+          && !sitInteraction && !player.prone && !player.climbing && !player.dodging
+          && !window.Combat?.isStaggered?.(player)
+          && !window.Combat?.attach?.attachersOf?.(player)?.some(attacker => attacker._attachment?.id === 'maskbound-headtaker')
+          && !window._desktopSelectionArc?.toolMenuOpen?.() && !window._desktopSelectionArc?.entryMenuOpen?.()
+          && !window.PlayerDowned?.isDowned?.() && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')
+          && !window.Fishing?.state?.active && !window.MusicMinigame?.state?.active
+          && !window.FarmworkUI?.isPlanning?.() && !window.DevMapFurniture?.isActive?.()
+          && !window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.() && !furniturePlacementModeArmed()
+          && !window.FestivalWheelDanceRuntime?.isActive?.() && !window.SocialActionWheel?.isDancing?.()
+          && !window.__mapEditorGizmoActive;
+      }
+      function areaNavigationButton(context = null) {
+        if (!areaNavigationAvailable()) return null;
+        const t = _pendingSpotTransition; // Revalidate the live threshold on press.
+        const pc = Math.floor(player.x / TILE), pr = Math.floor(player.y / TILE);
+        const reticle = context?.reticle || getReticleTile();
+        const decorate = button => ({ ...button, inputAction: 'action3', navigationAction: true, worldInteraction: true });
+        if (t && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
+            && (!t.requiresKeyItem || window.KeyItemSystem?.has?.(t.requiresKeyItem))) {
+          const icon = t.target === 'interior' ? '🏠' : t.target === 'town' ? '🏘' : '🚪';
+          const label = (currentArea === 'town' ? window.TownZoneBuildings.entranceLabel(t) : null)
+            || t.label || (t.target === 'interior' ? 'Enter House' : t.target === 'exit_building' ? 'Exit'
+              : currentArea === 'town' ? (t.target === 'building' ? 'Enter' : 'Leave Town') : t.target === 'town' ? 'Leave Farm' : 'Travel');
+          return decorate({ icon, label, action: 'use_spot', style: 'secondary', allowed: true, transition: t });
+        }
+        if (currentArea === 'interior') {
+          const c = reticle.col, r = reticle.row;
+          const nearExit = _interiorExitTiles.has(pc + ',' + pr) || (Math.max(Math.abs(c-pc), Math.abs(r-pr)) <= 2 && (_interiorExitTiles.has(c + ',' + r)
+            || _interiorExitTiles.has(c + ',' + (r-1)) || _interiorExitTiles.has(c + ',' + (r+1))
+            || _interiorExitTiles.has((c-1) + ',' + r) || _interiorExitTiles.has((c+1) + ',' + r)));
+          if (nearExit) return decorate({ icon: '🚪', label: 'Exit House', action: 'obj_exit_house', style: 'secondary', allowed: true });
+        }
+        const site = ruinEntranceAt(reticle); // Existing ruin entrance owner validates its reach and lock.
+        if (site) {
+          const button = site.getButtons?.()[0];
+          if (button) return decorate({ ...button, target: site, promptRoot: site.promptRoot || site.mesh });
+        }
+        const door = currentArea === 'interior' ? _farmhouseDoorInteractables.get(reticle.col + ',' + reticle.row)
+          : (_isBuildingArea(currentArea) || currentArea === 'town') ? _buildingInteractables.get(currentArea + ',' + reticle.col + ',' + reticle.row)
+          : window.FurnitureTableSystem?.objectAt?.(currentArea, reticle.col, reticle.row);
+        const button = door?.navigationDoor === true ? door.getButtons(reticle).find(button => button.action === 'obj_door_toggle') : null; // Avoid asking unrelated furniture to build buttons a second time.
+        return button ? decorate({ ...button, target: door }) : null;
+      }
+      function executeAreaNavigation() {
+        const button = areaNavigationButton(); // Never execute a stale HUD action.
+        if (!button || button.allowed === false) return;
+        if (button.action === 'use_spot') {
+          const transition = button.transition; // Capture before the scene fade changes pending state.
+          startSceneTransition(() => performTravel(transition));
+        } else if (button.action === 'obj_exit_house') {
+          exitInterior();
+          showToast('Stepped outside.', true);
+        } else {
+          const result = button.target?.onAction?.(button.action);
+          if (result?.message) showToast(result.message, result.ok !== false);
+          if (result && result.ok !== false && !result.deferMemberSave) saveMemberWorldData();
+          refreshActionBar();
+        }
+      }
+      function syncAreaNavigationClaim(button) {
+        const router = window.GameplayInputRouter;
+        if (!router) return;
+        const key = button && button.allowed !== false && !String(button.action).startsWith('dev_ruin_world_')
+          ? button.action + '|' + button.label : '';
+        if (key === areaNavigationClaimKey) return;
+        areaNavigationClaimKey = key;
+        if (!key) router.clearClaims('area-door-navigation');
+        else router.setClaims('area-door-navigation', [{ actionId: 'action3', label: button.label, priority: 100000,
+          onPress: executeAreaNavigation }]); // Existing router owns the physical press through release.
+      }
       function computeActionButtons(context = null) {
         const _cabStart = performance.now();
         try {
-          const buttons = computeActionButtonsImpl(context); // Ripe crops claim the primary world-action slot even while food or a flask is held.
-          if (window.AdventuringTools?.isHoldingTorch?.()||window.AdventuringJug?.held?.()) return buttons; // Never reorder the reserved Swing/Throw slots.
-          const harvestIndex = buttons.findIndex(button => button.action === 'harvest' && button.allowed); // Used to move only an actionable crop ahead of held-item defaults.
-          if (harvestIndex > 0) buttons.unshift(buttons.splice(harvestIndex, 1)[0]);
+          const supplied = computeActionButtonsImpl(context);
+          const localDoor = areaNavigationButton(context); // Independent of NPC, held-tool and object early returns.
+          const ruinDoor = !localDoor && areaNavigationAvailable() && currentArea === 'map_i_dev_random_ruin'
+            ? (supplied.find(button => button.navigationAction) || window.DevRandomRuinInteractions?.getDoorActionButtons?.()[0]) : null;
+          const navigation = localDoor || ruinDoor;
+          const buttons = supplied.filter(button => !isAreaNavigationAction(button.action));
+          if (!window.AdventuringTools?.isHoldingTorch?.() && !window.AdventuringJug?.held?.()) {
+            const harvestIndex = buttons.findIndex(button => button.action === 'harvest' && button.allowed);
+            if (harvestIndex > 0) buttons.unshift(buttons.splice(harvestIndex, 1)[0]);
+          }
+          if (navigation) buttons.push(navigation); // The arch pins this row to physical Action 3.
           return buttons;
         } finally {
           window.PerfProfiler?.record('computeActionButtons', performance.now() - _cabStart);
@@ -28119,23 +28161,7 @@
             allowed: canUseAction('adventuring', action, reticle.col, reticle.row),
           };
         }); // Keep Swing and Throw in the original two physical action slots.
-        const doorTarget = currentArea === 'interior'
-          ? getInteriorInteractableAt(reticle.col, reticle.row)
-          : _isBuildingArea(currentArea) || currentArea === 'town'
-            ? _buildingInteractables.get(currentArea + ',' + reticle.col + ',' + reticle.row)
-            : window.FurnitureTableSystem?.objectAt?.(currentArea, reticle.col, reticle.row); // Only read the already-aimed door, never every nearby furniture prompt.
-        const woodenDoorActions = (doorTarget?.getButtons?.(reticle) || [])
-          .filter(button => button.action === 'obj_door_toggle' && button.allowed !== false)
-          .map(button => ({ ...button, worldInteraction: true, inputAction: 'interact', style: 'secondary' }));
-        const ruinDoorActions = currentArea === 'map_i_dev_random_ruin'
-          ? window.DevRandomRuinInteractions?.getDoorActionButtons?.() || [] : []; // Native V50 transit doors use their existing validated proximity/action owner.
-        const siteDoor = ruinEntranceAt(reticle); // Wilderness entrance uses the same validated object as ordinary Interact.
-        const siteActions = (siteDoor?.getButtons?.() || []).map(button => ({ ...button, worldInteraction: true, inputAction: 'interact', style: 'secondary', promptRoot: siteDoor.promptRoot || siteDoor.mesh }));
-        if(jugButtons){
-          const doors=siteActions.concat(woodenDoorActions,ruinDoorActions).slice(0,2).map((button,i)=>({...button,inputAction:'itemAction'+(i+1)}));
-          return jugButtons.concat(doors); // Touch can still use a door from the item arch.
-        }
-        return torchActions.concat(siteActions, woodenDoorActions, ruinDoorActions);
+        return jugButtons || torchActions; // The shared navigation owner supplies Action 3 independently of equipment.
       }
 
       function campfireActionButtons(nearbyActions) {
@@ -28159,9 +28185,9 @@
         const sites = window.RuinSites; // Direct tile-index lookups only; no per-frame scan of wilderness sites.
         if (!sites?.objectAt) return null;
         const aimed = sites.objectAt(currentArea, reticle.col, reticle.row);
-        if (aimed?.type === 'ruin_door') return aimed;
+        if (aimed?.type === 'ruin_door' || aimed?.type === 'ruin_hole') return aimed; // Dug-up burrows enter an area just like a surface or cave entrance.
         const standing = sites.objectAt(currentArea, Math.floor(player.x / TILE), Math.floor(player.y / TILE));
-        return standing?.type === 'ruin_door' ? standing : null;
+        return standing?.type === 'ruin_door' || standing?.type === 'ruin_hole' ? standing : null;
       }
 
       function computeActionButtonsImpl(context = null) {
@@ -28302,7 +28328,7 @@
           // reticle coords while standing in the interior were being checked
           // against farm-placed objects at those same numeric coordinates.
           const iObj = getInteriorInteractableAt(reticle.col, reticle.row);
-          if (iObj) btns.push({ icon: iObj.interactIcon || '🔔', label: iObj.interactLabel || 'Interact', action: 'obj_interact', style: 'primary', allowed: true });
+          if (iObj && !iObj.getButtons?.()?.some(button => isAreaNavigationAction(button.action))) btns.push({ icon: iObj.interactIcon || '🔔', label: iObj.interactLabel || 'Interact', action: 'obj_interact', style: 'primary', allowed: true });
           if (!nearExit && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons();
           return btns;
         }
@@ -28668,6 +28694,7 @@
         const selectedItemCount = selectedItemKey ? (inventory[selectedItemKey] || 0) : 0;
         const actionContext = { reticle, aimedObject: obj, objectActionIds: new Set() }; // Pass aimed object and provider responses through this one action-bar refresh.
         const btns = computeActionButtons(actionContext);
+        syncAreaNavigationClaim(btns.find(button => button.navigationAction));
         const archLayout = window.ActionPromptUI.createActionArchLayout(btns, heldMode, sitInteraction); // Shared physical placement also drives floating prompt inputs.
         const { nonClimbBtns } = archLayout; // Kept for activeAction selection even when the DOM arch needs no rebuild.
         // Every action supplied by an aimed world object is a world
@@ -28743,9 +28770,11 @@
         // (e.g. no tool equipped), which is exactly the case a player
         // facing a tree is most likely to be in.
         const climbBtn = btns.find(b => b.action === 'climb_branch');
-        const first = nonClimbBtns.find(b => b.allowed && b.style !== 'secondary') || nonClimbBtns.find(b => b.allowed) || nonClimbBtns[0];
+        const primaryButtons = nonClimbBtns.filter(button => !button.navigationAction); // Navigation never becomes generic Action 1.
+        const first = primaryButtons.find(b => b.allowed && b.style !== 'secondary') || primaryButtons.find(b => b.allowed) || primaryButtons[0];
         // The active charge owns its explicit action; a passive HUD refresh must not cancel it.
         if (first && (!chargeAction || heldMode !== 'tool' || activeTool !== chargeAction.tool)) activeAction = first.action;
+        else if (!first && !chargeAction && (isAreaNavigationAction(activeAction) || nonClimbBtns.some(button => button.navigationAction))) activeAction = 'none';
         // The dodge button is climbing's only real trigger, so it's the
         // one that should visually say so — swaps to the climb/climb-down
         // icon+label while a target's in reach, back to the plain dodge
@@ -29649,16 +29678,17 @@
       // The visible stack is split into tool/item rows, so computeActionButtons()
       // index 0 is not necessarily btnAction1 anymore.
       function actionButtonForPhysicalSlot(slotIndex) {
+        const buttons = computeActionButtons();
+        if (buttons.some(button => button.navigationAction)) return window.ActionPromptUI.createActionArchLayout(buttons, heldMode, sitInteraction).slots[slotIndex - 1] || null; // Never fall back to a positional door action.
         const el = document.getElementById('btnAction' + slotIndex);
         const action = el?.dataset.action;
-        const buttons = computeActionButtons();
-        if (window.AdventuringJug?.held?.()&&slotIndex<=3) return buttons[slotIndex-1]||null;
-        if (window.AdventuringTools?.isHoldingTorch?.() && slotIndex <= 2) return buttons[slotIndex - 1] || null; // Ignore stale DOM context from the previous held mode.
+        if (window.AdventuringJug?.held?.() && slotIndex <= 3) return buttons[slotIndex - 1] || null;
+        if (window.AdventuringTools?.isHoldingTorch?.() && slotIndex <= 2) return buttons[slotIndex - 1] || null;
         return (action && buttons.find(b => b.action === action)) || buttons[slotIndex - 1] || null;
       }
       function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
         const btn = actionButtonForPhysicalSlot(slotIndex);
-        if (!btn || btn.allowed === false) return;
+        if (!btn || btn.allowed === false || btn.navigationAction) return; // Only the router executes navigation.
         activeAction = btn.action;
         if (btn.action === 'torch_throw') {
           if (window.AdventuringTools?.beginThrow?.(inputActionId)) torchThrowActionPresses.add(inputActionId);
@@ -29687,7 +29717,7 @@
           || action === 'harvest'
           || action.startsWith('alchemy_flask_') || action.startsWith('jug_')
           || /^(?:plant_|place_|spawn_)/.test(action);
-        const btn = computeActionButtons().find(b => b.allowed !== false
+        const btn = computeActionButtons().find(b => b.allowed !== false && !b.navigationAction
           && b.action !== 'campfire_menu' // This interaction requires held Action 2, never the ordinary Interact tap.
           && !toolSet.has(b.action) && !isItemAction(b.action));
         if (!btn) { performJumpAction(); return; } // Pad A doubles as Jump/Climb when there is nothing to interact with.
@@ -29736,6 +29766,7 @@
         },
       });
       function dispatchWorldInputClaim(actionId, phase = 'press', source = 'gameplay') {
+        if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton());
         const consumed=window.GameplayInputRouter?.route?.(actionId,phase,{source}); // One shared input router arbitrates world claims for keyboard, mouse, touch and controller.
         if(consumed&&actionId==='action1')actionHeldDown=false;
         return consumed===true;
@@ -29767,6 +29798,7 @@
           && computeActionButtons().some(button => button.action === 'potion_select' && button.allowed);
       }
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
+        if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton()); // Reserve before potion/jug selection.
         if (window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
           window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
@@ -29778,6 +29810,7 @@
         }
         if (phase==='press'&&['action1','action2','action3'].includes(actionId)&&window.AdventuringJug?.held?.()
           &&!menuOpen&&!dialogueOpen&&!paused&&!farmEditMode&&!window.__mapEditorGizmoActive&&!window._desktopSelectionArc?.toolMenuOpen?.()&&!window._desktopSelectionArc?.entryMenuOpen?.()){
+          if (actionId === 'action3' && dispatchWorldInputClaim(actionId, phase, source)) return;
           runActionButtonAtSlot(Number(actionId.slice(-1)),actionId);return;
         }
         if (phase === 'press' && (actionId === 'action1' || actionId === 'action2') && window.AdventuringTools?.isHoldingTorch?.()
@@ -30518,7 +30551,7 @@
           const wasHeld = finishDesktopHoldKey('q');
           if (!wasHeld) {
             const btns = computeActionButtons();
-            const second = btns.find((b, i) => i > 0 && b.allowed);
+            const second = btns.find((b, i) => i > 0 && b.allowed && !b.navigationAction);
             if (second) { activeAction = second.action; useActiveAction(); }
           }
           return;
@@ -32827,6 +32860,7 @@
       });
 
       window.DevSpawner?.init({
+        canUseAreaNavigation: areaNavigationAvailable, // Native ruin doors use the same player/modal eligibility gate.
         corpseObjects, despawnCreature, // Random Test Ruin sanctum lich raises its fallen skeletons by replacing their corpses.
         getCurrentArea: () => currentArea,
         setCurrentArea: (v) => { currentArea = v; },

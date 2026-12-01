@@ -263,6 +263,7 @@
 
   function interactableFor(entry) {
     return {
+      navigationDoor: true, // Allows the shared Action 3 provider to identify doors without querying unrelated furniture.
       getButtons() {
         if (!entry.active) return [{ icon: '🚪', label: 'Open Door', action: 'obj_door_toggle', style: 'primary', allowed: true }];
         if (entry.handOpened) return [{ icon: '🚪', label: 'Close Door', action: 'obj_door_toggle', style: 'primary', allowed: true }];

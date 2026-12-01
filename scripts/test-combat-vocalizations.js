@@ -551,7 +551,7 @@ const dodgeContext = vm.createContext({
   player: dodgeActor, DODGE_STAMINA_COST: 18, DODGE_DUR_S: 0.22, DODGE_COOLDOWN_S: 0.5, DODGE_IFRAME_MS: 250,
   beginSomersaultRecovery: () => true, performance: { now: () => 0 }, Math,
 }); // Exact closure dependencies needed by performDodge.
-vm.runInContext(gameSource.slice(gameSource.indexOf('      function performDodge()'), gameSource.indexOf('      // Single dedicated "context action" button')), dodgeContext);
+vm.runInContext(gameSource.slice(gameSource.indexOf('      function performDodge()'), gameSource.indexOf('      // Dodge owns evasion', gameSource.indexOf('      function performDodge()'))), dodgeContext);
 assert.equal(dodgeContext.performDodge(), true);
 assert.equal(ordinaryDodgeCalls, 1);
 assert.equal(dodgeContext.performDodge(), false);

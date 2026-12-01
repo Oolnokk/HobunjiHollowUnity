@@ -112,7 +112,7 @@ assert.deepEqual(disabled.state().selected, [], 'a disabled action must not exec
 
 // Run the real HUD default-selection block and charge updater together. A
 // shallow trench offers Redig first, even while the player explicitly holds Fill.
-const hudStart = game.indexOf('const first = nonClimbBtns.find(');
+const hudStart = game.indexOf('const primaryButtons = nonClimbBtns.filter(');
 const hudEnd = game.indexOf('// The dodge button is climbing', hudStart);
 assert(hudStart >= 0 && hudEnd > hudStart, 'HUD default selection must exist');
 const selectDefault = game.slice(hudStart, hudEnd);
@@ -140,6 +140,7 @@ const makeHudCharge = Function('initialAction', 'buttons', 'depth', 'currentArea
   productionFunction('farmActionPermissionCategory'),
   productionFunction('completeChargeAction'),
   chargeUpdate,
+  "function isAreaNavigationAction(action) { return action === 'obj_door_toggle' || action === 'use_spot'; }",
   "function refresh(nonClimbBtns) {" + selectDefault + "}",
   "function refreshActionBar() { refresh(buttons); }",
   "return { refresh: refreshActionBar, tick: updateChargeAction, release: () => { actionHeldDown = false; }, move: () => { reticle = {col: 3, row: 3}; }, select: action => { activeAction = action; }, stow: () => { heldMode = 'item'; }, switchTool: () => { activeTool = 'hoe'; }, stageCount: FILL_TRENCH_STAGES.length, state: () => ({ activeAction, canceled, active: !!chargeAction, tile: {...tile}, effects: {...effects} }) };",

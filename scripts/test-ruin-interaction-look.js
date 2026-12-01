@@ -78,14 +78,15 @@ assert.equal(focusRows([transit]).map(row=>row.kind).join(','),'transitdoor','op
 // Run the production provider as well as the selector to exercise real range/floor filtering.
 const providerRows=new Function('window','playerWorldPosition','controlWorldPoint','ownerBox','horizontalDistanceToOwner','LADDER_RANGE','nearestOwnerForKind',
   ruin.slice(ruin.indexOf('  const DOOR_INTERACTION_REACH'),ruin.indexOf('  // Only controls of an already attached rope'))+'return providerRows;')(
-  window,()=>player,(_control,owner)=>owner?.box?.min,owner=>owner.box,()=>0,1.7,()=>null);
+  window,()=>player,(control,owner)=>control.point || owner?.box?.min,owner=>owner.box,()=>0,1.7,()=>null);
 let floor=0, pressed=0;
 const control={kind:'sanctumReturn',object:returnDoor.owner,focusTarget:returnDoor.focusTarget,floorY:0,range:2.3,claimAction1:true,label:'Return to the Ruin',onPress:()=>pressed++};
 window.DevRandomRuin={getInteractionControls:()=>[control],getPlayerGroundSupportY:()=>floor};
 player=new Vector3(0,0,1);
 let offered=providerRows(0);
 assert.equal(offered.length,1,'nearby same-floor door is offered');
-assert.equal(offered[0].inputAction,'action1','existing binding stays intact');
+assert.equal(offered[0].inputAction,'action3','manual doors override legacy Action 1 claims');
+assert.equal(offered[0].navigationAction,true);
 assert.equal(offered[0].range,1.5,'shared cap applied to actual provider');
 floor=4;
 assert.equal(providerRows(0).length,0,'explicit floor gate prevents stacked-floor activation');
@@ -102,7 +103,16 @@ handler.onPress();
 assert.equal(pressed,0,'moving ray off the door before dispatch cannot exit');
 ray={origin:new Vector3(0,1,0),direction:new Vector3(0,0,1)};
 handler.onPress();
-assert.equal(pressed,1,'valid original binding activates door once');
+assert.equal(pressed,1,'valid Action 3 claim activates door once');
+const exitControl={kind:'exit',point:{x:0,y:0,z:1},label:'Leave the Ruin',range:1.7,onPress(){}};
+window.DevRandomRuin.getInteractionControls=()=>[exitControl];
+const exitRows=providerRows(0);
+assert.equal(exitRows[0]?.inputAction,'action3','point-only area exit is reserved for Action 3');
+assert.equal(exitRows[0]?.manualDoor,false,'point-only exit does not require a physical slab');
+assert.equal(exitRows[0]?.navigationAction,true);
+player=new Vector3(0,2,1);
+assert.equal(providerRows(0).length,0,'point-only exit cannot activate from a stacked floor');
+player=new Vector3(0,0,1);
 delete window.RangedWeapons;
 assert.equal(kinds(),'ropebrake','missing focus API must fail closed, not fall back to proximity');
 console.log('Ruin manual interaction camera-ray selection: PASS');

@@ -345,6 +345,8 @@
         const owner = control.promptRoot || control.object || (control.point ? null : nearestOwnerForKind(kind)); // Towers can explicitly anchor prompts to the cube/top segment players are looking at.
         const point = controlWorldPoint(control, owner);
         const manualDoor = isManualDoor(kind);
+        const navigationAction = manualDoor || kind === 'exit'; // Point-only ruin exits use Action 3 without inheriting a door slab's geometry checks.
+        if(navigationAction && typeof deps !== 'undefined' && deps?.canUseAreaNavigation?.() === false)continue;
         const focusTarget = control.focusTarget || owner; // Doorway aperture can be independent of animated leaf/decorative owner.
         const range = Math.min(manualDoor ? DOOR_INTERACTION_REACH : Infinity, Math.max(.1, Number(control.range) || LADDER_RANGE));
         const focusBox = manualDoor ? (control.focusBox || ownerBox(focusTarget, true)) : null; // One tight, shared doorway box for reach and ray; no second hierarchy scan.
@@ -368,12 +370,12 @@
           touchIcon:control.touchIcon || '✋',
           owner,
           point, // Local aim volume for controls that specify a position rather than a mesh.
-          focusTarget, focusBox, manualDoor, range, // Used by live ray selection to recheck the actual hit against player reach.
+          focusTarget, focusBox, manualDoor, navigationAction, range, // Used by live ray selection to recheck the actual hit against player reach.
           distance,
           priority:Number(control.priority)||0,
           chestInteraction: kind === 'dungeonchest', // Marks dynamic action IDs for combat gating.
-          inputAction:control.claimAction1===true?'action1':(control.inputAction || null), // claimAction1 is an opt-in contextual override: the shared registry suppresses weapon Action 1 while this visible interaction owns it.
-          nativeInput:control.nativeInput === true,
+          inputAction:navigationAction?'action3':control.claimAction1===true?'action1':(control.inputAction || null), // claimAction1 is an opt-in contextual override: the shared registry suppresses weapon Action 1 while this visible interaction owns it.
+          nativeInput:!navigationAction && control.nativeInput === true,
           onPress:control.onPress,
           onHoldStart:control.onHoldStart,
           onHoldEnd:control.onHoldEnd,
@@ -387,7 +389,6 @@
 
   // Only controls of an already attached rope are not world-object selections.
   const AMBIENT_KINDS = new Set(['roperelease', 'ropebrake']);
-  const PROXIMITY_DOOR_KINDS = new Set(['transitdoor', 'v50nativetransitdoor']); // Legacy name: now only identifies aimed doors for torch-specific input routing.
   const promptAnchor = new THREE.Object3D(); // One plain anchor (no scale/rotation) so the list sits at camera height beside what is aimed at, never at an object's pivot (door pivots sit at the top of the frame).
   promptAnchor.name = 'dev_ruin_interaction_prompt_anchor';
   let focusDebug = null;
@@ -599,12 +600,15 @@
     const slotActions=SLOT_ACTIONS; // Nearby world interactions own the ordinary five physical arch slots just like NPC/furniture context actions; attacks/items return as soon as the interaction leaves range.
     const touchButtonIds=TOUCH_BUTTON_IDS;
     const sorted=rows.sort((a, b) => b.priority - a.priority || a.distance - b.distance || b.seenAt - a.seenAt);
-    const reserved=new Set(sorted.filter(row=>!row.nativeInput&&SLOT_ACTIONS.includes(row.inputAction)).map(row=>row.inputAction)); // Explicitly assigned world controls reserve their physical slot before generic nearby rows are assigned.
+    const door = sorted.find(row=>row.navigationAction); // The aimed manual door or area exit owns Action 3.
+    const offered = door ? sorted.filter(row=>row===door || (!row.navigationAction && row.inputAction!=='action3')) : sorted;
+    const reserved=new Set(offered.filter(row=>!row.nativeInput&&SLOT_ACTIONS.includes(row.inputAction)).map(row=>row.inputAction)); // Explicitly assigned world controls reserve their physical slot before generic nearby rows are assigned.
     const availableSlots=slotActions.filter(action=>!reserved.has(action)); // Prevents two rows from both claiming Action 1 and fighting over the same arch button.
     let slotIndex=0;
     const mapped=[];
-    for(let index=0;index<sorted.length;index++){
-      const entry=sorted[index];
+    for(let index=0;index<offered.length;index++){
+      const entry=offered[index];
+      if(entry.navigationAction){ mapped.push({...entry, action:'dev_ruin_world_door_'+index, touchButtonId:'btnAction3'}); continue; }
       if(entry.inputAction){
         const fixedIndex=SLOT_ACTIONS.indexOf(entry.inputAction); // Explicit semantic inputs own their matching physical touch button unless they are native/pass-through prompts such as Dodge.
         mapped.push({ ...entry, action:`dev_ruin_world_fixed_${entry.inputAction}_${index}`, touchButtonId:entry.nativeInput?null:(fixedIndex>=0?TOUCH_BUTTON_IDS[fixedIndex]:null) });
@@ -631,6 +635,7 @@
     return {
       onPress:()=>{
         if(!inRuin())return;
+        if(row.navigationAction && typeof deps !== 'undefined' && deps?.canUseAreaNavigation?.() === false)return; // Share the normal gameplay modal/character lock checks.
         const current=currentRows().find(entry=>entry.key===row.key && entry.inputAction===row.inputAction);
         if(!current)return; // Camera/position may have changed since the last 80 ms HUD refresh.
         if(typeof current.onHoldStart==='function'){
@@ -649,12 +654,12 @@
   function syncInputClaims(rows) {
     const registry=window.WorldActionInputClaims;
     if(!registry)return;
-    const torchHeld = window.AdventuringTools?.isHoldingTorch?.() === true; // Preserve Torch Swing on Action 1; doors remain available through Interact or the touch arch.
-    const claims=rows.filter(row=>!row.nativeInput&&row.inputAction && !(torchHeld && PROXIMITY_DOOR_KINDS.has(row.kind))).map(row=>({
+    const torchHeld=window.AdventuringTools?.isHoldingTorch?.()===true; // Keep claim ownership consistent with the visible torch arch.
+    const claims=rows.filter(row=>!row.nativeInput&&row.inputAction&&(!torchHeld||(row.inputAction!=='action1'&&row.inputAction!=='action2'))).map(row=>({
       actionId:row.inputAction,
       chestInteraction:row.chestInteraction === true,
       label:row.label,
-      priority:1000+(Number(row.priority)||0), // World interactions intentionally outrank ordinary gameplay for an explicitly claimed input while remaining below menus/selectors in game.js.
+      priority:(row.navigationAction?10000:1000)+(Number(row.priority)||0), // World interactions intentionally outrank ordinary gameplay for an explicitly claimed input while remaining below menus/selectors in game.js.
       showInArch:typeof row.onHoldStart==='function' && typeof row.onPress!=='function', // Hold-only rope adjustment needs the shared pointerdown/up arch, never the tap-only invokeAction fallback.
       hudIcon:row.touchIcon||'✋', // The routed touch arch retains the same pictogram as the floating world prompt.
       ...liveClaimHandlers(row),
@@ -686,22 +691,16 @@
       promptRoot:promptAnchor, // Game.js's own popup pass anchors to the same camera-level point.
       inputAction:row.inputAction, // Normal refreshActionBar uses this exact semantic slot for popup glyph/color and physical arch placement.
       nativeInput:row.nativeInput===true, // Native Dodge rows stay in the floating list but are excluded from the five arch buttons.
+      navigationAction:row.navigationAction===true,
     }));
   }
 
   function syncWorldPopup(rows) {
     const popup=window.WorldPopupText;
     if(!popup?.syncInteractionPrompts)return;
-    const torchHeld = window.AdventuringTools?.isHoldingTorch?.() === true; // Match the door hint to its real input without stealing Torch Swing/Throw.
-    const device=currentDevice(); // Used by the torch-door's physical arch-slot fallback when the Interact button is Jump or absent.
-    let torchDoorIndex=0; // Mirrors adventuringToolActionButtons' appended door order after Torch Swing and Throw.
-    const torchDoorSlots=['action3','itemAction1','itemAction2']; // Appended door rows occupy these arch slots, in order, on touch and controller.
-    const buttons=actionButtonsFromRows(rows).flatMap((button, index) => {
-      if (!torchHeld) return [button];
-      if (!PROXIMITY_DOOR_KINDS.has(rows[index]?.kind)) return button.inputAction === 'action1' || button.inputAction === 'action2' ? [] : [button]; // Do not advertise reserved controls that cannot execute.
-      const archAction=torchDoorSlots[torchDoorIndex++]||''; // No fourth actionable door slot exists in the current five-button arch.
-      return [{ ...button, inputAction: device === 'controller' || device === 'touch' ? archAction : 'interact' }]; // Keyboard keeps E, while touch/controller use the visible third arch slot.
-    });
+    const torchHeld = window.AdventuringTools?.isHoldingTorch?.() === true;
+    const device=currentDevice();
+    const buttons=actionButtonsFromRows(rows).filter(button => !torchHeld || (button.inputAction !== 'action1' && button.inputAction !== 'action2'));
     const root=promptAnchor.parent?promptAnchor:(rows[0]?.owner||lastAnchor||ruinRoot()||null);
     const promptInputs=window.ActionPromptUI.resolveWorldPromptInputs(buttons,null,device); // Shared remap, Jump priority, and arch-color hints for native rows.
     popup.syncInteractionPrompts({
@@ -784,30 +783,20 @@
     getDoorActionButtons() {
       if (!inRuin()) return [];
       const rows = performance.now() - lastRowsAt < 80 ? lastRows : refreshRows(false); // Reuse the interaction provider's already validated distance/facing checks.
-      return actionButtonsFromRows(rows.filter(row => PROXIMITY_DOOR_KINDS.has(row.kind))).map(button => ({
-        ...button, inputAction: 'interact', style: 'secondary',
-      })); // Door is an extra explicit Interact action; never displace Torch Swing/Throw.
+      return actionButtonsFromRows(rows.filter(row => row.navigationAction));
     },
     invokeFocusedControl(kind, owner) {
       if (!inRuin() || !owner) return false;
       const row = currentRows().find(entry => entry.kind === kind && entry.owner === owner);
-      if (typeof row?.onPress !== 'function') return false;
+      if (row?.navigationAction || typeof row?.onPress !== 'function') return false;
       row.onPress();
       return true; // Aimed contextual Interact consumes the key even if the block cannot move.
     },
-    invokeDoorAction(action) {
-      if (!inRuin()) return false;
-      const offered = lastRows.find(entry => entry.action === action && PROXIMITY_DOOR_KINDS.has(entry.kind));
-      if (!offered || typeof offered.onPress !== 'function') return false;
-      const current = refreshRows(false).find(entry => entry.action === action && entry.key === offered.key && PROXIMITY_DOOR_KINDS.has(entry.kind));
-      if (!current || typeof current.onPress !== 'function') return false;
-      current.onPress();
-      return true;
-    },
+    invokeDoorAction() { return false; }, // Legacy direct door input is intentionally disabled; use the router.
     invokeAction(action) {
       if (!inRuin() || !String(action || '').startsWith('dev_ruin_world_')) return false;
       const offered = lastRows.find(row => row.action === action); // Cached visible owner of the tapped action-arch button.
-      if (!offered || typeof offered.onPress !== 'function') return false;
+      if (!offered || offered.navigationAction || typeof offered.onPress !== 'function') return false;
       const current = refreshRows(false).find(row => row.action === action && row.key === offered.key); // Reject vanished or reassigned inputs without firing another nearby control.
       if (!current || typeof current.onPress !== 'function') return false;
       current.onPress();

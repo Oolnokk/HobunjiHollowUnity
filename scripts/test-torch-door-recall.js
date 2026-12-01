@@ -106,146 +106,135 @@ assert.equal(vm.runInContext('manualHeldItem', gameContext), null, 'drawing a to
 assert.equal(vm.runInContext('manualHeldClothingVisual', gameContext), null, 'the tool switch also clears its visual hand slot');
 assert.match(arch, /if \(deps\.WHEEL_SLOTS\.includes\(slot\.data\)\) deps\.setLastHeldFarmTool\(slot\.data\)/, 'wheel-selected weapons cannot clobber selected tools');
 
-const doorFunction = sourceBetween(game, '      function adventuringToolActionButtons() {', '\n      function computeActionButtonsImpl(context = null)'); // The canonical action-provider function, including its reticle context.
-const wood = { getButtons: () => [
-  { action: 'obj_door_toggle', label: 'Open Door', allowed: true },
-  { action: 'obj_process_furnace', label: 'Cook', allowed: true },
-] }; // A real door action next to an unrelated furniture action.
-const doorContext = vm.createContext({
-  window: {
-    GridTileAccessors: { getActiveGrid: () => [[{}]] },
-    HudUpdate: { contextualActionLabel: action => action },
-    FurnitureTableSystem: { objectAt: () => wood },
-    DevRandomRuinInteractions: { getDoorActionButtons: () => [{ action: 'dev_ruin_world_0', label: 'Open Ruin Door', inputAction: 'interact' }] },
-  },
-  currentArea: 'farm', toolActions, getReticleTile: () => ({ col: 0, row: 0 }),
-  actionLabels: { torch_swing: ['🔥'], torch_throw: ['🔥'] },
-  attackActionIconHTML: (tool, action) => action,
-  canUseAction: () => true,
-  getInteriorInteractableAt: () => wood,
-  _isBuildingArea: id => id === 'map_i_dev_random_ruin' || id === 'building' || id === 'map_i_den_test',
-  _isCavernBuildingArea: id => id === 'map_i_den_test', // Exercise the new cavern-only routing, not outdoor standing fallback.
-  _buildingInteractables: new Map(),
-}); // One actual action provider tested across outdoor, farmhouse and V50 settings.
-const doorButtons = vm.runInContext(doorFunction + '\nadventuringToolActionButtons', doorContext);
-const farmActions = doorButtons();
-assert.deepEqual(Array.from(farmActions, x => x.action), ['torch_swing', 'torch_throw', 'obj_door_toggle']);
-assert.equal(farmActions[2].inputAction, 'interact', 'wooden door has separate Interact instead of replacing Torch Swing');
-assert.equal(farmActions[2].worldInteraction, true);
-doorContext.currentArea = 'interior';
-assert.equal(doorButtons()[2].action, 'obj_door_toggle', 'house doors stay usable with a torch');
-doorContext.currentArea = 'map_i_dev_random_ruin';
-assert.deepEqual(Array.from(doorButtons(), x => x.action), ['torch_swing', 'torch_throw', 'dev_ruin_world_0'], 'native ruin door is an additional context action');
-doorContext.window.DevRandomRuinInteractions.getDoorActionButtons = () => [];
-assert.deepEqual(Array.from(doorButtons(), x => x.action), ['torch_swing', 'torch_throw'], 'unrelated world prompts cannot suppress Swing/Throw');
-const entrance = { type:'ruin_door', promptRoot:{}, getButtons:()=>[{action:'obj_ruin_site_door',label:'Enter the ruin',allowed:true}] }; // The production ruin object contract, approached without aiming at the blocked seal.
-doorContext.currentArea = 'zone-test';
-doorContext.player = {x:96,y:64};
-doorContext.TILE = 32;
-doorContext.window.FurnitureTableSystem.objectAt = () => null;
-doorContext.window.RuinSites = {objectAt: (area,col,row) => area === 'zone-test' && col === 3 && row === 2 ? entrance : null};
-const entranceButtons = doorButtons();
-assert.deepEqual(Array.from(entranceButtons, x=>x.action), ['torch_swing','torch_throw','obj_ruin_site_door']);
-assert.equal(entranceButtons[2].inputAction,'interact');
-assert.equal(entranceButtons[2].promptRoot,entrance.promptRoot);
-doorContext.player.x = 160;
-assert.equal(doorButtons().length,2,'walking away removes the entrance prompt');
-doorContext.currentArea='map_i_den_test';
-let aimedCaveDoor=entrance; // Simulates the live cave provider deciding whether the aim ray hits the entrance.
-doorContext.window.CaveSiteSystem={ruinDoorAt:(area,reticle)=>{
-  assert.equal(area,'map_i_den_test');
-  assert.equal(reticle.col,0);
-  return aimedCaveDoor;
-}};
-const caveButtons=doorButtons();
-assert.deepEqual(Array.from(caveButtons,x=>x.action),['torch_swing','torch_throw','obj_ruin_site_door']);
-assert.equal(caveButtons[2].inputAction,'interact');
-assert.equal(caveButtons[2].promptRoot,entrance.promptRoot);
-doorContext.window.AdventuringJug={held:()=>true,buttons:()=>[{action:'jug_primary'}]};
-const jugButtons=doorButtons();
-assert.equal(jugButtons[1].action,'obj_ruin_site_door');
-assert.equal(jugButtons[1].inputAction,'itemAction1');
-assert.equal(jugButtons[1].promptRoot,entrance.promptRoot);
-delete doorContext.window.AdventuringJug;
-aimedCaveDoor=null;
-assert.equal(doorButtons().length,2,'looking away removes the cave entrance prompt while holding a torch');
+// Run the real shared navigation provider alongside the existing torch and jug
+// action provider. Keep the old recall checks above; no duplicated door dispatch.
+const navigationSource = sourceBetween(game, '      function isAreaNavigationAction(action) {', '      function eligibleWorldButtons(buttons) {');
+const torchSource = sourceBetween(game, '      function adventuringToolActionButtons() {', '      function campfireActionButtons(');
+const siteSource = sourceBetween(game, '      function ruinEntranceAt(', '      function computeActionButtonsImpl(');
+let opens=0, saves=0, exits=0, travels=0, notices=0;
+const wood = {
+  navigationDoor: true,
+  getButtons: () => [{action:'obj_door_toggle', label:'Open Door', icon:'🚪', allowed:true}],
+  onAction(action){assert.equal(action,'obj_door_toggle');opens++;return {ok:true,message:'Opened the door.'};},
+};
+const entrance = {type:'ruin_door', promptRoot:{}, getButtons:()=>[{action:'obj_ruin_site_door',label:'Enter the ruin',allowed:true}],
+  onAction(action){assert.equal(action,'obj_ruin_site_door');opens++;return {ok:true};}};
+const doorWindow = {
+  addEventListener(){}, GridTileAccessors:{getActiveGrid:()=>[[{}]]},
+  HudUpdate:{contextualActionLabel:action=>action},
+  FurnitureTableSystem:{objectAt:()=>wood},
+  AdventuringTools:{isHoldingTorch:()=>true},
+  DevRandomRuinInteractions:{getDoorActionButtons:()=>[]},
+};
+const dc = vm.createContext({
+  window:doorWindow, console, performance:{now:()=>0},
+  currentArea:'farm', player:{x:16,y:16}, TILE:32,
+  menuOpen:false, dialogueOpen:false, paused:false, farmEditMode:false, sceneTransDir:0, sitInteraction:null,
+  PLAYER_ACTION_LOCK_ID:'player', _pendingSpotTransition:null, _spotLastArea:'farm',
+  _travelAreaOf:area=>area, canUseRoofSpot:()=>true, areaNavigationClaimKey:'',
+  _interiorExitTiles:new Set(), _farmhouseDoorInteractables:new Map([['0,0',wood]]),
+  _buildingInteractables:new Map([['building,0,0',wood]]),
+  getReticleTile:()=>({col:0,row:0}), _isBuildingArea:id=>['building','map_i_den_test','map_i_dev_random_ruin'].includes(id),
+  _isCavernBuildingArea:id=>id==='map_i_den_test', furniturePlacementModeArmed:()=>false,
+  toolActions, actionLabels:{torch_swing:['🔥'],torch_throw:['🔥']}, attackActionIconHTML:(_tool,action)=>action, canUseAction:()=>true,
+  showToast(){notices++;}, saveMemberWorldData(){saves++;}, refreshActionBar(){},
+  exitInterior(){exits++;}, startSceneTransition(fn){fn();}, performTravel(){travels++;},
+});
+vm.runInContext(read('docs/js/world-action-input-claims.js'),dc);
+vm.runInContext(read('docs/js/action-prompt-ui.js'),dc);
+vm.runInContext(navigationSource+'\n'+torchSource+'\n'+siteSource+'\nfunction computeActionButtonsImpl(){return adventuringToolActionButtons();}',dc);
+const buttons=()=>vm.runInContext('computeActionButtons()',dc);
+const route=doorWindow.GameplayInputRouter.route;
+const claim=()=>vm.runInContext('syncAreaNavigationClaim(areaNavigationButton())',dc);
+const press=(id,source='keyboard:test')=>{const result=route(id,'press',{source});route(id,'release',{source});return result;};
+const names=rows=>Array.from(rows,row=>row.action);
+function assertDoor(rows, action){
+  assert.deepEqual(names(rows),['torch_swing','torch_throw',action]);
+  assert.equal(rows[2].inputAction,'action3');
+  assert.equal(rows[2].navigationAction,true);
+  assert.equal(doorWindow.ActionPromptUI.createActionArchLayout(rows,'tool',false).slots[2],rows[2]);
+}
+assertDoor(buttons(),'obj_door_toggle');
+claim();
+assert.equal(press('action1'),false);
+assert.equal(press('dodge'),false);
+assert.equal(press('interact'),false);
+assert.equal(opens,0);
+assert.equal(press('action3'),true);assert.equal(opens,1);assert.equal(saves,1);assert.equal(notices,1);
+dc.currentArea='interior';assertDoor(buttons(),'obj_door_toggle');
+claim();assert.equal(press('action3','touch-arch:1'),true);assert.equal(opens,2);
+dc.currentArea='building';assertDoor(buttons(),'obj_door_toggle');
+claim();dc.menuOpen=true;assert.equal(press('action3'),true);assert.equal(opens,2,'stale press cannot open a door under a modal');dc.menuOpen=false;
+dc.currentArea='zone-test';doorWindow.FurnitureTableSystem.objectAt=()=>null;
+dc.player.x=96;dc.player.y=64;
+doorWindow.RuinSites={objectAt:(area,col,row)=>area==='zone-test'&&col===3&&row===2?entrance:null};
+assertDoor(buttons(),'obj_ruin_site_door');assert.equal(buttons()[2].promptRoot,entrance.promptRoot);
+claim();assert.equal(press('action3','controller:2'),true);assert.equal(opens,3);
+dc.player.x=160;claim();assert.equal(buttons().length,2);assert.equal(press('action3'),false,'walk away removes the entrance claim');
+let burrowEntries=0;
+const burrow={type:'ruin_hole',getButtons:()=>[{action:'obj_ruin_hole',label:'Climb down into the ruin',allowed:true}],onAction(action){assert.equal(action,'obj_ruin_hole');burrowEntries++;return {ok:true};}};
+doorWindow.RuinSites={objectAt:(area,col,row)=>area==='zone-test'&&col===5&&row===2?burrow:null};
+assertDoor(buttons(),'obj_ruin_hole');claim();
+assert.equal(press('action1'),false);assert.equal(press('interact'),false);assert.equal(burrowEntries,0);
+assert.equal(press('action3'),true);assert.equal(burrowEntries,1,'dug-up burrow uses Action 3');
+assert.equal(vm.runInContext("isAreaNavigationAction('obj_ruin_hole')",dc),true,'generic Action 1 dispatcher rejects burrow entry');
+dc.currentArea='map_i_den_test';
+let caveDoor=entrance;
+doorWindow.CaveSiteSystem={ruinDoorAt:()=>caveDoor};
+assertDoor(buttons(),'obj_ruin_site_door');
+doorWindow.AdventuringJug={held:()=>true,buttons:()=>[{action:'jug_primary'},{action:'jug_secondary'},{action:'jug_third'}]};
+const jug=buttons();assert.equal(jug.at(-1).inputAction,'action3');
+const jugSlots=doorWindow.ActionPromptUI.createActionArchLayout(jug,'tool',false).slots;
+assert.equal(jugSlots[0].action,'jug_primary');assert.equal(jugSlots[1].action,'jug_secondary');assert.equal(jugSlots[2].action,'obj_ruin_site_door');
+delete doorWindow.AdventuringJug;
+caveDoor=null;claim();assert.equal(buttons().length,2);
+dc.currentArea='farm';dc.player.x=16;dc.player.y=16;
+dc._pendingSpotTransition={col:0,row:0,target:'interior'};dc._spotLastArea='farm';claim();
+assert.equal(press('action1'),false);assert.equal(press('dodge'),false);assert.equal(travels,0);
+assert.equal(press('action3'),true);assert.equal(travels,1);
+dc.currentArea='building';dc._buildingInteractables.clear();claim();
+assert.equal(press('action3'),false,'a pending spot from another area cannot be reused');
+dc.currentArea='interior';dc._pendingSpotTransition=null;dc._interiorExitTiles.add('0,0');claim();
+assert.equal(press('action3'),true);assert.equal(exits,1);
 
-const methods = sourceBetween(ruin, '    getDoorActionButtons() {', '    invoke(index = 0) {'); // Tests native-door filtering and exact onPress ownership.
-let opens = 0;
-const nativeRows = [
-  { kind: 'transitdoor', action: 'dev_ruin_world_0', onPress: () => { opens++; }, label: 'Open' },
-  { kind: 'interactive', action: 'dev_ruin_world_1', onPress: () => { throw Error('Unrelated mechanism fired'); } },
-  { kind: 'v50nativetransitdoor', action: 'dev_ruin_world_2', onPress: () => { opens++; } },
-]; // Native door and unrelated control rows from one cached discovery snapshot.
-let liveNativeRows = nativeRows;
-const nativeContext = vm.createContext({
-  inRuin: () => true, performance: { now: () => 100 }, lastRowsAt: 100,
-  lastRows: nativeRows,
-  refreshRows: () => liveNativeRows,
-  PROXIMITY_DOOR_KINDS: new Set(['transitdoor', 'v50nativetransitdoor']),
-  actionButtonsFromRows: rows => rows.map(row => ({ action: row.action, label: row.label, inputAction: 'action1' })),
-}); // The real provider methods run against a controlled list of existing interaction rows.
-const native = vm.runInContext('({' + methods + '})', nativeContext);
-assert.deepEqual(Array.from(native.getDoorActionButtons(), x => x.action), ['dev_ruin_world_0', 'dev_ruin_world_2']);
-assert(native.getDoorActionButtons().every(x => x.inputAction === 'interact' && x.style === 'secondary'));
-assert.equal(native.invokeDoorAction('dev_ruin_world_1'), false, 'torch interaction cannot fire an unrelated mechanism');
-liveNativeRows = [];
-assert.equal(native.invokeDoorAction('dev_ruin_world_2'), false, 'turning away after a door prompt appears rejects the stale torch action');
-liveNativeRows = nativeRows;
-assert.equal(native.invokeDoorAction('dev_ruin_world_2'), true);
-assert.equal(opens, 1);
-
-const floatingPopup = sourceBetween(ruin, '  function syncWorldPopup(rows) {', '  function refreshRows('); // The actual world popup must advertise Interact when Torch Swing owns Action 1.
-let heldTorchForPopup = true, lastPopup = null; // Toggles the door glyph without changing its saved/owned action.
-const popupDesktopBindings = { desktop: { interact: 'KeyE', action1: 'KeyQ' } }; // Real shared resolver's live input table for the isolated native-door scenario.
-const floatingContext = vm.createContext({
-  window: {
-    AdventuringTools: { isHoldingTorch: () => heldTorchForPopup },
-    WorldPopupText: { syncInteractionPrompts(value) { lastPopup = value; } },
-    InputBindings: {
-      getCurrentBindings: () => popupDesktopBindings,
-      buttonLabel: code => code === 'KeyE' ? 'E' : code === 'KeyQ' ? 'Q' : code,
-    },
-  },
-  document: { getElementById: id => id === 'dialogueChoiceSelectionStyle' ? {} : null },
-  actionButtonsFromRows: rows => rows.map(row => ({ action: row.action, inputAction: 'action1', worldInteraction: true })),
-  PROXIMITY_DOOR_KINDS: new Set(['transitdoor', 'v50nativetransitdoor']),
-  promptAnchor: { parent: true }, lastAnchor: null, ruinRoot: () => null,
-  currentDevice: () => 'keyboard',
-  inRuin: () => true, activeScene: () => ({}),
-}); // Run the actual extracted ActionPromptUI alongside the native ruin popup, not a hand-written glyph stub.
-vm.runInContext(read('docs/js/action-prompt-ui.js'), floatingContext);
-floatingContext.window.ActionPromptUI.init({ getLastInputDevice: () => 'desktop', inputBindings: popupDesktopBindings });
-const syncDoorPopup = vm.runInContext(floatingPopup + '\nsyncWorldPopup', floatingContext);
-syncDoorPopup(nativeRows);
-assert.equal(lastPopup.promptInputs[0].actionId, 'interact', 'torch-held ruin door advertises Interact, not its now-suppressed Action 1');
-assert.equal(lastPopup.promptInputs[0].label, 'E', 'native door popup resolves the live keyboard Interact glyph through ActionPromptUI');
-assert.equal(lastPopup.promptInputs.length, 2, 'the unavailable non-door Action 1 prompt is not advertised while the torch is held');
-assert.equal(lastPopup.promptInputs[1].actionId, 'interact');
-heldTorchForPopup = false;
-syncDoorPopup(nativeRows);
-assert.equal(lastPopup.promptInputs[0].actionId, 'action1', 'ordinary door action binding is retained without torch');
-
-const doorDispatch = sourceBetween(game, "        if (activeAction === 'obj_ruin_site_door' || activeAction === 'obj_door_toggle') {", "        if (activeTool === 'shovel') {"); // Immediate door actions must bypass the shared torch swing clock.
-let worldSaves = 0, notifications = 0, refreshes = 0;
-const dispatchContext = vm.createContext({
-  activeAction: 'obj_door_toggle', activeTool: 'adventuring',
-  resolveObjActionTarget: () => ({ onAction: () => { opens++; return { ok: true, message: 'Opened the door.' }; } }),
-  showToast() { notifications++; }, saveMemberWorldData() { worldSaves++; },
-  refreshActionBar() { refreshes++; }, window: {
-    DevRandomRuinInteractions: { invokeDoorAction: id => id === 'dev_ruin_world_2' && (++opens > 0) },
-  },
-}); // Counts real world-action dispatch calls without executing unrelated movement/gameplay.
-const fireDoor = vm.runInContext('(function () { ' + doorDispatch + ' })', dispatchContext);
-fireDoor();
-assert.equal(opens, 2);
-assert.equal(worldSaves, 1);
-assert.equal(notifications, 1);
-dispatchContext.activeAction = 'dev_ruin_world_2';
-fireDoor();
-assert.equal(opens, 3);
-assert.equal(refreshes, 2);
-assert.match(game, /act\.startsWith\('dev_ruin_world_'\)/, 'touch door buttons bypass torch swing cooldown');
-assert.match(ruin, /torchHeld && PROXIMITY_DOOR_KINDS\.has\(row\.kind\)/, 'native door claim cannot steal Torch Swing on Action 1');
-assert.match(game, /window\.AdventuringTools\?\.stow\?\.\(\)/, 'holster/weapon/item paths retain torch stow callback');
-console.log('torch recall and door use: tool, weapon/item, wooden door, native transit door, touch, world-action dispatch PASS');
+// Native ruin navigation uses the same semantic claim. Test the production
+// dispatcher, stale-target rejection, and popup glyph, with actual router code.
+const nativeRows=[{kind:'transitdoor',navigationAction:true,manualDoor:true,inputAction:'action3',action:'dev_ruin_world_door_0',key:'door',label:'Open Ruin Door',onPress(){opens++;}},
+  {kind:'interactive',inputAction:'action1',action:'dev_ruin_world_1',key:'mechanism',label:'Mechanism',onPress(){throw Error('wrong mechanism');}}];
+let liveNativeRows=nativeRows, lastPopup=null, torchHeld=true, available=true;
+const nativeWindow={addEventListener(){}, AdventuringTools:{isHoldingTorch:()=>torchHeld},
+  WorldPopupText:{syncInteractionPrompts(value){lastPopup=value;}},
+  InputBindings:{getCurrentBindings:()=>({desktop:{action3:'KeyF'}}),buttonLabel:code=>code==='KeyF'?'F':code}};
+const nc=vm.createContext({window:nativeWindow,document:{getElementById:()=>({}),addEventListener(){}},console,inRuin:()=>true,currentRows:()=>liveNativeRows,refreshRows:()=>liveNativeRows,
+  performance:{now:()=>100},lastRowsAt:100,lastRows:nativeRows,
+  deps:{canUseAreaNavigation:()=>available},INPUT_CLAIM_OWNER:'dev-random-ruin',
+  promptAnchor:{parent:true},lastAnchor:null,ruinRoot:()=>null,currentDevice:()=> 'desktop',activeScene:()=>({})});
+vm.runInContext(read('docs/js/world-action-input-claims.js'),nc);
+vm.runInContext(read('docs/js/action-prompt-ui.js'),nc);
+nativeWindow.ActionPromptUI.init({getLastInputDevice:()=> 'desktop',inputBindings:{desktop:{action3:'KeyF'}}});
+const claimSource=sourceBetween(ruin,'  function liveClaimHandlers(row) {','  // Distance is deliberately left out:');
+const popupSource=sourceBetween(ruin,'  function actionButtonsFromRows(rows) {','  function refreshRows(');
+vm.runInContext(claimSource+'\n'+popupSource,nc);
+const native=vm.runInContext('({'+sourceBetween(ruin,'    getDoorActionButtons() {','    invoke(index = 0) {')+'})',nc);
+assert.deepEqual(names(native.getDoorActionButtons()),['dev_ruin_world_door_0']);
+assert.equal(native.getDoorActionButtons()[0].inputAction,'action3');
+assert.equal(native.invokeDoorAction('dev_ruin_world_door_0'),false);
+assert.equal(native.invokeAction('dev_ruin_world_door_0'),false);
+vm.runInContext('syncInputClaims(lastRows)',nc);
+const nativeRoute=nativeWindow.GameplayInputRouter.route;
+const nativePress=()=>{const result=nativeRoute('action3','press',{source:'controller:2'});nativeRoute('action3','release',{source:'controller:2'});return result;};
+const beforeNative=opens;
+assert.equal(nativeRoute('action1','press',{source:'touch:1'}),false,'held torch reserves Action 1');
+assert.equal(nativeRoute('interact','press',{source:'keyboard:E'}),false);
+assert.equal(nativePress(),true);assert.equal(opens,beforeNative+1);
+liveNativeRows=[];assert.equal(nativePress(),true);assert.equal(opens,beforeNative+1,'turning away rejects stale door press');
+liveNativeRows=nativeRows;available=false;nativePress();assert.equal(opens,beforeNative+1,'modal or character lock rejects stale native claim');
+available=true;
+vm.runInContext('syncWorldPopup(lastRows)',nc);
+assert.equal(lastPopup.promptInputs.length,1);assert.equal(lastPopup.promptInputs[0].actionId,'action3');
+assert.equal(lastPopup.promptInputs[0].label,'F');
+torchHeld=false;vm.runInContext('syncWorldPopup(lastRows);syncInputClaims(lastRows)',nc);
+assert.equal(lastPopup.promptInputs[0].actionId,'action3','stowing torch does not change door binding');
+assert.equal(nativeWindow.GameplayInputRouter.claimFor('action1')?.label,'Mechanism','stowing torch restores ordinary contextual Action 1');
+assert.match(game,/window\.AdventuringTools\?\.stow\?\.\(\)/,'holster paths retain torch stow callback');
+console.log('torch recall and exclusive Action 3 door routing: PASS');

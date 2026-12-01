@@ -59,7 +59,7 @@ const ids=(buttons,mode='tool')=>win.ActionPromptUI.resolveWorldPromptInputs(
   buttons,win.ActionPromptUI.createActionArchLayout(buttons,mode,false),device).map(x=>x.actionId); // Actual shared production layout and input resolver.
 const climb={action:'climb_branch'},first={action:'obj_first'},item={action:'consume_held_item'}; // Prompts that occupy different physical slots.
 const rubble={action:'shattercask_collect',inputAction:'interact'}; // Interact is Jump on pad inside the ruin.
-const torchSwing={action:'torch_swing'},torchThrow={action:'torch_throw'},door={action:'dev_ruin_world_0',inputAction:'interact'}; // Torch reserves first two arch slots.
+const torchSwing={action:'torch_swing'},torchThrow={action:'torch_throw'},door={action:'dev_ruin_world_door_0',inputAction:'action3',navigationAction:true}; // Torch reserves first two arch slots.
 device='controller';
 assert.deepEqual(ids([climb,first]),['jump','action1'],'popup-only Jump does not shift Action 1');
 assert.deepEqual(ids([first,item]),['action1','itemAction1'],'item and tool slots stay separate');
@@ -107,18 +107,18 @@ assert.equal(win.ActionPromptUI.worldPromptLabel('interact','touch'),'','no stan
 assert.equal(win.ActionPromptUI.worldPromptLabel('interact','controller'),'','ruin controller A cannot be Interact while Jump owns it');
 let result=null; // Captures real bridge output without rendering a scene.
 const deps={window:{...win,AdventuringTools:{isHoldingTorch:()=>torch},WorldPopupText:{syncInteractionPrompts:o=>{result=o;}}},
-  actionButtonsFromRows:rows=>rows.map(r=>({action:r.action,inputAction:r.inputAction||'action1',worldInteraction:true})),
+  actionButtonsFromRows:rows=>rows.map(r=>({action:r.action,inputAction:r.inputAction||'action1',navigationAction:r.navigationAction===true,worldInteraction:true})),
   PROXIMITY_DOOR_KINDS:new Set(['transitdoor']),promptAnchor:{parent:true},lastAnchor:null,
   ruinRoot:()=>null,currentDevice:()=>device,inRuin:()=>true,activeScene:()=>null}; // Minimal scene-independent test inputs.
 const syncRuin=new Function(...Object.keys(deps),
   between(ruin,'  function syncWorldPopup(rows) {','  function refreshRows(')+'return syncWorldPopup;')(...Object.values(deps));
-const row={kind:'transitdoor',action:'dev_ruin_world_0'},other={kind:'mechanism',action:'dev_ruin_world_1'}; // Door and unrelated action controls.
+const row={kind:'transitdoor',action:'dev_ruin_world_door_0',inputAction:'action3',navigationAction:true},other={kind:'mechanism',action:'dev_ruin_world_1'}; // Door and unrelated action controls.
 const nativeIds=rows=>{syncRuin(rows);return result.promptInputs.map(p=>p.actionId);}; // Real bridge hints.
 device='controller';assert.deepEqual(nativeIds([row]),['action3'],'native controller torch door shows X');
 assert.deepEqual(nativeIds([other,row]),['action3'],'unrelated ruin Action 1 prompt is suppressed while holding torch');
 device='touch';assert.deepEqual(nativeIds([row]),['action3'],'native touch torch door shows third action');
-device='keyboard';assert.deepEqual(nativeIds([row]),['interact'],'keyboard door keeps E');
-torch=false;assert.deepEqual(nativeIds([row]),['action1'],'normal door keeps Action 1');
+device='keyboard';assert.deepEqual(nativeIds([row]),['action3'],'keyboard door uses Action 3 instead of Interact');
+torch=false;assert.deepEqual(nativeIds([row]),['action3'],'normal door also uses Action 3');
 
 const html=read('docs/index.html'),bootstrap=read('docs/js/dev-random-ruin-bootstrap.js'); // Both script loaders must invalidate stale cached builds.
 const hasVersionTag=(source,file)=>{ // Token value is intentionally not pinned: the cache-bust checker verifies it changed with the module.

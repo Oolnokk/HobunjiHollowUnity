@@ -98,3 +98,13 @@ Pixel Probe includes the same summary.
 repeat/release, priority, simultaneous physical sources, withdrawn prompts,
 contextual Action 1/2 versus Action 3, combat hold
 latching and the actual combat tap/hold input machine.
+
+## Area transitions and manual doors
+
+Ordinary area entry/exit, farmhouse thresholds, authored interior doors and
+manual ruin doors exclusively use semantic Action 3. The game and ruin
+provider advertise their validated targets through the canonical router;
+the shared arch fixes navigation in physical slot 3. Generic Interact,
+Dodge, Action 1 and walking over a threshold cannot execute navigation.
+Scripted cutscenes, fast travel, respawns and NPC movement are unchanged.
+The router snapshot exposes the owner and input for mobile diagnostics.
