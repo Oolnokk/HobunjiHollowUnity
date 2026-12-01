@@ -11315,6 +11315,7 @@
       let _spotResolveDirty = true; // Declared with the latch: travel/enter code rewrites the latch and must force the next spot resolution.
       let _transitionLatch     = null; // 'area:c,r' — player must leave this tile before spots re-arm
       let _pendingSpotTransition = null; // spot the player is currently standing on; awaits input to fire
+      let areaNavigationClaimKey = ''; // Cache the Action 3 claim signature across HUD updates.
       // ── Town zone ──────────────────────────────────────────────────
       let _townZone          = null;   // parsed hobunji_town_v1 layout
       let townGrid           = [];     // 2-D tile array for the town map
@@ -12539,7 +12540,7 @@
         }
         _spotResolveDirty = false; _spotLastArea = area; _spotLastCol = pc; _spotLastRow = pr; _spotResolvedAt = nowMs;
         const key = area + ':' + pc + ',' + pr;
-        if (key === _transitionLatch) { _pendingSpotTransition = null; _spotReachedBar = false; return; }
+        if (key === _transitionLatch) { _pendingSpotTransition = null; _spotReachedBar = false; if (areaNavigationClaimKey) refreshActionBar(); return; }
         _transitionLatch = null;
         let pool;
         if (_isBuildingArea(area)) pool = _buildingScenes.get(area)?.transitions || [];
@@ -28044,6 +28045,9 @@
       function areaNavigationAvailable() {
         return !menuOpen && !dialogueOpen && !paused && !farmEditMode && sceneTransDir === 0
           && !sitInteraction && !player.prone && !player.climbing && !player.dodging
+          && !window.Combat?.isStaggered?.(player)
+          && !window.Combat?.attach?.attachersOf?.(player)?.some(attacker => attacker._attachment?.id === 'maskbound-headtaker')
+          && !window._desktopSelectionArc?.toolMenuOpen?.() && !window._desktopSelectionArc?.entryMenuOpen?.()
           && !window.PlayerDowned?.isDowned?.() && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')
           && !window.Fishing?.state?.active && !window.MusicMinigame?.state?.active
           && !window.FarmworkUI?.isPlanning?.() && !window.DevMapFurniture?.isActive?.()
@@ -28057,7 +28061,7 @@
         const pc = Math.floor(player.x / TILE), pr = Math.floor(player.y / TILE);
         const reticle = context?.reticle || getReticleTile();
         const decorate = button => ({ ...button, inputAction: 'action3', navigationAction: true, worldInteraction: true });
-        if (t && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
+        if (t && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
             && (!t.requiresKeyItem || window.KeyItemSystem?.has?.(t.requiresKeyItem))) {
           const icon = t.target === 'interior' ? '🏠' : t.target === 'town' ? '🏘' : '🚪';
           const label = (currentArea === 'town' ? window.TownZoneBuildings.entranceLabel(t) : null)
@@ -28067,9 +28071,9 @@
         }
         if (currentArea === 'interior') {
           const c = reticle.col, r = reticle.row;
-          const nearExit = _interiorExitTiles.has(pc + ',' + pr) || _interiorExitTiles.has(c + ',' + r)
+          const nearExit = _interiorExitTiles.has(pc + ',' + pr) || (Math.max(Math.abs(c-pc), Math.abs(r-pr)) <= 2 && (_interiorExitTiles.has(c + ',' + r)
             || _interiorExitTiles.has(c + ',' + (r-1)) || _interiorExitTiles.has(c + ',' + (r+1))
-            || _interiorExitTiles.has((c-1) + ',' + r) || _interiorExitTiles.has((c+1) + ',' + r);
+            || _interiorExitTiles.has((c-1) + ',' + r) || _interiorExitTiles.has((c+1) + ',' + r)));
           if (nearExit) return decorate({ icon: '🚪', label: 'Exit House', action: 'obj_exit_house', style: 'secondary', allowed: true });
         }
         const site = ruinEntranceAt(reticle); // Existing ruin entrance owner validates its reach and lock.
@@ -28080,7 +28084,7 @@
         const door = currentArea === 'interior' ? _farmhouseDoorInteractables.get(reticle.col + ',' + reticle.row)
           : (_isBuildingArea(currentArea) || currentArea === 'town') ? _buildingInteractables.get(currentArea + ',' + reticle.col + ',' + reticle.row)
           : window.FurnitureTableSystem?.objectAt?.(currentArea, reticle.col, reticle.row);
-        const button = door?.getButtons?.(reticle)?.find(button => button.action === 'obj_door_toggle');
+        const button = door?.navigationDoor === true ? door.getButtons(reticle).find(button => button.action === 'obj_door_toggle') : null; // Avoid asking unrelated furniture to build buttons a second time.
         return button ? decorate({ ...button, target: door }) : null;
       }
       function executeAreaNavigation() {
@@ -28099,7 +28103,6 @@
           refreshActionBar();
         }
       }
-      let areaNavigationClaimKey = ''; // Stable signature prevents re-registering a claim every HUD frame.
       function syncAreaNavigationClaim(button) {
         const router = window.GameplayInputRouter;
         if (!router) return;
@@ -28764,7 +28767,8 @@
         const primaryButtons = nonClimbBtns.filter(button => !button.navigationAction); // Navigation never becomes generic Action 1.
         const first = primaryButtons.find(b => b.allowed && b.style !== 'secondary') || primaryButtons.find(b => b.allowed) || primaryButtons[0];
         // The active charge owns its explicit action; a passive HUD refresh must not cancel it.
-        if (!chargeAction || heldMode !== 'tool' || activeTool !== chargeAction.tool) activeAction = first?.action || 'none';
+        if (first && (!chargeAction || heldMode !== 'tool' || activeTool !== chargeAction.tool)) activeAction = first.action;
+        else if (!first && !chargeAction && (isAreaNavigationAction(activeAction) || nonClimbBtns.some(button => button.navigationAction))) activeAction = 'none';
         // The dodge button is climbing's only real trigger, so it's the
         // one that should visually say so — swaps to the climb/climb-down
         // icon+label while a target's in reach, back to the plain dodge
@@ -29668,7 +29672,13 @@
       // The visible stack is split into tool/item rows, so computeActionButtons()
       // index 0 is not necessarily btnAction1 anymore.
       function actionButtonForPhysicalSlot(slotIndex) {
-        return window.ActionPromptUI.createActionArchLayout(computeActionButtons(), heldMode, sitInteraction).slots[slotIndex - 1] || null; // Same physical layout as HUD.
+        const buttons = computeActionButtons();
+        if (buttons.some(button => button.navigationAction)) return window.ActionPromptUI.createActionArchLayout(buttons, heldMode, sitInteraction).slots[slotIndex - 1] || null; // Never fall back to a positional door action.
+        const el = document.getElementById('btnAction' + slotIndex);
+        const action = el?.dataset.action;
+        if (window.AdventuringJug?.held?.() && slotIndex <= 3) return buttons[slotIndex - 1] || null;
+        if (window.AdventuringTools?.isHoldingTorch?.() && slotIndex <= 2) return buttons[slotIndex - 1] || null;
+        return (action && buttons.find(b => b.action === action)) || buttons[slotIndex - 1] || null;
       }
       function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
         const btn = actionButtonForPhysicalSlot(slotIndex);
@@ -32830,6 +32840,7 @@
       });
 
       window.DevSpawner?.init({
+        canUseAreaNavigation: areaNavigationAvailable, // Native ruin doors use the same player/modal eligibility gate.
         corpseObjects, despawnCreature, // Random Test Ruin sanctum lich raises its fallen skeletons by replacing their corpses.
         getCurrentArea: () => currentArea,
         setCurrentArea: (v) => { currentArea = v; },

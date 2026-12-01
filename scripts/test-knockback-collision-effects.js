@@ -70,7 +70,7 @@ assert.match(gameSource, /tile\?\.type === TileType\.SHRUB[\s\S]{0,500}kind: 'wo
 assert.match(gameSource, /_banditTentCollisionId[\s\S]{0,100}kind: 'wood'/,
   'tent collision is assigned the wood profile');
 const rollStart = gameSource.indexOf('function performDodge()');
-const rollEnd = gameSource.indexOf('// Single dedicated "context action" button', rollStart);
+const rollEnd = gameSource.indexOf('// Dodge owns evasion', rollStart);
 assert(rollStart >= 0 && rollEnd > rollStart);
 const roller = {stamina:100,angle:0};
 let rollCooling = 0;

@@ -128,7 +128,7 @@
     if (navigation) slots[2] = navigation;
     const contextualButtons = activeArchClaimButtons(); // Cached by router revision so this adds no per-frame claim-owner scans.
     for (let i = 0; i < contextualButtons.length; i++) {
-      if (contextualButtons[i]) slots[i] = contextualButtons[i];
+      if (contextualButtons[i] && !(navigation && i === 2)) slots[i] = contextualButtons[i]; // A lower-priority contextual arch overlay cannot hide the reserved door.
       // The actual callback and priority remain owned by the canonical input router.
     }
     return { nonClimbBtns, toolBtns, itemBtns, slots };
@@ -146,8 +146,8 @@
       const archAction = physicalSlot >= 0 ? ARCH_ACTIONS[physicalSlot] : null; // Physical input, not the arbitrary order of actions supplied.
       const useArch = button.inputAction === 'interact' && physicalSlot >= 0 && requiresInteractFallback(device); // Interact is unavailable on touch or Jump-owned controllers.
       const archAvailable = device !== 'controller' || controllerActionAvailable(archAction); // Don't suggest an unbound/stolen controller arch key.
-      const actionId = (useArch ? (archAvailable ? archAction : '') :
-        button.inputAction || (button.action === 'climb_branch' ? 'jump' : archAction)) || '';
+      const actionId = button.navigationAction && device === 'controller' && !controllerActionAvailable('action3') ? '' : ((useArch ? (archAvailable ? archAction : '') :
+        button.inputAction || (button.action === 'climb_branch' ? 'jump' : archAction)) || '');
       const touchOverride = button.touchInputLabel || (physicalSlot >= 0 ? TOUCH_ACTION_LABELS[archAction] : null); // Name the real touch arch button, including item slots.
       return {
         actionId,

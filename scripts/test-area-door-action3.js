@@ -39,5 +39,6 @@ assert(!dodge.includes('performTravel('));
 assert(!game.includes("if (t && area === 'interior') startSceneTransition"));
 assert(game.includes('if (isAreaNavigationAction(activeAction)) return;'));
 const ruin=read('docs/js/dev-random-ruin-interactions.js');
-assert(ruin.includes("inputAction:manualDoor?'action3'"));
+assert(ruin.includes("inputAction:navigationAction?'action3'"));
+assert(ruin.includes("manualDoor || kind === 'exit'"));
 console.log('Area/door Action 3 input and layout checks passed.');

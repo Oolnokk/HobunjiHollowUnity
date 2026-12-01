@@ -49,7 +49,9 @@ const contextEnd = game.indexOf('      // Combat-ability movement:', contextStar
 assert(contextStart >= 0 && contextEnd > contextStart,'real context action handler is found');
 const contextAction = game.slice(contextStart, contextEnd); // Inspect priority in the shipped handler, not a preview-only shim.
 assert(contextAction.indexOf("attacker._attachment?.id === 'maskbound-headtaker'") >= 0,'active Headtaker grip is recognized as a dodge-only context');
-assert(contextAction.indexOf("attacker._attachment?.id === 'maskbound-headtaker'") < contextAction.indexOf('if (_pendingSpotTransition)'), 'Headtaker escape outranks a nearby door/context transition');
+assert(!contextAction.includes('_pendingSpotTransition') && !contextAction.includes('performTravel('), 'Dodge cannot travel even during a Headtaker grip');
+const navigationGate = game.slice(game.indexOf('function areaNavigationAvailable()'),game.indexOf('function areaNavigationButton('));
+assert(navigationGate.includes("attacker._attachment?.id === 'maskbound-headtaker'"),'Action 3 cannot bypass the Headtaker grip');
 assert(contextAction.indexOf("attacker._attachment?.id === 'maskbound-headtaker'") < contextAction.indexOf('ClimbSystem?.cliffDodge'), 'Headtaker escape outranks the cliff sidestep');
 assert(!contextAction.includes('startClimb'), 'Dodge no longer starts climbs; Jump/Climb owns them');
 

@@ -12,7 +12,7 @@ function between(source, first, last) {
   return source.slice(a, b);
 }
 const dispatchSource = between(game,
-  "        if (activeAction.startsWith('dev_ruin_world_') && window.DevRandomRuinInteractions?.invokeDoorAction?.(activeAction)) {",
+  "        if (activeAction.startsWith('dev_ruin_world_')) {",
   "        if (activeTool === 'shovel') {"); // Runs the real mobile useActiveAction branch before any tool dispatch.
 const calls = []; // Records which synthetic action reaches a real ruin handler.
 let refreshes = 0; // Verifies a dispatched action refreshes the arch but stale actions do not.
@@ -20,7 +20,6 @@ const state = {
   activeAction: '',
   refreshActionBar() { refreshes++; },
   window: { DevRandomRuinInteractions: {
-    invokeDoorAction(action) { if (action === 'dev_ruin_world_3') { calls.push('door'); return true; } return false; },
     invokeAction(action) { calls.push(action); return action !== 'dev_ruin_world_fixed_action1_stale'; },
   } },
 };
@@ -33,13 +32,10 @@ state.activeAction = 'dev_ruin_world_0'; // Other generated controls use the ind
 dispatch();
 assert.deepEqual(calls, ['dev_ruin_world_fixed_action1_0', 'dev_ruin_world_0']);
 assert.equal(refreshes, 2);
-state.activeAction = 'dev_ruin_world_3'; // Keep the existing dedicated transit-door dispatch.
-dispatch();
-assert.deepEqual(calls.at(-1), 'door');
-assert.equal(refreshes, 3);
+
 state.activeAction = 'dev_ruin_world_fixed_action1_stale';
 dispatch();
-assert.equal(refreshes, 3, 'stale touch requests cannot cause a tool or loot action');
+assert.equal(refreshes, 2, 'stale touch requests cannot cause a tool or loot action');
 
 const methodSource = between(ruin, '    invokeAction(action) {', '    invoke(index = 0) {');
 let opened = 0, other = 0, inRuin = true; // Tracks real versus stale chest presses and current area.
@@ -60,6 +56,10 @@ inRuin = false;
 assert.equal(native.invokeAction(chest.action), false, 'leaving the ruin clears authority to activate old buttons');
 inRuin = true;
 assert.equal(native.invokeAction('dev_ruin_world_fixed_action1_missing'), false, 'unadvertised actions are ignored');
+const navigation={...chest,action:'dev_ruin_world_door_0',navigationAction:true};
+context.lastRows=[navigation];fresh=[navigation];
+assert.equal(native.invokeAction(navigation.action),false,'generic touch dispatch cannot bypass the Action 3 door claim');
+assert.equal(opened,1);
 // Verify the primary mobile pathway too. A chest's Action 1 claim is dispatched on
 // pointerdown, before the generic useActiveAction fallback this patch repairs.
 const claimsSource = fs.readFileSync('docs/js/world-action-input-claims.js', 'utf8'); // Actual shared physical input router, not a mock.
