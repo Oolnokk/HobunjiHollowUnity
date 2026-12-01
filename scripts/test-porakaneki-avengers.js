@@ -124,6 +124,7 @@ const contextWindow = {
 };
 contextWindow.window = contextWindow;
 let nowMs = 1000;
+contextWindow.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInContext(read('docs/js/porakaneki-camps-runtime.js'), vm.createContext({
   window: contextWindow, fetch: contextWindow.fetch, console, Date, Math, Set, Map, Promise, performance: { now: () => nowMs },
 }), { filename: 'porakaneki-camps-runtime.js' });
