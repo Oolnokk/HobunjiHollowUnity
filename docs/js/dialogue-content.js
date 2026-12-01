@@ -984,6 +984,10 @@
     return source.replace(/[Ss]/g, '$&h') + ' ...hic!';
   }
 
+  function discoverNpcLore(text) {
+    window.CompendiumDiscovery?.dialogue?.(text);
+  }
+
   function _setNpcDialogueText(text, node = null) {
     stopNpcDialogueTypewriter(false);
     _npcDialogueColorRuns = window.DialogueRichText.parse(_wowDrunkifyNpcSpeech(text));
@@ -1010,8 +1014,7 @@
         if (sequenceId !== _npcDialogueSequenceId || !deps.getDialogueOpen()) return;
         _npcDialogueVisibleCharacters += unit.text.length;
         window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns, _npcDialogueVisibleCharacters);
-        _npcDialogueTypeIndex++;
-        if (_npcDialogueVisibleCharacters >= resolvedText.length) window.CompendiumDiscovery?.dialogue?.(resolvedText); // Announce after the complete line becomes visible.
+        if (++_npcDialogueTypeIndex === _npcDialogueTypeUnits.length) discoverNpcLore(resolvedText);
       }, unit.revealAtMs));
       for (let index = 0; index < unit.vowels.length; index++) {
         const pulseAtMs = unit.revealAtMs + (unit.pulseOffsetsMs[index] || 0);

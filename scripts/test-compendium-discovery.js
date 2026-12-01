@@ -8,11 +8,11 @@ const notices = [], saves = [];
 const player = {};
 const w = {
   __hobunjiPlayerProfile: {characterId:'a'}, __hobunjiGameStarted:true,
-  ResourceSystem: {AFFLICTIONS:{burningHealth:{name:'Burning Health'}, weightlessStamina:{name:'Weightless Stamina'}}, TIMED_DEBUFFS:{exposed:{name:'Exposed'}}},
+  ResourceSystem: {AFFLICTIONS:{burningHealth:{name:'Burning Health'}, weightlessStamina:{name:'Weightless Stamina'}, pactHealth:{name:'Pact Health'}, soulweightedHealth:{name:'Soulweighted Health'}}, TIMED_DEBUFFS:{exposed:{name:'Exposed'}}},
   Combat:{deps:{player}},
   CharacterMetaSave:{schedule: value=>saves.push(value)},
   RewardReadout:{enqueueDiscovery: value=>notices.push(value), clearDiscoveries:()=>{notices.length=0;}},
-  EnchantmentSystem:{DEFINITIONS:{burning:{}, ancestralSight:{grantAffliction:{id:'weightlessStamina'}}}, cleanWeaponState:r=>r},
+  EnchantmentSystem:{DEFINITIONS:{burning:{}, ancestralSight:{grantAffliction:{id:'weightlessStamina'}}, blackBargain:{grantAffliction:{id:'pactHealth'}}}, cleanWeaponState:r=>r},
   CreatureGenetics:{genotypeTraits:()=>({colors:[{id:'base',color:'#112233'},{id:'secondary',color:'#445566'}],patterns:[{id:'visible',label:'Stripe',enabled:true,color:'#445566'},{id:'carrier',label:'Hidden',enabled:false,color:'#778899'}]})},
   SCRATCHBONES_CONFIG:{game:{livestock:{itemKinds:{wolfBaby:'gar-wolf'}}}}
 };
@@ -32,6 +32,9 @@ api.gearChanged({tools:{enemy:false},weaponEnchantments:{enemy:{base:['ancestral
 assert.equal(api.hasEffect('weightlessStamina'),false);
 api.gearChanged({tools:{owned:true},weaponEnchantments:{owned:{base:['ancestralSight']}}});
 assert.equal(api.hasEffect('weightlessStamina'),true);
+api.gearChanged({tools:{owned:true},weaponEnchantments:{owned:{base:[],flourishes:{tap1:'blackBargain'}}}});
+assert.equal(api.hasEffect('pactHealth'),true,'Black Bargain grants Pact Health');
+assert.equal(api.hasEffect('soulweightedHealth'),false,'Black Bargain must not reveal another enchantment’s affliction');
 api.dialogue("I picked up a leaf and hurt my tooth in the hollow.");
 assert.equal(state().lore.length,0,'common nouns must not unlock proper-noun entries');
 api.dialogue("Spearhead warned me about the Harlyao Ghost Army.");
@@ -62,6 +65,15 @@ assert.ok(state().wildlife.tzatzul,'successful egg acquisition teaches species w
 assert.deepEqual(state().wildlife.tzatzul.primary,[]);
 api.offspring('ordinaryEgg',{});
 assert.equal(Object.keys(state().wildlife).length,4);
+// Older coats can express a secondary pigment without an explicit secondary-gene chip.
+w.CreatureGenetics.genotypeTraits=()=>({colors:[{id:'base',color:'#102030'}],patterns:[{label:'Spot',enabled:true,color:'#aabbcc'},{label:'Beard',enabled:true,color:'#102030'},{label:'Carrier',enabled:false,color:'#ffffff'}]});
+api.wildlifeLoot({...actor,creatureKey:'pingdort'});
+assert.deepEqual(state().wildlife.pingdort.secondary,['#aabbcc']);
+assert.deepEqual(state().wildlife.pingdort.patterns,['Spot','Beard']);
+w.RewardReadout.enqueueDiscovery=()=>{throw Error('HUD unavailable');};
+api.dialogue('Kenkari');
+assert.ok(state().lore.includes('Kenkari'),'HUD failure cannot lose a discovery');
+assert.match(api.debugSnapshot().lastError,/HUD unavailable/);
 const saved=state();
 w.__hobunjiPlayerProfile={characterId:'b'};
 assert.equal(api.hasEffect('burningHealth'),false);

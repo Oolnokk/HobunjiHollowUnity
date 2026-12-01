@@ -37,7 +37,7 @@
     resolve: ['resoluteFooting','resoluteHealth'], burning: ['burningHealth'],
     frostbitten: ['frostbittenStamina'], mirrored: ['mirroredHealth'],
     livingFlame: ['burningHealth','kindlingHealth'],
-    blackBargain: ['soulweightedHealth'], feyDementedStamina: ['dementedStamina'],
+    feyDementedStamina: ['dementedStamina'],
     feyPanickedStamina: ['panickedStamina'], feyHypedPulse: ['hypedStamina'],
     feyDreadPulse: ['panickedStamina'],
   }); // Legacy enchantments whose produced resource IDs are implemented by their trigger handlers rather than definition fields.
@@ -54,13 +54,14 @@
   let batchDepth = 0; // Coalesce a burst into one saved snapshot.
   let dirty = false; // Only first-time additions require save work.
   let lastEvent = null; // Mobile diagnostics.
+  let lastError = null; // Optional discovery hooks report failures without breaking gameplay transactions.
   const validStrings = list => (Array.isArray(list) ? list.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 200) : []);
   function load() {
     const profile = window.__hobunjiPlayerProfile;
     const id = profile?.characterId;
     if (!id || window.__hobunjiCutscenePreview) return null;
     if (identity === id && state) return state;
-    window.RewardReadout?.clearDiscoveries?.();
+    try { window.RewardReadout?.clearDiscoveries?.(); } catch (error) { lastError = String(error); }
     identity = id;
     observed = new WeakSet();
     dirty = false;
@@ -87,8 +88,8 @@
     if (!profile || profile.characterId !== identity) return;
     const record = snapshot(); // Shared character save helper includes pending changes in folder/cloud captures.
     profile.compendiumDiscoveries = record;
-    window.CharacterMetaSave?.schedule?.({ compendiumDiscoveries: record });
-    dirty = false;
+    try { window.CharacterMetaSave?.schedule?.({ compendiumDiscoveries: record }); dirty = false; }
+    catch (error) { lastError = String(error); } // Keep the live record and retry at the next discovery batch.
   }
   function batch(callback) {
     batchDepth++;
@@ -97,7 +98,9 @@
   function changed(label, notify) {
     dirty = true;
     lastEvent = label;
-    if (notify !== false && window.__hobunjiGameStarted === true) window.RewardReadout?.enqueueDiscovery?.(label);
+    if (notify !== false && window.__hobunjiGameStarted === true) {
+      try { window.RewardReadout?.enqueueDiscovery?.(label); } catch (error) { lastError = String(error); }
+    }
     persist();
   }
   function discoverEffect(id, notify = true) {
@@ -110,7 +113,7 @@
     return true;
   }
   function playerEffect(entity, id) {
-    if (entity === window.Combat?.deps?.player && window.__hobunjiGameStarted === true) discoverEffect(id);
+    if (entity && entity === window.Combat?.deps?.player && window.__hobunjiGameStarted === true) discoverEffect(id);
   }
   function masteryOption(option, notify) {
     if (!option) return;
@@ -123,7 +126,8 @@
     for (const id of [...(clean.base || []), ...Object.values(clean.flourishes || {})]) {
       const def = es?.DEFINITIONS?.[id];
       if (!def) continue;
-      for (const effect of [...(ENCHANT_EFFECTS[id] || []), def.hitAffliction?.id, def.grantAffliction?.id].filter(Boolean)) discoverEffect(effect, notify);
+      const fey = window.FeyIllusions?.EFFECTS?.[id]; // Reuse the authored Fey source where available.
+      for (const effect of [...(ENCHANT_EFFECTS[id] || []), def.hitAffliction?.id, def.grantAffliction?.id, fey?.affliction, fey?.grant].filter(Boolean)) discoverEffect(effect, notify);
     }
   }
   function inventoryItem(key, def, notify = true) {
@@ -187,8 +191,13 @@
     const expressed = (traits?.patterns || []).filter(layer => layer.enabled); // Carried but unexpressed alleles are not observations.
     const patterns = expressed.map(layer => layer.label || layer.id);
     const primary = colors.filter(color => color.id === 'base').map(color => color.color);
-    const secondary = colors.filter(color => color.id === 'secondary' && expressed.some(layer => layer.color === color.color)).map(color => color.color);
-    if (actor.skeeriPalette) { primary.push(actor.skeeriPalette.body); secondary.push(actor.skeeriPalette.pattern); patterns.push('Skeeri markings'); }
+    // Legacy saves may store the secondary pigment on the expressed pattern, not the secondary gene.
+    const primarySet = new Set(primary.map(color => String(color || '').toLowerCase())); // Exclude markings rendered in the primary pigment.
+    const secondary = expressed.map(layer => layer.color).filter(color => color && !primarySet.has(String(color).toLowerCase()));
+    for (const color of colors) {
+      if (color.id === 'secondary' && expressed.some(layer => String(layer.color || '').toLowerCase() === String(color.color || '').toLowerCase())) secondary.push(color.color);
+    }
+    if (actor.skeeriPalette) { primary.push(actor.skeeriPalette.body); if (actor.skeeriPalette.pattern) { secondary.push(actor.skeeriPalette.pattern); patterns.push('Skeeri markings'); } }
     if (actor.tzatzulIdentity?.tintHex) primary.push(actor.tzatzulIdentity.tintHex);
     observed.add(actor);
     batch(() => {
@@ -235,6 +244,6 @@
     hasEffect: id => load()?.effects.has(id) === true,
     loreEntries: () => { const s = load(); return LORE.filter(entry => s?.lore.has(entry.title)).map(({title,description}) => ({title,description})); },
     wildlifeEntries: () => Object.values(snapshot().wildlife),
-    snapshot, debugSnapshot: () => ({...snapshot(), characterId: identity, lastEvent}),
+    snapshot, debugSnapshot: () => ({...snapshot(), characterId: identity, lastEvent, lastError}),
   });
 })();
