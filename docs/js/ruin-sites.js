@@ -214,7 +214,7 @@
     })).filter(p => Number.isFinite(p.col) && Number.isFinite(p.row)); // Avoid landmarks/den mouths, not every bush and forage resource across a dense wilderness.
     const previous = saved?.zoneId === zoneId ? saved : null; // A revealed hole remains revealed if the terrain moves on a Shift.
     const namedBurrows=Object.values(progressStore().authored).filter(record=>record?.zoneId===zoneId&&record?.cycle===cycle()
-      &&!record.completed&&record.buried); // Read metadata once rather than parsing it on every candidate tile.
+      &&record.buried); // Reserve completed relic-recovery tombs too; their entrance can still be needed.
     const treasure = deps?._zoneTreasurePersist?.get?.(zoneId)?.placements || []; // Cache occupied positions once per placement or repair.
     const openHoles = Object.values(state().holes || {}).filter(hole => hole.zoneId === zoneId && hole.state === 'open'); // Avoid existing open entrances.
     const rules = window.WildernessPlacementRules; // Use the same blocked-terrain input as the weekly treasure picker.
@@ -300,48 +300,59 @@
     const store=progressStore(),zi=deps?._zoneScenes?.get?.(zoneId);
     const layout=deps?._zoneLayouts?.get?.(zoneId);
     let changed=false;
+    const unavailable=new Set(); // Do not publish a known-invalid tomb when repair cannot find a replacement.
+    const rules=window.WildernessPlacementRules; // Use the same live terrain check as treasure and the story vault.
     const accessible=(theme,record)=>!record.completed||needsNamedHeart(theme)
       ||(includeActiveRelic&&activeVisit?.relicReturn===true&&activeVisit.theme===theme&&activeVisit.id===record.siteId); // A just-claimed heart cannot invalidate a mid-shift escape from inside its tomb.
     for(const [theme,record] of Object.entries(store.authored)) {
-      if(!record||record.zoneId!==zoneId||!accessible(theme,record)
-        ||(record.cycle===cycle()&&(record.buried||!record.completed))||(!zi?.grid&&!layout?.tiles?.length))continue; // Completed tombs only reappear for missing character relics; old entrances become a new dig spot.
+      if(!record||record.zoneId!==zoneId||!accessible(theme,record)||(!zi?.grid&&!layout?.tiles?.length))continue;
+      const sameCycle=record.cycle===cycle(); // Current-cycle buried records can need the same save repair as the story vault.
+      const repair=sameCycle&&record.buried&&zi?.grid&&!rules.canPlaceBuried(zi.grid[record.row]?.[record.col],deps.TileType,true);
+      if(sameCycle&&(record.buried||!record.completed)&&!repair)continue;
       const avoided=[...(layout?.dens||[]),...(layout?.buildings||[]),...(layout?.localeInstances||[]),
         ...(deps?._zoneTreasurePersist?.get?.(zoneId)?.placements||[]),
-        ...Object.values(state().holes||{}),
-        ...Object.values(store.authored).filter(other=>other?.cycle===cycle()&&!other.completed&&other.zoneId===zoneId),
+        ...Object.values(state().holes||{}).filter(hole=>hole.zoneId===zoneId),
+        ...Object.values(store.authored).filter(other=>other?.cycle===cycle()&&other.zoneId===zoneId&&other!==record),
         ...[window.DelversGuild?.vaultSite?.()].filter(other=>other?.cycle===cycle()&&other.zoneId===zoneId)];
       const avoid=avoided.map(o=>({col:Number(o.col??o.x??o.gridX),row:Number(o.row??o.y??o.gridZ)}))
         .filter(o=>Number.isFinite(o.col)&&Number.isFinite(o.row));
       if(Number.isInteger(record.col)&&Number.isInteger(record.row))avoid.push({col:record.col,row:record.row}); // Relocation never repeats the previous entrance.
       const rng=rngFor(`authored-burrow|${theme}`); // Location seed changes with Tothal, dungeon seed stays fixed.
-      const layoutCandidates=layout?.tiles?.length?layoutBurrowCandidates(layout,rng):null; // Prefer current Tothal terrain: an active zone may still hold its OLD scene until it is refreshed.
+      const layoutCandidates=!repair&&layout?.tiles?.length?layoutBurrowCandidates(layout,rng):null; // New-cycle generation uses the published layout; same-cycle repair uses the actual live terrain.
+      const pickerAvoid=layoutCandidates?avoid:[...avoid,...rules.blockedBuriedTiles(zi,deps.TileType)]; // Reserve invalid surfaces before sampling.
       const rawTileByPos=layoutCandidates?new Map(layout.tiles.map(tile=>[`${tile.c},${tile.r}`,tile])):null;
       let selected=null;
       for(const count of [48,160]) {
-        const picks=layoutCandidates?layoutCandidates.slice(0,count):deps?.findZoneFlatEmptyTiles?.(zoneId,count,rng,avoid)||[];
+        const picks=layoutCandidates?layoutCandidates.slice(0,count):deps?.findZoneFlatEmptyTiles?.(zoneId,count,rng,pickerAvoid)||[];
         selected=picks.find(({col,row})=>{
-          const cols=zi?.cols??layout?.cols,rows=zi?.rows??layout?.rows;
-          const rules=window.WildernessPlacementRules; // Layout and scene fallback must agree on terrain legality.
+          const cols=layoutCandidates?layout.cols:zi?.cols,rows=layoutCandidates?layout.rows:zi?.rows; // Dimensions must belong to the same terrain incarnation as the sampled tiles.
           if(!rules.inside(col,row,cols,rows,4))return false;
           const tile=rawTileByPos?.get(`${col},${row}`)||zi?.grid?.[row]?.[col]; // Scene data may lag one shift behind the published map layout.
           return rules.canPlaceBuried(tile,deps.TileType)&&rules.clearOf(col,row,avoid,5);
         });
         if(selected)break;
       }
-      if(!selected){debug.authoredRelocationError=`No diggable site for ${theme} in ${zoneId}`;continue;}
-      Object.assign(record,{col:selected.col,row:selected.row,cycle:cycle(),buried:true,dug:false}); // Only the surface entrance moves.
+      if(!selected){debug.authoredRelocationError=`No diggable site for ${theme} in ${zoneId}`;unavailable.add(theme);continue;}
+      Object.assign(record,{col:selected.col,row:selected.row,cycle:cycle(),buried:true,dug:!!repair&&record.dug===true}); // A repaired same-cycle open tomb stays open; a shifted tomb starts buried.
       changed=true;
     }
     if(changed&&!window.WorldMetaStore?.saveRuinProgress?.(worldId(),store)){
       debug.authoredRelocationError='Named tomb relocation could not be saved';
       return []; // Never show a relocated marker that the canonical world save failed to retain.
     }
-    return Object.entries(store.authored).filter(([theme,record])=>record&&accessible(theme,record)&&record.zoneId===zoneId&&record.cycle===cycle()&&record.buried)
+    return Object.entries(store.authored).filter(([theme,record])=>!unavailable.has(theme)&&record&&accessible(theme,record)&&record.zoneId===zoneId&&record.cycle===cycle()&&record.buried)
       .map(([theme,record])=>({...record,theme}));
   }
   function authoredDigSpots(zoneId) {
     return authoredBuriedSites(String(zoneId)).filter(record=>!record.dug)
       .map(record=>({col:record.col,row:record.row,theme:record.theme})); // Shared treasure hints and scatter exclusion.
+  }
+  function buriedReservations(zoneId) {
+    const zone=String(zoneId); // All buried and exposed entrances are reservations, not just companion dig hints.
+    const story=storyVaultSite(zone);
+    const named=authoredBuriedSites(zone);
+    const holes=Object.values(state().holes||{}).filter(hole=>hole.zoneId===zone);
+    return [...(story?[story]:[]),...named,...holes];
   }
   function authoredDigCheck(zoneId) {
     const zi=deps?._zoneScenes?.get?.(zoneId);
@@ -482,7 +493,7 @@
     }
     for(const record of authored.filter(record=>record.dug)) {
       const tile=zGrid?.[record.row]?.[record.col];
-      if(tile&&tile.type!==deps.TileType?.TRENCH){ // Saved excavations are kept open on reload, just like the Guild vault.
+      if(tile&&tile.type!==deps.TileType?.TRENCH&&window.WildernessPlacementRules.canPlaceBuried(tile,deps.TileType)){ // Restore only diggable soil, never overwrite roads or other invalid terrain.
         tile.type=deps.TileType.TRENCH;tile.depth=1;
         deps.recordWildernessChunkTileDelta?.(zoneId,record.col,record.row);
         setTimeout(()=>window.ZoneRegrowth?.refreshZoneGroundVisuals?.(zoneId,record.col,record.row),0); // Restore the visible open shaft after reloading a dug tomb.
@@ -1218,7 +1229,7 @@
   window.RuinSites = Object.freeze({
     init, registerWorkspace, sourceCensus, expandLocaleDefs, buildZoneMeshes, objectAt, completeActiveRuin, onRuinLeft, relocatedReturnAnchor,
     openHole, holeAt, treasureHoleChance, syncMapMarkers, installRangedHook, trackNearby,
-    authoredBuriedSites,authoredDigSpots,authoredDigCheck,updateStoneSensing,stoneTargets,
+    authoredBuriedSites,authoredDigSpots,buriedReservations,authoredDigCheck,updateStoneSensing,stoneTargets,
     storyVaultSite, storyVaultDigCheck, refreshStoryVault,
     activeRuinProgress,saveActiveRuinProgress,isActiveRuinChestOpened,markActiveRuinChestOpened,enterCaveRuin,isCaveRuinCompleted,
     isActiveRuinBossDefeated,markActiveRuinBossDefeated, // World-scoped boss outcome survives re-entry until the site expires.
