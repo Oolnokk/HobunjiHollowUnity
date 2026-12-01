@@ -12,6 +12,7 @@
   let visual = null; // One reusable ring and glow shell attached to the current wilderness scene.
   let nextPulseAt = 0; // Next WebAudio+visual pulse, reset on area/quest transition.
   let pulseAt = -Infinity; // The last emitted pulse timestamp drives radius/opacity.
+  let pulseVisualDuration = PULSE_DURATION_MS; // Freeze the duration at emission so crossing a tile boundary cannot brighten an old flash.
   let audioContext = null; // Lazily unlocked in the player-initiated game session, shared between beeps.
   let lastError = null; // Mobile-visible diagnostics rather than a console-only failure.
   let lastDistance = null; // Exact player-to-target tile distance for balancing search cadence.
@@ -103,9 +104,9 @@
     v.root.position.set(x,ground+0.9,z); // Pulse originates at the player's talisman/body, never the hidden vault.
     if (!nextPulseAt || now >= nextPulseAt) {
       pulseAt=now;nextPulseAt=now+period;pulses++;beep();
+      pulseVisualDuration=onTile?Math.min(PULSE_DURATION_MS,period):PULSE_DURATION_MS;
     }
-    const visualDuration = onTile ? Math.min(PULSE_DURATION_MS,period) : PULSE_DURATION_MS; // Keep each accelerated flash distinct instead of constantly restarting a long glow.
-    const fraction = Math.max(0,Math.min(1,(now-pulseAt)/visualDuration));
+    const fraction = Math.max(0,Math.min(1,(now-pulseAt)/pulseVisualDuration));
     const remaining = Math.pow(1-fraction,1.5);
     v.ring.scale.setScalar(0.45+fraction*3.5);
     v.ring.material.opacity=0.76*remaining;
