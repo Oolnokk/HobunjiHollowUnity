@@ -136,6 +136,7 @@ const context = vm.createContext({
   window:windowStub, localStorage, console, Math, Map, Set, WeakSet, JSON,
   performance:{ now:()=>1000 },
 });
+windowStub.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInContext(wildlifeSource, context, { filename:'wildlife-spawn.js' });
 windowStub.WildlifeSpawn.init(deps);
 
