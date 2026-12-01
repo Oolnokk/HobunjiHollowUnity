@@ -1305,7 +1305,9 @@ body[data-animation-author-mode="${MODE}"] #maaTopbar{z-index:25} /* Tabs remain
         x: original.x, y: original.y, legLength: original.legLength ?? original.y,
         head: original.head, offsetY: original.offsetY,
         handScale: original.handScale, footScale: original.footScale,
-      }; // Apply the complete uploaded adult silhouette, retaining independent age-wide controls.
+        handScaleAxes: window.HobunjiCharacterRigScaleDefaults.partAxesFor(species, gender, 'hand'),
+        footScaleAxes: window.HobunjiCharacterRigScaleDefaults.partAxesFor(species, gender, 'foot'),
+      }; // Explicit reset restores independent shipped limb axes, not stale body-derived multipliers.
       if (bridge.setRigScale(species, gender, next, { persist: i === items.length - 1 }) != null) count++;
     }
     const pngFeet = window.SCRATCHBONES_CONFIG?.game?.assets?.pngPlaneAvatar?.proceduralFeet?.footScale; // Keep newly spawned gameplay feet consistent with restored author scales.

@@ -30,7 +30,14 @@
   function applyToLibrary(library) {
     if (!library?.characters) return false;
     for (const [key, authored] of Object.entries(OVERRIDES)) {
-      if (library.characters[key]) applyOne(library.characters[key], authored);
+      if (library.characters[key]) {
+        applyOne(library.characters[key], authored);
+        const approved = window.HobunjiCharacterRigScaleDefaults?.uploadedScaleRestoreValues?.[key]; // Latest Full Character Scale upload supersedes older snapshot limb percentages.
+        if (approved) {
+          library.characters[key].anatomy.handScale = approved.handScale;
+          library.characters[key].anatomy.footScale = approved.footScale;
+        }
+      }
     }
     for (const [alias, source] of Object.entries(ALIASES)) {
       if (library.characters[alias] && library.characters[source]) {
@@ -167,6 +174,7 @@
       zeroPosteriorPositionsIgnored: true,
       zeroCreatureGroundOffsetsIgnored: true,
     };
+    window.applyHobunjiAttachmentRigProfileCorrections?.(); // Publish the same authored limb percentages to both runtime lookup tables once per snapshot replacement.
     window.ProceduralHandFrameDriver?.syncNow?.();
     return applied;
   }

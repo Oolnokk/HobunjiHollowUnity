@@ -99,6 +99,32 @@ for (const key of Object.keys(defaults.uploadedScaleRestoreValues)) {
     assert(values.x > 0 && values.x === values.y && values.y === values.z, key + ' ' + part + ' starts uniform');
   }
 }
+// The exact authored Engh-sho limb sizes must survive their much smaller parent body.
+for (const gender of ['male', 'female']) {
+  const body = defaults.scaleFor('engh-sho', gender);
+  const authored = defaults.uploadedScaleRestoreValues[`engh-sho::${gender}`];
+  assert.equal(authored.footScale, gender === 'male' ? 1.25 : 1.17);
+  for (const part of ['hand', 'foot']) {
+    const partAxes = defaults.partAxesFor('engh-sho', gender, part);
+    assert.deepEqual(JSON.parse(JSON.stringify(partAxes)), { x: 1, y: 1, z: 1 }, 'ordinary limbs have no hidden body-derived multiplier');
+    const owner = node(null); owner.pose.makeScale(body.x, body.y, body.x);
+    owner.userData = { hobunjiCharacterRigScaleState: { factor: { x: body.x, y: body.y } } };
+    const limb = node(node(owner, .7, 'x'), -.3, 'z');
+    const size = authored[part + 'Scale'];
+    limb.pose.multiply(new Matrix4().makeScale(size, size, size));
+    const original = world(limb).elements;
+    context.installPartScaleAxes({ Matrix4 }, limb, owner, partAxes, true);
+    const result = world(limb).elements;
+    for (const col of [0, 4, 8]) assert.ok(Math.abs(Math.hypot(...result.slice(col, col + 3)) - size) < 1e-9, 'world limb size equals the authored scalar');
+    for (const i of [12, 13, 14]) assert.ok(Math.abs(result[i] - original[i]) < 1e-9, 'limb origin must not change');
+    const stale = (body.x + body.y) / 2;
+    assert.equal(defaults.migrateLegacyPartAxes('engh-sho', gender, part, { x: stale, y: stale, z: stale }), partAxes);
+    const custom = { x: stale, y: .9, z: stale };
+    assert.equal(defaults.migrateLegacyPartAxes('engh-sho', gender, part, custom), custom, 'explicit custom axes are preserved');
+  }
+}
+assert.deepEqual(JSON.parse(JSON.stringify(defaults.partAxesFor('kenkari', 'male', 'foot'))), { x: 1, y: 1, z: 1 });
+assert.deepEqual(JSON.parse(JSON.stringify(defaults.partAxesFor('mao-ao', 'female', 'hand'))), { x: 1, y: 1, z: 1 });
 const stretched = node(null); // Body changes around a fixed grip must preserve all three independently authored axes.
 const grip = node(node(stretched, .4, 'x'), .7, 'z');
 stretched.userData = { hobunjiCharacterRigScaleState: { factor: { x: 1, y: 1 } } };
