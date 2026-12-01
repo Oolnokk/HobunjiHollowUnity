@@ -54,24 +54,14 @@
   // Footprint bbox of a locale's painted tiles, exactly like
   // wilderness-map-generator.js's localeFootprintBBox.
   function footprintBBox(locale) {
-    let minC = Infinity, minR = Infinity, maxC = -Infinity, maxR = -Infinity;
-    for (const key of Object.keys(locale.tiles || {})) {
-      const [c, r] = key.split(',').map(Number);
-      if (!Number.isFinite(c) || !Number.isFinite(r)) continue;
-      if (c < minC) minC = c; if (c > maxC) maxC = c;
-      if (r < minR) minR = r; if (r > maxR) maxR = r;
-    }
-    if (!Number.isFinite(minC)) return null;
-    return { minC, minR, w: maxC - minC + 1, h: maxR - minR + 1 };
+    return root.WildernessPlacementRules.footprintBBox(locale);
   }
 
   // objectsById is optional: findSite passes a prebuilt index so a zone with
   // thousands of clutter objects isn't linearly re-scanned per occupied tile.
   function isBlocked(zone, x, y, clearableTypes, objectsById = null) {
     const t = tileAt(zone, x, y);
-    if (!t) return true;
-    if (t.water || t.path || t.ramp || t.waterfall || t.invisiblePath) return true;
-    if (t.borderEscarpment || t.mapBoundary) return true; // Map-boundary escarpment: nothing is ever placed on top of it.
+    if (!root.WildernessPlacementRules.temporaryTerrainAllowed(t)) return true;
     if (root.WildernessObjectFootprints?.isSceneryReserved?.(zone, x, y)) return true; // Shared generated-scenery reservation stops a later camp from occupying a permanent stone.
     if (!t.occupiedBy) {
       // A generated solid with missing occupancy metadata is not empty space.
@@ -84,9 +74,7 @@
     // An occupied tile with no resolvable object (e.g. a locale's own
     // reserved-but-not-yet-painted buffer) is treated as blocking -- safest
     // default when the occupant can't be identified.
-    if (!obj) return true;
-    if (obj.localeMeta) return true; // another locale's carrier -- never bulldoze
-    return !clearableTypes.has(obj.type);
+    return !root.WildernessPlacementRules.temporaryOccupantAllowed(obj,clearableTypes);
   }
 
   // First object per id, matching objectAt's Array.find semantics.
