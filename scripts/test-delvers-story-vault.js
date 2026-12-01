@@ -87,7 +87,7 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
 
   // A separate RuinSites instance gets only its own infrastructure and the real
   // DelversGuild-style world-scoped site protocol, not a precomputed hole.
-  let year = 1, phase = 'search', site = null; // Emulates a Tothal Shift without clearing world quest state.
+  let year = 1, phase = 'inactive', site = null; // Emulates a Tothal Shift without clearing world quest state.
   const zone = 'map_western_slope', trench = 'trench';
   const grid = () => Array.from({length:55},()=>Array.from({length:55},()=>({type:'grass',water:0})));
   let zoneScene = {grid:grid(),cols:55,rows:55,scene:null};
@@ -114,6 +114,7 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
     currentTothalYear:()=>year,TileType:{TRENCH:trench,GRASS:'grass',WEEDS:'weeds',PATH:'path',STREAM:'stream',ROCK:'rock',RAMP:'ramp'},
     findZoneFlatEmptyTiles:()=>year===1?[{col:15,row:15},{col:16,row:16},{col:20,row:23},{col:25,row:26},{col:30,row:30}]:[{col:35,row:36}],
     getCurrentArea:()=>zone,showToast(){},refreshActionBar(){}});
+  phase='search'; // Init performs a normal marker sync; activate the quest afterward to test a truly unassigned vault.
   assert.equal(sites.knownBuriedReservations(zone).length,0,'camp reservation query cannot create a new story vault');
   assert.equal(site,null);
   assert.equal(sites.storyVaultSite().col,20);
