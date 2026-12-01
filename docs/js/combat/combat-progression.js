@@ -582,7 +582,40 @@
   document.addEventListener('hobunjiPlayerReady', (e) => loadFromProfile(e.detail));
   if (window.__hobunjiPlayerProfile) loadFromProfile(window.__hobunjiPlayerProfile);
 
+  // Discovery consumes the actual authored options, not their display labels.
+  function discoverLessonEffects(lesson, notify) {
+    if (!validUnlock(lesson?.type, Number(lesson?.rank), lesson?.effectId)) return;
+    for (const ability of Object.keys(TREES)) {
+      const option = getTree(ability, lesson.type)?.[Number(lesson.rank)-1]?.find(o => o.effectId === lesson.effectId);
+      if (option) window.CompendiumDiscovery?.masteryOption?.(option, notify);
+    }
+  }
+  function discoverLearnedEffects(notify) {
+    for (const key of effectUnlocks) {
+      const [type, rank, effectId] = key.split(':');
+      discoverLessonEffects({type, rank: Number(rank), effectId}, notify);
+    }
+  }
+  const discoveredRanks = new WeakMap(); // Gear identity caches the highest already examined rank per weapon family.
+  function discoverDefaultEffects(gear, notify) {
+    const deps = window.Combat?.deps;
+    if (!gear || !deps) return;
+    const ranks = { sharp: 0, blunt: 0 };
+    for (const key of Object.keys(gear.toolMastery || {})) {
+      if (!gear.tools?.[key] || !deps.getWeaponDefinition?.(key)?.slots?.includes('weapon')) continue;
+      const type = weaponTypeForTool(key);
+      if (type in ranks) ranks[type] = Math.max(ranks[type], masteryLevel(key));
+    }
+    const prior = discoveredRanks.get(gear) || {sharp:0,blunt:0};
+    for (const type of ['sharp','blunt']) for (let rank=prior[type]+1; rank<=ranks[type]; rank++) {
+      for (const ability of Object.keys(TREES)) {
+        for (const option of getTree(ability,type)?.[rank-1]?.slice(0,2) || []) window.CompendiumDiscovery?.masteryOption?.(option, notify);
+      }
+    }
+    discoveredRanks.set(gear, {sharp:Math.max(prior.sharp,ranks.sharp),blunt:Math.max(prior.blunt,ranks.blunt)});
+  }
   window.CombatProgression = {
+    discoverLessonEffects, discoverLearnedEffects, discoverDefaultEffects,
     isWeaponTyped,
     getTree,
     getUnlockedLevel,

@@ -1,0 +1,224 @@
+// Character-scoped Compendium discoveries. Only gameplay events can add entries.
+(() => {
+  'use strict';
+  if (window.CompendiumDiscovery) return;
+  const LORE = Object.freeze([
+    ['Hobunji Hollow','Hollow','Hobunji'], ['Harugasirri Highlands','Harugasirri','Highlands'],
+    ['Nanjiri Farmstead'], ['Northern Cliffs'], ['Western Slope'], ['Eastern Mire'],
+    ['Imperial Khanibarri Mining Company','Imperial Khannibarri Mining Company','Mining Company','The Company'],
+    ['Harlyao Ghost Army','Ghost Army'], ['Harlyao'], ['Great Fey'], ['Fey'],
+    ['Slagothim'], ['Porakaneki'], ['Omgurku'], ['Baruhi'], ['Mashtzarr'], ['Engh-sho','Engh-Sho'],
+    ['Unumanuk'], ['Ikthi'], ['Banubu the Sleeping Grehlr','Lord Banubu','Banubu'],
+    ['Old Man Nohuknuk','Nohuknuk'], ['Mother Rahayobi','Rahayobi'], ['Hiki-hiki'],
+    ['Eldress Teacup','Teacup'], ['Father Hunundi','Hunundi'], ['Surveyor Harkhanash','Harkhanash'],
+    ['Spearhead','Captain Spearhead'], ['Jubmir'], ['Garanki Gabu','Professor Gabu','Garanki'],
+    ['Pahu'], ['Mistress Ginju'], ['Kzubug'], ['Sloomi'], ['Hreesh'], ['Inishka'],
+    ['Tower of Learning'], ["Delver's Guild"], ["Delver's Stone"], ['King Khanibarr'],
+    ['Kumapirra'], ['Azgarlu'], ['Nanahi the Unsleeping','Nanahi'], ['Imlao the Sightless','Imlao'],
+    ['Harlyao Key Talisman'], ["Nao'ung",'Naoungine'], ['Oliphanti'], ['Omgurku Exodus'],
+    ['Highplains'], ['Spirit Communions'], ['Gorkunash'], ['Hachutukara'],
+    ['The Breath','Breath'], ['Hronu'], ['Kruru'], ['Muunu'], ['Naru'], ['Tothu'], ['Uung'], ['Anan'],
+    ['Drenkirra'], ['Fey-knot'], ['Three-Fish Pie'], ['Nine Leaf Tea'], ['Boney Shinjimi'],
+    ['Gorobi Ginju','Gorobi'], ['Gikali Ginju','Gikali'], ['Aliri Ginju','Aliri'],
+    ['Gantami Ginju','Gantami'], ['Furunji Funji','Furunji'], ['Foroji Funji','Foroji'],
+    ['Namu’i u Hakaru','Namu’i'], ['Taku’a ao Hakaru','Taku’a'], ['Kaboku Kunji','Kaboku'],
+    ['Kinami Kunji','Kinami'], ['Dzibim Khibu','Dzibim'], ['Dzahiri Khibu','Dzahiri'],
+    ['Nashka Khibu','Nashka','Nashkha'], ['Binding Hatayap','Binding'], ['Oddclaw'],
+    ['Tooth Hatayap','Tooth'], ['Hammerhead Tuhupnuk','Hammerhead'], ['Talisman Hatayap'],
+    ['Bowstring Hatayap','Bowstring'], ['Bird Bone'], ['Khazud'], ['Chief Unek-tai','Unek-tai'],
+    ['Chief Nakaraka','Nakaraka'], ['Hrekemgi Omgurku'], ['Pakapohi Porakaneki'],
+  ].map(([title,...aliases]) => Object.freeze({ title, description: '', aliases: [title,...aliases] }))); // Authored names and aliases; descriptions deliberately blank.
+  const ENCHANT_EFFECTS = Object.freeze({
+    sicced: ['sicced'], fury: ['furiousStamina'], moralized: ['moralizedStamina'],
+    resolve: ['resoluteFooting','resoluteHealth'], burning: ['burningHealth'],
+    frostbitten: ['frostbittenStamina'], mirrored: ['mirroredHealth'],
+    livingFlame: ['burningHealth','kindlingHealth'], livingGust: ['knockdown'],
+    blackBargain: ['soulweightedHealth'], feyDementedStamina: ['dementedStamina'],
+    feyPanickedStamina: ['panickedStamina'], feyHypedPulse: ['hypedStamina'],
+    feyDreadPulse: ['panickedStamina'],
+  }); // Legacy enchantments whose produced resource IDs are implemented by their trigger handlers rather than definition fields.
+  const normalize = text => String(text || '').replace(/[’‘]/g, "'").toLowerCase();
+  const escape = text => text.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+  const loreMatchers = LORE.map(entry => [entry, new RegExp('(?:^|[^\\p{L}\\p{N}])(?:' +
+    entry.aliases.map(alias => escape(normalize(alias))).sort((a,b) => b.length-a.length).join('|') +
+    ')(?=$|[^\\p{L}\\p{N}])', 'u')]); // Compile once, not on each dialogue line.
+  let identity = null; // Active character ID; no cross-character discoveries.
+  let state = null; // Character's in-memory discovery sets.
+  let observed = new WeakSet(); // Only inspect each visible creature once per character.
+  let batchDepth = 0; // Coalesce a burst into one saved snapshot.
+  let dirty = false; // Only first-time additions require save work.
+  let lastEvent = null; // Mobile diagnostics.
+  const validStrings = list => (Array.isArray(list) ? list.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 200) : []);
+  const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  function load() {
+    const profile = window.__hobunjiPlayerProfile;
+    const id = profile?.characterId;
+    if (!id || window.__hobunjiCutscenePreview) return null;
+    if (identity === id && state) return state;
+    if (identity !== null) window.RewardReadout?.clearDiscoveries?.();
+    identity = id;
+    observed = new WeakSet();
+    dirty = false;
+    let raw = profile.compendiumDiscoveries;
+    if (!raw) try {
+      raw = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null')?.characters?.find(ch => ch.id === id)?.compendiumDiscoveries;
+    } catch (_) {}
+    state = { effects: new Set(validStrings(raw?.effects)), lore: new Set(validStrings(raw?.lore)), wildlife: new Map() };
+    for (const [kind, row] of Object.entries(raw?.wildlife || {})) {
+      if (!row || typeof row.label !== 'string') continue;
+      state.wildlife.set(kind, { label: row.label, patterns: new Set(validStrings(row.patterns)), primary: new Set(validStrings(row.primary)), secondary: new Set(validStrings(row.secondary)) });
+    }
+    return state;
+  }
+  function snapshot() {
+    const s = load();
+    if (!s) return { version: 1, effects: [], lore: [], wildlife: {} };
+    return { version: 1, effects: [...s.effects], lore: [...s.lore], wildlife: Object.fromEntries([...s.wildlife].map(([kind,row]) =>
+      [kind,{ label: row.label, patterns:[...row.patterns], primary:[...row.primary], secondary:[...row.secondary] }])) };
+  }
+  function persist() {
+    if (!dirty || batchDepth) return;
+    const profile = window.__hobunjiPlayerProfile;
+    if (!profile || profile.characterId !== identity) return;
+    const record = snapshot(); // Shared character save helper includes pending changes in folder/cloud captures.
+    profile.compendiumDiscoveries = record;
+    window.CharacterMetaSave?.schedule?.({ compendiumDiscoveries: record });
+    dirty = false;
+  }
+  function batch(callback) {
+    batchDepth++;
+    try { return callback(); } finally { batchDepth--; persist(); }
+  }
+  function changed(label, notify) {
+    dirty = true;
+    lastEvent = label;
+    if (notify !== false && window.__hobunjiGameStarted === true) window.RewardReadout?.enqueueDiscovery?.(label);
+    persist();
+  }
+  function discoverEffect(id, notify = true) {
+    const rs = window.ResourceSystem;
+    const def = rs?.AFFLICTIONS?.[id] || rs?.TIMED_DEBUFFS?.[id];
+    const s = load();
+    if (!s || !def || s.effects.has(id)) return false;
+    s.effects.add(id);
+    changed(def.name || id, notify);
+    return true;
+  }
+  function playerEffect(entity, id) {
+    if (entity === window.Combat?.deps?.player && window.__hobunjiGameStarted === true) discoverEffect(id);
+  }
+  function masteryOption(option, notify) {
+    if (!option) return;
+    for (const id of [...Object.keys(option.afflictions || {}), ...Object.keys(option.quickBonusAfflictions || {}), option.quickBonusDebuff?.id].filter(Boolean)) discoverEffect(id, notify);
+  }
+  function enchantments(raw, notify) {
+    if (!raw) return;
+    const es = window.EnchantmentSystem;
+    const clean = es?.cleanWeaponState?.(raw) || raw;
+    for (const id of [...(clean.base || []), ...Object.values(clean.flourishes || {})]) {
+      const def = es?.DEFINITIONS?.[id];
+      if (!def) continue;
+      for (const effect of [...(ENCHANT_EFFECTS[id] || []), def.hitAffliction?.id, def.grantAffliction?.id].filter(Boolean)) discoverEffect(effect, notify);
+    }
+  }
+  function inventoryItem(key, def, notify = true) {
+    if (!load()) return;
+    batch(() => {
+      if (def?.masteryUnlock) window.CombatProgression?.discoverLessonEffects?.(def.masteryUnlock, notify);
+      if (typeof key === 'string' && (def?.harlyaoBoundRelic || key.startsWith('captainBound_'))) {
+        const relic = key.startsWith('captainBound_') ? window.BanditCaptainArmaments?.decodeBoundKey?.(key) : window.HarlyaoRelics?.decodeBoundKey?.(key);
+        enchantments(relic?.enchantments, notify);
+      }
+    });
+  }
+  function gearChanged(gear, notify = true) {
+    if (!load() || !gear) return;
+    batch(() => {
+      window.CombatProgression?.discoverDefaultEffects?.(gear, notify);
+      for (const [key, raw] of Object.entries(gear.weaponEnchantments || {})) if (gear.tools?.[key]) enchantments(raw, notify);
+      for (const entry of gear.trinkets || []) {
+        const effects = window.TrinketSystem?.DEFINITIONS?.[entry?.id]?.effects;
+        for (const id of Object.keys(effects?.afflictions || {})) discoverEffect(id, notify);
+        for (const id of Object.keys(effects?.timedDebuffs || {})) discoverEffect(id, notify);
+      }
+    });
+  }
+  function seedOwned(gear, inventory, definitions) {
+    batch(() => {
+      gearChanged(gear, false);
+      for (const [key, count] of Object.entries(inventory || {})) if (Number(count) > 0) inventoryItem(key, definitions?.[key], false);
+      window.CombatProgression?.discoverLearnedEffects?.(false);
+      const player = window.Combat?.deps?.player;
+      for (const [id, amount] of Object.entries(player?.afflictions || {})) if (amount > 0) discoverEffect(id, false);
+    });
+  }
+  function dialogue(text) {
+    const s = load();
+    if (!s || window.__hobunjiGameStarted !== true || !text) return;
+    const message = normalize(text);
+    batch(() => {
+      for (const [entry, matcher] of loreMatchers) {
+        if (s.lore.has(entry.title) || !matcher.test(message)) continue;
+        s.lore.add(entry.title);
+        changed(entry.title, true);
+      }
+    });
+  }
+  function observe(actor) {
+    const s = load();
+    if (!s || !actor || observed.has(actor) || actor.isBandit || actor.isCompanion || actor.combatTutorialTarget) return;
+    const raw = actor.creatureKey;
+    if (!raw || actor.def?.humanoid || actor.isMinion || /skeleton|lich|bandit|maskbound|rootledoot/i.test(raw)) return;
+    const genetics = window.CreatureGenetics;
+    const kind = /^skeeri-(small|medium|large)$/.test(raw) ? 'skeeri' : genetics?.SPECIES_ALIAS?.[raw] || raw;
+    const hasAnimalTraits = actor.genotype || actor.skeeriPalette || actor.tzatzulIdentity || genetics?.PATTERN_DEFS?.[kind] || actor.def?.diet;
+    if (!hasAnimalTraits) return;
+    const traits = actor.genotype ? genetics?.genotypeTraits?.(kind, actor.genotype) : null;
+    const colors = traits?.colors || [];
+    const patterns = (traits?.patterns || []).filter(layer => layer.enabled).map(layer => layer.label || layer.id);
+    const primary = colors.filter(color => color.id === 'base').map(color => color.color);
+    const secondary = colors.filter(color => color.id === 'secondary').map(color => color.color);
+    if (actor.skeeriPalette) { primary.push(actor.skeeriPalette.body); secondary.push(actor.skeeriPalette.pattern); patterns.push('Skeeri markings'); }
+    if (actor.tzatzulIdentity?.tintHex) primary.push(actor.tzatzulIdentity.tintHex);
+    observed.add(actor);
+    batch(() => {
+      let row = s.wildlife.get(kind);
+      if (!row) {
+        const label = kind === 'skeeri' ? 'Skeeri' : actor.def?.label && raw === kind ? actor.def.label : kind.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+        row = { label, patterns: new Set(), primary: new Set(), secondary: new Set() };
+        s.wildlife.set(kind, row);
+        changed(label + ' (Wildlife)', true);
+      }
+      const add = (set, values, label, color = false) => {
+        for (let value of values) {
+          if (color && !/^#[0-9a-f]{6}$/i.test(value || '')) continue;
+          if (typeof value !== 'string' || !value) continue;
+          if (color) value = value.toLowerCase();
+          if (set.has(value)) continue;
+          set.add(value);
+          changed(row.label + ' — ' + label + ': ' + value, true);
+        }
+      };
+      add(row.patterns, patterns, 'pattern');
+      add(row.primary, primary, 'primary color', true);
+      add(row.secondary, secondary, 'secondary color', true);
+    });
+  }
+  function scanWildlife(deps, area) {
+    if (!window.__hobunjiGameStarted || !deps?.player || !deps.TILE || !load()) return;
+    const maxDistance = (12 * deps.TILE) ** 2; // Nearby rendered wildlife only; uses existing two-second spawn scan.
+    batch(() => {
+      for (const actor of deps.hostileObjects || []) {
+        if (observed.has(actor) || actor.areaId !== area || !(actor.health > 0) || actor._denHidden || actor._wildlifeVisualLodHidden || actor._wildlifeVisualsReleased || !actor.avatarRef?.group?.visible) continue;
+        if ((actor.x - deps.player.x) ** 2 + (actor.y - deps.player.y) ** 2 <= maxDistance) observe(actor);
+      }
+    });
+  }
+  window.CompendiumDiscovery = Object.freeze({
+    playerEffect, discoverEffect, masteryOption, inventoryItem, gearChanged, seedOwned, dialogue, scanWildlife,
+    hasEffect: id => load()?.effects.has(id) === true,
+    loreEntries: () => LORE.filter(entry => load()?.lore.has(entry.title)).map(({title,description}) => ({title,description})),
+    wildlifeEntries: () => Object.values(snapshot().wildlife),
+    snapshot, debugSnapshot: () => ({...snapshot(), characterId: identity, lastEvent}),
+  });
+})();

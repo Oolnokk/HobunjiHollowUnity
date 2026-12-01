@@ -1847,6 +1847,7 @@
               window.WorldPopupText.queueReward('currency', `${delta > 0 ? '+' : '-'}${Math.abs(delta)}g`);
             } else if (delta > 0) {
               const def = ITEM_DEFS[key];
+              window.CompendiumDiscovery?.inventoryItem?.(key, def);
               window.WorldPopupText.queueReward('loot', `+${delta} ${def?.label || key}`);
             }
           }
@@ -2471,10 +2472,12 @@
       // back" step for the character-scoped saves below now lives in
       // js/character-meta-save.js.
       function saveGearInventory() {
+        if (window.__hobunjiGameStarted) window.CompendiumDiscovery?.gearChanged?.(gearInventory);
         window.CharacterMetaSave.update(ch => { ch.gearInventory = gearInventory; });
       }
 
       function scheduleCombatGearSave() {
+        if (window.__hobunjiGameStarted) window.CompendiumDiscovery?.gearChanged?.(gearInventory);
         window.CharacterMetaSave.schedule({ gearInventory }); // Motes, mastery and armor share the same live character gear record.
       }
 
@@ -34918,6 +34921,7 @@
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;
+        window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);
       }
 
       // Dev Companion quick save/load (exact-placement save states) now lives

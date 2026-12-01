@@ -2105,6 +2105,7 @@
     denCheckTimer -= dt;
     if (denCheckTimer > 0) return;
     denCheckTimer = DEN_CHECK_INTERVAL_S;
+    window.CompendiumDiscovery?.scanWildlife?.(deps, currentArea);
     processDueCaves();
     restoreTothalSheltersAfterTravel(); // One-time storm-end cleanup of any previous wilderness regions, not just the active map.
     const blizzardShelter = updateTothalWildlifeShelter(currentArea); // Reuse the existing two-second storm/shelter decision instead of checking the calendar twice.

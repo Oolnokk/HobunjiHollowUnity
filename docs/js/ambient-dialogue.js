@@ -798,6 +798,7 @@
       visibleChars: -1,
     };
     state.active.push(event);
+    if (event.directedAtPlayer) window.CompendiumDiscovery?.dialogue?.(message);
     if (isNewborn) state.lastBabySpeech = { speakerId: options.speakerId, text: message, carried: !!carriedBaby, root: speechRoot?.name || null }; // Updated only for a rendered bubble, never for unsupported render attempts.
     window.HobunjiEmojiReactions?.reactToDialogue?.(speechRoot, { ...options, tone: event.tone }); // NPC greeting, acceptance/refusal and personality reactions reuse the one emoji owner.
     drawText(event, '');

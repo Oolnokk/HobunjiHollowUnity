@@ -7,7 +7,7 @@
   if (window.LoadingScreenRuntime?.installed) return;
 
   const CONFIG_URL = 'config/loading-screens.json';
-  const COMPENDIUM_URL = 'js/compendium-ui.js?v=20261018ringswap1';
+  const COMPENDIUM_URL = 'js/compendium-ui.js?v=20261201discovery1';
   const LORE_FONT_URL = 'assets/hud/KhymeryyanRomanLetters+Numbers.otf.ttf';
   const TANKAN_FONT_URL = 'assets/hud/tankanscript_rotated_flipped_horiz.otf';
   const MIN_VISIBLE_MS = 5000; // Used by hide() so boot/map loaders stay readable for at least five seconds.
@@ -350,12 +350,14 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
   }
 
   function extractCompendiumTips() {
-    try { window.CompendiumUI?.install?.(); } catch (_) {}
+    try { window.CompendiumUI?.install?.(); window.CompendiumUI?.render?.(); } catch (_) {}
     const pane = document.querySelector?.('#mpCompendium');
     if (!pane) return [];
     const tips = [];
     const cards = pane.querySelectorAll?.('.compendium-entry') || [];
     for (const card of cards) {
+      const category = card.closest?.('.compendium-section')?.dataset?.compendiumCategory;
+      if (category === 'lore' || category === 'wildlife' || category === 'afflictions') continue; // No discovery-specific spoilers in travel tips.
       const title = card.querySelector?.('.compendium-entry-title')?.textContent?.trim() || 'Compendium';
       if (/unavailable|diagnostic/i.test(title)) continue;
       const copy = compactTip(card.querySelector?.('.compendium-entry-copy')?.textContent);

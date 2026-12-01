@@ -986,6 +986,7 @@
     _npcDialogueColorRuns = window.DialogueRichText.parse(_wowDrunkifyNpcSpeech(text));
     const resolvedText = window.DialogueRichText.plain(_npcDialogueColorRuns); // Speech timing and mouth motion never count markup characters.
     _npcDialogueVisibleCharacters = 0;
+    window.CompendiumDiscovery?.dialogue?.(resolvedText);
     _applyNpcDialogueLinePresentation(resolvedText, node);
     const cfg = npcDialogueTypewriterConfig();
     if (!cfg.enabled) {
