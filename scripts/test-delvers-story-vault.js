@@ -237,6 +237,11 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert.equal(areaOf(roofNode),135);
   assert.equal(floorNode.geometry.attributes.normal.array[1],1);
   assert.equal(roofNode.geometry.attributes.normal.array[1],-1);
+  const lintel=nodes.find(node=>node.name==='story_vault_exit_lintel');
+  const lintelY=Array.from(lintel.geometry.attributes.position.array).filter((_,i)=>i%3===1);
+  assert(Math.abs(Math.min(...lintelY)-2.4)<1e-5,'exit remains open below the shared corridor roof');
+  assert(Math.abs(Math.max(...lintelY)-3.6)<1e-5,'exit lintel closes the gap to the room ceiling');
+  assert(lintel.userData.ruinNoPattern);
   assert.equal(ruin.getState().storyVault.visuals.wallPatterns,false);
   assert(nodes.filter(node=>node.name.startsWith('story_vault_wall_')).every(node=>node.userData.ruinNoPattern));
   assert.equal(ruin.getTitle(),'Forgotten Harlyao Vault');
