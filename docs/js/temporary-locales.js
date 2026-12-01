@@ -62,7 +62,9 @@
   function isBlocked(zone, x, y, clearableTypes, objectsById = null) {
     const t = tileAt(zone, x, y);
     if (!root.WildernessPlacementRules.temporaryTerrainAllowed(t)) return true;
-    if (root.WildernessObjectFootprints?.isSceneryReserved?.(zone, x, y)) return true; // Shared generated-scenery reservation stops a later camp from occupying a permanent stone.
+    // A complete reservation mask is built in blockedSummedArea. Legacy/lightweight
+    // footprint providers may only expose the per-point scenery check.
+    if (!root.WildernessObjectFootprints?.visitPlacementReservations && root.WildernessObjectFootprints?.isSceneryReserved?.(zone,x,y)) return true;
     if (!t.occupiedBy) {
       // A generated solid with missing occupancy metadata is not empty space.
       // Otherwise a temporary locale can stamp on an unregistered boulder/ore
@@ -93,11 +95,16 @@
   function blockedSummedArea(zone, clearableTypes) {
     const cols = zone.cols, rows = zone.rows, stride = cols + 1;
     const objectsById = indexObjectsById(zone);
+    const buried = zone.zoneId == null ? [] : [
+      ...(root.RuinSites?.knownBuriedReservations?.(zone.zoneId)||[]),
+      ...(root.WildTreasure?.placementReservations?.(zone.zoneId)||[]),
+    ]; // Read-only snapshots; never generate a buried site from a camp search.
+    const reserved = root.WildernessPlacementRules.reservedPointMask(zone,buried,root.WildernessObjectFootprints);
     const sums = new Int32Array(stride * (rows + 1));
     for (let y = 0; y < rows; y++) {
       let rowCount = 0;
       for (let x = 0; x < cols; x++) {
-        if (isBlocked(zone, x, y, clearableTypes, objectsById)) rowCount++;
+        if (reserved[y*cols+x] || isBlocked(zone,x,y,clearableTypes,objectsById)) rowCount++;
         sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + rowCount;
       }
     }

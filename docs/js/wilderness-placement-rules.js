@@ -154,7 +154,7 @@
 
   // Shared point placement for berries, reagents, buried treasure and ruin
   // entrances. Callers keep their own RNG and additional reservations.
-  function findFlatEmptyTiles(zone,layout,count,rng,extraOccupied,types,isSolid){
+  function findFlatEmptyTiles(zone,layout,count,rng,extraOccupied,types,isSolid,footprints){
     const grid=zone?.grid;
     if(!grid)return [];
     const cols=zone.cols,rows=zone.rows;
@@ -169,6 +169,7 @@
     for(const f of layout?.furniture||[])mark(f.col,f.row,1,1);
     for(const f of layout?.wildernessFoliageFurniture||[])mark(f.col,f.row,f.footprintW||1,f.footprintD||1);
     for(const p of extraOccupied||[])mark(p.col,p.row,1,1);
+    footprints?.visitPlacementReservations?.(layout,mark); // Existing camp and scenery reservations, painted once into the scatter mask.
     const candidates=[]; // Row-major collection + original seeded shuffle preserves deterministic selection.
     for(let r=1;r<rows-1;r++)for(let c=1;c<cols-1;c++){
       if(!occupied[r][c]&&flatScatterAllowed(grid[r]?.[c],types,isSolid))candidates.push({col:c,row:r});
@@ -178,6 +179,27 @@
       [candidates[i],candidates[j]]=[candidates[j],candidates[i]];
     }
     return candidates.slice(0,count);
+  }
+
+  function runtimePlacementReserved(layout,col,row,footprints){
+    return !!(footprints?.isTemporaryLocaleReserved?.(layout,col,row,0)||footprints?.isSceneryReserved?.(layout,col,row));
+  }
+
+  // Used by late locale searches. A hard exclusion cannot be relaxed by the
+  // camp system's retry policy (which only changes optional spacing).
+  function reservedPointMask(zone,points,footprints){
+    const cols=zone.cols,rows=zone.rows;
+    const mask=new Uint8Array(cols*rows); // One flat occupancy map per placement attempt.
+    const mark=(x,y,w=1,h=1)=>{
+      if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0)return;
+      const left=Math.max(0,Math.floor(x)),right=Math.min(cols,Math.ceil(x+w));
+      for(let r=Math.max(0,Math.floor(y));r<Math.min(rows,Math.ceil(y+h));r++){
+        if(left<right)mask.fill(1,r*cols+left,r*cols+right);
+      }
+    };
+    footprints?.visitPlacementReservations?.(zone,mark);
+    for(const point of points||[])if(inside(point?.col,point?.row,cols,rows))mark(point.col,point.row);
+    return mask;
   }
 
   function groundEnemyAllowed(tile){
@@ -212,5 +234,5 @@
     sourceTileAllowed,sourceAreaFree,footprintBBox,rectsOverlap,copseTerrainAllowed,
     temporaryTerrainAllowed,temporaryOccupantAllowed,denBoundary,denCliffFootprintAllowed,
     denCliffApproachAllowed,runtimeDenTerrainAllowed,denConnectivityAllowed,waterwayKind,
-    canCoverExportedTerrain,flatScatterAllowed,findFlatEmptyTiles,groundEnemyAllowed,tribePointAllowed,tentEscapeTerrainAllowed,flatFootprint});
+    canCoverExportedTerrain,flatScatterAllowed,findFlatEmptyTiles,runtimePlacementReserved,reservedPointMask,groundEnemyAllowed,tribePointAllowed,tentEscapeTerrainAllowed,flatFootprint});
 });

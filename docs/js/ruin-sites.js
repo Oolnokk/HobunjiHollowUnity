@@ -214,11 +214,15 @@
     if (!workspaceCurrent(zoneId)) return null;
     const saved = guild.vaultSite?.();
     const zi = currentZoneInfo(zoneId); // Choose only after the genuine generated Western Slope grid is available.
+    const layout = deps?._zoneLayouts?.get?.(zoneId); // Shared footprint identity survives scene eviction.
+    const rules = window.WildernessPlacementRules;
+    const footprints = window.WildernessObjectFootprints;
     const currentSaved = saved?.zoneId === zoneId && Number(saved.cycle) === cycle() && Number.isInteger(saved.col) && Number.isInteger(saved.row); // Validate existing saves only when terrain is available.
     if (currentSaved) {
-      if (!zi?.grid) return saved;
+      const occupied = rules.runtimePlacementReserved(layout,saved.col,saved.row,footprints);
+      if (!zi?.grid) return occupied?null:saved;
       const savedTile = zi.grid[saved.row]?.[saved.col]; // Keep a freshly dug trench until the normal post-dig callback reveals the vault.
-      if (window.WildernessPlacementRules.canKeepBuried(savedTile,deps.TileType)) return saved;
+      if (!occupied&&rules.canKeepBuried(savedTile,deps.TileType)) return saved;
     }
     if (!zi?.grid) return null;
     const searchWorld = worldId(), searchCycle = cycle(), now = Date.now(); // Scope a failed search to this exact world/grid incarnation.
@@ -226,7 +230,6 @@
     if (failed?.world === searchWorld && failed.cycle === searchCycle && now < failed.retryAt) return null;
     const retryLater = () => { vaultFailedSearch.set(zi.grid,{world:searchWorld,cycle:searchCycle,retryAt:now+1000}); }; // Recover promptly if the terrain or save becomes available.
     const rng = rngFor('story-vault-position'); // Deterministic for a world/Tothal cycle without consuming normal treasure streams.
-    const layout = deps?._zoneLayouts?.get?.(zoneId);
     const avoid = [...(layout?.dens || []), ...(layout?.buildings || []), ...(layout?.localeInstances || [])].map(o => ({
       col:Number(o.col ?? o.x ?? o.gridX), row:Number(o.row ?? o.y ?? o.gridZ),
     })).filter(p => Number.isFinite(p.col) && Number.isFinite(p.row)); // Avoid landmarks/den mouths, not every bush and forage resource across a dense wilderness.
@@ -235,12 +238,11 @@
       &&record.buried); // Reserve completed relic-recovery tombs too; their entrance can still be needed.
     const treasure = treasureReservations(zoneId); // Cache occupied positions once per placement or repair.
     const openHoles = Object.values(state().holes || {}).filter(hole => hole.zoneId === zoneId && hole.state === 'open'); // Avoid existing open entrances.
-    const rules = window.WildernessPlacementRules; // Use the same blocked-terrain input as the weekly treasure picker.
     const pickerAvoid = [...avoid,...treasure,...openHoles,...namedBurrows,...rules.blockedBuriedTiles(zi,deps.TileType)]; // Exclude invalid tiles before sampling instead of exhausting the sample on roads.
     let picks = deps?.findZoneFlatEmptyTiles?.(zoneId, 48, rng, pickerAvoid) || [];
     const viableFrom = candidates => candidates.filter(({col,row}) => {
       if (!rules.inside(col,row,zi.cols,zi.rows,8)) return false;
-      if (!rules.canPlaceBuried(zi.grid[row]?.[col],deps.TileType)) return false;
+      if (!rules.canPlaceBuried(zi.grid[row]?.[col],deps.TileType)||rules.runtimePlacementReserved(layout,col,row,footprints)) return false;
       if (!rules.clearOf(col,row,avoid,6)) return false;
       if (treasure.some(p => p.col === col && p.row === row)) return false;
       if (openHoles.some(hole => hole.col === col && hole.row === row)) return false;
@@ -302,6 +304,7 @@
     for(const p of [...(layout.decor||[]),...(layout.furniture||[])])mark(p.col,p.row,p.w,p.h);
     for(const p of layout.wildernessFoliageFurniture||[])mark(p.col,p.row,p.footprintW,p.footprintD);
     for(const locale of layout.localeInstances||[])for(const obj of locale.objects||[])mark(obj.x,obj.y,obj.w,obj.h);
+    window.WildernessObjectFootprints?.visitPlacementReservations?.(layout,mark);
     const candidates=[]; // Shuffled once at relocation, not at every Map-tab render or active companion frame.
     for(const tile of layout.tiles){
       const col=Number(tile.c),row=Number(tile.r);
@@ -326,7 +329,8 @@
     for(const [theme,record] of Object.entries(store.authored)) {
       if(!record||record.zoneId!==zoneId||!accessible(theme,record)||(!zi?.grid&&!layout?.tiles?.length))continue;
       const sameCycle=record.cycle===cycle(); // Current-cycle buried records can need the same save repair as the story vault.
-      const repair=sameCycle&&record.buried&&zi?.grid&&!rules.canKeepBuried(zi.grid[record.row]?.[record.col],deps.TileType);
+      const repair=sameCycle&&record.buried&&((zi?.grid&&!rules.canKeepBuried(zi.grid[record.row]?.[record.col],deps.TileType))
+        ||rules.runtimePlacementReserved(layout,record.col,record.row,window.WildernessObjectFootprints));
       if(sameCycle&&(record.buried||!record.completed)&&!repair)continue;
       const avoided=[...(layout?.dens||[]),...(layout?.buildings||[]),...(layout?.localeInstances||[]),
         ...treasureReservations(zoneId),
@@ -337,7 +341,7 @@
         .filter(o=>Number.isFinite(o.col)&&Number.isFinite(o.row));
       if(Number.isInteger(record.col)&&Number.isInteger(record.row))avoid.push({col:record.col,row:record.row}); // Relocation never repeats the previous entrance.
       const rng=rngFor(`authored-burrow|${theme}`); // Location seed changes with Tothal, dungeon seed stays fixed.
-      const layoutCandidates=!repair&&layout?.tiles?.length?layoutBurrowCandidates(layout,rng):null; // New-cycle generation uses the published layout; same-cycle repair uses the actual live terrain.
+      const layoutCandidates=(!repair||!zi?.grid)&&layout?.tiles?.length?layoutBurrowCandidates(layout,rng):null; // New-cycle generation uses the published layout; same-cycle repair uses the actual live terrain.
       const pickerAvoid=layoutCandidates?avoid:[...avoid,...rules.blockedBuriedTiles(zi,deps.TileType)]; // Reserve invalid surfaces before sampling.
       const rawTileByPos=layoutCandidates?new Map(layout.tiles.map(tile=>[`${tile.c},${tile.r}`,tile])):null;
       let selected=null;
@@ -347,7 +351,8 @@
           const cols=layoutCandidates?layout.cols:zi?.cols,rows=layoutCandidates?layout.rows:zi?.rows; // Dimensions must belong to the same terrain incarnation as the sampled tiles.
           if(!rules.inside(col,row,cols,rows,4))return false;
           const tile=rawTileByPos?.get(`${col},${row}`)||zi?.grid?.[row]?.[col]; // Scene data may lag one shift behind the published map layout.
-          return rules.canPlaceBuried(tile,deps.TileType)&&rules.clearOf(col,row,avoid,5);
+          return rules.canPlaceBuried(tile,deps.TileType)&&rules.clearOf(col,row,avoid,5)
+            &&!rules.runtimePlacementReserved(layout,col,row,window.WildernessObjectFootprints);
         });
         if(selected)break;
       }
@@ -365,6 +370,18 @@
   function authoredDigSpots(zoneId) {
     return authoredBuriedSites(String(zoneId)).filter(record=>!record.dug)
       .map(record=>({col:record.col,row:record.row,theme:record.theme})); // Shared treasure hints and scatter exclusion.
+  }
+  // Camp placement must not create or relocate a ruin as a side effect.
+  // Read only current-world/cycle positions, even when no scene is resident.
+  function knownBuriedReservations(zoneId) {
+    if(!deps||!workspaceCurrent(zoneId))return [];
+    const current=cycle(),guild=window.DelversGuild;
+    const story=['search','report'].includes(guild?.vaultPhase?.())&&guild?.hasTalisman?.()?guild.vaultSite?.():null;
+    const belongs=record=>record?.zoneId===zoneId&&Number(record.cycle)===current
+      &&Number.isInteger(record.col)&&Number.isInteger(record.row);
+    const named=Object.values(progressStore().authored).filter(record=>record?.buried&&belongs(record));
+    const holes=Object.values(state().holes||{}).filter(hole=>hole.zoneId===zoneId);
+    return [...(belongs(story)?[story]:[]),...named,...holes];
   }
   function buriedReservations(zoneId) {
     const zone=String(zoneId); // All buried and exposed entrances are reservations, not just companion dig hints.
@@ -1252,7 +1269,7 @@
   window.RuinSites = Object.freeze({
     init, registerWorkspace, sourceCensus, expandLocaleDefs, buildZoneMeshes, objectAt, completeActiveRuin, onRuinLeft, relocatedReturnAnchor,
     openHole, holeAt, treasureHoleChance, syncMapMarkers, installRangedHook, trackNearby,
-    authoredBuriedSites,authoredDigSpots,buriedReservations,authoredDigCheck,updateStoneSensing,stoneTargets,
+    authoredBuriedSites,authoredDigSpots,buriedReservations,knownBuriedReservations,authoredDigCheck,updateStoneSensing,stoneTargets,
     storyVaultSite, storyVaultDigCheck, refreshStoryVault,
     activeRuinProgress,saveActiveRuinProgress,isActiveRuinChestOpened,markActiveRuinChestOpened,enterCaveRuin,isCaveRuinCompleted,
     isActiveRuinBossDefeated,markActiveRuinBossDefeated, // World-scoped boss outcome survives re-entry until the site expires.
