@@ -286,10 +286,48 @@
     const next = window.HobunjiCharacterRigScaleDefaults?.scaleFor?.(species, gender);
     if (!next) return { value, upgraded: false };
     const hand = normalizedRigScaleNumber(value?.handScale), foot = normalizedRigScaleNumber(value?.footScale);
-    return { value: { ...next, ...(hand != null ? { handScale: hand } : {}), ...(foot != null ? { footScale: foot } : {}) }, upgraded: true }; // Keep separately authored hand/foot sizes.
+    const authoredParts = Object.fromEntries(limbAxisFields.filter(field => scale[field]).map(field => [field, scale[field]])); // Preserve explicit XYZ edits through legacy body migration.
+    return { value: { ...next, ...(hand != null ? { handScale: hand } : {}), ...(foot != null ? { footScale: foot } : {}), ...authoredParts }, upgraded: true }; // Keep separately authored hand/foot sizes.
+  }
+
+  function migrateStoredPartAxesOnce() {
+    const migrationKey = 'hobunjiIndependentExtremityAxes.v1'; // Prevents an intentional later edit to a former default from being reset.
+    const defaults = window.HobunjiCharacterRigScaleDefaults;
+    if (!defaults?.migrateLegacyPartAxes) return;
+    try {
+      if (localStorage.getItem(migrationKey)) return;
+      const migrate = (key, anatomy) => {
+        if (!anatomy) return false;
+        const [species, gender] = key.split('::');
+        let changed = false;
+        for (const field of limbAxisFields) {
+          const previous = anatomy[field];
+          const next = defaults.migrateLegacyPartAxes(species, gender, field === 'handScaleAxes' ? 'hand' : 'foot', previous);
+          if (next !== previous) { anatomy[field] = { ...next }; changed = true; }
+        }
+        return changed;
+      };
+      for (const storageKey of [RIG_SCALE_STORAGE_KEY, LEGACY_SCALE_STORAGE_KEY_V1, LEGACY_RIG_SAVE_KEY]) {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) continue;
+        let parsed;
+        try { parsed = JSON.parse(raw); } catch (_) { continue; }
+        if (!parsed || typeof parsed !== 'object') continue;
+        let changed = false;
+        if (storageKey === LEGACY_RIG_SAVE_KEY) {
+          const profiles = parsed.profiles || parsed.attachmentRigProfiles || parsed;
+          for (const [rawKey, profile] of Object.entries(profiles.characters || {})) changed = migrate(profileKeyFromEntry(rawKey, profile), profile?.anatomy) || changed;
+        } else {
+          for (const [key, scale] of Object.entries(parsed)) if (scale && typeof scale === 'object') changed = migrate(key, scale) || changed;
+        }
+        if (changed) localStorage.setItem(storageKey, JSON.stringify(parsed));
+      }
+      localStorage.setItem(migrationKey, '1');
+    } catch (_) {} // Storage may be disabled; fresh runtime defaults still remain correct.
   }
 
   function restorePersistedRigScales() {
+    migrateStoredPartAxesOnce();
     let recoveredLegacy = 0;
     let migratedLongoran = false; // Persists migrated earlier *default* saves so they do not mask the newly shipped female Longoran height.
     try {
