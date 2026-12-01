@@ -8,6 +8,7 @@ async function main(){
   let loads=0,failImage=true;
   class ImageMock{set src(_url){assert.equal(this.crossOrigin,'anonymous','CORS mode must be set before the image request');loads++;if(failImage){failImage=false;this.onerror();return;}this.width=4;this.height=5;this.onload();}}
   const doc={createElement:()=>({width:0,height:0,getContext:()=>({drawImage(){},getImageData:()=>({data:alpha}),clearRect(){},save(){},restore(){},translate(){},scale(){}})})};
+  w.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
   new Function('window','document','Image','performance',fs.readFileSync('docs/js/wilderness-encounter-runtime.js','utf8'))(w,doc,ImageMock,{now:()=>now});
   const R=w.WildernessEncounterRuntime;
   const scene={};assert.equal(R.sceneMatches({zone:'a',scene},'a',scene),true);
