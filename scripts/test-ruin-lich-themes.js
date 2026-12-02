@@ -106,6 +106,7 @@ function setup(theme, playerX = 3.1, playerZ = 3.1, options = {}) {
   }; // Gameplay APIs stubbed at the contract boundaries, not duplicated in the tests.
   const document = {getElementById:() => null}; // The mobile diagnostics path intentionally handles a missing badge.
   const Audio = class {constructor(url){this.url=url;this.playbackRate=1;}play(){audioEvents.push({url:this.url,rate:this.playbackRate});return Promise.resolve();}};
+  vm.runInNewContext(require('fs').readFileSync('docs/js/planar-surfaces.js','utf8'),{window}); // Shared ice/icicle builders.
   vm.runInNewContext(themeSource, {window, document, Audio, console}, {filename:'dev-random-ruin-lich-themes.js'});
   const floorSet = new Set();
   for(let x=2;x<(options.maxX||12);x++)for(let z=2;z<12;z++)floorSet.add(x+','+z);

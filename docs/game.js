@@ -15371,6 +15371,7 @@
 
       function discardGeneratedMineFloor(mapId) {
         if (!window.TownMine?.floorFromMapId?.(mapId)) return;
+        window.MinePlanarEnvironment?.dispose?.(mapId); // Ice, icicles and lava belong to this generated visit.
         invalidatePendingBuildingLoad(mapId); // A discarded mine-floor build must not publish stale geometry after a later entrance.
         const info = _buildingScenes.get(mapId);
         if (info?.scene && currentArea === mapId) {
@@ -16131,6 +16132,7 @@
               _markOutline(rockGroup);
               oreRockMeshes.set(`${rock.col},${rock.row}`, rockGroup);
             }
+            window.MinePlanarEnvironment?.build?.({ THREE, scene: bScene, mapId, mapData, grid: bGrid }); // Floors 61..90 only (mapData.planarEnvironment).
             let spawnedMineEnemyCount = 0;
             const gangConfig = await window.BanditCombat?.loadGangConfig?.(); // Used as the existing melee humanoid combat baseline for Ghoul instances.
             for (const spawn of (mapData.mineEnemySpawns || [])) {
@@ -20438,7 +20440,7 @@
         // no extra post-movement teleport or input-duration imitation.
         const icePhysics = currentArea === 'map_i_dev_random_ruin'
           ? window.DevRandomRuinLichThemes?.movementPhysicsAt?.(player.x / TILE, player.y / TILE)
-          : null;
+          : window.MinePlanarEnvironment?.movementPhysicsAt?.(currentArea, player.x / TILE, player.y / TILE) || null; // Tothium floors share the ruin's ice traction.
         // A downed player crawls (js/player-crawl.js): velocity follows the
         // pull of the left arm along its reach axis, and inputs outside that
         // cone pivot the body instead of moving it.
@@ -26637,7 +26639,8 @@
         }
 
         const groundedTargetY = standY + (!stoodOnRaisedSupport && tile.water > 0.05 ? tile.water * WATER_UNIT * 0.6 : 0)
-          + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink; // Water beneath a bridge must not float its walker above the deck.
+          + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink // Water beneath a bridge must not float its walker above the deck.
+          - (window.MinePlanarEnvironment?.presentationSink?.(currentArea) || 0); // Kanthium plasm visibly drags the body down before it kills.
         if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging) {
           // Once the strike's straight flight ends, gravity owns only the
           // remaining world-Y separation. A confirmed enemy hit creates a
@@ -27672,6 +27675,7 @@
 
           const miscGameplayPerf = window.PerfProfiler?.begin('misc gameplay'); // Dens/climbing/tent interactions and transition-spot checks below.
           window.ClimbSystem?.updateFallenNests?.(dt);
+          window.MinePlanarEnvironment?.update?.(dt); // Planar mine hazards (icicles, lava burns) for the current floor only.
           if (!localPaused) { // The local player's own interactions stay held under their menu (the world above keeps running in co-op).
             window.DenNestSystem.updateNestInteraction(dt);
             window.CorpseHoldLoot?.update(dt); // Short hold-to-loot bodies (cave catacomb skeletons) — js/corpse-hold-loot.js.
@@ -33641,6 +33645,15 @@
         refreshInventory: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
         save: saveMemberWorldData,
         travelToFloor: floor => enterBuilding(window.TownMine.mapIdForFloor(floor)),
+      });
+
+      // Planar mine bands (Tothium ice/icicles, Hronium lava) live in js/mine-planar-environment.js.
+      window.MinePlanarEnvironment?.init?.({
+        player, hostileObjects, TILE,
+        getCurrentArea: () => currentArea,
+        getPlayerFeetY: () => Number(player.physicalFeetY ?? playerMesh?.position?.y),
+        damagePlayer, damageCreature,
+        handlePlayerDeath: reason => { if (!window.PlayerDowned?.interceptDeath?.(reason)) respawnPlayer(reason); }, // Same death route as PlayerVitals.
       });
 
       window.TownMineDescent.init({

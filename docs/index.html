@@ -117,7 +117,7 @@
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
-  <script src="js/adventuring-jug-world.js?v=20261129h0bb11f9"></script>
+  <script src="js/adventuring-jug-world.js?v=20261202h9b54ac9"></script>
   <script src="js/adventuring-tools.js?v=20261202collisionAudit2"></script> <!-- Adventure tools; torch and later unlocks. -->
   <script src="js/tool-world-upright.js?v=20261114torchTipMinusY1"></script> <!-- Shared authored world-space neutral rotation. -->
   <!-- Farm editor + farm layout save/load persistence, extracted out of
@@ -126,6 +126,7 @@
        window.FarmEditor.init(...) very early (right after
        createInitialGrid(), before loading any saved farm layout) and
        window.FarmEditor.loadFarmLayout()/etc. immediately after. -->
+  <script src="js/planar-surfaces.js?v=20261202planar1"></script> <!-- Shared ice/icicle/lava builders for ruin lich traditions and planar mine bands. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="farm"></script> <!-- Ordered farm editor, plot and farmwork UI modules; their cache versions live in farm.js. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="world-surface"></script> <!-- Terrain geometry, grass/crop rendering and active-area accessors extracted from game.js -->
   <!-- Small self-registering lookup for furniture/lantern-mask point lights
@@ -772,7 +773,8 @@
   <!-- Shared Cloud Forest mist cylinders: always in the forest, and wind-driven
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
-  <script src="js/cloud-forest-fog.js?v=20261130caveMouth2"></script>
+  <script src="js/underground-environment.js?v=20261202planar1"></script>
+  <script src="js/cloud-forest-fog.js?v=20261202planar1"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -861,15 +863,16 @@
   <!-- Cave height tuning (window.HobunjiCaveShapeConfig), read by cavern-generator.js at carve time. -->
   <script src="config/cave-shape.js?v=20261013caveshape1"></script>
   <script src="js/cavern-sculptor.js?v=20261202height1"></script>
-  <script src="js/cavern-generator.js?v=20261202height1"></script>
+  <script src="js/cavern-generator.js?v=20261202planar1"></script>
   <script src="js/tzatzul-nest-interior.js?v=20261108tzflightnest2"></script> <!-- Author four high-vault boss rooms using the existing cavern mesh and stone stalagmite generator. -->
   <script src="js/ore-rock-textures.js?v=20261128compositorMaterials1"></script> <!-- Shared metal-bodied ore and verdigris materials: mine, wilderness, caves. -->
   <script src="js/faceted-rocks.js?v=20261120h4dacd76"></script> <!-- Low-poly ore rocks: flat faces each wearing the stretched rock PNG (its drawn border is the outline). -->
   <script src="js/statue-ruin-debris.js?v=20261120statuedebris1"></script> <!-- Statue footprints hold super-ruined Debris-ifier V50 outdoor debris. -->
   <script src="js/cavern-ore-rocks.js?v=20261129caveRenewalAudit1"></script>
   <script src="js/mine-keystone-chamber.js?v=20261202chamber1"></script>
-  <script src="js/town-mine.js?v=20261202height1"></script>
-  <script src="js/town-mine-descent.js?v=20261023mdesc2"></script>
+  <script src="js/mine-planar-environment.js?v=20261202planar1"></script>
+  <script src="js/town-mine.js?v=20261202planar1"></script>
+  <script src="js/town-mine-descent.js?v=20261202hae3b62d"></script>
   <!-- A wilderness zone's in-bounds elevated plateau/mesa terrain
        (window.ZonePlateauMesa) — pure scene-graph generation, no other
        window.* system reads; must load before game.js, which calls

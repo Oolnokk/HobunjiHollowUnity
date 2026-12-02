@@ -79,6 +79,11 @@ assert.deepEqual(plain(f1.g.vaultTiles), [], 'floor 1 has no vaults');
 const ratio = f61.roof / f1.roof;
 assert(ratio > 2.0 && ratio < 2.9, `floor 61 headroom is ~2.4x floor 1 (${f1.roof.toFixed(2)} -> ${f61.roof.toFixed(2)}, ${ratio.toFixed(2)}x)`);
 assert(f61.g.vaultTiles.length >= 1, 'deep floors carve local vaults');
+{ // Taller sculpts keep the walkable floor at baseline height (walkers stand on tile height 0).
+  const floorMedian = run => median(run.g.floor.filter((_, i) => i % 5 === 0).map(([c, r]) => gen.floorHeightAt(run.g.mesh, c + .5, r + .5)));
+  const base = floorMedian(f1), deep = floorMedian(f61);
+  assert(deep < 0.08 && Math.abs(deep - base) < 0.06, `floor 61 surface stays flat (${base.toFixed(3)} -> ${deep.toFixed(3)})`);
+}
 
 assert(f10.g.chamber, 'floor 10 reserves its chamber under the taller roof');
 for (let l = -1; l <= 1; l++) {

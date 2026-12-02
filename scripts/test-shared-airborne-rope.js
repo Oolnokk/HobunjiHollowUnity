@@ -149,7 +149,7 @@ function world() {
 // specially tagged rope-chain links. It must never recatch the released rope.
 {
   const start=ruinSource.indexOf('  function catchAirborneRope(f, from = null) {');
-  const end=ruinSource.indexOf('\n\n  function createLavaMaterial() {',start);
+  const end=ruinSource.indexOf('\n  // Lava material and world-UV lava geometry now live in js/planar-surfaces.js',start);
   assert(start>=0&&end>start,'the ruin shares one airborne catch routine');
   const rope={id:'another-ordinary-rope',attached:false,burden:null};
   let catches=0; // Confirms both owner-controlled releases and ordinary airborne approaches reach the real catch path.
@@ -207,7 +207,7 @@ function world() {
       state,window,core,()=>{holsters++;},r=>(r.bob=core.bobAt(r)),p=>({...p}),
       p=>{riderPoint=p;},deps);
   const pickStart=ruinSource.indexOf('  function catchAirborneRope(f, from = null) {');
-  const pickEnd=ruinSource.indexOf('\n\n  function createLavaMaterial() {',pickStart);
+  const pickEnd=ruinSource.indexOf('\n  // Lava material and world-UV lava geometry now live in js/planar-surfaces.js',pickStart);
   const catchAirborne=new Function('state','inRuin','ropeCatchPoint','catchRopeInFlight',
     ruinSource.slice(pickStart,pickEnd)+'\nreturn catchAirborneRope;')(
       state,()=>true,(r,p)=>core.catchesAirborne(r,p,{endOnly:!!r.shaftRopeId}),catchRopeInFlight);

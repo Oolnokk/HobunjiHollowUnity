@@ -23,8 +23,6 @@
   const PLATE_FIRING_COLOR = 0xff5b2b;
   const ROPE_DESTINATION_RISE = .78; // Keeps ordinary rope landings clearly above the 0.42u ruin step limit so the rope is visibly required.
   const ROPE_GRAB_ABOVE_LAUNCH = .86; // Places the idle grip at reachable head/hand height over the launch platform instead of inheriting the destination height.
-  const LAVA_TEXTURE_TILE = 4; // World units per lava texture repeat; matches MergedWaterRenderer's default water tiling.
-  const LAVA_SURFACE_DEPTH = .82; // Shader depth mix: bright molten orange with visible flow pattern.
   const AMBIENT_LIFT_SIZE = 2.2;
   const cfg = (path, fallback) => window.DevRandomRuinConfig?.get?.(path, fallback) ?? fallback; // docs/config/random-ruin/ruin-config.json // Standalone pit lift footprint; the rest of the pit floor stays open for its chest.
   const COMPOUND_ELEVATOR_TOP_RISE = .88; // Balcony→rope→elevator compositions begin as a visibly elevated landing before the glyph starts the descent cycle.
@@ -1079,37 +1077,9 @@
     return false;
   }
 
-  function createLavaMaterial() {
-    const water=window.MergedWaterRenderer;
-    if(typeof water?.createMaterial==='function'){
-      const material=water.createMaterial(THREE,{
-        textureUrl:'assets/textures/wibbly_surface.png',
-        deepColor:0xb72b0b,
-        shallowColor:0xff9a24,
-        opacity:1, // Molten rock is opaque: floor tiles must not show through a lava strip.
-      });
-      material.name='dev_ruin_lava_water_material';
-      return material;
-    }
-    return makeBasic(0xe34b16,{transparent:true,opacity:.82,depthWrite:false});
-  }
-
-  // Flat lava surface (laid with rotation.x=-PI/2 at cx,cz). UVs are in world
-  // units like ordinary water (one texture repeat per LAVA_TEXTURE_TILE), so
-  // a large basin shows the same moving liquid as a narrow strip instead of
-  // one stretched copy of the texture that reads as flat orange.
-  function lavaSurfaceGeometry(sizeX,sizeZ,cx,cz,flowX,flowZ) {
-    const geometry=new THREE.PlaneGeometry(sizeX,sizeZ,1,1);
-    const position=geometry.attributes.position,uv=geometry.attributes.uv,count=position.count;
-    for(let index=0;index<count;index++)uv.setXY(index,(cx+position.getX(index))/LAVA_TEXTURE_TILE,(cz-position.getY(index))/LAVA_TEXTURE_TILE);
-    uv.needsUpdate=true;
-    geometry.setAttribute('aDepth',new THREE.Float32BufferAttribute(new Array(count).fill(LAVA_SURFACE_DEPTH),1));
-    geometry.setAttribute('aCoverage',new THREE.Float32BufferAttribute(new Array(count).fill(1),1));
-    const flow=[];
-    for(let index=0;index<count;index++)flow.push(flowX,flowZ);
-    geometry.setAttribute('aFlow',new THREE.Float32BufferAttribute(flow,2));
-    return geometry;
-  }
+  // Lava material and world-UV lava geometry now live in js/planar-surfaces.js (shared with Hronium mine streams).
+  const createLavaMaterial = () => window.PlanarSurfaces.createLavaMaterial(THREE, () => makeBasic(0xe34b16,{transparent:true,opacity:.82,depthWrite:false}));
+  const lavaSurfaceGeometry = (sizeX,sizeZ,cx,cz,flowX,flowZ) => window.PlanarSurfaces.lavaSurfaceGeometry(THREE,sizeX,sizeZ,cx,cz,flowX,flowZ);
 
   function createVisibleRopeLavaHazard(cx,cz,y,length,width,axis) {
     if (state?.context?.theme !== 'hronal') return null; // Rope crossings in Tothal/Kanthic ruins are dry: all lava is Hronal-only.
@@ -1125,17 +1095,7 @@
     return{mesh,cx,cz,y,length,width,axis,lastBurnAt:-Infinity};
   }
 
-  function playLavaSizzle() {
-    const cfg=window.HobunjiDrenkirraPellet?.sfx?.acidSizzle,audioCfg=window.AudioSystem?.gameAudioConfig?.()||{};
-    if(audioCfg.enabled===false||window.AudioSystem?.combatSfxConfig?.()?.enabled===false)return;
-    const url=cfg?.url||'assets/audio/sfx/combat/sfx_acid_sizzle.mp3';
-    try{
-      const audio=new Audio(url);
-      const gameVolume=Math.max(0,Math.min(1,Number(audioCfg.sfxVolume ?? 1)));
-      audio.volume=Math.max(0,Math.min(1,(Number(cfg?.volume)||.9)*gameVolume));
-      audio.play().catch(()=>{});
-    }catch(_){}
-  }
+  const playLavaSizzle = () => window.PlanarSurfaces.playLavaSizzle(); // Shared lava-contact cue now lives in js/planar-surfaces.js.
 
   function startPlatformForTarget(context,room,target,rng) {
     const bounds=roomBounds(context.meta,room),margin=1.45;

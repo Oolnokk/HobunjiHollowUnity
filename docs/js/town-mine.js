@@ -314,6 +314,14 @@
     const persistedCampfire = window.WildernessCampfire?.serialize?.(); // Used to reserve the restored camp tile from this visit's rocks and enemies.
     if (persistedCampfire?.mapId === mapId) excluded.add(`${Math.floor(persistedCampfire.x)},${Math.floor(persistedCampfire.z)}`);
     const keystoneChamber = isBoundaryFloor(floorNumber) ? placeKeystoneChamber(floorNumber, safePlacementFloor, excluded, generated) : null; // Floors 10..90: the only way onward.
+    // Floors 61..90: Tothium ice/icicles, Hronium lava streams or Kanthium plasm, planned around
+    // everything already reserved (exit, campfire, chamber). Hazard and icicle
+    // tiles then leave the rock and enemy pools.
+    const planarEnvironment = window.MinePlanarEnvironment?.plan?.({ floorNumber, floor: generated.floor, safeFloor: safePlacementFloor,
+      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, rng: seededRng(`${visitSeed}_planar`) }) || null;
+    for (const tile of planarEnvironment?.lavaTiles || []) excluded.add(`${tile.col},${tile.row}`);
+    for (const spike of planarEnvironment?.icicles || []) excluded.add(`${spike.col},${spike.row}`);
+    for (const [col, row] of (planarEnvironment?.plasmPatches || []).flat()) excluded.add(`${col},${row}`);
     const ordinaryRockCount = Math.min(safePlacementFloor.length, Math.max(8, Math.min(24, Math.round(generated.floor.length / 7)))); // Used to make searching for a weak patch a real mining process without sealing the cave.
     const ordinaryTiles = pickSeparatedTiles(rng, safePlacementFloor, excluded, ordinaryRockCount);
     const tierOreKeys = config.oreTierOreKeys?.[tier - 1] || ['copper']; // Used to provide elemental ores rather than impossible alloy-bearing rocks.
@@ -354,6 +362,7 @@
       colliders: keystoneChamber ? keystoneChamber.colliders : [], // Door span, terminal and pillars.
       furniture: keystoneChamber ? keystoneChamber.furniture : [],
       mineKeystoneChamber: keystoneChamber ? keystoneChamber.info : null,
+      planarEnvironment, // Tothium/Hronium/Kanthium environment data (null above floor 61); built by MinePlanarEnvironment.
       exits,
       exitCol: generated.exitCol,
       exitRow: generated.exitRow,
