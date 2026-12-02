@@ -573,7 +573,7 @@
     return vertical ? vertical.enter : null;
   }
 
-  function segmentHit(start, end, radiusWorld = 0, forSight = false) {
+  function segmentHit(start, end, radiusWorld = 0, forSight = false, ignoreOwner = null) {
     if (!deps || !ensureCandidates(forSight)) return null;
     const startedAt = performance.now();
     const projectileRadius = Math.max(0, finite(radiusWorld));
@@ -584,12 +584,13 @@
     let nearest = null;
     for (const candidate of nearby) {
       if (candidate.node?.visible === false || !candidate.node?.parent) continue;
+      if(ignoreOwner){let node=candidate.node;while(node&&node!==ignoreOwner)node=node.parent;if(node)continue;} // Keep looking beyond the target's own collider.
       const t = candidateEntry(candidate, start, end, projectileRadius);
       if (t == null || (nearest && t >= nearest.t)) continue;
       nearest = { candidate, t };
     }
 
-    const declared=window.WorldCollision?.segmentHit?.(activeArea(),start,end,projectileRadius); // Reuse live crate/chest boxes; don't rebuild their geometry in the scene scan.
+    const declared=window.WorldCollision?.segmentHit?.(activeArea(),start,end,projectileRadius,ignoreOwner); // Reuse live crate/chest boxes; don't rebuild their geometry in the scene scan.
     if(declared&&(!nearest||declared.t<nearest.t)){
       nearest={t:declared.t,candidate:{node:declared.object,kind:'object',key:declared.id,source:'declared-world-collider',
         heightWorld:declared.bounds.maxY-declared.bounds.minY}};
@@ -678,7 +679,7 @@
     setOptions,
     invalidate,
     segmentHit,
-    segmentSightHit: (start, end, radiusWorld = 0) => segmentHit(start, end, radiusWorld, true), // NPC perception must retain semantic cover even when projectile collision is disabled or combat has not started.
+    segmentSightHit: (start, end, radiusWorld = 0, ignoreOwner = null) => segmentHit(start, end, radiusWorld, true, ignoreOwner), // NPC perception must retain semantic cover even when projectile collision is disabled or combat has not started.
     debugSnapshot,
     debugVolumes,
     movementCoverNear, // Reuses the exact cover heights for ordinary jump clearance and landings.
