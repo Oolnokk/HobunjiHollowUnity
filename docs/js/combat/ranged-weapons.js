@@ -2098,7 +2098,7 @@
     if(shaftT!==null&&shaftT<.985)return false;
     if(sceneGeometrySightBlock({start,end},owner))return false;
     const coverQuery=window.NearbyVolumeCollision?.segmentSightHit||window.NearbyVolumeCollision?.segmentHit;
-    const cover=coverQuery?.call(window.NearbyVolumeCollision,start,end,0);
+    const cover=coverQuery?.call(window.NearbyVolumeCollision,start,end,0,owner);
     if(cover&&cover.t<.985&&!belongsToInteractionOwner(cover.object,owner))return false;
     const floorT=dynamicSupportHitT(start,end,0);
     return floorT===null||floorT>=.985;
