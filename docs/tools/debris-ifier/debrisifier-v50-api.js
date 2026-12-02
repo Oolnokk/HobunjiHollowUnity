@@ -679,13 +679,14 @@
   // fracture solver. Only call after releasing any previous generated locale.
   // The game owns the returned geometry; the preview retains no game meshes.
   function damageStaticSlab({size,seed,recipe={}}={}) {
+    if(!window.__debrisEmbeddedRuntime)throw new Error('Static damage is reserved for the hidden game runtime');
     if (!Array.isArray(size)||size.length!==3||!size.every(n=>Number.isFinite(n)&&n>0))
       throw new Error('Static debris slab requires three positive dimensions');
     const controls={seed:String(seed||'static-debris'),axis:'x',cut:42,tiltX:8,tiltZ:-6,
       jagged:38,crumble:85,detail:1,upperMode:'fall',fallAngle:26,fallOffset:18,
       rubble:18,spread:38,rubbleSize:110,rubbleRotate:100,rubbleSubmerge:55,
       groundRubble:true,...recipe}; // Existing V50 damage controls, not a second fracture algorithm.
-    const saved=[]; // Preserve the editor's settings when this API is used directly.
+    const saved=[]; // Avoid leaking the story recipe into subsequent generator calls.
     const source=new THREE.Group();
     const slab=new THREE.Mesh(new THREE.BoxGeometry(...size),new THREE.MeshBasicMaterial({color:0xffffff}));
     slab.position.y=size[1]/2;source.add(slab);
