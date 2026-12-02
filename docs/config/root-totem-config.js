@@ -96,6 +96,8 @@
 // Loading it here keeps the safety rule available whether this config is parsed
 // before or after WildernessMapGenerator / TemporaryLocales.
 if (typeof document !== 'undefined' && document.currentScript) {
-  const rootTotemSafetySrc = new URL('../js/root-totem-safety.js', document.currentScript.src).href; // Loaded synchronously so RootTotemSafety can hook later generator/runtime globals before world generation starts.
+  const rootTotemSafetyUrl = new URL('../js/root-totem-safety.js', document.currentScript.src);
+  rootTotemSafetyUrl.searchParams.set('v', '20261202localeHillAudit4');
+  const rootTotemSafetySrc = rootTotemSafetyUrl.href; // Loaded synchronously so RootTotemSafety can hook later generator/runtime globals before world generation starts.
   document.write(`<script src="${rootTotemSafetySrc}"><\/script>`);
 }

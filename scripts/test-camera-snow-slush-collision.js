@@ -166,4 +166,29 @@ scene=new Node();
 assert.equal(api.cameraSurfaceYAt(.5,.5),null, 'scene swap stops stale collision before rebuild');
 area='map_i_den_map_western_slope_test'; tick({timestamp:600});
 assert.equal(api.hasCameraSurface(),false, 'interiors never inherit cover collision');
+// Exercise the production cap mesh and camera interpolation.
+const terrain = require('../docs/js/terrain-preview.js');
+window.TerrainPreview = terrain;
+area = 'map_western_slope'; scene = new Node();
+const contour = terrain.compileLocaleElevation([
+  {x:0,y:0,w:1,h:1,subtleElevation:{height:.42,weatherFollowsTerrain:true}},
+  {x:2,y:0,w:1,h:1,subtleElevation:{height:.42,excludeSnowSlush:true}},
+  {x:3,y:0,w:1,h:1,subtleElevation:{height:.42}}
+],4,1);
+grid[0][0].localeElevation = contour.get(0);
+grid[0][2].localeElevation = contour.get(2);
+grid[0][3] = {type:'grass', localeElevation:contour.get(3)};
+api.forceRebuild(); tick({timestamp:10000});
+assert.ok(Math.abs(api.cameraSurfaceYAt(.5,.5)-.64)<1e-6, 'snow follows a hill when enabled');
+assert.equal(api.cameraSurfaceYAt(2.5,.5),null,'excluded hill has no cap collision');
+assert.equal(api.projectionLiftAt(2.5,.5),0,'excluded hill has no projected snow lift');
+assert.ok(Math.abs(api.cameraSurfaceYAt(3.5,.5)-.22)<1e-6,'unchecked hill keeps the snow level');
+assert.equal(api.projectionLiftAt(3.5,.5),0,'projection does not float over a hill taller than level snow');
+const hillPos=scene.children[0].children[0].geometry.getAttribute('position');
+for(let i=0;i<hillPos.count;i+=3){
+  const x=(hillPos.getX(i)+hillPos.getX(i+1)+hillPos.getX(i+2))/3;
+  const z=(hillPos.getZ(i)+hillPos.getZ(i+1)+hillPos.getZ(i+2))/3;
+  const y=(hillPos.getY(i)+hillPos.getY(i+1)+hillPos.getY(i+2))/3;
+  assert.ok(Math.abs(api.cameraSurfaceYAt(x,z)-y)<1e-6,'detailed locale triangles agree with camera');
+}
 console.log('Camera snow/slush collision: exact rendered triangles, short-character aim, seated/scripted views, and lifecycle passed.');

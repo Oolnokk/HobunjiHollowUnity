@@ -28,8 +28,9 @@
   // Per-tile floor: 2×2 top subdivisions with seam-free vertex displacement.
   // Displacement key is (round(worldX*2), round(worldZ*2)) so shared edge
   // vertices between adjacent tiles always hash to the same value.
-  function makeFloorGeo(col, row) {
-    const geo = new THREE.BoxGeometry(1.0, deps.SLAB_H, 1.0, 2, 1, 2);
+  function makeFloorGeo(col, row, localeElevation = null) {
+    const subdivisions = localeElevation?.height ? 4 : 2; // Only elevated locale floors need extra summit vertices.
+    const geo = new THREE.BoxGeometry(1.0, deps.SLAB_H, 1.0, subdivisions, 1, subdivisions);
     const pa  = geo.attributes.position;
     const ua  = geo.attributes.uv;
     const topY = deps.SLAB_H / 2;

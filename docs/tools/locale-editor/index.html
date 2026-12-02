@@ -59,8 +59,9 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
 .chk input{width:auto}
 </style>
 <script src="../../js/wilderness-archipelago.js?v=20261020islandatlas1"></script><!-- Shared Eastern Mire landform module for standalone Locale Editor previews. -->
-<script src="../../js/panel-ui.js?v=20261201placementAudit5"></script>
+<script src="../../js/panel-ui.js?v=20261202localeHillAudit4"></script>
 <script src="../../js/furniture-puzzle-properties.js?v=20261129jailAudit2"></script>
+<script src="../../config/root-totem-config.js?v=20261202localeHillAudit4"></script><!-- Parser-time safety adapter and canonical life-totem config. -->
 </head>
 <body>
 <div id="shell">
@@ -124,6 +125,7 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
                 <option value="bandit_camp">bandit_camp</option>
                 <option value="cave_interior">cave_interior</option>
                 <option value="den_entrance">den_entrance</option>
+                <option value="life_totem">life_totem</option>
                 <option value="misc">misc</option>
               </select>
             </div>
@@ -182,6 +184,9 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
           <label class="chk"><input type="checkbox" id="locSameSector"> Same one-of-nine sector as the zone's entry gate</label>
           <label class="chk"><input type="checkbox" id="locAlwaysVisible"> Always visible on the wilderness map (no discovery needed)</label>
           <label class="chk"><input type="checkbox" id="locGroundOnly"> Always flat ground level (ignore any plateau it lands on/against)</label>
+          <div style="margin-top:6px"><label>Subtle hill height (tile units)</label><input id="locSubtleHeight" type="number" min="0" max="0.6" step="0.01" value="0"></div>
+          <label class="chk"><input type="checkbox" id="locWeatherFollows"> Snow/slush follows the hill contour (otherwise stays level)</label>
+          <label class="chk"><input type="checkbox" id="locExcludeSnow"> Exclude snow and slush entirely</label>
           <div style="margin-top:6px"><label>Placement notes</label><textarea id="locPlacementNotes" rows="2"></textarea></div>
           <button class="sec" id="applyPlacementBtn" style="width:100%;margin-top:6px">Apply</button>
           <p class="muted" style="margin-top:6px">Fixed locales reserve a flat, fully open rectangle (footprint + clearance) before the wilderness generator places flora/dens/structures, by random search — keep the footprint small and clearance low (1–2) for one to reliably find room. Temporary locales (see docs/js/temporary-locales.js) instead scan the <em>already-generated</em> zone for a same-elevation, unoccupied, river/path-free rectangle, clear whatever flora/rocks are there, and stamp in — used for things like bandit camps that can be destroyed and re-rolled elsewhere without a full Tothal Shift. By default, a locale placed on/against a plateau is folded into that plateau's own flat top instead of sinking to ground level — check "Always flat ground level" above to opt out and force ground level regardless of what it lands on.</p>
@@ -1117,6 +1122,9 @@ function renderSettings() {
   $('locSameSector').checked = !!m.placement.sameSectorAsEntry;
   $('locAlwaysVisible').checked = !!m.placement.alwaysVisibleOnMap;
   $('locGroundOnly').checked = !!m.placement.groundOnly;
+  $('locSubtleHeight').value = Number(m.placement.subtleElevation?.height) || 0;
+  $('locWeatherFollows').checked = m.placement.subtleElevation?.weatherFollowsTerrain === true;
+  $('locExcludeSnow').checked = m.placement.subtleElevation?.excludeSnowSlush === true;
   $('locPlacementNotes').value = m.placement.notes;
   renderZoneChecks();
   renderCavernSettings();
@@ -1207,6 +1215,7 @@ $('applyPlacementBtn').addEventListener('click', () => {
   m.placement.sameSectorAsEntry = $('locSameSector').checked;
   m.placement.alwaysVisibleOnMap = $('locAlwaysVisible').checked;
   m.placement.groundOnly = $('locGroundOnly').checked;
+  m.placement.subtleElevation = { height: clamp(Number($('locSubtleHeight').value) || 0, 0, 0.6), weatherFollowsTerrain: $('locWeatherFollows').checked, excludeSnowSlush: $('locExcludeSnow').checked };
   m.placement.notes = $('locPlacementNotes').value;
   m.placement.allowedZones = Array.from($('zoneChecks').querySelectorAll('input[data-zone]:checked')).map(i => i.dataset.zone);
   finishEdit();

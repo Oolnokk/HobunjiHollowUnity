@@ -44,7 +44,7 @@
     // Den-entrance templates carry terrain anchors too, but they are rules for
     // wilderness-map-generator's den placement (js/den-cliff-placement.js),
     // not locales to stamp — they always go to the base generator.
-    if (locale?.category === 'den_entrance') return false;
+    if (locale?.category === 'den_entrance' || locale?.category === 'life_totem') return false;
     return !!locale && (
       Object.keys(locale.terrainAnchors || {}).length > 0 ||
       Object.keys(locale.embeddedTiles || {}).length > 0
@@ -787,6 +787,7 @@
       localeId: locale.id,
       name: locale.name,
       category: locale.category,
+      subtleElevation: locale.placement?.subtleElevation ? JSON.parse(JSON.stringify(locale.placement.subtleElevation)) : undefined,
       x: selected.anchorC,
       y: selected.anchorR,
       col: selected.anchorC,

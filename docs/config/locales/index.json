@@ -181,6 +181,13 @@
       "name": "Rose Blossom Tree",
       "category": "story_poi",
       "singleton": true
+    },
+    {
+      "id": "locale_life_totem",
+      "file": "config/locales/locale_life_totem.json",
+      "name": "Life Totem",
+      "category": "life_totem",
+      "singleton": false
     }
   ]
 }
