@@ -277,3 +277,13 @@ Player yawn now uses the same named socket overlay as NPC dance; forearm correct
 ### Additional migration (December 1)
 
 Bandage arm roll now uses named compositor hand overlays; NPC social dance body, legs and fallback hands use scoped render claims. Persistent overlay/session acquisitions reject active draw claims. Remaining investigation: player social dance legacy/sentinel writers, animal presentation and specialist combat/facing writers; do not treat this as an exhaustive census.
+
+## December 2: continued render ownership migration
+
+- Player social dancing: the live walk-and-dance runtime owns the limb phase once per draw. The legacy wheel renderer no longer duplicates the gameplay pose; its standalone fallback uses the shared transaction. Walking no longer snapshots IK or hand transforms for inactive dancing. Rollback restores exact live gait/grip transforms on repeated and nested draws, cancellation and solver failure.
+- Animal sleep: actual sleep scale/grounding, the temporary bounds measurement and named-animal face projection claim only position/scale through the shared draw ledger. Existing cached grounding and scheduler/external render lifetimes remain. Head/eye texture state still uses the existing authored head/appearance controllers.
+- Carried infant proxies: four limb rotations are draw claims; nested rendering cannot erase the outer rollback or reset a newer rotation to zero.
+- Hostile drunk/run sway: the body pivot and front/back neck counter-pitch use selective quaternion draw claims. Native facing/AI remains unchanged.
+- Shared draw claims now defer named layer changes and lease expiry, restoring the clean canonical effect stack after the visible pose releases. They reject overlapping absolute pose acquisition. Mobile diagnostics retain active draw/absolute counts.
+
+Remaining candidates: species-specific animal head, flight/wing, mount and shoulder-spline providers; specialist combat casts and headtaker handoffs; absolute NPC/player gaze and movement-facing writers. Some already use native IK or action-specific state, so audit their actual final bone/transform publications before changing them. This PR remains a staged migration, not a claim of complete coverage. Full browser/CI and a repository-wide transform-writer census are still required.

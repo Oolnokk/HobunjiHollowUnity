@@ -39,7 +39,7 @@
 
   const now = () => performance.now();
   const danceInfo = () => global.SocialActionWheel?.getDebug?.()?.dancing || null;
-  const dancing = () => !!danceInfo();
+  const dancing = () => global.SocialActionWheel?.isDancing?.() ?? !!danceInfo(); // The ordinary idle render path avoids allocating wheel debug snapshots.
   const clamp01 = v => Math.max(0, Math.min(1, Number(v) || 0));
 
   function dep(name) {
@@ -147,6 +147,7 @@
     const THREE = global.THREE, bones = global.LegBones;
     const handle = global.PlayerBodyTransformComposer?.getPlayerLegHandle?.() || state.legHandle;
     if (!THREE || !bones?.solveTwoBoneLeg || !handle?.group || !c || handle.hasExternalFootTargets?.()) return false;
+    state.legHandle = handle; // The composer's current handle is authoritative even if it attached before this runtime loaded.
     const base = captureLegBase(handle); // Sample only while dancing, from the current native gait, never from the previous dance pass.
     if (!base) return false;
     const nodes = [base.left.thigh, base.left.calf, base.left.foot, base.right.thigh, base.right.calf, base.right.foot];
@@ -421,7 +422,7 @@
     id: 'player-social-dance-limbs', owner: 'social-action-dance-runtime.js',
     order: (global.RenderHooks.ORDER?.PLAYER_BODY_COMPOSER ?? 800) + 1,
     scope: 'render', // Restore before the body composer unwinds its own root/leg pose.
-    appliesTo: () => !!danceInfo(),
+    appliesTo: dancing,
     before: beginDraw, after: endDraw,
   });
 
@@ -448,7 +449,7 @@
       handApplications: state.handApplications,
       hasPreRenderSentinel: !!state.sentinel,
       poseConflicts: state.poseConflicts, poseErrors: state.poseErrors, lastPoseError: state.lastPoseError || null,
-      activeDrawClaims: state.drawScope?.undo.length || 0,
+      activeDrawUndoEntries: state.drawScope?.undo.length || 0,
     }),
   };
 })(window);
