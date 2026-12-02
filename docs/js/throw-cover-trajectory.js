@@ -27,7 +27,7 @@
     const area = deps.getCurrentArea?.();
     if (window.InteriorDoorTiles?.blocksBox?.(area, point.x, point.z, radius, point.y)) return 'door';
     if (typeof deps.canOccupyAt === 'function') {
-      if (!deps.canOccupyAt(point.x * tile, point.z * tile, radius * tile, point.y)) return 'tile-cover';
+      if (!deps.canOccupyAt(point.x * tile, point.z * tile, radius * tile, point.y, 'projectile')) return 'tile-cover';
     } else {
       // Fallback for isolated Burden previews before Combat's adapters are connected.
       const grid = window.GridTileAccessors?.getActiveGrid?.();
@@ -61,7 +61,7 @@
   }
 
   function elevatedSupportHit(start, end, radius, opts) {
-    const sample = window.DynamicSurfaces?.sampleSupport;
+    const sample = (window.WorldCollision || window.DynamicSurfaces)?.sampleSupport;
     if (typeof sample !== 'function') return null;
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.2));
@@ -100,7 +100,7 @@
     let first = semantic && Number.isFinite(semantic.t)
       ? { t: Math.max(0, Math.min(1, semantic.t)), kind: 'semantic-cover' }
       : null;
-    const shaft = window.DevRandomRuin?.shaftSegmentHit?.(start, end, radius, segmentHitboxInterval);
+    const shaft = window.WorldCollision ? window.WorldCollision.shaftSegmentHit(start, end, radius, segmentHitboxInterval) : window.DevRandomRuin?.shaftSegmentHit?.(start, end, radius, segmentHitboxInterval);
     if (Number.isFinite(shaft) && shaft >= 0 && shaft <= 1 && (!first || shaft < first.t))
       first = { t:shaft, kind:'shaft-cover' }; // Matches the ranged weapon's cross-story solid voxel blocker.
     const support = elevatedSupportHit(start, end, radius, opts);
