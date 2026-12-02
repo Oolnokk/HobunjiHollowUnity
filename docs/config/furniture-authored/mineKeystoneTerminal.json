@@ -31,7 +31,10 @@
       "materialTexture": "carved_smooth.png",
       "materialLighting": "unlit",
       "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 6
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#38383b"
     },
     {
       "id": "pedestal_base1",
@@ -56,7 +59,10 @@
       "materialTexture": "carved_smooth.png",
       "materialLighting": "unlit",
       "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 6
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#454548"
     },
     {
       "id": "pedestal_body",
@@ -83,7 +89,10 @@
       "materialTexture": "carved_smooth.png",
       "materialLighting": "unlit",
       "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 6
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#454548"
     },
     {
       "id": "pedestal_neck",
@@ -106,7 +115,10 @@
       "materialTexture": "carved_smooth.png",
       "materialLighting": "unlit",
       "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 6
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#525255"
     },
     {
       "id": "pedestal_top",
@@ -131,7 +143,10 @@
       "materialTexture": "carved_smooth.png",
       "materialLighting": "unlit",
       "materialUvMapping": "connected-surface-stretch",
-      "materialUvMaxPatchWorldSize": 6
+      "materialUvMaxPatchWorldSize": 6,
+      "materialFillEnabled": true,
+      "materialFillMode": "always",
+      "materialFillColor": "#525255"
     }
   ],
   "recognizedSurfaces": [

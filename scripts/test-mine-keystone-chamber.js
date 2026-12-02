@@ -29,6 +29,7 @@ for (const [key, source] of Object.entries(variants)) {
   for (const part of data.parts) {
     assert(isDarkGrey(part.color), `${key}.${part.id} is dark grey stone (${part.color})`);
     if ('substanceColor' in part) assert.equal(part.substanceColor, part.color);
+    assert(part.materialFillEnabled === true && part.materialFillMode === 'always' && part.materialFillColor === part.color, `${key}.${part.id} tints its stone texture through the authored fill colour`);
     assert.equal(part.materialTexture, 'carved_smooth.png', 'authored stone texture retained (surface PNG stretch)');
   }
   assert(!data.puzzle, `${key} carries no ruin puzzle wiring`);
