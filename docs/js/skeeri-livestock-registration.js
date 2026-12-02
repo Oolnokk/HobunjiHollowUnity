@@ -72,7 +72,20 @@
         injected.inventoryItems.push({key,icon:key===BABY_ITEM?'🐾':'🥚',
           label:key===BABY_ITEM?'SKEERI BABY':'LEGACY SKEERI EGG',max:99});
     debug.registered = true;
+    registerShoulderRest();
     return configureLivestock();
+  }
+
+  // Same authored shoulder curl as Pingdort, from Skeeri's own flying rig (js/flying-shoulder-rest.js).
+  function registerShoulderRest() {
+    return window.FlyingShoulderRest?.register?.(KIND,{loadPerchSpline:() => window.SkeeriRuins.loadPerchSpline()}) || false;
+  }
+  function shoulderHeadRig(authored) {
+    return window.FlyingShoulderRest?.headRig?.(authored) || authored;
+  }
+  function attachShoulderRest(actor,avatar,headRig) {
+    registerShoulderRest();
+    return window.FlyingShoulderRest?.attach?.(actor,avatar,headRig,KIND) || Promise.resolve(false);
   }
 
   function init(injected = {}) {
@@ -162,9 +175,10 @@
   }
 
   configureLivestock(); // Must run before game.js snapshots itemKinds, just like PingdortRegistration.
+  registerShoulderRest(); // At load (js/flying-shoulder-rest.js precedes this file), so saved shoulder pets get the curl before wildlife init.
   window.SkeeriLivestockRegistration = Object.freeze({
     KIND,BABY_ITEM,FERTILE_EGG:BABY_ITEM,FARM_EGG,SPRITES,configureLivestock,register,init,
-    remainingBabies,collectNestBaby,paletteForGenotype,eyeHexForGenotype,inheritAppearance,
+    remainingBabies,collectNestBaby,paletteForGenotype,eyeHexForGenotype,inheritAppearance,shoulderHeadRig,attachShoulderRest,
     debugSnapshot:()=>({...debug,activeNests:memory.size}),
   });
 })();

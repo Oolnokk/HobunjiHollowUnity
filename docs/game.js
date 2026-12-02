@@ -5518,9 +5518,9 @@
         const sizeScale = { x: c.visualScaleX, y: c.visualScaleY }; // Already resolved by the factory, including authored size class.
         const targetScene = c.scene, targetGrid = c.areaGrid, gridCols = c.areaCols, gridRows = c.areaRows; // Stored area ownership survives town/wilderness transitions.
         const groundLift = c.groundLift; // Authored floor lift remains unchanged.
-        const pingdortShoulder = c.stableRole === 'shoulderPet' && creatureKey === window.PingdortRegistration?.KIND; // The flight presenter never takes ownership of shoulder portraits.
+        const flyingShoulder = c.stableRole === 'shoulderPet' && window.FlyingShoulderRest?.ownsKind?.(creatureKey) === true; // Pingdort and Skeeri: the flight presenter never takes ownership of shoulder portraits (js/flying-shoulder-rest.js).
         const authoredHeadRig = window.CreatureGeneticsRender?.headRigForKind?.(creatureKey) || undefined;
-        const headRig = pingdortShoulder ? window.PingdortRegistration.shoulderHeadRig(authoredHeadRig) : authoredHeadRig; // Give the shoulder curl a native skin even before any head is painted.
+        const headRig = flyingShoulder ? window.FlyingShoulderRest.headRig(authoredHeadRig) : authoredHeadRig; // Give the shoulder curl a native skin even before any head is painted.
         // A swarm species (honeyfuzzle) is one entity drawn as an instanced
         // flock — see js/honeyfuzzle-swarm.js; frontPlane is its yaw pivot.
         const avatarRef = def.swarm && window.HoneyfuzzleSwarm
@@ -5571,7 +5571,7 @@
         }
 
         c.avatarRef = avatarRef;
-        if (pingdortShoulder) window.PingdortRegistration.attachShoulderRest(c, avatarRef, headRig);
+        if (flyingShoulder) window.FlyingShoulderRest.attach(c, avatarRef, headRig, creatureKey);
         c.groundShadow = groundShadow;
         c._wildlifeVisualsReleased = false;
         c.currentFrameUrl = null;

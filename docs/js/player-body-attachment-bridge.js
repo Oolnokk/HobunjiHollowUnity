@@ -96,23 +96,27 @@
     return combatDeps?.genotypeKindFor?.(companion) || companion?.creatureKey || companion?.kind || null;
   }
 
+  function flyingShoulderKind(companion) {
+    return !!companion?.creatureKey && window.FlyingShoulderRest?.ownsKind?.(companion.creatureKey) === true; // Flying species with a registered perch curl (js/flying-shoulder-rest.js).
+  }
+
   function authoredShoulderRestFor(companion, combatDeps) {
-    if (companion?.def?.isFlyingSpecies && companion.creatureKey !== window.PingdortRegistration?.KIND) return null;
+    if (companion?.def?.isFlyingSpecies && !flyingShoulderKind(companion)) return null;
     const kind = genotypeKindFor(companion, combatDeps);
     const rawRig = kind ? window.CreatureGeneticsRender?.headRigForKind?.(kind) : null;
     return rawRig?.shoulderRest || null;
   }
 
   function effectiveShoulderRest(companion, combatDeps) {
-    if (companion?.def?.isFlyingSpecies && companion.creatureKey !== window.PingdortRegistration?.KIND) return null;
+    if (companion?.def?.isFlyingSpecies && !flyingShoulderKind(companion)) return null;
     const runtime = companion?.avatarRef?.shoulderRest;
     const authored = authoredShoulderRestFor(companion, combatDeps);
     return runtime || authored ? { ...(runtime || {}), ...(authored || {}) } : null;
   }
 
   function splineAllowedFor(companion, combatDeps) {
-    if (companion?.creatureKey && companion.creatureKey === window.PingdortRegistration?.KIND)
-      return !!companion.avatarRef?.shoulderRest?.authored; // Only the native shoulder avatar gets the registered Pingdort curl.
+    if (flyingShoulderKind(companion))
+      return !!companion.avatarRef?.shoulderRest?.authored; // Only the native shoulder avatar gets the registered flying-species curl (Pingdort, Skeeri).
     if (companion?.def?.isFlyingSpecies) return false;
     const kind = genotypeKindFor(companion, combatDeps);
     return !!window.HobunjiShoulderSplineProfiles?.allows?.(kind);

@@ -45,11 +45,12 @@
   const clamp = (v,a,b) => Math.max(a,Math.min(b,Number(v)||0));
   const hash = str => {let h=2166136261;for(const ch of String(str))h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;}; // Separate deterministic rolls do not perturb the generator RNG.
   const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z); // Flight/trigger distances are measured in world tiles.
-  const snapshot = {mounts:0,hatchesOpened:0,spawned:0,dives:0,hits:0,bombRuns:0,bombsDropped:0,orbits:0,flightCollisions:0,interruptedFlights:0,failedSpawns:0,eyeMarkerPixels:0,furPatternPixels:0,wingPatternPixels:0,bakedPalettes:0,prewarmRequests:0,prewarmReady:false,prewarmFailures:0,lastError:null}; // Readable on mobile without developer console.
+  const snapshot = {mounts:0,hatchesOpened:0,spawned:0,dives:0,hits:0,bombRuns:0,bombsDropped:0,orbits:0,loiters:0,flightCollisions:0,interruptedFlights:0,failedSpawns:0,eyeMarkerPixels:0,furPatternPixels:0,wingPatternPixels:0,bakedPalettes:0,prewarmRequests:0,prewarmReady:false,prewarmFailures:0,lastError:null}; // Readable on mobile without developer console.
   let deps = null; // Injected once by WildlifeSpawn.init: authoritative player, factory and hostile collection.
   let owner = null; // Exactly one disposable generated-ruin encounter session.
   let rigAssets = null; // Resolved shared masks allow prewarmed live birds to mount before their first draw.
   let rigPromise = null; // Shared immutable sprite/JSON download across all three Skeeri sizes.
+  let rawRigPromise = null; // Authored rig JSON alone: the shoulder curl needs no sprite decode or masks.
 
   function traditionOf(value) {return Object.hasOwn(LICH_HUES,String(value))?String(value):'hronal';} // Reject nonexistent lich theme IDs.
   function catalogPalette(theme,variants,addNeutrals=false,overrideHues=null) {
@@ -277,9 +278,18 @@
       image.src=url;
     });
   }
+  function loadRawRig() {
+    if(!rawRigPromise)rawRigPromise=fetch(RIG_URL)
+      .then(r=>{if(!r.ok)throw new Error('Skeeri rig HTTP '+r.status);return r.json();})
+      .catch(error=>{rawRigPromise=null;throw error;});
+    return rawRigPromise;
+  }
+  function loadPerchSpline() {
+    return loadRawRig().then(raw=>window.FlyingAnimalRig.normalize(raw).perchSpline||null); // Same authored curl the wild perched pose uses.
+  }
   function loadRig() {
     if(!rigPromise)rigPromise=Promise.all([
-      fetch(RIG_URL).then(r=>{if(!r.ok)throw new Error('Skeeri rig HTTP '+r.status);return r.json();}),
+      loadRawRig(),
       ...Object.values(SPRITES).map(loadImage),
     ]).then(async ([raw,flying,perched,wings])=>{
       const flight=separateEyeMarker(flying); // Expensive native-resolution masks are still built once, never in the render loop.
@@ -645,38 +655,58 @@
     state.phase='orbit';state.orbitRetryS=.65;state.actor.skeeriFlightPose='flap';state.actor.skeeriDivePitchRad=0; // Hover if no flight path is available.
     return false; // Keep the current valid elevated support and retry at a bounded cadence.
   }
+  // Hatch divers have no perch: their home is a midair hatch exit. Like
+  // Tzatzul without a roost, they keep flying the shared FlyingCombatOrbit
+  // evasion instead of hovering in place: chords around an engaged player,
+  // or a slow glide around the hatch when nobody is in reach.
+  const DIVE_RANGE = 9; // Same engagement radius the old rest-and-dive cycle used.
+  function diverEngaged(state,player,playerY) {
+    return !!player && deps?.player?.health>0 && Math.abs(playerY-state.home.y)<3.5 && distance(player,state.home)<=DIVE_RANGE;
+  }
+  function circleHatch(session,state) {
+    const orbit=window.FlyingCombatOrbit,here=actorLocation(state.actor,session),home=state.home;
+    if(!orbit?.waypoint)return false;
+    const initial=state.orbitDirection===-1?-1:1;
+    for(const side of [initial,-initial]){
+      const point=orbit.waypoint({x:here.x,y:here.z},{x:home.x,y:home.z},
+        {unit:1,minRadius:.9,maxRadius:1.5,direction:side,stepRad:Math.PI/4}); // Small loop about the hatch exit; from afar it is a direct return.
+      if(!point)continue;
+      if(!flightTo(session,state,{x:point.x,z:point.y,y:home.y},'loiter',state.spec.speed*.55))continue; // Same voxel-checked flight; never through stone.
+      state.orbitDirection=side;state.orbitRetryS=0;snapshot.loiters=(snapshot.loiters||0)+1;
+      return true;
+    }
+    return false;
+  }
+  function diverLeg(session,state,player,playerY) {
+    if(diverEngaged(state,player,playerY) && startCombatOrbit(session,state,player,playerY))return true; // Evade around the player between dives.
+    if(circleHatch(session,state))return true;
+    return returnOrOrbit(session,state,player,playerY,'retreat'); // Fully boxed in: backtrack, else the bounded hover retry.
+  }
   function updateDiver(session,state,dt,player,playerY) {
-    const room=state.home;
+    state.cooldown=Math.max(0,(Number(state.cooldown)||0)-dt); // The rest between dives now elapses while flying evasive legs.
     if(state.segment){
-      const finished=advance(session,state,dt);
-      if(finished && state.phase==='dive'){
-        returnOrOrbit(session,state,player,playerY,'retreat');
-      }else if(finished && (state.phase==='retreat'||state.phase==='orbit')){
-        if(state.phase==='retreat'&&isAtRoost(session,state)){
-          state.phase='rest';state.cooldown=2.6+(hash(state.id+snapshot.dives)%5)*.35;
-          state.orbitLegs=0;state.actor.skeeriFlightPose='flap';state.actor.skeeriDivePitchRad=0; // The hatch home is an aerial rest point; keep the wings working.
-        }else{
-          const canDive=state.phase==='orbit' && (state.orbitLegs||0)%3===0 &&
-            deps?.player?.health>0 && player && distance(player,actorLocation(state.actor,session))<9;
-          if(canDive && flightTo(session,state,{x:player.x,z:player.z,y:playerY+.48},'dive',state.spec.speed)){
-            snapshot.dives++;return; // Evasion without a perch still leads into the ordinary swept-body attack.
-          }
-          returnOrOrbit(session,state,player,playerY,'retreat');
-        }
+      if(!advance(session,state,dt))return;
+      if(state.phase==='dive'){
+        state.cooldown=2.6+(hash(state.id+snapshot.dives)%5)*.35; // The old hover rest, spent circling instead.
+        state.orbitLegs=0;
+      }else if(state.cooldown===0 && diverEngaged(state,player,playerY)
+        && distance(player,actorLocation(state.actor,session))<DIVE_RANGE
+        && flightTo(session,state,{x:player.x,z:player.z,y:playerY+.48},'dive',state.spec.speed)){
+        snapshot.dives++;return; // Each evasive leg can end in the ordinary swept-body attack.
       }
+      diverLeg(session,state,player,playerY);
       return;
     }
-    if(state.phase==='orbit'){
+    if(state.phase==='orbit'){ // Bounded hover retry after every route was blocked.
       state.orbitRetryS=Math.max(0,(state.orbitRetryS||0)-dt);
-      if(state.orbitRetryS===0)returnOrOrbit(session,state,player,playerY,'retreat');
+      if(state.orbitRetryS===0)diverLeg(session,state,player,playerY);
       return;
     }
-    if(state.phase!=='rest'||!player)return;
-    state.cooldown-=dt;
-    if(state.cooldown>0||Math.abs(playerY-room.y)>3.5||distance(player,room)>9)return;
-    const to={x:player.x,z:player.z,y:playerY+.48};
-    if(flightTo(session,state,to,'dive',state.spec.speed)){snapshot.dives++;}
-    else state.cooldown=.8; // No clear line through the walls yet: try again shortly.
+    if(state.phase!=='rest')return;
+    // Fresh from the hatch: hold the exit only until the first leg can start.
+    if(state.cooldown===0 && diverEngaged(state,player,playerY)
+      && flightTo(session,state,{x:player.x,z:player.z,y:playerY+.48},'dive',state.spec.speed)){snapshot.dives++;return;}
+    diverLeg(session,state,player,playerY);
   }
   function updateBomber(session,state,dt,player,playerY) {
     state.orbitAttackCooldown=Math.max(0,(state.orbitAttackCooldown||0)-dt); // The original bomber rest still applies during no-perch flight.
@@ -788,6 +818,6 @@
       health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette,
       facingRad:s.actor.facing,divePitchRad:s.actor.skeeriDivePitchRad,flightHeadingRad:s.segment?Math.atan2(s.segment.to.z-s.segment.from.z,s.segment.to.x-s.segment.from.x):null}))};
   }
-  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,register,init,prewarm,createRig,createReadyRig,mount,update,
+  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,loadPerchSpline,register,init,prewarm,createRig,createReadyRig,mount,update,
     activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,get active(){return owner;}});
 })();
