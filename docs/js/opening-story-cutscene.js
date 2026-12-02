@@ -769,6 +769,11 @@
         },
       });
       if (!finalDialogueContinued) throw new Error('Opening ended before Hunundi’s final dialogue was continued.');
+      // Reward the location after the office scene, never on Director replays or for a different character.
+      if (!options.replay && profile?.characterId === window.__hobunjiPlayerProfile?.characterId &&
+          profile?.worldId === window.__hobunjiPlayerProfile?.worldId) {
+        window.CompendiumDiscovery?.discoverLore?.('Harugasirri Highlands');
+      }
       await runtime.placeOutsideTemple?.();
       clearStartupFailure();
       status.phase = 'complete';

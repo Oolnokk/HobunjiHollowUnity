@@ -16,6 +16,7 @@
   }); // Legacy enchantments whose produced resource IDs are implemented by their trigger handlers rather than definition fields.
   const normalize = text => String(text || '').normalize('NFC').replace(/[’‘]/g, "'"); // Ordinary leaf, tooth, hollow and binding are not lore.
   const escape = text => text.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+  const loreTitles = new Set(LORE.map(entry => entry.title)); // Canonical save keys for explicit story rewards.
   const loreNames = new Map(); // Canonical titles shared by spelling variants.
   for (const entry of LORE) for (const alias of entry.aliases) loreNames.set(normalize(alias), entry.title);
   const lorePattern = loreNames.size ? new RegExp('(?<![\\p{L}\\p{N}])(?:' +
@@ -42,7 +43,10 @@
     if (!raw) try {
       raw = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null')?.characters?.find(ch => ch.id === id)?.compendiumDiscoveries;
     } catch (_) {}
-    state = { effects: new Set(validStrings(raw?.effects)), lore: new Set(validStrings(raw?.lore)), wildlife: new Map() };
+    const savedLore = validStrings(raw?.lore); // Resolve former canonical titles now represented by dialogue aliases.
+    const canonicalLore = savedLore.map(title => loreTitles.has(title) ? title : (loreNames.get(normalize(title)) || title));
+    state = { effects: new Set(validStrings(raw?.effects)), lore: new Set(canonicalLore), wildlife: new Map() };
+    if (savedLore.some((title,i) => title !== canonicalLore[i])) dirty = true; // Persist silently during the normal seed/batch.
     for (const [kind, row] of Object.entries(raw?.wildlife && typeof raw.wildlife === 'object' ? raw.wildlife : {})) {
       if (!kind || !row || typeof row.label !== 'string') continue;
       state.wildlife.set(kind, { label: row.label, patterns: new Set(validStrings(row.patterns)), primary: new Set(validStrings(row.primary)), secondary: new Set(validStrings(row.secondary)) });
@@ -129,6 +133,10 @@
   function seedOwned(gear, inventory, definitions) {
     batch(() => {
       gearChanged(gear, false);
+      const profile = window.__hobunjiPlayerProfile; // Backfill only owners whose mandatory opening was already completed.
+      if (profile?.isWorldOwner === true && window.OpeningStoryCutscene?.readProgress?.(profile) === 'complete') {
+        discoverLore('Harugasirri Highlands', false);
+      }
       for (const [key, count] of Object.entries(inventory || {})) if (Number(count) > 0) inventoryItem(key, definitions?.[key], false);
       window.CombatProgression?.discoverLearnedEffects?.(false);
       const player = window.Combat?.deps?.player;
@@ -136,16 +144,21 @@
       for (const effect of window.ResourceSystem?.getTimedDebuffs?.(player) || []) if (effect.remainingS > 0) discoverEffect(effect.id, false);
     });
   }
+  function discoverLore(title, notify = true) {
+    if (window.__hobunjiGameStarted !== true || !loreTitles.has(title)) return false;
+    const s = load(); // Preview, missing-profile and cross-character protection remain centralized.
+    if (!s || s.lore.has(title)) return false;
+    s.lore.add(title);
+    changed(title, notify);
+    return true;
+  }
   function dialogue(text) {
-    const s = load();
-    if (!s || window.__hobunjiGameStarted !== true || !text || !lorePattern) return;
+    if (window.__hobunjiGameStarted !== true || !text || !lorePattern || !load()) return;
     const message = normalize(text).replace(/<[^>]*>/g, '');
     batch(() => {
       for (const match of message.matchAll(lorePattern)) {
         const title = loreNames.get(match[0]);
-        if (!title || s.lore.has(title)) continue;
-        s.lore.add(title);
-        changed(title, true);
+        discoverLore(title);
       }
     });
   }
@@ -216,7 +229,7 @@
     observe({creatureKey:kind, genotype, skeeriPalette, def:{diet:'offspring'}});
   }
   window.CompendiumDiscovery = Object.freeze({
-    playerEffect, discoverEffect, masteryOption, inventoryItem, gearChanged, seedOwned, dialogue, wildlifeCombat, wildlifeLoot: observe, offspring,
+    playerEffect, discoverEffect, discoverLore, masteryOption, inventoryItem, gearChanged, seedOwned, dialogue, wildlifeCombat, wildlifeLoot: observe, offspring,
     hasEffect: id => load()?.effects.has(id) === true,
     loreEntries: () => { const s = load(); return LORE.filter(entry => s?.lore.has(entry.title)).map(({title,description}) => ({title,description})); },
     wildlifeEntries: () => Object.values(snapshot().wildlife),

@@ -10,7 +10,7 @@ window.CompendiumLoreData = [
   },
   {
     "title": "Harugasirri Highlands",
-    "description": "",
+    "description": "Nestled in the very corner of Northern Tanka, high among a terrace of towering plateaus, the Harugasirri Highlands is arguably the most isolated and difficult to reach region in the Tankan Empire.\n\nThough it was home to many great kingdoms in many bygone ages, it is now nothing but a vast wilderness, where barbarians outnumber civilized folk by the hundreds.\n\nIt is the only place in Khymeryya where the Eastern Highplains, Sho-ngyankwani Mountains and jungles of Northern Tanka meet. On a map, one would think it would be a crossroads, a hub of trade, full of prosperity and rife with development. But the Harugasirri are closed in by steep snowy mountains to the west, a maze of ragged cliffside paths to the south, a sudden drop in the east and a sheer wall of stone, twice as tall as the average mountain to the north. Its people will always fail to fathom that they're standing beside the heart of civilization itself, but at a height where it could never be reached.",
     "aliases": [
       "Harugasirri Highlands",
       "Harugasirri",
@@ -336,13 +336,8 @@ window.CompendiumLoreData = [
     "title": "Nao'ung",
     "description": "",
     "aliases": [
-      "Nao'ung"
-    ]
-  },
-  {
-    "title": "Naoungine",
-    "description": "",
-    "aliases": [
+      "Nao'ung",
+      "Nao'ungine",
       "Naoungine"
     ]
   },
@@ -610,30 +605,34 @@ window.CompendiumLoreData = [
     ]
   },
   {
-    "title": "Hronal",
+    "title": "Hronus",
     "description": "",
     "aliases": [
+      "Hronus",
       "Hronal"
     ]
   },
   {
-    "title": "Tothal",
+    "title": "Tothus",
     "description": "",
     "aliases": [
+      "Tothus",
       "Tothal"
     ]
   },
   {
-    "title": "Kanthic",
+    "title": "Kanth",
     "description": "",
     "aliases": [
+      "Kanth",
       "Kanthic"
     ]
   },
   {
-    "title": "Ohthic",
+    "title": "Ohth",
     "description": "",
     "aliases": [
+      "Ohth",
       "Ohthic"
     ]
   },
