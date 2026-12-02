@@ -33,8 +33,8 @@
     const existing = bound.get(walker); // Retire the old pose owner on an age transition, but keep ordinary repeat binds cheap.
     if (existing?.phase === phase) { existing.child = child; return; }
     if (existing) clearWalker(walker);
-    window.BedLiePose?.releaseNpc?.(walker); // Release any older floor/bed pose before taking the rig.
-    if (walker._bedLieActive) { // releaseNpc retires bookkeeping, but does not undo its transform.
+    if (window.BedLiePose?.releaseNpc) window.BedLiePose.releaseNpc(walker); // The named bed contribution now owns its own cleanup.
+    else if (walker._bedLieActive) { // Standalone legacy fixture without the bed runtime.
       walker._npcCharacterRigRoot?.rotation?.set(0, 0, 0);
       walker._npcCharacterRigRoot?.position?.set(0, 0, 0);
       walker._bedLieActive = false;

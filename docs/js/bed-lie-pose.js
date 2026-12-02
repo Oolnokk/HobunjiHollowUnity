@@ -50,6 +50,14 @@
 
   // Scheduled humanoid NPCs rotate the body/feet rig without moving the navigation root.
   const npcStates = new WeakMap(); // Per-walker visual tween and cloned front material, retained only while its walker exists.
+  const BED_OWNER = 'npc-bed-lie'; // Rotation and mattress translation share one named compositor contribution.
+  function clearBedTransforms(state) {
+    const rig = state?.rig;
+    if (!rig) return;
+    const compositor = window.ActorRigCompositor;
+    if (compositor) compositor.clear(rig, BED_OWNER);
+    else { rig.position.set(0, 0, 0); rig.quaternion.identity(); } // Standalone fixtures only.
+  }
   function npcFrontXray(walker, state, surface) {
     const avatar = walker.avatarGroup;
     const prior = state.xray; // Keep the lease across frames while this avatar and furniture instance are unchanged.
@@ -97,9 +105,15 @@
     const activeLie = target?.pose === 'lie' && sameArea && mattress
       && Math.hypot(root.position.x - approachX, root.position.z - approachZ) < 0.35;
     let state = npcStates.get(walker);
+    if (state && state.rig !== rig) { releaseNpc(walker); state = null; }
     if (!activeLie && !state) return; // Idle walkers pay zero sleep-pose cost.
+    const THREE = deps?.THREE;
+    if (!THREE) return;
+    const compositor = window.ActorRigCompositor;
+    if (compositor && (!compositor.canWriteSolvedTransform(rig, 'position') || !compositor.canWriteSolvedTransform(rig, 'quaternion'))) return;
     if (!state) {
-      state = { blend: 0, xray: null };
+      state = { rig, blend: 0, xray: null, desired: new THREE.Quaternion(), euler: new THREE.Euler(),
+        posteriorPivot: new THREE.Vector3(), contact: new THREE.Vector3(), translation: new THREE.Vector3() }; // Reused throughout this sleeper's transition.
       npcStates.set(walker, state);
     }
     const step = Math.max(0, Math.min(0.10, Number(dt) || 0)); // Bound the frame integration like other procedural-leg animations.
@@ -112,26 +126,31 @@
     }
     const posterior = Number(walker.legs?.standingPosteriorY);
     const hip = Number.isFinite(posterior) ? posterior : (Number(walker.avatarHeight) || 0.9) * .35;
-    const THREE = deps?.THREE;
-    if (!THREE) return;
-    const desiredQuaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2 * fraction, (rot - root.rotation.y) * fraction, 0, 'YXZ'));
-    rig.quaternion.copy(desiredQuaternion);
-    const posteriorPivot = new THREE.Vector3(0, hip, 0).multiply(rig.scale).applyQuaternion(rig.quaternion); // Species-scale first, then pitch: the unscaled hip caused large/small NPCs to clip into mattresses.
+    state.euler.set(-Math.PI / 2 * fraction, (rot - root.rotation.y) * fraction, 0, 'YXZ');
+    state.desired.setFromEuler(state.euler);
+    if (compositor) compositor.setQuaternion(rig, BED_OWNER, state.desired);
+    else rig.quaternion.copy(state.desired);
+    const posteriorPivot = state.posteriorPivot.set(0, hip, 0).multiply(rig.scale).applyQuaternion(rig.quaternion); // Species-scale first, then pitch: the unscaled hip caused large/small NPCs to clip into mattresses.
     if (activeLie) {
       rig.parent.updateWorldMatrix?.(true, false);
-      const contact = new THREE.Vector3(mattress.x, mattress.y + 0.035, mattress.z); // Physical mattress contact, not a guessed Y-only offset.
+      const contact = state.contact.set(mattress.x, mattress.y + 0.035, mattress.z); // Physical mattress contact, not a guessed Y-only offset.
       const localContact = rig.parent.worldToLocal(contact); // Respect room elevation, NPC root yaw and scaled parent rigs.
       state.lastLocalTranslation = localContact.sub(posteriorPivot); // Saved in the rig parent's frame for a clean wake-up when its station changes.
       state.lastSurfaceY = mattress.y; // On-device surface diagnostic.
     }
     const correction = state.lastLocalTranslation; // Correctly settles the posterior on the bed, even for stretched/tiny species.
-    if (correction) rig.position.set(correction.x * fraction, correction.y * fraction, correction.z * fraction);
-    else rig.position.set(0, 0, 0);
-    if (walker._npcRunLeanPivot && fraction > 0.001) walker._npcRunLeanPivot.quaternion.identity(); // Running and lying body rotations must not stack.
+    const offset = state.translation.set(correction ? correction.x * fraction : 0, correction ? correction.y * fraction : 0, correction ? correction.z * fraction : 0);
+    if (compositor) compositor.setPosition(rig, BED_OWNER, offset);
+    else rig.position.copy(offset);
+    if (walker._npcRunLeanPivot && fraction > 0.001) {
+      if (window.NpcCharacterState?.clearRunLean) window.NpcCharacterState.clearRunLean(walker);
+      else if (compositor) compositor.setSolvedEuler(walker._npcRunLeanPivot, 0, 0, 0);
+      else walker._npcRunLeanPivot.quaternion.identity();
+    } // Running and lying body rotations must not stack.
     npcFrontXray(walker, state, fraction > 0.25 && sameArea ? state.surface : null);
     walker._bedLieActive = fraction > 0.001;
     if (state.blend <= 0 && !activeLie) {
-      rig.position.set(0, 0, 0); rig.quaternion.identity(); // Restore exact neutral pose before normal NPC movement resumes.
+      clearBedTransforms(state); // Retire only the bed contribution, not another animation's base.
       walker._bedLieActive = false;
       npcStates.delete(walker);
     }
@@ -146,8 +165,9 @@
 
   function releaseNpc(walker) {
     const state = npcStates.get(walker); // Despawn can bypass the wake animation entirely.
-    if (state) npcFrontXray(walker, state, null);
+    if (state) { npcFrontXray(walker, state, null); clearBedTransforms(state); }
     npcStates.delete(walker);
+    if (walker) walker._bedLieActive = false;
     window.FurnitureTableSystem?.releaseLieSlot?.(walker);
   }
 

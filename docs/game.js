@@ -13700,10 +13700,7 @@
           const tile = window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
           w.resetRouteState?.();
           if (w._bedLieActive) {
-            window.BedLiePose?.releaseNpc?.(w);
-            w._npcCharacterRigRoot?.position?.set?.(0,0,0);
-            w._npcCharacterRigRoot?.quaternion?.identity?.();
-            w._bedLieActive = false;
+            window.BedLiePose?.releaseNpc?.(w); // The bed owner clears only its own compositor contribution.
           }
           w._bedLieSurface = null;
           w._seatedStationKey = null;
