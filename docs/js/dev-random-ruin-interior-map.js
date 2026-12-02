@@ -1410,6 +1410,9 @@
   async function generateStoryVaultImpl(options = {}) {
     if (!deps || !buildingScenes || !window.DelversGuild?.hasTalisman?.()) return false;
     if (!['search','report'].includes(window.DelversGuild?.vaultPhase?.())) return false;
+    const sourceArea=deps.getCurrentArea?.(); // A delayed generator must not teleport a player who changed maps.
+    generationStartedMs=performance.now();generationMark('story-vault-furniture');
+    let pendingRoot=null; // Own partial meshes until the completed runtime record takes ownership.
     try {
       if (deps.getCurrentArea?.() !== MAP_ID) returnAnchor = options.returnAnchor || {
         area:deps.getCurrentArea?.(), x:deps.player.x, y:deps.player.y,
@@ -1433,6 +1436,7 @@
       scene.name = MAP_ID;
       scene.background = new THREE.Color(0x2a1a0a);
       root.name = 'fixed_harlyao_story_vault';
+      pendingRoot=root;
       scene.add(root, particles);
       const stone = makeMaterial({materialTexture:'carved_smooth.png',materialLighting:'unlit',
         materialFillMode:'never',color:'#7a746b'}); // Same unfilled stone PNG as V50 and the generated wings.
@@ -1515,6 +1519,7 @@
       ]; // Hard envelopes keep the ancient debris off both footprint lanes and the middle of the doorway.
       try {
         if(!leaf)throw new Error('Authored Great Door leaf missing');
+        generationMark('story-vault-fracturing-breach');
         const api=await ensureGeneratorFrame();
         if(!api.damageStaticSlab)throw new Error('V50 static fracture API unavailable');
         for(const [i,site] of sites.entries()){
@@ -1555,9 +1560,10 @@
         for(const mesh of breachMeshes){DS.remove?.(mesh.name);mesh.parent?.remove(mesh);mesh.geometry.dispose?.();}
         breach.fallback=true;breach.error=String(error?.message||error);breach.triangles=0;breach.blockers=0;
         window.__farmLog?.('[Harlyao story vault] Ancient breach fallback: '+breach.error,'warn');
-        buildProp(rubbleData,'story_vault_door_rubble_left',5.35,doorZ+.58,.85,.7,.9,.4);
-        buildProp(rubbleData,'story_vault_door_rubble_right',7.65,doorZ-.53,.9,.7,.85,-.6);
-        buildProp(rubbleData,'story_vault_door_rubble_outer',7.72,doorZ+.79,.65,.6,.75,1.2);
+        // Safe even without the fracture solver: preserve the same inward spill and flank clearance.
+        buildProp(rubbleData,'story_vault_door_rubble_left',4.4,11.95,.85,.65,.85);
+        buildProp(rubbleData,'story_vault_door_rubble_right',8.65,12,.9,.65,.85);
+        buildProp(rubbleData,'story_vault_door_rubble_outer',5.32,13.65,.35,.45,.65);
       }
       const pedestal=buildProp(pedestalData,'story_vault_empty_altar',6.5,5.4,1.5,.8,1.45);
 
@@ -1582,6 +1588,11 @@
         buildProp(data,name,x,z,sx,sy,sz);
         for(const part of data.parts)staticPartBlocker(name,part,x,z,sx,sy,sz);
       };
+      // The frame and altar are real stone, too, not walk-through decorations.
+      for(const part of greatDoorData.parts.filter(part=>part.id!=='leaf'))
+        staticPartBlocker('story_vault_shattered_great_door',part,6.5,doorZ,.95,wallHeight/3.74,1);
+      for(const part of pedestalData.parts)
+        staticPartBlocker('story_vault_empty_altar',part,6.5,5.4,1.5,.8,1.45);
       if(passageData?.parts?.length){
         const frame={...passageData,parts:passageData.parts.filter(part=>['post_left','post_right','lintel'].includes(part.id))};
         for(const z of [18.5,23.5]){
@@ -1623,11 +1634,11 @@
       }
       let footIndex=0;
       for (let i=0;i<33;i++) {
-        const z=26.9-(26.9-6.35)*i/32; // End at the accessible front of the empty altar.
+        const z=26.9-(26.9-6.45)*i/32; // End at the accessible front of the empty altar.
         addPrint(6.04,z,0,footIndex++);
       }
       for (let i=0;i<33;i++) {
-        const z=6.35+(26.9-6.35)*i/32;
+        const z=6.45+(26.9-6.45)*i/32;
         addPrint(6.95,z,Math.PI,footIndex++);
       }
       function loadFootprint(side){
@@ -1686,13 +1697,20 @@
             'ruinPassageDoor','ruinTargetPillar','ruinStandingBrazier'],wallPatterns:false,accents,breach},
         lastAcceptedPx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE},
         lastSafePx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE}};
+      pendingRoot=null; // The completed runtime now owns the static geometry.
       for(const side of footSides)loadFootprint(side);
+      generationMark('story-vault-connecting-shaft');
       attachShaftHub(rec,0); // The fixed story vault is a ruin too; its authored corridor and quest content remain unchanged.
-      await enterRuin();
+      generationMark('story-vault-entering');
+      await enterRuin(()=>deps.getCurrentArea?.()===sourceArea&&window.DelversGuild?.hasTalisman?.()&&
+        ['search','report'].includes(window.DelversGuild?.vaultPhase?.())&&(!options.canEnter||options.canEnter()));
+      generationMark('entered');updateBadge();
       deps.showToast?.('A ruined entrance leads to a silent, empty Harlyao vault.', true);
       return true;
     } catch(error) {
       console.error('[Harlyao story vault]',error);
+      generationMark('story-vault-failed-'+String(error?.message||error).slice(0,80));
+      if(pendingRoot)disposeStoryVaultRoot(pendingRoot);
       deps.showToast?.('Could not enter the hidden vault: '+error.message,false);
       clearRuntime(true);
       return false;
@@ -1924,6 +1942,21 @@
     });
   }
 
+  function disposeStoryVaultRoot(root){
+    const geometries=new Set(),materials=new Set(),textures=new Set(); // Deduplicate shared static resources, including during a partial build failure.
+    root.traverse(node=>{
+      if(node.geometry)geometries.add(node.geometry);
+      for(const material of Array.isArray(node.material)?node.material:[node.material])if(material)materials.add(material);
+    });
+    for(const geo of geometries)geo.dispose?.();
+    for(const material of materials){
+      if(material.map&&!material.map.userData?.furnitureShared)textures.add(material.map);
+      material.dispose?.();
+    }
+    for(const texture of textures)texture.dispose?.();
+    detach(root);
+  }
+
   function clearRuntime(removeMap=true) {
     if(ruin?.scene)window.HeldObjectRenderOrder?.forgetScene?.(ruin.scene); // Drop registered ruin geometry before any of its roots detach.
     if(ruin?.singleRoomTrial)window.DevRandomRuinSimplePuzzles?.clear?.(); // Release the old lab's rope, fire and encounter state before rebuilding its scene.
@@ -1955,19 +1988,7 @@
     ruin?.rootGrowthAbort?.abort();for(const binding of ruin?.rootGrowthBindings||[])binding.dispose();
     ruin?.stoneAgeAbort?.abort();ruin?.stoneAgeScenery?.cover?.dispose();ruin?.stoneAgeScenery?.dispose(); // Restore native V50 visibility before the hidden generator reclaims its preview roots.
     ruin?.occupancy?.destroy?.();
-    if(ruin?.storyVault && ruin.localeRoot) {
-      const geometries=new Set(),materials=new Set(); // Static story rooms are rebuilt on each visit; release their owned GPU resources exactly once.
-      ruin.localeRoot.traverse(node=>{
-        if(node.geometry) geometries.add(node.geometry);
-        const mats=Array.isArray(node.material)?node.material:[node.material];
-        for(const material of mats) if(material) materials.add(material);
-      });
-      for(const geo of geometries) geo.dispose?.();
-      for(const material of materials) {
-        if(!material.map?.userData?.furnitureShared)material.map?.dispose?.(); // Shared authored textures belong to the furniture cache.
-        material.dispose?.();
-      }
-    }
+    if(ruin?.storyVault && ruin.localeRoot)disposeStoryVaultRoot(ruin.localeRoot);
     DS.clearScope(SCOPE);
     if(ruin){detach(ruin.localeRoot);detach(ruin.particleRoot);detach(ruin.ceilingMesh);if(!ruin.storyVault)ruin.ceilingMesh?.geometry?.dispose?.();} if(removeMap) buildingScenes?.delete(MAP_ID);
     ruin=null;
@@ -2496,7 +2517,7 @@
   }
   DS.addBeforeRenderClient(()=>{if(!ruin)return;if(deps.getCurrentArea?.()!==MAP_ID)return;const now=performance.now(),dt=clamp((now-frameLastMs)/1000,0,.05);frameLastMs=now;updateTransitDoors(dt);updateMechanisms(dt);ruin.shaftObeliskRuntime?.tick?.(dt);reconcilePlayer(now);ruin.shaftLayerRuntime?.tick?.(dt);ruin.nativeV50Runtime?.tick?.(dt);ruin.shaftStyleTick?.();});
 
-  const BADGE_PART_ORDER=['base','solo','challenge','hooks','motion','simple','hachutu','lich','coverage','shaft'];
+  const BADGE_PART_ORDER=['base','storyVault','solo','challenge','hooks','motion','simple','hachutu','lich','coverage','shaft'];
   function setDebugBadgePart(part,text){
     // All ruin diagnostics write a *named segment* instead of caching/appending the entire
     // shared badge text. This makes frame-client order irrelevant and prevents runaway growth.
@@ -2542,6 +2563,11 @@
       b.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();toggle();}});
       document.body.appendChild(b);
     }
+    const vault=ruin.storyVault?ruin.storyVaultVisuals:null;
+    const footprints=ruin.storyVaultFootprintAssets;
+    setDebugBadgePart('storyVault',vault?(' · Vault footprints '+(footprints.left.ready?'L✓':'L?')+'/'+(footprints.right.ready?'R✓':'R?')+
+      (ruin.storyVaultDecalError?' ERR '+ruin.storyVaultDecalError.slice(0,130):'')+
+      ' · breach '+(vault.breach.fallback?'fallback: '+vault.breach.error.slice(0,100):vault.breach.clusters+' V50 heaps / '+vault.breach.triangles+' tris')):'');
     const occupancy=ruin.occupancy?.snapshot?.(); // Used to retain the existing red/green/blue occupancy counts in the badge.
     const roomPuzzleCounts=Object.values(ruin.puzzleGeneration?.countsByRoom||{}).map(Number); // Used to verify the configured room cap without opening devtools.
     const maxRoomPuzzles=roomPuzzleCounts.length?Math.max(...roomPuzzleCounts):0; // Used to report the busiest generated room.

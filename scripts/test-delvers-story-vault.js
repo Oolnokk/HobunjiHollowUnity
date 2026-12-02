@@ -275,11 +275,13 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
     return x>=b.minX-radius&&x<=b.maxX+radius&&z>=b.minZ-radius&&z<=b.maxZ+radius&&
       record.blocksAt(x,z,1.25,record,radius,{worldY:feet});
   });
-  for(let z=6.35;z<=26.9;z+=.05)for(const x of [5.90,6.18,6.5,6.81,7.09])
+  for(let z=6.45;z<=26.9;z+=.05)for(const x of [5.90,6.18,6.5,6.81,7.09])
     assert(!blocked(x,z),'new accents must not block the footprint lanes or their center aisle at '+x+','+z);
   assert(blocked(4.4,11.95),'larger breach debris has a ground-level blocker');
   assert(!blocked(4.4,11.95,1),'debris does not obstruct a body above it');
   assert(!blocked(5.32,13.65),'shallow hallway chips do not obstruct movement');
+  assert(blocked(6.5,5.4),'the empty altar is solid');
+  assert(!blocked(6.5,6.45),'the altar approach remains clear');
   assert(blocked(4,4.25),'standing brazier has a ground-level blocker');
   assert(!blocked(4,4.25,2),'brazier blocker respects elevation');
   assert(blocked(6.5,18.5,2.5),'passage lintel blocks the upper body at its actual height');
