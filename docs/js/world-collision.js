@@ -77,7 +77,12 @@
   // Exact segment/AABB intersection over the same static buckets as walking.
   // Owners are optional; passing a group preserves existing interaction sight
   // exclusions for a ray aimed at the collider's own interactable object.
-  function segmentHit(area,start,end,radius=0){
+  function belongsToOwner(object,owner){
+    if(!owner)return false;
+    for(let node=object;node;node=node.parent)if(node===owner)return true;
+    return false;
+  }
+  function segmentHit(area,start,end,radius=0,ignoreOwner=null){
     const index=areas.get(area);if(!index||!index.buckets.size)return null;
     if(!start||!end||![start.x,start.y,start.z,end.x,end.y,end.z,radius].every(Number.isFinite)||radius<0)return null;
     const stamp=++segmentSerial, dx=end.x-start.x,dy=end.y-start.y,dz=end.z-start.z; // Fixed ray displacement for all candidate boxes.
@@ -88,7 +93,7 @@
       const bucket=index.buckets.get(key(bx,bz));if(!bucket)continue;
       for(const record of bucket){
         if(record.segmentVisit===stamp)continue;record.segmentVisit=stamp;
-        if(record.role!=='solid'||!record.blocksProjectiles)continue;
+        if(record.role!=='solid'||!record.blocksProjectiles||belongsToOwner(record.owner,ignoreOwner))continue;
         const b=record.bounds;
         let enter=0,exit=Math.min(1,best);
         for(let axis=0;axis<3;axis++){
@@ -131,6 +136,15 @@
       ||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,worldY)
       ||root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY));
   }
+  // A raised actor occupies its entire vertical body interval, not just a
+  // sphere around its feet. The native adapters retain their legacy samples.
+  function declaredBodyBlocks(area,x,z,half,feetY,actorHeight=1.25){
+    if(!validBox(x,z,half)||!Number.isFinite(feetY)||!Number.isFinite(actorHeight)||actorHeight<=0)return true;
+    const bottom=feetY+.055; // Contact tolerance above the standing surface.
+    const top=feetY+actorHeight;
+    if(top<=bottom)return false;
+    return !!staticHit(area,x,z,half,(top+bottom)*.5,'body',(top-bottom)*.5);
+  }
   function dynamicBlockerAt(area,x,z,half,feetY,actorHeight){
     if(!validBox(x,z,half)||!Number.isFinite(feetY))return null;
     return root.DynamicSurfaces?.blockerAt?.(x,z,{area,worldY:feetY,radius:half,actorHeight})||null;
@@ -167,7 +181,9 @@
       const t=i/steps,x=ax+dx*t,y=ay+dy*t,z=az+dz*t;
       if(area==='map_i_dev_random_ruin'){
         if(staticHit(area,x,z,radius,y,'body',verticalRadius))return false;
-      }else if(blocksBox(area,x,z,radius,y)||doorBlocks(area,x,z,radius,y)
+      }else if(staticHit(area,x,z,radius,y,'body',verticalRadius)
+        ||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,radius,y)
+        ||root.FurnitureTableSystem?.blocksBox?.(area,x,z,radius,y)||doorBlocks(area,x,z,radius,y)
         ||dynamicBlockerAt(area,x,z,radius,y-verticalRadius,verticalRadius*2))return false;
     }
     return true;
@@ -188,5 +204,5 @@
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
       latestChange:'WorldCollision: shared body, flight, projectile support and dungeon geometry queries.'};
   }
-  return Object.freeze({registerCollider,clearArea,blocksBox,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({registerCollider,clearArea,blocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });
