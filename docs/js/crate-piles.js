@@ -96,7 +96,10 @@
   function refreshPileCollision(pile) {
     clearPileCollision(pile);
     const C=window.WorldCollision; // Native runtime variants are the only source of which wooden boxes still exist.
-    if(!C||!THREE.Box3||pile.count<=0)return;
+    if(!C||!THREE.Box3)return;
+    pile.group.userData.worldCollisionManagedCover=true; // The actual surviving boxes, not the original three-crate recipe, own sight and projectile cover.
+    window.NearbyVolumeCollision?.invalidate?.(); // Includes the final transition to zero crates.
+    if(pile.count<=0)return;
     pile.group.updateWorldMatrix?.(true,true);
     for(const [id,mesh] of pile.group.userData?.meshById||[]){
       if(mesh.visible===false||pile.group.userData.partById?.get(id)?.kind!=='box')continue;
@@ -104,9 +107,8 @@
       if(box.isEmpty())continue;
       const b={minX:box.min.x,maxX:box.max.x,minY:box.min.y,maxY:box.max.y,minZ:box.min.z,maxZ:box.max.z};
       if(!Object.values(b).every(Number.isFinite))continue;
-      pile.collisionDisposers.push(C.registerCollider({id:'crate-pile:'+pile.id+':'+id,area:pile.mapId,role:'solid',standable:true,bounds:b}));
+      pile.collisionDisposers.push(C.registerCollider({id:'crate-pile:'+pile.id+':'+id,area:pile.mapId,role:'solid',standable:true,owner:pile.group,bounds:b}));
     }
-    window.NearbyVolumeCollision?.invalidate?.(); // Projectile cover must not retain the original full stack.
   }
   function registerPile(options = {}) {
     // Town scenery and user-placed furniture never call this explicit registration gate.
