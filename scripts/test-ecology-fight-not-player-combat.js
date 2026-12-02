@@ -14,7 +14,8 @@ const start = game.indexOf('      function isPlayerInCombat() {');
 const end = game.indexOf('      function targetStickWorldAngle(');
 assert.ok(start > 0 && end > start, 'isPlayerInCombat source located');
 
-const context = { hostileObjects: [], currentArea: 'map_western_slope' };
+const context = { window: {}, hostileObjects: [], currentArea: 'map_western_slope' };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/tribal-great-camps.js'), 'utf8'), context);
 vm.runInNewContext(game.slice(start, end), context);
 
 const porakaneki = { health: 10, areaId: 'map_western_slope', state: 'return' };
@@ -34,5 +35,17 @@ context.hostileObjects.push(neutral);
 assert.equal(context.isPlayerInCombat(), false, 'a neutral tribe hunter between ecology targets (still in chase for up to one 5 Hz tick) is not player combat');
 neutral._porakanekiPlannerControlled = false; // Provoked: hostile to the player again.
 assert.equal(context.isPlayerInCombat(), true, 'a provoked hunter chasing the player is combat');
+
+neutral._denHidden = true;
+assert.equal(context.isPlayerInCombat(), false, 'den-hidden residents do not keep combat music active');
+neutral._denHidden = false;
+neutral.denDisplacedPrey = true;
+assert.equal(context.isPlayerInCombat(), false, 'displaced den prey do not keep combat music active');
+neutral.denDisplacedPrey = false;
+assert.equal(context.isPlayerInCombat(), true, 'the ordinary outdoor combat signal is restored');
+
+context.currentArea = context.window.TribalGreatCamps.mapId('porakaneki');
+neutral.areaId = context.currentArea;
+assert.equal(context.isPlayerInCombat(), false, 'great-camp interiors suppress combat even with an otherwise eligible hostile');
 
 console.log('ecology fight combat-state tests passed');
