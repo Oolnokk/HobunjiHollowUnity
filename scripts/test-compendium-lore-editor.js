@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const window = {};
+vm.runInNewContext(fs.readFileSync('docs/tools/compendium-lore-editor/lore-editor-core.js','utf8'),{window});
+const core = window.CompendiumLoreEditorCore;
+const source = fs.readFileSync('docs/js/compendium-lore-data.js','utf8');
+const rows = core.parse(source);
+assert.ok(rows.length>0);
+assert.equal(core.serialize(rows),source);
+const changed = rows.map((row,i)=>({...row,description:i===0?'Line one\n“Quotes” and <script> literal':row.description}));
+const exported = core.serialize(changed);
+assert.equal(core.parse(exported)[0].description,changed[0].description);
+const merged = core.importDescriptions(rows,core.parse(exported));
+assert.equal(merged[0].description,changed[0].description);
+assert.equal(JSON.stringify(merged.map(r=>[r.title,r.aliases])),JSON.stringify(rows.map(r=>[r.title,r.aliases])));
+assert.throws(()=>core.parse(source+'alert(1);'));
+assert.throws(()=>core.importDescriptions(rows,changed.slice(1)));
+assert.throws(()=>core.importDescriptions(rows,changed.map((row,i)=>i===0?{...row,aliases:[row.title,'Changed']}:row)));
+assert.throws(()=>core.serialize([rows[0],rows[0]]));
+console.log('Compendium lore editor catalog roundtrip and import validation passed.');

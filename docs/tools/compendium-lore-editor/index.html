@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compendium Lore Editor — Hobunji Hollow</title>
+<script src="../../js/tap-reliability.js?v=20261010a"></script>
+<script src="lore-editor-core.js?v=20261202loreEditor1"></script>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#07101a;--panel:#111b28;--border:#354357;--text:#edf5ff;--muted:#9fb4cf;--accent:#6aa7ff}
+body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}
+main{max-width:1200px;margin:auto;padding:14px}
+h1{font-size:20px;margin:0 0 6px}h2{font-size:18px;margin:0 0 8px}p{line-height:1.5;margin:8px 0;color:var(--muted)}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--border);border-radius:7px;padding:10px;min-height:42px}
+button{cursor:pointer}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent)}
+button.primary{background:#21446c;border-color:var(--accent)}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.toolbar button{flex:0 1 auto}
+#status{min-height:44px;padding:9px;border:1px solid var(--border);border-radius:7px;overflow-wrap:anywhere}
+.layout{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,2fr);gap:12px}
+.panel{min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px}
+label{display:block;margin:8px 0 5px;color:var(--muted)}
+#search,#entries,#description{width:100%}
+#entries{height:clamp(180px,49vh,520px);padding:5px}#entries option{padding:7px 3px}
+#description{resize:vertical;min-height:180px;background:var(--bg);line-height:1.5}
+#aliases,#preview{overflow-wrap:anywhere}
+#preview{background:#101b16;border:1px solid #3b4b40;border-radius:9px;padding:12px;min-height:70px;color:var(--text);line-height:1.5}
+#preview strong{display:block;margin-bottom:5px;color:#f3df95}
+#preview p{color:var(--text);margin:0}
+small{color:var(--muted)}
+@media(max-width:650px){main{padding:9px}.layout{grid-template-columns:1fr}#entries{height:170px}.toolbar button{flex:1 1 140px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Compendium Lore Editor</h1>
+<p>Edit the descriptions of every authored lore entry, including undiscovered entries. Titles and dialogue aliases are locked to protect existing character discoveries.</p>
+<div class="toolbar">
+<button id="export" class="primary" disabled>Download lore data (.js)</button>
+<button id="import" disabled>Import lore data</button>
+<button id="reset" disabled>Reset selected entry</button>
+<input id="file" type="file" accept=".js,text/javascript,application/javascript" hidden>
+</div>
+<p>To publish, replace <code>docs/js/compendium-lore-data.js</code> with the exported file and commit it with the updated cache-bust token in <code>docs/index.html</code>. Browser drafts do not change the shipped game.</p>
+<p id="status" role="status" aria-live="polite">Loading authored lore catalog…</p>
+<div class="layout">
+<section class="panel">
+<label for="search">Search titles, aliases or descriptions</label>
+<input type="search" id="search" placeholder="Search lore" disabled>
+<label><input type="checkbox" id="blank" disabled style="min-height:auto"> Unwritten only</label>
+<label for="entries" id="count">Entries</label>
+<select id="entries" size="10" disabled aria-labelledby="count"></select>
+</section>
+<section class="panel">
+<h2 id="title">Select an entry</h2>
+<p id="aliases"></p>
+<label for="description">Lore description (plain text)</label>
+<textarea id="description" disabled placeholder="Write the lore here…"></textarea>
+<small id="length">0 characters</small>
+<h2 style="margin-top:18px">In-game text preview</h2>
+<div id="preview"><strong id="preview-title"></strong><p id="preview-description"></p></div>
+</section>
+</div>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id); // Editor controls.
+  const core = window.CompendiumLoreEditorCore; // Data-only parser and exporter.
+  const sourceUrl = '../../js/compendium-lore-data.js'; // The exact authored game catalog, fetched fresh.
+  let base = [], rows = [], active = null, draftKey = '', storageFailed = false; // Baseline, working copy, selected save key, versioned draft storage.
+  const status = text => { $('status').textContent = text; }; // Visible diagnostics for mobile.
+  const selected = () => rows.find(row => row.title === active);
+  const changedCount = () => rows.filter((row,i) => row.description !== base[i].description).length;
+  function saveDraft() {
+    const edited = rows.filter((row,i) => row.description !== base[i].description)
+      .map(row => [row.title,row.description]); // Only changed prose is stored.
+    try {
+      if (edited.length) localStorage.setItem(draftKey, JSON.stringify({baseline:core.serialize(base),edited}));
+      else localStorage.removeItem(draftKey);
+      storageFailed = false;
+      status(edited.length + ' unsent edit(s). Draft saved in this browser; download to publish.');
+    } catch (error) {
+      storageFailed = true;
+      status('Draft storage unavailable: ' + error.message + '. Download before closing.');
+    }
+  }
+  function showEntry() {
+    const row = selected(); // Current entry, if visible.
+    $('title').textContent = row?.title || 'Select an entry';
+    $('aliases').textContent = row ? 'Dialogue aliases: ' + row.aliases.join(' · ') : '';
+    $('description').disabled = !row;
+    $('reset').disabled = !row;
+    $('description').value = row?.description || '';
+    refreshPreview();
+  }
+  function refreshPreview() {
+    const row = selected(); // Match the game’s plain-text card, not interpreted HTML.
+    $('preview-title').textContent = row?.title || '';
+    $('preview-description').textContent = row?.description || '';
+    $('length').textContent = (row?.description.length || 0) + ' characters';
+    $('reset').disabled = !row || row.description === base[rows.indexOf(row)].description;
+  }
+  function updateCount(visible) {
+    $('count').textContent = visible + ' shown · ' + rows.filter(row => row.description.trim()).length + '/' + rows.length + ' written · ' + changedCount() + ' edited';
+  }
+  function renderList(keepActive = false) {
+    const query = $('search').value.toLocaleLowerCase().trim(); // Filter text, titles and aliases.
+    const visible = rows.filter(row => (keepActive && row.title === active) ||
+      ((!$('blank').checked || !row.description.trim()) &&
+      [row.title,...row.aliases,row.description].some(value => value.toLocaleLowerCase().includes(query))));
+    visible.sort((a,b) => a.title.localeCompare(b.title));
+    if (!visible.some(row => row.title === active)) active = visible[0]?.title || null;
+    const list = $('entries'); // Selection stays stable while typing.
+    list.replaceChildren(...visible.map(row => {
+      const option = document.createElement('option');
+      option.value = row.title;
+      option.textContent = (row.description.trim() ? '✓ ' : '○ ') + row.title;
+      return option;
+    }));
+    list.value = active || '';
+    updateCount(visible.length);
+    if (!keepActive) showEntry();
+  }
+  $('search').addEventListener('input', () => renderList());
+  $('blank').addEventListener('change', () => renderList());
+  $('entries').addEventListener('change', () => { active = $('entries').value; renderList(); });
+  $('description').addEventListener('input', () => {
+    const row = selected();
+    if (!row) return;
+    row.description = $('description').value;
+    refreshPreview();
+    const option = $('entries').selectedOptions[0];
+    if (option) option.textContent = (row.description.trim() ? '✓ ' : '○ ') + row.title;
+    updateCount($('entries').options.length);
+    saveDraft();
+  });
+  $('reset').addEventListener('click', () => {
+    const row = selected();
+    if (!row || !confirm('Restore the published description for ' + row.title + '?')) return;
+    row.description = base[rows.indexOf(row)].description;
+    renderList();
+    saveDraft();
+  });
+  $('export').addEventListener('click', () => {
+    try {
+      const url = URL.createObjectURL(new Blob([core.serialize(rows)],{type:'text/javascript;charset=utf-8'})); // Download only the dedicated catalog.
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'compendium-lore-data.js';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      status('Download requested: compendium-lore-data.js. Your local draft is retained.');
+    } catch(error) { status('Export failed: ' + error.message); }
+  });
+  $('import').addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', async () => {
+    const file = $('file').files[0]; // Explicitly selected local file; never execute imported JavaScript.
+    $('file').value = '';
+    if (!file) return;
+    try {
+      const incoming = core.importDescriptions(base,core.parse(await file.text()));
+      if (changedCount() && !confirm('Replace your current draft descriptions with the imported file?')) return;
+      rows = incoming;
+      renderList();
+      saveDraft();
+    } catch(error) { status('Import rejected: ' + error.message); }
+  });
+  addEventListener('beforeunload', event => {
+    if (storageFailed && changedCount()) { event.preventDefault(); event.returnValue = ''; }
+  });
+  async function init() {
+    try {
+      const response = await fetch(sourceUrl,{cache:'no-store'});
+      if (!response.ok) throw Error('Catalog HTTP ' + response.status);
+      base = core.parse(await response.text());
+      rows = base.map(row => ({...row}));
+      const baseline = core.serialize(base); // Separate drafts by catalog revision; retain drafts from older versions.
+      let hash = 2166136261;
+      for (let i=0;i<baseline.length;i++) hash = Math.imul(hash ^ baseline.charCodeAt(i),16777619);
+      draftKey = 'hobunji_lore_editor_draft_v1_' + (hash>>>0).toString(16);
+      let message = 'Loaded ' + rows.length + ' authored entries.';
+      try {
+        const draft = JSON.parse(localStorage.getItem(draftKey) || 'null');
+        if (draft && draft.baseline === baseline && Array.isArray(draft.edited)) {
+          const edits = new Map(draft.edited.filter(pair=>Array.isArray(pair)&&typeof pair[0]==='string'&&typeof pair[1]==='string'));
+          for (const row of rows) if (edits.has(row.title)) row.description = edits.get(row.title);
+          message += ' Restored ' + changedCount() + ' draft edit(s).';
+        }
+      } catch(error) { storageFailed = true; message += ' Could not restore browser drafts: ' + error.message; }
+      for (const id of ['search','blank','entries','import','export']) $(id).disabled = false;
+      renderList();
+      status(message);
+    } catch(error) { status('Could not load lore catalog: ' + error.message + '. Reload the editor or check the published file.'); }
+  }
+  init();
+})();
+</script>
+</body>
+</html>

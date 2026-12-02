@@ -2,36 +2,9 @@
 (() => {
   'use strict';
   if (window.CompendiumDiscovery) return;
-  const LORE = Object.freeze([
-    ['Hobunji Hollow','Hollow','Hobunji'], ['Harugasirri Highlands','Harugasirri','Highlands'],
-    ['Nanjiri Farmstead'], ['Northern Cliffs'], ['Western Slope'], ['Eastern Mire'],
-    ['Imperial Khanibarri Mining Company','Imperial Khannibarri Mining Company','Mining Company','The Company'],
-    ['Harlyao Ghost Army','Ghost Army'], ['Harlyao'], ['Great Fey'], ['Fey'],
-    ['Slagothim'], ['Porakaneki'], ['Omgurku'], ['Baruhi'], ['Mashtzarr'], ['Engh-sho','Engh-Sho'],
-    ['Unumanuk'], ['Ikthi'], ['Banubu the Sleeping Grehlr','Lord Banubu','Banubu'],
-    ['Old Man Nohuknuk','Nohuknuk'], ['Mother Rahayobi','Rahayobi'], ['Hiki-hiki'],
-    ['Eldress Teacup','Eldress Teacup Unumanuk','Teacup'], ['Father Hunundi','Father Hunundi Hodu','Hunundi'], ['Surveyor Harkhanash','Harkhanash'],
-    ['Spearhead','Spearhead Unumanuk','Captain Spearhead'], ['Jubmir'], ['Garanki Gabu','Professor Gabu','Garanki'],
-    ['Pahu'], ['Mistress Ginju'], ['Kzubug'], ['Sloomi'], ['Hreesh','Hreesh Nakheez'], ['Inishka'],
-    ['Tower of Learning'], ["Delver's Guild"], ["Delver's Stone"], ['King Khanibarr'],
-    ['Kumapirra'], ['Azgarlu'], ['Nanahi the Unsleeping','Nanahi'], ['Imlao the Sightless','Imlao'],
-    ['Harlyao Key Talisman'], ["Nao'ung"], ['Naoungine'], ['Oliphanti'], ['Omgurku Exodus'],
-    ['Highplains'], ['Spirit Communions'], ['Gorkunash'], ['Hachutukara','Hachutukaya'],
-    ['The Breath','Breath'], ['Hronu'], ['Kruru'], ['Muunu'], ['Naru'], ['Tothu'], ['Uung'], ['Anan'],
-    ['Drenkirra'], ['Fey-knot'], ['Three-Fish Pie'], ['Nine Leaf Tea'], ['Boney Shinjimi'],
-    ['Cloud Forest'], ['Tanka'], ['Mao’ao','Mao-ao'], ['Kenkari'], ['Tletingan'], ['Rakakoan'],
-    ['Grehlr'], ['Dabinggi-hound'], ['Gar-wolf'], ['Uumkao’ii','Uumkaoii'], ['Puktuk'], ['Pingdort'], ['Skeeri'], ['Tzatzul'],
-    ['Moot'], ['Voorg-Ass'], ['Honeyfuzzle'], ['Nazgraku'], ['Hronal'], ['Tothal'], ['Kanthic'], ['Ohthic'],
-    ['Leaf'], ['Tea Grinder'], ['Shattercasks','Shattercask'], ['Hrekemgi'], ['Pakapohi'],
-    ['Gorobi Ginju','Gorobi'], ['Gikali Ginju','Gikali'], ['Aliri Ginju','Aliri'],
-    ['Gantami Ginju','Gantami'], ['Furunji Funji','Furunji'], ['Foroji Funji','Foroji'],
-    ['Namu’i u Hakaru','Namu’i'], ['Taku’a ao Hakaru','Taku’a'], ['Kaboku Kunji','Kaboku'],
-    ['Kinami Kunji','Kinami'], ['Dzibim Khibu','Dzibim'], ['Dzahiri Khibu','Dzahiri'],
-    ['Nashka Khibu','Nashka','Nashkha'], ['Binding Hatayap','Binding'], ['Oddclaw','Oddclaw Unumanuk'],
-    ['Tooth Hatayap','Tooth'], ['Hammerhead Tuhupnuk','Hammerhead'], ['Talisman Hatayap'],
-    ['Bowstring Hatayap','Bowstring'], ['Bird Bone'], ['Khazud'], ['Chief Unek-tai','Chief Unek-tai of the Hrekemgi Omgurku','Unek-tai'],
-    ['Chief Nakaraka','Chief Nakaraka of the Pakapohi Porakaneki','Nakaraka'], ['Hrekemgi Omgurku'], ['Pakapohi Porakaneki'],
-  ].map(([title,...aliases]) => Object.freeze({ title, description: '', aliases: [title,...aliases] }))); // Authored names and aliases; descriptions deliberately blank.
+  // Shared authored catalog: titles are persistent discovery keys; aliases match dialogue.
+  const LORE = Object.freeze((Array.isArray(window.CompendiumLoreData) ? window.CompendiumLoreData : [])
+    .map(entry => Object.freeze({title:entry.title, description:entry.description, aliases:Object.freeze([...entry.aliases])})));
   const ENCHANT_EFFECTS = Object.freeze({
     fury: ['furiousStamina'], moralized: ['moralizedStamina'],
     resolve: ['resoluteFooting','resoluteHealth'], burning: ['burningHealth'],
@@ -45,16 +18,16 @@
   const escape = text => text.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
   const loreNames = new Map(); // Canonical titles shared by spelling variants.
   for (const entry of LORE) for (const alias of entry.aliases) loreNames.set(normalize(alias), entry.title);
-  const lorePattern = new RegExp('(?<![\\p{L}\\p{N}])(?:' +
+  const lorePattern = loreNames.size ? new RegExp('(?<![\\p{L}\\p{N}])(?:' +
     [...loreNames.keys()].sort((a,b) => b.length-a.length).map(escape).join('|') +
-    ')(?![\\p{L}\\p{N}])', 'gu'); // Longest match avoids unlocking incidental substrings.
+    ')(?![\\p{L}\\p{N}])', 'gu') : null; // Longest match avoids unlocking incidental substrings.
   let identity = null; // Active character ID; no cross-character discoveries.
   let state = null; // Character's in-memory discovery sets.
   let observed = new WeakMap(); // Cache the exact appearance refs seen for each encountered specimen.
   let batchDepth = 0; // Coalesce a burst into one saved snapshot.
   let dirty = false; // Only first-time additions require save work.
   let lastEvent = null; // Mobile diagnostics.
-  let lastError = null; // Optional discovery hooks report failures without breaking gameplay transactions.
+  let lastError = lorePattern ? null : 'Compendium lore catalog missing or empty'; // Optional discovery hooks report failures without breaking gameplay transactions.
   const validStrings = list => (Array.isArray(list) ? list.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 200) : []);
   function load() {
     const profile = window.__hobunjiPlayerProfile;
@@ -165,7 +138,7 @@
   }
   function dialogue(text) {
     const s = load();
-    if (!s || window.__hobunjiGameStarted !== true || !text) return;
+    if (!s || window.__hobunjiGameStarted !== true || !text || !lorePattern) return;
     const message = normalize(text).replace(/<[^>]*>/g, '');
     batch(() => {
       for (const match of message.matchAll(lorePattern)) {
