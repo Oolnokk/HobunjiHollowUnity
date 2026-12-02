@@ -15424,14 +15424,9 @@
           ? await window.CavernGenerator?.loadLocaleCavernDefinition?.(mapId)
           : null; // Story caves resolve from cave_interior locales before the generic map_i_den_ fallback.
         ensureCurrentBuildingLoad(); // A live layout rebuild might have discarded this room during the locale fetch.
-        // The "Generating…" label belongs to the player's own entry (behind its transition fade). Background builds (an
-        // NPC or creature transferring into an unvisited cave or mine floor) must not flash it over ordinary play.
-        // The "Generating…" label tells the player why the game is about to stop. Mine floors and locale caverns carve
-        // synchronously on the main thread, so they freeze play even when an NPC/creature transfer or a cutscene
-        // preload started them, and always show it. Den floors carve on a Web Worker; a background den build does not
-        // freeze anything, so only the player's own entry (or a no-worker synchronous fallback) shows it.
+        // Show the label during player entry and before any main-thread cave carve, including late worker failures.
         const playerEntry = _currentBuildingMapId === mapId;
-        const denCarveBlocks = !window.CavernGenerator?.canCarveOffThread?.();
+        const paintGenerationLabel = () => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
         const setGenerationLabel = (shown) => {
           const label = document.getElementById('denLoadingLabel');
           _generationLabelHolds = Math.max(0, _generationLabelHolds + (shown ? 1 : -1)); // Overlapping builds share one overlay.
@@ -15453,22 +15448,30 @@
             loadSource = 'locale-cavern';
           } finally { setGenerationLabel(false); }
         } else if (mapId.startsWith('map_i_den_')) {
-          // Carve ordinary den floors on a pure-data Web Worker. The SDF maze
-          // used to monopolize the game/render thread for ~25-40 seconds.
-          // The existing scene transition stays active while the background
-          // job finishes; only the lightweight gameplay/den state joins here.
-          const showDenLabel = playerEntry || denCarveBlocks; // Worker carve in the background: nothing freezes, nothing to explain.
-          if (showDenLabel) setGenerationLabel(true);
+          // Successful background Worker builds do not acquire the overlay or wait for a paint.
+          let denLabelHeld = false;
+          const holdDenLabel = () => { denLabelHeld = true; setGenerationLabel(true); };
+          const runBlockingCarve = async (carve) => {
+            if (!denLabelHeld) {
+              holdDenLabel();
+              await paintGenerationLabel();
+            }
+            return carve(); // A newer scene ticket can share this in-flight floor; only the scene publish is ticket-gated.
+          };
           try {
-            await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res))); // Let the label paint before generation.
+            if (playerEntry) {
+              holdDenLabel();
+              await paintGenerationLabel();
+              ensureCurrentBuildingLoad();
+            }
             const floorData = window.CavernGenerator.generateCavernFloorAsync
-              ? await window.CavernGenerator.generateCavernFloorAsync(mapId, { fast: true })
-              : window.CavernGenerator.generateCavernFloor(mapId, { fast: true }); // Old-module compatibility fallback.
+              ? await window.CavernGenerator.generateCavernFloorAsync(mapId, { fast: true }, runBlockingCarve)
+              : await runBlockingCarve(() => window.CavernGenerator.generateCavernFloor(mapId, { fast: true }));
             ensureCurrentBuildingLoad(); // A slow worker completion may belong to a discarded generation.
             mapData = window.CavernGenerator.synthesizeCavernMapData(mapId, { floorData });
             loadSource = 'cavern';
           } finally {
-            if (showDenLabel) setGenerationLabel(false); // Never strand the loading overlay on worker failure.
+            if (denLabelHeld) setGenerationLabel(false); // Release the overlay on success, failure or cancellation.
           }
         } else if (mapId.startsWith('map_i_barn_')) {
           // A barn's interior is generated in-memory from its own exterior

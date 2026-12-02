@@ -174,7 +174,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261201h0569f4b'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261202h7307c7e'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -199,13 +199,15 @@
     }
   }
 
-  function generateCavernFloorAsync(seedText, generationOptions = {}) {
+  function generateCavernFloorAsync(seedText, generationOptions = {}, runBlockingCarve) {
     const cacheKey = cavernFloorCacheKey(seedText, generationOptions); // Uses the same seed and shape as the synchronous compatibility path.
     const useCache = generationOptions.cache !== false; // An explicit cache:false request must perform its own fresh carve, not reuse an in-flight one.
     if (useCache && _cavernFloorCache.has(cacheKey)) return Promise.resolve(_cavernFloorCache.get(cacheKey));
     if (useCache && _asyncCavernFloors.has(cacheKey)) return _asyncCavernFloors.get(cacheKey);
     const worker = cavernFloorWorker();
-    if (!worker) return Promise.resolve(generateCavernFloor(seedText, generationOptions)); // Explicit compatibility fallback when workers are blocked.
+    // The caller can paint its loading UI around the actual fallback, not a guess about worker readiness.
+    const runFallback = carve => runBlockingCarve ? runBlockingCarve(carve) : carve();
+    if (!worker) return Promise.resolve(runFallback(() => generateCavernFloor(seedText, generationOptions)));
     const startedAt = performance.now(); // Measures the wall-clock cost without a browser main-thread stall.
     _cavernWorkerDebug.started++;
     const job = new Promise((resolve, reject) => {
@@ -235,8 +237,10 @@
       _cavernWorkerDebug.failures++;
       _cavernWorkerDebug.lastError = String(error?.message || error);
       window.__farmLog?.('[cavern-worker] ' + _cavernWorkerDebug.lastError + '; using synchronous fallback.', 'warn');
-      const stillOwned=useCache&&_asyncCavernFloors.get(cacheKey)===job; // A retired job may resolve for its original caller, but must never recreate its cache entry.
-      return generateCavernFloor(seedText, {...generationOptions,cache:stillOwned});
+      return runFallback(() => {
+        const stillOwned=useCache&&_asyncCavernFloors.get(cacheKey)===job; // Check after the UI paint: a retired job cannot recreate its cache entry.
+        return generateCavernFloor(seedText, {...generationOptions,cache:stillOwned});
+      });
     }).finally(() => {
       if (_asyncCavernFloors.get(cacheKey) === job) _asyncCavernFloors.delete(cacheKey);
     }); // Only the owner may remove an in-flight cache entry.
@@ -825,7 +829,6 @@
     init,
     generateCavernFloor,
     generateCavernFloorAsync,
-    canCarveOffThread: () => !_cavernWorkerUnavailable && typeof Worker === 'function', // game.js: a background den build only freezes play without a worker.
     workerDebug: () => ({ ..._cavernWorkerDebug, pending: _asyncCavernFloors.size }), // Mobile-accessible carved-den worker diagnostics.
     entranceConnectedFloor,
     expandCavernMapData,

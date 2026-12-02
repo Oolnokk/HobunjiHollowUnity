@@ -3,7 +3,7 @@
 'use strict';
 
 self.window = self; // The two existing pure modules export via window.<Namespace>.
-importScripts('cavern-sculptor.js?v=20261130sealedRecess4', 'cavern-generator.js?v=20261201hb8d46c6');
+importScripts('cavern-sculptor.js?v=20261130sealedRecess4', 'cavern-generator.js?v=20261202hb2727c2');
 
 // Exactly the canonical FNV-1a + mulberry32 sequence from WildernessMapGenerator.
 // The worker must not load the entire wilderness/scene generator merely to seed
