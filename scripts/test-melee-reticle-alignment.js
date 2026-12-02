@@ -8,7 +8,21 @@ const game = fs.readFileSync('docs/game.js', 'utf8');
 assert.match(core, /function playerReticleAlignmentSolution\(/, 'player alignment has a screen-reticle solution');
 assert.match(core, /reticleOverTarget \? 0 : screenCorrectionRad/, 'reticle overlap produces exactly zero corrective turn');
 assert.match(game, /bestAimError/, 'melee target selection prioritizes reticle error before distance');
-assert.match(game, /attackAlignmentStep\?\.\(player, c, 0, \{ facing: aimAngle, halfConeRad: Math\.PI \/ 2 \}\)/, 'candidate ranking uses the same alignment math as the actual turn');
+const alignmentStart = game.indexOf('      function requestMeleeAttackAlignment('); // Real handoff from combat input to gameplay.
+const alignmentEnd = game.indexOf('      function tickCreatureFootsteps(', alignmentStart);
+assert(alignmentStart >= 0 && alignmentEnd > alignmentStart, 'game defines the melee attack handoff');
+const handoff = { mobileArchCombatAim: null, meleeAttackFacingCommit: 99, currentMeleeAimAngle: () => 0.75 };
+handoff.commitMeleeAttackFacing = angle => { handoff.meleeAttackFacingCommit = angle; };
+vm.runInNewContext(game.slice(alignmentStart, alignmentEnd), handoff);
+assert.equal(handoff.requestMeleeAttackAlignment(() => {
+  assert.equal(handoff.meleeAttackFacingCommit, null, 'ordinary attacks clear any previous facing override');
+  handoff.attackStarted = true;
+}), null, 'attacks do not wait for camera alignment');
+assert.equal(handoff.attackStarted, true, 'the attack starts synchronously');
+handoff.mobileArchCombatAim = {};
+handoff.requestMeleeAttackAlignment(() => {
+  assert.equal(handoff.meleeAttackFacingCommit, 0.75, 'arch attacks use the live manual aim at release');
+});
 
 const THREE = { MathUtils: {
   degToRad: d => d * Math.PI / 180,

@@ -25,6 +25,7 @@ const win = {
 };
 const doc = {
   readyState:'complete',
+  querySelector: () => null, // This fixture has no Combat Settings pane.
   getElementById(id) {
     if (id === 'settingsSection7') return inputSection;
     if (id === 'settingTapHoldTimingRow') return rows[0] || null;

@@ -184,7 +184,7 @@ async function main() {
     lowerOffsetX: .2, lowerOffsetY: .3, lowerOffsetZ: .1, upperOffsetY: .05 });
   assert(Math.abs(lowerBuilds[0].group.scale.x - 1.2) < 1e-6, 'live width calibration');
   assert.equal(lowerBuilds[0].group.position.x, .2, 'per-half lower offset');
-  assert.equal(lowerBuilds[0].group.position.z, .1, 'per-half depth offset');
+  assert.ok(Math.abs(lowerBuilds[0].group.position.z - 0.1) < 1e-9, 'per-half depth offset');
   assert(root.userData.omgurkuJoin.y > .3, 'saddle follows lower floor offset');
   assert.equal(window.HobunjiOmgurkuSpecies.debugSnapshot().placement.lowerWidth, initialWidth * 1.2);
   window.HobunjiOmgurkuSpecies.setPlacement({ saddleU: 0.4 });
