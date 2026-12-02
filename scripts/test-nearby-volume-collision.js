@@ -25,7 +25,7 @@ assert(volume.includes('projectileCoverUsesTile'), 'native trees use their cente
 assert(volume.includes('data.projectileCoverHalfXTiles') && volume.includes('data.projectileCoverHalfZTiles'), 'semantic cover supports explicit thin axis-aligned wall footprints');
 assert(volume.includes('projectileCoverBottomOffsetTiles'), 'semantic cover can describe a centered wall mesh whose physical bottom is below its origin');
 assert(volume.includes("if (!forSight && !combat)"), 'ordinary projectile cover stays disabled outside combat while the dedicated sight query bypasses that gate');
-assert(volume.includes('segmentSightHit: (start, end, radiusWorld = 0) => segmentHit(start, end, radiusWorld, true)'), 'NPC sight has a setting-independent semantic-cover entry point');
+assert(volume.includes('segmentSightHit: (start, end, radiusWorld = 0, ignoreOwner = null) => segmentHit(start, end, radiusWorld, true, ignoreOwner)'), 'NPC sight has a setting-independent semantic-cover entry point');
 assert(volume.includes('!options.projectiles'), 'projectile cover retains its kill switch');
 assert(volume.includes('textureAlpha: false'), 'legacy transparent-pixel precision is forcibly disabled');
 assert(volume.includes('kind: candidate.kind'), 'semantic hit results expose the cover kind to AI diagnostics');
