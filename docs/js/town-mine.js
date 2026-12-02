@@ -6,7 +6,7 @@
   const SAFE_ROOM_ID = 'map_i_town_mine_safe'; // Used as the permanent hub between town and unlocked tier shortcuts.
   let configPromise = null; // Used to share the single mine-config request among map loading, loot gating, and diagnostics.
   let deps = null; // Used by runtime progression helpers while pure generation remains independently testable.
-  let progression = { deepestFloor: 0, unlockedShortcutTiers: [], townValue: 0, improvements: [], discoveredOreKeys: [] }; // Used as the world-member mine progression and permanent ore-recipe discovery saved alongside inventory and quests.
+  let progression = { deepestFloor: 0, unlockedShortcutTiers: [], townValue: 0, improvements: [], discoveredOreKeys: [], unlockedMineTier: 1, learnedKeystoneRecipes: [] }; // Used as the world-member mine progression and permanent ore-recipe discovery saved alongside inventory and quests.
   const floorVisitCounts = new Map(); // Used to give every entry a fresh layout/content seed instead of treating a numbered floor as a permanent map.
   const ghoulBgmFloorIds = new Set(); // Generated floors whose actual spawn plan contains at least one Ghoul.
   const GHOUL_BGM_TRACK = { url: 'assets/audio/music/bgm/bgm_just_beyond_the_torchlight.ogg', volumeMultiplier: 2, exclusiveSoundtrack: true }; // Ghoul-floor music deliberately plays at twice the ordinary BGM base level and keeps its existing soundtrack ownership while it is playing.
@@ -65,10 +65,142 @@
     while (slots.size < Math.min(want, candidates.length)) slots.add(candidates[Math.floor(rng() * candidates.length)]);
     return slots;
   }
-  // Deepest tier the player may enter. Until the keystone gates exist this is the
-  // band of the deepest floor reached; ruin ore rewards and metal rarity read it.
+  // ── Tier access (the single authority) ───────────────────────────────────
+  // deepestFloor = exploration record; unlockedMineTier = permission (floors
+  // 1..10*T); learnedKeystoneRecipes = terminal discoveries; unlockedShortcutTiers =
+  // purchased ladders. Ruin ore rewards and metal rarity read unlockedMineTier.
+  const MAX_ENTERABLE_TIER = 9; // Floors 91-100 (Adamaercium) stay sealed.
+  const MAX_ENTERABLE_FLOOR = MAX_ENTERABLE_TIER * 10;
   function unlockedMineTier() {
-    return tierForFloor(Math.max(1, progression.deepestFloor));
+    return Math.max(1, Math.min(MAX_ENTERABLE_TIER, Math.floor(Number(progression.unlockedMineTier) || 1)));
+  }
+  function canEnterFloor(floor) {
+    const f = Math.floor(Number(floor) || 0);
+    return f >= 1 && f <= MAX_ENTERABLE_FLOOR && f <= unlockedMineTier() * 10;
+  }
+  function isBoundaryFloor(floor) { return Number.isInteger(floor) && floor >= 10 && floor <= MAX_ENTERABLE_FLOOR && floor % 10 === 0; }
+  // Keystone of tier T: forged from T's upgrade ore plus some of T+1's (from ruins).
+  function keystoneForTier(tier) {
+    const mats = window.MetalReinforcement?.REFORGE_MATERIALS || [];
+    const current = mats.find(m => m.mineTier === tier), next = mats.find(m => m.mineTier === tier + 1);
+    if (!current || !next || !next.obtainable || tier >= MAX_ENTERABLE_TIER) return null;
+    return { tier, material: current.key, itemKey: 'keystone_' + current.key, label: current.label + ' Keystone',
+      ingredients: { ['ore_' + current.key]: 20, ['ore_' + next.key]: 5 }, unlocksTier: tier + 1 };
+  }
+  function hasLearnedKeystone(tier) {
+    const k = keystoneForTier(tier);
+    return !!k && progression.learnedKeystoneRecipes.includes(k.material);
+  }
+  function learnKeystoneRecipe(tier) {
+    const k = keystoneForTier(tier);
+    if (!k) return { ok: false, sealed: true, message: 'The passage beyond remains sealed.' };
+    if (progression.learnedKeystoneRecipes.includes(k.material)) return { ok: true, known: true, keystone: k, message: `You already know how to forge the ${k.label}.` };
+    progression.learnedKeystoneRecipes.push(k.material);
+    deps?.save?.();
+    return { ok: true, keystone: k, message: `The terminal's cipher resolves: you learn to forge the ${k.label}.` };
+  }
+  // Consumes one keystone to permanently open tier T+1. Later visits need none.
+  function useKeystone(tier) {
+    const k = keystoneForTier(tier);
+    if (!k) return { ok: false, sealed: true, message: 'The passage beyond remains sealed.' };
+    if (unlockedMineTier() > tier) return { ok: true, alreadyOpen: true, message: 'The Great Door stands open.' };
+    if (unlockedMineTier() < tier) return { ok: false, message: 'This door belongs to a tier you have not reached.' };
+    const have = Math.max(0, Number(deps?.inventory?.[k.itemKey]) || 0);
+    if (have < 1) return { ok: false, needsKeystone: true, keystone: k, message: `The Great Door needs a ${k.label}.` };
+    deps.inventory[k.itemKey] = have - 1;
+    progression.unlockedMineTier = k.unlocksTier;
+    deps?.refreshInventory?.();
+    deps?.save?.();
+    return { ok: true, unlocked: k.unlocksTier, message: `The ${k.label} fits. Tier ${k.unlocksTier} of the mine is open for good.` };
+  }
+  // Places the Great Door, keystone terminal and cipher pillar on the safe floor
+  // cell farthest from the arrival exits, in a row with a clear one-tile margin,
+  // and reserves those cells so rocks, enemies and holes never cover them.
+  function placeKeystoneChamber(floorNumber, safeTiles, excluded, generated) {
+    const safe = new Set(safeTiles.map(([c, r]) => `${c},${r}`));
+    const exits = generated.exitTiles?.length ? generated.exitTiles : [[generated.exitCol, generated.exitRow]];
+    const distance = (c, r) => Math.min(...exits.map(([ec, er]) => Math.abs(ec - c) + Math.abs(er - r)));
+    let best = null, bestDistance = -1;
+    for (const [col, row] of safeTiles) {
+      let clear = true;
+      for (let dc = -2; dc <= 2 && clear; dc++) for (let dr = -1; dr <= 1 && clear; dr++) {
+        const key = `${col + dc},${row + dr}`;
+        if (!safe.has(key) || excluded.has(key)) clear = false;
+      }
+      const d = clear ? distance(col, row) : -1;
+      if (d > bestDistance) { best = [col, row]; bestDistance = d; }
+    }
+    if (!best) [best] = safeTiles.filter(([c, r]) => !excluded.has(`${c},${r}`)).sort((a, b) => distance(b[0], b[1]) - distance(a[0], a[1]));
+    if (!best) return null;
+    const [col, row] = best;
+    for (let dc = -2; dc <= 2; dc++) for (let dr = -1; dr <= 1; dr++) excluded.add(`${col + dc},${row + dr}`);
+    const tier = tierForFloor(floorNumber);
+    const piece = (id, itemKey, c, postScale) => ({ id, itemKey, col: c, row, rotY: 0, postX: 0, postY: 0, postZ: 0, postScale });
+    return {
+      info: { floor: floorNumber, tier, doorCol: col, doorRow: row, sealed: !keystoneForTier(tier) },
+      furniture: [
+        piece('f_mine_keystone_door', 'mineGreatDoorFurniture', col, 1),
+        piece('f_mine_keystone_terminal', 'mineKeystoneTerminalFurniture', col - 2, 1),
+        piece('f_mine_cipher_pillar', 'mineCipherPillarFurniture', col + 2, 1),
+      ],
+    };
+  }
+  // Interactables for the three chamber pieces (wired through game.js's
+  // BUILDING_FIXTURE_INTERACTABLES like the safe-room ladder).
+  function chamberTierHere() {
+    const floor = floorFromMapId(deps?.getCurrentArea?.());
+    return isBoundaryFloor(floor) ? tierForFloor(floor) : null;
+  }
+  function makeKeystoneTerminalInteractable() {
+    return {
+      getButtons: () => [{ icon: '🔣', label: 'Read the Terminal', action: 'obj_mine_terminal', style: 'primary', allowed: chamberTierHere() != null }],
+      onAction(action) {
+        if (action !== 'obj_mine_terminal') return { ok: false, message: 'Unknown action.' };
+        const tier = chamberTierHere();
+        if (tier == null) return { ok: false, message: 'The terminal is dark.' };
+        const result = learnKeystoneRecipe(tier);
+        if (result.ok && !result.known) deps?.refreshInventory?.();
+        return { ok: result.ok, message: result.message };
+      },
+    };
+  }
+  function makeGreatDoorInteractable() {
+    return {
+      getButtons: () => {
+        const tier = chamberTierHere();
+        const k = tier != null ? keystoneForTier(tier) : null;
+        const open = tier != null && unlockedMineTier() > tier;
+        return [{ icon: '🚪', label: !k ? 'Great Door (sealed)' : open ? 'Pass through the Great Door' : `Unlock with ${k.label}`, action: 'obj_mine_great_door', style: 'primary', allowed: tier != null }];
+      },
+      onAction(action) {
+        if (action !== 'obj_mine_great_door') return { ok: false, message: 'Unknown action.' };
+        const floor = floorFromMapId(deps?.getCurrentArea?.());
+        const tier = chamberTierHere();
+        if (tier == null) return { ok: false, message: 'The door will not move.' };
+        const result = useKeystone(tier);
+        if (result.ok && canEnterFloor(floor + 1)) deps?.travelToFloor?.(floor + 1);
+        return { ok: result.ok, message: result.message };
+      },
+    };
+  }
+  function makeCipherPillarInteractable() {
+    return {
+      getButtons: () => [{ icon: '🗿', label: 'Study the Cipher Pillar', action: 'obj_mine_cipher', style: 'secondary', allowed: true }],
+      onAction(action) {
+        if (action !== 'obj_mine_cipher') return { ok: false, message: 'Unknown action.' };
+        const tier = chamberTierHere();
+        const k = tier != null ? keystoneForTier(tier) : null;
+        return { ok: true, message: k ? `Dense Tankan script, too worn to read alone. The terminal beside it may resolve it (${k.label}).` : 'The script here speaks only of a passage that remains sealed.' };
+      },
+    };
+  }
+
+  // Grandfather pre-keystone saves: the band of the deepest floor reached, or
+  // the band a purchased ladder already leads into, whichever is deeper.
+  function grandfatheredTier(deepestFloor, shortcutTiers) {
+    const byFloor = deepestFloor > 0 ? tierForFloor(deepestFloor) : 1;
+    const byLadder = shortcutTiers.length ? Math.max(...shortcutTiers) + 1 : 1;
+    return Math.max(1, Math.min(MAX_ENTERABLE_TIER, Math.max(byFloor, byLadder)));
   }
 
   function seededRng(seedText) {
@@ -137,6 +269,7 @@
     window.WildernessCampfire?.relocateForGeneratedMineFloor?.(mapId, safePlacementFloor); // Keeps a persistent underground camp on this regenerated floor, snapping only when its old tile no longer exists.
     const persistedCampfire = window.WildernessCampfire?.serialize?.(); // Used to reserve the restored camp tile from this visit's rocks and enemies.
     if (persistedCampfire?.mapId === mapId) excluded.add(`${Math.floor(persistedCampfire.x)},${Math.floor(persistedCampfire.z)}`);
+    const keystoneChamber = isBoundaryFloor(floorNumber) ? placeKeystoneChamber(floorNumber, safePlacementFloor, excluded, generated) : null; // Floors 10..90: the only way onward.
     const ordinaryRockCount = Math.min(safePlacementFloor.length, Math.max(8, Math.min(24, Math.round(generated.floor.length / 7)))); // Used to make searching for a weak patch a real mining process without sealing the cave.
     const ordinaryTiles = pickSeparatedTiles(rng, safePlacementFloor, excluded, ordinaryRockCount);
     const tierOreKeys = config.oreTierOreKeys?.[tier - 1] || ['copper']; // Used to provide elemental ores rather than impossible alloy-bearing rocks.
@@ -175,7 +308,8 @@
       rows: generated.rows,
       floor: generated.floor,
       colliders: [],
-      furniture: [],
+      furniture: keystoneChamber ? keystoneChamber.furniture : [],
+      mineKeystoneChamber: keystoneChamber ? keystoneChamber.info : null,
       exits,
       exitCol: generated.exitCol,
       exitRow: generated.exitRow,
@@ -188,7 +322,7 @@
       mineEnemySpawns,
       minePlacementSafeTileCount: safePlacementFloor.length,
       disconnectedFloorTilesRemoved: generated.disconnectedFloorTilesRemoved || 0,
-      mineCanDescend: floorNumber < config.floorCount,
+      mineCanDescend: floorNumber < config.floorCount && !isBoundaryFloor(floorNumber), // Boundary floors never open ordinary descent holes; their Great Door is the route.
       mineReturnLadder: returnLadder ? { col: generated.exitCol, row: generated.exitRow } : null,
     };
   }
@@ -245,7 +379,7 @@
   }
 
   function serialize() {
-    return { deepestFloor: progression.deepestFloor, unlockedShortcutTiers: [...progression.unlockedShortcutTiers], townValue: progression.townValue, improvements: [...(progression.improvements || [])], discoveredOreKeys: [...progression.discoveredOreKeys] };
+    return { deepestFloor: progression.deepestFloor, unlockedShortcutTiers: [...progression.unlockedShortcutTiers], townValue: progression.townValue, improvements: [...(progression.improvements || [])], discoveredOreKeys: [...progression.discoveredOreKeys], unlockedMineTier: unlockedMineTier(), learnedKeystoneRecipes: [...progression.learnedKeystoneRecipes] };
   }
 
   function restore(saved) {
@@ -256,7 +390,12 @@
       unlockedShortcutTiers: [...new Set(shortcutTiers.map(Number).filter(tier => Number.isInteger(tier) && tier >= 1 && tier <= 9))].sort((a, b) => a - b),
       townValue: Math.max(0, Math.floor(Number(saved?.townValue) || 0)),
       discoveredOreKeys: [...new Set((Array.isArray(saved?.discoveredOreKeys) ? saved.discoveredOreKeys : []).filter(key => typeof key === 'string'))],
+      learnedKeystoneRecipes: [...new Set((Array.isArray(saved?.learnedKeystoneRecipes) ? saved.learnedKeystoneRecipes : []).filter(key => typeof key === 'string'))],
     };
+    const savedTier = Math.floor(Number(saved?.unlockedMineTier));
+    progression.unlockedMineTier = Number.isInteger(savedTier) && savedTier >= 1
+      ? Math.min(MAX_ENTERABLE_TIER, savedTier)
+      : grandfatheredTier(progression.deepestFloor, progression.unlockedShortcutTiers); // Pre-keystone save: keep legitimately reached depth.
   }
 
   function recordHeldOres(oreKeys) {
@@ -331,8 +470,10 @@
     return enemySource ? 0.16 + perkRank * 0.03 : 0.08 + perkRank * 0.015;
   }
 
+  // A ladder into tier t+1 needs floor 10t reached AND tier t+1 opened with its keystone.
   function completedTier(tier) {
-    return progression.deepestFloor >= Math.max(1, Math.min(9, Number(tier) || 1)) * 10;
+    const t = Math.max(1, Math.min(9, Number(tier) || 1));
+    return progression.deepestFloor >= t * 10 && unlockedMineTier() >= t + 1;
   }
 
   function woodCount() {
@@ -374,7 +515,7 @@
     if (!row) return { ok: false, message: 'That ladder extension does not exist.' };
     if (row.unlocked) return { ok: false, message: `The shortcut to Floor ${row.targetFloor} is already built.` };
     if (row.tier > 1 && !progression.unlockedShortcutTiers.includes(row.tier - 1)) return { ok: false, message: 'Build the preceding ladder extension first.' };
-    if (!row.reached) return { ok: false, message: `Reach Floor ${row.tier * 10} before extending the ladder.` };
+    if (!row.reached) return { ok: false, message: progression.deepestFloor < row.tier * 10 ? `Reach Floor ${row.tier * 10} before extending the ladder.` : `Open tier ${row.tier + 1} with its keystone before extending the ladder.` };
     if (!row.affordable) return { ok: false, message: 'You do not have all of the required materials.' };
     deps.inventory.gold -= row.gold;
     deps.inventory.stone -= row.stone;
@@ -424,7 +565,7 @@
     for (const row of rows) {
       const card = document.createElement('div');
       card.style.cssText = 'display:grid;grid-template-columns:1fr auto;gap:8px;margin:8px 0;padding:12px;background:#181a1d;border:1px solid #555;border-radius:8px';
-      const status = row.unlocked ? 'Built' : !row.reached ? `Locked — reach Floor ${row.tier * 10}` : row.affordable ? 'Ready to build' : 'Missing materials';
+      const status = row.unlocked ? 'Built' : !row.reached ? (progression.deepestFloor < row.tier * 10 ? `Locked — reach Floor ${row.tier * 10}` : `Locked — open tier ${row.tier + 1} with its keystone`) : row.affordable ? 'Ready to build' : 'Missing materials';
       card.innerHTML = `<div><strong>Tier ${row.tier} → Floor ${row.targetFloor}</strong><div style="color:#bbb;margin-top:5px">${row.gold}g (${row.resources.gold}) · ${row.stone} Stone (${row.resources.stone}) · ${row.wood} raw wood (${row.resources.wood}) · ${row.metalBars} ${row.metalLabel} Bars (${row.resources.metalBars})</div><div style="margin-top:5px">${status}</div></div>`;
       const button = document.createElement('button');
       button.textContent = row.unlocked ? 'Built' : 'Construct';
@@ -480,6 +621,13 @@
     mapIdForFloor,
     tierForFloor,
     unlockedMineTier,
+    canEnterFloor,
+    isBoundaryFloor,
+    keystoneForTier,
+    hasLearnedKeystone,
+    learnKeystoneRecipe,
+    useKeystone,
+    MAX_ENTERABLE_FLOOR,
     reforgeOreKeyForTier,
     STRUCTURAL_INGREDIENT_ORE_KEYS,
     synthesizeFloorMapData,
@@ -505,6 +653,9 @@
     buildLadderTier,
     openLadderPanel,
     makeLadderInteractable,
+    makeKeystoneTerminalInteractable,
+    makeGreatDoorInteractable,
+    makeCipherPillarInteractable,
     farmRootTotem,
     debugSnapshot,
     SAFE_ROOM_ID,

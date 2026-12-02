@@ -98,6 +98,38 @@
     deps.saveMemberWorldData();
   }
 
+  // Keystones: permanently learned at a mine tier's terminal (TownMine), then
+  // forged here from that tier's upgrade ore plus a little of the next tier's.
+  function learnedKeystones() {
+    const mine = window.TownMine;
+    if (!mine?.keystoneForTier || !mine.hasLearnedKeystone) return [];
+    const out = [];
+    for (let tier = 1; tier <= 9; tier++) {
+      const k = mine.keystoneForTier(tier);
+      if (k && mine.hasLearnedKeystone(tier)) out.push(k);
+    }
+    return out;
+  }
+  function canCraftKeystone(k) {
+    return !!k && Object.entries(k.ingredients).every(([key, amount]) => Math.max(0, Number(deps.inventory[key]) || 0) >= amount)
+      && Math.max(0, Number(deps.inventory[k.itemKey]) || 0) < window.InventoryStacks.MAX_TOTAL;
+  }
+  function craftKeystone(tier) {
+    const k = learnedKeystones().find(entry => entry.tier === Number(tier)); // Only a learned recipe can be forged.
+    if (!k) { deps.showToast('You have not learned that keystone.', false); return false; }
+    if (!canCraftKeystone(k)) { deps.showToast(`Not enough ore for the ${k.label}.`, false); return false; }
+    for (const [key, amount] of Object.entries(k.ingredients)) {
+      deps.inventory[key] = Math.max(0, Number(deps.inventory[key]) || 0) - amount;
+      deps.clampInventoryStack(key);
+    }
+    deps.inventory[k.itemKey] = Math.max(0, Number(deps.inventory[k.itemKey]) || 0) + 1;
+    deps.showToast(`Forged a ${k.label}!`, true);
+    renderCraftingPanel();
+    deps.buildInventoryGrid();
+    deps.saveMemberWorldData();
+    return true;
+  }
+
   function bindCraftingTabs() {
     document.querySelectorAll('.crafting-cat-tab').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.craftingCat === craftingActiveCategory);
@@ -204,7 +236,8 @@
     const visible = deps.FURNITURE_BLUEPRINT_CATALOG.filter(bp => craftingActiveCategory === 'all' || bp.category === craftingActiveCategory);
     const owned = visible.filter(ownsBlueprint);
     const metalRecipes = showMetallurgy ? visibleMetalRecipes() : [];
-    if (!owned.length && !metalRecipes.length) {
+    const keystones = showMetallurgy ? learnedKeystones() : [];
+    if (!owned.length && !metalRecipes.length && !keystones.length) {
       const empty = document.createElement('div');
       empty.className = 'ii-empty';
       empty.textContent = craftingActiveCategory === 'metallurgy'
@@ -233,6 +266,21 @@
       row.querySelector('[data-metal-recipe]')?.addEventListener('click', () => craftMetalBar(metalKey, recipeVariant));
       list.appendChild(row);
     });
+    keystones.forEach(k => {
+      const rows = Object.entries(k.ingredients).map(([key, amount]) => `${amount} ${deps.ITEM_DEFS?.[key]?.label || key} (have ${Math.max(0, Number(deps.inventory[key]) || 0)})`);
+      const row = document.createElement('div');
+      row.className = 'shop-row';
+      row.innerHTML = `
+        <div class="sh-icon">🗝️</div>
+        <div class="sh-info">
+          <div class="sh-name">${deps.esc(k.label)}</div>
+          <div class="sh-desc">${rows.map(deps.esc).join(' + ')} → opens mine tier ${k.unlocksTier}</div>
+        </div>
+        <button class="shop-buy-btn" data-keystone="${k.tier}" ${canCraftKeystone(k) ? '' : 'disabled'}>Forge</button>
+      `;
+      row.querySelector('[data-keystone]')?.addEventListener('click', () => craftKeystone(k.tier));
+      list.appendChild(row);
+    });
     owned.forEach(bp => {
       const canBuild = canBuildFurniture(bp); // Shares validation with the build action, including extra materials and full stacks.
       const row = document.createElement('div');
@@ -250,7 +298,7 @@
     });
   }
 
-  window.CraftingPanel = { ownsBlueprint, blueprintForItem, readBlueprint, restoreBlueprints, serializeBlueprints, init, render: renderCraftingPanel, craftMetalBar, visibleMetalRecipes, craftFurnitureFromBlueprint, furnitureCostDescription, debugSnapshot };
+  window.CraftingPanel = { learnedKeystones, craftKeystone, ownsBlueprint, blueprintForItem, readBlueprint, restoreBlueprints, serializeBlueprints, init, render: renderCraftingPanel, craftMetalBar, visibleMetalRecipes, craftFurnitureFromBlueprint, furnitureCostDescription, debugSnapshot };
 })();
 
 // Crafting mastery + NPC crafting commissions live next to the CraftingPanel

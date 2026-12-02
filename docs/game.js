@@ -2714,6 +2714,11 @@
         // duplicateable in the Interior Editor like anything else.
         alchemyTable:  { itemKey: 'alchemyTableFurniture',  icon: '⚗️', name: 'Alchemy Cauldron',     price: 55, fw: 1, fd: 1, color: 0x6b4a8a, area: 'interior', desc: 'A home cauldron for brewing potions using the same recipes as the potion shop.' },
         bulletinBoard: { itemKey: 'bulletinBoardFurniture', icon: '📋', name: 'Bulletin Board',       price: 0,  fw: 1, fd: 1, color: 0x8a6a3a, area: 'interior', desc: 'A notice board for public tasks and favors.', fixture: true },
+        // Keystone chamber on mine floors 10..90 (TownMine.placeKeystoneChamber). They
+        // reuse existing authored ruin pieces through procKey rather than new geometry.
+        mineGreatDoor:        { itemKey: 'mineGreatDoorFurniture',        procKey: 'ruinGreatDoor',    icon: '🚪', name: 'Ancient Great Door',    price: 0, fw: 1, fd: 1, color: 0x6f6a60, area: 'interior', desc: 'A sealed door at the end of a mine tier. A keystone opens it for good.', fixture: true },
+        mineKeystoneTerminal: { itemKey: 'mineKeystoneTerminalFurniture', procKey: 'stonePedestal',    icon: '🔣', name: 'Keystone Terminal',     price: 0, fw: 1, fd: 1, color: 0x7b7466, area: 'interior', desc: 'An ancient pedestal whose cipher teaches the keystone for this tier.', fixture: true },
+        mineCipherPillar:     { itemKey: 'mineCipherPillarFurniture',     procKey: 'ruinTargetPillar', icon: '🗿', name: 'Cipher Pillar',         price: 0, fw: 1, fd: 1, color: 0x77736a, area: 'interior', desc: 'A pillar dense with worn Tankan script.', fixture: true },
         mineLadder:    { itemKey: 'mineLadderFurniture',    icon: '🪜', name: 'Mine Ladder',          price: 0,  fw: 1, fd: 1, color: 0x7a5c3a, area: 'interior', desc: 'The mine ladder and its construction plans.', fixture: true },
         // Authored interior fire furniture (see interior-fire-void-runtime.js's
         // FIRE_KEY_ALIASES/canonicalFireKey, which route these item keys to
@@ -2763,7 +2768,7 @@
         'chest', 'crateStack', 'copperBarrel', 'desk', 'dresser', 'hearth', 'loom',
         'nightstand', 'rug', 'hangingBanner', 'standingLamp', 'statue', 'tableLong', 'tableRound',
         'tableSmall', 'wardrobe', 'washTub', 'counter', 'alchemyTable', 'bulletinBoard',
-        'feedGrinder', 'trough', 'campfire', 'mineLadder', 'stonePedestal', 'artifactPedestal',
+        'feedGrinder', 'trough', 'campfire', 'mineLadder', 'stonePedestal', 'artifactPedestal', 'ruinGreatDoor', 'ruinTargetPillar',
         // Town business signs, placed as ordinary map_hobunji_town decor
         // (see DECORATIVE_FURNITURE_DEFS above). Without these, buildFurnitureVisual
         // falls back to ProceduralFurniture, which has no recipe for either
@@ -11507,6 +11512,9 @@
           },
         }),
         mineLadderFurniture: () => window.TownMine.makeLadderInteractable(),
+        mineGreatDoorFurniture: () => window.TownMine.makeGreatDoorInteractable(),
+        mineKeystoneTerminalFurniture: () => window.TownMine.makeKeystoneTerminalInteractable(),
+        mineCipherPillarFurniture: () => window.TownMine.makeCipherPillarInteractable(),
         colorPoolsAltarFurniture: () => window.ColorPoolsSystem?.makeAltarInteractable?.() || ({
           getButtons: () => [{ icon: '🎨', label: 'Color Pools unavailable', action: 'obj_color_pools', style: 'secondary', allowed: false }],
           onAction: () => ({ ok: false, message: 'The Color Pools system is unavailable.' }),
@@ -15882,6 +15890,7 @@
             const def = allFurnDefs[f.itemKey];
             const furnitureKey = furnKeyByItemKey[f.itemKey];
             if (f.incubatorId) await window.AuthoredFurniture?.load?.(def?.procKey || furnitureKey); // Incubator nests must be ready before the first interior build chooses geometry or a placeholder.
+            if (def?.procKey && /^mine(GreatDoor|KeystoneTerminal|CipherPillar)$/.test(furnitureKey)) await window.AuthoredFurniture?.load?.(def.procKey); // Generated keystone chambers must render authored geometry on first visit.
             if (furnitureKey === 'mineLadder') await window.AuthoredFurniture?.load?.('mineLadder'); // Used to guarantee the supplied ladder is ready on the safe room's first visit, not merely on later cached visits.
             const color = def?.color || 0x888888;
             const scX = f.postSX != null ? f.postSX : (f.postScale != null ? f.postScale : 1);
@@ -16390,6 +16399,14 @@
       }
 
       function enterBuilding(mapId, defaultCol, defaultRow, targetSpotId = '') {
+        // Mine tier access is enforced here, the one entry every route uses (doors, holes,
+        // ladders, quick-save restores, campfire travel): a locked floor sends the
+        // player to the mine hub instead.
+        const requestedMineFloor = window.TownMine?.floorFromMapId?.(mapId);
+        if (requestedMineFloor && window.TownMine.canEnterFloor && !window.TownMine.canEnterFloor(requestedMineFloor)) {
+          showToast(requestedMineFloor > (window.TownMine.MAX_ENTERABLE_FLOOR || 90) ? 'The passage beyond remains sealed.' : 'That part of the mine is still sealed behind a Great Door.', false);
+          mapId = window.TownMine.SAFE_ROOM_ID; defaultCol = undefined; defaultRow = undefined; targetSpotId = '';
+        }
         const arrivalFromArea = currentArea; // Used to match the destination's reciprocal exit for cached and fresh scenes.
         if (window.TownMine?.floorFromMapId?.(mapId) && _buildingScenes.get(mapId)) discardGeneratedMineFloor(mapId);
         // A room visited earlier this session and still cached may no longer
@@ -18317,6 +18334,15 @@
         inventory[key]--;
         clampInventoryStack(key);
         return { ok: true, message: `Unlocked ${dye.label} for your dye collection!` };
+      }
+
+      // Mine keystones (TownMine.keystoneForTier): forged from a learned recipe in the
+      // Crafting tab, consumed at a Great Door to open the next mine tier for good.
+      for (const material of window.MetalReinforcement?.REFORGE_MATERIALS || []) {
+        const key = 'keystone_' + material.key;
+        if (!inventoryItems.some(item => item.key === key)) inventoryItems.push({ key, icon: '🗝️', label: (material.label + ' Keystone').toUpperCase(), max: 99 });
+        ITEM_DEFS[key] = { icon: '🗝️', label: material.label + ' Keystone', cat: 'material', sellPrice: 0, tags: ['Material', 'Keystone'],
+          desc: `Opens the Great Door at the end of the ${material.label} tier of the mine. Consumed once; the way stays open.` };
       }
 
       // ── Raw metal ores — mine nodes yield these instead of finished bars.
