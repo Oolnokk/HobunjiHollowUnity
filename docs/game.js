@@ -3722,7 +3722,8 @@
         const half = radiusPx / TILE; // Airborne ledge transit holds its original feet elevation until horizontal travel finishes.
         const centerY = originSurfaceY + half + .055;
         if (window.WorldCollision) {
-          if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half, centerY)
+          if (window.WorldCollision.declaredBodyBlocks(currentArea,wx / TILE,wy / TILE,half,originSurfaceY,1.25)
+            || window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half, centerY)
             || window.WorldCollision.dynamicBlockerAt(currentArea, wx / TILE, wy / TILE, half, originSurfaceY, 1.25)) return false;
         } else if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, half, null)) return false;
         const cols = window.GridTileAccessors.getActiveCols(), rows = window.GridTileAccessors.getActiveRows();
@@ -6671,7 +6672,7 @@
         // The shaft, scripted cliff traversal and flight keep their specialized 3D authority.
         if (window.WorldCollision && currentArea !== 'map_i_dev_random_ruin' && !actor?._cliffClimb && !def?.isFlyingSpecies) {
           const tile = (actor?.areaGrid || window.GridTileAccessors.getActiveGrid())?.[row]?.[col]; // Actual target terrain, including cavern and town walls.
-          if (!tile || isSolid(tile.type)) return false;
+          if (!tile || isSolid(tile.type) || tile._banditTentCollisionId) return false;
           const half = walkingPath ? 0 : Math.max(.08, Math.min(.45, (actor?.visualModelWidth || def?.modelWidth || .5) * .25)); // Ground body width; route nodes use a center sample.
           if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half)) return false;
           if (furnitureOnlyBlocksMovementAt(currentArea, wx / TILE, wy / TILE, null, true)) return false;
@@ -20590,7 +20591,8 @@
         // canOccupyAt checks tile cover separately with a projectile underside
         // offset and must not be the sole authority for narrow 3D furniture.
         if (window.WorldCollision) {
-          if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
+          if (window.WorldCollision.declaredBodyBlocks(currentArea,wx / TILE,wy / TILE,radius / TILE,feetY,1.25)
+            || window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
         } else {
           if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
           if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
