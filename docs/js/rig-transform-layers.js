@@ -835,8 +835,8 @@
     for (const node of nodes) {
       let pose = renderPoses.get(node); // Reuse one snapshot per node instead of cloning vectors each frame.
       if (!pose) {
-        pose = { owner: null, placement: false, position: node.position.clone(), rotation: node.rotation?.clone(),
-          quaternion: node.quaternion.clone(), scale: node.scale?.clone(), restore() {
+        pose = { owner: null, placement: false, position: node.position.clone(), rotation: node.rotation?.clone?.(),
+          quaternion: node.quaternion.clone(), scale: node.scale?.clone?.(), restore() {
           try {
             node.position.copy(pose.position);
             if (pose.rotation) node.rotation.copy(pose.rotation);
