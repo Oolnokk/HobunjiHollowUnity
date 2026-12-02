@@ -6,6 +6,10 @@ This file records project-specific implementation rules that are easy to miss wh
 
 **Before editing ANY furniture, mesh, prop, avatar/body visual, billboard/PNG plane, terrain/cliff, or flame/fire effect, agents MUST read [docs/architecture/visual-authoring.md](docs/architecture/visual-authoring.md) in full.** Its rules are repository invariants for **existing** content as well as new content: PNG portrait (head/torso/shoulders) and pants already carry black ink; generated outlines are for 3D curved hands, feet, trees, and similarly rounded meshes; hard-edged surfaces use the farm-cliff-style per-surface outlined PNG stretch and **no** generated outlines; PNG billboards NEVER get generated outlines; all flames reuse player-built campfire authored particle VFX, with optional palette changes. Audit and fix preexisting violations in the code you touch instead of silently copying them. Do not confuse a PNG depth-occlusion replay with permission to outline the PNG.
 
+## Consolidation acceptance rule
+
+One semantic owner and one documented extension point per shared capability. Callers ask that owner; species and prop producers supply their authored data and lifecycle instead of adding caller-specific type switches. Preserve native geometry ownership; avoid a second registry of the same state. Let each diagnostic domain own its report formatting while retaining one mobile-facing Pixel Probe. Prefer tests against real production APIs and measure hot-path changes before optimizing. State which repeated integration steps a refactor eliminates and which remain intentionally producer-specific.
+
 ## Running tests
 
 - Run only the tests related to what you changed: `node scripts/run-tests.js <name-fragment> [...]` (e.g. `node scripts/run-tests.js livestock`). Run the whole fast suite (`node scripts/run-tests.js`, ~10s) once before finishing, not after every edit.

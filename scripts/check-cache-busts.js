@@ -4,7 +4,7 @@
 // ?v=<token> query string so a changed file reaches returning players. Nothing
 // enforced that the token actually moved when the file did, so a change could
 // ship a fresh game.js against ~20 cached modules. This walks the real diff and
-// fails when a changed module's referencing URL kept its old token.
+// fails when any changed module's referencing URL kept a baseline token.
 //
 // Usage:
 //   node scripts/check-cache-busts.js [baseRef]         report stale tokens (default base: origin/main)
@@ -68,20 +68,48 @@ function refPatterns(base) {
   ];
 }
 
+// Duplicate editor filenames are independent modules. Resolve qualified and
+// local paths for those names; retain the established loose matching for
+// unique basenames and parser-fresh manifest exceptions.
+function matchesTarget(sourceFile, text, offset, prefix, changedFile, sameNamePaths) {
+  if (sameNamePaths.length <= 1) return true;
+  const base = path.posix.basename(changedFile); // Filename captured by refPatterns.
+  const before = text.slice(0, offset).match(/[A-Za-z0-9_./-]*$/)[0]; // Literal path prefix preceding the basename.
+  const raw = prefix.startsWith('parserOrderedScript') ? base : before + base;
+  const normalized = raw.replace(/^\/+/, '');
+  if (normalized.startsWith('docs/')) return path.posix.normalize(normalized) === changedFile;
+  if (raw.startsWith('/')) return path.posix.normalize('docs/' + normalized) === changedFile;
+  const local = path.posix.normalize(path.posix.join(path.posix.dirname(sourceFile), raw));
+  if (sameNamePaths.includes(local)) return local === changedFile;
+  // Several editor pages use the game's docs-root base URL.
+  const fromRoot = path.posix.normalize('docs/' + raw);
+  return fromRoot === changedFile;
+}
+
 function findStale() {
-  const changed = git('diff', '--name-only', baseRef, '--', 'docs')
-    .split('\n')
-    .filter(name => name.endsWith('.js'));
+  // Compare actual baseline tokens: one updated reference or moving a stale
+  // line must not conceal stale URLs in other loaders.
+  const fields = git('diff', '--name-status', '--no-renames', '-z', baseRef, '--', 'docs').split('\0');
+  const changes = new Map(); // Git paths always use slash separators.
+  for (let i = 0; i + 1 < fields.length && fields[i]; i += 2) changes.set(fields[i + 1], fields[i][0]);
+  for (const file of git('ls-files', '--others', '--exclude-standard', '-z', '--', 'docs').split('\0')) {
+    if (file && !changes.has(file)) changes.set(file, 'A');
+  }
+  const changed = [...changes].filter(([file,status]) => status !== 'D' && file.endsWith('.js')).map(([file]) => file);
+  const sources = listFiles('docs').map(file => ({ file: file.split(path.sep).join('/'), text: fs.readFileSync(file, 'utf8') }));
+  // Reuse unchanged text and retrieve only modified/deleted baseline sources.
+  const baseline = sources.filter(source => !changes.has(source.file));
+  for (const [file,status] of changes) {
+    if (status !== 'A' && /\.(js|html)$/.test(file)) baseline.push({file,text:git('show', baseRef + ':' + file)});
+  }
 
-  // Every line ADDED by this diff. A reference whose token moved shows up here.
-  const addedBlob = git('diff', baseRef, '--', 'docs', 'scripts')
-    .split('\n')
-    .filter(line => line.startsWith('+'))
-    .map(line => line.slice(1))
-    .join('\n');
-
-  const sources = listFiles('docs').map(file => ({ file, text: fs.readFileSync(file, 'utf8') }));
-
+  const byName = new Map(); // Current and baseline paths, including deleted files.
+  for (const file of new Set([...sources, ...baseline].map(source => source.file))) {
+    if (!file.endsWith('.js') || isNavigationFreshClassicManifest(file)) continue;
+    const base = path.posix.basename(file);
+    if (!byName.has(base)) byName.set(base, []);
+    byName.get(base).push(file);
+  }
   const stale = [];
   const unversioned = [];
   const freshManifests = []; // Report manifests whose per-navigation loader query already guarantees fresh script contents.
@@ -90,17 +118,27 @@ function findStale() {
     const base = path.basename(changedFile);
     if (EDITOR_ONLY.has(base)) continue;
     const patterns = refPatterns(base);
+    const sameNamePaths = byName.get(base) || []; // Used by both the checker and the fixer.
 
     const refs = [];
     for (const { file, text } of sources) {
       for (const pattern of patterns) {
-        for (const match of text.matchAll(pattern)) refs.push({ file, url: match[0], token: match[2] });
+        for (const match of text.matchAll(pattern)) {
+          if (matchesTarget(file,text,match.index,match[1],changedFile,sameNamePaths)) refs.push({ file, url: match[0], token: match[2] });
+        }
       }
     }
 
     if (!refs.length) { unversioned.push(changedFile); continue; }
-    // The reference is fresh if any of its versioned URLs appears on an added line.
-    if (!refs.some(ref => addedBlob.includes(ref.url))) stale.push({ changedFile, refs });
+    const oldTokens = new Set(); // All tokens for this module at the baseline.
+    for (const {file,text} of baseline) {
+      for (const pattern of patterns) for (const match of text.matchAll(pattern)) {
+        if (matchesTarget(file,text,match.index,match[1],changedFile,sameNamePaths)) oldTokens.add(match[2]);
+      }
+    }
+    const staleRefs = refs.filter(ref => oldTokens.has(ref.token));
+    // The fixer retains all refs so every loader converges on one token.
+    if (staleRefs.length) stale.push({ changedFile, refs, staleRefs, sameNamePaths });
   }
   return { changed, stale, unversioned, freshManifests };
 }
@@ -115,7 +153,7 @@ function freshToken(file) {
 function bump(stale) {
   const docsFiles = listFiles('docs');
   const testFiles = fs.readdirSync('scripts').filter(name => /^test-.*\.js$/.test(name)).map(name => path.join('scripts', name));
-  for (const { changedFile, refs } of stale) {
+  for (const { changedFile, refs, sameNamePaths } of stale) {
     const base = path.basename(changedFile);
     const token = freshToken(changedFile);
     const patterns = refPatterns(base);
@@ -124,11 +162,12 @@ function bump(stale) {
     const shippedTokens = new Set(refs.map(ref => ref.token));
     for (const file of docsFiles.concat(testFiles)) {
       const isTest = !file.startsWith('docs' + path.sep);
+      const sourceFile = file.split(path.sep).join('/'); // Normalize Windows paths for the URL resolver.
       const text = fs.readFileSync(file, 'utf8');
       let next = text;
       for (const pattern of patterns) {
-        next = next.replace(pattern, (match, prefix, oldToken) =>
-          isTest && !shippedTokens.has(oldToken) ? match : `${prefix}${token}`);
+        next = next.replace(pattern, (match, prefix, oldToken, offset, fullText) =>
+          (isTest && !shippedTokens.has(oldToken)) || !matchesTarget(sourceFile,fullText,offset,prefix,changedFile,sameNamePaths) ? match : `${prefix}${token}`);
       }
       if (next !== text) fs.writeFileSync(file, next);
     }
@@ -162,9 +201,9 @@ if (unversioned.length) {
 if (stale.length) {
   console.error(`\nFAIL: ${stale.length} changed module(s) kept a stale cache-bust token.`);
   console.error('Returning players will run the cached old copy of these files.\n');
-  for (const { changedFile, refs } of stale) {
+  for (const { changedFile, staleRefs } of stale) {
     console.error(`  ${changedFile}`);
-    for (const ref of new Set(refs.map(r => `${r.file} -> ${r.url}`))) console.error(`      ${ref}`);
+    for (const ref of new Set(staleRefs.map(r => `${r.file} -> ${r.url}`))) console.error(`      ${ref}`);
   }
   console.error('\nRun `node scripts/check-cache-busts.js --fix` to bump them (and every loader');
   console.error('up the chain) automatically, then commit the result.\n');

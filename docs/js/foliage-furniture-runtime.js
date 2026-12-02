@@ -164,15 +164,10 @@
     const mesh=part&&proxy?.userData?.meshById?.get(part.id);
     if(!mesh)return;
     instance.updateWorldMatrix?.(true,true);
-    const box=new root.THREE.Box3().setFromObject(mesh);
-    if(box.isEmpty())return;
-    const bounds={minX:box.min.x,maxX:box.max.x,minY:box.min.y,maxY:box.max.y,minZ:box.min.z,maxZ:box.max.z};
-    if(!Object.values(bounds).every(Number.isFinite))return;
-    const dispose=root.WorldCollision.registerCollider({id:'foliage-seat:'+record.id,area:mapId,role:'solid',standable:true,owner:instance,bounds});
+    const entry=root.WorldCollision.registerPhysicalProp({id:'foliage-seat:'+record.id,area:mapId,owner:instance,mesh,managedCover:true});
+    if(!entry)return;
     let entries=collisionByMapId.get(mapId);if(!entries)collisionByMapId.set(mapId,entries=new Map());
-    entries.set(String(record.id),{dispose,bounds});
-    instance.userData.worldCollisionManagedCover=true;
-    root.NearbyVolumeCollision?.invalidate?.();
+    entries.set(String(record.id),entry);
   }
   function registerInteraction(mapId, record, data, instance) {
     let registry = objectsByMapId.get(mapId);

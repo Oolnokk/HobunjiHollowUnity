@@ -134,6 +134,7 @@
     // Explicit start/end only. Never flush classification or perform a scene scan.
     const result = {};
     for (const [name, read] of [
+      ['worldCollision', () => window.WorldCollision?.performanceCounters?.()], // Bounded capture counter deltas.
       ['sceneLoad', () => window.SceneLoadSummary?.summary?.()], // Hostiles by state/distance at window start and end, so recordings are comparable.
       ['npcPathing', () => window.NpcPathfinding?.debugSnapshot?.()], // Searches and expanded nodes inside the window attribute NPC-walker spikes.
       ['pixelJobs', () => window.PixelWorkYield?.getDebug?.()],
@@ -168,12 +169,16 @@
     if (!s) return lastReport;
     s.stoppedAt=clock(); // Drain browser observations before any pixel-probe work.
     session = null;
+    const staticTiming=s.collisionTiming?.stop(); // End timing before any diagnostic cleanup/readout.
+    const collisionEnd=window.WorldCollision?.performanceCounters?.(); // Boundary snapshot, not post-cleanup work.
     stopBrowser(s);
     s.off?.(); // Only called from a scheduler boundary or UI event, never from a render hook.
     s.schedulerOff?.();
     const frames = s.loops.length, denominator = Math.max(1, frames);
     const gaps = distribution(s.gaps);
-    const endCounters = counters(); // Includes warmup and any interrupted frame; separate from exact timed-frame buckets.
+    const endCounters = counters();
+    if(collisionEnd)endCounters.worldCollision=collisionEnd;
+    const collisionDelta=counterChanges(s.startCounters,endCounters).worldCollision; // Includes warmup/interrupted frames, like the other deltas.
     lastReport = {
       version: 3, reason, areaAtArm: s.area, areas: [...s.areas], elapsedMs: round(s.stoppedAt-s.started), finishedAtMs:round(s.stoppedAt),
       slowSchedulerFrames:s.slowFrames, slowFrameIntervals:s.slowIntervals,
@@ -187,13 +192,14 @@
       outsideFrameSubsystems: [...s.outside.buckets].sort((a,b)=>b[1].totalMs-a[1].totalMs).map(([name,x])=>({name,calls:x.calls,totalMs:round(x.totalMs),maxCallMs:round(x.maxMs)})),
       nativeMatrixWrapFailures: s.matrixFailures,
       countersAtStart:s.startCounters, countersAtEnd:endCounters, counterDeltas:counterChanges(s.startCounters,endCounters),
+      worldCollision:collisionDelta?{...collisionDelta,candidatesPerStaticQuery:collisionDelta.staticQueries>0?round(collisionDelta.staticCandidates/collisionDelta.staticQueries):null,maxStaticCandidatesPerSchedulerFrame:s.schedulerOff?s.maxCollisionCandidates:null,staticQueryTiming:staticTiming?{calls:staticTiming.calls,totalMs:round(staticTiming.totalMs),maxMs:round(staticTiming.maxMs)}:null}:null,
       notes: 'Wall-clock CPU submission timings, not GPU execution or stack samples. Inclusive subsystem buckets overlap; scheduler pre-render is inside the driver. Frame intervals use actual scheduler callback entry time and include browser scheduling/wait. RAF timestamp intervals are separate. First completed frame excluded (one-shot census/warmup). Frames without world rendering or failed drivers excluded. Native counts are renderer.info at submission end; nested submissions are not separately timed. Outside-frame brackets are reported separately for the whole recording, including warmup; they do not attribute uninstrumented browser work. Mixed areas are not a controlled comparison.',
     };
     return lastReport;
   }
   function cancel() {
     const s = session; session = null; lastReport = null;
-    if (s) { s.stoppedAt=clock(); stopBrowser(s); }
+    if (s) { s.stoppedAt=clock(); s.collisionTiming?.stop(); stopBrowser(s); }
     s?.off?.();
     s?.schedulerOff?.();
   }
@@ -202,13 +208,18 @@
     const s = session = { area, started: clock(), frame: null, warmed: false, interrupted: 0,
       areas: new Set(), loops: [], gaps: [], rafGaps:[], schedulerFrames: [], previousStart: null, buckets: new Map(), passes: new Map(),
       outside: { buckets: new Map() }, // Explicit timing brackets in microtasks and other callbacks between scheduler frames.
-      previousFrame:null, slowFrames:[], slowIntervals:[], terminalGap:null, browserStops:[],
+      previousFrame:null, slowFrames:[], slowIntervals:[], terminalGap:null,
+      maxCollisionCandidates:0, collisionFrameStart:null, // Only sampled in the armed scheduler capture.
+      collisionTiming:null, browserStops:[],
       browser:{startPage:pageState(),pageEvents:[],longtask:{supported:false,count:0,totalMs:0,worst:[]},
         'long-animation-frame':{supported:false,count:0,totalMs:0,worst:[]}},
       off: null, schedulerOff: null, hookAvailable: false, matrixFailures: 0, nonWorld: 0, startCounters:counters() };
     observeBrowser(s);
+    const collisionStart=window.WorldCollision?.performanceCounters?.(); // Exclude baseline observers and other diagnostic readers.
+    if(collisionStart)s.startCounters.worldCollision=collisionStart;
+    s.collisionTiming=window.WorldCollision?.startStaticQueryTiming?.(clock);
     s.schedulerOff = window.RuntimeFrameScheduler?.registerTimingObserver?.({
-      beginFrame(timestamp) { if (session === s) openFrame(s,timestamp); },
+      beginFrame(timestamp) { if (session === s) { openFrame(s,timestamp); if(session===s)s.collisionFrameStart=window.WorldCollision?.performanceCounters?.().staticCandidates??null; } },
       subscriber(id,phase,ms) {
         if (session === s && s.frame) add(s.frame.buckets,'scheduler: '+phase+'/'+id,ms);
       },
@@ -216,7 +227,11 @@
         if (session === s && s.frame) { s.frame.driverMs=ms; s.frame.driverCompleted=completed; }
       },
       endFrame() {
-        if (session === s && s.frame) closeFrame(s,s.frame.driverMs,s.frame.driverCompleted);
+        if (session === s && s.frame) {
+          const end=window.WorldCollision?.performanceCounters?.().staticCandidates;
+          if(Number.isFinite(end)&&s.collisionFrameStart!=null)s.maxCollisionCandidates=Math.max(s.maxCollisionCandidates,end-s.collisionFrameStart);
+          closeFrame(s,s.frame.driverMs,s.frame.driverCompleted);
+        }
       },
     }) || null;
     const hooks = window.RenderHooks;
