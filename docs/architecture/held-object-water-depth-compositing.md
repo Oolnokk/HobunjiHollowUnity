@@ -105,6 +105,16 @@ tradeoff; a pants wearer whose sprite intersects another actor's plane may
 still need a dedicated per-actor depth composite. Opaque world geometry
 continues to depth-test normally; weapon stencils share the actor order.
 
+## Water coverage is independent of actor X-ray settings
+
+The all-off dry-frame fast path remains. Nearby wet hands, weapons, feet and pants
+use the existing ordinary-depth color and stencil transaction even with X-ray
+disabled: suppress base color, draw once against solid depth, then tint once
+with nearer water/slush. Standard animal front/back cards register for the
+portrait water stamp through their existing face tags; attached shoulder
+splits retain the paired stack. No floor exemption or shell replay is enabled
+by wet selection.
+
 ## Feet and worn pants always use ordinary ground depth
 
 Feet and pants keep physical terrain and prop occlusion in the world and

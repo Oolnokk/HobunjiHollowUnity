@@ -73,6 +73,14 @@ const dryOthers = [wetFoot,dryFoot,wetPants,distantFoot,playerBlade], wetOnly = 
 selectWaterOnly(scene,[cover],dryOthers,wetOnly);
 assert.deepEqual(wetOnly,[wetFoot,wetPants], 'water-only path selects actual submerged foot and pants but not dry, distant or unrelated gear');
 assert.deepEqual(dryOthers,[dryFoot,distantFoot,playerBlade], 'selected water-only meshes are removed from suppression list exactly once');
+const wetHand = node('wet_hand', player, {hobunjiProceduralHand:true});
+const animatedWeapon = node('animated_weapon', player, {hobunjiHeldObjectPlane:true});
+animatedWeapon.__hobunjiXrayBoundParity = {};
+const ordinaryWet = [wetHand,animatedWeapon,wetPants,wetFoot,dryFoot], waterGear = [], waterFeet = [];
+selectWaterOnly(scene,[cover],ordinaryWet,waterFeet,waterGear);
+assert.deepEqual(waterGear,[wetHand,animatedWeapon],'water-only gear selection covers hands and animated weapons');
+assert.deepEqual(waterFeet,[wetPants,wetFoot]);
+assert.deepEqual(ordinaryWet,[dryFoot]);
 assert.match(source,/classifyReplayOwners\(scene, overlayMeshes\)/, 'visible water-only feet explicitly enter the ordinary group');
 // The shipped local gate keeps whole actors together, independent of the camera.
 assert.equal(api.ringDefault, true);

@@ -170,8 +170,9 @@ const disabled = new Function('assert', [
     const scene = {isScene:true}, camera = {isCamera:true,layers:{mask:1}};
     const held = {}, portrait = {}, cover = {};
     const heldRegistry = {}, waterPortraitRegistry = {all:new Set([portrait])};
+    const waterOccludedRegistry = {}, groundRegistry = {}, topFaceGroundRegistry = {};
     const tintCoverRegistry = {all:new Set()};
-    let time=0, wet=false, classificationScheduled=false;
+    let time=0, wet=false, wetParts=false, classificationScheduled=false;
     let lastSceneScan = new WeakMap();
     const scanJobs = new WeakMap(), advanceScanJob = () => { throw Error('the all-off entry point must not run a spread walk'); }, classifyObject = () => {};
     const FALLBACK_SCAN_INTERVAL_MS=750, CLASSIFICATION_PILOT_INTERVAL_MS=3000, retiredScenes=new WeakSet(), internalReplay=false;
@@ -194,6 +195,7 @@ const disabled = new Function('assert', [
       if(registry===heldRegistry)return [held];
       if(registry===waterPortraitRegistry)return [portrait];
       if(registry===tintCoverRegistry)return [...registry.all];
+      if(registry===waterOccludedRegistry||registry===groundRegistry||registry===topFaceGroundRegistry)return [];
       throw Error('all-off mode touched an actor x-ray registry');
     };
     const currentFramebufferStencilBits=()=>8, xrayRule=()=> 'wet-tile';
@@ -201,10 +203,15 @@ const disabled = new Function('assert', [
     const withPortraitDrawOrder=(_r,o,draw,protect)=>{assert.equal(o.count,1);assert.equal(protect,true);counts.sorted++;return draw();};
     const originalRender=()=>{counts.renders++;return 42;};
     const submergedPortraits=()=>({portraits:wet?[portrait]:[],scopes:[],touchingCovers:new Set([cover])});
+    const selectWaterOnlyFeet=(_s,_covers,others,feet,gear)=>{if(wetParts)gear.push(others.shift());};
+    let baseWorldRenderCount=0, emptyHeldReplayTransactionsAvoided=0, replayCameraPosition;
+    const beginGearParticles=()=>null,endGearParticles=()=>{},suppressDraws=()=>new Map(),restoreDraws=()=>{};
+    const filterOffscreenReplayMeshes=(_c,parts)=>parts,gearParticlesOf=()=>[],releaseUnreplayedGearParticles=()=>{};
+    const enforceGroundMesh=()=>{};
     const replaySelectiveHeldOverlay=(_r,_s,_c,gear,feet,ground,top,covers,mask,body)=>{
-      assert.deepEqual([gear,feet,ground,top],[[],[],[],[]]);
+      assert.deepEqual([gear,feet,ground,top],[wetParts?[held]:[],[],[],[]]);
       assert.deepEqual(covers,[cover]);assert.equal(mask,1);
-      assert.deepEqual(body.portraits,[portrait]);counts.water++;
+      assert.deepEqual(body.portraits,wet?[portrait]:[]);counts.water++;
     };
     let lastBaseStencilBits;
     let lastReplayCulledCount,lastReplayKeptCount,lastReplayInstancedCulled,lastReplayInstancedKept,lastReplayInertCount,lastReplayScissorCoverage;
@@ -214,7 +221,7 @@ const disabled = new Function('assert', [
     return {counts,collections,scene,camera,heldRegistry,waterPortraitRegistry,tintCoverRegistry,
       draw:()=>wrappedRender(scene,camera), shell:()=>wrappedRender({isScene:true,overrideMaterial:{}},camera),
       advance:()=>{time+=1000;}, added:()=>{classificationScheduled=true;},
-      water:(submerged)=>{tintCoverRegistry.all.add(cover);wet=submerged;},
+      water:(submerged,parts=false)=>{tintCoverRegistry.all.add(cover);wet=submerged;wetParts=parts;},
       scan:(s=scene,force=false)=>scanScene(s,force), setActorXrayEnabled,
       read:()=>({actorXrayBypassFrames,actorXrayWaterOnlyFrames,lastHeldFullscreenReason})};
   `
@@ -239,6 +246,9 @@ assert.equal(disabled.counts.water,1,'wet portraits retain independent water tin
 assert.equal(disabled.read().actorXrayWaterOnlyFrames,1);
 assert.equal(disabled.read().actorXrayBypassFrames,5);
 assert.equal(disabled.read().lastHeldFullscreenReason,'all-actor-xray-disabled');
+disabled.water(false,true);assert.equal(disabled.draw(),42);
+assert.equal(disabled.counts.water,2,'wet gear is composited even without wet portraits or actor X-ray');
+assert.equal(disabled.read().actorXrayWaterOnlyFrames,2);
 disabled.scan({isScene:true});assert.equal(disabled.counts.scans,2,'a newly entered scene still registers once');
 disabled.scan(disabled.scene,true);assert.equal(disabled.counts.scans,3,'explicit forced registration remains supported');
 disabled.setActorXrayEnabled('player',true);disabled.scan();
