@@ -172,7 +172,7 @@
     if (!THREE.TextureLoader.prototype.load.__localeEditorPathRemap) {
       const originalTextureLoad = THREE.TextureLoader.prototype.load;
       function localeEditorTextureLoad(url, ...args) {
-        const resolved = typeof url === 'string' && url.startsWith('assets/textures/')
+        const resolved = typeof url === 'string' && url.startsWith('assets/')
           ? '../../' + url : url;
         return originalTextureLoad.call(this, resolved, ...args);
       }
@@ -182,6 +182,7 @@
     await loadScript('../../js/terrain-preview.js?v=20261202localeHillAudit2', () => !!window.TerrainPreview?.buildRockMoundBumpField);
     await loadScript('../../js/procedural-furniture.js?v=20261129bedrollPlacement2', () => !!window.ProceduralFurniture?.buildPartMesh);
     await loadScript('../../js/furniture-tile-span.js?v=20261113span1', () => !!window.FurnitureTileSpan?.apply);
+    window.__hobunjiFurnitureConfigBase ||= '../../config/furniture-authored/'; // The shared loader must resolve the repository asset from this nested editor.
     await loadScript('../../js/authored-furniture-runtime.js?v=20261130wallTorchGrip2', () => !!window.AuthoredFurniture?.buildGroup);
     await loadScript('../../js/color-fill.js?v=20261117h93b0e83', () => !!window.ColorFill?.shadeFillPixels);
     await loadScript('../../js/beard-hood-cutout.js?v=20261125pristineCloth1', () => !!window.PortraitBeardHoodCutout);
@@ -193,8 +194,21 @@
     await loadScript('../../js/wilderness-object-footprints.js?v=20261201placementAudit5', () => !!window.WildernessObjectFootprints?.clearExportedObjects); // Matches the live generator's whole-object clearing when evaluating edited locales.
     await loadScript('../../js/locale-terrain-placement.js?v=20261202localeHillAudit2', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
     await loadScript('../../js/locale-cave-runtime.js', () => !!window.LocaleCaveRuntime?.registerWorkspace);
-    await loadScript('../../js/zone-den-totem-features.js', () => !!window.ZoneDenTotemFeatures?.buildAnimalDenMeshes);
+    await loadScript('../../js/zone-den-totem-features.js?v=20261202localeHillAudit4', () => !!window.ZoneDenTotemFeatures?.buildAnimalDenMeshes);
     await loadMaterialConfig();
+  }
+  async function ensureLifeTotemRuntime() {
+    // This editor loads scripts asynchronously, so the renderer's parser-time
+    // dependency loader cannot install the canonical tree by itself.
+    await loadScript('../../config/natural-surface-materials.js', () => !!window.NaturalSurfaceMaterialConfig);
+    await loadScript('../../js/natural-surface-materials.js', () => !!window.NaturalSurfaceMaterials);
+    await loadScript('../../js/structural-wrap.js', () => !!window.StructuralWrap);
+    await loadScript('../../js/deadzone-billboard.js', () => !!window.DeadzoneBillboard);
+    await loadScript('../../js/foliage-generator.js', () => !!window.FoliageGenerator);
+    await loadScript('../../js/root-totem-surface-style.js', () => !!window.RootTotemSurfaceStyle);
+    await loadScript('../../js/root-totem-plants.js', () => !!window.RootTotemPlants);
+    await loadScript('../../js/life-totem-furniture.js', () => !!window.LifeTotemFurniture);
+    await window.AuthoredFurniture.load(window.LifeTotemFurniture.KEY);
   }
   async function loadMaterialConfig() {
     if (terrainMaterialConfig.__loaded) return;
@@ -1100,9 +1114,12 @@
       NORMAL_TOP: window.TerrainPreview.NORMAL_TOP,
       PLATEAU_UNIT: window.TerrainPreview.PLATEAU_UNIT,
       markOutline: () => {},
+      surfaceYAtWorld: (_mapId, x, z) => surfaceY(merged, x, z),
     });
     window.ZoneDenTotemFeatures.buildAnimalDenMeshes(scene, terrainRoot.userData.zGrid, [], PREVIEW_MAP_ID);
     if (instance.category === 'life_totem') {
+      await ensureLifeTotemRuntime();
+      if (token !== generationToken) return;
       const zGrid = terrainRoot.userData.zGrid;
       const tile = zGrid[instance.y]?.[instance.x];
       if (tile) tile.localeElevation = merged.localeElevationIndex.get(instance.y*merged.cols+instance.x);
