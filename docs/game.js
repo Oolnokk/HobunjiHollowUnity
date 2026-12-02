@@ -16842,6 +16842,8 @@
       // materials are shared across every map and must outlive this.
       function _disposeZoneScene(mapId) {
         window.FoliageFurnitureRuntime?.disposeMap(mapId);
+        window.WildTreasure?.releaseZone?.(mapId); // Exposed chest declarations must die before their old scene.
+        window.CratePiles?.releaseZone?.(mapId); // Also handle Tothal regeneration, not just inactive-cache eviction.
         window.WildernessChunks?.destroyZone(mapId);
         const zi = _zoneScenes.get(mapId);
         if (zi?.scene) zi.scene.traverse(o => {
