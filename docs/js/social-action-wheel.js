@@ -426,16 +426,6 @@
     }
   }
 
-  function restoreHands(hands) {
-    if (!hands) return;
-    hands.left.position.copy(hands.leftBasePosition);
-    hands.right.position.copy(hands.rightBasePosition);
-    hands.left.quaternion.copy(hands.leftBaseQuaternion);
-    hands.right.quaternion.copy(hands.rightBaseQuaternion);
-    hands.left.updateMatrix?.();
-    hands.right.updateMatrix?.();
-  }
-
   function startDance(style, armStyle) {
     if (style === 'gentle-twirl') style = 'side-step'; // Legacy callers keep the base dance without automatic turns.
     if (!DANCE_STYLES[style] || !ARM_STYLES[armStyle]) return false;
@@ -458,8 +448,8 @@
       lastNow: now,
       dimensions,
       armLength,
-      rig: captureDanceRig(),
-      hands: captureHandState(),
+      rig: null, // Legacy fallback captures lazily; gameplay's newer runtime owns all limb poses.
+      hands: null,
       previousBeatIndex: null,
       previousSwingSide: null,
       lastLandingWorld: { left: null, right: null },
@@ -496,7 +486,6 @@
   function stopDance(reason = 'cancel') {
     const dance = state.dance;
     if (!dance) return false;
-    restoreHands(dance.hands);
     state.dance = null;
     window.WorldActionInputClaims?.clearClaims?.('social-dance-spin');
     window.PlayerBodyTransformComposer?.clearChannel?.('social-dance');
@@ -509,7 +498,7 @@
     return true;
   }
 
-  function applyDanceFrame(now) {
+  function applyDanceFrame(now, undo) {
     const dance = state.dance;
     if (!dance) return;
     const model = currentPlayerMesh();
@@ -518,8 +507,8 @@
       return;
     }
 
-    if (!dance.rig) dance.rig = captureDanceRig();
-    if (!dance.hands) dance.hands = captureHandState();
+    if (dance.rig?.root !== playerLegHandle()?.group) { dance.rig = captureDanceRig(); dance.previousBeatIndex = null; dance.previousSwingSide = null; dance.lastLandingWorld = { left: null, right: null }; }
+    if (dance.hands?.rig !== playerHandRig()) dance.hands = captureHandState();
 
     const dt = Math.max(0, Math.min(0.05, (now - dance.lastNow) / 1000));
     dance.lastNow = now;
@@ -535,8 +524,22 @@
       translation: { x: motion.tangentShift * sizeScale, y: motion.bounce * sizeScale, z: 0 },
     });
 
-    applyDanceLegs(dance, localBeat, mappedIntensity, motion);
-    applyDanceHands(dance, localBeat, motion, dt);
+    const compositor = window.ActorRigCompositor; // Standalone fallback also uses the same ownership authority.
+    if (dance.rig && !playerLegHandle()?.hasExternalFootTargets?.()) {
+      const { root, left, right } = dance.rig;
+      undo.push(() => root.updateMatrixWorld?.(true));
+      if (compositor?.captureRenderTransforms([left.thigh, left.calf, left.foot, right.thigh, right.calf, right.foot], 'social-wheel-legacy-legs', undo))
+        applyDanceLegs(dance, localBeat, mappedIntensity, motion);
+      else undo.pop();
+    }
+    if (dance.hands && !dance.hands.rig.getDebug?.()?.poseOwner) {
+      const { left, right, rig } = dance.hands;
+      const lv = left.visible, rv = right.visible;
+      undo.push(() => { left.visible = lv; right.visible = rv; rig.group.updateMatrixWorld?.(true); });
+      if (compositor?.captureRenderTransforms([left, right], 'social-wheel-legacy-hands', undo))
+        applyDanceHands(dance, localBeat, motion, dt);
+      else undo.pop();
+    }
     state.debug.playerLegRig = !!dance.rig;
     state.debug.playerHandRig = !!dance.hands;
   }
@@ -551,26 +554,14 @@
       return;
     }
     function socialActionWheelRender(scene, camera) {
-      const dance = state.dance;
-      let handSnapshot = null;
-      if (dance?.hands) {
-        handSnapshot = {
-          leftPos: dance.hands.left.position.clone(),
-          rightPos: dance.hands.right.position.clone(),
-          leftQuat: dance.hands.left.quaternion.clone(),
-          rightQuat: dance.hands.right.quaternion.clone(),
-        };
-      }
-      if (dance) applyDanceFrame(performance.now());
+      // The walk-and-dance runtime and body-plane channel supersede this original renderer in gameplay.
+      if (!state.dance || window.SocialActionDanceRuntime?.installed) return originalRender.call(this, scene, camera);
+      const undo = []; // Legacy standalone draw also rolls back all limb transforms, including legs.
       try {
+        if (!window.CharacterActionLocks?.isLocked?.('player', 'pose')) applyDanceFrame(performance.now(), undo);
         return originalRender.call(this, scene, camera);
       } finally {
-        if (dance?.hands && handSnapshot) {
-          dance.hands.left.position.copy(handSnapshot.leftPos);
-          dance.hands.right.position.copy(handSnapshot.rightPos);
-          dance.hands.left.quaternion.copy(handSnapshot.leftQuat);
-          dance.hands.right.quaternion.copy(handSnapshot.rightQuat);
-        }
+        for (let i = undo.length - 1; i >= 0; i--) { try { undo[i](); } catch (_) {} }
       }
     }
     socialActionWheelRender.__socialActionWheelRenderHook = true;

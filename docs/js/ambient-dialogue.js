@@ -618,7 +618,13 @@
   // _applyNpcAmbientLook) both own the NPC's neck while active; a greeting
   // glance must never fight them for it, nor zero it when it ends.
   function greetingMayOwnNeck(walker) {
-    return !state.deps?.isDialogueOpen?.() && !walker?._ambientLookActive;
+    const participant = 'npc:' + String(walker?.rec?.id || 'unknown'); // Shared actor identity for paired and scripted gaze locks.
+    const compositor = window.ActorRigCompositor;
+    return !state.deps?.isDialogueOpen?.() && !walker?._ambientLookActive
+      && !window.CharacterActionLocks?.isLocked?.(participant,'head')
+      && !window.CharacterActionLocks?.isLocked?.(participant,'pose')
+      && !walker?.neckJoint?.userData?.maskboundHeadtakerNeckControlled
+      && (!compositor || !walker?.neckJoint?.quaternion || compositor.canWriteSolvedTransform(walker.neckJoint,'quaternion'));
   }
 
   function applyGreetingHeadTurn(walker, targetPosition) {
@@ -633,7 +639,9 @@
     const requestedYaw = shortestYawDelta(targetYaw, bodyYaw); // Unclamped local neck yaw is retained for diagnostics and the shared-limit decision.
     const maxYaw = playerHeadMaxYawRad(); // Same ±65° physical yaw limit currently used by the player's ordinary head turn.
     const renderedYaw = window.PerpRotation?.clampedNeckYaw?.(neckJoint, walker.root.position, Math.max(-maxYaw, Math.min(maxYaw, requestedYaw)), maxYaw) ?? Math.max(-maxYaw, Math.min(maxYaw, requestedYaw)); // Prevents greeting glances from twisting farther than the player's head can.
-    neckJoint.rotation.y = renderedYaw;
+    const compositor = window.ActorRigCompositor;
+    if (compositor && neckJoint.quaternion) { if (!compositor.setSolvedEulerAxes(neckJoint,undefined,renderedYaw)) return false; }
+    else neckJoint.rotation.y = renderedYaw;
     state.lastFacingDebug = {
       speakerId: String(walker.rec?.id || ''),
       mode: 'head',
@@ -649,7 +657,11 @@
 
   function releaseGreetingHeadTurn(event) {
     const neckJoint = event?.faceMode === 'head' && event.ownsNeck ? event.faceWalker?.neckJoint : null; // Only a greeting that still owns the neck may clear the channel it authored.
-    if (neckJoint?.rotation) neckJoint.rotation.y = 0;
+    if (neckJoint?.rotation && greetingMayOwnNeck(event.faceWalker)) {
+      const compositor = window.ActorRigCompositor;
+      if (compositor && neckJoint.quaternion) compositor.setSolvedEulerAxes(neckJoint,undefined,0);
+      else neckJoint.rotation.y = 0;
+    }
   }
 
   function dispose(event) {

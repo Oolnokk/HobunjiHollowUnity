@@ -2574,13 +2574,22 @@
       yawMode: 'paper-fold', // Mobile diagnostics and corpse rendering identify the independent yaw axis.
       yawMask: 'neck-forward-card', // The forward side of the authored neck pivot rotates together, independent of all painted material maps.
       currentDeg: rig.restDeg, targetDeg: rig.restDeg, additiveDeg: 0, appliedDeg: rig.restDeg,
-      currentYawDeg: 0, targetYawDeg: 0,
+      currentYawDeg: 0, targetYawDeg: 0, appliedYawDeg: 0, // Canonical yaw actually published to the combined head bones.
     }; // Runtime rotation state shared by base-pose setters, additive animation layers, and the yaw axis.
     group.userData.hobunjiAnimalHeadRig = state;
     avatarRef.headRig = state;
 
+    const pitchBones = [front.headBone, back.headBone, front.combinedBone, back.combinedBone]; // Atomic mirrored pitch channel.
+    const yawBones = [front.yawBone, back.yawBone, front.combinedBone, back.combinedBone]; // Atomic mirrored yaw channel.
+    const canPublishHead = (compositor, bones) => !compositor || bones.every(bone => compositor.canWriteSolvedTransform(bone, 'quaternion'));
+    const publishHead = (compositor, bone, yaw, pitch) => {
+      if (compositor) compositor.setSolvedEuler(bone, 0, yaw, pitch);
+      else { bone.rotation.y = yaw; bone.rotation.z = pitch; } // Standalone authoring pages without gameplay ledger.
+    };
     const applyDegrees = degrees => {
       const composedDeg = clamp(degrees + state.additiveDeg, rig.minDeg, rig.maxDeg); // Keeps additive nods inside the authored neck's safe range.
+      const compositor = window.ActorRigCompositor;
+      if (!canPublishHead(compositor, pitchBones)) return state.appliedDeg;
       state.appliedDeg = composedDeg;
       // This rig's own actual convention (confirmed via the vocalization
       // head-nod, animal-vocalizations.js's VOCAL_NOD_UP_DEG = -10 through
@@ -2591,10 +2600,10 @@
       // assuming the opposite, so they render backwards — fixed at each of
       // those call sites instead of here, since flipping the sign in this
       // shared function would also flip the nod, which is correct as-is.
-      front.headBone.rotation.z = composedDeg * RAD;
-      back.headBone.rotation.z = -composedDeg * RAD;
-      front.combinedBone.rotation.z = front.headBone.rotation.z;
-      back.combinedBone.rotation.z = back.headBone.rotation.z;
+      publishHead(compositor, front.headBone, 0, composedDeg * RAD);
+      publishHead(compositor, back.headBone, 0, -composedDeg * RAD);
+      publishHead(compositor, front.combinedBone, state.appliedYawDeg * RAD, composedDeg * RAD);
+      publishHead(compositor, back.combinedBone, state.appliedYawDeg * RAD, -composedDeg * RAD);
       return composedDeg;
     };
     applyDegrees(rig.restDeg);
@@ -2619,10 +2628,14 @@
     // species for a readable head motion) rather than inventing a second range.
     const yawLimitDeg = Math.max(Math.abs(rig.minDeg), Math.abs(rig.maxDeg));
     const applyYawDegrees = degrees => {
-      front.yawBone.rotation.y = degrees * RAD;
-      back.yawBone.rotation.y = degrees * RAD;
-      front.combinedBone.rotation.y = degrees * RAD;
-      back.combinedBone.rotation.y = degrees * RAD;
+      const compositor = window.ActorRigCompositor;
+      if (!canPublishHead(compositor, yawBones)) return false;
+      state.appliedYawDeg = degrees;
+      publishHead(compositor, front.yawBone, degrees * RAD, 0);
+      publishHead(compositor, back.yawBone, degrees * RAD, 0);
+      publishHead(compositor, front.combinedBone, degrees * RAD, state.appliedDeg * RAD);
+      publishHead(compositor, back.combinedBone, degrees * RAD, -state.appliedDeg * RAD);
+      return true;
     };
 
     avatarRef.setHeadRotation = degrees => {

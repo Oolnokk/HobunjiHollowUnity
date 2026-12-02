@@ -6,17 +6,23 @@ const furniture=p=>JSON.parse(read('docs/config/furniture-authored/'+p+'.json'))
 class V {
  constructor(x=0,y=0,z=0){this.x=x;this.y=y;this.z=z;}
  set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}
+ clone(){return new V(this.x,this.y,this.z);}
+ copy(v){return this.set(v.x,v.y,v.z);}
  add(v){this.x+=v.x;this.y+=v.y;this.z+=v.z;return this;}
  sub(v){this.x-=v.x;this.y-=v.y;this.z-=v.z;return this;}
  multiply(v){this.x*=v.x;this.y*=v.y;this.z*=v.z;return this;}
  applyQuaternion(q){const a=q.euler?.x||0,b=q.euler?.y||0;const y=this.y*Math.cos(a)-this.z*Math.sin(a),z=this.y*Math.sin(a)+this.z*Math.cos(a);return this.set(this.x*Math.cos(b)+z*Math.sin(b),y,-this.x*Math.sin(b)+z*Math.cos(b));}
 }
 class Q {
- setFromEuler(e){this.euler={x:e.x,y:e.y,z:e.z};return this;}
- copy(q){this.euler=q.euler;return this;}
- identity(){this.euler=null;return this;}
+ constructor(x=0,y=0,z=0,w=1){Object.assign(this,{x,y,z,w});}
+ clone(){return new Q(this.x,this.y,this.z,this.w);}
+ copy(q){Object.assign(this,{x:q.x,y:q.y,z:q.z,w:q.w});return this;}
+ identity(){return this.copy(new Q());}
+ setFromEuler(e){const x=e.x/2,y=e.y/2,z=e.z/2,c1=Math.cos(x),c2=Math.cos(y),c3=Math.cos(z),s1=Math.sin(x),s2=Math.sin(y),s3=Math.sin(z);return this.copy(new Q(s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3-s1*s2*c3,c1*c2*c3+s1*s2*s3));}
+ multiply(q){const a=this.clone();return this.copy(new Q(a.w*q.x+a.x*q.w+a.y*q.z-a.z*q.y,a.w*q.y-a.x*q.z+a.y*q.w+a.z*q.x,a.w*q.z+a.x*q.y-a.y*q.x+a.z*q.w,a.w*q.w-a.x*q.x-a.y*q.y-a.z*q.z));}
+ get euler(){return {x:Math.asin(Math.max(-1,Math.min(1,2*(this.w*this.x-this.y*this.z)))),y:Math.atan2(2*(this.w*this.y+this.x*this.z),1-2*(this.x*this.x+this.y*this.y)),z:0};}
 }
-class E {constructor(x,y,z){this.x=x;this.y=y;this.z=z;}}
+class E {constructor(x=0,y=0,z=0){this.set(x,y,z);}set(x,y,z){Object.assign(this,{x,y,z});return this;}}
 const W={THREE:{Vector3:V,Quaternion:Q,Euler:E},HobunjiWalkableElevation:{unregister(){}}};
 W.THREE.Matrix4=class {}; // AuthoredFurniture allocates reusable warp matrices at module load, even though these tests use only pure metadata accessors.
 const ctx={window:W,THREE:W.THREE,console,performance:{now:()=>0}};
@@ -82,6 +88,7 @@ assert(Math.abs(rotated.x-4)<1e-6 && rotated.z>6 && rotated.facingRad===Math.PI/
 bedRoot.rotation.y=0;
 registry.releaseLieSlot(thirdOwner);
 
+vm.runInNewContext(read('docs/js/rig-transform-layers.js'),ctx);
 vm.runInNewContext(read('docs/js/bed-lie-pose.js'),ctx);
 W.BedLiePose.init({THREE:W.THREE});
 assert.deepEqual(Object.keys(W.BedLiePose).sort(), ['init','npcDebug','releaseNpc','syncNpc'], 'bed pose API is NPC presentation only');
@@ -134,7 +141,14 @@ for(let i=0;i<20;i++)W.BedLiePose.syncNpc(npc,{pose:'stand',area:'bedroom'},.1,n
 assert(!npc._bedLieActive&&skin.material[0]===material&&skin.renderOrder===2);
 assert.equal(mattressMesh.material.depthWrite,false,'the mattress remains depth-transparent while the partner sleeps');
 assert.equal(pillowMesh.material.depthWrite,false,'the pillow override is also shared');
+const otherRig=partner._npcCharacterRigRoot;
+const ledger=W.ActorRigCompositor;
+ledger.setAxis(otherRig,'independent-offset','position','y',.15);
 W.BedLiePose.releaseNpc(partner);
+assert(Math.abs(otherRig.position.y-.15)<1e-8,'despawn/relocation releases the bed but preserves an independent body contribution');
+assert.equal(partner._bedLieActive,false);
+ledger.clear(otherRig,'independent-offset');
+assert.equal(ledger.getDebug().activeLayers,0,'both beds release their complete named contributions');
 assert.strictEqual(mattressMesh.material,bedMaterial,'the last sleeper restores the mattress');
 assert.strictEqual(pillowMesh.material,bedMaterial,'the last sleeper restores the pillow');
 assert.strictEqual(frameMesh.material,bedMaterial,'frame material remains untouched after wake');
