@@ -475,6 +475,7 @@
     root.querySelector('#chestLockTitle').textContent=String(options.title||'Chest Lock');
     root.setAttribute('aria-hidden','false');
     makeRings();announce(session.phase==='reward-ready' ? 'Lock already picked. Opening…' : saved?.stage ? 'Previously secured sets remain complete. Catch the next set.' : 'Catch every rotating notch before the first ring slips.');
+    window.ControllerSelectionUI?.cancel?.(); // Cancel any pending tap or held wheel before capturing the owner to restore.
     priorOwner=window.ControllerInput?.owner||'gameplay';
     window.ControllerInput?.setOwner?.(OWNER);
     actionLock=window.CharacterActionLocks?.acquire?.({owner:OWNER,participants:[{id:'player',channels:['movement','actions','tools']}],reason:'Picking a chest lock'})||null;
