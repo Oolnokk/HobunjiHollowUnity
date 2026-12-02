@@ -138,7 +138,7 @@
     ['js/footing-damage-recovery-bridge.js?v=20261126planarRebase1', () => !!window.HobunjiFootingDamageRecovery],
     ['js/combat/combat-grehlr-burrow.js?v=20261130h9c39292', () => !!window.HobunjiGrehlrBurrow],
     ['js/combat/combat-grehlr-stink.js?v=20261117hypedCreature6', () => !!window.HobunjiGrehlrStink],
-    ['js/combat/combat-corroded-health.js?v=20261026renthealth1', () => !!window.HobunjiCorrodedHealth],
+    ['js/combat/combat-corroded-health.js?v=20261202bruiseDot1', () => !!window.HobunjiCorrodedHealth],
     ['js/combat/enemy-combat-health-recovery.js?v=20260924combatheal2', () => Number(window.CombatHealthRecoveryPolicy?.version || window.EnemyCombatHealthRecoveryPolicy?.version) >= 2],
     ['js/combat/combat-death-mark.js?v=20261119h95d93c3', () => !!window.HobunjiDeathMark],
     ['js/combat/combat-drenkirra-pellet.js?v=20261130h3ef3597', () => !!window.HobunjiDrenkirraPellet],

@@ -465,7 +465,7 @@ window.SCRATCHBONES_CONFIG = {
         "visualMinDurationSeconds": 0.45,
         "footingLossPerDamage": 1.6,
         "damageTypeMultipliers": {
-          // Sharp retains its direct-Health edge. Blunt deals half its old Health
+          // Sharp retains its direct-Health edge. Blunt deals 75% of base Health
           // damage, with 125% Footing and knockback for tactical displacement.
           "sharp": {
             "healthDamage": 1.10,
@@ -473,7 +473,7 @@ window.SCRATCHBONES_CONFIG = {
             "knockback": 1.00
           },
           "blunt": {
-            "healthDamage": 0.50,
+            "healthDamage": 0.75,
             "footingDamage": 1.25,
             "knockback": 1.25
           }
