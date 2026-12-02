@@ -430,7 +430,11 @@
         window.portraitBreathingComposer?.setDefaultExpression(window.DialogueContent?.dialogueSeatId(), null);
         player._lookAtDebug = null;
         if (_dialogueWalker) {
-          if (_dialogueWalker.neckJoint) _dialogueWalker.neckJoint.rotation.set(0, 0, 0);
+          if (_dialogueWalker.neckJoint) {
+            const compositor = window.ActorRigCompositor;
+            if (compositor) compositor.setSolvedEuler(_dialogueWalker.neckJoint,0,0,0);
+            else _dialogueWalker.neckJoint.rotation.set(0,0,0);
+          }
           _dialogueWalker._lookAtDebug = null;
           _dialogueWalker.pause = 0;
           // Resume at the normal schedule speed. Dialogue must not create a
@@ -5104,6 +5108,8 @@
         window.PlayerBodyTransformComposer?.setHeadAimTarget?.(null);
         if (window.CharacterActionLocks?.isLocked?.('player','head')) return; // Explicit paired gaze owns the same neck until its scoped lock releases.
         if (!playerNeckJoint) return;
+        const compositor = window.ActorRigCompositor;
+        if (playerNeckJoint.userData?.maskboundHeadtakerNeckControlled || (compositor && !compositor.canWriteSolvedTransform(playerNeckJoint,'quaternion'))) return;
         playerNeckJoint.userData.hobunjiPerspectiveAimLocked = (
           activeCameraMode === SHOULDER_SURF_MODE
           && !cutscenePreviewActive
@@ -5115,8 +5121,11 @@
         if (dialogueOpen) return;
         if (player.prone || window.ImpactRagdollPlayback?.isActive?.()) return;
         if (characterViewMode.enabled) {
-          playerNeckJoint.rotation.x = characterViewMode.lockedNeckX;
-          playerNeckJoint.rotation.y = characterViewMode.lockedNeckY;
+          if (compositor) compositor.setSolvedEulerAxes(playerNeckJoint,characterViewMode.lockedNeckX,characterViewMode.lockedNeckY);
+          else {
+            playerNeckJoint.rotation.x = characterViewMode.lockedNeckX;
+            playerNeckJoint.rotation.y = characterViewMode.lockedNeckY;
+          }
           return;
         }
         const shoulderHeadDirection = activeCameraMode === SHOULDER_SURF_MODE
@@ -5143,17 +5152,20 @@
         // pre-delta resting yaw and the head renders off-target by whatever
         // yaw the active channels are about to add.
         const composerYawDelta = window.PlayerBodyTransformComposer?.resolvedYawDeltaRad?.() || 0;
-        playerNeckJoint.rotation.y = angleDiff(targetWorldYaw, playerMesh.rotation.y + composerYawDelta);
+        const neckYaw = angleDiff(targetWorldYaw, playerMesh.rotation.y + composerYawDelta);
         // The player portrait's local +X rotation looks downward, so negate
         // the world-space elevation angle from the head to the perspective
         // point. Unlike the old cosmetic camera-pitch fraction, this makes
         // the visible head ray geometrically meet the same 3D point as attacks.
-        playerNeckJoint.rotation.x = activeCameraMode === SHOULDER_SURF_MODE
+        const neckPitch = activeCameraMode === SHOULDER_SURF_MODE
           ? -Math.atan2(
               Number(shoulderHeadDirection?.y) || 0,
               Math.max(1e-8, Math.hypot(Number(shoulderHeadDirection?.x) || 0, Number(shoulderHeadDirection?.z) || 0)),
             )
           : 0;
+        if (compositor) {
+          if (!compositor.setSolvedEulerAxes(playerNeckJoint,neckPitch,neckYaw)) return;
+        } else { playerNeckJoint.rotation.y=neckYaw; playerNeckJoint.rotation.x=neckPitch; }
         const fishingTarget = window.Fishing?.state?.active ? window.Fishing.state.anchorWorld : null; // Keeps the gaze on the cast water tile throughout cast/wait/bite/reel phases.
         const headTarget = fishingTarget || (sitInteraction?.phase === 'active' ? null : currentPlayerPerspectiveTarget()?.point); // Ordinary gaze shares the interaction/combat convergence point.
         window.PlayerBodyTransformComposer?.setHeadAimTarget?.(headTarget, fishingTarget ? 'fishing-water' : 'interaction-ray');
@@ -12945,7 +12957,9 @@
       // seated NPC can fix their gaze on a fire/altar/anything else authored
       // without one of these being a dialogue participant.
       function _aimNeckAtWorldPoint(neckJoint, selfRootPosition, selfModelHeight, targetWorld, maxYawDeg, maxPitchDeg, debugEntity, selfEyeWorldOverride = null) {
-        if (!neckJoint?.parent) return false;
+        if (!neckJoint?.parent || neckJoint.userData?.maskboundHeadtakerNeckControlled) return false;
+        const compositor = window.ActorRigCompositor;
+        if (compositor && !compositor.canWriteSolvedTransform(neckJoint,'quaternion')) return false;
         neckJoint.parent.updateMatrixWorld(true);
         const selfEyeWorld = _finiteNpcFacePoint(selfEyeWorldOverride)
           ? selfEyeWorldOverride.clone()
@@ -12957,7 +12971,9 @@
         const yawDeg = Math.max(-maxYawDeg, Math.min(maxYawDeg, Math.atan2(direction.x, direction.z) * 180 / Math.PI));
         if (debugEntity?.perpState) window.PerpRotation.setHeadtrackHint?.(debugEntity.perpState, Math.atan2(targetWorld.x - selfEyeWorld.x, targetWorld.z - selfEyeWorld.z)); // World gaze bearing: 'headtrack' tier of the body's dead-zone corrective direction.
         const pitchDeg = Math.max(-maxPitchDeg, Math.min(maxPitchDeg, -Math.atan2(direction.y, Math.max(.0001, horizontal)) * 180 / Math.PI));
-        neckJoint.rotation.set(pitchDeg * Math.PI / 180, window.PerpRotation.clampedNeckYaw?.(neckJoint, selfRootPosition, yawDeg * Math.PI / 180, maxYawDeg * Math.PI / 180, camera.position) ?? yawDeg * Math.PI / 180, 0);
+        const localYaw = window.PerpRotation.clampedNeckYaw?.(neckJoint, selfRootPosition, yawDeg * Math.PI / 180, maxYawDeg * Math.PI / 180, camera.position) ?? yawDeg * Math.PI / 180;
+        if (compositor) return compositor.setSolvedEuler(neckJoint, pitchDeg * Math.PI / 180, localYaw, 0);
+        neckJoint.rotation.set(pitchDeg * Math.PI / 180, localYaw, 0);
         return true;
       }
 
@@ -12993,10 +13009,12 @@
           const height = Number.isFinite(lookAt.height) ? lookAt.height : NPC_AMBIENT_LOOK_DEFAULT_HEIGHT;
           const targetWorld = new THREE.Vector3(lookAt.col + 0.5, groundY + height, lookAt.row + 0.5);
           walker.root.updateMatrixWorld(true);
-          _aimNeckAtWorldPoint(walker.neckJoint, walker.root.position, walker.avatarHeight, targetWorld, NPC_AMBIENT_LOOK_MAX_YAW_DEG, NPC_AMBIENT_LOOK_MAX_PITCH_DEG, walker);
-          walker._ambientLookActive = true;
+          if (_aimNeckAtWorldPoint(walker.neckJoint, walker.root.position, walker.avatarHeight, targetWorld, NPC_AMBIENT_LOOK_MAX_YAW_DEG, NPC_AMBIENT_LOOK_MAX_PITCH_DEG, walker)) walker._ambientLookActive = true;
         } else if (walker._ambientLookActive) {
-          walker.neckJoint.rotation.set(0, 0, 0);
+          const compositor = window.ActorRigCompositor;
+          if (compositor) {
+            if (!compositor.setSolvedEuler(walker.neckJoint,0,0,0)) return;
+          } else walker.neckJoint.rotation.set(0,0,0);
           walker._ambientLookActive = false;
         }
       }
@@ -35990,7 +36008,12 @@
             const gaze = entity === cutscenePreviewDialogueSpeaker ? entities.get(dialogueAddressedActorId) : authoredTarget || cutscenePreviewDialogueSpeaker;
             const target = povShot?.source === entity ? povShot.targetProvider() : gaze?.walker && gaze !== entity ? _npcFaceWorldPosition(gaze.walker) : null;
             if (target) _aimNeckAtWorldPoint(walker.neckJoint, entity.root.position, walker.avatarHeight, target, 85, 60, walker, _npcFaceWorldPosition(walker));
-            else if (walker.neckJoint && !(actorStates.get(actorId)?.proneBlend > 0)) walker.neckJoint.rotation.y = window.PerpRotation.clampedNeckYaw?.(walker.neckJoint, entity.root.position, 0, 85 * Math.PI / 180, camera.position) ?? 0;
+            else if (walker.neckJoint && !(actorStates.get(actorId)?.proneBlend > 0)) {
+              const yaw = window.PerpRotation.clampedNeckYaw?.(walker.neckJoint, entity.root.position, 0, 85 * Math.PI / 180, camera.position) ?? 0;
+              const compositor = window.ActorRigCompositor;
+              if (compositor) compositor.setSolvedEulerAxes(walker.neckJoint,undefined,yaw);
+              else walker.neckJoint.rotation.y=yaw;
+            }
           }
           requestAnimationFrame(cutsceneRotationTick);
         }

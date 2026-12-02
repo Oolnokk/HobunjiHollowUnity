@@ -8,6 +8,7 @@
   if (global.RigTransformLayers) return;
 
   const records = new WeakMap(); // Per-node records never keep a disposed rig alive.
+  const nativeEulerScratch = new WeakMap(); // Partial native gaze/facing updates read clean Euler angles only when an additive rotation is active.
   const axisDeltaScratch = new WeakMap(); // Reused local axis-angle quaternions avoid per-frame allocations.
   const leased = new Set(); // Only active leased slots are held for interruption recovery.
   const channelStores = new Map(); // Shared named stores used by body-root compositor adapters.
@@ -647,6 +648,18 @@
     return setSolvedBase(node, 'quaternion', node.quaternion);
   }
 
+  function setSolvedEulerAxes(node, x, y, z, order) {
+    if (!node?.rotation || !canWriteSolvedTransform(node, 'quaternion')) return false;
+    let base = node.rotation; // With no named rotation contribution, the current authored representation is exact.
+    const slot = slotsFor(node, false)?.get('quaternion');
+    if (slot?.owners.size && matches(node, slot) && node.rotation.clone) {
+      let scratch = nativeEulerScratch.get(node);
+      if (!scratch) { scratch = node.rotation.clone(); nativeEulerScratch.set(node, scratch); }
+      if (scratch.setFromQuaternion) base = scratch.setFromQuaternion(slot.base, order || node.rotation.order);
+    }
+    return setSolvedEuler(node, x ?? base.x, y ?? base.y, z ?? base.z, order || base.order);
+  }
+
   function setSolvedQuaternion(node, solved) {
     if (!node?.quaternion?.copy || !quaternionValid(solved)) { stats.invalidInputs++; return false; }
     if (!canWriteSolvedTransform(node, 'quaternion')) { overlayStats.solverConflicts++; return false; }
@@ -1060,7 +1073,7 @@
   const compositor = Object.freeze({
     applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty, createMatrixSession,
     setAxis, setPosition, setQuaternion, setAbsoluteBase,
-    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedQuaternion, solvedAxis, setSolvedAxis, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
+    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedEulerAxes, setSolvedQuaternion, solvedAxis, setSolvedAxis, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
     getDebug() {
       return { ...stats, ...absoluteStats, ...overlayStats, activeAbsoluteClaims, activeRenderPoses, activeMatrixClaims,
         absoluteOwners: Array.from(absoluteOwnerCounts, ([owner, claims]) => ({ owner, claims })), // Only enumerated on explicit mobile diagnostics.

@@ -30,8 +30,13 @@
       window.PerpRotation?.clearHeadtrackHint?.(walker.perpState);
       return false; // Never touch the neck quaternion, even for stale walking gaze, LOD transitions, or a lingering bed flag.
     }
+    const compositor = window.ActorRigCompositor;
+    const neck = walker.neckJoint;
+    if (neck.userData?.maskboundHeadtakerNeckControlled || (compositor && neck.quaternion && !compositor.canWriteSolvedTransform(neck,'quaternion'))) return false;
+    const resetNeck = () => compositor && neck.quaternion
+      ? compositor.setSolvedEuler(neck,0,0,0) : neck.rotation.set(0,0,0); // Plain test/authoring proxies have no quaternion.
     if (walker._bedLieActive) { // Sleeping wins over walking gaze and any leftover look-at state.
-      walker.neckJoint.rotation.set(0, 0, 0);
+      resetNeck();
       walker._npcMotionLookActive = false;
       walker._ambientLookActive = false;
       walker._lookAtDebug = null;
@@ -43,7 +48,7 @@
     if (walker.area !== options.currentArea || walker._npcLodFar) {
       // LOD/area changes must not strand the last movement gaze on a now-idle NPC.
       if (walker._npcMotionLookActive) {
-        walker.neckJoint.rotation.set(0, 0, 0);
+        resetNeck();
         walker._lookAtDebug = null;
         window.PerpRotation?.clearHeadtrackHint?.(walker.perpState);
       }
@@ -68,7 +73,7 @@
     if (walker._npcMotionLookActive) {
       walker._npcMotionLookActive = false;
       if (!walker._ambientLookActive) { // An authored idle/station gaze applied this same tick takes precedence.
-        walker.neckJoint.rotation.set(0, 0, 0);
+        resetNeck();
         walker._lookAtDebug = null;
         window.PerpRotation?.clearHeadtrackHint?.(walker.perpState);
       }
