@@ -217,3 +217,36 @@ bandage.cancel();
 window.Combat.input.abortAllPresses = () => { throw Error('cleanup failed'); };
 assert.equal(bandage.start(),false);
 assert.equal(lastLock.released,true,'failed cancellation cannot leave an invisible permanent action lock');
+
+// Exercise the actual compositor and late hand sentinel; never accumulate a roll across render passes.
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs/js/rig-transform-layers.js'), 'utf8'), context);
+delete window.Combat.input.abortAllPresses;
+function vector(x = 0, y = 0, z = 0, w) {
+  return { x, y, z, ...(w === undefined ? {} : { w }), clone() { return vector(this.x, this.y, this.z, this.w); }, copy(v) { Object.assign(this, { x:v.x, y:v.y, z:v.z }); if (v.w !== undefined) this.w = v.w; return this; } };
+}
+function makeSocket(x) {
+  return { position:vector(x, 0, 0), quaternion:vector(0,0,0,1), visible:true,
+    rotateX() {}, rotateY() {}, rotateZ() {}, updateMatrix() {}, updateMatrixWorld() {} };
+}
+const bandageHands = { left:makeSocket(-0.2), right:makeSocket(0.2) }; // Two live hand sockets, one initially hidden.
+bandageHands.right.visible = false;
+const bandageMesh = { userData:{}, children:[], add(node) { node.parent = this; this.children.push(node); }, traverse(fn) { fn(this); } };
+const handGroup = { parent:bandageMesh, getObjectByName(name) { return bandageHands[name.split('_')[0]]; } };
+for (const hand of Object.values(bandageHands)) hand.parent = handGroup;
+bandageMesh.userData.proceduralHandRig = { group:handGroup };
+window.Combat.deps.playerMesh = bandageMesh;
+window.THREE = { BufferGeometry:class { setAttribute() {} }, Float32BufferAttribute:class {}, MeshBasicMaterial:class {}, Mesh:class {} };
+assert(bandage.start());
+const bandageSentinel = bandageMesh.children.find(node => node.name === 'player_bandage_arm_roll_sync');
+assert(bandageSentinel, 'bandage sentinel installed on active rig');
+bandageSentinel.onBeforeRender();
+const bandagedY = bandageHands.left.position.y; // Expected repeated-render result at an unchanged phase.
+assert(bandagedY > 0);
+assert.equal(window.ActorRigCompositor.absoluteOwner(bandageHands.left, 'position'), 'bandaging');
+bandageSentinel.onBeforeRender();
+assert.equal(bandageHands.left.position.y, bandagedY, 'second camera pass must not accumulate roll');
+bandage.cancel();
+assert.equal(bandageHands.left.position.y, 0);
+assert.equal(bandageHands.right.visible, false);
+assert.equal(window.ActorRigCompositor.getDebug().activeAbsoluteClaims, 0);
+console.log('Bandage compositor ownership and repeated-render cleanup PASS');

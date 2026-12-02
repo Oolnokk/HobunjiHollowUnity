@@ -52,7 +52,7 @@ assert.match(
 );
 assert.match(
   ambient,
-  /function greetingMayOwnNeck\(walker\) \{\s*return !state\.deps\?\.isDialogueOpen\?\.\(\) && !walker\?\._ambientLookActive;/,
+  /function greetingMayOwnNeck\(walker\) \{[\s\S]{0,600}return !state\.deps\?\.isDialogueOpen\?\.\(\) && !walker\?\._ambientLookActive[\s\S]{0,700}canWriteSolvedTransform\(walker\.neckJoint,'quaternion'\)/,
   'greeting head turns must yield the neck to dialogue staging and authored station lookAt',
 );
 assert.match(
@@ -67,7 +67,7 @@ assert.match(
 );
 assert.match(
   ambient,
-  /function releaseGreetingHeadTurn\(event\)[\s\S]{0,320}neckJoint\.rotation\.y = 0/,
+  /function releaseGreetingHeadTurn\(event\)[\s\S]{0,850}greetingMayOwnNeck\(event\.faceWalker\)[\s\S]{0,450}setSolvedEulerAxes\(neckJoint,undefined,0\)/,
   'ambient greeting disposal must release the neck yaw it owns',
 );
 assert.match(

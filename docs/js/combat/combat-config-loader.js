@@ -80,7 +80,7 @@
   const modules = [
     ['js/text-entry-keybind-guard.js?v=20260901a', () => !!window.HobunjiTextInputGuard],
     ['js/controller-modern-flow-bridge.js?v=20261202inputMigration3', () => Number(window.ControllerModernFlowBridge?.version) >= 1],
-    ['js/player-body-transform-composer.js?v=20261123cutsceneRigIdentity1', () => !!window.PlayerBodyTransformComposer],
+    ['js/player-body-transform-composer.js?v=20261202rigBodyDraw1', () => !!window.PlayerBodyTransformComposer],
     ['js/player-body-attachment-bridge.js?v=20261129perchedAudit1', () => !!window.PlayerBodyAttachmentBridge],
     ['js/front-hat-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiFrontHatHeadFacing],
     ['js/hat-xray-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiHatXrayHeadFacing],
@@ -133,7 +133,7 @@
     ['js/combat/ranged-camera-focus.js?v=20261128torchAimAudit2', () => Number(window.HobunjiRangedCameraFocus?.version) >= 14],
     ['js/combat/combat-camera-alignment-bridge.js?v=20261201rebound2', () => Number(window.HobunjiCombatCameraAlignment?.version) >= 9],
     ['js/combat/ranged-dual-role-anim-style.js?v=20260918throwables1', () => Number(window.HobunjiDualRoleRangedAnimStyle?.version) >= 2],
-    ['js/drunk-prone-composition-bridge.js?v=20261119h8e395a6', () => !!window.HobunjiDrunkProneCompositionBridge],
+    ['js/drunk-prone-composition-bridge.js?v=20261202rigHostile1', () => !!window.HobunjiDrunkProneCompositionBridge],
     ['js/prone-motion-exclusivity.js?v=20261105perchAudit3', () => !!window.HobunjiProneMotionExclusivity],
     ['js/footing-damage-recovery-bridge.js?v=20261126planarRebase1', () => !!window.HobunjiFootingDamageRecovery],
     ['js/combat/combat-grehlr-burrow.js?v=20261130h9c39292', () => !!window.HobunjiGrehlrBurrow],

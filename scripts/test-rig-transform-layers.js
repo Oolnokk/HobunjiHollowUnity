@@ -394,6 +394,131 @@ class Position3 {
   near(angleX(node.quaternion), 0);
 }
 
+// Draw-only IK must not contaminate the persistent neutral baseline.
+{
+  const node = { position: new Position3(0, 1, 0), quaternion: new Quat() };
+  layers.setAxis(node, 'ordinary-sway', 'position', 'y', .25);
+  const undo = [];
+  assert(layers.captureRenderTransforms([node], 'cliff-crawl', undo));
+  assert.equal(layers.restoreSolvedBase(node, 'position'), true);
+  near(node.position.y, 1);
+  node.position.y = 9;
+  assert.equal(layers.setSolvedBase(node, 'position', node.position), false);
+  assert.equal(layers.captureRenderTransforms([node], 'competing-render', []), false);
+  undo.pop()();
+  near(node.position.y, 1.25);
+  layers.clear(node, 'ordinary-sway');
+  near(node.position.y, 1);
+  assert.equal(layers.getDebug().activeRenderPoses, 0);
+  const other = { position: new Position3(0, 1, 0), quaternion: new Quat() };
+  const session = layers.createAbsoluteSession('paired-action');
+  assert(session.capture(other, ['position']));
+  assert.equal(layers.captureRenderTransforms([node, other], 'cliff-crawl', undo), false);
+  assert.equal(undo.length, 0, 'a conflicting joint rejects the entire transaction');
+  session.release();
+  assert(layers.captureRenderTransforms([node], 'temporary-pose', undo));
+  assert.equal(layers.applyPoseOverlay(node, 'late-overlay', () => {}), false);
+  const late = layers.createAbsoluteSession('late-action');
+  assert.equal(late.capture(node, ['position']), false);
+  late.release();
+  while (undo.length) undo.pop()();
+  assert.equal(layers.getDebug().activeRenderPoses, 0);
+}
+
+// Scale-only draw ownership cannot reset unrelated yaw or reject a native rotation publication.
+{
+  const node = { position: new Position3(0, 1, 0), quaternion: new Quat(), scale: new Position3(1, 1, 1) };
+  const undo = [];
+  assert(layers.captureRenderTransforms([node], 'sleep-scale', undo, false, ['position', 'scale']));
+  node.position.y = .75; node.scale.y = .75;
+  node.quaternion.copy(aroundX(.4));
+  assert.equal(layers.setSolvedBase(node, 'quaternion', node.quaternion), true);
+  assert.equal(layers.setSolvedBase(node, 'scale', node.scale), false);
+  while (undo.length) undo.pop()();
+  near(node.position.y, 1); near(node.scale.y, 1); near(angleX(node.quaternion), .4);
+  assert.equal(layers.getDebug().activeRenderPoses, 0);
+}
+
+// Layer refresh, removal and expiry during a draw never mutate its pose or teach the ledger the temporary transform.
+{
+  const node = { position: new Position3(0, 1, 0), quaternion: new Quat() };
+  layers.setAxis(node, 'old-walk-offset', 'position', 'y', .2, { leaseMs: 1 });
+  layers.setQuaternion(node, 'old-roll', aroundX(.1));
+  const undo = [];
+  assert(layers.captureRenderTransforms([node], 'draw-owner', undo));
+  node.position.y = 9; node.quaternion.copy(aroundX(.8));
+  layers.expireStale(Date.now() + 10000);
+  layers.setAxis(node, 'new-offset', 'position', 'y', .4);
+  layers.clear(node, 'old-roll');
+  layers.setQuaternion(node, 'new-roll', aroundX(.2));
+  assert.equal(layers.setAbsoluteBase(node, 'position', 'y', 7), false);
+  near(node.position.y, 9); near(angleX(node.quaternion), .8);
+  while (undo.length) undo.pop()();
+  near(node.position.y, 1.4); near(angleX(node.quaternion), .2);
+  assert(layers.captureRenderTransforms([node], 'draw-owner', undo));
+  node.position.y = 12;
+  layers.clearAll(node);
+  layers.setAxis(node, 'replacement', 'position', 'y', .5);
+  near(node.position.y, 12);
+  while (undo.length) undo.pop()();
+  near(node.position.y, 1.5); near(angleX(node.quaternion), 0);
+  layers.clearAll(node);
+  near(node.position.y, 1);
+  assert.equal(layers.getDebug().activeRenderPoses, 0);
+}
+
+// Matrix workers preserve shear and never restore stale logical pathing coordinates.
+{
+  class Matrix {
+    constructor(values = [1,0,0,1,0]) { this.elements = [...values]; }
+    clone() { return new Matrix(this.elements); }
+    copy(m) { this.elements = [...m.elements]; return this; }
+    equals(m) { return this.elements.every((v,i) => v === m.elements[i]); }
+  }
+  const node = { parent:{}, matrix:new Matrix(), matrixAutoUpdate:true,
+    position:new Position3(0,1,0), quaternion:new Quat(), scale:new Position3(1,1,1),
+    updateMatrix(){ this.matrix.copy(new Matrix([1,0,0,1,this.position.y])); } };
+  const claim = layers.createMatrixSession(node,'vat-worker');
+  assert(claim && claim.apply(new Matrix([1,.4,.2,.5,9])));
+  assert.equal(layers.absoluteOwner(node,'position'),'vat-worker');
+  assert.equal(layers.createMatrixSession(node,'other'),null);
+  assert.equal(layers.captureRenderTransforms([node],'draw',[]),false);
+  const session=layers.createAbsoluteSession('paired');
+  assert.equal(session.capture(node,['quaternion']),false);
+  assert.equal(layers.setSolvedVector(node,'position',0,7,0),false);
+  near(node.position.y,1); near(node.matrix.elements[1],.4);
+  node.position.y=3; // Ordinary logical coordinates remain independent from presentation.
+  assert(claim.release()); assert.equal(node.matrixAutoUpdate,true);
+  near(node.matrix.elements[4],3);
+  assert.equal(layers.getDebug().activeMatrixClaims,0);
+  const displaced=layers.createMatrixSession(node,'vat-worker');
+  assert(displaced.apply(new Matrix([1,.2,0,1,4])));
+  node.matrix.copy(new Matrix([1,0,0,1,12])); // A newer raw matrix writer takes over.
+  assert.equal(displaced.apply(new Matrix()),false);
+  assert.equal(displaced.release(),false);
+  near(node.matrix.elements[4],12);
+  assert.equal(node.matrixAutoUpdate,false);
+  assert.equal(layers.getDebug().activeMatrixClaims,0);
+}
+
+// The body channel, deadzone and shoulder re-pin may share one root only
+// when they belong to the exact same render scope.
+{
+  const node={position:new Position3(0,1,0),quaternion:new Quat(),scale:new Position3(1,1,1)};
+  const undo=[];
+  assert(layers.captureRenderTransforms([node],'body',undo,false,['position','quaternion'],true));
+  node.position.y=3;
+  assert(layers.captureRenderTransforms([node],'body',undo,false,['position'],true));
+  assert.equal(undo.length,1,'same-scope phases do not snapshot composed state a second time');
+  assert.equal(layers.captureRenderTransforms([node],'body',[],false,['position'],true),false,'nested scope cannot acquire outer root');
+  assert.equal(layers.captureRenderTransforms([node],'other',undo,false,['position'],true),false);
+  assert.equal(layers.captureRenderTransforms([node],'body',undo,false,['scale'],true),false,'cannot broaden an existing capture');
+  node.position.y=4;
+  undo.pop()();
+  near(node.position.y,1);
+  assert.equal(layers.getDebug().activeRenderPoses,0);
+}
+
 // Workshop loads runtime scripts independently from the gameplay loader.
 const editorScripts = fs.readFileSync('docs/tools/enemy-loadout-editor/preview.js', 'utf8');
 const ledgerAt = editorScripts.indexOf("'js/rig-transform-layers.js?v=");

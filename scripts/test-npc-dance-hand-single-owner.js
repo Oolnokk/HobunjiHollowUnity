@@ -52,6 +52,7 @@ async function run(presentationInstalled, poseLocked = false) {
   if (presentationInstalled) windowObject.NpcDancePresentationRuntime = { installed: true };
   const context = { window: windowObject, performance: windowObject.performance, console, setInterval: () => 0, Promise };
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'rig-transform-layers.js'), 'utf8'), context);
   vm.runInContext(source, context, { filename: 'npc-social-inhibition-runtime.js' });
   windowObject.NpcActivityPlanner.init({ listNpcWalkersInArea: () => [walker], getCurrentArea: () => 'test' });
 
@@ -59,21 +60,25 @@ async function run(presentationInstalled, poseLocked = false) {
   const beforeYaw = root.rotation.y; // The autonomous facing helper used to rewrite the logical root even while paired.
   const beforeBody = { x: root.position.x, y: root.position.y, z: root.position.z }; // Snapshot of the NPC's real paired-dance root before rendering.
   windowObject.THREE.WebGLRenderer.prototype.render.call({}, {}, {});
+  const duringClaims = windowObject.ActorRigCompositor.getDebug().activeRenderPoses; // During-render ownership must be visible to diagnostics.
   const during = left.position.y;
   const duringYaw = root.rotation.y; // Checks both render-time dance and facing writers during the actual draw.
   const duringBody = { x: root.position.x, y: root.position.y, z: root.position.z }; // Detects a late body transform during the *actual* world render, not only after cleanup.
   await Promise.resolve();
   await Promise.resolve();
   const afterBody = { x: root.position.x, y: root.position.y, z: root.position.z }; // The social render hook also must not strand a pose across frames.
-  return { before, during, after: left.position.y, beforeYaw, duringYaw, afterYaw: root.rotation.y, logicalYaw: walker.rot, beforeBody, duringBody, afterBody, debug: windowObject.NpcSocialInhibition.getDebug() };
+  assert.equal(windowObject.ActorRigCompositor.getDebug().activeRenderPoses, 0, 'all dance render claims roll back');
+  return { duringClaims, before, during, after: left.position.y, beforeYaw, duringYaw, afterYaw: root.rotation.y, logicalYaw: walker.rot, beforeBody, duringBody, afterBody, debug: windowObject.NpcSocialInhibition.getDebug() };
 }
 
 (async () => {
   const owned = await run(true);
+  assert.equal(owned.duringClaims, 1, 'ordinary NPC dance body is compositor-owned');
   assert.ok(owned.debug.danceApplications >= 1, 'the inhibition runtime still applies the rest of the dance presentation');
   assert.equal(owned.during, owned.before, 'with the late presentation runtime installed, the inhibition hook leaves hand sockets alone');
 
   const legacy = await run(false);
+  assert.equal(legacy.duringClaims, 3, 'legacy dance hands and body are compositor-owned');
   assert.ok(legacy.during > legacy.before + 0.3, 'without the presentation runtime, the inhibition hook still lifts the hands itself');
   assert.equal(legacy.after, legacy.before, 'its hand pose is restored after the frame');
 

@@ -275,14 +275,35 @@
   // model height, relative to its ORIGINAL authored position (remembered once
   // on first call) — so reapplying with a different fraction never
   // accumulates drift, matching applyToParent's own base/output bookkeeping.
+  function canApplyHeadCompensation(found, compositor) {
+    if (!found || !compositor) return true;
+    const rig = found.rig;
+    const target = rig.headScaleJoint || rig.neckJoint;
+    const offset = rig.headOffsetJoint || target;
+    if (!compositor.canWriteSolvedTransform(target, 'scale') || !compositor.canWriteSolvedTransform(offset, 'position')) return false;
+    // The complete spine path must be writable before a related head scale
+    // changes its chin/contact geometry. Partial rigs have no spine solve.
+    const nodes = rig.splineNodes;
+    if (nodes && window.HobunjiCharacterSpine?.applyNeckReach) {
+      for (const bones of (Array.isArray(nodes) ? [nodes] : [nodes.front,nodes.back])) {
+        if (!bones) continue;
+        for (let k=1;k<bones.length;k++) if (bones[k]?.position && !compositor.canWriteSolvedTransform(bones[k], 'position')) return false;
+      }
+    }
+    return true;
+  }
+
   function applyHeadYOffset(neckJoint, offsetFraction, modelHeight) {
     if (!neckJoint?.position) return;
     neckJoint.userData ||= {};
     if (!Number.isFinite(neckJoint.userData.hobunjiHeadOffsetBaseY)) {
-      neckJoint.userData.hobunjiHeadOffsetBaseY = neckJoint.position.y;
+      neckJoint.userData.hobunjiHeadOffsetBaseY = window.ActorRigCompositor?.solvedAxis(neckJoint, 'position', 'y') ?? neckJoint.position.y;
     }
     const height = Number.isFinite(modelHeight) && modelHeight > 0 ? modelHeight : 1;
-    neckJoint.position.y = neckJoint.userData.hobunjiHeadOffsetBaseY + clampOffset(offsetFraction) * height;
+    const y = neckJoint.userData.hobunjiHeadOffsetBaseY + clampOffset(offsetFraction) * height;
+    const compositor = window.ActorRigCompositor; // Only the Y baseline is authored; keep independent positional contributions.
+    if (compositor) compositor.setSolvedAxis(neckJoint, 'position', 'y', y);
+    else neckJoint.position.y = y;
     neckJoint.updateMatrix?.();
   }
 
@@ -327,9 +348,10 @@
     return (1 - scaleY) * (headCenterY - neckY); // Center-preserving offset of the scaled head's lowest pixel; zero at the default head size.
   }
 
-  function applyHeadCompensation(root, species, gender, overrides = {}, ageFraction = 0) {
-    const found = findNeckRig(root);
-    if (!found) return false;
+  function applyHeadCompensation(root, species, gender, overrides = {}, ageFraction = 0, knownRig = undefined) {
+    const found = knownRig === undefined ? findNeckRig(root) : knownRig; // Parent scaling already found the live rig.
+    const compositor = window.ActorRigCompositor;
+    if (!found || !canApplyHeadCompensation(found, compositor)) return false;
     const { rig, modelHeight } = found;
     const target = rig.headScaleJoint || rig.neckJoint; // Scaling remains on the head-only rig bone.
     const offsetTarget = rig.headOffsetJoint || target; // Separate unrotated offset bone prevents authored head-height shifts folding the short neck bend.
@@ -342,7 +364,9 @@
     const head = limit(Number.isFinite(headNumber) && headNumber > 0 ? headNumber : resolved.head) * verticalChildHead; // Clamp only the authored adult factor; child compensation is a derived ratio, not an authoring input.
     const relativeHeadY = by > 0 ? head / by : head; // Local head-size factor after removing body height scaling.
     const horizontalChildHead = childHeadFactorXFor(overrides, found.node, verticalChildHead); // Compensate the independently authored portrait width, while leaving final head width equal to final head height.
-    target.scale.set(bx > 0 ? head / bx * horizontalChildHead / verticalChildHead : head, relativeHeadY, 1);
+    const headX = bx > 0 ? head / bx * horizontalChildHead / verticalChildHead : head;
+    if (compositor) compositor.setSolvedVector(target, 'scale', headX, relativeHeadY, 1);
+    else target.scale.set(headX, relativeHeadY, 1);
     target.updateMatrix?.();
     const scaledNeckDeltaY = scaledNeckAdjustment(rig, relativeHeadY); // Recalculate the head-bottom contact after size changes, before the spine/hunch solver runs.
     const offsetNumber = Number(overrides.offsetY);
@@ -483,6 +507,9 @@
 
   function applyToParent(parent, species, gender, explicitScale = null, ageFraction = 0) {
     if (!parent?.isObject3D || !parent.scale) return false;
+    const compositor = window.ActorRigCompositor;
+    const found = findNeckRig(parent);
+    if (compositor && (!compositor.canWriteSolvedTransform(parent, 'scale') || !canApplyHeadCompensation(found, compositor))) return false;
     const resolved = normalizeExplicitScale(explicitScale, scaleFor(species, gender));
     const artHeightCorrection = pixelHeightCorrectionFor(species, gender); // Source-PNG measured crown calibration; defaults to 1 before artwork has loaded.
     const corrected = artHeightCorrection === 1 ? resolved : {
@@ -494,7 +521,8 @@
     const worldMultiplier = worldVisualScale(); // Common outer transform scales portrait, hands, feet, head, and offsets together without resetting species ratios.
     parent.userData ||= {};
     const previous = parent.userData.hobunjiCharacterRigScaleState || null;
-    const current = { x: Number(parent.scale.x), y: Number(parent.scale.y), z: Number(parent.scale.z) };
+    const current = { x: Number(compositor?.solvedAxis(parent,'scale','x') ?? parent.scale.x),
+      y: Number(compositor?.solvedAxis(parent,'scale','y') ?? parent.scale.y), z: Number(compositor?.solvedAxis(parent,'scale','z') ?? parent.scale.z) }; // Compare the clean body scale, never an active squash effect.
     let base = current;
     if (previous && vectorNear(current, previous.output)) {
       const priorWorld = Number(previous.worldVisualScale) > 0 ? Number(previous.worldVisualScale) : 1; // Older scale state had no shared height calibration.
@@ -509,7 +537,8 @@
       ? (Number(previous.legLength) || (Number(previous.factor?.y ?? previous.factor) || 1)) / (Number(previous.factor?.y ?? previous.factor) || 1)
       : null; // Used to avoid notifying every NPC's procedural leg handle when only Head, Width or age changed.
     const nextLegRatio = legLength / next.y; // A 1:1 ratio leaves the old whole-body Y behavior unchanged.
-    parent.scale.set(output.x, output.y, output.z);
+    if (compositor) compositor.setSolvedVector(parent, 'scale', output.x, output.y, output.z);
+    else parent.scale.set(output.x, output.y, output.z);
     parent.userData.hobunjiCharacterRigScaleState = {
       sourceSpecies: normalizeKey(species), // Preserve separate source-species targets even when an avatar borrows a donor portrait.
       authoredScale: resolved, // Reapply exactly the same saved edit after late pixel measurement without writing to localStorage.
@@ -526,7 +555,7 @@
     };
     parent.updateMatrix?.();
     parent.updateMatrixWorld?.(true);
-    applyHeadCompensation(parent, species, gender, { ...corrected, y: next.y }, ageFraction); // Compensate the ACTUAL clamped parent Y at all UI extremes.
+    applyHeadCompensation(parent, species, gender, { ...corrected, y: next.y }, ageFraction, found); // Compensate the ACTUAL clamped parent Y at all UI extremes.
     if (previousLegRatio == null || Math.abs(previousLegRatio - nextLegRatio) > EPSILON)
       window.ProceduralLegAnimation?.syncScaleForParent?.(parent, nextLegRatio); // Leg IK changes only when its actual leg/portrait ratio changes, never on unrelated head/age redraws.
     trackScaledParent(parent); // WeakRef only; repeated character edits add no new registry entries.
@@ -536,16 +565,20 @@
   function clearFromParent(parent) {
     const state = parent?.userData?.hobunjiCharacterRigScaleState;
     if (!parent?.scale || !state) return false;
-    parent.scale.set(state.base.x, state.base.y, state.base.z);
+    const compositor = window.ActorRigCompositor;
+    const found = findNeckRig(parent);
+    if (compositor && (!compositor.canWriteSolvedTransform(parent, 'scale') || !canApplyHeadCompensation(found, compositor))) return false;
+    if (compositor) compositor.setSolvedVector(parent, 'scale', state.base.x, state.base.y, state.base.z);
+    else parent.scale.set(state.base.x, state.base.y, state.base.z);
     delete parent.userData.hobunjiCharacterRigScaleState;
     parent.updateMatrix?.();
     parent.updateMatrixWorld?.(true);
     window.ProceduralLegAnimation?.syncScaleForParent?.(parent, 1); // Clearing the parent scale also clears its old leg/portrait ratio and restored hip-to-torso offset.
-    const found = findNeckRig(parent);
     const target = found?.rig?.headScaleJoint || found?.rig?.neckJoint; // Scaling stays on the head-scale bone.
     const offsetTarget = found?.rig?.headOffsetJoint || target; // Restore the separately offset parent as well when resetting a portrait.
     if (target) {
-      target.scale.set(1, 1, 1);
+      if (compositor) compositor.setSolvedVector(target, 'scale', 1, 1, 1);
+      else target.scale.set(1, 1, 1);
       target.updateMatrix?.();
     }
     if (found?.rig?.scaledNeckLocal) delete found.rig.scaledNeckLocal; // Resetting an authored scale also clears derived scaled-head contact diagnostics.
@@ -554,7 +587,8 @@
     }
     if (offsetTarget) {
       if (Number.isFinite(offsetTarget.userData?.hobunjiHeadOffsetBaseY)) {
-        offsetTarget.position.y = offsetTarget.userData.hobunjiHeadOffsetBaseY;
+        if (compositor) compositor.setSolvedAxis(offsetTarget, 'position', 'y', offsetTarget.userData.hobunjiHeadOffsetBaseY);
+        else offsetTarget.position.y = offsetTarget.userData.hobunjiHeadOffsetBaseY;
       }
       offsetTarget.updateMatrix?.();
     }
