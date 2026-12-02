@@ -1847,6 +1847,7 @@
               window.WorldPopupText.queueReward('currency', `${delta > 0 ? '+' : '-'}${Math.abs(delta)}g`);
             } else if (delta > 0) {
               const def = ITEM_DEFS[key];
+              window.CompendiumDiscovery?.inventoryItem?.(key, def);
               window.WorldPopupText.queueReward('loot', `+${delta} ${def?.label || key}`);
             }
           }
@@ -2471,10 +2472,12 @@
       // back" step for the character-scoped saves below now lives in
       // js/character-meta-save.js.
       function saveGearInventory() {
+        if (window.__hobunjiGameStarted) window.CompendiumDiscovery?.gearChanged?.(gearInventory);
         window.CharacterMetaSave.update(ch => { ch.gearInventory = gearInventory; });
       }
 
       function scheduleCombatGearSave() {
+        if (window.__hobunjiGameStarted) window.CompendiumDiscovery?.gearChanged?.(gearInventory);
         window.CharacterMetaSave.schedule({ gearInventory }); // Motes, mastery and armor share the same live character gear record.
       }
 
@@ -5727,6 +5730,7 @@
             }
             const specialAmmo = window.RangedWeapons?.rollSpecialAmmoLoot?.() || 0; // Every creature corpse gets the same high-chance shared-ammo roll as bandits.
             if (specialAmmo) parts.push(`🏹 Special Ammo×${specialAmmo}`);
+            window.CompendiumDiscovery?.wildlifeLoot?.(c); // Completed butcher action, including an empty corpse.
             scheduleLootMemberSave(); // Normal animal butcher loot uses the same deferred member save as enemy corpses.
             if (c.keepCorpseAfterLoot) c.corpseLooted = true; // Tzatzul victim piles retain their bodies and one-shot searched state.
             else { corpseObjects.delete(c); despawnCreature(c); }
@@ -5925,6 +5929,9 @@
         const creditOpts = sourceNearPlayer && !environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.source && !dmgOpts?.attacker && !dmgOpts?.fromCompanion &&
           !dmgOpts?.friendlyFire && !dmgOpts?.factionCombat && !(dmgOpts && Object.hasOwn(dmgOpts, 'attacker'))
           ? { ...dmgOpts, killCreditLegacyAttack: true } : (dmgOpts || {});
+        if (!environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.noStagger && !dmgOpts?.fromCompanion && !dmgOpts?.friendlyFire && !dmgOpts?.factionCombat && (dmgOpts?.attacker === player || creditOpts.killCreditLegacyAttack === true)) {
+          window.CompendiumDiscovery?.wildlifeCombat?.(c, player); // Accepted direct hit, not a nearby spawn or AI-only fight.
+        }
         if (!environmentalImpact && !c.isCompanion) window.PlayerDowned?.noteTeamHit?.(c, creditOpts, false);
         const healthBeforeImpact = Math.max(0, Number(c.health) || 0); // Used for both actual participation and collision results.
         if (window.ResourceSystem) window.ResourceSystem.applyDamage(c, resourceDamage.health, creditOpts);
@@ -6044,6 +6051,7 @@
         // Lets a held defensive ability (Counter Shield) absorb the hit and
         // riposte instead of applying damage normally — only one hold
         // ability can be active at a time, so this is a single settable slot.
+        if (!environmentalImpact && !dmgOpts?.environmental && !dmgOpts?.noStagger && dmgOpts?.attacker) window.CompendiumDiscovery?.wildlifeCombat?.(player, dmgOpts.attacker); // A blocked attack also counts as an encounter.
         if (!environmentalImpact && window.Combat?.tryInterceptPlayerDamage?.(resourceDamage.health, fromX, fromY)) return;
         const staggerless = dmgOpts?.noStagger === true; // Damage-over-time ticks (a Swarm sitting on the player) do not interrupt or stagger.
         if (!environmentalImpact && !staggerless) {
@@ -15402,6 +15410,7 @@
         return pending;
       }
 
+      let _generationLabelHolds = 0; // In-flight builds currently showing the shared "Generating…" overlay.
       async function buildBuildingScene(mapId, ticket) {
         const ensureCurrentBuildingLoad = () => {
           if (ticket.cancelled || _buildingSceneLoadTickets.get(mapId) !== ticket) {
@@ -15415,28 +15424,41 @@
           ? await window.CavernGenerator?.loadLocaleCavernDefinition?.(mapId)
           : null; // Story caves resolve from cave_interior locales before the generic map_i_den_ fallback.
         ensureCurrentBuildingLoad(); // A live layout rebuild might have discarded this room during the locale fetch.
+        // The "Generating…" label belongs to the player's own entry (behind its transition fade). Background builds (an
+        // NPC or creature transferring into an unvisited cave or mine floor) must not flash it over ordinary play.
+        // The "Generating…" label tells the player why the game is about to stop. Mine floors and locale caverns carve
+        // synchronously on the main thread, so they freeze play even when an NPC/creature transfer or a cutscene
+        // preload started them, and always show it. Den floors carve on a Web Worker; a background den build does not
+        // freeze anything, so only the player's own entry (or a no-worker synchronous fallback) shows it.
+        const playerEntry = _currentBuildingMapId === mapId;
+        const denCarveBlocks = !window.CavernGenerator?.canCarveOffThread?.();
+        const setGenerationLabel = (shown) => {
+          const label = document.getElementById('denLoadingLabel');
+          _generationLabelHolds = Math.max(0, _generationLabelHolds + (shown ? 1 : -1)); // Overlapping builds share one overlay.
+          if (label) label.style.display = _generationLabelHolds > 0 ? 'flex' : 'none';
+        };
         if (window.TownMine?.floorFromMapId?.(mapId)) {
-          const mineLoadingLabel = document.getElementById('denLoadingLabel'); // Used to give mobile players feedback during the reused synchronous Den carve.
-          if (mineLoadingLabel) mineLoadingLabel.style.display = 'flex';
-          await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
-          mapData = await window.TownMine.synthesizeFloorMapData(mapId);
-          window.TownMine.recordFloorReached(mapData?.mineFloor);
-          loadSource = 'town-mine';
-          if (mineLoadingLabel) mineLoadingLabel.style.display = 'none';
+          setGenerationLabel(true); // Synchronous carve: shown for every caller, since every caller freezes the game.
+          try {
+            await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+            mapData = await window.TownMine.synthesizeFloorMapData(mapId);
+            window.TownMine.recordFloorReached(mapData?.mineFloor);
+            loadSource = 'town-mine';
+          } finally { setGenerationLabel(false); }
         } else if (localeCavernDefinition) {
-          const caveLoadingLabel = document.getElementById('denLoadingLabel');
-          if (caveLoadingLabel) caveLoadingLabel.style.display = 'flex';
-          await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
-          mapData = window.CavernGenerator.synthesizeLocaleCavernMapData(localeCavernDefinition);
-          loadSource = 'locale-cavern';
-          if (caveLoadingLabel) caveLoadingLabel.style.display = 'none';
+          setGenerationLabel(true); // Synchronous carve: shown for every caller.
+          try {
+            await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+            mapData = window.CavernGenerator.synthesizeLocaleCavernMapData(localeCavernDefinition);
+            loadSource = 'locale-cavern';
+          } finally { setGenerationLabel(false); }
         } else if (mapId.startsWith('map_i_den_')) {
           // Carve ordinary den floors on a pure-data Web Worker. The SDF maze
           // used to monopolize the game/render thread for ~25-40 seconds.
           // The existing scene transition stays active while the background
           // job finishes; only the lightweight gameplay/den state joins here.
-          const denLoadingLabel = document.getElementById('denLoadingLabel');
-          if (denLoadingLabel) denLoadingLabel.style.display = 'flex';
+          const showDenLabel = playerEntry || denCarveBlocks; // Worker carve in the background: nothing freezes, nothing to explain.
+          if (showDenLabel) setGenerationLabel(true);
           try {
             await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res))); // Let the label paint before generation.
             const floorData = window.CavernGenerator.generateCavernFloorAsync
@@ -15446,7 +15468,7 @@
             mapData = window.CavernGenerator.synthesizeCavernMapData(mapId, { floorData });
             loadSource = 'cavern';
           } finally {
-            if (denLoadingLabel) denLoadingLabel.style.display = 'none'; // Never strand the loading overlay on worker failure.
+            if (showDenLabel) setGenerationLabel(false); // Never strand the loading overlay on worker failure.
           }
         } else if (mapId.startsWith('map_i_barn_')) {
           // A barn's interior is generated in-memory from its own exterior
@@ -34885,6 +34907,7 @@
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;
+        window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);
       }
 
       // Dev Companion quick save/load (exact-placement save states) now lives

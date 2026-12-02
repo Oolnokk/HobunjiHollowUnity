@@ -17,6 +17,8 @@
     { id: 'livestock', label: 'Livestock' },
     { id: 'breeding', label: 'Breeding' },
     { id: 'stable', label: 'Stable' },
+    { id: 'wildlife', label: 'Wildlife' },
+    { id: 'lore', label: 'Lore' },
   ]); // Used by the Compendium's category filter bar.
 
   const debug = {
@@ -75,6 +77,21 @@
     if (definition.text) card.appendChild(element('p', 'compendium-entry-copy', definition.text));
     const notes = noteList(definition.notes);
     if (notes) card.appendChild(notes);
+    for (const [label, colors] of definition.swatches || []) {
+      if (!colors.length) continue;
+      const group = element('div', 'compendium-color-group');
+      group.appendChild(element('div','compendium-entry-kicker',label));
+      const chips = element('div','compendium-color-chips');
+      for (const color of colors) {
+        const chip = element('span','compendium-color-chip',color);
+        const sample = element('span','compendium-color-sample');
+        sample.style.backgroundColor = color;
+        chip.appendChild(sample);
+        chips.appendChild(chip);
+      }
+      group.appendChild(chips);
+      card.appendChild(group);
+    }
 
     const searchable = [
       definition.title,
@@ -121,7 +138,7 @@
         {
           title: 'Stamina', icon: '◆', iconColor: ringColors.stamina, kicker: 'Effort · Yellow-gold',
           text: 'Attacks and other strenuous actions spend Stamina. It normally refills when you have room to recover.',
-          notes: ['Winded Stamina lowers your effective Stamina maximum.', 'Several Stamina afflictions turn spending afflicted portions into other penalties.'],
+          notes: ['Some discovered Stamina afflictions reduce your effective maximum or turn spending into other penalties.'],
           keywords: ['yellow ring energy attacks dodge'],
         },
         {
@@ -143,6 +160,7 @@
   function afflictionSection() {
     const registry = window.ResourceSystem?.AFFLICTIONS || {};
     const entries = Object.entries(registry)
+      .filter(([id]) => window.CompendiumDiscovery?.hasEffect?.(id))
       .sort(([, a], [, b]) => String(a?.name || '').localeCompare(String(b?.name || '')))
       .map(([id, definition]) => {
         const resource = pretty(definition?.resource || 'status');
@@ -174,7 +192,11 @@
         };
       });
 
-    if (!entries.length) {
+    for (const [id, def] of Object.entries(window.ResourceSystem?.TIMED_DEBUFFS || {})) {
+      if (!window.CompendiumDiscovery?.hasEffect?.(id)) continue;
+      entries.push({title:def.name || pretty(id), icon:'☣', kicker:'Timed status', text:def.desc, notes: def.maxStacks > 1 ? ['Stacks up to ' + def.maxStacks + '.'] : [], keywords:[id]});
+    }
+    if (!entries.length && !window.ResourceSystem?.AFFLICTIONS) {
       entries.push({
         title: 'Affliction registry unavailable', icon: '!', kicker: 'Diagnostics',
         text: 'The Compendium could not read ResourceSystem.AFFLICTIONS yet. Close and reopen this tab after the game finishes loading.',
@@ -184,8 +206,8 @@
     return section({
       id: 'afflictions',
       icon: '☣',
-      title: 'Afflictions',
-      intro: 'Afflictions modify Health, Stamina, or Footing. Their colors and recovery behavior follow the live resource registry. Capacity-reducing segments pinch inward; others may drip, chip, or change outline based on their effect.',
+      title: 'Afflictions & Enhancements',
+      intro: 'Discovered afflictions, enhanced resources, and timed statuses. Experience them or obtain equipment or mastery options that produce them to learn more.',
       entries,
     });
   }
@@ -441,8 +463,12 @@
         {
           title: 'Wild Nests & Fertile Eggs', icon: '🪺', kicker: 'Steal a wild bloodline',
           text: 'Den-Mothers and Nestmothers guard nests that can yield undeployed eggs or babies. A nest reward carries the same family genotype used by that den or nest’s wild family, letting you bring those genes into your Farm or personal Stable.',
-          notes: ['Drenkirra nests occur on climbable shadewood branches in the Southern Cloud Forest: climb onto the branch and focus the nest itself to take its clutch.', 'Wild nest guardians make stealing from a nest dangerous; the creature item is what you later deploy through the Farm or Stable UI.', 'Important: the exact stolen genotype is currently carried in a same-session queue, not saved per item. If you save/reload before deploying that egg or baby, it falls back to a fresh genotype roll.'],
-          keywords: ['steal stealing fertile egg eggs nest den mother denmother nestmother drenkirra branch shadewood wild genotype bloodline clutch baby'],
+          notes: [
+            ...(window.CompendiumDiscovery?.snapshot?.().wildlife?.drenkirra ? ['Drenkirra nests occur on climbable shadewood branches in the Southern Cloud Forest: climb onto the branch and focus the nest itself to take its clutch.'] : []),
+            'Wild nest guardians make stealing from a nest dangerous; the creature item is what you later deploy through the Farm or Stable UI.',
+            'The exact stolen genotype, when supplied by the nest, is saved with your character in this world. Saving and reloading before deploying the egg or baby preserves that bloodline.'
+          ],
+          keywords: ['steal stealing fertile egg eggs nest den mother denmother nestmother wild genotype bloodline clutch baby'],
         },
         {
           title: 'Setting a Breeding Pair', icon: '♥', kicker: 'Two selected parents',
@@ -522,18 +548,31 @@
           keywords: ['breeding stable parent farm newborn cross'],
         },
         {
-          title: 'Stable Levels', icon: '☆', kicker: 'Not active progression yet',
-          text: 'Stable rows currently show a level value, but the Stable UI explicitly marks creature leveling as coming later. Do not expect that number to advance through normal play yet.',
-          keywords: ['level leveling xp coming soon'],
+          title: 'Stable Levels', icon: '☆', kicker: 'Companion training and tactics',
+          text: 'Animal companions train up to level 30; mounts and shoulder pets retain a level 10 cap. All gain XP while active from role-specific activities. Mounts train through exploration, travel, and completed quests. Animal companions train through enemy defeats, buried treasure, bandit camps, Den-Mothers, and stolen den eggs or babies. Shoulder pets train through enemy defeats and positive Rapport gains. Each level grants a training point. Tap an animal in the Stable to expand its perk tree; companions also have species-specific combat training and a saved Tactical Loadout. Cycle each existing move’s relative frequency and effect focus, plus combat tempo. Relentless attacks more often at higher base Stamina cost; Measured conserves base Stamina with longer recovery. Cooldowns and special attack costs still apply.',
+          keywords: ['level leveling xp training perks tactics'],
         },
       ],
     });
   }
 
+  function wildlifeSection() {
+    return section({id:'wildlife', icon:'🐾', title:'Wildlife', intro:'Species and visible coat traits learned by fighting, being attacked, butchering a corpse, or obtaining offspring.', entries:
+      (window.CompendiumDiscovery?.wildlifeEntries?.() || []).map(row => ({
+        title:row.label, icon:'🐾', kicker:'Discovered species',
+        notes:row.patterns.length ? ['Patterns: ' + row.patterns.join(', ')] : [],
+        swatches:[['Primary colors',row.primary],['Secondary colors',row.secondary]],
+        keywords:[...row.patterns,...row.primary,...row.secondary],
+      }))});
+  }
+  function loreSection() {
+    return section({id:'lore', icon:'📖', title:'Lore', intro:'Names encountered in dialogue.', entries:
+      (window.CompendiumDiscovery?.loreEntries?.() || []).map(row => ({title:row.title, text:row.description}))});
+  }
   function buildSections() {
     return [
       resourceSection(), afflictionSection(), masterySection(), loadoutSection(), skillSection(), alchemySection(),
-      farmSection(), livestockSection(), breedingSection(), stableSection(),
+      farmSection(), livestockSection(), breedingSection(), stableSection(), wildlifeSection(), loreSection(),
     ];
   }
 
@@ -559,7 +598,7 @@
 
     const empty = content.querySelector('.compendium-empty');
     if (empty) empty.remove();
-    if (!visibleEntries) content.appendChild(element('div', 'compendium-empty', 'No Compendium entries match that search.'));
+    if (!visibleEntries) content.appendChild(element('div', 'compendium-empty', needle ? 'No discovered entries match that search.' : 'Nothing discovered in this section yet.'));
 
     debug.activeCategory = activeCategory;
     debug.query = query;
@@ -592,6 +631,7 @@
       `FarmAnimals: ${window.FarmAnimals ? 'ready' : 'missing'}`,
       `CreatureGenetics: ${window.CreatureGenetics ? 'ready' : 'missing'}`,
       `FarmPanel: ${window.FarmPanel ? 'ready' : 'missing'}`,
+      `discoveries: ${JSON.stringify(window.CompendiumDiscovery?.debugSnapshot?.() || {})}`,
       `errors: ${debug.errors.length ? debug.errors.join(' | ') : 'none'}`,
     ].join('\n');
   }
@@ -665,6 +705,10 @@
       .compendium-entry-copy { margin-top: 7px; color: var(--text); font-size: 9px; line-height: 1.5; opacity: 0.94; }
       .compendium-notes { margin: 7px 0 0 17px; color: var(--muted); font-size: 8.5px; line-height: 1.45; }
       .compendium-notes li + li { margin-top: 3px; }
+      .compendium-color-group { margin-top: 8px; }
+      .compendium-color-chips { display:flex; flex-wrap:wrap; gap:5px; }
+      .compendium-color-chip { display:inline-flex; flex-direction:row-reverse; align-items:center; gap:4px; font-size:9px; }
+      .compendium-color-sample { width:13px; height:13px; border:1px solid var(--border-bright); border-radius:3px; }
       .compendium-empty { max-width: 620px; margin: 30px auto; padding: 18px; border: 1px dashed var(--border-bright); border-radius: 10px; color: var(--muted); text-align: center; font-size: 10px; }
       .compendium-diagnostics { max-width: 1180px; margin: 16px auto 0; padding: 8px 10px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); font-size: 9px; }
       .compendium-diagnostics pre { margin-top: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }

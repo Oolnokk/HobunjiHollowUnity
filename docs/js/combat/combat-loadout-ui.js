@@ -629,7 +629,7 @@
   if (window.LivestockItemGenotypePersistence?.install) { window.LivestockItemGenotypePersistence.install(); return; }
   if (document.querySelector('script[data-hobunji-livestock-genotypes]')) return;
   const script = document.createElement('script'); // Used to load the persistent creature-item lineage adapter once.
-  script.src = 'js/livestock-item-genotype-persistence.js?v=20261130skeeriPlatformBabiesAudit5';
+  script.src = 'js/livestock-item-genotype-persistence.js?v=20261201discoveryDeepAudit2';
   script.async = false;
   script.dataset.hobunjiLivestockGenotypes = 'true';
   script.onload = () => window.LivestockItemGenotypePersistence?.install?.();
@@ -644,7 +644,7 @@
   if (window.CompendiumUI?.install) { window.CompendiumUI.install(); return; }
   if (document.querySelector('script[data-hobunji-compendium]')) return;
   const script = document.createElement('script'); // Used to load the isolated player-facing Compendium module once.
-  script.src = 'js/compendium-ui.js?v=20261018ringswap1';
+  script.src = 'js/compendium-ui.js?v=20261201discoveryDeepAudit2';
   script.async = false;
   script.dataset.hobunjiCompendium = 'true';
   script.onload = () => window.CompendiumUI?.install?.();

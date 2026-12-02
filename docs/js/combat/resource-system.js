@@ -428,6 +428,7 @@
       source: options.source || previous?.source || null,
     };
     store[id] = entry;
+    window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === 'knockdown' && !previous) window.HobunjiKnockdown?.enter?.(entity, options); // First application alone throws, cancels, and enters faux-ragdoll.
     return { ...entry, remainingS: Math.max(0, (expiresAtMs - appliedAtMs) / 1000) };
   }
@@ -752,7 +753,9 @@
       entity.afflictions[id] = locked;
       return;
     }
+    const previousAmount = entity.afflictions[id] || 0; // Only a genuine increase can discover a status.
     entity.afflictions[id] = round1(clamp(amount, 0, maxAfflictionAmount(entity, def)));
+    if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === "windblownStamina" && entity.afflictions[id] <= 0) { windDirections.delete(entity); windFootingRemainders.delete(entity); } // Direct clears, cleansing and expenditure all reset the same runtime state.
   }
 
@@ -765,6 +768,7 @@
     entity._immutableAfflictions ||= {}; // Runtime lock table used by get/set/add/remove and cap enforcement.
     entity._immutableAfflictions[id] = locked;
     entity.afflictions[id] = locked;
+    if (locked > 0 && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
     return locked;
   }
 

@@ -141,6 +141,40 @@ advance(1);
 assert.equal(snapshot().visible.length, 0);
 assert.equal(body.children[0].hidden, true, 'empty HUD never covers the gameplay view');
 
+// The discovery feed must not consume an item row or require any item gains.
+hud.enqueueDiscovery('Great Fey');
+hud.enqueueDiscovery('Great Fey');
+hud.enqueueDiscovery('Burning Health');
+for (let i = 0; i < 5; i++) hud.enqueue('loot', '+1 item ' + i);
+assert.equal(snapshot().visible.length, 5);
+assert.equal(snapshot().discovery.text, 'Great Fey');
+assert.equal(snapshot().discoveriesWaiting, 1);
+assert.equal(body.children[0].children[2].children.length, 1, 'only one discovery row beneath Found');
+assert.match(body.children[0].children[2].children[0].textContent, /Compendium updated: Great Fey/);
+advance(9000);
+assert.equal(snapshot().visible.length, 0);
+assert.equal(snapshot().discovery.text, 'Burning Health');
+assert.equal(body.children[0].hidden, false, 'discovery remains visible when Found is empty');
+assert.equal(body.children[0].children[0].style.display, 'none');
+document.hidden = true;
+listeners.get('visibilitychange')();
+advance(20000);
+document.hidden = false;
+listeners.get('visibilitychange')();
+advance(8999);
+assert.equal(snapshot().discovery.text, 'Burning Health', 'background time is excluded');
+advance(1);
+assert.equal(snapshot().discovery, null);
+assert.equal(body.children[0].hidden, true);
+hud.enqueue('loot', '+1 leaf');
+hud.enqueueDiscovery('Northern Cliffs');
+hud.enqueueDiscovery('Tothal');
+hud.clearDiscoveries();
+assert.equal(snapshot().discoveriesWaiting, 0);
+assert.equal(snapshot().discovery, null);
+assert.equal(snapshot().visible.length, 1, 'clearing discoveries does not clear Found');
+hud.clear();
+
 execute('docs/js/world-popup-text.js');
 const world = window.WorldPopupText; // Real five-row world list being integrated with the readout.
 world.init({ THREE, playerRoot, camera: { matrixWorld: {}, quaternion: {} }, getActiveScene: () => scene });
@@ -264,4 +298,56 @@ assert(html.indexOf('js/reward-readout.js?') < html.indexOf('js/world-popup-text
 const css = fs.readFileSync('docs/style.css', 'utf8'); // Ensures missing HUD styling cannot silently ship.
 assert(css.includes('#rewardReadout[hidden]'));
 assert(css.includes('pointer-events: none; /* Never steals mobile movement'));
-console.log('Timed five-row loot/XP readout, FIFO overflow, background pause, world expiry, and zone release: ok');
+// Connect actual discoveries to the actual HUD, including persistence and character isolation.
+const discoveryNotices = []; // Captures character save patches and allows rehydration checks.
+const player = {}; // The local actor is the only valid recipient of experience-based effects.
+Object.assign(window, {
+  __hobunjiPlayerProfile: { characterId: 'compendium-test-a' },
+  __hobunjiGameStarted: true,
+  Combat: { deps: { player } },
+  ResourceSystem: { AFFLICTIONS: { burningHealth: { name: 'Burning Health' }, frostbittenStamina: {name:'Frostbitten Stamina'} }, TIMED_DEBUFFS: { heavy: { name: 'Heavy' } } },
+  CharacterMetaSave: { schedule: patch => discoveryNotices.push(patch) },
+  CreatureGenetics: {
+    PATTERN_DEFS: { wolf: [] },
+    genotypeTraits: () => ({ colors:[{id:'base',color:'#AABBCC'},{id:'secondary',color:'#112233'}], patterns:[{enabled:true,label:'Stripe',color:'#112233'},{enabled:false,label:'Carrier only',color:'#998877'}] }),
+  },
+  EnchantmentSystem: { DEFINITIONS: { burning: {}, frostbitten:{} } },
+});
+execute('docs/js/compendium-discovery.js');
+const discoveries = window.CompendiumDiscovery;
+discoveries.playerEffect({}, 'burningHealth');
+assert.equal(discoveries.hasEffect('burningHealth'),false,'an enemy application does not unlock player knowledge');
+discoveries.playerEffect(player,'burningHealth');
+discoveries.playerEffect(player,'burningHealth');
+assert.equal(snapshot().discovery.text,'Burning Health');
+assert.equal(snapshot().discoveriesWaiting,0,'reapplication does not announce a discovery');
+discoveries.gearChanged({ tools:{sword:true}, weaponEnchantments:{sword:{base:['frostbitten']}, enemy:{base:['burning']}} });
+assert.equal(discoveries.hasEffect('frostbittenStamina'),true,'owned enchantments teach the produced status');
+discoveries.dialogue('My tooth hurts in this hollow.');
+assert.equal(discoveries.loreEntries().length,0,'common lowercase words do not reveal proper names');
+discoveries.dialogue('Hobunji Hollow and the Great Fey.');
+assert.ok(discoveries.loreEntries().some(row=>row.title==='Hobunji Hollow'));
+assert.ok(discoveries.loreEntries().every(row=>row.description===''));
+const wolf = {creatureKey:'wolf',def:{label:'Wolf',diet:'carnivore'},genotype:{},areaId:'here',health:1,x:1,y:1,avatarRef:{group:{visible:true}}};
+discoveries.wildlifeCombat(wolf, {});
+assert.equal(discoveries.wildlifeEntries().length,0,'unrelated AI combat does not teach wildlife');
+discoveries.wildlifeCombat(wolf, player);
+assert.equal(discoveries.wildlifeEntries().length,1);
+assert.deepEqual(Array.from(discoveries.wildlifeEntries()[0].patterns),['Stripe'],'unexpressed carrier genes remain unknown');
+assert.deepEqual(Array.from(discoveries.wildlifeEntries()[0].primary),['#aabbcc']);
+assert.deepEqual(Array.from(discoveries.wildlifeEntries()[0].secondary),['#112233']);
+const before = snapshot().discoveriesWaiting;
+discoveries.wildlifeCombat(player,wolf);
+discoveries.wildlifeLoot(wolf);
+assert.equal(snapshot().discoveriesWaiting,before,'repeated interaction cannot fill the HUD queue');
+const savedDiscoveryProfile = window.__hobunjiPlayerProfile;
+assert.ok(discoveryNotices.length>0);
+window.__hobunjiPlayerProfile = {characterId:'compendium-test-b'};
+assert.equal(discoveries.hasEffect('burningHealth'),false);
+assert.equal(discoveries.wildlifeEntries().length,0);
+assert.equal(snapshot().discovery,null,'previous character notifications are cleared');
+window.__hobunjiPlayerProfile = savedDiscoveryProfile;
+assert.equal(discoveries.hasEffect('burningHealth'),true,'discovered knowledge is restored from the character save');
+assert.equal(snapshot().discovery,null,'rehydration does not replay notifications');
+hud.clear();
+console.log('Timed five-row loot/XP readout, single-row Compendium discoveries, character persistence and isolation, FIFO overflow, background pause, world expiry, and zone release: ok');

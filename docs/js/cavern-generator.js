@@ -174,7 +174,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261130h2efe512'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261201h0569f4b'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -825,6 +825,7 @@
     init,
     generateCavernFloor,
     generateCavernFloorAsync,
+    canCarveOffThread: () => !_cavernWorkerUnavailable && typeof Worker === 'function', // game.js: a background den build only freezes play without a worker.
     workerDebug: () => ({ ..._cavernWorkerDebug, pending: _asyncCavernFloors.size }), // Mobile-accessible carved-den worker diagnostics.
     entranceConnectedFloor,
     expandCavernMapData,

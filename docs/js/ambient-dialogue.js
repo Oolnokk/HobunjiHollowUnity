@@ -519,6 +519,11 @@
     return { canvas, context, texture, geometry, material, plane, fontPx, lines, lineAdvance };
   }
 
+  function drawRevealedText(event, visibleText, completeText) {
+    drawText(event, visibleText);
+    if (event.directedAtPlayer && visibleText === completeText) window.CompendiumDiscovery?.dialogue?.(completeText);
+  }
+
   function drawText(event, visibleText) {
     const { canvas, context, fontPx, text, lines, lineAdvance } = event.textPart;
     context.clearRect(0, 0, canvas.width, canvas.height);
@@ -803,13 +808,14 @@
     drawText(event, '');
     if (!event.revealSchedule.length) {
       drawText(event, message);
+      if (event.directedAtPlayer) window.CompendiumDiscovery?.dialogue?.(message);
     } else {
       let visibleText = '';
       for (const unit of event.revealSchedule) {
         event.cadenceTimers.push(setTimeout(() => {
           if (!state.active.includes(event)) return;
           visibleText += unit.text;
-          drawText(event, visibleText);
+          drawRevealedText(event, visibleText, message);
         }, unit.revealAtMs));
         for (let index = 0; index < unit.vowels.length; index++) {
           const pulseAtMs = unit.revealAtMs + (unit.pulseOffsetsMs[index] || 0);

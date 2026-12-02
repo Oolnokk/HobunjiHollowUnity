@@ -15,6 +15,11 @@
   let pausedAt = null; // Wall-clock instant used to preserve reading time while the tab is hidden.
   let root = null; // HUD container created lazily after the document body is available.
   let rows = null; // Five-row list within the HUD container.
+  let heading = null; // Hidden independently when only a Compendium discovery is showing.
+  let discoveryPanel = null; // Single discovery row mounted immediately below the Found list.
+  let discoveryRow = null; // Current announcement, removed when its independent deadline expires.
+  let activeDiscovery = null; // Current discovery and its reading deadline.
+  const discoveryQueue = []; // FIFO of discoveries waiting for the single visible slot.
   let waitingLabel = null; // Header counter showing rewards still waiting to be read.
   let listeningForVisibility = false; // Avoids installing duplicate visibility listeners.
   let awaitingBody = false; // A pre-DOM reward schedules exactly one retry on page readiness.
@@ -37,7 +42,7 @@
     root.id = ROOT_ID;
     root.hidden = true;
     root.setAttribute('aria-label', 'Recently found items and experience');
-    const heading = document.createElement('div'); // Labels the readout without counting as one of its five reward rows.
+    heading = document.createElement('div'); // Labels the readout without counting as one of its five reward rows.
     heading.className = 'reward-readout-heading';
     heading.textContent = 'Found';
     waitingLabel = document.createElement('span'); // Displays queued overflow without replacing a readable row.
@@ -49,7 +54,14 @@
     rows.setAttribute('aria-label', 'Recent rewards');
     rows.setAttribute('aria-live', 'polite');
     rows.setAttribute('aria-relevant', 'additions');
-    root.append(heading, rows);
+    discoveryPanel = document.createElement('div');
+    discoveryPanel.className = 'reward-readout-rows';
+    discoveryPanel.style.display = 'none';
+    discoveryPanel.setAttribute('role', 'log');
+    discoveryPanel.setAttribute('aria-label', 'Compendium discoveries');
+    discoveryPanel.setAttribute('aria-live', 'polite');
+    discoveryPanel.setAttribute('aria-relevant', 'additions');
+    root.append(heading, rows, discoveryPanel);
     document.body.appendChild(root);
     if (!listeningForVisibility) {
       document.addEventListener('visibilitychange', onVisibilityChange);
@@ -60,7 +72,11 @@
 
   function showWaitingCount() {
     waitingLabel.textContent = pendingCount ? pendingCount + ' waiting' : '';
-    root.hidden = visible.length === 0;
+    const hasRewards = visible.length > 0; // Used to independently collapse the Found list.
+    heading.style.display = hasRewards ? '' : 'none';
+    rows.style.display = hasRewards ? '' : 'none';
+    discoveryPanel.style.display = activeDiscovery ? '' : 'none';
+    root.hidden = !hasRewards && !activeDiscovery;
   }
 
   function showEntry(entry, now) {
@@ -76,8 +92,8 @@
   function schedule() {
     if (timer !== null) clearTimeout(timer);
     timer = null;
-    if (!visible.length || pausedAt !== null) return;
-    const nextExpiration = Math.min(...visible.map(entry => entry.expiresAt)); // Earliest individual row deadline drives the shared timer.
+    if ((!visible.length && !activeDiscovery) || pausedAt !== null) return;
+    const nextExpiration = Math.min(activeDiscovery?.expiresAt ?? Infinity, ...visible.map(entry => entry.expiresAt)); // Earliest individual row deadline drives the shared timer.
     timer = setTimeout(drain, Math.max(1, nextExpiration - Date.now()));
   }
 
@@ -100,6 +116,19 @@
       pendingCount -= entry.count;
       showEntry(entry, now);
     }
+    if (activeDiscovery && activeDiscovery.expiresAt <= now) {
+      discoveryRow?.remove();
+      discoveryRow = null;
+      activeDiscovery = null;
+    }
+    if (!activeDiscovery && discoveryQueue.length) {
+      activeDiscovery = { text: discoveryQueue.shift(), expiresAt: now + READ_MS };
+      discoveryRow = document.createElement('div');
+      discoveryRow.className = 'reward-readout-row';
+      discoveryRow.style.color = '#e5dab9';
+      discoveryRow.textContent = '📖 Compendium updated: ' + activeDiscovery.text;
+      discoveryPanel.appendChild(discoveryRow);
+    }
     showWaitingCount();
     schedule();
   }
@@ -114,6 +143,7 @@
     if (pausedAt !== null) {
       const hiddenDuration = Math.max(0, Date.now() - pausedAt); // Hidden time does not count toward the promised reading interval.
       for (const entry of visible) entry.expiresAt += hiddenDuration;
+      if (activeDiscovery) activeDiscovery.expiresAt += hiddenDuration;
       pausedAt = null;
     }
     drain();
@@ -131,6 +161,24 @@
     return true;
   }
 
+  // Call only after the discovery owner has committed a previously unknown entry/trait.
+  function enqueueDiscovery(text) {
+    const message = String(text ?? '').trim(); // User-facing entry or trait title.
+    if (!message || activeDiscovery?.text === message || discoveryQueue.includes(message)) return false;
+    discoveryQueue.push(message);
+    drain();
+    return true;
+  }
+
+  function clearDiscoveries() {
+    discoveryQueue.length = 0;
+    discoveryRow?.remove();
+    discoveryRow = null;
+    activeDiscovery = null;
+    if (root) showWaitingCount();
+    schedule();
+  }
+
   function clear() {
     if (timer !== null) clearTimeout(timer);
     timer = null;
@@ -138,6 +186,7 @@
     pendingCount = 0;
     visible.splice(0).forEach(entry => entry.element.remove());
     pausedAt = null;
+    clearDiscoveries();
     if (root) root.hidden = true;
     if (waitingLabel) waitingLabel.textContent = '';
   }
@@ -145,12 +194,14 @@
   function debugSnapshot() {
     const now = Date.now(); // Mobile debug surfaces can show remaining hold time without a console.
     return {
-      latestChange: 'Earned chest loot retains its gold halo and separate queue group in the five-row reading list.',
+      latestChange: 'Compendium discoveries have an independent single-row FIFO directly below Found.',
+      discovery: activeDiscovery ? { text: activeDiscovery.text, remainingMs: Math.max(0, activeDiscovery.expiresAt - now) } : null,
+      discoveriesWaiting: discoveryQueue.length,
       maxVisible: MAX_VISIBLE, readMs: READ_MS,
       visible: visible.map(entry => ({ kind: entry.kind, text: entry.text, count: entry.count, bonusReward: entry.bonusReward, remainingMs: Math.max(0, entry.expiresAt - now) })),
       waiting: pendingCount, waitingGroups: queued.length, paused: pausedAt !== null,
     };
   }
 
-  window.RewardReadout = Object.freeze({ enqueue, clear, debugSnapshot });
+  window.RewardReadout = Object.freeze({ enqueue, enqueueDiscovery, clearDiscoveries, clear, debugSnapshot });
 })();
