@@ -15,6 +15,8 @@
   const routedClaimCounts = new Map(); // Action -> active physical owners; legacy callbacks release only for the final owner.
   let torchArchReserved = false; // Cached reservation state invalidates the visible arch only on equip/stow transitions.
   let lastRoute = null; // Mobile-readable diagnostics for the latest resolved input and its owner.
+  const physicalPresses = new Map(); // Stable physical source -> press-time semantic action and executor, including unclaimed/default actions.
+  let lastPhysical = null; // Last device edge, exposed without retaining DOM events.
 
   function configure(options = {}) {
     if (typeof options.isInCombat === 'function') combatResolver = options.isInCombat;
@@ -137,6 +139,38 @@
     return typeof fallback === 'function' ? fallback() === true : false;
   }
 
+  // The outer input boundary owns physical edges; route() below that boundary
+  // arbitrates contextual world claims. Device adapters may supply a gesture
+  // executor, but never get to reinterpret the original action on release.
+  function routePhysical(actionId, phase, detail, executor) {
+    const source = String(detail?.source || ''); // Stable physical source across remaps, HUD changes and browser duplicate releases.
+    if (!source || !['press','release','cancel'].includes(phase)) return false;
+    const owned = physicalPresses.get(source);
+    if (phase === 'press') {
+      if (owned) return true;
+      if (!actionId || typeof executor !== 'function') return false;
+      const press = { source, actionId: String(actionId), executor }; // The same executor gets the release even when the binding changes.
+      physicalPresses.set(source, press);
+      lastPhysical = { source, actionId: press.actionId, phase };
+      try { if (executor(press.actionId, phase, detail) === false) { physicalPresses.delete(source); return false; } }
+      catch (error) { physicalPresses.delete(source); throw error; }
+      return true;
+    }
+    if (!owned) return false; // An unmatched/duplicate release must never start or commit gameplay.
+    physicalPresses.delete(source);
+    lastPhysical = { source, actionId: owned.actionId, phase };
+    owned.executor(owned.actionId, phase, detail);
+    return true;
+  }
+
+  function cancelPhysical(prefix = '') {
+    for (const source of [...physicalPresses.keys()]) {
+      if (!source.startsWith(prefix)) continue;
+      try { routePhysical(null, 'cancel', { source }); }
+      catch (error) { console.warn('[GameplayInputRouter] physical cancellation failed', source, error); }
+    }
+  }
+
   function normalize(ownerId, raw, index) {
     const actionId=String(raw?.actionId||'').trim();
     if(!actionId)return null;
@@ -239,12 +273,17 @@
       routedPresses:[...routedPresses.values()].map(press => ({ ...press })),
       attackBlocked:isAttackBlocked(),
       lastRoute,
+      physicalPresses:[...physicalPresses.values()].map(({source,actionId}) => ({source,actionId})),
+      lastPhysical,
     };
   }
 
   const router=Object.freeze({
     configure,
     route,
+    routePhysical,
+    cancelPhysical,
+    hasPhysical: source => physicalPresses.has(String(source)),
     resolve,
     beginContextPress,
     endContextPress,
@@ -270,6 +309,7 @@
   window.GameplayInputRouter=router; // Canonical shared gameplay input arbitration (device-neutral).
   window.WorldActionInputClaims=router; // Existing world-interaction providers keep their established claim API.
   window.addEventListener?.('blur', () => {
+    cancelPhysical();
     for (const press of [...routedPresses.values()]) route(press.actionId, 'cancel', { source: press.source });
     for (const id of [...pressed.keys()]) dispatch(id, 'cancel', { source: 'window-blur' });
     interruptedHolds.clear();
@@ -277,6 +317,7 @@
   });
   if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => {
     if (!document.hidden) return;
+    cancelPhysical();
     for (const press of [...routedPresses.values()]) route(press.actionId, 'cancel', { source: press.source });
     for (const id of [...pressed.keys()]) dispatch(id, 'cancel', { source: 'hidden' });
     interruptedHolds.clear();

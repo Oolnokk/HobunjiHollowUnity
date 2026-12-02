@@ -108,3 +108,9 @@ the shared arch fixes navigation in physical slot 3. Generic Interact,
 Dodge, Action 1 and walking over a threshold cannot execute navigation.
 Scripted cutscenes, fast travel, respawns and NPC movement are unchanged.
 The router snapshot exposes the owner and input for mobile diagnostics.
+
+## Physical device boundary
+
+`routePhysical(actionId, phase, {source,event}, executor)` captures the semantic action and executor at press time. It ignores repeated presses and unpaired releases, accepts release without a fresh binding lookup, and cancels held input on focus loss. Keyboard/controller/viewport mouse use the same semantic executor in game.js; the touch arch supplies its existing drag gesture executor because aiming and tap-on-release need pointer information. That executor still uses `route` for contextual claims. `snapshot().physicalPresses` and `lastPhysical` expose physical edges even for ordinary unclaimed actions. `cancelPhysical('controller:')` or a single cancel edge never commits a held attack, consumable or selector.
+
+Mounted Dodge/Jump are ordinary router claims, not a second key/pointer/controller listener. The desktop E/Q/C selection gestures retain their tap/hold semantics while the physical router owns their original binding and cancellation. Movement/look axes, modal menus and authoring-only tools retain their respective continuous-input/UI owners; those are not contextual gameplay action claims.
