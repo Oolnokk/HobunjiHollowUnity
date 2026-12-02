@@ -3377,9 +3377,12 @@
   // transaction draws each once, then applies foreground cover alpha once.
   function selectWaterOnlyFeet(scene, covers, others, feet, held = null) {
     if (!covers.length || !others.length) return;
-    const nearPlayer = createLocalReplayFilter(scene); // Keep the legacy local replay budget.
+    // The selection precedes the native world draw. On the first frame after
+    // entering a scene, or a moving flood, cover matrices can still be stale.
+    for (const cover of covers) cover.updateWorldMatrix?.(true, false);
+    const nearPlayer = createLocalReplayFilter(scene); // Keep the local physical-water replay budget.
     const scopes = new Map(); // Resolve each eligible owner's tile and elevation only once.
-    const wetCovers = new Map(); // Share nearby cover candidates between both feet and pants.
+    const wetCovers = new Map(); // Share nearby cover candidates across each holder's limbs and gear.
     let write = 0; // Compact the ordinary list in place; selected parts must not be suppressed from their own overlay.
     for (const mesh of others) {
       const data = mesh.userData;

@@ -64,7 +64,8 @@ const wetFoot = node('wet_foot', player, {hobunjiProceduralFoot:true});
 const dryFoot = node('dry_foot', player, {hobunjiProceduralFoot:true});
 const wetPants = node('wet_pants', player, {hobunjiPantsGarment:true});
 const distantFoot = node('distant_foot', tall, {hobunjiProceduralFoot:true});
-const cover = {userData:{hobunjiWaterTileFootprint:{bounds:[0,0,1,1]}}};
+let coverRefreshes = 0; // Proves pre-base selection refreshes cold/moving water geometry.
+const cover = {userData:{hobunjiWaterTileFootprint:{bounds:[0,0,1,1]}}, updateWorldMatrix(){coverRefreshes++;}};
 const selectWaterOnly = new Function('createLocalReplayFilter','hasDisabledActorXray','actorXrayEnabled','actorXrayGroup','isReplayParticipant','actorXrayScope','tintCoverNearActor','actorStandsInWater','meshOverlapsWaterVolume',
   slice('  function selectWaterOnlyFeet(', '  function splitXrayGroupsForTint(') + '\nreturn selectWaterOnlyFeet;')(
   () => mesh => mesh !== distantFoot, false, {}, () => null, () => true,
@@ -81,6 +82,7 @@ selectWaterOnly(scene,[cover],ordinaryWet,waterFeet,waterGear);
 assert.deepEqual(waterGear,[wetHand,animatedWeapon],'water-only gear selection covers hands and animated weapons');
 assert.deepEqual(waterFeet,[wetPants,wetFoot]);
 assert.deepEqual(ordinaryWet,[dryFoot]);
+assert.equal(coverRefreshes,2,'each pre-base selection refreshes the cover once, not once per part');
 assert.match(source,/classifyReplayOwners\(scene, overlayMeshes\)/, 'visible water-only feet explicitly enter the ordinary group');
 // The shipped local gate keeps whole actors together, independent of the camera.
 assert.equal(api.ringDefault, true);
