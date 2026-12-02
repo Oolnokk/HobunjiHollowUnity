@@ -1062,7 +1062,7 @@
         zone.scene.add(light);
       }
       const disposeCollision = prop.key==='crateStack' ? window.WorldCollision?.registerCollider({
-        id:'tribal-crate:'+camp.id+':'+prop.id,area:camp.zoneId,role:'solid',standable:true,
+        id:'tribal-crate:'+camp.id+':'+prop.id,area:camp.zoneId,role:'solid',standable:true,owner:mesh,
         bounds:{minX:col-.375,maxX:col+.375,minZ:row-.375,maxZ:row+.375,minY:elevationY,maxY:elevationY+.65}
       }) : null; // crateMesh uses a .75 × .65 × .75 box; no fire or tent interior is filled.
       camp.propMeshes.set(prop.id, { mesh, light, pending: false, disposeCollision });
