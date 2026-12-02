@@ -63,8 +63,8 @@
     const next = { ...settings };
     if (next.preset === 'slush') {
       const requestedOpacity = Number(next.opacity);
-      next.opacity = Number.isFinite(requestedOpacity) && requestedOpacity < 0.85 ? requestedOpacity : 0.70; // Legacy fallback mirrors the live Coldmuck preset.
-      next.height = Math.min(0.32, Math.max(0.06, Number(next.height) || 0.18)); // Slush is shallow, lumpy three-dimensional accumulation that the player visually wades through.
+      next.opacity = Number.isFinite(requestedOpacity) && requestedOpacity < 0.85 ? requestedOpacity : 0.50; // Legacy fallback mirrors the live Coldmuck preset.
+      next.height = Math.min(0.32, Math.max(0.06, Number(next.height) || 0.22 / 3)); // Slush is shallow, lumpy three-dimensional accumulation that the player visually wades through.
       next.noise = Number(next.noise) || 1.6;
       next.bulge = Math.min(0.78, Number(next.bulge) || 0.52);
       next.environmentKind = 'coldmuckSlush';
@@ -221,10 +221,10 @@
     preset.value = kind;
     enabled.checked = true;
     if (kind === 'slush') {
-      if (opacity) opacity.value = '0.70';
-      if (opacityNum) opacityNum.value = '0.70';
-      if (height) height.value = '0.18';
-      if (heightNum) heightNum.value = '0.18';
+      if (opacity) opacity.value = '0.50';
+      if (opacityNum) opacityNum.value = '0.50';
+      if (height) height.value = String(0.22 / 3);
+      if (heightNum) heightNum.value = String(0.22 / 3);
       if (target) { target.value = 'grass'; target.disabled = false; }
     } else {
       if (opacity) opacity.value = '1';
