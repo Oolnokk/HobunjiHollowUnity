@@ -123,6 +123,16 @@ assert(corrected.includes('Separate head-scale check: expectedLocal=(0.9067,0.90
 assert(!corrected.includes('player_root'), 'wrong player transform subtree must be removed, not merely followed by another dump');
 assert(corrected.includes('=== Blend check'), 'later Pixel Probe sections must survive transform-section replacement');
 
+const childProxy = node('family_baby_child1');
+Object.assign(childProxy.userData, { familyBabyId: 'child1', hobunjiFamilyBabyPhysicalCarry: true, familyBabyArtMode: 'posed-rig', familyBabyHeight: 0.3 });
+const childFoot = node('family_baby_left_foot', { isMesh: true });
+childProxy.add(childFoot);
+playerRoot.add(childProxy);
+deps.npcWalkers.push({ rec: { id: 'child1', name: 'Little One' }, _childPhase: 'toddler' });
+const carried = api.selectOwnedHit([{ object: childFoot, distance: 1 }], deps);
+assert.strictEqual(carried?.owner?.root, childProxy, 'clicking a carried limb reports the child rig instead of its carrier');
+assert(api.replaceTransformSection(oldReport, carried.owner).includes('Family rig: stage=toddler carryArt=posed-rig height=0.3000'));
+
 const noisyReport = [
   'Pixel Probe report',
   'Crop sprite: heftroot',
