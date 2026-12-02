@@ -331,10 +331,10 @@
     let target = rawYaw, snap = false;
     const dead = c.placement.lowerDeadzoneDegrees * Math.PI / 180; // Independent authored lower-half exclusion angle.
     if (perp.CREATURE_PLANE_ROT_MODE === 'snap' && perp.creatureSnapSwayTarget) {
-      const result = perp.creatureSnapSwayTarget(c.animalFacing,rawYaw,animalPerps,dead,dt,c.frame !== 'idle');
+      const result = perp.creatureSnapSwayTarget(c.animalFacing,rawYaw,animalPerps,dead,dt,!c.seatedMode && c.frame !== 'idle');
       target = result.target; snap = result.snap;
     } else if (perp.CREATURE_PLANE_ROT_MODE === 'sway' && perp.creatureDeadzoneTarget) {
-      target = perp.creatureDeadzoneTarget(c.animalFacing,rawYaw,animalPerps,dead,dt,c.frame !== 'idle');
+      target = perp.creatureDeadzoneTarget(c.animalFacing,rawYaw,animalPerps,dead,dt,!c.seatedMode && c.frame !== 'idle');
     } else if (perp.perpClamp) {
       const result = perp.perpClamp(c.animalFacing,rawYaw,animalPerps,dead); // Priority edge changes must cut across the excluded angles, matching creature cards.
       target = result.effectiveTarget; snap = result.snapTo !== null;
