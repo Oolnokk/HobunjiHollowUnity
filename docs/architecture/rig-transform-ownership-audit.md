@@ -323,3 +323,78 @@ Remaining targeted investigation: vat-worker manual matrix overrides (need a com
 Previous batch completed all CI checks. During this pass, the last completed full regression was 1536/1538 (four slow tests excluded): the two failures checked obsolete neck-clamp and greeting guard source signatures; updated those checks to require the new ownership-aware calls. Latest commit still needs full CI confirmation and actual visual/performance verification.
 
 Remaining census: native whole-body facing assignments in gameplay and the Headtaker attacker root/card/leg facing restoration; species-specific standalone deformation/geometry writers, other uncommon weapon/attachment transitions, and exact native Euler conventions under combined effects. The shared IK path already publishes many of these joints, so do not mechanically replace construction, physics, or VFX transforms. The draft is not a proof of exhaustive ownership coverage.
+
+## December 2: closing pass — Euler convention, attacker facing, census
+
+### Native Euler convention under combined effects (real bug, fixed)
+
+Gameplay writes only `rotation.y` for a facing. A named quaternion layer composes through `node.quaternion`, and
+handing the clean pose back with `Quaternion.copy()` re-derives Euler: for any heading past ±90° the node came
+back as `(±π, π − yaw, ±π)`, so every later `rotation.y` write faced the **mirrored** way. The shared absolute
+session had been fixed for this (`restoreQuaternionKeepingEuler`); the additive layer path had not.
+
+This was not theoretical. The mount vault removes its `mount-vault-tilt` layer at the start of **every** vault
+frame, lets the native renderer write `grp.rotation.y = c.groupRot`, then re-applies the tilt. Replaying that exact
+sequence against real three.js r128 and the ledger as merged, the renderer's base facing was off by up to **3.14 rad**
+for a vault starting at heading 2.4 (and 0.86 rad for a heading that merely *crossed* 90°). It was 0.000 for
+headings inside ±90°, which is why small-yaw fixtures never caught it. The NPC run lean and bed-lie layers go
+through the same ledger path; whether their particular nodes also carry a raw-written heading was not checked.
+
+The ledger now keeps the **authored Euler** (`baseEuler`) beside every clean base quaternion and hands it back
+wherever a clean pose is restored: `write()` with no layer left, conflict `reconcile()`, `clear`/`clearAll`, lease
+expiry, `restoreSolvedBase`, draw-claim deferral, absolute-session capture beneath a live layer, and handback
+after a session. Solver publication (`setSolvedEuler`, `setSolvedEulerAxes`) and `setAbsoluteBase('rotation', …)`
+start unspecified axes from the authored Euler instead of `setFromQuaternion(base)`, which would choose the wrong
+branch. While a layer is **active** the composed Euler is necessarily a derived one; a native writer that writes
+raw `rotation.y` then is still an out-of-band write (publish through `setSolvedEulerAxes` instead).
+
+`scripts/test-rig-layer-euler-handback.js` (real three, skipped when absent like the other r128 ownership tests)
+covers six headings on both sides of ±90° and the ±π seam through every path above plus the vault sequence. It fails
+on the previous ledger at its first assertion.
+
+### Headtaker attacker whole-body facing (stale-snapshot teardown, fixed)
+
+`dispose()` restored a snapshot of the attacker's group/plane/leg rotations onto whatever `avatarRef` was current.
+The renderer re-derives group yaw and both plane/leg yaws from native `groupRot`/`pngRot` every frame
+(`headtakerOwnsFacing` in `game.js`); the only persistent write is the group's 15° forward lean. Three defects,
+each reproduced against the old module before the fix:
+
+- an attacker killed mid-grapple had its death roll (Z = 90°) reset to the pre-grapple lean, standing the corpse up;
+- an avatar replaced mid-grapple received the old rig's yaw/lean/plane/leg values;
+- a body already claimed by another action was posed anyway.
+
+The group quaternion is now a scoped `createAbsoluteSession('headtaker-attacker-facing')` claim: restored (with its
+exact Euler) only while Headtaker still owns it, refused at acquisition when another owner holds it (the leap is
+cancelled with the existing `rig-ownership-conflict` path and the attack cooldown), and abandoned if the claimed
+body is reparented or replaced. Plane/leg yaws stay renderer-derived and are only written back for the same rig
+generation. Descent Y remains the explicit `isDescending` hand-off to the renderer, not a bypass.
+`scripts/test-headtaker-attacker-facing-ownership.js` runs the real Headtaker, Combat.attach and compositor through
+the ordinary grapple, a death roll, an avatar rebuild, a pre-claimed body, and reparenting.
+
+### Census (`scripts/rig-writer-census.js`)
+
+A line-based regex triage, **not an AST census** and not a proof of absence; it over-counts by design. It looks for
+the two shapes the compositor exists to prevent: cumulative writes (`+=`, `*=`, `multiply`) and snapshot/restore
+pairs. Restricted to actor-facing modules, 39 files carry a hazard signature (25 not compositor-aware, 14 aware;
+reproduce with `node scripts/rig-writer-census.js`). Triage of the unaware ones:
+
+| Files | Disposition |
+| --- | --- |
+| `combat-grehlr-stink`, `combat-grehlr-burrow`, `combat-voorg-ass-rear-kick`, `root-snare-toss`, `fishing-minigame`, `bandit-camps` flame/light, `combat-special-liches` | Independent effect meshes (particles, spinning pieces) integrating their own velocity. Not rig bones; no ownership claim needed. |
+| `combat-bandit.js` `applyAuthoredHostileRigScale` | Single call site, immediately after the avatar is built and before stats/hitboxes: a construction-time bind. Per-frame scale goes through the migrated `applyCreatureBillboardScale`. |
+| `den-nest-system.js` baby sleeper | Built once per nest record: construction. |
+| `weapon-tool-stances.js`, `held-ground-pose.js`, `npc-held-equipment-v4.js`, `hand-tool-grips.js` | Weapon/holder-frame math on per-call scratch frames or re-solved weapon planes, not accumulation on a rig bone. Stance offsets restore in `finally` (see the earlier table). |
+| `animal-subtle-elevation-bridge.js` | Lifts animal roots and restores its own snapshot, but registers as `RenderHooks.ORDER.ANIMAL_ELEVATION` (outermost; its `after()` runs last), so nested draw claims such as the sleep presentation snapshot the lifted Y and roll back before the base is restored. Correct by the hook contract; migrating it to draw claims would add per-animal per-frame work for no behavioural gain. |
+| `outdoor-livestock-welfare.js` | A hand-rolled divide/multiply pair (remove last frame's squash, run the base update, reapply) with `_outdoorAppliedScaleY` as its ledger. Internally consistent for its call order; it would break if a second scale writer ran between its two halves. The ledger has no multiplicative layer; add one before introducing another scale owner on farm animals. |
+| `character-scale-comparison.js`, `onboarding-character-creation-*` | Authoring/presentation screens, not gameplay rigs. |
+| `creature-death.js`, `procedural-hand-attachments.js`, `root-snare-*`, `family-baby-burdens.js`, `den-locale-runtime.js`, `combat-ranged-weapons.js` | Many direct writes but no cumulative or snapshot-restore signature; their writes are absolute per-frame assignments from native state. Not individually audited. |
+
+### What this pass does not establish
+
+- No live browser run of any of this. Real three.js r128 fixtures run the production ledger, Headtaker and compositor
+  code; WebGL visuals, frame-ordering between the mount update and the renderer, and performance were not exercised.
+- While a mount vault tilt is *active*, the renderer's raw `rotation.y` write still lands on the composed pose and is
+  reconciled one frame late (a few degrees of heading lag in the in-range case). Publishing the creature heading
+  through `setSolvedEulerAxes` in `updateCreatureMesh` would remove it, at a per-creature per-frame cost, so it was left alone.
+- The census is a regex triage. The remaining "not individually audited" row, any writer that does not use these
+  syntactic forms (`Object.assign`, helper indirection, `matrix.compose`), and standalone tool previews are uncovered.

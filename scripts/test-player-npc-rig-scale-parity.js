@@ -102,13 +102,30 @@ assert(/syncPreviewBodyScale\(\);\s*resetProceduralMovement/.test(editor), 'pres
   const start = source.indexOf('function applyCreatureBillboardScale(');
   let depth = 0, end = source.indexOf('{', start);
   for (let i = end; i < source.length; i++) { if (source[i] === '{') depth++; if (source[i] === '}' && --depth === 0) { end = i + 1; break; } }
-  const fn = vm.runInNewContext(`(${source.slice(start, end)})`);
+  const fnSource = `(${source.slice(start, end)})`;
+  // The function reads `window.ActorRigCompositor` when the game has one; isolated previews and this fixture have none.
+  const fn = vm.runInNewContext(fnSource, { window: {} });
   assert.equal(typeof fn, 'function', 'applyCreatureBillboardScale is reachable');
   const group = { scale: { x: 1, y: 1, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; } } };
   fn(group, { x: 0.955, y: 1.255, z: 0.955 }, 1);
   assert.deepEqual([group.scale.x, group.scale.y, group.scale.z], [0.955, 1.255, 0.955], 'hostile body scale survives the per-frame billboard update, depth tracking width');
   fn(group, { x: 1.2, y: 0.8 }, 1);
   assert.deepEqual([group.scale.x, group.scale.y, group.scale.z], [1, 0.8, 1.2], 'animals (no depth axis) are unchanged');
+
+  // With the shared compositor present the same resolved scale is published through it (growth, breathing and
+  // attack squash are native baselines) and the group is not written behind the ledger's back.
+  const published = [];
+  const compositorFn = vm.runInNewContext(fnSource, {
+    window: { ActorRigCompositor: { setSolvedVector(node, property, x, y, z) { published.push([node, property, x, y, z]); return true; } } },
+  });
+  const compositorGroup = { scale: { x: 1, y: 1, z: 1, set() { throw new Error('direct scale write bypassed the compositor'); } } };
+  assert.equal(compositorFn(compositorGroup, { x: 1.2, y: 0.8 }, 1.1), true, 'compositor path reports the publication result');
+  assert.equal(published.length, 1, 'one native scale publication per update');
+  assert.equal(published[0][0], compositorGroup);
+  assert.equal(published[0][1], 'scale');
+  assert.deepEqual(published[0].slice(2).map((v) => Math.round(v * 1e6) / 1e6), [1, 0.88, 1.2], 'depth 1, height size*squash, width on Z');
+  const rejecting = vm.runInNewContext(fnSource, { window: { ActorRigCompositor: { setSolvedVector: () => false } } });
+  assert.equal(rejecting(compositorGroup, { x: 1, y: 1 }, 1), false, 'a rejected competing claim is reported, not forced');
 }
 assert.match(bandit, /visualScaleX: avatarRef\.rigScale\?\.x \?\? 1, visualScaleY: avatarRef\.rigScale\?\.y \?\? 1, visualScaleZ: avatarRef\.rigScale\?\.x \?\? 1/, 'hostile entities carry the species body scale as their visual scale');
 assert.match(game, /const authoredPetPerchScale = c\.stableRole === 'shoulderPet'/, 'only the player shoulder pet gets a statically authored perch multiplier');

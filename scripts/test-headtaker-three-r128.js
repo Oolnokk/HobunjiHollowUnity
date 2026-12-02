@@ -18,14 +18,15 @@ class RigQuaternion {
   copy(q){Object.assign(this,{x:q.x,y:q.y,z:q.z,w:q.w});return this;}
   multiply(q){const a=this.clone();return this.copy(new RigQuaternion(a.w*q.x+a.x*q.w+a.y*q.z-a.z*q.y,a.w*q.y-a.x*q.z+a.y*q.w+a.z*q.x,a.w*q.z+a.x*q.y-a.y*q.x+a.z*q.w,a.w*q.w-a.x*q.x-a.y*q.y-a.z*q.z));}
 }
-function neckBone(x,y,z){
+function linkedRotation(x,y,z){
   const q=new RigQuaternion(), angles={x,y,z}, rotation={order:'XYZ'};
   function sync(){const {x,y,z}=angles,c1=Math.cos(x/2),c2=Math.cos(y/2),c3=Math.cos(z/2),s1=Math.sin(x/2),s2=Math.sin(y/2),s3=Math.sin(z/2);q.copy(new RigQuaternion(s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3+s1*s2*c3,c1*c2*c3-s1*s2*s3));}
   for(const k of ['x','y','z'])Object.defineProperty(rotation,k,{get:()=>angles[k],set:v=>{angles[k]=v;sync();},enumerable:true});
   rotation.set=(x,y,z)=>{Object.assign(angles,{x,y,z});sync();return rotation;};
   rotation.clone=()=>({...angles,order:rotation.order});rotation.copy=e=>rotation.set(e.x,e.y,e.z);sync();
-  return {rotation,quaternion:q,userData:{}};
+  return {rotation,quaternion:q};
 }
+function neckBone(x,y,z){return {...linkedRotation(x,y,z),userData:{}};}
 let disposalCount=0;
 class Object3D {
   constructor() {
@@ -62,6 +63,7 @@ const THREE={
 };
 const scene=new Object3D();
 const enemyGroup=new Object3D(),hostGroup=new Object3D();
+Object.assign(enemyGroup,linkedRotation(0,0,0)); // The attacker's whole-body yaw/lean is a scoped compositor claim, like a real Three.js Object3D (Euler <-> quaternion linked).
 hostGroup.userData.neckRig = {
   available:true,headCentroidPx:{x:100,y:30},
   headBoundsPx:{left:35,right:150,top:14,bottom:65},
@@ -203,7 +205,7 @@ const contains=name=>scene.children.some(object=>object.name===name);
   assert.equal(target._maskboundHeadtakerNeckControlled!==undefined,true,'host neck is locked without replacing movement state');
   assert.equal(target.avatarRef.neckJoint.front.rotation.y,0,'front neck yaw is locked while the victim body still moves');
   assert.equal(target.avatarRef.neckJoint.back.rotation.y,0,'back neck yaw is independently locked');
-  assert.equal(ctx.ActorRigCompositor.getDebug().activeAbsoluteClaims,8,'both hand sockets, both necks and the stretch scale/position use scoped compositor ownership');
+  assert.equal(ctx.ActorRigCompositor.getDebug().activeAbsoluteClaims,9,'both hand sockets, both necks, the stretch scale/position and the attacker body facing use scoped compositor ownership');
   target.avatarRef.neckJoint.front.rotation.y = 1.2; // Simulate a late game camera-look writer before skinning.
   target.avatarRef.frontPlane.onBeforeRender(); // Render-boundary lock must win without pausing the host.
   assert.equal(target.avatarRef.neckJoint.front.rotation.y,0,'rendering restores scripted neck after late gaze updates');

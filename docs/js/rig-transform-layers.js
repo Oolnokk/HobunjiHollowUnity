@@ -82,6 +82,7 @@
     if (!slot && create) {
       slot = { node, key: 'quaternion', property: 'quaternion', axis: null,
         base: node.quaternion.clone(), applied: node.quaternion.clone(),
+        baseEuler: cloneEuler(node), // The Euler the native writer authored; Quaternion.copy() alone would re-derive it.
         owners: new Map(), quaternion: true };
       slots.set('quaternion', slot);
       stats.slotsCreated++;
@@ -106,9 +107,24 @@
     return slot.quaternion ? node.quaternion.clone() : node[slot.property][slot.axis];
   }
 
-  function restoreValue(node, slot, value) {
-    if (slot.quaternion) node.quaternion.copy(value);
-    else node[slot.property][slot.axis] = value;
+  // Gameplay writes only `rotation.y` for a facing. Writing the clean base back through `quaternion.copy()` would
+  // re-derive Euler as (+/-PI, PI - yaw, +/-PI) for any heading past +/-90 degrees, and every later yaw would then
+  // face the mirrored way. The ledger therefore keeps the authored Euler beside the clean base quaternion.
+  function cloneEuler(node) {
+    const rotation = node?.rotation;
+    return rotation && typeof rotation.clone === 'function' && typeof rotation.copy === 'function' ? rotation.clone() : null;
+  }
+
+  // Per-frame paths copy into the slot's existing Euler; only the first capture allocates.
+  function storeBaseEuler(node, slot, source = node?.rotation) {
+    if (!source || typeof source.copy !== 'function') { slot.baseEuler = null; return; }
+    if (slot.baseEuler) slot.baseEuler.copy(source);
+    else slot.baseEuler = typeof source.clone === 'function' ? source.clone() : null;
+  }
+
+  function restoreSlotBase(node, slot) {
+    if (slot.quaternion) restoreQuaternionKeepingEuler(node, slot.base, slot.baseEuler);
+    else node[slot.property][slot.axis] = slot.base;
   }
 
   function noteOutsideWrite(slot) {
@@ -128,6 +144,7 @@
       // pose. That clean solved pose is the base for subsequent contributions.
       slot.base = current;
       slot.applied = slot.quaternion ? current.clone() : current;
+      if (slot.quaternion) storeBaseEuler(node, slot);
       return;
     }
     if (matches(node, slot)) return;
@@ -139,14 +156,17 @@
     stats.activeLayers -= slot.owners.size;
     slot.owners.clear();
     leased.delete(slot);
-    restoreValue(node, slot, slot.base);
+    restoreSlotBase(node, slot);
     slot.applied = slot.quaternion ? slot.base.clone() : slot.base;
   }
 
   function write(node, slot) {
     if (slot.quaternion) {
-      node.quaternion.copy(slot.base);
-      for (const layer of slot.owners.values()) node.quaternion.multiply(layer.value);
+      if (!slot.owners.size) restoreQuaternionKeepingEuler(node, slot.base, slot.baseEuler); // Clean pose: hand back the native Euler, not a re-derived one.
+      else {
+        node.quaternion.copy(slot.base);
+        for (const layer of slot.owners.values()) node.quaternion.multiply(layer.value);
+      }
       slot.applied.copy(node.quaternion);
       stats.quaternionWrites++;
     } else {
@@ -186,6 +206,7 @@
     if (!slot.owners.size) {
       slot.base = slot.quaternion ? saved.clone() : saved;
       slot.applied = slot.quaternion ? saved.clone() : saved;
+      if (slot.quaternion) storeBaseEuler(node, slot, pose.rotation || null); // Pre-draw native Euler, not the temporary visible pose's.
     } else {
       const matchesSaved = slot.quaternion ? rotationMatches(saved, slot.applied) : Math.abs(saved - slot.applied) <= EPSILON;
       if (!matchesSaved) {
@@ -276,7 +297,7 @@
 
   // An absolute solver that intentionally takes over a managed axis must use
   // this explicit handoff; no unknown mutation can change a claimed baseline.
-  function setAbsoluteBase(node, property, axis, value) {
+  function setAbsoluteBase(node, property, axis, value, authoredEuler) {
     const ownedProperty = property === 'rotation' && node?.quaternion?.isQuaternion ? 'quaternion' : property; // Euler writes and quaternion writes target the same Three.js absolute rotation claim.
     if (hasAbsolutePoseOwner(node, ownedProperty) || renderOwnsProperty(node, ownedProperty)) {
       overlayStats.solverConflicts++;
@@ -293,10 +314,11 @@
         stats.invalidInputs++;
         return false;
       }
-      baseEuler.setFromQuaternion(slot.base, node.rotation.order);
+      if (slot.baseEuler) baseEuler.copy(slot.baseEuler); // setFromQuaternion would pick the (PI, PI - yaw, PI) branch past +/-90 degrees.
+      else baseEuler.setFromQuaternion(slot.base, node.rotation.order);
       baseEuler[axis] = value;
       const nextQuaternion = slot.base.clone().setFromEuler(baseEuler); // Reconstruct neutral without stale additive layers.
-      return setAbsoluteBase(node, 'quaternion', null, nextQuaternion);
+      return setAbsoluteBase(node, 'quaternion', null, nextQuaternion, baseEuler);
     }
     if (property !== 'quaternion' && !valid(node, property, axis)) {
       stats.invalidInputs++;
@@ -313,6 +335,7 @@
     slot.owners.clear();
     leased.delete(slot);
     slot.base = slot.quaternion ? value.clone() : value;
+    if (slot.quaternion) storeBaseEuler(node, slot, authoredEuler || (value === node.quaternion ? node.rotation : null));
     write(node, slot);
     return true;
   }
@@ -406,6 +429,7 @@
         // The owning session restored a clean baseline. Apply only STILL-ACTIVE
         // effects; expired/cleared effects must never reappear after a kiss.
         slot.base = slot.quaternion ? node.quaternion.clone() : node[property][slot.axis];
+        if (slot.quaternion) storeBaseEuler(node, slot);
         write(node, slot);
       } else {
         // A newer action, rig generation, or physics writer took over: discard
@@ -417,6 +441,7 @@
         const current = captureValue(node, slot); // Native takeover now supplies the undisputed clean baseline.
         slot.base = current;
         slot.applied = slot.quaternion ? current.clone() : current;
+        if (slot.quaternion) storeBaseEuler(node, slot);
       }
     }
   }
@@ -484,7 +509,8 @@
         const entry = {
           session, node, property, parent: node.parent || null,
           base: cleanClaimBaseline(node, property), applied: current.clone(),
-          baseEuler: property === 'quaternion' && typeof node.rotation?.clone === 'function' ? node.rotation.clone() : null, // The exact Euler gameplay was writing, not one re-derived from the quaternion.
+          baseEuler: property === 'quaternion'
+            ? (slotsFor(node, false)?.get('quaternion')?.baseEuler?.clone?.() || cloneEuler(node)) : null, // The exact Euler gameplay was writing, not one re-derived from the quaternion; beneath a live named layer the node's own Euler is the composed one, so use the ledger's authored Euler.
         }; // The authored baseline and most recent action output stay separate.
         entries.push(entry);
         claims.set(property, entry);
@@ -655,7 +681,8 @@
     if (slot?.owners.size && matches(node, slot) && node.rotation.clone) {
       let scratch = nativeEulerScratch.get(node);
       if (!scratch) { scratch = node.rotation.clone(); nativeEulerScratch.set(node, scratch); }
-      if (scratch.setFromQuaternion) base = scratch.setFromQuaternion(slot.base, order || node.rotation.order);
+      if (slot.baseEuler && scratch.copy) base = scratch.copy(slot.baseEuler); // The authored Euler, not the (PI, PI - yaw, PI) branch setFromQuaternion would pick.
+      else if (scratch.setFromQuaternion) base = scratch.setFromQuaternion(slot.base, order || node.rotation.order);
     }
     return setSolvedEuler(node, x ?? base.x, y ?? base.y, z ?? base.z, order || base.order);
   }
@@ -716,6 +743,7 @@
       const slot = slots?.get('quaternion');
       if (slot) {
         slot.base.copy(solved);
+        storeBaseEuler(node, slot, solved === node.quaternion ? node.rotation : null); // Captured before any recomposition replaces the solver's Euler.
         if (!slot.owners.size && solved === node.quaternion) slot.applied.copy(solved); // No redundant quaternion-to-Euler round trip.
         else write(node, slot); // Recompose all named quaternion effects over the newly solved IK orientation.
       }
@@ -746,7 +774,7 @@
         if (!drawOnly) reconcile(node, slot); // A draw transaction never changes persistent ownership.
         return false;
       }
-      node.quaternion.copy(slot.base);
+      restoreQuaternionKeepingEuler(node, slot.base, slot.baseEuler);
       return true;
     }
     if (property !== 'position' && property !== 'scale') return false;
