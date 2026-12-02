@@ -3672,6 +3672,7 @@
         localeId: locale.id,
         name: locale.name,
         category: locale.category,
+        subtleElevation: placement.subtleElevation ? clonePlain(placement.subtleElevation) : undefined,
         alwaysVisible: !!placement.alwaysVisibleOnMap,
         seclusion: spot.seclusion || null, // Shift map exports preserve mobile-visible concealment diagnostics.
         shiftGeneratedSecret: shiftSecret, // Map discovery records reset with a Tothal Shift.
@@ -3722,7 +3723,7 @@
   function stampLocales() {
     // Den-entrance templates (category den_entrance) are never stamped; they
     // carry the cliff-fit rules placeAnimalDens reads (see js/den-cliff-placement.js).
-    const locales = (settings.locales || []).filter(locale => locale?.category !== 'den_entrance').slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const locales = (settings.locales || []).filter(locale => locale?.category !== 'den_entrance' && locale?.category !== 'life_totem').slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
     for (const locale of locales) stampLocale(locale);
     logDebug(`locales stamped: ${locales.filter(l => (map.objects || []).some(o => o.localeMeta?.localeId === l.id)).length}/${locales.length}`);
   }
@@ -8896,6 +8897,7 @@
           localeId: meta.localeId,
           name: meta.name,
           category: meta.category,
+          subtleElevation: meta.subtleElevation,
           alwaysVisible: !!meta.alwaysVisible,
           seclusion: meta.seclusion || null, // Expose scored hidden-site placement without a runtime line-of-sight pass.
           shiftGeneratedSecret: !!meta.shiftGeneratedSecret, // Existing save's prior shrine discovery no longer reveals this incarnation.
@@ -8923,7 +8925,30 @@
           })
         };
       });
+    withLifeTotemLocales(workspace, settings.zoneMapId || 'generated', (settings.locales || []).find(l => l?.category === 'life_totem'));
     return workspace;
+  }
+
+  // A life totem is still the same procedural checkpoint; its locale is the
+  // authoritative footprint/terrain metadata, not a second stamped object.
+  // The authored furniture footprint is 1x1 final world tiles (lifeTotem.json).
+  function withLifeTotemLocales(workspace, zoneId, template) {
+    const previous = (workspace.localeInstances || []).filter(l => l.category !== 'life_totem');
+    const subtleElevation = template?.placement?.subtleElevation || { height: 0.42, weatherFollowsTerrain: false, excludeSnowSlush: true };
+    for (const totem of workspace.rootTotems || []) {
+      const id = totem.id || `${totem.x}_${totem.y}`; // Stable within a zone and unique across zones.
+      previous.push({
+        localeId: `locale_life_totem_${zoneId}_${id}`, templateId: 'locale_life_totem',
+        name: template?.name || 'Life Totem', category: 'life_totem',
+        x: totem.x, y: totem.y, w: 1, h: 1,
+        footprint: { x: totem.x, y: totem.y, w: 1, h: 1 },
+        subtleElevation: clonePlain(subtleElevation),
+        alwaysVisible: false, shiftGeneratedSecret: true,
+        connectors: [], npcAnchors: [], objects: [],
+      });
+    }
+    workspace.localeInstances = previous;
+    return previous;
   }
 
   // The Tothal Shift's whole generation step: a random seed and the zone's
@@ -8938,12 +8963,13 @@
       const allowed = l?.placement?.allowedZones;
       return !Array.isArray(allowed) || allowed.length === 0 || allowed.includes(zoneMapId);
     });
-    return generateWorkspace(seedText, { ...(zone ? { ...zone } : { entrySide: 'random' }), locales: eligible });
+    return generateWorkspace(seedText, { ...(zone ? { ...zone } : { entrySide: 'random' }), zoneMapId, locales: eligible });
   }
 
   return {
     generateWorkspace,
     generateZoneWorkspace,
+    withLifeTotemLocales,
     defaultSettings,
     // Mini-wilderness callers reuse biome settings without mutating the shared
     // preset. The region-exit trade road (tradeExitSide) belongs to the real

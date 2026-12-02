@@ -146,7 +146,7 @@
   }
 
   function tileCovered(tile) {
-    if (!tile) return false; // Unpurchased portions of the expanded farm grid are sparse.
+    if (!tile || tile.localeElevation?.excludeSnowSlush) return false; // Sacred/excluded footprints stay bare, including camera and projection sampling.
     const type = String(tile.type || 'grass').toLowerCase();
     return LAND_TYPES.has(type) && !WATER_TYPES.has(type);
   }
@@ -331,17 +331,19 @@
     return Math.abs(ours[0] - theirs[0]) <= EDGE_HEIGHT_EPS && Math.abs(ours[1] - theirs[1]) <= EDGE_HEIGHT_EPS;
   }
 
-  function addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed, depthScale, lifted, cameraMasks, tileIndex) {
+  function addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed, depthScale, lifted, cameraMasks, tileIndex, localeElevation) {
     const inset = Math.min(0.49, Math.max(0.001, EDGE_WIDTH));
-    const axis = [0, inset, 1 - inset, 1];
+    const follows = localeElevation?.weatherFollowsTerrain && localeElevation.height > 0;
+    const axis = follows ? [0, inset, 0.5, 1 - inset, 1] : [0, inset, 1 - inset, 1]; // Only contour tiles pay for the extra center samples.
     const baseAt = (u, v) => {
       const [y00, y10, y01, y11] = baseCorners;
       const north = y00 * (1 - u) + y10 * u;
       const south = y01 * (1 - u) + y11 * u;
-      return north * (1 - v) + south * v;
+      const lift = follows ? (window.TerrainPreview?.sampleLocaleElevationTile(localeElevation, col+u, row+v) || 0) : 0;
+      return north * (1 - v) + south * v + lift;
     };
-    const heights = new Float32Array(16); // Camera samples always retain the original 4x4 resolution.
-    const flatInterior = !exposed.N && !exposed.E && !exposed.S && !exposed.W
+    const heights = new Float32Array(axis.length * axis.length); // Camera samples mirror the actual contour resolution.
+    const flatInterior = !follows && !exposed.N && !exposed.E && !exposed.S && !exposed.W
       && Math.abs(baseCorners[0] + baseCorners[3] - baseCorners[1] - baseCorners[2]) < 0.00001; // A planar tile with no exposed incline.
     const base = pos.length / 3;
     if (flatInterior) {
@@ -370,14 +372,14 @@
       const v = axis[j];
       for (let i = 0; i < axis.length; i++) {
         const u = axis[i];
-        const rooted = (j === 0 && exposed.N) || (i === 3 && exposed.E)
-          || (j === 3 && exposed.S) || (i === 0 && exposed.W);
+        const rooted = (j === 0 && exposed.N) || (i === axis.length - 1 && exposed.E)
+          || (j === axis.length - 1 && exposed.S) || (i === 0 && exposed.W);
         const y = baseAt(u, v) + (rooted ? 0 : depth); // Mesh and camera use the same vertex elevation.
         pos.push(col + u, y, row + v);
-        heights[j * 4 + i] = y;
+        heights[j * axis.length + i] = y;
         if (lifted) {
           lifted.push(rooted ? 0 : 1);
-          if (!rooted) mask |= 1 << (j * 4 + i);
+          if (!rooted) mask |= 1 << (j * axis.length + i);
         }
       }
     }
@@ -391,7 +393,7 @@
       idx.push(v00, v01, v11, v00, v11, v10);
     }
     detailedTiles++;
-    triangleCount += 18;
+    triangleCount += 2 * (width - 1) * (width - 1);
     return heights;
   }
 
@@ -458,7 +460,7 @@
         }
         const tileIndex = row * state.width + col - state.minCol; // Shared by camera heights and their depth mask.
         state.cameraHeights[tileIndex] = addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed,
-          state.depthScale, lifted, state.cameraMasks, tileIndex);
+          state.depthScale, lifted, state.cameraMasks, tileIndex, state.grid[row][col].localeElevation);
         builtTiles++;
       }
     }
@@ -533,7 +535,7 @@
       grid, minCol, cols, width, rows, farmBounds, depth, depthScale: depth / SURFACE_DEPTH,
       surfaceCache: new Array(width * rows),
       cameraHeights: new Array(width * rows),
-      cameraMasks: mode === 'snow' ? new Uint16Array(width * rows) : null,
+      cameraMasks: mode === 'snow' ? new Uint32Array(width * rows) : null,
       depthBuffers: [],
     }; // Retains the snow buffers and original camera samples across depth changes.
     root = new window.THREE.Group();
@@ -712,25 +714,26 @@
     if (!heights) return null;
     const u = x - col, v = z - row; // Local coordinates in the tile's four-by-four vertex grid.
     const inset = Math.min(0.49, Math.max(0.001, EDGE_WIDTH)); // Matches the geometry builder's axis spacing.
-    const i = u < inset ? 0 : u < 1 - inset ? 1 : 2; // Column of the rendered quad containing this sample.
-    const j = v < inset ? 0 : v < 1 - inset ? 1 : 2; // Row of the rendered quad containing this sample.
-    const cellX = i === 0 ? 0 : i === 1 ? inset : 1 - inset; // Quad's left edge.
-    const cellZ = j === 0 ? 0 : j === 1 ? inset : 1 - inset; // Quad's north edge.
-    const a = (u - cellX) / (i === 1 ? 1 - 2 * inset : inset); // Fraction across the rendered quad.
-    const b = (v - cellZ) / (j === 1 ? 1 - 2 * inset : inset); // Fraction down the rendered quad.
-    const base = j * 4 + i; // Top-left vertex of the quad, split along its top-left/bottom-right diagonal.
-    const lower = b >= a; // Selects the triangle containing the camera sample.
-    const side = base + (lower ? 4 : 1); // Third corner of the selected triangle.
+    const width = heights.length === 25 ? 5 : 4;
+    const axis = width === 5 ? [0, inset, 0.5, 1-inset, 1] : [0, inset, 1-inset, 1];
+    const cellAt = t => t < inset ? 0 : width === 5 && t < 0.5 ? 1 : t < 1-inset ? width-3 : width-2;
+    const i = cellAt(u), j = cellAt(v);
+    const a = (u-axis[i]) / (axis[i+1]-axis[i]);
+    const b = (v-axis[j]) / (axis[j+1]-axis[j]);
+    const base = j * width + i;
+    const lower = b >= a;
+    const side = base + (lower ? width : 1);
+    const far = base + width + 1;
     const weightBase = 1 - Math.max(a, b);
     const weightFar = Math.min(a, b);
     const weightSide = Math.abs(a - b);
-    const height = heights[base] * weightBase + heights[base + 5] * weightFar + heights[side] * weightSide;
+    const height = heights[base] * weightBase + heights[far] * weightFar + heights[side] * weightSide;
     const delta = activeDepth - state.depth;
     if (delta === 0) return height;
     const mask = state.cameraMasks[tileIndex]; // Grounded lip vertices do not rise with the snow cap.
-    if (mask === 0xffff) return height + delta;
+    if (mask === (width === 5 ? 0x1ffffff : 0xffff)) return height + delta;
     const extraHeight = delta * (((mask >> base) & 1) * weightBase
-      + ((mask >> (base + 5)) & 1) * weightFar + ((mask >> side) & 1) * weightSide);
+      + ((mask >> far) & 1) * weightFar + ((mask >> side) & 1) * weightSide);
     return height + extraHeight;
   }
 
@@ -773,7 +776,7 @@
       groundProjectionLift: activeDepth || depthForMode(mode),
       shiftSnowFraction: window.TothalBlizzard?.snowCoverageFor?.(currentArea()) || 0,
       cameraCollision: hasCameraSurface(),
-      latestChange: 'Coldmuck slush opacity increased to 70%; snow and camera collision unchanged.',
+      latestChange: 'Locale snow/slush exclusion and optional contour-following share the terrain footprint and camera samples.',
       edgeWidth: EDGE_WIDTH,
       opacity: MODE_PRESETS[mode]?.opacity ?? null,
       builtTiles,
