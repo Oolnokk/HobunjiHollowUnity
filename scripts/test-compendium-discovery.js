@@ -96,7 +96,7 @@ assert.deepEqual(state().wildlife['gar-wolf'],seen);
 w.__hobunjiPlayerProfile={characterId:'c',compendiumDiscoveries:{lore:['Naoungine','Tothal','Hronal','Kanthic','Ohthic','Kanth']}};
 api.seedOwned({}, {}, {});
 assert.deepEqual(state().lore,["Nao'ung",'Tothus','Hronus','Kanth','Ohth']);
-assert.deepEqual(w.__hobunjiPlayerProfile.compendiumDiscoveries.lore,state().lore);
+assert.deepEqual(Array.from(w.__hobunjiPlayerProfile.compendiumDiscoveries.lore),state().lore);
 w.__hobunjiPlayerProfile={characterId:'d'};
 api.dialogue("Nao'ungine, Tothal, Hronal, Kanthic and Ohthic.");
 assert.deepEqual(state().lore,["Nao'ung",'Tothus','Hronus','Kanth','Ohth']);
