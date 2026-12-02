@@ -64,6 +64,10 @@
   function flight(actor,state,to,phase,speed=6.5){
     const at=tilePos(actor); // Grounded wild birds recover from their actual landing tile, not the distant nest height.
     const from={...at,y:Number.isFinite(actor.branchSurfaceY)&&actor.onBranch?actor.branchSurfaceY:state.phase==='recover'?groundAt(at.x,at.z):state.home.y};
+    const radius=Math.max(.18,(actor.visualModelWidth||actor.def?.modelWidth||.65)*.29); // Shared wild and companion flight body.
+    const vertical=Math.max(.25,radius*.8);
+    const area=state.area||actor.areaId||activeArea();
+    if(window.WorldCollision && area && !window.WorldCollision.flightClear(area,from.x,from.y+vertical,from.z,to.x,to.y+vertical,to.z,radius,vertical))return false;
     const leg=window.FlyingAnimalFlight?.start(actor,state.id+':flight:'+state.serial++,
       {x:from.x*unit(),y:from.z*unit(),worldY:from.y},
       {x:to.x*unit(),y:to.z*unit(),worldY:to.y},
@@ -513,12 +517,7 @@
   function companionFlight(actor,state,to,phase,speed){
     const from=tilePos(actor);
     const fromY=Number.isFinite(actor.branchSurfaceY)&&actor.onBranch?actor.branchSurfaceY:state.home.y; // Actual support, including zero elevation.
-    const radius=Math.max(.18,(actor.visualModelWidth||actor.def?.modelWidth||.65)*.29); // Match the bird's physical width; flight endpoints represent feet.
-    const vertical=Math.max(.25,radius*.8);
-    const clear=window.WorldCollision
-      ? window.WorldCollision.flightClear(state.area,from.x,fromY+vertical,from.z,to.x,to.y+vertical,to.z,radius,vertical)
-      : state.area!=='map_i_dev_random_ruin'||window.DevRandomRuin?.flightClear?.(from.x,fromY,from.z,to.x,to.y,to.z)!==false;
-    if(!clear){state.phase='failed';return false;}
+    if(!window.WorldCollision&&state.area==='map_i_dev_random_ruin'&&window.DevRandomRuin?.flightClear?.(from.x,fromY,from.z,to.x,to.y,to.z)===false){state.phase='failed';return false;}
     if(!flight(actor,state,to,phase,speed)){state.phase='failed';return false;}
     companionPose(actor); // Publish the canonical flight pose through the existing companion compatibility fields.
     return true;
