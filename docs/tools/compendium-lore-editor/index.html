@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Compendium Lore Editor — Hobunji Hollow</title>
 <script src="../../js/tap-reliability.js?v=20261010a"></script>
-<script src="lore-editor-core.js?v=20261202loreEditor1"></script>
+<script src="lore-editor-core.js?v=20261202loreAudit1"></script>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--bg:#07101a;--panel:#111b28;--border:#354357;--text:#edf5ff;--muted:#9fb4cf;--accent:#6aa7ff}
@@ -43,6 +43,11 @@ small{color:var(--muted)}
 </div>
 <p>To publish, replace <code>docs/js/compendium-lore-data.js</code> with the exported file and commit it with the updated cache-bust token in <code>docs/index.html</code>. Browser drafts do not change the shipped game.</p>
 <p id="status" role="status" aria-live="polite">Loading authored lore catalog…</p>
+<details id="older-drafts" hidden>
+<summary>Older browser drafts available</summary>
+<p>Recover compatible edits without replacing newer prose, or download the original draft as a backup. Conflicts are left untouched.</p>
+<div class="toolbar"><select id="older-draft" aria-label="Older draft revision"></select><button id="recover">Recover compatible edits</button><button id="backup">Download older draft</button></div>
+</details>
 <div class="layout">
 <section class="panel">
 <label for="search">Search titles, aliases or descriptions</label>
@@ -68,15 +73,17 @@ small{color:var(--muted)}
   const $ = id => document.getElementById(id); // Editor controls.
   const core = window.CompendiumLoreEditorCore; // Data-only parser and exporter.
   const sourceUrl = '../../js/compendium-lore-data.js'; // The exact authored game catalog, fetched fresh.
-  let base = [], rows = [], active = null, draftKey = '', storageFailed = false; // Baseline, working copy, selected save key, versioned draft storage.
+  let base = [], rows = [], active = null, draftKey = '', baseline = '', storageFailed = false; // Baseline, working copy, selected save key, versioned draft storage.
   const status = text => { $('status').textContent = text; }; // Visible diagnostics for mobile.
+  const draftPrefix = 'hobunji_lore_editor_draft_v1_'; // Existing browser draft namespace, shared across catalog revisions.
+  const searchKey = value => value.normalize('NFC').replace(/[’‘]/g,"'").toLocaleLowerCase(); // Match either apostrophe spelling in search.
   const selected = () => rows.find(row => row.title === active);
   const changedCount = () => rows.filter((row,i) => row.description !== base[i].description).length;
   function saveDraft() {
     const edited = rows.filter((row,i) => row.description !== base[i].description)
       .map(row => [row.title,row.description]); // Only changed prose is stored.
     try {
-      if (edited.length) localStorage.setItem(draftKey, JSON.stringify({baseline:core.serialize(base),edited}));
+      if (edited.length) localStorage.setItem(draftKey, JSON.stringify({baseline,edited,savedAt:Date.now()}));
       else localStorage.removeItem(draftKey);
       storageFailed = false;
       status(edited.length + ' unsent edit(s). Draft saved in this browser; download to publish.');
@@ -105,10 +112,10 @@ small{color:var(--muted)}
     $('count').textContent = visible + ' shown · ' + rows.filter(row => row.description.trim()).length + '/' + rows.length + ' written · ' + changedCount() + ' edited';
   }
   function renderList(keepActive = false) {
-    const query = $('search').value.toLocaleLowerCase().trim(); // Filter text, titles and aliases.
+    const query = searchKey($('search').value).trim(); // Filter text, titles and aliases.
     const visible = rows.filter(row => (keepActive && row.title === active) ||
       ((!$('blank').checked || !row.description.trim()) &&
-      [row.title,...row.aliases,row.description].some(value => value.toLocaleLowerCase().includes(query))));
+      [row.title,...row.aliases,row.description].some(value => searchKey(value).includes(query))));
     visible.sort((a,b) => a.title.localeCompare(b.title));
     if (!visible.some(row => row.title === active)) active = visible[0]?.title || null;
     const list = $('entries'); // Selection stays stable while typing.
@@ -142,16 +149,19 @@ small{color:var(--muted)}
     renderList();
     saveDraft();
   });
-  $('export').addEventListener('click', () => {
-    try {
-      const url = URL.createObjectURL(new Blob([core.serialize(rows)],{type:'text/javascript;charset=utf-8'})); // Download only the dedicated catalog.
+  function downloadRows(catalog,filename) {
+      const url = URL.createObjectURL(new Blob([core.serialize(catalog)],{type:'text/javascript;charset=utf-8'})); // Download only the dedicated catalog.
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'compendium-lore-data.js';
+      link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  $('export').addEventListener('click', () => {
+    try {
+      downloadRows(rows,'compendium-lore-data.js');
       status('Download requested: compendium-lore-data.js. Your local draft is retained.');
     } catch(error) { status('Export failed: ' + error.message); }
   });
@@ -171,24 +181,63 @@ small{color:var(--muted)}
   addEventListener('beforeunload', event => {
     if (storageFailed && changedCount()) { event.preventDefault(); event.returnValue = ''; }
   });
+  function readOlderDraft() {
+    return JSON.parse(localStorage.getItem($('older-draft').value) || 'null'); // Read the selected backup, never evaluate it.
+  }
+  function listOlderDrafts() {
+    const options = []; // Only compatible-format older backups from this browser origin.
+    for (let i=0;i<localStorage.length;i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(draftPrefix) || key === draftKey) continue;
+      try {
+        const draft = JSON.parse(localStorage.getItem(key) || 'null');
+        core.readDraft(draft);
+        const option = document.createElement('option');
+        option.value = key;
+        const date = Number.isFinite(draft.savedAt) ? new Date(draft.savedAt).toLocaleString() : key.slice(draftPrefix.length);
+        option.textContent = date + ' · ' + draft.edited.length + ' edits';
+        options.push(option);
+      } catch (_) { /* Retain unreadable backups without exposing them as recoverable. */ }
+    }
+    $('older-draft').replaceChildren(...options);
+    $('older-drafts').hidden = options.length === 0;
+    return options.length;
+  }
+  $('recover').addEventListener('click', () => {
+    try {
+      const result = core.recoverDraft(base,rows,readOlderDraft());
+      rows = result.rows;
+      renderList();
+      saveDraft();
+      status($('status').textContent + ' Recovered ' + result.recovered + ' entries.' +
+        (result.conflicts.length ? ' Conflicts retained in older backup: ' + result.conflicts.join(', ') : ''));
+    } catch(error) { status('Recovery failed: ' + error.message); }
+  });
+  $('backup').addEventListener('click', () => {
+    try {
+      downloadRows(core.readDraft(readOlderDraft()).rows,'compendium-lore-data-older-draft.js');
+      status('Older draft download requested. Current edits are unchanged.');
+    } catch(error) { status('Backup export failed: ' + error.message); }
+  });
   async function init() {
     try {
       const response = await fetch(sourceUrl,{cache:'no-store'});
       if (!response.ok) throw Error('Catalog HTTP ' + response.status);
       base = core.parse(await response.text());
       rows = base.map(row => ({...row}));
-      const baseline = core.serialize(base); // Separate drafts by catalog revision; retain drafts from older versions.
+      baseline = core.serialize(base); // Separate drafts by catalog revision; retain drafts from older versions.
       let hash = 2166136261;
       for (let i=0;i<baseline.length;i++) hash = Math.imul(hash ^ baseline.charCodeAt(i),16777619);
-      draftKey = 'hobunji_lore_editor_draft_v1_' + (hash>>>0).toString(16);
+      draftKey = draftPrefix + (hash>>>0).toString(16);
       let message = 'Loaded ' + rows.length + ' authored entries.';
       try {
         const draft = JSON.parse(localStorage.getItem(draftKey) || 'null');
-        if (draft && draft.baseline === baseline && Array.isArray(draft.edited)) {
-          const edits = new Map(draft.edited.filter(pair=>Array.isArray(pair)&&typeof pair[0]==='string'&&typeof pair[1]==='string'));
-          for (const row of rows) if (edits.has(row.title)) row.description = edits.get(row.title);
+        if (draft && draft.baseline === baseline) {
+          rows = core.importDescriptions(base,core.readDraft(draft).rows);
           message += ' Restored ' + changedCount() + ' draft edit(s).';
         }
+        const older = listOlderDrafts(); // Do not make previous-revision drafts silently inaccessible.
+        if (older) message += ' ' + older + ' older draft(s) available for recovery.';
       } catch(error) { storageFailed = true; message += ' Could not restore browser drafts: ' + error.message; }
       for (const id of ['search','blank','entries','import','export']) $(id).disabled = false;
       renderList();
