@@ -939,7 +939,14 @@
     return filtered.length ? filtered : allWeaponShapes;
   }
   // The rank/tier weapon material roll, shared by the weapon itself and by rank metal armor (which must match it before the portrait is baked).
+  // Weapon metal only specializes (power comes from danger tier), so bandits draw
+  // from the shared MetalRarity curve: higher danger = rarer alloys more often.
+  // Legacy mine enemies keep their historic tier-gated roll.
   function rollBanditWeaponMetalKey(cfg, rank, tier) {
+    if (!cfg?._preserveMineEnemyTiers && window.MetalRarity?.pick) {
+      const maxTier = window.EnemyTierProgression?.MAX_TIER || 7;
+      return window.MetalRarity.pick(deps.rnd, deps.VERDIGRIS_METAL_KEYS, { progress: Math.max(0, Number(tier) || 0) / maxTier, bonus: rank === 'captain' });
+    }
     const [minT, maxT] = cfg?.weaponMetalTierRangeByRank?.[rank] || [1, 2];
     const bonusT = cfg?._preserveMineEnemyTiers ? tier : (window.EnemyTierProgression?.progressionStep(tier) ?? Math.floor(Math.max(0, tier) / 2)); // One metal ceiling increase per TWO danger tiers, preserving the former upper bound.
     const maxMetalTier = Math.max(...deps.VERDIGRIS_METAL_KEYS.map(k => deps.METAL_DEFS[k].tier));

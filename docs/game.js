@@ -2160,10 +2160,10 @@
       function toolPlating(itemKey) {
         return gearInventory?.toolPlating?.[itemKey] || null;
       }
-      function setToolPlating(itemKey, mode, metalKey) {
+      function setToolPlating(itemKey, mode, metalKey, extra) {
         if (!gearInventory) return;
         if (!gearInventory.toolPlating) gearInventory.toolPlating = {};
-        gearInventory.toolPlating[itemKey] = { mode, metalKey };
+        gearInventory.toolPlating[itemKey] = { mode, metalKey, ...(extra?.unlocked ? { unlocked: true } : {}) }; // unlocked: a mote-unlocked finish (no bars to refund on clear).
         saveGearInventory();
       }
       function clearToolPlating(itemKey) {

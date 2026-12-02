@@ -43,6 +43,34 @@
     return Math.max(1, Math.min(10, Math.floor((Math.max(1, floor) - 1) / 10) + 1));
   }
 
+  // Every ingredient any structural alloy needs; a rare roll on any floor can
+  // surface one, so no structural metal is ever impossible to make.
+  const STRUCTURAL_INGREDIENT_ORE_KEYS = Object.freeze(['copper', 'tinCopper', 'mushistonite', 'tin', 'arsenic', 'lead']);
+  function structuralOreKey(rng, tierOreKeys, config) {
+    const chance = Number(config?.rareIngredientOreChance ?? 0.08);
+    if (rng() < chance) return STRUCTURAL_INGREDIENT_ORE_KEYS[Math.floor(rng() * STRUCTURAL_INGREDIENT_ORE_KEYS.length)];
+    return tierOreKeys[Math.floor(rng() * tierOreKeys.length)];
+  }
+  function reforgeOreKeyForTier(tier) {
+    const material = window.MetalReinforcement?.REFORGE_MATERIALS?.find(m => m.mineTier === tier);
+    return material?.obtainable ? material.key : null; // Adamaercium stays sealed.
+  }
+  function reforgeOreSlots(rng, rockCount, oreKey, config) {
+    const slots = new Set();
+    if (!oreKey || rockCount < 1) return slots;
+    const [min, max] = Array.isArray(config?.reforgeOreRocksPerFloor) ? config.reforgeOreRocksPerFloor : [1, 2];
+    const want = Math.min(rockCount, Math.max(0, Math.floor(min + rng() * (max - min + 1))));
+    const candidates = [];
+    for (let i = 0; i < rockCount; i++) if (i % 3 !== 0) candidates.push(i); // Never displace an ordinary ore node.
+    while (slots.size < Math.min(want, candidates.length)) slots.add(candidates[Math.floor(rng() * candidates.length)]);
+    return slots;
+  }
+  // Deepest tier the player may enter. Until the keystone gates exist this is the
+  // band of the deepest floor reached; ruin ore rewards and metal rarity read it.
+  function unlockedMineTier() {
+    return tierForFloor(Math.max(1, progression.deepestFloor));
+  }
+
   function seededRng(seedText) {
     if (window.WildernessMapGenerator?.makeRng) return window.WildernessMapGenerator.makeRng(seedText);
     let state = 2166136261; // Used as the deterministic fallback seed when the wilderness generator has not loaded yet.
@@ -112,8 +140,11 @@
     const ordinaryRockCount = Math.min(safePlacementFloor.length, Math.max(8, Math.min(24, Math.round(generated.floor.length / 7)))); // Used to make searching for a weak patch a real mining process without sealing the cave.
     const ordinaryTiles = pickSeparatedTiles(rng, safePlacementFloor, excluded, ordinaryRockCount);
     const tierOreKeys = config.oreTierOreKeys?.[tier - 1] || ['copper']; // Used to provide elemental ores rather than impossible alloy-bearing rocks.
+    const reforgeOreKey = reforgeOreKeyForTier(tier); // This band's upgrade ore (null where none is obtainable yet).
+    const reforgeSlots = reforgeOreSlots(rng, ordinaryTiles.length, reforgeOreKey, config); // Stone-node indices that become upgrade-ore deposits.
     const oreRocks = ordinaryTiles.map(([col, row], index) => {
-      const oreKey = index % 3 === 0 ? tierOreKeys[Math.floor(rng() * tierOreKeys.length)] : null; // Used by drops and the masked rock-texture recolor; null denotes an ordinary Stone node.
+      const oreKey = reforgeSlots.has(index) ? reforgeOreKey
+        : index % 3 === 0 ? structuralOreKey(rng, tierOreKeys, config) : null; // Used by drops and the masked rock-texture recolor; null denotes an ordinary Stone node.
       return { col, row, oreKind: oreKey || 'stone', oreKey, mineFloor: floorNumber };
     });
     const enemyKinds = enemyPlan(floorNumber, rng); // Used to apply the requested quiet opening followed by increasingly large ghoul groups.
@@ -152,7 +183,7 @@
       wallStyle: 'mine',
       mineFloor: floorNumber,
       mineTier: tier,
-      mineOreKeys: [...tierOreKeys],
+      mineOreKeys: [...tierOreKeys, ...(reforgeOreKey ? [reforgeOreKey] : [])],
       oreRocks,
       mineEnemySpawns,
       minePlacementSafeTileCount: safePlacementFloor.length,
@@ -419,6 +450,8 @@
     };
   }
 
+  // Armor and Harlyao minion gear still use this ceiling (their balance depends on
+  // metal tier). Structural WEAPON metal sources use MetalRarity instead.
   function filterMetalKeysForTownValue(metalKeys, townValue) {
     const maximumTier = maximumMetalTierForTownValue(townValue); // Used to keep chest and Gullet metals aligned with the first ten Town Value levels.
     return (metalKeys || []).filter((metalKey, index) => index < maximumTier);
@@ -446,6 +479,9 @@
     floorFromMapId,
     mapIdForFloor,
     tierForFloor,
+    unlockedMineTier,
+    reforgeOreKeyForTier,
+    STRUCTURAL_INGREDIENT_ORE_KEYS,
     synthesizeFloorMapData,
     decorateTownMap,
     maximumMetalTierForTownValue,

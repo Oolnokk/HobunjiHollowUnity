@@ -67,7 +67,7 @@
     PRICE_MARKUP: 2.2, // Over an item's ordinary sale value.
     BOWL_KASA_CHANCE: 0.25, // One imported Kenkari bowl-kasa on roughly a quarter of caravans.
     BOWL_KASA_BASE_PRICE: 55, // Matches the registered Kenkari Bowl-Kasa shop price.
-    HIGH_BAR_COUNT_WEIGHTS: Object.freeze([0.7, 0.25, 0.05]), // 0 / 1 / 2 bars above the Town Value metal ceiling.
+    HIGH_BAR_COUNT_WEIGHTS: Object.freeze([0.7, 0.25, 0.05]), // 0 / 1 / 2 rarity-biased imported bars.
     HIGH_BAR_PRICE_PER_TIER: 70,
     HIGH_BAR_PRICE_BASE: 40,
     TRINKET_CHANCE: 0.06,
@@ -628,24 +628,25 @@
       if (deps?.ITEM_DEFS?.[key]) stock.push(itemEntry(key,intRoll(rng,1,3),Math.max(35,itemPrice(key,5)),{note:'Rare imported spice',rare:true}));
     }
     const metals = deps?.VERDIGRIS_METAL_KEYS || [];
-    const ceiling = num(window.TownMine?.maximumMetalTierForTownValue?.(value), value + 1);
+    // Structural metals are sidegrades: any can be stocked, weighted by the shared
+    // MetalRarity curve. Extra rarity-biased bars are the caravan's imports.
+    const rarityPick = bonus => window.MetalRarity?.pick(rng, metals, { bonus, townValue: value }) ?? metals[intRoll(rng, 1, metals.length) - 1];
     if (metals.length && rng() < 0.5) {
-      const tier = intRoll(rng, 1, Math.min(ceiling, metals.length));
-      const key = deps.metalBarItemKey?.(metals[tier - 1]);
+      const key = deps.metalBarItemKey?.(rarityPick(false));
       if (key && deps.ITEM_DEFS?.[key]) stock.push(itemEntry(key, intRoll(rng, 2, 4), itemPrice(key)));
     }
-    // Bars above the Town Value metal ceiling: usually none, sometimes one, rarely two.
+    // Imported bars: usually none, sometimes one, rarely two, priced by rarity.
     const roll = rng();
     const weights = TUNING.HIGH_BAR_COUNT_WEIGHTS;
     const highCount = roll < weights[0] ? 0 : roll < weights[0] + weights[1] ? 1 : 2;
-    for (let i = 0; i < highCount; i++) {
-      const tier = ceiling + 1 + (rng() < 0.3 ? 1 : 0);
-      const metalKey = metals[tier - 1];
+    for (let i = 0; i < highCount && metals.length; i++) {
+      const metalKey = rarityPick(true);
       const key = metalKey && deps.metalBarItemKey?.(metalKey);
       if (!key || !deps.ITEM_DEFS?.[key]) continue;
       const existing = stock.find(entry => entry.key === key);
       if (existing) { existing.qty += 1; continue; }
-      stock.push(itemEntry(key, 1, TUNING.HIGH_BAR_PRICE_BASE + TUNING.HIGH_BAR_PRICE_PER_TIER * tier, { note: 'Not yet found in the Hollow', rare: true }));
+      const rarityIndex = metals.indexOf(metalKey) + 1;
+      stock.push(itemEntry(key, 1, TUNING.HIGH_BAR_PRICE_BASE + TUNING.HIGH_BAR_PRICE_PER_TIER * rarityIndex, { note: 'Imported by caravan', rare: true }));
     }
     const trinketChance = Math.min(TUNING.TRINKET_CHANCE_MAX, TUNING.TRINKET_CHANCE + value * TUNING.TRINKET_CHANCE_PER_TOWN_VALUE);
     const trinkets = Object.values(window.TrinketSystem?.DEFINITIONS || {}).filter(def => def.source === 'harlyaoRuin');

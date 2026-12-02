@@ -33,6 +33,11 @@
   const CRAFT_LABOR_GOLD  = 15; // gold labor fee, same for crafting new or reinforcing
   const PLATE_BAR_COST    = 1;  // bars of the plating metal (cosmetic or resistant)
   const PLATE_LABOR_GOLD  = 8;
+  // Permanent cosmetic finish unlock price, in Motes of Prowess (1 per ordinary kill).
+  // Fixed at the expected ordinary bandit camp roster from bandit-gang-config.json:
+  // 4.5 grunts + 1.5 lieutenants + 1 captain + 0.75 flaskers ≈ 7.75 → 8. Bounties and
+  // reinforcement waves are deliberately excluded. scripts/test-metal-rarity-cosmetics.js recomputes it.
+  const COSMETIC_FINISH_MOTE_COST = 8;
   const HOURLY_REFRESH_POLL_MS = 250; // Cheap clock-edge watcher; actual texture work happens only when the represented hour changes.
 
   function verdigrisDebugEnabled() {
@@ -147,6 +152,38 @@
 
   // choice: 'clear' | 'resistant' | 'cosmetic:<metalKey>' — see the
   // <select> built in renderMetalCraftShopPage.
+  // ── Permanent cosmetic finishes ─────────────────────────────────────────
+  // Any metal's clean color (verdigris alloys included) can be unlocked once for
+  // Motes of Prowess, then applied to any owned weapon for labor only. Finishes
+  // already applied before unlocks existed count as unlocked (grandfathered).
+  function cosmeticFinishUnlocks() {
+    const gear = deps.getGearInventory();
+    const set = new Set(Array.isArray(gear?.cosmeticFinishUnlocks) ? gear.cosmeticFinishUnlocks : []);
+    for (const plating of Object.values(gear?.toolPlating || {})) {
+      if (plating?.mode === 'cosmetic' && deps.METAL_DEFS[plating.metalKey]) set.add(plating.metalKey);
+    }
+    return set;
+  }
+  function cosmeticFinishUnlocked(metalKey) { return cosmeticFinishUnlocks().has(metalKey); }
+  function unlockCosmeticFinish(metalKey) {
+    const metal = deps.METAL_DEFS[metalKey];
+    if (!metal) return { ok: false };
+    if (cosmeticFinishUnlocked(metalKey)) { deps.showToast(`${metal.label} finish is already unlocked.`, false); return { ok: false, reason: 'owned' }; }
+    const motes = Math.max(0, Number(deps.getGearInventory()?.motesOfProwess) || 0);
+    if (motes < COSMETIC_FINISH_MOTE_COST) { deps.showToast(`Need ${COSMETIC_FINISH_MOTE_COST} Motes of Prowess to unlock the ${metal.label} finish.`, false); return { ok: false, reason: 'motes' }; }
+    const mutate = () => {
+      const gear = deps.getGearInventory();
+      gear.motesOfProwess = Math.max(0, Number(gear.motesOfProwess) || 0) - COSMETIC_FINISH_MOTE_COST;
+      gear.cosmeticFinishUnlocks = [...new Set([...(Array.isArray(gear.cosmeticFinishUnlocks) ? gear.cosmeticFinishUnlocks : []), metalKey])];
+      return { ok: true };
+    };
+    const result = window.GearMemberTransaction?.run ? window.GearMemberTransaction.run({ mutate }) : (mutate(), deps.saveGearInventory(), { ok: true });
+    if (!result?.ok) { deps.showToast('The unlock could not be saved; no motes were spent.', false); return result || { ok: false }; }
+    deps.showToast(`Unlocked the ${metal.label} finish for every weapon!`, true);
+    renderMetalCraftShopPage();
+    return result;
+  }
+
   function applyMetalToolPlating(itemKey, choice) {
     const def = deps.TOOL_ITEM_DEFS[itemKey];
     const gearInventory = deps.getGearInventory();
@@ -155,11 +192,24 @@
       const plating = deps.toolPlating(itemKey);
       if (!plating) { deps.showToast('No plating to clear.', false); return; }
       const refundMetal = plating.mode === 'cosmetic' ? plating.metalKey : def.metalKey;
-      deps.inventory[deps.metalBarItemKey(refundMetal)] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[deps.metalBarItemKey(refundMetal)] || 0) + PLATE_BAR_COST);
+      const paidBars = !(plating.mode === 'cosmetic' && plating.unlocked); // Unlocked finishes never consumed bars; legacy bar-paid plating still refunds.
+      if (paidBars) deps.inventory[deps.metalBarItemKey(refundMetal)] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[deps.metalBarItemKey(refundMetal)] || 0) + PLATE_BAR_COST);
       deps.clearToolPlating(itemKey);
-      deps.showToast('Cleared plating/pattern — back to live verdigris, materials returned.', true);
-    } else if (choice === 'resistant' || choice.startsWith('cosmetic:')) {
-      const metalKey = choice === 'resistant' ? def.metalKey : choice.slice('cosmetic:'.length);
+      deps.showToast(paidBars ? 'Cleared plating/pattern — back to live verdigris, materials returned.' : 'Cleared the finish — back to live verdigris. The finish stays unlocked.', true);
+    } else if (choice.startsWith('unlock:')) {
+      unlockCosmeticFinish(choice.slice('unlock:'.length));
+      return; // Unlocking renders the shop itself; applying is a separate, cheap step.
+    } else if (choice.startsWith('cosmetic:')) {
+      const metalKey = choice.slice('cosmetic:'.length);
+      const metal = deps.METAL_DEFS[metalKey];
+      if (!metal) return;
+      if (!cosmeticFinishUnlocked(metalKey)) { deps.showToast(`Unlock the ${metal.label} finish first.`, false); return; }
+      if ((deps.inventory.gold || 0) < PLATE_LABOR_GOLD) { deps.showToast('Not enough gold.', false); return; }
+      deps.inventory.gold -= PLATE_LABOR_GOLD;
+      deps.setToolPlating(itemKey, 'cosmetic', metalKey, { unlocked: true });
+      deps.showToast(`Finished in ${metal.label}.`, true);
+    } else if (choice === 'resistant') {
+      const metalKey = def.metalKey;
       const metal = deps.METAL_DEFS[metalKey];
       if (!metal) return;
       const barKey = deps.metalBarItemKey(metalKey);
@@ -168,8 +218,8 @@
       deps.inventory[barKey] -= PLATE_BAR_COST;
       deps.clampInventoryStack(barKey);
       deps.inventory.gold -= PLATE_LABOR_GOLD;
-      deps.setToolPlating(itemKey, choice === 'resistant' ? 'resistant' : 'cosmetic', metalKey);
-      deps.showToast(choice === 'resistant' ? 'Applied a verdigris-resistant coat.' : `Plated with ${metal.label}.`, true);
+      deps.setToolPlating(itemKey, 'resistant', metalKey);
+      deps.showToast('Applied a verdigris-resistant coat.', true);
     } else {
       return;
     }
@@ -329,7 +379,8 @@
     let note = fresh ? 'Newly forged' : 'Current finish';
     if (choice === 'clear') { active = null; note = 'Proposed: live verdigris'; }
     else if (choice === 'resistant') { active = { mode: 'resistant' }; note = 'Proposed: resistant coat'; }
-    else if (choice?.startsWith('cosmetic:')) { active = { mode: 'cosmetic', metalKey: choice.slice(9) }; note = 'Proposed: cosmetic plating'; }
+    else if (choice?.startsWith('cosmetic:')) { active = { mode: 'cosmetic', metalKey: choice.slice(9) }; note = 'Proposed: cosmetic finish'; }
+    else if (choice?.startsWith('unlock:')) { active = { mode: 'cosmetic', metalKey: choice.slice(7) }; note = `Unlock required: ${COSMETIC_FINISH_MOTE_COST} Motes of Prowess`; }
     else if (choice?.startsWith('library-pattern:')) {
       active = { mode: 'pattern', patternLibraryId: choice.slice('library-pattern:'.length) };
       note = 'Proposed: verdigris removal';
@@ -363,7 +414,7 @@
 
     const craftHdr = document.createElement('div');
     craftHdr.className = 'shop-section-label';
-    craftHdr.textContent = `🔨 Craft a New Tool  (from ${CRAFT_BAR_COST} bars + ${CRAFT_LABOR_GOLD}g; advanced metals cost more bars)`;
+    craftHdr.textContent = `🔨 Craft a New Tool  (from ${CRAFT_BAR_COST} bars + ${CRAFT_LABOR_GOLD}g; every metal costs the same — each trades bonuses for penalties)`;
     list.appendChild(craftHdr);
 
     const shapeTabs = document.createElement('div');
@@ -412,9 +463,10 @@
     if (ownedCrafted.length) {
       const plateHdr = document.createElement('div');
       plateHdr.className = 'shop-section-label';
-      plateHdr.textContent = '✨ Tool Treatments — Plate, Clear, or Reinforce';
+      plateHdr.textContent = `✨ Tool Treatments — Finish, Clear, or Reforge · Motes of Prowess: ${Math.max(0, Number(gearInventory?.motesOfProwess) || 0)}`;
       list.appendChild(plateHdr);
 
+      const unlockedFinishes = cosmeticFinishUnlocks(); // One read per render; unlocks are shared by every weapon.
       ownedCrafted.forEach(itemKey => {
         const def = deps.TOOL_ITEM_DEFS[itemKey];
         const verdigrisPct = Math.round(deps.toolVerdigrisFraction(itemKey) * 100);
@@ -425,7 +477,7 @@
         const nextOreOwned = nextReinforcement ? stock(oreItemKey(nextReinforcement.oreKey)) : 0;
         const nextBarsOwned = nextReinforcement ? stock(deps.metalBarItemKey(def.metalKey)) : 0; // Used by the visible cost/stock notice.
         const platingText = plating
-          ? (plating.mode === 'cosmetic' ? `Plated: ${deps.METAL_DEFS[plating.metalKey]?.label}`
+          ? (plating.mode === 'cosmetic' ? `Finish: ${deps.METAL_DEFS[plating.metalKey]?.label}`
             : plating.mode === 'pattern' ? 'Authored verdigris-removal pattern'
             : 'Verdigris-resistant coat')
           : `Live verdigris: ${verdigrisPct}%`;
@@ -433,12 +485,11 @@
         const plateOptions = [
           `<option value="clear">— live verdigris (clear plating) —</option>`,
           `<option value="resistant">Verdigris-resistant coat (${deps.esc(deps.METAL_DEFS[def.metalKey].label)})</option>`,
-          // Cosmetic plating is specifically a non-verdigris metal's clean
-          // color (see spec) — a verdigris metal already shows its own
-          // live oxidation, so "resistant" (above) is the same-metal
-          // option instead.
-          ...Object.keys(deps.METAL_DEFS).filter(k => deps.METAL_DEFS[k].tier == null && (deps.inventory[deps.metalBarItemKey(k)] || 0) > 0)
-            .map(k => `<option value="cosmetic:${k}">Cosmetic: ${deps.esc(deps.METAL_DEFS[k].label)}</option>`),
+          // Every other metal's clean color, verdigris alloys included. Unlocked
+          // finishes apply for labor only; locked ones offer a one-time mote unlock.
+          ...Object.keys(deps.METAL_DEFS).filter(k => k !== def.metalKey).map(k => unlockedFinishes.has(k)
+            ? `<option value="cosmetic:${k}">Finish: ${deps.esc(deps.METAL_DEFS[k].label)}</option>`
+            : `<option value="unlock:${k}">Unlock finish: ${deps.esc(deps.METAL_DEFS[k].label)} (${COSMETIC_FINISH_MOTE_COST} motes)</option>`),
           // Only offered once this weapon has finished its procedural growth
           // (mastery 5) — see toolVerdigrisPatternEligible. Mutually
           // exclusive with every option above: picking it (and saving in the
@@ -509,6 +560,6 @@
     init,
     render: renderMetalCraftShopPage,
     refreshAllMetalToolWorldTextures,
-    __test: Object.freeze({ resolvedForEditing, updateToolPatternPlacement }),
+    __test: Object.freeze({ resolvedForEditing, updateToolPatternPlacement, cosmeticFinishUnlocks, unlockCosmeticFinish, applyMetalToolPlating, COSMETIC_FINISH_MOTE_COST }),
   };
 })();
