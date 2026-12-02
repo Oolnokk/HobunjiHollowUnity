@@ -38,7 +38,7 @@
     if (persistenceIdentity && persistenceIdentity!==identity) {
       flushQueuedSupplySave(); // Finish outgoing-world loot saves before clearing savedDrops.
       for(const drop of junk.values())drop.group.parent?.remove(drop.group);
-      junk.clear();piles.clear();restoredScenes.clear();savedDrops.clear();savedCounts.clear();
+      junk.clear();for(const pile of piles.values())clearPileCollision(pile);piles.clear();restoredScenes.clear();savedDrops.clear();savedCounts.clear();
     }
     persistenceIdentity=identity;
     if(typeof localStorage==='undefined')return;
@@ -89,6 +89,27 @@
     return !!(pile && pile.lootable && pile.count > 0 && !pile.busy
       && pile.scene && pile.group?.parent === pile.scene);
   }
+  function clearPileCollision(pile) {
+    for(const dispose of pile?.collisionDisposers||[])dispose();
+    if(pile)pile.collisionDisposers=[];
+  }
+  function refreshPileCollision(pile) {
+    clearPileCollision(pile);
+    const C=window.WorldCollision; // Native runtime variants are the only source of which wooden boxes still exist.
+    if(!C||!THREE.Box3)return;
+    pile.group.userData.worldCollisionManagedCover=true; // The actual surviving boxes, not the original three-crate recipe, own sight and projectile cover.
+    window.NearbyVolumeCollision?.invalidate?.(); // Includes the final transition to zero crates.
+    if(pile.count<=0)return;
+    pile.group.updateWorldMatrix?.(true,true);
+    for(const [id,mesh] of pile.group.userData?.meshById||[]){
+      if(mesh.visible===false||pile.group.userData.partById?.get(id)?.kind!=='box')continue;
+      const box=new THREE.Box3().setFromObject(mesh); // Recompute only when the stack is created or loses a crate.
+      if(box.isEmpty())continue;
+      const b={minX:box.min.x,maxX:box.max.x,minY:box.min.y,maxY:box.max.y,minZ:box.min.z,maxZ:box.max.z};
+      if(!Object.values(b).every(Number.isFinite))continue;
+      pile.collisionDisposers.push(C.registerCollider({id:'crate-pile:'+pile.id+':'+id,area:pile.mapId,role:'solid',standable:true,owner:pile.group,bounds:b}));
+    }
+  }
   function registerPile(options = {}) {
     // Town scenery and user-placed furniture never call this explicit registration gate.
     if (!options.lootable || !options.group?.isObject3D || !options.scene || !options.id || !options.mapId) return null;
@@ -107,12 +128,14 @@
         drop.group.parent?.remove(drop.group);junk.delete(dropId);
       }
     }
+    clearPileCollision(existing);
     piles.set(id,pile);
     window.AuthoredFurniture?.setRuntimeValues?.(pile.group,{crateCount:count});
+    refreshPileCollision(pile);
     if(count!==rawCount)options.onChange?.(count); // Sync the camp prop snapshot with restored counts.
     return pile;
   }
-  function unregisterPile(mapId,id) { return piles.delete(key(mapId,id)); }
+  function unregisterPile(mapId,id) { const k=key(mapId,id);clearPileCollision(piles.get(k));return piles.delete(k); }
   function forgetPile(mapId,id) {
     unregisterPile(mapId,id);
     const changed=savedCounts.delete(key(mapId,id)); // A rerolled camp must start with fresh crates.
@@ -126,7 +149,7 @@
   function releaseZone(mapId) {
     restoredScenes.delete(mapId);
     const prefix=String(mapId)+'::';
-    for(const id of [...piles.keys()])if(id.startsWith(prefix))piles.delete(id);
+    for(const [id,pile] of piles)if(id.startsWith(prefix)){clearPileCollision(pile);piles.delete(id);}
     for(const [id,drop] of [...junk])if(drop.mapId===mapId||id.startsWith(prefix)){drop.group.parent?.remove(drop.group);junk.delete(id);}
   }
   function nearestInteractable(mapId,x,z) {
@@ -144,6 +167,7 @@
     if (!validPile(pile)) return false;
     pile.count = Math.max(0,pile.count-1);
     window.AuthoredFurniture?.setRuntimeValues?.(pile.group,{crateCount:pile.count});
+    refreshPileCollision(pile);
     pile.onChange?.(pile.count);
     if(!pile.persistViaParent){savedCounts.set(key(pile.mapId,pile.id),pile.count);persistSupplies();}
     return true;

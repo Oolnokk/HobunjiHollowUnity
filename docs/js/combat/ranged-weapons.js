@@ -1024,12 +1024,12 @@
   }
 
   function shaftCoverT(start, end, radius) {
-    return window.DevRandomRuin?.shaftSegmentHit?.(start, end, radius, segmentHitboxInterval) ?? null;
+    return window.WorldCollision ? window.WorldCollision.shaftSegmentHit(start, end, radius, segmentHitboxInterval) : window.DevRandomRuin?.shaftSegmentHit?.(start, end, radius, segmentHitboxInterval) ?? null;
   }
 
   // Elevated floors are DynamicSurfaces support planes, not necessarily voxel solids.
   function dynamicSupportHitT(start, end, radiusWorld) {
-    const sample = window.DynamicSurfaces?.sampleSupport;
+    const sample = (window.WorldCollision || window.DynamicSurfaces)?.sampleSupport;
     if (typeof sample !== 'function') return null;
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.2)); // Fine samples catch small ledges and steep shots.
@@ -1062,7 +1062,7 @@
       const xPx = x * deps.TILE, zPx = z * deps.TILE;
       if (y - radiusWorld <= deps.worldSurfaceY(xPx, zPx) + 0.08) return 'ground';
       if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x, z, radiusWorld, y)) return 'door';
-      return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y) ? 'solid-tile' : null;
+      return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile') ? 'solid-tile' : null;
     };
     for (let i = 1; i <= samples; i++) {
       const t = i / samples;
@@ -1083,7 +1083,7 @@
   function liquidImpactSurfaceY(kind,point,radius,startY,endY,area) {
     if(kind==='ground')return deps.worldSurfaceY(point.x*deps.TILE,point.z*deps.TILE);
     if(kind!=='floor'&&kind!=='solid-tile')return null;
-    const support=window.DynamicSurfaces?.sampleSupport?.(point.x,point.z,{area,minY:point.y-radius-.04,maxY:point.y+.04,pad:0});
+    const support=(window.WorldCollision||window.DynamicSurfaces)?.sampleSupport?.(point.x,point.z,{area,minY:point.y-radius-.04,maxY:point.y+.04,pad:0});
     const y=support?.y;
     if(!Number.isFinite(y))return null;
     if(kind==='floor')return endY<startY?y:null; // Upward contact is the underside, not a wettable top.
@@ -2098,7 +2098,7 @@
     if(shaftT!==null&&shaftT<.985)return false;
     if(sceneGeometrySightBlock({start,end},owner))return false;
     const coverQuery=window.NearbyVolumeCollision?.segmentSightHit||window.NearbyVolumeCollision?.segmentHit;
-    const cover=coverQuery?.call(window.NearbyVolumeCollision,start,end,0);
+    const cover=coverQuery?.call(window.NearbyVolumeCollision,start,end,0,owner);
     if(cover&&cover.t<.985&&!belongsToInteractionOwner(cover.object,owner))return false;
     const floorT=dynamicSupportHitT(start,end,0);
     return floorT===null||floorT>=.985;
@@ -2145,7 +2145,7 @@
         }
         const groundY = deps.worldSurfaceY?.(x, y); // Raised walkable terrain also occludes lower shot lines.
         if (Number.isFinite(groundY) && rayWorldY - radiusWorld <= groundY + 0.08) return { clear: false, kind: 'ground', id: 'raised-terrain' };
-        if (typeof deps.canOccupyAt === 'function' && !deps.canOccupyAt(x, y, radiusWorld * deps.TILE, rayWorldY)) {
+        if (typeof deps.canOccupyAt === 'function' && !deps.canOccupyAt(x, y, radiusWorld * deps.TILE, rayWorldY, 'projectile')) {
           return { clear: false, kind: 'tile', id: 'solid-tile' };
         }
       }

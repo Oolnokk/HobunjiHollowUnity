@@ -14,6 +14,7 @@
   const objectsByMapId = new Map();
   const externalRecordsByMapId = new Map(); // Tracks camp-owned sitting logs separately so their actions and collision disappear on camp teardown.
   const spawnStatesByMapId = new Map();
+  const collisionByMapId = new Map(); // Live authored seat-proxy colliders; cleared with their exact scene/camp owner.
   let deps = null;
 
   const finite = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -150,6 +151,29 @@
     };
   }
 
+  function releaseSeatCollision(mapId,id) {
+    const entries=collisionByMapId.get(mapId),entry=entries?.get(String(id));
+    if(!entry)return;
+    entry.dispose();entries.delete(String(id));if(!entries.size)collisionByMapId.delete(mapId);
+  }
+  function registerSeatCollision(mapId,record,data,instance) {
+    releaseSeatCollision(mapId,record.id);
+    if(!root.WorldCollision||!root.THREE?.Box3||!instance?.parent)return;
+    const proxy=instance.children?.find(child=>child.userData?.meshById); // The authored invisible box explicitly represents the physical log/stump, never its leaves.
+    const part=data?.parts?.find(p=>p.foliageSeatProxy===true);
+    const mesh=part&&proxy?.userData?.meshById?.get(part.id);
+    if(!mesh)return;
+    instance.updateWorldMatrix?.(true,true);
+    const box=new root.THREE.Box3().setFromObject(mesh);
+    if(box.isEmpty())return;
+    const bounds={minX:box.min.x,maxX:box.max.x,minY:box.min.y,maxY:box.max.y,minZ:box.min.z,maxZ:box.max.z};
+    if(!Object.values(bounds).every(Number.isFinite))return;
+    const dispose=root.WorldCollision.registerCollider({id:'foliage-seat:'+record.id,area:mapId,role:'solid',standable:true,owner:instance,bounds});
+    let entries=collisionByMapId.get(mapId);if(!entries)collisionByMapId.set(mapId,entries=new Map());
+    entries.set(String(record.id),{dispose,bounds});
+    instance.userData.worldCollisionManagedCover=true;
+    root.NearbyVolumeCollision?.invalidate?.();
+  }
   function registerInteraction(mapId, record, data, instance) {
     let registry = objectsByMapId.get(mapId);
     if (!registry) {
@@ -157,6 +181,7 @@
       objectsByMapId.set(mapId, registry);
     }
     const object = makeZoneSitObject(record, data, instance);
+    registerSeatCollision(mapId,record,data,instance);
     for (let dz = 0; dz < Math.ceil(record.footprintD); dz++) {
       for (let dx = 0; dx < Math.ceil(record.footprintW); dx++) {
         registry.set(`${Math.floor(record.col) + dx},${Math.floor(record.row) + dz}`, object);
@@ -187,6 +212,7 @@
         if (registry?.get(key) === entry.object) registry.delete(key);
       }
     }
+    releaseSeatCollision(mapId,recordId);
     entries.delete(String(recordId));
     if (!entries.size) externalRecordsByMapId.delete(mapId);
     return true;
@@ -196,9 +222,13 @@
     return objectsByMapId.get(mapId)?.get(`${Math.floor(col)},${Math.floor(row)}`) || null;
   }
 
-  function blocksPoint(mapId, x, z) {
-    const overlaps = record => x >= record.col && x < record.col + record.footprintW
-      && z >= record.row && z < record.row + record.footprintD; // Same collision footprint for natural logs and externally registered camp benches.
+  function blocksPoint(mapId, x, z, worldY=null, sharedAlreadyChecked=false) {
+    const live=collisionByMapId.get(mapId); // Preserve legacy footprint until the asynchronous physical seat proxy is ready.
+    const overlaps = record => {
+      const registered=live?.get(String(record.id));
+      if(registered){if(sharedAlreadyChecked)return false;const b=registered.bounds;return x>b.minX&&x<b.maxX&&z>b.minZ&&z<b.maxZ&&(!Number.isFinite(worldY)||(worldY>b.minY&&worldY<b.maxY));}
+      return x >= record.col && x < record.col + record.footprintW && z >= record.row && z < record.row + record.footprintD;
+    }; // Same collision footprint for natural logs and externally registered camp benches.
     if (recordsForMap(mapId).some(overlaps)) return true;
     for (const entry of externalRecordsByMapId.get(mapId)?.values() || []) {
       if (overlaps(entry.record)) return true; // Avoids allocating another record array on every movement collision query.
@@ -253,6 +283,8 @@
   }
 
   function disposeMap(mapId) {
+    for(const entry of collisionByMapId.get(mapId)?.values()||[])entry.dispose();
+    collisionByMapId.delete(mapId);
     const spawning = spawnStatesByMapId.get(mapId);
     if (spawning) { spawning.cancelled = true; spawning.scene = null; } // Stops a spawn loop that is still awaiting a record and releases the scene it was filling.
     spawnStatesByMapId.delete(mapId);
@@ -270,6 +302,7 @@
         recordCount: recordsForMap(id).length,
         interactionTileCount: objectsByMapId.get(id)?.size || 0,
         instanceCount: state?.instances?.size || 0,
+        physicalColliderCount:collisionByMapId.get(id)?.size||0,
         status: state?.status || 'not-spawned',
         error: state?.error || null,
       };

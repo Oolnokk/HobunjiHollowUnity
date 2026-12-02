@@ -469,6 +469,7 @@
         placement.found = true;
         rememberChestClaim(mapId, placement); // The permanent weekly claim survives even if scene disposal loses the placement array.
         window.HobunjiActivityEvents?.emit('chest_opened', { buried: true, mapId });
+        mesh.userData?.disposeChestCollision?.(); // Claimed chest no longer occupies the trench.
         deps._zoneScenes.get(mapId)?.scene.remove(mesh);
         const groups = deps._zoneTreasureMeshGroups.get(mapId);
         if (groups) { const i = groups.indexOf(mesh); if (i >= 0) groups.splice(i, 1); }
@@ -487,7 +488,7 @@
   function _clearZoneTreasureMeshes(mapId) {
     const scene = deps._zoneScenes.get(mapId)?.scene;
     const groups = deps._zoneTreasureMeshGroups.get(mapId);
-    if (scene && groups) groups.forEach(g => scene.remove(g));
+    if (groups) groups.forEach(g => {g.userData?.disposeChestCollision?.();scene?.remove(g);});
     deps._zoneTreasureMeshGroups.delete(mapId);
     deps._zoneTreasureObjects.delete(mapId);
   }
@@ -515,6 +516,7 @@
     for (const placement of persisted.placements.slice()) {
       const key = placement.col + ',' + placement.row;
       if (placement.found || wasClaimed(mapId, placement)) {
+        placement._mesh?.userData?.disposeChestCollision?.();
         objMap.delete(key); // No stale interaction targets after a restored claim.
         continue;
       }
@@ -533,7 +535,17 @@
       if (!placement._mesh) continue;
       if (isDug && !objMap.has(key)) {
         objMap.set(key, _makeTreasureChestObject(mapId, placement.col, placement.row, placement, placement._mesh));
+        const mesh=placement._mesh; // Only exposed wood occupies space; undug/reburied chests remain subterranean.
+        if(window.WorldCollision && mesh.userData && mesh.position) {
+          const {x,y,z}=mesh.position;
+          mesh.userData.disposeChestCollision=window.WorldCollision.registerCollider({
+            id:'buried-chest:'+key,area:mapId,role:'solid',standable:true,owner:mesh,
+            bounds:{minX:x-.31,maxX:x+.31,minZ:z-.23,maxZ:z+.23,minY:y,maxY:y+.48}
+          });
+        }
       } else if (!isDug && objMap.has(key)) {
+        placement._mesh.userData?.disposeChestCollision?.();
+        if(placement._mesh.userData)delete placement._mesh.userData.disposeChestCollision;
         objMap.delete(key);
       }
     }
@@ -759,6 +771,7 @@
     ensureZone,
     placementReservations: mapId => deps?._zoneTreasurePersist?.get(mapId)?.placements?.filter(p=>!p.found)||[], // Read-only positions used by ruin placement; do not initialize or rescatters here.
     syncZoneInteractivity,
+    releaseZone: mapId => { for(const group of deps?._zoneTreasureMeshGroups.get(mapId)||[])group.userData?.disposeChestCollision?.(); }, // Leave meshes attached until the scene owner disposes its geometry.
     nearestBuriedPixelPos,
     DIG_SPOT_PERCEPTION_TILES:TREASURE_SPARKLE_RANGE_PX_MUL, // Shared Stone range anchor, in logical tiles.
     respawnAll,

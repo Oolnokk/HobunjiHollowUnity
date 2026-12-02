@@ -3513,14 +3513,18 @@
       }
 
       function furnitureBlocksMovementAt(area, x, z, worldY = null) {
+        if (window.WorldCollision) {
+          if (window.WorldCollision.blocksBox(area, x, z, 0, worldY)) return true;
+          return furnitureOnlyBlocksMovementAt(area, x, z, worldY, true);
+        }
         if (window.AreaFootprintBlockers?.blocksBox(area, x, z, 0, worldY)) return true;
         return furnitureOnlyBlocksMovementAt(area, x, z, worldY);
       }
 
       // NPC sweeps already checked the whole footprint against structural providers.
-      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null) {
-        if (window.FurnitureTableSystem?.blocksBox(area, x, z, 0, worldY)) return true; // Exterior and locale furniture share the normal NPC/player movement authority.
-        if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z)) return true;
+      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null, skipTable = false) {
+        if (!skipTable && window.FurnitureTableSystem?.blocksBox(area, x, z, 0, worldY)) return true; // Exterior and locale furniture share the normal NPC/player movement authority.
+        if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY)) return true;
         if (interiorFurnitureObjects.some(obj => obj.area === area && decorativeFurnitureBlocksPoint(obj, x, z))) return true;
         if (area === 'interior' && _derivedHearthMeshes.some(h => {
           const dx = x - h.cx, dz = z - h.cz;
@@ -3715,7 +3719,13 @@
 
       function knockbackAirborneCanOccupyAt(wx, wy, radiusPx, air) {
         const originSurfaceY = air?.originSurfaceY;
-        if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radiusPx / TILE, null)) return false; // Sub-tile props collide airborne too.
+        const half = radiusPx / TILE; // Airborne ledge transit holds its original feet elevation until horizontal travel finishes.
+        const centerY = originSurfaceY + half + .055;
+        if (window.WorldCollision) {
+          if (window.WorldCollision.declaredBodyBlocks(currentArea,wx / TILE,wy / TILE,half,originSurfaceY,1.25)
+            || window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half, centerY)
+            || window.WorldCollision.dynamicBlockerAt(currentArea, wx / TILE, wy / TILE, half, originSurfaceY, 1.25)) return false;
+        } else if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, half, null)) return false;
         const cols = window.GridTileAccessors.getActiveCols(), rows = window.GridTileAccessors.getActiveRows();
         const samples = [ // Mirrors canOccupyAt's four-corner footprint while allowing lower terrain to pass beneath the airborne target.
           [wx - radiusPx, wy - radiusPx], [wx + radiusPx, wy - radiusPx],
@@ -6658,6 +6668,15 @@
         if (currentArea === 'farm' && (!grid[row]?.[col] || worldObjects.has(col + ',' + row) || window.GridTileAccessors.isHouseFootprint(col, row))) return false;
         if (currentArea === 'town' && window.GridTileAccessors.isTownBuildingCollisionTile(col, row)) return false;
         if (_isZoneArea(currentArea) && window.GridTileAccessors.isTownBuildingCollisionTile(col, row, currentArea)) return false;
+        // Grounded creatures share the native structural/furniture obstacle query.
+        // The shaft, scripted cliff traversal and flight keep their specialized 3D authority.
+        if (window.WorldCollision && currentArea !== 'map_i_dev_random_ruin' && !actor?._cliffClimb && !def?.isFlyingSpecies) {
+          const tile = (actor?.areaGrid || window.GridTileAccessors.getActiveGrid())?.[row]?.[col]; // Actual target terrain, including cavern and town walls.
+          if (!tile || isSolid(tile.type) || tile._banditTentCollisionId) return false;
+          const half = walkingPath ? 0 : Math.max(.08, Math.min(.45, (actor?.visualModelWidth || def?.modelWidth || .5) * .25)); // Ground body width; route nodes use a center sample.
+          if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half)) return false;
+          if (furnitureOnlyBlocksMovementAt(currentArea, wx / TILE, wy / TILE, null, true)) return false;
+        }
         // Map-boundary escarpments are airtight to creatures too (fromX/Y lets
         // one that is already standing on one walk off it).
         if (window.MapBoundaryGuard?.blocksCreatureStep?.(window.GridTileAccessors.getActiveGrid(), TILE, fromX, fromY, wx, wy)) return false;
@@ -6967,7 +6986,9 @@
         const gridNow = c.areaGrid || window.GridTileAccessors.getActiveGrid();
         const support = (x, y) => ruin ? Number(c.shaftSupportY ?? c.surfaceYOverride?.() ?? activeSurfaceYAtWorld(x / TILE, y / TILE)) : activeSurfaceYAtWorld(x / TILE, y / TILE);
         const fromFloor = support(fromX, fromY);
-        const clear = window.DevRandomRuin?.flightClear;
+        const clear = window.WorldCollision
+          ? (...args) => window.WorldCollision.flightClear(currentArea, ...args)
+          : window.DevRandomRuin?.flightClear; // Native shaft sweep remains the exact layered geometry authority.
         if (ruin && (typeof clear !== 'function' || !window.DevRandomRuin?.getState?.())) return false;
         let previous = { x: fromX / TILE, z: fromY / TILE, floor: fromFloor };
         const steps = Math.max(1, Math.ceil(Math.hypot(toX - fromX, toY - fromY) / (TILE * .2)));
@@ -6985,6 +7006,8 @@
             for (const lift of [.08, .35, .65]) {
               if (!canOccupyAt(wx, wy, radius * TILE, floor + lift + radius)
                 || !canOccupyAt(wx, wy, radius * TILE, floor + lift + Math.max(radius, height))) return false;
+              if (window.WorldCollision?.dynamicBlockerAt(currentArea, x, z, radius, floor + lift, height)
+                || window.WorldCollision?.doorBlocks(currentArea, x, z, radius, floor + lift + radius)) return false;
             }
           } else {
             for (const offset of [-radius, 0, radius]) {
@@ -16835,6 +16858,8 @@
       // materials are shared across every map and must outlive this.
       function _disposeZoneScene(mapId) {
         window.FoliageFurnitureRuntime?.disposeMap(mapId);
+        window.WildTreasure?.releaseZone?.(mapId); // Exposed chest declarations must die before their old scene.
+        window.CratePiles?.releaseZone?.(mapId); // Also handle Tothal regeneration, not just inactive-cache eviction.
         window.WildernessChunks?.destroyZone(mapId);
         const zi = _zoneScenes.get(mapId);
         if (zi?.scene) zi.scene.traverse(o => {
@@ -20541,7 +20566,7 @@
       // of solid terrain / map edges), shared by the player and by creature
       // attacks that need to know when a forced movement (e.g. a pounce leap)
       // has run into something.
-      function canOccupyAt(wx, wy, radius, worldY = null) {
+      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body') {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         const minCol = window.GridTileAccessors.getActiveMinCol?.() ?? 0; // The farm can grow west of its original origin.
         if (wx - radius < minCol * TILE || wy - radius < 0 || wx + radius >= aC * TILE || wy + radius >= aR * TILE) return false;
@@ -20549,8 +20574,12 @@
         // against the whole square, not just its corners, so props narrower
         // than the mover cannot slip between two corner samples. worldY is
         // only passed by projectile sweeps, so shots can clear low props.
-        if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
-        if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
+        if (window.WorldCollision) {
+          if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY, channel)) return false;
+        } else {
+          if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
+          if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
+        }
         const tileWorldY = Number.isFinite(worldY) ? worldY - radius / TILE : worldY; // Include the projectile underside when testing finite tile cover.
         return tileSpeedAt(wx - radius, wy - radius, tileWorldY) !== null
             && tileSpeedAt(wx + radius, wy - radius, tileWorldY) !== null
@@ -20576,8 +20605,13 @@
         // missing all four sampled corners. Test the FULL box at real feet Y.
         // canOccupyAt checks tile cover separately with a projectile underside
         // offset and must not be the sole authority for narrow 3D furniture.
-        if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
-        if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
+        if (window.WorldCollision) {
+          if (window.WorldCollision.declaredBodyBlocks(currentArea,wx / TILE,wy / TILE,radius / TILE,feetY,1.25)
+            || window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
+        } else {
+          if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
+          if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
+        }
         // canOccupyAt subtracts its collision radius from worldY to form a
         // projectile's underside. Offset by that same radius so the player's
         // actual feet, not a point below them, clear the top of a low rock.
@@ -20611,7 +20645,8 @@
         // invalid spawn cross a one-tile wall into the inter-tunnel void.
         // updateMovement's strict nearest-tile rescue handles that state.
         if (!_isCavernBuildingArea(currentArea) && !canOccupyAt(player.x, player.y, PLAYER_RADIUS * 0.72)) {
-          return tileSpeedAt(wx, wy) !== null;
+          // Still check registered narrow obstacles at the candidate center.
+          return canOccupyAt(wx, wy, 0);
         }
         return false;
       }
@@ -31720,7 +31755,7 @@
           return avatarGroup;
         },
         worldSurfaceY: (x, y) => {
-          const exact = window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, y / TILE); // True floor where an area's tiles are flat but its floor is not (ruin basins).
+          const exact = window.WorldCollision ? window.WorldCollision.groundSurfaceAt(currentArea, x / TILE, y / TILE) : window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, y / TILE); // True floor where an area's tiles are flat but its floor is not (ruin basins).
           if (Number.isFinite(exact)) return exact;
           const grid = window.GridTileAccessors.getActiveGrid();
           const col = window.FormatUtils.clamp(Math.floor(x / TILE), window.GridTileAccessors.getActiveMinCol(), window.GridTileAccessors.getActiveCols() - 1);
@@ -32449,7 +32484,7 @@
         isCoverOccluder: (area, c, r) => { // Walls, cliff/rock tiles and building footprints obstruct enemy sight; open water does not provide cover.
           const tile = npcGridForArea(area)?.[r]?.[c];
           return !!tile && (isSolid(tile.type) || window.GridTileAccessors.isTownBuildingCollisionTile(c, r, area)
-            || !!window.AreaFootprintBlockers?.blocksBox?.(area, c + 0.5, r + 0.5, 0.08, null));
+            || (window.WorldCollision ? window.WorldCollision.blocksBox(area, c + 0.5, r + 0.5, 0.08, null) : !!window.AreaFootprintBlockers?.blocksBox?.(area, c + 0.5, r + 0.5, 0.08, null)));
         },
         canHostNpc: area => area === 'farm' || area === 'interior' || area === 'town' || _isBuildingArea(area) || _isZoneArea(area),
         getPlayerTilePosition: () => ({ x: player.x / TILE, z: player.y / TILE }),

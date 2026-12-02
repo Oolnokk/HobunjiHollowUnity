@@ -285,6 +285,7 @@
         postX: f.postX || 0, postY: f.postY || 0, postZ: f.postZ || 0, rotY: f.rotY || 0,
         postSX: f.postSX ?? f.postScale ?? 1, postSY: f.postSY ?? f.postScale ?? 1, postSZ: f.postSZ ?? f.postScale ?? 1 };
       townScene.add(group);
+      window.FurnitureTableSystem?.registerPlacement('town',f,group,def); // Processing stations previously rendered without joining the exterior furniture registry.
       _townDecorFurnitureGroups.push(group);
       const sfxSource = window.Music?.registerFurnitureSfxSource('map_hobunji_town', f.col + 0.5 + (f.postX || 0), f.row + 0.5 + (f.postZ || 0), window.Music?.resolveFurnitureSfx(def));
       group.userData.mapEditorAux = { sfxSource: sfxSource || null, sfxOffsetX: sfxSource ? sfxSource.x - group.position.x : 0, sfxOffsetZ: sfxSource ? sfxSource.z - group.position.z : 0 };
@@ -702,6 +703,7 @@
         postX: f.postX || 0, postY: f.postY || 0, postZ: f.postZ || 0, rotY: f.rotY || 0,
         postSX: f.postSX ?? f.postScale ?? 1, postSY: f.postSY ?? f.postScale ?? 1, postSZ: f.postSZ ?? f.postScale ?? 1 };
       scene.add(group);
+      window.FurnitureTableSystem?.registerPlacement(mapId,f,group,def); // Same footprint/height authority as ordinary decorative furniture.
       meshes.push(group);
       const sfxSource = window.Music?.registerFurnitureSfxSource(mapId, f.col + 0.5 + (f.postX || 0), f.row + 0.5 + (f.postZ || 0), window.Music?.resolveFurnitureSfx(def));
       group.userData.mapEditorAux = { sfxSource: sfxSource || null, sfxOffsetX: sfxSource ? sfxSource.x - group.position.x : 0, sfxOffsetZ: sfxSource ? sfxSource.z - group.position.z : 0 };

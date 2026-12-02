@@ -1443,6 +1443,14 @@
       const last = animalVoiceDebug.last;
       lines.push(`Animal voices: requested=${animalVoiceDebug.requested} rendered=${animalVoiceDebug.rendered} nods=${animalVoiceDebug.pulsed} nodding=${animalVoiceDebug.pulsing} maxNod=${animalVoiceDebug.maxHeadNodDeg}° startLag=${animalVoiceDebug.lastStartLatencyMs ?? 'none'}ms suppressed=${animalVoiceDebug.suppressed} active=${animalVoiceDebug.active} last=${last ? `${last.kind}/${last.reason || 'none'}/${last.species}` : 'none'}`);
     }
+    const worldCollision = window.WorldCollision?.debugSnapshot?.(window.GridTileAccessors?.getCurrentArea?.()); // Export only on probe capture, never in a frame callback.
+    if (worldCollision) {
+      const counts = worldCollision.stats;
+      lines.push(`World collision: queries=${counts.queries} staticCandidates=${counts.staticCandidates} declared=${worldCollision.records.length} providers=${worldCollision.nativeProviders.join(',')||'none'}`);
+      for (const record of worldCollision.records.slice(0,24)) lines.push(`  collision ${record.id}: ${record.role} ${JSON.stringify(record.bounds)}`);
+      if (worldCollision.records.length>24) lines.push(`  ... ${worldCollision.records.length-24} more collision declarations`);
+      lines.push(worldCollision.latestChange);
+    }
     const volumeDebug = window.NearbyVolumeCollision?.debugSnapshot?.(); // Makes local precise-cover state copyable on mobile without developer tools.
     if (volumeDebug) {
       const blocked = volumeDebug.lastBlock ? `${volumeDebug.lastBlock.kind}:${volumeDebug.lastBlock.object}@${volumeDebug.lastBlock.distanceWorld}u/${volumeDebug.lastBlock.ageMs}ms` : 'none';
