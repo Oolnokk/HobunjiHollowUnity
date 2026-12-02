@@ -13,6 +13,7 @@ function makeHarness(initialBurden, initialTool = 'adventuring') {
   const instrumentStarts = []; // Records the mode and whether the selector was closed before opening music.
   let burden = initialBurden; // Simulates the burden being picked up or removed between openings.
   let activeTool = initialTool; // Supplies the production selector's currently held tool.
+  let adventureEntries = []; // Simulates current unlocks and equipped-state changes between openings.
   let takeCount = 0; // Counts actual take-from-back commits.
 
   function createElement() {
@@ -48,7 +49,7 @@ function makeHarness(initialBurden, initialTool = 'adventuring') {
       takeFromBack() { takeCount++; burden = null; return true; },
     },
     Spyglass: { endAim() {}, stow() {} },
-    AdventuringTools: { entries() { return []; } },
+    AdventuringTools: { entries() { return adventureEntries; } },
     MusicMinigame: { beginPlayerSession(options) { instrumentStarts.push({mode:options.initialMode,menuOpen:window._desktopSelectionArc.entryMenuOpen()}); return true; } },
   }; // One shared namespace for the real selector and burden runtime contract.
   const toolBtn = { style: {}, addEventListener() {} }; // Listener registration is enough for the menu API.
@@ -95,6 +96,10 @@ function makeHarness(initialBurden, initialTool = 'adventuring') {
     takeCount: () => takeCount,
     menuOpen: () => window._desktopSelectionArc.toolMenuOpen(),
     setBurden(next) { burden = next; },
+    setAdventureEntries(next) { adventureEntries = next; },
+    rememberedAdventure() { return window.ActionArcUI.rememberedAdventuringTool(); },
+    close() { window._desktopSelectionArc.close(); },
+    activeCount() { return slots().filter(el => el.className.split(' ').includes('arc-active')).length; },
   };
 }
 
@@ -155,4 +160,51 @@ gateway.commit();
 assert.deepEqual(gateway.instrumentStarts, [{mode:'puzzle',menuOpen:false}], 'committing opens Puzzle after removing the arch');
 assert.deepEqual(gateway.selectedTools, [], 'instrument selection does not equip or remember a synthetic tool');
 assert.equal(gateway.entryMenuOpen(), false);
+// Last confirmed equipment wins over current active-tool state and inventory order.
+const recall = makeHarness(null);
+const torch = {id:'torch',icon:'🔥',label:'Torch',active:true,onSelect:()=>true};
+const jug = {id:'jug',icon:'🏺',label:'Jug',onSelect:()=>true};
+function enterAdventure() {
+  recall.open();
+  recall.movePointerTo('Adventuring Tools');
+  recall.commit();
+}
+recall.setAdventureEntries([torch,jug]);
+enterAdventure();
+recall.movePointerTo('Jug');
+recall.commit();
+assert.equal(recall.rememberedAdventure(), 'jug');
+recall.setAdventureEntries([jug,torch]);
+enterAdventure();
+assert.equal(recall.selectedLabel(), 'Jug');
+assert.equal(recall.activeCount(), 1, 'the equipped tool must not also remain highlighted');
+recall.movePointerTo('Torch');
+recall.close();
+enterAdventure();
+assert.equal(recall.selectedLabel(), 'Jug', 'browsing without committing must not change recall');
+recall.movePointerTo('Back to Tools');
+recall.commit();
+recall.movePointerTo('Adventuring Tools');
+recall.commit();
+assert.equal(recall.selectedLabel(), 'Jug', 'Back must not erase recall');
+recall.movePointerTo('Play instrument');
+recall.commit();
+assert.equal(recall.rememberedAdventure(), 'jug', 'instrument action is not equipment');
+recall.setAdventureEntries([torch]);
+enterAdventure();
+assert.equal(recall.selectedLabel(), 'Torch', 'unavailable remembered tool falls back to an available tool');
+recall.close();
+recall.setAdventureEntries([torch,jug]);
+enterAdventure();
+assert.equal(recall.selectedLabel(), 'Jug', 'temporary absence does not erase recall');
+recall.close();
+const rejectedTool = {id:'rejected',icon:'!',label:'Rejected Tool',onSelect:()=>false};
+recall.setAdventureEntries([torch,jug,rejectedTool]);
+enterAdventure();
+recall.movePointerTo('Rejected Tool');
+recall.commit();
+assert.equal(recall.rememberedAdventure(), 'jug', 'a rejected selection cannot overwrite recall');
+enterAdventure();
+assert.equal(recall.selectedLabel(), 'Jug');
+recall.close();
 console.log('Tool arch back-burden ordering and selection regression passed.');

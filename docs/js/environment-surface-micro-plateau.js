@@ -31,6 +31,7 @@
   // by this same amount — a real person, and every animal, standing in deep
   // snow, rather than a thin coat of white paint on flat pavement.
   const SURFACE_DEPTH = 0.22;
+  const SLUSH_DEPTH = SURFACE_DEPTH / 3; // Preserve the shallower Coldmuck cap.
   const SNOW_STEPS = 10; // Quantizes snow accumulation so height updates happen infrequently.
   const IDLE_POLL_INTERVAL_MS = 250; // Checks dormant surfaces at most four times per second.
   const EDGE_WIDTH = 0.22; // Horizontal run of a micro-plateau side; with 0.22 depth this is a clear ~45° incline.
@@ -42,7 +43,7 @@
 
   const MODE_PRESETS = Object.freeze({
     snow: Object.freeze({ color: 0xffffff, opacity: 1, transparent: false, textured: true, depthWrite: true }),
-    slush: Object.freeze({ color: 0x000000, opacity: 0.70, transparent: true, textured: false, depthWrite: false }),
+    slush: Object.freeze({ color: 0x000000, opacity: 0.50, transparent: true, textured: false, depthWrite: false }),
   });
 
   let activeScene = null;
@@ -139,7 +140,7 @@
   }
 
   function depthForMode(mode, area = currentArea()) {
-    if (mode !== 'snow') return mode === 'slush' ? SURFACE_DEPTH : 0;
+    if (mode !== 'snow') return mode === 'slush' ? SLUSH_DEPTH : 0;
     const snow = window.TothalBlizzard?.snowCoverageFor?.(area) || 0; // Shared clock-driven accumulation and morning melt.
     const step = Math.round(snow * SNOW_STEPS) / SNOW_STEPS; // Reuse the same low-frequency whole-zone mesh builder.
     return isWesternSlope(area) ? SURFACE_DEPTH * (1 + 0.5 * step) : SURFACE_DEPTH * Math.max(0.1, step);
@@ -514,7 +515,8 @@
     mesh.name = `environment_surface_micro_plateau_${mode}_${chunk.col}_${chunk.row}`;
     mesh.userData.environmentSurfaceRuntime = true;
     mesh.userData.environmentSurfaceMicroPlateau = true;
-    mesh.renderOrder = mode === 'snow' ? 2.2 : 22.1;
+    // Keep base-pass slush behind portraits; shared wet replay handles foreground fragments.
+    mesh.renderOrder = mode === 'snow' ? 2.2 : 0;
     mesh.receiveShadow = false;
     root.add(mesh);
     return mesh;
@@ -696,7 +698,7 @@
     if (mode === 'none') return 0;
     const tile = currentGrid()?.[Math.floor(z)]?.[Math.floor(x)]; // Coverage under the overlay's world-space anchor.
     if (!tileCovered(tile)) return 0;
-    const depth = activeDepth || depthForMode(mode);
+    const depth = activeMode === mode && activeDepth ? activeDepth : depthForMode(mode);
     const locale = tile.localeElevation; // A level cap can be partly or entirely below the hill.
     if (!locale || locale.weatherFollowsTerrain) return depth;
     return Math.max(0, depth - (window.TerrainPreview?.sampleLocaleElevationTile(locale, x, z) || 0));
@@ -753,7 +755,7 @@
     object.traverse(node => {
       if ((!node.isMesh && !node.isLine && !node.isPoints) || node.userData.environmentGroundProjection) return;
       node.userData.environmentGroundProjection = true;
-      node.renderOrder = Math.max(Number(node.renderOrder) || 0, 23); // Draw after the transparent slush cap (22.1).
+      node.renderOrder = Math.max(Number(node.renderOrder) || 0, 23); // Keep indicators above the transparent surface and actor art.
       const before = node.onBeforeRender; // Preserves the drawable's existing render callback.
       const after = node.onAfterRender; // Preserves cleanup after restoring the gameplay matrix.
       let lift = 0; // Temporary world-space translation, removed after each draw.
@@ -780,11 +782,11 @@
       active: Boolean(root),
       area: currentArea() || null,
       mode,
-      thickness: activeDepth || depthForMode(mode),
-      groundProjectionLift: activeDepth || depthForMode(mode),
+      thickness: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
+      groundProjectionLift: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
       shiftSnowFraction: window.TothalBlizzard?.snowCoverageFor?.(currentArea()) || 0,
       cameraCollision: hasCameraSurface(),
-      latestChange: 'Locale snow/slush exclusion and optional contour-following share the terrain footprint and camera samples.',
+      latestChange: 'Locale contours and snow exclusion; 50% slush at one-third height with physical-depth water replay.',
       edgeWidth: EDGE_WIDTH,
       opacity: MODE_PRESETS[mode]?.opacity ?? null,
       builtTiles,

@@ -91,7 +91,17 @@ vm.runInContext(game.slice(updateStart,game.indexOf('      updateCameraPosition(
 for (const mode of ['snow','slush']) {
   if (mode === 'slush') { area='farm'; season='Coldmuck'; tick({timestamp:200}); }
   const surfaceMaterial = scene.children[0].children[0].material; // Actual constructed render material, not the debug preset.
-  assert.equal(surfaceMaterial.opacity, mode === 'slush' ? .70 : 1);
+  assert.equal(surfaceMaterial.opacity, mode === 'slush' ? .50 : 1);
+  const expectedDepth = mode === 'slush' ? .22 / 3 : .22; // Independent expected geometry/camera height.
+  assert.ok(Math.abs(api.cameraSurfaceYAt(.5,.5) - expectedDepth) < 1e-7);
+  assert.equal(scene.children[0].children[0].renderOrder, mode === 'slush' ? 0 : 2.2);
+  const cap = scene.children[0].children[0].geometry.getAttribute('position');
+  for (let i = 0; i < cap.count; i += 3) {
+    const x = (cap.getX(i)+cap.getX(i+1)+cap.getX(i+2))/3;
+    const y = (cap.getY(i)+cap.getY(i+1)+cap.getY(i+2))/3;
+    const z = (cap.getZ(i)+cap.getZ(i+1)+cap.getZ(i+2))/3;
+    assert.ok(Math.abs(api.cameraSurfaceYAt(x,z)-y) < 1e-6, `${mode} camera matches rendered triangle ${i/3}`);
+  }
   assert.equal(surfaceMaterial.color, mode === 'slush' ? 0x000000 : 0xffffff);
   assert.equal(surfaceMaterial.transparent, mode === 'slush');
   assert.equal(surfaceMaterial.depthWrite, mode === 'snow');
@@ -104,7 +114,7 @@ for (const mode of ['snow','slush']) {
     'cover collision preserves upward pitch when it has room behind the player');
   context.cameraAngleOffsetDeg = -85;
   context.update();
-  assert.ok(Math.abs(camera.target.y-.26)<1e-7, 'short-character pivot clears the rendered cap');
+  assert.ok(Math.abs(camera.target.y-Math.max(.15, expectedDepth + .04))<1e-7, 'short-character pivot clears the rendered cap');
   assert.ok(camera.position.y >= api.cameraSurfaceYAt(camera.position.x,camera.position.z)+context.debug().floorClearance-1e-9);
   const pitch = Math.atan2(camera.target.y-camera.position.y,Math.hypot(camera.position.x-camera.target.x,camera.position.z-camera.target.z))*180/Math.PI; // Effective upward aim after cover collision.
   assert.ok(Math.abs(pitch - 76) < 1e-5, 'cover collision preserves the full requested upward pitch by retracting the boom');
