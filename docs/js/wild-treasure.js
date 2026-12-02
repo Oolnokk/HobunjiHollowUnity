@@ -539,7 +539,7 @@
         if(window.WorldCollision && mesh.userData && mesh.position) {
           const {x,y,z}=mesh.position;
           mesh.userData.disposeChestCollision=window.WorldCollision.registerCollider({
-            id:'buried-chest:'+key,area:mapId,role:'solid',standable:true,
+            id:'buried-chest:'+key,area:mapId,role:'solid',standable:true,owner:mesh,
             bounds:{minX:x-.31,maxX:x+.31,minZ:z-.23,maxZ:z+.23,minY:y,maxY:y+.48}
           });
         }
