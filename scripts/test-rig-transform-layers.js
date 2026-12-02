@@ -425,6 +425,20 @@ class Position3 {
   assert.equal(layers.getDebug().activeRenderPoses, 0);
 }
 
+// Scale-only draw ownership cannot reset unrelated yaw or reject a native rotation publication.
+{
+  const node = { position: new Position3(0, 1, 0), quaternion: new Quat(), scale: new Position3(1, 1, 1) };
+  const undo = [];
+  assert(layers.captureRenderTransforms([node], 'sleep-scale', undo, false, ['position', 'scale']));
+  node.position.y = .75; node.scale.y = .75;
+  node.quaternion.copy(aroundX(.4));
+  assert.equal(layers.setSolvedBase(node, 'quaternion', node.quaternion), true);
+  assert.equal(layers.setSolvedBase(node, 'scale', node.scale), false);
+  while (undo.length) undo.pop()();
+  near(node.position.y, 1); near(node.scale.y, 1); near(angleX(node.quaternion), .4);
+  assert.equal(layers.getDebug().activeRenderPoses, 0);
+}
+
 // Workshop loads runtime scripts independently from the gameplay loader.
 const editorScripts = fs.readFileSync('docs/tools/enemy-loadout-editor/preview.js', 'utf8');
 const ledgerAt = editorScripts.indexOf("'js/rig-transform-layers.js?v=");

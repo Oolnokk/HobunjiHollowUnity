@@ -13,6 +13,7 @@
   const channelStores = new Map(); // Shared named stores used by body-root compositor adapters.
   const renderPoses = new WeakMap(); // Reusable snapshots for draw-only root placement.
   let activeRenderPoses = 0; // Cheap early exit for render-time solvers on ordinary frames.
+  const RENDER_PROPERTIES = Object.freeze(['position', 'quaternion', 'scale']); // Optional precise transform selection for scale-only/rotation-only draw owners.
   const absoluteClaims = new WeakMap(); // Node -> named absolute position/quaternion/scale owner; action sessions hold their own references.
   const overlayClaims = new WeakMap(); // Per-node hand overlay records share the absolute claim registry instead of maintaining private dance baselines.
   const overlayStats = { overlayWrites: 0, overlayBaseRefreshes: 0, overlayBaseReuses: 0, overlayReleases: 0, overlayConflicts: 0, overlayPostWrites: 0, solverPublications: 0, solverConflicts: 0 }; // Inspect render-pass ownership without DevTools.
@@ -433,7 +434,7 @@
 
     function capture(node, properties = ['position', 'quaternion']) {
       if (released || !valid || !node || !Array.isArray(properties) || !properties.length) return false;
-      if (renderPoses.get(node)?.owner || renderPoseOwner(node)) { absoluteStats.conflicts++; return false; }
+      if (renderPoseOwner(node) || properties.some(property => renderOwnsProperty(node, property))) { absoluteStats.conflicts++; return false; }
       const seen = new Set(); // Duplicated property names cannot create duplicate claims.
       for (const property of properties) {
         if (seen.has(property)) continue;
@@ -610,7 +611,7 @@
     const validValue = isRotation ? quaternionValid(solved)
       : isVector && ['x', 'y', 'z'].every(axis => Number.isFinite(solved?.[axis]));
     if (!node || !validValue) { stats.invalidInputs++; return false; }
-    if (renderPoses.get(node)?.owner) return false; // Draw-only IK cannot publish a persistent simulation baseline.
+    if (renderOwnsProperty(node, property)) return false; // Draw-only IK cannot publish a persistent simulation baseline.
     const claim = absoluteClaims.get(node)?.get(property);
     if (claim && !claim.overlay) {
       // The solver may already have written directly before invoking this
@@ -645,7 +646,7 @@
     // already-composed yawn/drunk/other additive quaternion.
     const slots = node && slotsFor(node, false);
     if (!slots || absoluteClaims.get(node)?.has(property)) return false;
-    const drawOnly = !!renderPoses.get(node)?.owner; // Recover clean solver input without reconciling a temporary pose into persistent claims.
+    const drawOnly = renderOwnsProperty(node, property); // Recover clean solver input without reconciling a temporary pose into persistent claims.
     if (property === 'quaternion') {
       const slot = slots.get('quaternion');
       if (!slot?.owners.size) return false;
@@ -699,7 +700,7 @@
       stats.invalidInputs++;
       return false;
     }
-    if (renderPoses.get(node)?.owner || renderPoseOwner(node)) {
+    if (renderOwnsProperty(node, 'position') || renderOwnsProperty(node, 'quaternion') || renderPoseOwner(node)) {
       overlayStats.overlayConflicts++;
       return false; // A draw-only transform cannot become a persistent hand baseline.
     }
@@ -821,43 +822,69 @@
     return true;
   }
 
-  // Capture local transforms before a draw-only anatomical solver runs.
-  // Preflight every node before acquiring any claims. The caller owns
-  // non-transform state and the final batched world-matrix refresh.
-  function captureRenderTransforms(nodes, owner, undo, placement = false) {
+  function renderOwnsProperty(node, property) {
+    const pose = renderPoses.get(node); // Per-node draw owner, not a hierarchy scan.
+    return !!pose?.owner && !!(pose.mask & (1 << RENDER_PROPERTIES.indexOf(property)));
+  }
+
+  // Capture only the properties a draw-only anatomical solver modifies.
+  // A second draw claim on the same node is rejected (even if disjoint), so
+  // rollback order cannot depend on how multiple independently nested hooks ran.
+  function captureRenderTransforms(nodes, owner, undo, placement = false, properties = null) {
     if (!owner || !Array.isArray(nodes) || !Array.isArray(undo)) return false;
+    let requestedMask = 7; // Default is position, quaternion and scale when the node has one.
+    if (properties !== null) {
+      if (!Array.isArray(properties) || !properties.length) return false;
+      requestedMask = 0;
+      for (const property of properties) {
+        const index = RENDER_PROPERTIES.indexOf(property);
+        if (index < 0) return false;
+        requestedMask |= 1 << index;
+      }
+    }
     for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i]; // Only unique live rig nodes can enter a transaction.
-      if (!node?.position?.clone || !node?.quaternion?.clone || nodes.indexOf(node) !== i
-        || renderPoses.get(node)?.owner || hasAbsolutePoseOwner(node, 'position')
-        || hasAbsolutePoseOwner(node, 'quaternion') || hasAbsolutePoseOwner(node, 'scale')) return false;
+      const node = nodes[i];
+      if (!node || nodes.indexOf(node) !== i || renderPoses.get(node)?.owner) return false;
+      for (let index = 0; index < RENDER_PROPERTIES.length; index++) {
+        if (!(requestedMask & (1 << index))) continue;
+        const property = RENDER_PROPERTIES[index], value = node[property];
+        if (!value && index === 2 && properties === null) continue; // Lightweight position/quaternion fixtures have no scale.
+        if (!value?.clone || !value?.copy || hasAbsolutePoseOwner(node, property)) return false;
+      }
     }
     for (const node of nodes) {
-      let pose = renderPoses.get(node); // Reuse one snapshot per node instead of cloning vectors each frame.
+      let pose = renderPoses.get(node); // One reusable snapshot per live node, allocated only on first claim.
       if (!pose) {
-        pose = { owner: null, placement: false, position: node.position.clone(), rotation: node.rotation?.clone?.(),
-          quaternion: node.quaternion.clone(), scale: node.scale?.clone?.(), restore() {
+        pose = { owner: null, placement: false, mask: 0, restore() {
           try {
-            node.position.copy(pose.position);
-            if (pose.rotation) node.rotation.copy(pose.rotation);
-            if (!node.quaternion.equals?.(pose.quaternion)) node.quaternion.copy(pose.quaternion); // Exact near-singular quaternion recovery.
-            if (pose.scale) node.scale.copy(pose.scale);
+            if (pose.mask & 1) node.position.copy(pose.position);
+            if (pose.mask & 2) {
+              if (pose.rotation) node.rotation.copy(pose.rotation);
+              if (!node.quaternion.equals?.(pose.quaternion)) node.quaternion.copy(pose.quaternion);
+            }
+            if (pose.mask & 4) node.scale.copy(pose.scale);
             if (pose.placement) node.updateWorldMatrix?.(true, true);
           } finally {
-            pose.owner = null;
-            pose.placement = false;
+            pose.owner = null; pose.placement = false; pose.mask = 0;
             activeRenderPoses--;
           }
         } };
         renderPoses.set(node, pose);
       }
-      pose.position.copy(node.position);
-      pose.rotation?.copy(node.rotation);
-      pose.quaternion.copy(node.quaternion);
-      pose.scale?.copy(node.scale);
+      pose.mask = requestedMask & (node.scale ? 7 : 3);
+      for (let index = 0; index < RENDER_PROPERTIES.length; index++) {
+        if (!(pose.mask & (1 << index))) continue;
+        const property = RENDER_PROPERTIES[index]; // Capture just the requested components, leaving unrelated pose properties alone on release.
+        if (!pose[property]) pose[property] = node[property].clone();
+        else pose[property].copy(node[property]);
+      }
+      if (pose.mask & 2) {
+        if (!pose.rotation) pose.rotation = node.rotation?.clone?.();
+        else pose.rotation.copy(node.rotation);
+      }
       undo.push(pose.restore);
       pose.owner = owner;
-      pose.placement = placement; // Only full actor placements suppress inherited render solvers (e.g. Tzatzul carry).
+      pose.placement = placement;
       activeRenderPoses++;
     }
     return true;
@@ -894,7 +921,7 @@
   }
 
   const compositor = Object.freeze({
-    applyRenderPose, captureRenderTransforms, renderPoseOwner,
+    applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty,
     setAxis, setPosition, setQuaternion, setAbsoluteBase,
     clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
     getDebug() {

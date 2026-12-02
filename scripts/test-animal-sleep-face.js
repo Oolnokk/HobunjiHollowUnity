@@ -9,6 +9,7 @@ const source = fs.readFileSync('docs/js/animal-sleep-presentation.js', 'utf8');
 class Vec3 {
   constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
   set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+  copy(v) { return this.set(v.x, v.y, v.z); }
   clone() { return new Vec3(this.x, this.y, this.z); } // Used by the sleeping-face projection regression to preserve the raw cinematic target sample.
 }
 class Box3 {
@@ -164,6 +165,7 @@ const context = {
   performance: { now: () => 1000 },
 };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync('docs/js/rig-transform-layers.js', 'utf8'), context);
 vm.runInContext(source, context, { filename: 'animal-sleep-presentation.js' });
 
 windowStub.FarmAnimals.init({ animalObjects: farmAnimals, CREATURE_DB: windowStub.CREATURE_DB });
