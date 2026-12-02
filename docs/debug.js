@@ -101,6 +101,37 @@
     return ['error', 'promise'].includes(String(level || '').toLowerCase());
   }
 
+  const DEBUG_LOG_LIMIT_PER_SEVERITY = 200; // Retention budget for each independent FIFO.
+  const debugLogQueues = new WeakMap(); // Per-array queue state; Clear can replace the public array safely.
+
+  function debugLogSeverity(level) {
+    if (isAlwaysVisibleErrorLevel(level)) return 'error';
+    if (String(level || '').toLowerCase() === 'warn') return 'warn';
+    return 'ordinary';
+  }
+
+  function appendDebugLogEntry(log, entry) {
+    let queues = debugLogQueues.get(log); // Used to evict only entries from the incoming severity.
+    if (!queues || queues.length !== log.length) {
+      // Rebuild after a legacy caller clears or replaces the public log array.
+      queues = { ordinary: [], warn: [], error: [], length: log.length };
+      for (const existing of log) queues[debugLogSeverity(existing.lvl)].push(existing);
+      for (const key of ['ordinary', 'warn', 'error']) {
+        while (queues[key].length > DEBUG_LOG_LIMIT_PER_SEVERITY) {
+          log.splice(log.indexOf(queues[key].shift()), 1);
+        }
+      }
+      debugLogQueues.set(log, queues);
+    }
+    const queue = queues[debugLogSeverity(entry.lvl)]; // FIFO for this severity only.
+    if (queue.length >= DEBUG_LOG_LIMIT_PER_SEVERITY) {
+      log.splice(log.indexOf(queue.shift()), 1);
+    }
+    queue.push(entry);
+    log.push(entry); // The shared chronological array still drives rendering and Copy.
+    queues.length = log.length;
+  }
+
   window.__farmDebugLog = window.__farmDebugLog || [];
   window.__farmLog = function farmLog(message, level, category) {
     const lvl = level || 'info';
@@ -109,8 +140,7 @@
     // Real runtime errors and unhandled promise rejections always survive category/master suppression.
     if (!isAlwaysVisibleErrorLevel(lvl) && !categoryEnabled(cat)) return false;
     const stamp = new Date().toLocaleTimeString();
-    window.__farmDebugLog.push({ t: stamp, lvl, cat, msg: String(message) });
-    if (window.__farmDebugLog.length > 200) window.__farmDebugLog.shift();
+    appendDebugLogEntry(window.__farmDebugLog, { t: stamp, lvl, cat, msg: String(message) });
     _renderDebugPanel();
     return true;
   };
@@ -245,7 +275,7 @@
     if (!panel) return;
     // debugLog() fires continuously during normal play (audio waits, NPC
     // schedule fallbacks, etc.), not just while a developer has the Debug
-    // tab open. Rebuilding this innerHTML from up to 200 entries on every
+    // tab open. Rebuilding this innerHTML from the retained entries on every
     // one of those calls — and the DOM mutation that rebuild causes — was
     // showing up as a steady background cost even with the menu fully
     // closed. Skip the rebuild while the tab isn't visible; switchMenuPanel
