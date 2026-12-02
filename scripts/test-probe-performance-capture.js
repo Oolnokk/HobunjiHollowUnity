@@ -33,6 +33,7 @@ load('runtime-frame-scheduler.js');
 load('render-layers.js');
 load('render-hooks.js');
 load('performance-debug.js'); // Actual public timing API; no overlay or browser instrumentation installation.
+load('world-collision.js');
 load('probe-performance-capture.js');
 const S=window.RuntimeFrameScheduler,P=window.ProbePerformanceCapture,F=window.PerfProfiler,H=window.RenderHooks;
 assert.equal(F.isEnabled(),false);
@@ -51,6 +52,7 @@ S.register('pre-render-fixture',()=>{now+=4;},{phase:'pre-render'});
 S.register('post-fixture',()=>{now+=1;},{phase:'post-game'});
 S.setFrameDriver(()=>{
   const loop=F.begin('gameLoop total');
+  window.WorldCollision.blocksBox('forest',0,0); // One actual static query per scheduler frame.
   F.measure('work',()=>{now+=3+extraMs;}); F.measure('work',()=>{now+=1;});
   F.record('custom direct counter',.25);
   S.checkpoint('pre-render');
@@ -82,6 +84,11 @@ observers[0].pending.push({name:'self',startTime:30,duration:60}, {name:'outside
 observers[1].pending.push({startTime:100,duration:80,blockingDuration:30,renderStart:150,styleAndLayoutStart:170,scripts:[{sourceURL:'https://example.com/docs/js/animals.js?query=secret',sourceFunctionName:'update',duration:70,forcedStyleAndLayoutDuration:2}]});
 const report=P.finish();
 assert.equal(report.version,3);
+assert.equal(report.worldCollision.staticQueries,7);
+assert.equal(report.worldCollision.candidatesPerStaticQuery,0);
+assert.equal(report.worldCollision.maxStaticCandidatesPerSchedulerFrame,0);
+assert.equal(report.worldCollision.staticQueryTiming.calls,7);
+assert.equal(report.worldCollision.staticQueryTiming.maxMs,0);
 assert.equal(report.rafTimestampIntervals.meanMs,100);
 assert.equal(report.browser.longtask.count,1);
 assert.equal(report.browser.longtask.totalMs,60);

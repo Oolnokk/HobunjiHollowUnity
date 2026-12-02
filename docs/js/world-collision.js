@@ -75,7 +75,7 @@
     root.NearbyVolumeCollision?.invalidate?.(); // Also needed when a destructible prop becomes empty.
   }
   function clearArea(area){return areas.delete(area);}
-  function staticHit(area,x,z,half,worldY,channel,verticalHalf=half){
+  function staticHitCore(area,x,z,half,worldY,channel,verticalHalf=half){
     stats.staticQueries++;
     const index=areas.get(area);if(!index)return null;
     for(let bz=Math.floor((z-half)/CELL);bz<=Math.floor((z+half)/CELL);bz++){
@@ -92,6 +92,19 @@
       }
     }
     return null;
+  }
+  // Swap the function only for the existing opt-in diagnostic capture; ordinary queries never read a timer or allocate a timing record.
+  let staticHit=staticHitCore;
+  function startStaticQueryTiming(clock){
+    if(typeof clock!=='function')return null;
+    let calls=0,totalMs=0,maxMs=0; // Bounded aggregate for this capture only.
+    const timed=function(area,x,z,half,worldY,channel,verticalHalf){
+      const start=clock();
+      try{return staticHitCore(area,x,z,half,worldY,channel,verticalHalf);}
+      finally{const elapsed=Math.max(0,clock()-start);calls++;totalMs+=elapsed;maxMs=Math.max(maxMs,elapsed);}
+    };
+    staticHit=timed;
+    return {stop(){if(staticHit===timed)staticHit=staticHitCore;return {calls,totalMs,maxMs};}};
   }
   // Exact segment/AABB intersection over the same static buckets as walking.
   // Owners are optional; passing a group preserves existing interaction sight
@@ -234,5 +247,5 @@
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
       latestChange:'WorldCollision: shared physical-prop registration and static-query diagnostics.'};
   }
-  return Object.freeze({registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,debugReportLines,clearArea,blocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });
