@@ -244,8 +244,9 @@ for(const key of ['flying','perched','wings']) {
     assert.equal(baked[i+3],a,key+' preserves source alpha exactly');
     if(!a)continue;
     if(g>r&&g>b){
-      const pattern=g<191*.81,color=pattern?[32,64,128]:[128,64,32],factor=Math.min(1,g/191);
-      for(let c=0;c<3;c++)assert.equal(baked[i+c],Math.round(color[c]*factor),key+' recolors every green source pixel');
+      // Both authored greens are the coat's light and cel-shadow shades: one body dye, shaded.
+      const pattern=g<191*.81,color=[128,64,32],factor=Math.min(1,g/191);
+      for(let c=0;c<3;c++)assert.equal(baked[i+c],Math.round(color[c]*factor),key+' recolors every green source pixel with the body dye');
       if(pattern)dark++;else light++;
     }else if(key!=='wings'&&b>r&&b>g){
       // The independently inspected PNG has no blue-dominant pixels outside
@@ -258,7 +259,7 @@ for(const key of ['flying','perched','wings']) {
     }
   }
   assert(light>10000&&dark>10000&&ink>10000,key+' exercises both real fur shades and authored black linework');
-  if(key==='wings')assert(dark>40000,'wing markings are actually present and receive the pattern dye');
+  if(key==='wings')assert(dark>40000,'wing shadows are actually present and receive the shaded body dye');
   else assert.equal(eye,extracted.marked,key+' mask covers the entire authored eye including its antialias fringe');
 
 
@@ -287,7 +288,7 @@ for(const key of ['flying','perched','wings']) {
   for(const key of ['flying','perched','wings']){
     const px=captured.images[key].pixels;
     assert.deepEqual(Array.from(px.subarray(4,8)),[180,170,160,255],'neutral details survive every pose without dye multiplication');
-    assert.deepEqual(Array.from(px.subarray(8,12)),[...parse(palette.pattern).map(v=>Math.round(v*140/191)),255],'dark fur uses the independent marking dye, including wings');
+    assert.deepEqual(Array.from(px.subarray(8,12)),[...parse(palette.body).map(v=>Math.round(v*140/191)),255],'dark fur is the body dye at its authored shadow shade, including wings (never the marking dye)');
     assert.deepEqual(Array.from(px.subarray(12,16)),[...parse(palette.body),255],'light fur uses the selected body swatch');
   }
   assert.deepEqual(Array.from(captured.images.flying.pixels.subarray(0,4)),[...parse(palette.eyes),255],'eye core uses its actual eye dye and preserves alpha');

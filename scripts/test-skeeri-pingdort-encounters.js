@@ -212,7 +212,7 @@ const w={THREE,PerchSupport,Shattercasks,CreatureGeneticsRender:renderColors,
   InventoryStacks:{MAX_TOTAL:99},FarmAnimals:{queueItemGenotype(){}},
   __hobunjiPlayerProfile:{worldId:'unit'},__farmLog(){}};
 vm.runInNewContext(read('docs/js/flying-combat-orbit.js'),{window:w,Math});
-for(const name of ['flying-animal-flight','skeeri-ruins','pingdort-registration','pingdort-flocks'])
+for(const name of ['flying-animal-flight','skeeri-ruins','flying-shoulder-rest','pingdort-registration','skeeri-livestock-registration','pingdort-flocks'])
   vm.runInNewContext(read('docs/js/'+name+'.js'),{window:w,Image:TestImage,document:fakeDocument,fetch:testFetch,performance:{now:()=>1000},
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,val)=>storage.set(key,String(val))},
     console,Promise},{filename:name+'.js'});
@@ -253,6 +253,15 @@ async function check(){
   shoulder.stableRole='companion';
   await obsolete;
   assert.equal(appliedRest,null,'a role switch invalidates a pending shoulder curl');
+  // Skeeri shoulder pets share the same curl owner, using Skeeri's own authored rig.
+  assert(w.FlyingShoulderRest.ownsKind('pingdort')&&w.FlyingShoulderRest.ownsKind('skeeri'),'both flying shoulder species register');
+  assert(!w.FlyingShoulderRest.ownsKind('tzatzul'),'other flying species keep their existing shoulder behaviour');
+  const skeeriAvatar={headRig:{},group:{parent:{}}},skeeriPet={creatureKey:'skeeri',stableRole:'shoulderPet',avatarRef:skeeriAvatar};
+  assert.equal(w.SkeeriLivestockRegistration.shoulderHeadRig(null),w.FlyingShoulderRest.BODY_RIG,'unpainted Skeeri still get a deformable shoulder skin');
+  w.AnimalShoulderSpline={decorateAvatar(_three,target,settings,options){assert.equal(target,skeeriAvatar);assert.equal(options.fullSprite,true);appliedRest=settings.shoulderRest;}};
+  assert.equal(await w.SkeeriLivestockRegistration.attachShoulderRest(skeeriPet,skeeriAvatar,w.FlyingShoulderRest.BODY_RIG),true);
+  assert.equal(appliedRest.enabled,true);
+  assert.deepEqual(appliedRest.afterPoints,(await w.SkeeriRuins.loadPerchSpline()).afterPoints,'Skeeri shoulder curl is its own wild perch curl');
   for(const material of Object.values(materials)){
     assert.deepEqual([...material.map.image.pixels.slice(0,3)],[72,85,67],'Only approved moss-green plumage is recolored');
     assert.deepEqual([...material.map.image.pixels.slice(4,8)],[255,255,255,255],'The white eye remains white');
@@ -313,7 +322,7 @@ async function check(){
   assert(circlingBird,'a spawned diving Skeeri can use the no-perch fallback');
   for(const state of ruin.actors){
     if(state.size==='large') continue;
-    assert.equal(state.actor.skeeriFlightPose,'flap','hatch divers must hover, never fold their wings in midair');
+    assert.notEqual(state.actor.skeeriFlightPose,'perched','hatch divers stay airborne, never fold their wings in midair');
     assert(Number.isFinite(state.cooldown),'string identity is not a numeric hatch cooldown');
     assert(Object.isFrozen(state.actor.skeeriPalette),'per-bird appearance is fixed for its lifetime');
     assert.equal(state.actor.skeeriPalette,ruin.palette,'all spawned sizes use the same palette object');
@@ -342,9 +351,31 @@ async function check(){
   assert(Math.abs(circlingBird.actor.facing-Math.atan2(to.z-from.z,to.x-from.x))<1e-9,'Skeeri body faces along the flight heading');
   assert(Math.abs(circlingBird.actor.skeeriDivePitchRad-Math.atan2(to.y-from.y,Math.hypot(to.x-from.x,to.z-from.z)))<1e-9,'nose points along the dive angle');
   w.DevRandomRuin.flightClear=oldClear;
-  for(let i=0;i<120 && circlingBird.phase!=='rest';i++) w.SkeeriRuins.update(.1);
-  assert.equal(circlingBird.phase,'rest','diver returns to its home hover point');
-  assert.equal(circlingBird.actor.skeeriFlightPose,'flap','return to a hatch does not create a midair perch');
+  // No perch: after the dive the diver keeps flying the shared evasion orbit
+  // around the engaged player instead of returning to hover at its hatch.
+  const divesBefore=w.SkeeriRuins.debugSnapshot().dives;
+  let idleFrames=0,restFrames=0,legEnds=0;
+  for(let i=0;i<200;i++){
+    w.SkeeriRuins.update(.1);
+    if(!circlingBird.segment)idleFrames++;
+    if(circlingBird.phase==='rest')restFrames++;
+    if(circlingBird.phase==='orbit'&&circlingBird.segment)legEnds++;
+  }
+  assert.equal(restFrames,0,'an engaged diver never parks at its hatch to hover');
+  assert(idleFrames<=4,'no-perch diver is always flying a leg, not flapping in place ('+idleFrames+' idle frames)');
+  assert(legEnds>0,'evasive orbit legs fill the time between dives');
+  assert(w.SkeeriRuins.debugSnapshot().dives>divesBefore,'the evasive orbit still leads into repeated swept-body dives');
+  // Player leaves: the bird glides small loops about its hatch exit, still never hovering in place.
+  player.x=(home.x+30)*64;player.y=home.z*64;
+  const loitersBefore=w.SkeeriRuins.debugSnapshot().loiters;
+  idleFrames=0;
+  for(let i=0;i<120;i++){w.SkeeriRuins.update(.1);if(!circlingBird.segment)idleFrames++;}
+  assert(w.SkeeriRuins.debugSnapshot().loiters>loitersBefore,'an unengaged diver circles its hatch');
+  assert(idleFrames<=4,'circling the hatch replaces the midair hover ('+idleFrames+' idle frames)');
+  assert.equal(circlingBird.phase,'loiter');
+  assert(Math.hypot(circlingBird.segment.to.x-home.x,circlingBird.segment.to.z-home.z)<=1.51
+    && circlingBird.segment.to.y===home.y,'the loop stays tight around the hatch exit, at hatch height');
+  assert.notEqual(circlingBird.actor.skeeriFlightPose,'perched','circling a hatch does not create a midair perch');
   circlingBird.phase='rest';circlingBird.segment=null;circlingBird.cooldown=99;
   PerchSupport.attach(circlingBird.actor,PerchSupport.point('test:roost',home.x*64,home.z*64,home.y));
   player.x=previousPlayer.x;player.y=previousPlayer.y;playerFloorY=previousPlayer.floor;
