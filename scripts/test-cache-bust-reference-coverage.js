@@ -45,5 +45,32 @@ try {
   result=run();
   assert.equal(result.status,0,result.stdout+result.stderr);
   assert(result.stdout.includes('3 cache-versioned changed docs/ module(s)'),'untracked new module is included in preflight');
-  console.log('cache bust reference coverage: multi-loader, moved lines, transitive repair, idempotence and new modules passed');
+  // Distinct editor modules have identical names (and sometimes identical
+  // old tokens). Bumping one must never dirty the others.
+  for (const editor of ['alpha','beta','gamma']) fs.mkdirSync(path.join(fixture,'docs/tools',editor),{recursive:true});
+  const shared=ref('app.js','shared');
+  write('docs/tools/alpha/app.js','window.alpha=1;\n');
+  write('docs/tools/beta/app.js','window.beta=1;\n');
+  write('docs/tools/gamma/app.js','window.gamma=1;\n');
+  write('docs/tools/alpha/index.html','<script src="tools/alpha/'+shared+'"></script>\n');
+  write('docs/tools/beta/index.html','<script src="'+shared+'"></script>\n');
+  write('docs/tools/gamma/index.html','<script src="app.js"></script>\n');
+  write('docs/tools/alpha/preview.html','<script src="./'+shared+'"></script>\n<script src="../beta/'+shared+'"></script>\n');
+  git('add','.');git('commit','-qm','same-named editors baseline');
+  const betaBefore=read('docs/tools/beta/index.html'), gammaBefore=read('docs/tools/gamma/index.html');
+  write('docs/tools/alpha/app.js','window.alpha=2;\n');
+  result=run('--fix');
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  assert(!read('docs/tools/alpha/index.html').includes(shared));
+  assert(!read('docs/tools/alpha/preview.html').includes('./'+shared+'"'));
+  assert(read('docs/tools/alpha/preview.html').includes('../beta/'+shared+'"'),'qualified cross-editor URL is untouched');
+  assert.equal(read('docs/tools/beta/index.html'),betaBefore,'same basename and token do not imply same asset');
+  assert.equal(read('docs/tools/gamma/index.html'),gammaBefore,'unversioned neighbor stays untouched');
+  const alphaBefore=read('docs/tools/alpha/index.html');
+  write('docs/tools/gamma/app.js','window.gamma=2;\n');
+  result=run('--fix');
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  assert.equal(read('docs/tools/alpha/index.html'),alphaBefore,'unversioned same-named module cannot dirty another loader');
+  assert.equal(read('docs/tools/beta/index.html'),betaBefore);
+  console.log('cache bust reference coverage: multi-loader, transitive repair, idempotence, new modules and same-named editor isolation passed');
 } finally {fs.rmSync(fixture,{recursive:true,force:true});}

@@ -169,14 +169,16 @@
     if (!s) return lastReport;
     s.stoppedAt=clock(); // Drain browser observations before any pixel-probe work.
     session = null;
+    const staticTiming=s.collisionTiming?.stop(); // End timing before any diagnostic cleanup/readout.
+    const collisionEnd=window.WorldCollision?.performanceCounters?.(); // Boundary snapshot, not post-cleanup work.
     stopBrowser(s);
     s.off?.(); // Only called from a scheduler boundary or UI event, never from a render hook.
     s.schedulerOff?.();
     const frames = s.loops.length, denominator = Math.max(1, frames);
     const gaps = distribution(s.gaps);
     const endCounters = counters();
+    if(collisionEnd)endCounters.worldCollision=collisionEnd;
     const collisionDelta=counterChanges(s.startCounters,endCounters).worldCollision; // Includes warmup/interrupted frames, like the other deltas.
-    const staticTiming=s.collisionTiming?.stop(); // Disable timing before the probe's own readback work.
     lastReport = {
       version: 3, reason, areaAtArm: s.area, areas: [...s.areas], elapsedMs: round(s.stoppedAt-s.started), finishedAtMs:round(s.stoppedAt),
       slowSchedulerFrames:s.slowFrames, slowFrameIntervals:s.slowIntervals,
@@ -208,11 +210,14 @@
       outside: { buckets: new Map() }, // Explicit timing brackets in microtasks and other callbacks between scheduler frames.
       previousFrame:null, slowFrames:[], slowIntervals:[], terminalGap:null,
       maxCollisionCandidates:0, collisionFrameStart:null, // Only sampled in the armed scheduler capture.
-      collisionTiming:window.WorldCollision?.startStaticQueryTiming?.(clock), browserStops:[],
+      collisionTiming:null, browserStops:[],
       browser:{startPage:pageState(),pageEvents:[],longtask:{supported:false,count:0,totalMs:0,worst:[]},
         'long-animation-frame':{supported:false,count:0,totalMs:0,worst:[]}},
       off: null, schedulerOff: null, hookAvailable: false, matrixFailures: 0, nonWorld: 0, startCounters:counters() };
     observeBrowser(s);
+    const collisionStart=window.WorldCollision?.performanceCounters?.(); // Exclude baseline observers and other diagnostic readers.
+    if(collisionStart)s.startCounters.worldCollision=collisionStart;
+    s.collisionTiming=window.WorldCollision?.startStaticQueryTiming?.(clock);
     s.schedulerOff = window.RuntimeFrameScheduler?.registerTimingObserver?.({
       beginFrame(timestamp) { if (session === s) { openFrame(s,timestamp); if(session===s)s.collisionFrameStart=window.WorldCollision?.performanceCounters?.().staticCandidates??null; } },
       subscriber(id,phase,ms) {
