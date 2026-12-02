@@ -358,6 +358,11 @@
       modifiers: Object.freeze({ outgoingDamage: 0.92, staminaCost: 1.10 }),
       desc: "Illusory fear weakens committed strikes and makes exertion feel more costly."
     }),
+    potionTolerance: Object.freeze({
+      name: "Potion Tolerance", unlimitedStacks: true, multiplicativeStacks: true,
+      modifiers: Object.freeze({ potionEfficacy: 0.8 }),
+      desc: "Every potion drunk adds a stack and refreshes a 30-second timer. Each existing stack multiplies the next potion’s effect by 80%. All stacks expire together."
+    }),
     knockdown: Object.freeze({
       name: "Knockdown", maxStacks: 1, durationStacksInstead: true,
       modifiers: Object.freeze({}),
@@ -411,12 +416,12 @@
     const store = timedDebuffStore(entity, true); // Existing runtime-only status store.
     const previous = store[id]; // Captures active remaining duration or normal stacks.
     const addedStacks = Math.max(1, Math.floor(Number(options.stacks) || 1)); // Stack-granting perks count as extra duration units for knockdown.
-    const maxStacks = Math.max(1, Math.floor(Number(def.maxStacks) || 1)); // Normal stack cap; knockdown displays just one.
+    const maxStacks = def.unlimitedStacks ? Number.MAX_SAFE_INTEGER : Math.max(1, Math.floor(Number(def.maxStacks) || 1)); // Normal stack cap; knockdown displays just one.
     const stacks = durationOnly ? 1 : Math.min(maxStacks, Math.max(0, Number(previous?.stacks) || 0) + addedStacks);
     const power = durationOnly ? 1 : Math.max(incomingPower, Number(previous?.power) || 0); // A weaker refresh never downgrades normal debuffs.
     const modifiers = Object.fromEntries(Object.entries(def.modifiers || {}).map(([key, value]) => [
       key,
-      scaledTimedDebuffModifier(value, power, stacks, def.minModifier, def.maxModifier),
+      def.multiplicativeStacks ? Math.max(Number.MIN_VALUE, value ** stacks) : scaledTimedDebuffModifier(value, power, stacks, def.minModifier, def.maxModifier),
     ])); // Every runtime consumer can read cheap materialized modifiers.
     const expiresAtMs = durationOnly
       ? Math.max(appliedAtMs, Number(previous?.expiresAtMs) || 0) + duration * addedStacks * incomingPower * 1000

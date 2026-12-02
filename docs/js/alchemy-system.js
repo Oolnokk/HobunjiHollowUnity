@@ -192,6 +192,8 @@
   const potionBatches = new Map(); // Tracks the number of bottles produced by each reagent trio in an inventory stack.
   const discoveredRecipes = new Set(); // Recipe-level discovery state.
   let activeEffects = []; // Timed alchemy effects exposed through EffectBuffBar.
+  const POTION_TOLERANCE_ID = 'potionTolerance'; // Shared ResourceSystem timed-debuff identity for HUD, consumption and saves.
+  const POTION_TOLERANCE_DURATION_S = 30; // Refresh window for the entire tolerance stack.
   let selectedReagents = []; // Existing table selection state.
   let targetedRecipeId = null; // Current intentional known recipe.
   let favoriteRecipes = []; // Per-character three-reagent assemblies, with optional known reaction targets.
@@ -203,7 +205,10 @@
     deps = injectedDeps; // All runtime adapters remain injected by game.js.
     window.EffectBuffBar?.registerProvider('alchemy', () => {
       const now = performance.now() / 1000; // Convert expiries to HUD seconds.
-      return activeEffects.map(effect => ({ ...effect, sourceLabel: 'Alchemy', timeBasis: 'real', description: RECIPE_DEFS[effect.recipeId]?.desc || effect.desc || 'Temporary alchemy effect.', remainingS: effect.expiresAt - now }));
+      const entries = activeEffects.map(effect => ({ ...effect, sourceLabel: 'Alchemy', timeBasis: 'real', description: RECIPE_DEFS[effect.recipeId]?.desc || effect.desc || 'Temporary alchemy effect.', remainingS: effect.expiresAt - now })); // Existing boon entries remain independent of tolerance.
+      const tolerance = potionTolerance(playerEntity()); // Read the entity’s authoritative debuff for the HUD and gear menu.
+      if (tolerance) entries.push({ key: POTION_TOLERANCE_ID, label: tolerance.name, icon: '🧪', kind: 'bane', sourceLabel: 'Alchemy', timeBasis: 'real', durationS: POTION_TOLERANCE_DURATION_S, remainingS: tolerance.remainingS, stacks: tolerance.stacks, description: `Next potion: ${Number((tolerance.modifiers.potionEfficacy * 100).toFixed(2))}% efficacy. Each drink refreshes all stacks for 30 seconds.` });
+      return entries;
     });
     registerReagentItemDefs();
   }
@@ -751,20 +756,30 @@
     discoverRecipe(native.id, 'ate native reagent'); deps?.refreshItemScroll?.(); deps?.saveMemberWorldData?.();
     return { ...result, raw: true, potencyFactor: RAW_POTENCY_FACTOR, message: `${definition.icon} Ate ${definition.label}: a weak ${native.label} reaction.` };
   }
+  function potionTolerance(entity) {
+    return window.ResourceSystem?.getTimedDebuffs?.(entity)?.find(effect => effect.id === POTION_TOLERANCE_ID) || null;
+  }
+  function addPotionTolerance(entity) {
+    window.ResourceSystem?.applyTimedDebuff?.(entity, POTION_TOLERANCE_ID, POTION_TOLERANCE_DURATION_S, { source: 'alchemy' });
+    window.EffectBuffBar?.refresh(true);
+  }
   function drinkPotion(itemKey, entity = playerEntity()) {
     const payload = POTION_ITEMS[itemKey] || parseBrewedItemKey(itemKey) || getPotionEffectsFromKey(itemKey); // Modern/legacy stack payload.
-    if (!payload || (deps?.inventory?.[itemKey] || 0) < 1) return { ok: false, message: 'No potion to drink.' };
+    if (!payload || !entity || (deps?.inventory?.[itemKey] || 0) < 1) return { ok: false, message: 'No potion to drink.' };
+    const efficacy = window.ResourceSystem?.timedDebuffModifier?.(entity, 'potionEfficacy') ?? 1; // Only pre-existing stacks affect this drink.
     if (payload.recipeId) {
       const definition = RECIPE_DEFS[payload.recipeId]; // Explicit use mode.
       if (definition.useMode !== 'drink') return { ok: false, message: definition.useMode === 'throw' ? 'That is a throwing flask.' : definition.useMode === 'gift' ? 'Gift that perfume to your spouse.' : 'That must be administered to livestock.' };
-      const result = applyRecipeToEntity(payload.recipeId, potencyMultiplier(payload.potencyTier), entity, { potencyTier: payload.potencyTier });
+      const result = applyRecipeToEntity(payload.recipeId, potencyMultiplier(payload.potencyTier) * efficacy, entity, { potencyTier: payload.potencyTier });
       if (!result.ok) return result;
       deps.inventory[itemKey]--; deps.clampInventoryStack?.(itemKey);
       syncPotionStack(itemKey); // Consumption can change which recipe forms the majority.
+      addPotionTolerance(entity); // Only a successfully consumed potion adds a stack.
       return { ok: true, message: `${definition.icon} Drank ${definition.label}.`, recipeId: payload.recipeId };
     }
     deps.inventory[itemKey]--; deps.clampInventoryStack?.(itemKey); // Preserve legacy item rather than delete on migration.
-    if (payload.legacyEffects?.includes('speed')) addTimedEffect({ id: `legacy-${itemKey}`, label: 'Legacy Speed', icon: '🏃', stat: 'movementSpeed', magnitude: 0.25, durationS: 60 }, 1, 0);
+    if (payload.legacyEffects?.includes('speed')) addTimedEffect({ id: `legacy-${itemKey}`, label: 'Legacy Speed', icon: '🏃', stat: 'movementSpeed', magnitude: 0.25, durationS: 60 }, efficacy, 0);
+    addPotionTolerance(entity);
     return { ok: true, message: `🧪 Drank preserved legacy potion (${payload.legacyEffects?.join(', ') || 'unknown effect'}).` };
   }
 
@@ -791,11 +806,23 @@
   const getPerceptionMultiplier = () => 1 + statMagnitude('perception');
   const getFootingDamageMultiplier = () => 1 + statMagnitude('footingDamage') + recipeMagnitude('potionOfStrength') * STRENGTH_FOOTING_DAMAGE_RATIO;
   const getWorkSpeedMultiplier = () => 1 + recipeMagnitude('potionOfStrength') * STRENGTH_WORK_SPEED_RATIO;
-  function serializeActiveEffects() { const now = performance.now() / 1000; return activeEffects.map(effect => ({ recipeId: effect.recipeId, remainingS: effect.expiresAt - now, magnitude: effect.magnitude, potencyTier: effect.potencyTier || 0 })).filter(effect => effect.remainingS > 0); } // Save remaining time.
+  function serializeActiveEffects() {
+    const now = performance.now() / 1000; // Existing wall-clock potion boons retain their original lifetime.
+    const records = activeEffects.map(effect => ({ recipeId: effect.recipeId, remainingS: effect.expiresAt - now, magnitude: effect.magnitude, potencyTier: effect.potencyTier || 0 })).filter(effect => effect.remainingS > 0); // Existing save format remains an array.
+    const tolerance = potionTolerance(playerEntity()); // Save the status once in the local character’s alchemy data.
+    if (tolerance) records.push({ recipeId: POTION_TOLERANCE_ID, remainingS: tolerance.remainingS, stacks: tolerance.stacks });
+    return records;
+  }
   function restoreActiveEffects(saved) {
     activeEffects = [];
     const now = performance.now() / 1000; // New page clock.
     const legacyMap = { strength:'potionOfStrength', speed:'potionOfSpeed', perception:'potionOfPerception', vigor:'potionOfVigor', fortitude:'potionOfPoise' }; // Honest legacy mappings.
+    const entity = playerEntity(); // Restoring a character replaces their previous tolerance instead of accumulating stacks.
+    window.ResourceSystem?.clearTimedDebuff?.(entity, POTION_TOLERANCE_ID);
+    const tolerance = (saved || []).find(record => record?.recipeId === POTION_TOLERANCE_ID); // Optional in older saves.
+    if (Number.isFinite(tolerance?.remainingS) && tolerance.remainingS > 0 && Number.isSafeInteger(tolerance.stacks) && tolerance.stacks > 0) {
+      window.ResourceSystem?.applyTimedDebuff?.(entity, POTION_TOLERANCE_ID, Math.min(POTION_TOLERANCE_DURATION_S, tolerance.remainingS), { stacks: tolerance.stacks, source: 'alchemy' });
+    }
     (saved || []).forEach(record => { const definition = RECIPE_DEFS[record.recipeId || record.key] || RECIPE_DEFS[legacyMap[record.key]]; if (!definition || !(record.remainingS > 0) || !['buff','narcotic'].includes(definition.application)) return; const tier = Math.max(0, Math.min(4, Number(record.potencyTier) || 0)); activeEffects.push({ recipeId: definition.id, key: definition.id, label: definition.label, icon: definition.icon, kind: 'boon', stat: definition.stat, secondaryStat: definition.secondaryStat, magnitude: Number(record.magnitude) || definition.magnitude * potencyMultiplier(tier), durationS: definition.durationS, expiresAt: now + record.remainingS, potencyTier: tier }); });
     window.EffectBuffBar?.refresh(true);
   }
@@ -821,6 +848,7 @@
     // list inside the signature just changed); otherwise poll on a throttle.
     if (!expired && now - _lastContextCheckAt < CONTEXT_CHECK_INTERVAL_S) return;
     _lastContextCheckAt = now;
+    window.EffectBuffBar?.refresh(); // Poll the shared countdown even when tolerance is the only active alchemy effect.
     const signature = contextSignature();
     if (signature !== lastContextSignature) {
       lastContextSignature = signature;
