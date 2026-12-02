@@ -142,7 +142,7 @@ window.Mounts.updateMountedMovement(1/60);
   deps.isShoulderSurfMode = () => true;
   window.GroundObstacleAvoidance.reset('mounted');
   player.x = mount.x = 3.5 * TILE; player.y = mount.y = 6.5 * TILE;
-  input.x = 0; input.y = -1; // Forward only: no turning rein, so the intent is whatever the ride already had (east, toward the rock).
+  input.x = 0; input.y = -1; // Forward aligns to the fixture camera bearing (east, toward the rock).
   window.Mounts.updateMountedMovement(1 / 60); window.MountedCameraFollow.sync(1 / 60);
   const intent0 = window.Mounts.intendedHeading;
   assert(Math.abs(deps.angleDiff(intent0, 0)) < 0.3, 'the ride is heading toward the rock');

@@ -2,8 +2,8 @@
   'use strict';
   // Mounts, companion movement, sound effects and music (AudioSystem before its consumers).
   const scriptUrls = [
-    "js/mount-system.js?v=20261202rigMountPet1",
-    "js/mounted-camera-follow.js?v=20261201h63d8e36",
+    "js/mount-system.js?v=20261202forwardCamera2",
+    "js/mounted-camera-follow.js?v=20261202forwardCamera2",
     "js/companion-movement-speed.js?v=20261124companionRebase1",
     "js/audio-system.js?v=20261201h1784348",
     "js/honeyfuzzle-audio.js?v=20261114queenPerf1",
