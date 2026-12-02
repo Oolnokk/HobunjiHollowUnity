@@ -15,7 +15,7 @@
   //   offset from the heading: the camera is relative to the heading, and free
   //   to inspect the world or aim while the mount keeps its course.
   // * Never recenters on boarding, and ignores intent snaps the camera already
-  //   matches (Mounts.consumeHeadingRebase(): committed camera-aimed vaults).
+  //   matches (Mounts.consumeHeadingRebase(): forward alignment or camera-aimed vaults).
   // * Eased (FOLLOW_RATE_PER_S) so a fast turn does not whip the view; the
   //   remainder is dropped on dismount, a scripted camera, or any other camera
   //   owner, so nothing "catches up" afterwards.
@@ -48,9 +48,11 @@
     if (!carrier) { if (entity) reset('dismounted'); return; }
     const heading = mounts.intendedHeading; // Where the mount is trying to go, not where its body currently points.
     if (!Number.isFinite(heading)) { lastHeading = null; pendingRad = 0; return; }
-    if (!deps.isGameplayCamera()) { entity = carrier; lastHeading = null; pendingRad = 0; debug.active = false; debug.lastReason = 'camera-owned'; return; }
-    if (mounts.consumeHeadingRebase?.()) { // The camera already looks along this heading.
-      entity = carrier; lastHeading = heading; pendingRad = 0; debug.rebases++; debug.lastReason = 'rebase';
+    const rebased = mounts.consumeHeadingRebase?.(); // Consume even under other camera owners; never replay an old alignment on return.
+    if (!deps.isGameplayCamera()) { entity = carrier; lastHeading = null; pendingRad = 0; debug.active = false; debug.pendingDeg = 0; debug.lastReason = 'camera-owned'; return; }
+    if (rebased) { // The camera already looks along this heading.
+      entity = carrier; lastHeading = heading; pendingRad = 0;
+      debug.active = true; debug.pendingDeg = 0; debug.rebases++; debug.lastReason = 'rebase';
       return;
     }
     if (entity === carrier && lastHeading !== null) {
