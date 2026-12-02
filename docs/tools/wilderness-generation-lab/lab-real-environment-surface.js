@@ -52,15 +52,15 @@
 
   function refresh() {
     applyOverridesFromUi();
-    // The live material owns opacity; these former legacy editor inputs are
-    // now readouts, not independently editable preview settings.
-    const opacity = window.EnvironmentSurfaceMicroPlateau?.debugSnapshot?.().opacity;
-    for (const id of ['winterOpacity', 'winterOpacityNum']) {
-      const control = document.getElementById(id); // Displays the live preset.
+    // The live surface owns opacity and height; these legacy controls are readouts.
+    const surface = window.EnvironmentSurfaceMicroPlateau?.debugSnapshot?.(); // Uses the selected live mode, even before its rebuild.
+    for (const [id, value] of [['winterOpacity', surface?.opacity], ['winterOpacityNum', surface?.opacity],
+      ['winterHeight', surface?.thickness], ['winterHeightNum', surface?.thickness]]) {
+      const control = document.getElementById(id);
       if (!control) continue;
       control.disabled = true;
-      control.title = 'Opacity is set by the live game material';
-      if (Number.isFinite(opacity)) control.value = String(opacity);
+      control.title = 'Set by the live game surface';
+      if (Number.isFinite(value)) control.value = String(value);
     }
     rebuildShimGrid();
     // forceRebuild() only tears down an existing build when a surface is
