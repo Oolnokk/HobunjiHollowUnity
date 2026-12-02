@@ -280,6 +280,7 @@
   }
 
   function _disposeBanditProp(zoneId, entry) {
+    entry.disposeCollision?.(); // Revealed treasure chest is retired with its tent record.
     if (entry.chestTileKey) _banditChestsByZone.get(zoneId)?.delete(entry.chestTileKey);
     _restoreBanditTentGridCollision(zoneId, entry);
     if(entry.propId)window.CratePiles?.unregisterPile?.(zoneId,entry.propId);
@@ -1794,7 +1795,9 @@
     let lookup = _banditChestsByZone.get(zoneId);
     if (!lookup) { lookup = new Map(); _banditChestsByZone.set(zoneId, lookup); }
     lookup.set(chestTileKey, { rec, obj, mesh });
-    meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id, chestTileKey });
+    const disposeCollision=window.WorldCollision?.registerCollider({id:'bandit-chest:'+obj.id,area:zoneId,role:'solid',standable:true,
+      bounds:{minX:col+.19,maxX:col+.81,minZ:row+.27,maxZ:row+.73,minY:mesh.position.y,maxY:mesh.position.y+.48}}); // WildTreasure's actual body/lid geometry.
+    meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id, chestTileKey, disposeCollision });
   }
 
   function chestObjectAt(zoneId, col, row) {
