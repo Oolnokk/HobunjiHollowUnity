@@ -37,6 +37,11 @@
   function ownerInfo(object, deps) {
     let node = object; // Walked to the floor-relative owner roots used by the existing Pixel Probe owner labels.
     while (node) {
+      const familyChildId = node.userData?.familyBabyId; // A carried child has its own portrait and limbs under the carrier.
+      if (familyChildId && node.userData.hobunjiFamilyBabyPhysicalCarry) {
+        const walker = deps?.npcWalkers?.find(w => w?.rec?.id === familyChildId);
+        return { kind: 'carried family child', label: walker?.rec?.name || familyChildId, root: node, walker };
+      }
       if (node === deps?.playerMesh) {
         const appearance = deps.getPlayerData?.()?.appearance || {};
         return {
@@ -148,7 +153,12 @@
     if (!owner?.root || !dumpApi?.dumpSubtree || !dumpApi?.formatReport) return null;
     const lines = [`=== Local transform dump: ${owner.kind} "${owner.label}" (selected from the nearest visible owned ray hit) ===`];
     lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(owner.root), { title: `${owner.kind} rig` }));
-    lines.push(...headDiagnosticLines(owner));
+    if (owner.kind === 'carried family child') {
+      const data = owner.root.userData; // The carry proxy has baked art and an independently animated limb subtree.
+      lines.push(`Family rig: stage=${owner.walker?._childPhase || owner.walker?.rec?.childGrowthStage || '-'} carryArt=${data.familyBabyArtMode || '-'} height=${fmt(data.familyBabyHeight)}`);
+    } else {
+      lines.push(...headDiagnosticLines(owner));
+    }
     return lines.join('\n');
   }
 

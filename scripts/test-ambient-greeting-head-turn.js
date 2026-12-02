@@ -3,6 +3,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const vm = require('node:vm');
 
 const ambient = fs.readFileSync('docs/js/ambient-dialogue.js', 'utf8'); // Verifies player- and NPC-directed ambient greetings own only NPC neck yaw.
 const composer = fs.readFileSync('docs/js/player-body-transform-composer.js', 'utf8'); // Verifies NPC greeting yaw reads the player's physical head-turn cap.
@@ -78,5 +79,24 @@ assert.match(
 assert.match(loader, /player-body-transform-composer\.js\?v=[A-Za-z0-9_-]+/, 'composer cache bust must ship');
 assert.match(index, /ambient-dialogue\.js\?v=[A-Za-z0-9_-]+/, 'ambient greeting cache bust must ship');
 assert.match(index, /js\/pixel-probe\.js\?v=\w+/, 'combined greeting + lich Pixel Probe cache bust must ship');
+
+const context = {
+  state: { deps: { isDialogueOpen: () => false } },
+  window: {
+    PerpRotation: { clampedNeckYaw() { throw new Error('Camera-facing must not redirect a greeting'); } },
+    ActorRigCompositor: {
+      canWriteSolvedTransform: () => true,
+      setSolvedEulerAxes(neck, _pitch, yaw) { neck.rotation.y = yaw; return true; },
+    },
+  },
+}; // Executes the actual greeting solve with a simulated conflicting camera rule.
+const greeting = ambient.slice(ambient.indexOf('  function playerHeadMaxYawRad('), ambient.indexOf('  function releaseGreetingHeadTurn('));
+vm.runInNewContext(greeting, context);
+const walker = { rec: { id: 'greeter' }, rot: Math.PI / 4, root: { position: { x: 0, z: 0 } }, neckJoint: { rotation: {}, quaternion: {} } };
+assert(context.applyGreetingHeadTurn(walker, { x: 1, z: 0 }));
+assert(Math.abs(walker.neckJoint.rotation.y - Math.PI / 4) < 1e-8, 'a reachable target retains its bearing');
+assert(context.applyGreetingHeadTurn(walker, { x: -1, z: 0 }));
+assert(Math.abs(walker.neckJoint.rotation.y + 65 * Math.PI / 180) < 1e-8, 'an unreachable target retains the physical turn cap');
+assert.equal(walker.rot, Math.PI / 4, 'greeting leaves body direction alone');
 
 console.log('Ambient greeting head-turn checks passed.');
