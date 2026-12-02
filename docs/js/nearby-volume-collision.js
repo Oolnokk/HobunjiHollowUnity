@@ -434,6 +434,7 @@
     while (stack.length) {
       const node = stack.pop();
       if (!node) continue;
+      if (node.userData?.worldCollisionManagedCover) continue; // Explicit physical declarations own the entire prop; no stale recipe envelope.
       if (node.userData?.wildernessRootSpansLocal) indexTreeRoots(node); // Render-only tree culling must never switch physical roots off.
       if (node.visible === false) continue;
       const semantic = semanticCoverFor(node);
@@ -588,6 +589,11 @@
       nearest = { candidate, t };
     }
 
+    const declared=window.WorldCollision?.segmentHit?.(activeArea(),start,end,projectileRadius); // Reuse live crate/chest boxes; don't rebuild their geometry in the scene scan.
+    if(declared&&(!nearest||declared.t<nearest.t)){
+      nearest={t:declared.t,candidate:{node:declared.object,kind:'object',key:declared.id,source:'declared-world-collider',
+        heightWorld:declared.bounds.maxY-declared.bounds.minY}};
+    }
     lastSegmentMs = Number((performance.now() - startedAt).toFixed(3));
     maxSegmentMs = Math.max(maxSegmentMs, lastSegmentMs);
     if (!nearest) return null;
