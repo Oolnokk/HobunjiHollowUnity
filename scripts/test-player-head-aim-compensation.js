@@ -40,33 +40,38 @@ const root = { isObject3D: true, quaternion: new Q() }; // Models the composed p
 const parent = { isObject3D: true, quaternion: new Q(), parent: root }; // Includes an authored portrait-parent orientation.
 const neck = { parent, rotation: rotation(0.1,0.2,0), get quaternion(){return eulerQ(this.rotation.x,this.rotation.y,this.rotation.z);}, updateWorldMatrix() {},
   getWorldPosition(out) { return out.copy(new V(0,1.4,0).applyQuaternion(root.quaternion)); } }; // Neck pivot follows the leaned body.
-const context = { THREE: { Vector3: V, Quaternion: Q, MathUtils: { radToDeg: v => v*180/Math.PI } },
+const context = { THREE: { Vector3: V, Quaternion: Q, MathUtils: { radToDeg: v => v*180/Math.PI, degToRad: v => v*Math.PI/180, clamp: (v,min,max) => Math.max(min,Math.min(max,v)) } },
   headAimTarget: new V(), headAimOrigin: new V(), headAimDirection: new V(), headAimParentQuaternion: new Q(),
-  headAimEnabled: false, headAimSource: null, currentPlayerNeckJoint: () => neck }; // Supplies only IO/state; all aim math below is production code.
+  headAimEnabled: false, headAimSource: null, headAimMaxYaw: Math.PI, headAimMaxPitch: Math.PI, currentPlayerNeckJoint: () => neck }; // Supplies only IO/state; all aim math below is production code.
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('  function hierarchyWorldQuaternion('), source.indexOf('  function quaternionEulerDegrees(')), context);
 vm.runInContext(source.slice(source.indexOf('  function applyPlayerNeckYawLimit('), source.indexOf('  function setHeadAimTarget(')), context);
-context.window = { PerpRotation: { clampedNeckYaw() { throw new Error('Fishing gaze must bypass the camera-facing clamp'); } } }; // Detects late render overrides that previously turned fishing heads away.
+context.window = { PerpRotation: { clampedNeckYaw() { throw new Error('Directed gaze must bypass the camera-facing clamp'); } } }; // Detects late render overrides that previously turned heads away.
 vm.runInContext(fs.readFileSync('docs/js/rig-transform-layers.js','utf8'),context);
 vm.runInContext(source.slice(source.indexOf('  function setHeadAimTarget('), source.indexOf('  // Diagnostics only.')), context);
 for (let i = 0; i < 8; i++) {
   const yaw = i*Math.PI/4; // Every compass heading must preserve aim under a thirty-degree lean and additional roll.
   root.quaternion = eulerQ(Math.PI/6,yaw,0.12);
   parent.quaternion = eulerQ(0,0.15,0);
-  for (const water of [false,true]) {
+  for (const source of ['interaction-ray', 'fishing-water', 'npc-dialogue']) {
+    const water = source === 'fishing-water'; // Dialogue uses the same camera-free aim with an anatomical range.
     root.quaternion = eulerQ(Math.PI/6,yaw + (water ? -152*Math.PI/180 : 0),0.12); // Reproduces fishing's authored backward torso twist.
     const point = new V(Math.sin(yaw)*8,water ? 0.35 : 2.1,Math.cos(yaw)*8); // Fishing looks down at the selected water surface.
-    assert(context.setHeadAimTarget(point,water ? 'fishing-water' : 'interaction-ray'));
+    assert(context.setHeadAimTarget(point,source,source === 'npc-dialogue' ? 65 : 180,source === 'npc-dialogue' ? 45 : 180));
     const before = neck.rotation.clone(), undo = [], debug = {}; // Captures gameplay pose before temporary render compensation.
     context.applyPlayerHeadAim(undo,debug);
     assert.equal(context.window.ActorRigCompositor.getDebug().activeRenderPoses,1,'render gaze is a compositor-owned quaternion');
     if (water) { context.applyPlayerNeckYawLimit(debug, {}); assert.equal(debug.neckYaw.waterTargetLocked, true); }
+    if (source === 'npc-dialogue') {
+      context.applyPlayerNeckYawLimit(debug, {});
+      assert.equal(debug.neckYaw.source, 'npc-dialogue');
+    }
     const worldQ = new Q().multiply(root.quaternion).multiply(parent.quaternion).multiply(eulerQ(neck.rotation.x,neck.rotation.y,neck.rotation.z)); // Actual displayed head orientation.
     const actual = new V(0,0,1).applyQuaternion(worldQ);
     const expected = new V().copy(point).sub(neck.getWorldPosition(new V())); // Desired ray from the neck after body lean/translation.
     const length = Math.sqrt(expected.lengthSq());
     assert(Math.hypot(actual.x-expected.x/length,actual.y-expected.y/length,actual.z-expected.z/length) < 1e-10);
-    assert.strictEqual(debug.headAim.source,water ? 'fishing-water' : 'interaction-ray');
+    assert.strictEqual(debug.headAim.source,source);
     undo.reverse().forEach(fn => fn());
     assert.equal(context.window.ActorRigCompositor.getDebug().activeRenderPoses,0);
     assert.deepStrictEqual([neck.rotation.x,neck.rotation.y,neck.rotation.z,neck.rotation.order],[before.x,before.y,before.z,before.order],'temporary counter-lean is restored after each draw');

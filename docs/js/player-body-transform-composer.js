@@ -34,8 +34,9 @@
   const headAimOrigin = new THREE.Vector3(); // Reused for the neck's position after all body lean has been composed.
   const headAimDirection = new THREE.Vector3(); // Reused to resolve the target in the final neck-parent orientation.
   const headAimParentQuaternion = new THREE.Quaternion(); // Inverts final body yaw/pitch/roll without treating mirrored scale as rotation.
-  let headAimEnabled = false; // Dialogue, cutscene, inspection, and ragdoll owners clear this target.
+  let headAimEnabled = false; // Cutscene, inspection, and ragdoll owners clear this target.
   let headAimSource = null; // Exposed through existing mobile render diagnostics.
+  let headAimMaxYaw = Math.PI, headAimMaxPitch = Math.PI; // Optional physical range for staged eye contact.
   let pendingCapture = null; // One-shot callback fired mid-render, after the temporary delta lands but before it's undone — see captureNextRenderTransforms().
 
   function finite(value, fallback = 0) {
@@ -147,6 +148,10 @@
       renderDebug.neckYaw = { source: 'fishing-water', renderedDeg: THREE.MathUtils.radToDeg(neckJoint.rotation.y), waterTargetLocked: true };
       return; // Fishing's authored torso twist and side camera must not override the solved water gaze.
     }
+    if (renderDebug.headAim?.source === 'npc-dialogue') {
+      renderDebug.neckYaw = { source: 'npc-dialogue', renderedDeg: THREE.MathUtils.radToDeg(neckJoint.rotation.y) };
+      return; // The final dialogue solve already applied its physical limits.
+    }
     const rawYaw = finite(neckJoint.rotation.y); // Game-authored local neck yaw inspected below before the visual physical limit is applied.
     const sitState = window.__hobunjiFurnitureDebug?.sitInteraction; // Used only to distinguish the seated camera-look fallback from normal aim clamping.
     const seated = sitState?.phase === 'active';
@@ -175,10 +180,14 @@
     };
   }
 
-  function setHeadAimTarget(point, source = 'interaction-ray') {
+  function setHeadAimTarget(point, source = 'interaction-ray', maxYawDeg = 180, maxPitchDeg = 180) {
     headAimEnabled = !!point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
     headAimSource = headAimEnabled ? source : null;
-    if (headAimEnabled) headAimTarget.copy(point);
+    if (headAimEnabled) {
+      headAimTarget.copy(point);
+      headAimMaxYaw = THREE.MathUtils.degToRad(maxYawDeg);
+      headAimMaxPitch = THREE.MathUtils.degToRad(maxPitchDeg);
+    }
     return headAimEnabled;
   }
 
@@ -208,10 +217,10 @@
       const previousRotation = neck.rotation.clone(); // Isolated tools without the shared ledger.
       undo.push(() => { neck.rotation.copy(previousRotation); });
     }
-    neck.rotation.set(
-      -Math.atan2(headAimDirection.y, Math.hypot(headAimDirection.x, headAimDirection.z)),
-      Math.atan2(headAimDirection.x, headAimDirection.z), 0, 'YXZ'
-    );
+    const pitch = -Math.atan2(headAimDirection.y, Math.hypot(headAimDirection.x, headAimDirection.z));
+    const yaw = Math.atan2(headAimDirection.x, headAimDirection.z);
+    neck.rotation.set(THREE.MathUtils.clamp(pitch, -headAimMaxPitch, headAimMaxPitch),
+      THREE.MathUtils.clamp(yaw, -headAimMaxYaw, headAimMaxYaw), 0, 'YXZ');
     renderDebug.headAim = {
       source: headAimSource, target: { x: headAimTarget.x, y: headAimTarget.y, z: headAimTarget.z },
       pitchDeg: THREE.MathUtils.radToDeg(neck.rotation.x),

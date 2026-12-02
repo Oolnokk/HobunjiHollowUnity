@@ -61,8 +61,8 @@ assert.match(
 );
 assert.match(
   game,
-  /if \(dialogueOpen\) faceNpcDialogueParticipants\(\);/,
-  'eye contact must be refreshed continuously while dialogue remains open',
+  /updatePlayerHeadAim\(\);[^\n]*\n\s*if \(dialogueOpen && !paused\) faceNpcDialogueParticipants\(\);/,
+  'eye contact must publish after ordinary aiming every active dialogue frame',
 );
 
 assert.match(

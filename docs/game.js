@@ -12994,7 +12994,7 @@
       // `lookAt` field, applied in makeNpcWalker's update()) builds on, so a
       // seated NPC can fix their gaze on a fire/altar/anything else authored
       // without one of these being a dialogue participant.
-      function _aimNeckAtWorldPoint(neckJoint, selfRootPosition, selfModelHeight, targetWorld, maxYawDeg, maxPitchDeg, debugEntity, selfEyeWorldOverride = null) {
+      function _aimNeckAtWorldPoint(neckJoint, selfRootPosition, selfModelHeight, targetWorld, maxYawDeg, maxPitchDeg, debugEntity, selfEyeWorldOverride = null, exactGaze = false) {
         if (!neckJoint?.parent || neckJoint.userData?.maskboundHeadtakerNeckControlled) return false;
         const compositor = window.ActorRigCompositor;
         if (compositor && !compositor.canWriteSolvedTransform(neckJoint,'quaternion')) return false;
@@ -13009,7 +13009,9 @@
         const yawDeg = Math.max(-maxYawDeg, Math.min(maxYawDeg, Math.atan2(direction.x, direction.z) * 180 / Math.PI));
         if (debugEntity?.perpState) window.PerpRotation.setHeadtrackHint?.(debugEntity.perpState, Math.atan2(targetWorld.x - selfEyeWorld.x, targetWorld.z - selfEyeWorld.z)); // World gaze bearing: 'headtrack' tier of the body's dead-zone corrective direction.
         const pitchDeg = Math.max(-maxPitchDeg, Math.min(maxPitchDeg, -Math.atan2(direction.y, Math.max(.0001, horizontal)) * 180 / Math.PI));
-        const localYaw = window.PerpRotation.clampedNeckYaw?.(neckJoint, selfRootPosition, yawDeg * Math.PI / 180, maxYawDeg * Math.PI / 180, camera.position) ?? yawDeg * Math.PI / 180;
+        // A conversation partner's gaze keeps its target bearing even through the camera's edge-on zone.
+        const localYaw = exactGaze ? yawDeg * Math.PI / 180
+          : window.PerpRotation.clampedNeckYaw?.(neckJoint, selfRootPosition, yawDeg * Math.PI / 180, maxYawDeg * Math.PI / 180, camera.position) ?? yawDeg * Math.PI / 180;
         if (compositor) return compositor.setSolvedEuler(neckJoint, pitchDeg * Math.PI / 180, localYaw, 0);
         neckJoint.rotation.set(pitchDeg * Math.PI / 180, localYaw, 0);
         return true;
@@ -13128,6 +13130,7 @@
             maxPitchDeg,
             walker,
             npcFaceWorld,
+            true,
           );
         }
         if (playerNeckJoint && npcFaceWorld) {
@@ -13138,9 +13141,10 @@
           const playerMaxYawDeg = Math.max(
             maxYawDeg,
             cfg.playerHeadMaxYawDeg ?? 0,
+            window.PlayerBodyTransformComposer?.getHeadMaxYawDeg?.() ?? 65,
             THREE.MathUtils.radToDeg(window.PerpRotation.PERP_DEAD_RAD + window.PerpRotation.PERP_DEAD_HYSTERESIS_RAD) + 2,
           );
-          _aimNeckAtWorldPoint(
+          if (!window.CharacterActionLocks?.isLocked?.('player', 'head') && _aimNeckAtWorldPoint(
             playerNeckJoint,
             playerMesh.position,
             playerAvatarModelHeight,
@@ -13149,7 +13153,11 @@
             maxPitchDeg,
             player,
             playerFaceWorld,
-          );
+            true,
+          )) {
+            // Resolve the same contact again after render-only body facing and lean are applied.
+            window.PlayerBodyTransformComposer?.setHeadAimTarget?.(npcFaceWorld, 'npc-dialogue', playerMaxYawDeg, maxPitchDeg);
+          }
         }
       }
 
@@ -27770,7 +27778,6 @@
           updateNpcWalkers(dt);
           window.PerfProfiler?.end(npcPerf);
           window.NpcDrinkInteraction?.update?.(dt);
-          if (dialogueOpen) faceNpcDialogueParticipants();
         }
         // Run after NPC routing/facing so an active ambient greeting can hold
         // its speaker toward the intended target for the rendered frame.
@@ -27804,6 +27811,7 @@
         }
         window.RangedWeapons?.update(dt);
         updatePlayerHeadAim(); // Must follow updateToolMesh's final bodyYaw.
+        if (dialogueOpen && !paused) faceNpcDialogueParticipants(); // Dialogue publishes its gaze after ordinary aiming has yielded.
         _tickPlayerPortraitLife(dt);
         updateShoulderPetMeshPin();
         if (currentArea === 'farm') {
