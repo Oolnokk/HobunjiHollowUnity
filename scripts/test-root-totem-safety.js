@@ -26,7 +26,7 @@ function grassWorkspace() {
       { id: 'safe', x: 45, y: 45, pathAnchor: { x: 46, y: 45 } },
     ],
     animalDens: [{ id: 'den', x: 15, y: 12, w: 3, h: 3, mouthAnchor: { x: 16, y: 15 } }],
-    localeInstances: [],
+    localeInstances: [{category:'life_totem',totemId:'unsafe',x:12,y:12,footprint:{x:12,y:12,w:1,h:1}}],
   }; // Mimics the final exported workspace shape consumed by game.js.
   for (const totem of workspace.rootTotems) {
     const tile = tiles[`${totem.x},${totem.y}`]; // Recreates wilderness-map-generator.js's rootTotem rock overlay contract.
@@ -73,7 +73,9 @@ const context = vm.createContext({ window, console, globalThis: window }); // Br
 new vm.Script(safetySource, { filename: 'docs/js/root-totem-safety.js' }).runInContext(context);
 
 const workspace = window.WildernessMapGenerator.generateZoneWorkspace('map_test', 'seed', []); // Runs the installed generator wrapper and static den avoidance.
-const moved = workspace.rootTotems[0]; // Unsafe first-quadrant checkpoint should be relocated, while the safe opposite-quadrant one remains untouched.
+const moved = workspace.rootTotems[0];
+assert.strictEqual(workspace.localeInstances[0].x,moved.x);
+assert.strictEqual(workspace.localeInstances[0].footprint.y,moved.y); // Unsafe first-quadrant checkpoint should be relocated, while the safe opposite-quadrant one remains untouched.
 assert(moved.x < 30 && moved.y < 30, 'Relocated Root Totem must stay in its original quadrant.');
 assert(distanceToRect(moved, workspace.animalDens[0]) >= 12, 'Root Totem tile must keep the configured distance from the den footprint.');
 assert(distanceToRect(moved.pathAnchor, workspace.animalDens[0]) >= 12, 'Actual revive pathAnchor must keep the same den clearance.');

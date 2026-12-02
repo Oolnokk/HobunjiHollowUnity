@@ -1,0 +1,33 @@
+{
+  "schema": "hobunji_locale.v1",
+  "id": "locale_life_totem",
+  "name": "Life Totem",
+  "category": "life_totem",
+  "singleton": false,
+  "description": "Permanent wilderness respawn checkpoint. Procedural quadrant placement owns the tree; the locale describes its one-tile hill and snow/slush policy.",
+  "tags": [
+    "checkpoint",
+    "life_totem"
+  ],
+  "cols": 4,
+  "rows": 4,
+  "tiles": {
+    "0,0": {
+      "type": "grass"
+    }
+  },
+  "objects": [],
+  "npcAnchors": [],
+  "connectors": [],
+  "placement": {
+    "mode": "fixed",
+    "requiresFlatGround": true,
+    "allowedZones": [],
+    "subtleElevation": {
+      "height": 0.42,
+      "weatherFollowsTerrain": false,
+      "excludeSnowSlush": true
+    }
+  },
+  "meta": {}
+}
