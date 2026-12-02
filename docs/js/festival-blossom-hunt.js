@@ -264,7 +264,7 @@
         const disposers = [...visibleTrees.entries()].flatMap(([id,tree]) => {
           const trunk = tree.userData.blossomTrunkCollider; // Authored trunk footprint, not the leaf silhouette.
           if (!trunk) return [];
-          return [window.WorldCollision.registerCollider({id:'blossom-trunk:'+id,area,role:'solid',
+          return [window.WorldCollision.registerCollider({id:'blossom-trunk:'+id,area,role:'solid',owner:tree,
             bounds:{minX:trunk.x-trunk.halfX,maxX:trunk.x+trunk.halfX,minZ:trunk.z-trunk.halfZ,maxZ:trunk.z+trunk.halfZ,
               minY:trunk.bottomY,maxY:Math.max(trunk.bottomY,trunk.topY)}})];
         });
