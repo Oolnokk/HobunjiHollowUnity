@@ -998,12 +998,12 @@ input.x = 0; input.y = 0;
 }
 
 // Shoulder-camera reins: left/right rotate the INTENDED heading ("where the mount is trying to go"); the body follows it
-// through the same pathing as hands-free travel; letting go keeps it; and the camera is never read for ground steering.
+// through the same pathing as hands-free travel; straight forward alone aligns to the camera.
 {
   const oldShoulder = deps.isShoulderSurfMode, oldCamera = deps.cameraFacingAngleRad;
   let cameraReads = 0, camAim = 0;
   deps.isShoulderSurfMode = () => true;
-  deps.cameraFacingAngleRad = () => { cameraReads++; return camAim; }; // Only a camera-aimed vault may ask.
+  deps.cameraFacingAngleRad = () => { cameraReads++; return camAim; }; // Forward steering and camera-aimed vaults may ask.
   const intent = () => win.Mounts.intendedHeading, body = () => win.Mounts.heading;
   const frame = () => {
     const x = mount.x, y = mount.y;
@@ -1017,11 +1017,17 @@ input.x = 0; input.y = 0;
   input.x = 0; input.y = 1; step(120); // Back reins stop it and reset the intent to the stopped body's bearing.
   input.x = 0; input.y = -1; step(60);
   assert(win.Mounts.ridingDebug.speedPxS > 0, 'forward reins propel');
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'held forward tracks the sweeping camera bearing');
+  for (let i = 0; i < 180; i++) frame(); // Hold camera still while the speed-limited body catches up.
   const h0 = intent();
-  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'body and intent agree while nothing turns');
-  step(60);
-  assert(Math.abs(deps.angleDiff(intent(), h0)) < 1e-8, 'a sweeping camera never changes the intended heading');
-  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'nor the body heading');
+  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'body settles onto the camera bearing');
+  const readsAtForward = cameraReads;
+  for (const x of [-0.707, 0.707]) {
+    input.x = x; input.y = -0.707; step(20);
+    assert.equal(win.Mounts.ridingDebug.ignoredForwardDiagonal, true);
+    assert(Math.abs(deps.angleDiff(intent(), h0)) < 1e-12, 'NW/NE do not steer or align the heading');
+  }
+  assert.equal(cameraReads, readsAtForward, 'ignored diagonals never read the camera');
 
   input.x = 1; input.y = 0; step(30); // Right rein.
   const turnedRight = deps.angleDiff(intent(), h0);
@@ -1044,13 +1050,20 @@ input.x = 0; input.y = 0;
   const full = turnAt(1), half = turnAt(0.6), rest = turnAt(0.15);
   assert(Math.abs(rest) < 1e-12, 'a thumb resting inside the deadzone turns nothing');
   assert(half > 0.35 * full && half < 0.65 * full, 'a partial throw turns proportionally less (' + (half / full).toFixed(2) + ' of full)');
-  input.x = 0; input.y = -1; step(30); // Ahead alone never turns.
-  const ahead = intent(); step(30);
-  assert(Math.abs(deps.angleDiff(intent(), ahead)) < 1e-12, 'ahead alone never turns');
+  input.x = 0.08; input.y = -0.9; step(30); // Small sideways thumb drift still counts as north.
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'north octant aligns despite thumb drift');
+  const oldKeyboard = deps.getKeyboardVector;
+  deps.getKeyboardVector = () => ({ active: true, x: 0, y: -1 });
+  input.x = 0; input.y = 0; step(30);
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'keyboard W uses the same camera bearing');
+  deps.getKeyboardVector = oldKeyboard;
 
   input.x = 0; input.y = 1; step(120);
   assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back reins stop the mount');
-  assert.equal(cameraReads, 0, 'ground steering never consulted the camera');
+  const stoppedReads = cameraReads;
+  input.x = .707; input.y = -.707; step(30);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'ignored diagonal cannot restart a braked mount');
+  assert.equal(cameraReads, stoppedReads, 'ignored diagonal does not sample camera');
   input.x = 0; input.y = 0;
   deps.isShoulderSurfMode = oldShoulder; deps.cameraFacingAngleRad = oldCamera;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
@@ -1070,8 +1083,9 @@ input.x = 0; input.y = 0;
   });
   const cameraYawDeg = () => -azimuthOffsetDeg - 90; // Same convention as cameraFacingAngleRad(): facing = -azimuth - 90deg.
   const lookOffsetDeg = () => wrap(cameraYawDeg() - win.Mounts.intendedHeading * 180 / Math.PI); // The camera relative to the heading.
-  const oldShoulder = deps.isShoulderSurfMode;
+  const oldShoulder = deps.isShoulderSurfMode, oldCamera = deps.cameraFacingAngleRad;
   deps.isShoulderSurfMode = () => true;
+  deps.cameraFacingAngleRad = () => cameraYawDeg() * Math.PI / 180;
   const step = (n, dt = 1/60) => { for (let i = 0; i < n; i++) { win.Mounts.updateMountedMovement(dt); win.MountedCameraFollow.sync(dt); } };
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   input.x = 0; input.y = -1; step(40); // Baseline ride and cruise.
@@ -1095,6 +1109,10 @@ input.x = 0; input.y = 0;
   step(60);
   assert(Math.abs(wrap(azimuthOffsetDeg - inspected)) < 0.02, 'looking around while the mount holds course is never undone (drifted ' + wrap(azimuthOffsetDeg - inspected).toExponential(2) + 'deg)'); // Only the eased follower's settled remainder (~1e-6 rad) may move it.
   assert(Math.abs(deps.angleDiff(win.Mounts.intendedHeading, heldIntent)) < 1e-12, 'and never steers it');
+  input.x = 0; input.y = -1; step(20);
+  assert(Math.abs(lookOffsetDeg()) < 1e-6, 'forward aligns the intended heading to the actual camera');
+  assert(Math.abs(wrap(azimuthOffsetDeg - inspected)) < 0.02, 'forward alignment must not rotate the camera back');
+  input.y = 0;
 
   // A camera-aimed vault snaps the intent onto the camera bearing: that must not swing the view.
   deps.cameraFacingAngleRad = () => win.Mounts.heading + 0.7;
@@ -1113,7 +1131,7 @@ input.x = 0; input.y = 0;
   assert.equal(azimuthOffsetDeg, scripted, 'returning from a scripted camera rebases without a catch-up turn');
   const dbg = win.MountedCameraFollow.debug();
   assert(dbg.rebases >= 1 && typeof dbg.appliedDeg === 'number');
-  deps.isShoulderSurfMode = oldShoulder;
+  deps.isShoulderSurfMode = oldShoulder; deps.cameraFacingAngleRad = oldCamera;
   input.x = 0; input.y = 0;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   assert(/MountedCameraFollow\?\.sync\(dt\)/.test(read('docs/game.js')), 'game.js drives the follower after movement');
