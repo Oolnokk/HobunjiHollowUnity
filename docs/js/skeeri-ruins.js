@@ -142,7 +142,7 @@
         mask[i>>2]=1;
         if(g<peak*.81) {
           mask[i>>2]=2;
-          pattern.data[i]=pattern.data[i+1]=pattern.data[i+2]=gray; // Dark markings retain shade under the independent dye.
+          pattern.data[i]=pattern.data[i+1]=pattern.data[i+2]=gray; // Coat shadow class; baked with the body dye (see paletteLookup), counted for diagnostics.
           pattern.data[i+3]=a;
           pixels.data[i+3]=0; // A pattern pixel belongs to its own tinted layer, never the underlying body as well.
           patternPixels++;
@@ -171,7 +171,11 @@
     // Only 256 possible intensities per dye: calculate the rounded RGB once,
     // instead of repeating multiplication and rounding for every sprite pixel.
     const table=new Uint8Array(4*256*3);
-    for(const [kind,hex] of [[1,palette.body],[2,palette.pattern],[3,palette.eyes]]){
+    // Class 2 is the authored cel SHADOW of the coat (the darker of the two
+    // source greens), not a marking: it takes the body dye at its darker
+    // shade. Tinting it with palette.pattern inverted lighting and showed
+    // green/white "shadows". palette.pattern stays reserved for real marking art.
+    for(const [kind,hex] of [[1,palette.body],[2,palette.body],[3,palette.eyes]]){
       const color=rgb(hex);
       for(let level=0;level<256;level++){
         const factor=kind===3?level/255:Math.min(1,level/COAT_SHADE_REFERENCE);
@@ -192,6 +196,38 @@
       data[i]=lookup[offset];data[i+1]=lookup[offset+1];data[i+2]=lookup[offset+2];
     } // Preserve alpha and neutral artwork; no green source multiplication or transparent holes in the eye core.
     ctx.putImageData(frame,0,0);return canvas;
+  }
+  const EYE_GLOW_BLUR_PX=12,EYE_GLOW_ALPHA=.8; // Same halo as the live rig's additive glow overlay (see separateEyeMarker).
+  function paintEyeGlow(canvas,eyeHex) {
+    // Native (non-rig) Skeeri cards — farm pens, Nursery, perched companions,
+    // shoulder pets, portraits — composite the authored sprite, whose eye is
+    // still the #7F00FF marker. Recolor that marker with the bird's eye dye
+    // exactly as bakePose does, then add the rig's blurred halo inside the
+    // silhouette so the eye glows wherever the bird is shown.
+    if(typeof document==='undefined'||!canvas?.getContext||!/^#[0-9a-f]{6}$/i.test(String(eyeHex||'')))return 0;
+    const width=canvas.width,height=canvas.height,ctx=canvas.getContext('2d',{willReadFrequently:true});
+    if(!ctx||!width||!height)return 0;
+    const frame=ctx.getImageData(0,0,width,height),px=frame.data,color=rgb(eyeHex);
+    const core=Object.assign(document.createElement('canvas'),{width,height}),coreCtx=core.getContext('2d');
+    const glow=coreCtx.createImageData(width,height);
+    let marked=0;
+    for(let i=0;i<px.length;i+=4){
+      if(!px[i+3])continue;
+      const k=eyeMarkerShade(px[i],px[i+1],px[i+2]);
+      if(!k)continue;
+      px[i]=Math.round(color[0]*k);px[i+1]=Math.round(color[1]*k);px[i+2]=Math.round(color[2]*k);
+      glow.data[i]=color[0];glow.data[i+1]=color[1];glow.data[i+2]=color[2];glow.data[i+3]=Math.round(255*k);
+      marked++;
+    }
+    if(!marked)return 0;
+    ctx.putImageData(frame,0,0);
+    coreCtx.putImageData(glow,0,0);
+    const halo=Object.assign(document.createElement('canvas'),{width,height}),haloCtx=halo.getContext('2d');
+    haloCtx.filter='blur('+EYE_GLOW_BLUR_PX+'px)';haloCtx.globalAlpha=EYE_GLOW_ALPHA;haloCtx.drawImage(core,0,0);
+    haloCtx.filter='none';haloCtx.globalAlpha=1;
+    haloCtx.globalCompositeOperation='destination-in';haloCtx.drawImage(canvas,0,0); // Halo stays on the bird; no translucent bubble past the inked outline.
+    ctx.save();ctx.globalCompositeOperation='lighter';ctx.drawImage(halo,0,0);ctx.restore(); // Additive, like the rig's AdditiveBlending glow.
+    return marked;
   }
   function retainedPose(prepared) {
     const {source,mask,width,height,glow,body}=prepared; // Drop temporary split-mask canvases once the prewarm completes.
@@ -752,6 +788,6 @@
       health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette,
       facingRad:s.actor.facing,divePitchRad:s.actor.skeeriDivePitchRad,flightHeadingRad:s.segment?Math.atan2(s.segment.to.z-s.segment.from.z,s.segment.to.x-s.segment.from.x):null}))};
   }
-  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,register,init,prewarm,createRig,createReadyRig,mount,update,
+  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,register,init,prewarm,createRig,createReadyRig,mount,update,
     activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,get active(){return owner;}});
 })();
