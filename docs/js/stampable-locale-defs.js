@@ -10,7 +10,7 @@
 
   // den_entrance templates are never stamped themselves; the generator reads
   // their terrain anchors to fit procedural dens into cliffs (js/den-cliff-placement.js).
-  const STAMPED_CATEGORIES = new Set(['great_fey_shrine', 'story_poi', 'ruin_entrance', 'den_entrance']);
+  const STAMPED_CATEGORIES = new Set(['great_fey_shrine', 'story_poi', 'ruin_entrance', 'den_entrance', 'life_totem']);
   let deps = null;
   let promise = null;
 
@@ -31,7 +31,7 @@
         if (override?.locales) return override.locales.filter(isStamped);
       }
       try {
-        const idxRes = await fetch('config/locales/index.json?v=20261118goldWesternSlope1');
+        const idxRes = await fetch('config/locales/index.json?v=20261202localeElevation');
         if (!idxRes.ok) throw new Error(`HTTP ${idxRes.status}`);
         const idx = await idxRes.json();
         // Fetched in parallel (the boot-time Tothal Shift, and so the first

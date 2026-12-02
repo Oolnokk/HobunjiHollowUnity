@@ -42,7 +42,7 @@ assert.strictEqual(api.projectionLiftAt(.5,.5),0);
 area='farm';
 assert.strictEqual(api.projectionLiftAt(.5,.5),0);
 season='Coldmuck';
-assert.strictEqual(api.debugSnapshot().opacity, .50, 'Coldmuck slush uses 50% opacity');
+assert.strictEqual(api.debugSnapshot().opacity, .50, 'Coldmuck slush uses 50% fallback opacity before its texture loads');
 assert.strictEqual(api.debugSnapshot().thickness, .22 / 3);
 assert.strictEqual(api.projectionLiftAt(.5,.5), .22 / 3);
 mesh.onBeforeRender(null,scene);

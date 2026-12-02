@@ -28,7 +28,7 @@
     if (seasonal) seasonal.textContent = 'Environmental surface preview';
     const cardBody = seasonal?.parentElement?.querySelector('.card-body');
     const help = cardBody?.querySelector('.help');
-    if (help) help.innerHTML = '<b>Coldmuck is not winter.</b> Coldmuck slush is a translucent black wet layer over the <b>Deadgrass-season grass surface</b>, with that underlying surface slightly darker and greener. The Western Slope instead carries persistent deep snow deposited by avalanches from extremely high altitude. Neither preview changes collision or exported workspace data.';
+    if (help) help.innerHTML = '<b>Coldmuck is not winter.</b> Coldmuck slush is a shallow, dirty snow layer with 20–85% textured coverage over the <b>Deadgrass-season grass surface</b>, with that underlying surface slightly darker and greener. The Western Slope instead carries persistent deep snow deposited by avalanches from extremely high altitude. Neither preview changes collision or exported workspace data.';
 
     const enabledLabel = document.querySelector('label[for="winterEnabled"]');
     if (enabledLabel) enabledLabel.textContent = 'Enable surface layer';
@@ -133,8 +133,8 @@
     function ColdmuckAwareMeshPhongMaterial(parameters = {}) {
       const wet = {
         ...parameters,
-        color: 0x000000,
-        specular: new THREE.Color(0x70777c), // Small neutral glint keeps the black transparent mass looking wet without turning it silver/white.
+        color: 0x817c70,
+        specular: new THREE.Color(0x70777c), // Neutral glint for the legacy muddy fallback.
         shininess: 72,
         transparent: true,
         depthWrite: false,
@@ -158,7 +158,7 @@
       return rebuild(normalized);
     }
     const result = withColdmuckSlushMaterial(() => rebuild(normalized));
-    restoreGameTerrainUnderSlush(); // Old preview hid the terrain entirely; Coldmuck is real Deadgrass terrain plus translucent black slush.
+    restoreGameTerrainUnderSlush(); // Old preview hid the terrain entirely; Coldmuck is real Deadgrass terrain plus textured slush.
     applyColdmuckGroundLook();
     return result;
   }
@@ -299,5 +299,5 @@
   installEnvironmentUiBehavior();
   installCurrentMainLiveRecipeRouting();
   loadSharedEntryCorridor();
-  console.log(`[WildernessLab] Coldmuck preview: translucent black slush over slightly darker, greener Deadgrass HSL(48, 0.40, 0.31).`);
+  console.log(`[WildernessLab] Coldmuck preview: textured dirty snow slush over slightly darker, greener Deadgrass HSL(48, 0.40, 0.31).`);
 })();

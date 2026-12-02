@@ -25,7 +25,7 @@
   // read getActiveGrid/getActiveScene/etc. from their own init() calls
   // throughout game.js.
   const scriptUrls = [
-    "js/terrain-geometry.js?v=20261126h0f6d1ae",
+    "js/terrain-geometry.js?v=20261202localeHillAudit2",
     "js/vegetation-crop-rendering.js?v=20261201coldmuckGround2",
     "js/grid-tile-accessors.js?v=20261130ha33cf53"
   ]; // Versioned game modules owned by this group.

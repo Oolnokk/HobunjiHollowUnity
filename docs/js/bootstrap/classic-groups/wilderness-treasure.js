@@ -3,7 +3,7 @@
   // Chest lockpicking and wilderness treasure, emitted in their original parser order.
   // Update version tokens here, not in index.html; the common parser-time loader fetches this manifest fresh.
   const scriptUrls = [
-    "js/chest-lockpicking.js?v=20261130BanditChestAudit3",
+    "js/chest-lockpicking.js?v=20261202lockOwner1",
     "js/wild-treasure.js?v=20261202collisionAssets1"
   ]; // Parser-ordered script URLs; dependency/load order stays unchanged.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

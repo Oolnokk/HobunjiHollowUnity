@@ -10261,7 +10261,13 @@
               window.TothalZoneCache.save(cacheKey, workspace, merged); // Next-load optimization only; snapshotted now, committed in the background.
             }
 
-            const localeInstances = workspace.localeInstances || [];
+            const localeInstances = WildernessMapGenerator.withLifeTotemLocales(workspace, zoneId, localeDefs.find(l => l?.category === 'life_totem')); // Migrate cached checkpoints without moving them.
+            // Older scaled exports painted a 2x2 rock overlay for the 1x1 model.
+            const totemCells = new Set((workspace.rootTotems || []).map(t => `${t.x},${t.y}`));
+            for (const [key, tile] of merged.tiles) {
+              if (tile.rockKind !== 'rootTotem' || totemCells.has(key)) continue;
+              tile.type = TileType.GRASS; delete tile.rockKind;
+            }
             window.LocaleCaveRuntime?.registerWorkspace?.(zoneId, workspace, localeDefs, merged.tiles); // Cached and new zones need the low-side tier and exterior GLB registry rebuilt.
             window.RuinSites?.registerWorkspace?.(zoneId, workspace); // Cliff ruin entrances placed this cycle (js/ruin-sites.js).
             if (localeInstances.length) {
@@ -10568,7 +10574,7 @@
           mesas: merged.mesas, buildings: merged.buildings || [], decor: [], furniture: [],
           dens: workspace.animalDens || [], rootTotems: workspace.rootTotems || [],
           foliagePatches: workspace.foliagePatches || [], wildernessFoliageFurniture: workspace.wildernessFoliageFurniture || [],
-          ambushStations: workspace.ambushStations || [], localeInstances: workspace.localeInstances || [],
+          ambushStations: workspace.ambushStations || [], localeInstances: WildernessMapGenerator.withLifeTotemLocales(workspace, mapId, (options.locales || []).find(l => l?.category === 'life_totem')),
         });
         if (EXTERIOR_ZONES[mapId] && workspace.entry) {
           EXTERIOR_ZONES[mapId].entryCol = workspace.entry.col;
@@ -11679,13 +11685,14 @@
         if (tile && tile.type === TileType.RAMP) return NORMAL_TOP + (tile.rampElevation || 0) * PLATEAU_UNIT;
         return tileSurfaceY(tile ? tile.type : TileType.GRASS) + (tile?.elevTier || 0) * PLATEAU_UNIT;
       }
-      function surfaceYAtWorld(areaId, worldX, worldZ) {
-        const sceneGrid = _zoneScenes.get(areaId)?.grid;
+      function surfaceYAtWorld(areaId, worldX, worldZ, buildGrid = null) {
+        const sceneGrid = buildGrid || _zoneScenes.get(areaId)?.grid;
         const tile = sceneGrid?.[Math.floor(worldZ)]?.[Math.floor(worldX)];
         const base = tileSurfaceYInArea(tile, areaId);
         const layout = _zoneLayouts.get(areaId);
-        const subtle = window.TerrainPreview?.sampleVisualHeight(layout?.visualHeights, worldX, worldZ, layout?.cols, layout?.rows) || 0;
-        return base + subtle;
+        const subtle = layout?.visualHeights ? (window.TerrainPreview?.sampleVisualHeight(layout.visualHeights, worldX, worldZ, layout.cols, layout.rows) || 0) : 0; // Skip empty-map probes in generated zones.
+        const localeLift = window.TerrainPreview?.sampleLocaleElevation(layout?.localeElevationIndex, layout?.cols, layout?.rows, worldX, worldZ) || 0;
+        return base + subtle + localeLift;
       }
       // Runtime counterpart to TerrainPreview's preview-only displacement pass.
       // Most zone builders bake world X/Z into their buffers; per-tile water
@@ -11693,13 +11700,13 @@
       function displaceZoneGeometry(geometry, mapId, offsetX = 0, offsetZ = 0) {
         const pos = geometry?.getAttribute?.('position');
         const layout = _zoneLayouts.get(mapId);
-        if (!pos || !layout?.visualHeights || !window.TerrainPreview?.sampleVisualHeight) return geometry;
+        const terrain = window.TerrainPreview;
+        if (!pos || !terrain || (!layout?.visualHeights && !layout?.localeElevationIndex?.size)) return geometry;
         for (let i = 0; i < pos.count; i++) {
-          const subtle = window.TerrainPreview.sampleVisualHeight(
-            layout.visualHeights, pos.getX(i) + offsetX, pos.getZ(i) + offsetZ,
-            layout.cols, layout.rows
-          );
-          pos.setY(i, pos.getY(i) + subtle);
+          const x = pos.getX(i) + offsetX, z = pos.getZ(i) + offsetZ;
+          const subtle = layout.visualHeights ? terrain.sampleVisualHeight(layout.visualHeights, x, z, layout.cols, layout.rows) : 0;
+          const localeLift = terrain.sampleLocaleElevation(layout.localeElevationIndex, layout.cols, layout.rows, x, z);
+          pos.setY(i, pos.getY(i) + subtle + localeLift);
         }
         pos.needsUpdate = true;
         return geometry;
@@ -11818,8 +11825,8 @@
           if (tile.type === TileType.RAMP) continue; // covered by the ramp slope mesh below
 
           if (tile.type === TileType.ROCK) {
-            _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r), cx, tileYCenter(TileType.GRASS) + tierY, cz);
-            if (denTileKeys.has(c + ',' + r)) continue; // plain grass under the den's own mound mesh — see above
+            _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(TileType.GRASS) + tierY, cz);
+            if (tile.rockKind === 'rootTotem' || denTileKeys.has(c + ',' + r)) continue; // Totems use the authored hill, never a second generic rock mound.
             // Undiggable boulders render as one contiguous shell per boulder
             // (ZoneTerrainFeatures.buildUndiggableBoulderMeshes, called per chunk
             // below) instead of a per-tile mound each.
@@ -11900,7 +11907,7 @@
             continue; // covered by the path network mesh above
           }
           if (tile.type === TileType.SHRUB) {
-            if (!tile.mesaGroundOwned) _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r), cx, tileYCenter(TileType.GRASS) + tierY, cz); // Keep the bush, but do not paint a second ground sheet over the mesa lid.
+            if (!tile.mesaGroundOwned) _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(TileType.GRASS) + tierY, cz); // Keep the bush, but do not paint a second ground sheet over the mesa lid.
             if (window.FoliageGenerator) {
               // Which generated object this SHRUB tile came from (see
               // terrain-preview.js's floraKind) decides its mesh: a real
@@ -12031,7 +12038,7 @@
           // was removed here, not the walkable terrain itself.
           if (tile.mesaGroundOwned && [TileType.GRASS, TileType.WEEDS, TileType.PATH].includes(tile.type)) continue; // Painted child tiles reuse the continuous mesa lid; paths still receive separate paving.
           const matKey = tile.type === TileType.PATH ? TileType.GRASS : (tileMats[tile.type] ? tile.type : TileType.GRASS);
-          _addToBucket(matKey, window.TerrainGeometry.makeFloorGeo(c, r), cx, tileYCenter(tile.type) + tierY, cz);
+          _addToBucket(matKey, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(tile.type) + tierY, cz);
         }
 
         if (statueDebrisTiles.length) {
@@ -12185,6 +12192,14 @@
           if (type === TileType.SHRUB) zGrid[r][c].floraKind = floraKind || null;
           if (type === TileType.ROCK) zGrid[r][c].rockKind = rockKind || null;
           if (type === TileType.ROCK) zGrid[r][c].boulderId = boulderId || null;
+        }
+        if (zoneData && window.TerrainPreview) {
+          zoneData.localeElevationIndex = window.TerrainPreview.compileLocaleElevation(zoneData.localeInstances, ZCOLS, ZROWS);
+          for (const [index, record] of zoneData.localeElevationIndex) {
+            const tile = zGrid[Math.floor(index / ZCOLS)]?.[index % ZCOLS];
+            if (tile) tile.localeElevation = record; // Snow/slush uses this same sparse contour record.
+          }
+          if (zoneData.localeElevationIndex.size) debugLog(`[locale-elevation] ${mapId}: ${zoneData.localeElevationIndex.size} authored terrain/weather tile(s)`);
         }
         const restoredChunkTiles = applyWildernessChunkTileDeltas(mapId, zGrid);
         if (restoredChunkTiles) {
@@ -33639,6 +33654,7 @@
       });
 
       window.ZoneDenTotemFeatures?.init({
+        surfaceYAtWorld: (mapId, x, z, zGrid) => surfaceYAtWorld(mapId, x, z, zGrid), // Ground totems before the scene registry is published.
         NORMAL_TOP, PLATEAU_UNIT,
         markOutline: _markOutline,
         getCurrentArea: () => currentArea,

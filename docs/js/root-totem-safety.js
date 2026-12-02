@@ -218,6 +218,12 @@
       totem.x = best.col;
       totem.y = best.row;
       totem.pathAnchor = { x: best.anchor.x, y: best.anchor.y };
+      // Relocation also owns the locale footprint, including editor/generator-only callers.
+      const locale = (workspace.localeInstances || []).find(l => l.category === 'life_totem' && (l.totemId === totem.id || (l.x === original.x && l.y === original.y)));
+      if (locale) {
+        locale.x = best.col; locale.y = best.row;
+        locale.footprint = { x: best.col, y: best.row, w: 1, h: 1 };
+      }
       occupiedTotems.add(`${best.col},${best.row}`);
       moved++;
     }
