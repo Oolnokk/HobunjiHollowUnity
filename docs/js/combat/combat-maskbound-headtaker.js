@@ -418,9 +418,20 @@
     }
   }
 
+  // Preserve the existing IK contact math but register its final hand socket
+  // pose as an action overlay, so interruption restores the ordinary grip.
+  const GRIP_OWNER = 'maskbound-headtaker-grip'; // Per-socket owner, independent for every attacker.
+  function applyGripHand(state, rig, side, target) {
+    const compositor = window.ActorRigCompositor;
+    const socket = state.gripSockets?.[side]; // Resolved once when the action attaches.
+    const solve = () => target ? rig.placeHandWorld?.(side, target, state.palmQuaternion) : rig.setSideIdle?.(side);
+    if (!compositor || !socket) { solve(); return; } // Standalone legacy fixtures.
+    if (!compositor.applyPoseOverlay(socket, GRIP_OWNER, solve)) state.poseRejected = true;
+  }
+
   function gripPose(state, rig) {
     const THREE = window.THREE;
-    if (!THREE || !alive(state.host) || !state.portrait) return;
+    if (!THREE || state.poseRejected || state.disposed || !alive(state.host) || !state.portrait) return;
     applyVictimNeckPose(state); // Pixel-to-skin targets must see the same scripted pitch that the renderer will draw.
     const p = headWorld(state.host, state, state.headPoint);
     if (!p) return;
@@ -431,7 +442,7 @@
       const isOffhand = side === 'left';
       const throwElapsed = progress - PULL_S * 2 - FINAL_PULL_S; // Hands follow the two-stage throw clock, not the flying head after release.
       if (state.headRemoved && isOffhand) {
-        rig.setSideIdle?.(side); // The offhand lets go as soon as the detached head exists.
+        applyGripHand(state, rig, side, null); // The offhand lets go as soon as the detached head exists.
         continue;
       }
       const target = state.handTargets[side];
@@ -440,7 +451,7 @@
         target.copy(p);
         target.x += offset + state.portrait.width * followThrough * 0.65;
         target.y += state.portrait.height * (0.15 + 0.2 * Math.sin(Math.PI * followThrough));
-        rig.placeHandWorld?.(side, target, state.palmQuaternion); // Throwing palm completes its follow-through while the released head travels independently.
+        applyGripHand(state, rig, side, target); // Throwing palm completes its follow-through while the released head travels independently.
         continue;
       }
       const bound = headBoundPixel(state.portrait, side);
@@ -451,12 +462,12 @@
       if (state.headClone) {
         target.sub(p).add(state.headClone.origin.position); // Maintain the left/right skull-edge grips while the detached clone is held.
       }
-      rig.placeHandWorld?.(side, target, state.palmQuaternion); // Hand targets come from moving head bounds, including the heartbeat neck stretch.
+      applyGripHand(state, rig, side, target); // Hand targets come from moving head bounds, including the heartbeat neck stretch.
     }
   }
 
   function poseFeet(state) {
-    const legs = state.attacker.avatarRef?.legs;
+    const legs = state.gripLegs || state.attacker.avatarRef?.legs; // Keep contact ownership on the original rig.
     if (!legs?.setExternalFootTargets || !state.feet) return;
     const data = state.portrait, feet = state.feet;
     const spine = state.spineRootPixel ||= spineRootPixel(data); // Right foot lands at spline node 0, the posterior/hip base, NOT the neck/shoulder endpoint.
@@ -537,8 +548,14 @@
     state.disposed = true;
     removeLandingMarker(state);
     state.attacker._banditLungeHopCurrent = 0; // A cancelled airborne leap must never leave a floating corpse or frozen draw offset.
-    state.attacker.avatarRef?.legs?.setExternalFootTargets?.(null);
-    state.attacker.avatarRef?.handRigAvatarRoot?.userData?.proceduralHandRig?.setPoseProvider?.(state, null);
+    const legs = state.gripLegs; // Never clear replacement rig contacts on a stale action's teardown.
+    if (legs?.releaseExternalFootTargets) legs.releaseExternalFootTargets(state.feet);
+    else if (state.feet) legs?.setExternalFootTargets?.(null);
+    state.gripRig?.setPoseProvider?.(state, null);
+    for (const side of ['left', 'right']) {
+      const socket = state.gripSockets?.[side]; // Retire the exact original sockets even after an avatar replacement.
+      if (socket) window.ActorRigCompositor?.releasePoseOverlay(socket, GRIP_OWNER);
+    }
     restoreHead(state);
     const clone = state.headClone;
     if (clone) {
@@ -705,6 +722,11 @@
     state.spineRootPixel = spineRootPixel(state.portrait); // Authored rig's fixed source-pixel posterior endpoint; the skin/world transform still updates every tick.
     if (!lockVictimNeck(state)) { state.poseRejected = true; return; } // Victim locomotion remains independent.
     const rig = attacker.avatarRef?.handRigAvatarRoot?.userData?.proceduralHandRig;
+    const legs = attacker.avatarRef?.legs; // An already active paired/mounted contact wins over this action.
+    if (rig?.getDebug?.().poseOwner || legs?.hasExternalFootTargets?.()) { state.poseRejected = true; return; }
+    state.gripRig = rig;
+    state.gripLegs = legs;
+    state.gripSockets = { left: rig?.group?.getObjectByName?.('left_hand_socket'), right: rig?.group?.getObjectByName?.('right_hand_socket') };
     rig?.setPoseProvider?.(state, sourceRig => gripPose(state, sourceRig)); // Hands are authored-world grips, not invisible weapons.
     alignBehindPortrait(state, host);
     poseFeet(state);

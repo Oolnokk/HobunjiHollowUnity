@@ -304,8 +304,15 @@
     )));
     const handPosition = scratch.handPosition.copy(hand.position).applyQuaternion(socketQuaternion).add(socketPosition); // Final right-palm point after the species/model hand offset.
     const handQuaternion = scratch.handQuaternion.copy(socketQuaternion).multiply(hand.quaternion); // Final right-palm orientation after grip + model calibration.
+    const compositor = window.ActorRigCompositor;
+    const socket = rig.group?.getObjectByName?.('right_hand_socket'); // Same socket used by the procedural hand frame driver.
+    if (compositor && socket && (!compositor.canWriteSolvedTransform(socket, 'position') || !compositor.canWriteSolvedTransform(socket, 'quaternion'))) return false;
     rig.setSideVisible?.('right', true);
-    rig.placeHandWorld('right', handPosition, handQuaternion);
+    if (rig.placeHandWorld('right', handPosition, handQuaternion) === false) return false;
+    if (compositor && socket) {
+      compositor.setSolvedBase(socket, 'position', socket.position);
+      compositor.setSolvedBase(socket, 'quaternion', socket.quaternion);
+    }
     return true;
   }
 
@@ -1912,7 +1919,7 @@
     const kneel = lich.lichType === 'tothal' && lich.isSpecialLich ? Math.max(0, Math.min(1, Number(lich._specialKneelBlend) || 0)) : 0; // Nanahi's head/torso descends toward the sanctum floor during the deadly barrage.
     const crouch = modelHeight * .20 * kneel; // Visual-only crouch; combat collision and damage hitbox retain their normal authoritative size.
     lich.groundLift = baseGroundLift + lich._lichHoverOffsetWorld - crouch; // Existing creature renderer applies this lift without changing X/Z simulation.
-    if (kneel > .12 && legs?.getRestStance && legs?.applyWorldFootTargets && window.THREE?.Vector3) {
+    if (kneel > .12 && !legs?.hasExternalFootTargets?.() && legs?.getRestStance && legs?.applyWorldFootTargets && window.THREE?.Vector3) {
       const stance = legs.getRestStance(); // Actual per-species knee/ankle rig, not an independent fake limb mesh.
       const root = legs.group; // Pose solver owns these same thigh/calf bones for normal walking and pants.
       if (root?.localToWorld && stance.left && stance.right) {
