@@ -430,7 +430,9 @@
               if (ledger) {
                 undo.push(() => group.updateWorldMatrix(false, false));
                 const properties = rotationChanged ? ['position', 'quaternion'] : ['position'];
-                if (!ledger.captureRenderTransforms([group], 'shoulder-perch-repin', undo, false, properties)) {
+                // The body composer may already have captured the same shoulder root
+                // in this exact undo scope; reuse the earlier clean snapshot.
+                if (!ledger.captureRenderTransforms([group], 'player-body-compose', undo, false, properties, true)) {
                   undo.pop();
                   return false; // Respect an earlier absolute or scoped draw owner.
                 }

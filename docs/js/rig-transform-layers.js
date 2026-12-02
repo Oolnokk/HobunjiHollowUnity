@@ -908,9 +908,10 @@
   }
 
   // Capture only the properties a draw-only anatomical solver modifies.
-  // A second draw claim on the same node is rejected (even if disjoint), so
-  // rollback order cannot depend on how multiple independently nested hooks ran.
-  function captureRenderTransforms(nodes, owner, undo, placement = false, properties = null) {
+  // Independent draw owners cannot overlap. One explicit caller may reuse
+  // its own claim in the SAME undo stack (sequential body/deadzone/aim passes).
+  // Never reuse a nested render's outer claim or expand its property mask.
+  function captureRenderTransforms(nodes, owner, undo, placement = false, properties = null, reuse = false) {
     if (!owner || !Array.isArray(nodes) || !Array.isArray(undo)) return false;
     let requestedMask = 7; // Default is position, quaternion and scale when the node has one.
     if (properties !== null) {
@@ -924,7 +925,13 @@
     }
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
-      if (!node || nodes.indexOf(node) !== i || matrixClaims.has(node) || renderPoses.get(node)?.owner) return false;
+      if (!node || nodes.indexOf(node) !== i || matrixClaims.has(node)) return false;
+      const prior = renderPoses.get(node);
+      if (prior?.owner) {
+        if (reuse && prior.owner === owner && prior.scope === undo && prior.placement === placement
+          && (prior.mask & requestedMask) === requestedMask) continue;
+        return false;
+      }
       for (let index = 0; index < RENDER_PROPERTIES.length; index++) {
         if (!(requestedMask & (1 << index))) continue;
         const property = RENDER_PROPERTIES[index], value = node[property];
@@ -934,21 +941,19 @@
     }
     for (const node of nodes) {
       let pose = renderPoses.get(node); // One reusable snapshot per live node, allocated only on first claim.
+      if (pose?.owner) continue; // Preflight allowed reuse only in this same scope.
       if (!pose) {
         pose = { owner: null, placement: false, mask: 0, restore() {
           if (!pose.owner) return; // Idempotent cleanup if a failed render already unwound.
           try {
             if (pose.mask & 1) node.position.copy(pose.position);
-            if (pose.mask & 2) {
-              if (pose.rotation) node.rotation.copy(pose.rotation);
-              if (!node.quaternion.equals?.(pose.quaternion)) node.quaternion.copy(pose.quaternion);
-            }
+            if (pose.mask & 2) restoreQuaternionKeepingEuler(node, pose.quaternion, pose.rotation);
             if (pose.mask & 4) node.scale.copy(pose.scale);
             if (pose.deferredSlots?.size) for (const slot of pose.deferredSlots) write(node, slot); // Recompose only effects that changed during this draw.
             if (pose.placement) node.updateWorldMatrix?.(true, true);
           } finally {
             pose.deferredSlots?.clear();
-            pose.owner = null; pose.placement = false; pose.mask = 0;
+            pose.owner = null; pose.scope = null; pose.placement = false; pose.mask = 0;
             activeRenderPoses--;
           }
         } };
@@ -967,6 +972,7 @@
       }
       undo.push(pose.restore);
       pose.owner = owner;
+      pose.scope = undo; // Scope identity distinguishes nested renders from serial phases in the same draw.
       pose.placement = placement;
       activeRenderPoses++;
     }

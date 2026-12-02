@@ -501,6 +501,24 @@ class Position3 {
   assert.equal(layers.getDebug().activeMatrixClaims,0);
 }
 
+// The body channel, deadzone and shoulder re-pin may share one root only
+// when they belong to the exact same render scope.
+{
+  const node={position:new Position3(0,1,0),quaternion:new Quat(),scale:new Position3(1,1,1)};
+  const undo=[];
+  assert(layers.captureRenderTransforms([node],'body',undo,false,['position','quaternion'],true));
+  node.position.y=3;
+  assert(layers.captureRenderTransforms([node],'body',undo,false,['position'],true));
+  assert.equal(undo.length,1,'same-scope phases do not snapshot composed state a second time');
+  assert.equal(layers.captureRenderTransforms([node],'body',[],false,['position'],true),false,'nested scope cannot acquire outer root');
+  assert.equal(layers.captureRenderTransforms([node],'other',undo,false,['position'],true),false);
+  assert.equal(layers.captureRenderTransforms([node],'body',undo,false,['scale'],true),false,'cannot broaden an existing capture');
+  node.position.y=4;
+  undo.pop()();
+  near(node.position.y,1);
+  assert.equal(layers.getDebug().activeRenderPoses,0);
+}
+
 // Workshop loads runtime scripts independently from the gameplay loader.
 const editorScripts = fs.readFileSync('docs/tools/enemy-loadout-editor/preview.js', 'utf8');
 const ledgerAt = editorScripts.indexOf("'js/rig-transform-layers.js?v=");
