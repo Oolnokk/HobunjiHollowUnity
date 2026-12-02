@@ -14291,14 +14291,11 @@
             }
             if (this._npcRunLeanPivot) {
               const pitch = isVisibleArea && (this._npcRunning || appearance.speciesId === 'longoran') && !seatedPose ? (Number(this.legs?.getRunLean?.()) || 0) : 0; // Longoran lurch even at walking pace; other NPCs keep run-only pitch. // The canonical leg gait supplies the same run-lean strength used by the player.
-              if (pitch > 0.0001) {
-                const heading = this.desiredRot - root.rotation.y; // Respect actual travel direction independently of camera-facing portrait yaw/deadzones.
-                const sinHalf = Math.sin(pitch * 0.5); // Reused for this avatar's local pitch quaternion; avoids allocations in the frame loop.
-                this._npcRunLeanPivot.quaternion.set(Math.cos(heading) * sinHalf, 0, -Math.sin(heading) * sinHalf, Math.cos(pitch * 0.5));
-                this._npcRunLeanActive = true;
+              if (pitch > 0.0001 && !this._bedLieActive) {
+                const heading = this.desiredRot - root.rotation.y; // Actual travel direction, independent of camera-facing portrait yaw/deadzones.
+                window.NpcCharacterState?.setRunLean?.(this, pitch, heading);
               } else if (this._npcRunLeanActive) {
-                this._npcRunLeanPivot.quaternion.identity(); // Do not dirty every idle NPC's transform every frame.
-                this._npcRunLeanActive = false;
+                window.NpcCharacterState?.clearRunLean?.(this); // Idle NPCs do not dirty their transform each frame.
               }
             }
             const seatedStationKey = seatedAtTarget ? (target.stationId || target.id || `${target.area}_${target.c}_${target.r}`) : null;

@@ -39,7 +39,10 @@
       walker._npcCharacterRigRoot?.position?.set(0, 0, 0);
       walker._bedLieActive = false;
     }
-    if (walker._npcRunLeanActive) { walker._npcRunLeanPivot?.quaternion?.identity(); walker._npcRunLeanActive = false; }
+    if (walker._npcRunLeanActive) {
+      if (window.NpcCharacterState?.clearRunLean) window.NpcCharacterState.clearRunLean(walker);
+      else { walker._npcRunLeanPivot?.quaternion?.identity(); walker._npcRunLeanActive = false; }
+    }
     if (walker._npcMotionLookActive || walker._ambientLookActive) {
       walker.neckJoint?.rotation?.set(0, 0, 0);
       walker._npcMotionLookActive = false; walker._ambientLookActive = false;
