@@ -594,9 +594,12 @@
     vatWorkerPoses.delete(vatId);
     const root = pose.root; // Release the originally captured rig even if the walker has since rebuilt its root.
     root.removeEventListener?.('removed', pose.release);
-    root.matrixAutoUpdate = true;
-    root.updateMatrix();
-    root.matrixWorldNeedsUpdate = true;
+    if (pose.matrixSession) pose.matrixSession.release();
+    else { // Isolated legacy fixtures without the gameplay ledger.
+      root.matrixAutoUpdate = true;
+      root.updateMatrix();
+      root.matrixWorldNeedsUpdate = true;
+    }
     pose.movementLock?.release?.(); // No held movement channel survives the batch or rig removal.
     pose.walker._npcScheduleDecision = null;
     if (pose.shadow) pose.shadow.visible = pose.shadowVisible;
@@ -626,7 +629,10 @@
     if (pose && (pose.walker !== walker || pose.root !== root)) { clearVatWorkerPose(vatId); pose = null; }
     if (!pose) {
       if (!root.matrixAutoUpdate) return null; // Never take over another presentation's manual matrix.
-      pose = { childId: child.id, walker, root, matrix: targetMatrix.clone(),
+      const compositor = window.ActorRigCompositor;
+      const matrixSession = compositor?.createMatrixSession(root, 'child-vat');
+      if (compositor && !matrixSession) return null;
+      pose = { childId: child.id, walker, root, matrixSession, matrix: targetMatrix.clone(),
         position: root.position.clone(), quaternion: root.quaternion.clone(), scale: root.scale.clone(),
         shadow: walker.groundShadow, shadowVisible: walker.groundShadow?.visible,
         movementLock: window.CharacterActionLocks?.acquire?.({
@@ -635,7 +641,7 @@
         release: () => clearVatWorkerPose(vatId) };
       vatWorkerPoses.set(vatId, pose);
       root.addEventListener?.('removed', pose.release); // Despawn/area transfer releases the live rig before reparenting.
-      root.matrixAutoUpdate = false;
+      if (!matrixSession) root.matrixAutoUpdate = false;
       window.__farmLog?.(`[squeezing-vat] child ${child.id} stomping at ${vatId}`, 'info');
     }
     root.parent.updateWorldMatrix(true, false);
@@ -644,8 +650,13 @@
     // Use the animated contact position and rotation, but never inherit the
     // cloth/liquid mesh's squash scale. The child's own authored body scale
     // lives inside this root and remains intact.
-    root.matrix.copy(pose.matrix.compose(pose.position, pose.quaternion, root.scale));
-    root.matrixWorldNeedsUpdate = true;
+    pose.matrix.compose(pose.position, pose.quaternion, root.scale);
+    if (pose.matrixSession) {
+      if (!pose.matrixSession.apply(pose.matrix)) { clearVatWorkerPose(vatId); return null; }
+    } else {
+      root.matrix.copy(pose.matrix);
+      root.matrixWorldNeedsUpdate = true;
+    }
     root.updateWorldMatrix?.(false, false); // Later NPC gaze and targeting systems see the current rendered root, not last frame's contact.
     if (walker.groundShadow) walker.groundShadow.visible = false;
     return worker;

@@ -467,6 +467,40 @@ class Position3 {
   assert.equal(layers.getDebug().activeRenderPoses, 0);
 }
 
+// Matrix workers preserve shear and never restore stale logical pathing coordinates.
+{
+  class Matrix {
+    constructor(values = [1,0,0,1,0]) { this.elements = [...values]; }
+    clone() { return new Matrix(this.elements); }
+    copy(m) { this.elements = [...m.elements]; return this; }
+    equals(m) { return this.elements.every((v,i) => v === m.elements[i]); }
+  }
+  const node = { parent:{}, matrix:new Matrix(), matrixAutoUpdate:true,
+    position:new Position3(0,1,0), quaternion:new Quat(), scale:new Position3(1,1,1),
+    updateMatrix(){ this.matrix.copy(new Matrix([1,0,0,1,this.position.y])); } };
+  const claim = layers.createMatrixSession(node,'vat-worker');
+  assert(claim && claim.apply(new Matrix([1,.4,.2,.5,9])));
+  assert.equal(layers.absoluteOwner(node,'position'),'vat-worker');
+  assert.equal(layers.createMatrixSession(node,'other'),null);
+  assert.equal(layers.captureRenderTransforms([node],'draw',[]),false);
+  const session=layers.createAbsoluteSession('paired');
+  assert.equal(session.capture(node,['quaternion']),false);
+  assert.equal(layers.setSolvedVector(node,'position',0,7,0),false);
+  near(node.position.y,1); near(node.matrix.elements[1],.4);
+  node.position.y=3; // Ordinary logical coordinates remain independent from presentation.
+  assert(claim.release()); assert.equal(node.matrixAutoUpdate,true);
+  near(node.matrix.elements[4],3);
+  assert.equal(layers.getDebug().activeMatrixClaims,0);
+  const displaced=layers.createMatrixSession(node,'vat-worker');
+  assert(displaced.apply(new Matrix([1,.2,0,1,4])));
+  node.matrix.copy(new Matrix([1,0,0,1,12])); // A newer raw matrix writer takes over.
+  assert.equal(displaced.apply(new Matrix()),false);
+  assert.equal(displaced.release(),false);
+  near(node.matrix.elements[4],12);
+  assert.equal(node.matrixAutoUpdate,false);
+  assert.equal(layers.getDebug().activeMatrixClaims,0);
+}
+
 // Workshop loads runtime scripts independently from the gameplay loader.
 const editorScripts = fs.readFileSync('docs/tools/enemy-loadout-editor/preview.js', 'utf8');
 const ledgerAt = editorScripts.indexOf("'js/rig-transform-layers.js?v=");

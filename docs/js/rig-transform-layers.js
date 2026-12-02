@@ -11,6 +11,8 @@
   const axisDeltaScratch = new WeakMap(); // Reused local axis-angle quaternions avoid per-frame allocations.
   const leased = new Set(); // Only active leased slots are held for interruption recovery.
   const channelStores = new Map(); // Shared named stores used by body-root compositor adapters.
+  const matrixClaims = new WeakMap(); // Manual presentation matrices are distinct from logical navigation TRS.
+  let activeMatrixClaims = 0; // Mobile diagnostic for leaked worker/attachment ownership.
   const renderPoses = new WeakMap(); // Reusable snapshots for draw-only root placement.
   let activeRenderPoses = 0; // Cheap early exit for render-time solvers on ordinary frames.
   const RENDER_PROPERTIES = Object.freeze(['position', 'quaternion', 'scale']); // Optional precise transform selection for scale-only/rotation-only draw owners.
@@ -459,7 +461,7 @@
 
     function capture(node, properties = ['position', 'quaternion']) {
       if (released || !valid || !node || !Array.isArray(properties) || !properties.length) return false;
-      if (renderPoseOwner(node) || properties.some(property => renderOwnsProperty(node, property))) { absoluteStats.conflicts++; return false; }
+      if (matrixClaims.has(node) || renderPoseOwner(node) || properties.some(property => renderOwnsProperty(node, property))) { absoluteStats.conflicts++; return false; }
       const seen = new Set(); // Duplicated property names cannot create duplicate claims.
       for (const property of properties) {
         if (seen.has(property)) continue;
@@ -633,7 +635,7 @@
   // Native solvers publish complete local targets before mutating a claimed joint.
   function canWriteSolvedTransform(node, property) {
     if (!node || (property !== 'quaternion' && property !== 'position' && property !== 'scale')) return false;
-    return !hasAbsolutePoseOwner(node, property) && !renderOwnsProperty(node, property) && !renderPoseOwner(node);
+    return !matrixClaims.has(node) && !hasAbsolutePoseOwner(node, property) && !renderOwnsProperty(node, property) && !renderPoseOwner(node);
   }
 
   function setSolvedEuler(node, x, y, z, order) {
@@ -758,7 +760,7 @@
       stats.invalidInputs++;
       return false;
     }
-    if (renderOwnsProperty(node, 'position') || renderOwnsProperty(node, 'quaternion') || renderPoseOwner(node)) {
+    if (matrixClaims.has(node) || renderOwnsProperty(node, 'position') || renderOwnsProperty(node, 'quaternion') || renderPoseOwner(node)) {
       overlayStats.overlayConflicts++;
       return false; // A draw-only transform cannot become a persistent hand baseline.
     }
@@ -904,7 +906,7 @@
     }
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
-      if (!node || nodes.indexOf(node) !== i || renderPoses.get(node)?.owner) return false;
+      if (!node || nodes.indexOf(node) !== i || matrixClaims.has(node) || renderPoses.get(node)?.owner) return false;
       for (let index = 0; index < RENDER_PROPERTIES.length; index++) {
         if (!(requestedMask & (1 << index))) continue;
         const property = RENDER_PROPERTIES[index], value = node[property];
@@ -972,8 +974,56 @@
     return null;
   }
 
+  // A long-lived matrix presentation (e.g. a vat worker) leaves logical TRS
+  // intact. Unlike a TRS session, it preserves shear and does not restore a
+  // stale navigation position. Release recomposes the latest logical TRS.
+  function createMatrixSession(node, owner) {
+    if (!owner || !node?.matrix?.clone || !node.matrix.copy || !node.matrix.equals
+      || !node.matrixAutoUpdate || matrixClaims.has(node) || absoluteClaims.get(node)?.size
+      || renderPoses.get(node)?.owner || renderPoseOwner(node)) {
+      absoluteStats.conflicts++;
+      return null;
+    }
+    node.updateMatrix?.();
+    const parent = node.parent; // Reparenting invalidates subsequent writes, but cleanup can still restore the ordinary matrix mode.
+    const applied = node.matrix.clone(); // Reused exact last manual matrix, including shear.
+    let released = false;
+    const ownsMatrix = () => !released && matrixClaims.get(node) === session
+      && node.matrixAutoUpdate === false && node.matrix.equals(applied);
+    const session = Object.freeze({
+      owner,
+      apply(matrix) {
+        if (!matrix?.elements && !matrix?.equals) return false;
+        if (!ownsMatrix() || node.parent !== parent) return false;
+        node.matrix.copy(matrix);
+        applied.copy(node.matrix);
+        node.matrixWorldNeedsUpdate = true;
+        return true;
+      },
+      owns() { return ownsMatrix() && node.parent === parent; },
+      release() {
+        if (released) return false;
+        const restore = ownsMatrix();
+        released = true;
+        if (matrixClaims.get(node) === session) {
+          matrixClaims.delete(node);
+          activeMatrixClaims--;
+        }
+        if (!restore) return false; // Do not overwrite a newer independent manual matrix or mode.
+        node.matrixAutoUpdate = true;
+        node.updateMatrix?.();
+        node.matrixWorldNeedsUpdate = true;
+        return true;
+      },
+    });
+    matrixClaims.set(node, session);
+    activeMatrixClaims++;
+    node.matrixAutoUpdate = false;
+    return session;
+  }
+
   function absoluteOwner(node, property) {
-    return absoluteClaims.get(node)?.get(property)?.session?.owner || null;
+    return matrixClaims.get(node)?.owner || absoluteClaims.get(node)?.get(property)?.session?.owner || null;
   }
 
   function channelStore(name) {
@@ -984,11 +1034,11 @@
   }
 
   const compositor = Object.freeze({
-    applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty,
+    applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty, createMatrixSession,
     setAxis, setPosition, setQuaternion, setAbsoluteBase,
     clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedQuaternion, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
     getDebug() {
-      return { ...stats, ...absoluteStats, ...overlayStats, activeAbsoluteClaims, activeRenderPoses,
+      return { ...stats, ...absoluteStats, ...overlayStats, activeAbsoluteClaims, activeRenderPoses, activeMatrixClaims,
         absoluteOwners: Array.from(absoluteOwnerCounts, ([owner, claims]) => ({ owner, claims })), // Only enumerated on explicit mobile diagnostics.
         leasedSlots: leased.size };
     },
