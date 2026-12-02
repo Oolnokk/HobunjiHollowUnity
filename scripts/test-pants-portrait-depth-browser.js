@@ -208,6 +208,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         const wall = plane(0xffff00, 1.05, 1.25, 0.3); // Unregistered solid scenery must retain ordinary occlusion.
         held.markHeldPlane(plane(0xff0000, 1.05, 0.55, 0.25, holder));
         let water = null; // Water should tint the unobstructed weapon independently of ground depth.
+        let crossingPortrait = null; // One portrait crosses the real cover height, so selection alone cannot decide individual pixels.
         if (mode === 'water' || mode === 'slush') {
           // Two wet gear islands at z=0 and z=0.5 guarantee that the
           // unmarked gap at z=0.25 lies INSIDE their union replay bounds.
@@ -223,6 +224,15 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
             water.material.userData.environmentSurfaceMicroPlateauMaterial = 'slush';
           }
           Object.assign(water.material, { transparent: true, opacity: 0.5, depthWrite: false });
+          water.renderOrder = 0; // Same early world order as local water and the live slush cap.
+          crossingPortrait = new T.Mesh(new T.PlaneGeometry(0.18, 0.5), new T.MeshBasicMaterial({
+            color: 0xff0000, transparent: true, depthWrite: false, depthTest: true, alphaTest: 0.01,
+          }));
+          crossingPortrait.name = 'player_avatar_front_plane';
+          crossingPortrait.position.set(0.28, 0.1, 0.25); // World center Y=1.1; the tilted card crosses the water/slush mesh.
+          crossingPortrait.rotation.x = -Math.PI / 4;
+          crossingPortrait.renderOrder = 2;
+          player.add(crossingPortrait);
         }
         if (mode === 'actor-defaults') {
           const npc = new T.Group(), animal = new T.Group(); // Stand equidistant from the floor so replay eligibility is the only difference.
@@ -247,8 +257,8 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           target.depthTexture.type = T.UnsignedInt248Type;
         }
         const pixel = new Uint8Array(4); // Read exact RGB from the main color buffer after the replay.
-        const read = x => {
-          renderer.readRenderTargetPixels(target, Math.floor((x + 3) * 128 / 6), 64, 1, 1, pixel);
+        const read = (x, z = 0) => {
+          renderer.readRenderTargetPixels(target, Math.floor((x + 3) * 128 / 6), Math.floor((3-z)*128/6), 1, 1, pixel);
           return [...pixel.slice(0, 3)];
         };
         // Sample the actual post-replay depth texture in a different target,
@@ -283,7 +293,9 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           output[mode].push({ weapon: read(-0.45), flail: read(flailX), hand: read(hand.position.x),
             visibleWeapon: read(visibleWeapon.position.x), wall: read(wall.position.x),
             ...(mode === 'actor-defaults' && { npc: read(-1), animal: read(1.35) }),
-            ...(water && { waterDepthWrite: water.material.depthWrite }),
+            ...(water && { waterDepthWrite: water.material.depthWrite,
+              portraitAbove: read(0.28, 0.15), portraitBelow: read(0.28, 0.35),
+              portraitDepthWrite: crossingPortrait.material.depthWrite }),
             stencil: depth.stencilBits,
             ...(water && { wetDepth: readWetDepth() }) });
         }
@@ -301,7 +313,8 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         visibleWeapon: mode === 'water' || mode === 'slush' ? [128, 0, 128] : [255, 0, 0],
         stencil: mode === 'no-stencil' ? 0 : 8,
         ...(mode === 'actor-defaults' && { npc: green, animal: green }),
-        ...((mode === 'water' || mode === 'slush') && { waterDepthWrite: false, wetDepth: [true, false, true, false] }) };
+        ...((mode === 'water' || mode === 'slush') && { waterDepthWrite: false, portraitAbove: [255, 0, 0], portraitBelow: [128, 0, 128],
+          portraitDepthWrite: false, wetDepth: [true, false, true, false] }) };
       for (const [frame, pixels] of heldPixels[mode].entries()) {
         assert.deepEqual(pixels, expected, mode + ' held world depth, frame ' + frame);
       }
