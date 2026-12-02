@@ -342,7 +342,7 @@
     c.animalYaw = snap || !Number.isFinite(c.animalYaw) ? target
       : c.animalYaw + diffAngle(target,c.animalYaw) * Math.min(1,dt*10);
     for (const ref of c.lowerRefs) {
-      ref.group.rotation.y = diffAngle(c.animalYaw,rootYaw);
+      ref.group.rotation.y = c.seatedMode === 'chief' ? Math.PI / 2 : diffAngle(c.animalYaw,rootYaw); // Chief's animal half turns exactly sideways without turning his upper portrait.
       // pivotLowerAroundJoin propagates the final position/yaw into both cards once.
     }
     // Reposition the lower card around its fixed attachment before either half renders.
@@ -382,14 +382,16 @@
     if (!c) return;
     const p = c.placement;
     const saddleZ = (0.5 - p.saddleU) * p.lowerWidth; // Radius from lower card center to its fixed attachment.
+    const joinZ = c.seatedMode === 'chief' ? 0 : p.lowerOffsetZ + saddleZ; // The chief's upper portrait and saddle join remain centered on the actor root.
+    const joinX = c.seatedMode === 'chief' ? 0 : p.lowerOffsetX;
     for (const ref of c.lowerRefs) {
       const yaw = Number(ref.group.rotation?.y) || 0; // Each gait card shares the animal's deadzone rotation.
-      ref.group.position.x = p.lowerOffsetX - Math.sin(yaw) * saddleZ;
-      ref.group.position.z = p.lowerOffsetZ + saddleZ * (1 - Math.cos(yaw));
+      ref.group.position.x = joinX - Math.sin(yaw) * saddleZ;
+      ref.group.position.z = joinZ - Math.cos(yaw) * saddleZ;
       ref.group.updateMatrixWorld?.(true);
     }
     const join = record.root.userData.omgurkuJoin; // Debug marker remains at the fixed saddle.
-    if (join) { join.x = p.lowerOffsetX; join.z = p.lowerOffsetZ + saddleZ; }
+    if (join) { join.x = joinX; join.z = joinZ; }
   }
 
   function applyPlacement(record) {
@@ -400,18 +402,20 @@
     const rigOffset = c.mount ? NaN : Number(window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.creatures?.['omgurku-lower']?.groundOffsets?.medium); // Mounts already encode their own authored lift in visibleFloorCorrection.
     const autoCenterY = h / 2 - p.visibleFloorCorrection; // Preserves current placement for Auto/0.
     const lowerFloorY = Number.isFinite(rigOffset) && Math.abs(rigOffset) > 1e-8 ? rigOffset : autoCenterY; // Nonzero is absolute floor-to-plane-center height.
-    const centerY = lowerFloorY + p.lowerOffsetY; // Both joined halves move together; existing local calibration remains independent.
-    const joinY = centerY + (0.5 - p.saddleV) * h;
-    const joinZ = (0.5 - p.saddleU) * w + p.lowerOffsetZ;
-    c.upper.position.set(p.lowerOffsetX + p.upperOffsetX,
-      joinY + p.upperOffsetY, joinZ + p.joinDepth + p.upperOffsetZ);
+    const sleepRatio = c.seatedMode ? (window.AnimalSleepPresentation?.SLEEP_SCALE_Y ?? .75) : 1; // Same grounded lower-body compression as livestock; the upper stays unscaled/upright.
+    const centerY = lowerFloorY * sleepRatio + p.lowerOffsetY;
+    const joinY = centerY + (0.5 - p.saddleV) * h * sleepRatio;
+    const joinZ = c.seatedMode === 'chief' ? 0 : (0.5 - p.saddleU) * w + p.lowerOffsetZ;
+    c.upper.position.set(c.seatedMode === 'chief' ? 0 : p.lowerOffsetX + p.upperOffsetX,
+      joinY + p.upperOffsetY, c.seatedMode === 'chief' ? 0 : joinZ + p.joinDepth + p.upperOffsetZ);
     c.upper.scale.setScalar(p.riderScale);
     // Rebuilding the animal models is necessary to change their plane dimensions;
     // changing a composite scale here avoids GPU texture churn while dragging sliders.
-    const lowerScaleX = w / c.builtLowerWidth, lowerScaleY = h / c.builtLowerHeight;
+    const lowerScaleX = w / c.builtLowerWidth, lowerScaleY = h / c.builtLowerHeight * sleepRatio;
     for (const ref of c.lowerRefs) {
       ref.group.position.set(p.lowerOffsetX, centerY, p.lowerOffsetZ);
       ref.group.scale.set(lowerScaleX, lowerScaleY, lowerScaleX);
+      if (c.seatedMode === 'chief') ref.group.rotation.y = Math.PI / 2;
     }
     // Canonical hand anchors are floor-relative, while the portrait is centered.
     // Mount the rider floor beneath its portrait; saddle translation, yaw and
@@ -450,7 +454,9 @@
         && Math.hypot(position.x - c.lastPosition.x, position.z - c.lastPosition.z) > 0.005;
       if (!c.lastPosition) c.lastPosition = position.clone();
       else c.lastPosition.copy(position);
-      setFrame(record, moved ? FRAMES[1 + (Math.floor(now * 0.006) % 2)] : FRAMES[0]);
+      const seatedMode = !c.mount ? window.TribalGreatCamps?.hybridSeat?.(record.walker) || null : null; // Existing walker identity selects the half-body pose.
+      if (c.seatedMode !== seatedMode) { c.seatedMode = seatedMode; c.animalYaw = null; applyPlacement(record); } // Solve only when the state changes.
+      setFrame(record, seatedMode ? 'run2' : moved ? FRAMES[1 + (Math.floor(now * 0.006) % 2)] : FRAMES[0]); // Livestock uses the run2 crouch, but retain the headless hybrid's own tinted texture.
     }
   }
 

@@ -42,11 +42,12 @@
   let trophyDialog = null; // One lazily built controller/touch dialog is reused for every great-camp trade.
   let trophyActionLock = null; // Existing CharacterActionLocks blocks movement, tools and attacks while the controller/touch menu is open.
   let trophyWalker = null; // Revalidated against live camp and reach when a tier is selected.
-  let trophyHeldKey = null; // The currently held trophy must match the one that opened the dialog.
+  let trophyHeldKey = null; // Currency key selected by the shop or the legacy held-item menu.
+  let trophyExplicit = false; // Dedicated shop opens from dialogue without requiring an equipped trophy stack.
   let trophyFocus = null; // Restores focus on dialog dismissal.
   const TRIBAL_TROPHIES = Object.freeze({ // One persistent inventory currency per defeated tribe; never ordinary gifts or shop stock.
-    omgurkuHorn: Object.freeze({ tribe: 'omgurku', label: 'Omgurku Horn', icon: '📯', cat: 'material', noGift: true, sellPrice: 0, tags: ['Currency', 'Tribal Trophy'], desc: 'Present it to the Porakaneki great camp for a return gift, or the Omgurku for Favor alone.' }),
-    porakanekiQuill: Object.freeze({ tribe: 'porakaneki', label: 'Porakaneki Quill', icon: '🪶', cat: 'material', noGift: true, sellPrice: 0, tags: ['Currency', 'Tribal Trophy'], desc: 'Present it to the Omgurku great camp for a return gift, or the Porakaneki for Favor alone.' }),
+    omgurkuHorn: Object.freeze({ tribe: 'omgurku', label: 'Omgurku Horn', icon: '📯', cat: 'material', noGift: true, sellPrice: 0, tags: ['Currency', 'Tribal Trophy'], desc: 'Spend it with the Porakaneki great-camp trophy trader, or return it to the Omgurku shaman for funeral rites.' }),
+    porakanekiQuill: Object.freeze({ tribe: 'porakaneki', label: 'Porakaneki Quill', icon: '🪶', cat: 'material', noGift: true, sellPrice: 0, tags: ['Currency', 'Tribal Trophy'], desc: 'Spend it with the Omgurku great-camp trophy trader, or return it to the Porakaneki shaman for funeral rites.' }),
   });
   function registerTribalTrophyItems(itemDefs = deps?.getItemDefs?.(), inventoryItems = deps?.inventoryItems) {
     if (!itemDefs) return false;
@@ -80,7 +81,8 @@
   function isTribalTrophyExchange(walker, held = deps?.getHeldGiftItem?.()) {
     const receivingTribe = tribeOf(walker); // A trophy's enemy is the only tribe that pays a return gift.
     if (!receivingTribe || !isTribalTrophyHeld(held) || !withinPorakanekiGiftReach(walker)) return false;
-    const trophy = TRIBAL_TROPHIES[held.key]; // Own-tribe trophies buy Favor alone at any friendly camp.
+    const trophy = TRIBAL_TROPHIES[held.key];
+    if (window.TribalGreatCamps) return window.TribalGreatCamps.allowsHeldTrade(walker, receivingTribe, trophy.tribe); // Dedicated trader and shaman own their respective currencies, including held-item offers.
     return trophy.tribe === receivingTribe
       || window.TribeCamps?.get?.(receivingTribe)?.isAtChiefCamp?.(walker) === true;
   }
@@ -498,10 +500,46 @@
     };
   }
 
-  function exchangeTribalTrophy(walker, rank = 1, expectedKey = null, category = null) {
+  function trophyCount(key) {
+    return TRIBAL_TROPHIES[key] ? Math.max(0, Math.floor(Number(deps?.inventory?.[key]) || 0)) : 0;
+  }
+  function explicitTrophyFor(walker, own = false) {
+    const spec = window.TribalGreatCamps?.TRIBES?.[tribeOf(walker)]; // The recipient faction, not the held slot, selects the currency.
+    const key = own ? spec?.ownKey : spec?.enemyKey;
+    return key && TRIBAL_TROPHIES[key] ? { kind: 'bagItem', key, def: TRIBAL_TROPHIES[key] } : null;
+  }
+  function canOpenTribalShop(walker) {
+    return window.TribalGreatCamps?.serviceAvailable?.(walker, 'merchant') === true && withinPorakanekiGiftReach(walker);
+  }
+  function canDonateTrophies(walker) {
+    return window.TribalGreatCamps?.serviceAvailable?.(walker, 'shaman') === true && withinPorakanekiGiftReach(walker);
+  }
+  function openTribalShop(walker) {
+    return canOpenTribalShop(walker) && openTrophyTradeMenu(walker, explicitTrophyFor(walker), true); // Even an empty currency wallet may browse prices.
+  }
+  function donateTribalTrophies(walker, amount = 1) {
+    const held = explicitTrophyFor(walker, true);
+    return !!held && exchangeTribalTrophy(walker, 1, held.key, null, { explicit: true, donation: true, amount });
+  }
+  function acceptTribalPeaceTribute(tribe) {
+    const camps = window.TribalGreatCamps, spec = camps?.TRIBES?.[tribe], cost = camps?.TRIBUTE;
+    if (!spec || !camps.inLongRoom(tribe) || !camps.isHostile(tribe) || trophyCount(spec.enemyKey) < cost) return false;
+    if (!window.TribeCamps?.get?.(tribe)?.restoreNonHostileFavor?.()) return false; // Do not consume anything if diplomacy cannot actually reconcile hostility.
+    deps.inventory[spec.enemyKey] -= cost;
+    deps.clampInventoryStack?.(spec.enemyKey);
+    deps.refreshItemScroll?.();
+    deps.buildInventoryGrid?.();
+    deps.refreshActionBar?.();
+    deps.saveMemberWorldData?.();
+    window.__farmLog?.('[tribal tribute] ' + tribe + ': paid ' + cost + ' ' + spec.enemyKey + ', reconciled to non-hostile threshold', 'info', 'social');
+    return true;
+  }
+  function exchangeTribalTrophy(walker, rank = 1, expectedKey = null, category = null, options = null) {
     const tier = TROPHY_TIERS.find(t => t.rank === rank); // Reject unsupported tiers even from stale/controller inputs.
-    const held = deps?.getHeldGiftItem?.(); // Never trust a held item captured when the choice dialog opened.
-    if (!tier || (expectedKey && held?.key !== expectedKey) || !isTribalTrophyExchange(walker, held)
+    const explicit = options?.explicit === true;
+    const held = explicit ? explicitTrophyFor(walker, options?.donation === true) : deps?.getHeldGiftItem?.();
+    const eligible = explicit ? (options?.donation === true ? canDonateTrophies(walker) : canOpenTribalShop(walker)) : isTribalTrophyExchange(walker, held);
+    if (!tier || !held || (expectedKey && held.key !== expectedKey) || !eligible
       || typeof window.DialogueContent?.adjustNpcFavor !== 'function') return false;
     const receivingTribe = tribeOf(walker);
     const trophy = TRIBAL_TROPHIES[held.key];
@@ -510,7 +548,8 @@
     if (!paysReward && (rank !== 1 || category != null)) return false; // Own-tribe trophies earn Favor only.
     if (category != null && (!BARTER_CATEGORIES.some(entry => entry.id === category)
       || rankAtPurchase < rank)) return false; // Server-side reward authority: reputation must still unlock the selected tier's category.
-    const cost = paysReward ? trophyPurchaseCost(tier, category) : 1;
+    const cost = paysReward ? trophyPurchaseCost(tier, category) : (explicit ? options?.amount ?? 1 : 1);
+    if (!Number.isSafeInteger(cost) || cost < 1) return false; // Batch funeral donations must still spend whole, owned trophies.
     if ((Number(deps.inventory[held.key]) || 0) < cost) {
       deps.showToast?.(`Need ${cost}× ${trophy.label} for the ${tier.label.toLowerCase()} return gift.`, false);
       return false;
@@ -528,7 +567,7 @@
     window.DialogueContent.adjustNpcFavor(favorId, cost, 'tribal_trophy_turn_in', false, true);
     window.DialogueContent.adjustNpcFavor(rivalId, -cost, 'tribal_trophy_rival_penalty', false, true);
     if (reward) grantBarterReward(reward, favorEquivalent);
-    else deps.showToast?.(`${TRIBE_LABELS[receivingTribe]} accepts the ${trophy.label}: +1 Favor, −1 rival Favor.`, true);
+    else deps.showToast?.(`${TRIBE_LABELS[receivingTribe]} accepts ${cost}× ${trophy.label} for funeral rites: +${cost} Favor, −${cost} rival Favor.`, true);
     lastTrophyTrade = { trophyKey: held.key, receivingTribe, rank: paysReward ? rank : 0,
       category, recipientRank: rankAtPurchase, spent: cost,
       favorDelta: cost, rivalFavorDelta: -cost, reward: reward && { ...reward } }; // Mobile diagnostics include selected pool and total trophy price.
@@ -546,12 +585,13 @@
     trophyActionLock?.release?.(); trophyActionLock = null; // Same modal lifecycle as FestivalUI; never strand gameplay input.
     trophyWalker = null;
     trophyHeldKey = null;
+    trophyExplicit = false;
     trophyFocus?.focus?.();
     trophyFocus = null;
   }
 
-  function openTrophyTradeMenu(walker, held) {
-    if (!isTribalTrophyExchange(walker, held) || TRIBAL_TROPHIES[held.key].tribe === tribeOf(walker)
+  function openTrophyTradeMenu(walker, held, explicit = false) {
+    if (!held || !(explicit ? canOpenTribalShop(walker) && held.key === explicitTrophyFor(walker)?.key : isTribalTrophyExchange(walker, held)) || TRIBAL_TROPHIES[held.key].tribe === tribeOf(walker)
       || typeof document === 'undefined' || !document.body) return false;
     if (!trophyDialog) { // Build once; normal action-bar polling never creates or updates DOM.
       const root = document.createElement('section');
@@ -569,7 +609,7 @@
         if (button.hasAttribute('data-trophy-close')) { closeTrophyTradeMenu(); return; }
         const rank = Number(button.getAttribute('data-trophy-tier'));
         const category = button.getAttribute('data-trophy-category') || null; // Missing attribute means the unchanged random-pool purchase.
-        if (Number.isInteger(rank) && exchangeTribalTrophy(trophyWalker, rank, trophyHeldKey, category)) closeTrophyTradeMenu();
+        if (Number.isInteger(rank) && exchangeTribalTrophy(trophyWalker, rank, trophyHeldKey, category, { explicit: trophyExplicit })) closeTrophyTradeMenu();
       });
       document.body.append(root);
       trophyDialog = root;
@@ -592,6 +632,7 @@
     }).join('');
     trophyWalker = walker;
     trophyHeldKey = held.key;
+    trophyExplicit = explicit;
     trophyFocus = document.activeElement;
     trophyDialog.style.display = 'flex';
     document.exitPointerLock?.(); // Follow the established full-screen festival menu input handoff.
@@ -677,6 +718,11 @@
     isTribalTrophyExchange,
     lastTrophyTrade: () => lastTrophyTrade && { ...lastTrophyTrade },
     exchangeTribalTrophy, // Explicit-tier transaction also serves focused tests without a browser.
+    trophyCount,
+    canOpenTribalShop,
+    openTribalShop,
+    donateTribalTrophies,
+    acceptTribalPeaceTribute,
     closeTrophyTradeMenu,
     availableBarterCategories, // Direct test/debug lookup returns currently available source pools, never synthetic vendor products.
     trophyTradingRank,
