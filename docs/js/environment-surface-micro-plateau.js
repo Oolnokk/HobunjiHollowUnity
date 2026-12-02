@@ -696,7 +696,7 @@
     const mode = resolveMode(); // Still resolve immediately before the first surface tick or after an area change.
     if (mode === 'none') return 0;
     const tile = currentGrid()?.[Math.floor(z)]?.[Math.floor(x)]; // Coverage under the overlay's world-space anchor.
-    return tile && tileCovered(tile) ? (activeDepth || depthForMode(mode)) : 0; // Correct even before the initial mesh tick.
+    return tile && tileCovered(tile) ? (activeMode === mode && activeDepth ? activeDepth : depthForMode(mode)) : 0; // Correct even before the first tick or after a mode change.
   }
 
   function hasCameraSurface() {
