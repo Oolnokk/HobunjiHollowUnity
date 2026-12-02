@@ -1105,7 +1105,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
 // policy to loading-screen rendering while preserving the current boot manifest.
 (() => {
   'use strict';
-  const src = 'js/dev-zone-gate.js?v=20260907a'; // Used as the cache-busted runtime path for the Dev Mode entrance gate.
+  const src = 'js/dev-zone-gate.js?v=20261202consolidationStep2b'; // Used as the cache-busted runtime path for the Dev Mode entrance gate.
   if (window.DevZoneGate?.installed || document.querySelector?.('script[data-dev-zone-gate]')) return;
   if (document.readyState === 'loading' && typeof document.write === 'function') {
     document.write(`<script src="${src}" data-dev-zone-gate="1"><\/script>`);

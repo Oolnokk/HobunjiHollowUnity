@@ -15,7 +15,7 @@
   <script src="js/storage-quota-guard.js?v=20261119h61e10f9"></script>
   <!-- Quota guard installs first; it does not access saved values. The preview now intercepts
        Storage and IndexedDB before any actual game or save writer is loaded. -->
-  <script src="js/precreator-arena.js?v=20261115nativeArena2"></script>
+  <script src="js/precreator-arena.js?v=20261202consolidationStep2b"></script>
   <!-- Visual core, right after the quota guard / storage preview and before anything that renders or tags layers:
        the named THREE.Layers registry, and the single render-hook registry that owns the
        prototype render() base every presentation hook runs through.
@@ -65,7 +65,7 @@
   <script src="js/virtual-joystick.js?v=20260902mod1"></script>
   <!-- Shared radial-deadzone and active-pad helpers used by both gameplay
        and menu controller polling. Must load before game.js. -->
-  <script src="js/controller-input.js?v=20261125gating1"></script>
+  <script src="js/controller-input.js?v=20261202consolidationStep2b"></script>
   <!-- Input-binding load/save/label helpers extracted out of game.js; must
        load before game.js, which calls window.InputBindings.init(...) and
        window.InputBindings.loadInputBindings() during its own setup. -->
@@ -808,7 +808,7 @@
        render() during its own boot sequence (unlike its sibling panels,
        this one renders once at boot rather than lazily on first tab
        open). -->
-  <script src="js/input-settings-panel.js?v=20261026cavebgslayer1"></script>
+  <script src="js/input-settings-panel.js?v=20261202consolidationStep2b"></script>
   <!-- Crafting tab (Inventory panel's Crafting sub-tab, window.CraftingPanel)
        — furniture blueprints plus discovered ore-to-bar recipes; pure DOM/state,
        must load before game.js, which injects inventory and metallurgy data. -->
@@ -2906,7 +2906,7 @@
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
-  <script src="js/loading-screen-runtime.js?v=20261201discoveryDeepAudit2"></script>
+  <script src="js/loading-screen-runtime.js?v=20261202consolidationStep2b"></script>
   <!-- Background requests/assets: no panel or render-loop polling. -->
   <script src="js/live-loading-status.js?v=20261114ha79e567"></script>
   <!-- Secondary proximity dialogue: NPC chathead greetings, companion

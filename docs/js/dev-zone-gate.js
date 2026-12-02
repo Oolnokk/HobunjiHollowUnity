@@ -65,13 +65,17 @@
     catch (_) { return {}; }
   }
 
-  function actionBinding(actionId, device) {
-    const saved = savedInputBindings(); // Used to prefer the player's remapped binding over the default.
-    return saved?.[device]?.[actionId] || defaultActionBinding(actionId, device);
+  function currentBindings() {
+    return window.InputBindings?.getCurrentBindings?.() || savedInputBindings(); // Fallback only before live bindings initialize.
+  }
+
+  function actionBinding(actionId, device, bindings = currentBindings()) {
+    return bindings?.[device]?.[actionId] || defaultActionBinding(actionId, device);
   }
 
   function actionForDesktopCode(code) {
-    return TRAVEL_ACTION_IDS.find(actionId => actionBinding(actionId, 'desktop') === code) || null;
+    const bindings = currentBindings(); // One authoritative read for all semantic actions.
+    return TRAVEL_ACTION_IDS.find(actionId => actionBinding(actionId, 'desktop', bindings) === code) || null;
   }
 
   function pointerIsTravelControl(event) {
@@ -94,7 +98,7 @@
     if (pendingBlockedTransition()) blockEvent(event, `click:${event.target?.id || 'action'}`);
   }, true);
 
-  function neutralizeControllerBinding(buttons, axes, binding) {
+  function neutralizeControllerBinding(buttons, axes, binding, source) {
     if (!binding) return false;
     const buttonMatch = /^Button(\d+)$/.exec(binding); // Used to map configured ButtonN bindings onto Gamepad.buttons indices.
     let wasDown = false; // Used to report whether this binding represented the player's current attempt.
@@ -103,7 +107,8 @@
     else if (binding === 'LeftTrigger') buttonIndex = 6;
     else if (binding === 'RightTrigger') buttonIndex = 7;
     if (buttonIndex >= 0 && buttons[buttonIndex]) {
-      wasDown = !!buttons[buttonIndex].pressed || Number(buttons[buttonIndex].value) > 0.5;
+      const button = source.buttons[buttonIndex]; // Check the original pad even when another alias masked this button.
+      wasDown = !!button?.pressed || Number(button?.value) > 0.5;
       buttons[buttonIndex] = { pressed: false, touched: false, value: 0 };
       return wasDown;
     }
@@ -111,7 +116,7 @@
       : binding === 'RightStickUp' || binding === 'RightStickDown' ? 3
       : -1; // Used to neutralize configured right-stick action bindings while leaving movement axes alone.
     if (axisIndex >= 0) {
-      const axisValue = Number(axes[axisIndex] || 0); // Used to detect a directional action press before neutralizing that axis.
+      const axisValue = Number(source.axes?.[axisIndex] || 0); // Used to detect a directional action press before neutralizing that axis.
       wasDown = binding === 'RightStickLeft' || binding === 'RightStickUp' ? axisValue <= -0.55 : axisValue >= 0.55;
       axes[axisIndex] = 0;
     }
@@ -119,47 +124,34 @@
   }
 
   function installControllerGate() {
-    if (typeof navigator.getGamepads !== 'function' || navigator.getGamepads.__devZoneGateWrapped) return false;
-    const originalGetGamepads = navigator.getGamepads.bind(navigator); // Used to preserve the browser's real gamepad snapshots outside blocked entrances.
-    const wrappedGetGamepads = function getGamepadsWithDevZoneGate() {
-      const gamepads = originalGetGamepads(); // Used as the unmodified source snapshot for this poll.
-      if (!pendingBlockedTransition()) {
+    const input = window.ControllerInput;
+    if (!input?.registerPadFilter) return false;
+    input.registerPadFilter('dev-zone-gate', gamepads => {
+      const transition = pendingBlockedTransition();
+      if (!transition) {
         controllerAttemptDown = false;
         return gamepads;
       }
-      let anyAttemptDown = false; // Used to collapse multiple configured controller actions into one toast edge.
-      const gatedPads = Array.from(gamepads || [], gamepad => { // Used to return per-pad proxies with only travel controls neutralized.
-        if (!gamepad) return gamepad;
-        const buttons = Array.from(gamepad.buttons || []); // Used as a shallow copy so the native Gamepad snapshot is never mutated.
-        const axes = Array.from(gamepad.axes || []); // Used as a shallow copy for configured stick-action neutralization.
-        for (const actionId of TRAVEL_ACTION_IDS) {
-          if (neutralizeControllerBinding(buttons, axes, actionBinding(actionId, 'controller'))) anyAttemptDown = true;
+      if (!gamepads.length) { controllerAttemptDown = false; return gamepads; }
+      const bindings = currentBindings(); // Read live remaps once, not persisted JSON for every action on every pad.
+      const travelBindings = TRAVEL_ACTION_IDS.map(actionId => actionBinding(actionId, 'controller', bindings));
+      let anyAttemptDown = false;
+      const gatedPads = gamepads.map(gamepad => {
+        const buttons = Array.from(gamepad.buttons || []);
+        const axes = Array.from(gamepad.axes || []);
+        for (const binding of travelBindings) {
+          if (neutralizeControllerBinding(buttons, axes, binding, gamepad)) anyAttemptDown = true;
         }
-        return new Proxy(gamepad, {
-          get(target, property) {
-            if (property === 'buttons') return buttons;
-            if (property === 'axes') return axes;
-            const value = Reflect.get(target, property, target); // Used to retain all normal native Gamepad metadata/getters.
-            return typeof value === 'function' ? value.bind(target) : value;
-          },
-        });
+        return input.projectPad(gamepad, {buttons,axes});
       });
       if (anyAttemptDown && !controllerAttemptDown) {
         showConstructionToast();
-        const transition = pendingBlockedTransition(); // Used only for the mobile-friendly debug log message.
-        window.__farmLog?.(`[dev-zone-gate] blocked controller entry into ${transition?.targetMapId || 'unfinished zone'}; Dev Mode is off.`, 'info', 'world');
+        window.__farmLog?.(`[dev-zone-gate] blocked controller entry into ${transition.targetMapId}; Dev Mode is off.`, 'info', 'world');
       }
       controllerAttemptDown = anyAttemptDown;
       return gatedPads;
-    };
-    wrappedGetGamepads.__devZoneGateWrapped = true;
-    try {
-      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: wrappedGetGamepads });
-      return true;
-    } catch (error) {
-      window.__farmLog?.(`[dev-zone-gate] controller gate could not wrap navigator.getGamepads: ${error?.message || error}`, 'warn', 'world');
-      return false;
-    }
+    });
+    return true;
   }
 
   const controllerGateInstalled = installControllerGate(); // Exposed in getDebug() so controller coverage can be checked without devtools.
