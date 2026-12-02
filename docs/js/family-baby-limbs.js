@@ -270,16 +270,10 @@
     }
   }
 
-  function restLimbs(group) {
-    const root = group.getObjectByName(LIMB_ROOT);
-    if (root) for (const pivot of root.children) pivot.rotation.set(0, 0, 0);
-  }
-
   // A render scope owns the exact prior rotations rather than resetting every limb to zero.
-  const active = []; // Reused compositor rollback stack for the visible baby pivots.
   function before() {
-    active.length = 0;
-    if (!groups.size) return active;
+    if (!groups.size) return null; // No baby poses means no rollback allocation.
+    const active = []; // Independent per-scope stack: nested editor/diagnostic draws cannot erase the outer rollback.
     const compositor = window.ActorRigCompositor; // The same draw ledger used by live character limbs.
     const seconds = performance.now() / 1000;
     try {
@@ -318,6 +312,5 @@
     attach, detach, sourceLimbs, anatomy, balanceWalker,
     isAttached: group => !!group?.getObjectByName?.(LIMB_ROOT),
     debugSnapshot: () => ({ ...debug, groups: groups.size }),
-    _poseForTest: poseLimbs, _restForTest: restLimbs,
   });
 })();

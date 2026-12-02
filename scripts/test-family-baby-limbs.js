@@ -168,11 +168,15 @@ assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 4, 'all fou
 assert(posed.length > 0, 'visible carried baby is posed');
 const moved = proxy.getObjectByName('family_baby_kicking_limbs').children.some(p => p.rotation.x !== 0 || p.rotation.z !== 0);
 assert(moved, 'limbs wave/kick during the frame');
+const nestedPose = hooks[0].before({});
+assert.equal(nestedPose?.length || 0, 0, 'nested draw cannot reacquire the outer draw pivots');
+hooks[0].after({}, nestedPose);
+assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 4, 'nested draw leaves outer transaction intact');
 hooks[0].after({}, posed);
 assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 0, 'all carried-pivot claims release');
 assert(proxy.getObjectByName('family_baby_kicking_limbs').children.every(p => p.rotation.x === 0 && p.rotation.y === 0 && p.rotation.z === 0), 'rest pose restored after the frame');
 proxy.visible = false;
-assert.equal(hooks[0].before({}).length, 0, 'a hidden proxy (baby in its basket) is not animated');
+assert.equal(hooks[0].before({})?.length || 0, 0, 'a hidden proxy (baby in its basket) is not animated');
 
 // Detach: only cloned materials are disposed; walker geometry survives.
 disposed.length = 0;
