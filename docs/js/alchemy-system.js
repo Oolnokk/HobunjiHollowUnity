@@ -757,7 +757,7 @@
     return { ...result, raw: true, potencyFactor: RAW_POTENCY_FACTOR, message: `${definition.icon} Ate ${definition.label}: a weak ${native.label} reaction.` };
   }
   function potionTolerance(entity) {
-    return window.ResourceSystem?.getTimedDebuffs?.(entity)?.find(effect => effect.id === POTION_TOLERANCE_ID) || null;
+    return window.ResourceSystem?.getTimedDebuff?.(entity, POTION_TOLERANCE_ID) || null;
   }
   function addPotionTolerance(entity) {
     window.ResourceSystem?.applyTimedDebuff?.(entity, POTION_TOLERANCE_ID, POTION_TOLERANCE_DURATION_S, { source: 'alchemy' });
@@ -819,11 +819,21 @@
     const legacyMap = { strength:'potionOfStrength', speed:'potionOfSpeed', perception:'potionOfPerception', vigor:'potionOfVigor', fortitude:'potionOfPoise' }; // Honest legacy mappings.
     const entity = playerEntity(); // Restoring a character replaces their previous tolerance instead of accumulating stacks.
     window.ResourceSystem?.clearTimedDebuff?.(entity, POTION_TOLERANCE_ID);
-    const tolerance = (saved || []).find(record => record?.recipeId === POTION_TOLERANCE_ID); // Optional in older saves.
+    const records = Array.isArray(saved) ? saved : []; // Older or malformed character data must not interrupt loading.
+    const tolerance = records.find(record => record?.recipeId === POTION_TOLERANCE_ID); // Optional in older saves.
     if (Number.isFinite(tolerance?.remainingS) && tolerance.remainingS > 0 && Number.isSafeInteger(tolerance.stacks) && tolerance.stacks > 0) {
       window.ResourceSystem?.applyTimedDebuff?.(entity, POTION_TOLERANCE_ID, Math.min(POTION_TOLERANCE_DURATION_S, tolerance.remainingS), { stacks: tolerance.stacks, source: 'alchemy' });
     }
-    (saved || []).forEach(record => { const definition = RECIPE_DEFS[record.recipeId || record.key] || RECIPE_DEFS[legacyMap[record.key]]; if (!definition || !(record.remainingS > 0) || !['buff','narcotic'].includes(definition.application)) return; const tier = Math.max(0, Math.min(4, Number(record.potencyTier) || 0)); activeEffects.push({ recipeId: definition.id, key: definition.id, label: definition.label, icon: definition.icon, kind: 'boon', stat: definition.stat, secondaryStat: definition.secondaryStat, magnitude: Number(record.magnitude) || definition.magnitude * potencyMultiplier(tier), durationS: definition.durationS, expiresAt: now + record.remainingS, potencyTier: tier }); });
+    records.forEach(record => {
+      if (!record || typeof record !== 'object') return;
+      const definition = RECIPE_DEFS[record.recipeId || record.key] || RECIPE_DEFS[legacyMap[record.key]]; // Resolve old potion identifiers as before.
+      const remainingS = Number(record.remainingS); // Reject non-finite saved lifetimes instead of creating permanent effects.
+      if (!definition || !Number.isFinite(remainingS) || !(remainingS > 0) || !['buff','narcotic'].includes(definition.application)) return;
+      const tier = Math.max(0, Math.min(4, Number(record.potencyTier) || 0)); // Preserve authored potency tiers.
+      const savedMagnitude = record.magnitude == null ? NaN : Number(record.magnitude); // A zero magnitude is valid for extremely diminished potions, not a request to restore full strength.
+      const magnitude = Number.isFinite(savedMagnitude) ? savedMagnitude : definition.magnitude * potencyMultiplier(tier);
+      activeEffects.push({ recipeId: definition.id, key: definition.id, label: definition.label, icon: definition.icon, kind: 'boon', stat: definition.stat, secondaryStat: definition.secondaryStat, magnitude, durationS: definition.durationS, expiresAt: now + remainingS, potencyTier: tier });
+    });
     window.EffectBuffBar?.refresh(true);
   }
   function contextSignature() {
@@ -848,7 +858,6 @@
     // list inside the signature just changed); otherwise poll on a throttle.
     if (!expired && now - _lastContextCheckAt < CONTEXT_CHECK_INTERVAL_S) return;
     _lastContextCheckAt = now;
-    window.EffectBuffBar?.refresh(); // Poll the shared countdown even when tolerance is the only active alchemy effect.
     const signature = contextSignature();
     if (signature !== lastContextSignature) {
       lastContextSignature = signature;

@@ -438,6 +438,13 @@
     return { ...entry, remainingS: Math.max(0, (expiresAtMs - appliedAtMs) / 1000) };
   }
 
+  function getTimedDebuff(entity, id) {
+    if (!timedDebuffStore(entity)?.[id]) return null; // HUD reads one status without allocating a full status list or reading the clock when absent.
+    const atMs = nowMs(); // Use the same clock for expiry and the returned countdown.
+    const entry = cleanupTimedDebuffs(entity, atMs)?.[id]; // The existing store remains the sole authority.
+    return entry ? { ...entry, modifiers: { ...entry.modifiers }, remainingS: (entry.expiresAtMs - atMs) / 1000 } : null;
+  }
+
   function getTimedDebuffs(entity) {
     const atMs = nowMs();
     cleanupTimedDebuffs(entity, atMs);
@@ -1603,6 +1610,7 @@
     ENHANCED_RESOURCE_DEFS,
     TIMED_DEBUFFS,
     applyTimedDebuff,
+    getTimedDebuff,
     getTimedDebuffs,
     hasTimedDebuff,
     clearTimedDebuff,
