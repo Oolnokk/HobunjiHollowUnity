@@ -8,7 +8,7 @@ class Vector {
   applyMatrix4(matrix){return this.set(...matrix.localTarget(this));}
 } // Projection seam: production camera errors use real angular geometry below.
 function tracker(distance=5) {
-  const context={THREE:{Vector3:Vector},TILE:10,player:{x:0,y:0},mobileArchCombatAim:null,meleeAttackFacingCommit:null,meleeAttackCurrentlyActive:()=>false,_screenCenterNDC:{x:0,y:0},findAutoTarget:()=>context.target,autoTargetVisible:()=>!context.target.blocked,isDesktop:false,desktopLockOnActive:false,releaseLockOn:()=>false,autoTargetPlatformAllowed:()=>!context.isDesktop||context.desktopLockOnActive,menuOpen:false,dialogueOpen:false,sitInteraction:null,farmEditMode:false,characterViewMode:{enabled:false},cameraAzimuthOffsetDeg:0,cameraAngleOffsetDeg:0,desiredYaw:0.6,desiredPitch:0.2,camera:{updateMatrixWorld(){}},wrapAzimuthDeg:value=>((value+540)%360)-180,clampCameraPitchOffsetDeg:value=>Math.max(-80,Math.min(80,value)),window:{},activeSurfaceYAtWorld:()=>0,_cachedPerspectiveTargetAt:1,target:{x:distance*10,y:0}}; // Deterministic geometry isolates the tracker from camera collision/layout.
+  const context={THREE:{Vector3:Vector},TILE:10,currentArea:'farm',controllerLookActive:false,cameraDragPointerId:null,cameraJoystickX:0,cameraJoystickY:0,performance:{now:()=>context.clock},clock:1000,manualAutoTarget:null,hostileObjects:[],mobileAutoTargetEnabled:()=>true,cameraDragAllowed:()=>true,meleeWeaponOut:()=>true,autoTargetRange:()=>100,autoTargetRetentionRange:()=>150,autoTargetCandidateValid:c=>c.health>0&&c.areaId==='farm',invalidateAutoTargetCache(){},player:{x:0,y:0},mobileArchCombatAim:null,meleeAttackFacingCommit:null,meleeAttackCurrentlyActive:()=>false,_screenCenterNDC:{x:0,y:0},findAutoTarget:()=>context.target,autoTargetVisible:c=>!c.blocked,isDesktop:false,desktopLockOnActive:false,releaseLockOn:()=>false,autoTargetPlatformAllowed:()=>!context.isDesktop||context.desktopLockOnActive,menuOpen:false,dialogueOpen:false,sitInteraction:null,farmEditMode:false,characterViewMode:{enabled:false},cameraAzimuthOffsetDeg:0,cameraAngleOffsetDeg:0,desiredYaw:0.6,desiredPitch:0.2,camera:{updateMatrixWorld(){}},wrapAzimuthDeg:value=>((value+540)%360)-180,clampCameraPitchOffsetDeg:value=>Math.max(-80,Math.min(80,value)),window:{},activeSurfaceYAtWorld:()=>0,_cachedPerspectiveTargetAt:1,target:{x:distance*10,y:0}}; // Deterministic geometry isolates the tracker from camera collision/layout.
   context.camera.matrixWorldInverse={localTarget(){const yaw=context.desiredYaw+context.cameraAzimuthOffsetDeg*Math.PI/180,pitch=context.desiredPitch+context.cameraAngleOffsetDeg*Math.PI/180;return [Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch)];}};
   vm.createContext(context);
   const start=game.indexOf('      const mobileAutoTargetView');
@@ -41,6 +41,62 @@ sixty.window.__mapEditorOrbitActive=false;sixty.target=null;
 sixty.updateMobileAutoTargetCamera(1/60);assert.equal(sixty.cameraAzimuthOffsetDeg,blocked,'no target leaves the camera unchanged');
 const behind=tracker();behind.desiredYaw=2.5;behind.updateMobileAutoTargetCamera(1/60);
 assert(behind.cameraAzimuthOffsetDeg<0&&Math.abs(behind.cameraAzimuthOffsetDeg)<10,'behind-camera lock turns gradually without flipping');
+
+// Execute the actual look-release selector with deterministic projected screen coordinates.
+const swap=tracker();
+const old={id:'old',x:20,y:0,health:10,areaId:'farm',screen:[0.28,0,-1]};
+const nearer={id:'nearer',x:40,y:0,health:10,areaId:'farm',screen:[0.06,0.02,-1]};
+const blockedCandidate={id:'blocked',x:30,y:0,health:10,areaId:'farm',blocked:true,screen:[0,0,-1]};
+const behindCandidate={id:'behind',x:50,y:0,health:10,areaId:'farm',screen:[0,0,1]};
+const farScreen={id:'outside',x:60,y:0,health:10,areaId:'farm',screen:[0.9,0,-1]};
+const clipped={id:'clipped',x:70,y:0,health:10,areaId:'farm',screen:[0,0,-2]};
+swap.hostileObjects=new Set([old,nearer,blockedCandidate,behindCandidate,farScreen,clipped]);
+swap.manualAutoTarget=old;
+swap.findAutoTarget=()=>swap.manualAutoTarget;
+swap.camera.aspect=1;
+swap.camera.matrixWorldInverse={localTarget:p=>swap.hostileObjectsArray.find(c=>c.x===p.x*10).screen};
+swap.camera.projectionMatrix={localTarget:p=>[p.x,p.y,p.z]};
+swap.hostileObjectsArray=[...swap.hostileObjects];
+let invalidations=0;
+swap.invalidateAutoTargetCache=()=>invalidations++;
+swap.controllerLookActive=true;
+swap.updateMobileAutoTargetCamera(1/60);
+assert.equal(swap.cameraAzimuthOffsetDeg,0,'manual turn never receives automatic correction');
+assert.equal(swap.manualAutoTarget,old,'manual turn never swaps mid-motion');
+swap.controllerLookActive=false;
+swap.updateMobileAutoTargetCamera(1/60);
+assert.equal(swap.manualAutoTarget,nearer,'release selects the nearest visible reticle center, not an obstructed or behind-camera actor');
+assert.equal(invalidations,1,'release invalidates once');
+swap.updateMobileAutoTargetCamera(1/60);
+assert.equal(invalidations,1,'neutral frames do not rescan');
+swap.cameraDragPointerId=7;swap.cameraJoystickX=0.5;
+swap.updateMobileAutoTargetCamera(1/60);
+old.screen=[0.01,0,-1];nearer.screen=[0.2,0,-1];
+swap.cameraJoystickX=0;
+swap.updateMobileAutoTargetCamera(1/60);
+assert.equal(swap.manualAutoTarget,old,'touch stick returning to center captures a new target');
+vm.runInContext('autoTargetMouseLookAt = 1000',swap);
+swap.updateMobileAutoTargetCamera(1/60);
+old.screen=[0.9,0,-1];nearer.screen=[0.8,0,-1];
+swap.clock=1101;swap.updateMobileAutoTargetCamera(1/60);
+assert.equal(swap.manualAutoTarget,old,'mouse release outside every aura retains the existing lazy lock');
+vm.runInContext('autoTargetMouseLookAt = 1101',swap);
+swap.updateMobileAutoTargetCamera(1/60);
+nearer.screen=[0.01,0,-1];
+swap.menuOpen=true;swap.updateMobileAutoTargetCamera(1/60);
+swap.menuOpen=false;swap.clock=1300;swap.updateMobileAutoTargetCamera(1/60);
+assert.equal(swap.manualAutoTarget,old,'menu opening cancels pending capture');
+vm.runInContext('autoTargetMouseLookAt=1300; autoTargetManualLookArea=currentArea;',swap);
+swap.clock=1401;swap.updateMobileAutoTargetCamera(1/60);
+assert.equal(swap.manualAutoTarget,nearer,'mouse input between slow frames captures exactly once');
+vm.runInContext('autoTargetMouseLookAt=1401; autoTargetManualLookArea=currentArea;',swap);
+swap.window.CinematicCameraRuntime={isActive:()=>true};swap.updateMobileAutoTargetCamera(1/60);
+swap.window.CinematicCameraRuntime.isActive=()=>false;swap.clock=1502;old.screen=[0,0,-1];
+swap.updateMobileAutoTargetCamera(1/60);
+assert.equal(swap.manualAutoTarget,nearer,'cinematic takeover cancels the capture');
+vm.runInContext('autoTargetMouseLookAt=1502; autoTargetManualLookArea=currentArea;',swap);
+swap.currentArea='other';swap.clock=1603;swap.updateMobileAutoTargetCamera(1/60);
+assert.equal(swap.manualAutoTarget,nearer,'map transitions cannot capture from an old gesture');
 
 const orbit=tracker(5); // Model the existing player-centered camera boom rather than an in-place camera rotation.
 orbit.camera.matrixWorldInverse.localTarget=(point)=>{

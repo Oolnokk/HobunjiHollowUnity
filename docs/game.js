@@ -6261,7 +6261,7 @@
       let autoTargetSightObstacles = []; // Cached active-area geometry for all candidate checks in the same frame.
 
       function mobileAutoTargetEnabled() {
-        return desktopLockOnActive || (!isDesktop && !!window.Combat?.input?.isAutoTargetEnabled?.());
+        return desktopLockOnActive || !!window.Combat?.input?.isAutoTargetEnabled?.();
       }
       // Desktop/controller Lock-On (Z-targeting): the same persistent target,
       // red lock ring and camera tracking the mobile auto-target uses, toggled
@@ -6271,17 +6271,23 @@
       const LOCK_ON_ACQUIRE_TILES = 10;
       const LOCK_ON_ACQUIRE_HALF_CONE = Math.PI * 80 / 180;
       function autoTargetPlatformAllowed() {
-        return !isDesktop || desktopLockOnActive;
+        return !isDesktop || desktopLockOnActive || !!window.Combat?.input?.isAutoTargetEnabled?.();
       }
       function releaseLockOn() {
         if (!desktopLockOnActive) return false;
         desktopLockOnActive = false;
+        resetAutoTargetManualLook();
         manualAutoTarget = null;
         invalidateAutoTargetCache();
         window.GameFeel?.blip?.(880, 0.14, 0.35);
         return true;
       }
       function toggleLockOn() {
+        if (window.Combat?.input?.isAutoTargetEnabled?.()) {
+          window.Combat.input.setAutoTargetEnabled(false); // The existing lock button can turn optional assist off as well.
+          releaseLockOn();
+          return false;
+        }
         if (releaseLockOn()) return false;
         const rangedOut = heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged;
         if (!meleeWeaponOut() && !rangedOut) {
@@ -6303,6 +6309,7 @@
         }
         if (!best) return false;
         desktopLockOnActive = true;
+        resetAutoTargetManualLook();
         manualAutoTarget = best;
         invalidateAutoTargetCache();
         window.GameFeel?.blip?.(1318.5, 0.2, 0.5);
@@ -6322,6 +6329,68 @@
       const mobileAutoTargetView = new THREE.Vector3(); // Reused target-center vector in camera-local coordinates for automatic yaw/pitch error.
       let mobileAutoCameraActive = false; // Diagnostic flag; assist steers the existing camera offsets while the reticle stays centered.
       let mobileAutoCameraResponseS = 0; // Last distance-scaled camera tracking time constant exposed in the copyable mobile report.
+      const AUTO_TARGET_CAPTURE_RADIUS_NDC = 0.35; // Capture radius in half-viewport-height units; equal pixel radius on wide and tall screens.
+      const AUTO_TARGET_MOUSE_IDLE_MS = 100; // Mouse has no neutral event, so a short quiet interval marks the end of a turn.
+      let autoTargetMouseLookAt = -Infinity; // Last accepted nonzero mouse camera movement.
+      let autoTargetManualLookArea = null; // A pending manual turn belongs only to the area where it began.
+      let autoTargetLastCapture = null; // Copyable diagnostic result of the most recent look-and-release.
+
+      function resetAutoTargetManualLook() {
+        autoTargetManualLookArea = null;
+        autoTargetMouseLookAt = -Infinity;
+      }
+
+      function selectAutoTargetAtReticle() {
+        const range = desktopLockOnActive ? Math.max(autoTargetRange(), TILE * LOCK_ON_ACQUIRE_TILES) : autoTargetRange();
+        const reticle = currentCombatReticleNDC(); // Actual attack reticle, not player facing or world bearing.
+        const aspect = camera.aspect || 1; // Converts horizontal NDC into the same screen-distance units as vertical NDC.
+        let best = null, bestError = AUTO_TARGET_CAPTURE_RADIUS_NDC ** 2; // Closest eligible center inside the invisible capture aura.
+        camera.updateMatrixWorld?.();
+        for (const candidate of hostileObjects) {
+          if (!autoTargetCandidateValid(candidate, candidate === manualAutoTarget ? autoTargetRetentionRange() : range)) continue;
+          const center = window.RangedWeapons?.actorHitbox?.(candidate)?.center;
+          mobileAutoTargetView.set(candidate.x / TILE, center?.y ?? activeSurfaceYAtWorld(candidate.x / TILE, candidate.y / TILE) + 0.4, candidate.y / TILE);
+          mobileAutoTargetView.applyMatrix4(camera.matrixWorldInverse);
+          if (mobileAutoTargetView.z >= -0.0001) continue; // No capture behind the camera.
+          mobileAutoTargetView.applyMatrix4(camera.projectionMatrix);
+          if (!Number.isFinite(mobileAutoTargetView.x) || !Number.isFinite(mobileAutoTargetView.y) || !Number.isFinite(mobileAutoTargetView.z)
+            || Math.abs(mobileAutoTargetView.x) > 1 || Math.abs(mobileAutoTargetView.y) > 1 || Math.abs(mobileAutoTargetView.z) > 1) continue; // Reject clipped targets too.
+          const error = ((mobileAutoTargetView.x - reticle.x) * aspect) ** 2 + (mobileAutoTargetView.y - reticle.y) ** 2;
+          if (error >= bestError || !autoTargetVisible(candidate)) continue; // Expensive sight checks only for improving candidates.
+          best = candidate;
+          bestError = error;
+        }
+        return best;
+      }
+
+      function autoTargetManualTurnActive() {
+        return controllerLookActive || (cameraDragPointerId !== null && (cameraJoystickX !== 0 || cameraJoystickY !== 0))
+          || performance.now() - autoTargetMouseLookAt < AUTO_TARGET_MOUSE_IDLE_MS;
+      }
+
+      function autoTargetManualLookPending() {
+        return autoTargetManualLookArea === currentArea || autoTargetManualTurnActive();
+      }
+
+      function updateAutoTargetManualLook() {
+        const turning = autoTargetManualTurnActive();
+        if (autoTargetManualLookArea !== null && autoTargetManualLookArea !== currentArea) {
+          resetAutoTargetManualLook();
+          return false; // Never carry a pending release across a map transition.
+        }
+        if (turning) {
+          autoTargetManualLookArea = currentArea;
+          return true; // Manual input owns both camera axes; no acquisition or assist correction during the turn.
+        }
+        if (autoTargetManualLookArea !== null) {
+          resetAutoTargetManualLook(); // Exactly one scan at the turning-to-neutral transition.
+          const target = selectAutoTargetAtReticle();
+          autoTargetLastCapture = target ? (target.id ?? target.creatureKey ?? target.def?.label ?? 'target') : null;
+          if (target) manualAutoTarget = target;
+          invalidateAutoTargetCache(); // Resume ordinary acquisition even if another consumer cached null earlier this frame.
+        }
+        return false;
+      }
 
       function manualCombatReticleAim() {
         return Number.isFinite(mobileArchCombatAim?.angle)
@@ -6333,14 +6402,26 @@
       }
 
       function updateMobileAutoTargetCamera(dt) {
-        const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
-        if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
-        const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
-          || farmEditMode || characterViewMode.enabled || window.AuthoredCutsceneRuntime?.isActive?.()
-          || window.__mapEditorOrbitActive || window.DevInspectTools?.ownsCamera?.(); // Scripted/menu/editor camera owners remain authoritative.
+        const suppressed = !autoTargetPlatformAllowed() || !mobileAutoTargetEnabled() || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
+          || farmEditMode || characterViewMode.enabled || !cameraDragAllowed() || window.AuthoredCutsceneRuntime?.isActive?.()
+          || window.CinematicCameraRuntime?.isActive?.() || window.FestivalWheelDanceRuntime?.isActive?.()
+          || window._desktopSelectionArc?.isOpen?.() || window.SocialActionWheel?.isOpen?.()
+          || window.ControllerUI?.isActive?.() || window.ControllerInput?.gameplaySuspended?.()
+          || window.AlchemyFlasks?.aiming || window.__mapEditorOrbitActive || window.DevInspectTools?.ownsCamera?.(); // Scripted/menu/editor camera owners remain authoritative.
         mobileAutoCameraActive = false;
         mobileAutoCameraResponseS = 0;
-        if (suppressed || !autoTargetVisible(target)) return; // Temporary obstruction pauses camera tracking without selecting another target.
+        const weaponReady = meleeWeaponOut() || (heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged);
+        if (suppressed || !weaponReady) {
+          resetAutoTargetManualLook();
+          if (!weaponReady) {
+            if (!releaseLockOn() && manualAutoTarget) { manualAutoTarget = null; invalidateAutoTargetCache(); }
+          }
+          return;
+        }
+        if (updateAutoTargetManualLook()) return;
+        const target = findAutoTarget();
+        if (desktopLockOnActive && !target) releaseLockOn(); // Existing hostile succession remains authoritative.
+        if (!target || !autoTargetVisible(target)) return; // Temporary obstruction pauses camera tracking without selecting another target.
         const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Existing species-aware collider supplies the prey/enemy combat center.
         mobileAutoTargetView.set(target.x / TILE, center?.y ?? activeSurfaceYAtWorld(target.x / TILE, target.y / TILE) + 0.4, target.y / TILE);
         camera.updateMatrixWorld?.();
@@ -6436,9 +6517,10 @@
           const dx = c.x - player.x, dy = c.y - player.y;
           const dist = Math.hypot(dx, dy);
           if (dist > maxDist) continue;
-          const alignment = window.Combat?.attackAlignmentStep?.(player, c, 0, { facing: aimAngle, halfConeRad: Math.PI / 2 });
-          if (!alignment?.eligible) continue;
-          const aimError = Math.abs(Number(alignment.deltaRad) || 0);
+          // Camera acquisition is deliberately broader than the exact attack-ray Box3 test.
+          // A vertical miss must not prevent lazy camera attraction toward a valid nearby actor.
+          const aimError = Math.abs(angleDiff(Math.atan2(dy, dx), aimAngle));
+          if (!Number.isFinite(aimError) || aimError > Math.PI / 2) continue;
           const clearlyBetterAim = aimError < bestAimError - 1e-4;
           const sameAim = Math.abs(aimError - bestAimError) <= 1e-4;
           if (!clearlyBetterAim && !(sameAim && dist < bestDist)) continue;
@@ -6455,6 +6537,10 @@
         if (!autoTargetPlatformAllowed() || (!preview && !mobileAutoTargetEnabled()) || (!meleeWeaponOut() && !rangedActive)) {
           if (!preview) manualAutoTarget = null;
           return null;
+        }
+        if (!preview && autoTargetManualLookPending()) {
+          // Resource rings, mounts and action previews share the selector; none may silently acquire another target during a manual turn.
+          return autoTargetCandidateValid(manualAutoTarget, autoTargetRetentionRange()) ? manualAutoTarget : null;
         }
         if (!preview && manualAutoTarget && manualAutoTarget.health <= 0) {
           const threatRange = autoTargetRetentionRange(); // Hostiles pursuing the player can inherit a fallen lock within its retention range.
@@ -6500,7 +6586,7 @@
       }
 
       function findAvailableAutoTarget() {
-        if (!desktopLockOnActive && (isDesktop || window.Combat?.input?.autoTargetAvailable !== true)) return null; // Disabled mobile assist never previews targets; explicit lock-on remains supported.
+        if (!desktopLockOnActive && (window.Combat?.input?.autoTargetAvailable !== true || (isDesktop && !mobileAutoTargetEnabled()))) return null; // Keep inactive desktop previews off.
         if (mobileAutoTargetEnabled()) return findAutoTarget();
         if (availableAutoTargetCacheFrame !== gameFrameSerial) {
           availableAutoTargetCacheValue = computeAutoTarget(true); // Uses ordinary range, visibility, and weapon/cone rules without selecting or turning toward prey.
@@ -6585,6 +6671,7 @@
           best = c;
         }
         if (!best) return false;
+        resetAutoTargetManualLook(); // An explicit selector supersedes any unfinished camera gesture.
         manualAutoTarget = best;
         invalidateAutoTargetCache();
         return true;
@@ -6603,6 +6690,7 @@
             || (autoTargetCandidateValid(c, maxDist) && autoTargetVisible(c)), // Keep a valid retained lock in the cycle.
           player, { x: Math.cos(azimuth), y: -Math.sin(azimuth) }, direction); // Same camera axes as targetStickWorldAngle.
         if (!next) return false;
+        resetAutoTargetManualLook();
         manualAutoTarget = next;
         invalidateAutoTargetCache();
         return true;
@@ -27507,7 +27595,7 @@
       });
 
       function gameLoop(now) {
-        if (window.MobileRenderBudget?.shouldSuspend()) { lastTime = now; return; }
+        if (window.MobileRenderBudget?.shouldSuspend()) { resetAutoTargetManualLook(); lastTime = now; return; }
         // Brackets the ENTIRE function so 'frame ms' (measured independently by
         // performance-debug.js's own rAF loop, i.e. real wall-clock time between
         // one gameLoop call and the next) minus this bucket's average tells us
@@ -27749,6 +27837,7 @@
           if (!cameraDragAllowed()) {
             cameraDragPointerId = null;
             hideCameraJoystick();
+            resetAutoTargetManualLook(); // A UI claiming the touch is cancellation, not a release.
           } else if (cameraJoystickX !== 0 || cameraJoystickY !== 0) {
             const turnMultiplier = window.Combat?.postAttackTurnMultiplier?.(player) ?? 1; // Preserves every touch-stick sample while scaling its visible camera motion.
             const turnRate = CAMERA_JOYSTICK_DEG_PER_SEC * turnMultiplier;
@@ -27764,6 +27853,7 @@
           snapShoulderSurfAzimuth();
         }
         if (!paused) updateMobileAutoTargetCamera(dt); // Steer existing offsets before the normal camera pose/collision owner applies them.
+        else resetAutoTargetManualLook(); // Pausing cancels a pending gesture rather than capturing a target on resume.
         if (!window.FestivalWheelDanceRuntime?.isActive?.()) updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose, avoiding a second camera-collision solve.
         // Refreshes the shared head/body/reticle aim point every frame
         // (rather than only on a mousemove/touch event) so it always
@@ -29689,8 +29779,8 @@
       let mobileAutoTargetWeaponWasOut = false;
       function syncMobileAutoTargetCombatState() {
         if (isDesktop || window.Combat?.input?.autoTargetAvailable !== true) return;
-        const inCombat = isPlayerInCombat();
         const weaponOut = shoulderSurfCombatStanceActive();
+        const inCombat = weaponOut && isPlayerInCombat(); // No hostile scan while the weapon is stowed.
         const ended = (mobileAutoTargetWasInCombat && !inCombat) || (mobileAutoTargetWeaponWasOut && !weaponOut);
         mobileAutoTargetWasInCombat = inCombat;
         mobileAutoTargetWeaponWasOut = weaponOut;
@@ -29712,6 +29802,8 @@
       }
 
       window.addEventListener('hobunji-auto-target-change', () => {
+        desktopLockOnActive = false; // Settings and explicit lock-on are alternate activation modes, not overlapping toggles.
+        resetAutoTargetManualLook();
         manualAutoTarget = null;
         invalidateAutoTargetCache();
         syncMobileAutoTargetButton();
@@ -29742,7 +29834,11 @@
           press.socket?.remove();
           btnSwapTarget.style.transform = '';
           try { btnSwapTarget.releasePointerCapture?.(press.id); } catch (_) {}
-          if (!cancelled && !press.held && !btnSwapTarget.classList.contains('abt-hidden')) window.Combat?.input?.setAutoTargetEnabled(!mobileAutoTargetEnabled());
+          if (!cancelled && !press.held && !btnSwapTarget.classList.contains('abt-hidden')) {
+            const wasEnabled = mobileAutoTargetEnabled();
+            if (wasEnabled && desktopLockOnActive) releaseLockOn();
+            window.Combat?.input?.setAutoTargetEnabled(!wasEnabled);
+          }
         }
         function cancelTargetStick() { window.GameplayInputRouter.cancelPhysical('target-stick:'); }
         window.GameplayInputRouter.bindPointerGesture(btnSwapTarget,'swapTarget','target-stick',{
@@ -30407,16 +30503,15 @@
         const statusEl = document.getElementById('controllerInputStatus'); // Used to diagnose browser mappings without a developer console.
         if (statusEl) statusEl.textContent = nextText;
       }
-      let controllerTargetHorizontalLatch = 0; // Blocks repeat target changes and remapped virtual stick actions until the stick returns to neutral.
       function releaseControllerGameplayInput(reason = 'released') {
         window.GameplayInputRouter.cancelPhysical('controller:');
         gamepadState.primeButtonsOnResume = true;
         gamepadState.previous.clear();
         gamepadState.activeShift = null;
-        controllerTargetHorizontalLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
         input.x = 0; input.y = 0;
         controllerCameraX = 0; controllerCameraY = 0;
         controllerLookActive = false;
+        resetAutoTargetManualLook(); // Router cancellation must never become a target capture.
         window.__farmLog?.(`[controller] gameplay input ${reason}`, 'input');
       }
       function applyControllerCameraLook(dt) {
@@ -30482,7 +30577,7 @@
         }
         if (window.__mapEditorGizmoActive) {
           input.x = 0; input.y = 0; controllerLookActive = false;
-          controllerTargetHorizontalLatch = 0; // Editor owns this stick, never a combat target.
+          resetAutoTargetManualLook(); // Editor owns this stick, never a combat target.
           if(gamepadState.previous.size)releaseControllerGameplayInput('released to editor');
           gamepadState.primeButtonsOnResume=true;
           return;
@@ -30565,22 +30660,12 @@
         if (heldShift) { controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = heldShift.label || 'mode shift'; }
         const targetSelectorOpen = window._desktopSelectionArc?.isOpen?.() === true || window.SocialActionWheel?.isOpen?.() === true
           || window.FurniturePlacer?.isOpen?.() === true; // Existing menus keep ownership of the stick.
-        const horizontalTargetIntent = rightStickOwner === 'camera' && mobileAutoTargetEnabled()
-          && Math.abs(rx) >= 0.6 && Math.abs(rx) > Math.abs(ry) * 1.2
-          && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request target cycling.
-        if (horizontalTargetIntent) {
-          const direction = Math.sign(rx); // Right/left follows visible screen ordering, not world compass.
-          if (!gamepadState.primeButtonsOnResume && controllerTargetHorizontalLatch === 0) cycleAutoTarget(direction);
-          if (controllerTargetHorizontalLatch === 0) controllerTargetHorizontalLatch = direction; // A direction reversal without neutral never retriggers.
-          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the newly chosen target.
-        } else if (Math.abs(rx) < 0.25) {
-          controllerTargetHorizontalLatch = 0; // Stick must return to center before a second flick.
-        } else if (controllerTargetHorizontalLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
-          controllerTargetHorizontalLatch = Math.sign(rx); // Menu close cannot turn a still-held stick into a target change.
-        }
-        if (horizontalTargetIntent || (controllerTargetHorizontalLatch !== 0 && Math.abs(rx) >= 0.25)) {
-          down.delete('RightStickLeft'); down.delete('RightStickRight'); // No remapped gameplay press on a target flick, including its return to center.
-          down.delete('RightStickUp'); down.delete('RightStickDown'); // Stick-gesture ownership includes any diagonal virtual buttons.
+        if (rightStickOwner !== 'camera' || targetSelectorOpen) resetAutoTargetManualLook(); // Selector/mode-shift ownership is not a neutral camera gesture.
+        if (rightStickOwner === 'camera' && mobileAutoTargetEnabled() && shoulderSurfCombatStanceActive() && !menuOpen && !farmEditMode && !targetSelectorOpen
+          && (Math.abs(rx) > 0.001 || Math.abs(ry) > 0.001)) {
+          // Look remains a camera input while assisted; do not turn its virtual directional buttons into gameplay actions.
+          down.delete('RightStickLeft'); down.delete('RightStickRight');
+          down.delete('RightStickUp'); down.delete('RightStickDown');
         }
         if (gamepadState.primeButtonsOnResume) {
           // A menu-closing B/View press must not become a fresh gameplay
@@ -30874,9 +30959,9 @@
         if (heldOnly) return false;
         if (mobileAutoTargetEnabled() && e.deltaY && !cutscenePreviewActive && !dialogueZoomActive()
           && !window._desktopSelectionArc?.isOpen?.() && !window.SocialActionWheel?.isOpen?.()
-          && !window.FurniturePlacer?.isOpen?.() && !window.AuthoredCutsceneRuntime?.isActive?.()) {
-          e.preventDefault();
-          cycleAutoTarget(dir); // Normal mouse wheel cycles targets while locked; held item/tool/potion selectors above retain precedence.
+          && !window.FurniturePlacer?.isOpen?.() && !window.AuthoredCutsceneRuntime?.isActive?.()
+          && !window.CinematicCameraRuntime?.isActive?.() && cycleAutoTarget(dir)) {
+          e.preventDefault(); // Consume wheel only if a target was actually selected; otherwise keep normal zoom.
           return true;
         }
         e.preventDefault();
@@ -31026,9 +31111,20 @@
         if (e.pointerId !== cameraDragPointerId) return;
         cameraDragPointerId = null;
         hideCameraJoystick();
+        if (e.type !== 'pointerup') resetAutoTargetManualLook(); // Lost touch is not an intentional target selection.
       }
       window.addEventListener('pointerup', clearCameraDragPointer);
       window.addEventListener('pointercancel', clearCameraDragPointer);
+      threeContainer.addEventListener('lostpointercapture', clearCameraDragPointer);
+      function cancelCameraDragOnFocusLoss() {
+        if (cameraDragPointerId !== null) {
+          cameraDragPointerId = null;
+          hideCameraJoystick();
+        }
+        resetAutoTargetManualLook();
+      }
+      window.addEventListener('blur', cancelCameraDragOnFocusLoss);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) cancelCameraDragOnFocusLoss(); });
 
       // Viewport mouse and keyboard/controller now invoke the same semantic executor.
       // Keep the real DOM timestamps and capture release before UI can swallow it.
@@ -31122,6 +31218,10 @@
               ? wrapAzimuthDeg(cameraAzimuthOffsetDeg - e.movementX * degPerPx)
               : window.FormatUtils.clamp(cameraAzimuthOffsetDeg - e.movementX * degPerPx, -clampDeg, clampDeg);
             cameraAngleOffsetDeg = clampCameraPitchOffsetDeg(cameraAngleOffsetDeg + e.movementY * degPerPx);
+            if ((e.movementX || e.movementY) && mobileAutoTargetEnabled()) {
+              autoTargetMouseLookAt = performance.now(); // Accepted mouse movement takes priority until the mouse settles.
+              autoTargetManualLookArea = currentArea; // Even a turn delivered between slow frames gets one release capture.
+            }
             updateCameraPosition();
             return;
           }
@@ -31356,7 +31456,10 @@
           const target = manualAutoTarget;
           const availableTarget = findAvailableAutoTarget(); // Reports a candidate only for available mobile assist or deliberate lock-on.
           return {
-            latestChange: 'Mobile autotarget is unavailable: its Settings row, target button, encounter checks and candidate previews are disabled. Deliberate lock-on remains available.',
+            latestChange: 'Cross-platform auto-target: free manual camera movement, then reticle-aura capture on release.',
+            manualCameraTurnPending: autoTargetManualLookArea !== null,
+            lastReticleCapture: autoTargetLastCapture,
+            captureRadiusNDC: AUTO_TARGET_CAPTURE_RADIUS_NDC,
             area: currentArea,
             inputSlots: [1, 2].map(slot => window.Combat?.input?.getState?.(slot)),
             swing: { remainingS: toolSwingT, held: combatSwingHeld },
@@ -31933,9 +32036,11 @@
       // It reads only Mounts.intendedHeading and adds its changes to cameraAzimuthOffsetDeg, so free-look is kept.
       window.MountedCameraFollow?.init({
         isGameplayCamera: () => activeCameraMode === SHOULDER_SURF_MODE && !characterViewMode.enabled && !dialogueOpen
+          && !(mobileAutoTargetEnabled() && shoulderSurfCombatStanceActive()
+            && (autoTargetCandidateValid(manualAutoTarget, autoTargetRetentionRange()) || autoTargetManualLookPending()))
           && !cutscenePreviewActive && !window.AuthoredCutsceneRuntime?.isActive?.()
           && !window.CinematicCameraRuntime?.isActive?.() && !window.__mapEditorOrbitActive
-          && !window.DevInspectTools?.ownsCamera?.(), // Scripted/menu/editor camera owners keep their own yaw.
+          && !window.DevInspectTools?.ownsCamera?.(), // Manual targeting/active lock and scripted/menu/editor cameras take precedence over mount heading.
         getAzimuthOffsetDeg: () => cameraAzimuthOffsetDeg,
         setAzimuthOffsetDeg: deg => { cameraAzimuthOffsetDeg = deg; },
         wrapAzimuthDeg,

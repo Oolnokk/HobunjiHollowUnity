@@ -32,7 +32,7 @@ or `watchMovement`. Duplicate solve reports within 500 ms play once.
 `manualAutoTarget`, red lock ring, `updateMobileAutoTargetCamera` tracking and
 `swapAutoTarget` — via `autoTargetPlatformAllowed()`. Acquisition: hostiles
 within 10 tiles and 80° of the camera bearing, visible. It releases when the
-target is lost or the weapon is put away. Do not add a second targeting path.
+target is lost or the weapon is put away. The optional Auto-target setting is available on keyboard/mouse and mobile too, initially off. Manual camera look takes priority; mouse idle (100 ms), controller neutral, or touch-stick neutral/release performs one screen-space capture scan. The closest visible valid target within a circular 0.35 NDC-height radius transfers the existing lock. If no aura contains the reticle, the previous lock resumes. Right stick remains camera look; wheel and existing explicit controls remain optional. Menus, cinematic ownership, focus loss and pointer cancellation discard pending capture; wheel falls back to zoom if no target can be selected. Passive acquisition uses a broad bearing cone, not the exact attack-hitbox check; attacks continue to resolve against the actual reticle. The mounted heading-follow owner yields during a manual capture gesture or retained lock and resumes from a fresh heading baseline when assist releases. The touch target button keeps its shared GameplayInputRouter gesture owner. Do not add a second targeting path.
 
 ## Ruin HUD
 
