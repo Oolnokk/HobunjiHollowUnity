@@ -116,8 +116,8 @@ assert.match(inventoryMetadata, /Object\.assign\(entry, \{ \.\.\.definition, \.\
   'canonical metadata enriches selectable entries without overwriting scroll-owned context fields');
 assert.match(inventoryMetadata, /originalInit\(injectedDeps\);[\s\S]{0,120}?syncInventoryEntries\(injectedDeps\);/,
   'inventory metadata synchronizes immediately after cooking/item registration');
-assert.match(inventoryMetadata, /document\.addEventListener\('pointerup'[\s\S]*?syntheticPointerCleanup\(button, event\);[\s\S]*?finishCropContext\(context\);/,
-  'touch crop taps bypass the stale tool-swing gate while preserving the native pointer cleanup path');
+assert.doesNotMatch(inventoryMetadata, /addEventListener\(['"]pointer/, 'crop metadata does not dispatch physical inputs');
+assert.match(game, /HobunjiInventoryActionMetadataBridge\?\.tryCropAction\?\.\(activeAction\)/, 'touch and other devices share the immediate crop path');
 assert.match(inventoryMetadata, /scene\.onBeforeRender[\s\S]*?applyPlantReticleOverride\(scene\);/,
   'held seeds can override the stale active-tool reticle color immediately before rendering');
 assert.match(loader, /inventory-action-metadata-bridge\.js\?v=[A-Za-z0-9_.-]+/,

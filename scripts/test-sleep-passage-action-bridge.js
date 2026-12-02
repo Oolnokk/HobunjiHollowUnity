@@ -68,6 +68,7 @@ const windowStub = {
   removeEventListener(type, handler) { if (listeners.window[type] === handler) delete listeners.window[type]; },
 };
 
+vm.runInNewContext(fs.readFileSync(path.join(root,'docs/js/world-action-input-claims.js'),'utf8'), {window:windowStub,document:documentStub,console});
 vm.runInNewContext(bridgeSource, {
   window: windowStub,
   document: documentStub,

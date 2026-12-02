@@ -153,6 +153,15 @@ function environment({ deferredArch = false } = {}) {
     constructor(callback) { this.callback = callback; }
     observe(target) { if (target === stack) actionObserver = this; }
   }
+  const physicalWindow = {}; // Actual physical lifecycle, with the fixture's existing claim semantics injected as its executor.
+  vm.runInNewContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'), {window:physicalWindow,console});
+  const physical = physicalWindow.GameplayInputRouter;
+  window.GameplayInputRouter = {
+    ...physical,
+    routeClaimInput(id,phase,detail) {
+      return physical.routePhysical(id,phase,detail,(action,edge,info)=>window.WorldActionInputClaims.dispatch(action,edge,info));
+    },
+  };
   vm.runInNewContext(spyglassScript, { window, document, MutationObserver: FakeMutationObserver, performance: { now: () => clock } });
   fishing.init(cameraDeps);
   actionArc.init(viewDeps);
@@ -360,9 +369,8 @@ const padFrame = (down, pressed = down, move = 0) => ({
 });
 padGame.controllerFrame(padFrame(['LeftTrigger']));
 assert.equal(padGame.api.isAiming(), true, 'left trigger Action 2 raises lens');
-padGame.window.WorldActionInputClaims.dispatch('action2', 'press');
+padGame.window.GameplayInputRouter.routeClaimInput('action2','press',{source:'controller:LeftTrigger'});
 assert.equal(padGame.api.isAiming(), true, 'shared claim and controller frame cannot double-toggle');
-padGame.window.WorldActionInputClaims.dispatch('action2', 'release');
 padGame.controllerFrame(padFrame(['LeftTrigger', 'RightTrigger'], ['RightTrigger']));
 assert.equal(padGame.api.isLookingCloser(), true, 'right trigger Action 1 zooms closer');
 padGame.controllerFrame(padFrame(['LeftTrigger'], []));

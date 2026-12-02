@@ -163,6 +163,38 @@
     return true;
   }
 
+  function tapPhysical(actionId, detail, executor) {
+    if (!routePhysical(actionId, 'press', detail, executor)) return false;
+    return routePhysical(null, 'release', detail);
+  }
+
+  function routeClaimInput(actionId, phase, detail) {
+    return routePhysical(actionId, phase, detail, (id, edge, eventDetail) => route(id, edge, eventDetail));
+  }
+
+  // A feature may retain its gesture math, but all press/release/cancel edges
+  // pass through the same physical owner. The adapter owns no second lifecycle.
+  function bindPointerGesture(target, actionId, namespace, handlers) {
+    if (!target?.addEventListener) return;
+    const sourceFor = event => namespace + ':' + event.pointerId; // Shared identity for capture, loss and physical release.
+    target.addEventListener('pointerdown', event => {
+      routePhysical(actionId, 'press', {source:sourceFor(event),event}, (_id, phase, detail) => {
+        if (phase === 'press') return handlers.press(detail.event);
+        const terminal = detail.event || {pointerId:event.pointerId,type:'pointercancel'};
+        return phase === 'release' ? handlers.release?.(terminal) : handlers.cancel?.(terminal);
+      });
+    });
+    if (handlers.move) target.addEventListener('pointermove', event => {
+      if (hasPhysicalSource(sourceFor(event))) handlers.move(event);
+    });
+    target.addEventListener('pointerup', event => routePhysical(null,'release',{source:sourceFor(event),event}));
+    const cancel = event => routePhysical(null,'cancel',{source:sourceFor(event),event});
+    target.addEventListener('pointercancel', cancel);
+    target.addEventListener('lostpointercapture', cancel);
+  }
+
+  function hasPhysicalSource(source) { return physicalPresses.has(String(source)); }
+
   function cancelPhysical(prefix = '') {
     for (const source of [...physicalPresses.keys()]) {
       if (!source.startsWith(prefix)) continue;
@@ -282,8 +314,11 @@
     configure,
     route,
     routePhysical,
+    tapPhysical,
+    routeClaimInput,
+    bindPointerGesture,
     cancelPhysical,
-    hasPhysical: source => physicalPresses.has(String(source)),
+    hasPhysical: hasPhysicalSource,
     resolve,
     beginContextPress,
     endContextPress,

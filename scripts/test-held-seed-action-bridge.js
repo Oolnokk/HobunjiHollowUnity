@@ -19,12 +19,8 @@ const pendingStrike = game.indexOf('if (pendingAction && !strikeFired && progres
 assert.ok(itemModeReturn >= 0 && pendingStrike > itemModeReturn,
   'held item mode returns before the hidden tool strike can fire a queued action');
 
-assert.match(bridge, /document\.addEventListener\('pointerup'[\s\S]*?if \(!dispatchPlant\(action\)\) return;[\s\S]*?stopImmediatePropagation\(\)/,
-  'Plant pointer taps dispatch directly, but leave native fallback untouched if the planting owner is not ready');
-assert.doesNotMatch(bridge, /function\s+touchLikePointer/,
-  'Plant interception does not depend on browsers reporting a touch-specific pointer type');
-assert.match(bridge, /currentDesktopBinding\(plant\.slot\)[\s\S]*?if \(!dispatchPlant\(plant\.action\)\) return;/,
-  'desktop semantic action bindings dispatch held seeds directly too');
+assert.doesNotMatch(bridge, /addEventListener\(['"](?:pointer|key)/, 'the seed visual bridge owns no physical input');
+assert.match(game, /HobunjiInventoryActionMetadataBridge\?\.tryCropAction\?\.\(activeAction\)/, 'the common gameplay dispatcher owns crop inputs');
 assert.match(bridge, /WebGLRenderer\?\.prototype[\s\S]*?applyPlantReticle\(scene\)[\s\S]*?previousRendererRender\.call/,
   'the held-seed reticle is corrected at the actual renderer boundary after game.js updates it');
 assert.match(bridge, /plant\.button\.classList\.contains\('blocked'\)/,

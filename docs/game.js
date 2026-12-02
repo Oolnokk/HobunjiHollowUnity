@@ -21795,6 +21795,8 @@
         // 'tool' (e.g. the player swaps to a tool) lets updateToolMesh's
         // swing tracker drain it.
         if (activeAction.startsWith('plant_') || activeAction === 'harvest') {
+          const cropResult = window.HobunjiInventoryActionMetadataBridge?.tryCropAction?.(activeAction); // Every device uses the same validated immediate crop mutation.
+          if (cropResult?.handled) { refreshActionBar(); return; }
           const reticle = getReticleTile();
           pendingAction = { col: reticle.col, row: reticle.row, action: activeAction, tool: activeTool };
           firePendingAction();
@@ -29001,7 +29003,7 @@
               // timer run out. Desktop's direct pointerdown→useActiveAction() click
               // path never had this gate at all, which is why this only ever
               // surfaced as "the button doesn't work" on touch.
-              if (isNavAction || act.startsWith('jug_') || heldMode === 'item' || toolSwingT <= 0) useActiveAction();
+              if (isNavAction || act.startsWith('jug_') || act === 'harvest' || act.startsWith('plant_') || heldMode === 'item' || toolSwingT <= 0) useActiveAction();
             }
 
             // Weapon tool-action buttons (cut/slash) route taps through the
