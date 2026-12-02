@@ -200,12 +200,14 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
     showToast(){},refreshActionBar(){},closeMenu(){},_snapCameraTarget(){},setCurrentBuildingMapId(){},
     TileType:{GRASS:'grass',ROCK:'rock'}};
   class ImageStub {set src(src){imageSource=src;}} // We test path/orientation, not browser PNG decoding in Node.
-  const damageCalls=[]; // The real bridge has a separate fracture solver test; exercise actual vault wiring here.
+  const damageCalls=[]; // Exercise actual vault wiring with a deterministic geometry stub; not a live V50 fracture test.
+  let damageFailure=false;
   const debrisApi={sourceSha256:'038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40',
     damageStaticSlab(request){
       damageCalls.push(request);
+      if(damageFailure&&damageCalls.length%4===2)throw new Error('fixture fracture failure');
       const g=new Geometry();g.attributes.position={count:12};
-      const b={min:{x:-2,y:-.2,z:-1},max:{x:2,y:1,z:1}};
+      const b={min:{x:-2,y:-.2,z:-1},max:{x:2,y:1.2,z:1}};
       g.boundingBox=b;g.computeBoundingBox=()=>{};g.computeBoundingSphere=()=>{};
       g.translate=(x,y,z)=>{for(const v of [b.min,b.max]){v.x+=x;v.y+=y;v.z+=z;}};
       g.scale=(x,y,z)=>{for(const v of [b.min,b.max]){v.x*=x;v.y*=y;v.z*=z;}};
@@ -252,7 +254,8 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert(authoredBuilds.filter(data=>data.key==='ruinPassageDoor').every(data=>data.parts.every(p=>!['leaf','sill','recess'].includes(p.id))));
   const accents=ruin.getState().storyVault.visuals.accents;
   assert.equal(accents.passageFrames,2);assert.equal(accents.pilasters,4);assert.equal(accents.unlitBraziers,2);
-  assert.equal(accents.blockers,staticBlockers.length);
+  assert.equal(breach.blockers,2,'large heaps obstruct movement; shallow hallway chips do not');
+  assert.equal(accents.blockers+breach.blockers,staticBlockers.length);
   assert.equal(accents.missing.length,0);
   const blocked=(x,z,feet=0,radius=.28)=>staticBlockers.some(record=>{
     const b=record.bounds;
@@ -261,6 +264,9 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   });
   for(let z=6.35;z<=26.9;z+=.05)for(const x of [5.90,6.18,6.5,6.81,7.09])
     assert(!blocked(x,z),'new accents must not block the footprint lanes or their center aisle at '+x+','+z);
+  assert(blocked(4.4,11.95),'larger breach debris has a ground-level blocker');
+  assert(!blocked(4.4,11.95,1),'debris does not obstruct a body above it');
+  assert(!blocked(5.32,13.65),'shallow hallway chips do not obstruct movement');
   assert(blocked(4,4.25),'standing brazier has a ground-level blocker');
   assert(!blocked(4,4.25,2),'brazier blocker respects elevation');
   assert(blocked(6.5,18.5,2.5),'passage lintel blocks the upper body at its actual height');
@@ -303,6 +309,15 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert.equal(current.specialBoss,false);
   const gridData=buildingScenes.get('map_i_dev_random_ruin').grid;
   assert.equal(gridData[13][6].type,'grass'); // Shattered threshold is walkable even while debris is visible.
+  damageFailure=true; // A failure midway through generation must leave the story accessible, without a partial mesh.
+  assert.equal(await ruin.generateStoryVault(),true);
+  const fallback=ruin.getState().storyVault.visuals.breach;
+  assert.equal(fallback.fallback,true);assert.equal(fallback.clusters,0);assert.equal(fallback.blockers,0);
+  assert(fallback.error.includes('fixture fracture failure'));
+  const fallbackNames=[];ruin.getRuntimeContext().root.traverse(node=>fallbackNames.push(node.name));
+  assert.equal(fallbackNames.filter(n=>String(n).startsWith('story_vault_ancient_breach_')).length,0);
+  assert.equal(fallbackNames.filter(n=>String(n).startsWith('story_vault_door_rubble_')).length,3);
+  assert.equal(ruin.getInteractionControls().length,1);
 
   // Pure signal cadence: strictly faster near the target, without revealing bearing.
   const signalWindow={BanditCombat:{init(){}},RuntimeFrameScheduler:{register(){}},DevCompanion:{registerStateProvider(){}}};
