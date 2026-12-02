@@ -118,3 +118,7 @@ Mounted Dodge/Jump are ordinary router claims, not a second key/pointer/controll
 ## Specialized input adapters
 
 Immediate crop mutation now lives behind the ordinary semantic dispatcher; the two independent crop pointer interceptors are gone. Legacy keyboard-rendered arch gestures, sleep/wait, carried-burden drag aim, spyglass, social selection and touch tool/item/utility selectors retain their feature-specific callbacks but submit their physical edges to the same router. The router's `routeClaimInput`, `tapPhysical` and `bindPointerGesture` APIs centralize edge pairing and cancellation. Device-specific gesture math and menu navigation remain distinct from gameplay ownership.
+
+## Ownership audit
+
+Ordinary gameplay and native action-arch input opt into exclusive semantic ownership at the router, so a keyboard/mouse/controller press cannot steal the release of an already held action. Synthetic taps reject an occupied source. A press failure unwinds its original executor, and changing controllers, opening the main menu, hiding the page or losing focus cancels physical ownership without committing a held action. Thrown ranged weapons no longer listen for pointer input themselves; the shared ordinary and native-arch executors explicitly own their charge from press to release/cancel. The mobile target stick uses the shared pointer-gesture adapter. Continuous movement, look and selector navigation retain their gesture/axis math.

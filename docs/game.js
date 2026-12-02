@@ -168,6 +168,7 @@
         window.AlchemyFlasks?.cancelQuickFlask?.('menu');
         menuOpen = true;
         mainMenuOpen = true;
+        window.GameplayInputRouter?.cancelPhysical(); // Menus cannot leave a gameplay hold armed behind their backdrop.
         // Release shoulder-surf's Pointer Lock (see requestShoulderSurfPointerLock
         // below) so the cursor is free to click around the menu — it isn't
         // visible/usable at all while locked.
@@ -29622,7 +29623,7 @@
         const TARGET_HOLD_MS = 180; // Distinguishes a toggle tap from the target-select hold gesture.
         function beginTargetHold() {
           if (!targetStick || targetStick.held) return;
-          if (btnSwapTarget.classList.contains('abt-hidden')) { finishTargetStick(null, true); return; }
+          if (btnSwapTarget.classList.contains('abt-hidden')) { cancelTargetStick(); return; }
           targetStick.held = true;
           window.Combat?.input?.setAutoTargetEnabled(true);
           const socket = document.createElement('div'); // Displays the same fixed socket used by existing arch sticks.
@@ -29643,33 +29644,33 @@
           try { btnSwapTarget.releasePointerCapture?.(press.id); } catch (_) {}
           if (!cancelled && !press.held && !btnSwapTarget.classList.contains('abt-hidden')) window.Combat?.input?.setAutoTargetEnabled(!mobileAutoTargetEnabled());
         }
-        btnSwapTarget.addEventListener('pointerdown', event => {
-          if (window.Combat?.input?.autoTargetAvailable !== true || targetStick || btnSwapTarget.classList.contains('abt-hidden')) return;
+        function cancelTargetStick() { window.GameplayInputRouter.cancelPhysical('target-stick:'); }
+        window.GameplayInputRouter.bindPointerGesture(btnSwapTarget,'swapTarget','target-stick',{
+          press: event => {
+          if (window.Combat?.input?.autoTargetAvailable !== true || targetStick || btnSwapTarget.classList.contains('abt-hidden')) return false;
           event.preventDefault();
           event.stopPropagation();
           const rect = btnSwapTarget.getBoundingClientRect(); // Fixed gesture center avoids feedback from moving the knob.
           targetStick = { id: event.pointerId, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, radius: rect.width * 0.55, held: false, socket: null, timer: null };
           targetStick.timer = setTimeout(beginTargetHold, TARGET_HOLD_MS);
           try { btnSwapTarget.setPointerCapture?.(event.pointerId); } catch (_) {}
-        });
-        btnSwapTarget.addEventListener('pointermove', event => {
+          },
+          move: event => {
           if (!targetStick || event.pointerId !== targetStick.id) return;
-          if (btnSwapTarget.classList.contains('abt-hidden')) { finishTargetStick(event, true); return; }
+          if (btnSwapTarget.classList.contains('abt-hidden')) { cancelTargetStick(); return; }
           event.preventDefault();
           const dx = event.clientX - targetStick.x, dy = event.clientY - targetStick.y; // Screen-space target-stick vector shares the existing action arch's bearing convention.
           const distance = Math.hypot(dx, dy); // Movement threshold also enters hold mode promptly without waiting for its timer.
           if (distance > 10) beginTargetHold();
-          if (!targetStick.held) return;
+          if (!targetStick?.held) return;
           const scale = distance > 0 ? Math.min(distance, targetStick.radius) / distance : 0; // Caps knob travel without limiting target bearing.
           btnSwapTarget.style.transform = `translate(calc(50% + ${dx * scale}px), calc(50% + ${dy * scale}px))`;
           if (distance > 10) swapAutoTarget(targetStickWorldAngle(dx, dy));
+          },
+          release: event => finishTargetStick(event),
+          cancel: event => finishTargetStick(event,true),
         });
-        btnSwapTarget.addEventListener('pointerup', event => finishTargetStick(event));
-        btnSwapTarget.addEventListener('pointercancel', event => finishTargetStick(event, true));
-        btnSwapTarget.addEventListener('lostpointercapture', event => finishTargetStick(event, true));
-        window.addEventListener('hobunji-auto-target-combat-end', () => finishTargetStick(null, true));
-        window.addEventListener('blur', () => finishTargetStick(null, true));
-        document.addEventListener('visibilitychange', () => { if (document.hidden) finishTargetStick(null, true); });
+        window.addEventListener('hobunji-auto-target-combat-end', cancelTargetStick);
       }
       syncMobileAutoTargetButton();
 
