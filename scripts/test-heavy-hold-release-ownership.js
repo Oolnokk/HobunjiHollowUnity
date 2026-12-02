@@ -10,12 +10,12 @@ const index = require('./classic-script-group-index.js').expandClassicScriptGrou
 
 assert.match(
   game,
-  /const desktopWeaponPointerSlots = new Map\(\)[\s\S]*?desktopWeaponPointerSlots\.set\(e\.button, weaponSlot\)/,
+  /const semanticWeaponPresses = new Map\(\)[\s\S]*?semanticWeaponPresses\.set\(source, weaponSlot\)/,
   'desktop weapon presses retain ownership of their original combat slot',
 );
 assert.match(
   game,
-  /const ownedSlot = desktopWeaponPointerSlots\.get\(e\.button\)[\s\S]*?Combat\?\.input\?\.pressEnd\(ownedSlot,\s*e\)/,
+  /semanticWeaponPresses\.get\(detail\.source\)[\s\S]*?Combat\?\.input\?\.pressEnd\(slot,\s*detail\.event\)/,
   'release ends the originally pressed slot without consulting the current tool state',
 );
 assert.match(
@@ -25,12 +25,12 @@ assert.match(
 );
 assert.match(
   game,
-  /window\.addEventListener\('contextmenu',[\s\S]*?desktopWeaponPointerSlots\.has\(2\)[\s\S]*?finishDesktopMouseAction\(e\)/,
+  /window\.addEventListener\('contextmenu',[\s\S]*?GameplayInputRouter\.hasPhysical\('mouse:2'\)[\s\S]*?finishDesktopMouseAction\(e\)/,
   'a completed right-click context gesture also releases its owned combat hold',
 );
 assert.match(
   game,
-  /desktopWeaponPointerSlots\.has\(2\) && \(Number\(e\.buttons\) & 2\) === 0[\s\S]*?finishDesktopMouseAction\(\{ button: 2, pointerType: 'mouse' \}\)/,
+  /GameplayInputRouter\.hasPhysical\('mouse:2'\) && \(Number\(e\.buttons\) & 2\) === 0[\s\S]*?finishDesktopMouseAction\(\{ button: 2, pointerType: 'mouse' \}\)/,
   'the live mouse button bitmask repairs a missing right-button release event',
 );
 // Started-hold cancellation now executes in test-combat-input-recovery.js,

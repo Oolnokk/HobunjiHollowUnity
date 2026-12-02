@@ -52,6 +52,7 @@ const touchContext = vm.createContext({
   window: win, document: doc, setTimeout: () => 17, clearTimeout() {},
   performance: { now: () => 0 },
 }); // Timer stub prevents a tap from accidentally becoming a long selector hold.
+vm.runInContext(read('docs/js/world-action-input-claims.js'),touchContext);
 vm.runInContext(arch, touchContext);
 win.ActionArcUI.init({
   toolBtn, WHEEL_SLOTS: ['shovel'], equipmentSlots,

@@ -831,10 +831,11 @@ ${outerRules}
     if ((state.open || state.dance) && matchesDesktopBinding(event, dodgeBinding)) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      cancelWheelOrDance('dodge');
+      window.GameplayInputRouter.tapPhysical('dodge',{source:'social-cancel:key:'+event.code,event},(_id,phase)=>{if(phase==='press')cancelWheelOrDance('dodge');});
       return;
     }
 
+    if(window.SocialActionWheelArchAdapter?.installed)return;
     const configured = binding('desktop', 'socialWheel', cfg.desktopOpen || DEFAULTS.desktopOpen);
     if (matchesDesktopBinding(event, configured)) {
       event.preventDefault();
@@ -844,6 +845,7 @@ ${outerRules}
   }
 
   function onKeyUp(event) {
+    if(window.SocialActionWheelArchAdapter?.installed)return;
     if (!state.open || state.openSource !== 'keyboard') return;
     const configured = binding('desktop', 'socialWheel', cfg.desktopOpen || DEFAULTS.desktopOpen);
     const parsed = parseDesktopChord(configured);
@@ -869,18 +871,19 @@ ${outerRules}
     const openNow = Boolean(openCode) && frame.isDown(openCode); // Triggers and right-stick directional bindings work in addition to ButtonN codes.
     const dodgeNow = Boolean(dodgeCode) && frame.isDown(dodgeCode); // Cancels the wheel/dance through any supported configured controller input.
 
-    if (openNow && !previousActions.open) openWheel('controller', false);
+    if (!window.ControllerSelectionUI?.installed && openNow && !previousActions.open) openWheel('controller', false);
 
     if (state.open && state.openSource === 'controller') {
       const x = Number(pad.axes?.[0]) || 0;
       const y = Number(pad.axes?.[1]) || 0;
       selectFromVector(x, y);
-      if (!openNow && previousActions.open) commitSelection();
+      if (!window.ControllerSelectionUI?.installed && !openNow && previousActions.open) commitSelection();
     }
 
     if ((state.open || state.dance) && dodgeNow && !previousActions.dodge) {
-      cancelWheelOrDance('dodge');
+      window.GameplayInputRouter.routePhysical('dodge','press',{source:'controller:'+dodgeCode},(_id,phase)=>{if(phase==='press')cancelWheelOrDance('dodge');});
     }
+    if(!dodgeNow&&previousActions.dodge)window.GameplayInputRouter.routePhysical(null,'release',{source:'controller:'+dodgeCode});
 
     state.priorGamepad.set(pad.index, { open: openNow, dodge: dodgeNow });
   }
@@ -893,7 +896,7 @@ ${outerRules}
       if (!state.open && !state.dance) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      cancelWheelOrDance('dodge');
+      window.GameplayInputRouter.tapPhysical('dodge',{source:'social-cancel:pointer:'+event.pointerId,event},(_id,phase)=>{if(phase==='press')cancelWheelOrDance('dodge');});
     }, true);
   }
 

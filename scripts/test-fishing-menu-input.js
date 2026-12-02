@@ -14,7 +14,12 @@ function ownerFunction(source, name, indent = '  ') {
   return source.slice(start, end + indent.length + 2);
 }
 const calls = []; // Captures fishing exits without activating combat or placement systems.
-const input = { window: { Fishing: { state: null, close: () => calls.push('close') } } }; // Every other gameplay dependency is intentionally absent to prove early ownership.
+const input = { window: { Fishing: { state: null, close: () => calls.push('close') } },
+  dispatchWorldInputClaim: () => false, heldChargeInputId: null, actionHeldDown: false,
+  campfireActionPresses: new Set(), flaskActionPresses: new Set(), visibleWeaponContextPresses: new Set(),
+  heldItemActionPresses: new Set(), torchThrowActionPresses: new Set(), furniturePlacementActionPresses: new Set(),
+  ordinaryThrownPresses: new Set(), toolSelectPress: {down:false}, potionAction3Press: {down:false}, rangedAmmoAction2Press: {down:false}
+}; // No other owner has an outstanding press; exercise the real terminal-edge path.
 vm.runInNewContext(ownerFunction(game, 'performContextAction', '      ') + ownerFunction(game, 'runInputAction', '      '), input);
 for (const phase of ['cast', 'waiting', 'bite', 'active', 'caught']) {
   input.window.Fishing.state = { active: true, phase };

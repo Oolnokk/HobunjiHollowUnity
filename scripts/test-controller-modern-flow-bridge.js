@@ -156,6 +156,7 @@ const window = {
 
 const context = { window, document, Event, PointerEvent, console, Object, Number, Boolean, Math };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(root,'docs/js/world-action-input-claims.js'),'utf8'),context);
 vm.runInContext(bridgeSource, context);
 window.ControllerModernFlowBridge.refresh();
 assert.equal(window.ControllerModernFlowBridge.version, 3, 'expanded compatibility bridge reports version 3');

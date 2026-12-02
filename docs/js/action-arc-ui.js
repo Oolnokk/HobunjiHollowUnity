@@ -671,8 +671,9 @@
     }); // Refresh the open hierarchy only when its thresholded context changes.
 
     let _tPtId = null, _tHeld = false, _tTimer = null, _tDx = 0, _tDy = 0, _tMoved = false, _tShatterPickup = false;
-    deps.toolBtn.addEventListener('pointerdown', ev => {
-      if (_tPtId !== null) return;
+    window.GameplayInputRouter.bindPointerGesture(deps.toolBtn,'toolSelect','touch-tool',{
+      press: ev => {
+      if (_tPtId !== null) return false;
       _tPtId = ev.pointerId; _tHeld = false; _tMoved = false;
       _tShatterPickup = window.Shattercasks?.toolArchAction?.()==='pickup';
       _tDx = ev.clientX; _tDy = ev.clientY;
@@ -684,13 +685,13 @@
       try { deps.toolBtn.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
       if(!_tShatterPickup)_tTimer = setTimeout(() => { _tHeld = true; _openToolArc(); }, 350);
       ev.preventDefault();
-    });
-    deps.toolBtn.addEventListener('pointermove', ev => {
+      },
+      move: ev => {
       if (ev.pointerId !== _tPtId) return;
       if (!_tMoved && Math.hypot(ev.clientX - _tDx, ev.clientY - _tDy) > 6) _tMoved = true;
       if (_arcOpen === 'tool') _arcMove(ev.clientX, ev.clientY);
-    });
-    deps.toolBtn.addEventListener('pointerup', ev => {
+      },
+      release: ev => {
       if (ev.pointerId !== _tPtId) return;
       _tPtId = null;
       if (_tTimer) { clearTimeout(_tTimer); _tTimer = null; }
@@ -707,31 +708,33 @@
         }
       }
       _tHeld = false; _tMoved = false; _tShatterPickup = false;
-    });
-    deps.toolBtn.addEventListener('pointercancel', ev => {
+      },
+      cancel: ev => {
       if (ev.pointerId !== _tPtId) return;
       _tPtId = null;
       if (_tTimer) { clearTimeout(_tTimer); _tTimer = null; }
       _clearArc(); _tHeld = false; _tMoved = false; _tShatterPickup = false;
+      },
     });
 
     if (_itemBtn) {
       let _iPtId = null, _iHeld = false, _iTimer = null, _iDx = 0, _iDy = 0, _iMoved = false;
-      _itemBtn.addEventListener('pointerdown', ev => {
-        if (_iPtId !== null) return;
+      window.GameplayInputRouter.bindPointerGesture(_itemBtn,'itemSelect','touch-item',{
+        press: ev => {
+        if (_iPtId !== null) return false;
         _iPtId = ev.pointerId; _iHeld = false; _iMoved = false;
         _iDx = ev.clientX; _iDy = ev.clientY;
         // See handleJoystickPointerDown's comment.
         try { _itemBtn.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
         _iTimer = setTimeout(() => { _iHeld = true; _openItemArc(); }, 350);
         ev.preventDefault();
-      });
-      _itemBtn.addEventListener('pointermove', ev => {
+        },
+        move: ev => {
         if (ev.pointerId !== _iPtId) return;
         if (!_iMoved && Math.hypot(ev.clientX - _iDx, ev.clientY - _iDy) > 6) _iMoved = true;
         if (_arcOpen === 'item') _arcMove(ev.clientX, ev.clientY);
-      });
-      _itemBtn.addEventListener('pointerup', ev => {
+        },
+        release: ev => {
         if (ev.pointerId !== _iPtId) return;
         _iPtId = null;
         if (_iTimer) { clearTimeout(_iTimer); _iTimer = null; }
@@ -752,13 +755,14 @@
           }
         }
         _iHeld = false; _iMoved = false;
-      });
-      _itemBtn.addEventListener('pointercancel', ev => {
+        },
+        cancel: ev => {
         if (ev.pointerId !== _iPtId) return;
         _iPtId = null;
         if (_iTimer) { clearTimeout(_iTimer); _iTimer = null; }
         if (_iScrollT) { clearInterval(_iScrollT); _iScrollT = null; }
         _clearArc(); _iHeld = false; _iMoved = false;
+        },
       });
     }
 
@@ -772,29 +776,31 @@
     const btnUtilityMenu = document.getElementById('btnUtilityMenu');
     if (btnUtilityMenu) {
       let _uPtId = null, _uHeld = false, _uTimer = null;
-      btnUtilityMenu.addEventListener('pointerdown', ev => {
-        if (_uPtId !== null) return;
+      window.GameplayInputRouter.bindPointerGesture(btnUtilityMenu,'utilityMenu','touch-utility',{
+        press: ev => {
+        if (_uPtId !== null) return false;
         _uPtId = ev.pointerId; _uHeld = false;
         try { btnUtilityMenu.setPointerCapture(ev.pointerId); } catch (err) { /* degrade gracefully */ }
         _uTimer = setTimeout(() => { _uHeld = true; _openUtilitiesArc(); }, 350);
         ev.preventDefault();
-      });
-      btnUtilityMenu.addEventListener('pointermove', ev => {
+        },
+        move: ev => {
         if (ev.pointerId !== _uPtId) return;
         if (_arcOpen === 'entries:utilities') _arcMove(ev.clientX, ev.clientY);
-      });
-      btnUtilityMenu.addEventListener('pointerup', ev => {
+        },
+        release: ev => {
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
         if (_arcOpen === 'entries:utilities') _arcUp();
         _uHeld = false;
-      });
-      btnUtilityMenu.addEventListener('pointercancel', ev => {
+        },
+        cancel: ev => {
         if (ev.pointerId !== _uPtId) return;
         _uPtId = null;
         if (_uTimer) { clearTimeout(_uTimer); _uTimer = null; }
         _clearArc(); _uHeld = false;
+        },
       });
     }
   }

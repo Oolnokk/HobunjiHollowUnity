@@ -319,6 +319,7 @@ camp.endInteractionHold('touch-arch:50',true);
     clearTimeout(id){pending.delete(id);},
     performance:{now:()=>1},
   });
+  vm.runInContext(read('docs/js/world-action-input-claims.js'),sceneContext);
   vm.runInContext(realArcCode,sceneContext,{filename:'action-arc-ui.js'});
   vm.runInContext(campfireCode,sceneContext,{filename:'wilderness-campfire.js'});
   realWindow.ActionArcUI.init({toolBtn:node()});

@@ -108,3 +108,17 @@ the shared arch fixes navigation in physical slot 3. Generic Interact,
 Dodge, Action 1 and walking over a threshold cannot execute navigation.
 Scripted cutscenes, fast travel, respawns and NPC movement are unchanged.
 The router snapshot exposes the owner and input for mobile diagnostics.
+
+## Physical device boundary
+
+`routePhysical(actionId, phase, {source,event}, executor)` captures the semantic action and executor at press time. It ignores repeated presses and unpaired releases, accepts release without a fresh binding lookup, and cancels held input on focus loss. Keyboard/controller/viewport mouse use the same semantic executor in game.js; the touch arch supplies its existing drag gesture executor because aiming and tap-on-release need pointer information. That executor still uses `route` for contextual claims. `snapshot().physicalPresses` and `lastPhysical` expose physical edges even for ordinary unclaimed actions. `cancelPhysical('controller:')` or a single cancel edge never commits a held attack, consumable or selector.
+
+Mounted Dodge/Jump are ordinary router claims, not a second key/pointer/controller listener. The desktop E/Q/C selection gestures retain their tap/hold semantics while the physical router owns their original binding and cancellation. Movement/look axes, modal menus and authoring-only tools retain their respective continuous-input/UI owners; those are not contextual gameplay action claims.
+
+## Specialized input adapters
+
+Immediate crop mutation now lives behind the ordinary semantic dispatcher; the two independent crop pointer interceptors are gone. Legacy keyboard-rendered arch gestures, sleep/wait, carried-burden drag aim, spyglass, social selection and touch tool/item/utility selectors retain their feature-specific callbacks but submit their physical edges to the same router. The router's `routeClaimInput`, `tapPhysical` and `bindPointerGesture` APIs centralize edge pairing and cancellation. Device-specific gesture math and menu navigation remain distinct from gameplay ownership.
+
+## Ownership audit
+
+Ordinary gameplay and native action-arch input opt into exclusive semantic ownership at the router, so a keyboard/mouse/controller press cannot steal the release of an already held action. Synthetic taps reject an occupied source. A press failure unwinds its original executor, and changing controllers, opening the main menu, hiding the page or losing focus cancels physical ownership without committing a held action. Thrown ranged weapons no longer listen for pointer input themselves; the shared ordinary and native-arch executors explicitly own their charge from press to release/cancel. The mobile target stick uses the shared pointer-gesture adapter. Continuous movement, look and selector navigation retain their gesture/axis math.

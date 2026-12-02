@@ -97,7 +97,7 @@ const files = [
   'js/wilderness-placement-rules.js?v=20261201placementAudit5',
   'js/wilderness-encounter-runtime.js?v=20261201placement3',
   'js/rootledoot-encounter.js?v=20261201placement3',
-  'js/combat/ranged-weapon-archetypes.js?v=20261125deepAudit1',
+  'js/combat/ranged-weapon-archetypes.js?v=20261202inputAudit5',
   'tools/enemy-loadout-editor/source-data.js?v=20261129captainHideoutConfig1',
 ];
 // Fetch scripts concurrently without changing their dependency-sensitive execution order.

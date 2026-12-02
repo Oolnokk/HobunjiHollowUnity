@@ -90,7 +90,7 @@ assert.match(game, /beginHeldInsertion\(\) \{[\s\S]*?return \{ ok: true, itemKey
   'the processor exposes a non-mutating precheck the hold controller can call on press');
 assert.match(game, /function runInteractAction\(\)[\s\S]*?action === 'consume_held_item'[\s\S]*?!isItemAction\(b\.action\)/,
   'Interact excludes consume, plant, place, and harvest item actions');
-assert.match(game, /if \(key === 'e' && isDesktop\)[\s\S]*?if \(!wasHeld\) runInteractAction\(\);/,
+assert.match(game, /function routeDesktopHoldKey[\s\S]*?if \(!wasHeld && key !== 'c'\) tapGameplayInput\(key === 'e' \? 'interact'/,
   'a desktop E tap uses world Interact after the tool-wheel hold check');
 assert.match(pixelProbe, /Mobile action arch:/,
   'Pixel Probe reports all mobile action-arch slots without desktop devtools');
@@ -116,8 +116,8 @@ assert.match(inventoryMetadata, /Object\.assign\(entry, \{ \.\.\.definition, \.\
   'canonical metadata enriches selectable entries without overwriting scroll-owned context fields');
 assert.match(inventoryMetadata, /originalInit\(injectedDeps\);[\s\S]{0,120}?syncInventoryEntries\(injectedDeps\);/,
   'inventory metadata synchronizes immediately after cooking/item registration');
-assert.match(inventoryMetadata, /document\.addEventListener\('pointerup'[\s\S]*?syntheticPointerCleanup\(button, event\);[\s\S]*?finishCropContext\(context\);/,
-  'touch crop taps bypass the stale tool-swing gate while preserving the native pointer cleanup path');
+assert.doesNotMatch(inventoryMetadata, /addEventListener\(['"]pointer/, 'crop metadata does not dispatch physical inputs');
+assert.match(game, /HobunjiInventoryActionMetadataBridge\?\.tryCropAction\?\.\(activeAction\)/, 'touch and other devices share the immediate crop path');
 assert.match(inventoryMetadata, /scene\.onBeforeRender[\s\S]*?applyPlantReticleOverride\(scene\);/,
   'held seeds can override the stale active-tool reticle color immediately before rendering');
 assert.match(loader, /inventory-action-metadata-bridge\.js\?v=[A-Za-z0-9_.-]+/,

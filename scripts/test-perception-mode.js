@@ -114,6 +114,7 @@ sandbox.window.FarmAnimals = {
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'perception-mask-renderer.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'perception-info-lists.js'), 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'..','docs','js','world-action-input-claims.js'),'utf8'),sandbox);
 vm.runInContext(SRC, sandbox);
 const PM = sandbox.window.PerceptionMode;
 assert.ok(PM, 'PerceptionMode is exported');
@@ -247,11 +248,11 @@ assert.deepStrictEqual(toggles, [true, false, true]);
 const button = sandbox.document.__button;
 assert.strictEqual(typeof button.listeners.pointerdown, 'function', 'init binds #btnPerceptionMode');
 assert.strictEqual(button.classList.contains('active'), true, 'button shows active while the sense is on');
-button.listeners.pointerdown({ preventDefault() {} });
+button.listeners.pointerdown({ pointerId:1, preventDefault() {} });
 assert.strictEqual(PM.isActive(), false, 'tapping the button turns it off');
 assert.strictEqual(button.classList.contains('active'), false);
 assert.strictEqual(button.attrs['aria-pressed'], 'false');
-button.listeners.pointerdown({ preventDefault() {} });
+button.listeners.pointerdown({ pointerId:1, preventDefault() {} });
 assert.strictEqual(PM.isActive(), true, 'and back on, no cooldown');
 
 // Opposing animal cards and shared-material generic target.

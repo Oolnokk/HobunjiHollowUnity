@@ -153,7 +153,20 @@ const dodgeBtn = {
   addEventListener(type, handler) { touchHandlers.set(type, handler); },
   setPointerCapture() {},
 };
-const touchContext = { window: context, document, dodgeBtn, performContextAction() { ordinaryDodges++; } };
+const touchContext = {
+  window: context, document, dodgeBtn, console,
+  semanticActionSources: new Map(), semanticWeaponPresses: new Map(),
+  runInputAction(actionId, phase) {
+    assert.equal(actionId, 'dodge');
+    if (PD.isDowned()) PD.setGiveUpHeld(phase === 'press');
+    else if (phase === 'press') ordinaryDodges++;
+  },
+  cancelInputAction() { PD.setGiveUpHeld(false); },
+};
+vm.runInNewContext(fs.readFileSync('docs/js/world-action-input-claims.js', 'utf8'), touchContext);
+const adapterStart = game.indexOf('function executePhysicalGameplayAction('); // Real shared physical input adapter.
+const adapterEnd = game.indexOf('function runInputAction(', adapterStart);
+vm.runInNewContext(game.slice(adapterStart, adapterEnd), touchContext);
 vm.createContext(touchContext);
 vm.runInContext(game.slice(touchStart, touchEnd), touchContext);
 const pointer = id => ({ pointerId: id, preventDefault() {} });

@@ -2784,7 +2784,7 @@
     }
   }
   if(typeof window.addEventListener==='function') {
-    const throwPointers=new Map(),dropPointers=new Set(),capturedToolKeys=new Set();
+    const throwPointers=new Map(); // Drag origins only; the router owns the physical lifetime.
     const actionButton=event=>event.target?.closest?.('button')?.id||'';
     // Native action-arch buttons are also targeted by desktop synthetic input
     // and controller bridges. Capture them before ordinary held-item handlers.
@@ -2793,9 +2793,16 @@
       const id=actionButton(event);
       if(id!=='btnAction1'&&id!=='btnAction2')return;
       event.preventDefault?.();event.stopImmediatePropagation?.();
-      if(id==='btnAction2'){dropPointers.add(event.pointerId);interact();return;}
-      throwPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
-      startShatterAim();
+      const router=window.GameplayInputRouter,source='shattercask-pointer:'+event.pointerId;
+      const actionId=id==='btnAction2'?'action2':'action1';
+      prompt(); // Ensure the held burden's claims are current even between simulation ticks.
+      router.routePhysical(actionId,'press',{source,event},(action,phase,detail)=>{
+        if(phase==='press'&&action==='action1')throwPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+        if(phase!=='press')throwPointers.delete(event.pointerId);
+        const handled=router.route(action,phase,detail);
+        if(!handled)throwPointers.delete(event.pointerId);
+        return handled;
+      });
     },true);
     window.addEventListener('pointermove',event=>{
       const origin=throwPointers.get(event.pointerId);
@@ -2803,38 +2810,14 @@
       pointThrowFromDrag(event.clientX-origin.x,event.clientY-origin.y);
       event.preventDefault?.();event.stopImmediatePropagation?.();
     },true);
-    window.addEventListener('pointerup',event=>{
-      if(dropPointers.delete(event.pointerId)){
-        event.preventDefault?.();event.stopImmediatePropagation?.();return;
-      }
-      if(!throwPointers.delete(event.pointerId))return;
+    const finishPointer=(event,phase)=>{
+      if(!window.GameplayInputRouter.routePhysical(null,phase,{source:'shattercask-pointer:'+event.pointerId,event}))return;
       event.preventDefault?.();event.stopImmediatePropagation?.();
-      releaseShatterAim();
-    },true);
-    window.addEventListener('pointercancel',event=>{
-      if(dropPointers.delete(event.pointerId)){
-        event.preventDefault?.();event.stopImmediatePropagation?.();return;
-      }
-      if(!throwPointers.delete(event.pointerId))return;
-      event.preventDefault?.();event.stopImmediatePropagation?.();
-      cancelShatterAim();
-    },true);
-    const toolBinding=()=>window.InputBindings?.getCurrentBindings?.()?.desktop?.toolSelect
-      ||window.InputBindings?.getDefaultBindings?.('desktop')?.toolSelect;
-    window.addEventListener('keydown',event=>{
-      const binding=toolBinding();
-      if(event.repeat||toolArchAction()!=='pickup'||!binding
-        ||![event.code,event.key].includes(binding))return;
-      event.preventDefault();event.stopImmediatePropagation?.();
-      capturedToolKeys.add(event.code);toolArchTap();
-    },true);
-    window.addEventListener('keyup',event=>{
-      if(!capturedToolKeys.delete(event.code))return;
-      event.preventDefault();event.stopImmediatePropagation?.();
-    },true);
-    window.addEventListener('blur',()=>{
-      throwPointers.clear();dropPointers.clear();capturedToolKeys.clear();cancelShatterAim();
-    });
+    };
+    window.addEventListener('pointerup',event=>finishPointer(event,'release'),true);
+    window.addEventListener('pointercancel',event=>finishPointer(event,'cancel'),true);
+    // Tool Select pickup is handled by game.js's existing semantic action path.
+    window.addEventListener('blur',()=>{throwPointers.clear();cancelShatterAim();});
     window.addEventListener('pointerdown',event=>{
       if(!held)return;
       const id=event.target?.closest?.('button')?.id||'';

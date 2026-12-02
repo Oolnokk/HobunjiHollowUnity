@@ -346,10 +346,13 @@
     if (!nearestElevatorBlock || currentArea() !== MAP_ID) return;
     const bind = window.InputBindings?.getCurrentBindings?.()?.desktop?.interact;
     if (!bind || String(bind).split('+').pop().trim() !== event.code) return;
-    if (!window.DevRandomRuinInteractions?.invokeFocusedControl?.('elevatorpushblock', nearestElevatorBlock)) return; // Never push a nearby block unless the same live reticle selector offers it.
+    if(event.repeat)return;
+    if (!window.GameplayInputRouter.routePhysical('interact','press',{source:'ruin-elevator:'+event.code,event},(_id,phase)=>phase==='press'?!!window.DevRandomRuinInteractions?.invokeFocusedControl?.('elevatorpushblock', nearestElevatorBlock):true)) return; // Never push a nearby block unless the same live reticle selector offers it.
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
+
+  document.addEventListener('keyup',event=>{if(window.GameplayInputRouter.routePhysical(null,'release',{source:'ruin-elevator:'+event.code,event})){event.preventDefault();event.stopImmediatePropagation();}},true);
 
   function updateBadge() {
     if (!root) return;
