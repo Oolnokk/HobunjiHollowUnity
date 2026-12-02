@@ -171,8 +171,32 @@
     return absoluteClaims.get(node)?.has(property) === true; // Scoped choreography/hand presentation always outranks optional additive effects.
   }
 
+  // A render transaction may outlive a lease expiry or a named layer refresh.
+  // Keep those changes in the canonical ledger until the draw has rolled back.
+  function deferRenderLayer(node, slot) {
+    if (!renderOwnsProperty(node, slot.property)) return false;
+    const pose = renderPoses.get(node);
+    const deferred = pose.deferredSlots ||= new Set(); // Allocated only when a draw actually overlaps a layer update.
+    if (deferred.has(slot)) return true;
+    deferred.add(slot);
+    const saved = slot.quaternion ? pose.quaternion : pose[slot.property][slot.axis]; // Pre-draw value, never the temporary visible pose.
+    if (!slot.owners.size) {
+      slot.base = slot.quaternion ? saved.clone() : saved;
+      slot.applied = slot.quaternion ? saved.clone() : saved;
+    } else {
+      const matchesSaved = slot.quaternion ? rotationMatches(saved, slot.applied) : Math.abs(saved - slot.applied) <= EPSILON;
+      if (!matchesSaved) {
+        noteOutsideWrite(slot); // Same unknown-writer policy as reconcile(), but never mutate the drawing rig.
+        stats.activeLayers -= slot.owners.size;
+        slot.owners.clear();
+        leased.delete(slot);
+      }
+    }
+    return true;
+  }
+
   function commitLayer(node, slot, owner, value, options) {
-    const held = hasAbsolutePoseOwner(node, slot.property); // Refresh a suspended layer without touching a currently authored joint.
+    const held = hasAbsolutePoseOwner(node, slot.property) || deferRenderLayer(node, slot); // Named effects wait beneath both scoped action and draw owners.
     if (!held) reconcile(node, slot);
     const hadOwner = slot.owners.has(owner);
     const isIdentity = slot.quaternion
@@ -251,7 +275,7 @@
   // this explicit handoff; no unknown mutation can change a claimed baseline.
   function setAbsoluteBase(node, property, axis, value) {
     const ownedProperty = property === 'rotation' && node?.quaternion?.isQuaternion ? 'quaternion' : property; // Euler writes and quaternion writes target the same Three.js absolute rotation claim.
-    if (hasAbsolutePoseOwner(node, ownedProperty)) {
+    if (hasAbsolutePoseOwner(node, ownedProperty) || renderOwnsProperty(node, ownedProperty)) {
       overlayStats.solverConflicts++;
       return false; // A competing absolute handoff cannot silently replace a live scripted pose.
     }
@@ -297,7 +321,7 @@
     let changed = false;
     for (const slot of slots.values()) {
       if (!slot.owners.has(owner)) continue;
-      const held = hasAbsolutePoseOwner(node, slot.property); // A disappearing effect must not cancel a scripted pose.
+      const held = hasAbsolutePoseOwner(node, slot.property) || deferRenderLayer(node, slot); // A disappearing effect must not cancel a draw or scripted pose.
       if (!held) reconcile(node, slot);
       if (slot.owners.delete(owner)) {
         stats.activeLayers--;
@@ -315,7 +339,8 @@
     if (!slots) return false;
     let changed = false;
     for (const slot of slots.values()) {
-      const held = hasAbsolutePoseOwner(node, slot.property); // Teardown leaves active absolute solvers untouched.
+      const drawHeld = deferRenderLayer(node, slot); // Preserve this record until draw rollback even when all layers are cleared.
+      const held = hasAbsolutePoseOwner(node, slot.property) || drawHeld;
       if (!held) reconcile(node, slot);
       if (slot.owners.size) {
         stats.clears += slot.owners.size;
@@ -325,8 +350,8 @@
         if (!held) write(node, slot);
         changed = true;
       }
+      if (!drawHeld) slots.delete(slot.key);
     }
-    slots.clear();
     return changed;
   }
 
@@ -334,7 +359,7 @@
     let removed = 0;
     for (const slot of leased) {
       let slotRemoved = 0; // Only recomposes this node if one of its own owners expired.
-      const held = hasAbsolutePoseOwner(slot.node, slot.property); // Lease expiry never resets a captured kiss/dance/impact pose.
+      const held = hasAbsolutePoseOwner(slot.node, slot.property) || deferRenderLayer(slot.node, slot); // Lease expiry never changes the active draw pose.
       if (!held) reconcile(slot.node, slot);
       for (const [owner, layer] of slot.owners) {
         if (layer.expiresAtMs == null || layer.expiresAtMs > timeMs) continue;
@@ -823,8 +848,10 @@
   }
 
   function renderOwnsProperty(node, property) {
-    const pose = renderPoses.get(node); // Per-node draw owner, not a hierarchy scan.
-    return !!pose?.owner && !!(pose.mask & (1 << RENDER_PROPERTIES.indexOf(property)));
+    if (!activeRenderPoses || !node) return false; // No additional registry lookup in ordinary animation frames.
+    const pose = renderPoses.get(node);
+    const index = RENDER_PROPERTIES.indexOf(property);
+    return !!pose?.owner && index >= 0 && !!(pose.mask & (1 << index));
   }
 
   // Capture only the properties a draw-only anatomical solver modifies.
@@ -856,6 +883,7 @@
       let pose = renderPoses.get(node); // One reusable snapshot per live node, allocated only on first claim.
       if (!pose) {
         pose = { owner: null, placement: false, mask: 0, restore() {
+          if (!pose.owner) return; // Idempotent cleanup if a failed render already unwound.
           try {
             if (pose.mask & 1) node.position.copy(pose.position);
             if (pose.mask & 2) {
@@ -863,8 +891,10 @@
               if (!node.quaternion.equals?.(pose.quaternion)) node.quaternion.copy(pose.quaternion);
             }
             if (pose.mask & 4) node.scale.copy(pose.scale);
+            if (pose.deferredSlots?.size) for (const slot of pose.deferredSlots) write(node, slot); // Recompose only effects that changed during this draw.
             if (pose.placement) node.updateWorldMatrix?.(true, true);
           } finally {
+            pose.deferredSlots?.clear();
             pose.owner = null; pose.placement = false; pose.mask = 0;
             activeRenderPoses--;
           }

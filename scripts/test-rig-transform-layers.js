@@ -439,6 +439,34 @@ class Position3 {
   assert.equal(layers.getDebug().activeRenderPoses, 0);
 }
 
+// Layer refresh, removal and expiry during a draw never mutate its pose or teach the ledger the temporary transform.
+{
+  const node = { position: new Position3(0, 1, 0), quaternion: new Quat() };
+  layers.setAxis(node, 'old-walk-offset', 'position', 'y', .2, { leaseMs: 1 });
+  layers.setQuaternion(node, 'old-roll', aroundX(.1));
+  const undo = [];
+  assert(layers.captureRenderTransforms([node], 'draw-owner', undo));
+  node.position.y = 9; node.quaternion.copy(aroundX(.8));
+  layers.expireStale(Date.now() + 10000);
+  layers.setAxis(node, 'new-offset', 'position', 'y', .4);
+  layers.clear(node, 'old-roll');
+  layers.setQuaternion(node, 'new-roll', aroundX(.2));
+  assert.equal(layers.setAbsoluteBase(node, 'position', 'y', 7), false);
+  near(node.position.y, 9); near(angleX(node.quaternion), .8);
+  while (undo.length) undo.pop()();
+  near(node.position.y, 1.4); near(angleX(node.quaternion), .2);
+  assert(layers.captureRenderTransforms([node], 'draw-owner', undo));
+  node.position.y = 12;
+  layers.clearAll(node);
+  layers.setAxis(node, 'replacement', 'position', 'y', .5);
+  near(node.position.y, 12);
+  while (undo.length) undo.pop()();
+  near(node.position.y, 1.5); near(angleX(node.quaternion), 0);
+  layers.clearAll(node);
+  near(node.position.y, 1);
+  assert.equal(layers.getDebug().activeRenderPoses, 0);
+}
+
 // Workshop loads runtime scripts independently from the gameplay loader.
 const editorScripts = fs.readFileSync('docs/tools/enemy-loadout-editor/preview.js', 'utf8');
 const ledgerAt = editorScripts.indexOf("'js/rig-transform-layers.js?v=");
