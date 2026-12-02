@@ -348,7 +348,7 @@ assert.deepStrictEqual(debug().flasks.map(entry => entry.itemKey), [venomStrong.
   'Flask selection shows one strongest owned potency per recipe, preserving type order');
 assert.strictEqual(debug().flaskCandidates, 4, 'diagnostics retain the original weaker flask stack count');
 selector.scrollEntries(1); // Enter Flasks from the root's right side.
-selector.scrollEntries(1); // Highlight strongest Venom rather than the older weak potency.
+assert.strictEqual(debug().lastFlaskRecipeId, 'venom', 'recall is independent of exact potency');
 assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'visible flask label uses actual strongest potency and quantity');
 selector.releaseSelection();
 assert.strictEqual(heldItemKey, venomStrong.itemKey, 'flask commit equips exact strongest owned potion stack');
@@ -357,7 +357,7 @@ finishQuickFlask('flask-aim-cancel');
 assert.strictEqual(debug().lastRestore.restored, true);
 selector.openPotions();
 selector.scrollEntries(1);
-selector.scrollEntries(1);
+assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'canceling a throw retains the selected flask type');
 selector.scrollEntries(1); // Move past Venom to the other available flask recipe.
 assert.strictEqual(debug().active, 'Fire Flask · Potency 2 ×1', 'second type remains independently selectable');
 selector.releaseSelection();
@@ -369,11 +369,27 @@ assert.deepStrictEqual(debug().flasks.map(entry => entry.itemKey), [venomWeak.it
   'when the strongest potency runs out, the next-highest owned flask becomes selectable');
 selector.openPotions();
 selector.scrollEntries(1);
-selector.scrollEntries(1);
+assert.strictEqual(debug().active, 'Fire Flask · Potency 2 ×1', 'last selected type wins over inventory order');
+selector.scrollEntries(-1);
 selector.releaseSelection();
 assert.strictEqual(heldItemKey, venomWeak.itemKey, 'fallback flask selects its exact remaining inventory stack');
 finishQuickFlask();
-venomStrong.count = 2; // Restore the fixture before the original no-flask scenario.
+selector.openPotions();
+selector.scrollEntries(1);
+assert.strictEqual(debug().active, 'Venom Flask · Potency 2 ×8', 'recall tracks the remaining potency');
+selector.close();
+flasks = [fireFlask];
+selector.openPotions();
+selector.scrollEntries(1);
+assert.strictEqual(debug().active, 'Cancel', 'missing remembered type falls back to Cancel');
+selector.releaseSelection();
+assert.strictEqual(debug().lastFlaskRecipeId, 'venom', 'Cancel does not erase recall');
+flasks = [fireFlask, venom, venomWeak, venomStrong];
+venomStrong.count = 2; // Restore the strongest potency with changed inventory ordering.
+selector.openPotions();
+selector.scrollEntries(1);
+assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'recall survives reordered inventory and restocking');
+selector.close();
 
 
 // No-useful-medicine layouts retain centered/default Cancel and omit stale hierarchy labels.

@@ -1617,6 +1617,7 @@
       lines.push(`Bandage: ${bandageDebug.active ? 'ACTIVE' : 'idle'} elapsed=${(Number(bandageDebug.elapsedMs || 0) / 1000).toFixed(2)}s/${(Number(bandageDebug.durationMs || 8000) / 1000).toFixed(2)}s hp=${healthNow}/${healthMax} curve=${Math.round(Number(bandageDebug.curveProgress || 0) * 100)}% hands=${bandageDebug.playerHandCaptured ? 'yes' : 'no'} lock=${bandageDebug.actionLocked ? 'yes' : 'no'} last=${bandageEnd} error=${bandageDebug.lastError || '-'}`);
     }
     const selectorDebug = window.ContextualPotionSelector?.diagnostics?.(); // Lets a phone report prove whether the quick Potion Select gesture was classified as a bandage tap.
+    lines.push(`Selector recall: flask=${selectorDebug?.lastFlaskRecipeId || '-'} adventuring=${window.ActionArcUI?.rememberedAdventuringTool?.() || '-'} recentChange=last confirmed selection restored on reopen`);
     const quickDrink = selectorDebug?.lastSelection; // Existing selector diagnostics expose the exact key and completed outcome.
     if (quickDrink?.commitPath === 'quick-flask') {
       const result = selectorDebug.lastRestore;

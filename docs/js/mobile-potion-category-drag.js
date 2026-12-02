@@ -14,6 +14,7 @@
   let selectionOriginSlot = null; // Combat slot that was out when the current Potion Select hold began.
   let selectHeldPotion = () => false; // Assigned during install; wheel entries call this shared exact-stack commit bridge.
   let lastRootOrder = []; // Exposed through diagnostics so mobile testing can verify clockwise ordering without DevTools.
+  let lastFlaskRecipeId = null; // Independent flask recall by recipe, surviving potency changes and later drinks.
   let lastSelection = null; // Exposed through diagnostics to report the most recent committed bottle and commit path.
   let lastRestore = null; // Exposed through diagnostics to verify temporary potion handoff and exact combat-slot restoration.
   let lastError = null; // Exposed through diagnostics when a displayed potion cannot be resolved/restored.
@@ -157,7 +158,11 @@
     function openCategory(kind) {
       const raw = currentCategoryEntries(kind);
       const itemEntries = raw.map(entry => wheelEntry(entry, `potion-contextual potion-${kind}-item`)).filter(Boolean);
-      const cancel = { id:'cancel', icon:'✕', label:'Cancel', className:'potion-cancel', active:true, disabled:false, onSelect:closeSelector };
+      const remembered = kind === 'flasks' && lastFlaskRecipeId
+        ? raw.find(entry => entryPayload(entry)?.recipeId === lastFlaskRecipeId) : null; // Resolve the strongest currently owned stack.
+      const recalledEntry = remembered && itemEntries.find(entry => entry.id === remembered.itemKey); // Only a visible entry may override Cancel.
+      if (recalledEntry) recalledEntry.active = true;
+      const cancel = { id:'cancel', icon:'✕', label:'Cancel', className:'potion-cancel', active:!recalledEntry, disabled:false, onSelect:closeSelector };
       // Buffs extend farther counterclockwise from their left gateway; flasks
       // extend farther clockwise from their right gateway. Cancel occupies the
       // gateway edge so the same continued scroll direction enters the items.
@@ -165,7 +170,7 @@
       stage = kind;
       baseOpenEntries(kind === 'buffs' ? BUFF_MODE : FLASK_MODE, entries);
       markEntryIds();
-      return true;
+      return !!recalledEntry; // Tell pointer navigation not to overwrite a remembered highlight on the gateway event.
     }
 
     function contextualRootEntries() {
@@ -223,8 +228,8 @@
       if (id !== 'buffs' && id !== 'flasks') return false;
       const slot = activeSlot();
       if (slot?.classList.contains('blocked')) return false;
-      openCategory(id);
-      if (Number.isFinite(pointerX) && Number.isFinite(pointerY)) baseMovePointer(pointerX, pointerY);
+      const recalled = openCategory(id); // The gateway event is not a new choice inside the sub-arch.
+      if (!recalled && Number.isFinite(pointerX) && Number.isFinite(pointerY)) baseMovePointer(pointerX, pointerY);
       return true;
     }
 
@@ -275,6 +280,7 @@
         lastError = 'Quick flask unavailable: ' + targetLabel;
         return false;
       }
+      lastFlaskRecipeId = entryPayload(entry)?.recipeId || null; // Only successful native flask selection changes recall.
       lastSelection = { itemKey, label: targetLabel, priorSlot, commitPath: 'quick-flask', at: Date.now() };
       lastRestore = null;
       lastError = null;
@@ -352,6 +358,7 @@
       buffs:currentCategoryEntries('buffs').map(entry => ({ itemKey:entry.itemKey, label:inventoryLabel(entry), count:entry.count })),
       flasks:currentCategoryEntries('flasks').map(entry => ({ itemKey:entry.itemKey, label:inventoryLabel(entry), count:entry.count })),
       flaskCandidates:(A.potionCategoryState()?.flasks?.items || []).length, // Lets mobile diagnostics verify that hidden weaker potencies were not deleted.
+      lastFlaskRecipeId,
       lastSelection:lastSelection && { ...lastSelection },
       lastRestore:lastRestore && { ...lastRestore },
       tapBandageMaxMs:TAP_BANDAGE_MAX_MS,

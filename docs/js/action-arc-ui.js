@@ -64,6 +64,7 @@
   }
 
   let _arcEls = [], _arcBd = null, _arcOpen = null, _arcSlots = [], _arcActive = -1;
+  let _lastAdventuringToolId = null; // Last confirmed equipment choice in the Adventuring Tools sub-arch (session only).
   let _heldEntrySelectorKind = null; // Shared by keyboard/controller/pointer adapters so wheel input knows which held selector owns it.
   let _fadingEls = [];
   let _itemCategoryControls = null; // Owns the visible previous/next category prompts while the item wheel is open.
@@ -128,9 +129,20 @@
 
   function _openAdventuringArc() {
     const available = window.AdventuringTools?.entries?.() || [];
+    const remembered = available.find(entry => entry.id === _lastAdventuringToolId && !entry.disabled); // Match the current registry by stable tool ID.
+    const initial = remembered || available.find(entry => entry.active && !entry.disabled)
+      || (available.length === 1 && !available[0].disabled ? available[0] : null); // Preserve the original first-open behavior.
     _openEntries('adventuring', [
       {id:'back',icon:'↩',label:'Back to Tools',onSelect:_openToolArc},
-      ...available.map(entry=>({...entry,initial:entry.active || available.length===1})),
+      ...available.map(entry => ({
+        ...entry, active:false, initial:entry === initial,
+        onSelect:() => {
+          if (typeof entry.onSelect !== 'function') return false;
+          const result = entry.onSelect(); // Equip via the registry; explicit failures must not change recall.
+          if (result !== false && result?.ok !== false) _lastAdventuringToolId = entry.id;
+          return result;
+        },
+      })),
       {id:'instrument',icon:'♫',label:'Play instrument',onSelect:()=>{
         _clearArc(); // Remove the selector before the instrument claims gameplay input and camera ownership.
         window.MusicMinigame?.beginPlayerSession?.({initialMode:'puzzle'});
@@ -810,6 +822,7 @@
     // Allow nearby world objects to expose contextual Tool Select behavior
     // without retaining or mutating the selector's private equipment state.
     heldMode: () => deps?.getHeldMode?.() ?? null,
+    rememberedAdventuringTool: () => _lastAdventuringToolId, // Read by mobile Pixel Probe on demand.
     stowForCarry: () => deps?.putAwayHeldEquipment?.(),
   };
 })();
