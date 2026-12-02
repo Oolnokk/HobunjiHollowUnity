@@ -16,7 +16,7 @@ function useDemo(){applyLoadedDatabase(DEMO_DB,'Built-in sample');logEvent('Rest
 function resetLayout(){commitMutation('Reset layout settings',()=>{state.settings=deepCopy(DEFAULT_SETTINGS);state.millerPath=[]},{resetScale:true})}
 
 const PANE_SPLIT_STORAGE_KEY='hobunjiDialogueEditorPaneSplit.v1'; // Used to restore side-by-side and stacked pane sizes independently.
-const PANE_SPLIT_DEFAULTS={horizontal:320,vertical:null}; // Used until the user adjusts each orientation's divider.
+const PANE_SPLIT_DEFAULTS={horizontal:250,vertical:null}; // Used until the user adjusts each orientation's divider.
 let paneSplitSizes={...PANE_SPLIT_DEFAULTS}; // Used to retain the two divider positions between orientation changes.
 try{paneSplitSizes={...paneSplitSizes,...JSON.parse(localStorage.getItem(PANE_SPLIT_STORAGE_KEY)||'{}')}}catch{}
 function splitterAxis(){return state.settings.workspaceOrientation==='vertical'?'y':'x'}
@@ -39,9 +39,10 @@ function syncPaneSplitter(){
   const splitter=$('paneSplitter');if(!splitter)return;
   const orientation=state.settings.workspaceOrientation==='vertical'?'vertical':'horizontal';
   const key=orientation==='horizontal'?'horizontal':'vertical';
-  splitter.hidden=state.settings.navPlacement==='hidden';
+  splitter.hidden=$('workspace').dataset.navDisplay!=='inline';
   splitter.setAttribute('aria-orientation',orientation==='horizontal'?'vertical':'horizontal');
   splitter.title=orientation==='horizontal'?'Drag horizontally to resize the navigator and graph':'Drag vertically to resize the navigator and graph';
+  if(splitter.hidden)return;
   const saved=paneSplitSizes[key];
   if(Number.isFinite(saved))applyPaneSplit(saved);
   else{
@@ -93,7 +94,8 @@ function applyNodeEditorHeight(height,{save=false}={}){
 }
 function syncNodeEditorResize(){
   const panel=$('nodeEditor'),handle=$('nodeEditorResize');if(!panel||!handle)return;
-  handle.hidden=panel.classList.contains('hidden');
+  handle.hidden=panel.classList.contains('hidden')||workspaceMode!=='workspace';
+  if(handle.hidden)return;
   const {min,max}=nodeEditorResizeBounds(),current=panel.getBoundingClientRect().height;
   handle.setAttribute('aria-valuemin',String(min));handle.setAttribute('aria-valuemax',String(Math.round(max)));
   if(Number.isFinite(nodeEditorHeight))applyNodeEditorHeight(nodeEditorHeight);else handle.setAttribute('aria-valuenow',String(Math.round(current)));
@@ -104,12 +106,12 @@ function wireNodeEditorResize(){
     if(handle.hidden||event.button!==0)return;
     drag={start:event.clientY,height:$('nodeEditor').getBoundingClientRect().height};handle.setPointerCapture(event.pointerId);handle.classList.add('dragging');document.body.style.cursor='row-resize';document.body.style.userSelect='none';event.preventDefault();
   });
-  handle.addEventListener('pointermove',event=>{if(drag)applyNodeEditorHeight(drag.height+drag.start-event.clientY)});
+  handle.addEventListener('pointermove',event=>{if(drag)applyNodeEditorHeight(drag.height+event.clientY-drag.start)});
   const endDrag=()=>{if(!drag)return;drag=null;handle.classList.remove('dragging');document.body.style.cursor='';document.body.style.userSelect='';applyNodeEditorHeight($('nodeEditor').getBoundingClientRect().height,{save:true})};
   handle.addEventListener('pointerup',endDrag);handle.addEventListener('pointercancel',endDrag);
   handle.addEventListener('keydown',event=>{
     const {min,max}=nodeEditorResizeBounds(),current=$('nodeEditor').getBoundingClientRect().height;let next=current;
-    if(event.key==='ArrowUp')next+=16;else if(event.key==='ArrowDown')next-=16;else if(event.key==='Home')next=min;else if(event.key==='End')next=max;else return;
+    if(event.key==='ArrowUp')next-=16;else if(event.key==='ArrowDown')next+=16;else if(event.key==='Home')next=min;else if(event.key==='End')next=max;else return;
     event.preventDefault();applyNodeEditorHeight(next,{save:true});
   });
 }
@@ -126,20 +128,76 @@ async function copyDiagnostics(){
   catch{const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();logEvent('Copied diagnostic report using fallback')}
 }
 
+// View preferences are session-only: changing the workspace never changes dialogue data or undo history.
+let workspaceMode='workspace'; // Used to choose between browsing, full graph and full writing.
+let navigatorInlineOverride=null; // Used for quick desktop hide/show without rewriting exported layout settings.
+let navigatorDrawerOpen=false; // Used for the library overlay on narrow screens and in focus views.
+function navigatorUsesDrawer(){return innerWidth<=720||workspaceMode!=='workspace'}
+function syncWorkspaceView(){
+  const tree=currentTree(); // Used to prevent an empty writing-only workspace.
+  if(workspaceMode==='write'&&!tree)workspaceMode='workspace';
+  const ws=$('workspace'); // Used to publish the current presentation mode to CSS.
+  const display=navigatorUsesDrawer()?(navigatorDrawerOpen?'drawer':'hidden'):((navigatorInlineOverride??(state.settings.navPlacement!=='hidden'))?'inline':'hidden'); // Used by the library and splitter.
+  ws.dataset.mode=workspaceMode;ws.dataset.navDisplay=display;
+  $('navigatorToggle').setAttribute('aria-expanded',String(display!=='hidden'));
+  document.querySelectorAll('[data-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.view===workspaceMode)));
+  $('viewWrite').disabled=!tree;
+  $('fitBtn').disabled=!tree||workspaceMode==='write';
+  syncPaneSplitter();
+}
+function setNavigatorVisible(visible){
+  if(navigatorUsesDrawer())navigatorDrawerOpen=visible;else navigatorInlineOverride=visible;
+  syncWorkspaceView();
+}
+function closeNavigatorDrawer(){if(navigatorDrawerOpen){navigatorDrawerOpen=false;syncWorkspaceView()}}
+function setWorkspaceMode(mode,{render=true}={}){
+  if(!['workspace','graph','write'].includes(mode)||mode==='write'&&!currentTree())return;
+  workspaceMode=mode;navigatorDrawerOpen=false;
+  if(mode==='graph')state.nodeEditorOpen=false;
+  if(mode==='write'){state.nodeEditorOpen=true;setPresetPickerOpen(false)}
+  syncWorkspaceView();
+  if(render)renderGraph();
+}
+function openAuthoringWorkspace(){
+  state.nodeEditorOpen=true;
+  if(workspaceMode==='graph'||(innerWidth<=720&&workspaceMode==='workspace'))setWorkspaceMode(innerWidth<=720?'write':'workspace',{render:false});
+}
+function syncNodeJump(){
+  const select=$('nodeJump'),tree=currentTree(); // Used to navigate directly to authored nodes even when the graph is hidden.
+  select.disabled=!tree;
+  select.innerHTML='<option value="">Tree settings</option>'+((tree?.nodes||[]).map((node,index)=>{
+    const label=(node.text||node.choices?.map(choice=>choice.label).filter(Boolean).join(' / ')||'').replace(/\s+/g,' ').trim().slice(0,52); // Used as a human-readable node preview.
+    return '<option value="'+esc(node.id)+'">'+(tree.entryNode===node.id?'★ ':'')+(index+1)+'. '+esc(nodeDisplayType(node))+(label?' — '+esc(label):' · '+esc(node.id))+'</option>';
+  }).join(''));
+  select.value=state.nodeId||'';
+}
+function wireCommandMenus(){
+  const menus=[...document.querySelectorAll('.commandMenu')]; // Used to keep only one compact command menu open at once.
+  menus.forEach(menu=>{
+    menu.addEventListener('toggle',()=>{if(menu.open)menus.forEach(other=>{if(other!==menu)other.open=false})});
+    menu.addEventListener('click',event=>{if(event.target.closest('button:not(:disabled)'))menu.open=false});
+  });
+  document.addEventListener('pointerdown',event=>menus.forEach(menu=>{if(!menu.contains(event.target))menu.open=false}));
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')menus.forEach(menu=>{if(menu.open){menu.open=false;menu.querySelector('summary').focus()}})});
+}
 function wire(){
   $('controlsToggle').onclick=()=>$('controlPanel').classList.toggle('open');$('closeControls').onclick=()=>$('controlPanel').classList.remove('open');
   wirePaneSplitter();
-  wireNodeEditorResize();
+  wireNodeEditorResize();wireCommandMenus();
+  $('navigatorToggle').onclick=()=>setNavigatorVisible($('workspace').dataset.navDisplay==='hidden');
+  $('closeNavigator').onclick=()=>{setNavigatorVisible(false);$('navigatorToggle').focus()};
+  document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>setWorkspaceMode(button.dataset.view));
+  $('nodeJump').onchange=event=>event.target.value?selectNode(event.target.value):openTreeEditor();
   $('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=e=>{const file=e.target.files[0];if(file)loadFile(file);e.target.value=''};
   $('undoBtn').onclick=undo;$('redoBtn').onclick=redo;$('exportDbBtn').onclick=exportDatabase;$('exportBtn').onclick=exportLayout;
   $('saveDbOverrideBtn').onclick=saveDbOverride;$('clearDbOverrideBtn').onclick=clearDbOverride;$('poolModalBtn').onclick=openPoolModal;$('poolModalClose').onclick=closePoolModal;$('addPoolBtn').onclick=addPool;
   $('randomPromptBtn').onclick=openRandomPrompt;$('randomPromptClose').onclick=closeRandomPrompt;$('rerollBtn').onclick=rerollPrompts;
   $('diagBtn').onclick=()=>{$('diagDrawer').classList.toggle('hidden');renderDiagnostics()};$('closeDiag').onclick=()=>$('diagDrawer').classList.add('hidden');$('copyDiag').onclick=copyDiagnostics;$('clearDiag').onclick=()=>{state.errors=[];state.events=[];$('errorCount').textContent='0';$('errorBadge').classList.remove('show');renderDiagnostics()};
-  $('closeNodeEditor').onclick=()=>{state.nodeEditorOpen=false;$('nodeEditor').classList.add('hidden');syncNodeEditorResize();syncAuthoringButtons()};
+  $('closeNodeEditor').onclick=()=>{state.nodeEditorOpen=false;if(workspaceMode==='write')setWorkspaceMode('workspace');else{$('nodeEditor').classList.add('hidden');syncNodeEditorResize();syncAuthoringButtons()}};
   $('npcSelect').onchange=e=>{state.npcId=e.target.value;state.treeId=currentNpc()?.dialogueTrees?.[0]?.id||null;state.nodeId=null;state.editorMode='tree';poolSel={poolId:null,expandedEntryId:null};state.millerPath=[];resetGraphScale();renderAll();logEvent('Selected NPC',state.npcId)};
   $('treeSearch').oninput=e=>{state.search=e.target.value;renderNavigator()};
   $('addTreeBtn').onclick=()=>addTree();$('treeEditorBtn').onclick=openTreeEditor;$('deleteTreeBtn').onclick=()=>deleteTree();$('addTextBtn').onclick=()=>addNode('text');$('addChoiceBtn').onclick=()=>addNode('choice');$('addAccessShopBtn').onclick=()=>addNode('accessShop');$('addEndBtn').onclick=()=>addNode('end');$('addSequenceBtn').onclick=()=>addNode('sequence');$('deleteNodeBtn').onclick=()=>deleteNode();$('setEntryBtn').onclick=()=>setEntryNode();
-  ['workspaceOrientation','navPlacement','graphFlow','portAttachment','routeStyle','nodeDensity','navStyle','emptyHandling','multiHandling','sortMode'].forEach(k=>$(k).onchange=e=>setSetting(k,e.target.value));
+  ['workspaceOrientation','navPlacement','graphFlow','portAttachment','routeStyle','nodeDensity','navStyle','emptyHandling','multiHandling','sortMode'].forEach(k=>$(k).onchange=e=>{if(k==='navPlacement'){navigatorInlineOverride=null;navigatorDrawerOpen=e.target.value!=='hidden'&&navigatorUsesDrawer()}setSetting(k,e.target.value)});
   ['showConditionSummary','autoArrangeOrthographic','colorCodeNodes'].forEach(k=>$(k).onchange=e=>setSetting(k,e.target.checked));
   $('clearHierarchy').onclick=()=>commitMutation('Switched to flat tree list',()=>{state.settings.hierarchy=[];state.millerPath=[]});
   $('reverseHierarchy').onclick=()=>commitMutation('Reversed hierarchy order',()=>{state.settings.hierarchy=[...state.settings.hierarchy].reverse();state.millerPath=[]},{detail:[...state.settings.hierarchy].reverse()});
@@ -148,7 +206,7 @@ function wire(){
   $('closeAlternatives').onclick=()=>{setPresetPickerOpen(false);$('toggleAlternatives').focus()};
   addEventListener('pointermove',updateTreePointerDrag,{passive:false});addEventListener('pointerup',finishTreePointerDrag,{passive:false});addEventListener('pointercancel',finishTreePointerDrag,{passive:false});
   addEventListener('keydown',e=>{if(e.key==='Escape'&&state.presetPickerOpen){e.preventDefault();setPresetPickerOpen(false);$('toggleAlternatives').focus();return}const tag=e.target.tagName;if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')return;const mod=e.ctrlKey||e.metaKey;if(mod&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if(mod&&e.key.toLowerCase()==='y'){e.preventDefault();redo()}else if((e.key==='Delete'||e.key==='Backspace')&&state.nodeId){e.preventDefault();deleteNode()}});
-  addEventListener('resize',()=>{syncPaneSplitter();syncNodeEditorResize();if(innerWidth>720)$('controlPanel').classList.remove('open')});
+  addEventListener('resize',()=>{syncWorkspaceView();syncNodeEditorResize();if(innerWidth>720)$('controlPanel').classList.remove('open')});
 }
 
 try{wire();resetHistory('No edits yet');renderAll();Promise.all([loadMapRegistry(),loadShopRegistry()]).finally(()=>bootDatabase());logEvent('Dialogue editor initialized',{presets:PRESETS.length})}catch(e){captureError('Initialization failed',e)}

@@ -1,8 +1,8 @@
 /* Production dialogue-authoring controls layered onto the laboratory layout. */
-#authorBar{display:flex;align-items:center;gap:6px;padding:6px 9px;border-bottom:1px solid var(--line);background:#0a1521;overflow-x:auto;flex:0 0 auto;scrollbar-width:thin}
+#authorBar{display:flex;align-items:center;gap:6px;padding:6px 9px;border-bottom:1px solid var(--line);background:#0a1521;position:relative;z-index:6;flex:0 0 auto;flex-wrap:wrap}
 #authorBar button{font-size:10px;padding:6px 8px;white-space:nowrap}
 .authorSep{width:1px;height:21px;background:var(--line);flex:0 0 auto;margin:0 2px}
-#dbOverrideStatus{max-width:190px;overflow:hidden;text-overflow:ellipsis}
+#dbOverrideStatus{max-width:100%;overflow-wrap:anywhere}
 #treeEditorBtn.active{border-color:rgba(67,214,161,.55);background:rgba(67,214,161,.14);color:var(--good)}
 #deleteNodeBtn,#setEntryBtn{display:none}
 #deleteNodeBtn.show,#setEntryBtn.show{display:inline-flex}
@@ -72,7 +72,6 @@
 
 @media (max-width:720px){
   #authorBar{padding:5px 6px}
-  #dbOverrideStatus{display:none}
   .actionRow,.tagRowEditor{grid-template-columns:1fr}
   .modalBox{width:100%;height:96vh}
   #poolBoxBody{flex-direction:column}
@@ -80,3 +79,17 @@
   #poolDetailCol{overflow:visible}
 }
 
+
+#nodeMenu .commandMenuBody{left:0;right:auto}
+#nodeJump{width:auto;flex:1 1 130px;max-width:360px;min-width:0;font-size:11px;padding:6px 8px}
+#authorBar .topSpacer{flex:1 1 0}
+#authorBar #fitBtn:disabled{display:none}
+#authorBar .commandMenu>summary{padding:6px 8px}
+#nodeEditorBody .editorSection{padding:10px}
+#nodeEditorBody label{font-size:11px}
+@media(max-width:720px){
+ #authorBar{gap:4px}
+ #authorBar button,#authorBar .commandMenu>summary{padding:6px;font-size:10px}
+ #nodeJump{flex-basis:95px;max-width:100%}
+ #nodeEditorBody .fieldGrid{grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+}

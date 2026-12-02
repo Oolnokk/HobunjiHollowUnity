@@ -39,7 +39,7 @@ function renderTreeEditor(panel,body,tree){
     <div class="editField"><label for="editTreeEntry">Entry node</label><select id="editTreeEntry">${nodeTargetOptions(tree,tree.entryNode)}</select></div>
     ${banubuSection}
     <div class="editField full editorSection"><label>Required conditions</label><div class="editorNote">Every required condition must match.</div><div id="treeRequiredConditions"></div></div>
-    <div class="editField full editorSection"><label>No-fly conditions</label><div class="editorNote">Any matching exclusion prevents this tree from running.</div><div id="treeExcludedConditions"></div></div>
+    <div class="editField full editorSection"><label>Exclusion conditions</label><div class="editorNote">Any matching exclusion prevents this tree from running.</div><div id="treeExcludedConditions"></div></div>
     <div class="editField full editorActions"><button class="danger" id="editorDeleteTree">Delete Tree</button></div>`;
   $('editTreeLabel').addEventListener('input',e=>commitMutation('Edited tree label',()=>{tree.label=e.target.value},{render:'none',coalesceKey:`tree-label:${tree.id}`,log:false}));
   $('editTreeLabel').addEventListener('blur',()=>renderAll());
@@ -82,12 +82,12 @@ function renderSelectedNodeEditor(panel,body,tree,node){
   }else if(node.type==='text'){
     specific=`<div class="editField full"><label for="editNodeText">Dialogue text</label><textarea id="editNodeText"></textarea>${buildDialogueColorToolsHtml()}<div class="tokenBtnRow">${buildTokenButtonsHtml()}</div></div><div class="editField"><label for="editNodeNext">Next node</label><select id="editNodeNext">${nodeTargetOptions(tree,node.next,node.id)}</select></div><div class="editField"><label for="editExpression">Expression</label><select id="editExpression">${EXPRESSION_OPTIONS.map(v=>`<option${(node.expression||'neutral')===v?' selected':''}>${v}</option>`).join('')}</select></div><div class="editField"><label for="editExpressionHold">Expression hold after end</label><input id="editExpressionHold" type="number" min="0" max="30" step=".5" value="${node.expressionHold??2}"></div><div class="editField"><label for="editRevealSpeed">Reveal speed</label><select id="editRevealSpeed">${REVEAL_SPEED_OPTIONS.map(v=>`<option${(node.revealSpeed||'normal')===v?' selected':''}>${v}</option>`).join('')}</select></div>`;
   }else if(node.type==='choice'){
-    specific=`<div class="editField full editorSection"><label>Choices</label><div id="choiceEditList"></div><button class="good" id="addChoiceEdit">+ Choice</button></div>`;
+    specific=`<div class="editField full editorSection"><label>Player responses and destinations</label><div id="choiceEditList"></div><button class="good" id="addChoiceEdit">+ Choice</button></div>`;
   }else if(node.type==='sequence'){
-    specific=`<div class="editField"><label for="editSeqNext">Next while slots remain</label><select id="editSeqNext">${nodeTargetOptions(tree,node.next,node.id)}</select></div><div class="editField"><label for="editSeqExhaust">After exhausted</label><select id="editSeqExhaust">${nodeTargetOptions(tree,node.exhaustedNext,node.id)}</select></div><div class="editField full editorSection"><label>Sequence slots</label><div id="slotEditList"></div><button class="good" id="addSlotEdit">+ Slot</button></div>`;
+    specific=`<div class="editField"><label for="editSeqNext">Next while slots remain</label><select id="editSeqNext">${nodeTargetOptions(tree,node.next,node.id)}</select></div><div class="editField"><label for="editSeqExhaust">After exhausted</label><select id="editSeqExhaust">${nodeTargetOptions(tree,node.exhaustedNext,node.id)}</select></div><div class="editField full editorSection"><label>Sequence slots (in order)</label><div id="slotEditList"></div><button class="good" id="addSlotEdit">+ Slot</button></div>`;
   }else specific='<div class="editField full"><div class="editorNote">This node ends the conversation and has no outgoing connection.</div></div>';
-  specific+=`<div class="editField full editorSection"><label>Tags</label><div id="nodeTagEditor"></div><button class="secondary" id="addBreakSequenceTag">+ break_sequence tag</button></div>`;
-  body.innerHTML=common+specific;
+  specific+=`<div class="editField full editorSection"><label>Advanced node tags</label><div id="nodeTagEditor"></div><button class="secondary" id="addBreakSequenceTag">+ break_sequence tag</button></div>`;
+  body.innerHTML=specific+common;
   $('editNodeType').addEventListener('change',e=>changeNodeType(node,e.target.value));
   $('editorSetEntry').addEventListener('click',()=>setEntryNode(node.id));$('editorDeleteNode').addEventListener('click',()=>deleteNode(node.id));
   if(displayType==='accessShop')wireAccessShopNodeEditor(tree,node);
