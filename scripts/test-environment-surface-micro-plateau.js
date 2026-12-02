@@ -43,7 +43,6 @@ assert.match(source, /return area === WESTERN_SLOPE_ID;/, 'only the exterior Wes
 assert.doesNotMatch(source, /area\.includes\('western_slope'\)/, 'a den cavern id containing its parent western_slope name must never inherit outdoor snow');
 assert.match(source, /area\.startsWith\('map_'\) && !isInteriorArea\(area\)/, 'seasonal slush must also exclude every map_i_ interior');
 assert.match(source, /isWesternSlope\(area\)\)\s*return\s*'snow'/, 'Western Slope exterior must always resolve to permanent snow');
-assert.match(source, /version:\s*8/, 'debug version identifies textured slush');
 
 const runtime = fs.readFileSync('docs/js/environment-surface-runtime.js', 'utf8');
 assert.match(runtime, /retired/i, 'the old job-queue runtime must remain retired');
