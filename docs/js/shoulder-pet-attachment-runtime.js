@@ -301,6 +301,11 @@
     function _applyShoulderPetFinalTransform(c, finalTransform) {
       const group = c.avatarRef?.group;
       if (!group || !finalTransform?.worldPosition || !finalTransform?.worldQuaternion) return;
+      const compositor = window.ActorRigCompositor;
+      if (compositor && (!compositor.canWriteSolvedTransform(group, 'position') || !compositor.canWriteSolvedTransform(group, 'quaternion'))) {
+        renderPins.delete(group); // Do not let an older perch callback take over a different active action.
+        return false;
+      }
       const fallbackPlayerMesh = finalTransform.faceRotationSource === 'player-body-fallback-no-authored-anchors'
         ? getPlayerMesh() : null; // The legacy no-perch/no-grip path still arrives with a possibly reflected getWorldQuaternion from game.js.
       const worldQuaternion = fallbackPlayerMesh
@@ -315,24 +320,27 @@
       const localPosition = parent?.worldToLocal
         ? parent.worldToLocal(finalTransform.worldPosition.clone())
         : finalTransform.worldPosition.clone(); // Local root position whose conceptual shoulderGrip coincides with shoulderPerch.
-      group.position.copy(localPosition);
-      group.quaternion.copy(localQuaternion);
+      if (compositor) compositor.setSolvedQuaternion(group, localQuaternion);
+      else group.quaternion.copy(localQuaternion);
       // Solve in the actual parent space, including nonuniform/reflected parent
       // scale. World-space quaternion subtraction alone does not account for it.
       if(group.isObject3D && group.scale && finalTransform.gripLocalPosition && finalTransform.perchWorldPosition){
         localTarget.copy(finalTransform.perchWorldPosition);
         if(parent?.worldToLocal)parent.worldToLocal(localTarget);
         gripOffset.copy(finalTransform.gripLocalPosition).multiply(group.scale).applyQuaternion(group.quaternion);
-        group.position.copy(localTarget.sub(gripOffset));
+        localPosition.copy(localTarget.sub(gripOffset));
       }
+      if (compositor) compositor.setSolvedVector(group, 'position', localPosition.x, localPosition.y, localPosition.z);
+      else group.position.copy(localPosition);
       // The selected root transform is now authoritative for both placement
       // and rendering. Restore normal matrix inheritance and only retain the
       // canonical mirrored face rotations; png-plane-avatar's render hook
       // recognizes the marker below and no longer replaces this orientation.
       const setCanonicalPlaneRotation = (plane, y) => {
         if (!plane) return;
+        if (compositor && !compositor.setSolvedEuler(plane, 0, y, 0)) return;
         plane.matrixAutoUpdate = true;
-        plane.rotation.set(0, y, 0);
+        if (!compositor) plane.rotation.set(0, y, 0);
         plane.updateMatrix();
         plane.matrixWorldNeedsUpdate = true;
       };
@@ -418,13 +426,23 @@
             localTarget.sub(gripOffset);
             const changed=group.position.distanceTo(localTarget)>1e-9;
             if (changed || rotationChanged) {
-              const { x, y, z } = group.position; // Local pose before this render correction.
-              const oldRotation = rotationChanged ? group.quaternion.clone() : null; // Restore the pre-pin orientation when it changed.
-              undo.push(() => {
-                group.position.set(x, y, z);
-                if (oldRotation) group.quaternion.copy(oldRotation);
-                group.updateWorldMatrix(false, false);
-              });
+              const ledger = window.ActorRigCompositor;
+              if (ledger) {
+                undo.push(() => group.updateWorldMatrix(false, false));
+                const properties = rotationChanged ? ['position', 'quaternion'] : ['position'];
+                if (!ledger.captureRenderTransforms([group], 'shoulder-perch-repin', undo, false, properties)) {
+                  undo.pop();
+                  return false; // Respect an earlier absolute or scoped draw owner.
+                }
+              } else {
+                const { x, y, z } = group.position;
+                const oldRotation = rotationChanged ? group.quaternion.clone() : null;
+                undo.push(() => {
+                  group.position.set(x, y, z);
+                  if (oldRotation) group.quaternion.copy(oldRotation);
+                  group.updateWorldMatrix(false, false);
+                });
+              }
               if (changed) group.position.copy(localTarget);
               if (rotationChanged) group.quaternion.copy(renderedLocalRotation);
               group.updateWorldMatrix(false, false); // Refresh only this root, before the renderer or diagnostics read it.

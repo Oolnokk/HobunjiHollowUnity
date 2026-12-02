@@ -645,6 +645,13 @@
     return setSolvedBase(node, 'quaternion', node.quaternion);
   }
 
+  function setSolvedQuaternion(node, solved) {
+    if (!node?.quaternion?.copy || !quaternionValid(solved)) { stats.invalidInputs++; return false; }
+    if (!canWriteSolvedTransform(node, 'quaternion')) { overlayStats.solverConflicts++; return false; }
+    node.quaternion.copy(solved);
+    return setSolvedBase(node, 'quaternion', node.quaternion);
+  }
+
   function setSolvedVector(node, property, x, y, z) {
     if ((property !== 'position' && property !== 'scale') || !node?.[property]?.set
       || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
@@ -979,7 +986,7 @@
   const compositor = Object.freeze({
     applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty,
     setAxis, setPosition, setQuaternion, setAbsoluteBase,
-    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
+    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedQuaternion, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
     getDebug() {
       return { ...stats, ...absoluteStats, ...overlayStats, activeAbsoluteClaims, activeRenderPoses,
         absoluteOwners: Array.from(absoluteOwnerCounts, ([owner, claims]) => ({ owner, claims })), // Only enumerated on explicit mobile diagnostics.
