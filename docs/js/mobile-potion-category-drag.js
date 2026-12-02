@@ -7,6 +7,7 @@
   const ROOT_MODE = 'potion-contextual-root'; // Used to bypass the legacy Medicine/Utility branch rules in game.js.
   const BUFF_MODE = 'potion-contextual-buffs'; // Used by the shared arch while browsing buff bottles.
   const FLASK_MODE = 'potion-contextual-flasks'; // Used by the shared arch while browsing throwable flasks.
+  const FLASK_RECALL_DRAG_PX = 6; // Ignore small pointer jitter at a recalled flask gateway, matching the tool selector's movement tolerance.
   const TAP_BANDAGE_MAX_MS = 300; // Used to distinguish a deliberate quick tap from a held Potion Select browse.
 
   let installed = false; // Guards the proxy against duplicate installation from load-order retries.
@@ -14,6 +15,7 @@
   let selectionOriginSlot = null; // Combat slot that was out when the current Potion Select hold began.
   let selectHeldPotion = () => false; // Assigned during install; wheel entries call this shared exact-stack commit bridge.
   let lastRootOrder = []; // Exposed through diagnostics so mobile testing can verify clockwise ordering without DevTools.
+  let flaskRecallPointerOrigin = null; // Suppresses incidental motion only until deliberate post-gateway movement or a scroll.
   let lastFlaskRecipeId = null; // Independent flask recall by recipe, surviving potency changes and later drinks.
   let lastSelection = null; // Exposed through diagnostics to report the most recent committed bottle and commit path.
   let lastRestore = null; // Exposed through diagnostics to verify temporary potion handoff and exact combat-slot restoration.
@@ -129,6 +131,7 @@
     }
 
     function closeSelector() {
+      flaskRecallPointerOrigin = null;
       stage = null;
       selectionOriginSlot = null;
       rootOpenedAt = 0;
@@ -156,6 +159,7 @@
     }
 
     function openCategory(kind) {
+      flaskRecallPointerOrigin = null; // Every category transition gets a fresh pointer gesture anchor.
       const raw = currentCategoryEntries(kind);
       const itemEntries = raw.map(entry => wheelEntry(entry, `potion-contextual potion-${kind}-item`)).filter(Boolean);
       const remembered = kind === 'flasks' && lastFlaskRecipeId
@@ -203,6 +207,7 @@
         closeSelector(); // A second potion gesture cannot start bandaging or replace the active drink.
         return false;
       }
+      flaskRecallPointerOrigin = null;
       stage = 'root';
       selectionOriginSlot = currentCombatSlot();
       rootOpenedAt = performance.now();
@@ -229,7 +234,10 @@
       const slot = activeSlot();
       if (slot?.classList.contains('blocked')) return false;
       const recalled = openCategory(id); // The gateway event is not a new choice inside the sub-arch.
-      if (!recalled && Number.isFinite(pointerX) && Number.isFinite(pointerY)) baseMovePointer(pointerX, pointerY);
+      if (Number.isFinite(pointerX) && Number.isFinite(pointerY)) {
+        if (recalled) flaskRecallPointerOrigin = {x:pointerX,y:pointerY};
+        else baseMovePointer(pointerX, pointerY);
+      }
       return true;
     }
 
@@ -242,6 +250,7 @@
       }
 
       const priorSlot = selectionOriginSlot || currentCombatSlot();
+      flaskRecallPointerOrigin = null;
       stage = null;
       baseClose();
 
@@ -291,6 +300,7 @@
       openPotions() { return openRoot(); },
       scrollEntries(dir) {
         if (!stage) return baseScrollEntries(dir);
+        if (Number(dir)) flaskRecallPointerOrigin = null; // A real wheel/key/controller step must take precedence over pointer recall.
         if (stage === 'root' && Number(dir)) rootNavigated = true;
         const moved = baseScrollEntries(dir);
         markEntryIds();
@@ -299,6 +309,10 @@
         return moved;
       },
       movePointer(x, y) {
+        if (stage === 'flasks' && flaskRecallPointerOrigin) {
+          if (Math.hypot(x - flaskRecallPointerOrigin.x, y - flaskRecallPointerOrigin.y) <= FLASK_RECALL_DRAG_PX) return true;
+          flaskRecallPointerOrigin = null; // Deliberate motion resumes normal absolute-angle browsing.
+        }
         const rootGesture = stage === 'root';
         const result = baseMovePointer(x, y);
         markEntryIds();

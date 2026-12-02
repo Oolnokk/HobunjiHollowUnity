@@ -135,7 +135,13 @@ const arc = {
     syncActive();
     return true;
   },
-  movePointer() { return true; },
+  movePointer(x) {
+    // The harness maps x to a slot region, emulating a root gateway whose
+    // position maps to a different item after the category unfolds.
+    activeIndex = Math.max(0, Math.min(slots.length - 1, Math.round(x / 20)));
+    syncActive();
+    return true;
+  },
   releaseSelection() { return this.commit(); },
   commit() {
     if (mode === 'item') {
@@ -390,6 +396,34 @@ selector.openPotions();
 selector.scrollEntries(1);
 assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'recall survives reordered inventory and restocking');
 selector.close();
+
+// Pointer entry must not re-hit-test the recalled category at the old gateway
+// coordinates, including small repeated touch movements. Deliberate movement
+// and scroll still allow the other flask to be selected.
+flasks = [venom, fireFlask, venomStrong];
+selector.openPotions();
+selector.movePointer(40, 0); // Root Flasks gateway; this x maps to Fire after unfolding.
+assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2');
+selector.movePointer(42, 2);
+assert.strictEqual(debug().active, 'Venom Flask · Potency 4 ×2', 'small touch jitter must not steal recall');
+selector.movePointer(48, 0);
+assert.strictEqual(debug().active, 'Fire Flask · Potency 2 ×1', 'deliberate movement can change selection');
+selector.close();
+selector.openPotions();
+selector.movePointer(40, 0);
+selector.scrollEntries(1);
+assert.strictEqual(debug().active, 'Fire Flask · Potency 2 ×1', 'scroll navigation overrides pointer recall');
+fireFlask.count = 0; // The visible stack becomes unavailable before confirmation.
+selector.releaseSelection();
+assert.strictEqual(debug().lastFlaskRecipeId, 'venom', 'a rejected flask selection cannot replace recall');
+assert.strictEqual(quickFlaskPending, null, 'unavailable flask must not be equipped');
+fireFlask.count = 1;
+contextual = [healing];
+selector.openPotions();
+selector.scrollEntries(-1);
+selector.releaseSelection();
+finishQuickPotion(healing.itemKey);
+assert.strictEqual(debug().lastFlaskRecipeId, 'venom', 'drinking a potion cannot replace flask recall');
 
 
 // No-useful-medicine layouts retain centered/default Cancel and omit stale hierarchy labels.
