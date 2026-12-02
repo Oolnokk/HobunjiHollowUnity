@@ -4,7 +4,7 @@
 // ?v=<token> query string so a changed file reaches returning players. Nothing
 // enforced that the token actually moved when the file did, so a change could
 // ship a fresh game.js against ~20 cached modules. This walks the real diff and
-// fails when a changed module's referencing URL kept its old token.
+// fails when any changed module's referencing URL kept a baseline token.
 //
 // Usage:
 //   node scripts/check-cache-busts.js [baseRef]         report stale tokens (default base: origin/main)
@@ -69,18 +69,21 @@ function refPatterns(base) {
 }
 
 function findStale() {
-  const changed = git('diff', '--name-only', baseRef, '--', 'docs')
-    .split('\n')
-    .filter(name => name.endsWith('.js'));
-
-  // Every line ADDED by this diff. A reference whose token moved shows up here.
-  const addedBlob = git('diff', baseRef, '--', 'docs', 'scripts')
-    .split('\n')
-    .filter(line => line.startsWith('+'))
-    .map(line => line.slice(1))
-    .join('\n');
-
-  const sources = listFiles('docs').map(file => ({ file, text: fs.readFileSync(file, 'utf8') }));
+  // Compare actual baseline tokens: one updated reference or moving a stale
+  // line must not conceal stale URLs in other loaders.
+  const fields = git('diff', '--name-status', '--no-renames', '-z', baseRef, '--', 'docs').split('\0');
+  const changes = new Map(); // Git paths always use slash separators.
+  for (let i = 0; i + 1 < fields.length && fields[i]; i += 2) changes.set(fields[i + 1], fields[i][0]);
+  for (const file of git('ls-files', '--others', '--exclude-standard', '-z', '--', 'docs').split('\0')) {
+    if (file && !changes.has(file)) changes.set(file, 'A');
+  }
+  const changed = [...changes].filter(([file,status]) => status !== 'D' && file.endsWith('.js')).map(([file]) => file);
+  const sources = listFiles('docs').map(file => ({ file: file.split(path.sep).join('/'), text: fs.readFileSync(file, 'utf8') }));
+  // Reuse unchanged text and retrieve only modified/deleted baseline sources.
+  const baseline = sources.filter(source => !changes.has(source.file)).map(source => source.text);
+  for (const [file,status] of changes) {
+    if (status !== 'A' && /\.(js|html)$/.test(file)) baseline.push(git('show', baseRef + ':' + file));
+  }
 
   const stale = [];
   const unversioned = [];
@@ -99,8 +102,13 @@ function findStale() {
     }
 
     if (!refs.length) { unversioned.push(changedFile); continue; }
-    // The reference is fresh if any of its versioned URLs appears on an added line.
-    if (!refs.some(ref => addedBlob.includes(ref.url))) stale.push({ changedFile, refs });
+    const oldTokens = new Set(); // All tokens for this module at the baseline.
+    for (const text of baseline) {
+      for (const pattern of patterns) for (const match of text.matchAll(pattern)) oldTokens.add(match[2]);
+    }
+    const staleRefs = refs.filter(ref => oldTokens.has(ref.token));
+    // The fixer retains all refs so every loader converges on one token.
+    if (staleRefs.length) stale.push({ changedFile, refs, staleRefs });
   }
   return { changed, stale, unversioned, freshManifests };
 }
@@ -162,9 +170,9 @@ if (unversioned.length) {
 if (stale.length) {
   console.error(`\nFAIL: ${stale.length} changed module(s) kept a stale cache-bust token.`);
   console.error('Returning players will run the cached old copy of these files.\n');
-  for (const { changedFile, refs } of stale) {
+  for (const { changedFile, staleRefs } of stale) {
     console.error(`  ${changedFile}`);
-    for (const ref of new Set(refs.map(r => `${r.file} -> ${r.url}`))) console.error(`      ${ref}`);
+    for (const ref of new Set(staleRefs.map(r => `${r.file} -> ${r.url}`))) console.error(`      ${ref}`);
   }
   console.error('\nRun `node scripts/check-cache-busts.js --fix` to bump them (and every loader');
   console.error('up the chain) automatically, then commit the result.\n');
