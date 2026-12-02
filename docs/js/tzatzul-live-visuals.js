@@ -203,7 +203,10 @@
         state.rigPresentationFailed = false; // A recovered rig may resume sound on its next simulation beat.
         if (!initial && !(actor.isRuinSkeeri && usesLateSkeeriPresentation())) cueWingbeat(actor, state, pose); // SFX stays in lockstep with the actually rendered wing pose.
         if (!(Number(actor.hitFlashT) > 0) && state.rig.restoreTint?.(kind(actor)==='pingdort' ? actor.genotype?.base?.color : undefined)) debug.tintRestores++; // Repair native hit-flash tint and reflect any live Pingdort genotype edits.
-        state.rig.root.rotation.z = pose !== 'perched' && !hatchling ? Number(isSkeeriActor(actor) ? actor.skeeriDivePitchRad : kind(actor)==='pingdort' ? actor.pingdortDivePitchRad : actor.tzatzulDivePitchRad) || 0 : 0; // Shared headfirst swoop pitch.
+        const swoop = pose !== 'perched' && !hatchling ? Number(isSkeeriActor(actor) ? actor.skeeriDivePitchRad : kind(actor)==='pingdort' ? actor.pingdortDivePitchRad : actor.tzatzulDivePitchRad) || 0 : 0; // Shared headfirst swoop pitch.
+        const compositor = window.ActorRigCompositor;
+        if (compositor) compositor.setSolvedEuler(state.rig.root, 0, Math.PI / 2, swoop);
+        else state.rig.root.rotation.z = swoop; // Standalone legacy fixtures.
         if (state.rig.root.position) {
           let hopY = 0; // Only mobile hatchlings add hop height above the same native foot anchor used by every perched bird.
           if (hatchling) {
@@ -213,7 +216,9 @@
             const previous = state.previousHatchlingPosition ||= { x: 0, y: 0 }; // Persistent per-hatchling motion sample.
             previous.x = actor.x; previous.y = actor.y;
           }
-          state.rig.root.position.y = nativeGroundPlaneY(actor, state) + hopY; // Never let the flying-rig swap discard authored ground-Y/opaque-padding placement.
+          const groundedY = nativeGroundPlaneY(actor, state) + hopY; // Preserve native opacity-corrected ground anchor.
+          if (compositor) compositor.setSolvedVector(state.rig.root, 'position', 0, groundedY, 0);
+          else state.rig.root.position.y = groundedY;
         }
       } catch (error) {
         debug.lastError = String(error);

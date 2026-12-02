@@ -400,6 +400,8 @@
     const view = new THREE.Vector3(); // Reused for camera position in each correction frame.
     const yawState = { localPerpsOnly: true }, pitchState = { localPerpsOnly: true }; // Independent clamp hysteresis.
     const perps = [0, 0]; // Scratch input to the shared deadzone solver.
+    let cameraYaw = 0; // Canonical camera yaw, independent of temporary effects.
+    const flightRotationNodes = [yaw, pitch, bones[0], bones[1]]; // Paired wing and body transforms are published together.
     function correct(state, bearing, radius) {
       if (radius === 0) return 0;
       perps[0] = bearing + Math.PI / 2;
@@ -427,12 +429,18 @@
         if (eyeMaterial.map !== eyeTexture) { eyeMaterial.map = eyeTexture; eyeMaterial.needsUpdate = true; }
         if (rearEyeMaterial.map !== eyeTexture) { rearEyeMaterial.map = eyeTexture; rearEyeMaterial.needsUpdate = true; }
       }
+      const compositor = window.ActorRigCompositor;
+      if (compositor && (!flightRotationNodes.every(node => compositor.canWriteSolvedTransform(node, 'quaternion'))
+        || !compositor.canWriteSolvedTransform(pitch, 'position'))) return;
       camera.getWorldPosition(view);
       root.worldToLocal(view);
-      if (Math.hypot(view.x, view.z) > 1e-6) yaw.rotation.y = correct(yawState, Math.atan2(view.x, view.z), rig.yawDeadzone);
-      const depth = view.x * Math.sin(yaw.rotation.y) + view.z * Math.cos(yaw.rotation.y); // Camera Z after applying yaw.
+      if (Math.hypot(view.x, view.z) > 1e-6) cameraYaw = correct(yawState, Math.atan2(view.x, view.z), rig.yawDeadzone);
+      const depth = view.x * Math.sin(cameraYaw) + view.z * Math.cos(cameraYaw); // Camera Z after applying canonical yaw.
       const pitchAngle = pose === 'perched' ? 0 : correct(pitchState, Math.atan2(-view.y, depth), rig.pitchDeadzone); // Hatchlings retain their camera tilt.
-      pitch.rotation.x = pitchAngle;
+      if (compositor) {
+        compositor.setSolvedEuler(yaw, 0, cameraYaw, 0);
+        compositor.setSolvedEuler(pitch, pitchAngle, 0, 0);
+      } else { yaw.rotation.y = cameraYaw; pitch.rotation.x = pitchAngle; } // Standalone authoring fixture.
       if (tintedOverlays.length) {
         const facingDepth = depth * Math.cos(pitchAngle) - view.y * Math.sin(pitchAngle); // Camera Z in the final pitched card's local coordinates.
         const side = Math.abs(facingDepth) > 1e-6 ? Math.sign(facingDepth) : overlaySide;
@@ -442,11 +450,17 @@
         }
       } // Keep the same eye/fur/detail layer order on either face of a double-sided card.
       const pivotY = pose === 'hatchling' ? footY : 0; // Counter the movement caused by rotating the opaque foot edge about the sprite center.
-      pitch.position.y = pivotY ? pivotY * (1 - Math.cos(pitchAngle)) : 0;
-      pitch.position.z = pivotY ? -pivotY * Math.sin(pitchAngle) : 0;
+      const offsetY = pivotY ? pivotY * (1 - Math.cos(pitchAngle)) : 0;
+      const offsetZ = pivotY ? -pivotY * Math.sin(pitchAngle) : 0;
       const angle = flapAngle(rig, pose, seconds); // Mirrored stroke about the two fore-aft axes.
-      bones[0].rotation.x = angle;
-      bones[1].rotation.x = -angle;
+      if (compositor) {
+        compositor.setSolvedVector(pitch, 'position', 0, offsetY, offsetZ);
+        compositor.setSolvedEuler(bones[0], angle, 0, 0);
+        compositor.setSolvedEuler(bones[1], -angle, 0, 0);
+      } else {
+        pitch.position.y = offsetY; pitch.position.z = offsetZ;
+        bones[0].rotation.x = angle; bones[1].rotation.x = -angle;
+      }
     }
 
     function dispose() {
