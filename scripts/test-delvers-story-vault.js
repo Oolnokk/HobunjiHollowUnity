@@ -151,7 +151,7 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
     constructor(raw){Object.assign(this,raw);}
     clone(){return new this.constructor({...this});}
   },Box3:class{},Color:class{},DoubleSide:2,SRGBColorSpace:'srgb'};
-  let area=zone, imageSource=null;
+  let area=zone;const imageSources=[],footprintImages=[];
   const buildingScenes=new Map(),player={x:22*32,y:23*32,vx:0,vy:0};
   const staticBlockers=[]; // Capture real registered blockers and exercise their height filters against the trail.
   const DS={clearScope(scope){for(let i=staticBlockers.length-1;i>=0;i--)if(staticBlockers[i].scope===scope)staticBlockers.splice(i,1);},
@@ -199,7 +199,7 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
     startSceneTransition:callback=>callback(),getActiveScene:()=>buildingScenes.get(area)?.scene||null,
     showToast(){},refreshActionBar(){},closeMenu(){},_snapCameraTarget(){},setCurrentBuildingMapId(){},
     TileType:{GRASS:'grass',ROCK:'rock'}};
-  class ImageStub {set src(src){imageSource=src;}} // We test path/orientation, not browser PNG decoding in Node.
+  class ImageStub {set src(src){imageSources.push(src);footprintImages.push(this);}} // Observe both asynchronous requests without browser PNG decoding.
   const damageCalls=[]; // Exercise actual vault wiring with a deterministic geometry stub; not a live V50 fracture test.
   let damageFailure=false;
   const debrisApi={sourceSha256:'038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40',
@@ -229,6 +229,19 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   const names=[];
   current.root.traverse(node=>{if(node.name)names.push(node.name);});
   assert.equal(names.filter(n=>n.startsWith('hachutu_bird_footprint_')).length,66);
+  const prints=[];current.root.traverse(node=>{if(node.name?.startsWith('hachutu_bird_footprint_'))prints.push(node);});
+  const materialsBySide={left:new Set(),right:new Set()};
+  for(const [i,node] of prints.entries()){
+    const side=i%2===0?'left':'right',center=i<33?6.04:6.95,yaw=i<33?0:Math.PI;
+    assert.equal(node.userData.footprintSide,side);
+    assert.equal(node.rotation.y,yaw);
+    assert(Math.abs(node.position.x-(center+(side==='left'?-.14:.14)*Math.cos(yaw)))<1e-9);
+    materialsBySide[side].add(node.children[0].material);
+  }
+  assert.equal(materialsBySide.left.size,1);assert.equal(materialsBySide.right.size,1);
+  assert([...materialsBySide.left][0]!==[...materialsBySide.right][0],'each side must have its own mask material');
+  assert.equal(ruin.getState().storyVault.footprintAssets.left.count,33);
+  assert.equal(ruin.getState().storyVault.footprintAssets.right.count,33);
   assert.equal(names.filter(n=>n.startsWith('story_vault_door_rubble_')).length,0);
   assert.equal(names.filter(n=>n.startsWith('story_vault_ancient_breach_')).length,4);
   assert.equal(damageCalls.length,4);
@@ -302,7 +315,10 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert.equal(ruin.getInteractionControls().length,1);
   assert(!ruin.getInteractionControls().some(c=>c.kind==='shaft-passage'),'story vault must not offer teleport prompts');
   assert(ruin.getState().shaftConnection?.physical,'story vault must expose a physical connector');
-  assert.equal(imageSource,'assets/textures/decals/footprint_hachutu.png');
+  assert.deepEqual(imageSources,['assets/textures/decals/footprint_hachutu-left.png','assets/textures/decals/footprint_hachutu-right.png']);
+  footprintImages[0].onerror(); // Failed left asset must be identified without hiding or mislabeling the right asset.
+  assert(ruin.getState().storyVault.decalError.includes('footprint_hachutu-left.png'));
+  assert.equal(ruin.getState().storyVault.footprintAssets.right.error,null);
   assert.equal(current.puzzleOptions.sanctum,undefined);
   assert.equal(ruin.getState().storyVault.visuals.floorCells,135);
   assert.equal(ruin.getState().storyVault.visuals.ceilingY,3.6);
@@ -329,8 +345,8 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
   assert(signal.periodForDistance(7)<signal.periodForDistance(30));
   assert(signal.periodForDistance(30)<signal.periodForDistance(85));
 
-  assert(fs.existsSync('docs/assets/textures/decals/footprint_hachutu.png'),
-    'the authored toe-up bird footprint asset must be present on the branch');
+  for(const side of ['left','right'])assert(fs.existsSync('docs/assets/textures/decals/footprint_hachutu-'+side+'.png'),
+    'the authored toe-up '+side+' bird footprint asset must be present on the branch');
   const index=require('./classic-script-group-index.js').expandClassicScriptGroups();
   assert(index.includes('js/delvers-vault-signal.js'));
   assert(index.includes('js/delvers-guild-story.js'));

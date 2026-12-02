@@ -1602,50 +1602,66 @@
         } // Empty, cold standing braziers; no new flames, light sources, or puzzle interactions.
       }else accents.missing.push('ruinStandingBrazier');
       
-      const footprintOwners = []; // PNG-projected floor planes are updated together when the async decal mask finishes loading.
-      const footprintMaterial = new THREE.MeshBasicMaterial({color:0x080808,transparent:true,opacity:0,
-        depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-3}); // Keep the planes invisible until the black-on-white authored mask is loaded; otherwise they appear as solid rectangles.
-      const footprintGeometry = new THREE.PlaneGeometry(.28,.42);
-      function addPrint(x,z,yaw,index) {
-        const pivot = new THREE.Group(); // World-yaw parent; the child image's top/toes naturally point toward -Z at yaw zero.
-        pivot.name='hachutu_bird_footprint_'+index;pivot.position.set(x,.025,z);pivot.rotation.y=yaw;
-        const decal = new THREE.Mesh(footprintGeometry,footprintMaterial);
+      const footprintOwners = []; // Static trail uses two shared materials, one for each authored foot.
+      const footSides=['left','right'];
+      const footprintMaterials=Object.fromEntries(footSides.map(side=>[side,new THREE.MeshBasicMaterial({
+        color:0x080808,transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide,
+        polygonOffset:true,polygonOffsetFactor:-3})])); // Invisible until each alpha mask is ready.
+      const footprintGeometry = new THREE.PlaneGeometry(.42,.42); // Both authored PNGs are square; do not stretch the toe proportions.
+      const footprintAssets=Object.fromEntries(footSides.map(side=>[side,{path:'assets/textures/decals/footprint_hachutu-'+side+'.png',
+        count:0,ready:false,error:null}])); // Per-side mobile diagnostics expose loading failures without a console.
+      function addPrint(centerX,z,yaw,index) {
+        const side=footSides[index%2]; // Alternate continuously even when the ancient visitor turns around.
+        const localStep=side==='left'?-.14:.14;
+        const x=centerX+localStep*Math.cos(yaw); // Local left/right reverses in world X when facing +Z.
+        const pivot = new THREE.Group(); // Image top/toes point toward -Z at yaw zero.
+        pivot.name='hachutu_bird_footprint_'+(index+1);pivot.position.set(x,.025,z);pivot.rotation.y=yaw;
+        pivot.userData.footprintSide=side;
+        const decal = new THREE.Mesh(footprintGeometry,footprintMaterials[side]);
         decal.rotation.x=-Math.PI/2;decal.renderOrder=3;pivot.add(decal);root.add(pivot);
-        footprintOwners.push(pivot);
+        footprintOwners.push(pivot);footprintAssets[side].count++;
       }
       let footIndex=0;
       for (let i=0;i<33;i++) {
-        const z=26.9-(26.9-6.35)*i/32; // End at the pedestal's accessible front, not underneath its cap.
-        const step=footIndex++%2===0 ? -.14 : .14; // Opposite feet stagger left/right while traveling toward the empty altar.
-        addPrint(6.04+step,z,0,footIndex);
+        const z=26.9-(26.9-6.35)*i/32; // End at the accessible front of the empty altar.
+        addPrint(6.04,z,0,footIndex++);
       }
       for (let i=0;i<33;i++) {
         const z=6.35+(26.9-6.35)*i/32;
-        const step=footIndex++%2===0 ? -.14 : .14;
-        addPrint(6.95+step,z,Math.PI,footIndex);
+        addPrint(6.95,z,Math.PI,footIndex++);
       }
-      // The author's PNG has toes pointing UP. Turning black pixels opaque and
-      // white pixels transparent prevents a white rectangular mask on the floor.
-      const decalImage = new Image();
-      decalImage.onload = () => {
-        if (ruin?.localeRoot !== root) return; // Async loads from an exited ruin cannot decorate the next visit.
-        const canvas=document.createElement('canvas');
-        canvas.width=decalImage.naturalWidth;canvas.height=decalImage.naturalHeight;
-        const ctx=canvas.getContext('2d',{willReadFrequently:true});
-        ctx.drawImage(decalImage,0,0);
-        const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
-        for (let i=0;i<pixels.data.length;i+=4) {
-          const gray=(pixels.data[i]+pixels.data[i+1]+pixels.data[i+2])/765;
-          pixels.data[i]=0;pixels.data[i+1]=0;pixels.data[i+2]=0;
-          pixels.data[i+3]=Math.round(pixels.data[i+3]*Math.max(0,Math.min(1,(.90-gray)*3)));
-        }
-        ctx.putImageData(pixels,0,0);
-        const texture=new THREE.CanvasTexture(canvas);
-        texture.colorSpace=THREE.SRGBColorSpace;texture.needsUpdate=true;
-        footprintMaterial.map=texture;footprintMaterial.opacity=.92;footprintMaterial.needsUpdate=true;
-        ruin.storyVaultDecalReady=true; // Exposed in the existing mobile diagnostics; not an assumed asset.
-      };
-      decalImage.onerror=()=>{if(ruin?.localeRoot===root)ruin.storyVaultDecalError='footprint_hachutu.png failed to load';}; // Missing assets never paint solid black boxes.
+      function loadFootprint(side){
+        const asset=footprintAssets[side],material=footprintMaterials[side];
+        const decalImage=new Image();
+        const fail=error=>{
+          if(ruin?.localeRoot!==root)return;
+          asset.error=asset.path+': '+error;
+          ruin.storyVaultDecalError=footSides.map(key=>footprintAssets[key].error).filter(Boolean).join('; ');
+        };
+        decalImage.onload=()=>{
+          if(ruin?.localeRoot!==root)return; // Exited/rerolled vaults must never receive stale textures.
+          try{
+            const canvas=document.createElement('canvas');
+            canvas.width=decalImage.naturalWidth;canvas.height=decalImage.naturalHeight;
+            const ctx=canvas.getContext('2d',{willReadFrequently:true});
+            ctx.drawImage(decalImage,0,0);
+            const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+            for(let i=0;i<pixels.data.length;i+=4){
+              const gray=(pixels.data[i]+pixels.data[i+1]+pixels.data[i+2])/765;
+              pixels.data[i]=0;pixels.data[i+1]=0;pixels.data[i+2]=0;
+              pixels.data[i+3]=Math.round(pixels.data[i+3]*Math.max(0,Math.min(1,(.90-gray)*3)));
+            } // Preserve authored transparency, including antialiased edges.
+            ctx.putImageData(pixels,0,0);
+            const texture=new THREE.CanvasTexture(canvas);
+            texture.colorSpace=THREE.SRGBColorSpace;texture.needsUpdate=true;
+            material.map=texture;material.opacity=.92;material.needsUpdate=true;
+            asset.ready=true;
+            ruin.storyVaultDecalReady=footSides.every(key=>footprintAssets[key].ready);
+          }catch(error){fail(error.message||String(error));}
+        };
+        decalImage.onerror=()=>fail('failed to load');
+        decalImage.src=asset.path;
+      }
       const spawn={x:6.5,z:26.6}; // Same playable entrance as the fixed map exit.
       const floor=[...walkable].map(key=>key.split(',').map(Number));
       const exits=[{id:'exit_story_harlyao_vault',label:'Climb out of the vault',tiles:[[6,27]],targetMap:'',spawnCol:0,spawnRow:0}];
@@ -1664,13 +1680,13 @@
         puzzleOptions:{},puzzleGeneration:{},api:noPuzzles,...rec,controls,mechanisms:new Map(),activators:[],
         pressurePlateRoots:[],mechanismSignalRoots:[],pushBlocks:[],transitDoors:[],transitDoorStates:[],
         supportY:0,supportId:null,falling:null,solvability:{ok:true,story:true},storyVaultDecalReady:false,
-        storyVaultFootprintCount:footprintOwners.length, // Mobile diagnostics expose the fixed trail and shared visual assets.
+        storyVaultFootprintCount:footprintOwners.length,storyVaultFootprintAssets:footprintAssets, // Mobile diagnostics expose the fixed trail and shared visual assets.
         storyVaultVisuals:{stoneTexture:'carved_smooth.png',floorCells:walkable.size,wallRuns:runs.length,
           ceilingY:wallHeight,furniture:['ruinGreatDoor','ruinRubblePile','ruinDisplayPedestal',
             'ruinPassageDoor','ruinTargetPillar','ruinStandingBrazier'],wallPatterns:false,accents,breach},
         lastAcceptedPx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE},
         lastSafePx:{x:spawn.x*deps.TILE,y:spawn.z*deps.TILE}};
-      decalImage.src='assets/textures/decals/footprint_hachutu.png';
+      for(const side of footSides)loadFootprint(side);
       attachShaftHub(rec,0); // The fixed story vault is a ruin too; its authored corridor and quest content remain unchanged.
       await enterRuin();
       deps.showToast?.('A ruined entrance leads to a silent, empty Harlyao vault.', true);
@@ -2748,7 +2764,7 @@
     },
     isShaftNetworkComplete:()=>ruin?.shaftLayerRuntime?ruin.shaftNetworkComplete===true:true, // No allocation in the hot Sanctum Great Door update path.
     isSlidingPushBlock:block=>ruin?.blockSlide?.block===block, // Keeps the separate floor-settling pass from adjusting a block mid-slide.
-    getGenerationProgress:()=>({phase:generationPhase,elapsedS:+((performance.now()-generationStartedMs)/1000).toFixed(1),attempts:lastGenerationAudit?.attempts?.length||0}),getDarknessSettings,setDebugBadgePart,getOcclusionMeshes:()=>ruin?.occlusionMeshes||null,setPlayerWorldPoint,getPlayerSupportY,getPlayerGroundSupportY,shaftSegmentHit,shaftCreatureCanEnter,syncShaftCreatureFloor,registerShaftGrid,unregisterShaftGrid:scope=>ruin?.shaftGrids?.delete(scope),setLevelRelativeSupport:on=>{if(ruin)ruin.levelRelativeSupport=on!==false;return !!ruin?.levelRelativeSupport;},getGroundSupportYAt,acceptFreeJumpLanding,setMechanismTarget,lockMechanism,unlockMechanism,mechanismInfo,syncPlayerPresentationHeight:syncRuinPresentationHeight,setPresentationSink,shaftBodyBlocksAt,shaftBodyBlocksAtFeet,flightClear,flightLandingY,getState:()=>ruin?{mapId:MAP_ID,storyVault:ruin.storyVault ? {footprints:ruin.storyVaultFootprintCount,doorBlocks:false,puzzles:0,decalReady:ruin.storyVaultDecalReady,decalError:ruin.storyVaultDecalError||null,visuals:ruin.storyVaultVisuals} : null,seed:ruin.seed,theme:ruin.theme,tier:ruin.tier||null,specialBoss:ruin.specialBoss,ruinName:ruin.ruinName,hachutu:!!ruin.hachutu,shaftHub:!!ruin.shaftHub,singleRoomTrial:ruin.singleRoomTrial||null,noLoot:ruin.noLoot===true,shaftConnection:ruin.shaftConnection||null, // The mobile debug snapshot reports the laboratory's chosen puzzle and reward policy.
+    getGenerationProgress:()=>({phase:generationPhase,elapsedS:+((performance.now()-generationStartedMs)/1000).toFixed(1),attempts:lastGenerationAudit?.attempts?.length||0}),getDarknessSettings,setDebugBadgePart,getOcclusionMeshes:()=>ruin?.occlusionMeshes||null,setPlayerWorldPoint,getPlayerSupportY,getPlayerGroundSupportY,shaftSegmentHit,shaftCreatureCanEnter,syncShaftCreatureFloor,registerShaftGrid,unregisterShaftGrid:scope=>ruin?.shaftGrids?.delete(scope),setLevelRelativeSupport:on=>{if(ruin)ruin.levelRelativeSupport=on!==false;return !!ruin?.levelRelativeSupport;},getGroundSupportYAt,acceptFreeJumpLanding,setMechanismTarget,lockMechanism,unlockMechanism,mechanismInfo,syncPlayerPresentationHeight:syncRuinPresentationHeight,setPresentationSink,shaftBodyBlocksAt,shaftBodyBlocksAtFeet,flightClear,flightLandingY,getState:()=>ruin?{mapId:MAP_ID,storyVault:ruin.storyVault ? {footprints:ruin.storyVaultFootprintCount,doorBlocks:false,puzzles:0,decalReady:ruin.storyVaultDecalReady,decalError:ruin.storyVaultDecalError||null,footprintAssets:ruin.storyVaultFootprintAssets,visuals:ruin.storyVaultVisuals} : null,seed:ruin.seed,theme:ruin.theme,tier:ruin.tier||null,specialBoss:ruin.specialBoss,ruinName:ruin.ruinName,hachutu:!!ruin.hachutu,shaftHub:!!ruin.shaftHub,singleRoomTrial:ruin.singleRoomTrial||null,noLoot:ruin.noLoot===true,shaftConnection:ruin.shaftConnection||null, // The mobile debug snapshot reports the laboratory's chosen puzzle and reward policy.
     shaftLayerRuntime:ruin.shaftLayerRuntime?.getState?.()||null,
     nativeV50Runtime:ruin.nativeV50Runtime?.getState?.()||null,
     checkpointTravel:ruin.checkpointRuntime?.getState?.()||null,
