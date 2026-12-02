@@ -9,7 +9,7 @@
   const OWNER = 'player-yawn-stretch'; // Named action-lock owner; never confuse the yawn with an unrelated interaction.
   const WEAPON_IDLE_CHANNEL = 'weapon-idle-stance-body-yaw'; // Idle weapon yaw must not compete with the unarmed stretch.
   const hidden = new Map(); // Original held-visual visibility, restored after completion or interruption.
-  const handBase = new Map(); // Per-hand pre-stretch transforms avoid accumulating poses across multiple render passes.
+  const handVisibility = new Map(); // Only visibility is local; the shared compositor owns socket transforms.
   const shoulderAnchors = { left: null, right: null }; // Rig-local shoulder samples from the gameplay phase, never resolved during a temporary render pose.
   let entry = null; // The active player yawn from NpcYawnRest, or null outside its five-second window.
   let yawnLock = null; // Blocks weapon/tool actions without stopping walking or changing the equipped selection.
@@ -86,7 +86,7 @@
       if (!found && node?.userData?.proceduralHandRig) found = node.userData.proceduralHandRig;
     });
     if (handRig !== found) {
-      restoreHandPose(); releaseHandOwnership(); handRig = found; handBase.clear();
+      restoreHandPose(); releaseHandOwnership(); handRig = found;
       shoulderAnchors.left = null; shoulderAnchors.right = null; // Old avatar's shoulder coordinates must not cross rig replacements.
     }
     return handRig;
@@ -123,85 +123,80 @@
     }
   }
 
-  function samePose(actual, expected) {
-    return Math.abs(actual.position.x - expected.position.x) < 0.00001
-      && Math.abs(actual.position.y - expected.position.y) < 0.00001
-      && Math.abs(actual.position.z - expected.position.z) < 0.00001
-      && Math.abs(actual.quaternion.x - expected.quaternion.x) < 0.00001
-      && Math.abs(actual.quaternion.y - expected.quaternion.y) < 0.00001
-      && Math.abs(actual.quaternion.z - expected.quaternion.z) < 0.00001
-      && Math.abs(actual.quaternion.w - expected.quaternion.w) < 0.00001
-      && actual.visible === expected.visible;
+  function releaseHand(side) {
+    const record = handVisibility.get(side); // Release only this action's compositor claim and visibility.
+    if (!record) return;
+    window.ActorRigCompositor?.releasePoseOverlay(record.socket, OWNER);
+    if (record.socket.parent === record.parent && record.socket.visible === true) record.socket.visible = record.visible;
+    record.socket.updateMatrixWorld?.(true);
+    handVisibility.delete(side);
   }
 
   function restoreHandPose() {
-    for (const record of handBase.values()) {
-      if (!samePose(record.socket, record.applied)) continue;
-      record.socket.position.copy(record.base.position);
-      record.socket.quaternion.copy(record.base.quaternion);
-      record.socket.visible = record.base.visible;
-      record.socket.updateMatrixWorld?.(true);
-    }
-    handBase.clear();
+    releaseHand('left');
+    releaseHand('right');
   }
 
   function applyStretch() {
     if (!entry || !discoverHandRig()?.group) return false;
     const owner = handRig.getDebug?.()?.poseOwner;
-    if (owner && owner !== OWNER) return false; // An authored paired/grapple pose owns the hands.
+    if (owner && owner !== OWNER) { restoreHandPose(); return false; } // Release the interrupted stretch before a paired action takes over.
+    const compositor = window.ActorRigCompositor; // Shared authority for absolute hand overlays.
+    if (!compositor?.applyPoseOverlay) return false;
     const mesh = playerMesh();
     const height = Math.max(0.2, Number(entry.walker.avatarGroup?.userData?.portraitModelHeight)
       || Number(mesh?.userData?.portraitModelHeight) || 0.9);
     const reachIn = smooth(progress / 0.22);
     const reachOut = 1 - smooth((progress - 0.76) / 0.24);
     const stretch = reachIn * reachOut; // Raise both arms, hold above the head through the yawn, then lower smoothly.
-    if (entry.komaStarted) handRig.setSideIdle?.('left'); // The chewing hand keeps its leaf grip; release only the free left hand from any hidden weapon.
+    if (entry.komaStarted) {
+      releaseHand('right'); // A chewing hand can take over even after the yawn has started.
+      const left = handRig.group.getObjectByName?.('left_hand_socket');
+      const posOwner = left && compositor.absoluteOwner(left, 'position'), rotOwner = left && compositor.absoluteOwner(left, 'quaternion');
+      if ((!posOwner || posOwner === OWNER) && (!rotOwner || rotOwner === OWNER)) handRig.setSideIdle?.('left');
+    }
     let applied = false;
     for (const side of ['left', 'right']) {
       if (entry.komaStarted && side === 'right') continue; // Keep the real Koma-chewing hand on its authored leaf grip; stretch the free arm.
       const socket = handRig.group.getObjectByName?.(side + '_hand_socket');
-      if (!socket?.position || !socket?.quaternion) continue;
-      let record = handBase.get(side);
-      if (!record || record.socket !== socket) {
-        record = { socket,
-          base: { position: socket.position.clone(), quaternion: socket.quaternion.clone(), visible: socket.visible },
-          applied: { position: socket.position.clone(), quaternion: socket.quaternion.clone(), visible: socket.visible } };
-        handBase.set(side, record);
-      } else if (!samePose(socket, record.applied)) {
-        record.base.position.copy(socket.position);
-        record.base.quaternion.copy(socket.quaternion); // The native gait/hand driver supplied a new neutral pose this pass.
-        record.base.visible = socket.visible;
+      if (!socket?.position || !socket?.quaternion) { releaseHand(side); continue; }
+      let record = handVisibility.get(side);
+      if (record && (record.socket !== socket || record.parent !== socket.parent)) {
+        releaseHand(side); record = null; // No old socket claim survives a rig replacement.
       }
-      socket.position.copy(record.base.position);
-      socket.quaternion.copy(record.base.quaternion);
-      const sign = side === 'left' ? -1 : 1;
-      const authoredReach = Number(handRig.armLengthForSide?.(side)); // The species/age-scaled arm length, including very small characters.
-      const reach = Number.isFinite(authoredReach) && authoredReach > 0 ? authoredReach : height * 0.29; // Never substitute an oversized minimum.
-      const shoulder = shoulderAnchors[side]; // Immutable for all draw passes in this frame; uses hand-IK's authored anchor sampled before rendering.
-      const hasAuthoredShoulder = Number.isFinite(shoulder?.x) && Number.isFinite(shoulder?.y) && Number.isFinite(shoulder?.z);
-      if (hasAuthoredShoulder) authoredShoulderSamples++;
-      const shoulderX = hasAuthoredShoulder ? shoulder.x : record.base.position.x; // Legacy rig fallback stays in its own socket frame.
-      const shoulderY = hasAuthoredShoulder ? shoulder.y : record.base.position.y + reach * 0.82;
-      const shoulderZ = hasAuthoredShoulder ? shoulder.z : record.base.position.z;
-      const targetX = record.base.position.x + sign * reach * 0.14 * stretch; // Animated wrist target, always relative to native idle.
-      const targetY = record.base.position.y + reach * (1.70 + 0.04 * Math.sin(progress * Math.PI * 4)) * stretch;
-      const targetZ = record.base.position.z + height * 0.045 * stretch;
-      const dx = targetX - shoulderX, dy = targetY - shoulderY, dz = targetZ - shoulderZ;
-      const distance = Math.hypot(dx, dy, dz);
-      const maxReach = reach * (1 - 0.06 * stretch); // Exact rest reach at onset; a slight elbow bend only during extension.
-      const ratio = stretch > 0.000001 && distance > maxReach ? maxReach / distance : 1; // Clamp about the real shoulder, never an imagined wrist-relative origin.
-      if (ratio < 1) constrainedHandSamples++;
-      greatestWristReachFraction = Math.max(greatestWristReachFraction, distance * ratio / reach); // Mobile-readable bound for this species.
-      socket.position.x = shoulderX + dx * ratio;
-      socket.position.y = shoulderY + dy * ratio;
-      socket.position.z = shoulderZ + dz * ratio;
-      socket.rotateX?.(-0.28 * stretch);
-      socket.rotateZ?.(sign * 0.13 * stretch);
+      const wasVisible = record && socket.visible === true ? record.visible : socket.visible;
+      const posed = compositor.applyPoseOverlay(socket, OWNER, (_node, basePosition) => {
+        const sign = side === 'left' ? -1 : 1;
+        const authoredReach = Number(handRig.armLengthForSide?.(side)); // The species/age-scaled arm length, including very small characters.
+        const reach = Number.isFinite(authoredReach) && authoredReach > 0 ? authoredReach : height * 0.29; // Never substitute an oversized minimum.
+        const shoulder = shoulderAnchors[side]; // Immutable for all draw passes in this frame; uses hand-IK's authored anchor sampled before rendering.
+        const hasAuthoredShoulder = Number.isFinite(shoulder?.x) && Number.isFinite(shoulder?.y) && Number.isFinite(shoulder?.z);
+        if (hasAuthoredShoulder) authoredShoulderSamples++;
+        const shoulderX = hasAuthoredShoulder ? shoulder.x : basePosition.x; // Legacy rig fallback stays in its own socket frame.
+        const shoulderY = hasAuthoredShoulder ? shoulder.y : basePosition.y + reach * 0.82;
+        const shoulderZ = hasAuthoredShoulder ? shoulder.z : basePosition.z;
+        const targetX = basePosition.x + sign * reach * 0.14 * stretch; // Animated wrist target, always relative to native idle.
+        const targetY = basePosition.y + reach * (1.70 + 0.04 * Math.sin(progress * Math.PI * 4)) * stretch;
+        const targetZ = basePosition.z + height * 0.045 * stretch;
+        const dx = targetX - shoulderX, dy = targetY - shoulderY, dz = targetZ - shoulderZ;
+        const distance = Math.hypot(dx, dy, dz);
+        const maxReach = reach * (1 - 0.06 * stretch); // Exact rest reach at onset; a slight elbow bend only during extension.
+        const ratio = stretch > 0.000001 && distance > maxReach ? maxReach / distance : 1; // Clamp about the real shoulder, never an imagined wrist-relative origin.
+        if (ratio < 1) constrainedHandSamples++;
+        greatestWristReachFraction = Math.max(greatestWristReachFraction, distance * ratio / reach); // Mobile-readable bound for this species.
+        socket.position.x = shoulderX + dx * ratio;
+        socket.position.y = shoulderY + dy * ratio;
+        socket.position.z = shoulderZ + dz * ratio;
+        socket.rotateX?.(-0.28 * stretch);
+        socket.rotateZ?.(sign * 0.13 * stretch);
+      }); // Shared compositor refreshes the neutral base and stamps the applied transform.
+      if (!posed) { releaseHand(side); continue; }
+      if (!record) {
+        record = { socket, parent: socket.parent, visible: wasVisible }; // Allocate only when a new socket is claimed.
+        handVisibility.set(side, record);
+      } else record.visible = wasVisible;
       socket.visible = true;
       socket.updateMatrixWorld?.(true);
-      record.applied.position.copy(socket.position);
-      record.applied.quaternion.copy(socket.quaternion);
-      record.applied.visible = socket.visible;
       applied = true;
     }
     if (applied) handApplications++;

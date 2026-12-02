@@ -39,7 +39,9 @@
   const frameCache = new Map(); // kind|frame|genotype -> successful pairs or retryable failed entries for sleeping presentation.
   let failedSleepComposites = 0; // Mobile-visible counter for async closed-eye texture composition failures.
   let lastSleepComposeError = null; // Last sleep-layer failure shown in getDebug() instead of requiring a desktop console.
-  const temporaryTransforms = []; // Render-only scale/position changes restored by the post-game scheduler phase after all gameplay render passes.
+  const temporaryTransforms = []; // Compositor rollback stacks per sleeper, restored after all gameplay render passes.
+  const activeSleepGroups = new WeakSet(); // Prevent double-flattening when secondary renders reuse a prepared sleeper.
+  let sleepTransformConflicts = 0; // Mobile diagnostics for poses owned by another action.
   const groundingScaleCoefficients = new WeakMap(); // group -> parent-local Y correction per unit of group.scale.y; measured once from exact Box3 bounds, then reused.
 
   let boxBefore = null; // Lazily allocated Box3 used to preserve visible ground contact while rescaling.
@@ -400,6 +402,21 @@
     } catch (_) { return NaN; }
   }
 
+  function claimScaleTransform(group, owner, undo) {
+    undo.push(() => group.updateMatrixWorld?.(true)); // Refresh world matrices only after the compositor has restored local transforms.
+    if (window.ActorRigCompositor?.captureRenderTransforms([group], owner, undo, false, ['position', 'scale'])) return true;
+    undo.pop();
+    sleepTransformConflicts++;
+    return false;
+  }
+
+  function rollbackScaleTransform(undo) {
+    for (let i = undo.length - 1; i >= 0; i--) {
+      try { undo[i](); } catch (_) { /* Restore other sleeper properties even on a failed matrix refresh. */ }
+    }
+    undo.length = 0;
+  }
+
   function groundingCorrectionForScale(group, originalScaleY, targetScaleY) {
     const scaleDeltaY = targetScaleY - originalScaleY; // Used by both render-time sleep scaling and camera face projection to reproduce the same ground-preserving shift.
     if (Math.abs(scaleDeltaY) < 1e-8) return 0;
@@ -415,6 +432,8 @@
     parentScale ||= THREE_NS?.Vector3 ? new THREE_NS.Vector3(1, 1, 1) : null;
     if (!boxBefore || !boxAfter) return 0;
 
+    const undo = []; // Bounds measurement temporarily changes the same authored scale and must also be scoped.
+    if (!claimScaleTransform(group, 'animal-sleep-grounding-probe', undo)) return 0;
     groundingCacheMisses++;
     const originalPositionY = Number(group.position?.y) || 0; // Restored before returning because this helper measures without owning visible render state.
     let correctionY = 0; // Returned to whichever caller is projecting or applying the target scale.
@@ -436,9 +455,7 @@
         groundingScaleCoefficients.set(group, correctionY / scaleDeltaY); // Shared by the later pre-render transform and cinematic target projection.
       }
     } finally {
-      group.scale.y = originalScaleY;
-      group.position.y = originalPositionY;
-      group.updateMatrixWorld?.(true);
+      rollbackScaleTransform(undo);
     }
     return correctionY;
   }
@@ -456,21 +473,22 @@
       return new THREE_NS.Vector3(x, y, z);
     }
 
+    if (activeSleepGroups.has(group)) return new THREE_NS.Vector3(x, y, z); // Already drawn in the exact sleep frame; do not flatten it twice.
     group.updateMatrixWorld?.(true);
     const localPoint = group.worldToLocal(new THREE_NS.Vector3(x, y, z)); // Used to replay the face point through the exact temporary group transform applied immediately before rendering.
     const originalScaleY = Number(group.scale.y) || 1; // Restored synchronously after projection; no sleep-only transform leaks into simulation.
     const originalPositionY = Number(group.position.y) || 0; // Restored with scaleY even if matrix projection throws.
     const targetScaleY = originalScaleY * SLEEP_SCALE_Y; // Matches applyExternalSleepers(), which authors named-animal NPCs upright before the common 0.75× sleep flattening.
     const correctionY = groundingCorrectionForScale(group, originalScaleY, targetScaleY); // Predicts the same floor-preserving Y shift that pre-render will apply.
+    const undo = []; // The camera projection cannot leave a modified rig behind.
+    if (!claimScaleTransform(group, 'animal-sleep-face-projection', undo)) return new THREE_NS.Vector3(x, y, z);
     try {
       group.scale.y = targetScaleY;
       group.position.y = originalPositionY + correctionY;
       group.updateMatrixWorld?.(true);
       return group.localToWorld(localPoint);
     } finally {
-      group.scale.y = originalScaleY;
-      group.position.y = originalPositionY;
-      group.updateMatrixWorld?.(true);
+      rollbackScaleTransform(undo);
     }
   }
 
@@ -478,14 +496,18 @@
     const numericRatio = Number(ratio);
     if (!group?.scale || !group?.position || !Number.isFinite(numericRatio) || numericRatio <= 0 || Math.abs(numericRatio - 1) < 1e-5) return false;
 
+    if (activeSleepGroups.has(group)) return false;
     const originalScaleY = Number(group.scale.y) || 1;
     const originalPositionY = Number(group.position.y) || 0;
     const targetScaleY = originalScaleY * numericRatio;
     const correctionY = groundingCorrectionForScale(group, originalScaleY, targetScaleY); // Shared with cinematic face projection so both see the exact same final sleeping geometry.
+    const undo = []; // Stored before mutating so scheduler/external-render failures still roll back.
+    if (!claimScaleTransform(group, 'animal-sleep-scale', undo)) return false;
+    temporaryTransforms.push({ group, undo });
+    activeSleepGroups.add(group);
     group.scale.y = targetScaleY;
     group.position.y = originalPositionY + correctionY;
     group.updateMatrixWorld?.(true);
-    temporaryTransforms.push({ group, scaleY: originalScaleY, positionY: originalPositionY });
     lastContext = contextLabel || group.name || 'sleeping animal';
     return true;
   }
@@ -493,10 +515,8 @@
   function restoreTemporaryTransforms() {
     for (let index = temporaryTransforms.length - 1; index >= 0; index--) {
       const entry = temporaryTransforms[index];
-      if (!entry.group?.scale || !entry.group?.position) continue;
-      entry.group.scale.y = entry.scaleY;
-      entry.group.position.y = entry.positionY;
-      entry.group.updateMatrixWorld?.(true);
+      rollbackScaleTransform(entry.undo);
+      activeSleepGroups.delete(entry.group);
     }
     temporaryTransforms.length = 0;
   }
@@ -722,6 +742,7 @@
       externalRenderDepth,
       lastExternalContext,
       activeTemporaryTransforms: temporaryTransforms.length,
+      sleepTransformConflicts,
       farmDepsReady: !!farmDeps,
       combatDepsReady: !!combatDeps,
     };

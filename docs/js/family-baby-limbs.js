@@ -270,25 +270,34 @@
     }
   }
 
-  function restLimbs(group) {
-    const root = group.getObjectByName(LIMB_ROOT);
-    if (root) for (const pivot of root.children) pivot.rotation.set(0, 0, 0);
-  }
-
-  const active = []; // Reused list of groups posed this frame (restored in after()).
+  // A render scope owns the exact prior rotations rather than resetting every limb to zero.
   function before() {
-    active.length = 0;
-    if (!groups.size) return active;
+    if (!groups.size) return null; // No baby poses means no rollback allocation.
+    const active = []; // Independent per-scope stack: nested editor/diagnostic draws cannot erase the outer rollback.
+    const compositor = window.ActorRigCompositor; // The same draw ledger used by live character limbs.
     const seconds = performance.now() / 1000;
-    for (const group of groups) {
-      if (!group.visible || !group.parent) continue;
-      poseLimbs(group, seconds);
-      active.push(group);
+    try {
+      for (const group of groups) {
+        if (!group.visible || !group.parent) continue;
+        const root = group.getObjectByName(LIMB_ROOT);
+        if (!root?.children?.length) continue;
+        active.push(() => root.updateMatrixWorld?.(true));
+        if (!compositor?.captureRenderTransforms(root.children, 'carried-baby-limbs', active, false, ['quaternion'])) { active.pop(); continue; }
+        poseLimbs(group, seconds);
+      }
+    } catch (error) {
+      after(null, active);
+      throw error;
     }
     if (active.length) debug.frames++;
     return active;
   }
-  function after(_ctx, posed) { for (const group of posed || []) restLimbs(group); }
+  function after(_ctx, undo) {
+    for (let i = (undo?.length || 0) - 1; i >= 0; i--) {
+      try { undo[i](); } catch (_) { /* Remaining limbs still need restoration. */ }
+    }
+    if (undo) undo.length = 0;
+  }
 
   if (window.RenderHooks?.register) window.RenderHooks.register({
     id: 'family-baby-limbs',
@@ -303,6 +312,5 @@
     attach, detach, sourceLimbs, anatomy, balanceWalker,
     isAttached: group => !!group?.getObjectByName?.(LIMB_ROOT),
     debugSnapshot: () => ({ ...debug, groups: groups.size }),
-    _poseForTest: poseLimbs, _restForTest: restLimbs,
   });
 })();

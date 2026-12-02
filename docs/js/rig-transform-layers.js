@@ -8,11 +8,15 @@
   if (global.RigTransformLayers) return;
 
   const records = new WeakMap(); // Per-node records never keep a disposed rig alive.
+  const nativeEulerScratch = new WeakMap(); // Partial native gaze/facing updates read clean Euler angles only when an additive rotation is active.
   const axisDeltaScratch = new WeakMap(); // Reused local axis-angle quaternions avoid per-frame allocations.
   const leased = new Set(); // Only active leased slots are held for interruption recovery.
   const channelStores = new Map(); // Shared named stores used by body-root compositor adapters.
+  const matrixClaims = new WeakMap(); // Manual presentation matrices are distinct from logical navigation TRS.
+  let activeMatrixClaims = 0; // Mobile diagnostic for leaked worker/attachment ownership.
   const renderPoses = new WeakMap(); // Reusable snapshots for draw-only root placement.
   let activeRenderPoses = 0; // Cheap early exit for render-time solvers on ordinary frames.
+  const RENDER_PROPERTIES = Object.freeze(['position', 'quaternion', 'scale']); // Optional precise transform selection for scale-only/rotation-only draw owners.
   const absoluteClaims = new WeakMap(); // Node -> named absolute position/quaternion/scale owner; action sessions hold their own references.
   const overlayClaims = new WeakMap(); // Per-node hand overlay records share the absolute claim registry instead of maintaining private dance baselines.
   const overlayStats = { overlayWrites: 0, overlayBaseRefreshes: 0, overlayBaseReuses: 0, overlayReleases: 0, overlayConflicts: 0, overlayPostWrites: 0, solverPublications: 0, solverConflicts: 0 }; // Inspect render-pass ownership without DevTools.
@@ -170,8 +174,32 @@
     return absoluteClaims.get(node)?.has(property) === true; // Scoped choreography/hand presentation always outranks optional additive effects.
   }
 
+  // A render transaction may outlive a lease expiry or a named layer refresh.
+  // Keep those changes in the canonical ledger until the draw has rolled back.
+  function deferRenderLayer(node, slot) {
+    if (!renderOwnsProperty(node, slot.property)) return false;
+    const pose = renderPoses.get(node);
+    const deferred = pose.deferredSlots ||= new Set(); // Allocated only when a draw actually overlaps a layer update.
+    if (deferred.has(slot)) return true;
+    deferred.add(slot);
+    const saved = slot.quaternion ? pose.quaternion : pose[slot.property][slot.axis]; // Pre-draw value, never the temporary visible pose.
+    if (!slot.owners.size) {
+      slot.base = slot.quaternion ? saved.clone() : saved;
+      slot.applied = slot.quaternion ? saved.clone() : saved;
+    } else {
+      const matchesSaved = slot.quaternion ? rotationMatches(saved, slot.applied) : Math.abs(saved - slot.applied) <= EPSILON;
+      if (!matchesSaved) {
+        noteOutsideWrite(slot); // Same unknown-writer policy as reconcile(), but never mutate the drawing rig.
+        stats.activeLayers -= slot.owners.size;
+        slot.owners.clear();
+        leased.delete(slot);
+      }
+    }
+    return true;
+  }
+
   function commitLayer(node, slot, owner, value, options) {
-    const held = hasAbsolutePoseOwner(node, slot.property); // Refresh a suspended layer without touching a currently authored joint.
+    const held = hasAbsolutePoseOwner(node, slot.property) || deferRenderLayer(node, slot); // Named effects wait beneath both scoped action and draw owners.
     if (!held) reconcile(node, slot);
     const hadOwner = slot.owners.has(owner);
     const isIdentity = slot.quaternion
@@ -250,7 +278,7 @@
   // this explicit handoff; no unknown mutation can change a claimed baseline.
   function setAbsoluteBase(node, property, axis, value) {
     const ownedProperty = property === 'rotation' && node?.quaternion?.isQuaternion ? 'quaternion' : property; // Euler writes and quaternion writes target the same Three.js absolute rotation claim.
-    if (hasAbsolutePoseOwner(node, ownedProperty)) {
+    if (hasAbsolutePoseOwner(node, ownedProperty) || renderOwnsProperty(node, ownedProperty)) {
       overlayStats.solverConflicts++;
       return false; // A competing absolute handoff cannot silently replace a live scripted pose.
     }
@@ -296,7 +324,7 @@
     let changed = false;
     for (const slot of slots.values()) {
       if (!slot.owners.has(owner)) continue;
-      const held = hasAbsolutePoseOwner(node, slot.property); // A disappearing effect must not cancel a scripted pose.
+      const held = hasAbsolutePoseOwner(node, slot.property) || deferRenderLayer(node, slot); // A disappearing effect must not cancel a draw or scripted pose.
       if (!held) reconcile(node, slot);
       if (slot.owners.delete(owner)) {
         stats.activeLayers--;
@@ -314,7 +342,8 @@
     if (!slots) return false;
     let changed = false;
     for (const slot of slots.values()) {
-      const held = hasAbsolutePoseOwner(node, slot.property); // Teardown leaves active absolute solvers untouched.
+      const drawHeld = deferRenderLayer(node, slot); // Preserve this record until draw rollback even when all layers are cleared.
+      const held = hasAbsolutePoseOwner(node, slot.property) || drawHeld;
       if (!held) reconcile(node, slot);
       if (slot.owners.size) {
         stats.clears += slot.owners.size;
@@ -324,8 +353,8 @@
         if (!held) write(node, slot);
         changed = true;
       }
+      if (!drawHeld) slots.delete(slot.key);
     }
-    slots.clear();
     return changed;
   }
 
@@ -333,7 +362,7 @@
     let removed = 0;
     for (const slot of leased) {
       let slotRemoved = 0; // Only recomposes this node if one of its own owners expired.
-      const held = hasAbsolutePoseOwner(slot.node, slot.property); // Lease expiry never resets a captured kiss/dance/impact pose.
+      const held = hasAbsolutePoseOwner(slot.node, slot.property) || deferRenderLayer(slot.node, slot); // Lease expiry never changes the active draw pose.
       if (!held) reconcile(slot.node, slot);
       for (const [owner, layer] of slot.owners) {
         if (layer.expiresAtMs == null || layer.expiresAtMs > timeMs) continue;
@@ -433,6 +462,7 @@
 
     function capture(node, properties = ['position', 'quaternion']) {
       if (released || !valid || !node || !Array.isArray(properties) || !properties.length) return false;
+      if (matrixClaims.has(node) || renderPoseOwner(node) || properties.some(property => renderOwnsProperty(node, property))) { absoluteStats.conflicts++; return false; }
       const seen = new Set(); // Duplicated property names cannot create duplicate claims.
       for (const property of properties) {
         if (seen.has(property)) continue;
@@ -603,12 +633,75 @@
   // without clearing named effects. Only nodes with a registered additive
   // contribution require recomposition: the no-slot path is a cheap WeakMap
   // lookup, not another per-bone hierarchy rebuild in crowded towns.
+  // Native solvers publish complete local targets before mutating a claimed joint.
+  function canWriteSolvedTransform(node, property) {
+    if (!node || (property !== 'quaternion' && property !== 'position' && property !== 'scale')) return false;
+    return !matrixClaims.has(node) && !hasAbsolutePoseOwner(node, property) && !renderOwnsProperty(node, property) && !renderPoseOwner(node);
+  }
+
+  function setSolvedEuler(node, x, y, z, order) {
+    if (!node?.rotation?.set || !node.quaternion || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      stats.invalidInputs++; return false;
+    }
+    if (!canWriteSolvedTransform(node, 'quaternion')) { overlayStats.solverConflicts++; return false; }
+    node.rotation.set(x, y, z, order || node.rotation.order); // Preserve authored Euler representation.
+    return setSolvedBase(node, 'quaternion', node.quaternion);
+  }
+
+  function setSolvedEulerAxes(node, x, y, z, order) {
+    if (!node?.rotation || !canWriteSolvedTransform(node, 'quaternion')) return false;
+    let base = node.rotation; // With no named rotation contribution, the current authored representation is exact.
+    const slot = slotsFor(node, false)?.get('quaternion');
+    if (slot?.owners.size && matches(node, slot) && node.rotation.clone) {
+      let scratch = nativeEulerScratch.get(node);
+      if (!scratch) { scratch = node.rotation.clone(); nativeEulerScratch.set(node, scratch); }
+      if (scratch.setFromQuaternion) base = scratch.setFromQuaternion(slot.base, order || node.rotation.order);
+    }
+    return setSolvedEuler(node, x ?? base.x, y ?? base.y, z ?? base.z, order || base.order);
+  }
+
+  function setSolvedQuaternion(node, solved) {
+    if (!node?.quaternion?.copy || !quaternionValid(solved)) { stats.invalidInputs++; return false; }
+    if (!canWriteSolvedTransform(node, 'quaternion')) { overlayStats.solverConflicts++; return false; }
+    node.quaternion.copy(solved);
+    return setSolvedBase(node, 'quaternion', node.quaternion);
+  }
+
+  // A native author changing only one vector component must not absorb
+  // another axis's additive result into its own baseline.
+  function solvedAxis(node, property, axis) {
+    if (!valid(node, property, axis) || property === 'rotation') return undefined;
+    const slot = slotFor(node, property, axis, false);
+    return slot?.owners.size && matches(node, slot) ? slot.base : node[property][axis];
+  }
+
+  function setSolvedAxis(node, property, axis, value) {
+    if (!valid(node, property, axis) || property === 'rotation' || !Number.isFinite(value)) { stats.invalidInputs++; return false; }
+    if (!canWriteSolvedTransform(node, property)) { overlayStats.solverConflicts++; return false; }
+    const slot = slotFor(node, property, axis, false);
+    if (slot) { slot.base = value; write(node, slot); }
+    else node[property][axis] = value;
+    overlayStats.solverPublications++;
+    return true;
+  }
+
+  function setSolvedVector(node, property, x, y, z) {
+    if ((property !== 'position' && property !== 'scale') || !node?.[property]?.set
+      || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      stats.invalidInputs++; return false;
+    }
+    if (!canWriteSolvedTransform(node, property)) { overlayStats.solverConflicts++; return false; }
+    node[property].set(x, y, z);
+    return setSolvedBase(node, property, node[property]);
+  }
+
   function setSolvedBase(node, property, solved) {
     const isRotation = property === 'quaternion';
     const isVector = property === 'position' || property === 'scale';
     const validValue = isRotation ? quaternionValid(solved)
       : isVector && ['x', 'y', 'z'].every(axis => Number.isFinite(solved?.[axis]));
     if (!node || !validValue) { stats.invalidInputs++; return false; }
+    if (renderOwnsProperty(node, property)) return false; // Draw-only IK cannot publish a persistent simulation baseline.
     const claim = absoluteClaims.get(node)?.get(property);
     if (claim && !claim.overlay) {
       // The solver may already have written directly before invoking this
@@ -623,7 +716,8 @@
       const slot = slots?.get('quaternion');
       if (slot) {
         slot.base.copy(solved);
-        write(node, slot); // Recompose all named quaternion effects over the newly solved IK orientation.
+        if (!slot.owners.size && solved === node.quaternion) slot.applied.copy(solved); // No redundant quaternion-to-Euler round trip.
+        else write(node, slot); // Recompose all named quaternion effects over the newly solved IK orientation.
       }
     } else {
       for (const axis of ['x', 'y', 'z']) {
@@ -643,12 +737,13 @@
     // already-composed yawn/drunk/other additive quaternion.
     const slots = node && slotsFor(node, false);
     if (!slots || absoluteClaims.get(node)?.has(property)) return false;
+    const drawOnly = renderOwnsProperty(node, property); // Recover clean solver input without reconciling a temporary pose into persistent claims.
     if (property === 'quaternion') {
       const slot = slots.get('quaternion');
       if (!slot?.owners.size) return false;
       if (!matches(node, slot)) {
         if (rotationMatches(node.quaternion, slot.base)) return true; // A second pre-solve call sees the already clean baseline, not a takeover.
-        reconcile(node, slot); // A competing absolute writer displaced this pose; do not quietly reclaim it as ours.
+        if (!drawOnly) reconcile(node, slot); // A draw transaction never changes persistent ownership.
         return false;
       }
       node.quaternion.copy(slot.base);
@@ -664,7 +759,7 @@
           changed = true; // Repeated preparation remains idempotent while the layer is still registered.
           continue;
         }
-        reconcile(node, slot); // Unknown IK writes cannot be laundered into the clean solved baseline.
+        if (!drawOnly) reconcile(node, slot); // Unknown IK writes cannot be laundered into the clean solved baseline.
         continue;
       }
       node[property][axis] = slot.base;
@@ -695,6 +790,10 @@
       || typeof owner !== 'string' || !owner || typeof apply !== 'function') {
       stats.invalidInputs++;
       return false;
+    }
+    if (matrixClaims.has(node) || renderOwnsProperty(node, 'position') || renderOwnsProperty(node, 'quaternion') || renderPoseOwner(node)) {
+      overlayStats.overlayConflicts++;
+      return false; // A draw-only transform cannot become a persistent hand baseline.
     }
     let overlays = overlayClaims.get(node);
     let entry = overlays?.get(owner);
@@ -814,36 +913,89 @@
     return true;
   }
 
-  // A draw-only root placement belongs to the render frame's rollback stack.
-  // It never takes a simulation claim or changes a solver/layer baseline.
-  function applyRenderPose(node, owner, position, quaternion, undo) {
-    if (!owner || !node?.isObject3D || node.matrixAutoUpdate === false
-      || hasAbsolutePoseOwner(node, 'position') || hasAbsolutePoseOwner(node, 'quaternion')) return false;
-    let pose = renderPoses.get(node); // Reuse the same snapshot and rollback through repeated carry frames.
-    if (pose?.owner) return false;
-    if (!pose) {
-      pose = { owner: null, position: node.position.clone(), rotation: node.rotation.clone(),
-        quaternion: node.quaternion.clone(), restore() {
-        try {
-          node.position.copy(pose.position);
-          node.rotation.copy(pose.rotation);
-          // Euler recovery near gimbal lock can lose a small part of a quaternion.
-          // Keep authored Euler values when exact, otherwise restore the native quaternion.
-          if (!node.quaternion.equals(pose.quaternion)) node.quaternion.copy(pose.quaternion);
-          node.updateWorldMatrix(true, true);
-        } finally {
-          pose.owner = null;
-          activeRenderPoses--;
-        }
-      } };
-      renderPoses.set(node, pose);
+  function renderOwnsProperty(node, property) {
+    if (!activeRenderPoses || !node) return false; // No additional registry lookup in ordinary animation frames.
+    const pose = renderPoses.get(node);
+    const index = RENDER_PROPERTIES.indexOf(property);
+    return !!pose?.owner && index >= 0 && !!(pose.mask & (1 << index));
+  }
+
+  // Capture only the properties a draw-only anatomical solver modifies.
+  // Independent draw owners cannot overlap. One explicit caller may reuse
+  // its own claim in the SAME undo stack (sequential body/deadzone/aim passes).
+  // Never reuse a nested render's outer claim or expand its property mask.
+  function captureRenderTransforms(nodes, owner, undo, placement = false, properties = null, reuse = false) {
+    if (!owner || !Array.isArray(nodes) || !Array.isArray(undo)) return false;
+    let requestedMask = 7; // Default is position, quaternion and scale when the node has one.
+    if (properties !== null) {
+      if (!Array.isArray(properties) || !properties.length) return false;
+      requestedMask = 0;
+      for (const property of properties) {
+        const index = RENDER_PROPERTIES.indexOf(property);
+        if (index < 0) return false;
+        requestedMask |= 1 << index;
+      }
     }
-    pose.position.copy(node.position);
-    pose.rotation.copy(node.rotation);
-    pose.quaternion.copy(node.quaternion);
-    undo.push(pose.restore);
-    pose.owner = owner;
-    activeRenderPoses++;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (!node || nodes.indexOf(node) !== i || matrixClaims.has(node)) return false;
+      const prior = renderPoses.get(node);
+      if (prior?.owner) {
+        if (reuse && prior.owner === owner && prior.scope === undo && prior.placement === placement
+          && (prior.mask & requestedMask) === requestedMask) continue;
+        return false;
+      }
+      for (let index = 0; index < RENDER_PROPERTIES.length; index++) {
+        if (!(requestedMask & (1 << index))) continue;
+        const property = RENDER_PROPERTIES[index], value = node[property];
+        if (!value && index === 2 && properties === null) continue; // Lightweight position/quaternion fixtures have no scale.
+        if (!value?.clone || !value?.copy || hasAbsolutePoseOwner(node, property)) return false;
+      }
+    }
+    for (const node of nodes) {
+      let pose = renderPoses.get(node); // One reusable snapshot per live node, allocated only on first claim.
+      if (pose?.owner) continue; // Preflight allowed reuse only in this same scope.
+      if (!pose) {
+        pose = { owner: null, placement: false, mask: 0, restore() {
+          if (!pose.owner) return; // Idempotent cleanup if a failed render already unwound.
+          try {
+            if (pose.mask & 1) node.position.copy(pose.position);
+            if (pose.mask & 2) restoreQuaternionKeepingEuler(node, pose.quaternion, pose.rotation);
+            if (pose.mask & 4) node.scale.copy(pose.scale);
+            if (pose.deferredSlots?.size) for (const slot of pose.deferredSlots) write(node, slot); // Recompose only effects that changed during this draw.
+            if (pose.placement) node.updateWorldMatrix?.(true, true);
+          } finally {
+            pose.deferredSlots?.clear();
+            pose.owner = null; pose.scope = null; pose.placement = false; pose.mask = 0;
+            activeRenderPoses--;
+          }
+        } };
+        renderPoses.set(node, pose);
+      }
+      pose.mask = requestedMask & (node.scale ? 7 : 3);
+      for (let index = 0; index < RENDER_PROPERTIES.length; index++) {
+        if (!(pose.mask & (1 << index))) continue;
+        const property = RENDER_PROPERTIES[index]; // Capture just the requested components, leaving unrelated pose properties alone on release.
+        if (!pose[property]) pose[property] = node[property].clone();
+        else pose[property].copy(node[property]);
+      }
+      if (pose.mask & 2) {
+        if (!pose.rotation) pose.rotation = node.rotation?.clone?.();
+        else pose.rotation.copy(node.rotation);
+      }
+      undo.push(pose.restore);
+      pose.owner = owner;
+      pose.scope = undo; // Scope identity distinguishes nested renders from serial phases in the same draw.
+      pose.placement = placement;
+      activeRenderPoses++;
+    }
+    return true;
+  }
+
+  // A draw-only root placement never changes a simulation claim or IK baseline.
+  function applyRenderPose(node, owner, position, quaternion, undo) {
+    if (!node?.isObject3D || node.matrixAutoUpdate === false
+      || !captureRenderTransforms([node], owner, undo, true)) return false;
     node.position.copy(position);
     node.quaternion.copy(quaternion);
     node.updateWorldMatrix(true, true);
@@ -853,14 +1005,62 @@
   function renderPoseOwner(node) {
     if (!activeRenderPoses) return null;
     for (let root = node; root; root = root.parent) {
-      const owner = renderPoses.get(root)?.owner; // A joint inherits its root's presentation placement.
-      if (owner) return owner;
+      const pose = renderPoses.get(root); // Only complete actor placements suppress inherited draw-time solvers.
+      if (pose?.owner && pose.placement) return pose.owner;
     }
     return null;
   }
 
+  // A long-lived matrix presentation (e.g. a vat worker) leaves logical TRS
+  // intact. Unlike a TRS session, it preserves shear and does not restore a
+  // stale navigation position. Release recomposes the latest logical TRS.
+  function createMatrixSession(node, owner) {
+    if (!owner || !node?.matrix?.clone || !node.matrix.copy || !node.matrix.equals
+      || !node.matrixAutoUpdate || matrixClaims.has(node) || absoluteClaims.get(node)?.size
+      || renderPoses.get(node)?.owner || renderPoseOwner(node)) {
+      absoluteStats.conflicts++;
+      return null;
+    }
+    node.updateMatrix?.();
+    const parent = node.parent; // Reparenting invalidates subsequent writes, but cleanup can still restore the ordinary matrix mode.
+    const applied = node.matrix.clone(); // Reused exact last manual matrix, including shear.
+    let released = false;
+    const ownsMatrix = () => !released && matrixClaims.get(node) === session
+      && node.matrixAutoUpdate === false && node.matrix.equals(applied);
+    const session = Object.freeze({
+      owner,
+      apply(matrix) {
+        if (!matrix?.elements && !matrix?.equals) return false;
+        if (!ownsMatrix() || node.parent !== parent) return false;
+        node.matrix.copy(matrix);
+        applied.copy(node.matrix);
+        node.matrixWorldNeedsUpdate = true;
+        return true;
+      },
+      owns() { return ownsMatrix() && node.parent === parent; },
+      release() {
+        if (released) return false;
+        const restore = ownsMatrix();
+        released = true;
+        if (matrixClaims.get(node) === session) {
+          matrixClaims.delete(node);
+          activeMatrixClaims--;
+        }
+        if (!restore) return false; // Do not overwrite a newer independent manual matrix or mode.
+        node.matrixAutoUpdate = true;
+        node.updateMatrix?.();
+        node.matrixWorldNeedsUpdate = true;
+        return true;
+      },
+    });
+    matrixClaims.set(node, session);
+    activeMatrixClaims++;
+    node.matrixAutoUpdate = false;
+    return session;
+  }
+
   function absoluteOwner(node, property) {
-    return absoluteClaims.get(node)?.get(property)?.session?.owner || null;
+    return matrixClaims.get(node)?.owner || absoluteClaims.get(node)?.get(property)?.session?.owner || null;
   }
 
   function channelStore(name) {
@@ -871,11 +1071,11 @@
   }
 
   const compositor = Object.freeze({
-    applyRenderPose, renderPoseOwner,
+    applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty, createMatrixSession,
     setAxis, setPosition, setQuaternion, setAbsoluteBase,
-    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
+    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedEulerAxes, setSolvedQuaternion, solvedAxis, setSolvedAxis, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
     getDebug() {
-      return { ...stats, ...absoluteStats, ...overlayStats, activeAbsoluteClaims, activeRenderPoses,
+      return { ...stats, ...absoluteStats, ...overlayStats, activeAbsoluteClaims, activeRenderPoses, activeMatrixClaims,
         absoluteOwners: Array.from(absoluteOwnerCounts, ([owner, claims]) => ({ owner, claims })), // Only enumerated on explicit mobile diagnostics.
         leasedSlots: leased.size };
     },

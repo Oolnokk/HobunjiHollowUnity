@@ -11,6 +11,21 @@ class Vector3 {
   copy(p) { return this.set(p.x,p.y,p.z); }
   clone() { return new Vector3(this.x,this.y,this.z); }
 }
+// Quaternion/Euler-linked neck fixture so the shared ownership ledger sees actual rotations.
+class RigQuaternion {
+  constructor(x=0,y=0,z=0,w=1){Object.assign(this,{x,y,z,w});}
+  clone(){return new RigQuaternion(this.x,this.y,this.z,this.w);}
+  copy(q){Object.assign(this,{x:q.x,y:q.y,z:q.z,w:q.w});return this;}
+  multiply(q){const a=this.clone();return this.copy(new RigQuaternion(a.w*q.x+a.x*q.w+a.y*q.z-a.z*q.y,a.w*q.y-a.x*q.z+a.y*q.w+a.z*q.x,a.w*q.z+a.x*q.y-a.y*q.x+a.z*q.w,a.w*q.w-a.x*q.x-a.y*q.y-a.z*q.z));}
+}
+function neckBone(x,y,z){
+  const q=new RigQuaternion(), angles={x,y,z}, rotation={order:'XYZ'};
+  function sync(){const {x,y,z}=angles,c1=Math.cos(x/2),c2=Math.cos(y/2),c3=Math.cos(z/2),s1=Math.sin(x/2),s2=Math.sin(y/2),s3=Math.sin(z/2);q.copy(new RigQuaternion(s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3+s1*s2*c3,c1*c2*c3-s1*s2*s3));}
+  for(const k of ['x','y','z'])Object.defineProperty(rotation,k,{get:()=>angles[k],set:v=>{angles[k]=v;sync();},enumerable:true});
+  rotation.set=(x,y,z)=>{Object.assign(angles,{x,y,z});sync();return rotation;};
+  rotation.clone=()=>({...angles,order:rotation.order});rotation.copy=e=>rotation.set(e.x,e.y,e.z);sync();
+  return {rotation,quaternion:q,userData:{}};
+}
 let disposalCount=0;
 class Object3D {
   constructor() {
@@ -58,6 +73,13 @@ const footSamples=[];
 const handSamples={};
 const footOptions=[]; // The Headtaker alone must request extended portrait reach from leg IK.
 let gripProvider=null;
+const gripSockets = {left:{position:new Vector3(),quaternion:new RigQuaternion()},right:{position:new Vector3(),quaternion:new RigQuaternion()}}; // Actual ledger-compatible grip sockets for teardown checks.
+const gripRig = {
+  group:{getObjectByName(name){return gripSockets[name.replace('_hand_socket','')];}},
+  setPoseProvider(_owner,fn){gripProvider=fn;},
+  placeHandWorld(side,position){handSamples[side]=position.clone();gripSockets[side].position.copy(position);},
+  setSideIdle(side){gripSockets[side].position.set(0,0,0);},
+};
 const frontCanvas={
   width:200,height:200,getContext() { return { drawImage(){},clearRect(){} }; },
 };
@@ -81,7 +103,7 @@ const target={
       proceduralHandParent:{updateWorldMatrix(){},localToWorld(point){return point;}},
     }},
     headScaleJoint:{front:{scale:new Vector3(1,1,1),position:new Vector3()}}, // Real neck joint confirms fast-up/slow-back timing.
-    neckJoint:{front:{rotation:{x:.03,y:.4,z:0},userData:{}},back:{rotation:{x:-.05,y:-.2,z:0},userData:{}}}, // Both card bones must stop tracking independently but restore their exact old angles.
+    neckJoint:{front:neckBone(.03,.4,0),back:neckBone(-.05,-.2,0)}, // Both card bones must stop tracking independently but restore their exact old angles.
     backPlane:{isSkinnedMesh:true,updateWorldMatrix(){},localToWorld(point){return point;},worldToLocal(point){return point;}},
   },
 };
@@ -94,10 +116,7 @@ const enemy={
     frontPlane:{rotation:{y:Math.PI/2},getWorldPosition(out){return out.set(enemyGroup.position.x,enemyGroup.position.y+.13,enemyGroup.position.z);}}, // Attacker's portrait midpoint is 0.13 above the group root.
     backPlane:{rotation:{y:-Math.PI/2}},
     legsPivot:{rotation:{y:0}},
-    handRigAvatarRoot:{userData:{proceduralHandRig:{
-      setPoseProvider(_owner,fn){gripProvider=fn;},
-      placeHandWorld(side,position){handSamples[side]=position.clone();},
-    }}},
+    handRigAvatarRoot:{userData:{proceduralHandRig:gripRig}},
   },
 };
 let kills=0;
@@ -118,6 +137,7 @@ const ctx={
 ctx.window=ctx;
 vm.createContext(ctx);
 for (const path of [
+  'docs/js/rig-transform-layers.js',
   'docs/js/combat/combat-attach.js',
   'docs/js/combat/combat-maskbound-headtaker.js',
 ]) vm.runInContext(fs.readFileSync(path,'utf8'),ctx,{filename:path});
@@ -174,7 +194,7 @@ const contains=name=>scene.children.some(object=>object.name===name);
   assert(right.y < -.25 && left.y < .3, 'neither foot can be confused with the head-bound hands');
   assert(footOptions.at(-1)?.allowExtendedReach===true,'foot IK can extend to the true portrait surface rather than clamp to walking reach');
   assert.equal(typeof gripProvider,'function','grip owns the existing hand runtime');
-  gripProvider({placeHandWorld(side,position){handSamples[side]=position.clone();}});
+  gripProvider(gripRig);
   assert(handSamples.left && handSamples.right,'both bound-specific hand contacts emitted');
   assert(Math.abs(handSamples.left.x-(35/200-.5)*Math.SQRT1_2)<.001,'left hand grips left head bound');
   assert(Math.abs(handSamples.right.x-(150/200-.5)*Math.SQRT1_2)<.001,'right hand grips right head bound');
@@ -183,6 +203,7 @@ const contains=name=>scene.children.some(object=>object.name===name);
   assert.equal(target._maskboundHeadtakerNeckControlled!==undefined,true,'host neck is locked without replacing movement state');
   assert.equal(target.avatarRef.neckJoint.front.rotation.y,0,'front neck yaw is locked while the victim body still moves');
   assert.equal(target.avatarRef.neckJoint.back.rotation.y,0,'back neck yaw is independently locked');
+  assert.equal(ctx.ActorRigCompositor.getDebug().activeAbsoluteClaims,8,'both hand sockets, both necks and the stretch scale/position use scoped compositor ownership');
   target.avatarRef.neckJoint.front.rotation.y = 1.2; // Simulate a late game camera-look writer before skinning.
   target.avatarRef.frontPlane.onBeforeRender(); // Render-boundary lock must win without pausing the host.
   assert.equal(target.avatarRef.neckJoint.front.rotation.y,0,'rendering restores scripted neck after late gaze updates');
@@ -226,5 +247,8 @@ const contains=name=>scene.children.some(object=>object.name===name);
   assert(Math.abs(target.avatarRef.neckJoint.front.rotation.y-.4)<.0001,'front neck returns to its previous gaze on release');
   assert(Math.abs(target.avatarRef.neckJoint.back.rotation.y+.2)<.0001,'rear neck returns to its previous gaze on release');
   assert.equal(target.avatarRef.frontPlane.onBeforeRender,beforeNeckDraw,'skinned rendering hook is restored');
+  assert.equal(ctx.ActorRigCompositor.getDebug().activeAbsoluteClaims,0,'completed grapple releases all victim and attacker grip claims');
+  for(const socket of Object.values(gripSockets)) assert.equal(socket.position.y,0,'released grip restores its original neutral socket');
+  assert.equal(gripProvider,null,'original procedural provider released');
   console.log('PASS Headtaker 85%-height, 15-degree lean, mobile victim, neck lock and three-second pitched final pull, throw and cleanup');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -162,6 +162,7 @@ const context = {
 context.window.document = documentStub;
 context.globalThis = context.window;
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'rig-transform-layers.js'), 'utf8'), context);
 vm.runInContext(source, context, { filename: modulePath });
 
 (async () => {
@@ -333,6 +334,7 @@ vm.runInContext(source, context, { filename: modulePath });
     pendingBanditEntity.facing = i * Math.PI / 4;
     banditBodyRoot.rotation.y = 0.37;
     renderObserver = () => {
+      assert.equal(context.window.ActorRigCompositor.getDebug().activeRenderPoses, 1, 'hostile body pivot is owned for the draw');
       const q = visualRoot.quaternion; // Transform tilted local up through the avatar's independent world yaw.
       const x = -2*q.w*q.z, z = 2*q.w*q.x, yaw = banditBodyRoot.rotation.y;
       const worldX = Math.cos(yaw)*x + Math.sin(yaw)*z;
@@ -341,6 +343,7 @@ vm.runInContext(source, context, { filename: modulePath });
       assert(Math.abs(worldZ - Math.sin(pendingBanditEntity.facing)*0.5) < 1e-12);
     };
     leanRenderer.render();
+    assert.equal(context.window.ActorRigCompositor.getDebug().activeRenderPoses, 0);
   }
   renderObserver = null;
   mockedRunLean = 0;

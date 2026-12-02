@@ -155,10 +155,12 @@
     walker.resetRouteState?.();
     walker._npcCliffClimb = null; walker._cliffNpcY = null; walker._npcCliffGoal = null; // Old airborne paths cannot move a relocated actor.
     if (walker._bedLieActive) {
-      window.BedLiePose?.releaseNpc?.(walker);
-      walker._npcCharacterRigRoot?.position?.set?.(0, 0, 0);
-      walker._npcCharacterRigRoot?.quaternion?.identity?.();
-      walker._bedLieActive = false;
+      if (window.BedLiePose?.releaseNpc) window.BedLiePose.releaseNpc(walker);
+      else {
+        walker._npcCharacterRigRoot?.position?.set?.(0, 0, 0);
+        walker._npcCharacterRigRoot?.quaternion?.identity?.();
+        walker._bedLieActive = false;
+      }
     }
     walker._bedLieSurface = null;
     window.FurnitureTableSystem?.setSeatTarget?.(walker.rec?.id, target);

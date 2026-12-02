@@ -438,6 +438,7 @@ assert.equal(socialReplies.at(-1).line, "I'll work at the squeezing vat!", 'chil
 assert.equal(vatCommand(tooth, 'vat'), undefined, 'spouse remains ineligible while a child vat is occupied');
 // The real processor delegates to FarmAnimals; verify the actual child pose,
 // logical pathing coordinates, and the shared cleanup route without a browser.
+run('docs/js/rig-transform-layers.js');
 run('docs/js/creature-texture-cache.js');
 run('docs/js/farm-animals.js');
 run('docs/js/character-action-locks.js');
@@ -445,6 +446,7 @@ W.FarmAnimals.init({ animalObjects: new Set(), loadWorldLivestock: () => [] });
 class VatMatrix {
   constructor(x = 0, y = 0, z = 0, sy = 1) { Object.assign(this, { x, y, z, sy }); }
   clone() { return new VatMatrix(this.x, this.y, this.z, this.sy); }
+  equals(m) { return this.x === m.x && this.y === m.y && this.z === m.z && this.sy === m.sy; }
   copy(m) { Object.assign(this, m); return this; }
   invert() { this.x = -this.x; this.y = -this.y; this.z = -this.z; return this; }
   multiply(m) { this.x += m.x; this.y += m.y; this.z += m.z; this.sy *= m.sy; return this; }
@@ -480,6 +482,7 @@ liveChild.root = {
 const vatAnchor = new VatMatrix(10.5, 1.2, 9.5, 0.2);
 assert.equal(W.FarmAnimals.setVatWorkerPose('child_vat', vatAnchor)?.id, child.id);
 assert.equal(liveChild.root.matrixAutoUpdate, false, 'child render matrix follows the stomp point');
+assert.equal(W.ActorRigCompositor.getDebug().activeMatrixClaims, 1);
 const childParticipant = 'npc:' + child.id; // Shared movement channel is released at the end of the animation.
 assert.equal(W.CharacterActionLocks.isLocked(childParticipant, 'movement'), true);
 assert.equal(W.CharacterActionLocks.isLocked(childParticipant, 'actions'), false, 'the Stop Vat Work command remains available');
@@ -500,6 +503,7 @@ assert.ok(W.FarmAnimals.setVatWorkerPose('child_vat', vatAnchor));
 W.FarmAnimals.clearVatWorkerPose('child_vat');
 assert.equal(liveChild.root.matrixAutoUpdate, true);
 assert.equal(liveChild.root.matrix.y, 0);
+assert.equal(W.ActorRigCompositor.getDebug().activeMatrixClaims, 0, 'vat release drops matrix ownership');
 assert.equal(liveChild.groundShadow.visible, true);
 assert.equal(W.CharacterActionLocks.isLocked(childParticipant, 'movement'), false);
 liveChild.root.position.x += 2;

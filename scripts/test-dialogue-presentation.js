@@ -67,7 +67,7 @@ assert.match(
 
 assert.match(
   game,
-  /function _aimNeckAtWorldPoint\([\s\S]{0,1800}neckJoint\.rotation\.set\(pitchDeg \* Math\.PI \/ 180, [^\n]*yawDeg \* Math\.PI \/ 180[^\n]*, 0\);/,
+  /function _aimNeckAtWorldPoint\([\s\S]{0,2400}compositor\.setSolvedEuler\(neckJoint, pitchDeg \* Math\.PI \/ 180, localYaw, 0\)/,
   'dialogue eye contact must author both neck pitch and yaw',
 );
 assert.match(

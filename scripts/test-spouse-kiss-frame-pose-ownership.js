@@ -55,6 +55,7 @@ class Quat {
   clone() { return new Quat(this.x, this.y, this.z, this.w); }
   copy(v) { Object.assign(this, { x: v.x, y: v.y, z: v.z, w: v.w }); return this; }
   identity() { return this.copy(new Quat()); }
+  multiply(q) { const a=this.clone(); return this.copy(new Quat(a.w*q.x+a.x*q.w+a.y*q.z-a.z*q.y,a.w*q.y-a.x*q.z+a.y*q.w+a.z*q.x,a.w*q.z+a.x*q.y-a.y*q.x+a.z*q.w,a.w*q.w-a.x*q.x-a.y*q.y-a.z*q.z)); }
   yaw(angle) { this.x = 0; this.z = 0; this.y = Math.sin(angle / 2); this.w = Math.cos(angle / 2); return this; }
 } // Unit quaternion values exercise the production session's rotationMatches equivalence.
 
@@ -66,12 +67,13 @@ Object.defineProperty(player, 'rotation', { value: {
 } }); // Real Three Euler updates Object3D.quaternion automatically on direct yaw writes.
 
 const npc = { position: new Vec(2.4, .1, 3.3), quaternion: new Quat(), parent: {} }; // NPC must retain its kiss leap/bow root height.
-const npcLean = { position: new Vec(), quaternion: new Quat().yaw(.14), parent: npc }; // A pre-kiss running lean must be preserved for scoped restoration, then cleaned once the lock releases.
+const npcLean = { position: new Vec(), quaternion: new Quat(), parent: npc }; // A pre-kiss running lean must be preserved for scoped restoration, then cleaned once the lock releases.
 const lockWindow = { }; // Shared global namespace required by production modules.
 const performance = { now: () => 1000 }; // Deterministic time avoids accidental test lease expiry.
 vm.runInNewContext(rigSrc, { window: lockWindow, performance, console }, { filename: 'rig-transform-layers.js' });
 const compositor = lockWindow.ActorRigCompositor;
 assert(compositor && typeof compositor.createAbsoluteSession === 'function');
+assert(compositor.setQuaternion(npcLean, 'npc-run-lean', new Quat().yaw(.14))); // Actual named pre-kiss contribution, not an unregistered writer.
 let locked = true; // Simulated CharacterActionLocks acquisition for the real paired kiss.
 let movementOnlyLock = false; // An unrelated post-kiss movement hold exercises deferred sprint-lean cleanup.
 lockWindow.CharacterActionLocks = {

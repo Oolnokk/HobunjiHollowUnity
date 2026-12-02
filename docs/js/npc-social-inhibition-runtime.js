@@ -597,10 +597,7 @@
     return {
       hip, thigh, calf, foot, target,
       bendX: THREE.MathUtils.radToDeg(bendE.x), bendZ: THREE.MathUtils.radToDeg(bendE.z),
-      snapshot: {
-        thighQ: thigh.quaternion.clone(), calfPos: calf.position.clone(), calfQ: calf.quaternion.clone(),
-        footPos: foot.position.clone(), footQ: foot.quaternion.clone(),
-      },
+      footQ: foot.quaternion.clone(), // Preserve the authored ankle angle during the solve, not a private undo ledger.
     };
   }
 
@@ -609,6 +606,10 @@
     if (!root || !global.LegBones?.solveTwoBoneLeg || !THREE) return;
     const chains = { left: captureLegChain(root, 'left'), right: captureLegChain(root, 'right') };
     if (!chains.left || !chains.right) return;
+    const compositor = global.ActorRigCompositor; // All six modified leg joints share one atomic render claim.
+    const nodes = [chains.left.thigh, chains.left.calf, chains.left.foot, chains.right.thigh, chains.right.calf, chains.right.foot];
+    snapshots.push(() => root.updateMatrixWorld?.(true));
+    if (!compositor?.captureRenderTransforms(nodes, 'npc-social-dance-legs', snapshots)) { snapshots.pop(); return; }
     const styleDef = STYLE[presentation.style] || STYLE['loose-sway'];
     const swingSide = Math.floor(beat) % 2 === 0 ? 'left' : 'right';
     const swingT = ((beat % 1) + 1) % 1;
@@ -636,19 +637,9 @@
       chain.calf.position.set(0, -solved.thighLength, 0);
       chain.calf.quaternion.copy(solved.calfLocalQuaternion);
       chain.foot.position.set(0, -solved.calfLength, 0);
-      chain.foot.quaternion.copy(chain.snapshot.footQ);
+      chain.foot.quaternion.copy(chain.footQ);
     }
     root.updateMatrixWorld?.(true);
-    snapshots.push(() => {
-      for (const chain of Object.values(chains)) {
-        chain.thigh.quaternion.copy(chain.snapshot.thighQ);
-        chain.calf.position.copy(chain.snapshot.calfPos);
-        chain.calf.quaternion.copy(chain.snapshot.calfQ);
-        chain.foot.position.copy(chain.snapshot.footPos);
-        chain.foot.quaternion.copy(chain.snapshot.footQ);
-      }
-      root.updateMatrixWorld?.(true);
-    });
   }
 
   function applyHandDance(walker, presentation, beat, motion, dimensions, snapshots) {
@@ -658,14 +649,14 @@
       else if (node?.name === 'right_hand_socket') right = node;
     });
     if (!left || !right) return;
-    const bases = {
-      left: { socket: left, pos: left.position.clone(), quat: left.quaternion.clone() },
-      right: { socket: right, pos: right.position.clone(), quat: right.quaternion.clone() },
-    };
+    const compositor = global.ActorRigCompositor; // Legacy fallback shares the same scoped ownership.
+    snapshots.push(() => walker.root?.updateMatrixWorld?.(true));
+    if (!compositor?.captureRenderTransforms([left, right], 'npc-social-dance-hands', snapshots)) { snapshots.pop(); return; }
+    const sockets = { left, right }; // Existing hand sockets; compositor retains their baseline.
     const beatT = ((beat % 1) + 1) % 1;
     for (const side of ['left', 'right']) {
-      const base = bases[side], socket = base.socket;
-      const sign = Math.sign(base.pos.x) || (side === 'left' ? -1 : 1);
+      const socket = sockets[side];
+      const sign = Math.sign(socket.position.x) || (side === 'left' ? -1 : 1);
       if (presentation.armStyle === 'tpose-jiggle') {
         socket.position.x += sign * dimensions.width * 0.32;
         socket.position.y += dimensions.height * (0.08 + 0.035 * Math.sin(motion.phase + (side === 'right' ? Math.PI : 0)));
@@ -683,14 +674,6 @@
       socket.updateMatrix?.();
       socket.updateMatrixWorld?.(true);
     }
-    snapshots.push(() => {
-      for (const base of Object.values(bases)) {
-        base.socket.position.copy(base.pos);
-        base.socket.quaternion.copy(base.quat);
-        base.socket.updateMatrix?.();
-        base.socket.updateMatrixWorld?.(true);
-      }
-    });
   }
 
   function applyDancePresentation(walker, target, stimulus, timeMs, snapshots) {
@@ -705,18 +688,16 @@
     const dimensions = walkerDimensions(walker);
     const body = walker.alcoholPoseGroup || walker.root;
     if (body) {
-      const basePos = body.position.clone(), baseQuat = body.quaternion.clone();
+      const compositor = global.ActorRigCompositor; // Body sway and foot posing use the same render-only transaction ledger.
+      snapshots.push(() => body.updateMatrixWorld?.(true));
+      if (!compositor?.captureRenderTransforms([body], 'npc-social-dance-body', snapshots)) { snapshots.pop(); return; }
       const sizeScale = dimensions.width / 0.9;
       body.position.x += motion.tangentShift * sizeScale;
       body.position.y += motion.bounce * sizeScale;
       body.rotateY(motion.twirlRotation);
       body.rotateZ(motion.bodySway);
       body.updateMatrixWorld?.(true);
-      snapshots.push(() => {
-        body.position.copy(basePos);
-        body.quaternion.copy(baseQuat);
-        body.updateMatrixWorld?.(true);
-      });
+
     }
     if (walker.stationToolMesh) {
       const visible = walker.stationToolMesh.visible;
@@ -753,7 +734,12 @@
         if (target.socialDance) { target.socialDance.sourceX = stimulus.x; target.socialDance.sourceZ = stimulus.z; }
       }
       applyFacing(walker, target, stimulus);
-      applyDancePresentation(walker, target, stimulus, t, snapshots);
+      const checkpoint = snapshots.length; // Roll back partial dance claims if a solver throws before the render hook returns.
+      try { applyDancePresentation(walker, target, stimulus, t, snapshots); }
+      catch (error) {
+        revertNpcPresentation(snapshots.splice(checkpoint));
+        global.console?.warn?.('NPC dance pose rejected', error);
+      }
     }
     return snapshots;
   }

@@ -7,6 +7,7 @@ const path = require('node:path'); // Resolves source paths relative to this tes
 const root = path.resolve(__dirname, '..'); // Repository root for the source and integration checks.
 const source = fs.readFileSync(path.join(root, 'docs/js/npc-movement-head-target.js'), 'utf8'); // The production movement gaze implementation.
 const window = { PerpRotation: { clearHeadtrackHint() { window.clears = (window.clears || 0) + 1; } } }; // Minimal browser stand-in, including headtrack cleanup.
+vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/rig-transform-layers.js'), 'utf8'), { window });
 vm.runInNewContext(source, { window });
 const gaze = window.NpcMovementHeadTarget; // API shared by game.js and render-time hostile lean.
 const near = (a, b) => Math.abs(a - b) < 1e-6; // Avoids treating harmless trigonometric rounding as a regression.
@@ -112,6 +113,7 @@ for (const heading of [0, Math.PI / 6, Math.PI / 3, Math.PI / 2, Math.PI, -Math.
       frontPlane: { rotation: { y: Math.PI / 2 } }, backPlane: { rotation: { y: -Math.PI / 2 } } };
     const undo = []; // Actual 3D renderer restores neck transforms between independent passes.
     assert.equal(gaze.applyHostileRunPitch(avatar, lean, heading, undo), true);
+    assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 2, 'both actual neck bones have scoped compositor ownership');
     const bodyLean = leanQuaternion(lean, heading);
     for (const [bone, yaw] of [[frontBone, Math.PI / 2], [backBone, -Math.PI / 2]]) {
       const restPlane = yawQuaternion(yaw);
@@ -119,6 +121,7 @@ for (const heading of [0, Math.PI / 6, Math.PI / 3, Math.PI / 2, Math.PI, -Math.
       assert(sameRotation(renderedHead, restPlane), 'head stays exactly level for all run headings and both cameras');
     }
     for (let i = undo.length - 1; i >= 0; i--) undo[i]();
+    assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 0);
     assert(sameRotation(frontBone.quaternion, new MockQuaternion()), 'front render cleanup is exact');
     assert(sameRotation(backBone.quaternion, new MockQuaternion()), 'rear render cleanup is exact');
   }

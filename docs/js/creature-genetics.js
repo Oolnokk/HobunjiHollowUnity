@@ -428,11 +428,12 @@
     const visibleHeightScale = Number(sizeScale?.y); // Used on group Y and optionally multiplied by an attack squash.
     const depthScale = Number(sizeScale?.z); // Optional group X (the plane's depth axis); humanoid hostiles use it to match the player's z-tracks-x body scale. Animals omit it and stay at 1.
     const resolvedHeightMultiplier = Number(heightMultiplier); // Used to preserve temporary pounce/burrow squash independently from genotype size.
-    group.scale.set(
-      Number.isFinite(depthScale) && depthScale > 0 ? depthScale : 1,
-      (Number.isFinite(visibleHeightScale) && visibleHeightScale > 0 ? visibleHeightScale : 1) * (Number.isFinite(resolvedHeightMultiplier) ? Math.max(0, resolvedHeightMultiplier) : 1),
-      Number.isFinite(visibleWidthScale) && visibleWidthScale > 0 ? visibleWidthScale : 1,
-    );
+    const x = Number.isFinite(depthScale) && depthScale > 0 ? depthScale : 1; // Depth axis of the rotated billboard.
+    const y = (Number.isFinite(visibleHeightScale) && visibleHeightScale > 0 ? visibleHeightScale : 1) * (Number.isFinite(resolvedHeightMultiplier) ? Math.max(0, resolvedHeightMultiplier) : 1);
+    const z = Number.isFinite(visibleWidthScale) && visibleWidthScale > 0 ? visibleWidthScale : 1;
+    const compositor = window.ActorRigCompositor; // Growth, breathing and squash publish a fresh native baseline.
+    if (compositor) return compositor.setSolvedVector(group, 'scale', x, y, z);
+    group.scale.set(x, y, z);
     return true;
   }
   // Subtle idle breathing — a small extra Y-scale multiplier layered on

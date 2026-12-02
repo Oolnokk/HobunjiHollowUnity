@@ -269,3 +269,57 @@ conflicts. The full rig dump includes the count of active draw placements.
 `scripts/test-tzatzul-captive-pose-ownership.js` covers repeated yaw-only
 solver updates during capture, base pose retention on release, competing
 absolute owners, rig promotion, depth replay, and rollback after a failed draw.
+
+## Draw-only anatomical transactions (December 1, 2026)
+
+Player yawn now uses the same named socket overlay as NPC dance; forearm corrections are stamped by the existing alignment solver. Cliff crawling uses compositor-owned local draw transactions for its root, hand sockets and foot IK chain. A temporary contact solve cannot publish its render-only pose as the next gameplay baseline. Non-transform gait and visibility state remains with its existing owners. This is a targeted migration, not yet a complete repository-wide writer census.
+
+### Additional migration (December 1)
+
+Bandage arm roll now uses named compositor hand overlays; NPC social dance body, legs and fallback hands use scoped render claims. Persistent overlay/session acquisitions reject active draw claims. Remaining investigation: player social dance legacy/sentinel writers, animal presentation and specialist combat/facing writers; do not treat this as an exhaustive census.
+
+## December 2: continued render ownership migration
+
+- Player social dancing: the live walk-and-dance runtime owns the limb phase once per draw. The legacy wheel renderer no longer duplicates the gameplay pose; its standalone fallback uses the shared transaction. Walking no longer snapshots IK or hand transforms for inactive dancing. Rollback restores exact live gait/grip transforms on repeated and nested draws, cancellation and solver failure.
+- Animal sleep: actual sleep scale/grounding, the temporary bounds measurement and named-animal face projection claim only position/scale through the shared draw ledger. Existing cached grounding and scheduler/external render lifetimes remain. Head/eye texture state still uses the existing authored head/appearance controllers.
+- Carried infant proxies: four limb rotations are draw claims; nested rendering cannot erase the outer rollback or reset a newer rotation to zero.
+- Hostile drunk/run sway: the body pivot and front/back neck counter-pitch use selective quaternion draw claims. Native facing/AI remains unchanged.
+- Shared draw claims now defer named layer changes and lease expiry, restoring the clean canonical effect stack after the visible pose releases. They reject overlapping absolute pose acquisition. Mobile diagnostics retain active draw/absolute counts.
+
+Remaining candidates: species-specific animal head, flight/wing, mount and shoulder-spline providers; specialist combat casts and headtaker handoffs; absolute NPC/player gaze and movement-facing writers. Some already use native IK or action-specific state, so audit their actual final bone/transform publications before changing them. This PR remains a staged migration, not a claim of complete coverage. Full browser/CI and a repository-wide transform-writer census are still required.
+
+## December 2: merge reconciliation and native solver pass
+
+Merged current main (centralized gameplay input PR #2401) into the draft branch; all eight overlapping loader/implementation files retain both changes. The social wheel retains the new physical input routing, while its gameplay limb writer remains disabled in favor of the shared compositor dance sentinel.
+
+- Native solver publication now has guarded complete Euler and vector targets, checking ownership before the actual write. Active scoped poses cannot be overwritten, and live named offsets are recomposed once over a newly solved baseline. No per-joint scratch allocation is necessary for a clean native target.
+- All six animal painted head/yaw/combined bones use those guarded targets; a rejected mirrored channel preserves the last applied pitch/yaw and matching material diagnostics. The common bird rig (Tzatzul, Skeeri, Pingdort and hatchlings) publishes camera corrections, two wing hinge angles, foot-pivot translation and live dive/hop root pose. Grounded wings retain the authored glide angle while hidden.
+- Humanoid spine hunch, sway, kyphosis and neck reach use the same vector publication on all six deforming segments per skin, preflighting ownership before changing the curve or any segment. Existing authored curve and anatomical anchors are preserved.
+- Maskbound Headtaker victim head-scale/placement and front/back neck bones now have scoped absolute sessions. Existing neck-only action lock still reasserts the authorized late gaze correction; victim locomotion and shared Combat.attach position remain independent. A competing claim rejects attachment and releases partial acquisitions. Attacker body lean/facing and its hand-provider/foot-IK handoff still need their own audit.
+
+Additional focused checks cover full animal head lifecycle with active competing claims, mirrored flight and release, spine curve and independent offsets, and the complete Headtaker grapple-and-throw with zero active victim claims after teardown. The earlier full CI regression reported 1534/1536 tests passing: both failures referred to the removed private player dance baseline or obsolete sentinel signature. Updated those fixtures to exercise actual compositor draws and preserve the reach/render-order checks. Current CI must still be checked against this revision.
+
+Remaining investigation includes attacker-side specialist combat pose/hand-provider handoff, mounted riders and shoulder attachments, absolute gaze and facing (including locomotion's root yaw), character-scale and growth writers, toddler tumble, vat-worker manual matrix placement, and species-specific pose/geometry changes. Do not claim repository-wide exhaustive coverage yet; world physics and construction-time bind transforms are distinct from in-game pose composition.
+
+## December 2: mounts, shoulder pets and scheduled NPC pose pass
+
+- Mount vault tilt is a named quaternion contribution rather than a private restore cache. The original world-axis tilt is converted into the equivalent local quaternion delta. Saddle pins and exact vault/bridge carrier positions publish through guarded native vector targets; logical terrain footing and movement trajectory are unchanged. Existing native root heading remains the gameplay renderer's responsibility.
+- Shoulder-pet simulation placement publishes its local quaternion, solved grip position and canonical front/back card rotations through the compositor. Final shoulder repinning claims only position or position/quaternion as needed; existing composed orientation and scale survive rollback. Guarded quaternion publication was added to the shared ledger. The existing player body-channel transaction remains the outer render authority; no new render hook or frame loop was introduced.
+- Scheduled humanoid bed poses own named body rotation and translation. Wake, relocation, avatar replacement and despawn release only that contribution and its existing mattress material lease. The old redundant direct neutral-body resets were removed from game.js and relocated NPC/family follow paths (legacy isolated fixtures retain a fallback).
+- Ordinary NPC gait's portrait-only run lean and alcohol blackout use named layers, not unconditional root resets. Unchanged blackouts do not rewrite rig transforms. Paired-action locks still defer run-lean cleanup until safe handback; the actual named pre-kiss lean is covered by the updated paired regression.
+- Toddler wobble and tumbling interpolate only their own roll on the floor-relative body/feet rig rather than the navigation root. Cleanup handles carry, pose locks, rig replacement, off-area/deletion and scheduler disable. The existing 250ms family lifecycle retires old claims, and there is no new per-frame subscriber.
+
+Focused executable fixtures passed for shoulder grip/re-pin under reflected nonuniform parents, repeated vault tilt and saddle claim rejection, bed lie/wake and shared mattress lease cleanup, NPC lean/blackout, toddler tumble and paired pose handoff, and shared rig ownership. The full CI run at ca9abd0a passed 1535/1536 tests; the sole stale direct-quaternion shoulder-billboard source check was updated to require guarded compositor calls and passed focused execution. Full current CI and live browser visual/performance validation are not confirmed.
+
+Remaining targeted investigation: vat-worker manual matrix overrides (need a compositor-owned matrix lifecycle preserving logical schedule position), character scale/head compensation and growth pivots, native NPC/player gaze/facing and shoulder-card camera matrix correction, specialist attacker hand-provider/body/foot transitions, and other species-specific visual writers. This remains a staged migration rather than an exhaustive certificate. Physical coordinates, rest/bind setup, static furniture/art and transient independent effect meshes are not animation ownership claims by themselves.
+
+## December 2: matrix, growth, gaze and combat handoff pass
+
+- Child and livestock vat work now use the same guarded matrix session. Manual matrices retain shear and authored scale, while logical navigation coordinates remain independent. Release restores the current TRS only if the session still owns the matrix. Replacement/despawn and cancel clean up the original rig.
+- Native character scaling/head offsets and shared creature billboard scaling (including genotype growth, breathing and attack squash) publish guarded baselines. A competing scale claim is not overwritten. Named offsets are not baked into permanent anatomy.
+- Player body, neck and shoulder-pet render phases share same-owner, same-scope draw claims; nested scopes cannot borrow them. Native player and NPC gaze, cutscene gaze, station/movement resets and ambient greetings use guarded solver publications. Greeting release respects other head/pose owners.
+- Headtaker grip contacts use per-socket overlays and release the original hand/foot rig instead of resetting a replacement. Lich cast hands publish the existing calibrated native IK pose, and lich kneeling does not overwrite an existing external foot target. These changes retain the current contact math and normal IK routines.
+
+Previous batch completed all CI checks. During this pass, the last completed full regression was 1536/1538 (four slow tests excluded): the two failures checked obsolete neck-clamp and greeting guard source signatures; updated those checks to require the new ownership-aware calls. Latest commit still needs full CI confirmation and actual visual/performance verification.
+
+Remaining census: native whole-body facing assignments in gameplay and the Headtaker attacker root/card/leg facing restoration; species-specific standalone deformation/geometry writers, other uncommon weapon/attachment transitions, and exact native Euler conventions under combined effects. The shared IK path already publishes many of these joints, so do not mechanically replace construction, physics, or VFX transforms. The draft is not a proof of exhaustive ownership coverage.
