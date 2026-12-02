@@ -99,7 +99,7 @@ assert.match(gameSource, /const mesaGroundOwned = outTiles\.get\(key\)\?\.skipFl
   'live workspace fold must retain plateau ground ownership when a child paints plants or paving');
 assert.match(gameSource, /zGrid\[r\]\[c\]\.mesaGroundOwned = !!mesaGroundOwned/,
   'runtime zone tiles must receive ground ownership rather than discarding it during grid construction');
-assert.match(gameSource, /if \(!tile\.mesaGroundOwned\) _addToBucket\(TileType\.GRASS, window\.TerrainGeometry\.makeFloorGeo\(c, r\)/,
+assert.match(gameSource, /if \(!tile\.mesaGroundOwned\) _addToBucket\(TileType\.GRASS, window\.TerrainGeometry\.makeFloorGeo\(c, r, tile\.localeElevation\)/,
   'an authored shrub on a mesa must retain its plant without drawing a duplicate grass floor');
 assert.match(gameSource, /if \(tile\.mesaGroundOwned && \[TileType\.GRASS, TileType\.WEEDS, TileType\.PATH\]\.includes\(tile\.type\)\) continue/,
   'the floor builder must omit grass, weeds and bare path aprons already supplied by a mesa');
