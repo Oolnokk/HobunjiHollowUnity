@@ -162,6 +162,7 @@
 
   function finishSelection(commit = true, reason = 'release') {
     if (!state.activeAction) return false;
+    const selectionOwner = `selection:${state.kind}`; // Restore gameplay only if this selector still owns the controller.
     if (state.kind === 'social') {
       window.SocialActionWheel?.close?.(commit);
     } else {
@@ -180,7 +181,9 @@
     releaseGameplayLock();
     // Committing Play instrument synchronously hands the pad to MusicMinigame.
     // Do not overwrite that owner with gameplay on the very same release frame.
-    if (!musicOwnsController()) window.ControllerInput?.setOwner?.(menuIsActive() ? 'menu' : 'gameplay');
+    if (!musicOwnsController() && (window.ControllerInput?.owner ?? selectionOwner) === selectionOwner) {
+      window.ControllerInput?.setOwner?.(menuIsActive() ? 'menu' : 'gameplay');
+    }
     return true;
   }
 
@@ -342,6 +345,17 @@
       return; // Nothing below can do anything without a pad.
     }
 
+    // A modal owner (lockpicking, music, loading, etc.) has exclusive input.
+    // Pending taps still belong to gameplay; held wheels own only their own selection mode.
+    const expectedOwner = state.activeAction ? `selection:${state.kind}` : 'gameplay'; // Controller registry owner allowed to drive this selector.
+    const actualOwner = window.ControllerInput?.owner ?? expectedOwner; // Read live ownership, not a frame-start snapshot.
+    if (actualOwner !== expectedOwner) {
+      endRoutedSelection(false, `controller owned by ${actualOwner}`);
+      state.suppressedCarryToolSelectCode = null;
+      state.suppressedCarryPadIndex = null;
+      return;
+    }
+
     if (state.suppressedCarryToolSelectCode) {
       // The independent controller gameplay dispatcher handles pickup. This
       // selector also watches physical down state, not just the initial edge,
@@ -411,6 +425,7 @@
       suppressedCarryToolSelectCode: state.suppressedCarryToolSelectCode, // Mobile debug report distinguishes contextual pickup from a stuck selector.
       sharedFrameSubscribed: !!unsubscribe,
       menuActive: menuIsActive(),
+      controllerOwner: window.ControllerInput?.owner ?? null, // Mobile diagnostics show why gameplay selectors are suspended.
       bindings: Object.fromEntries(SELECTOR_ACTION_IDS.map(actionId => [actionId, bindingFor(actionId)])),
     };
   }
