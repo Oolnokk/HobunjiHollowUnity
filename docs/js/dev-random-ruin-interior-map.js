@@ -1504,7 +1504,7 @@
       // dimensions as the source of settled, broken slabs rather than intact
       // furniture or a freshly destroyed door animation. Most mass lies inside
       // the chamber; only small spill fragments remain on the hallway sides.
-      const breach={generator:'DebrisifierV50',clusters:0,triangles:0,fallback:false,error:null}; // Mobile vault diagnostics.
+      const breach={generator:'DebrisifierV50',clusters:0,triangles:0,blockers:0,fallback:false,error:null}; // Mobile vault diagnostics.
       const breachMeshes=[]; // Stage all geometry before mounting, so a failed pass can fall back atomically.
       const leaf=greatDoorData.parts.find(part=>part.id==='leaf')?.transform;
       const sites=[
@@ -1537,11 +1537,23 @@
             breach.triangles+=geometry.attributes.position.count/3;
           }catch(error){geometry.dispose?.();throw error;}
         }
-        for(const mesh of breachMeshes)root.add(mesh);
+        for(const mesh of breachMeshes){
+          root.add(mesh);
+          const b=mesh.geometry.boundingBox,p=mesh.position; // Fitted immutable bounds, only the larger rubble heaps obstruct walking.
+          if(b.max.y<=.3)continue;
+          const top=b.max.y;
+          DS.registerBlocker({id:mesh.name,scope:SCOPE,
+            bounds:{minX:p.x+b.min.x,maxX:p.x+b.max.x,minZ:p.z+b.min.z,maxZ:p.z+b.max.z},
+            blocksAt:(_x,_z,height,_record,_radius,options)=>{
+              const feet=Number(options.worldY??options.y??0);
+              return feet<top-1e-5&&feet+height>1e-5;
+            }});
+          breach.blockers++;
+        }
         breach.clusters=breachMeshes.length;
       }catch(error){
-        for(const mesh of breachMeshes){mesh.parent?.remove(mesh);mesh.geometry.dispose?.();}
-        breach.fallback=true;breach.error=String(error?.message||error);breach.triangles=0;
+        for(const mesh of breachMeshes){DS.remove?.(mesh.name);mesh.parent?.remove(mesh);mesh.geometry.dispose?.();}
+        breach.fallback=true;breach.error=String(error?.message||error);breach.triangles=0;breach.blockers=0;
         window.__farmLog?.('[Harlyao story vault] Ancient breach fallback: '+breach.error,'warn');
         buildProp(rubbleData,'story_vault_door_rubble_left',5.35,doorZ+.58,.85,.7,.9,.4);
         buildProp(rubbleData,'story_vault_door_rubble_right',7.65,doorZ-.53,.9,.7,.85,-.6);
