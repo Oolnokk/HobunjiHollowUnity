@@ -4,16 +4,14 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const source = fs.readFileSync('docs/js/environment-surface-micro-plateau.js', 'utf8');
-const start = source.indexOf('function addMicroPlateauTile(');
-const end = source.indexOf('// Naive per-vertex planar UV', start);
-assert(start > 0 && end > start, 'production snow builder must remain discoverable');
-const sandbox = {module:{exports:null}};
-vm.runInNewContext(`const SURFACE_DEPTH=0.22, EDGE_WIDTH=0.22;
-let compactTiles=0, detailedTiles=0, triangleCount=0;
-${source.slice(start,end)}
-module.exports={addMicroPlateauTile,stats:()=>({compactTiles,detailedTiles,triangleCount})};`,sandbox);
-const {addMicroPlateauTile,stats}=sandbox.module.exports;
+const filename = 'docs/js/environment-surface-micro-plateau.js'; // Load the renderer with its actual constants and setup.
+const source = fs.readFileSync(filename, 'utf8');
+const end = /\}\)\(\);\s*$/; // Expose the private tile builder only inside this test's VM.
+assert.match(source, end, 'surface module must have an initialization scope');
+const window = { RuntimeFrameScheduler: { register() {} } }; // Initialization registers a tick without running it.
+vm.runInNewContext(source.replace(end, 'window.testAddMicroPlateauTile = addMicroPlateauTile;\n})();'),
+  { window }, { filename });
+const addMicroPlateauTile = window.testAddMicroPlateauTile; // Exercises the same builder called by the zone renderer.
 const none={N:false,E:false,S:false,W:false}; // No edge discontinuity on an interior snow tile.
 const p=[],i=[];
 const flat=addMicroPlateauTile(p,i,0,0,[0,0,0,0],none,1.5);
@@ -40,7 +38,8 @@ assert.equal(raisedCliff[0],5,'a high mesa lip roots into its own elevated surfa
 assert.equal(raisedCliff[15],5,'the far corner also stays at its own terrain height');
 assert(Math.abs(raisedCliff[5]-5.33)<1e-6,'only the interior rises on elevated snow');
 assert(raisedCliff.every(height=>height>=5),'no snow vertex extends toward the lower neighboring terrain');
-assert.equal(stats().compactTiles,2);
-assert.equal(stats().detailedTiles,3);
-assert.equal(stats().triangleCount,58,'two compact plus three detailed tiles are 58 triangles rather than 90');
+const stats = window.EnvironmentSurfaceMicroPlateau.debugSnapshot(); // Counters reported by the live renderer.
+assert.equal(stats.compactTiles,2);
+assert.equal(stats.detailedTiles,3);
+assert.equal(stats.triangleCount,58,'two compact plus three detailed tiles use 58 triangles');
 console.log('Tothal snow flat geometry and cliff/ramp collision parity passed.');
