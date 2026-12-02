@@ -64,7 +64,7 @@ assert.match(integration, /sitState[\s\S]{0,150}sitInteraction/, 'integration al
 assert.doesNotMatch(sleepBridge + core, /__hobunjiOwnedBedSleepPending|OWNED_BED_SLEEP_PENDING/, 'no global bed token exists: the bed travels in the passage completion record');
 assert.match(sleepBridge, /function openSharedSleepPassage\(context = null\)[\s\S]*?open\.call\(window\.CalendarSystem, 'sleep', \{ bed \}\)/, 'bed Sleep hands the bed it targeted to the passage it opens');
 assert.match(core, /function restBenefitFor\([\s\S]{0,500}bed && duration \+ SLEEP_HOUR_EPSILON >= WELL_RESTED_MIN_SLEEP_HOURS/, 'Well Rested needs a bed AND eight actual hours');
-assert.match(sleepBridge, /function onKeyDown\(event\)[\s\S]{0,1200}consumeEvent\(event\)[\s\S]{0,400}armedKeyCode = code/, 'parser-time Sleep bridge captures the displayed Sleep key before legacy game input');
+assert.match(sleepBridge, /function onKeyDownImpl\(event\)[\s\S]{0,1200}consumeEvent\(event\)[\s\S]{0,400}armedKeyCode = code/, 'parser-time Sleep bridge captures the displayed Sleep key before legacy game input');
 assert.match(core, /duration\s*\+\s*SLEEP_HOUR_EPSILON\s*>=\s*WELL_RESTED_MIN_SLEEP_HOURS/, 'Well Rested requires eight hours, tolerant only of raw calendar floating-point noise');
 assert.match(core, /RESTED_DURATION_HOURS\s*=\s*3/, 'short sleep or a seated Wait earns three hours of ordinary Rested');
 assert.match(core, /function isRested\(\)[\s\S]{0,140}state\.rested\s*\|\|\s*state\.wellRested/, 'both tiers suppress yawns while only Well Rested grants stat bonuses');

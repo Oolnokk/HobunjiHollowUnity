@@ -5,8 +5,7 @@
 // queues ordinary actions into pendingAction for updateToolMesh() to fire at a
 // tool strike. That cannot complete while heldMode === 'item', because
 // updateToolMesh() deliberately returns early to render the held bag item.
-// The visible action buttons are therefore intercepted here before their native
-// pointerup handler and Plant/Harvest are applied immediately.
+// GameplayInputRouter owns the native input; game.js calls tryCropAction immediately.
 (() => {
   'use strict';
 
@@ -384,85 +383,6 @@
     scene.__inventoryPlantReticleOverrideInstalled = true;
   }
 
-  function makePointerCancel(sourceEvent) {
-    const init = {
-      bubbles: true,
-      cancelable: true,
-      pointerId: sourceEvent.pointerId,
-      pointerType: sourceEvent.pointerType || 'mouse',
-      clientX: Number(sourceEvent.clientX) || 0,
-      clientY: Number(sourceEvent.clientY) || 0,
-    }; // Used to clear game.js's private action-button pointer state without allowing its queued tool-action fire to run.
-    if (typeof PointerEvent === 'function') return new PointerEvent('pointercancel', init);
-    const fallback = new Event('pointercancel', { bubbles: true, cancelable: true });
-    for (const [key, value] of Object.entries(init)) {
-      try { Object.defineProperty(fallback, key, { configurable: true, value }); } catch (_) { /* best-effort compatibility field */ }
-    }
-    return fallback;
-  }
-
-  function syntheticPointerCleanup(button, sourceEvent) {
-    if (!button || typeof button.dispatchEvent !== 'function') return;
-    const wasHidden = button.classList.contains('abt-hidden'); // Used to make game.js's pointercancel cleanup see a non-fireable button while it clears drag/press state.
-    button.classList.add('abt-hidden');
-    try { button.dispatchEvent(makePointerCancel(sourceEvent)); }
-    finally { if (!wasHidden) button.classList.remove('abt-hidden'); }
-  }
-
-  function actionButtonFromEvent(event, fallback = null) {
-    const direct = event?.target?.closest?.('button.abt'); // Used for ordinary pointer events whose target is the button or one of its icon children.
-    if (direct && isCropAction(direct.dataset?.action)) return direct;
-    const path = typeof event?.composedPath === 'function' ? event.composedPath() : []; // Used for pointer capture/shadow-DOM cases where target is no longer the original button.
-    return path.find(node => node?.matches?.('button.abt') && isCropAction(node.dataset?.action)) || fallback;
-  }
-
-  function installImmediateCropPointerRoute() {
-    if (typeof document === 'undefined' || document.__inventoryCropPointerRouteInstalled) return;
-    document.__inventoryCropPointerRouteInstalled = true;
-
-    document.addEventListener('pointerdown', event => {
-      const button = actionButtonFromEvent(event);
-      if (!button) return;
-      cropPointers.set(event.pointerId, {
-        button,
-        action: button.dataset.action,
-        x: Number(event.clientX) || 0,
-        y: Number(event.clientY) || 0,
-        moved: false,
-      });
-    }, true);
-
-    document.addEventListener('pointermove', event => {
-      const state = cropPointers.get(event.pointerId);
-      if (!state || state.moved) return;
-      const dx = (Number(event.clientX) || 0) - state.x;
-      const dy = (Number(event.clientY) || 0) - state.y;
-      if (Math.hypot(dx, dy) > 18) state.moved = true;
-    }, true);
-
-    document.addEventListener('pointercancel', event => {
-      cropPointers.delete(event.pointerId);
-    }, true);
-
-    document.addEventListener('pointerup', event => {
-      const state = cropPointers.get(event.pointerId);
-      cropPointers.delete(event.pointerId);
-      if (!state || state.moved) return; // Drag-to-aim remains owned by game.js and must not act on the gesture's original tile.
-      const button = actionButtonFromEvent(event, state.button);
-      const action = button?.dataset?.action || state.action || '';
-      const context = cropContext(action);
-      if (!context.handled) return;
-
-      // Claim before mutation. This prevents _abtUp -> _abtFire -> pendingAction
-      // from running after the immediate crop mutation, which is the exact
-      // stranded-action path exposed by switching from a held item to a tool.
-      event.preventDefault?.();
-      event.stopImmediatePropagation?.();
-      syntheticPointerCleanup(button, event);
-      finishCropContext(context);
-    }, true);
-  }
-
   installCookingSystemHook();
   hookFutureInit('Fishing', '__inventoryPlantTargetingHooked', injectedDeps => {
     targetingDeps = injectedDeps;
@@ -472,7 +392,6 @@
     farmWorldDeps = injectedDeps;
     installPlantReticleOverride();
   });
-  installImmediateCropPointerRoute();
 
   window.HobunjiInventoryActionMetadataBridge = {
     refresh: () => syncInventoryEntries(lastDeps),

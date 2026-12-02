@@ -135,7 +135,7 @@ assert.equal(heldContextualDown.has('Button3'), false, 'held contextual binding 
 
 assert.match(gameSource, /if \(!gamepadState\.uiOwned\) releaseControllerGameplayInput\('released to menu'\)/, 'opening a menu releases held gameplay actions exactly once');
 assert.match(gameSource, /if \(gamepadState\.primeButtonsOnResume\)[\s\S]{0,500}gamepadState\.previous = new Set\(down\)/, 'the button used to close a menu is primed instead of ghost-firing in gameplay');
-assert.match(gameSource, /gamepadState\.actionByButton\.set\(button, actionId\)[\s\S]{0,700}gamepadState\.actionByButton\.get\(button\)/, 'controller releases remain paired with the action originally pressed across mode-shift changes');
+assert.match(gameSource, /routeGameplayInput\(actionId, 'press', 'controller:' \+ button\)[\s\S]{0,700}routeGameplayInput\(null, 'release', 'controller:' \+ button\)/, 'controller releases remain paired with the action originally pressed across mode-shift changes');
 assert.match(gameSource, /window\.HOBUNJI_CONTROLLER_STATUS = status/, 'controller state is exposed to in-game diagnostics');
 assert.doesNotMatch(gameSource, /meleeAutoTargetToggle|meleeTargetPrev|meleeTargetNext/, 'removed persistent melee targeting has no gameplay input path');
 assert.match(probeSource, /Controller: #\$\{controllerDebug\.index\}[\s\S]{0,260}owner=\$\{controllerDebug\.owner\}/, 'Pixel Probe includes controller identity and current input owner');
@@ -194,7 +194,7 @@ assert.match(selectorSource, /const leftX = axis\(pad, 0\)[\s\S]{0,180}const rig
 assert.match(selectorSource, /const left = \{ x: axis\(pad, 0\), y: axis\(pad, 1\)[\s\S]{0,220}const right = \{ x: axis\(pad, 2\), y: axis\(pad, 3\)/, 'both left and right sticks provide full radial social-wheel navigation');
 assert.match(contextualPotionSource, /isTapBandageWindowOpen[\s\S]{0,220}rootOpenedAt[\s\S]{0,220}!rootNavigated[\s\S]{0,220}TAP_BANDAGE_MAX_MS/, 'Potion Select exposes the untouched quick-bandage window without duplicating its timing constant in gameplay code');
 assert.match(gameSource, /if \(potionAction3Press\.held\) \{[\s\S]{0,320}isTapBandageWindowOpen\?\.\(\) === true[\s\S]{0,260}if \(!bandageTapWindowOpen\) \{[\s\S]{0,260}input\.x = 0; input\.y = 0;[\s\S]{0,760}move\.rawMagnitude >= look\.rawMagnitude[\s\S]{0,900}scrollEntries/, 'quick Potion Select taps preserve existing controller movement/look, while deliberate holds still borrow both sticks for potion navigation');
-assert.match(selectorSource, /!isDown\(frame, state\.openerCode\)[\s\S]{0,120}finishSelection\(true, 'opener released'\)/, 'releasing a selector opener commits the current choice');
+assert.match(selectorSource, /!isDown\(frame, state\.openerCode\)[\s\S]{0,120}endRoutedSelection\(true,'opener released'\)/, 'releasing a selector opener commits the current choice');
 assert.match(selectorSource, /arch\?\.releaseSelection\?\.\(\)/, 'arch commits reuse the existing release-selection path');
 assert.match(selectorSource, /SocialActionWheel\?\.close\?\.\(commit\)/, 'social-wheel commits reuse the existing wheel close/commit path');
 // Gameplay polling still stands down while a wheel or arch owns the sticks, but

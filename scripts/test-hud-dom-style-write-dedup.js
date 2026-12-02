@@ -111,6 +111,7 @@ const promptDocument = {
   createElement: () => trackedElement(),
   head: { appendChild() {} },
 };
+vm.runInNewContext(fs.readFileSync(path.join(root,'docs/js/world-action-input-claims.js'),'utf8'),{window:promptWindow,document:promptDocument,console});
 vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/action-prompt-ui.js'), 'utf8'), {
   window: promptWindow, document: promptDocument,
 });
@@ -133,8 +134,13 @@ promptWindow.ActionPromptUI.showActionPrompt({
 });
 assert.equal(promptWrites(), firstPromptWrites, 'identical prompt refresh performs no DOM writes');
 assert.equal(elements.get('apBtn').onpointerup, originalHandler, 'pointer handler stays stable');
-elements.get('apBtn').onpointerup({ stopPropagation() {} });
-elements.get('apCancel').onpointerup({ stopPropagation() {} });
+const promptEvent={pointerId:1,stopPropagation(){}};
+elements.get('apBtn').onpointerup(promptEvent);
+assert.equal(pressed,0,'unpaired pointerup cannot activate a prompt');
+elements.get('apBtn').onpointerdown(promptEvent);
+elements.get('apBtn').onpointerup(promptEvent);
+elements.get('apCancel').onpointerdown(promptEvent);
+elements.get('apCancel').onpointerup(promptEvent);
 assert.equal(pressed, 22, 'latest action and cancel callbacks are dispatched');
 promptWindow.ActionPromptUI.showActionPrompt({ ...promptOptions, panicPercent: 45 });
 assert.equal(elements.get('apPanicFill').style.width, '45%', 'changing panic still updates the bar');

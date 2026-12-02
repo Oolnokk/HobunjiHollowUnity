@@ -120,6 +120,13 @@ const win = {
 let now = 1000;
 const ctx = vm.createContext({ window: win, Math, console, performance: { now: () => now }, document });
 win.RopeCore = new Function('module', read('docs/js/rope-core.js') + '\nreturn module.exports;')({ exports: {} }); // Exercise the actual shared release math.
+vm.runInContext(read('docs/js/world-action-input-claims.js'),ctx);
+const inputRouter=win.GameplayInputRouter; // Real router; retain raw claim records only for preexisting motion assertions.
+win.WorldActionInputClaims={
+  ...inputRouter,
+  setClaims(owner,entries){claims[owner]=entries;return inputRouter.setClaims(owner,entries);},
+  clearClaims(owner){delete claims[owner];return inputRouter.clearClaims(owner);},
+};
 vm.runInContext(read('docs/js/mount-system.js'), ctx);
 const input = { x: 0, y: 0 };
 const deps = {
@@ -261,14 +268,16 @@ input.x = 0; input.y = 0;
 
 const boost = claims['mount-riding'].find(x => x.actionId === 'dodge');
 const jump = claims['mount-riding'].find(x => x.actionId === 'jump');
-boost.onPress();
+assert(boost && jump, 'mounted movement registers both claims');
+const mountedEdge = (action, phase) => inputRouter.routeClaimInput(action, phase, {source:'mounted-test:'+action});
+mountedEdge('dodge','press');
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'dodge consumes one wheat charge');
 assert.equal(win.Mounts.ridingDebug.boosts, 1, 'dodge triggers exactly one surge');
 assert(sfx.includes('assets/audio/sfx/sfx_whistle1.mp3'), 'acceleration plays whistle1, not whistle2');
-boost.onPress(); // A repeated event for the same physical press must not eat another charge.
+mountedEdge('dodge','press'); // A repeated physical press must not eat another charge.
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'duplicate press is debounced');
-now += 300;
-boost.onPress(); now += 300; boost.onPress(); now += 300; boost.onPress();
+mountedEdge('dodge','release');
+for(let i=0;i<3;i++){ now+=300; mountedEdge('dodge','press'); mountedEdge('dodge','release'); }
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 2, 'each genuine additional press uses exactly one charge');
 const speedBeforeRamp = win.Mounts.ridingDebug.speedPxS; // Wheat starts a gradual real-speed gain, not an instantaneous dash.
 for (let i = 0; i < 6; i++) win.Mounts.updateMountedMovement(1 / 60);
@@ -277,7 +286,7 @@ for (let i = 0; i < 55; i++) win.Mounts.updateMountedMovement(1 / 60);
 assert(win.Mounts.ridingDebug.speedPxS > win.Mounts.mountedTopSpeedPxS() * 1.25, 'wheat reaches a sustained gallop before the jump');
 const beforeBindingJump = win.Mounts.ridingDebug.manualJumps; // A bound press must add one hop regardless of earlier regression jumps.
 const boostedStartX = mount.x, boostedStartY = mount.y; // Verify a boosted jump keeps the wheat-boosted forward cruise.
-jump.onPress();
+mountedEdge('jump','press'); mountedEdge('jump','release');
 assert.equal(win.Mounts.ridingDebug.manualJumps, beforeBindingJump + 1, 'jump binding initiates a manual mounted hop');
 assert.equal(win.Mounts.ridingDebug.lastVault.duration, baseDuration, 'wheat changes reach and launch momentum, not level airtime');
 let boostedFrames = 0;
@@ -297,48 +306,33 @@ assert(breaths > 0, 'partially spent wheat produces periodic species exertion ca
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'manual hop finishes and clears its visual arc');
 assert(win.Mounts.ridingDebug.wheatRemaining > 2, 'wheat charges regenerate after the surge ends');
 
-// Verify real device-edge adapters, not only the direct action-claim callbacks above.
-assert.equal(typeof desktopListeners.get('keydown'), 'function', 'desktop gameplay listener installed');
-assert.equal(typeof pointerListeners.get('pointerdown'), 'function', 'touch gameplay listener installed');
-assert.equal(typeof controllerCallback, 'function', 'mount subscribes to the existing shared controller frame');
-function keyboard(code) {
-  const event = { code, repeat: false, defaultPrevented: false, target: { closest: () => null },
-    preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() {} };
-  desktopListeners.get('keydown')(event);
-  return event;
-}
-const beforeKeyboard = win.Mounts.ridingDebug.wheatRemaining;
-assert.equal(keyboard('KeyX').defaultPrevented, true, 'mounted keyboard Dodge is claimed instead of rolling the rider');
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, beforeKeyboard - 1, 'keyboard Dodge consumes one charge');
-now += 200;
-const beforeModal = win.Mounts.ridingDebug.wheatRemaining;
-menuOpen = true;
-assert.equal(keyboard('KeyX').defaultPrevented, false, 'menu-open Dodge is left to menu ownership');
-controllerCallback({ owner: 'gameplay', focused: true, pressed: new Set(['Button1']) });
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, beforeModal, 'menu-open input does not consume wheat on any device');
-menuOpen = false;
-now += 200;
-const beforeController = win.Mounts.ridingDebug.wheatRemaining;
-controllerCallback({ owner: 'gameplay', focused: true, pressed: new Set(['Button1']) });
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, beforeController - 1, 'remappable controller Dodge accelerates');
-const beforeControllerInteract = win.Mounts.ridingDebug.manualJumps;
-controllerCallback({ owner: 'gameplay', focused: true, pressed: new Set(['Button0']) });
-assert.equal(win.Mounts.ridingDebug.manualJumps, beforeControllerInteract,
-  'the extra mount listener leaves A/Interact to the game-owned interaction-or-jump fallback; it must not double-dispatch');
-now += 200;
-const beforePointer = win.Mounts.ridingDebug.wheatRemaining;
-function tapEvent(id) {
-  return { target: { closest: selector => selector.includes('#dodgeBtn') ? { id } : null }, preventDefault() {}, stopImmediatePropagation() {} };
-}
-pointerListeners.get('pointerdown')(tapEvent('dodgeBtn'));
-pointerListeners.get('click')(tapEvent('dodgeBtn'));
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, beforePointer - 1, 'one touch press + synthetic click consumes only one charge');
-now += 200;
-const beforeJump = win.Mounts.ridingDebug.manualJumps;
-keyboard('Space');
-assert.equal(win.Mounts.ridingDebug.manualJumps, beforeJump + 1, 'Space triggers a mounted jump through the Jump/Climb owner');
-for (let i = 0; i < 100 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1 / 60);
-assert.equal(win.Mounts.ridingDebug.jumping, false, 'mounted manual hop completes before subsequent collision checks');
+// Mounted input must be consumed by the shared input owner, not an extra device observer.
+assert.equal(desktopListeners.has('keydown'),false,'mount owns no parallel keyboard dispatcher');
+assert.equal(pointerListeners.has('pointerdown'),false,'mount owns no parallel touch dispatcher');
+assert.equal(controllerCallback,null,'mount owns no parallel controller subscriber');
+const beforeKeyboard=win.Mounts.ridingDebug.wheatRemaining;
+assert.equal(inputRouter.routeClaimInput('dodge','press',{source:'keyboard:KeyX'}),true);
+assert.equal(inputRouter.routeClaimInput('dodge','press',{source:'keyboard:KeyX'}),true,'duplicate key repeat is consumed');
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,beforeKeyboard-1);
+inputRouter.routeClaimInput(null,'release',{source:'keyboard:KeyX'});
+now+=200;
+const beforeController=win.Mounts.ridingDebug.wheatRemaining;
+inputRouter.routeClaimInput('dodge','press',{source:'controller:Button1'});
+inputRouter.routeClaimInput(null,'release',{source:'controller:Button1'});
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,beforeController-1);
+now+=200;
+const beforePointer=win.Mounts.ridingDebug.wheatRemaining;
+inputRouter.routeClaimInput('dodge','press',{source:'touch-dodge:7'});
+inputRouter.routeClaimInput(null,'release',{source:'touch-dodge:7'});
+assert.equal(inputRouter.routeClaimInput(null,'release',{source:'touch-dodge:7'}),false,'duplicate pointer release cannot consume wheat');
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,beforePointer-1);
+now+=200;
+const beforeJump=win.Mounts.ridingDebug.manualJumps;
+inputRouter.routeClaimInput('jump','press',{source:'keyboard:Space'});
+inputRouter.routeClaimInput(null,'release',{source:'keyboard:Space'});
+assert.equal(win.Mounts.ridingDebug.manualJumps,beforeJump+1);
+for(let i=0;i<100&&win.Mounts.ridingDebug.jumping;i++)win.Mounts.updateMountedMovement(1/60);
+assert.equal(win.Mounts.ridingDebug.jumping,false);
 
 // Deliberately tall, tagged wilderness boulders remain fully solid: never teleport across them.
 grid[6][20] = { type: 'rock', rockKind: 'undiggableBoulder', boulderId: 'tall', projectileCoverHeightTiles: 1.8 };

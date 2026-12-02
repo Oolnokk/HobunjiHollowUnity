@@ -168,6 +168,7 @@
         window.AlchemyFlasks?.cancelQuickFlask?.('menu');
         menuOpen = true;
         mainMenuOpen = true;
+        window.GameplayInputRouter?.cancelPhysical(); // Menus cannot leave a gameplay hold armed behind their backdrop.
         // Release shoulder-surf's Pointer Lock (see requestShoulderSurfPointerLock
         // below) so the cursor is free to click around the menu — it isn't
         // visible/usable at all while locked.
@@ -21795,6 +21796,8 @@
         // 'tool' (e.g. the player swaps to a tool) lets updateToolMesh's
         // swing tracker drain it.
         if (activeAction.startsWith('plant_') || activeAction === 'harvest') {
+          const cropResult = window.HobunjiInventoryActionMetadataBridge?.tryCropAction?.(activeAction); // Every device uses the same validated immediate crop mutation.
+          if (cropResult?.handled) { refreshActionBar(); return; }
           const reticle = getReticleTile();
           pendingAction = { col: reticle.col, row: reticle.row, action: activeAction, tool: activeTool };
           firePendingAction();
@@ -28044,7 +28047,10 @@
           }
           window.AdventuringTools?.stow?.();
         }
-        if (activeTool === 'ranged' && tool !== 'ranged') window.RangedWeapons?.cancelPlayerAction?.();
+        if (activeTool === 'ranged' && tool !== 'ranged') {
+          window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('tool-switch');
+          window.RangedWeapons?.cancelPlayerAction?.();
+        }
         heldMode = 'tool';
         activeTool = tool;
         if (WHEEL_SLOTS.includes(tool) || tool === 'adventuring') lastHeldFarmTool = tool; // Explicit tool choices include the torch gateway; weapon/item quick switches never replace this recall memory.
@@ -28104,6 +28110,7 @@
         window.Combat?.input?.cancelPress?.(1);
         window.Combat?.input?.cancelPress?.(2);
         window.Combat?.cancelAllStaged?.();
+        window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('equipment-stowed');
         window.RangedWeapons?.cancelPlayerAction?.();
         cancelPlayerToolAnimationForInteraction();
         toolHolder.visible = false;
@@ -28957,6 +28964,7 @@
             let _drag = false, _rtimer = null, _socket = null;
             let _chargeFiredOnPress = false;
             let _pressSlot = null; // 1 or 2 while a weapon tool-action button is mid-press
+            let _thrownGesture = false; // Native arch owns a ranged thrown charge from press to terminal edge.
             let _torchThrowPress = false; // This touch pointer owns a held torch throw until release/cancel.
             let _campfireMenuPress = false; // Tracks the Action 2 campfire hold through this pointer's release/cancellation.
             let _heldItemPress = false; // true while a holdToCommit action (consume_held_item / processor insertion) is mid-press
@@ -29001,7 +29009,7 @@
               // timer run out. Desktop's direct pointerdown→useActiveAction() click
               // path never had this gate at all, which is why this only ever
               // surfaced as "the button doesn't work" on touch.
-              if (isNavAction || act.startsWith('jug_') || heldMode === 'item' || toolSwingT <= 0) useActiveAction();
+              if (isNavAction || act.startsWith('jug_') || act === 'harvest' || act.startsWith('plant_') || heldMode === 'item' || toolSwingT <= 0) useActiveAction();
             }
 
             // Weapon tool-action buttons (cut/slash) route taps through the
@@ -29019,11 +29027,11 @@
               _abtFire();
             }
 
-            el.addEventListener('pointerdown', ev => {
+            function _abtDown(ev) {
               ev.preventDefault();
               ev.stopPropagation();
               if (window.GameplayInputRouter?.isChestAction?.(el.dataset.action) && isPlayerInCombat()) refreshActionBar(); // Resolve stale chest slots before capturing a touch press.
-              if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return;
+              if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return false;
               _ptId = ev.pointerId;
               mobileArchDragPointerId = ev.pointerId;
               mobileArchDragAngle = null;
@@ -29060,8 +29068,8 @@
               const act = el.dataset.action;
               if (window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
-              const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'itemAction1',btnItemAction2:'itemAction2'})[el.id]||null;
-              if(physicalInputAction&&!act?.startsWith('jug_')&&dispatchWorldInputClaim(physicalInputAction,'press','touch-arch:' + ev.pointerId)){
+              const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
+              if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(physicalInputAction,'press','touch-arch:' + ev.pointerId)){
                 _claimedInputAction=physicalInputAction;
                 return;
               }
@@ -29078,6 +29086,16 @@
               _flaskCanceled = false;
               if (_flaskGesture && !window.AlchemyFlasks?.aiming) _abtFire(); // Mobile press enters aim without consuming.
               if (_flaskGesture) setMobileArchCombatAim(ev.pointerId, 0, 0, _sockR, act); // Claim the camera ray before the first drag.
+              const thrownBridge=window.HobunjiRangedWeaponArchetypes;
+              const rangedKey=window.RangedWeapons?.equippedRangedKey?.();
+              if(act==='shoot' && thrownBridge?.isThrown?.(rangedKey)){
+                _chargeFiredOnPress=true; // Never fall back to a fresh shot on the terminal edge, even if this press is refused.
+                if(el.classList.contains('blocked') || thrownBridge.ownsThrownInput?.())return;
+                thrownBridge.beginThrownCharge(rangedKey,'action-button',ev.pointerId);
+                _thrownGesture=!!thrownBridge.ownsThrownInput?.();
+                _combatAimRelease=_thrownGesture;
+                return;
+              }
               if (act === 'ammo_select' || act === 'potion_select') {
                 _selectorKind = act === 'ammo_select' ? 'ammo' : 'potions';
                 _selectorDownX = ev.clientX; _selectorDownY = ev.clientY; _selectorMoved = false; // A tap stays centered logically even if the browser emits tiny pointermove jitter.
@@ -29107,7 +29125,17 @@
                 if (_torchThrowPress) setMobileArchCombatAim(ev.pointerId, 0, 0, _sockR, act); // Update the throw's aim throughout the hold.
                 if (_pressSlot) { window.Combat.input.pressStart(_pressSlot, ev); }
               }
+            }
+            el.addEventListener('pointerdown', ev => {
+              if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return;
+              const actionId = ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Same five semantic IDs on every device.
+              const pointerId = ev.pointerId; // Used by cancellation when no native up event exists.
+              window.GameplayInputRouter.routePhysical(actionId, 'press', {source:'touch-arch:' + pointerId,event:ev,exclusive:true}, (_action, phase, detail) => {
+                if (phase === 'press') return _abtDown(detail.event);
+                else _abtUpImpl(phase==='cancel'?{pointerId,type:'pointercancel'}:detail.event);
+              });
             });
+
 
             function _abtMove(ev) {
               if (ev.pointerId !== _ptId) return;
@@ -29182,6 +29210,11 @@
             }
             function _abtUp(ev) {
               if (ev.pointerId !== _ptId) return;
+              const canceled = ev.type === 'pointercancel' || ev.type === 'lostpointercapture'; // The physical owner normalizes all terminal edges.
+              window.GameplayInputRouter.routePhysical(null, canceled ? 'cancel' : 'release', {source:'touch-arch:' + ev.pointerId,event:ev});
+            }
+            function _abtUpImpl(ev) {
+              if (ev.pointerId !== _ptId) return;
               ev.preventDefault?.();
               ev.stopPropagation?.();
               _ptId = null;
@@ -29209,6 +29242,9 @@
                     if (pointerCanceled) window._desktopSelectionArc?.close();
                     else window._desktopSelectionArc?.releaseSelection();
                   }
+                } else if (_thrownGesture) {
+                  if(pointerCanceled || heldMode !== 'tool' || activeTool !== 'ranged') window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('touch-pointer-cancel');
+                  else window.HobunjiRangedWeaponArchetypes?.releaseThrownCharge?.('action-button-pointerup');
                 } else if (_flaskGesture) {
                   if (pointerCanceled) window.AlchemyFlasks?.cancelAim();
                   else if (!_flaskCanceled && window.AlchemyFlasks?.aiming) window.AlchemyFlasks.confirmThrow();
@@ -29261,6 +29297,7 @@
                 _flaskCanceled = false;
                 _combatAimRelease = false;
                 _pressSlot = null;
+                _thrownGesture = false;
                 _torchThrowPress = false;
                 _campfireMenuPress = false;
                 try { if (el.hasPointerCapture?.(ev.pointerId)) el.releasePointerCapture(ev.pointerId); } catch (err) { /* already lost */ }
@@ -29513,8 +29550,9 @@
       let downedDodgePointerId = null; // Tracks the single pointer allowed to own the voluntary-respawn hold.
       function finishDownedDodgePointer(event) {
         if (downedDodgePointerId === null || (event && event.pointerId !== downedDodgePointerId)) return;
+        const pointerId = downedDodgePointerId; // Captured touch hold must release the same physical source.
         downedDodgePointerId = null;
-        window.PlayerDowned?.setGiveUpHeld?.(false);
+        routeGameplayInput(null, event?.type === 'pointerup' ? 'release' : 'cancel', 'touch-dodge:' + pointerId, event);
       }
       dodgeBtn?.addEventListener('pointerdown', ev => {
         ev.preventDefault();
@@ -29522,10 +29560,10 @@
           if (downedDodgePointerId !== null) return; // A second finger cannot restart or steal an active hold.
           downedDodgePointerId = ev.pointerId;
           try { dodgeBtn.setPointerCapture?.(ev.pointerId); } catch (_) {}
-          window.PlayerDowned.setGiveUpHeld(true);
+          routeGameplayInput('dodge', 'press', 'touch-dodge:' + ev.pointerId, ev);
           return;
         }
-        performContextAction();
+        tapGameplayInput('dodge', 'touch-dodge:' + ev.pointerId, ev);
       });
       dodgeBtn?.addEventListener('pointerup', finishDownedDodgePointer);
       dodgeBtn?.addEventListener('pointercancel', finishDownedDodgePointer);
@@ -29538,17 +29576,17 @@
       // get *into* combat stance to begin with.
       btnWeaponSwitch?.addEventListener('pointerdown', ev => {
         ev.preventDefault();
-        toggleQuickWeaponSwitch();
+        tapGameplayInput('weaponSwitch', 'touch-weapon:' + ev.pointerId, ev);
       });
 
       // Jump / Climb touch button (inner ring, beside Dodge).
-      jumpBtn?.addEventListener('pointerdown', ev => { ev.preventDefault(); performJumpAction(); });
+      jumpBtn?.addEventListener('pointerdown', ev => { ev.preventDefault(); tapGameplayInput('jump', 'touch-jump:' + ev.pointerId, ev); });
 
       // Mobile mirror of the V key / D-pad down 'toggleMount' action —
       // .active is kept in sync with rideState in window.Mounts.updateMountRide.
       btnCallMount?.addEventListener('pointerdown', ev => {
         ev.preventDefault();
-        window.Mounts?.toggleMount();
+        tapGameplayInput('toggleMount', 'touch-mount:' + ev.pointerId, ev);
       });
 
       let mobileAutoTargetWasInCombat = false; // Edge tracking allows explicit prey targeting outside an encounter.
@@ -29589,7 +29627,7 @@
         const TARGET_HOLD_MS = 180; // Distinguishes a toggle tap from the target-select hold gesture.
         function beginTargetHold() {
           if (!targetStick || targetStick.held) return;
-          if (btnSwapTarget.classList.contains('abt-hidden')) { finishTargetStick(null, true); return; }
+          if (btnSwapTarget.classList.contains('abt-hidden')) { cancelTargetStick(); return; }
           targetStick.held = true;
           window.Combat?.input?.setAutoTargetEnabled(true);
           const socket = document.createElement('div'); // Displays the same fixed socket used by existing arch sticks.
@@ -29610,33 +29648,33 @@
           try { btnSwapTarget.releasePointerCapture?.(press.id); } catch (_) {}
           if (!cancelled && !press.held && !btnSwapTarget.classList.contains('abt-hidden')) window.Combat?.input?.setAutoTargetEnabled(!mobileAutoTargetEnabled());
         }
-        btnSwapTarget.addEventListener('pointerdown', event => {
-          if (window.Combat?.input?.autoTargetAvailable !== true || targetStick || btnSwapTarget.classList.contains('abt-hidden')) return;
+        function cancelTargetStick() { window.GameplayInputRouter.cancelPhysical('target-stick:'); }
+        window.GameplayInputRouter.bindPointerGesture(btnSwapTarget,'swapTarget','target-stick',{
+          press: event => {
+          if (window.Combat?.input?.autoTargetAvailable !== true || targetStick || btnSwapTarget.classList.contains('abt-hidden')) return false;
           event.preventDefault();
           event.stopPropagation();
           const rect = btnSwapTarget.getBoundingClientRect(); // Fixed gesture center avoids feedback from moving the knob.
           targetStick = { id: event.pointerId, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, radius: rect.width * 0.55, held: false, socket: null, timer: null };
           targetStick.timer = setTimeout(beginTargetHold, TARGET_HOLD_MS);
           try { btnSwapTarget.setPointerCapture?.(event.pointerId); } catch (_) {}
-        });
-        btnSwapTarget.addEventListener('pointermove', event => {
+          },
+          move: event => {
           if (!targetStick || event.pointerId !== targetStick.id) return;
-          if (btnSwapTarget.classList.contains('abt-hidden')) { finishTargetStick(event, true); return; }
+          if (btnSwapTarget.classList.contains('abt-hidden')) { cancelTargetStick(); return; }
           event.preventDefault();
           const dx = event.clientX - targetStick.x, dy = event.clientY - targetStick.y; // Screen-space target-stick vector shares the existing action arch's bearing convention.
           const distance = Math.hypot(dx, dy); // Movement threshold also enters hold mode promptly without waiting for its timer.
           if (distance > 10) beginTargetHold();
-          if (!targetStick.held) return;
+          if (!targetStick?.held) return;
           const scale = distance > 0 ? Math.min(distance, targetStick.radius) / distance : 0; // Caps knob travel without limiting target bearing.
           btnSwapTarget.style.transform = `translate(calc(50% + ${dx * scale}px), calc(50% + ${dy * scale}px))`;
           if (distance > 10) swapAutoTarget(targetStickWorldAngle(dx, dy));
+          },
+          release: event => finishTargetStick(event),
+          cancel: event => finishTargetStick(event,true),
         });
-        btnSwapTarget.addEventListener('pointerup', event => finishTargetStick(event));
-        btnSwapTarget.addEventListener('pointercancel', event => finishTargetStick(event, true));
-        btnSwapTarget.addEventListener('lostpointercapture', event => finishTargetStick(event, true));
-        window.addEventListener('hobunji-auto-target-combat-end', () => finishTargetStick(null, true));
-        window.addEventListener('blur', () => finishTargetStick(null, true));
-        document.addEventListener('visibilitychange', () => { if (document.hidden) finishTargetStick(null, true); });
+        window.addEventListener('hobunji-auto-target-combat-end', cancelTargetStick);
       }
       syncMobileAutoTargetButton();
 
@@ -29672,6 +29710,24 @@
         state.held = false;
         state.timer = setTimeout(() => openDesktopHoldArc(key), desktopTapWindowMs());
       }
+      function routeDesktopHoldKey(key, event) {
+        if (event.repeat) return;
+        const source = 'keyboard:' + event.code; // Retain the original hold owner even if Settings changes its binding.
+        const actionId = key === 'e' ? 'interact' : key === 'q' ? 'itemSelect' : 'utilityMenu';
+        window.GameplayInputRouter.routePhysical(actionId, 'press', {source,event}, (_action, phase, detail) => {
+          if (phase === 'press') { startDesktopHoldKey(key, detail.event); return; }
+          if (phase === 'cancel') {
+            const state = desktopHoldKeys[key]; // Cancel the timer/menu without committing a selected utility or item.
+            if (state.timer) clearTimeout(state.timer);
+            if (state.held) window._desktopSelectionArc?.close?.();
+            state.down = false; state.held = false; state.timer = null;
+            return;
+          }
+          const wasHeld = finishDesktopHoldKey(key);
+          if (!wasHeld && key !== 'c') tapGameplayInput(key === 'e' ? 'interact' : 'action2', source + ':tap', detail.event);
+        });
+      }
+
       function finishDesktopHoldKey(key) {
         const state = desktopHoldKeys[key];
         if (!state || !state.down) return false;
@@ -29706,7 +29762,7 @@
       window.InputBindings.init({ INPUT_DEFAULTS });
       const inputBindings = window.InputBindings.loadInputBindings();
       window.InputBindings.init({ INPUT_DEFAULTS, getInputBindings: () => inputBindings });
-      const gamepadState = { focused: document.hasFocus(), previous: new Set(), actionByButton: new Map(), activeShift: null, hadPad: false, activePadIndex: null, uiOwned: false, primeButtonsOnResume: false, statusText: '' };
+      const gamepadState = { focused: document.hasFocus(), previous: new Set(), activeShift: null, hadPad: false, activePadIndex: null, uiOwned: false, primeButtonsOnResume: false, statusText: '' };
       const CONTROLLER_INPUT_OPTIONS = [
         'Button0', 'Button1', 'Button2', 'Button3', 'Button4', 'Button5',
         'LeftTrigger', 'RightTrigger',
@@ -29801,11 +29857,11 @@
       function actionButtonForPhysicalSlot(slotIndex) {
         const buttons = computeActionButtons();
         if (buttons.some(button => button.navigationAction)) return window.ActionPromptUI.createActionArchLayout(buttons, heldMode, sitInteraction).slots[slotIndex - 1] || null; // Never fall back to a positional door action.
-        const el = document.getElementById('btnAction' + slotIndex);
-        const action = el?.dataset.action;
+        const el = document.getElementById(slotIndex <= 3 ? 'btnAction' + slotIndex : 'btnItemAction' + (slotIndex - 3));
+        const action = el?.classList.contains('abt-hidden') ? null : el?.dataset.action;
         if (window.AdventuringJug?.held?.() && slotIndex <= 3) return buttons[slotIndex - 1] || null;
         if (window.AdventuringTools?.isHoldingTorch?.() && slotIndex <= 2) return buttons[slotIndex - 1] || null;
-        return (action && buttons.find(b => b.action === action)) || buttons[slotIndex - 1] || null;
+        return el ? (action && buttons.find(b => b.action === action)) || null : buttons[slotIndex - 1] || null;
       }
       function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
@@ -29900,6 +29956,8 @@
         for (const pressId of visibleWeaponContextPresses) window.GameplayInputRouter?.endContextPress?.(pressId);
         visibleWeaponContextPresses.clear(); // A lost keyup must not swallow a later weapon release after focus returns.
       });
+      const ordinaryThrownPresses = new Set(); // Physical source which began a thrown charge; unrelated releases cannot fire it.
+      const semanticWeaponPresses = new Map(); // Physical source -> original combat slot; release never consults the newly equipped tool.
       const flaskActionPresses = new Set(); // Pairs physical flask holds with exactly one release across keyboard, controller, and mouse.
       const heldItemActionPresses = new Set(); // Pairs a holdToCommit action's press with its release even if the arch's displayed button changes mid-hold.
       const torchThrowActionPresses = new Set(); // Retains the original keyboard/controller/mouse press across action-bar changes.
@@ -29921,15 +29979,89 @@
           && heldMode === 'tool' && (activeTool === 'weapon' || activeTool === 'ranged')
           && computeActionButtons().some(button => button.action === 'potion_select' && button.allowed);
       }
+      function cancelInputAction(actionId, source) {
+        if (dispatchWorldInputClaim(actionId, 'cancel', source) || dispatchWorldInputClaim(actionId, 'cancel', 'farmwork:' + source)) return;
+        window.DevMapFurniture?.handleGameplayAction?.(actionId, 'release');
+        window.WallOrnamentPlacement?.handleGameplayAction?.(actionId, 'release'); // Release placement's internal ownership without another commit.
+        if (actionId === 'dodge') window.PlayerDowned?.setGiveUpHeld?.(false);
+        if (visibleWeaponContextPresses.delete(source + ':' + actionId)) window.GameplayInputRouter.endContextPress(source + ':' + actionId);
+        const slot = semanticWeaponPresses.get(source); // Only the source which began the weapon press can abort its captured slot.
+        if (slot) { semanticWeaponPresses.delete(source); window.Combat?.input?.abortPress?.(slot); }
+        if (flaskActionPresses.delete(actionId)) window.AlchemyFlasks?.cancelAim?.();
+        if (heldItemActionPresses.delete(actionId)) window.HeldItemActionInput?.abort?.();
+        if (torchThrowActionPresses.delete(actionId)) window.AdventuringTools?.cancelThrow?.('input-canceled');
+        if (campfireActionPresses.delete(actionId)) window.WildernessCampfire?.endInteractionHold?.(actionId, true);
+        furniturePlacementActionPresses.delete(actionId);
+        if (heldChargeInputId === actionId) { heldChargeInputId = null; actionHeldDown = false; }
+        if (actionId === 'action1') {
+          actionHeldDown = false;
+        }
+        if (ordinaryThrownPresses.delete(source)) window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('input-canceled');
+        const selector = actionId === 'action3' ? potionAction3Press : actionId === 'action2' ? rangedAmmoAction2Press : actionId === 'toolSelect' ? toolSelectPress : null; // Never commit a held selector on disconnect or focus loss.
+        if (selector?.down) {
+          if (selector.timer) clearTimeout(selector.timer);
+          if (selector.held) window._desktopSelectionArc?.close?.();
+          window._desktopSelectionArc?.endHeldSelection?.();
+          selector.down = false; selector.held = false; selector.timer = null;
+          if (selector === toolSelectPress) selector.contextPickup = false;
+        }
+      }
+
+      function executePhysicalGameplayAction(actionId, phase, detail) {
+        if (phase === 'press') { runInputAction(actionId,phase,detail.source,detail.event); return true; }
+        if (phase === 'cancel') cancelInputAction(actionId, detail.source);
+        else {
+          if (phase === 'release' && actionId === 'dodge') window.PlayerDowned?.setGiveUpHeld?.(false);
+          const slot = phase === 'release' ? semanticWeaponPresses.get(detail.source) : null; // A held weapon owns release before any newly opened modal/selector.
+          if (slot) {
+            semanticWeaponPresses.delete(detail.source);
+            if (slot === 1 && !heldChargeInputId) actionHeldDown = false;
+            window.Combat?.input?.pressEnd(slot, detail.event);
+            return;
+          }
+          runInputAction(actionId, phase, detail.source, detail.event);
+        }
+      }
+
+      function routeGameplayInput(actionId, phase, source, event = null) {
+        return window.GameplayInputRouter.routePhysical(actionId, phase, {source,event,exclusive:true}, executePhysicalGameplayAction);
+      }
+
+      function tapGameplayInput(actionId, source, event = null) {
+        return window.GameplayInputRouter.tapPhysical(actionId, {source,event,exclusive:true}, executePhysicalGameplayAction);
+      }
+
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
         if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()
             && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
-        if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton()); // Reserve before potion/jug selection.
-        if (window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
           window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
           return; // Never let a downed Dodge press reach travel, climb, placement, or an ordinary evade.
         }
+        if (phase === 'release') {
+          // The original held interaction wins over any newly opened modal, farm planner or equipment selection.
+          if (dispatchWorldInputClaim(actionId,'release',source) || dispatchWorldInputClaim(actionId,'release','farmwork:'+source)) return;
+          if (window.DevMapFurniture?.handleGameplayAction?.(actionId,'release') || window.WallOrnamentPlacement?.handleGameplayAction?.(actionId,'release')) return;
+          if (campfireActionPresses.delete(actionId)) { window.WildernessCampfire?.endInteractionHold?.(actionId); return; }
+          if (flaskActionPresses.delete(actionId)) { window.AlchemyFlasks?.confirmThrow(); return; }
+          if (heldChargeInputId === actionId) { heldChargeInputId=null; actionHeldDown=false; }
+          else if (actionId==='action1' && !heldChargeInputId) actionHeldDown=false;
+          if (visibleWeaponContextPresses.delete(source+':'+actionId)) window.GameplayInputRouter.endContextPress(source+':'+actionId);
+          if (heldItemActionPresses.delete(actionId)) { window.HeldItemActionInput?.release(); return; }
+          if (torchThrowActionPresses.delete(actionId)) { window.AdventuringTools?.releaseThrow?.('input-action-release'); return; }
+          if (furniturePlacementActionPresses.delete(actionId)) return;
+          if (ordinaryThrownPresses.delete(source)) {
+            if (heldMode === 'tool' && activeTool === 'ranged') window.HobunjiRangedWeaponArchetypes?.releaseThrownCharge?.('input-action-release');
+            else window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('equipment-changed');
+            return;
+          }
+          // Only the selectors which actually started on this press may consume a terminal edge.
+          if (!(actionId==='toolSelect' && toolSelectPress.down) &&
+              !(actionId==='action3' && potionAction3Press.down) &&
+              !(actionId==='action2' && rangedAmmoAction2Press.down)) return;
+        }
+        if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton()); // Reserve before potion/jug selection.
+        if (phase === 'press' && window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'perceptionMode') {
           if (phase === 'press') window.PerceptionMode?.toggle(); // No cooldown; the cost is half movement speed while active.
           return;
@@ -29945,7 +30077,7 @@
           runActionButtonAtSlot(actionId === 'action1' ? 1 : 2, actionId);
           return; // In ordinary gameplay no context claim or placement override may take the two held torch slots.
         }
-        if (window.FarmworkUI?.isPlanning?.()) {
+        if (phase === 'press' && window.FarmworkUI?.isPlanning?.()) {
           if (['action1', 'action2', 'action3'].includes(actionId)) {
             if (phase === 'press') interruptBandagingForAction('farmwork-' + actionId, 'world-interaction');
             dispatchWorldInputClaim(actionId, phase, 'farmwork:' + source);
@@ -29964,20 +30096,15 @@
           && (window.DevMapFurniture?.isActive?.() || window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.())) {
           interruptBandagingForAction('furniture-editor-' + actionId, 'world-interaction'); // Placement claims can execute before the usual action dispatcher.
         }
-        if (window.DevMapFurniture?.handleGameplayAction?.(actionId, phase)) {
+        if (phase==='press' && window.DevMapFurniture?.handleGameplayAction?.(actionId, phase)) {
           if (phase === 'press') refreshActionBar();
           return;
         }
-        if (window.WallOrnamentPlacement?.handleGameplayAction?.(actionId, phase)) {
+        if (phase==='press' && window.WallOrnamentPlacement?.handleGameplayAction?.(actionId, phase)) {
           if (phase === 'press') refreshActionBar(); // Physical Action 1/2 must clear/rebuild the touch arch after wall confirm/cancel.
           return;
         }
-        if (window.__mapEditorGizmoActive) return;
-        if(phase==='release'&&dispatchWorldInputClaim(actionId,'release',source))return; // Pair a world-owned press even if the prompt disappears before button-up; never send an unmatched weapon release.
-        if (phase === 'release' && campfireActionPresses.delete(actionId)) {
-          window.WildernessCampfire?.endInteractionHold?.(actionId);
-          return; // Held Action 2 release leaves the newly opened campfire selection menu available.
-        }
+        if (phase === 'press' && window.__mapEditorGizmoActive) return;
         if (actionId === 'toolSelect') {
           if (phase === 'release') {
             if (!toolSelectPress.down) return;
@@ -30013,7 +30140,7 @@
           }, desktopTapWindowMs());
           return;
         }
-        if (window._desktopSelectionArc?.toolMenuOpen?.()) {
+        if (phase === 'press' && window._desktopSelectionArc?.toolMenuOpen?.()) {
           const isToolBrowseAction = ['action1', 'action2', 'itemPrev', 'itemNext', 'toolPrev', 'toolNext'].includes(actionId); // Keyboard browsing mirrors controller stick selection while Tool Select is held.
           if (isToolBrowseAction && phase === 'press') {
             if (actionId === 'action1') window._desktopSelectionArc.commit();
@@ -30039,7 +30166,7 @@
           window._desktopSelectionArc?.openPotions();
           return;
         }
-        if (window._desktopSelectionArc?.entryMenuOpen?.() && !(actionId === 'action2' && activeTool === 'ranged' && rangedAmmoAction2Press.down) && !(actionId === 'action3' && potionAction3Press.down)) {
+        if (phase === 'press' && window._desktopSelectionArc?.entryMenuOpen?.() && !(actionId === 'action2' && activeTool === 'ranged' && rangedAmmoAction2Press.down) && !(actionId === 'action3' && potionAction3Press.down)) {
           const isSelectorAction = ['action1', 'action2', 'interact', 'itemPrev', 'itemNext', 'toolPrev', 'toolNext'].includes(actionId); // Common keyboard/controller selector vocabulary.
           if (isSelectorAction && phase === 'press') {
             if (actionId === 'action1' || actionId === 'interact') window._desktopSelectionArc.commit();
@@ -30053,7 +30180,7 @@
         // the Bronzeworks Smithy) replace that slot and must remain usable
         // even while the ranged tool is equipped.
         if ((actionId === 'action2' && !window.WorldActionInputClaims?.hasClaim?.('action2') && heldMode === 'tool' && activeTool === 'ranged'
-          && actionButtonForPhysicalSlot(2)?.action === 'ammo_select') || rangedAmmoAction2Press.down) {
+          && actionButtonForPhysicalSlot(2)?.action === 'ammo_select') || (actionId === 'action2' && rangedAmmoAction2Press.down)) {
           if (phase === 'release') {
             if (!rangedAmmoAction2Press.down) return;
             rangedAmmoAction2Press.down = false;
@@ -30070,10 +30197,6 @@
           window._desktopSelectionArc?.openAmmo();
           return;
         }
-        if (phase === 'release' && furniturePlacementActionPresses.delete(actionId)) {
-          if (actionId === 'action1') actionHeldDown = false;
-          return;
-        }
         if (phase === 'press' && furniturePlacementModeArmed() && (actionId === 'action1' || actionId === 'interact' || actionId === 'action2')) {
           interruptBandagingForAction('furniture-place-' + actionId, 'world-interaction'); // Placing/canceling held furniture happens on this initial press.
           furniturePlacementActionPresses.add(actionId);
@@ -30086,34 +30209,7 @@
           commitFurniturePlacementAt(furniturePlacementReticle.col, furniturePlacementReticle.row);
           return;
         }
-        if (phase === 'release') {
-          if (flaskActionPresses.delete(actionId)) { window.AlchemyFlasks?.confirmThrow(); return; }
-          if (heldChargeInputId === actionId) {
-            heldChargeInputId = null;
-            actionHeldDown = false;
-          } else if (actionId === 'action1' && !heldChargeInputId) {
-            actionHeldDown = false;
-          }
-          if (visibleWeaponContextPresses.delete(source + ':' + actionId)) {
-            window.GameplayInputRouter?.endContextPress?.(source + ':' + actionId);
-            return;
-          }
-          const releaseSlot = weaponActionSlot(actionId);
-          if (releaseSlot) { window.Combat.input.pressEnd(releaseSlot, physicalEvent); return; }
-          if (heldItemActionPresses.delete(actionId)) { window.HeldItemActionInput?.release(); return; }
-          if (torchThrowActionPresses.delete(actionId)) {
-            window.AdventuringTools?.releaseThrow?.('input-action-release');
-            return;
-          }
-          if (actionId === 'action1' && heldMode === 'tool' && activeTool === 'ranged') {
-            const thrownBridge = window.HobunjiRangedWeaponArchetypes; // Used so controller/keyboard/mouse Action 1 releases the same active thrown charge through shared input ownership.
-            if (thrownBridge?.ownsThrownInput?.() ?? thrownBridge?.activeThrownChargeItemKey?.()) {
-              thrownBridge.releaseThrownCharge?.('input-action-release');
-              return;
-            }
-          }
-          return;
-        }
+        if (phase === 'release') return;
         if (window.Fishing?.state?.active) {
           if (actionId === 'interact' || actionId === 'action1') {
             interruptBandagingForAction('fish_primary', 'world-interaction');
@@ -30139,7 +30235,9 @@
         }
         const weaponSlot = weaponActionSlot(actionId);
         if (weaponSlot) {
+          if ([...semanticWeaponPresses.values()].includes(weaponSlot)) return; // Another physical source already owns this default weapon slot.
           if (actionId === 'action1') actionHeldDown = true;
+          semanticWeaponPresses.set(source, weaponSlot);
           window.Combat.input.pressStart(weaponSlot, physicalEvent);
           return;
         }
@@ -30154,7 +30252,11 @@
             else runActionButtonAtSlot(slot); // Couldn't begin a hold (e.g. controller unavailable) — fall back to the immediate dispatcher.
             return;
           }
+          const thrownBridge=window.HobunjiRangedWeaponArchetypes;
+          const isThrown=btn?.action==='shoot' && thrownBridge?.isThrown?.(window.RangedWeapons?.equippedRangedKey?.());
+          if(isThrown && thrownBridge.ownsThrownInput?.())return; // Another device owns the charge.
           runActionButtonAtSlot(slot);
+          if(isThrown && thrownBridge.ownsThrownInput?.())ordinaryThrownPresses.add(source);
           return;
         }
         if (actionId === 'dodge') { performContextAction(); return; }
@@ -30181,7 +30283,8 @@
         }
         if (actionId === 'toolPrev' || actionId === 'toolNext') { cycleActiveTool(actionId === 'toolPrev' ? -1 : 1); return; }
         if (actionId === 'weaponSwitch') { toggleQuickWeaponSwitch(); return; }
-        const tool = { tool1: 'shovel', tool2: 'hoe', tool4: 'axe', tool5: 'pick', tool6: 'harpoon' }[actionId];
+        if (actionId === 'stowEquipment') { putAwayHeldEquipment(); return; }
+        const tool = { tool1: 'shovel', tool2: 'hoe', tool3: 'weapon', tool4: 'axe', tool5: 'pick', tool6: 'harpoon' }[actionId];
         if (tool) setActiveTool(tool);
       }
       function getActionForButton(device, button, heldShift = null) {
@@ -30209,12 +30312,9 @@
       }
       let controllerTargetHorizontalLatch = 0; // Blocks repeat target changes and remapped virtual stick actions until the stick returns to neutral.
       function releaseControllerGameplayInput(reason = 'released') {
-        for (const button of gamepadState.previous) {
-          const actionId = gamepadState.actionByButton.get(button) || getActionForButton('controller', button, gamepadState.activeShift);
-          if (actionId) runInputAction(actionId, 'release', 'controller:' + button);
-        }
+        window.GameplayInputRouter.cancelPhysical('controller:');
+        gamepadState.primeButtonsOnResume = true;
         gamepadState.previous.clear();
-        gamepadState.actionByButton.clear();
         gamepadState.activeShift = null;
         controllerTargetHorizontalLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
         input.x = 0; input.y = 0;
@@ -30286,10 +30386,12 @@
         if (window.__mapEditorGizmoActive) {
           input.x = 0; input.y = 0; controllerLookActive = false;
           controllerTargetHorizontalLatch = 0; // Editor owns this stick, never a combat target.
-          gamepadState.previous.clear(); gamepadState.activeShift = null;
+          if(gamepadState.previous.size)releaseControllerGameplayInput('released to editor');
+          gamepadState.primeButtonsOnResume=true;
           return;
         }
         const padChanged = !gamepadState.hadPad || gamepadState.activePadIndex !== pad.index; // Used to prime edges when a controller connects or deliberate input switches pads.
+        if (padChanged && gamepadState.hadPad) releaseControllerGameplayInput('released on controller change');
         gamepadState.hadPad = true;
         gamepadState.activePadIndex = pad.index;
         if (padChanged) gamepadState.primeButtonsOnResume = true;
@@ -30388,8 +30490,7 @@
           // Dodge/action press on the very next frame. Seed edge state from
           // the still-held snapshot; ordinary releases clear it naturally.
           gamepadState.previous = new Set(down);
-          gamepadState.actionByButton.clear();
-          gamepadState.activeShift = heldShift || null;
+            gamepadState.activeShift = heldShift || null;
           gamepadState.primeButtonsOnResume = false;
           publishControllerStatus(pad, rightStickOwner === 'camera' ? 'gameplay' : rightStickOwner, move, look);
           return;
@@ -30398,24 +30499,21 @@
           if (gamepadState.previous.has(button) || button === heldShift?.button) continue;
           const actionId = getActionForButton('controller', button, heldShift);
           if (actionId) {
-            gamepadState.actionByButton.set(button, actionId); // Pairs release with the action pressed even if a held mode shift changes first.
             lastInputDevice = 'controller';
-            runInputAction(actionId, 'press', 'controller:' + button);
+            routeGameplayInput(actionId, 'press', 'controller:' + button);
           }
         }
         for (const button of gamepadState.previous) {
           if (down.has(button)) continue;
-          const actionId = gamepadState.actionByButton.get(button) || getActionForButton('controller', button, gamepadState.activeShift);
-          if (actionId) runInputAction(actionId, 'release', 'controller:' + button);
-          gamepadState.actionByButton.delete(button);
+          routeGameplayInput(null, 'release', 'controller:' + button);
         }
         gamepadState.previous = down;
         gamepadState.activeShift = heldShift || null;
         publishControllerStatus(pad, rightStickOwner === 'camera' ? 'gameplay' : rightStickOwner, move, look);
       }
-      window.addEventListener('focus', () => { gamepadState.focused = true; });
+      window.addEventListener('focus', () => { gamepadState.focused = true; gamepadState.primeButtonsOnResume = true; });
       window.addEventListener('blur', () => { gamepadState.focused = false; releaseControllerGameplayInput('released on blur'); });
-      document.addEventListener('visibilitychange', () => { if (document.hidden) { gamepadState.focused = false; releaseControllerGameplayInput('released while hidden'); } });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) { gamepadState.focused = false; releaseControllerGameplayInput('released while hidden'); } else {gamepadState.focused=document.hasFocus();gamepadState.primeButtonsOnResume=true;} });
       window.addEventListener('gamepaddisconnected', event => {
         if (event.gamepad?.index === gamepadState.activePadIndex) {
           releaseControllerGameplayInput('released on disconnect event');
@@ -30491,10 +30589,10 @@
         if (window.Fishing?.state?.active) {
           if (key === 'escape') { event.preventDefault(); window.Fishing?.close(); return; }
           const fishingBoundAction = getActionForButton('desktop', event.code);
-          if (fishingBoundAction === 'dodge') { event.preventDefault(); window.Fishing.close(); return; }
+          if (fishingBoundAction === 'dodge') { event.preventDefault(); if (!event.repeat) routeGameplayInput('dodge', 'press', 'keyboard:' + event.code, event); return; }
           if (fishingBoundAction === 'interact' || fishingBoundAction === 'action1' || key === ' ' || key === 'enter') {
             event.preventDefault();
-            window.Fishing?.primaryAction();
+            if (!event.repeat) routeGameplayInput('action1', 'press', 'keyboard:' + event.code, event);
           }
           return;
         }
@@ -30528,9 +30626,9 @@
         // and H (message log) now live in js/qol-hotkeys.js.
         if (window.QolHotkeys?.handleKey(event)) return;
         if (menuOpen) return;
-        if (key === 'z') {
+        if (key === 'z' && !getActionForButton('desktop', event.code)) {
           event.preventDefault();
-          if (!event.repeat) putAwayHeldEquipment();
+          if (!event.repeat) routeGameplayInput('stowEquipment', 'press', 'keyboard:' + event.code, event);
           return;
         }
         const boundDesktopAction = getActionForButton('desktop', event.code);
@@ -30545,7 +30643,7 @@
         const reservedDesktopCodes = [inputBindings.desktop.interact, 'KeyQ', inputBindings.desktop.utilityMenu];
         if (boundDesktopAction && !reservedDesktopCodes.includes(event.code)) {
           event.preventDefault();
-          if (!event.repeat) runInputAction(boundDesktopAction, 'press', 'keyboard:' + event.code, event);
+          if (!event.repeat) routeGameplayInput(boundDesktopAction, 'press', 'keyboard:' + event.code, event);
           return;
         }
         if (key === 'shift') {
@@ -30556,20 +30654,16 @@
           event.preventDefault(); input.keys.add(key);
         }
 
-        if (key === 'e') {
+        if (event.code === inputBindings.desktop.interact) {
           event.preventDefault();
-          if (isDesktop) {
-            startDesktopHoldKey('e', event);
-            return;
-          }
+          if (isDesktop) routeDesktopHoldKey('e', event);
+          else if (!event.repeat) routeGameplayInput('interact', 'press', 'keyboard:' + event.code, event);
+          return;
         }
         if (key === 'q') {
           event.preventDefault();
-          if (isDesktop) { startDesktopHoldKey('q', event); return; }
-          const actions = toolActions[activeTool];
-          const idx = actions.indexOf(activeAction);
-          activeAction = actions[(idx + 1) % actions.length];
-          refreshActionBar();
+          if (isDesktop) { routeDesktopHoldKey('q', event); return; }
+          if (!event.repeat) routeGameplayInput('cycleToolAction', 'press', 'keyboard:' + event.code, event);
           return;
         }
         // Utility Menu: hold to open the utilities wheel (Character View,
@@ -30581,45 +30675,20 @@
         // in Settings actually takes effect.
         if (isDesktop && event.code === inputBindings.desktop.utilityMenu) {
           event.preventDefault();
-          startDesktopHoldKey('c', event);
+          routeDesktopHoldKey('c', event);
           return;
         }
 
-        // Legacy unbound primary keys. Configured action bindings return above;
-        // desktop E is handled as Interact on keyup after its tool-wheel hold.
-        if (key === ' ' || key === 'enter' || key === 'e') {
-          event.preventDefault();
-          if (!event.repeat) {
-            actionHeldDown = true;
-            useActiveAction();
-          }
-          return;
-        }
+        // A remapped default key is not a hidden second binding.
+        if (Object.values(INPUT_DEFAULTS.desktop).includes(event.code)) return;
 
-        if (key === '1') setActiveTool('shovel');
-        if (key === '2') setActiveTool('hoe');
-        if (key === '3') setActiveTool('weapon');
-        if (key === '4') setActiveTool('axe');
-        if (key === '5') setActiveTool('pick');
-        if (key === '6') setActiveTool('harpoon');
-
-        // Item scroll: , / . or [ / ] — Tab/Shift+Tab moved to opening the
-        // menu (see the keydown handler above) so both are free here.
-        if (key === ',' || key === '[') {
-          cycleActiveInventoryItem(-1);
-          window.HudUpdate.refreshItemScroll(); refreshActionBar();
-        }
-        if (key === '.' || key === ']') {
-          event.preventDefault();
-          cycleActiveInventoryItem(event.shiftKey ? -1 : 1);
-          window.HudUpdate.refreshItemScroll(); refreshActionBar();
-        }
+        if (key === '3' && !event.repeat) routeGameplayInput('tool3', 'press', 'keyboard:' + event.code, event);
 
         // X: context action — climbs/cliff-dives a wall in the current
         // facing direction if one's there, otherwise dodges with i-frames
         if (key === 'x') {
           event.preventDefault();
-          performContextAction();
+          if (!event.repeat) routeGameplayInput('dodge', 'press', 'keyboard:' + event.code, event);
           return;
         }
 
@@ -30637,10 +30706,7 @@
 
         // R: cycle active tool's action mode (equivalent to Q on mobile)
         if (key === 'r') {
-          const actions = toolActions[activeTool];
-          const idx = actions.indexOf(activeAction);
-          activeAction = actions[(idx + 1) % actions.length];
-          refreshActionBar();
+          if (!event.repeat) routeGameplayInput('cycleToolAction', 'press', 'keyboard:' + event.code, event);
           return;
         }
       });
@@ -30653,44 +30719,16 @@
         // keydown fell through to the 'e' handling below, which calls
         // useActiveAction() — re-triggering beginFishingCast() and clobbering
         // the ring minigame that press had just opened.
-        if (window.Fishing?.state?.active) return;
+        if (window.Fishing?.state?.active) { routeGameplayInput(null, 'release', 'keyboard:' + event.code, event); return; }
         // Symmetric release for whatever keydown dispatched as a 'press' —
         // same binding lookup/exclusion as keydown above, so a held weapon
         // action (e.g. Space/action1) actually reaches Combat.input.pressEnd
         // instead of only ever firing as an instant tap.
-        const boundDesktopActionUp = getActionForButton('desktop', event.code);
-        if (boundDesktopActionUp && ![inputBindings.desktop.interact, 'KeyQ', inputBindings.desktop.utilityMenu].includes(event.code)) {
-          runInputAction(boundDesktopActionUp, 'release', 'keyboard:' + event.code, event);
-        }
+        if (routeGameplayInput(null, 'release', 'keyboard:' + event.code, event)) return;
         if (key === 'shift') {
           _shiftDownAt = null;
           return;
         }
-        if (key === 'e' && isDesktop) {
-          event.preventDefault();
-          const wasHeld = finishDesktopHoldKey('e');
-          if (!wasHeld) runInteractAction();
-          return;
-        }
-        if (key === 'q' && isDesktop) {
-          event.preventDefault();
-          const wasHeld = finishDesktopHoldKey('q');
-          if (!wasHeld) {
-            const btns = computeActionButtons();
-            const second = btns.find((b, i) => i > 0 && b.allowed && !b.navigationAction);
-            if (second) { activeAction = second.action; useActiveAction(); }
-          }
-          return;
-        }
-        if (isDesktop && event.code === inputBindings.desktop.utilityMenu) {
-          event.preventDefault();
-          // No tap fallback — the utilities wheel only ever does anything
-          // once it's actually open (finishDesktopHoldKey's own arc==='utilities'
-          // branch commits whatever entry was highlighted via releaseSelection()).
-          finishDesktopHoldKey('c');
-          return;
-        }
-        if (key === ' ' || key === 'enter' || key === 'e') actionHeldDown = false;
       });
 
       // Scroll wheel: Q+wheel swaps items, E+wheel swaps tools, otherwise zooms the camera.
@@ -30895,155 +30933,33 @@
       window.addEventListener('pointerup', clearCameraDragPointer);
       window.addEventListener('pointercancel', clearCameraDragPointer);
 
-      // Whatever mouse button is bound to action1/action2 (default: left/
-      // right click) acts as tool action 1/2 (tap/hold) when wielding the
-      // weapon tool — routed through Combat.input so the loadout's 4
-      // ability slots can claim them. Every other tool keeps its previous
-      // click behavior unchanged: action1's button = primary action,
-      // action2's button = secondary action. Resolved through the same
-      // getActionForButton binding lookup keyboard uses (not a literal
-      // e.button === 0/2 check) so rebinding action1/action2 to a
-      // different mouse button — or binding any other action to a mouse
-      // button at all — actually takes effect.
-      const desktopWeaponPointerSlots = new Map(); // Pairs each physical mouse button with the combat slot released below.
-      const desktopHeldItemMousePresses = new Set(); // Pairs action1's direct-viewport-click press with its release for holdToCommit actions.
-      const desktopFurniturePlacementMousePresses = new Set(); // Owns ordinary floor-placement clicks through release.
-      const desktopWallFurnitureMousePresses = new Set(); // Owns reticle wall-placement Action 1/2 mouse presses through release.
+      // Viewport mouse and keyboard/controller now invoke the same semantic executor.
+      // Keep the real DOM timestamps and capture release before UI can swallow it.
       if (isDesktop) {
-        threeContainer.addEventListener('contextmenu', (e) => e.preventDefault());
-        threeContainer.addEventListener('pointerdown', (e) => {
+        threeContainer.addEventListener('contextmenu', e => e.preventDefault());
+        threeContainer.addEventListener('pointerdown', e => {
           if (window.PixelProbe?.armed || menuOpen || (farmEditMode && !furniturePlacementModeArmed()) || e.shiftKey || window.__mapEditorGizmoActive) return;
-          const mouseAction = getActionForButton('desktop', 'Mouse' + e.button);
-          if (mouseAction === 'lockOn') { e.preventDefault(); runInputAction('lockOn', 'press', 'mouse:' + e.button); return; } // preventDefault also stops middle-click autoscroll.
-          if(['action1','action2','action3'].includes(mouseAction)&&window.AdventuringJug?.held?.()){runInputAction(mouseAction,'press','mouse:'+e.button,e);return;}
-          if ((mouseAction === 'action1' || mouseAction === 'action2') && window.AdventuringTools?.isHoldingTorch?.()) { runInputAction(mouseAction, 'press', 'mouse:' + e.button, e); return; }
-          if ((window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.() || window.DevMapFurniture?.isActive?.()) && (mouseAction === 'action1' || mouseAction === 'action2')) {
-            desktopWallFurnitureMousePresses.add(e.button);
-            runInputAction(mouseAction, 'press', 'mouse:' + e.button);
-            return;
-          }
-          if (mouseAction === 'action1' && furniturePlacementModeArmed()) {
-            desktopFurniturePlacementMousePresses.add(e.button);
-            actionHeldDown = true;
-            useActiveAction();
-            return;
-          }
-          if(mouseAction&&dispatchWorldInputClaim(mouseAction,'press','desktop-mouse:' + e.button))return;
-          if (heldMode === 'tool' && activeTool === 'weapon' && window.Combat?.input) {
-            const weaponSlot = weaponActionSlot(mouseAction);
-            const visibleOverride = weaponSlot ? visibleActionOverrideForWeaponSlot(mouseAction) : null;
-            if (visibleOverride) {
-              const pressId = 'mouse:' + e.button; // Mouse presses retain independent ownership from keyboard/controller presses.
-              visibleWeaponContextPresses.add(pressId);
-              window.GameplayInputRouter?.beginContextPress?.(pressId, mouseAction, visibleOverride.button.action);
-              runActionButtonAtSlot(visibleOverride.slot);
-              return;
-            }
-            if (weaponSlot) {
-              desktopWeaponPointerSlots.set(e.button, weaponSlot);
-              if (weaponSlot === 1) actionHeldDown = true;
-              window.Combat.input.pressStart(weaponSlot, e);
-              return;
-            }
-          }
-          if (mouseAction === 'action2' && heldMode === 'tool' && activeTool === 'ranged') { runInputAction('action2', 'press', 'mouse:' + e.button); return; }
-          if (mouseAction === 'action1') {
-            if (heldMode === 'item' && window.AlchemyFlasks?.heldActions?.().length) { runInputAction(mouseAction, 'press', 'mouse:' + e.button); return; }
-            actionHeldDown = true;
-            if (isHoldToCommitAction(activeAction)) {
-              const started = beginHeldItemActionDescriptor(activeAction);
-              if (started) desktopHeldItemMousePresses.add(e.button);
-              else useActiveAction(); // Couldn't begin a hold — fall back to the immediate dispatcher.
-            } else {
-              useActiveAction();
-            }
-            return;
-          }
-          if (mouseAction) runInputAction(mouseAction, 'press', 'mouse:' + e.button); // Any other action bound to a mouse button (e.g. a side button bound to Dodge).
+          const actionId = getActionForButton('desktop', 'Mouse' + e.button); // Rebindable semantic action, captured once on press.
+          if (!actionId) return;
+          if (actionId === 'lockOn') e.preventDefault();
+          routeGameplayInput(actionId, 'press', 'mouse:' + e.button, e);
         });
       }
       function finishDesktopMouseAction(e) {
-        // Pointer Lock can report the physical release as a MouseEvent (with
-        // no pointerType), so accept both forms and rely on press ownership.
-        if (!isDesktop) return;
-        if (e.pointerType && e.pointerType !== 'mouse') return;
-        if (visibleWeaponContextPresses.delete('mouse:' + e.button)) {
-          window.GameplayInputRouter?.endContextPress?.('mouse:' + e.button);
-          if (weaponActionSlot(getActionForButton('desktop', 'Mouse' + e.button)) === 1) actionHeldDown = false;
-          return;
-        }
-        const ownedSlot = desktopWeaponPointerSlots.get(e.button);
-        if (ownedSlot) {
-          desktopWeaponPointerSlots.delete(e.button);
-          if (ownedSlot === 1) actionHeldDown = false;
-          window.Combat?.input?.pressEnd(ownedSlot, e);
-          return;
-        }
-        const mouseAction = getActionForButton('desktop', 'Mouse' + e.button);
-        if (desktopWallFurnitureMousePresses.delete(e.button)) {
-          runInputAction(mouseAction, 'release', 'mouse:' + e.button);
-          return;
-        }
-        if (desktopFurniturePlacementMousePresses.delete(e.button)) {
-          actionHeldDown = false;
-          return;
-        }
-        if(mouseAction&&dispatchWorldInputClaim(mouseAction,'release','desktop-mouse:' + e.button))return;
-        if (heldMode === 'tool' && activeTool === 'weapon' && window.Combat?.input) {
-          const weaponSlot = weaponActionSlot(mouseAction);
-          if (weaponSlot) {
-            if (weaponSlot === 1) actionHeldDown = false;
-            window.Combat.input.pressEnd(weaponSlot, e);
-            return;
-          }
-        }
-        if (mouseAction === 'action2' && heldMode === 'tool' && activeTool === 'ranged') { runInputAction('action2', 'release', 'mouse:' + e.button); return; }
-        if (mouseAction === 'action1') {
-          if (flaskActionPresses.has(mouseAction)) { runInputAction(mouseAction, 'release', 'mouse:' + e.button); return; }
-          actionHeldDown = false;
-          if (desktopHeldItemMousePresses.delete(e.button)) {
-            window.HeldItemActionInput?.release();
-            return;
-          }
-          if (heldMode === 'tool' && activeTool === 'ranged' && (window.HobunjiRangedWeaponArchetypes?.ownsThrownInput?.() ?? window.HobunjiRangedWeaponArchetypes?.activeThrownChargeItemKey?.())) {
-            runInputAction('action1', 'release', 'mouse:' + e.button);
-            return;
-          }
-          return;
-        }
-        if (mouseAction) runInputAction(mouseAction, 'release', 'mouse:' + e.button);
+        if (!isDesktop || (e.pointerType && e.pointerType !== 'mouse')) return;
+        routeGameplayInput(null, 'release', 'mouse:' + e.button, e);
       }
-      // Capture release before action-arch/backdrop handlers can consume a
-      // moved right-click gesture. `contextmenu` is Chromium/Opera's final
-      // event for some right-drags even when their ordinary up event is lost.
       window.addEventListener('pointerup', finishDesktopMouseAction, true);
       window.addEventListener('mouseup', finishDesktopMouseAction, true);
       window.addEventListener('auxclick', finishDesktopMouseAction, true);
-      window.addEventListener('contextmenu', (e) => {
-        if (!isDesktop || !desktopWeaponPointerSlots.has(2)) return;
+      window.addEventListener('contextmenu', e => {
+        if (!isDesktop || !window.GameplayInputRouter.hasPhysical('mouse:2')) return;
         e.preventDefault();
         if ((Number(e.buttons) & 2) === 0) finishDesktopMouseAction(e);
       }, true);
-      window.addEventListener('pointercancel', (e) => {
-        if (!isDesktop) return;
-        if (e.pointerType && e.pointerType !== 'mouse') return;
-        for (const [button, slot] of desktopWeaponPointerSlots) {
-          desktopWeaponPointerSlots.delete(button);
-          if (slot === 1) actionHeldDown = false;
-          window.Combat?.input?.abortPress?.(slot);
-        }
-        for (const button of [...desktopHeldItemMousePresses]) {
-          desktopHeldItemMousePresses.delete(button);
-          actionHeldDown = false;
-          window.HeldItemActionInput?.abort();
-        }
-        desktopFurniturePlacementMousePresses.clear();
-        desktopWallFurnitureMousePresses.clear();
-        for (const pressId of [...visibleWeaponContextPresses]) {
-          if (!pressId.startsWith('mouse:')) continue;
-          visibleWeaponContextPresses.delete(pressId);
-          window.GameplayInputRouter?.endContextPress?.(pressId);
-        }
+      window.addEventListener('pointercancel', e => {
+        if (!isDesktop || (e.pointerType && e.pointerType !== 'mouse')) return;
+        window.GameplayInputRouter.cancelPhysical('mouse:');
       }, true);
 
       // Mouse-look: raycast cursor onto ground plane to get world position
@@ -31059,10 +30975,10 @@
           // A missing right-button up can still be proven by the buttons
           // bitmask on the next real mouse event. End the owned hold before
           // camera-look or aiming gets a chance to use that event.
-          if (desktopWeaponPointerSlots.has(2) && (Number(e.buttons) & 2) === 0) {
+          if (window.GameplayInputRouter.hasPhysical('mouse:2') && (Number(e.buttons) & 2) === 0) {
             finishDesktopMouseAction({ button: 2, pointerType: 'mouse' });
           }
-          if (desktopWeaponPointerSlots.has(0) && (Number(e.buttons) & 1) === 0) {
+          if (window.GameplayInputRouter.hasPhysical('mouse:0') && (Number(e.buttons) & 1) === 0) {
             finishDesktopMouseAction({ button: 0, pointerType: 'mouse' });
           }
           // __mapEditorPanelOpen covers the whole Map Edit panel session,

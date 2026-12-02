@@ -4,8 +4,8 @@
 // updateToolMesh() while an inventory item is held. Tool actions normally fire
 // at the strike point inside that update loop, so a plant_* action queued while
 // holding seeds can remain frozen until the player switches back to a tool.
-// Planting is an item action, not a tool strike: intercept its semantic action
-// input and use HobunjiInventoryActionMetadataBridge.tryPlantAction() directly.
+// Planting is an immediate item action. GameplayInputRouter drives the native arch
+// and game.js delegates mutation to the inventory metadata bridge.
 (() => {
   'use strict';
 
@@ -21,13 +21,6 @@
     return window.HobunjiInventoryActionMetadataBridge || null;
   }
 
-  function actionButtonFromEvent(event) {
-    const direct = event?.target?.closest?.('button.abt'); // Used for ordinary pointer events whose target is the button or one of its icon children.
-    if (direct?.dataset?.action?.startsWith('plant_')) return direct;
-    const path = typeof event?.composedPath === 'function' ? event.composedPath() : []; // Used for pointer-capture/shadow-DOM cases where event.target is no longer the original action button.
-    return path.find(node => node?.matches?.('button.abt') && node.dataset?.action?.startsWith('plant_')) || null;
-  }
-
   function visiblePlantSlot() {
     if (typeof document === 'undefined') return null;
     for (let index = 0; index < ARCH_IDS.length; index++) {
@@ -39,113 +32,11 @@
     return null;
   }
 
-  function makePointerCancel(sourceEvent) {
-    if (typeof PointerEvent === 'function') {
-      return new PointerEvent('pointercancel', {
-        bubbles: true,
-        cancelable: true,
-        pointerId: sourceEvent.pointerId,
-        pointerType: sourceEvent.pointerType || 'touch',
-        clientX: Number(sourceEvent.clientX) || 0,
-        clientY: Number(sourceEvent.clientY) || 0,
-      });
-    }
-    const fallback = new Event('pointercancel', { bubbles: true, cancelable: true }); // Used by older WebViews that implement pointer listeners but do not expose the PointerEvent constructor.
-    for (const [key, value] of Object.entries({
-      pointerId: sourceEvent.pointerId,
-      pointerType: sourceEvent.pointerType || 'touch',
-      clientX: Number(sourceEvent.clientX) || 0,
-      clientY: Number(sourceEvent.clientY) || 0,
-    })) {
-      try { Object.defineProperty(fallback, key, { configurable: true, value }); } catch (_) { /* best-effort compatibility field */ }
-    }
-    return fallback;
-  }
-
-  function cleanNativeButtonState(button, sourceEvent) {
-    if (!button?.dispatchEvent) return;
-    const wasHidden = button.classList.contains('abt-hidden'); // Used to prevent game.js's pointercancel cleanup from firing the queued tool-swing action itself.
-    button.classList.add('abt-hidden');
-    try { button.dispatchEvent(makePointerCancel(sourceEvent)); }
-    finally { if (!wasHidden) button.classList.remove('abt-hidden'); }
-  }
-
   function dispatchPlant(action) {
     const api = plantApi(); // Used as the single public owner of planting validation, inventory mutation, persistence, and feedback.
     if (!api?.tryPlantAction || !String(action || '').startsWith('plant_')) return false;
     const result = api.tryPlantAction(action);
     return result?.handled !== false;
-  }
-
-  function installPointerDispatch() {
-    if (typeof document === 'undefined' || document.__heldSeedPointerDispatchInstalled) return;
-    document.__heldSeedPointerDispatchInstalled = true;
-
-    document.addEventListener('pointerdown', event => {
-      const button = actionButtonFromEvent(event);
-      if (!button) return;
-      pointerStates.set(event.pointerId, {
-        button,
-        x: Number(event.clientX) || 0,
-        y: Number(event.clientY) || 0,
-        moved: false,
-      });
-    }, true);
-
-    document.addEventListener('pointermove', event => {
-      const state = pointerStates.get(event.pointerId);
-      if (!state || state.moved) return;
-      const dx = (Number(event.clientX) || 0) - state.x;
-      const dy = (Number(event.clientY) || 0) - state.y;
-      if (Math.hypot(dx, dy) > 18) state.moved = true;
-    }, true);
-
-    document.addEventListener('pointercancel', event => {
-      pointerStates.delete(event.pointerId);
-    }, true);
-
-    document.addEventListener('pointerup', event => {
-      const state = pointerStates.get(event.pointerId);
-      pointerStates.delete(event.pointerId);
-      if (!state || state.moved) return; // Drag-to-aim remains owned by game.js and must not plant at the gesture's original tile.
-      const button = actionButtonFromEvent(event) || state.button;
-      const action = button?.dataset?.action || '';
-      if (!action.startsWith('plant_')) return;
-
-      // Do not filter on pointerType/isTrusted here. Some Android WebViews and
-      // desktop touch emulation report coarse taps as mouse pointers; game.js
-      // still receives those pointer events, so this bridge must claim the
-      // semantic Plant action regardless of how the browser labels the pointer.
-      // Dispatch first: if the planting owner is not initialized yet, leave the
-      // event untouched so game.js retains its original fallback behavior.
-      if (!dispatchPlant(action)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      cleanNativeButtonState(button, event);
-    }, true);
-  }
-
-  function currentDesktopBinding(slot) {
-    const input = window.SCRATCHBONES_CONFIG?.game?.input || {}; // Used to preserve the user's configured semantic action bindings instead of hard-coding Space/Enter/etc.
-    const actionId = `action${slot}`;
-    const authored = Array.isArray(input.actions) ? input.actions.find(action => action?.id === actionId)?.desktop : null; // Used as the default binding for this semantic action slot.
-    let saved = null; // Used to merge any locally remapped desktop input over the authored default.
-    try { saved = JSON.parse(localStorage.getItem(input.storageKey || 'scratchbones.inputBindings.v1') || 'null'); }
-    catch (_) { saved = null; }
-    return saved?.desktop?.[actionId] || authored || null;
-  }
-
-  function installKeyboardDispatch() {
-    if (typeof document === 'undefined' || document.__heldSeedKeyboardDispatchInstalled) return;
-    document.__heldSeedKeyboardDispatchInstalled = true;
-    document.addEventListener('keydown', event => {
-      if (event.repeat) return;
-      const plant = visiblePlantSlot(); // Used so keyboard follows the same slot the mobile arch and controller semantics expose right now.
-      if (!plant || event.code !== currentDesktopBinding(plant.slot)) return;
-      if (!dispatchPlant(plant.action)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }, true);
   }
 
   function isReticleMesh(object) {
@@ -209,8 +100,6 @@
     prototype.__heldSeedReticleHookInstalled = true;
   }
 
-  installPointerDispatch();
-  installKeyboardDispatch();
   installReticleRenderHook();
 
   window.HobunjiHeldSeedActionBridge = {

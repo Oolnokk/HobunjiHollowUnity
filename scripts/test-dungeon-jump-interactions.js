@@ -94,6 +94,7 @@ runtimeWindow.DevRandomRuinInteractions={invokeFocusedControl(kind,owner){
   if(!control)return false;
   control.onPress();return true;
 }};
+vm.runInNewContext(read('docs/js/world-action-input-claims.js'), {window:runtimeWindow,document:runtimeDocument,console});
 vm.runInNewContext(read('docs/js/dev-random-ruin-motion-runtime.js'), {
   window: runtimeWindow,
   document: runtimeDocument,

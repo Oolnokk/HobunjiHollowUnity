@@ -66,7 +66,6 @@
     return device === 'touch' || (device === 'controller' && !controllerActionAvailable('interact'));
   } // Touch has no Interact key; inside ruins the controller's Interact key may be claimed by Jump.
 
-  const claimedArchPointerPresses = new Map(); // Keeps physical press ownership paired even if a pickup immediately removes its arch icon.
   function claimedArchButton(event) {
     const button = event?.target?.closest?.('button.abt'); // Existing touch/desktop arch, not a second floating overlay.
     const action = String(button?.dataset?.action || '');
@@ -81,21 +80,18 @@
     document.addEventListener('pointerdown',event => {
       const entry = claimedArchButton(event);
       if (!entry) return;
-      const source = 'context-arch:pointer:' + String(event.pointerId); // Physical source pairs the action's press/release in the canonical router.
-      claimedArchPointerPresses.set(event.pointerId,{...entry,source});
-      entry.router.route(entry.actionId,'press',{source}); // Action 3 pickup and future opt-in contextual actions have one input owner.
-      event.preventDefault?.();event.stopImmediatePropagation?.(); // Prevent game.js from also firing an unknown synthetic action id.
+      const source = 'context-arch:pointer:' + String(event.pointerId); // Shared physical ownership outlives the contextual icon.
+      if (!entry.router.routePhysical(entry.actionId,'press',{source}, (actionId,phase,detail) => entry.router.route(actionId,phase,{source:detail.source}))) return;
+      event.preventDefault?.(); event.stopImmediatePropagation?.();
     },true);
-    const end = (event,phase) => {
-      const entry = claimedArchPointerPresses.get(event.pointerId);
-      if (!entry) return;
-      claimedArchPointerPresses.delete(event.pointerId);
-      entry.router.route(entry.actionId,phase,{source:entry.source});
-      event.preventDefault?.();event.stopImmediatePropagation?.();
-    };
+    function end(event,phase) {
+      const router = window.GameplayInputRouter || window.WorldActionInputClaims;
+      const source = 'context-arch:pointer:' + String(event.pointerId);
+      if (!router?.routePhysical(null,phase,{source})) return;
+      event.preventDefault?.(); event.stopImmediatePropagation?.();
+    }
     document.addEventListener('pointerup',event => end(event,'release'),true);
     document.addEventListener('pointercancel',event => end(event,'cancel'),true);
-    window.addEventListener?.('blur',() => claimedArchPointerPresses.clear()); // Router owns release/cancel on blur; discard our local pointer lookup.
   }
 
   let archClaimsCache = {router:null,revision:-1,buttons:null}; // Reuse opt-in arch rows across HUD frames until an input claim actually changes.
@@ -158,6 +154,7 @@
   }
 
   let actionPromptEls = null;
+  let promptActionId = null, promptIdentity = null; // Stable meaning across cosmetic per-frame prompt refreshes.
   let pressAction = null; // Used by the retained pointer handler so frame updates don't create new closures.
   let cancelAction = null; // Used by the retained cancel handler while the prompt is visible.
   const styleDebug = { refreshes: 0, appliedWrites: 0, skippedWrites: 0 }; // Used by the mobile Pixel Probe HUD style report.
@@ -199,13 +196,25 @@
       panicWrap: document.getElementById('apPanicWrap'),
       panicFill: document.getElementById('apPanicFill'),
     };
-    actionPromptEls.btn.onpointerup = event => {
-      event.stopPropagation();
-      if (!pressAction) return;
-      window.BandageSystem?.cancel?.('world-interaction', { action:'action-prompt' }); // Touch world prompts use the same interrupt-before-action behavior.
-      pressAction();
-    };
-    actionPromptEls.cancel.onpointerup = event => { event.stopPropagation(); cancelAction?.(); };
+    function bindPromptButton(button, isCancel) {
+      if(!button)return;
+      button.onpointerdown=event=>{
+        const handler=isCancel?cancelAction:pressAction;
+        if(!handler)return;
+        const identity=promptIdentity; // Preserve the prompt the player actually began touching.
+        const source='world-prompt:'+event.pointerId;
+        const actionId=isCancel?'cancelPrompt':promptActionId||'interact';
+        if(window.GameplayInputRouter.routePhysical(actionId,'press',{source,event},(_id,phase)=>{
+          if(phase!=='release'||identity!==promptIdentity||!(isCancel?cancelAction:pressAction))return;
+          if(!isCancel)window.BandageSystem?.cancel?.('world-interaction',{action:'action-prompt'});
+          handler();
+        })){event.stopPropagation?.();try{button.setPointerCapture?.(event.pointerId);}catch(_){}}
+      };
+      button.onpointerup=event=>{if(window.GameplayInputRouter.routePhysical(null,'release',{source:'world-prompt:'+event.pointerId,event}))event.stopPropagation?.();};
+      button.onpointercancel=button.onlostpointercapture=event=>window.GameplayInputRouter.routePhysical(null,'cancel',{source:'world-prompt:'+event.pointerId,event});
+    }
+    bindPromptButton(actionPromptEls.btn,false);
+    bindPromptButton(actionPromptEls.cancel,true);
   }
 
   // Real key/button label on desktop/controller, taken from the player's
@@ -237,6 +246,8 @@
     const lastInputDevice = getLastInputDevice();
     const buttonHtml = lastInputDevice === 'touch' ? `${glyph} ${verb}` : `[${glyph}] ${verb}`; // Retains authored touch image markup.
     setPromptText(actionPromptEls.btn, 'innerHTML', buttonHtml);
+    promptActionId=actionId;
+    promptIdentity=String(actionId||'')+'|'+String(verb||'');
     pressAction = onPress || null;
 
     if (cancelText && onCancel) {
@@ -270,6 +281,7 @@
     if (!actionPromptEls) return;
     if (actionPromptEls.el.classList.contains('open')) { actionPromptEls.el.classList.remove('open'); styleDebug.appliedWrites++; }
     else styleDebug.skippedWrites++;
+    promptActionId=promptIdentity=null;
     pressAction = null;
     cancelAction = null;
   }

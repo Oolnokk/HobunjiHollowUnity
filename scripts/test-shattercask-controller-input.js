@@ -22,7 +22,7 @@ assert.match(indexCode, /character-action-locks\.js\?v=[A-Za-z0-9_-]+/,
   'shipped HTML invalidates the cached lazy loader');
 
 const toolStart = gameCode.indexOf("if (actionId === 'toolSelect') {", gameCode.indexOf('function runInputAction('));
-const toolEnd = gameCode.indexOf('if (window._desktopSelectionArc?.toolMenuOpen?.())', toolStart);
+const toolEnd = gameCode.indexOf("if (phase === 'press' && window._desktopSelectionArc?.toolMenuOpen?.())", toolStart);
 assert(toolStart > 0 && toolEnd > toolStart, 'test finds game.js\'s canonical Tool Select route');
 const toolBranch = gameCode.slice(toolStart, toolEnd); // Executed, rather than reimplementing the controller pickup logic.
 const interruptStart = gameCode.indexOf('      function interruptBandagingForAction('); // Finds the actual gameplay helper referenced by the extracted Tool Select branch.

@@ -15,6 +15,9 @@
   const routedClaimCounts = new Map(); // Action -> active physical owners; legacy callbacks release only for the final owner.
   let torchArchReserved = false; // Cached reservation state invalidates the visible arch only on equip/stow transitions.
   let lastRoute = null; // Mobile-readable diagnostics for the latest resolved input and its owner.
+  const exclusiveActionOwners = new Map(); // Semantic holds shared by native arch and ordinary device executors.
+  const physicalPresses = new Map(); // Stable physical source -> press-time semantic action and executor, including unclaimed/default actions.
+  let lastPhysical = null; // Last device edge, exposed without retaining DOM events.
 
   function configure(options = {}) {
     if (typeof options.isInCombat === 'function') combatResolver = options.isInCombat;
@@ -137,6 +140,84 @@
     return typeof fallback === 'function' ? fallback() === true : false;
   }
 
+  // The outer input boundary owns physical edges; route() below that boundary
+  // arbitrates contextual world claims. Device adapters may supply a gesture
+  // executor, but never get to reinterpret the original action on release.
+  function detachPhysical(press) {
+    if(physicalPresses.get(press.source)!==press)return;
+    physicalPresses.delete(press.source);
+    if(exclusiveActionOwners.get(press.actionId)===press.source)exclusiveActionOwners.delete(press.actionId);
+  }
+
+  function routePhysical(actionId, phase, detail, executor) {
+    const source = String(detail?.source || ''); // Stable physical source across remaps, HUD changes and browser duplicate releases.
+    if (!source || !['press','release','cancel'].includes(phase)) return false;
+    const owned = physicalPresses.get(source);
+    if (phase === 'press') {
+      if (owned) return true;
+      if (!actionId || typeof executor !== 'function') return false;
+      actionId=String(actionId);
+      if(detail.exclusive && exclusiveActionOwners.has(actionId))return false;
+      const press = { source, actionId, executor }; // The same executor gets the release even when the binding changes.
+      physicalPresses.set(source, press);
+      if(detail.exclusive)exclusiveActionOwners.set(actionId,source);
+      lastPhysical = { source, actionId: press.actionId, phase };
+      try { if (executor(press.actionId, phase, detail) === false) { detachPhysical(press); return false; } }
+      catch (error) {
+        detachPhysical(press);
+        try { executor(press.actionId, 'cancel', {source}); } catch (_) { /* Preserve the original exception. */ }
+        throw error;
+      }
+      return true;
+    }
+    if (!owned) return false; // An unmatched/duplicate release must never start or commit gameplay.
+    detachPhysical(owned);
+    lastPhysical = { source, actionId: owned.actionId, phase };
+    owned.executor(owned.actionId, phase, detail);
+    return true;
+  }
+
+  function tapPhysical(actionId, detail, executor) {
+    if (hasPhysicalSource(detail?.source)) return false; // A synthetic tap must not terminate an existing hold.
+    if (!routePhysical(actionId, 'press', detail, executor)) return false;
+    return routePhysical(null, 'release', detail);
+  }
+
+  function routeClaimInput(actionId, phase, detail) {
+    return routePhysical(actionId, phase, detail, (id, edge, eventDetail) => route(id, edge, eventDetail));
+  }
+
+  // A feature may retain its gesture math, but all press/release/cancel edges
+  // pass through the same physical owner. The adapter owns no second lifecycle.
+  function bindPointerGesture(target, actionId, namespace, handlers) {
+    if (!target?.addEventListener) return;
+    const sourceFor = event => namespace + ':' + event.pointerId; // Shared identity for capture, loss and physical release.
+    target.addEventListener('pointerdown', event => {
+      routePhysical(actionId, 'press', {source:sourceFor(event),event}, (_id, phase, detail) => {
+        if (phase === 'press') return handlers.press(detail.event);
+        const terminal = detail.event || {pointerId:event.pointerId,type:'pointercancel'};
+        return phase === 'release' ? handlers.release?.(terminal) : handlers.cancel?.(terminal);
+      });
+    });
+    if (handlers.move) target.addEventListener('pointermove', event => {
+      if (hasPhysicalSource(sourceFor(event))) handlers.move(event);
+    });
+    target.addEventListener('pointerup', event => routePhysical(null,'release',{source:sourceFor(event),event}));
+    const cancel = event => routePhysical(null,'cancel',{source:sourceFor(event),event});
+    target.addEventListener('pointercancel', cancel);
+    target.addEventListener('lostpointercapture', cancel);
+  }
+
+  function hasPhysicalSource(source) { return physicalPresses.has(String(source)); }
+
+  function cancelPhysical(prefix = '') {
+    for (const source of [...physicalPresses.keys()]) {
+      if (!source.startsWith(prefix)) continue;
+      try { routePhysical(null, 'cancel', { source }); }
+      catch (error) { console.warn('[GameplayInputRouter] physical cancellation failed', source, error); }
+    }
+  }
+
   function normalize(ownerId, raw, index) {
     const actionId=String(raw?.actionId||'').trim();
     if(!actionId)return null;
@@ -239,12 +320,21 @@
       routedPresses:[...routedPresses.values()].map(press => ({ ...press })),
       attackBlocked:isAttackBlocked(),
       lastRoute,
+      exclusiveActionOwners:[...exclusiveActionOwners.entries()].map(([actionId,source])=>({actionId,source})),
+      physicalPresses:[...physicalPresses.values()].map(({source,actionId}) => ({source,actionId})),
+      lastPhysical,
     };
   }
 
   const router=Object.freeze({
     configure,
     route,
+    routePhysical,
+    tapPhysical,
+    routeClaimInput,
+    bindPointerGesture,
+    cancelPhysical,
+    hasPhysical: hasPhysicalSource,
     resolve,
     beginContextPress,
     endContextPress,
@@ -270,6 +360,7 @@
   window.GameplayInputRouter=router; // Canonical shared gameplay input arbitration (device-neutral).
   window.WorldActionInputClaims=router; // Existing world-interaction providers keep their established claim API.
   window.addEventListener?.('blur', () => {
+    cancelPhysical();
     for (const press of [...routedPresses.values()]) route(press.actionId, 'cancel', { source: press.source });
     for (const id of [...pressed.keys()]) dispatch(id, 'cancel', { source: 'window-blur' });
     interruptedHolds.clear();
@@ -277,6 +368,7 @@
   });
   if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => {
     if (!document.hidden) return;
+    cancelPhysical();
     for (const press of [...routedPresses.values()]) route(press.actionId, 'cancel', { source: press.source });
     for (const id of [...pressed.keys()]) dispatch(id, 'cancel', { source: 'hidden' });
     interruptedHolds.clear();

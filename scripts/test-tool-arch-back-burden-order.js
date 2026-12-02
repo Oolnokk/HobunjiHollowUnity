@@ -59,6 +59,7 @@ function makeHarness(initialBurden, initialTool = 'adventuring') {
     getComputedStyle: () => ({ getPropertyValue: () => '8px' }),
   }); // Executes the full shipped selector rather than matching its source text.
 
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/js/world-action-input-claims.js'),'utf8'),context);
   vm.runInContext(source, context, { filename: 'action-arc-ui.js' });
   window.ActionArcUI.init({
     toolBtn,
