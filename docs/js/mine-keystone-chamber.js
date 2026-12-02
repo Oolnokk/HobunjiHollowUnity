@@ -116,13 +116,13 @@
   function cipherKindFor(furnitureKey) {
     return furnitureKey === 'mineKeystoneTerminal' ? 'terminal' : furnitureKey === 'mineCipherPillar' ? 'pillar' : null;
   }
+  const isCipherId = id => typeof id === 'string' && /^cipher(_|$)/.test(id); // 'cipher', 'cipher_back', 'cipher_east', ...
   function inscribe(group, placement, kind) {
     const runtime = global.FurnitureDecalRuntime;
     const data = group?.userData?.authoredFurnitureData;
     if (!runtime?.addDecals || !data?.decals?.length) return 0;
     const tier = Number(placement.mineChamberTier) || 1;
-    const text = cipherText(tier, kind, Number(placement.mineCipherSlot) || 0);
-    const old = (group.userData.authoredDecalMeshes || []).filter(mesh => mesh.userData?.decalId === 'cipher');
+    const old = (group.userData.authoredDecalMeshes || []).filter(mesh => isCipherId(mesh.userData?.decalId));
     if (!old.length) return 0;
     for (const mesh of old) {
       mesh.parent?.remove(mesh);
@@ -131,10 +131,13 @@
     }
     const keep = (group.userData.authoredDecalMeshes || []).filter(mesh => !old.includes(mesh));
     if (group.userData.glowDecalMeshes) group.userData.glowDecalMeshes = group.userData.glowDecalMeshes.filter(mesh => !old.includes(mesh));
-    const records = data.decals.filter(record => record.id === 'cipher').map(record => ({ ...record, tankanText: text }));
+    // Every cipher face (all four tall pillar faces; the terminal's top) reads its own seeded text.
+    const slot = Number(placement.mineCipherSlot) || 0;
+    const records = data.decals.filter(record => isCipherId(record.id))
+      .map((record, face) => ({ ...record, tankanText: cipherText(tier, kind, slot * 4 + face) }));
     runtime.addDecals(group, { ...data, decals: records });
     group.userData.authoredDecalMeshes = [...keep, ...(group.userData.authoredDecalMeshes || [])];
-    group.userData.mineCipherText = text;
+    group.userData.mineCipherText = records.map(record => record.tankanText);
     return records.length;
   }
   // A fake-light pool lets the glowing glyphs read through the mine darkness

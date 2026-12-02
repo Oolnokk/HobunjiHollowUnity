@@ -44,6 +44,17 @@ for (const key of ['mineCipherPillar', 'mineKeystoneTerminal']) {
   const data = JSON.parse(read(`docs/config/furniture-authored/${key}.json`));
   assert(data.decals.some(d => d.id === 'cipher' && d.sourceType === 'tankanText'), `${key} has a Tankan cipher decal`);
 }
+{
+  const pillarData = JSON.parse(read('docs/config/furniture-authored/mineCipherPillar.json'));
+  const faces = pillarData.decals.filter(d => /^cipher/.test(d.id)).map(d => pillarData.recognizedSurfaces.find(s => s.id === d.surfaceId));
+  assert.equal(faces.length, 4, 'the pillar is inscribed on every tall face');
+  assert.deepEqual(faces.map(f => f.localNormal.join(',')).sort(), ['-1,0,0', '0,0,-1', '0,0,1', '1,0,0'], 'front, back and both sides');
+  for (const f of faces) {
+    const [u, v, n] = [f.basisU, f.basisV, f.localNormal];
+    assert.deepEqual([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]].map(x => x + 0), n.map(x => x + 0), `${f.id}: script reads upright from outside`);
+    assert(f.partId === 'shaft' && f.bounds.maxV - f.bounds.minV > 2, `${f.id} is a tall shaft face`);
+  }
+}
 
 // ── game.js / index.html wiring ──────────────────────────────────────────
 const game = read('docs/game.js'), html = read('docs/index.html');
@@ -131,9 +142,10 @@ assert.equal(K.facingDegrees([-1, 0]), 90);
   };
   const pillar = makeGroup('mineCipherPillar');
   const result = K.decorate(pillar, byId.f_mine_cipher_pillar_r);
-  assert.equal(result.inscribed, 1);
+  assert.equal(result.inscribed, 4, 'all four tall pillar faces are inscribed');
   assert(pillar.oldCipher.removed, 'placeholder inscription is replaced');
-  assert.equal(decalCalls[0][0], K.cipherText(1, 'pillar', 1), 'pillar carries its tier/slot cipher');
+  assert.deepEqual(decalCalls[0], [4, 5, 6, 7].map(i => K.cipherText(1, 'pillar', i)), 'each face of the right pillar carries its own tier/slot cipher');
+  assert.equal(new Set(decalCalls[0]).size, 4);
   assert(!pillar.userData.glowDecalMeshes.includes(pillar.oldCipher));
   assert.equal(registered.length, 1);
   assert.equal(registered[0].userData.furnitureLightMask, true, 'glyph light shows through the darkness compositor');
