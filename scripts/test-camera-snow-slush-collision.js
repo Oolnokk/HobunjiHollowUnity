@@ -40,20 +40,26 @@ class Geometry {
     return result;
   }
 }
-let area = 'map_western_slope', season = 'Longpour', scene = new Node(), tick; // Live scene/season inputs and registered callback.
+let area = 'map_western_slope', season = 'Longpour', scene = new Node(), tick, finishTexture, textureLoads = 0; // Live scene/season inputs and registered callback.
 const grid = [[{type:'grass'}, {type:'water'}, {type:'raised',elevTier:1}, {type:'ramp',rampElevation:1}]]; // Coverage, water, height discontinuity and ramp fixtures.
 const window = {
   THREE: {
     Group: Node, BufferGeometry: Geometry, BufferAttribute: Attribute, Float32BufferAttribute: Attribute,
     Mesh: class extends Node { constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; } },
-    MeshBasicMaterial: class { constructor(config) { Object.assign(this, config); this.userData = {}; } },
-    TextureLoader: class { load() {} }, DoubleSide: 2,
+    MeshBasicMaterial: class { constructor(config) { Object.assign(this, config); this.color = { hex: config.color, setHex(hex) { this.hex = hex; } }; this.userData = {}; } },
+    TextureLoader: class { load(url, done) { textureLoads++; finishTexture = done; } },
+    CanvasTexture: class { constructor(image) { this.image = image; } }, DoubleSide: 2,
   },
   GridTileAccessors: { getCurrentArea:()=>area, getActiveScene:()=>scene, getActiveGrid:()=>grid, getActiveCols:()=>4, getActiveRows:()=>1 },
   CalendarSystem: { currentSeason:()=>({name:season}) },
   RuntimeFrameScheduler: { register(id, callback) { tick = callback; } },
 }; // Stubs graphics plumbing while executing the actual surface construction.
-vm.runInNewContext(fs.readFileSync('docs/js/environment-surface-micro-plateau.js','utf8'), {window});
+const sourcePixels = new Uint8ClampedArray([0,0,0,255, 128,128,128,255, 255,255,255,255, 255,255,255,0]); // Wet, medium, ice and transparent source fixtures.
+const document = { createElement() { const canvas = {}; canvas.getContext = () => ({
+  drawImage() {}, getImageData() { return {data: sourcePixels.slice()}; },
+  putImageData(pixels) { canvas.pixels = pixels.data; },
+}); return canvas; } }; // Canvas readback fixture runs the production bake without a browser.
+vm.runInNewContext(fs.readFileSync('docs/js/environment-surface-micro-plateau.js','utf8'), {window, document});
 const api = window.EnvironmentSurfaceMicroPlateau; // Camera surface authority from the real owner.
 assert.equal(api.cameraSurfaceYAt(.5,.5), null, 'no phantom collision before the surface is built');
 tick({timestamp:100});
@@ -102,12 +108,26 @@ for (const mode of ['snow','slush']) {
     const z = (cap.getZ(i)+cap.getZ(i+1)+cap.getZ(i+2))/3;
     assert.ok(Math.abs(api.cameraSurfaceYAt(x,z)-y) < 1e-6, `${mode} camera matches rendered triangle ${i/3}`);
   }
-  assert.equal(surfaceMaterial.color, mode === 'slush' ? 0x000000 : 0xffffff);
+  assert.equal(surfaceMaterial.color.hex, mode === 'slush' ? 0x817c70 : 0xffffff);
   assert.equal(surfaceMaterial.transparent, mode === 'slush');
   assert.equal(surfaceMaterial.depthWrite, mode === 'snow');
   assert.equal(surfaceMaterial.depthTest, true);
   assert.equal(surfaceMaterial.userData.environmentSurfaceMicroPlateauMaterial, mode);
-  if (mode === 'slush') assert.equal(surfaceMaterial.map, null, 'slush remains untextured');
+  if (mode === 'slush') {
+    assert.equal(surfaceMaterial.map, null, 'muddy fallback works before the shared texture loads');
+    finishTexture({image: {width:4, height:1}});
+    assert.equal(textureLoads, 1, 'both seasons share one source texture request');
+    assert.ok(surfaceMaterial.map, 'existing slush material updates in place after asynchronous load');
+    assert.equal(surfaceMaterial.opacity, 1, 'material does not multiply baked alpha a second time');
+    assert.equal(surfaceMaterial.color.hex, 0xffffff, 'baked RGB is not tinted twice');
+    const rgba = surfaceMaterial.map.image.pixels; // Read actual baked pixels.
+    assert.deepEqual([rgba[3], rgba[7], rgba[11], rgba[15]], [51,134,217,51]);
+    assert.ok(rgba[0] < rgba[4] && rgba[4] < rgba[8], 'remaining ice is lighter than wet slush');
+    assert.notEqual(window.EnvironmentSurfaceMicroPlateau.getSnowMaterial().map, surfaceMaterial.map, 'snow texture is independent');
+    assert.equal(window.EnvironmentSurfaceMicroPlateau.getSnowMaterial().opacity, 1);
+    assert.equal(api.debugSnapshot().slushTextureState, 'baked-rgba');
+    assert.equal(api.debugSnapshot().slushUvMapRuns, 1);
+  }
   context.cameraAngleOffsetDeg = -14;
   context.update();
   assert.ok(Math.abs(Math.atan2(camera.target.y-camera.position.y,Math.hypot(camera.position.x-camera.target.x,camera.position.z-camera.target.z))*180/Math.PI-5)<1e-7,
