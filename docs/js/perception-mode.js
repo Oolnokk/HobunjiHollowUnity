@@ -294,7 +294,10 @@
     buttonEl = document.getElementById('btnPerceptionMode');
     buttonEl?.addEventListener('pointerdown', event => {
       event.preventDefault();
-      toggle();
+      const source = 'touch-perception:' + event.pointerId; // A tap is a complete semantic edge pair.
+      const router = window.GameplayInputRouter;
+      router.routePhysical('perceptionMode', 'press', {source}, (_action, phase) => { if (phase === 'press') toggle(); });
+      router.routePhysical(null, 'release', {source});
     });
   }
 

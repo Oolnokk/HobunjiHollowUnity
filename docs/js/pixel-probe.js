@@ -1443,6 +1443,14 @@
       const last = animalVoiceDebug.last;
       lines.push(`Animal voices: requested=${animalVoiceDebug.requested} rendered=${animalVoiceDebug.rendered} nods=${animalVoiceDebug.pulsed} nodding=${animalVoiceDebug.pulsing} maxNod=${animalVoiceDebug.maxHeadNodDeg}° startLag=${animalVoiceDebug.lastStartLatencyMs ?? 'none'}ms suppressed=${animalVoiceDebug.suppressed} active=${animalVoiceDebug.active} last=${last ? `${last.kind}/${last.reason || 'none'}/${last.species}` : 'none'}`);
     }
+    const worldCollision = window.WorldCollision?.debugSnapshot?.(window.GridTileAccessors?.getCurrentArea?.()); // Export only on probe capture, never in a frame callback.
+    if (worldCollision) {
+      const counts = worldCollision.stats;
+      lines.push(`World collision: queries=${counts.queries} staticCandidates=${counts.staticCandidates} declared=${worldCollision.records.length} providers=${worldCollision.nativeProviders.join(',')||'none'}`);
+      for (const record of worldCollision.records.slice(0,24)) lines.push(`  collision ${record.id}: ${record.role} ${JSON.stringify(record.bounds)}`);
+      if (worldCollision.records.length>24) lines.push(`  ... ${worldCollision.records.length-24} more collision declarations`);
+      lines.push(worldCollision.latestChange);
+    }
     const volumeDebug = window.NearbyVolumeCollision?.debugSnapshot?.(); // Makes local precise-cover state copyable on mobile without developer tools.
     if (volumeDebug) {
       const blocked = volumeDebug.lastBlock ? `${volumeDebug.lastBlock.kind}:${volumeDebug.lastBlock.object}@${volumeDebug.lastBlock.distanceWorld}u/${volumeDebug.lastBlock.ageMs}ms` : 'none';
@@ -1463,7 +1471,7 @@
     if (mountedRide && window.Mounts?.rideState !== 'none') {
       const mountActor = window.Mounts.rideEntity; // Distinguish physical heading from camera-relative sprite rotation.
       const mountDeg = value => Number.isFinite(value) ? (value * 180 / Math.PI).toFixed(1) : '-';
-      lines.push(`Mount steering: owner=${mountedRide.steeringOwner || '-'} cruiseEnabled=${!!mountedRide.cruiseEnabled} intended=${Number(mountedRide.cruiseHeadingDeg || 0).toFixed(1)}deg heading=${mountDeg(window.Mounts.heading)}deg facing=${mountDeg(mountActor?.facing)}deg rootYaw=${mountDeg(mountActor?.groupRot)}deg spriteYaw=${mountDeg(mountActor?.pngRot)}deg correction=${mountActor?.perpState?.pixelProbeDebug?.correctiveSource || '-'}`);
+      lines.push(`Mount steering: owner=${mountedRide.steeringOwner || '-'} cameraAlign=${!!mountedRide.cameraAlignForward} ignoredDiagonal=${!!mountedRide.ignoredForwardDiagonal} cruiseEnabled=${!!mountedRide.cruiseEnabled} intended=${Number(mountedRide.cruiseHeadingDeg || 0).toFixed(1)}deg heading=${mountDeg(window.Mounts.heading)}deg facing=${mountDeg(mountActor?.facing)}deg rootYaw=${mountDeg(mountActor?.groupRot)}deg spriteYaw=${mountDeg(mountActor?.pngRot)}deg correction=${mountActor?.perpState?.pixelProbeDebug?.correctiveSource || '-'}`);
       if (mountedRide.lastVault) lines.push(`Mount vault: ${JSON.stringify(mountedRide.lastVault)}`); // Phone-readable committed pitch, earned speed, travel and actual landing elevation.
       lines.push(`Mount speed sources: playerRun=${Number(mountedRide.playerRunSpeedPxS || 0).toFixed(1)}px/s unboostedRiding=${Number(mountedRide.topSpeedPxS || 0).toFixed(1)}px/s wheatPeak=${Number(mountedRide.wheatPeakPxS || 0).toFixed(1)}px/s (live player run x1.1 x training x1.42 for wheat)`); // Phone-visible proof of current speed inheritance independent of actual coasting velocity.
     }
@@ -1617,6 +1625,7 @@
       lines.push(`Bandage: ${bandageDebug.active ? 'ACTIVE' : 'idle'} elapsed=${(Number(bandageDebug.elapsedMs || 0) / 1000).toFixed(2)}s/${(Number(bandageDebug.durationMs || 8000) / 1000).toFixed(2)}s hp=${healthNow}/${healthMax} curve=${Math.round(Number(bandageDebug.curveProgress || 0) * 100)}% hands=${bandageDebug.playerHandCaptured ? 'yes' : 'no'} lock=${bandageDebug.actionLocked ? 'yes' : 'no'} last=${bandageEnd} error=${bandageDebug.lastError || '-'}`);
     }
     const selectorDebug = window.ContextualPotionSelector?.diagnostics?.(); // Lets a phone report prove whether the quick Potion Select gesture was classified as a bandage tap.
+    lines.push(`Selector recall: flask=${selectorDebug?.lastFlaskRecipeId || '-'} adventuring=${window.ActionArcUI?.rememberedAdventuringTool?.() || '-'} recentChange=last confirmed selection restored on reopen`);
     const quickDrink = selectorDebug?.lastSelection; // Existing selector diagnostics expose the exact key and completed outcome.
     if (quickDrink?.commitPath === 'quick-flask') {
       const result = selectorDebug.lastRestore;

@@ -173,7 +173,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       camera.lookAt(0, 0, 0);
       camera.updateMatrixWorld(true);
       const output = {}; // Capture cold and warm RGBA reads from each independent framebuffer and scene.
-      for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults']) {
+      for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults', 'water-all-off', 'slush-all-off', 'water-player-off']) {
         const scene = new T.Scene(), player = new T.Group(), holder = new T.Group();
         scene.add(player, holder);
         holder.userData.hobunjiHeldPortraitOwner = player; // The main-hand holder is a scene sibling in gameplay.
@@ -208,7 +208,9 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         const wall = plane(0xffff00, 1.05, 1.25, 0.3); // Unregistered solid scenery must retain ordinary occlusion.
         held.markHeldPlane(plane(0xff0000, 1.05, 0.55, 0.25, holder));
         let water = null; // Water should tint the unobstructed weapon independently of ground depth.
-        if (mode === 'water' || mode === 'slush') {
+        let crossingPortrait = null; // One portrait crosses the real cover height, so selection alone cannot decide individual pixels.
+        let pet = null, petSplit = null, wetPants = null, dryFoot = null, dryPetOverlap = null; // Extra depth subjects, away from the gear/portrait controls.
+        if (mode.startsWith('water') || mode.startsWith('slush')) {
           // Two wet gear islands at z=0 and z=0.5 guarantee that the
           // unmarked gap at z=0.25 lies INSIDE their union replay bounds.
           const secondWeapon = plane(0xff0000, 0, 1.05, 0.2, holder);
@@ -217,12 +219,85 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           held.markHeldPlane(secondWeapon);
           water = plane(0x0000ff, visibleWeapon.position.x, 1.1, 0.8);
           water.position.z = 0.25;
-          if (mode === 'water') water.userData.waterSurfaceRole = 'test-cover';
+          if (mode.startsWith('water')) water.userData.waterSurfaceRole = 'test-cover';
           else {
             water.userData.environmentSurfaceMicroPlateau = true;
             water.material.userData.environmentSurfaceMicroPlateauMaterial = 'slush';
           }
           Object.assign(water.material, { transparent: true, opacity: 0.5, depthWrite: false });
+          water.renderOrder = 0; // Same early world order as local water and the live slush cap.
+          crossingPortrait = new T.Mesh(new T.PlaneGeometry(0.18, 0.5), new T.MeshBasicMaterial({
+            color: 0xff0000, transparent: true, depthWrite: false, depthTest: true, alphaTest: 0.01,
+          }));
+          crossingPortrait.name = 'player_avatar_front_plane';
+          crossingPortrait.position.set(0.28, 0.1, 0.25); // World center Y=1.1; the tilted card crosses the water/slush mesh.
+          crossingPortrait.rotation.x = -Math.PI / 4;
+          crossingPortrait.renderOrder = 2;
+          player.add(crossingPortrait);
+          // A second cover exercises an independent bank: the wearer stands outside
+          // its wet tile, and a visible pet split is not a normally registered portrait.
+          const bank = plane(0x0000ff, -2.5, 1.1, 1.0);
+          bank.position.z = 0.5;
+          bank.userData = { ...water.userData };
+          bank.material.userData = { ...water.material.userData };
+          Object.assign(bank.material, { transparent: true, opacity: 0.5, depthWrite: false });
+          bank.renderOrder = 0;
+          bank.userData.hobunjiWaterTileFootprint = { bounds: [-3, 0, -2, 1] };
+          wetPants = plane(0xff0000, -2.5, 0.05, 0.20, player);
+          wetPants.position.z = 0.25;
+          wetPants.userData.hobunjiPantsGarment = true;
+          wetPants.material.transparent = true;
+          wetPants.renderOrder = 28;
+          held.markWaterOccludedMesh(wetPants);
+          dryFoot = plane(0xff0000, -2.5, 0.20, 0.20, player);
+          dryFoot.position.z = 0.75;
+          dryFoot.userData.hobunjiProceduralFoot = true;
+          held.markWaterOccludedMesh(dryFoot);
+          const wetHand = plane(0xff0000, -2.5, 1.05, 0.16, holder);
+          wetHand.position.z = 0.45;
+          wetHand.userData.hobunjiProceduralHand = true;
+          held.markHeldPlane(wetHand);
+          const wetFoot = plane(0xff0000, -2.8, 0.05, 0.16, player);
+          wetFoot.position.z = 0.78;
+          wetFoot.userData.hobunjiProceduralFoot = true;
+          held.markWaterOccludedMesh(wetFoot);
+          const companion = new T.Group(); // Ordinary animal card, not a shoulder pet or named humanoid portrait.
+          companion.position.set(-2.5, 1, 0.5);
+          scene.add(companion);
+          const animalFront = plane(0xff0000, 0.3, 0.05, 0.16, companion);
+          animalFront.position.z = -0.28;
+          animalFront.name = 'companion_species_front_plane';
+          animalFront.userData.hobunjiPlaneFace = 'front';
+          Object.assign(animalFront.material, { transparent: true, depthWrite: false, alphaTest: 0.01 });
+          animalFront.renderOrder = 2;
+          const animalBack = plane(0xff0000, 0.3, 0.20, 0.16, companion);
+          animalBack.position.z = -0.08;
+          animalBack.name = 'companion_species_back_plane';
+          animalBack.userData.hobunjiPlaneFace = 'back';
+          Object.assign(animalBack.material, { transparent: true, depthWrite: false, alphaTest: 0.01 });
+          animalBack.renderOrder = 2;
+          const petRoot = new T.Group(); // Exercise the real paired color-order API.
+          petRoot.position.set(-2.1, 1, 0.5);
+          scene.add(petRoot);
+          const petFront = plane(0xff0000, 0, 0.05, 0.20, petRoot);
+          Object.assign(petFront.material, { transparent: true, alphaTest: 0.01 });
+          petFront.name = 'npc_avatar_front_plane';
+          petSplit = plane(0xff0000, -0.15, 0.05, 0.20, petRoot);
+          petSplit.position.z = 0.20;
+          Object.assign(petSplit.userData, { hobunjiShoulderSplitOverlay: true, hobunjiPlaneFace: 'front' });
+          Object.assign(petSplit.material, { transparent: true, alphaTest: 0.01 });
+          // Overlap a dry, closer pet card with a submerged owner auxiliary card.
+          // Different colors prove owner/pet layering and that the dry foreground stays clear.
+          const ownerOverlay = plane(0xff0000, -2.75, 0.05, 0.20, player);
+          ownerOverlay.position.z = 0.55;
+          ownerOverlay.name = 'player_avatar_front_test_plane';
+          Object.assign(ownerOverlay.material, { transparent: true, alphaTest: 0.01, depthWrite: false });
+          dryPetOverlap = plane(0xffff00, -0.65, 0.20, 0.20, petRoot);
+          dryPetOverlap.position.z = 0.05;
+          Object.assign(dryPetOverlap.userData, { hobunjiShoulderSplitOverlay: true, hobunjiPlaneFace: 'front' });
+          Object.assign(dryPetOverlap.material, { transparent: true, alphaTest: 0.01 });
+          pet = { avatarRef: { group: petRoot, frontPlane: petFront }, __hobunjiShoulderFacingInward: true };
+          held.setShoulderPetLayering(pet, crossingPortrait, null, crossingPortrait.material, null, { pairedDepth: true });
         }
         if (mode === 'actor-defaults') {
           const npc = new T.Group(), animal = new T.Group(); // Stand equidistant from the floor so replay eligibility is the only difference.
@@ -239,7 +314,9 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           } };
           held.setReplayParticipants('all'); // Test the actor settings independently of the NPC equipment budget.
         }
-        held.setActorXrayEnabled('player', mode !== 'player-off');
+        held.setActorXrayEnabled('player', mode !== 'player-off' && !mode.endsWith('-off'));
+        held.setActorXrayEnabled('animals', !mode.endsWith('all-off'));
+        held.setActorXrayEnabled('enemies', false);
         const target = new T.WebGLRenderTarget(128, 128, { stencilBuffer: mode !== 'no-stencil' });
         target.depthTexture = new T.DepthTexture(128, 128);
         if (target.stencilBuffer) {
@@ -247,8 +324,8 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           target.depthTexture.type = T.UnsignedInt248Type;
         }
         const pixel = new Uint8Array(4); // Read exact RGB from the main color buffer after the replay.
-        const read = x => {
-          renderer.readRenderTargetPixels(target, Math.floor((x + 3) * 128 / 6), 64, 1, 1, pixel);
+        const read = (x, z = 0) => {
+          renderer.readRenderTargetPixels(target, Math.floor((x + 3) * 128 / 6), Math.floor((3-z)*128/6), 1, 1, pixel);
           return [...pixel.slice(0, 3)];
         };
         // Sample the actual post-replay depth texture in a different target,
@@ -283,25 +360,38 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           output[mode].push({ weapon: read(-0.45), flail: read(flailX), hand: read(hand.position.x),
             visibleWeapon: read(visibleWeapon.position.x), wall: read(wall.position.x),
             ...(mode === 'actor-defaults' && { npc: read(-1), animal: read(1.35) }),
-            ...(water && { waterDepthWrite: water.material.depthWrite }),
+            ...(water && { waterDepthWrite: water.material.depthWrite,
+              portraitAbove: read(0.28, 0.15), portraitBelow: read(0.28, 0.30),
+              portraitDepthWrite: crossingPortrait.material.depthWrite,
+              pantsBelow: read(-2.5, 0.25), footAbove: read(-2.5, 0.75),
+              handBelow: read(-2.5, 0.45), footBelow: read(-2.8, 0.78),
+              animalBelow: read(-2.2, 0.22), animalAbove: read(-2.2, 0.42),
+              petSplitBelow: read(-2.25, 0.70), petSplitRestored: petSplit.material.depthWrite,
+              dryPetOverlap: read(-2.75, 0.55),
+              petPaired: depth.shoulderPetCompositor.active }),
             stencil: depth.stencilBits,
             ...(water && { wetDepth: readWetDepth() }) });
         }
         renderer.setRenderTarget(null);
         target.dispose();
         if (probeTarget) { probeTarget.dispose(); probeMaterial.dispose(); probeQuad.geometry.dispose(); }
+        if (pet) held.setShoulderPetLayering(null, null, null, null, null, { pairedDepth: true });
         held.forgetScene(scene);
       }
       renderer.dispose();
       return output;
     });
-    for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults']) {
+    for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults', 'water-all-off', 'slush-all-off', 'water-player-off']) {
       const green = [0, 255, 0], yellow = [255, 255, 0]; // Physical floor and scenery colors.
       const expected = { weapon: green, flail: green, hand: green, wall: yellow,
-        visibleWeapon: mode === 'water' || mode === 'slush' ? [128, 0, 128] : [255, 0, 0],
+        visibleWeapon: mode.startsWith('water') || mode.startsWith('slush') ? [128, 0, 128] : [255, 0, 0],
         stencil: mode === 'no-stencil' ? 0 : 8,
         ...(mode === 'actor-defaults' && { npc: green, animal: green }),
-        ...((mode === 'water' || mode === 'slush') && { waterDepthWrite: false, wetDepth: [true, false, true, false] }) };
+        ...((mode.startsWith('water') || mode.startsWith('slush')) && { waterDepthWrite: false, portraitAbove: [255, 0, 0], portraitBelow: [128, 0, 128],
+          portraitDepthWrite: false, pantsBelow: [128, 0, 128], footAbove: [255, 0, 0],
+          handBelow: [128, 0, 128], footBelow: [128, 0, 128], animalBelow: [128, 0, 128], animalAbove: [255, 0, 0],
+          petSplitBelow: [128, 0, 128], petSplitRestored: true, dryPetOverlap: [255, 255, 0], petPaired: true,
+          wetDepth: [true, false, true, false] }) };
       for (const [frame, pixels] of heldPixels[mode].entries()) {
         assert.deepEqual(pixels, expected, mode + ' held world depth, frame ' + frame);
       }

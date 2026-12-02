@@ -69,6 +69,8 @@ jobs:
           node scripts/test-climb-surfaces.js
           node scripts/test-fall-system.js
           node scripts/test-player-jump.js
+          node scripts/test-world-collision.js
+          node scripts/test-world-collision-assets.js
           node scripts/test-ruin-sarcophagus-proximity.js
           node scripts/test-ruin-wall-coffins.js
           node scripts/test-ruin-themed-skeletons.js

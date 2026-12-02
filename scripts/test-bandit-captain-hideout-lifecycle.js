@@ -22,6 +22,7 @@ async function main(){
    WildlifeSpawn:{init(){}},DevSpawner:{init(){}},__farmLog(){}};
  const env={window,console,fetch:()=>new Promise(()=>{}),performance:window.performance,setTimeout:()=>0,
    document:{addEventListener(){},getElementById(){return null;}}};
+ window.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
  for(const file of ['bandit-camps','bounty-board','cave-site-system','activity-events','slagothim-traders'])
    vm.runInNewContext(fs.readFileSync('docs/js/'+file+'.js','utf8'),env,{filename:file});
  const camps=window.BanditCamps,board=window.BountyBoard,cave=window.CaveSiteSystem;

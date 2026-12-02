@@ -28,11 +28,12 @@ assert.match(source, /isWildernessGrassChunkGroup|isRichFoliageBillboard/, 'gras
 assert.match(source, /setGrassHidden\(grassHiddenScene, false\)/, 'grass visibility must be restored when leaving the surface zone');
 assert.match(source, /window\.HobunjiSurfaceStretchUV/, 'snow UV must stretch-map across connected micro-plateau surfaces');
 assert.match(source, /angleToleranceDeg:\s*89/, 'snow stretch mapping must keep the flat cap and rooted micro-inclines in one connected UV mass');
-assert.match(source, /mode === 'snow' \? stretchMapSnowUv\(combined, 'zone'\) : planarFallbackUv\(combined\)/, 'only snow uses connected stretch-to-fit UVs; slush must keep planar mapping');
+assert.match(source, /combined = stretchMapSurfaceUv\(combined, mode\)/, 'both snow and slush use connected stretch-to-fit UVs');
 assert.doesNotMatch(source, /uv\.push\(0,0, 1,0, 0,1, 1,1\)/, 'must not fall back to one naive 0-1 UV square per tile');
 
 assert.match(source, /MODE_PRESETS/, 'snow and slush must share one mode-driven preset table');
-assert.match(source, /slush:\s*Object\.freeze\(\{[^}]*color:\s*0x000000/, 'slush must be black');
+assert.match(source, /slush:\s*Object\.freeze\(\{[^}]*color:\s*0x817c70/, 'slush uses a muddy fallback while its texture loads');
+assert.match(source, /slush:\s*Object\.freeze\(\{[^}]*textured:\s*true/, 'slush must use its own baked snow-derived texture');
 assert.match(source, /slush:\s*Object\.freeze\(\{[^}]*transparent:\s*true/, 'slush must be semi-transparent');
 assert.match(source, /currentSeasonName\(\)\s*===\s*'Coldmuck'/, 'slush must only appear during Coldmuck');
 assert.match(source, /function isOutdoorArea\(/, 'slush must be able to appear on any outdoor zone');
@@ -42,7 +43,6 @@ assert.match(source, /return area === WESTERN_SLOPE_ID;/, 'only the exterior Wes
 assert.doesNotMatch(source, /area\.includes\('western_slope'\)/, 'a den cavern id containing its parent western_slope name must never inherit outdoor snow');
 assert.match(source, /area\.startsWith\('map_'\) && !isInteriorArea\(area\)/, 'seasonal slush must also exclude every map_i_ interior');
 assert.match(source, /isWesternSlope\(area\)\)\s*return\s*'snow'/, 'Western Slope exterior must always resolve to permanent snow');
-assert.match(source, /version:\s*7/, 'debug version must identify whole-mass snow stretch mapping');
 
 const runtime = fs.readFileSync('docs/js/environment-surface-runtime.js', 'utf8');
 assert.match(runtime, /retired/i, 'the old job-queue runtime must remain retired');

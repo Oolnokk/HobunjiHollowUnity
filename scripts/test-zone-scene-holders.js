@@ -79,20 +79,24 @@ function slice(source, from, to) {
 // ---- CratePiles.releaseZone ------------------------------------------------
 {
   const source = read('docs/js/crate-piles.js');
+  const clearCollisionFn = slice(source, 'function clearPileCollision(pile) {', 'function refreshPileCollision(pile) {');
   const releaseFn = slice(source, 'function releaseZone(mapId) {', 'function nearestInteractable');
   const removedGroups = [];
+  const disposed = [];
   const drop = (mapId, id) => ({ mapId, group: { id, parent: { remove: g => removedGroups.push(g.id) } } });
-  const context = vm.createContext({});
+  const context = vm.createContext({ disposed });
   vm.runInContext(`
-    const piles = new Map([['zoneA::p1', {}], ['zoneA::p2', {}], ['zoneB::p1', {}]]);
+    const piles = new Map([['zoneA::p1', { collisionDisposers: [() => disposed.push('p1')] }], ['zoneA::p2', { collisionDisposers: [() => disposed.push('p2')] }], ['zoneB::p1', { collisionDisposers: [() => disposed.push('other')] }]]);
     const junk = new Map();
     const restoredScenes = new Map([['zoneA', 'sceneA'], ['zoneB', 'sceneB']]);
     const savedDrops = new Map([['zoneA::d1', { mapId: 'zoneA' }]]), savedCounts = new Map([['zoneA::p1', 4]]);
+    ${clearCollisionFn}
     ${releaseFn}
     this.api = { releaseZone, piles, junk, restoredScenes, savedDrops, savedCounts };`, context);
   const { api } = context;
   api.junk.set('zoneA::d1', drop('zoneA', 'dropA')); api.junk.set('zoneB::d1', drop('zoneB', 'dropB'));
   api.releaseZone('zoneA');
+  assert.deepEqual(disposed, ['p1', 'p2'], 'only the retired zone disposes its physical colliders');
   assert.deepEqual([...api.piles.keys()], ['zoneB::p1'], 'the zone\'s piles are released');
   assert.deepEqual([...api.junk.keys()], ['zoneB::d1'], 'its uncollected drops are released');
   assert.deepEqual(removedGroups, ['dropA'], 'and taken out of the old scene');

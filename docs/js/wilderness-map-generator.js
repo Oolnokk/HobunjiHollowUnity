@@ -31,6 +31,9 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  const placementRules = typeof module === 'object' && module.exports
+    ? require('./wilderness-placement-rules.js') : globalThis.WildernessPlacementRules; // Shared generation policy; resolve once for all footprint scans.
+
   const colors = {
     groundLow: '#14391e',
     groundHigh: '#9be673',
@@ -500,33 +503,8 @@
     return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
   }
 
-  function areaFree(x, y, w = 1, h = 1, options = {}) {
-    const allowWater = !!options.allowWater;
-    const allowPath = !!options.allowPath;
-    const allowOccupied = !!options.allowOccupied;
-    const allowRamp = !!options.allowRamp;
-    const allowInvisiblePath = !!options.allowInvisiblePath;
-    const allowCliffSkirt = !!options.allowCliffSkirt;
-    const allowPlateauRing = !!options.allowPlateauRing;
-    const allowDesignReserve = !!options.allowDesignReserve;
-    const allowBorderEscarpment = !!options.allowBorderEscarpment;
-    for (let yy = y; yy < y + h; yy++) {
-      for (let xx = x; xx < x + w; xx++) {
-        const tile = tileAt(xx, yy);
-        if (!tile) return false;
-        if (!allowWater && tile.water) return false;
-        if (!allowPath && tile.path) return false;
-        if (!allowRamp && tile.ramp) return false;
-        if (!allowInvisiblePath && tile.invisiblePath) return false;
-        if (!allowCliffSkirt && tile.cliffSkirt && !tile.ramp && !tile.waterfall) return false;
-        if (!allowBorderEscarpment && tile.borderEscarpment && !tile.ramp && !tile.navRamp) return false;
-        if (!allowBorderEscarpment && tile.distantBoundaryLandscape) return false;
-        if (!allowPlateauRing && tile.plateauRing && !tile.ramp) return false;
-        if (!allowDesignReserve && tile.designReserve) return false;
-        if (!allowOccupied && tile.occupiedBy) return false;
-      }
-    }
-    return true;
+  function areaFree(x, y, w = 1, h = 1, options) {
+    return placementRules.sourceAreaFree(tileAt,x,y,w,h,options);
   }
 
   function markOccupied(object) {
@@ -3476,17 +3454,7 @@
   // object (with a pathAnchor) so generatePaths() naturally routes a path to
   // it like any other landmark. Runs before placeStructures() so locales get
   // first pick of open ground.
-  function localeFootprintBBox(locale) {
-    let minC = Infinity, minR = Infinity, maxC = -Infinity, maxR = -Infinity;
-    for (const key of Object.keys(locale.tiles || {})) {
-      const [c, r] = key.split(',').map(Number);
-      if (!Number.isFinite(c) || !Number.isFinite(r)) continue;
-      if (c < minC) minC = c; if (c > maxC) maxC = c;
-      if (r < minR) minR = r; if (r > maxR) maxR = r;
-    }
-    if (!Number.isFinite(minC)) return null;
-    return { minC, minR, w: maxC - minC + 1, h: maxR - minR + 1 };
-  }
+  const localeFootprintBBox=placementRules.footprintBBox; // Fixed and temporary locales share footprint math.
 
   // Exhaustive variant of randomFreeArea, scoped to [x0,x1)x[y0,y1): a small
   // rect (e.g. one of nine sectors) can hold only a handful of valid spots,
@@ -3704,6 +3672,7 @@
         localeId: locale.id,
         name: locale.name,
         category: locale.category,
+        subtleElevation: placement.subtleElevation ? clonePlain(placement.subtleElevation) : undefined,
         alwaysVisible: !!placement.alwaysVisibleOnMap,
         seclusion: spot.seclusion || null, // Shift map exports preserve mobile-visible concealment diagnostics.
         shiftGeneratedSecret: shiftSecret, // Map discovery records reset with a Tothal Shift.
@@ -3754,7 +3723,7 @@
   function stampLocales() {
     // Den-entrance templates (category den_entrance) are never stamped; they
     // carry the cliff-fit rules placeAnimalDens reads (see js/den-cliff-placement.js).
-    const locales = (settings.locales || []).filter(locale => locale?.category !== 'den_entrance').slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const locales = (settings.locales || []).filter(locale => locale?.category !== 'den_entrance' && locale?.category !== 'life_totem').slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
     for (const locale of locales) stampLocale(locale);
     logDebug(`locales stamped: ${locales.filter(l => (map.objects || []).some(o => o.localeMeta?.localeId === l.id)).length}/${locales.length}`);
   }
@@ -5581,9 +5550,7 @@
 
     function copseEligible(x, y, clusterKeys) {
       const tile = tileAt(x, y);
-      if (!tile) return false;
-      if (tile.water || tile.river || tile.path || tile.ramp || tile.cliffSkirt || tile.waterfall) return false;
-      if (tile.occupiedBy) return false;
+      if (!placementRules.copseTerrainAllowed(tile)) return false;
       if (hasNearbyTreeObject(x, y, clusterKeys)) return false;
       if (nearDenEntrance(x, y)) return false;
       return true;
@@ -7115,7 +7082,7 @@
   // other scale*scale-1 tiles fall back to their base terrain (grass) and
   // stay free for other flora, matching the "empty just means no tree"
   // spacing rule these objects otherwise honor.
-  const FIXED_FINAL_FOOTPRINT_OBJECT_TYPES = new Set(['copse', 'bush', 'fruitBush', 'mushroomPatch', 'beehive', 'stump', 'fallenLog']);
+  const FIXED_FINAL_FOOTPRINT_OBJECT_TYPES = new Set(['copse', 'bush', 'fruitBush', 'mushroomPatch', 'beehive', 'stump', 'fallenLog', 'rootTotem']);
 
   function scaleGeneratedObject(object, scale) {
     const output = clonePlain(object);
@@ -8930,6 +8897,7 @@
           localeId: meta.localeId,
           name: meta.name,
           category: meta.category,
+          subtleElevation: meta.subtleElevation,
           alwaysVisible: !!meta.alwaysVisible,
           seclusion: meta.seclusion || null, // Expose scored hidden-site placement without a runtime line-of-sight pass.
           shiftGeneratedSecret: !!meta.shiftGeneratedSecret, // Existing save's prior shrine discovery no longer reveals this incarnation.
@@ -8957,7 +8925,33 @@
           })
         };
       });
+    withLifeTotemLocales(workspace, settings.zoneMapId || 'generated', (settings.locales || []).find(l => l?.category === 'life_totem'));
     return workspace;
+  }
+
+  // A life totem is still the same procedural checkpoint; its locale is the
+  // authoritative footprint/terrain metadata, not a second stamped object.
+  // The authored furniture footprint is 1x1 final world tiles (lifeTotem.json).
+  function withLifeTotemLocales(workspace, zoneId, template) {
+    const oldInstances = workspace.localeInstances || [];
+    const previous = oldInstances.filter(l => l.category !== 'life_totem');
+    const authored = template?.placement?.subtleElevation;
+    const fallback = { height: 0.42, weatherFollowsTerrain: false, excludeSnowSlush: true }; // Used when no template has loaded yet.
+    const oldTotems = new Map(oldInstances.filter(l => l.category === 'life_totem').map(l => [l.totemId, l]));
+    for (const totem of workspace.rootTotems || []) {
+      const id = totem.id || `${totem.x}_${totem.y}`; // Stable within a zone and unique across zones.
+      previous.push({
+        localeId: `locale_life_totem_${zoneId}_${id}`, templateId: 'locale_life_totem', totemId: id,
+        name: template?.name || oldTotems.get(id)?.name || 'Life Totem', category: 'life_totem',
+        x: totem.x, y: totem.y, w: 1, h: 1,
+        footprint: { x: totem.x, y: totem.y, w: 1, h: 1 },
+        subtleElevation: clonePlain(authored || oldTotems.get(id)?.subtleElevation || fallback),
+        alwaysVisible: false, shiftGeneratedSecret: true,
+        connectors: [], npcAnchors: [], objects: [],
+      });
+    }
+    workspace.localeInstances = previous;
+    return previous;
   }
 
   // The Tothal Shift's whole generation step: a random seed and the zone's
@@ -8972,12 +8966,13 @@
       const allowed = l?.placement?.allowedZones;
       return !Array.isArray(allowed) || allowed.length === 0 || allowed.includes(zoneMapId);
     });
-    return generateWorkspace(seedText, { ...(zone ? { ...zone } : { entrySide: 'random' }), locales: eligible });
+    return generateWorkspace(seedText, { ...(zone ? { ...zone } : { entrySide: 'random' }), zoneMapId, locales: eligible });
   }
 
   return {
     generateWorkspace,
     generateZoneWorkspace,
+    withLifeTotemLocales,
     defaultSettings,
     // Mini-wilderness callers reuse biome settings without mutating the shared
     // preset. The region-exit trade road (tradeExitSide) belongs to the real

@@ -31,7 +31,7 @@ function productionFunction(name) {
 // production controller/keyboard input dispatcher.
 const slotPress = productionFunction('runActionButtonAtSlot');
 const digFill = productionFunction('resolveDigFillAction');
-const releaseAnchor = "if (phase === 'release') {\n          if (flaskActionPresses.delete(actionId))";
+const releaseAnchor = "if (phase === 'release') {\n          // The original held interaction";
 const releaseStart = game.indexOf(releaseAnchor);
 assert(releaseStart >= 0, 'physical-input release branch must exist');
 const releaseBranch = braceBlockAt(game, releaseStart);
@@ -40,7 +40,9 @@ const makeFixture = Function('buttons', 'allowed', 'chargeable', [
   "let activeTool = 'shovel', activeAction = 'dig', actionHeldDown = false, heldChargeInputId = null;",
   "const selected = [];",
   "const heldMode = 'tool', flaskActionPresses = new Set(), visibleWeaponContextPresses = new Set(), heldItemActionPresses = new Set(), torchThrowActionPresses = new Set();", // The isolated fixture supplies all production release ownership sets.
-  "const window = {};",
+  "const window = {}, campfireActionPresses = new Set(), furniturePlacementActionPresses = new Set(), ordinaryThrownPresses = new Set();",
+  "const toolSelectPress = {down:false}, potionAction3Press = {down:false}, rangedAmmoAction2Press = {down:false};",
+  "function dispatchWorldInputClaim() { return false; }",
   "function weaponActionSlot() { return null; }",
   "function actionButtonForPhysicalSlot(index) { return buttons[index] || null; }",
   "function canUseAction(tool, action) { return tool === 'shovel' && allowed(action); }",

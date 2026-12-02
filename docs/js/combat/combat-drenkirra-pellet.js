@@ -410,7 +410,7 @@
       const dx = projectile.vx * dt, dy = projectile.vy * dt; // Used as this frame's crossbow-style straight-line flight step.
       const nextX = projectile.x + dx, nextY = projectile.y + dy;
       const nextWorldY = projectile.worldY + projectile.vyWorld * dt; // Shared tile cover must see the pellet height at the proposed endpoint.
-      if (deps.canOccupyAt && !deps.canOccupyAt(nextX, nextY, tuning.PROJECTILE_RADIUS_PX, nextWorldY)) {
+      if (deps.canOccupyAt && !deps.canOccupyAt(nextX, nextY, tuning.PROJECTILE_RADIUS_PX, nextWorldY, 'projectile')) {
         if (state.lastResult === 'IN FLIGHT') state.lastResult = 'BLOCKED';
         playPelletImpactSfx(projectile, creature, deps, state, false, nextX, nextY); // Cover collision: wet splat only, from the obstruction point.
         disposeProjectile(projectile);

@@ -24,6 +24,7 @@
   const SELECTOR_ACTION_IDS = Object.freeze(Object.keys(SELECTORS)); // Used each frame to find the first configured selector opener currently held.
 
   const state = {
+    inputSource: null, // Original physical controller opener; router owns its terminal edge.
     activeAction: null,
     kind: null,
     openerCode: null,
@@ -161,6 +162,7 @@
 
   function finishSelection(commit = true, reason = 'release') {
     if (!state.activeAction) return false;
+    const selectionOwner = `selection:${state.kind}`; // Restore gameplay only if this selector still owns the controller.
     if (state.kind === 'social') {
       window.SocialActionWheel?.close?.(commit);
     } else {
@@ -179,7 +181,9 @@
     releaseGameplayLock();
     // Committing Play instrument synchronously hands the pad to MusicMinigame.
     // Do not overwrite that owner with gameplay on the very same release frame.
-    if (!musicOwnsController()) window.ControllerInput?.setOwner?.(menuIsActive() ? 'menu' : 'gameplay');
+    if (!musicOwnsController() && (window.ControllerInput?.owner ?? selectionOwner) === selectionOwner) {
+      window.ControllerInput?.setOwner?.(menuIsActive() ? 'menu' : 'gameplay');
+    }
     return true;
   }
 
@@ -280,27 +284,50 @@
     return null;
   }
 
+  function endRoutedSelection(commit, reason) {
+    const source=state.inputSource;
+    if(!source)return false;
+    return window.GameplayInputRouter.routePhysical(null,commit?'release':'cancel',{source,reason});
+  }
+
+  function beginRoutedSelection(pressed,pad,now) {
+    const source='controller-selector:'+pad.index+':'+pressed.code; // Distinguishes the selector's modal owner from ordinary gameplay.
+    return window.GameplayInputRouter.routePhysical(pressed.actionId,'press',{source},(actionId,phase,detail)=>{
+      if(phase==='press'){
+        state.inputSource=source;
+        const started=TAP_RECALL_ACTION_IDS.has(actionId)?beginPendingTapHold(actionId,pad,pressed.code,now):beginSelection(actionId,pad,pressed.code);
+        if(!started)state.inputSource=null;
+        return started;
+      }
+      state.inputSource=null;
+      if(state.pendingAction){
+        const pending=state.pendingAction;
+        clearPending(detail.reason||phase);
+        if(phase==='release')recallTappedSelection(pending);
+      }else if(state.activeAction)finishSelection(phase==='release',detail.reason||phase);
+      return true;
+    });
+  }
+
   function updatePendingTapHold(frame, pad) {
     if (!state.pendingAction) return false;
     if (state.pendingPadIndex !== null && pad.index !== state.pendingPadIndex) {
-      clearPending('cancelled (controller changed)');
+      endRoutedSelection(false,'controller changed');
       return true;
     }
     if (menuIsActive() || musicOwnsController()) {
-      clearPending(`cancelled (${menuIsActive() ? 'menu opened' : 'music opened'})`);
+      endRoutedSelection(false,menuIsActive()?'menu opened':'music opened');
       return true;
     }
     if (!isDown(frame, state.pendingCode)) {
-      const actionId = state.pendingAction; // Used after clearPending() so a release can still execute the intended recall action.
-      clearPending('released as tap');
-      recallTappedSelection(actionId);
+      endRoutedSelection(true,'released as tap');
       return true;
     }
     if (frame.now - state.pendingStartedAt >= (window.InputHoldTiming?.thresholdMs?.(TAP_HOLD_THRESHOLD_MS) ?? TAP_HOLD_THRESHOLD_MS)) {
       const actionId = state.pendingAction; // Used to transfer the exact pending action into the existing held-selector path.
       const openerCode = state.pendingCode; // Used to keep release paired with the physical binding that began this gesture.
       clearPending('promoted to hold');
-      if (!beginSelection(actionId, pad, openerCode)) state.lastInput = `${actionId} hold failed to open`;
+      if (!beginSelection(actionId, pad, openerCode)) { endRoutedSelection(false,'hold failed to open'); state.lastInput = `${actionId} hold failed to open`; }
       return true;
     }
     return true;
@@ -311,12 +338,22 @@
   // resolved once for this frame before we were called.
   function onControllerFrame(frame) {
     const pad = frame.pad;
-    if (!pad) {
-      if (state.activeAction) finishSelection(false, 'controller disconnected');
-      if (state.pendingAction) clearPending('cancelled (controller disconnected)');
+    if (!pad || frame.focused===false) {
+      endRoutedSelection(false,pad?'controller focus lost':'controller disconnected');
       state.suppressedCarryToolSelectCode = null;
       state.suppressedCarryPadIndex = null;
       return; // Nothing below can do anything without a pad.
+    }
+
+    // A modal owner (lockpicking, music, loading, etc.) has exclusive input.
+    // Pending taps still belong to gameplay; held wheels own only their own selection mode.
+    const expectedOwner = state.activeAction ? `selection:${state.kind}` : 'gameplay'; // Controller registry owner allowed to drive this selector.
+    const actualOwner = window.ControllerInput?.owner ?? expectedOwner; // Read live ownership, not a frame-start snapshot.
+    if (actualOwner !== expectedOwner) {
+      endRoutedSelection(false, `controller owned by ${actualOwner}`);
+      state.suppressedCarryToolSelectCode = null;
+      state.suppressedCarryPadIndex = null;
+      return;
     }
 
     if (state.suppressedCarryToolSelectCode) {
@@ -336,11 +373,11 @@
     if (state.activeAction) {
       // A held gesture stays pinned to the pad that started it.
       if (state.padIndex !== null && pad.index !== state.padIndex) {
-        finishSelection(false, 'controller changed');
+        endRoutedSelection(false,'controller changed');
       } else if (menuIsActive() || musicOwnsController()) {
-        finishSelection(false, menuIsActive() ? 'menu opened' : 'music opened');
+        endRoutedSelection(false,menuIsActive()?'menu opened':'music opened');
       } else if (!isDown(frame, state.openerCode)) {
-        finishSelection(true, 'opener released');
+        endRoutedSelection(true,'opener released');
       } else if (state.kind === 'social') {
         updateSocial(pad);
       } else if (!stepItemCategoryButtons(frame)) {
@@ -367,8 +404,7 @@
           state.lastInput = 'Shattercask pickup reserved Tool Select';
           return;
         }
-        if (TAP_RECALL_ACTION_IDS.has(pressed.actionId)) beginPendingTapHold(pressed.actionId, pad, pressed.code, frame.now);
-        else beginSelection(pressed.actionId, pad, pressed.code);
+        if(frame.pressed?.has?.(pressed.code))beginRoutedSelection(pressed,pad,frame.now);
       }
     }
   }
@@ -389,6 +425,7 @@
       suppressedCarryToolSelectCode: state.suppressedCarryToolSelectCode, // Mobile debug report distinguishes contextual pickup from a stuck selector.
       sharedFrameSubscribed: !!unsubscribe,
       menuActive: menuIsActive(),
+      controllerOwner: window.ControllerInput?.owner ?? null, // Mobile diagnostics show why gameplay selectors are suspended.
       bindings: Object.fromEntries(SELECTOR_ACTION_IDS.map(actionId => [actionId, bindingFor(actionId)])),
     };
   }
@@ -409,8 +446,7 @@
   }
 
   function cancelSelection(reason = 'external cancel') {
-    if (state.pendingAction) return clearPending(reason);
-    return finishSelection(false, reason);
+    return endRoutedSelection(false,reason);
   }
 
   window.addEventListener('blur', () => { cancelSelection('window blur'); });

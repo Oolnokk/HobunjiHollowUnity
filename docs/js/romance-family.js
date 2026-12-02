@@ -594,9 +594,12 @@
     vatWorkerPoses.delete(vatId);
     const root = pose.root; // Release the originally captured rig even if the walker has since rebuilt its root.
     root.removeEventListener?.('removed', pose.release);
-    root.matrixAutoUpdate = true;
-    root.updateMatrix();
-    root.matrixWorldNeedsUpdate = true;
+    if (pose.matrixSession) pose.matrixSession.release();
+    else { // Isolated legacy fixtures without the gameplay ledger.
+      root.matrixAutoUpdate = true;
+      root.updateMatrix();
+      root.matrixWorldNeedsUpdate = true;
+    }
     pose.movementLock?.release?.(); // No held movement channel survives the batch or rig removal.
     pose.walker._npcScheduleDecision = null;
     if (pose.shadow) pose.shadow.visible = pose.shadowVisible;
@@ -626,7 +629,10 @@
     if (pose && (pose.walker !== walker || pose.root !== root)) { clearVatWorkerPose(vatId); pose = null; }
     if (!pose) {
       if (!root.matrixAutoUpdate) return null; // Never take over another presentation's manual matrix.
-      pose = { childId: child.id, walker, root, matrix: targetMatrix.clone(),
+      const compositor = window.ActorRigCompositor;
+      const matrixSession = compositor?.createMatrixSession(root, 'child-vat');
+      if (compositor && !matrixSession) return null;
+      pose = { childId: child.id, walker, root, matrixSession, matrix: targetMatrix.clone(),
         position: root.position.clone(), quaternion: root.quaternion.clone(), scale: root.scale.clone(),
         shadow: walker.groundShadow, shadowVisible: walker.groundShadow?.visible,
         movementLock: window.CharacterActionLocks?.acquire?.({
@@ -635,7 +641,7 @@
         release: () => clearVatWorkerPose(vatId) };
       vatWorkerPoses.set(vatId, pose);
       root.addEventListener?.('removed', pose.release); // Despawn/area transfer releases the live rig before reparenting.
-      root.matrixAutoUpdate = false;
+      if (!matrixSession) root.matrixAutoUpdate = false;
       window.__farmLog?.(`[squeezing-vat] child ${child.id} stomping at ${vatId}`, 'info');
     }
     root.parent.updateWorldMatrix(true, false);
@@ -644,8 +650,13 @@
     // Use the animated contact position and rotation, but never inherit the
     // cloth/liquid mesh's squash scale. The child's own authored body scale
     // lives inside this root and remains intact.
-    root.matrix.copy(pose.matrix.compose(pose.position, pose.quaternion, root.scale));
-    root.matrixWorldNeedsUpdate = true;
+    pose.matrix.compose(pose.position, pose.quaternion, root.scale);
+    if (pose.matrixSession) {
+      if (!pose.matrixSession.apply(pose.matrix)) { clearVatWorkerPose(vatId); return null; }
+    } else {
+      root.matrix.copy(pose.matrix);
+      root.matrixWorldNeedsUpdate = true;
+    }
     root.updateWorldMatrix?.(false, false); // Later NPC gaze and targeting systems see the current rendered root, not last frame's contact.
     if (walker.groundShadow) walker.groundShadow.visible = false;
     return worker;
@@ -820,20 +831,53 @@
     }
   }
 
-  // Toddler wobble / tumble presentation (visual only; per-frame but bounded
-  // to the handful of child walkers, and disabled when none are toddling).
+  // Toddler tumble is a visual roll on the shared floor-relative character
+  // rig. Never turn the navigation root (its yaw is written by pathfinding).
+  const toddlerWobbles = new Map(); // Only currently contributing children, cleared on carry/rebuild/area changes.
+  const TODDLER_OWNER = 'family-toddler-wobble';
+  function clearToddlerWobble(id) {
+    const pose = toddlerWobbles.get(id);
+    if (!pose) return;
+    toddlerWobbles.delete(id);
+    if (window.ActorRigCompositor) window.ActorRigCompositor.clear(pose.rig, TODDLER_OWNER);
+    else if (pose.rig.rotation) pose.rig.rotation.z = pose.baseRoll;
+  }
+
+  function toddlerPoseRig(child, walker, area) {
+    if (!walker?.root || walker.area !== area || (walker._childPhase || phaseOf(child)) !== 'toddler'
+      || child.carryBy || window.FamilyBabyBurdens?.isProxyActive?.(child.id)
+      || walker._bedLieActive || walker.root.matrixAutoUpdate === false
+      || window.CharacterActionLocks?.isLocked?.('npc:' + child.id, 'pose')) return null;
+    const compositor = window.ActorRigCompositor;
+    const rig = walker._npcCharacterRigRoot || (!compositor ? walker.root : null); // Legacy fixtures may not create the real body/feet pivot.
+    if (!rig || (compositor && !compositor.canWriteSolvedTransform(rig, 'quaternion'))) return null;
+    return rig;
+  }
+
   function updateToddlerFrame() {
-    const now = performance.now();
+    const now = performance.now(), area = deps().normalizeNpcArea?.(deps().getCurrentArea?.());
+    const compositor = window.ActorRigCompositor;
     for (const child of fam.children) {
-      if (child.carryBy || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) continue; // Carried/airborne children have no walking wobble.
       const walker = walkerFor(child);
-      if (!walker?.root || (walker._childPhase || phaseOf(child)) === 'basket') continue;
+      const rig = toddlerPoseRig(child, walker, area);
+      let pose = toddlerWobbles.get(child.id);
+      if (pose && (pose.rig !== rig || pose.walker !== walker)) { clearToddlerWobble(child.id); pose = null; }
+      if (!rig) continue;
       const footing = num(walker._toddlingFooting, 0) / 99;
       const tumbling = walker._toddleTumbleUntil > now;
+      if (!pose && !footing && !tumbling) continue;
       const target = tumbling ? 1.15 : Math.sin(now / 160 + child.id.length) * 0.11 * footing;
-      const current = walker.root.rotation.z;
+      const current = pose?.angle || 0; // Interpolate only this contribution, not another layer's composed roll.
       const next = current + (target - current) * (tumbling ? 0.25 : 0.35);
-      if (Math.abs(next - current) > 1e-4) walker.root.rotation.z = next;
+      if (!target && Math.abs(next) < 0.0001) { clearToddlerWobble(child.id); continue; }
+      if (Math.abs(next - current) <= 1e-4) continue;
+      if (!pose) {
+        pose = { walker, rig, angle: 0, baseRoll: Number(rig.rotation?.z) || 0 };
+        toddlerWobbles.set(child.id, pose);
+      }
+      if (compositor) {
+        if (compositor.setAxis(rig, TODDLER_OWNER, 'rotation', 'z', next)) pose.angle = next;
+      } else { rig.rotation.z = pose.baseRoll + next; pose.angle = next; }
     }
   }
   function syncFrameSubscriber() {
@@ -844,10 +888,17 @@
       frameRegistered = true;
     }
     const area = deps().normalizeNpcArea?.(deps().getCurrentArea?.());
+    // The 250ms lifecycle also cleans up detached/deleted rigs before disabling
+    // the frame subscriber; no pose can survive a pickup just because it was last.
+    for (const [id, pose] of toddlerWobbles) {
+      const child = fam.children.find(entry => entry.id === id);
+      const walker = child && walkerFor(child);
+      if (!child || toddlerPoseRig(child, walker, area) !== pose.rig || walker !== pose.walker) clearToddlerWobble(id);
+    }
     const active = fam.children.some(child => {
-      if (child.carryBy || window.FamilyBabyBurdens?.isProxyActive?.(child.id)) return false;
       const w = walkerFor(child);
-      return w && (w._childPhase || phaseOf(child)) !== 'basket' && w.area === area && (num(w._toddlingFooting, 0) > 0 || Math.abs(w.root?.rotation?.z || 0) > 0.001);
+      return !!toddlerPoseRig(child, w, area) && (num(w._toddlingFooting, 0) > 0
+        || w._toddleTumbleUntil > performance.now() || toddlerWobbles.has(child.id));
     });
     scheduler.setEnabled?.(FRAME_ID, active);
   }

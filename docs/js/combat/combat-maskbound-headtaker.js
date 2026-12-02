@@ -158,30 +158,58 @@
     state.bones = headJoints({ ...state.portrait, hostAvatar: state.host?.avatarRef }).map(({ scale, offset }) => {
       const positionJoint = offset || scale; // Large Headtaker yanks act on the nonrotating bone, not on the tiny neck strip.
       return { joint: scale, scale: scale.scale.clone(), positionJoint, position: positionJoint.position.clone() };
-    }); // Both the skull scale and placement are fully restorable after an interrupted attack.
+    }); // These authored rest values are inputs to the stretch equation, not the restoration authority.
+    const compositor = window.ActorRigCompositor;
+    if (!compositor) return true; // Standalone fixture compatibility.
+    const session = compositor.createAbsoluteSession('headtaker-victim-stretch');
+    for (const bone of state.bones) {
+      if (!session.capture(bone.joint, ['scale']) || !session.capture(bone.positionJoint, ['position'])) {
+        session.release();
+        state.bones = []; // No partial claim may survive a rejected grapple.
+        telemetry.poseConflicts = (telemetry.poseConflicts || 0) + 1;
+        return false;
+      }
+    }
+    state.boneSession = session;
+    return true;
   }
 
   function stretch(state, amount) {
-    if (!state.bones) return;
+    if (!state.bones) return true;
+    if (state.boneSession && !state.boneSession.owns()) {
+      state.poseRejected = true; // A replacement scale/placement owner must not be overwritten by an old attack.
+      return false;
+    }
     for (const bone of state.bones) {
       bone.joint.scale.copy(bone.scale);
       bone.joint.scale.y *= 1 + amount;
       bone.positionJoint.position.copy(bone.position);
       bone.positionJoint.position.y += state.portrait.height * amount * 0.18;
     }
+    if (state.boneSession && !state.boneSession.stamp()) { state.poseRejected = true; return false; }
+    return true;
   }
 
   // Headtaker owns only the victim's NECK rotation; body motion, movement
   // input, gait and the skinned head-scale stretch are independent.
   function applyVictimNeckPose(state) {
     const lock = state?.neckLock;
-    if (!lock || state.disposed) return;
+    if (!lock || state.disposed || state.poseRejected) return false;
+    if (lock.session && (!lock.session.canStamp() || lock.joints.some(entry => entry.joint.userData?.maskboundHeadtakerNeckControlled !== true))) {
+      state.poseRejected = true;
+      return false;
+    }
     for (const entry of lock.joints) {
       const rot = entry.joint?.rotation;
       if (!rot) continue;
-      rot.x = entry.sign * lock.pitch; // Front bends backward toward the attacker; rear uses the opposite local pitch axis.
-      rot.y = 0; rot.z = 0; // Suppress autonomous tracking, nods, and roll for this grapple only.
+      const pitch = entry.sign * lock.pitch; // Mirrored front/rear neck correction.
+      if (rot.set) rot.set(pitch, 0, 0, rot.order);
+      else { rot.x = pitch; rot.y = 0; rot.z = 0; } // Lightweight standalone fixture.
     }
+    // Existing head-only action lock explicitly allows reasserting the known
+    // late native gaze reset; competing compositor claims cannot acquire these bones.
+    if (lock.session && !lock.session.stamp()) { state.poseRejected = true; return false; }
+    return true;
   }
 
   function lockVictimNeck(state) {
@@ -193,18 +221,23 @@
       { joint: neck?.back, sign: 1 },
     ];
     const joints = [], seen = new Set(); // Both hostile face meshes have distinct neck bones; the player uses one shared skinned bone.
+    const session = window.ActorRigCompositor?.createAbsoluteSession('headtaker-victim-neck') || null;
     for (const { joint, sign } of candidates) {
       if (!joint?.rotation || seen.has(joint)) continue;
       seen.add(joint);
-      joints.push({
-        joint, sign,
-        x: joint.rotation.x || 0, y: joint.rotation.y || 0, z: joint.rotation.z || 0,
+      if (session && !session.capture(joint, ['quaternion'])) {
+        session.release(); telemetry.poseConflicts = (telemetry.poseConflicts || 0) + 1; return false;
+      }
+      joints.push({ joint, sign,
+        fallback: session ? null : { x: joint.rotation.x || 0, y: joint.rotation.y || 0, z: joint.rotation.z || 0 },
         oldOwner: joint.userData?.maskboundHeadtakerNeckControlled,
-      }); // Original look angles and scoped ownership are restored after dodge/death/throw without resetting the moving host.
+      });
+    }
+    for (const { joint } of joints) {
       joint.userData ||= {}; // Joint-local guard makes the player head composer ignore normal look tracking during this one grapple.
       joint.userData.maskboundHeadtakerNeckControlled = true;
     }
-    const lock = state.neckLock = { joints, pitch: 0, renderHooks: [] }; // Active scripted pitch shared by combat ticks and render-time skinning.
+    const lock = state.neckLock = { joints, session, pitch: 0, renderHooks: [] }; // Active scripted pitch shared by combat ticks and render-time skinning.
     if (player(host)) {
       state.headActionLock = window.CharacterActionLocks?.acquire?.({
         owner: 'maskbound-headtaker', reason: 'Skyfall Head Grip: scripted neck only',
@@ -229,7 +262,7 @@
       mesh.onBeforeRender = forced;
       lock.renderHooks.push({ mesh, previous, forced }); // Restore renderer hooks exactly when attachment releases.
     }
-    applyVictimNeckPose(state);
+    return applyVictimNeckPose(state);
   }
 
   function unlockVictimNeck(state) {
@@ -242,12 +275,13 @@
     }
     for (const entry of lock.joints) {
       const r = entry.joint?.rotation;
-      if (r) { r.x = entry.x; r.y = entry.y; r.z = entry.z; }
-      if (entry.joint?.userData) {
+      if (!lock.session && r && entry.fallback) { r.x = entry.fallback.x; r.y = entry.fallback.y; r.z = entry.fallback.z; }
+      if (entry.joint?.userData?.maskboundHeadtakerNeckControlled === true) {
         if (entry.oldOwner === undefined) delete entry.joint.userData.maskboundHeadtakerNeckControlled;
         else entry.joint.userData.maskboundHeadtakerNeckControlled = entry.oldOwner;
       }
     }
+    lock.session?.release({ restoreUnaffectedProperties: true }); // Never write historical angles onto a displaced joint.
     const host = state.host;
     if (host?._maskboundHeadtakerNeckControlled === state) {
       if (state.originalHostNeckOwner === undefined) delete host._maskboundHeadtakerNeckControlled;
@@ -305,9 +339,9 @@
     if (state.headRemoved) return;
     if (!state.art) return; // Do not transition until asynchronous head-only textures exist.
     const data = state.portrait, art = state.art; // Resolve the live canvas before changing the player portrait's refresh lock.
+    if (!stretch(state, 0)) return;
     state.headRemoved = true;
     if (player(state.host) && data?.root?.userData) data.root.userData.maskboundHeadHidden = true; // Suppress periodic face/breathing redraw until the head is restored.
-    stretch(state, 0);
     if (art?.headless && data.front) {
       data.front.getContext('2d').clearRect(0, 0, data.front.width, data.front.height);
       data.front.getContext('2d').drawImage(art.headless, 0, 0);
@@ -320,6 +354,7 @@
       // Only an unprofiled avatar uses this fallback. A genuine profile
       // always takes the Imlao-style headless redraw above instead.
       for (const bone of state.bones) bone.joint.scale.setScalar(0.001);
+      if (state.boneSession && !state.boneSession.stamp()) { state.poseRejected = true; return; }
     }
     createThrownHead(state);
   }
@@ -383,9 +418,20 @@
     }
   }
 
+  // Preserve the existing IK contact math but register its final hand socket
+  // pose as an action overlay, so interruption restores the ordinary grip.
+  const GRIP_OWNER = 'maskbound-headtaker-grip'; // Per-socket owner, independent for every attacker.
+  function applyGripHand(state, rig, side, target) {
+    const compositor = window.ActorRigCompositor;
+    const socket = state.gripSockets?.[side]; // Resolved once when the action attaches.
+    const solve = () => target ? rig.placeHandWorld?.(side, target, state.palmQuaternion) : rig.setSideIdle?.(side);
+    if (!compositor || !socket) { solve(); return; } // Standalone legacy fixtures.
+    if (!compositor.applyPoseOverlay(socket, GRIP_OWNER, solve)) state.poseRejected = true;
+  }
+
   function gripPose(state, rig) {
     const THREE = window.THREE;
-    if (!THREE || !alive(state.host) || !state.portrait) return;
+    if (!THREE || state.poseRejected || state.disposed || !alive(state.host) || !state.portrait) return;
     applyVictimNeckPose(state); // Pixel-to-skin targets must see the same scripted pitch that the renderer will draw.
     const p = headWorld(state.host, state, state.headPoint);
     if (!p) return;
@@ -396,7 +442,7 @@
       const isOffhand = side === 'left';
       const throwElapsed = progress - PULL_S * 2 - FINAL_PULL_S; // Hands follow the two-stage throw clock, not the flying head after release.
       if (state.headRemoved && isOffhand) {
-        rig.setSideIdle?.(side); // The offhand lets go as soon as the detached head exists.
+        applyGripHand(state, rig, side, null); // The offhand lets go as soon as the detached head exists.
         continue;
       }
       const target = state.handTargets[side];
@@ -405,7 +451,7 @@
         target.copy(p);
         target.x += offset + state.portrait.width * followThrough * 0.65;
         target.y += state.portrait.height * (0.15 + 0.2 * Math.sin(Math.PI * followThrough));
-        rig.placeHandWorld?.(side, target, state.palmQuaternion); // Throwing palm completes its follow-through while the released head travels independently.
+        applyGripHand(state, rig, side, target); // Throwing palm completes its follow-through while the released head travels independently.
         continue;
       }
       const bound = headBoundPixel(state.portrait, side);
@@ -416,12 +462,12 @@
       if (state.headClone) {
         target.sub(p).add(state.headClone.origin.position); // Maintain the left/right skull-edge grips while the detached clone is held.
       }
-      rig.placeHandWorld?.(side, target, state.palmQuaternion); // Hand targets come from moving head bounds, including the heartbeat neck stretch.
+      applyGripHand(state, rig, side, target); // Hand targets come from moving head bounds, including the heartbeat neck stretch.
     }
   }
 
   function poseFeet(state) {
-    const legs = state.attacker.avatarRef?.legs;
+    const legs = state.gripLegs || state.attacker.avatarRef?.legs; // Keep contact ownership on the original rig.
     if (!legs?.setExternalFootTargets || !state.feet) return;
     const data = state.portrait, feet = state.feet;
     const spine = state.spineRootPixel ||= spineRootPixel(data); // Right foot lands at spline node 0, the posterior/hip base, NOT the neck/shoulder endpoint.
@@ -461,9 +507,10 @@
       }
       refreshPortrait(state);
     }
-    for (const bone of state.bones || []) {
+    if (state.boneSession) state.boneSession.release({ restoreUnaffectedProperties: true });
+    else for (const bone of state.bones || []) { // Standalone compatibility only.
       bone.joint.scale.copy(bone.scale);
-      bone.positionJoint.position.copy(bone.position); // Reset the nonrotating placement bone too after a canceled Headtaker stretch.
+      bone.positionJoint.position.copy(bone.position);
     }
   }
 
@@ -501,8 +548,14 @@
     state.disposed = true;
     removeLandingMarker(state);
     state.attacker._banditLungeHopCurrent = 0; // A cancelled airborne leap must never leave a floating corpse or frozen draw offset.
-    state.attacker.avatarRef?.legs?.setExternalFootTargets?.(null);
-    state.attacker.avatarRef?.handRigAvatarRoot?.userData?.proceduralHandRig?.setPoseProvider?.(state, null);
+    const legs = state.gripLegs; // Never clear replacement rig contacts on a stale action's teardown.
+    if (legs?.releaseExternalFootTargets) legs.releaseExternalFootTargets(state.feet);
+    else if (state.feet) legs?.setExternalFootTargets?.(null);
+    state.gripRig?.setPoseProvider?.(state, null);
+    for (const side of ['left', 'right']) {
+      const socket = state.gripSockets?.[side]; // Retire the exact original sockets even after an avatar replacement.
+      if (socket) window.ActorRigCompositor?.releasePoseOverlay(socket, GRIP_OWNER);
+    }
     restoreHead(state);
     const clone = state.headClone;
     if (clone) {
@@ -512,17 +565,7 @@
     const b = state.blood;
     if (b) { removeSceneObject(b.blood); b.bloodGeo.dispose(); b.bloodMat.dispose(); }
     state.attacker.avatarRef?.group && (state.attacker.avatarRef.group.visible = true);
-    const old = state.originalFacing, avatar = state.attacker.avatarRef; // A terminated grapple must release its portrait yaw lock.
-    if (old && avatar) {
-      state.attacker.groupRot = old.groupRot;
-      state.attacker.pngRot = old.pngRot;
-      if (avatar.group?.rotation && Number.isFinite(old.groupY)) avatar.group.rotation.y = old.groupY;
-      if (avatar.group?.rotation && Number.isFinite(old.groupZ)) avatar.group.rotation.z = old.groupZ;
-      if (avatar.frontPlane?.rotation && Number.isFinite(old.frontY)) avatar.frontPlane.rotation.y = old.frontY;
-      if (avatar.backPlane?.rotation && Number.isFinite(old.backY)) avatar.backPlane.rotation.y = old.backY;
-      if (avatar.legsPivot?.rotation && Number.isFinite(old.legY)) avatar.legsPivot.rotation.y = old.legY;
-      avatar.syncHandFrame?.();
-    }
+    releaseAttackerFacing(state); // A terminated grapple must release its portrait yaw lock.
     if (active.get(state.attacker) === state) active.delete(state.attacker);
     telemetry.last = reason || 'ended';
   }
@@ -566,19 +609,46 @@
     return rootYaw + (Number(plane?.rotation?.y) || 0); // Workshop fixture fallback when Object3D worldDirection is unavailable.
   }
 
+  // The attacker's whole-body facing has two owners. Native logical facing (`groupRot`/`pngRot`) belongs to the
+  // bandit renderer, which re-derives group yaw and both plane/legs yaws from it every frame (see
+  // `headtakerOwnsFacing` in game.js), so those need no claim. The persistent write is the group's
+  // quaternion: yaw plus the 15-degree forward lean. That is claimed through a scoped absolute session, so a
+  // death roll, knockdown or replacement rig that takes the node during the grapple is never overwritten by a
+  // stale snapshot at teardown.
+  function claimAttackerFacing(state, group) {
+    const compositor = window.ActorRigCompositor;
+    if (!compositor?.createAbsoluteSession || typeof group?.quaternion?.clone !== 'function') return null; // Standalone fixtures keep the legacy restore.
+    const session = compositor.createAbsoluteSession('headtaker-attacker-facing');
+    if (!session.capture(group, ['quaternion'])) {
+      session.release();
+      state.poseRejected = true; // Another action (dance, capture, ragdoll) already owns this body; do not tilt it.
+      telemetry.poseConflicts = (telemetry.poseConflicts || 0) + 1;
+      return null;
+    }
+    return session;
+  }
+
   function alignBehindPortrait(state, host) {
     const attacker = state.attacker, avatar = attacker.avatarRef;
     const group = avatar?.group;
-    if (!group || !host) return;
+    if (!group || !host || state.poseRejected) return;
     if (!state.originalFacing) {
       state.originalFacing = {
+        avatar, group, // Rig generation this snapshot belongs to; a replacement avatar must never receive it.
         groupRot: attacker.groupRot, pngRot: attacker.pngRot,
         groupY: group.rotation?.y,
-        groupZ: group.rotation?.z, // Restore ordinary upright sprite tilt after the grapple, miss or dodge.
+        groupZ: group.rotation?.z, // Legacy (no-compositor) restore of the ordinary upright sprite tilt after the grapple, miss or dodge.
         frontY: avatar.frontPlane?.rotation?.y,
         backY: avatar.backPlane?.rotation?.y,
         legY: avatar.legsPivot?.rotation?.y,
       }; // Restore the non-grappling pose when the attack ends or its target dodges.
+      state.facingSession = claimAttackerFacing(state, group);
+      if (state.poseRejected) return;
+    }
+    const session = state.facingSession;
+    if (session && (avatar !== state.originalFacing.avatar || group !== state.originalFacing.group || !session.canStamp())) {
+      state.poseRejected = true; // The claimed body was replaced or taken over: stop posing it instead of overwriting the new owner.
+      return;
     }
     const yaw = parallelTargetYaw(host, state) - Math.PI / 2; // Attacker's front-plane default orientation is +PI/2.
     attacker.groupRot = yaw; attacker.pngRot = yaw; // Keep the game renderer's next frame in the same facing frame.
@@ -586,7 +656,28 @@
     if (avatar.frontPlane?.rotation) avatar.frontPlane.rotation.y = Math.PI / 2;
     if (avatar.backPlane?.rotation) avatar.backPlane.rotation.y = -Math.PI / 2;
     if (avatar.legsPivot?.rotation) avatar.legsPivot.rotation.y = 0;
+    if (session && !session.stamp()) { state.poseRejected = true; return; }
     avatar.syncHandFrame?.(); // Hands/feet inherit the actual aligned portrait frame.
+  }
+
+  function releaseAttackerFacing(state) {
+    const old = state.originalFacing, avatar = state.attacker.avatarRef;
+    if (!old) return;
+    state.originalFacing = null;
+    state.attacker.groupRot = old.groupRot; // Native logical facing belongs to the attacker entity, not to a rig node.
+    state.attacker.pngRot = old.pngRot;
+    const session = state.facingSession;
+    state.facingSession = null;
+    if (session) session.release(); // Restores the pre-grapple rotation (and its exact Euler) only while Headtaker still owns it.
+    if (!avatar || avatar !== old.avatar || avatar.group !== old.group) return; // Never write a stale snapshot onto a replacement rig.
+    if (!session && avatar.group?.rotation) { // Legacy fixtures without a compositor/quaternion link.
+      if (Number.isFinite(old.groupY)) avatar.group.rotation.y = old.groupY;
+      if (Number.isFinite(old.groupZ)) avatar.group.rotation.z = old.groupZ;
+    }
+    if (avatar.frontPlane?.rotation && Number.isFinite(old.frontY)) avatar.frontPlane.rotation.y = old.frontY; // Renderer-derived every frame; restored only so the first drawn frame is not stale.
+    if (avatar.backPlane?.rotation && Number.isFinite(old.backY)) avatar.backPlane.rotation.y = old.backY;
+    if (avatar.legsPivot?.rotation && Number.isFinite(old.legY)) avatar.legsPivot.rotation.y = old.legY;
+    avatar.syncHandFrame?.();
   }
 
   function resolveHeadtakerPose(attacker, host, d) {
@@ -661,14 +752,19 @@
     state.stretch = 0;
     state.portrait = portrait(host);
     state.originalBack = canvasCopy(state.portrait?.back);
-    backupBones(state);
+    if (!backupBones(state)) { state.poseRejected = true; return; }
     state.headPoint = scratch();
     state.palmQuaternion = new window.THREE.Quaternion();
     state.handTargets = { left: scratch(), right: scratch() };
     state.feet = { left: scratch(), right: scratch() };
     state.spineRootPixel = spineRootPixel(state.portrait); // Authored rig's fixed source-pixel posterior endpoint; the skin/world transform still updates every tick.
-    lockVictimNeck(state); // Freeze autonomous head-look only; the victim's movement/gait remain active.
+    if (!lockVictimNeck(state)) { state.poseRejected = true; return; } // Victim locomotion remains independent.
     const rig = attacker.avatarRef?.handRigAvatarRoot?.userData?.proceduralHandRig;
+    const legs = attacker.avatarRef?.legs; // An already active paired/mounted contact wins over this action.
+    if (rig?.getDebug?.().poseOwner || legs?.hasExternalFootTargets?.()) { state.poseRejected = true; return; }
+    state.gripRig = rig;
+    state.gripLegs = legs;
+    state.gripSockets = { left: rig?.group?.getObjectByName?.('left_hand_socket'), right: rig?.group?.getObjectByName?.('right_hand_socket') };
     rig?.setPoseProvider?.(state, sourceRig => gripPose(state, sourceRig)); // Hands are authored-world grips, not invisible weapons.
     alignBehindPortrait(state, host);
     poseFeet(state);
@@ -700,8 +796,8 @@
       showHeadless(state);
       if (state.headRemoved) animateHeadThrow(state, t - PULL_S * 2 - FINAL_PULL_S);
     }
-    if (!state.headRemoved) stretch(state, state.stretch);
-    applyVictimNeckPose(state); // Restore owned neck pitch after any competing head-look writer, preserving body locomotion.
+    if (state.poseRejected || (!state.headRemoved && !stretch(state, state.stretch))) return;
+    if (!applyVictimNeckPose(state)) return; // Scoped head-only owner; victim locomotion is independent.
     poseFeet(state);
     if (t >= PULL_S * 2 + FINAL_PULL_S + THROW_S) {
       state.endRequested = true; // Apply lethal completion after the shared attachment tick returns, not reentrantly inside it.
@@ -740,7 +836,11 @@
           return { handled: true, moving: false, aimAngle: attacker.facing || 0 };
         }
       }
-      const live = window.Combat.attach?.updateManual?.(attacker, state.shared, dt);
+      const live = !state.poseRejected && window.Combat.attach?.updateManual?.(attacker, state.shared, dt);
+      if (state.poseRejected) {
+        cancel(attacker, 'rig-ownership-conflict');
+        return { handled: true, moving: false, aimAngle: attacker.facing || 0 };
+      }
       if (live && !state.disposed) alignBehindPortrait(state, state.host);
       if (state.endRequested && live && !state.disposed) killTarget(state); // Detach and clean up before respawn can move the host.
       if (!live && !state.disposed) dispose(state, 'attachment-lost');
@@ -760,6 +860,11 @@
       const tile = Number(deps().TILE) || 64;
       const inCircle = Math.hypot(state.target.x - state.landX, state.target.y - state.landY) <= tile;
       if (descending) alignBehindPortrait(state, state.target); // Align the portrait frame BEFORE measuring its actual centroid offset.
+      if (state.poseRejected) { // The attacker's body is owned by another action; abandon the leap rather than posing it.
+        cancel(attacker, 'rig-ownership-conflict');
+        attacker.attackCooldownT = Math.max(attacker.attackCooldownT || 0, COOLDOWN_S);
+        return { handled: true, moving: false, aimAngle: attacker.facing || 0 };
+      }
       const pose = inCircle && humanoid(state.target)
         ? window.Combat.attach?.poseFor?.(attacker, ID, state.target) : null; // Exact same anchor the attach system will use on contact.
       if (!descending) {
@@ -789,7 +894,11 @@
           // Landing is still dodgeable by leaving the original 1-tile circle; the visible descent ends exactly at the shared grip anchor.
           state.shared = window.Combat.attach?.beginManual?.(attacker, ID, state.target, { immediate: true });
           if (!state.shared) dispose(state, 'grip-blocked');
-          else alignBehindPortrait(state, state.target);
+          else if (state.poseRejected) cancel(attacker, 'rig-ownership-conflict');
+          else {
+            alignBehindPortrait(state, state.target);
+            if (state.poseRejected) cancel(attacker, 'rig-ownership-conflict'); // The facing claim itself was refused or lost.
+          }
         } else {
           attacker.x = state.landX; attacker.y = state.landY;
           const evaded = validEscapeDodge(state.target);

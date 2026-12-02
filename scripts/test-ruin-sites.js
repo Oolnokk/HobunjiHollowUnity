@@ -131,7 +131,7 @@ async function testEntranceCollision() {
     } },
   });
   const context = vm.createContext({ window: world, THREE: world.THREE }); // Only pillar pieces are needed for this collision fixture.
-  for (const file of ['area-footprint-blockers', 'ruin-sites']) vm.runInContext(read(`docs/js/${file}.js`), context);
+  for (const file of ['area-footprint-blockers', 'wilderness-placement-rules', 'ruin-sites']) vm.runInContext(read(`docs/js/${file}.js`), context);
   const zone = 'map_cliff_collision'; // Test zone avoids story vault side effects.
   const scene = Object.assign(new Group(), { type: 'Scene' }); // Live scene used to publish and replace the runtime collision index.
   const sites = world.RuinSites; // Registers the same geometry provider as gameplay.

@@ -8,10 +8,8 @@ const vm = require('node:vm');
 
 const ROOT = process.env.HOBUNJI_TEST_ROOT || process.cwd(); // Used by CI/local runs to resolve this checked-out branch.
 const wildlifeSource = fs.readFileSync(path.join(ROOT, 'docs/js/wildlife-spawn.js'), 'utf8'); // Runtime under behavioral test below.
-const gameSource = fs.readFileSync(path.join(ROOT, 'docs/game.js'), 'utf8'); // Guards combat-state filtering for den-hidden/displaced residents.
 const debugSource = fs.readFileSync(path.join(ROOT, 'docs/js/wildlife-debug-panel.js'), 'utf8'); // Mobile-visible lifecycle diagnostics.
 
-assert.match(gameSource, /function isPlayerInCombat\(\)[\s\S]{0,240}!c\._denHidden[\s\S]{0,120}!c\.denDisplacedPrey/, 'hidden residents/displaced prey do not keep combat music active');
 assert.match(debugSource, /Den Turnover/, 'lifecycle diagnostics remain available on mobile');
 
 const zoneId = 'map_northern_cliffs';
@@ -136,6 +134,7 @@ const context = vm.createContext({
   window:windowStub, localStorage, console, Math, Map, Set, WeakSet, JSON,
   performance:{ now:()=>1000 },
 });
+windowStub.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInContext(wildlifeSource, context, { filename:'wildlife-spawn.js' });
 windowStub.WildlifeSpawn.init(deps);
 

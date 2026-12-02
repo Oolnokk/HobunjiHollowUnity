@@ -280,12 +280,11 @@
   }
 
   function prepareBanditSwayForRender(undo) {
-    for (const state of Array.from(banditStates)) {
+    for (const state of banditStates) {
       const entity = state.entity;
       const visualRoot = state.visualRoot;
       if (!entity || !visualRoot?.quaternion) continue;
 
-      visualRoot.quaternion.identity();
       if (entity.prone) {
         clearBanditTransientMotion(entity);
         continue;
@@ -299,7 +298,9 @@
       // pre-sway front/back choice or mutate material.side: the portrait's
       // existing THREE.FrontSide materials must keep ordinary backface culling
       // authoritative after the final transformed orientation is known.
-      const previousRotation = visualRoot.rotation?.clone?.() || null;
+      const compositor = window.ActorRigCompositor; // Claim this isolated presentation pivot before touching its authored rotation.
+      if (!compositor?.captureRenderTransforms([visualRoot], 'hostile-body-sway', undo, false, ['quaternion'])) continue;
+      visualRoot.quaternion.identity();
       if (loss > 0) visualRoot.quaternion.copy(state.driverRoot.quaternion);
       if (runLean) {
         const headingYaw = Math.PI / 2 - (Number(entity.facing) || 0) - (Number(entity.def?.aimAngleOffset) || 0); // Same world heading convention as game.js's creature facing resolver.
@@ -308,10 +309,6 @@
         visualRoot.quaternion.multiply(state.runLeanQuaternion);
         window.NpcMovementHeadTarget?.applyHostileRunPitch?.(entity.avatarRef, runLean, localHeading, undo); // Counter-pitch only the head skins for this draw; existing combat head yaw remains untouched.
       }
-      undo.push(() => {
-        if (previousRotation && visualRoot.rotation?.copy) visualRoot.rotation.copy(previousRotation);
-        else visualRoot.quaternion.identity();
-      });
     }
   }
 
@@ -398,8 +395,8 @@
     rendererProto.render = function drunkProneCompositionRender(scene, camera, ...rest) {
       syncDrunkComposerChannel();
       const undo = [];
-      prepareBanditSwayForRender(undo);
       try {
+        prepareBanditSwayForRender(undo);
         return previousRender.call(this, scene, camera, ...rest);
       } finally {
         for (let i = undo.length - 1; i >= 0; i--) undo[i]();

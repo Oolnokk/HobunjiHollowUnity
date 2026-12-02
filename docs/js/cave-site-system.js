@@ -1284,6 +1284,29 @@
     return meshes.size;
   }
 
+  // Chest meshes are finite authored solids, not cave-wall tiles. Compute only on
+  // reveal/build and dispose when the reward disappears or the cave is retired.
+  function setCaveChestCollision(mapId,group,enabled) {
+    if(!group?.userData)return;
+    const d=group.userData, old=d.disposeCaveChestCollision; // Per-instance lifecycle, never based on camera visibility.
+    if(!enabled){if(old){old();delete d.disposeCaveChestCollision;window.NearbyVolumeCollision?.invalidate?.();}return;}
+    if(old||!window.WorldCollision||!window.THREE?.Box3)return;
+    group.updateWorldMatrix?.(true,true);
+    const box=new THREE.Box3().setFromObject(group);
+    if(box.isEmpty())return;
+    const bounds={minX:box.min.x,maxX:box.max.x,minY:box.min.y,maxY:box.max.y,minZ:box.min.z,maxZ:box.max.z};
+    if(!Object.values(bounds).every(Number.isFinite))return;
+    d.worldCollisionManagedCover=true; // One geometry owner for sight and physical collision.
+    d.disposeCaveChestCollision=window.WorldCollision.registerCollider({area:mapId,id:'cave-chest:'+d.caveSiteProp.id,role:'solid',standable:true,owner:group,bounds});
+    window.NearbyVolumeCollision?.invalidate?.();
+  }
+  function releasePropCollisions(mapId) {
+    for(const [propId,group] of propMeshesByMapId.get(mapId)?.groups||[]){
+      if(group.userData?.caveSiteProp?.key==='crateStack')window.CratePiles?.unregisterPile?.(mapId,propId);
+      group.userData?.disposeCaveChestCollision?.();
+      if(group.userData)delete group.userData.disposeCaveChestCollision;
+    }
+  }
   function buildInteriorProps(mapId, mapData, scene) {
     const trapProfile = sitesByMapId.get(String(mapId)); // Save identity shared with hidden-cache lockpicking and trap one-shot flags.
     window.CaveTripwireTraps?.build?.(mapId, mapData, scene, trapProfile ? stateFor(trapProfile) : null);
@@ -1291,8 +1314,7 @@
     buildPuzzleCaveChallenge(mapId,mapData,scene); // Puzzle rooms are physical challenges, not authored furniture-only props.
     const id = String(mapId); // Shared key with the mushroom index and cave profile.
     const propRecord = { scene, groups: new Map() }; // Replaced on rebuild; late async furniture loads cannot register in a stale cave.
-    for(const [propId,group] of propMeshesByMapId.get(id)?.groups||[])if(group.userData?.caveSiteProp?.key==='crateStack')
-      window.CratePiles?.unregisterPile?.(id,propId);
+    releasePropCollisions(id);
     propMeshesByMapId.set(id, propRecord);
     const plan=plansByMapId.get(id),state=trapProfile?stateFor(trapProfile):null;
     if(plan&&state){unregisterCoffinSupports(id,plan);restoreCoffinState(plan,state);registerCoffinCollision(id,plan,state);}
@@ -1327,6 +1349,7 @@
         if(coffin){registerCoffinSupports(id,coffin,group,data,state);syncCoffinVisual(id,coffin,state);}
       }
       if(prop.id===plansByMapId.get(id)?.puzzleTreasure?.id)syncPuzzleTreasureVisual(id); // Late-loaded chests obey the already saved solve/claim state.
+      else if(prop.key==='ruinDungeonChestT2')setCaveChestCollision(id,group,true); // Opened ordinary caches remain visible and solid.
       if(prop.key==='crateStack'){
         const profile=sitesByMapId.get(id); // Cache cave crate counts in its existing world-save state.
         const saved=profile?stateFor(profile):null;
@@ -1346,7 +1369,11 @@
     const profile=sitesByMapId.get(String(mapId)),plan=plansByMapId.get(String(mapId)); // Live cave reward is identified by its own plan, not ordinary cache-open state.
     if(!profile||!plan?.puzzleTreasure)return;
     const chest=propMeshesByMapId.get(String(mapId))?.groups?.get(plan.puzzleTreasure.id);
-    if(chest)chest.visible=!!stateFor(profile).puzzleSolved&&!stateFor(profile).puzzleRewardClaimed;
+    if(chest){
+      const visible=!!stateFor(profile).puzzleSolved&&!stateFor(profile).puzzleRewardClaimed;
+      if(chest.visible!==visible)chest.visible=visible;
+      setCaveChestCollision(String(mapId),chest,visible); // Idempotent: no new bounds calculation during ordinary cave ticks.
+    }
   }
 
   function grantPuzzleCaveReward(profile, plan, state) {
@@ -1942,8 +1969,7 @@
     window.BanditCamps?.forgetHideout?.(mapId);
     for (const oldGroup of mushroomMeshesByMapId.get(mapId)?.values() || []) oldGroup.parent?.remove(oldGroup);
     mushroomMeshesByMapId.delete(mapId);
-    for(const [propId,group] of propMeshesByMapId.get(mapId)?.groups||[])if(group.userData?.caveSiteProp?.key==='crateStack')
-      window.CratePiles?.unregisterPile?.(mapId,propId);
+    releasePropCollisions(mapId);
     propMeshesByMapId.delete(mapId); // Do not retain props for an erased or relocated cave.
     mushroomScenesByMapId.delete(mapId);
     mushroomVisualDayByMapId.delete(mapId);

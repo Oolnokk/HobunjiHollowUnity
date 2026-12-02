@@ -16,7 +16,6 @@
     deps = injectedDeps;
     installSharedCreatureGait();
     ensureMountWheatHud();
-    installMountedActionInput();
   }
 
   // 'none': no mount out. 'rushingIn': a just-summoned mount is dashing in
@@ -35,7 +34,7 @@
   let mountRideEntity = null;
   let mountAngle = 0;              // the mount's own heading; momentum-turned in updateMountedMovement
   let mountCruiseHeading = 0; // Persistent requested world bearing, independent of camera, detours and temporary ranged orbit.
-  let mountHeadingRebased = false; // Set when the heading is re-aimed to a bearing the camera already looks along (vault commit); MountedCameraFollow must not turn the view for it.
+  let mountHeadingRebased = false; // Camera-aligned forward command or vault commit: MountedCameraFollow must not turn the view for this bearing.
   let mountCruiseEnabled = false; // Latched automatic propulsion; back reins disengage it until a direction or wheat is requested.
   let mountCurrentSpeedPxS = 0;    // the mount's current forward speed (momentum — see MOUNT_TURN_RATE_MIN/MAX)
   let mountTransitionT = 0;        // 0..1 progress through the current mountingUp/dismountingDown lerp
@@ -90,9 +89,6 @@
   let mountWheatHud = null; // Retained DOM view; only updated when charge/state changes.
   let lastHudSignature = ''; // Avoids per-frame DOM mutation and MutationObserver loops.
   let mountActionsClaimed = false; // Mirrors the action router's mounted dodge/jump overrides.
-  let mountInputInstalled = false; // Prevents duplicate key/pointer/controller listeners across repeated game initialization.
-  const lastMountedActionMs = { dodge: -10000, jump: -10000 }; // Deduplicates a physical press dispatched by both the shared action router and device adapters.
-  let lastPointerAction = null; // Suppresses the synthetic click following a handled mobile pointerdown.
   const ridingDebug = { boosts: 0, autoRockJumps: 0, manualJumps: 0, lastWhistle: null, lastBreath: null }; // Mobile-readable mount behavior diagnostics.
 
   const mountRenderSync = { active: false, beforeXzDriftTiles: 0, afterXzDriftTiles: 0, verticalCorrectionTiles: 0 }; // Used by Pixel Probe to expose rider/carrier render drift on mobile.
@@ -136,6 +132,7 @@
   const MOUNT_TURN_RATE_MAX = Math.PI * 3.2; // rad/s at a standstill
   const MOUNT_TURN_RATE_MIN = Math.PI * 0.9; // rad/s at full player-derived mount speed
   const MOUNT_REIN_DEADZONE = 0.2; // Sideways stick below this turns nothing (thumb rest / drift); the rest of the throw scales 0..1.
+  const MOUNT_FORWARD_SECTOR_SLOPE = Math.SQRT2 - 1; // tan(22.5°), separates N from NW/NE without trigonometry per frame.
 
   // This is the existing Farm tab's actual PNG (and mask technique), not a new carrot asset.
   function ensureMountWheatHud() {
@@ -184,9 +181,6 @@
 
   function pressMountedAction(actionId) {
     if (mountRideState !== 'mounted' || gameInputBlocked()) return false;
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - (lastMountedActionMs[actionId] ?? -10000) < 140) return true;
-    lastMountedActionMs[actionId] = now;
     return actionId === 'dodge' ? accelerateMount() : actionId === 'jump' ? (window.ClimbSystem?.jumpAction?.() ?? jumpMount()) : false; // Preserve existing mounted cliff crossings; jumpMount handles open ground.
   }
 
@@ -198,53 +192,6 @@
     if (window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly || window.__mapEditorGizmoActive) return true;
     if (window.Fishing?.state?.active || window.MusicMinigame?.state?.active) return true; // Fishing and music own their own primary inputs.
     return false;
-  }
-
-  // The action router owns gameplay claims; these device-edge listeners cover
-  // legacy Dodge/Jump input paths that execute before generic world claims.
-  // Controller support reads ControllerInput's existing shared frame, never
-  // polls a gamepad or starts another frame loop.
-  function installMountedActionInput() {
-    if (mountInputInstalled || typeof window?.addEventListener !== 'function') return;
-    mountInputInstalled = true;
-    window.addEventListener('keydown', event => {
-      if (mountRideState !== 'mounted' || event.repeat || event.defaultPrevented || gameInputBlocked(event)) return;
-      const bindings = window.InputBindings?.getCurrentBindings?.()?.desktop || {};
-      const action = event.code === (bindings.dodge || 'KeyX') ? 'dodge' : event.code === (bindings.jump || 'Space') ? 'jump' : null; // Match game's legacy X/Space controls when Jump is absent from user-remappable bindings.
-      if (!action) return;
-      event.preventDefault?.();
-      event.stopImmediatePropagation?.();
-      pressMountedAction(action);
-    }, true);
-    if (typeof document !== 'undefined' && document.addEventListener) {
-      document.addEventListener('pointerdown', event => {
-        if (mountRideState !== 'mounted' || gameInputBlocked(event)) return;
-        const target = event.target?.closest?.('#dodgeBtn,#jumpBtn');
-        if (!target) return;
-        const action = target.id === 'dodgeBtn' ? 'dodge' : 'jump';
-        lastPointerAction = { action, at: typeof performance !== 'undefined' ? performance.now() : Date.now() };
-        event.preventDefault?.();
-        event.stopImmediatePropagation?.();
-        pressMountedAction(action);
-      }, true);
-      document.addEventListener('click', event => {
-        if (mountRideState !== 'mounted' || gameInputBlocked(event)) return;
-        const target = event.target?.closest?.('#dodgeBtn,#jumpBtn');
-        if (!target) return;
-        const action = target.id === 'dodgeBtn' ? 'dodge' : 'jump';
-        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        event.preventDefault?.();
-        event.stopImmediatePropagation?.();
-        if (lastPointerAction?.action === action && now - lastPointerAction.at < 800) return;
-        pressMountedAction(action);
-      }, true);
-    }
-    window.ControllerInput?.subscribe?.('mount-riding-actions', frame => {
-      if (mountRideState !== 'mounted' || frame.owner !== 'gameplay' || frame.focused === false || gameInputBlocked()) return;
-      const bindings = window.InputBindings?.getCurrentBindings?.()?.controller || {};
-      if (bindings.dodge && frame.pressed?.has?.(bindings.dodge)) pressMountedAction('dodge');
-      // The game's existing A/Interact handler prioritizes nearby interactions and invokes ClimbSystem.jumpAction when the world has nothing to interact with. A second controller Jump press here would trigger BOTH actions.
-    }, 5);
   }
 
   // Claims use the same device-neutral gameplay action router as nearby interactions.
@@ -1022,9 +969,10 @@
   }
 
   function removeMountVaultTilt(m) {
-    const pose = m._mountVaultRender; // Unmodified creature quaternion, retained only for the mount.
+    const pose = m._mountVaultRender; // Named pitch contribution for the currently bound mount rig.
     if (pose?.applied) {
-      pose.group.quaternion.copy(pose.base);
+      if (pose.composed) window.ActorRigCompositor?.clear(pose.group, 'mount-vault-tilt');
+      else pose.group.quaternion.copy(pose.base); // Standalone legacy fixture only.
       pose.applied = false;
     }
   }
@@ -1041,16 +989,30 @@
   function applyMountVaultTilt(m) {
     const pitch = m._mountVaultPitch || 0; // Signed tangent to actual flight; zero means no render work.
     const group = m.avatarRef?.group;
-    if (!pitch || !group?.quaternion?.clone || !group.position?.clone || !group.rotateOnWorldAxis) return;
-    let pose = m._mountVaultRender; // Reuse quaternion and axis, no per-frame allocations.
+    if (!pitch || !group?.quaternion?.clone || !group.position?.clone) return;
+    const compositor = window.ActorRigCompositor;
+    let pose = m._mountVaultRender; // Cached quaternion/axis scratch; no per-frame allocation.
     if (!pose || pose.group !== group) {
-      pose = m._mountVaultRender = { group, base: group.quaternion.clone(), axis: group.position.clone(), applied: false };
+      removeMountVaultTilt(m);
+      pose = m._mountVaultRender = { group, base: group.quaternion.clone(), axis: group.position.clone(),
+        delta: group.quaternion.clone(), inverse: group.quaternion.clone(), applied: false, composed: false };
     }
-    pose.base.copy(group.quaternion);
     const yaw = m._mountVaultHeading || 0; // World X/Z bearing; positive pitch raises the forward direction.
     pose.axis.set(-Math.sin(yaw), 0, Math.cos(yaw));
-    group.rotateOnWorldAxis(pose.axis, pitch);
-    pose.applied = true;
+    if (compositor) {
+      if (!compositor.canWriteSolvedTransform(group, 'quaternion')) return;
+      // Three.rotateOnWorldAxis premultiplies the root. Convert that same
+      // world-axis stroke into a local postmultiply contribution.
+      pose.inverse.copy(group.quaternion).invert();
+      pose.delta.copy(pose.inverse).multiply(pose.base.setFromAxisAngle(pose.axis, pitch)).multiply(group.quaternion);
+      pose.composed = true;
+      pose.applied = compositor.setQuaternion(group, 'mount-vault-tilt', pose.delta);
+    } else if (group.rotateOnWorldAxis) {
+      pose.base.copy(group.quaternion);
+      group.rotateOnWorldAxis(pose.axis, pitch);
+      pose.composed = false;
+      pose.applied = true;
+    }
   }
 
   function updateMountVaultPose(m, dt, flight, movedDx, movedDy, fromY) {
@@ -1095,7 +1057,10 @@
       const rootHeight = (mount.groundLift ?? mount.halfHeight ?? 0) * (mount.scaleY ?? 1);
       const lateLift = !manual && !mount._mountedTownSurfaceActive
         ? Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(x, z, mount.areaId)) || 0 : 0; // Grounded late lift remains owned by the existing render hook.
-      position.set(x, (manual ? manual.feetY : landingY) + rootHeight - lateLift, z);
+      const exactY = (manual ? manual.feetY : landingY) + rootHeight - lateLift; // Native carrier position target.
+      const compositor = window.ActorRigCompositor;
+      if (compositor) compositor.setSolvedVector(mount.avatarRef.group, 'position', x, exactY, z);
+      else position.set(x, exactY, z);
       // Ground siblings do not follow the airborne body's surface override.
       // Reuse its last sampled safe support while crossing unsupported cells.
       const supportY = manual ? manual.safeGroundY : landingY;
@@ -1115,7 +1080,10 @@
     if (!result) return;
     if (result.onSupport || mount._mountedTownRenderOnSupport) {
       const rootHeight = (mount.groundLift ?? mount.halfHeight ?? 0) * (mount.scaleY ?? 1); // Mirrors creature renderer root height above physical feet.
-      position.y = result.y + rootHeight + (mount._banditLungeHopCurrent || 0); // Avoid Y smoothing through an actual stair top; keep hop lift.
+      const surfaceY = result.y + rootHeight + (mount._banditLungeHopCurrent || 0); // Preserve exact bridge tread and hop.
+      const compositor = window.ActorRigCompositor;
+      if (compositor) compositor.setSolvedVector(mount.avatarRef.group, 'position', position.x, surfaceY, position.z);
+      else position.y = surfaceY;
       if (mount.groundShadow?.position) {
         mount.groundShadow.position.y = result.y + deps.characterGroundShadowSurfaceOffset(); // Ground shadow belongs to the visual bridge tread, not an ahead-of-render logical tile.
       }
@@ -1167,7 +1135,13 @@
     mountRenderSync.active = true;
     mountRenderSync.beforeXzDriftTiles = Math.hypot(riderMesh.position.x - targetX, riderMesh.position.z - targetZ);
     mountRenderSync.verticalCorrectionTiles = targetY - riderMesh.position.y;
-    riderMesh.position.set(targetX, targetY, targetZ);
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      if (!compositor.setSolvedVector(riderMesh, 'position', targetX, targetY, targetZ)) {
+        mountRenderSync.active = false; // A carried/paired pose has priority over the saddle presentation.
+        return false;
+      }
+    } else riderMesh.position.set(targetX, targetY, targetZ);
     mountRenderSync.afterXzDriftTiles = Math.hypot(riderMesh.position.x - targetX, riderMesh.position.z - targetZ);
     return true;
   }
@@ -1569,6 +1543,9 @@
     let ix = usingKeyboard ? keyboardVector.x : deps.input.x;
     let iy = usingKeyboard ? keyboardVector.y : deps.input.y;
     const backReins = iy > 0.2 && iy >= Math.abs(ix); // Raw S/downward stick, before camera or affliction transforms.
+    const forwardReins = iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // W or the north octant only; the existing input-strength threshold gates actual steering.
+    const ignoredForwardDiagonal = !usingKeyboard && iy < 0 && !forwardReins && Math.abs(ix) > -iy * MOUNT_FORWARD_SECTOR_SLOPE && -iy >= Math.abs(ix) * MOUNT_FORWARD_SECTOR_SLOPE; // NW/NE act like released reins, not a steering or throttle command.
+    if (ignoredForwardDiagonal) { ix = 0; iy = 0; }
     const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(deps.player) ?? 1;
     ix *= reverse; iy *= reverse;
     const inputLen = Math.hypot(ix, iy);
@@ -1578,15 +1555,13 @@
       ix /= inputLen; iy /= inputLen;
     }
 
-    // Shoulder camera: the camera is never part of steering. It is free to look around and aim, and it follows the
-    // INTENDED heading instead (js/mounted-camera-follow.js). Left/right do not point the body anywhere: they rotate
-    // the intended heading (mountCruiseHeading, "where the mount is trying to go"). The body then turns toward that
-    // intent through the same obstacle pathing as hands-free travel, so a detour never changes the intent or the view.
-    // Letting go keeps the intent; back brakes. (Other camera modes keep world-axis reins.)
+    // Straight forward deliberately aligns the intended heading to the camera; free-look alone never steers.
+    // Shoulder-camera left/right still rotate the intended heading, with obstacle pathing owning the body turn.
+    // Letting go keeps the intent; back brakes. Other camera modes keep their world-axis lateral reins.
     const relativeReins = deps.isShoulderSurfMode();
     let reinTurn = 0; // Signed sideways rein, -1 (full left) .. +1 (full right), after the deadzone.
     if (inputStrength > .001) {
-      const riderIntent = rs?.movementIntent?.(deps.player, ix, iy) || { x: ix, y: iy }; // Afflictions act on the raw stick; the camera has no say.
+      const riderIntent = rs?.movementIntent?.(deps.player, ix, iy) || { x: ix, y: iy }; // Afflictions act before any camera alignment.
       const carrierIntent = rs?.movementIntent?.(m, riderIntent.x, riderIntent.y) || riderIntent;
       ix = carrierIntent.x; iy = carrierIntent.y;
       if (relativeReins) {
@@ -1594,14 +1569,16 @@
         reinTurn = Math.abs(lateral) < MOUNT_REIN_DEADZONE ? 0 : Math.sign(lateral) * (Math.abs(lateral) - MOUNT_REIN_DEADZONE) / (1 - MOUNT_REIN_DEADZONE);
       }
     }
-    if (!relativeReins) { deps.player.inputX = ix; deps.player.inputY = iy; } // Relative reins publish the intended heading below, once steering has run.
+    const alignForward = forwardReins && inputStrength > 0.01 && iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // Respect movement-direction afflictions rather than overriding their transformed input.
+    let cameraAligned = false; // True only when a valid camera bearing is actually committed this tick.
+    if (!relativeReins && !alignForward) { deps.player.inputX = ix; deps.player.inputY = iy; } // Camera-aligned reins publish world-space intent below.
     deps.player.inputStrength = inputStrength;
 
     const topSpeed = mountedTopSpeedPxS(); // Player run ×1.1, then training; wheat and combat multipliers are applied below.
     const stepStartX = m.x, stepStartY = m.y;
     ridingDebug.orbitActive = false; // Reset the frame's steering diagnostic even when manual braking bypasses target pursuit.
     ridingDebug.steeringOwner = 'neutral'; // Mobile diagnostic: stopped, reins, autonomous navigation, ranged orbit, or vault.
-    const braking = backReins || (!relativeReins && inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
+    const braking = backReins || (!relativeReins && !alignForward && inputStrength > 0.01 && Math.cos(mountAngle) * ix + Math.sin(mountAngle) * iy < -0.72);
     if (braking) mountCruiseEnabled = false; // A brake command remains effective after the input is released.
     else if (inputStrength > 0.01 || mountBoostS > 0) mountCruiseEnabled = true;
     if (braking) {
@@ -1663,9 +1640,19 @@
       const manualSteering = inputStrength > 0.01; // Only an intentional direction can rewrite the persistent route bearing.
       const speedRatio = topSpeed > 0 ? deps.clamp(mountCurrentSpeedPxS / topSpeed, 0, 1) : 0;
       const turnRate = MOUNT_TURN_RATE_MAX - (MOUNT_TURN_RATE_MAX - MOUNT_TURN_RATE_MIN) * speedRatio; // The faster it already runs, the more sluggishly it turns.
-      if (!relativeReins && manualSteering && !m._mountHop?.overRock) mountCruiseHeading = Math.atan2(iy, ix); // World-axis reins (non-shoulder camera modes).
-      if (relativeReins && reinTurn !== 0 && !m._mountHop?.overRock) {
-        mountCruiseHeading = deps.angleDiff(mountCruiseHeading + reinTurn * turnRate * dt, 0); // Left/right turn the intent at the body's own turn rate; the pathing below steers the body after it.
+      if (!m._mountHop?.overRock) {
+        if (alignForward) {
+          const cameraBearing = deps.cameraFacingAngleRad?.(); // Existing horizontal camera bearing, sampled only for deliberate forward steering.
+          if (Number.isFinite(cameraBearing)) {
+            mountCruiseHeading = deps.angleDiff(cameraBearing, 0);
+            mountHeadingRebased = true; // Camera already owns this bearing; discard follow lag rather than feeding yaw back into itself.
+            cameraAligned = true;
+          }
+        } else if (!relativeReins && manualSteering) {
+          mountCruiseHeading = Math.atan2(iy, ix); // World-axis reins (non-shoulder camera modes).
+        } else if (relativeReins && reinTurn !== 0) {
+          mountCruiseHeading = deps.angleDiff(mountCruiseHeading + reinTurn * turnRate * dt, 0);
+        }
       }
       if (!m._mountHop?.overRock) {
         ridingDebug.hadSteeringIntent = true;
@@ -1681,7 +1668,7 @@
     }
 
     if (mountAngle < -Math.PI || mountAngle > Math.PI) mountAngle = deps.angleDiff(mountAngle, 0); // Bound accumulated turns so repeated circles cannot make angle wrapping progressively more expensive.
-    if (relativeReins) { deps.player.inputX = inputStrength > .001 ? Math.cos(mountCruiseHeading) : 0; deps.player.inputY = inputStrength > .001 ? Math.sin(mountCruiseHeading) : 0; } // World-space intent, as world-axis reins publish.
+    if (relativeReins || alignForward) { deps.player.inputX = inputStrength > .001 ? Math.cos(mountCruiseHeading) : 0; deps.player.inputY = inputStrength > .001 ? Math.sin(mountCruiseHeading) : 0; } // World-space intent, as world-axis reins publish.
     const crossingRocks = !!m._mountHop?.overRock; // Capture before the hop is cleared at landing; don't move twice on that frame.
     const airborneTravel = !!m._mountHop; // Capture flight before the landing tick clears it; the native hop owns height.
     if (!manualHop) updateMountHop(m, dt);
@@ -1719,7 +1706,9 @@
     const movedDx = m.x - stepStartX;
     const movedDy = m.y - stepStartY;
     const movedPx = Math.hypot(movedDx, movedDy);
-    ridingDebug.reinsRelative = false; // Camera-independent mount and world-relative intended heading.
+    ridingDebug.reinsRelative = relativeReins; // Preserve the actual current steering mode in Pixel Probe.
+    ridingDebug.cameraAlignForward = cameraAligned; // Mobile diagnostic for the forward camera command.
+    ridingDebug.ignoredForwardDiagonal = ignoredForwardDiagonal;
     if (dt > 0 && movedPx > 0) {
       m.vx = movedDx / dt;
       m.vy = movedDy / dt;

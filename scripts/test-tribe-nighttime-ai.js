@@ -173,7 +173,7 @@ assert.equal(nightContext.route(walker,goal).col,2.5);
 walker.x=2.5;walker.y=1.5;
 assert.equal(nightContext.route(walker,goal).col,3.5,'advance waypoint without rebuilding route');
 assert.equal(routeSearches,1,'same route is cached between planner updates');
-const localeContext=vm.createContext({window:{},Date,Math});
+const localeContext=vm.createContext({window:{WildernessPlacementRules:require('../docs/js/wilderness-placement-rules.js')},Date,Math});
 vm.runInContext(fs.readFileSync('docs/js/temporary-locales.js','utf8'),localeContext);
 const temporary=localeContext.window.TemporaryLocales;
 const openZone={cols:20,rows:20,tiles:Array.from({length:20},()=>Array.from({length:20},()=>({height:0}))),objects:[]};

@@ -21,15 +21,8 @@ assert.ok(queueComment >= 0 && pendingAssignment > queueComment && itemModeRetur
 
 assert.match(bridge, /function isCropAction\(action\)[\s\S]*?id === 'harvest'[\s\S]*?id\.startsWith\('plant_'\)/,
   'Plant and Harvest are explicitly the only actions claimed by the immediate crop adapter');
-assert.match(bridge, /document\.addEventListener\('pointerup'[\s\S]*?cropContext\(action\)[\s\S]*?stopImmediatePropagation\?\.\(\)[\s\S]*?finishCropContext\(context\)/,
-  'visible crop-button pointerup is claimed before game.js can enqueue pendingAction');
-assert.doesNotMatch(bridge, /event\.isTrusted/,
-  'immediate crop routing accepts synthetic keyboard button events as well as physical mouse/touch events');
-assert.doesNotMatch(bridge, /touchLikePointer/,
-  'immediate crop routing is not restricted to mobile/coarse pointers');
-assert.match(bridge, /state\.moved\) return;[\s\S]*?Drag-to-aim remains owned by game\.js/,
-  'drag-to-aim remains untouched instead of turning a drag into an accidental crop action');
-
+assert.doesNotMatch(bridge, /addEventListener\(['"]pointer/, 'the crop authority no longer intercepts pointer gestures');
+assert.match(game, /const cropResult = window\.HobunjiInventoryActionMetadataBridge\?\.tryCropAction\?\.\(activeAction\)/, 'all devices delegate to one immediate crop authority');
 assert.match(bridge, /hasFarmPermission\?\.\('plant'\)/,
   'Plant preserves the farm planting permission gate');
 assert.match(bridge, /hasFarmPermission\?\.\('harvest'\)/,
@@ -57,6 +50,7 @@ function fixture(roll = 0) {
   }; // Browser globals retain the real init-hook lifecycle used by the adapter.
   const listeners = new Map(); // Visible action-button taps must reach the same authority as the public crop API.
   const document = { addEventListener: (name, listener) => listeners.set(name, listener) }; // Only input registration needs a DOM in this fixture.
+  vm.runInNewContext(source('docs/js/world-action-input-claims.js'), {window,document,console});
   vm.runInNewContext(bridge, { window, document, console, Event });
   vm.runInNewContext(source('docs/js/crop-planting.js'), { window, console });
   window.CropPlanting.init({ inventory, cropData, CropType: { NONE: '' },
@@ -66,11 +60,11 @@ function fixture(roll = 0) {
   window.Fishing.init({ getReticleTile: () => ({ col: 2, row: 3 }), getActiveTileAt: () => tile, getCurrentArea: () => 'farm' });
   window.HousePieces.init({ hasFarmPermission: () => allowed, saveFarmLayout: () => saved.push(true) });
   function tap(action, moved = false) {
-    const button = { dataset: { action }, classList: { contains: () => false, add() {}, remove() {} }, dispatchEvent() {} }; // Native pointer cleanup cannot mutate the crop a second time.
-    const event = { pointerId: 1, clientX: 0, clientY: 0, target: { closest: () => button }, preventDefault() {}, stopImmediatePropagation() {} }; // Touch-like tap through the installed listener.
-    listeners.get('pointerdown')(event);
-    if (moved) listeners.get('pointermove')({ ...event, clientX: 40 });
-    listeners.get('pointerup')(event);
+    const source = 'test-crop-pointer:1'; // Exercise the central lifecycle, with drag retargeting covered by the native arch.
+    window.GameplayInputRouter.routePhysical('action1','press',{source},(_id,phase)=>{
+      if(phase==='release')window.HobunjiInventoryActionMetadataBridge.tryCropAction(action);
+    });
+    window.GameplayInputRouter.routePhysical(null,moved?'cancel':'release',{source});
   }
   return { window, inventory, inventoryItems, itemDefs, cropData, quality, xp, events, sounds, saved, tap,
     tile: () => tile, setTile: value => { tile = value; }, setAllowed: value => { allowed = value; } };

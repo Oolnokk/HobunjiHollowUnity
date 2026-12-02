@@ -68,6 +68,8 @@
   }
 
   function watchmanLoadoutFor(walker) {
+    const guard = window.TribalGreatCamps?.guardLoadout?.(walker); // The two indoor ceremonial guards are the explicit exception to town watchmen holstering.
+    if (guard) return guard;
     if (walker?.area === 'interior' || String(walker?.area || '').startsWith('map_i_')) return null; // Town watchmen holster their normal patrol weapons indoors, including cinematic office stand-ins.
     const id = String(walker?.rec?.id || '').trim().toLowerCase();
     if (WATCHMEN[id]) return { ...WATCHMEN[id], matchedBy: 'id' };
@@ -229,7 +231,16 @@
     return out;
   }
 
+  let tribalGuardWindup = null, tribalGuardPower = null; // Cache shared Charged Breaker pose by the actual configured power.
   function watchmanPose(loadout) {
+    if (loadout.tribalGuard) {
+      const power = window.Combat?.chargedBreakerData?.POWER ?? 1.70;
+      if (!tribalGuardWindup || power !== tribalGuardPower) {
+        tribalGuardWindup = window.AttackPoseTemplates?.poseFor?.('hatchet_swing', power)?.windup;
+        tribalGuardPower = power;
+      }
+      return tribalGuardWindup;
+    }
     const poses = window.WeaponToolStances?.poses;
     if (!poses) return null;
     return loadout.stance === 'heavy' ? poses.heavyWeapon : poses.lightWeapon;
@@ -618,6 +629,7 @@
       const parent = walker?.root?.parent;
       if (!state.holder) { buildWatchman(state, loadout); releaseClaims(walker); state.mode = 'watchman-loading'; return; }
       if (parent && state.holder.parent !== parent) parent.add(state.holder);
+      if (loadout.tribalGuard) window.TribalGreatCamps?.guardAim?.(walker);
       const pose = watchmanPose(loadout);
       if (pose) setHolderPose(state, state.holder, pose);
       applyWatchmanSink(state, walker, pose);

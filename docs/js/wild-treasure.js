@@ -228,26 +228,11 @@
     return keys;
   }
 
-  // Treasure has to be recoverable by digging its own tile. PATH and the
-  // wilderness waterway family are all non-diggable, so treat them as one
-  // blocked-terrain set for both fresh weekly scatters and save repair.
-  function _isTreasureBlockedTileType(type) {
-    return type === deps.TileType.PATH
-      || type === deps.TileType.RIVER
-      || type === deps.TileType.STREAM
-      || type === deps.TileType.WATERFALL;
-  }
-
-  function _treasureBlockedTerrainTiles(zi) {
-    const blockedTiles = []; // Used by new scatters and legacy-placement repair to reserve every non-diggable road/water tile.
-    const rowCount = zi.rows ?? zi.grid?.length ?? 0; // Used to scan every row in the active wilderness-zone grid.
-    for (let row = 0; row < rowCount; row++) {
-      const colCount = zi.cols ?? zi.grid?.[row]?.length ?? 0; // Used to scan every tile in this row for blocked terrain.
-      for (let col = 0; col < colCount; col++) {
-        if (_isTreasureBlockedTileType(zi.grid?.[row]?.[col]?.type)) blockedTiles.push({ col, row });
-      }
-    }
-    return blockedTiles;
+  function _ruinReservations(mapId) {
+    const ruins=window.RuinSites; // Reserve exposed shafts as well as hidden story/named dig sites.
+    if(ruins?.buriedReservations)return ruins.buriedReservations(mapId);
+    const story=ruins?.storyVaultSite?.(mapId); // Compatibility for lightweight consumers without the full ruin runtime.
+    return [...(story?[story]:[]),...(ruins?.authoredDigSpots?.(mapId)||[])];
   }
 
   function _scatterTreasureForZone(mapId) {
@@ -255,15 +240,16 @@
     if (!zi) return [];
     const targetCount = 1 + Math.floor((zi.cols * zi.rows) / 3200); // rare — usually 1-2 per zone
     const rng = deps._mbRng(deps._seedFromString(mapId + ':treasure:' + weekIndex()));
-    const blockedTerrainTiles = _treasureBlockedTerrainTiles(zi); // Used to keep the shared flat-empty picker from selecting non-diggable roads or waterways.
-    const storyVaultSite = window.RuinSites?.storyVaultSite?.(mapId); // Keep weekly diggable treasure off the world-persistent Harlyao vault's one hidden tile.
-    const authoredDigSpots=window.RuinSites?.authoredDigSpots?.(mapId)||[]; // Keep weekly treasure off named tomb excavation sites.
-    const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...(storyVaultSite ? [storyVaultSite] : []),...authoredDigSpots];
-    const spots = deps.findZoneFlatEmptyTiles(mapId, targetCount, rng, avoid);
+    const rules = window.WildernessPlacementRules; // Weekly chests and ruins share the same substrate constraints.
+    const blockedTerrainTiles = rules.blockedBuriedTiles(zi,deps.TileType,true); // Weekly respawns may reuse an existing excavation.
+    const ruinReservations=_ruinReservations(mapId); // Hidden and open ruin positions have priority over weekly treasure.
+    const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...ruinReservations];
+    const spots = deps.findZoneFlatEmptyTiles(mapId, targetCount, rng, avoid)
+      .map(({col,row},slot)=>({col,row,slot})); // Preserve deterministic weekly claim identity even if a candidate is rejected.
     const holeChance = Number(window.RuinSites?.treasureHoleChance?.()) || 0; // Rare: the "treasure" is the roof of a buried ruin (js/ruin-sites.js).
     const holeRng = deps._mbRng(deps._seedFromString(mapId + ':treasure-ruin-hole:' + weekIndex())); // Ruin-hole placement stays on its independent world-seeded stream.
     const tierRng = deps._mbRng(deps._seedFromString(mapId + ':treasure-tier:' + weekIndex())); // Tier stream does not alter scatter locations or hole rarity.
-    return spots.map(({ col, row }, slot) => {
+    return spots.filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true)&&rules.clearOf(col,row,ruinReservations,1)&&!rules.runtimePlacementReserved(deps._zoneLayouts?.get(mapId),col,row,window.WildernessObjectFootprints)).map(({ col, row, slot }) => {
       const ruinHole = holeRng() < holeChance; // A buried ruin replaces the chest; don't roll (or serialize) loot that can never be claimed.
       if (ruinHole) return { col, row, slot, found: false, ruinHole: true };
       const tier = rollTreasureTier(tierRng);
@@ -278,16 +264,22 @@
   // placement rather than leaving companion hints pointed at an impossible site.
   function _repairBlockedTreasurePlacements(mapId, persisted) {
     const zi = deps._zoneScenes.get(mapId); // Used to inspect the current authored terrain beneath persisted treasure.
-    if (!zi || !persisted?.placements?.length) return 0;
-    const blocked = persisted.placements.filter(placement => !placement.found && _isTreasureBlockedTileType(zi.grid?.[placement.row]?.[placement.col]?.type)); // Used as the set of inaccessible legacy road/water placements that need relocation.
+    if (!zi?.grid || !persisted?.placements?.length) return 0;
+    const rules = window.WildernessPlacementRules; // Save repair uses precisely the same policy as weekly scatter.
+    const ruinReservations=_ruinReservations(mapId); // Repair legacy overlaps, not only invalid terrain.
+    const layout = deps._zoneLayouts?.get(mapId); // Same live footprint identity used by the scatter mask.
+    const footprints = window.WildernessObjectFootprints;
+    const blocked = persisted.placements.filter(placement => !placement.found &&
+      (!rules.canKeepBuried(zi.grid?.[placement.row]?.[placement.col],deps.TileType)||!rules.clearOf(placement.col,placement.row,ruinReservations,1)
+        ||rules.runtimePlacementReserved(layout,placement.col,placement.row,footprints)));
     if (!blocked.length) return 0;
     const blockedSet = new Set(blocked); // Used to retain all unaffected placements without relying on coordinate equality.
     const kept = persisted.placements.filter(placement => !blockedSet.has(placement)); // Used as the repaired placement list and as occupied positions during replacement search.
-    const blockedTerrainTiles = _treasureBlockedTerrainTiles(zi); // Used to prevent replacement candidates from landing on any road or waterway tile.
-    const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...kept,
-      ...(window.RuinSites?.authoredDigSpots?.(mapId)||[])]; // Keep repair placements away from named Lich burrows.
+    const blockedTerrainTiles = rules.blockedBuriedTiles(zi,deps.TileType,true); // Reserve every invalid terrain tile before sampling.
+    const avoid = [...(deps._zoneReagentPersist.get(mapId)?.placements || []), ...(deps._zoneBerryPersist.get(mapId)?.placements || []), ...blockedTerrainTiles, ...kept, ...ruinReservations];
     const rng = deps._mbRng(deps._seedFromString(mapId + ':treasure-access-repair:' + weekIndex())); // Used to make save repair deterministic for this zone/week.
-    const replacements = deps.findZoneFlatEmptyTiles(mapId, blocked.length, rng, avoid); // Used one-for-one to relocate as many blocked chests as the zone can legally fit.
+    const replacements = deps.findZoneFlatEmptyTiles(mapId, blocked.length, rng, avoid)
+       .filter(({col,row})=>rules.canPlaceBuried(zi.grid?.[row]?.[col],deps.TileType,true)&&rules.clearOf(col,row,ruinReservations,1)&&rules.clearOf(col,row,kept,1)&&!rules.runtimePlacementReserved(layout,col,row,footprints)); // Retain only legal, unreserved replacement sites.
     let repaired = 0; // Used for repair diagnostics and to distinguish relocated chests from dropped inaccessible ones.
     for (let i = 0; i < blocked.length; i++) {
       const replacement = replacements[i]; // Used to move this legacy chest while preserving its existing loot bundle.
@@ -299,7 +291,7 @@
       repaired++;
     }
     persisted.placements = kept;
-    deps.debugLog?.(`repairZoneTreasureAccess(${mapId}): relocated ${repaired}, dropped ${blocked.length - repaired} inaccessible road/water chest(s)`);
+    deps.debugLog?.(`repairZoneTreasureAccess(${mapId}): relocated ${repaired}, dropped ${blocked.length - repaired} inaccessible road/water/terrain chest(s)`);
     return blocked.length;
   }
 
@@ -477,6 +469,7 @@
         placement.found = true;
         rememberChestClaim(mapId, placement); // The permanent weekly claim survives even if scene disposal loses the placement array.
         window.HobunjiActivityEvents?.emit('chest_opened', { buried: true, mapId });
+        mesh.userData?.disposeChestCollision?.(); // Claimed chest no longer occupies the trench.
         deps._zoneScenes.get(mapId)?.scene.remove(mesh);
         const groups = deps._zoneTreasureMeshGroups.get(mapId);
         if (groups) { const i = groups.indexOf(mesh); if (i >= 0) groups.splice(i, 1); }
@@ -495,7 +488,7 @@
   function _clearZoneTreasureMeshes(mapId) {
     const scene = deps._zoneScenes.get(mapId)?.scene;
     const groups = deps._zoneTreasureMeshGroups.get(mapId);
-    if (scene && groups) groups.forEach(g => scene.remove(g));
+    if (groups) groups.forEach(g => {g.userData?.disposeChestCollision?.();scene?.remove(g);});
     deps._zoneTreasureMeshGroups.delete(mapId);
     deps._zoneTreasureObjects.delete(mapId);
   }
@@ -523,6 +516,7 @@
     for (const placement of persisted.placements.slice()) {
       const key = placement.col + ',' + placement.row;
       if (placement.found || wasClaimed(mapId, placement)) {
+        placement._mesh?.userData?.disposeChestCollision?.();
         objMap.delete(key); // No stale interaction targets after a restored claim.
         continue;
       }
@@ -541,7 +535,17 @@
       if (!placement._mesh) continue;
       if (isDug && !objMap.has(key)) {
         objMap.set(key, _makeTreasureChestObject(mapId, placement.col, placement.row, placement, placement._mesh));
+        const mesh=placement._mesh; // Only exposed wood occupies space; undug/reburied chests remain subterranean.
+        if(window.WorldCollision && mesh.userData && mesh.position) {
+          const {x,y,z}=mesh.position;
+          mesh.userData.disposeChestCollision=window.WorldCollision.registerCollider({
+            id:'buried-chest:'+key,area:mapId,role:'solid',standable:true,owner:mesh,
+            bounds:{minX:x-.31,maxX:x+.31,minZ:z-.23,maxZ:z+.23,minY:y,maxY:y+.48}
+          });
+        }
       } else if (!isDug && objMap.has(key)) {
+        placement._mesh.userData?.disposeChestCollision?.();
+        if(placement._mesh.userData)delete placement._mesh.userData.disposeChestCollision;
         objMap.delete(key);
       }
     }
@@ -570,7 +574,7 @@
       const before = persisted.placements.length; // An old state restore cannot reinstate a chest that this character already opened.
       persisted.placements = persisted.placements.filter(placement => !wasClaimed(mapId, placement));
       suppressedClaims = before - persisted.placements.length;
-      const repairedBlockedPlacements = _repairBlockedTreasurePlacements(mapId, persisted); // Keep existing road/water relocation logic for unclaimed chests.
+      const repairedBlockedPlacements = _repairBlockedTreasurePlacements(mapId, persisted); // Repair invalid saved terrain without changing claimed slots.
       if (deps._zoneTreasureMeshGroups.has(mapId) && repairedBlockedPlacements === 0 && suppressedClaims === 0) return;
     } else {
       const scattered = _scatterTreasureForZone(mapId); // Regeneration may happen after the zone's original placement record was disposed.
@@ -765,7 +769,9 @@
     rollTreasureMetalBarLoot,
     buildChestMesh: _buildTreasureChestMesh, // Shared surface chest model for bandit camps.
     ensureZone,
+    placementReservations: mapId => deps?._zoneTreasurePersist?.get(mapId)?.placements?.filter(p=>!p.found)||[], // Read-only positions used by ruin placement; do not initialize or rescatters here.
     syncZoneInteractivity,
+    releaseZone: mapId => { for(const group of deps?._zoneTreasureMeshGroups.get(mapId)||[])group.userData?.disposeChestCollision?.(); }, // Leave meshes attached until the scene owner disposes its geometry.
     nearestBuriedPixelPos,
     DIG_SPOT_PERCEPTION_TILES:TREASURE_SPARKLE_RANGE_PX_MUL, // Shared Stone range anchor, in logical tiles.
     respawnAll,

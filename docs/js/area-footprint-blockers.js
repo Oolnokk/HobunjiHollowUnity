@@ -13,8 +13,9 @@
 
   function register(id, provider) {
     if (!id || typeof provider?.blocksBox !== 'function') return () => {};
-    providers.set(String(id), provider);
-    return () => remove(id);
+    const key = String(id); // Stale cleanup must not remove a replacement provider.
+    providers.set(key, provider);
+    return () => { if (providers.get(key) === provider) providers.delete(key); };
   }
 
   function remove(id) {
@@ -40,8 +41,9 @@
   const surfaceProviders = new Map(); // id -> { area, surfaceYAt(x, z), enabled() }
   function registerSurface(id, provider) {
     if (!id || typeof provider?.surfaceYAt !== 'function') return () => {};
-    surfaceProviders.set(String(id), provider);
-    return () => surfaceProviders.delete(String(id));
+    const key = String(id); // Same identity-safe lifecycle as blockers.
+    surfaceProviders.set(key, provider);
+    return () => { if (surfaceProviders.get(key) === provider) surfaceProviders.delete(key); };
   }
   function surfaceYAt(area, x, z) {
     for (const provider of surfaceProviders.values()) {

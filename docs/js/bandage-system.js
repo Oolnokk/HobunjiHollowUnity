@@ -6,6 +6,7 @@
   if (global.BandageSystem?.installed) return;
 
   const PLAYER_ID = 'player';
+  const POSE_OWNER = 'bandaging'; // Shared hand-overlay owner, released on every action exit.
   const DURATION_MS = 8000; // Used by the accelerating heal curve and completion check.
   const REFERENCE_START_FRACTION = 0.01; // Used to author the requested 1% -> 20% midpoint timing.
   const REFERENCE_MID_FRACTION = 0.20; // Used to solve the curve exponent at exactly four seconds.
@@ -30,11 +31,8 @@
     handRig: null,
     sentinel: null,
     sentinelParent: null,
-    poseFrameId: -1,
-    handBase: {
-      left: { px:0, py:0, pz:0, qx:0, qy:0, qz:0, qw:1 },
-      right: { px:0, py:0, pz:0, qx:0, qy:0, qz:0, qw:1 },
-    }, // Reused by the render sentinel so repeated camera passes never accumulate hand transforms.
+    handClaims: new Map(), // Socket visibility metadata; transform baselines live exclusively in the compositor.
+    poseConflicts: 0, // Mobile diagnostics for competing hand owners.
     lastEnd: null,
     lastError: null,
     healEvents: 0,
@@ -138,12 +136,13 @@
 
   function discoverHandRig() {
     const playerMesh = currentPlayerMesh();
-    if (!playerMesh) return null;
+    if (!playerMesh) { releaseArmRoll(); state.handRig = null; return null; }
     if (state.handRig && (isUnder(state.handRig.group, playerMesh) || isUnder(state.handRig.parent, playerMesh))) return state.handRig;
     let found = playerMesh.userData?.proceduralHandRig || null;
     playerMesh.traverse?.(node => {
       if (!found && node?.userData?.proceduralHandRig) found = node.userData.proceduralHandRig;
     });
+    if (state.handRig !== found) releaseArmRoll();
     state.handRig = found;
     return found;
   }
@@ -160,57 +159,61 @@
     return { width:Math.max(0.05, width), height:Math.max(0.05, height) };
   }
 
-  function captureHandBase(rig) {
-    const left = rig?.group?.getObjectByName?.('left_hand_socket');
-    const right = rig?.group?.getObjectByName?.('right_hand_socket');
-    if (!left || !right) return null;
-    for (const [side, socket] of [['left', left], ['right', right]]) {
-      const base = state.handBase[side];
-      base.px = socket.position.x; base.py = socket.position.y; base.pz = socket.position.z;
-      base.qx = socket.quaternion.x; base.qy = socket.quaternion.y; base.qz = socket.quaternion.z; base.qw = socket.quaternion.w;
-    }
-    return { left, right };
+  function releaseHand(side) {
+    const record = state.handClaims.get(side); // Only release this action's claim and visibility.
+    if (!record) return;
+    global.ActorRigCompositor?.releasePoseOverlay(record.socket, POSE_OWNER);
+    if (record.socket.parent === record.parent && record.socket.visible === true) record.socket.visible = record.visible;
+    record.socket.updateMatrixWorld?.(true);
+    state.handClaims.delete(side);
   }
 
-  function applyArmRoll(t = now()) {
+  function releaseArmRoll() {
+    releaseHand('left');
+    releaseHand('right');
+  }
+
+  function applyArmRoll() {
     if (!state.active) return false;
     const rig = discoverHandRig();
-    if (!rig) return false;
-    const frameId = global.RuntimeFrameScheduler?.frameId?.() ?? Math.floor(t); // Reuses one baseline across repeated render passes in the same browser frame.
-    let sockets;
-    if (state.poseFrameId !== frameId) {
-      sockets = captureHandBase(rig);
-      if (!sockets) return false;
-      state.poseFrameId = frameId;
-    } else {
-      sockets = {
-        left: rig.group?.getObjectByName?.('left_hand_socket'),
-        right: rig.group?.getObjectByName?.('right_hand_socket'),
-      };
-      if (!sockets.left || !sockets.right) return false;
+    const compositor = global.ActorRigCompositor; // Authoritative compositor, not a per-frame pose cache.
+    const owner = rig?.getDebug?.()?.poseOwner;
+    if (!rig || !compositor?.applyPoseOverlay || (owner && owner !== POSE_OWNER)) {
+      releaseArmRoll();
+      return false;
     }
-
     const dimensions = playerDimensions();
     const phase = state.elapsedMs * 0.001 * Math.PI * 2 * ARM_ROLL_HZ;
+    let applied = false; // Count only actual compositor writes in diagnostics.
     for (const side of ['left', 'right']) {
-      const socket = sockets[side];
-      const base = state.handBase[side];
+      const socket = rig.group?.getObjectByName?.(side + '_hand_socket');
+      let record = state.handClaims.get(side);
+      if (record && (record.socket !== socket || record.parent !== socket?.parent)) {
+        releaseHand(side);
+        record = null;
+      }
+      if (!socket) continue;
+      const wasVisible = record && socket.visible === true ? record.visible : socket.visible;
       const sign = side === 'left' ? -1 : 1;
       const sidePhase = phase + (side === 'right' ? Math.PI : 0);
-      socket.position.set(base.px, base.py, base.pz);
-      socket.quaternion.set(base.qx, base.qy, base.qz, base.qw);
-      socket.position.x *= 0.44;
-      socket.position.y += dimensions.height * (0.105 + 0.057 * Math.sin(sidePhase));
-      socket.position.z += dimensions.height * (0.055 + 0.045 * Math.cos(sidePhase));
-      socket.rotateX(-0.42 + 0.16 * Math.cos(sidePhase));
-      socket.rotateY(sign * 0.16 * Math.sin(sidePhase));
-      socket.rotateZ(sign * (0.58 + 0.22 * Math.cos(sidePhase)));
+      const posed = compositor.applyPoseOverlay(socket, POSE_OWNER, node => {
+        node.position.x *= 0.44;
+        node.position.y += dimensions.height * (0.105 + 0.057 * Math.sin(sidePhase));
+        node.position.z += dimensions.height * (0.055 + 0.045 * Math.cos(sidePhase));
+        node.rotateX(-0.42 + 0.16 * Math.cos(sidePhase));
+        node.rotateY(sign * 0.16 * Math.sin(sidePhase));
+        node.rotateZ(sign * (0.58 + 0.22 * Math.cos(sidePhase)));
+      });
+      if (!posed) { releaseHand(side); state.poseConflicts++; continue; }
+      if (!record) state.handClaims.set(side, { socket, parent: socket.parent, visible: wasVisible });
+      else record.visible = wasVisible;
       socket.visible = true;
       socket.updateMatrix?.();
       socket.updateMatrixWorld?.(true);
+      applied = true;
     }
-    state.poseApplications++;
-    return true;
+    if (applied) state.poseApplications++;
+    return applied;
   }
 
   function disposeSentinel() {
@@ -335,7 +338,7 @@
     state.active = false;
     stopBandageAudio();
     releaseOwnership();
-    state.poseFrameId = -1;
+    releaseArmRoll();
     state.lastEnd = { reason, at:Date.now(), elapsedMs:state.elapsedMs, ...extra };
     emit(reason === 'complete' ? 'complete' : 'cancel', { reason, ...extra });
     global.ProceduralHandFrameDriver?.syncNow?.();
@@ -399,7 +402,7 @@
     state.cleanseOnly = cleanseOnly;
     state.lastAttackReceivedAt = Number(player.lastAttackReceivedAt) || -Infinity;
     state.actionLock = actionLock;
-    state.poseFrameId = -1;
+    releaseArmRoll();
     state.lastError = null;
     state.lastEnd = null;
     ensureSentinel();
@@ -506,6 +509,8 @@
         playerHandCaptured: !!state.handRig,
         hasPreRenderSentinel: !!state.sentinel,
         poseApplications: state.poseApplications,
+        activeHandClaims: state.handClaims.size,
+        poseConflicts: state.poseConflicts,
         healEvents: state.healEvents,
         afflictionCleanse: {
           ratio: AFFLICTION_CLEANSE_RATIO,

@@ -1,0 +1,238 @@
+// Shared wilderness placement constraints. Generation and save owners keep their own
+// RNG streams, occupancy sources, and persistence; terrain policy belongs here.
+(function(root,factory){
+  'use strict';
+  const api=factory();
+  if(typeof module==='object' && module.exports) module.exports=api;
+  else root.WildernessPlacementRules=api;
+})(typeof window!=='undefined'?window:globalThis,function(){
+  'use strict';
+
+  function canPlaceBuried(tile,types,allowTrench=false){
+    if(!tile||!types||tile.water||tile.incline||tile.skipFloor||tile.mapBoundary||tile.crop)return false;
+    // An existing excavation can remain usable; a new tomb must be intact soil.
+    return (types.GRASS!=null&&tile.type===types.GRASS)
+      ||(types.WEEDS!=null&&tile.type===types.WEEDS)
+      ||(allowTrench&&types.TRENCH!=null&&tile.type===types.TRENCH);
+  }
+
+  function canKeepBuried(tile,types){
+    if(!tile||!types||tile.incline||tile.skipFloor||tile.mapBoundary||tile.crop)return false;
+    // Exposed trenches remain interactable even when rainwater collects in them.
+    if(types.TRENCH!=null&&tile.type===types.TRENCH)return true;
+    // The actual shovel action permits worked but unplanted soil as well.
+    if(!tile.water&&((types.TILLED!=null&&tile.type===types.TILLED)||(types.RAISED!=null&&tile.type===types.RAISED)))return true;
+    return canPlaceBuried(tile,types);
+  }
+
+  function inside(col,row,cols,rows,margin=0){
+    return Number.isInteger(col)&&Number.isInteger(row)
+      &&col>=margin&&row>=margin&&col<cols-margin&&row<rows-margin;
+  }
+
+  function clearOf(col,row,points,distance){
+    const squared=distance*distance; // Compare squared distances during candidate scans, not square roots.
+    return !points.some(point=>{
+      const dx=point.col-col,dy=point.row-row;
+      return dx*dx+dy*dy<squared;
+    });
+  }
+
+  function blockedBuriedTiles(zone,types,allowTrench=false){
+    const blocked=[]; // Feed the shared empty-tile picker its exclusions once per scatter or repair.
+    const grid=zone?.grid;
+    for(let row=0;row<(grid?.length||0);row++){
+      const line=grid[row];
+      for(let col=0;col<(line?.length||0);col++){
+        if(!canPlaceBuried(line[col],types,allowTrench))blocked.push({col,row});
+      }
+    }
+    return blocked;
+  }
+
+  // Source-grid rules: structures, fixed locales, dens, vegetation and resources
+  // all use this before their individual habitat/spacing filters. Exceptions
+  // deliberately remain opt-in (e.g. cliff-backed entrances).
+  function sourceTileAllowed(tile,options=NO_EXCEPTIONS){
+    return !!(tile
+      && (options.allowWater||!tile.water)
+      && (options.allowPath||!tile.path)
+      && (options.allowRamp||!tile.ramp)
+      && (options.allowInvisiblePath||!tile.invisiblePath)
+      && (options.allowCliffSkirt||!tile.cliffSkirt||tile.ramp||tile.waterfall)
+      && (options.allowBorderEscarpment||!tile.borderEscarpment||tile.ramp||tile.navRamp)
+      && (options.allowBorderEscarpment||!tile.distantBoundaryLandscape)
+      && (options.allowPlateauRing||!tile.plateauRing||tile.ramp)
+      && (options.allowDesignReserve||!tile.designReserve)
+      && (options.allowOccupied||!tile.occupiedBy));
+  }
+
+  const NO_EXCEPTIONS=Object.freeze({}); // Shared default for high-volume footprint scans.
+  function sourceAreaFree(tileAt,x,y,w=1,h=1,options=NO_EXCEPTIONS){
+    for(let row=y;row<y+h;row++)for(let col=x;col<x+w;col++){
+      if(!sourceTileAllowed(tileAt(col,row),options))return false;
+    }
+    return true;
+  }
+
+  function footprintBBox(locale){
+    let minC=Infinity,minR=Infinity,maxC=-Infinity,maxR=-Infinity;
+    for(const key of Object.keys(locale.tiles||{})){
+      const [c,r]=key.split(',').map(Number);
+      if(!Number.isFinite(c)||!Number.isFinite(r))continue;
+      if(c<minC)minC=c;if(c>maxC)maxC=c;
+      if(r<minR)minR=r;if(r>maxR)maxR=r;
+    }
+    return Number.isFinite(minC)?{minC,minR,w:maxC-minC+1,h:maxR-minR+1}:null;
+  }
+
+  function rectsOverlap(a,b,margin=0){
+    return a.x-margin<b.x+b.w&&a.x+a.w+margin>b.x
+      &&a.y-margin<b.y+b.h&&a.y+a.h+margin>b.y;
+  }
+
+  function copseTerrainAllowed(tile){
+    // Preserve the generator's separate cliff-shadow/forest density rules.
+    return !!tile&&!tile.water&&!tile.river&&!tile.path&&!tile.ramp
+      &&!tile.cliffSkirt&&!tile.waterfall&&!tile.occupiedBy;
+  }
+
+  function temporaryTerrainAllowed(tile){
+    // Camps may clear known removable clutter, but cannot paint over routes.
+    return !!tile&&!tile.water&&!tile.path&&!tile.ramp&&!tile.waterfall
+      &&!tile.invisiblePath&&!tile.borderEscarpment&&!tile.mapBoundary;
+  }
+
+  function temporaryOccupantAllowed(object,clearableTypes){
+    return !!object&&!object.localeMeta&&clearableTypes.has(object.type);
+  }
+
+  function denBoundary(tile){
+    return !!(tile?.borderEscarpment||tile?.distantBoundaryLandscape);
+  }
+
+  function denCliffFootprintAllowed(tile){
+    return !!tile&&!tile.water&&!tile.ramp&&!tile.occupiedBy&&!tile.designReserve&&!denBoundary(tile);
+  }
+
+  function denCliffApproachAllowed(tile){
+    return !!tile&&!tile.water&&!tile.ramp&&!tile.occupiedBy
+      &&!denBoundary(tile)&&!(tile.cliffSkirt&&!tile.waterfall)&&!tile.plateauRing;
+  }
+
+  function runtimeDenTerrainAllowed(tile){
+    return !!tile&&String(tile.type||'').toLowerCase()==='grass'
+      &&!tile.mapBoundary&&!tile.generatedObjectId&&!tile.generatedObjectType
+      &&!tile.water&&!tile.waterfall&&!tile.incline&&!tile.ramp&&!tile.path
+      &&!tile.invisiblePath&&!tile.bridge&&!tile.navBridge;
+  }
+
+  function denConnectivityAllowed(tile){
+    const type=String(tile?.type||'').toLowerCase();
+    // Connectivity may include water; the den footprint itself cannot.
+    return !!tile&&type!=='rock'&&type!=='shrub'&&!tile.incline&&!tile.mapBoundary&&!tile._banditTentCollisionId;
+  }
+
+  const WATERWAY_TYPES=new Set(['river','stream','waterfall']); // Exported workspace terrain vocabulary.
+  function waterwayKind(tile){
+    return WATERWAY_TYPES.has(tile?.type)?tile.type:null;
+  }
+
+  function canCoverExportedTerrain(localType,hostTile){
+    if(!hostTile)return false;
+    const hostType=hostTile.type||'grass';
+    return !(hostType==='ramp'&&localType!=='ramp')
+      &&!(WATERWAY_TYPES.has(hostType)&&!WATERWAY_TYPES.has(localType))
+      &&!(hostType==='path'&&localType!=='path');
+  }
+
+  function flatScatterAllowed(tile,types,isSolid){
+    // The shared runtime empty-tile picker intentionally permits roads and
+    // trenches; callers opt into more restrictive policies when required.
+    return !!tile&&!tile.water&&!tile.incline&&tile.type!==types.RAMP&&!isSolid(tile.type);
+  }
+
+  // Shared point placement for berries, reagents, buried treasure and ruin
+  // entrances. Callers keep their own RNG and additional reservations.
+  function findFlatEmptyTiles(zone,layout,count,rng,extraOccupied,types,isSolid,footprints){
+    const grid=zone?.grid;
+    if(!grid)return [];
+    const cols=zone.cols,rows=zone.rows;
+    const occupied=Array.from({length:rows},()=>new Uint8Array(cols)); // Temporary occupancy mask; never retained after generation.
+    function mark(col,row,w,h){
+      for(let r=Math.max(0,row);r<Math.min(rows,row+(h||1));r++)
+        for(let c=Math.max(0,col);c<Math.min(cols,col+(w||1));c++)if(occupied[r])occupied[r][c]=1;
+    }
+    for(const b of layout?.buildings||[])mark(b.gridX||0,b.gridZ||0,b.footprintW??b.w??1,b.footprintD??b.h??1);
+    for(const d of layout?.dens||[])mark(d.x,d.y,d.w||1,d.h||1);
+    for(const d of layout?.decor||[])mark(d.col,d.row,1,1);
+    for(const f of layout?.furniture||[])mark(f.col,f.row,1,1);
+    for(const f of layout?.wildernessFoliageFurniture||[])mark(f.col,f.row,f.footprintW||1,f.footprintD||1);
+    for(const p of extraOccupied||[])mark(p.col,p.row,1,1);
+    footprints?.visitPlacementReservations?.(layout,mark); // Existing camp and scenery reservations, painted once into the scatter mask.
+    const candidates=[]; // Row-major collection + original seeded shuffle preserves deterministic selection.
+    for(let r=1;r<rows-1;r++)for(let c=1;c<cols-1;c++){
+      if(!occupied[r][c]&&flatScatterAllowed(grid[r]?.[c],types,isSolid))candidates.push({col:c,row:r});
+    }
+    for(let i=candidates.length-1;i>0;i--){
+      const j=Math.floor(rng()*(i+1));
+      [candidates[i],candidates[j]]=[candidates[j],candidates[i]];
+    }
+    return candidates.slice(0,count);
+  }
+
+  function runtimePlacementReserved(layout,col,row,footprints){
+    return !!(footprints?.isTemporaryLocaleReserved?.(layout,col,row,0)||footprints?.isSceneryReserved?.(layout,col,row));
+  }
+
+  // Used by late locale searches. A hard exclusion cannot be relaxed by the
+  // camp system's retry policy (which only changes optional spacing).
+  function reservedPointMask(zone,points,footprints){
+    const cols=zone.cols,rows=zone.rows;
+    const mask=new Uint8Array(cols*rows); // One flat occupancy map per placement attempt.
+    const mark=(x,y,w=1,h=1)=>{
+      if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0)return;
+      const left=Math.max(0,Math.floor(x)),right=Math.min(cols,Math.ceil(x+w));
+      for(let r=Math.max(0,Math.floor(y));r<Math.min(rows,Math.ceil(y+h));r++){
+        if(left<right)mask.fill(1,r*cols+left,r*cols+right);
+      }
+    };
+    footprints?.visitPlacementReservations?.(zone,mark);
+    for(const point of points||[])if(inside(point?.col,point?.row,cols,rows))mark(point.col,point.row);
+    return mask;
+  }
+
+  function groundEnemyAllowed(tile){
+    // Ground emergence must be dry and not a boundary; caller supplies
+    // movement collision, elevation, and bare-ground rules separately.
+    return !!tile&&!tile.mapBoundary&&!tile.incline&&!(tile.water>0);
+  }
+
+  function tribePointAllowed(tile,col,row,avoidPoints,minSeparation){
+    // A tribe can stand on its own camp's routes; only occupied/wet cells
+    // and neighboring actors fail this point-placement policy.
+    return !!tile&&!tile.water&&!tile.waterfall&&!tile.occupiedBy
+      &&clearOf(col,row,avoidPoints||[],minSeparation);
+  }
+
+  function tentEscapeTerrainAllowed(tile,runtimeTile,baseHeight,ownId){
+    return !!tile&&!tile.water&&!tile.waterfall&&!tile.borderEscarpment&&!tile.ramp
+      &&(baseHeight==null||tile.height===baseHeight)
+      &&(!tile.occupiedBy||tile.occupiedBy===ownId)&&!runtimeTile?._banditTentCollisionId;
+  }
+
+  function flatFootprint(c,r,{tileAt,eligible,radius=1}){
+    const t=tileAt(c,r);if(!t)return false;
+    const elev=Number(t.elevTier)||0;
+    for(let dr=-radius;dr<=radius;dr++)for(let dc=-radius;dc<=radius;dc++){
+      const v=tileAt(c+dc,r+dr);if(!v||!eligible(c+dc,r+dr)||(Number(v.elevTier)||0)!==elev)return false;
+    }
+    return true;
+  }
+
+  return Object.freeze({canPlaceBuried,canKeepBuried,inside,clearOf,blockedBuriedTiles,
+    sourceTileAllowed,sourceAreaFree,footprintBBox,rectsOverlap,copseTerrainAllowed,
+    temporaryTerrainAllowed,temporaryOccupantAllowed,denBoundary,denCliffFootprintAllowed,
+    denCliffApproachAllowed,runtimeDenTerrainAllowed,denConnectivityAllowed,waterwayKind,
+    canCoverExportedTerrain,flatScatterAllowed,findFlatEmptyTiles,runtimePlacementReserved,reservedPointMask,groundEnemyAllowed,tribePointAllowed,tentEscapeTerrainAllowed,flatFootprint});
+});

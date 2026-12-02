@@ -24,17 +24,21 @@ function makeElement() {
 }
 
 (async () => {
-  // The shipping wilderness-treasure manifest owns both scripts in their former order.
+  // The shipping wilderness-treasure manifest loads lockpicking before the consumer; placement policy is shared earlier.
   const groupManifest = fs.readFileSync(path.resolve(__dirname, '..', 'docs/js/bootstrap/classic-groups/wilderness-treasure.js'), 'utf8');
   const manifestWrites = []; // Captures the parser-blocking child tags emitted by the actual manifest.
   vm.runInNewContext(groupManifest, {
     document: { readyState:'loading', write(html) { manifestWrites.push(html); } },
   });
   const actualUrls = [...manifestWrites.join('').matchAll(/src="([^"]+)"/g)].map(match => match[1].split('?')[0]);
-  assert.deepEqual(actualUrls, ['js/chest-lockpicking.js', 'js/wild-treasure.js'], 'the lock loads before its buried-treasure consumer');
+  for (const prerequisite of ['js/chest-lockpicking.js']) {
+    assert(actualUrls.includes(prerequisite) && actualUrls.indexOf(prerequisite)<actualUrls.indexOf('js/wild-treasure.js'), prerequisite+' loads before its buried-treasure consumer');
+  }
   const liveHtml = fs.readFileSync(path.resolve(__dirname, '..', 'docs/index.html'), 'utf8');
   assert(liveHtml.includes('data-classic-group="wilderness-treasure"'), 'the page uses the shared parser-time group loader');
   assert(!liveHtml.includes('src="js/chest-lockpicking.js?v='), 'feature script versions stay out of the shared index');
+  const rulesAt=liveHtml.indexOf('src="js/wilderness-placement-rules.js?');
+  assert(rulesAt>=0 && rulesAt<liveHtml.indexOf('data-classic-group="wilderness-treasure"'), 'shared placement policy precedes treasure group');
   assert(liveHtml.indexOf('data-classic-group="wilderness-treasure"') < liveHtml.indexOf('<script src="game.js'), 'the lock group precedes gameplay');
 
   const doc = {
@@ -343,6 +347,85 @@ function makeElement() {
   assert.equal(queuedFrames.size,0);
   inCombat=false;
 
+  // Real selector and physical router share the lock's controller ownership.
+  // The selector runs before the lock subscriber, as in the shipped controller poll.
+  vm.runInNewContext(read('world-action-input-claims.js'), context);
+  controller.PRIORITY = { selection:20 };
+  let selectorFrame; // Captures the actual selection subscriber separately from the lock subscriber.
+  const subscribeLock = controller.subscribe.bind(controller);
+  controller.subscribe = (name, handler) => {
+    if (name === 'controller-selection-ui') { selectorFrame = handler; return () => {}; }
+    return subscribeLock(name, handler);
+  };
+  const bindings = { toolSelect:'Button5', itemSelect:'Button4', utilityMenu:'LeftTrigger', socialWheel:'RightTrigger' };
+  window.InputBindings = { getCurrentBindings:()=>({controller:bindings}) };
+  window.ControllerUI = { isActive:()=>false };
+  let recalls=0, opens=0, commits=0, closes=0; // Equipment mutation and wheel lifecycle counters.
+  window.SharedSelectionArch = {
+    recallLastTool(){recalls++;}, openTool(){opens++;}, openItem(){opens++;},
+    openUtilities(){opens++;}, releaseSelection(){commits++;}, close(){closes++;}
+  };
+  window.SocialActionWheel = {open(){opens++;return true;},close(commit){if(commit)commits++;else closes++;}};
+  vm.runInNewContext(read('controller-selection-ui.js'), context);
+  const selector = window.ControllerSelectionUI;
+  const routeFrame = (code, down, fresh, elapsed=0) => {
+    now += elapsed;
+    const frame = {pad:{index:0,axes:[0,0,0,0]},focused:true,now,
+      pressed:new Set(fresh?[code]:[]),isDown:key=>down&&key===code};
+    selectorFrame(frame);
+    controller.handler?.(frame);
+  }; // Both real input consumers see each same physical frame.
+  api.open({id:'input-isolation',tier:4,onSuccess(){}});
+  for (const code of ['Button4','Button5','LeftTrigger','RightTrigger']) {
+    routeFrame(code,true,true);
+    routeFrame(code,true,false,450);
+    routeFrame(code,false,false);
+    assert.equal(selector.active,false,'lock controls cannot create pending taps or held selectors');
+    assert.equal(controller.owner,'chest-lockpicking','selector cannot steal the lock owner');
+  }
+  assert.deepEqual([recalls,opens,commits],[0,0,0]);
+  routeFrame('Button1',true,true);
+  flushMicrotasks();
+  assert.equal(controller.owner,'gameplay');
+  routeFrame('Button5',true,false); // Held input from the modal is not a new gameplay press.
+  routeFrame('Button5',false,false);
+  assert.equal(recalls,0);
+  routeFrame('Button5',true,true);
+  routeFrame('Button5',false,false,50);
+  assert.equal(recalls,1,'a fresh gameplay tap still recalls equipment');
+  routeFrame('Button5',true,true);
+  assert.equal(selector.getDebug().pendingAction,'toolSelect');
+  api.open({id:'pending-takeover',tier:1,onSuccess(){}});
+  routeFrame('Button5',false,false);
+  assert.equal(recalls,1,'opening a lock cancels an already pending equipment recall');
+  assert.equal(selector.active,false);
+  api.close('cancelled');flushMicrotasks();
+  routeFrame('Button5',true,true);
+  routeFrame('Button5',true,false,450);
+  assert.equal(selector.getDebug().activeAction,'toolSelect');
+  assert.equal(controller.owner,'selection:tool');
+  api.open({id:'held-takeover',tier:1,onSuccess(){}});
+  assert.equal(closes,1,'opening a lock cancels a held wheel instead of committing');
+  assert.equal(commits,0);
+  routeFrame('Button5',false,false);
+  api.close('cancelled');flushMicrotasks();
+  assert.equal(controller.owner,'gameplay','closing a lock does not restore a cancelled selector owner');
+  routeFrame('Button5',true,true);
+  routeFrame('Button5',true,false,450);
+  controller.setOwner('another-modal');
+  routeFrame('Button5',false,false);
+  assert.equal(controller.owner,'another-modal','cancelled selector must not overwrite a new modal owner');
+  assert.equal(commits,0);
+  assert.equal(selector.active,false);
+  controller.setOwner('gameplay');
+  routeFrame('Button5',true,true);
+  routeFrame('Button5',true,false,450);
+  routeFrame('Button5',false,false);
+  assert.equal(commits,1,'ordinary held wheel still commits on release');
+  assert.equal(controller.owner,'gameplay');
+  assert.equal(window.GameplayInputRouter.snapshot().physicalPresses.length,0);
+  assert.equal(lock.acquired,lock.released);
+
   // Buried chest exercises the actual world action and existing async reward
   // callback, rather than testing the UI without granting real inventory.
   const area = 'zone_test';
@@ -363,6 +446,7 @@ function makeElement() {
     HobunjiActivityEvents: { emit(name, detail) { activity.push([name, detail]); } },
   };
   const treasureContext = { window: treasureWindow, console };
+  treasureWindow.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
   vm.runInNewContext(read('wild-treasure.js'), vm.createContext(treasureContext), { filename: 'wild-treasure.js' });
   treasureWindow.WildTreasure.init({
     calendar: { day: 1 },

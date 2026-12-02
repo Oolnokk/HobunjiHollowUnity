@@ -105,6 +105,18 @@ tradeoff; a pants wearer whose sprite intersects another actor's plane may
 still need a dedicated per-actor depth composite. Opaque world geometry
 continues to depth-test normally; weapon stencils share the actor order.
 
+## Water coverage is independent of actor X-ray settings
+
+The all-off dry-frame fast path remains. Nearby wet hands, weapons, feet and pants
+use the existing ordinary-depth color and stencil transaction even with X-ray
+disabled: suppress base color, draw once against solid depth, then tint once
+with nearer water/slush. Standard animal front/back cards register for the
+portrait water stamp through their existing face tags; attached shoulder
+splits retain the paired stack. Animal face cards are frustum/cover-tested even
+outside the one-tile player gear ring, so a roaming companion cannot lose tint
+just by moving a few tiles from its owner. No floor exemption or shell replay
+is enabled by wet selection.
+
 ## Feet and worn pants always use ordinary ground depth
 
 Feet and pants keep physical terrain and prop occlusion in the world and
@@ -115,8 +127,7 @@ PNG pants never get a generated shell.
 The lower-body water registry still uses
 `HeldObjectRenderOrder.markWaterOccludedMesh()` to tint physically submerged
 nearby parts, with no floor exemption. Dry, distant, or unresolved parts do not
-enter the tint replay. The existing conservative bounds for GPU-deformed pants
-and their owner-portrait depth/alpha rules are unchanged.
+enter the tint replay. GPU-deformed pants are admitted by the nearby cover check rather than requiring the owner to stand on a wet tile. The existing ordinary-depth GPU draw decides which actual leg pixels receive tint; the owner-portrait depth/alpha rules are unchanged.
 
 ## Shoulder pets are part of the owner's portrait occlusion
 
@@ -257,7 +268,7 @@ below a bank while its haft stays dry. The color pass submits each part on its
 own camera layer without hiding renderable parents from the scene graph.
 After ground depth is restored, eligible portrait silhouettes join the
 existing tint stencil with a colorless depth-tested draw. A foreground
-riverbank cannot tint a portrait just because their screen pixels overlap.
+riverbank cannot tint a rigid portrait just because their screen pixels overlap. Bounds is the shipped default; the standing-tile restriction is now a diagnostic override. Skinned/draw-time-deformed art uses conservative nearby candidates so rest geometry cannot reject a valid animated pose. The live shoulder pair's split and auxiliary cards join this colorless stamp without changing their authored color order. Once any paired card qualifies, the complete visible pair contributes depth, including dry cards, even if the pet's scene-sibling root would fall outside the ordinary local-replay ring. The stamp describes the nearest physical surface of the pair, not a separately reconstructed painter-order depth buffer. Water and slush draw before portrait art, then use the same depth-tested actor stencil to avoid double tinting.
 
 The previous proximity guard excluded remote water only from the last tint
 pass. Earlier depth reconstruction still forced remote translucent water to
@@ -694,3 +705,6 @@ Hands, weapons and held tools (including flail heads/ropes and both dual copies)
 
 ### Wet replay boundary and depth outlines
 The water/slush color replay is restricted to stencil bit 0 (visible eligible actor/gear pixels). The subsequent colorless cover depth restore now uses the same read-only stencil test, rather than writing across the whole replay scissor or clipped wet tile ring. This keeps unrelated scene depth unchanged at the artificial replay boundary, preventing a screen-depth outline from tracing that boundary. The original surface alpha threshold, physical depth test, pass order, and scissor optimization remain in place. `scripts/test-town-render-hotpaths.js` checks the stencil state and a synthetic inside/outside replay boundary.
+
+### Slush base ordering and physical depth
+Water and slush are actual 3D meshes, not screen rectangles. The scissor is only an optimization; stencil bit 0 limits the extra tint to eligible visible actor fragments and the GPU depth test rejects cover behind those fragments. Coldmuck slush now draws at the same early transparent order as local water, before actor portraits, rather than at 22.1. This avoids a late unmasked tint (especially on portraits with depth writes temporarily disabled) and avoids tinting submerged portraits twice. The existing shared stencil/depth replay and outline-box fix remain intact. Slush is 50% opaque with a cap height of one third of the 0.22-unit snow baseline; snow geometry is unchanged.

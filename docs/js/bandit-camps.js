@@ -100,7 +100,7 @@
     const entry = layout.toTownExit
       ? { x: layout.toTownExit.col, y: layout.toTownExit.row }
       : (Number.isFinite(zdef?.entryCol) ? { x: zdef.entryCol, y: zdef.entryRow } : null);
-    const view = { cols, rows, tiles, objects, entry, _srcByKey: srcByKey, sourceLayout: layout }; // Shared scenery/camp reservation ownership uses the original wilderness layout, not this synthetic tile view.
+    const view = { zoneId, cols, rows, tiles, objects, entry, _srcByKey: srcByKey, sourceLayout: layout }; // Shared scenery/camp reservation ownership uses the original wilderness layout, not this synthetic tile view.
     _banditZoneViews.set(zoneId, view);
     return view;
   }
@@ -280,6 +280,7 @@
   }
 
   function _disposeBanditProp(zoneId, entry) {
+    entry.disposeCollision?.(); // Revealed treasure chest is retired with its tent record.
     if (entry.chestTileKey) _banditChestsByZone.get(zoneId)?.delete(entry.chestTileKey);
     _restoreBanditTentGridCollision(zoneId, entry);
     if(entry.propId)window.CratePiles?.unregisterPile?.(zoneId,entry.propId);
@@ -860,9 +861,7 @@
           if (x >= tent.x && x < right && y >= tent.y && y < bottom && !tent.destroyed) continue;
           const tile = view.tiles[y]?.[x];
           const runtimeTile = grid?.[y]?.[x];
-          if (!tile || tile.water || tile.waterfall || tile.borderEscarpment || tile.ramp ||
-              (baseHeight != null && tile.height !== baseHeight) ||
-              (tile.occupiedBy && tile.occupiedBy !== rec.instance.id) || runtimeTile?._banditTentCollisionId) continue;
+          if (!window.WildernessPlacementRules.tentEscapeTerrainAllowed(tile,runtimeTile,baseHeight,rec.instance.id)) continue;
           const px = (x + .5) * deps.TILE, py = (y + .5) * deps.TILE;
           candidates.push({ x: px, y: py, distance: Math.hypot(px - rec.homeX, py - rec.homeY) });
         }
@@ -1651,8 +1650,11 @@
 
   function forgetZoneBanditState(zoneId) {
     window.CaveSiteSystem?.invalidateHideoutPopulation?.(zoneId); // Zone-cache eviction removes rigs, not saved cave casualties.
-    for(const rec of _banditCampInstances.get(zoneId)||[])for(const obj of rec.props||[])
-      if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
+    const view = _banditZoneViews.get(zoneId); // Eviction must free the same layout's footprint before a restored camp stamps again.
+    for(const rec of _banditCampInstances.get(zoneId)||[]){
+      if(view&&!rec.hideoutMapId)window.WildernessObjectFootprints?.releaseTemporaryLocale?.(view,rec.instance);
+      for(const obj of rec.props||[])if(obj.key==='crateStack')window.CratePiles?.unregisterPile?.(zoneId,obj.id);
+    }
     _banditCampMeshes.delete(zoneId);
     _banditChestsByZone.delete(zoneId);
     _banditCampInstances.delete(zoneId);
@@ -1793,7 +1795,9 @@
     let lookup = _banditChestsByZone.get(zoneId);
     if (!lookup) { lookup = new Map(); _banditChestsByZone.set(zoneId, lookup); }
     lookup.set(chestTileKey, { rec, obj, mesh });
-    meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id, chestTileKey });
+    const disposeCollision=window.WorldCollision?.registerCollider({id:'bandit-chest:'+obj.id,area:zoneId,role:'solid',standable:true,owner:mesh,
+      bounds:{minX:col+.19,maxX:col+.81,minZ:row+.27,maxZ:row+.73,minY:mesh.position.y,maxY:mesh.position.y+.48}}); // WildTreasure's actual body/lid geometry.
+    meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id, chestTileKey, disposeCollision });
   }
 
   function chestObjectAt(zoneId, col, row) {

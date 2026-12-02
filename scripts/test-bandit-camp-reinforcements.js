@@ -17,6 +17,7 @@ const window = {
   __farmLog() {},
 };
 const context = vm.createContext({ window, document: { getElementById: () => null }, fetch: () => new Promise(() => {}), performance, console, Math, Number, Object, Array, Map, Set, Promise, setTimeout, String, JSON });
+window.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInContext(fs.readFileSync('docs/js/bandit-camps.js', 'utf8'), context, { filename: 'bandit-camps.js' });
 const hydra = window.BanditCamps._simpleHydra;
 

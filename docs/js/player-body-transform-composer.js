@@ -34,8 +34,9 @@
   const headAimOrigin = new THREE.Vector3(); // Reused for the neck's position after all body lean has been composed.
   const headAimDirection = new THREE.Vector3(); // Reused to resolve the target in the final neck-parent orientation.
   const headAimParentQuaternion = new THREE.Quaternion(); // Inverts final body yaw/pitch/roll without treating mirrored scale as rotation.
-  let headAimEnabled = false; // Dialogue, cutscene, inspection, and ragdoll owners clear this target.
+  let headAimEnabled = false; // Cutscene, inspection, and ragdoll owners clear this target.
   let headAimSource = null; // Exposed through existing mobile render diagnostics.
+  let headAimMaxYaw = Math.PI, headAimMaxPitch = Math.PI; // Optional physical range for staged eye contact.
   let pendingCapture = null; // One-shot callback fired mid-render, after the temporary delta lands but before it's undone — see captureNextRenderTransforms().
 
   function finite(value, fallback = 0) {
@@ -138,7 +139,7 @@
   // the body squares up. If that transient ever reads as an overtwist on
   // screen, clamp the locked branch here rather than reintroducing a second
   // aim authority upstream.
-  function applyPlayerNeckYawLimit(renderDebug, camera) {
+  function applyPlayerNeckYawLimit(renderDebug, camera, undo) {
     if(window.CharacterActionLocks?.isLocked?.('player','head'))return; // A scoped authored/procedural gaze keeps its own anatomical limits.
     const neckJoint = currentPlayerNeckJoint();
     if (!neckJoint) return;
@@ -146,6 +147,10 @@
     if (headAimEnabled && headAimSource === 'fishing-water') {
       renderDebug.neckYaw = { source: 'fishing-water', renderedDeg: THREE.MathUtils.radToDeg(neckJoint.rotation.y), waterTargetLocked: true };
       return; // Fishing's authored torso twist and side camera must not override the solved water gaze.
+    }
+    if (renderDebug.headAim?.source === 'npc-dialogue') {
+      renderDebug.neckYaw = { source: 'npc-dialogue', renderedDeg: THREE.MathUtils.radToDeg(neckJoint.rotation.y) };
+      return; // The final dialogue solve already applied its physical limits.
     }
     const rawYaw = finite(neckJoint.rotation.y); // Game-authored local neck yaw inspected below before the visual physical limit is applied.
     const sitState = window.__hobunjiFurnitureDebug?.sitInteraction; // Used only to distinguish the seated camera-look fallback from normal aim clamping.
@@ -156,7 +161,13 @@
     const renderedYaw = perspectiveAimLocked
       ? requestedYaw
       : THREE.MathUtils.clamp(requestedYaw, -PLAYER_HEAD_MAX_YAW_RAD, PLAYER_HEAD_MAX_YAW_RAD); // Other head-turn sources retain the ordinary physical limit.
-    neckJoint.rotation.y = window.PerpRotation?.clampedNeckYaw?.(neckJoint, playerMesh?.position, renderedYaw, perspectiveAimLocked ? Math.PI : PLAYER_HEAD_MAX_YAW_RAD, camera?.position) ?? renderedYaw;
+    const clampedYaw = window.PerpRotation?.clampedNeckYaw?.(neckJoint, playerMesh?.position, renderedYaw, perspectiveAimLocked ? Math.PI : PLAYER_HEAD_MAX_YAW_RAD, camera?.position) ?? renderedYaw;
+    const compositor = window.ActorRigCompositor;
+    if (Math.abs(clampedYaw - rawYaw) > 1e-9) {
+      if (compositor && (!undo || !compositor.captureRenderTransforms([neckJoint], 'player-neck-render', undo, false, ['quaternion'], true))) return;
+      if (!compositor && undo) { const oldYaw = neckJoint.rotation.y; undo.push(() => { neckJoint.rotation.y = oldYaw; }); }
+      neckJoint.rotation.y = clampedYaw;
+    }
     renderDebug.neckYaw = {
       cameraDeadzone: neckJoint.userData?.cameraDeadzone?.pixelProbeDebug || null, // Mobile probe can compare the independent head clamp with body facing.
       rawDeg: THREE.MathUtils.radToDeg(rawYaw),
@@ -169,10 +180,14 @@
     };
   }
 
-  function setHeadAimTarget(point, source = 'interaction-ray') {
+  function setHeadAimTarget(point, source = 'interaction-ray', maxYawDeg = 180, maxPitchDeg = 180) {
     headAimEnabled = !!point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
     headAimSource = headAimEnabled ? source : null;
-    if (headAimEnabled) headAimTarget.copy(point);
+    if (headAimEnabled) {
+      headAimTarget.copy(point);
+      headAimMaxYaw = THREE.MathUtils.degToRad(maxYawDeg);
+      headAimMaxPitch = THREE.MathUtils.degToRad(maxPitchDeg);
+    }
     return headAimEnabled;
   }
 
@@ -188,19 +203,24 @@
   function applyPlayerHeadAim(undo, renderDebug) {
     if (!headAimEnabled || window.CharacterActionLocks?.isLocked?.('player','head')) return;
     const neck = currentPlayerNeckJoint(); // Uses the current rebuilt rig rather than a second head registry.
-    if (!neck?.parent) return;
+    if (!neck?.parent || neck.userData?.maskboundHeadtakerNeckControlled) return;
     neck.updateWorldMatrix(true, false);
     neck.getWorldPosition(headAimOrigin);
     headAimDirection.copy(headAimTarget).sub(headAimOrigin);
     if (headAimDirection.lengthSq() < 1e-12) return;
     hierarchyWorldQuaternion(neck.parent, headAimParentQuaternion).invert();
     headAimDirection.applyQuaternion(headAimParentQuaternion);
-    const previousRotation = neck.rotation.clone(); // Restore the authored head pose after each draw, preventing accumulating counter-lean.
-    undo.push(() => { neck.rotation.copy(previousRotation); });
-    neck.rotation.set(
-      -Math.atan2(headAimDirection.y, Math.hypot(headAimDirection.x, headAimDirection.z)),
-      Math.atan2(headAimDirection.x, headAimDirection.z), 0, 'YXZ'
-    );
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      if (!compositor.captureRenderTransforms([neck], 'player-neck-render', undo, false, ['quaternion'], true)) return;
+    } else {
+      const previousRotation = neck.rotation.clone(); // Isolated tools without the shared ledger.
+      undo.push(() => { neck.rotation.copy(previousRotation); });
+    }
+    const pitch = -Math.atan2(headAimDirection.y, Math.hypot(headAimDirection.x, headAimDirection.z));
+    const yaw = Math.atan2(headAimDirection.x, headAimDirection.z);
+    neck.rotation.set(THREE.MathUtils.clamp(pitch, -headAimMaxPitch, headAimMaxPitch),
+      THREE.MathUtils.clamp(yaw, -headAimMaxYaw, headAimMaxYaw), 0, 'YXZ');
     renderDebug.headAim = {
       source: headAimSource, target: { x: headAimTarget.x, y: headAimTarget.y, z: headAimTarget.z },
       pitchDeg: THREE.MathUtils.radToDeg(neck.rotation.x),
@@ -373,14 +393,16 @@
       window.ActorRigCompositor.applyRenderPose(root, renderOwner, worldDeltaPosition, worldDeltaQuaternion, undo);
       return;
     }
-    const oldPosition = root.position.clone(); // Restored after this draw alongside ordinary body effects.
-    const oldRotation = root.rotation.clone(); // Preserve the Euler representation expected by animation code.
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      if (!compositor.captureRenderTransforms([root], 'player-body-compose', undo, false, ['position','quaternion'], true)) return false;
+    } else {
+      const oldPosition = root.position.clone(); // Standalone legacy renderer only.
+      const oldRotation = root.rotation.clone();
+      undo.push(() => { root.position.copy(oldPosition); root.rotation.copy(oldRotation); });
+    }
     root.position.copy(worldDeltaPosition);
     root.quaternion.copy(worldDeltaQuaternion);
-    undo.push(() => {
-      root.position.copy(oldPosition);
-      root.rotation.copy(oldRotation);
-    });
   }
 
   function setChannel(name, contribution = {}) {
@@ -505,20 +527,33 @@
     for (const entry of currentOwnedRootEntries()) applyWorldDelta(entry.root, pivot, renderFacingRotation, renderFacingTranslation, undo);
     renderDebug.bodyDeadzone.legFacing = 'follows-body'; // The real IK legs share the final portrait facing rather than acquiring its inverse.
     const neck = currentPlayerNeckJoint(); // Counter the body correction so physical neck limits operate on the original logical gaze.
-    if (neck) { const yaw = neck.rotation.y; neck.rotation.y -= correction; undo.push(() => { neck.rotation.y = yaw; }); }
+    if (neck && !neck.userData?.maskboundHeadtakerNeckControlled && !window.CharacterActionLocks?.isLocked?.('player','head')) {
+      const compositor = window.ActorRigCompositor;
+      if (compositor) {
+        if (!compositor.captureRenderTransforms([neck], 'player-neck-render', undo, false, ['quaternion'], true)) return;
+      } else {
+        const yaw = neck.rotation.y; undo.push(() => { neck.rotation.y = yaw; });
+      }
+      neck.rotation.y -= correction;
+    }
   }
 
   const absoluteLegsParentQuaternion = new THREE.Quaternion(); // Reused by restoreAbsoluteLegs.
   function restoreAbsoluteLegs(base, undo, renderDebug) {
     if (!playerLegRoot?.parent) return;
-    const oldPosition = playerLegRoot.position.clone();
-    const oldQuaternion = playerLegRoot.quaternion.clone();
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      if (!compositor.captureRenderTransforms([playerLegRoot], 'player-body-compose', undo, false, ['position','quaternion'], true)) return;
+    } else {
+      const oldPosition = playerLegRoot.position.clone();
+      const oldQuaternion = playerLegRoot.quaternion.clone();
+      undo.push(() => { playerLegRoot.position.copy(oldPosition); playerLegRoot.quaternion.copy(oldQuaternion); });
+    }
     playerLegRoot.parent.updateWorldMatrix?.(true, false);
     const worldPosition = base.position.clone().add(base.translation);
     playerLegRoot.position.copy(playerLegRoot.parent.worldToLocal(worldPosition));
     hierarchyWorldQuaternion(playerLegRoot.parent, absoluteLegsParentQuaternion).invert();
     playerLegRoot.quaternion.copy(absoluteLegsParentQuaternion.multiply(base.quaternion));
-    undo.push(() => { playerLegRoot.position.copy(oldPosition); playerLegRoot.quaternion.copy(oldQuaternion); });
     renderDebug.absoluteLegs = true;
   }
 
@@ -700,7 +735,7 @@
       }
     }
 
-    if (playerMesh && !carryOwner) { applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera); for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
+    if (playerMesh && !carryOwner) { applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera, undo); for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
     lastRenderDebug = renderDebug;
     if (pantsDuringRender?.update) {
       try { pantsDuringRender.update(true); renderDebug.pantsPoseResynced = true; }

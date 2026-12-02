@@ -36,6 +36,9 @@
 
   function displayedKeyCode(button = sleepButton()) {
     const badge = String(button?.querySelector?.('.abt-key')?.textContent || '').replace(/[\[\]\s]/g, '').toUpperCase(); // Existing [E]/[Q]/[F3]/[F4] badge normalized to KeyboardEvent.code.
+    const slot = ACTION_BUTTON_IDS.indexOf(button?.id) + 1; // Live remap is authoritative; old badges are a pre-init compatibility fallback.
+    const live = window.InputBindings?.getCurrentBindings?.()?.desktop;
+    if (slot && live && Object.prototype.hasOwnProperty.call(live, 'action' + slot)) return live['action' + slot];
     return KEY_CODE_BY_LABEL[badge] || null;
   }
 
@@ -99,7 +102,7 @@
     armedHoldTimer = 0;
   }
 
-  function onKeyDown(event) {
+  function onKeyDownImpl(event) {
     if (event.repeat || textEntryOwnsInput(event) || passageIsOpen()) return;
     const button = sleepButton();
     const code = displayedKeyCode(button);
@@ -122,7 +125,7 @@
     }
   }
 
-  function onKeyUp(event) {
+  function onKeyUpImpl(event) {
     if (!armedKeyCode || event.code !== armedKeyCode) return;
     consumeEvent(event);
 
@@ -142,6 +145,22 @@
     if (openSharedSleepPassage()) interceptedKeyboardCount += 1;
   }
 
+  function onKeyDown(event) {
+    if (event.repeat || textEntryOwnsInput(event) || passageIsOpen()) return;
+    const button = sleepButton();
+    if (!button || displayedKeyCode(button) !== event.code) return;
+    const source = 'sleep-key:' + event.code; // Original keyboard press owns its hold/release.
+    const slot = ACTION_BUTTON_IDS.indexOf(button.id) + 1;
+    if (window.GameplayInputRouter.routePhysical('action'+slot,'press',{source,event},(_id,phase,detail) => {
+      if (phase === 'press') onKeyDownImpl(detail.event);
+      else if (phase === 'release') onKeyUpImpl(detail.event);
+      else clearArmedKey({closeHeldArc:true});
+    })) consumeEvent(event);
+  }
+  function onKeyUp(event) {
+    if (window.GameplayInputRouter.routePhysical(null,'release',{source:'sleep-key:'+event.code,event})) consumeEvent(event);
+  }
+
   function onWheel(event) {
     if (!armedKeyCode || !armedHoldArc) return;
     consumeEvent(event);
@@ -157,20 +176,37 @@
   }
 
   function onPointerCapture(event) {
+    const router = window.GameplayInputRouter;
+    const source = 'sleep-pointer:' + event.pointerId; // Original pointer owns the bed gesture until release.
+    if (event.type !== 'pointerdown') {
+      if (router.routePhysical(null,event.type === 'pointerup' ? 'release' : 'cancel',{source,event})) consumeEvent(event);
+      return;
+    }
     const button = actionButtonFromTarget(event.target);
-    if (!buttonShowsSleep(button)) return;
-    consumeEvent(event);
-    if (event.type !== 'pointerup' || passageIsOpen()) return;
-    if (openSharedSleepPassage()) interceptedPointerCount += 1;
+    if (!buttonShowsSleep(button) || passageIsOpen()) return;
+    const slot = ACTION_BUTTON_IDS.indexOf(button.id) + 1;
+    let bed = null; // Snapshot provider output safely, even during a scene transition.
+    try { bed=sleepTargetProvider?.() || null; } catch (_) {}
+    if (router.routePhysical('action'+slot,'press',{source,event},(_id,phase) => {
+      if (phase !== 'release' || !buttonShowsSleep(button) || passageIsOpen()) return;
+      if (sleepTargetProvider) {
+        let current=null;
+        try { current=sleepTargetProvider(); } catch (_) { return; }
+        if (current?.id !== bed?.id || current?.key !== bed?.key) return;
+      }
+      if (openSharedSleepPassage({bed})) interceptedPointerCount += 1;
+    })) consumeEvent(event);
   }
 
   function onClickCapture(event) {
     const button = actionButtonFromTarget(event.target);
     if (!buttonShowsSleep(button)) return;
-
-    // Consume the trailing click so pointer release and click cannot dispatch the same action twice.
     consumeEvent(event);
-    if (!passageIsOpen() && openSharedSleepPassage()) interceptedClickCount += 1;
+    if (passageIsOpen() || event.detail > 0) return;
+    const slot = ACTION_BUTTON_IDS.indexOf(button.id) + 1;
+    window.GameplayInputRouter.tapPhysical('action'+slot,{source:'sleep-accessible-click'},(_id,phase) => {
+      if (phase === 'release' && openSharedSleepPassage()) interceptedClickCount += 1;
+    });
   }
 
   function loadDevotionRestRuntime() {
@@ -208,6 +244,7 @@
   window.addEventListener('blur', () => clearArmedKey({ closeHeldArc: true }));
   document.addEventListener('pointerdown', onPointerCapture, true);
   document.addEventListener('pointerup', onPointerCapture, true);
+  document.addEventListener('pointercancel', onPointerCapture, true);
   document.addEventListener('click', onClickCapture, true);
   loadDevotionRestRuntime();
 

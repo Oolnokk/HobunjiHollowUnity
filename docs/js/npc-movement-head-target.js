@@ -30,8 +30,13 @@
       window.PerpRotation?.clearHeadtrackHint?.(walker.perpState);
       return false; // Never touch the neck quaternion, even for stale walking gaze, LOD transitions, or a lingering bed flag.
     }
+    const compositor = window.ActorRigCompositor;
+    const neck = walker.neckJoint;
+    if (neck.userData?.maskboundHeadtakerNeckControlled || (compositor && neck.quaternion && !compositor.canWriteSolvedTransform(neck,'quaternion'))) return false;
+    const resetNeck = () => compositor && neck.quaternion
+      ? compositor.setSolvedEuler(neck,0,0,0) : neck.rotation.set(0,0,0); // Plain test/authoring proxies have no quaternion.
     if (walker._bedLieActive) { // Sleeping wins over walking gaze and any leftover look-at state.
-      walker.neckJoint.rotation.set(0, 0, 0);
+      resetNeck();
       walker._npcMotionLookActive = false;
       walker._ambientLookActive = false;
       walker._lookAtDebug = null;
@@ -43,7 +48,7 @@
     if (walker.area !== options.currentArea || walker._npcLodFar) {
       // LOD/area changes must not strand the last movement gaze on a now-idle NPC.
       if (walker._npcMotionLookActive) {
-        walker.neckJoint.rotation.set(0, 0, 0);
+        resetNeck();
         walker._lookAtDebug = null;
         window.PerpRotation?.clearHeadtrackHint?.(walker.perpState);
       }
@@ -68,7 +73,7 @@
     if (walker._npcMotionLookActive) {
       walker._npcMotionLookActive = false;
       if (!walker._ambientLookActive) { // An authored idle/station gaze applied this same tick takes precedence.
-        walker.neckJoint.rotation.set(0, 0, 0);
+        resetNeck();
         walker._lookAtDebug = null;
         window.PerpRotation?.clearHeadtrackHint?.(walker.perpState);
       }
@@ -89,18 +94,16 @@
     const frontYaw = Number(avatar.frontPlane?.rotation?.y);
     const backYaw = Number(avatar.backPlane?.rotation?.y);
     if (!Number.isFinite(frontYaw) || !Number.isFinite(backYaw)) return false;
-    const oldFront = front.quaternion.clone(); // Restore pre-render combat yaw and authored head pose exactly.
-    const oldBack = back.quaternion.clone(); // Distinct back-skin quaternion; never mirror by reusing the front transform.
+    const compositor = window.ActorRigCompositor; // The render counter-pitch claims the two actual skinned neck bones, not the logical neck proxy.
+    if (!compositor?.captureRenderTransforms([front, back], 'hostile-run-head-counterpitch', undo, false, ['quaternion'])) return false;
+    const oldFront = front.quaternion.clone(); // Math input only; the compositor owns restoration.
+    const oldBack = back.quaternion.clone();
     const sinHalf = -Math.sin(pitch * 0.5); // Inverse of the run-lean quaternion, expressed per portrait card.
     const cosHalf = Math.cos(pitch * 0.5); // Both front/back use the same lean magnitude.
     const frontRelative = localHeading - frontYaw; // Transforms the world-forward tilt axis into the front neck's local frame.
     const backRelative = localHeading - backYaw; // Back plane points the other way, so its Z correction reverses sign.
     front.quaternion.set(Math.cos(frontRelative) * sinHalf, 0, -Math.sin(frontRelative) * sinHalf, cosHalf).multiply(oldFront);
     back.quaternion.set(Math.cos(backRelative) * sinHalf, 0, -Math.sin(backRelative) * sinHalf, cosHalf).multiply(oldBack);
-    undo.push(() => {
-      front.quaternion.copy(oldFront);
-      back.quaternion.copy(oldBack);
-    });
     return true;
   }
 

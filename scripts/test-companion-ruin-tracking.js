@@ -25,6 +25,7 @@ class Box3 {
 }
 const THREE = { Group, Box3 }; // The public mesh-build path only needs these Three.js interfaces.
 const context = { THREE, window: { THREE, RuinSiteLocales: { CATEGORY: 'ruin_entrance', hashString: () => 1 }, AuthoredFurniture: { load: async () => ({}), peek: () => ({}), buildGroup: () => new Group() }, StableAnimalProgression: { activeEntryForRole: () => ({}), perkRank: () => rank } }, localStorage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) } }; // Supplies scene and persistence dependencies to the real runtime.
+context.window.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
 vm.runInNewContext(fs.readFileSync('docs/js/ruin-sites.js', 'utf8'), context);
 const api = context.window.RuinSites; // Tests the same public API called by updateCompanions.
 const instance = { localeId: 'ruin', category: 'ruin_entrance', objects: [{ kind: 'ruinDoor', x: 10, y: 10 }, { kind: 'ruinSlot', id: 'glyph', x: 11, y: 10 }] }; // A nearby placed cliff entrance with a real target slot.

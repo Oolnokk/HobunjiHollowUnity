@@ -963,7 +963,10 @@
     _npcDialogueSequenceId++;
     for (const timer of _npcDialogueTypeTimers) clearTimeout(timer);
     _npcDialogueTypeTimers = [];
-    if (showFullText && _npcDialogueTypeText) window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns);
+    if (showFullText && _npcDialogueTypeText) {
+      window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns);
+      window.CompendiumDiscovery?.dialogue?.(_npcDialogueTypeText); // Skipping the typewriter displays the whole line.
+    }
     _npcDialogueTypeText = '';
     _npcDialogueTypeIndex = 0;
     _npcDialogueTypeUnits = [];
@@ -981,6 +984,10 @@
     return source.replace(/[Ss]/g, '$&h') + ' ...hic!';
   }
 
+  function discoverNpcLore(text) {
+    window.CompendiumDiscovery?.dialogue?.(text);
+  }
+
   function _setNpcDialogueText(text, node = null) {
     stopNpcDialogueTypewriter(false);
     _npcDialogueColorRuns = window.DialogueRichText.parse(_wowDrunkifyNpcSpeech(text));
@@ -990,6 +997,7 @@
     const cfg = npcDialogueTypewriterConfig();
     if (!cfg.enabled) {
       window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns);
+      window.CompendiumDiscovery?.dialogue?.(resolvedText);
       window.portraitBreathingComposer?.scheduleYapSequence(
         dialogueSeatId(), resolvedText, npcDialoguePortraitConfig().yap || {}
       );
@@ -1006,7 +1014,7 @@
         if (sequenceId !== _npcDialogueSequenceId || !deps.getDialogueOpen()) return;
         _npcDialogueVisibleCharacters += unit.text.length;
         window.DialogueRichText.render(_npcDialogueTextEl, _npcDialogueColorRuns, _npcDialogueVisibleCharacters);
-        _npcDialogueTypeIndex++;
+        if (++_npcDialogueTypeIndex === _npcDialogueTypeUnits.length) discoverNpcLore(resolvedText);
       }, unit.revealAtMs));
       for (let index = 0; index < unit.vowels.length; index++) {
         const pulseAtMs = unit.revealAtMs + (unit.pulseOffsetsMs[index] || 0);

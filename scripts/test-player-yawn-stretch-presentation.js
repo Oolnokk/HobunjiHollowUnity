@@ -32,8 +32,13 @@ class Node {
     return null;
   }
   traverse(visit) { visit(this); for (const child of this.children) child.traverse?.(visit); }
-  rotateX(angle) { this.quaternion.x += angle; }
-  rotateZ(angle) { this.quaternion.z += angle; }
+  rotateX(angle) { this.rotateLocal(Math.sin(angle / 2), 0, 0, Math.cos(angle / 2)); }
+  rotateZ(angle) { this.rotateLocal(0, 0, Math.sin(angle / 2), Math.cos(angle / 2)); }
+  rotateLocal(x, y, z, w) {
+    const q = this.quaternion; // Unit quaternion multiplication, matching the real Three.js socket rotation.
+    q.copy(new Quaternion(q.w*x + q.x*w + q.y*z - q.z*y, q.w*y - q.x*z + q.y*w + q.z*x,
+      q.w*z + q.x*y - q.y*x + q.z*w, q.w*w - q.x*x - q.y*y - q.z*z));
+  }
   updateMatrixWorld() {}
 }
 class Mesh extends Node {
@@ -114,6 +119,7 @@ const window = {
   CharacterActionLocks: actionLocks,
   Shattercasks: { heldHandTarget: () => ({ holder: burden }) },
 };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docs/js/rig-transform-layers.js'), 'utf8'), { window });
 const source = fs.readFileSync(path.join(__dirname, '../docs/js/player-yawn-stretch-presentation.js'), 'utf8');
 vm.runInNewContext(source, { window }, { filename: 'player-yawn-stretch-presentation.js' });
 const presentation = window.PlayerYawnStretchPresentation;
@@ -141,6 +147,8 @@ for (const hand of [left, right]) {
   assert.ok(Math.hypot(hand.position.x - idleX, hand.position.y - shoulderY, hand.position.z) <= 0.3 * 0.94 + 1e-6,
     'both yawn hands remain inside their authored shoulder-to-wrist reach');
 }
+assert.equal(window.ActorRigCompositor.absoluteOwner(left, 'position'), 'player-yawn-stretch');
+assert.equal(window.ActorRigCompositor.absoluteOwner(right, 'quaternion'), 'player-yawn-stretch');
 const leftHigh = left.position.y;
 sentinel.onBeforeRender();
 assert.equal(left.position.y, leftHigh, 'second render pass must not accumulate hand offsets');
@@ -161,6 +169,7 @@ assert.equal(bag.visible, true);
 assert.equal(burden.visible, true);
 assert.equal(left.position.y, 0, 'left hand returns to native animation without a residual stretch');
 assert.equal(right.position.y, 0, 'right hand also restores its previous pose');
+assert.equal(window.ActorRigCompositor.getDebug().activeAbsoluteClaims, 0, 'yawn releases all transform claims');
 assert.equal(locks.length, 0, 'cancellation releases the action lock');
 assert.equal(rig.getDebug().poseOwner, null, 'completion releases hand pose ownership to the normal grip driver');
 assert.equal(presentation.debugSnapshot().hiddenHeldRoots, 0, 'visibility snapshots are cleared on finish');
@@ -227,4 +236,12 @@ for (const hand of [left, right]) {
 assert.ok(presentation.debugSnapshot().constrainedHandSamples > 0, 'mobile diagnostics report a wrist reach clamp');
 presentation.end(tiny);
 assert.equal(presentation.debugSnapshot().lastError, null);
+// A late forearm writer is part of the same overlay, not a new baseline.
+const late = { isPlayer: true, walker: { root: playerMesh, avatarGroup: avatar } };
+presentation.start(late); rig.applyOwnedPose(); presentation.update(late, 0.5); sentinel.onBeforeRender();
+left.rotateZ(0.3);
+assert.equal(window.ActorRigCompositor.stampPoseOverlay(left), true);
+presentation.end(late);
+assert.equal(left.quaternion.z, 0, 'late forearm correction is released with the stretch');
+assert.equal(window.ActorRigCompositor.getDebug().activeAbsoluteClaims, 0);
 console.log('Player yawn stretch, held visuals, final-render pose, Koma, and cleanup: OK');

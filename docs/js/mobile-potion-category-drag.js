@@ -7,6 +7,7 @@
   const ROOT_MODE = 'potion-contextual-root'; // Used to bypass the legacy Medicine/Utility branch rules in game.js.
   const BUFF_MODE = 'potion-contextual-buffs'; // Used by the shared arch while browsing buff bottles.
   const FLASK_MODE = 'potion-contextual-flasks'; // Used by the shared arch while browsing throwable flasks.
+  const FLASK_RECALL_DRAG_PX = 6; // Ignore small pointer jitter at a recalled flask gateway, matching the tool selector's movement tolerance.
   const TAP_BANDAGE_MAX_MS = 300; // Used to distinguish a deliberate quick tap from a held Potion Select browse.
 
   let installed = false; // Guards the proxy against duplicate installation from load-order retries.
@@ -14,6 +15,8 @@
   let selectionOriginSlot = null; // Combat slot that was out when the current Potion Select hold began.
   let selectHeldPotion = () => false; // Assigned during install; wheel entries call this shared exact-stack commit bridge.
   let lastRootOrder = []; // Exposed through diagnostics so mobile testing can verify clockwise ordering without DevTools.
+  let flaskRecallPointerOrigin = null; // Suppresses incidental motion only until deliberate post-gateway movement or a scroll.
+  let lastFlaskRecipeId = null; // Independent flask recall by recipe, surviving potency changes and later drinks.
   let lastSelection = null; // Exposed through diagnostics to report the most recent committed bottle and commit path.
   let lastRestore = null; // Exposed through diagnostics to verify temporary potion handoff and exact combat-slot restoration.
   let lastError = null; // Exposed through diagnostics when a displayed potion cannot be resolved/restored.
@@ -128,6 +131,7 @@
     }
 
     function closeSelector() {
+      flaskRecallPointerOrigin = null;
       stage = null;
       selectionOriginSlot = null;
       rootOpenedAt = 0;
@@ -155,9 +159,14 @@
     }
 
     function openCategory(kind) {
+      flaskRecallPointerOrigin = null; // Every category transition gets a fresh pointer gesture anchor.
       const raw = currentCategoryEntries(kind);
       const itemEntries = raw.map(entry => wheelEntry(entry, `potion-contextual potion-${kind}-item`)).filter(Boolean);
-      const cancel = { id:'cancel', icon:'✕', label:'Cancel', className:'potion-cancel', active:true, disabled:false, onSelect:closeSelector };
+      const remembered = kind === 'flasks' && lastFlaskRecipeId
+        ? raw.find(entry => entryPayload(entry)?.recipeId === lastFlaskRecipeId) : null; // Resolve the strongest currently owned stack.
+      const recalledEntry = remembered && itemEntries.find(entry => entry.id === remembered.itemKey); // Only a visible entry may override Cancel.
+      if (recalledEntry) recalledEntry.active = true;
+      const cancel = { id:'cancel', icon:'✕', label:'Cancel', className:'potion-cancel', active:!recalledEntry, disabled:false, onSelect:closeSelector };
       // Buffs extend farther counterclockwise from their left gateway; flasks
       // extend farther clockwise from their right gateway. Cancel occupies the
       // gateway edge so the same continued scroll direction enters the items.
@@ -165,7 +174,7 @@
       stage = kind;
       baseOpenEntries(kind === 'buffs' ? BUFF_MODE : FLASK_MODE, entries);
       markEntryIds();
-      return true;
+      return !!recalledEntry; // Tell pointer navigation not to overwrite a remembered highlight on the gateway event.
     }
 
     function contextualRootEntries() {
@@ -198,6 +207,7 @@
         closeSelector(); // A second potion gesture cannot start bandaging or replace the active drink.
         return false;
       }
+      flaskRecallPointerOrigin = null;
       stage = 'root';
       selectionOriginSlot = currentCombatSlot();
       rootOpenedAt = performance.now();
@@ -223,8 +233,11 @@
       if (id !== 'buffs' && id !== 'flasks') return false;
       const slot = activeSlot();
       if (slot?.classList.contains('blocked')) return false;
-      openCategory(id);
-      if (Number.isFinite(pointerX) && Number.isFinite(pointerY)) baseMovePointer(pointerX, pointerY);
+      const recalled = openCategory(id); // The gateway event is not a new choice inside the sub-arch.
+      if (Number.isFinite(pointerX) && Number.isFinite(pointerY)) {
+        if (recalled) flaskRecallPointerOrigin = {x:pointerX,y:pointerY};
+        else baseMovePointer(pointerX, pointerY);
+      }
       return true;
     }
 
@@ -237,6 +250,7 @@
       }
 
       const priorSlot = selectionOriginSlot || currentCombatSlot();
+      flaskRecallPointerOrigin = null;
       stage = null;
       baseClose();
 
@@ -275,6 +289,7 @@
         lastError = 'Quick flask unavailable: ' + targetLabel;
         return false;
       }
+      lastFlaskRecipeId = entryPayload(entry)?.recipeId || null; // Only successful native flask selection changes recall.
       lastSelection = { itemKey, label: targetLabel, priorSlot, commitPath: 'quick-flask', at: Date.now() };
       lastRestore = null;
       lastError = null;
@@ -285,6 +300,7 @@
       openPotions() { return openRoot(); },
       scrollEntries(dir) {
         if (!stage) return baseScrollEntries(dir);
+        if (Number(dir)) flaskRecallPointerOrigin = null; // A real wheel/key/controller step must take precedence over pointer recall.
         if (stage === 'root' && Number(dir)) rootNavigated = true;
         const moved = baseScrollEntries(dir);
         markEntryIds();
@@ -293,6 +309,10 @@
         return moved;
       },
       movePointer(x, y) {
+        if (stage === 'flasks' && flaskRecallPointerOrigin) {
+          if (Math.hypot(x - flaskRecallPointerOrigin.x, y - flaskRecallPointerOrigin.y) <= FLASK_RECALL_DRAG_PX) return true;
+          flaskRecallPointerOrigin = null; // Deliberate motion resumes normal absolute-angle browsing.
+        }
         const rootGesture = stage === 'root';
         const result = baseMovePointer(x, y);
         markEntryIds();
@@ -352,6 +372,7 @@
       buffs:currentCategoryEntries('buffs').map(entry => ({ itemKey:entry.itemKey, label:inventoryLabel(entry), count:entry.count })),
       flasks:currentCategoryEntries('flasks').map(entry => ({ itemKey:entry.itemKey, label:inventoryLabel(entry), count:entry.count })),
       flaskCandidates:(A.potionCategoryState()?.flasks?.items || []).length, // Lets mobile diagnostics verify that hidden weaker potencies were not deleted.
+      lastFlaskRecipeId,
       lastSelection:lastSelection && { ...lastSelection },
       lastRestore:lastRestore && { ...lastRestore },
       tapBandageMaxMs:TAP_BANDAGE_MAX_MS,

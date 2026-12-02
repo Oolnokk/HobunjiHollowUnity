@@ -917,6 +917,16 @@
         incompleteLayers.push('eyes');
       }
     }
+    if (typeof spec.finishComposite === 'function') {
+      // Species-owned last pass over the finished card (e.g. Skeeri marker eyes
+      // recolored to their dye with a baked glow). Its inputs must be covered
+      // by spec.signatureExtra so differently finished cards never share a cache entry.
+      try { spec.finishComposite(c, genotype, frame); }
+      catch (e) {
+        window.__farmLog?.(`[genotype-render] composeFrame(${kind},${frame}): finishComposite failed — retryable: ${e.message}`, 'warn');
+        incompleteLayers.push('finish');
+      }
+    }
     if (incompleteLayers.length) {
       throw new Error(`Incomplete ${kind}/${frame} genotype artwork (${[...new Set(incompleteLayers)].join(', ')}); retry rather than cache missing colors, patterns or eyes`);
     }
@@ -980,6 +990,8 @@
     }
     const paintSig = colorPoolPaintSignature(genotype);
     if (paintSig) parts.push(`paint:${paintSig}`);
+    const extra = typeof spec.signatureExtra === 'function' ? spec.signatureExtra(genotype) : ''; // Inputs read by spec.finishComposite.
+    if (extra) parts.push(`finish:${extra}`);
     return parts.join('|');
   }
 

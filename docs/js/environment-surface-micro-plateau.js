@@ -31,6 +31,7 @@
   // by this same amount — a real person, and every animal, standing in deep
   // snow, rather than a thin coat of white paint on flat pavement.
   const SURFACE_DEPTH = 0.22;
+  const SLUSH_DEPTH = SURFACE_DEPTH / 3; // Preserve the shallower Coldmuck cap.
   const SNOW_STEPS = 10; // Quantizes snow accumulation so height updates happen infrequently.
   const IDLE_POLL_INTERVAL_MS = 250; // Checks dormant surfaces at most four times per second.
   const EDGE_WIDTH = 0.22; // Horizontal run of a micro-plateau side; with 0.22 depth this is a clear ~45° incline.
@@ -42,7 +43,7 @@
 
   const MODE_PRESETS = Object.freeze({
     snow: Object.freeze({ color: 0xffffff, opacity: 1, transparent: false, textured: true, depthWrite: true }),
-    slush: Object.freeze({ color: 0x000000, opacity: 0.70, transparent: true, textured: false, depthWrite: false }),
+    slush: Object.freeze({ color: 0x817c70, opacity: 0.50, transparent: true, textured: true, depthWrite: false }),
   });
 
   let activeScene = null;
@@ -55,11 +56,16 @@
   let lastInactiveCheckAt = -Infinity; // Last dormant surface poll, allowing cheap in-between frames.
   let skippedInactiveTicks = 0; // Mobile diagnostics count scheduler frames that skip inactive work.
   let skippedDormantProjections = 0; // Counts render hooks avoiding unnecessary season and calendar checks with no surface.
+  let slushUvMapRuns = 0; // Mobile profiling: connected UV solver executions for Coldmuck.
   let snowUvMapRuns = 0; // Mobile profiling: costly whole-zone harmonic UV solver executions.
   let snowDepthUpdates = 0; // Counts depth changes applied to the existing snow buffers.
   let lastSnowDepthUpdateMs = 0; // Mobile diagnostic for the last depth update.
   let textureState = 'not-requested';
   let snowTexture = null;
+  let slushTexture = null; // Shared baked RGBA material map for all Coldmuck chunks.
+  let slushTextureState = 'not-requested'; // Pixel Probe: lazy bake success/failure.
+  let surfaceSourceImage = null; // Retained only until the slush variant is baked.
+  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Wet mud through ice-rich snow; applied in the texture, not the shader.
   const materials = {}; // mode -> THREE.Material, built lazily and reused.
   const snowMaterialConsumers = new Set(); // Background-only snow material clones waiting for the shared snow texture to finish loading.
   let builtTiles = 0;
@@ -139,14 +145,14 @@
   }
 
   function depthForMode(mode, area = currentArea()) {
-    if (mode !== 'snow') return mode === 'slush' ? SURFACE_DEPTH : 0;
+    if (mode !== 'snow') return mode === 'slush' ? SLUSH_DEPTH : 0;
     const snow = window.TothalBlizzard?.snowCoverageFor?.(area) || 0; // Shared clock-driven accumulation and morning melt.
     const step = Math.round(snow * SNOW_STEPS) / SNOW_STEPS; // Reuse the same low-frequency whole-zone mesh builder.
     return isWesternSlope(area) ? SURFACE_DEPTH * (1 + 0.5 * step) : SURFACE_DEPTH * Math.max(0.1, step);
   }
 
   function tileCovered(tile) {
-    if (!tile) return false; // Unpurchased portions of the expanded farm grid are sparse.
+    if (!tile || tile.localeElevation?.excludeSnowSlush) return false; // Sacred/excluded footprints stay bare, including camera and projection sampling.
     const type = String(tile.type || 'grass').toLowerCase();
     return LAND_TYPES.has(type) && !WATER_TYPES.has(type);
   }
@@ -182,11 +188,77 @@
     } catch (_) { return null; }
   }
 
+  // Derive dirty, granular snow from the same canvas source as Western snow.
+  // All color and coverage variation is baked once, with no runtime noise shader.
+  function bakeSlushCanvas(image) {
+    const width = image?.naturalWidth || image?.width;
+    const height = image?.naturalHeight || image?.height;
+    if (!width || !height) return null;
+    const canvas = document.createElement('canvas'); // One reusable texture for the whole season.
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(image, 0, 0, width, height);
+    const pixels = context.getImageData(0, 0, width, height);
+    const data = pixels.data; // RGBA source, then baked slush colors and alpha.
+    const luminance = i => (data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722);
+    let low = 255, high = 0; // Normalize the existing cloth grain, even for low-contrast art.
+    for (let i = 0; i < data.length; i += 4) {
+      if (!data[i + 3]) continue;
+      const value = luminance(i);
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+    const range = Math.max(12, high - low); // Avoid amplifying tiny source variations into harsh noise.
+    const center = (low + high) * 0.5;
+    for (let i = 0; i < data.length; i += 4) {
+      const coverage = data[i + 3] / 255; // Transparent source areas become watery rather than holes.
+      const grain = Math.max(0, Math.min(1, 0.5 + (luminance(i) - center) / range));
+      const ice = coverage * grain; // Dark wet patches reveal the Deadgrass below; light ones retain ice.
+      data[i] = Math.round(88 + 120 * ice);
+      data[i + 1] = Math.round(82 + 124 * ice);
+      data[i + 2] = Math.round(72 + 133 * ice);
+      data[i + 3] = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
+    }
+    context.putImageData(pixels, 0, 0);
+    return canvas;
+  }
+
+  function applySlushTexture(target) {
+    if (!target || !slushTexture) return;
+    target.map = slushTexture;
+    target.color.setHex(0xffffff); // Baked RGB is already tinted; don't multiply the fallback color.
+    target.opacity = 1; // Texture alpha alone controls 20–85% physical blending.
+    target.needsUpdate = true;
+  }
+
+  function ensureSlushTexture() {
+    if (slushTextureState === 'not-requested') slushTextureState = 'waiting';
+    if (slushTextureState !== 'waiting' || !surfaceSourceImage) return;
+    try {
+      const canvas = bakeSlushCanvas(surfaceSourceImage);
+      if (!canvas) throw new Error('missing source image dimensions');
+      slushTexture = new window.THREE.CanvasTexture(canvas);
+      slushTexture.wrapS = slushTexture.wrapT = window.THREE.RepeatWrapping;
+      slushTexture.minFilter = slushTexture.magFilter = window.THREE.LinearFilter;
+      slushTexture.generateMipmaps = false;
+      slushTexture.needsUpdate = true;
+      slushTextureState = 'baked-rgba';
+      applySlushTexture(materials.slush);
+    } catch (error) {
+      slushTextureState = `bake-failed:${String(error?.message || error)}`; // Keep the 50% muddy fallback.
+    } finally {
+      surfaceSourceImage = null;
+    }
+  }
+
   function ensureTexture() {
     const THREE = window.THREE;
     if (!THREE || textureState !== 'not-requested') return;
     textureState = 'loading';
     new THREE.TextureLoader().load(SNOW_TEXTURE_URL, texture => {
+      surfaceSourceImage = texture.image || null; // Preserve untinted art for the lazy slush bake.
+      if (slushTextureState === 'waiting') ensureSlushTexture();
       let finalTexture = texture;
       try {
         if (typeof window.getShadeFillCanvas === 'function' && texture.image) {
@@ -217,6 +289,7 @@
       snowMaterialConsumers.clear();
     }, undefined, error => {
       textureState = `load-failed:${String(error?.message || 'unknown')}`;
+      if (slushTextureState === 'waiting') slushTextureState = textureState;
     });
   }
 
@@ -225,10 +298,14 @@
     if (materials[mode] || !THREE) return materials[mode];
     const preset = MODE_PRESETS[mode];
     if (!preset) return null;
+    if (mode === 'slush') {
+      ensureSlushTexture();
+      if (textureState.startsWith('load-failed:')) slushTextureState = textureState;
+    }
     if (preset.textured) ensureTexture();
     materials[mode] = new THREE.MeshBasicMaterial({
       color: preset.color,
-      map: preset.textured ? snowTexture : null,
+      map: mode === 'snow' ? snowTexture : null, // Slush binds its own baked RGBA variant below.
       side: THREE.DoubleSide,
       transparent: preset.transparent,
       opacity: preset.opacity,
@@ -236,6 +313,7 @@
       depthWrite: preset.depthWrite,
       fog: true,
     });
+    if (mode === 'slush') applySlushTexture(materials[mode]);
     materials[mode].userData.environmentSurfaceMicroPlateauMaterial = mode;
     return materials[mode];
   }
@@ -331,17 +409,20 @@
     return Math.abs(ours[0] - theirs[0]) <= EDGE_HEIGHT_EPS && Math.abs(ours[1] - theirs[1]) <= EDGE_HEIGHT_EPS;
   }
 
-  function addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed, depthScale, lifted, cameraMasks, tileIndex) {
+  function addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed, depthScale, lifted, cameraMasks, tileIndex, localeElevation) {
     const inset = Math.min(0.49, Math.max(0.001, EDGE_WIDTH));
+    const follows = localeElevation?.weatherFollowsTerrain && localeElevation.height > 0;
     const axis = [0, inset, 1 - inset, 1];
+    if (follows) axis.splice(2, 0, 0.5); // Only contour tiles pay for extra summit samples.
     const baseAt = (u, v) => {
       const [y00, y10, y01, y11] = baseCorners;
       const north = y00 * (1 - u) + y10 * u;
       const south = y01 * (1 - u) + y11 * u;
-      return north * (1 - v) + south * v;
+      const lift = follows ? (window.TerrainPreview?.sampleLocaleElevationTile(localeElevation, col+u, row+v) || 0) : 0;
+      return north * (1 - v) + south * v + lift;
     };
-    const heights = new Float32Array(16); // Camera samples always retain the original 4x4 resolution.
-    const flatInterior = !exposed.N && !exposed.E && !exposed.S && !exposed.W
+    const heights = new Float32Array(axis.length * axis.length); // Camera samples mirror the actual contour resolution.
+    const flatInterior = !follows && !exposed.N && !exposed.E && !exposed.S && !exposed.W
       && Math.abs(baseCorners[0] + baseCorners[3] - baseCorners[1] - baseCorners[2]) < 0.00001; // A planar tile with no exposed incline.
     const base = pos.length / 3;
     if (flatInterior) {
@@ -370,14 +451,14 @@
       const v = axis[j];
       for (let i = 0; i < axis.length; i++) {
         const u = axis[i];
-        const rooted = (j === 0 && exposed.N) || (i === 3 && exposed.E)
-          || (j === 3 && exposed.S) || (i === 0 && exposed.W);
+        const rooted = (j === 0 && exposed.N) || (i === axis.length - 1 && exposed.E)
+          || (j === axis.length - 1 && exposed.S) || (i === 0 && exposed.W);
         const y = baseAt(u, v) + (rooted ? 0 : depth); // Mesh and camera use the same vertex elevation.
         pos.push(col + u, y, row + v);
-        heights[j * 4 + i] = y;
+        heights[j * axis.length + i] = y;
         if (lifted) {
           lifted.push(rooted ? 0 : 1);
-          if (!rooted) mask |= 1 << (j * 4 + i);
+          if (!rooted) mask |= 1 << (j * axis.length + i);
         }
       }
     }
@@ -391,14 +472,11 @@
       idx.push(v00, v01, v11, v00, v11, v10);
     }
     detailedTiles++;
-    triangleCount += 18;
+    triangleCount += 2 * (width - 1) * (width - 1);
     return heights;
   }
 
-  // Naive per-vertex planar UV — the only UV slush needs (its material has
-  // no texture map), and the fallback for snow if the stretch mapper below
-  // hasn't loaded yet, so the mesh still renders sanely rather than
-  // untextured.
+  // Planar UV fallback for both materials if the connected mapper is unavailable.
   function planarFallbackUv(geometry) {
     const THREE = window.THREE;
     const position = geometry.getAttribute('position');
@@ -421,15 +499,14 @@
   // surface-stretch-uv-furniture.js) instead of tiling one texture square
   // per tile — the whole cap-and-lip island stretches across one texture
   // domain, with the interior relaxed and the outer boundary mapped along
-  // the texture's perimeter, exactly like the farm's cliff texturing. Only
-  // snow needs this — slush's material has no texture map to warp.
-  function stretchMapSnowUv(geometry, label) {
+  // the texture's perimeter, exactly like the farm's cliff texturing.
+  function stretchMapSurfaceUv(geometry, label) {
     const mapper = window.HobunjiSurfaceStretchUV;
     if (typeof mapper?.mapGeometry === 'function') {
       try {
         const mapped = mapper.mapGeometry(geometry, {
-          label: `environment-snow-micro-plateau:${label}`,
-          angleToleranceDeg: 89, // Snow only: keep the flat cap and ~45° rooted micro-inclines in one connected stretch-to-fit UV mass.
+          label: `environment-${label}-micro-plateau:zone`,
+          angleToleranceDeg: 89, // Keep the flat cap and rooted micro-inclines in one connected stretch-to-fit UV mass.
         });
         if (mapped?.getAttribute?.('uv')) return mapped;
       } catch (_) {}
@@ -458,7 +535,7 @@
         }
         const tileIndex = row * state.width + col - state.minCol; // Shared by camera heights and their depth mask.
         state.cameraHeights[tileIndex] = addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed,
-          state.depthScale, lifted, state.cameraMasks, tileIndex);
+          state.depthScale, lifted, state.cameraMasks, tileIndex, state.grid[row][col].localeElevation);
         builtTiles++;
       }
     }
@@ -503,7 +580,7 @@
       if (geometry.boundingSphere) geometry.boundingSphere.radius += Math.max(state.depth, maxDepth - state.depth);
       state.depthBuffers.push({
         position,
-        offsets: new Uint16Array(raisedPositions), // A 16×16 chunk has at most 41,472 position components.
+        offsets: positions.length > 65536 ? new Uint32Array(raisedPositions) : new Uint16Array(raisedPositions), // Detailed contour tiles can exceed the 16-bit offset limit.
         heights: new Float32Array(raisedHeights),
       });
     }
@@ -511,7 +588,8 @@
     mesh.name = `environment_surface_micro_plateau_${mode}_${chunk.col}_${chunk.row}`;
     mesh.userData.environmentSurfaceRuntime = true;
     mesh.userData.environmentSurfaceMicroPlateau = true;
-    mesh.renderOrder = mode === 'snow' ? 2.2 : 22.1;
+    // Keep base-pass slush behind portraits; shared wet replay handles foreground fragments.
+    mesh.renderOrder = mode === 'snow' ? 2.2 : 0;
     mesh.receiveShadow = false;
     root.add(mesh);
     return mesh;
@@ -522,9 +600,8 @@
   // without a performance problem, because this only happens once, on
   // zone entry (or a season flip), not every frame. Height comes straight
   // from grid data (fast); the whole zone's cap+lip geometry is mapped in
-  // one connected pass so snow's texture reads as one continuous surface
-  // instead of tiling once per render chunk (slush has no texture, so it
-  // skips straight to the cheap planar UV).
+  // one connected pass so either texture reads as one continuous surface
+  // instead of tiling once per render chunk.
   function buildZoneSurface(scene, grid, minCol, cols, rows, mode, farmBounds) {
     const started = now();
     const depth = depthForMode(mode); // Shared accumulation-step height for every tile in this zone build.
@@ -533,7 +610,7 @@
       grid, minCol, cols, width, rows, farmBounds, depth, depthScale: depth / SURFACE_DEPTH,
       surfaceCache: new Array(width * rows),
       cameraHeights: new Array(width * rows),
-      cameraMasks: mode === 'snow' ? new Uint16Array(width * rows) : null,
+      cameraMasks: mode === 'snow' ? new Uint32Array(width * rows) : null,
       depthBuffers: [],
     }; // Retains the snow buffers and original camera samples across depth changes.
     root = new window.THREE.Group();
@@ -568,7 +645,8 @@
       combined.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       combined.setIndex(new THREE.BufferAttribute(idx.length > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
       if (mode === 'snow') snowUvMapRuns++;
-      combined = mode === 'snow' ? stretchMapSnowUv(combined, 'zone') : planarFallbackUv(combined);
+      else slushUvMapRuns++;
+      combined = stretchMapSurfaceUv(combined, mode);
       if (combined.index) combined = combined.toNonIndexed();
       const combinedPosition = combined.getAttribute('position');
       const combinedUv = combined.getAttribute('uv');
@@ -692,7 +770,11 @@
     const mode = resolveMode(); // Still resolve immediately before the first surface tick or after an area change.
     if (mode === 'none') return 0;
     const tile = currentGrid()?.[Math.floor(z)]?.[Math.floor(x)]; // Coverage under the overlay's world-space anchor.
-    return tile && tileCovered(tile) ? (activeDepth || depthForMode(mode)) : 0; // Correct even before the initial mesh tick.
+    if (!tileCovered(tile)) return 0;
+    const depth = activeMode === mode && activeDepth ? activeDepth : depthForMode(mode);
+    const locale = tile.localeElevation; // A level cap can be partly or entirely below the hill.
+    if (!locale || locale.weatherFollowsTerrain) return depth;
+    return Math.max(0, depth - (window.TerrainPreview?.sampleLocaleElevationTile(locale, x, z) || 0));
   }
 
   function hasCameraSurface() {
@@ -712,25 +794,29 @@
     if (!heights) return null;
     const u = x - col, v = z - row; // Local coordinates in the tile's four-by-four vertex grid.
     const inset = Math.min(0.49, Math.max(0.001, EDGE_WIDTH)); // Matches the geometry builder's axis spacing.
-    const i = u < inset ? 0 : u < 1 - inset ? 1 : 2; // Column of the rendered quad containing this sample.
-    const j = v < inset ? 0 : v < 1 - inset ? 1 : 2; // Row of the rendered quad containing this sample.
-    const cellX = i === 0 ? 0 : i === 1 ? inset : 1 - inset; // Quad's left edge.
-    const cellZ = j === 0 ? 0 : j === 1 ? inset : 1 - inset; // Quad's north edge.
-    const a = (u - cellX) / (i === 1 ? 1 - 2 * inset : inset); // Fraction across the rendered quad.
-    const b = (v - cellZ) / (j === 1 ? 1 - 2 * inset : inset); // Fraction down the rendered quad.
-    const base = j * 4 + i; // Top-left vertex of the quad, split along its top-left/bottom-right diagonal.
-    const lower = b >= a; // Selects the triangle containing the camera sample.
-    const side = base + (lower ? 4 : 1); // Third corner of the selected triangle.
+    const width = heights.length === 25 ? 5 : 4;
+    const i = u < inset ? 0 : width === 5 && u < 0.5 ? 1 : u < 1-inset ? width-3 : width-2;
+    const j = v < inset ? 0 : width === 5 && v < 0.5 ? 1 : v < 1-inset ? width-3 : width-2;
+    // Ordinary camera samples retain the old allocation-free arithmetic.
+    const cellX = i === 0 ? 0 : i === 1 ? inset : width === 5 && i === 2 ? 0.5 : 1-inset;
+    const cellZ = j === 0 ? 0 : j === 1 ? inset : width === 5 && j === 2 ? 0.5 : 1-inset;
+    const innerSpan = width === 5 ? 0.5-inset : 1-2*inset;
+    const a = (u-cellX) / (i === 0 || i === width-2 ? inset : innerSpan);
+    const b = (v-cellZ) / (j === 0 || j === width-2 ? inset : innerSpan);
+    const base = j * width + i;
+    const lower = b >= a;
+    const side = base + (lower ? width : 1);
+    const far = base + width + 1;
     const weightBase = 1 - Math.max(a, b);
     const weightFar = Math.min(a, b);
     const weightSide = Math.abs(a - b);
-    const height = heights[base] * weightBase + heights[base + 5] * weightFar + heights[side] * weightSide;
+    const height = heights[base] * weightBase + heights[far] * weightFar + heights[side] * weightSide;
     const delta = activeDepth - state.depth;
     if (delta === 0) return height;
     const mask = state.cameraMasks[tileIndex]; // Grounded lip vertices do not rise with the snow cap.
-    if (mask === 0xffff) return height + delta;
+    if (mask === (width === 5 ? 0x1ffffff : 0xffff)) return height + delta;
     const extraHeight = delta * (((mask >> base) & 1) * weightBase
-      + ((mask >> (base + 5)) & 1) * weightFar + ((mask >> side) & 1) * weightSide);
+      + ((mask >> far) & 1) * weightFar + ((mask >> side) & 1) * weightSide);
     return height + extraHeight;
   }
 
@@ -742,7 +828,7 @@
     object.traverse(node => {
       if ((!node.isMesh && !node.isLine && !node.isPoints) || node.userData.environmentGroundProjection) return;
       node.userData.environmentGroundProjection = true;
-      node.renderOrder = Math.max(Number(node.renderOrder) || 0, 23); // Draw after the transparent slush cap (22.1).
+      node.renderOrder = Math.max(Number(node.renderOrder) || 0, 23); // Keep indicators above the transparent surface and actor art.
       const before = node.onBeforeRender; // Preserves the drawable's existing render callback.
       const after = node.onAfterRender; // Preserves cleanup after restoring the gameplay matrix.
       let lift = 0; // Temporary world-space translation, removed after each draw.
@@ -765,17 +851,21 @@
     const mode = resolveMode();
     return {
       installed: true,
-      version: 7,
+      version: 8,
       active: Boolean(root),
       area: currentArea() || null,
       mode,
-      thickness: activeDepth || depthForMode(mode),
-      groundProjectionLift: activeDepth || depthForMode(mode),
+      thickness: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
+      groundProjectionLift: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
       shiftSnowFraction: window.TothalBlizzard?.snowCoverageFor?.(currentArea()) || 0,
       cameraCollision: hasCameraSurface(),
-      latestChange: 'Coldmuck slush opacity increased to 70%; snow and camera collision unchanged.',
+      latestChange: 'Locale contours and snow exclusion; Coldmuck slush uses dirty snow RGBA (20–85% coverage), shared connected UVs, one-third height and physical-depth replay.',
       edgeWidth: EDGE_WIDTH,
-      opacity: MODE_PRESETS[mode]?.opacity ?? null,
+      opacity: MODE_PRESETS[mode]?.opacity ?? null, // Nominal fallback/readout; actual textured coverage is below.
+      materialOpacity: materials[mode]?.opacity ?? null,
+      slushOpacityRange: mode === 'slush' ? (slushTexture ? SLUSH_ALPHA_RANGE : [0.50, 0.50]) : null,
+      slushTextureState,
+      slushUvMapRuns,
       builtTiles,
       compactTiles,
       detailedTiles,

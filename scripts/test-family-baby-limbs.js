@@ -13,9 +13,11 @@ try { THREE = require('three'); } catch (_) {
   // Minimal Object3D/Mesh/Group stand-ins: enough for parenting, transforms and layers.
   class Layers { constructor() { this.mask = 1; } enable(bit) { this.mask |= 1 << bit; } }
   class Vec { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
-    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    clone() { return new Vec(this.x, this.y, this.z); }
+    copy(v) { return this.set(v.x, v.y, v.z); } }
   class Obj { constructor() { this.children = []; this.parent = null; this.name = ''; this.userData = {};
-      this.position = new Vec(); this.rotation = new Vec(); this.scale = new Vec(1, 1, 1); this.layers = new Layers();
+      this.position = new Vec(); this.rotation = new Vec(); this.quaternion = new Vec(); this.scale = new Vec(1, 1, 1); this.layers = new Layers();
       this.visible = true; this.id = Obj.n = (Obj.n || 0) + 1; this.worldScale = 1; this.det = 1;
       this.matrixWorld = { determinant: () => this.det }; }
     add(c) { c.parent?.remove(c); c.parent = this; this.children.push(c); return this; }
@@ -49,6 +51,7 @@ const material = name => ({ name, clone() { const m = material(name + '_clone');
 const geometry = { attributes: { position: { count: 99 } }, dispose() { disposed.push('geometry'); } };
 const hooks = [];
 const window = { THREE, RenderHooks: { ORDER: { FAMILY_BABY_LIMBS: 950 }, register: spec => hooks.push(spec) } };
+vm.runInNewContext(fs.readFileSync('docs/js/rig-transform-layers.js', 'utf8'), { window });
 vm.runInNewContext(fs.readFileSync('docs/js/family-baby-limbs.js', 'utf8'), { window, THREE, performance: { now: () => 1234 }, Math, Object, Array, Number, String });
 const api = window.FamilyBabyLimbs;
 assert(api, 'FamilyBabyLimbs is exposed');
@@ -161,13 +164,19 @@ assert.equal(api.debugSnapshot().refreshed, 4, 'unchanged multi-material model i
 // Hook: poses visible carried babies, restores rest pose after the frame.
 proxy.parent = new THREE.Group();
 const posed = hooks[0].before({});
-assert.equal(posed.length, 1, 'visible carried baby is posed');
+assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 4, 'all four carried pivots are compositor-owned');
+assert(posed.length > 0, 'visible carried baby is posed');
 const moved = proxy.getObjectByName('family_baby_kicking_limbs').children.some(p => p.rotation.x !== 0 || p.rotation.z !== 0);
 assert(moved, 'limbs wave/kick during the frame');
+const nestedPose = hooks[0].before({});
+assert.equal(nestedPose?.length || 0, 0, 'nested draw cannot reacquire the outer draw pivots');
+hooks[0].after({}, nestedPose);
+assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 4, 'nested draw leaves outer transaction intact');
 hooks[0].after({}, posed);
+assert.equal(window.ActorRigCompositor.getDebug().activeRenderPoses, 0, 'all carried-pivot claims release');
 assert(proxy.getObjectByName('family_baby_kicking_limbs').children.every(p => p.rotation.x === 0 && p.rotation.y === 0 && p.rotation.z === 0), 'rest pose restored after the frame');
 proxy.visible = false;
-assert.equal(hooks[0].before({}).length, 0, 'a hidden proxy (baby in its basket) is not animated');
+assert.equal(hooks[0].before({})?.length || 0, 0, 'a hidden proxy (baby in its basket) is not animated');
 
 // Detach: only cloned materials are disposed; walker geometry survives.
 disposed.length = 0;

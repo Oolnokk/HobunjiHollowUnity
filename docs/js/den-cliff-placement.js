@@ -24,6 +24,8 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  const placementRules = typeof module === 'object' && module.exports
+    ? require('./wilderness-placement-rules.js') : globalThis.WildernessPlacementRules; // Shared cliff footprint and approach rules.
   const TEMPLATE_CATEGORY = 'den_entrance';
   const CARDINAL = Object.freeze([
     { dx: 0, dy: -1, facing: 'north' },
@@ -104,7 +106,7 @@
   }
 
   function isBoundary(tile) {
-    return !!(tile?.borderEscarpment || tile?.distantBoundaryLandscape);
+    return placementRules.denBoundary(tile);
   }
 
   // Cliff face at (x, y): the low-side cell of a tier drop facing away from
@@ -137,7 +139,7 @@
       case 'plateauCliff': return cliffFacing(tileAt, x, y, rule.facing || 'any');
       // Walkable open ground the den never covers: the approach in front of
       // the mouth must stay usable, so cliff skirts, ramps and objects fail.
-      case 'free': return !tile.water && !tile.ramp && !tile.occupiedBy && !(tile.cliffSkirt && !tile.waterfall) && !isBoundary(tile) && !tile.plateauRing;
+      case 'free': return placementRules.denCliffApproachAllowed(tile);
       default: return false;
     }
   }
@@ -173,7 +175,7 @@
     for (let dy = 0; dy < compiled.h; dy++) {
       for (let dx = 0; dx < compiled.w; dx++) {
         const tile = tileAt(x + dx, y + dy);
-        if (!tile || tile.water || tile.ramp || tile.occupiedBy || tile.designReserve || isBoundary(tile)) return fail(`footprint ${dx},${dy} blocked`);
+        if (!placementRules.denCliffFootprintAllowed(tile)) return fail(`footprint ${dx},${dy} blocked`);
         if (!compiled.embeddedKeys.has(`${dx},${dy}`) && Math.abs(tier(tile) - floorTier) > 0.05) return fail(`footprint ${dx},${dy} off the floor tier`);
       }
     }
@@ -181,7 +183,7 @@
     // front row: plain floor only (cliff skirts and ramps export as rock/slope).
     for (const step of entryPath(compiled)) {
       const tile = tileAt(x + step.dx, y + step.dy);
-      if (!tile || tile.water || tile.ramp || tile.occupiedBy || isBoundary(tile) || (tile.cliffSkirt && !tile.waterfall) || tile.plateauRing || compiled.embeddedKeys.has(`${step.dx},${step.dy}`)) return fail(`entry swathe ${step.dx},${step.dy} not walkable`);
+      if (!placementRules.denCliffApproachAllowed(tile) || compiled.embeddedKeys.has(`${step.dx},${step.dy}`)) return fail(`entry swathe ${step.dx},${step.dy} not walkable`);
     }
     for (const cell of compiled.embedded) {
       if (!probeMatches(tileAt, x + cell.dx, y + cell.dy, cell, floorTier)) return fail(`embedded ${cell.dx},${cell.dy} not ${cell.terrain}`);

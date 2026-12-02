@@ -1,6 +1,6 @@
 'use strict';
-// A character portrait card is wider than the actor: standing BESIDE water must not tint it; standing ON a wet tile must.
-// Executes the production predicate extracted from held-object-render-order.js and checks it is wired into submergedPortraits.
+// Standing-tile mode remains a diagnostic override; bounds mode uses physical overlap.
+// Execute both the live source selector and the production tint candidate filter.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -19,15 +19,16 @@ assert.strictEqual(actorStandsInWater(flood, { col: 3, row: 3 }), true, 'map-wid
 assert.strictEqual(actorStandsInWater(flood, { col: 12, row: 3 }), false, 'outside the flood rectangle');
 assert.strictEqual(actorStandsInWater({ userData: {} }, { col: 1, row: 1 }), true, 'footprint-less scenery water keeps the bounds test only');
 
-const submergedStart = source.indexOf('  function submergedPortraits(');
+const submergedStart = source.indexOf('  function waterPortraitSources(');
 const submergedEnd = source.indexOf('  function splitXrayGroupsForTint(', submergedStart);
 assert.ok(submergedStart >= 0 && submergedEnd > submergedStart);
-let rule = 'wet-tile'; // Exercise the production tint filter, not a fixed-length source substring.
+let rule = 'wet-tile'; // Exercise the legacy override and new default.
+let pair = []; // Live paired cards supplied by the same bounded enumeration as the production mist helper.
 const submergedPortraits = new Function('xrayRule', 'createLocalReplayFilter', 'filterOffscreenReplayMeshes',
-  'tintCoverNearActor', 'actorStandsInWater', 'meshOverlapsWaterVolume',
-  source.slice(submergedStart, submergedEnd) + '\nreturn submergedPortraits;')(
+  'tintCoverNearActor', 'actorStandsInWater', 'meshOverlapsWaterVolume', 'pairedShoulderDepthSources', 'getPresentedPet',
+  'const previouslyPresentedPet = getPresentedPet();\n' + source.slice(submergedStart, submergedEnd) + '\nreturn submergedPortraits;')(
   () => rule, scene => portrait => scene.local.has(portrait), (_camera, meshes) => meshes,
-  () => true, actorStandsInWater, () => true);
+  cover => cover.near !== false, actorStandsInWater, mesh => mesh.overlaps !== false, () => pair, () => ({ avatarRef: {} }));
 const portraitAt = (x,z) => ({matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,x,0,z,1]}});
 const bank = portraitAt(9.5,6.5), wet = portraitAt(9.5,5.5), distantWet = portraitAt(10.5,5.5);
 const scene = {local:new Set([bank,wet])};
@@ -35,6 +36,31 @@ assert.deepStrictEqual(submergedPortraits({},[pond],[bank,wet,distantWet],scene)
   'dry bank and distant wet portrait both stay out of special tint replay');
 assert.deepStrictEqual(submergedPortraits({},[pond],[bank,wet,distantWet]).portraits,[wet,distantWet],
   'legacy no-scene path retains all wet portraits');
+rule = 'bounds';
+assert.deepStrictEqual(submergedPortraits({},[pond],[bank,wet,distantWet],scene).portraits,[bank,wet],
+  'default accepts overlapping bank art, but not distant humanoids');
+const roamingFront=portraitAt(10.5,5.5), roamingBack=portraitAt(10.5,5.5); // Outside the one-tile player ring.
+roamingFront.userData={hobunjiPlaneFace:'front'};roamingBack.userData={hobunjiPlaneFace:'back'};
+assert.deepStrictEqual(submergedPortraits({},[pond],[roamingFront,roamingBack],scene).portraits,[roamingFront,roamingBack],
+  'both ordinary animal faces retain physical water tint outside the player gear ring');
+roamingBack.overlaps=false;
+assert.deepStrictEqual(submergedPortraits({},[pond],[roamingFront,roamingBack],scene).portraits,[roamingFront],
+  'a rigid dry animal face stays clear even outside the ring');
+bank.overlaps = false;
+assert.deepStrictEqual(submergedPortraits({},[pond],[bank,wet],scene).portraits,[wet],
+  'rigid dry art does not enter the stamp');
+bank.isSkinnedMesh = true;
+assert.deepStrictEqual(submergedPortraits({},[pond],[bank,wet],scene).portraits,[bank,wet],
+  'rest-pose bounds must not reject animated art');
+bank.isSkinnedMesh = false;
+const split = portraitAt(9.5,5.5), dryPet = portraitAt(9.5,6.5);
+dryPet.overlaps = false;
+pair = [split,dryPet];
+assert.deepStrictEqual(submergedPortraits({},[pond],[bank],scene).portraits,[split,dryPet],
+  'attached split participates outside the local ring; its dry paired card protects depth');
+split.overlaps = false;
+assert.deepStrictEqual(submergedPortraits({},[pond],[bank],scene).portraits,[],
+  'an entirely dry pair does not trigger a water pass');
 rule = 'off';
 assert.deepStrictEqual(submergedPortraits({},[pond],[wet],scene).portraits,[]);
 console.log('portrait water bank: ok');

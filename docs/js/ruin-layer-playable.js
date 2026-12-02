@@ -580,9 +580,9 @@
       }
       rec.cols=cols;rec.rows=rows;rec.mapData.cols=cols;rec.mapData.rows=rows;
       ruin.cols=cols;ruin.rows=rows;
-      // Preserve existing optional cache and brood rolls. If none yielded a brood,
-      // mount a standalone one in a real supported corner, preferring puzzle rooms.
-      if(root.RuinHiddenSecrets?.ensureBrood&&!root.RuinHiddenSecrets.ensureBrood(secrets,broodCandidates,{
+      // Generated ruins guarantee a supported brood corner. The fixed story vault
+      // keeps its authored layout and must not fail entry if no wing can host one.
+      if(!ruin.storyVault&&root.RuinHiddenSecrets?.ensureBrood&&!root.RuinHiddenSecrets.ensureBrood(secrets,broodCandidates,{
         seed:ruin.seed??plan.options?.seed??0,theme:ruin.theme,skeeriPalette:options.skeeriPalette,
         ruinTier:ruin.tier??plan.options?.tier,THREE,DynamicSurfaces:DS,
         mapId:String(rec.mapData?.id||'map_i_dev_random_ruin'),getPlayerPosition,getPlayerY,

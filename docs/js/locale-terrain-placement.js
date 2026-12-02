@@ -26,7 +26,8 @@
   const footprintPolicy = typeof module === 'object' && module.exports
     ? require('./wilderness-object-footprints.js')
     : globalThis.WildernessObjectFootprints; // Shared generated-object ownership removes every plateau/root overlay together.
-  const WATER_TYPES = new Set(['river', 'stream', 'waterfall']);
+  const placementRules = typeof module === 'object' && module.exports
+    ? require('./wilderness-placement-rules.js') : (typeof window!=='undefined'?window:globalThis).WildernessPlacementRules; // Shared exported terrain compatibility.
   const CLEARABLE_GENERATED_TYPES = new Set([
     'copse', 'tree', 'fallenLog', 'stump', 'bush', 'fruitBush', 'mushroomPatch',
     'beehive', 'foragePlant', 'shrub', 'vegetation', 'diggableRockOre',
@@ -43,7 +44,7 @@
     // Den-entrance templates carry terrain anchors too, but they are rules for
     // wilderness-map-generator's den placement (js/den-cliff-placement.js),
     // not locales to stamp — they always go to the base generator.
-    if (locale?.category === 'den_entrance') return false;
+    if (locale?.category === 'den_entrance' || locale?.category === 'life_totem') return false;
     return !!locale && (
       Object.keys(locale.terrainAnchors || {}).length > 0 ||
       Object.keys(locale.embeddedTiles || {}).length > 0
@@ -196,8 +197,7 @@
   function tileGeneratedId(tile) { return tile?.generatedObjectId || null; }
 
   function waterKind(tile) {
-    const type = tile?.type;
-    return WATER_TYPES.has(type) ? type : null;
+    return placementRules.waterwayKind(tile);
   }
 
   function isBoundaryCliffTile(tile) {
@@ -334,14 +334,7 @@
     return `occupied by generated ${type}`;
   }
 
-  function localTileCanCoverHost(localType, hostTile) {
-    if (!hostTile) return false;
-    const hostType = hostTile.type || 'grass'; // Existing exported terrain protects routes/water/ramps from accidental grass stamping.
-    if (hostType === 'ramp' && localType !== 'ramp') return false;
-    if (WATER_TYPES.has(hostType) && !WATER_TYPES.has(localType)) return false;
-    if (hostType === 'path' && localType !== 'path') return false;
-    return true;
-  }
+  const localTileCanCoverHost=placementRules.canCoverExportedTerrain; // Shared path/ramp/water protection.
 
   function inSameEntrySector(context, anchorC, anchorR, compiled) {
     const entry = context.workspace?.entry; // Generated entry defines the 3x3 sector used by sameSectorAsEntry.
@@ -536,7 +529,7 @@
     return {
       cols: root.cols, rows: root.rows,
       getTile: (c, r) => tileRecord(root, c, r),
-      canStand: tile => !!tile && !WATER_TYPES.has(tile.type)
+      canStand: tile => !!tile && !placementRules.waterwayKind(tile)
         && !['rock', 'wall', 'ramp'].includes(tile.type)
         && !tile.incline && !isBoundaryCliffTile(tile)
         && !HARD_BLOCKING_TYPES.has(tileGeneratedType(tile)),
@@ -688,7 +681,7 @@
           const from = tileRecord(context.root,
             Math.round(center.col + (c - center.col) * step / steps),
             Math.round(center.row + (r - center.row) * step / steps));
-          if (!from || WATER_TYPES.has(from.type) || from.water || from.skipFloor || from.borderEscarpment
+          if (!from || placementRules.waterwayKind(from) || from.water || from.skipFloor || from.borderEscarpment
               || from.distantBoundaryLandscape || from.mapBoundary
               || Math.abs(tileTier(context,
                 Math.round(center.col + (c - center.col) * step / steps),
@@ -794,6 +787,7 @@
       localeId: locale.id,
       name: locale.name,
       category: locale.category,
+      subtleElevation: locale.placement?.subtleElevation ? JSON.parse(JSON.stringify(locale.placement.subtleElevation)) : undefined,
       x: selected.anchorC,
       y: selected.anchorR,
       col: selected.anchorC,

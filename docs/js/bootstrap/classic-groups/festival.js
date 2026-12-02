@@ -12,7 +12,7 @@
     "js/festival-offering-ritual.js?v=20261110tzkFortune1",
     "js/locale-riddle-generator.js?v=20261118localAnchor1",
     "js/festival-blossom-petals.js?v=20261119petalFallAudit2",
-    "js/festival-blossom-hunt.js?v=20261122blossomTrunkOutlines2",
+    "js/festival-blossom-hunt.js?v=20261202collisionAssets1",
     "js/festival-blossom-start-cue.js?v=20261119swatchDecal3",
     "js/festival-blossom-ceremony.js?v=20261126h6301742",
     "js/festival-system.js?v=20261130ambientHachutukara7",

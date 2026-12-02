@@ -490,9 +490,11 @@
     const raw = rawBindings()?.desktop?.interact;
     if (!raw || interactionCode(raw) !== event.code) return;
     if (nearestHitDrivenDistance() <= CONTROL_RANGE) {
+      window.GameplayInputRouter.routePhysical('interact','press',{source:'ruin-hit-block:'+event.code,event},()=>{});
       event.preventDefault(); event.stopImmediatePropagation();
     }
   }, true);
+  document.addEventListener('keyup',event=>{if(window.GameplayInputRouter.routePhysical(null,'release',{source:'ruin-hit-block:'+event.code,event})){event.preventDefault();event.stopImmediatePropagation();}},true);
 
   function igniteIgnitionTarget(target) {
     if (!target || target.lit) return false;

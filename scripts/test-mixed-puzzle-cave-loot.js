@@ -24,6 +24,7 @@ const w = {
 };
 const context = { window: w, console, Math, Date, Object, Array, Number, String };
 vm.runInNewContext(lootSource, context, { filename: 'loot-rolling.js' });
+w.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
 vm.runInNewContext(treasureSource, context, { filename: 'wild-treasure.js' });
 w.LootRolling.init({
   applyLoadedShopStock() {}, getCurrentArea: () => 'test', getPlayerData: () => ({}),

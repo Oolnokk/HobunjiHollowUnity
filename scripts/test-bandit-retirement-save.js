@@ -49,6 +49,7 @@ async function main() {
     };
     const env = { window, localStorage, Date: TestDate, performance: window.performance, console,
       fetch: () => new Promise(() => {}), document: { addEventListener() {} } };
+    window.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
     for (const file of ['temporary-locales', 'world-meta-store', 'bandit-camps'])
       vm.runInNewContext(fs.readFileSync('docs/js/' + file + '.js', 'utf8'), env, { filename: file });
     const layout = { cols: 14, rows: 14, tiles: Array.from({ length: 196 }, (_, i) => {

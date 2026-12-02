@@ -120,6 +120,13 @@ const win = {
 let now = 1000;
 const ctx = vm.createContext({ window: win, Math, console, performance: { now: () => now }, document });
 win.RopeCore = new Function('module', read('docs/js/rope-core.js') + '\nreturn module.exports;')({ exports: {} }); // Exercise the actual shared release math.
+vm.runInContext(read('docs/js/world-action-input-claims.js'),ctx);
+const inputRouter=win.GameplayInputRouter; // Real router; retain raw claim records only for preexisting motion assertions.
+win.WorldActionInputClaims={
+  ...inputRouter,
+  setClaims(owner,entries){claims[owner]=entries;return inputRouter.setClaims(owner,entries);},
+  clearClaims(owner){delete claims[owner];return inputRouter.clearClaims(owner);},
+};
 vm.runInContext(read('docs/js/mount-system.js'), ctx);
 const input = { x: 0, y: 0 };
 const deps = {
@@ -261,14 +268,16 @@ input.x = 0; input.y = 0;
 
 const boost = claims['mount-riding'].find(x => x.actionId === 'dodge');
 const jump = claims['mount-riding'].find(x => x.actionId === 'jump');
-boost.onPress();
+assert(boost && jump, 'mounted movement registers both claims');
+const mountedEdge = (action, phase) => inputRouter.routeClaimInput(action, phase, {source:'mounted-test:'+action});
+mountedEdge('dodge','press');
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'dodge consumes one wheat charge');
 assert.equal(win.Mounts.ridingDebug.boosts, 1, 'dodge triggers exactly one surge');
 assert(sfx.includes('assets/audio/sfx/sfx_whistle1.mp3'), 'acceleration plays whistle1, not whistle2');
-boost.onPress(); // A repeated event for the same physical press must not eat another charge.
+mountedEdge('dodge','press'); // A repeated physical press must not eat another charge.
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'duplicate press is debounced');
-now += 300;
-boost.onPress(); now += 300; boost.onPress(); now += 300; boost.onPress();
+mountedEdge('dodge','release');
+for(let i=0;i<3;i++){ now+=300; mountedEdge('dodge','press'); mountedEdge('dodge','release'); }
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 2, 'each genuine additional press uses exactly one charge');
 const speedBeforeRamp = win.Mounts.ridingDebug.speedPxS; // Wheat starts a gradual real-speed gain, not an instantaneous dash.
 for (let i = 0; i < 6; i++) win.Mounts.updateMountedMovement(1 / 60);
@@ -277,7 +286,7 @@ for (let i = 0; i < 55; i++) win.Mounts.updateMountedMovement(1 / 60);
 assert(win.Mounts.ridingDebug.speedPxS > win.Mounts.mountedTopSpeedPxS() * 1.25, 'wheat reaches a sustained gallop before the jump');
 const beforeBindingJump = win.Mounts.ridingDebug.manualJumps; // A bound press must add one hop regardless of earlier regression jumps.
 const boostedStartX = mount.x, boostedStartY = mount.y; // Verify a boosted jump keeps the wheat-boosted forward cruise.
-jump.onPress();
+mountedEdge('jump','press'); mountedEdge('jump','release');
 assert.equal(win.Mounts.ridingDebug.manualJumps, beforeBindingJump + 1, 'jump binding initiates a manual mounted hop');
 assert.equal(win.Mounts.ridingDebug.lastVault.duration, baseDuration, 'wheat changes reach and launch momentum, not level airtime');
 let boostedFrames = 0;
@@ -297,48 +306,33 @@ assert(breaths > 0, 'partially spent wheat produces periodic species exertion ca
 assert.equal(win.Mounts.ridingDebug.jumping, false, 'manual hop finishes and clears its visual arc');
 assert(win.Mounts.ridingDebug.wheatRemaining > 2, 'wheat charges regenerate after the surge ends');
 
-// Verify real device-edge adapters, not only the direct action-claim callbacks above.
-assert.equal(typeof desktopListeners.get('keydown'), 'function', 'desktop gameplay listener installed');
-assert.equal(typeof pointerListeners.get('pointerdown'), 'function', 'touch gameplay listener installed');
-assert.equal(typeof controllerCallback, 'function', 'mount subscribes to the existing shared controller frame');
-function keyboard(code) {
-  const event = { code, repeat: false, defaultPrevented: false, target: { closest: () => null },
-    preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() {} };
-  desktopListeners.get('keydown')(event);
-  return event;
-}
-const beforeKeyboard = win.Mounts.ridingDebug.wheatRemaining;
-assert.equal(keyboard('KeyX').defaultPrevented, true, 'mounted keyboard Dodge is claimed instead of rolling the rider');
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, beforeKeyboard - 1, 'keyboard Dodge consumes one charge');
-now += 200;
-const beforeModal = win.Mounts.ridingDebug.wheatRemaining;
-menuOpen = true;
-assert.equal(keyboard('KeyX').defaultPrevented, false, 'menu-open Dodge is left to menu ownership');
-controllerCallback({ owner: 'gameplay', focused: true, pressed: new Set(['Button1']) });
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, beforeModal, 'menu-open input does not consume wheat on any device');
-menuOpen = false;
-now += 200;
-const beforeController = win.Mounts.ridingDebug.wheatRemaining;
-controllerCallback({ owner: 'gameplay', focused: true, pressed: new Set(['Button1']) });
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, beforeController - 1, 'remappable controller Dodge accelerates');
-const beforeControllerInteract = win.Mounts.ridingDebug.manualJumps;
-controllerCallback({ owner: 'gameplay', focused: true, pressed: new Set(['Button0']) });
-assert.equal(win.Mounts.ridingDebug.manualJumps, beforeControllerInteract,
-  'the extra mount listener leaves A/Interact to the game-owned interaction-or-jump fallback; it must not double-dispatch');
-now += 200;
-const beforePointer = win.Mounts.ridingDebug.wheatRemaining;
-function tapEvent(id) {
-  return { target: { closest: selector => selector.includes('#dodgeBtn') ? { id } : null }, preventDefault() {}, stopImmediatePropagation() {} };
-}
-pointerListeners.get('pointerdown')(tapEvent('dodgeBtn'));
-pointerListeners.get('click')(tapEvent('dodgeBtn'));
-assert.equal(win.Mounts.ridingDebug.wheatRemaining, beforePointer - 1, 'one touch press + synthetic click consumes only one charge');
-now += 200;
-const beforeJump = win.Mounts.ridingDebug.manualJumps;
-keyboard('Space');
-assert.equal(win.Mounts.ridingDebug.manualJumps, beforeJump + 1, 'Space triggers a mounted jump through the Jump/Climb owner');
-for (let i = 0; i < 100 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1 / 60);
-assert.equal(win.Mounts.ridingDebug.jumping, false, 'mounted manual hop completes before subsequent collision checks');
+// Mounted input must be consumed by the shared input owner, not an extra device observer.
+assert.equal(desktopListeners.has('keydown'),false,'mount owns no parallel keyboard dispatcher');
+assert.equal(pointerListeners.has('pointerdown'),false,'mount owns no parallel touch dispatcher');
+assert.equal(controllerCallback,null,'mount owns no parallel controller subscriber');
+const beforeKeyboard=win.Mounts.ridingDebug.wheatRemaining;
+assert.equal(inputRouter.routeClaimInput('dodge','press',{source:'keyboard:KeyX'}),true);
+assert.equal(inputRouter.routeClaimInput('dodge','press',{source:'keyboard:KeyX'}),true,'duplicate key repeat is consumed');
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,beforeKeyboard-1);
+inputRouter.routeClaimInput(null,'release',{source:'keyboard:KeyX'});
+now+=200;
+const beforeController=win.Mounts.ridingDebug.wheatRemaining;
+inputRouter.routeClaimInput('dodge','press',{source:'controller:Button1'});
+inputRouter.routeClaimInput(null,'release',{source:'controller:Button1'});
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,beforeController-1);
+now+=200;
+const beforePointer=win.Mounts.ridingDebug.wheatRemaining;
+inputRouter.routeClaimInput('dodge','press',{source:'touch-dodge:7'});
+inputRouter.routeClaimInput(null,'release',{source:'touch-dodge:7'});
+assert.equal(inputRouter.routeClaimInput(null,'release',{source:'touch-dodge:7'}),false,'duplicate pointer release cannot consume wheat');
+assert.equal(win.Mounts.ridingDebug.wheatRemaining,beforePointer-1);
+now+=200;
+const beforeJump=win.Mounts.ridingDebug.manualJumps;
+inputRouter.routeClaimInput('jump','press',{source:'keyboard:Space'});
+inputRouter.routeClaimInput(null,'release',{source:'keyboard:Space'});
+assert.equal(win.Mounts.ridingDebug.manualJumps,beforeJump+1);
+for(let i=0;i<100&&win.Mounts.ridingDebug.jumping;i++)win.Mounts.updateMountedMovement(1/60);
+assert.equal(win.Mounts.ridingDebug.jumping,false);
 
 // Deliberately tall, tagged wilderness boulders remain fully solid: never teleport across them.
 grid[6][20] = { type: 'rock', rockKind: 'undiggableBoulder', boulderId: 'tall', projectileCoverHeightTiles: 1.8 };
@@ -1004,12 +998,12 @@ input.x = 0; input.y = 0;
 }
 
 // Shoulder-camera reins: left/right rotate the INTENDED heading ("where the mount is trying to go"); the body follows it
-// through the same pathing as hands-free travel; letting go keeps it; and the camera is never read for ground steering.
+// through the same pathing as hands-free travel; straight forward alone aligns to the camera.
 {
   const oldShoulder = deps.isShoulderSurfMode, oldCamera = deps.cameraFacingAngleRad;
   let cameraReads = 0, camAim = 0;
   deps.isShoulderSurfMode = () => true;
-  deps.cameraFacingAngleRad = () => { cameraReads++; return camAim; }; // Only a camera-aimed vault may ask.
+  deps.cameraFacingAngleRad = () => { cameraReads++; return camAim; }; // Forward steering and camera-aimed vaults may ask.
   const intent = () => win.Mounts.intendedHeading, body = () => win.Mounts.heading;
   const frame = () => {
     const x = mount.x, y = mount.y;
@@ -1023,11 +1017,17 @@ input.x = 0; input.y = 0;
   input.x = 0; input.y = 1; step(120); // Back reins stop it and reset the intent to the stopped body's bearing.
   input.x = 0; input.y = -1; step(60);
   assert(win.Mounts.ridingDebug.speedPxS > 0, 'forward reins propel');
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'held forward tracks the sweeping camera bearing');
+  for (let i = 0; i < 180; i++) frame(); // Hold camera still while the speed-limited body catches up.
   const h0 = intent();
-  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'body and intent agree while nothing turns');
-  step(60);
-  assert(Math.abs(deps.angleDiff(intent(), h0)) < 1e-8, 'a sweeping camera never changes the intended heading');
-  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'nor the body heading');
+  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'body settles onto the camera bearing');
+  const readsAtForward = cameraReads;
+  for (const x of [-0.707, 0.707]) {
+    input.x = x; input.y = -0.707; step(20);
+    assert.equal(win.Mounts.ridingDebug.ignoredForwardDiagonal, true);
+    assert(Math.abs(deps.angleDiff(intent(), h0)) < 1e-12, 'NW/NE do not steer or align the heading');
+  }
+  assert.equal(cameraReads, readsAtForward, 'ignored diagonals never read the camera');
 
   input.x = 1; input.y = 0; step(30); // Right rein.
   const turnedRight = deps.angleDiff(intent(), h0);
@@ -1050,13 +1050,31 @@ input.x = 0; input.y = 0;
   const full = turnAt(1), half = turnAt(0.6), rest = turnAt(0.15);
   assert(Math.abs(rest) < 1e-12, 'a thumb resting inside the deadzone turns nothing');
   assert(half > 0.35 * full && half < 0.65 * full, 'a partial throw turns proportionally less (' + (half / full).toFixed(2) + ' of full)');
-  input.x = 0; input.y = -1; step(30); // Ahead alone never turns.
-  const ahead = intent(); step(30);
-  assert(Math.abs(deps.angleDiff(intent(), ahead)) < 1e-12, 'ahead alone never turns');
+  input.x = 0.08; input.y = -0.9; step(30); // Small sideways thumb drift still counts as north.
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'north octant aligns despite thumb drift');
+  const oldKeyboard = deps.getKeyboardVector;
+  deps.getKeyboardVector = () => ({ active: true, x: 0, y: -1 });
+  input.x = 0; input.y = 0; step(30);
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'keyboard W uses the same camera bearing');
+  deps.getKeyboardVector = oldKeyboard;
 
   input.x = 0; input.y = 1; step(120);
   assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back reins stop the mount');
-  assert.equal(cameraReads, 0, 'ground steering never consulted the camera');
+  const stoppedReads = cameraReads;
+  for (const x of [-.707, .707]) {
+    input.x = x; input.y = -.707; step(30);
+    assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'neither ignored diagonal can restart a braked mount');
+    assert.equal(win.Mounts.ridingDebug.cameraAlignForward, false);
+  }
+  assert.equal(cameraReads, stoppedReads, 'ignored diagonals do not sample camera');
+  // A non-shoulder camera still owns the straight-forward command, even at a low analog throw.
+  deps.isShoulderSurfMode = () => false;
+  input.x = 0; input.y = -.1; step(1);
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'low north input must not fall back to world-axis steering');
+  assert.equal(win.Mounts.ridingDebug.cameraAlignForward, true);
+  assert(Math.abs(player.inputX - Math.cos(camAim)) < 1e-8 && Math.abs(player.inputY - Math.sin(camAim)) < 1e-8, 'publish the actual world-space camera bearing');
+  input.x = 0; input.y = 1; step(120);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back braking remains unchanged in other camera modes');
   input.x = 0; input.y = 0;
   deps.isShoulderSurfMode = oldShoulder; deps.cameraFacingAngleRad = oldCamera;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
@@ -1076,8 +1094,9 @@ input.x = 0; input.y = 0;
   });
   const cameraYawDeg = () => -azimuthOffsetDeg - 90; // Same convention as cameraFacingAngleRad(): facing = -azimuth - 90deg.
   const lookOffsetDeg = () => wrap(cameraYawDeg() - win.Mounts.intendedHeading * 180 / Math.PI); // The camera relative to the heading.
-  const oldShoulder = deps.isShoulderSurfMode;
+  const oldShoulder = deps.isShoulderSurfMode, oldCamera = deps.cameraFacingAngleRad;
   deps.isShoulderSurfMode = () => true;
+  deps.cameraFacingAngleRad = () => cameraYawDeg() * Math.PI / 180;
   const step = (n, dt = 1/60) => { for (let i = 0; i < n; i++) { win.Mounts.updateMountedMovement(dt); win.MountedCameraFollow.sync(dt); } };
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   input.x = 0; input.y = -1; step(40); // Baseline ride and cruise.
@@ -1101,6 +1120,12 @@ input.x = 0; input.y = 0;
   step(60);
   assert(Math.abs(wrap(azimuthOffsetDeg - inspected)) < 0.02, 'looking around while the mount holds course is never undone (drifted ' + wrap(azimuthOffsetDeg - inspected).toExponential(2) + 'deg)'); // Only the eased follower's settled remainder (~1e-6 rad) may move it.
   assert(Math.abs(deps.angleDiff(win.Mounts.intendedHeading, heldIntent)) < 1e-12, 'and never steers it');
+  input.x = 0; input.y = -1; step(20);
+  assert(Math.abs(lookOffsetDeg()) < 1e-6, 'forward aligns the intended heading to the actual camera');
+  assert(Math.abs(wrap(azimuthOffsetDeg - inspected)) < 0.02, 'forward alignment must not rotate the camera back');
+  assert.equal(win.MountedCameraFollow.debug().active, true, 'alignment is active gameplay follow');
+  assert.equal(win.MountedCameraFollow.debug().pendingDeg, 0, 'no delayed camera turn remains after alignment');
+  input.y = 0;
 
   // A camera-aimed vault snaps the intent onto the camera bearing: that must not swing the view.
   deps.cameraFacingAngleRad = () => win.Mounts.heading + 0.7;
@@ -1113,16 +1138,19 @@ input.x = 0; input.y = 0;
   // Scripted/menu camera owners keep their own yaw; returning does not catch up.
   gameplayCamera = false;
   const scripted = azimuthOffsetDeg;
-  input.x = 1; step(30);
+  input.x = 0; input.y = -1; step(1); // Rebase is consumed even when the camera has another owner.
+  assert.equal(win.Mounts.consumeHeadingRebase(), false, 'a non-gameplay camera cannot leave a stale alignment signal');
+  input.x = 1; input.y = 0; step(30);
   assert.equal(azimuthOffsetDeg, scripted, 'a scripted camera owner is never rotated');
   gameplayCamera = true; input.x = 0; step(10);
   assert.equal(azimuthOffsetDeg, scripted, 'returning from a scripted camera rebases without a catch-up turn');
   const dbg = win.MountedCameraFollow.debug();
   assert(dbg.rebases >= 1 && typeof dbg.appliedDeg === 'number');
-  deps.isShoulderSurfMode = oldShoulder;
+  deps.isShoulderSurfMode = oldShoulder; deps.cameraFacingAngleRad = oldCamera;
   input.x = 0; input.y = 0;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   assert(/MountedCameraFollow\?\.sync\(dt\)/.test(read('docs/game.js')), 'game.js drives the follower after movement');
+  assert(read('docs/js/pixel-probe.js').includes('cameraAlign=${!!mountedRide.cameraAlignForward} ignoredDiagonal=${!!mountedRide.ignoredForwardDiagonal}'), 'copyable Pixel Probe exposes both new steering decisions');
   assert(/mounted-camera-follow\.js\?v=[A-Za-z0-9_-]+/.test(read('docs/js/bootstrap/classic-groups/pre-game-services.js')), 'the follower is loaded');
 }
 

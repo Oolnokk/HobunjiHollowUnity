@@ -121,6 +121,7 @@ function makeHost() {
     const commit = selected => { if(selected) w.MusicMinigame.beginPlayerSession({initialMode}); };
     w.SocialActionWheel = {open:()=>true,close:commit};
     w.SharedSelectionArch = {openTool:noop,releaseSelection:()=>commit(true),close:noop};
+    vm.runInNewContext(read('docs/js/world-action-input-claims.js'),{window:w,console});
     vm.runInNewContext(read('docs/js/controller-selection-ui.js'),{window:w,performance:{now:()=>1000}});
     const select = handoff.subscribers.get('controller-selection-ui'); // Actual shared-frame subscriber.
     const frame = (down,now) => ({pad:{index:0,axes:[0,0,0,0]},now,pressed:new Set(down?['Button5']:[]),isDown:code=>down&&code==='Button5'});

@@ -637,24 +637,7 @@
     if (inputBridgeInstalled || typeof window === 'undefined') return;
     inputBridgeInstalled = true;
 
-    // Touch/mobile starts immediately on the visible Shoot button, even if the
-    // game's ordinary tap dispatcher would otherwise wait for its own gesture threshold.
-    window.addEventListener('pointerdown', event => {
-      const button = event.target?.closest?.('[data-action="shoot"]');
-      if (!button) return;
-      const itemKey = window.RangedWeapons?.equippedRangedKey?.();
-      if (isThrown(itemKey)) beginThrownCharge(itemKey, 'action-button', event.pointerId);
-    }, true);
-
-    window.addEventListener('pointerup', event => {
-      const owner = thrownCharge || pendingThrownHold;
-      if (!owner || owner.pointerId == null) return;
-      if (event.pointerId === owner.pointerId) releaseThrownCharge('action-button-pointerup');
-    }, true);
-    window.addEventListener('pointercancel', event => {
-      if ((thrownCharge || pendingThrownHold)?.pointerId === event.pointerId) cancelThrownCharge('pointer-cancel');
-    }, true);
-
+    // Native arch and semantic input own thrown presses and releases. This module only provides the charge API.
     // A lost release (alt-tab, app switch) must not leave the player parked in the
     // charging windup pose forever — same convention as combat-input.js's abortAllPresses.
     window.addEventListener('blur', () => { if (thrownCharge || pendingThrownHold) cancelThrownCharge('window-blur'); });

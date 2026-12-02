@@ -156,7 +156,8 @@
     }
 
     window.ControllerInput.setOwner('menu'); // Claims this press before gameplay dispatch can invoke game.js's legacy sleepInBed() action.
-    const opened = open.call(window.HobunjiSleepPassageActionBridge);
+    let opened=false;
+    window.GameplayInputRouter.tapPhysical(route.actionId,{source:'controller-context:sleep'},(_id,phase)=>{if(phase==='release')opened=open.call(window.HobunjiSleepPassageActionBridge);});
     if (opened === false) {
       if (!window.ControllerUI?.isActive?.() && window.ControllerInput.owner === 'menu') window.ControllerInput.setOwner('gameplay');
       lastAction = 'bed Sleep failed to open';
@@ -187,7 +188,8 @@
     }
 
     window.ControllerInput.setOwner('menu'); // Claims the same frame before gameplay dispatch can consume the remapped Action 2 press as an ordinary tool/item action.
-    const opened = open.call(window.CalendarSystem, 'wait');
+    let opened=false;
+    window.GameplayInputRouter.tapPhysical(SEATED_WAIT_ACTION_ID,{source:'controller-context:wait'},(_id,phase)=>{if(phase==='release')opened=open.call(window.CalendarSystem,'wait');});
     if (opened === false) {
       if (!window.ControllerUI?.isActive?.() && window.ControllerInput.owner === 'menu') window.ControllerInput.setOwner('gameplay');
       lastAction = 'seated wait failed to open';
@@ -223,8 +225,7 @@
       const renderedAction = String(button.dataset?.action || '');
       if (!POINTER_ONLY_ACTIONS.has(renderedAction) || !controllerActionPressed(frame, actionId)) continue;
       const pointerId = ++syntheticPointerId; // One id spans down/up so pointer-owned contextual modules see a normal single tap gesture.
-      button.dispatchEvent(pointerEvent('pointerdown', button, pointerId));
-      button.dispatchEvent(pointerEvent('pointerup', button, pointerId));
+      window.GameplayInputRouter.tapPhysical(actionId,{source:'controller-context:'+actionId},(_id,phase)=>button.dispatchEvent(pointerEvent(phase==='press'?'pointerdown':'pointerup',button,pointerId)));
       lastAction = `${renderedAction} opened through rendered Action ${actionId.slice(-1)}`;
       log(lastAction);
       return true;

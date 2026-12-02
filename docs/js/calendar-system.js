@@ -1243,15 +1243,24 @@
     document.documentElement.dataset.timePassageInterceptors = '1';
 
     const interceptActionPointer = event => {
+      const source='calendar-wait-arch:'+event.pointerId; // Release remains paired even if the button's action changes.
+      const router=window.GameplayInputRouter;
+      if(event.type==='pointerup'||event.type==='pointercancel'){
+        if(router.routePhysical(null,event.type==='pointerup'?'release':'cancel',{source,event})){event.preventDefault();event.stopImmediatePropagation();}
+        return;
+      }
       const button = actionButtonFromTarget(event.target); // Action-arch button receiving this captured pointer event.
       const wantsWait = button?.dataset.action === 'calendar_wait'; // Used to route the injected seated Action 2 to Wait.
       if (!wantsWait) return; // Sleep is owned by its action bridge, not a second calendar listener.
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.type === 'pointerup') openTimePassage('wait');
+      if(event.type==='pointerdown')router.routePhysical('action2','press',{source,event},(_id,phase)=>{
+        if(phase==='release'&&isSeatedReady()&&button.dataset.action==='calendar_wait')openTimePassage('wait');
+      });
     };
     document.addEventListener('pointerdown', interceptActionPointer, true);
     document.addEventListener('pointerup', interceptActionPointer, true);
+    document.addEventListener('pointercancel', interceptActionPointer, true);
     document.addEventListener('click', interceptActionPointer, true);
 
     // Desktop E/Q normally distinguish a tap action from a hold that opens
@@ -1266,7 +1275,11 @@
       if (!kind) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      startInterceptedDesktopHold(key, kind);
+      window.GameplayInputRouter.routePhysical('action2','press',{source:'calendar-wait-key:'+event.code,event},(_id,phase)=>{
+        if(phase==='press')startInterceptedDesktopHold(key,kind);
+        else if(phase==='release')finishInterceptedDesktopHold(key);
+        else cancelInterceptedDesktopHolds();
+      });
     }, true);
 
     window.addEventListener('keyup', event => {
@@ -1274,7 +1287,7 @@
       if (!key || !_interceptedDesktopHolds[key].down) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      finishInterceptedDesktopHold(key);
+      window.GameplayInputRouter.routePhysical(null,'release',{source:'calendar-wait-key:'+event.code,event});
     }, true);
 
     // The normal wheel handler checks game.js's private hold state, which is
@@ -1308,6 +1321,10 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       _seatedWaitPointerId = event.pointerId;
+      window.GameplayInputRouter.routePhysical('action2','press',{source:'calendar-wait-mouse:'+event.pointerId,event},(_id,phase)=>{
+        if(phase==='release'&&isSeatedReady()&&!_timePassageUi?.backdrop.classList.contains('open'))openTimePassage('wait');
+        if(phase!=='press')_seatedWaitPointerId=null;
+      });
       if (_seatedWaitContextMenuTimer) clearTimeout(_seatedWaitContextMenuTimer);
       _seatedWaitContextMenuTimer = 0;
     }, true);
@@ -1317,12 +1334,12 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       _seatedWaitPointerId = null;
-      if (isSeatedReady() && !_timePassageUi?.backdrop.classList.contains('open')) openTimePassage('wait');
+      window.GameplayInputRouter.routePhysical(null,'release',{source:'calendar-wait-mouse:'+event.pointerId,event});
       _seatedWaitContextMenuTimer = setTimeout(() => { _seatedWaitContextMenuTimer = 0; }, 1000);
     }, true);
 
     window.addEventListener('pointercancel', event => {
-      if (event.pointerId === _seatedWaitPointerId) _seatedWaitPointerId = null;
+      if (event.pointerId === _seatedWaitPointerId) window.GameplayInputRouter.routePhysical(null,'cancel',{source:'calendar-wait-mouse:'+event.pointerId,event});
     }, true);
 
     // Some browsers dispatch contextmenu after pointerup. Suppress it in the
