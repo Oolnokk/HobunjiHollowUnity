@@ -538,10 +538,11 @@
         const mesh=placement._mesh; // Only exposed wood occupies space; undug/reburied chests remain subterranean.
         if(window.WorldCollision && mesh.userData && mesh.position) {
           const {x,y,z}=mesh.position;
-          mesh.userData.disposeChestCollision=window.WorldCollision.registerCollider({
-            id:'buried-chest:'+key,area:mapId,role:'solid',standable:true,owner:mesh,
+          const entry=window.WorldCollision.registerPhysicalProp({
+            id:'buried-chest:'+key,area:mapId,owner:mesh,
             bounds:{minX:x-.31,maxX:x+.31,minZ:z-.23,maxZ:z+.23,minY:y,maxY:y+.48}
           });
+          if(entry)mesh.userData.disposeChestCollision=entry.dispose;
         }
       } else if (!isDug && objMap.has(key)) {
         placement._mesh.userData?.disposeChestCollision?.();

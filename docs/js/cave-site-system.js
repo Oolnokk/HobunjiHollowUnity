@@ -1292,13 +1292,8 @@
     if(!enabled){if(old){old();delete d.disposeCaveChestCollision;window.NearbyVolumeCollision?.invalidate?.();}return;}
     if(old||!window.WorldCollision||!window.THREE?.Box3)return;
     group.updateWorldMatrix?.(true,true);
-    const box=new THREE.Box3().setFromObject(group);
-    if(box.isEmpty())return;
-    const bounds={minX:box.min.x,maxX:box.max.x,minY:box.min.y,maxY:box.max.y,minZ:box.min.z,maxZ:box.max.z};
-    if(!Object.values(bounds).every(Number.isFinite))return;
-    d.worldCollisionManagedCover=true; // One geometry owner for sight and physical collision.
-    d.disposeCaveChestCollision=window.WorldCollision.registerCollider({area:mapId,id:'cave-chest:'+d.caveSiteProp.id,role:'solid',standable:true,owner:group,bounds});
-    window.NearbyVolumeCollision?.invalidate?.();
+    const entry=window.WorldCollision.registerPhysicalProp({area:mapId,id:'cave-chest:'+d.caveSiteProp.id,owner:group,mesh:group,managedCover:true});
+    if(entry)d.disposeCaveChestCollision=entry.dispose;
   }
   function releasePropCollisions(mapId) {
     for(const [propId,group] of propMeshesByMapId.get(mapId)?.groups||[]){
