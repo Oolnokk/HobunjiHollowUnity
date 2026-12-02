@@ -154,6 +154,7 @@
   }
 
   let actionPromptEls = null;
+  let promptActionId = null, promptIdentity = null; // Stable meaning across cosmetic per-frame prompt refreshes.
   let pressAction = null; // Used by the retained pointer handler so frame updates don't create new closures.
   let cancelAction = null; // Used by the retained cancel handler while the prompt is visible.
   const styleDebug = { refreshes: 0, appliedWrites: 0, skippedWrites: 0 }; // Used by the mobile Pixel Probe HUD style report.
@@ -195,13 +196,25 @@
       panicWrap: document.getElementById('apPanicWrap'),
       panicFill: document.getElementById('apPanicFill'),
     };
-    actionPromptEls.btn.onpointerup = event => {
-      event.stopPropagation();
-      if (!pressAction) return;
-      window.BandageSystem?.cancel?.('world-interaction', { action:'action-prompt' }); // Touch world prompts use the same interrupt-before-action behavior.
-      pressAction();
-    };
-    actionPromptEls.cancel.onpointerup = event => { event.stopPropagation(); cancelAction?.(); };
+    function bindPromptButton(button, isCancel) {
+      if(!button)return;
+      button.onpointerdown=event=>{
+        const handler=isCancel?cancelAction:pressAction;
+        if(!handler)return;
+        const identity=promptIdentity; // Preserve the prompt the player actually began touching.
+        const source='world-prompt:'+event.pointerId;
+        const actionId=isCancel?'cancelPrompt':promptActionId||'interact';
+        if(window.GameplayInputRouter.routePhysical(actionId,'press',{source,event},(_id,phase)=>{
+          if(phase!=='release'||identity!==promptIdentity||!(isCancel?cancelAction:pressAction))return;
+          if(!isCancel)window.BandageSystem?.cancel?.('world-interaction',{action:'action-prompt'});
+          handler();
+        })){event.stopPropagation?.();try{button.setPointerCapture?.(event.pointerId);}catch(_){}}
+      };
+      button.onpointerup=event=>{if(window.GameplayInputRouter.routePhysical(null,'release',{source:'world-prompt:'+event.pointerId,event}))event.stopPropagation?.();};
+      button.onpointercancel=button.onlostpointercapture=event=>window.GameplayInputRouter.routePhysical(null,'cancel',{source:'world-prompt:'+event.pointerId,event});
+    }
+    bindPromptButton(actionPromptEls.btn,false);
+    bindPromptButton(actionPromptEls.cancel,true);
   }
 
   // Real key/button label on desktop/controller, taken from the player's
@@ -233,6 +246,8 @@
     const lastInputDevice = getLastInputDevice();
     const buttonHtml = lastInputDevice === 'touch' ? `${glyph} ${verb}` : `[${glyph}] ${verb}`; // Retains authored touch image markup.
     setPromptText(actionPromptEls.btn, 'innerHTML', buttonHtml);
+    promptActionId=actionId;
+    promptIdentity=String(actionId||'')+'|'+String(verb||'');
     pressAction = onPress || null;
 
     if (cancelText && onCancel) {
@@ -266,6 +281,7 @@
     if (!actionPromptEls) return;
     if (actionPromptEls.el.classList.contains('open')) { actionPromptEls.el.classList.remove('open'); styleDebug.appliedWrites++; }
     else styleDebug.skippedWrites++;
+    promptActionId=promptIdentity=null;
     pressAction = null;
     cancelAction = null;
   }

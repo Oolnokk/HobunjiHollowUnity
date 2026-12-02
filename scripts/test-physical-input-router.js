@@ -38,3 +38,27 @@ assert.equal(presses,1);
 assert.equal(releases,1);
 assert.equal(router.snapshot().physicalPresses.length,0);
 console.log('ok: shared physical input ownership, remap, cancellation and claims');
+
+// Specialized gesture adapters retain their original source and share the same cancellation path.
+const gestureListeners = new Map();
+const target = {addEventListener(type, callback){gestureListeners.set(type,callback);}};
+const gestureEdges = [];
+router.bindPointerGesture(target,'toolSelect','test-tool',{
+  press(event){gestureEdges.push(['press',event.pointerId]);},
+  move(event){gestureEdges.push(['move',event.pointerId]);},
+  release(event){gestureEdges.push(['release',event.pointerId]);},
+  cancel(event){gestureEdges.push(['cancel',event.pointerId]);},
+});
+gestureListeners.get('pointerup')({pointerId:4});
+assert.equal(gestureEdges.length,0);
+gestureListeners.get('pointerdown')({pointerId:4});
+gestureListeners.get('pointermove')({pointerId:5});
+gestureListeners.get('pointermove')({pointerId:4});
+router.cancelPhysical('test-tool:');
+gestureListeners.get('pointerup')({pointerId:4});
+assert.equal(JSON.stringify(gestureEdges),JSON.stringify([['press',4],['move',4],['cancel',4]]));
+assert.equal(router.snapshot().physicalPresses.length,0);
+let tapEdges=[];
+router.tapPhysical('interact',{source:'test-tap'},(id,phase)=>tapEdges.push(id+':'+phase));
+assert.equal(tapEdges.join(','),'interact:press,interact:release');
+console.log('ok: shared gesture and tap adapters');

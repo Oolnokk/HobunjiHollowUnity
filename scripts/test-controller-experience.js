@@ -194,7 +194,7 @@ assert.match(selectorSource, /const leftX = axis\(pad, 0\)[\s\S]{0,180}const rig
 assert.match(selectorSource, /const left = \{ x: axis\(pad, 0\), y: axis\(pad, 1\)[\s\S]{0,220}const right = \{ x: axis\(pad, 2\), y: axis\(pad, 3\)/, 'both left and right sticks provide full radial social-wheel navigation');
 assert.match(contextualPotionSource, /isTapBandageWindowOpen[\s\S]{0,220}rootOpenedAt[\s\S]{0,220}!rootNavigated[\s\S]{0,220}TAP_BANDAGE_MAX_MS/, 'Potion Select exposes the untouched quick-bandage window without duplicating its timing constant in gameplay code');
 assert.match(gameSource, /if \(potionAction3Press\.held\) \{[\s\S]{0,320}isTapBandageWindowOpen\?\.\(\) === true[\s\S]{0,260}if \(!bandageTapWindowOpen\) \{[\s\S]{0,260}input\.x = 0; input\.y = 0;[\s\S]{0,760}move\.rawMagnitude >= look\.rawMagnitude[\s\S]{0,900}scrollEntries/, 'quick Potion Select taps preserve existing controller movement/look, while deliberate holds still borrow both sticks for potion navigation');
-assert.match(selectorSource, /!isDown\(frame, state\.openerCode\)[\s\S]{0,120}finishSelection\(true, 'opener released'\)/, 'releasing a selector opener commits the current choice');
+assert.match(selectorSource, /!isDown\(frame, state\.openerCode\)[\s\S]{0,120}endRoutedSelection\(true,'opener released'\)/, 'releasing a selector opener commits the current choice');
 assert.match(selectorSource, /arch\?\.releaseSelection\?\.\(\)/, 'arch commits reuse the existing release-selection path');
 assert.match(selectorSource, /SocialActionWheel\?\.close\?\.\(commit\)/, 'social-wheel commits reuse the existing wheel close/commit path');
 // Gameplay polling still stands down while a wheel or arch owns the sticks, but
