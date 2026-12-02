@@ -16,7 +16,7 @@
   const POWER_HIT_DESC = 'A received heavy attack, condition-qualified quick attack, or combo finisher deals bonus damage up to the attack\'s normal damage, then consumes it.'; // Shared wording keeps Compendium descriptions aligned with the runtime rule.
 
   if (RS.AFFLICTIONS.bruisedHealth) {
-    RS.AFFLICTIONS.bruisedHealth.desc = POWER_HIT_DESC;
+    RS.AFFLICTIONS.bruisedHealth.desc = POWER_HIT_DESC + ' Any remaining old Bruising converts into the damaging Health afflictions newly applied by that hit, up to their applied amounts, shared proportionally.';
   }
 
   RS.AFFLICTIONS.corrodedHealth = {
@@ -36,7 +36,7 @@
   // shared very-slow fallback applied to every recovers:false affliction.
   RS.applyDamage = function applyDamageWithCorrosion(entity, amount, opts = {}) {
     const consumesVulnerability = !!(opts?.heavy || opts?.consumeHealthVulnerability); // Used by heavy attacks plus explicitly-qualified combo/quick attacks.
-    if (!consumesVulnerability || !(amount > 0)) return originalApplyDamage(entity, amount, opts);
+    if (!consumesVulnerability || !(amount > 0) || entity?.stableRole === 'shoulderPet' || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return originalApplyDamage(entity, amount, opts);
 
     const normalDamage = amount; // Used as the independent cap for both power-hit vulnerability pools.
     const bruisedBonus = Math.min(RS.getAffliction(entity, 'bruisedHealth'), normalDamage); // Used to preserve the original Bruised Health heavy rule for every power hit.
@@ -49,11 +49,16 @@
     // so disable both qualification flags before delegating to avoid consuming
     // Bruised twice while retaining every other option (tag, afflictions,
     // ranged metadata, etc.).
-    return originalApplyDamage(entity, normalDamage + bruisedBonus + corrodedBonus, {
+    const remainingBruising = RS.getAffliction(entity, 'bruisedHealth'); // Snapshot before the hit can apply fresh Bruising.
+    const bruisedDotBuildup = remainingBruising > 0 && (opts.afflictionBonuses || opts.fixedAfflictionBuildup) && !opts.environmentalImpact && opts.source !== 'afflictionTick' ? new Map() : null; // Collect actual new DoTs through ordinary and Drunken Health damage routes.
+    const lost = originalApplyDamage(entity, normalDamage + bruisedBonus + corrodedBonus, {
       ...opts,
       heavy: false,
       consumeHealthVulnerability: false,
+      bruisedDotBuildup,
     });
+    if (bruisedDotBuildup?.size) RS.convertBruisedDotBuildup(entity, remainingBruising, bruisedDotBuildup, opts);
+    return lost;
   };
 
   function recoverNonStandardAfflictions(entity, dt) {
