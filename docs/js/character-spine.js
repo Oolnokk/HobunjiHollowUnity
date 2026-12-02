@@ -247,6 +247,17 @@
   function applyToRig(rig, profile, modelHeight) {
     const nodes = rig?.splineNodes;
     if (!nodes || !profile || !(modelHeight > 0)) return false;
+    const skins = Array.isArray(nodes) ? [[nodes, 1]] : [[nodes.front, 1], [nodes.back, -1]];
+    const compositor = window.ActorRigCompositor; // Authoritative spline solver; no historical snapshot teardown.
+    if (compositor) {
+      for (const [bones] of skins) {
+        if (!bones) continue;
+        for (let k = 1; k < SPLINE_NODES; k++) {
+          const bone = bones[k];
+          if (bone?.position && !compositor.canWriteSolvedTransform(bone, 'position')) return false;
+        }
+      }
+    } // Preflight both skins before changing the curve or any bone.
     const neckX = Number(rig.neckLocal?.x) || 0, neckY = Number(rig.neckLocal?.y) || 0; // The head-turn pivot.
     const baseX = Number.isFinite(rig.spineBase?.x) ? rig.spineBase.x : neckX, baseY = Number.isFinite(rig.spineBase?.y) ? rig.spineBase.y : neckY; // Where the spline ends.
     const posteriorY = Number.isFinite(rig.spinePosteriorY) ? rig.spinePosteriorY : null;
@@ -265,7 +276,6 @@
     for (let k = 1; k < SPLINE_NODES; k++) curve[k].y += safeReach * (k / SEGMENTS); // Skin the entire intervening column through the real spine nodes.
     rig.neckReachAppliedY = safeReach; // Mobile diagnostic distinguishes requested scale/offset from the physically possible compression.
     rig.appliedSpineProfile = profile; // Later head-scale slider edits retain the current hunch, sway and kyphosis rather than resetting it.
-    const skins = Array.isArray(nodes) ? [[nodes, 1]] : [[nodes.front, 1], [nodes.back, -1]];
     for (const [bones, sign] of skins) {
       if (!bones) continue;
       for (let k = 1; k < SPLINE_NODES; k++) {
@@ -274,7 +284,9 @@
         bone.userData ||= {};
         const rest = bone.userData.hobunjiSplineRest ||= { x: bone.position.x, y: bone.position.y, z: bone.position.z };
         const step = { x: curve[k].x - curve[k - 1].x, y: curve[k].y - curve[k - 1].y, z: curve[k].z - curve[k - 1].z };
-        bone.position.set(rest.x + sign * step.x, rest.y + step.y, rest.z + sign * step.z);
+        const x = rest.x + sign * step.x, y = rest.y + step.y, z = rest.z + sign * step.z;
+        if (compositor) compositor.setSolvedVector(bone, 'position', x, y, z);
+        else bone.position.set(x, y, z); // Standalone authoring pages without the gameplay compositor.
         bone.updateMatrix?.();
       }
     }
