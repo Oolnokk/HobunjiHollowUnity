@@ -34,7 +34,7 @@
   let mountRideEntity = null;
   let mountAngle = 0;              // the mount's own heading; momentum-turned in updateMountedMovement
   let mountCruiseHeading = 0; // Persistent requested world bearing, independent of camera, detours and temporary ranged orbit.
-  let mountHeadingRebased = false; // Set when the heading is re-aimed to a bearing the camera already looks along (vault commit); MountedCameraFollow must not turn the view for it.
+  let mountHeadingRebased = false; // Camera-aligned forward command or vault commit: MountedCameraFollow must not turn the view for this bearing.
   let mountCruiseEnabled = false; // Latched automatic propulsion; back reins disengage it until a direction or wheat is requested.
   let mountCurrentSpeedPxS = 0;    // the mount's current forward speed (momentum — see MOUNT_TURN_RATE_MIN/MAX)
   let mountTransitionT = 0;        // 0..1 progress through the current mountingUp/dismountingDown lerp
@@ -1543,7 +1543,7 @@
     let ix = usingKeyboard ? keyboardVector.x : deps.input.x;
     let iy = usingKeyboard ? keyboardVector.y : deps.input.y;
     const backReins = iy > 0.2 && iy >= Math.abs(ix); // Raw S/downward stick, before camera or affliction transforms.
-    const forwardReins = iy < -MOUNT_REIN_DEADZONE && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // W or the north octant only.
+    const forwardReins = iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // W or the north octant only; the existing input-strength threshold gates actual steering.
     const ignoredForwardDiagonal = !usingKeyboard && iy < 0 && !forwardReins && Math.abs(ix) > -iy * MOUNT_FORWARD_SECTOR_SLOPE && -iy >= Math.abs(ix) * MOUNT_FORWARD_SECTOR_SLOPE; // NW/NE act like released reins, not a steering or throttle command.
     if (ignoredForwardDiagonal) { ix = 0; iy = 0; }
     const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(deps.player) ?? 1;
@@ -1570,6 +1570,7 @@
       }
     }
     const alignForward = forwardReins && inputStrength > 0.01 && iy < 0 && Math.abs(ix) <= -iy * MOUNT_FORWARD_SECTOR_SLOPE; // Respect movement-direction afflictions rather than overriding their transformed input.
+    let cameraAligned = false; // True only when a valid camera bearing is actually committed this tick.
     if (!relativeReins && !alignForward) { deps.player.inputX = ix; deps.player.inputY = iy; } // Camera-aligned reins publish world-space intent below.
     deps.player.inputStrength = inputStrength;
 
@@ -1645,6 +1646,7 @@
           if (Number.isFinite(cameraBearing)) {
             mountCruiseHeading = deps.angleDiff(cameraBearing, 0);
             mountHeadingRebased = true; // Camera already owns this bearing; discard follow lag rather than feeding yaw back into itself.
+            cameraAligned = true;
           }
         } else if (!relativeReins && manualSteering) {
           mountCruiseHeading = Math.atan2(iy, ix); // World-axis reins (non-shoulder camera modes).
@@ -1705,7 +1707,7 @@
     const movedDy = m.y - stepStartY;
     const movedPx = Math.hypot(movedDx, movedDy);
     ridingDebug.reinsRelative = relativeReins; // Preserve the actual current steering mode in Pixel Probe.
-    ridingDebug.cameraAlignForward = alignForward && !manualHop && !crossingRocks && throttle; // Mobile diagnostic for the forward camera command.
+    ridingDebug.cameraAlignForward = cameraAligned; // Mobile diagnostic for the forward camera command.
     ridingDebug.ignoredForwardDiagonal = ignoredForwardDiagonal;
     if (dt > 0 && movedPx > 0) {
       m.vx = movedDx / dt;
