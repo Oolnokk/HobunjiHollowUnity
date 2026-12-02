@@ -240,7 +240,7 @@ for (const name of ['key-item-system','delvers-guild-story','ruin-sites','dev-ra
     }};
   const runtimeContext=vm.createContext({window:ruinRuntimeWindow,document:{readyState:'loading',addEventListener(){},getElementById(){return null;},
     body:{appendChild(frame){frame.isConnected=true;}},createElement(){return {style:{},setAttribute(){},remove(){},contentWindow:{DebrisifierV50:debrisApi}};}},
-    THREE:T,performance:{now:()=>1000},Image:ImageStub,localStorage:{getItem:()=>null},setTimeout,console});
+    THREE:T,performance:{now:()=>1000},Image:ImageStub,localStorage:{getItem:()=>null},setTimeout,clearTimeout,console});
   vm.runInContext(source('dev-random-ruin-interior-map'),runtimeContext);
   ruinRuntimeWindow.GridTileAccessors.init({_buildingScenes:buildingScenes});
   ruinRuntimeWindow.DevSpawner.init(areaDeps);
