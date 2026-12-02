@@ -8,7 +8,7 @@
   // (game.js). Extracted out of game.js following the same
   // window.<Namespace> + init(deps) pattern as its sibling shop modules.
   // The tool-mastery/metal system itself (METAL_DEFS, TOOL_ITEM_DEFS,
-  // toolPlating/toolReinforcementMetal/etc.) stays in game.js — it's
+  // toolPlating/toolReinforcementProgress/etc.) stays in game.js — it's
   // foundational, read by combat/crafting too, not owned by this shop —
   // and comes in through deps. gearInventory is threaded as a getter
   // since character load/logout reassigns it wholesale.
@@ -29,7 +29,7 @@
   }
 
   let metalCraftActiveShape = null; // set from deps.UNLOCKED_TOOL_SHAPES[0] on first render
-  const CRAFT_BAR_COST    = 3;  // bars of the chosen metal, for a new tool or a reinforcement
+  const CRAFT_BAR_COST    = 3;  // bars of the chosen metal, for a new tool and again for each reforge
   const CRAFT_LABOR_GOLD  = 15; // gold labor fee, same for crafting new or reinforcing
   const PLATE_BAR_COST    = 1;  // bars of the plating metal (cosmetic or resistant)
   const PLATE_LABOR_GOLD  = 8;
@@ -121,7 +121,7 @@
     if (!deps.UNLOCKED_TOOL_SHAPES.includes(shapeKey) || !deps.VERDIGRIS_METAL_KEYS.includes(metalKey)) { deps.showToast('Discover this weapon shape and choose a smithing metal first.', false); return; }
     const itemKey = deps.craftedToolItemKey(shapeKey, metalKey); // Reject repeated purchases before charging materials or changing an item's grade.
     if (deps.getGearInventory()?.tools?.[itemKey]) { deps.showToast('You already own this tool in that metal.', false); return; }
-    const forgeBars = window.MetalReinforcement.forgeBarCost(CRAFT_BAR_COST, metalKey, deps.METAL_DEFS); // Higher-tier new tools cost more bars instead of bypassing the metal sink.
+    const forgeBars = window.MetalReinforcement.forgeBarCost(CRAFT_BAR_COST, metalKey, deps.METAL_DEFS); // Same bar cost for every structural metal; metals are sidegrades.
     const barKey = deps.metalBarItemKey(metalKey);
     if ((deps.inventory[barKey] || 0) < forgeBars) { deps.showToast(`Not enough ${deps.METAL_DEFS[metalKey].label} bars.`, false); return; }
     if ((deps.inventory.gold || 0) < CRAFT_LABOR_GOLD) { deps.showToast("Not enough gold for the smith's labor.", false); return; }
@@ -131,7 +131,7 @@
     const gearInventory = deps.getGearInventory();
     if (!gearInventory.tools) gearInventory.tools = {};
     gearInventory.tools[itemKey] = true;
-    deps.setToolReinforcement(itemKey, metalKey, 0); // New forging starts at grade I; old saves without grades retain their original power.
+    deps.setToolReinforcement(itemKey, 0); // New forging starts unreforged (rank 1); old saves keep their converted rank.
     deps.saveGearInventory();
     // A newly-created crafted tool must immediately replace its base sprite
     // world texture with the metal/mastery-generated canvas. Previously only
@@ -258,22 +258,62 @@
     });
   }
 
-  // Each purchase advances exactly one reinforcement grade. The tool keeps its
-  // literal item key, sprite/verdigris, plating, and independent mastery.
+  // One-line combat specialization for a structural metal (combat only; work efficacy is rank-based).
+  function materialSummary(metalKey) {
+    const d = window.MetalReinforcement?.describeMaterial?.(metalKey);
+    if (!d) return '';
+    if (d.neutral) return 'Balanced: no combat bonus or penalty';
+    return [...d.bonuses, ...d.penalties].join(' · ');
+  }
+
+  // Bars the item originally cost to forge; every reforge consumes the same
+  // number of the item's own structural bars (larger modular weapons cost more).
+  function forgeBaseBars(itemKey) {
+    const def = deps.TOOL_ITEM_DEFS[itemKey];
+    if (def?.modular) return Math.max(0, Number(window.ModularWeapons?.getConfig?.()?.craftCost?.bars) || CRAFT_BAR_COST);
+    return CRAFT_BAR_COST;
+  }
+  const oreItemKey = oreKey => (deps.metalOreItemKey ? deps.metalOreItemKey(oreKey) : 'ore_' + oreKey);
+  const stock = key => Math.max(0, Number(deps.inventory[key]) || 0); // Missing/NaN stacks count as zero, never as "enough".
+
+  function nextReforge(itemKey) {
+    const current = deps.toolReinforcementProgress(itemKey);
+    return current ? window.MetalReinforcement?.next(current, { baseBars: forgeBaseBars(itemKey) }) : null;
+  }
+
+  // Each purchase advances exactly one reforge rank. The tool keeps its literal
+  // item key, structural metal, sprite/verdigris, plating and independent mastery.
+  // Everything is validated before anything is removed, and the whole change
+  // commits through GearMemberTransaction (rolled back if the save fails).
   function reinforceMetalTool(itemKey) {
     const def = deps.TOOL_ITEM_DEFS[itemKey];
     if (!def?.metalKey || !deps.getGearInventory()?.tools?.[itemKey]) return;
-    const current = deps.toolReinforcementProgress(itemKey); // Authoritative per-item saved grade/legacy strength.
-    const next = window.MetalReinforcement?.next(current, deps.METAL_DEFS, deps.VERDIGRIS_METAL_KEYS); // Only the immediate next grade may be purchased.
-    if (!next) { deps.showToast('This tool has reached maximum reinforcement.', false); return; }
-    const barKey = deps.metalBarItemKey(next.metalKey);
-    if ((deps.inventory[barKey] || 0) < next.bars) { deps.showToast(`Need ${next.bars} ${deps.METAL_DEFS[next.metalKey].label} bars for ${next.label}.`, false); return; }
-    if ((deps.inventory.gold || 0) < next.gold) { deps.showToast("Not enough gold for the smith's labor.", false); return; }
-    deps.inventory[barKey] -= next.bars;
-    deps.clampInventoryStack(barKey);
-    deps.inventory.gold -= next.gold;
-    deps.setToolReinforcement(itemKey, next.metalKey, next.grade);
-    deps.showToast(`${def.label} reinforced to ${next.label}!`, true);
+    const next = nextReforge(itemKey); // Only the immediate next rank may be purchased.
+    if (!next) { deps.showToast('This weapon cannot be reforged any further yet.', false); return; }
+    const oreKey = oreItemKey(next.oreKey);
+    const barKey = deps.metalBarItemKey(def.metalKey);
+    const oreLabel = window.MetalReinforcement.MATERIAL_BY_KEY[next.oreKey]?.label || next.oreKey;
+    if (stock(oreKey) < next.oreCount) { deps.showToast(`Need ${next.oreCount} ${oreLabel} Ore for ${next.label}.`, false); return; }
+    if (stock(barKey) < next.bars) { deps.showToast(`Need ${next.bars} ${deps.METAL_DEFS[def.metalKey].label} bars to reforge.`, false); return; }
+    if (stock('gold') < next.gold) { deps.showToast("Not enough gold for the smith's labor.", false); return; }
+    const api = window.MetalReinforcement;
+    const apply = () => {
+      deps.inventory[oreKey] = stock(oreKey) - next.oreCount;
+      deps.inventory[barKey] = stock(barKey) - next.bars;
+      deps.inventory.gold = stock('gold') - next.gold;
+      deps.clampInventoryStack(oreKey);
+      deps.clampInventoryStack(barKey);
+      const gear = deps.getGearInventory();
+      gear.toolReinforcement ||= {};
+      gear.toolReinforcement[itemKey] = { version: api.RECORD_VERSION, rank: next.rank };
+      return { ok: true };
+    };
+    // One gear + world-member write; ore, bars, gold and the rank all roll back together on failure.
+    const result = window.GearMemberTransaction?.run
+      ? window.GearMemberTransaction.run({ inventoryKeys: [oreKey, barKey], mutate: apply })
+      : (apply(), deps.saveGearInventory(), { ok: true });
+    if (!result?.ok) { deps.showToast('The reforge could not be saved; nothing was spent.', false); return; }
+    deps.showToast(`${def.label} reforged to ${next.label}!`, true);
     renderMetalCraftShopPage();
     deps.buildInventoryGrid();
     deps.saveMemberWorldData();
@@ -354,7 +394,8 @@
       row.innerHTML = `
         <div class="sh-icon">🔶</div>
         <div class="sh-info">
-          <div class="sh-name">${deps.esc(metal.label)} ${deps.esc(deps.TOOL_SHAPE_DEFS[metalCraftActiveShape].label)} (tier ${metal.tier})</div>
+          <div class="sh-name">${deps.esc(metal.label)} ${deps.esc(deps.TOOL_SHAPE_DEFS[metalCraftActiveShape].label)}</div>
+          <div class="sh-desc">${deps.esc(materialSummary(metalKey))}</div>
           <div class="sh-desc">Bars owned: ${owned}${alreadyOwned ? ' — already smithed' : ''}</div>
           <div class="sh-price">${forgeBars} bars + ${CRAFT_LABOR_GOLD}g</div>
         </div>
@@ -378,9 +419,11 @@
         const def = deps.TOOL_ITEM_DEFS[itemKey];
         const verdigrisPct = Math.round(deps.toolVerdigrisFraction(itemKey) * 100);
         const plating = deps.toolPlating(itemKey);
-        const reinforcement = deps.toolReinforcementProgress(itemKey); // Current saved grade, including legacy-strength equipment.
-        const nextReinforcement = window.MetalReinforcement?.next(reinforcement, deps.METAL_DEFS, deps.VERDIGRIS_METAL_KEYS); // The one affordable-or-unaffordable step shown in the shop.
-        const nextBarsOwned = nextReinforcement ? (deps.inventory[deps.metalBarItemKey(nextReinforcement.metalKey)] || 0) : 0; // Used by the visible cost/stock notice.
+        const reinforcement = deps.toolReinforcementProgress(itemKey); // Current saved reforge rank (legacy saves already converted).
+        const nextReinforcement = nextReforge(itemKey); // The one affordable-or-unaffordable step shown in the shop.
+        const nextOreLabel = nextReinforcement ? (window.MetalReinforcement.MATERIAL_BY_KEY[nextReinforcement.oreKey]?.label || nextReinforcement.oreKey) : '';
+        const nextOreOwned = nextReinforcement ? stock(oreItemKey(nextReinforcement.oreKey)) : 0;
+        const nextBarsOwned = nextReinforcement ? stock(deps.metalBarItemKey(def.metalKey)) : 0; // Used by the visible cost/stock notice.
         const platingText = plating
           ? (plating.mode === 'cosmetic' ? `Plated: ${deps.METAL_DEFS[plating.metalKey]?.label}`
             : plating.mode === 'pattern' ? 'Authored verdigris-removal pattern'
@@ -411,15 +454,16 @@
           <div class="sh-icon">${def.icon}</div>
           <div class="sh-info">
             <div class="sh-name">${deps.esc(def.label)}</div>
-            <div class="sh-desc">${deps.esc(platingText)} — Mastery ${deps.toolMasteryLevel(itemKey)}/5 — Reinforcement: ${reinforcement ? deps.esc(reinforcement.label) + ' (' + (reinforcement.rank + 1) + '/' + (reinforcement.maxRank + 1) + ')' : 'N/A'}</div>
+            <div class="sh-desc">${deps.esc(platingText)} — Mastery ${deps.toolMasteryLevel(itemKey)}/5 — Reforge: ${reinforcement ? deps.esc(reinforcement.label) + ' (' + reinforcement.displayRank + '/' + (reinforcement.maxRank + 1) + ')' : 'N/A'}</div>
+            <div class="sh-desc">${deps.esc(materialSummary(def.metalKey))}</div>
             <div class="mc-tool-controls">
               <select class="mc-plate-select">${plateOptions}</select>
               <button class="shop-buy-btn mc-plate-btn">Apply</button>
             </div>
             ${nextReinforcement ? `<div class="mc-tool-controls">
-              <button class="shop-buy-btn mc-reinforce-btn">Reinforce to ${deps.esc(nextReinforcement.label)} (${nextReinforcement.bars} bars + ${nextReinforcement.gold}g)</button>
+              <button class="shop-buy-btn mc-reinforce-btn">Reforge to ${deps.esc(nextReinforcement.label)} (${nextReinforcement.oreCount} ${deps.esc(nextOreLabel)} Ore + ${nextReinforcement.bars} bars + ${nextReinforcement.gold}g)</button>
             </div>
-            <div class="sh-desc">Next step: ${deps.esc(nextReinforcement.label)} · ${nextBarsOwned}/${nextReinforcement.bars} bars owned · Power ${reinforcement.multiplier.toFixed(3)}× → ${nextReinforcement.multiplier.toFixed(3)}×</div>` : '<div class="sh-desc">Maximum metal reinforcement reached.</div>'}
+            <div class="sh-desc">Next: ${deps.esc(nextReinforcement.label)} · ${nextOreOwned}/${nextReinforcement.oreCount} ore · ${nextBarsOwned}/${nextReinforcement.bars} ${deps.esc(deps.METAL_DEFS[def.metalKey].label)} bars · Power ${reinforcement.multiplier.toFixed(3)}× → ${nextReinforcement.multiplier.toFixed(3)}×</div>` : '<div class="sh-desc">No further reforge is currently possible.</div>'}
           </div>
         `;
         const previewKey = 'tool:' + itemKey; // Stable selection for this literal owned weapon.

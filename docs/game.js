@@ -1967,6 +1967,13 @@
         silver:  { label: 'Silver Ore',  hex: '#C0C0C0', verdigrisHex: null, oxidationAmount: 0 },
         gold:    { label: 'Gold Ore',    hex: '#D4AF37', verdigrisHex: null, oxidationAmount: 0 },
       }; // Used by mine drops, inventory registration, crafting discovery, and the masked rock-texture recolor.
+      // Reforge (upgrade) ores — minerals, not refined metals: no smelting recipe, no
+      // bars, never in METAL_DEFS. `source: 'reforge'` keeps them out of every generic
+      // ore roll (see isGenericOreKey); only mine deposits and ruin vault rewards grant them.
+      for (const material of window.MetalReinforcement?.REFORGE_MATERIALS || []) {
+        ORE_DEFS[material.key] = { label: material.label + ' Ore', hex: material.hex, verdigrisHex: null, oxidationAmount: 0, source: 'reforge', mineTier: material.mineTier };
+      }
+      function isGenericOreKey(oreKey) { return !!ORE_DEFS[oreKey] && ORE_DEFS[oreKey].source !== 'reforge'; }
       const METAL_BAR_RECIPES = {
         nativeCopper:    { copper: 5 },
         lowTinBronze:    { tinCopper: 5 },
@@ -1994,12 +2001,11 @@
       function metalBarItemKey(metalKey) { return 'bar_' + metalKey; }
       function metalOreItemKey(oreKey) { return 'ore_' + oreKey; }
 
-      // A tier-linear damage/efficacy scalar — read by both weaponAbility()
-      // (combat damage) and, going forward, any other tool-use "efficacy"
-      // roll that wants to share the same material-tier scale.
+      // Structural metals are sidegrades: material no longer scales power.
+      // Power comes from the reforge rank (toolMetalMultiplier); this neutral
+      // fallback remains for unranked items and enemy weapons without a rank.
       function metalDmgMultiplier(metalKey) {
-        const tier = METAL_DEFS[metalKey]?.tier;
-        return tier ? 0.85 + tier * 0.05 : 1; // tier1=0.90 … tier6=1.15
+        return 1;
       }
 
       // ── Tool "shapes" (the physical object) vs. metal (what it's crafted
@@ -2200,12 +2206,12 @@
         saveGearInventory();
       }
 
-      // Material identity stays fixed while each tool's reinforcement grade advances.
-      // Older { metalKey } saves retain their pre-update power exactly; new entries
-      // store { metalKey, grade } and gain power in 23 smaller steps.
-      function toolReinforcementMetal(itemKey) {
-        return gearInventory?.toolReinforcement?.[itemKey]?.metalKey || null;
-      }
+      // Reforge rank (vertical power) is stored per item as { version: 2, rank };
+      // the structural metal is the item's own metalKey and never changes.
+      // Rank drives BOTH combat damage and work-tool efficacy (toolMetalMultiplier);
+      // the metal's combat-only specialization lives in MetalReinforcement.MATERIAL_PROFILES
+      // and is applied by WeaponShapeStats, never here. Pre-v2 saves convert on read
+      // (and on next write) to the smallest rank at least as strong as before.
       function toolReinforcementProgress(itemKey) {
         return window.MetalReinforcement?.status(
           TOOL_ITEM_DEFS[itemKey]?.metalKey,
@@ -2213,20 +2219,38 @@
           METAL_DEFS, VERDIGRIS_METAL_KEYS
         ) || null;
       }
-      function setToolReinforcement(itemKey, metalKey, grade) {
-        if (!gearInventory || !TOOL_ITEM_DEFS[itemKey]?.metalKey || !VERDIGRIS_METAL_KEYS.includes(metalKey)) return false;
-        if (grade !== undefined && (!Number.isInteger(grade) || grade < 0 || grade >= window.MetalReinforcement.GRADES_PER_METAL)) return false;
-        if (METAL_DEFS[metalKey].tier < METAL_DEFS[TOOL_ITEM_DEFS[itemKey].metalKey].tier) return false;
+      function setToolReinforcement(itemKey, rank) {
+        const api = window.MetalReinforcement;
+        if (!gearInventory || !api || !TOOL_ITEM_DEFS[itemKey]?.metalKey) return false;
+        if (!Number.isInteger(rank) || rank < 0 || rank > api.MAX_RANK) return false;
         if (!gearInventory.toolReinforcement) gearInventory.toolReinforcement = {};
-        gearInventory.toolReinforcement[itemKey] = grade === undefined ? { metalKey } : { metalKey, grade };
+        gearInventory.toolReinforcement[itemKey] = { version: api.RECORD_VERSION, rank };
         saveGearInventory();
         return true;
       }
+      // Rewrites every legacy record in place (no save; the caller's next save persists it).
+      function migrateToolReinforcementRecords(gear) {
+        const api = window.MetalReinforcement;
+        if (!api || !gear) return 0;
+        let changed = 0;
+        for (const itemKey of Object.keys(gear.tools || {})) {
+          const metalKey = TOOL_ITEM_DEFS[itemKey]?.metalKey;
+          if (!metalKey) continue;
+          const saved = gear.toolReinforcement?.[itemKey];
+          if (saved && Number(saved.version) === api.RECORD_VERSION) continue;
+          const record = api.migrate(metalKey, saved, METAL_DEFS, VERDIGRIS_METAL_KEYS);
+          if (!record) continue;
+          if (!gear.toolReinforcement) gear.toolReinforcement = {};
+          gear.toolReinforcement[itemKey] = { version: record.version, rank: record.rank };
+          changed++;
+        }
+        return changed;
+      }
 
-      // Only the numeric combat/tool efficacy changes. Art and mastery remain
-      // based on the literal forged tool and its existing item key.
+      // The item's own forged metal. Kept as a named accessor because gear cards
+      // and verdigris code read it; reinforcement no longer swaps the metal.
       function toolEffectiveMetalKey(itemKey) {
-        return toolReinforcementMetal(itemKey) || TOOL_ITEM_DEFS[itemKey]?.metalKey || null;
+        return TOOL_ITEM_DEFS[itemKey]?.metalKey || null;
       }
       function toolMetalMultiplier(itemKey) {
         return toolReinforcementProgress(itemKey)?.multiplier ?? metalDmgMultiplier(toolEffectiveMetalKey(itemKey));
@@ -2463,7 +2487,7 @@
           toolPlating: {},
           // Fresh-character crafted copper tools explicitly start at Copper I.
           // Ungraded entries from existing characters remain legacy strength.
-          toolReinforcement: Object.fromEntries(['hoe_nativeCopper', 'hatchet_nativeCopper', 'fishingmace_nativeCopper', 'fishingspear_nativeCopper', 'pickshovel_nativeCopper'].map(itemKey => [itemKey, { metalKey: 'nativeCopper', grade: 0 }])),
+          toolReinforcement: Object.fromEntries(['hoe_nativeCopper', 'hatchet_nativeCopper', 'fishingmace_nativeCopper', 'fishingspear_nativeCopper', 'pickshovel_nativeCopper'].map(itemKey => [itemKey, { version: 2, rank: 0 }])),
           // Spent on ability-upgrade choices (level N choice costs N motes —
           // see combat-progression.js); earned from combat (creature kills)
           // and other future sources. Character save data, not world data.
@@ -17897,7 +17921,7 @@
             const amount = 2 + (shelf.routeId % 3); // Fixed per-rock amount; prevents rerolling on repeated failed actions.
             inventory.stone = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.stone || 0) + amount);
             rewards.push(amount + ' Stone');
-            const metals = Object.keys(ORE_DEFS || {});
+            const metals = Object.keys(ORE_DEFS || {}).filter(isGenericOreKey); // Reforge ores never come from generic cliff rocks.
             const oreKey = metals.length ? metals[shelf.routeId % metals.length] : null;
             const oreItem = oreKey ? metalOreItemKey(oreKey) : null;
             if (oreItem) {
@@ -18306,7 +18330,7 @@
         ITEM_DEFS[key] = {
           icon: '🪨', label: ore.label, cat: 'material', sellPrice: 2,
           tags: ['Material', 'Ore', oreKey],
-          desc: oreKey === 'tin' ? 'Cassiterite, a natural tin mineral. Smelt into tin or high-tin bronze; can also alloy with copper.' : 'Raw mineral ore. Smelt five matching ore into a bar or use discovered recipes to alloy metals.',
+          desc: ore.source === 'reforge' ? `A rare deep-mine mineral. A smith uses it to reforge a weapon or tool to a higher rank.` : oreKey === 'tin' ? 'Cassiterite, a natural tin mineral. Smelt into tin or high-tin bronze; can also alloy with copper.' : 'Raw mineral ore. Smelt five matching ore into a bar or use discovered recipes to alloy metals.',
         };
       });
 
@@ -33741,7 +33765,6 @@
         setToolPlating,
         toolVerdigrisPatternEligible,
         setToolVerdigrisPattern,
-        toolReinforcementMetal,
         toolReinforcementProgress,
         setToolReinforcement,
         toolEffectiveMetalKey,
@@ -34780,6 +34803,7 @@
         }
         if (!gearInventory.toolMastery || typeof gearInventory.toolMastery !== 'object') gearInventory.toolMastery = {};
         if (typeof gearInventory.motesOfProwess !== 'number') gearInventory.motesOfProwess = 0;
+        migrateToolReinforcementRecords(gearInventory); // Pre-v2 { metalKey, grade } records -> { version: 2, rank } at no less than their old power.
         gearInventory.specialAmmo = Math.max(0, Math.min(8, Math.floor(Number(gearInventory.specialAmmo) || 0)));
         if (!gearInventory.rangedAmmoLoadouts || typeof gearInventory.rangedAmmoLoadouts !== 'object') gearInventory.rangedAmmoLoadouts = {};
         if (!Array.isArray(gearInventory.unlockedSpecialAmmo)) gearInventory.unlockedSpecialAmmo = [];

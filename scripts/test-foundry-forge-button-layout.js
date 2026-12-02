@@ -44,7 +44,7 @@ function setup(inventory, gear = { tools: {} }) {
     inventory, getGearInventory: () => gear, TOOL_ITEM_DEFS: { [key]: definition }, UNLOCKED_TOOL_SHAPES: ['shaft', 'head'],
     VERDIGRIS_METAL_KEYS: ['copper'], METAL_DEFS: { copper: { tier: 1, label: 'Copper', hex: '#b87333' } },
     metalBarItemKey: metal => 'bar_' + metal, clampInventoryStack() {}, saveGearInventory() {},
-    setToolReinforcement(itemKey, metalKey, grade) { assert.equal(itemKey, key); assert.equal(metalKey, 'copper'); assert.equal(grade, 0); }, // New foundry items begin at material grade I.
+    setToolReinforcement(itemKey, rank) { assert.equal(itemKey, key); assert.equal(rank, 0); }, // New foundry items begin unreforged (rank 1).
     buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData() {}, showToast: (...parts) => toasts.push(parts),
     rerender: () => { rerenders++; },
   });

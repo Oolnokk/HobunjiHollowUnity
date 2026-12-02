@@ -972,7 +972,7 @@
     const rolledMetalKey = configuredMetalKey ? null : rollBanditWeaponMetalKey(cfg, rank, tier);
     const metalKey = configuredMetalKey || rolledMetalKey; // Final material passed to item-key generation and damage scaling.
     const weaponKey = deps.craftedToolItemKey(shapeKey, metalKey);
-    const gradedMultiplier = cfg?._preserveMineEnemyTiers ? null : window.EnemyTierProgression?.weaponMultiplier(metalKey, tier, deps.METAL_DEFS, deps.VERDIGRIS_METAL_KEYS); // Humanoid weapon damage uses exactly the same I-IV power grades as smithing.
+    const gradedMultiplier = cfg?._preserveMineEnemyTiers ? null : window.EnemyTierProgression?.weaponMultiplier(metalKey, tier, deps.METAL_DEFS, deps.VERDIGRIS_METAL_KEYS); // Danger tier -> reforge-equivalent rank on the player's curve; metal only specializes.
     return { weaponKey, shapeKey, metalKey, dmgType: shape.dmgType || 'sharp', dmgMultiplier: gradedMultiplier ?? deps.metalDmgMultiplier(metalKey) };
   }
 
@@ -1137,12 +1137,13 @@
     const rangedWeaponKey = isFlasker||cfg._rootledootWeaponPool ? null : banditRangedWeaponFor(cfg, rank);
     const banditFlaskLoadout = isFlasker ? rollBanditFlaskLoadout(cfg) : []; // Per-entity definition; uses never decrement it.
     const flaskerTuning = isFlasker ? banditFlaskerTuning(cfg) : null; // Shared AI/loot tuning stored with this spawned hostile.
-    const shapeStats = ((cfg._rootledootWeaponPool||cfg._namedNpcCombat)?window.WeaponShapeStats?.forKey?.(weapon.weaponKey,deps.TOOL_ITEM_DEFS[weapon.weaponKey]):window.WeaponShapeStats?.forShape?.(weapon.shapeKey)) || { power: 1, speed: 1, range: 1, efficiency: 1 }; // NPCs use the same physical shape stats as player weapons.
+    const shapeStats = ((cfg._rootledootWeaponPool||cfg._namedNpcCombat)?window.WeaponShapeStats?.forKey?.(weapon.weaponKey,deps.TOOL_ITEM_DEFS[weapon.weaponKey]):(window.WeaponShapeStats?.withMaterial?.(window.WeaponShapeStats.forShape(weapon.shapeKey), weapon.metalKey) ?? window.WeaponShapeStats?.forShape?.(weapon.shapeKey))) || { power: 1, speed: 1, range: 1, efficiency: 1 }; // NPCs use the same physical shape + structural-metal speed/stamina stats as player weapons.
     const weaponEfficiency = Number(shapeStats.efficiency); // Validate the shape's stamina efficiency before using it for both attack cost and capacity.
     const attackStaminaCost = BANDIT_ATTACK_STAMINA_COST / (Number.isFinite(weaponEfficiency) && weaponEfficiency > 0 ? weaponEfficiency : 1); // The opening-attack gate and capacity floor must use the same final cost.
     const minimumAttacks = cfg?._preserveMineEnemyTiers ? 1 : 2; // Keep the original mine stamina curve wherever viable; new danger-tier bandits need two affordable openings.
     const maxStamina = Math.max(1, Math.round(BANDIT_BASE_MAX_STAMINA * statMul), Math.ceil(attackStaminaCost * minimumAttacks)); // Do not scale a fighter's attack budget below the stamina cost of its own weapon.
-    const dmgMul = statMul * (1 + mastery * BANDIT_MASTERY_DAMAGE_PER_LEVEL) * weapon.dmgMultiplier * shapeStats.power;
+    const materialDamage = window.MetalReinforcement?.materialDamageFactor?.(weapon.metalKey, weapon.dmgType) ?? 1; // Same structural-metal direct/sharp/blunt specialization the player's weapons get.
+    const dmgMul = statMul * (1 + mastery * BANDIT_MASTERY_DAMAGE_PER_LEVEL) * weapon.dmgMultiplier * shapeStats.power * materialDamage;
     const held = Number(cfg?.heldAbilitiesByRank?.[rank] ?? 0);
     const pursuit = cfg?.combatPursuit; // Normal-bandit-specific awareness and sprint pacing, supplied by the existing bandit config.
     const quickTuning = cfg?.quickAttackTuning; // Per-tier chance affects Exhaust Cutter and Mercy Spike; Backstab Flick uses positional tactics.
