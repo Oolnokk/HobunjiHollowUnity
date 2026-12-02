@@ -654,6 +654,24 @@
     return setSolvedBase(node, 'quaternion', node.quaternion);
   }
 
+  // A native author changing only one vector component must not absorb
+  // another axis's additive result into its own baseline.
+  function solvedAxis(node, property, axis) {
+    if (!valid(node, property, axis) || property === 'rotation') return undefined;
+    const slot = slotFor(node, property, axis, false);
+    return slot?.owners.size && matches(node, slot) ? slot.base : node[property][axis];
+  }
+
+  function setSolvedAxis(node, property, axis, value) {
+    if (!valid(node, property, axis) || property === 'rotation' || !Number.isFinite(value)) { stats.invalidInputs++; return false; }
+    if (!canWriteSolvedTransform(node, property)) { overlayStats.solverConflicts++; return false; }
+    const slot = slotFor(node, property, axis, false);
+    if (slot) { slot.base = value; write(node, slot); }
+    else node[property][axis] = value;
+    overlayStats.solverPublications++;
+    return true;
+  }
+
   function setSolvedVector(node, property, x, y, z) {
     if ((property !== 'position' && property !== 'scale') || !node?.[property]?.set
       || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
@@ -1036,7 +1054,7 @@
   const compositor = Object.freeze({
     applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty, createMatrixSession,
     setAxis, setPosition, setQuaternion, setAbsoluteBase,
-    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedQuaternion, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
+    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedQuaternion, solvedAxis, setSolvedAxis, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
     getDebug() {
       return { ...stats, ...absoluteStats, ...overlayStats, activeAbsoluteClaims, activeRenderPoses, activeMatrixClaims,
         absoluteOwners: Array.from(absoluteOwnerCounts, ([owner, claims]) => ({ owner, claims })), // Only enumerated on explicit mobile diagnostics.

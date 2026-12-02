@@ -19,6 +19,7 @@ const windowObject = {
 windowObject.window = windowObject;
 const context = vm.createContext(windowObject);
 vm.runInContext(defaultsSource, context, { filename: 'character-rig-scale-defaults.js' });
+vm.runInContext(fs.readFileSync('docs/js/rig-transform-layers.js','utf8'), context);
 vm.runInContext(source, context, { filename: 'character-rig-scale.js' });
 
 // Objects returned across the vm context boundary have a different
@@ -324,6 +325,34 @@ assert.doesNotMatch(source, /anchor\.position\s*=|anchors\[[^\]]+\]\.position\s*
 // Full Character Scale is outside Animation Author's private IIFE. It must use
 // the supported public editor API / backdrop scene instead of pretending those
 // private bindings are globally reachable and then recursively wrapping itself.
+// Actual scale authoring composes with named effects rather than treating them as new anatomy.
+{
+  const ledger=context.ActorRigCompositor;
+  const head=makeBone(), root=makeParent(head,1);
+  const authored={x:1,y:1.2,head:1,offsetY:.1};
+  api.applyToParent(root,'mao-ao','male',authored);
+  const base=root.scale.y, headY=head.position.y;
+  ledger.setAxis(root,'scale-squash','scale','y',.15);
+  ledger.setAxis(head,'head-bob','position','y',.05);
+  for(let k=0;k<4;k++) assert(api.applyToParent(root,'mao-ao','male',authored));
+  assert(Math.abs(root.scale.y-base-.15)<1e-9);
+  assert(Math.abs(head.position.y-headY-.05)<1e-9);
+  head.scale.clone=function(){return {x:this.x,y:this.y,z:this.z,clone:this.clone,copy:this.copy};};
+  head.scale.copy=function(v){this.set(v.x,v.y,v.z);};
+  const claim=ledger.createAbsoluteSession('head-stretch');
+  assert(claim.capture(head,['scale']));
+  const oldWidth=root.scale.x;
+  assert.equal(api.applyToParent(root,'mao-ao','male',{...authored,x:1.5}),false);
+  assert.equal(api.clearFromParent(root),false);
+  assert.equal(root.scale.x,oldWidth);
+  claim.release();
+  assert(api.clearFromParent(root));
+  assert(Math.abs(root.scale.y-1-.15)<1e-9);
+  assert(Math.abs(head.position.y-.4-.05)<1e-9);
+  ledger.clear(root,'scale-squash'); ledger.clear(head,'head-bob');
+  assert(Math.abs(root.scale.y-1)<1e-9);
+  assert(Math.abs(head.position.y-.4)<1e-9);
+}
 const scaleHostSource = fs.readFileSync('docs/js/character-scale-comparison-host-bridge.js', 'utf8');
 const scaleComparisonSource = fs.readFileSync('docs/js/character-scale-comparison.js', 'utf8');
 const scaleBootstrapSource = fs.readFileSync('docs/js/attachment-rig-latest-authored-snapshot.js', 'utf8');
