@@ -56,7 +56,7 @@
     return ()=>unregister(record.area,record.id,record);
   }
   function clearArea(area){return areas.delete(area);}
-  function staticHit(area,x,z,half,worldY,channel){
+  function staticHit(area,x,z,half,worldY,channel,verticalHalf=half){
     const index=areas.get(area);if(!index)return null;
     for(let bz=Math.floor((z-half)/CELL);bz<=Math.floor((z+half)/CELL);bz++){
       for(let bx=Math.floor((x-half)/CELL);bx<=Math.floor((x+half)/CELL);bx++){
@@ -66,20 +66,20 @@
           if(record.role!=='solid'||(channel==='projectile'&&!record.blocksProjectiles))continue;
           const b=record.bounds;
           if(x+half<=b.minX||x-half>=b.maxX||z+half<=b.minZ||z-half>=b.maxZ)continue;
-          if(Number.isFinite(worldY)&&(worldY+half<=b.minY||worldY-half>=b.maxY))continue;
+          if(Number.isFinite(worldY)&&(worldY+verticalHalf<=b.minY||worldY-verticalHalf>=b.maxY))continue;
           return record;
         }
       }
     }
     return null;
   }
-  function declaredSupportAt(area,x,z,maxY=Infinity){
+  function declaredSupportAt(area,x,z,maxY=Infinity,minY=-Infinity){
     const bucket=areas.get(area)?.buckets.get(key(Math.floor(x/CELL),Math.floor(z/CELL)));
     if(!bucket)return null;
     let best=null;
     for(const record of bucket){
       const b=record.bounds;
-      if(!record.standable||b.maxY>maxY||x<b.minX||x>b.maxX||z<b.minZ||z>b.maxZ)continue;
+      if(!record.standable||b.maxY>maxY||b.maxY<minY||x<b.minX||x>b.maxX||z<b.minZ||z>b.maxZ)continue;
       if(!best||b.maxY>best.y)best={id:record.id,y:b.maxY,kind:'declared'};
     }
     return best;
@@ -102,6 +102,43 @@
     if(!validBox(x,z,half)||!Number.isFinite(feetY))return null;
     return root.DynamicSurfaces?.blockerAt?.(x,z,{area,worldY:feetY,radius:half,actorHeight})||null;
   }
+  // Share the native height-aware dynamic support API with projectiles and flight.
+  // Keep its options/scope contract; never sample supports from unrelated stories.
+  function sampleSupport(x,z,options={}){
+    const native=root.DynamicSurfaces?.sampleSupport?.(x,z,options)||null;
+    const area=options.area??root.GridTileAccessors?.getCurrentArea?.(); // Declared colliders are indexed by area.
+    const declared=options.scope==null?declaredSupportAt(area,x,z,options.maxY??Infinity,options.minY??-Infinity):null;
+    return declared&&(!native||declared.y>native.y)?declared:native;
+  }
+  function groundSurfaceAt(area,x,z){
+    return root.AreaFootprintBlockers?.surfaceYAt?.(area,x,z)??null;
+  }
+  function doorBlocks(area,x,z,half,worldY=null){
+    return !!root.InteriorDoorTiles?.blocksBox?.(area,x,z,half,worldY);
+  }
+  function shaftSegmentHit(start,end,radius,intersect){
+    return root.DevRandomRuin?.shaftSegmentHit?.(start,end,radius,intersect)??null;
+  }
+  // Native shaft flight already sweeps voxels, thin wall props, floor and ceiling.
+  // Add only declared solids, not a second traversal of the native shaft geometry.
+  function flightClear(area,ax,ay,az,bx,by,bz,radius,verticalRadius=radius){
+    if(![ax,ay,az,bx,by,bz,radius,verticalRadius].every(Number.isFinite)||radius<=0||verticalRadius<=0)return false;
+    if(area==='map_i_dev_random_ruin'){
+      const native=root.DevRandomRuin?.flightClear;
+      if(typeof native!=='function'||!native(ax,ay,az,bx,by,bz,radius,verticalRadius))return false;
+      if(!areas.get(area)?.buckets.size)return true;
+    }
+    const dx=bx-ax,dy=by-ay,dz=bz-az; // Finite sweep between actual body centers.
+    const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy,dz)/Math.min(.2,radius,verticalRadius)));
+    for(let i=1;i<=steps;i++){
+      const t=i/steps,x=ax+dx*t,y=ay+dy*t,z=az+dz*t;
+      if(area==='map_i_dev_random_ruin'){
+        if(staticHit(area,x,z,radius,y,'body',verticalRadius))return false;
+      }else if(blocksBox(area,x,z,radius,y)||doorBlocks(area,x,z,radius,y)
+        ||dynamicBlockerAt(area,x,z,radius,y-verticalRadius,verticalRadius*2))return false;
+    }
+    return true;
+  }
   function explain(area,x,z,half=0,worldY=null){
     if(!validBox(x,z,half))return ['invalid footprint'];
     const hits=[];
@@ -116,7 +153,7 @@
       for(const record of index.records.values())records.push({id:record.id,area:id,role:record.role,bounds:record.bounds?{...record.bounds}:null,standable:record.standable});
     }
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
-      latestChange:'WorldCollision foundation: shared native obstacle queries and explicit static collision declarations.'};
+      latestChange:'WorldCollision: shared body, flight, projectile support and dungeon geometry queries.'};
   }
-  return Object.freeze({registerCollider,clearArea,blocksBox,supportAt,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({registerCollider,clearArea,blocksBox,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });
