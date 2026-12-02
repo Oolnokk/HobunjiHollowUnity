@@ -588,6 +588,7 @@
   }
   function clearCampMeshes(camp) {
     for (const entry of camp?.propMeshes?.values?.() || []) {
+      entry.disposeCollision?.(); // Remove static crates with the camp, including seasonal migration.
       if (entry.record) window.FoliageFurnitureRuntime?.unregisterExternalInstance?.(camp.zoneId, entry.record.id); // Releases the same player Sit actions registered when this log mesh loaded.
       if (entry.light) entry.light.parent?.remove?.(entry.light);
       if (entry.sharedFoliage) entry.mesh?.parent?.remove?.(entry.mesh);
@@ -1028,6 +1029,7 @@
       if (prior?.mesh?.parent === zone.scene || prior?.pending) continue;
       if (prior?.retryAtMs > performance.now()) continue;
       if (prior) {
+        prior.disposeCollision?.();
         if (prior.light) prior.light.parent?.remove?.(prior.light);
         if (prior.record) window.FoliageFurnitureRuntime?.unregisterExternalInstance?.(camp.zoneId, prior.record.id); // Avoid stale seat hitboxes during asynchronous mesh retries.
         if (prior.sharedFoliage) prior.mesh?.parent?.remove?.(prior.mesh); // Foliage's cloned prototype shares cached V27 geometry; never dispose that shared geometry on a scene rebuild.
@@ -1059,7 +1061,11 @@
         window.FurnitureLightRegistry?.register(light);
         zone.scene.add(light);
       }
-      camp.propMeshes.set(prop.id, { mesh, light, pending: false });
+      const disposeCollision = prop.key==='crateStack' ? window.WorldCollision?.registerCollider({
+        id:'tribal-crate:'+camp.id+':'+prop.id,area:camp.zoneId,role:'solid',standable:true,
+        bounds:{minX:col-.375,maxX:col+.375,minZ:row-.375,maxZ:row+.375,minY:elevationY,maxY:elevationY+.65}
+      }) : null; // crateMesh uses a .75 × .65 × .75 box; no fire or tent interior is filled.
+      camp.propMeshes.set(prop.id, { mesh, light, pending: false, disposeCollision });
     }
   }
   function ensureCurrentCampMeshes() {
