@@ -209,7 +209,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         held.markHeldPlane(plane(0xff0000, 1.05, 0.55, 0.25, holder));
         let water = null; // Water should tint the unobstructed weapon independently of ground depth.
         let crossingPortrait = null; // One portrait crosses the real cover height, so selection alone cannot decide individual pixels.
-        let pet = null, petSplit = null, wetPants = null, dryFoot = null; // Extra depth subjects, away from the gear/portrait controls.
+        let pet = null, petSplit = null, wetPants = null, dryFoot = null, dryPetOverlap = null; // Extra depth subjects, away from the gear/portrait controls.
         if (mode === 'water' || mode === 'slush') {
           // Two wet gear islands at z=0 and z=0.5 guarantee that the
           // unmarked gap at z=0.25 lies INSIDE their union replay bounds.
@@ -263,6 +263,16 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           petSplit.position.z = 0.20;
           Object.assign(petSplit.userData, { hobunjiShoulderSplitOverlay: true, hobunjiPlaneFace: 'front' });
           Object.assign(petSplit.material, { transparent: true, alphaTest: 0.01 });
+          // Overlap a dry, closer pet card with a submerged owner auxiliary card.
+          // Different colors prove owner/pet layering and that the dry foreground stays clear.
+          const ownerOverlay = plane(0xff0000, -2.75, 0.05, 0.20, player);
+          ownerOverlay.position.z = 0.55;
+          ownerOverlay.name = 'player_avatar_front_test_plane';
+          Object.assign(ownerOverlay.material, { transparent: true, alphaTest: 0.01, depthWrite: false });
+          dryPetOverlap = plane(0xffff00, -0.65, 0.20, 0.20, petRoot);
+          dryPetOverlap.position.z = 0.05;
+          Object.assign(dryPetOverlap.userData, { hobunjiShoulderSplitOverlay: true, hobunjiPlaneFace: 'front' });
+          Object.assign(dryPetOverlap.material, { transparent: true, alphaTest: 0.01 });
           pet = { avatarRef: { group: petRoot, frontPlane: petFront }, __hobunjiShoulderFacingInward: true };
           held.setShoulderPetLayering(pet, crossingPortrait, null, crossingPortrait.material, null, { pairedDepth: true });
         }
@@ -330,6 +340,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
               portraitDepthWrite: crossingPortrait.material.depthWrite,
               pantsBelow: read(-2.5, 0.25), footAbove: read(-2.5, 0.75),
               petSplitBelow: read(-2.25, 0.70), petSplitRestored: petSplit.material.depthWrite,
+              dryPetOverlap: read(-2.75, 0.55),
               petPaired: depth.shoulderPetCompositor.active }),
             stencil: depth.stencilBits,
             ...(water && { wetDepth: readWetDepth() }) });
@@ -351,7 +362,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         ...(mode === 'actor-defaults' && { npc: green, animal: green }),
         ...((mode === 'water' || mode === 'slush') && { waterDepthWrite: false, portraitAbove: [255, 0, 0], portraitBelow: [128, 0, 128],
           portraitDepthWrite: false, pantsBelow: [128, 0, 128], footAbove: [255, 0, 0],
-          petSplitBelow: [128, 0, 128], petSplitRestored: true, petPaired: true,
+          petSplitBelow: [128, 0, 128], petSplitRestored: true, dryPetOverlap: [255, 255, 0], petPaired: true,
           wetDepth: [true, false, true, false] }) };
       for (const [frame, pixels] of heldPixels[mode].entries()) {
         assert.deepEqual(pixels, expected, mode + ' held world depth, frame ' + frame);

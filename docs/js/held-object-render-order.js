@@ -690,9 +690,9 @@
   }
   // Mist helpers are prepared before the scoped color draw. Enumerate the
   // same bounded set without mutating flags or touching other scene actors.
-  function pairedShoulderDepthSources(scene) {
+  function pairedShoulderDepthSources(scene, includeLegacy = false) {
     const state=shoulderPetPresentation,avatar=state?.pet?.avatarRef;
-    if(!state?.pairedDepth || !visibleInPairedScene(avatar?.group,scene) ||
+    if((!includeLegacy && !state?.pairedDepth) || !visibleInPairedScene(avatar?.group,scene) ||
       !(visibleInPairedScene(state.frontMesh,scene)||visibleInPairedScene(state.backMesh,scene)))return [];
     const parts=new Set([state.frontMesh,state.backMesh,avatar.frontPlane,avatar.backPlane]);
     visitShoulderOwnerAuxiliaries(state,mesh=>parts.add(mesh));
@@ -3329,10 +3329,10 @@
   // Keep shoulder ordering separate from water eligibility: the active pair's split/auxiliary
   // cards may not belong to the ordinary body registry, but their visible fragments need the same depth stamp.
   function waterPortraitSources(scene, portraits) {
-    if (!previouslyPresentedPet?.avatarRef) return portraits;
-    const paired = pairedShoulderDepthSources(scene); // Same bounded live sources as the mist depth helper.
-    if (!paired.length) return portraits;
-    return [...new Set([...portraits, ...paired])];
+    if (!previouslyPresentedPet?.avatarRef) return { sources: portraits, paired: null };
+    const parts = pairedShoulderDepthSources(scene, true); // Same bounded live sources as the mist depth helper, including legacy color stacks.
+    if (!parts.length) return { sources: portraits, paired: null };
+    return { sources: [...new Set([...portraits, ...parts])], paired: new Set(parts) };
   }
 
   function submergedPortraits(camera, covers, visiblePortraits, scene = null) {
@@ -3342,8 +3342,11 @@
     const scopes = []; // Elected portrait world tiles join gear owners in the clipped water draw.
     const touchingCovers = new Set();
     const nearPlayer = scene ? createLocalReplayFilter(scene) : null; // Distant actors keep ordinary water depth.
-    const sources = waterPortraitSources(scene, visiblePortraits); // The owner's color stack is not reordered or redrawn.
-    const visible = filterOffscreenReplayMeshes(camera, nearPlayer ? sources.filter(nearPlayer) : sources);
+    const { sources, paired } = waterPortraitSources(scene, visiblePortraits); // Preserve the owner/pet color stack.
+    const visible = filterOffscreenReplayMeshes(camera, nearPlayer
+      ? sources.filter(mesh => paired?.has(mesh) || nearPlayer(mesh)) : sources);
+    const dryPair = paired ? [] : null; // A dry foreground card still protects the wet silhouette beneath it.
+    let pairWet = false; // Only expand the stamp if one of the paired cards can actually touch a cover.
     for (const portrait of visible) {
       const world = portrait.matrixWorld?.elements;
       if (!world) continue;
@@ -3356,7 +3359,13 @@
         touchingCovers.add(cover);
         wet = true;
       }
-      if (wet) { portraits.push(portrait); scopes.push(scope); }
+      if (wet) {
+        portraits.push(portrait); scopes.push(scope);
+        if (paired?.has(portrait)) pairWet = true;
+      } else if (paired?.has(portrait)) dryPair.push({ portrait, scope });
+    }
+    if (pairWet) for (const { portrait, scope } of dryPair) {
+      portraits.push(portrait); scopes.push(scope); // Preserve physical depth of the whole color-composited pair.
     }
     return { portraits, scopes, touchingCovers };
   }
@@ -3379,8 +3388,8 @@
       if (!scope) { others[write++] = mesh; continue; } // No verified owner: retain ordinary depth, not an unbounded replay.
       if (!wetCovers.has(scope)) wetCovers.set(scope, covers.filter(cover => tintCoverNearActor(cover, [scope])));
       const wet = wetCovers.get(scope).some(cover => {
-        if (data.hobunjiPantsGarment === true) return true; // GPU-deformed legs use the actual rendered depth, not the wearer's standing tile.
-        return meshOverlapsWaterVolume(mesh, cover, true); // Feet use the same conservative world bounds as rigid weapons.
+        if (data.hobunjiPantsGarment === true || mesh.__hobunjiXrayBoundParity) return true; // The upcoming color pose can differ from rest/stale matrices; the GPU decides.
+        return meshOverlapsWaterVolume(mesh, cover, true); // Rigid feet use the same world bounds as weapons.
       });
       if (wet) feet.push(mesh);
       else others[write++] = mesh;
@@ -4124,7 +4133,7 @@
       registeredBackgroundDepthMeshes: backgroundDepthRegistry.all.size,
       handPlaneProbe: { ...handProbe },
       waterPortraits: lastWaterPortraits,
-      waterDepthMode: 'physical-cover-depth; paired-pet color order unchanged', // Mobile Pixel Probe / debug snapshot.
+      waterDepthMode: 'physical-cover-depth; complete paired-pet depth stamp', // Mobile Pixel Probe / debug snapshot.
       dryGearWaterSkips: lastDryGearWaterSkips,
       waterClipOverflow: lastWaterClipOverflow,
       stencilBits: lastBaseStencilBits,
