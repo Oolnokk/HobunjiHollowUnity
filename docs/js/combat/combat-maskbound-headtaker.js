@@ -158,30 +158,58 @@
     state.bones = headJoints({ ...state.portrait, hostAvatar: state.host?.avatarRef }).map(({ scale, offset }) => {
       const positionJoint = offset || scale; // Large Headtaker yanks act on the nonrotating bone, not on the tiny neck strip.
       return { joint: scale, scale: scale.scale.clone(), positionJoint, position: positionJoint.position.clone() };
-    }); // Both the skull scale and placement are fully restorable after an interrupted attack.
+    }); // These authored rest values are inputs to the stretch equation, not the restoration authority.
+    const compositor = window.ActorRigCompositor;
+    if (!compositor) return true; // Standalone fixture compatibility.
+    const session = compositor.createAbsoluteSession('headtaker-victim-stretch');
+    for (const bone of state.bones) {
+      if (!session.capture(bone.joint, ['scale']) || !session.capture(bone.positionJoint, ['position'])) {
+        session.release();
+        state.bones = []; // No partial claim may survive a rejected grapple.
+        telemetry.poseConflicts = (telemetry.poseConflicts || 0) + 1;
+        return false;
+      }
+    }
+    state.boneSession = session;
+    return true;
   }
 
   function stretch(state, amount) {
-    if (!state.bones) return;
+    if (!state.bones) return true;
+    if (state.boneSession && !state.boneSession.owns()) {
+      state.poseRejected = true; // A replacement scale/placement owner must not be overwritten by an old attack.
+      return false;
+    }
     for (const bone of state.bones) {
       bone.joint.scale.copy(bone.scale);
       bone.joint.scale.y *= 1 + amount;
       bone.positionJoint.position.copy(bone.position);
       bone.positionJoint.position.y += state.portrait.height * amount * 0.18;
     }
+    if (state.boneSession && !state.boneSession.stamp()) { state.poseRejected = true; return false; }
+    return true;
   }
 
   // Headtaker owns only the victim's NECK rotation; body motion, movement
   // input, gait and the skinned head-scale stretch are independent.
   function applyVictimNeckPose(state) {
     const lock = state?.neckLock;
-    if (!lock || state.disposed) return;
+    if (!lock || state.disposed || state.poseRejected) return false;
+    if (lock.session && (!lock.session.canStamp() || lock.joints.some(entry => entry.joint.userData?.maskboundHeadtakerNeckControlled !== true))) {
+      state.poseRejected = true;
+      return false;
+    }
     for (const entry of lock.joints) {
       const rot = entry.joint?.rotation;
       if (!rot) continue;
-      rot.x = entry.sign * lock.pitch; // Front bends backward toward the attacker; rear uses the opposite local pitch axis.
-      rot.y = 0; rot.z = 0; // Suppress autonomous tracking, nods, and roll for this grapple only.
+      const pitch = entry.sign * lock.pitch; // Mirrored front/rear neck correction.
+      if (rot.set) rot.set(pitch, 0, 0, rot.order);
+      else { rot.x = pitch; rot.y = 0; rot.z = 0; } // Lightweight standalone fixture.
     }
+    // Existing head-only action lock explicitly allows reasserting the known
+    // late native gaze reset; competing compositor claims cannot acquire these bones.
+    if (lock.session && !lock.session.stamp()) { state.poseRejected = true; return false; }
+    return true;
   }
 
   function lockVictimNeck(state) {
@@ -193,18 +221,23 @@
       { joint: neck?.back, sign: 1 },
     ];
     const joints = [], seen = new Set(); // Both hostile face meshes have distinct neck bones; the player uses one shared skinned bone.
+    const session = window.ActorRigCompositor?.createAbsoluteSession('headtaker-victim-neck') || null;
     for (const { joint, sign } of candidates) {
       if (!joint?.rotation || seen.has(joint)) continue;
       seen.add(joint);
-      joints.push({
-        joint, sign,
-        x: joint.rotation.x || 0, y: joint.rotation.y || 0, z: joint.rotation.z || 0,
+      if (session && !session.capture(joint, ['quaternion'])) {
+        session.release(); telemetry.poseConflicts = (telemetry.poseConflicts || 0) + 1; return false;
+      }
+      joints.push({ joint, sign,
+        fallback: session ? null : { x: joint.rotation.x || 0, y: joint.rotation.y || 0, z: joint.rotation.z || 0 },
         oldOwner: joint.userData?.maskboundHeadtakerNeckControlled,
-      }); // Original look angles and scoped ownership are restored after dodge/death/throw without resetting the moving host.
+      });
+    }
+    for (const { joint } of joints) {
       joint.userData ||= {}; // Joint-local guard makes the player head composer ignore normal look tracking during this one grapple.
       joint.userData.maskboundHeadtakerNeckControlled = true;
     }
-    const lock = state.neckLock = { joints, pitch: 0, renderHooks: [] }; // Active scripted pitch shared by combat ticks and render-time skinning.
+    const lock = state.neckLock = { joints, session, pitch: 0, renderHooks: [] }; // Active scripted pitch shared by combat ticks and render-time skinning.
     if (player(host)) {
       state.headActionLock = window.CharacterActionLocks?.acquire?.({
         owner: 'maskbound-headtaker', reason: 'Skyfall Head Grip: scripted neck only',
@@ -229,7 +262,7 @@
       mesh.onBeforeRender = forced;
       lock.renderHooks.push({ mesh, previous, forced }); // Restore renderer hooks exactly when attachment releases.
     }
-    applyVictimNeckPose(state);
+    return applyVictimNeckPose(state);
   }
 
   function unlockVictimNeck(state) {
@@ -242,12 +275,13 @@
     }
     for (const entry of lock.joints) {
       const r = entry.joint?.rotation;
-      if (r) { r.x = entry.x; r.y = entry.y; r.z = entry.z; }
-      if (entry.joint?.userData) {
+      if (!lock.session && r && entry.fallback) { r.x = entry.fallback.x; r.y = entry.fallback.y; r.z = entry.fallback.z; }
+      if (entry.joint?.userData?.maskboundHeadtakerNeckControlled === true) {
         if (entry.oldOwner === undefined) delete entry.joint.userData.maskboundHeadtakerNeckControlled;
         else entry.joint.userData.maskboundHeadtakerNeckControlled = entry.oldOwner;
       }
     }
+    lock.session?.release({ restoreUnaffectedProperties: true }); // Never write historical angles onto a displaced joint.
     const host = state.host;
     if (host?._maskboundHeadtakerNeckControlled === state) {
       if (state.originalHostNeckOwner === undefined) delete host._maskboundHeadtakerNeckControlled;
@@ -305,9 +339,9 @@
     if (state.headRemoved) return;
     if (!state.art) return; // Do not transition until asynchronous head-only textures exist.
     const data = state.portrait, art = state.art; // Resolve the live canvas before changing the player portrait's refresh lock.
+    if (!stretch(state, 0)) return;
     state.headRemoved = true;
     if (player(state.host) && data?.root?.userData) data.root.userData.maskboundHeadHidden = true; // Suppress periodic face/breathing redraw until the head is restored.
-    stretch(state, 0);
     if (art?.headless && data.front) {
       data.front.getContext('2d').clearRect(0, 0, data.front.width, data.front.height);
       data.front.getContext('2d').drawImage(art.headless, 0, 0);
@@ -320,6 +354,7 @@
       // Only an unprofiled avatar uses this fallback. A genuine profile
       // always takes the Imlao-style headless redraw above instead.
       for (const bone of state.bones) bone.joint.scale.setScalar(0.001);
+      if (state.boneSession && !state.boneSession.stamp()) { state.poseRejected = true; return; }
     }
     createThrownHead(state);
   }
@@ -461,9 +496,10 @@
       }
       refreshPortrait(state);
     }
-    for (const bone of state.bones || []) {
+    if (state.boneSession) state.boneSession.release({ restoreUnaffectedProperties: true });
+    else for (const bone of state.bones || []) { // Standalone compatibility only.
       bone.joint.scale.copy(bone.scale);
-      bone.positionJoint.position.copy(bone.position); // Reset the nonrotating placement bone too after a canceled Headtaker stretch.
+      bone.positionJoint.position.copy(bone.position);
     }
   }
 
@@ -661,13 +697,13 @@
     state.stretch = 0;
     state.portrait = portrait(host);
     state.originalBack = canvasCopy(state.portrait?.back);
-    backupBones(state);
+    if (!backupBones(state)) { state.poseRejected = true; return; }
     state.headPoint = scratch();
     state.palmQuaternion = new window.THREE.Quaternion();
     state.handTargets = { left: scratch(), right: scratch() };
     state.feet = { left: scratch(), right: scratch() };
     state.spineRootPixel = spineRootPixel(state.portrait); // Authored rig's fixed source-pixel posterior endpoint; the skin/world transform still updates every tick.
-    lockVictimNeck(state); // Freeze autonomous head-look only; the victim's movement/gait remain active.
+    if (!lockVictimNeck(state)) { state.poseRejected = true; return; } // Victim locomotion remains independent.
     const rig = attacker.avatarRef?.handRigAvatarRoot?.userData?.proceduralHandRig;
     rig?.setPoseProvider?.(state, sourceRig => gripPose(state, sourceRig)); // Hands are authored-world grips, not invisible weapons.
     alignBehindPortrait(state, host);
@@ -700,8 +736,8 @@
       showHeadless(state);
       if (state.headRemoved) animateHeadThrow(state, t - PULL_S * 2 - FINAL_PULL_S);
     }
-    if (!state.headRemoved) stretch(state, state.stretch);
-    applyVictimNeckPose(state); // Restore owned neck pitch after any competing head-look writer, preserving body locomotion.
+    if (state.poseRejected || (!state.headRemoved && !stretch(state, state.stretch))) return;
+    if (!applyVictimNeckPose(state)) return; // Scoped head-only owner; victim locomotion is independent.
     poseFeet(state);
     if (t >= PULL_S * 2 + FINAL_PULL_S + THROW_S) {
       state.endRequested = true; // Apply lethal completion after the shared attachment tick returns, not reentrantly inside it.
@@ -740,7 +776,11 @@
           return { handled: true, moving: false, aimAngle: attacker.facing || 0 };
         }
       }
-      const live = window.Combat.attach?.updateManual?.(attacker, state.shared, dt);
+      const live = !state.poseRejected && window.Combat.attach?.updateManual?.(attacker, state.shared, dt);
+      if (state.poseRejected) {
+        cancel(attacker, 'rig-ownership-conflict');
+        return { handled: true, moving: false, aimAngle: attacker.facing || 0 };
+      }
       if (live && !state.disposed) alignBehindPortrait(state, state.host);
       if (state.endRequested && live && !state.disposed) killTarget(state); // Detach and clean up before respawn can move the host.
       if (!live && !state.disposed) dispose(state, 'attachment-lost');
@@ -789,6 +829,7 @@
           // Landing is still dodgeable by leaving the original 1-tile circle; the visible descent ends exactly at the shared grip anchor.
           state.shared = window.Combat.attach?.beginManual?.(attacker, ID, state.target, { immediate: true });
           if (!state.shared) dispose(state, 'grip-blocked');
+          else if (state.poseRejected) cancel(attacker, 'rig-ownership-conflict');
           else alignBehindPortrait(state, state.target);
         } else {
           attacker.x = state.landX; attacker.y = state.landY;
