@@ -134,8 +134,11 @@ const runtime = {
   window: { MetalReinforcement: R },
   saveGearInventory() { saved++; },
 };
-const methods = ['toolReinforcementProgress', 'setToolReinforcement', 'migrateToolReinforcementRecords', 'toolEffectiveMetalKey', 'toolMetalMultiplier', 'metalDmgMultiplier', 'isGenericOreKey'];
-vm.runInNewContext(methods.map(name => productionFunction(game, name)).join('\n'), runtime);
+vm.runInNewContext(read('docs/js/tool-reinforcement.js'), runtime); // Extracted bridge (window.ToolReinforcement).
+const bridgeBlock = game.slice(game.indexOf('      // Reforge rank bridge'), game.indexOf('      // ── Motes of Prowess')); // game.js's real init(deps) call and delegates.
+assert(/ToolReinforcement\.init\(/.test(bridgeBlock), 'game.js wires the extracted bridge');
+const methods = ['metalDmgMultiplier', 'isGenericOreKey'];
+vm.runInNewContext(bridgeBlock + '\n' + methods.map(name => productionFunction(game, name)).join('\n'), runtime);
 const legacyPick = R.legacyMultiplier('leadedBronze', { metalKey: 'leadedBronze', grade: 2 }, metalDefs, keys);
 assert(vm.runInNewContext("toolMetalMultiplier('pickshovel_leadedBronze')", runtime) >= legacyPick - 1e-9, 'legacy record read without nerf');
 assert.equal(vm.runInNewContext('migrateToolReinforcementRecords(gearInventory)', runtime), 2, 'legacy and missing metal records migrate; non-metal items skipped');

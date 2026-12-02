@@ -167,14 +167,15 @@
 
   function cavernFloorCacheKey(seedText, generationOptions = {}) {
     const shape = caveShape(); // Matches the synchronous generator's cache identity.
-    return `${seedText}${generationOptions.fast ? ':fast' : ''}${generationOptions.singleRoom === true ? ':single-room' : ''}:h${shape.base}`;
+    const chamber = Array.isArray(generationOptions.chamberFootprint) && generationOptions.chamberFootprint.length ? ':chamber' + generationOptions.chamberFootprint.length : ''; // A reserved chamber changes the carve.
+    return `${seedText}${generationOptions.fast ? ':fast' : ''}${generationOptions.singleRoom === true ? ':single-room' : ''}${chamber}:h${shape.base}`;
   }
 
   function cavernFloorWorker() {
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261202h7307c7e'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261202haee70a2'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -346,7 +347,8 @@
       : generationOptions.fast
         ? { branchCount, entranceLength, tileSize, gridN: 32, splineSamples: 5, hitsPerStep: 1, probeDigBursts: 2, probeMaxPasses: 45, enforceWalkableClearance: 1 }
         : { branchCount, entranceLength, tileSize };
-    const result = window.CavernSculptor.carveMazeCavern({ ...sculptOptions, ...tallCaveSculptOptions(shape.base, seedText), solidOuterRim: true }, rng);
+    const chamberFootprint = !singleRoom && Array.isArray(generationOptions.chamberFootprint) ? generationOptions.chamberFootprint : null; // Authored room reserved before sculpting (mine keystone chambers).
+    const result = window.CavernSculptor.carveMazeCavern({ ...sculptOptions, ...tallCaveSculptOptions(shape.base, seedText), solidOuterRim: true, ...(chamberFootprint ? { chamberFootprint } : {}) }, rng);
 
     // Shift every tile coordinate (and the mesh's X/Z) from the sculptor's
     // arbitrary centered local space into positive grid space, same +1
@@ -404,6 +406,7 @@
       nestCol, nestRow,
       disconnectedFloorTilesRemoved: connected.removed,
       rockCoveredFloorTiles: rockCovered.size,
+      chamber: result.chamber ? { ...result.chamber, anchor: [result.chamber.anchor[0] + shiftX, result.chamber.anchor[1] + shiftY], tiles: result.chamber.tiles.map(([x, y]) => [x + shiftX, y + shiftY]) } : null, // Grid-space chamber frame; tiles follow chamberFootprint order.
       mesh: sealExteriorMouth({ positions, indices: result.mesh.indices, vaultCeiling: result.vaultCeiling }, exitTiles,
         (result.vestibuleTiles || []).map(([c,r]) => [c+shiftX,r+shiftY]), floor, 'south', spawnTile),
     };

@@ -2206,55 +2206,17 @@
         saveGearInventory();
       }
 
-      // Reforge rank (vertical power) is stored per item as { version: 2, rank };
-      // the structural metal is the item's own metalKey and never changes.
-      // Rank drives BOTH combat damage and work-tool efficacy (toolMetalMultiplier);
-      // the metal's combat-only specialization lives in MetalReinforcement.MATERIAL_PROFILES
-      // and is applied by WeaponShapeStats, never here. Pre-v2 saves convert on read
-      // (and on next write) to the smallest rank at least as strong as before.
-      function toolReinforcementProgress(itemKey) {
-        return window.MetalReinforcement?.status(
-          TOOL_ITEM_DEFS[itemKey]?.metalKey,
-          gearInventory?.toolReinforcement?.[itemKey],
-          METAL_DEFS, VERDIGRIS_METAL_KEYS
-        ) || null;
-      }
-      function setToolReinforcement(itemKey, rank) {
-        const api = window.MetalReinforcement;
-        if (!gearInventory || !api || !TOOL_ITEM_DEFS[itemKey]?.metalKey) return false;
-        if (!Number.isInteger(rank) || rank < 0 || rank > api.MAX_RANK) return false;
-        if (!gearInventory.toolReinforcement) gearInventory.toolReinforcement = {};
-        gearInventory.toolReinforcement[itemKey] = { version: api.RECORD_VERSION, rank };
-        saveGearInventory();
-        return true;
-      }
-      // Rewrites every legacy record in place (no save; the caller's next save persists it).
-      function migrateToolReinforcementRecords(gear) {
-        const api = window.MetalReinforcement;
-        if (!api || !gear) return 0;
-        let changed = 0;
-        for (const itemKey of Object.keys(gear.tools || {})) {
-          const metalKey = TOOL_ITEM_DEFS[itemKey]?.metalKey;
-          if (!metalKey) continue;
-          const saved = gear.toolReinforcement?.[itemKey];
-          if (saved && Number(saved.version) === api.RECORD_VERSION) continue;
-          const record = api.migrate(metalKey, saved, METAL_DEFS, VERDIGRIS_METAL_KEYS);
-          if (!record) continue;
-          if (!gear.toolReinforcement) gear.toolReinforcement = {};
-          gear.toolReinforcement[itemKey] = { version: record.version, rank: record.rank };
-          changed++;
-        }
-        return changed;
-      }
-
-      // The item's own forged metal. Kept as a named accessor because gear cards
-      // and verdigris code read it; reinforcement no longer swaps the metal.
-      function toolEffectiveMetalKey(itemKey) {
-        return TOOL_ITEM_DEFS[itemKey]?.metalKey || null;
-      }
-      function toolMetalMultiplier(itemKey) {
-        return toolReinforcementProgress(itemKey)?.multiplier ?? metalDmgMultiplier(toolEffectiveMetalKey(itemKey));
-      }
+      // Reforge rank bridge (progress, set, legacy migration, multiplier) now lives
+      // in js/tool-reinforcement.js; these names stay as the closure's accessors.
+      window.ToolReinforcement.init({
+        getGear: () => gearInventory, toolDef: itemKey => TOOL_ITEM_DEFS[itemKey],
+        metalDefs: METAL_DEFS, metalKeys: VERDIGRIS_METAL_KEYS, save: () => saveGearInventory(),
+      });
+      function toolReinforcementProgress(itemKey) { return window.ToolReinforcement.progress(itemKey); }
+      function setToolReinforcement(itemKey, rank) { return window.ToolReinforcement.setRank(itemKey, rank); }
+      function migrateToolReinforcementRecords(gear) { return window.ToolReinforcement.migrate(gear); }
+      function toolEffectiveMetalKey(itemKey) { return window.ToolReinforcement.effectiveMetalKey(itemKey); }
+      function toolMetalMultiplier(itemKey) { return window.ToolReinforcement.multiplier(itemKey); }
 
       // ── Motes of Prowess ────────────────────────────────────────────
       // Spent on ability-upgrade choices (see combat-progression.js);
@@ -2714,11 +2676,12 @@
         // duplicateable in the Interior Editor like anything else.
         alchemyTable:  { itemKey: 'alchemyTableFurniture',  icon: '⚗️', name: 'Alchemy Cauldron',     price: 55, fw: 1, fd: 1, color: 0x6b4a8a, area: 'interior', desc: 'A home cauldron for brewing potions using the same recipes as the potion shop.' },
         bulletinBoard: { itemKey: 'bulletinBoardFurniture', icon: '📋', name: 'Bulletin Board',       price: 0,  fw: 1, fd: 1, color: 0x8a6a3a, area: 'interior', desc: 'A notice board for public tasks and favors.', fixture: true },
-        // Keystone chamber on mine floors 10..90 (TownMine.placeKeystoneChamber). They
-        // reuse existing authored ruin pieces through procKey rather than new geometry.
-        mineGreatDoor:        { itemKey: 'mineGreatDoorFurniture',        procKey: 'ruinGreatDoor',    icon: '🚪', name: 'Ancient Great Door',    price: 0, fw: 1, fd: 1, color: 0x6f6a60, area: 'interior', desc: 'A sealed door at the end of a mine tier. A keystone opens it for good.', fixture: true },
-        mineKeystoneTerminal: { itemKey: 'mineKeystoneTerminalFurniture', procKey: 'stonePedestal',    icon: '🔣', name: 'Keystone Terminal',     price: 0, fw: 1, fd: 1, color: 0x7b7466, area: 'interior', desc: 'An ancient pedestal whose cipher teaches the keystone for this tier.', fixture: true },
-        mineCipherPillar:     { itemKey: 'mineCipherPillarFurniture',     procKey: 'ruinTargetPillar', icon: '🗿', name: 'Cipher Pillar',         price: 0, fw: 1, fd: 1, color: 0x77736a, area: 'interior', desc: 'A pillar dense with worn Tankan script.', fixture: true },
+        // Keystone chamber on mine floors 10..90 (TownMine.placeKeystoneChamber,
+        // js/mine-keystone-chamber.js). Authored dark-grey variants of the ruin door,
+        // stone pedestal and target pillar (config/furniture-authored/mine*.json).
+        mineGreatDoor:        { itemKey: 'mineGreatDoorFurniture',        icon: '🚪', name: 'Ancient Great Door',    price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'A sealed door at the end of a mine tier. A keystone opens it for good.', fixture: true },
+        mineKeystoneTerminal: { itemKey: 'mineKeystoneTerminalFurniture', icon: '🔣', name: 'Keystone Terminal',     price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'An ancient pedestal whose cipher teaches the keystone for this tier.', fixture: true },
+        mineCipherPillar:     { itemKey: 'mineCipherPillarFurniture',     icon: '🗿', name: 'Cipher Pillar',         price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'A pillar dense with worn Tankan script.', fixture: true },
         mineLadder:    { itemKey: 'mineLadderFurniture',    icon: '🪜', name: 'Mine Ladder',          price: 0,  fw: 1, fd: 1, color: 0x7a5c3a, area: 'interior', desc: 'The mine ladder and its construction plans.', fixture: true },
         // Authored interior fire furniture (see interior-fire-void-runtime.js's
         // FIRE_KEY_ALIASES/canonicalFireKey, which route these item keys to
@@ -2768,7 +2731,8 @@
         'chest', 'crateStack', 'copperBarrel', 'desk', 'dresser', 'hearth', 'loom',
         'nightstand', 'rug', 'hangingBanner', 'standingLamp', 'statue', 'tableLong', 'tableRound',
         'tableSmall', 'wardrobe', 'washTub', 'counter', 'alchemyTable', 'bulletinBoard',
-        'feedGrinder', 'trough', 'campfire', 'mineLadder', 'stonePedestal', 'artifactPedestal', 'ruinGreatDoor', 'ruinTargetPillar',
+        'feedGrinder', 'trough', 'campfire', 'mineLadder', 'stonePedestal', 'artifactPedestal',
+        'mineGreatDoor', 'mineKeystoneTerminal', 'mineCipherPillar',
         // Town business signs, placed as ordinary map_hobunji_town decor
         // (see DECORATIVE_FURNITURE_DEFS above). Without these, buildFurnitureVisual
         // falls back to ProceduralFurniture, which has no recipe for either
@@ -15890,7 +15854,7 @@
             const def = allFurnDefs[f.itemKey];
             const furnitureKey = furnKeyByItemKey[f.itemKey];
             if (f.incubatorId) await window.AuthoredFurniture?.load?.(def?.procKey || furnitureKey); // Incubator nests must be ready before the first interior build chooses geometry or a placeholder.
-            if (def?.procKey && /^mine(GreatDoor|KeystoneTerminal|CipherPillar)$/.test(furnitureKey)) await window.AuthoredFurniture?.load?.(def.procKey); // Generated keystone chambers must render authored geometry on first visit.
+            if (window.MineKeystoneChamber?.PIECE_KEYS?.includes(furnitureKey)) await window.AuthoredFurniture?.load?.(furnitureKey); // Generated keystone chambers must render authored geometry on first visit.
             if (furnitureKey === 'mineLadder') await window.AuthoredFurniture?.load?.('mineLadder'); // Used to guarantee the supplied ladder is ready on the safe room's first visit, not merely on later cached visits.
             const color = def?.color || 0x888888;
             const scX = f.postSX != null ? f.postSX : (f.postScale != null ? f.postScale : 1);
@@ -15920,6 +15884,7 @@
               _markOutline(model);
               _markFurnitureEdgeId(model);
               bScene.add(model);
+              window.MineKeystoneChamber?.decorate?.(model, f); // Keystone chamber pieces: per-tier cipher, glyph light, open door (js/mine-keystone-chamber.js).
               furnitureSfxSource = window.Music?.registerFurnitureSfxSource(mapId, bx, bz, window.Music?.resolveFurnitureSfx(def));
               if (furnitureKey === 'trough' && f.barnId != null && f.troughIndex != null) {
                 const authoredData = window.AuthoredFurniture?.peek('trough');

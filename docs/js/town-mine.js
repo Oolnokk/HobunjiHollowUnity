@@ -113,17 +113,32 @@
     deps?.save?.();
     return { ok: true, unlocked: k.unlocksTier, message: `The ${k.label} fits. Tier ${k.unlocksTier} of the mine is open for good.` };
   }
-  // Places the Great Door, keystone terminal and cipher pillar on the safe floor
-  // cell farthest from the arrival exits, in a row with a clear one-tile margin,
-  // and reserves those cells so rocks, enemies and holes never cover them.
+  // Boundary floors carve a two-room chamber into the cave (the layout lives in
+  // MineKeystoneChamber; CavernSculptor reserves it before sculpting). Its
+  // cells are reserved so rocks, enemies and holes never cover them, and the
+  // door span, terminal and pillars collide. If the carve could not fit the
+  // chamber, the pieces fall back to a clear patch of ordinary floor.
   function placeKeystoneChamber(floorNumber, safeTiles, excluded, generated) {
+    const tier = tierForFloor(floorNumber);
+    const sealed = !keystoneForTier(tier);
+    const carved = window.MineKeystoneChamber?.place?.(generated.chamber, { floor: generated.floor, tier, floorNumber, sealed });
+    if (carved) {
+      for (const key of carved.reserved) excluded.add(key);
+      return carved;
+    }
+    return placeFallbackChamber(floorNumber, tier, sealed, safeTiles, excluded, generated);
+  }
+  // Fallback: the door on the clear cell farthest from the arrival exits with
+  // the terminal two rows in front and the pillars flanking it, clear of the
+  // door's four-tile span.
+  function placeFallbackChamber(floorNumber, tier, sealed, safeTiles, excluded, generated) {
     const safe = new Set(safeTiles.map(([c, r]) => `${c},${r}`));
     const exits = generated.exitTiles?.length ? generated.exitTiles : [[generated.exitCol, generated.exitRow]];
     const distance = (c, r) => Math.min(...exits.map(([ec, er]) => Math.abs(ec - c) + Math.abs(er - r)));
     let best = null, bestDistance = -1;
     for (const [col, row] of safeTiles) {
       let clear = true;
-      for (let dc = -2; dc <= 2 && clear; dc++) for (let dr = -1; dr <= 1 && clear; dr++) {
+      for (let dc = -3; dc <= 3 && clear; dc++) for (let dr = 0; dr <= 2 && clear; dr++) {
         const key = `${col + dc},${row + dr}`;
         if (!safe.has(key) || excluded.has(key)) clear = false;
       }
@@ -133,16 +148,18 @@
     if (!best) [best] = safeTiles.filter(([c, r]) => !excluded.has(`${c},${r}`)).sort((a, b) => distance(b[0], b[1]) - distance(a[0], a[1]));
     if (!best) return null;
     const [col, row] = best;
-    for (let dc = -2; dc <= 2; dc++) for (let dr = -1; dr <= 1; dr++) excluded.add(`${col + dc},${row + dr}`);
-    const tier = tierForFloor(floorNumber);
-    const piece = (id, itemKey, c, postScale) => ({ id, itemKey, col: c, row, rotY: 0, postX: 0, postY: 0, postZ: 0, postScale });
+    for (let dc = -3; dc <= 3; dc++) for (let dr = 0; dr <= 2; dr++) excluded.add(`${col + dc},${row + dr}`);
+    const piece = (id, itemKey, c, r, extra = {}) => ({ id, itemKey, col: c, row: r, rotY: 0, postX: 0, postY: 0, postZ: 0, postScale: 1,
+      mineChamberPiece: true, mineChamberTier: tier, ...extra });
     return {
-      info: { floor: floorNumber, tier, doorCol: col, doorRow: row, sealed: !keystoneForTier(tier) },
+      info: { floor: floorNumber, tier, doorCol: col, doorRow: row, sealed, carved: false, rotY: 0 },
       furniture: [
-        piece('f_mine_keystone_door', 'mineGreatDoorFurniture', col, 1),
-        piece('f_mine_keystone_terminal', 'mineKeystoneTerminalFurniture', col - 2, 1),
-        piece('f_mine_cipher_pillar', 'mineCipherPillarFurniture', col + 2, 1),
+        piece('f_mine_keystone_door', 'mineGreatDoorFurniture', col, row, { mineChamberSealed: sealed }),
+        piece('f_mine_keystone_terminal', 'mineKeystoneTerminalFurniture', col, row + 2),
+        piece('f_mine_cipher_pillar_l', 'mineCipherPillarFurniture', col - 3, row + 1, { mineCipherSlot: 0 }),
+        piece('f_mine_cipher_pillar_r', 'mineCipherPillarFurniture', col + 3, row + 1, { mineCipherSlot: 1 }),
       ],
+      colliders: [[col - 2, row], [col - 1, row], [col, row], [col + 1, row], [col + 2, row], [col, row + 2], [col - 3, row + 1], [col + 3, row + 1]],
     };
   }
   // Interactables for the three chamber pieces (wired through game.js's
@@ -261,7 +278,8 @@
     const visit = (floorVisitCounts.get(mapId) || 0) + 1;
     floorVisitCounts.set(mapId, visit);
     const visitSeed = `${mapId}_visit_${visit}_${Date.now()}_${Math.floor(Math.random() * 0x7fffffff)}`; // Used so revisiting the same numbered floor rebuilds both geometry and encounters.
-    const generated = window.CavernGenerator.generateCavernFloor(`${visitSeed}_layout`, { fast: true, cache: false }); // Uses Mine Fast without retaining every regenerated visit in the Den cache.
+    const chamberFootprint = isBoundaryFloor(floorNumber) ? window.MineKeystoneChamber?.footprint?.() : null; // Floors 10..90 reserve the keystone chamber before sculpting.
+    const generated = window.CavernGenerator.generateCavernFloor(`${visitSeed}_layout`, { fast: true, cache: false, ...(chamberFootprint ? { chamberFootprint } : {}) }); // Uses Mine Fast without retaining every regenerated visit in the Den cache.
     const rng = seededRng(`${visitSeed}_content`);
     const tier = tierForFloor(floorNumber); // Used to select ore identity and enemy progression in ten-floor bands.
     const excluded = new Set(generated.exitTiles.map(([col, row]) => `${col},${row}`)); // Used to keep the entrance clear of rocks and enemies.
@@ -307,7 +325,7 @@
       cols: generated.cols,
       rows: generated.rows,
       floor: generated.floor,
-      colliders: [],
+      colliders: keystoneChamber ? keystoneChamber.colliders : [], // Door span, terminal and pillars.
       furniture: keystoneChamber ? keystoneChamber.furniture : [],
       mineKeystoneChamber: keystoneChamber ? keystoneChamber.info : null,
       exits,

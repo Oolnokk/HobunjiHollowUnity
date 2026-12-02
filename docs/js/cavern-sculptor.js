@@ -1808,6 +1808,55 @@
   //     fixed dead-end mouth, which is also why carveMazeCavern forces a
   //     3-wide entrance and a shallow vestibule beyond it below — the
   //     tool has no "entrance" concept to begin with).
+  // Reserved chamber (opts.chamberFootprint): an authored room layout given
+  // as usable [forward, lateral] tiles relative to an anchor tile, where
+  // forward points away from the cave into rock. It is claimed into the maze
+  // before rim reservation, healing and meshing, so the chamber is real
+  // carved volume rather than furniture set against an arbitrary wall. A
+  // one-tile ring is claimed around the usable tiles because the rim pass
+  // turns the outermost claimed layer back into rock. Anchors are tried from
+  // the farthest walk distance inward; a placement must stay inside the
+  // carve bounds, away from the entrance, and every usable tile must still
+  // reach the entrance once the rim is removed. Returns null if none fits.
+  const CHAMBER_DIRECTIONS = [[0, -1], [1, 0], [-1, 0]]; // North first (the default camera looks north), then east/west; never south, where the door would face away.
+  function chamberRimReachable(claimed, entranceTiles, usableKeys) {
+    const probe = new Set(claimed);
+    const rim = reserveOuterRim(probe, entranceTiles); // Same rule the real carve applies; operates on a copy.
+    for (const key of usableKeys) if (rim.has(key) || !probe.has(key)) return false;
+    return true;
+  }
+  function reserveChamber(claimed, dist, footprint, { boundX, boundZ, ts, entranceRow, entranceTiles }) {
+    const usable = footprint.filter(t => Array.isArray(t) && Number.isInteger(t[0]) && Number.isInteger(t[1]));
+    if (!usable.length) return null;
+    const anchors = [...dist.entries()]; // Every reachable tunnel tile; the farthest ones often hug the carve's edge where no chamber fits.
+    const inBounds = (c, r) => Math.abs((c + .5) * ts) <= boundX && Math.abs((r + .5) * ts) <= boundZ;
+    const candidates = [];
+    for (const [anchorKey, d] of anchors) {
+      const [ac, ar] = anchorKey.split(',').map(Number);
+      CHAMBER_DIRECTIONS.forEach(([fx, fz], dirIndex) => {
+        const lx = -fz, lz = fx; // Lateral axis, a quarter turn from forward.
+        const tiles = usable.map(([f, l]) => [ac + fx * f + lx * l, ar + fz * f + lz * l]);
+        const keys = new Set(tiles.map(t => t.join(',')));
+        const ring = new Set();
+        for (const [c, r] of tiles) for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) {
+          const key = `${c + dc},${r + dr}`;
+          if (!keys.has(key)) ring.add(key);
+        }
+        const all = [...keys, ...ring].map(key => key.split(',').map(Number));
+        if (!all.every(([c, r]) => inBounds(c, r) && r < entranceRow - 2)) return;
+        const overlap = all.filter(([c, r]) => claimed.has(`${c},${r}`)).length;
+        candidates.push({ anchor: [ac, ar], forward: [fx, fz], lateral: [lx, lz], tiles, keys, ring, score: d - overlap * .35 - dirIndex * 2 });
+      });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    for (const candidate of candidates.slice(0, 24)) {
+      const trial = new Set([...claimed, ...candidate.keys, ...candidate.ring]);
+      if (!chamberRimReachable(trial, entranceTiles, candidate.keys)) continue;
+      return candidate;
+    }
+    return null;
+  }
+
   function reserveOuterRim(claimed, entranceTiles) {
     const doorway = new Set(entranceTiles.map(tile => tile.join(','))); // Only the exterior doorway breaks the otherwise solid perimeter.
     const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // Cardinal neighbors define the one-tile rock rim.
@@ -2146,6 +2195,21 @@
     for (let dr = 0; dr < nestSpan; dr++) for (let dc = 0; dc < nestSpan; dc++) nestTiles.push([nfx + dc, nfy + dr]);
     for (const [c, r] of nestTiles) { claimed.add(`${c},${r}`); carveTileColumn(st, c, r, carveOpts); }
 
+    // Optional authored chamber (see reserveChamber), claimed before the rim,
+    // healing and meshing passes below so its walls are carved like any room.
+    let chamber = null;
+    if (Array.isArray(opts.chamberFootprint) && opts.chamberFootprint.length) {
+      chamber = reserveChamber(claimed, dist, opts.chamberFootprint, { boundX, boundZ, ts, entranceRow, entranceTiles });
+      if (chamber) {
+        for (const key of [...chamber.keys, ...chamber.ring]) {
+          if (claimed.has(key)) continue;
+          claimed.add(key);
+          const [c, r] = key.split(',').map(Number);
+          carveTileColumn(st, c, r, carveOpts);
+        }
+      }
+    }
+
     // Carving the entrance tiles themselves (above) only opens their own
     // column — nothing south of the entrance row was ever carved by the
     // maze, so without this the doorway is an isolated pocket walled shut
@@ -2190,6 +2254,7 @@
     let deformedTilesDropped = 0;
     if (minFloorCoverage > 0) {
       const protectedTiles = new Set([...entranceTiles, ...nestTiles].map(([c, r]) => `${c},${r}`));
+      if (chamber) for (const key of chamber.keys) protectedTiles.add(key); // The reserved chamber is authored floor, never optional clutter.
       const rawMesh = extractMesh(st, null);
       const deformedCandidates = classifyDeformedBoundaryTiles(rawMesh, claimed, floorY, probeYRadius, ts, minFloorCoverage);
       for (const key of deformedCandidates) {
@@ -2238,6 +2303,7 @@
     // tell whether the sweep actually reaches genuinely open air.
     return {
       claimed, entranceTiles, nestTile: [nfx, nfy], mesh, solidRim,
+      chamber: chamber ? { anchor: chamber.anchor, forward: chamber.forward, lateral: chamber.lateral, tiles: chamber.tiles } : null, // Local tile frame, like entranceTiles; tiles follow opts.chamberFootprint order.
       vestibuleTiles: [...vestibuleTiles].map(key => key.split(',').map(Number)), // Visual-only exterior recess cells in the same local tile frame as entranceTiles.
       levels: levels.map(l => l - floorY), probeYRadius, dims,
       domainTopY: dims.y * .5 * 1.08 - floorY,

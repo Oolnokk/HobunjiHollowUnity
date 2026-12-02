@@ -64,7 +64,7 @@ const mine = ctx.window.TownMine;
     const map = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floorNo));
     assert.equal(map.mineCanDescend, false, `floor ${floorNo} never opens an ordinary descent hole`);
     const keys = JSON.parse(JSON.stringify(map.furniture.map(f => f.itemKey))).sort();
-    assert.deepEqual(keys, ['mineCipherPillarFurniture', 'mineGreatDoorFurniture', 'mineKeystoneTerminalFurniture']);
+    assert.deepEqual(keys, ['mineCipherPillarFurniture', 'mineCipherPillarFurniture', 'mineGreatDoorFurniture', 'mineKeystoneTerminalFurniture']); // Fallback layout here (stubbed carve); the carved chamber is covered by test-mine-keystone-chamber.js.
     const taken = new Set([...map.oreRocks, ...map.mineEnemySpawns].map(e => `${e.col},${e.row}`));
     for (const f of map.furniture) assert(!taken.has(`${f.col},${f.row}`), 'rocks/enemies never cover chamber pieces');
     assert.equal(map.mineKeystoneChamber.sealed, floorNo === 90, 'only floor 90 is sealed');
