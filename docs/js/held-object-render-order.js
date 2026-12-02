@@ -3343,10 +3343,11 @@
     const portraits = []; // Visible portrait meshes with a physically overlapping water/slush surface.
     const scopes = []; // Elected portrait world tiles join gear owners in the clipped water draw.
     const touchingCovers = new Set();
-    const nearPlayer = scene ? createLocalReplayFilter(scene) : null; // Distant actors keep ordinary water depth.
+    const nearPlayer = scene ? createLocalReplayFilter(scene) : null; // Preserve humanoid replay budget; standard animal cards use their actual visible water bounds.
     const { sources, paired } = waterPortraitSources(scene, visiblePortraits); // Preserve the owner/pet color stack.
     const visible = filterOffscreenReplayMeshes(camera, nearPlayer
-      ? sources.filter(mesh => paired?.has(mesh) || nearPlayer(mesh)) : sources);
+      ? sources.filter(mesh => paired?.has(mesh) || mesh.userData?.hobunjiPlaneFace === 'front'
+        || mesh.userData?.hobunjiPlaneFace === 'back' || nearPlayer(mesh)) : sources); // Animal companions can roam outside the one-tile gear ring; physical cover and frustum still gate their stamp.
     const dryPair = paired ? [] : null; // A dry foreground card still protects the wet silhouette beneath it.
     let pairWet = false; // Only expand the stamp if one of the paired cards can actually touch a cover.
     for (const portrait of visible) {
@@ -4020,7 +4021,7 @@
     const held = collectVisible(heldRegistry, scene, replayOthers);
     const tintCovers = collectVisible(tintCoverRegistry, scene); // Water/slush foreground alpha applies to gear, hands and feet; not opaque snow.
     const feet = collectVisible(waterOccludedRegistry, scene, replayOthers); // Dry feet and pants stay in the ordinary base pass.
-     const canTintPortraits = !!(tintCovers.length && lastBaseStencilBits >= 1
+    const canTintPortraits = !!(tintCovers.length && lastBaseStencilBits >= 1
       && (waterPortraitRegistry.all.size || previouslyPresentedPet?.avatarRef));
     const portraits = canTintPortraits || window.PlayerBodyTransformComposer?.getPlayerMesh?.()
       ? collectVisible(waterPortraitRegistry, scene) : [];

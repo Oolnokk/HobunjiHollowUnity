@@ -38,7 +38,14 @@ assert.deepStrictEqual(submergedPortraits({},[pond],[bank,wet,distantWet]).portr
   'legacy no-scene path retains all wet portraits');
 rule = 'bounds';
 assert.deepStrictEqual(submergedPortraits({},[pond],[bank,wet,distantWet],scene).portraits,[bank,wet],
-  'default accepts overlapping bank art, but not distant actors');
+  'default accepts overlapping bank art, but not distant humanoids');
+const roamingFront=portraitAt(10.5,5.5), roamingBack=portraitAt(10.5,5.5); // Outside the one-tile player ring.
+roamingFront.userData={hobunjiPlaneFace:'front'};roamingBack.userData={hobunjiPlaneFace:'back'};
+assert.deepStrictEqual(submergedPortraits({},[pond],[roamingFront,roamingBack],scene).portraits,[roamingFront,roamingBack],
+  'both ordinary animal faces retain physical water tint outside the player gear ring');
+roamingBack.overlaps=false;
+assert.deepStrictEqual(submergedPortraits({},[pond],[roamingFront,roamingBack],scene).portraits,[roamingFront],
+  'a rigid dry animal face stays clear even outside the ring');
 bank.overlaps = false;
 assert.deepStrictEqual(submergedPortraits({},[pond],[bank,wet],scene).portraits,[wet],
   'rigid dry art does not enter the stamp');

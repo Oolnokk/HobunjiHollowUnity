@@ -112,8 +112,10 @@ use the existing ordinary-depth color and stencil transaction even with X-ray
 disabled: suppress base color, draw once against solid depth, then tint once
 with nearer water/slush. Standard animal front/back cards register for the
 portrait water stamp through their existing face tags; attached shoulder
-splits retain the paired stack. No floor exemption or shell replay is enabled
-by wet selection.
+splits retain the paired stack. Animal face cards are frustum/cover-tested even
+outside the one-tile player gear ring, so a roaming companion cannot lose tint
+just by moving a few tiles from its owner. No floor exemption or shell replay
+is enabled by wet selection.
 
 ## Feet and worn pants always use ordinary ground depth
 
