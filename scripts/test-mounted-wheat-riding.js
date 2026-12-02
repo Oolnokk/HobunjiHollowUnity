@@ -1061,9 +1061,20 @@ input.x = 0; input.y = 0;
   input.x = 0; input.y = 1; step(120);
   assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back reins stop the mount');
   const stoppedReads = cameraReads;
-  input.x = .707; input.y = -.707; step(30);
-  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'ignored diagonal cannot restart a braked mount');
-  assert.equal(cameraReads, stoppedReads, 'ignored diagonal does not sample camera');
+  for (const x of [-.707, .707]) {
+    input.x = x; input.y = -.707; step(30);
+    assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'neither ignored diagonal can restart a braked mount');
+    assert.equal(win.Mounts.ridingDebug.cameraAlignForward, false);
+  }
+  assert.equal(cameraReads, stoppedReads, 'ignored diagonals do not sample camera');
+  // A non-shoulder camera still owns the straight-forward command, even at a low analog throw.
+  deps.isShoulderSurfMode = () => false;
+  input.x = 0; input.y = -.1; step(1);
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'low north input must not fall back to world-axis steering');
+  assert.equal(win.Mounts.ridingDebug.cameraAlignForward, true);
+  assert(Math.abs(player.inputX - Math.cos(camAim)) < 1e-8 && Math.abs(player.inputY - Math.sin(camAim)) < 1e-8, 'publish the actual world-space camera bearing');
+  input.x = 0; input.y = 1; step(120);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back braking remains unchanged in other camera modes');
   input.x = 0; input.y = 0;
   deps.isShoulderSurfMode = oldShoulder; deps.cameraFacingAngleRad = oldCamera;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
@@ -1112,6 +1123,8 @@ input.x = 0; input.y = 0;
   input.x = 0; input.y = -1; step(20);
   assert(Math.abs(lookOffsetDeg()) < 1e-6, 'forward aligns the intended heading to the actual camera');
   assert(Math.abs(wrap(azimuthOffsetDeg - inspected)) < 0.02, 'forward alignment must not rotate the camera back');
+  assert.equal(win.MountedCameraFollow.debug().active, true, 'alignment is active gameplay follow');
+  assert.equal(win.MountedCameraFollow.debug().pendingDeg, 0, 'no delayed camera turn remains after alignment');
   input.y = 0;
 
   // A camera-aimed vault snaps the intent onto the camera bearing: that must not swing the view.
@@ -1125,7 +1138,9 @@ input.x = 0; input.y = 0;
   // Scripted/menu camera owners keep their own yaw; returning does not catch up.
   gameplayCamera = false;
   const scripted = azimuthOffsetDeg;
-  input.x = 1; step(30);
+  input.x = 0; input.y = -1; step(1); // Rebase is consumed even when the camera has another owner.
+  assert.equal(win.Mounts.consumeHeadingRebase(), false, 'a non-gameplay camera cannot leave a stale alignment signal');
+  input.x = 1; input.y = 0; step(30);
   assert.equal(azimuthOffsetDeg, scripted, 'a scripted camera owner is never rotated');
   gameplayCamera = true; input.x = 0; step(10);
   assert.equal(azimuthOffsetDeg, scripted, 'returning from a scripted camera rebases without a catch-up turn');
@@ -1135,6 +1150,7 @@ input.x = 0; input.y = 0;
   input.x = 0; input.y = 0;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   assert(/MountedCameraFollow\?\.sync\(dt\)/.test(read('docs/game.js')), 'game.js drives the follower after movement');
+  assert(read('docs/js/pixel-probe.js').includes('cameraAlign=${!!mountedRide.cameraAlignForward} ignoredDiagonal=${!!mountedRide.ignoredForwardDiagonal}'), 'copyable Pixel Probe exposes both new steering decisions');
   assert(/mounted-camera-follow\.js\?v=[A-Za-z0-9_-]+/.test(read('docs/js/bootstrap/classic-groups/pre-game-services.js')), 'the follower is loaded');
 }
 
