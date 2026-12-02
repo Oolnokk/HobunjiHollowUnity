@@ -269,3 +269,7 @@ conflicts. The full rig dump includes the count of active draw placements.
 `scripts/test-tzatzul-captive-pose-ownership.js` covers repeated yaw-only
 solver updates during capture, base pose retention on release, competing
 absolute owners, rig promotion, depth replay, and rollback after a failed draw.
+
+## Draw-only anatomical transactions (December 1, 2026)
+
+Player yawn now uses the same named socket overlay as NPC dance; forearm corrections are stamped by the existing alignment solver. Cliff crawling uses compositor-owned local draw transactions for its root, hand sockets and foot IK chain. A temporary contact solve cannot publish its render-only pose as the next gameplay baseline. Non-transform gait and visibility state remains with its existing owners. This is a targeted migration, not yet a complete repository-wide writer census.

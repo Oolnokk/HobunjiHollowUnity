@@ -394,6 +394,30 @@ class Position3 {
   near(angleX(node.quaternion), 0);
 }
 
+// Draw-only IK must not contaminate the persistent neutral baseline.
+{
+  const node = { position: new Position3(0, 1, 0), quaternion: new Quat() };
+  layers.setAxis(node, 'ordinary-sway', 'position', 'y', .25);
+  const undo = [];
+  assert(layers.captureRenderTransforms([node], 'cliff-crawl', undo));
+  assert.equal(layers.restoreSolvedBase(node, 'position'), true);
+  near(node.position.y, 1);
+  node.position.y = 9;
+  assert.equal(layers.setSolvedBase(node, 'position', node.position), false);
+  assert.equal(layers.captureRenderTransforms([node], 'competing-render', []), false);
+  undo.pop()();
+  near(node.position.y, 1.25);
+  layers.clear(node, 'ordinary-sway');
+  near(node.position.y, 1);
+  assert.equal(layers.getDebug().activeRenderPoses, 0);
+  const other = { position: new Position3(0, 1, 0), quaternion: new Quat() };
+  const session = layers.createAbsoluteSession('paired-action');
+  assert(session.capture(other, ['position']));
+  assert.equal(layers.captureRenderTransforms([node, other], 'cliff-crawl', undo), false);
+  assert.equal(undo.length, 0, 'a conflicting joint rejects the entire transaction');
+  session.release();
+}
+
 // Workshop loads runtime scripts independently from the gameplay loader.
 const editorScripts = fs.readFileSync('docs/tools/enemy-loadout-editor/preview.js', 'utf8');
 const ledgerAt = editorScripts.indexOf("'js/rig-transform-layers.js?v=");

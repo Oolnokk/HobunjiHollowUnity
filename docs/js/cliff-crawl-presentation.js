@@ -130,26 +130,22 @@
   }
 
 
-  function saveHandPose(rig, undo) {
-    const sockets = []; // Existing two procedural-hand sockets, scoped to one draw only.
+  function claimHandTransforms(rig, undo) {
+    const nodes = [], visibility = []; // Two existing hand sockets; only visibility metadata remains local.
     for (const side of ['left', 'right']) {
       const node = rig.group?.getObjectByName?.(side + '_hand_socket');
       if (!node) continue;
-      sockets.push({
-        node, position: node.position.clone(), quaternion: node.quaternion.clone(),
-        scale: node.scale.clone(), visible: node.visible,
-      });
+      nodes.push(node); visibility.push(node.visible);
     }
-    if (!sockets.length) return;
+    const compositor = window.ActorRigCompositor; // Own all temporary wrist position, orientation and scale in one transaction.
+    if (!compositor?.captureRenderTransforms) return false;
     undo.push(() => {
-      for (const item of sockets) {
-        item.node.position.copy(item.position);
-        item.node.quaternion.copy(item.quaternion);
-        item.node.scale.copy(item.scale);
-        item.node.visible = item.visible;
-      }
+      for (let i = 0; i < nodes.length; i++) nodes[i].visible = visibility[i];
       rig.group?.updateWorldMatrix?.(true, true);
     });
+    if (compositor.captureRenderTransforms(nodes, OWNER, undo)) return true;
+    undo.pop(); // The preflight rejected the whole claim; no hand transforms have changed.
+    return false;
   }
 
   function claimHandRig(mesh, active, undo = null) {
@@ -168,13 +164,13 @@
       activeHandRig = null; activeMesh = null;
       return null; // Paired actions that started mid-climb retain their hand poses.
     }
+    if (undo && !claimHandTransforms(rig, undo)) return null; // A newer absolute hand owner wins before any local writes.
     if (rig !== activeHandRig) {
       rig.setPoseProvider?.(OWNER, () => handsOnCliff(rig));
       rig.useIdlePose?.(); // Clear the last tool grip before taking render-scoped snapshots.
       activeHandRig = rig;
       activeMesh = mesh;
     }
-    if (undo) saveHandPose(rig, undo);
     rig.applyOwnedPose?.(); // Update this render even if the regular pre-render hand sync already ran.
     return rig;
   }
@@ -201,34 +197,37 @@
     return count;
   }
 
-  function saveLegPose(legHandle, undo) {
-    const nodes = []; // Minimal live bone/socket transforms changed by applyWorldFootTargets.
+  function claimLegTransforms(legHandle, undo) {
+    const group = legHandle.group;
+    const nodes = group?.position && group?.quaternion ? [group] : []; // Include the leg root, which the solver also publishes.
+    const calfMetadata = []; // Non-transform segment lengths used by the pants solver.
     for (const side of ['left', 'right']) {
       for (const part of ['hip', 'thigh', 'calf', 'foot']) {
-        const node = legHandle.group?.getObjectByName?.(side + '_' + part);
+        const node = group?.getObjectByName?.(side + '_' + part);
         if (!node) continue;
-        nodes.push({
-          node, position: node.position.clone(), quaternion: node.quaternion.clone(),
-          calfLength: node.userData?.hobunjiCalfLength,
-        });
+        nodes.push(node);
+        if (part === 'calf') calfMetadata.push({ node, length: node.userData?.hobunjiCalfLength });
       }
     }
+    const compositor = window.ActorRigCompositor; // No temporary contact solve may become the next simulation baseline.
+    if (!compositor?.captureRenderTransforms) return false;
     undo.push(() => {
-      for (const item of nodes) {
-        item.node.position.copy(item.position);
-        item.node.quaternion.copy(item.quaternion);
-        if (item.calfLength === undefined) delete item.node.userData.hobunjiCalfLength;
-        else item.node.userData.hobunjiCalfLength = item.calfLength;
+      for (const item of calfMetadata) {
+        if (item.length === undefined) delete item.node.userData.hobunjiCalfLength;
+        else item.node.userData.hobunjiCalfLength = item.length;
       }
-      legHandle.group?.updateWorldMatrix?.(true, true); // Restore socket/world matrices for subsequent depth-replay renders.
+      group?.updateWorldMatrix?.(true, true);
     });
+    if (compositor.captureRenderTransforms(nodes, OWNER, undo)) return true;
+    undo.pop();
+    return false;
   }
 
   function poseFeet(legHandle, state, outward, undo) {
     if (!legHandle?.applyWorldFootTargets || !legHandle.group || legHandle.hasExternalFootTargets?.()) return false;
-    const motion = legHandle.captureMotionState?.(); // Preserve gait targets and mode as well as the visible joint transforms.
+    const motion = legHandle.captureMotionState?.(); // Gait metadata is not a transform and stays with its solver.
     if (motion) undo.push(() => legHandle.restoreMotionState?.(motion));
-    saveLegPose(legHandle, undo);
+    if (!claimLegTransforms(legHandle, undo)) { if (motion) undo.pop(); return false; }
     const h = Math.max(0.2, Number(legHandle.modelHeight) || 1);
     const targets = { // Contacts follow the actual cliff plane, not the avatar's pitched root frame.
       left: surfaceContact(state, outward, 'left', 'foot', h),
@@ -273,13 +272,15 @@
     const worldLean = new THREE.Quaternion().setFromUnitVectors(worldUp, posedUp);
     const parentQ = mesh.parent ? worldOrientation(mesh.parent, new THREE.Quaternion()) : new THREE.Quaternion();
     const localPose = parentQ.clone().invert().multiply(worldLean).multiply(worldYaw).multiply(parentQ);
-    const oldPosition = mesh.position.clone(), oldQuaternion = mesh.quaternion.clone();
+    const rigCompositor = window.ActorRigCompositor; // The body, hands and legs all use the same scoped transform owner.
+    if (!rigCompositor?.captureRenderTransforms) return;
+    undo.push(() => mesh.updateWorldMatrix?.(true, true)); // Refresh the restored body after all local rig claims roll back.
+    if (!rigCompositor.captureRenderTransforms([mesh], OWNER, undo)) { undo.pop(); return; }
     const bodyShift = bodyNormalShift(state, outward, h); // The whole body follows the same sampled rock face as its planted hands.
     const shifted = mesh.getWorldPosition(new THREE.Vector3()).addScaledVector(outward, bodyShift);
     mesh.position.copy(mesh.parent?.worldToLocal ? mesh.parent.worldToLocal(shifted) : shifted);
     mesh.quaternion.premultiply(localPose);
     mesh.updateWorldMatrix?.(true, true);
-    undo.push(() => { mesh.position.copy(oldPosition); mesh.quaternion.copy(oldQuaternion); mesh.updateWorldMatrix?.(true, true); });
     const previousRenderScope = inCrawlRender; // Nested/auxiliary renders restore the outer hand-pose scope.
     inCrawlRender = true;
     undo.push(() => { inCrawlRender = previousRenderScope; });
