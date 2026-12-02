@@ -164,7 +164,7 @@ assert.ok(
 );
 assert.match(
   game,
-  /if \(phase === 'release'\)[\s\S]*activeTool === 'ranged'[\s\S]*activeThrownChargeItemKey\?\.\(\)[\s\S]*releaseThrownCharge\?\.\('input-action-release'\)/,
+  /if \(ordinaryThrownPresses\.delete\(source\)\) \{\s*if \(heldMode === 'tool' && activeTool === 'ranged'\) window\.HobunjiRangedWeaponArchetypes\?\.releaseThrownCharge\?\.\('input-action-release'\)/,
   'controller/keyboard release must flow through game.js shared Action 1 release dispatch instead',
 );
 assert.ok(

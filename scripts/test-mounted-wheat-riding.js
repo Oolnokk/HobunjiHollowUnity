@@ -268,14 +268,16 @@ input.x = 0; input.y = 0;
 
 const boost = claims['mount-riding'].find(x => x.actionId === 'dodge');
 const jump = claims['mount-riding'].find(x => x.actionId === 'jump');
-boost.onPress();
+assert(boost && jump, 'mounted movement registers both claims');
+const mountedEdge = (action, phase) => inputRouter.routeClaimInput(action, phase, {source:'mounted-test:'+action});
+mountedEdge('dodge','press');
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'dodge consumes one wheat charge');
 assert.equal(win.Mounts.ridingDebug.boosts, 1, 'dodge triggers exactly one surge');
 assert(sfx.includes('assets/audio/sfx/sfx_whistle1.mp3'), 'acceleration plays whistle1, not whistle2');
-boost.onPress(); // A repeated event for the same physical press must not eat another charge.
+mountedEdge('dodge','press'); // A repeated physical press must not eat another charge.
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 5, 'duplicate press is debounced');
-now += 300;
-boost.onPress(); now += 300; boost.onPress(); now += 300; boost.onPress();
+mountedEdge('dodge','release');
+for(let i=0;i<3;i++){ now+=300; mountedEdge('dodge','press'); mountedEdge('dodge','release'); }
 assert.equal(win.Mounts.ridingDebug.wheatRemaining, 2, 'each genuine additional press uses exactly one charge');
 const speedBeforeRamp = win.Mounts.ridingDebug.speedPxS; // Wheat starts a gradual real-speed gain, not an instantaneous dash.
 for (let i = 0; i < 6; i++) win.Mounts.updateMountedMovement(1 / 60);
@@ -284,7 +286,7 @@ for (let i = 0; i < 55; i++) win.Mounts.updateMountedMovement(1 / 60);
 assert(win.Mounts.ridingDebug.speedPxS > win.Mounts.mountedTopSpeedPxS() * 1.25, 'wheat reaches a sustained gallop before the jump');
 const beforeBindingJump = win.Mounts.ridingDebug.manualJumps; // A bound press must add one hop regardless of earlier regression jumps.
 const boostedStartX = mount.x, boostedStartY = mount.y; // Verify a boosted jump keeps the wheat-boosted forward cruise.
-jump.onPress();
+mountedEdge('jump','press'); mountedEdge('jump','release');
 assert.equal(win.Mounts.ridingDebug.manualJumps, beforeBindingJump + 1, 'jump binding initiates a manual mounted hop');
 assert.equal(win.Mounts.ridingDebug.lastVault.duration, baseDuration, 'wheat changes reach and launch momentum, not level airtime');
 let boostedFrames = 0;

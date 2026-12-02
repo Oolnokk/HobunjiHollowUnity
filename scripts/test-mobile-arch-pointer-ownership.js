@@ -14,17 +14,21 @@ function surface() {
     classList: { contains: () => false, add() {}, remove() {} },
     addEventListener(type, fn, options) {
       const capture = options === true || options?.capture === true; // Native listener identity includes capture.
-      listeners.set(`${type}:${capture}`, fn);
+      const key=`${type}:${capture}`;
+      if(!listeners.has(key))listeners.set(key,new Set());
+      listeners.get(key).add(fn);
     },
     removeEventListener(type, fn, options) {
       const key = `${type}:${options === true || options?.capture === true}`; // Removal must match the active registration.
-      if (listeners.get(key) === fn) listeners.delete(key);
+      const group=listeners.get(key);
+      group?.delete(fn);
+      if(group?.size===0)listeners.delete(key);
     },
     emit(type, event = {}) {
       event.type = type;
-      for (const [key, fn] of [...listeners]) if (key.startsWith(type + ':')) fn(event);
+      for (const [key, group] of [...listeners]) if (key.startsWith(type + ':')) for(const fn of [...group]) if(group.has(fn))fn(event);
     },
-    listenerCount: () => listeners.size,
+    listenerCount: () => [...listeners.values()].reduce((sum,group)=>sum+group.size,0),
     getBoundingClientRect: () => ({ left: 100, top: 100, width: 60, height: 60 }),
     setPointerCapture() { throw new Error('capture unavailable'); },
     remove() {},

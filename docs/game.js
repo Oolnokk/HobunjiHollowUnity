@@ -28047,7 +28047,10 @@
           }
           window.AdventuringTools?.stow?.();
         }
-        if (activeTool === 'ranged' && tool !== 'ranged') window.RangedWeapons?.cancelPlayerAction?.();
+        if (activeTool === 'ranged' && tool !== 'ranged') {
+          window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('tool-switch');
+          window.RangedWeapons?.cancelPlayerAction?.();
+        }
         heldMode = 'tool';
         activeTool = tool;
         if (WHEEL_SLOTS.includes(tool) || tool === 'adventuring') lastHeldFarmTool = tool; // Explicit tool choices include the torch gateway; weapon/item quick switches never replace this recall memory.
@@ -28107,6 +28110,7 @@
         window.Combat?.input?.cancelPress?.(1);
         window.Combat?.input?.cancelPress?.(2);
         window.Combat?.cancelAllStaged?.();
+        window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('equipment-stowed');
         window.RangedWeapons?.cancelPlayerAction?.();
         cancelPlayerToolAnimationForInteraction();
         toolHolder.visible = false;
@@ -29239,7 +29243,7 @@
                     else window._desktopSelectionArc?.releaseSelection();
                   }
                 } else if (_thrownGesture) {
-                  if(pointerCanceled)window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('touch-pointer-cancel');
+                  if(pointerCanceled || heldMode !== 'tool' || activeTool !== 'ranged') window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('touch-pointer-cancel');
                   else window.HobunjiRangedWeaponArchetypes?.releaseThrownCharge?.('action-button-pointerup');
                 } else if (_flaskGesture) {
                   if (pointerCanceled) window.AlchemyFlasks?.cancelAim();
@@ -30030,6 +30034,10 @@
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
         if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()
             && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
+        if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
+          window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
+          return; // Never let a downed Dodge press reach travel, climb, placement, or an ordinary evade.
+        }
         if (phase === 'release') {
           // The original held interaction wins over any newly opened modal, farm planner or equipment selection.
           if (dispatchWorldInputClaim(actionId,'release',source) || dispatchWorldInputClaim(actionId,'release','farmwork:'+source)) return;
@@ -30043,7 +30051,8 @@
           if (torchThrowActionPresses.delete(actionId)) { window.AdventuringTools?.releaseThrow?.('input-action-release'); return; }
           if (furniturePlacementActionPresses.delete(actionId)) return;
           if (ordinaryThrownPresses.delete(source)) {
-            window.HobunjiRangedWeaponArchetypes?.releaseThrownCharge?.('input-action-release');
+            if (heldMode === 'tool' && activeTool === 'ranged') window.HobunjiRangedWeaponArchetypes?.releaseThrownCharge?.('input-action-release');
+            else window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('equipment-changed');
             return;
           }
           // Only the selectors which actually started on this press may consume a terminal edge.
@@ -30053,10 +30062,6 @@
         }
         if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton()); // Reserve before potion/jug selection.
         if (phase === 'press' && window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
-        if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
-          window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
-          return; // Never let a downed Dodge press reach travel, climb, placement, or an ordinary evade.
-        }
         if (actionId === 'perceptionMode') {
           if (phase === 'press') window.PerceptionMode?.toggle(); // No cooldown; the cost is half movement speed while active.
           return;
