@@ -29,7 +29,7 @@
     if (!tile || tile.incline || tile.mapBoundary || deps.isSolid?.(tile.type) || window.MapBoundaryGuard?.isBoundaryTile?.(tile)) return null;
     if (['void', 'pit'].includes(String(tile.type).toLowerCase())) return null; // An authored death pit is never a jump landing floor.
     const area = deps.getCurrentArea();
-    const surface = window.AreaFootprintBlockers?.surfaceYAt?.(area, x, z);
+    const surface = window.WorldCollision ? window.WorldCollision.groundSurfaceAt(area,x,z) : window.AreaFootprintBlockers?.surfaceYAt?.(area, x, z);
     const continuous = deps.worldSurfaceY?.(x * deps.TILE, z * deps.TILE); // The same smooth farm/town/zone ground used by ordinary physical walking.
     const baseY = Number.isFinite(surface) ? surface
       : Number.isFinite(continuous) ? continuous : deps.tileSurfaceYInArea?.(tile, area);
@@ -72,7 +72,7 @@
       y: floorY,
       kind: window.HobunjiWalkableElevation?.isBalconyAt?.(x, z, floorY, deps.getCurrentArea()) ? 'balcony' : 'ground',
     } : null; // Keep a roof landing supported until the next jump or real fall-off.
-    const dynamic = window.DynamicSurfaces?.sampleSupport?.(x, z, { maxY, minY: -Infinity, area: deps.getCurrentArea() });
+    const dynamic = (window.WorldCollision || window.DynamicSurfaces)?.sampleSupport?.(x, z, { maxY, minY: -Infinity, area: deps.getCurrentArea() });
     if (dynamic && (!best || dynamic.y > best.y || (dynamic.record?.shelfId && dynamic.y === best.y))) {
       best = { y: dynamic.y, kind: 'dynamic', id: dynamic.id, shelfId: dynamic.record?.shelfId }; // A cliff plate or cap keeps its shelf identity even when the ground sampler returns the same height.
     }
@@ -135,7 +135,7 @@
     const access = window.GridTileAccessors; // Game's existing house, farm-building, and town-building tile collision authority.
     if (stateIsSupported() && window.HobunjiWalkableElevation?.railBlocksBox?.(x, z, CONFIG.radius, feetY, 1.25))
       return 'railing'; // Raised-support walking checks the whole body against railings; airborne feet can clear their tops.
-    if (window.InteriorDoorTiles?.blocksBox?.(area, x, z, CONFIG.radius)) return 'closed interior door';
+    if (window.WorldCollision ? window.WorldCollision.doorBlocks(area,x,z,CONFIG.radius) : window.InteriorDoorTiles?.blocksBox?.(area, x, z, CONFIG.radius)) return 'closed interior door';
     for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
       if (area === 'farm' && (access?.isHouseFootprint?.(col, row) || access?.isFarmBuildingCollisionTile?.(col, row))) return 'farm building';
       if ((area === 'town' || deps._isZoneArea?.(area)) && access?.isTownBuildingCollisionTile?.(col, row, area, feetY)) return 'town building';
