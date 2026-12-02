@@ -6557,6 +6557,7 @@
       // Planner-controlled (neutral) tribe hunters are never hostile to the player,
       // whatever transient state the planner leaves them in between its 5 Hz ticks.
       function isPlayerInCombat() {
+        if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return false; // Diplomacy is always safe once the player crosses a great-camp flap.
         for (const c of hostileObjects) {
           if (c.health > 0 && c.areaId === currentArea && !c._denHidden && !c.denDisplacedPrey && c._porakanekiPlannerControlled !== true && (c.state === 'chase' || c.state === 'searching') && !(c._chunkCombatTarget?.health > 0)) return true;
         }
@@ -12616,7 +12617,8 @@
           (_isBuildingArea(area) || _isZoneArea(area) || x.area === area) && x.col === pc && x.row === pr &&
           (!x.requiresKeyItem || !!window.KeyItemSystem?.has?.(x.requiresKeyItem)) &&
           canUseRoofSpot(x, area) &&
-          (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow)))) || null;
+          (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow))))
+          || (_isZoneArea(area) ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same Action 3 navigation authority.
         if (t?.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
           _pendingSpotTransition = null;
           _transitionLatch = key; // One reminder per approach; stepping away rearms the exit.
@@ -12661,6 +12663,7 @@
       }
 
       function performTravel(t) {
+        if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
         if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
         if (t.target === 'exit_building') {
           exitBuilding(t); // Preserve the authored exit identity (roof hatch versus ground-level front door).
@@ -13463,6 +13466,7 @@
             }
           } catch {}
         }
+        if (!extraRecords) dbNpcs = window.TribalGreatCamps?.prepareRecords?.(dbNpcs) || dbNpcs; // Canonical chiefs plus distinct trader, shaman and guards join the normal NPC roster.
         await window.NpcAvatarPreview.ensurePortraitCosmetics({ assetBase: './assets/', configBase: './config/' });
         const deferred = [];
         const spawnable = [];
@@ -13792,6 +13796,7 @@
           return transform;
         }
         if (target?.pose !== 'sit' || !target.furnitureKey) return null;
+        if (target.furnitureKey === 'benchlog' && window.TribalGreatCamps?.isSafeRoom?.(target.area)) return window.FurnitureTableSystem?.seatTransform?.(target.area, target) || null; // Authored wilderness log, registered as a real interior seat.
         const def = DECORATIVE_FURNITURE_DEFS[target.furnitureKey];
         if (!def?.sit) return null;
         const placedSeat = window.FurnitureTableSystem?.seatTransform(target.area, target); // Named chairs retain their table binding and locale transform.
@@ -14850,6 +14855,7 @@
           }
           _logGarankiDiagnostic(dt);
         }
+        if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) window.TribalGreatCamps.tick(); // Reuse the NPC cadence; no separate polling loop.
         nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null; // Preserve aimed-NPC selection, but disable every NPC social action during combat.
         if (previousNearbyNpcWalker !== nearbyNpcWalker) refreshActionBar();
         window.InteriorDoorTiles?.update(dt);
@@ -15426,6 +15432,7 @@
         // rebuilt room only advertises what it actually contains.
         for (const id of info.registeredStationIds || []) npcStationsById.delete(id);
         window.InteriorDoorTiles?.discard(mapId);
+        window.TribalGreatCamps?.detachLogs?.(mapId, info.scene); // Never dispose the shared foliage prototype used by exterior sitting logs.
         info.scene.traverse(object => object.geometry?.dispose?.());
         info.scene.clear();
         _buildingScenes.delete(mapId);
@@ -15477,9 +15484,9 @@
           }
         }; // Old asynchronous results cannot overwrite a newer rebuilt room.
         ensureCurrentBuildingLoad();
-        let mapData = null;
-        let loadSource = 'missing';
-        const localeCavernDefinition = (!window.TownMine?.floorFromMapId?.(mapId) && !mapId.startsWith('map_i_barn_'))
+        let mapData = window.TribalGreatCamps?.makeMapData?.(mapId) || null; // Tiny canvas rooms share the building scene builder used by Garanki's tent.
+        let loadSource = mapData ? 'config' : 'missing';
+        const localeCavernDefinition = (!mapData && !window.TownMine?.floorFromMapId?.(mapId) && !mapId.startsWith('map_i_barn_'))
           ? await window.CavernGenerator?.loadLocaleCavernDefinition?.(mapId)
           : null; // Story caves resolve from cave_interior locales before the generic map_i_den_ fallback.
         ensureCurrentBuildingLoad(); // A live layout rebuild might have discarded this room during the locale fetch.
@@ -15960,6 +15967,11 @@
             }
           }
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
+          if (mapData.tribalLogs?.length) {
+            const tribalLogs = await window.TribalGreatCamps.buildLogs(mapData, bScene, { PLATEAU_UNIT, NORMAL_TOP, ensureCurrent: ensureCurrentBuildingLoad, markOutline: _markOutline });
+            ensureCurrentBuildingLoad(); // The log renderer shares the same room generation ticket.
+            buildingCameraFurniture.push(...tribalLogs);
+          }
           // Authored door tiles (mapData.doorTiles) live in js/interior-door-tiles.js.
           await window.InteriorDoorTiles?.build({
             THREE, scene: bScene, mapId, floorSet,
@@ -16369,12 +16381,20 @@
         }
         if (!_buildingScenes.has(mapId)) loadBuildingScene(mapId);
         const fromScene = _isBuildingArea(currentArea) ? (_buildingScenes.get(currentArea)?.scene || null)
-          : currentArea === 'town' ? townScene : scene;
+          : currentArea === 'town' ? townScene : _isZoneArea(currentArea) ? (_zoneScenes.get(currentArea)?.scene || scene) : scene;
         if (!_isBuildingArea(currentArea)) {
           farmPlayerSave = { x: player.x, y: player.y, angle: player.angle, area: currentArea };
         }
         _currentBuildingMapId = mapId;
         currentArea = mapId;
+        if (window.TribalGreatCamps?.isSafeRoom?.(mapId) && arrivalFromArea !== mapId) {
+          cancelQuickEquipmentActions(); // Abort staged combat and charge ownership before the safe room renders.
+          window.AlchemyFlasks?.cancelAim?.();
+          window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('great-camp-entry');
+          window.AdventuringTools?.cancelThrow?.('great-camp-entry');
+          semanticWeaponPresses.clear(); ordinaryThrownPresses.clear(); flaskActionPresses.clear(); torchThrowActionPresses.clear();
+          window.TribalGreatCamps.onEnter(mapId, arrivalFromArea);
+        }
         const bi = _buildingScenes.get(mapId);
         // loadBuildingScene resolves asynchronously (a fresh mine floor/den
         // cavern can take real time to generate) -- covers that instead of
@@ -20801,6 +20821,7 @@
       }
 
       function canUseAction(tool, action, col, row) {
+        if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, action)) return false; // Canvas interiors are safe even for held torches and thrown weapons.
         // Combat and its selectors target actors/world space, including when
         // the centered camera reticle reaches a cave wall or leaves the grid.
         if (tool === 'weapon' || tool === 'ranged') return true;
@@ -21750,6 +21771,7 @@
         return window.BandageSystem?.cancel?.(reason, { action }) === true; // Releases only the bandaging lock before the original action-owner check.
       }
       function useActiveAction() {
+        if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, activeAction)) return; // Reject stale direct dispatches as well as visible attack buttons.
         if (isAreaNavigationAction(activeAction)) return; // Legacy generic action callers cannot execute Action 3 navigation.
         if (window.GameplayInputRouter?.isChestAction?.(activeAction) && isPlayerInCombat()) return; // Stale direct dispatch cannot open or claim a chest.
         // A stale bound button/press may arrive after combat began but before the next action-bar refresh.
@@ -28265,6 +28287,7 @@
         const reticle = context?.reticle || getReticleTile();
         const decorate = button => ({ ...button, inputAction: 'action3', navigationAction: true, worldInteraction: true });
         if (t && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
+            && (!t.tribalTent || window.TribalGreatCamps?.transitionAt?.(currentArea, pc, pr) === t)
             && (!t.requiresKeyItem || window.KeyItemSystem?.has?.(t.requiresKeyItem))) {
           const icon = t.target === 'interior' ? '🏠' : t.target === 'town' ? '🏘' : '🚪';
           const label = (currentArea === 'town' ? window.TownZoneBuildings.entranceLabel(t) : null)
@@ -28325,7 +28348,8 @@
           const ruinDoor = !localDoor && areaNavigationAvailable() && currentArea === 'map_i_dev_random_ruin'
             ? (supplied.find(button => button.navigationAction) || window.DevRandomRuinInteractions?.getDoorActionButtons?.()[0]) : null;
           const navigation = localDoor || ruinDoor;
-          const buttons = supplied.filter(button => !isAreaNavigationAction(button.action));
+          const safeTent = window.TribalGreatCamps?.isSafeRoom?.(currentArea); // Evaluate area policy once per action-bar build, not once per candidate outside a camp.
+          const buttons = supplied.filter(button => !isAreaNavigationAction(button.action) && (!safeTent || !window.TribalGreatCamps.blocksCombatAction(currentArea, button.action)));
           if (!window.AdventuringTools?.isHoldingTorch?.() && !window.AdventuringJug?.held?.()) {
             const harvestIndex = buttons.findIndex(button => button.action === 'harvest' && button.allowed);
             if (harvestIndex > 0) buttons.unshift(buttons.splice(harvestIndex, 1)[0]);
@@ -28477,7 +28501,7 @@
           const eligible = eligibleWorldButtons(rubbleButtons);
           if (eligible.length) return eligible;
         }
-        if (heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition)
+        if (heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition && !window.TribalGreatCamps?.isSafeRoom?.(currentArea))
           return adventuringToolActionButtons(); // Fire-hazard furniture interactions cannot replace the torch's own swing/throw buttons.
         const directFurniture = !farmEditMode && window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row);
         const directFurnitureButtons = directFurniture?.getButtons?.() || [];
@@ -29056,7 +29080,8 @@
             function _abtFire() {
               if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) return; // A stale release must not become an attack.
               const act = el.dataset.action;
-              if (window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Ignore a stale touch action during equip refresh.
+              if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, act)) return;
+              if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Ignore a stale touch action during equip refresh.
               if (!act || el.classList.contains('abt-hidden')) return;
               activeAction = act;
               // Navigation/interaction actions always fire; tool actions respect swing cooldown.
@@ -29086,6 +29111,7 @@
             // loadout's ability slots instead of firing the swing directly —
             // every other button keeps using _abtFire() unchanged.
             function _weaponSlotFor(act) {
+              if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return null;
               if (activeTool !== 'weapon' || !window.Combat?.input) return null;
               if (act === toolActions.weapon[0]) return 1;
               if (act === toolActions.weapon[1]) return 2;
@@ -29101,7 +29127,7 @@
               ev.preventDefault();
               ev.stopPropagation();
               if (window.GameplayInputRouter?.isChestAction?.(el.dataset.action) && isPlayerInCombat()) refreshActionBar(); // Resolve stale chest slots before capturing a touch press.
-              if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return false;
+              if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden') || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, el.dataset.action)) return false;
               _ptId = ev.pointerId;
               mobileArchDragPointerId = ev.pointerId;
               mobileArchDragAngle = null;
@@ -29136,7 +29162,7 @@
               // Hold-to-dig/fill must start on press (not release) so the charge
               // can run for its full duration while the button stays held.
               const act = el.dataset.action;
-              if (window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
+              if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
               const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
               if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(physicalInputAction,'press','touch-arch:' + ev.pointerId)){
@@ -29936,7 +29962,7 @@
       function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         const btn = actionButtonForPhysicalSlot(slotIndex);
-        if (!btn || btn.allowed === false || btn.navigationAction) return; // Only the router executes navigation.
+        if (!btn || btn.allowed === false || btn.navigationAction || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) return; // Only the router executes navigation; safe rooms also refuse stale attack buttons.
         activeAction = btn.action;
         if (btn.action === 'torch_throw') {
           if (window.AdventuringTools?.beginThrow?.(inputActionId)) torchThrowActionPresses.add(inputActionId);
@@ -29989,6 +30015,7 @@
       // the same instant tap. Every other tool keeps its previous
       // instant-fire behavior unchanged.
       function weaponActionSlot(actionId) {
+        if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return 0; // Ordinary context slots remain usable while weapon actions are disabled.
         if (!(actionId === 'action1' || actionId === 'action2')) return 0;
         if (heldMode !== 'tool' || activeTool !== 'weapon' || !window.Combat?.input) return 0;
         return actionId === 'action1' ? 1 : 2;
@@ -30289,7 +30316,7 @@
         }
         if (menuOpen || farmEditMode) return;
         if(dispatchWorldInputClaim(actionId,'press',source))return; // Explicit world claims outrank weapon/tool actions, but menus, selectors, fishing, and placement retain their higher-level ownership.
-        if (heldMode === 'item' && actionId === 'action1' && window.AlchemyFlasks?.heldActions?.().length) {
+        if (heldMode === 'item' && actionId === 'action1' && !window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AlchemyFlasks?.heldActions?.().length) {
           interruptBandagingForAction('alchemy_flask_primary');
           if (window.AlchemyFlasks.beginAim()) flaskActionPresses.add(actionId);
           return;
@@ -31459,6 +31486,17 @@
         refreshDialogueStaging: () => { if (_dialogueWalker) beginNpcDialogueStaging(_dialogueWalker); }, // Re-runs authored blocking when a later dialogue node swaps to a stagePlayer camera.
         getCutscenePreviewActive: () => cutscenePreviewActive,
         getCutscenePreviewAdvance: () => cutscenePreviewAdvance,
+      });
+
+      window.TribalGreatCamps?.init?.({
+        getArea: () => currentArea,
+        getPlayerPosition: () => ({ x: player.x / TILE, z: player.y / TILE }),
+        findWalker: findNpcWalker,
+        openDialogue: openNpcDialogue,
+        closeDialogue: closeNpcDialogue,
+        exitBuilding,
+        isSceneReady: area => !!_buildingScenes.get(area),
+        isBusy: () => dialogueOpen || menuOpen || paused || sceneTransDir !== 0 || window.LoadingScreenRuntime?.isVisible?.(),
       });
 
       // Invoked only for active exterior clue overlays; avoids copying all actor Sets each frame.
@@ -32802,13 +32840,14 @@
         random: rnd,
         getInventoryMax: () => window.InventoryStacks.MAX_TOTAL, // Past 99 an item spills into another bag box (js/inventory-stacks.js).
         getPorakanekiRewardPools: () => {
-          const zone = EXTERIOR_ZONES[currentArea] || {}; // Uses live species overrides, including Puktuk and Voorg-Ass registration.
-          const species = [...new Set([...(zone.denSpecies || []), ...(zone.packSpecies || []), ...(zone.herbivoreSpecies || []), ...(zone.roamingHerdSpecies || []), ...(zone.roamingForagerSpecies || []), ...(currentArea === 'map_southern_cloud_forest' ? ['drenkirra'] : [])])]; // Includes den-only families, roaming foragers, and tree-nesting Drenkirra in native animal rewards.
+          const rewardArea = window.TribalGreatCamps?.rewardZone?.(currentArea) || currentArea; // Indoor trader uses the actual seasonal camp's regional herbs, fish, meat and animals.
+          const zone = EXTERIOR_ZONES[rewardArea] || {}; // Uses live species overrides, including Puktuk and Voorg-Ass registration.
+          const species = [...new Set([...(zone.denSpecies || []), ...(zone.packSpecies || []), ...(zone.herbivoreSpecies || []), ...(zone.roamingHerdSpecies || []), ...(zone.roamingForagerSpecies || []), ...(rewardArea === 'map_southern_cloud_forest' ? ['drenkirra'] : [])])]; // Includes den-only families, roaming foragers, and tree-nesting Drenkirra in native animal rewards.
           const livestockKinds = window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds || {}; // Shared egg/baby inventory keys and domesticated species aliases.
           const animals = Object.entries(livestockKinds).filter(([key, kind]) => !key.endsWith('Crate') && species.some(wild => (window.CreatureGenetics?.SPECIES_ALIAS?.[wild] || wild) === kind)).map(([itemKey, kind]) => ({ itemKey, kind })); // Preserve the canonical genotype shape used by FarmAnimals.
-          const fishZone = { map_northern_cliffs: 'northernCliffs', map_southern_cloud_forest: 'cloudForest', map_western_slope: 'westernSlope', map_eastern_mire: 'easternMire' }[currentArea]; // Mirrors authored wilderness fishing regions.
+          const fishZone = { map_northern_cliffs: 'northernCliffs', map_southern_cloud_forest: 'cloudForest', map_western_slope: 'westernSlope', map_eastern_mire: 'easternMire' }[rewardArea]; // Mirrors authored wilderness fishing regions.
           const meat = species.flatMap(kind => (window.LootRolling?.getLootPools?.()[CREATURE_DB[kind]?.lootPool]?.entries || []).filter(entry => entry.id === 'meat').map(entry => entry.itemKey)); // Meat comes from the actual native creature loot tables.
-          return { herbs: window.AlchemySystem?.reagentsForZone?.(currentArea) || [], fish: (FISH_DEFS[fishZone] || []).map(fish => fish.key), meat, animals };
+          return { herbs: window.AlchemySystem?.reagentsForZone?.(rewardArea) || [], fish: (FISH_DEFS[fishZone] || []).map(fish => fish.key), meat, animals };
         },
         clearManualHeldItem,
         getGearInventory: () => gearInventory,

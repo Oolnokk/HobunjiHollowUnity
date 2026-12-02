@@ -218,7 +218,7 @@
   function seatTransform(area, seat) {
     const entry = findSeat(area, seat); // Respects the actual outdoor/interior mesh transform, including locale offsets.
     const data = entry && window.AuthoredFurniture?.peek?.(entry.record.key); // Canonical furniture-author posterior anchor.
-    const anchor = data && window.AuthoredFurniture.seatAnchorFor(data, seat?.seatIndex || 0);
+    const anchor = entry?.root?.userData?.tribalSeatAnchor || (data && window.AuthoredFurniture.seatAnchorFor(data, seat?.seatIndex || 0)); // The central council-log anchor keeps the chief on the middle of his three-tile throne.
     if (!anchor || !entry.root?.localToWorld || !window.THREE) return null;
     const location = entry.seatScratch ||= new window.THREE.Vector3();
     location.set(anchor.position.x || 0, anchor.position.y || 0, anchor.position.z || 0); // Only used when a seated pose is requested; no scene traversal.

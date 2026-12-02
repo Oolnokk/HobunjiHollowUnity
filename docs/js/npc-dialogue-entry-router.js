@@ -18,6 +18,7 @@
     attempts++;
     const dc = window.DialogueContent;
     if (!dc) return false;
+    if (window.TribalGreatCamps?.route?.(rec, walker)) { lastDecision = 'great-camp'; return true; } // Camp roles have dedicated dialogue, not random village favors.
     if (dc.hasQueuedConversationTree?.(rec?.id)) {
       lastDecision = 'queued';
       dc.beginNpcConversation(rec);

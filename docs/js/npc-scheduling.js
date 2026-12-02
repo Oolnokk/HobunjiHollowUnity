@@ -712,6 +712,8 @@
   }
 
   function resolveNpcScheduleTarget(rec, options = {}) {
+    const tribalStation = window.TribalGreatCamps?.fixedTarget?.(rec); // Chiefs and their attendants hold stable interior stations through migration.
+    if (tribalStation) return { ...tribalStation };
     const overrideTarget = resolveTargetOverride(rec);
     if (overrideTarget) {
       // Preserve main's normal override precedence outside the Tothal event.
