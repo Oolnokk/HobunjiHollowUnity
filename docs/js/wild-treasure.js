@@ -771,7 +771,7 @@
     ensureZone,
     placementReservations: mapId => deps?._zoneTreasurePersist?.get(mapId)?.placements?.filter(p=>!p.found)||[], // Read-only positions used by ruin placement; do not initialize or rescatters here.
     syncZoneInteractivity,
-    releaseZone: _clearZoneTreasureMeshes, // Zone eviction and Tothal regeneration release exposed chest declarations.
+    releaseZone: mapId => { for(const group of deps?._zoneTreasureMeshGroups.get(mapId)||[])group.userData?.disposeChestCollision?.(); }, // Leave meshes attached until the scene owner disposes its geometry.
     nearestBuriedPixelPos,
     DIG_SPOT_PERCEPTION_TILES:TREASURE_SPARKLE_RANGE_PX_MUL, // Shared Stone range anchor, in logical tiles.
     respawnAll,
