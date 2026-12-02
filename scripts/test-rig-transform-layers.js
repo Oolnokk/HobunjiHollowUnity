@@ -416,6 +416,13 @@ class Position3 {
   assert.equal(layers.captureRenderTransforms([node, other], 'cliff-crawl', undo), false);
   assert.equal(undo.length, 0, 'a conflicting joint rejects the entire transaction');
   session.release();
+  assert(layers.captureRenderTransforms([node], 'temporary-pose', undo));
+  assert.equal(layers.applyPoseOverlay(node, 'late-overlay', () => {}), false);
+  const late = layers.createAbsoluteSession('late-action');
+  assert.equal(late.capture(node, ['position']), false);
+  late.release();
+  while (undo.length) undo.pop()();
+  assert.equal(layers.getDebug().activeRenderPoses, 0);
 }
 
 // Workshop loads runtime scripts independently from the gameplay loader.
