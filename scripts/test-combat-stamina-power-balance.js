@@ -56,7 +56,7 @@ assert.equal(tier0LieutenantHealth, 50, 'tier-0 lieutenant is tougher than a gru
 assert.equal(tier0FlaskerHealth, 43, 'tier-0 flasker survives longer while retaining its ranged support role');
 assert.equal(fullBreakerDamage, 11, 'new grade-I Copper full Charged Breaker has an 11-damage heavy baseline');
 assert.deepEqual(sharpType, { health: 1.1, footing: 0.8, knockback: 1 }, 'Sharp keeps its existing Health, Footing, and knockback strengths');
-assert.deepEqual(bluntType, { health: 0.5, footing: 1.25, knockback: 1.25 }, 'Blunt preserves half Health but increases Footing and knockback to 125%');
+assert.deepEqual(bluntType, { health: 0.75, footing: 1.25, knockback: 1.25 }, 'Blunt deals 75% base Health with Footing and knockback at 125%');
 assert(Math.abs(sharpFootingPerRawDamage - 2.56) < 1e-9, 'Sharp should remove 2.56 Footing per raw damage after shared scaling');
 assert(Math.abs(bluntFootingPerRawDamage - 4) < 1e-9, 'Blunt should remove 4 Footing per raw damage after shared scaling');
 assert(Math.abs(bluntFootingPerRawDamage / sharpFootingPerRawDamage - 1.5625) < 1e-9, 'Blunt should apply 56.25% more Footing pressure than Sharp');
@@ -76,9 +76,9 @@ const hitResourceFunctionSource = gameSource.match(/function hitResourceDamage\(
 assert(hitResourceFunctionSource, 'Shared hit resource function must stay discoverable in game.js');
 const runtimeTypeMultipliers = Object.fromEntries(Object.entries({ sharp: sharpType, blunt: bluntType }).map(([type, tuning]) => [type, { healthDamage: tuning.health, footingDamage: tuning.footing, knockback: tuning.knockback }])); // Mirrors the tested config into the production helper's minimal window dependency.
 const productionHitResourceDamage = new Function('window', `${hitResourceFunctionSource}\nreturn hitResourceDamage;`)({ SCRATCHBONES_CONFIG: { game: { combat: { stagger: { damageTypeMultipliers: runtimeTypeMultipliers } } } } }); // Executes the exact production helper for per-channel regression tests.
-assert.deepEqual(productionHitResourceDamage(8, { tag: 'blunt' }), { health: 4, footing: 10, knockbackMultiplier: 1.25 }, 'A blunt hit must halve direct Health without halving Footing or impulse');
+assert.deepEqual(productionHitResourceDamage(8, { tag: 'blunt' }), { health: 6, footing: 10, knockbackMultiplier: 1.25 }, 'A blunt hit deals 75% base Health without reducing its Footing or impulse');
 assert.deepEqual(productionHitResourceDamage(8, { tag: 'sharp' }), { health: 8.8, footing: 6.4, knockbackMultiplier: 1 }, 'Sharp stays unchanged in all hit channels');
-assert.deepEqual(productionHitResourceDamage(8, { tag: 'blunt', footingDamageMultiplier: 0 }), { health: 4, footing: 0, knockbackMultiplier: 1.25 }, 'Projectile Footing override must not disable knockback');
+assert.deepEqual(productionHitResourceDamage(8, { tag: 'blunt', footingDamageMultiplier: 0 }), { health: 6, footing: 0, knockbackMultiplier: 1.25 }, 'Projectile Footing override must not disable knockback');
 assert.deepEqual(productionHitResourceDamage(8, { tag: 'poison' }), { health: 8, footing: 8, knockbackMultiplier: 1 }, 'Unconfigured damage types retain neutral multipliers');
 
 const swingComboCost = attackValues.combo.swingCombo.reduce((sum, step) => sum + step.staminaCost, 0); // Full three-hit sweep combo cost before perks/buffs.

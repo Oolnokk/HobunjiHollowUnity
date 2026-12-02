@@ -139,7 +139,7 @@
     bruisedHealth: {
       name: "Bruised Health", resource: "health", extend: "currentBack", priority: 60, recovers: true,
       family: "offensiveDebuff", tags: ["physical"],
-      desc: "A subsequent received heavy attack deals bonus damage up to the attack's normal damage, then consumes it."
+      desc: "A power hit consumes Bruising for bonus direct damage up to its normal damage; remaining old Bruising can double new damaging Health buildup proportionally."
     },
     shatteredStamina: {
       name: "Shattered Stamina", resource: "stamina", extend: "zero", priority: 62, recovers: true, punishedAction: "staminaSpend",
@@ -358,6 +358,11 @@
       modifiers: Object.freeze({ outgoingDamage: 0.92, staminaCost: 1.10 }),
       desc: "Illusory fear weakens committed strikes and makes exertion feel more costly."
     }),
+    potionTolerance: Object.freeze({
+      name: "Potion Tolerance", unlimitedStacks: true, multiplicativeStacks: true,
+      modifiers: Object.freeze({ potionEfficacy: 0.8 }),
+      desc: "Every potion drunk adds a stack and refreshes a 30-second timer. Each existing stack multiplies the next potion’s effect by 80%. All stacks expire together."
+    }),
     knockdown: Object.freeze({
       name: "Knockdown", maxStacks: 1, durationStacksInstead: true,
       modifiers: Object.freeze({}),
@@ -411,12 +416,12 @@
     const store = timedDebuffStore(entity, true); // Existing runtime-only status store.
     const previous = store[id]; // Captures active remaining duration or normal stacks.
     const addedStacks = Math.max(1, Math.floor(Number(options.stacks) || 1)); // Stack-granting perks count as extra duration units for knockdown.
-    const maxStacks = Math.max(1, Math.floor(Number(def.maxStacks) || 1)); // Normal stack cap; knockdown displays just one.
+    const maxStacks = def.unlimitedStacks ? Number.MAX_SAFE_INTEGER : Math.max(1, Math.floor(Number(def.maxStacks) || 1)); // Normal stack cap; knockdown displays just one.
     const stacks = durationOnly ? 1 : Math.min(maxStacks, Math.max(0, Number(previous?.stacks) || 0) + addedStacks);
     const power = durationOnly ? 1 : Math.max(incomingPower, Number(previous?.power) || 0); // A weaker refresh never downgrades normal debuffs.
     const modifiers = Object.fromEntries(Object.entries(def.modifiers || {}).map(([key, value]) => [
       key,
-      scaledTimedDebuffModifier(value, power, stacks, def.minModifier, def.maxModifier),
+      def.multiplicativeStacks ? Math.max(Number.MIN_VALUE, value ** stacks) : scaledTimedDebuffModifier(value, power, stacks, def.minModifier, def.maxModifier),
     ])); // Every runtime consumer can read cheap materialized modifiers.
     const expiresAtMs = durationOnly
       ? Math.max(appliedAtMs, Number(previous?.expiresAtMs) || 0) + duration * addedStacks * incomingPower * 1000
@@ -431,6 +436,13 @@
     window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === 'knockdown' && !previous) window.HobunjiKnockdown?.enter?.(entity, options); // First application alone throws, cancels, and enters faux-ragdoll.
     return { ...entry, remainingS: Math.max(0, (expiresAtMs - appliedAtMs) / 1000) };
+  }
+
+  function getTimedDebuff(entity, id) {
+    if (!timedDebuffStore(entity)?.[id]) return null; // HUD reads one status without allocating a full status list or reading the clock when absent.
+    const atMs = nowMs(); // Use the same clock for expiry and the returned countdown.
+    const entry = cleanupTimedDebuffs(entity, atMs)?.[id]; // The existing store remains the sole authority.
+    return entry ? { ...entry, modifiers: { ...entry.modifiers }, remainingS: (entry.expiresAtMs - atMs) / 1000 } : null;
   }
 
   function getTimedDebuffs(entity) {
@@ -1345,9 +1357,87 @@
     popup?.showCombatEffect?.(entity, id, amount, popup.isLocalCombatSource?.(opts.attacker));
   }
 
+  // Only buildup that actually ticks into lethal Health damage is eligible.
+  const BRUISED_DOT_IDS = new Set(["bleedingHealth", "poisonedHealth", "burningHealth", "kindlingHealth"]); // Used only during qualifying hit transactions.
+
+  function recordBruisedDotBuildup(entity, id, added, beforeFire, buildup) {
+    if (!BRUISED_DOT_IDS.has(id) || !(added > 0)) return;
+    // Burning can ignite old Kindling; only count new buildup from this hit.
+    if (beforeFire !== null) {
+      const kindling = getAffliction(entity, "kindlingHealth");
+      const burning = getAffliction(entity, "burningHealth");
+      added = Math.max(0, Math.min(added, round1(kindling + burning - beforeFire)));
+      if (kindling === 0) {
+        const earlierKindling = buildup.get("kindlingHealth") || 0;
+        if (earlierKindling > 0) {
+          buildup.delete("kindlingHealth");
+          buildup.set("burningHealth", round1((buildup.get("burningHealth") || 0) + earlierKindling));
+        }
+        id = "burningHealth";
+      }
+    }
+    if (added > 0) buildup.set(id, round1((buildup.get(id) || 0) + added));
+  }
+
+  function convertBruisedDotBuildup(entity, availableBruising, buildup, opts) {
+    if (!(entity?.health > 0) || !buildup?.size) return 0;
+    // Allocate in tenths, matching ResourceSystem storage, to conserve buildup.
+    const entries = [...buildup].filter(([id]) => BRUISED_DOT_IDS.has(id)).map(([id, amount]) => {
+      const weight = Math.max(0, Math.round(amount * 10)); // Actual accepted buildup determines the ratio.
+      const capacity = Math.max(0, Math.floor((maxAfflictionAmount(entity, AFFLICTIONS[id]) - getAffliction(entity, id)) * 10 + 1e-7)); // Available DoT space.
+      return { id, weight, cap: Math.min(weight, capacity), units: 0, remainder: 0 };
+    }).filter(entry => entry.cap > 0);
+    let remaining = Math.min(
+      Math.max(0, Math.round(Math.min(availableBruising, getAffliction(entity, "bruisedHealth")) * 10)),
+      entries.reduce((sum, entry) => sum + entry.cap, 0)
+    ); // Pre-hit Bruising budget, limited by accepted DoT capacity.
+    let active = entries;
+    while (remaining > 0 && active.length) {
+      const totalWeight = active.reduce((sum, entry) => sum + entry.weight, 0);
+      const saturated = active.filter(entry => remaining * entry.weight / totalWeight >= entry.cap);
+      if (saturated.length) {
+        for (const entry of saturated) { entry.units = entry.cap; remaining -= entry.cap; }
+        active = active.filter(entry => !saturated.includes(entry));
+        continue;
+      }
+      const budget = remaining;
+      for (const entry of active) {
+        const ideal = budget * entry.weight / totalWeight;
+        entry.units = Math.floor(ideal);
+        entry.remainder = ideal - entry.units;
+        remaining -= entry.units;
+      }
+      // Largest remainder and stable ID tie break make input order irrelevant.
+      active.sort((a, b) => b.remainder - a.remainder || a.id.localeCompare(b.id));
+      for (const entry of active) {
+        if (remaining <= 0) break;
+        if (entry.units < entry.cap) { entry.units++; remaining--; }
+      }
+      break;
+    }
+    let converted = 0;
+    for (const { id, units } of entries) {
+      if (!units) continue;
+      const before = getAffliction(entity, id);
+      // Transfer existing accepted buildup, not another incoming attack.
+      // Do not apply resistance, exhaustion, or ignition RNG a second time.
+      setAffliction(entity, id, before + units / 10);
+      const added = round1(getAffliction(entity, id) - before);
+      if (!(added > 0)) continue;
+      removeAffliction(entity, "bruisedHealth", added);
+      converted = round1(converted + added);
+      window.PlayerDowned?.recordDamageContribution?.(entity, opts, added);
+      showAttackEffect(entity, id, added, opts);
+    }
+    return converted;
+  }
+
   function addAttackAffliction(entity, id, amount, opts) {
     const vulnerability = AFFLICTIONS[id]?.family === 'enhanced' || AFFLICTIONS[id]?.immutable ? 1 : exhaustionIncomingMultiplier(entity); // Beneficial and immutable reserves are not incoming harmful buildup.
+    const buildup = opts?.bruisedDotBuildup; // Per-hit collector supplied only when old Bruising remains after direct consumption.
+    const beforeFire = buildup && (id === 'kindlingHealth' || id === 'burningHealth') ? getAffliction(entity, 'kindlingHealth') + getAffliction(entity, 'burningHealth') : null; // Exclude preexisting fire from new buildup.
     const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
+    if (buildup) recordBruisedDotBuildup(entity, id, added, beforeFire, buildup);
     if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
       window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup itself is participation; later ticks need not guess who last hit.
     }
@@ -1598,6 +1688,7 @@
     ENHANCED_RESOURCE_DEFS,
     TIMED_DEBUFFS,
     applyTimedDebuff,
+    getTimedDebuff,
     getTimedDebuffs,
     hasTimedDebuff,
     clearTimedDebuff,
@@ -1663,6 +1754,7 @@
     spendFooting,
     applyDamage,
     applyAttackAfflictions, addAttackAffliction, showAttackEffect, // Shared with the Drunken Health live damage adapter.
+    convertBruisedDotBuildup, // Power-hit vulnerability owner transfers old Bruising using actual applied DoT buildup.
     attackPowerForAttack, // Shared by the Drunken Health adapter and mobile combat diagnostics.
     tick,
     getRestInfo,
