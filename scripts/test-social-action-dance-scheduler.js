@@ -19,7 +19,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync('docs/js/social-action-dance-runtime.js', 'utf8');
 assert(source.includes("global.RuntimeFrameScheduler.register('social-action-dance-state', maintainDanceState"), 'dance-state maintenance must register with the scheduler');
-assert(source.includes('applyLegLayer();\n      applyHandLayer();'), 'the actual leg/hand pose application must remain in the onBeforeRender sentinel, not the scheduler callback');
+assert(source.includes('applyLegLayer(c, scope.undo);\n        applyHandLayer(c, scope.undo);'), 'the actual leg/hand pose application must remain in the onBeforeRender sentinel, not the scheduler callback');
 assert(!/global\.requestAnimationFrame\(/.test(source), 'this single-context module must have no remaining raw requestAnimationFrame call');
 
 class Vector3 {

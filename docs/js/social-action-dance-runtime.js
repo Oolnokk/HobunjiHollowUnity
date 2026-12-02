@@ -1,7 +1,7 @@
 // Social Action gameplay adapter: capability checks plus additive dance-over-walk limbs.
 // The SocialActionWheel owns selection/body motion. This file keeps existing locomotion
-// authoritative, snapshots the ordinary feet/hands pose, then reapplies the selected
-// dance as a final pre-render layer. That lets the player walk while dancing.
+// authoritative, then applies the selected dance through a scoped compositor
+// transaction after the normal hand driver. That lets the player walk while dancing.
 (function (global) {
   'use strict';
 
@@ -9,6 +9,7 @@
 
   const PLAYER_ID = 'player';
   const DANCE_STIM_ID = 'player-dance';
+  const POSE_OWNER = 'player-social-dance'; // Named draw-only limb owner shared by both anatomical solves.
   const WEAPON_IDLE_CHANNEL = 'weapon-idle-stance-body-yaw';
   const STYLE = Object.freeze({
     'side-step': { intensity: 1.00, legAmount: 1.00 },
@@ -19,8 +20,9 @@
   const state = {
     legHandle: null,
     handRig: null,
-    legBase: null,
-    handBase: null,
+    drawScope: null, // Current RenderHooks transaction, including nested render rollback.
+    poseConflicts: 0, // Rejected overlapping limb claims.
+    poseErrors: 0, // Failed pose samples, visible in mobile diagnostics.
     sentinel: null,
     sentinelParent: null,
     danceKey: null,
@@ -138,14 +140,18 @@
         footQuaternion: foot.quaternion.clone(),
       };
     }
-    state.legBase = out;
     return out;
   }
 
-  function applyLegLayer(t = now()) {
-    const THREE = global.THREE, bones = global.LegBones, handle = state.legHandle;
-    const c = clock(t), base = state.legBase || captureLegBase(handle);
-    if (!THREE || !bones?.solveTwoBoneLeg || !handle?.group || !c || !base) return false;
+  function applyLegLayer(c, undo) {
+    const THREE = global.THREE, bones = global.LegBones;
+    const handle = global.PlayerBodyTransformComposer?.getPlayerLegHandle?.() || state.legHandle;
+    if (!THREE || !bones?.solveTwoBoneLeg || !handle?.group || !c || handle.hasExternalFootTargets?.()) return false;
+    const base = captureLegBase(handle); // Sample only while dancing, from the current native gait, never from the previous dance pass.
+    if (!base) return false;
+    const nodes = [base.left.thigh, base.left.calf, base.left.foot, base.right.thigh, base.right.calf, base.right.foot];
+    undo.push(() => handle.group.updateMatrixWorld?.(true));
+    if (!global.ActorRigCompositor?.captureRenderTransforms(nodes, POSE_OWNER, undo)) { undo.pop(); state.poseConflicts++; return false; }
     const d = dimensions();
     const swingSide = Math.floor(c.beat) % 2 === 0 ? 'left' : 'right';
     const swingT = ((c.beat % 1) + 1) % 1;
@@ -181,27 +187,23 @@
     return true;
   }
 
-  function captureHandBase(rig) {
-    const left = rig?.group?.getObjectByName?.('left_hand_socket');
-    const right = rig?.group?.getObjectByName?.('right_hand_socket');
-    if (!left || !right) return null;
-    state.handBase = {
-      left: { socket: left, position: left.position.clone(), quaternion: left.quaternion.clone() },
-      right: { socket: right, position: right.position.clone(), quaternion: right.quaternion.clone() },
-    };
-    return state.handBase;
-  }
-
-  function applyHandLayer(t = now()) {
-    const c = clock(t), base = state.handBase || captureHandBase(state.handRig);
-    if (!c || !base) return false;
+  function applyHandLayer(c, undo) {
+    const rig = discoverHandRig();
+    if (!c || !rig?.group || rig.getDebug?.()?.poseOwner) return false;
+    const left = rig.group.getObjectByName?.('left_hand_socket'), right = rig.group.getObjectByName?.('right_hand_socket');
+    if (!left || !right) return false;
+    const sockets = { left, right }; // The normal hand driver has already solved these live sockets.
+    const leftVisible = left.visible, rightVisible = right.visible; // Visibility is not a transform.
+    undo.push(() => {
+      left.visible = leftVisible; right.visible = rightVisible;
+      rig.group.updateMatrixWorld?.(true);
+    });
+    if (!global.ActorRigCompositor?.captureRenderTransforms([left, right], POSE_OWNER, undo)) { undo.pop(); state.poseConflicts++; return false; }
     const d = dimensions();
     const beatT = ((c.beat % 1) + 1) % 1;
     for (const side of ['left', 'right']) {
-      const b = base[side], socket = b.socket;
-      const sign = Math.sign(b.position.x) || (side === 'left' ? -1 : 1);
-      socket.position.copy(b.position);
-      socket.quaternion.copy(b.quaternion);
+      const socket = sockets[side];
+      const sign = Math.sign(socket.position.x) || (side === 'left' ? -1 : 1);
       if (c.info.armStyle === 'tpose-jiggle') {
         socket.position.x += sign * d.width * 0.32;
         socket.position.y += d.height * (0.08 + 0.035 * Math.sin(c.phase + (side === 'right' ? Math.PI : 0)));
@@ -210,7 +212,7 @@
       } else {
         const sidePhase = side === 'right' ? (beatT + 0.5) % 1 : beatT;
         const punch = Math.pow(Math.max(0, Math.sin(Math.PI * sidePhase)), 0.45);
-        const reach = state.handRig?.armLengthForSide?.(side) || d.height * 0.29; // Lifts from the resting wrist to the shoulder, then at most one arm length overhead.
+        const reach = rig.armLengthForSide?.(side) || d.height * 0.29; // Lifts from the resting wrist to the shoulder, then at most one arm length overhead.
         socket.position.x *= 1 - 0.32 * punch;
         socket.position.y += reach * (1.12 + 0.88 * punch);
         socket.position.z += d.height * (0.045 - 0.055 * punch);
@@ -230,12 +232,11 @@
     if (originalUpdate) handle.update = function socialDanceCaptureWalkingFeet(...args) {
       const result = originalUpdate(...args);
       state.lastLegSpeed = Math.max(0, Number(args[1]) || 0);
-      captureLegBase(handle);
-      return result;
+      return result; // No inactive-frame IK baseline capture.
     };
     const originalDispose = handle.dispose?.bind(handle);
     if (originalDispose) handle.dispose = function socialDanceDisposeLeg(...args) {
-      if (state.legHandle === handle) { state.legHandle = null; state.legBase = null; }
+      if (state.legHandle === handle) { state.legHandle = null; }
       return originalDispose(...args);
     };
     Object.defineProperty(handle, '__socialDanceBaseCapture', { value: true, configurable: true });
@@ -253,51 +254,38 @@
     api.attach.__socialDanceRuntimeWrapped = true;
   }
 
-  function isPlayerHandRig(rig) {
-    const player = currentPlayerMesh();
-    return rig === state.handRig || (!!player && (isUnder(rig?.group, player) || isUnder(rig?.parent, player)));
-  }
-
-  function wrapHandRig(rig) {
-    if (!rig || rig.__socialDanceBaseCapture) return rig;
-    for (const method of ['useIdlePose', 'setSideIdle', 'placeHandWorld']) {
-      const original = rig[method]?.bind(rig);
-      if (!original) continue;
-      rig[method] = function socialDanceCaptureWalkingHands(...args) {
-        const result = original(...args);
-        if (isPlayerHandRig(rig)) { state.handRig = rig; captureHandBase(rig); }
-        return result;
-      };
-    }
-    Object.defineProperty(rig, '__socialDanceBaseCapture', { value: true, configurable: true });
-    return rig;
-  }
-
-  function patchHandApi(api) {
-    if (!api?.attach || api.attach.__socialDanceRuntimeWrapped) return;
-    const original = api.attach.bind(api);
-    api.attach = function socialDanceHandAttach(THREE, parent, options = {}) {
-      const rig = original(THREE, parent, options);
-      if (!rig) return rig;
-      wrapHandRig(rig);
-      if (String(options.name || '').toLowerCase() === PLAYER_ID || isPlayerHandRig(rig)) state.handRig = rig;
-      return rig;
-    };
-    api.attach.__socialDanceRuntimeWrapped = true;
-  }
-
-  let lastRigSearchPlayer = null, lastRigSearchAt = -Infinity;
+  let lastRigSearchPlayer = null, lastRigSearchAt = -Infinity; // Throttles discovery of a missing or rebuilt hand rig.
   function discoverHandRig() {
     const player = currentPlayerMesh();
-    if (!player) return null;
-    if (state.handRig && isPlayerHandRig(state.handRig)) return wrapHandRig(state.handRig);
-    const now = performance.now();
-    if (player === lastRigSearchPlayer && now - lastRigSearchAt < 500) return state.handRig; // A missing rig used to cost a full subtree traverse every frame.
-    lastRigSearchPlayer = player; lastRigSearchAt = now;
-    let found = null;
-    player.traverse?.(node => { if (!found && node?.userData?.proceduralHandRig) found = node.userData.proceduralHandRig; });
-    if (found) state.handRig = wrapHandRig(found);
+    if (!player) { state.handRig = null; return null; }
+    if (state.handRig && (isUnder(state.handRig.group, player) || isUnder(state.handRig.parent, player))) return state.handRig;
+    state.handRig = null;
+    const t = now();
+    if (player === lastRigSearchPlayer && t - lastRigSearchAt < 500) return null;
+    lastRigSearchPlayer = player; lastRigSearchAt = t;
+    player.traverse?.(node => {
+      if (!state.handRig && node?.userData?.proceduralHandRig) state.handRig = node.userData.proceduralHandRig;
+    });
     return state.handRig;
+  }
+
+  function restoreDrawScope(scope) {
+    if (!scope) return;
+    for (let i = scope.undo.length - 1; i >= 0; i--) {
+      try { scope.undo[i](); } catch (_) { state.poseErrors++; }
+    }
+    scope.undo.length = 0;
+  }
+
+  function beginDraw() {
+    const scope = { previous: state.drawScope, undo: [], applied: false }; // One scope per actual draw, not per simulation update.
+    state.drawScope = scope;
+    return scope;
+  }
+
+  function endDraw(_ctx, scope) {
+    restoreDrawScope(scope);
+    if (state.drawScope === scope) state.drawScope = scope.previous;
   }
 
   function ensureSentinel() {
@@ -305,6 +293,8 @@
     if (!THREE || !player) return;
     if (state.sentinel && state.sentinelParent === player) return;
     state.sentinel?.parent?.remove?.(state.sentinel);
+    state.sentinel?.geometry?.dispose?.();
+    state.sentinel?.material?.dispose?.();
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([0,0,0, 0.0001,0,0, 0,0.0001,0], 3));
     const material = new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false });
@@ -314,9 +304,19 @@
     sentinel.frustumCulled = false;
     sentinel.renderOrder = -99990; // After the normal hand driver's -100000 sync, before visible hands/feet.
     sentinel.onBeforeRender = () => {
-      if (!dancing()) return;
-      applyLegLayer();
-      applyHandLayer();
+      const scope = state.drawScope;
+      if (!scope || scope.applied || scope.previous?.applied || !dancing()
+        || global.CharacterActionLocks?.isLocked?.(PLAYER_ID, 'pose')) return;
+      scope.applied = true; // Do not accumulate when a renderer repeats the sentinel.
+      const c = clock();
+      try {
+        applyLegLayer(c, scope.undo);
+        applyHandLayer(c, scope.undo);
+      } catch (error) {
+        restoreDrawScope(scope);
+        state.poseErrors++;
+        state.lastPoseError = String(error?.message || error);
+      }
     };
     player.add(sentinel);
     state.sentinel = sentinel;
@@ -416,8 +416,14 @@
   }
 
   chainGlobal('ProceduralLegAnimation', patchLegApi);
-  chainGlobal('ProceduralHandAttachments', patchHandApi);
   chainGlobal('PlayerBodyTransformComposer', patchComposer);
+  global.RenderHooks?.register?.({
+    id: 'player-social-dance-limbs', owner: 'social-action-dance-runtime.js',
+    order: (global.RenderHooks.ORDER?.PLAYER_BODY_COMPOSER ?? 800) + 1,
+    scope: 'render', // Restore before the body composer unwinds its own root/leg pose.
+    appliesTo: () => !!danceInfo(),
+    before: beginDraw, after: endDraw,
+  });
 
   const style = document.createElement('style');
   style.textContent = '.socialActionSector.blocked{filter:grayscale(1)}.socialActionSector.blocked.active{background:rgba(255,255,255,.055)!important}';
@@ -441,6 +447,8 @@
       legApplications: state.legApplications,
       handApplications: state.handApplications,
       hasPreRenderSentinel: !!state.sentinel,
+      poseConflicts: state.poseConflicts, poseErrors: state.poseErrors, lastPoseError: state.lastPoseError || null,
+      activeDrawClaims: state.drawScope?.undo.length || 0,
     }),
   };
 })(window);

@@ -114,7 +114,7 @@
   const chathead = new URL('animal-chathead-frame.js?v=20261127flyerImpactAudit2', base).href;
   const dialogue = new URL('livestock-dialogue.js?v=20260902modular1', base).href;
   const livestockHarvestStaging = new URL('livestock-harvest-staging.js?v=20261119dairyWild1', base).href; // Loads exact multi-avatar harvest playback plus staging before FarmAnimals is assigned.
-  const social = new URL('social-action-wheel.js?v=20261129instrumentEntry1', base).href;
+  const social = new URL('social-action-wheel.js?v=20261202rigDance3', base).href;
   const socialArchAdapter = new URL('social-action-wheel-arch-adapter.js?v=20260905social17', base).href; // Keeps the centered wheel while sharing selection-arch hold/wheel/release controls and HUD styling.
   const controllerSelectionUi = new URL('controller-selection-ui.js?v=20261129instrumentEntry2', base).href; // Gives held controller wheel/arch openers automatic both-stick navigation with no authored mode shift.
   const archButtonLabels = new URL('arch-button-labels.js?v=20261107h88d59f7', base).href; // Adds centered non-attack meanings plus live lower-right configured-input subscripts to gameplay arch icons.
@@ -124,7 +124,7 @@
   const socialRenderBridge = new URL('social-action-r128-render-bridge.js?v=20260903social5', base).href;
   const npcAmbientMusicStimuliRuntime = new URL('npc-ambient-music-stimuli-runtime.js?v=20260903social10', base).href;
   const npcSocialInhibitionRuntime = new URL('npc-social-inhibition-runtime.js?v=20261201rigOwners2', base).href;
-  const socialDanceRuntime = new URL('social-action-dance-runtime.js?v=20261125idleGate1', base).href;
+  const socialDanceRuntime = new URL('social-action-dance-runtime.js?v=20261202rigDance3', base).href;
   const socialBodyPlaneRuntime = new URL('social-action-body-plane-runtime.js?v=20261125idleGate1', base).href;
   const socialCameraRuntime = new URL('social-action-camera-runtime.js?v=20260903social7', base).href;
   const npcDancePresentationRuntime = new URL('npc-dance-presentation-runtime.js?v=20261119hsmileRace2', base).href;
