@@ -67,4 +67,72 @@ assert.equal(rs.applyDamage(e, 15, { heavy: true, fixedAfflictionBuildup: { blee
 assert.equal(get(e, 'bruisedHealth'), 40);
 assert.equal(get(e, 'bleedingHealth'), 0);
 delete ctx.RomanceFamily;
+
+// Additional boundary cases use the actual production transaction.
+e = actor(30, { bleedingHealth: 100, poisonedHealth: 100 });
+rs.applyDamage(e, 15, { heavy: true, fixedAfflictionBuildup: { bleedingHealth: 10, poisonedHealth: 10 } });
+assert.equal(get(e, 'bruisedHealth'), 15, 'No capacity means no Bruising is spent on DoTs');
+
+e = actor(15.1);
+rs.applyDamage(e, 15, { heavy: true, fixedAfflictionBuildup: { poisonedHealth: 1, bleedingHealth: 1 } });
+assert.equal(get(e, 'bruisedHealth'), 0);
+assert.equal(get(e, 'bleedingHealth'), 1.1, 'A tied tenth has a deterministic recipient');
+assert.equal(get(e, 'poisonedHealth'), 1);
+
+e = actor(40);
+ctx.GameRandom.random = () => 0;
+rs.applyDamage(e, 15, { heavy: true, attackPower: 10, afflictionBonuses: { kindlingHealth: 1 }, fixedAfflictionBuildup: { kindlingHealth: 5 } });
+assert.equal(get(e, 'kindlingHealth'), 0);
+assert.equal(get(e, 'burningHealth'), 30, 'Both new Kindling applications follow their ignition into Burning');
+assert.equal(get(e, 'bruisedHealth'), 10);
+ctx.GameRandom.random = () => 1;
+
+e = actor(40);
+e.health = 10;
+rs.applyDamage(e, 15, { heavy: true, fixedAfflictionBuildup: { bleedingHealth: 10 } });
+assert.equal(e.health, 0);
+assert.equal(get(e, 'bruisedHealth'), 25, 'DoT conversion is not spent on a dead target');
+
+// Test conservation and caps on the real allocator using deterministic cases.
+for (let i = 1; i <= 400; i++) {
+  const ids = ['bleedingHealth', 'poisonedHealth', 'burningHealth', 'kindlingHealth'];
+  e = actor((i % 99 + 1) / 10);
+  const weights = ids.map((_, j) => (i * (j + 3) % 101 + 1) / 10);
+  const spaces = ids.map((_, j) => (i * (j + 7) % 83) / 10);
+  const old = get(e, 'bruisedHealth');
+  for (let j = 0; j < ids.length; j++) e.afflictions[ids[j]] = 100 - spaces[j];
+  const before = ids.map(id => get(e, id));
+  const expected = Math.round(Math.min(old, weights.reduce((sum, w, j) => sum + Math.min(w, spaces[j]), 0)) * 10) / 10;
+  const converted = rs.convertBruisedDotBuildup(e, old, new Map(ids.map((id, j) => [id, weights[j]])), {});
+  assert.equal(converted, expected, 'Spend exactly the available budget and capacity');
+  assert.equal(Math.round((old - get(e, 'bruisedHealth')) * 10) / 10, converted, 'Conserve Bruising');
+  assert.equal(Math.round(ids.reduce((sum, id, j) => sum + get(e, id) - before[j], 0) * 10) / 10, converted, 'Conserve DoT buildup');
+  for (let j = 0; j < ids.length; j++) {
+    assert(get(e, ids[j]) <= 100);
+    assert(Math.round((get(e, ids[j]) - before[j]) * 10) / 10 <= weights[j]);
+  }
+}
+
+// Install the real alcohol adapter before the power-hit wrapper, matching
+// the gameplay loader order. Its own direct-damage-to-Bleeding conversion
+// must not be counted as an authored DoT from the incoming attack.
+const live = { console, performance: { now: () => 0 }, CustomEvent: class {}, dispatchEvent() {}, GameRandom: { random: () => 1 } };
+live.window = live;
+vm.createContext(live);
+vm.runInContext(fs.readFileSync('docs/js/combat/resource-system.js', 'utf8'), live);
+const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8');
+const adapterStart = core.lastIndexOf('(() => {', core.indexOf('RS.applyDamage = function drunkenAwareApplyDamage'));
+assert(adapterStart >= 0, 'Real alcohol adapter must be discoverable');
+vm.runInContext(core.slice(adapterStart), live);
+vm.runInContext(fs.readFileSync('docs/js/combat/combat-corroded-health.js', 'utf8'), live);
+const liveRS = live.ResourceSystem;
+const drunk = { health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100, afflictions: {} };
+liveRS.initEntity(drunk);
+liveRS.addAffliction(drunk, 'bruisedHealth', 40);
+liveRS.addAffliction(drunk, 'drunkenHealth', 10);
+assert.equal(liveRS.applyDamage(drunk, 15, { heavy: true, fixedAfflictionBuildup: { bleedingHealth: 5, poisonedHealth: 10 } }), 20);
+assert.equal(liveRS.getAffliction(drunk, 'bleedingHealth'), 20);
+assert.equal(liveRS.getAffliction(drunk, 'poisonedHealth'), 20);
+assert.equal(liveRS.getAffliction(drunk, 'bruisedHealth'), 10);
+
 console.log('Bruised Health proportional DoT conversion tests passed');
