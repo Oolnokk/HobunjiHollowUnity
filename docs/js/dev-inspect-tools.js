@@ -235,6 +235,41 @@
     if (info && info.textContent !== text) info.textContent = text;
   }
 
+  // One-shot local collision map. No scheduler, raycasts, or per-frame scene traversal.
+  function showCollisionInspector() {
+    if (!devModeEnabled()) return false;
+    const debug = window.__climbDebug, player = debug?.getPlayer?.(), C = window.WorldCollision;
+    if (!player || !C) return false;
+    document.getElementById('devCollisionInspector')?.remove();
+    const area = debug.getCurrentArea?.(), tile = 64; // MovementBlockDebug uses this same pixel-to-world conversion.
+    const x0 = Math.floor(player.x/tile), z0 = Math.floor(player.y/tile);
+    const feet = Number(player.physicalFeetY ?? 0); // Selected story for the native dynamic query.
+    const panel = document.createElement('div');
+    panel.id = 'devCollisionInspector';
+    panel.style.cssText = 'position:fixed;z-index:2147483000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(90vw,340px);max-height:85vh;overflow:auto;background:#18211e;color:#fff;padding:12px;border:1px solid #9aa8a0;border-radius:10px;font:13px system-ui;pointer-events:auto';
+    const title = document.createElement('div');title.textContent='Collision inspector · '+area;panel.appendChild(title);
+    const grid = document.createElement('div');
+    grid.style.cssText='display:grid;grid-template-columns:repeat(9,1fr);gap:2px;margin:10px 0';
+    const detail = document.createElement('div');detail.textContent='Tap a cell to inspect its collision.';
+    for(let dz=-4;dz<=4;dz++)for(let dx=-4;dx<=4;dx++){
+      const x=x0+dx+.5,z=z0+dz+.5; // Same tile-center sample used by the map.
+      const reasons=window.MovementBlockDebug?.reasonsAt?.(x,z,.2,feet,{TILE:tile,area,tileSpeedAt:debug.tileSpeedAt})||[];
+      const support=C.sampleSupport(x,z,{area,minY:feet-.25,maxY:feet+.3})||C.supportAt(area,x,z,feet+.3);
+      const b=document.createElement('button');b.type='button';b.textContent=dx===0&&dz===0?'●':'';
+      b.style.cssText='aspect-ratio:1;border:1px solid #64746b;border-radius:3px;color:white;background:'+(reasons.length?'#a94545':support?'#346da3':'#356b49');
+      b.setAttribute('aria-label',x+','+z+': '+(reasons.join(', ')||'clear'));
+      b.addEventListener('click',()=>{detail.textContent=x+','+z+' · '+(reasons.join(', ')||'clear')+(support?' · support '+support.y.toFixed(2):'');});
+      grid.appendChild(b);
+    }
+    panel.appendChild(grid);
+    const legend=document.createElement('div');legend.textContent='Red: blocked · Blue: support · Green: clear · ● player tile';panel.appendChild(legend);panel.appendChild(detail);
+    const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;margin-top:10px';
+    for(const [label,action] of [['Refresh',showCollisionInspector],['Close',()=>panel.remove()]]){
+      const b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',action);actions.appendChild(b);
+    }
+    panel.appendChild(actions);document.body.appendChild(panel);return true;
+  }
+
   function installSettingsRow() {
     if (!devModeEnabled() || document.getElementById('devFlyCameraBtn')) return;
     const anchor = document.getElementById('devTeleportArenaBtn')?.closest('.settings-row');
@@ -253,6 +288,7 @@
     add('devFlyCameraBtn', 'Fly', () => setFlying(!active));
     add('devEnemiesOffBtn', 'Enemies: on', () => setEnemiesFrozen(!frozen));
     add('devRandomDungeonBtn', 'Random dungeon', () => randomDungeon());
+    add('devCollisionInspectorBtn', 'Collision inspector', showCollisionInspector);
     const shaft = document.createElement('select'); // Central-shaft puzzle for the next random dungeon.
     shaft.id = 'devRandomDungeonShaft'; shaft.className = 'settings-small-btn'; shaft.setAttribute('aria-label', 'Dungeon shaft puzzle');
     shaft.innerHTML = '<option value="">Default shaft (rope swings)</option><option value="ropeSwings">Rope swings</option><option value="jumpPlatforms">Jump platforms</option>';
@@ -285,7 +321,7 @@
     enemiesFrozen: () => frozen,
     setFlying, toggleFlying: () => setFlying(!active), isFlying: () => active,
     setEnemiesFrozen, toggleEnemies: () => setEnemiesFrozen(!frozen),
-    randomDungeon, dropPlayer,
+    randomDungeon, dropPlayer, showCollisionInspector,
     lookFrom(x, y, z, lookX, lookY, lookZ, fovDeg) {
       if (!active && !setFlying(true)) return false;
       pos.x = +x; pos.y = +y; pos.z = +z;
