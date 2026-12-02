@@ -192,7 +192,7 @@ assert.match(gameSource,
   /function cancelFurniturePlacementMode\(showMessage = false\)[\s\S]{0,700}refreshActionBar\(\)/,
   'canceling placement clears the session and restores the ordinary action arch immediately');
 assert.match(gameSource,
-  /mouseAction === 'action1' && furniturePlacementModeArmed\(\)/,
+  /const actionId = getActionForButton\('desktop', 'Mouse' \+ e\.button\)[\s\S]{0,500}routeGameplayInput\(actionId, 'press', 'mouse:' \+ e\.button, e\)/,
   'mouse primary action confirms placement without switching to a screen-position placement tool');
 assert.doesNotMatch(gameSource, /furniturePlacementPointerId/, 'placement no longer captures a viewport pointer or replaces mouse aim');
 assert.match(gameSource,

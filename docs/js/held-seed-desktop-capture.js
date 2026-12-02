@@ -148,8 +148,7 @@
       return true;
     }
 
-    const actionId = actionIdForDesktopCode('KeyQ'); // Used so a Q tap follows its current player binding while Q is still assigned to Action Button 2.
-    const slot = actionSlotFromId(actionId);
+    const slot = 2; // The original Q hold was captured specifically as Action 2; remaps cancel it rather than reinterpreting release.
     if (!slot) return true;
     const started = startRenderedPress('KeyQ', slot, event);
     if (started) finishRenderedPress('KeyQ', event);

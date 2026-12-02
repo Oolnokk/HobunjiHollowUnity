@@ -90,7 +90,7 @@ assert.match(game, /beginHeldInsertion\(\) \{[\s\S]*?return \{ ok: true, itemKey
   'the processor exposes a non-mutating precheck the hold controller can call on press');
 assert.match(game, /function runInteractAction\(\)[\s\S]*?action === 'consume_held_item'[\s\S]*?!isItemAction\(b\.action\)/,
   'Interact excludes consume, plant, place, and harvest item actions');
-assert.match(game, /if \(key === 'e' && isDesktop\)[\s\S]*?if \(!wasHeld\) runInteractAction\(\);/,
+assert.match(game, /function routeDesktopHoldKey[\s\S]*?if \(!wasHeld && key !== 'c'\) tapGameplayInput\(key === 'e' \? 'interact'/,
   'a desktop E tap uses world Interact after the tool-wheel hold check');
 assert.match(pixelProbe, /Mobile action arch:/,
   'Pixel Probe reports all mobile action-arch slots without desktop devtools');

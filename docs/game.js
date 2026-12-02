@@ -28959,6 +28959,7 @@
             let _drag = false, _rtimer = null, _socket = null;
             let _chargeFiredOnPress = false;
             let _pressSlot = null; // 1 or 2 while a weapon tool-action button is mid-press
+            let _thrownGesture = false; // Native arch owns a ranged thrown charge from press to terminal edge.
             let _torchThrowPress = false; // This touch pointer owns a held torch throw until release/cancel.
             let _campfireMenuPress = false; // Tracks the Action 2 campfire hold through this pointer's release/cancellation.
             let _heldItemPress = false; // true while a holdToCommit action (consume_held_item / processor insertion) is mid-press
@@ -29080,6 +29081,16 @@
               _flaskCanceled = false;
               if (_flaskGesture && !window.AlchemyFlasks?.aiming) _abtFire(); // Mobile press enters aim without consuming.
               if (_flaskGesture) setMobileArchCombatAim(ev.pointerId, 0, 0, _sockR, act); // Claim the camera ray before the first drag.
+              const thrownBridge=window.HobunjiRangedWeaponArchetypes;
+              const rangedKey=window.RangedWeapons?.equippedRangedKey?.();
+              if(act==='shoot' && thrownBridge?.isThrown?.(rangedKey)){
+                _chargeFiredOnPress=true; // Never fall back to a fresh shot on the terminal edge, even if this press is refused.
+                if(el.classList.contains('blocked') || thrownBridge.ownsThrownInput?.())return;
+                thrownBridge.beginThrownCharge(rangedKey,'action-button',ev.pointerId);
+                _thrownGesture=!!thrownBridge.ownsThrownInput?.();
+                _combatAimRelease=_thrownGesture;
+                return;
+              }
               if (act === 'ammo_select' || act === 'potion_select') {
                 _selectorKind = act === 'ammo_select' ? 'ammo' : 'potions';
                 _selectorDownX = ev.clientX; _selectorDownY = ev.clientY; _selectorMoved = false; // A tap stays centered logically even if the browser emits tiny pointermove jitter.
@@ -29114,9 +29125,9 @@
               if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return;
               const actionId = ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Same five semantic IDs on every device.
               const pointerId = ev.pointerId; // Used by cancellation when no native up event exists.
-              window.GameplayInputRouter.routePhysical(actionId, 'press', {source:'touch-arch:' + pointerId,event:ev}, (_action, phase, detail) => {
+              window.GameplayInputRouter.routePhysical(actionId, 'press', {source:'touch-arch:' + pointerId,event:ev,exclusive:true}, (_action, phase, detail) => {
                 if (phase === 'press') return _abtDown(detail.event);
-                else _abtUpImpl(detail.event || {pointerId,type:'pointercancel'});
+                else _abtUpImpl(phase==='cancel'?{pointerId,type:'pointercancel'}:detail.event);
               });
             });
 
@@ -29226,6 +29237,9 @@
                     if (pointerCanceled) window._desktopSelectionArc?.close();
                     else window._desktopSelectionArc?.releaseSelection();
                   }
+                } else if (_thrownGesture) {
+                  if(pointerCanceled)window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('touch-pointer-cancel');
+                  else window.HobunjiRangedWeaponArchetypes?.releaseThrownCharge?.('action-button-pointerup');
                 } else if (_flaskGesture) {
                   if (pointerCanceled) window.AlchemyFlasks?.cancelAim();
                   else if (!_flaskCanceled && window.AlchemyFlasks?.aiming) window.AlchemyFlasks.confirmThrow();
@@ -29278,6 +29292,7 @@
                 _flaskCanceled = false;
                 _combatAimRelease = false;
                 _pressSlot = null;
+                _thrownGesture = false;
                 _torchThrowPress = false;
                 _campfireMenuPress = false;
                 try { if (el.hasPointerCapture?.(ev.pointerId)) el.releasePointerCapture(ev.pointerId); } catch (err) { /* already lost */ }
@@ -29742,7 +29757,7 @@
       window.InputBindings.init({ INPUT_DEFAULTS });
       const inputBindings = window.InputBindings.loadInputBindings();
       window.InputBindings.init({ INPUT_DEFAULTS, getInputBindings: () => inputBindings });
-      const gamepadState = { focused: document.hasFocus(), previous: new Set(), actionByButton: new Map(), activeShift: null, hadPad: false, activePadIndex: null, uiOwned: false, primeButtonsOnResume: false, statusText: '' };
+      const gamepadState = { focused: document.hasFocus(), previous: new Set(), activeShift: null, hadPad: false, activePadIndex: null, uiOwned: false, primeButtonsOnResume: false, statusText: '' };
       const CONTROLLER_INPUT_OPTIONS = [
         'Button0', 'Button1', 'Button2', 'Button3', 'Button4', 'Button5',
         'LeftTrigger', 'RightTrigger',
@@ -29936,7 +29951,7 @@
         for (const pressId of visibleWeaponContextPresses) window.GameplayInputRouter?.endContextPress?.(pressId);
         visibleWeaponContextPresses.clear(); // A lost keyup must not swallow a later weapon release after focus returns.
       });
-      const semanticActionSources = new Map(); // One ordinary semantic hold owner; another device cannot commit or cancel it.
+      const ordinaryThrownPresses = new Set(); // Physical source which began a thrown charge; unrelated releases cannot fire it.
       const semanticWeaponPresses = new Map(); // Physical source -> original combat slot; release never consults the newly equipped tool.
       const flaskActionPresses = new Set(); // Pairs physical flask holds with exactly one release across keyboard, controller, and mouse.
       const heldItemActionPresses = new Set(); // Pairs a holdToCommit action's press with its release even if the arch's displayed button changes mid-hold.
@@ -29960,8 +29975,9 @@
           && computeActionButtons().some(button => button.action === 'potion_select' && button.allowed);
       }
       function cancelInputAction(actionId, source) {
-        if (dispatchWorldInputClaim(actionId, 'cancel', source)) return;
-        dispatchWorldInputClaim(actionId, 'cancel', 'farmwork:' + source);
+        if (dispatchWorldInputClaim(actionId, 'cancel', source) || dispatchWorldInputClaim(actionId, 'cancel', 'farmwork:' + source)) return;
+        window.DevMapFurniture?.handleGameplayAction?.(actionId, 'release');
+        window.WallOrnamentPlacement?.handleGameplayAction?.(actionId, 'release'); // Release placement's internal ownership without another commit.
         if (actionId === 'dodge') window.PlayerDowned?.setGiveUpHeld?.(false);
         if (visibleWeaponContextPresses.delete(source + ':' + actionId)) window.GameplayInputRouter.endContextPress(source + ':' + actionId);
         const slot = semanticWeaponPresses.get(source); // Only the source which began the weapon press can abort its captured slot.
@@ -29974,8 +29990,8 @@
         if (heldChargeInputId === actionId) { heldChargeInputId = null; actionHeldDown = false; }
         if (actionId === 'action1') {
           actionHeldDown = false;
-          window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('input-canceled');
         }
+        if (ordinaryThrownPresses.delete(source)) window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('input-canceled');
         const selector = actionId === 'action3' ? potionAction3Press : actionId === 'action2' ? rangedAmmoAction2Press : actionId === 'toolSelect' ? toolSelectPress : null; // Never commit a held selector on disconnect or focus loss.
         if (selector?.down) {
           if (selector.timer) clearTimeout(selector.timer);
@@ -29987,15 +30003,7 @@
       }
 
       function executePhysicalGameplayAction(actionId, phase, detail) {
-        if (phase === 'press') {
-          if (semanticActionSources.has(actionId)) return false;
-          semanticActionSources.set(actionId, detail.source);
-          try { runInputAction(actionId, phase, detail.source, detail.event); }
-          catch (error) { semanticActionSources.delete(actionId); throw error; }
-          return true;
-        }
-        if (semanticActionSources.get(actionId) !== detail.source) return false;
-        semanticActionSources.delete(actionId);
+        if (phase === 'press') { runInputAction(actionId,phase,detail.source,detail.event); return true; }
         if (phase === 'cancel') cancelInputAction(actionId, detail.source);
         else {
           if (phase === 'release' && actionId === 'dodge') window.PlayerDowned?.setGiveUpHeld?.(false);
@@ -30011,19 +30019,39 @@
       }
 
       function routeGameplayInput(actionId, phase, source, event = null) {
-        return window.GameplayInputRouter.routePhysical(actionId, phase, {source,event}, executePhysicalGameplayAction);
+        return window.GameplayInputRouter.routePhysical(actionId, phase, {source,event,exclusive:true}, executePhysicalGameplayAction);
       }
 
       function tapGameplayInput(actionId, source, event = null) {
-        routeGameplayInput(actionId, 'press', source, event);
-        routeGameplayInput(null, 'release', source, event);
+        return window.GameplayInputRouter.tapPhysical(actionId, {source,event,exclusive:true}, executePhysicalGameplayAction);
       }
 
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
         if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()
             && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
+        if (phase === 'release') {
+          // The original held interaction wins over any newly opened modal, farm planner or equipment selection.
+          if (dispatchWorldInputClaim(actionId,'release',source) || dispatchWorldInputClaim(actionId,'release','farmwork:'+source)) return;
+          if (window.DevMapFurniture?.handleGameplayAction?.(actionId,'release') || window.WallOrnamentPlacement?.handleGameplayAction?.(actionId,'release')) return;
+          if (campfireActionPresses.delete(actionId)) { window.WildernessCampfire?.endInteractionHold?.(actionId); return; }
+          if (flaskActionPresses.delete(actionId)) { window.AlchemyFlasks?.confirmThrow(); return; }
+          if (heldChargeInputId === actionId) { heldChargeInputId=null; actionHeldDown=false; }
+          else if (actionId==='action1' && !heldChargeInputId) actionHeldDown=false;
+          if (visibleWeaponContextPresses.delete(source+':'+actionId)) window.GameplayInputRouter.endContextPress(source+':'+actionId);
+          if (heldItemActionPresses.delete(actionId)) { window.HeldItemActionInput?.release(); return; }
+          if (torchThrowActionPresses.delete(actionId)) { window.AdventuringTools?.releaseThrow?.('input-action-release'); return; }
+          if (furniturePlacementActionPresses.delete(actionId)) return;
+          if (ordinaryThrownPresses.delete(source)) {
+            window.HobunjiRangedWeaponArchetypes?.releaseThrownCharge?.('input-action-release');
+            return;
+          }
+          // Only the selectors which actually started on this press may consume a terminal edge.
+          if (!(actionId==='toolSelect' && toolSelectPress.down) &&
+              !(actionId==='action3' && potionAction3Press.down) &&
+              !(actionId==='action2' && rangedAmmoAction2Press.down)) return;
+        }
         if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton()); // Reserve before potion/jug selection.
-        if (window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
+        if (phase === 'press' && window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
           window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
           return; // Never let a downed Dodge press reach travel, climb, placement, or an ordinary evade.
@@ -30043,7 +30071,7 @@
           runActionButtonAtSlot(actionId === 'action1' ? 1 : 2, actionId);
           return; // In ordinary gameplay no context claim or placement override may take the two held torch slots.
         }
-        if (window.FarmworkUI?.isPlanning?.()) {
+        if (phase === 'press' && window.FarmworkUI?.isPlanning?.()) {
           if (['action1', 'action2', 'action3'].includes(actionId)) {
             if (phase === 'press') interruptBandagingForAction('farmwork-' + actionId, 'world-interaction');
             dispatchWorldInputClaim(actionId, phase, 'farmwork:' + source);
@@ -30062,20 +30090,15 @@
           && (window.DevMapFurniture?.isActive?.() || window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.())) {
           interruptBandagingForAction('furniture-editor-' + actionId, 'world-interaction'); // Placement claims can execute before the usual action dispatcher.
         }
-        if (window.DevMapFurniture?.handleGameplayAction?.(actionId, phase)) {
+        if (phase==='press' && window.DevMapFurniture?.handleGameplayAction?.(actionId, phase)) {
           if (phase === 'press') refreshActionBar();
           return;
         }
-        if (window.WallOrnamentPlacement?.handleGameplayAction?.(actionId, phase)) {
+        if (phase==='press' && window.WallOrnamentPlacement?.handleGameplayAction?.(actionId, phase)) {
           if (phase === 'press') refreshActionBar(); // Physical Action 1/2 must clear/rebuild the touch arch after wall confirm/cancel.
           return;
         }
-        if (window.__mapEditorGizmoActive) return;
-        if(phase==='release'&&dispatchWorldInputClaim(actionId,'release',source))return; // Pair a world-owned press even if the prompt disappears before button-up; never send an unmatched weapon release.
-        if (phase === 'release' && campfireActionPresses.delete(actionId)) {
-          window.WildernessCampfire?.endInteractionHold?.(actionId);
-          return; // Held Action 2 release leaves the newly opened campfire selection menu available.
-        }
+        if (phase === 'press' && window.__mapEditorGizmoActive) return;
         if (actionId === 'toolSelect') {
           if (phase === 'release') {
             if (!toolSelectPress.down) return;
@@ -30111,7 +30134,7 @@
           }, desktopTapWindowMs());
           return;
         }
-        if (window._desktopSelectionArc?.toolMenuOpen?.()) {
+        if (phase === 'press' && window._desktopSelectionArc?.toolMenuOpen?.()) {
           const isToolBrowseAction = ['action1', 'action2', 'itemPrev', 'itemNext', 'toolPrev', 'toolNext'].includes(actionId); // Keyboard browsing mirrors controller stick selection while Tool Select is held.
           if (isToolBrowseAction && phase === 'press') {
             if (actionId === 'action1') window._desktopSelectionArc.commit();
@@ -30137,7 +30160,7 @@
           window._desktopSelectionArc?.openPotions();
           return;
         }
-        if (window._desktopSelectionArc?.entryMenuOpen?.() && !(actionId === 'action2' && activeTool === 'ranged' && rangedAmmoAction2Press.down) && !(actionId === 'action3' && potionAction3Press.down)) {
+        if (phase === 'press' && window._desktopSelectionArc?.entryMenuOpen?.() && !(actionId === 'action2' && activeTool === 'ranged' && rangedAmmoAction2Press.down) && !(actionId === 'action3' && potionAction3Press.down)) {
           const isSelectorAction = ['action1', 'action2', 'interact', 'itemPrev', 'itemNext', 'toolPrev', 'toolNext'].includes(actionId); // Common keyboard/controller selector vocabulary.
           if (isSelectorAction && phase === 'press') {
             if (actionId === 'action1' || actionId === 'interact') window._desktopSelectionArc.commit();
@@ -30168,10 +30191,6 @@
           window._desktopSelectionArc?.openAmmo();
           return;
         }
-        if (phase === 'release' && furniturePlacementActionPresses.delete(actionId)) {
-          if (actionId === 'action1') actionHeldDown = false;
-          return;
-        }
         if (phase === 'press' && furniturePlacementModeArmed() && (actionId === 'action1' || actionId === 'interact' || actionId === 'action2')) {
           interruptBandagingForAction('furniture-place-' + actionId, 'world-interaction'); // Placing/canceling held furniture happens on this initial press.
           furniturePlacementActionPresses.add(actionId);
@@ -30184,32 +30203,7 @@
           commitFurniturePlacementAt(furniturePlacementReticle.col, furniturePlacementReticle.row);
           return;
         }
-        if (phase === 'release') {
-          if (flaskActionPresses.delete(actionId)) { window.AlchemyFlasks?.confirmThrow(); return; }
-          if (heldChargeInputId === actionId) {
-            heldChargeInputId = null;
-            actionHeldDown = false;
-          } else if (actionId === 'action1' && !heldChargeInputId) {
-            actionHeldDown = false;
-          }
-          if (visibleWeaponContextPresses.delete(source + ':' + actionId)) {
-            window.GameplayInputRouter?.endContextPress?.(source + ':' + actionId);
-            return;
-          }
-          if (heldItemActionPresses.delete(actionId)) { window.HeldItemActionInput?.release(); return; }
-          if (torchThrowActionPresses.delete(actionId)) {
-            window.AdventuringTools?.releaseThrow?.('input-action-release');
-            return;
-          }
-          if (actionId === 'action1' && heldMode === 'tool' && activeTool === 'ranged') {
-            const thrownBridge = window.HobunjiRangedWeaponArchetypes; // Used so controller/keyboard/mouse Action 1 releases the same active thrown charge through shared input ownership.
-            if (thrownBridge?.ownsThrownInput?.() ?? thrownBridge?.activeThrownChargeItemKey?.()) {
-              thrownBridge.releaseThrownCharge?.('input-action-release');
-              return;
-            }
-          }
-          return;
-        }
+        if (phase === 'release') return;
         if (window.Fishing?.state?.active) {
           if (actionId === 'interact' || actionId === 'action1') {
             interruptBandagingForAction('fish_primary', 'world-interaction');
@@ -30252,7 +30246,11 @@
             else runActionButtonAtSlot(slot); // Couldn't begin a hold (e.g. controller unavailable) — fall back to the immediate dispatcher.
             return;
           }
+          const thrownBridge=window.HobunjiRangedWeaponArchetypes;
+          const isThrown=btn?.action==='shoot' && thrownBridge?.isThrown?.(window.RangedWeapons?.equippedRangedKey?.());
+          if(isThrown && thrownBridge.ownsThrownInput?.())return; // Another device owns the charge.
           runActionButtonAtSlot(slot);
+          if(isThrown && thrownBridge.ownsThrownInput?.())ordinaryThrownPresses.add(source);
           return;
         }
         if (actionId === 'dodge') { performContextAction(); return; }
@@ -30308,11 +30306,9 @@
       }
       let controllerTargetHorizontalLatch = 0; // Blocks repeat target changes and remapped virtual stick actions until the stick returns to neutral.
       function releaseControllerGameplayInput(reason = 'released') {
-        for (const button of gamepadState.previous) {
-          routeGameplayInput(null, 'cancel', 'controller:' + button);
-        }
+        window.GameplayInputRouter.cancelPhysical('controller:');
+        gamepadState.primeButtonsOnResume = true;
         gamepadState.previous.clear();
-        gamepadState.actionByButton.clear();
         gamepadState.activeShift = null;
         controllerTargetHorizontalLatch = 0; // Focus loss, controller disconnect and input cancellation reset the gesture.
         input.x = 0; input.y = 0;
@@ -30384,10 +30380,12 @@
         if (window.__mapEditorGizmoActive) {
           input.x = 0; input.y = 0; controllerLookActive = false;
           controllerTargetHorizontalLatch = 0; // Editor owns this stick, never a combat target.
-          gamepadState.previous.clear(); gamepadState.activeShift = null;
+          if(gamepadState.previous.size)releaseControllerGameplayInput('released to editor');
+          gamepadState.primeButtonsOnResume=true;
           return;
         }
         const padChanged = !gamepadState.hadPad || gamepadState.activePadIndex !== pad.index; // Used to prime edges when a controller connects or deliberate input switches pads.
+        if (padChanged && gamepadState.hadPad) releaseControllerGameplayInput('released on controller change');
         gamepadState.hadPad = true;
         gamepadState.activePadIndex = pad.index;
         if (padChanged) gamepadState.primeButtonsOnResume = true;
@@ -30486,8 +30484,7 @@
           // Dodge/action press on the very next frame. Seed edge state from
           // the still-held snapshot; ordinary releases clear it naturally.
           gamepadState.previous = new Set(down);
-          gamepadState.actionByButton.clear();
-          gamepadState.activeShift = heldShift || null;
+            gamepadState.activeShift = heldShift || null;
           gamepadState.primeButtonsOnResume = false;
           publishControllerStatus(pad, rightStickOwner === 'camera' ? 'gameplay' : rightStickOwner, move, look);
           return;
@@ -30496,7 +30493,6 @@
           if (gamepadState.previous.has(button) || button === heldShift?.button) continue;
           const actionId = getActionForButton('controller', button, heldShift);
           if (actionId) {
-            gamepadState.actionByButton.set(button, actionId); // Pairs release with the action pressed even if a held mode shift changes first.
             lastInputDevice = 'controller';
             routeGameplayInput(actionId, 'press', 'controller:' + button);
           }
@@ -30504,15 +30500,14 @@
         for (const button of gamepadState.previous) {
           if (down.has(button)) continue;
           routeGameplayInput(null, 'release', 'controller:' + button);
-          gamepadState.actionByButton.delete(button);
         }
         gamepadState.previous = down;
         gamepadState.activeShift = heldShift || null;
         publishControllerStatus(pad, rightStickOwner === 'camera' ? 'gameplay' : rightStickOwner, move, look);
       }
-      window.addEventListener('focus', () => { gamepadState.focused = true; });
+      window.addEventListener('focus', () => { gamepadState.focused = true; gamepadState.primeButtonsOnResume = true; });
       window.addEventListener('blur', () => { gamepadState.focused = false; releaseControllerGameplayInput('released on blur'); });
-      document.addEventListener('visibilitychange', () => { if (document.hidden) { gamepadState.focused = false; releaseControllerGameplayInput('released while hidden'); } });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) { gamepadState.focused = false; releaseControllerGameplayInput('released while hidden'); } else {gamepadState.focused=document.hasFocus();gamepadState.primeButtonsOnResume=true;} });
       window.addEventListener('gamepaddisconnected', event => {
         if (event.gamepad?.index === gamepadState.activePadIndex) {
           releaseControllerGameplayInput('released on disconnect event');

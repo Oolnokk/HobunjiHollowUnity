@@ -322,6 +322,7 @@ const ptr = (pointerId, button, target = mouseGame.canvas) =>
   ({ pointerId, pointerType: 'mouse', button, target, preventDefault() {}, stopImmediatePropagation() {} });
 mouseGame.emitDocument('pointerdown', ptr(31, 2));
 assert.equal(mouseGame.api.isAiming(), true, 'right mouse Action 2 raises');
+mouseGame.emitDocument('pointerup', ptr(31, 2));
 mouseGame.emitDocument('pointerdown', ptr(32, 0));
 assert.equal(mouseGame.api.isLookingCloser(), true, 'left mouse Action 1 zooms closer');
 mouseGame.emitDocument('pointerup', ptr(32, 0));

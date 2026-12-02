@@ -62,3 +62,22 @@ let tapEdges=[];
 router.tapPhysical('interact',{source:'test-tap'},(id,phase)=>tapEdges.push(id+':'+phase));
 assert.equal(tapEdges.join(','),'interact:press,interact:release');
 console.log('ok: shared gesture and tap adapters');
+
+const exclusiveEdges=[];
+const exclusiveExecutor=(id,phase,detail)=>exclusiveEdges.push([id,phase,detail.source]);
+assert.equal(router.routePhysical('action1','press',{source:'mouse:0',exclusive:true},exclusiveExecutor),true);
+assert.equal(router.routePhysical('action1','press',{source:'touch-arch:7',exclusive:true},exclusiveExecutor),false);
+assert.equal(router.tapPhysical('action1',{source:'mouse:0',exclusive:true},exclusiveExecutor),false,'tap cannot release an existing hold');
+assert.equal(router.routePhysical(null,'release',{source:'touch-arch:7'}),false);
+assert.equal(router.hasPhysical('mouse:0'),true);
+router.routePhysical(null,'cancel',{source:'mouse:0'});
+assert.equal(router.routePhysical('action1','press',{source:'touch-arch:7',exclusive:true},exclusiveExecutor),true);
+router.routePhysical(null,'release',{source:'touch-arch:7'});
+assert.equal(exclusiveEdges.map(x=>x.join(':')).join(','),'action1:press:mouse:0,action1:cancel:mouse:0,action1:press:touch-arch:7,action1:release:touch-arch:7');
+assert.equal(router.snapshot().exclusiveActionOwners.length,0);
+let recoveryEdges=[];
+try{router.routePhysical('action2','press',{source:'throwing-press',exclusive:true},(id,phase)=>{recoveryEdges.push(phase);if(phase==='press')throw Error('press failed');});}catch(error){assert.equal(error.message,'press failed');}
+assert.equal(recoveryEdges.join(','),'press,cancel');
+assert.equal(router.hasPhysical('throwing-press'),false);
+assert.equal(router.snapshot().exclusiveActionOwners.length,0);
+console.log('ok: exclusive action ownership, synthetic-tap isolation and throwing press recovery');

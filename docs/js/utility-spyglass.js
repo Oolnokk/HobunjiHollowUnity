@@ -412,6 +412,8 @@
     }
   }
 
+  function pointerSource(event) { return 'spyglass:pointer:'+event.pointerId+':'+(event.pointerType==='mouse'?event.button:'touch'); }
+
   function handlePointerInput(event) {
     if (!equipped) return;
     const action1Button = event.target?.closest?.('#btnAction1');
@@ -424,14 +426,15 @@
       stow('other pointer input');
       return;
     }
-    if (window.GameplayInputRouter.routeClaimInput(actionId,'press',{source:'spyglass:pointer:'+event.pointerId,event})) closePointers.add(event.pointerId);
+    if (window.GameplayInputRouter.routeClaimInput(actionId,'press',{source:pointerSource(event),event})) closePointers.add(event.pointerId);
     event.preventDefault?.();
     event.stopImmediatePropagation?.();
   }
 
   function handlePointerRelease(event) {
     closePointers.delete(event.pointerId);
-    if (!window.GameplayInputRouter.routeClaimInput(null,event.type === 'pointercancel' ? 'cancel' : 'release',{source:'spyglass:pointer:'+event.pointerId,event})) return;
+    if(event.type==='pointercancel'){window.GameplayInputRouter.cancelPhysical('spyglass:pointer:'+event.pointerId+':');return;}
+    if (!window.GameplayInputRouter.routeClaimInput(null,'release',{source:pointerSource(event),event})) return;
     event.preventDefault?.();
     event.stopImmediatePropagation?.();
   }

@@ -58,8 +58,10 @@ function setup(action = 'cut', tool = 'weapon', claimed = false) {
     npcDialogueAction: () => 'talk', smithyAction: () => 'smithy', generalStoreAction: () => 'shop', carpenterAction: () => 'carpenter',
   };
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'),ctx);
+  const permanentListeners = win.listenerCount(); // Router lifecycle handlers persist; only gesture fallback listeners must be removed.
   vm.runInContext(handlers, ctx);
-  return { ctx, el, win, doc, calls };
+  return { ctx, el, win, doc, calls, permanentListeners };
 }
 function event(pointerId, x, y) {
   return { pointerId, clientX: x, clientY: y, prevented: false, stopped: false,
@@ -84,7 +86,7 @@ melee.win.emit('pointerup', event(7, 152, 180));
 assert.deepEqual(melee.calls.filter(c => c !== 'claim:press'), ['press', 'commit', 'release']);
 assert.equal(melee.ctx.mobileArchDragPointerId, null);
 assert.equal(melee.ctx.mobileArchDragAngle, null);
-assert.equal(melee.win.listenerCount(), 0, 'temporary fallback listeners are removed');
+assert.equal(melee.win.listenerCount(), melee.permanentListeners, 'temporary fallback listeners are removed');
 melee.el.emit('lostpointercapture', event(7, 152, 180));
 assert.equal(melee.calls.filter(c => c === 'release').length, 1);
 for (const loss of ['pointercancel', 'lostpointercapture', 'blur', 'visibilitychange']) {
@@ -138,7 +140,7 @@ failedRelease.win.emit('pointermove', event(41,170,130));
 assert.throws(()=>failedRelease.win.emit('pointerup',event(41,170,130)),/release callback failed/);
 assert.equal(failedRelease.ctx.mobileArchDragPointerId,null,'release exception clears global pointer ownership');
 assert.equal(failedRelease.ctx.mobileArchCombatAim,null,'release exception clears manual aim so autotarget can resume');
-assert.equal(failedRelease.win.listenerCount(),0,'release exception removes fallback handlers');
+assert.equal(failedRelease.win.listenerCount(),failedRelease.permanentListeners,'release exception removes fallback handlers');
 failedRelease.el.emit('pointerdown',event(42,130,130));
 assert.equal(failedRelease.ctx.mobileArchDragPointerId,42,'next touch can own the attack button');
 console.log('throwing mobile release recovery checks passed');
