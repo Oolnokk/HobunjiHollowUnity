@@ -1795,7 +1795,7 @@
     let lookup = _banditChestsByZone.get(zoneId);
     if (!lookup) { lookup = new Map(); _banditChestsByZone.set(zoneId, lookup); }
     lookup.set(chestTileKey, { rec, obj, mesh });
-    const disposeCollision=window.WorldCollision?.registerCollider({id:'bandit-chest:'+obj.id,area:zoneId,role:'solid',standable:true,
+    const disposeCollision=window.WorldCollision?.registerCollider({id:'bandit-chest:'+obj.id,area:zoneId,role:'solid',standable:true,owner:mesh,
       bounds:{minX:col+.19,maxX:col+.81,minZ:row+.27,maxZ:row+.73,minY:mesh.position.y,maxY:mesh.position.y+.48}}); // WildTreasure's actual body/lid geometry.
     meshes.set(obj.id, { mesh, light: null, sfxSource: null, collisionTiles: [], propId: obj.id, chestTileKey, disposeCollision });
   }
