@@ -630,6 +630,31 @@
   // without clearing named effects. Only nodes with a registered additive
   // contribution require recomposition: the no-slot path is a cheap WeakMap
   // lookup, not another per-bone hierarchy rebuild in crowded towns.
+  // Native solvers publish complete local targets before mutating a claimed joint.
+  function canWriteSolvedTransform(node, property) {
+    if (!node || (property !== 'quaternion' && property !== 'position' && property !== 'scale')) return false;
+    return !hasAbsolutePoseOwner(node, property) && !renderOwnsProperty(node, property) && !renderPoseOwner(node);
+  }
+
+  function setSolvedEuler(node, x, y, z, order) {
+    if (!node?.rotation?.set || !node.quaternion || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      stats.invalidInputs++; return false;
+    }
+    if (!canWriteSolvedTransform(node, 'quaternion')) { overlayStats.solverConflicts++; return false; }
+    node.rotation.set(x, y, z, order || node.rotation.order); // Preserve authored Euler representation.
+    return setSolvedBase(node, 'quaternion', node.quaternion);
+  }
+
+  function setSolvedVector(node, property, x, y, z) {
+    if ((property !== 'position' && property !== 'scale') || !node?.[property]?.set
+      || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      stats.invalidInputs++; return false;
+    }
+    if (!canWriteSolvedTransform(node, property)) { overlayStats.solverConflicts++; return false; }
+    node[property].set(x, y, z);
+    return setSolvedBase(node, property, node[property]);
+  }
+
   function setSolvedBase(node, property, solved) {
     const isRotation = property === 'quaternion';
     const isVector = property === 'position' || property === 'scale';
@@ -651,7 +676,8 @@
       const slot = slots?.get('quaternion');
       if (slot) {
         slot.base.copy(solved);
-        write(node, slot); // Recompose all named quaternion effects over the newly solved IK orientation.
+        if (!slot.owners.size && solved === node.quaternion) slot.applied.copy(solved); // No redundant quaternion-to-Euler round trip.
+        else write(node, slot); // Recompose all named quaternion effects over the newly solved IK orientation.
       }
     } else {
       for (const axis of ['x', 'y', 'z']) {
@@ -953,7 +979,7 @@
   const compositor = Object.freeze({
     applyRenderPose, captureRenderTransforms, renderPoseOwner, renderOwnsProperty,
     setAxis, setPosition, setQuaternion, setAbsoluteBase,
-    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
+    clear, clearAll, expireStale, channelStore, createAbsoluteSession, absoluteOwner, canWriteSolvedTransform, setSolvedEuler, setSolvedVector, setSolvedBase, restoreSolvedBase, applyPoseOverlay, stampPoseOverlay, releasePoseOverlay,
     getDebug() {
       return { ...stats, ...absoluteStats, ...overlayStats, activeAbsoluteClaims, activeRenderPoses,
         absoluteOwners: Array.from(absoluteOwnerCounts, ([owner, claims]) => ({ owner, claims })), // Only enumerated on explicit mobile diagnostics.
