@@ -131,7 +131,10 @@ assert.match(source, /endGearParticles\(gearParticlesHidden\);/);
 // before the render returns (not only at a later frame that reaches beginGearParticles).
 const wrapped = source.slice(source.indexOf('const gearParticlesHidden = beginGearParticles('), source.indexOf('wrappedRender.__hobunjiHeldRenderOrderWrapped'));
 assert.match(wrapped, /^const gearParticlesHidden = beginGearParticles\([^\n]*\n\s*try \{/, 'the try opens right after hiding');
-assert.match(wrapped, /\} finally \{\n\s*endGearParticles\(gearParticlesHidden\);\n\s*\}\n\s*\} finally \{[\s\S]*?releaseShoulderColorState\(shoulderPetPresentation,true\);[\s\S]*?\}\s*$/, 'particle cleanup runs before the outer paired-color cleanup, including on interrupted draws');
+assert.match(wrapped, /\} finally \{\n\s*endGearParticles\(gearParticlesHidden\);\n\s*\}\n\s*\}\s*$/, 'the extracted shared render transaction restores particles on every exit');
+const worldWrapper = source.slice(source.indexOf('  function wrappedRender('), source.indexOf('  function renderActorWorld('));
+assert.match(worldWrapper, /return renderActorWorld\.call\(this,[\s\S]*?\} finally \{[\s\S]*?releaseShoulderColorState\(shoulderPetPresentation,true\)/, 'the caller still releases paired color after the shared transaction');
+// The actual fault-injection order for both base and replay is exercised in test-held-replay-pass-budget.js.
 assert.match(source, /linkGearParticle, \/\/ \(particle, ownerGearMesh \| null\)/, 'linking is public (dungeon-fire.js)');
 assert.match(source, /setGearParticlesOnceEnabled: value =>/);
 console.log('held gear particles: hidden for the base pass, drawn once in their own group\'s overlay, nearest owner, culled-gear fallback, safety net');

@@ -22,13 +22,66 @@
       * (window.NpcYawnRest?.movementMultiplier?.(npcId) ?? 1); // Combines drunkenness with the 75% five-second yawn slowdown.
   }
 
+  const RUN_LEAN_OWNER = 'npc-run-lean'; // The dedicated portrait pivot receives only this named gait contribution.
+  const BLACKOUT_OWNER = 'npc-blackout'; // Body drop and roll are independent of yawn, drunken sway and paired poses.
+
+  function clearRunLean(walker) {
+    const prior = walker?._npcRunLeanContribution;
+    const pivot = prior?.pivot || walker?._npcRunLeanPivot;
+    if (!pivot || (!prior?.applied && !walker._npcRunLeanActive)) return;
+    const compositor = window.ActorRigCompositor;
+    if (compositor) compositor.clear(pivot, RUN_LEAN_OWNER);
+    else pivot.quaternion?.identity?.(); // Standalone legacy fixtures.
+    if (prior) prior.applied = false;
+    walker._npcRunLeanActive = false;
+  }
+
+  function setRunLean(walker, pitch, heading) {
+    const pivot = walker?._npcRunLeanPivot;
+    if (!pivot?.quaternion || !(pitch > 0.0001) || !Number.isFinite(heading)) { clearRunLean(walker); return false; }
+    const compositor = window.ActorRigCompositor;
+    const sinHalf = Math.sin(pitch * 0.5); // Same gait-derived local direction and half-angle as the native solver.
+    const x = Math.cos(heading) * sinHalf, z = -Math.sin(heading) * sinHalf, w = Math.cos(pitch * 0.5);
+    if (compositor) {
+      if (!compositor.canWriteSolvedTransform(pivot, 'quaternion')) return false;
+      let pose = walker._npcRunLeanContribution;
+      if (pose?.pivot !== pivot) {
+        clearRunLean(walker);
+        pose = walker._npcRunLeanContribution = { pivot, delta: pivot.quaternion.clone(), applied: false }; // Allocated once per live visual pivot.
+      }
+      pose.delta.set(x, 0, z, w);
+      pose.applied = compositor.setQuaternion(pivot, RUN_LEAN_OWNER, pose.delta);
+      walker._npcRunLeanActive = pose.applied;
+    } else {
+      pivot.quaternion.set(x, 0, z, w);
+      walker._npcRunLeanActive = true;
+    }
+    return walker._npcRunLeanActive;
+  }
+
   function setBlackoutPose(walker, active) {
     const poseGroup = walker?.alcoholPoseGroup;
     if (!poseGroup) return;
     const avatarHeight = Number(walker.avatarHeight) || 1;
-    poseGroup.rotation.z = active ? -Math.PI / 2 : 0;
-    poseGroup.position.x = active ? -avatarHeight * 0.5 : 0;
-    poseGroup.position.y = active ? Math.max(0.035, avatarHeight * 0.06) : 0;
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      let old = walker._npcBlackoutContribution;
+      if (old && (old.group !== poseGroup || !active)) {
+        compositor.clear(old.group, BLACKOUT_OWNER);
+        walker._npcBlackoutContribution = old = null;
+      }
+      if (active && (!old || old.height !== avatarHeight)) {
+        if (compositor.canWriteSolvedTransform(poseGroup, 'quaternion') && compositor.canWriteSolvedTransform(poseGroup, 'position')) {
+          compositor.setAxis(poseGroup, BLACKOUT_OWNER, 'rotation', 'z', -Math.PI / 2);
+          compositor.setPosition(poseGroup, BLACKOUT_OWNER, { x: -avatarHeight * 0.5, y: Math.max(0.035, avatarHeight * 0.06), z: 0 });
+          walker._npcBlackoutContribution = { group: poseGroup, height: avatarHeight }; // No recomposition for unchanged blackouts or idle NPCs.
+        }
+      }
+    } else {
+      poseGroup.rotation.z = active ? -Math.PI / 2 : 0;
+      poseGroup.position.x = active ? -avatarHeight * 0.5 : 0;
+      poseGroup.position.y = active ? Math.max(0.035, avatarHeight * 0.06) : 0;
+    }
     if (walker.legs?.group) walker.legs.group.visible = !active;
   }
 
@@ -64,8 +117,7 @@
     // finish before the NPC falls prone.
     if (movementLocked) {
       if (!poseLocked) {
-        if (walker._npcRunLeanActive) walker._npcRunLeanPivot?.quaternion?.identity?.(); // Ordinary non-paired movement locks clear a stale sprint lean.
-        walker._npcRunLeanActive = false; // Only forget the active lean once the reset can actually happen.
+        clearRunLean(walker); // Ordinary non-paired movement locks clear only their stale sprint contribution.
       } // During a paired pose, retain the old run-lean flag: its reset must happen on the first unlocked idle frame, not be lost forever.
       holdAtCurrentSurface(walker, dt, options, poseLocked);
       return true;
@@ -74,8 +126,7 @@
     const blackedOut = window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(npcId) || false;
     setBlackoutPose(walker, blackedOut);
     if (blackedOut) {
-      if (walker._npcRunLeanActive) walker._npcRunLeanPivot?.quaternion?.identity?.(); // Blackout rotation owns the whole portrait, never compose a sprint pitch.
-      walker._npcRunLeanActive = false;
+      clearRunLean(walker); // Blackout rotation owns the whole portrait, never compose a sprint pitch.
       holdAtCurrentSurface(walker, dt, options);
       walker.state = 'alcohol-blackout';
       return true;
@@ -84,6 +135,6 @@
     return false;
   }
 
-  const api = Object.freeze({ participantId, attachAlcoholPose, movementSpeedMultiplier, update });
+  const api = Object.freeze({ participantId, attachAlcoholPose, movementSpeedMultiplier, setRunLean, clearRunLean, update });
   window.NpcCharacterState = api;
 })();

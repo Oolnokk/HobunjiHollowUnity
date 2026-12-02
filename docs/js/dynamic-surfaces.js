@@ -109,7 +109,10 @@
 
   function remove(id) {
     unindexPlate(surfaces.get(id));
-    return surfaces.delete(id) || blockers.delete(id) || pits.delete(id);
+    const removedSurface = surfaces.delete(id); // A logical object can own several collision roles.
+    const removedBlocker = blockers.delete(id);
+    const removedPit = pits.delete(id);
+    return removedSurface || removedBlocker || removedPit;
   }
 
   function clearScope(scope) {

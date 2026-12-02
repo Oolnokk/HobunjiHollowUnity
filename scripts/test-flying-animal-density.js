@@ -28,9 +28,22 @@ class Plane{
 class Vector{
   constructor(){this.x=0;this.y=0;this.z=0;}
   set(x,y,z){Object.assign(this,{x,y,z});return this;}
+  clone(){return new Vector().copy(this);}
+  copy(v){return this.set(v.x,v.y,v.z);}
 }
+class Quaternion {
+  constructor(x=0,y=0,z=0,w=1){Object.assign(this,{x,y,z,w});}
+  clone(){return new Quaternion(this.x,this.y,this.z,this.w);}
+  copy(q){Object.assign(this,{x:q.x,y:q.y,z:q.z,w:q.w});return this;}
+  multiply(q){const a=this.clone();return this.copy(new Quaternion(a.w*q.x+a.x*q.w+a.y*q.z-a.z*q.y,a.w*q.y-a.x*q.z+a.y*q.w+a.z*q.x,a.w*q.z+a.x*q.y-a.y*q.x+a.z*q.w,a.w*q.w-a.x*q.x-a.y*q.y-a.z*q.z));}
+}
+function rotationFor(q){return {x:0,y:0,z:0,order:'XYZ',
+  set(x,y,z,order='XYZ'){Object.assign(this,{x,y,z,order});const c1=Math.cos(x/2),c2=Math.cos(y/2),c3=Math.cos(z/2),s1=Math.sin(x/2),s2=Math.sin(y/2),s3=Math.sin(z/2);q.copy(new Quaternion(s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3+s1*s2*c3,c1*c2*c3-s1*s2*s3));return this;},
+  clone(){return {x:this.x,y:this.y,z:this.z,order:this.order};},
+  copy(e){return this.set(e.x,e.y,e.z,e.order);}
+};}
 class Object3D{
-  constructor(){this.position=new Vector();this.rotation={x:0,y:0,z:0};this.userData={};this.children=[];this.visible=true;}
+  constructor(){this.position=new Vector();this.quaternion=new Quaternion();this.rotation=rotationFor(this.quaternion);this.userData={};this.children=[];this.visible=true;}
   add(child){this.children.push(child);child.parent=this;}
   worldToLocal(value){return value;}
 }
@@ -57,6 +70,8 @@ const environment={
   addEventListener:(event,handler)=>handlers.set(event,handler),
   removeEventListener:(event,handler)=>{if(handlers.get(event)===handler)handlers.delete(event);}
 };
+new Function('window',fs.readFileSync('docs/js/rig-transform-layers.js','utf8'))(environment);
+environment.PerpRotation={perpClamp(_state,_zero,perps){return {effectiveTarget:perps[0]-Math.PI/2};}};
 new Function('window',flyingSource)(environment);
 const before=Array.from({length:7},(_,i)=>({x:i/6,y:.45})),after=before.map(point=>({...point,x:point.x+.07}));
 const animal=environment.FlyingAnimalRig.create({perchSpline:{beforePoints:before,afterPoints:after}},images);
@@ -69,6 +84,31 @@ assert(overlays.length>=5,'perched eye/glow/pattern/detail overlays all reuse th
 const baseX=-image.width/image.height/2;
 assert(low.attributes.position.array[0]>baseX,'seven-point perch spline is applied at initial resolution');
 const originalWing=animal.pitch.children.find(mesh=>mesh.skeleton);
+const ledger=environment.ActorRigCompositor, wingBones=originalWing.skeleton.bones;
+const camera={getWorldPosition(out){return out.set(3,1,2);}};
+animal.update(camera,'glide',.25);
+assert(Math.abs(wingBones[0].rotation.x)>0,'authored glide produces a wing pose');
+assert.equal(wingBones[0].rotation.x,-wingBones[1].rotation.x,'wing hinge angles remain mirrored');
+assert(ledger.getDebug().solverPublications>=5,'flight pivots and wings publish through compositor');
+const oldWing=wingBones[0].rotation.x, oldYaw=animal.yaw.rotation.y;
+const lease=ledger.createAbsoluteSession('held-wing');
+assert(lease.capture(wingBones[1],['quaternion']));
+animal.update(camera,'flap',.12);
+assert.equal(wingBones[0].rotation.x,oldWing,'a claimed wing prevents half of a new paired pose');
+assert.equal(animal.yaw.rotation.y,oldYaw,'camera pose is not partially published');
+lease.release();
+animal.update(camera,'flap',.12);
+assert.notEqual(wingBones[0].rotation.x,oldWing,'flapping resumes after ownership release');
+animal.update(camera,'perched',.2);
+assert.equal(wingBones[0].rotation.x,oldWing,'hidden perched wings retain authored glide angle');
+assert.equal(originalWing.visible,false,'perched wing remains hidden');
+ledger.setAxis(animal.pitch,'test-offset','position','y',.15);
+animal.update(camera,'hatchling',.2,false,false,-.4);
+const offset=animal.pitch.position.y;
+animal.update(camera,'hatchling',.2,false,false,-.4);
+assert.equal(animal.pitch.position.y,offset,'repeated hatchling pose does not absorb additive offsets');
+ledger.clear(animal.pitch,'test-offset');
+assert(Math.abs(animal.pitch.position.y-(offset-.15))<1e-8,'removal returns the native foot hinge baseline');
 density=100;
 handlers.get('hobunji:portrait-density-changed')();
 const high=animal.perched.geometry;

@@ -18,7 +18,7 @@
 
   // Root Totem config first; shared natural-surface config stays authoritative
   // for Shadewood PNG textures/shading.
-  ensureCompanionScript('HOBUNJI_ROOT_TOTEM_CONFIG', '../config/root-totem-config.js');
+  ensureCompanionScript('HOBUNJI_ROOT_TOTEM_CONFIG', '../config/root-totem-config.js?v=20261202localeHillAudit4');
   ensureCompanionScript('NaturalSurfaceMaterialConfig', '../config/natural-surface-materials.js');
   ensureCompanionScript('NaturalSurfaceMaterials', 'natural-surface-materials.js');
   ensureCompanionScript('LiveRootGrowth', 'live-root-growth.js?v=20261130wovenNests2');
@@ -617,8 +617,9 @@
     group.name = 'rootTotemWorldVisuals';
     for (const totem of totems) {
       const elevTier = zGrid?.[totem.y]?.[totem.x]?.elevTier || 0;
-      const groundY = deps.NORMAL_TOP + elevTier * deps.PLATEAU_UNIT;
       const cx = totem.x + 0.5, cz = totem.y + 0.5;
+      const hill = window.TerrainPreview?.sampleLocaleElevationTile(zGrid?.[totem.y]?.[totem.x]?.localeElevation, cx, cz) || 0; // Same contour as the terrain and physical support.
+      const groundY = deps.surfaceYAtWorld && mapId !== 'farm-mine-respawn' ? deps.surfaceYAtWorld(mapId, cx, cz, zGrid) : deps.NORMAL_TOP + elevTier * deps.PLATEAU_UNIT + hill;
       const worldTotem = window.LifeTotemFurniture.build({ rootTotemPlant: canonicalRecipe, worldRootTotem: true });
       worldTotem.name = 'rootTotemWorldVisual';
       worldTotem.position.set(cx, groundY, cz);

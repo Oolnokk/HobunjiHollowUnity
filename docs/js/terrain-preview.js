@@ -276,8 +276,62 @@
     return Math.max(VISUAL_HEIGHT_MIN, Math.min(VISUAL_HEIGHT_MAX, a * (1 - tz) + b * tz)) * VISUAL_HEIGHT_DISPLACEMENT;
   }
 
-  function displaceGeometryPositions(pos, visualHeights, cols, rows) {
-    for (let i = 0; i < pos.length; i += 3) pos[i + 1] += sampleVisualHeight(visualHeights, pos[i], pos[i + 2], cols, rows);
+  // Locale elevation is compiled once per zone; individual support/mesh samples
+  // are constant-time tile lookups, with no locale iteration in hot paths.
+  function normalizeLocaleElevation(raw) {
+    const height = Number(raw?.height);
+    return {
+      height: Number.isFinite(height) ? Math.max(0, Math.min(VISUAL_HEIGHT_DISPLACEMENT, height)) : 0,
+      weatherFollowsTerrain: raw?.weatherFollowsTerrain === true,
+      excludeSnowSlush: raw?.excludeSnowSlush === true,
+    };
+  }
+
+  function compileLocaleElevation(instances, cols, rows) {
+    const tiles = new Map(); // Sparse index: only authored elevated or weather-excluded cells.
+    for (const instance of instances || []) {
+      const settings = normalizeLocaleElevation(instance.subtleElevation);
+      if (!settings.height && !settings.excludeSnowSlush) continue;
+      const f = instance.footprint || instance;
+      const x = Number(f.x), z = Number(f.y), w = Number(f.w), h = Number(f.h);
+      if (![x,z,w,h].every(Number.isInteger) || w <= 0 || h <= 0) continue; // Weather masks own whole world tiles.
+      const record = { ...settings, x, z, w, h }; // Shared contour and weather policy for its footprint.
+      for (let r = Math.max(0, Math.floor(z)); r < Math.min(rows, Math.ceil(z+h)); r++) {
+        for (let c = Math.max(0, Math.floor(x)); c < Math.min(cols, Math.ceil(x+w)); c++) {
+          const key = r * cols + c;
+          const previous = tiles.get(key);
+          if (!previous) tiles.set(key, record);
+          else {
+            const winner = record.height > previous.height ? record : previous;
+            tiles.set(key, { ...winner, excludeSnowSlush: previous.excludeSnowSlush || record.excludeSnowSlush });
+          }
+        }
+      }
+    }
+    return tiles;
+  }
+
+  function sampleLocaleElevationTile(record, x, z) {
+    if (!record || !record.height) return 0;
+    const u = (x - record.x) / record.w, v = (z - record.z) / record.h;
+    // Zero on the boundary, peak at center: an exact footprint, not a
+    // half-tile spill into the adjacent road/respawn anchor.
+    const edge = Math.max(Math.abs(2*u-1), Math.abs(2*v-1));
+    if (edge >= 1) return 0;
+    // Broad summit supports the basin instead of balancing it on a point.
+    return record.height * Math.min(1, 2 * (1 - edge));
+  }
+
+  function sampleLocaleElevation(index, cols, rows, x, z) {
+    if (!index?.size || !Number.isFinite(x) || !Number.isFinite(z)) return 0;
+    const c = Math.floor(x), r = Math.floor(z);
+    if (c < 0 || r < 0 || c >= cols || r >= rows) return 0;
+    return sampleLocaleElevationTile(index.get(r*cols+c), x, z);
+  }
+
+  function displaceGeometryPositions(pos, visualHeights, cols, rows, localeElevationIndex) {
+    for (let i = 0; i < pos.length; i += 3) pos[i + 1] += sampleVisualHeight(visualHeights, pos[i], pos[i + 2], cols, rows)
+      + sampleLocaleElevation(localeElevationIndex, cols, rows, pos[i], pos[i+2]);
     return pos;
   }
 
@@ -1098,7 +1152,7 @@
 
   return {
     PLATEAU_UNIT, NORMAL_TOP, VISUAL_HEIGHT_MIN, VISUAL_HEIGHT_MAX, VISUAL_HEIGHT_DISPLACEMENT, TileType,
-    sampleVisualHeight, displaceGeometryPositions,
+    sampleVisualHeight, displaceGeometryPositions, normalizeLocaleElevation, compileLocaleElevation, sampleLocaleElevationTile, sampleLocaleElevation,
     buildMergedZoneGrid, buildZGrid, applyRampCurtainFlags,
     buildPlateauMesaGeometry, buildRampMeshGeometry, buildRampCurtainGeometry,
     buildRockSourceSpans, buildRockFormationGeometry, validateRockFormationGeometry,

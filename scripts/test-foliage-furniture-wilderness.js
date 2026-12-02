@@ -135,7 +135,7 @@ runtime.init({
   assert.equal(runtime.objectAt('map_test', 12, 13), null, 'no invisible camp seat interactions remain after teardown');
   assert(!runtime.blocksPoint('map_test', 12.5, 13.5), 'no invisible camp log collider remains after teardown');
   assert.deepEqual(runtime.debugState('map_test')[0], {
-    mapId: 'map_test', recordCount: 2, interactionTileCount: 3, instanceCount: 2, status: 'ready', error: null,
+    mapId: 'map_test', recordCount: 2, interactionTileCount: 3, instanceCount: 2, physicalColliderCount: 0, status: 'ready', error: null,
   });
   runtime.disposeMap('map_test');
   assert.equal(runtime.objectAt('map_test', 8, 10), null);
@@ -145,7 +145,7 @@ runtime.init({
   assert(game.includes('window.FoliageFurnitureRuntime?.spawnForMap(mapId);'));
   assert(game.includes('window.FoliageFurnitureRuntime?.disposeMap(mapId);'));
   assert(game.includes('window.FoliageFurnitureRuntime?.objectAt(currentArea, col, row)'));
-  assert(game.includes('window.FoliageFurnitureRuntime?.blocksPoint(area, x, z)'));
+  assert(game.includes('window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY)'));
   assert(game.includes('wildernessFoliageFurniture: workspace.wildernessFoliageFurniture || []'));
   assert.match(game, /const seatSurfaceY = activeSurfaceYAtWorld\(seat\.x, seat\.z\);[\s\S]{0,300}const seatAbsoluteWorldY = Number\.isFinite\(seat\.worldY\) \? seat\.worldY : seatSurfaceY \+ seat\.y;/);
   assert.match(game, /activeCameraTarget = \{ position: new THREE\.Vector3\(seat\.x, seatAbsoluteWorldY \+ 0\.15, seat\.z\) \};/);

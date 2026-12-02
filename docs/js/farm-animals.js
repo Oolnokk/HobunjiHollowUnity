@@ -1149,6 +1149,7 @@
         _updateFarmAnimalFacing(this, dt, idle);
       },
       reset() {
+        releaseAnimalVatPose(this); // A sale/despawn cannot leave a manual matrix claim live.
         if (this._voiceActor) window.AnimalVocalizations?.releaseCreature?.(this._voiceActor); // Removes the stable actor from the scheduler's strong tracking set on sale/despawn.
         deps.scene.remove(avatarRef.group);
         avatarRef.dispose();
@@ -1258,6 +1259,7 @@
         _updateFarmAnimalFacing(this, dt, idle);
       },
       reset() {
+        releaseAnimalVatPose(this); // A sale/despawn cannot leave a manual matrix claim live.
         if (this._voiceActor) window.AnimalVocalizations?.releaseCreature?.(this._voiceActor); // Removes the stable actor from the scheduler's strong tracking set on sale/despawn.
         deps.scene.remove(avatarRef.group);
         avatarRef.dispose();
@@ -2010,10 +2012,15 @@
     const pose = animal._vatWorkPose;
     if (!pose) return false;
     const group = animal.avatarRef.group; // Used to apply the editor-equivalent world matrix without decomposing away warp scale/shear.
+    if (pose.group !== group) { releaseAnimalVatPose(animal); return false; }
+    if (pose.session) {
+      if (!pose.session.apply(pose.matrix)) { releaseAnimalVatPose(animal); return false; }
+    } else {
+      group.matrixAutoUpdate = false;
+      group.matrix.copy(pose.matrix);
+      group.matrixWorldNeedsUpdate = true;
+    }
     group.visible = true;
-    group.matrixAutoUpdate = false;
-    group.matrix.copy(pose.matrix);
-    group.matrixWorldNeedsUpdate = true;
     return true;
   }
 
@@ -2071,30 +2078,45 @@
       staticPose = { anchorName, gripMatrix, sizeMatrix };
       animal._vatWorkStatic = staticPose;
     }
-    const poseMatrix = targetMatrix.clone().multiply(staticPose.gripMatrix).multiply(staticPose.sizeMatrix); // Used directly by _applyVatWorkPose so no target scale/shear is discarded.
-    if (!animal._vatWorkPose) {
-      animal._vatWorkPreviousVisible = animal.avatarRef.group.visible; // Used to restore barn-hidden animals after a completed job.
-      animal._vatWorkPreviousMatrixAutoUpdate = animal.avatarRef.group.matrixAutoUpdate; // Used to restore the avatar's ordinary TRS-driven update mode after vat work.
-    }
-    animal._vatWorkPose = { vatId, matrix: poseMatrix };
+    const group = animal.avatarRef.group;
+    let pose = animal._vatWorkPose; // Reuse the full authored matrix and claim across a batch.
+    if (pose && (pose.group !== group || pose.vatId !== vatId)) { releaseAnimalVatPose(animal); pose = null; }
+    if (!pose) {
+      const compositor = window.ActorRigCompositor;
+      const session = compositor?.createMatrixSession(group, 'livestock-vat');
+      if (compositor && !session) { delete animal._vatWorkStatic; return null; }
+      const poseMatrix = targetMatrix.clone().multiply(staticPose.gripMatrix).multiply(staticPose.sizeMatrix);
+      pose = animal._vatWorkPose = { vatId, group, session, matrix: poseMatrix,
+        previousVisible: group.visible, previousMatrixAutoUpdate: group.matrixAutoUpdate,
+        release: () => releaseAnimalVatPose(animal) };
+      group.addEventListener?.('removed', pose.release);
+    } else pose.matrix.copy(targetMatrix).multiply(staticPose.gripMatrix).multiply(staticPose.sizeMatrix);
+    if (!_applyVatWorkPose(animal)) return null;
     animal._vatWorkRecord = rec; // Used to avoid reparsing livestock storage on every animation frame.
     return rec;
   }
 
-  function clearVatWorkerPose(vatId) {
-    window.RomanceFamily?.clearVatWorkerPose?.(vatId); // The processor's existing completion/reset paths release either worker type.
-    for (const animal of deps.animalObjects) {
-      if (animal._vatWorkPose?.vatId !== vatId) continue;
-      const group = animal.avatarRef.group; // Used to restore ordinary farm-animal transform updates after a vat batch ends.
-      group.visible = animal._vatWorkPreviousVisible !== false;
-      group.matrixAutoUpdate = animal._vatWorkPreviousMatrixAutoUpdate !== false;
+  function releaseAnimalVatPose(animal) {
+    const pose = animal._vatWorkPose;
+    if (!pose) return;
+    const group = pose.group; // Release the original group, not a replacement avatar.
+    delete animal._vatWorkPose;
+    group.removeEventListener?.('removed', pose.release);
+    group.visible = pose.previousVisible !== false;
+    if (pose.session) pose.session.release();
+    else {
+      group.matrixAutoUpdate = pose.previousMatrixAutoUpdate !== false;
       if (group.matrixAutoUpdate) group.updateMatrix();
       group.matrixWorldNeedsUpdate = true;
-      delete animal._vatWorkPose;
-      delete animal._vatWorkPreviousVisible;
-      delete animal._vatWorkPreviousMatrixAutoUpdate;
-      delete animal._vatWorkRecord;
-      delete animal._vatWorkStatic;
+    }
+    delete animal._vatWorkRecord;
+    delete animal._vatWorkStatic;
+  }
+
+  function clearVatWorkerPose(vatId) {
+    window.RomanceFamily?.clearVatWorkerPose?.(vatId);
+    for (const animal of deps.animalObjects) {
+      if (animal._vatWorkPose?.vatId === vatId) releaseAnimalVatPose(animal);
     }
   }
 

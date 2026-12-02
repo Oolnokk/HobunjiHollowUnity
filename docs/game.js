@@ -430,7 +430,11 @@
         window.portraitBreathingComposer?.setDefaultExpression(window.DialogueContent?.dialogueSeatId(), null);
         player._lookAtDebug = null;
         if (_dialogueWalker) {
-          if (_dialogueWalker.neckJoint) _dialogueWalker.neckJoint.rotation.set(0, 0, 0);
+          if (_dialogueWalker.neckJoint) {
+            const compositor = window.ActorRigCompositor;
+            if (compositor) compositor.setSolvedEuler(_dialogueWalker.neckJoint,0,0,0);
+            else _dialogueWalker.neckJoint.rotation.set(0,0,0);
+          }
           _dialogueWalker._lookAtDebug = null;
           _dialogueWalker.pause = 0;
           // Resume at the normal schedule speed. Dialogue must not create a
@@ -3509,14 +3513,18 @@
       }
 
       function furnitureBlocksMovementAt(area, x, z, worldY = null) {
+        if (window.WorldCollision) {
+          if (window.WorldCollision.blocksBox(area, x, z, 0, worldY)) return true;
+          return furnitureOnlyBlocksMovementAt(area, x, z, worldY, true);
+        }
         if (window.AreaFootprintBlockers?.blocksBox(area, x, z, 0, worldY)) return true;
         return furnitureOnlyBlocksMovementAt(area, x, z, worldY);
       }
 
       // NPC sweeps already checked the whole footprint against structural providers.
-      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null) {
-        if (window.FurnitureTableSystem?.blocksBox(area, x, z, 0, worldY)) return true; // Exterior and locale furniture share the normal NPC/player movement authority.
-        if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z)) return true;
+      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null, skipTable = false) {
+        if (!skipTable && window.FurnitureTableSystem?.blocksBox(area, x, z, 0, worldY)) return true; // Exterior and locale furniture share the normal NPC/player movement authority.
+        if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY)) return true;
         if (interiorFurnitureObjects.some(obj => obj.area === area && decorativeFurnitureBlocksPoint(obj, x, z))) return true;
         if (area === 'interior' && _derivedHearthMeshes.some(h => {
           const dx = x - h.cx, dz = z - h.cz;
@@ -3711,7 +3719,13 @@
 
       function knockbackAirborneCanOccupyAt(wx, wy, radiusPx, air) {
         const originSurfaceY = air?.originSurfaceY;
-        if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radiusPx / TILE, null)) return false; // Sub-tile props collide airborne too.
+        const half = radiusPx / TILE; // Airborne ledge transit holds its original feet elevation until horizontal travel finishes.
+        const centerY = originSurfaceY + half + .055;
+        if (window.WorldCollision) {
+          if (window.WorldCollision.declaredBodyBlocks(currentArea,wx / TILE,wy / TILE,half,originSurfaceY,1.25)
+            || window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half, centerY)
+            || window.WorldCollision.dynamicBlockerAt(currentArea, wx / TILE, wy / TILE, half, originSurfaceY, 1.25)) return false;
+        } else if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, half, null)) return false;
         const cols = window.GridTileAccessors.getActiveCols(), rows = window.GridTileAccessors.getActiveRows();
         const samples = [ // Mirrors canOccupyAt's four-corner footprint while allowing lower terrain to pass beneath the airborne target.
           [wx - radiusPx, wy - radiusPx], [wx + radiusPx, wy - radiusPx],
@@ -5104,6 +5118,8 @@
         window.PlayerBodyTransformComposer?.setHeadAimTarget?.(null);
         if (window.CharacterActionLocks?.isLocked?.('player','head')) return; // Explicit paired gaze owns the same neck until its scoped lock releases.
         if (!playerNeckJoint) return;
+        const compositor = window.ActorRigCompositor;
+        if (playerNeckJoint.userData?.maskboundHeadtakerNeckControlled || (compositor && !compositor.canWriteSolvedTransform(playerNeckJoint,'quaternion'))) return;
         playerNeckJoint.userData.hobunjiPerspectiveAimLocked = (
           activeCameraMode === SHOULDER_SURF_MODE
           && !cutscenePreviewActive
@@ -5115,8 +5131,11 @@
         if (dialogueOpen) return;
         if (player.prone || window.ImpactRagdollPlayback?.isActive?.()) return;
         if (characterViewMode.enabled) {
-          playerNeckJoint.rotation.x = characterViewMode.lockedNeckX;
-          playerNeckJoint.rotation.y = characterViewMode.lockedNeckY;
+          if (compositor) compositor.setSolvedEulerAxes(playerNeckJoint,characterViewMode.lockedNeckX,characterViewMode.lockedNeckY);
+          else {
+            playerNeckJoint.rotation.x = characterViewMode.lockedNeckX;
+            playerNeckJoint.rotation.y = characterViewMode.lockedNeckY;
+          }
           return;
         }
         const shoulderHeadDirection = activeCameraMode === SHOULDER_SURF_MODE
@@ -5143,17 +5162,20 @@
         // pre-delta resting yaw and the head renders off-target by whatever
         // yaw the active channels are about to add.
         const composerYawDelta = window.PlayerBodyTransformComposer?.resolvedYawDeltaRad?.() || 0;
-        playerNeckJoint.rotation.y = angleDiff(targetWorldYaw, playerMesh.rotation.y + composerYawDelta);
+        const neckYaw = angleDiff(targetWorldYaw, playerMesh.rotation.y + composerYawDelta);
         // The player portrait's local +X rotation looks downward, so negate
         // the world-space elevation angle from the head to the perspective
         // point. Unlike the old cosmetic camera-pitch fraction, this makes
         // the visible head ray geometrically meet the same 3D point as attacks.
-        playerNeckJoint.rotation.x = activeCameraMode === SHOULDER_SURF_MODE
+        const neckPitch = activeCameraMode === SHOULDER_SURF_MODE
           ? -Math.atan2(
               Number(shoulderHeadDirection?.y) || 0,
               Math.max(1e-8, Math.hypot(Number(shoulderHeadDirection?.x) || 0, Number(shoulderHeadDirection?.z) || 0)),
             )
           : 0;
+        if (compositor) {
+          if (!compositor.setSolvedEulerAxes(playerNeckJoint,neckPitch,neckYaw)) return;
+        } else { playerNeckJoint.rotation.y=neckYaw; playerNeckJoint.rotation.x=neckPitch; }
         const fishingTarget = window.Fishing?.state?.active ? window.Fishing.state.anchorWorld : null; // Keeps the gaze on the cast water tile throughout cast/wait/bite/reel phases.
         const headTarget = fishingTarget || (sitInteraction?.phase === 'active' ? null : currentPlayerPerspectiveTarget()?.point); // Ordinary gaze shares the interaction/combat convergence point.
         window.PlayerBodyTransformComposer?.setHeadAimTarget?.(headTarget, fishingTarget ? 'fishing-water' : 'interaction-ray');
@@ -6535,6 +6557,7 @@
       // Planner-controlled (neutral) tribe hunters are never hostile to the player,
       // whatever transient state the planner leaves them in between its 5 Hz ticks.
       function isPlayerInCombat() {
+        if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return false; // Diplomacy is always safe once the player crosses a great-camp flap.
         for (const c of hostileObjects) {
           if (c.health > 0 && c.areaId === currentArea && !c._denHidden && !c.denDisplacedPrey && c._porakanekiPlannerControlled !== true && (c.state === 'chase' || c.state === 'searching') && !(c._chunkCombatTarget?.health > 0)) return true;
         }
@@ -6646,6 +6669,15 @@
         if (currentArea === 'farm' && (!grid[row]?.[col] || worldObjects.has(col + ',' + row) || window.GridTileAccessors.isHouseFootprint(col, row))) return false;
         if (currentArea === 'town' && window.GridTileAccessors.isTownBuildingCollisionTile(col, row)) return false;
         if (_isZoneArea(currentArea) && window.GridTileAccessors.isTownBuildingCollisionTile(col, row, currentArea)) return false;
+        // Grounded creatures share the native structural/furniture obstacle query.
+        // The shaft, scripted cliff traversal and flight keep their specialized 3D authority.
+        if (window.WorldCollision && currentArea !== 'map_i_dev_random_ruin' && !actor?._cliffClimb && !def?.isFlyingSpecies) {
+          const tile = (actor?.areaGrid || window.GridTileAccessors.getActiveGrid())?.[row]?.[col]; // Actual target terrain, including cavern and town walls.
+          if (!tile || isSolid(tile.type) || tile._banditTentCollisionId) return false;
+          const half = walkingPath ? 0 : Math.max(.08, Math.min(.45, (actor?.visualModelWidth || def?.modelWidth || .5) * .25)); // Ground body width; route nodes use a center sample.
+          if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half)) return false;
+          if (furnitureOnlyBlocksMovementAt(currentArea, wx / TILE, wy / TILE, null, true)) return false;
+        }
         // Map-boundary escarpments are airtight to creatures too (fromX/Y lets
         // one that is already standing on one walk off it).
         if (window.MapBoundaryGuard?.blocksCreatureStep?.(window.GridTileAccessors.getActiveGrid(), TILE, fromX, fromY, wx, wy)) return false;
@@ -6955,7 +6987,9 @@
         const gridNow = c.areaGrid || window.GridTileAccessors.getActiveGrid();
         const support = (x, y) => ruin ? Number(c.shaftSupportY ?? c.surfaceYOverride?.() ?? activeSurfaceYAtWorld(x / TILE, y / TILE)) : activeSurfaceYAtWorld(x / TILE, y / TILE);
         const fromFloor = support(fromX, fromY);
-        const clear = window.DevRandomRuin?.flightClear;
+        const clear = window.WorldCollision
+          ? (...args) => window.WorldCollision.flightClear(currentArea, ...args)
+          : window.DevRandomRuin?.flightClear; // Native shaft sweep remains the exact layered geometry authority.
         if (ruin && (typeof clear !== 'function' || !window.DevRandomRuin?.getState?.())) return false;
         let previous = { x: fromX / TILE, z: fromY / TILE, floor: fromFloor };
         const steps = Math.max(1, Math.ceil(Math.hypot(toX - fromX, toY - fromY) / (TILE * .2)));
@@ -6973,6 +7007,8 @@
             for (const lift of [.08, .35, .65]) {
               if (!canOccupyAt(wx, wy, radius * TILE, floor + lift + radius)
                 || !canOccupyAt(wx, wy, radius * TILE, floor + lift + Math.max(radius, height))) return false;
+              if (window.WorldCollision?.dynamicBlockerAt(currentArea, x, z, radius, floor + lift, height)
+                || window.WorldCollision?.doorBlocks(currentArea, x, z, radius, floor + lift + radius)) return false;
             }
           } else {
             for (const offset of [-radius, 0, radius]) {
@@ -10226,7 +10262,13 @@
               window.TothalZoneCache.save(cacheKey, workspace, merged); // Next-load optimization only; snapshotted now, committed in the background.
             }
 
-            const localeInstances = workspace.localeInstances || [];
+            const localeInstances = WildernessMapGenerator.withLifeTotemLocales(workspace, zoneId, localeDefs.find(l => l?.category === 'life_totem')); // Migrate cached checkpoints without moving them.
+            // Older scaled exports painted a 2x2 rock overlay for the 1x1 model.
+            const totemCells = new Set((workspace.rootTotems || []).map(t => `${t.x},${t.y}`));
+            for (const [key, tile] of merged.tiles) {
+              if (tile.rockKind !== 'rootTotem' || totemCells.has(key)) continue;
+              tile.type = TileType.GRASS; delete tile.rockKind;
+            }
             window.LocaleCaveRuntime?.registerWorkspace?.(zoneId, workspace, localeDefs, merged.tiles); // Cached and new zones need the low-side tier and exterior GLB registry rebuilt.
             window.RuinSites?.registerWorkspace?.(zoneId, workspace); // Cliff ruin entrances placed this cycle (js/ruin-sites.js).
             if (localeInstances.length) {
@@ -10533,7 +10575,7 @@
           mesas: merged.mesas, buildings: merged.buildings || [], decor: [], furniture: [],
           dens: workspace.animalDens || [], rootTotems: workspace.rootTotems || [],
           foliagePatches: workspace.foliagePatches || [], wildernessFoliageFurniture: workspace.wildernessFoliageFurniture || [],
-          ambushStations: workspace.ambushStations || [], localeInstances: workspace.localeInstances || [],
+          ambushStations: workspace.ambushStations || [], localeInstances: WildernessMapGenerator.withLifeTotemLocales(workspace, mapId, (options.locales || []).find(l => l?.category === 'life_totem')),
         });
         if (EXTERIOR_ZONES[mapId] && workspace.entry) {
           EXTERIOR_ZONES[mapId].entryCol = workspace.entry.col;
@@ -11644,13 +11686,14 @@
         if (tile && tile.type === TileType.RAMP) return NORMAL_TOP + (tile.rampElevation || 0) * PLATEAU_UNIT;
         return tileSurfaceY(tile ? tile.type : TileType.GRASS) + (tile?.elevTier || 0) * PLATEAU_UNIT;
       }
-      function surfaceYAtWorld(areaId, worldX, worldZ) {
-        const sceneGrid = _zoneScenes.get(areaId)?.grid;
+      function surfaceYAtWorld(areaId, worldX, worldZ, buildGrid = null) {
+        const sceneGrid = buildGrid || _zoneScenes.get(areaId)?.grid;
         const tile = sceneGrid?.[Math.floor(worldZ)]?.[Math.floor(worldX)];
         const base = tileSurfaceYInArea(tile, areaId);
         const layout = _zoneLayouts.get(areaId);
-        const subtle = window.TerrainPreview?.sampleVisualHeight(layout?.visualHeights, worldX, worldZ, layout?.cols, layout?.rows) || 0;
-        return base + subtle;
+        const subtle = layout?.visualHeights ? (window.TerrainPreview?.sampleVisualHeight(layout.visualHeights, worldX, worldZ, layout.cols, layout.rows) || 0) : 0; // Skip empty-map probes in generated zones.
+        const localeLift = window.TerrainPreview?.sampleLocaleElevation(layout?.localeElevationIndex, layout?.cols, layout?.rows, worldX, worldZ) || 0;
+        return base + subtle + localeLift;
       }
       // Runtime counterpart to TerrainPreview's preview-only displacement pass.
       // Most zone builders bake world X/Z into their buffers; per-tile water
@@ -11658,13 +11701,13 @@
       function displaceZoneGeometry(geometry, mapId, offsetX = 0, offsetZ = 0) {
         const pos = geometry?.getAttribute?.('position');
         const layout = _zoneLayouts.get(mapId);
-        if (!pos || !layout?.visualHeights || !window.TerrainPreview?.sampleVisualHeight) return geometry;
+        const terrain = window.TerrainPreview;
+        if (!pos || !terrain || (!layout?.visualHeights && !layout?.localeElevationIndex?.size)) return geometry;
         for (let i = 0; i < pos.count; i++) {
-          const subtle = window.TerrainPreview.sampleVisualHeight(
-            layout.visualHeights, pos.getX(i) + offsetX, pos.getZ(i) + offsetZ,
-            layout.cols, layout.rows
-          );
-          pos.setY(i, pos.getY(i) + subtle);
+          const x = pos.getX(i) + offsetX, z = pos.getZ(i) + offsetZ;
+          const subtle = layout.visualHeights ? terrain.sampleVisualHeight(layout.visualHeights, x, z, layout.cols, layout.rows) : 0;
+          const localeLift = terrain.sampleLocaleElevation(layout.localeElevationIndex, layout.cols, layout.rows, x, z);
+          pos.setY(i, pos.getY(i) + subtle + localeLift);
         }
         pos.needsUpdate = true;
         return geometry;
@@ -11783,8 +11826,8 @@
           if (tile.type === TileType.RAMP) continue; // covered by the ramp slope mesh below
 
           if (tile.type === TileType.ROCK) {
-            _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r), cx, tileYCenter(TileType.GRASS) + tierY, cz);
-            if (denTileKeys.has(c + ',' + r)) continue; // plain grass under the den's own mound mesh — see above
+            _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(TileType.GRASS) + tierY, cz);
+            if (tile.rockKind === 'rootTotem' || denTileKeys.has(c + ',' + r)) continue; // Totems use the authored hill, never a second generic rock mound.
             // Undiggable boulders render as one contiguous shell per boulder
             // (ZoneTerrainFeatures.buildUndiggableBoulderMeshes, called per chunk
             // below) instead of a per-tile mound each.
@@ -11865,7 +11908,7 @@
             continue; // covered by the path network mesh above
           }
           if (tile.type === TileType.SHRUB) {
-            if (!tile.mesaGroundOwned) _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r), cx, tileYCenter(TileType.GRASS) + tierY, cz); // Keep the bush, but do not paint a second ground sheet over the mesa lid.
+            if (!tile.mesaGroundOwned) _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(TileType.GRASS) + tierY, cz); // Keep the bush, but do not paint a second ground sheet over the mesa lid.
             if (window.FoliageGenerator) {
               // Which generated object this SHRUB tile came from (see
               // terrain-preview.js's floraKind) decides its mesh: a real
@@ -11996,7 +12039,7 @@
           // was removed here, not the walkable terrain itself.
           if (tile.mesaGroundOwned && [TileType.GRASS, TileType.WEEDS, TileType.PATH].includes(tile.type)) continue; // Painted child tiles reuse the continuous mesa lid; paths still receive separate paving.
           const matKey = tile.type === TileType.PATH ? TileType.GRASS : (tileMats[tile.type] ? tile.type : TileType.GRASS);
-          _addToBucket(matKey, window.TerrainGeometry.makeFloorGeo(c, r), cx, tileYCenter(tile.type) + tierY, cz);
+          _addToBucket(matKey, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(tile.type) + tierY, cz);
         }
 
         if (statueDebrisTiles.length) {
@@ -12150,6 +12193,14 @@
           if (type === TileType.SHRUB) zGrid[r][c].floraKind = floraKind || null;
           if (type === TileType.ROCK) zGrid[r][c].rockKind = rockKind || null;
           if (type === TileType.ROCK) zGrid[r][c].boulderId = boulderId || null;
+        }
+        if (zoneData && window.TerrainPreview) {
+          zoneData.localeElevationIndex = window.TerrainPreview.compileLocaleElevation(zoneData.localeInstances, ZCOLS, ZROWS);
+          for (const [index, record] of zoneData.localeElevationIndex) {
+            const tile = zGrid[Math.floor(index / ZCOLS)]?.[index % ZCOLS];
+            if (tile) tile.localeElevation = record; // Snow/slush uses this same sparse contour record.
+          }
+          if (zoneData.localeElevationIndex.size) debugLog(`[locale-elevation] ${mapId}: ${zoneData.localeElevationIndex.size} authored terrain/weather tile(s)`);
         }
         const restoredChunkTiles = applyWildernessChunkTileDeltas(mapId, zGrid);
         if (restoredChunkTiles) {
@@ -12566,7 +12617,8 @@
           (_isBuildingArea(area) || _isZoneArea(area) || x.area === area) && x.col === pc && x.row === pr &&
           (!x.requiresKeyItem || !!window.KeyItemSystem?.has?.(x.requiresKeyItem)) &&
           canUseRoofSpot(x, area) &&
-          (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow)))) || null;
+          (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow))))
+          || (_isZoneArea(area) ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same Action 3 navigation authority.
         if (t?.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
           _pendingSpotTransition = null;
           _transitionLatch = key; // One reminder per approach; stepping away rearms the exit.
@@ -12611,6 +12663,7 @@
       }
 
       function performTravel(t) {
+        if (t.tribalTent && window.TribalGreatCamps?.transitionAt?.(currentArea, Math.floor(player.x/TILE), Math.floor(player.y/TILE)) !== t) return; // Migration during the iris cannot open a stale camp door.
         if (!canUseRoofSpot(t, currentArea)) return; // Recheck at action time in case the actor fell since the last HUD refresh.
         if (t.target === 'exit_building') {
           exitBuilding(t); // Preserve the authored exit identity (roof hatch versus ground-level front door).
@@ -12944,8 +12997,10 @@
       // `lookAt` field, applied in makeNpcWalker's update()) builds on, so a
       // seated NPC can fix their gaze on a fire/altar/anything else authored
       // without one of these being a dialogue participant.
-      function _aimNeckAtWorldPoint(neckJoint, selfRootPosition, selfModelHeight, targetWorld, maxYawDeg, maxPitchDeg, debugEntity, selfEyeWorldOverride = null) {
-        if (!neckJoint?.parent) return false;
+      function _aimNeckAtWorldPoint(neckJoint, selfRootPosition, selfModelHeight, targetWorld, maxYawDeg, maxPitchDeg, debugEntity, selfEyeWorldOverride = null, exactGaze = false) {
+        if (!neckJoint?.parent || neckJoint.userData?.maskboundHeadtakerNeckControlled) return false;
+        const compositor = window.ActorRigCompositor;
+        if (compositor && !compositor.canWriteSolvedTransform(neckJoint,'quaternion')) return false;
         neckJoint.parent.updateMatrixWorld(true);
         const selfEyeWorld = _finiteNpcFacePoint(selfEyeWorldOverride)
           ? selfEyeWorldOverride.clone()
@@ -12957,7 +13012,11 @@
         const yawDeg = Math.max(-maxYawDeg, Math.min(maxYawDeg, Math.atan2(direction.x, direction.z) * 180 / Math.PI));
         if (debugEntity?.perpState) window.PerpRotation.setHeadtrackHint?.(debugEntity.perpState, Math.atan2(targetWorld.x - selfEyeWorld.x, targetWorld.z - selfEyeWorld.z)); // World gaze bearing: 'headtrack' tier of the body's dead-zone corrective direction.
         const pitchDeg = Math.max(-maxPitchDeg, Math.min(maxPitchDeg, -Math.atan2(direction.y, Math.max(.0001, horizontal)) * 180 / Math.PI));
-        neckJoint.rotation.set(pitchDeg * Math.PI / 180, window.PerpRotation.clampedNeckYaw?.(neckJoint, selfRootPosition, yawDeg * Math.PI / 180, maxYawDeg * Math.PI / 180, camera.position) ?? yawDeg * Math.PI / 180, 0);
+        // A conversation partner's gaze keeps its target bearing even through the camera's edge-on zone.
+        const localYaw = exactGaze ? yawDeg * Math.PI / 180
+          : window.PerpRotation.clampedNeckYaw?.(neckJoint, selfRootPosition, yawDeg * Math.PI / 180, maxYawDeg * Math.PI / 180, camera.position) ?? yawDeg * Math.PI / 180;
+        if (compositor) return compositor.setSolvedEuler(neckJoint, pitchDeg * Math.PI / 180, localYaw, 0);
+        neckJoint.rotation.set(pitchDeg * Math.PI / 180, localYaw, 0);
         return true;
       }
 
@@ -12993,10 +13052,12 @@
           const height = Number.isFinite(lookAt.height) ? lookAt.height : NPC_AMBIENT_LOOK_DEFAULT_HEIGHT;
           const targetWorld = new THREE.Vector3(lookAt.col + 0.5, groundY + height, lookAt.row + 0.5);
           walker.root.updateMatrixWorld(true);
-          _aimNeckAtWorldPoint(walker.neckJoint, walker.root.position, walker.avatarHeight, targetWorld, NPC_AMBIENT_LOOK_MAX_YAW_DEG, NPC_AMBIENT_LOOK_MAX_PITCH_DEG, walker);
-          walker._ambientLookActive = true;
+          if (_aimNeckAtWorldPoint(walker.neckJoint, walker.root.position, walker.avatarHeight, targetWorld, NPC_AMBIENT_LOOK_MAX_YAW_DEG, NPC_AMBIENT_LOOK_MAX_PITCH_DEG, walker)) walker._ambientLookActive = true;
         } else if (walker._ambientLookActive) {
-          walker.neckJoint.rotation.set(0, 0, 0);
+          const compositor = window.ActorRigCompositor;
+          if (compositor) {
+            if (!compositor.setSolvedEuler(walker.neckJoint,0,0,0)) return;
+          } else walker.neckJoint.rotation.set(0,0,0);
           walker._ambientLookActive = false;
         }
       }
@@ -13072,6 +13133,7 @@
             maxPitchDeg,
             walker,
             npcFaceWorld,
+            true,
           );
         }
         if (playerNeckJoint && npcFaceWorld) {
@@ -13082,9 +13144,10 @@
           const playerMaxYawDeg = Math.max(
             maxYawDeg,
             cfg.playerHeadMaxYawDeg ?? 0,
+            window.PlayerBodyTransformComposer?.getHeadMaxYawDeg?.() ?? 65,
             THREE.MathUtils.radToDeg(window.PerpRotation.PERP_DEAD_RAD + window.PerpRotation.PERP_DEAD_HYSTERESIS_RAD) + 2,
           );
-          _aimNeckAtWorldPoint(
+          if (!window.CharacterActionLocks?.isLocked?.('player', 'head') && _aimNeckAtWorldPoint(
             playerNeckJoint,
             playerMesh.position,
             playerAvatarModelHeight,
@@ -13093,7 +13156,11 @@
             maxPitchDeg,
             player,
             playerFaceWorld,
-          );
+            true,
+          )) {
+            // Resolve the same contact again after render-only body facing and lean are applied.
+            window.PlayerBodyTransformComposer?.setHeadAimTarget?.(npcFaceWorld, 'npc-dialogue', playerMaxYawDeg, maxPitchDeg);
+          }
         }
       }
 
@@ -13399,6 +13466,7 @@
             }
           } catch {}
         }
+        if (!extraRecords) dbNpcs = window.TribalGreatCamps?.prepareRecords?.(dbNpcs) || dbNpcs; // Canonical chiefs plus distinct trader, shaman and guards join the normal NPC roster.
         await window.NpcAvatarPreview.ensurePortraitCosmetics({ assetBase: './assets/', configBase: './config/' });
         const deferred = [];
         const spawnable = [];
@@ -13700,10 +13768,7 @@
           const tile = window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
           w.resetRouteState?.();
           if (w._bedLieActive) {
-            window.BedLiePose?.releaseNpc?.(w);
-            w._npcCharacterRigRoot?.position?.set?.(0,0,0);
-            w._npcCharacterRigRoot?.quaternion?.identity?.();
-            w._bedLieActive = false;
+            window.BedLiePose?.releaseNpc?.(w); // The bed owner clears only its own compositor contribution.
           }
           w._bedLieSurface = null;
           w._seatedStationKey = null;
@@ -13731,6 +13796,7 @@
           return transform;
         }
         if (target?.pose !== 'sit' || !target.furnitureKey) return null;
+        if (target.furnitureKey === 'benchlog' && window.TribalGreatCamps?.isSafeRoom?.(target.area)) return window.FurnitureTableSystem?.seatTransform?.(target.area, target) || null; // Authored wilderness log, registered as a real interior seat.
         const def = DECORATIVE_FURNITURE_DEFS[target.furnitureKey];
         if (!def?.sit) return null;
         const placedSeat = window.FurnitureTableSystem?.seatTransform(target.area, target); // Named chairs retain their table binding and locale transform.
@@ -14294,14 +14360,11 @@
             }
             if (this._npcRunLeanPivot) {
               const pitch = isVisibleArea && (this._npcRunning || appearance.speciesId === 'longoran') && !seatedPose ? (Number(this.legs?.getRunLean?.()) || 0) : 0; // Longoran lurch even at walking pace; other NPCs keep run-only pitch. // The canonical leg gait supplies the same run-lean strength used by the player.
-              if (pitch > 0.0001) {
-                const heading = this.desiredRot - root.rotation.y; // Respect actual travel direction independently of camera-facing portrait yaw/deadzones.
-                const sinHalf = Math.sin(pitch * 0.5); // Reused for this avatar's local pitch quaternion; avoids allocations in the frame loop.
-                this._npcRunLeanPivot.quaternion.set(Math.cos(heading) * sinHalf, 0, -Math.sin(heading) * sinHalf, Math.cos(pitch * 0.5));
-                this._npcRunLeanActive = true;
+              if (pitch > 0.0001 && !this._bedLieActive) {
+                const heading = this.desiredRot - root.rotation.y; // Actual travel direction, independent of camera-facing portrait yaw/deadzones.
+                window.NpcCharacterState?.setRunLean?.(this, pitch, heading);
               } else if (this._npcRunLeanActive) {
-                this._npcRunLeanPivot.quaternion.identity(); // Do not dirty every idle NPC's transform every frame.
-                this._npcRunLeanActive = false;
+                window.NpcCharacterState?.clearRunLean?.(this); // Idle NPCs do not dirty their transform each frame.
               }
             }
             const seatedStationKey = seatedAtTarget ? (target.stationId || target.id || `${target.area}_${target.c}_${target.r}`) : null;
@@ -14792,6 +14855,7 @@
           }
           _logGarankiDiagnostic(dt);
         }
+        if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) window.TribalGreatCamps.tick(); // Reuse the NPC cadence; no separate polling loop.
         nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null; // Preserve aimed-NPC selection, but disable every NPC social action during combat.
         if (previousNearbyNpcWalker !== nearbyNpcWalker) refreshActionBar();
         window.InteriorDoorTiles?.update(dt);
@@ -15368,6 +15432,7 @@
         // rebuilt room only advertises what it actually contains.
         for (const id of info.registeredStationIds || []) npcStationsById.delete(id);
         window.InteriorDoorTiles?.discard(mapId);
+        window.TribalGreatCamps?.detachLogs?.(mapId, info.scene); // Never dispose the shared foliage prototype used by exterior sitting logs.
         info.scene.traverse(object => object.geometry?.dispose?.());
         info.scene.clear();
         _buildingScenes.delete(mapId);
@@ -15419,9 +15484,9 @@
           }
         }; // Old asynchronous results cannot overwrite a newer rebuilt room.
         ensureCurrentBuildingLoad();
-        let mapData = null;
-        let loadSource = 'missing';
-        const localeCavernDefinition = (!window.TownMine?.floorFromMapId?.(mapId) && !mapId.startsWith('map_i_barn_'))
+        let mapData = window.TribalGreatCamps?.makeMapData?.(mapId) || null; // Tiny canvas rooms share the building scene builder used by Garanki's tent.
+        let loadSource = mapData ? 'config' : 'missing';
+        const localeCavernDefinition = (!mapData && !window.TownMine?.floorFromMapId?.(mapId) && !mapId.startsWith('map_i_barn_'))
           ? await window.CavernGenerator?.loadLocaleCavernDefinition?.(mapId)
           : null; // Story caves resolve from cave_interior locales before the generic map_i_den_ fallback.
         ensureCurrentBuildingLoad(); // A live layout rebuild might have discarded this room during the locale fetch.
@@ -15902,6 +15967,11 @@
             }
           }
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
+          if (mapData.tribalLogs?.length) {
+            const tribalLogs = await window.TribalGreatCamps.buildLogs(mapData, bScene, { PLATEAU_UNIT, NORMAL_TOP, ensureCurrent: ensureCurrentBuildingLoad, markOutline: _markOutline });
+            ensureCurrentBuildingLoad(); // The log renderer shares the same room generation ticket.
+            buildingCameraFurniture.push(...tribalLogs);
+          }
           // Authored door tiles (mapData.doorTiles) live in js/interior-door-tiles.js.
           await window.InteriorDoorTiles?.build({
             THREE, scene: bScene, mapId, floorSet,
@@ -16311,12 +16381,20 @@
         }
         if (!_buildingScenes.has(mapId)) loadBuildingScene(mapId);
         const fromScene = _isBuildingArea(currentArea) ? (_buildingScenes.get(currentArea)?.scene || null)
-          : currentArea === 'town' ? townScene : scene;
+          : currentArea === 'town' ? townScene : _isZoneArea(currentArea) ? (_zoneScenes.get(currentArea)?.scene || scene) : scene;
         if (!_isBuildingArea(currentArea)) {
           farmPlayerSave = { x: player.x, y: player.y, angle: player.angle, area: currentArea };
         }
         _currentBuildingMapId = mapId;
         currentArea = mapId;
+        if (window.TribalGreatCamps?.isSafeRoom?.(mapId) && arrivalFromArea !== mapId) {
+          cancelQuickEquipmentActions(); // Abort staged combat and charge ownership before the safe room renders.
+          window.AlchemyFlasks?.cancelAim?.();
+          window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('great-camp-entry');
+          window.AdventuringTools?.cancelThrow?.('great-camp-entry');
+          semanticWeaponPresses.clear(); ordinaryThrownPresses.clear(); flaskActionPresses.clear(); torchThrowActionPresses.clear();
+          window.TribalGreatCamps.onEnter(mapId, arrivalFromArea);
+        }
         const bi = _buildingScenes.get(mapId);
         // loadBuildingScene resolves asynchronously (a fresh mine floor/den
         // cavern can take real time to generate) -- covers that instead of
@@ -16808,6 +16886,8 @@
       // materials are shared across every map and must outlive this.
       function _disposeZoneScene(mapId) {
         window.FoliageFurnitureRuntime?.disposeMap(mapId);
+        window.WildTreasure?.releaseZone?.(mapId); // Exposed chest declarations must die before their old scene.
+        window.CratePiles?.releaseZone?.(mapId); // Also handle Tothal regeneration, not just inactive-cache eviction.
         window.WildernessChunks?.destroyZone(mapId);
         const zi = _zoneScenes.get(mapId);
         if (zi?.scene) zi.scene.traverse(o => {
@@ -20514,7 +20594,7 @@
       // of solid terrain / map edges), shared by the player and by creature
       // attacks that need to know when a forced movement (e.g. a pounce leap)
       // has run into something.
-      function canOccupyAt(wx, wy, radius, worldY = null) {
+      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body') {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         const minCol = window.GridTileAccessors.getActiveMinCol?.() ?? 0; // The farm can grow west of its original origin.
         if (wx - radius < minCol * TILE || wy - radius < 0 || wx + radius >= aC * TILE || wy + radius >= aR * TILE) return false;
@@ -20522,8 +20602,12 @@
         // against the whole square, not just its corners, so props narrower
         // than the mover cannot slip between two corner samples. worldY is
         // only passed by projectile sweeps, so shots can clear low props.
-        if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
-        if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
+        if (window.WorldCollision) {
+          if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY, channel)) return false;
+        } else {
+          if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
+          if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
+        }
         const tileWorldY = Number.isFinite(worldY) ? worldY - radius / TILE : worldY; // Include the projectile underside when testing finite tile cover.
         return tileSpeedAt(wx - radius, wy - radius, tileWorldY) !== null
             && tileSpeedAt(wx + radius, wy - radius, tileWorldY) !== null
@@ -20549,8 +20633,13 @@
         // missing all four sampled corners. Test the FULL box at real feet Y.
         // canOccupyAt checks tile cover separately with a projectile underside
         // offset and must not be the sole authority for narrow 3D furniture.
-        if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
-        if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
+        if (window.WorldCollision) {
+          if (window.WorldCollision.declaredBodyBlocks(currentArea,wx / TILE,wy / TILE,radius / TILE,feetY,1.25)
+            || window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
+        } else {
+          if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
+          if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
+        }
         // canOccupyAt subtracts its collision radius from worldY to form a
         // projectile's underside. Offset by that same radius so the player's
         // actual feet, not a point below them, clear the top of a low rock.
@@ -20584,7 +20673,8 @@
         // invalid spawn cross a one-tile wall into the inter-tunnel void.
         // updateMovement's strict nearest-tile rescue handles that state.
         if (!_isCavernBuildingArea(currentArea) && !canOccupyAt(player.x, player.y, PLAYER_RADIUS * 0.72)) {
-          return tileSpeedAt(wx, wy) !== null;
+          // Still check registered narrow obstacles at the candidate center.
+          return canOccupyAt(wx, wy, 0);
         }
         return false;
       }
@@ -20731,6 +20821,7 @@
       }
 
       function canUseAction(tool, action, col, row) {
+        if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, action)) return false; // Canvas interiors are safe even for held torches and thrown weapons.
         // Combat and its selectors target actors/world space, including when
         // the centered camera reticle reaches a cave wall or leaves the grid.
         if (tool === 'weapon' || tool === 'ranged') return true;
@@ -21680,6 +21771,7 @@
         return window.BandageSystem?.cancel?.(reason, { action }) === true; // Releases only the bandaging lock before the original action-owner check.
       }
       function useActiveAction() {
+        if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, activeAction)) return; // Reject stale direct dispatches as well as visible attack buttons.
         if (isAreaNavigationAction(activeAction)) return; // Legacy generic action callers cannot execute Action 3 navigation.
         if (window.GameplayInputRouter?.isChestAction?.(activeAction) && isPlayerInCombat()) return; // Stale direct dispatch cannot open or claim a chest.
         // A stale bound button/press may arrive after combat began but before the next action-bar refresh.
@@ -27708,7 +27800,6 @@
           updateNpcWalkers(dt);
           window.PerfProfiler?.end(npcPerf);
           window.NpcDrinkInteraction?.update?.(dt);
-          if (dialogueOpen) faceNpcDialogueParticipants();
         }
         // Run after NPC routing/facing so an active ambient greeting can hold
         // its speaker toward the intended target for the rendered frame.
@@ -27742,6 +27833,7 @@
         }
         window.RangedWeapons?.update(dt);
         updatePlayerHeadAim(); // Must follow updateToolMesh's final bodyYaw.
+        if (dialogueOpen && !paused) faceNpcDialogueParticipants(); // Dialogue publishes its gaze after ordinary aiming has yielded.
         _tickPlayerPortraitLife(dt);
         updateShoulderPetMeshPin();
         if (currentArea === 'farm') {
@@ -28195,6 +28287,7 @@
         const reticle = context?.reticle || getReticleTile();
         const decorate = button => ({ ...button, inputAction: 'action3', navigationAction: true, worldInteraction: true });
         if (t && _spotLastArea === _travelAreaOf(currentArea) && t.col === pc && t.row === pr && canUseRoofSpot(t, currentArea)
+            && (!t.tribalTent || window.TribalGreatCamps?.transitionAt?.(currentArea, pc, pr) === t)
             && (!t.requiresKeyItem || window.KeyItemSystem?.has?.(t.requiresKeyItem))) {
           const icon = t.target === 'interior' ? '🏠' : t.target === 'town' ? '🏘' : '🚪';
           const label = (currentArea === 'town' ? window.TownZoneBuildings.entranceLabel(t) : null)
@@ -28255,7 +28348,8 @@
           const ruinDoor = !localDoor && areaNavigationAvailable() && currentArea === 'map_i_dev_random_ruin'
             ? (supplied.find(button => button.navigationAction) || window.DevRandomRuinInteractions?.getDoorActionButtons?.()[0]) : null;
           const navigation = localDoor || ruinDoor;
-          const buttons = supplied.filter(button => !isAreaNavigationAction(button.action));
+          const safeTent = window.TribalGreatCamps?.isSafeRoom?.(currentArea); // Evaluate area policy once per action-bar build, not once per candidate outside a camp.
+          const buttons = supplied.filter(button => !isAreaNavigationAction(button.action) && (!safeTent || !window.TribalGreatCamps.blocksCombatAction(currentArea, button.action)));
           if (!window.AdventuringTools?.isHoldingTorch?.() && !window.AdventuringJug?.held?.()) {
             const harvestIndex = buttons.findIndex(button => button.action === 'harvest' && button.allowed);
             if (harvestIndex > 0) buttons.unshift(buttons.splice(harvestIndex, 1)[0]);
@@ -28407,7 +28501,7 @@
           const eligible = eligibleWorldButtons(rubbleButtons);
           if (eligible.length) return eligible;
         }
-        if (heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition)
+        if (heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition && !window.TribalGreatCamps?.isSafeRoom?.(currentArea))
           return adventuringToolActionButtons(); // Fire-hazard furniture interactions cannot replace the torch's own swing/throw buttons.
         const directFurniture = !farmEditMode && window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row);
         const directFurnitureButtons = directFurniture?.getButtons?.() || [];
@@ -28986,7 +29080,8 @@
             function _abtFire() {
               if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) return; // A stale release must not become an attack.
               const act = el.dataset.action;
-              if (window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Ignore a stale touch action during equip refresh.
+              if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, act)) return;
+              if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Ignore a stale touch action during equip refresh.
               if (!act || el.classList.contains('abt-hidden')) return;
               activeAction = act;
               // Navigation/interaction actions always fire; tool actions respect swing cooldown.
@@ -29016,6 +29111,7 @@
             // loadout's ability slots instead of firing the swing directly —
             // every other button keeps using _abtFire() unchanged.
             function _weaponSlotFor(act) {
+              if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return null;
               if (activeTool !== 'weapon' || !window.Combat?.input) return null;
               if (act === toolActions.weapon[0]) return 1;
               if (act === toolActions.weapon[1]) return 2;
@@ -29031,7 +29127,7 @@
               ev.preventDefault();
               ev.stopPropagation();
               if (window.GameplayInputRouter?.isChestAction?.(el.dataset.action) && isPlayerInCombat()) refreshActionBar(); // Resolve stale chest slots before capturing a touch press.
-              if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return false;
+              if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden') || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, el.dataset.action)) return false;
               _ptId = ev.pointerId;
               mobileArchDragPointerId = ev.pointerId;
               mobileArchDragAngle = null;
@@ -29066,7 +29162,7 @@
               // Hold-to-dig/fill must start on press (not release) so the charge
               // can run for its full duration while the button stays held.
               const act = el.dataset.action;
-              if (window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
+              if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
               const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
               if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(physicalInputAction,'press','touch-arch:' + ev.pointerId)){
@@ -29866,7 +29962,7 @@
       function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         const btn = actionButtonForPhysicalSlot(slotIndex);
-        if (!btn || btn.allowed === false || btn.navigationAction) return; // Only the router executes navigation.
+        if (!btn || btn.allowed === false || btn.navigationAction || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) return; // Only the router executes navigation; safe rooms also refuse stale attack buttons.
         activeAction = btn.action;
         if (btn.action === 'torch_throw') {
           if (window.AdventuringTools?.beginThrow?.(inputActionId)) torchThrowActionPresses.add(inputActionId);
@@ -29919,6 +30015,7 @@
       // the same instant tap. Every other tool keeps its previous
       // instant-fire behavior unchanged.
       function weaponActionSlot(actionId) {
+        if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return 0; // Ordinary context slots remain usable while weapon actions are disabled.
         if (!(actionId === 'action1' || actionId === 'action2')) return 0;
         if (heldMode !== 'tool' || activeTool !== 'weapon' || !window.Combat?.input) return 0;
         return actionId === 'action1' ? 1 : 2;
@@ -30219,7 +30316,7 @@
         }
         if (menuOpen || farmEditMode) return;
         if(dispatchWorldInputClaim(actionId,'press',source))return; // Explicit world claims outrank weapon/tool actions, but menus, selectors, fishing, and placement retain their higher-level ownership.
-        if (heldMode === 'item' && actionId === 'action1' && window.AlchemyFlasks?.heldActions?.().length) {
+        if (heldMode === 'item' && actionId === 'action1' && !window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AlchemyFlasks?.heldActions?.().length) {
           interruptBandagingForAction('alchemy_flask_primary');
           if (window.AlchemyFlasks.beginAim()) flaskActionPresses.add(actionId);
           return;
@@ -31391,6 +31488,17 @@
         getCutscenePreviewAdvance: () => cutscenePreviewAdvance,
       });
 
+      window.TribalGreatCamps?.init?.({
+        getArea: () => currentArea,
+        getPlayerPosition: () => ({ x: player.x / TILE, z: player.y / TILE }),
+        findWalker: findNpcWalker,
+        openDialogue: openNpcDialogue,
+        closeDialogue: closeNpcDialogue,
+        exitBuilding,
+        isSceneReady: area => !!_buildingScenes.get(area),
+        isBusy: () => dialogueOpen || menuOpen || paused || sceneTransDir !== 0 || window.LoadingScreenRuntime?.isVisible?.(),
+      });
+
       // Invoked only for active exterior clue overlays; avoids copying all actor Sets each frame.
       // Corpses can leave the hostile registry but still have visible, lootable character rigs.
       function* scoreActorDepthRoots() {
@@ -31693,7 +31801,7 @@
           return avatarGroup;
         },
         worldSurfaceY: (x, y) => {
-          const exact = window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, y / TILE); // True floor where an area's tiles are flat but its floor is not (ruin basins).
+          const exact = window.WorldCollision ? window.WorldCollision.groundSurfaceAt(currentArea, x / TILE, y / TILE) : window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, y / TILE); // True floor where an area's tiles are flat but its floor is not (ruin basins).
           if (Number.isFinite(exact)) return exact;
           const grid = window.GridTileAccessors.getActiveGrid();
           const col = window.FormatUtils.clamp(Math.floor(x / TILE), window.GridTileAccessors.getActiveMinCol(), window.GridTileAccessors.getActiveCols() - 1);
@@ -32422,7 +32530,7 @@
         isCoverOccluder: (area, c, r) => { // Walls, cliff/rock tiles and building footprints obstruct enemy sight; open water does not provide cover.
           const tile = npcGridForArea(area)?.[r]?.[c];
           return !!tile && (isSolid(tile.type) || window.GridTileAccessors.isTownBuildingCollisionTile(c, r, area)
-            || !!window.AreaFootprintBlockers?.blocksBox?.(area, c + 0.5, r + 0.5, 0.08, null));
+            || (window.WorldCollision ? window.WorldCollision.blocksBox(area, c + 0.5, r + 0.5, 0.08, null) : !!window.AreaFootprintBlockers?.blocksBox?.(area, c + 0.5, r + 0.5, 0.08, null)));
         },
         canHostNpc: area => area === 'farm' || area === 'interior' || area === 'town' || _isBuildingArea(area) || _isZoneArea(area),
         getPlayerTilePosition: () => ({ x: player.x / TILE, z: player.y / TILE }),
@@ -32732,13 +32840,14 @@
         random: rnd,
         getInventoryMax: () => window.InventoryStacks.MAX_TOTAL, // Past 99 an item spills into another bag box (js/inventory-stacks.js).
         getPorakanekiRewardPools: () => {
-          const zone = EXTERIOR_ZONES[currentArea] || {}; // Uses live species overrides, including Puktuk and Voorg-Ass registration.
-          const species = [...new Set([...(zone.denSpecies || []), ...(zone.packSpecies || []), ...(zone.herbivoreSpecies || []), ...(zone.roamingHerdSpecies || []), ...(zone.roamingForagerSpecies || []), ...(currentArea === 'map_southern_cloud_forest' ? ['drenkirra'] : [])])]; // Includes den-only families, roaming foragers, and tree-nesting Drenkirra in native animal rewards.
+          const rewardArea = window.TribalGreatCamps?.rewardZone?.(currentArea) || currentArea; // Indoor trader uses the actual seasonal camp's regional herbs, fish, meat and animals.
+          const zone = EXTERIOR_ZONES[rewardArea] || {}; // Uses live species overrides, including Puktuk and Voorg-Ass registration.
+          const species = [...new Set([...(zone.denSpecies || []), ...(zone.packSpecies || []), ...(zone.herbivoreSpecies || []), ...(zone.roamingHerdSpecies || []), ...(zone.roamingForagerSpecies || []), ...(rewardArea === 'map_southern_cloud_forest' ? ['drenkirra'] : [])])]; // Includes den-only families, roaming foragers, and tree-nesting Drenkirra in native animal rewards.
           const livestockKinds = window.SCRATCHBONES_CONFIG?.game?.livestock?.itemKinds || {}; // Shared egg/baby inventory keys and domesticated species aliases.
           const animals = Object.entries(livestockKinds).filter(([key, kind]) => !key.endsWith('Crate') && species.some(wild => (window.CreatureGenetics?.SPECIES_ALIAS?.[wild] || wild) === kind)).map(([itemKey, kind]) => ({ itemKey, kind })); // Preserve the canonical genotype shape used by FarmAnimals.
-          const fishZone = { map_northern_cliffs: 'northernCliffs', map_southern_cloud_forest: 'cloudForest', map_western_slope: 'westernSlope', map_eastern_mire: 'easternMire' }[currentArea]; // Mirrors authored wilderness fishing regions.
+          const fishZone = { map_northern_cliffs: 'northernCliffs', map_southern_cloud_forest: 'cloudForest', map_western_slope: 'westernSlope', map_eastern_mire: 'easternMire' }[rewardArea]; // Mirrors authored wilderness fishing regions.
           const meat = species.flatMap(kind => (window.LootRolling?.getLootPools?.()[CREATURE_DB[kind]?.lootPool]?.entries || []).filter(entry => entry.id === 'meat').map(entry => entry.itemKey)); // Meat comes from the actual native creature loot tables.
-          return { herbs: window.AlchemySystem?.reagentsForZone?.(currentArea) || [], fish: (FISH_DEFS[fishZone] || []).map(fish => fish.key), meat, animals };
+          return { herbs: window.AlchemySystem?.reagentsForZone?.(rewardArea) || [], fish: (FISH_DEFS[fishZone] || []).map(fish => fish.key), meat, animals };
         },
         clearManualHeldItem,
         getGearInventory: () => gearInventory,
@@ -33592,6 +33701,7 @@
       });
 
       window.ZoneDenTotemFeatures?.init({
+        surfaceYAtWorld: (mapId, x, z, zGrid) => surfaceYAtWorld(mapId, x, z, zGrid), // Ground totems before the scene registry is published.
         NORMAL_TOP, PLATEAU_UNIT,
         markOutline: _markOutline,
         getCurrentArea: () => currentArea,
@@ -35996,7 +36106,12 @@
             const gaze = entity === cutscenePreviewDialogueSpeaker ? entities.get(dialogueAddressedActorId) : authoredTarget || cutscenePreviewDialogueSpeaker;
             const target = povShot?.source === entity ? povShot.targetProvider() : gaze?.walker && gaze !== entity ? _npcFaceWorldPosition(gaze.walker) : null;
             if (target) _aimNeckAtWorldPoint(walker.neckJoint, entity.root.position, walker.avatarHeight, target, 85, 60, walker, _npcFaceWorldPosition(walker));
-            else if (walker.neckJoint && !(actorStates.get(actorId)?.proneBlend > 0)) walker.neckJoint.rotation.y = window.PerpRotation.clampedNeckYaw?.(walker.neckJoint, entity.root.position, 0, 85 * Math.PI / 180, camera.position) ?? 0;
+            else if (walker.neckJoint && !(actorStates.get(actorId)?.proneBlend > 0)) {
+              const yaw = window.PerpRotation.clampedNeckYaw?.(walker.neckJoint, entity.root.position, 0, 85 * Math.PI / 180, camera.position) ?? 0;
+              const compositor = window.ActorRigCompositor;
+              if (compositor) compositor.setSolvedEulerAxes(walker.neckJoint,undefined,yaw);
+              else walker.neckJoint.rotation.y=yaw;
+            }
           }
           requestAnimationFrame(cutsceneRotationTick);
         }

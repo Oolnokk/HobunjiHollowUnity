@@ -23,11 +23,23 @@ class PlaneGeometry{
 }
 class Vector{
   constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}
+  clone(){return new Vector(this.x,this.y,this.z);}
   copy(other){Object.assign(this,{x:other.x,y:other.y,z:other.z});return this;}
   set(x,y,z){Object.assign(this,{x,y,z});return this;}
 }
+class Quaternion {
+  constructor(x=0,y=0,z=0,w=1){Object.assign(this,{x,y,z,w});}
+  clone(){return new Quaternion(this.x,this.y,this.z,this.w);}
+  copy(q){Object.assign(this,{x:q.x,y:q.y,z:q.z,w:q.w});return this;}
+  multiply(q){const a=this.clone();return this.copy(new Quaternion(a.w*q.x+a.x*q.w+a.y*q.z-a.z*q.y,a.w*q.y-a.x*q.z+a.y*q.w+a.z*q.x,a.w*q.z+a.x*q.y-a.y*q.x+a.z*q.w,a.w*q.w-a.x*q.x-a.y*q.y-a.z*q.z));}
+}
+function rotationFor(q){return {x:0,y:0,z:0,order:'XYZ',
+  set(x,y,z,order='XYZ'){Object.assign(this,{x,y,z,order});const c1=Math.cos(x/2),c2=Math.cos(y/2),c3=Math.cos(z/2),s1=Math.sin(x/2),s2=Math.sin(y/2),s3=Math.sin(z/2);q.copy(new Quaternion(s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3+s1*s2*c3,c1*c2*c3-s1*s2*s3));return this;},
+  clone(){return {x:this.x,y:this.y,z:this.z,order:this.order};},
+  copy(e){return this.set(e.x,e.y,e.z,e.order);}
+};}
 class Object3D{
-  constructor(){this.position=new Vector();this.rotation=new Vector();this.scale=new Vector(1,1,1);this.userData={};this.children=[];this.visible=true;this.renderOrder=0;}
+  constructor(){this.position=new Vector();this.quaternion=new Quaternion();this.rotation=rotationFor(this.quaternion);this.scale=new Vector(1,1,1);this.userData={};this.children=[];this.visible=true;this.renderOrder=0;}
   add(child){this.children.push(child);child.parent=this;}
   remove(child){this.children=this.children.filter(other=>other!==child);child.parent=null;}
 }
@@ -40,6 +52,7 @@ const THREE={Group:Object3D,Mesh,SkinnedMesh,Bone,Skeleton,PlaneGeometry,
   Uint16BufferAttribute:Attribute,Float32BufferAttribute:Attribute,MeshBasicMaterial:Material,DoubleSide:2};
 const storage={getItem:()=>null,setItem(){}};
 const windowStub={localStorage:storage,dispatchEvent(){}};
+new Function('window',fs.readFileSync('docs/js/rig-transform-layers.js','utf8'))(windowStub);
 const start=avatarSource.indexOf('  // Mesh budgets:');
 const stop=avatarSource.indexOf('  function buildSkinnedPlaneGeometry(',start);
 assert(start>0 && stop>start);
@@ -110,6 +123,28 @@ assert.equal(animal.headRig.frontCombinedBone.rotation.z, oldAngle,
 assert.equal(animal.headRig.backCombinedBone.rotation.z, -oldAngle,
   'reverse-facing pitch keeps its normal handedness');
 assert.equal(headBone.rotation.y, 0, 'legacy painted pitch bone never receives yaw');
+const compositor=windowStub.ActorRigCompositor;
+assert(compositor.getDebug().solverPublications>=12,'head channels publish real bone transforms to compositor');
+const claimedBone=animal.headRig.backCombinedBone;
+const session=compositor.createAbsoluteSession('head-action');
+assert(session.capture(claimedBone,['quaternion']));
+const beforePitch=headBone.rotation.z, beforeYaw=animal.headRig.frontYawBone.rotation.y;
+animal.setHeadRotation(27); animal.updateHeadYaw(-25,1);
+assert.equal(headBone.rotation.z,beforePitch,'one claimed mirrored bone blocks entire pitch channel');
+assert.equal(animal.headRig.frontYawBone.rotation.y,beforeYaw,'one claimed mirrored bone blocks entire yaw channel');
+assert.equal(animal.headRig.appliedYawDeg,18,'blocked yaw does not misreport applied material state');
+session.release();
+animal.setHeadRotation(18); animal.updateHeadYaw(18,1);
+assert.equal(headBone.rotation.z,oldAngle);
+const draw=[];
+assert(compositor.captureRenderTransforms([headBone],'draw-head',draw,false,['quaternion']));
+headBone.rotation.set(0,0,.7);
+animal.setHeadRotation(-10);
+assert.equal(headBone.rotation.z,.7,'native animal solver cannot overwrite a live draw pose');
+while(draw.length)draw.pop()();
+animal.setHeadRotation(18);
+assert.equal(headBone.rotation.z,oldAngle,'native head resumes after draw cleanup');
+assert.equal(compositor.getDebug().activeRenderPoses,0);
 assert.equal(meshBudget.setPortraitDensityPercent(100),true);
 assert.equal(animal.frontPlane.geometry.userData.segmentsX,30);
 assert.equal(animal.backPlane.geometry.userData.segmentsY,18);

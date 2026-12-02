@@ -40,20 +40,26 @@ class Geometry {
     return result;
   }
 }
-let area = 'map_western_slope', season = 'Longpour', scene = new Node(), tick; // Live scene/season inputs and registered callback.
+let area = 'map_western_slope', season = 'Longpour', scene = new Node(), tick, finishTexture, textureLoads = 0; // Live scene/season inputs and registered callback.
 const grid = [[{type:'grass'}, {type:'water'}, {type:'raised',elevTier:1}, {type:'ramp',rampElevation:1}]]; // Coverage, water, height discontinuity and ramp fixtures.
 const window = {
   THREE: {
     Group: Node, BufferGeometry: Geometry, BufferAttribute: Attribute, Float32BufferAttribute: Attribute,
     Mesh: class extends Node { constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; } },
-    MeshBasicMaterial: class { constructor(config) { Object.assign(this, config); this.userData = {}; } },
-    TextureLoader: class { load() {} }, DoubleSide: 2,
+    MeshBasicMaterial: class { constructor(config) { Object.assign(this, config); this.color = { hex: config.color, setHex(hex) { this.hex = hex; } }; this.userData = {}; } },
+    TextureLoader: class { load(url, done) { textureLoads++; finishTexture = done; } },
+    CanvasTexture: class { constructor(image) { this.image = image; } }, DoubleSide: 2,
   },
   GridTileAccessors: { getCurrentArea:()=>area, getActiveScene:()=>scene, getActiveGrid:()=>grid, getActiveCols:()=>4, getActiveRows:()=>1 },
   CalendarSystem: { currentSeason:()=>({name:season}) },
   RuntimeFrameScheduler: { register(id, callback) { tick = callback; } },
 }; // Stubs graphics plumbing while executing the actual surface construction.
-vm.runInNewContext(fs.readFileSync('docs/js/environment-surface-micro-plateau.js','utf8'), {window});
+const sourcePixels = new Uint8ClampedArray([0,0,0,255, 128,128,128,255, 255,255,255,255, 255,255,255,0]); // Wet, medium, ice and transparent source fixtures.
+const document = { createElement() { const canvas = {}; canvas.getContext = () => ({
+  drawImage() {}, getImageData() { return {data: sourcePixels.slice()}; },
+  putImageData(pixels) { canvas.pixels = pixels.data; },
+}); return canvas; } }; // Canvas readback fixture runs the production bake without a browser.
+vm.runInNewContext(fs.readFileSync('docs/js/environment-surface-micro-plateau.js','utf8'), {window, document});
 const api = window.EnvironmentSurfaceMicroPlateau; // Camera surface authority from the real owner.
 assert.equal(api.cameraSurfaceYAt(.5,.5), null, 'no phantom collision before the surface is built');
 tick({timestamp:100});
@@ -102,12 +108,26 @@ for (const mode of ['snow','slush']) {
     const z = (cap.getZ(i)+cap.getZ(i+1)+cap.getZ(i+2))/3;
     assert.ok(Math.abs(api.cameraSurfaceYAt(x,z)-y) < 1e-6, `${mode} camera matches rendered triangle ${i/3}`);
   }
-  assert.equal(surfaceMaterial.color, mode === 'slush' ? 0x000000 : 0xffffff);
+  assert.equal(surfaceMaterial.color.hex, mode === 'slush' ? 0x817c70 : 0xffffff);
   assert.equal(surfaceMaterial.transparent, mode === 'slush');
   assert.equal(surfaceMaterial.depthWrite, mode === 'snow');
   assert.equal(surfaceMaterial.depthTest, true);
   assert.equal(surfaceMaterial.userData.environmentSurfaceMicroPlateauMaterial, mode);
-  if (mode === 'slush') assert.equal(surfaceMaterial.map, null, 'slush remains untextured');
+  if (mode === 'slush') {
+    assert.equal(surfaceMaterial.map, null, 'muddy fallback works before the shared texture loads');
+    finishTexture({image: {width:4, height:1}});
+    assert.equal(textureLoads, 1, 'both seasons share one source texture request');
+    assert.ok(surfaceMaterial.map, 'existing slush material updates in place after asynchronous load');
+    assert.equal(surfaceMaterial.opacity, 1, 'material does not multiply baked alpha a second time');
+    assert.equal(surfaceMaterial.color.hex, 0xffffff, 'baked RGB is not tinted twice');
+    const rgba = surfaceMaterial.map.image.pixels; // Read actual baked pixels.
+    assert.deepEqual([rgba[3], rgba[7], rgba[11], rgba[15]], [51,134,217,51]);
+    assert.ok(rgba[0] < rgba[4] && rgba[4] < rgba[8], 'remaining ice is lighter than wet slush');
+    assert.notEqual(window.EnvironmentSurfaceMicroPlateau.getSnowMaterial().map, surfaceMaterial.map, 'snow texture is independent');
+    assert.equal(window.EnvironmentSurfaceMicroPlateau.getSnowMaterial().opacity, 1);
+    assert.equal(api.debugSnapshot().slushTextureState, 'baked-rgba');
+    assert.equal(api.debugSnapshot().slushUvMapRuns, 1);
+  }
   context.cameraAngleOffsetDeg = -14;
   context.update();
   assert.ok(Math.abs(Math.atan2(camera.target.y-camera.position.y,Math.hypot(camera.position.x-camera.target.x,camera.position.z-camera.target.z))*180/Math.PI-5)<1e-7,
@@ -146,4 +166,29 @@ scene=new Node();
 assert.equal(api.cameraSurfaceYAt(.5,.5),null, 'scene swap stops stale collision before rebuild');
 area='map_i_den_map_western_slope_test'; tick({timestamp:600});
 assert.equal(api.hasCameraSurface(),false, 'interiors never inherit cover collision');
+// Exercise the production cap mesh and camera interpolation.
+const terrain = require('../docs/js/terrain-preview.js');
+window.TerrainPreview = terrain;
+area = 'map_western_slope'; scene = new Node();
+const contour = terrain.compileLocaleElevation([
+  {x:0,y:0,w:1,h:1,subtleElevation:{height:.42,weatherFollowsTerrain:true}},
+  {x:2,y:0,w:1,h:1,subtleElevation:{height:.42,excludeSnowSlush:true}},
+  {x:3,y:0,w:1,h:1,subtleElevation:{height:.42}}
+],4,1);
+grid[0][0].localeElevation = contour.get(0);
+grid[0][2].localeElevation = contour.get(2);
+grid[0][3] = {type:'grass', localeElevation:contour.get(3)};
+api.forceRebuild(); tick({timestamp:10000});
+assert.ok(Math.abs(api.cameraSurfaceYAt(.5,.5)-.64)<1e-6, 'snow follows a hill when enabled');
+assert.equal(api.cameraSurfaceYAt(2.5,.5),null,'excluded hill has no cap collision');
+assert.equal(api.projectionLiftAt(2.5,.5),0,'excluded hill has no projected snow lift');
+assert.ok(Math.abs(api.cameraSurfaceYAt(3.5,.5)-.22)<1e-6,'unchecked hill keeps the snow level');
+assert.equal(api.projectionLiftAt(3.5,.5),0,'projection does not float over a hill taller than level snow');
+const hillPos=scene.children[0].children[0].geometry.getAttribute('position');
+for(let i=0;i<hillPos.count;i+=3){
+  const x=(hillPos.getX(i)+hillPos.getX(i+1)+hillPos.getX(i+2))/3;
+  const z=(hillPos.getZ(i)+hillPos.getZ(i+1)+hillPos.getZ(i+2))/3;
+  const y=(hillPos.getY(i)+hillPos.getY(i+1)+hillPos.getY(i+2))/3;
+  assert.ok(Math.abs(api.cameraSurfaceYAt(x,z)-y)<1e-6,'detailed locale triangles agree with camera');
+}
 console.log('Camera snow/slush collision: exact rendered triangles, short-character aim, seated/scripted views, and lifecycle passed.');

@@ -379,6 +379,7 @@ const owner={userData:{sourceCanvas:{width:100,height:100},neckRig:{available:tr
 const win={PNGPlaneAvatar:{resolveSkinnedPortraitRoot:()=>owner,getPortraitsFlipped:()=>flipped,
   resolveSkinnedPixelWorldPosition(){throw Error('regular grid must not use the full legacy sampler');},
   resolveSkinnedPixelWorldFrame(){frameSamples++;throw Error('head mode must not compute five samples');}}};
+new Function('window',fs.readFileSync('docs/js/rig-transform-layers.js','utf8'))(win);
 new Function('window',runtimeSource)(win);
 const sampler=win.ShoulderPetAttachmentRuntime.createPerchSampler(THREE);
 const pixel={x:25,y:25},out=new TestVector3();
@@ -424,13 +425,23 @@ assert.deepEqual(group.quaternion,composedRotation,'translation correction does 
 assert.equal(group.scale.y,.9,'translation correction preserves live breathing scale');
 assert.ok(renderDebug.shoulderPerchPin.beforeError>.01);
 assert.ok(renderDebug.shoulderPerchPin.afterError<1e-9);
-assert.equal(undo.length,1);
-undo.pop()();
+assert.equal(win.ActorRigCompositor.getDebug().activeRenderPoses,1,'final perch uses a compositor draw claim');
+assert.equal(win.ActorRigCompositor.renderOwnsProperty(group,'quaternion'),false,'translation-only repin leaves rotation unclaimed');
+while(undo.length)undo.pop()();
+assert.equal(win.ActorRigCompositor.getDebug().activeRenderPoses,0);
 closeness(group.position,composedPosition,'rollback restores the already composed transform, not the simulation root');
 closeness(group.localToWorld(grip.localPosition.clone()),
   parent.localToWorld(grip.localPosition.clone().multiply(group.scale).applyQuaternion(composedRotation).add(composedPosition)),
   'rollback restores the composed world transform immediately');
 group.position.copy(simPosition);group.quaternion.copy(simRotation);
+const competing = win.ActorRigCompositor.createAbsoluteSession('competing-pet-pose');
+assert(competing.capture(group,['position']));
+neck.y=15;
+assert.equal(win.ShoulderPetAttachmentRuntime.repinForRender(group,undo,renderDebug),false,'competing action blocks late shoulder pin');
+assert.equal(undo.length,0);
+closeness(group.position,simPosition,'rejected shoulder pin preserves the active position');
+competing.release();
+neck.y=12;
 // A rigid owner can turn after the simulation pin without a neck or camera
 // zone. Preserve an unrelated composed delta when the source is stationary,
 // but apply the new owner reference exactly once when it actually changes.

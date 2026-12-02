@@ -968,9 +968,10 @@
   }
 
   function removeMountVaultTilt(m) {
-    const pose = m._mountVaultRender; // Unmodified creature quaternion, retained only for the mount.
+    const pose = m._mountVaultRender; // Named pitch contribution for the currently bound mount rig.
     if (pose?.applied) {
-      pose.group.quaternion.copy(pose.base);
+      if (pose.composed) window.ActorRigCompositor?.clear(pose.group, 'mount-vault-tilt');
+      else pose.group.quaternion.copy(pose.base); // Standalone legacy fixture only.
       pose.applied = false;
     }
   }
@@ -987,16 +988,30 @@
   function applyMountVaultTilt(m) {
     const pitch = m._mountVaultPitch || 0; // Signed tangent to actual flight; zero means no render work.
     const group = m.avatarRef?.group;
-    if (!pitch || !group?.quaternion?.clone || !group.position?.clone || !group.rotateOnWorldAxis) return;
-    let pose = m._mountVaultRender; // Reuse quaternion and axis, no per-frame allocations.
+    if (!pitch || !group?.quaternion?.clone || !group.position?.clone) return;
+    const compositor = window.ActorRigCompositor;
+    let pose = m._mountVaultRender; // Cached quaternion/axis scratch; no per-frame allocation.
     if (!pose || pose.group !== group) {
-      pose = m._mountVaultRender = { group, base: group.quaternion.clone(), axis: group.position.clone(), applied: false };
+      removeMountVaultTilt(m);
+      pose = m._mountVaultRender = { group, base: group.quaternion.clone(), axis: group.position.clone(),
+        delta: group.quaternion.clone(), inverse: group.quaternion.clone(), applied: false, composed: false };
     }
-    pose.base.copy(group.quaternion);
     const yaw = m._mountVaultHeading || 0; // World X/Z bearing; positive pitch raises the forward direction.
     pose.axis.set(-Math.sin(yaw), 0, Math.cos(yaw));
-    group.rotateOnWorldAxis(pose.axis, pitch);
-    pose.applied = true;
+    if (compositor) {
+      if (!compositor.canWriteSolvedTransform(group, 'quaternion')) return;
+      // Three.rotateOnWorldAxis premultiplies the root. Convert that same
+      // world-axis stroke into a local postmultiply contribution.
+      pose.inverse.copy(group.quaternion).invert();
+      pose.delta.copy(pose.inverse).multiply(pose.base.setFromAxisAngle(pose.axis, pitch)).multiply(group.quaternion);
+      pose.composed = true;
+      pose.applied = compositor.setQuaternion(group, 'mount-vault-tilt', pose.delta);
+    } else if (group.rotateOnWorldAxis) {
+      pose.base.copy(group.quaternion);
+      group.rotateOnWorldAxis(pose.axis, pitch);
+      pose.composed = false;
+      pose.applied = true;
+    }
   }
 
   function updateMountVaultPose(m, dt, flight, movedDx, movedDy, fromY) {
@@ -1041,7 +1056,10 @@
       const rootHeight = (mount.groundLift ?? mount.halfHeight ?? 0) * (mount.scaleY ?? 1);
       const lateLift = !manual && !mount._mountedTownSurfaceActive
         ? Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(x, z, mount.areaId)) || 0 : 0; // Grounded late lift remains owned by the existing render hook.
-      position.set(x, (manual ? manual.feetY : landingY) + rootHeight - lateLift, z);
+      const exactY = (manual ? manual.feetY : landingY) + rootHeight - lateLift; // Native carrier position target.
+      const compositor = window.ActorRigCompositor;
+      if (compositor) compositor.setSolvedVector(mount.avatarRef.group, 'position', x, exactY, z);
+      else position.set(x, exactY, z);
       // Ground siblings do not follow the airborne body's surface override.
       // Reuse its last sampled safe support while crossing unsupported cells.
       const supportY = manual ? manual.safeGroundY : landingY;
@@ -1061,7 +1079,10 @@
     if (!result) return;
     if (result.onSupport || mount._mountedTownRenderOnSupport) {
       const rootHeight = (mount.groundLift ?? mount.halfHeight ?? 0) * (mount.scaleY ?? 1); // Mirrors creature renderer root height above physical feet.
-      position.y = result.y + rootHeight + (mount._banditLungeHopCurrent || 0); // Avoid Y smoothing through an actual stair top; keep hop lift.
+      const surfaceY = result.y + rootHeight + (mount._banditLungeHopCurrent || 0); // Preserve exact bridge tread and hop.
+      const compositor = window.ActorRigCompositor;
+      if (compositor) compositor.setSolvedVector(mount.avatarRef.group, 'position', position.x, surfaceY, position.z);
+      else position.y = surfaceY;
       if (mount.groundShadow?.position) {
         mount.groundShadow.position.y = result.y + deps.characterGroundShadowSurfaceOffset(); // Ground shadow belongs to the visual bridge tread, not an ahead-of-render logical tile.
       }
@@ -1113,7 +1134,13 @@
     mountRenderSync.active = true;
     mountRenderSync.beforeXzDriftTiles = Math.hypot(riderMesh.position.x - targetX, riderMesh.position.z - targetZ);
     mountRenderSync.verticalCorrectionTiles = targetY - riderMesh.position.y;
-    riderMesh.position.set(targetX, targetY, targetZ);
+    const compositor = window.ActorRigCompositor;
+    if (compositor) {
+      if (!compositor.setSolvedVector(riderMesh, 'position', targetX, targetY, targetZ)) {
+        mountRenderSync.active = false; // A carried/paired pose has priority over the saddle presentation.
+        return false;
+      }
+    } else riderMesh.position.set(targetX, targetY, targetZ);
     mountRenderSync.afterXzDriftTiles = Math.hypot(riderMesh.position.x - targetX, riderMesh.position.z - targetZ);
     return true;
   }

@@ -588,6 +588,7 @@
   }
   function clearCampMeshes(camp) {
     for (const entry of camp?.propMeshes?.values?.() || []) {
+      entry.disposeCollision?.(); // Remove static crates with the camp, including seasonal migration.
       if (entry.record) window.FoliageFurnitureRuntime?.unregisterExternalInstance?.(camp.zoneId, entry.record.id); // Releases the same player Sit actions registered when this log mesh loaded.
       if (entry.light) entry.light.parent?.remove?.(entry.light);
       if (entry.sharedFoliage) entry.mesh?.parent?.remove?.(entry.mesh);
@@ -859,7 +860,7 @@
               const row = Math.floor(prop.y + Math.max(1, num(prop.h, 2)) * 0.5);
               const tile = grid?.[row]?.[col];
               const groundY = tile && combatDeps?.tileSurfaceYInArea ? num(combatDeps.tileSurfaceYInArea(tile, zoneId), 0) : 0;
-              if (worldY > groundY + 1.275 * TENT_HEIGHT_SCALE) continue;
+              if (worldY > groundY + 1.275 * TENT_HEIGHT_SCALE * (isLongTent(prop) ? 2 : 1)) continue;
             }
             return true;
           }
@@ -898,11 +899,13 @@
     if ('colorSpace' in tentCanvasTextureCache && THREE.SRGBColorSpace) tentCanvasTextureCache.colorSpace = THREE.SRGBColorSpace;
     return tentCanvasTextureCache;
   }
+  function isLongTent(prop) { return /_obj_tent_s$/.test(String(prop?.id || '')) && prop.w === 3 && prop.h === 4; } // Stamped chief tent footprint owns render, collision and entry dimensions.
   function tentMesh(prop, elevationY) {
     if (!tentPiece || !prop || !window.HousePieceGen?.buildGroupFromPiece) return null;
     const centerCol = prop.x + (prop.w || 1) * 0.5; // Used to preserve authored House Editor transforms relative to the camp footprint.
     const centerRow = prop.y + (prop.h || 1) * 0.5; // Used with centerCol so the outer prop group remains centered for runtime systems.
-    const authored = window.HousePieceGen.buildGroupFromPiece(THREE, tentPiece, prop.x, prop.y, {
+    const longTent = isLongTent(prop); // Stretch the original 2x2 art about the new stamped footprint center.
+    const authored = window.HousePieceGen.buildGroupFromPiece(THREE, tentPiece, longTent ? centerCol - 1 : prop.x, longTent ? centerRow - 1 : prop.y, {
       elevationY,
       rotationDeg: prop.rot || 0,
       matCanvas: new THREE.MeshLambertMaterial({ color: 0x8b7656, map: tentCanvasTexture(), side: THREE.DoubleSide }),
@@ -911,9 +914,10 @@
     authored.position.set(-centerCol, -elevationY, -centerRow);
     const group = new THREE.Group();
     group.add(authored);
-    group.scale.y = TENT_HEIGHT_SCALE; // Group origin is the ground under the tent center, so only the roof height changes.
-    group.userData.projectileCoverHeightTiles = 1.275 * TENT_HEIGHT_SCALE;
-    group.userData.projectileCoverRadiusTiles = 1.0;
+    group.scale.y = TENT_HEIGHT_SCALE * (longTent ? 2 : 1); // Twice the neighboring tents, exactly.
+    if (longTent) { group.scale.x = 1.5; group.scale.z = 2; }
+    group.userData.projectileCoverHeightTiles = 1.275 * group.scale.y;
+    group.userData.projectileCoverRadiusTiles = longTent ? 2 : 1.0;
     group.userData.projectileCoverKind = `${KEY}-tent`;
     return group;
   }
@@ -1028,6 +1032,7 @@
       if (prior?.mesh?.parent === zone.scene || prior?.pending) continue;
       if (prior?.retryAtMs > performance.now()) continue;
       if (prior) {
+        prior.disposeCollision?.();
         if (prior.light) prior.light.parent?.remove?.(prior.light);
         if (prior.record) window.FoliageFurnitureRuntime?.unregisterExternalInstance?.(camp.zoneId, prior.record.id); // Avoid stale seat hitboxes during asynchronous mesh retries.
         if (prior.sharedFoliage) prior.mesh?.parent?.remove?.(prior.mesh); // Foliage's cloned prototype shares cached V27 geometry; never dispose that shared geometry on a scene rebuild.
@@ -1059,7 +1064,11 @@
         window.FurnitureLightRegistry?.register(light);
         zone.scene.add(light);
       }
-      camp.propMeshes.set(prop.id, { mesh, light, pending: false });
+      const disposeCollision = prop.key==='crateStack' ? window.WorldCollision?.registerCollider({
+        id:'tribal-crate:'+camp.id+':'+prop.id,area:camp.zoneId,role:'solid',standable:true,owner:mesh,
+        bounds:{minX:col-.375,maxX:col+.375,minZ:row-.375,maxZ:row+.375,minY:elevationY,maxY:elevationY+.65}
+      }) : null; // crateMesh uses a .75 × .65 × .75 box; no fire or tent interior is filled.
+      camp.propMeshes.set(prop.id, { mesh, light, pending: false, disposeCollision });
     }
   }
   function ensureCurrentCampMeshes() {
@@ -1107,7 +1116,23 @@
     return closest;
   }
 
+  function greatCampTransitionAt(area, col, row) {
+    if (state.chiefZoneId !== area) return null;
+    const camp = state.zones.get(area)?.chiefCamp;
+    if (!camp || !window.TribalGreatCamps) return null;
+    camp.entrances ||= window.TribalGreatCamps.transitions(camp, KEY); // Once per seasonal stamp, discarded on migration.
+    return camp.entrances.find(t => t.col === col && t.row === row && !t.prop.destroyed) || null;
+  }
+  function restoreNonHostileFavor() {
+    const relation = relationshipState();
+    if (!relation || !cfg || !attackOnSight(relation)) return false;
+    const threshold = Math.floor(num(cfg.reputation?.attackOnSightFavor, -5)) + 1; // Lowest whole Favor point above the actual hostility boundary.
+    adjustFavor(threshold - num(relation.favor, 0), 'tribal_peace_tribute');
+    return !attackOnSight(relation);
+  }
+
   function isAtChiefCamp(walker) {
+    if (window.TribalGreatCamps?.roleFor(walker)?.tribe === KEY && walker?.area === window.TribalGreatCamps.mapId(KEY)) return true; // Named service actors live in the long tent.
     const camp = state.zones.get(state.chiefZoneId)?.chiefCamp; // Only the currently active seasonal great camp buys enemy trophies.
     if (!camp || !walker || (walker.area || walker.areaId || currentArea()) !== camp.zoneId) return false;
     if (walker.isTribeHunter) return walker.tribeId === KEY && walker.tribeCampKind === 'chief'; // Hunter proxy is minted by getNearbyGiftWalker from a verified active camp.
@@ -1127,6 +1152,7 @@
     return schedulingDeps?.npcWalkers?.find?.(walker => walker?.rec?.id === id) || null;
   }
   function authorChiefBehavior() {
+    if (window.TribalGreatCamps) return true; // Fixed indoor station replaces the former outdoor chief agenda. Retain standalone legacy fallback.
     const camp = state.zones.get(state.chiefZoneId)?.chiefCamp;
     const walker = chiefWalker();
     if (!camp || !walker?.rec || !window.NpcScheduling?.registerNpcStations) return false;
@@ -2663,6 +2689,9 @@
     speciesId: SPECIES_ID,
     ensureZoneState,
     getNearbyGiftWalker,
+    greatCampTransitionAt,
+    chiefZoneId: () => state.chiefZoneId,
+    restoreNonHostileFavor,
     isAtChiefCamp, // Cheap, no debugSnapshot/camp rebuild in the frequently rendered NPC action menu.
     update,
     ensureWorldCamps,
@@ -2765,7 +2794,7 @@
     id: 'porakaneki', label: 'Porakaneki', speciesId: 'porakaneki', chiefNpcId: 'porakaneki_chief',
     configUrl: 'config/porakaneki-camp.json?v=20261107nearbySocial2',
     smallLocaleUrl: 'config/locales/locale_porakaneki_camp_small.json',
-    chiefLocaleUrl: 'config/locales/locale_porakaneki_camp_chief.json',
+    chiefLocaleUrl: 'config/locales/locale_porakaneki_camp_chief.json?v=20261202greatCamp1',
     tentPieceUrl: 'config/pieces/porakaneki-hunting-tent.json',
     tentHeightScale: 0.75, // Low hunting shelters, a quarter shorter than the authored tent.
     bodyColorsForSeed: seed => window.HobunjiPorakanekiSpecies?.bodyColorsForSeed?.(seed, 'male') || null,
@@ -2774,7 +2803,7 @@
     id: 'omgurku', label: 'Omgurku', speciesId: 'omgurku', chiefNpcId: 'omgurku_chief',
     configUrl: 'config/omgurku-camp.json',
     smallLocaleUrl: 'config/locales/locale_porakaneki_camp_small.json', // Same camp footprints; the tents differ in height.
-    chiefLocaleUrl: 'config/locales/locale_porakaneki_camp_chief.json',
+    chiefLocaleUrl: 'config/locales/locale_porakaneki_camp_chief.json?v=20261202greatCamp1',
     tentPieceUrl: 'config/pieces/porakaneki-hunting-tent.json',
     tentHeightScale: 1.25, // Tall tents for the larger hybrid riders.
     bodyColorsForSeed: seed => window.HobunjiOmgurkuSpecies?.bodyColorsForSeed?.(seed) || null, // Stable resident identity, independent of combat rig generation.

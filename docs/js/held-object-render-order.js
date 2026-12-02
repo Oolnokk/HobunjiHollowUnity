@@ -1466,7 +1466,9 @@
       if (!hasLayer(object, FRONT_PORTRAIT_MASK_LAYER)) object.layers.enable(FRONT_PORTRAIT_MASK_LAYER);
       frontPortraitRegistry.add(object, knownScene);
       waterPortraitRegistry.add(object, knownScene);
-    } else if (object.name === 'npc_avatar_back_plane' || object.name === 'player_avatar_back_plane') {
+    } else if (object.name === 'npc_avatar_back_plane' || object.name === 'player_avatar_back_plane'
+      || (object.userData?.hobunjiShoulderSplitOverlay !== true
+        && (object.userData?.hobunjiPlaneFace === 'front' || object.userData?.hobunjiPlaneFace === 'back'))) { // Standard animal cards (including rigged replacements); shoulder splits retain paired handling.
       waterPortraitRegistry.add(object, knownScene);
     }
     const surfaceKind = surfaceKindForObject(object); // Computed once for the three surface predicates below.
@@ -3313,7 +3315,7 @@
   }
 
   function gearOverlapsWaterVolume(mesh, cover) {
-    return !isWaterBoundGear(mesh) || meshOverlapsWaterVolume(mesh, cover); // Hands/feet preserve their original submersion policy.
+    return !isWaterBoundGear(mesh) || mesh.isSkinnedMesh || !!mesh.__hobunjiXrayBoundParity || meshOverlapsWaterVolume(mesh, cover); // Don't reject a potentially wet draw-time pose using rest bounds.
   }
 
   // The old standing-tile gate remains available as an explicit diagnostic override.
@@ -3341,10 +3343,11 @@
     const portraits = []; // Visible portrait meshes with a physically overlapping water/slush surface.
     const scopes = []; // Elected portrait world tiles join gear owners in the clipped water draw.
     const touchingCovers = new Set();
-    const nearPlayer = scene ? createLocalReplayFilter(scene) : null; // Distant actors keep ordinary water depth.
+    const nearPlayer = scene ? createLocalReplayFilter(scene) : null; // Preserve humanoid replay budget; standard animal cards use their actual visible water bounds.
     const { sources, paired } = waterPortraitSources(scene, visiblePortraits); // Preserve the owner/pet color stack.
     const visible = filterOffscreenReplayMeshes(camera, nearPlayer
-      ? sources.filter(mesh => paired?.has(mesh) || nearPlayer(mesh)) : sources);
+      ? sources.filter(mesh => paired?.has(mesh) || mesh.userData?.hobunjiPlaneFace === 'front'
+        || mesh.userData?.hobunjiPlaneFace === 'back' || nearPlayer(mesh)) : sources); // Animal companions can roam outside the one-tile gear ring; physical cover and frustum still gate their stamp.
     const dryPair = paired ? [] : null; // A dry foreground card still protects the wet silhouette beneath it.
     let pairWet = false; // Only expand the stamp if one of the paired cards can actually touch a cover.
     for (const portrait of visible) {
@@ -3370,28 +3373,34 @@
     return { portraits, scopes, touchingCovers };
   }
 
-  // Water is transparent and can draw before feet/pants in the world pass. Retain the existing water compositing only for nearby lower-body parts that may actually be submerged.
-  // The selected meshes enter an ordinary-depth group, never a floor-exempt group or a shell x-ray replay.
-  function selectWaterOnlyFeet(scene, covers, others, feet) {
+  // Physical water selection is independent of actor X-ray settings. Promote
+  // nearby ordinary parts before the base draw; the shared ordinary-depth
+  // transaction draws each once, then applies foreground cover alpha once.
+  function selectWaterOnlyFeet(scene, covers, others, feet, held = null) {
     if (!covers.length || !others.length) return;
-    const nearPlayer = createLocalReplayFilter(scene); // Keep the legacy local replay budget.
+    // The selection precedes the native world draw. On the first frame after
+    // entering a scene, or a moving flood, cover matrices can still be stale.
+    for (const cover of covers) cover.updateWorldMatrix?.(true, false);
+    const nearPlayer = createLocalReplayFilter(scene); // Keep the local physical-water replay budget.
     const scopes = new Map(); // Resolve each eligible owner's tile and elevation only once.
-    const wetCovers = new Map(); // Share nearby cover candidates between both feet and pants.
+    const wetCovers = new Map(); // Share nearby cover candidates across each holder's limbs and gear.
     let write = 0; // Compact the ordinary list in place; selected parts must not be suppressed from their own overlay.
     for (const mesh of others) {
       const data = mesh.userData;
-      if (data?.hobunjiProceduralFoot !== true && data?.hobunjiPantsGarment !== true) { others[write++] = mesh; continue; }
-      const group = hasDisabledActorXray ? actorXrayGroup(mesh, scene) : null;
-      if (actorXrayEnabled[group] === false || !isReplayParticipant(mesh, scene, true, !nearPlayer)
-          || (nearPlayer && !nearPlayer(mesh))) { others[write++] = mesh; continue; }
-      const scope = actorXrayScope(mesh, scene, scopes);
-      if (!scope) { others[write++] = mesh; continue; } // No verified owner: retain ordinary depth, not an unbounded replay.
+      const lowerBody = data?.hobunjiProceduralFoot === true || data?.hobunjiPantsGarment === true || data?.hobunjiWaterOccludedBySurface === true;
+      const gear = !!held && (data?.hobunjiHeldObjectPlane === true || data?.hobunjiProceduralHand === true || data?.hobunjiWeaponAssemblyPart === true);
+      if ((!lowerBody && !gear) || (nearPlayer && !nearPlayer(mesh))) { others[write++] = mesh; continue; }
+      mesh.updateWorldMatrix?.(true, false); // Refresh rigid geometry before choosing the base-pass participants.
+      const world = mesh.matrixWorld?.elements; // Ownerless parts can still use their own world tile.
+      const scope = actorXrayScope(mesh, scene, scopes) || (Number.isFinite(world?.[12]) && Number.isFinite(world?.[14])
+        ? { col: Math.floor(world[12]), row: Math.floor(world[14]), root: mesh } : null);
+      if (!scope) { others[write++] = mesh; continue; }
       if (!wetCovers.has(scope)) wetCovers.set(scope, covers.filter(cover => tintCoverNearActor(cover, [scope])));
       const wet = wetCovers.get(scope).some(cover => {
-        if (data.hobunjiPantsGarment === true || mesh.__hobunjiXrayBoundParity) return true; // The upcoming color pose can differ from rest/stale matrices; the GPU decides.
-        return meshOverlapsWaterVolume(mesh, cover, true); // Rigid feet use the same world bounds as weapons.
+        if (data.hobunjiPantsGarment === true || data.hobunjiProceduralHand === true || mesh.isSkinnedMesh || mesh.__hobunjiXrayBoundParity) return true; // Draw-time poses may differ; let GPU depth decide.
+        return meshOverlapsWaterVolume(mesh, cover, true);
       });
-      if (wet) feet.push(mesh);
+      if (wet) (lowerBody ? feet : held).push(mesh);
       else others[write++] = mesh;
     }
     others.length = write;
@@ -3937,16 +3946,29 @@
     for (const mesh of held) enforceHeldMesh(mesh);
     if (maskedHands.size) updateFrontPlaneHands(held, scene, camera, 'off');
     const player = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
-    const tintPossible = lastBaseStencilBits >= 1 && xrayRule('portrait.waterTint') !== 'off'
+    const covers = lastBaseStencilBits >= 1 && tintCoverRegistry.all.size ? collectVisible(tintCoverRegistry, scene) : [];
+    const tintPossible = covers.length > 0 && xrayRule('portrait.waterTint') !== 'off'
       && (waterPortraitRegistry.all.size > 0 || !!previouslyPresentedPet?.avatarRef);
-    const covers = tintPossible && tintCoverRegistry.all.size ? collectVisible(tintCoverRegistry, scene) : [];
-    const portraits = player || covers.length ? collectVisible(waterPortraitRegistry, scene) : [];
+    const portraits = player || tintPossible ? collectVisible(waterPortraitRegistry, scene) : [];
     const portraitOrder = nearbyPortraitOrder(scene, camera, portraits);
     lastRankedPortraitActors = portraitOrder?.count || 0;
-    const result = withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true);
-    if (!covers.length || (!portraits.length && !previouslyPresentedPet?.avatarRef)) return result;
-    // Only actually wet portraits justify the independent water stencil pass. No actor ground
-    // exemptions, gear overlays, floor collections, or outline replays are admitted in this mode.
+    const renderBase = () => withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true);
+    if (covers.length) {
+      replayCameraPosition = camera.matrixWorld?.elements ? { x: camera.matrixWorld.elements[12], y: camera.matrixWorld.elements[13], z: camera.matrixWorld.elements[14] } : null;
+      const others = [...new Set([...held, ...collectVisible(waterOccludedRegistry, scene)])]; // Dry path never reads the lower-body registry.
+      const wetHeld = [], wetFeet = []; // Physical water candidates, independent of disabled X-ray settings.
+      selectWaterOnlyFeet(scene, covers, others, wetFeet, wetHeld);
+      if (wetHeld.length || wetFeet.length) {
+        actorXrayWaterOnlyFrames++;
+        const ground = collectVisible(groundRegistry, scene); // Missing ordinary floor depth is needed only for actual wet-part replay.
+        const topFaceGround = collectVisible(topFaceGroundRegistry, scene);
+        return renderActorWorld.call(this, scene, camera, wetHeld, wetFeet, ground, topFaceGround, covers,
+          others, tintPossible, portraits, portraitOrder, renderBase, Number(camera.layers.mask) >>> 0);
+      }
+    }
+    const result = renderBase();
+    if (!tintPossible) return result;
+    // Portrait-only water retains the inexpensive path when no parts need a color replay.
     const bodyTint = submergedPortraits(camera, covers, portraits, scene);
     lastWaterPortraits = bodyTint.portraits.length;
     if (!lastWaterPortraits) return result;
@@ -3999,14 +4021,14 @@
     const held = collectVisible(heldRegistry, scene, replayOthers);
     const tintCovers = collectVisible(tintCoverRegistry, scene); // Water/slush foreground alpha applies to gear, hands and feet; not opaque snow.
     const feet = collectVisible(waterOccludedRegistry, scene, replayOthers); // Dry feet and pants stay in the ordinary base pass.
-    if (lastBaseStencilBits >= 1 && tintCovers.length)
-      selectWaterOnlyFeet(scene, tintCovers, replayOthers, feet); // Water-only color replay keeps physical floor depth intact.
     const canTintPortraits = !!(tintCovers.length && lastBaseStencilBits >= 1
       && (waterPortraitRegistry.all.size || previouslyPresentedPet?.avatarRef));
     const portraits = canTintPortraits || window.PlayerBodyTransformComposer?.getPlayerMesh?.()
       ? collectVisible(waterPortraitRegistry, scene) : [];
     if (maskedHands.size && replayOthers.length) updateFrontPlaneHands(replayOthers, scene, camera, 'off'); // Restore previously masked shells/wings when their owner leaves the ring.
     updateFrontPlaneHands(held, scene, camera);
+    if (lastBaseStencilBits >= 1 && tintCovers.length)
+      selectWaterOnlyFeet(scene, tintCovers, replayOthers, feet, held); // Physical water applies even to disabled actor categories.
     const portraitOrder = nearbyPortraitOrder(scene, camera, portraits);
     lastRankedPortraitActors = portraitOrder?.count || 0;
     const renderBase = () => withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true);
@@ -4030,6 +4052,18 @@
       }
     }
 
+    return renderActorWorld.call(this, scene, camera, held, feet, ground, topFaceGround, tintCovers,
+      replayOthers, canTintPortraits, portraits, portraitOrder, renderBase, originalCameraMask);
+    } finally {
+      if(shoulderColorPass && shoulderPetPresentation?.pairedDepth && previouslyPresentedPet){
+        releaseShoulderColorState(shoulderPetPresentation,true); // Later PNG depth, mist and shell passes see ordinary depth flags.
+      }
+    }
+  }
+
+  // Shared ordinary-depth transaction for both X-ray setting paths.
+  function renderActorWorld(scene, camera, held, feet, ground, topFaceGround, tintCovers,
+    replayOthers, canTintPortraits, portraits, portraitOrder, renderBase, originalCameraMask) {
     baseWorldRenderCount++;
     for (const mesh of held) enforceHeldMesh(mesh);
     for (const mesh of ground) enforceGroundMesh(mesh);
@@ -4081,11 +4115,6 @@
       return result;
     } finally {
       endGearParticles(gearParticlesHidden);
-    }
-    } finally {
-      if(shoulderColorPass && shoulderPetPresentation?.pairedDepth && previouslyPresentedPet){
-        releaseShoulderColorState(shoulderPetPresentation,true); // Later PNG depth, mist and shell passes see ordinary depth flags.
-      }
     }
   }
 

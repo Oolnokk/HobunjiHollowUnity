@@ -200,7 +200,7 @@
 
     const applyCurrentResponse = () => {
       const angleDeg = finite(state.appliedDeg, state.currentDeg || 0); // Includes additive nods because png-plane-avatar stores the composed pitch angle here.
-      const yawDeg = finite(state.currentYawDeg, 0); // Report active yaw for mobile diagnostics; only pitch changes alter skin weights.
+      const yawDeg = finite(state.appliedYawDeg, finite(state.currentYawDeg, 0)); // Report active yaw for mobile diagnostics; only pitch changes alter skin weights.
       if (Number.isFinite(debug.lastAngleDeg)
         && Number.isFinite(debug.lastYawDeg)
         && Math.abs(debug.lastAngleDeg - angleDeg) <= RESPONSE_EPSILON

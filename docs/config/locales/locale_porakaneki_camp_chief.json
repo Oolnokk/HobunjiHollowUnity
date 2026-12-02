@@ -4,7 +4,7 @@
   "name": "Porakaneki Chief Camp",
   "category": "porakaneki_chief_camp",
   "singleton": true,
-  "description": "The large seasonal Porakaneki camp, opened into a broad ring around a 2×2 council bonfire. Eight low hunting tents face inward and wild-style sitting logs provide off-duty seats for the chief and hunters.",
+  "description": "The seasonal great camp. Seven hunting tents and a taller, longer chief's council tent face the bonfire; the shared runtime gives each an enterable canvas interior.",
   "tags": [
     "porakaneki",
     "camp",
@@ -1389,11 +1389,11 @@
       "id": "obj_tent_s",
       "kind": "tent",
       "key": "tent",
-      "label": "Porakaneki Chief Tent",
+      "label": "Chief's Long Tent",
       "col": 9,
       "row": 17,
-      "w": 2,
-      "h": 2,
+      "w": 3,
+      "h": 4,
       "rot": 180
     },
     {

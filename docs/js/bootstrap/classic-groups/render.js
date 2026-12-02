@@ -8,7 +8,7 @@
     "js/grass-billboard-render-chunks.js?v=20261201coldmuckGround2",
     "js/actor-render-occlusion.js?v=20261127boundedProbes1",
     "js/outline-composite-material.js?v=20261128depthInkAudit2",
-    "js/character-visuals.js?v=20261124h21ad2df", // Character enumeration + visual capability table; game.js registers the provider.
+    "js/character-visuals.js?v=20261202h0bfc167", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261129jarBeltParity1", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261129h3fd8698", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
     "js/world-render-pipeline.js?v=20261130h013dcff", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
@@ -21,7 +21,7 @@
     "js/zone-vegetation-cull.js?v=20261120he8225fb", // Wilderness vegetation corridor cull; game.js calls init() and tick(dt).
     "js/wilderness-tree-instancer.js?v=20261124spatialTrees2", // Render scope: drawn, non-fading procedural trees as InstancedMeshes (world-render-pipeline.js).
     "js/dense-forest-wall-batches.js?v=20261125staticWallBranch2", // Render scope: Cloud Forest dense wall chunk parts merged across chunks (world-render-pipeline.js).
-    "js/shoulder-pet-attachment-runtime.js?v=20261129hd8f2a7f", // Shared pin solver, before game.js starts.
+    "js/shoulder-pet-attachment-runtime.js?v=20261202rigBodyDraw1", // Shared pin solver, before game.js starts.
     "js/stowed-torch-fire.js?v=20261128jugAudit2", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
     "js/adventuring-torch-belt.js?v=20261129jarBeltParity2", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
     "js/render-quality-governor.js?v=20261129protectOutline1", // Lowers/restores eligible X-ray replays from the measured frame interval; never changes outlines; after the pipeline and held-replay owners it drives.
