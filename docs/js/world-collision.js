@@ -10,6 +10,7 @@
   const areas=new Map(); // Area-local authored collider indices, allocated only when a collider is declared.
   const CELL=4; // Static broad-phase bucket width in world units.
   const roles=new Set(['solid','support','trigger','visual']); // Explicit intent; visual and trigger records do not block movement.
+  let segmentSerial=0; // One visit stamp per swept query; no candidate Set in projectile/sight hot paths.
   const stats={queries:0,staticCandidates:0,registrations:0}; // Mobile diagnostics, not a separate update loop.
   const key=(x,z)=>x+','+z;
   function validBox(x,z,half){return Number.isFinite(x)&&Number.isFinite(z)&&Number.isFinite(half)&&half>=0;}
@@ -46,7 +47,7 @@
     unregister(def.area,def.id);
     const index=areaIndex(def.area);
     const record={id:def.id,area:def.area,role:def.role,bounds:physical?{...b}:null,
-      standable:def.role==='support'||def.standable===true,blocksProjectiles:def.blocksProjectiles!==false,keys:[]};
+      standable:def.role==='support'||def.standable===true,blocksProjectiles:def.blocksProjectiles!==false,owner:def.owner||null,segmentVisit:0,keys:[]};
     index.records.set(record.id,record);
     if(physical)visitKeys(record.bounds,k=>{
       let bucket=index.buckets.get(k);if(!bucket){bucket=new Set();index.buckets.set(k,bucket);}
@@ -72,6 +73,38 @@
       }
     }
     return null;
+  }
+  // Exact segment/AABB intersection over the same static buckets as walking.
+  // Owners are optional; passing a group preserves existing interaction sight
+  // exclusions for a ray aimed at the collider's own interactable object.
+  function segmentHit(area,start,end,radius=0){
+    const index=areas.get(area);if(!index||!index.buckets.size)return null;
+    if(!start||!end||![start.x,start.y,start.z,end.x,end.y,end.z,radius].every(Number.isFinite)||radius<0)return null;
+    const stamp=++segmentSerial, dx=end.x-start.x,dy=end.y-start.y,dz=end.z-start.z; // Fixed ray displacement for all candidate boxes.
+    const minBX=Math.floor((Math.min(start.x,end.x)-radius)/CELL),maxBX=Math.floor((Math.max(start.x,end.x)+radius)/CELL);
+    const minBZ=Math.floor((Math.min(start.z,end.z)-radius)/CELL),maxBZ=Math.floor((Math.max(start.z,end.z)+radius)/CELL);
+    let nearest=null,best=Infinity;
+    for(let bz=minBZ;bz<=maxBZ;bz++)for(let bx=minBX;bx<=maxBX;bx++){
+      const bucket=index.buckets.get(key(bx,bz));if(!bucket)continue;
+      for(const record of bucket){
+        if(record.segmentVisit===stamp)continue;record.segmentVisit=stamp;
+        if(record.role!=='solid'||!record.blocksProjectiles)continue;
+        const b=record.bounds;
+        let enter=0,exit=Math.min(1,best);
+        for(let axis=0;axis<3;axis++){
+          const from=axis===0?start.x:axis===1?start.y:start.z;
+          const delta=axis===0?dx:axis===1?dy:dz;
+          const lo=(axis===0?b.minX:axis===1?b.minY:b.minZ)-radius,hi=(axis===0?b.maxX:axis===1?b.maxY:b.maxZ)+radius;
+          if(Math.abs(delta)<1e-10){if(from<lo||from>hi){enter=2;break;}continue;}
+          let a=(lo-from)/delta,c=(hi-from)/delta;
+          if(a>c){const swap=a;a=c;c=swap;}
+          enter=Math.max(enter,a);exit=Math.min(exit,c);
+          if(enter>exit)break;
+        }
+        if(enter<=exit&&enter<best){best=enter;nearest=record;}
+      }
+    }
+    return nearest?{t:best,id:nearest.id,object:nearest.owner,bounds:nearest.bounds}:null;
   }
   function declaredSupportAt(area,x,z,maxY=Infinity,minY=-Infinity){
     const bucket=areas.get(area)?.buckets.get(key(Math.floor(x/CELL),Math.floor(z/CELL)));
@@ -155,5 +188,5 @@
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
       latestChange:'WorldCollision: shared body, flight, projectile support and dungeon geometry queries.'};
   }
-  return Object.freeze({registerCollider,clearArea,blocksBox,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({registerCollider,clearArea,blocksBox,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });
