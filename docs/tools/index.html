@@ -38,7 +38,7 @@ input{font:inherit;background:rgba(255,255,255,.06);border:1px solid rgba(255,25
 .tab-dot{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.18);flex-shrink:0;transition:background .12s}.tab.active .tab-dot{background:var(--ok)}
 #frames{flex:1;position:relative;min-height:0}.frame-wrap{position:absolute;inset:0;display:none}.frame-wrap.active{display:block}
 iframe{width:100%;height:100%;border:none;display:block;background:var(--bg)}
-@media (max-width:680px){#body:has(#fw-flying-animal-author.active)>#npc-sidebar,#body:has(#fw-vocabulary-editor.active)>#npc-sidebar{display:none}}
+@media (max-width:680px){#body:has(#fw-flying-animal-author.active)>#npc-sidebar,#body:has(#fw-vocabulary-editor.active)>#npc-sidebar,#body:has(#fw-compendium-lore-editor.active)>#npc-sidebar{display:none}}
 </style>
 </head>
 <body>
@@ -58,6 +58,7 @@ iframe{width:100%;height:100%;border:none;display:block;background:var(--bg)}
         <button class="tab" data-target="character-studio" title="NPC appearance, clothing patterns, default expressions and database"><span class="tab-dot"></span>🧍 Character Studio · NPC Appearance</button>
         <button class="tab" data-target="color-editor"><span class="tab-dot"></span>🎨 Body &amp; Dye Colors</button>
         <button class="tab" data-target="dialogue-editor"><span class="tab-dot"></span>💬 Dialogue Editor</button>
+        <button class="tab" data-target="compendium-lore-editor"><span class="tab-dot"></span>📖 Compendium Lore Editor</button>
         <button class="tab" data-target="ambient-dialogue-editor"><span class="tab-dot"></span>🗨 Ambient Dialogue</button>
         <button class="tab" data-target="vocabulary-editor" title="Generate and edit individual vocabulary, dialects and phrase substitutions"><span class="tab-dot"></span>📚 Vocabulary Workshop</button>
         <button class="tab" data-target="cutscene-director"><span class="tab-dot"></span>🎬 Cutscene Director</button>
@@ -102,6 +103,7 @@ iframe{width:100%;height:100%;border:none;display:block;background:var(--bg)}
         <div class="frame-wrap" id="fw-character-studio"><iframe src="character-studio/index.html?v=20261106hoodrear4" title="Character Studio" id="if-character-studio" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-color-editor"><iframe src="color-editor/index.html?v=20261106hoodrear4" title="Body &amp; Dye Color Editor" id="if-color-editor" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-dialogue-editor"><iframe src="dialogue-editor/index.html" title="Dialogue Editor" id="if-dialogue-editor" loading="lazy"></iframe></div>
+        <div class="frame-wrap" id="fw-compendium-lore-editor"><iframe src="compendium-lore-editor/index.html?v=20261202loreAudit1" title="Compendium Lore Editor" id="if-compendium-lore-editor" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-ambient-dialogue-editor"><iframe src="ambient-dialogue-editor/index.html" title="Ambient Dialogue Editor" id="if-ambient-dialogue-editor" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-vocabulary-editor"><iframe src="vocabulary-editor/index.html?v=20261122voiceAudit2" title="Vocabulary Workshop" id="if-vocabulary-editor" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-cutscene-director"><iframe src="cutscene-director/index.html?v=20261106hoodrear4" title="Cutscene Director" id="if-cutscene-director" loading="lazy"></iframe></div>

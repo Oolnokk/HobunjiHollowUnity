@@ -117,10 +117,12 @@ async function checkWorldOpeningProgress() {
     const queued = []; // Captures automatic startup jobs without starting them during eligibility assertions.
     const calls = []; // Captures both real scene payloads and the dialogue-completion callback supplied to the runtime.
     const events = {}; // Holds the fresh page's player-ready listener.
+    const lore = []; // Records explicit awards from the live opening completion path.
     let finishMeeting = null; // Keeps the scene running while checking that completion persists at the final Continue.
     const browser = {
       window: {
         __hobunjiGameStarted: true,
+        CompendiumDiscovery: { discoverLore: title => lore.push(title) },
         LocalDBOverrides: { loadDatabase: async () => npcDb },
         AuthoredCutsceneRuntime: { run(scene, options) {
           calls.push({ scene, options });
@@ -134,7 +136,7 @@ async function checkWorldOpeningProgress() {
       performance, setTimeout, clearTimeout, requestAnimationFrame: callback => callback(), console,
     }; // Provides an isolated browser session for each owner/farmhand/completion case.
     vm.runInNewContext(storySource, browser);
-    return { saved, queued, calls, events, api: browser.window.OpeningStoryCutscene, finish: () => finishMeeting() };
+    return { saved, queued, calls, events, lore, window:browser.window, api: browser.window.OpeningStoryCutscene, finish: () => finishMeeting() };
   }
 
   const owner = { ...profile, isWorldOwner: true }; // Uses the same role flag onboarding sets for new and existing worlds.
@@ -142,6 +144,7 @@ async function checkWorldOpeningProgress() {
   const key = first.api.stateKey(owner); // Names the one completion flag shared by every character in this world.
   assert.strictEqual(key, first.api.stateKey({ ...owner, characterId: 'another_character' }));
   assert.notStrictEqual(key, first.api.stateKey({ ...owner, worldId: 'another_world' }));
+  first.window.__hobunjiPlayerProfile = owner;
   first.events.hobunjiPlayerReady({ detail: owner });
   assert.strictEqual(first.queued.length, 1, 'unfinished existing world auto-starts for its owner');
   assert.strictEqual(first.saved.get(key), 'pending');
@@ -154,8 +157,10 @@ async function checkWorldOpeningProgress() {
   assert.strictEqual(first.saved.get(key), 'pending', 'merely reaching the final dialogue leaves it pending');
   first.calls[1].options.onDialogueContinue(finalStage);
   assert.strictEqual(first.saved.get(key), 'complete', 'final Continue persists completion before the closing fade ends');
+  assert.deepEqual(first.lore, [], 'the closing office scene must finish before the award');
   first.finish();
   assert.strictEqual(await playback, true);
+  assert.deepEqual(first.lore, ['Harugasirri Highlands']);
 
   const completed = boot(Object.fromEntries(first.saved)); // Completion survives switching to another character in the same world.
   completed.events.hobunjiPlayerReady({ detail: { ...owner, characterId: 'another_character' } });
@@ -172,11 +177,13 @@ async function checkWorldOpeningProgress() {
   assert.strictEqual(legacy.saved.get(key), 'complete');
 
   const interrupted = boot(); // A runtime that ends without final Continue must remain eligible on the next session.
+  interrupted.window.__hobunjiPlayerProfile = owner;
   interrupted.events.hobunjiPlayerReady({ detail: owner });
   const interruptedPlayback = interrupted.queued[0](); // Resolves the scene without acknowledging its final dialogue.
   await new Promise(resolve => setImmediate(resolve));
   interrupted.finish();
   assert.strictEqual(await interruptedPlayback, false);
+  assert.deepEqual(interrupted.lore, []);
   assert.strictEqual(interrupted.saved.get(key), 'pending');
 
   const stageStart = gameSource.indexOf('        function runStage(stageId) {'); // Executes the real dialogue stage wiring that reports Continue to the story.
