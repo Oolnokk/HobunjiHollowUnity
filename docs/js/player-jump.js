@@ -142,6 +142,7 @@
     }
     // Clearing one low piece of cover does not exempt any other blocker.
     const footprintCenterY = feetY + CONFIG.radius + 0.055; // Raised-platform walking uses a body volume ABOVE the floor, never a sphere straddling its own slab.
+    if (window.WorldCollision?.declaredBodyBlocks?.(area,x,z,CONFIG.radius,feetY,1.25)) return 'declared body obstruction';
     if (window.WorldCollision ? window.WorldCollision.blocksBox(area, x, z, CONFIG.radius, footprintCenterY) : window.AreaFootprintBlockers?.blocksBox?.(area, x, z, CONFIG.radius, footprintCenterY))
       return 'solid footprint';
     if (window.WorldCollision ? window.WorldCollision.dynamicBlockerAt(area, x, z, CONFIG.radius, feetY, 1.25) : window.DynamicSurfaces?.blockerAt?.(x, z, {
