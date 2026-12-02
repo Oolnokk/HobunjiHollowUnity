@@ -675,7 +675,63 @@
     };
   }
 
+  // Static story damage is an independent, one-shot use of the actual V50
+  // fracture solver. Only call after releasing any previous generated locale.
+  // The game owns the returned geometry; the preview retains no game meshes.
+  function damageStaticSlab({size,seed,recipe={}}={}) {
+    if(!window.__debrisEmbeddedRuntime)throw new Error('Static damage is reserved for the hidden game runtime');
+    if (!Array.isArray(size)||size.length!==3||!size.every(n=>Number.isFinite(n)&&n>0))
+      throw new Error('Static debris slab requires three positive dimensions');
+    const controls={seed:String(seed||'static-debris'),axis:'x',cut:42,tiltX:8,tiltZ:-6,
+      jagged:38,crumble:85,detail:1,upperMode:'fall',fallAngle:26,fallOffset:18,
+      rubble:18,spread:38,rubbleSize:110,rubbleRotate:100,rubbleSubmerge:55,
+      groundRubble:true,...recipe}; // Existing V50 damage controls, not a second fracture algorithm.
+    const saved=[]; // Avoid leaking the story recipe into subsequent generator calls.
+    const source=new THREE.Group();
+    const slab=new THREE.Mesh(new THREE.BoxGeometry(...size),new THREE.MeshBasicMaterial({color:0xffffff}));
+    slab.position.y=size[1]/2;source.add(slab);
+    try {
+      for(const [id,value] of Object.entries(controls)){
+        const el=document.getElementById(id);
+        if(!el)throw new Error('Missing V50 damage control '+id);
+        saved.push([el,el.value,el.checked]);
+        if(el.type==='checkbox')el.checked=!!value;else el.value=String(value);
+      }
+      ingestScene(source,'static-door-slab');
+      const positions=[],normals=[],uvs=[]; // Flatten the actual fractured caps, settled slabs and loose rubble into one draw.
+      damageRoot.updateMatrixWorld(true);
+      damageRoot.traverse(mesh=>{
+        if(!mesh.isMesh||!mesh.geometry?.attributes?.position||mesh.visible===false)return;
+        const g=mesh.geometry.index?mesh.geometry.toNonIndexed():mesh.geometry.clone();
+        try{
+          g.applyMatrix4(mesh.matrixWorld);
+          if(!g.attributes.normal)g.computeVertexNormals();
+          const p=g.attributes.position,n=g.attributes.normal,uv=g.attributes.uv;
+          for(let i=0;i<p.count;i++){
+            positions.push(p.getX(i),p.getY(i),p.getZ(i));
+            normals.push(n.getX(i),n.getY(i),n.getZ(i));
+            uvs.push(uv?uv.getX(i):0,uv?uv.getY(i):0);
+          }
+        }finally{g.dispose();}
+      });
+      if(!positions.length||!positions.every(Number.isFinite))throw new Error('V50 produced empty or invalid static debris');
+      const geometry=new THREE.BufferGeometry();
+      geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+      geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+      geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+      geometry.computeBoundingBox();geometry.computeBoundingSphere();
+      return geometry;
+    }finally{
+      disposeObject(source);
+      clearGroup(sourceRoot);clearGroup(damageRoot);
+      for(const record of sourceRecords)for(const material of record.materials)material.dispose?.();
+      sourceRecords=[];sourceTriangleCount=0;sourceBounds.makeEmpty();
+      for(const [el,value,checked] of saved){el.value=value;if(el.type==='checkbox')el.checked=checked;}
+    }
+  }
+
   window.DebrisifierV50 = Object.freeze({
+    damageStaticSlab,
     sourceSha256: '038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40',
     generateInteriorLocale,
     generateOutdoorLocale,

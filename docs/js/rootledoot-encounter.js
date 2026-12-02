@@ -50,7 +50,7 @@
   function tileAt(c,r) { return deps?.getGrid?.()?.[r]?.[c]; }
   function tileEligible(c,r,terrainOnly=false) {
     const tile=tileAt(c,r);
-    if(!tile||tile.mapBoundary||tile.incline||tile.water>0||!deps.walkable(c,r))return false;
+    if(!window.WildernessPlacementRules.groundEnemyAllowed(tile)||!deps.walkable(c,r))return false;
     return !terrainOnly||deps.isBareGround(tile);
   }
   function flatFootprint(c,r) {

@@ -31,6 +31,9 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  const placementRules = typeof module === 'object' && module.exports
+    ? require('./wilderness-placement-rules.js') : globalThis.WildernessPlacementRules; // Shared generation policy; resolve once for all footprint scans.
+
   const colors = {
     groundLow: '#14391e',
     groundHigh: '#9be673',
@@ -500,33 +503,8 @@
     return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
   }
 
-  function areaFree(x, y, w = 1, h = 1, options = {}) {
-    const allowWater = !!options.allowWater;
-    const allowPath = !!options.allowPath;
-    const allowOccupied = !!options.allowOccupied;
-    const allowRamp = !!options.allowRamp;
-    const allowInvisiblePath = !!options.allowInvisiblePath;
-    const allowCliffSkirt = !!options.allowCliffSkirt;
-    const allowPlateauRing = !!options.allowPlateauRing;
-    const allowDesignReserve = !!options.allowDesignReserve;
-    const allowBorderEscarpment = !!options.allowBorderEscarpment;
-    for (let yy = y; yy < y + h; yy++) {
-      for (let xx = x; xx < x + w; xx++) {
-        const tile = tileAt(xx, yy);
-        if (!tile) return false;
-        if (!allowWater && tile.water) return false;
-        if (!allowPath && tile.path) return false;
-        if (!allowRamp && tile.ramp) return false;
-        if (!allowInvisiblePath && tile.invisiblePath) return false;
-        if (!allowCliffSkirt && tile.cliffSkirt && !tile.ramp && !tile.waterfall) return false;
-        if (!allowBorderEscarpment && tile.borderEscarpment && !tile.ramp && !tile.navRamp) return false;
-        if (!allowBorderEscarpment && tile.distantBoundaryLandscape) return false;
-        if (!allowPlateauRing && tile.plateauRing && !tile.ramp) return false;
-        if (!allowDesignReserve && tile.designReserve) return false;
-        if (!allowOccupied && tile.occupiedBy) return false;
-      }
-    }
-    return true;
+  function areaFree(x, y, w = 1, h = 1, options) {
+    return placementRules.sourceAreaFree(tileAt,x,y,w,h,options);
   }
 
   function markOccupied(object) {
@@ -3476,17 +3454,7 @@
   // object (with a pathAnchor) so generatePaths() naturally routes a path to
   // it like any other landmark. Runs before placeStructures() so locales get
   // first pick of open ground.
-  function localeFootprintBBox(locale) {
-    let minC = Infinity, minR = Infinity, maxC = -Infinity, maxR = -Infinity;
-    for (const key of Object.keys(locale.tiles || {})) {
-      const [c, r] = key.split(',').map(Number);
-      if (!Number.isFinite(c) || !Number.isFinite(r)) continue;
-      if (c < minC) minC = c; if (c > maxC) maxC = c;
-      if (r < minR) minR = r; if (r > maxR) maxR = r;
-    }
-    if (!Number.isFinite(minC)) return null;
-    return { minC, minR, w: maxC - minC + 1, h: maxR - minR + 1 };
-  }
+  const localeFootprintBBox=placementRules.footprintBBox; // Fixed and temporary locales share footprint math.
 
   // Exhaustive variant of randomFreeArea, scoped to [x0,x1)x[y0,y1): a small
   // rect (e.g. one of nine sectors) can hold only a handful of valid spots,
@@ -5581,9 +5549,7 @@
 
     function copseEligible(x, y, clusterKeys) {
       const tile = tileAt(x, y);
-      if (!tile) return false;
-      if (tile.water || tile.river || tile.path || tile.ramp || tile.cliffSkirt || tile.waterfall) return false;
-      if (tile.occupiedBy) return false;
+      if (!placementRules.copseTerrainAllowed(tile)) return false;
       if (hasNearbyTreeObject(x, y, clusterKeys)) return false;
       if (nearDenEntrance(x, y)) return false;
       return true;

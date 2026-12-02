@@ -519,19 +519,14 @@
     const entry = layout.toTownExit
       ? { x: layout.toTownExit.col, y: layout.toTownExit.row }
       : (Number.isFinite(zoneDef?.entryCol) ? { x: zoneDef.entryCol, y: zoneDef.entryRow } : null);
-    return { cols, rows, tiles, objects, entry, sourceLayout: layout }; // Both tribes and generated scenery share one source-layout footprint registry.
+    return { zoneId, cols, rows, tiles, objects, entry, sourceLayout: layout }; // Both tribes and generated scenery share one source-layout footprint registry.
   }
 
   const MIN_HUNTER_SEPARATION_TILES = 0.75;
-  function _tooCloseToAvoidPoint(col, row, avoidPoints) {
-    if (!avoidPoints || !avoidPoints.length) return false;
-    for (const p of avoidPoints) if (Math.hypot(col - p.col, row - p.row) < MIN_HUNTER_SEPARATION_TILES) return true;
-    return false;
-  }
   function pointIsOpen(zoneState, col, row, avoidPoints) {
     const c = Math.floor(col), r = Math.floor(row);
     const tile = zoneState?.view?.tiles?.[r]?.[c];
-    return !!tile && !tile.water && !tile.waterfall && !tile.occupiedBy && !_tooCloseToAvoidPoint(col, row, avoidPoints);
+    return window.WildernessPlacementRules.tribePointAllowed(tile,col,row,avoidPoints,MIN_HUNTER_SEPARATION_TILES);
   }
   function nearestOpenPoint(zoneState, col, row, avoidPoints) {
     const cols = zoneState?.view?.cols || 1, rows = zoneState?.view?.rows || 1;
@@ -609,7 +604,11 @@
   }
   function teardownZone(zoneState) {
     if (!zoneState) return;
-    for (const camp of zoneState.smallCamps) teardownCamp(camp);
+    for (const camp of zoneState.smallCamps) {
+      window.WildernessObjectFootprints?.releaseTemporaryLocale?.(zoneState.view,camp.instance);
+      teardownCamp(camp);
+    }
+    window.WildernessObjectFootprints?.releaseTemporaryLocale?.(zoneState.view,zoneState.chiefReservation);
     teardownCamp(zoneState.chiefCamp);
     for(const camp of zoneState.nightCamps||[]) releaseNightCamp(camp);
     if(zoneState.nightCamps) zoneState.nightCamps.length=0;

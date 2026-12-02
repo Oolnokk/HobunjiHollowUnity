@@ -80,19 +80,35 @@
   }
 
   const temporaryLocaleSites = new WeakMap(); // Source layout -> active temporary instance rectangles, removed on release or collected with that layout.
+  const exactTemporaryCells = new WeakMap(); // Rebuilt only after a stamp/release; exact tile checks never scan camp rectangles.
   function reserveTemporaryLocale(zone, instance) {
     const layout = sourceLayout(zone); // Both source scenery and per-faction campsite views resolve to one reservation authority.
     if (!layout || typeof layout !== 'object' || !instance?.id || !instance.site) return;
     let sites = temporaryLocaleSites.get(layout); // Reuse the existing per-map registry across multiple camp types.
     if (!sites) { sites = new Map(); temporaryLocaleSites.set(layout, sites); }
     sites.set(instance.id, instance.site);
+    exactTemporaryCells.delete(layout);
   }
   function releaseTemporaryLocale(zone, instance) {
-    temporaryLocaleSites.get(sourceLayout(zone))?.delete(instance?.id); // Migrated, destroyed and rerolled camps stop excluding new scenery.
+    const layout = sourceLayout(zone); // Release from the same source layout used at stamping time.
+    if (temporaryLocaleSites.get(layout)?.delete(instance?.id)) exactTemporaryCells.delete(layout);
   }
   function isTemporaryLocaleReserved(zone, col, row, margin = 1) {
-    const sites = temporaryLocaleSites.get(sourceLayout(zone)); // O(number of camps), not an entire world tile scan.
-    if (!sites) return false;
+    const layout = sourceLayout(zone);
+    const sites = temporaryLocaleSites.get(layout);
+    if (!sites?.size) return false;
+    if (margin === 0 && Number.isInteger(col) && Number.isInteger(row)) {
+      let cells = exactTemporaryCells.get(layout); // Lazily materialize exact cells after the last footprint mutation.
+      if (!cells) {
+        cells = new Set();
+        for (const site of sites.values()) {
+          for (let r = Math.ceil(site.y); r < site.y + site.h; r++)
+            for (let c = Math.ceil(site.x); c < site.x + site.w; c++) cells.add(c + ',' + r);
+        }
+        exactTemporaryCells.set(layout, cells);
+      }
+      return cells.has(col + ',' + row);
+    }
     for (const site of sites.values()) if (col >= site.x - margin && col < site.x + site.w + margin
       && row >= site.y - margin && row < site.y + site.h + margin) return true;
     return false;
@@ -120,6 +136,17 @@
     return !!sceneryReservationCells.get(sourceLayout(zone))?.has(col + ',' + row); // Lightweight camp views use the source layout's precomputed permanent rock reservations.
   }
 
+  // Enumerate existing reservations once per search, rather than asking every
+  // tile to scan every camp or constructing a competing reservation registry.
+  function visitPlacementReservations(zone, mark) {
+    const layout = sourceLayout(zone);
+    for (const site of temporaryLocaleSites.get(layout)?.values() || []) mark(site.x,site.y,site.w,site.h);
+    for (const key of sceneryReservationCells.get(layout) || []) {
+      const [col,row] = key.split(',').map(Number);
+      mark(col,row,1,1);
+    }
+  }
+
   function clearExportedObjects(workspace, objectIds) {
     const ids = new Set([...(objectIds || [])].filter(id => id !== undefined && id !== null && id !== '')); // All selected generated objects are cleared by identity.
     if (!ids.size) return { objects: 0, tiles: 0 };
@@ -144,5 +171,5 @@
     return { objects: ids.size, tiles };
   }
 
-  return { isBoulder, boulderCells, localePlacementBoxes, localeBlocksSite, reserveScenery, isSceneryReserved, reserveTemporaryLocale, releaseTemporaryLocale, isTemporaryLocaleReserved, clearExportedObjects };
+  return { isBoulder, boulderCells, localePlacementBoxes, localeBlocksSite, reserveScenery, isSceneryReserved, reserveTemporaryLocale, releaseTemporaryLocale, isTemporaryLocaleReserved, visitPlacementReservations, clearExportedObjects };
 });

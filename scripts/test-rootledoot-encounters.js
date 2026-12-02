@@ -64,6 +64,7 @@ async function main() {
   load('gear-member-transaction.js',w,doc);
   w.CharacterMetaSave={update(fn){if(!allowSave)return false;fn({},{});return true;}};
   w.GearMemberTransaction.init({inventory:bag,getGearInventory:()=>gear,captureMemberWorldData:()=>({}),showToast(){}});
+  w.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
   load('wilderness-encounter-runtime.js',w,canvasDoc,Img);
   load('rootledoot-encounter.js',w,canvasDoc,Img);
   const root=w.Rootledoots;

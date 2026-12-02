@@ -94,8 +94,9 @@ const files = [
   'config/weapon-trust-visits.js?v=20261109hpahugift1',
   'js/weapon-trust-bandit-loadouts.js?v=20261127rootledootRigFey13',
   'js/bandit-captain-armaments.js?v=20261127rootAnatomyRevert16',
-  'js/wilderness-encounter-runtime.js?v=20261127rootCorsCrystalParity11',
-  'js/rootledoot-encounter.js?v=20261127rootAnatomyRevert16',
+  'js/wilderness-placement-rules.js?v=20261201placementAudit5',
+  'js/wilderness-encounter-runtime.js?v=20261201placement3',
+  'js/rootledoot-encounter.js?v=20261201placement3',
   'js/combat/ranged-weapon-archetypes.js?v=20261125deepAudit1',
   'tools/enemy-loadout-editor/source-data.js?v=20261129captainHideoutConfig1',
 ];

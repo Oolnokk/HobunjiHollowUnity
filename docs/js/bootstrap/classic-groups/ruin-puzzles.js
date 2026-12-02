@@ -9,7 +9,7 @@
     "js/ruin-layer-challenges.js?v=20261201h6daa818",
     "js/ruin-hidden-secrets.js?v=20261201skeeriStoneResetAudit2",
     "js/ruin-room-system.js?v=20261128kanthicOrientation1",
-    "js/ruin-layer-playable.js?v=20261201h735355b",
+    "js/ruin-layer-playable.js?v=20261202h2b6daec",
     "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
     "js/ruin-v50-native-floors.js?v=20261129torchSourceAudit2",
     "js/ruin-shaft-connector.js?v=20261130wingPitClearance2",

@@ -15410,6 +15410,7 @@
         return pending;
       }
 
+      let _generationLabelHolds = 0; // In-flight builds currently showing the shared "Generating…" overlay.
       async function buildBuildingScene(mapId, ticket) {
         const ensureCurrentBuildingLoad = () => {
           if (ticket.cancelled || _buildingSceneLoadTickets.get(mapId) !== ticket) {
@@ -15423,38 +15424,54 @@
           ? await window.CavernGenerator?.loadLocaleCavernDefinition?.(mapId)
           : null; // Story caves resolve from cave_interior locales before the generic map_i_den_ fallback.
         ensureCurrentBuildingLoad(); // A live layout rebuild might have discarded this room during the locale fetch.
+        // Show the label during player entry and before any main-thread cave carve, including late worker failures.
+        const playerEntry = _currentBuildingMapId === mapId;
+        const paintGenerationLabel = () => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+        const setGenerationLabel = (shown) => {
+          const label = document.getElementById('denLoadingLabel');
+          _generationLabelHolds = Math.max(0, _generationLabelHolds + (shown ? 1 : -1)); // Overlapping builds share one overlay.
+          if (label) label.style.display = _generationLabelHolds > 0 ? 'flex' : 'none';
+        };
         if (window.TownMine?.floorFromMapId?.(mapId)) {
-          const mineLoadingLabel = document.getElementById('denLoadingLabel'); // Used to give mobile players feedback during the reused synchronous Den carve.
-          if (mineLoadingLabel) mineLoadingLabel.style.display = 'flex';
-          await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
-          mapData = await window.TownMine.synthesizeFloorMapData(mapId);
-          window.TownMine.recordFloorReached(mapData?.mineFloor);
-          loadSource = 'town-mine';
-          if (mineLoadingLabel) mineLoadingLabel.style.display = 'none';
-        } else if (localeCavernDefinition) {
-          const caveLoadingLabel = document.getElementById('denLoadingLabel');
-          if (caveLoadingLabel) caveLoadingLabel.style.display = 'flex';
-          await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
-          mapData = window.CavernGenerator.synthesizeLocaleCavernMapData(localeCavernDefinition);
-          loadSource = 'locale-cavern';
-          if (caveLoadingLabel) caveLoadingLabel.style.display = 'none';
-        } else if (mapId.startsWith('map_i_den_')) {
-          // Carve ordinary den floors on a pure-data Web Worker. The SDF maze
-          // used to monopolize the game/render thread for ~25-40 seconds.
-          // The existing scene transition stays active while the background
-          // job finishes; only the lightweight gameplay/den state joins here.
-          const denLoadingLabel = document.getElementById('denLoadingLabel');
-          if (denLoadingLabel) denLoadingLabel.style.display = 'flex';
+          setGenerationLabel(true); // Synchronous carve: shown for every caller, since every caller freezes the game.
           try {
-            await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res))); // Let the label paint before generation.
+            await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+            mapData = await window.TownMine.synthesizeFloorMapData(mapId);
+            window.TownMine.recordFloorReached(mapData?.mineFloor);
+            loadSource = 'town-mine';
+          } finally { setGenerationLabel(false); }
+        } else if (localeCavernDefinition) {
+          setGenerationLabel(true); // Synchronous carve: shown for every caller.
+          try {
+            await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+            mapData = window.CavernGenerator.synthesizeLocaleCavernMapData(localeCavernDefinition);
+            loadSource = 'locale-cavern';
+          } finally { setGenerationLabel(false); }
+        } else if (mapId.startsWith('map_i_den_')) {
+          // Successful background Worker builds do not acquire the overlay or wait for a paint.
+          let denLabelHeld = false;
+          const holdDenLabel = () => { denLabelHeld = true; setGenerationLabel(true); };
+          const runBlockingCarve = async (carve) => {
+            if (!denLabelHeld) {
+              holdDenLabel();
+              await paintGenerationLabel();
+            }
+            return carve(); // A newer scene ticket can share this in-flight floor; only the scene publish is ticket-gated.
+          };
+          try {
+            if (playerEntry) {
+              holdDenLabel();
+              await paintGenerationLabel();
+              ensureCurrentBuildingLoad();
+            }
             const floorData = window.CavernGenerator.generateCavernFloorAsync
-              ? await window.CavernGenerator.generateCavernFloorAsync(mapId, { fast: true })
-              : window.CavernGenerator.generateCavernFloor(mapId, { fast: true }); // Old-module compatibility fallback.
+              ? await window.CavernGenerator.generateCavernFloorAsync(mapId, { fast: true }, runBlockingCarve)
+              : await runBlockingCarve(() => window.CavernGenerator.generateCavernFloor(mapId, { fast: true }));
             ensureCurrentBuildingLoad(); // A slow worker completion may belong to a discarded generation.
             mapData = window.CavernGenerator.synthesizeCavernMapData(mapId, { floorData });
             loadSource = 'cavern';
           } finally {
-            if (denLoadingLabel) denLoadingLabel.style.display = 'none'; // Never strand the loading overlay on worker failure.
+            if (denLabelHeld) setGenerationLabel(false); // Release the overlay on success, failure or cancellation.
           }
         } else if (mapId.startsWith('map_i_barn_')) {
           // A barn's interior is generated in-memory from its own exterior
@@ -16661,42 +16678,8 @@
       // a single tile), but scans the whole grid and shuffles instead of
       // stopping at the first hit, since we want many scattered spots.
       function findZoneFlatEmptyTiles(mapId, count, rng, extraOccupied) {
-        const zi = _zoneScenes.get(mapId);
-        const grid = zi?.grid;
-        if (!grid) return [];
-        const cols = zi.cols, rows = zi.rows;
-        const zoneData = _zoneLayouts.get(mapId);
-        const occupied = Array.from({ length: rows }, () => new Array(cols).fill(false));
-        const markOccupied = (col, row, ow, oh) => {
-          for (let r = Math.max(0, row); r < Math.min(rows, row + (oh || 1)); r++)
-            for (let c = Math.max(0, col); c < Math.min(cols, col + (ow || 1)); c++) { if (occupied[r]) occupied[r][c] = true; }
-        };
-        for (const b of (zoneData?.buildings || [])) markOccupied(b.gridX || 0, b.gridZ || 0, b.footprintW ?? b.w ?? 1, b.footprintD ?? b.h ?? 1);
-        for (const d of (zoneData?.dens || [])) markOccupied(d.x, d.y, d.w || 1, d.h || 1);
-        for (const d of (zoneData?.decor || [])) markOccupied(d.col, d.row, 1, 1);
-        for (const f of (zoneData?.furniture || [])) markOccupied(f.col, f.row, 1, 1);
-        for (const f of (zoneData?.wildernessFoliageFurniture || [])) markOccupied(f.col, f.row, f.footprintW || 1, f.footprintD || 1);
-        // Lets a second scatter system (wild berries) avoid the tiles another
-        // one (reagents) already claimed for the same day — see
-        // scatterBerriesForZone.
-        for (const p of (extraOccupied || [])) markOccupied(p.col, p.row, 1, 1);
-
-        const candidates = [];
-        for (let r = 1; r < rows - 1; r++) {
-          for (let c = 1; c < cols - 1; c++) {
-            if (occupied[r][c]) continue;
-            const tile = grid[r][c];
-            if (!tile || tile.water || tile.incline) continue;
-            if (tile.type === TileType.RAMP) continue;
-            if (isSolid(tile.type)) continue;
-            candidates.push({ col: c, row: r });
-          }
-        }
-        for (let i = candidates.length - 1; i > 0; i--) { // seeded Fisher-Yates
-          const j = Math.floor(rng() * (i + 1));
-          [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-        }
-        return candidates.slice(0, count);
+        return window.WildernessPlacementRules.findFlatEmptyTiles(
+          _zoneScenes.get(mapId),_zoneLayouts.get(mapId),count,rng,extraOccupied,TileType,isSolid,window.WildernessObjectFootprints);
       }
 
       function wildernessChunkTileSize() {
@@ -34173,6 +34156,7 @@
         getStoreClothingPieces: () => STORE_CLOTHING_PIECES,
         clothingSpriteForCosmetic: window.EquipmentPanel.clothingSpriteForCosmetic,
         _zoneScenes,
+        _zoneLayouts, // Saved treasure repair checks the same live footprint registry as new scatter.
         _mbRng: window.VegetationCropRendering.mbRng,
         _seedFromString,
         _zoneReagentPersist,
