@@ -619,7 +619,7 @@
       const elevTier = zGrid?.[totem.y]?.[totem.x]?.elevTier || 0;
       const cx = totem.x + 0.5, cz = totem.y + 0.5;
       const hill = window.TerrainPreview?.sampleLocaleElevationTile(zGrid?.[totem.y]?.[totem.x]?.localeElevation, cx, cz) || 0; // Same contour as the terrain and physical support.
-      const groundY = deps.NORMAL_TOP + elevTier * deps.PLATEAU_UNIT + hill;
+      const groundY = deps.surfaceYAtWorld && mapId !== 'farm-mine-respawn' ? deps.surfaceYAtWorld(mapId, cx, cz, zGrid) : deps.NORMAL_TOP + elevTier * deps.PLATEAU_UNIT + hill;
       const worldTotem = window.LifeTotemFurniture.build({ rootTotemPlant: canonicalRecipe, worldRootTotem: true });
       worldTotem.name = 'rootTotemWorldVisual';
       worldTotem.position.set(cx, groundY, cz);

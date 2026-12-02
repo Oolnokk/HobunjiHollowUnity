@@ -7082,7 +7082,7 @@
   // other scale*scale-1 tiles fall back to their base terrain (grass) and
   // stay free for other flora, matching the "empty just means no tree"
   // spacing rule these objects otherwise honor.
-  const FIXED_FINAL_FOOTPRINT_OBJECT_TYPES = new Set(['copse', 'bush', 'fruitBush', 'mushroomPatch', 'beehive', 'stump', 'fallenLog']);
+  const FIXED_FINAL_FOOTPRINT_OBJECT_TYPES = new Set(['copse', 'bush', 'fruitBush', 'mushroomPatch', 'beehive', 'stump', 'fallenLog', 'rootTotem']);
 
   function scaleGeneratedObject(object, scale) {
     const output = clonePlain(object);
@@ -8933,16 +8933,19 @@
   // authoritative footprint/terrain metadata, not a second stamped object.
   // The authored furniture footprint is 1x1 final world tiles (lifeTotem.json).
   function withLifeTotemLocales(workspace, zoneId, template) {
-    const previous = (workspace.localeInstances || []).filter(l => l.category !== 'life_totem');
-    const subtleElevation = template?.placement?.subtleElevation || { height: 0.42, weatherFollowsTerrain: false, excludeSnowSlush: true };
+    const oldInstances = workspace.localeInstances || [];
+    const previous = oldInstances.filter(l => l.category !== 'life_totem');
+    const authored = template?.placement?.subtleElevation;
+    const fallback = { height: 0.42, weatherFollowsTerrain: false, excludeSnowSlush: true }; // Used when no template has loaded yet.
+    const oldTotems = new Map(oldInstances.filter(l => l.category === 'life_totem').map(l => [l.totemId, l]));
     for (const totem of workspace.rootTotems || []) {
       const id = totem.id || `${totem.x}_${totem.y}`; // Stable within a zone and unique across zones.
       previous.push({
-        localeId: `locale_life_totem_${zoneId}_${id}`, templateId: 'locale_life_totem',
-        name: template?.name || 'Life Totem', category: 'life_totem',
+        localeId: `locale_life_totem_${zoneId}_${id}`, templateId: 'locale_life_totem', totemId: id,
+        name: template?.name || oldTotems.get(id)?.name || 'Life Totem', category: 'life_totem',
         x: totem.x, y: totem.y, w: 1, h: 1,
         footprint: { x: totem.x, y: totem.y, w: 1, h: 1 },
-        subtleElevation: clonePlain(subtleElevation),
+        subtleElevation: clonePlain(authored || oldTotems.get(id)?.subtleElevation || fallback),
         alwaysVisible: false, shiftGeneratedSecret: true,
         connectors: [], npcAnchors: [], objects: [],
       });

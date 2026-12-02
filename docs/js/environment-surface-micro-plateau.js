@@ -334,7 +334,8 @@
   function addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed, depthScale, lifted, cameraMasks, tileIndex, localeElevation) {
     const inset = Math.min(0.49, Math.max(0.001, EDGE_WIDTH));
     const follows = localeElevation?.weatherFollowsTerrain && localeElevation.height > 0;
-    const axis = follows ? [0, inset, 0.5, 1 - inset, 1] : [0, inset, 1 - inset, 1]; // Only contour tiles pay for the extra center samples.
+    const axis = [0, inset, 1 - inset, 1];
+    if (follows) axis.splice(2, 0, 0.5); // Only contour tiles pay for extra summit samples.
     const baseAt = (u, v) => {
       const [y00, y10, y01, y11] = baseCorners;
       const north = y00 * (1 - u) + y10 * u;
@@ -505,7 +506,7 @@
       if (geometry.boundingSphere) geometry.boundingSphere.radius += Math.max(state.depth, maxDepth - state.depth);
       state.depthBuffers.push({
         position,
-        offsets: new Uint16Array(raisedPositions), // A 16×16 chunk has at most 41,472 position components.
+        offsets: positions.length > 65536 ? new Uint32Array(raisedPositions) : new Uint16Array(raisedPositions), // Detailed contour tiles can exceed the 16-bit offset limit.
         heights: new Float32Array(raisedHeights),
       });
     }
@@ -694,7 +695,11 @@
     const mode = resolveMode(); // Still resolve immediately before the first surface tick or after an area change.
     if (mode === 'none') return 0;
     const tile = currentGrid()?.[Math.floor(z)]?.[Math.floor(x)]; // Coverage under the overlay's world-space anchor.
-    return tile && tileCovered(tile) ? (activeDepth || depthForMode(mode)) : 0; // Correct even before the initial mesh tick.
+    if (!tileCovered(tile)) return 0;
+    const depth = activeDepth || depthForMode(mode);
+    const locale = tile.localeElevation; // A level cap can be partly or entirely below the hill.
+    if (!locale || locale.weatherFollowsTerrain) return depth;
+    return Math.max(0, depth - (window.TerrainPreview?.sampleLocaleElevationTile(locale, x, z) || 0));
   }
 
   function hasCameraSurface() {
@@ -715,11 +720,14 @@
     const u = x - col, v = z - row; // Local coordinates in the tile's four-by-four vertex grid.
     const inset = Math.min(0.49, Math.max(0.001, EDGE_WIDTH)); // Matches the geometry builder's axis spacing.
     const width = heights.length === 25 ? 5 : 4;
-    const axis = width === 5 ? [0, inset, 0.5, 1-inset, 1] : [0, inset, 1-inset, 1];
-    const cellAt = t => t < inset ? 0 : width === 5 && t < 0.5 ? 1 : t < 1-inset ? width-3 : width-2;
-    const i = cellAt(u), j = cellAt(v);
-    const a = (u-axis[i]) / (axis[i+1]-axis[i]);
-    const b = (v-axis[j]) / (axis[j+1]-axis[j]);
+    const i = u < inset ? 0 : width === 5 && u < 0.5 ? 1 : u < 1-inset ? width-3 : width-2;
+    const j = v < inset ? 0 : width === 5 && v < 0.5 ? 1 : v < 1-inset ? width-3 : width-2;
+    // Ordinary camera samples retain the old allocation-free arithmetic.
+    const cellX = i === 0 ? 0 : i === 1 ? inset : width === 5 && i === 2 ? 0.5 : 1-inset;
+    const cellZ = j === 0 ? 0 : j === 1 ? inset : width === 5 && j === 2 ? 0.5 : 1-inset;
+    const innerSpan = width === 5 ? 0.5-inset : 1-2*inset;
+    const a = (u-cellX) / (i === 0 || i === width-2 ? inset : innerSpan);
+    const b = (v-cellZ) / (j === 0 || j === width-2 ? inset : innerSpan);
     const base = j * width + i;
     const lower = b >= a;
     const side = base + (lower ? width : 1);

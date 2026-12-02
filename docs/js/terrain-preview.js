@@ -294,13 +294,17 @@
       if (!settings.height && !settings.excludeSnowSlush) continue;
       const f = instance.footprint || instance;
       const x = Number(f.x), z = Number(f.y), w = Number(f.w), h = Number(f.h);
-      if (![x,z,w,h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
+      if (![x,z,w,h].every(Number.isInteger) || w <= 0 || h <= 0) continue; // Weather masks own whole world tiles.
       const record = { ...settings, x, z, w, h }; // Shared contour and weather policy for its footprint.
       for (let r = Math.max(0, Math.floor(z)); r < Math.min(rows, Math.ceil(z+h)); r++) {
         for (let c = Math.max(0, Math.floor(x)); c < Math.min(cols, Math.ceil(x+w)); c++) {
           const key = r * cols + c;
           const previous = tiles.get(key);
-          if (!previous || record.excludeSnowSlush || (!previous.excludeSnowSlush && record.height > previous.height)) tiles.set(key, record);
+          if (!previous) tiles.set(key, record);
+          else {
+            const winner = record.height > previous.height ? record : previous;
+            tiles.set(key, { ...winner, excludeSnowSlush: previous.excludeSnowSlush || record.excludeSnowSlush });
+          }
         }
       }
     }
@@ -312,7 +316,10 @@
     const u = (x - record.x) / record.w, v = (z - record.z) / record.h;
     // Zero on the boundary, peak at center: an exact footprint, not a
     // half-tile spill into the adjacent road/respawn anchor.
-    return record.height * Math.max(0, 1 - Math.max(Math.abs(2*u-1), Math.abs(2*v-1)));
+    const edge = Math.max(Math.abs(2*u-1), Math.abs(2*v-1));
+    if (edge >= 1) return 0;
+    // Broad summit supports the basin instead of balancing it on a point.
+    return record.height * Math.min(1, 2 * (1 - edge));
   }
 
   function sampleLocaleElevation(index, cols, rows, x, z) {
@@ -322,8 +329,9 @@
     return sampleLocaleElevationTile(index.get(r*cols+c), x, z);
   }
 
-  function displaceGeometryPositions(pos, visualHeights, cols, rows) {
-    for (let i = 0; i < pos.length; i += 3) pos[i + 1] += sampleVisualHeight(visualHeights, pos[i], pos[i + 2], cols, rows);
+  function displaceGeometryPositions(pos, visualHeights, cols, rows, localeElevationIndex) {
+    for (let i = 0; i < pos.length; i += 3) pos[i + 1] += sampleVisualHeight(visualHeights, pos[i], pos[i + 2], cols, rows)
+      + sampleLocaleElevation(localeElevationIndex, cols, rows, pos[i], pos[i+2]);
     return pos;
   }
 

@@ -179,7 +179,7 @@
       localeEditorTextureLoad.__localeEditorPathRemap = true;
       THREE.TextureLoader.prototype.load = localeEditorTextureLoad;
     }
-    await loadScript('../../js/terrain-preview.js?v=20261111mesaPreview1', () => !!window.TerrainPreview?.buildRockMoundBumpField);
+    await loadScript('../../js/terrain-preview.js?v=20261202localeHillAudit2', () => !!window.TerrainPreview?.buildRockMoundBumpField);
     await loadScript('../../js/procedural-furniture.js?v=20261129bedrollPlacement2', () => !!window.ProceduralFurniture?.buildPartMesh);
     await loadScript('../../js/furniture-tile-span.js?v=20261113span1', () => !!window.FurnitureTileSpan?.apply);
     await loadScript('../../js/authored-furniture-runtime.js?v=20261130wallTorchGrip2', () => !!window.AuthoredFurniture?.buildGroup);
@@ -189,9 +189,9 @@
     await loadScript('../../js/terrain-preview.js', () => !!window.TerrainPreview?.buildMergedZoneGrid);
     await loadScript('../../js/wilderness-placement-rules.js?v=20261201placementAudit5', () => !!window.WildernessPlacementRules?.sourceAreaFree);
     await loadScript('../../js/den-cliff-placement.js?v=20261201placement3', () => !!window.DenCliffPlacement?.findSites); // Den-entrance templates fit dens into cliffs inside the generator.
-    await loadScript('../../js/wilderness-map-generator.js?v=20261201placement3', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
+    await loadScript('../../js/wilderness-map-generator.js?v=20261202localeHillAudit2', () => !!window.WildernessMapGenerator?.generateZoneWorkspace);
     await loadScript('../../js/wilderness-object-footprints.js?v=20261201placementAudit5', () => !!window.WildernessObjectFootprints?.clearExportedObjects); // Matches the live generator's whole-object clearing when evaluating edited locales.
-    await loadScript('../../js/locale-terrain-placement.js?v=20261201placement3', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
+    await loadScript('../../js/locale-terrain-placement.js?v=20261202localeHillAudit2', () => !!window.LocaleTerrainPlacement?.evaluateCandidateForTest);
     await loadScript('../../js/locale-cave-runtime.js', () => !!window.LocaleCaveRuntime?.registerWorkspace);
     await loadScript('../../js/zone-den-totem-features.js', () => !!window.ZoneDenTotemFeatures?.buildAnimalDenMeshes);
     await loadMaterialConfig();
@@ -675,6 +675,7 @@
     const merged = TerrainPreview.buildMergedZoneGrid(workspace, rootId);
     if (!merged.rootMap) throw new Error(`Generated root map not found: ${rootId}`);
     currentMerged = merged;
+    merged.localeElevationIndex = TerrainPreview.compileLocaleElevation(workspace.localeInstances, merged.cols, merged.rows);
     const zGrid = TerrainPreview.buildZGrid(merged.cols, merged.rows, merged.tiles);
     TerrainPreview.applyRampCurtainFlags(zGrid, merged.cols, merged.rows);
     const group = new THREE.Group();
@@ -693,12 +694,17 @@
         let bucket = buckets.get(tile.type);
         if (!bucket) buckets.set(tile.type, bucket = { pos: [], idx: [] });
         const base = bucket.pos.length / 3;
-        bucket.pos.push(c, y, r, c + 1, y, r, c + 1, y, r + 1, c, y, r + 1);
-        bucket.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        const subdivisions = merged.localeElevationIndex.get(r*merged.cols+c)?.height ? 4 : 1;
+        for (let j=0;j<=subdivisions;j++) for (let i=0;i<=subdivisions;i++) bucket.pos.push(c+i/subdivisions,y,r+j/subdivisions);
+        const stride = subdivisions+1;
+        for (let j=0;j<subdivisions;j++) for (let i=0;i<subdivisions;i++) {
+          const a=base+j*stride+i;
+          bucket.idx.push(a,a+stride,a+stride+1,a,a+stride+1,a+1);
+        }
       }
     }
     for (const [type, bucket] of buckets) {
-      TerrainPreview.displaceGeometryPositions(bucket.pos, merged.visualHeights, merged.cols, merged.rows);
+      TerrainPreview.displaceGeometryPositions(bucket.pos, merged.visualHeights, merged.cols, merged.rows, merged.localeElevationIndex);
       addTerrainMesh(group, bucket.pos, bucket.idx, resolveTerrainMaterial(mapId, type), `floor_${type}`);
     }
     for (const type of carved) {
@@ -715,7 +721,7 @@
         for (const value of geo.dirtIdx) dirtIdx.push(value + base);
         for (const value of geo.grassIdx) grassIdx.push(value + base);
       }
-      TerrainPreview.displaceGeometryPositions(pos, merged.visualHeights, merged.cols, merged.rows);
+      TerrainPreview.displaceGeometryPositions(pos, merged.visualHeights, merged.cols, merged.rows, merged.localeElevationIndex);
       addTerrainMesh(group, pos, dirtIdx, resolveTerrainMaterial(mapId, type), `carved_${type}_bed`);
       addTerrainMesh(group, pos, grassIdx, resolveTerrainMaterial(mapId, 'grass'), `carved_${type}_rim`);
     }
@@ -725,26 +731,26 @@
       let geo;
       try { geo = TerrainPreview.buildPlateauMesaGeometry(mesa, elevOffset, mesa.fromTier * TerrainPreview.PLATEAU_UNIT, zGrid); } catch (_) { continue; }
       const pos = geo.pos.slice();
-      TerrainPreview.displaceGeometryPositions(pos, merged.visualHeights, merged.cols, merged.rows);
+      TerrainPreview.displaceGeometryPositions(pos, merged.visualHeights, merged.cols, merged.rows, merged.localeElevationIndex);
       addTerrainMesh(group, pos, geo.idx.slice(0, geo.grassCount), resolveTerrainMaterial(mapId, 'grass'), `mesa_${mesa.groupId}_grass`);
       addTerrainMesh(group, pos, geo.idx.slice(geo.grassCount), resolveTerrainMaterial(mapId, 'cliff'), `mesa_${mesa.groupId}_cliff`);
     }
     try {
       const ramp = TerrainPreview.buildRampMeshGeometry(zGrid, merged.cols, merged.rows);
-      TerrainPreview.displaceGeometryPositions(ramp.pos, merged.visualHeights, merged.cols, merged.rows);
+      TerrainPreview.displaceGeometryPositions(ramp.pos, merged.visualHeights, merged.cols, merged.rows, merged.localeElevationIndex);
       addTerrainMesh(group, ramp.pos, ramp.idx, resolveTerrainMaterial(mapId, 'path'), 'ramps');
       const curtain = TerrainPreview.buildRampCurtainGeometry(zGrid, merged.cols, merged.rows);
-      TerrainPreview.displaceGeometryPositions(curtain.pos, merged.visualHeights, merged.cols, merged.rows);
+      TerrainPreview.displaceGeometryPositions(curtain.pos, merged.visualHeights, merged.cols, merged.rows, merged.localeElevationIndex);
       addTerrainMesh(group, curtain.pos, curtain.idx, resolveTerrainMaterial(mapId, 'grass'), 'ramp_curtains');
     } catch (_) {}
     try {
       const rock = TerrainPreview.buildRockFormationGeometry(merged, zGrid, merged.cols, merged.rows);
-      TerrainPreview.displaceGeometryPositions(rock.pos, merged.visualHeights, merged.cols, merged.rows);
+      TerrainPreview.displaceGeometryPositions(rock.pos, merged.visualHeights, merged.cols, merged.rows, merged.localeElevationIndex);
       addTerrainMesh(group, rock.pos, rock.idx, resolveTerrainMaterial(mapId, 'cliff'), 'rock_formations');
     } catch (_) {}
     try {
       const waterfall = TerrainPreview.buildWaterfallWallGeometry(zGrid, merged.cols, merged.rows);
-      TerrainPreview.displaceGeometryPositions(waterfall.pos, merged.visualHeights, merged.cols, merged.rows);
+      TerrainPreview.displaceGeometryPositions(waterfall.pos, merged.visualHeights, merged.cols, merged.rows, merged.localeElevationIndex);
       const material = new THREE.MeshBasicMaterial({ color: 0x2f8fc2, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
       addTerrainMesh(group, waterfall.pos, waterfall.idx, material, 'waterfall_walls');
     } catch (_) {}
@@ -760,7 +766,7 @@
     if (tile?.type === 'ramp') y += (Number(tile.rampElevation) || 0) * TerrainPreview.PLATEAU_UNIT;
     else y += (Number(tile?.elevTier) || 0) * TerrainPreview.PLATEAU_UNIT;
     y += TerrainPreview.sampleVisualHeight?.(merged.visualHeights, c, r, merged.cols, merged.rows) || 0;
-    return y;
+    return y + TerrainPreview.sampleLocaleElevation(merged.localeElevationIndex, merged.cols, merged.rows, c, r);
   }
 
   // ---- Scenario search ----------------------------------------------------
@@ -867,6 +873,11 @@
   async function generateScenario(locale, zoneId, seed, scenario) {
     const Generator = window.WildernessMapGenerator;
     if (scenario === 'valid' && locale?.category === 'den_entrance') return denTemplateScenario(locale, zoneId, seed);
+    if (locale?.category === 'life_totem') {
+      const workspace = Generator.generateZoneWorkspace(zoneId, seed, [locale]);
+      const instance = workspace.localeInstances?.find(item => item.templateId === locale.id);
+      return { workspace, instance, seed, kind: instance ? 'valid' : 'no-match', reason: instance ? 'procedural checkpoint' : 'No checkpoint generated' };
+    }
     if (scenario === 'valid') {
       let workspace = Generator.generateZoneWorkspace(zoneId, seed, [locale]);
       let instance = workspace.localeInstances?.find(item => item.localeId === locale.id) || null;
@@ -1091,6 +1102,12 @@
       markOutline: () => {},
     });
     window.ZoneDenTotemFeatures.buildAnimalDenMeshes(scene, terrainRoot.userData.zGrid, [], PREVIEW_MAP_ID);
+    if (instance.category === 'life_totem') {
+      const zGrid = terrainRoot.userData.zGrid;
+      const tile = zGrid[instance.y]?.[instance.x];
+      if (tile) tile.localeElevation = merged.localeElevationIndex.get(instance.y*merged.cols+instance.x);
+      window.ZoneDenTotemFeatures.buildRootTotemMeshes(scene, zGrid, [{x:instance.x,y:instance.y}], PREVIEW_MAP_ID);
+    }
     if (ghost) ghostCaveGroupWhenReady(token);
   }
 

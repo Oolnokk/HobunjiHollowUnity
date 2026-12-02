@@ -265,7 +265,7 @@
     rock: '#6b6f76', river: '#2f6fb8', stream: '#4f9bd9', waterfall: '#bfe9f7',
     tilled: '#5a4327', raised: '#7a6248', trench: '#2a1f16', paddy: '#33628a', ramp: '#8f8460',
   };
-  const WMAP_LOCALE_COLORS = { dwelling: '#7fe89a', great_fey_shrine: '#c084fc', story_poi: '#6ec6f0', ruin_entrance: '#e0b04a', ruin_hole: '#ff7a3d', misc: '#f0f0f0' }; // ruin_*: js/ruin-sites.js cliff entrances and burrow holes.
+  const WMAP_LOCALE_COLORS = { dwelling: '#7fe89a', great_fey_shrine: '#c084fc', story_poi: '#6ec6f0', ruin_entrance: '#e0b04a', ruin_hole: '#ff7a3d', life_totem: '#6edb9b', misc: '#f0f0f0' }; // ruin_*: js/ruin-sites.js cliff entrances and burrow holes.
   let _waypointCacheWorldId = null; // Used to avoid parsing the full save-meta JSON on every 30 Hz compass update.
   let _waypointCache; // `undefined` means this world's waypoint has not been loaded yet; null means it has no waypoint.
   let _threatDiscoveryCacheWorldId = null; // Used with the year below so den/camp discoveries survive reloads without leaking across worlds or Shifts.
@@ -424,7 +424,7 @@
       if (isBlossomHuntLocale(saved.localeId)) return null; // Old saved waypoints cannot reveal a hidden blossom's location.
       if (ENTER_ONLY_LOCALE_IDS.has(saved.localeId) && !localeIsDiscovered({ localeId: saved.localeId }, _loadDiscoveredLocales(forCompass))) return null; // Hide stale previously-selected Banubu waypoints until the cave is actually entered.
       const live = _allLocaleInstances().find(inst => inst.localeId === saved.localeId);
-      if (!live && (saved.category === 'ruin_entrance'
+      if (!live && (saved.category === 'life_totem' || saved.category === 'ruin_entrance'
           || (saved.category === 'great_fey_shrine' && saved.localeId !== 'locale_banubu_shrine'))) return null; // A site that vanished in the Shift cannot keep its old waypoint.
       if (live?.shiftSecret && !localeIsDiscovered(live, _loadDiscoveredLocales(forCompass))) return null; // A waypoint cannot reveal a new year's undiscovered secret.
       return live ? { ...saved, zoneId: live.zoneId, col: live.col + 0.5, row: live.row + 0.5, label: live.name } : saved;
