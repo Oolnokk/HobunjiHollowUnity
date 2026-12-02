@@ -312,7 +312,7 @@
     return {x:location.x*unit,y:location.z*unit,worldY:location.y};
   }
   function lineClear(a,b,spec){
-    const clear=window.DevRandomRuin?.flightClear; // Missing/unready voxel collision must not authorize a Skeeri wall-crossing flight.
+    const clear=window.WorldCollision ? (...args)=>window.WorldCollision.flightClear('map_i_dev_random_ruin',...args) : window.DevRandomRuin?.flightClear; // Missing/unready voxel collision must not authorize a Skeeri wall-crossing flight.
     const half=Math.max(.18,(spec?.width||.65)*.29),height=Math.max(.25,half*.8); // Match the swoop's body-sized hit volume, with branch Y at the feet.
     return typeof clear==='function'&&clear(a.x,a.y+height,a.z,b.x,b.y+height,b.z,half,height)===true;
   }
@@ -546,7 +546,7 @@
   // True when a gallery/platform stands between the bird's height and the player's head in this column:
   // a bomber must never fly or drop through a balcony.
   function overheadBlocked(x,z,fromY,toY){
-    const DS=window.DynamicSurfaces;
+    const DS=window.WorldCollision || window.DynamicSurfaces;
     if(!DS?.sampleSupport)return false;
     return !!DS.sampleSupport(x,z,{minY:fromY+2.3,maxY:toY-.3,pad:.45});
   }
