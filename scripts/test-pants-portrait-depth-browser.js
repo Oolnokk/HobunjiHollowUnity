@@ -209,6 +209,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         held.markHeldPlane(plane(0xff0000, 1.05, 0.55, 0.25, holder));
         let water = null; // Water should tint the unobstructed weapon independently of ground depth.
         let crossingPortrait = null; // One portrait crosses the real cover height, so selection alone cannot decide individual pixels.
+        let pet = null, petSplit = null, wetPants = null, dryFoot = null; // Extra depth subjects, away from the gear/portrait controls.
         if (mode === 'water' || mode === 'slush') {
           // Two wet gear islands at z=0 and z=0.5 guarantee that the
           // unmarked gap at z=0.25 lies INSIDE their union replay bounds.
@@ -233,6 +234,37 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           crossingPortrait.rotation.x = -Math.PI / 4;
           crossingPortrait.renderOrder = 2;
           player.add(crossingPortrait);
+          // A second cover exercises an independent bank: the wearer stands outside
+          // its wet tile, and a visible pet split is not a normally registered portrait.
+          const bank = plane(0x0000ff, -2.5, 1.1, 1.0);
+          bank.position.z = 0.5;
+          bank.userData = { ...water.userData };
+          bank.material.userData = { ...water.material.userData };
+          Object.assign(bank.material, { transparent: true, opacity: 0.5, depthWrite: false });
+          bank.renderOrder = 0;
+          bank.userData.hobunjiWaterTileFootprint = { bounds: [-3, 0, -2, 1] };
+          wetPants = plane(0xff0000, -2.5, 0.05, 0.20, player);
+          wetPants.position.z = 0.25;
+          wetPants.userData.hobunjiPantsGarment = true;
+          wetPants.material.transparent = true;
+          wetPants.renderOrder = 28;
+          held.markWaterOccludedMesh(wetPants);
+          dryFoot = plane(0xff0000, -2.5, 0.20, 0.20, player);
+          dryFoot.position.z = 0.75;
+          dryFoot.userData.hobunjiProceduralFoot = true;
+          held.markWaterOccludedMesh(dryFoot);
+          const petRoot = new T.Group(); // Exercise the real paired color-order API.
+          petRoot.position.set(-2.1, 1, 0.5);
+          scene.add(petRoot);
+          const petFront = plane(0xff0000, 0, 0.05, 0.20, petRoot);
+          Object.assign(petFront.material, { transparent: true, alphaTest: 0.01 });
+          petFront.name = 'npc_avatar_front_plane';
+          petSplit = plane(0xff0000, -0.15, 0.05, 0.20, petRoot);
+          petSplit.position.z = 0.20;
+          Object.assign(petSplit.userData, { hobunjiShoulderSplitOverlay: true, hobunjiPlaneFace: 'front' });
+          Object.assign(petSplit.material, { transparent: true, alphaTest: 0.01 });
+          pet = { avatarRef: { group: petRoot, frontPlane: petFront }, __hobunjiShoulderFacingInward: true };
+          held.setShoulderPetLayering(pet, crossingPortrait, null, crossingPortrait.material, null, { pairedDepth: true });
         }
         if (mode === 'actor-defaults') {
           const npc = new T.Group(), animal = new T.Group(); // Stand equidistant from the floor so replay eligibility is the only difference.
@@ -295,13 +327,17 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
             ...(mode === 'actor-defaults' && { npc: read(-1), animal: read(1.35) }),
             ...(water && { waterDepthWrite: water.material.depthWrite,
               portraitAbove: read(0.28, 0.15), portraitBelow: read(0.28, 0.30),
-              portraitDepthWrite: crossingPortrait.material.depthWrite }),
+              portraitDepthWrite: crossingPortrait.material.depthWrite,
+              pantsBelow: read(-2.5, 0.25), footAbove: read(-2.5, 0.75),
+              petSplitBelow: read(-2.25, 0.70), petSplitRestored: petSplit.material.depthWrite,
+              petPaired: depth.shoulderPetCompositor.active }),
             stencil: depth.stencilBits,
             ...(water && { wetDepth: readWetDepth() }) });
         }
         renderer.setRenderTarget(null);
         target.dispose();
         if (probeTarget) { probeTarget.dispose(); probeMaterial.dispose(); probeQuad.geometry.dispose(); }
+        if (pet) held.setShoulderPetLayering(null, null, null, null, null, { pairedDepth: true });
         held.forgetScene(scene);
       }
       renderer.dispose();
@@ -314,7 +350,9 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         stencil: mode === 'no-stencil' ? 0 : 8,
         ...(mode === 'actor-defaults' && { npc: green, animal: green }),
         ...((mode === 'water' || mode === 'slush') && { waterDepthWrite: false, portraitAbove: [255, 0, 0], portraitBelow: [128, 0, 128],
-          portraitDepthWrite: false, wetDepth: [true, false, true, false] }) };
+          portraitDepthWrite: false, pantsBelow: [128, 0, 128], footAbove: [255, 0, 0],
+          petSplitBelow: [128, 0, 128], petSplitRestored: true, petPaired: true,
+          wetDepth: [true, false, true, false] }) };
       for (const [frame, pixels] of heldPixels[mode].entries()) {
         assert.deepEqual(pixels, expected, mode + ' held world depth, frame ' + frame);
       }

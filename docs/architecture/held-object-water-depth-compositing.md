@@ -115,8 +115,7 @@ PNG pants never get a generated shell.
 The lower-body water registry still uses
 `HeldObjectRenderOrder.markWaterOccludedMesh()` to tint physically submerged
 nearby parts, with no floor exemption. Dry, distant, or unresolved parts do not
-enter the tint replay. The existing conservative bounds for GPU-deformed pants
-and their owner-portrait depth/alpha rules are unchanged.
+enter the tint replay. GPU-deformed pants are admitted by the nearby cover check rather than requiring the owner to stand on a wet tile. The existing ordinary-depth GPU draw decides which actual leg pixels receive tint; the owner-portrait depth/alpha rules are unchanged.
 
 ## Shoulder pets are part of the owner's portrait occlusion
 
@@ -257,7 +256,7 @@ below a bank while its haft stays dry. The color pass submits each part on its
 own camera layer without hiding renderable parents from the scene graph.
 After ground depth is restored, eligible portrait silhouettes join the
 existing tint stencil with a colorless depth-tested draw. A foreground
-riverbank cannot tint a portrait just because their screen pixels overlap.
+riverbank cannot tint a rigid portrait just because their screen pixels overlap. Bounds is the shipped default; the standing-tile restriction is now a diagnostic override. Skinned/draw-time-deformed art uses conservative nearby candidates so rest geometry cannot reject a valid animated pose. The live shoulder pair's split and auxiliary cards join this colorless stamp without changing their authored color order. Water and slush draw before portrait art, then use the same depth-tested actor stencil to avoid double tinting.
 
 The previous proximity guard excluded remote water only from the last tint
 pass. Earlier depth reconstruction still forced remote translucent water to

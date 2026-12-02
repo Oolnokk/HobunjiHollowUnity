@@ -36,8 +36,8 @@
       help: 'behind: hands whose centre sits behind their holder\'s front plane (seen from the front) are hidden under the front art and lose their outline. always: every hand is masked like a weapon. off: hands are never masked.',
     },
     'portrait.waterTint': {
-      order: 5, label: 'Water tint on portraits', default: 'wet-tile', options: ['wet-tile', 'bounds', 'off'],
-      help: 'wet-tile: tint only when the actor stands on a wet tile. bounds: tint when any wet tile touches the portrait card. off: never tint portraits.',
+      order: 5, label: 'Water tint on portraits', default: 'bounds', options: ['wet-tile', 'bounds', 'off'],
+      help: 'bounds (default): nearby overlapping water/slush uses actual rendered depth; animated art uses conservative candidates. wet-tile: legacy standing-tile diagnostic. off: never tint portraits.',
     },
     'layers.manualOrder': {
       order: 6, label: 'Use manually reordered draw layers', default: 'off', options: ['on', 'off'],
