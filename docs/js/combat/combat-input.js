@@ -18,7 +18,7 @@
   }
   const STALLED_PRESS_SETTLE_MS = 50; // Lets queued release events catch up before a backdated press triggers a held attack; only affects delayed presses.
   const AUTO_TARGET_STORAGE_KEY = 'hobunjiMobileAutoTargetEnabled'; // Compatibility key; enabled state is never restored automatically.
-  const MOBILE_AUTO_TARGET_AVAILABLE = false; // Temporarily disables player-selectable mobile assist without deleting lock-on infrastructure.
+  const MOBILE_AUTO_TARGET_AVAILABLE = true; // Shared optional camera assist is available on every input platform.
   let autoTargetEnabled = false; // Targeting requires an explicit tap or hold in this session.
   let autoTargetControl = null; // Cached Settings checkbox synchronized with runtime state.
 
@@ -59,7 +59,7 @@
   }
 
   function isAutoTargetEnabled() {
-    return MOBILE_AUTO_TARGET_AVAILABLE && !window.matchMedia?.('(pointer: fine)').matches && autoTargetEnabled;
+    return MOBILE_AUTO_TARGET_AVAILABLE && autoTargetEnabled;
   }
 
   function autoTargetSettingsSnapshot() {
@@ -67,7 +67,7 @@
       available: MOBILE_AUTO_TARGET_AVAILABLE,
       enabled: isAutoTargetEnabled(),
       preferenceEnabled: autoTargetEnabled,
-      mobileOnly: true,
+      mobileOnly: false,
       defaultEnabled: false,
       storageKey: AUTO_TARGET_STORAGE_KEY,
       controlMounted: !!autoTargetControl,
@@ -90,7 +90,6 @@
 
   function mountAutoTargetSetting() {
     if (!MOBILE_AUTO_TARGET_AVAILABLE) return false;
-    if (window.matchMedia?.('(pointer: fine)').matches) return false;
     const existingControl = document.getElementById('settingMeleeAutoTarget'); // Reuses an already-mounted control if Settings rerenders around this module.
     if (existingControl) {
       autoTargetControl = existingControl;
@@ -113,7 +112,7 @@
     row.className = 'settings-row';
     row.innerHTML = '<div class="settings-label">' +
       '<div class="settings-name">Auto-target</div>' +
-      '<div class="settings-desc">Mobile only. Starts off and switches off when combat ends or your weapon is put away. Gradually turns the camera toward your target, more slowly up close. Drag heavy or ranged attack buttons to aim manually. Tap TARGET to toggle; hold and drag to choose prey or an enemy.</div>' +
+      '<div class="settings-desc">Gradually tracks your target when enabled. Turn the camera freely, then stop near another target to transfer the lock. Starts off; on mobile, combat ending or stowing your weapon switches it off. The TARGET button and desktop lock-on remain available.</div>' +
       '</div>' +
       '<span class="settings-toggle"><input type="checkbox" id="settingMeleeAutoTarget"><span class="toggle-slider"></span></span>';
 
