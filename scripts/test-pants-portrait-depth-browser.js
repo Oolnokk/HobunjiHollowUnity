@@ -294,7 +294,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
             visibleWeapon: read(visibleWeapon.position.x), wall: read(wall.position.x),
             ...(mode === 'actor-defaults' && { npc: read(-1), animal: read(1.35) }),
             ...(water && { waterDepthWrite: water.material.depthWrite,
-              portraitAbove: read(0.28, 0.15), portraitBelow: read(0.28, 0.35),
+              portraitAbove: read(0.28, 0.15), portraitBelow: read(0.28, 0.30),
               portraitDepthWrite: crossingPortrait.material.depthWrite }),
             stencil: depth.stencilBits,
             ...(water && { wetDepth: readWetDepth() }) });
