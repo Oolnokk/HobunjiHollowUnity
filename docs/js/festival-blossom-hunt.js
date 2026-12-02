@@ -241,6 +241,7 @@
         z: customTrunk ? authoredTrunk.y + authoredTrunk.h * .5 : p.row + .5,
         halfX: customTrunk ? authoredTrunk.w * .5 : .33,
         halfZ: customTrunk ? authoredTrunk.h * .5 : .33,
+        bottomY: box && !box.isEmpty() ? box.min.y : tree.position.y,
         topY: box && !box.isEmpty() ? box.max.y : tree.position.y + 5
       }; // Reuse the locale's own trunk footprint, never its far wider leaf canopy.
       if (box && THREE?.Sphere && zoneInfo?.scene === scene) {
@@ -256,10 +257,19 @@
       visibleTrees.set(blossom.localeId, tree); changed = true;
       window.FestivalBlossomPetals?.attach?.(tree); // Adds one small Points child after the tree's static culling sphere was measured.
     }
-    if (changed && window.AreaFootprintBlockers?.register) {
+    if (changed && (window.WorldCollision || window.AreaFootprintBlockers?.register)) {
       unregisterTreeCollision?.(); unregisterTreeCollision = null;
       const trunks = [...visibleTrees.values()].map(tree => tree.userData.blossomTrunkCollider).filter(Boolean); // The active wilderness has at most two, so no per-movement scene traversal is needed.
-      if (trunks.length) unregisterTreeCollision = window.AreaFootprintBlockers.register('five-blossoms-trunks', {
+      if (trunks.length && window.WorldCollision) {
+        const disposers = [...visibleTrees.entries()].flatMap(([id,tree]) => {
+          const trunk = tree.userData.blossomTrunkCollider; // Authored trunk footprint, not the leaf silhouette.
+          if (!trunk) return [];
+          return [window.WorldCollision.registerCollider({id:'blossom-trunk:'+id,area,role:'solid',
+            bounds:{minX:trunk.x-trunk.halfX,maxX:trunk.x+trunk.halfX,minZ:trunk.z-trunk.halfZ,maxZ:trunk.z+trunk.halfZ,
+              minY:trunk.bottomY,maxY:Math.max(trunk.bottomY,trunk.topY)}})];
+        });
+        unregisterTreeCollision = () => { for (const dispose of disposers) dispose(); };
+      } else if (trunks.length) unregisterTreeCollision = window.AreaFootprintBlockers.register('five-blossoms-trunks', {
         area, blocksBox(x, z, half, worldY) {
           return trunks.some(trunk => (worldY == null || worldY <= trunk.topY)
             && Math.abs(x - trunk.x) <= half + trunk.halfX
