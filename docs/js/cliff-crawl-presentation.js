@@ -153,7 +153,13 @@
     if (activeHandRig && activeHandRig !== rig) {
       if (activeHandRig.getDebug?.().poseOwner === OWNER) {
         activeHandRig.setPoseProvider?.(OWNER, null);
-        activeHandRig.useIdlePose?.(); // Restore idle only if no paired/grapple action has taken ownership.
+        const compositor = window.ActorRigCompositor; // Do not overwrite a newer compositor socket claim during provider cleanup.
+        const claimed = ['left', 'right'].some(side => {
+          const socket = activeHandRig.group?.getObjectByName?.(side + '_hand_socket');
+          return socket && (compositor?.absoluteOwner(socket, 'position') || compositor?.absoluteOwner(socket, 'quaternion')
+            || compositor?.renderPoseOwner(socket));
+        });
+        if (!claimed) activeHandRig.useIdlePose?.();
       }
       activeHandRig = null;
       activeMesh = null;
@@ -164,7 +170,12 @@
       activeHandRig = null; activeMesh = null;
       return null; // Paired actions that started mid-climb retain their hand poses.
     }
-    if (undo && !claimHandTransforms(rig, undo)) return null; // A newer absolute hand owner wins before any local writes.
+    if (undo && !claimHandTransforms(rig, undo)) {
+      inCrawlRender = false; // Prevent the native hand sentinel from invoking an old provider after a rejected claim.
+      if (owner === OWNER) rig.setPoseProvider?.(OWNER, null);
+      activeHandRig = null; activeMesh = null;
+      return null;
+    }
     if (rig !== activeHandRig) {
       rig.setPoseProvider?.(OWNER, () => handsOnCliff(rig));
       rig.useIdlePose?.(); // Clear the last tool grip before taking render-scoped snapshots.

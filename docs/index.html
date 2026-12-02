@@ -206,9 +206,9 @@
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261021fey1"></script>
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
-  <script src="js/rig-transform-layers.js?v=20261201renderClaims1"></script>
+  <script src="js/rig-transform-layers.js?v=20261201rigOwners2"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261129perchedInstrumentMerge1"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261201rigOwners2"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261117kissPoseLock2"></script>
   <script src="js/npc-movement-head-target.js?v=20261117kissHeadLock3"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261130weekend3"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
@@ -582,7 +582,7 @@
   <script src="js/player-air-motion-config.js?v=20261109actualMoveSpeed2"></script>
   <script src="js/player-jump.js?v=20261130skeeriPlatformBabies4"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261130farmRebase1"></script>
-  <script src="js/cliff-crawl-presentation.js?v=20261201renderClaims1"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
+  <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
   <script src="js/creature-cliff-climb.js?v=20261130hf534789"></script>
   <script src="js/companion-follow-navigation.js?v=20261130wingDeathPit1"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
   <!-- Cubic 3D cell grid (window.CellGrid3D): the tile grid plus a level axis.

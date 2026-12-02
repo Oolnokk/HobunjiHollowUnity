@@ -433,6 +433,7 @@
 
     function capture(node, properties = ['position', 'quaternion']) {
       if (released || !valid || !node || !Array.isArray(properties) || !properties.length) return false;
+      if (renderPoses.get(node)?.owner || renderPoseOwner(node)) { absoluteStats.conflicts++; return false; }
       const seen = new Set(); // Duplicated property names cannot create duplicate claims.
       for (const property of properties) {
         if (seen.has(property)) continue;
@@ -697,6 +698,10 @@
       || typeof owner !== 'string' || !owner || typeof apply !== 'function') {
       stats.invalidInputs++;
       return false;
+    }
+    if (renderPoses.get(node)?.owner || renderPoseOwner(node)) {
+      overlayStats.overlayConflicts++;
+      return false; // A draw-only transform cannot become a persistent hand baseline.
     }
     let overlays = overlayClaims.get(node);
     let entry = overlays?.get(owner);
