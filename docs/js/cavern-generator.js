@@ -165,17 +165,30 @@
     return { floor: floor.filter(([col, row]) => reached.has(`${col},${row}`)), removed: floor.length - reached.size };
   }
 
+  // Optional headroom for generated maze caves (the town mine deepens its
+  // ceilings by floor): heightScale multiplies the ordinary cave height;
+  // vaultCount local vaults rise vaultBoost times above that baseline. The
+  // sculptor carves the taller volume (sizeY), never stretches a finished wall.
+  function mazeHeightOptions(generationOptions = {}) {
+    const scale = Math.min(4, Math.max(1, Number(generationOptions.heightScale) || 1));
+    const vaults = Math.max(0, Math.min(6, Math.floor(Number(generationOptions.vaultCount) || 0)));
+    const chamberVault = Array.isArray(generationOptions.chamberVaultSlot) && Array.isArray(generationOptions.chamberFootprint); // A vault over a reserved chamber tile.
+    const boost = vaults || chamberVault ? Math.min(2.5, Math.max(1.05, Number(generationOptions.vaultBoost) || 1.35)) : 1;
+    return { scale, vaults, boost, chamberVault };
+  }
   function cavernFloorCacheKey(seedText, generationOptions = {}) {
     const shape = caveShape(); // Matches the synchronous generator's cache identity.
     const chamber = Array.isArray(generationOptions.chamberFootprint) && generationOptions.chamberFootprint.length ? ':chamber' + generationOptions.chamberFootprint.length : ''; // A reserved chamber changes the carve.
-    return `${seedText}${generationOptions.fast ? ':fast' : ''}${generationOptions.singleRoom === true ? ':single-room' : ''}${chamber}:h${shape.base}`;
+    const height = mazeHeightOptions(generationOptions); // Mine depth headroom and local vaults change the carve.
+    const tall = height.scale !== 1 || height.boost !== 1 ? `:x${height.scale}:v${height.vaults}:b${height.boost}${height.chamberVault ? ':cv' : ''}` : '';
+    return `${seedText}${generationOptions.fast ? ':fast' : ''}${generationOptions.singleRoom === true ? ':single-room' : ''}${chamber}${tall}:h${shape.base}`;
   }
 
   function cavernFloorWorker() {
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261202haee70a2'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261202height1'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -348,7 +361,11 @@
         ? { branchCount, entranceLength, tileSize, gridN: 32, splineSamples: 5, hitsPerStep: 1, probeDigBursts: 2, probeMaxPasses: 45, enforceWalkableClearance: 1 }
         : { branchCount, entranceLength, tileSize };
     const chamberFootprint = !singleRoom && Array.isArray(generationOptions.chamberFootprint) ? generationOptions.chamberFootprint : null; // Authored room reserved before sculpting (mine keystone chambers).
-    const result = window.CavernSculptor.carveMazeCavern({ ...sculptOptions, ...tallCaveSculptOptions(shape.base, seedText), solidOuterRim: true, ...(chamberFootprint ? { chamberFootprint } : {}) }, rng);
+    const height = singleRoom ? { scale: 1, vaults: 0, boost: 1, chamberVault: false } : mazeHeightOptions(generationOptions);
+    const heightOptions = height.boost !== 1 ? { mazeVaultCount: height.vaults, vaultMinHeightFrac: 1 / height.boost, vaultTallRadius: [1.2, 3.6], // Sculpt units (tiles are 0.5).
+      ...(height.chamberVault ? { vaultDeferredPoints: true, chamberVaultSlot: generationOptions.chamberVaultSlot } : {}) } : {};
+    const result = window.CavernSculptor.carveMazeCavern({ ...sculptOptions, ...tallCaveSculptOptions(shape.base * height.scale * height.boost, seedText), solidOuterRim: true,
+      ...heightOptions, ...(chamberFootprint ? { chamberFootprint } : {}) }, rng);
 
     // Shift every tile coordinate (and the mesh's X/Z) from the sculptor's
     // arbitrary centered local space into positive grid space, same +1
@@ -406,6 +423,8 @@
       nestCol, nestRow,
       disconnectedFloorTilesRemoved: connected.removed,
       rockCoveredFloorTiles: rockCovered.size,
+      ceilingHeightScale: height.scale, // Diagnostics: baseline headroom multiplier this floor was carved with.
+      vaultTiles: (result.vaultTallPoints || []).map(([x, y]) => [Math.floor(x + shiftX), Math.floor(y + shiftY)]),
       chamber: result.chamber ? { ...result.chamber, anchor: [result.chamber.anchor[0] + shiftX, result.chamber.anchor[1] + shiftY], tiles: result.chamber.tiles.map(([x, y]) => [x + shiftX, y + shiftY]) } : null, // Grid-space chamber frame; tiles follow chamberFootprint order.
       mesh: sealExteriorMouth({ positions, indices: result.mesh.indices, vaultCeiling: result.vaultCeiling }, exitTiles,
         (result.vestibuleTiles || []).map(([c,r]) => [c+shiftX,r+shiftY]), floor, 'south', spawnTile),
@@ -842,6 +861,6 @@
     loadLocaleCavernDefinition,
     synthesizeLocaleCavernMapData,
     isLocaleCavernMapId,
-    __test: Object.freeze({ sealExteriorMouth }), // Pure geometry helper for targeted regression coverage.
+    __test: Object.freeze({ sealExteriorMouth, cavernFloorCacheKey, mazeHeightOptions }), // Pure helpers for targeted regression coverage.
   };
 })();

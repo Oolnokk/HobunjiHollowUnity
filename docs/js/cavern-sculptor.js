@@ -1128,7 +1128,7 @@
     if (!(height > 1)) return null;
     const frac = clampNum(Number(opts.vaultFrac) || .5, .05, .9);
     const points = Array.isArray(opts.vaultTallPoints) ? opts.vaultTallPoints.filter(p => Number.isFinite(p?.x) && Number.isFinite(p?.z)) : [];
-    const minFrac = points.length ? clampNum(Number(opts.vaultMinHeightFrac) || .6, .2, 1) : 1;
+    const minFrac = points.length || opts.vaultDeferredPoints ? clampNum(Number(opts.vaultMinHeightFrac) || .6, .2, 1) : 1; // Deferred: points are added after carving (e.g. over a reserved chamber).
     const [r0, r1] = Array.isArray(opts.vaultTallRadius) ? opts.vaultTallRadius.map(Number) : [3, 8];
     const tallWeightAt = (x, z) => { // Shared proximity fade used by both the tall roof and its high-clearance floor.
       if (!points.length) return 0;
@@ -1148,6 +1148,7 @@
       // the stretch mapper splits on) stays steep enough.
       facetSize: Number(opts.vaultFacetSize) || clampNum(height * minFrac * frac * 1.05, 1.4, 1.8),
       seed: (Number(opts.vaultSeed) || 0) | 0, roof: null,
+      points, // Live list: a point pushed before carveVaultCeiling raises the roof there too.
     };
   }
 
@@ -1159,7 +1160,14 @@
     const ts = opts.tileSize || 1;
     const fractions = [.2, .5, .8];
     const required = Math.max(1, Math.ceil(9 * (opts.wallGridClaim ?? .35)));
-    const sampleY = opts.floorY + Math.max(.06, Math.min(.16, opts.probeRadius * .28));
+    // The field is read at the nearest lattice sample, so a taller volume
+    // (coarser vertical spacing) could round a just-above-floor probe down
+    // into the protected floor slab and claim nothing. Lift the probe to the
+    // first lattice level that lies above the floor.
+    const dy = 2 * st.domainHalf.y / st.N;
+    const probeY = opts.floorY + Math.max(.06, Math.min(.16, opts.probeRadius * .28));
+    const nearestY = -st.domainHalf.y + Math.round((probeY + st.domainHalf.y) / dy) * dy; // Lattice level the nearest-sample read actually uses.
+    const sampleY = nearestY > opts.floorY ? probeY : -st.domainHalf.y + Math.ceil((opts.floorY + .02 + st.domainHalf.y) / dy) * dy; // Unchanged whenever the original probe already lands above the floor.
     const claimed = new Set();
     for (let r = boundsRect.minR; r <= boundsRect.maxR; r++) {
       for (let c = boundsRect.minC; c <= boundsRect.maxC; c++) {
@@ -2052,6 +2060,20 @@
     const paths = buildMazePaths(rootPts, opts, rng);
     const clampPt = p => ({ x: clampNum(p.x, -boundX, boundX), y: p.y, z: clampNum(p.z, -boundZ, boundZ) });
     const denseLocal = paths.map(path => sampleSpline(path, opts.splineSamples ?? 10).map(clampPt));
+    // opts.mazeVaultCount: local high-roof vaults centred on random points of
+    // the maze's own tunnel splines (so they always sit over carved floor).
+    // The caller sizes sizeY for the vault peak and sets vaultMinHeightFrac so
+    // the rest of the cave keeps its baseline roof (see vaultFor).
+    if (!Array.isArray(opts.vaultTallPoints) && opts.vaultCeiling && (opts.mazeVaultCount | 0) > 0) {
+      const pool = denseLocal.flat().filter(p => p.z < entranceZ - 2); // Never vault the entrance mouth.
+      const picks = [];
+      const spacing = Math.max(3, (opts.vaultTallRadius?.[1] || 4) * 1.5);
+      for (let tries = 0; tries < 60 && picks.length < (opts.mazeVaultCount | 0) && pool.length; tries++) {
+        const p = pool[Math.floor(rng() * pool.length)];
+        if (picks.every(q => Math.hypot(q.x - p.x, q.z - p.z) >= spacing)) picks.push({ x: p.x, z: p.z });
+      }
+      opts.vaultTallPoints = picks;
+    }
 
     // No ceilingY at all — see this function's docblock for why that's
     // deliberate, not an oversight. Earlier versions reached this by
@@ -2207,6 +2229,14 @@
           const [c, r] = key.split(',').map(Number);
           carveTileColumn(st, c, r, carveOpts);
         }
+        // opts.chamberVaultSlot: [forward, lateral] of a footprint tile whose
+        // roof rises to the vault peak (tall pieces such as a great door).
+        const slot = Array.isArray(opts.chamberVaultSlot) ? opts.chamberVaultSlot : null;
+        if (slot && vault?.points) {
+          const [ac, ar] = chamber.anchor, [fx, fz] = chamber.forward, [lx, lz] = chamber.lateral;
+          const c = ac + fx * slot[0] + lx * slot[1], r = ar + fz * slot[0] + lz * slot[1];
+          vault.points.push({ x: (c + .5) * ts, z: (r + .5) * ts });
+        }
       }
     }
 
@@ -2303,6 +2333,7 @@
     // tell whether the sweep actually reaches genuinely open air.
     return {
       claimed, entranceTiles, nestTile: [nfx, nfy], mesh, solidRim,
+      vaultTallPoints: (vault?.points || []).map(p => [p.x / ts, p.z / ts]), // Tile-space vault centres (before the caller's grid shift).
       chamber: chamber ? { anchor: chamber.anchor, forward: chamber.forward, lateral: chamber.lateral, tiles: chamber.tiles } : null, // Local tile frame, like entranceTiles; tiles follow opts.chamberFootprint order.
       vestibuleTiles: [...vestibuleTiles].map(key => key.split(',').map(Number)), // Visual-only exterior recess cells in the same local tile frame as entranceTiles.
       levels: levels.map(l => l - floorY), probeYRadius, dims,

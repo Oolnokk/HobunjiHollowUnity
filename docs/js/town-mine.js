@@ -43,6 +43,32 @@
     return Math.max(1, Math.min(10, Math.floor((Math.max(1, floor) - 1) / 10) + 1));
   }
 
+  // ── Cavern headroom by depth ─────────────────────────────────────────────
+  // Relative ceiling height rises gently and continuously (no jump at a band
+  // edge): floor 1 = 1.00x, floor 61 = 2.40x, floor 90 ~= 3.08x. Measured carve
+  // headroom is ~1.43*s - 0.43 for sculpt scale s, so s = (H + 0.43) / 1.43.
+  // Deeper bands also gain local vaults; keystone floors raise one over the
+  // chamber sanctum so the Great Door always fits under its roof.
+  const CEILING_GROWTH_PER_FLOOR = 1.4 / 60;
+  const CHAMBER_VAULT_SLOT = Object.freeze([12, 0]); // Just in front of the door row, [forward, lateral].
+  const CHAMBER_MIN_SCULPT_SCALE = 2.3; // Peak sculpt scale giving >= ~4.3 measured headroom along the door row for the 3.74-tall door.
+  function ceilingHeightForFloor(floor) {
+    return 1 + CEILING_GROWTH_PER_FLOOR * (Math.max(1, Math.min(100, Number(floor) || 1)) - 1);
+  }
+  function caveHeightOptionsForFloor(floor) {
+    const relative = ceilingHeightForFloor(floor);
+    const heightScale = Math.round(((relative + 0.43) / 1.43) * 1000) / 1000;
+    const tier = tierForFloor(floor);
+    const vaultCount = tier >= 7 ? 3 : tier >= 4 ? 2 : tier >= 2 ? 1 : 0;
+    const options = { heightScale, vaultCount, vaultBoost: 1.3 };
+    if (isBoundaryFloor(floor)) {
+      options.chamberVaultSlot = CHAMBER_VAULT_SLOT.slice();
+      options.vaultBoost = Math.max(options.vaultBoost, Math.ceil((CHAMBER_MIN_SCULPT_SCALE / heightScale) * 100) / 100);
+    }
+    if (!options.vaultCount && !options.chamberVaultSlot) delete options.vaultBoost;
+    return options;
+  }
+
   // Every ingredient any structural alloy needs; a rare roll on any floor can
   // surface one, so no structural metal is ever impossible to make.
   const STRUCTURAL_INGREDIENT_ORE_KEYS = Object.freeze(['copper', 'tinCopper', 'mushistonite', 'tin', 'arsenic', 'lead']);
@@ -279,7 +305,7 @@
     floorVisitCounts.set(mapId, visit);
     const visitSeed = `${mapId}_visit_${visit}_${Date.now()}_${Math.floor(Math.random() * 0x7fffffff)}`; // Used so revisiting the same numbered floor rebuilds both geometry and encounters.
     const chamberFootprint = isBoundaryFloor(floorNumber) ? window.MineKeystoneChamber?.footprint?.() : null; // Floors 10..90 reserve the keystone chamber before sculpting.
-    const generated = window.CavernGenerator.generateCavernFloor(`${visitSeed}_layout`, { fast: true, cache: false, ...(chamberFootprint ? { chamberFootprint } : {}) }); // Uses Mine Fast without retaining every regenerated visit in the Den cache.
+    const generated = window.CavernGenerator.generateCavernFloor(`${visitSeed}_layout`, { fast: true, cache: false, ...caveHeightOptionsForFloor(floorNumber), ...(chamberFootprint ? { chamberFootprint } : {}) }); // Uses Mine Fast without retaining every regenerated visit in the Den cache.
     const rng = seededRng(`${visitSeed}_content`);
     const tier = tierForFloor(floorNumber); // Used to select ore identity and enemy progression in ten-floor bands.
     const excluded = new Set(generated.exitTiles.map(([col, row]) => `${col},${row}`)); // Used to keep the entrance clear of rocks and enemies.
@@ -638,6 +664,8 @@
     floorFromMapId,
     mapIdForFloor,
     tierForFloor,
+    ceilingHeightForFloor,
+    caveHeightOptionsForFloor,
     unlockedMineTier,
     canEnterFloor,
     isBoundaryFloor,
