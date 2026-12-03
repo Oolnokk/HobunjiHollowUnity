@@ -31,8 +31,8 @@
   const cfg = gameConfig.socialActions;
 
   const DANCE_STYLES = Object.freeze({
-    'side-step': Object.freeze({ label: 'Side Step', intensity: 1.00, stepFactor: 1.00 }),
-    'loose-sway': Object.freeze({ label: 'Loose Sway', intensity: 0.96, stepFactor: 0.48 }),
+    'side-step': Object.freeze({ label: 'Side Step' }),
+    'loose-sway': Object.freeze({ label: 'Loose Sway' }),
   });
   const ARM_STYLES = Object.freeze({
     'overhead-punch': 'Overhead Punch',
@@ -55,10 +55,6 @@
     lock: null,
     danceLock: null,
     dance: null,
-    playerLegHandles: new Set(),
-    handRigs: new Set(),
-    hooksInstalled: false,
-    renderHookInstalled: false,
     priorGamepad: new Map(),
     debug: {
       lastChange: 'Play instrument opens Performance here; Adventuring Tools opens Puzzle.',
@@ -85,12 +81,6 @@
   function smootherstep01(value) {
     const t = clamp01(value);
     return t * t * t * (t * (t * 6 - 15) + 10);
-  }
-
-  function grooveScale(groove) {
-    const safeGroove = Math.max(0, Number(groove) || 0);
-    const curveRate = 52;
-    return Math.expm1(safeGroove / curveRate) / Math.expm1(100 / curveRate);
   }
 
   function tactusBpm(rawBpm) {
@@ -128,304 +118,11 @@
       && event.metaKey === parsed.meta;
   }
 
-  function isDescendantOf(node, ancestor) {
-    let cursor = node;
-    while (cursor) {
-      if (cursor === ancestor) return true;
-      cursor = cursor.parent;
-    }
-    return false;
-  }
-
   function currentPlayerMesh() {
     return window.PlayerBodyTransformComposer?.getPlayerMesh?.() || null;
   }
 
-  function playerLegHandle() {
-    const playerMesh = currentPlayerMesh();
-    if (!playerMesh) return null;
-    for (const handle of state.playerLegHandles) {
-      if (handle?.group && isDescendantOf(handle.group, playerMesh)) return handle;
-    }
-    return null;
-  }
-
-  function playerHandRig() {
-    const playerMesh = currentPlayerMesh();
-    if (!playerMesh) return null;
-    for (const rig of state.handRigs) {
-      if (rig?.group && isDescendantOf(rig.group, playerMesh)) return rig;
-      if (rig?.parent && isDescendantOf(rig.parent, playerMesh)) return rig;
-    }
-    return null;
-  }
-
-  function installRigHooks() {
-    if (state.hooksInstalled) return;
-    const legs = window.ProceduralLegAnimation;
-    const hands = window.ProceduralHandAttachments;
-    let touched = false;
-
-    if (legs?.attach && !legs.attach.__socialActionWheelWrapped) {
-      const original = legs.attach.bind(legs);
-      const wrapped = function socialWheelLegAttach(THREEArg, parent, options = {}) {
-        const handle = original(THREEArg, parent, options);
-        if (handle) {
-          state.playerLegHandles.add(handle);
-          const originalDispose = typeof handle.dispose === 'function' ? handle.dispose.bind(handle) : null;
-          handle.dispose = function socialWheelLegDispose() {
-            state.playerLegHandles.delete(handle);
-            return originalDispose?.();
-          };
-        }
-        return handle;
-      };
-      wrapped.__socialActionWheelWrapped = true;
-      wrapped.__socialActionWheelOriginal = original;
-      legs.attach = wrapped;
-      touched = true;
-    }
-
-    if (hands?.attach && !hands.attach.__socialActionWheelWrapped) {
-      const original = hands.attach.bind(hands);
-      const wrapped = function socialWheelHandAttach(THREEArg, parent, options = {}) {
-        const rig = original(THREEArg, parent, options);
-        if (rig) {
-          state.handRigs.add(rig);
-          const originalDispose = typeof rig.dispose === 'function' ? rig.dispose.bind(rig) : null;
-          rig.dispose = function socialWheelHandDispose() {
-            state.handRigs.delete(rig);
-            return originalDispose?.();
-          };
-        }
-        return rig;
-      };
-      wrapped.__socialActionWheelWrapped = true;
-      wrapped.__socialActionWheelOriginal = original;
-      hands.attach = wrapped;
-      touched = true;
-    }
-
-    state.hooksInstalled = !!(window.ProceduralLegAnimation?.attach && window.ProceduralHandAttachments?.attach);
-    if (touched) updateDebug();
-  }
-
-  function frontPlaneDimensions(model) {
-    let plane = null;
-    model?.traverse?.(node => {
-      if (!plane && node.isMesh && (node.userData?.hobunjiPlaneFace || /_front_plane$/.test(node.name || ''))) plane = node;
-    });
-    const parameters = plane?.geometry?.parameters || {};
-    const width = Number(model?.userData?.portraitModelWidth) || Number(parameters.width) || 0.9;
-    const height = Number(model?.userData?.portraitModelHeight) || Number(parameters.height) || width;
-    return { width: Math.max(0.05, width), height: Math.max(0.05, height) };
-  }
-
-  function armLengthForModel(model, dimensions) {
-    let cachedReach = null; // Finds PNGPlaneAvatar's rendered-space arm reach once when a dance starts.
-    model?.traverse?.(node => {
-      if (cachedReach != null) return;
-      const candidate = Number(node.userData?.scaledArmLength);
-      if (Number.isFinite(candidate) && candidate > 0) cachedReach = candidate;
-    });
-    return cachedReach ?? dimensions.height * 0.62; // Legacy avatar fallback is evaluated once, not in the per-frame arm solver.
-  }
-
-  function deriveLegBend(root, chain, targetWorld) {
-    if (!window.LegBones?.solveTwoBoneLeg || !root || !chain?.hip || !chain?.thigh || !targetWorld) return { x: 0, z: 0 };
-    root.updateMatrixWorld(true);
-    const targetLocal = root.worldToLocal(targetWorld.clone());
-    const straight = window.LegBones.solveTwoBoneLeg(THREE, { hip: chain.hip.position, foot: targetLocal });
-    const bendQuaternion = straight.thighQuaternion.clone().invert().multiply(chain.thigh.quaternion.clone());
-    const bendEuler = new THREE.Euler().setFromQuaternion(bendQuaternion, 'XYZ');
-    return { x: THREE.MathUtils.radToDeg(bendEuler.x), z: THREE.MathUtils.radToDeg(bendEuler.z) };
-  }
-
-  function captureLeg(root, side) {
-    const hip = root?.getObjectByName?.(`${side}_hip`);
-    const thigh = root?.getObjectByName?.(`${side}_thigh`);
-    const calf = root?.getObjectByName?.(`${side}_calf`);
-    const foot = root?.getObjectByName?.(`${side}_foot`);
-    if (!hip || !thigh || !calf || !foot) return null;
-    root.updateMatrixWorld(true);
-    const anchorWorld = foot.getWorldPosition(new THREE.Vector3());
-    return {
-      hip, thigh, calf, foot,
-      bend: deriveLegBend(root, { hip, thigh }, anchorWorld),
-      anchorWorld: anchorWorld.clone(),
-      contactWorldY: anchorWorld.y,
-      baseFootQuaternion: foot.quaternion.clone(),
-    };
-  }
-
-  function captureDanceRig() {
-    const handle = playerLegHandle();
-    const root = handle?.group || null;
-    if (!root) return null;
-    const left = captureLeg(root, 'left');
-    const right = captureLeg(root, 'right');
-    return left && right ? { root, left, right } : null;
-  }
-
-  function captureHandState() {
-    const rig = playerHandRig();
-    if (!rig?.group) return null;
-    const left = rig.group.getObjectByName?.('left_hand_socket');
-    const right = rig.group.getObjectByName?.('right_hand_socket');
-    if (!left || !right) return null;
-    return {
-      rig,
-      left,
-      right,
-      leftBasePosition: left.position.clone(),
-      rightBasePosition: right.position.clone(),
-      leftBaseQuaternion: left.quaternion.clone(),
-      rightBaseQuaternion: right.quaternion.clone(),
-      jiggle: { left: 0, right: 0, leftVel: 0, rightVel: 0 },
-    };
-  }
-
-  function springStep(pos, vel, target, stiffness, dampingLambda, dt) {
-    const accel = (target - pos) * stiffness - vel * dampingLambda;
-    const nextVel = vel + accel * dt;
-    return { pos: pos + nextVel * dt, vel: nextVel };
-  }
-
-  function danceMotion(style, localBeat, mappedIntensity) {
-    const phase = localBeat * Math.PI * 2;
-    const alternatingWeight = Math.sin(phase * 0.5);
-    const fourBeatSway = Math.sin(phase * 0.25);
-    const beatPulse = Math.pow(Math.max(0, Math.cos(phase)), 4);
-    let tangentShift = 0;
-    let bounce = 0;
-    let bodySway = 0;
-    let twirlRotation = 0;
-
-    if (style === 'side-step') {
-      tangentShift = alternatingWeight * 0.30 * mappedIntensity;
-      bounce = beatPulse * 0.12 * mappedIntensity;
-      bodySway = fourBeatSway * 0.22 * mappedIntensity;
-    } else if (style === 'gentle-twirl') {
-      tangentShift = alternatingWeight * 0.14 * mappedIntensity;
-      bounce = beatPulse * 0.12 * mappedIntensity;
-      bodySway = fourBeatSway * 0.20 * mappedIntensity;
-      const cycle = ((localBeat % 8) + 8) % 8;
-      const turnProgress = clamp01((cycle - 4.5) / 2);
-      twirlRotation = mappedIntensity >= 0.56
-        ? Math.PI * 2 * smootherstep01(turnProgress)
-        : Math.sin(turnProgress * Math.PI) * 0.8 * mappedIntensity;
-    } else {
-      tangentShift = alternatingWeight * 0.18 * mappedIntensity;
-      bounce = beatPulse * 0.09 * mappedIntensity;
-      bodySway = fourBeatSway * 0.36 * mappedIntensity;
-    }
-
-    return { phase, tangentShift, bounce, bodySway, twirlRotation };
-  }
-
-  function solveLegToWorld(dance, side, targetWorld, toeYaw = 0, toeRoll = 0) {
-    const leg = dance.rig?.[side];
-    const root = dance.rig?.root;
-    if (!leg || !root || !window.LegBones?.solveTwoBoneLeg) return;
-    root.updateMatrixWorld(true);
-    const targetLocal = root.worldToLocal(targetWorld.clone());
-    const solved = window.LegBones.solveTwoBoneLeg(THREE, {
-      hip: leg.hip.position,
-      foot: targetLocal,
-      bendDegX: leg.bend.x,
-      bendDegZ: leg.bend.z,
-    });
-    leg.thigh.quaternion.copy(solved.thighQuaternion);
-    leg.calf.position.set(0, -solved.thighLength, 0);
-    leg.calf.quaternion.copy(solved.calfLocalQuaternion);
-    leg.foot.position.set(0, -solved.calfLength, 0);
-    leg.foot.quaternion.copy(leg.baseFootQuaternion).multiply(
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, toeYaw, toeRoll, 'YXZ'))
-    );
-  }
-
-  function applyDanceLegs(dance, localBeat, mappedIntensity, motion) {
-    if (!dance.rig) return;
-    const beatIndex = Math.floor(localBeat);
-    const swingSide = beatIndex % 2 === 0 ? 'left' : 'right';
-    const swingProgress = ((localBeat % 1) + 1) % 1;
-
-    if (dance.previousBeatIndex !== beatIndex) {
-      if (dance.previousSwingSide && dance.lastLandingWorld[dance.previousSwingSide]) {
-        dance.rig[dance.previousSwingSide].anchorWorld.copy(dance.lastLandingWorld[dance.previousSwingSide]);
-      }
-      dance.previousBeatIndex = beatIndex;
-      dance.previousSwingSide = swingSide;
-    }
-
-    const styleStep = DANCE_STYLES[dance.style]?.stepFactor ?? 0.5;
-    const supportStrength = styleStep * clamp01(mappedIntensity);
-    const dimensions = dance.dimensions;
-    const baseLift = dimensions.height * (0.018 + 0.045 * clamp01(mappedIntensity)) * Math.max(0.25, supportStrength);
-    const hipRoll = Math.sin(motion.phase * 0.5) * mappedIntensity * THREE.MathUtils.degToRad(14);
-
-    for (const side of ['left', 'right']) {
-      const leg = dance.rig[side];
-      const hipWorld = leg.hip.getWorldPosition(new THREE.Vector3());
-      const landingWorld = leg.anchorWorld.clone().lerp(
-        new THREE.Vector3(hipWorld.x, leg.contactWorldY, hipWorld.z),
-        clamp01(supportStrength),
-      );
-      dance.lastLandingWorld[side] = landingWorld.clone();
-
-      const targetWorld = leg.anchorWorld.clone();
-      if (side === swingSide && supportStrength > 0.01) {
-        targetWorld.lerp(landingWorld, smootherstep01(swingProgress));
-        const hipLift = Math.abs(Math.sin(hipRoll)) * dimensions.width * 0.16;
-        targetWorld.y = leg.contactWorldY + Math.sin(Math.PI * swingProgress) * baseLift + hipLift;
-      }
-      solveLegToWorld(dance, side, targetWorld);
-    }
-  }
-
-  function applyDanceHands(dance, localBeat, motion, dt) {
-    const hands = dance.hands;
-    if (!hands) return;
-    const dims = dance.dimensions;
-    const reach = dance.armLength; // Cached concrete species+gender reach captured at dance start.
-
-    const setSocket = (socket, position, baseQuaternion) => {
-      socket.position.copy(position);
-      socket.quaternion.copy(baseQuaternion);
-      socket.visible = true;
-      socket.updateMatrix?.();
-      socket.updateMatrixWorld?.(true);
-    };
-
-    if (dance.armStyle === 'tpose-jiggle') {
-      const spread = reach; // T-pose extension uses the same cached anatomical reach.
-      for (const side of ['left', 'right']) {
-        const socket = hands[side];
-        const base = side === 'left' ? hands.leftBasePosition : hands.rightBasePosition;
-        const sign = Math.sign(base.x) || (side === 'left' ? 1 : -1);
-        const target = motion.bodySway * dims.width * 0.9;
-        const step = springStep(hands.jiggle[side], hands.jiggle[`${side}Vel`], target, 90, 9, dt);
-        hands.jiggle[side] = step.pos;
-        hands.jiggle[`${side}Vel`] = step.vel;
-        const shoulderY = base.y + dims.height * 0.10;
-        const targetPos = new THREE.Vector3(base.x * 0.62 + sign * spread + hands.jiggle[side], shoulderY, base.z);
-        setSocket(socket, targetPos, side === 'left' ? hands.leftBaseQuaternion : hands.rightBaseQuaternion);
-      }
-      return;
-    }
-
-    const punchPhase = ((localBeat % 1) + 1) % 1;
-    const extend = Math.pow(Math.max(0, Math.sin(Math.PI * punchPhase)), 0.4);
-    for (const side of ['left', 'right']) {
-      const socket = hands[side];
-      const base = side === 'left' ? hands.leftBasePosition : hands.rightBasePosition;
-      const shoulder = new THREE.Vector3(base.x * 0.62, base.y + dims.height * 0.10, base.z);
-      const cocked = new THREE.Vector3(shoulder.x, shoulder.y + reach * 0.12, shoulder.z + dims.height * 0.08);
-      const extended = new THREE.Vector3(shoulder.x * 0.5, shoulder.y + reach, shoulder.z);
-      setSocket(socket, cocked.lerp(extended, extend), side === 'left' ? hands.leftBaseQuaternion : hands.rightBaseQuaternion);
-    }
-  }
-
+  // SocialActionDanceRuntime and SocialActionBodyPlaneRuntime own all gameplay pose application.
   function startDance(style, armStyle) {
     if (style === 'gentle-twirl') style = 'side-step'; // Legacy callers keep the base dance without automatic turns.
     if (!DANCE_STYLES[style] || !ARM_STYLES[armStyle]) return false;
@@ -437,22 +134,10 @@
       return false;
     }
 
-    const now = performance.now();
-    const dimensions = frontPlaneDimensions(model); // Captured once for body/leg scaling during this dance.
-    const armLength = armLengthForModel(model, dimensions); // Cached species+gender arm reach used by every arm pose during this dance.
     state.dance = {
       style,
       armStyle,
       spinStartedAt: null, // Action 2 starts a single two-beat turn.
-      startedAt: now,
-      lastNow: now,
-      dimensions,
-      armLength,
-      rig: null, // Legacy fallback captures lazily; gameplay's newer runtime owns all limb poses.
-      hands: null,
-      previousBeatIndex: null,
-      previousSwingSide: null,
-      lastLandingWorld: { left: null, right: null },
     };
 
     state.danceLock = window.CharacterActionLocks?.acquire?.({
@@ -479,7 +164,7 @@
 
   function spinRotation(timestamp = performance.now()) {
     if (state.dance?.spinStartedAt == null) return 0;
-    const progress = (timestamp - state.dance.spinStartedAt) / (120000 / tactusBpm(cfg.danceBpm)); // Shared by both body channel writers.
+    const progress = (timestamp - state.dance.spinStartedAt) / (120000 / tactusBpm(cfg.danceBpm)); // The body-plane owner reads this shared spin phase.
     return progress >= 1 ? 0 : Math.PI * 2 * smootherstep01(progress);
   }
 
@@ -496,78 +181,6 @@
       updateDebug();
     }
     return true;
-  }
-
-  function applyDanceFrame(now, undo) {
-    const dance = state.dance;
-    if (!dance) return;
-    const model = currentPlayerMesh();
-    if (!model) {
-      stopDance('player rig lost');
-      return;
-    }
-
-    if (dance.rig?.root !== playerLegHandle()?.group) { dance.rig = captureDanceRig(); dance.previousBeatIndex = null; dance.previousSwingSide = null; dance.lastLandingWorld = { left: null, right: null }; }
-    if (dance.hands?.rig !== playerHandRig()) dance.hands = captureHandState();
-
-    const dt = Math.max(0, Math.min(0.05, (now - dance.lastNow) / 1000));
-    dance.lastNow = now;
-    const bpm = tactusBpm(cfg.danceBpm);
-    const localBeat = (now - dance.startedAt) / (60000 / bpm);
-    const mappedIntensity = grooveScale(cfg.danceGroove) * (DANCE_STYLES[dance.style]?.intensity ?? 1);
-    const motion = danceMotion(dance.style, localBeat, mappedIntensity);
-    const sizeScale = dance.dimensions.width / 0.9;
-
-    window.PlayerBodyTransformComposer?.setChannel?.('social-dance', {
-      priority: 60,
-      rotation: { pitch: 0, yaw: spinRotation(now), roll: motion.bodySway },
-      translation: { x: motion.tangentShift * sizeScale, y: motion.bounce * sizeScale, z: 0 },
-    });
-
-    const compositor = window.ActorRigCompositor; // Standalone fallback also uses the same ownership authority.
-    if (dance.rig && !playerLegHandle()?.hasExternalFootTargets?.()) {
-      const { root, left, right } = dance.rig;
-      undo.push(() => root.updateMatrixWorld?.(true));
-      if (compositor?.captureRenderTransforms([left.thigh, left.calf, left.foot, right.thigh, right.calf, right.foot], 'social-wheel-legacy-legs', undo))
-        applyDanceLegs(dance, localBeat, mappedIntensity, motion);
-      else undo.pop();
-    }
-    if (dance.hands && !dance.hands.rig.getDebug?.()?.poseOwner) {
-      const { left, right, rig } = dance.hands;
-      const lv = left.visible, rv = right.visible;
-      undo.push(() => { left.visible = lv; right.visible = rv; rig.group.updateMatrixWorld?.(true); });
-      if (compositor?.captureRenderTransforms([left, right], 'social-wheel-legacy-hands', undo))
-        applyDanceHands(dance, localBeat, motion, dt);
-      else undo.pop();
-    }
-    state.debug.playerLegRig = !!dance.rig;
-    state.debug.playerHandRig = !!dance.hands;
-  }
-
-  function installRenderHook() {
-    if (state.renderHookInstalled || !THREE.WebGLRenderer) return;
-    const proto = THREE.WebGLRenderer.prototype;
-    const originalRender = proto.render;
-    if (typeof originalRender !== 'function') return; // Standalone previews may use Three's instance render method before the game installs its shared prototype hook.
-    if (originalRender.__socialActionWheelRenderHook) {
-      state.renderHookInstalled = true;
-      return;
-    }
-    function socialActionWheelRender(scene, camera) {
-      // The walk-and-dance runtime and body-plane channel supersede this original renderer in gameplay.
-      if (!state.dance || window.SocialActionDanceRuntime?.installed) return originalRender.call(this, scene, camera);
-      const undo = []; // Legacy standalone draw also rolls back all limb transforms, including legs.
-      try {
-        if (!window.CharacterActionLocks?.isLocked?.('player', 'pose')) applyDanceFrame(performance.now(), undo);
-        return originalRender.call(this, scene, camera);
-      } finally {
-        for (let i = undo.length - 1; i >= 0; i--) { try { undo[i](); } catch (_) {} }
-      }
-    }
-    socialActionWheelRender.__socialActionWheelRenderHook = true;
-    socialActionWheelRender.__socialActionWheelOriginal = originalRender;
-    proto.render = socialActionWheelRender;
-    state.renderHookInstalled = true;
   }
 
   function toast(message, good = true) {
@@ -860,8 +473,6 @@ ${outerRules}
   // pad the authority resolves, which is the same pad gameplay, menus and the
   // held selectors all act on.
   function pollGamepads(frame) {
-    installRigHooks();
-    installRenderHook();
 
     const pad = frame.pad;
     if (!pad) return;
@@ -916,6 +527,9 @@ ${outerRules}
     const controllerOpen = binding('controller', 'socialWheel', cfg.controllerOpen || DEFAULTS.controllerOpen);
     state.debug.desktopOpenBinding = desktopOpen;
     state.debug.controllerOpenBinding = controllerOpen;
+    const runtime = window.SocialActionDanceRuntime?.getDebug?.(); // On-demand status from the actual limb owner, never a second rig registry.
+    state.debug.playerLegRig = !!runtime?.playerLegCaptured;
+    state.debug.playerHandRig = !!runtime?.playerHandCaptured;
     const text = `${state.debug.lastChange} | Open: ${desktopOpen} / ${controllerOpen} | Dodge cancels | ${state.dance ? `Dancing ${state.dance.style}+${state.dance.armStyle}` : 'Not dancing'} | Legs:${state.debug.playerLegRig ? 'yes' : 'pending'} Hands:${state.debug.playerHandRig ? 'yes' : 'pending'}`;
     // social-action-dance-runtime.js appends a "| Runtime:" suffix to this same line;
     // keep it rather than resetting the text (and queuing a mutation) every tick.
@@ -928,8 +542,6 @@ ${outerRules}
     buildUi();
     bindMobileDodge();
     clearLegacyMountConflict();
-    installRigHooks();
-    installRenderHook();
 
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);

@@ -201,15 +201,7 @@ default until a device comparison shows a gain.
 Every hook module keeps a small legacy prototype wrapper used **only** when
 `js/render-hooks.js` is absent (isolated tool pages and unit-test VMs).
 
-**Known quirk — late prototype wrappers never reach the game renderer.**
-`painterly-postprocess.js` wraps the game renderer's
-*instance* `render`, capturing whatever the prototype chain was at that moment.
-A prototype wrapper installed later is skipped by the game renderer.
-`social-action-wheel.js`'s `socialActionWheelRender` (dance hand snapshot/restore)
-is one: it sits on top of the prototype chain but has zero samples in a gameplay
-CPU profile. Migrating it to a `RenderHooks` hook would make it run for the first
-time, so check dance hand poses visually when you do. Hooks registered with
-`RenderHooks` don't have this problem; they run at the base regardless of load order.
+**Legacy player dance wrapper retired.** The wheel only publishes selection and spin state. The existing `SocialActionDanceRuntime` owns additive legs/hands through the compositor and its draw sentinel; `SocialActionBodyPlaneRuntime` owns the pre-render body channel. Neither the wheel nor controller polling installs a renderer/attach/dispose wrapper. Other instance wrappers still require their own migration and visual verification.
 
 ## 5. Render scopes (`WorldRenderPipeline.registerRenderScope`)
 

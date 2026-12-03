@@ -398,3 +398,7 @@ reproduce with `node scripts/rig-writer-census.js`). Triage of the unaware ones:
   through `setSolvedEulerAxes` in `updateCreatureMesh` would remove it, at a per-creature per-frame cost, so it was left alone.
 - The census is a regex triage. The remaining "not individually audited" row, any writer that does not use these
   syntactic forms (`Object.assign`, helper indirection, `matrix.compose`), and standalone tool previews are uncovered.
+
+## Step 2 follow-up: remove superseded player dance owner
+
+The Social Action Wheel no longer maintains Sets of every attached hand and leg rig, wraps their attach/dispose methods, or installs a competing prototype render decorator. The shipped loader already installs the additive dance runtime and body-plane owner. The wheel retains selection, dance locks, spin timing, action claims and UI; rig status is read from the live dance runtime. The isolated UI fixture can still select actions without a renderer; there is no private standalone limb animator. Gameplay visual verification remains necessary.
