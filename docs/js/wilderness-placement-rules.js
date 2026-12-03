@@ -178,19 +178,40 @@
     }
   }
 
-  // One clipped, half-open tile rasterization for both generation masks.
-  // Fractional rectangles reserve every intersected tile, not fractional
-  // typed-array indices. Allocation occurs once per placement search.
+  // A rectangle reserves every tile with positive area overlap. Keep clipping,
+  // validation and rounding identical for bit masks and camp object grids.
+  function reservationTileBounds(cols,rows,x,y,w=1,h=1){
+    if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return null;
+    const left=Math.max(0,Math.floor(x)),right=Math.min(cols,Math.ceil(x+w));
+    const top=Math.max(0,Math.floor(y)),bottom=Math.min(rows,Math.ceil(y+h));
+    return left<right&&top<bottom?{left,right,top,bottom}:null;
+  }
+
   function reservationMask(cols,rows){
-    const mask=new Uint8Array(cols*rows);
+    const mask=new Uint8Array(cols*rows); // Allocated once per placement search.
     function mark(x,y,w=1,h=1){
-      if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return;
-      const left=Math.max(0,Math.floor(x)),right=Math.min(cols,Math.ceil(x+w));
-      if(left>=right)return;
-      const top=Math.max(0,Math.floor(y)),bottom=Math.min(rows,Math.ceil(y+h));
+      const bounds=reservationTileBounds(cols,rows,x,y,w,h); // Shared clipping/rounding.
+      if(!bounds)return;
+      const {left,right,top,bottom}=bounds;
       for(let r=top;r<bottom;r++)mask.fill(1,r*cols+left,r*cols+right);
     }
     return {mask,mark};
+  }
+
+  // Build immutable authored blockers in each faction's synthetic tile view.
+  // Caller still owns terrain/clutter conversion, ID namespace and lifecycle;
+  // no duplicate footprint list, float-index writes or physical collider.
+  function stampCampAuthoredReservations(layout,tiles,objects,profile,footprints,idPrefix){
+    let seq=0; // Stable existing IDs on valid integer-coordinate layouts.
+    visitAuthoredReservations(layout,(x,y,w,h)=>{
+      if(!Number.isFinite(x)||!Number.isFinite(y))return;
+      const id=idPrefix+seq++; // Preserve enumeration sequence even for wholly off-map entries.
+      const bounds=reservationTileBounds(layout.cols,layout.rows,x,y,w,h);
+      if(!bounds)return;
+      const {left,right,top,bottom}=bounds;
+      objects.push({id,type:'unique',x:left,y:top,w:right-left,h:bottom-top,localeMeta:true});
+      for(let r=top;r<bottom;r++)for(let c=left;c<right;c++)if(tiles[r]?.[c])tiles[r][c].occupiedBy=id;
+    },profile,footprints);
   }
 
   // Shared point placement for berries, reagents, buried treasure and ruin
@@ -260,5 +281,5 @@
     sourceTileAllowed,sourceAreaFree,footprintBBox,rectsOverlap,copseTerrainAllowed,
     temporaryTerrainAllowed,temporaryOccupantAllowed,denBoundary,denCliffFootprintAllowed,
     denCliffApproachAllowed,runtimeDenTerrainAllowed,denConnectivityAllowed,waterwayKind,
-    canCoverExportedTerrain,flatScatterAllowed,visitAuthoredReservations,findFlatEmptyTiles,runtimePlacementReserved,reservedPointMask,groundEnemyAllowed,tribePointAllowed,tentEscapeTerrainAllowed,flatFootprint});
+    canCoverExportedTerrain,flatScatterAllowed,visitAuthoredReservations,stampCampAuthoredReservations,findFlatEmptyTiles,runtimePlacementReserved,reservedPointMask,groundEnemyAllowed,tribePointAllowed,tentEscapeTerrainAllowed,flatFootprint});
 });

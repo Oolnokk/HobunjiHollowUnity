@@ -116,6 +116,24 @@ for(const [c,r] of [[2,3],[3,3],[2,4],[3,4],[1,1]]){
 }
 assert.equal(mask[4*8+4],0,'half-open boundary does not claim an unrelated cell');
 assert(fractionCandidates.has('4,4'));
+// Compare both rasterizers against an independent geometric overlap oracle.
+const rects=[[0,0,1,1],[-.5,2,1.5,1],[2.25,2.75,.25,.25],[3.5,3.5,1,1],[7.5,7.5,2,2],[9,1,1,1],[4,4,0,1],[3,3,-1,1],[NaN,1,1,1]];
+for(const [x,y,w,h] of rects){
+  const fixture={cols:8,rows:8};
+  const provider={visitPlacementReservations(_zone,mark){mark(x,y,w,h);}};
+  const actual=rules.reservedPointMask(fixture,[],provider);
+  const tiles=Array.from({length:8},()=>Array.from({length:8},()=>({occupiedBy:null})));
+  const objects=[];
+  const campFixture={cols:8,rows:8,buildings:[{gridX:x,gridZ:y,footprintW:w,footprintD:h}]};
+  // Building anchors default absent/NaN coordinates to zero; the mask
+  // provider above directly verifies malformed-coordinate rejection.
+  if(Number.isFinite(x)&&Number.isFinite(y))rules.stampCampAuthoredReservations(campFixture,tiles,objects,'banditCamp',footprints,'fixture_');
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const expected=Number.isFinite(x)&&Number.isFinite(y)&&w>0&&h>0&&c<x+w&&c+1>x&&r<y+h&&r+1>y;
+    assert.equal(actual[r*8+c],Number(expected),'mask geometric overlap');
+    assert.equal(!!tiles[r][c].occupiedBy,expected,'camp geometric overlap');
+  }
+}
 const index=require('./classic-script-group-index.js').expandClassicScriptGroups(); // Verify the actual game loader runs the shared owner before both callers.
 for(const consumer of ['wild-treasure','ruin-sites','wilderness-map-generator','den-cliff-placement','locale-terrain-placement','temporary-locales','wildlife-spawn','bandit-camps','wilderness-encounter-runtime','rootledoot-encounter']){
   const consumerAt=index.indexOf('src="js/'+consumer+'.js?');

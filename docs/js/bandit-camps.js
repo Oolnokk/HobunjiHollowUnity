@@ -77,16 +77,7 @@
         view.occupiedBy = id;
       }
     }
-    let uniqueSeq = 0;
-    const blockRect = (col, row, w, h) => {
-      if (!Number.isFinite(col) || !Number.isFinite(row)) return;
-      const id = `zunique_${uniqueSeq++}`;
-      objects.push({ id, type: 'unique', x: col, y: row, w: w || 1, h: h || 1, localeMeta: true });
-      for (let r = row; r < row + (h || 1); r++) {
-        for (let cc = col; cc < col + (w || 1); cc++) if (tiles[r]?.[cc]) tiles[r][cc].occupiedBy = id;
-      }
-    };
-    window.WildernessPlacementRules.visitAuthoredReservations(layout,blockRect,'banditCamp',window.WildernessObjectFootprints);
+    window.WildernessPlacementRules.stampCampAuthoredReservations(layout,tiles,objects,'banditCamp',window.WildernessObjectFootprints,'zunique_');
     const zdef = deps.EXTERIOR_ZONES[zoneId];
     const entry = layout.toTownExit
       ? { x: layout.toTownExit.col, y: layout.toTownExit.row }

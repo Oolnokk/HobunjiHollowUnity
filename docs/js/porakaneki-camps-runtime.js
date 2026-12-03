@@ -497,14 +497,7 @@
       }
     }
 
-    let blockerSeq = 0;
-    const blockRect = (col, row, w = 1, h = 1) => {
-      if (!Number.isFinite(col) || !Number.isFinite(row)) return;
-      const id = `${KEY}_blocker_${blockerSeq++}`;
-      objects.push({ id, type: 'unique', x: col, y: row, w, h, localeMeta: true });
-      for (let r = row; r < row + h; r++) for (let c = col; c < col + w; c++) if (tiles[r]?.[c]) tiles[r][c].occupiedBy = id;
-    };
-    window.WildernessPlacementRules.visitAuthoredReservations(layout,blockRect,'tribalCamp',window.WildernessObjectFootprints);
+    window.WildernessPlacementRules.stampCampAuthoredReservations(layout,tiles,objects,'tribalCamp',window.WildernessObjectFootprints,`${KEY}_blocker_`);
 
     const zoneDef = combatDeps.EXTERIOR_ZONES?.[zoneId];
     const entry = layout.toTownExit
