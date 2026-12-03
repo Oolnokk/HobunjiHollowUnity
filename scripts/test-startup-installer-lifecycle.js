@@ -70,7 +70,15 @@ function fixture(){
   const legacy=owner.pollUntilReady(()=>done,100,25);
   done=true;advance(25);await legacy;
   assert.equal(timers.size,0);
-  await assert.rejects(owner.pollUntilReady(()=>{if(done)throw Error('later failure');return false;},100,25),/later failure/);
+  let shouldThrow=false;
+  const laterFailure=owner.pollUntilReady(()=>{if(shouldThrow)throw Error('later failure');return false;},100,25);
+  const rejection=assert.rejects(laterFailure,/later failure/);
+  shouldThrow=true;advance(25);await rejection;
+  assert.equal(timers.size,0,'legacy asynchronous failure releases its timer');
+  const shorter=owner.installWhenReady('shorter-than-interval',()=>false,{timeoutMs:10,intervalMs:250});
+  advance(10);
+  assert.equal(shorter.snapshot().status,'timed-out');
+  assert.equal(timers.size,0,'deadline is honored even when shorter than interval');
 
   // Actual prayer/rest integration: deliberately start without game globals.
   const rest=fixture();
@@ -118,5 +126,21 @@ function fixture(){
   quest.advance(20000);
   assert.equal(quest.timers.size,0);
   assert.equal(Q.SceneReadyPoller.debugSnapshot().installers.find(r=>r.id==='banubu-questline').status,'timed-out');
+  const registered=[];
+  Q.DialogueContent={registerTreeProvider(id){registered.push('tree:'+id);},registerActionHandler(id){registered.push('action:'+id);},registerNodeEnterHandler(id){registered.push('node:'+id);}};
+  Q.CookingSystem={unlockRecipe(){}};
+  Q.KeyItemSystem={defineMany(){registered.push('keys');},define(){}};
+  Q.TeaGrinder={allBlendEffects(){return [];},registerItemDefs(){registered.push('tea');}};
+  Q.BanubuQuestContent={NPC_ID:'banubu',ensureCookingRecipes(){registered.push('recipes');},keyItems:[],stageDefaults:[]};
+  const deps={getQuestProgress:()=>({})};
+  assert(Q.BanubuQuestline.init(deps),'explicit quest initialization can retry after startup timeout');
+  assert.equal(quest.timers.size,0);
+  assert.equal(Q.SceneReadyPoller.debugSnapshot().installers.find(r=>r.id==='banubu-questline').status,'ready');
+  const count=registered.length;
+  assert(count>=5,'real quest registrations happened');
+  Q.BanubuQuestline.init(deps);
+  quest.advance(20000);
+  assert.equal(registered.length,count,'repeat initialization does not re-register quest handlers');
+  assert.equal(quest.timers.size,0);
   console.log('startup lifecycle: timer retirement, duplicate leases, timeout/retry, errors, cancellation and real integrations passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

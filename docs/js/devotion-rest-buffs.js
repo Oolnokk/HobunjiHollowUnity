@@ -137,7 +137,7 @@
     const movementReady = installMovementHook();
     state.potionHooksInstalled = !!window.AlchemySystem; // Alchemy owns its formulas and reads potionStackScale directly.
     const debugReady = installDebugHook();
-    state.lastError = null;
+    if (coreReady) state.lastError = null; // Preserve a failed core load's diagnostic until the dependency really arrives.
     return coreReady && sitReady && promptReady && movementReady && state.potionHooksInstalled && debugReady;
   }
 

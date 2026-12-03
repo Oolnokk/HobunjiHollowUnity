@@ -28,8 +28,11 @@
         const ready = checkReady();
         if (status !== 'pending') return; // A predicate may explicitly cancel its own lease.
         if (ready) finish('ready');
-        else if (performance.now() - startedAt >= timeoutMs) finish('timed-out');
-        else timer = global.setTimeout(poll, intervalMs);
+        else {
+          const remaining = timeoutMs - (performance.now() - startedAt); // Do not wait an entire retry interval beyond the deadline.
+          if (remaining <= 0) finish('timed-out');
+          else timer = global.setTimeout(poll, Math.min(intervalMs, remaining));
+        }
       } catch (error) {
         finish('failed', error);
       } finally {
