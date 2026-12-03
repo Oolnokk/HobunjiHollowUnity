@@ -34219,6 +34219,7 @@
         ACTION_FX_LIMIT,
       });
 
+      window.LivestockItemGenotypePersistence?.install?.(); // Explicit dependency handoff before FarmAnimals begins gameplay.
       window.FarmAnimals?.init({
         getPlayerInteractionRay: currentPlayerInteractionRay, // Same camera/cursor ray rendered by Show Interaction Raycast.
         getInteractionFrameTime: () => lastTime, // Stable rAF cache key used to share one livestock pick across input/UI queries.

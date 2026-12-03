@@ -140,3 +140,5 @@ Use `SceneReadyPoller.installWhenReady('static-feature-id', install, {timeoutMs,
 Harlyao march music and Terror also use named installer leases. Game initialization rechecks immediately before Music.init and Mounts.init. Terror retains its authored slow cached-proximity/HUD sampling interval, but that gameplay interval never retries startup hooks.
 
 Use `SceneReadyPoller.ensureInstalled(id, predicate, options)` for repeated explicit handoffs: it checks a pending lease immediately, does nothing after success, and retries a timed-out or failed lease. Environmental reverb, animal voice and faction hooks use this owner. The ambient dialogue editor loads its voice editor directly after its bindings are declared; standalone preview does not wait for game audio. Native scene waits remain on the Promise API.
+
+Contextual potion selection and livestock genotype persistence use named leases too. ActionArcUI publishes its dependency-ready event after publishing the actual shared arch; game initialization retries the genotype installer before FarmAnimals.init. Removed the redundant Stable Compendium DOM rewrite: current copy is already authored directly in CompendiumUI.
