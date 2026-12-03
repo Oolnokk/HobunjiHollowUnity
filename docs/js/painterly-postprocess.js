@@ -10,7 +10,7 @@
   const MODE_SAMPLE_COUNT = Object.freeze({ off: 0, low: 68, medium: 72, high: 76 });
 
   let mode = loadMode(); // Read by the settings control and shader uniforms.
-  let rendererAttached = false; // Reported by the in-game status/debug API.
+  let compositeRendererSeen = false; // Standalone callers may supply a renderer without the gameplay global.
   let compositeSeenAt = 0; // Reported so mobile testing can confirm the post scene was found.
   let lastError = ''; // Shown in Settings when shader patching/attachment fails.
   const patchedMaterials = new Set(); // Updated by setMode() when the quality dropdown changes.
@@ -466,8 +466,12 @@
     compositeMaterial.uniforms.uHobunjiPaintTexel.value.set(texelX, texelY);
     pipelineFrames += 1;
     if (precompose || compositeMaterial.userData?.hobunjiScreenInkBeforeAtmosphere === true) outlinedFrames += 1;
-    lastPipelineSize = `${size.width}x${size.height}`;
     lastPipelineMode = mode;
+    const reportedSize = `${size.width}x${size.height}`; // Refresh Settings after a completed first pass or resize.
+    if (lastPipelineSize !== reportedSize) {
+      lastPipelineSize = reportedSize;
+      updateStatus();
+    }
     return precompose;
   }
 
@@ -528,12 +532,16 @@
     }
   }
 
+  function hasGameplayRenderer() {
+    return compositeRendererSeen || !!window.__hobunjiGameRenderer;
+  }
+
   function statusText() {
     if (lastError) return `Paint filter error: ${lastError}`;
     if (mode === 'off') return 'Off — no extra texture samples are executed.';
-    if (!rendererAttached) return `${mode} selected — waiting for the gameplay renderer.`;
+    if (outlinesEnabled() === false) return `${mode} selected. Enable Outlines to apply the paint filter.`;
+    if (!hasGameplayRenderer()) return `${mode} selected — waiting for the gameplay renderer.`;
     if (!patchedMaterials.size) return `${mode} selected — waiting for the outline composite's first frame.`;
-    if (outlinesEnabled() === false) return `${mode} selected, but Outlines are off; this experiment currently reuses the outline composite and is inactive.`;
     return `${mode[0].toUpperCase() + mode.slice(1)} active — full-res radius-10/3-bin oil @ .27; watercolor=${MODE_PROFILE[mode]?.waterRadius || 0}px/${MODE_PROFILE[mode]?.waterMix?.toFixed(2) || '0'} mix, stain=1.00; internal=${lastPipelineSize || 'waiting'}; HUD/dialogue stay crisp.`;
   }
 
@@ -563,7 +571,7 @@
   }
 
   function renderComposite(renderer, material, scene, camera) {
-    rendererAttached = true;
+    compositeRendererSeen = true;
     if (!patchCompositeMaterial(material) || mode === 'off') return renderer.render(scene, camera);
 
     const precomposed = runReferencePipeline(renderer, material, scene, camera); // Signals which ink is already baked into the paint source.
@@ -609,7 +617,7 @@
       gpuTiming: { supported: gpuTimer.supported, samples: gpuTimer.samples, disjoint: gpuTimer.disjoint, pending: gpuTimer.pending.length,
         emaMs: { ...gpuTimer.ema }, maxMs: { ...gpuTimer.max } }, // Real GPU milliseconds per painterly pass when the browser exposes timer queries.
       referenceSettings: `oil 10/3/.27 all tiers; watercolor ${MODE_PROFILE[mode]?.waterRadius || 0}/${MODE_PROFILE[mode]?.waterMix?.toFixed(2) || '0'}/1.00/0; gamma .81; crush .18; contrast .80; saturation .68; yellow .08 + blue .67 on vivid yellow-green gate only; tan protection .86; teal 0; deblur 1; debrown 0; revive .80; edge .76; detail 1.00; grain 0`,
-      rendererAttached,
+      rendererAttached: hasGameplayRenderer(),
       compositePatched: patchedMaterials.size > 0,
       compositeSeenAt,
       outlinesEnabled: outlinesEnabled(),

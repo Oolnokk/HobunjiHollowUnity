@@ -51,9 +51,19 @@
     return delta;
   }
 
+  function _pixelProbeLocalShoulderPet() {
+    const player = deps?.player; // Shared selection for the tap details and the temporal facing trace.
+    if (!player) return null;
+    const area = deps.getCurrentArea(); // Only sample a pet in the local player's current scene.
+    for (const pet of deps.companionObjects || []) {
+      if (pet?.health > 0 && pet.areaId === area && (pet.master || player) === player
+        && pet.stableRole === 'shoulderPet' && pet.avatarRef?.group) return pet;
+    }
+    return null;
+  }
+
   function _pixelProbeShoulderPetTransformDebug() {
-    const pet = [...(deps?.companionObjects || [])].find(c =>
-      c?.health > 0 && c.areaId === currentArea && (c.master || player) === player && c.stableRole === 'shoulderPet');
+    const pet = _pixelProbeLocalShoulderPet(); // Read the currently attached pet on each sampled frame.
     if (!pet?.avatarRef?.group) return null;
     const group = pet.avatarRef.group;
     group.updateMatrixWorld?.(true);
@@ -583,12 +593,7 @@
 
   function _pixelProbeShoulderPetLines(hits) {
     const isDescendant = _pixelProbeIsDescendant; // Use the same ancestry check for both creature roles.
-    const currentArea = deps.getCurrentArea();
-    const player = deps.player;
-    let liveActivePet = null;
-    for (const c of deps.companionObjects) {
-      if (c.health > 0 && c.areaId === currentArea && (c.master || player) === player && c.stableRole === 'shoulderPet') { liveActivePet = c; break; }
-    }
+    const liveActivePet = _pixelProbeLocalShoulderPet(); // Match the temporal trace's owner and area selection.
     const _petLayeringPet = deps.getPetLayeringPet();
     const _petLayeringActive = deps.getPetLayeringActive();
     const hitObjects = hits.map(h => h.object);

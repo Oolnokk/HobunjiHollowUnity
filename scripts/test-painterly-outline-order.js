@@ -26,10 +26,17 @@ function verify(load) {
     }
   };
   const ordinaryRender = renderer.render; // Painterly setup must leave standalone renders alone.
-  const window={THREE,RenderABBenchmark:{isRunning:()=>benchmarkRunning}};
+  const status={textContent: ''}; // Collects the same text shown in Settings.
+  const window={THREE,__hobunjiGameRenderer:renderer,__climbDebug:{outlinesSetting:false},RenderABBenchmark:{isRunning:()=>benchmarkRunning}};
   const localStorage={getItem:()=> 'medium',setItem(){}};
-  load({window,THREE,localStorage,document:{getElementById:()=>null},performance:{now:()=>1},setInterval:()=>0,clearInterval(){}});
+  load({window,THREE,localStorage,document:{getElementById:id=>id==='painterlyPostprocessStatus'?status:null},performance:{now:()=>1},setInterval:()=>0,clearInterval(){}});
   const api=window.PainterlyPostprocess, scene=new Scene(), camera={};
+  api.setMode('medium');
+  check(api.snapshot().rendererAttached, 'the live gameplay renderer is available before its first composite');
+  check(status.textContent.includes('Enable Outlines'), 'outlines-off startup explains why painterly is inactive');
+  window.__climbDebug.outlinesSetting = true;
+  api.setMode('medium');
+  check(status.textContent.includes('first frame'), 'enabled outlines wait for the first composite');
   const u={tColor:{value:originalColor},tEdgeId:{value:{}},uTexel:{value:new Vec2()},uSeamOutlinesOn:{value:0},uDepthOutlinesOn:{value:1}};
   const mat=new Mat({uniforms:u,fragmentShader:'varying vec2 vUv;\nvoid main(){vec3 color = texture2D(tColor, vUv).rgb;\nfloat edge=0.0;\ngl_FragColor = vec4(mix(color, vec3(0.0), edge), 1.0);}'});
   scene.add(new Mesh(null,mat));
@@ -44,6 +51,7 @@ function verify(load) {
   check(calls[0].target===calls[3].target,'reuse dead tone target rather than allocate a fourth');
   check(calls[4].target===null && calls[4].paint===2 && calls[4].depth===0,'final draw paints without doubling outlines');
   check(u.uDepthOutlinesOn.value===1 && renderer.autoClear===false && target===null,'restore render state');
+  check(status.textContent.includes('64x32'), 'the first successful paint publishes its target size');
   check(api.snapshot().outlinedFrames===1,'report actual outline-first frames');
   check(queryStarts===0,'benchmark owns GPU queries on a sampled frame');
   check(!mat.fragmentShader.includes('sourcePeak'),'restore original painterly finish');
@@ -59,6 +67,7 @@ function verify(load) {
   calls.length=0; benchmarkRunning=false; api.setMode('high'); originalColor.image={width:96,height:48};
   api.renderComposite(renderer,mat,scene,camera);
   check(calls.length===5 && calls[0].target.texture.image.width===96 && calls[4].paint===3,'resized high-quality frame');
+  check(status.textContent.includes('96x48'), 'the visible status follows a successful resize');
   check(queryStarts===3 && activeQuery===null,'standalone timer resumes on next sampled frame');
   calls.length=0; u.tColor.value=null; api.renderComposite(renderer,mat,scene,camera);
   check(calls.length===1 && calls[0].paint===0 && calls[0].depth===1 && u.uHobunjiPaintMode.value===3,'missing source safely presents unfiltered');
