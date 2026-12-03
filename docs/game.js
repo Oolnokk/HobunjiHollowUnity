@@ -3785,10 +3785,10 @@
 
       function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy) {
         const air = entity?._knockbackLedgeAir;
-        const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Grounded Skeeri shoves must use their own story, not the player's.
+        const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Own story, not the player's.
         const occupancy = air
           ? (x, y) => knockbackAirborneCanOccupyAt(x, y, radiusPx, air)
-          : Number.isFinite(skeeriY) && entity.areaId === 'map_i_dev_random_ruin' && window.DevRandomRuin?.flightClear // Mine flocks shove on the ordinary carved-floor grid.
+          : Number.isFinite(skeeriY) && entity.areaId === 'map_i_dev_random_ruin' && window.DevRandomRuin?.flightClear
             ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE, radiusPx / TILE, .35)
               && Math.abs((window.DevRandomRuin.flightLandingY?.(x / TILE, y / TILE, skeeriY + .05) ?? -Infinity) - skeeriY) < .1
               && window.DevRandomRuin.shaftCreatureCanEnter?.(entity, x, y) !== false

@@ -270,6 +270,7 @@ for(const key of ['flying','perched','wings']) {
   const warming = [api.prewarm(), api.prewarm()]; // Repeated entry requests must share one decoded sprite/rig pass.
   await Promise.all(warming);
   assert.equal(pixelYieldChecks,3,'the source mask preparation offers a browser turn between flying/perched/wings passes');
+  const bakedBefore=api.debugSnapshot().bakedPalettes,hitsBefore=api.debugSnapshot().genotypeCacheHits;
   const readyRig=api.createReadyRig({skeeriPalette:palette}); // Prewarm permits mounting in the current frame.
   assert.deepEqual(readyRig.palette,{body:'#ffffff',eyes:palette.eyes,pattern:undefined});
   const rig = await api.createRig({ skeeriPalette: palette });
@@ -299,7 +300,8 @@ for(const key of ['flying','perched','wings']) {
   assert.equal(api.debugSnapshot().eyeMarkerPixels, 2);
   assert.equal(api.debugSnapshot().furPatternPixels, 2);
   assert.equal(api.debugSnapshot().wingPatternPixels,1);
-  assert.equal(api.debugSnapshot().bakedPalettes,2);
+  assert.equal(api.debugSnapshot().bakedPalettes-bakedBefore,1,'two birds of one genotype bake its poses once');
+  assert.equal(api.debugSnapshot().genotypeCacheHits-hitsBefore,1,'the second bird reuses the genotype cache');
   assert.equal(api.debugSnapshot().prewarmRequests, 2);
   assert.equal(api.debugSnapshot().prewarmFailures, 0);
   assert.equal(api.debugSnapshot().prewarmReady, true);

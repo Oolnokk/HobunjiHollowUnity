@@ -291,7 +291,7 @@
       sharedTextures:entry.textures,onDispose:()=>{if(released)return;released=true;releaseGenotype(entry);}};
     const instance=window.FlyingAnimalRig.create(rig,images);
     instance.restoreTint=()=>instance.setPalette?.('#ffffff',palette.eyes)||false; // Baked body/markings only need a neutral material after hit flashes.
-    instance.restoreTint();snapshot.bakedPalettes++;
+    instance.restoreTint();
     return instance;
   }
   function genotypeKey(palette) {return [palette.body,palette.pattern,palette.eyes].join('|').toLowerCase();}
