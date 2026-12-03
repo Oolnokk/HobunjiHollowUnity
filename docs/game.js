@@ -31543,6 +31543,7 @@
         showToast,
       });
 
+      window.HarlyaoNightMarchMusic?.install?.(); // Recheck the parser-time lease before the soundtrack owner captures live dependencies.
       window.Music?.init({
         calendar,
         player,
@@ -31877,6 +31878,7 @@
         debugLog, // Lets the ranged module report its latest testable behavior in the on-screen mobile debug panel.
       });
 
+      window.HarlyaoTerror?.install?.(); // Recheck before Mounts.init captures the wrapped speed dependency, even after timeout.
       window.Mounts?.init({
         player,
         scene,
