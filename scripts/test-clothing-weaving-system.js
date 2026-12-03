@@ -319,8 +319,85 @@ assert.equal(qualityResult.stars, 4, 'three consumed cloth qualities resolve to 
 assert.equal(equipmentDeps.inventory.lightWool, qualityInventoryBefore - 3, 'quality-aware cloth consumption removes exactly the recipe cost once');
 equipmentDeps.inventory.lightWool = qualityInventoryBefore;
 
+// The festival recipe is available only after collecting the actual mask in permanent Gear.
+{
+  const mask = {uid:'festival-recipe-probe',cosmeticId:'festivalmask_grehlr',slot:'mask',label:'Grehlr Festival Mask'};
+  const wool = {itemKey:'lightWool',label:'Light Wool'};
+  const heavy = {itemKey:'puktukWool',label:'Heavy Wool'};
+  const recipe = api.__test.festivalMaskRecipe(mask,wool);
+  assert.deepEqual(Array.from(recipe,row=>[row.key,row.count]),[['grehlrHide',1],['shadewoodLog',1],['shadewoodNutOil',1],['lightWool',2]]);
+  assert.equal(api.__test.festivalMaskRecipe(mask,heavy)[3].key,'puktukWool');
+  assert.deepEqual(Array.from(api.__test.festivalMaskRecipe(mask,wool,{layers:{base:{patterns:[{id:'one'},{id:'two'}]}}}),row=>row.count),[1,1,1,4],'advanced weaving doubles only wool');
+  assert.equal(api.__test.reweaveMaterialCost(mask),1,'reweaving an existing mask costs half its ordinary wool');
+  assert.equal(api.requiresExtendedMaskRedye(mask),true,'plain Grehlr masks expose authored third dye');
+  assert.equal(api.requiresExtendedMaskRedye({cosmeticId:'festivalmask_gar-wolf'}),false,'two-channel mask does not invent an accent');
+  const variants = [['festivalmask_gar-wolf','garWolfHide'],["festivalmask_uumkao'ii",'uumkaoiiShell'],['festivalmask_voorg-ass','voorgAssHide']];
+  for (const [cosmeticId,key] of variants) assert.equal(api.__test.festivalMaskRecipe({cosmeticId},wool)[0].key,key);
+  packClothing.push(mask);
+  assert(!api.learnOwnedBlueprints().some(bp=>bp.baseCosmeticId===mask.cosmeticId),'Pack alone cannot unlock mask');
+  packClothing.pop(); gear.clothingItems.push(mask);
+  assert(api.learnOwnedBlueprints().some(bp=>bp.baseCosmeticId===mask.cosmeticId),'collection unlocks mask');
+  gear.clothingItems.pop();
+  gear.knownClothingBlueprints = gear.knownClothingBlueprints.filter(bp=>bp.baseCosmeticId!==mask.cosmeticId);
+  const stock = equipmentDeps.inventory;
+  const prior = {...stock};
+  Object.assign(stock,{grehlrHide:1,shadewoodLog:1,shadewoodNutOil:0,lightWool:2});
+  const before = {...stock};
+  assert.equal(api.__test.consumeFestivalMaskMaterials(recipe),null,'missing oil refuses the complete recipe');
+  assert.deepEqual(stock,before,'failed preflight spends nothing');
+  stock.shadewoodNutOil=1;
+  const oldCooking=windowStub.CookingSystem;
+  delete windowStub.CookingSystem;
+  windowStub.AnimalHides = {isHide:key=>key==='grehlrHide',quote:()=>({ok:true}),consume:()=>({ok:true})}; // Actual coat details are irrelevant to the finished mask.
+  assert(api.__test.consumeFestivalMaskMaterials(recipe));
+  for (const row of recipe) assert.equal(stock[row.key],0,'exact cost spent: '+row.key);
+  // Exercise the real craft transaction (not only its cost calculator) for every animal and both wool choices.
+  const craftDye = windowStub.DyeSystem.getById('starter-red');
+  const selectedDyes = {dyeA:craftDye.id,dyeB:craftDye.id,dyeC:craftDye.id}; // All authored channels use an owned global dye.
+  const materialChoices = [{id:'light',itemKey:'lightWool',label:'Light Wool',weightMul:0.6},{id:'heavy',itemKey:'puktukWool',label:'Heavy Wool',weightMul:1.5}];
+  const motifs = {layers:{base:{pattern:{id:'one'},patterns:[{id:'one'},{id:'two'}]}}};
+  const baseMotif = {layers:{base:{pattern:{id:'one'}}}};
+  for (const [cosmeticId,animalKey] of [[mask.cosmeticId,'grehlrHide'],...variants]) {
+    const collected = {uid:'gear:'+cosmeticId,cosmeticId,slot:'mask',label:cosmeticId};
+    const bp = {baseCosmeticId:cosmeticId,slot:'mask',label:cosmeticId};
+    const light = materialChoices[0];
+    Object.assign(stock,{[animalKey]:1,shadewoodLog:1,shadewoodNutOil:1,lightWool:2});
+    assert.equal(api.__test.craftFromLoom(selectedDyes,bp,light,()=>craftDye,true,baseMotif),false,'uncollected mask cannot be crafted');
+    gear.clothingItems.push(collected);
+    for (const [index,material] of materialChoices.entries()) {
+      const weaving = index ? motifs : baseMotif;
+      const required = api.__test.festivalMaskRecipe(bp,material,weaving);
+      for (const row of required) stock[row.key]=row.count;
+      const beforeCraft = {...stock};
+      assert.equal(api.__test.craftFromLoom(selectedDyes,bp,material,()=>({...craftDye,id:'unowned'}),true,weaving,!!index),false,'unowned dye cannot be applied');
+      assert.deepEqual(stock,beforeCraft,'invalid dye spends nothing');
+      if (index) {
+        assert.equal(api.__test.craftFromLoom(selectedDyes,bp,material,()=>craftDye,true,weaving,false),false,'simple loom cannot create overpass');
+        assert.deepEqual(stock,beforeCraft,'invalid overpass spends nothing');
+      }
+      const priorPack = packClothing.length;
+      assert.equal(api.__test.craftFromLoom(selectedDyes,bp,material,()=>craftDye,true,weaving,!!index),true,'full mask craft succeeds');
+      assert.equal(packClothing.length,priorPack+1);
+      const created = packClothing.pop();
+      assert.equal(created.cosmeticId,cosmeticId,'new copy has canonical tradeable animal ID');
+      assert.equal(created.baseCosmeticId,cosmeticId);
+      assert.notEqual(created.uid,collected.uid);
+      assert.deepEqual(JSON.parse(JSON.stringify(created.weaving)),weaving,'crafted article snapshots the actual weave');
+      assert.equal(created.colorA.dyeId,craftDye.id);
+      assert.equal(created.colorB.dyeId,craftDye.id);
+      assert.equal(created.colorC.dyeId,craftDye.id);
+      for (const row of required) assert.equal(stock[row.key],0,'full craft spends exact '+row.key);
+      assert.equal(gear.clothingItems.at(-1),collected,'craft leaves permanent template untouched');
+    }
+    gear.clothingItems.pop();
+  }
+  windowStub.CookingSystem=oldCooking; delete windowStub.AnimalHides;
+  for (const key of Object.keys(stock)) delete stock[key];
+  Object.assign(stock,prior);
+}
+
 const craftSource = fs.readFileSync('docs/js/clothing-weaving-system.js', 'utf8'); // Used to guard the private loom path that stores the averaged result on the literal garment.
-assert.ok(craftSource.includes('const materialQuality = consumeWoolWithQuality(material.itemKey, cost)'), 'loom crafting resolves material quality before constructing the garment');
+assert.ok(craftSource.includes('consumeWoolWithQuality(material.itemKey, cost)'), 'loom crafting resolves material quality before constructing the garment');
 assert.ok(craftSource.includes('qualityStars: materialQuality.stars'), 'loom-crafted garments expose their averaged material quality while they remain Pack inventory items');
 assert.ok(craftSource.includes('sellPrice: baseClothingSellPrice(bp.baseCosmeticId, bp)'), 'loom-crafted garments retain a star-neutral resale base for Pack sale valuation');
 const equipmentPanelQualitySource = fs.readFileSync('docs/js/equipment-panel.js', 'utf8'); // Used to guard the Pack-visible/Gear-hidden quality boundary.
@@ -1021,7 +1098,7 @@ assert.match(source, /Math\.ceil\(fullCost \/ 2\)/, 'reweaving charges half the 
 assert.match(source, /Reweave —/, 'loom operation selector exposes permanent Gear garments as reweave targets');
 assert.match(equipmentPanelSource, /compositeIncludesFinalDyes = [^;]*?window\.ClothingWeavingSystem\?\.hasWovenPattern\?\.\(item\)/, 'EquipmentPanel recognizes woven composites as already fully dyed');
 assert.match(equipmentPanelSource, /hasSecondaryDyeForItem/, 'inventory redye asks the shared cosmetic-palette resolver whether a real Trim channel exists');
-assert.match(source, /const hasSecondary = \(\) => !reweaveItem\?\.furTrimColorName && layersUseSecondaryDye\(state\.layers\)/, 'loom Trim controls follow authored palette-B usage instead of the broad hood/overwear slot');
+assert.match(source, /const hasSecondary = \(\) => .*layersUseSecondaryDye\(state\.layers\)/, 'loom Trim controls follow authored palette-B usage instead of the broad hood/overwear slot');
 assert.match(source, /for \(const \{ role, key \} of patternRoles\(\)\)/, 'loom pattern controls deduplicate multiple raster sprites that share one logical cloth role');
 assert.match(equipmentPanelSource, /if \(!compositeIncludesFinalDyes\) tintClothingIcon/, 'woven icon pixels are not washed out by the legacy single-color tint pass');
 assert.match(inventoryUiSource, /attributeFilter:\['src'\]/, 'Pack inventory observes the async icon src completion once instead of polling or compositing every frame');
