@@ -10,7 +10,8 @@
   const OUTDOOR_MAX_LIGHTEN = 0.25; // Used by the sprite shader at maximum outdoor neglect.
   const OUTDOOR_MAX_DESATURATION = 0.5; // Used by the sprite shader at maximum outdoor neglect.
   const OUTDOOR_BLACK_PRESERVE_MAX = 0.04; // Used by the sprite shader to keep near-black pixels (about RGB 10/255 and darker per channel) out of the pallor pass.
-  const OUTDOOR_SLEEP_SCALE_Y = 0.5; // Used at night; mirrors FarmTroughs' existing simple livestock sleep pose.
+  const OUTDOOR_SLEEP_SCALE_Y = 0.5; // Legacy simulation scale; AnimalSleepPresentation normalizes visible sleep to 75%.
+  const WELFARE_POSE_OWNER = 'outdoor-livestock-welfare'; // Named scale and position contributions on the actual rig generation.
   const VISUAL_LERP_RATE = 4; // Used by live avatars to ease between midnight visual steps instead of snapping.
   const BLOCKED_BARN_ID = ''; // Used only while the resource tick runs: falsy to core, non-null to Nursery's sentinel wrapper.
 
@@ -145,8 +146,23 @@
     animal.__outdoorLivestockWelfarePatched = true;
     animal._outdoorVisualStress = 0; // Smoothed neglect amount used by update() for size/color interpolation.
     animal._outdoorSleepBlend = 0; // Smoothed field-sleep pose amount used by update().
-    animal._outdoorAppliedScaleY = 1; // Tracks the post-update welfare scale so early-returning base updates cannot accumulate it frame over frame.
+    animal._outdoorAppliedScaleY = 1; // Source scale for AnimalSleepPresentation's visible correction.
+    let poseGroup = null; // Only the rig this effect actually claimed, never its replacement.
+    let materialGroup = animal.avatarRef?.group; // Rebind the material cache only when the avatar generation changes.
+    function clearWelfarePose() {
+      if (poseGroup) window.ActorRigCompositor?.clear?.(poseGroup, WELFARE_POSE_OWNER);
+      poseGroup = null;
+      animal._outdoorAppliedScaleY = 1;
+    }
     installMaterialHooks(animal);
+
+    const originalReset = animal.reset; // Ordinary sale/despawn owns actual avatar disposal.
+    if (typeof originalReset === 'function') {
+      animal.reset = function outdoorWelfareReset(...args) {
+        clearWelfarePose();
+        return originalReset.apply(this, args);
+      };
+    }
 
     const originalTick = typeof animal.tick === 'function' ? animal.tick : null; // Preserved so daytime/barn AI remains authoritative.
     if (originalTick) {
@@ -168,14 +184,18 @@
     const originalUpdate = typeof animal.update === 'function' ? animal.update : null; // Preserved so base movement, breathing, blinking, and billboard facing run first.
     if (originalUpdate) {
       animal.update = function outdoorLivestockUpdate(dt) {
-        const group = this.avatarRef?.group; // Restored before the base update, then receives exactly one fresh welfare transform afterward.
-        const previousScaleY = Number(this._outdoorAppliedScaleY) || 1; // Removes last frame's post-scale when dialogue/vat updates return before resetting the group.
-        const groundLift = Number(this.groundLift ?? this.halfHeight) || 0; // Used for both removal and application of the ground-preserving Y correction.
-        if (group && previousScaleY !== 1) {
-          group.scale.y /= previousScaleY;
-          group.position.y += groundLift * (1 - previousScaleY);
-        }
+        // The native update still owns placement and breathing. Release our last
+        // contribution before it runs, including when the rig was just replaced.
+        if (poseGroup) clearWelfarePose();
         const result = originalUpdate.call(this, dt);
+        const group = this.avatarRef?.group; // May differ from the pre-update generation.
+        if (materialGroup !== group) {
+          materialGroup = group;
+          this._outdoorWelfareMaterials = null;
+          installMaterialHooks(this);
+          this._outdoorLastLighten = -1; // Force current welfare uniforms onto the new material generation.
+          this._outdoorLastDesaturation = -1;
+        }
         const status = statusByLivestockId.get(this.livestockId); // Retains saved neglect after rehousing until the recovery-night tick clears it.
         const targetStress = Number(status?.stress) || 0; // Outdoor appearance persists through rehousing and only heals after one completed barn night.
         const targetSleep = status?.outdoors && nightNow() ? 1 : 0; // Outdoor adults stay visible but settle into the field-sleep pose at night.
@@ -186,11 +206,20 @@
         const awakeScaleY = 1 - (1 - OUTDOOR_AWAKE_MIN_SCALE_Y) * this._outdoorVisualStress; // Reaches 0.8 only after the full neglect ramp.
         const sleepScaleY = 1 - (1 - OUTDOOR_SLEEP_SCALE_Y) * this._outdoorSleepBlend; // Reuses the game's existing 50%-height sleep language.
         const finalScaleY = awakeScaleY * sleepScaleY; // Applied after FarmAnimals' own genetic/breathing scale so those systems stay intact.
-        if (group) {
-          group.scale.y *= finalScaleY;
-          group.position.y -= groundLift * (1 - finalScaleY); // Same center-lowering principle used by FarmTroughs sleepers.
+        const compositor = window.ActorRigCompositor;
+        if (group && group.matrixAutoUpdate !== false && Math.abs(1 - finalScaleY) > 1e-7
+          && compositor?.canWriteSolvedTransform?.(group, 'scale')
+          && compositor.canWriteSolvedTransform(group, 'position')) {
+          const groundLift = Number(this.groundLift ?? this.halfHeight) || 0; // Existing ground-preserving authored correction.
+          const scaleOffset = Number(group.scale?.y) * (finalScaleY - 1); // Preserve the current native genetic/breathing scale.
+          if (compositor.setAxis(group, WELFARE_POSE_OWNER, 'scale', 'y', scaleOffset)
+            && compositor.setAxis(group, WELFARE_POSE_OWNER, 'position', 'y', groundLift * (finalScaleY - 1))) {
+            poseGroup = group;
+            this._outdoorAppliedScaleY = finalScaleY;
+          } else {
+            compositor.clear(group, WELFARE_POSE_OWNER); // No partial welfare pose.
+          }
         }
-        this._outdoorAppliedScaleY = finalScaleY;
         setMaterialWelfare(
           this,
           OUTDOOR_MAX_LIGHTEN * this._outdoorVisualStress,
@@ -350,7 +379,7 @@
     for (const animal of deps?.animalObjects || []) liveById.set(animal.livestockId, animal);
     refreshStatuses(list);
     return {
-      mostRecentChange: 'Outdoor adults remain visible and sleep in the field; neglect visuals now use compile-safe cached sprite uniforms and remain until the recovery barn night.',
+      mostRecentChange: 'Outdoor adults retain compile-safe cached sprite uniforms until recovery; shared rig ownership restores only the affected avatar generation and respects vat/absolute poses.',
       constants: {
         fullNeglectNights: OUTDOOR_VISUAL_FULL_NIGHTS,
         awakeMinScaleY: OUTDOOR_AWAKE_MIN_SCALE_Y,
