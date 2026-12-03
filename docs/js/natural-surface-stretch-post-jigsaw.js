@@ -2,7 +2,7 @@
   'use strict';
 
   const THREE = window.THREE; // Used to batch touching plateau geometry and preserve terrain renderer ordering below.
-  if (!THREE) return;
+  if (!THREE || window.NaturalSurfaceStretchPostJigsaw?.installed) return;
 
   const FRAME_DEBUG_HISTORY_LIMIT = 16; // Used to keep mobile-visible cross-mesh diagnostics bounded.
   const CROSS_MESH_UV_OWNER = 'plateau-cliff-cross-mesh-v1'; // Used by the central mapper to preserve a batch-solved plateau cliff during runtime repair.
@@ -243,7 +243,7 @@
 
   function formatPixelProbePerimeterDiagnostics() {
     const surface = window.HobunjiSurfaceStretchUV?.snapshot?.(); // Used as the authoritative live mapping state for mobile-visible verification.
-    if (!surface) return '';
+    if (!surface) return [];
     const parity = window.WildernessCliffSurfaceParity?.snapshot?.() || {}; // Used to display individual solves avoided and material factory reuse on mobile.
     const repair = window.NaturalSurfaceStretchRuntime?.snapshot?.() || {}; // Used to display how often valid UV islands skip expensive repair.
     const post = window.NaturalSurfaceStretchPostJigsaw?.snapshot?.() || {}; // Used to display geometry-owner notifications avoided across auxiliary render passes.
@@ -265,146 +265,46 @@
         lines.push(`  ${entry.label || '(surface)'} surfaces=${entry.patchCount ?? '-'} materialSlot=${entry.materialIndex ?? '*'} edgeWorld=${entry.edgeWorldSize == null ? '-' : Number(entry.edgeWorldSize).toFixed(3)}`);
       }
     }
-    return lines.join('\n');
+    return lines;
   }
 
-  function installPixelProbePerimeterDiagnostics() {
-    const result = document?.getElementById?.('debugProbeResult'); // Used as Pixel Probe's existing mobile-copy report surface; observing it avoids coupling to Pixel Probe's private raycast closure.
-    if (!result || result.__hobunjiSurfacePerimeterFrameObserver || typeof MutationObserver !== 'function') return false;
-    const marker = '=== Natural surface edge-preserving stretch diagnostics ==='; // Used to make observer-triggered appends idempotent when textContent itself causes another mutation.
-    const appendDiagnostics = () => {
-      const text = String(result.textContent || ''); // Used as the finished Pixel Probe report after its asynchronous capture completes.
-      if (!text || text.includes(marker) || !text.startsWith('Pixel Probe report')) return;
-      const diagnostics = formatPixelProbePerimeterDiagnostics(); // Used to append only when the central surface mapper is actually installed.
-      if (diagnostics) result.textContent = text + diagnostics;
-    };
-    const observer = new MutationObserver(() => {
-      if (typeof queueMicrotask === 'function') queueMicrotask(appendDiagnostics);
-      else Promise.resolve().then(appendDiagnostics);
-    }); // Used so the diagnostics are appended after Pixel Probe finishes replacing the report text.
-    observer.observe(result, { childList: true, subtree: true, characterData: true });
-    result.__hobunjiSurfacePerimeterFrameObserver = observer;
+  let postJigsawInspections = 0; // Exposed in the mobile report for automatic and manual surface repair.
+
+  function inspectMesh(mesh) {
+    const runtime = window.NaturalSurfaceStretchRuntime; // The runtime owns natural texture and UV repair.
+    if (!mesh || !runtime?.inspectObject) return false;
+    runtime.inspectObject(mesh);
+    postJigsawInspections++;
     return true;
   }
 
-  if (!installPixelProbePerimeterDiagnostics()) {
-    window.addEventListener?.('DOMContentLoaded', installPixelProbePerimeterDiagnostics, { once: true });
-  }
-
-  const rendererProto = THREE?.WebGLRenderer?.prototype;
-  const terrainRender = rendererProto?.render; // Used as the installed TerrainRenderChunks wrapper we are ordering around.
-  if (!rendererProto || typeof terrainRender !== 'function') return;
-  if (terrainRender.__hobunjiNaturalSurfacePostJigsawWrapped) return;
-  if (!terrainRender.__hobunjiTerrainSurfaceWrapped) return;
-
-  const originalRender = terrainRender.__hobunjiTerrainSurfaceOriginal; // Used to preserve every renderer wrapper that existed before TerrainRenderChunks.
-  const jigsawApi = window.TerrainJigsawUV; // Used to run the exact public jigsaw scan before natural-surface reassertion.
-  const chunkApi = window.TerrainRenderChunks; // Used to keep the existing spatial chunk scan after final natural UVs are restored.
-  const runtime = window.NaturalSurfaceStretchRuntime; // Used to repair stranded textures and restore central surface-island UVs before chunking/render.
-  if (typeof originalRender !== 'function' || !jigsawApi?.scanScene || !chunkApi?.scanScene || !runtime?.inspectObject) return;
-
-  const lastGeometryNoticeAt = new WeakMap(); // Used to avoid rescanning all terrain owners on every outline/depth render pass.
-  const GEOMETRY_NOTICE_INTERVAL_MS = 16; // Used to coalesce same-frame depth/outline passes without delaying terrain-owner updates for half a second.
-  const stats = {
-    renderPasses: 0,
-    geometryNoticeScans: 0,
-    geometryNoticeScansAvoided: 0,
-    jigsawMutations: 0,
-    postJigsawInspections: 0,
-    chunkMutations: 0,
-    terrainGeometryNotifications: 0,
-    manualJigsawCalls: 0,
-  }; // Used by snapshot() for mobile-visible verification of the final ordering guard.
-
   function inspectSceneTerrain(scene) {
     if (!scene?.isScene) return 0;
-    let inspected = 0; // Used to report how many top-level terrain roots were checked after a Jigsaw mutation.
+    let inspected = 0; // Counts the roots the runtime inspected after the bake.
     for (const object of scene.children.slice()) {
-      if (!object) continue;
-      runtime.inspectObject(object);
-      inspected++;
+      if (inspectMesh(object)) inspected++;
     }
-    stats.postJigsawInspections += inspected;
     return inspected;
-  }
-
-  function notifyTerrainGeometryReady(scene) {
-    if (!scene?.isScene) return 0;
-    let notified = 0; // Used to preserve runtime tile-owner geometry updates after Jigsaw/chunk mutation.
-    for (const mesh of scene.children) {
-      const callback = mesh?.userData?.onTerrainGeometryReady;
-      if (typeof callback !== 'function') continue;
-      const revision = Number(mesh.userData.terrainGeometryRevision) || 0; // Used to detect Jigsaw replacement and spatial index reordering.
-      if (mesh.userData.terrainGeometryReadyRevision === revision) continue;
-      const renderedChunk = mesh.children?.find?.(child => child.userData?.terrainRenderChunk); // Used as the shared GPU-facing geometry after spatial splitting.
-      const geometry = renderedChunk?.geometry || mesh.geometry; // Used as the final rendered geometry returned to the terrain owner.
-      if (!geometry?.index) continue;
-      callback(geometry);
-      mesh.userData.terrainGeometryReadyRevision = revision;
-      notified++;
-    }
-    stats.terrainGeometryNotifications += notified;
-    return notified;
-  }
-
-  function wrappedRender(scene, camera) {
-    const now = performance.now(); // Used so both terrain scanners share one timestamp just like the original TerrainRenderChunks wrapper.
-    stats.renderPasses++;
-
-    const jigsawMade = Number(jigsawApi.scanScene(scene, now)) || 0; // Runs legacy/general terrain Jigsaw first because it may replace UV geometry.
-    if (jigsawMade) {
-      stats.jigsawMutations += jigsawMade;
-      inspectSceneTerrain(scene);
-    }
-
-    const chunksMade = Number(chunkApi.scanScene(scene, now)) || 0; // Runs only after the central natural-surface mapper has reclaimed final texture and UV ownership.
-    if (chunksMade) stats.chunkMutations += chunksMade;
-    const lastNotice = scene?.isScene ? lastGeometryNoticeAt.get(scene) : undefined; // Used to preserve eventual notifications while bypassing duplicate auxiliary passes.
-    if (scene?.isScene && (jigsawMade || chunksMade || lastNotice == null || now - lastNotice >= GEOMETRY_NOTICE_INTERVAL_MS)) {
-      lastGeometryNoticeAt.set(scene, now);
-      stats.geometryNoticeScans++;
-      notifyTerrainGeometryReady(scene);
-    } else {
-      stats.geometryNoticeScansAvoided++;
-    }
-    return originalRender.call(this, scene, camera);
-  }
-
-  wrappedRender.__hobunjiNaturalSurfacePostJigsawWrapped = true;
-  wrappedRender.__hobunjiNaturalSurfacePostJigsawOriginal = terrainRender;
-  wrappedRender.__hobunjiTerrainSurfaceWrapped = true; // Preserves feature-detection compatibility for code that checks TerrainRenderChunks' marker.
-  wrappedRender.__hobunjiTerrainSurfaceOriginal = originalRender;
-  wrappedRender.__hobunjiTerrainChunkApi = chunkApi;
-  wrappedRender.__hobunjiTerrainJigsawApi = jigsawApi;
-  rendererProto.render = wrappedRender;
-
-  const previousBakeMesh = jigsawApi.bakeMesh; // Used to preserve public/manual Jigsaw callers that bypass scanScene.
-  if (typeof previousBakeMesh === 'function' && !previousBakeMesh.__hobunjiNaturalSurfacePostJigsawWrapped) {
-    function wrappedBakeMesh(mesh, ...args) {
-      const result = previousBakeMesh.call(this, mesh, ...args);
-      stats.manualJigsawCalls++;
-      if (result && mesh) runtime.inspectObject(mesh);
-      return result;
-    }
-    wrappedBakeMesh.__hobunjiNaturalSurfacePostJigsawWrapped = true;
-    wrappedBakeMesh.__hobunjiNaturalSurfacePostJigsawOriginal = previousBakeMesh;
-    jigsawApi.bakeMesh = wrappedBakeMesh;
   }
 
   window.NaturalSurfaceStretchPostJigsaw = {
     installed: true,
+    inspectMesh,
     inspectSceneTerrain,
+    formatReportLines: formatPixelProbePerimeterDiagnostics,
     snapshot() {
-      return Object.assign({}, stats, {
+      return {
+        ...window.TerrainRenderChunks?.preparationSnapshot?.(),
+        postJigsawInspections,
         surfaceMapper: window.HobunjiSurfaceStretchUV?.snapshot?.() || null,
         perimeterFrame: window.HobunjiSurfacePerimeterFrame?.snapshot?.() || null,
         crossMesh: Object.assign({}, crossMeshStats, { recent: crossMeshStats.recent.slice() }),
-        runtime: runtime.snapshot?.() || null,
-        jigsaw: jigsawApi.snapshot?.() || null,
-        chunks: chunkApi.snapshot?.() || null,
-      });
+        runtime: window.NaturalSurfaceStretchRuntime?.snapshot?.() || null,
+        jigsaw: window.TerrainJigsawUV?.snapshot?.() || null,
+        chunks: window.TerrainRenderChunks?.snapshot?.() || null,
+      };
     },
   };
 
-  debugLog('installed: edge-preserving stretch policy lives only in HobunjiSurfaceStretchUV; this adapter now handles touching-mesa batching plus Jigsaw -> natural repair -> spatial chunk -> render ordering.');
+  debugLog('installed: cross-mesh plateau batching and terrain surface repair use HobunjiSurfaceStretchUV.');
 })();

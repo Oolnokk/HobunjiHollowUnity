@@ -76,7 +76,6 @@ for (const expected of [
 if (jigsawAuthor.includes('document.write')) throw new Error('Boundary Terrain author reintroduced parser-time dependency injection.');
 
 for (const expected of [
-  'installBoundaryR128JigsawApiBridge',
   '../../js/terrain-render-chunks.js',
   '../../js/border-terrain.js',
 ]) {

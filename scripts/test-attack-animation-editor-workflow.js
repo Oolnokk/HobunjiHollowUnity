@@ -54,6 +54,8 @@ assert.match(editor, /id="holdFrac"[^>]*max="1"/, 'exact 100% hold endpoints mus
 
 // Shared held actions are consumed directly; old DOM injection bridge is retired.
 assert.doesNotMatch(heldActions, /presetSelect|loadPresetBtn|statSlotSelect|installCounterShieldEditorPreset/, 'held-action library must not mutate Attack Editor DOM state');
-assert.match(heldActions, /Attack Animation Editor now reads HeldActionAnimations directly/, 'shared held-action ownership should be explicit');
+assert.match(editor, /window\.HeldActionAnimations\?\.\[action\.heldAnimationKey\]/, 'editor resolves authored held actions directly');
+assert.match(heldActions, /window\.HeldActionAnimations = Object\.freeze\(/, 'shared library publishes the authored registry');
+assert.doesNotMatch(heldActions, /_sharedHeldActionPoseBridge|installCounterShieldRuntimePoseBridge/, 'runtime must not replace the combat callback');
 
 console.log('attack animation editor unified workflow regression: ok');

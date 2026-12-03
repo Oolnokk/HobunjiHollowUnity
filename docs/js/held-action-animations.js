@@ -409,68 +409,7 @@
   const isEnemyLoadoutEditor = /\/tools\/enemy-loadout-editor\/(?:index\.html)?$/.test(location.pathname);
   const isAnimationAuthor = /\/tools\/animation-author\/(?:index\.html)?$/.test(location.pathname);
 
-  // The Attack Animation Editor consumes this shared object directly through
-  // its Action registry. Editor-specific DOM injection would create a second
-  // source of truth, so this library deliberately does nothing there.
-  if (isAttackEditor) {
-    // The Attack Animation Editor now reads HeldActionAnimations directly through
-    // its unified Action registry. Do not inject options, synthesize DOM events,
-    // or maintain a second editor state bridge here.
-  } else if (!isAnimationAuthor && !isEnemyLoadoutEditor) {
-    // Counter Shield's combat module predates the shared held-action library and
-    // still owns a private fallback BLOCK_POSE. Once all synchronous combat scripts
-    // have registered their abilities, wrap only Counter Shield's hold callbacks and
-    // substitute this shared authored pose at the triggerWeaponHoldVisual boundary.
-    // No combat timing/damage/stamina code is replaced; only the visual pose payload.
-    const installCounterShieldRuntimePoseBridge = () => {
-      const ability = window.Combat?.abilities?.get?.('counterShield');
-      if (!ability || ability._sharedHeldActionPoseBridge) return false;
-      const methodNames = ['onHoldStart', 'onHoldUpdate'];
-      for (const methodName of methodNames) {
-        const originalMethod = ability[methodName];
-        if (typeof originalMethod !== 'function') continue;
-        ability[methodName] = function sharedCounterShieldPoseCallback(...args) {
-          const deps = window.Combat?.deps;
-          const originalHoldVisual = deps?.triggerWeaponHoldVisual;
-          const authored = window.HeldActionAnimations?.counterShield;
-          if (!authored?.poses || typeof originalHoldVisual !== 'function') {
-            return originalMethod.apply(this, args);
-          }
-          deps.triggerWeaponHoldVisual = function sharedCounterShieldHoldVisual(_durationS, options = {}) {
-            return originalHoldVisual.call(this, authored.durationS || _durationS, {
-              ...options,
-              anim: authored.style || options.anim || 'sweep',
-              pose: authored.poses,
-              windupFrac: authored.windupFrac ?? options.windupFrac,
-              strikeFrac: authored.strikeFrac ?? options.strikeFrac,
-            });
-          };
-          try {
-            return originalMethod.apply(this, args);
-          } finally {
-            deps.triggerWeaponHoldVisual = originalHoldVisual;
-          }
-        };
-      }
-      ability._sharedHeldActionPoseBridge = true;
-      window.__farmLog?.('[counter-shield] shared Attack Editor guard pose bridge installed.', 'info', 'combat');
-      return true;
-    };
-
-    const installWhenReady = () => {
-      if (installCounterShieldRuntimePoseBridge()) return;
-      let attempts = 0;
-      const retry = setInterval(() => {
-        attempts++;
-        if (installCounterShieldRuntimePoseBridge() || attempts >= 40) clearInterval(retry);
-      }, 50);
-    };
-    if (document.readyState === 'loading') {
-      window.addEventListener('DOMContentLoaded', installWhenReady, { once: true });
-    } else {
-      setTimeout(installWhenReady, 0);
-    }
-  }
+  // Combat and the Attack Animation Editor read the shared authored poses directly.
 
   // Cache versions below are bumped whenever their held-item authoring contract changes.
   // This matters on the stable game/editor URLs where the parent held-action script URL itself may be cached.
@@ -514,7 +453,7 @@
     handScripts.push(new URL('js/weapon-stance-drop-runtime.js?v=20261115hposelease06', docsBase).href);
     handScripts.push(new URL('js/crossbow-strike-audio-trim.js?v=20260818a', docsBase).href);
     handScripts.push(new URL('js/weapon-png-scale.js?v=20261126fixedWeaponSize1', docsBase).href);
-    handScripts.push(new URL('js/hand-pixel-probe-diagnostics.js?v=20261129h6d33172', docsBase).href);
+    handScripts.push(new URL('js/hand-pixel-probe-diagnostics.js?v=20261203step2DirectOwners1', docsBase).href);
   }
 
   function loadSequentially(urls) {

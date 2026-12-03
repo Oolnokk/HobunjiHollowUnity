@@ -5641,43 +5641,7 @@
       }
 
       function disposeCreaturePresentation(c) {
-        window.CombatVocalizations?.forgetEntity?.(c);
-        window.BurningAfflictionVfx?.disposeEntity?.(c); // Removes presentation without changing the creature's Burning resource state.
-        (c.scene || scene).remove(c.avatarRef.group);
-        c.avatarRef.dispose();
-        if (c.groundShadow) {
-          (c.scene || scene).remove(c.groundShadow);
-          c.groundShadow.geometry.dispose();
-          c.groundShadow.material.dispose();
-        }
-        disposeBanditWeaponHolder(c._banditToolHolder);
-        c._banditToolHolder = null;
-        disposeBanditWeaponHolder(c._banditRangedToolHolder);
-        c._banditRangedToolHolder = null;
-        if (c._banditFlaskToolHolder) {
-          c._banditFlaskToolHolder.parent?.remove(c._banditFlaskToolHolder);
-          c._banditFlaskToolHolder.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
-          c._banditFlaskToolHolder = null;
-        }
-        if (c._banditTrailMesh) {
-          (c.scene || scene).remove(c._banditTrailMesh);
-          c._banditTrailMesh.geometry.dispose();
-          c._banditTrailMesh.material.dispose();
-          c._banditTrailMesh = null;
-        }
-        window.ResourceRings?.disposeRingHud(c);
-      }
-
-      function disposeBanditWeaponHolder(holder) {
-        if (!holder) return;
-        holder.parent?.remove(holder);
-        // The assembly root stays parented to the holder after scene removal.
-        // Drop it explicitly so it stops ticking and releases its owned layers and fire.
-        for (const weapon of holder.children) window.HobunjiWeaponSpriteAssemblies?.drop(weapon);
-        holder.traverse(object => {
-          if (!object.userData.sharedToolGeometry) object.geometry?.dispose();
-          object.material?.dispose();
-        });
+        return window.CreaturePresentationDisposal.release(c, c?.scene || scene);
       }
 
       // ── Loot & Shop config (docs/config/loot/loot-pools.json,
@@ -31543,6 +31507,8 @@
         showToast,
       });
 
+      window.EnvironmentalReverb?.install?.(); // Recheck before Music/Audio init captures its area resolver.
+      window.HarlyaoNightMarchMusic?.install?.(); // Recheck the parser-time lease before the soundtrack owner captures live dependencies.
       window.Music?.init({
         calendar,
         player,
@@ -31567,6 +31533,7 @@
         EXTERIOR_ZONES,
       });
 
+      window.AnimalVoiceIndependentPlayback?.install?.(); // Recheck the audio adapter before initialization.
       window.AudioSystem?.init({
         TileType,
         TILE,
@@ -31877,6 +31844,7 @@
         debugLog, // Lets the ranged module report its latest testable behavior in the on-screen mobile debug panel.
       });
 
+      window.HarlyaoTerror?.install?.(); // Recheck before Mounts.init captures the wrapped speed dependency, even after timeout.
       window.Mounts?.init({
         player,
         scene,
@@ -32775,6 +32743,8 @@
         removeTarget: target => { if (!window.NpcCombatProfiles?.release(target)) removeSparringTarget(target); },
       });
 
+      window.PorakanekiFactionRules?.install?.(); // Combat and SkillSystem dependencies are now injected.
+      window.DevotionRestBuffs?.install?.(); // Explicit game-init retry, even if the parser-time startup lease expired.
       window.BanubuQuestline?.init?.({
         getQuestProgress: () => window.QuestProgressStore.snapshot(), // Banubu must mutate the same live object TasksPanel and saveMemberWorldData read.
         setQuestStatus: window.QuestProgressStore.setStatus,
@@ -34213,6 +34183,7 @@
         ACTION_FX_LIMIT,
       });
 
+      window.LivestockItemGenotypePersistence?.install?.(); // Explicit dependency handoff before FarmAnimals begins gameplay.
       window.FarmAnimals?.init({
         getPlayerInteractionRay: currentPlayerInteractionRay, // Same camera/cursor ray rendered by Show Interaction Raycast.
         getInteractionFrameTime: () => lastTime, // Stable rAF cache key used to share one livestock pick across input/UI queries.

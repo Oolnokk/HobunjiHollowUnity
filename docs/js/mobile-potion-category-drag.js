@@ -387,7 +387,13 @@
     return true;
   }
 
-  // Handles script-order races via the shared SceneReadyPoller (see its own
-  // header comment) rather than another one-off setInterval.
-  if (!install() && window.SceneReadyPoller) window.SceneReadyPoller.pollUntilReady(install, 10000, 50);
+  function ensureReady() {
+    if (!window.SceneReadyPoller?.ensureInstalled) return install();
+    return window.SceneReadyPoller.ensureInstalled('contextual-potion-selector', install, {timeoutMs:10000,intervalMs:50});
+  }
+  if (!ensureReady()) {
+    // The arc owner publishes after its game-init dependency injection, even after a startup timeout.
+    const onArcReady = () => ensureReady();
+    document.addEventListener?.('hobunji-action-arc-ready', onArcReady, {once:true});
+  }
 })();

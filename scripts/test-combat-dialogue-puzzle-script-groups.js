@@ -45,6 +45,7 @@ const baseline = {
     "js/combat/ranged-hud-reticle.js",
     "js/combat/melee-hud-reticle.js",
     "js/combat/enemy-loadout-rules.js",
+    "js/creature-presentation-disposal.js",
     "js/combat/combat-bandit.js",
     "js/combat/ghoul-special-variants.js",
     "js/combat/bandit-rank-wardrobe.js",

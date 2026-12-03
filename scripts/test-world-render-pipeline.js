@@ -18,6 +18,10 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
 {
   const h = createWorldRenderPipelineHarness().init();
   const { pipeline, log } = h;
+  assert.equal(pipeline.outlinesEnabled, true);
+  h.settings.outlines = false;
+  assert.equal(pipeline.outlinesEnabled, false, 'the status reflects a changed toggle before the next draw');
+  h.settings.outlines = true;
   const mats = pipeline.materials;
   const targets = pipeline.targets;
   assert.ok(mats.shell && mats.targetAllowed && mats.targetBlocked && mats.seamId && mats.composite, 'init builds every outline material');
@@ -95,6 +99,33 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
   pipeline.clearTargetHighlights();
   assert.equal(target.layers.mask & (1 << 2), 0, 'clearing removes the target layer');
   assert.equal(pipeline.hasTargetHighlights(), false);
+}
+
+// Gameplay mechanisms update once for the world frame, and only its final
+// fullscreen composite is handed to the painterly owner.
+{
+  const calls = []; // Records both owners against the real frame orchestrator.
+  const h = createWorldRenderPipelineHarness({ window: {
+    DynamicSurfaces: { runBeforeRender(scene, camera) {
+      assert.equal(scene, h.activeScene);
+      assert.equal(camera, h.camera);
+      assert.equal(h.pipeline.currentPass(), 'idle');
+      calls.push('mechanisms');
+    } },
+    PainterlyPostprocess: { renderComposite(renderer, material, scene, camera) {
+      assert.equal(h.pipeline.currentPass(), 'composite');
+      assert.equal(material, h.pipeline.materials.composite);
+      assert.equal(renderer, h.renderer);
+      calls.push('paint');
+      renderer.render(scene, camera);
+    } },
+  } }).init();
+  h.frame();
+  assert.deepEqual(calls, ['mechanisms', 'paint']);
+  calls.length = 0;
+  h.settings.outlines = false;
+  h.frame();
+  assert.deepEqual(calls, ['mechanisms']);
 }
 
 // The production outline wrapper already blocks the retired material-ID source.

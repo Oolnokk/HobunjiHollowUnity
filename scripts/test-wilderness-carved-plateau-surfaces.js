@@ -124,8 +124,6 @@ assert.doesNotMatch(gameSource, /if \(isExcluded\(tci, tcj\)\) continue/,
   'route geometry must reserve restorable triangles even for tiles carved when the zone first loads');
 assert.match(terrainGeometrySource, /bindRenderedGroundGeometry\(geometry\)[\s\S]{0,1800}this\.isExcludedTile\(c, r\)\) this\.refreshTile\(c, r\)/,
   'initially carved route tiles must be collapsed before the first rendered frame');
-assert.match(terrainChunkSource, /notifyTerrainGeometryReady\(scene\)[\s\S]{0,1800}notifyTerrainGeometryReady\(scene\)/,
-  'the terrain renderer must return the post-jigsaw, post-spatial-split geometry to runtime terrain owners');
 assert.match(zoneRegrowthSource, /zi\.pathNet\?\.refreshTileAndSeam\?\.\(col, row\)/,
   'runtime wilderness edits must toggle the edited route-apron tile and its one-cell cliff seam');
 assert.doesNotMatch(gameSource, /zi\.pathNet = buildPathNetworkGeo\(zi\.grid, zi\.cols, zi\.rows\)/,
@@ -157,13 +155,15 @@ class BufferGeometry {
 }
 const THREE = { BufferAttribute, Float32BufferAttribute: BufferAttribute, BufferGeometry };
 
-// Execute the renderer wrapper with a tiny non-WebGL scene to prove the
+// Execute the terrain hook with a tiny non-WebGL scene to prove the
 // post-transform handoff callback runs before the underlying render call.
 class FakeMesh {}
-class FakeRenderer { render() { this.rendered = true; } }
+class FakeRenderer { render() { assert.strictEqual(handedOffGeometry, hookGeometry, 'the native draw sees the owner updated'); } }
 const hookThree = { BufferAttribute, BufferGeometry, Mesh: FakeMesh, WebGLRenderer: FakeRenderer };
 const hookWindow = { THREE: hookThree };
-vm.runInNewContext(terrainChunkSource, { window: hookWindow, performance, console });
+const hookContext = vm.createContext({ window: hookWindow, performance, console }); // Both modules share the same prototype and hook registry.
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'render-hooks.js'), 'utf8'), hookContext);
+vm.runInContext(terrainChunkSource, hookContext);
 const hookGeometry = new BufferGeometry()
   .setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]), 3))
   .setIndex(new BufferAttribute(new Uint16Array([0, 1, 2]), 1));
@@ -179,7 +179,7 @@ const hookScene = { isScene: true, userData: {}, children: [{
 hookScene.children[0].parent = hookScene;
 new hookThree.WebGLRenderer().render(hookScene, {});
 assert.strictEqual(handedOffGeometry, hookGeometry,
-  'the installed renderer wrapper must hand the final geometry back before drawing');
+  'the installed terrain hook must hand the final geometry back before drawing');
 
 const TileType = {
   GRASS: 'grass', PATH: 'path', TRENCH: 'trench', RAISED: 'raised',

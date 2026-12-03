@@ -172,3 +172,37 @@ const noop = () => {}; // Shared no-op for unrelated browser and UI callbacks.
 }
 
 console.log('instrument gear, dance spin input and NPC preference behavior passed');
+
+
+// The wheel owns UI/actions, not a second rig registry or renderer decorator.
+{
+  const source=read('docs/js/social-action-wheel.js');
+  const originalRender=()=>{};
+  const legs={attach:()=>{}},hands={attach:()=>{}};
+  const originalLeg=legs.attach,originalHand=hands.attach;
+  let acquired=0,released=0,time=100;
+  const model={traverse(){throw Error('wheel must not scan a rig to start a dance');}};
+  const window={
+    THREE:{WebGLRenderer:function(){}},
+    ProceduralLegAnimation:legs,ProceduralHandAttachments:hands,
+    PlayerBodyTransformComposer:{getPlayerMesh:()=>model,clearChannel(){}},
+    CharacterActionLocks:{acquire(){acquired++;return{release(){released++;}};}},
+    WorldActionInputClaims:{setClaims(){},clearClaims(){}},
+  };
+  window.THREE.WebGLRenderer.prototype.render=originalRender;
+  vm.runInNewContext(source,{window,document:{readyState:'loading',addEventListener(){}},performance:{now:()=>time}});
+  const wheel=window.SocialActionWheel;
+  assert(wheel.startDance('side-step','overhead-punch'));
+  assert(wheel.isDancing());
+  assert.equal(acquired,1);
+  assert(wheel.spin());
+  time+=100;
+  assert(wheel.spinRotation()>0);
+  assert(!wheel.spin(),'overlapping spin rejected');
+  assert(wheel.stopDance());
+  assert.equal(released,1);
+  assert.equal(legs.attach,originalLeg);
+  assert.equal(hands.attach,originalHand);
+  assert.equal(window.THREE.WebGLRenderer.prototype.render,originalRender);
+  assert(!/installRigHooks|socialActionWheelRender|applyDanceFrame/.test(source),'superseded paths retired');
+}

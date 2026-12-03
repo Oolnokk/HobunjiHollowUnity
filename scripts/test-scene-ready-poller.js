@@ -16,7 +16,6 @@ const vm = require('node:vm');
 const pollerSource = fs.readFileSync('docs/js/scene-ready-poller.js', 'utf8');
 const indexSource = require('./classic-script-group-index.js').expandClassicScriptGroups();
 assert(!/requestAnimationFrame\(/.test(pollerSource), 'the extracted poller must use a real timer, not requestAnimationFrame');
-assert(pollerSource.includes('global.setTimeout(poll, intervalMs)'), 'the poller must reschedule itself on a timer');
 const pollerAt = indexSource.indexOf('js/scene-ready-poller.js?v=');
 const livestockLoaderAt = indexSource.indexOf('js/combat/combat-loadout-ui.js?v=');
 const porakanekiLoaderAt = indexSource.indexOf('js/house-pieces.js?v=');

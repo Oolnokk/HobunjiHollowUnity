@@ -107,14 +107,19 @@
     if(leg.elapsed<leg.duration)return false;
     state.leg=null;return true;
   }
+  function releasePresentation(actor) {
+    if (deps?.despawnCreature) return deps.despawnCreature(actor);
+    if (window.CreaturePresentationDisposal?.release(actor)) return;
+    actor.avatarRef?.group?.parent?.remove?.(actor.avatarRef.group);
+    actor.groundShadow?.parent?.remove?.(actor.groundShadow);
+    actor.avatarRef?.dispose?.();
+  }
   function retireBird(state){
     const a=state.actor;
     window.TzatzulLiveVisuals?.release?.(a,'flock streamed out');
     window.PerchSupport?.forget?.(a);a.onBranch=null;
     deps?.hostileObjects?.delete?.(a);
-    a.avatarRef?.group?.parent?.remove?.(a.avatarRef.group);
-    a.groundShadow?.parent?.remove?.(a.groundShadow);
-    a.avatarRef?.dispose?.();
+    releasePresentation(a);
     debug.unloaded++;
   }
   function cleanupSession(session){
@@ -288,7 +293,7 @@
     actor.def=Object.assign(Object.create(actor.def||null),{hostile:false,attacks:[]}); // Wild birds never choose the player/large prey in generic AI.
     const home={x:pos.x,z:pos.z,y:nest.worldY}; // The shelf is the actual perch surface; native groundLift determines each bird's foot height, not an extra invisible air gap.
     const perch=window.PerchSupport?.point?.(nest.id+':bird:'+index,actor.x,actor.y,home.y);
-    if(!perch||!window.PerchSupport.attach(actor,perch)){actor.avatarRef?.dispose?.();return null;}
+    if(!perch||!window.PerchSupport.attach(actor,perch)){releasePresentation(actor);return null;}
     deps.hostileObjects.add(actor);
     const state={id:nest.id+':'+index,slot:index,actor,home,nest,phase:'rest',cooldown:1.5+index*.38,
       serial:0,leg:null,target:null,struck:false}; // Group hunters share a nest, but own staggered attack flights.

@@ -582,13 +582,13 @@
   function renderFrame(now) {
     const { renderer, camera } = deps;
     const PerfProfiler = window.PerfProfiler;
-    // "Render CPU" in the overlay only shows the average cost of a single
-    // renderer.render() call; outlines chain several per frame, so this
-    // bucket captures the true per-frame total.
+    // Native render CPU/pass measures individual hook-observed submissions;
+    // this bucket includes the complete world render pipeline per frame.
     const renderPassPerf = PerfProfiler?.begin('render passes');
     const activeScene = deps.getActiveScene();
     const area = deps.getCurrentArea();
     window.ProbePerformanceCapture?.markArea?.(area);
+    window.DynamicSurfaces?.runBeforeRender?.(activeScene, camera); // Apply mechanisms once before visibility scopes and all world draws.
     const isZone = deps.isZoneArea(area);
     deps.getPlayerTile(playerTile);
     scopeCtx.scene = activeScene; scopeCtx.camera = camera; scopeCtx.isZone = isZone;
@@ -911,7 +911,11 @@
     _postMat.uniforms.uDepthOutlinesOn.value = screenInkBeforeAtmosphere ? 0 : (generatedOutlineMode === 'screen' && shellMaskRT ? 1 : 0);
     _postMat.userData||={};
     _postMat.userData.hobunjiScreenInkBeforeAtmosphere=screenInkBeforeAtmosphere; // Painterly diagnostics must recognize ink already baked into tColor.
-    try {renderer.render(_postScene, _postCamera);}
+    try {
+      const painterly = window.PainterlyPostprocess; // Only the final world composite can run the paint passes.
+      if (painterly?.renderComposite) painterly.renderComposite(renderer, _postMat, _postScene, _postCamera);
+      else renderer.render(_postScene, _postCamera);
+    }
     finally {_postMat.userData.hobunjiScreenInkBeforeAtmosphere=false;PerfProfiler?.end(rpCompositePerf);}
     // Perception Mode silhouettes go on top of the finished composite so the
     // painterly/outline post-process can't smear them.
@@ -1048,7 +1052,9 @@
     // Read-only views for diagnostics/tests
     get materials() { return { shell: shellOutlineMat, targetAllowed: targetOutlineGreenMat, targetBlocked: targetOutlineRedMat, seamId: _furnitureIdMat, composite: _postMat }; },
     get targets() { return { main: _mainRT, seamId: _edgeIdRT }; },
+    get outlinesEnabled() { return deps?.settings.outlines() ?? null; }, // Settings and diagnostics can read the live toggle before the next frame.
     get camera() { return deps?.camera || null; }, // The gameplay camera every world pass uses (diagnostics).
+    getActiveScene: () => deps?.getActiveScene?.() || null, // On-demand scene access without retaining a retired scene in the profiler.
     defaultGeneratedOutlineMode: DEFAULT_GENERATED_OUTLINE_MODE,
     getGeneratedOutlineMode: () => generatedOutlineMode,
     setGeneratedOutlineMode,

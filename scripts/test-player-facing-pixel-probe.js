@@ -3,6 +3,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const vm = require('node:vm');
 
 const rotation = fs.readFileSync('docs/js/perp-rotation.js', 'utf8'); // Checked below for per-player clamp-state instrumentation.
 const probe = fs.readFileSync('docs/js/pixel-probe.js', 'utf8'); // Checked below for mobile-visible temporal reporting.
@@ -34,4 +35,27 @@ assert.ok(probe.includes('legsWorld='), 'copied trace includes the world-space l
 assert.ok(probe.includes('feetWorld='), 'copied trace distinguishes root yaw from individual feet');
 assert.ok(probe.includes('travel='), 'copied trace compares direction with actual movement');
 assert.ok(probe.includes("finish('composed-render')"), 'render-scoped dump identifies the composed pose separately from the fallback');
+// Exercise the live temporal sampler without exposing a new game API.
+const window = {};
+vm.runInNewContext(probe.replace(/\}\)\(\);\s*$/, 'window.sampleShoulder = _pixelProbeShoulderPetTransformDebug; })();'), {
+  window,
+  THREE: { Raycaster: class {} },
+  performance: { now: () => 17 }, // Deterministic sample timestamp without a browser clock.
+  document: { getElementById: () => null },
+});
+const player = {}; // Explicit local player dependency, with no ambient game globals.
+const avatarRef = { group: { rotation: { y: 0.4 } } }; // Records the yaw sampled during real Pixel Probe captures.
+const pet = { health: 2, areaId: 'farm', stableRole: 'shoulderPet', pngRot: 0.8, avatarRef };
+const others = [
+  { ...pet, master: {}, pngRot: 0.2 },
+  { ...pet, areaId: 'town' },
+  { ...pet, health: 0 },
+  { ...pet, stableRole: 'companion' },
+  { ...pet, avatarRef: null },
+];
+const companionObjects = new Set([...others, pet]);
+window.PixelProbe.init({ player, companionObjects, getCurrentArea: () => 'farm' });
+assert.equal(window.sampleShoulder().pngRot, 0.8, 'temporal diagnostics use the living, local shoulder pet');
+companionObjects.delete(pet);
+assert.equal(window.sampleShoulder(), null, 'only a rendered, living local shoulder pet enters the trace');
 console.log('Player-facing Pixel Probe diagnostic wiring checks passed.');

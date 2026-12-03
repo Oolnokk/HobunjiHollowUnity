@@ -6,6 +6,9 @@
   const CHANGE_SUMMARY = 'Rested prevents hourly player yawns for 3h, Well Rested needs 8h of sleep, and yawning quarters native walking speed using the existing combat locomotion hook.'; // Used by mobile diagnostics to identify the latest integration layer.
   const CORE_URL = 'js/temple-prayer-rest-blessings.js?v=20261130h49c473b'; // Used to load the single blessing/save/menu authority before installing integration-only fixes.
   const state = { coreLoaded: false, sitAliasInstalled: false, promptHookInstalled: false, movementHookInstalled: false, potionHooksInstalled: false, lastPromptAnchor: null, lastPrayerSlot: null, lastError: null }; // Used by the in-game diagnostic snapshot.
+  let readiness = null; // Shared bounded startup lease, retried by the real game initialization handoff.
+  const promptOwners = new WeakSet(); // Prevent reinstalling through later wrappers that compose this owner.
+  const movementOwners = new WeakSet(); // Exactly one rest multiplier wrapper per Combat namespace.
   let prayerPromptAnchor = null; // Reused world-space anchor that makes Pray float ahead of the player like a targeted-object interaction.
 
   function finite(value, fallback = 0) {
@@ -20,7 +23,7 @@
     script.dataset.hobunjiTemplePrayerCore = '1';
     script.src = CORE_URL;
     script.async = false;
-    script.addEventListener?.('load', () => { state.coreLoaded = true; installAll(); });
+    script.addEventListener?.('load', () => { install(); }); // Real dependency completion, including after a timeout.
     script.addEventListener?.('error', () => { state.lastError = `Failed to load ${CORE_URL}`; });
     document.head?.appendChild(script);
     return false;
@@ -72,7 +75,7 @@
   function installFloatingPromptHook() {
     const popup = window.WorldPopupText;
     if (!popup?.syncInteractionPrompts) return false;
-    if (popup.syncInteractionPrompts.__templePrayerWrapped) { state.promptHookInstalled = true; return true; }
+    if (promptOwners.has(popup) || popup.syncInteractionPrompts.__templePrayerWrapped) { promptOwners.add(popup); state.promptHookInstalled = true; return true; }
     const original = popup.syncInteractionPrompts.bind(popup); // Used so Pray participates in the exact same floating targeted-object list as all other world interactions.
     const wrapped = function syncPrayerPrompt(options = {}) {
       if (!prayerEligible()) { state.lastPrayerSlot = null; return original(options); }
@@ -92,6 +95,7 @@
     };
     wrapped.__templePrayerWrapped = true;
     popup.syncInteractionPrompts = wrapped;
+    promptOwners.add(popup);
     state.promptHookInstalled = true;
     return true;
   }
@@ -99,7 +103,7 @@
   function installMovementHook() {
     const combat = window.Combat;
     if (!combat?.getMovementSpeedMul) return false;
-    if (combat.getMovementSpeedMul.__templeRestWrapped) { state.movementHookInstalled = true; return true; }
+    if (movementOwners.has(combat) || combat.getMovementSpeedMul.__templeRestWrapped) { movementOwners.add(combat); state.movementHookInstalled = true; return true; }
     const original = combat.getMovementSpeedMul.bind(combat); // Used to layer the small Well Rested speed bonus after every existing combat/equipment movement modifier.
     const wrapped = function restedMovementMultiplier(...args) {
       const restMultiplier = window.TemplePrayerRestBlessings?.movementSpeedMultiplier?.() || 1;
@@ -108,6 +112,7 @@
     };
     wrapped.__templeRestWrapped = true;
     combat.getMovementSpeedMul = wrapped;
+    movementOwners.add(combat);
     state.movementHookInstalled = true;
     return true;
   }
@@ -126,16 +131,26 @@
   }
 
   function installAll() {
+    const coreReady = ensureCoreLoaded(); // Install independent hooks even if the core script is still loading.
+    const sitReady = installSitAlias();
+    const promptReady = installFloatingPromptHook();
+    const movementReady = installMovementHook();
+    state.potionHooksInstalled = !!window.AlchemySystem; // Alchemy owns its formulas and reads potionStackScale directly.
+    const debugReady = installDebugHook();
+    if (coreReady) state.lastError = null; // Preserve a failed core load's diagnostic until the dependency really arrives.
+    return coreReady && sitReady && promptReady && movementReady && state.potionHooksInstalled && debugReady;
+  }
+
+  function install() {
     try {
-      ensureCoreLoaded();
-      installSitAlias();
-      installFloatingPromptHook();
-      installMovementHook();
-      state.potionHooksInstalled = !!window.AlchemySystem; // Alchemy owns all formulas and reads potionStackScale directly.
-      installDebugHook();
+      if (readiness?.snapshot().status === 'pending') return readiness.checkNow();
+      if (!window.SceneReadyPoller?.installWhenReady) return installAll(); // Isolated tests/partial pages; game loader supplies the shared owner.
+      readiness = window.SceneReadyPoller.installWhenReady('devotion-rest', installAll, {timeoutMs:60000,intervalMs:250});
+      return readiness.snapshot().status === 'ready';
     } catch (error) {
       state.lastError = String(error?.stack || error?.message || error);
       window.__farmLog?.(`[prayer/rest integration] ${state.lastError}`, 'warn');
+      return false;
     }
   }
 
@@ -149,18 +164,17 @@
       prayerSlot: state.lastPrayerSlot,
       promptAnchor: state.lastPromptAnchor,
       hooks: { sitAliasInstalled: state.sitAliasInstalled, promptHookInstalled: state.promptHookInstalled, movementHookInstalled: state.movementHookInstalled, potionHooksInstalled: state.potionHooksInstalled },
-      lastError: state.lastError,
+      startup: readiness?.snapshot() || null,
+      lastError: state.lastError || readiness?.snapshot().error || null,
     };
   }
-
-  installAll();
-  const installTimer = window.setInterval(installAll, 250); // Used to catch game-owned debug/combat/alchemy objects that initialize after this parser-time compatibility bridge.
 
   window.DevotionRestBuffs = Object.freeze({
     version: 6,
     debugSnapshot,
     potionStackScale,
-    _installTimer: installTimer,
+    install,
   });
   window.__devotionRestDebug = debugSnapshot;
+  install(); // Shared readiness owns retries; there is no permanent install interval.
 })();

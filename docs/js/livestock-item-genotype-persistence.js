@@ -386,8 +386,13 @@
     return true;
   }
 
+  function ensureReady() {
+    if (!window.SceneReadyPoller?.ensureInstalled) return install();
+    return window.SceneReadyPoller.ensureInstalled('livestock-genotype-persistence', install, {timeoutMs:INSTALL_RETRY_TIMEOUT_MS,intervalMs:INSTALL_RETRY_MS});
+  }
+
   window.LivestockItemGenotypePersistence = {
-    install,
+    install: ensureReady,
     groupsFor,
     consumeVariant,
     acquireNestItem, ruinBroodRemaining,
@@ -425,11 +430,5 @@
     },
   };
 
-  if (!install()) {
-    // Same script-order race every other late-loaded module hits (FarmAnimals
-    // may not be installed yet) -- retried via the shared SceneReadyPoller
-    // (see its own header comment) rather than another one-off setInterval.
-    window.SceneReadyPoller.pollUntilReady(install, INSTALL_RETRY_TIMEOUT_MS, INSTALL_RETRY_MS);
-    document.addEventListener('DOMContentLoaded', install, { once: true });
-  }
+  if (!ensureReady()) document.addEventListener('DOMContentLoaded', ensureReady, { once: true });
 })();

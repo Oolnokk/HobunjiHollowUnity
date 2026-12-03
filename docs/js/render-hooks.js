@@ -64,7 +64,8 @@
   // (outermost first). Matches the wrapper chain order they had before the
   // migration so their observable nesting is unchanged.
   const ORDER = Object.freeze({
-    ANIMAL_ELEVATION: 50, // Outermost: animals/mounts/companions lifted before anything poses against them.
+    TERRAIN_SURFACE_PREPARATION: 25, // Publish final terrain geometry before presentation reads it.
+    ANIMAL_ELEVATION: 50, // animals/mounts/companions lifted before anything poses against them.
     DEATH_MARK: 100,
     TOWN_BODY_ELEVATION: 150, // Before the composer reads its channels.
     DRUNK_PRONE: 200,

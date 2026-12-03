@@ -438,6 +438,13 @@
     }
     return isActive(session);
   }
+  function releasePresentation(actor) {
+    if (deps?.despawnCreature) return deps.despawnCreature(actor);
+    if (window.CreaturePresentationDisposal?.release(actor)) return;
+    actor.avatarRef?.group?.parent?.remove?.(actor.avatarRef.group);
+    actor.groundShadow?.parent?.remove?.(actor.groundShadow);
+    actor.avatarRef?.dispose?.();
+  }
   function newActor(session,size,x,z,y,tier,index,spawnSlot=0) {
     const spec=SPECIES[size],unit=Number(deps?.TILE)||64; // Shared creature factory creates the native targetable combat avatar.
     const actor=deps?.makeCreatureEntity?.(spec.key,x*unit,z*unit,{
@@ -452,8 +459,9 @@
     actor.skeeriFlightPose=size==='large'?'perched':'flap'; // Hatch exits are airborne hover points, not solid perches.
     const perch=window.PerchSupport?.point?.('skeeri:'+session.seed+':'+index,x*unit,z*unit,y);
     if(!perch || !window.PerchSupport.attach(actor,perch)){
-      actor.avatarRef?.group?.parent?.remove?.(actor.avatarRef.group);
-      actor.avatarRef?.dispose?.();snapshot.failedSpawns++;return null;
+      releasePresentation(actor);
+      snapshot.failedSpawns++;
+      return null;
     }
     const scaledHealth=Math.max(1,Math.round(spec.health*(1+.16*tier))); // Difficulty scales durability without changing authored species defaults.
     actor.maxHealth=scaledHealth;actor.health=scaledHealth;
@@ -557,9 +565,7 @@
         window.PerchSupport?.forget?.(state.actor);
         state.actor.onBranch=null;state.actor.branchSurfaceY=0;
         deps?.hostileObjects?.delete?.(state.actor);
-        state.actor.avatarRef?.group?.parent?.remove?.(state.actor.avatarRef.group);
-        state.actor.groundShadow?.parent?.remove?.(state.actor.groundShadow);
-        state.actor.avatarRef?.dispose?.();
+        releasePresentation(state.actor);
       }
       for(const mesh of session.roots){mesh.parent?.remove(mesh);mesh.traverse?.(node=>{node.geometry?.dispose?.();});}
       for(const mat of session.materials)mat.dispose?.();

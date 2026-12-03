@@ -261,29 +261,10 @@
     };
   }
 
-  function installRendererHook() {
-    const OriginalRenderer = window.THREE?.WebGLRenderer;
-    if (!OriginalRenderer || OriginalRenderer.__hobunjiDynamicSurfaceWrapped) return;
-    const WrappedRenderer = function (...args) {
-      const instance = new OriginalRenderer(...args);
-      const originalRender = instance.render.bind(instance);
-      instance.render = function (scene, camera) {
-        runBeforeRender(scene, camera);
-        return originalRender(scene, camera);
-      };
-      return instance;
-    };
-    WrappedRenderer.prototype = OriginalRenderer.prototype;
-    try { Object.setPrototypeOf(WrappedRenderer, OriginalRenderer); } catch (_) {}
-    WrappedRenderer.__hobunjiDynamicSurfaceWrapped = true;
-    window.THREE.WebGLRenderer = WrappedRenderer;
-  }
-
   window.DynamicSurfaces = Object.freeze({
     registerSurface, pressurePlateSurface, samplePressurePlate, registerBlocker, registerPit,
     remove, clearScope, sampleSupport, jumpStepBoostAt, pointInPit, crossedStoryPit, blockerAt,
-    addBlockerFilter, addBeforeRenderClient, debugSnapshot,
+    addBlockerFilter, addBeforeRenderClient, runBeforeRender, debugSnapshot,
   });
 
-  installRendererHook();
 })();

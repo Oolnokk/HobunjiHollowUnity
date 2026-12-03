@@ -325,4 +325,22 @@ chargedCombat.counterShieldAuthoredVisuals.update();
 assert.equal(chargedCombat.counterShieldAuthoredVisuals.snapshot().activeMotionTrailGhosts, 0);
 assert(chargedCombat.counterShieldAuthoredVisuals.snapshot().pooledMotionTrailGhosts > 0, 'ended glow releases ghosts into the pool');
 
+ // A retiring holder must release borrowed visuals before its own resources are disposed.
+chargedCombat.weaponChargeGlow.set('player', 1, { color: 0xffaa33, motionTrail: true });
+for (let n = 0; n < 10; n++) {
+  motionMs += 20; weaponX += .2;
+  chargedCombat.counterShieldAuthoredVisuals.update();
+}
+assert(chargedCombat.counterShieldAuthoredVisuals.snapshot().activeMotionTrailGhosts > 0);
+const borrowedGeometry = motionSource.geometry; // Source resource must survive borrower release.
+const borrowedMap = motionSource.material.map; // Shared source texture must survive as well.
+chargedCombat.counterShieldAuthoredVisuals.releaseHolder(motionHolder);
+chargedCombat.counterShieldAuthoredVisuals.releaseHolder(motionHolder);
+assert.equal(chargedCombat.counterShieldAuthoredVisuals.snapshot().activeMotionTrailGhosts, 0);
+assert.equal(motionSource.children.length, 0, 'retirement removes silhouette meshes');
+assert.strictEqual(motionSource.geometry, borrowedGeometry);
+assert.strictEqual(motionSource.material.map, borrowedMap);
+chargedCombat.weaponChargeGlow.clear('player');
+chargedCombat.counterShieldAuthoredVisuals.update();
+
 console.log('combat performance/parity: scratch reuse, expiration, spatial neighbors and affliction trails passed');

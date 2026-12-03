@@ -45,7 +45,7 @@ context.DialogueContent = {
   getNpcDlgState: id => factionStates.get(id),
   adjustNpcFavor(id, amount) { factionStates.get(id).favor += amount; return amount; }
 };
-context.SceneReadyPoller = { pollUntilReady() {} };
+context.SceneReadyPoller = { ensureInstalled() { return false; } }; // Isolate death attribution from startup hook installation.
 context.fetch = async () => ({ ok: true, json: async () => ({ reputation: {} }) });
 let crossfire = false;
 context.TribeCamps = { hasSharedEnemyNearby: () => crossfire };
