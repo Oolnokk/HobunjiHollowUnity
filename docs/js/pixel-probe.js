@@ -1925,6 +1925,13 @@
       }
     }
 
+    // The hand domain owns formatting; Pixel Probe owns the only report publication.
+    try {
+      const handLines = window.HobunjiHandPixelProbeDiagnostics?.formatReportLines?.();
+      if (Array.isArray(handLines)) lines.push(...handLines);
+    } catch (error) {
+      lines.push('Procedural hand diagnostics unavailable: ' + String(error?.message || error));
+    }
     const resultEl = document.getElementById('debugProbeResult');
     if (resultEl) resultEl.textContent = lines.join('\n');
     const screenshotEl = document.getElementById('debugProbeScreenshot');

@@ -1,17 +1,10 @@
-// Appends procedural-hand render diagnostics to mobile Pixel Probe reports.
-// PixelProbe keeps its report builder private, so observe the existing report DOM
-// instead of coupling the hand system back into that large diagnostic module.
+// Formats procedural-hand diagnostics on demand for the shared Pixel Probe.
+// The report owner invokes this provider once per capture, before publishing text.
 (() => {
   'use strict';
 
   const SECTION = '=== Procedural hand diagnostics ===';
-  let observer = null; // MutationObserver used below to extend each freshly-captured probe report exactly once.
-
-  function appendHandDiagnostics() {
-    const report = document.getElementById('debugProbeResult');
-    const text = report?.textContent || '';
-    if (!report || !text.startsWith('Pixel Probe report') || text.includes(SECTION)) return;
-
+  function formatReportLines() {
     const parity = window.HobunjiHandOutlineParity?.getDebug?.() || null;
     const frame = window.ProceduralHandFrameDriver?.getDebug?.() || [];
     const handPerf = window.ProceduralHandFrameDriver?.getPerfStats?.() || null; // Captured only when a mobile Pixel Probe report is requested.
@@ -85,27 +78,8 @@
       lines.push('Hand frame driver: no managed hand rigs');
     }
 
-    report.textContent = text + lines.join('\n');
+    return lines;
   }
 
-  function install() {
-    const report = document.getElementById('debugProbeResult');
-    if (!report || observer) return false;
-    observer = new MutationObserver(() => appendHandDiagnostics());
-    observer.observe(report, { childList: true, subtree: true, characterData: true });
-    appendHandDiagnostics();
-    return true;
-  }
-
-  if (!install()) {
-    const timer = setInterval(() => {
-      if (install()) clearInterval(timer);
-    }, 250);
-    setTimeout(() => clearInterval(timer), 15000);
-  }
-
-  window.HobunjiHandPixelProbeDiagnostics = Object.freeze({
-    appendNow: appendHandDiagnostics,
-    get installed() { return !!observer; },
-  });
+  window.HobunjiHandPixelProbeDiagnostics = Object.freeze({ formatReportLines });
 })();

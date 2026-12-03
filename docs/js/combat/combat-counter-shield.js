@@ -666,12 +666,15 @@
 
     function raiseBlockPose(deps) {
       const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Defensive raise uses the weapon's real animation speed.
-      deps.triggerWeaponHoldVisual((BLOCK_WINDUP_S + BLOCK_STRIKE_S) / shapeStats.speed, {
-        anim: 'sweep',
-        pose: BLOCK_POSE,
+      const authored = window.HeldActionAnimations?.counterShield; // Read the shared editor-authored stance at the actual presentation boundary.
+      const hasAuthoredPose = !!authored?.poses; // Isolated combat fixtures may omit the held-action library.
+      const fallbackDuration = BLOCK_WINDUP_S + BLOCK_STRIKE_S;
+      deps.triggerWeaponHoldVisual((hasAuthoredPose && authored.durationS) || fallbackDuration / shapeStats.speed, {
+        anim: hasAuthoredPose ? authored.style || 'sweep' : 'sweep',
+        pose: hasAuthoredPose ? authored.poses : BLOCK_POSE,
         meleeSpacing: false, // Defensive raised-block stance is not an attack; the automatic thrust counter still receives normal melee spacing.
-        windupFrac: BLOCK_WINDUP_S / (BLOCK_WINDUP_S + BLOCK_STRIKE_S),
-        strikeFrac: 1,
+        windupFrac: (hasAuthoredPose ? authored.windupFrac : null) ?? BLOCK_WINDUP_S / fallbackDuration,
+        strikeFrac: (hasAuthoredPose ? authored.strikeFrac : null) ?? 1,
       });
     }
 
