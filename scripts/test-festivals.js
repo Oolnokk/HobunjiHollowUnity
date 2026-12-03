@@ -6,7 +6,7 @@ const vm = require('node:vm'); // Isolated calendar, inventory, and save state.
 const town = JSON.parse(fs.readFileSync('docs/config/maps/hobunji_hollow_town.map.json')); // Authored base and five complete variants.
 const load = (context, name) => vm.runInContext(fs.readFileSync(`docs/js/${name}.js`, 'utf8'), context, { filename: name }); // Shared production loader.
 let civilDay = 1, year = 1155, time = 100, area = 'town', blocked = false; // Deterministic world/civil calendar and action state.
-let hour=12; // Serving tables follow the ordinary evening schedule; other festival fixtures keep noon.
+let hour=12, suspended=false; // Serving tables follow the ordinary evening schedule; other festival fixtures keep noon.
 let position = { c: 0, r: 0 }, saved = 0, dancing = false, duelQuest = null, costume = null; // Observable runtime boundaries.
 const festivalScheduleOverrides = new Map(); // Captures real FestivalSystem destination providers for weekday/daytime host tests.
 const inventory = { meal: 3, keepsake: 2, gold: 500, forbidden: 1, wine: 0 }; // Inventory totals must agree with tracked quality.
@@ -18,6 +18,9 @@ const deltas = []; // Records actual favor mutations, not UI promises.
 const window = { InventoryStacks: { MAX_TOTAL: 9999 }, DialogueContent: { getNpcDlgState: id => ({ favor: favors[id] || 0 }), adjustNpcFavor: (id, amount, reason) => deltas.push({ id, amount, reason }) }, NpcGifting: { isItemGiftable: ({ key }) => !!defs[key] }, NpcWardrobe: { registerAppearanceDecorator: (id, fn) => { costume = fn; }, slotForCosmetic: id => id.includes('hood') ? 'hood' : 'body', refreshWalkerAppearance() {} }, NpcScheduling: { registerTargetOverride(id, provider) { festivalScheduleOverrides.set(id, provider); } }, EffectBuffBar: { registerProvider() {}, refresh() {} }, FestivalUI: { close() {}, update() {} }, SocialActionWheel: { startDance: () => (dancing = true), stopDance: () => { dancing = false; }, getDebug: () => ({ dancing }) }, MusicMinigame: { beginPlayerSession() {} }, HobunjiDrunkGameplayBridge: { isAlcoholDef: def => def.label === 'Wine' }, CombatTutorial: { active: () => false, start: quest => { duelQuest = quest; return true; } } }; // Public integrations; production festival logic itself is not mocked.
 const context = vm.createContext({ window, document: { hidden: false }, performance: { now: () => time }, console }); // No browser or network needed.
 load(context, 'festival-calendar'); load(context, 'map-layout-system');
+vm.runInContext(fs.readFileSync('docs/config/scratchbones-config.js', 'utf8'), context); // Actual catalog.
+window.DyeSystem = { getCatalog: () => window.SCRATCHBONES_CONFIG.game.dyes.catalog, getById: id => window.SCRATCHBONES_CONFIG.game.dyes.catalog.find(dye => dye.id === id), toClothingColor: dye => dye ? {...dye.color,hex:dye.hex,dyeId:dye.id,label:dye.label} : null }; // Catalog adapter for real color classification.
+load(context, 'item-traits');
 window.CalendarSystem = { isInitialized: () => true, monthNumber: () => Math.floor((civilDay - 1) / 28) + 1, dayOfMonth: () => (civilDay - 1) % 28 + 1, aotYearNumber: () => year, getHour: () => hour, currentWeekdayName: () => 'Anan' }; // Assigned after MapLayoutSystem so its real civil bridge isn't installed around a stub.
 window.CookingSystem = {
   registerCookedDefinition: (key, def) => { defs[key] = { ...def, isCookedFood: true }; },
@@ -32,7 +35,7 @@ window.CookingSystem.peekLowestQuality=key=>key==='meal'?3:key==='grehlrBaby'?2:
 const mealServices=new Map(); // Captures providers while the separate table-system regression exercises real targeting.
 window.FurnitureTableSystem={registerService:(id,provider)=>mealServices.set(id,provider)};
 const api = window.FestivalSystem, calendar = window.FestivalCalendar; // Production APIs under test.
-api.init({ getHeldMealChoice:()=>heldChoice, inventory, getItemDefs: () => defs, getNpcs: () => npcs, getWalkers: () => npcs.map(rec => ({ rec, area: 'town' })), getTownMap: () => town, getArea: () => area, getPlayerTile: () => position, getDecorSize: key => ({ fw: key === 'tableLong' ? 4 : key === 'rug' ? 2 : 1, fd: key === 'rug' ? 2 : 1 }), isBlocked: () => blocked, refresh() {}, save: () => { saved++; }, toast() {}, grantMask: () => true, tellStory: () => ({ ok: true }) });
+api.init({ getHeldMealChoice:()=>heldChoice, inventory, getItemDefs: () => defs, getNpcs: () => npcs, getWalkers: () => npcs.map(rec => ({ rec, area: 'town' })), getTownMap: () => town, getArea: () => area, getPlayerTile: () => position, getDecorSize: key => ({ fw: key === 'tableLong' ? 4 : key === 'rug' ? 2 : 1, fd: key === 'rug' ? 2 : 1 }), isBlocked: () => blocked, isFestivalSuspended:()=>suspended, refresh() {}, save: () => { saved++; }, toast() {}, grantMask: () => true, tellStory: () => ({ ok: true }) });
 function visit(id, type) {
   hour=17; // Within every ordinary festival gathering, including Hachutukara's evening window.
   const def = calendar.get(id); // Move time and feet to the real authored interaction anchor.
@@ -157,17 +160,56 @@ assert.equal(api.blessingMultiplier('goodwill'),1.15,'older ancestor blessings s
 api.restore({ blessing: { stat: 'speed', level: 'broken', expiresDay: Infinity } }); assert.equal(api.blessingMultiplier('speed'), 1);
 // Hachutukara has no activity UI. Ordinary Talk owns annual gifts; masks stay render copies.
 civilDay=calendar.ordinal(1,22);hour=17;position={c:30,r:30};
-const original={id:'friend',equippedCosmetics:['old_hood','robe'],appearance:{speciesId:'mao-ao'}};
+npcs[0].gifts={liked:['hueBlue','hueGreen','muted','dark','bright'],disliked:['hueRed'],hated:['hot']}; // Muted preferences must remain respected.
+const original={id:'friend',equippedCosmetics:['old_hood','robe'],appliedDyes:{MASK:'old',TORSO:'untouched'},appearance:{speciesId:'mao-ao',bodyColors:{__hobunjiWovenClothing:[{slot:'mask',weaving:{}},{slot:'torso',weaving:{}}]}}};
 const dressed=costume(original);assert.notStrictEqual(dressed,original);assert.deepEqual(original.equippedCosmetics,['old_hood','robe']);
 assert(dressed.equippedCosmetics.some(id=>id.startsWith('festivalmask_')));
+const maskChannels = Object.keys(dressed.appliedDyes).filter(key=>key.startsWith('MASK')); // A/B plus authored C accent.
+assert.equal(maskChannels.length,dressed.equippedCosmetics.includes('festivalmask_grehlr')?3:2);
+assert.equal(new Set(maskChannels.map(key=>dressed.appliedDyes[key])).size,maskChannels.length);
+for (const key of maskChannels) {
+  const tags=window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv(dressed.appliedDyes[key]));
+  assert(tags.every(tag=>npcs[0].gifts.liked.includes(tag)),'all dye classifications are liked');
+  assert(tags.includes('muted')&&!tags.includes('hot'),'hated saturation excluded');
+}
+assert.deepEqual(costume(original).appliedDyes,dressed.appliedDyes,'repeatable palette');
+assert.equal(original.appliedDyes.MASK,'old','canonical wardrobe unchanged');
+assert.equal(dressed.appliedDyes.TORSO,'untouched');
+assert.equal(original.appearance.bodyColors.__hobunjiWovenClothing.length,2);
+assert.equal(dressed.appearance.bodyColors.__hobunjiWovenClothing.length,1,'old mask weaving removed only from render copy');
 const visiting={id:'farfriend',equippedCosmetics:['robe'],appearance:{speciesId:'mao-ao'}};
-assert(costume(visiting).equippedCosmetics.some(id=>id.startsWith('festivalmask_')),'visiting NPC wears a mask too');
+const visitorCostume=costume(visiting); // Unseeded visitors receive vivid fallback dyes.
+assert(visitorCostume.equippedCosmetics.some(id=>id.startsWith('festivalmask_')),'visiting NPC wears a mask too');
+assert(visitorCostume.appliedDyes.MASK&&visitorCostume.appliedDyes.MASK_B);
+assert.notEqual(visitorCostume.appliedDyes.MASK,visitorCostume.appliedDyes.MASK_B);
+for (const key of ['MASK','MASK_B']) assert(window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv(visitorCostume.appliedDyes[key])).includes('hot'));
 const donor={rec:npcs[0],area:'town',root:{position:{x:30,z:30}}};
+suspended=true;assert.strictEqual(costume(original),original,'flood suspension removes costumes');assert.equal(api.greetHachutukara(donor),false,'suspended festival does not grant masks');suspended=false;
 assert.equal(api.actionButton(),null);assert.equal(api.activityProps().length,0);assert.equal(api.npcRewardAction(donor),null);
 assert.equal(api.perform('duel',{propId:'festival_hachutukara_18'}).ok,false);assert.equal(duelQuest,null);
 hour=16.99;assert.equal(api.greetHachutukara(donor),false);assert.strictEqual(costume(original),original);
 hour=17;assert.equal(api.greetHachutukara(donor),true);assert.equal(inventory.festivalSweet,3);assert.equal(buckets.festivalSweet[5],3);assert.equal(defs.festivalSweet.foodEffects.strength,20);
 assert.equal(api.greetHachutukara(donor),false);assert.equal(api.receiveNpcReward(donor,'festival_npc_sweet').ok,false);
+const tradeDye = window.DyeSystem.getCatalog().find(dye=>{const tags=window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv({dyeId:dye.id,hex:dye.hex}));return tags.length && tags.every(tag=>npcs[0].gifts.liked.includes(tag));}); // An actually liked color.
+let tradeItem={uid:'trade-mask',cosmeticId:'festivalmask_gar-wolf',slot:'mask',label:'Gar Wolf Festival Mask',colorA:window.DyeSystem.toClothingColor(tradeDye),colorB:window.DyeSystem.toClothingColor(tradeDye),colorC:window.DyeSystem.toClothingColor(tradeDye),weaving:{layers:{base:{pattern:{patternLabel:'Festival weave'}}}}};
+const oldGifting = window.NpcGifting; // Load the production reaction scoring, then restore existing fixture for later festival tests.
+delete window.NpcGifting; load(context,'npc-gifting');
+Object.assign(context.document,{documentElement:{dataset:{}},addEventListener(){}}); // Clothing's shared DOM hook registers once in the headless fixture.
+load(context,'clothing-weaving-system'); // Production NPC pattern descriptor adapter.
+window.EquipmentPanel={festivalMaskForTrade:()=>tradeItem,exchangeFestivalMask:(uid,article)=>{if(uid!==tradeItem?.uid)return false;tradeItem={...article,uid};return true;}};
+assert(api.socialOptionsFor(donor).some(option=>option.id==='trade-masks'));
+favors.friend=79;assert.equal(api.tradeMask(donor).ok,false,'requires at least two hearts');
+favors.friend=80;const disliked=window.DyeSystem.getCatalog().find(dye=>window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv({dyeId:dye.id,hex:dye.hex})).includes('hot')&&window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv({dyeId:dye.id,hex:dye.hex})).includes('hueRed'));
+const likedCopy=tradeItem;tradeItem={...tradeItem,colorA:window.DyeSystem.toClothingColor(disliked),colorB:window.DyeSystem.toClothingColor(disliked),colorC:window.DyeSystem.toClothingColor(disliked)};
+assert.equal(api.tradeMask(donor).ok,false,'unliked colors rejected');
+tradeItem=likedCopy;const beforeTrade=costume(original);assert.equal(api.tradeMask(donor).ok,true);
+assert.equal(tradeItem.cosmeticId,beforeTrade.equippedCosmetics.find(id=>id.startsWith('festivalmask_')));
+assert.equal(tradeItem.colorA.dyeId,beforeTrade.appliedDyes.MASK);
+assert.equal(costume(original).appliedDyes.MASK,likedCopy.colorA.dyeId,'NPC now wears offered dye');
+api.restore(api.serialize());assert.equal(costume(original).appliedDyes.MASK,likedCopy.colorA.dyeId,'trade survives reload');
+assert.deepEqual(JSON.parse(JSON.stringify(costume(original).appearance.bodyColors.__hobunjiWovenClothing.find(item=>item.slot==='mask').weaving)),likedCopy.weaving,'woven pattern follows the exchanged mask after reload');
+assert.equal(api.tradeMask(donor).ok,true,'trade back');assert.deepEqual(JSON.parse(JSON.stringify(tradeItem.weaving)),likedCopy.weaving,'returned Pack mask retains its pattern');
+favors.friend=120;window.NpcGifting=oldGifting;delete window.EquipmentPanel;
 assert.equal(api.greetHachutukara({...donor,rec:npcs[1],root:{position:{x:100,z:100}}}),false);
 hour=22;assert.equal(api.greetHachutukara({...donor,rec:npcs[1]}),false);assert.strictEqual(costume(original),original);assert.strictEqual(costume(visiting),visiting,'visitor restores ordinary clothing at closing');
 // Five Blossoms is a static buffet and free-form dancing; the board cannot grant an old flat Favor reward.
