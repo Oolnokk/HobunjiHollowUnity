@@ -582,9 +582,8 @@
   function renderFrame(now) {
     const { renderer, camera } = deps;
     const PerfProfiler = window.PerfProfiler;
-    // "Render CPU" in the overlay only shows the average cost of a single
-    // renderer.render() call; outlines chain several per frame, so this
-    // bucket captures the true per-frame total.
+    // Native render CPU/pass measures individual hook-observed submissions;
+    // this bucket includes the complete world render pipeline per frame.
     const renderPassPerf = PerfProfiler?.begin('render passes');
     const activeScene = deps.getActiveScene();
     const area = deps.getCurrentArea();
@@ -1049,6 +1048,7 @@
     get materials() { return { shell: shellOutlineMat, targetAllowed: targetOutlineGreenMat, targetBlocked: targetOutlineRedMat, seamId: _furnitureIdMat, composite: _postMat }; },
     get targets() { return { main: _mainRT, seamId: _edgeIdRT }; },
     get camera() { return deps?.camera || null; }, // The gameplay camera every world pass uses (diagnostics).
+    getActiveScene: () => deps?.getActiveScene?.() || null, // On-demand scene access without retaining a retired scene in the profiler.
     defaultGeneratedOutlineMode: DEFAULT_GENERATED_OUTLINE_MODE,
     getGeneratedOutlineMode: () => generatedOutlineMode,
     setGeneratedOutlineMode,

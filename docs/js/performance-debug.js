@@ -40,8 +40,6 @@
     frameMs: 0,
     renderCpuMs: 0,
     renderSamples: 0,
-    renderer: null,
-    scene: null,
     calls: 0,
     triangles: 0,
     points: 0,
@@ -124,62 +122,39 @@
     perfState.scanMs = performance.now() - start;
   }
 
-  // Patching THREE.WebGLRenderer.prototype.render doesn't reach the game's
-  // actual renderer: r128 defines render() as an own instance property set
-  // inside the constructor closure, not on the shared prototype, and this
-  // codebase also constructs several OTHER independent WebGLRenderer
-  // instances (character-creation preview, farm-panel-core's 3D preview, …)
-  // whose own construction-order relative to the r128 compatibility bridge
-  // (js/social-action-r128-render-bridge.js) isn't guaranteed — so a
-  // prototype patch here could silently attach to the wrong instance, or
-  // none at all, while never erroring. game.js instead hands this module
-  // its one real gameplay renderer directly via attachRenderer() right
-  // after constructing it, and this patches that exact instance.
-  let rendererProfilerRetries = 0;
+  // Register only while profiling: ordinary renders pay no extra callback or timer.
+  let removeRendererProfiler = null; // Unregisters the diagnostic render hook on disable.
   function installRendererProfiler() {
-    const renderer = root.__hobunjiGameRenderer;
-    if (!renderer) {
-      // game.js may not have reached renderer creation yet if this module's
-      // own (async-loaded) script happens to run unusually early — retry
-      // for a few seconds rather than permanently giving up.
-      if (rendererProfilerRetries++ < 40) setTimeout(installRendererProfiler, 250);
-      return false;
-    }
-    if (renderer.__hobunjiPerfWrapped) return true;
-    const original = renderer.render;
-    if (typeof original !== 'function') return false;
-    renderer.__hobunjiPerfWrapped = true;
-    renderer.render = function hobunjiProfiledRender(scene, camera) {
-      // Captured unconditionally (cheap: two reference assignments) so
-      // getLiveGpuInfo() below can report real-time renderer.info numbers
-      // — and the low-FPS auto-snapshot watcher can trigger a cache audit
-      // — without requiring the user to have opted into the (heavier)
-      // Performance Profiler overlay first.
-      perfState.renderer = this;
-      perfState.scene = scene;
-      if (!profilerEnabled) return original.call(this, scene, camera);
-      const start = performance.now();
-      const result = original.call(this, scene, camera);
-      const elapsed = performance.now() - start;
-      perfState.renderCpuMs += elapsed;
-      perfState.renderSamples += 1;
-      const info = this.info;
-      if (info) {
-        perfState.calls = Number(info.render?.calls) || 0;
-        perfState.triangles = Number(info.render?.triangles) || 0;
-        perfState.points = Number(info.render?.points) || 0;
-        perfState.lines = Number(info.render?.lines) || 0;
-        perfState.geometries = Number(info.memory?.geometries) || 0;
-        perfState.textures = Number(info.memory?.textures) || 0;
-      }
-      return result;
-    };
-    // held-object-render-order.js's internal depth-replay passes look for the
-    // TRUE, undecorated render() by walking a chain of __hobunji*Original
-    // markers (see its unwrapRendererRender) — without this marker those
-    // replay passes stop unwrapping here instead of reaching the real render.
-    renderer.render.__hobunjiPerfDebugOriginal = original;
+    if (removeRendererProfiler) return true;
+    if (!root.RenderHooks?.register) return false;
+    removeRendererProfiler = root.RenderHooks.register({
+      id: 'performance-debug-native-pass',
+      owner: 'performance-debug.js',
+      scope: 'render',
+      order: 1e9,
+      appliesTo: ctx => ctx.renderer === root.__hobunjiGameRenderer,
+      before: () => performance.now(),
+      afterRender(ctx, startedAt) {
+        if (!Number.isFinite(startedAt)) return;
+        perfState.renderCpuMs += performance.now() - startedAt;
+        perfState.renderSamples += 1;
+        const info = ctx.renderer.info; // Current native submission counters, not preview renderer counters.
+        if (info) {
+          perfState.calls = Number(info.render?.calls) || 0;
+          perfState.triangles = Number(info.render?.triangles) || 0;
+          perfState.points = Number(info.render?.points) || 0;
+          perfState.lines = Number(info.render?.lines) || 0;
+          perfState.geometries = Number(info.memory?.geometries) || 0;
+          perfState.textures = Number(info.memory?.textures) || 0;
+        }
+      },
+    });
     return true;
+  }
+
+  function uninstallRendererProfiler() {
+    removeRendererProfiler?.();
+    removeRendererProfiler = null;
   }
 
   function ensureLongTaskObserver() {
@@ -432,7 +407,7 @@
         const lod = root.GeometryAutoLOD?.snapshot?.();
         return `Render reuse: ${lod?.enabled ? `${lod.renderGeometryChecks} AutoLOD source checks · ${lod.renderSwaps} draw swaps` : 'AutoLOD off'}`;
       })(),
-      `Render CPU ${avgRender.toFixed(2)} ms`,
+      `Native render CPU/pass ${avgRender.toFixed(2)} ms`,
       `Creature path searches: ground ${groundDetour?.samples || 0} (max ${(groundDetour?.max || 0).toFixed(2)} ms) · cliff ${cliffDetour?.samples || 0} (max ${(cliffDetour?.max || 0).toFixed(2)} ms)`,
       `Draw calls ${formatCount(perfState.calls)}   tris ${formatCount(perfState.triangles)}`,
       `GPU refs  geom ${formatCount(perfState.geometries)}   tex ${formatCount(perfState.textures)}`,
@@ -506,7 +481,7 @@
     if (profilerEnabled) {
       if (now - perfState.lastScanTs >= 1000) {
         perfState.lastScanTs = now;
-        scanVisibleGeometry(perfState.scene);
+        scanVisibleGeometry(getDevActiveScene());
       }
       const target = overlay || ensureProfilerOverlay();
       target.style.display = 'block';
@@ -602,6 +577,7 @@
       ensureLongFrameObserver(); // Browser-provided attribution for >50ms frames, opt-in alongside existing profiling.
       ensureProfilerOverlay();
     } else {
+      uninstallRendererProfiler();
       stopLongTaskObserver();
       stopLongFrameObserver();
       const overlay = document.getElementById('perfProfilerOverlay');
@@ -929,7 +905,7 @@
     try {
       if (typeof getActiveScene === 'function') return getActiveScene();
     } catch (_) {}
-    return perfState.scene || null;
+    return root.WorldRenderPipeline?.getActiveScene?.() || null;
   }
 
   function getCloudForestMistLayers(scene = getDevActiveScene()) {
@@ -1158,7 +1134,7 @@
     box.appendChild(title);
 
     const perf = makeCheckboxRow('settingPerfProfiler', 'Performance Profiler', profilerEnabled,
-      'Renderer CPU time, draw calls, triangles, resource counts, long tasks, and a once-per-second visible-geometry breakdown. Profiling has overhead, so this is off by default.');
+      'Native render CPU time per pass, draw calls, triangles, resource counts, long tasks, and a once-per-second visible-geometry breakdown. Profiling has overhead, so this is off by default.');
     perf.input.addEventListener('change', () => setProfilerEnabled(perf.input.checked));
     box.appendChild(perf.row);
     const frameHint = document.createElement('div'); // Mobile instructions for the new forced-layout attribution in the existing copyable report.
@@ -1436,11 +1412,9 @@
     }).catch(error => log(`[TreeAssets] Baked tree preload failed: ${error?.message || error}; procedural fallback remains active.`, 'warn', 'assets'));
   }
 
-  // Live renderer.info numbers, independent of whether the (heavier,
-  // opt-in) Performance Profiler overlay is turned on — installRendererProfiler
-  // above always captures perfState.renderer, so this works from boot.
+  // Read the gameplay renderer directly, even when the diagnostic hook is off.
   function getLiveGpuInfo() {
-    const info = perfState.renderer?.info;
+    const info = root.__hobunjiGameRenderer?.info;
     if (!info) return null;
     return {
       geometries: Number(info.memory?.geometries) || 0,
@@ -1577,7 +1551,6 @@
     installRafProfiler(); // Before anything else below schedules its own requestAnimationFrame loop, so those get timed consistently too.
     installMutationObserverProfiler(); // Same reasoning, for the ~24 files that instead react to DOM mutations rather than polling every frame.
     installSetIntervalProfiler(); // Same reasoning again, for the ~63 files that poll on a plain setInterval timer instead of rAF or MutationObserver.
-    installRendererProfiler();
     installSettingsUI();
     installCloudForestTuningUI();
     installCloudForestFogHook();

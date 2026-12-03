@@ -160,6 +160,8 @@ Registered hooks, in order (lower runs first, its restore runs last):
 | 5000 | `geometry-auto-lod` | render | geometry-auto-lod.js | Opt-in geometry substitutions, restored after every draw |
 | 900000000 | `dense-wall-static-matrices` | render | dense-forest-wall-batches.js | opt-in r128 owner-specific static branch matrix reuse; installs/restores only the active scene instance method during native rendering |
 
+The opt-in `performance-debug-native-pass` hook (order 1e9, render scope) records native CPU per observed submission on the gameplay renderer only. The `render passes` timing bucket remains the whole-world-frame total. Disabling the profiler unregisters the hook; live GPU counters and active-scene reads use the renderer and pipeline owners directly.
+
 **`frame` scope** = applied once, on the first render of the world scene in a
 frame, undone once at `endWorldFrame`. Every pass (main, PNG depth, shell,
 held-object replays) therefore draws the same composed state, and the work runs
@@ -174,7 +176,7 @@ Rules:
 - No per-call allocation in steady state.
 
 Wrappers that still sit **above** the hook base (outer to inner, as measured):
-`performance-debug.js` profiler (instance), `painterly-postprocess.js`
+`painterly-postprocess.js`
 (instance, opt-in), `held-object-render-order.js` (replays),
 `onboarding-character-creation-camera-composition.js`,
 `natural-surface-stretch-post-jigsaw.js`, `outline-render-performance.js`.
@@ -200,7 +202,7 @@ Every hook module keeps a small legacy prototype wrapper used **only** when
 `js/render-hooks.js` is absent (isolated tool pages and unit-test VMs).
 
 **Known quirk — late prototype wrappers never reach the game renderer.**
-`performance-debug.js` and `painterly-postprocess.js` wrap the game renderer's
+`painterly-postprocess.js` wraps the game renderer's
 *instance* `render`, capturing whatever the prototype chain was at that moment.
 A prototype wrapper installed later is skipped by the game renderer.
 `social-action-wheel.js`'s `socialActionWheelRender` (dance hand snapshot/restore)

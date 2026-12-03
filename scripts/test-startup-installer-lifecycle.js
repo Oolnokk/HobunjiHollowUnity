@@ -218,3 +218,37 @@ function fixture(){
   assert.equal(handoff.timers.size,0);
   console.log('startup lifecycle: timer retirement, duplicate leases, timeout/retry, errors, cancellation and real integrations passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
+
+// The profiler no longer patches renderer.render or starts a readiness timer.
+{
+  const source=read('docs/js/performance-debug.js');
+  const start=source.indexOf('  let removeRendererProfiler =');
+  const end=source.indexOf('  function ensureLongTaskObserver()',start);
+  assert(start>=0&&end>start);
+  let now=0,hook=null,registrations=0,removals=0;
+  const renderer={render(){},info:{render:{calls:7,triangles:14},memory:{geometries:3,textures:2}}};
+  const original=renderer.render;
+  const context={root:{__hobunjiGameRenderer:renderer,RenderHooks:{register(spec){registrations++;hook=spec;return()=>{removals++;hook=null;};}}},performance:{now:()=>now},perfState:{renderCpuMs:0,renderSamples:0}};
+  vm.createContext(context);
+  vm.runInContext(source.slice(start,end),context);
+  assert.equal(context.installRendererProfiler(),true);
+  assert.equal(context.installRendererProfiler(),true);
+  assert.equal(registrations,1);
+  assert.equal(renderer.render,original);
+  assert.equal(hook.appliesTo({renderer:{}}),false);
+  assert.equal(hook.appliesTo({renderer}),true);
+  const timestamp=hook.before();now=4;
+  hook.afterRender({renderer},timestamp);
+  assert.equal(context.perfState.renderCpuMs,4);
+  assert.equal(context.perfState.renderSamples,1);
+  assert.equal(context.perfState.calls,7);
+  context.uninstallRendererProfiler();
+  context.uninstallRendererProfiler();
+  assert.equal(removals,1);
+  assert.equal(hook,null);
+  context.installRendererProfiler();
+  assert.equal(registrations,2);
+  context.uninstallRendererProfiler();
+  console.log('native profiler hook lifecycle passed');
+}
