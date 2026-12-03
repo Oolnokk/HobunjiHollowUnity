@@ -474,3 +474,7 @@ and visibility transitions help distinguish background throttling.
 Observer reports cover completed entries wholly inside the capture,
 not necessarily every browser task. They are overlapping evidence,
 not an exclusive CPU breakdown or GPU timer.
+
+### Creature presentation disposal
+
+`CreaturePresentationDisposal.release(actor, fallbackScene)` owns avatar generation, ground shadow, weapon assemblies, held flask sprite and trail mesh teardown for normal game despawn, wildlife visual streaming, corpse markers and the enemy workshop. It does not own logical entity removal or shared weapon caches. Avatar generations are weakly tracked so repeated release cannot double-dispose an old avatar while a new promoted rig can still retire normally. Weapon holders drop assembly records and explicitly release Counter Shield glow/trail borrowers before disposing private geometry/materials; shared tool geometry/maps remain cached, and per-instance flask maps are released. Producers still own their specialized avatar `dispose()` callbacks and scene lifecycle.

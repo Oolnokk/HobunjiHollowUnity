@@ -65,10 +65,10 @@ const cleanupEvents = []; // Check removal and GPU resource disposal exactly onc
 const holder = {parent:{remove(){cleanupEvents.push('remove');}},traverse(fn){fn({geometry:{dispose(){cleanupEvents.push('geometry');}},material:{map:{dispose(){cleanupEvents.push('texture');}},dispose(){cleanupEvents.push('material');}}});}}; // Dedicated per-Flasker texture ownership.
 const cleanupContext = {window:{CombatVocalizations:{forgetEntity(){cleanupEvents.push('voice');}}},scene:{remove(){}}}; // Minimal regular presentation owner dependencies.
 vm.createContext(cleanupContext);
-vm.runInContext(game.slice(game.indexOf('      function disposeCreaturePresentation('),game.indexOf('      // ── Loot & Shop config')),cleanupContext);
+vm.runInContext(read('docs/js/creature-presentation-disposal.js'),cleanupContext);
 const discarded = {avatarRef:{group:{},dispose(){}},_banditFlaskToolHolder:holder}; // Otherwise already-empty creature presentation.
-cleanupContext.disposeCreaturePresentation(discarded);
-cleanupContext.disposeCreaturePresentation(discarded);
+cleanupContext.window.CreaturePresentationDisposal.release(discarded, cleanupContext.scene);
+cleanupContext.window.CreaturePresentationDisposal.release(discarded, cleanupContext.scene);
 assert.equal(discarded._banditFlaskToolHolder,null);
 for(const event of ['remove','geometry','texture','material']) assert.equal(cleanupEvents.filter(value=>value===event).length,1,event+' released exactly once');
 

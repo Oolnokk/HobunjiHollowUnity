@@ -148,20 +148,19 @@ const NOW = 60_000; // Well past minSettledS for corpses that settled at 0.
 
 // 5. A retired body despawns through the real disposeCreaturePresentation (what looting calls via despawnCreature).
 {
-  const start = game.indexOf('function disposeCreaturePresentation(c) {'), end = game.indexOf('function disposeBanditWeaponHolder(holder)', start);
-  assert.ok(start >= 0 && end > start, 'found disposeCreaturePresentation in game.js');
+  assert.match(game, /window\.CreaturePresentationDisposal\.release\(c,/, 'game delegates visual teardown to the shared owner');
   const w = makeWorld({ game: { banditCorpseRetire: { keepFull: 0 } } });
   const holderCalls = [];
-  const ctx = vm.createContext({ window: { ResourceRings: { disposeRingHud: c => holderCalls.push('ring:' + c.id) } }, scene: w.scene, disposeBanditWeaponHolder: h => holderCalls.push(h) });
-  vm.runInContext(game.slice(start, end), ctx);
+  const ctx = vm.createContext({ window: { ResourceRings: { disposeRingHud: c => holderCalls.push('ring:' + c.id) } }, scene: w.scene });
+  vm.runInContext(fs.readFileSync('docs/js/creature-presentation-disposal.js','utf8'), ctx);
   const c = w.corpse('looted-later', { _banditToolHolder: null, _banditRangedToolHolder: null, _banditFlaskToolHolder: null, _banditTrailMesh: null });
   w.mod.tick(NOW);
   assert.equal(c._banditCorpseRetired, true);
   const marker = c.avatarRef.group;
   assert.ok(w.scene.children.includes(marker));
-  ctx.disposeCreaturePresentation(c); // Looting: corpseObjects.delete(c); despawnCreature(c) -> this.
+  ctx.window.CreaturePresentationDisposal.release(c, w.scene); // Same owner the game's looting path invokes.
   assert.ok(!w.scene.children.includes(marker), 'the marker leaves the scene when the body is looted');
-  assert.deepEqual(holderCalls, [null, null, 'ring:looted-later'], 'no weapon holders or shadow left to trip over');
+  assert.deepEqual(holderCalls, ['ring:looted-later'], 'no weapon holders or shadow left to trip over');
 }
 
 // 6. Wired in: loaded before game.js, initialised and ticked by game.js.

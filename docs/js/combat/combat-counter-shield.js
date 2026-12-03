@@ -294,6 +294,7 @@
     ghost.mesh.parent?.remove(ghost.mesh);
     ghost.mesh.visible = false;
     ghost.mesh.geometry = null; // Don't retain old actors' weapon geometries across zone unloads.
+    ghost.holder = null; // Drop the producer identity when the reusable ghost returns to the pool.
     if (ghost.mesh.material.uniforms?.map) ghost.mesh.material.uniforms.map.value = null;
     if (trailGhostPool.length < MAX_MOTION_TRAILS) trailGhostPool.push(ghost);
     else ghost.mesh.material?.dispose?.();
@@ -319,7 +320,7 @@
     }
   }
 
-  function maybeSpawnMotionTrail(source, style, timeS, color) {
+  function maybeSpawnMotionTrail(holder, source, style, timeS, color) {
     if (!style.motionTrail || !source?.parent) return;
     if (!trailScratch) trailScratch = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3() };
     source.updateWorldMatrix?.(true, false);
@@ -373,6 +374,7 @@
     mesh.renderOrder = Number(source.renderOrder || 0) + 1;
     mesh.visible = true;
     scene.add(mesh);
+    ghost.holder = holder; // Disposal retires active borrowers before releasing the held weapon.
     ghost.bornAt = timeS;
     ghost.baseOpacity = 0.20 + clamp01(style.intensity) * 0.16;
     trailGhosts.push(ghost);
@@ -403,7 +405,7 @@
     const expansionScale = isOffensive ? expansion : 1;
     const flare = clamp01(style.flare ?? 0);
 
-    for (const source of entry.sources) maybeSpawnMotionTrail(source, style, timeS, color);
+    for (const source of entry.sources) maybeSpawnMotionTrail(holder, source, style, timeS, color);
 
     for (const layer of entry.layers) {
       const { source, mesh } = layer;
@@ -539,6 +541,20 @@
     cleanupVisualsNextTick = false;
   }
 
+  function releaseHolder(holder) {
+    const entry = silhouetteByHolder.get(holder); // Explicit owner teardown, independent of the next combat update.
+    if (entry) {
+      disposeSilhouetteEntry(entry);
+      for (const source of entry.sources) trailSampleBySource.delete(source);
+      silhouetteByHolder.delete(holder);
+    }
+    for (let i = trailGhosts.length - 1; i >= 0; i--) {
+      if (trailGhosts[i].holder !== holder) continue;
+      recycleTrailGhost(trailGhosts[i]);
+      trailGhosts.splice(i, 1);
+    }
+  }
+
   function authoredVisualSnapshot() {
     const scene = window.Combat.deps?.getActiveScene?.();
     let fieldObjects = 0;
@@ -579,6 +595,7 @@
   }
   window.Combat.counterShieldAuthoredVisuals = {
     update: syncAuthoredCounterShieldVisuals,
+    releaseHolder,
     snapshot: authoredVisualSnapshot,
   };
   window.Combat.weaponChargeGlow = {
