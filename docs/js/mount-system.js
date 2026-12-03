@@ -59,9 +59,7 @@
   const VAULT_STEP_TILES = 0.18; // Sample the entire aimed flight, including intervening plateau collision.
   const VAULT_LAND_TOLERANCE = 0.06; // Small height tolerance for landing on the same support as ordinary movement.
   const VAULT_PITCH_RESPONSE = 24; // Exponential grounded recovery, per second.
-  const VAULT_SPEED_MULTIPLIER = 1.75; // Time-compress the entire arc without changing the planned spatial trajectory or reach.
-  const VAULT_REFERENCE_GRAVITY = 12; // Original gravity determines the speed-based reach budget.
-  const VAULT_GRAVITY = VAULT_REFERENCE_GRAVITY * VAULT_SPEED_MULTIPLIER ** 2; // Matching gravity preserves the smooth quadratic height curve at the faster speed.
+  const VAULT_GRAVITY = window.PlayerAirMotionConfig?.BASE.jumpGravity ?? 11.8; // Manual vault planning, swept flight and touchdown share the ordinary player's unbuffed low gravity.
   const MOUNT_PLAYER_RUN_RATIO = 1.1; // Baseline is the current full-input player run speed +10%, before stable perks and temporary boosts.
   const BOOST_SPEED_RATIO = 1.42; // Temporary peak-speed multiplier relative to the inherited player-running mount baseline.
   const MOUNT_COAST_DECEL_RATIO = 0.25; // Passive slowdown after wheat/combat acceleration, without weakening deliberate braking or collision stops.
@@ -1280,7 +1278,7 @@
     const nominalCruise = Math.max(1, (Number(deps.MOVE_SPEED) || topSpeed / MOUNT_PLAYER_RUN_RATIO) * MOUNT_PLAYER_RUN_RATIO); // Fixed ordinary unbuffed reference: a buff cannot normalize away real extra momentum or create extra reach when it expires.
     const speedRatio = Math.max(0, mountCurrentSpeedPxS / nominalCruise); // Earned absolute speed drives vault distance, not wheat count or current target speed.
     const excess = Math.max(0, speedRatio - 1);
-    const levelFlightSeconds = Math.sqrt(8 * VAULT_BASE_ARC / VAULT_REFERENCE_GRAVITY); // Preserve the original speed-to-distance curve even though the vault now travels 75% faster.
+    const levelFlightSeconds = Math.sqrt(8 * VAULT_BASE_ARC / VAULT_GRAVITY); // Keep the level vault's reach floor consistent with its actual airtime and running speed.
     const naturalReach = 1.1 + (VAULT_BASE_TILES - 1.1) * Math.min(1, speedRatio) + VAULT_EXTRA_TILES_PER_SPEED_RATIO * excess;
     const rangeTiles = Math.min(VAULT_MAX_TILES, Math.max(naturalReach, mountCurrentSpeedPxS * levelFlightSeconds / deps.TILE)); // Never shed normal running speed on an unobstructed level jump; respect the existing range cap.
     const basePx = rangeTiles * deps.TILE;
@@ -1341,7 +1339,7 @@
     mountHeadingRebased = true; // The camera already looks along plan.yaw; following this snap would swing the view by the free-look offset.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
-    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: VAULT_SPEED_MULTIPLIER, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
+    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: 1, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
     window.GroundObstacleAvoidance?.reset('mounted');
     return true;
   }
