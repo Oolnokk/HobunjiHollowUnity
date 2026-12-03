@@ -280,6 +280,7 @@
   function enemyPlan(floor, rng) {
     if (floor <= 3) return rng() < 0.2 ? ['grehlr'] : [];
     if (floor <= 10) return [];
+    if (window.UndergroundEnvironment?.mineTraditionForFloor?.(floor)) return []; // Planebent floors 61..90 have their own encounter: a Skeeri flock (js/mine-skeeri-flock.js).
     const tier = tierForFloor(floor); // Mine enemies advance in successive 10-floor bands, not by town upgrades.
     const ghoulCount = Math.min(12, 2 + Math.floor((floor - 11) / 10)); // Grow pairs into trios and eventually large surrounding groups.
     const kinds = Array.from({ length: ghoulCount }, () => 'ghoul'); // Base undead roster, then occasional promoted encounters.
@@ -322,6 +323,9 @@
     for (const tile of planarEnvironment?.lavaTiles || []) excluded.add(`${tile.col},${tile.row}`);
     for (const spike of planarEnvironment?.icicles || []) excluded.add(`${spike.col},${spike.row}`);
     for (const [col, row] of (planarEnvironment?.plasmPatches || []).flat()) excluded.add(`${col},${row}`);
+    // Planebent floors: the Skeeri flock's roosts and per-tile flight clearance are computed once here.
+    const skeeriFlock = window.MineSkeeriFlock?.plan?.({ floorNumber, floor: generated.floor, safeFloor: safePlacementFloor,
+      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, rng: seededRng(`${visitSeed}_skeeri`), seed: visitSeed }) || null;
     const ordinaryRockCount = Math.min(safePlacementFloor.length, Math.max(8, Math.min(24, Math.round(generated.floor.length / 7)))); // Used to make searching for a weak patch a real mining process without sealing the cave.
     const ordinaryTiles = pickSeparatedTiles(rng, safePlacementFloor, excluded, ordinaryRockCount);
     const tierOreKeys = config.oreTierOreKeys?.[tier - 1] || ['copper']; // Used to provide elemental ores rather than impossible alloy-bearing rocks.
@@ -363,6 +367,7 @@
       furniture: keystoneChamber ? keystoneChamber.furniture : [],
       mineKeystoneChamber: keystoneChamber ? keystoneChamber.info : null,
       planarEnvironment, // Tothium/Hronium/Kanthium environment data (null above floor 61); built by MinePlanarEnvironment.
+      skeeriFlock, // Planebent Skeeri flock plan (null above floor 61); mounted by MineSkeeriFlock.build.
       exits,
       exitCol: generated.exitCol,
       exitRow: generated.exitRow,

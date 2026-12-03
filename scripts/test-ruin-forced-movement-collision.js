@@ -123,6 +123,7 @@ const section=(start,end)=>game.slice(game.indexOf(start),game.indexOf(end,game.
 const releases=[]; // Both ordinary hits and prone transitions must relinquish the old flight support.
 const fallScope={
   DevRandomRuin:{flightLandingY:()=>12},
+  SkeeriRuins:{flightLandingY:(...args)=>fallScope.DevRandomRuin.flightLandingY(...args)}, // Game code asks SkeeriRuins, which delegates to the ruin outside mine flocks.
   PerchSupport:{release(a){releases.push(a);a.onBranch=null;a.onPerch=null;a.branchSurfaceY=0;}},
   FormatUtils:{clamp:(v,a,b)=>Math.max(a,Math.min(b,v))},KnockbackCollisionImpact:{cancel(){}},
 };
@@ -141,7 +142,7 @@ for(const actor of [normal,prone]){
 }
 assert.equal(releases.length,2,'both interrupted flight supports are released exactly once');
 fallScope.DevRandomRuin.flightLandingY=()=>null;
-let voidShoves=0;fallScope.SkeeriRuins={knockbackOverVoid(){voidShoves++;}};
+let voidShoves=0;fallScope.SkeeriRuins={...fallScope.SkeeriRuins,knockbackOverVoid(){voidShoves++;}};
 const voidBird=bird();fall.applyKnockback(voidBird,0,0,200);
 assert.equal(voidShoves,1,'an airborne bird over a genuine void uses its collision-aware shove');
 assert(voidBird.onBranch&&!voidBird._knockbackLedgeFall,'no unsupported flat-map fall is created');

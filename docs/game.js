@@ -843,7 +843,7 @@
         // A synthetic Skeeri perch is airborne, not a ground-level tree branch.
         // Transfer its actual world height to the existing fall/landing owner.
         if (target.isRuinSkeeri && target.onBranch && Number.isFinite(target.branchSurfaceY)) {
-          const landingY = window.DevRandomRuin?.flightLandingY?.(target.x / TILE, target.y / TILE, target.branchSurfaceY);
+          const landingY = window.SkeeriRuins?.flightLandingY?.(target.x / TILE, target.y / TILE, target.branchSurfaceY); // Ruin deck/pit, or a mine flock's carved floor.
           if (Number.isFinite(landingY)) {
             if (beginProneAirFall(target, false)) return;
           } else {
@@ -1080,7 +1080,7 @@
         const perchedAirY = (entity.onBranch || entity.onPerch) && Number.isFinite(entity.branchSurfaceY)
           ? entity.branchSurfaceY : null; // Snapshot the carrier's talon/branch height before detaching either support.
         const skeeriFlight = !isPlayer && entity.isRuinSkeeri && Number.isFinite(perchedAirY);
-        const flightLandingY = skeeriFlight ? window.DevRandomRuin?.flightLandingY?.(entity.x / TILE, entity.y / TILE, perchedAirY) : null;
+        const flightLandingY = skeeriFlight ? window.SkeeriRuins?.flightLandingY?.(entity.x / TILE, entity.y / TILE, perchedAirY) : null; // Ruin deck/pit, or a mine flock's carved floor.
         if (skeeriFlight && !Number.isFinite(flightLandingY)) {
           // A real pit has no arbitrary flat landing. Let the existing pit-loot
           // handler resolve a knocked-down bird from its actual height next tick.
@@ -3788,7 +3788,7 @@
         const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Grounded Skeeri shoves must use their own story, not the player's.
         const occupancy = air
           ? (x, y) => knockbackAirborneCanOccupyAt(x, y, radiusPx, air)
-          : Number.isFinite(skeeriY) && window.DevRandomRuin?.flightClear
+          : Number.isFinite(skeeriY) && entity.areaId === 'map_i_dev_random_ruin' && window.DevRandomRuin?.flightClear // Mine flocks shove on the ordinary carved-floor grid.
             ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE, radiusPx / TILE, .35)
               && Math.abs((window.DevRandomRuin.flightLandingY?.(x / TILE, y / TILE, skeeriY + .05) ?? -Infinity) - skeeriY) < .1
               && window.DevRandomRuin.shaftCreatureCanEnter?.(entity, x, y) !== false
@@ -15372,6 +15372,7 @@
       function discardGeneratedMineFloor(mapId) {
         if (!window.TownMine?.floorFromMapId?.(mapId)) return;
         window.MinePlanarEnvironment?.dispose?.(mapId); // Ice, icicles and lava belong to this generated visit.
+        window.MineSkeeriFlock?.dispose?.(mapId); // The flock and its shared genotype textures belong to this visit too.
         invalidatePendingBuildingLoad(mapId); // A discarded mine-floor build must not publish stale geometry after a later entrance.
         const info = _buildingScenes.get(mapId);
         if (info?.scene && currentArea === mapId) {
@@ -16177,12 +16178,24 @@
               });
               if (ghoul) { hostileObjects.add(ghoul); spawnedMineEnemyCount++; }
             }
+            // Planebent floors 61..90: the Skeeri flock is this floor's encounter (js/mine-skeeri-flock.js
+            // + SkeeriRuins' shared flight engine). Birds spawn when the floor becomes active; kills count
+            // toward descent through the ordinary mine-death roll, and failed spawns are uncounted.
+            const plannedFlock = mapData.skeeriFlock?.birds?.length || 0;
+            const mineFlockSession = plannedFlock ? window.MineSkeeriFlock?.build?.({
+              mapId, scene: bScene, mapData,
+              getPlayerY: () => Number(player.physicalFeetY ?? playerMesh?.position?.y) || 0,
+              onSpawned: (spawned, planned) => {
+                const run = _mineFloorRunStates.get(mapId);
+                if (run) run.remainingEnemies = Math.max(0, run.remainingEnemies - Math.max(0, planned - spawned));
+              },
+            }) : null;
             _mineFloorRunStates.set(mapId, {
               floor: mapData.mineFloor,
               canDescend: !!mapData.mineCanDescend,
               descentRevealed: false,
               remainingRocks: oreRockMeshes.size,
-              remainingEnemies: spawnedMineEnemyCount,
+              remainingEnemies: spawnedMineEnemyCount + (mineFlockSession ? plannedFlock : 0),
             });
           }
           const _stationSrc = (_wsOverride?.npcStations?.length ? _wsOverride.npcStations : mapData.npcStations) || [];

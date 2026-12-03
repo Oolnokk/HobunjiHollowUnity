@@ -2028,7 +2028,7 @@
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.RuinLayerPlayable?.roomLights?.() || []); // Solved rooms are lit in the fog path too.
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.DevRandomRuinSanctum?.lightSources?.() || []); // Fog-backed Kanthic light masks include the sanctum.
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.RuinCheckpointTravel?.lightSources?.() || []); // Checkpoint light uses the same Kanthic proximity policy in actual fog.
-      if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.SkeeriRuins?.eyeLights?.() || EMPTY_LIGHT_LIST);
+      if (currentArea === 'map_i_dev_random_ruin' || isPlanarMineArea(currentArea)) drawRuinTraditionLightMasks(window.SkeeriRuins?.eyeLights?.() || EMPTY_LIGHT_LIST); // Ruin and mine-flock Skeeri eyes.
     });
     if (undergroundFog && window.DaylightWindowRuntime?.getCavernEntrance?.(activeScene)) drawWindowLightMasks(); // The fog-enabled cave still uses outdoor daylight, not its fixed underground midnight tint.
     if (fogTradition && !kanthicVoid) paintRuinScreenTint(ctx,rect,fogTradition); // Fog-backed ruins and planar mines receive the same low-opacity full-screen tint.
