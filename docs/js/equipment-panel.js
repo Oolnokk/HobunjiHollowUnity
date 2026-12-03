@@ -1072,7 +1072,7 @@
 
   // Grant a physical quest/NPC garment through the Pack collection used by
   // treasure, merchants, and Gear transfer; cosmetic: keys are editor metadata.
-  function grantPackClothing(article) {
+  function grantPackClothing(article, options = {}) {
     const pack = deps?.getPackClothing?.(); // One authoritative world-scoped clothing list.
     const cosmeticId = typeof article?.cosmeticId === 'string' ? article.cosmeticId.trim() : '';
     const slot = typeof article?.slot === 'string' ? article.slot.trim() : '';
@@ -1085,9 +1085,34 @@
       baseLabel: String(article.baseLabel || article.label || cosmeticId),
       sprite: article.sprite || clothingSpriteForCosmetic(cosmeticId) };
     pack.push(item);
-    deps.saveMemberWorldData?.();
-    deps.buildInventoryGrid?.();
+    if (!options.deferCommit) { deps.saveMemberWorldData?.(); deps.buildInventoryGrid?.(); } // Festival claims and Pack award commit together.
     return item;
+  }
+
+  function isTradeableFestivalMask(item) {
+    return !!item?.uid && !item.cursed && item.slot === 'mask' && window.FestivalSystem?.MASKS?.some(mask => item.cosmeticId === `festivalmask_${mask}`); // Only physical, authored festival masks.
+  }
+  function festivalMaskIsPermanent(uid, gear) {
+    return !!(gear?.clothingItems?.some(item=>item?.uid===uid) || Object.values(gear?.clothing || {}).some(item=>item?.uid===uid));
+  }
+  function festivalMaskForTrade() {
+    const pack = deps?.getPackClothing?.() || []; // Live Pack ownership; Gear articles are never tradeable.
+    const held = deps?.getManualHeldItem?.(); // Holding a specific mask disambiguates multiple copies.
+    const gear = deps?.getGearInventory?.(); // Shared guard used by both the prompt and transaction.
+    const eligible = item => isTradeableFestivalMask(item) && !festivalMaskIsPermanent(item.uid,gear);
+    if (held?.kind === 'clothing') return pack.find(item => item.uid === held.uid && eligible(item)) || null;
+    let only = null; // Stop as soon as selection is ambiguous instead of allocating a filtered array on each wheel poll.
+    for (const item of pack) if (eligible(item)) { if (only) return null; only = item; }
+    return only;
+  }
+  function exchangeFestivalMask(uid, article) {
+    const pack = deps?.getPackClothing?.(); // Recheck actual ownership immediately before the atomic replacement.
+    const index = pack?.findIndex(item => item.uid === uid && isTradeableFestivalMask(item)) ?? -1;
+    const gear = deps?.getGearInventory?.(); // Reject stale duplicate UIDs in permanent Gear too.
+    if (index < 0 || !isTradeableFestivalMask({...article,uid}) || festivalMaskIsPermanent(uid,gear)) return false;
+    pack[index] = { ...article, uid, sprite:clothingSpriteForCosmetic(article.cosmeticId) }; // Keep the physical Pack slot/UID; update the actual mask and all dyes.
+    if (deps.getManualHeldItem?.()?.uid === uid) deps.setManualHeldItem?.(null); // Clear the old held sprite.
+    return true; // FestivalSystem saves both sides in a single world commit.
   }
 
   function transferClothingToGear(uid) {
@@ -1369,7 +1394,7 @@
     window.DyeSystem.ensureCollection();
     ensureArticleDyeIds(item);
     const weaving = window.ClothingWeavingSystem;
-    if (await weaving?.hasPixelDyeForItem?.(item)) {
+    if (weaving?.requiresExtendedMaskRedye?.(item) || await weaving?.hasPixelDyeForItem?.(item)) {
       return weaving.openExtendedRedyePanel(item); // Reuse the existing persisted colorC dye editor.
     }
     const panel = document.getElementById('dyePanel');
@@ -1908,6 +1933,7 @@
     ensureGearClothingCollection,
     buildPackClothingSection,
     getPackClothingForWardrobe,
+    festivalMaskForTrade, exchangeFestivalMask,
     grantPackClothing, // Quest clothing uses the canonical Pack-to-Gear lifecycle.
     beginFiveBlossomCrowning, awardFiveBlossomCrown, finishFiveBlossomCrowning, ownsFiveBlossomCrown, FIVE_BLOSSOM_CROWN_ART, FIVE_BLOSSOM_CROWN_ID,
     transferPackClothingToNpcWardrobe,

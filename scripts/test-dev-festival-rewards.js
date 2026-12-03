@@ -93,6 +93,16 @@ context.mergeFestivalRewards(repeatMaskOriginal, repeatMaskTest,
 assert.equal(repeatMaskOriginal.meta.worlds[0].members.farmer.packClothing.length, 3,
   'a second annual mask prize must be added alongside the ordinary hat and previously owned mask');
 assert.equal(repeatMaskOriginal.meta.worlds[0].members.farmer.packClothing.at(-1).uid, 'new-mask');
+const trackedOriginal = fixture(); // Only the exact journaled physical award can cross from the disposable timeline.
+const trackedTest = clone(trackedOriginal);
+trackedTest.meta.worlds[0].members.farmer.packClothing.push({uid:'trade-reward',cosmeticId:'festivalmask_voorg-ass',slot:'mask',weaving:{layers:{base:{pattern:{id:'motif'}}}}});
+trackedTest.meta.worlds[0].members.farmer.festivals.claims['1154:hachutukara'] = {mask:true,'maskTrade:pahu':{cosmeticId:'festivalmask_grehlr'}};
+const trackedSession = {...session,journal:{favor:{},items:[],masks:[],maskInstances:{'trade-reward':'festivalmask_voorg-ass'}}};
+context.mergeFestivalRewards(trackedOriginal,trackedTest,trackedSession);
+assert.equal(trackedOriginal.meta.worlds[0].members.farmer.packClothing.at(-1).uid,'trade-reward');
+assert.equal(trackedOriginal.meta.worlds[0].members.farmer.packClothing.at(-1).weaving.layers.base.pattern.id,'motif');
+assert.equal(trackedOriginal.meta.worlds[0].members.farmer.festivals.claims['1154:hachutukara']['maskTrade:pahu'],undefined,'sandbox wardrobe exchanges do not leak into real NPC costumes');
+assert.throws(()=>context.mergeFestivalRewards(fixture(),trackedTest,{...trackedSession,journal:{favor:{},items:[],masks:[],maskInstances:{'missing':'festivalmask_voorg-ass'}}}),/missing from test save/,'an unrelated article cannot replace the missing tracked award');
 
 const overflowing = fixture();
 overflowing.meta.worlds[0].members.farmer.nonGearInventory.festivalSweet = 998;

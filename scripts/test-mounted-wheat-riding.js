@@ -127,6 +127,7 @@ win.WorldActionInputClaims={
   setClaims(owner,entries){claims[owner]=entries;return inputRouter.setClaims(owner,entries);},
   clearClaims(owner){delete claims[owner];return inputRouter.clearClaims(owner);},
 };
+win.PlayerAirMotionConfig = require('../docs/js/player-air-motion-config.js'); // Exercise the same gravity source as ordinary player jumping.
 vm.runInContext(read('docs/js/mount-system.js'), ctx);
 const input = { x: 0, y: 0 };
 const deps = {
@@ -217,9 +218,9 @@ let upPitch = 0, downPitch = 0; // Signed body alignment follows the actual vaul
 assert.equal(win.Mounts.jumpMount(), true, 'forward riding still accepts a manual jump');
 const ordinaryRelease = {...win.Mounts.ridingDebug.lastVault}; // Compare actual swing-release momentum with gallop.
 const baseDuration = win.Mounts.ridingDebug.lastVault.duration; // Full flat-ground ballistic flight.
-assert(baseDuration > 0.30 && baseDuration < 0.44, 'level vault is a fast burst with visible air time');
-assert.equal(ordinaryRelease.speedMultiplier, 1.75, 'vault is deliberately time-compressed');
-assert(ordinaryRelease.releaseForwardTilesS*T >= 1.75 * ordinaryRelease.takeoffSpeedPxS - 1e-8, 'level launch accelerates beyond the ground run rather than bleeding momentum');
+assert.equal(ordinaryRelease.gravityTilesS2, win.PlayerAirMotionConfig.BASE.jumpGravity, 'manual vault uses the ordinary player jump gravity');
+assert(Math.abs(baseDuration - Math.sqrt(8 * ordinaryRelease.peakArc / win.PlayerAirMotionConfig.BASE.jumpGravity)) < 1e-9, 'level vault has the shared low-gravity ballistic airtime');
+assert.equal(ordinaryRelease.speedMultiplier, 1, 'vault flight is no longer time-compressed');
 let vaultFrames = 0, apexFrame = 0; // Count frames before and after the apex.
 let fallStartX = null, fallStartHeight = null;
 for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
@@ -255,7 +256,7 @@ for (let i = 0; i < 18 && win.Mounts.ridingDebug.jumping; i++) {
 }
 assert(Math.abs(mount.y - steerStartY) < 1e-6, 'midair rein/camera changes do not redirect a committed vault');
 deps.cameraFacingAngleRad = () => 0;
-for (let i = 0; i < 20 && win.Mounts.ridingDebug.jumping; i++) {
+for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
 }
@@ -810,7 +811,7 @@ input.x = 0; input.y = 0;
   const previousX = mount.x, previousHeight = player.physicalFeetY;
   const verticalSpeed = vault.releaseUpTilesS-vault.gravityTilesS2*0.12;
   win.Mounts.updateMountedMovement(1/60);
-  assert(Math.abs(player.physicalFeetY-previousHeight-verticalSpeed/60+0.5*vault.gravityTilesS2/3600)<1e-8, 'fast vault still integrates the smooth quadratic vertical arc continuously');
+  assert(Math.abs(player.physicalFeetY-previousHeight-verticalSpeed/60+0.5*vault.gravityTilesS2/3600)<1e-8, 'low-gravity vault still integrates the smooth quadratic vertical arc continuously');
   assert(Math.abs(mount.x-previousX-vault.releaseForwardTilesS*T/60)<1e-8, 'constant forward momentum');
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
   assert.equal(win.Mounts.ridingDebug.jumping, false);
@@ -836,7 +837,7 @@ input.x = 0; input.y = 0;
   assert(Math.abs(windDt-0.05)<1e-9 && windReference>0, 'wind remains active during flight');
   assert.equal(win.Mounts.ridingDebug.jumping, true);
   assert.equal(win.Mounts.ridingDebug.lastVault.phase, 'rise');
-  const heightSamples = []; // Record the actual height from the apex through touchdown at the faster speed.
+  const heightSamples = []; // Record the actual height from the apex through touchdown at shared player gravity.
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
     win.Mounts.updateMountedMovement(1/60);
     if (win.Mounts.ridingDebug.lastVault.phase !== 'rise') heightSamples.push(player.physicalFeetY);

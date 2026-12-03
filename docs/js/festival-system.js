@@ -21,6 +21,7 @@
   const guestRecoveryInFlight = new Set(); // Limits concurrent festival avatar builds on slower/mobile devices.
   let guestRecoveryCursor = 0; // Rotates through missing residents so repeatedly failing actors cannot starve later guests.
   const MAX_PARALLEL_GUEST_RECOVERIES = 3; // Matches the existing initial NPC spawn worker concurrency.
+  const festivalMaskDyeDebug = new Map(); // Recent render-only mask assignments for festival diagnostics.
   const costumeState = new WeakMap(); // Each walker redraws only when its event costume changes.
   let lastCostumeTick = -Infinity; // Rare costume refreshes share the existing game-loop tick.
   let lastSipSave = -Infinity; // Throttles world saves caused by NPCs sipping from the keg.
@@ -480,8 +481,10 @@
   }
 
   function socialOptionsFor(walker) {
-    return socialGathering() && festivalHours() && !deps?.isFestivalSuspended?.() && isRomanceable(walker?.rec) && walker.area==='town'
-      ? [{id:'dance-together',icon:'💃',label:'Ask to dance',run:()=>askFestivalDance(walker)}] : [];
+    const options = socialGathering() && festivalHours() && !deps?.isFestivalSuspended?.() && isRomanceable(walker?.rec) && walker.area==='town'
+      ? [{id:'dance-together',icon:'💃',label:'Ask to dance',run:()=>askFestivalDance(walker)}] : []; // Existing dance option remains independent.
+    if (maskTradeAvailable(walker) && window.EquipmentPanel?.festivalMaskForTrade?.()) options.push({id:'trade-masks',icon:'🎭',label:'Trade masks',run:()=>tradeMask(walker)});
+    return options;
   }
   function registerActivity(id, handler) { if (id && typeof handler === 'function') { handlers.set(id, handler); return true; } return false; }
   function rawMap() { return deps?.getTownMap?.() || null; }
@@ -508,9 +511,122 @@
     const distance = prop => { const center = propCenter(prop); return Math.hypot(position.c - center.c, position.r - center.r); }; // Use the rendered center for differently sized tables and rugs.
     return activityProps().filter(atProp).sort((a, b) => distance(a) - distance(b))[0] || null;
   }
+  let classifiedMaskDyes = null; // Reuse catalog classifications across portrait bakes; refresh when catalog or classifier changes.
+  function festivalMaskPalette(rec, maskId) {
+    const catalog = window.DyeSystem?.getCatalog?.() || window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || []; // Existing clothing dye catalog.
+    const classifier = window.ItemTraits; // Shared gifting color classifier.
+    if (!classifier?.resolveHsv || !classifier?.colorTraitsForHsv) return {};
+    const liked = new Set([...(rec?.gifts?.liked || []), ...(rec?.gifts?.loved || [])]); // Positive gift tags.
+    const avoided = new Set([...(rec?.gifts?.disliked || []), ...(rec?.gifts?.hated || [])]); // Negative gift tags.
+    if (classifiedMaskDyes?.catalog !== catalog || classifiedMaskDyes?.classifier !== classifier) {
+      classifiedMaskDyes = {catalog,classifier,entries:catalog.filter(dye=>dye.id && dye.hex && !dye.neutral).map(dye=>({
+        dye,traits:classifier.colorTraitsForHsv(classifier.resolveHsv({dyeId:dye.id,hex:dye.hex}))
+      })).filter(entry=>entry.traits.length)};
+    }
+    const allowed = classifiedMaskDyes.entries.filter(entry=>!entry.traits.some(tag=>avoided.has(tag))); // Exclude disliked hue, value or saturation.
+    const matching = allowed.filter(entry => entry.traits.some(tag => liked.has(tag))); // Require a liked color tag when available.
+    const exact = matching.filter(entry => entry.traits.every(tag => liked.has(tag))); // Prefer fully liked classifications.
+    const pool = exact.length ? exact : matching.length ? matching : allowed; // Allow unseeded visitors to participate.
+    if (!pool.length) return {};
+    const vivid = pool.filter(entry => entry.traits.includes('hot') && entry.traits.includes('bright')); // Vivid fallback only when no positive match exists.
+    const candidates = !matching.length && vivid.length ? vivid : pool;
+    const chosen = []; // Previously selected layers, used to maximize contrast and avoid duplicates.
+    const result = {}; // Render-only appliedDyes.
+    const channels = maskId === 'festivalmask_grehlr' ? ['MASK', 'MASK_B', 'MASK_C'] : ['MASK', 'MASK_B']; // Grehlr has an additional authored accent.
+    for (const channel of channels) {
+      const unused = candidates.filter(entry => !chosen.includes(entry)); // Prefer distinct dyes.
+      const available = unused.length ? unused : candidates;
+      const contrast = available.map(entry => ({ entry, score: chosen.reduce((sum, previous) => sum
+        + (entry.dye.hueFamilyId !== previous.dye.hueFamilyId ? 2 : 0)
+        + (entry.traits.includes('bright') !== previous.traits.includes('bright') ? 1 : 0), 0) })); // Different hues and brightness make masks playful.
+      const best = Math.max(...contrast.map(choice => choice.score)); // Highest contrast without relaxing preferences.
+      const options = contrast.filter(choice => choice.score === best); // Randomize among equally suitable dyes.
+      let hash = 2166136261; // Stable per wearer, year and dye channel; no reroll on portrait rebuild.
+      for (const letter of `${year()}:${rec?.id || ''}:${maskId}:${channel}`) hash = Math.imul(hash ^ letter.charCodeAt(0), 16777619);
+      const pick = options[(hash >>> 0) % options.length].entry; // Seeded catalog selection.
+      chosen.push(pick);
+      result[channel] = pick.dye.id;
+    }
+    return result;
+  }
+  function festivalMaskId(rec) {
+    return `festivalmask_${MASKS[[...rec.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % MASKS.length]}`;
+  }
+  function maskArticle(rec, gift = false) {
+    const cosmeticId = festivalMaskId(rec); // Keep the authored animal choice.
+    const dyes = festivalMaskPalette(gift ? {...rec, id: rec.id + ':gift'} : rec, cosmeticId); // Gift and worn copies roll independently.
+    const color = key => window.DyeSystem?.toClothingColor?.(window.DyeSystem?.getById?.(dyes[key])) || null; // Canonical clothing descriptors, not raw shader offsets.
+    const label = cosmeticId.slice('festivalmask_'.length).replace(/(^|[- ])\w/g, ch => ch.toUpperCase()) + ' Festival Mask';
+    return { cosmeticId, slot:'mask', label, baseLabel:label, colorA:color('MASK'), colorB:color('MASK_B'), colorC:color('MASK_C'), sellPrice:8 };
+  }
+  function festivalNpcMask(rec) {
+    const traded = claims()[`maskTrade:${rec.id}`]; // Saved event-specific physical mask received from the player.
+    return traded?.slot === 'mask' && MASKS.some(mask => traded.cosmeticId === `festivalmask_${mask}`) ? traded : maskArticle(rec);
+  }
+  function maskTradeAvailable(walker) {
+    return festival()?.id === 'hachutukara' && hachutukaraOpen() && deps?.getArea?.() === 'town' && walker?.area === 'town'
+      && !walker._doorstepVisitor && maskEligible(walker.rec) && maskForNpc(walker.rec.id)
+      && !window.FamilyBabyBurdens?.isProxyActive?.(walker.rec.id);
+  }
+  function tradeMask(walker) {
+    if (!maskTradeAvailable(walker) || deps?.isBlocked?.()) return fail('Trade masks during the Hachutukara festivities.');
+    const position = deps.getPlayerTile?.(), target = walker.root?.position; // Revalidate reach when the social wheel commits.
+    if (!position || !target || !Number.isFinite(position.c) || !Number.isFinite(position.r) || !Number.isFinite(target.x) || !Number.isFinite(target.z)
+      || Math.hypot(position.c-target.x,position.r-target.z)>6) return fail('Move closer to trade masks.');
+    const rec = walker.rec; // Actual wearer, not a generic resident template.
+    const name = rec.name || rec.displayName || rec.id;
+    const item = window.EquipmentPanel?.festivalMaskForTrade?.(); // Live physical Pack item, never permanent Gear.
+    if (!item) return fail('Hold an unused festival mask from your Pack to trade.');
+    if (favorHearts(rec.id) < 2) return fail(name + ' only trades masks with friends.');
+    const classifier = window.ItemTraits; // Same color classification and reaction score used by ordinary gifting.
+    const weave = window.ClothingWeavingSystem; // The shared renderer identifies actual pattern channels.
+    const patterns = item.weaving ? Object.keys(item.weaving.layers || {'__default':true}).flatMap(role=>weave?.patternStackForLayer?.(item.weaving,role) || []) : []; // Actual visible pattern ink, not dormant saved dye fields.
+    const usesC = item.cosmeticId === 'festivalmask_grehlr' || (patterns.some(pattern=>!pattern.inkColorHex) && !item.weaving?.crossDyePatterns) || (item.weaving?.trim?.enabled && item.weaving.trim.dyeSlot === 'C');
+    const colors = [item.colorA,item.colorB,...(usesC ? [item.colorC] : [])];
+    if (!item.weaving?.crossDyePatterns) for (const pattern of patterns) if (pattern.inkColorHex) colors.push({hex:pattern.inkColorHex}); // Named overpass inks also count toward the recipient's color preference.
+    const tags = [...new Set(colors.flatMap(color => classifier?.colorTraitsForHsv?.(classifier.resolveHsv(color)) || []))];
+    const reaction = window.NpcGifting?.evaluateGiftReaction?.(rec.gifts || {}, tags); // No non-color gift traits can influence a mask trade.
+    if (!['liked','loved'].includes(reaction?.tier)) return fail(name + ' would rather keep their own mask.');
+    const incoming = festivalNpcMask(rec); // Exact mask currently worn, including earlier trades.
+    const outgoing = { cosmeticId:item.cosmeticId, slot:'mask', label:item.label, baseLabel:item.baseLabel,
+      colorA:item.colorA || null, colorB:item.colorB || null, colorC:item.colorC || null, sellPrice:item.sellPrice ?? 8,
+      weaving:item.weaving || null, description:item.description || null, weaveMaterial:item.weaveMaterial || null, weightUnits:item.weightUnits ?? null,
+      qualityStars:item.qualityStars ?? 3, articleDyeIds:item.articleDyeIds || [] }; // Preserve physical woven article and valuation metadata, never player ownership.
+    if (!incoming.colorA || !incoming.colorB || !window.EquipmentPanel?.exchangeFestivalMask?.(item.uid, incoming)) return fail('The mask trade is unavailable.');
+    mark(`maskTrade:${rec.id}`, JSON.parse(JSON.stringify(outgoing))); // Swap both sides before committing the world save.
+    window.HobunjiQuickSave?.recordFestivalMaskTrade?.(item.uid, incoming.cosmeticId);
+    Promise.resolve(window.NpcWardrobe?.refreshWalkerAppearance?.(walker)).then(ok => { if (ok === false) costumeState.set(walker, ''); }).catch(error => {
+      costumeState.set(walker, ''); window.__farmLog?.('[festival mask trade] '+String(error),'social');
+    }); // Existing costume refresh tick retries failed portrait builds.
+    return commit('You traded masks with ' + name + '!');
+  }
+  function festivalMaskAppearance(data) {
+    if (!maskForNpc(data.id)) return data;
+    const rec = (deps?.getWalkers?.() || []).find(w => w.rec?.id === data.id)?.rec
+      || (deps?.getNpcs?.() || []).find(npc => npc.id === data.id) || data; // Wardrobe render export omits gifting preferences.
+    const article = festivalNpcMask(rec); // The actual festival article may have been exchanged.
+    const maskId = article.cosmeticId;
+    const dyes = {}; // Catalog-backed channels are applied by the ordinary NPC portrait builder.
+    const appliedDyes = { ...(data.appliedDyes || {}) };
+    const bodyColors = { ...(data.appearance?.bodyColors || {}) }; // Visual-only copy also supports legacy raw hex masks.
+    for (const [key,color] of [['MASK',article.colorA],['MASK_B',article.colorB],['MASK_C',article.colorC]]) {
+      delete appliedDyes[key]; delete bodyColors[key]; // Never inherit the replaced mask's color.
+      if (color?.dyeId) dyes[key] = appliedDyes[key] = color.dyeId;
+      else if (color?.hex) bodyColors[key] = { ...color, tintMode:'hexShadeFill' };
+    }
+    if (Array.isArray(bodyColors.__hobunjiWovenClothing)) bodyColors.__hobunjiWovenClothing = bodyColors.__hobunjiWovenClothing.filter(item => item?.slot !== 'mask');
+    if (article.weaving) {
+      const decorated = window.ClothingWeavingSystem?.decorateAvatarDataWithWovenItems?.({}, [{...article,uid:'festival:'+data.id}]); // Use the same renderer descriptor as player and ordinary NPC gear.
+      const descriptors = decorated?.appearance?.bodyColors?.__hobunjiWovenClothing || [];
+      if (descriptors.length) bodyColors.__hobunjiWovenClothing = [...(bodyColors.__hobunjiWovenClothing || []), ...descriptors];
+    }
+    const appearance = { ...data.appearance, bodyColors };
+    festivalMaskDyeDebug.set(data.id, { year: year(), maskId, ...dyes, woven:!!article.weaving }); // Existing mobile festival diagnostics.
+    return { ...data, appearance, appliedDyes, equippedCosmetics: [...(data.equippedCosmetics || []).filter(id => !id.startsWith('festivalmask_') && window.NpcWardrobe.slotForCosmetic(id) !== 'mask'), maskId] };
+  }
   function maskEligible(rec) { return !!rec?.id && !rec.dead && !rec.deceased && !String(rec.role || '').includes('deceased'); } // Costume overlay also covers town visitors, not only candy-eligible residents.
   function maskForNpc(id) {
-    if (festival()?.id !== 'hachutukara' || !festivalHours() || !id) return false;
+    if (festival()?.id !== 'hachutukara' || !hachutukaraOpen() || !id) return false;
     return residents().some(rec=>rec.id===id) || (deps?.getWalkers?.()||[]).some(w=>w.rec?.id===id && w.area==='town' && maskEligible(w.rec));
   }
   function hachutukaraOpen() { return festival()?.id !== 'hachutukara' || (festivalHours() && !deps?.isFestivalSuspended?.()); } // Shared opening gate for prompts, claims and costumes.
@@ -1029,7 +1145,7 @@
     }
     if (deps && now - lastCostumeTick >= 2000) {
       lastCostumeTick = now;
-      const maskHours = festival()?.id === 'hachutukara' && festivalHours();
+      const maskHours = festival()?.id === 'hachutukara' && hachutukaraOpen();
       const maskedResidents = new Set(maskHours ? residents().map(rec=>rec.id) : []); // One resident lookup per costume refresh pass.
       for (const walker of deps.getWalkers()) {
         const costume = maskHours && maskEligible(walker.rec) && (walker.area==='town' || maskedResidents.has(walker.rec.id)) ? 'hachutukara' : ''; // All living town NPCs, including visitors, and residents arriving from indoors.
@@ -1083,7 +1199,8 @@
       gatheringActive:festivalHours(),gatheringHours:gatheringHoursLabel(),shopsClosed:!deps?.isFestivalSuspended?.() && festivalHours(),
       blossomHost:festival()?.id === 'five_blossoms' ? {ready:blossomHostReady(),target:blossomHostReady()?blossomHostTownTarget():null,walkers:(deps?.getWalkers?.()||[]).filter(w=>w.rec?.id==='father_hunundi_hodu').map(w=>({area:w.area,x:w.root?.position?.x,z:w.root?.position?.z}))} : null, // Dev Companion: determine whether the real host is absent, indoors, or walking to the movable stage.
       fortune:state.blessing?{id:state.blessing.stat,bonus:fortuneBonus(state.blessing.stat),target:window.FestivalCalendar?.blessings?.[state.blessing.stat]?.target}:null,
-      latestChange:festival()?.id === 'hachutukara' ? 'Ambient mask celebration: shared dance/mingle scheduler, annual sweets on ordinary Talk, no activity prompts.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
+      maskDyes:festival()?.id === 'hachutukara' && hachutukaraOpen() ? Object.fromEntries([...festivalMaskDyeDebug].filter(([, entry]) => entry.year === year())) : {},
+      latestChange:festival()?.id === 'hachutukara' ? 'Ambient mask celebration: personalized annual mask dyes, physical Pack mask gifts and two-heart color-preference mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
   }
   // The combat loader installs the alcohol bridge asynchronously, so registration is retried until it exists.
   let cupProviderRegistered = false;
@@ -1109,6 +1226,8 @@
   function init(injected) {
     deps = injected;
     residentCacheAt = -Infinity;
+    festivalMaskDyeDebug.clear();
+    classifiedMaskDyes = null; // Reload catalog-derived data at festival system initialization. // Reset diagnostics across worlds.
     lastMissingGuestCheckAt = -Infinity;
     guestRecoveryInFlight.clear(); guestRecoveryCursor = 0; // Reset the resident recovery worker during world switches.
     window.FestivalDialogue?.init?.({ getTownMap: deps.getTownMap });
@@ -1213,11 +1332,7 @@
       },
     });
     }
-    window.NpcWardrobe?.registerAppearanceDecorator('festivals', data => {
-      if (!maskForNpc(data.id)) return data; // Cosmetic only, including when the celebration's NPC scheduling is temporarily suspended.
-      const index = [...data.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % MASKS.length; // Stable animal mask for each named resident.
-      return { ...data, equippedCosmetics: [...(data.equippedCosmetics || []).filter(id => !id.startsWith('festivalmask_') && !['mask'].includes(window.NpcWardrobe.slotForCosmetic(id))), `festivalmask_${MASKS[index]}`] };
-    });
+    window.NpcWardrobe?.registerAppearanceDecorator('festivals', festivalMaskAppearance);
     window.NpcScheduling?.registerTargetOverride('festivals', npcTarget);
     window.EffectBuffBar?.registerProvider('festivals', () => [...buffEntries(), ...foodDurationEntries()]);
     window.CookingSystem?.registerExternalFoodProvider?.('gorkunash-feast', festivalFoodStacks); // One provider prevents doubling the food buffs when two festival services are registered.
@@ -1302,9 +1417,10 @@
       if (grantItem('festivalSweet', SWEET_COUNT, 5)) { mark(`sweet:${rec.id}`); gifts.push(`${SWEET_COUNT} Hachutukara sweets`); }
     }
     if (!claimed('mask')) {
-      const index = [...rec.id].reduce((sum,letter)=>sum+letter.charCodeAt(0),0)%MASKS.length; // Same stable mask as the celebrating donor.
-      const id = `festivalmask_${MASKS[index]}`;
-      if (deps.grantMask?.(id)) { mark('mask'); window.HobunjiQuickSave?.recordFestivalMask?.(id); gifts.push('an animal mask'); }
+      const article = maskArticle(rec, true); // A physical, dyed mask remains in Pack until the player transfers it to Gear.
+      const grant = window.EquipmentPanel?.grantPackClothing;
+      const awarded = grant ? (article.colorA && article.colorB && grant(article, {deferCommit:true})) : deps.grantMask?.(article.cosmeticId);
+      if (awarded) { mark('mask'); window.HobunjiQuickSave?.recordFestivalMask?.(article.cosmeticId, awarded.uid); gifts.push('an animal mask'); }
     }
     if (!gifts.length) return false;
     commit(`${rec.name || rec.displayName || rec.id} gives you ${gifts.join(' and ')}. Happy Hachutukara!`);
@@ -1330,6 +1446,6 @@
   });
   registerActivity('liquor', () => takeOrRefillCup()); // The festival keg: a free temporary cup, not a bottle for the bag.
   window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, greetHachutukara, refreshSavedCandy,
-    socialOptionsFor, festivalHours, gatheringHoursLabel, shopsClosedFor, silencesTownMusic, musicPlaying, feastMenu, feastDishDetails, contestStandings, festivalBowl, festivalCup, heldVessel, vesselDef, takeOrRefillCup, takeFestivalBowl, fillFestivalBowl, eatFestivalBowl, currentFullness, addFestivalFun, askFestivalDance, festivalFoodStacks,
+    socialOptionsFor, tradeMask, festivalHours, gatheringHoursLabel, shopsClosedFor, silencesTownMusic, musicPlaying, feastMenu, feastDishDetails, contestStandings, festivalBowl, festivalCup, heldVessel, vesselDef, takeOrRefillCup, takeFestivalBowl, fillFestivalBowl, eatFestivalBowl, currentFullness, addFestivalFun, askFestivalDance, festivalFoodStacks,
     discardFestivalBowl, potIndexAtAim, seatedMealAction, toggleSeatedMeal, isDiningSeat, settleTestRewards, get pendingDance() { return pendingDance; }, get dance() { return dance; }, getNpcs: () => deps?.getNpcs?.() || [] };
 })();
