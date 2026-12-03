@@ -148,10 +148,72 @@
     return lines;
   }
 
-  function buildOwnerTransformSection(owner) {
+  // Capture the actual cached draw/raycast matrices BEFORE asynchronous probe isolation.
+  // Never call getWorldPosition/updateWorldMatrix: those methods overwrite the evidence.
+  function captureClickPose(selected) {
+    const owner = selected?.owner, root = owner?.root, hit = selected?.hit; // The ray hit and its real character owner.
+    if (!root || !hit?.object) return [];
+    const vector = values => values?.length === 3 ? '(' + values.map(fmt).join(',') + ')' : '-'; // Consistent mobile coordinates.
+    const xyz = value => value ? [value.x, value.y, value.z] : null; // Copy mutable vectors at the click.
+    const origin = matrix => matrix?.elements?.length === 16 ? Array.from(matrix.elements).slice(12, 15) : null; // Cached translation, not a fresh hierarchy walk.
+    const difference = (a, b) => a && b ? Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]) : null; // Origin disagreement in world units.
+    const lines = ['--- Same-click limb matrix evidence (before probe re-render) ---']; // Immutable text survives later gameplay frames.
+    lines.push('Owner: ' + owner.kind + ' "' + owner.label + '" stage=' + (owner.walker?._childPhase || owner.walker?.rec?.childGrowthStage || '-') + ' rayHit=' + vector(xyz(hit.point)));
+    function chainFor(node) {
+      const chain = []; // Scene-to-mesh hierarchy; uses cached local matrices including independent part scaling.
+      for (let current = node; current; current = current.parent) chain.unshift(current);
+      return chain;
+    }
+    function composeCached(chain) {
+      if (!chain.length || chain.some(node => !node.matrix?.clone)) return null;
+      const result = chain[0].matrix.clone(); // Independent scratch; never mutate scene matrices.
+      for (let i = 1; i < chain.length; i++) result.multiply(chain[i].matrix);
+      return result;
+    }
+    function meshBounds(mesh, matrix) {
+      const e = matrix?.elements, position = mesh.geometry?.attributes?.position; // Read only; no GLB geometry mutation or bounding-box recomputation.
+      if (!e || !position?.count || !position.getX || !position.getY || !position.getZ) return '-';
+      let localMin = Infinity, localMax = -Infinity, worldMin = Infinity, worldMax = -Infinity; // Extrema of actual vertices rather than an assumed mesh origin.
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i), y = position.getY(i), z = position.getZ(i); // Geometry can itself contain a displaced origin.
+        const worldY = e[1]*x + e[5]*y + e[9]*z + e[13]; // Affine world matrix, including mirrors and nonuniform scale.
+        localMin = Math.min(localMin, y); localMax = Math.max(localMax, y);
+        worldMin = Math.min(worldMin, worldY); worldMax = Math.max(worldMax, worldY);
+      }
+      return 'localY=[' + fmt(localMin) + ',' + fmt(localMax) + '] worldY=[' + fmt(worldMin) + ',' + fmt(worldMax) + ']';
+    }
+    function describe(mesh, clicked = false) {
+      const chain = chainFor(mesh), cached = mesh.matrixWorld, rebuilt = composeCached(chain); // Compare the ray's matrix against its cached local hierarchy.
+      const cachedOrigin = origin(cached), rebuiltOrigin = origin(rebuilt); // Copy before any later render can modify them.
+      const parity = mesh.__hobunjiXrayBoundParity; // Existing visible-draw matrix capture, when the mesh advertises it.
+      const fresh = parity?.hook === mesh.onBeforeRender && parity?.isFresh?.() === true;
+      const visible = fresh ? origin(parity.visibleMatrixWorld) : null; // Optional last color-draw evidence; not a substitute for the ray matrix.
+      lines.push((clicked ? 'CLICKED ' : 'LIMB ') + chain.slice(chain.indexOf(root)).map(n => n.name || n.type || '?').join('/') +
+        ' cached=' + vector(cachedOrigin) + ' rebuilt=' + vector(rebuiltOrigin) + ' drift=' + fmt(difference(cachedOrigin, rebuiltOrigin) ?? undefined) +
+        ' lastVisible=' + vector(visible) + ' ' + meshBounds(mesh, cached));
+      if (clicked) {
+        for (const node of chain.slice(Math.max(0, chain.indexOf(root)))) {
+          const local = origin(node.matrix), world = origin(node.matrixWorld); // Locate the first discrepant parent without touching any TRS.
+          lines.push('  ' + (node.name || node.type || '?') + ' TRS=' + vector(xyz(node.position)) + ' localMatrix=' + vector(local) + ' worldMatrix=' + vector(world) + ' auto=' + (node.matrixAutoUpdate !== false));
+        }
+      }
+    }
+    describe(hit.object, true);
+    root.traverse?.(mesh => {
+      if (mesh === hit.object || !mesh.isMesh || !effectivelyVisible(mesh)) return;
+      const path = chainFor(mesh); // Include only actual four extremities, never the entire world or other actors.
+      if (!path.some(node => /^(?:left|right)_(?:hand_visual|foot)$/.test(node.name || '') || /^family_baby_(?:left|right)_(?:hand|foot)$/.test(node.name || ''))) return;
+      describe(mesh);
+    });
+    return lines;
+  }
+
+  function buildOwnerTransformSection(owner, clickPose = []) {
     const dumpApi = window.HobunjiTransformDump;
     if (!owner?.root || !dumpApi?.dumpSubtree || !dumpApi?.formatReport) return null;
     const lines = [`=== Local transform dump: ${owner.kind} "${owner.label}" (selected from the nearest visible owned ray hit) ===`];
+    lines.push(...clickPose); // Same-click evidence is independent of the later full transform dump.
+    if (clickPose.length) lines.push('--- Later rig dump (after async probe work; may represent a different pose) ---');
     lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(owner.root), { title: `${owner.kind} rig` }));
     if (owner.kind === 'carried family child') {
       const data = owner.root.userData; // The carry proxy has baked art and an independently animated limb subtree.
@@ -177,8 +239,8 @@
     return filtered.join('\n').replace(/\n{3,}/g, '\n\n');
   }
 
-  function replaceTransformSection(report, owner) {
-    const replacement = buildOwnerTransformSection(owner);
+  function replaceTransformSection(report, owner, clickPose = []) {
+    const replacement = buildOwnerTransformSection(owner, clickPose);
     if (!replacement) return stripShoulderPetSections(report);
     const text = String(report || '');
     const start = text.indexOf(REPORT_MARKER);
@@ -227,6 +289,7 @@
       raycaster.setFromCamera(ndc, camera);
       const selected = selectOwnedHit(raycaster.intersectObjects(scene.children || [], true), deps); // Captures the owner before Pixel Probe's once-only handler stops propagation.
       if (!selected?.owner) return;
+      const clickPose = captureClickPose(selected); // Copy diagnostic values synchronously before the ordinary probe can yield.
 
       const resultEl = document.getElementById('debugProbeResult');
       if (!resultEl || typeof MutationObserver !== 'function') return;
@@ -237,7 +300,7 @@
         if (!current.includes(REPORT_MARKER)) return false;
         patched = true;
         observer.disconnect();
-        resultEl.textContent = replaceTransformSection(current, selected.owner);
+        resultEl.textContent = replaceTransformSection(current, selected.owner, clickPose);
         return true;
       };
       const observer = new MutationObserver(() => applyCorrection()); // Waits for Pixel Probe's async screenshot/isolation work to finish and publish the complete report.
@@ -286,6 +349,7 @@
     effectivelyVisible,
     ownerInfo,
     selectOwnedHit,
+    captureClickPose,
     headDiagnosticLines,
     stripShoulderPetSections,
     replaceTransformSection,

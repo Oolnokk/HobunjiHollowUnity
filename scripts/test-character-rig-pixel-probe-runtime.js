@@ -158,4 +158,37 @@ assert(filteredReport.includes('=== Crop billboard diagnostics ==='), 'crop diag
 assert(filteredReport.includes('=== NPC scheduling diagnostics ==='), 'later unrelated probe sections must survive shoulder-pet filtering');
 assert.match(source, /installReportNoiseFilter\(\);[\s\S]{0,120}installCapture\(api, injectedDeps\)/, 'the filter installs for every probe, not only character-owned clicks');
 
+
+// Reproduce the report's split: a foot ray hit uses a lifted cached world
+// matrix while its local rig is still grounded. Capture without matrix updates.
+function translation(x, y, z) {
+  return {
+    elements: [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1],
+    clone() { return translation(this.elements[12], this.elements[13], this.elements[14]); },
+    multiply(other) { for (let i=12;i<15;i++) this.elements[i] += other.elements[i]; return this; },
+  };
+}
+const footRoot = node('right_foot'); // Grounded attachment; child mesh still holds a displaced cached matrix.
+const footMesh = node('mesh_0', { isMesh: true });
+npcRoot.add(footRoot);
+footRoot.add(footMesh);
+for (const part of [npcRoot, footRoot, footMesh]) {
+  part.matrix = translation(0,0,0); // Cached local matrix composition should remain grounded.
+  part.matrixWorld = translation(0,0,0);
+  part.updateWorldMatrix = () => { throw new Error('click evidence must not refresh the scene'); };
+}
+footMesh.matrixWorld = translation(0,.38,0);
+footMesh.geometry = { attributes: { position: { count: 2, getX: () => 0, getY: i => i*.02, getZ: () => 0 } } };
+footMesh.onBeforeRender = () => {}; // Existing parity metadata can supply the last visible pose without a draw.
+footMesh.__hobunjiXrayBoundParity = { hook: footMesh.onBeforeRender, visibleMatrixWorld: translation(0,.37,0), isFresh: () => true };
+const clicked = api.selectOwnedHit([{object:footMesh, point:{x:0,y:.39,z:0}, distance:1}],deps);
+const clickPose = api.captureClickPose(clicked);
+assert(clickPose.some(line => line.includes('rayHit=(0.0000,0.3900,0.0000)')));
+assert(clickPose.some(line => line.includes('cached=(0.0000,0.3800,0.0000) rebuilt=(0.0000,0.0000,0.0000) drift=0.3800')));
+assert(clickPose.some(line => line.includes('lastVisible=(0.0000,0.3700,0.0000) localY=[0.0000,0.0200] worldY=[0.3800,0.4000]')));
+footMesh.matrixWorld.elements[13] = 0; // A later probe render must not change the snapshot.
+assert(api.replaceTransformSection(oldReport, clicked.owner, clickPose).includes('drift=0.3800'));
+assert(api.replaceTransformSection(oldReport, clicked.owner, clickPose).includes('Later rig dump (after async probe work'));
+assert.equal(footMesh.matrixWorld.elements[13], 0);
+
 console.log('character rig Pixel Probe runtime tests passed');
