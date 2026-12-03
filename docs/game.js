@@ -28318,6 +28318,7 @@
         if (!button || button.allowed === false) return;
         if (button.action === 'use_spot') {
           const transition = button.transition; // Capture before the scene fade changes pending state.
+          if (window.DevZoneGate?.allowTransition?.(transition) === false) return; // One policy for keyboard, mouse, touch and controller Action 3.
           startSceneTransition(() => performTravel(transition));
         } else if (button.action === 'obj_exit_house') {
           exitInterior();
