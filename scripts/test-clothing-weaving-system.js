@@ -351,6 +351,46 @@ equipmentDeps.inventory.lightWool = qualityInventoryBefore;
   windowStub.AnimalHides = {isHide:key=>key==='grehlrHide',quote:()=>({ok:true}),consume:()=>({ok:true})}; // Actual coat details are irrelevant to the finished mask.
   assert(api.__test.consumeFestivalMaskMaterials(recipe));
   for (const row of recipe) assert.equal(stock[row.key],0,'exact cost spent: '+row.key);
+  // Exercise the real craft transaction (not only its cost calculator) for every animal and both wool choices.
+  const craftDye = windowStub.DyeSystem.getById('starter-red');
+  const selectedDyes = {dyeA:craftDye.id,dyeB:craftDye.id,dyeC:craftDye.id}; // All authored channels use an owned global dye.
+  const materialChoices = [{id:'light',itemKey:'lightWool',label:'Light Wool',weightMul:0.6},{id:'heavy',itemKey:'puktukWool',label:'Heavy Wool',weightMul:1.5}];
+  const motifs = {layers:{base:{pattern:{id:'one'},patterns:[{id:'one'},{id:'two'}]}}};
+  const baseMotif = {layers:{base:{pattern:{id:'one'}}}};
+  for (const [cosmeticId,animalKey] of [[mask.cosmeticId,'grehlrHide'],...variants]) {
+    const collected = {uid:'gear:'+cosmeticId,cosmeticId,slot:'mask',label:cosmeticId};
+    const bp = {baseCosmeticId:cosmeticId,slot:'mask',label:cosmeticId};
+    const light = materialChoices[0];
+    Object.assign(stock,{[animalKey]:1,shadewoodLog:1,shadewoodNutOil:1,lightWool:2});
+    assert.equal(api.__test.craftFromLoom(selectedDyes,bp,light,()=>craftDye,true,baseMotif),false,'uncollected mask cannot be crafted');
+    gear.clothingItems.push(collected);
+    for (const [index,material] of materialChoices.entries()) {
+      const weaving = index ? motifs : baseMotif;
+      const required = api.__test.festivalMaskRecipe(bp,material,weaving);
+      for (const row of required) stock[row.key]=row.count;
+      const beforeCraft = {...stock};
+      assert.equal(api.__test.craftFromLoom(selectedDyes,bp,material,()=>({...craftDye,id:'unowned'}),true,weaving,!!index),false,'unowned dye cannot be applied');
+      assert.deepEqual(stock,beforeCraft,'invalid dye spends nothing');
+      if (index) {
+        assert.equal(api.__test.craftFromLoom(selectedDyes,bp,material,()=>craftDye,true,weaving,false),false,'simple loom cannot create overpass');
+        assert.deepEqual(stock,beforeCraft,'invalid overpass spends nothing');
+      }
+      const priorPack = packClothing.length;
+      assert.equal(api.__test.craftFromLoom(selectedDyes,bp,material,()=>craftDye,true,weaving,!!index),true,'full mask craft succeeds');
+      assert.equal(packClothing.length,priorPack+1);
+      const created = packClothing.pop();
+      assert.equal(created.cosmeticId,cosmeticId,'new copy has canonical tradeable animal ID');
+      assert.equal(created.baseCosmeticId,cosmeticId);
+      assert.notEqual(created.uid,collected.uid);
+      assert.deepEqual(JSON.parse(JSON.stringify(created.weaving)),weaving,'crafted article snapshots the actual weave');
+      assert.equal(created.colorA.dyeId,craftDye.id);
+      assert.equal(created.colorB.dyeId,craftDye.id);
+      assert.equal(created.colorC.dyeId,craftDye.id);
+      for (const row of required) assert.equal(stock[row.key],0,'full craft spends exact '+row.key);
+      assert.equal(gear.clothingItems.at(-1),collected,'craft leaves permanent template untouched');
+    }
+    gear.clothingItems.pop();
+  }
   windowStub.CookingSystem=oldCooking; delete windowStub.AnimalHides;
   for (const key of Object.keys(stock)) delete stock[key];
   Object.assign(stock,prior);

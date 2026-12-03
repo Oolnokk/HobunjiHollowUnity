@@ -1613,7 +1613,7 @@
     window.EquipmentPanel?.buildPackClothingSection?.();
     invalidateClothingVisualCaches();
     equipmentDeps?.showToast?.(`Wove ${material.label} ${baseLabel} (${weightUnits.toFixed(1)} weight) — added to your pack.`, true);
-    openLoom(null, { advanced });
+    if (loomOverlay) openLoom(null, { advanced }); // Refresh an active loom only; the shared craft transaction also works without a UI.
     return true;
   }
 

@@ -120,7 +120,7 @@ prop = visit('tzizkhanash', 'offering');
 inventory.grehlrBaby=3; // Two inheritable bloodlines, three living animals.
 defs.grehlrBaby={label:'Grehlr Baby',tags:['Baby','Livestock']}; // Registered hatchable item used only by this offering test.
 buckets.grehlrBaby={2:1,5:2}; // Two quality tiers must not create six selectable animals.
-window.SCRATCHBONES_CONFIG={game:{livestock:{itemKinds:{grehlrBaby:'grehlr'}}}};
+window.SCRATCHBONES_CONFIG.game.livestock.itemKinds.grehlrBaby='grehlr'; // Preserve the actual dye catalog for later mask tests.
 const lineageA={base:{color:'#aabbcc'},sizeClass:'small'}; // Distinguishes the first saved genome.
 const lineageB={base:{color:'#ddeeff'},sizeClass:'medium'}; // Distinguishes the other two genetically identical animals.
 window.LivestockItemGenotypePersistence={groupsFor:(key,count)=>key==='grehlrBaby' && count===3
