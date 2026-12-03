@@ -588,6 +588,7 @@
     const activeScene = deps.getActiveScene();
     const area = deps.getCurrentArea();
     window.ProbePerformanceCapture?.markArea?.(area);
+    window.DynamicSurfaces?.runBeforeRender?.(activeScene, camera); // Apply mechanisms once before visibility scopes and all world draws.
     const isZone = deps.isZoneArea(area);
     deps.getPlayerTile(playerTile);
     scopeCtx.scene = activeScene; scopeCtx.camera = camera; scopeCtx.isZone = isZone;
@@ -910,7 +911,11 @@
     _postMat.uniforms.uDepthOutlinesOn.value = screenInkBeforeAtmosphere ? 0 : (generatedOutlineMode === 'screen' && shellMaskRT ? 1 : 0);
     _postMat.userData||={};
     _postMat.userData.hobunjiScreenInkBeforeAtmosphere=screenInkBeforeAtmosphere; // Painterly diagnostics must recognize ink already baked into tColor.
-    try {renderer.render(_postScene, _postCamera);}
+    try {
+      const painterly = window.PainterlyPostprocess; // Only the final world composite can run the paint passes.
+      if (painterly?.renderComposite) painterly.renderComposite(renderer, _postMat, _postScene, _postCamera);
+      else renderer.render(_postScene, _postCamera);
+    }
     finally {_postMat.userData.hobunjiScreenInkBeforeAtmosphere=false;PerfProfiler?.end(rpCompositePerf);}
     // Perception Mode silhouettes go on top of the finished composite so the
     // painterly/outline post-process can't smear them.

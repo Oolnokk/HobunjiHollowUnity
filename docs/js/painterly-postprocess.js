@@ -13,13 +13,8 @@
   let rendererAttached = false; // Reported by the in-game status/debug API.
   let compositeSeenAt = 0; // Reported so mobile testing can confirm the post scene was found.
   let lastError = ''; // Shown in Settings when shader patching/attachment fails.
-  let attachAttempts = 0; // Limits startup polling if the gameplay renderer never appears.
   const patchedMaterials = new Set(); // Updated by setMode() when the quality dropdown changes.
 
-  let cachedRenderScene = null; // Scene identity from the last wrapped render() call; skips re-scanning children when it hasn't changed.
-  let cachedRenderSceneMaterial = null; // Composite material found for cachedRenderScene (or null if that scene has none).
-
-  let rendererRef = null; // Used by the multi-pass painterly pipeline when the final world composite is presented.
   let pipeline = null; // Reused low-resolution render targets/scenes; avoids per-frame GPU allocation.
   let outlineFirst = true; // Nonpersistent A/B override; the shipped order paints finished ink.
   let outlinedFrames = 0; // Mobile diagnostics: successful outline-before-paint submissions.
@@ -50,23 +45,6 @@
 
   function modeValue() {
     return MODE_TO_VALUE[mode] || 0;
-  }
-
-  function findCompositeMaterial(scene) {
-    for (const child of scene?.children || []) {
-      const materials = Array.isArray(child?.material) ? child.material : [child?.material];
-      for (const material of materials) {
-        const uniforms = material?.uniforms;
-        if (
-          material?.isShaderMaterial
-          && uniforms?.tColor
-          && uniforms?.tEdgeId
-          && uniforms?.uTexel
-          && uniforms?.uSeamOutlinesOn
-        ) return material;
-      }
-    }
-    return null;
   }
 
   const FULLSCREEN_VERTEX = `
@@ -282,7 +260,7 @@
     return { scene, camera, mesh, material };
   }
 
-  function ensurePipeline(renderer) {
+  function ensurePipeline() {
     if (pipeline) return pipeline;
     const THREE = window.THREE;
     if (!THREE?.WebGLRenderTarget || !THREE?.ShaderMaterial) {
@@ -309,7 +287,6 @@
       profiles: Object.create(null),
       width: 1,
       height: 1,
-      rawRender: null,
     };
     return pipeline;
   }
@@ -418,7 +395,7 @@
       // Even samplers in disabled GLSL branches must not alias the bound FBO.
       u.tHobunjiPaint.value = sourceTexture;
       renderer.setRenderTarget(p.toneRT);
-      p.rawRender.call(renderer, scene, camera);
+      renderer.render(scene, camera);
     } finally {
       u.uHobunjiPaintMode.value = oldMode;
       u.tHobunjiPaint.value = oldPaint;
@@ -428,8 +405,8 @@
 
   function runReferencePipeline(renderer, compositeMaterial, scene, camera) {
     if (mode === 'off') return null;
-    const p = ensurePipeline(renderer);
-    if (!p?.rawRender) return null;
+    const p = ensurePipeline();
+    if (!p) return null;
     const passes = ensureProfilePasses(mode);
     const profile = MODE_PROFILE[mode];
     const sourceTexture = compositeMaterial?.uniforms?.tColor?.value;
@@ -471,15 +448,15 @@
       }
       renderer.setRenderTarget(p.oilRT);
       renderer.clear?.(true, false, false);
-      timedPass('oil', sample, () => p.rawRender.call(renderer, passes.oil.scene, passes.oil.camera));
+      timedPass('oil', sample, () => renderer.render(passes.oil.scene, passes.oil.camera));
 
       renderer.setRenderTarget(p.washHRT);
       renderer.clear?.(true, false, false);
-      timedPass('washH', sample, () => p.rawRender.call(renderer, passes.washH.scene, passes.washH.camera));
+      timedPass('washH', sample, () => renderer.render(passes.washH.scene, passes.washH.camera));
 
       renderer.setRenderTarget(p.toneRT);
       renderer.clear?.(true, false, false);
-      timedPass('tone', sample, () => p.rawRender.call(renderer, passes.tone.scene, passes.tone.camera));
+      timedPass('tone', sample, () => renderer.render(passes.tone.scene, passes.tone.camera));
     } finally {
       renderer.autoClear = previousAutoClear;
       renderer.setRenderTarget(previousTarget);
@@ -562,7 +539,9 @@
 
   function updateStatus() {
     const status = document.getElementById('painterlyPostprocessStatus');
-    if (status) status.textContent = statusText();
+    if (!status) return;
+    const text = statusText(); // Avoid publishing the same status again on successive draws.
+    if (status.textContent !== text) status.textContent = text;
   }
 
   function bindOutlineStatus() {
@@ -583,80 +562,38 @@
     return true;
   }
 
-  function attachRenderer(renderer) {
-    if (!renderer || renderer.__hobunjiPainterlyPostprocessWrapped) return false;
-    const originalRender = renderer.render;
-    if (typeof originalRender !== 'function') {
-      lastError = 'Gameplay renderer has no callable render() method.';
-      updateStatus();
-      return false;
-    }
-
-    rendererRef = renderer;
-    renderer.render = function hobunjiPainterlyRender(scene, camera) {
-      let material = null;
-      if (!this.getRenderTarget?.()) {
-        if (scene !== cachedRenderScene) {
-          cachedRenderScene = scene;
-          cachedRenderSceneMaterial = findCompositeMaterial(scene);
-        }
-        material = cachedRenderSceneMaterial;
-      }
-      if (material) {
-        if (patchCompositeMaterial(material) && mode !== 'off') {
-          const p = ensurePipeline(this);
-          if (p) p.rawRender = originalRender;
-          const precomposed = p ? runReferencePipeline(this, material, scene, camera) : null;
-          if (precomposed == null) {
-            // Missing source/target support must present the unfiltered world,
-            // never sample an uninitialized or stale painterly target.
-            const uniform = material.uniforms.uHobunjiPaintMode;
-            const selected = uniform.value;
-            try { uniform.value = 0; return originalRender.call(this, scene, camera); }
-            finally { uniform.value = selected; }
-          }
-          if (precomposed) {
-            // Present the original painterly finish without doubling depth/seam ink.
-            const u = material.uniforms;
-            const depth = u.uDepthOutlinesOn?.value, seam = u.uSeamOutlinesOn.value;
-            try {
-              if (u.uDepthOutlinesOn) u.uDepthOutlinesOn.value = 0;
-              u.uSeamOutlinesOn.value = 0;
-              return originalRender.call(this, scene, camera);
-            } finally {
-              if (u.uDepthOutlinesOn) u.uDepthOutlinesOn.value = depth;
-              u.uSeamOutlinesOn.value = seam;
-            }
-          }
-        }
-      }
-      return originalRender.call(this, scene, camera);
-    };
-    renderer.render.__hobunjiPainterlyOriginal = originalRender;
-    renderer.__hobunjiPainterlyPostprocessWrapped = true;
+  function renderComposite(renderer, material, scene, camera) {
     rendererAttached = true;
-    updateStatus();
-    return true;
-  }
+    if (!patchCompositeMaterial(material) || mode === 'off') return renderer.render(scene, camera);
 
-  function tryAttachRenderer() {
-    bindSettingsControl();
-    const renderer = window.__hobunjiGameRenderer;
-    if (renderer) {
-      attachRenderer(renderer);
-      return true;
+    const precomposed = runReferencePipeline(renderer, material, scene, camera); // Signals which ink is already baked into the paint source.
+    const uniforms = material.uniforms; // Restored after presenting the finished image, including when the draw throws.
+    if (precomposed == null) {
+      const selected = uniforms.uHobunjiPaintMode.value; // A missing input presents the unfiltered world for this draw.
+      try {
+        uniforms.uHobunjiPaintMode.value = 0;
+        return renderer.render(scene, camera);
+      } finally {
+        uniforms.uHobunjiPaintMode.value = selected;
+      }
     }
-    attachAttempts += 1;
-    if (attachAttempts >= 80) {
-      lastError = 'Gameplay renderer was not found during startup.';
-      updateStatus();
-      return true;
+    if (!precomposed) return renderer.render(scene, camera);
+
+    const depth = uniforms.uDepthOutlinesOn?.value; // Precomposed ink should appear exactly once.
+    const seam = uniforms.uSeamOutlinesOn.value; // The next composite still reads the caller's seam setting.
+    try {
+      if (uniforms.uDepthOutlinesOn) uniforms.uDepthOutlinesOn.value = 0;
+      uniforms.uSeamOutlinesOn.value = 0;
+      return renderer.render(scene, camera);
+    } finally {
+      if (uniforms.uDepthOutlinesOn) uniforms.uDepthOutlinesOn.value = depth;
+      uniforms.uSeamOutlinesOn.value = seam;
     }
-    return false;
   }
 
   window.PainterlyPostprocess = {
     setMode,
+    renderComposite,
     getMode: () => mode,
     getOutlineFirst: () => outlineFirst,
     setOutlineFirst: enabled => { outlineFirst = enabled !== false; }, // Render A/B only; not a saved setting.
@@ -682,9 +619,4 @@
 
   bindSettingsControl();
   bindOutlineStatus();
-  if (!tryAttachRenderer()) {
-    const attachTimer = setInterval(() => {
-      if (tryAttachRenderer()) clearInterval(attachTimer);
-    }, 100);
-  }
 })();

@@ -1932,6 +1932,18 @@
     } catch (error) {
       lines.push('Procedural hand diagnostics unavailable: ' + String(error?.message || error));
     }
+    try {
+      const terrainLines = window.NaturalSurfaceStretchPostJigsaw?.formatReportLines?.(); // Terrain owns formatting for the copyable report.
+      if (Array.isArray(terrainLines)) lines.push(...terrainLines);
+    } catch (error) {
+      lines.push('Terrain surface diagnostics unavailable: ' + String(error?.message || error));
+    }
+    try {
+      const ruinLines = window.DevRandomRuinCollisionPrecision?.formatReportLines?.(); // Ruin collision owns the occupancy report.
+      if (Array.isArray(ruinLines)) lines.push(...ruinLines);
+    } catch (error) {
+      lines.push('Ruin occupancy diagnostics unavailable: ' + String(error?.message || error));
+    }
     const resultEl = document.getElementById('debugProbeResult');
     if (resultEl) resultEl.textContent = lines.join('\n');
     const screenshotEl = document.getElementById('debugProbeScreenshot');

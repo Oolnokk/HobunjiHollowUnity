@@ -97,6 +97,33 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
   assert.equal(pipeline.hasTargetHighlights(), false);
 }
 
+// Gameplay mechanisms update once for the world frame, and only its final
+// fullscreen composite is handed to the painterly owner.
+{
+  const calls = []; // Records both owners against the real frame orchestrator.
+  const h = createWorldRenderPipelineHarness({ window: {
+    DynamicSurfaces: { runBeforeRender(scene, camera) {
+      assert.equal(scene, h.activeScene);
+      assert.equal(camera, h.camera);
+      assert.equal(h.pipeline.currentPass(), 'idle');
+      calls.push('mechanisms');
+    } },
+    PainterlyPostprocess: { renderComposite(renderer, material, scene, camera) {
+      assert.equal(h.pipeline.currentPass(), 'composite');
+      assert.equal(material, h.pipeline.materials.composite);
+      assert.equal(renderer, h.renderer);
+      calls.push('paint');
+      renderer.render(scene, camera);
+    } },
+  } }).init();
+  h.frame();
+  assert.deepEqual(calls, ['mechanisms', 'paint']);
+  calls.length = 0;
+  h.settings.outlines = false;
+  h.frame();
+  assert.deepEqual(calls, ['mechanisms']);
+}
+
 // The production outline wrapper already blocks the retired material-ID source.
 // The pipeline should not allocate or clear its target just to submit a no-op.
 {

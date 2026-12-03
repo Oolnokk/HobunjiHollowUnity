@@ -12,18 +12,7 @@
   // Rendering remains a normal single texture sample — the extra work is only
   // at terrain-build time.
   const THREE = window.THREE;
-  const rendererProto = THREE?.WebGLRenderer?.prototype;
-  if (!THREE?.BufferGeometry || !THREE?.Mesh || !rendererProto || typeof rendererProto.render !== 'function') return;
-
-  const existing = window.TerrainRenderChunks;
-  if (existing?.installed && window.TerrainJigsawUV?.installed) return;
-
-  const originalRender = rendererProto.render;
-  if (originalRender.__hobunjiTerrainSurfaceWrapped) {
-    window.TerrainRenderChunks = originalRender.__hobunjiTerrainChunkApi || existing || { installed: true };
-    window.TerrainJigsawUV = originalRender.__hobunjiTerrainJigsawApi || window.TerrainJigsawUV;
-    return;
-  }
+  if (!THREE?.BufferGeometry || !THREE?.Mesh || window.TerrainRenderChunks?.installed) return;
 
   const MATERIAL_ID_LAYER = globalThis.HobunjiRenderLayers?.MATERIAL_SEAM_ID ?? 3; // Named in js/render-layers.js.
   // 24, not 12: the wilderness follow camera sees most of a 200x200 zone, so
@@ -39,6 +28,12 @@
   // least two cells to be split (see spatialPlan).
   const MIN_SOURCE_TRIANGLES = 12000;
   const SCAN_INTERVAL_MS = 500;
+  const GEOMETRY_NOTICE_INTERVAL_MS = 16; // Coalesces standalone auxiliary draws within the same scene.
+  const lastGeometryNoticeAt = new WeakMap(); // Tracks when a scene last published terrain geometry to its owners.
+  const preparationStats = {
+    renderPasses: 0, geometryNoticeScans: 0, geometryNoticeScansAvoided: 0,
+    jigsawMutations: 0, chunkMutations: 0, terrainGeometryNotifications: 0, manualJigsawCalls: 0,
+  }; // Exposed through the terrain preparation snapshot and Pixel Probe.
   const MAX_SPATIAL_BUCKETS = 400;
   const POS_QUANT = 10000;
   const DEFAULT_EDGE_PX = 16;
@@ -462,7 +457,7 @@
 
   function scanJigsawScene(scene, now=performance.now()) {
     if(!scene?.isScene||scene.userData?.terrainJigsawDisableAuto)return 0;
-    const last=lastJigsawScanAt.get(scene)||-Infinity;if(now-last<SCAN_INTERVAL_MS)return 0;lastJigsawScanAt.set(scene,now);
+    const last=lastJigsawScanAt.get(scene)??-Infinity;if(now-last<SCAN_INTERVAL_MS)return 0;lastJigsawScanAt.set(scene,now);
     let made=0;for(const mesh of scene.children.slice())if(isLikelyTerrainMesh(mesh)){const s=bakeMesh(mesh);if(s)made++;}
     if(made){const msg=`[terrain-jigsaw] baked ${made} terrain mesh(es), ${jigsawIslandsBaked} connected surface island(s) total`;if(typeof window.__farmLog==='function')window.__farmLog(msg,'render');else console.debug(msg);}
     return made;
@@ -506,7 +501,7 @@
   function compactNumber(v){if(v>=1e6)return`${(v/1e6).toFixed(v>=1e7?0:1)}m`;if(v>=1e3)return`${(v/1e3).toFixed(v>=1e4?0:1)}k`;return String(Math.round(v));}
 
   function scanChunkScene(scene,now=performance.now()){
-    if(!scene?.isScene)return 0;const last=lastChunkScanAt.get(scene)||-Infinity;if(now-last<SCAN_INTERVAL_MS)return 0;lastChunkScanAt.set(scene,now);
+    if(!scene?.isScene)return 0;const last=lastChunkScanAt.get(scene)??-Infinity;if(now-last<SCAN_INTERVAL_MS)return 0;lastChunkScanAt.set(scene,now);
     const candidates=scene.children.filter(isEligibleTerrainMesh);if(!candidates.length)return 0;let made=0,tris=0,sources=0;for(const mesh of candidates){const st=triangleCount(mesh.geometry),count=chunkMesh(mesh);if(!count)continue;made+=count;tris+=st;sources++;}
     if(made){const msg=`[terrain-perf] spatial split ${sources} whole-zone seam mesh(es), ${compactNumber(tris)} tri into ${made} real ${CHUNK_TILES}x${CHUNK_TILES}-tile cell(s) (tile-space)`;if(typeof window.__farmLog==='function')window.__farmLog(msg,'render');else console.debug(msg);}return made;
   }
@@ -529,10 +524,46 @@
     return notified;
   }
 
-  const jigsawApi={installed:true,bakeMesh,scanScene:scanJigsawScene,defaults:{edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD},snapshot(){return{meshesBaked:jigsawMeshesBaked,islandsBaked:jigsawIslandsBaked,trianglesBaked:jigsawTrianglesBaked,sharedChunkTextures:chunkJigsawTextureCount,sharedChunkTextureRefs:chunkJigsawTextureRefs,sharedJigsawMaterialReuses:jigsawMaterialReuses,edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD};}};
+  function bakeMeshManually(mesh, options) {
+    preparationStats.manualJigsawCalls++;
+    const result = bakeMesh(mesh, options); // Manual callers use the same baker as the automatic scene scan.
+    if (result) window.NaturalSurfaceStretchPostJigsaw?.inspectMesh(mesh);
+    return result;
+  }
+
+  function prepareScene(scene) {
+    const now = performance.now(); // All terrain preparation stages share the same timestamp.
+    preparationStats.renderPasses++;
+    const baked = scanJigsawScene(scene, now); // Repair authored surfaces before chunks adopt the final buffers.
+    if (baked) {
+      preparationStats.jigsawMutations += baked;
+      window.NaturalSurfaceStretchPostJigsaw?.inspectSceneTerrain(scene);
+    }
+    const chunks = scanChunkScene(scene, now); // Geometry notifications must see the shared chunk index.
+    preparationStats.chunkMutations += chunks;
+    const last = lastGeometryNoticeAt.get(scene); // A mutation bypasses the ordinary notification interval.
+    if (baked || chunks || last == null || now - last >= GEOMETRY_NOTICE_INTERVAL_MS) {
+      lastGeometryNoticeAt.set(scene, now);
+      preparationStats.geometryNoticeScans++;
+      preparationStats.terrainGeometryNotifications += notifyTerrainGeometryReady(scene);
+    } else {
+      preparationStats.geometryNoticeScansAvoided++;
+    }
+  }
+
+  const jigsawApi={installed:true,bakeMesh:bakeMeshManually,scanScene:scanJigsawScene,defaults:{edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD},snapshot(){return{meshesBaked:jigsawMeshesBaked,islandsBaked:jigsawIslandsBaked,trianglesBaked:jigsawTrianglesBaked,sharedChunkTextures:chunkJigsawTextureCount,sharedChunkTextureRefs:chunkJigsawTextureRefs,sharedJigsawMaterialReuses:jigsawMaterialReuses,edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD};}};
   const chunkApi={installed:true,scanScene:scanChunkScene,snapshot(){return{sourceMeshesChunked,chunksCreated,sourceTrianglesChunked,chunkTiles:CHUNK_TILES,chunkWorldSize:CHUNK_WORLD,chunkCoordinateUnits:'tiles',rejectedTooFewBuckets,rejectedTooManyBuckets};}};
 
-  function wrappedRender(scene,camera){const now=performance.now();scanJigsawScene(scene,now);scanChunkScene(scene,now);notifyTerrainGeometryReady(scene);return originalRender.call(this,scene,camera);}
-  wrappedRender.__hobunjiTerrainSurfaceWrapped=true;wrappedRender.__hobunjiTerrainSurfaceOriginal=originalRender;wrappedRender.__hobunjiTerrainChunkApi=chunkApi;wrappedRender.__hobunjiTerrainJigsawApi=jigsawApi;
-  rendererProto.render=wrappedRender;window.TerrainRenderChunks=chunkApi;window.TerrainJigsawUV=jigsawApi;
+  window.TerrainRenderChunks = chunkApi;
+  window.TerrainJigsawUV = jigsawApi;
+  chunkApi.preparationSnapshot = () => ({ ...preparationStats });
+
+  window.RenderHooks?.register({
+    id: 'terrain-surface-preparation',
+    owner: 'TerrainRenderChunks',
+    order: window.RenderHooks.ORDER.TERRAIN_SURFACE_PREPARATION,
+    scope: 'frame',
+    appliesTo: ctx => ctx.scene?.isScene && (!ctx.frame || ctx.worldScene) && !window.HeldObjectRenderOrder?.replayingDepth,
+    before: ctx => prepareScene(ctx.scene),
+  });
 })();

@@ -21,7 +21,8 @@ gameLoop (game.js)
  │    (ZoneVegetationCull.tick, ~7 Hz), mesh/visual updates
  ├─ RuntimeFrameScheduler.checkpoint('pre-render')   ← pose/hand/stance writers
  ├─ WorldRenderPipeline.renderFrame(now)             ← js/world-render-pipeline.js
- │    1. render scopes suspend        (hide/merge objects for drawing only)
+ │    1. DynamicSurfaces.runBeforeRender, then render scopes suspend
+ │       (update scene mechanisms once, then hide/merge draw-only objects)
  │    2. RenderHooks.beginWorldFrame  ('frame' presentation hooks armed)
  │    3. ActorRenderOcclusion.beginFrame
  │    4. passes (below)
@@ -175,15 +176,31 @@ Rules:
 - `after()` restores exactly what `before()` changed. Return the restore data from `before()`.
 - No per-call allocation in steady state.
 
-Wrappers that still sit **above** the hook base (outer to inner, as measured):
-`painterly-postprocess.js`
-(instance, opt-in), `held-object-render-order.js` (replays),
-`natural-surface-stretch-post-jigsaw.js`, `outline-render-performance.js`.
-Also instance-level: `dynamic-surfaces.js` (constructor; its before-render
-clients drive ruin puzzle frames with their own `dt`, so it stays per top-level
-call). `zone-grass-billboards.js`' old town
-height wrapper never installs (the town bridge marks the renderer first). Note: `held-object-render-order.js`'s "raw"
-replay render (`unwrapRendererRender`) still has legacy decorator ordering constraints; inspect the remaining chain before changing depth replay behavior. Migrate appropriate callbacks into `RenderHooks` when touching them.
+Terrain preparation uses the `terrain-surface-preparation` frame hook.
+`TerrainRenderChunks` runs Jigsaw, natural-surface repair, spatial splitting
+and revision-based terrain-owner notification in that order. It prepares
+the world scene at its first draw, or prepares a standalone scene on a
+standalone draw. Depth replays and unrelated scenes inside a world frame
+skip preparation. Manual `TerrainJigsawUV.bakeMesh` calls use the same
+natural-surface repair after baking without needing a renderer.
+
+`WorldRenderPipeline` calls dynamic-surface mechanism clients once before
+scope suspension. Registered clients retain their order and elapsed-time
+logic. The pipeline passes its exact composite material to
+`PainterlyPostprocess.renderComposite` for the final canvas submission.
+Painterly owns its targets and temporary uniform changes. It has no
+installation poll, and other renderer calls skip composite discovery.
+
+The remaining gameplay decorators are the held-object and outline
+transactions (outer to inner). Held rendering wraps the base draw and
+submits stencil, depth and tint replays after it. Outline rendering
+selectively suppresses complete passes, tracks camera and matrix reuse,
+and restores interrupted world-text reservations. Ordinary `before` and
+`after` hooks cannot replace or suppress a draw. The held replay path
+bypasses the outline transaction while keeping temporary actor
+presentation active. The Three r128 constructor bridge exposes the native
+render function to the hook dispatcher. Preview-only adapters and
+standalone fallbacks use their own renderer lifetimes.
 
 The static dense-wall matrix experiment is an explicit producer contract, not a
 visibility rule. BorderTerrain enrolls only flat wall groups after attaching
@@ -195,10 +212,10 @@ updates outside native scene recursion retain normal behavior. Pixel Probe
 audits cached branches on demand; no continuous child scan. Keep this off by
 default until a device comparison shows a gain.
 
-Every hook module keeps a small legacy prototype wrapper used **only** when
-`js/render-hooks.js` is absent (isolated tool pages and unit-test VMs).
+Some presentation modules keep a fallback for isolated tools that omit
+`js/render-hooks.js`. The scenery author calls the terrain baker directly.
 
-**Legacy player dance wrapper retired.** The wheel only publishes selection and spin state. The existing `SocialActionDanceRuntime` owns additive legs/hands through the compositor and its draw sentinel; `SocialActionBodyPlaneRuntime` owns the pre-render body channel. Neither the wheel nor controller polling installs a renderer/attach/dispose wrapper. Other instance wrappers still require their own migration and visual verification.
+**Legacy player dance wrapper retired.** The wheel only publishes selection and spin state. The existing `SocialActionDanceRuntime` owns additive legs/hands through the compositor and its draw sentinel; `SocialActionBodyPlaneRuntime` owns the pre-render body channel. Neither the wheel nor controller polling installs a renderer/attach/dispose wrapper.
 
 ## 5. Render scopes (`WorldRenderPipeline.registerRenderScope`)
 

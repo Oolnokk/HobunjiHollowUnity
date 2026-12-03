@@ -58,11 +58,9 @@
     };
   }
 
-  function appendPixelProbeDiagnostics() {
-    const report = document.getElementById('debugProbeResult');
-    const text = report?.textContent || '';
-    if (!report || !text.startsWith('Pixel Probe report') || text.includes(SECTION) || !inRuin()) return;
-    const data = snapshot();
+  function formatReportLines() {
+    const data = snapshot(); // Occupancy diagnostics belong to the current ruin only.
+    if (!data.active) return [];
     const lines = ['', SECTION];
     if (!data.occupancy && data.revision == null) {
       lines.push('Shared occupancy snapshot: unavailable');
@@ -75,26 +73,8 @@
       try{lines.push('Voxel collision: '+JSON.stringify(window.DevRandomRuin?.debugPlayerCollision?.()||null));}catch(error){lines.push('Voxel collision: error '+error.message);}
       lines.push(`Nearby red tiles: ${data.nearby.length ? data.nearby.map(entry => `${entry.tile}[${entry.sources.join(',')}]`).join(' | ') : 'none within 2 tiles'}`);
     }
-    report.textContent = text + lines.join('\n');
+    return lines;
   }
 
-  let observer = null; // Watches the existing Pixel Probe report without adding another debug UI.
-  function installProbeObserver() {
-    const report = document.getElementById('debugProbeResult');
-    if (!report || observer) return false;
-    observer = new MutationObserver(appendPixelProbeDiagnostics);
-    observer.observe(report, { childList:true, subtree:true, characterData:true });
-    appendPixelProbeDiagnostics();
-    return true;
-  }
-
-  if (!installProbeObserver()) {
-    const timer = setInterval(() => { if (installProbeObserver()) clearInterval(timer); }, 250);
-    setTimeout(() => clearInterval(timer), 15000);
-  }
-
-  window.DevRandomRuinCollisionPrecision = Object.freeze({
-    snapshot,
-    appendPixelProbeDiagnostics,
-  });
+  window.DevRandomRuinCollisionPrecision = Object.freeze({ snapshot, formatReportLines });
 })();

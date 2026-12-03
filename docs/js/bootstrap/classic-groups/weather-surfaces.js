@@ -17,7 +17,7 @@
   // window.PixelProbe assignment if pixel-probe.js below hasn't loaded
   // yet.
   const scriptUrls = [
-    "js/rain-planes.js?v=20261130hbadc472",
+    "js/rain-planes.js?v=20261203h368b603",
     "js/environment-surface-micro-plateau.js?v=20261202slushTextured8",
     "js/environment-surface-pixel-probe.js?v=20261202slushTextured8"
   ]; // Versioned game modules owned by this group.

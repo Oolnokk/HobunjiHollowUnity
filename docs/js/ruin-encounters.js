@@ -46,6 +46,8 @@
   function disposeEntity(entity) {
     if (!entity) return;
     deps()?.hostileObjects?.delete?.(entity);
+    if (deps()?.despawnCreature) return deps().despawnCreature(entity);
+    if (window.CreaturePresentationDisposal?.release(entity)) return;
     entity.avatarRef?.group?.parent?.remove?.(entity.avatarRef.group);
     entity.groundShadow?.parent?.remove?.(entity.groundShadow);
     entity._banditToolHolder?.parent?.remove?.(entity._banditToolHolder);

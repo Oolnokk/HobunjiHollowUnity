@@ -277,16 +277,9 @@
     perfState.longFrameObserver = null;
   }
 
-  // js/outline-render-performance.js already wraps the renderer one layer
-  // closer to the true native render than held-object-render-order.js does
-  // (it loads earlier, via house-pieces.js's script chain, so everything
-  // else installed after it -- terrain-render-chunks.js,
-  // natural-surface-stretch-post-jigsaw.js, held-object-render-order.js --
-  // wraps AROUND it, not the reverse). Its own lifetime per-pass CPU-ms
-  // average therefore isolates "this layer plus everything below it" from
-  // the outer layers' overhead, without needing a second timing system —
-  // reuses its existing snapshot() instead of re-instrumenting the same
-  // render() calls a third time.
+  // The outline transaction sits inside the held-object transaction. Its
+  // lifetime timing includes the native draw and registered presentation
+  // hooks. The world pipeline separately times the complete render passes.
   function outlineRenderPerfLine() {
     const snap = root.OutlineRenderPerformance?.snapshot?.();
     const lifetime = snap?.lifetime;

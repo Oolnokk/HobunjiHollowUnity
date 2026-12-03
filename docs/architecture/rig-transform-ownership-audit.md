@@ -406,3 +406,19 @@ The Social Action Wheel no longer maintains Sets of every attached hand and leg 
 ### Step 2: outdoor livestock welfare pose
 
 Outdoor welfare no longer divides the current rig by its previous private scale multiplier or reverses a raw Y translation. It clears only its named ActorRigCompositor contribution on the exact previously affected avatar before the native update, then applies the existing scale/grounding contribution to the current avatar after native breathing and movement. Manual matrices and competing absolute/draw poses are excluded; reset releases the claim; replacement refreshes the material cache once. The legacy 50% source sleep scale is deliberately retained to preserve AnimalSleepPresentation's existing 75% visible normalization and grounding calculation. This removes unsafe undo math, not a measured frame-time improvement. Awake healthy animals do not acquire a transform layer.
+
+
+### Step 2: presentation release at encounter teardown
+
+Encounter owners still remove encounter state, perch bindings and scheduler
+references where those are created. Full actor retirement uses
+`despawnCreature` when it is available, including streamed Pingdort and ruin
+Skeeri. Other encounter teardown paths use `CreaturePresentationDisposal`
+for the shared avatar, equipment, particles and HUD. Hachutu retirement calls
+one owner so a despawn cannot dispose the same avatar again. Standalone
+fixtures without the shared owner retain their local teardown.
+
+An avatar built and rejected before registration, a standalone nursery
+visual, a nest prop and a corpse marker each own different resources.
+Those local disposers release their own visuals. Live native IK, navigation
+and unique effect-mesh transforms likewise retain their existing owners.
