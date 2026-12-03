@@ -32775,6 +32775,7 @@
         removeTarget: target => { if (!window.NpcCombatProfiles?.release(target)) removeSparringTarget(target); },
       });
 
+      window.DevotionRestBuffs?.install?.(); // Explicit game-init retry, even if the parser-time startup lease expired.
       window.BanubuQuestline?.init?.({
         getQuestProgress: () => window.QuestProgressStore.snapshot(), // Banubu must mutate the same live object TasksPanel and saveMemberWorldData read.
         setQuestStatus: window.QuestProgressStore.setStatus,

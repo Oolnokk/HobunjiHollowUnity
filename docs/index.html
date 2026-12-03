@@ -30,7 +30,7 @@
        Must load before every module that grants inventory items. -->
   <script src="js/inventory-stacks.js?v=20261105-stack999"></script>
   <script src="js/shop-quantity.js?v=20261124bulkAudit3"></script>
-  <script src="js/scene-ready-poller.js?v=20260920startup4"></script>
+  <script src="js/scene-ready-poller.js?v=20261203startupLifecycle1"></script>
   <!-- Dev Companion bridge (window.DevCompanion): session-tied channel to the
        docs/tools/dev-companion window. Loaded before every config-fetching
        module so its fetch() wrapper can log each config/JSON access. -->
@@ -2892,7 +2892,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups2" data-classic-group="festival"></script>
   <script src="js/tutorial-unlock-visits.js?v=20260930doorstep1"></script>
   <script src="js/farmhouse-login-spawn.js?v=20260930doorstep1"></script>
-  <script src="js/banubu-questline.js?v=20261112townProgressReadOnly1"></script>
+  <script src="js/banubu-questline.js?v=20261203startupLifecycle1"></script>
   <script src="js/world-town-progress.js?v=20261112townProgressReviewed2"></script> <!-- Save-backed World → Town Progress pane; no polling or extra quest storage. -->
   <!-- Completed world-space loot and XP rewards move into the five-row, screen-fixed reading queue. -->
   <script src="js/reward-readout.js?v=20261201compendiumDiscovery1"></script>
@@ -3036,7 +3036,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261202hachutuCombined1"></script>
   <script src="js/tribal-great-camps.js?v=20261202greatCamp2"></script>
-  <script src="game.js?v=20261202consolidationStep2c"></script>
+  <script src="game.js?v=20261203startupLifecycle1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

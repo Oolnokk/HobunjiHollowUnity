@@ -1,0 +1,122 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const read=path=>fs.readFileSync(path,'utf8');
+function fixture(){
+  let now=0,seq=0;
+  const timers=new Map(),warnings=[];
+  const context={console,performance:{now:()=>now},
+    setTimeout(fn,ms){timers.set(++seq,{fn,at:now+ms});return seq;},
+    clearTimeout(id){timers.delete(id);},
+    setInterval(){throw Error('no permanent installer interval');},
+    __farmLog(message){warnings.push(message);}
+  };
+  context.window=context;
+  vm.createContext(context);
+  const run=path=>vm.runInContext(read(path),context,{filename:path});
+  function advance(ms){
+    const end=now+ms;
+    for(;;){
+      const next=[...timers].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];
+      if(!next)break;
+      now=next[1].at;timers.delete(next[0]);next[1].fn();
+    }
+    now=end;
+  }
+  run('docs/js/scene-ready-poller.js');
+  return {w:context,run,advance,timers,warnings};
+}
+(async()=>{
+  const {w,advance,timers,warnings}=fixture();
+  const owner=w.SceneReadyPoller;
+  let calls=0,ready=false;
+  const lease=owner.installWhenReady('late',()=>{calls++;return ready;},{timeoutMs:500,intervalMs:50});
+  assert.equal(calls,1);
+  assert.equal(owner.installWhenReady('late',()=>{throw Error('duplicate predicate');}),lease);
+  assert.equal(timers.size,1);
+  advance(100);
+  assert.equal(calls,3);
+  ready=true;
+  assert.equal(lease.checkNow(),true);
+  assert.equal(timers.size,0,'explicit dependency handoff retires timer immediately');
+  advance(1000);
+  assert.equal(calls,4,'no attempts after success');
+  assert.equal(lease.snapshot().status,'ready');
+  const immediate=owner.installWhenReady('instant',()=>true);
+  assert.equal(immediate.snapshot().attempts,1);
+  assert.equal(timers.size,0,'already-ready installer never schedules');
+  const timeout=owner.installWhenReady('timeout',()=>false,{timeoutMs:100,intervalMs:25});
+  advance(100);
+  assert.equal(timeout.snapshot().status,'timed-out');
+  assert.equal(timers.size,0);
+  const retry=owner.installWhenReady('timeout',()=>true);
+  assert.equal(retry.snapshot().status,'ready');
+  assert.equal(timeout.cancel(),false,'stale handle cannot cancel replacement');
+  const failure=owner.installWhenReady('failure',()=>{throw Error('fixture failure');});
+  assert.equal(failure.snapshot().status,'failed');
+  assert.equal(failure.snapshot().error,'fixture failure');
+  assert.equal(timers.size,0);
+  let cancelCalls=0;
+  const cancelled=owner.installWhenReady('cancelled',()=>{cancelCalls++;return false;});
+  assert.equal(cancelled.cancel(),true);
+  advance(1000);
+  assert.equal(cancelCalls,1);
+  assert.equal(owner.debugSnapshot().pending,0);
+  assert(owner.debugReportLines()[0].includes('failure=failed'));
+  assert.equal(warnings.length,2,'only terminal failures/timeouts warn');
+  await assert.rejects(owner.pollUntilReady(()=>{throw Error('legacy exception');}),/legacy exception/);
+  let done=false;
+  const legacy=owner.pollUntilReady(()=>done,100,25);
+  done=true;advance(25);await legacy;
+  assert.equal(timers.size,0);
+  await assert.rejects(owner.pollUntilReady(()=>{if(done)throw Error('later failure');return false;},100,25),/later failure/);
+
+  // Actual prayer/rest integration: deliberately start without game globals.
+  const rest=fixture();
+  const R=rest.w;
+  R.document={querySelector:()=>({}),getElementById:()=>null};
+  R.TemplePrayerRestBlessings={version:4,_test:{promptEligible:()=>false},movementSpeedMultiplier:()=>1.08,isWellRested:()=>true};
+  R.NpcYawnRest={playerMovementMultiplier:()=>.25};
+  rest.run('docs/js/devotion-rest-buffs.js');
+  assert.equal(rest.timers.size,1);
+  rest.advance(60000);
+  assert.equal(rest.timers.size,0,'missing startup dependencies cannot poll forever');
+  assert.equal(R.DevotionRestBuffs.debugSnapshot().startup.status,'timed-out');
+  let baseReads=0;
+  R.Combat={getMovementSpeedMul(){baseReads++;return .8;}};
+  R.WorldPopupText={syncInteractionPrompts(options){return options;}};
+  R.__hobunjiFurnitureDebug={sitInteraction:{phase:'active'}};
+  R.__farmDebugTools={};
+  R.AlchemySystem={};
+  assert(R.DevotionRestBuffs.install(),'real game-init retry succeeds after timeout');
+  assert.equal(rest.timers.size,0);
+  assert.equal(R.__hobunjiFurnitureDebug.sitState.phase,'active');
+  assert.equal(R.Combat.getMovementSpeedMul(),.8*1.08*.25);
+  const movement=R.Combat.getMovementSpeedMul;
+  R.Combat.getMovementSpeedMul=function(){return movement.call(this)*2;}; // Another owner composes, without forwarding marker.
+  const prompt=R.WorldPopupText.syncInteractionPrompts;
+  R.WorldPopupText.syncInteractionPrompts=function(options){return prompt.call(this,options);};
+  const composedMovement=R.Combat.getMovementSpeedMul,composedPrompt=R.WorldPopupText.syncInteractionPrompts;
+  R.DevotionRestBuffs.install();
+  assert.equal(R.Combat.getMovementSpeedMul,composedMovement,'do not stack multiplier through a composing wrapper');
+  assert.equal(R.WorldPopupText.syncInteractionPrompts,composedPrompt);
+  assert.equal(R.Combat.getMovementSpeedMul(),.8*1.08*.25*2);
+  assert.equal(baseReads,2);
+  assert.equal(R.DevotionRestBuffs.potionStackScale({potencyTier:2}),4/3);
+  assert.equal(R.__farmDebugTools.prayerRestIntegrationSnapshot().startup.status,'ready');
+  R.Combat={getMovementSpeedMul:()=>1}; // Genuine replacement of the owner namespace.
+  assert(R.DevotionRestBuffs.install());
+  assert.equal(R.Combat.getMovementSpeedMul(),1.08*.25);
+  assert.equal(rest.timers.size,0);
+
+  // Banubu's real quest installer uses the same owner, with explicit init.
+  const quest=fixture(), Q=quest.w;
+  Q.document={};
+  quest.run('docs/js/banubu-questline.js');
+  assert.equal(quest.timers.size,1);
+  quest.advance(20000);
+  assert.equal(quest.timers.size,0);
+  assert.equal(Q.SceneReadyPoller.debugSnapshot().installers.find(r=>r.id==='banubu-questline').status,'timed-out');
+  console.log('startup lifecycle: timer retirement, duplicate leases, timeout/retry, errors, cancellation and real integrations passed');
+})().catch(error=>{console.error(error);process.exitCode=1;});
