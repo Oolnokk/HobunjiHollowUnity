@@ -73,6 +73,11 @@ The existing `farm-buildings.js` group also owns farm buildings and troughs.
 Its house URL retains a separate `surfaceUv=` generation, equal to
 `house-pieces.js`'s default. Emitted HTML uses `&amp;surfaceUv`, which
 the browser decodes into a second URL parameter.
+Add or remove shared UV scripts through the `naturalSurfaceScript(...)` entries
+in HousePieces. Run `node scripts/check-cache-busts.js --fix` after editing
+one of those scripts or changing membership. It derives the shared generation
+from the member files, synchronizes the launch URLs and fallback tokens, and
+refreshes the HousePieces bootstrap for callers using its fallback.
 
 Four new tiny parser-blocking manifests are fetched fresh per navigation.
 HousePieces reuses the existing farm-buildings manifest rather than adding
