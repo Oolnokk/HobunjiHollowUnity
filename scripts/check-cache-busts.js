@@ -24,7 +24,7 @@ const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { isNavigationFreshClassicManifest } = require('./cache-bust-ownership-policy.js'); // Avoid treating parser-fresh manifests as same-named gameplay modules.
+const { freshToken, isNavigationFreshClassicManifest } = require('./cache-bust-ownership-policy.js'); // Avoid treating parser-fresh manifests as same-named gameplay modules.
 
 const args = process.argv.slice(2);
 const fix = args.includes('--fix');
@@ -207,13 +207,6 @@ function findStale() {
     if (staleRefs.length) stale.push({ changedFile, refs, staleRefs, sameNamePaths, expectedToken });
   }
   return { changed, stale, unversioned, freshManifests, staleSurface: naturalSurface.stale };
-}
-
-function freshToken(file) {
-  const now = new Date();
-  const date = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
-  const hash = crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex').slice(0, 7);
-  return `${date}h${hash}`;
 }
 
 function bump(stale) {
