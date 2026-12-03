@@ -193,6 +193,13 @@ async function floorData(floor) {
   MPE.update(.1, 30000);
   assert.equal(oilGrid[pr][pc].planarHazard, undefined, 'a lit torch burns the plasm away');
   delete ctx.AdventuringTools;
+  // A ground fire / campfire (not the player's torch) also burns plasm, via the ruin's shared source list.
+  const far = plasm.plasmPatches.flat().find(([c, r]) => oilGrid[r][c].planarHazard === 'plasm' && Math.hypot(c - pc, r - pr) > 4);
+  assert(far, 'a second plasm tile away from the player');
+  ctx.PersistentGroundFire = { plasmFireSources: (area, sceneArg, p, tile) => area === oil.id ? [{ x: far[0] + .5, z: far[1] + .5, y: 0, radius: 1.5 }] : [] };
+  MPE.update(.1, 31000);
+  assert.equal(oilGrid[far[1]][far[0]].planarHazard, undefined, 'a nearby ground fire burns mine plasm away');
+  delete ctx.PersistentGroundFire;
   MPE.dispose(oil.id);
   assert(read('docs/js/adventuring-jug-world.js').includes('MinePlanarEnvironment?.clearPlasmTile?.(t)'), 'holy water cleanses Kanthium plasm');
   assert(game.includes("MinePlanarEnvironment?.presentationSink?.(currentArea)"), 'the player mesh shows the sink');

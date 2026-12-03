@@ -379,7 +379,10 @@
     const player = deps.player, tile = Number(deps.TILE) || 1, PS = global.PlanarSurfaces;
     if (!player || !alive(player)) { env.sink = 0; return; }
     const point = { x: player.x / tile, z: player.y / tile };
-    if (global.AdventuringTools?.isLit?.()) clearPlasmRadius(env.mapId, point.x, point.z, 1.5); // A lit flame protects its carrier, as in the ruin.
+    const feetNow = Number(deps.getPlayerFeetY?.());
+    const fires = global.PersistentGroundFire?.plasmFireSources?.(env.mapId, env.group.parent, player, tile, Number.isFinite(feetNow) ? feetNow : 0); // Same sources as the ruin: lit torch, spreading ground fire, campfires/braziers.
+    if (fires) for (const fire of fires) clearPlasmRadius(env.mapId, fire.x, fire.z, fire.radius);
+    else if (global.AdventuringTools?.isLit?.()) clearPlasmRadius(env.mapId, point.x, point.z, 1.5); // A lit flame protects its carrier, as in the ruin.
     const patch = env.plasmOwner.get(key(Math.floor(point.x), Math.floor(point.z)));
     const feet = Number(deps.getPlayerFeetY?.());
     const ground = env.plasmY?.get(key(Math.floor(point.x), Math.floor(point.z))) || 0;

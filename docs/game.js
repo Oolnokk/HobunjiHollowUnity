@@ -16134,68 +16134,15 @@
               oreRockMeshes.set(`${rock.col},${rock.row}`, rockGroup);
             }
             window.MinePlanarEnvironment?.build?.({ THREE, scene: bScene, mapId, mapData, grid: bGrid }); // Floors 61..90 only (mapData.planarEnvironment).
-            let spawnedMineEnemyCount = 0;
-            const gangConfig = await window.BanditCombat?.loadGangConfig?.(); // Used as the existing melee humanoid combat baseline for Ghoul instances.
-            for (const spawn of (mapData.mineEnemySpawns || [])) {
-              if (spawn.kind === 'grehlr') {
-                const creature = makeCreatureEntity('grehlr', (spawn.col + 0.5) * TILE, (spawn.row + 0.5) * TILE, { scene: bScene, grid: bGrid, cols, rows, areaId: mapId, state: 'idle' });
-                if (creature) { hostileObjects.add(creature); spawnedMineEnemyCount++; }
-                continue;
-              }
-              const gender = ((spawn.col + spawn.row + mapData.mineFloor) & 1) ? 'female' : 'male'; // Used to distribute both authored Ghoul appearances deterministically.
-              const isShadowknight = spawn.kind === 'ghoul-shadowknight'; // Mine Tier 4+ counterpart to a Bandit Lieutenant.
-              const isWitch = spawn.kind === 'ghoul-wyrm-witch'; // Mine Tier 5+ has two distinct magical attack packages.
-              const rank = isShadowknight ? 'lieutenant' : 'grunt'; // Reuse the shared rank/mastery and staged melee mechanics.
-              const label = isShadowknight ? 'Ghoul Shadowknight' : isWitch
-                ? (spawn.witchType === 'rend-water' ? 'Rend-water Wyrm-witch' : 'Shadow-wind Wyrm-witch') : 'Ghoul';
-              const rosterOverride = {
-                name: label,
-                appearance: { speciesId: 'ghoul', gender, cosmetics: {}, randomSeed: `mine-ghoul:${mapData.mineFloor}:${spawn.col}:${spawn.row}` }, // Use Ghoul's authored pink skin palette instead of the old bright desaturated white override.
-                equippedCosmetics: [],
-                appliedDyes: {},
-              };
-              const ghoul = await window.BanditCombat?.makeEntity?.(gangConfig || {}, rank, Math.max(1, mapData.mineTier), (spawn.col + 0.5) * TILE, (spawn.row + 0.5) * TILE, {
-                zoneId: mapId,
-                scene: bScene,
-                grid: bGrid,
-                cols,
-                rows,
-                rosterOverride,
-                defOverride: {
-                  label,
-                  maxHealth: isShadowknight ? 78 : isWitch ? 60 : 34,
-                  maxStamina: isShadowknight ? 75 : 55,
-                  attackDamage: isShadowknight ? 13 : isWitch ? 10 : 6,
-                  rangedWeaponKey: isWitch ? null : (spawn.rangedWeaponKey || null),
-                  aggroRangePx: TILE * (isWitch ? 10 : 8),
-                  leashRangePx: TILE * 30,
-                },
-                extra: {
-                  isMineGhoul: true, isGhoulShadowknight: isShadowknight,
-                  mineWyrmWitchType: isWitch ? (spawn.witchType || 'shadow-wind') : null,
-                  mineGroupId: `mine-ghouls-${mapData.mineFloor}`,
-                },
-              });
-              if (ghoul) { hostileObjects.add(ghoul); spawnedMineEnemyCount++; }
-            }
-            // Planebent floors 61..90: the Skeeri flock is this floor's encounter (js/mine-skeeri-flock.js
-            // + SkeeriRuins' shared flight engine). Birds spawn when the floor becomes active; kills count
-            // toward descent through the ordinary mine-death roll, and failed spawns are uncounted.
-            const plannedFlock = mapData.skeeriFlock?.birds?.length || 0;
-            const mineFlockSession = plannedFlock ? window.MineSkeeriFlock?.build?.({
-              mapId, scene: bScene, mapData,
-              getPlayerY: () => Number(player.physicalFeetY ?? playerMesh?.position?.y) || 0,
-              onSpawned: (spawned, planned) => {
-                const run = _mineFloorRunStates.get(mapId);
-                if (run) run.remainingEnemies = Math.max(0, run.remainingEnemies - Math.max(0, planned - spawned));
-              },
-            }) : null;
+            // Mine-floor encounter spawning (Grehlr, the Ghoul roster and the planebent
+            // Skeeri flock) now lives in js/mine-floor-encounters.js.
+            const spawnedMineEnemyCount = await window.MineFloorEncounters.spawn({ mapId, mapData, scene: bScene, grid: bGrid, cols, rows });
             _mineFloorRunStates.set(mapId, {
               floor: mapData.mineFloor,
               canDescend: !!mapData.mineCanDescend,
               descentRevealed: false,
               remainingRocks: oreRockMeshes.size,
-              remainingEnemies: spawnedMineEnemyCount + (mineFlockSession ? plannedFlock : 0),
+              remainingEnemies: spawnedMineEnemyCount,
             });
           }
           const _stationSrc = (_wsOverride?.npcStations?.length ? _wsOverride.npcStations : mapData.npcStations) || [];
@@ -33658,6 +33605,11 @@
         refreshInventory: () => { window.HudUpdate.refreshItemScroll(); buildInventoryGrid(); refreshActionBar(); },
         save: saveMemberWorldData,
         travelToFloor: floor => enterBuilding(window.TownMine.mapIdForFloor(floor)),
+      });
+
+      window.MineFloorEncounters.init({
+        TILE, hostileObjects, makeCreatureEntity, runStates: _mineFloorRunStates,
+        getPlayerFeetY: () => Number(player.physicalFeetY ?? playerMesh?.position?.y),
       });
 
       // Planar mine bands (Tothium ice/icicles, Hronium lava) live in js/mine-planar-environment.js.

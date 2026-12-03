@@ -22,7 +22,9 @@ const mine = ctx.TownMine, flockApi = ctx.MineSkeeriFlock;
 // ── Static wiring ─────────────────────────────────────────────────────────
 const game = read('docs/game.js'), html = read('docs/index.html'), fog = read('docs/js/cloud-forest-fog.js');
 assert(html.indexOf('js/mine-skeeri-flock.js') > html.indexOf('js/mine-planar-environment.js') && html.indexOf('js/mine-skeeri-flock.js') < html.indexOf('js/town-mine.js?'), 'flock planner loads before TownMine');
-assert(game.includes('window.MineSkeeriFlock?.build?.({') && game.includes('remainingEnemies: spawnedMineEnemyCount + (mineFlockSession ? plannedFlock : 0)'), 'game mounts the flock and counts it toward descent');
+const encounters = read('docs/js/mine-floor-encounters.js');
+assert(game.includes('const spawnedMineEnemyCount = await window.MineFloorEncounters.spawn({') && game.includes('remainingEnemies: spawnedMineEnemyCount,'), 'game spawns mine encounters through MineFloorEncounters and counts them toward descent');
+assert(encounters.includes('global.MineSkeeriFlock?.build?.({') && encounters.includes('return roster + mountFlock(context);'), 'the flock is mounted and counted with the roster');
 assert(game.includes('window.MineSkeeriFlock?.dispose?.(mapId);'), 'discarding a generated floor disposes the flock');
 assert(game.includes('window.SkeeriRuins?.flightLandingY?.(entity.x / TILE'), 'airborne falls ask SkeeriRuins for a real landing (mine floor or ruin deck)');
 assert(read('docs/js/creature-death.js').includes('window.SkeeriRuins?.flightLandingY?.('), 'killed Skeeri corpses land on a reachable surface');
