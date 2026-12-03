@@ -20,7 +20,6 @@
   const originalLocal = window.localStorage; // Used only for read-only diagnostic key count.
   const originalSession = window.sessionStorage; // Captured before installing the virtual stores.
   const originalDb = window.indexedDB; // Native factory, called only with namespaced database names.
-  const readPads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : null; // Real axes reserved for pan/turn before neutralizing game input.
   const pressed = new Set(); // Keyboard camera-pan keys, intercepted in the capture phase.
   const pointerPositions = new Map(); // Mouse/touch turns the real avatar; two-finger gesture translates camera.
   let lastMidpoint = null; // Last two-pointer camera pan center.
@@ -36,6 +35,7 @@
   let errors = ''; // On-screen error report available without browser devtools.
   let frameIndex = 0, frameLastTime = 0; // Throttled debug display and frame-independent gamepad camera motion.
   let stopPreviewFrame = null; // Owns the one shared scheduler subscription; removed on exit.
+  let stopPreviewInputMask = null; // Retires the preview-only control mask on exit.
 
   function isolatedStorage(map) {
     const api = { // Real Storage methods mirrored with a Map, including bracket notation.
@@ -120,6 +120,8 @@
     if (window.CinematicCameraRuntime?.activeRecord?.() === lockedShot) window.CinematicCameraRuntime.deactivate();
     stopPreviewFrame?.(); // The real game scheduler keeps running; only this guest input subscriber goes away.
     stopPreviewFrame = null;
+    stopPreviewInputMask?.();
+    stopPreviewInputMask = null;
     for (const name of previewDbs) try { originalDb?.deleteDatabase(name); } catch (_) {}
   });
 
@@ -333,20 +335,26 @@
     event.preventDefault(); event.stopImmediatePropagation();
   }
   function isolateInput() {
-    if (readPads) try {
-      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value() {
-        return Array.from(readPads() || [], pad => {
-          if (!pad) return null;
-          const axes = Array.from(pad.axes || []);
-          for (let i = 0; i < Math.min(axes.length, 4); i++) axes[i] = 0; // Game sees no movement/camera input.
-          return new Proxy(pad, { get(obj, prop) {
-            if (prop === 'axes') return axes;
-            const value = Reflect.get(obj, prop, obj);
-            return typeof value === 'function' ? value.bind(obj) : value;
-          } });
-        });
-      } });
-    } catch (_) { show('Controller input could not be fully isolated', true); }
+    const input = window.ControllerInput;
+    if (input?.registerPadFilter) {
+      stopPreviewInputMask?.();
+      stopPreviewInputMask = input.registerPadFilter('precreator-arena', pads => {
+        let projected = pads; // Allocate only when an axis actually needs neutralizing.
+        for (let p = 0; p < pads.length; p++) {
+          const pad = pads[p], axes = pad.axes || [];
+          let moving = false;
+          for (let i=0;i<Math.min(axes.length,4);i++) if (axes[i] !== 0) { moving=true; break; }
+          if (!moving) continue;
+          if (projected === pads) projected = pads.slice();
+          const masked = Array.from(axes);
+          for (let i=0;i<Math.min(masked.length,4);i++) masked[i]=0;
+          projected[p]=input.projectPad(pad,{axes:masked});
+        }
+        return projected;
+      });
+    } else {
+      show('Controller input could not be fully isolated', true);
+    }
     for (const event of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'])
       window.addEventListener(event, previewGesture, { capture: true, passive: false });
     for (const event of ['keydown', 'keyup'])
@@ -361,7 +369,7 @@
     let dx = Number(pressed.has('d') || pressed.has('arrowright')) - Number(pressed.has('a') || pressed.has('arrowleft'));
     let dz = Number(pressed.has('s') || pressed.has('arrowdown')) - Number(pressed.has('w') || pressed.has('arrowup'));
     let turnInput = 0;
-    for (const pad of readPads?.() || []) {
+    for (const pad of window.ControllerInput?.frame?.()?.rawPads || []) {
       if (!pad?.axes || pad.axes.length < 4) continue;
       const axis = index => Math.abs(pad.axes[index] || 0) > INPUT_DEADZONE ? pad.axes[index] : 0;
       dx += axis(0); dz += axis(1); turnInput += axis(2);

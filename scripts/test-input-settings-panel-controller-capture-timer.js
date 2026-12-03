@@ -42,10 +42,10 @@ const harness = `
 function buildFixture(pads = []) {
   const intervals = [];
   const button = { textContent: 'Bind', isConnected: true, classList: { add(){}, remove(){} }, getClientRects: () => [{}] };
-  const windowObject = { ControllerInput: { getPressedBindingCodes: pad => pad.__pressed || [] } };
+  const windowObject = { ControllerInput: { getPressedBindingCodes: pad => pad.__pressed || [], isAvailable: () => true, frame: () => ({pads}) } };
   const sandbox = {
     window: windowObject,
-    navigator: { getGamepads: () => pads },
+    navigator: { getGamepads() { throw new Error('Settings must not repoll native controllers'); } },
     setInterval(fn, ms) { const id = intervals.length + 1; intervals.push({ id, fn, ms, cleared: false }); return id; },
     clearInterval(id) { const entry = intervals.find(e => e.id === id); if (entry) entry.cleared = true; },
     Array, Set, global: {},
@@ -93,4 +93,16 @@ function buildFixture(pads = []) {
   assert.equal(captured, null, 'a stray poll tick after cancellation must not capture input');
 }
 
-console.log('input settings panel controller capture timer conversion passed');
+// The opener stays blocked until release; a second pad can use the same code.
+{
+  const first={index:0,__pressed:['Button0']},second={index:1,__pressed:[]};
+  const {test,intervals,button}=buildFixture([first,second]);
+  let captured=null;
+  test.listenForControllerInput(button,code=>{captured=code;});
+  intervals[0].fn();
+  assert.equal(captured,null);
+  second.__pressed=['Button0'];
+  intervals[0].fn();
+  assert.equal(captured,'Button0','a different pad is a distinct input');
+}
+console.log('input settings panel shared-frame controller capture passed');

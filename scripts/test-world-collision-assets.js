@@ -89,6 +89,18 @@ tile.type='trench';sync(area);assert(C.blocksBox(area,2.5,3.5));assert.equal(C.d
 sync(area);assert.equal(C.debugSnapshot(area).records.length,1,'refresh does not duplicate a chest');
 tile.type='grass';sync(area);assert(!C.blocksBox(area,2.5,3.5),'reburial clears physical collision');
 tile.type='trench';sync(area);placement.found=true;sync(area);assert(!C.blocksBox(area,2.5,3.5),'claim clears physical collision');
+// Surface treasure uses the same real API as buried treasure.
+const surface={position:{x:8.5,y:1,z:9.5},userData:{}};
+const dispose=window.WildTreasure.registerChestCollision(area,'bandit-chest:fixture',surface);
+assert.equal(typeof dispose,'function');
+assert(C.blocksBox(area,8.5,9.5,.03,1.3));
+assert(!C.blocksBox(area,8.5,9.5,.03,1.6));
+assert.equal(C.supportAt(area,8.5,9.5,2).y,1.48);
+assert.equal(C.segmentHit(area,{x:8,y:1.2,z:9.5},{x:9,y:1.2,z:9.5}).object,surface);
+const replacement=window.WildTreasure.registerChestCollision(area,'bandit-chest:fixture',surface);
+assert.equal(dispose(),false,'stale chest disposer cannot remove a newer declaration');
+assert(replacement());
+assert(!C.blocksBox(area,8.5,9.5));
 assert(read('docs/js/cave-site-system.js').includes('setCaveChestCollision(String(mapId),chest,visible)'));
 assert(read('docs/js/bandit-camps.js').includes('entry.disposeCollision?.()'));
 assert(read('docs/js/porakaneki-camps-runtime.js').includes('prior.disposeCollision?.()'));

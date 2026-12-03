@@ -1376,6 +1376,8 @@
         ? `Controller: #${controllerDebug.index} ${controllerDebug.id} mapping=${controllerDebug.mapping} owner=${controllerDebug.owner} LS=${axis(controllerDebug.move)} RS=${axis(controllerDebug.look)}`
         : 'Controller: not detected');
     }
+    const controllerAuthority=window.ControllerInput?.getDebug?.(); // On-demand mobile diagnostics; never polls hardware.
+    if(controllerAuthority)lines.push(`Controller authority: cadence=${controllerAuthority.cadenceOwner} pads=${controllerAuthority.padCount}/${controllerAuthority.rawPadCount??controllerAuthority.padCount} filters=${controllerAuthority.padFilters?.map(f=>f.name+':'+f.errors).join(',')||'none'}`);
     const inputClaimDebug=window.WorldActionInputClaims?.snapshot?.(); // Makes contextual suppression of weapon/tool inputs visible in mobile Pixel Probe reports.
     if(inputClaimDebug){
       const claims=inputClaimDebug.claims?.map?.(claim=>`${claim.actionId}→${claim.label}@${claim.ownerId}`).join(', ')||'none';

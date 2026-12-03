@@ -507,6 +507,16 @@
   // it. The chest's mesh (placement._mesh) is untouched either way —
   // it's still buried beneath the ground and reappears once dug without
   // rebuilding anything, exactly like before.
+  // Surface and buried chests share one model and collision envelope.
+  function registerChestCollision(area, id, mesh) {
+    if (!mesh?.position) return null;
+    const {x,y,z}=mesh.position; // Unscaled scene children, in world tiles.
+    return window.WorldCollision?.registerPhysicalProp?.({
+      area,id,owner:mesh,
+      bounds:{minX:x-.31,maxX:x+.31,minZ:z-.23,maxZ:z+.23,minY:y,maxY:y+.48}
+    })?.dispose || null;
+  }
+
   function syncZoneInteractivity(mapId) {
     const persisted = deps._zoneTreasurePersist.get(mapId);
     const zi = deps._zoneScenes.get(mapId);
@@ -536,14 +546,7 @@
       if (isDug && !objMap.has(key)) {
         objMap.set(key, _makeTreasureChestObject(mapId, placement.col, placement.row, placement, placement._mesh));
         const mesh=placement._mesh; // Only exposed wood occupies space; undug/reburied chests remain subterranean.
-        if(window.WorldCollision && mesh.userData && mesh.position) {
-          const {x,y,z}=mesh.position;
-          const entry=window.WorldCollision.registerPhysicalProp({
-            id:'buried-chest:'+key,area:mapId,owner:mesh,
-            bounds:{minX:x-.31,maxX:x+.31,minZ:z-.23,maxZ:z+.23,minY:y,maxY:y+.48}
-          });
-          if(entry)mesh.userData.disposeChestCollision=entry.dispose;
-        }
+        if(mesh.userData)mesh.userData.disposeChestCollision=registerChestCollision(mapId,'buried-chest:'+key,mesh);
       } else if (!isDug && objMap.has(key)) {
         placement._mesh.userData?.disposeChestCollision?.();
         if(placement._mesh.userData)delete placement._mesh.userData.disposeChestCollision;
@@ -769,6 +772,7 @@
     rollTreasureLootAsItems,
     rollTreasureMetalBarLoot,
     buildChestMesh: _buildTreasureChestMesh, // Shared surface chest model for bandit camps.
+    registerChestCollision,
     ensureZone,
     placementReservations: mapId => deps?._zoneTreasurePersist?.get(mapId)?.placements?.filter(p=>!p.found)||[], // Read-only positions used by ruin placement; do not initialize or rescatters here.
     syncZoneInteractivity,
