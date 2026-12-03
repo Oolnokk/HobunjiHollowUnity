@@ -86,16 +86,7 @@
         for (let cc = col; cc < col + (w || 1); cc++) if (tiles[r]?.[cc]) tiles[r][cc].occupiedBy = id;
       }
     };
-    for (const b of (layout.buildings || [])) blockRect(b.gridX || 0, b.gridZ || 0, b.footprintW ?? b.w ?? 1, b.footprintD ?? b.h ?? 1);
-    for (const d of (layout.dens || [])) blockRect(d.x, d.y, d.w || 1, d.h || 1);
-    for (const d of (layout.decor || [])) blockRect(d.col, d.row, 1, 1);
-    for (const f of (layout.furniture || [])) blockRect(f.col, f.row, 1, 1);
-    for (const tr of (layout.transitions || [])) blockRect(tr.col, tr.row, 1, 1);
-    for (const t of (layout.rootTotems || [])) blockRect(t.x ?? t.col, t.y ?? t.row, t.w || 1, t.h || 1);
-    for (const inst of (layout.localeInstances || [])) {
-      const boxes = window.WildernessObjectFootprints?.localePlacementBoxes?.(inst) || (inst.objects || []); // Reserve painted locale ground, not merely the furnished interior.
-      for (const box of boxes) blockRect(box.x, box.y, box.w || 1, box.h || 1);
-    }
+    window.WildernessPlacementRules.visitAuthoredReservations(layout,blockRect,'banditCamp',window.WildernessObjectFootprints);
     const zdef = deps.EXTERIOR_ZONES[zoneId];
     const entry = layout.toTownExit
       ? { x: layout.toTownExit.col, y: layout.toTownExit.row }

@@ -166,7 +166,7 @@ setCampTerrain(3,2,'rock',{rockKind:'undiggableBoulder',boulderId:'test'});
 setCampTerrain(4,2,'rock'); // Unidentified rock can be a solid natural cliff, never assumed removable.
 setCampTerrain(5,2,'rock',{rockKind:'diggableRockOre'});
 const tileTypes = {SHRUB:'shrub',ROCK:'rock',PATH:'path',RAMP:'ramp',WATERFALL:'waterfall'}; // Mimics the actual runtime terrain-kind constants.
-const campBrowser = {WildernessObjectFootprints:policy}; // Real browser global read by both production view builders.
+const campBrowser = {WildernessObjectFootprints:policy,WildernessPlacementRules:browser.WildernessPlacementRules}; // Real browser global read by both production view builders.
 const banditSource = fs.readFileSync('docs/js/bandit-camps.js','utf8');
 const banditViewSource = banditSource.slice(
   banditSource.indexOf('  function _banditZoneView(zoneId) {'),
