@@ -31543,6 +31543,7 @@
         showToast,
       });
 
+      window.EnvironmentalReverb?.install?.(); // Recheck before Music/Audio init captures its area resolver.
       window.HarlyaoNightMarchMusic?.install?.(); // Recheck the parser-time lease before the soundtrack owner captures live dependencies.
       window.Music?.init({
         calendar,
@@ -31568,6 +31569,7 @@
         EXTERIOR_ZONES,
       });
 
+      window.AnimalVoiceIndependentPlayback?.install?.(); // Recheck the audio adapter before initialization.
       window.AudioSystem?.init({
         TileType,
         TILE,
@@ -32777,6 +32779,7 @@
         removeTarget: target => { if (!window.NpcCombatProfiles?.release(target)) removeSparringTarget(target); },
       });
 
+      window.PorakanekiFactionRules?.install?.(); // Combat and SkillSystem dependencies are now injected.
       window.DevotionRestBuffs?.install?.(); // Explicit game-init retry, even if the parser-time startup lease expired.
       window.BanubuQuestline?.init?.({
         getQuestProgress: () => window.QuestProgressStore.snapshot(), // Banubu must mutate the same live object TasksPanel and saveMemberWorldData read.

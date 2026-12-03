@@ -455,5 +455,6 @@
     return true;
   }
 
-  if (!install() && window.SceneReadyPoller) window.SceneReadyPoller.pollUntilReady(install, Infinity, 50);
+  // The editor bindings already exist: this script loads after their declaration.
+  if (!install()) console.warn('[animal-voice-editor] editor bindings unavailable');
 })();

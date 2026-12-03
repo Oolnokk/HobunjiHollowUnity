@@ -197,5 +197,24 @@ function fixture(){
   assert.equal(combatReads,readsAfterInstall,'gameplay sampling never revisits startup hooks');
   assert.equal(terror.timers.size,0);
   assert.equal(intervalCount,1);
+
+  const handoff=fixture(), H=handoff.w.SceneReadyPoller;
+  let attempts=0, available=false;
+  const predicate=()=>{attempts++;return available;};
+  assert.equal(H.ensureInstalled('handoff',predicate,{timeoutMs:100,intervalMs:25}),false);
+  assert.equal(attempts,1);
+  available=true;
+  assert(H.ensureInstalled('handoff',predicate));
+  assert.equal(attempts,2);
+  assert.equal(handoff.timers.size,0);
+  assert(H.ensureInstalled('handoff',predicate));
+  assert.equal(attempts,2,'ready handoff is a no-op');
+  available=false;
+  assert.equal(H.ensureInstalled('late-handoff',predicate,{timeoutMs:100,intervalMs:25}),false);
+  handoff.advance(100);
+  assert.equal(handoff.timers.size,0);
+  available=true;
+  assert(H.ensureInstalled('late-handoff',predicate));
+  assert.equal(handoff.timers.size,0);
   console.log('startup lifecycle: timer retirement, duplicate leases, timeout/retry, errors, cancellation and real integrations passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

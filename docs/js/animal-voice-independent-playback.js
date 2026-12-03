@@ -59,13 +59,6 @@
     uumkaoii: Object.freeze(['sfx_grunt-rattle.ogg', 'sfx_chirp-rattle.ogg']),
   });
 
-  const MODULE_SRC = typeof document !== 'undefined' && document.currentScript?.src
-    ? document.currentScript.src
-    : null;
-  const SIMPLE_EDITOR_SRC = MODULE_SRC
-    ? new URL('animal-voice-simple-editor.js?v=20261117mootMother1', MODULE_SRC).href
-    : null;
-
   const decodedByUrl = new Map();
   const renderedByKey = new Map();
   const silenceTrimCache = new WeakMap(); // Decoded AudioBuffer -> WeakMap(AudioContext -> Map(settings -> trimmed result)); repeated breathing never rescans the same clip.
@@ -1016,14 +1009,9 @@
     };
   }
 
-  function requestSimpleEditor() {
-    if (!SIMPLE_EDITOR_SRC || typeof document === 'undefined' || !/\/tools\/ambient-dialogue-editor\//.test(location.pathname)) return;
-    if (document.querySelector('script[data-animal-voice-simple-editor]')) return;
-    const script = document.createElement('script');
-    script.src = SIMPLE_EDITOR_SRC;
-    script.async = true;
-    script.dataset.animalVoiceSimpleEditor = '1';
-    document.head?.appendChild(script);
+  function install() {
+    if (!window.SceneReadyPoller?.ensureInstalled) return installAudioSystemAdapter();
+    return window.SceneReadyPoller.ensureInstalled('animal-voice-audio', installAudioSystemAdapter, {timeoutMs:60000,intervalMs:250});
   }
 
   window.AnimalVoiceIndependentPlayback = {
@@ -1042,6 +1030,7 @@
     normalizeLibraryName,
     utteranceUrl,
     installAudioSystemAdapter,
+    install,
     debugSnapshot,
     isInstalled: () => adapterInstalled,
   };
@@ -1052,12 +1041,6 @@
   // large synchronous AudioContext-construction hitch on input.
   ensureContext();
   installGestureUnlock();
-  requestSimpleEditor();
-  // window.AudioSystem is assigned exactly once at its own module's load
-  // (see audio-system.js) and installAudioSystemAdapter is idempotent once
-  // wrapped, so this only ever needs to keep trying until that one
-  // assignment has happened -- via the shared SceneReadyPoller (see its own
-  // header comment) rather than a bare forever-interval.
-  if (window.SceneReadyPoller) window.SceneReadyPoller.pollUntilReady(installAudioSystemAdapter, Infinity, 250);
-  else installAudioSystemAdapter();
+  // The ambient editor uses preview() directly and does not load game audio.
+  if (typeof location === 'undefined' || !/\/tools\/ambient-dialogue-editor\//.test(location.pathname)) install();
 })();

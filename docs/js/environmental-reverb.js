@@ -296,7 +296,7 @@
       audioSystem.playHeavyLandingSfx = wrapped;
     }
   }
-  function install() {
+  function installHooks() {
     installMediaPlayWrapper();
     const audioSystem = window.AudioSystem;
     if (audioSystem && !audioInitWrapped) {
@@ -305,6 +305,13 @@
     }
     const music = window.Music;
     if (music && !musicInitWrapped) musicInitWrapped = wrapInitWithAreaResolver(music, '__environmentalReverbInitWrapped') || musicInitWrapped;
+  }
+  function install() {
+    if (!window.SceneReadyPoller?.ensureInstalled) { installHooks(); return mediaPlayWrapped && audioInitWrapped && musicInitWrapped; }
+    return window.SceneReadyPoller.ensureInstalled('environmental-reverb', () => {
+      installHooks();
+      return mediaPlayWrapped && audioInitWrapped && musicInitWrapped;
+    }, {timeoutMs:60000,intervalMs:250});
   }
   function debugSnapshot() {
     const profile = profileForArea();
@@ -338,17 +345,5 @@
     stopAll() { for (const handle of [...activeWetSources]) handle.stop(); }, // Cancel world-sound tails when the introduction takes over the mix.
   };
 
-  // mediaPlayWrapped/audioInitWrapped/musicInitWrapped are each idempotent,
-  // one-time installs against late-loaded singletons (window.AudioSystem,
-  // window.Music); keep calling install() until all three have landed, via
-  // the shared SceneReadyPoller (see its own header comment) rather than a
-  // bare forever-interval.
-  if (window.SceneReadyPoller) {
-    window.SceneReadyPoller.pollUntilReady(() => {
-      install();
-      return mediaPlayWrapped && audioInitWrapped && musicInitWrapped;
-    }, Infinity, 250);
-  } else {
-    install();
-  }
+  install(); // Bounded setup, with explicit game initialization handoffs.
 })();

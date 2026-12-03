@@ -88,6 +88,14 @@
     return handle;
   }
 
+  // Explicit handoffs retry failures without duplicating active or successful leases.
+  function ensureInstalled(id, checkReady, options) {
+    const pending = active.get(id); // Existing lease owns immediate recheck and retirement.
+    if (pending) return pending.checkNow();
+    if (reports.get(id)?.status === 'ready') return true;
+    return installWhenReady(id, checkReady, options).snapshot().status === 'ready';
+  }
+
   function snapshotRecord(record) {
     return {id:record.id,status:record.status,attempts:record.attempts,
       elapsedMs:Math.round((record.finishedAt ?? performance.now()) - record.startedAt),error:record.error};
@@ -104,5 +112,5 @@
       r.id + '=' + r.status + ' (' + r.attempts + ' attempts, ' + r.elapsedMs + 'ms' + (r.error ? ', ' + r.error : '') + ')').join('; ')];
   }
 
-  global.SceneReadyPoller = {pollUntilReady,installWhenReady,debugSnapshot,debugReportLines};
+  global.SceneReadyPoller = {pollUntilReady,installWhenReady,ensureInstalled,debugSnapshot,debugReportLines};
 })(window);

@@ -474,15 +474,16 @@
       && dialogueMigrationInstalled;
   }
 
-  // Retries parser-time/game-init dependencies until every combat and
-  // relationship hook is attached, via the shared SceneReadyPoller (see its
-  // own header comment) rather than another one-off setInterval; also
-  // performs the immediate first attempt itself.
-  window.SceneReadyPoller.pollUntilReady(installAvailableHooks, Infinity, 50);
+  function install() {
+    if (!window.SceneReadyPoller?.ensureInstalled) return installAvailableHooks();
+    return window.SceneReadyPoller.ensureInstalled('porakaneki-faction-rules', installAvailableHooks, {timeoutMs:60000,intervalMs:50});
+  }
+  install(); // Game init rechecks the Combat.deps-dependent hook after injection.
   loadTuning();
 
   window.PorakanekiFactionRules = Object.freeze({
     version: 3,
+    install,
     canonicalizeNpcDatabaseInPlace,
     migrateLegacyRelationshipState: mergeLegacyRelationshipState,
     syncNow: () => refreshEntityState(allTribeEntities()),
