@@ -525,7 +525,7 @@
 
   function outlinesEnabled() {
     try {
-      const value = window.__climbDebug?.outlinesSetting;
+      const value = window.WorldRenderPipeline?.outlinesEnabled; // The world pass reads the same live setting.
       return typeof value === 'boolean' ? value : null;
     } catch (_) {
       return null;

@@ -18,6 +18,10 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
 {
   const h = createWorldRenderPipelineHarness().init();
   const { pipeline, log } = h;
+  assert.equal(pipeline.outlinesEnabled, true);
+  h.settings.outlines = false;
+  assert.equal(pipeline.outlinesEnabled, false, 'the status reflects a changed toggle before the next draw');
+  h.settings.outlines = true;
   const mats = pipeline.materials;
   const targets = pipeline.targets;
   assert.ok(mats.shell && mats.targetAllowed && mats.targetBlocked && mats.seamId && mats.composite, 'init builds every outline material');

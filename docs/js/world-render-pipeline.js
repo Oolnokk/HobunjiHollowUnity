@@ -1052,6 +1052,7 @@
     // Read-only views for diagnostics/tests
     get materials() { return { shell: shellOutlineMat, targetAllowed: targetOutlineGreenMat, targetBlocked: targetOutlineRedMat, seamId: _furnitureIdMat, composite: _postMat }; },
     get targets() { return { main: _mainRT, seamId: _edgeIdRT }; },
+    get outlinesEnabled() { return deps?.settings.outlines() ?? null; }, // Settings and diagnostics can read the live toggle before the next frame.
     get camera() { return deps?.camera || null; }, // The gameplay camera every world pass uses (diagnostics).
     getActiveScene: () => deps?.getActiveScene?.() || null, // On-demand scene access without retaining a retired scene in the profiler.
     defaultGeneratedOutlineMode: DEFAULT_GENERATED_OUTLINE_MODE,

@@ -27,14 +27,14 @@ function verify(load) {
   };
   const ordinaryRender = renderer.render; // Painterly setup must leave standalone renders alone.
   const status={textContent: ''}; // Collects the same text shown in Settings.
-  const window={THREE,__hobunjiGameRenderer:renderer,__climbDebug:{outlinesSetting:false},RenderABBenchmark:{isRunning:()=>benchmarkRunning}};
+  const window={THREE,__hobunjiGameRenderer:renderer,WorldRenderPipeline:{outlinesEnabled:false},RenderABBenchmark:{isRunning:()=>benchmarkRunning}};
   const localStorage={getItem:()=> 'medium',setItem(){}};
   load({window,THREE,localStorage,document:{getElementById:id=>id==='painterlyPostprocessStatus'?status:null},performance:{now:()=>1},setInterval:()=>0,clearInterval(){}});
   const api=window.PainterlyPostprocess, scene=new Scene(), camera={};
   api.setMode('medium');
   check(api.snapshot().rendererAttached, 'the live gameplay renderer is available before its first composite');
   check(status.textContent.includes('Enable Outlines'), 'outlines-off startup explains why painterly is inactive');
-  window.__climbDebug.outlinesSetting = true;
+  window.WorldRenderPipeline.outlinesEnabled = true;
   api.setMode('medium');
   check(status.textContent.includes('first frame'), 'enabled outlines wait for the first composite');
   const u={tColor:{value:originalColor},tEdgeId:{value:{}},uTexel:{value:new Vec2()},uSeamOutlinesOn:{value:0},uDepthOutlinesOn:{value:1}};
