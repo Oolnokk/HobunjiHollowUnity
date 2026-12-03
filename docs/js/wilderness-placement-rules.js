@@ -152,27 +152,81 @@
     return !!tile&&!tile.water&&!tile.incline&&tile.type!==types.RAMP&&!isSolid(tile.type);
   }
 
+  // Authored layout enumeration belongs to one owner. Profiles keep the
+  // established distinctions: scatter may use clear locale ground/paths,
+  // whereas camps must reserve whole locales and their travel infrastructure.
+  function visitAuthoredReservations(layout,mark,profile='scatter',footprints){
+    if(!layout)return;
+    if(profile!=='scatter'&&profile!=='banditCamp'&&profile!=='tribalCamp')throw new Error('Unknown placement profile: '+profile);
+    const camp=profile!=='scatter'; // Camp views retain their own terrain/object bookkeeping.
+    for(const b of layout.buildings||[])mark(b.gridX||0,b.gridZ||0,b.footprintW??b.w??1,b.footprintD??b.h??1);
+    // Older tribal exports use caveAnchors instead of dens. Preserve their
+    // existing alias precedence rather than changing seeded camp placement.
+    const dens=profile==='tribalCamp'?(layout.caveAnchors||layout.dens||[]):(layout.dens||[]);
+    for(const d of dens)mark(d.x,d.y,d.w||1,d.h||1);
+    for(const d of layout.decor||[])mark(d.col,d.row,1,1);
+    for(const f of layout.furniture||[])mark(f.col,f.row,1,1);
+    if(camp){
+      for(const tr of layout.transitions||[])mark(tr.col,tr.row,1,1);
+      for(const t of layout.rootTotems||[])mark(t.x??t.col,t.y??t.row,t.w||1,t.h||1);
+      for(const inst of layout.localeInstances||[]){
+        const boxes=footprints?.localePlacementBoxes?.(inst)||(inst.objects||[]);
+        for(const box of boxes)mark(box.x,box.y,box.w||1,box.h||1);
+      }
+    }else{
+      for(const f of layout.wildernessFoliageFurniture||[])mark(f.col,f.row,f.footprintW||1,f.footprintD||1);
+    }
+  }
+
+  // A rectangle reserves every tile with positive area overlap. Keep clipping,
+  // validation and rounding identical for bit masks and camp object grids.
+  function reservationTileBounds(cols,rows,x,y,w=1,h=1){
+    if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return null;
+    const left=Math.max(0,Math.floor(x)),right=Math.min(cols,Math.ceil(x+w));
+    const top=Math.max(0,Math.floor(y)),bottom=Math.min(rows,Math.ceil(y+h));
+    return left<right&&top<bottom?{left,right,top,bottom}:null;
+  }
+
+  function reservationMask(cols,rows){
+    const mask=new Uint8Array(cols*rows); // Allocated once per placement search.
+    function mark(x,y,w=1,h=1){
+      const bounds=reservationTileBounds(cols,rows,x,y,w,h); // Shared clipping/rounding.
+      if(!bounds)return;
+      const {left,right,top,bottom}=bounds;
+      for(let r=top;r<bottom;r++)mask.fill(1,r*cols+left,r*cols+right);
+    }
+    return {mask,mark};
+  }
+
+  // Build immutable authored blockers in each faction's synthetic tile view.
+  // Caller still owns terrain/clutter conversion, ID namespace and lifecycle;
+  // no duplicate footprint list, float-index writes or physical collider.
+  function stampCampAuthoredReservations(layout,tiles,objects,profile,footprints,idPrefix){
+    let seq=0; // Stable existing IDs on valid integer-coordinate layouts.
+    visitAuthoredReservations(layout,(x,y,w,h)=>{
+      if(!Number.isFinite(x)||!Number.isFinite(y))return;
+      const id=idPrefix+seq++; // Preserve enumeration sequence even for wholly off-map entries.
+      const bounds=reservationTileBounds(layout.cols,layout.rows,x,y,w,h);
+      if(!bounds)return;
+      const {left,right,top,bottom}=bounds;
+      objects.push({id,type:'unique',x:left,y:top,w:right-left,h:bottom-top,localeMeta:true});
+      for(let r=top;r<bottom;r++)for(let c=left;c<right;c++)if(tiles[r]?.[c])tiles[r][c].occupiedBy=id;
+    },profile,footprints);
+  }
+
   // Shared point placement for berries, reagents, buried treasure and ruin
   // entrances. Callers keep their own RNG and additional reservations.
   function findFlatEmptyTiles(zone,layout,count,rng,extraOccupied,types,isSolid,footprints){
     const grid=zone?.grid;
     if(!grid)return [];
     const cols=zone.cols,rows=zone.rows;
-    const occupied=Array.from({length:rows},()=>new Uint8Array(cols)); // Temporary occupancy mask; never retained after generation.
-    function mark(col,row,w,h){
-      for(let r=Math.max(0,row);r<Math.min(rows,row+(h||1));r++)
-        for(let c=Math.max(0,col);c<Math.min(cols,col+(w||1));c++)if(occupied[r])occupied[r][c]=1;
-    }
-    for(const b of layout?.buildings||[])mark(b.gridX||0,b.gridZ||0,b.footprintW??b.w??1,b.footprintD??b.h??1);
-    for(const d of layout?.dens||[])mark(d.x,d.y,d.w||1,d.h||1);
-    for(const d of layout?.decor||[])mark(d.col,d.row,1,1);
-    for(const f of layout?.furniture||[])mark(f.col,f.row,1,1);
-    for(const f of layout?.wildernessFoliageFurniture||[])mark(f.col,f.row,f.footprintW||1,f.footprintD||1);
+    const {mask:occupied,mark}=reservationMask(cols,rows);
+    visitAuthoredReservations(layout,mark,'scatter',footprints);
     for(const p of extraOccupied||[])mark(p.col,p.row,1,1);
-    footprints?.visitPlacementReservations?.(layout,mark); // Existing camp and scenery reservations, painted once into the scatter mask.
+    footprints?.visitPlacementReservations?.(layout,mark); // Live camp and scenery reservations, painted once.
     const candidates=[]; // Row-major collection + original seeded shuffle preserves deterministic selection.
     for(let r=1;r<rows-1;r++)for(let c=1;c<cols-1;c++){
-      if(!occupied[r][c]&&flatScatterAllowed(grid[r]?.[c],types,isSolid))candidates.push({col:c,row:r});
+      if(!occupied[r*cols+c]&&flatScatterAllowed(grid[r]?.[c],types,isSolid))candidates.push({col:c,row:r});
     }
     for(let i=candidates.length-1;i>0;i--){
       const j=Math.floor(rng()*(i+1));
@@ -189,14 +243,7 @@
   // camp system's retry policy (which only changes optional spacing).
   function reservedPointMask(zone,points,footprints){
     const cols=zone.cols,rows=zone.rows;
-    const mask=new Uint8Array(cols*rows); // One flat occupancy map per placement attempt.
-    const mark=(x,y,w=1,h=1)=>{
-      if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0)return;
-      const left=Math.max(0,Math.floor(x)),right=Math.min(cols,Math.ceil(x+w));
-      for(let r=Math.max(0,Math.floor(y));r<Math.min(rows,Math.ceil(y+h));r++){
-        if(left<right)mask.fill(1,r*cols+left,r*cols+right);
-      }
-    };
+    const {mask,mark}=reservationMask(cols,rows);
     footprints?.visitPlacementReservations?.(zone,mark);
     for(const point of points||[])if(inside(point?.col,point?.row,cols,rows))mark(point.col,point.row);
     return mask;
@@ -234,5 +281,5 @@
     sourceTileAllowed,sourceAreaFree,footprintBBox,rectsOverlap,copseTerrainAllowed,
     temporaryTerrainAllowed,temporaryOccupantAllowed,denBoundary,denCliffFootprintAllowed,
     denCliffApproachAllowed,runtimeDenTerrainAllowed,denConnectivityAllowed,waterwayKind,
-    canCoverExportedTerrain,flatScatterAllowed,findFlatEmptyTiles,runtimePlacementReserved,reservedPointMask,groundEnemyAllowed,tribePointAllowed,tentEscapeTerrainAllowed,flatFootprint});
+    canCoverExportedTerrain,flatScatterAllowed,visitAuthoredReservations,stampCampAuthoredReservations,findFlatEmptyTiles,runtimePlacementReserved,reservedPointMask,groundEnemyAllowed,tribePointAllowed,tentEscapeTerrainAllowed,flatFootprint});
 });

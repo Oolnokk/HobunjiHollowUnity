@@ -497,23 +497,7 @@
       }
     }
 
-    let blockerSeq = 0;
-    const blockRect = (col, row, w = 1, h = 1) => {
-      if (!Number.isFinite(col) || !Number.isFinite(row)) return;
-      const id = `${KEY}_blocker_${blockerSeq++}`;
-      objects.push({ id, type: 'unique', x: col, y: row, w, h, localeMeta: true });
-      for (let r = row; r < row + h; r++) for (let c = col; c < col + w; c++) if (tiles[r]?.[c]) tiles[r][c].occupiedBy = id;
-    };
-    for (const building of (layout.buildings || [])) blockRect(building.gridX || 0, building.gridZ || 0, building.footprintW ?? building.w ?? 1, building.footprintD ?? building.h ?? 1);
-    for (const den of (layout.caveAnchors || layout.dens || [])) blockRect(den.x, den.y, den.w || 1, den.h || 1);
-    for (const decor of (layout.decor || [])) blockRect(decor.col, decor.row);
-    for (const furniture of (layout.furniture || [])) blockRect(furniture.col, furniture.row);
-    for (const transition of (layout.transitions || [])) blockRect(transition.col, transition.row);
-    for (const totem of (layout.rootTotems || [])) blockRect(totem.x ?? totem.col, totem.y ?? totem.row, totem.w || 1, totem.h || 1);
-    for (const instance of (layout.localeInstances || [])) {
-      const boxes = window.WildernessObjectFootprints?.localePlacementBoxes?.(instance) || (instance.objects || []); // Same floor/object footprint authority used by bandit placement and scenery.
-      for (const box of boxes) blockRect(box.x, box.y, box.w || 1, box.h || 1);
-    }
+    window.WildernessPlacementRules.stampCampAuthoredReservations(layout,tiles,objects,'tribalCamp',window.WildernessObjectFootprints,`${KEY}_blocker_`);
 
     const zoneDef = combatDeps.EXTERIOR_ZONES?.[zoneId];
     const entry = layout.toTownExit
