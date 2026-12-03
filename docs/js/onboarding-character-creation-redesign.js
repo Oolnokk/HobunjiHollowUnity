@@ -533,24 +533,30 @@
   }
 
   function renderPreviewFrame(sceneState) {
-    const { renderer, scene, camera, shellOutlineMaterial } = sceneState;
-    const baseMask = camera.layers.mask;
-    renderer.render(scene, camera);
-
-    const previousOverride = scene.overrideMaterial;
-    const previousAutoClearColor = renderer.autoClearColor;
-    const previousAutoClearDepth = renderer.autoClearDepth;
+    const { renderer, scene, camera, shellOutlineMaterial, root } = sceneState;
+    // One composition transaction covers base and outline. Gameplay renderers never see it.
+    const restoreComposition = window.hobunjiOnboardingCharacterCreationCameraComposition?.beginPreviewPose?.(root, camera);
     try {
-      renderer.autoClearColor = false;
-      renderer.autoClearDepth = false;
-      scene.overrideMaterial = shellOutlineMaterial;
-      camera.layers.set(1);
+      const baseMask = camera.layers.mask;
       renderer.render(scene, camera);
+
+      const previousOverride = scene.overrideMaterial;
+      const previousAutoClearColor = renderer.autoClearColor;
+      const previousAutoClearDepth = renderer.autoClearDepth;
+      try {
+        renderer.autoClearColor = false;
+        renderer.autoClearDepth = false;
+        scene.overrideMaterial = shellOutlineMaterial;
+        camera.layers.set(1);
+        renderer.render(scene, camera);
+      } finally {
+        camera.layers.mask = baseMask;
+        scene.overrideMaterial = previousOverride;
+        renderer.autoClearColor = previousAutoClearColor;
+        renderer.autoClearDepth = previousAutoClearDepth;
+      }
     } finally {
-      camera.layers.mask = baseMask;
-      scene.overrideMaterial = previousOverride;
-      renderer.autoClearColor = previousAutoClearColor;
-      renderer.autoClearDepth = previousAutoClearDepth;
+      restoreComposition?.();
     }
   }
 

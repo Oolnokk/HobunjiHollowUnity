@@ -178,15 +178,12 @@ Rules:
 Wrappers that still sit **above** the hook base (outer to inner, as measured):
 `painterly-postprocess.js`
 (instance, opt-in), `held-object-render-order.js` (replays),
-`onboarding-character-creation-camera-composition.js`,
 `natural-surface-stretch-post-jigsaw.js`, `outline-render-performance.js`.
 Also instance-level: `dynamic-surfaces.js` (constructor; its before-render
 clients drive ruin puzzle frames with their own `dt`, so it stays per top-level
 call). `zone-grass-billboards.js`' old town
 height wrapper never installs (the town bridge marks the renderer first). Note: `held-object-render-order.js`'s "raw"
-replay render (`unwrapRendererRender`) stops at the onboarding wrapper (no
-marker), so replays go through the full lower chain, hooks included. Migrate
-these into `RenderHooks` when you next touch them for another reason.
+replay render (`unwrapRendererRender`) still has legacy decorator ordering constraints; inspect the remaining chain before changing depth replay behavior. Migrate appropriate callbacks into `RenderHooks` when touching them.
 
 The static dense-wall matrix experiment is an explicit producer contract, not a
 visibility rule. BorderTerrain enrolls only flat wall groups after attaching
@@ -478,3 +475,5 @@ not an exclusive CPU breakdown or GPU timer.
 ### Creature presentation disposal
 
 `CreaturePresentationDisposal.release(actor, fallbackScene)` owns avatar generation, ground shadow, weapon assemblies, held flask sprite and trail mesh teardown for normal game despawn, wildlife visual streaming, corpse markers and the enemy workshop. It does not own logical entity removal or shared weapon caches. Avatar generations are weakly tracked so repeated release cannot double-dispose an old avatar while a new promoted rig can still retire normally. Weapon holders drop assembly records and explicitly release Counter Shield glow/trail borrowers before disposing private geometry/materials; shared tool geometry/maps remain cached, and per-instance flask maps are released. Producers still own their specialized avatar `dispose()` callbacks and scene lifecycle.
+
+Creator camera composition now runs directly inside `renderPreviewFrame` in the creator redesign, once for both base and outline passes; camera position/quaternion and preview drag yaw restore on failure as well as success. The old global renderer patch and repeated installation check are gone. Face-view CSS projection remains creator-session scoped.

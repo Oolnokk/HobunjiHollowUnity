@@ -2,10 +2,9 @@
 (() => {
   'use strict';
 
-  const PATCH_ID = 'hobunjiOnboardingCharacterCreationCameraComposition'; // Prevents duplicate renderer wrapping from cache/reloads.
+  const PATCH_ID = 'hobunjiOnboardingCharacterCreationCameraComposition'; // Prevents duplicate creator composition from cache/reloads.
   if (window[PATCH_ID]) return;
 
-  const PREVIEW_ROOT_NAME = 'OnboardingCharacterPreviewRoot'; // Unique scene node created by the 3D onboarding redesign.
   const LIFE_PATCH_ID = 'hobunjiOnboardingCharacterCreationLifePreview'; // Exposes the current avatar model for face-view anchoring.
   const TARGET_PREVIEW_YAW_DEG = 10; // Turns the resting preview five degrees back from the earlier +15° composition.
   const MAO_AO_BASE_MODEL_HEIGHT = 0.9; // Runtime PNG-plane fallback width/height used by the creator when config is unavailable.
@@ -13,8 +12,7 @@
   const FACE_NECK_OFFSET = 0.13; // Matches the existing species-aware face-view center above the neck joint.
 
   const yawOffsets = new WeakMap(); // Stores only the delta needed to turn each preview root from its existing default to exactly +10°.
-  let rendererWrapped = false; // Diagnostic state for the onboarding-only WebGLRenderer hook.
-  let active = true; // Flips false once character creation hands off, so the permanent renderer patch and RAF loop stop doing real work.
+  let active = true; // Flips false on handoff so the creator-only RAF stops.
   let sharedFaceCamera = null; // One reused PerspectiveCamera for syncFaceViewOrigin's per-frame projection instead of allocating a new one every frame.
 
   function deg(value) {
@@ -52,42 +50,28 @@
     camera.updateMatrixWorld?.(true);
   }
 
-  function installRendererHook() {
-    if (rendererWrapped) return true; // Later decorators retain our hook beneath them; wrapping again compounds the yaw offset.
-    const THREE = window.THREE;
-    const proto = THREE?.WebGLRenderer?.prototype;
-    if (!proto?.render || proto.render.__hobunjiCreatorMidBodyCamera) return !!proto?.render;
-
-    const originalRender = proto.render;
-    const wrapped = function onboardingMidBodyCameraRender(scene, camera, ...rest) {
-      // Once character creation hands off, `active` goes false and every future
-      // render call (including ordinary gameplay) takes this branch immediately —
-      // no scene lookup — instead of paying for a scene-graph search forever.
-      if (!active) return originalRender.call(this, scene, camera, ...rest);
-      const root = scene?.getObjectByName?.(PREVIEW_ROOT_NAME) || null;
-      if (!root || !camera?.isCamera) return originalRender.call(this, scene, camera, ...rest);
-
-      const savedRootYaw = Number(root.rotation.y || 0);
-      const savedPosition = camera.position.clone();
-      const savedQuaternion = camera.quaternion.clone();
+  // Called directly by the creator's two-pass draw owner; no global renderer patch.
+  function beginPreviewPose(root, camera) {
+    if (!active || !root?.rotation || !camera?.isCamera) return null;
+    const savedRootYaw = Number(root.rotation.y || 0); // Preserve the creator's drag yaw.
+    const savedPosition = camera.position.clone(); // Restore native camera state after both passes.
+    const savedQuaternion = camera.quaternion.clone();
+    const restore = () => {
+      root.rotation.y = savedRootYaw;
+      root.updateMatrixWorld?.(true);
+      camera.position.copy(savedPosition);
+      camera.quaternion.copy(savedQuaternion);
+      camera.updateMatrixWorld?.(true);
+    };
+    try {
       root.rotation.y = savedRootYaw + yawOffsetFor(root);
       root.updateMatrixWorld?.(true);
       applyCamera(camera);
-
-      try {
-        return originalRender.call(this, scene, camera, ...rest);
-      } finally {
-        root.rotation.y = savedRootYaw;
-        root.updateMatrixWorld?.(true);
-        camera.position.copy(savedPosition);
-        camera.quaternion.copy(savedQuaternion);
-        camera.updateMatrixWorld?.(true);
-      }
-    };
-    wrapped.__hobunjiCreatorMidBodyCamera = true;
-    proto.render = wrapped;
-    rendererWrapped = true;
-    return true;
+      return restore;
+    } catch (error) {
+      restore();
+      throw error;
+    }
   }
 
   function faceWorldAnchor(THREE, model) {
@@ -143,7 +127,6 @@
 
   function frame() {
     if (!active) return; // Stops rescheduling once character creation has handed off — no more work, no more RAF slot.
-    installRendererHook();
     syncFaceViewOrigin(); // Runs after the older face-view pass and keeps its crop aligned to the new lower camera.
     const status = window.HOBUNJI_ONBOARDING_REDESIGN_STATUS;
     if (status && typeof status === 'object') {
@@ -173,7 +156,8 @@
   window[PATCH_ID] = Object.freeze({
     targetYawDeg: TARGET_PREVIEW_YAW_DEG,
     maoAoMidBodyY,
-    get rendererWrapped() { return rendererWrapped; },
+    beginPreviewPose,
+    get rendererWrapped() { return false; }, // Compatibility diagnostic: there is intentionally no renderer wrapper.
     get active() { return active; },
   });
   requestAnimationFrame(frame);

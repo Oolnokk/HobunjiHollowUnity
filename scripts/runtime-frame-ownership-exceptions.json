@@ -409,7 +409,7 @@
     "owner": "OnboardingCharacterCreationCameraComposition",
     "classification": "bounded-animation",
     "function": "frame",
-    "reason": "Self-perpetuating RAF loop (started at line 170) that keeps the character-creator's WebGLRenderer.render hook installed and syncs the face-view CSS transform-origin every frame; it checks `if (!active) return` and stops rescheduling ~500ms after hobunjiPlayerReady fires, so it runs only for the bounded duration of character creation, not forever.",
+    "reason": "Creator-only RAF synchronizes face-view CSS transform-origin and status while active; both native preview passes use a direct scoped composition call. Stops after player-ready or session close and restarts on creator reopen.",
     "migrationStage": "not-planned",
     "line": 154
   },
