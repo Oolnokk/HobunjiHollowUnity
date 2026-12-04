@@ -48,6 +48,7 @@
   const TOUCH_ACTION_LABELS = Object.freeze({
     action1: 'Action 1', action2: 'Action 2', action3: 'Action 3',
     itemAction1: 'Item Action 1', itemAction2: 'Item Action 2',
+    action4: 'Item Action 1', action5: 'Item Action 2',
     jump: 'Jump', dodge: 'Dodge', toolSelect: 'Tool Select',
   }); // Names printed beside actionable touch-world prompts.
 
@@ -56,6 +57,7 @@
   } // Uses live remaps with the initialized game.js binding reference as fallback.
 
   function controllerActionAvailable(actionId, requireOwnership = false) {
+    actionId = window.GameplayInputRouter.canonicalActionId(actionId);
     const binding = currentBindings().controller?.[actionId]; // Physical key currently assigned to this semantic action.
     if (!binding) return false;
     const owner = window.InputBindings?.resolveActionForButton?.('controller', binding); // Applies dungeon Jump priority and other contextual remaps.
@@ -195,7 +197,7 @@
     if (device === 'touch') return touchIcon || '👆';
     if (device === 'controller' && !controllerActionAvailable(actionId)) return ''; // Never advertise a button stolen by Jump or another action.
     const desktopOrPad = device === 'controller' ? 'controller' : 'desktop'; // Keyboard and mouse share desktop bindings.
-    const binding = currentBindings()[desktopOrPad]?.[actionId]; // Live remaps, rather than stale defaults.
+    const binding = currentBindings()[desktopOrPad]?.[window.GameplayInputRouter.canonicalActionId(actionId)]; // Live remaps, rather than stale defaults.
     return binding ? window.InputBindings.buttonLabel(binding) : '';
   }
 

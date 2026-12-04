@@ -71,14 +71,14 @@
        window.InputBindings.loadInputBindings() during its own setup. -->
   <script src="js/input-bindings.js?v=20261204inputPolicy1"></script>
   <!-- Canonical gameplay input router (legacy WorldActionInputClaims API): world claims, contextual attack suppression and interrupted hold ownership across all devices. -->
-  <script src="js/world-action-input-claims.js?v=20261204inputPolicy1"></script>
+  <script src="js/world-action-input-claims.js?v=20261204interactionAudit5"></script>
   <!-- Neutral interaction ray/target authority, shared by the HUD, world providers and input router. -->
   <script src="js/interaction-targeting.js?v=20261204interactionAudit4"></script>
   <script src="js/activity-events.js?v=20261129captainHideouts1"></script>
   <!-- Shared contextual prompt, controller binding hints, and physical action-arch layout extracted out of game.js;
        uses window.InputBindings.buttonLabel, so must load after it and
        before game.js, which calls window.ActionPromptUI.init(...). -->
-  <script src="js/action-prompt-ui.js?v=20261204inputPolicy1"></script>
+  <script src="js/action-prompt-ui.js?v=20261204interactionAudit5"></script>
   <!-- Cutscene Director preview standalone helpers extracted out of
        game.js; the stateful runCutscenePreview runner itself stays in
        game.js and calls into these. Must load before game.js. -->

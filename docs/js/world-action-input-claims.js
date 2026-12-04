@@ -19,6 +19,11 @@
   const physicalPresses = new Map(); // Stable physical source -> press-time semantic action and executor, including unclaimed/default actions.
   let lastPhysical = null; // Last device edge, exposed without retaining DOM events.
 
+  function canonicalActionId(actionId) {
+    const id = String(actionId || '').trim(); // Item arch display aliases and actual physical bindings share the same owner.
+    return id === 'itemAction1' ? 'action4' : id === 'itemAction2' ? 'action5' : id;
+  }
+
   function configure(options = {}) {
     if (typeof options.isInCombat === 'function') combatResolver = options.isInCombat;
     if (typeof options.isContextOverride === 'function') contextResolver = options.isContextOverride;
@@ -31,7 +36,7 @@
 
   function beginContextPress(pressId, actionId, label = actionId) {
     pressId = String(pressId || '').trim();
-    actionId = String(actionId || '').trim();
+    actionId = canonicalActionId(actionId);
     if (!pressId || (actionId !== 'action1' && actionId !== 'action2')) return false;
     if (contextPresses.has(pressId)) return true; // Repeats never replace the owner of an already-held button.
     contextPresses.set(pressId, { actionId, label: String(label || actionId), chestInteraction: isChestAction(label) });
@@ -81,7 +86,7 @@
   }
 
   function resolve(actionId) {
-    actionId = String(actionId || '');
+    actionId = canonicalActionId(actionId);
     const active = pressed.get(actionId);
     if (active) return { actionId, ownerId: active.ownerId, kind: 'owned', label: active.label };
     const claim = claimFor(actionId);
@@ -94,7 +99,7 @@
   }
 
   function route(actionId, phase = 'press', detail = null, fallback = null) {
-    actionId = String(actionId || '');
+    actionId = canonicalActionId(actionId);
     if (!actionId) return false;
     const source = String(detail?.source || 'gameplay'); // Physical source from the keyboard, controller, mouse, or touch adapter.
     const key = JSON.stringify([source, actionId]); // Paired source/action identity prevents one device releasing another's claim.
@@ -156,7 +161,7 @@
     if (phase === 'press') {
       if (owned) return true;
       if (!actionId || typeof executor !== 'function') return false;
-      actionId=String(actionId);
+      actionId=canonicalActionId(actionId);
       if(detail.exclusive && exclusiveActionOwners.has(actionId))return false;
       const press = { source, actionId, executor }; // The same executor gets the release even when the binding changes.
       physicalPresses.set(source, press);
@@ -303,6 +308,29 @@
       ? (navigation ? [ordinary[0], ordinary[1], navigation, ordinary[2], ordinary[3]] : [ordinary[0], ordinary[1], ordinary[2], ordinary[3], ordinary[4]])
       : [toolBtns[0], toolBtns[1], toolBtns[2], itemBtns[0], itemBtns[1]]; // One layout supplies both the buttons and their floating hints.
     if (navigation) slots[2] = navigation;
+    // Explicit provider-owned controls already have physical slots assigned.
+    // Keep those slots even when a lower-numbered control is absent or filtered.
+    if (ordinary.some(button => button.fixedInput === true)) {
+      const pinned = new Set(); // Only fixed physical controls, never ordinary item-mode metadata.
+      const fixedSlots = new Array(5);
+      if (navigation) fixedSlots[2] = navigation;
+      for (const button of ordinary) {
+        if (button.fixedInput !== true) continue;
+        const index = ARCH_INPUT_IDS.indexOf(canonicalActionId(button.inputAction));
+        if (index < 0) continue;
+        pinned.add(button);
+        if (!fixedSlots[index]) fixedSlots[index] = button;
+      }
+      const freeTools = toolBtns.filter(button=>!pinned.has(button));
+      const freeItems = itemBtns.filter(button=>!pinned.has(button));
+      let nextTool=0,nextItem=0,nextOrdinary=0;
+      const freeOrdinary = ordinary.filter(button=>!pinned.has(button));
+      for (let index=0;index<5;index++) {
+        if (!fixedSlots[index]) fixedSlots[index] = heldMode === 'item' && !sitInteraction ? freeOrdinary[nextOrdinary++]
+          : index < 3 ? freeTools[nextTool++] : freeItems[nextItem++];
+        slots[index] = fixedSlots[index];
+      }
+    }
     const contextualButtons = activeArchClaimButtons(); // Cached by router revision so this adds no per-frame claim-owner scans.
     for (let i = 0; i < contextualButtons.length; i++) {
       if (contextualButtons[i] && !(navigation && i === 2)) slots[i] = contextualButtons[i]; // A lower-priority contextual arch overlay cannot hide the reserved door.
@@ -312,7 +340,7 @@
   }
 
   function normalize(ownerId, raw, index) {
-    const actionId=String(raw?.actionId||'').trim();
+    const actionId=canonicalActionId(raw?.actionId);
     if(!actionId)return null;
     return {
       ownerId,
@@ -349,7 +377,7 @@
   }
 
   function claimFor(actionId) {
-    actionId=String(actionId||'');
+    actionId=canonicalActionId(actionId);
     if ((actionId === 'action1' || actionId === 'action2') && window.AdventuringTools?.isHoldingTorch?.()) return null; // Torch owns these slots without manufacturing a competing claim.
     let best=null;
     for(const claims of owners.values()){
@@ -377,7 +405,7 @@
   }
 
   function dispatch(actionId, phase = 'press', detail = null) {
-    actionId=String(actionId||'');
+    actionId=canonicalActionId(actionId);
     if(!actionId)return false;
     if(phase==='release'){
       const active=pressed.get(actionId);
@@ -422,6 +450,7 @@
 
   const router=Object.freeze({
     configure,
+    canonicalActionId,
     route,
     routePhysical,
     tapPhysical,
