@@ -5,48 +5,45 @@
   "seed": 3133227641,
   "layers": [
     {
-      "name": "Purple inflammation spreading from tender areas",
+      "name": "Surface-only bruise; no detached aura",
       "type": "magic",
       "magicId": "fey-mirage",
-      "anchor": "chest",
-      "anchors": [
-        "chest",
-        "abdomen"
-      ],
+      "anchor": "abdomen",
+      "anchors": [],
       "distribution": "sphere",
-      "radius": 0.065,
+      "radius": 0.06,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 4,
-      "rate": 5,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.26,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 0,
+      "life": 0.65,
+      "lifeRandom": 0.15,
+      "size": 0.075,
+      "sizeRandom": 0.2,
+      "speed": 0.1,
+      "spread": 0.25,
       "gravity": 0,
-      "drag": 0.4,
-      "spin": 0.6,
+      "drag": 0.5,
+      "spin": 0,
       "colorA": "#855383",
       "colorB": "#855383",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.78,
+      "opacity": 0.8,
       "opacityCurve": [
-        0,
+        0.4,
         1,
         0.85,
-        0.5,
+        0.6,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.7,
         1,
         1,
-        0.75,
-        0
+        0.8,
+        0.45
       ],
       "glowCurve": [
         0.25,
@@ -55,50 +52,60 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
-      ]
-    },
-    {
-      "name": "Soft diagnostic pulse",
-      "type": "ring",
-      "magicId": "dead-light-orb",
-      "anchor": "chest",
-      "facing": "camera",
-      "space": "attached",
-      "burst": 1,
-      "rate": 1,
-      "duration": 2.2,
-      "life": 0.9,
-      "lifeRandom": 0,
-      "size": 0.24,
-      "sizeRandom": 0,
-      "speed": 0,
-      "gravity": 0,
-      "spin": 0,
-      "colorA": "#855383",
-      "colorB": "#855383",
-      "blend": "additive",
-      "glow": 0.2,
-      "opacity": 0.38,
-      "sizeCurve": [
-        0.55,
-        1,
-        1.4,
-        1.8,
-        2.1
       ],
-      "opacityCurve": [
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
         0,
-        0.8,
-        0.65,
-        0.3,
+        0,
         0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true,
+      "enabled": false
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Feathered purple bruises",
+      "mode": "reveal",
+      "shape": "patches",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 0,
+      "color": "#5f356c",
+      "opacity": 0.64,
+      "patches": [
+        {
+          "x": 0.34,
+          "y": 0.61,
+          "rx": 0.2,
+          "ry": 0.13
+        },
+        {
+          "x": 0.67,
+          "y": 0.78,
+          "rx": 0.13,
+          "ry": 0.1
+        },
+        {
+          "x": 0.54,
+          "y": 0.45,
+          "rx": 0.13,
+          "ry": 0.08
+        }
       ]
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
