@@ -10,9 +10,11 @@
   // Snapshot small existing meshes, INCLUDING hidden/retracted props and low
   // puzzle plates that the movement footprint authority intentionally ignores.
   // Large structural batches are handled by the floor/solid queries instead.
-  function reservations(scene,THREE,controls=[]){
+  function reservations(scene,THREE,controls=[],options={}){
     const cells=new Map(); // Generation-only spatial index, bounded by each small prop's actual footprint.
+    const bounds=options.bounds; // Optional room-local restriction; world X/Z and story Y are already in the generated room plan.
     function insert(b){
+      if(bounds&&(b.maxX<bounds.x||b.minX>bounds.x+bounds.w||b.maxZ<bounds.z||b.minZ>bounds.z+bounds.d||b.maxY<bounds.y-.1||b.minY>bounds.y+3))return;
       for(let z=Math.floor(b.minZ-.5);z<=Math.floor(b.maxZ+.5);z++)for(let x=Math.floor(b.minX-.5);x<=Math.floor(b.maxX+.5);x++){
         const k=x+','+z;let list=cells.get(k);if(!list)cells.set(k,list=[]);list.push(b);
       }
@@ -28,6 +30,7 @@
     scene?.traverse?.(mesh=>{
       for(const box of mesh.userData?.ruinPlacementReservations||[])addBox(box);
       if(!mesh.isMesh||!mesh.geometry||!THREE?.Box3)return;
+      if(mesh.userData?.nonInteractive===true||mesh.userData?.hobunjiGroundSurface===true||mesh.userData?.ruinLadderRuneGlow===true||mesh.userData?.furniturePattern)return; // Cosmetic layers do not occupy physical volume.
       let semantic=false;
       for(let o=mesh;o&&o!==scene;o=o.parent){
         if(/chest|coffin|sarcophag|brazier|pillar|statue|pedestal|plinth|secret|activator|pushblock|push_block|switch|pressure.?plate|chord.?plate|socket|ladder|door|lever|vessel|basin/i.test([o.name,o.userData?.key,o.userData?.furnitureKey,o.userData?.interiorRuinRole].filter(Boolean).join(' ')))semantic=true;
@@ -51,7 +54,8 @@
       if(![w,d,h,b.min.y].every(Number.isFinite)||w<.035||d<.035) return;
       const name=String(mesh.name||'');
       if(/(?:^|[-_ ])(?:floor|ceiling|walkway|ground|roof|slab)(?:$|[-_ ])/i.test(name)&&!/(plate|glyph|socket|secret)/i.test(name))return; // Do not reserve the actual supporting surface even inside a named puzzle root.
-      if(w>8||d>8||(!semantic&&h<.045))return;
+      if((w>8||d>8)&&!semantic)return; // Structural batches are handled by floor/collision; large semantic props still reserve their actual volume.
+      if(w>64||d>64||(!semantic&&h<.045))return; // Avoid indexing world-sized aggregates and flat decorative overlays.
       insert({minX:b.min.x,maxX:b.max.x,minY:b.min.y,maxY:b.max.y,minZ:b.min.z,maxZ:b.max.z,semantic});
     }
     for(const c of controls||[]){
