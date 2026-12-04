@@ -152,7 +152,7 @@ const stickTransitions=[]; // Records real target changes from the production ge
 let stickArchOpen=false; // Simulates menu ownership across open/close transitions.
 let stickTargetAvailable=true; // Simulates an unavailable combat lock.
 const stickScope={
-  rightStickOwner:'camera',rx:0.85,ry:0.1,menuOpen:false,farmEditMode:false,
+  rightStickOwner:'camera',rx:0.85,ry:0.1,menuOpen:false,farmEditMode:false,heldControllerArch:false,
   controllerTargetHorizontalLatch:0,controllerCameraX:0.85,controllerCameraY:0.1,
   gamepadState:{primeButtonsOnResume:false},down:new Set(['RightStickRight','RightStickUp']),
   window:{_desktopSelectionArc:{isOpen:()=>stickArchOpen},SocialActionWheel:{isOpen:()=>false},FurniturePlacer:{isOpen:()=>false}},
@@ -200,6 +200,13 @@ stickScope.router.routePhysical(null,'release',{source:'controller:RightStickRig
 pollTargetStick();
 assert.deepEqual(stickTransitions,[1,-1],'release cannot trigger a deferred target change');
 stickScope.rx=0; pollTargetStick();
+// Contextual arches retain raw physical stick-button state for matching release;
+// the final gameplay dispatch separately suppresses new virtual stick presses.
+stickScope.heldControllerArch=true; stickArchOpen=true; stickScope.rx=.85;
+stickScope.down=new Set(['RightStickRight']); pollTargetStick('ammo selection');
+assert(stickScope.down.has('RightStickRight'),'stick-direction opener remains physically held while an arch is open');
+assert.deepEqual(stickTransitions,[1,-1],'arch navigation does not cycle targets');
+stickScope.heldControllerArch=false; stickArchOpen=false; stickScope.rx=0; pollTargetStick();
 // The actual wheel handler must only cycle when no held selector/menu owns scrolling.
 const wheelStart=game.indexOf('      function handleGameWheel('); // Game wheel priority/target selection function.
 const wheelEnd=game.indexOf("      window.addEventListener('wheel'",wheelStart); // End before DOM listeners.
