@@ -48,7 +48,9 @@ const window = {
     Mesh: class extends Node { constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; } },
     MeshBasicMaterial: class { constructor(config) { Object.assign(this, config); this.color = { hex: config.color, setHex(hex) { this.hex = hex; } }; this.userData = {}; } },
     TextureLoader: class { load(url, done) { textureLoads++; finishTexture = done; } },
-    CanvasTexture: class { constructor(image) { this.image = image; } }, DoubleSide: 2,
+    CanvasTexture: class { constructor(image) { this.image = image; } },
+    DataTexture: class { constructor(data, width, height) { this.image = {data, width, height}; } },
+    RepeatWrapping: 1000, LinearFilter: 1006, RGBAFormat: 1023, DoubleSide: 2,
   },
   GridTileAccessors: { getCurrentArea:()=>area, getActiveScene:()=>scene, getActiveGrid:()=>grid, getActiveCols:()=>4, getActiveRows:()=>1 },
   CalendarSystem: { currentSeason:()=>({name:season}) },
@@ -118,14 +120,38 @@ for (const mode of ['snow','slush']) {
     finishTexture({image: {width:4, height:1}});
     assert.equal(textureLoads, 1, 'both seasons share one source texture request');
     assert.ok(surfaceMaterial.map, 'existing slush material updates in place after asynchronous load');
-    assert.equal(surfaceMaterial.opacity, 1, 'material does not multiply baked alpha a second time');
+    assert.equal(surfaceMaterial.opacity, 1, 'material does not multiply the separate mask a second time');
     assert.equal(surfaceMaterial.color.hex, 0xffffff, 'baked RGB is not tinted twice');
     const rgba = surfaceMaterial.map.image.pixels; // Read actual baked pixels.
-    assert.deepEqual([rgba[3], rgba[7], rgba[11], rgba[15]], [51,134,217,51]);
+    assert.deepEqual([rgba[3], rgba[7], rgba[11], rgba[15]], [255,255,255,255], 'color grain no longer controls alpha');
+    const mask = surfaceMaterial.alphaMap; // Actual shared opacity texture built by the production material.
+    assert.ok(mask && mask !== surfaceMaterial.map);
+    assert.equal(mask.wrapS, window.THREE.RepeatWrapping);
+    assert.equal(mask.wrapT, window.THREE.RepeatWrapping);
+    assert.equal(mask.minFilter, window.THREE.LinearFilter);
+    const {data, width, height} = mask.image; // Verify the baked mask range, contrast and wrap seams.
+    assert.equal(width, 128);
+    assert.equal(height, 128);
+    let lo = 255, hi = 0, maxNeighborDelta = 0, sum = 0;
+    const alphaAt = (x, y) => data[(y * width + x) * 4 + 1];
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const a = alphaAt(x, y);
+      lo = Math.min(lo, a); hi = Math.max(hi, a); sum += a;
+      maxNeighborDelta = Math.max(maxNeighborDelta, Math.abs(a - alphaAt((x+1)%width, y)), Math.abs(a - alphaAt(x, (y+1)%height)));
+    }
+    assert.ok(lo >= 51 && hi <= 217 && hi-lo > 100, 'mask has substantial but bounded opacity variation');
+    assert.ok(Math.abs(sum / (width * height * 255) - .50) < .025, 'mean opacity stays near the 50% fallback');
+    assert.ok(maxNeighborDelta < 20, 'including repeat boundaries, mask transitions stay smooth');
+    const shader = {vertexShader:'#include <common>\n#include <begin_vertex>', fragmentShader:'#include <common>\n#include <alphamap_fragment>'};
+    surfaceMaterial.onBeforeCompile(shader);
+    assert.match(shader.vertexShader, /position\.xz \/ 48\.0/, 'absolute grid coordinates span many tiles, independent of color UVs');
+    assert.match(shader.fragmentShader, /texture2D\(alphaMap, vSlushMaskUv\)\.g/);
+    assert.equal(api.debugSnapshot().slushMaskTiles, 48);
     assert.ok(rgba[0] < rgba[4] && rgba[4] < rgba[8], 'remaining ice is lighter than wet slush');
     assert.notEqual(window.EnvironmentSurfaceMicroPlateau.getSnowMaterial().map, surfaceMaterial.map, 'snow texture is independent');
     assert.equal(window.EnvironmentSurfaceMicroPlateau.getSnowMaterial().opacity, 1);
-    assert.equal(api.debugSnapshot().slushTextureState, 'baked-rgba');
+    assert.equal(window.EnvironmentSurfaceMicroPlateau.getSnowMaterial().alphaMap, undefined, 'snow does not receive the slush mask');
+    assert.equal(api.debugSnapshot().slushTextureState, 'baked-world-mask');
     assert.equal(api.debugSnapshot().slushUvMapRuns, 1);
   }
   context.cameraAngleOffsetDeg = -14;
