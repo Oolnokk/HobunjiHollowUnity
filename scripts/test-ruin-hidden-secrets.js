@@ -129,6 +129,14 @@ assert(nestControl.liveBirth,'the ordinary live-birth nest contract owns the tak
 assert.equal(forced.broodBlocks.length,2);
 assert.deepEqual(forced.broodBlocks.map(b=>b.height),[.82,1.64]);
 assert(forced.broodBlocks.every(b=>pushBlocks.has(b.block)));
+const [reservedCourse]=forced.group.userData.ruinPlacementReservations;
+assert(reservedCourse,'the live brood scene publishes its future push course');
+for(const b of forced.broodBlocks){
+  assert(b.homeX-.41>=reservedCourse.minX&&b.homeX+.41<=reservedCourse.maxX);
+  assert(b.homeZ-.41>=reservedCourse.minZ&&b.homeZ+.41<=reservedCourse.maxZ);
+}
+assert(reservedCourse.minY===room.y&&reservedCourse.maxY===room.y+2.2,'reservation is floor-specific and includes the plinth height');
+assert(reservedCourse.maxZ-reservedCourse.minZ>1.64,'reserve more than the two blocks’ current footprint');
 const resetControl=[...controls].find(c=>c.kind==='skeeriNestReset');
 assert(resetControl,'a real pedestal interaction provides recovery');
 player={x:forced.nest.x,z:forced.nest.z+.7};feetY=room.y;
