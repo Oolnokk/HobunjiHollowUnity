@@ -117,7 +117,7 @@
   }
   function updateAnchors(t){
     const s=$('scenario').value;
-    source.position.set(s==='impact'?0:s==='motion'?Math.sin(t*3)*1.1:-.8,.55,0);
+    source.position.set(s==='impact'?0:s==='motion'?Math.sin(t*3)*1.1:s==='swing'?Math.sin(t*4)*.95:-.8,s==='swing'?.65+.4*Math.cos(t*4):.55,s==='swing'?Math.cos(t*4)*.4:0);
     target.position.set(s==='transfer'?.8:0,.55,s==='transfer'?-.15:0);
   }
   function updateEnvironment(){
@@ -184,7 +184,7 @@
   function play(){if(!preview)return;if(playing){playing=false;cancelAnimationFrame(raf);raf=0;}else{if(preview.done)rebuildPreview();playing=true;lastFrame=0;queue();}syncTransport();}
   function addPreset(){
     if(def.layers.length>=A.LIMITS.layers)return;
-    const l=A.preset($('presets').value);if(l.type==='beam')$('scenario').value='transfer';if(l.type==='trail')$('scenario').value='motion';playing=true;replace({...def,layers:[...def.layers,l]},def.layers.length);
+    const l=A.preset($('presets').value);if(l.type==='beam')$('scenario').value='transfer';if(l.type==='trail'||l.type==='ribbon')$('scenario').value='swing';playing=true;replace({...def,layers:[...def.layers,l]},def.layers.length);
   }
   function move(direction){const next=selected+direction;if(next<0||next>=def.layers.length)return;const layers=def.layers.slice();[layers[next],layers[selected]]=[layers[selected],layers[next]];replace({...def,layers},next);}
   function importJson(raw){
@@ -200,7 +200,7 @@
   }
   function bind(){
     $('repoRecipe').onchange=async()=>{const id=$('repoRecipe').value;if(!id)return;try{const response=await fetch(assetBase+'config/particle-effects/'+id+'.json',{cache:'no-cache'});if(!response.ok)throw new Error('Recipe unavailable: '+id);importJson(await response.json());playing=true;rebuildPreview();}catch(e){error(e);}finally{$('repoRecipe').value='';}};
-    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
+    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'ribbon',label:'Continuous ribbon'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
     for(const p of presetOptions){const o=el('option',p.label);o.value=p.value;$('presets').append(o);}
     $('new').onclick=()=>{if(confirm('Start a new composition? You can undo this.'))replace({version:1,id:'new-effect',name:'New effect',seed:1,layers:[]},0);};
     $('undo').onclick=()=>undo();$('redo').onclick=()=>undo(true);
@@ -225,7 +225,7 @@
     window.addEventListener('error',e=>error(e.message||'Preview error'));window.addEventListener('unhandledrejection',e=>error(e.reason||'Preview promise failed'));
     window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);preview?.dispose();renderer?.dispose();});
   }
-  try{initScene();bind();refresh();}catch(e){error(e);}
+  try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugSnapshot:()=>({playing,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:previewDef().id,error:$('error').textContent})});}catch(e){error(e);}
   window.AuthoredFurniture?.load?.('campfire')?.then(data=>{
     fireTemplate=data?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;
     if(!fireTemplate){notice('Campfire source unavailable; other emitters still work.');return;}

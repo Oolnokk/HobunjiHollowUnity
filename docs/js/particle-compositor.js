@@ -5,7 +5,7 @@
   const LIMITS=Object.freeze({layers:12,particles:512,instances:24,totalParticles:2048,spritesPerLayer:64,totalSprites:192,duration:30,rate:120,textureBytes:1500000}); // Bounds for authored and live effects.
   const ID='particle-effect-compositor'; // Scheduler identity, active only during playback.
   const active=new Set(), definitions=new Map(); // World instances and normalized effect recipes.
-  const types=['geometry','magic','png','ring','beam','trail','furniture','fire'];
+  const types=['geometry','magic','png','ring','beam','trail','ribbon','furniture','fire'];
   const num=(v,d,min,max)=>v!==null&&v!==''&&Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):d;
   const int=(v,d,min,max)=>Math.round(num(v,d,min,max));
   const str=(v,d='')=>typeof v==='string'?v.slice(0,100):d;
@@ -57,6 +57,7 @@
     if(key==='fire')return normalizeLayer({name:'Canonical campfire',type:'fire',duration:1,burst:0,rate:38,size:.19,life:.72,colorA:'#ffd45a',colorB:'#ff3d12',gravity:0});
     if(key==='ring')return normalizeLayer({name:'Impact ring',type:'ring',magicId:'dead-light-orb',burst:1,size:.4,life:.55,lifeRandom:0,sizeRandom:0,gravity:0,speed:0,spread:0,radius:0,glow:1,blend:'additive',facing:'ground',sizeCurve:[.1,1,2,3,4],colorA:'#c6e4ff',colorB:'#78baff'});
     if(key==='beam')return normalizeLayer({name:'Source → target beam',type:'beam',burst:1,size:.16,sizeRandom:0,life:1,lifeRandom:0,anchor:'source',gravity:0,speed:0,spin:0,blend:'additive',glow:.7,colorA:'#b7d7ff',colorB:'#816aff',sizeCurve:[.1,1,1,.8,0]});
+    if(key==='ribbon')return normalizeLayer({name:'Continuous ribbon',type:'ribbon',anchor:'source',burst:0,rate:48,duration:1.2,life:.45,lifeRandom:0,size:.16,sizeRandom:0,colorA:'#d7edff',colorB:'#688bff',blend:'additive',opacity:.85,glow:.35,sizeCurve:[1,1,.8,.4,0],opacityCurve:[1,1,.7,.3,0]});
     if(key==='trail')return normalizeLayer({name:'Moving magical trail',type:'trail',anchor:'source',burst:0,rate:32,duration:1.2,life:.6,lifeRandom:.1,size:.14,sizeRandom:.1,gravity:0,speed:.15,distribution:'point',blend:'additive',glow:.6,colorA:'#c4e8ff',colorB:'#83a7ff'});
     if(key==='png')return normalizeLayer({name:'Custom PNG',type:'png',burst:12,life:1.2,gravity:.3,speed:.6,distribution:'sphere'});
     const m=magicPresets().find(p=>p.id===key);
@@ -171,7 +172,52 @@
       },finish(n){mesh.count=n;mesh.visible=n>0;if(n){mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;alphas.needsUpdate=true;glows.needsUpdate=true;}},dispose(){group.remove(mesh);geo.dispose();mat.dispose();source.release();texture.release();}};
     }catch(e){if(mesh)group.remove(mesh);geo?.dispose();mat?.dispose();source.release();texture?.release();throw e;}
   }
+  function makeRibbon(T,root,l,capacity,options) {
+    const samples=Array.from({length:capacity},()=>({x:0,y:0,z:0,time:0})); // Fixed history of sampled source positions.
+    const positions=new T.BufferAttribute(new Float32Array((capacity-1)*18),3),colors=new T.BufferAttribute(new Float32Array((capacity-1)*18),3);
+    positions.setUsage(T.DynamicDrawUsage);colors.setUsage(T.DynamicDrawUsage);
+    const geometry=new T.BufferGeometry();geometry.setAttribute('position',positions);geometry.setAttribute('color',colors);geometry.setDrawRange(0,0);
+    const material=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,opacity:l.opacity,side:T.DoubleSide,depthTest:true,depthWrite:false,toneMapped:false,blending:l.blend==='additive'?T.AdditiveBlending:T.NormalBlending});
+    const mesh=new T.Mesh(geometry,material);mesh.name='particle_compositor_ribbon';mesh.frustumCulled=false;mesh.visible=false;mesh.userData.noOutline=true;mesh.userData.hobunjiNoOutline=true;mesh.userData.particleCompositor=true;mesh.raycast=()=>{};root.add(mesh);
+    const origin=new T.Vector3(),normal=new T.Vector3(),direction=new T.Vector3(),side=new T.Vector3(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(); // Reused scratch state for the strip.
+    let first=0,count=0,debt=0,disposed=false;
+    function at(i){return samples[(first+i)%capacity];}
+    function point(){const value=options.anchors?.[l.anchor]||options.anchors?.origin;
+      if(value?.getWorldPosition){value.getWorldPosition(origin);root.worldToLocal(origin);}
+      else if(Array.isArray(value))origin.set(...value);
+      else if(value&&Number.isFinite(value.x))origin.copy(value);
+      else origin.set(0,0,0);
+      origin.x+=l.offset[0];origin.y+=l.offset[1];origin.z+=l.offset[2];}
+    function add(time){
+      const last=count?at(count-1):null;
+      if(last&&Math.hypot(last.x-origin.x,last.y-origin.y,last.z-origin.z)<.002)return;
+      if(count===capacity){first=(first+1)%capacity;count--;}
+      const sample=at(count++);sample.x=origin.x;sample.y=origin.y;sample.z=origin.z;sample.time=time;
+    }
+    function write(index,p,sign,width,time){
+      positions.setXYZ(index,p.x+side.x*width*sign,p.y+side.y*width*sign,p.z+side.z*width*sign);
+      const age=Math.min(1,Math.max(0,(time-p.time)/l.life));
+      tint.copy(a).lerp(b,age).multiplyScalar(sampleCurve(l.opacityCurve,age)*(1+l.glow*.35*sampleCurve(l.glowCurve,age)));
+      colors.setXYZ(index,tint.r,tint.g,tint.b);
+    }
+    return {cap:capacity,update(dt,time,camera){
+      if(disposed)return 0;
+      while(count&&time-at(0).time>=l.life){first=(first+1)%capacity;count--;}
+      if(l.enabled&&time>=l.start&&time<=l.start+l.duration&&l.rate>0){debt+=dt*l.rate;if(!count||debt>=1){debt%=1;point();add(time);}}
+      normal.set(0,0,1);if(camera?.quaternion)normal.applyQuaternion(camera.quaternion);
+      let used=0;
+      for(let i=1;i<count;i++){
+        const p=at(i-1),q=at(i);direction.set(q.x-p.x,q.y-p.y,q.z-p.z);side.crossVectors(direction,normal);
+        if(side.lengthSq()<1e-8)continue;side.normalize();
+        const pw=l.size*.5*sampleCurve(l.sizeCurve,(time-p.time)/l.life),qw=l.size*.5*sampleCurve(l.sizeCurve,(time-q.time)/l.life);
+        write(used++,p,-1,pw,time);write(used++,p,1,pw,time);write(used++,q,-1,qw,time);
+        write(used++,q,-1,qw,time);write(used++,p,1,pw,time);write(used++,q,1,qw,time);
+      }
+      geometry.setDrawRange(0,used);mesh.visible=used>0;if(used){positions.needsUpdate=true;colors.needsUpdate=true;}return count;
+    },dispose(){if(disposed)return;disposed=true;root.remove(mesh);geometry.dispose();material.dispose();}};
+  }
   function makeLayer(T,root,l,seed,cap,options) {
+    if(l.type==='ribbon')return makeRibbon(T,root,l,cap,options);
     const anchor=new T.Group();root.add(anchor); // Disposable transform, never edits actor/furniture-owned groups.
     const rnd=rng(seed),pool=[],live=[]; // Fixed pool; zero particle-object allocations during active playback.
     let batch=null,legacy=null,emitted=false,debt=0,disposed=false;
@@ -242,9 +288,9 @@
     try{
       for(const [index,l] of def.layers.entries()){
         if(!l.enabled||remaining<=0)continue;
-        const native=!['geometry','furniture','fire'].includes(l.type),cost=l.glow>0?2:1;
-        const cap=Math.min(remaining,native?Math.min(LIMITS.spritesPerLayer,Math.floor(spriteRemaining/cost)):remaining,Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+2));
-        if(cap<=0)continue;
+        const native=!['geometry','furniture','fire','ribbon'].includes(l.type),cost=l.glow>0?2:1;
+        const cap=Math.min(remaining,l.type==='ribbon'?64:remaining,native?Math.min(LIMITS.spritesPerLayer,Math.floor(spriteRemaining/cost)):remaining,Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+2));
+        if(cap<=0||(l.type==='ribbon'&&cap<2))continue;
         if(native){spriteRemaining-=cap*cost;spriteCapacity+=cap*cost;}
         layers.push(makeLayer(T,root,l,(def.seed+Math.imul(index+1,2654435761))>>>0,cap,options));remaining-=cap;capacity+=cap;
       }

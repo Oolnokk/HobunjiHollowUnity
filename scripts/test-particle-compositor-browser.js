@@ -26,13 +26,18 @@ const {chromium}=require('playwright');
       }
       const magic=A.magicPresets().map(m=>({id:m.id,...draw({...A.preset(m.id),colorA:'#e6bbff',colorB:'#e6bbff',size:.24})}));
       const ring=draw(A.preset('ring')),beam=draw(A.preset('beam')),geometry=draw({...A.preset('rock'),texture:'',colorA:'#ffffff',colorB:'#ffffff'});
+      const mover=new T.Group();scene.add(mover);const ribbonFx=A.create({version:1,layers:[A.preset('ribbon')]},{scene,camera,anchors:{source:mover}});
+      for(let i=0;i<24;i++){mover.position.set(Math.sin(i/10),.7,0);ribbonFx.update(1/60,camera);}
+      renderer.setRenderTarget(rt);renderer.render(scene,camera);renderer.readRenderTargetPixels(rt,0,0,size,size,pixels);
+      let ribbonLit=0;for(let i=0;i<pixels.length;i+=4)if(Math.max(pixels[i],pixels[i+1],pixels[i+2])>20)ribbonLit++;
+      const ribbon={live:ribbonFx.liveCount,lit:ribbonLit};ribbonFx.dispose();
       const glError=renderer.getContext().getError();rt.dispose();renderer.dispose();
-      return {magic,ring,beam,geometry,glError};
+      return {magic,ring,beam,geometry,ribbon,glError};
     });
     assert.deepEqual(errors,[]);assert.equal(result.glError,0);
     assert.ok(result.magic.length>=12);
     for(const r of result.magic)assert.ok(r.live>0&&r.lit>5,r.id+' invisible: '+JSON.stringify(r));
-    for(const id of ['ring','beam','geometry'])assert.ok(result[id].live>0&&result[id].lit>5,id+' invisible: '+JSON.stringify(result[id]));
+    for(const id of ['ring','beam','geometry','ribbon'])assert.ok(result[id].live>0&&result[id].lit>5,id+' invisible: '+JSON.stringify(result[id]));
     console.log('Actual WebGL particle pixels:',JSON.stringify(result));
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
