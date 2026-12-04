@@ -178,6 +178,7 @@
   }
 
   function tryOpenSeatedWait(frame) {
+    if (window.GameplayInputRouter?.seatedControlsOwned) return false; // Canonical gameplay owns this press and release.
     if (window.ControllerInput?.owner !== 'gameplay') return false;
     if (window.ControllerUI?.isActive?.()) return false;
     if (!controllerActionPressed(frame, SEATED_WAIT_ACTION_ID) || !seatedWaitButton()) return false;
