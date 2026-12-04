@@ -17,6 +17,22 @@ const {chromium}=require('playwright');
     await page.addScriptTag({path:path.resolve('docs/js/combat/weapon-enchantment-vfx.js')});
     await page.addScriptTag({path:path.resolve('docs/js/particle-anatomy.js')});
     await page.addScriptTag({path:path.resolve('docs/js/particle-compositor.js')});
+    const orientation=await page.evaluate(()=>{
+      const T=THREE,A=ParticleCompositor,scene=new T.Scene(),camera=new T.OrthographicCamera(-2,2,2,-2,.01,20);camera.position.set(2,1,3);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+      const l={...A.preset('scattershot'),burst:9,life:1,lifeRandom:0,glow:0,outlineThickness:1};
+      const fx=A.create({version:1,seed:37,layers:[l]},{scene,camera});fx.update(.02,camera);
+      const sprites=fx.root.children[0].children.filter(o=>o.visible),projectedOrigin=new T.Vector3().project(camera);
+      function check(){let worst=0;for(const sprite of sprites){const p=sprite.getWorldPosition(new T.Vector3()).project(camera).sub(projectedOrigin);if(p.x*p.x+p.y*p.y<1e-12)continue;const expected=Math.atan2(-p.x,p.y),actual=sprite.material.rotation;worst=Math.max(worst,Math.abs(Math.atan2(Math.sin(actual-expected),Math.cos(actual-expected))));}return worst;}
+      const first=check();fx.update(.04,camera);const second=check(),width=sprites[0].material.map.image.width;
+      const thicker=A.create({version:1,layers:[{...l,outlineThickness:5}]},{scene,camera});thicker.update(.02,camera);const thick=thicker.root.children[0].children[0].material.map;
+      const distinct=thick!==sprites[0].material.map,thickWidth=thick.image.width;thicker.dispose();fx.dispose();
+      const source=new T.Group();scene.add(source);const ray=A.create({version:1,layers:[{...A.preset('pulse-rays'),anchor:'source',burst:3}]},{scene,camera,anchors:{source}});ray.update(.04,camera);
+      const nodes=ray.root.children[0].children.filter(o=>o.visible),positions=nodes.map(o=>o.position.clone()),startScale=nodes[0].scale.x;source.position.x=.5;ray.update(.13,camera);
+      const stationary=nodes.every((o,i)=>o.position.distanceTo(positions[i])<1e-9),pulsed=nodes[0].scale.x!==startScale,followed=Math.abs(ray.root.children[0].position.x-.5)<1e-9;ray.dispose();
+      return {first,second,width,thickWidth,distinct,stationary,pulsed,followed};
+    });
+    assert.ok(orientation.first<1e-5&&orientation.second<1e-5,JSON.stringify(orientation));assert.equal(orientation.width,66);assert.equal(orientation.thickWidth,74);assert.ok(orientation.distinct&&orientation.stationary&&orientation.pulsed&&orientation.followed,JSON.stringify(orientation));
+    console.log('Particle movement-facing, outline thickness and attached ray checks:',JSON.stringify(orientation));
     const result=await page.evaluate(()=>{
       const T=THREE,A=ParticleCompositor,size=192,scene=new T.Scene(),renderer=new T.WebGLRenderer({antialias:false});
       scene.background=new T.Color(0);scene.add(new T.AmbientLight(0xffffff,1));

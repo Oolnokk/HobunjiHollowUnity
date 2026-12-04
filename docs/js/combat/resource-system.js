@@ -1303,7 +1303,7 @@
     if (infectedOverlap > 0) { applyDamage(entity, infectedOverlap, { reason: "spent Infected Stamina", source: "afflictionTick" }); window.StatusVfx?.trigger?.(entity,'infectedStamina'); }
 
     const shatteredOverlap = consumeZeroBasedSpend(entity, "shatteredStamina", spendEnd, spendStart);
-    if (shatteredOverlap > 0) { addAffliction(entity, "bleedingHealth", shatteredOverlap * 1.6); window.StatusVfx?.trigger?.(entity,'shatteredStamina'); }
+    if (shatteredOverlap > 0) { const converted=addAffliction(entity, "bleedingHealth", shatteredOverlap * 1.6); if(converted>0)window.StatusVfx?.trigger?.(entity,'shatteredStamina'); } // Only a real increase in Bleeding Health produces the red scatter.
 
     const frostbittenOverlap = consumeZeroBasedSpend(entity, "frostbittenStamina", spendEnd, spendStart); // Frostbitten Stamina converts only the spent overlap into equal Footing damage.
     if (frostbittenOverlap > 0) { spendFooting(entity, frostbittenOverlap, "spent Frostbitten Stamina"); window.StatusVfx?.trigger?.(entity,'frostbittenStamina'); }
