@@ -14,6 +14,7 @@ class Vector {
 let frame=0,pressed=0;
 let giftWalker = null; // Test-only proximity-gated tribe hunter returned from FurnitureTableSystem.extraWalker.
 const ray={origin:new Vector(0,.5,-3),direction:new Vector(0,0,1)};
+let aimSample={}; // Mimics a new immutable camera sample when the reticle changes.
 const window={},context=vm.createContext({window,console,AIM_EPSILON:1e-8,interactionAimRay:()=>ray});
 // Execute the production camera-ray/slab selector; only its camera source and lightweight vector boundary are injected.
 vm.runInContext(functionSource('segmentHitboxInterval')+functionSource('focusBoxCandidates')+'\nwindow.testFocus=focusBoxCandidates;',context);
@@ -23,7 +24,7 @@ const actor=(id,x,z,area='town')=>({rec:{id},area,root:{position:{x,y:0,z},visib
 const target=actor('aimed',0,5),offRay=actor('near-but-off-ray',1.3,1),tooFar=actor('too-far',0,6.1),otherMap=actor('other-map',0,.5,'map_i_inn');
 const walkers=[target,offRay,tooFar,otherMap];
 tables.init({getArea:()=> 'town',getPlayerPosition:()=>({x:0,z:0}),getWalkers:()=>walkers,frameId:()=>frame,
-  getPlayerSeat:()=>null,focusCandidates:window.testFocus,extraWalker:()=>giftWalker,
+  getPlayerSeat:()=>null,focusCandidates:window.testFocus,extraWalker:()=>giftWalker,getInteractionRay:()=>aimSample,
   actorHitbox:w=>({box:{min:{x:w.root.position.x-.2,y:0,z:w.root.position.z-.2},max:{x:w.root.position.x+.2,y:1,z:w.root.position.z+.2}}}),
   makeSitInteractable:()=>({getButtons:()=>[{action:'obj_sit',allowed:true}],onAction:()=>{pressed++;return{ok:true};}})});
 const root=(x,z)=>({parent:{},position:{x,y:0,z},scale:{x:1,y:1,z:1}});
@@ -32,6 +33,10 @@ tables.registerPlacement('town',{id:'buffet',key:'tableSmall',col:-1,row:1},tabl
 tables.registerPlacement('town',{id:'chair',key:'chairSimple',col:0,row:3},chair,{fw:1,fd:1,sit:true});
 assert.equal(tables.focusedTarget('town').walker,target,'aimed NPC at five tiles wins through buffet/chair collision');
 assert.equal(tables.objectAt('town',0,3),null,'the same social target owns prompt and press');
+ray.direction=new Vector(1,0,0);aimSample={};
+assert.equal(tables.focusedTarget('town'),null,'a same-frame reticle change must not retain the old NPC');
+ray.direction=new Vector(0,0,1);aimSample={};
+assert.equal(tables.focusedTarget('town').walker,target,'same-frame aim restores the intended target');
 target.root.position.z=6.1;frame++;
 assert.notEqual(tables.focusedTarget('town')?.kind,'npc','beyond six tiles is excluded; nearby off-ray NPCs cannot steal aim');
 target.root.position.z=5;target.root.position.x=2;frame++;table.parent=null;
@@ -106,8 +111,11 @@ const gameSource=fs.readFileSync('docs/game.js','utf8'); // Verifies the runtime
 const interactionStart=gameSource.indexOf('function currentPlayerInteractionRay()'); // Limits the assertion to the source ray authority.
 const interactionEnd=gameSource.indexOf('function playerPerspectiveOriginWorld()',interactionStart);
 assert(interactionStart>=0 && interactionEnd>interactionStart,'currentPlayerInteractionRay must exist');
-assert.match(gameSource.slice(interactionStart,interactionEnd),/setFromCamera\(ndc, camera\)/,
-  'world interaction ray must read the live rendered camera');
+assert.match(gameSource.slice(interactionStart,interactionEnd),/InteractionTargeting\.sampleCameraRay\(camera, ndc, _shoulderSurfReticleRaycaster\)/,
+  'world interaction must pass the live rendered camera into the shared authority');
+const targetingSource=fs.readFileSync('docs/js/interaction-targeting.js','utf8');
+assert.match(targetingSource,/camera\.updateMatrixWorld\?\.\(\);[\s\S]*?raycaster\.setFromCamera\(ndc, camera\)/,
+  'the shared authority updates the live camera before sampling it');
 const surfaceStart=gameSource.indexOf('const surfaceView = window.HobunjiShoulderCameraCharacterFraming');
 const cameraPositionAt=gameSource.indexOf('const cameraY =',surfaceStart);
 assert(surfaceStart>=0 && cameraPositionAt>surfaceStart,'camera surface framing must run before the camera position is resolved');

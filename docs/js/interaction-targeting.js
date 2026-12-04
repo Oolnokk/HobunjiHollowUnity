@@ -97,19 +97,24 @@
     caster.near = 0; caster.far = far;
     return caster;
   }
-  function nearestMeshHit(candidates, hitsFor, accept = null) {
+  function nearestMeshHit(candidates, hitsFor, accept = null, visible = null) {
     meshQueries++;
     let best = null;
+    const possible = visible ? [] : null; // Only visibility-filtered queries retain cheap accepted intersections for nearest-first sight tests.
     for (const candidate of candidates || []) {
       const hits = hitsFor(candidate); // Providers retain reach, transforms, and precise mesh/alpha eligibility.
       if (!hits) continue;
       for (const hit of hits) {
         if (!Number.isFinite(hit?.distance) || hit.distance < 0 || (best && hit.distance >= best.distanceWorld)) continue;
         if (accept && !accept(hit, candidate)) continue;
-        best = {candidate,hit,point:hit.point,distanceWorld:hit.distance};
+        const result = {candidate,hit,point:hit.point,distanceWorld:hit.distance};
+        if (possible) possible.push(result);
+        else best = result;
       }
     }
-    return best;
+    if (!possible) return best;
+    possible.sort((a,b)=>a.distanceWorld-b.distanceWorld);
+    return possible.find(result=>visible(result.hit,result.candidate)) || null;
   }
   function meshSightClear(raycaster, hit, owner) {
     return sightClear({rayOrigin:raycaster?.ray?.origin,rayDirection:raycaster?.ray?.direction,

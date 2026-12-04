@@ -14756,6 +14756,7 @@
         getWalkers: () => npcWalkers,
         getPlayerSeat: () => sitInteraction,
         getPlayerPosition: () => ({x:player.x/TILE,z:player.y/TILE}),
+        getInteractionRay: currentPlayerInteractionRay, // Same immutable ray used for both the furniture cache key and geometric query.
         focusCandidates: (candidates,range) => window.InteractionTargeting.focusCandidates(candidates,range), // Neutral world target authority selects NPCs, chairs and serving objects together.
         actorHitbox: walker => window.RangedWeapons?.actorHitbox?.(walker),
         frameId: () => window.RuntimeFrameScheduler?.frameId?.(),

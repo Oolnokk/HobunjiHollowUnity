@@ -126,8 +126,8 @@
       if (avatar.backPlane?.isMesh && avatar.backPlane.visible) interactionRaycaster.intersectObject(avatar.backPlane, false, interactionRayHits);
       return interactionRayHits; // Reused by the next candidate only after the shared picker has consumed it.
     }, (hit, animal) => hit?.point && _livestockHitOpaque(hit, animal.avatarRef)
-      && Math.hypot(hit.point.x-playerX,hit.point.z-playerZ) <= LIVESTOCK_INTERACTION_REACH
-      && targeting.meshSightClear(interactionRaycaster,hit,animal.avatarRef.group)); // Transparent margins and solid obstructions cannot claim input.
+      && Math.hypot(hit.point.x-playerX,hit.point.z-playerZ) <= LIVESTOCK_INTERACTION_REACH,
+    (hit,animal)=>targeting.meshSightClear(interactionRaycaster,hit,animal.avatarRef.group)); // Transparent margins and solid obstructions cannot claim input.
     if (focus) {
       aimedAnimalCache = focus.candidate;
       window.DebugHitboxes?.noteInteractionFocus?.({

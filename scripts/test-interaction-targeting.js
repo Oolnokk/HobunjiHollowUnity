@@ -45,6 +45,11 @@ assert.equal(meshCaster.far,12);
 const far={id:'far'},near={id:'near'},transparent={id:'transparent'};
 const meshResult=targeting.nearestMeshHit([far,transparent,near],c=>[{distance:c===near?2:c===transparent?1:5,point:new Vec(),opaque:c!==transparent}],hit=>hit.opaque);
 assert.equal(meshResult.candidate,near,'nearest actual eligible hit wins, transparent pixels do not');
+const visibilityOrder=[];
+const visibleMesh=targeting.nearestMeshHit([far,near,transparent],c=>[{distance:c===near?2:c===transparent?1:5,point:new Vec()}],
+  (_hit,c)=>c!==transparent,(_hit,c)=>{visibilityOrder.push(c.id);return c!==near;});
+assert.equal(visibleMesh.candidate,far,'a blocked near mesh does not hide a different visible mesh');
+assert.deepEqual(visibilityOrder,['near','far'],'expensive mesh visibility checks are nearest-first');
 const ranged=fs.readFileSync('docs/js/combat/ranged-weapons.js','utf8');
 const slice=(name,next)=>ranged.slice(ranged.indexOf('  function '+name+'('),ranged.indexOf('  function '+next+'('));
 const raw={origin:new Vec(),direction:new Vec(0,0,1)};

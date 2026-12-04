@@ -122,6 +122,10 @@ frame++;
 near.avatarRef.frontPlane.hitUv = { x: 0.01, y: 0.5 }; // Intersects the plane geometry but lands on a transparent PNG pixel.
 assert.equal(window.FarmAnimals.aimedAnimal(), far, 'a transparent foreground sprite rectangle must not steal the interaction');
 assert.equal(rayStats.alphaReads, 2, 'cached alpha masks avoid per-frame drawImage/getImageData costs');
+window.RangedWeapons={interactionSightClear:(_hit,owner)=>owner!==far.avatarRef.group};
+frame++;
+assert.equal(window.FarmAnimals.aimedAnimal(),null,'the only opaque hit is behind a solid obstruction');
+delete window.RangedWeapons;
 near.avatarRef.frontPlane.hitUv = { x: 0.5, y: 0.5 };
 frame++;
 near.avatarRef.frontPlane.hitPoint = null;
