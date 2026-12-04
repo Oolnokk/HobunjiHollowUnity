@@ -192,3 +192,115 @@ for(let i=0;i<hillPos.count;i+=3){
   assert.ok(Math.abs(api.cameraSurfaceYAt(x,z)-y)<1e-6,'detailed locale triangles agree with camera');
 }
 console.log('Camera snow/slush collision: exact rendered triangles, short-character aim, seated/scripted views, and lifecycle passed.');
+
+/* Live trench edits: actual cap triangles, camera and footprint, including signed farm coordinates and chunk boundaries. */
+let snowFraction = 0;
+window.TothalBlizzard = { snowCoverageFor: () => snowFraction };
+let minCol = 0, cols = 49, rows = 3;
+window.GridTileAccessors.getActiveMinCol = () => minCol;
+window.GridTileAccessors.getActiveCols = () => cols;
+window.GridTileAccessors.getActiveRows = () => rows;
+let timestamp = 12000;
+function verifyDugCover(testArea, testSeason, startCol, digCol, mode) {
+  area = testArea; season = testSeason; scene = new Node();
+  minCol = startCol; cols = startCol+49; rows = 3;
+  grid.length = rows;
+  for (let r=0;r<rows;r++) {
+    grid[r] = [];
+    for (let c=minCol;c<cols;c++) grid[r][c] = {type:'grass'};
+  }
+  const preexisting = digCol+1;
+  grid[1][preexisting] = {type:'trench',depth:1};
+  tick({timestamp:timestamp+=100});
+  assert.equal(api.cameraSurfaceYAt(preexisting+.5,1.5),null,'saved trench starts uncovered');
+  assert.equal(api.projectionLiftAt(preexisting+.5,1.5),0);
+  const unrelated = scene.children[0].children.find(mesh => mesh.name.endsWith('_'+(startCol+48)+'_0'));
+  const before = api.debugSnapshot();
+  const depth = before.thickness;
+  assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-depth)<1e-6);
+  grid[1][digCol] = {type:'trench',depth:1};
+  assert.equal(api.notifyTileChanged('not-active',digCol,1),false);
+  assert.equal(api.notifyTileChanged(area,digCol,1),true);
+  assert.equal(api.cameraSurfaceYAt(digCol+.5,1.5),null,'dig clears camera cap immediately');
+  assert.equal(api.projectionLiftAt(digCol+.5,1.5),0,'dig clears projected seasonal height');
+  assert.equal(api.notifyTileChanged(area,digCol,1),false,'ordinary repeated tile refresh is a no-op');
+  let after = api.debugSnapshot();
+  assert.equal(after.builtTiles,before.builtTiles-1);
+  assert.equal(after.buildCount,before.buildCount);
+  assert.equal(after.snowUvMapRuns,before.snowUvMapRuns);
+  assert.equal(after.slushUvMapRuns,before.slushUvMapRuns);
+  assert.equal(after.lastTileEditChunks,2,'edge edit updates both neighboring chunks');
+  assert.ok(scene.children[0].children.includes(unrelated),'remote chunk keeps its original mesh');
+  for (const mesh of scene.children[0].children) {
+    const position = mesh.geometry.getAttribute('position');
+    for (let i=0;i<position.count;i+=3) {
+      const x=(position.getX(i)+position.getX(i+1)+position.getX(i+2))/3;
+      const y=(position.getY(i)+position.getY(i+1)+position.getY(i+2))/3;
+      const z=(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3;
+      assert.ok(!(Math.floor(z)===1 && [digCol,preexisting].includes(Math.floor(x))),'neither dug bottom contains cap triangles');
+      assert.ok(Math.abs(api.cameraSurfaceYAt(x,z)-y)<1e-5,'locally remeshed cap matches camera triangles');
+    }
+    if (mode==='slush') {
+      const f=mesh.userData.hobunjiWaterTileFootprint;
+      if (digCol>=f.bounds[0] && digCol<f.bounds[2]) {
+        assert.ok(Number.isNaN(f.slushTileHeights[f.bounds[2]-f.bounds[0]+digCol-f.bounds[0]]),'slush footprint records the hole as dry');
+        assert.equal(f.slushFull,false);
+      }
+    }
+  }
+  for (const c of [digCol,preexisting]) {
+    grid[1][c] = {type:'grass'};
+    assert.equal(api.notifyTileChanged(area,c,1),true);
+    assert.ok(Math.abs(api.cameraSurfaceYAt(c+.5,1.5)-depth)<1e-6,'fill restores cap including a preexisting hole');
+    assert.ok(Math.abs(api.projectionLiftAt(c+.5,1.5)-depth)<1e-6);
+  }
+  after=api.debugSnapshot();
+  assert.equal(after.builtTiles,before.builtTiles+1);
+  assert.equal(after.buildCount,before.buildCount);
+  if (mode==='snow') {
+    snowFraction=.6; tick({timestamp:timestamp+=100});
+    grid[1][digCol]={type:'trench',depth:1};
+    assert.equal(api.notifyTileChanged(area,digCol,1),true);
+    grid[1][digCol]={type:'grass'};
+    assert.equal(api.notifyTileChanged(area,digCol,1),true);
+    assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-api.debugSnapshot().thickness)<1e-6,'local snow edit preserves active accumulation step');
+    snowFraction=.9; tick({timestamp:timestamp+=100});
+    assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-api.debugSnapshot().thickness)<1e-6,'later accumulation still updates replaced buffers');
+    snowFraction=0;
+  }
+}
+verifyDugCover('map_western_slope','Longpour',0,15,'snow');
+verifyDugCover('map_northern_cliffs','Coldmuck',0,15,'slush');
+verifyDugCover('farm','Coldmuck',-16,-1,'slush');
+console.log('Live seasonal digging: local chunks, saved trenches, signed farm coordinates, fill and snow depth passed.');
+
+snowFraction=.8;
+
+verifyDugCover('farm','Longpour',-16,-1,'snow'); // Temporary Tothal snow on the farm uses the same coverage rule.
+
+area='farm'; season='Coldmuck'; scene=new Node(); minCol=-16; cols=17; rows=17;
+grid.length=rows;
+for(let row=0;row<rows;row++){
+  grid[row]=[];
+  for(let col=minCol;col<cols;col++)grid[row][col]={type:'trench',depth:1};
+}
+tick({timestamp:timestamp+=100});
+assert.equal(api.debugSnapshot().builtTiles,0,'an all-excavated area produces no cap meshes');
+assert.equal(scene.children[0].children.length,0);
+grid[15][-1]={type:'grass'};
+assert.equal(api.notifyTileChanged(area,-1,15),true,'fill recreates a completely empty chunk');
+assert.equal(api.debugSnapshot().lastTileEditChunks,3,'chunk corner rebuilds only cardinal neighbors');
+assert.ok(Math.abs(api.cameraSurfaceYAt(-.5,15.5)-.22/3)<1e-6);
+grid[15][-1]={type:'raised'};
+assert.equal(api.notifyTileChanged(area,-1,15),true,'covered terrain height change also refreshes cap');
+assert.ok(Math.abs(api.cameraSurfaceYAt(-.5,15.5)-(.5+.22/3))<1e-6);
+grid[15][-1]={type:'trench',depth:1};
+assert.equal(api.notifyTileChanged(area,-1,15),true);
+assert.equal(scene.children[0].children.length,0,'last cap mesh retires when its chunk is excavated');
+grid[0][-16]={type:'grass'};
+assert.equal(api.notifyFarmGridRebuilt(),true,'bulk farm layout restore detects coverage changes');
+assert.equal(api.hasCameraSurface(),false,'bulk rebuild removes stale cap immediately');
+tick({timestamp:timestamp+=100});
+assert.ok(Math.abs(api.cameraSurfaceYAt(-15.5,.5)-.22/3)<1e-6);
+assert.equal(api.notifyFarmGridRebuilt(),false,'unchanged bulk farm visuals do not remesh seasonal cover');
+console.log('Empty chunks, corner edits, raised soil, temporary farm snow and bulk layout restore passed.');
