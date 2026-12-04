@@ -96,10 +96,10 @@ assert.match(atmosphereSource, /getSceneTransAlpha/, 'scene fade-to-black is exp
 assert.doesNotMatch(atmosphereSource, /new window\.THREE\.PointLight/, 'twice-dark atmosphere must not add expensive scene lights');
 new vm.Script(atmosphereSource, { filename: 'harlyao-night-march-atmosphere.js' });
 
-assert.match(ghostifySource, /pixels\.data\[i \+ 3\]/, 'Ghostify preserves source alpha while replacing visible RGB');
+assert.match(ghostifySource, /pixels\.data\[i \+ 3\]/, 'Ghostify preserves source alpha while tinting visible RGB');
 assert.match(ghostifySource, /new THREE\.CanvasTexture\(canvas\)/, 'Ghostify builds an alpha-preserving recolored texture');
 assert.match(ghostifySource, /material\.transparent = true/, 'Ghostify materials are explicitly transparent');
-assert.match(ghostifySource, /material\.emissive\.copy\(color\)/, 'lit materials receive the spectral emissive color');
+assert.match(ghostifySource, /material\.emissiveMap = ghostTexture/, 'lit materials retain the spectral map in their emission');
 assert.match(ghostifySource, /registerGlowSource/, 'Ghostify exposes reusable formation/object glow registration');
 assert.match(ghostifySource, /destination-out/, 'spectral glow clears the existing darkness overlay like lanterns do');
 assert.doesNotMatch(ghostifySource, /new THREE\.PointLight/, 'twenty ghosts must not become twenty real Three.js lights');

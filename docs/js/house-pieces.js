@@ -37,25 +37,25 @@
     // Whole-NPC camera broad-phase: temporarily hides off-view visual rigs
     // across every color/depth/outline pass without pausing walker simulation.
     ['NpcViewFrustumCull', 'npc-view-frustum-cull.js?v=20261110npcReplayCull2'],
-    ['WildernessSimulationLOD', 'wilderness-simulation-lod.js?v=20261126hee77b56'],
+    ['WildernessSimulationLOD', 'wilderness-simulation-lod.js?v=20261204marchAudit3'],
     // Wildlife's own visibility/render-cost LOD (distance-hidden avatar/shadow/ring HUD), sibling to the bandit-sleep LOD just above.
-    ['WildlifeVisualLod', 'wildlife-visual-lod.js?v=20261118hb4f3905'],
+    ['WildlifeVisualLod', 'wildlife-visual-lod.js?v=20261204marchShelter1'],
     // Adds the Harlyao-zone second darkness pass, then re-clears lantern/furniture-light masks. Terror later supplies the cached stack darkness/radius modifiers read by this adapter.
     ['HarlyaoNightMarchAtmosphere', 'harlyao-night-march-atmosphere.js?v=20261127lightContinuity'],
     // Reusable solid-color translucent/emissive character treatment plus one cheap WeatherFX lantern-style glow provider per formation/object group.
-    ['Ghostify', 'ghostify.js?v=20261203h8f54dd6'],
+    ['Ghostify', 'ghostify.js?v=20261204marchAudit3'],
     // Commander-led Harlyao simulation: persistent offscreen positions, regrouping followers, and individual distance-based promotion to native humanoid travel.
-    ['HarlyaoNightMarch', 'harlyao-night-march-runtime.js?v=20261125enemyClassMerge1'],
+    ['HarlyaoNightMarch', 'harlyao-night-march-runtime.js?v=20261204marchAudit3'],
     // Porakaneki temporary locales can clear ordinary procedural shrub/rock clutter and relax only their own placement margins when dense wilderness would otherwise prevent any camp from existing.
     ['PorakanekiCampPlacementPolicy', 'porakaneki-camp-placement-policy.js?v=20261122boulderFootprints1'],
     // Porakaneki camp network: distance/hysteresis LOD, shared den-to-den hunting parties, planner-owned destinations, shared hostile-loop locomotion/rendering, and seasonal chief migration.
-    ['PorakanekiCamps', 'porakaneki-camps-runtime.js?v=20261203consolidationPlacement2'],
+    ['PorakanekiCamps', 'porakaneki-camps-runtime.js?v=20261204marchShelter1'],
     // Keeps neutral Porakaneki off companion target lists, classifies self-defense vs initiated kills, applies Omgurku rivalry favor, and composes the faction rename into NPC database loads.
     ['PorakanekiFactionRules', 'porakaneki-faction-rules.js?v=20261203startupLifecycle4'],
     // Map-only locale proxies: chief camp is always known; each little camp gets its own independent discovery identity through the existing wilderness-map fog/discovery system.
     ['PorakanekiMapMarkers', 'porakaneki-map-markers.js?v=20261022h909ded2'],
     // A world-space spectral column follows the exact commander's bearing, settling onto the actor as the player approaches.
-    ['HarlyaoNightMarchBeacon', 'harlyao-night-march-beacon.js?v=20261104hcaf06bb'],
+    ['HarlyaoNightMarchBeacon', 'harlyao-night-march-beacon.js?v=20261204marchShelter1'],
     // Makes the Ghoul mine-floor track the Music scheduler's exclusive looping BGM owner; chunk-distance checks are cached/throttled while gain interpolation remains smooth.
     ['HarlyaoNightMarchMusic', 'harlyao-night-march-music.js?v=20261203startupLifecycle3'],
     // Maps the cached music distance stage to Terror stacks, composes movement slowing into on-foot/mounted speed hooks, and exposes darkness/lantern multipliers.

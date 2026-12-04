@@ -778,7 +778,7 @@
 
   function updateRandomEncounters(dt) {
     const zoneId = deps.getCurrentArea();
-    if (!deps.isZoneArea(zoneId)) { _encounterCheckAccum = 0; return; }
+    if (!deps.isZoneArea(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) { _encounterCheckAccum = 0; return; }
 
     if (_activeAmbush) {
       let anyAlive = false;
@@ -799,7 +799,7 @@
       return;
     }
 
-    if (window.TothalBlizzard?.isShelteringFor?.(zoneId)) {
+    if ((window.TothalBlizzard?.isShelteringFor?.(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId))) {
       _encounterCheckAccum = 0; // Road ambushes must not start while every camp is sheltering; existing active fights still resolve normally.
       return;
     }
@@ -1054,7 +1054,7 @@
   }
 
   async function spawnSimpleHydraBandit(rec, rank, nameOverride, exterior = false, escape = null) {
-    if (rec.zoneId !== deps.getCurrentArea() || window.TothalBlizzard?.isShelteringFor?.(rec.zoneId)) return null; // Keep unspawned ranks inside intact tents during the shift storm.
+    if (rec.zoneId !== deps.getCurrentArea() || (window.TothalBlizzard?.isShelteringFor?.(rec.zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(rec.zoneId))) return null; // Keep unspawned ranks inside intact tents during the shift storm.
     if ((rec.reserveByRank[rank] || 0) <= 0) return null;
     if (escape && !escape.points.length) escape.points = tentEscapePoint(rec, escape.tent);
     if (escape && !escape.points.length) return null; // Retry after the tent footprint opens rather than claiming an impossible position.
@@ -1111,7 +1111,7 @@
 
   async function drainTentEscapes(rec) {
     if (rec.fireEscapeInFlight || rec.initialGuardSpawnInFlight || rec.reinforcementSpawnInFlight || rec.captainSpawnInFlight || !rec.fireEscapeQueue?.length || rec.zoneId !== deps.getCurrentArea() ||
-        window.TothalBlizzard?.isShelteringFor?.(rec.zoneId)) return;
+        (window.TothalBlizzard?.isShelteringFor?.(rec.zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(rec.zoneId))) return;
     const now = window.performance?.now?.() ?? Date.now();
     if (now < (rec.fireEscapeRetryAt || 0)) return; // Throttle a failed avatar build, without losing its quota.
     rec.fireEscapeInFlight = true;
@@ -1169,7 +1169,7 @@
   }
 
   function syncTothalBanditTentShelter(zoneId) {
-    const storm = !!window.TothalBlizzard?.isShelteringFor?.(zoneId);
+    const storm = !!(window.TothalBlizzard?.isShelteringFor?.(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId));
     const protectedZone = tothalShelteredCampZones.has(zoneId);
     if (!storm && !protectedZone) return false; // Ordinary weather adds no hostile scan, timer or map allocation.
     const camps = _banditCampInstances.get(zoneId) || null;
@@ -1218,7 +1218,7 @@
   function restoreTothalBanditZonesAfterTravel() {
     if (!tothalShelteredCampZones.size) return; // Ordinary weather has no per-frame roster scan or allocation.
     for (const shelteredZone of tothalShelteredCampZones) { // Clear distant tent assignments after the storm, even when the player is indoors or in another map.
-      if (!window.TothalBlizzard?.isShelteringFor?.(shelteredZone)) syncTothalBanditTentShelter(shelteredZone);
+      if (!(window.TothalBlizzard?.isShelteringFor?.(shelteredZone) || window.HarlyaoNightMarch?.suppressesExterior?.(shelteredZone))) syncTothalBanditTentShelter(shelteredZone);
     }
   }
 
@@ -1493,7 +1493,7 @@
     if (saved && !initialGuardCount && simpleHydraRank(rec)) rec.reinforcementPending = true; // Restage a surviving specialist even when all grunts were killed.
     let initialGuards = 0;
     for (let i = 0; i < initialGuardCount; i++) {
-      if (window.TothalBlizzard?.isShelteringFor?.(zoneId)) {
+      if ((window.TothalBlizzard?.isShelteringFor?.(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId))) {
         rec.initialGuardsPending = initialGuardCount - i; // Late-generated camps wait for clear weather, then release the usual exterior guard quota.
         break;
       }
@@ -1508,7 +1508,7 @@
         break;
       }
     }
-    if (!initialGuards && !window.TothalBlizzard?.isShelteringFor?.(zoneId)) {
+    if (!initialGuards && !(window.TothalBlizzard?.isShelteringFor?.(zoneId) || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId))) {
       window.__farmLog?.('[bandits] simple hydra: initial guards could not spawn.', 'warn');
     }
     if (saved && !initialGuards && !rec.initialGuardsPending && simpleHydraRank(rec)) rec.reinforcementPending = true;
