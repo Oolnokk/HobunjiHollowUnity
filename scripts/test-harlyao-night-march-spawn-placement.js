@@ -210,5 +210,33 @@ async function host(options = {}) {
   frozen.window.DevTestingSwitchbox = { flags: { noNpcBehavior: true } };
   for (let i = 0; i < 20; i++) frozen.tick();
   assert.equal(frozen.api.commanderTarget().x, frozenX);
-  console.log('Commander simulation, native travel, regrouping, LOD, retirement, succession and dawn races passed.');
+  const shelter = await host({memberCount: 1});
+  const zone = 'map_northern_cliffs', den = zone + ':a', cave = 'map_i_den_test'; // Separate native exterior and loaded interior.
+  shelter.deps.zoneLayouts.get(zone).dens = [{id:'a',x:5,y:5,w:2,h:2}];
+  const outside = { id:'wolf', areaId:zone, denKey:den, streamVisuals:true, health:31, def:{}, x:384,y:384, homeX:384,homeY:384, scene:shelter.world, areaGrid:shelter.deps.getActiveGrid(), avatarRef:{group:{visible:true}} };
+  const roamer = {...outside,id:'roamer',denKey:null,genotype:{color:'brown'},avatarRef:{group:{visible:true}}};
+  const bandit = {...outside,id:'bandit',isBandit:true,avatarRef:{group:{visible:true}}};
+  const pet = {...outside,id:'pet',isCompanion:true,avatarRef:{group:{visible:true}}};
+  const elsewhere = {...outside,id:'elsewhere',areaId:'map_eastern_mire',avatarRef:{group:{visible:true}}};
+  for (const actor of [outside,roamer,bandit,pet,elsewhere]) shelter.deps.hostileObjects.add(actor);
+  shelter.setHour(23.99); shelter.api.syncExteriorPopulation(); assert.equal(outside.areaId,zone);
+  shelter.setHour(0); assert(shelter.api.suppressesExterior(zone)); assert(!shelter.api.suppressesExterior(elsewhere.areaId));
+  shelter.api.syncExteriorPopulation();
+  for (const actor of [outside,roamer,bandit]) {assert.notEqual(actor.areaId,zone);assert.equal(actor.avatarRef.group.visible,false);}
+  assert.equal(pet.areaId,zone); assert.equal(elsewhere.areaId,'map_eastern_mire');
+  const caveScene=scene(), caveGrid=Array.from({length:9},()=>Array.from({length:9},()=>({surfaceY:0})));
+  shelter.window.WildlifeSpawn={denKeyForCavern:a=>a===cave?den:null,marchShelterScene:a=>a===cave?{scene:caveScene,grid:caveGrid}:null};
+  shelter.window.WildlifeVisualLod={releaseForAreaTransfer:c=>{c.avatarRef={group:{visible:false}};c._wildlifeVisualsReleased=true;return true;}};
+  shelter.deps.getActiveScene=()=>caveScene; shelter.deps.getActiveGrid=()=>caveGrid; shelter.deps.getActiveCols=()=>9;
+  shelter.deps.creatureCanEnterTile=(_def,x,y,_fx,_fy,c)=>c.areaGrid===caveGrid&&x<448&&y<448;
+  shelter.setArea(cave); shelter.movePlayer(1,1); shelter.api.syncExteriorPopulation();
+  assert.equal(outside.areaId,cave); assert.equal(roamer.areaId,cave); assert.equal(outside.scene,caveScene);
+  assert.equal(outside.health,31); assert.equal(roamer.genotype.color,'brown'); assert(shelter.api.hasShelteredNativePack(den));
+  assert.notEqual(outside.x+','+outside.y,roamer.x+','+roamer.y,'distinct safe den positions');
+  assert.notEqual(bandit.areaId,cave,'bandits cannot enter wildlife shelters');
+  shelter.setHour(6); shelter.api.syncExteriorPopulation();
+  assert.equal(outside.areaId,zone); assert.equal(outside.denKey,den); assert.equal(outside.scene,shelter.world); assert.equal(outside.x,384);
+  assert.equal(roamer.denKey,null); assert.equal(roamer.areaId,zone); assert.equal(bandit.areaId,zone); assert.equal(bandit.avatarRef.group.visible,true);
+  assert(!shelter.api.suppressesExterior(zone)); assert(!shelter.api.hasShelteredNativePack(den));
+  console.log('Commander simulation, native travel, regrouping, LOD, retirement, succession, regional shelter, den transfers and dawn races passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
