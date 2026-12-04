@@ -75,6 +75,7 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   vm.runInNewContext(read('docs/js/status-vfx.js'),{window:live,document:{baseURI:'https://example.invalid/'},Date:{now:()=>time}});
   const V=live.StatusVfx,advance=async(ms=125)=>{time+=ms;tick({deltaMs:ms});for(let i=0;i<6;i++)await Promise.resolve();};
   const totals=V.derive(player.afflictions);assert.equal(totals.sharp,21);assert.equal(totals.blunt,50);assert.equal(totals.enhancedTothal,40);assert.equal(totals.ohthic,14);
+  assert.equal(V.derive({poisonedHealth:12,infectedStamina:8}).sharp,20,'sharp mastery poison and infection share the cut pool');
   const low=V.surfaceRules(V.derive({bleedingHealth:7}),17)[0],high=V.surfaceRules(V.derive({bleedingHealth:21}),17)[0];
   assert.equal(low.strips.length,1);assert.equal(high.strips.length,3);assert.deepEqual(low.strips[0],high.strips[0]);assert.ok(high.strips[0].angle!==high.strips[1].angle);
   const planar=V.surfaceRules(V.derive({burningHealth:10,frostbittenStamina:70,soulweightedHealth:40,pactHealth:50,veilmarkedHealth:14}),17);
@@ -87,7 +88,7 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   V.initialize(player);assert.ok(enabled);await advance();await advance();
   assert.equal(plays,1,'one Tothal enhanced channel, no per-condition persistent emitters');assert.equal(applies,1);
   assert.ok(root.userData.hobunjiSpine.hunch>.25&&root.userData.hobunjiSpine.kyphosis>.4);assert.ok(poseWrites>0);
-  assert.equal(lastOptions.statusIntensity(),.4);assert.equal(lastOptions.statusKind,'enhancedTothal');
+  assert.equal(typeof lastOptions.getCamera,'function');assert.equal(lastOptions.statusIntensity(),.4);assert.equal(lastOptions.statusKind,'enhancedTothal');
   player.afflictions.currentStamina=20;V.changed(player,'currentStamina',20);await advance();
   assert.equal(plays,1,'multiple enhanced resources reuse the same live emitter');assert.equal(lastOptions.statusIntensity(),.6);
   V.trigger(player,'infectedStamina');assert.equal(lastOptions,'status-infectedStamina-burst');

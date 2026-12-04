@@ -4,7 +4,7 @@
 'use strict';
 const ID='status-vfx',actors=new Map(),cooldowns=new WeakMap(); // Only actors with a supported nonzero visual channel have a persistent owner.
 const GROUPS=Object.freeze({
- sharp:['bleedingHealth','woundedStamina','woundedHealth','infectedStamina','rentHealth'],
+ sharp:['bleedingHealth','woundedStamina','woundedHealth','infectedStamina','rentHealth','poisonedHealth'],
  blunt:['bruisedHealth','windedStamina','congealedHealth','shatteredStamina'],
  tothal:['frostbittenStamina','windblownStamina'],
  hronal:['burningHealth','kindlingHealth','leadboundStamina'],
@@ -24,7 +24,7 @@ const clamp=(n)=>Math.min(1,Math.max(0,Number(n)||0));
 const intensity=n=>clamp(n/100);
 const step=n=>n>0?Math.min(10,Math.ceil(n/10)):0; // At most ten texture revisions for one full buildup/recovery.
 const ghost=()=>global.Ghostify?.constants?.DEFAULT_COLOR||'#4fd9c6';
-let probeRegistered=false,registered=false,enabled=false,elapsed=0,lastError='',fireTemplate=null,firePending=null;
+let probeRegistered=false,registered=false,enabled=false,elapsed=0,lastError='',fireTemplate=null,firePending=null,fireRetryAt=0; // Retry a failed campfire load at most once every five seconds.
 function derive(amounts){const totals={};for(const [channel,ids] of Object.entries(GROUPS))totals[channel]=ids.reduce((n,id)=>n+Math.max(0,Number(amounts?.[id])||0),0);return totals;}
 function seedFor(entity){let h=2166136261;for(const c of String(entity.id||entity.name||entity.creatureKey||'player'))h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;}
 function cuts(points,seed){let x=seed>>>0;const rnd=()=>{x=(Math.imul(x,1664525)+1013904223)>>>0;return x/4294967296;};return Array.from({length:Math.min(16,Math.ceil(points/7))},()=>({x:.12+rnd()*.76,y:.18+rnd()*.70,length:.10+rnd()*.25,width:.009+rnd()*.012,angle:rnd()*360-180}));}
@@ -71,14 +71,14 @@ function anatomyFor(entity,root){const ref=entity.avatarRef;return global.Partic
 function rootFor(entity){if(entity===global.Combat?.deps?.player)return global.PlayerBodyTransformComposer?.getPlayerMesh?.()||global.Combat?.deps?.getPlayerMesh?.()||global.Combat?.deps?.playerMesh;return entity.avatarRef?.group||entity.root||entity.mesh||null;}
 function inScene(root,scene){for(let p=root;p;p=p.parent)if(p===scene)return true;return false;}
 function trigger(entity,id){
- if(!entity||!INSTANT.has(id))return;
+ if(!entity||!INSTANT.has(id)||global.Combat?.shouldPresentCombatVfx?.(entity)===false)return;
  try{const scene=global.WorldRenderPipeline?.getActiveScene?.(),root=rootFor(entity);if(!scene||!root?.getWorldPosition||!inScene(root,scene))return;
  const state=actors.get(entity),now=global.performance?.now?.()||Date.now();let clocks=cooldowns.get(entity);if(!clocks){clocks=new Map();cooldowns.set(entity,clocks);}
  if(now-(clocks.get(id)??-Infinity)<100)return;clocks.set(id,now);
  global.ParticleCompositor.playAtAnchor('status-'+id+'-burst',root,{scene,anatomy:state?.root===root?state.anatomy:anatomyFor(entity,root)});
  }catch(e){lastError=String(e.message||e);}
 }
-function requestFire(){if(fireTemplate||firePending||!global.AuthoredFurniture?.load)return;firePending=Promise.resolve(global.AuthoredFurniture.load('campfire')).then(data=>{fireTemplate=data?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;}).catch(e=>{lastError=String(e.message||e);}).finally(()=>{firePending=null;});}
+function requestFire(){if(fireTemplate||firePending||Date.now()<fireRetryAt||!global.AuthoredFurniture?.load)return;fireRetryAt=Date.now()+5000;firePending=Promise.resolve(global.AuthoredFurniture.load('campfire')).then(data=>{fireTemplate=data?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;}).catch(e=>{lastError=String(e.message||e);}).finally(()=>{firePending=null;});}
 function enhancedRecipe(channel,seed){
  const layer={name:channel,type:'magic',enabled:true,anchors:EXTREMITIES,anchor:'leftHand',start:0,duration:20,burst:0,rate:4,life:.8,lifeRandom:0,size:.10,sizeRandom:.2,space:'released',distribution:'point',radius:0,speed:.4,spread:.6,gravity:0,spin:0,outline2D:false,occludesActor:false,orientation:'velocity',colorA:'#ffffff',colorB:'#ffffff',opacity:.95,glow:0,blend:'additive',opacityCurve:[.3,1,.8,.4,0],sizeCurve:[.7,1,1,.75,.2]};
  if(channel==='enhancedHronal')Object.assign(layer,{type:'fire',size:.18,burst:7,rate:0,life:.6,space:'attached',colorA:fireTemplate?.colorA||'#ffd45a',colorB:fireTemplate?.colorB||'#ff3d12'});
@@ -95,7 +95,7 @@ function syncEnhanced(state,scene,budget){
   if(channel==='enhancedHronal'&&!fireTemplate){requestFire();continue;}
   const defs=state.enhancedDefs||(state.enhancedDefs=new Map());let def=defs.get(channel);if(!def){def=enhancedRecipe(channel,state.seed);defs.set(channel,def);}const demand=global.ParticleCompositor.capacityFor(def);
   if(budget.particles+demand.particles>MAX_PARTICLES||budget.sprites+demand.sprites>MAX_SPRITES)continue;
-  const fx=global.ParticleCompositor.play(def,{scene,anatomy:state.anatomy,sceneManaged:true,loop:true,requireComplete:true,budget:demand.particles,spriteBudget:demand.sprites,fireTemplate,statusKind:channel,statusIntensity:()=>intensity(state.totals[channel])});
+  const fx=global.ParticleCompositor.play(def,{scene,anatomy:state.anatomy,sceneManaged:true,getCamera:()=>global.WorldRenderPipeline?.camera||global.Combat?.deps?.getActiveCamera?.(),loop:true,requireComplete:true,budget:demand.particles,spriteBudget:demand.sprites,fireTemplate,statusKind:channel,statusIntensity:()=>intensity(state.totals[channel])});
   if(fx){state.loops.set(channel,fx);budget.particles+=fx.capacity||0;budget.sprites+=fx.spriteCapacity||0;}
  }
 }
