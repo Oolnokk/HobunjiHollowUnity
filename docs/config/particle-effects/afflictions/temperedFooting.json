@@ -5,48 +5,48 @@
   "seed": 2394122371,
   "layers": [
     {
-      "name": "Heat-forged amber fragments around knees",
+      "name": "Rare warm forge sparks at planted feet",
       "type": "magic",
-      "magicId": "stone-spray",
-      "anchor": "leftKnee",
+      "magicId": "ember-fall",
+      "anchor": "leftFoot",
       "anchors": [
-        "leftKnee",
-        "rightKnee"
+        "leftFoot",
+        "rightFoot"
       ],
-      "distribution": "sphere",
-      "radius": 0.065,
+      "distribution": "point",
+      "radius": 0,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 4,
-      "rate": 5,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.14,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": 0.35,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#e7b575",
-      "colorB": "#e7b575",
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 1,
+      "life": 0.4,
+      "lifeRandom": 0.1,
+      "size": 0.06,
+      "sizeRandom": 0.15,
+      "speed": 0.2,
+      "spread": 0.35,
+      "gravity": -0.22,
+      "drag": 0.6,
+      "spin": 0,
+      "colorA": "#ecae6c",
+      "colorB": "#f6d29d",
       "blend": "normal",
       "glow": 0,
       "opacity": 0.78,
       "opacityCurve": [
-        0,
+        0.2,
         1,
         0.85,
-        0.5,
+        0.55,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.6,
         1,
         1,
         0.75,
-        0
+        0.3
       ],
       "glowCurve": [
         0.25,
@@ -55,13 +55,50 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Tempered amber sheen on striking extremities",
+      "mode": "reveal",
+      "shape": "patches",
+      "regions": [
+        "leftHand",
+        "rightHand",
+        "leftFoot",
+        "rightFoot"
+      ],
+      "outline": 0,
+      "color": "#dba25c",
+      "opacity": 0.32,
+      "patches": [
+        {
+          "x": 0.5,
+          "y": 0.5,
+          "rx": 0.7,
+          "ry": 0.7
+        }
       ]
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
