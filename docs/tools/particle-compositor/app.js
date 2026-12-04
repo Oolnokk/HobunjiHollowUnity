@@ -212,8 +212,12 @@
       const check=(label,value,fn)=>{const row=el('label',undefined,'check wide'),i=el('input');i.type='checkbox';i.checked=value;i.onchange=()=>fn(i.checked);row.append(i,document.createTextNode(label));section.append(row);};
       f('Name','name','text',{wide:true});f('Treatment','mode','select',{options:['reveal','frost','burn']});check('Enabled',r.enabled,v=>set('enabled',v));
       for(const region of S.REGIONS)check(region,r.regions.includes(region),v=>{const regions=new Set(r.regions);v?regions.add(region):regions.delete(region);set('regions',[...regions]);});
-      f('Generated fallback','shape','select',{options:['strips','blotches']});f('Seed','seed','number',{min:0,max:4294967295});
+      f('Generated fallback','shape','select',{options:['strips','blotches','patches']});f('Seed','seed','number',{min:0,max:4294967295});
       if(r.shape==='blotches')f('Coverage','coverage','number',{min:0,max:1,step:.05});
+      if(r.shape==='patches'){
+        section.append(button('+ Place soft patch',()=>set('patches',[...r.patches,{x:.5,y:.6,rx:.12,ry:.12}].slice(0,12))));
+        r.patches.forEach((patch,i)=>{const g=makeSection(section,'Patch '+(i+1),false);for(const key of ['x','y','rx','ry'])field(g,key,'number',patch[key],{min:key.startsWith('r')?.01:0,max:1,step:.01},v=>change(d=>{d.surfaces[index].patches[i][key]=v;}));g.append(button('Remove patch',()=>set('patches',r.patches.filter((_,j)=>j!==i))));});
+      }
       if(r.shape==='strips'){
         section.append(button('+ Place custom strip',()=>set('strips',[...r.strips,{x:.5,y:.5,length:.24,width:.012,angle:-35}].slice(0,16))));
         r.strips.forEach((strip,i)=>{const g=makeSection(section,'Strip '+(i+1),false);for(const [key,min,max,step] of [['x',0,1,.01],['y',0,1,.01],['length',.02,1,.01],['width',.002,.15,.002],['angle',-180,180,1]])field(g,key,'number',strip[key],{min,max,step},v=>change(d=>{d.surfaces[index].strips[i][key]=v;}));g.append(button('Remove strip',()=>set('strips',r.strips.filter((_,j)=>j!==i))));});
