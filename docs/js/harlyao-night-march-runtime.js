@@ -284,7 +284,7 @@
     for (const [actor, saved] of pending) {
       const collisionActor = { areaGrid: grid, visualModelWidth: actor.visualModelWidth }; // The real actor still owns its exterior grid until placement succeeds.
       const index = tiles.findIndex(p => deps.creatureCanEnterTile?.(actor.def, p.x, p.y, NaN, NaN, collisionActor) &&
-        !occupied.some(other => Math.hypot(other.x - p.x, other.y - p.y) < deps.TILE * .85));
+        !occupied.some(other => Math.hypot(other.x - p.x, other.y - p.y) < deps.TILE * Math.max(.85, ((actor.visualModelWidth || .5) + (other.visualModelWidth || .5)) * .5)));
       if (index < 0) continue; // No collision-free room: retain that animal in abstract shelter.
       if (!window.WildlifeVisualLod?.releaseForAreaTransfer?.(actor)) continue;
       saved.roots.length = 0; // Old rig was disposed; LOD owns visibility for the replacement.
@@ -299,12 +299,12 @@
   const parkedExterior = new Map(); // Living actors retain their identity, resources and original visibility until dawn.
   function syncExteriorPopulation() {
     if (!deps?.hostileObjects || !cfg) return;
-    const route = routeForDay(civilDay()); // Only the marching wilderness zone is affected.
-    const zone = route?.zoneId;
-    const active = suppressesExterior(zone);
+    const scheduled = routeState(); // Resolve the calendar once per planner tick.
+    const zone = scheduled.zoneId, active = scheduled.active;
     for (const [actor, saved] of parkedExterior) {
       if (!deps.hostileObjects.has(actor) || actor.health <= 0) { parkedExterior.delete(actor); continue; }
       if (saved.denTransfer && (!active || saved.zone !== zone || actor.areaId !== deps.getCurrentArea?.())) returnFromDen(actor, saved);
+      if (actor._wildlifeVisualsReleased) saved.roots.length = 0; // Do not retain released rig graphs through the shelter map.
       if (active && saved.zone === zone) continue;
       if (actor.areaId === saved.parkedArea) {
         actor.areaId = saved.zone;
