@@ -5,7 +5,7 @@
     "js/mount-system.js?v=20261204walkableFootsteps3",
     "js/mounted-camera-follow.js?v=20261202forwardCamera2",
     "js/companion-movement-speed.js?v=20261124companionRebase1",
-    "js/audio-system.js?v=20261204slushGain1",
+    "js/audio-system.js?v=20261204wetFootstepBlend1",
     "js/honeyfuzzle-audio.js?v=20261114queenPerf1",
     "js/scratchbones-emoji-reactions.js?v=20261124iconPools2",
     "js/animal-vocalizations.js?v=20261203startupLifecycle4",
