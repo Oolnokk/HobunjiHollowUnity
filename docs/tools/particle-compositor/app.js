@@ -63,7 +63,7 @@
       if(!scatter)numbers(emission,[['Radius (tiles)','radius',0,5,.05]]);
     }
     const appearance=makeSection(host,'Appearance',true);const occlusion=el('label',undefined,'check wide'),oc=el('input');oc.type='checkbox';oc.checked=l.occludesActor;oc.onchange=()=>change(d=>{d.layers[selected].occludesActor=oc.checked;},false);occlusion.append(oc,document.createTextNode('Occluding particle core (normal blend)'));appearance.append(occlusion);
-    if(['magic','png','ring','trail','beam'].includes(l.type)){const row=el('label',undefined,'check wide'),ink=el('input');ink.type='checkbox';ink.id='particleOutline2D';ink.checked=l.outline2D;ink.onchange=()=>change(d=>{d.layers[selected].outline2D=ink.checked;});row.append(ink,document.createTextNode('2D black outline'));appearance.append(row);if(l.outline2D){numbers(appearance,[['Outline thickness (texture px)','outlineThickness',1,8,1]]);appearance.append(el('small','Black sprite silhouette; the core uses normal blending and glow stays additive.','wide muted'));}}
+    if(['magic','png','ring','trail','beam'].includes(l.type)){numbers(appearance,[['Outline thickness (texture px)','outlineThickness',1,8,1]]);appearance.append(el('small','All 2D particle cores have black ink; glow remains additive.','wide muted'));}
     if(l.type==='geometry')select(appearance,'Geometry','shape',['tetrahedron','box','octahedron']);
     if(l.type==='magic'||l.type==='ring')select(appearance,'Authored magical form','magicId',A.magicPresets().map(p=>({value:p.id,label:p.label})));
     property(appearance,'Start color','colorA','color');property(appearance,'End color','colorB','color');
@@ -192,7 +192,7 @@
       reference.userData.noOutline=true;source.add(reference);notice('Authored weapon reference loaded.');rebuildPreview();
     }catch(e){texture?.dispose();built?.dispose();if(generation===referenceGeneration){referenceLoading=false;error(e);notice('Full reference unavailable; existing particle preview remains usable.');}}
   }
-  let surfaceSignature='',surfaceRoot=null,buildup=99,flowAnimation=false,flowTime=0,surfaceGeneration=0; // Only rebuild when authored data or actor changes.
+  let surfaceSignature='',surfaceRoot=null,buildup=99,surfaceGeneration=0; // Only rebuild when authored data or actor changes.
   function applySurfaces(){
     if(!npcReference)return;const signature=JSON.stringify(def.surfaces||[]);
     if(surfaceSignature===signature&&surfaceRoot===npcReference.root)return;
@@ -203,9 +203,8 @@
   function renderSurfaces(){
     const host=$('surfaces'),S=window.ActorSurfaceEffects;host.replaceChildren();
     field(host,'Effect playback','select',def.effectMode,{options:[{value:'cycle',label:'Cycling / persistent'},{value:'instant',label:'Instantaneous / triggered'}]},v=>{change(d=>{d.effectMode=v;});$('loop').checked=v==='cycle';});
-    const label=el('label','Buildup 1–99'),slider=el('input');slider.id='inkSlider';slider.type='range';slider.min=1;slider.max=99;slider.step=.1;slider.value=buildup;slider.oninput=()=>{flowAnimation=false;setBuildup(Number(slider.value));};
-    const amount=el('span',buildup.toFixed(1));amount.id='inkAmount';label.append(slider,amount);host.append(label,button('Animate ink leak 1 → 99',()=>{flowTime=0;flowAnimation=true;setBuildup(1);$('loop').checked=true;if(!playing)play();}));
-    host.append(el('small','A = initial black pools; B = final black shapes. Transparent pixels are outside the mask. A-only ink migrates to its nearest B pool.'));
+    const label=el('label','Surface preview'),toggle=el('input');toggle.type='checkbox';toggle.checked=buildup>0;toggle.onchange=()=>setBuildup(toggle.checked?99:0);label.append(toggle);host.append(label);
+    host.append(el('small','Static mask: black pixels reveal the treatment, transparent pixels remain unchanged. No animated texture atlas.'));
     host.append(button('+ Add surface mask',()=>{if((def.surfaces||[]).length>=8)return;change(d=>{d.surfaces=[...(d.surfaces||[]),S.normalize({})];});if(!npcReference&&!referenceLoading){$('reference').value='npc';updateReference();}}));
     (def.surfaces||[]).forEach((r,index)=>{
       const section=makeSection(host,r.name||'Surface '+(index+1),true),set=(key,v)=>change(d=>{d.surfaces[index][key]=v;});
@@ -234,7 +233,7 @@
           canvas.onpointerdown=e=>{down=true;last=null;canvas.setPointerCapture(e.pointerId);stroke(e);};canvas.onpointermove=e=>{if(down)stroke(e);};canvas.onpointerup=canvas.onpointercancel=()=>{down=false;last=null;};
         }else if(r[key]){const img=el('img');img.alt=label;img.style.cssText='max-width:100%;max-height:80px;object-fit:contain';img.src=r[key].startsWith('data:')?r[key]:assetBase+r[key];section.append(img);}
       }
-      pngInput('maskA','Mask A · starting pools',true);pngInput('maskB','Mask B · final shapes',true);
+      pngInput('maskB','Static mask',true);
       if(r.mode==='reveal'){pngInput('overlay','Reveal texture PNG',false);section.append(button('Use Kanthic dark oil',()=>set('overlay','assets/textures/dark_oil.png.png')));f('Fallback fill','color','color');f('Outline ink','ink','color');f('Outline width','outline','number',{min:0,max:5,step:1});f('Opacity','opacity','number',{min:0,max:1,step:.05});f('Brightness','brightness','number',{min:0,max:2,step:.05});}
       section.append(button('Remove surface',()=>change(d=>{d.surfaces.splice(index,1);})));
     });
@@ -270,7 +269,7 @@
   function tick(now){
     raf=0;if(!playing||!visible)return;
     if(!preview){playing=false;syncTransport();return;}
-    const delta=lastFrame?Math.min(.1,(now-lastFrame)/1000):STEP;lastFrame=now;if(flowAnimation){flowTime=Math.min(3,flowTime+delta);setBuildup(1+98*flowTime/3,false);if(flowTime>=3)flowAnimation=false;}accumulator+=delta*Number($('speed').value);
+    const delta=lastFrame?Math.min(.1,(now-lastFrame)/1000):STEP;lastFrame=now;accumulator+=delta*Number($('speed').value);
     while(accumulator>=STEP&&!preview.done){advance(STEP);accumulator-=STEP;}
     render();updateReadout();
     if(preview.done){if($('loop').checked){rebuildPreview();}else{playing=false;syncTransport();updateReadout(true);}}
