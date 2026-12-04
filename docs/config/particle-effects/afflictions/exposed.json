@@ -19,7 +19,7 @@
       "rate": 0,
       "life": 0.62,
       "lifeRandom": 0,
-      "size": 0.168,
+      "size": 0.19,
       "sizeRandom": 0,
       "speed": 0,
       "spread": 0.35,
@@ -30,7 +30,7 @@
       "colorB": "#eea184",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.6,
+      "opacity": 0.74,
       "opacityCurve": [
         0,
         1,
@@ -70,7 +70,7 @@
       "stretch": 1,
       "outline2D": false,
       "outlineThickness": 6,
-      "occludesActor": false
+      "occludesActor": true
     }
   ],
   "effectMode": "cycle"

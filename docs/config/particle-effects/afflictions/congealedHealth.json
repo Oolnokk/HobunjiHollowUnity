@@ -68,7 +68,7 @@
       ],
       "orientationOffset": 0,
       "stretch": 1,
-      "outline2D": true,
+      "outline2D": false,
       "outlineThickness": 6,
       "occludesActor": true,
       "enabled": false
@@ -83,7 +83,7 @@
         "portrait"
       ],
       "color": "#501a28",
-      "opacity": 0.76,
+      "opacity": 0.82,
       "outline": 0,
       "coverage": 0.16,
       "seed": 619

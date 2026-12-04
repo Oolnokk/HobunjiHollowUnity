@@ -22,22 +22,25 @@ assert.equal(vomit.layers[0].life,1);
 assert.equal(vomit.layers[0].gravity,4);
 assert.equal(vomit.layers[0].spin,0);
 assert.equal(vomit.layers[0].outline2D,false);
+assert.equal(vomit.layers[0].opacity,.75);
+assert.equal(vomit.layers[0].burst,7);
+assert.equal(vomit.layers[0].size,.14);
 // Black Stamina's sweat must reach all three sockets under the 12-particle status budget.
 const sweat=JSON.parse(read(base+'afflictions/blackStamina.json')).layers[0];
 assert.deepEqual(sweat.anchors,['head','leftShoulder','rightShoulder']);
+assert.equal(sweat.rate,4);assert.equal(sweat.opacity,.92);assert.equal(sweat.size,.085);
 assert.equal(sweat.orientation,'velocity');assert.equal(sweat.spin,0);
 assert.equal(sweat.inheritRotation,false);assert.equal(sweat.speed,0);
 assert.ok(sweat.gravity>0&&sweat.glow===0&&sweat.rate>0&&sweat.burst===0);
 assert.ok(sweat.anchors.length*(sweat.burst+Math.ceil(sweat.rate*sweat.life*(1+sweat.lifeRandom))+2)<=12);
 vm.runInNewContext(read('docs/js/actor-surface-effects.js'),{window});
 vm.runInNewContext(read('docs/js/particle-compositor.js'),{window});
-// Planar/enhanced visuals may be vivid; ordinary physical symptoms retain the quiet presentation.
-const vividMagic=new Set(["furiousStamina","unshackledStamina","weightlessStamina","moralizedStamina","resoluteFooting","resoluteHealth","mirroredHealth","currentStamina","temperedFooting","pactHealth","guardianHealth","hypedStamina","rentHealth","entrancedHealth","windblownStamina","leadboundStamina","soulweightedHealth","veilmarkedHealth","dementedStamina","frostbittenStamina","burningHealth","kindlingHealth"]);
-const darkMagic=new Set(["leadboundStamina","soulweightedHealth","rentHealth"]);
+// Authored pre-softening visual tuning is retained; only the outlines are disabled.
 for(const entry of manifest.entries){
   const recipe=window.ParticleCompositor.normalize(JSON.parse(read(base+entry.path)));
   const {particles,sprites}=window.ParticleCompositor.capacityFor(recipe);
-  for(const l of recipe.layers.filter(l=>l.enabled)){assert.equal(l.outline2D,false);assert.equal(l.glow,0);if(vividMagic.has(entry.id)){assert.ok(l.opacity>=.85);assert.equal(l.blend,darkMagic.has(entry.id)?'normal':'additive');}else assert.ok(l.opacity>=.38&&l.opacity<=.68);}
+  for(const l of recipe.layers.filter(l=>l.enabled))assert.equal(l.outline2D,false);
+  for(const surface of recipe.surfaces||[])assert.equal(surface.outline,0);
   assert.ok(particles<=12&&sprites<=20,entry.id+' cannot fit all its anchors/layers into the live status budget');
   if(entry.instantPath)assert.equal(JSON.parse(read(base+entry.instantPath)).effectMode,'instant');
 }
@@ -49,6 +52,8 @@ for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','knockdown'
   const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
   assert.ok(!recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must have neither particles nor paint');
 }
+const blood=JSON.parse(read(base+'afflictions/bleedingHealth.json'));
+assert.equal(blood.layers[0].opacity,.8);assert.equal(blood.layers[0].rate,5);assert.equal(blood.surfaces[0].opacity,.78);
 console.log(expected.length+' authored status recipes cover all core and extension resource definitions');
 
 

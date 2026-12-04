@@ -13,7 +13,7 @@
   const SOURCE_SAT_TOL = 0.22; // Verdigris-compatible saturation tolerance used by buildMetalMask().
   const SOURCE_ALPHA_MIN = 4; // Verdigris-compatible alpha floor used by buildMetalMask().
   const SCAN_INTERVAL_MS = 180; // Used by update() to avoid traversing held-weapon state every render frame.
-  const MAX_PARTICLES_PER_PLANE = 12; // Used by spawnParticle() to cap draw-call growth, including dual-wield copies.
+  const MAX_PARTICLES_PER_PLANE = 24; // Used by spawnParticle() to cap draw-call growth, including dual-wield copies.
   const FREE_DRIFT_FACTOR = 3.5; // Used by spawnParticle() to let emitted effects travel noticeably beyond the originating metal silhouette.
   const BILLBOARD_RADIUS_FACTOR = 0.75; // Used by updateEmitters() to conservatively include any rotated sprite corners in held-overlay scissoring.
   const LICH_VARIANTS = Object.freeze(['pure', 'muted', 'dusty', 'dark_muted']); // Used by lichDyeIds() to mirror combat-lich.js wardrobe possibilities.
@@ -667,7 +667,7 @@
       baseSize: particleSize,
       effectId: effect.id,
       motion: effect.motion,
-      maxOpacity: effectOpacity * (effect.opacity === 1 ? 1 : (0.85 + random() * 0.15)), // Respect the authored translucency and lifetime fade.
+      maxOpacity: Math.max(0.6, effectOpacity * (effect.opacity === 1 ? 1 : (0.85 + random() * 0.15))), // Keep the original magical intensity.
     };
     if (particle.motion === 'crosswind') {
       sprite.material.rotation = (particle.vx < 0 ? Math.PI : 0) + Math.sin(particle.phase) * 0.28;
@@ -746,7 +746,7 @@
     const lifePulse = firefly ? 0 : Math.sin(Math.PI * t); // Shared lifetime envelope for non-firefly opacity and scale.
     sprite.material.opacity = firefly
       ? particle.maxOpacity * (0.83 + 0.17 * Math.sin(particle.phase + particle.age * 22)) * Math.min(1, t * 16, (1 - t) * 16) // Luminous, gently blinking, with short birth/death fades.
-      : particle.maxOpacity * lifePulse; // Fade all motes naturally; no opaque floor.
+      : crosswind ? particle.maxOpacity * lifePulse : Math.max(0.6, particle.maxOpacity * lifePulse); // Preserve the original magic visibility; wind curls retain their fade.
     const scalePulse = firefly ? (0.90 + 0.10 * Math.sin(particle.phase + particle.age * 18)) : 0.65 + 1.65 * lifePulse; // Used to bloom beyond the source pixel.
     const stretchX = crosswind ? 1.15 : (particle.motion === 'thread' || particle.motion === 'wisp' ? 0.66 : 1);
     const stretchY = particle.motion === 'thread' || particle.motion === 'wisp' ? 1.35 + 0.7 * t : 1;
@@ -785,7 +785,7 @@
     const effect = styleFor(snapshot.visual); // Used to ensure a malformed state cannot emit.
     if (!effect) return;
     const totalEnchantments = Object.values(snapshot.counts || {}).reduce((sum, value) => sum + Math.max(0, Number(value) || 0), 0); // Used to make multiply-enchanted weapons a little denser without changing style.
-    const emissionPerSecond = Math.min(9, 3.5 + totalEnchantments * 1.25); // Used as the bounded spawn cadence per visible blade plane.
+    const emissionPerSecond = Math.min(18, 7 + totalEnchantments * 2.5); // Used as the bounded spawn cadence per visible blade plane.
     for (const emitter of emitters) {
       for (let index = emitter.particles.length - 1; index >= 0; index--) {
         const particle = emitter.particles[index]; // Used as the current pooled particle advanced this frame.

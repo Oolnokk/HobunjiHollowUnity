@@ -84,13 +84,13 @@ const visual = api.stateFor('dagger_copper');
 const snapshot = { mask: { indices: [0, 1, 2, 3, 4, 5, 6, 7], width: 4, height: 2 }, visual, counts: { Ohthic: 1 } };
 for (let frame = 0; frame < 600; frame++) {
   updateEmitters(0.05, snapshot, [emitter]);
-  assert(emitter.particles.every(p => p.sprite.material.opacity >= 0 && p.sprite.material.opacity <= 1), 'live particles fade within their authored opacity range throughout their lifetime and reuse');
+  assert(emitter.particles.every(p => p.sprite.material.opacity >= 0.6 && p.sprite.material.opacity <= 1), 'ordinary magical motes retain their authored 60% opacity floor');
 } // 30s of 20fps frames, many particle lifetimes.
 
 const spawned = counts.adds - 1; // First add is the emitter group onto the plane.
 assert.ok(spawned > 40, `emitter kept spawning over 30s of frames (spawned ${spawned})`);
 assert.ok(emitter.particles.some(p => p.maxOpacity > .6), 'magical motes retain their authored intensity, not the symptom opacity cap');
-assert.ok(counts.materials <= 12, `materials are pooled per slot, not per particle (created ${counts.materials} for ${spawned} spawns)`);
+assert.ok(counts.materials <= 24, `materials are pooled per slot, not per particle (created ${counts.materials} for ${spawned} spawns)`);
 assert.ok(counts.materials < spawned / 2, 'most spawns reuse a retired sprite');
 assert.strictEqual(counts.disposed, 0, 'retired particles are parked, not disposed, while the emitter lives');
 
@@ -132,10 +132,10 @@ for (let frame = 0; frame < 120; frame++) {
 assert.equal(curlTextures.size, 4, 'four silhouette textures are cached and reused over multiple lifetimes');
 assert.equal(new Set([...curlTextures].map(texture => JSON.stringify(texture.image.paths))).size, 4, 'all four cached maps have distinct authored curves');
 assert.ok([...curlTextures].every(texture => texture.image.width === 64 && texture.image.height === 64 && texture.image.paths.filter(call => call[0] === 'bezierCurveTo').length >= 3), 'every map is a small multi-curve gust, not a straight streak');
-assert.ok(counts.materials - beforeCurlMaterials <= 12, 'curl variants retain the bounded sprite pool');
+assert.ok(counts.materials - beforeCurlMaterials <= 24, 'curl variants retain the bounded sprite pool');
 const anotherCurlEmitter = makeEmitter(curlPlane); // A separate held/preview emitter must reuse the same global silhouette textures.
 updateEmitters(0.5, curlSnapshot, [anotherCurlEmitter]);
-assert.ok(anotherCurlEmitter.particles.length >= 2);
+assert.ok(anotherCurlEmitter.particles.length >= 4);
 assert.ok(anotherCurlEmitter.particles.every(p => curlTextures.has(p.sprite.material.map)), 'curl textures are shared across emitters');
 disposeEmitter(anotherCurlEmitter);
 clearEmitter(curlEmitter);
@@ -167,7 +167,7 @@ const edgePlane = new THREE.Group(); // Used to test a thin blade that cannot co
 edgePlane.geometry = { parameters: { width: 0.2, height: 0.6 } };
 const edgeEmitter = makeEmitter(edgePlane); // Used to verify free motion and growing replay coverage on the same live sprite.
 const edgeSnapshot = { ...curlSnapshot, mask: { indices: [0], width: 2, height: 2 } }; // Forces the metal origin to the upper-left source pixel.
-updateEmitters(0.25, edgeSnapshot, [edgeEmitter]); // Allow the reduced emission cadence to produce its first mote.
+updateEmitters(0.15, edgeSnapshot, [edgeEmitter]);
 const freeParticle = edgeEmitter.particles[0]; // Used to drive a deterministic crosswind across the blade's left edge.
 assert.ok(freeParticle, 'the metal source pixel still emits a particle');
 assert.strictEqual(freeParticle.baseX, -0.05, 'the particle starts on the selected source-metal pixel');

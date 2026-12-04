@@ -23,7 +23,7 @@
       "colorB": "#9dac51",
       "outline2D": false,
       "outlineThickness": 6,
-      "occludesActor": false,
+      "occludesActor": true,
       "glow": 0,
       "opacity": 0.75,
       "blend": "normal",

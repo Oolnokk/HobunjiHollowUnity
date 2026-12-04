@@ -1,7 +1,7 @@
 // Gameplay condition visuals: mutation-driven active actors, bounded persistent emitters, actual penalty event bursts.
 (function(global){
 'use strict';
-const ID='status-vfx',actors=new Map(),recipes=new Map(),pending=new Set(),MAX_CYCLE_SPRITES=56; // Reserve headroom for immediate combat effects.
+const ID='status-vfx',actors=new Map(),recipes=new Map(),pending=new Set(),MAX_CYCLE_SPRITES=112; // Reserve headroom for immediate combat effects.
 const SILENT_STATUS_IDS=new Set(['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown','exhausted']); // Animation-only states do not create visual owners or load recipes.
 let registered=false,enabled=false,elapsed=0,lastError='';
 function ensure(){

@@ -21,10 +21,10 @@
       "start": 0,
       "duration": 3.4,
       "burst": 0,
-      "rate": 0.44,
+      "rate": 0.8,
       "life": 0.4,
       "lifeRandom": 0.1,
-      "size": 0.05,
+      "size": 0.045,
       "sizeRandom": 0.2,
       "speed": 0,
       "spread": 0.25,
@@ -33,9 +33,9 @@
       "spin": 0,
       "colorA": "#c9eaff",
       "colorB": "#e3f8ff",
-      "blend": "additive",
+      "blend": "normal",
       "glow": 0,
-      "opacity": 0.9,
+      "opacity": 0.75,
       "opacityCurve": [
         0.35,
         1,
@@ -64,7 +64,7 @@
         0,
         0.025
       ],
-      "occludesActor": false,
+      "occludesActor": true,
       "motion": "linear",
       "orientation": "fixed",
       "rotation": [
@@ -89,8 +89,7 @@
         "leftFoot",
         "rightFoot"
       ],
-      "outline": 0,
-      "opacity": 0.68
+      "outline": 0
     }
   ]
 }

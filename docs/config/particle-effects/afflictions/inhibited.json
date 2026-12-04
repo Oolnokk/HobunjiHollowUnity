@@ -68,7 +68,7 @@
       ],
       "orientationOffset": 0,
       "stretch": 1,
-      "outline2D": true,
+      "outline2D": false,
       "outlineThickness": 6,
       "occludesActor": true,
       "enabled": false
@@ -84,7 +84,7 @@
       ],
       "outline": 0,
       "color": "#655265",
-      "opacity": 0.62,
+      "opacity": 0.68,
       "strips": [
         {
           "x": 0.35,
