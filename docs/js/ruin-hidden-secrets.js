@@ -6,6 +6,7 @@
   else root.RuinHiddenSecrets=api;
 })(typeof self!=='undefined'?self:globalThis,function(root){
   'use strict';
+  const placement=typeof module==='object'&&module.exports?require('./ruin-placement-clearance.js'):root.RuinPlacementClearance; // Shared late/early fixture checks.
   const MAP_ID='map_i_dev_random_ruin'; // Same area as the live shaft rooms and their projectile/fire registries.
   const BROOD_BLOCK_SIZE=.82; // Native Find the Blocks cube height/width; the tall stone doubles only its height.
   const SAFE_CHALLENGES=new Set(['pressurePlate','timedMelody','melodyEcho','ceilingRailTargets','dungeonFire','cavePressurePlate']);
@@ -66,8 +67,18 @@
     }
     if(spec.kind&&chosenCorner<0)return null;
     if(chosenCorner>=0)spec.corner=chosenCorner;
-    let broodCorner=-1,broodBlockStart=0; // A brood needs a grounded push lane as well as its shelf.
+    // The full push course, not just its current block positions, must stay free for the lifetime of this room.
+    const broodVolume=(corner,start)=>{
+      const left=(corner&1)===0,top=(corner&2)===0;
+      const x=dx=>left?room.x+dx:room.x+room.w-dx;
+      const z=dz=>top?room.z+dz:room.z+room.d-dz;
+      return {minX:Math.min(x(.43),x(3.07)),maxX:Math.max(x(.43),x(3.07)),
+        minZ:Math.min(z(.675),z(start+1.02)),maxZ:Math.max(z(.675),z(start+1.02)),
+        minY:floor,maxY:floor+2.2};
+    };
+    let broodCorner=-1,broodBlockStart=0,broodReservation=null; // Retained on the scene owner for later fixtures, never a movement collider.
     if(spec.babies>0){
+      let placementClear=null; // Lazily snapshot the story only once, after a supported course is found.
       for(let offset=0;offset<4;offset++){
         const corner=((spec.corner^3)+offset)%4;
         if(spec.kind&&(corner&1)===(spec.corner&1))continue; // Keep the entire block lane away from the cache's side.
@@ -83,13 +94,20 @@
             if(!supportedSite(corner,x,z)||DS?.blockerAt?.(px,pz,{radius:.08,actorHeight:2*BROOD_BLOCK_SIZE,y:floor,worldY:floor+.1})){laneClear=false;break;}
           }
         }
-        if(fits&&laneClear){broodCorner=corner;broodBlockStart=start;break;}
+        if(fits&&laneClear){
+          const volume=broodVolume(corner,start); // Includes the stone homes, swept lane, pusher space and plinth.
+          const placementRoot=options.placementRoot||(parent.parent?.isScene?parent.parent:parent); // Native composer groups are direct scene children; layered wings use their story root.
+          placementClear??=placement?.reservations?.(placementRoot,THREE,[],{bounds:room}); // Include fixtures outside the native composer group.
+          if(placementClear?.box(volume)===false)continue; // Existing furniture must not obstruct the future course, even if it has no movement collider yet.
+          broodCorner=corner;broodBlockStart=start;broodReservation=volume;break;
+        }
       }
       if(broodCorner<0)spec.babies=0;
     }
     if(!spec.kind&&!spec.babies)return null;
     const group=new THREE.Group();
     group.name='ruin-hidden-discoveries-'+room.id;parent.add(group);
+    if(broodReservation)group.userData.ruinPlacementReservations=[broodReservation]; // Geometry-independent reservation also covers empty space needed for pushing.
     const left=(spec.corner&1)===0,top=(spec.corner&2)===0;
     const sx=left?1:-1,sz=top?1:-1;
     const edgeX=left?room.x:room.x+room.w,edgeZ=top?room.z:room.z+room.d;
@@ -501,6 +519,7 @@
       babiesRemaining:rec.nest?.remaining??0,
       nestDiscovered:rec.discovered,nestPosition:rec.nest?{x:rec.nest.x,y:floor+2.2,z:rec.nest.z}:null,
       nestPalette:rec.nest?.palette||null,broodBlock:rec.broodBlock?{x:rec.broodBlock.position.x,y:floor+BROOD_BLOCK_SIZE,z:rec.broodBlock.position.z,registered:rec.broodBlockRegistered}:null,
+       broodReservation:broodReservation?{...broodReservation}:null, // Mobile inspection can compare the reserved course against nearby fixtures.
        broodBlocks:(rec.broodBlocks||[]).map(({block,height,registered,homeX,homeZ})=>({x:block.position.x,y:floor+height,z:block.position.z,height,registered,noClimb:true,homeX,homeZ})),guaranteedBrood:options.forceBrood===true});
     group.userData.ruinSecretSnapshot=rec.snapshot; // Pixel Probe resolves any clicked secret prop back to this room.
     rec.dispose=()=>{
