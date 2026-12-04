@@ -5,47 +5,45 @@
   "seed": 2110752053,
   "layers": [
     {
-      "name": "Crimson droplets draining from the body",
+      "name": "Heavy blood drips from torso",
       "type": "magic",
       "magicId": "fey-false-blood",
-      "anchor": "body",
-      "anchors": [
-        "body"
-      ],
+      "anchor": "abdomen",
+      "anchors": [],
       "distribution": "sphere",
-      "radius": 0.065,
+      "radius": 0.06,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 8,
-      "rate": 10,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.1,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": 1.7,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#9e2636",
-      "colorB": "#9e2636",
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 5,
+      "life": 0.58,
+      "lifeRandom": 0.15,
+      "size": 0.082,
+      "sizeRandom": 0.2,
+      "speed": 0,
+      "spread": 0.25,
+      "gravity": 2.5,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#bc293c",
+      "colorB": "#7d1927",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.78,
+      "opacity": 0.8,
       "opacityCurve": [
-        0,
+        0.4,
         1,
         0.85,
-        0.5,
+        0.6,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.7,
         1,
         1,
-        0.75,
-        0
+        0.8,
+        0.45
       ],
       "glowCurve": [
         0.25,
@@ -54,13 +52,56 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 180,
+      "stretch": 1.2,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Fresh blood runs",
+      "mode": "reveal",
+      "shape": "strips",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 1,
+      "color": "#a52735",
+      "ink": "#340d17",
+      "opacity": 0.78,
+      "strips": [
+        {
+          "x": 0.36,
+          "y": 0.61,
+          "length": 0.29,
+          "width": 0.022,
+          "angle": 83
+        },
+        {
+          "x": 0.64,
+          "y": 0.69,
+          "length": 0.23,
+          "width": 0.018,
+          "angle": 100
+        }
       ]
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
