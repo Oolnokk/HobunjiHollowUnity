@@ -5738,8 +5738,9 @@
       // a stale "No object here" result.
       let _lastOfferedCorpseId = null; // Building-interior Loot button stickiness (see computeActionButtonsImpl).
       function getCorpseObjectForAction(action, col, row) {
+        if (action !== 'obj_loot_corpse') return null; // Never let an overlapping corpse steal an unrelated object action.
         const exact = getCorpseObjectAt(col, row);
-        if (exact || action !== 'obj_loot_corpse') return exact;
+        if (exact) return exact;
         let best = null, bestDist = Infinity;
         for (const c of corpseObjects) {
           if (c.state !== 'corpse' || c.areaId !== currentArea || c.corpseLooted || !window.CreatureDeath.canInteractWithLootBag(c)) continue;
@@ -7782,12 +7783,12 @@
           // marker so it never touches the Nestmother's branch-defend flow.
           if (c.onBranch && window.HobunjiCloudForestWildlife?.updateBranchDweller?.(c, entityDt)) continue;
           // Only stranded ground humanoids trigger the bounded recovery search; valid plateau surfaces and scripted climbs are untouched.
-          if (c.isBandit && _isZoneArea(currentArea) && (c.state === 'chase' || c.state === 'searching') &&
+          if (c.isBandit && _isZoneArea(currentArea) && (c.state === 'chase' || c.state === 'searching' || c.state === 'patrol-chase') &&
               !c.onBranch && !c._cliffClimb && !c._cliffRouteTravel && !c._climbLeap && !c._banditLunging &&
-              !c.prone && !c.dodging && !(c.knockbackT > 0) && !c._knockbackLedgeFall && !c._knockbackLedgeAir) {
+              !c._banditAction && !c._rangedAction && !c._enemyDodge && !c.prone && !c.dodging && !(c.knockbackT > 0) && !c._knockbackLedgeFall && !c._knockbackLedgeAir) {
             const ground = c.areaGrid || window.GridTileAccessors.getActiveGrid(); // Use the actor's own terrain rather than the player's current tile.
             const here = ground?.[Math.floor(c.y / TILE)]?.[Math.floor(c.x / TILE)];
-            if (here?.incline || here?.mapBoundary) window.EnemyCollisionReposition.recoverEmbedded(c, TILE, ground);
+            if (here?.incline || here?.mapBoundary) window.EnemyCollisionReposition?.recoverEmbedded?.(c, TILE, ground);
           }
           let dxp = targetPlayer.x - c.x, dyp = targetPlayer.y - c.y; // Refreshed when scent chooses a different player in this same AI tick.
           let distToPlayer = Math.hypot(dxp, dyp);
@@ -28536,6 +28537,11 @@
             ? window.DevRandomRuinInteractions?.getActionButtons?.()
             : null; // Generated test-ruin interactions are ordinary building-interior context actions; when present they replace attacks/items in the same physical arch slots, exactly like NPC/furniture interactions.
           if (devRuinActions?.length) {
+            if (devRuinActions.some(button => button.navigationAction || isAreaNavigationAction(button.action))) {
+              const doorCorpse = getCorpseObjectForAction('obj_loot_corpse', corpseReticle.col, corpseReticle.row); // The same nearby reach rule covers generated interior doors too.
+              const lootButtons = eligibleWorldButtons(doorCorpse?.getButtons(corpseReticle));
+              if (lootButtons.length) { _lastOfferedCorpseId = doorCorpse.id; return lootButtons; }
+            }
             const eligible = eligibleWorldButtons(devRuinActions).filter(button => !button.navigationAction && !isAreaNavigationAction(button.action));
             if (eligible.length) return eligible;
           }
