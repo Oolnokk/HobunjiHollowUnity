@@ -102,13 +102,19 @@ function bakeStatic(source,w,h,raw,maskInput=null,overlay=null){
 }
 const decoded=new Map(),cache=new WeakMap(),bindings=new WeakMap();let baked=0,bakedBytes=0,lastError='',lastGrowth=null;const MAX_BAKED_BYTES=32*1024*1024; // Shared GPU memory ceiling for static authored skins.
 function image(path,base){if(!path)return Promise.resolve(null);const url=path.startsWith('data:')?path:new URL(path,base).href;if(decoded.has(url))return decoded.get(url);const promise=new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>i.width<=2048&&i.height<=2048?resolve(i):reject(Error('PNG exceeds 2048 × 2048'));i.onerror=()=>reject(Error('Unable to load surface PNG'));i.src=url;}).catch(e=>{decoded.delete(url);throw e;});if(decoded.size>=12)decoded.delete(decoded.keys().next().value);decoded.set(url,promise);return promise;}
-async function bake(map,r,base){
+async function bake(map,rules,base){
   const src=map.image,w=src?.naturalWidth||src?.width,h=src?.naturalHeight||src?.height;if(!w||!h||w>2048||h>2048)throw Error('Invalid skin texture');
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(src,0,0,w,h);const original=ctx.getImageData(0,0,w,h).data;
-  const [B,overlay]=await Promise.all([image(r.maskB,base),image(r.overlay,base)]);
+
   function rgba(img){if(!img)return null;ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;ctx.drawImage(img,0,0,w,h);return ctx.getImageData(0,0,w,h).data;}
   function mask(img){const pixels=rgba(img);if(!pixels)return null;const out=new Uint8Array(w*h);for(let p=0;p<out.length;p++){const i=p*4;out[p]=pixels[i+3]>16&&Math.max(pixels[i],pixels[i+1],pixels[i+2])<64?1:0;}return out;}
-  const result=bakeStatic(original,w,h,r,mask(B),rgba(overlay));lastGrowth={frames:1,moving:0};
+  // Compose active conditions into one final texture, never a texture or render pass per condition.
+  let result=original;
+  for(const r of rules){
+    const [B,overlay]=await Promise.all([image(r.maskB,base),image(r.overlay,base)]);
+    result=bakeStatic(result,w,h,r,mask(B),rgba(overlay));
+  }
+  lastGrowth={frames:1,moving:0};
   if(bakedBytes+result.byteLength>MAX_BAKED_BYTES)throw Error('Actor surface texture budget reached');
   const output=document.createElement('canvas');output.width=w;output.height=h;
   const outputCtx=output.getContext('2d'),pixels=outputCtx.createImageData(w,h);pixels.data.set(result);outputCtx.putImageData(pixels,0,0);
@@ -118,17 +124,18 @@ async function bake(map,r,base){
 async function acquire(map,r,base){let entries=cache.get(map);if(!entries){entries=new Map();cache.set(map,entries);}const key=JSON.stringify(r)+'|'+map.version+'|'+base;let e=entries.get(key);if(!e){e={refs:0,promise:bake(map,r,base)};entries.set(key,e);e.promise.then(()=>baked++,()=>{if(entries.get(key)===e)entries.delete(key);});}e.refs++;let texture;try{texture=await e.promise;}catch(err){e.refs--;throw err;}let released=false;return {texture,release(){if(released)return;released=true;if(--e.refs===0){bakedBytes-=texture.image.width*texture.image.height*4;texture.dispose();if(entries.get(key)===e)entries.delete(key);baked--;}}};}
 function progress(amount){return amount>0?1:0;}
 function amountFor(amount,id){return typeof amount==='object'?Number(amount?.[id])||0:amount;}
-function setBuildup(root,amount){const s=bindings.get(root);if(!s)return;s.amount=amount;for(const e of s.meshes.values()){const map=progress(amountFor(amount,e.statusId))?e.handle.texture:e.original.map;if(e.material.map!==map)e.material.map=map;}}
+function setBuildup(root,amount){const s=bindings.get(root);if(!s)return;s.amount=amount;for(const e of s.meshes.values()){const map=e.statusIds.some(id=>progress(amountFor(amount,id)))?e.handle.texture:e.original.map;if(e.material.map!==map)e.material.map=map;}}
 function clear(root){const s=bindings.get(root);if(!s)return;s.cancelled=true;for(const [mesh,e] of s.meshes){if(mesh.material===e.material)mesh.material=e.original;e.material.dispose();e.handle.release();}bindings.delete(root);}
 async function apply(root,anatomy,raw,base,amount=99){
   if(!root||!anatomy)return;clear(root);const s={cancelled:false,amount,meshes:new Map()};bindings.set(root,s);
-  const desired=new Map();for(const r of (raw||[]).map(normalize))if(r.enabled)for(const region of r.regions)anatomy.surfaceNode?.(region)?.traverse?.(mesh=>{if(mesh.isMesh&&!Array.isArray(mesh.material)&&mesh.material?.map?.image)desired.set(mesh,r);});
-  await Promise.all([...desired].map(async ([mesh,r])=>{
-    const original=mesh.material;let handle,material;try{handle=await acquire(original.map,r,base||document.baseURI);if(s.cancelled||mesh.material!==original){handle.release();return;}
+  const desired=new Map();for(const r of (raw||[]).map(normalize))if(r.enabled)for(const region of r.regions)anatomy.surfaceNode?.(region)?.traverse?.(mesh=>{if(mesh.isMesh&&!Array.isArray(mesh.material)&&mesh.material?.map?.image)(desired.get(mesh)||desired.set(mesh,[]).get(mesh)).push(r);});
+  await Promise.all([...desired].map(async ([mesh,rules])=>{
+    const original=mesh.material;let handle,material;try{handle=await acquire(original.map,rules,base||document.baseURI);if(s.cancelled||mesh.material!==original){handle.release();return;}
       material=original.clone();material.onBeforeCompile=original.onBeforeCompile;
       material.customProgramCacheKey=original.customProgramCacheKey;
-      material.map=progress(amountFor(s.amount,r.statusId))?handle.texture:original.map;
-      material.needsUpdate=true;mesh.material=material;s.meshes.set(mesh,{original,material,handle,statusId:r.statusId});
+      const statusIds=rules.map(r=>r.statusId); // All active masks share the same baked texture.
+      material.map=statusIds.some(id=>progress(amountFor(s.amount,id)))?handle.texture:original.map;
+      material.needsUpdate=true;mesh.material=material;s.meshes.set(mesh,{original,material,handle,statusIds});
     }catch(e){material?.dispose();handle?.release();lastError=String(e.message||e);throw e;}
   }));
 }
