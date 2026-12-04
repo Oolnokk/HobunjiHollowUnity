@@ -47,6 +47,7 @@ const win={InputBindings:{
   resolveActionForButton:(dev,code)=>dev==='controller'?(code==='Button0'?'jump':Object.entries(live.controller).find(([,v])=>v===code)?.[0]||null):null,
 },ActionArchSlotColors:{inputColors:{interact:'#aaa',jump:'#bbb',toolSelect:'#ccc',action1:'#ddd'}}}; // Same controller A Jump priority as the game.
 const promptSource=read('docs/js/action-prompt-ui.js'); // Actual binding-label implementation.
+new Function('window',read('docs/js/world-action-input-claims.js'))(win);
 new Function('window','document',promptSource)(win,{getElementById:id=>id==='dialogueChoiceSelectionStyle'?{}:null}); // Ignore unrelated DOM CSS initialization.
 win.ActionPromptUI.init({getLastInputDevice:()=>device,inputBindings:live});
 assert.equal(win.ActionPromptUI.actionPromptGlyph('interact'),'','Jump-owned A is not shown for Interact');

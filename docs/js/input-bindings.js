@@ -251,18 +251,14 @@
 
 
   function dungeonJumpOwnsButton(device, button, heldShift = null) {
-    if (device !== 'controller' || !button || heldShift?.bindings?.[button]) return false;
-    const bindings = getCurrentBindings()?.controller; // Used to reserve the shared controller Interact/Jump button for movement only in ruins.
-    return window.GridTileAccessors?.getCurrentArea?.() === 'map_i_dev_random_ruin'
-      && (bindings?.jump === button || (!bindings?.jump && bindings?.interact === button)); // An imported same-button Jump/Interact mapping still grants Jump priority in ruins.
+    return window.GameplayInputRouter.dungeonJumpOwnsButton(device, button, heldShift,
+      getCurrentBindings()?.controller, window.GridTileAccessors?.getCurrentArea?.());
   }
 
   function resolveActionForButton(device, button, heldShift = null) {
-    if (heldShift?.bindings?.[button]) return heldShift.bindings[button];
-    const bindings = getCurrentBindings()?.[device] || {}; // Uses the live map so game.js never needs to know how contextual controller actions are authored.
-    if (dungeonJumpOwnsButton(device, button, heldShift)) return 'jump'; // Controller A must jump even when a dungeon object advertises an Interact action.
-    if (bindings.toolSelect === button && window.Shattercasks?.toolArchAction?.() === 'pickup') return 'toolSelect'; // Contextual pickup is dispatched by gameplay; ordinary selectors remain owned by ControllerSelectionUI.
-    return Object.keys(bindings).find(actionId => bindings[actionId] === button && actionContext(actionId) === 'gameplay') || null;
+    const bindings = getCurrentBindings()?.[device] || {}; // Binding data remains here; contextual precedence belongs to the router.
+    return window.GameplayInputRouter.resolveBindingAction(device, button, heldShift, bindings, actionContext,
+      window.GridTileAccessors?.getCurrentArea?.(), () => window.Shattercasks?.toolArchAction?.() === 'pickup');
   }
 
   function consumeControllerPress(actionId, down, previous, active = true) {

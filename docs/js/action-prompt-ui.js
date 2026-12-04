@@ -94,40 +94,8 @@
     document.addEventListener('pointercancel',event => end(event,'cancel'),true);
   }
 
-  let archClaimsCache = {router:null,revision:-1,buttons:null}; // Reuse opt-in arch rows across HUD frames until an input claim actually changes.
-  function activeArchClaimButtons() {
-    const router = window.GameplayInputRouter || window.WorldActionInputClaims;
-    const revision = router?.getArchRevision?.(); // Zero allocation: only winning visible contextual-arch changes invalidate the HUD, not unrelated world input claims.
-    if (revision !== undefined && archClaimsCache.router === router && archClaimsCache.revision === revision) return archClaimsCache.buttons;
-    const buttons = ['action1','action2','action3','action4','action5'].map(actionId => { // InputBindings owns these five real semantic inputs; itemAction1/2 are only layout/prompt aliases.
-      const claim = router?.claimFor?.(actionId);
-      return claim?.showInArch ? {action:'context_arch_' + actionId,inputAction:actionId,
-        label:claim.label,icon:claim.hudIcon,style:'secondary',allowed:true,worldInteraction:true} : null;
-    });
-    archClaimsCache = {router,revision,buttons};
-    return buttons;
-  }
-
   function createActionArchLayout(buttons, heldMode, sitInteraction) {
-    const nonClimbBtns = buttons.filter(b => b.action !== 'climb_branch' && b.nativeInput !== true); // Only these occupy the five physical action buttons.
-    const isItemButton = b => b.inputAction === 'itemAction1' || b.inputAction === 'itemAction2'
-      || b.action === 'consume_held_item' || b.action === 'consume_food_item' || b.action === 'play_instrument'
-      || b.action.startsWith('alchemy_flask_') || b.action.startsWith('plant_')
-      || b.action.startsWith('place_') || b.action.startsWith('spawn_'); // Item-owned actions use separate arch slots in tool mode.
-    const navigation = nonClimbBtns.find(b => b.navigationAction); // Action 3 is reserved even when the door is the only row.
-    const ordinary = navigation ? nonClimbBtns.filter(b => !b.navigationAction && b.inputAction !== 'action3') : nonClimbBtns;
-    const toolBtns = ordinary.filter(b => !isItemButton(b)); // Used by active-action selection and the physical tool arch.
-    const itemBtns = ordinary.filter(isItemButton); // Used by the physical item arch.
-    const slots = heldMode === 'item' && !sitInteraction
-      ? (navigation ? [ordinary[0], ordinary[1], navigation, ordinary[2], ordinary[3]] : [ordinary[0], ordinary[1], ordinary[2], ordinary[3], ordinary[4]])
-      : [toolBtns[0], toolBtns[1], toolBtns[2], itemBtns[0], itemBtns[1]]; // One layout supplies both the buttons and their floating hints.
-    if (navigation) slots[2] = navigation;
-    const contextualButtons = activeArchClaimButtons(); // Cached by router revision so this adds no per-frame claim-owner scans.
-    for (let i = 0; i < contextualButtons.length; i++) {
-      if (contextualButtons[i] && !(navigation && i === 2)) slots[i] = contextualButtons[i]; // A lower-priority contextual arch overlay cannot hide the reserved door.
-      // The actual callback and priority remain owned by the canonical input router.
-    }
-    return { nonClimbBtns, toolBtns, itemBtns, slots };
+    return window.GameplayInputRouter.createActionArchLayout(buttons, heldMode, sitInteraction); // Render the canonical input-policy projection.
   }
 
   function worldPromptLabel(actionId, device = getLastInputDevice(), touchIcon = '✋', touchOverride = null) {

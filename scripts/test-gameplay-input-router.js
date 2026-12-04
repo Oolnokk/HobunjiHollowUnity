@@ -51,6 +51,37 @@ router.configure({ isInCombat: () => combatActive, isContextOverride: action => 
 
 assert.equal(router.isAttackBlocked(), false);
 assert.equal(router.resolve('action1').kind, 'default');
+// Input arbitration consumes eligible candidates, not geometry; the same door reservation governs dispatch and layout.
+const navRow={action:'door',navigationAction:true,inputAction:'action3',allowed:true};
+const corpseRow={action:'loot',inputAction:'action1',allowed:true};
+const competingRow={action:'other',inputAction:'action3',allowed:true};
+const sourceRows=[corpseRow,competingRow,navRow];
+assert.deepEqual(Array.from(router.selectNavigationRows(sourceRows,true).rows),[corpseRow,navRow]);
+assert.equal(sourceRows.length,3,'arbitration does not mutate provider candidates');
+let doorPresses=0, otherPresses=0;
+router.setClaims('nav-test',[{actionId:'action3',priorityClass:'ruinNavigation',onPress(){doorPresses++;}}]);
+router.setClaims('non-nav-test',[{actionId:'action3',priority:999999,showInArch:true,onPress(){otherPresses++;}}]);
+assert.equal(router.claimFor('action3').ownerId,'nav-test','navigation reservation outranks even a legacy numeric claim');
+assert.equal(router.createActionArchLayout(sourceRows,'tool',false).slots[0],corpseRow);
+assert.equal(router.createActionArchLayout(sourceRows,'tool',false).slots[2],navRow);
+assert.equal(router.resolveVisibleSlotButton(sourceRows,3,'tool',false,null,false,false),navRow);
+assert.equal(router.canStartSelector('action3',()=>{throw Error('selector evaluated despite a claim');}),false);
+router.route('action3','press',{source:'nav'}); router.route('action3','release',{source:'nav'});
+assert.equal(doorPresses,1); assert.equal(otherPresses,0);
+router.clearClaims('nav-test'); router.clearClaims('non-nav-test');
+assert.equal(router.canStartSelector('action3',()=>true),true);
+const remaps={interact:'Button0',jump:null,toolSelect:'Button5'};
+const contextOf=id=>id==='toolSelect'?'selection':'gameplay';
+const resolveBinding=(button,area,shift,pickup)=>router.resolveBindingAction('controller',button,shift,remaps,contextOf,area,()=>pickup);
+assert.equal(resolveBinding('Button0','map_i_dev_random_ruin'), 'jump');
+assert.equal(resolveBinding('Button0','town'), 'interact');
+assert.equal(resolveBinding('Button0','map_i_dev_random_ruin',{bindings:{Button0:'action3'}}), 'action3');
+assert.equal(resolveBinding('Button5','town',null,true), 'toolSelect');
+assert.equal(resolveBinding('Button5','town',null,false), null);
+const harvestRow={action:'harvest',allowed:true};
+assert.deepEqual(Array.from(router.orderActionButtons([corpseRow,harvestRow],navRow)),[harvestRow,corpseRow,navRow]);
+assert.deepEqual(Array.from(router.orderActionButtons([corpseRow,harvestRow],navRow,false)),[corpseRow,harvestRow,navRow]);
+
 let claimsFired = 0; // Ensures a claimed input does not run both the interaction and fallback.
 let releases = 0; // Ensures releases go to the owner that received the original press.
 let torchHeld = false; // Flips the real reservation predicate without rebuilding provider claims.
