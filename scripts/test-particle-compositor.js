@@ -1,0 +1,74 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync('docs/js/particle-compositor.js','utf8');
+(function exercise(load,assert) {
+  // Three-like lifecycle fixture: no browser or WebGL is required for the fast suite.
+  // Real shader compilation and device rendering remain separate acceptance tests.
+  let disposal=0,borrowedDisposed=0,registered=0,enabled=false,frame,probe;
+  class Vector {
+    constructor(x=0,y=0,z=0){this.set(x,y,z);}
+    set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}
+    copy(v){return this.set(v.x,v.y,v.z);}
+    setScalar(v){return this.set(v,v,v);}
+    applyQuaternion(){return this;}
+  }
+  class Quaternion {setFromEuler(){return this;}copy(){return this;}}
+  class Euler extends Vector {}
+  class Group {
+    constructor(){this.children=[];this.userData={};this.position=new Vector();this.rotation=new Euler();this.scale=new Vector(1,1,1);this.quaternion=new Quaternion();this.parent=null;this.visible=true;this.matrix={};}
+    add(o){o.parent?.remove(o);this.children.push(o);o.parent=this;}
+    remove(o){this.children=this.children.filter(c=>c!==o);if(o.parent===this)o.parent=null;}
+    getWorldPosition(out){out.copy(this.position);for(let p=this.parent;p;p=p.parent){out.x+=p.position.x;out.y+=p.position.y;out.z+=p.position.z;}return out;}
+    worldToLocal(out){for(let p=this;p;p=p.parent){out.x-=p.position.x;out.y-=p.position.y;out.z-=p.position.z;}return out;}
+    updateMatrix(){this.matrix={x:this.position.x,y:this.position.y,z:this.position.z,size:this.scale.x};}
+    updateMatrixWorld(){}
+    rotateZ(){}
+  }
+  class Scene extends Group{constructor(){super();this.isScene=true;}}
+  class Geometry{constructor(){this.attributes={};}clone(){return new Geometry();}setAttribute(k,v){this.attributes[k]=v;}dispose(){disposal++;}}
+  class Material{constructor(opts){Object.assign(this,opts);this.onBeforeCompile=()=>{};}dispose(){disposal++;}}
+  class Attribute{constructor(values){this.array=values;}setX(i,v){this.array[i]=v;}setUsage(){return this;}}
+  class Mesh extends Group{constructor(g,m,c){super();this.geometry=g;this.material=m;this.limit=c;this.instanceMatrix=new Attribute([]);this.matrices=[];}setMatrixAt(i,m){assert.ok(i<this.limit);this.matrices[i]={...m};}setColorAt(i,c){this.instanceColor=this.instanceColor||{};this.instanceColor[i]=c.value;}}
+  class Color{constructor(v){this.value=v;}copy(c){this.value=c.value;return this;}lerp(){return this;}}
+  const borrowed={dispose(){borrowedDisposed++;}}; // Enchantment cache, deliberately not owned by the composition.
+  const T={Group,Scene,Object3D:Group,Vector3:Vector,Quaternion,Euler,PlaneGeometry:Geometry,TetrahedronGeometry:Geometry,BoxGeometry:Geometry,OctahedronGeometry:Geometry,InstancedBufferAttribute:Attribute,MeshStandardMaterial:Material,MeshBasicMaterial:Material,InstancedMesh:Mesh,Color,TextureLoader:class{load(){return {dispose(){disposal++;}}}},DynamicDrawUsage:1,DoubleSide:2,NormalBlending:1,AdditiveBlending:2};
+  const currentScene=new Scene(),secondScene=new Scene(),source=new Group(),victim=new Group();currentScene.add(source);currentScene.add(victim);source.position.set(2,1,3);victim.position.set(5,1,3);
+  let displayedScene=currentScene,legacyCalls=0,legacyDisposed=0,legacyRecord;
+  const w={THREE:T,WeaponEnchantmentVFX:{ALIGNMENTS:{Ohthic:{id:'Ohthic',effects:[{id:'spirit-wisp',label:'Spirit wisps',shape:'wisp',motion:'wisp',life:1,size:.07,speed:.05,blend:'additive'}]}},particleShapeTexture(){return borrowed;}},
+    RuntimeFrameScheduler:{register(id,fn,opts){assert.equal(id,'particle-effect-compositor');assert.equal(opts.enabled,false);assert.equal(opts.phase,'pre-render');registered++;frame=fn;},setEnabled(id,v){enabled=v;}},
+    WorldRenderPipeline:{getActiveScene:()=>displayedScene,camera:{quaternion:new Quaternion()}},
+    PixelProbeReports:{register(id,fn){assert.equal(id,'particle-compositor');probe=fn;}},
+    AuthoredFurniture:{createEmitterVisual(group,record,cap){legacyCalls++;legacyRecord=record;const points=new Group();group.add(points);return {points,update(dt,active){points.visible=active;},dispose(){legacyDisposed++;group.remove(points);}};}}
+  };
+  load(w);const A=w.ParticleCompositor;
+  assert.ok(A);
+  const normalized=A.normalize({version:1,id:'bad id!',layers:[{burst:1e9,life:-5,texture:'../secret.png',glow:999,offset:[Infinity,3,-100]}]});
+  assert.equal(normalized.id,'bad_id_');assert.equal(normalized.layers[0].burst,256);assert.equal(normalized.layers[0].life,.05);
+  assert.equal(normalized.layers[0].texture,'');assert.equal(normalized.layers[0].glow,3);assert.equal(normalized.layers[0].offset[2],-30);
+  assert.throws(()=>A.normalize({version:2,layers:[]}));assert.throws(()=>A.normalize({version:1,layers:Array(13).fill({})}));
+  assert.equal(A.sampleCurve([0,1,2,3,4],.375),1.5);
+  const r1=A.rng(71),r2=A.rng(71);for(let n=0;n<10;n++)assert.equal(r1(),r2());
+  assert.equal(A.preset('snow').texture,'assets/textures/canvas.png');assert.equal(A.preset('spirit-wisp').magicId,'spirit-wisp');
+  const recipe={version:1,id:'test',seed:51,layers:[{name:'debris',burst:12,start:.1,life:.2,lifeRandom:0,speed:0,gravity:0,sizeRandom:0,radius:0,texture:'assets/textures/canvas.png'},{...A.preset('spirit-wisp'),burst:8,start:.1,life:.3,lifeRandom:0}]};
+  const one=A.create(recipe,{scene:currentScene,anchors:{origin:[1,2,3]},camera:w.WorldRenderPipeline.camera,budget:14});
+  assert.equal(one.capacity,14);one.update(.05);assert.equal(one.liveCount,0);one.update(.06);assert.equal(one.liveCount,12);
+  const mesh=one.root.children[0].children[0];assert.equal(mesh.count,12);assert.equal(mesh.userData.noOutline,true);
+  const shader={vertexShader:'#include <begin_vertex>',fragmentShader:'#include <dithering_fragment>'};mesh.material.onBeforeCompile(shader);assert.ok(shader.vertexShader.includes('effectAlpha'));assert.ok(shader.fragmentShader.includes('vEffectGlow'));
+  one.update(.25);assert.equal(mesh.count,0);one.dispose();assert.equal(one.root.parent,null);assert.equal(A.debugSnapshot().textures,0);
+  const small={version:1,id:'small',layers:[{burst:4,life:.15,lifeRandom:0,speed:0,gravity:0,radius:0,sizeRandom:0}]};
+  A.register('small',small);const attached=A.playAtAnchor('small',source,{scene:currentScene});assert.ok(attached);assert.equal(registered,1);assert.ok(enabled);frame({deltaMs:16});assert.equal(attached.liveCount,4);
+  const liveMesh=attached.root.children[0].children[0];assert.equal(liveMesh.matrices[0].x,2);assert.equal(liveMesh.matrices[0].y,1);
+  assert.ok(probe().join(' ').includes('1 effects'));
+  displayedScene=secondScene;frame({deltaMs:16});assert.equal(attached.disposed,true);assert.equal(enabled,false);assert.equal(A.debugSnapshot().effects,0);
+  displayedScene=currentScene;
+  const effect=A.create({version:1,layers:[{...A.preset('spirit-wisp'),burst:2}]},{scene:currentScene,camera:w.WorldRenderPipeline.camera});effect.update(.02);effect.dispose();assert.equal(borrowedDisposed,0);
+  const fire={type:'fire',name:'canonical',size:.19,rate:38,lifetime:.72,colorA:'#ffd45a',colorB:'#ff3d12',attachedPartId:'ash'};
+  const fx=A.create({version:1,layers:[{...A.preset('fire'),colorA:'#112233',colorB:'#445566'}]},{scene:currentScene,fireTemplate:fire});fx.update(.1);assert.equal(legacyCalls,1);assert.equal(legacyRecord.colorA,'#112233');assert.equal(fire.colorA,'#ffd45a');assert.equal(legacyRecord.attachedPartId,undefined);fx.dispose();assert.equal(legacyDisposed,1);
+  assert.throws(()=>A.importedFurniture(fire));
+  const before=currentScene.children.length;assert.throws(()=>A.create({version:1,layers:[A.preset('fire')]},{scene:currentScene}));assert.equal(currentScene.children.length,before);
+  const handles=[];for(let i=0;i<30;i++){const h=A.play({version:1,layers:[{burst:256,rate:120,life:8}]},{scene:currentScene});if(h)handles.push(h);}
+  assert.ok(A.debugSnapshot().capacity<=A.LIMITS.totalParticles);assert.ok(handles.length<=A.LIMITS.instances);A.clear(currentScene);assert.equal(A.debugSnapshot().effects,0);assert.equal(enabled,false);assert.ok(disposal>0);
+})(window => vm.runInNewContext(source,{window}),assert);
+console.log('Particle compositor: validation, pooling, scheduler, imported fire, shared shapes and scene cleanup verified');
