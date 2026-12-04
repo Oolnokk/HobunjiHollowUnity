@@ -494,9 +494,18 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         fixture.setSeason('Longpour'); tick({timestamp: 200});
         const inactive = scene.children.length === 0;
         fixture.setSeason('Coldmuck'); tick({timestamp: 300});
+        // The live owner deliberately polls inactive seasons only every 250ms.
+        // Exercise the skipped frame, then cross the next dormant poll boundary.
+        const dormantPollSkipped = scene.children.length === 0 &&
+          api.debugSnapshot().skippedInactiveTicks > editSnapshot.skippedInactiveTicks;
+        tick({timestamp: 500});
+        const reentry = api.debugSnapshot(); // Report useful diagnostics rather than dereferencing an absent root.
+        if (!reentry.active || reentry.mode !== 'slush' || !scene.children[0]?.children.length) {
+          throw Error('Slush failed to rebuild after dormant poll: ' + JSON.stringify(reentry));
+        }
         const reused = scene.children[0].children[0].material.alphaMap === mask;
         const reentered = compare(false);
-        return {fallback, initial, repeatDelta, dug, afterDig, filled, afterFill, inactive, reused, reentered,
+        return {fallback, initial, repeatDelta, dug, afterDig, filled, afterFill, inactive, dormantPollSkipped, reused, reentered,
           uvRunsAfterEdits: editSnapshot.slushUvMapRuns, editChunks: editSnapshot.lastTileEditChunks};
       } finally {
         T.TextureLoader.prototype.load = fixture.originalLoad;
@@ -511,7 +520,8 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       assert.ok(result.hi-result.lo > 90, phase + ' has visible broad opacity variation');
     }
     assert.ok(slushPixels.repeatDelta <= 1, '48-tile repeat is stable in real WebGL');
-    assert.ok(slushPixels.dug && slushPixels.filled && slushPixels.inactive && slushPixels.reused);
+    assert.ok(slushPixels.dug && slushPixels.filled && slushPixels.inactive && slushPixels.dormantPollSkipped && slushPixels.reused,
+      'dig/fill and dormant season transition: ' + JSON.stringify(slushPixels));
     assert.equal(slushPixels.uvRunsAfterEdits, 1, 'digging/filling did not rerun whole-zone UV mapping');
     assert.equal(slushPixels.editChunks, 2, 'boundary edit rebuilt only the two adjacent chunks');
     console.log('Slush world mask WebGL, dig/fill, season reuse: PASS ' + JSON.stringify(slushPixels));
