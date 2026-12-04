@@ -1543,6 +1543,7 @@
   let marchPiercingFrame=false,marchPiercingScene=null; // Outdoor index owner; avoids resetting the GPU darkness texture on every empty-view frame.
   const marchPiercingProxies=new WeakMap(); // Borrowed geometry/materials, not separately owned GPU assets.
   const marchPiercingHidden=[]; // Restore base visibility even if an auxiliary render fails.
+  const marchPiercingSources=new Map(); // Frame-local source transforms, refreshed after the native pose compositor.
   function prepareMarchPiercing(scene,camera){
     const march=window.HarlyaoNightMarch;
     if(!lightingDeps||!scene?.traverse||!march?.suppressesExterior?.(lightingDeps.getCurrentArea?.()))return false;
@@ -1553,11 +1554,12 @@
       resetKanthicGlyphCache();kanthicIndexedScene=scene;marchPiercingScene=scene;ruinGlyphTradition=null;
     }
     const THREE=window.THREE;
-    if(!kanthicProxyScene){kanthicProxyScene=new THREE.Scene();kanthicProxyScene.userData.hobunjiOutlineSequenceNeutral=true;}
+    if(!kanthicProxyScene){kanthicProxyScene=new THREE.Scene();kanthicProxyScene.userData||={};kanthicProxyScene.userData.hobunjiOutlineSequenceNeutral=true;}
     kanthicProxyScene.name='harlyao_spectral_depth';kanthicProxyScene.fog=null;
     setKanthicClipBounds(null);
     // Clear prior frame proxies; weak cache retains reusable objects only while the source survives.
     for(let i=kanthicProxyScene.children.length-1;i>=0;i--)kanthicProxyScene.remove(kanthicProxyScene.children[i]);
+    marchPiercingSources.clear();
     ruinGlowStats.drawn=0;ruinGlowStats.flamesDrawn=0;
     const cull=!!(camera?.isCamera&&THREE.Frustum&&THREE.Matrix4); // Skip the fullscreen darkness replay when all marchers are out of view.
     if(cull){kanthicFrustum||=new THREE.Frustum();kanthicFrustumMatrix||=new THREE.Matrix4();camera.updateWorldMatrix?.(true,false);kanthicFrustum.setFromProjectionMatrix(kanthicFrustumMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));}
@@ -1579,7 +1581,7 @@
         proxy.morphTargetInfluences=mesh.morphTargetInfluences;proxy.morphTargetDictionary=mesh.morphTargetDictionary; // Borrow current deformation, not a frozen copied pose.
         proxy.kanthicPierceKind=null; // Never apply the rune distance attenuation to a marcher.
         proxy.matrix.copy(mesh.matrixWorld);proxy.matrixWorldNeedsUpdate=true;
-        kanthicProxyScene.add(proxy);marchPiercingHidden.push(mesh);ruinGlowStats.drawn++;
+        kanthicProxyScene.add(proxy);marchPiercingHidden.push(mesh);marchPiercingSources.set(proxy,mesh);ruinGlowStats.drawn++;
       });
     });
     if(!ruinGlowStats.drawn){restoreKanthicCanvas();return true;} // Keep ordinary DOM darkness without rebuilding the outdoor index.
@@ -1599,8 +1601,9 @@
       syncUndergroundFog(null); // Same-frame victory even if fog.update ran earlier than the boss tick.
     }
     if(!isRuinGlyphArea()||!scene?.traverse){
-      if(prepareMarchPiercing(scene,camera))return true;
-      marchPiercingScene=null;marchPiercingHidden.length=0;
+      try{if(prepareMarchPiercing(scene,camera))return true;}
+      catch(error){ruinGlowStats.lastError=String(error?.message||error);for(const mesh of marchPiercingHidden)mesh.visible=true;} // Optional replay must never abort an otherwise valid world render.
+      marchPiercingScene=null;marchPiercingHidden.length=0;marchPiercingSources.clear();
       kanthicCameraValid=false;kanthicCameraScene=null;kanthicRenderCamera=null;kanthicLanternUsesCamera=false;kanthicPlayerLanternValid=false;
       kanthicSelectedShot=null;kanthicAppliedShot=null;kanthicMaskProjected=false;kanthicPresentedPortrait=false;kanthicPreparedRect=null;
       if(kanthicIndexedScene||kanthicRecords.length||kanthicCanvas||kanthicRegion!==null)resetKanthicGlyphCache();
@@ -1715,7 +1718,7 @@
   function endKanthicGlyphFrame(){
     if(!kanthicFrame)return;
     for(const mesh of marchPiercingHidden)mesh.visible=true;
-    marchPiercingHidden.length=0;marchPiercingFrame=false;
+    marchPiercingHidden.length=0;marchPiercingSources.clear();marchPiercingFrame=false;
     for(const record of kanthicRecords)if(record.hidden){record.mesh.visible=true;record.hidden=false;}
     restoreKanthicFlameParts();
     kanthicFrame=false;kanthicLightingPrepared=false;kanthicDeferredLighting=false;kanthicPoseCaptured=false;
@@ -1793,6 +1796,8 @@
         material.clippingPlanes=kanthicClipPlanes;material.clipIntersection=false;
       }
       if(marchPiercingFrame)for(const proxy of kanthicProxyScene.children){
+        const source=marchPiercingSources.get(proxy); // The native draw has evaluated the current frame's pose.
+        if(source){proxy.matrix.copy(source.matrixWorld);proxy.matrixWorldNeedsUpdate=true;}
         for(const material of (Array.isArray(proxy.material)?proxy.material:[proxy.material]))if(material&&!kanthicMaterialStates.has(material)){
           kanthicMaterialStates.set(material,{planes:material.clippingPlanes,intersection:material.clipIntersection,depthTest:material.depthTest});
           material.depthTest=true; // Darkness piercing is not wall/terrain x-ray, including authored avatar overlay layers.
