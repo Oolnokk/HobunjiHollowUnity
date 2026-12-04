@@ -720,6 +720,7 @@
     let t = fromHours, left = Math.max(0, hours), guard = 0;
     const speed = tilesPerHour();
     while (left > 1e-7 && !caravan.done && guard++ < 512) {
+      if (window.HarlyaoNightMarch?.suppressesExterior?.(caravanArea(caravan))) return false; // Hold the abstract itinerary without accumulating catch-up movement.
       const route = legRoute(caravan);
       if (!route) return false; // Area not loaded/generated yet: hold position.
       if (caravan.pauseLeft > 0) {
@@ -993,6 +994,7 @@
 
   function syncPresence(caravan, dt, nowHours, playerTile) {
     const area = caravanArea(caravan);
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(area)) { if (caravan._walkers) release(caravan); return; }
     const route = area ? legRoute(caravan) : null;
     let wanted = false;
     if (route && area === currentArea() && playerTile) {
