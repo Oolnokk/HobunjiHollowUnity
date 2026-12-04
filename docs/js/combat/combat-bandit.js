@@ -2548,8 +2548,8 @@
     const push = radiusPx - dist;
     const nx = dx / dist, ny = dy / dist;
     const desiredX = c.x + nx * push, desiredY = c.y + ny * push;
-    if (deps.creatureCanEnterTile(c.def, desiredX, c.y)) c.x = desiredX;
-    if (deps.creatureCanEnterTile(c.def, c.x, desiredY)) c.y = desiredY;
+    if (deps.creatureCanEnterTile(c.def, desiredX, c.y, c.x, c.y, c)) c.x = desiredX;
+    if (deps.creatureCanEnterTile(c.def, c.x, desiredY, c.x, c.y, c)) c.y = desiredY;
   }
 
   // Called from updateHostiles' chase-state branch in place of the
