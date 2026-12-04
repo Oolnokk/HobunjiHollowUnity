@@ -152,6 +152,7 @@ const stickTransitions=[]; // Records real target changes from the production ge
 let stickArchOpen=false; // Simulates menu ownership across open/close transitions.
 let stickTargetAvailable=true; // Simulates an unavailable combat lock.
 const stickScope={
+  heldOverflowSelection:null,
   rightStickOwner:'camera',rx:0.85,ry:0.1,menuOpen:false,farmEditMode:false,
   controllerTargetHorizontalLatch:0,controllerCameraX:0.85,controllerCameraY:0.1,
   gamepadState:{primeButtonsOnResume:false},down:new Set(['RightStickRight','RightStickUp']),
@@ -207,6 +208,7 @@ assert(wheelStart>=0 && wheelEnd>wheelStart,'wheel router exists');
 const wheelCycles=[]; // Captures wheel-driven target direction.
 let wheelZoomCalls=0; // Counts normal zoom fallback for selectors that block target selection.
 const wheelScope={
+  heldOverflowSelection:null,
   window:{_desktopSelectionArc:{heldSelectionKind:()=>null,isOpen:()=>false},SocialActionWheel:{isOpen:()=>false},FurniturePlacer:{isOpen:()=>false}},
   menuOpen:false,farmEditMode:false,isDesktop:true,
   potionAction3Press:{down:false},desktopHoldKeys:{q:{down:false},e:{down:false},c:{down:false}},
