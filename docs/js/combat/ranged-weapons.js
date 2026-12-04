@@ -1488,13 +1488,13 @@
   }
 
   function interactionAimRay() {
-    const raw = window.InteractionTargeting
+    const raw = window.InteractionTargeting?.geometryReady()
       ? window.InteractionTargeting.getRay()
       : (deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.());
     return normalizedAimRay(raw);
   }
   function focusCandidates(candidates, maxDistanceWorld = 24) {
-    return window.InteractionTargeting
+    return window.InteractionTargeting?.geometryReady()
       ? window.InteractionTargeting.focusCandidates(candidates, maxDistanceWorld)
       : focusBoxCandidates(candidates, maxDistanceWorld); // Standalone editor/test compatibility; one box-intersection implementation.
   }
@@ -1504,6 +1504,7 @@
     if (!cameraRay || !Array.isArray(candidates) || !candidates.length) return null;
     const rayEnd = cameraRay.origin.clone().addScaledVector(cameraRay.direction, distance);
     let nearest = null;
+    const filteredHits = acceptHit ? [] : null; // Only visibility-filtered queries need nearest-first sorting of actual intersections.
     for (const candidate of candidates) {
       const hitbox = candidate?.hitbox?.box ? candidate.hitbox
         : candidate?.box?.isBox3 ? { box: candidate.box }
@@ -1519,9 +1520,12 @@
         distanceWorld: interval.enter * distance,
         point: cameraRay.origin.clone().lerp(rayEnd, middle),
       };
-      if (!acceptHit || acceptHit(hit)) nearest = hit;
+      if (filteredHits) filteredHits.push(hit);
+      else nearest = hit;
     }
-    return nearest;
+    if (!filteredHits) return nearest;
+    filteredHits.sort((a,b) => a.interval.enter-b.interval.enter); // Stable sort preserves authored tie order.
+    return filteredHits.find(acceptHit) || null; // Expensive geometry sight only for nearest candidates until one is clear.
   }
 
   function focusedHostile(maxDistanceWorld = 24) {

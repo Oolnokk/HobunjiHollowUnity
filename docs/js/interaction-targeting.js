@@ -22,6 +22,7 @@
   }
   function sameRay(a, b) {
     if (!a || !b) return a === b;
+    if (!a.origin || !a.direction || !b.origin || !b.direction) return false;
     return a.origin.x === b.origin.x && a.origin.y === b.origin.y && a.origin.z === b.origin.z
       && a.direction.x === b.direction.x && a.direction.y === b.direction.y && a.direction.z === b.direction.z;
   }
@@ -48,6 +49,7 @@
     return cachedRay;
   }
   function configureGeometry(backend) { geometry = backend || null; }
+  function geometryReady() { return !!geometry; }
   function getRay() { return geometry?.getRay?.() || null; }
   function sightClear(hit, owner) {
     const test = geometry?.sightClear || window.RangedWeapons?.interactionSightClear;
@@ -64,8 +66,8 @@
     if (!options) return focus(candidates, maxDistanceWorld);
     const accept = hit => (!options.accept || options.accept(hit))
       && (!options.sightOwner || sightClear(hit, options.sightOwner(hit.candidate)));
-    // Production box backend accepts a filter while iterating; no repeated
-    // raycasting or re-sorting the same set when the first candidate is blocked.
+    // Production box backend computes intervals once, then validates nearest-first.
+    // No repeated slab scans when the first candidate is blocked.
     return focus(candidates, maxDistanceWorld, accept);
   }
   function focusedHostile(maxDistanceWorld = 24) {
@@ -117,6 +119,6 @@
     return {cameraSamples,cameraCacheHits,boxQueries,meshQueries,sightQueries,
       geometryReady:!!geometry,hasCameraRay:!!cachedRay}; // No target/scene references or per-frame JSON.
   }
-  window.InteractionTargeting = Object.freeze({configureGeometry,getRay,sampleCameraRay,validRay,sameRay,
+  window.InteractionTargeting = Object.freeze({configureGeometry,geometryReady,getRay,sampleCameraRay,validRay,sameRay,
     focusCandidates,focusedHostile,hostilePrecedes,sightClear,raycasterFor,nearestMeshHit,meshSightClear,snapshot});
 })();

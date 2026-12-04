@@ -68,6 +68,7 @@ const document = {
     };
   },
 };
+vm.runInNewContext(fs.readFileSync('docs/js/interaction-targeting.js','utf8'),{window,THREE});
 vm.runInNewContext(source, { window, THREE, document, Map, WeakMap, Set, Number, Math, Uint8ClampedArray, performance: { now: () => 1 } }, { filename: 'farm-animals.js' });
 
 const animals = new Set(); // Live animal registry, independent of obsolete logical tile reservations.
@@ -112,6 +113,10 @@ const firstCallCount = rayStats.calls;
 assert.equal(window.FarmAnimals.aimedAnimal(), near, 'button list and press agree within the same frame');
 assert.equal(rayStats.calls, firstCallCount, 'no duplicate raycast cost for repeated action-bar queries');
 assert.equal(rayStats.alphaReads, 2, 'each visible animal sprite image is sampled only once for all subsequent frames');
+ray = {origin:ray.origin,direction:{x:0,y:0,z:0}};
+assert.equal(window.FarmAnimals.aimedAnimal(),null,'a changed camera ray invalidates the same-frame target');
+ray = {origin:ray.origin,direction:{x:1,y:0,z:0}};
+assert.equal(window.FarmAnimals.aimedAnimal(),near,'valid same-frame reticle restores the precise target');
 
 frame++;
 near.avatarRef.frontPlane.hitUv = { x: 0.01, y: 0.5 }; // Intersects the plane geometry but lands on a transparent PNG pixel.

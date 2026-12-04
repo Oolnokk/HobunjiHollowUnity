@@ -1695,8 +1695,7 @@
     const surface = root?.children?.find(child => child.userData?.banditTentAimSurface); // The authored canvas mesh, excluding burn flames/outline children.
     if (!root?.visible || !surface?.visible) return null;
     root.updateWorldMatrix?.(true, true);
-    return raycaster.intersectObject(surface, true)
-      .find(hit => Number.isFinite(hit.distance) && hit.distance >= 0) || null;
+    return raycaster.intersectObject(surface, true); // The shared picker chooses the nearest real surface intersection.
   }
 
   function aimedBanditTent(zoneId) {
@@ -1706,38 +1705,19 @@
       return Math.hypot(deps.player.x - center.x, deps.player.y - center.y) <= banditTentNearPx();
     });
     if (!nearby.length) {
-      _lastTentFocus = { result: 'none-nearby', nearby: 0, hasRay: false, hasFocusApi: !!window.RangedWeapons?.focusCandidates };
+      _lastTentFocus = { result: 'none-nearby', nearby: 0, hasRay: false, hasFocusApi: !!window.InteractionTargeting?.focusCandidates };
       return null;
     }
-    const ray = deps.getPlayerInteractionRay?.() || deps.getPlayerAimRay?.();
-    if (!ray || !window.RangedWeapons?.focusCandidates) {
-      _lastTentFocus = { result: !ray ? 'missing-ray' : 'missing-focus-api', nearby: nearby.length, hasRay: !!ray, hasFocusApi: !!window.RangedWeapons?.focusCandidates };
+    const targeting = window.InteractionTargeting;
+    const ray = targeting.geometryReady() ? targeting.getRay() : (deps.getPlayerInteractionRay?.() || deps.getPlayerAimRay?.());
+    const raycaster = _banditTentRaycaster = targeting.raycasterFor(ray,BANDIT_TENT_AIM_MAX_WORLD,_banditTentRaycaster);
+    if (!raycaster) {
+      _lastTentFocus = { result: ray ? 'invalid-ray' : 'missing-ray', nearby: nearby.length, hasRay: !!ray, hasFocusApi: true };
       return null;
     }
-    const origin = ray.origin, dir = ray.direction; // Authoritative cursor/center ray used by the shared world focus resolver.
-    if (![origin?.x, origin?.y, origin?.z, dir?.x, dir?.y, dir?.z].every(Number.isFinite)) {
-      _lastTentFocus = { result: 'invalid-ray', nearby: nearby.length, hasRay: true, hasFocusApi: true };
-      return null;
-    }
-    const direction = new THREE.Vector3(dir.x, dir.y, dir.z); // Normalized for exact Three.js surface intersection.
-    if (direction.lengthSq() < 1e-8) {
-      _lastTentFocus = { result: 'invalid-ray', nearby: nearby.length, hasRay: true, hasFocusApi: true };
-      return null;
-    }
-    const raycaster = _banditTentRaycaster ||= new THREE.Raycaster(); // Only one reusable 3D ray query across all nearby tents.
-    raycaster.set(new THREE.Vector3(origin.x, origin.y, origin.z), direction.normalize());
-    raycaster.near = 0;
-    raycaster.far = BANDIT_TENT_AIM_MAX_WORLD;
-    let focus = null; // Closest actual tent-surface intersection, not the closest large bounding box.
-    for (const obj of nearby) {
-      const hit = banditTentRayHit(zoneId, obj, raycaster);
-      if (!hit || (focus && focus.distanceWorld <= hit.distance)) continue;
-      focus = {
-        candidate: { type: 'bandit-tent', id: obj.id, data: obj },
-        point: hit.point,
-        distanceWorld: hit.distance,
-      };
-    }
+    const selected = targeting.nearestMeshHit(nearby, obj => banditTentRayHit(zoneId,obj,raycaster));
+    const focus = selected ? {candidate:{type:'bandit-tent',id:selected.candidate.id,data:selected.candidate},
+      point:selected.point,distanceWorld:selected.distanceWorld} : null; // Real canvas, never a broad tent AABB.
     if (!focus) {
       _lastTentFocus = { result: 'ray-missed', nearby: nearby.length, hasRay: true, hasFocusApi: true };
       return null;
@@ -1746,8 +1726,12 @@
       _lastTentFocus = { result: 'not-actionable', nearby: nearby.length, hasRay: true, hasFocusApi: true, tentId: focus.candidate.data.id };
       return null; // A burning/empty tent physically blocks a tent behind it; never aim through its canvas.
     }
-    const hostile = window.RangedWeapons.focusedHostile?.(BANDIT_TENT_AIM_MAX_WORLD);
-    if (hostile && hostile.distanceWorld <= focus.distanceWorld + 0.05) {
+    const owner = _banditCampMeshes.get(zoneId)?.get(focus.candidate.data.id)?.mesh; // Do not treat the hit tent's own canvas as an occluder.
+    if (!targeting.meshSightClear(raycaster,selected.hit,owner)) {
+      _lastTentFocus = { result:'occluded',nearby:nearby.length,hasRay:true,hasFocusApi:true,tentId:focus.candidate.data.id };
+      return null;
+    }
+    if (targeting.hostilePrecedes(focus,BANDIT_TENT_AIM_MAX_WORLD)) {
       _lastTentFocus = { result: 'nearer-hostile', nearby: nearby.length, hasRay: true, hasFocusApi: true };
       return null;
     }

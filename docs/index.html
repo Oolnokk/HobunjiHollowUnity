@@ -73,7 +73,7 @@
   <!-- Canonical gameplay input router (legacy WorldActionInputClaims API): world claims, contextual attack suppression and interrupted hold ownership across all devices. -->
   <script src="js/world-action-input-claims.js?v=20261204inputPolicy1"></script>
   <!-- Neutral interaction ray/target authority, shared by the HUD, world providers and input router. -->
-  <script src="js/interaction-targeting.js?v=20261204interactionAuthority1"></script>
+  <script src="js/interaction-targeting.js?v=20261204interactionAuthority2"></script>
   <script src="js/activity-events.js?v=20261129captainHideouts1"></script>
   <!-- Shared contextual prompt, controller binding hints, and physical action-arch layout extracted out of game.js;
        uses window.InputBindings.buttonLabel, so must load after it and
@@ -99,7 +99,7 @@
        extracted out of game.js. Must load before game.js, which calls
        window.DenNestSystem.init(...) (binds its own devTeleportDenBtn/
        wildlifeDenList listeners) during its own setup. -->
-  <script src="js/den-nest-system.js?v=20261130skeeriPlatformBabiesAudit5"></script>
+  <script src="js/den-nest-system.js?v=20261204interactionAuthority2"></script>
   <script src="js/corpse-hold-loot.js?v=20261113inputrouter1"></script>
   <script src="js/companion-downed.js?v=20261024downed1"></script> <!-- Downed animal companion: auto-revive timer, held revive, Root Totem recall. Initialised by game.js. -->
   <script src="js/player-downed.js?v=20261129killFavorAudit2"></script> <!-- Player downed/Second Wind state. Initialised by game.js. -->
@@ -392,7 +392,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261204hitLock1"></script>
+  <script src="js/bandit-camps.js?v=20261204interactionAuthority2"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -465,7 +465,7 @@
   <script src="js/honeyfuzzle-house.js?v=20261130queenSelect2"></script> <!-- Honeyfuzzle House: 1x1 queen/swarm slot on a FarmProduction entry; hooked by farm-production.js, initialized by game.js. -->
   <script src="js/farm-layout-editor.js?v=20261130farmRebase1"></script>
   <script src="js/world-meta-store.js?v=20261130retirementAudit2"></script>
-  <script src="js/farm-animals.js?v=20261202rigVat1"></script>
+  <script src="js/farm-animals.js?v=20261204interactionAuthority2"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
   <!-- Death ragdoll → lootable corpse (window.CreatureDeath) —

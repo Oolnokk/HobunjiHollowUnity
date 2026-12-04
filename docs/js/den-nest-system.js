@@ -736,46 +736,44 @@
     return image.data[(y * image.width + x) * 4 + 3];
   }
 
+  let nestContentRaycaster = null; // Reuse a normalized camera ray across eligible individual nest contents.
   function _interactionRaycaster() {
-    const ray = deps.currentPlayerInteractionRay?.() || deps.getPlayerInteractionRay?.() || deps.getPlayerAimRay?.();
-    if (!ray?.origin || !ray?.direction) return null;
-    const origin = ray.origin.clone ? ray.origin.clone() : new THREE.Vector3(ray.origin.x, ray.origin.y, ray.origin.z);
-    const direction = ray.direction.clone ? ray.direction.clone() : new THREE.Vector3(ray.direction.x, ray.direction.y, ray.direction.z);
-    if (direction.lengthSq() <= 0.000001) return null;
-    direction.normalize();
-    return new THREE.Raycaster(origin, direction, 0, NEST_CONTENT_MAX_RAY_DISTANCE);
+    const ray = window.InteractionTargeting.geometryReady()
+      ? window.InteractionTargeting.getRay()
+      : (deps.currentPlayerInteractionRay?.() || deps.getPlayerInteractionRay?.() || deps.getPlayerAimRay?.());
+    nestContentRaycaster = window.InteractionTargeting.raycasterFor(ray, NEST_CONTENT_MAX_RAY_DISTANCE, nestContentRaycaster);
+    return nestContentRaycaster;
   }
 
   function _nearestOpaqueContent(state) {
     if (!state?.records?.length) return null;
     const raycaster = _interactionRaycaster();
     if (!raycaster) return null;
-    let best = null;
-    for (const record of state.records) {
-      if (!record.root || record.disposed || (record.type === 'baby' && !record.alphaReady)) continue;
+    const targeting = window.InteractionTargeting;
+    const focused = targeting.nearestMeshHit(state.records, record => {
+      if (!record.root || record.disposed || (record.type === 'baby' && !record.alphaReady)) return null;
       const hitPlanes = (record.hitPlanes || []).filter(plane => plane?.parent && plane.visible !== false);
-      if (!hitPlanes.length) continue;
+      if (!hitPlanes.length) return null;
       record.root.updateWorldMatrix?.(true, true);
-      let hits = [];
       try {
-        hits = raycaster.intersectObjects(hitPlanes, false);
+        return raycaster.intersectObjects(hitPlanes, false);
       } catch (error) {
         _nestContentDebug.lastError = `Nest ${record.type} raycast failed (${record.id}): ${String(error?.message || error)}`;
         window.__farmLog?.(`[nest-content] ${_nestContentDebug.lastError}`, 'error');
-        continue;
+        return null;
       }
-      for (const hit of hits) {
-        const alpha = _alphaAtIntersection(hit);
-        if (alpha == null) continue;
-        if (alpha < NEST_CONTENT_ALPHA_THRESHOLD) {
-          _nestContentDebug.alphaRejects++;
-          continue;
-        }
-        _nestContentDebug.alphaAccepts++;
-        if (!best || hit.distance < best.hit.distance) best = { record, hit, alpha };
-        break;
+    }, hit => {
+      const alpha = _alphaAtIntersection(hit);
+      if (alpha == null) return false;
+      if (alpha < NEST_CONTENT_ALPHA_THRESHOLD) {
+        _nestContentDebug.alphaRejects++;
+        return false;
       }
-    }
+      _nestContentDebug.alphaAccepts++;
+      hit.nestAlpha = alpha; // Preserve the accepted PNG pixel for the existing mobile debug snapshot.
+      return true;
+    });
+    let best = focused ? {record:focused.candidate,hit:focused.hit,alpha:focused.hit.nestAlpha} : null;
     if (!best && state.mode === 'exterior' && raycaster.ray) {
       // Small Pingdort egg pixels can miss the reticle even while the player aims at the nest cup.
       // Only extend exterior egg aiming; nearby/same-elevation checks still run before this method.
@@ -792,13 +790,8 @@
       }
     }
     if (!best) return null;
-    if(state.mode==='external'){
-      const sight=window.RangedWeapons?.interactionSightClear;
-      if(typeof sight==='function'&&!sight({rayOrigin:raycaster.ray.origin,rayDirection:raycaster.ray.direction,
-        distanceWorld:best.hit.distance},best.record.root))return null; // Never take a baby through solid ruin geometry.
-    }
-    const hostile = window.RangedWeapons?.focusedHostile?.(NEST_CONTENT_MAX_RAY_DISTANCE);
-    if (hostile && hostile.distanceWorld <= best.hit.distance + 0.05) return null;
+    if (state.mode === 'external' && !targeting.meshSightClear(raycaster,best.hit,best.record.root)) return null;
+    if (targeting.hostilePrecedes({distanceWorld:best.hit.distance},NEST_CONTENT_MAX_RAY_DISTANCE)) return null;
     return best;
   }
 

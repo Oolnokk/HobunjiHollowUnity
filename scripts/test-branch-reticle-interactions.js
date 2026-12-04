@@ -13,7 +13,7 @@ const denNest = read('docs/js/den-nest-system.js'); // Cavern nest selection now
 assert(climb.includes('branchJumpDown'), 'branch jump-down path exists');
 assert(climb.includes('collapseTree'), 'tree collapse release path exists');
 assert(climb.includes('rayFocusedNest'), 'nest selection requires a ray-focused collider hit');
-assert(/function _interactionRaycaster\(\) \{\s*const ray = deps.currentPlayerInteractionRay/.test(denNest), 'cavern nest selection requires an interaction ray');
+assert(denNest.includes('window.InteractionTargeting.raycasterFor(ray, NEST_CONTENT_MAX_RAY_DISTANCE') && denNest.includes('window.InteractionTargeting.getRay()'), 'cavern nest selection consumes the shared interaction ray');
 assert(climb.includes('updateBranchDefender'), 'branch defender climb path exists');
 assert(game.includes('ClimbSystem?.collapseTree'), 'axe action collapses branch occupants');
 assert(game.includes('updateFallenNests'), 'game loop updates fallen nest lerp');

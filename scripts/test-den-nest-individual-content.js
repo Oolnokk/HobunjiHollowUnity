@@ -58,7 +58,8 @@ assert.match(source, /function _queueBabyBuild[\s\S]*?Promise\.resolve\(_buildBa
 assert.match(source, /baby build failed stage=\$\{stage\}/,
   'baby build failures are recorded with an explicit stage for in-game diagnostics');
 assert.match(source, /currentPlayerInteractionRay\?\.\(\) \|\| deps\.getPlayerInteractionRay\?\.\(\) \|\| deps\.getPlayerAimRay\?\.\(\)/,
-  'nest raycasts accept both the legacy and current interaction-ray dependency names');
+  'nest raycasts retain legacy dependency names for isolated previews');
+assert(source.includes('targeting.nearestMeshHit(state.records'), 'nest contents use shared nearest-hit selection');
 assert.match(source, /_activeNestContentStates\.add\(state\); \/\/ A previously disposed session state can be revisited/,
   'revisiting the same nest object re-registers its session state for rendering and cleanup');
 assert.match(source, /_activeNestContentHoldId !== contentId[\s\S]*?setNestHoldT\(0\)/,
