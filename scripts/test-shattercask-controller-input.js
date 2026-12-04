@@ -91,7 +91,7 @@ const toolContext = {
   clearTimeout(id) { timers.delete(id); },
 }; // Only the dependencies read by the production Tool Select branch.
 const runToolSelect = vm.runInNewContext(
-  '(function(actionId, phase) { ' + toolBranch + ' })', toolContext,
+  '(function(actionId, phase, source = 'game-input') { ' + toolBranch + ' })', toolContext,
   { filename:'game-tool-select-branch.js' },
 ); // Ensures changes to the real game branch are exercised here.
 
