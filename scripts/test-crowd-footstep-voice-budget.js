@@ -128,4 +128,28 @@ played.length = 0;
 for (let i = 0; i < 3; i++) step(far(i));
 assert.strictEqual(played.length, 3, 'the far-step budget refills once its rolling window passes');
 
+// A mixed footfall costs two voices; neither rain nor slush can double the distant burst budget.
+const wetStep = (source, opts = {}) => audio.playFootstepSfx('map_hobunji_town', { type: TileType.GRASS, water: 4 }, 1, 0, { source, ...opts });
+for (const slushy of [false, true]) {
+  clock.now += 300;
+  if (slushy) context.window.EnvironmentSurfaceMicroPlateau = { surfaceModeForTile: () => 'slush', slushDepthFraction: () => 0.5 };
+  played.length = 0;
+  for (let i = 0; i < 20; i++) wetStep(far(i));
+  assert.equal(played.length, 6, 'three distant two-layer steps exhaust the six-layer budget');
+  assert.equal(audio.footstepSfxDebugSnapshot().voiceCount, 2);
+  wetStep(near(0));
+  assert.equal(played.length, 8, 'nearby mixed footsteps retain both layers');
+  wetStep(far(99), { heavy: true });
+  assert.equal(played.length, 10, 'heavy mixed landings bypass the crowd budget');
+  wetStep(undefined);
+  assert.equal(played.length, 12, 'player mixed footsteps are unrestricted');
+  delete context.window.EnvironmentSurfaceMicroPlateau;
+}
+clock.now += 300;
+played.length = 0;
+for (let i = 0; i < 5; i++) step(far(i));
+wetStep(far(6));
+assert.equal(played.length, 5, 'one remaining slot must not play half of a distant crossfade');
+step(far(7));
+assert.equal(played.length, 6, 'remaining slot can still play a single-layer footfall');
 console.log('Crowd footstep voice budget regression: PASS');
