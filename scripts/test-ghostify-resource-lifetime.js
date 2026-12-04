@@ -2,8 +2,8 @@
 const assert = require('node:assert/strict'); // Verifies shared generated texture lifetime during army rig retirement.
 const fs = require('node:fs'); // Production module source.
 const vm = require('node:vm'); // Browser-shaped test host.
-const textures = [];
-let recoloredPixels; // Capture the actual output of the production canvas pass. // Captures real allocation/disposal decisions without a GPU.
+const textures = []; // Captures real allocation/disposal decisions without a GPU.
+let recoloredPixels; // Capture the actual output of the production canvas pass.
 class Color { constructor(r = 0.3, g = 0.8, b = 0.7) { this.setRGB(r, g, b); } setRGB(r, g, b) { Object.assign(this, { r, g, b }); return this; } copy(c) { return this.setRGB(c.r, c.g, c.b); } getHexString() { return '4fd9c6'; } }
 class CanvasTexture { constructor(image) { this.image = image; this.disposals = 0; textures.push(this); } dispose() { this.disposals++; } }
 const document = { createElement() { return { getContext() { return { drawImage() {}, getImageData() { return { data: new Uint8ClampedArray([255, 255, 255, 255, 20, 20, 20, 128, 100, 50, 20, 0]) }; }, putImageData(pixels) { recoloredPixels = [...pixels.data]; } }; } }; } }; // Origin-clean canvas with light, dark and transparent texels.
