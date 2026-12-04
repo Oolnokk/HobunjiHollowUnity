@@ -2094,6 +2094,7 @@
     const currentArea = deps.getCurrentArea();
     if (currentArea !== lastTurnoverArea) { lastTurnoverArea = currentArea; finishDeferredHerdTurnovers(currentArea); processDueCaves(); }
     if (deps.getCutscenePreviewActive()) return;
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) return; // No outdoor wildlife, flight, hive or spawn ticks in the marching region.
     window.SkeeriRuins?.update?.(dt); // Advance ruin flight before its shared pose/audio tick so stops and starts use this frame's flight state.
     window.TzatzulLiveVisuals?.tick?.(dt, currentArea);
     window.PingdortFlocks?.update?.(dt); // Wild Pingdorts use the existing updateHostileSpawning step.
@@ -2214,6 +2215,7 @@
   // den check does, minus camps/ticking UI. Callers must already have the zone's scene built.
   function populateZone() {
     const currentArea = deps.getCurrentArea();
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) return false; // Remote co-op population uses the same policy.
     if (!deps._isZoneArea(currentArea) || !deps.buildZoneScene(currentArea)) return false;
     ensureCurrentZoneDenPacks();
     ensureCurrentZoneRoamingHerds();
