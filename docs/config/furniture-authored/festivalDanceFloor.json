@@ -52,6 +52,8 @@
       "textureTileSize": 1,
       "tint": 1.05,
       "id": "dance-surface",
+      "walkableElevation": true,
+      "footstepSurface": "hard",
       "name": "Dance surface",
       "materialFillMode": "never",
       "transform": {
