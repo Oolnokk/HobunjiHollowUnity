@@ -14,7 +14,7 @@ function makeMaterialPlane(name) {
   return { name, material: { map: null, needsUpdate: false }, position: { y: 0 } };
 }
 
-function makeHarness({ genotype }) {
+function makeHarness({ genotype, kind = 'gar-wolf' }) {
   const composeCalls = [];
   const loadedUrls = [];
   const window = {
@@ -75,11 +75,11 @@ function makeHarness({ genotype }) {
   const animalObjects = new Set();
   const worldObjects = new Map();
   window.FarmAnimals.init({
-    CREATURE_DB: { 'gar-wolf': { sprites: { idle: 'gw_idle.png', run: ['gw_run1.png', 'gw_run2.png'] } } },
-    getGrid: () => grid, tileSurfaceY: () => 0, animalObjects, worldObjects,
+    CREATURE_DB: { 'gar-wolf': { sprites: { idle: 'gw_idle.png', run: ['gw_run1.png', 'gw_run2.png'] } }, uumkaoii: { sprites: { idle: 'uu_idle.png', run: ['uu_run1.png', 'uu_run2.png'] } } },
+    getGrid: () => grid, tileSurfaceY: type => type === 'raised' ? 0.5 : 0, animalObjects, worldObjects,
     scene: { add() {}, remove() {} }, _markPngPlane() {},
     resolveCreatureGroundAnchorRatio() {}, creaturePlaneGroundOffset: () => 0,
-    loadWorldLivestock: () => [{ id: 'l1', kind: 'gar-wolf', col: 5, row: 5, genotype }],
+    loadWorldLivestock: () => [{ id: 'l1', kind, col: 5, row: 5, genotype }],
     getFarmBuildings: () => [], getWorldObjectAt: () => null, isSolid: () => false,
     TileType: { TRENCH: 'trench', RIVER: 'river', STREAM: 'stream' },
     setWorldLivestockFrameCache() {}, rnd: () => 0.5,
@@ -90,7 +90,7 @@ function makeHarness({ genotype }) {
   window.FarmAnimals.respawnWorldLivestock();
   const animal = [...animalObjects][0];
   assert.ok(animal, 'livestock factory spawned an animal');
-  return { animal, window, composeCalls, loadedUrls };
+  return { animal, window, composeCalls, loadedUrls, grid };
 }
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -160,6 +160,21 @@ const mapOf = animal => animal.avatarRef.group.children[0].material.map;
     animal.targetCol = Math.round(animal.wx - 0.5); animal.wx = animal.targetCol + 0.5;
     for (let i = 0; i < 20; i++) { animal.update(dt); await flush(); }
     assert.equal(mapOf(animal).url, 'gw_idle.png', 'plain animal returns to its idle sprite at rest');
+  }
+
+  // Both independent adult factories must retain their exact terrain lift, not just the patterned livestock path.
+  for (const kind of ['gar-wolf', 'uumkaoii']) {
+    const { animal, grid } = makeHarness({ genotype: undefined, kind });
+    assert.equal(animal.animalKey, kind);
+    const lift = animal.groundLift;
+    for (let i = 0; i < 20; i++) { animal.update(1 / 60); await flush(); }
+    assert.ok(Math.abs(animal.wy - lift) < 1e-9, kind + ' is grounded at rest');
+    grid[5][6].type = 'raised';
+    animal.targetCol = 6;
+    animal.update(1 / 60);
+    assert.ok(animal.wy > lift && animal.wy < lift + 0.5, kind + ' still interpolates its terrain height');
+    for (let i = 0; i < 180; i++) { animal.update(1 / 60); await flush(); }
+    assert.ok(Math.abs(animal.wy - (lift + 0.5)) < 1e-5, kind + ' settles on the raised terrain without bobbing');
   }
 
   console.log('Farm animal locomotion-frame checks passed.');

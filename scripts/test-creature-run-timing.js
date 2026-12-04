@@ -64,4 +64,36 @@ assert.equal(hybridContext.lowerRunFrame(700 / 3), 'run2', 'hybrid contact begin
 assert.equal(hybridContext.lowerRunFrame(300), 'run2');
 assert.equal(hybridContext.lowerRunFrame(1000 / 3), 'run1');
 assert.match(hybrid, /seatedMode \? 'run2' : moved \? lowerRunFrame/, 'seating retains its authored crouch');
+// Exercise actual frame selection over a complete cycle, not merely two samples.
+let run1Samples = 0;
+for (let i = 0; i < 1000; i++) if (gait.frameIndex(i / 500, 2) === 0) run1Samples++;
+assert.equal(run1Samples, 700, 'exactly 70% of uniform samples are run1');
+assert.equal(gait.frameIndex(2 - Number.EPSILON, 2), 0, 'floating point residue at wrap is treated as the next cycle');
+assert.equal(gait.frameIndex(-0.1, 2), 1, 'negative phase wraps safely');
+assert.equal(gait.frameIndex(NaN, 2), 0);
+assert.equal(gait.frameIndex(0, 0), 0);
+
+const nursery = read('docs/js/livestock-nursery.js');
+const nurseryStart = nursery.indexOf('  function updateAgentFrame(agent, moving, dt) {');
+const nurseryEnd = nursery.indexOf('  function updateSwarm', nurseryStart);
+assert.ok(nurseryStart >= 0 && nurseryEnd > nurseryStart);
+const nurseryContext = { window, Math, applyTexturePair() {} };
+vm.runInNewContext(nursery.slice(nurseryStart, nurseryEnd), nurseryContext);
+const baby = { framePeriod: 0.1, runProgress: 0, frameName: 'idle', frames: { idle: {}, run1: {}, run2: {} } };
+nurseryContext.updateAgentFrame(baby, true, 0.1);
+assert.equal(baby.frameName, 'run1');
+nurseryContext.updateAgentFrame(baby, true, 0.04);
+assert.equal(baby.frameName, 'run2');
+nurseryContext.updateAgentFrame(baby, true, 0.06);
+assert.equal(baby.frameName, 'run1');
+nurseryContext.updateAgentFrame(baby, false, 0.01);
+assert.equal(baby.frameName, 'idle');
+assert.equal(baby.runProgress, 0);
+
+// Verify the editor bootstrap and the game load the exact same timing implementation.
+const index = read('docs/index.html');
+const timingToken = /creature-run-timing\.js\?v=([A-Za-z0-9_-]+)/.exec(index)?.[1];
+assert.ok(timingToken);
+assert.ok(index.indexOf('creature-run-timing.js?v=') < index.indexOf('held-action-animations.js?v='));
+assert.ok(read('docs/js/attachment-rig-latest-authored-snapshot.js').includes('creature-run-timing.js?v=' + timingToken));
 console.log('Shared creature run timing checks passed.');
