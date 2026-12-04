@@ -14,7 +14,7 @@ const player = {
   health:1,
   maxHealth:100,
   lastAttackReceivedAt:-1,
-  afflictions:{ windedStamina:10, bleedingHealth:10, drunkenHealth:10, drunkenFooting:10 },
+  afflictions:{ windedStamina:10, bleedingHealth:10, drunkenHealth:10, drunkenFooting:10, guardianHealth:10, weightlessStamina:10, temperedFooting:10 },
 }; // Player fixture used by all curve/cancel/cleanse checks.
 const timers = new Map(); // Deterministic timeout queue for start-to-loop and loop-to-loop overlap checks.
 let nextTimerId = 1; // Generates stable timeout handles for clearTimeout assertions.
@@ -55,6 +55,9 @@ const window = {
       bleedingHealth:{ priority:70, resource:'health' },
       drunkenHealth:{ priority:40, resource:'health', tags:['alcohol'] },
       drunkenFooting:{ priority:100, resource:'footing', tags:['alcohol'] },
+      guardianHealth:{ priority:39, resource:'health', enhanced:true },
+      weightlessStamina:{ priority:32, resource:'stamina', enhanced:true },
+      temperedFooting:{ priority:38, resource:'footing', enhanced:true },
     },
     getEffectiveMax:entity => entity.maxHealth,
     getAffliction(entity, id) { return Number(entity.afflictions?.[id]) || 0; },
@@ -107,6 +110,11 @@ vm.createContext(context);
 vm.runInContext(source, context, { filename:'bandage-system.js' });
 
 const bandage = window.BandageSystem;
+function assertEnhancementsPreserved() {
+  for (const id of ['guardianHealth', 'weightlessStamina', 'temperedFooting']) {
+    assert.strictEqual(player.afflictions[id], 10, `${id} must not be cleansed by bandaging`);
+  }
+}
 assert(bandage?.installed, 'bandage system installs');
 assert.equal(typeof bandage.update, 'function', 'gameLoop owns the healing update');
 assert(Math.abs(bandage.sampleCurve(4000, 0.01) - 0.20) < 1e-9,
@@ -141,6 +149,7 @@ assert.strictEqual(player.afflictions.drunkenHealth, 10, 'Drunken Health remains
 assert.strictEqual(player.afflictions.drunkenFooting, 10, 'Drunken Footing remains untouched after the full bandage');
 assert.strictEqual(bandage.debugSnapshot().afflictionCleanse.ratio, 0.2, 'diagnostics expose the authored one-fifth cleanse ratio');
 assert.strictEqual(bandage.debugSnapshot().afflictionCleanse.totalRemoved, 19.8, 'diagnostics expose the amount of ordinary affliction buildup removed');
+assertEnhancementsPreserved();
 assert.strictEqual(bandage.active, false, 'bandaging completes at full health');
 assert.strictEqual(lastLock.released, true, 'completion releases action ownership');
 assert.strictEqual(timers.size, 0, 'completion clears the pending loop retrigger');
@@ -161,7 +170,12 @@ assert(sfxVoices.slice(-1).every(voice => voice.paused), 'hit cancellation stops
 player.health = 100;
 player.afflictions.windedStamina = 0;
 player.afflictions.bleedingHealth = 0;
-assert.strictEqual(bandage.start({ source:'full-alcohol-only' }), false, 'full health still refuses bandaging when only excluded alcohol afflictions remain');
+assert.strictEqual(bandage.start({ source:'full-excluded-only' }), false, 'full health refuses bandaging when only enhancements and alcohol remain');
+player.afflictions.drunkenHealth = 0;
+player.afflictions.drunkenFooting = 0;
+assert.strictEqual(bandage.start({ source:'full-enhanced-only' }), false, 'enhanced resources alone cannot trigger bandaging');
+player.afflictions.drunkenHealth = 10;
+player.afflictions.drunkenFooting = 10;
 assert.strictEqual(player.afflictions.drunkenHealth, 10, 'Drunken Health alone cannot make a full-Health bandage eligible');
 assert.strictEqual(player.afflictions.drunkenFooting, 10, 'Drunken Footing alone cannot make a full-Health bandage eligible');
 
@@ -178,6 +192,7 @@ assert.strictEqual(bandage.active, true, 'cleanse-only bandaging remains active 
 now += 4000;
 bandage.update(4, false);
 assert.strictEqual(player.afflictions.bleedingHealth, 0, 'full-Health bandaging can finish clearing ordinary buildup');
+assertEnhancementsPreserved();
 assert.strictEqual(bandage.active, false, 'cleanse-only bandaging completes when no eligible buildup remains');
 assert.strictEqual(lastLock.released, true, 'cleanse-only completion releases action ownership');
 
@@ -199,6 +214,7 @@ for (const invalidDelta of [NaN, Infinity, -1]) bandage.update(invalidDelta, fal
 assert.equal(bandage.debugSnapshot().elapsedMs, 4000);
 bandage.update(4, false);
 assert.equal(player.health, 100, 'four more active seconds completes the original eight-second heal');
+assertEnhancementsPreserved();
 assert.equal(lastLock.released, true);
 assert.equal(timers.size, 0);
 
