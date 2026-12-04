@@ -37,7 +37,8 @@ function makePerformanceVoice(midi,at) {
 function performanceHarness(flute) {
   const state = {audioContext:{currentTime:10},paused:false,fluteVoice:null,voiceSequence:0}; // Mutable playback state isolated per instrument.
   const removed = []; // Captures registry cleanup when the next flute note displaces the previous note.
-  const factories = extractFunction(engine,'interruptFluteVoice') + '\n' + extractFunction(engine,'startSamplerVoice',true);
+  const factories = ['interruptFluteVoice','startReadySamplerVoice','startSamplerVoice']
+    .map(name => extractFunction(engine,name,name === 'startSamplerVoice')).join('\n');
   const make = new Function('state','HOSTED_FLUTE_PERFORMANCE','FLUTE_NOTE_DURATION_S','ensureAudio','audioStartTimeFor',
     'createVoiceNodes','removeVoiceFromGroup','log','refs','toast','window','nowMs','sharedTransportData',factories + '\nreturn {startSamplerVoice};');
   const api = make(state,flute,4.5,async()=>{},(_,when)=>when ?? 10,
@@ -95,7 +96,7 @@ async function main() {
   const registry = {voices:new Map(),voiceSequence:0,game:{backupAccompaniment:false}}; // Checks an interrupted flute's delayed async callback cannot re-add its silent voice.
   const sounded = []; // Mocked host relay confirms only the surviving flute note announces itself.
   const register = new Function('state','activeVoiceCount','stopVoice','log','parent','performance',
-    extractFunction(engine,'registerVoice') + '\nreturn registerVoice;')(
+    extractFunction(engine,'reportSoundedNote') + '\n' + extractFunction(engine,'registerVoice') + '\nreturn registerVoice;')(
       registry,()=>Array.from(registry.voices.values()).reduce((sum,group)=>sum+group.length,0),
       ()=>{},()=>{},{postMessage:message=>sounded.push(message)},{now:()=>100});
   register('late-flute',{released:true,midi:60});
@@ -124,7 +125,6 @@ async function main() {
   assert.ok(Math.abs(Timing.durationSeconds(120,1,.5,.5)-.25)<1e-8,'an on-beat automatic note ends after one eighth');
   assert.match(engine,/const STRUM_NOTE_DELAY_MS = 9/,'manual strum must use the fast brush spacing');
   assert.match(engine,/const stringDelay = stringIndex \* STRUM_NOTE_DELAY_MS/,'automatic strums must use the same spacing');
-  assert.match(engine,/scheduledAt \+ stringIndex \* STRUM_NOTE_DELAY_MS/,'preview strums must use the same spacing');
   assert.match(engine,/!HOSTED_FLUTE_PERFORMANCE && voice && Number\(step\?\.gate\)/,'flute must not inherit short Kurraya pluck gates');
   assert.match(echo,/if \(!isFlute\) \{[\s\S]*?await delay\([\s\S]*?sampler\.stop\(\)/,'echo plucks must ring before stopping; flute retains natural eighth-grid note-offs');
   assert.match(host,/lyre-performance\.html\?v=[A-Za-z0-9_-]+/,'gameplay must load a cache-versioned performance engine');

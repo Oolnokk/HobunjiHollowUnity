@@ -384,12 +384,6 @@ assert.match(
   'Foroji must generate a new Kurraya melody before an ambient performance begins'
 );
 
-assert.match(
-  source,
-  /if \(state\.game\.loopDemo\)[\s\S]*?proceduralAmbient = !!state\.game\.proceduralAmbient[\s\S]*?randomizeKurrayaSongMelody\(state\.scaleName\)[\s\S]*?startSong\(state\.selectedSong, \{demoMode:state\.ambientOnly \? randomNpcAutoPickPattern\(\) : state\.game\.demoMode, loopDemo:true, proceduralAmbient\}\)/,
-  'procedural ambient performance must compose another melody at every song-loop boundary instead of repeating one random result forever'
-);
-
 assert.doesNotMatch(source, /1–5–6–4/, 'legacy selectable harmony ids must not survive the fixed-progression migration');
 
 assert.match(

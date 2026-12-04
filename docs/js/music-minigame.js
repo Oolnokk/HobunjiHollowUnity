@@ -28,7 +28,7 @@
   // browser that already cached an older lyre-performance.html under this
   // exact URL would keep serving it indefinitely after an update, since
   // nothing about the request ever changes.
-  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261130sharedRhythm2&overworld=1';
+  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261204ambientAudioClock&overworld=1';
   const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261110releaseGrid1'; // The default eight-note puzzle surface, independent of the performance engine.
   // The ONE songbook entry the ported app currently knows (see
   // lyre-performance.html's SONGBOOK) — surfaced to the compact song
@@ -1482,6 +1482,7 @@
     const frame = ambientFrames.get(npcId);
     if (!frame) return;
     ambientFrames.delete(npcId);
+    bridgeOf(frame)?.stopAmbientLead?.();
     frame.remove();
   }
 
@@ -1497,7 +1498,11 @@
     // actually standing on (see game.js's npcFootstepSampleUrl) instead of
     // a generic click — null falls back to the iframe's own default.
     const footstepSampleUrl = deps.getNpcFootstepSampleUrl?.(npcId) || null;
-    frame.addEventListener('load', () => { bridgeOf(frame)?.startAmbientLead?.(songId, footstepSampleUrl); }, { once: true });
+    frame.addEventListener('load', () => {
+      bridgeOf(frame)?.startAmbientLead?.(songId, footstepSampleUrl)?.catch(error => {
+        if (ambientFrames.get(npcId) === frame) window.__farmLog?.(`[music] NPC performance failed: ${error.message}`, 'info');
+      });
+    }, { once: true });
     frame.src = MUSIC_MINIGAME_SRC;
   }
 
