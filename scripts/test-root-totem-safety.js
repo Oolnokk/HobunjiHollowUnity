@@ -26,7 +26,7 @@ function grassWorkspace() {
       { id: 'safe', x: 45, y: 45, pathAnchor: { x: 46, y: 45 } },
     ],
     animalDens: [{ id: 'den', x: 15, y: 12, w: 3, h: 3, mouthAnchor: { x: 16, y: 15 } }],
-    localeInstances: [{category:'life_totem',totemId:'unsafe',x:12,y:12,footprint:{x:12,y:12,w:1,h:1}}],
+    localeInstances: [{category:'life_totem',totemId:'unsafe',x:12,y:12,footprint:{x:11,y:11,w:3,h:3}}],
   }; // Mimics the final exported workspace shape consumed by game.js.
   for (const totem of workspace.rootTotems) {
     const tile = tiles[`${totem.x},${totem.y}`]; // Recreates wilderness-map-generator.js's rootTotem rock overlay contract.
@@ -75,7 +75,7 @@ new vm.Script(safetySource, { filename: 'docs/js/root-totem-safety.js' }).runInC
 const workspace = window.WildernessMapGenerator.generateZoneWorkspace('map_test', 'seed', []); // Runs the installed generator wrapper and static den avoidance.
 const moved = workspace.rootTotems[0];
 assert.strictEqual(workspace.localeInstances[0].x,moved.x);
-assert.strictEqual(workspace.localeInstances[0].footprint.y,moved.y); // Unsafe first-quadrant checkpoint should be relocated, while the safe opposite-quadrant one remains untouched.
+assert.deepStrictEqual(JSON.parse(JSON.stringify(workspace.localeInstances[0].footprint)), {x:moved.x-1,y:moved.y-1,w:3,h:3}); // Unsafe first-quadrant checkpoint should be relocated, while the safe opposite-quadrant one remains untouched.
 assert(moved.x < 30 && moved.y < 30, 'Relocated Root Totem must stay in its original quadrant.');
 assert(distanceToRect(moved, workspace.animalDens[0]) >= 12, 'Root Totem tile must keep the configured distance from the den footprint.');
 assert(distanceToRect(moved.pathAnchor, workspace.animalDens[0]) >= 12, 'Actual revive pathAnchor must keep the same den clearance.');
@@ -108,5 +108,46 @@ const debug = window.RootTotemSafety.debugSnapshot(); // Mobile-friendly diagnos
 assert.strictEqual(debug.totemsMoved, 1);
 assert.strictEqual(debug.temporaryCombatSitesProtected, 1);
 assert.strictEqual(debug.configuredClearanceTiles, 12);
+
+// No combat POIs: the expanded hill still needs safe terrain across all nine tiles.
+const shore = grassWorkspace();
+shore.animalDens = [];
+shore.maps[0].tiles['11,12'].type = 'river';
+shore.maps[0].tiles['12,11'].type = 'path';
+const shoreReport = window.RootTotemSafety.relocateRootTotems(shore);
+assert.equal(shoreReport.moved, 1);
+assert.equal(shoreReport.unresolved, 0);
+const shoreTotem = shore.rootTotems[0];
+for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++) {
+  const tile = shore.maps[0].tiles[`${shoreTotem.x+dx},${shoreTotem.y+dy}`];
+  assert.equal(tile.type, dx || dy ? 'grass' : 'rock');
+}
+assert.deepStrictEqual(JSON.parse(JSON.stringify(shore.localeInstances[0].footprint)), {x:shoreTotem.x-1,y:shoreTotem.y-1,w:3,h:3});
+
+// A road with the checkpoint's own overlay id must still remain a road.
+const road = grassWorkspace();
+road.animalDens = [];
+road.maps[0].tiles['12,12'].type='path';
+assert.equal(window.RootTotemSafety.relocateRootTotems(road).moved,1);
+assert.equal(road.maps[0].tiles['12,12'].type,'path');
+assert.equal(road.maps[0].tiles['12,12'].generatedObjectId,undefined);
+
+// Plateau child tiles override the root export; neither cliff ring nor old rock may survive relocation.
+const plateau = grassWorkspace();
+plateau.animalDens = [];
+const parent = plateau.maps[0];
+const child = {id:'mesa',isSubmap:true,parentMapId:parent.id,plateauGroupId:'mesa-group',anchorC:8,anchorR:8,cols:12,rows:12,tiles:{}};
+for(let y=7;y<=20;y++) for(let x=7;x<=20;x++) parent.tiles[`${x},${y}`].plateau='mesa-group';
+for(let y=0;y<12;y++) for(let x=0;x<12;x++) child.tiles[`${x},${y}`]={type:'grass'};
+child.tiles['4,4']={type:'rock',generatedObjectType:'rootTotem',generatedObjectId:'unsafe'};
+delete child.tiles['3,4']; // Unpainted/cliff cell inside the original hill.
+plateau.maps.push(child);
+const plateauReport = window.RootTotemSafety.relocateRootTotems(plateau);
+assert.equal(plateauReport.moved,1);
+assert.equal(plateauReport.unresolved,0);
+const pt = plateau.rootTotems[0];
+assert.equal(child.tiles['4,4'].type,'grass');
+assert.equal(child.tiles[`${pt.x-8},${pt.y-8}`].generatedObjectId,pt.id);
+for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) assert(child.tiles[`${pt.x+dx-8},${pt.y+dy-8}`]);
 
 console.log('root-totem revive/safety regression checks: PASS');
