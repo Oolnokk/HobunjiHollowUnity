@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { expandClassicScriptGroups } = require('./classic-script-group-index.js');
+const { expandClassicScriptGroups, renderClassicScriptGroup, scriptUrls } = require('./classic-script-group-index.js');
 
 const root = path.resolve(__dirname, '..'); // Shared root used for real shipped manifest paths.
 const html = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8'); // Production script positions.
@@ -26,10 +26,7 @@ const baseline = { // Original order anchors inside the two feature-owned manife
 const indexes = {}; // Used to check the feature boundaries against neighbouring classic scripts.
 for (const [group, members] of Object.entries(baseline)) {
   assert(html.includes('data-classic-group="' + group + '"'), group + ' group must be present');
-  const manifest = fs.readFileSync(path.join(root, 'docs/js/bootstrap/classic-groups', group + '.js'), 'utf8'); // Real feature-owned manifest.
-  const declaration = manifest.match(/const scriptUrls = (\[[\s\S]*?\]);/); // Versioned child URLs defined by this group.
-  assert(declaration, group + ' must provide an explicit scriptUrls array');
-  const ownedUrls = JSON.parse(declaration[1]); // Group ownership; a script elsewhere in the page does not count.
+  const ownedUrls = scriptUrls(renderClassicScriptGroup(group)); // Actual URLs emitted by the feature-owned manifest.
   const ownedPaths = ownedUrls.map(url => url.split('?')[0]); // Normalized member paths for ownership checks.
   assert.equal(new Set(ownedPaths).size, ownedPaths.length, group + ' must not duplicate its own scripts');
   for (const modulePath of members) {

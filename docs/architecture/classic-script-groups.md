@@ -31,14 +31,25 @@ manifest script, and that manifest writes its versioned child scripts in order.
 initialization semantics of the existing classic-script runtime. **Never invoke
 this loader on DOMContentLoaded, asynchronously, or after parsing**.
 
-To add or update a script in an existing group:
-1. Edit only that group's ordered `scriptUrls` array, including the new
-   `?v=<new token>` for changed modules. Do not edit `index.html`.
-2. Keep evaluation-time dependencies ahead of consumers; keep `game.js`
-   outside these groups.
-3. Run `node scripts/test-classic-script-groups.js` and the normal regression
-   suite. The test discovers groups and allows new members without editing a shared
-   test file, while guarding the baseline dependency order.
+To register a new script in an existing group, use an evaluation-time
+prerequisite, a downstream consumer, or both as placement anchors:
+
+```sh
+node scripts/register-classic-script.js pre-game-services js/my-audio-extension.js --after js/audio-system.js --before js/music-system.js
+```
+
+The command checks order against the expanded game page, generates a cache
+version from the script's content, and verifies the manifest's actual parser
+output before saving it. Use parser-blocking classic scripts as anchors.
+Anchors may be outside the group when the group's parser position can satisfy
+them. Use this command for scripts owned directly by a classic group. Feature
+loaders still own their nested dependencies and runtime initialization.
+Keep `game.js` at its existing startup entrypoint.
+
+For updates to existing scripts, run `node scripts/check-cache-busts.js --fix`.
+Run `node scripts/test-classic-script-groups.js` and the regression suite to
+check the resulting startup. The group test discovers members from the
+production manifest output and keeps the existing dependency order checks.
 
 The manifests are fetched with `?load=<Date.now()>` per navigation so manifest
 edits do not require touching a common index cache token. Child modules retain
@@ -68,11 +79,16 @@ their cache-version bumps do not require changes to `docs/index.html`:
 | `farm-buildings.js` (existing on main) | `house-pieces.js` | After farm troughs, before creature death |
 | `romance-runtime.js` | `romance-system.js` | After spouse kiss motion, before NPC command wheel |
 
-**Update the respective manifest's child `?v=` token, not the shared index page.**
+The cache repair command updates each of these child URLs in its owning manifest.
 The existing `farm-buildings.js` group also owns farm buildings and troughs.
 Its house URL retains a separate `surfaceUv=` generation, equal to
 `house-pieces.js`'s default. Emitted HTML uses `&amp;surfaceUv`, which
 the browser decodes into a second URL parameter.
+Add or remove shared UV scripts through the `naturalSurfaceScript(...)` entries
+in HousePieces. Run `node scripts/check-cache-busts.js --fix` after editing
+one of those scripts or changing membership. It derives the shared generation
+from the member files, synchronizes the launch URLs and fallback tokens, and
+refreshes the HousePieces bootstrap for callers using its fallback.
 
 Four new tiny parser-blocking manifests are fetched fresh per navigation.
 HousePieces reuses the existing farm-buildings manifest rather than adding

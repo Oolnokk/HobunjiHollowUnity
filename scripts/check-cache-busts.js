@@ -21,10 +21,11 @@
 'use strict';
 
 const { execFileSync } = require('child_process');
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { isNavigationFreshClassicManifest } = require('./cache-bust-ownership-policy.js'); // Avoid treating parser-fresh manifests as same-named gameplay modules.
+const {
+  freshToken, contentToken, REGISTERED_SCRIPT_PREFIX, isNavigationFreshClassicManifest,
+} = require('./cache-bust-ownership-policy.js');
 
 const args = process.argv.slice(2);
 const fix = args.includes('--fix');
@@ -86,6 +87,63 @@ function matchesTarget(sourceFile, text, offset, prefix, changedFile, sameNamePa
   return fromRoot === changedFile;
 }
 
+function naturalSurfaceMembers(loader) {
+  return new Set(Array.from((loader || '').matchAll(/\bnaturalSurfaceScript\(\s*['"]([A-Za-z0-9_.-]+\.js)['"]\s*\)/g),
+    match => 'docs/js/' + match[1]));
+}
+
+function findNaturalSurfaceGeneration(sources, baseline, byName) {
+  // HousePieces authors the membership. Its query overrides and both fallback
+  // paths are references to the same cache generation.
+  const loader = 'docs/js/house-pieces.js'; // Resolves the children relative to itself.
+  const urls = /((?<![A-Za-z0-9_.-])house-pieces\.js\?(?:[^"'<>?\s#]*?&(?:amp;)?)?surfaceUv=)([A-Za-z0-9_-]+)/dg; // Matches raw JS and HTML-escaped URLs.
+  const defaults = /searchParams\.get\('surfaceUv'\)\s*\|\|\s*'([A-Za-z0-9_-]+)'\)\s*:\s*'([A-Za-z0-9_-]+)'/d; // Both branches of the shipped loader's fallback.
+  const currentText = new Map(sources.map(({ file, text }) => [file, text])); // Source bytes for grouped members and URL owners.
+  const members = naturalSurfaceMembers(currentText.get(loader)); // Includes untracked files added to the loader.
+  if (!currentText.has(loader)) return { members, stale: null };
+
+  const fallback = currentText.get(loader).match(defaults); // The two fallback token spans in the loader.
+  if (!fallback) throw new Error(loader + ': cannot find the surfaceUv fallback tokens');
+  const refs = [1, 2].map(index => ({ file: loader, token: fallback[index], start: fallback.indices[index][0] })); // Used for validation and exact-span repair.
+  for (const { file, text } of sources) {
+    if (!text.includes('surfaceUv=')) continue;
+    for (const match of text.matchAll(urls)) {
+      if (matchesTarget(file, text, match.index, match[1], loader, byName.get(path.basename(loader)))) {
+        refs.push({ file, token: match[2], start: match.indices[2][0] });
+      }
+    }
+  }
+
+  const oldText = new Map(baseline.map(({ file, text }) => [file, text])); // Text at the cache-check baseline.
+  const oldMembers = naturalSurfaceMembers(oldText.get(loader)); // Detect members removed from the loader as well as additions.
+  const content = [...members].sort().map(file => {
+    if (!currentText.has(file)) throw new Error(loader + ': missing surfaceUv member ' + file);
+    return [file, currentText.get(file)];
+  }); // Sorted names and exact content give the shared generation a stable identity.
+  const changed = oldMembers.size !== members.size ||
+    content.some(([file, text]) => !oldMembers.has(file) || oldText.get(file) !== text); // Ignore unrelated HousePieces edits.
+  const oldFallback = oldText.get(loader)?.match(defaults); // Determines whether the bootstrap itself must refresh for fallback-only URLs.
+  const loaderVersion = oldFallback && (oldFallback[1] !== fallback[1] || oldFallback[2] !== fallback[2])
+    ? { file: loader, token: contentToken('house-', currentText.get(loader)) }
+    : null; // A content-based bootstrap URL also refreshes after repeat edits against the same base.
+  if (!changed && refs.every(({ token }) => token === fallback[1])) return { members, stale: null, loaderVersion };
+
+  const token = contentToken('uv-', JSON.stringify(content)); // A second child edit against the same base still requires a new URL.
+  const staleRefs = refs.filter(ref => ref.token !== token); // A partial refresh leaves at least one stale route.
+  return { members, stale: staleRefs.length ? { token, staleRefs } : null, loaderVersion };
+}
+
+function bumpNaturalSurfaceGeneration({ token, staleRefs }) {
+  // Apply edits back to front so earlier offsets survive changes in token length.
+  for (const file of new Set(staleRefs.map(ref => ref.file))) {
+    const edits = staleRefs.filter(ref => ref.file === file).sort((a, b) => b.start - a.start); // Token spans within this launcher or fallback.
+    let text = fs.readFileSync(file, 'utf8'); // Rewritten once for all token spans in the file.
+    for (const edit of edits) text = text.slice(0, edit.start) + token + text.slice(edit.start + edit.token.length);
+    fs.writeFileSync(file, text);
+  }
+  console.log('  bumped natural-surface UV scripts -> surfaceUv=' + token);
+}
+
 function findStale() {
   // Compare actual baseline tokens: one updated reference or moving a stale
   // line must not conceal stale URLs in other loaders.
@@ -110,6 +168,7 @@ function findStale() {
     if (!byName.has(base)) byName.set(base, []);
     byName.get(base).push(file);
   }
+  const naturalSurface = findNaturalSurfaceGeneration(sources, baseline, byName); // Inherited references that are invisible to the literal URL scan below.
   const stale = [];
   const unversioned = [];
   const freshManifests = []; // Report manifests whose per-navigation loader query already guarantees fresh script contents.
@@ -129,33 +188,33 @@ function findStale() {
       }
     }
 
-    if (!refs.length) { unversioned.push(changedFile); continue; }
+    if (!refs.length) {
+      if (!naturalSurface.members.has(changedFile)) unversioned.push(changedFile);
+      continue;
+    }
     const oldTokens = new Set(); // All tokens for this module at the baseline.
     for (const {file,text} of baseline) {
       for (const pattern of patterns) for (const match of text.matchAll(pattern)) {
         if (matchesTarget(file,text,match.index,match[1],changedFile,sameNamePaths)) oldTokens.add(match[2]);
       }
     }
-    const staleRefs = refs.filter(ref => oldTokens.has(ref.token));
+    // A freshly registered script may have no old URLs in Git. Validate generated versions against its current bytes too.
+    const registered = refs.some(ref => ref.token.startsWith(REGISTERED_SCRIPT_PREFIX)); // Keep content-based versions on subsequent fixes.
+    const expectedToken = changedFile === naturalSurface.loaderVersion?.file ? naturalSurface.loaderVersion.token
+      : registered ? contentToken(REGISTERED_SCRIPT_PREFIX, fs.readFileSync(changedFile)) : null;
+    const staleRefs = refs.filter(ref => expectedToken ? ref.token !== expectedToken : oldTokens.has(ref.token));
     // The fixer retains all refs so every loader converges on one token.
-    if (staleRefs.length) stale.push({ changedFile, refs, staleRefs, sameNamePaths });
+    if (staleRefs.length) stale.push({ changedFile, refs, staleRefs, sameNamePaths, expectedToken });
   }
-  return { changed, stale, unversioned, freshManifests };
-}
-
-function freshToken(file) {
-  const now = new Date();
-  const date = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
-  const hash = crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex').slice(0, 7);
-  return `${date}h${hash}`;
+  return { changed, stale, unversioned, freshManifests, staleSurface: naturalSurface.stale };
 }
 
 function bump(stale) {
   const docsFiles = listFiles('docs');
   const testFiles = fs.readdirSync('scripts').filter(name => /^test-.*\.js$/.test(name)).map(name => path.join('scripts', name));
-  for (const { changedFile, refs, sameNamePaths } of stale) {
+  for (const { changedFile, refs, sameNamePaths, expectedToken } of stale) {
     const base = path.basename(changedFile);
-    const token = freshToken(changedFile);
+    const token = expectedToken || freshToken(changedFile);
     const patterns = refPatterns(base);
     // Tests are only rewritten where they pin a token docs/ actually ships, so
     // fixture URLs with placeholder tokens (e.g. `?v=test`) are left alone.
@@ -178,15 +237,17 @@ function bump(stale) {
 let result = findStale();
 if (fix) {
   // Each pass can dirty loaders that were clean before; stop once nothing is stale.
-  for (let pass = 0; result.stale.length && pass < 20; pass++) {
-    bump(result.stale);
+  for (let pass = 0; (result.stale.length || result.staleSurface) && pass < 20; pass++) {
+    // Repair fallbacks before hashing any ordinary loader URL in the next pass.
+    if (result.staleSurface) bumpNaturalSurfaceGeneration(result.staleSurface);
+    else bump(result.stale);
     result = findStale();
   }
 }
 
-const { changed, stale, unversioned, freshManifests } = result;
+const { changed, stale, unversioned, freshManifests, staleSurface } = result;
 
-if (!changed.length) {
+if (!changed.length && !staleSurface) {
   console.log('No changed docs/ scripts to check.');
   process.exit(0);
 }
@@ -198,6 +259,11 @@ if (unversioned.length) {
   for (const file of unversioned) console.log(`  ${file}`);
 }
 
+if (staleSurface) {
+  console.error('\nFAIL: natural-surface UV scripts need a shared surfaceUv=' + staleSurface.token + ' generation.');
+  for (const ref of new Set(staleSurface.staleRefs.map(r => r.file + ' -> surfaceUv=' + r.token))) console.error('      ' + ref);
+}
+
 if (stale.length) {
   console.error(`\nFAIL: ${stale.length} changed module(s) kept a stale cache-bust token.`);
   console.error('Returning players will run the cached old copy of these files.\n');
@@ -205,6 +271,8 @@ if (stale.length) {
     console.error(`  ${changedFile}`);
     for (const ref of new Set(staleRefs.map(r => `${r.file} -> ${r.url}`))) console.error(`      ${ref}`);
   }
+}
+if (stale.length || staleSurface) {
   console.error('\nRun `node scripts/check-cache-busts.js --fix` to bump them (and every loader');
   console.error('up the chain) automatically, then commit the result.\n');
   process.exit(1);
