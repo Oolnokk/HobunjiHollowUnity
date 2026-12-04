@@ -194,6 +194,7 @@ const server = http.createServer((request, response) => {
       'Ceiling ice must grow downward from the ceiling using real authored Furniture Editor facets and reversible growth');
     assert(geometryResult.initialGlbEmpty && geometryResult.glbAfterReady && geometryResult.glbReadyPreservesCallback, 'Imported GLB should gain ice after load and retain source-ready callbacks');
 
+    await page.addScriptTag({url:'/docs/js/actor-surface-effects.js'});
     await page.addScriptTag({url:'/docs/js/combat/combat-minion.js'});
     await page.addScriptTag({url:'/docs/js/character-spine.js'});
     await page.addScriptTag({url:'/docs/js/png-plane-avatar.js'});
