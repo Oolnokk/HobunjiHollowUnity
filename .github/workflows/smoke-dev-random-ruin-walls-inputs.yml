@@ -172,12 +172,16 @@ jobs:
               // Spawn proximity alone no longer guarantees a prompt. Explicitly
               // select the point-only exit to exercise the popup wiring; the
               // separate real-ray regression covers camera selection.
+              stage('wait for entrance navigation to become available');
+              await page.waitForFunction(() => window.DevRandomRuinInteractions.snapshot().navigationAvailable, null, {timeout:90000,polling:250});
               stage('probe aimed exit');
               const aimedExit = await page.evaluate(() => {
                 const targeting = window.InteractionTargeting;
+                const candidateKeys = []; // Preserve real provider evidence for a failed probe.
                 const original = targeting.configureGeometry({
                   sightClear: hit => !!hit?.candidate,
                   focusBoxes: (candidates, _maxDistance, accept) => {
+                    candidateKeys.push(...candidates.map(entry=>typeof entry.data==='string'?entry.data:entry.id));
                     const candidate = candidates.find(entry => typeof entry.data === 'string' && entry.data.includes('|exit|'));
                     if (!candidate) return null;
                     const hit = {candidate, point:candidate.box.getCenter(new THREE.Vector3()), distanceWorld:1,
@@ -187,7 +191,9 @@ jobs:
                 }); // Override the shared geometry authority, not its already-captured legacy functions.
                 try {
                   window.DevRandomRuinInteractions.refresh();
-                  return {interactions:window.DevRandomRuinInteractions.snapshot(),popup:window.WorldPopupText.debugSnapshot()};
+                  return {interactions:window.DevRandomRuinInteractions.snapshot(),popup:window.WorldPopupText.debugSnapshot(),candidateKeys,
+                    exitControls:window.DevRandomRuin.getInteractionControls().filter(control=>control.kind==='exit').map(control=>({point:control.point,floorY:control.floorY,range:control.range})),
+                    supportY:window.DevRandomRuin.getPlayerGroundSupportY?.()};
                 } finally {
                   targeting.configureGeometry(original);
                   window.DevRandomRuinInteractions.refresh();
@@ -286,7 +292,7 @@ jobs:
               });
 
               stage('validate wall, framebuffer and interaction assertions');
-              console.log(JSON.stringify({ state, framebuffer }, null, 2));
+              console.log(JSON.stringify({ state, framebuffer, aimedExit }, null, 2));
               assert.equal(state.area, 'map_i_dev_random_ruin');
               assert.equal(state.gameStarted, true, 'smoke must exercise the running gameplay renderer');
               assert.equal(state.wallSource.enabled, true, 'structural wall switch must be permanently enabled');

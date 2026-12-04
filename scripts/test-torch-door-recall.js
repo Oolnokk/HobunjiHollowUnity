@@ -112,6 +112,7 @@ assert.match(arch, /if \(deps\.WHEEL_SLOTS\.includes\(slot\.data\)\) deps\.setLa
 const navigationSource = sourceBetween(game, '      function isAreaNavigationAction(action) {', '      function eligibleWorldButtons(buttons) {');
 const torchSource = sourceBetween(game, '      function adventuringToolActionButtons() {', '      function campfireActionButtons(');
 const siteSource = sourceBetween(game, '      function ruinEntranceAt(', '      function computeActionButtonsImpl(');
+const worldClassifier = sourceBetween(game, '      function isWorldActionButton(button) {', '      function worldInputForButton(');
 let opens=0, saves=0, exits=0, travels=0, notices=0;
 const wood = {
   navigationDoor: true,
@@ -129,7 +130,7 @@ const doorWindow = {
 };
 const dc = vm.createContext({
   window:doorWindow, console, performance:{now:()=>0},
-  currentArea:'farm', player:{x:16,y:16}, TILE:32,
+  currentArea:'farm', player:{x:16,y:16}, TILE:32, activeTool:'adventuring', heldMode:'tool',
   menuOpen:false, dialogueOpen:false, paused:false, farmEditMode:false, sceneTransDir:0, sitInteraction:null,
   PLAYER_ACTION_LOCK_ID:'player', _pendingSpotTransition:null, _spotLastArea:'farm',
   _travelAreaOf:area=>area, canUseRoofSpot:()=>true, areaNavigationClaimKey:'',
@@ -143,7 +144,7 @@ const dc = vm.createContext({
 });
 vm.runInContext(read('docs/js/world-action-input-claims.js'),dc);
 vm.runInContext(read('docs/js/action-prompt-ui.js'),dc);
-vm.runInContext(navigationSource+'\n'+torchSource+'\n'+siteSource+'\nfunction computeActionButtonsImpl(){return adventuringToolActionButtons();}',dc);
+vm.runInContext(navigationSource+'\n'+torchSource+'\n'+siteSource+'\n'+worldClassifier+'\nfunction computeActionButtonsImpl(){return adventuringToolActionButtons();}',dc);
 const buttons=()=>vm.runInContext('computeActionButtons()',dc);
 const route=doorWindow.GameplayInputRouter.route;
 const claim=()=>vm.runInContext('syncAreaNavigationClaim(areaNavigationButton())',dc);

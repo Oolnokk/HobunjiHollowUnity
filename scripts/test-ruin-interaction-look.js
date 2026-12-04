@@ -152,6 +152,12 @@ assert.equal(exitRows[0]?.manualDoor,false,'point-only exit does not require a p
 assert.equal(exitRows[0]?.navigationAction,true);
 player=new Vector3(0,2,1);
 assert.equal(providerRows(0).length,0,'point-only exit cannot activate from a stacked floor');
+exitControl.floorY=0;
+assert.equal(providerRows(0).length,1,'explicit entrance floor uses physical support instead of decorative avatar height');
+floor=4;player=new Vector3(0,0,1);
+assert.equal(providerRows(0).length,0,'point-only exit rejects a different supported floor even if visual height matches');
+floor=0;
+delete exitControl.floorY;
 player=new Vector3(0,0,1);
 // A softlocked player must be able to reset even with no usable camera ray.
 let localDistance=.3,resetCount=0;

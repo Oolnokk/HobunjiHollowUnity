@@ -359,7 +359,7 @@
             : horizontalDistanceToOwner(owner, player, point);
         if (distance > range) continue;
         if (manualDoor && control.floorY==null && !onFloor(focusBox.min.y)) continue; // Legacy markers without an explicit floor cannot claim a stacked story.
-        if (!owner && point && Math.abs(player.y-point.y)>.9) continue; // Point-only exits must not activate from a stacked floor.
+        if (!owner && point && control.floorY==null && Math.abs(player.y-point.y)>.9) continue; // Legacy point controls use visual height only when no authoritative floor is supplied.
         const labelValue = typeof control.label === 'function' ? control.label() : control.label;
         const label = String(labelValue || 'Interact');
         const identity = `${kind}|${owner?.id || owner?.name || (point ? `${point.x},${point.y},${point.z}` : '')}|${label}`;
@@ -811,6 +811,7 @@
     snapshot() {
       return {
         active:inRuin(),
+        navigationAvailable:inRuin() && deps?.canUseAreaNavigation?.() !== false, // Diagnostic: distinguish a transition/modal gate from a missing ray target.
         nativeProviderMode:true,
         normalActionBarProvider:true,
         customPromptBridgeInstalled:false,

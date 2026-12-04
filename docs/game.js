@@ -28864,11 +28864,13 @@
         const selectedItemCount = selectedItemKey ? (inventory[selectedItemKey] || 0) : 0;
         const actionContext = { reticle, aimedObject: obj, objectActionIds: new Set() }; // Pass aimed object and provider responses through this one action-bar refresh.
         const heldUtility = window.AdventuringTools?.isHoldingTorch?.() || window.AdventuringJug?.held?.(); // Query world providers once for desktop/controller.
-        const worldRows = lastInputDevice !== 'touch' && heldUtility
-          ? computeActionButtons({ ...actionContext, worldOnly: true }) : null;
+        const showWorldAlongsideUtility = lastInputDevice !== 'touch' && !!heldUtility; // Desktop world prompts coexist with authored equipment slots.
+        if (showWorldAlongsideUtility) actionContext.worldOnly = true;
+        const resolvedButtons = computeActionButtons(actionContext); // Exactly one provider pass for this refresh.
+        const worldRows = showWorldAlongsideUtility ? resolvedButtons : null;
         const btns = worldRows
           ? adventuringToolActionButtons().concat(worldRows.filter(button => button.navigationAction))
-          : computeActionButtons(actionContext);
+          : resolvedButtons;
         syncAreaNavigationClaim(btns.find(button => button.navigationAction));
         const archLayout = window.ActionPromptUI.createActionArchLayout(btns, heldMode, sitInteraction); // Shared physical placement also drives floating prompt inputs.
         const { nonClimbBtns } = archLayout; // Kept for activeAction selection even when the DOM arch needs no rebuild.
@@ -29947,7 +29949,7 @@
         // The dispatcher already offered explicit legacy claims. Only a row that
         // advertises this input can use the remaining press before Jump/Climb.
         const btn = computeActionButtons().find(b => b.inputAction === 'interact' && b.allowed !== false
-          && !isWorldActionButton(b) && !b.navigationAction && !b.nativeInput && window.GameplayInputRouter.canOfferWorldAction(b));
+          && !Object.hasOwn(b, 'worldInput') && !b.navigationAction && !b.nativeInput && window.GameplayInputRouter.canOfferWorldAction(b));
         if (!btn) { performJumpAction(); return; } // Pad A doubles as Jump/Climb when there is nothing to interact with.
         activeAction = btn.action;
         useActiveAction();

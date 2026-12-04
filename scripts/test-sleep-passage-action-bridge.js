@@ -237,6 +237,10 @@ assert.deepEqual(opened, ['sleep'], 'an explicitly advertised legacy Interact ca
 assert.equal(jumpCount, 1);
 passageOpen = false;
 opened = [];
+offeredActions = [{allowed:true,action:'obj_interact',inputAction:'interact',worldInput:'interactA'}];
+runInteract();
+assert.deepEqual(opened, [], 'legacy Interact cannot steal a logically remapped world row');
+assert.equal(jumpCount, 2);
 contexts = [];
 const originalOpen = windowStub.CalendarSystem.openTimePassage;
 windowStub.CalendarSystem.openTimePassage = () => false;
