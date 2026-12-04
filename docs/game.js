@@ -6584,7 +6584,7 @@
         if (!window.AudioSystem?.footstepAdvance(c, distPx)) return;
         const spatial = window.AudioSystem?.combatAudioSpatial(c, { earshotTiles: 9 }); // Footstep falloff includes real cliff/branch height, not just flat map distance.
         if (!spatial || spatial.gain <= 0.002) return;
-        const tile = window.AudioSystem?.footstepTileAt(c.areaId, c.x, c.y, c.areaGrid);
+        const tile = window.AudioSystem?.footstepTileAt(c.areaId, c.x, c.y, c.areaGrid, c.physicalFeetY ?? c.avatarRef?.group?.position?.y);
         if (c.isCompanion) { window.AudioSystem?.playFootstepSfx(c.areaId, tile, spatial.gain * window.AudioSystem.FOOTSTEP_QUIET_SCALE); return; }
         window.AudioSystem?.playFootstepSfx(c.areaId, tile, spatial.gain, spatial.panX, { source: c }); // 3D source lets recorded and procedural hostile steps share weapon HRTF.
       }
@@ -14072,7 +14072,7 @@
             const source = { x: wx, y: wy, areaId: this.area, root }; // Real walker elevation stays attached to its audible footfalls.
             const spatial = window.AudioSystem?.combatAudioSpatial(source, { earshotTiles: 9 });
             if (!spatial || spatial.gain <= 0.002) return;
-            const tile = window.AudioSystem?.footstepTileAt(this.area, wx, wy, npcGridForArea(this.area));
+            const tile = window.AudioSystem?.footstepTileAt(this.area, wx, wy, npcGridForArea(this.area), root.position.y);
             window.AudioSystem?.playFootstepSfx(this.area, tile, spatial.gain, spatial.panX, { source });
           },
           // Ad-hoc grid pathfinding fallback — used when neither a direct
@@ -32106,9 +32106,8 @@
         const walker = npcWalkers.find(w => w.rec?.id === npcId);
         if (!walker || !window.AudioSystem) return null;
         const wx = walker.root.position.x * TILE, wy = walker.root.position.z * TILE;
-        const tile = window.AudioSystem.footstepTileAt(walker.area, wx, wy, npcGridForArea(walker.area));
-        const surfaceKey = window.AudioSystem.footstepSurfaceKey(walker.area, tile?.type ?? null);
-        const urls = window.AudioSystem.gameAudioConfig()?.footsteps?.surfaces?.[surfaceKey]?.urls;
+        const tile = window.AudioSystem.footstepTileAt(walker.area, wx, wy, npcGridForArea(walker.area), walker.root.position.y);
+        const urls = window.AudioSystem.footstepSampleUrls(walker.area, tile);
         if (!urls?.length) return null;
         const url = urls[Math.floor(Math.random() * urls.length)];
         try { return new URL(url, document.baseURI).href; } catch { return url; }
@@ -32121,12 +32120,17 @@
         getCurrentArea: () => currentArea,
         listInstrumentPerformers,
         getNpcFootstepSampleUrl: npcFootstepSampleUrl,
+        getNpcMusicGain: npcId => {
+          const walker = findNpcWalker(npcId); // Use the actual rendered musician, not its schedule destination.
+          const root = walker?.root;
+          if (!root) return 0;
+          return window.AudioSystem?.instrumentMusicGain?.({ x:root.position.x*TILE, y:root.position.z*TILE, areaId:walker.area, root }) ?? 0;
+        },
         // Recordings for the surface under the player, so Kurraya's beat uses real footsteps instead of the synth click.
         getPlayerFootstepSampleUrls: () => {
           if (!window.AudioSystem) return [];
           const tile = window.AudioSystem.footstepTileAt(currentArea, player.x, player.y, window.GridTileAccessors.getActiveGrid());
-          const surfaceKey = window.AudioSystem.footstepSurfaceKey(currentArea, tile?.type ?? null);
-          const urls = window.AudioSystem.gameAudioConfig()?.footsteps?.surfaces?.[surfaceKey]?.urls || [];
+          const urls = window.AudioSystem.footstepSampleUrls(currentArea, tile);
           return urls.map(url => { try { return new URL(url, document.baseURI).href; } catch { return url; } });
         },
         showToast,
