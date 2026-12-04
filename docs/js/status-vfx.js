@@ -33,7 +33,7 @@ function frame({deltaMs}){
  for(const [entity,state] of actors){
   try{
    if(entity.exhaustion?.active){state.amounts.exhausted=99;state.amounts.blackStamina=Math.max(1,100-entity.exhaustion.blackStamina);}else{delete state.amounts.exhausted;delete state.amounts.blackStamina;}
-   const ids=Object.keys(state.amounts);
+   const ids=Object.keys(state.amounts).sort(); // Stable mask composition order for identical sets of conditions.
    if(!ids.length||entity.health<=0){cleanup(state);actors.delete(entity);continue;}
    const root=rootFor(entity);if(!root?.getWorldPosition||!inScene(root,scene)){
      if(state.root)cleanup(state);state.missing+=delta;if(state.missing>5000)actors.delete(entity);continue;
@@ -44,7 +44,7 @@ function frame({deltaMs}){
      const key='status-'+id;request(key);const def=recipes.get(key);if(!def)continue;
      for(const surface of def.surfaces||[])surfaces.push({...surface,statusId:id});
      const live=state.loops.get(id);if(live&&!live.disposed)continue;
-     if(cycleSprites>=MAX_CYCLE_SPRITES)continue;
+     if(cycleSprites>=MAX_CYCLE_SPRITES||!def.layers.some(l=>l.enabled))continue;
      const i=global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:state.anatomy,loop:true,budget:12,spriteBudget:Math.min(20,MAX_CYCLE_SPRITES-cycleSprites)});
      if(i){state.loops.set(id,i);cycleSprites+=i.spriteCapacity||0;}
    }
