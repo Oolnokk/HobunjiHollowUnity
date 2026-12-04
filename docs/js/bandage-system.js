@@ -500,7 +500,7 @@
         active: state.active,
         paused: state.active && state.paused,
         clock: 'gameplay-delta',
-        latestChange: 'Using a world interaction, held item, tool, or attack cancels bandaging before the action proceeds.',
+        latestChange: 'Bandaging cleanses harmful afflictions only; enhanced resources and drunkenness are preserved.',
         cost: 'time-and-interruption-only',
         durationMs: DURATION_MS,
         midpointMs: DURATION_MS / 2,
