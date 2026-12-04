@@ -13,7 +13,8 @@
     "layers": {
       "base": "A",
       "trim": "B",
-      "accent": "C"
+      "accent": "C",
+      "fixed": "NONE"
     }
   },
   "parts": {
@@ -56,6 +57,25 @@
             }
           },
           "layerRole": "trim"
+        },
+        "fixed": {
+          "image": {
+            "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf-extras3.png"
+          },
+          "spriteStyle": {
+            "base": {
+              "xform": {
+                "head": {
+                  "ax": -0.2,
+                  "ay": 0,
+                  "scaleX": 2.55,
+                  "scaleY": 2.55,
+                  "rotDeg": 0
+                }
+              }
+            }
+          },
+          "layerRole": "fixed"
         }
       }
     }
@@ -102,6 +122,25 @@
                 }
               },
               "layerRole": "trim"
+            },
+            "fixed": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf-extras3_mashtzarr_m.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "fixed"
             }
           }
         }
@@ -148,6 +187,25 @@
                 }
               },
               "layerRole": "trim"
+            },
+            "fixed": {
+              "image": {
+                "url": "./assets/cosmetics/clothes/masks/festivalmask_gar-wolf-extras3_mashtzarr_f.png"
+              },
+              "spriteStyle": {
+                "base": {
+                  "xform": {
+                    "head": {
+                      "ax": -0.2,
+                      "ay": 0,
+                      "scaleX": 2.55,
+                      "scaleY": 2.55,
+                      "rotDeg": 0
+                    }
+                  }
+                }
+              },
+              "layerRole": "fixed"
             }
           }
         }

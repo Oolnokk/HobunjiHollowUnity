@@ -7631,6 +7631,7 @@
       });
 
       function updateHostiles(dt) {
+        const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Exact native AI gate, including remote co-op ticks and async arrivals.
         const simPlayers = _areaScopeDepth > 0 ? window.ActorRegistry.playersInArea(currentArea) : players; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
         window.WildlifeFoodWeb?.tickParticles?.(dt); // Integrates scene-owned dig clods even when their owner is out of visual range.
         const foodWebCtx = { zoneId: currentArea, tile: TILE, canOccupyAt, moveCreatureToward }; // Shared across the actor batch to avoid per-animal allocation.
@@ -7655,6 +7656,7 @@
             if (!c._downed && !c._deathTransitionStarted) transitionCreatureToDeath(c, c.x, c.y);
             continue;
           }
+          if (marchSuppressesArea && !c.isHarlyaoArmyMember && !c.isCompanion) continue; // Only the spectral army may enter the outdoor hostile simulation during its march.
           currentHostilesFrame.push(c);
           if (c.def?.diet !== 'herbivore' || c.state !== 'at-station-grazing') continue;
           const patchPrey = grazingPreyByPatchFrame.get(c.grazingPatchId) || []; // Narrows predator scans to grazing herbivores at their linked patch.
@@ -9261,9 +9263,10 @@
         if (!hasActiveCompanionForPlayer) updateAvatarDepthPriority(false);
         let playerIdleThisFrame; // Resolve shared idle state only if a non-combat companion needs it.
         const siccedThisFrame = hasActiveCompanionForPlayer ? window.EnchantmentSystem?.getCurrentSiccedTarget?.(currentArea) : null; // One mark scan for all owned companions.
+        const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Player-owned pets/mounts are not wildlife; hostile beastmaster companions are.
         for (const c of visualCompanionObjects) {
           if (c.health <= 0) continue;
-          if (c.areaId !== currentArea) continue;
+          if (c.areaId !== currentArea || (marchSuppressesArea && c.banditCompanion)) continue;
           if (c.stableRole !== 'shoulderPet' && c.tzatzulCapturedBy) {
             window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, 0, false, true); // A carrier owns height and position, not follower flight.
             updateCreatureMesh(c, dt, c.facing);
@@ -14797,6 +14800,9 @@
           // array or doing an O(n) `.includes()` check every iteration.
           for (let i = npcWalkers.length - 1; i >= 0; i--) {
             const w = npcWalkers[i];
+            const marchHidesWalker = w.rec?.scheduleHooks?.__porakanekiCampRuntime && window.HarlyaoNightMarch?.suppressesExterior?.(w.area || w.rec.scheduleHooks.defaultMapId); // Tribal chiefs use the civilian walker, not the hunter runtime.
+            if (marchHidesWalker) { if (w._marchPriorVisible === undefined) w._marchPriorVisible = w.root.visible; w.root.visible = false; continue; }
+            if (w._marchPriorVisible !== undefined) { w.root.visible = w._marchPriorVisible; delete w._marchPriorVisible; }
             if (w.combatTutorialSuspended) { w.root.visible = false; continue; } // Oddclaw's combat rig temporarily owns his presence.
             if (window.FestivalWheelDanceRuntime?.isPartner?.(w)) continue; // Paired dance owns this avatar's visual transform and temporarily suspends only its walker AI.
             if (w._npcUpdateError?.retryAt > npcUpdateNowMs) continue;
@@ -15385,6 +15391,7 @@
       // currently standing in mapId; only removes the player/tool meshes
       // from the outgoing scene when they actually are.
       function discardBuildingScene(mapId, options = {}) {
+        window.HarlyaoNightMarch?.beforeDenDiscard?.(mapId); // Return temporary shelter residents before ordinary cave teardown owns its native occupants.
         invalidatePendingBuildingLoad(mapId); // Live layout swaps invalidate a pending older interior, not just cached geometry.
         const info = _buildingScenes.get(mapId);
         if (!info?.scene) { _buildingScenes.delete(mapId); return; }
@@ -16948,6 +16955,7 @@
         }
       }
       function zoneEvictionBlocker(mapId) {
+        if (window.HarlyaoNightMarch?.pinsShelterZone?.(mapId)) return 'march shelter'; // The original scene/grid is still owned by temporary cave transfers.
         if (mapId === window.DevSpawner?.DEV_ARENA_ZONE_ID || mapId === window.DevSpawner?.WILDERNESS_LAB_ZONE_ID) return 'dev zone';
         for (const c of zoneResidents(mapId)) if (!c._wildlifeVisualsReleased && !c.isCompanion) return 'resident rig';
         return null;
@@ -17046,6 +17054,7 @@
         const keep = new Set(inactive.slice(Math.max(0, inactive.length - zoneCacheMaxInactive())));
         for (const mapId of [..._zoneScenes.keys()]) {
           if (mapId === currentArea || occupied.has(mapId) || keep.has(mapId)) { entry.kept.push(mapId); continue; }
+          if (window.HarlyaoNightMarch?.pinsShelterZone?.(mapId)) { entry.blocked.push(`${mapId}: march shelter`); continue; }
           releaseResidentRigs(mapId);
           let blocker = zoneEvictionBlocker(mapId);
           if (blocker === 'resident rig' && window.ZoneBanditRelease.releaseZone(mapId)) blocker = zoneEvictionBlocker(mapId); // Only when bandits are the sole pin; see js/zone-bandit-release.js.

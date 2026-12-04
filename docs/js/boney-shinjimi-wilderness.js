@@ -275,13 +275,13 @@
   }
   async function ensureWalker() {
     const scene=activeScene(); // The constructor may finish after a same-zone scene swap.
-    if(walker||walkerBuild.busy||!deps?.makeNpcWalker||!state.home||area()!==state.zone||!scene)return;
+    if(walker||walkerBuild.busy||!deps?.makeNpcWalker||!state.home||area()!==state.zone||!scene||window.HarlyaoNightMarch?.suppressesExterior?.(state.zone))return;
     const buildToken=walkerBuild.begin(); // A superseded builder cannot unlock a newer asynchronous walker request.
     const serial=generation,spot=state.target||{c:state.home.c+1,r:state.home.r+3};
     try {
       const w=await deps.makeNpcWalker(record(),{area:state.zone,c:spot.c,r:spot.r});
       if(!w)return;
-      if(serial!==generation||area()!==state.zone||scene!==activeScene()||!walkerBuild.owns(buildToken)||!state.home||state.phase==='complete'||state.phase==='waiting') {
+      if(window.HarlyaoNightMarch?.suppressesExterior?.(state.zone)||serial!==generation||area()!==state.zone||scene!==activeScene()||!walkerBuild.owns(buildToken)||!state.home||state.phase==='complete'||state.phase==='waiting') {
         deps?.despawnNpcWalker?.(w,true);return; // This constructor owns the unadopted result; the canonical visitor disposer may retire it.
       }
       walker=w;
@@ -675,6 +675,10 @@
 
   function update(dt) {
     if(!deps||window.__hobunjiGameStarted!==true)return;
+    if(window.HarlyaoNightMarch?.suppressesExterior?.(state.zone)||window.HarlyaoNightMarch?.suppressesExterior?.(area())) {
+      if(walker||walkerBuild.busy)releaseWalker(); // Preserve encounter phase/site; do not simulate or materialize the Fey wanderer.
+      return;
+    }
     dt=clamp(finite(dt),0,0.1);
     newMoonEncounter();
     ensureSite();

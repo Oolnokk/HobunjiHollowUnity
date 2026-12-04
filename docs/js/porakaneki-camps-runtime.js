@@ -2096,7 +2096,7 @@
     // Both asynchronous boundaries may cross a map transition, radius exit,
     // resident death or camp replacement. Never build/publish a stale resident.
     const camp = hunter?.camp;
-    return !!camp && !hunter.slain && !hunter.nightSheltered && !hunter.entity && generation === buildGeneration
+    return !!camp && !window.HarlyaoNightMarch?.suppressesExterior?.(camp.zoneId) && !hunter.slain && !hunter.nightSheltered && !hunter.entity && generation === buildGeneration
       && (hunter.materializationLifeRevision || 0) === lifeRevision
       && currentArea() === camp.zoneId && camp.hunters.includes(hunter) && sharesPlayerChunk(hunter);
   }
@@ -2414,6 +2414,10 @@
     const sleeping = isSleepingHour(); // A night/day transition must disband/reform remote patrols immediately, even between coarse ticks.
     const currentDay = gameDay(); // Remote deaths must be replaced when a calendar day changes, without waiting for a coarse movement tick.
     for (const zoneState of state.zones.values()) {
+      if (window.HarlyaoNightMarch?.suppressesExterior?.(zoneState.zoneId)) {
+        for (const camp of activeCamps(zoneState)) for (const hunter of camp.hunters) hideEntity(hunter); // Preserve actual hunter identities without advancing patrols.
+        continue;
+      }
       const distant = zoneState.zoneId !== activeZone;
       if (distant && coarseDt <= 0) {
         // Immediately seed fresh remote camps and honor bedtime/wake-up transitions,
@@ -2492,9 +2496,11 @@
     // warning remains pending rather than being consumed as a toast.
     updateAllHunters(step, coarseStep);
     if(coarseStep&&!isSleepingHour())cleanupNightCamps(); // Existing coarse clock handles dawn pack-up.
-    if (tribeRuntimes[0] === api) updateChunkEcology(); // One shared pass for every tribe. Assigns only same-stream-chunk actor targets; movement/attacks remain in the existing per-frame combat loops.
-    updateTerritoryWarnings();
-    maybeChiefGreeting();
+    if (tribeRuntimes[0] === api && !window.HarlyaoNightMarch?.suppressesExterior?.(currentArea())) updateChunkEcology(); // One shared pass for every tribe. Assigns only same-stream-chunk actor targets; movement/attacks remain in the existing per-frame combat loops.
+    if (!window.HarlyaoNightMarch?.suppressesExterior?.(currentArea())) {
+      updateTerritoryWarnings();
+      maybeChiefGreeting();
+    }
   }
 
   function installTick(api = window.BanditCamps) {
