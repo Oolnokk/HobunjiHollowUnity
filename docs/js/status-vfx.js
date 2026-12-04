@@ -45,7 +45,7 @@ function frame({deltaMs}){
      for(const surface of def.surfaces||[])surfaces.push({...surface,statusId:id});
      const live=state.loops.get(id);if(live&&!live.disposed)continue;
      if(cycleSprites>=MAX_CYCLE_SPRITES||!def.layers.some(l=>l.enabled))continue;
-     const i=global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:state.anatomy,loop:true,budget:12,spriteBudget:Math.min(20,MAX_CYCLE_SPRITES-cycleSprites)});
+     const i=global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:state.anatomy,loop:true,budget:12,spriteBudget:Math.min(20,MAX_CYCLE_SPRITES-cycleSprites),...(id==='windblownStamina'?{emissionDirection:()=>global.ResourceSystem?.getWindblownDirection?.(entity)}:{})});
      if(i){state.loops.set(id,i);cycleSprites+=i.spriteCapacity||0;}
    }
    for(const [id,i] of state.loops)if(!state.amounts[id]){i?.dispose();state.loops.delete(id);}
