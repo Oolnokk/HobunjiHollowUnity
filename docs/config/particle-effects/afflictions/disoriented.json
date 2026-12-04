@@ -5,47 +5,45 @@
   "seed": 3407333761,
   "layers": [
     {
-      "name": "Slow asymmetric dizziness orbit",
+      "name": "Slow pale dizziness loops around the head",
       "type": "magic",
-      "magicId": "fey-mirage",
+      "magicId": "dead-light-orb",
       "anchor": "head",
-      "anchors": [
-        "head"
-      ],
+      "anchors": [],
       "distribution": "sphere",
-      "radius": 0.065,
-      "space": "released",
+      "radius": 0.035,
+      "space": "attached",
       "start": 0,
-      "duration": 2.4,
-      "burst": 8,
-      "rate": 10,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.25,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 1.2,
+      "life": 1.45,
+      "lifeRandom": 0.1,
+      "size": 0.085,
+      "sizeRandom": 0.15,
+      "speed": 0.18,
+      "spread": 0.35,
       "gravity": 0,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#d6c2ef",
-      "colorB": "#d6c2ef",
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#e0d4ef",
+      "colorB": "#b7a4c8",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.78,
+      "opacity": 0.55,
       "opacityCurve": [
-        0,
+        0.2,
         1,
         0.85,
-        0.5,
+        0.55,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.6,
         1,
         1,
         0.75,
-        0
+        0.3
       ],
       "glowCurve": [
         0.25,
@@ -54,50 +52,26 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
-      ]
-    },
-    {
-      "name": "Soft diagnostic pulse",
-      "type": "ring",
-      "magicId": "dead-light-orb",
-      "anchor": "head",
-      "facing": "camera",
-      "space": "attached",
-      "burst": 1,
-      "rate": 1,
-      "duration": 2.2,
-      "life": 0.9,
-      "lifeRandom": 0,
-      "size": 0.24,
-      "sizeRandom": 0,
-      "speed": 0,
-      "gravity": 0,
-      "spin": 0,
-      "colorA": "#d6c2ef",
-      "colorB": "#d6c2ef",
-      "blend": "additive",
-      "glow": 0.2,
-      "opacity": 0.38,
-      "sizeCurve": [
-        0.55,
-        1,
-        1.4,
-        1.8,
-        2.1
       ],
-      "opacityCurve": [
+      "motion": "authored",
+      "orientation": "fixed",
+      "rotation": [
         0,
-        0.8,
-        0.65,
-        0.3,
+        0,
         0
-      ]
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
