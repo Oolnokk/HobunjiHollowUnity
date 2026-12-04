@@ -22,7 +22,7 @@
       "rate": 0,
       "life": 0.21,
       "lifeRandom": 0,
-      "size": 0.067,
+      "size": 0.055,
       "sizeRandom": 0.15,
       "speed": 0.23,
       "spread": 0.35,
@@ -33,7 +33,7 @@
       "colorB": "#f7d65e",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.95,
+      "opacity": 0.5,
       "opacityCurve": [
         0.2,
         1,
@@ -71,9 +71,9 @@
       ],
       "orientationOffset": 0,
       "stretch": 1,
-      "outline2D": true,
+      "outline2D": false,
       "outlineThickness": 6,
-      "occludesActor": true
+      "occludesActor": false
     },
     {
       "name": "Rapid second flash",
@@ -93,7 +93,7 @@
       "rate": 0,
       "life": 0.21,
       "lifeRandom": 0,
-      "size": 0.067,
+      "size": 0.055,
       "sizeRandom": 0.15,
       "speed": 0.23,
       "spread": 0.35,
@@ -104,7 +104,7 @@
       "colorB": "#f6df8b",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.95,
+      "opacity": 0.5,
       "opacityCurve": [
         0.2,
         1,
@@ -142,9 +142,9 @@
       ],
       "orientationOffset": 0,
       "stretch": 1,
-      "outline2D": true,
+      "outline2D": false,
       "outlineThickness": 6,
-      "occludesActor": true
+      "occludesActor": false
     }
   ],
   "effectMode": "cycle"

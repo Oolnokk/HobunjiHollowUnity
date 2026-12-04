@@ -19,7 +19,7 @@
       "rate": 0,
       "life": 0.85,
       "lifeRandom": 0.1,
-      "size": 0.19,
+      "size": 0.156,
       "sizeRandom": 0.15,
       "speed": 0,
       "spread": 0.25,
@@ -30,7 +30,7 @@
       "colorB": "#f6d39a",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.48,
+      "opacity": 0.31,
       "opacityCurve": [
         0.35,
         1,
@@ -68,9 +68,9 @@
       ],
       "orientationOffset": 0,
       "stretch": 1,
-      "outline2D": true,
+      "outline2D": false,
       "outlineThickness": 6,
-      "occludesActor": true,
+      "occludesActor": false,
       "facing": "ground"
     }
   ],

@@ -16,10 +16,10 @@
       "start": 0,
       "duration": 2.8,
       "burst": 0,
-      "rate": 1.15,
+      "rate": 0.63,
       "life": 1.05,
       "lifeRandom": 0.1,
-      "size": 0.105,
+      "size": 0.086,
       "sizeRandom": 0.15,
       "speed": 0,
       "spread": 0.35,
@@ -30,7 +30,7 @@
       "colorB": "#b9bac4",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.58,
+      "opacity": 0.38,
       "opacityCurve": [
         0.2,
         1,
@@ -68,9 +68,9 @@
       ],
       "orientationOffset": 0,
       "stretch": 1.25,
-      "outline2D": true,
+      "outline2D": false,
       "outlineThickness": 6,
-      "occludesActor": true
+      "occludesActor": false
     }
   ],
   "effectMode": "cycle"

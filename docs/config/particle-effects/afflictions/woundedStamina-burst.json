@@ -11,12 +11,12 @@
       "magicId": "fey-false-blood",
       "anchor": "chest",
       "anchors": [],
-      "burst": 9,
+      "burst": 7,
       "rate": 0,
       "duration": 0,
       "life": 0.38,
       "lifeRandom": 0.25,
-      "size": 0.085,
+      "size": 0.077,
       "sizeRandom": 0.3,
       "speed": 3,
       "spread": 0.33,
@@ -30,11 +30,11 @@
       ],
       "space": "released",
       "inheritRotation": true,
-      "occludesActor": true,
+      "occludesActor": false,
       "colorA": "#a31f2b",
       "colorB": "#a31f2b",
       "blend": "normal",
-      "opacity": 1,
+      "opacity": 0.72,
       "glow": 0,
       "sizeCurve": [
         0.8,
@@ -50,7 +50,7 @@
         0.8,
         0
       ],
-      "outline2D": true
+      "outline2D": false
     }
   ]
 }

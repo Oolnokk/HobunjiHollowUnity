@@ -83,10 +83,10 @@
       "regions": [
         "portrait"
       ],
-      "outline": 1,
+      "outline": 0,
       "color": "#a82b35",
       "ink": "#21090d",
-      "opacity": 0.95,
+      "opacity": 0.76,
       "strips": [
         {
           "x": 0.31,
