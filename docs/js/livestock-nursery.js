@@ -596,7 +596,7 @@
       hopPhase: Math.random() * Math.PI * 2,
       hopHz: randomBetween(HOP_MIN_HZ, HOP_MAX_HZ),
       hopHeight: randomBetween(HOP_MIN_HEIGHT, HOP_MAX_HEIGHT),
-      animTimer: randomBetween(FRAME_MIN_SEC, FRAME_MAX_SEC),
+      runProgress: 0, // Fractional progress through the two-frame running cycle.
       framePeriod: randomBetween(FRAME_MIN_SEC, FRAME_MAX_SEC),
       frameName: 'idle',
       frames: {},
@@ -650,13 +650,14 @@
   }
 
   function updateAgentFrame(agent, moving, dt) {
-    agent.animTimer -= dt;
-    if (agent.animTimer > 0) return;
-    agent.animTimer = agent.framePeriod;
     let next = 'idle';
     if (moving && (agent.frames.run1 || agent.frames.run2)) {
-      next = agent.frameName === 'run1' ? 'run2' : 'run1';
+      agent.runProgress = ((agent.runProgress || 0) + dt / agent.framePeriod) % 2; // The existing two-frame period stays intact; carry fractional time across ticks.
+      const index = window.CreatureGait?.frameIndex(agent.runProgress, 2) ?? Math.floor(agent.runProgress); // Same pose split as adult animals.
+      next = index === 0 ? 'run1' : 'run2';
       if (!agent.frames[next]) next = agent.frames.run1 ? 'run1' : agent.frames.run2 ? 'run2' : 'idle';
+    } else {
+      agent.runProgress = 0;
     }
     if (next === agent.frameName || !agent.frames[next]) return;
     agent.frameName = next;
