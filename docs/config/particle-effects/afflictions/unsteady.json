@@ -5,7 +5,7 @@
   "seed": 3627134716,
   "layers": [
     {
-      "name": "Broken rings at wavering feet",
+      "name": "Brief broken foot-level balance marks",
       "type": "magic",
       "magicId": "veil-shard",
       "anchor": "leftFoot",
@@ -13,38 +13,38 @@
         "leftFoot",
         "rightFoot"
       ],
-      "distribution": "sphere",
-      "radius": 0.065,
+      "distribution": "point",
+      "radius": 0.08,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 4,
-      "rate": 5,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.16,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": 0.3,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#c1adc9",
-      "colorB": "#c1adc9",
+      "duration": 1.7,
+      "burst": 2,
+      "rate": 0,
+      "life": 0.48,
+      "lifeRandom": 0.1,
+      "size": 0.055,
+      "sizeRandom": 0.15,
+      "speed": 0.12,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#c3b7bf",
+      "colorB": "#b99a92",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.78,
+      "opacity": 0.7,
       "opacityCurve": [
-        0,
+        0.2,
         1,
         0.85,
-        0.5,
+        0.55,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.4,
         1,
-        1,
+        0.6,
         0.75,
         0
       ],
@@ -55,13 +55,26 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
-      "inheritScale": true,
+      "inheritRotation": false,
+      "inheritScale": false,
       "offset": [
         0,
         0,
         0.025
-      ]
+      ],
+      "motion": "pulse-rays",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1.5,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
