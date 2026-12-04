@@ -4,6 +4,7 @@
   // Settings → Dev Tools overlay for authored actor hitboxes, the real melee
   // collider volumes, and the separately toggled centered interaction ray.
   let deps = null;
+  let lastInteractionFocusRay = null; // A recorded target must belong to the current camera ray, not a stale aim position.
   let lastInteractionFocusDebug = null; // Most recent accepted branch/nest focus, used by the interaction-ray toggle.
   function init(injectedDeps) { deps = injectedDeps; }
 
@@ -73,6 +74,7 @@
   // Called only after the shared camera ray wins nearest-target arbitration.
   function noteInteractionFocus(focus) {
     if (!focus?.point || !focus?.candidate) return;
+    lastInteractionFocusRay = window.InteractionTargeting?.getRay?.() || null;
     lastInteractionFocusDebug = {
       type: focus.candidate.type || 'interaction',
       id: focus.candidate.id || null,
@@ -467,12 +469,13 @@
     direction.normalize();
 
     const candidates = [];
-    if (lastInteractionFocusDebug && Date.now() - lastInteractionFocusDebug.recordedAt <= 750) {
+    if (lastInteractionFocusDebug && Date.now() - lastInteractionFocusDebug.recordedAt <= 750
+        && (!window.InteractionTargeting?.geometryReady?.() || window.InteractionTargeting.sameRay(raw,lastInteractionFocusRay))) {
       candidates.push({ ...lastInteractionFocusDebug, hostile: false });
     }
     // Hostiles participate in the same shared-input arbitration: showing a
     // nearer red hit explains why Action 1 attacks instead of interacting.
-    const hostile = window.RangedWeapons?.focusedHostile?.(24);
+    const hostile = (window.InteractionTargeting || window.RangedWeapons)?.focusedHostile?.(24);
     if (hostile?.point) {
       candidates.push({
         type: 'hostile',

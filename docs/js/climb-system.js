@@ -154,9 +154,9 @@
   }
 
   function focusedWorldCandidate(candidates, maxDistanceWorld = 12) {
-    const focus = window.RangedWeapons?.focusCandidates?.(candidates, maxDistanceWorld) || null;
+    const focus = (window.InteractionTargeting || window.RangedWeapons)?.focusCandidates?.(candidates, maxDistanceWorld) || null;
     if (!focus) return null;
-    const hostile = window.RangedWeapons?.focusedHostile?.(maxDistanceWorld) || null;
+    const hostile = (window.InteractionTargeting || window.RangedWeapons)?.focusedHostile?.(maxDistanceWorld) || null;
     return hostile && hostile.distanceWorld <= focus.distanceWorld + 0.05 ? null : focus;
   }
   function getBranchClimbTarget() {
@@ -166,7 +166,7 @@
     const proximityPx = deps.TILE * BRANCH_CLIMB_PROXIMITY_TILES;
     const nearby = branches.filter(branch => Math.hypot(branch.baseX - player.x, branch.baseY - player.y) <= proximityPx);
     const hasAimRay = !!getInteractionRay();
-    if (hasAimRay && window.RangedWeapons?.focusCandidates) {
+    if (hasAimRay && (window.InteractionTargeting || window.RangedWeapons)?.focusCandidates) {
       const focus = focusedWorldCandidate(nearby.map(branch => ({
         type: 'branch', id: branch.id || (branch.col + ',' + branch.row), data: branch, box: branchTrunkBox(branch),
       })));
@@ -219,7 +219,7 @@
     const nest = branch?.nest;
     if (!nest || nest.remaining <= 0 || nest.areaId !== deps.getCurrentArea()) return null;
     if (Math.hypot(player.x - nest.x, player.y - nest.y) > deps.TILE * 1.6) return null;
-    if (getInteractionRay() && window.RangedWeapons?.focusCandidates) {
+    if (getInteractionRay() && (window.InteractionTargeting || window.RangedWeapons)?.focusCandidates) {
       const focus = focusedWorldCandidate([{ type: 'nest', id: nest.id, data: nest, box: branchNestBox(branch, nest) }]);
       recordClimbFocusDebug(focus, 'nest');
       return focus?.candidate?.data || null;
@@ -256,7 +256,7 @@
       const branch = player.onBranch;
       // An enemy under the same centered ray keeps Action 1 in combat; jump
       // down only claims it when no hostile body volume is in front.
-      const hostileFocus = getInteractionRay() ? window.RangedWeapons?.focusedHostile?.(24) : null;
+      const hostileFocus = getInteractionRay() ? (window.InteractionTargeting || window.RangedWeapons)?.focusedHostile?.(24) : null;
       if (hostileFocus) {
         climbSafetyDebug.lastFocusType = 'hostile';
         climbSafetyDebug.lastFocusId = hostileFocus.candidate?.id || null;
@@ -1388,12 +1388,12 @@
 
   function rayFocusedNest(branch, nest) {
     const ray = deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.();
-    if (!ray || !window.RangedWeapons?.focusCandidates) return null;
-    const focus = window.RangedWeapons.focusCandidates([{
+    if (!ray || !(window.InteractionTargeting || window.RangedWeapons)?.focusCandidates) return null;
+    const focus = (window.InteractionTargeting || window.RangedWeapons).focusCandidates([{
       type: 'nest', id: nest.id, data: nest, box: nestBox(branch, nest),
     }], 24);
     if (!focus?.candidate?.data) return null;
-    const hostile = window.RangedWeapons.focusedHostile?.(24);
+    const hostile = (window.InteractionTargeting || window.RangedWeapons).focusedHostile?.(24);
     if (hostile && hostile.distanceWorld <= focus.distanceWorld + 0.05) return null;
     window.DebugHitboxes?.noteInteractionFocus?.(focus);
     return focus.candidate.data;
@@ -1416,10 +1416,10 @@
     }
     if (!candidates.length) return null;
     const ray = deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.();
-    if (!ray || !window.RangedWeapons?.focusCandidates) return null;
-    const focus = window.RangedWeapons.focusCandidates(candidates, 24);
+    if (!ray || !(window.InteractionTargeting || window.RangedWeapons)?.focusCandidates) return null;
+    const focus = (window.InteractionTargeting || window.RangedWeapons).focusCandidates(candidates, 24);
     if (!focus?.candidate?.data) return null;
-    const hostile = window.RangedWeapons.focusedHostile?.(24);
+    const hostile = (window.InteractionTargeting || window.RangedWeapons).focusedHostile?.(24);
     if (hostile && hostile.distanceWorld <= focus.distanceWorld + 0.05) return null;
     window.DebugHitboxes?.noteInteractionFocus?.(focus);
     return focus.candidate.data;

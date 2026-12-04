@@ -1426,6 +1426,8 @@
         ? `Interaction ray: ${interactionRay.targetType || 'target'}${interactionRay.targetId ? ':' + interactionRay.targetId : ''} at ${Number(interactionRay.distanceWorld).toFixed(2)}u${interactionRay.hostile ? ' (attack precedence)' : ''}`
         : `Interaction ray: no 3D hit in ${Number(interactionRay.distanceWorld).toFixed(0)}u`);
     }
+    const targeting = window.InteractionTargeting?.snapshot?.(); // Copyable on-demand diagnostics, never a frame-loop report.
+    if (targeting) lines.push(`Interaction targeting: geometry=${targeting.geometryReady?'ready':'missing'} camera samples=${targeting.cameraSamples} reused=${targeting.cameraCacheHits} box queries=${targeting.boxQueries} mesh queries=${targeting.meshQueries} sight queries=${targeting.sightQueries}`);
     const movementAlignment = hitboxDebug?.movementAlignment; // Toggle-gated camera/body/head ray snapshot rendered as copyable mobile text below.
     if (movementAlignment) {
       if (movementAlignment.error) {
