@@ -3,12 +3,14 @@
 // progress restore and exact Action 2 fallback destinations.
 const assert=require('node:assert/strict');
 const Travel=require('../docs/js/ruin-checkpoint-travel.js');
+const Basins=require('../docs/js/ruin-water-basins.js'); // Real shared placement snapshot, for all traditions.
 const Jump=require('../docs/js/ruin-jump-shaft.js'); // Real fixture reservation API used by the Tothal checkpoint integration.
 class Node {
   constructor(){this.children=[];this.position={x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;}};
     this.scale={setScalar(n){this.x=this.y=this.z=n;},set(x,y,z){this.x=x;this.y=y;this.z=z;}};this.rotation={x:0,y:0,z:0};this.visible=true;this.userData={};}
   add(child){this.children.push(child);child.parent=this;}
   remove(child){this.children=this.children.filter(node=>node!==child);child.parent=null;}
+  traverse(fn){fn(this);for(const child of this.children)child.traverse(fn);}
 }
 class Geometry{dispose(){}}
 class Material{dispose(){}}
@@ -18,7 +20,7 @@ let clock=1000; // Synthetic monotonic time tests Action 1 holds without waiting
 const previousPerformance=globalThis.performance;
 globalThis.performance={now:()=>clock};
 const old={};
-for(const key of ['RuinMultifloorV50Style','RuinV50NativeFloors','PersistentGroundFire','ProceduralFurniture','DevRandomRuin','CloudForestFog','RuinInteractionAudio','RuinJumpShaft','DevRandomRuinSanctum','RangedWeapons','DungeonFire','_desktopSelectionArc']){
+for(const key of ['RuinWaterBasins','RuinMultifloorV50Style','RuinV50NativeFloors','PersistentGroundFire','ProceduralFurniture','DevRandomRuin','CloudForestFog','RuinInteractionAudio','RuinJumpShaft','DevRandomRuinSanctum','RangedWeapons','DungeonFire','_desktopSelectionArc']){
   old[key]=globalThis[key];
 }
 let lightRefreshes=0,ignitions=0,fireArms=0; // Confirms activation is a state transition, not repeated every frame.
@@ -41,9 +43,10 @@ globalThis.RuinJumpShaft=Jump;
 let rangedEquipped=true; // Fire prompts are available only with a ranged weapon.
 globalThis.RangedWeapons={equippedRangedKey:()=>rangedEquipped?'test-bow':null};
 globalThis.DungeonFire={armNextProjectile:()=>{if(!rangedEquipped)return false;fireArms++;return true;}};
-function spawn(withNative=false,withTothal=false,withHachutu=false){
+function spawn(withNative=false,withTothal=false,withHachutu=false,course=null){
   const scene=new Node(),controls=[]; // The actual ruin interaction list is injected, not replaced.
   currentScene=scene;
+  if(course){const nest=new Node();nest.userData.ruinPlacementReservations=[course];scene.add(nest);}
   const ruin={controls,seed:77,theme:withTothal?'tothal':'hronal',hachutu:withHachutu,spawn:{x:2,z:3},shaftGrids:new Map([
     ['wing',{grid:{xToCol:n=>Math.floor(n),zToRow:n=>Math.floor(n),yToLevel:n=>n,inBounds:()=>true,canStand:()=>true},contains:()=>true}]
   ])};
@@ -135,6 +138,20 @@ try{
   assert.equal(restored.writes.length,0,'restoring a world save does not cause another write');
   assert.equal(restored.owner.restore({version:1,seed:999,...saved}),false,'wrong ruin seed is ignored');
   restored.owner.dispose();
+  // Simulate the already-mounted nest's entire lane, with no mesh currently at the original checkpoint.
+  // Disable only basin art here: the production reservation function still runs in all traditions.
+  globalThis.RuinWaterBasins={...Basins,enabled:()=>false};
+  const course={minX:20.43,maxX:23.07,minZ:10.675,maxZ:17.02,minY:0,maxY:2.2};
+  const blocked=spawn(false,false,false,course);
+  const relocated=blocked.owner.getState().checkpoints.find(c=>c.id==='wing:east');
+  assert(relocated,'a blocked entrance corner must try another supported location');
+  assert.equal(relocated.x,26.5,'the entire left bank is reserved, including empty push-lane space');
+  assert(blocked.owner.getState().checkpointPlacement.find(c=>c.id==='wing:east').rejected>0);
+  blocked.owner.dispose();
+  const upstairs=spawn(false,false,false,{...course,minY:16,maxY:18.2});
+  assert.equal(upstairs.owner.getState().checkpoints.find(c=>c.id==='wing:east').x,21.5,'upstairs course cannot displace a downstairs checkpoint');
+  upstairs.owner.dispose();
+  delete globalThis.RuinWaterBasins;
   // A held Action 1 uses the shared selection arch and cannot target an undiscovered floor.
   const multi=spawn();
   location={x:10.5,z:10.5,y:0};multi.owner.tick();
