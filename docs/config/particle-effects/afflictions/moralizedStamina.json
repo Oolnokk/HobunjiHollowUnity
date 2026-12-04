@@ -5,47 +5,45 @@
   "seed": 298140341,
   "layers": [
     {
-      "name": "Steady pale wind curls rising through the chest",
+      "name": "A steady upward breath of pale wind",
       "type": "magic",
       "magicId": "wind-streak",
-      "anchor": "chest",
-      "anchors": [
-        "chest"
-      ],
+      "anchor": "abdomen",
+      "anchors": [],
       "distribution": "sphere",
-      "radius": 0.065,
+      "radius": 0.06,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 8,
-      "rate": 10,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.18,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": -0.4,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#c0ecff",
-      "colorB": "#c0ecff",
-      "blend": "additive",
-      "glow": 0.45,
-      "opacity": 0.78,
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 1.4,
+      "life": 1.05,
+      "lifeRandom": 0.1,
+      "size": 0.105,
+      "sizeRandom": 0.15,
+      "speed": 0.24,
+      "spread": 0.35,
+      "gravity": -0.3,
+      "drag": 0.6,
+      "spin": 0,
+      "colorA": "#c9effb",
+      "colorB": "#9cc9e4",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.7,
       "opacityCurve": [
-        0,
+        0.2,
         1,
         0.85,
-        0.5,
+        0.55,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.6,
         1,
         1,
         0.75,
-        0
+        0.3
       ],
       "glowCurve": [
         0.25,
@@ -54,13 +52,26 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
-      ]
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
