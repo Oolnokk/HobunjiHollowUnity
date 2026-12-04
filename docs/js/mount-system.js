@@ -12,6 +12,16 @@
   let deps = null;
   const DEFAULT_ANIMAL_GAIT_CYCLES_PER_SECOND = 6; // Baseline for every runtime animal species with a run sprite unless that species authors an override.
 
+  const RUN1_CYCLE_RATIO = 0.7; // Universal extended-pose share of a two-frame animal gait; run2 occupies the remainder.
+  function gaitFrameSpan(frame, frameCount) {
+    return frameCount === 2 ? (frame === 0 ? 2 * RUN1_CYCLE_RATIO : 2 * (1 - RUN1_CYCLE_RATIO)) : 1;
+  }
+
+  function gaitFrameIndex(progress, frameCount) {
+    const phase = progress % frameCount; // Progress is in legacy equal-frame units, so the cycle length never changes.
+    return frameCount === 2 ? (phase + 1e-9 < gaitFrameSpan(0, 2) ? 0 : 1) : Math.floor(phase);
+  }
+
   function init(injectedDeps) {
     deps = injectedDeps;
     installSharedCreatureGait();
@@ -419,31 +429,21 @@
     const frameAdvance = locomotionSeconds * gaitHz * frameCount;
     const startProgress = Number.isFinite(state._creatureGaitFrameProgress)
       ? state._creatureGaitFrameProgress
-      : Math.max(0, Number(state.runFrame) || 0);
+      : (state.runFrame === 1 && frameCount === 2 ? gaitFrameSpan(0, 2) : Math.max(0, Number(state.runFrame) || 0));
     const rawEndProgress = startProgress + frameAdvance;
     const nearestBoundary = Math.round(rawEndProgress); // Snap harmless FP residue at an authored frame boundary.
     const endProgress = Math.abs(rawEndProgress - nearestBoundary) < 1e-9 ? nearestBoundary : rawEndProgress;
-    const firstBoundary = Math.floor(startProgress) + 1;
-    const lastBoundary = Math.floor(endProgress);
-    let contactCount = 0;
-
-    for (let boundary = firstBoundary; boundary <= lastBoundary; boundary++) {
-      if (frameCount === 1) {
-        // A one-frame species has no literal run2 image; its cycle wrap is
-        // the only possible gait contact until the species gets another frame.
-        contactCount++;
-        continue;
-      }
-      const fromFrame = ((boundary - 1) % frameCount + frameCount) % frameCount;
-      const toFrame = (boundary % frameCount + frameCount) % frameCount;
-      if (fromFrame === 0 && toFrame === 1) contactCount++; // Authored step frame: run1 -> run2.
-    }
+    // Count only the run1 -> run2 boundary (or wrap for one-frame art).
+    // Arithmetic also handles long frames crossing several cycles in O(1).
+    const contactOffset = gaitFrameSpan(0, frameCount);
+    const contactCount = Math.floor((endProgress - contactOffset + 1e-9) / frameCount)
+      - Math.floor((startProgress - contactOffset + 1e-9) / frameCount);
 
     state._creatureGaitFrameProgress = endProgress; // Unwrapped so exact boundary crossings cannot double-fire after a cycle wrap.
     state._creatureGaitLastHz = gaitHz;
     state._creatureGaitLastContactCount = contactCount;
     state._creatureGaitLastSpeedPxS = motionSpeedPxS;
-    state.runFrame = ((Math.floor(endProgress) % frameCount) + frameCount) % frameCount;
+    state.runFrame = gaitFrameIndex(endProgress, frameCount);
     state.runFrameDistPx = 0;
     state.footstepAccum = 0;
     state._animLastX = state.x;
@@ -460,6 +460,7 @@
       gaitHz: creatureGaitRate(state),
       runFrame: Number(state.runFrame) || 0,
       runFrameCount: runFrames.length,
+      run1CycleRatio: runFrames.length === 2 ? RUN1_CYCLE_RATIO : null, // Existing mobile gait diagnostic exposes the chosen split.
       frameProgress: Number(state._creatureGaitFrameProgress) || 0,
       lastContacts: Number(state._creatureGaitLastContactCount) || 0,
       lastSpeedPxS: Number(state._creatureGaitLastSpeedPxS) || 0,
@@ -503,12 +504,6 @@
       audio.__sharedCreatureGaitInstalled = true;
     }
 
-    window.CreatureGait = {
-      DEFAULT_CYCLES_PER_SECOND: DEFAULT_ANIMAL_GAIT_CYCLES_PER_SECOND,
-      advance: advanceCreatureGait,
-      reset: resetCreatureGait,
-      debugSnapshot: creatureGaitDebugSnapshot,
-    };
     window.__farmLog?.(`[creature-gait] shared gait installed baseline=${DEFAULT_ANIMAL_GAIT_CYCLES_PER_SECOND.toFixed(2)}Hz species=${configuredSpecies} grehlr=${Number(deps?.CREATURE_DB?.grehlr?.gaitCyclesPerSecond || 0).toFixed(2)}Hz`, 'audio');
   }
 
@@ -1743,6 +1738,17 @@
     deps.setFacingAngle(facingAngle);
     deps.player.angle = facingAngle;
   }
+
+  // Publish pure timing helpers at script load, before any farm or NPC tick.
+  window.CreatureGait = {
+    DEFAULT_CYCLES_PER_SECOND: DEFAULT_ANIMAL_GAIT_CYCLES_PER_SECOND,
+    RUN1_CYCLE_RATIO,
+    frameSpan: gaitFrameSpan,
+    frameIndex: gaitFrameIndex,
+    advance: advanceCreatureGait,
+    reset: resetCreatureGait,
+    debugSnapshot: creatureGaitDebugSnapshot,
+  };
 
   window.Mounts = {
     init,

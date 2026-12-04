@@ -7329,9 +7329,12 @@
           : Math.hypot(c.x - (c._animLastX ?? c.x), c.y - (c._animLastY ?? c.y));
         c._animLastX = c.x; c._animLastY = c.y;
         c.runFrameDistPx = (c.runFrameDistPx || 0) + movedPx;
-        while (c.runFrameDistPx >= RUN_FRAME_STRIDE_PX) {
-          c.runFrameDistPx -= RUN_FRAME_STRIDE_PX;
-          c.runFrame = (c.runFrame + 1) % c.def.sprites.run.length;
+        const runFrameCount = c.def.sprites.run.length; // Used by the visual-only fallback and the shared gait timing rule.
+        let runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(c.runFrame, runFrameCount) ?? 1); // Weighted distance for this pose; the total cycle remains unchanged.
+        while (c.runFrameDistPx >= runStridePx) {
+          c.runFrameDistPx -= runStridePx;
+          c.runFrame = (c.runFrame + 1) % runFrameCount;
+          runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(c.runFrame, runFrameCount) ?? 1);
         }
         const url = c.def.sprites.run[c.runFrame];
         const frameKey = 'run' + (c.runFrame + 1);
@@ -14256,9 +14259,12 @@
               let frameKey = 'idle';
               if (movingAnimal && this.animalDef.sprites?.run?.length) {
                 this.animalRunFrameDistPx += moveDistTiles * TILE; // Same distance-driven cadence as updateCreatureAnimFrame, so schedule movement looks like ordinary wildlife movement.
-                while (this.animalRunFrameDistPx >= RUN_FRAME_STRIDE_PX) {
-                  this.animalRunFrameDistPx -= RUN_FRAME_STRIDE_PX;
-                  this.animalRunFrame = (this.animalRunFrame + 1) % this.animalDef.sprites.run.length;
+                const runFrameCount = this.animalDef.sprites.run.length; // Named animals share the ordinary animal pose ratio.
+                let runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(this.animalRunFrame, runFrameCount) ?? 1); // Preserve the original full stride distance.
+                while (this.animalRunFrameDistPx >= runStridePx) {
+                  this.animalRunFrameDistPx -= runStridePx;
+                  this.animalRunFrame = (this.animalRunFrame + 1) % runFrameCount;
+                  runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(this.animalRunFrame, runFrameCount) ?? 1);
                 }
                 frameKey = 'run' + (this.animalRunFrame + 1);
               }

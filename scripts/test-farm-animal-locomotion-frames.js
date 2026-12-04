@@ -67,6 +67,7 @@ function makeHarness({ genotype }) {
     },
   };
   const context = { window, THREE, console, performance: { now: () => 1000 }, queueMicrotask, Promise, Math, Number, Map, Set };
+  vm.runInNewContext(fs.readFileSync('docs/js/mount-system.js', 'utf8'), context, { filename: 'mount-system.js' }); // Exercise the real shared run-frame ratio in the livestock harness.
   vm.runInNewContext(source, context, { filename: 'farm-animals.js' });
 
   const grid = Array.from({ length: 40 }, () => Array.from({ length: 40 }, () => ({ type: 'grass' })));
