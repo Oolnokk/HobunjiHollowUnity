@@ -31,3 +31,29 @@ for(const id of ['bruisedHealth','congealedHealth','woundedHealth','drunkenHealt
   assert.ok(recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must be paint-only');
 }
 console.log(expected.length+' authored status recipes cover all core and extension resource definitions');
+
+
+// Exercise the live status owner, not just the recipe schema. All operations use a synthetic scene and clock.
+(async()=>{
+  let time=1000,tick,enabled=false,plays=0,clears=0,applies=0,lastOptions;
+  const scene={},otherScene={},root={parent:scene,getWorldPosition(){}},player={health:100,afflictions:{bruisedHealth:25,blackStamina:0},exhaustion:{active:true,blackStamina:50}};
+  const defs=new Map(manifest.entries.map(e=>[e.recipe,window.ParticleCompositor.normalize(JSON.parse(read(base+e.path)))]));
+  const active=[];
+  const live={
+    RuntimeFrameScheduler:{register(_id,fn){tick=fn;},setEnabled(_id,value){enabled=value;}},
+    Combat:{deps:{player,getPlayerMesh:()=>root}},WorldRenderPipeline:{getActiveScene:()=>scene},
+    ParticleAnatomy:{create:()=>({})},
+    ParticleCompositor:{load:id=>Promise.resolve(defs.get(id)),capacityFor:window.ParticleCompositor.capacityFor,playAtAnchor(id,_root,options){plays++;lastOptions=options;const instance={disposed:false,spriteCapacity:window.ParticleCompositor.capacityFor(defs.get(id)).sprites,dispose(){this.disposed=true;}};active.push(instance);return instance;}},
+    ActorSurfaceEffects:{apply(){applies++;return Promise.resolve();},clear(){clears++;},needsRefresh:()=>false,setBuildup(){}}
+  };
+  vm.runInNewContext(read('docs/js/status-vfx.js'),{window:live,document:{baseURI:'https://example.invalid/'},Date:{now:()=>time}});
+  const advance=async(ms=125)=>{time+=ms;tick({deltaMs:ms});for(let i=0;i<6;i++)await Promise.resolve();};
+  live.StatusVfx.initialize(player);assert.ok(enabled);await advance();await advance();
+  assert.equal(plays,1,'only Black Stamina reserves sprites; bruises and Exhausted are paint-only or intentionally silent');
+  assert.equal(applies,1);assert.equal(lastOptions.requireComplete,true);
+  root.parent=otherScene;await advance(6000);assert.equal(active[0].disposed,true);assert.equal(clears,1);
+  root.parent=scene;await advance();assert.equal(plays,2,'player effects return after a long area transition');assert.equal(applies,2);
+  player.exhaustion.active=false;live.StatusVfx.changed(player,'bruisedHealth',0);await advance();
+  assert.equal(active[1].disposed,true);assert.equal(enabled,false);assert.equal(live.StatusVfx.debugSnapshot().actors,0);
+  console.log('Status runtime: paint-only allocation, full-budget loops, long player transition and cleanup verified');
+})().catch(err=>{console.error(err);process.exitCode=1;});
