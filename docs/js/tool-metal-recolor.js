@@ -1040,6 +1040,7 @@
   }
 
   window.ToolMetalRecolor = {
+    buildAuthoredClearedMask, // Shared authored motif rasterizer for surface effects.
     buildOxidationMask, // Shared irregular texture reveal mask.
     buildOxidationOutlineMask, // Shared authored-style black perimeter for other texture reveals.
     getRecoloredCanvas,

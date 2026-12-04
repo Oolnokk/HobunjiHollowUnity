@@ -87,7 +87,13 @@
       return providers.get(id);
     }
     function available(){return IDS.filter(id=>id==='surface'?!!canvas:!!resolve(id,temp));}
-    return Object.freeze({root,avatar,resolve,provider,surface,available});
+    function surfaceNode(id){
+      if(id==='portrait')return avatar;
+      if(/Hand$/.test(id)){const side=id.startsWith('left')?'left':'right';return nodeFor(id)?.getObjectByName?.(side+'_hand_visual')||null;}
+      if(/Foot$/.test(id))return nodeFor(id);
+      return null;
+    }
+    return Object.freeze({root,avatar,resolve,provider,surface,available,surfaceNode});
   }
   global.ParticleAnatomy=Object.freeze({IDS,create});
 })(typeof window!=='undefined'?window:globalThis);

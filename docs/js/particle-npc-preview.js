@@ -17,7 +17,6 @@
   "js/rig-transform-dump.js?v=20261029rigdump1",
   "config/portrait-mouth-points.js?v=20261029a",
   "js/furniture-light-registry.js?v=20261119h1454e19",
-  "js/tool-metal-recolor.js?v=20261127ruinBlotchLift6",
   "js/weapon-layer-effects.js?v=20261128h2e1628d",
   "config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2",
   "js/weapon-sprite-assemblies.js?v=20261130flailRestPitch2",

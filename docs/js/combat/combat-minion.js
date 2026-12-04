@@ -97,64 +97,7 @@
     }).catch(error=>{oilPromise=null;throw error;});
     return oilPromise;
   }
-  function noise(x,y,seed){
-    let h=Math.imul(x+1,374761393)^Math.imul(y+1,668265263)^seed; // Deterministic portrait grain.
-    h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;
-  }
-  function coarseRuinTexture(w,h,seed){
-    const cell=Math.max(4,Math.round(Math.min(w,h)/14)),cols=Math.ceil(w/cell)+1,rows=Math.ceil(h/cell)+1; // Low-frequency texture samples, computed once per baked canvas.
-    const grid=new Float32Array(cols*rows);
-    for(let y=0;y<rows;y++)for(let x=0;x<cols;x++)grid[y*cols+x]=noise(x,y,seed);
-    return (x,y)=>{
-      const gx=x/cell,gy=y/cell,ix=Math.floor(gx),iy=Math.floor(gy);let u=gx-ix,v=gy-iy;
-      u=u*u*(3-2*u);v=v*v*(3-2*v); // Smooth patches instead of a visible square grid or fine-grained speckling.
-      const i=iy*cols+ix,a=grid[i]*(1-u)+grid[i+1]*u,b=grid[i+cols]*(1-u)+grid[i+cols+1]*u;
-      return a*(1-v)+b*v;
-    };
-  }
-  function ruinInkMask(data,w,h){
-    const ink=new Uint8Array(w*h); // Protect only actual black/near-black source texels, not their neighboring colored pixels.
-    for(let p=0;p<ink.length;p++){
-      const i=p*4;
-      if(data[i+3]&&Math.max(data[i],data[i+1],data[i+2])<=32)ink[p]=1;
-    }
-    return ink;
-  }
-  function paintRuinPixels(roster,data,w,h,overlay=null,sharedMask=null){
-    const theme=roster.ruinSkeletonTheme,seed=roster.ruinSkeletonSeed; // The same immutable source mask protects portraits and pants.
-    const ink=ruinInkMask(data,w,h),coarse=theme==='kanthic'?null:coarseRuinTexture(w,h,seed);
-    let mask=null,outline=null;
-    if(theme==='kanthic'){
-      if(!overlay)throw new Error('Oil texture unavailable');
-      const eligible=new Uint8Array(w*h);
-      for(let p=0;p<eligible.length;p++)eligible[p]=data[p*4+3]?1:0; // Let a patch cross original ink; final compositing gives authored ink priority.
-      const metal=window.ToolMetalRecolor;
-      mask=sharedMask?new Uint8Array(sharedMask):metal?.buildOxidationMask?.(eligible,w,h,.45,{seed,blotchCount:6,separateBlotches:true,looseBlotches:true});
-      if(!mask||!metal?.buildOxidationOutlineMask)throw new Error('Verdigris mask/outline unavailable');
-      for(let p=0;p<mask.length;p++)if(!eligible[p])mask[p]=0;
-      outline=metal.buildOxidationOutlineMask(mask,eligible,w,h,3); // Actual verdigris outward ink boundary, not an imitation.
-    }
-    for(let p=0;p<w*h;p++){
-      const i=p*4;
-      if(!data[i+3]||ink[p])continue; // Original ink wins, including semitransparent black; no unpainted halo.
-      if(theme==='kanthic'){
-        if(outline[p]){data[i]=data[i+1]=data[i+2]=0;continue;} // Exact authored-style black; preserve original alpha.
-        if(!mask[p])continue;
-        const a=overlay[i+3]/255*.85; // Darkened oil at 85% opacity; solid black contours remain unchanged.
-        for(let c=0;c<3;c++)data[i+c]=data[i+c]*(1-a)+overlay[i+c]*.55*a;
-      }else{
-        const x=p%w,y=Math.floor(p/w),broad=coarse(x,y); // Smooth broad patches, no per-pixel grain.
-        if(theme==='hronal'){
-          const gray=(data[i]*.25+data[i+1]*.6+data[i+2]*.15)*(.22+broad*.14); // Charcoal is a 70% opacity layer over original color.
-          data[i]=data[i]*.3+Math.min(data[i],gray)*.7;data[i+1]=data[i+1]*.3+Math.min(data[i+1],gray*.85)*.7;data[i+2]=data[i+2]*.3+Math.min(data[i+2],gray*.75)*.7;
-        }else if(theme==='tothal'){
-          const sheen=.29+.26*broad; // Coarse frost sheen, without pixel noise.
-          data[i]=data[i]*(1-sheen)+183*sheen;data[i+1]=data[i+1]*(1-sheen)+224*sheen;data[i+2]=data[i+2]*(1-sheen)+249*sheen;
-        }
-      }
-    }
-    return mask;
-  }
+  function paintRuinPixels(...args){return window.ActorSurfaceEffects.paintRuinPixels(...args);}
   async function paintRuinPortraits(roster,canvases){
     const theme=roster.ruinSkeletonTheme;
     if(!theme)return;
