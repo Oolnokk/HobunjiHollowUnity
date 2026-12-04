@@ -363,5 +363,19 @@ delete window.GridTileAccessors;
 
 }
 
+{
+  const implicit = { action:'obj_talk', allowed:true };
+  const explicit = { action:'obj_collect', inputAction:'action2', allowed:true };
+  const tool = { action:'weapon_attack', allowed:true };
+  const isWorld = button => button.action.startsWith('obj_');
+  const normal = router.assignWorldInputs([tool, implicit, explicit], isWorld);
+  const worldOnly = router.assignWorldInputs([implicit, explicit], isWorld);
+  assert.equal(normal[1].worldInput, 'interactA');
+  assert.equal(normal[2].worldInput, 'interactB');
+  assert.deepEqual(normal.slice(1), worldOnly, 'equipment order cannot change a logical prompt binding');
+  assert.equal(implicit.worldInput, undefined, 'provider rows are not mutated');
+  const legacy = router.assignWorldInputs([{action:'obj_rubble',inputAction:'interact'}], isWorld);
+  assert.equal(legacy[0].worldInput,'interactA','ordinary world row no longer leaks to the legacy A input');
+}
 assert.ok(fs.readFileSync('docs/index.html', 'utf8').includes('world-action-input-claims.js?v='), 'the canonical input router must load in the game');
 console.log('gameplay input router: input priority, tap/hold, context changes, combat holds and Attack 1/2 suppression passed');

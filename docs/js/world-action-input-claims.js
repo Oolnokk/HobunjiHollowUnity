@@ -268,6 +268,25 @@
   }
   function isWorldInput(actionId) { return WORLD_INPUT_IDS.includes(actionId); }
 
+  // Resolve logical world ownership before equipment or touch-arch placement.
+  function assignWorldInputs(buttons, isWorldAction) {
+    const used = new Set(); // Explicit provider assignments reserve logical slots.
+    for (const button of buttons) {
+      if (!isWorldAction(button) || button.allowed === false) continue;
+      const id = worldInputForSlot(button.worldInput || button.inputAction);
+      if (id === 'interactA' || id === 'interactB') used.add(id);
+    }
+    return buttons.map(button => {
+      if (!isWorldAction(button)) return button;
+      const explicit = worldInputForSlot(button.worldInput || button.inputAction);
+      if (explicit === 'interactA' || explicit === 'interactB') return { ...button, worldInput: explicit };
+      if (explicit && explicit !== 'interact') return button; // Native and additional explicit controls retain their bindings.
+      const id = ['interactA','interactB'].find(candidate => !used.has(candidate));
+      if (id && button.allowed !== false) used.add(id);
+      return { ...button, worldInput: id || null };
+    });
+  }
+
   function resolveWorldBindingAction(button, bindings, available, shiftedAction) {
     if (!button) return null;
     for (const actionId of WORLD_INPUT_IDS) {
@@ -477,6 +496,7 @@
     configure,
     canonicalActionId,
     worldInputForSlot,
+    assignWorldInputs,
     isWorldInput,
     resolveWorldBindingAction,
     isNavigationClaim,

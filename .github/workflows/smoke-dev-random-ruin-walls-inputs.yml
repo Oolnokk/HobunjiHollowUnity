@@ -174,20 +174,22 @@ jobs:
               // separate real-ray regression covers camera selection.
               stage('probe aimed exit');
               const aimedExit = await page.evaluate(() => {
-                const ranged = window.RangedWeapons;
-                const original = ranged.focusCandidates;
-                const originalSight = ranged.interactionSightClear; // This fixture tests popup wiring, not physical visibility.
-                try {
-                  ranged.interactionSightClear = hit => !!hit?.candidate; // The real occlusion path has separate behavioral regressions.
-                ranged.focusCandidates = candidates => {
+                const targeting = window.InteractionTargeting;
+                const original = targeting.configureGeometry({
+                  sightClear: hit => !!hit?.candidate,
+                  focusBoxes: (candidates, _maxDistance, accept) => {
                     const candidate = candidates.find(entry => typeof entry.data === 'string' && entry.data.includes('|exit|'));
-                    return candidate ? {candidate, point:candidate.box.getCenter(new THREE.Vector3()), distanceWorld:1} : null;
-                  };
+                    if (!candidate) return null;
+                    const hit = {candidate, point:candidate.box.getCenter(new THREE.Vector3()), distanceWorld:1,
+                      rayOrigin:new THREE.Vector3(), rayDirection:new THREE.Vector3(0,0,1)};
+                    return !accept || accept(hit) ? hit : null;
+                  },
+                }); // Override the shared geometry authority, not its already-captured legacy functions.
+                try {
                   window.DevRandomRuinInteractions.refresh();
                   return {interactions:window.DevRandomRuinInteractions.snapshot(),popup:window.WorldPopupText.debugSnapshot()};
                 } finally {
-                  ranged.focusCandidates = original;
-                ranged.interactionSightClear = originalSight;
+                  targeting.configureGeometry(original);
                   window.DevRandomRuinInteractions.refresh();
                 }
               });
