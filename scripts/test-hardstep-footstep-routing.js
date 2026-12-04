@@ -181,6 +181,8 @@ debug = audio.footstepSfxDebugSnapshot();
 assert.strictEqual(debug.surfaceKey, 'snow', 'debug snapshot should expose the resolved snow surface');
 assert.strictEqual(debug.url, played[0], 'debug snapshot should expose the selected snowstep file');
 assert.ok(logs.some(line => line.includes('surface=snow')), 'snow surface changes should be visible in the in-game debug log');
+const snowStepVolume = debug.nativeVolume; // Reference gain for equal-input slush playback below.
+assert.ok(snowStepVolume > 0 && snowStepVolume < 1, 'snow reference must be audible and unclamped');
 
 season = 'Coldmuck';
 // In Coldmuck the same wet tile plays stage hardsteps at platform height,
@@ -209,6 +211,7 @@ for (const area of ['farm', 'town', 'map_hobunji_town', 'map_northern_cliffs']) 
 }
 assert.strictEqual(createdAudio.length, createdAfterInit, 'slush uses its preloaded native voices');
 assert.strictEqual(audio.footstepSfxDebugSnapshot().surfaceKey, 'slush');
+assert.ok(Math.abs(audio.footstepSfxDebugSnapshot().nativeVolume - snowStepVolume / 6) < 1e-9, 'slush applies 0.5x gain versus the unchanged 3x snow gain');
 assert.ok(logs.some(line => line.includes('surface=slush')));
 // Long slush samples should not lose their decays merely because RNG repeats a recording.
 const slushVoices = createdAudio.filter(voice => voice.url.includes('sfx_slushstep_')); // All twelve preloaded native voices.
@@ -226,6 +229,7 @@ played.length = 0;
 audio.playHeavyLandingSfx('farm', { type: TileType.GRASS, water: 8 });
 assert.deepStrictEqual(played, ['assets/audio/sfx/footsteps/sfx_slushstep_1.mp3'], 'heavy landings reuse the slush pool without a second splash');
 assert.strictEqual(audio.footstepSfxDebugSnapshot().heavy, true);
+assert.ok(Math.abs(audio.footstepSfxDebugSnapshot().nativeVolume - snowStepVolume / 6 * 2 * 1.15) < 1e-9, 'slush landing preserves the heavy gain boost on the quieter base');
 for (const type of [TileType.RIVER, TileType.STREAM, TileType.WATERFALL]) assert.strictEqual(audio.footstepSurfaceKey('farm', type, { type }), 'water');
 assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.TRENCH, { type: TileType.TRENCH }), 'gravel');
 assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: TileType.GRASS, localeElevation: { excludeSnowSlush: true } }), 'grass');
