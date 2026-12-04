@@ -305,7 +305,8 @@ assert.equal(w.AttackReadiness.shouldReady(farBird,secondCaptive,player),false,
   'bandit prey is never given player-only QoL protection');
 w.Fishing.state=null;
 w.ChestLockpicking={isActive:()=>true};
-assert.equal(w.AttackReadiness.activityFor(player),'lockpicking','the saved lock session is protected');
+assert.equal(w.AttackReadiness.activityFor(player),null,'lockpicking is not a protected activity');
+assert.equal(w.AttackReadiness.canStrike(farBird,player,player),true,'a predator may land a hit during lockpicking');
 w.ChestLockpicking.isActive=()=>false;
 w.MusicMinigame={state:{instrumentMode:'puzzle'}};
 assert.equal(w.AttackReadiness.activityFor(player),'instrument','hosted music puzzle is protected');
