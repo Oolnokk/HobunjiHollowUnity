@@ -50,6 +50,14 @@ async function update(){await w.BanditCamps._simpleHydra.update(.016)}
   assert.equal(replaced.areaId,'map_i_tothal_storm_tent_'+area,'equal-size replacements are picked up at the next bounded refresh');
   const elsewhere=actor('elsewhere');elsewhere.areaId=otherArea;actors.push(elsewhere);clock+=10;await update();
   assert.equal(elsewhere.areaId,otherArea,'camp identity alone must not pull an actor out of another zone');
+  const emerging=actor('emerging'); // Storm arrival during the actual one-way walk.
+  const tent={id:'live-tent',type:'tent',x:2,y:2,w:2,h:3,rot:0};
+  camp.zoneId=area;camp.props.push(tent);
+  emerging.isBandit=true;emerging._banditTentExit=w.BanditCamps._simpleHydra.tentExitPlan(camp,tent);
+  emerging.x=emerging._banditTentExit.startX;emerging.y=emerging._banditTentExit.startY+.25;
+  const emergenceY=emerging.y;
+  actors.push(emerging);clock+=10;await update();
+  assert(emerging._tothalTentShelter);
   const moved=actor('moved');actors.push(moved);clock+=10;await update();
   assert(moved._tothalTentShelter);moved.areaId='map_i_real_cave';moved.x=42;moved.y=43;
   storm=0;clock+=20;await update();
@@ -60,11 +68,14 @@ async function update(){await w.BanditCamps._simpleHydra.update(.016)}
   assert.equal(first._banditToolHolder.visible,false,'unequipped melee tool stays hidden');
   assert.equal(first._banditRangedToolHolder.visible,true,'ranged weapon keeps its own original visibility');
   assert.equal(replaced.areaId,area);
+  assert.equal(emerging.y,emergenceY,'storm resumes an interrupted tent exit at the saved location');
+  assert(emerging._banditTentExit,'valid original tent retains the one-way route');
   storm=1;clock+=40;await update();
   assert(first._tothalTentShelter,'sheltered a second storm');
   w.BanditCamps.forgetZoneState(area);
   assert.equal(first.areaId,area,'forced generation cannot strand a hidden fighter in a fake interior');
   assert.equal(first._tothalTentShelter,undefined);
+  assert.equal(emerging._banditTentExit,undefined,'regenerated camp cannot leave a stale tent permit');
   const newCamp={...camp,zoneId:area,instance:{id:'camp-after-storm'},gangIds:new Set(),
     activeRanksById:new Map(),reserveByRank:{captain:0,grunt:2,lieutenant:0,flasker:0},
     initialGuardsPending:2,initialGuardSpawnInFlight:false,initialGuardNextAtMs:0,

@@ -870,7 +870,7 @@
 
   function allowsTentExitStep(actor, area, tentId, x, y, fromX, fromY, half = 0) {
     const p = actor?._banditTentExit;
-    if (!actor?.isBandit || !p || p.tentId !== tentId || p.zoneId !== area ||
+    if (!actor?.isBandit || !p || p.tentId !== tentId || p.zoneId !== area || actor.areaId !== area ||
         actor.banditCampInstanceId !== p.campId || ![x,y,fromX,fromY].every(Number.isFinite)) return false;
     const progress = (fromX-p.startX)*p.dx + (fromY-p.startY)*p.dy;
     const next = (x-p.startX)*p.dx + (y-p.startY)*p.dy;
@@ -878,8 +878,9 @@
     const actualProgress = (actor.x-p.startX)*p.dx + (actor.y-p.startY)*p.dy;
     // Pure predicate: speculative path probes cannot consume permission, walk
     // backwards, cross another tent, or reopen the door from outside.
-    return Number.isFinite(actualProgress) && actualProgress >= -0.001 && actualProgress < p.edge &&
-      progress >= -0.001 && progress < p.edge && next >= progress - 0.001 &&
+    const bodyClear = p.edge + Math.max(0,half) * deps.TILE; // A center outside the tent may still have its back foot inside.
+    return Number.isFinite(actualProgress) && actualProgress >= -0.001 && actualProgress <= bodyClear &&
+      progress >= -0.001 && progress <= bodyClear && next >= Math.max(progress,actualProgress) - 0.001 &&
       Math.abs(side) + half * deps.TILE <= p.halfDoor;
   }
 
@@ -897,7 +898,7 @@
       delete actor._banditTentExit;
       return { moving:false, aimAngle };
     }
-    const moving = moveToward(actor,p.exitX,p.exitY,actor.def?.moveSpeed || deps.TILE,dt,{pursuit:false});
+    const moving = moveToward(actor,p.exitX,p.exitY,actor.def?.moveSpeed || deps.TILE,dt,{pursuit:false,tentExit:true});
     if (clear()) {
       delete actor._banditTentExit;
       window.__farmLog?.('[bandits] ' + actor.id + ' cleared the one-way tent doorway.', 'wildlife');
@@ -907,16 +908,35 @@
 
   // Test all corners of the destination against the existing camp placement
   // view. A blocked entrance is not a reason to spend a reserve slot.
-  function validCampExteriorPoint(rec, x, y, baseHeight) {
+  function validCampExteriorPoint(rec, x, y, baseHeight, ownTentId = null) {
     const view = _banditZoneViews.get(rec.zoneId);
     if (!view) return true; // Headless lifecycle fixtures have no stamped view.
     const grid = deps.zoneScenes?.get(rec.zoneId)?.grid;
     const half = deps.TILE * 0.45;
     for (const [ox,oy] of [[0,0],[-half,-half],[half,-half],[-half,half],[half,half]]) {
       const col = Math.floor((x+ox)/deps.TILE), row = Math.floor((y+oy)/deps.TILE);
-      if (!window.WildernessPlacementRules.tentEscapeTerrainAllowed(view.tiles[row]?.[col],grid?.[row]?.[col],baseHeight,rec.instance.id)) return false;
+      const tile = view.tiles[row]?.[col], runtime = grid?.[row]?.[col]; // Separate authored occupancy from live terrain.
+      const ownTile = ownTentId != null && tile?.occupiedBy === ownTentId;
+      if (runtime?.incline || runtime?.mapBoundary || (runtime && deps.TileType &&
+          (runtime.type === deps.TileType.ROCK || runtime.type === deps.TileType.SHRUB))) return false;
+      if (!window.WildernessPlacementRules.tentEscapeTerrainAllowed(tile,
+          ownTile && runtime?._banditTentCollisionId === ownTentId ? null : runtime,
+          baseHeight,ownTile ? ownTentId : rec.instance.id)) return false;
     }
     return !window.WorldCollision?.blocksBox?.(rec.zoneId,x/deps.TILE,y/deps.TILE,0.45);
+  }
+
+  function validTentExitRoute(rec,tent,plan,baseHeight) {
+    // Check the whole straight route with a conservative body radius, not just
+    // the destination. This runs once per reinforcement, not every frame.
+    const length = plan.edge + deps.TILE*.65;
+    const steps = Math.ceil(length/(deps.TILE*.2));
+    for (let i=0;i<=steps;i++) {
+      const distance=length*i/steps;
+      if (!validCampExteriorPoint(rec,plan.startX+plan.dx*distance,plan.startY+plan.dy*distance,
+          baseHeight,tent.id)) return false;
+    }
+    return true;
   }
 
   function simpleHydraPoint(rec, exterior = false) {
@@ -925,7 +945,7 @@
     if (!exterior) {
       const intact = tents.filter(t => !t.destroyed && !t.burning);
       const plans = intact.map(t => ({ tent:t, plan:tentExitPlan(rec,t) })).filter(({tent,plan}) =>
-        validCampExteriorPoint(rec,plan.exitX,plan.exitY,view?.tiles[tent.y]?.[tent.x]?.height));
+        validTentExitRoute(rec,tent,plan,view?.tiles[tent.y]?.[tent.x]?.height));
       if (plans.length) {
         const plan = plans[Math.floor(deps.rnd()*plans.length)].plan;
         return { x:plan.startX, y:plan.startY, tentExit:plan };
@@ -1236,9 +1256,18 @@
     const prior = c?._tothalTentShelter; // Exact pre-storm draw visibility, position and area for this bandit.
     if (!prior) return;
     delete c._tothalTentShelter;
-    if (c.health <= 0 || c.tzatzulCapturedBy || c.areaId !== 'map_i_tothal_storm_tent_' + prior.zoneId) return; // Cleanup owns only its temporary interior, never another system's real relocation.
+    if (c.health <= 0 || c.tzatzulCapturedBy || c.areaId !== 'map_i_tothal_storm_tent_' + prior.zoneId) {
+      delete c._banditTentExit; // Never keep a permit when a different owner has relocated the actor.
+      return;
+    }
     c.areaId = prior.areaId;
-    c.x = camp?.homeX ?? prior.x; c.y = camp?.homeY ?? prior.y; // A regenerated/removed camp must not strand the actor in a fake interior.
+    const exit = c._banditTentExit; // Preserve the precise in-progress doorway location only for its still-live original tent.
+    const tent = exit && camp?.instance?.id === exit.campId && camp.props?.find(p=>p.id===exit.tentId && !p.destroyed && !p.burning);
+    if (tent) { c.x=prior.x; c.y=prior.y; }
+    else {
+      delete c._banditTentExit;
+      c.x = camp?.homeX ?? prior.x; c.y = camp?.homeY ?? prior.y;
+    }
     c.state = 'idle';
     const visibility = prior.visibility || {};
     const objects = [c.avatarRef?.group, c.groundShadow, c._banditToolHolder, c._banditRangedToolHolder];
