@@ -266,3 +266,35 @@ assert.equal(bandageHands.left.position.y, 0);
 assert.equal(bandageHands.right.visible, false);
 assert.equal(window.ActorRigCompositor.getDebug().activeAbsoluteClaims, 0);
 console.log('Bandage compositor ownership and repeated-render cleanup PASS');
+
+// Exercise the shipped resource implementation, not just the fixture's three enhancements.
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs/js/combat/resource-system.js'), 'utf8'), context);
+const realResources = window.ResourceSystem; // Actual definition table and cap/removal implementation used by the game.
+Object.assign(player, { health:1, maxHealth:100, stamina:100, maxStamina:100, footing:100, maxFooting:100, afflictions:{} });
+realResources.initEntity(player);
+const enhancedIds = Object.keys(realResources.AFFLICTIONS).filter(id => realResources.AFFLICTIONS[id].enhanced); // Covers every current and future marked reserve.
+assert(enhancedIds.length >= 12, 'real resource definitions include all existing enhancements');
+for (const id of Object.keys(realResources.ENHANCED_RESOURCE_DEFS)) {
+  assert(enhancedIds.includes(id), `${id} must be marked enhanced for bandage protection`);
+}
+for (const id of enhancedIds) {
+  assert.equal(realResources.addAffliction(player, id, 10), 10, `seed real ${id} reserve`);
+}
+function assertRealEnhancementsPreserved() {
+  for (const id of enhancedIds) assert.equal(realResources.getAffliction(player, id), 10, `real ${id} survives bandage`);
+}
+realResources.addAffliction(player, 'bleedingHealth', 1);
+assert(bandage.start({ source:'real-resources-healing' }));
+bandage.update(8, false);
+assert.equal(player.health, 100);
+assert.equal(realResources.getAffliction(player, 'bleedingHealth'), 0);
+assert.equal(bandage.debugSnapshot().afflictionCleanse.totalRemoved, 1, 'unused cleanse credit cannot consume enhanced reserves');
+assertRealEnhancementsPreserved();
+assert.equal(bandage.start({ source:'real-enhanced-only' }), false);
+realResources.addAffliction(player, 'bleedingHealth', 1);
+assert(bandage.start({ source:'real-resources-cleanse-only' }));
+bandage.update(4, false);
+assert.equal(bandage.active, false, 'full-Health bandaging stops as soon as the harmful buildup is gone');
+assert.equal(realResources.getAffliction(player, 'bleedingHealth'), 0);
+assertRealEnhancementsPreserved();
+console.log('Bandages preserve every enhanced resource in the real ResourceSystem PASS');
