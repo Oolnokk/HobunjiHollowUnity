@@ -8,7 +8,7 @@ document.write('<script src="js/autosave-pause.js?v=20261109festivalaudit4"><\/s
 document.write('<script src="js/quick-save.js?v=20261203hachutukaraAudit4"><\/script>'); // Dev Companion quick save/load; its pending load is applied by FolderSavePrimary at boot.
 document.write('<script src="js/browser-drive-config.js?v=20261127drive1"><\/script>');
 document.write('<script src="js/browser-drive-folder.js?v=20261127driveReview2"><\/script>');
-document.write('<script src="js/local-save-folder-core.js?v=20261127driveReview2"><\/script>');
+document.write('<script src="js/local-save-folder-core.js?v=20261204h0c93c49"><\/script>');
 document.write('<script src="js/folder-save-primary.js?v=20261127driveReview2"><\/script>');
 document.write('<script src="js/folder-save-empty-bootstrap.js?v=20260914a"><\/script>');
 document.write('<script src="js/folder-save-device-provenance.js?v=20261115provenance2"><\/script>');
