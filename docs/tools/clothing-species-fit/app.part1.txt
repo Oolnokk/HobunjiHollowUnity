@@ -3,7 +3,7 @@
 
 const STORE='hobunji_clothing_species_fit_6x6_v2'; // New storage key so earlier 3×3 experiments cannot corrupt this simpler model.
 const BODY_SLOTS=new Set(['torso','overwear','pauldron']); // Categories in the existing body-fitting workflow.
-const HEAD_SLOTS=new Set(['hat','hood']); // Categories in the new independent headwear-fitting workflow.
+const HEAD_SLOTS=new Set(['hat','hood','mask']); // Categories in the independent headwear-fitting workflow (masks share the head-attached layer format).
 const GRID_SIZE=6; // Fixed source/target cage resolution requested for this version.
 const HANDLE_RADIUS=5.2; // Visible grid-point radius in native canvas pixels.
 const HIT_RADIUS=13; // Touch-friendly pointer selection radius.
