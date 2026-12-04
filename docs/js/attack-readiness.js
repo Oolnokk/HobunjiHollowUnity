@@ -34,7 +34,7 @@
   }
 
   registerActivity('fishing', () => !!window.Fishing?.state); // Includes the cast, bite wait, ring and catch celebration.
-  registerActivity('lockpicking', () => window.ChestLockpicking?.isActive?.() === true); // Includes asynchronous progress-saving before the lock closes.
+  // Lockpicking deliberately remains vulnerable: landed hits interrupt the current set without a miss.
   registerActivity('instrument', () => !!window.MusicMinigame?.state); // Hosted puzzle and performance both occupy the player.
   registerActivity('exterior-melody', () => window.PuzzleCaveEntrances?.isPlayerSolvingMelody?.() === true); // A live timed plate needs no hosted instrument overlay.
 
