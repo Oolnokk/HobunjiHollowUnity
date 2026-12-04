@@ -461,7 +461,7 @@
       let used=0,sprites=0;for(const i of active){used+=i.capacity;sprites+=i.spriteCapacity;}
       const budget=Math.min(int(options.budget,LIMITS.particles,0,LIMITS.particles),LIMITS.totalParticles-used);if(budget<=0)return null;
       const spriteBudget=Math.min(int(options.spriteBudget,LIMITS.totalSprites,0,LIMITS.totalSprites),LIMITS.totalSprites-sprites);
-      if(options.loop){const demand=capacityFor(def);if(demand.particles>budget||demand.sprites>spriteBudget)return null;}
+      if(options.requireComplete){const demand=capacityFor(def);if(demand.particles>budget||demand.sprites>spriteBudget)return null;}
       instance=create(def,{...options,budget,spriteBudget});if(!instance.capacity){instance.dispose();return null;}
       if(!schedulerRegistered){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'ParticleCompositor',description:'Active authored effect compositions only',enabled:false});schedulerRegistered=true;}
       active.add(instance);global.RuntimeFrameScheduler.setEnabled(ID,true);ensureProbe();return instance;
