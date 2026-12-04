@@ -34,6 +34,16 @@ generator.withLifeTotemLocales(ws,'zone',authored);
 ws.rootTotems[0].x=7;
 generator.withLifeTotemLocales(ws,'zone');
 assert.equal(ws.localeInstances.length,2);
-assert.equal(ws.localeInstances[1].footprint.x,7);
+assert.deepEqual(ws.localeInstances[1].footprint,{x:6,y:4,w:3,h:3});
+assert.equal(ws.localeInstances[1].x,7);
+assert.equal(ws.localeInstances[1].y,5);
+assert.equal(ws.localeInstances[1].w,1); // The marker/furniture is still one tile.
+const hillIndex=terrain.compileLocaleElevation(ws.localeInstances,12,12);
+assert.equal(hillIndex.size,9);
+assert.equal(terrain.sampleLocaleElevation(hillIndex,12,12,7.5,5.5),.31);
+assert.equal(terrain.sampleLocaleElevation(hillIndex,12,12,6,5.5),0);
+assert.equal(terrain.sampleLocaleElevation(hillIndex,12,12,9,5.5),0);
+assert.ok([...hillIndex.values()].every(tile=>tile.excludeSnowSlush));
+assert.ok(terrain.sampleLocaleElevation(hillIndex,12,12,6.5,5.5)>0);
 assert.equal(ws.localeInstances[1].subtleElevation.height,.31);
 assert.equal(ws.rootTotems[0].pathAnchor.x,5);

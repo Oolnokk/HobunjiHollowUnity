@@ -221,8 +221,9 @@
       // Relocation also owns the locale footprint, including editor/generator-only callers.
       const locale = (workspace.localeInstances || []).find(l => l.category === 'life_totem' && (l.totemId === totem.id || (l.x === original.x && l.y === original.y)));
       if (locale) {
+        const footprint = locale.footprint; // Translate the authored hill without resizing it or moving its center off the checkpoint.
+        if (footprint) locale.footprint = { ...footprint, x: footprint.x + best.col - original.x, y: footprint.y + best.row - original.y };
         locale.x = best.col; locale.y = best.row;
-        locale.footprint = { x: best.col, y: best.row, w: 1, h: 1 };
       }
       occupiedTotems.add(`${best.col},${best.row}`);
       moved++;
