@@ -422,6 +422,9 @@
     }
     const original = walker.update; // Wrapping only this named NPC leaves every ordinary NPC's walking/scheduling untouched.
     walker.update = function nohulknukWalkerUpdate(dt) {
+      // Snowfield roaming/relocation writes Western Slope tile coordinates; never apply them while the
+      // walker is materialized in another area (it would teleport him to slope coords in that scene).
+      if (this.area && this.area !== ZONE) return original.call(this, dt);
       if (deps?.getCurrentArea?.() === ZONE && status.phase === 'roam') {
         sightClock += dt;
         if (sightClock >= settings().scanIntervalSeconds) {

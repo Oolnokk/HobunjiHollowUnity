@@ -12,7 +12,7 @@
     "config/npcs/social-relations.js?v=20261130weekend1",
     "js/npc-social-seating-bridge.js?v=20261111communion1",
     "js/npc-pathfinding.js?v=20261202rigBed1",
-    "js/nohuknuk-wilderness.js?v=20261129nightCamps1",
+    "js/nohuknuk-wilderness.js?v=20261204h61ffcc8",
     "js/npc-route-graph.js?v=20261009h41465f3"
 ]; // Independently versioned modules loaded before game.js.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
