@@ -3536,6 +3536,22 @@
   // already present from the base draw. Keep ancestor meshes conservatively:
   // hiding one would also hide a required descendant.
   let ordinaryDepthLeavesSkipped = 0; // Pixel Probe reports redundant leaves excluded from ordinary-depth supplements.
+  // Held-gear-only and water-only replay draws (HELD_OVERLAY / WATER_REPLAY camera masks) cannot draw static
+  // scenery: three r128 still walks every scenery node to reject it by layer. js/aux-pass-root-prune.js keeps a
+  // per-root layer union; roots whose union has no bit of the replay mask are hidden for that one draw. Held
+  // gear only carries HELD_OVERLAY during its own draw and is never parented under static scenery; water
+  // and tint covers carry WATER_REPLAY permanently, so the union sees them. Same pixels, fewer node visits.
+  let replayStaticRootPruneEnabled = true;
+  let replayStaticRootPrunes = 0, replayStaticRootsHidden = 0; // Device counters.
+  function withReplayStaticRootPrune(scene, mask, draw) {
+    const prune = window.AuxPassRootPrune;
+    if (!replayStaticRootPruneEnabled || !prune?.beginPass || prune.passActive?.() !== false) return draw();
+    const end = prune.beginPass(scene, mask);
+    const roots = prune.snapshot?.().lastPassPrunedRoots || 0;
+    if (roots) { replayStaticRootPrunes++; replayStaticRootsHidden += roots; }
+    try { return draw(); }
+    finally { end(); }
+  }
   let ordinaryDepthClearsAvoided = 0; // Counts groups that retain the base depth instead of reconstructing the world.
   let ordinaryDepthSceneWalksAvoided = 0, emptyOrdinaryDepthPassesAvoided = 0, emptyHeldReplayTransactionsAvoided = 0; // Lifetime diagnostics for conservative replay rejection.
   let lastForcedGroundDepthMaterials = 0; // Mobile diagnostic: temporary ground depth writers in the latest held replay.
@@ -3802,7 +3818,7 @@
         try {
           camera.layers.mask = HELD_OVERLAY_MASK;
           const overlayPerf = window.PerfProfiler?.begin('held-overlay: elevation overlay render');
-          withPortraitDrawOrder(renderer, overlayDrawOrder, () => rawRender.call(renderer, scene, camera)); // Preserve actor-to-actor depth, then apply editable intra-actor gear ranks.
+          withReplayStaticRootPrune(scene, HELD_OVERLAY_MASK, () => withPortraitDrawOrder(renderer, overlayDrawOrder, () => rawRender.call(renderer, scene, camera))); // Preserve actor-to-actor depth, then apply editable intra-actor gear ranks.
           window.PerfProfiler?.end(overlayPerf);
           selectiveOverlayCount++;
         } finally {
@@ -3836,7 +3852,7 @@
         try {
           camera.layers.mask = HELD_OVERLAY_MASK;
           gearColorOnly = hideColorOnlyHeldVfx(scene);
-          rawRender.call(renderer, scene, camera);
+          withReplayStaticRootPrune(scene, HELD_OVERLAY_MASK, () => rawRender.call(renderer, scene, camera));
         } finally {
           if (gearColorOnly) restoreVisibility(gearColorOnly);
           colorBuffer.setLocked(false);
@@ -3867,7 +3883,7 @@
         for (const material of raisedGearStates.keys()) material.colorWrite = false; // Depth only; original gear color is already present.
         try {
           camera.layers.mask = HELD_OVERLAY_MASK;
-          rawRender.call(renderer, scene, camera);
+          withReplayStaticRootPrune(scene, HELD_OVERLAY_MASK, () => rawRender.call(renderer, scene, camera));
         } finally {
           restoreMaterialStates(raisedGearStates);
         }
@@ -3905,7 +3921,8 @@
           try {
             camera.layers.mask = WATER_REPLAY_MASK;
             const tintPerf = window.PerfProfiler?.begin('held-overlay: submerged gear tint');
-            rawRender.call(renderer, scene, camera);
+            if (waterOnlyHidden || mixedWaterHidden) rawRender.call(renderer, scene, camera); // Already pruned to water branches.
+            else withReplayStaticRootPrune(scene, WATER_REPLAY_MASK, () => rawRender.call(renderer, scene, camera));
             window.PerfProfiler?.end(tintPerf);
             waterReplayCount++;
           } finally {
@@ -3915,7 +3932,8 @@
           try {
             camera.layers.mask = WATER_REPLAY_MASK;
             const depthPerf = window.PerfProfiler?.begin('held-overlay: translucent cover depth');
-            rawRender.call(renderer, scene, camera);
+            if (waterOnlyHidden || mixedWaterHidden) rawRender.call(renderer, scene, camera);
+            else withReplayStaticRootPrune(scene, WATER_REPLAY_MASK, () => rawRender.call(renderer, scene, camera));
             window.PerfProfiler?.end(depthPerf);
           } finally {
             restoreMaterialStates(coverDepthStates);
@@ -4190,6 +4208,7 @@
       allActorXrayDisabled, actorXrayBypassFrames, actorXrayWaterOnlyFrames, // All-off fast-path counters for mobile diagnostics.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
+      replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations,
       mode: 'ordinary-depth-replay',
@@ -4331,6 +4350,7 @@
     performanceCounters: () => ({ // No classification flush; safe for capture start/end.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
+      replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations,
       baseWorldRenderCount, selectiveOverlayCount, nonGroundDepthReplayCount, groundDepthRestoreCount,
@@ -4348,6 +4368,7 @@
     setActorXrayEnabled,
     setWaterOnlyBranchPruneEnabled: value => { waterOnlyBranchPruneEnabled = value !== false; return waterOnlyBranchPruneEnabled; },
     setMixedWaterBranchPruneEnabled: value => { mixedWaterBranchPruneEnabled = value === true; return mixedWaterBranchPruneEnabled; },
+    setReplayStaticRootPruneEnabled: value => { replayStaticRootPruneEnabled = value !== false; return replayStaticRootPruneEnabled; },
     setReplayRegistryMemoEnabled: value => { replayRegistryMemoEnabled = value === true; return replayRegistryMemoEnabled; },
     setSlowClassificationFallbackEnabled(value) {
       const next = value === true; // Reseed on changes so switching back restores immediate discovery.

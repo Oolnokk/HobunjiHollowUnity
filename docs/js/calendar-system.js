@@ -1195,6 +1195,7 @@
 
   function interceptedDesktopContext(key) {
     // Bed Sleep is owned by its action bridge and the live furniture callback; E must not bypass either.
+    if (window.GameplayInputRouter?.seatedControlsOwned) return null; // Live bindings are routed by the seated control state.
     if (key === 'q') return isSeatedReady() && !document.getElementById('btnAction2')?.dataset?.worldInput ? 'wait' : null;
     return null;
   }
@@ -1251,7 +1252,7 @@
       }
       const button = actionButtonFromTarget(event.target); // Action-arch button receiving this captured pointer event.
       const wantsWait = button?.dataset.action === 'calendar_wait'; // Used to route the injected seated Action 2 to Wait.
-      if (!wantsWait) return; // Sleep is owned by its action bridge, not a second calendar listener.
+      if (!wantsWait || router?.seatedControlsOwned) return; // The shared arch owns seated Wait; preserve the legacy fallback only.
       event.preventDefault();
       event.stopImmediatePropagation();
       if(event.type==='pointerdown')router.routePhysical('action2','press',{source,event},(_id,phase)=>{
@@ -1317,7 +1318,7 @@
     // original page beneath the pointer until release also prevents the
     // browser's contextmenu event from landing on the newly opened backdrop.
     window.addEventListener('pointerdown', event => {
-      if (event.button !== 2 || event.pointerType !== 'mouse' || !isSeatedReady() || _timePassageUi?.backdrop.classList.contains('open')
+      if (window.GameplayInputRouter?.seatedControlsOwned || event.button !== 2 || event.pointerType !== 'mouse' || !isSeatedReady() || _timePassageUi?.backdrop.classList.contains('open')
           || document.getElementById('btnAction2')?.dataset?.worldInput) return; // The live world binding owns the modern Wait row.
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1356,6 +1357,7 @@
   }
 
   function installSeatedWaitAction() {
+    if (window.GameplayInputRouter?.seatedControlsOwned) return; // Do not mutate the canonical seated arch.
     const stack = document.getElementById('actionStack') || document.body; // Mutation root used to notice game.js refreshing the seated action arch.
     if (!stack || stack.dataset.calendarWaitObserved === '1') return;
     stack.dataset.calendarWaitObserved = '1';

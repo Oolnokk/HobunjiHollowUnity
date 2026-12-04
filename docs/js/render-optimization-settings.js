@@ -135,6 +135,12 @@
       desc: 'Static wilderness geometry beyond the draw distance is skipped.',
       available: () => typeof window.WildernessDistanceCull?.setEnabled === 'function',
       read: () => window.WildernessDistanceCull.snapshot?.().enabled, write: on => window.WildernessDistanceCull.setEnabled(on) },
+    { group: 'Culling (skip what cannot be seen)', id: 'slushDistanceLimit', name: 'Limit Cloud Forest slush draw distance', on: true,
+      desc: 'Coldmuck slush chunks farther than the slider (in tiles) from you and the camera are not drawn in the Cloud Forest, where the mist hides them. Other zones and snow are unchanged.',
+      available: () => typeof window.SlushDistanceLimit?.setEnabled === 'function',
+      read: () => window.SlushDistanceLimit.isEnabled(), write: on => window.SlushDistanceLimit.setEnabled(on),
+      slider: { min: 8, max: 128, step: 1, unit: ' tiles', get default() { return window.SlushDistanceLimit?.DEFAULT_DISTANCE_TILES ?? 28; },
+        read: () => window.SlushDistanceLimit.getDistanceTiles(), write: value => window.SlushDistanceLimit.setDistanceTiles(value) } },
     { group: 'Culling (skip what cannot be seen)', id: 'hideFadedTrees', name: 'Skip fully faded trees', on: true,
       desc: 'Trees the corridor-edge fade has taken to invisible are not drawn (they only drew depth ghosts).',
       available: () => typeof window.ZoneVegetationCull?.setHideFadedOut === 'function',
@@ -149,6 +155,10 @@
       available: () => typeof window.XrayHierarchy?.set === 'function',
       read: () => window.XrayHierarchy.get('portrait.waterTint') !== 'off',
       write: on => window.XrayHierarchy.set('portrait.waterTint', on ? 'wet-tile' : 'off') },
+    { group: 'Held items and x-ray replays', id: 'replayStaticRootPrune', name: 'Skip static scenery in held-gear and water redraws', on: true,
+      desc: 'The redraws that only draw held gear or water skip terrain, wilderness chunks, the dense wall and batched scenery instead of walking them. Same pixels; fewer scene-graph visits.',
+      available: () => typeof held()?.setReplayStaticRootPruneEnabled === 'function',
+      read: () => heldSnap().replayStaticRootPruneEnabled, write: on => held().setReplayStaticRootPruneEnabled(on) },
     { group: 'Held items and x-ray replays', id: 'mixedWaterPrune', name: 'Skip unrelated branches in mixed water replays', on: false,
       desc: 'Experimental: reuse one selective visibility transaction for the final two water submissions when gear is also replayed.',
       available: () => typeof held()?.setMixedWaterBranchPruneEnabled === 'function',
@@ -286,6 +296,25 @@
     return get(id);
   }
 
+  // Optional numeric companion of a toggle (toggle.slider), stored as '<id>:value'.
+  function getSliderValue(id) {
+    const slider = byId.get(id)?.slider;
+    if (!slider || !byId.get(id).available()) return null;
+    try { const value = Number(slider.read()); if (Number.isFinite(value)) return value; } catch (_) {}
+    return slider.default;
+  }
+  function setSliderValue(id, value) {
+    const toggle = byId.get(id), slider = toggle?.slider;
+    if (!slider || !toggle.available() || !Number.isFinite(Number(value))) return null;
+    slider.write(Number(value));
+    const actual = getSliderValue(id);
+    const stored = loadStored();
+    if (actual === slider.default) delete stored[id + ':value']; else stored[id + ':value'] = actual;
+    saveStored(stored);
+    refreshInputs();
+    return actual;
+  }
+
   function setGeneratedOutlineMode(mode) {
     const owner = window.WorldRenderPipeline;
     if (!owner?.setGeneratedOutlineMode || !['shell','screen','none'].includes(mode)) return null;
@@ -300,6 +329,11 @@
   function applyStored() {
     const stored = loadStored();
     if (['shell','screen','none'].includes(stored.generatedOutlineMode)) window.WorldRenderPipeline?.setGeneratedOutlineMode?.(stored.generatedOutlineMode);
+    for (const [key, value] of Object.entries(stored)) {
+      const slider = key.endsWith(':value') ? byId.get(key.slice(0, -6)) : null;
+      if (!slider?.slider || !Number.isFinite(value) || !slider.available()) continue;
+      try { slider.slider.write(value); } catch (error) { window.__farmLog?.(`[RenderOptimizationSettings] ${key}: ${error?.message || error}`, 'warn'); }
+    }
     for (const [id, on] of Object.entries(stored)) {
       const toggle = byId.get(id);
       if (!toggle || toggle.ownsPersistence || typeof on !== 'boolean' || !toggle.available()) continue;
@@ -311,6 +345,7 @@
   function reset() {
     window.WorldRenderPipeline?.setGeneratedOutlineMode?.(window.WorldRenderPipeline.defaultGeneratedOutlineMode || 'screen');
     for (const toggle of settingsToggles) if (toggle.available() && get(toggle.id) !== toggle.on) set(toggle.id, toggle.on);
+    for (const toggle of settingsToggles) if (toggle.slider && toggle.available()) toggle.slider.write(toggle.slider.default);
     saveStored({});
     refreshInputs();
   }
@@ -323,6 +358,12 @@
     for (const toggle of settingsToggles) {
       const input = document.getElementById(inputId(toggle.id));
       if (input) input.checked = get(toggle.id) === true;
+      if (!toggle.slider) continue;
+      const range = document.getElementById(inputId(toggle.id) + '_value');
+      const value = getSliderValue(toggle.id);
+      if (range && value != null && document.activeElement !== range) range.value = String(value);
+      const label = document.getElementById(inputId(toggle.id) + '_valueText');
+      if (label && value != null) label.textContent = value + (toggle.slider.unit || '');
     }
   }
 
@@ -390,6 +431,27 @@
       switchWrap.append(input, el('span', 'toggle-slider'));
       row.append(label, switchWrap);
       section.appendChild(row);
+      if (toggle.slider) {
+        const sliderRow = el('label', 'settings-row');
+        const sliderLabel = el('div', 'settings-label');
+        sliderLabel.append(el('div', 'settings-name', 'Distance'), el('div', 'settings-desc', 'Default ' + toggle.slider.default + (toggle.slider.unit || '') + '.'));
+        const wrap = el('div');
+        wrap.style.cssText = 'display:flex;align-items:center;gap:8px';
+        const range = document.createElement('input');
+        range.type = 'range';
+        range.id = inputId(toggle.id) + '_value';
+        range.min = String(toggle.slider.min); range.max = String(toggle.slider.max); range.step = String(toggle.slider.step || 1);
+        range.style.alignSelf = 'center';
+        const value = getSliderValue(toggle.id);
+        range.value = String(value);
+        const valueText = el('span', 'settings-slider-value', value + (toggle.slider.unit || ''));
+        valueText.id = inputId(toggle.id) + '_valueText';
+        range.addEventListener('input', () => { valueText.textContent = range.value + (toggle.slider.unit || ''); toggle.slider.write(Number(range.value)); });
+        range.addEventListener('change', () => setSliderValue(toggle.id, Number(range.value)));
+        wrap.append(range, valueText);
+        sliderRow.append(sliderLabel, wrap);
+        section.appendChild(sliderRow);
+      }
     }
     if (after) after.insertAdjacentElement('afterend', section);
     else pane.appendChild(section);
@@ -427,6 +489,8 @@
     list: () => settingsToggles.filter(t => t.available()).map(t => ({ id: t.id, group: t.group, name: t.name, default: t.on, value: get(t.id) })),
     get,
     set,
+    getSliderValue,
+    setSliderValue,
     reset,
     setGeneratedOutlineMode,
     applyStored,

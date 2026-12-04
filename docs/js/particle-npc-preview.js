@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261127spikedSweep1",
   "js/modular-weapons.js?v=20261130flailRestAngle1",
   "js/rig-transform-layers.js?v=20261202rigGaze1",
-  "js/held-action-animations.js?v=20261204anatomy3"
+  "js/held-action-animations.js?v=20261204he9e4b45"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}

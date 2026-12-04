@@ -18,16 +18,20 @@ const GROUPS=Object.freeze({
 const channelsById=new Map(Object.entries(GROUPS).flatMap(([channel,ids])=>ids.map(id=>[id,channel])));
 const INSTANT=new Set(['woundedHealth','woundedStamina','infectedStamina','shatteredStamina','frostbittenStamina']);
 const EXTREMITIES=['leftHand','rightHand','leftFoot','rightFoot'],ALL_SKIN=['portrait',...EXTREMITIES];
+const ENHANCED=['enhancedHronal','enhancedTothal','enhancedKanthic','enhancedOhthic']; // Runtime emitter order and stable budget priority.
+const STATUS_INTERVAL_MS=125; // Posture and visibility cadence shared across active actors.
 const MAX_PARTICLES=128,MAX_SPRITES=112; // Shared persistent budget leaves room for instantaneous combat VFX.
 const OIL='assets/textures/dark_oil.png.png';
 const clamp=(n)=>Math.min(1,Math.max(0,Number(n)||0));
 const intensity=n=>clamp(n/100);
 const step=n=>n>0?Math.min(10,Math.ceil(n/10)):0; // At most ten texture revisions for one full buildup/recovery.
 const ghost=()=>global.Ghostify?.constants?.DEFAULT_COLOR||'#4fd9c6';
-let probeRegistered=false,registered=false,enabled=false,elapsed=0,lastError='',fireTemplate=null,firePending=null,fireRetryAt=0; // Retry a failed campfire load at most once every five seconds.
+let probeRegistered=false,registered=false,enabled=false,lastError='',fireTemplate=null,firePending=null,fireRetryAt=0; // Retry a failed campfire load at most once every five seconds.
 function derive(amounts){const totals={};for(const [channel,ids] of Object.entries(GROUPS))totals[channel]=ids.reduce((n,id)=>n+Math.max(0,Number(amounts?.[id])||0),0);return totals;}
 function seedFor(entity){let h=2166136261;for(const c of String(entity.id||entity.name||entity.creatureKey||'player'))h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;}
-function cuts(points,seed){let x=seed>>>0;const rnd=()=>{x=(Math.imul(x,1664525)+1013904223)>>>0;return x/4294967296;};return Array.from({length:Math.min(16,Math.ceil(points/7))},()=>({x:.12+rnd()*.76,y:.18+rnd()*.70,length:.10+rnd()*.25,width:.009+rnd()*.012,angle:rnd()*360-180}));}
+const cutCount=points=>Math.min(16,Math.ceil(points/7)); // Rebuild the portrait only when a whole cut is added or recovered.
+function surfaceSignature(t){return [step(t.tothal),step(t.hronal),step(t.kanthic),step(t.enhancedKanthic),cutCount(t.sharp),cutCount(t.ohthic)].join(',');}
+function cuts(points,seed){let x=seed>>>0;const rnd=()=>{x=(Math.imul(x,1664525)+1013904223)>>>0;return x/4294967296;};return Array.from({length:cutCount(points)},()=>({x:.12+rnd()*.76,y:.18+rnd()*.70,length:.10+rnd()*.25,width:.009+rnd()*.012,angle:rnd()*360-180}));}
 function surfaceRules(t,seed){
  const out=[]; // Stable family order; no single-affliction skin stacks.
  for(const family of ['tothal','hronal','kanthic']){const q=step(t[family]);if(!q)continue;out.push({name:family,statusId:family,mode:family==='tothal'?'frost':family==='hronal'?'burn':'plasm',regions:ALL_SKIN,seed,opacity:q/10,coverage:.45,outline:0,...(family==='kanthic'?{overlay:OIL}:{})});}
@@ -35,7 +39,7 @@ function surfaceRules(t,seed){
  for(const family of ['sharp','ohthic'])if(t[family]>0)out.push({name:family,statusId:family,mode:'reveal',spectral:family==='ohthic',randomCuts:true,regions:['portrait'],seed:seed^(family==='ohthic'?0x997f:0x174b),color:family==='ohthic'?ghost():'#84212c',opacity:.95,outline:0,strips:cuts(t[family],seed^(family==='ohthic'?0x997f:0x174b))});
  return out;
 }
-function ensure(){if(!probeRegistered&&global.PixelProbeReports?.register){probeRegistered=true;global.PixelProbeReports.register(ID,()=>{const d=global.StatusVfx.debugSnapshot();return ['Status channels: '+d.actors+' actors'+(d.lastError?' · '+d.lastError:''),...d.activeChannels.slice(0,8).map(a=>a.entity+': '+Object.entries(a.totals).filter(([,v])=>v>0).map(([k,v])=>k+' '+Math.round(v)).join(', '))];});}if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',description:'Aggregate condition visual channels',enabled:false});registered=true;}const next=actors.size>0;if(registered&&next!==enabled){enabled=next;global.RuntimeFrameScheduler.setEnabled(ID,next);}}
+function ensure(){if(!probeRegistered&&global.PixelProbeReports?.register){probeRegistered=true;global.PixelProbeReports.register(ID,()=>{const d=global.StatusVfx.debugSnapshot();return ['Status channels: '+d.actors+' actors'+(d.lastError?' · '+d.lastError:''),...d.activeChannels.slice(0,8).map(a=>a.entity+': '+Object.entries(a.totals).filter(([,v])=>v>0).map(([k,v])=>k+' '+Math.round(v)).join(', '))];});}if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',description:'Aggregate condition visual channels',everyMs:STATUS_INTERVAL_MS,enabled:false});registered=true;}const next=actors.size>0;if(registered&&next!==enabled){enabled=next;global.RuntimeFrameScheduler.setEnabled(ID,next);}}
 function restorePosture(state){if(!state.posture)return true;return updatePosture(state,0,1);}
 function updatePosture(state,target,delta){
  const spine=global.HobunjiCharacterSpine,avatar=state.anatomy?.avatar,ref=state.entity.avatarRef;
@@ -57,11 +61,11 @@ function updatePosture(state,target,delta){
  if(next===0&&target===0)state.posture=null;
  return true;
 }
-function cleanup(state){for(const i of state.loops.values())i.dispose();state.loops.clear();if(state.root){restorePosture(state);global.ActorSurfaceEffects?.clear(state.root);}state.posture=null;state.root=null;state.anatomy=null;state.surfaceKey='[]';state.surfacePending=null;state.surfaceRetryAt=0;state.surfaceCheckAt=0;state.nextBakeAt=0;}
+function cleanup(state){for(const i of state.loops.values())i.dispose();state.loops.clear();if(state.root){restorePosture(state);global.ActorSurfaceEffects?.clear(state.root);}state.posture=null;state.root=null;state.anatomy=null;state.surfaceKey=null;state.surfacePending=null;state.surfaceRetryAt=0;state.surfaceCheckAt=0;state.nextBakeAt=0;}
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet'||!channelsById.has(id))return;
  let state=actors.get(entity);if(!state&&!(amount>0))return;
- if(!state){state={entity,seed:seedFor(entity),amounts:Object.fromEntries(Object.entries(entity.afflictions||{}).filter(([id,n])=>channelsById.has(id)&&Number(n)>0)),totals:derive({}),loops:new Map(),root:null,anatomy:null,posture:null,surfaceKey:'[]',rules:[],dirty:true};actors.set(entity,state);}
+ if(!state){state={entity,seed:seedFor(entity),amounts:Object.fromEntries(Object.entries(entity.afflictions||{}).filter(([id,n])=>channelsById.has(id)&&Number(n)>0)),totals:derive({}),loops:new Map(),root:null,anatomy:null,posture:null,surfaceKey:null,ruleSignature:null,rules:[],dirty:true};actors.set(entity,state);}
  const next=Math.max(0,Number(amount)||0);if(next===Number(state.amounts[id]||0)){ensure();return;}
  if(next>0)state.amounts[id]=next;else delete state.amounts[id];
  state.dirty=true;ensure();
@@ -88,7 +92,7 @@ function enhancedRecipe(channel,seed){
  return global.ParticleCompositor.normalize({version:1,id:'channel-'+channel,effectMode:'cycle',seed,layers:[layer]});
 }
 function syncEnhanced(state,scene,budget){
- for(const channel of ['enhancedHronal','enhancedTothal','enhancedKanthic','enhancedOhthic']){
+ for(const channel of ENHANCED){
   const amount=state.totals[channel],current=state.loops.get(channel);
   if(!(amount>0)){if(current){budget.particles-=current.capacity||0;budget.sprites-=current.spriteCapacity||0;current.dispose();state.loops.delete(channel);}continue;}
   if(current&&!current.disposed)continue;
@@ -102,24 +106,35 @@ function syncEnhanced(state,scene,budget){
 function syncSurfaces(state){
  const painter=global.ActorSurfaceEffects;if(!painter)return;
  const rules=state.rules,signature=state.ruleSignature,now=Date.now();
- let refresh=false;if(rules.length&&!state.surfacePending&&now>=(state.surfaceCheckAt||0)){state.surfaceCheckAt=now+2000;refresh=painter.needsRefresh(state.root,state.anatomy,rules);}
- if(state.surfacePending||now<(state.surfaceRetryAt||0)||signature===state.surfaceKey&&!refresh)return;
- if(rules.length&&now<(state.nextBakeAt||0))return;state.nextBakeAt=now+250; // Avoid racing a burst of status mutations into expensive pixel bakes.
+ if(state.surfacePending||now<(state.surfaceRetryAt||0))return;
+ if(!rules.length){if(state.surfaceKey!==null)painter.clear(state.root);state.surfaceKey=null;return;}
+ if(now<(state.nextBakeAt||0))return;
+ if(signature===state.surfaceKey){
+  if(now<(state.surfaceCheckAt||0))return;
+  state.surfaceCheckAt=now+2000;
+  if(!painter.needsRefresh(state.root,state.anatomy,rules))return;
+ }
+ state.nextBakeAt=now+250;state.surfaceCheckAt=now+2000; // Wait for the next cadence before inspecting a newly painted rig.
  state.surfaceKey=signature;
  const task=painter.apply(state.root,state.anatomy,rules,document.baseURI,99);state.surfacePending=task;
  task.catch(e=>{lastError=String(e.message||e);if(state.surfacePending===task){state.surfaceKey='';state.surfaceRetryAt=Date.now()+5000;}}).finally(()=>{if(state.surfacePending===task)state.surfacePending=null;});
 }
-function frame({deltaMs}){
- elapsed+=Math.max(0,deltaMs||0);if(elapsed<125)return;const delta=Math.min(.25,elapsed/1000);elapsed=0;
+function frame({sinceLastRunMs}){
+ const delta=Math.min(.25,(sinceLastRunMs||STATUS_INTERVAL_MS)/1000); // Bound pose integration after a suspended tab.
  const scene=global.WorldRenderPipeline?.getActiveScene?.();if(!scene)return;
  const budget={particles:0,sprites:0};for(const s of actors.values())for(const i of s.loops.values())if(!i.disposed){budget.particles+=i.capacity||0;budget.sprites+=i.spriteCapacity||0;}
  for(const [entity,state] of actors){
   try{
-   if(state.dirty){state.totals=derive(state.amounts);state.rules=surfaceRules(state.totals,state.seed);state.ruleSignature=JSON.stringify(state.rules);state.dirty=false;}
-   const active=Object.keys(state.amounts).length>0;
+   if(state.dirty){
+    state.totals=derive(state.amounts);state.hasAmounts=Object.values(state.totals).some(amount=>amount>0);
+    const signature=surfaceSignature(state.totals); // Irrelevant mutations and within-band recovery reuse the current cut/paint descriptors.
+    if(state.ruleSignature!==signature){state.rules=surfaceRules(state.totals,state.seed);state.ruleSignature=signature;}
+    state.dirty=false;
+   }
+   const active=state.hasAmounts;
    if(entity.health<=0){cleanup(state);actors.delete(entity);continue;}
    const root=rootFor(entity);
-   if(!root?.getWorldPosition||!inScene(root,scene)){if(state.root)cleanup(state);state.missing=(state.missing||0)+delta;if(!active||state.missing>5&&entity!==global.Combat?.deps?.player)actors.delete(entity);continue;}state.missing=0;
+   if(!root?.getWorldPosition||!inScene(root,scene)){if(state.root)cleanup(state);state.missing=(state.missing||0)+delta;if(!active||state.missing>5&&!root?.parent&&entity!==global.Combat?.deps?.player)actors.delete(entity);continue;}state.missing=0;
    if(global.Combat?.shouldPresentCombatVfx?.(entity)===false){if(state.root)cleanup(state);continue;}
    if(!active&&!state.posture){cleanup(state);actors.delete(entity);continue;}
    if(state.root!==root){cleanup(state);state.root=root;state.anatomy=anatomyFor(entity,root);}

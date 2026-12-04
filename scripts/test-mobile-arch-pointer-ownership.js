@@ -49,6 +49,7 @@ function setup(action = 'cut', tool = 'weapon', claimed = false) {
   });
   const ctx = { // Dependencies read by the actual production arch setup.
     el, window: win, document: doc, activeTool: tool, heldMode: 'tool', activeAction: null,
+    sitInteraction:null,heldOverflowSelection:null,overflowButtonForTouch:()=>null,prepareWorldInput:()=>null,
     actionHeldDown: false, mobileArchDragPointerId: null, mobileArchDragAngle: null,
     mobileArchCombatAim: null, toolActions: { weapon: ['cut', 'slash'] }, toolSwingT: 0,
     facingAngle: 0, targetAimAngle: 0, lastMoveAngle: 0, player: { angle: 0 },
@@ -148,3 +149,27 @@ assert.equal(failedRelease.win.listenerCount(),failedRelease.permanentListeners,
 failedRelease.el.emit('pointerdown',event(42,130,130));
 assert.equal(failedRelease.ctx.mobileArchDragPointerId,42,'next touch can own the attack button');
 console.log('throwing mobile release recovery checks passed');
+
+const staleOverflow=setup('overflow_world','weapon');
+staleOverflow.el.emit('pointerdown',event(99,130,130));
+staleOverflow.el.dataset.action='cut'; // HUD refresh replaces the stale More row before release.
+staleOverflow.win.emit('pointerup',event(99,130,130));
+assert.deepEqual(staleOverflow.calls,[],'stale overflow release cannot fire newly rendered equipment');
+assert.equal(staleOverflow.ctx.mobileArchDragPointerId,null);
+
+// A relocated travel button owns the exact same semantic press as a controller.
+for(const slot of ['btnAction3','btnItemAction1']) {
+  const travel=setup('obj_exit_house','weapon',true);
+  travel.el.id=slot; travel.el.dataset.worldInput='enterTravel';
+  travel.ctx.prepareWorldInput=id=>id==='enterTravel';
+  travel.el.emit('pointerdown',event(101,130,130));
+  assert.equal(travel.win.GameplayInputRouter.snapshot().physicalPresses[0].actionId,'enterTravel');
+  travel.el.dataset.action='cut'; delete travel.el.dataset.worldInput;
+  travel.win.emit('pointerup',event(101,130,130));
+  assert.deepEqual(travel.calls,['claim:press','claim:release'],'travel keeps its original owner after HUD changes');
+  const stale=setup('obj_exit_house');stale.el.id=slot;stale.el.dataset.worldInput='enterTravel';
+  stale.el.emit('pointerdown',event(102,130,130));
+  stale.el.dataset.action='cut';delete stale.el.dataset.worldInput;
+  stale.win.emit('pointerup',event(102,130,130));
+  assert.deepEqual(stale.calls,[],'unavailable travel cannot release into a weapon action');
+}

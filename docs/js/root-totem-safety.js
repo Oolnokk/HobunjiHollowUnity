@@ -100,26 +100,58 @@
     return blockers;
   }
 
-  function tileIsWalkable(map, col, row, blockers, ownRootTotemId = null) {
-    const tile = tileAt(map, col, row); // Candidate terrain record used for collision/terrain rejection.
+  function isWalkableGroundRecord(tile, ownRootTotemId = null) {
     if (!tile) return false;
-    const ownRootOverlay = tile.generatedObjectType === 'rootTotem' && (!ownRootTotemId || tile.generatedObjectId === ownRootTotemId); // Lets an existing checkpoint evaluate its own exported rock overlay as the walkable grass beneath it.
-    const type = ownRootOverlay ? 'grass' : String(tile.type || '').toLowerCase(); // Root Totem overlays replace the exported type with rock, so their own tile is normalized back to grass for safety checks.
-    if (NON_WALKABLE_TILE_TYPES.has(type) || tile.water || tile.waterfall || tile.incline) return false;
+    const ownRootOverlay = tile.generatedObjectType === 'rootTotem' && ownRootTotemId != null && tile.generatedObjectId === ownRootTotemId; // Only the current checkpoint may ignore its own rock overlay.
+    const rawType = String(tile.type || '').toLowerCase(); // Exported roads/water can retain an object id without being rock.
+    const type = ownRootOverlay && rawType === 'rock' ? 'grass' : rawType;
+    if (NON_WALKABLE_TILE_TYPES.has(type) || tile.water || tile.waterfall || tile.incline || tile.borderEscarpment || tile.distantBoundaryLandscape || tile.navRamp) return false;
     if (!ownRootOverlay && (tile.generatedObjectId || tile.generatedObjectType)) return false;
-    if (!ownRootOverlay && type !== 'grass') return false; // Relocation only consumes ordinary grass so it never turns a path or special terrain tile into the Totem's rock overlay.
-    return !(blockers || []).some(rect => rectContains(rect, col, row));
+    return type === 'grass'; // Never consume a road or other special surface, even if its metadata names this checkpoint.
   }
 
-  function moveRootTotemOverlay(map, totemId, from, to) {
-    const oldTile = tileAt(map, from.x, from.y); // Cleared so the old checkpoint position cannot remain as a ghost rock/collision tile.
-    if (oldTile?.generatedObjectType === 'rootTotem' && (!oldTile.generatedObjectId || oldTile.generatedObjectId === totemId)) {
-      oldTile.type = 'grass';
+  function tileIsWalkable(map, col, row, blockers, ownRootTotemId = null) {
+    return isWalkableGroundRecord(tileAt(map, col, row), ownRootTotemId)
+      && !(blockers || []).some(rect => rectContains(rect, col, row));
+  }
+
+  function plateauChildTile(map, children, col, row) {
+    const child = children.get(tileAt(map, col, row)?.plateau); // The plateau child owns the final painted surface.
+    return child ? tileAt(child, col - child.anchorC, row - child.anchorR) : null;
+  }
+
+  function hillSiteIsWalkable(map, children, col, row, blockers, occupiedTotems, ownRootTotemId = null) {
+    const center = tileAt(map, col, row); // Compare the whole hill with its center's plateau ownership.
+    if (!center) return false;
+    const plateau = center.plateau || null;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const x = col + dx, y = row + dy; // Final-world tiles, not the coarse generator grid.
+      const tile = tileAt(map, x, y);
+      const ownId = dx === 0 && dy === 0 ? ownRootTotemId : null;
+      if (!tileIsWalkable(map, x, y, blockers, ownId) || (tile.plateau || null) !== plateau) return false;
+      // A plateau mask includes cliff rings; only actual painted child tiles can host the hill.
+      if (plateau && children.has(plateau)) {
+        const childTile = plateauChildTile(map, children, x, y);
+        if (!isWalkableGroundRecord(childTile, ownId)) return false;
+      }
+    }
+    // Two 3x3 hills overlap if their centers are within two tiles on both axes.
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      if ((dx || dy) && occupiedTotems.has(`${col + dx},${row + dy}`)) return false;
+    }
+    return true;
+  }
+
+  function moveRootTotemOverlay(map, children, totemId, from, to) {
+    // Update both the root export and any plateau child which overrides its painted tile.
+    for (const oldTile of [tileAt(map, from.x, from.y), plateauChildTile(map, children, from.x, from.y)]) {
+      if (oldTile?.generatedObjectType !== 'rootTotem' || (oldTile.generatedObjectId && oldTile.generatedObjectId !== totemId)) continue;
+      if (oldTile.type === 'rock') oldTile.type = 'grass'; // Preserve a road or other underlying non-rock tile.
       delete oldTile.generatedObjectId;
       delete oldTile.generatedObjectType;
     }
-    const newTile = tileAt(map, to.x, to.y); // Receives the same exported overlay contract used by wilderness-map-generator.js for a normally generated Root Totem.
-    if (newTile) {
+    for (const newTile of [tileAt(map, to.x, to.y), plateauChildTile(map, children, to.x, to.y)]) {
+      if (!newTile) continue;
       newTile.type = 'rock';
       newTile.generatedObjectId = totemId;
       newTile.generatedObjectType = 'rootTotem';
@@ -176,13 +208,15 @@
     const totems = Array.isArray(workspace?.rootTotems) ? workspace.rootTotems : []; // Mutated in place so all downstream layout/render/respawn users see the safer coordinates.
     const clearance = Math.max(1, Number(options.clearanceTiles) || configuredClearanceTiles()); // Shared minimum spacing for static combat POIs.
     const threats = staticCombatThreats(workspace); // Static combat footprints generated before Root Totem post-processing.
-    if (!map || !totems.length || !threats.length) {
-      return { applied: false, reason: !map ? 'no-root-map' : (!totems.length ? 'no-root-totems' : 'no-static-combat-pois'), clearanceTiles: clearance, moved: 0, total: totems.length };
+    if (!map || !totems.length) {
+      return { applied: false, reason: !map ? 'no-root-map' : 'no-root-totems', clearanceTiles: clearance, moved: 0, total: totems.length };
     }
 
     const blockers = genericHardBlockers(workspace, map); // Prevents relocation into structures/dens/transitions.
     const occupiedTotems = new Set(totems.map(totem => `${Math.round(Number(totem.x) || 0)},${Math.round(Number(totem.y) || 0)}`)); // Updated after every move so checkpoints never stack.
+    const children = new Map((workspace.maps || []).filter(child => child.isSubmap && child.parentMapId === map.id && child.plateauGroupId).map(child => [child.plateauGroupId, child])); // Resolved once for the final terrain/overlay checks.
     let moved = 0; // Reported to the in-game/mobile-visible diagnostics snapshot.
+    let unresolved = 0; // Sites with no suitable alternative in their original quadrant.
 
     for (const totem of totems) {
       const original = { x: Math.round(Number(totem.x) || 0), y: Math.round(Number(totem.y) || 0) }; // Preserved for same-quadrant bounds and movement diagnostics.
@@ -190,9 +224,9 @@
       const originalAnchor = totem.pathAnchor && Number.isFinite(Number(totem.pathAnchor.x)) && Number.isFinite(Number(totem.pathAnchor.y))
         ? { x: Math.round(Number(totem.pathAnchor.x)), y: Math.round(Number(totem.pathAnchor.y)) }
         : null; // Existing spawn tile is checked independently because it can be one tile closer to danger than the Totem itself.
-      const originalIsSafe = tileIsWalkable(map, original.x, original.y, blockers, totem.id)
+      const originalIsSafe = hillSiteIsWalkable(map, children, original.x, original.y, blockers, occupiedTotems, totem.id)
         && farEnoughFromThreats(original.x, original.y, threats, clearance)
-        && (!originalAnchor || (tileIsWalkable(map, originalAnchor.x, originalAnchor.y, blockers) && farEnoughFromThreats(originalAnchor.x, originalAnchor.y, threats, clearance)));
+        && (!threats.length || !originalAnchor || (tileIsWalkable(map, originalAnchor.x, originalAnchor.y, blockers) && farEnoughFromThreats(originalAnchor.x, originalAnchor.y, threats, clearance)));
       if (originalIsSafe) continue;
 
       occupiedTotems.delete(`${original.x},${original.y}`);
@@ -200,9 +234,9 @@
       const candidates = []; // Safe walkable Root Totem tiles ranked by minimum disruption to the original generated placement.
       for (let row = bounds.minY; row <= bounds.maxY; row++) {
         for (let col = bounds.minX; col <= bounds.maxX; col++) {
-          if (!tileIsWalkable(map, col, row, blockers)) continue;
           if (!farEnoughFromThreats(col, row, threats, clearance)) continue;
           if (occupiedTotems.has(`${col},${row}`)) continue;
+          if (!hillSiteIsWalkable(map, children, col, row, blockers, occupiedTotems)) continue;
           const anchor = findSpawnAnchor(map, col, row, blockers, threats, clearance, occupiedTotems); // Ensures the actual revive position is safe too.
           if (!anchor) continue;
           candidates.push({ col, row, anchor, score: candidateScore(col, row, original, originalTile, map) });
@@ -211,24 +245,26 @@
       candidates.sort((a, b) => a.score - b.score || a.row - b.row || a.col - b.col);
       const best = candidates[0] || null; // Applied below; null deliberately leaves the original rather than moving to invalid terrain.
       if (!best) {
+        unresolved++;
         occupiedTotems.add(`${original.x},${original.y}`);
         continue;
       }
-      moveRootTotemOverlay(map, totem.id, original, { x: best.col, y: best.row });
+      moveRootTotemOverlay(map, children, totem.id, original, { x: best.col, y: best.row });
       totem.x = best.col;
       totem.y = best.row;
       totem.pathAnchor = { x: best.anchor.x, y: best.anchor.y };
       // Relocation also owns the locale footprint, including editor/generator-only callers.
       const locale = (workspace.localeInstances || []).find(l => l.category === 'life_totem' && (l.totemId === totem.id || (l.x === original.x && l.y === original.y)));
       if (locale) {
+        const footprint = locale.footprint; // Translate the authored hill without resizing it or moving its center off the checkpoint.
+        if (footprint) locale.footprint = { ...footprint, x: footprint.x + best.col - original.x, y: footprint.y + best.row - original.y };
         locale.x = best.col; locale.y = best.row;
-        locale.footprint = { x: best.col, y: best.row, w: 1, h: 1 };
       }
       occupiedTotems.add(`${best.col},${best.row}`);
       moved++;
     }
 
-    return { applied: true, clearanceTiles: clearance, moved, total: totems.length, threatCount: threats.length };
+    return { applied: true, clearanceTiles: clearance, moved, unresolved, total: totems.length, threatCount: threats.length };
   }
 
   function rememberWorkspace(workspace, zoneId = null) {
@@ -254,9 +290,9 @@
       state.workspacesChecked++;
       state.totemsMoved += Number(report.moved) || 0;
       state.lastWorkspaceReport = report;
-      if (report.moved > 0) {
+      if (report.moved > 0 || report.unresolved > 0) {
         const logger = root.__farmLog || console.log; // Uses the existing in-game debug log when available so mobile testing does not require devtools.
-        try { logger(`[root-totem-safety] moved ${report.moved}/${report.total} checkpoint(s); combat clearance ${report.clearanceTiles} tiles.`, 'info'); } catch {}
+        try { logger(`[root-totem-safety] moved ${report.moved}/${report.total} checkpoint(s); combat clearance ${report.clearanceTiles} tiles; unresolved hill sites ${report.unresolved || 0}.`, report.unresolved ? 'warn' : 'info'); } catch {}
       }
     }
     rememberWorkspace(workspace, options.zoneId || null);

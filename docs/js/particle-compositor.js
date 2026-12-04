@@ -165,7 +165,7 @@
     const geom=isSprite?null:geometryFor(T,'png','plane'),a=new T.Color(l.colorA),b=new T.Color(l.colorB);
     const direction=new T.Vector3(),side=new T.Vector3(),normal=new T.Vector3(),basis=new T.Matrix4(),orientation=makeOrientation(T,group,l);
     const blend=l.outline2D||l.blend==='normal'?T.NormalBlending:T.AdditiveBlending; // Black requires normal blending; the separate glow remains additive.
-    let haloTexture=null;
+    let haloTexture=null,previousLive=0; // Only the previously visible tail needs hiding when particles retire.
     const base={color:l.colorA,opacity:0,blending:blend,toneMapped:false,transparent:true,depthWrite:false,depthTest:true};
     function make(glow=false) {
       const solid=!glow&&l.occludesActor&&blend===T.NormalBlending;const map=glow&&haloTexture?haloTexture.value:texture.value;const opts={...base,blending:glow?T.AdditiveBlending:blend,depthWrite:solid,alphaTest:solid?.22:0};
@@ -198,7 +198,7 @@
       const visual=visuals[i];pose(visual,p,size,camera,target,origin);visual.material.color.copy(a).lerp(b,t);visual.material.opacity=opacity;
       visual.visible=opacity>0;
       if(halos[i]){const halo=halos[i];pose(halo,p,size*(1+.45*Math.min(glow,2)),camera,target,origin);halo.material.color.copy(visual.material.color);halo.material.opacity=Math.min(.85,opacity*glow*.5);halo.visible=halo.material.opacity>0;}
-    },finish(n){for(let i=n;i<capacity;i++){visuals[i].visible=false;if(halos[i])halos[i].visible=false;}},dispose(){for(const o of visuals.concat(halos)){group.remove(o);o.material.dispose();}texture.release();haloTexture?.release();geom?.release();}};
+    },finish(n){for(let i=n;i<previousLive;i++){visuals[i].visible=false;if(halos[i])halos[i].visible=false;}previousLive=n;},dispose(){for(const o of visuals.concat(halos)){group.remove(o);o.material.dispose();}texture.release();haloTexture?.release();geom?.release();}};
   }
   function createBatch(T,group,l,capacity,assetBase) {
     if(l.type!=='geometry')return createNativeVisual(T,group,l,capacity,assetBase);
@@ -210,8 +210,8 @@
       alphas.setUsage(T.DynamicDrawUsage);glows.setUsage(T.DynamicDrawUsage);
       geo.setAttribute('effectAlpha',alphas);geo.setAttribute('effectGlow',glows);
       const opt={map:texture.value,transparent:true,depthWrite:l.occludesActor&&l.blend==='normal',depthTest:true,color:0xffffff,opacity:1,side:T.DoubleSide,blending:l.blend==='additive'?T.AdditiveBlending:T.NormalBlending};
-      mat=l.type==='geometry'?new T.MeshStandardMaterial({...opt,roughness:1,flatShading:true}):global.HobunjiSpritePngSurface?.makeMaterial?.(T,texture.value,'particle-compositor',{...opt,alphaTest:0,toneMapped:false})||new T.MeshBasicMaterial({...opt,toneMapped:false});
-      const original=mat.onBeforeCompile; // Preserve canonical PNG material behavior.
+      mat=new T.MeshStandardMaterial({...opt,roughness:1,flatShading:true});
+      const original=mat.onBeforeCompile; // Keep the base material shader hook.
       mat.onBeforeCompile=function(shader,renderer){
         original.call(this,shader,renderer);
         shader.vertexShader='attribute float effectAlpha; attribute float effectGlow; varying float vEffectAlpha; varying float vEffectGlow;\n'+shader.vertexShader;
@@ -226,17 +226,30 @@
       mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3);mesh.instanceColor.setUsage(T.DynamicDrawUsage);
       mesh.frustumCulled=false;mesh.count=0;mesh.visible=false;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);group.add(mesh);
-      const dummy=new T.Object3D(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(),identity=new T.Quaternion(),orientation=makeOrientation(T,group,l);
-      return {begin:orientation.begin,write(i,p,camera){
-        const age=p.age,t=age/p.life,scale=Math.max(.0001,p.size*sampleCurve(l.sizeCurve,t));
+      const dummy=new T.Object3D(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(),orientation=makeOrientation(T,group,l);
+      const attributes=[mesh.instanceMatrix,mesh.instanceColor,alphas,glows]; // The populated prefix is the same for each instance attribute.
+      function write(i,p){
+        const t=p.age/p.life,scale=Math.max(.0001,p.size*sampleCurve(l.sizeCurve,t));
         dummy.position.set(p.x,p.y,p.z);
-        if(l.type==='geometry'||l.facing==='free')orientation.free(dummy,p);
-        else if(l.facing==='ground'||l.type==='ring')dummy.rotation.set(-Math.PI/2,0,p.phase+age*l.spin);
-        else {dummy.quaternion.copy(camera?.quaternion||identity);dummy.rotateZ(age*l.spin);}
+        orientation.free(dummy,p);
         dummy.scale.setScalar(scale);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);tint.copy(a).lerp(b,t);mesh.setColorAt(i,tint);
         alphas.setX(i,l.opacity*sampleCurve(l.opacityCurve,t));glows.setX(i,l.glow*sampleCurve(l.glowCurve,t));
-      },finish(n){mesh.count=n;mesh.visible=n>0;if(n){mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;alphas.needsUpdate=true;glows.needsUpdate=true;}},dispose(){group.remove(mesh);geo.dispose();mat.dispose();source.release();texture.release();}};
-    }catch(e){if(mesh)group.remove(mesh);geo?.dispose();mat?.dispose();source.release();texture?.release();throw e;}
+      }
+      function finish(n){
+        mesh.count=n;mesh.visible=n>0;
+        if(!n)return;
+        for(const attribute of attributes){
+          attribute.updateRange.count=n*attribute.itemSize; // r128 resets the range after each upload.
+          attribute.needsUpdate=true;
+        }
+      }
+      function dispose(){
+        group.remove(mesh);
+        mesh.dispose(); // r128 releases instanceMatrix/instanceColor on this event, separately from geometry.
+        geo.dispose();mat.dispose();source.release();texture.release();
+      }
+      return {write,finish,dispose};
+    }catch(e){if(mesh){group.remove(mesh);mesh.dispose();}geo?.dispose();mat?.dispose();source.release();texture?.release();throw e;}
   }
   const defaultOrigin=[0,0,0]; // Backward-compatible origin for legacy effects without explicit anchors.
   function resolveAnchor(options,id){return options.anchors?.[id]||options.anatomy?.provider?.(id)||(['origin','source','target'].includes(id)?options.anchors?.origin||defaultOrigin:null);}
@@ -381,7 +394,7 @@
         if(l.bounce>0&&p.y<p.floor&&p.vy<0){p.y=p.floor;p.vy=-p.vy*l.bounce;}
         if(l.orientation==='velocity'){const dx=p.x-oldX,dy=p.y-oldY,dz=p.z-oldZ;if(dx*dx+dy*dy+dz*dz>1e-14){p.dx=dx;p.dy=dy;p.dz=dz;}}
       }
-      batch.begin?.(camera);
+      if(live.length)batch.begin?.(camera);
       for(let i=0;i<live.length;i++){const p=live[i];if(options.statusKind==='enhancedOhthic')p.size=p.baseStatusSize*(.25+.75*statusAmount);batch.write(i,p,camera,target,origin);}
       batch.finish(live.length);return live.length;
     },dispose(){if(disposed)return;disposed=true;batch?.dispose();legacy?.dispose();root.remove(anchor);live.length=0;pool.length=0;}};

@@ -28,7 +28,7 @@
   // browser that already cached an older lyre-performance.html under this
   // exact URL would keep serving it indefinitely after an update, since
   // nothing about the request ever changes.
-  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261204ambientAudioClock4&overworld=1';
+  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261204performanceFloorAudio1&overworld=1';
   const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261110releaseGrid1'; // The default eight-note puzzle surface, independent of the performance engine.
   // The ONE songbook entry the ported app currently knows (see
   // lyre-performance.html's SONGBOOK) — surfaced to the compact song
@@ -246,6 +246,7 @@
   let puzzleBeatClock = null; // The occupied plate's tempo/time origin is also the puzzle flute's release-grid origin.
   let musicActionLock = null; // Suppresses player tool/item attacks while either hosted instrument mode owns inputs.
   const leaderByArea = new Map(); // area -> { type:'player'|'npc', id, songId, startedAt }
+  const ambientFrameGains = new WeakMap(); // Last applied distance gain per hidden iframe; avoids repeated audio automation.
   const ambientFrames = new Map(); // npcId -> hidden <iframe>, for each NPC currently the ambient audio source in their area.
   let unsubscribePuzzleController = null; // Shared music-priority controller subscription, retired when the puzzle closes or changes mode.
   const puzzleHeldActions = new Set(); // Edge-tracks controller buttons so holding a note cannot produce repeats.
@@ -407,8 +408,9 @@
     if (playerSession?.instrumentMode !== 'performance') return false; // Never synchronize the puzzle instrument.
     const playerBridge = bridgeOf(frameEl); // Player keeps this separate voice regardless of the NPC's instrument sample.
     const area = playerSession.area;
-    const musician = performers.find(person => person.area === area && person.npcId === playerSession.npcId)
-      || performers.find(person => person.area === area); // Retain the existing leader while on duty; choose a new one only when necessary.
+    const audible = person => person.area === area && (deps?.getNpcMusicGain?.(person.npcId) ?? 1) > .002; // Never synchronize to an inaudible distant performer.
+    const musician = performers.find(person => audible(person) && person.npcId === playerSession.npcId)
+      || performers.find(audible); // Retain the existing leader while on duty; choose a new one only when necessary.
     if (!musician) {
       if (playerSession.mode === 'jam') {
         playerBridge?.stopJamFollow?.(); // Recovers the player's original scale, tonic and solo clock when the NPC leaves.
@@ -496,7 +498,7 @@
     if (playerSession.instrumentMode === 'performance') bridgeOf(frameEl)?.stopJamFollow?.(); // Switching back to Puzzle releases the NPC clock without persisting pitch changes.
     const area = playerSession.area;
     if (next === 'performance') {
-      const performer = deps.listInstrumentPerformers?.()?.find(person => person.area === area); // An NPC's separate audio source may have been suspended by the puzzle.
+      const performer = deps.listInstrumentPerformers?.()?.find(person => person.area === area && (deps?.getNpcMusicGain?.(person.npcId) ?? 1) > .002); // An NPC's separate audio source may have been suspended by the puzzle.
       if (performer) {
         if (!ambientFrames.has(performer.npcId)) startAmbientForNpc(performer.npcId, performer.songId); // Resume independently immediately instead of duplicating their song in the player's iframe.
         Object.assign(playerSession,{mode:'jam',npcId:performer.npcId,songId:performer.songId,songSnapshot:null});
@@ -1487,6 +1489,18 @@
     finally { frame.remove(); } // Never retain a retired iframe if audio teardown throws.
   }
 
+  function updateAmbientGain(npcId, frame) {
+    const bridge = bridgeOf(frame);
+    if (!bridge?.setAmbientGain) return; // A not-yet-loaded iframe is retried on its load event.
+    const raw = deps?.getNpcMusicGain?.(npcId) ?? 1; // Older host/test adapters retain unity gain.
+    const gain = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0;
+    const previous = ambientFrameGains.get(frame);
+    if (previous !== undefined && Math.abs(previous-gain) < .005 && gain !== 0 && gain !== 1) return;
+    if (previous === gain) return;
+    bridge.setAmbientGain(gain);
+    ambientFrameGains.set(frame, gain);
+  }
+
   function startAmbientForNpc(npcId, songId) {
     const frame = document.createElement('iframe');
     frame.className = 'musicAmbientFrame';
@@ -1500,6 +1514,7 @@
     const footstepSampleUrl = deps.getNpcFootstepSampleUrl?.(npcId) || null;
     frame.addEventListener('load', () => {
       if (ambientFrames.get(npcId) !== frame) return; // Ignore a load from a retired performer.
+      updateAmbientGain(npcId, frame); // Store gain before the iframe creates its audio graph or schedules its first attack.
       bridgeOf(frame)?.startAmbientLead?.(songId, footstepSampleUrl)?.catch(error => {
         if (ambientFrames.get(npcId) === frame) window.__farmLog?.(`[music] NPC performance failed: ${error.message}`, 'info');
       });
@@ -1510,7 +1525,15 @@
 
   let lastSharedTuningSignature = sharedPerformanceTuningSignature(); // The existing one-second ambient scheduler watches in-game tuning changes without extra timers.
   let _tickAccum = 0;
+  let gainTickAccum = 0; // Ten updates per second only while there are live ambient performers.
   function tick(dt) {
+    if (ambientFrames.size) {
+      gainTickAccum += dt;
+      if (gainTickAccum >= .1) {
+        gainTickAccum %= .1;
+        for (const [npcId, frame] of ambientFrames) updateAmbientGain(npcId, frame);
+      }
+    } else gainTickAccum = 0;
     _tickAccum += dt;
     if (_tickAccum < AMBIENT_RECHECK_S) return;
     _tickAccum = 0;
@@ -1526,10 +1549,8 @@
     const performers = deps.listInstrumentPerformers();
     const performerById = new Map(performers.map(performer => [performer.npcId,performer])); // One linear lookup table replaces an O(N²) schedule scan when multiple hidden NPC frames exist.
     if (playerSession?.instrumentMode === 'puzzle') silenceAmbientForPuzzle(); // Includes NPCs whose schedules become active mid-puzzle.
-    // The hidden ambient <iframe> plays through the browser's normal (non-
-    // positional) audio output, so it's audible everywhere regardless of
-    // which map it's attached to — only ever start/keep one sounding for
-    // whichever area the player is actually standing in right now.
+    // Keep the transport alive within the player's map, even at zero gain,
+    // so approaching a musician never restarts the performance or beat clock.
     const currentArea = deps.getCurrentArea();
 
     // Stop ambient audio (and release leadership) for anyone no longer on
@@ -1573,8 +1594,11 @@
     // the player's own overlay is closed — see updateLyreDucking in
     // js/music-system.js, which ducks the game's ambient bgm/cues for as
     // long as either this or the player session is active.
-    get ambientActive() { return ambientFrames.size > 0; },
-    diagnostics: () => ({latestChange:'Independent instrument audio with NPC-tempo/chord transport follow, mobile drift diagnostics and exclusive action input.',
+    get ambientActive() {
+      for (const frame of ambientFrames.values()) if ((ambientFrameGains.get(frame) ?? 1) > .002) return true;
+      return false; // Do not duck the background soundtrack for inaudible performances.
+    },
+    diagnostics: () => ({latestChange:'Distance-attenuated NPC performances and shared inn-floor footstep samples; uninterrupted NPC transport.',
       controllerOwner:window.ControllerInput?.owner||null,actionLockActive:!!musicActionLock,
       jamFollow:bridgeOf(frameEl)?.jamFollowState?.()||{active:false},
       sharedTuning:sharedPerformanceTuningSignature(), // On-mobile diagnostics compare the effective key with each musician's actual audible state.
@@ -1584,6 +1608,6 @@
       player:playerSession?{mode:playerSession.mode,instrumentMode:playerSession.instrumentMode,instrumentKey:playerSession.instrumentKey,echoChallengeId:playerSession.echoChallenge?.id||null,npcId:playerSession.npcId||null}:null,
       lastPuzzleSong:lastPuzzleSong,puzzleBeatClock,lastPuzzleInputTiming, // Mobile diagnostics show the actual physical note timing and audio transport.
       flute:window.KurrayaInstrument?.fluteDiagnostics?.()||null,
-      npcPerformances:[...ambientFrames].map(([npcId,frame])=>({npcId,...bridgeOf(frame)?.ambientPerformanceState?.()}))}),
+      npcPerformances:[...ambientFrames].map(([npcId,frame])=>({npcId,distanceGain:ambientFrameGains.get(frame)??null,...bridgeOf(frame)?.ambientPerformanceState?.()}))}),
   };
 })();

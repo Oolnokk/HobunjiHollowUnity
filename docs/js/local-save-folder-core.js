@@ -159,6 +159,7 @@
       autoSyncArmed: _autoSyncArmed,
       changeSyncPending: _changeSyncTimer !== null,
       backgroundSyncQueued: _backgroundSyncQueued,
+      backgroundSaveYields: _sliceYields, // Idle yields taken by sliced background autosaves.
       dataLossRisk: _lastDataLossRisk,
       patternMirror: _lastPatternMirror,
       saveFileWork: { ..._lastSaveWork },
@@ -411,6 +412,42 @@
     return raw.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
   }
 
+  // Background autosaves hash and serialize multi-MB entities (embedded clothing art). In one task that held the main
+  // thread for 16-84 ms on a desktop and showed up as a hitch. While an automatic sync runs, the same work is split
+  // into slices of about SLICE_BUDGET_MS that yield to an idle callback in between; the fingerprint is computed by the
+  // identical algorithm, so digests and every integrity guard are unchanged. Manual, quit, restore and unload saves
+  // keep running straight through. The snapshot is detached (folder-save-runtime-flush.js captureSnapshot), and
+  // writeTrackedFile still re-verifies each file's bytes against its delta digest before writing.
+  const SLICE_BUDGET_MS = 6;
+  const HASH_SLICE_CHARS = 1 << 18; // ~0.5-1 ms of hashing on a desktop.
+  let _sliceYielding = false;
+  let _sliceStartedAt = 0;
+  let _sliceYields = 0; // Diagnostics: idle yields taken by background saves.
+  function sliceNow() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
+  async function yieldSlice() {
+    if (!_sliceYielding || sliceNow() - _sliceStartedAt <= SLICE_BUDGET_MS) return;
+    await new Promise(resolve => {
+      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout: 250 });
+      else setTimeout(resolve, 0);
+    });
+    _sliceStartedAt = sliceNow();
+    _sliceYields++;
+  }
+  async function contentFingerprintSliced(raw) {
+    if (!_sliceYielding || raw.length <= HASH_SLICE_CHARS) return contentFingerprint(raw);
+    let a = 2166136261, b = 0x9e3779b9; // Same state and steps as contentFingerprint().
+    for (let start = 0; start < raw.length; start += HASH_SLICE_CHARS) {
+      const end = Math.min(raw.length, start + HASH_SLICE_CHARS);
+      for (let i = start; i < end; i++) {
+        const ch = raw.charCodeAt(i);
+        a = Math.imul(a ^ ch, 16777619);
+        b = Math.imul(b ^ ch, 2246822519);
+      }
+      await yieldSlice();
+    }
+    return raw.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
+  }
+
   function diskStamp(file) {
     return Number.isFinite(file?.size) && Number.isFinite(file?.lastModified)
       ? { size: file.size, modified: file.lastModified } : null;
@@ -427,7 +464,7 @@
     return deviceId ? { version: 1, lastWriterDeviceId: deviceId, writtenAt: Date.now() } : null;
   }
 
-  function prepareChangedFiles(meta, layouts) {
+  async function prepareChangedFiles(meta, layouts) {
     const committed = _committedFileState; // Existing canonical digests let unchanged entities be serialized exactly once.
     const stamp = writerProvenance(); // Per-entity stamps are applied only when the canonical entity's data actually changed.
     const digests = new Map(); // Expected file fingerprints, including new/removed entities.
@@ -435,7 +472,7 @@
     const byId = entries => new Map((entries || []).filter(entry => entry?.id).map(entry => [String(entry.id), entry])); // Durable records for preserving prior per-entity writer metadata.
     const previousCharacters = byId(_lastKnownFolderMeta?.characters); // Character provenance must survive unrelated saves.
     const previousWorlds = byId(_lastKnownFolderMeta?.worlds); // World provenance must survive unrelated saves.
-    const visit = (dirName, filename, value, previous = null) => {
+    const visit = async (dirName, filename, value, previous = null) => {
       const key = fileKey(dirName, filename);
       if (stamp && (dirName === CHARACTERS_DIR || dirName === WORLDS_DIR)) {
         if (previous && Object.prototype.hasOwnProperty.call(previous, PROVENANCE_KEY)) {
@@ -445,8 +482,10 @@
         }
       }
 
+      await yieldSlice(); // Background saves: each entity starts in a fresh slice.
       let raw = JSON.stringify(value); // One JSON pass for a normal unchanged entity, not an extra comparison pass.
-      let digest = contentFingerprint(raw);
+      await yieldSlice();
+      let digest = await contentFingerprintSliced(raw);
       const oldDigest = committed?.get(key)?.digest;
       if (stamp && (dirName === CHARACTERS_DIR || dirName === WORLDS_DIR)) {
         const entityChanged = !previous || (committed
@@ -454,24 +493,25 @@
           : raw !== JSON.stringify(previous)); // On a cold baseline, compare with the actual imported entity.
         if (entityChanged) {
           value[PROVENANCE_KEY] = { ...stamp };
+          await yieldSlice();
           raw = JSON.stringify(value); // A second pass is needed only for changed entities whose new writer is embedded.
-          digest = contentFingerprint(raw);
+          digest = await contentFingerprintSliced(raw);
         }
       }
       digests.set(key, digest);
       if (oldDigest !== digest) changed = true;
     };
     for (const character of meta.characters || []) {
-      if (character?.id) visit(CHARACTERS_DIR, slugify(character.nickname) + '-' + character.id + '.json',
+      if (character?.id) await visit(CHARACTERS_DIR, slugify(character.nickname) + '-' + character.id + '.json',
         character, previousCharacters.get(String(character.id)));
     }
     for (const world of meta.worlds || []) {
-      if (world?.id) visit(WORLDS_DIR, slugify(world.label) + '-' + world.id + '.json',
+      if (world?.id) await visit(WORLDS_DIR, slugify(world.label) + '-' + world.id + '.json',
         world, previousWorlds.get(String(world.id)));
     }
     for (const world of meta.worlds || []) {
       if (!world?.id || !Object.prototype.hasOwnProperty.call(layouts, world.id)) continue;
-      visit(FARM_LAYOUTS_DIR, farmLayoutFilename(world.id), { worldId: world.id, layout: layouts[world.id] });
+      await visit(FARM_LAYOUTS_DIR, farmLayoutFilename(world.id), { worldId: world.id, layout: layouts[world.id] });
     }
     return committed ? { digests, changed: changed || digests.size !== committed.size } : null;
   }
@@ -502,8 +542,10 @@
         return;
       }
     }
+    await yieldSlice();
     const raw = JSON.stringify(payload); // Only the single file currently being committed occupies a JSON string.
-    const actualDigest = contentFingerprint(raw); // The catalog must describe bytes committed, never an earlier mutable snapshot.
+    await yieldSlice();
+    const actualDigest = await contentFingerprintSliced(raw); // The catalog must describe bytes committed, never an earlier mutable snapshot.
     if (digest !== undefined && actualDigest !== digest) {
       throw new Error('Save snapshot changed during the folder write. Retry with a stable snapshot.');
     }
@@ -1013,7 +1055,7 @@
       }
       if (!_handle.beginDriveCommit) await assertNoInterruptedDriveCommit(); // Native writers must respect a browser's visible transaction marker.
       const driveVerified = _handle.assertDriveUnchanged ? await _handle.assertDriveUnchanged() : false; // Verify every Drive revision before any canonical write.
-      const delta = prepareChangedFiles(meta, farmLayouts); // Compare the captured live snapshot, not only browser cache keys.
+      const delta = await prepareChangedFiles(meta, farmLayouts); // Compare the captured live snapshot, not only browser cache keys.
       if (automatic && !force && recoveryKind === 'auto' && !_recoveryNeedsRefresh && delta && !delta.changed && !_lastError
         && (driveVerified || (await canonicalFilesUnmodified() && await farmLayoutFilesUnmodified()))) {
         _lastSaveWork = { written: 0, unchanged: delta.digests.size };
@@ -1141,6 +1183,7 @@
           _lastBrowserMirrorWarning = 'Primary folder saved; newer browser changes made during the disk write were preserved.';
           if (_autoSyncArmed) scheduleChangeSync(); // The poll's new baseline below must not hide edits made during the disk write.
         } else {
+          await yieldSlice();
           window.HobunjiSaveSnapshot?.apply?.(saveSnapshot, { folderBacked: true }); // Refresh only the canonical browser cache after the durable disk commit.
         }
       } catch (mirrorError) {
@@ -1153,6 +1196,7 @@
       const checkpointWriter = window.HobunjiSaveCheckpoints?.onFolderSnapshotWritten; // Recovery history advances only after the canonical folder write succeeds.
       if (typeof checkpointWriter === 'function') {
         try {
+          await yieldSlice();
           await checkpointWriter(saveSnapshot, { automatic, savedAt, recoveryKind, reason });
           _recoveryNeedsRefresh = false; // Full recovery was committed; small lock-progress changes no longer need catch-up.
         } catch (checkpointError) {
@@ -1183,8 +1227,15 @@
   async function syncNow(options = {}) {
     if (_syncPromise && options.automatic === true && !options.snapshot) return _syncPromise;
     while (_syncPromise) await _syncPromise; // Explicit saves and pinned travel/restore snapshots must each commit after every older writer, including another waiter.
-    _syncPromise = _syncNowImpl(options).finally(() => { _syncPromise = null; });
+    _syncPromise = _syncNowImplSliced(options).finally(() => { _syncPromise = null; });
     return _syncPromise;
+  }
+
+  async function _syncNowImplSliced(options) {
+    _sliceYielding = options.automatic === true && options.reason !== 'folder-unload'; // Only timer/change autosaves yield.
+    _sliceStartedAt = sliceNow();
+    try { return await _syncNowImpl(options); }
+    finally { _sliceYielding = false; }
   }
 
   async function syncSnapshot(snapshot, options = {}) {

@@ -61,6 +61,27 @@ const {chromium}=require('playwright');
     assert.ok(result.geometry.geometryColors?.buffer>=result.geometry.live&&result.geometry.geometryColors.first.every(v=>v>.9),JSON.stringify(result.geometry));
     for(const id of ['ring','beam','geometry','ribbon'])assert.ok(result[id].live>0&&result[id].lit>5,id+' invisible: '+JSON.stringify(result[id]));
     console.log('Actual WebGL particle pixels:',JSON.stringify(result));
+    const uploads=await page.evaluate(()=>{
+      const T=THREE,A=ParticleCompositor,scene=new T.Scene(),renderer=new T.WebGLRenderer();
+      const camera=new T.PerspectiveCamera(40,1,.01,20);camera.position.z=3;
+      const fx=A.create({version:1,layers:[{burst:1,rate:40,duration:2,life:2,lifeRandom:0,speed:0,gravity:0}]},{scene,camera});
+      const mesh=fx.root.children[0].children[0],gl=renderer.getContext();
+      const instanceArrays=new Set([mesh.instanceMatrix.array,mesh.instanceColor.array]); // Track the allocations owned by InstancedMesh, separate from its geometry.
+      const bound=new Map(),instances=new Set(),released=new Set();
+      const bind=gl.bindBuffer.bind(gl),allocate=gl.bufferData.bind(gl),upload=gl.bufferSubData.bind(gl),remove=gl.deleteBuffer.bind(gl);
+      let uploadedBytes=0;
+      gl.bindBuffer=(target,buffer)=>{bound.set(target,buffer);bind(target,buffer);};
+      gl.bufferData=(target,data,...args)=>{if(instanceArrays.has(data))instances.add(bound.get(target));allocate(target,data,...args);};
+      gl.bufferSubData=(target,offset,data,...args)=>{uploadedBytes+=(args[1]??data.length)*data.BYTES_PER_ELEMENT;upload(target,offset,data,...args);};
+      gl.deleteBuffer=buffer=>{if(instances.has(buffer))released.add(buffer);remove(buffer);};
+      fx.update(.02,camera);renderer.render(scene,camera); // First draw initializes the full buffers once.
+      fx.update(.02,camera);renderer.render(scene,camera);
+      const live=fx.liveCount,capacity=fx.capacity;
+      fx.dispose();
+      const result={live,capacity,uploadedBytes,allocated:instances.size,released:released.size};renderer.dispose();return result;
+    });
+    assert.deepEqual(uploads,{live:2,capacity:82,uploadedBytes:168,allocated:2,released:2});
+    console.log('Sparse debris GPU uploads and instance-buffer disposal:',JSON.stringify(uploads));
     const outlines=await page.evaluate(()=>{
       const T=THREE,A=ParticleCompositor,scene=new T.Scene(),renderer=new T.WebGLRenderer({antialias:false});scene.background=new T.Color(0xffffff);
       const camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);camera.position.z=2;camera.updateMatrixWorld(true);const rt=new T.WebGLRenderTarget(192,192),pixels=new Uint8Array(192*192*4);
@@ -83,7 +104,7 @@ const {chromium}=require('playwright');
     });
     assert.deepEqual(ink.first,[18]);assert.deepEqual(ink.middle,[18]);assert.deepEqual(ink.last,[18]);assert.equal(ink.debug.bakedBytes,32*8*4);assert.equal(ink.debug.lastGrowth.frames,1);assert.deepEqual(ink.off,[]);assert.equal(ink.debug.lastError,'');assert.deepEqual(errors,[]);
     const editor=await browser.newPage({viewport:{width:430,height:880},hasTouch:true});
-    const editorErrors=[];editor.on('pageerror',e=>editorErrors.push(String(e)));
+    const editorErrors=[];editor.on('pageerror',e=>editorErrors.push(e.stack||String(e)));
     await editor.route('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',route=>route.fulfill({path:require.resolve('three/build/three.min.js'),contentType:'text/javascript'}));
     await editor.route('https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js',route=>route.fulfill({path:require.resolve('three/examples/js/controls/OrbitControls.js'),contentType:'text/javascript'}));
     await editor.goto('http://127.0.0.1:'+server.address().port+'/docs/tools/particle-compositor/index.html',{waitUntil:'domcontentloaded'});

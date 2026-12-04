@@ -429,11 +429,13 @@
   }
 
   function syncPrompt() {
+    if (window.GameplayInputRouter?.seatedControlsOwned) { restorePrayAction(); promptEligible(); return; }
     if (promptEligible()) injectPrayAction();
     else restorePrayAction();
   }
 
   function onActionClick(event) {
+    if (window.GameplayInputRouter?.seatedControlsOwned) return;
     const button = event.target?.closest?.(`#${ACTION_BUTTON_ID}`);
     if (!button || button.dataset.action !== ACTION_ID) return;
     event.preventDefault();
@@ -450,7 +452,7 @@
       }
       return;
     }
-    if (event.repeat || !promptEligible()) return;
+    if (window.GameplayInputRouter?.seatedControlsOwned || event.repeat || !promptEligible()) return;
     const button = document.getElementById(ACTION_BUTTON_ID);
     if (!button || button.dataset.action !== ACTION_ID) return;
     const badge = String(button.querySelector('.abt-key')?.textContent || '').replace(/[\[\]\s]/g, '').toUpperCase(); // Reuses whichever desktop key the action bar currently displays for Action 3.

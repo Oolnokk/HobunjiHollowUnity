@@ -274,22 +274,30 @@
     return tex;
   }
 
-  function upgradeTextureIfAvailable() {
-    const THREE = deps.THREE;
-    new THREE.TextureLoader().load(
-      'assets/textures/cloud_forest_mist.png',
-      loaded => {
-        loaded.wrapS = loaded.wrapT = THREE.RepeatWrapping;
-        loaded.minFilter = THREE.LinearFilter;
-        loaded.magFilter = THREE.LinearFilter;
-        for (const layer of layers) {
-          layer.material.map = loaded;
-          layer.material.needsUpdate = true;
-        }
-      },
-      undefined,
-      () => {},
-    );
+  async function upgradeTextureIfAvailable() {
+    const url = 'assets/textures/cloud_forest_mist.png';
+    try {
+      const response = await fetch(url);
+      if (!response.ok) return; // Optional authored art: the procedural spray stays when absent.
+      const blob = await response.blob();
+      // A truncated PNG still fires <img> onload with full dimensions, but WebGL then rejects the upload
+      // ("texImage2D: bad image data") and D3D11 ANGLE floods glDrawElements errors. createImageBitmap
+      // performs a full decode and rejects corrupt data, so the canvas fallback is kept in that case.
+      if (typeof createImageBitmap === 'function') (await createImageBitmap(blob)).close?.();
+      const image = new Image();
+      const objectUrl = URL.createObjectURL(blob);
+      image.src = objectUrl;
+      await image.decode();
+      URL.revokeObjectURL(objectUrl);
+      for (const layer of layers) {
+        const map = layer.material.map; // Each layer keeps its own repeat/offset/drift; only the pixels change.
+        if (!map) continue;
+        map.image = image;
+        map.needsUpdate = true;
+      }
+    } catch (_) {
+      // Missing or undecodable asset: keep the procedural spray texture.
+    }
   }
 
   function makeLayer(config, index) {

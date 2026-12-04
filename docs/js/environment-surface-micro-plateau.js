@@ -141,8 +141,7 @@
     return area === 'farm' || area === 'town' || (area.startsWith('map_') && !isInteriorArea(area));
   }
 
-  function resolveMode() {
-    const area = currentArea();
+  function resolveMode(area = currentArea()) {
     if (isInteriorArea(area)) return 'none';
     if (isWesternSlope(area)) return 'snow';
     if (!isOutdoorArea(area)) return 'none';
@@ -161,10 +160,21 @@
     return isWesternSlope(area) ? SURFACE_DEPTH * (1 + 0.5 * step) : SURFACE_DEPTH * Math.max(0.1, step);
   }
 
+  // Contact audio uses the very same quantized depth as the rendered cap.
+  function slushDepthFraction() {
+    return depthForMode('slush') / SLUSH_MAX_DEPTH;
+  }
+
   function tileCovered(tile) {
     if (!tile || tile.localeElevation?.excludeSnowSlush) return false; // Sacred/excluded footprints stay bare, including camera and projection sampling.
     const type = String(tile.type || 'grass').toLowerCase();
     return LAND_TYPES.has(type) && !WATER_TYPES.has(type);
+  }
+
+  // Audio and other contact consumers reuse the actual weather coverage policy at contact time.
+  function surfaceModeForTile(area, tile) {
+    if (!tileCovered(tile)) return 'none';
+    return resolveMode(String(area || ''));
   }
 
   function logicalSurfaceY(tile) {
@@ -1176,7 +1186,7 @@
     };
   }
 
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone

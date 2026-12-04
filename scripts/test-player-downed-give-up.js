@@ -129,6 +129,7 @@ const inputStart = game.indexOf("function runInputAction(actionId, phase = 'pres
 const inputEnd = game.indexOf("if (actionId === 'perceptionMode')", inputStart);
 assert(inputStart >= 0 && inputEnd > inputStart, 'gameplay input has a downed Dodge guard');
 const inputContext = {
+  heldOverflowSelection:null,
   window: context,
   HobunjiOnboarding: null,
 };
@@ -155,6 +156,7 @@ const dodgeBtn = {
 };
 const touchContext = {
   window: context, document, dodgeBtn, console,
+  sitInteraction:null, // Real physical adapter also handles seated action-slot input.
   semanticActionSources: new Map(), semanticWeaponPresses: new Map(),
   runInputAction(actionId, phase) {
     assert.equal(actionId, 'dodge');

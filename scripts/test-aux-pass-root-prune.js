@@ -116,4 +116,32 @@ const pipeline = fs.readFileSync(path.join(__dirname, '../docs/js/world-render-p
 assert.equal((pipeline.match(/AuxPassRootPrune\?\.beginPass\?\./g) || []).length, 3, 'PNG depth, shell outline and screen outline mask');
 assert.match(pipeline, /AuxPassRootPrune\?\.beginFrame\?\.\(activeScene\)/);
 
+// Held-gear-only and water-only replay draws reuse the prune: water (permanent WATER_REPLAY bit) keeps its root drawn,
+// held gear never lives under static scenery, and a replay inside another pruned pass never nests.
+{
+  const HELD = 1 << 29, WATER = 1 << 27;
+  const waterChunk = chunk(WORLD | WATER);
+  const dry = chunk(WORLD);
+  const s2 = { children: [waterChunk, dry, actor] };
+  P.beginFrame(s2);
+  assert.equal(P.passActive(), false);
+  let end = P.beginPass(s2, WATER);
+  assert.equal(waterChunk.visible, true, 'a root holding water stays in the water replay');
+  assert.equal(dry.visible, false, 'a dry root is skipped by the water replay');
+  assert.equal(P.passActive(), true);
+  end();
+  assert.equal(P.passActive(), false);
+  end = P.beginPass(s2, HELD);
+  assert.equal(waterChunk.visible, false, 'held-gear draws skip every static root');
+  assert.equal(actor.visible, true, 'character roots are never pruned');
+  end();
+  assert.equal(waterChunk.visible, true);
+  assert.equal(dry.visible, true);
+}
+const held = fs.readFileSync(path.join(__dirname, '../docs/js/held-object-render-order.js'), 'utf8');
+assert.match(held, /prune\.passActive\?\.\(\) !== false\) return draw\(\)/, 'held replays never nest inside another pruned pass');
+const pruned = held.match(/withReplayStaticRootPrune\(scene, ([A-Z_]+),/g) || [];
+assert.ok(pruned.length >= 5, 'held overlay, gear depth and both water draws use the prune');
+assert.ok(pruned.every(call => /HELD_OVERLAY_MASK|WATER_REPLAY_MASK/.test(call)), 'only gear-only and water-only masks are pruned, never the scenery depth rebuild');
+
 console.log('Aux pass root prune test passed');

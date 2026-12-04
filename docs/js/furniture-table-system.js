@@ -30,6 +30,7 @@
     if (!entries) areas.set(area, entries = new Map());
     const id = String(record.id || `${record.key || record.itemKey}:${record.col},${record.row}`); // Stable authored id; inventory placements retain a coordinate fallback.
     for (const [key, entry] of entries) if (entry.root === root || (record.id && key === id)) {
+      window.HobunjiWalkableElevation?.unregister?.(`placed-furniture:${area}:${key}`); // Replacing a placement must remove its old support immediately.
       window.FurniturePuzzleRuntime?.unregisterNode?.(area, key, entry.root);
       window.RopeFurniture?.unregister?.(area, key);
       entries.delete(key); // Overlapping rugs own distinct ids; a coincident tile cannot evict another rug or table entry.
@@ -73,6 +74,7 @@
   function unregisterPlacement(area, idOrRoot) {
     const list = entries(area); // Removing one overlapping rug must not evict any unrelated instance on the same tile.
     for (const [id, entry] of list) if (id === idOrRoot || entry.root === idOrRoot) {
+      window.HobunjiWalkableElevation?.unregister?.(`placed-furniture:${areaId(area)}:${id}`); // Prevent stale acoustic and physical supports.
       window.FurniturePuzzleRuntime?.unregisterNode?.(areaId(area), id, entry.root);
       window.RopeFurniture?.unregister?.(areaId(area), id);
       list.delete(id);
@@ -670,6 +672,57 @@
     return surfaceView;
   }
 
+  const FOOTSTEP_SURFACES = new Set(['hard','grass','gravel','snow','water']); // Only existing AudioSystem recording families are valid.
+  function partFootstepSurface(part) {
+    return FOOTSTEP_SURFACES.has(part?.footstepSurface) ? part.footstepSurface : 'hard';
+  }
+
+  // Sample authored walking parts on demand, not once per rendered frame.
+  // Placement roots and their live transforms remain the geometry authority.
+  function footstepSurfaceAt(area, x, z, feetY) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    const contactTolerance = .35; // Accounts for the actor's smoothed step-up and small surface offsets.
+    const touching = y => Number.isFinite(y) && (!Number.isFinite(feetY) || Math.abs(y-feetY) <= contactTolerance);
+    let highest = -Infinity, surface = null; // Select the highest contacted authored deck, not an overhead platform.
+    function inspect(root) {
+      if (!root?.parent || root.visible === false) return;
+      for (const mesh of root.userData?.meshById?.values?.() || []) {
+        const part = mesh.userData?.authoredPart; // Exact exported per-piece walkability and sound metadata.
+        if (part?.walkableElevation !== true || mesh.visible === false || !mesh.geometry) continue;
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox?.();
+        const b = mesh.geometry.boundingBox;
+        if (!b) continue;
+        mesh.updateWorldMatrix?.(true, false);
+        const m = mesh.matrixWorld?.elements;
+        if (!m) continue;
+        const det = m[0]*m[10] - m[8]*m[2];
+        if (Math.abs(det) < 1e-8) continue;
+        const dx = x-m[12]-m[4]*b.max.y, dz = z-m[14]-m[6]*b.max.y;
+        const lx = (dx*m[10]-dz*m[8])/det, lz = (dz*m[0]-dx*m[2])/det;
+        if (lx < b.min.x || lx > b.max.x || lz < b.min.z || lz > b.max.z) continue;
+        const y = m[13]+m[1]*lx+m[5]*b.max.y+m[9]*lz;
+        if (touching(y) && y > highest) { highest = y; surface = partFootstepSurface(part); }
+      }
+    }
+    for (const entry of entries(area).values()) {
+      const root = entry.root;
+      // Authored data is cached on the runtime root; skip furniture that has no walking parts.
+      if (root?.userData?.authoredFurnitureData?.parts && !root.userData.authoredFurnitureData.parts.some(part => part.walkableElevation === true)) continue;
+      inspect(root);
+    }
+    const elevation = window.HobunjiWalkableElevation; // Indexed supports include bridges and legacy placed furniture outside the relationship registry.
+    const maxTop = Number.isFinite(feetY) ? feetY + contactTolerance : Infinity;
+    for (const scope of new Set([area,areaId(area)])) {
+      const support = elevation?.supportAt?.(x,z,scope,maxTop);
+      if (!support || (support.kind !== 'furniture' && support.kind !== 'placed-furniture') || !support.owner?.parent) continue;
+      inspect(support.owner);
+      const marked = [...(support.owner.userData?.meshById?.values?.() || [])].some(mesh => mesh.userData?.authoredPart?.walkableElevation === true);
+      const y = support.bounds?.topY;
+      if (!marked && touching(y) && y > highest) { highest = y; surface = 'hard'; }
+    }
+    return surface;
+  }
+
   function npcDistance(walker) {
     const player = deps?.getPlayerPosition?.(); // Same live player-space source as camera targeting, used to reject distant tribe gifts.
     const position = walker?.root?.position; // The visible NPC or hunter proxy's world position, in map tiles.
@@ -685,5 +738,5 @@
       surfaceCamera:{...surfaceView,probe:{...surfaceProbe,refreshMs:SURFACE_PROBE_REFRESH_MS}}, collision:{...collisionStats},
       socialReach:deps?.npcReach?.()||6, socialIgnoresColliders:true, area: areaId(area), focused:focused?.kind || null, focusedNpc:focused?.walker?.rec?.id || null, focusedNpcDistance:focused?.walker ? npcDistance(focused.walker) : null, seatReservations:seatClaims.size, wardrobeLocks:{...wardrobeLockDebug}, placements: [...entries(area).values()].map(entry => ({ id: entry.id, tableId: entry.record.tableId || null, serviceId: entry.record.serviceId || null, wardrobeFor: window.NpcFurnitureWardrobes?.ownerForPlacement?.(area, entry.record)?.npcId || null })) };
   }
-  window.FurnitureTableSystem = { nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
+  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
 })();

@@ -248,7 +248,7 @@
   function selectNavigationRows(rows, keepWinner = false) {
     const navigation = rows.find(row => row.navigationAction); // Providers rank geometric candidates before this input-policy step.
     return {navigation, rows: navigation ? rows.filter(row => (keepWinner && row === navigation)
-      || (!row.navigationAction && row.inputAction !== 'action3')) : rows};
+      || (!row.navigationAction && (row.inputAction !== 'action3' || (row.controlState && row.fixedInput === true)))) : rows}; // A control state reserves its own physical Action 3; travel is independent.
   }
   function orderActionButtons(buttons, navigation, promoteHarvest = true) {
     // Mutates only the caller's newly built candidate array, never a provider's cached rows.
@@ -352,8 +352,80 @@
     return buttons;
   }
 
+  // Seated controls are a physical state, not world claims. The optional
+  // third control is contextual to the seat; prayer takes precedence at a temple.
+  function overflowButton(kind, choices, controlState=null) {
+    const world=kind==='world';
+    return {action:'overflow_'+kind,label:'More…',icon:'⋯',style:'secondary',
+      allowed:choices.some(b=>b.allowed!==false),overflowChoices:choices,
+      inputAction:world?'interactB':'action3',worldInput:world?'interactB':null,
+      worldInteraction:world,controlState,fixedInput:!world,promptRoot:choices[0]?.promptRoot||null};
+  }
+  function projectWorldOverflow(buttons,isWorldAction) {
+    const candidates=buttons.filter(b=>isWorldAction(b)&&
+      (!b.worldInput||['interactA','interactB'].includes(b.worldInput))&&
+      (!b.inputAction||['interact','action1','action2','interactA','interactB'].includes(b.inputAction)));
+    if(candidates.length<=2)return buttons;
+    const eligible=b=>b.allowed!==false&&canOfferWorldAction(b); // Combat-ineligible holds cannot take the primary slot.
+    const first=candidates.find(b=>b.worldInput==='interactA'&&eligible(b))||candidates.find(eligible)||candidates[0];
+    const remaining=candidates.filter(b=>b!==first).map(b=>canOfferWorldAction(b)?b:{...b,allowed:false});
+    let inserted=false; // Keep equipment and dedicated travel/native rows in their original order.
+    return buttons.flatMap(b=>{
+      if(!candidates.includes(b))return [b];
+      if(inserted)return [];
+      inserted=true;return [{...first,worldInput:'interactA',allowed:eligible(first)},overflowButton('world',remaining)];
+    });
+  }
+  function projectControlOverflow(buttons,state) {
+    const controls=buttons.filter(b=>b.controlState===state);
+    if(controls.length<=3)return buttons;
+    const more=overflowButton('control',controls.slice(2),state);
+    return buttons.flatMap(b=>b===controls[2]?[more]:controls.indexOf(b)>2?[]:[b]);
+  }
+  function stickForOverflowOpener(source) {
+    return window.ControllerSelectionUI?.stickForOpener?.(source) ?? (/^(?:controller:)?Button(?:[0-3]|9)$/.test(source||'')?'left':'right');
+  }
+  function overflowNeedsHold(b) {
+    return !!(b.requiresHold||b.holdToCommit||Number(b.holdSeconds)>0||['nest_take','corpse_hold_loot','bandit_tent_interact','campfire_menu'].includes(b.action));
+  }
+  function seatedControlButtons(seat, waitAvailable, prayer, meal) {
+    if (!seat) return [];
+    const ready = seat.phase === 'active'; // Prevent actions during sit/stand animation.
+    const extras = ready ? [prayer,meal].filter(Boolean) : []; // One optional physical Action 3.
+    return [
+      {icon:'🧍',label:'Stand',action:'obj_stand',style:'primary',allowed:ready},
+      {icon:'⏳',label:'Wait',action:'calendar_wait',style:'secondary',allowed:ready && !!waitAvailable},
+      ...extras,
+    ].map((button,index) => ({...button, inputAction:'action'+(index+1), fixedInput:true,
+      controlState:'seated',worldInput:null,worldInteraction:false,promptRoot:null}));
+  }
+
+  function createSeatedControlExecutor(seat, getSeat, getButton, execute) {
+    let selected = null; // Capture action and seat on press; never reinterpret a stale release.
+    return (actionId,phase) => {
+      if (phase === 'press') {
+        selected = getButton(actionId);
+        return true; // An empty slot still consumes the seated input.
+      }
+      if (phase === 'release' && selected?.allowed !== false && selected && getSeat() === seat && seat.phase === 'active') {
+        const current = getButton(actionId);
+        if (current?.action === selected.action && current.allowed !== false) execute(current);
+      }
+      selected = null;
+      return true;
+    };
+  }
+
   function createActionArchLayout(buttons, heldMode, sitInteraction) {
     const nonClimbBtns = buttons.filter(b => b.action !== 'climb_branch' && b.nativeInput !== true); // Only these occupy the five physical action buttons.
+    if (sitInteraction) {
+      const slots = new Array(5); // Seated ownership excludes item slots, navigation and opt-in world overlays.
+      for (const button of nonClimbBtns) {
+        const slot = ARCH_INPUT_IDS.indexOf(button.inputAction);
+        if (button.controlState === 'seated' && slot >= 0 && slot < 3) slots[slot] = button;
+      }
+      return {nonClimbBtns,toolBtns:nonClimbBtns,itemBtns:[],slots};
+    }
     const isItemButton = b => b.inputAction === 'itemAction1' || b.inputAction === 'itemAction2'
       || b.action === 'consume_held_item' || b.action === 'consume_food_item' || b.action === 'play_instrument'
       || b.action.startsWith('alchemy_flask_') || b.action.startsWith('plant_')
@@ -370,13 +442,18 @@
     if (ordinary.some(button => button.fixedInput === true)) {
       const pinned = new Set(); // Only fixed physical controls, never ordinary item-mode metadata.
       const fixedSlots = new Array(5);
-      if (navigation) fixedSlots[2] = navigation;
+      const controlOwnsAction3 = ordinary.some(button => button.controlState && button.fixedInput && canonicalActionId(button.inputAction)==='action3'); // Control-state overflow must retain Action 3.
+      if (navigation && !controlOwnsAction3) fixedSlots[2] = navigation;
       for (const button of ordinary) {
         if (button.fixedInput !== true) continue;
         const index = ARCH_INPUT_IDS.indexOf(canonicalActionId(button.inputAction));
         if (index < 0) continue;
         pinned.add(button);
         if (!fixedSlots[index]) fixedSlots[index] = button;
+      }
+      if (navigation && controlOwnsAction3) {
+        const travelSlot = [3,4].find(index=>!fixedSlots[index]); // Dedicated travel retains a touch slot without stealing Action 3.
+        if (travelSlot!==undefined) fixedSlots[travelSlot]=navigation;
       }
       const freeTools = toolBtns.filter(button=>!pinned.has(button));
       const freeItems = itemBtns.filter(button=>!pinned.has(button));
@@ -390,7 +467,7 @@
     }
     const contextualButtons = activeArchClaimButtons(); // Cached by router revision so this adds no per-frame claim-owner scans.
     for (let i = 0; i < contextualButtons.length; i++) {
-      if (contextualButtons[i] && !(navigation && i === 2)) slots[i] = contextualButtons[i]; // A lower-priority contextual arch overlay cannot hide the reserved door.
+      if (contextualButtons[i] && !(navigation && (i === 2 || slots[i]?.navigationAction))) slots[i] = contextualButtons[i]; // A lower-priority contextual arch overlay cannot hide the reserved door.
       // The actual callback and priority remain owned by the canonical input router.
     }
     return { nonClimbBtns, toolBtns, itemBtns, slots };
@@ -507,6 +584,10 @@
 
   const router=Object.freeze({
     configure,
+    projectWorldOverflow, projectControlOverflow, stickForOverflowOpener, overflowNeedsHold,
+    seatedControlsOwned: true, // Legacy DOM interception bridges defer to canonical physical routing.
+    seatedControlButtons,
+    createSeatedControlExecutor,
     canonicalActionId,
     worldInputForSlot,
     assignWorldInputs,

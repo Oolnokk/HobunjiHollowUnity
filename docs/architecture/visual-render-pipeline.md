@@ -101,7 +101,7 @@ Depth-mask participation is a construction-time choice: the shared ice/stone gro
 | Wilderness streaming chunks | `js/wilderness-chunks.js` | `WildernessChunks` |
 | Interior/building lighting | `js/farmhouse-flat-lighting.js`, `js/furniture-light-registry.js` | |
 | Pixel ratio / mobile budget | `js/mobile-render-budget.js` | `MobileRenderBudget` |
-| Static-scenery roots hidden for the PNG-depth and outline passes only (cached layer unions, fail open) | `js/aux-pass-root-prune.js` | `AuxPassRootPrune` |
+| Static-scenery roots hidden for the PNG-depth and outline passes, and for the held-gear-only / water-only replay draws in `held-object-render-order.js` (cached layer unions, fail open, never nested) | `js/aux-pass-root-prune.js` | `AuxPassRootPrune` |
 | Frame-time reaction: lowers animal X-ray replays, then the player's X-ray under sustained load; restores with backoff; never overrides depth outlines (Settings → Render optimizations → Adaptive render quality) | `js/render-quality-governor.js` | `RenderQualityGovernor` |
 | Per-frame `dt` cap (default 40 ms; per-device lever `GameFeel.setMaxFrameDtMs`) | `js/game-feel.js` | `GameFeel` |
 | Shadow map refresh cadence | `js/shadow-map-refresh-throttle.js` | |
@@ -233,6 +233,7 @@ pass and returns a restore function; restores run in reverse order in `finally`.
 | 450 | `instanced-brick-lod` | instanced-brick-lod.js | WallBuilder default-brick (`Roughbrick1.glb`) meshes whose nearest brick is ≥ 14 tiles away swap to a 12-triangle octant hull of the brick (same bounds, flat-shaded, uv copied), restored after the frame |
 | 500 | `instanced-view-cull` | instanced-mesh-view-cull.js | off-camera instanced walls/grass hidden |
 | 600 | `wilderness-distance-cull` | wilderness-distance-cull.js | far static wilderness geometry hidden |
+| 650 | `slush-distance-limit` | slush-distance-limit.js | Cloud Forest slush chunks beyond the Settings distance (default 28 tiles from player and camera) hidden; snow and other zones untouched |
 
 Add a new draw-only cull or batch by registering a scope from its own module,
 not by editing `renderFrame`. Every render optimisation switch (these scopes'

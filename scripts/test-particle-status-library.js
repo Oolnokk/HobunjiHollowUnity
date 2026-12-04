@@ -65,7 +65,7 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   const player={id:'test-player',health:100,afflictions:{bleedingHealth:14,woundedStamina:7,bruisedHealth:30,congealedHealth:20,moralizedStamina:40,veilmarkedHealth:14}};
   const active=[],rules=[];
   const live={
-    RuntimeFrameScheduler:{register(_id,fn){tick=fn;},setEnabled(_id,value){enabled=value;}},
+    RuntimeFrameScheduler:{register(_id,fn,opts){assert.equal(opts.everyMs,125);tick=fn;},setEnabled(_id,value){enabled=value;}},
     Combat:{deps:{player,getPlayerMesh:()=>root}},WorldRenderPipeline:{getActiveScene:()=>scene},
     ParticleAnatomy:{create:()=>({avatar:root})},
     HobunjiCharacterSpine:{defaultKyphosis:.5,profileFor:(hunch,sway,kyphosis)=>({hunch,sway,kyphosis,neckDrop:hunch*.1}),applyToRig(_rig,profile){poseWrites++;return true;}},
@@ -73,7 +73,7 @@ console.log(expected.length+' authored status recipes cover all core and extensi
     ActorSurfaceEffects:{apply(_root,_anatomy,r){applies++;rules.push(r);return Promise.resolve();},clear(){clears++;},needsRefresh:()=>false}
   };
   vm.runInNewContext(read('docs/js/status-vfx.js'),{window:live,document:{baseURI:'https://example.invalid/'},Date:{now:()=>time}});
-  const V=live.StatusVfx,advance=async(ms=125)=>{time+=ms;tick({deltaMs:ms});for(let i=0;i<6;i++)await Promise.resolve();};
+  const V=live.StatusVfx,advance=async(ms=125)=>{time+=ms;tick({sinceLastRunMs:ms});for(let i=0;i<6;i++)await Promise.resolve();};
   const totals=V.derive(player.afflictions);assert.equal(totals.sharp,21);assert.equal(totals.blunt,50);assert.equal(totals.enhancedTothal,40);assert.equal(totals.ohthic,14);
   assert.equal(V.derive({poisonedHealth:12,infectedStamina:8}).sharp,20,'sharp mastery poison and infection share the cut pool');
   const low=V.surfaceRules(V.derive({bleedingHealth:7}),17)[0],high=V.surfaceRules(V.derive({bleedingHealth:21}),17)[0];
@@ -89,11 +89,21 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   assert.equal(plays,1,'one Tothal enhanced channel, no per-condition persistent emitters');assert.equal(applies,1);
   assert.ok(root.userData.hobunjiSpine.hunch>.25&&root.userData.hobunjiSpine.kyphosis>.4);assert.ok(poseWrites>0);
   assert.equal(typeof lastOptions.getCamera,'function');assert.equal(lastOptions.statusIntensity(),.4);assert.equal(lastOptions.statusKind,'enhancedTothal');
+  // Spending an enhanced resource does not regenerate unchanged cut descriptors or paint.
+  const firstRules=rules[0];
+  V.changed(player,'bleedingHealth',13);await advance(300);
+  assert.equal(applies,1);assert.equal(firstRules[0].strips.length,3);
   player.afflictions.currentStamina=20;V.changed(player,'currentStamina',20);await advance();
   assert.equal(plays,1,'multiple enhanced resources reuse the same live emitter');assert.equal(lastOptions.statusIntensity(),.6);
   V.trigger(player,'infectedStamina');assert.equal(lastOptions,'status-infectedStamina-burst');
   root.parent=otherScene;await advance(6000);assert.equal(active[0].disposed,true);assert.equal(root.userData.hobunjiSpine.hunch,.25);assert.equal(rig.neckReachY,.08);
   root.parent=scene;await advance();assert.equal(plays,2,'player channels return after a long area transition');
+  const npcRoot={parent:otherScene,getWorldPosition(){}},npc={health:100,root:npcRoot,afflictions:{veilmarkedHealth:14}};
+  V.initialize(npc);for(let i=0;i<24;i++)await advance(250);
+  assert.equal(V.debugSnapshot().actors,2,'a loaded actor keeps its condition while its scene is inactive');
+  npcRoot.parent=scene;await advance();assert.equal(rules.at(-1)[0].name,'ohthic');
+  npc.health=0;await advance();assert.equal(V.debugSnapshot().actors,1);
+
   for(const id of Object.keys(player.afflictions)){player.afflictions[id]=0;V.changed(player,id,0);}
   for(let i=0;i<14;i++)await advance();
   assert.equal(active[1].disposed,true);assert.equal(root.userData.hobunjiSpine.hunch,.25);assert.equal(root.userData.hobunjiSpine.kyphosis,.4);assert.equal(enabled,false);assert.equal(V.debugSnapshot().actors,0);

@@ -3,7 +3,8 @@
 // Tool Select and Item Select distinguish a tap from a hold: tapping recalls
 // the last-selected tool/item, while holding opens the selector. Utility Menu
 // and Social Actions keep their existing held-selector behavior. Once a selector
-// is open, either analog stick can navigate it and release commits.
+// is open, its physical opener determines the arch navigation stick; release commits.
+// The centered Social Actions wheel retains its existing dual-stick navigation.
 (() => {
   'use strict';
 
@@ -28,6 +29,7 @@
     activeAction: null,
     kind: null,
     openerCode: null,
+    selectionStick: null, // Captured at open so remapping mid-hold cannot switch the navigation hand.
     padIndex: null,
     lock: null,
     pendingAction: null,
@@ -150,6 +152,7 @@
     state.activeAction = actionId;
     state.kind = selector.kind;
     state.openerCode = openerCode;
+    state.selectionStick = selector.kind === 'social' ? 'either' : stickForOpener(openerCode);
     state.padIndex = pad.index;
     state.lastArchDirection = 0;
     state.nextRepeatAt = 0;
@@ -174,6 +177,7 @@
     state.activeAction = null;
     state.kind = null;
     state.openerCode = null;
+    state.selectionStick = null;
     state.padIndex = null;
     state.lastArchDirection = 0;
     state.nextRepeatAt = 0;
@@ -201,18 +205,20 @@
     return picked;
   }
 
-  function strongestHorizontalDirection(pad) {
-    const leftX = axis(pad, 0); // Used by arch navigation so the left stick can step the same selector as the right stick.
-    const rightX = axis(pad, 2); // Used by arch navigation so the right stick remains equally valid without an authored mode shift.
-    const picked = Math.abs(rightX) > Math.abs(leftX)
-      ? { value: rightX, source: 'right' }
-      : { value: leftX, source: 'left' }; // Chooses one direction when both sticks are moved, avoiding double-steps in a single frame.
-    if (Math.abs(picked.value) < STICK_PRESS) {
+  function stickForOpener(code) {
+    // Standard face buttons and Start/Menu occupy the right thumb. Accept the
+    // raw binding or the physical controller:ButtonN source from gameplay.
+    return /^(?:controller:)?Button(?:[0-3]|9)$/.test(code || '') ? 'left' : 'right';
+  }
+
+  function selectedHorizontalDirection(pad) {
+    const value = axis(pad, state.selectionStick === 'left' ? 0 : 2); // Only the opener-selected hand can step an arch.
+    if (Math.abs(value) < STICK_PRESS) {
       state.lastStickSource = 'none';
       return 0;
     }
-    state.lastStickSource = picked.source;
-    return picked.value < 0 ? -1 : 1;
+    state.lastStickSource = state.selectionStick;
+    return value < 0 ? -1 : 1;
   }
 
   function stepArch(direction) {
@@ -237,7 +243,7 @@
   }
 
   function updateArch(frame, pad, now) {
-    const direction = strongestHorizontalDirection(pad); // Used as a digital left/right channel for every corner arch regardless of which stick supplied it.
+    const direction = selectedHorizontalDirection(pad); // Digital left/right from the one stick assigned to this hold.
     if (!direction) {
       state.lastArchDirection = 0;
       state.nextRepeatAt = 0;
@@ -347,6 +353,7 @@
 
     // A modal owner (lockpicking, music, loading, etc.) has exclusive input.
     // Pending taps still belong to gameplay; held wheels own only their own selection mode.
+    if(window._desktopSelectionArc?.currentMode?.()==='entries:action-overflow'){if(state.pendingAction)endRoutedSelection(false,'overflow wheel opened');return;}
     const expectedOwner = state.activeAction ? `selection:${state.kind}` : 'gameplay'; // Controller registry owner allowed to drive this selector.
     const actualOwner = window.ControllerInput?.owner ?? expectedOwner; // Read live ownership, not a frame-start snapshot.
     if (actualOwner !== expectedOwner) {
@@ -415,6 +422,7 @@
       activeAction: state.activeAction,
       kind: state.kind,
       openerCode: state.openerCode,
+      selectionStick: state.selectionStick, // In-page diagnostics show the assigned hand even while centered.
       padIndex: state.padIndex,
       pendingAction: state.pendingAction,
       pendingCode: state.pendingCode,
@@ -434,7 +442,7 @@
   function showDebug() {
     const snapshot = debugSnapshot(); // Used to provide an in-page/mobile-friendly diagnostic without requiring the browser console.
     const selectorState = snapshot.activeAction || (snapshot.pendingAction ? `${snapshot.pendingAction}:pending` : 'idle'); // Used to expose tap-vs-hold state in the existing one-line debug toast.
-    const text = `Controller selector: ${selectorState} | pad=${snapshot.padIndex ?? snapshot.pendingPadIndex ?? '-'} | stick=${snapshot.lastStickSource} | ${snapshot.lastInput}`;
+    const text = `Controller selector: ${selectorState} | pad=${snapshot.padIndex ?? snapshot.pendingPadIndex ?? '-'} | stick=${snapshot.selectionStick || '-'} (input=${snapshot.lastStickSource}) | ${snapshot.lastInput}`;
     const existing = document.getElementById('controllerSelectionDebugToast'); // Reused between taps so debug output never accumulates DOM nodes.
     const output = existing || document.createElement('output');
     output.id = 'controllerSelectionDebugToast';
@@ -458,6 +466,7 @@
 
   window.ControllerSelectionUI = {
     installed: true,
+    stickForOpener,
     get active() { return Boolean(state.activeAction || state.pendingAction); },
     cancel: () => cancelSelection('external cancel'),
     getDebug: debugSnapshot,

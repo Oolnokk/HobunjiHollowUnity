@@ -1517,6 +1517,7 @@
     attack:0.006,
     release:0.26,
     masterVolume:0.78,
+    ambientGain:1, // Host-controlled, non-persistent gain for the entire NPC performance graph.
     kurrayaMixLevel:1, // Relative instrument layer mix used by both Web Audio and compatibility Kurraya note playback.
     metronomeMixLevel:1, // Relative metronome layer mix; the overworld footstep metronome reads this through the host bridge too.
     padMixLevel:1, // Relative harmony-pad layer mix applied after either low-kurraya or imported-pad source gain.
@@ -1723,7 +1724,7 @@
           state.analyser.fftSize = 1024;
           state.analyser.smoothingTimeConstant = 0.2;
           state.analyserData = new Float32Array(state.analyser.fftSize);
-          state.master.gain.value = clamp(Number(state.masterVolume) || 0, 0, 1);
+          state.master.gain.value = clamp(Number(state.masterVolume) || 0, 0, 1) * state.ambientGain;
           state.master.connect(state.analyser).connect(state.audioContext.destination);
           state.audioContext.addEventListener?.('statechange', () => {
             setAudioButton(state.audioContext.state === 'running' ? 'ready' : 'idle', `Audio context: ${state.audioContext.state}`);
@@ -3616,7 +3617,7 @@
       const context = await ensureAudio(); // Ensures the diagnostic tone reaches the same destination as sampler voices.
       if (state.masterVolume <= 0.001) {
         state.masterVolume = 0.78;
-        state.master.gain.setValueAtTime(state.masterVolume, context.currentTime);
+        state.master.gain.setValueAtTime(state.masterVolume * state.ambientGain, context.currentTime);
         $('#volumeSlider').value = '78';
         $('#volumeOut').textContent = '78%';
         log('Master volume repaired', 'was zero; restored to 78%');
@@ -5976,7 +5977,7 @@
     $('#volumeSlider').addEventListener('input', event => {
       state.masterVolume = Number(event.target.value) / 100;
       $('#volumeOut').textContent = `${event.target.value}%`;
-      if (state.master && state.audioContext) state.master.gain.setTargetAtTime(state.masterVolume, state.audioContext.currentTime, 0.02);
+      if (state.master && state.audioContext) state.master.gain.setTargetAtTime(state.masterVolume * state.ambientGain, state.audioContext.currentTime, 0.02);
     });
     $('#analyzeBtn').addEventListener('click', autoAnalyze);
     $('#testRootBtn').addEventListener('click', previewImportedRoot);
@@ -8508,13 +8509,20 @@
         beatMs:Number(state.game.beatMs) || (60000 / Math.max(1,Number(state.bpm) || 104)),
       };
     },
+    setAmbientGain(value) {
+      state.ambientGain = Number.isFinite(value) ? clamp(value,0,1) : 0;
+      if (state.master && state.audioContext && state.audioContext.state !== 'closed') {
+        state.master.gain.setTargetAtTime(state.masterVolume * state.ambientGain, state.audioContext.currentTime, .045); // Smooth movement without rescheduling a single note.
+      }
+      return state.ambientGain;
+    },
     // Each stationed NPC has one transport, retired by the host before its iframe is removed.
     ambientPerformanceState() {
       const playback = state.ambientPlayback; // Pulse health is reported beside the existing per-musician key and pad diagnostics.
       const timing = playback ? {lookaheadMs:AMBIENT_AUDIO_LOOKAHEAD_MS, scheduled:playback.scheduled,
         missed:playback.missed,maxPollGapMs:Math.round(playback.maxPollGapMs),loops:playback.loops,
         cancelled:playback.cancelled,clockResyncs:playback.clockResyncs,held:playback.heldAt != null,audioState:state.audioContext.state} : null;
-      return {npcOnly:!!state.ambientOnly,playing:!!state.game.active,timing,tonicMidi:state.tonicMidi,scaleName:state.scaleName,generated:!!state.game.proceduralAmbient,pattern:state.game.demoMode,inputCount:state.inputCount,rootPadEnabled:!!state.rootPadEnabled,rootPadKey:rootPadAudioKey(),rootPadPitch:state.rootPadRootMidi,rootPadVoices:state.rootPadVoices.filter(voice => !voice.stopping && voice.active !== false).length};
+      return {npcOnly:!!state.ambientOnly,playing:!!state.game.active,ambientGain:state.ambientGain,timing,tonicMidi:state.tonicMidi,scaleName:state.scaleName,generated:!!state.game.proceduralAmbient,pattern:state.game.demoMode,inputCount:state.inputCount,rootPadEnabled:!!state.rootPadEnabled,rootPadKey:rootPadAudioKey(),rootPadPitch:state.rootPadRootMidi,rootPadVoices:state.rootPadVoices.filter(voice => !voice.stopping && voice.active !== false).length};
     },
     async startAmbientLead(songId, footstepSampleUrl) {
       const request = ++state.ambientLeadRequest; // The active frame may be retired during either await below.
