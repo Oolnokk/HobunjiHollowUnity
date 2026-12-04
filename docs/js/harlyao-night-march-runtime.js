@@ -219,6 +219,53 @@
     return { active: !!route && hour >= num(config?.activeHours?.start, 0) && hour < num(config?.activeHours?.end, 6), day, hour, route, zoneId: route?.zoneId || null };
   }
 
+  // Cheap shared regional policy; independent of the army's proximity or rig count.
+  function suppressesExterior(zoneId) {
+    if (!cfg || !zoneId) return false;
+    const route = routeForDay(civilDay()); // Use the existing nightly route, not a second calendar.
+    if (route?.zoneId !== zoneId) return false;
+    const hour = gameHour(); // Midnight inclusive, dawn exclusive.
+    return hour >= num(cfg.activeHours?.start, 0) && hour < num(cfg.activeHours?.end, 6);
+  }
+
+  const parkedExterior = new Map(); // Living actors retain their identity, resources and original visibility until dawn.
+  function syncExteriorPopulation() {
+    if (!deps?.hostileObjects || !cfg) return;
+    const route = routeForDay(civilDay()); // Only the marching wilderness zone is affected.
+    const zone = route?.zoneId;
+    const active = suppressesExterior(zone);
+    for (const [actor, saved] of parkedExterior) {
+      if (!deps.hostileObjects.has(actor) || actor.health <= 0) { parkedExterior.delete(actor); continue; }
+      if (active && saved.zone === zone) continue;
+      if (actor.areaId === saved.parkedArea) {
+        actor.areaId = saved.zone;
+        for (const [root, visible] of saved.roots) root.visible = visible;
+      }
+      parkedExterior.delete(actor);
+    }
+    if (!active) return;
+    for (const actor of deps.hostileObjects) {
+      if (actor.areaId !== zone || actor.health <= 0 || actor.isHarlyaoArmyMember || actor.isCompanion || actor.isTribeHunter || actor.isPorakanekiHunter || actor.isOmgurkuHunter || parkedExterior.has(actor)) continue;
+      const roots = memberVisualRoots(actor).map(root => [root, root.visible]); // Preserve individual hidden weapon/LOD flags.
+      const parkedArea = '__harlyao_shelter__:' + zone; // Existing area guards omit these actors from simulation and targeting.
+      parkedExterior.set(actor, { zone, parkedArea, roots });
+      actor.areaId = parkedArea;
+      actor.vx = actor.vy = 0;
+      actor.targetCreature = null; actor.targetPlayer = false; actor._chunkCombatTarget = null;
+      for (const [root] of roots) root.visible = false;
+    }
+  }
+
+  function forEachPiercingRoot(scene, visit) {
+    if (!scene || !suppressesExterior(deps?.getCurrentArea?.())) return;
+    for (const c of state.members) {
+      if (c.health <= 0 || c.areaId !== state.zoneId) continue;
+      for (const root of [c.avatarRef?.group, c._banditToolHolder, c._banditRangedToolHolder]) {
+        if (root?.parent === scene && root.visible !== false) visit(root);
+      }
+    }
+  }
+
   function routeEndpoints(s, dims) {
     const pad = clamp(num(cfg?.routeLane?.edgePaddingTiles, 2), 0.5, Math.min(dims.cols, dims.rows) * 0.5); // Safe start/end inset.
     const fraction = clamp(num(cfg?.routeLane?.crossAxisFraction, 0.5), 0, 1); // Authored cross-axis lane.
@@ -451,6 +498,7 @@
     state.updateTicks++;
     state.lastUpdateAt = num(globalThis.performance?.now?.(), Date.now());
     if (!deps || !cfg) return;
+    syncExteriorPopulation(); // Park newly arrived exterior actors before the native hostile tick.
     state.simulationSeconds += step;
     const s = routeState(); // Clock only decides presence and daily zone.
     if (!s.active) {
@@ -554,12 +602,16 @@
       n++;
     }
     if (!n) return null;
+    const distance = Math.hypot(x / n - deps.player.x / deps.TILE, z / n - deps.player.y / deps.TILE); // Nearby bodies pierce darkness without lighting the terrain.
+    const glow = clamp((distance - 8) / 6, 0, 1); // Fade the halo in between 8 and 14 tiles, never out at long range.
+    if (glow <= 0) return null;
     return {
       x: x / n,
       y: y / n,
       z: z / n,
+      keepVisibleAtDistance: true,
       radiusTiles: Number(cfg.visuals?.formationGlowRadiusTiles) || 4.2,
-      intensity: Number(cfg.visuals?.formationGlowIntensity) || 0.78,
+      intensity: (Number(cfg.visuals?.formationGlowIntensity) || 0.78) * glow,
       color: cfg.visuals?.color || '#4fd9c6',
     };
   }
@@ -701,13 +753,14 @@
       abstractPlannerSkips: state.abstractPlannerSkips, blockedPlacements: state.blockedPlacements,
       blockedBuildSkips: state.blockedBuildSkips,
       lastUpdateAt: state.lastUpdateAt, tickOwner: state.tickOwner, reason: state.reason,
-      latestChange: 'Off-zone planner sleeps between coarse steps; blocked spawns back off; detached same-zone rigs stay warm briefly.',
+      parkedExterior: parkedExterior.size,
+      latestChange: 'Spectral replay pierces darkness; distant-only formation halo; exterior actors shelter during the march.',
       agents: state.agents.map(agent => ({ id: agent.id, index: agent.index, x: agent.x, y: agent.y, dead: agent.dead, target: agent.target })),
     };
   }
 
   window.HarlyaoNightMarch = Object.freeze({
-    update, loadConfig, commanderTarget, visualComplexitySnapshot,
+    update, loadConfig, commanderTarget, visualComplexitySnapshot, suppressesExterior, syncExteriorPopulation, forEachPiercingRoot,
     provoke: () => provoke('debug'), debugSnapshot,
     formatDebug: () => {
       const d = debugSnapshot(); // Copyable mobile report uses the existing Pixel Probe surface.
