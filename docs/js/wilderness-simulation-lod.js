@@ -118,8 +118,9 @@
     lodAccumByArea.set(areaKey, 0);
 
     const currentArea = deps.getCurrentArea();
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) return; // Never wake ordinary sleeping bandits during the march.
     for (const c of deps.hostileObjects) {
-      if (!c?.isBandit || c.health <= 0 || c.isTribeHunter || c.isPorakanekiHunter) continue; // No competing tribal area/visibility transitions.
+      if (!c?.isBandit || c.health <= 0 || c.isTribeHunter || c.isPorakanekiHunter || c.isHarlyaoArmyMember) continue; // No competing tribal area/visibility transitions.
       const areaId = actualAreaId(c);
 
       // A bandit from some other cached zone is already excluded by
