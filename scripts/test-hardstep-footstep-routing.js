@@ -87,6 +87,10 @@ const context = {
   },
 };
 context.window.window = context.window;
+let season = 'Longpour'; // Used to exercise the real environment coverage resolver across season changes.
+context.window.CalendarSystem = { currentSeason: () => ({ name: season }) };
+context.window.RuntimeFrameScheduler = { register() {} }; // No render work is necessary for tile-level contact routing.
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'environment-surface-micro-plateau.js'), 'utf8'), context);
 vm.runInNewContext(audioSource, context, { filename: 'audio-system.js' });
 
 context.window.AudioSystem.init({
@@ -178,8 +182,77 @@ assert.strictEqual(debug.surfaceKey, 'snow', 'debug snapshot should expose the r
 assert.strictEqual(debug.url, played[0], 'debug snapshot should expose the selected snowstep file');
 assert.ok(logs.some(line => line.includes('surface=snow')), 'snow surface changes should be visible in the in-game debug log');
 
+season = 'Coldmuck';
+// In Coldmuck the same wet tile plays stage hardsteps at platform height,
+// but slush off the platform. Walking and the instrument metronome agree.
+context.window.FurnitureTableSystem = { footstepSurfaceAt: (area, _x, _z, feetY) => area === 'farm' && feetY === 2.5 ? 'hard' : null };
+const coldDeck = audio.footstepTileAt('farm', 0, 0, [[wetGrass]], 2.5);
+const belowDeck = audio.footstepTileAt('farm', 0, 0, [[wetGrass]], 0);
+assert.equal(audio.footstepSurfaceKey('farm', coldDeck.type, coldDeck), 'hard');
+assert.equal(audio.footstepSurfaceKey('farm', belowDeck.type, belowDeck), 'slush');
+assert.match(audio.footstepSampleUrls('farm', coldDeck)[0], /hardstep_1\.mp3$/);
+assert.match(audio.footstepSampleUrls('farm', belowDeck)[0], /sfx_slushstep_1\.mp3$/);
+played.length = 0;
+audio.playFootstepSfx('farm', coldDeck);
+assert.equal(played.length, 1, 'performance floor must not pick up slush or a splash underneath');
+assert.match(played[0], /hardstep_1\.mp3$/);
+delete context.window.FurnitureTableSystem;
+for (const area of ['farm', 'town', 'map_hobunji_town', 'map_northern_cliffs']) {
+  for (const type of [TileType.GRASS, TileType.PATH, TileType.PADDY, TileType.RAMP, TileType.RAISED]) {
+    const tile = { type, water: 8 }; // Fully wet covered tiles must not play an extra water layer.
+    assert.strictEqual(audio.footstepSurfaceKey(area, type, tile), 'slush');
+    played.length = 0;
+    for (const voice of createdAudio) if (voice.url.includes('sfx_slushstep_')) voice.pause(); // Simulate the preceding sample ending between independent routing cases.
+    audio.playFootstepSfx(area, tile);
+    assert.deepStrictEqual(played, ['assets/audio/sfx/footsteps/sfx_slushstep_1.mp3']);
+  }
+}
+assert.strictEqual(createdAudio.length, createdAfterInit, 'slush uses its preloaded native voices');
+assert.strictEqual(audio.footstepSfxDebugSnapshot().surfaceKey, 'slush');
+assert.ok(logs.some(line => line.includes('surface=slush')));
+// Long slush samples should not lose their decays merely because RNG repeats a recording.
+const slushVoices = createdAudio.filter(voice => voice.url.includes('sfx_slushstep_')); // All twelve preloaded native voices.
+assert.strictEqual(slushVoices.length, 12);
+for (const voice of slushVoices) { voice.pause(); voice.currentTime = 0; }
+played.length = 0;
+for (let i = 0; i < slushVoices.length; i++) {
+  audio.playFootstepSfx('farm', { type: TileType.GRASS, water: 8 });
+  assert.strictEqual(slushVoices.filter(voice => !voice.paused).length, i + 1, 'free slush voices should be used before any audible tail is interrupted');
+}
+assert.strictEqual(new Set(played).size, 6, 'repeated RNG picks must still reach every donor recording during overlap');
+assert.strictEqual(createdAudio.length, createdAfterInit, 'overlap must not allocate additional native voices');
+for (const voice of slushVoices) voice.pause();
+played.length = 0;
+audio.playHeavyLandingSfx('farm', { type: TileType.GRASS, water: 8 });
+assert.deepStrictEqual(played, ['assets/audio/sfx/footsteps/sfx_slushstep_1.mp3'], 'heavy landings reuse the slush pool without a second splash');
+assert.strictEqual(audio.footstepSfxDebugSnapshot().heavy, true);
+for (const type of [TileType.RIVER, TileType.STREAM, TileType.WATERFALL]) assert.strictEqual(audio.footstepSurfaceKey('farm', type, { type }), 'water');
+assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.TRENCH, { type: TileType.TRENCH }), 'gravel');
+assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: TileType.GRASS, localeElevation: { excludeSnowSlush: true } }), 'grass');
+assert.strictEqual(audio.footstepSurfaceKey('map_i_den_1', TileType.GRASS, { type: TileType.GRASS }), 'hard');
+assert.strictEqual(audio.footstepSurfaceKey('map_western_slope', TileType.GRASS, { type: TileType.GRASS }), 'snow');
+context.window.TothalBlizzard = { snowCoverageFor: () => 1 }; // Snow replaces slush, never the other way around.
+assert.notStrictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: TileType.GRASS }), 'slush');
+delete context.window.TothalBlizzard;
+season = 'Longpour';
+assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: TileType.GRASS }), 'grass');
 const strideState = {}; // Used to prove the player cadence accumulator still reaches a footfall after enough actual distance.
 assert.strictEqual(audio.footstepAdvance(strideState, 20, 50), false, 'partial stride should not fire early');
 assert.strictEqual(audio.footstepAdvance(strideState, 31, 50), true, 'crossing the stride distance should fire a footstep');
 
-console.log('Hardstep/snowstep footstep routing/playback regression: PASS');
+console.log('Hardstep/snowstep/slushstep footstep routing/playback regression: PASS');
+// Approved file bytes must be preserved; no re-encoding, placeholder or alternate mix may silently replace them.
+const approvedSlushSha256 = [
+  'ae9e673c7c5564bdcd68d253ab3460577811e358445ec24856b9b11526ce5872',
+  '9fe2b65c06acdc1949e942e82e65dbd4e22e2207d78047911f02bd0c7127f6ea',
+  '49af8102ca0e40dfd1777b00d9ccc76cbfe4fdbba8698cda6439cd3594f0a88e',
+  '3e7b18555ec522b831ce7fcd479079383362386e87cb3683c9504dd175ffd3f7',
+  'd81420f39eac04fe0a7999f853dab948e73645af606348f2921cf34dca185b9d',
+  '180947f3a97d68a2386a94af1bdbcbe3367a847b06018ef974b5bdc8e4dd7849',
+];
+for (const [index, hash] of approvedSlushSha256.entries()) {
+  const file = path.join(__dirname, '..', 'docs', 'assets', 'audio', 'sfx', 'footsteps', `sfx_slushstep_${index + 1}.mp3`);
+  assert.ok(fs.existsSync(file), `Missing approved slush recording: ${file}`);
+  assert.strictEqual(require('crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex'), hash, `Approved slush audio changed: ${file}`);
+}
+console.log('Six approved slush recordings match uploaded SHA-256 checksums: PASS');

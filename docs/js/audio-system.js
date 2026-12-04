@@ -109,7 +109,7 @@
   //
   // Each surface's clip list normally comes from config
   // (audio.footsteps.surfaces[key].urls, see scratchbones-config.js) —
-  // FOOTSTEP_POST_FX also carries the dedicated hard-step and snow-step URLs
+  // FOOTSTEP_POST_FX also carries the dedicated hard-step, snow-step and slush-step URLs
   // so runtime-owned surface recordings work immediately without duplicating
   // them into the large audio config. The remaining fields are oscillator+
   // noise synth fallback tuning used when no urls are configured for a surface.
@@ -129,6 +129,14 @@
     'assets/audio/sfx/footsteps/sfx_snowstep_4.mp3',
     'assets/audio/sfx/footsteps/sfx_snowstep_5.mp3',
     'assets/audio/sfx/footsteps/sfx_snowstep_6.mp3',
+  ]);
+  const SLUSH_FOOTSTEP_URLS = Object.freeze([ // Approved, pre-mixed single footfalls; reused by playback and startup preloading.
+    'assets/audio/sfx/footsteps/sfx_slushstep_1.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_2.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_3.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_4.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_5.mp3',
+    'assets/audio/sfx/footsteps/sfx_slushstep_6.mp3',
   ]);
   const WINGFLAP_URLS = Object.freeze([ // Shared flight-footstep recordings for all three native winged species.
     'assets/audio/sfx/footsteps/sfx_wingflap_1.mp3',
@@ -160,11 +168,12 @@
     gravel: { filterFreqMul: 4.6, filterQ: 2.4, durationMul: 0.6, pitchMul: 1.2, volumeMul: 0.9 },
     hard:   { urls: HARD_FOOTSTEP_URLS, volumeMul: 1.0 },
     snow:   { urls: SNOW_FOOTSTEP_URLS, volumeMul: 3.0 },
+    slush:  { urls: SLUSH_FOOTSTEP_URLS, volumeMul: 1.0 },
     water:  { filterFreqMul: 5.5, filterQ: 1.0, durationMul: 1.3, pitchMul: 1.7, volumeMul: 1.0, filterType: 'highpass' },
   });
 
   function configuredFootstepUrls() {
-    const urls = new Set([...HARD_FOOTSTEP_URLS, ...SNOW_FOOTSTEP_URLS, ...WINGFLAP_URLS]); // Includes both runtime-owned recorded surfaces even though neither is duplicated in config.
+    const urls = new Set([...HARD_FOOTSTEP_URLS, ...SNOW_FOOTSTEP_URLS, ...SLUSH_FOOTSTEP_URLS, ...WINGFLAP_URLS]); // Preload runtime-owned recorded surfaces without duplicating their lists in config.
     const surfaces = gameAudioConfig().footsteps?.surfaces || {};
     for (const surface of Object.values(surfaces)) {
       if (surface?.url) urls.add(surface.url);
@@ -434,12 +443,16 @@
   // Other hard-packed/exposed ground — tilled or raised soil, dug trenches,
   // rock, shrub, ramps — remains gravelstep. Outside Western Slope, anything
   // that actually holds standing water (river/stream/waterfall/paddy) =
-  // waterstep rather than a moisture blend.
+  // waterstep unless an actual Coldmuck cap covers it; the pre-mixed slush
+  // recording replaces both ground and moisture layers.
   function footstepSurfaceKey(area, type, tile = null) {
     if (Object.hasOwn(FOOTSTEP_POST_FX, tile?.footstepSurfaceOverride)) return tile.footstepSurfaceOverride; // Authored walking material overrides the underlying terrain.
     if (isHardFootstepArea(area)) return 'hard';
     if (area === 'interior' || deps._isBuildingArea(area)) return 'hard';
     if (isWesternSlopeSnowFootstepTile(area, type)) return 'snow';
+    // Check the weather owner's actual covered tile, not merely the calendar month.
+    // Only runs on contact, and respects dug trenches, uncovered water and excluded locales.
+    if (window.EnvironmentSurfaceMicroPlateau?.surfaceModeForTile?.(area, tile || (type == null ? null : { type })) === 'slush') return 'slush';
     const TileType = deps.TileType;
     switch (type) {
       case TileType.PADDY:
@@ -559,8 +572,17 @@
     const finalVolume = Math.min(1, volume * Math.max(0, Number(postFx.volumeMul) || 1));
 
     if (urls && urls.length) {
-      const url = urls[Math.floor(Math.random() * urls.length)];
-      const snd = acquireFootstepAudio(url) || new Audio(url);
+      const pickIndex = Math.floor(Math.random() * urls.length); // Random starting recording, also used to search free slush voices.
+      let url = urls[pickIndex]; // Selected recording for playback and diagnostics.
+      let snd = null; // Reuse an idle native voice before interrupting a slush decay.
+      if (surfaceKey === 'slush') {
+        for (let offset = 0; offset < urls.length; offset++) {
+          const candidateUrl = urls[(pickIndex + offset) % urls.length]; // Try the other recordings only when the random pick is busy.
+          snd = acquireFootstepAudio(candidateUrl, true);
+          if (snd) { url = candidateUrl; break; }
+        }
+      }
+      snd = snd || acquireFootstepAudio(url) || new Audio(url); // Preserve the bounded-pool fallback when every voice is occupied.
       snd.playbackRate = heavy ? (0.6 + Math.random() * 0.1) : (0.92 + Math.random() * 0.16);
       const normalization = surfaceKey === 'hard' ? hardFootstepNormalizationFor(url) : null; // Cached per-file source peak correction; null until the tiny startup decode completes.
       const normalizationGain = normalization?.gain ?? 1;
@@ -644,9 +666,9 @@
   // MAX_WATER) — a bone-dry tile blends none in, a fully flooded one
   // blends it in at FOOTSTEP_WATER_BLEND_MAX (80%) of the footstep's own
   // volume. Western Slope snow is the raised contact surface itself, so it
-  // deliberately suppresses that underlying moisture blend. Actual water
-  // tiles (river/stream/waterfall, plus paddy outside Western Slope) already
-  // resolve straight to 'water' and skip the blend as well.
+  // deliberately suppresses that underlying moisture blend. Covered slush
+  // does the same because the recorded footfall already includes water.
+  // Actual uncovered water tiles resolve straight to 'water'.
   function playFootstepSfx(area, tile, volumeScale = 1, pan = 0, opts = {}) {
     const audioCfg = gameAudioConfig();
     if (audioCfg.enabled === false) return;
@@ -687,7 +709,8 @@
     const spatial = opts.source && opts.source !== deps.player ? combatAudioSpatial(opts.source, { earshotTiles: 9 }) : null; // NPC/hostile footfalls come from their real location.
     playFootstepSurface(surfaceKey, footstepCfg, volume, spatial?.panX ?? pan, heavy, spatial);
 
-    if (surfaceKey !== 'water' && surfaceKey !== 'snow') {
+    // Slush recordings already contain their own splash: never add a second moisture clip.
+    if (surfaceKey !== 'water' && surfaceKey !== 'snow' && surfaceKey !== 'slush') {
       playFootstepSurface('water', footstepCfg, volume * wetFraction * FOOTSTEP_WATER_BLEND_MAX, spatial?.panX ?? pan, heavy, spatial);
     }
   }
