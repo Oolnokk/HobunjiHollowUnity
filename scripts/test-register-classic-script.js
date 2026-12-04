@@ -38,9 +38,13 @@ try {
     '<!--' + groupTag + '-->',
     '<script>const example = \'<script src="js/typo.js"><\\/script>\';</script>',
     groupTag,
-    '<script defer src="js/after-group.js' + fixtureQuery + '"></script>',
+    '<script defer src="js/deferred.js' + fixtureQuery + '"></script>',
+    '<script async src="js/async.js' + fixtureQuery + '"></script>',
+    '<script type="module" src="js/module.js' + fixtureQuery + '"></script>',
+    '<script src="./js/after-group.js' + fixtureQuery + '"></script>',
   ].join('\n'); // Exercises anchors both inside and outside the real manifest.
   write(main, index);
+  write('docs/js/after-group.js', 'window.afterGroup = true;\n');
   git('init', '-q');
   git('add', '.');
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'baseline');
@@ -56,6 +60,11 @@ try {
   assert.match(run(1, cli, group, between, '--after', 'js/typo.js'), /identify one loaded script/);
   assert.match(run(1, cli, group, between, '--before', 'js/before-group.js'), /cannot be satisfied/);
   assert.match(run(1, cli, group, between, '--before', 'js/farm-buildings.js', '--after', 'js/farm-troughs.js'), /cannot be satisfied/);
+  for (const anchor of ['js/deferred.js', 'js/async.js', 'js/module.js']) {
+    assert.match(run(1, cli, group, between, '--before', anchor), /parser-blocking/);
+  }
+  assert.match(run(1, cli, group, 'js/after-group.js', '--after', 'js/farm-troughs.js'), /already registered/);
+  assert.match(run(1, cli, group, manifest.slice('docs/'.length), '--after', 'js/farm-troughs.js'), /startup loader or manifest/);
   assert.equal(read(manifest), original);
 
   run(0, cli, group, between, '--after', 'js/farm-troughs.js', '--before', 'js/house-pieces.js');
@@ -69,7 +78,8 @@ try {
   const urls = scriptUrls(expandClassicScriptGroups());
   assert.deepEqual(urls.map(url => url.split('?')[0]), [
     'js/before-group.js', 'js/farm-buildings.js', 'js/farm-troughs.js',
-    between, 'js/house-pieces.js', final, 'js/after-group.js',
+    between, 'js/house-pieces.js', final, 'js/deferred.js', 'js/async.js',
+    'js/module.js', './js/after-group.js',
   ]);
   assert.match(urls[3], /\?v=[A-Za-z0-9_-]+$/);
   assert.match(urls[4], /&surfaceUv=[A-Za-z0-9_-]+$/);
@@ -78,6 +88,13 @@ try {
   const registered = read(manifest); // Running the usual cache fixer should have no additional work.
   run(0, 'check-cache-busts', '--fix', 'HEAD');
   assert.equal(read(manifest), registered);
+  write('docs/' + between, 'window.beforeHouse = false;\n');
+  assert.match(run(1, 'check-cache-busts', 'HEAD'), /stale cache-bust token/);
+  run(0, 'check-cache-busts', '--fix', 'HEAD');
+  const edited = read(manifest); // The cache checker must refresh only the edited script before its first merge.
+  assert.equal(edited.replace(/js\/test-between\.js\?v=[\w-]+/, urls[3]), registered);
+  assert.notEqual(edited, registered);
+  run(0, 'check-cache-busts', 'HEAD');
   console.log('Classic script registration verifies anchors, preserves parser order and generates cache versions.');
 } finally {
   fs.rmSync(fixture, { recursive: true, force: true });

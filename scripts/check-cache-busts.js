@@ -21,10 +21,11 @@
 'use strict';
 
 const { execFileSync } = require('child_process');
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { freshToken, isNavigationFreshClassicManifest } = require('./cache-bust-ownership-policy.js'); // Avoid treating parser-fresh manifests as same-named gameplay modules.
+const {
+  freshToken, contentToken, REGISTERED_SCRIPT_PREFIX, isNavigationFreshClassicManifest,
+} = require('./cache-bust-ownership-policy.js');
 
 const args = process.argv.slice(2);
 const fix = args.includes('--fix');
@@ -123,17 +124,13 @@ function findNaturalSurfaceGeneration(sources, baseline, byName) {
     content.some(([file, text]) => !oldMembers.has(file) || oldText.get(file) !== text); // Ignore unrelated HousePieces edits.
   const oldFallback = oldText.get(loader)?.match(defaults); // Determines whether the bootstrap itself must refresh for fallback-only URLs.
   const loaderVersion = oldFallback && (oldFallback[1] !== fallback[1] || oldFallback[2] !== fallback[2])
-    ? { file: loader, token: contentToken('house', currentText.get(loader)) }
+    ? { file: loader, token: contentToken('house-', currentText.get(loader)) }
     : null; // A content-based bootstrap URL also refreshes after repeat edits against the same base.
   if (!changed && refs.every(({ token }) => token === fallback[1])) return { members, stale: null, loaderVersion };
 
-  const token = contentToken('uv', JSON.stringify(content)); // A second child edit against the same base still requires a new URL.
+  const token = contentToken('uv-', JSON.stringify(content)); // A second child edit against the same base still requires a new URL.
   const staleRefs = refs.filter(ref => ref.token !== token); // A partial refresh leaves at least one stale route.
   return { members, stale: staleRefs.length ? { token, staleRefs } : null, loaderVersion };
-}
-
-function contentToken(prefix, text) {
-  return prefix + '-' + crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
 function bumpNaturalSurfaceGeneration({ token, staleRefs }) {
@@ -201,7 +198,10 @@ function findStale() {
         if (matchesTarget(file,text,match.index,match[1],changedFile,sameNamePaths)) oldTokens.add(match[2]);
       }
     }
-    const expectedToken = changedFile === naturalSurface.loaderVersion?.file ? naturalSurface.loaderVersion.token : null; // Verify the bootstrap's fallback refresh even after a previous fix.
+    // A freshly registered script may have no old URLs in Git. Validate generated versions against its current bytes too.
+    const registered = refs.some(ref => ref.token.startsWith(REGISTERED_SCRIPT_PREFIX)); // Keep content-based versions on subsequent fixes.
+    const expectedToken = changedFile === naturalSurface.loaderVersion?.file ? naturalSurface.loaderVersion.token
+      : registered ? contentToken(REGISTERED_SCRIPT_PREFIX, fs.readFileSync(changedFile)) : null;
     const staleRefs = refs.filter(ref => expectedToken ? ref.token !== expectedToken : oldTokens.has(ref.token));
     // The fixer retains all refs so every loader converges on one token.
     if (staleRefs.length) stale.push({ changedFile, refs, staleRefs, sameNamePaths, expectedToken });

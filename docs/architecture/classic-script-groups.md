@@ -38,8 +38,9 @@ prerequisite, a downstream consumer, or both as placement anchors:
 node scripts/register-classic-script.js pre-game-services js/my-audio-extension.js --after js/audio-system.js --before js/music-system.js
 ```
 
-The command checks order against the expanded game page, generates the cache
-version, and verifies the manifest's actual parser output before saving it.
+The command checks order against the expanded game page, generates a cache
+version from the script's content, and verifies the manifest's actual parser
+output before saving it. Use parser-blocking classic scripts as anchors.
 Anchors may be outside the group when the group's parser position can satisfy
 them. Use this command for scripts owned directly by a classic group. Feature
 loaders still own their nested dependencies and runtime initialization.

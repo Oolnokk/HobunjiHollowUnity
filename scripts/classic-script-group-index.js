@@ -5,7 +5,7 @@ const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..'); // Resolves the shipped docs tree.
 const GROUP_TAG = /^<script src="js\/bootstrap\/classic-script-group-loader\.js\?v=[A-Za-z0-9_-]+" data-classic-group="([a-z0-9-]+)"><\/script>$/; // The standard group registration in index.html.
-const SCRIPT_OR_COMMENT = /<!--[\s\S]*?-->|<script\b([^>]*)>[\s\S]*?<\/script\s*>/gi; // Consume inline bodies and comments without interpreting their content as tags.
+const SCRIPT_OR_COMMENT = /<!--[\s\S]*?-->|<script(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>[\s\S]*?<\/script\s*>/gi; // Skip comments and inline bodies, and retain quoted attribute values.
 
 function classicScriptGroupPath(group) {
   if (!/^[a-z][a-z0-9-]*$/.test(group)) throw new Error('Invalid classic script group: ' + group);
@@ -28,11 +28,27 @@ function expandClassicScriptGroups(page = fs.readFileSync(path.join(ROOT, 'docs/
   });
 }
 
-function scriptUrls(markup) {
+function externalScripts(markup) {
   return [...markup.matchAll(SCRIPT_OR_COMMENT)].flatMap(([, attributes]) => {
-    const source = attributes?.match(/\ssrc\s*=\s*(["'])(.*?)\1/i); // The actual external URL, if this tag has one.
-    return source ? [source[2].replace(/&amp;/g, '&').replace(/&quot;/g, '"')] : [];
+    if (attributes === undefined) return [];
+    const attrs = new Map(); // Keep each attribute's first value, as the HTML parser does.
+    for (const [, rawName, double, single, bare] of attributes.matchAll(/([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g)) {
+      const name = rawName.toLowerCase(); // HTML attribute names are case-insensitive.
+      if (!attrs.has(name)) attrs.set(name, double ?? single ?? bare ?? '');
+    }
+    const src = attrs.get('src'); // An inline script has no external dependency URL.
+    if (!src) return [];
+    const type = attrs.get('type')?.trim().toLowerCase(); // Module and data scripts cannot anchor synchronous classic execution.
+    return [{
+      url: src.replace(/&amp;/g, '&').replace(/&quot;/g, '"'),
+      parserBlocking: (!type || /^(?:text|application)\/(?:java|ecma)script$/.test(type))
+        && !['async', 'defer', 'nomodule'].some(name => attrs.has(name)),
+    }];
   });
 }
 
-module.exports = { classicScriptGroupPath, renderClassicScriptGroup, expandClassicScriptGroups, scriptUrls };
+function scriptUrls(markup) {
+  return externalScripts(markup).map(({ url }) => url);
+}
+
+module.exports = { classicScriptGroupPath, renderClassicScriptGroup, expandClassicScriptGroups, externalScripts, scriptUrls };

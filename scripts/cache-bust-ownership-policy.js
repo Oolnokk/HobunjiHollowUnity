@@ -16,4 +16,10 @@ function freshToken(file) {
   return date + 'h' + hash;
 }
 
-module.exports = { freshToken, isNavigationFreshClassicManifest };
+const REGISTERED_SCRIPT_PREFIX = 'script-'; // Identifies content versions issued by the classic script registrar.
+
+function contentToken(prefix, content) {
+  return prefix + crypto.createHash('sha256').update(content).digest('hex').slice(0, 16);
+}
+
+module.exports = { freshToken, contentToken, REGISTERED_SCRIPT_PREFIX, isNavigationFreshClassicManifest };
