@@ -539,7 +539,11 @@
     if(!entity)return;
     owner.deps?.hostileObjects?.delete?.(entity);
     owner.deps?.corpseObjects?.delete?.(entity);
-    owner.deps?.despawnCreature?.(entity);
+    if (owner.deps?.despawnCreature) {
+      owner.deps.despawnCreature(entity);
+      return;
+    }
+    if (window.CreaturePresentationDisposal?.release(entity)) return;
     entity.avatarRef?.group?.parent?.remove?.(entity.avatarRef.group);
     entity.groundShadow?.parent?.remove?.(entity.groundShadow);
     entity._banditToolHolder?.parent?.remove?.(entity._banditToolHolder);

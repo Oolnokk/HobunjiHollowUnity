@@ -49,7 +49,15 @@
     if (render) render[KIND] = {...(render[KIND] || {}),prefix:'skeeri',
       base:{idle:SPRITES.perched,run1:SPRITES.flying,run2:SPRITES.flying},patterns:[],
       baseRecolorKeyHex:'#9dc09c',baseRecolorHueTolerance:24,
-      baseRecolorMinSaturationRatio:.4,baseShadeReferenceHex:'#9dc09c'}; // Farm/Nursery tint the green coat, not eye markers.
+      baseRecolorMinSaturationRatio:.4,baseShadeReferenceHex:'#9dc09c', // Farm/Nursery tint the green coat, not eye markers.
+      signatureExtra:genotype => 'eyes:' + eyeHexForGenotype(genotype) + (genotype?.skeeriTradition === 'natural' ? ':natural' : ''), // Cache key for finishComposite's eye layer + dye.
+      finishComposite:(canvas,genotype) => {
+        // Every native card (farm pen, Nursery, perched companion, shoulder pet,
+        // portraits) gets the same dyed, glowing eye as the live flying rig.
+        if (!window.SkeeriRuins?.paintEyeGlow) throw new Error('SkeeriRuins eye glow unavailable');
+        window.SkeeriRuins.paintEyeGlow(canvas, eyeHexForGenotype(genotype), {natural: genotype?.skeeriTradition === 'natural'}); // Bodies are eyeless; this draws the authored eye layer.
+        return canvas;
+      }};
     const items = injected.ITEM_DEFS;
     if (items) {
       items[BABY_ITEM] = {...(items[BABY_ITEM] || {}),label:'Skeeri Baby',
@@ -64,7 +72,20 @@
         injected.inventoryItems.push({key,icon:key===BABY_ITEM?'🐾':'🥚',
           label:key===BABY_ITEM?'SKEERI BABY':'LEGACY SKEERI EGG',max:99});
     debug.registered = true;
+    registerShoulderRest();
     return configureLivestock();
+  }
+
+  // Same authored shoulder curl as Pingdort, from Skeeri's own flying rig (js/flying-shoulder-rest.js).
+  function registerShoulderRest() {
+    return window.FlyingShoulderRest?.register?.(KIND,{loadPerchSpline:() => window.SkeeriRuins.loadPerchSpline()}) || false;
+  }
+  function shoulderHeadRig(authored) {
+    return window.FlyingShoulderRest?.headRig?.(authored) || authored;
+  }
+  function attachShoulderRest(actor,avatar,headRig) {
+    registerShoulderRest();
+    return window.FlyingShoulderRest?.attach?.(actor,avatar,headRig,KIND) || Promise.resolve(false);
   }
 
   function init(injected = {}) {
@@ -96,8 +117,13 @@
     return {...palette,
       body: validHex(genotype?.base?.color) ? genotype.base.color : (palette.body || '#854e48'),
       pattern: validHex(genotype?.secondary?.color) ? genotype.secondary.color : (validHex(genotype?.skeeriPattern) ? genotype.skeeriPattern : (palette.pattern || '#967d55')),
-      eyes: validHex(genotype?.skeeriEyes) ? genotype.skeeriEyes : (palette.eyes || '#ff8027'),
+      eyes: validHex(genotype?.skeeriEyes) ? genotype.skeeriEyes
+        : (window.SkeeriRuins?.paletteFor?.(theme,'stable')?.eyes || palette.eyes || '#ff8027'), // Same fallback eye on native cards and live rigs, whatever identity the caller passes.
     }; // Existing flying rig supports separately tinted fur, markings and glowing eyes.
+  }
+  function eyeHexForGenotype(genotype) {
+    // Identity-independent so a bird's native card and its live flying rig always agree.
+    return paletteForGenotype(genotype,'stable').eyes;
   }
   function inheritAppearance(child,parentA,parentB) {
     if (!child || typeof child !== 'object') return child;
@@ -151,9 +177,10 @@
   }
 
   configureLivestock(); // Must run before game.js snapshots itemKinds, just like PingdortRegistration.
+  registerShoulderRest(); // At load (js/flying-shoulder-rest.js precedes this file), so saved shoulder pets get the curl before wildlife init.
   window.SkeeriLivestockRegistration = Object.freeze({
     KIND,BABY_ITEM,FERTILE_EGG:BABY_ITEM,FARM_EGG,SPRITES,configureLivestock,register,init,
-    remainingBabies,collectNestBaby,paletteForGenotype,inheritAppearance,
+    remainingBabies,collectNestBaby,paletteForGenotype,eyeHexForGenotype,inheritAppearance,shoulderHeadRig,attachShoulderRest,
     debugSnapshot:()=>({...debug,activeNests:memory.size}),
   });
 })();

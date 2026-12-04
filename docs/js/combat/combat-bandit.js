@@ -3485,18 +3485,7 @@
     if (!entity || entity._banditDisposed) return;
     entity._banditDisposed = true; // Late-build cancellation and data-only retirement can meet on the same actor.
     if (window.Combat?.deps?.despawnCreature) { window.Combat.deps.despawnCreature(entity); return; }
-    entity.avatarRef?.group?.parent?.remove?.(entity.avatarRef.group);
-    entity.avatarRef?.dispose?.();
-    for (const root of [entity.groundShadow, entity._banditToolHolder, entity._banditRangedToolHolder, entity._banditFlaskToolHolder, entity._banditTrailMesh]) {
-      root?.parent?.remove?.(root);
-      for (const child of root?.children || []) window.HobunjiWeaponSpriteAssemblies?.drop(child);
-      root?.traverse?.(object => {
-        if (!object.userData?.sharedToolGeometry) object.geometry?.dispose?.();
-        if (Array.isArray(object.material)) for (const material of object.material) material?.dispose?.();
-        else object.material?.dispose?.();
-      });
-    }
-    window.ResourceRings?.disposeRingHud?.(entity);
+    window.CreaturePresentationDisposal.release(entity, entity.scene); // Same owner in the standalone enemy workshop.
   }
 
   let characterBuildStatus = { stage: 'idle', speciesId: null, gender: null, error: null }; // Last serialized humanoid portrait stage persists in the mobile spawn report.

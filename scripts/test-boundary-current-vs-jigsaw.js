@@ -13,7 +13,6 @@ const exclusion = fs.readFileSync(path.join(root, 'docs/js/natural-surface-jigsa
 for (const expected of [
   '../../js/terrain-render-chunks.js',
   '../../js/border-terrain.js',
-  'installBoundaryR128JigsawApiBridge',
   'AUTHORED PREVIEW',
   'JIGSAW SURFACE UV',
 ]) {
@@ -21,6 +20,7 @@ for (const expected of [
 }
 
 for (const forbidden of [
+  'installBoundaryR128JigsawApiBridge',
   '../../js/natural-surface-materials.js',
   '../../js/surface-stretch-uv-furniture.js',
   '../../js/natural-surface-jigsaw-exclusion.js',

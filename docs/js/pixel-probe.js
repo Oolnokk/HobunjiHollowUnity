@@ -51,9 +51,19 @@
     return delta;
   }
 
+  function _pixelProbeLocalShoulderPet() {
+    const player = deps?.player; // Shared selection for the tap details and the temporal facing trace.
+    if (!player) return null;
+    const area = deps.getCurrentArea(); // Only sample a pet in the local player's current scene.
+    for (const pet of deps.companionObjects || []) {
+      if (pet?.health > 0 && pet.areaId === area && (pet.master || player) === player
+        && pet.stableRole === 'shoulderPet' && pet.avatarRef?.group) return pet;
+    }
+    return null;
+  }
+
   function _pixelProbeShoulderPetTransformDebug() {
-    const pet = [...(deps?.companionObjects || [])].find(c =>
-      c?.health > 0 && c.areaId === currentArea && (c.master || player) === player && c.stableRole === 'shoulderPet');
+    const pet = _pixelProbeLocalShoulderPet(); // Read the currently attached pet on each sampled frame.
     if (!pet?.avatarRef?.group) return null;
     const group = pet.avatarRef.group;
     group.updateMatrixWorld?.(true);
@@ -583,12 +593,7 @@
 
   function _pixelProbeShoulderPetLines(hits) {
     const isDescendant = _pixelProbeIsDescendant; // Use the same ancestry check for both creature roles.
-    const currentArea = deps.getCurrentArea();
-    const player = deps.player;
-    let liveActivePet = null;
-    for (const c of deps.companionObjects) {
-      if (c.health > 0 && c.areaId === currentArea && (c.master || player) === player && c.stableRole === 'shoulderPet') { liveActivePet = c; break; }
-    }
+    const liveActivePet = _pixelProbeLocalShoulderPet(); // Match the temporal trace's owner and area selection.
     const _petLayeringPet = deps.getPetLayeringPet();
     const _petLayeringActive = deps.getPetLayeringActive();
     const hitObjects = hits.map(h => h.object);
@@ -1376,6 +1381,9 @@
         ? `Controller: #${controllerDebug.index} ${controllerDebug.id} mapping=${controllerDebug.mapping} owner=${controllerDebug.owner} LS=${axis(controllerDebug.move)} RS=${axis(controllerDebug.look)}`
         : 'Controller: not detected');
     }
+    const controllerAuthority=window.ControllerInput?.getDebug?.(); // On-demand mobile diagnostics; never polls hardware.
+    if(controllerAuthority)lines.push(`Controller authority: cadence=${controllerAuthority.cadenceOwner} pads=${controllerAuthority.padCount}/${controllerAuthority.rawPadCount??controllerAuthority.padCount} filters=${controllerAuthority.padFilters?.map(f=>f.name+':'+f.errors).join(',')||'none'}`);
+    lines.push(...(window.SceneReadyPoller?.debugReportLines?.()||[])); // Shared readiness owner formats its own report.
     const inputClaimDebug=window.WorldActionInputClaims?.snapshot?.(); // Makes contextual suppression of weapon/tool inputs visible in mobile Pixel Probe reports.
     if(inputClaimDebug){
       const claims=inputClaimDebug.claims?.map?.(claim=>`${claim.actionId}→${claim.label}@${claim.ownerId}`).join(', ')||'none';
@@ -1443,14 +1451,8 @@
       const last = animalVoiceDebug.last;
       lines.push(`Animal voices: requested=${animalVoiceDebug.requested} rendered=${animalVoiceDebug.rendered} nods=${animalVoiceDebug.pulsed} nodding=${animalVoiceDebug.pulsing} maxNod=${animalVoiceDebug.maxHeadNodDeg}° startLag=${animalVoiceDebug.lastStartLatencyMs ?? 'none'}ms suppressed=${animalVoiceDebug.suppressed} active=${animalVoiceDebug.active} last=${last ? `${last.kind}/${last.reason || 'none'}/${last.species}` : 'none'}`);
     }
-    const worldCollision = window.WorldCollision?.debugSnapshot?.(window.GridTileAccessors?.getCurrentArea?.()); // Export only on probe capture, never in a frame callback.
-    if (worldCollision) {
-      const counts = worldCollision.stats;
-      lines.push(`World collision: queries=${counts.queries} staticCandidates=${counts.staticCandidates} declared=${worldCollision.records.length} providers=${worldCollision.nativeProviders.join(',')||'none'}`);
-      for (const record of worldCollision.records.slice(0,24)) lines.push(`  collision ${record.id}: ${record.role} ${JSON.stringify(record.bounds)}`);
-      if (worldCollision.records.length>24) lines.push(`  ... ${worldCollision.records.length-24} more collision declarations`);
-      lines.push(worldCollision.latestChange);
-    }
+    // The collision owner formats its own mobile report; the probe is the shell.
+    lines.push(...(window.WorldCollision?.debugReportLines?.(window.GridTileAccessors?.getCurrentArea?.())||[]));
     const volumeDebug = window.NearbyVolumeCollision?.debugSnapshot?.(); // Makes local precise-cover state copyable on mobile without developer tools.
     if (volumeDebug) {
       const blocked = volumeDebug.lastBlock ? `${volumeDebug.lastBlock.kind}:${volumeDebug.lastBlock.object}@${volumeDebug.lastBlock.distanceWorld}u/${volumeDebug.lastBlock.ageMs}ms` : 'none';
@@ -1471,7 +1473,7 @@
     if (mountedRide && window.Mounts?.rideState !== 'none') {
       const mountActor = window.Mounts.rideEntity; // Distinguish physical heading from camera-relative sprite rotation.
       const mountDeg = value => Number.isFinite(value) ? (value * 180 / Math.PI).toFixed(1) : '-';
-      lines.push(`Mount steering: owner=${mountedRide.steeringOwner || '-'} cruiseEnabled=${!!mountedRide.cruiseEnabled} intended=${Number(mountedRide.cruiseHeadingDeg || 0).toFixed(1)}deg heading=${mountDeg(window.Mounts.heading)}deg facing=${mountDeg(mountActor?.facing)}deg rootYaw=${mountDeg(mountActor?.groupRot)}deg spriteYaw=${mountDeg(mountActor?.pngRot)}deg correction=${mountActor?.perpState?.pixelProbeDebug?.correctiveSource || '-'}`);
+      lines.push(`Mount steering: owner=${mountedRide.steeringOwner || '-'} cameraAlign=${!!mountedRide.cameraAlignForward} ignoredDiagonal=${!!mountedRide.ignoredForwardDiagonal} cruiseEnabled=${!!mountedRide.cruiseEnabled} intended=${Number(mountedRide.cruiseHeadingDeg || 0).toFixed(1)}deg heading=${mountDeg(window.Mounts.heading)}deg facing=${mountDeg(mountActor?.facing)}deg rootYaw=${mountDeg(mountActor?.groupRot)}deg spriteYaw=${mountDeg(mountActor?.pngRot)}deg correction=${mountActor?.perpState?.pixelProbeDebug?.correctiveSource || '-'}`);
       if (mountedRide.lastVault) lines.push(`Mount vault: ${JSON.stringify(mountedRide.lastVault)}`); // Phone-readable committed pitch, earned speed, travel and actual landing elevation.
       lines.push(`Mount speed sources: playerRun=${Number(mountedRide.playerRunSpeedPxS || 0).toFixed(1)}px/s unboostedRiding=${Number(mountedRide.topSpeedPxS || 0).toFixed(1)}px/s wheatPeak=${Number(mountedRide.wheatPeakPxS || 0).toFixed(1)}px/s (live player run x1.1 x training x1.42 for wheat)`); // Phone-visible proof of current speed inheritance independent of actual coasting velocity.
     }
@@ -1928,6 +1930,25 @@
       }
     }
 
+    // The hand domain owns formatting; Pixel Probe owns the only report publication.
+    try {
+      const handLines = window.HobunjiHandPixelProbeDiagnostics?.formatReportLines?.();
+      if (Array.isArray(handLines)) lines.push(...handLines);
+    } catch (error) {
+      lines.push('Procedural hand diagnostics unavailable: ' + String(error?.message || error));
+    }
+    try {
+      const terrainLines = window.NaturalSurfaceStretchPostJigsaw?.formatReportLines?.(); // Terrain owns formatting for the copyable report.
+      if (Array.isArray(terrainLines)) lines.push(...terrainLines);
+    } catch (error) {
+      lines.push('Terrain surface diagnostics unavailable: ' + String(error?.message || error));
+    }
+    try {
+      const ruinLines = window.DevRandomRuinCollisionPrecision?.formatReportLines?.(); // Ruin collision owns the occupancy report.
+      if (Array.isArray(ruinLines)) lines.push(...ruinLines);
+    } catch (error) {
+      lines.push('Ruin occupancy diagnostics unavailable: ' + String(error?.message || error));
+    }
     const resultEl = document.getElementById('debugProbeResult');
     if (resultEl) resultEl.textContent = lines.join('\n');
     const screenshotEl = document.getElementById('debugProbeScreenshot');

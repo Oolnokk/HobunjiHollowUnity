@@ -25,6 +25,8 @@ class WebGLRenderer {
 const window={PerformanceObserver:Observer,THREE:{WebGLRenderer},localStorage:{getItem(){reads++;return null;},setItem(){writes++;}},
   HeldObjectRenderOrder:{replayingDepth:false}, DenseForestWallBatches:{staticMatrixSnapshot:()=>({enabled:true,skippedLeaves:wallSkips})}};
 let wallSkips=0;
+// Simulate a diagnostic reader that queries collision while snapshots are taken.
+window.SceneLoadSummary={summary(){window.WorldCollision?.blocksBox('forest',0,0);return {};}};
 const context=vm.createContext({window,console:{log:console.log,warn:(...a)=>errors.push(a),error:(...a)=>errors.push(a)},
   performance:{now:()=>now},document:{readyState:'loading',addEventListener(){}},
   requestAnimationFrame(fn){assert.equal(queued,null,'one scheduler RAF');queued=fn;return ++id;},cancelAnimationFrame(){queued=null;}});
@@ -33,6 +35,7 @@ load('runtime-frame-scheduler.js');
 load('render-layers.js');
 load('render-hooks.js');
 load('performance-debug.js'); // Actual public timing API; no overlay or browser instrumentation installation.
+load('world-collision.js');
 load('probe-performance-capture.js');
 const S=window.RuntimeFrameScheduler,P=window.ProbePerformanceCapture,F=window.PerfProfiler,H=window.RenderHooks;
 assert.equal(F.isEnabled(),false);
@@ -51,6 +54,7 @@ S.register('pre-render-fixture',()=>{now+=4;},{phase:'pre-render'});
 S.register('post-fixture',()=>{now+=1;},{phase:'post-game'});
 S.setFrameDriver(()=>{
   const loop=F.begin('gameLoop total');
+  window.WorldCollision.blocksBox('forest',0,0); // One actual static query per scheduler frame.
   F.measure('work',()=>{now+=3+extraMs;}); F.measure('work',()=>{now+=1;});
   F.record('custom direct counter',.25);
   S.checkpoint('pre-render');
@@ -82,6 +86,11 @@ observers[0].pending.push({name:'self',startTime:30,duration:60}, {name:'outside
 observers[1].pending.push({startTime:100,duration:80,blockingDuration:30,renderStart:150,styleAndLayoutStart:170,scripts:[{sourceURL:'https://example.com/docs/js/animals.js?query=secret',sourceFunctionName:'update',duration:70,forcedStyleAndLayoutDuration:2}]});
 const report=P.finish();
 assert.equal(report.version,3);
+assert.equal(report.worldCollision.staticQueries,7,'diagnostic snapshot queries do not enter the timed interval');
+assert.equal(report.worldCollision.candidatesPerStaticQuery,0);
+assert.equal(report.worldCollision.maxStaticCandidatesPerSchedulerFrame,0);
+assert.equal(report.worldCollision.staticQueryTiming.calls,7,'timing and count boundaries agree');
+assert.equal(report.worldCollision.staticQueryTiming.maxMs,0);
 assert.equal(report.rafTimestampIntervals.meanMs,100);
 assert.equal(report.browser.longtask.count,1);
 assert.equal(report.browser.longtask.totalMs,60);
@@ -123,6 +132,9 @@ assert.equal(P.active,false);assert.equal(F.begin('inactive'),null);
 assert(!H.list().includes('pixel-probe-performance-window'),'capture hook removed on finish');
 assert.equal(P.finish(),report,'limit/tap can retrieve the same completed report');
 P.start('forest');tick(700);P.cancel();assert.equal(P.finish(),null);
+const cancelledCounter=window.WorldCollision.performanceCounters().staticQueries;
+window.WorldCollision.blocksBox('forest',0,0);
+assert.equal(window.WorldCollision.performanceCounters().staticQueries,cancelledCounter+1,'normal collision continues after cancellation');
 P.start('forest');tick(800);extraMs=60;tick(900);extraMs=0;tick(20900);
 const limited=P.finish();assert.equal(limited.reason,'limit');assert.equal(limited.completeFrames,1);
 assert.equal(limited.slowSchedulerFrames[0].schedulerMs,80);

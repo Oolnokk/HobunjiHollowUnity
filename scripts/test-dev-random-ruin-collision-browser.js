@@ -224,13 +224,23 @@ const TEST_URL = process.env.HOBUNJI_TEST_URL || 'http://127.0.0.1:8000/index.ht
   assert.equal(result.render.frustumCulledSources, result.render.nativeSourceMeshCount, JSON.stringify(result.render));
   assert.equal(result.render.allNativeMainRealmMaterials, result.render.nativeSourceMeshCount, JSON.stringify(result.render));
 
-  const probeText = await page.evaluate(async () => {
-    const resultEl = document.getElementById('debugProbeResult');
-    if (!resultEl) return '';
-    resultEl.textContent = 'Pixel Probe report\nshared occupancy smoke';
-    await new Promise(resolve => setTimeout(resolve, 50));
-    return resultEl.textContent;
+  await page.evaluate(() => {
+    const canvas = window.__hobunjiGameRenderer.domElement; // The public probe control listens for the next pointer on the live renderer.
+    const rect = canvas.getBoundingClientRect(); // Capture a real pixel through the normal diagnostic entry point.
+    const arm = document.getElementById('debugProbeArmBtn'); // Activate it explicitly, as required by its settings-menu click-through guard.
+    arm.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    arm.click();
+    if (!window.PixelProbe.armed) throw new Error('Pixel Probe rejected the explicit pointer activation.');
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+    }));
   });
+  await page.waitForFunction(() => /^Pixel Probe report/.test(document.getElementById('debugProbeResult')?.textContent || '')
+    || /^Pixel Probe failed:/.test(document.getElementById('pixelProbeHint')?.textContent || ''),
+    null, { timeout: 45000, polling: 250 });
+  const probeFailure = await page.locator('#pixelProbeHint').textContent();
+  assert.doesNotMatch(probeFailure, /^Pixel Probe failed:/);
+  const probeText = await page.locator('#debugProbeResult').textContent(); // The mobile report should already include occupancy when published.
   assert.match(probeText, /Random Test Ruin tile occupancy diagnostics/, probeText);
   assert.match(probeText, /aggregateGameplayBlockers=1/, probeText);
   assert.match(probeText, /Native puzzle render: doors=/, probeText);

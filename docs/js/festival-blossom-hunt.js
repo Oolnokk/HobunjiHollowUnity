@@ -257,16 +257,17 @@
       visibleTrees.set(blossom.localeId, tree); changed = true;
       window.FestivalBlossomPetals?.attach?.(tree); // Adds one small Points child after the tree's static culling sphere was measured.
     }
-    if (changed && (window.WorldCollision || window.AreaFootprintBlockers?.register)) {
+    if (changed && (window.WorldCollision?.registerPhysicalProp || window.AreaFootprintBlockers?.register)) {
       unregisterTreeCollision?.(); unregisterTreeCollision = null;
       const trunks = [...visibleTrees.values()].map(tree => tree.userData.blossomTrunkCollider).filter(Boolean); // The active wilderness has at most two, so no per-movement scene traversal is needed.
-      if (trunks.length && window.WorldCollision) {
+      if (trunks.length && window.WorldCollision?.registerPhysicalProp) {
         const disposers = [...visibleTrees.entries()].flatMap(([id,tree]) => {
           const trunk = tree.userData.blossomTrunkCollider; // Authored trunk footprint, not the leaf silhouette.
           if (!trunk) return [];
-          return [window.WorldCollision.registerCollider({id:'blossom-trunk:'+id,area,role:'solid',owner:tree,
+          const entry=window.WorldCollision.registerPhysicalProp({id:'blossom-trunk:'+id,area,standable:false,owner:tree,
             bounds:{minX:trunk.x-trunk.halfX,maxX:trunk.x+trunk.halfX,minZ:trunk.z-trunk.halfZ,maxZ:trunk.z+trunk.halfZ,
-              minY:trunk.bottomY,maxY:Math.max(trunk.bottomY,trunk.topY)}})];
+              minY:trunk.bottomY,maxY:Math.max(trunk.bottomY,trunk.topY)}});
+          return entry ? [entry.dispose] : [];
         });
         unregisterTreeCollision = () => { for (const dispose of disposers) dispose(); };
       } else if (trunks.length) unregisterTreeCollision = window.AreaFootprintBlockers.register('five-blossoms-trunks', {

@@ -307,12 +307,19 @@ assert.ok(guardSource, 'the camp still exports its seasonal great-camp predicate
 const chiefZone = 'map_test_tribe'; // Test map used for the chief camp and named chief.
 const chiefSite = { x: 10, y: 12, w: 6, h: 5 }; // Exact tile-space camp footprint for geometry assertions.
 const chiefState = { chiefZoneId: chiefZone, zones: new Map([[chiefZone, { chiefCamp: { zoneId: chiefZone, instance: { site: chiefSite } } }]]) }; // Runtime zone/camp state subset.
-const atGreatCamp = new Function('state', 'cfg', 'CHIEF_ID', 'KEY', 'combatDeps', 'currentArea',
-  guardSource + '\nreturn isAtChiefCamp;')(chiefState, {}, 'porakaneki_chief', 'porakaneki', { TILE: 32 }, () => chiefZone); // Execute the shipped predicate, not a copy.
+const campWindow = {};
+new Function('window', read('docs/js/tribal-great-camps.js'))(campWindow);
+const campRuntime = campWindow.TribalGreatCamps;
+campRuntime.prepareRecords([{ id: 'porakaneki_chief' }]);
+const atGreatCamp = new Function('window', 'state', 'cfg', 'CHIEF_ID', 'KEY', 'combatDeps', 'currentArea',
+  guardSource + '\nreturn isAtChiefCamp;')(campWindow, chiefState, {}, 'porakaneki_chief', 'porakaneki', { TILE: 32 }, () => chiefZone); // Execute the shipped predicate, not a copy.
 assert.equal(atGreatCamp({ area: chiefZone, rec: { id: 'porakaneki_chief' }, root: { position: { x: 12 * 32, z: 14 * 32 } } }), true, 'named chief at world-unit coordinates is accepted');
 assert.equal(atGreatCamp({ area: chiefZone, rec: { id: 'porakaneki_chief' }, root: { position: { x: 50 * 32, z: 14 * 32 } } }), false, 'named chief outside footprint is rejected');
 assert.equal(atGreatCamp({ area: chiefZone, isTribeHunter: true, tribeId: 'porakaneki', tribeCampKind: 'chief' }), true, 'great-camp hunters use stamped camp identity');
 assert.equal(atGreatCamp({ area: chiefZone, isTribeHunter: true, tribeId: 'porakaneki', tribeCampKind: 'small' }), false, 'small-camp hunters cannot sell return gifts');
+const resident = { rec: { id: 'porakaneki_great_camp_merchant' }, area: campRuntime.mapId('porakaneki') };
+assert.equal(atGreatCamp(resident), true, 'named service actor in the long tent is accepted');
+assert.equal(atGreatCamp({ ...resident, area: campRuntime.mapId('porakaneki', 'n') }), false, 'the same actor in an ordinary tent is rejected');
 
 // The same corpse interaction used by every humanoid must bypass ALL bandit loot for tribes.
 let ordinaryRolls = 0; // Ensures neither coin, mastery, ammunition nor wardrobe reward paths run for trophies.

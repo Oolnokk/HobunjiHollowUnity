@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   // combat-enemies: feature-owned classic scripts in the original parser execution order.
+  // Shared presentation teardown precedes its combat consumers.
   const scriptUrls = [
     "js/combat/ranged-weapons.js?v=20261202collisionAudit2",
     "js/combat/ranged-hud-reticle.js?v=20261128torchAimAudit2",
@@ -8,7 +9,8 @@
     "js/combat/enemy-loadout-rules.js?v=20261127ruinViewer1",
     "js/combat/npc-duel-staging.js?v=20261122h2eade76",
     "js/combat/npc-combat-profiles.js?v=20261130namedRoster4",
-    "js/combat/combat-bandit.js?v=20261202h3cb0a91",
+    "js/creature-presentation-disposal.js?v=20261203step2Disposal1",
+    "js/combat/combat-bandit.js?v=20261204h68c6def",
     "js/combat/ghoul-special-variants.js?v=20261127formulaAudit4",
     "js/combat/bandit-rank-wardrobe.js?v=20261031rankwardrobe1",
     "js/combat/combat-ghoul-wyrm-witches.js?v=20261027hcd7121b",

@@ -2053,6 +2053,7 @@
     };
     window.WeatherFX.drawLightingOverlay = drawUnifiedLightingOverlay;
     window.WeatherFX.__singleFullDayLightingAuthority = true;
+    window.Ghostify?.installWeatherBridge?.(window.WeatherFX); // Recompose spectral overlays around the newly published lighting owner.
     window.WeatherFX.__daylightWindowAtmosphereHook = true; // Diagnostics flag: the unified pass owns window composition before local light masks.
   }
 

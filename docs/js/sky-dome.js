@@ -785,5 +785,7 @@
     return erodedCloudMasks;
   }
 
-  window.HobunjiSkyDome = { init, update, getDebugState, setErodedCloudMasks, erodeCloudAlpha, getLightingState: fullDayLightingState, getOvercastStrength: currentOvercastLevel, getLanternActivationStrength: lanternActivationStrength, lunarIllumination, lunarPhaseName };
+  window.HobunjiSkyDome = { init, update, getDebugState,
+    getSceneRoot: scene => root?.parent === scene ? root : null, // Draw diagnostics can look up the existing dome without traversing the scene.
+ setErodedCloudMasks, erodeCloudAlpha, getLightingState: fullDayLightingState, getOvercastStrength: currentOvercastLevel, getLanternActivationStrength: lanternActivationStrength, lunarIllumination, lunarPhaseName };
 })();

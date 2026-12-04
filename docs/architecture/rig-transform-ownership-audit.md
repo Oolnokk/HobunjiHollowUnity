@@ -398,3 +398,27 @@ reproduce with `node scripts/rig-writer-census.js`). Triage of the unaware ones:
   through `setSolvedEulerAxes` in `updateCreatureMesh` would remove it, at a per-creature per-frame cost, so it was left alone.
 - The census is a regex triage. The remaining "not individually audited" row, any writer that does not use these
   syntactic forms (`Object.assign`, helper indirection, `matrix.compose`), and standalone tool previews are uncovered.
+
+## Step 2 follow-up: remove superseded player dance owner
+
+The Social Action Wheel no longer maintains Sets of every attached hand and leg rig, wraps their attach/dispose methods, or installs a competing prototype render decorator. The shipped loader already installs the additive dance runtime and body-plane owner. The wheel retains selection, dance locks, spin timing, action claims and UI; rig status is read from the live dance runtime. The isolated UI fixture can still select actions without a renderer; there is no private standalone limb animator. Gameplay visual verification remains necessary.
+
+### Step 2: outdoor livestock welfare pose
+
+Outdoor welfare no longer divides the current rig by its previous private scale multiplier or reverses a raw Y translation. It clears only its named ActorRigCompositor contribution on the exact previously affected avatar before the native update, then applies the existing scale/grounding contribution to the current avatar after native breathing and movement. Manual matrices and competing absolute/draw poses are excluded; reset releases the claim; replacement refreshes the material cache once. The legacy 50% source sleep scale is deliberately retained to preserve AnimalSleepPresentation's existing 75% visible normalization and grounding calculation. This removes unsafe undo math, not a measured frame-time improvement. Awake healthy animals do not acquire a transform layer.
+
+
+### Step 2: presentation release at encounter teardown
+
+Encounter owners still remove encounter state, perch bindings and scheduler
+references where those are created. Full actor retirement uses
+`despawnCreature` when it is available, including streamed Pingdort and ruin
+Skeeri. Other encounter teardown paths use `CreaturePresentationDisposal`
+for the shared avatar, equipment, particles and HUD. Hachutu retirement calls
+one owner so a despawn cannot dispose the same avatar again. Standalone
+fixtures without the shared owner retain their local teardown.
+
+An avatar built and rejected before registration, a standalone nursery
+visual, a nest prop and a corpse marker each own different resources.
+Those local disposers release their own visuals. Live native IK, navigation
+and unique effect-mesh transforms likewise retain their existing owners.

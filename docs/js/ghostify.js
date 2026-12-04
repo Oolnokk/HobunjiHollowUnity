@@ -192,7 +192,7 @@
     if (typeof provider !== 'function') return () => {};
     const token = `ghostGlow:${++providerSequence}`;
     glowProviders.set(token, provider);
-    ensureWeatherBridge();
+    installWeatherBridge();
     return () => glowProviders.delete(token);
   }
 
@@ -343,10 +343,6 @@
     });
   }
 
-  function ensureWeatherBridge() {
-    installWeatherBridge(window.WeatherFX);
-  }
-
   window.Ghostify = Object.freeze({
     apply,
     restore,
@@ -361,8 +357,4 @@
   });
 
   watchWeatherGlobal();
-  // CloudForestFog intentionally becomes the base full-day lighting authority
-  // later in parser order. Repair the composable Harlyao wrappers around that
-  // final authority without doing any visual/entity work here.
-  if (typeof window.setInterval === 'function') window.setInterval(ensureWeatherBridge, 1000);
 })();

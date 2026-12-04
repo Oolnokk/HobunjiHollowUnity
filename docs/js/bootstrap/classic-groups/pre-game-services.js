@@ -2,13 +2,13 @@
   'use strict';
   // Mounts, companion movement, sound effects and music (AudioSystem before its consumers).
   const scriptUrls = [
-    "js/mount-system.js?v=20261202rigMountPet1",
-    "js/mounted-camera-follow.js?v=20261201h63d8e36",
+    "js/mount-system.js?v=20261202playerGravity",
+    "js/mounted-camera-follow.js?v=20261202forwardCamera2",
     "js/companion-movement-speed.js?v=20261124companionRebase1",
     "js/audio-system.js?v=20261201h1784348",
     "js/honeyfuzzle-audio.js?v=20261114queenPerf1",
     "js/scratchbones-emoji-reactions.js?v=20261124iconPools2",
-    "js/animal-vocalizations.js?v=20261129wingRange2",
+    "js/animal-vocalizations.js?v=20261203startupLifecycle4",
     "js/music-system.js?v=20261129lichIntroMusic1",
     "js/audio-track-gain-settings.js?v=20260920trackgain2"
   ]; // Cache versions are owned by this feature area, rather than the shared index page.

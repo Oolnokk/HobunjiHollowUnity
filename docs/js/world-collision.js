@@ -11,7 +11,7 @@
   const CELL=4; // Static broad-phase bucket width in world units.
   const roles=new Set(['solid','support','trigger','visual']); // Explicit intent; visual and trigger records do not block movement.
   let segmentSerial=0; // One visit stamp per swept query; no candidate Set in projectile/sight hot paths.
-  const stats={queries:0,staticCandidates:0,registrations:0}; // Mobile diagnostics, not a separate update loop.
+  const stats={queries:0,staticQueries:0,staticCandidates:0,registrations:0}; // Mobile diagnostics, not a separate update loop.
   const key=(x,z)=>x+','+z;
   function validBox(x,z,half){return Number.isFinite(x)&&Number.isFinite(z)&&Number.isFinite(half)&&half>=0;}
   function areaIndex(area){
@@ -56,8 +56,27 @@
     stats.registrations++;
     return ()=>unregister(record.area,record.id,record);
   }
+  // Explicit static prop adapter. Call only at spawn or on geometry/state change.
+  // Producers retain geometry selection, transform updates and disposal ownership.
+  function registerPhysicalProp({area,id,owner,mesh,bounds,standable=true,blocksProjectiles=true,managedCover=false}){
+    if(bounds==null){
+      if(!mesh||!root.THREE?.Box3)return null;
+      const box=new root.THREE.Box3().setFromObject(mesh); // Authored geometry, not a per-frame scene scan.
+      if(box.isEmpty())return null;
+      bounds={minX:box.min.x,maxX:box.max.x,minY:box.min.y,maxY:box.max.y,minZ:box.min.z,maxZ:box.max.z};
+    }
+    if(!['minX','maxX','minY','maxY','minZ','maxZ'].every(k=>Number.isFinite(bounds[k]))||bounds.minX>bounds.maxX||bounds.minY>bounds.maxY||bounds.minZ>bounds.maxZ)return null;
+    const dispose=registerCollider({area,id,role:'solid',standable,blocksProjectiles,owner,bounds}); // Same identity-safe registry.
+    if(managedCover)markManagedCover(owner);
+    return {dispose,bounds:{...bounds}};
+  }
+  function markManagedCover(owner){
+    if(owner?.userData)owner.userData.worldCollisionManagedCover=true;
+    root.NearbyVolumeCollision?.invalidate?.(); // Also needed when a destructible prop becomes empty.
+  }
   function clearArea(area){return areas.delete(area);}
-  function staticHit(area,x,z,half,worldY,channel,verticalHalf=half){
+  function staticHitCore(area,x,z,half,worldY,channel,verticalHalf=half){
+    stats.staticQueries++;
     const index=areas.get(area);if(!index)return null;
     for(let bz=Math.floor((z-half)/CELL);bz<=Math.floor((z+half)/CELL);bz++){
       for(let bx=Math.floor((x-half)/CELL);bx<=Math.floor((x+half)/CELL);bx++){
@@ -73,6 +92,19 @@
       }
     }
     return null;
+  }
+  // Swap the function only for the existing opt-in diagnostic capture; ordinary queries never read a timer or allocate a timing record.
+  let staticHit=staticHitCore;
+  function startStaticQueryTiming(clock){
+    if(typeof clock!=='function')return null;
+    let calls=0,totalMs=0,maxMs=0; // Bounded aggregate for this capture only.
+    const timed=function(area,x,z,half,worldY,channel,verticalHalf){
+      const start=clock();
+      try{return staticHitCore(area,x,z,half,worldY,channel,verticalHalf);}
+      finally{const elapsed=Math.max(0,clock()-start);calls++;totalMs+=elapsed;maxMs=Math.max(maxMs,elapsed);}
+    };
+    staticHit=timed;
+    return {stop(){if(staticHit===timed)staticHit=staticHitCore;return {calls,totalMs,maxMs};}};
   }
   // Exact segment/AABB intersection over the same static buckets as walking.
   // Owners are optional; passing a group preserves existing interaction sight
@@ -196,13 +228,24 @@
     if(root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY))hits.push('furniture table');
     return hits;
   }
+  // Read only on demand or during the existing opt-in performance capture.
+  function performanceCounters(){return {...stats};}
+  function debugReportLines(area){
+    const snapshot=debugSnapshot(area),counts=snapshot.stats; // Copy only when requested.
+    const average=counts.staticQueries?(counts.staticCandidates/counts.staticQueries).toFixed(2):'n/a';
+    const lines=[`World collision: queries=${counts.queries} staticQueries=${counts.staticQueries} staticCandidates=${counts.staticCandidates} candidates/staticQuery=${average} declared=${snapshot.records.length} providers=${snapshot.nativeProviders.join(',')||'none'}`];
+    for(const record of snapshot.records.slice(0,24))lines.push(`  collision ${record.id}: ${record.role} ${JSON.stringify(record.bounds)}`);
+    if(snapshot.records.length>24)lines.push(`  ... ${snapshot.records.length-24} more collision declarations`);
+    lines.push(snapshot.latestChange);
+    return lines;
+  }
   function debugSnapshot(area){
     const records=[];
     for(const [id,index] of areas){if(area!=null&&id!==area)continue;
       for(const record of index.records.values())records.push({id:record.id,area:id,role:record.role,bounds:record.bounds?{...record.bounds}:null,standable:record.standable});
     }
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
-      latestChange:'WorldCollision: shared body, flight, projectile support and dungeon geometry queries.'};
+      latestChange:'WorldCollision: shared physical-prop registration and static-query diagnostics.'};
   }
-  return Object.freeze({registerCollider,clearArea,blocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });

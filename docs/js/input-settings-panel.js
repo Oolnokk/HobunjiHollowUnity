@@ -186,7 +186,7 @@
 
   function listenForControllerInput(button, onInput, onError) {
     stopControllerCapture();
-    if (!window.ControllerInput?.getPressedBindingCodes || typeof navigator.getGamepads !== 'function') {
+    if (!window.ControllerInput?.getPressedBindingCodes || !window.ControllerInput.isAvailable?.()) {
       onError?.('Controller input listening is unavailable in this browser.');
       return;
     }
@@ -198,7 +198,7 @@
 
     const snapshot = () => {
       const activeInputs = new Set(); // Used to distinguish newly pressed controls from controls that were already held when listening began.
-      const pads = Array.from(navigator.getGamepads?.() || []).filter(Boolean); // Used to support whichever connected controller the player actually presses.
+      const pads = window.ControllerInput.frame().pads; // Shared snapshot includes non-active connected pads.
       for (const pad of pads) {
         for (const code of window.ControllerInput.getPressedBindingCodes(pad)) activeInputs.add(`${pad.index}:${code}`);
       }

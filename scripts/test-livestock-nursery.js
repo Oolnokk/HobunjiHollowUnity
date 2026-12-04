@@ -118,6 +118,7 @@ const context = {
 };
 context.window.window = context.window;
 vm.createContext(context);
+vm.runInContext(fs.readFileSync('docs/js/rig-transform-layers.js','utf8'), context);
 vm.runInContext(welfareSource, context, { filename: 'outdoor-livestock-welfare.js' });
 vm.runInContext(nurserySource, context, { filename: 'livestock-nursery.js' });
 

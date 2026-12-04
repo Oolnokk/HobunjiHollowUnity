@@ -127,9 +127,18 @@
     samples++;
   }
 
-  function install() {
+  function installHooks() {
     const ready = [registerBuffProvider(), patchCombat(), patchMounts()];
     return ready.every(Boolean);
+  }
+
+  let readiness = null; // Bounded startup lease; gameplay sampling does not retry hook installation.
+  function install() {
+    if (readiness?.snapshot().status === 'ready') return true;
+    if (readiness?.snapshot().status === 'pending') return readiness.checkNow();
+    if (!window.SceneReadyPoller?.installWhenReady) return installHooks(); // Standalone math fixtures can install immediately.
+    readiness = window.SceneReadyPoller.installWhenReady('harlyao-terror', installHooks, {timeoutMs:60000,intervalMs:250});
+    return readiness.snapshot().status === 'ready';
   }
 
   function debugSnapshot() {
@@ -150,6 +159,7 @@
   }
 
   window.HarlyaoTerror = Object.freeze({
+    install,
     loadConfig,
     sampleCachedProximity,
     getStacks: () => stacks,
@@ -172,7 +182,6 @@
     let lastTick = performance.now(); // Used to support live config cadence without creating/replacing timers.
     window.setInterval(() => {
       const now = performance.now();
-      install();
       if (now - lastTick < cadence()) return;
       lastTick = now;
       sampleCachedProximity();

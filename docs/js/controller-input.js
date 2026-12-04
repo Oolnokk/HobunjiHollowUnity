@@ -162,7 +162,8 @@
   }
 
   // ── shared controller snapshot ─────────────────────────────────────
-  const padScratch = []; // Reused every frame; the polling pass allocates nothing while idle.
+  const padScratch = []; // Reused connected pads before runtime masks, read-only to consumers.
+  const padFilters = new Map(); // Named filters compose before gameplay derives buttons and axes.
   const values = new Map(); // code -> analog value for the active pad this frame.
   let downSet = new Set();
   let prevDownSet = new Set();
@@ -177,6 +178,7 @@
     dt: 0,
     pad: null,
     pads: padScratch,
+    rawPads: padScratch, // Before runtime masks; reserved for specialized consumers such as the guest preview.
     padIndex: null,
     padChanged: false,
     focused: true,
@@ -211,14 +213,57 @@
   let schedulerUnsubscribe = null; // Retained only so a development reload/dispose path can replace the named scheduler registration cleanly.
   let fallbackRafHandle = 0; // Non-zero only in older standalone contexts where RuntimeFrameScheduler is unavailable.
 
+  // Runtime gates compose inside the polling owner instead of replacing browser APIs.
+  function registerPadFilter(name, filter) {
+    if (typeof name !== 'string' || !name || typeof filter !== 'function') throw new Error('ControllerInput requires a named pad filter');
+    const entry = {filter}; // Unique registration identity, even when reusing the same callback.
+    padFilters.set(name, entry);
+    return () => {
+      if (padFilters.get(name) !== entry) return false;
+      return padFilters.delete(name);
+    };
+  }
+
+  // Preserve native Gamepad getter receivers and metadata; never mutate the source.
+  function projectPad(pad, controls) {
+    return new Proxy(pad, {
+      get(target, property) {
+        if (property === 'buttons' && controls.buttons !== undefined) return controls.buttons;
+        if (property === 'axes' && controls.axes !== undefined) return controls.axes;
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  }
+
+  function isAvailable() {
+    return typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function';
+  }
+
   function collectPads() {
     padScratch.length = 0;
-    const raw = navigator.getGamepads?.();
+    const raw = isAvailable() ? navigator.getGamepads() : null;
     for (let i = 0; i < (raw?.length || 0); i++) {
       const pad = raw[i];
       if (pad && pad.connected !== false) padScratch.push(pad);
     }
-    return padScratch;
+    let pads = padScratch; // No additional array when all masks are inactive.
+    for (const [name, entry] of padFilters) {
+      try {
+        const next = entry.filter(pads);
+        if (!Array.isArray(next)) throw new Error('Pad filter must return an array');
+        pads = next;
+      } catch (error) {
+        const key = 'filter:' + name;
+        const count = (errorCounts.get(key) || 0) + 1;
+        errorCounts.set(key, count);
+        if (count === 1) window.__farmLog?.('[controller-input] ' + key + ': ' + (error?.message || error), 'warn', 'input');
+        // A broken gate must not expose the suppressed controls.
+        pads = [];
+        break;
+      }
+    }
+    return pads;
   }
 
   function pollFrame(now) {
@@ -233,6 +278,7 @@
     frame.focused = typeof document?.hasFocus === 'function' ? document.hasFocus() : true;
 
     const pads = collectPads();
+    frame.pads = pads;
     const pad = pads.length ? pickActiveGamepad(pads, activePadIndex) : null;
     frame.padChanged = (pad?.index ?? null) !== activePadIndex;
     activePadIndex = pad?.index ?? null;
@@ -321,7 +367,9 @@
       schedulerId: cadenceOwner === 'RuntimeFrameScheduler' ? SCHEDULER_ID : null,
       padIndex: frame.padIndex,
       padId: frame.pad?.id || null,
-      padCount: padScratch.length,
+      padCount: frame.pads.length,
+      rawPadCount: padScratch.length,
+      padFilters: [...padFilters.keys()].map(name => ({name, errors:errorCounts.get('filter:' + name) || 0})),
       focused: frame.focused,
       lastPollGapMs: frame.rawGapMs,
       maxPollGapMs,
@@ -337,6 +385,7 @@
     thresholdFor,
     // Frame authority.
     subscribe,
+    registerPadFilter, projectPad, isAvailable,
     PRIORITY,
     frame: () => frame,
     // Ownership.

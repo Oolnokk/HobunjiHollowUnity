@@ -676,6 +676,7 @@
       toolMenuOpen() { return _arcOpen === 'tool'; }
     };
     window.SharedSelectionArch = window._desktopSelectionArc; // One configurable arch presenter for tools/items/ammo/potions.
+    if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('hobunji-action-arc-ready')); // Explicit handoff to the contextual potion adapter.
     document.addEventListener('hobunji-alchemy-change', () => {
       if (_arcOpen === 'entries:potion-medicine') _openPotionBranch('medicine');
       else if (_arcOpen === 'entries:potion-utility') _openPotionBranch('utility');

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { expandClassicScriptGroups } = require('./classic-script-group-index.js');
+const { expandClassicScriptGroups, renderClassicScriptGroup, scriptUrls } = require('./classic-script-group-index.js');
 
 const root = path.resolve(__dirname, '..'); // Actual shipped scripts are the test inputs.
 const html = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8'); // Original parser positions.
@@ -22,7 +22,6 @@ assert.equal(new Set(groups).size, groups.length, 'each group loads at exactly o
 
 new vm.Script(loader, { filename: 'classic-script-group-loader.js' });
 for (const group of groups) {
-  const manifestWrites = []; // Captures the manifest's parser-time child scripts.
   const loaderWrites = []; // Captures the loader's fresh per-navigation manifest request.
   vm.runInNewContext(loader, {
     document: { readyState: 'loading', currentScript: { getAttribute: () => group }, write: v => loaderWrites.push(v) },
@@ -32,15 +31,13 @@ for (const group of groups) {
   assert.match(loaderWrites[0], new RegExp('classic-groups/' + group + '\\.js\\?load=123456'));
   assert.match(loaderWrites[0], /<\/script>/, 'parser receives a properly closed manifest script');
 
-  const manifestPath = path.join(root, 'docs/js/bootstrap/classic-groups', group + '.js'); // Group-specific script URLs.
-  const manifest = fs.readFileSync(manifestPath, 'utf8');
-  new vm.Script(manifest, { filename: manifestPath });
-  vm.runInNewContext(manifest, { document: { readyState: 'loading', write: v => manifestWrites.push(v) } });
-  assert.equal(manifestWrites.length, 1);
-  const urls = [...manifestWrites[0].matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
+  const urls = scriptUrls(renderClassicScriptGroup(group)); // URLs the production manifest actually writes.
   assert(urls.length > 0, group + ' must contain at least one script');
   assert.equal(new Set(urls.map(u => u.split('?')[0])).size, urls.length, group + ' must not duplicate module paths');
-  assert(urls.every(url => /\?v=[a-zA-Z0-9_-]+(?:&amp;surfaceUv=[a-zA-Z0-9_-]+)?$/.test(url)), group + ' modules need versioned URLs');
+  assert(urls.every(url => /\?v=[a-zA-Z0-9_-]+(?:&surfaceUv=[a-zA-Z0-9_-]+)?$/.test(url)), group + ' modules need versioned URLs');
+  for (const url of urls) {
+    assert(fs.existsSync(path.join(root, 'docs', url.split('?')[0])), group + ' emits a missing script: ' + url);
+  }
   const names = urls.map(url => url.replace(/^js\/|\.js\?.*$/g, '')); // Module names used for baseline ordering checks.
   let previous = -1; // Tracks each baseline member's position as new modules are inserted.
   for (const anchor of baseline[group] || []) {

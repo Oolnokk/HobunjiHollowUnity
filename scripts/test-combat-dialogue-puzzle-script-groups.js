@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { expandClassicScriptGroups } = require('./classic-script-group-index.js');
+const { expandClassicScriptGroups, renderClassicScriptGroup, scriptUrls } = require('./classic-script-group-index.js');
 
 const root = path.resolve(__dirname, '..'); // Repository root for the real shipped script manifests and modules.
 const html = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8'); // Production parser-position source.
@@ -45,6 +45,7 @@ const baseline = {
     "js/combat/ranged-hud-reticle.js",
     "js/combat/melee-hud-reticle.js",
     "js/combat/enemy-loadout-rules.js",
+    "js/creature-presentation-disposal.js",
     "js/combat/combat-bandit.js",
     "js/combat/ghoul-special-variants.js",
     "js/combat/bandit-rank-wardrobe.js",
@@ -103,10 +104,7 @@ const placement = {
 assert.equal(new Set(scriptPaths).size, scriptPaths.length, 'production startup must not load a classic script twice');
 for (const [name, members] of Object.entries(baseline)) {
   assert(html.includes('data-classic-group="' + name + '"'), name + ' must have its own loader tag');
-  const file = path.join(root, 'docs/js/bootstrap/classic-groups', name + '.js'); // Feature-owned manifest.
-  const match = fs.readFileSync(file, 'utf8').match(/const scriptUrls = (\[[\s\S]*?\]);/);
-  assert(match, name + ' must expose its ordered scriptUrls');
-  const ownedUrls = JSON.parse(match[1]); // Actual manifest members, not an unrelated index.html entry.
+  const ownedUrls = scriptUrls(renderClassicScriptGroup(name)); // Actual URLs emitted by the feature-owned manifest.
   const ownedPaths = ownedUrls.map(url => url.split('?')[0]); // Used for exact ownership checks.
   assert.equal(new Set(ownedPaths).size, ownedPaths.length, name + ' must not duplicate a module');
   let previous = -1; // Monotonic index ensures that interdependent original members retain evaluation order.

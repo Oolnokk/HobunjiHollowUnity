@@ -131,6 +131,7 @@ async function testLoomInitialization() {
     vm.runInContext(
       'function closeLoom() { loomOverlay?.remove(); loomOverlay = null; }\n'
       + section(source, '  function weavingUsesCrossDyePatterns(', '  function patternInkHexForLayer(')
+      + section(source, '  const FESTIVAL_MASK_MATERIALS', '  function consumeFestivalMaskMaterials(') // The real recipe helpers also drive ordinary loom template branching.
       + section(source, '  function openLoom(', '  function craftFromLoom('),
       context,
     ); // Extract the real saved-mode predicate alongside openLoom instead of inventing a test-only duplicate.

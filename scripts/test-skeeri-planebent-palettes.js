@@ -16,7 +16,11 @@ class Canvas {
     if (this.ctx) return this.ctx;
     const owner = this;
     this.ctx = { filter: 'none', globalAlpha: 1,
-      drawImage(image) { owner.pixels = new Uint8ClampedArray(image.pixels || image.pixelsData || owner.width * owner.height * 4); },
+      drawImage(image) {
+        const src = image.pixels || image.pixelsData;
+        if (!owner.pixels || !src || src.length !== owner.pixels.length) { owner.pixels = new Uint8ClampedArray(src || owner.width * owner.height * 4); return; }
+        for (let i = 0; i < src.length; i += 4) if (src[i + 3]) owner.pixels.set(src.subarray(i, i + 4), i); // Opaque-pixel source-over (eye layer on a pose).
+      },
       getImageData() { return { data: owner.pixels ? new Uint8ClampedArray(owner.pixels) : new Uint8ClampedArray(owner.width * owner.height * 4) }; },
       putImageData(image) { owner.pixels = new Uint8ClampedArray(image.data); },
     };
@@ -207,8 +211,18 @@ for(const [theme,def] of Object.entries(families)){
   else assert(outsideFur>0 && outsideFur<60, 'adjacent-hue fur markings are occasional, not universal');
 }
 
+// Body poses are eyeless; the authored eye layer (in marker form) is composited on top before masking.
+const eyeLayer=api.prepareEyeLayers(readRgbaPng(api.EYES.planebent),readRgbaPng(api.EYES.natural)).planebent;
+function withEyeLayer(body){
+  const out=new Uint8ClampedArray(body.pixels),eye=eyeLayer.pixels;
+  for(let i=0;i<out.length;i+=4){const sa=eye[i+3]/255;if(!sa)continue;const da=out[i+3]/255,oa=sa+da*(1-sa);
+    for(let c=0;c<3;c++)out[i+c]=Math.round((eye[i+c]*sa+out[i+c]*da*(1-sa))/oa);out[i+3]=Math.round(oa*255);}
+  return {...body,pixels:out};
+}
 for(const key of ['flying','perched','wings']) {
-  const sprite=readRgbaPng(api.SPRITES[key]);
+  const raw=readRgbaPng(api.SPRITES[key]);
+  if(key!=='wings'){let markers=0;for(let i=0;i<raw.pixels.length;i+=4)if(raw.pixels[i+3]&&raw.pixels[i+2]>raw.pixels[i]&&raw.pixels[i+1]<=12&&raw.pixels[i+2]>100)markers++;assert(markers<5,key+' body art is eyeless (eye is its own layer)');}
+  const sprite=key==='wings'?raw:withEyeLayer(raw);
   for(const [x,y] of [[0,0],[sprite.width-1,0],[0,sprite.height-1],[sprite.width-1,sprite.height-1]]) {
     const i=(y*sprite.width+x)*4;
     assert.equal(sprite.pixels[i+3],0,
@@ -244,8 +258,9 @@ for(const key of ['flying','perched','wings']) {
     assert.equal(baked[i+3],a,key+' preserves source alpha exactly');
     if(!a)continue;
     if(g>r&&g>b){
-      const pattern=g<191*.81,color=pattern?[32,64,128]:[128,64,32],factor=Math.min(1,g/191);
-      for(let c=0;c<3;c++)assert.equal(baked[i+c],Math.round(color[c]*factor),key+' recolors every green source pixel');
+      // Both authored greens are the coat's light and cel-shadow shades: one body dye, shaded.
+      const pattern=g<191*.81,color=[128,64,32],factor=Math.min(1,g/191);
+      for(let c=0;c<3;c++)assert.equal(baked[i+c],Math.round(color[c]*factor),key+' recolors every green source pixel with the body dye');
       if(pattern)dark++;else light++;
     }else if(key!=='wings'&&b>r&&b>g){
       // The independently inspected PNG has no blue-dominant pixels outside
@@ -258,7 +273,7 @@ for(const key of ['flying','perched','wings']) {
     }
   }
   assert(light>10000&&dark>10000&&ink>10000,key+' exercises both real fur shades and authored black linework');
-  if(key==='wings')assert(dark>40000,'wing markings are actually present and receive the pattern dye');
+  if(key==='wings')assert(dark>40000,'wing shadows are actually present and receive the shaded body dye');
   else assert.equal(eye,extracted.marked,key+' mask covers the entire authored eye including its antialias fringe');
 
 
@@ -267,9 +282,11 @@ for(const key of ['flying','perched','wings']) {
 (async () => {
   const palette = api.paletteFor('kanthic', 'specimen-A');
   assert.equal(api.createReadyRig({skeeriPalette:palette}),null,'unprepared assets use the normal async loader');
+  const eyeStub = () => ({ width: 4, height: 1, naturalWidth: 4, naturalHeight: 1, pixels: new Uint8ClampedArray([127, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) });
+  api.prepareEyeLayers(eyeStub(), eyeStub()); // Stub-geometry eye layers (the audit above used the real 800x494 ones).
   const warming = [api.prewarm(), api.prewarm()]; // Repeated entry requests must share one decoded sprite/rig pass.
   await Promise.all(warming);
-  assert.equal(pixelYieldChecks,3,'the source mask preparation offers a browser turn between flying/perched/wings passes');
+  assert.equal(pixelYieldChecks,5,'the source mask preparation offers a browser turn between each pose pass (planebent + natural eyes, wings)');
   const bakedBefore=api.debugSnapshot().bakedPalettes,hitsBefore=api.debugSnapshot().genotypeCacheHits;
   const readyRig=api.createReadyRig({skeeriPalette:palette}); // Prewarm permits mounting in the current frame.
   assert.deepEqual(readyRig.palette,{body:'#ffffff',eyes:palette.eyes,pattern:undefined});
@@ -288,7 +305,7 @@ for(const key of ['flying','perched','wings']) {
   for(const key of ['flying','perched','wings']){
     const px=captured.images[key].pixels;
     assert.deepEqual(Array.from(px.subarray(4,8)),[180,170,160,255],'neutral details survive every pose without dye multiplication');
-    assert.deepEqual(Array.from(px.subarray(8,12)),[...parse(palette.pattern).map(v=>Math.round(v*140/191)),255],'dark fur uses the independent marking dye, including wings');
+    assert.deepEqual(Array.from(px.subarray(8,12)),[...parse(palette.body).map(v=>Math.round(v*140/191)),255],'dark fur is the body dye at its authored shadow shade, including wings (never the marking dye)');
     assert.deepEqual(Array.from(px.subarray(12,16)),[...parse(palette.body),255],'light fur uses the selected body swatch');
   }
   assert.deepEqual(Array.from(captured.images.flying.pixels.subarray(0,4)),[...parse(palette.eyes),255],'eye core uses its actual eye dye and preserves alpha');
@@ -305,7 +322,7 @@ for(const key of ['flying','perched','wings']) {
   assert.equal(api.debugSnapshot().prewarmRequests, 2);
   assert.equal(api.debugSnapshot().prewarmFailures, 0);
   assert.equal(api.debugSnapshot().prewarmReady, true);
-  assert.equal(pixelYieldChecks,3,'repeated entry and bird creation do not reclassify the shared full-size source art');
+  assert.equal(pixelYieldChecks,5,'repeated entry and bird creation do not reclassify the shared full-size source art');
   const ruinEntry = fs.readFileSync(path.join(root, 'docs/js/dev-random-ruin-interior-map.js'),'utf8');
   assert.match(ruinEntry, /SkeeriRuins\?\.prewarm\?\.\(\)\?\.catch\?\.\(/, 'entry starts Skeeri caching without a new per-frame scan');
   const wildlifePanel = fs.readFileSync(path.join(root, 'docs/js/wildlife-debug-panel.js'), 'utf8');

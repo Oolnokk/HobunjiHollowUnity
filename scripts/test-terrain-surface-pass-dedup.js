@@ -231,27 +231,6 @@ reassert(rock);
 assert.equal(remaps, 2, 'lost UVs still force recovery');
 assert.equal(uvStats.missingUvSurfaceMarkersFound, 1);
 
-let now = 100; // Used to simulate several render passes in one frame.
-let notices = 0; // Used to count expensive terrain geometry-ready scene scans.
-let renders = 0; // Used to ensure every actual render still executes.
-let chunked = 0; // Used to force immediate geometry notifications on a real chunk mutation.
-const renderStats = { renderPasses: 0, jigsawMutations: 0, chunkMutations: 0,
-  geometryNoticeScans: 0, geometryNoticeScansAvoided: 0 }; // Used by the post-Jigsaw render budget.
-const render = fromSource(post, 'wrappedRender', '  wrappedRender.__hobunjiNaturalSurfacePostJigsawWrapped', [
-  'performance', 'stats', 'jigsawApi', 'chunkApi', 'inspectSceneTerrain',
-  'notifyTerrainGeometryReady', 'lastGeometryNoticeAt', 'GEOMETRY_NOTICE_INTERVAL_MS', 'originalRender',
-], [{ now: () => now }, renderStats, { scanScene: () => 0 }, { scanScene: () => chunked },
-  () => {}, () => { notices++; }, new WeakMap(), 16, { call() { renders++; } }]);
-const scene = { isScene: true, children: [] }; // Used as one scene rendered during color, depth, and outline passes.
-render(scene, {});
-now = 101; render(scene, {});
-now = 105; render(scene, {});
-assert.equal(notices, 1, 'same-frame auxiliary passes do not rescan terrain owners');
-now = 117; render(scene, {});
-assert.equal(notices, 2, 'terrain notices resume on the next 16ms frame, not after a half-second delay');
-now = 118; chunked = 1; render(scene, {});
-assert.equal(notices, 3, 'chunk mutation immediately notifies the terrain owners');
-assert.equal(renders, 5, 'no native render passes are discarded');
-assert.equal(renderStats.geometryNoticeScansAvoided, 2);
-
-console.log('Terrain surface pass deduplication, material reuse, repair and notification checks passed.');
+// Terrain preparation cadence and geometry notification are exercised through the
+// registered RenderHooks path in test-natural-surface-post-jigsaw-order.js.
+console.log('Terrain material reuse, cross-mesh fallback and UV repair checks passed.');

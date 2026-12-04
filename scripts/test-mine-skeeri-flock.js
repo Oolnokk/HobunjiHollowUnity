@@ -156,9 +156,9 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   const perches = new Map();
   sctx.PerchSupport = { point: (id, x, y, worldY) => ({ id, x, y, worldY }), attach: (a, p) => { a.onPerch = p; a.onBranch = p; a.branchSurfaceY = p.worldY; return true; }, release() {}, forget() {} };
   sctx.FlyingAnimalFlight = {
-    start: (actor, id, from, to, opt) => ({ id, from, to, elapsed: 0, duration: Math.max(opt.minDuration, Math.hypot(to.x - from.x, to.y - from.y) / opt.unit / opt.speed) }),
+    start: (actor, id, from, to, opt) => ({ id, from, to, px: { from, to }, elapsed: 0, duration: Math.max(opt.minDuration, Math.hypot(to.x - from.x, to.y - from.y) / opt.unit / opt.speed) }),
     progress: (leg, dt) => { leg.elapsed += dt; return Math.min(1, leg.elapsed / leg.duration); },
-    move: (actor, leg, t) => { actor.x = leg.from.x + (leg.to.x - leg.from.x) * t; actor.y = leg.from.y + (leg.to.y - leg.from.y) * t; actor.branchSurfaceY = leg.from.worldY + (leg.to.worldY - leg.from.worldY) * t; return true; },
+    move: (actor, leg, t) => { const { from, to } = leg.px; actor.x = from.x + (to.x - from.x) * t; actor.y = from.y + (to.y - from.y) * t; actor.branchSurfaceY = from.worldY + (to.worldY - from.worldY) * t; return true; }, // Pixel endpoints: SkeeriRuins replaces leg.from/to with tile coordinates.
   };
   sctx.FlyingCombatOrbit = { waypoint: () => null };
   SR.init({ TILE, player, hostileObjects: hostile, getCurrentArea: () => area,

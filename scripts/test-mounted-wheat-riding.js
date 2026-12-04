@@ -127,6 +127,7 @@ win.WorldActionInputClaims={
   setClaims(owner,entries){claims[owner]=entries;return inputRouter.setClaims(owner,entries);},
   clearClaims(owner){delete claims[owner];return inputRouter.clearClaims(owner);},
 };
+win.PlayerAirMotionConfig = require('../docs/js/player-air-motion-config.js'); // Exercise the same gravity source as ordinary player jumping.
 vm.runInContext(read('docs/js/mount-system.js'), ctx);
 const input = { x: 0, y: 0 };
 const deps = {
@@ -217,9 +218,9 @@ let upPitch = 0, downPitch = 0; // Signed body alignment follows the actual vaul
 assert.equal(win.Mounts.jumpMount(), true, 'forward riding still accepts a manual jump');
 const ordinaryRelease = {...win.Mounts.ridingDebug.lastVault}; // Compare actual swing-release momentum with gallop.
 const baseDuration = win.Mounts.ridingDebug.lastVault.duration; // Full flat-ground ballistic flight.
-assert(baseDuration > 0.30 && baseDuration < 0.44, 'level vault is a fast burst with visible air time');
-assert.equal(ordinaryRelease.speedMultiplier, 1.75, 'vault is deliberately time-compressed');
-assert(ordinaryRelease.releaseForwardTilesS*T >= 1.75 * ordinaryRelease.takeoffSpeedPxS - 1e-8, 'level launch accelerates beyond the ground run rather than bleeding momentum');
+assert.equal(ordinaryRelease.gravityTilesS2, win.PlayerAirMotionConfig.BASE.jumpGravity, 'manual vault uses the ordinary player jump gravity');
+assert(Math.abs(baseDuration - Math.sqrt(8 * ordinaryRelease.peakArc / win.PlayerAirMotionConfig.BASE.jumpGravity)) < 1e-9, 'level vault has the shared low-gravity ballistic airtime');
+assert.equal(ordinaryRelease.speedMultiplier, 1, 'vault flight is no longer time-compressed');
 let vaultFrames = 0, apexFrame = 0; // Count frames before and after the apex.
 let fallStartX = null, fallStartHeight = null;
 for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
@@ -255,7 +256,7 @@ for (let i = 0; i < 18 && win.Mounts.ridingDebug.jumping; i++) {
 }
 assert(Math.abs(mount.y - steerStartY) < 1e-6, 'midair rein/camera changes do not redirect a committed vault');
 deps.cameraFacingAngleRad = () => 0;
-for (let i = 0; i < 20 && win.Mounts.ridingDebug.jumping; i++) {
+for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
 }
@@ -810,7 +811,7 @@ input.x = 0; input.y = 0;
   const previousX = mount.x, previousHeight = player.physicalFeetY;
   const verticalSpeed = vault.releaseUpTilesS-vault.gravityTilesS2*0.12;
   win.Mounts.updateMountedMovement(1/60);
-  assert(Math.abs(player.physicalFeetY-previousHeight-verticalSpeed/60+0.5*vault.gravityTilesS2/3600)<1e-8, 'fast vault still integrates the smooth quadratic vertical arc continuously');
+  assert(Math.abs(player.physicalFeetY-previousHeight-verticalSpeed/60+0.5*vault.gravityTilesS2/3600)<1e-8, 'low-gravity vault still integrates the smooth quadratic vertical arc continuously');
   assert(Math.abs(mount.x-previousX-vault.releaseForwardTilesS*T/60)<1e-8, 'constant forward momentum');
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) win.Mounts.updateMountedMovement(1/60);
   assert.equal(win.Mounts.ridingDebug.jumping, false);
@@ -836,7 +837,7 @@ input.x = 0; input.y = 0;
   assert(Math.abs(windDt-0.05)<1e-9 && windReference>0, 'wind remains active during flight');
   assert.equal(win.Mounts.ridingDebug.jumping, true);
   assert.equal(win.Mounts.ridingDebug.lastVault.phase, 'rise');
-  const heightSamples = []; // Record the actual height from the apex through touchdown at the faster speed.
+  const heightSamples = []; // Record the actual height from the apex through touchdown at shared player gravity.
   for (let i = 0; i < 120 && win.Mounts.ridingDebug.jumping; i++) {
     win.Mounts.updateMountedMovement(1/60);
     if (win.Mounts.ridingDebug.lastVault.phase !== 'rise') heightSamples.push(player.physicalFeetY);
@@ -998,12 +999,12 @@ input.x = 0; input.y = 0;
 }
 
 // Shoulder-camera reins: left/right rotate the INTENDED heading ("where the mount is trying to go"); the body follows it
-// through the same pathing as hands-free travel; letting go keeps it; and the camera is never read for ground steering.
+// through the same pathing as hands-free travel; straight forward alone aligns to the camera.
 {
   const oldShoulder = deps.isShoulderSurfMode, oldCamera = deps.cameraFacingAngleRad;
   let cameraReads = 0, camAim = 0;
   deps.isShoulderSurfMode = () => true;
-  deps.cameraFacingAngleRad = () => { cameraReads++; return camAim; }; // Only a camera-aimed vault may ask.
+  deps.cameraFacingAngleRad = () => { cameraReads++; return camAim; }; // Forward steering and camera-aimed vaults may ask.
   const intent = () => win.Mounts.intendedHeading, body = () => win.Mounts.heading;
   const frame = () => {
     const x = mount.x, y = mount.y;
@@ -1017,11 +1018,17 @@ input.x = 0; input.y = 0;
   input.x = 0; input.y = 1; step(120); // Back reins stop it and reset the intent to the stopped body's bearing.
   input.x = 0; input.y = -1; step(60);
   assert(win.Mounts.ridingDebug.speedPxS > 0, 'forward reins propel');
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'held forward tracks the sweeping camera bearing');
+  for (let i = 0; i < 180; i++) frame(); // Hold camera still while the speed-limited body catches up.
   const h0 = intent();
-  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'body and intent agree while nothing turns');
-  step(60);
-  assert(Math.abs(deps.angleDiff(intent(), h0)) < 1e-8, 'a sweeping camera never changes the intended heading');
-  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'nor the body heading');
+  assert(Math.abs(deps.angleDiff(body(), h0)) < 1e-8, 'body settles onto the camera bearing');
+  const readsAtForward = cameraReads;
+  for (const x of [-0.707, 0.707]) {
+    input.x = x; input.y = -0.707; step(20);
+    assert.equal(win.Mounts.ridingDebug.ignoredForwardDiagonal, true);
+    assert(Math.abs(deps.angleDiff(intent(), h0)) < 1e-12, 'NW/NE do not steer or align the heading');
+  }
+  assert.equal(cameraReads, readsAtForward, 'ignored diagonals never read the camera');
 
   input.x = 1; input.y = 0; step(30); // Right rein.
   const turnedRight = deps.angleDiff(intent(), h0);
@@ -1044,13 +1051,31 @@ input.x = 0; input.y = 0;
   const full = turnAt(1), half = turnAt(0.6), rest = turnAt(0.15);
   assert(Math.abs(rest) < 1e-12, 'a thumb resting inside the deadzone turns nothing');
   assert(half > 0.35 * full && half < 0.65 * full, 'a partial throw turns proportionally less (' + (half / full).toFixed(2) + ' of full)');
-  input.x = 0; input.y = -1; step(30); // Ahead alone never turns.
-  const ahead = intent(); step(30);
-  assert(Math.abs(deps.angleDiff(intent(), ahead)) < 1e-12, 'ahead alone never turns');
+  input.x = 0.08; input.y = -0.9; step(30); // Small sideways thumb drift still counts as north.
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'north octant aligns despite thumb drift');
+  const oldKeyboard = deps.getKeyboardVector;
+  deps.getKeyboardVector = () => ({ active: true, x: 0, y: -1 });
+  input.x = 0; input.y = 0; step(30);
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'keyboard W uses the same camera bearing');
+  deps.getKeyboardVector = oldKeyboard;
 
   input.x = 0; input.y = 1; step(120);
   assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back reins stop the mount');
-  assert.equal(cameraReads, 0, 'ground steering never consulted the camera');
+  const stoppedReads = cameraReads;
+  for (const x of [-.707, .707]) {
+    input.x = x; input.y = -.707; step(30);
+    assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'neither ignored diagonal can restart a braked mount');
+    assert.equal(win.Mounts.ridingDebug.cameraAlignForward, false);
+  }
+  assert.equal(cameraReads, stoppedReads, 'ignored diagonals do not sample camera');
+  // A non-shoulder camera still owns the straight-forward command, even at a low analog throw.
+  deps.isShoulderSurfMode = () => false;
+  input.x = 0; input.y = -.1; step(1);
+  assert(Math.abs(deps.angleDiff(intent(), camAim)) < 1e-8, 'low north input must not fall back to world-axis steering');
+  assert.equal(win.Mounts.ridingDebug.cameraAlignForward, true);
+  assert(Math.abs(player.inputX - Math.cos(camAim)) < 1e-8 && Math.abs(player.inputY - Math.sin(camAim)) < 1e-8, 'publish the actual world-space camera bearing');
+  input.x = 0; input.y = 1; step(120);
+  assert.equal(win.Mounts.ridingDebug.speedPxS, 0, 'back braking remains unchanged in other camera modes');
   input.x = 0; input.y = 0;
   deps.isShoulderSurfMode = oldShoulder; deps.cameraFacingAngleRad = oldCamera;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
@@ -1070,8 +1095,9 @@ input.x = 0; input.y = 0;
   });
   const cameraYawDeg = () => -azimuthOffsetDeg - 90; // Same convention as cameraFacingAngleRad(): facing = -azimuth - 90deg.
   const lookOffsetDeg = () => wrap(cameraYawDeg() - win.Mounts.intendedHeading * 180 / Math.PI); // The camera relative to the heading.
-  const oldShoulder = deps.isShoulderSurfMode;
+  const oldShoulder = deps.isShoulderSurfMode, oldCamera = deps.cameraFacingAngleRad;
   deps.isShoulderSurfMode = () => true;
+  deps.cameraFacingAngleRad = () => cameraYawDeg() * Math.PI / 180;
   const step = (n, dt = 1/60) => { for (let i = 0; i < n; i++) { win.Mounts.updateMountedMovement(dt); win.MountedCameraFollow.sync(dt); } };
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   input.x = 0; input.y = -1; step(40); // Baseline ride and cruise.
@@ -1095,6 +1121,12 @@ input.x = 0; input.y = 0;
   step(60);
   assert(Math.abs(wrap(azimuthOffsetDeg - inspected)) < 0.02, 'looking around while the mount holds course is never undone (drifted ' + wrap(azimuthOffsetDeg - inspected).toExponential(2) + 'deg)'); // Only the eased follower's settled remainder (~1e-6 rad) may move it.
   assert(Math.abs(deps.angleDiff(win.Mounts.intendedHeading, heldIntent)) < 1e-12, 'and never steers it');
+  input.x = 0; input.y = -1; step(20);
+  assert(Math.abs(lookOffsetDeg()) < 1e-6, 'forward aligns the intended heading to the actual camera');
+  assert(Math.abs(wrap(azimuthOffsetDeg - inspected)) < 0.02, 'forward alignment must not rotate the camera back');
+  assert.equal(win.MountedCameraFollow.debug().active, true, 'alignment is active gameplay follow');
+  assert.equal(win.MountedCameraFollow.debug().pendingDeg, 0, 'no delayed camera turn remains after alignment');
+  input.y = 0;
 
   // A camera-aimed vault snaps the intent onto the camera bearing: that must not swing the view.
   deps.cameraFacingAngleRad = () => win.Mounts.heading + 0.7;
@@ -1107,16 +1139,19 @@ input.x = 0; input.y = 0;
   // Scripted/menu camera owners keep their own yaw; returning does not catch up.
   gameplayCamera = false;
   const scripted = azimuthOffsetDeg;
-  input.x = 1; step(30);
+  input.x = 0; input.y = -1; step(1); // Rebase is consumed even when the camera has another owner.
+  assert.equal(win.Mounts.consumeHeadingRebase(), false, 'a non-gameplay camera cannot leave a stale alignment signal');
+  input.x = 1; input.y = 0; step(30);
   assert.equal(azimuthOffsetDeg, scripted, 'a scripted camera owner is never rotated');
   gameplayCamera = true; input.x = 0; step(10);
   assert.equal(azimuthOffsetDeg, scripted, 'returning from a scripted camera rebases without a catch-up turn');
   const dbg = win.MountedCameraFollow.debug();
   assert(dbg.rebases >= 1 && typeof dbg.appliedDeg === 'number');
-  deps.isShoulderSurfMode = oldShoulder;
+  deps.isShoulderSurfMode = oldShoulder; deps.cameraFacingAngleRad = oldCamera;
   input.x = 0; input.y = 0;
   mount.x = player.x = 30*T; mount.y = player.y = 8*T;
   assert(/MountedCameraFollow\?\.sync\(dt\)/.test(read('docs/game.js')), 'game.js drives the follower after movement');
+  assert(read('docs/js/pixel-probe.js').includes('cameraAlign=${!!mountedRide.cameraAlignForward} ignoredDiagonal=${!!mountedRide.ignoredForwardDiagonal}'), 'copyable Pixel Probe exposes both new steering decisions');
   assert(/mounted-camera-follow\.js\?v=[A-Za-z0-9_-]+/.test(read('docs/js/bootstrap/classic-groups/pre-game-services.js')), 'the follower is loaded');
 }
 

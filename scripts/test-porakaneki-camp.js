@@ -71,14 +71,17 @@ function assertTentsFaceFire(locale, label) {
   const fireCenterX = fire.col + fire.w * 0.5; // Used to compute the normalized tent-to-fire direction.
   const fireCenterZ = fire.row + fire.h * 0.5; // Used with fireCenterX for facing checks in locale grid space.
   for (const tent of locale.objects.filter(object => object.kind === 'tent')) {
-    const tentCenterX = tent.col + tent.w * 0.5; // Runtime group center of this 2x2 shelter.
+    const tentCenterX = tent.col + tent.w * 0.5; // Runtime group center of the stamped shelter.
     const tentCenterZ = tent.row + tent.h * 0.5; // Runtime group center paired with tentCenterX.
     const dx = fireCenterX - tentCenterX; // Direction toward the center fire on the locale X axis.
     const dz = fireCenterZ - tentCenterZ; // Direction toward the center fire on the locale Z/row axis.
     const distance = Math.hypot(dx, dz); // Normalizes the direction before comparing it to authored yaw.
     const yaw = Number(tent.rot || 0) * Math.PI / 180; // HousePieceGen rotation convention: 0 faces +row, +90 faces +col.
     const dot = Math.sin(yaw) * (dx / distance) + Math.cos(yaw) * (dz / distance); // 1 means the tent doorway faces exactly at the fire.
-    assert(dot > 0.999, `${label} ${tent.id} faces its bonfire (dot=${dot.toFixed(4)})`);
+    // The long tent's straight, tile-aligned entrance is slightly off the fire's exact centerline.
+    const longTent = tent.id === 'obj_tent_s' && tent.w === 3 && tent.h === 4;
+    if (longTent) assert.equal(tent.rot, 180, 'the long tent opens north onto the camp courtyard');
+    assert(dot > Math.cos((longTent ? 4 : 2.5) * Math.PI / 180), `${label} ${tent.id} faces its bonfire (dot=${dot.toFixed(4)})`);
   }
 }
 assertTentsFaceFire(smallLocale, 'small camp');
@@ -93,7 +96,9 @@ assert.equal(chiefLocale.meta.namedNpc, 'porakaneki_chief');
 assert.equal(smallLocale.objects.filter(object => object.kind === 'tent').length, 3, 'small hunting camp keeps three shelters around its open center');
 assert.equal(chiefLocale.objects.filter(object => object.kind === 'tent').length, 8, 'chief camp keeps a full eight-tent ring');
 assert(smallLocale.objects.filter(object => object.kind === 'tent').every(object => object.w === 2 && object.h === 2), 'every small-camp hunting tent reserves its authored 2x2 footprint');
-assert(chiefLocale.objects.filter(object => object.kind === 'tent').every(object => object.w === 2 && object.h === 2), 'every chief-camp hunting tent reserves its authored 2x2 footprint');
+const councilTent = chiefLocale.objects.find(object => object.id === 'obj_tent_s' && object.kind === 'tent');
+assert.deepEqual([councilTent?.w, councilTent?.h], [3, 4], 'the council tent has an odd-width, extra-deep footprint');
+assert(chiefLocale.objects.filter(object => object.kind === 'tent' && object !== councilTent).every(object => object.w === 2 && object.h === 2), 'every chief-camp hunting tent reserves its authored 2x2 footprint');
 assert.deepEqual(
   smallLocale.objects.filter(object => object.key === 'bonfire').map(object => [object.w, object.h]),
   [[2, 2]],

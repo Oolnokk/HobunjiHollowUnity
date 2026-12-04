@@ -253,8 +253,7 @@ async function checkEnemyWeaponCleanup() {
   // delay the overlay asset until after looting to exercise in-flight setup.
   const cleanup = { window, scene: { remove() {} } };
   vm.createContext(cleanup);
-  vm.runInContext(game.slice(game.indexOf('      function disposeCreaturePresentation('),
-    game.indexOf('      // ── Loot & Shop config')), cleanup);
+  vm.runInContext(fs.readFileSync('docs/js/creature-presentation-disposal.js', 'utf8'), cleanup);
 
   let finishTexture;
   const THREE = {
@@ -288,7 +287,7 @@ async function checkEnemyWeaponCleanup() {
     api.decorate(weapon, 'test-enemy-weapon', { spriteLayers: [{ sprite: 'assets/toolsprites/late-test.png' }] }, { THREE });
     assert.equal(api.debugSnapshot().length, baseline + 1);
     const corpse = { avatarRef: { group: {}, dispose() {} }, [fight % 2 ? '_banditToolHolder' : '_banditRangedToolHolder']: holder };
-    cleanup.disposeCreaturePresentation(corpse);
+    cleanup.window.CreaturePresentationDisposal.release(corpse, cleanup.scene);
     assert.equal(holder.parent, null);
     assert.equal(weapon.parent, holder, 'removing the holder leaves the assembly parented');
     assert.equal(api.debugSnapshot().length, baseline, 'each looted corpse releases its frame-update record');

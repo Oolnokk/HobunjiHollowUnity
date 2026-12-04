@@ -132,3 +132,15 @@ RuntimeFrameScheduler.register('example', ({ sinceLastRunMs }) => { /* integrate
 Skips are counted per subscriber (`getDebug().entries[].skippedCalls`) so Pixel Probe and tests can show how
 much work was avoided. Gating changes only when your callback is called; ordering between phases is unchanged.
 For multiplayer, `when` should mean "no player can see or hear this", not "off screen for the local player".
+
+## Startup installer lifecycle
+
+Use `SceneReadyPoller.installWhenReady('static-feature-id', install, {timeoutMs, intervalMs})` for a bounded, idempotent dependency installer. Return true only after every required dependency/hook is available. Duplicate requests for a pending ID reuse its lease. Success, timeout, cancellation and exceptions retire the timer and release the captured predicate. A lease exposes `checkNow()`, `cancel()` and `snapshot()`; an actual dependency-ready handoff can recheck immediately instead of waiting on the timer. On a later explicit init, call the named installer again to retry a terminal lease. Use static IDs, not scene/entity IDs. Pixel Probe reports pending and terminal startup status, attempt count, elapsed time and last failure. `pollUntilReady` remains the existing unnamed scene-wait Promise API (resolves on ready/timeout; rejects on failure). Do not migrate legitimate recurring gameplay updates to a one-shot installer. Devotion/rest retains the core's gameplay sync; only its compatibility installer stops. Banubu still receives live quest dependencies from game initialization.
+
+Harlyao march music and Terror also use named installer leases. Game initialization rechecks immediately before Music.init and Mounts.init. Terror retains its authored slow cached-proximity/HUD sampling interval, but that gameplay interval never retries startup hooks.
+
+Use `SceneReadyPoller.ensureInstalled(id, predicate, options)` for repeated explicit handoffs: it checks a pending lease immediately, does nothing after success, and retries a timed-out or failed lease. Environmental reverb, animal voice and faction hooks use this owner. The ambient dialogue editor loads its voice editor directly after its bindings are declared; standalone preview does not wait for game audio. Native scene waits remain on the Promise API.
+
+Contextual potion selection and livestock genotype persistence use named leases too. ActionArcUI publishes its dependency-ready event after publishing the actual shared arch; game initialization retries the genotype installer before FarmAnimals.init. Removed the redundant Stable Compendium DOM rewrite: current copy is already authored directly in CompendiumUI.
+
+Counter Shield reads its authored `HeldActionAnimations.counterShield` directly when raising the guard, preserving the shipped authored duration and standalone fallback. No delayed installer or temporary mutation of `Combat.deps.triggerWeaponHoldVisual` remains. The hand domain provides `HobunjiHandPixelProbeDiagnostics.formatReportLines()` to Pixel Probe's capture boundary; it no longer creates a MutationObserver or startup timer. The report owner isolates provider failure and publishes once.

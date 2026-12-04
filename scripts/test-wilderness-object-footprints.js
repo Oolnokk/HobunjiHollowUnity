@@ -155,7 +155,8 @@ assert.deepEqual(policy.localePlacementBoxes({objects:[{x:17,y:6}]}),
 assert.equal(policy.localeBlocksSite({objects:[{x:17,y:6}]},17,6),true,
   'landmark scenery also respects dimensions omitted from old furnishing data');
 
-const campMap = {cols:20,rows:20,tiles:[],localeInstances:[localeWithGround]}; // Real layout shape accepted by both temporary camp view builders.
+const fractionalLocale={objects:[{x:17.25,y:11.5,w:1,h:1},{x:-.5,y:12,w:1.75,h:1},{x:19.5,y:19.5,w:3,h:3},{x:25,y:25,w:1,h:1}]}; // Overlapping tile edges and clipped/outside footprints.
+const campMap = {cols:20,rows:20,tiles:[],localeInstances:[localeWithGround,fractionalLocale]}; // Real layout shape accepted by both temporary camp view builders.
 for(let row=0;row<campMap.rows;row++) for(let col=0;col<campMap.cols;col++)
   campMap.tiles.push({c:col,r:row,type:'grass',elevTier:0});
 function setCampTerrain(col,row,type,extra={}) {
@@ -166,7 +167,7 @@ setCampTerrain(3,2,'rock',{rockKind:'undiggableBoulder',boulderId:'test'});
 setCampTerrain(4,2,'rock'); // Unidentified rock can be a solid natural cliff, never assumed removable.
 setCampTerrain(5,2,'rock',{rockKind:'diggableRockOre'});
 const tileTypes = {SHRUB:'shrub',ROCK:'rock',PATH:'path',RAMP:'ramp',WATERFALL:'waterfall'}; // Mimics the actual runtime terrain-kind constants.
-const campBrowser = {WildernessObjectFootprints:policy}; // Real browser global read by both production view builders.
+const campBrowser = {WildernessObjectFootprints:policy,WildernessPlacementRules:browser.WildernessPlacementRules}; // Real browser global read by both production view builders.
 const banditSource = fs.readFileSync('docs/js/bandit-camps.js','utf8');
 const banditViewSource = banditSource.slice(
   banditSource.indexOf('  function _banditZoneView(zoneId) {'),
@@ -199,6 +200,19 @@ const tribeView = vm.runInNewContext('('+tribeViewSource.trim()+')',{
 assert.equal(occupant(tribeView,9,9).localeMeta,true,'tribal tents cannot occupy an authored floor');
 assert.equal(occupant(tribeView,15,9).localeMeta,true,'tribal tents cannot occupy outlying locale props');
 assert.equal(tribeView.sourceLayout,campMap,'the tribal view retains the same original layout identity');
+for(const view of [banditView,tribeView]){
+  // Check the actual camp view and the real search, not just the mask helper.
+  for(const [c,r] of [[17,11],[18,11],[17,12],[18,12],[0,12],[1,12],[19,19]]){
+    assert.equal(occupant(view,c,r)?.localeMeta,true,'fractional authored footprint: '+c+','+r);
+    assert.equal(browser.TemporaryLocales.findSite(view,locale,at(c,r)),null,'cannot stamp on intersecting tile');
+  }
+  for(const [c,r] of [[16,11],[19,12],[2,12],[18,19]]){
+    assert.equal(view.tiles[r][c].occupiedBy,null,'no adjacent tile over-reservation');
+    assert(browser.TemporaryLocales.findSite(view,locale,at(c,r)),'adjacent clear tile remains available');
+  }
+  assert(view.objects.every(o=>Number.isInteger(o.x)&&Number.isInteger(o.y)&&Number.isInteger(o.w)&&Number.isInteger(o.h)),'camp occupancy records have integer tile geometry');
+  assert(!view.objects.some(o=>o.x>=view.cols||o.y>=view.rows),'off-map authored blocker records are not retained');
+}
 
 const sceneryBrowser = {}; // VM browser isolates the renderer's globals from other headless test files.
 const rendererProps = new Map(); // Captures registered stone colliders through the real AreaFootprintBlockers-compatible API.
