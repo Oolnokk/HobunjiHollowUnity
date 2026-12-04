@@ -115,7 +115,7 @@ assert.equal(surfaceComposer.classifySurface(coverMesh({ waterSurfaceRole: 'floo
   'water tags override path ancestry before any ground x-ray policy is selected');
 assert.equal(surfaceComposer.classifySurface(coverMesh({ environmentSurfaceMicroPlateau: true }, null,
   { userData: { environmentSurfaceMicroPlateauMaterial: 'slush' } })), 'slush',
-  'slush keeps its own composer classification (a protected translucent cap, not a tint cover)');
+  'slush keeps its own composer classification as a protected translucent tint cover');
 assert.equal(surfaceComposer.classifySurface(coverMesh({ environmentSurfaceMicroPlateau: true }, null,
   { userData: { environmentSurfaceMicroPlateauMaterial: 'snow' } })), 'snow',
   'snow remains a solid cover, not a tintable surface');
@@ -512,16 +512,15 @@ assert.equal(surfaceComposer.isProtectedCover(surfaceComposer.SURFACE.SNOW), tru
   'snow cannot inherit the ground x-ray exemption');
 assert.equal(surfaceComposer.classifySurface(slushSurfaceForComposerTest), surfaceComposer.SURFACE.SLUSH,
   'slush is classified by the shared composer separately from opaque snow');
-// Slush caps every walkable tile of a Coldmuck zone. Tinting it ran the portrait water mask + two water replays
-// (13 native renders vs 10 dry in the arena fixture) wherever the player stood, so it is protected but never tinted.
-assert.equal(surfaceComposer.isTintableCover(surfaceComposer.SURFACE.SLUSH), false,
-  'slush must stay out of the shared tint policy: tinting it costs three native renders per frame outdoors in Coldmuck');
+// A translucent cap must tint rather than erase submerged gear or leave it on top.
+assert.equal(surfaceComposer.isTintableCover(surfaceComposer.SURFACE.SLUSH), true,
+  'slush participates in the shared translucent tint policy');
 assert.equal(surfaceComposer.isProtectedCover(surfaceComposer.SURFACE.SLUSH), true,
-  'slush still writes occluding depth in the held overlay so buried feet and hands are trimmed by the cap');
-assert.equal(surfaceComposer.resolvePolicy('held-overlay', surfaceComposer.SURFACE.SLUSH).tintableCover, false,
-  'resolved slush policy never requests a tint replay');
-assert.equal(surfaceComposer.resolvePolicy('held-overlay', surfaceComposer.SURFACE.SLUSH).restoreDepthAfterTint, false,
-  'resolved slush policy has no post-tint cover-depth restore');
+  'slush remains a protected cover with physical depth');
+assert.equal(surfaceComposer.resolvePolicy('held-overlay', surfaceComposer.SURFACE.SLUSH).tintableCover, true,
+  'resolved slush policy requests tint replay');
+assert.equal(surfaceComposer.resolvePolicy('held-overlay', surfaceComposer.SURFACE.SLUSH).restoreDepthAfterTint, true,
+  'resolved slush policy restores depth after tint');
 const waterSurfaceClassifierAt = surfaceComposerSource.indexOf('if (data.mergedWaterStatKey');
 const pathSurfaceClassifierAt = surfaceComposerSource.indexOf('const pathSurface = typeof hints.pathSurface');
 assert.ok(waterSurfaceClassifierAt >= 0 && pathSurfaceClassifierAt > waterSurfaceClassifierAt,
@@ -590,7 +589,7 @@ const classifyTintCover = new Function('MATERIAL_ID_LAYER', 'surfaceComposer', '
 const slushMaterial = { userData: { environmentSurfaceMicroPlateauMaterial: 'slush' } };
 const snowMaterial = { userData: { environmentSurfaceMicroPlateauMaterial: 'snow' } };
 assert.equal(classifyTintCover(coverMesh({ waterSurfaceRole: 'local' })), true, 'tagged water tints feet');
-assert.equal(classifyTintCover(coverMesh({ environmentSurfaceMicroPlateau: true }, null, slushMaterial)), false, 'translucent slush is a protected cap and never triggers the wet-tint replay');
+assert.equal(classifyTintCover(coverMesh({ environmentSurfaceMicroPlateau: true }, null, slushMaterial)), true, 'translucent slush tints submerged feet');
 assert.equal(classifyTintCover(coverMesh({ environmentSurfaceMicroPlateau: true }, null, snowMaterial)), false, 'opaque snow hides feet instead of tinting');
 assert.equal(classifyTintCover(coverMesh({ isWildernessGrassChunk: true })), false, 'billboard grass occludes rather than tints feet');
 const elevationNewline = String.fromCharCode(10);
@@ -645,7 +644,7 @@ assert.match(heldRender, /suppressedOverlay = suppressDraws\(overlayMeshes\);\s*
 assert.match(heldRender, /const tintOverlay = lastBaseStencilBits >= 1\s*&& hasOverlappingHeldCover\(renderer, camera, scissorMeshes, nearbyTintCovers\)/,
   'overlap checks cover both feet and held objects without tint when stencil is unavailable');
 assert.match(heldRender, /replaySelectiveHeldOverlay\(this, scene, camera, visibleHeld, visibleFeet, ground, topFaceGround, tintCovers, originalCameraMask, bodyTint, portraitOrder\)/,
-  'the shared overlay receives registered water covers as well as the actual feet');
+  'the shared overlay receives registered water and slush covers as well as the actual feet');
 
 // The shell-pass discriminator that routes outline renders away from the held replay.
 const shellPassStart = heldRender.indexOf('  function isShellOutlinePass(');
