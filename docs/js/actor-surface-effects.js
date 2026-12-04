@@ -167,11 +167,12 @@ async function apply(root,anatomy,raw,base,amount=99){
         if(s.cancelled||mesh.material!==original){releaseSlots(slots);return;}
         const material=source.clone();slot.material=material;replacements[i]=material;
         material.onBeforeCompile=source.onBeforeCompile;material.customProgramCacheKey=source.customProgramCacheKey;
-        material.map=statusIds.some(id=>progress(amountFor(s.amount,id)))?handle.texture:source.map;
         material.needsUpdate=true;
       }
       if(!slots.length)return;
       if(s.cancelled||mesh.material!==original){releaseSlots(slots);return;}
+      const active=statusIds.some(id=>progress(amountFor(s.amount,id))); // Use latest preview/status state after every asynchronous bake has resolved.
+      for(const slot of slots)slot.material.map=active?slot.handle.texture:slot.original.map;
       // Replace the complete array atomically; preserve non-textured slots and material indices.
       const material=Array.isArray(original)?replacements:replacements[0];
       mesh.material=material;s.meshes.set(mesh,{original,material,slots,statusIds});
