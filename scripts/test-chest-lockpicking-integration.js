@@ -341,7 +341,21 @@ function makeElement() {
   assert.equal(api.isActive(),true,'combat alone does not interrupt lockpicking');
   const victim={health:100}; // A real predator readiness check must allow a hit, not just a synthetic interrupt callback.
   assert.equal(window.AttackReadiness.canStrike({},victim,victim),true);
-  assert.equal(api.interruptHit(),true);
+  // Execute the real damagePlayer owner, not just the public interruption callback.
+  const gameSource=fs.readFileSync(path.resolve(__dirname,'..','docs/game.js'),'utf8');
+  const hitSource=gameSource.slice(gameSource.indexOf('function damagePlayer('),gameSource.indexOf('// nearestRootTotemFor (closest zone Root Totem'));
+  const wounded={health:100,invulnUntil:Infinity}; // Physical victim and interception state are local to this test.
+  let intercepted=false,downed=false;
+  const hitContext={player:wounded,PLAYER_KNOCKBACK_PX_S:0,_nestHoldT:0,performance:{now:()=>1000},
+    window:{ChestLockpicking:api,Combat:{tryInterceptPlayerDamage:()=>intercepted},PlayerDowned:{tryDown:()=>{downed=true;return true;}}},
+    hitResourceDamage:amount=>({health:amount,footing:0}),applyHitStagger(){},respawnPlayer(){throw Error('unexpected respawn');}};
+  const damage=vm.runInNewContext(hitSource+'\n damagePlayer',hitContext);
+  damage(1);assert.equal(api.isActive(),true,'invulnerable contact is not a landed hit');
+  wounded.invulnUntil=0;intercepted=true;
+  damage(1);assert.equal(api.isActive(),true,'a countered attack is not a landed hit');
+  intercepted=false;
+  damage(1,undefined,undefined,0,{noStagger:true});assert.equal(api.isActive(),true,'ordinary damage-over-time does not break the round');
+  damage(1);assert.equal(api.isActive(),false,'actual damagePlayer hit closes the lock');
   assert.equal(combatOutcome,'hit');
   assert.equal(api.isActive(),false);
   assert.equal(controller.owner,'gameplay','hit releases controller ownership immediately');
@@ -356,6 +370,10 @@ function makeElement() {
   assert.equal(resumedAward.misses,0);
   assert.equal(resumedAward.bestStreak,4);
   flushMicrotasks();
+  assert.equal(api.open({id:'lethal-dot-interrupt',onSuccess(){throw Error('unexpected loot');}}),true);
+  damage(1000,undefined,undefined,0,{noStagger:true});
+  assert.equal(downed,true);
+  assert.equal(api.isActive(),false,'lethal staggerless damage releases the modal before downing');
   inCombat=false;
 
   // Real selector and physical router share the lock's controller ownership.
