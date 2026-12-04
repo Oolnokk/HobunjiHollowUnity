@@ -6633,8 +6633,9 @@
         // The shaft, scripted cliff traversal and flight keep their specialized 3D authority.
         if (window.WorldCollision && currentArea !== 'map_i_dev_random_ruin' && !actor?._cliffClimb && !def?.isFlyingSpecies) {
           const tile = (actor?.areaGrid || window.GridTileAccessors.getActiveGrid())?.[row]?.[col]; // Actual target terrain, including cavern and town walls.
-          if (!tile || isSolid(tile.type) || tile._banditTentCollisionId) return false;
+          if (!tile || isSolid(tile.type)) return false;
           const half = walkingPath ? 0 : Math.max(.08, Math.min(.45, (actor?.visualModelWidth || def?.modelWidth || .5) * .25)); // Ground body width; route nodes use a center sample.
+          if (tile._banditTentCollisionId && !window.BanditCamps?.allowsTentExitStep(actor,currentArea,tile._banditTentCollisionId,wx,wy,fromX,fromY,half)) return false; // Only the emerging bandit may traverse its own doorway.
           if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, half)) return false;
           if (furnitureOnlyBlocksMovementAt(currentArea, wx / TILE, wy / TILE, null, true)) return false;
         }
@@ -7983,6 +7984,9 @@
             c._banditAction?.cancel?.();c._banditAction=null;c.telegraphState=null;window.BanditCombat?.cancelLunge?.(c);
             moving=moveCreatureToward(c,escape.x,escape.y,def.chaseSpeed||def.moveSpeed||TILE,entityDt,{pursuit:false});
             aimAngle=Math.atan2(escape.y-c.y,escape.x-c.x);
+          } else if (c._banditTentExit) {
+            const result = window.BanditCamps.advanceTentExit(c,entityDt,moveCreatureToward); // Exit before pursuit, idle wandering, or a combat attack.
+            moving = result.moving; aimAngle = result.aimAngle;
           } else if (c.combatTutorialTarget && !c.combatTutorialHostile) {
             c.vx = 0; c.vy = 0; // Passive previews still run normal resource and swept knockback physics above.
           } else if (c.maskboundTroop === 'headtaker' && window.MaskboundHeadtaker?.isActive?.(c)) {
