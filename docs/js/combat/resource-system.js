@@ -1712,6 +1712,7 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
+    getWindblownDirection: entity => windDirections.get(entity) || null, // Read-only direction for VFX; never rolls gameplay RNG from rendering.
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
       windblown: getAffliction(entity, 'windblownStamina'),
