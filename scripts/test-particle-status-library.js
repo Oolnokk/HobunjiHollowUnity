@@ -57,30 +57,44 @@ assert.equal(blood.layers[0].opacity,.8);assert.equal(blood.layers[0].rate,5);as
 console.log(expected.length+' authored status recipes cover all core and extension resource definitions');
 
 
-// Exercise the live status owner, not just the recipe schema. All operations use a synthetic scene and clock.
+// The live owner uses family totals; old persistent recipes are retained only as editor references.
 (async()=>{
-  let time=1000,tick,enabled=false,plays=0,clears=0,applies=0,lastOptions;
-  const scene={},otherScene={},root={parent:scene,getWorldPosition(){}},player={health:100,afflictions:{bruisedHealth:25,blackStamina:0},exhaustion:{active:true,blackStamina:50}};
-  const defs=new Map(manifest.entries.map(e=>[e.recipe,window.ParticleCompositor.normalize(JSON.parse(read(base+e.path)))]));
-  const active=[];
+  let time=1000,tick,enabled=false,plays=0,clears=0,applies=0,lastOptions,poseWrites=0;
+  const scene={},otherScene={},rig={splineNodes:[{}],neckReachY:.08},baseSpine={hunch:.25,kyphosis:.4,sway:.2,neckDrop:.025};
+  const root={parent:scene,getWorldPosition(){},userData:{neckRig:rig,portraitModelHeight:1,hobunjiSpine:baseSpine}};
+  const player={id:'test-player',health:100,afflictions:{bleedingHealth:14,woundedStamina:7,bruisedHealth:30,congealedHealth:20,moralizedStamina:40,veilmarkedHealth:14}};
+  const active=[],rules=[];
   const live={
     RuntimeFrameScheduler:{register(_id,fn){tick=fn;},setEnabled(_id,value){enabled=value;}},
     Combat:{deps:{player,getPlayerMesh:()=>root}},WorldRenderPipeline:{getActiveScene:()=>scene},
-    ParticleAnatomy:{create:()=>({})},
-    ParticleCompositor:{load:id=>Promise.resolve(defs.get(id)),capacityFor:window.ParticleCompositor.capacityFor,playAtAnchor(id,_root,options){plays++;lastOptions=options;const instance={disposed:false,spriteCapacity:window.ParticleCompositor.capacityFor(defs.get(id)).sprites,dispose(){this.disposed=true;}};active.push(instance);return instance;}},
-    ActorSurfaceEffects:{apply(){applies++;return Promise.resolve();},clear(){clears++;},needsRefresh:()=>false,setBuildup(){}}
+    ParticleAnatomy:{create:()=>({avatar:root})},
+    HobunjiCharacterSpine:{defaultKyphosis:.5,profileFor:(hunch,sway,kyphosis)=>({hunch,sway,kyphosis,neckDrop:hunch*.1}),applyToRig(_rig,profile){poseWrites++;return true;}},
+    ParticleCompositor:{normalize:window.ParticleCompositor.normalize,capacityFor:window.ParticleCompositor.capacityFor,play(def,options){plays++;lastOptions=options;const instance={disposed:false,capacity:window.ParticleCompositor.capacityFor(def).particles,spriteCapacity:window.ParticleCompositor.capacityFor(def).sprites,dispose(){this.disposed=true;}};active.push(instance);return instance;},playAtAnchor(id){lastOptions=id;}},
+    ActorSurfaceEffects:{apply(_root,_anatomy,r){applies++;rules.push(r);return Promise.resolve();},clear(){clears++;},needsRefresh:()=>false}
   };
   vm.runInNewContext(read('docs/js/status-vfx.js'),{window:live,document:{baseURI:'https://example.invalid/'},Date:{now:()=>time}});
-  const advance=async(ms=125)=>{time+=ms;tick({deltaMs:ms});for(let i=0;i<6;i++)await Promise.resolve();};
-  for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown'])live.StatusVfx.changed({health:100},id,99);
-  assert.equal(enabled,false,'animation-only conditions never schedule the VFX owner');
-  assert.equal(live.StatusVfx.debugSnapshot().actors,0);
-  live.StatusVfx.initialize(player);assert.ok(enabled);await advance();await advance();
-  assert.equal(plays,1,'only Black Stamina reserves sprites; bruises and Exhausted are paint-only or intentionally silent');
-  assert.equal(applies,1);assert.equal(lastOptions.requireComplete,true);
-  root.parent=otherScene;await advance(6000);assert.equal(active[0].disposed,true);assert.equal(clears,1);
-  root.parent=scene;await advance();assert.equal(plays,2,'player effects return after a long area transition');assert.equal(applies,2);
-  player.exhaustion.active=false;live.StatusVfx.changed(player,'bruisedHealth',0);await advance();
-  assert.equal(active[1].disposed,true);assert.equal(enabled,false);assert.equal(live.StatusVfx.debugSnapshot().actors,0);
-  console.log('Status runtime: paint-only allocation, full-budget loops, long player transition and cleanup verified');
+  const V=live.StatusVfx,advance=async(ms=125)=>{time+=ms;tick({deltaMs:ms});for(let i=0;i<6;i++)await Promise.resolve();};
+  const totals=V.derive(player.afflictions);assert.equal(totals.sharp,21);assert.equal(totals.blunt,50);assert.equal(totals.enhancedTothal,40);assert.equal(totals.ohthic,14);
+  const low=V.surfaceRules(V.derive({bleedingHealth:7}),17)[0],high=V.surfaceRules(V.derive({bleedingHealth:21}),17)[0];
+  assert.equal(low.strips.length,1);assert.equal(high.strips.length,3);assert.deepEqual(low.strips[0],high.strips[0]);assert.ok(high.strips[0].angle!==high.strips[1].angle);
+  const planar=V.surfaceRules(V.derive({burningHealth:10,frostbittenStamina:70,soulweightedHealth:40,pactHealth:50,veilmarkedHealth:14}),17);
+  assert.equal(planar.find(r=>r.name==='tothal').opacity,.7);assert.equal(planar.find(r=>r.name==='hronal').opacity,.1);
+  assert.equal(planar.find(r=>r.name==='kanthic').mode,'plasm');assert.equal(planar.find(r=>r.name==='enhancedKanthic').regions.length,4);
+  assert.ok(planar.find(r=>r.name==='ohthic').spectral);assert.equal(planar.find(r=>r.name==='ohthic').color,'#4fd9c6');
+  for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown','dementedStamina','panickedStamina','hypedStamina'])V.changed({health:100},id,99);
+  assert.equal(enabled,false,'animation-only and Fey conditions do not schedule VFX');
+  assert.equal(V.debugSnapshot().actors,0);
+  V.initialize(player);assert.ok(enabled);await advance();await advance();
+  assert.equal(plays,1,'one Tothal enhanced channel, no per-condition persistent emitters');assert.equal(applies,1);
+  assert.ok(root.userData.hobunjiSpine.hunch>.25&&root.userData.hobunjiSpine.kyphosis>.4);assert.ok(poseWrites>0);
+  assert.equal(lastOptions.statusIntensity(),.4);assert.equal(lastOptions.statusKind,'enhancedTothal');
+  player.afflictions.currentStamina=20;V.changed(player,'currentStamina',20);await advance();
+  assert.equal(plays,1,'multiple enhanced resources reuse the same live emitter');assert.equal(lastOptions.statusIntensity(),.6);
+  V.trigger(player,'infectedStamina');assert.equal(lastOptions,'status-infectedStamina-burst');
+  root.parent=otherScene;await advance(6000);assert.equal(active[0].disposed,true);assert.equal(root.userData.hobunjiSpine.hunch,.25);assert.equal(rig.neckReachY,.08);
+  root.parent=scene;await advance();assert.equal(plays,2,'player channels return after a long area transition');
+  for(const id of Object.keys(player.afflictions)){player.afflictions[id]=0;V.changed(player,id,0);}
+  for(let i=0;i<14;i++)await advance();
+  assert.equal(active[1].disposed,true);assert.equal(root.userData.hobunjiSpine.hunch,.25);assert.equal(root.userData.hobunjiSpine.kyphosis,.4);assert.equal(enabled,false);assert.equal(V.debugSnapshot().actors,0);
+  console.log('Aggregate status runtime: stable cuts, planar intensity, shared emitters, silent exclusions, posture and recovery verified');
 })().catch(err=>{console.error(err);process.exitCode=1;});

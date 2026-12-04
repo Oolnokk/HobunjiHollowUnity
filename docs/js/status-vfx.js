@@ -32,7 +32,7 @@ function surfaceRules(t,seed){
  const out=[]; // Stable family order; no single-affliction skin stacks.
  for(const family of ['tothal','hronal','kanthic']){const q=step(t[family]);if(!q)continue;out.push({name:family,statusId:family,mode:family==='tothal'?'frost':family==='hronal'?'burn':'plasm',regions:ALL_SKIN,seed,opacity:q/10,coverage:.45,outline:0,...(family==='kanthic'?{overlay:OIL}:{})});}
  const kanthic=step(t.enhancedKanthic);if(kanthic)out.push({name:'enhancedKanthic',statusId:'enhancedKanthic',mode:'plasm',regions:EXTREMITIES,seed:seed^12345,opacity:.85,coverage:.08+.065*kanthic,overlay:OIL,outline:0});
- for(const family of ['sharp','ohthic'])if(t[family]>0)out.push({name:family,statusId:family,mode:'reveal',spectral:family==='ohthic',regions:['portrait'],seed:seed^(family==='ohthic'?0x997f:0x174b),color:family==='ohthic'?ghost():'#84212c',opacity:.95,outline:0,strips:cuts(t[family],seed^(family==='ohthic'?0x997f:0x174b))});
+ for(const family of ['sharp','ohthic'])if(t[family]>0)out.push({name:family,statusId:family,mode:'reveal',spectral:family==='ohthic',randomCuts:true,regions:['portrait'],seed:seed^(family==='ohthic'?0x997f:0x174b),color:family==='ohthic'?ghost():'#84212c',opacity:.95,outline:0,strips:cuts(t[family],seed^(family==='ohthic'?0x997f:0x174b))});
  return out;
 }
 function ensure(){if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',description:'Aggregate condition visual channels',enabled:false});registered=true;}const next=actors.size>0;if(registered&&next!==enabled){enabled=next;global.RuntimeFrameScheduler.setEnabled(ID,next);}}
@@ -43,12 +43,13 @@ function updatePosture(state,target,delta){
  const height=Number(ref?.poseModelHeight||owner?.userData?.portraitModelHeight||state.root?.userData?.portraitModelHeight);
  if(!spine||!rig?.splineNodes||!(height>0)||!owner?.userData)return true;
  if(!state.posture){if(!target)return true;const original=ref?.spine||owner.userData.hobunjiSpine||rig.appliedSpineProfile||spine.profileFor(0);
-   state.posture={owner,rig,base:{hunch:original.hunch||0,sway:original.sway||0,kyphosis:original.kyphosis??spine.defaultKyphosis},original:owner.userData.hobunjiSpine,shared:ref?.spine||null,alpha:0,height};}
+   state.posture={owner,rig,base:{hunch:original.hunch||0,sway:original.sway||0,kyphosis:original.kyphosis??spine.defaultKyphosis},original:owner.userData.hobunjiSpine,shared:ref?.spine||null,alpha:0,height,reach:Number(rig.neckReachY)||0,neckDrop:Number(original.neckDrop)||0};}
  const p=state.posture;if(p.rig!==rig){state.posture=null;return updatePosture(state,target,delta);}
- const next=Math.abs(target-p.alpha)<.004?target:p.alpha+(target-p.alpha)*Math.min(1,delta*7); // Smoothly converge at the bounded posture update cadence.
+ const next=Math.abs(target-p.alpha)<.004?target:p.alpha+(target-p.alpha)*Math.min(1,delta*4); // Smoothly converge at the bounded posture update cadence.
  if(next===p.alpha&&next!==0)return true;
  const b=p.base,profile=spine.profileFor(b.hunch+(1-b.hunch)*next,b.sway,b.kyphosis+(1-b.kyphosis)*next);
- if(!spine.applyToRig(rig,profile,height))return false; // Another rig owner is currently presenting an absolute pose; retry, never overwrite.
+ const previousReach=rig.neckReachY;rig.neckReachY=p.reach-(profile.neckDrop-p.neckDrop)*height; // Move the extra head drop through the same spline, preserving the short neck connection.
+ if(!spine.applyToRig(rig,profile,height)){rig.neckReachY=previousReach;return false;} // Another rig owner is currently presenting an absolute pose; retry, never overwrite.
  p.alpha=next;
  const live=p.shared?Object.assign(p.shared,profile):profile; // Hostile legs and attack orbit hold the same profile object.
  rig.appliedSpineProfile=live;
@@ -56,7 +57,7 @@ function updatePosture(state,target,delta){
  if(next===0&&target===0)state.posture=null;
  return true;
 }
-function cleanup(state){for(const i of state.loops.values())i.dispose();state.loops.clear();if(state.root){restorePosture(state);global.ActorSurfaceEffects?.clear(state.root);}state.posture=null;state.root=null;state.anatomy=null;state.surfaceKey='[]';state.surfacePending=null;state.surfaceRetryAt=0;state.surfaceCheckAt=0;}
+function cleanup(state){for(const i of state.loops.values())i.dispose();state.loops.clear();if(state.root){restorePosture(state);global.ActorSurfaceEffects?.clear(state.root);}state.posture=null;state.root=null;state.anatomy=null;state.surfaceKey='[]';state.surfacePending=null;state.surfaceRetryAt=0;state.surfaceCheckAt=0;state.nextBakeAt=0;}
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet'||!channelsById.has(id))return;
  let state=actors.get(entity);if(!state&&!(amount>0))return;
@@ -92,7 +93,7 @@ function syncEnhanced(state,scene,budget){
   if(!(amount>0)){if(current){budget.particles-=current.capacity||0;budget.sprites-=current.spriteCapacity||0;current.dispose();state.loops.delete(channel);}continue;}
   if(current&&!current.disposed)continue;
   if(channel==='enhancedHronal'&&!fireTemplate){requestFire();continue;}
-  const def=enhancedRecipe(channel,state.seed),demand=global.ParticleCompositor.capacityFor(def);
+  const defs=state.enhancedDefs||(state.enhancedDefs=new Map());let def=defs.get(channel);if(!def){def=enhancedRecipe(channel,state.seed);defs.set(channel,def);}const demand=global.ParticleCompositor.capacityFor(def);
   if(budget.particles+demand.particles>MAX_PARTICLES||budget.sprites+demand.sprites>MAX_SPRITES)continue;
   const fx=global.ParticleCompositor.play(def,{scene,anatomy:state.anatomy,sceneManaged:true,loop:true,requireComplete:true,budget:demand.particles,spriteBudget:demand.sprites,fireTemplate,statusKind:channel,statusIntensity:()=>intensity(state.totals[channel])});
   if(fx){state.loops.set(channel,fx);budget.particles+=fx.capacity||0;budget.sprites+=fx.spriteCapacity||0;}
@@ -103,6 +104,7 @@ function syncSurfaces(state){
  const rules=state.rules,signature=state.ruleSignature,now=Date.now();
  let refresh=false;if(rules.length&&!state.surfacePending&&now>=(state.surfaceCheckAt||0)){state.surfaceCheckAt=now+2000;refresh=painter.needsRefresh(state.root,state.anatomy,rules);}
  if(state.surfacePending||now<(state.surfaceRetryAt||0)||signature===state.surfaceKey&&!refresh)return;
+ if(rules.length&&now<(state.nextBakeAt||0))return;state.nextBakeAt=now+250; // Avoid racing a burst of status mutations into expensive pixel bakes.
  state.surfaceKey=signature;
  const task=painter.apply(state.root,state.anatomy,rules,document.baseURI,99);state.surfacePending=task;
  task.catch(e=>{lastError=String(e.message||e);if(state.surfacePending===task){state.surfaceKey='';state.surfaceRetryAt=Date.now()+5000;}}).finally(()=>{if(state.surfacePending===task)state.surfacePending=null;});

@@ -289,7 +289,7 @@
     if(l.type==='ribbon')return makeRibbon(T,root,l,cap,options);
     const anchor=new T.Group();root.add(anchor); // Disposable transform, never edits actor/furniture-owned groups.
     const rnd=rng(seed),pool=[],live=[]; // Fixed pool; zero particle-object allocations during active playback.
-    let batch=null,legacy=null,emitted=false,debt=0,disposed=false,lastPhase=-1;
+    let batch=null,legacy=null,statusFireRecord=null,emitted=false,debt=0,disposed=false,lastPhase=-1;
     const origin=new T.Vector3(),target=new T.Vector3(),previousOrigin=new T.Vector3(),anchorVelocity=new T.Vector3(),anchorQuaternion=new T.Quaternion(),anchorScale=new T.Vector3(1,1,1),localOffset=new T.Vector3(),surfacePoint=new T.Vector3(),motionOut={x:0,y:0},rotation=new T.Quaternion().setFromEuler(new T.Euler(...l.rotation.map(v=>v*Math.PI/180))),velocity=new T.Vector3();
     let statusAmount=1; // Live channel intensity is read once per emitter update, never per particle.
     let hadOrigin=false,scatterAngle=0; // Burst-wide seeded azimuth offset; individual scattershot directions are evenly distributed.
@@ -304,7 +304,7 @@
         const record=copy(f);delete record.attachedPartId;delete record.emissionOrigins;record.position={x:0,y:0,z:0};record.colorA=l.colorA;record.colorB=l.colorB;
         if(l.type==='fire')anchor.scale.setScalar(l.size/Math.max(.01,Number(record.size)||.19));
         anchor.rotation.set(...l.rotation.map(v=>v*Math.PI/180));legacy=global.AuthoredFurniture.createEmitterVisual(anchor,record,cap);
-        if(options.statusKind==='enhancedHronal'&&legacy.points){legacy.points.renderOrder=3;legacy.points.userData.noOutline=true;legacy.points.userData.hobunjiNoOutline=true;}
+        if(options.statusKind==='enhancedHronal'){statusFireRecord=record;if(legacy.points){legacy.points.renderOrder=3;legacy.points.userData.noOutline=true;legacy.points.userData.hobunjiNoOutline=true;}}
         anchor.visible=false; // No stationary furniture glow flashes before its authored start.
       }else batch=createBatch(T,anchor,l,cap,options.assetBase||'');
     }catch(e){root.remove(anchor);throw e;}
@@ -341,7 +341,7 @@
         const length=Math.hypot(wind.x,wind.y);
         velocity.set(wind.x*speed/length,0,wind.y*speed/length);
       }else if(l.inheritRotation&&l.space!=='attached')velocity.applyQuaternion(anchorQuaternion);
-      if(l.inheritVelocity&&l.space!=='attached'){if(options.statusKind==='enhancedTothal')velocity.addScaledVector(anchorVelocity,-(.15+.25*statusAmount));else velocity.add(anchorVelocity);}
+      if(l.inheritVelocity&&l.space!=='attached'){if(options.statusKind==='enhancedTothal'){const speed=anchorVelocity.length();velocity.addScaledVector(anchorVelocity,-(.15+.25*statusAmount)*Math.min(1,6/Math.max(.001,speed)));}else velocity.add(anchorVelocity);}
       if(l.distribution==='surface'){x=surfacePoint.x-origin.x;y=surfacePoint.y-origin.y;z=surfacePoint.z-origin.z;}
       p.x=x;p.y=y;p.z=z;p.dx=velocity.x;p.dy=velocity.y;p.dz=velocity.z;p.heading=0;p.vx=l.motion==='pulse-rays'?0:velocity.x;p.vy=l.motion==='pulse-rays'?0:velocity.y;p.vz=l.motion==='pulse-rays'?0:velocity.z;p.age=0;
       if(l.space!=='attached'){p.x+=origin.x;p.y+=origin.y;p.z+=origin.z;}
@@ -363,7 +363,7 @@
       if(l.inheritVelocity){if(hadOrigin&&dt>0)anchorVelocity.copy(origin).sub(previousOrigin).multiplyScalar(1/dt);previousOrigin.copy(origin);hadOrigin=true;}
       }
       if(l.space==='targeted'||l.motion==='converge'||l.type==='beam'){if(!positionFor(l.space==='targeted'||l.type==='beam'?targetAnchor:sourceAnchor,target)){batch?.finish(0);return 0;}}
-      if(legacy){anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;if(options.statusKind==='enhancedHronal'){anchor.scale.setScalar(l.size/Math.max(.01,Number(options.fireTemplate?.size)||.19)*(.25+.75*statusAmount));legacy.update(dt,emitting,{rate:(Number(options.fireTemplate?.rate)||12)*(.15+.65*statusAmount)});}else legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
+      if(legacy){anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;if(statusFireRecord){const f=options.fireTemplate,scale=.25+.75*statusAmount;anchor.scale.setScalar(l.size/Math.max(.01,Number(f?.size)||.19)*scale);statusFireRecord.rate=(Number(f?.rate)||12)*(.15+.65*statusAmount);statusFireRecord.size=(Number(f?.size)||.19)*scale;}legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
       if(!emitted&&l.enabled&&time>=l.start){emitted=true;const count=Math.min(l.burst,pool.length);if(l.motion==='scattershot')scatterAngle=rnd()*Math.PI*2;for(let i=0;i<count;i++)spawn(i,count);}
       if(emitting){debt+=elapsed*statusRate;const n=Math.floor(debt);debt-=n;for(let i=0;i<n&&pool.length;i++)spawn();}
       if(l.space==='attached'){anchor.position.copy(origin);if(l.inheritRotation)anchor.quaternion.copy(anchorQuaternion);}

@@ -2014,7 +2014,7 @@
     const lightningAlpha = lightingDeps.getLightningAlpha();
     const sceneTransAlpha = lightingDeps.getSceneTransAlpha();
     const currentArea = lightingDeps.getCurrentArea(); // Selects room darkness and detects transitions that must bypass the normal redraw throttle.
-    if(!isRuinGlyphArea()&&!marchPiercingFrame&&!window.HarlyaoNightMarch?.suppressesExterior?.(currentArea))restoreKanthicCanvas(); // Preserve the GPU darkness owner during a march; restore it on departure.
+    if(!isRuinGlyphArea()&&!marchPiercingFrame&&!window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)&&!window.ActorSurfaceEffects?.hasSpectral?.())restoreKanthicCanvas(); // Preserve the GPU darkness owner during a march; restore it on departure.
     const activeScene = lightingDeps.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.() || null; // The rendered scene is authoritative if the area-id update trails a transition.
     const farmhouseSceneActive = activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true; // Keeps the farmhouse dark even during a temporarily stale outdoor area id.
     if(isRuinGlyphArea()&&!kanthicLateCanvasPaint)syncKanthicCameraAtmosphere(activeScene, kanthicFrame ? kanthicRenderCamera || lightingDeps.camera : lightingDeps.camera, kanthicPresentedPortrait); // Keep the exact rendered pose after the body compositor restores gameplay transforms.

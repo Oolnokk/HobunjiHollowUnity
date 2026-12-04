@@ -25,7 +25,8 @@
     return ink;
   }
   function paintRuinPixels(roster,data,w,h,overlay=null,sharedMask=null){
-    const theme=roster.ruinSkeletonTheme,seed=roster.ruinSkeletonSeed; // The same immutable source mask protects portraits and pants.
+    const theme=roster.ruinSkeletonTheme,seed=roster.ruinSkeletonSeed;
+    const strength=Number.isFinite(roster.ruinSkeletonOpacity)?Math.max(0,Math.min(1,roster.ruinSkeletonOpacity)):1,coverage=roster.ruinSkeletonCoverage??.45,inkWidth=roster.ruinSkeletonOutline??3; // Living status channels use the same painter with bounded intensity. // The same immutable source mask protects portraits and pants.
     const ink=ruinInkMask(data,w,h),coarse=theme==='kanthic'?null:coarseRuinTexture(w,h,seed);
     let mask=null,outline=null;
     if(theme==='kanthic'){
@@ -33,26 +34,26 @@
       const eligible=new Uint8Array(w*h);
       for(let p=0;p<eligible.length;p++)eligible[p]=data[p*4+3]?1:0; // Let a patch cross original ink; final compositing gives authored ink priority.
       const metal=global.ToolMetalRecolor;
-      mask=sharedMask?new Uint8Array(sharedMask):metal?.buildOxidationMask?.(eligible,w,h,.45,{seed,blotchCount:6,separateBlotches:true,looseBlotches:true});
-      if(!mask||!metal?.buildOxidationOutlineMask)throw new Error('Verdigris mask/outline unavailable');
+      mask=sharedMask?new Uint8Array(sharedMask):metal?.buildOxidationMask?.(eligible,w,h,coverage,{seed,blotchCount:6,separateBlotches:true,looseBlotches:true});
+      if(!mask||(inkWidth&&!metal?.buildOxidationOutlineMask))throw new Error('Verdigris mask/outline unavailable');
       for(let p=0;p<mask.length;p++)if(!eligible[p])mask[p]=0;
-      outline=metal.buildOxidationOutlineMask(mask,eligible,w,h,3); // Actual verdigris outward ink boundary, not an imitation.
+      outline=inkWidth?metal.buildOxidationOutlineMask(mask,eligible,w,h,inkWidth):null; // Actual verdigris outward ink boundary, not an imitation.
     }
     for(let p=0;p<w*h;p++){
       const i=p*4;
       if(!data[i+3]||ink[p])continue; // Original ink wins, including semitransparent black; no unpainted halo.
       if(theme==='kanthic'){
-        if(outline[p]){data[i]=data[i+1]=data[i+2]=0;continue;} // Exact authored-style black; preserve original alpha.
+        if(outline?.[p]){data[i]=data[i+1]=data[i+2]=0;continue;} // Exact authored-style black; preserve original alpha.
         if(!mask[p])continue;
-        const a=overlay[i+3]/255*.85; // Darkened oil at 85% opacity; solid black contours remain unchanged.
+        const a=overlay[i+3]/255*.85*strength; // Darkened oil at 85% opacity; solid black contours remain unchanged.
         for(let c=0;c<3;c++)data[i+c]=data[i+c]*(1-a)+overlay[i+c]*.55*a;
       }else{
         const x=p%w,y=Math.floor(p/w),broad=coarse(x,y); // Smooth broad patches, no per-pixel grain.
         if(theme==='hronal'){
           const gray=(data[i]*.25+data[i+1]*.6+data[i+2]*.15)*(.22+broad*.14); // Charcoal is a 70% opacity layer over original color.
-          data[i]=data[i]*.3+Math.min(data[i],gray)*.7;data[i+1]=data[i+1]*.3+Math.min(data[i+1],gray*.85)*.7;data[i+2]=data[i+2]*.3+Math.min(data[i+2],gray*.75)*.7;
+          const a=.7*strength,remain=strength===1?.3:1-a;data[i]=data[i]*remain+Math.min(data[i],gray)*a;data[i+1]=data[i+1]*remain+Math.min(data[i+1],gray*.85)*a;data[i+2]=data[i+2]*remain+Math.min(data[i+2],gray*.75)*a;
         }else if(theme==='tothal'){
-          const sheen=.29+.26*broad; // Coarse frost sheen, without pixel noise.
+          const sheen=(.29+.26*broad)*strength; // Coarse frost sheen, without pixel noise.
           data[i]=data[i]*(1-sheen)+183*sheen;data[i+1]=data[i+1]*(1-sheen)+224*sheen;data[i+2]=data[i+2]*(1-sheen)+249*sheen;
         }
       }
@@ -65,7 +66,7 @@ const num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Nu
 const png=v=>typeof v==='string'&&v.length<1500000&&(/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(v)||(/^assets\/[\w./ -]+\.png$/i.test(v)&&!v.includes('..')))?v:'';
 const color=(v,d)=>/^#[0-9a-f]{6}$/i.test(v||'')?v:d;
 function normalize(r={}){
-  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,spectralOnly:r.spectralOnly===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
+  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,spectralOnly:r.spectralOnly===true,randomCuts:r.randomCuts===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
 }
 function maskDefaults(eligible,w,h,r){
   const b=new Uint8Array(w*h);let left=w,right=0,top=h,bottom=0;
@@ -87,7 +88,11 @@ function maskDefaults(eligible,w,h,r){
   if(r.shape==='blotches'){b.set(global.ToolMetalRecolor.buildOxidationMask(eligible,w,h,r.coverage,{seed:r.seed,blotchCount:6,separateBlotches:true,looseBlotches:true}));return b;}
   const strips=r.strips.length?r.strips:[{x:.32,y:.48,length:.24,width:.012,angle:-35},{x:.54,y:.63,length:.23,width:.012,angle:-42},{x:.69,y:.78,length:.16,width:.01,angle:-28}];
   for(const [j,s] of strips.entries()){
-    const cx=left+(right-left)*s.x,cy=top+(bottom-top)*s.y,rad=s.angle*Math.PI/180,dx=Math.cos(rad),dy=Math.sin(rad),half=Math.max(2,span*s.length/2),width=Math.max(.65,span*s.width);
+    let cx=left+(right-left)*s.x,cy=top+(bottom-top)*s.y;
+    if(r.randomCuts&&!eligible[Math.round(cy)*w+Math.round(cx)]){ // Clamp an off-silhouette candidate to the nearest eligible pixel, preserving seeded order.
+      let best=Infinity,bx=cx,by=cy;for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++){if(!eligible[y*w+x])continue;const d=(x-cx)**2+(y-cy)**2;if(d<best){best=d;bx=x;by=y;}}cx=bx;cy=by;
+    }
+    const rad=s.angle*Math.PI/180,dx=Math.cos(rad),dy=Math.sin(rad),half=Math.max(2,span*s.length/2),width=Math.max(.65,span*s.width);
     for(let y=Math.max(0,Math.floor(cy-half-width*3));y<=Math.min(h-1,Math.ceil(cy+half+width*3));y++)for(let x=Math.max(0,Math.floor(cx-half-width*3));x<=Math.min(w-1,Math.ceil(cx+half+width*3));x++){
       const p=y*w+x;if(!eligible[p])continue;const u=(x-cx)*dx+(y-cy)*dy,v=-(x-cx)*dy+(y-cy)*dx;
       if(Math.abs(u)<=half&&Math.abs(v-(noise(Math.floor(u/2),j,r.seed)-.5)*width*.7)<=width*Math.max(.2,1-Math.abs(u)/half)){b[p]=1;}
@@ -96,25 +101,16 @@ function maskDefaults(eligible,w,h,r){
 }
 // Bake a single final skin image, retaining original ink and transparency.
 function bakeStatic(source,w,h,raw,maskInput=null,overlay=null){
-  const r=normalize(raw),n=w*h,eligible=new Uint8Array(n),ink=ruinInkMask(source,w,h),painted=new Uint8ClampedArray(source);
-  for(let p=0;p<n;p++)eligible[p]=source[p*4+3]?1:0;
+  const r=normalize(raw),n=w*h,painted=new Uint8ClampedArray(source);
+  if(r.mode!=='reveal'){paintRuinPixels({ruinSkeletonTheme:r.mode==='frost'?'tothal':r.mode==='burn'?'hronal':'kanthic',ruinSkeletonSeed:r.seed,ruinSkeletonOpacity:r.opacity,ruinSkeletonCoverage:r.coverage,ruinSkeletonOutline:r.outline},painted,w,h,overlay);return painted;}
+  const eligible=new Uint8Array(n),ink=ruinInkMask(source,w,h);
+  for(let p=0;p<n;p++)eligible[p]=source[p*4+3]&&(!r.randomCuts||!ink[p])?1:0;
   const mask=new Uint8Array(maskInput||maskDefaults(eligible,w,h,r));
   if(mask.length!==n)throw Error('Mask must share skin pixel coordinates');
   for(let p=0;p<n;p++)if(!eligible[p])mask[p]=0;
   const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),fill=rgb(r.color),edge=rgb(r.ink);
   const outline=r.mode==='reveal'&&r.outline?global.ToolMetalRecolor.buildOxidationOutlineMask(mask,eligible,w,h,r.outline):null;
   if(r.spectralOnly){const result=new Uint8ClampedArray(source.length);for(let p=0;p<n;p++){const i=p*4;if(!eligible[p]||ink[p]||!mask[p])continue;for(let c=0;c<3;c++)result[i+c]=fill[c];result[i+3]=source[i+3]*r.opacity;}return result;}
-  if(r.mode==='plasm'){
-    // Use the canonical oil painter, with seeded growing coverage and without adding black edge ink.
-    if(!overlay)throw Error('Oil texture unavailable');
-    const oilMask=global.ToolMetalRecolor.buildOxidationMask(eligible,w,h,r.coverage,{seed:r.seed,blotchCount:6,separateBlotches:true,looseBlotches:true});
-    for(let p=0;p<n;p++){const i=p*4;if(!eligible[p]||ink[p]||!oilMask[p])continue;const a=overlay[i+3]/255*.85*r.opacity;for(let c=0;c<3;c++)painted[i+c]=source[i+c]*(1-a)+overlay[i+c]*.55*a;}
-    return painted;
-  }
-  if(r.mode!=='reveal'){
-    paintRuinPixels({ruinSkeletonTheme:r.mode==='frost'?'tothal':'hronal',ruinSkeletonSeed:r.seed},painted,w,h);
-    for(let i=0;i<painted.length;i+=4)for(let c=0;c<3;c++)painted[i+c]=source[i+c]+(painted[i+c]-source[i+c])*r.opacity;
-  }
   for(let p=0;p<n;p++){
     const i=p*4;
     if(!eligible[p]||ink[p]||(!mask[p]&&!outline?.[p])){for(let c=0;c<3;c++)painted[i+c]=source[i+c];continue;}
@@ -123,7 +119,8 @@ function bakeStatic(source,w,h,raw,maskInput=null,overlay=null){
   }
   return painted;
 }
-const decoded=new Map(),cache=new WeakMap(),bindings=new WeakMap(),spectralMeshes=new Map(); // Exact cut-only materials for the existing depth-tested darkness replay.let baked=0,bakedBytes=0,lastError='',lastGrowth=null;const MAX_BAKED_BYTES=32*1024*1024; // Shared GPU memory ceiling for static authored skins.
+const decoded=new Map(),cache=new WeakMap(),bindings=new WeakMap(),spectralMeshes=new Map(); // Exact cut-only materials for the existing depth-tested darkness replay.
+let baked=0,bakedBytes=0,lastError='',lastGrowth=null;const MAX_BAKED_BYTES=32*1024*1024; // Shared GPU memory ceiling for static authored skins.
 function image(path,base){if(!path)return Promise.resolve(null);const url=path.startsWith('data:')?path:new URL(path,base).href;if(decoded.has(url))return decoded.get(url);const promise=new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>i.width<=2048&&i.height<=2048?resolve(i):reject(Error('PNG exceeds 2048 × 2048'));i.onerror=()=>reject(Error('Unable to load surface PNG'));i.src=url;}).catch(e=>{decoded.delete(url);throw e;});if(decoded.size>=12)decoded.delete(decoded.keys().next().value);decoded.set(url,promise);return promise;}
 async function bake(map,rules,base){
   const src=map.image,w=src?.naturalWidth||src?.width,h=src?.naturalHeight||src?.height;if(!w||!h||w>2048||h>2048)throw Error('Invalid skin texture');

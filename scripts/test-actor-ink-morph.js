@@ -22,6 +22,10 @@ assert.equal(S.normalize({maskA:'assets/a.png'}).maskB,'assets/a.png');
 // A second condition cannot erase an earlier mask or original ink/alpha.
 const second=S.bakeStatic(painted,4,1,{outline:0,color:'#3366aa',opacity:1},Uint8Array.from([0,1,0,1]));
 assert.deepEqual(Array.from(second),[170,0,0,255,0,0,0,255,255,255,255,0,51,102,170,255]);
+const spectral=S.bakeStatic(source,4,1,{outline:0,color:'#4fd9c6',opacity:1,spectralOnly:true},Uint8Array.from([1,1,1,0]));
+assert.deepEqual(Array.from(spectral),[79,217,198,255,0,0,0,0,0,0,0,0,0,0,0,0]);
+const lowFrost=S.bakeStatic(source,4,1,{mode:'frost',opacity:.2,seed:7}),highFrost=S.bakeStatic(source,4,1,{mode:'frost',opacity:1,seed:7});
+assert.ok(Math.abs(lowFrost[0]-source[0])<Math.abs(highFrost[0]-source[0]));assert.equal(lowFrost[7],255);assert.equal(lowFrost[11],0);
 const patchSource=new Uint8Array(11*11*4).fill(255);
 const soft=S.bakeStatic(patchSource,11,11,{shape:'patches',outline:0,color:'#aa0000',opacity:1,patches:[{x:.5,y:.5,rx:.4,ry:.4}]});
 const channel=(x,y)=>soft[(y*11+x)*4+1];
