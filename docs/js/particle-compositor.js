@@ -270,6 +270,8 @@
     }
     return {cap:capacity,update(dt,time,camera){
       if(disposed)return 0;
+      statusAmount=options.statusIntensity?Math.max(0,Math.min(1,Number(options.statusIntensity())||0)):1;
+      const statusRate=options.statusIntensity?l.rate*(.15+.85*statusAmount):l.rate;
       if(time<lastPhase){first=0;count=0;debt=0;}lastPhase=time;
       while(count&&time-at(0).time>=l.life){first=(first+1)%capacity;count--;}
       if(l.enabled&&time>=l.start&&time<=l.start+l.duration&&l.rate>0){debt+=dt*l.rate;if(!count||debt>=1){debt%=1;if(point())add(time);}}
@@ -291,6 +293,7 @@
     const rnd=rng(seed),pool=[],live=[]; // Fixed pool; zero particle-object allocations during active playback.
     let batch=null,legacy=null,emitted=false,debt=0,disposed=false,lastPhase=-1;
     const origin=new T.Vector3(),target=new T.Vector3(),previousOrigin=new T.Vector3(),anchorVelocity=new T.Vector3(),anchorQuaternion=new T.Quaternion(),anchorScale=new T.Vector3(1,1,1),localOffset=new T.Vector3(),surfacePoint=new T.Vector3(),motionOut={x:0,y:0},rotation=new T.Quaternion().setFromEuler(new T.Euler(...l.rotation.map(v=>v*Math.PI/180))),velocity=new T.Vector3();
+    let statusAmount=1; // Live channel intensity is read once per emitter update, never per particle.
     let hadOrigin=false,scatterAngle=0; // Burst-wide seeded azimuth offset; individual scattershot directions are evenly distributed.
     const sourceAnchor=resolveAnchor(options,l.anchor),targetAnchor=resolveAnchor(options,l.targetAnchor);
     const authoredStyle=l.motion==='authored'?magicPresets().find(m=>m.id===l.magicId)?.style:null; // Resolve authored motion once, not per particle.
@@ -322,7 +325,7 @@
       if(l.distribution==='ring'||l.distribution==='ring-edge'||l.distribution==='cone'){x=Math.cos(angle)*rad;z=Math.sin(angle)*rad;}
       else if(l.distribution==='sphere'){x=Math.cos(angle)*rad*Math.sqrt(1-elevation*elevation);z=Math.sin(angle)*rad*Math.sqrt(1-elevation*elevation);y=rad*elevation;}
       else if(l.distribution==='box'){x=(rnd()*2-1)*l.radius;y=(rnd()*2-1)*l.radius;z=(rnd()*2-1)*l.radius;}
-      const theta=rnd()*l.spread,speed=l.speed*(.65+rnd()*.7);
+      const theta=rnd()*l.spread,speed=l.speed*(.65+rnd()*.7)*(options.statusKind==='enhancedTothal'?(.25+.75*statusAmount):1);
       if(l.motion==='pulse-rays'){
         // Fixed radial points around a live socket; retain the outward direction even at zero speed.
         const azimuth=scatterAngle+index*2*Math.PI/count;velocity.set(Math.cos(azimuth),Math.sin(azimuth),0).applyQuaternion(rotation);
@@ -339,17 +342,17 @@
         const length=Math.hypot(wind.x,wind.y);
         velocity.set(wind.x*speed/length,0,wind.y*speed/length);
       }else if(l.inheritRotation&&l.space!=='attached')velocity.applyQuaternion(anchorQuaternion);
-      if(l.inheritVelocity&&l.space!=='attached')velocity.add(anchorVelocity);
+      if(l.inheritVelocity&&l.space!=='attached'){if(options.statusKind==='enhancedTothal')velocity.addScaledVector(anchorVelocity,-(.15+.25*statusAmount));else velocity.add(anchorVelocity);}
       if(l.distribution==='surface'){x=surfacePoint.x-origin.x;y=surfacePoint.y-origin.y;z=surfacePoint.z-origin.z;}
       p.x=x;p.y=y;p.z=z;p.dx=velocity.x;p.dy=velocity.y;p.dz=velocity.z;p.heading=0;p.vx=l.motion==='pulse-rays'?0:velocity.x;p.vy=l.motion==='pulse-rays'?0:velocity.y;p.vz=l.motion==='pulse-rays'?0:velocity.z;p.age=0;
       if(l.space!=='attached'){p.x+=origin.x;p.y+=origin.y;p.z+=origin.z;}
-      p.baseX=p.x;p.baseY=p.y;p.speed=speed;p.motion=authoredStyle?.motion;p.floor=l.space==='attached'?0:origin.y;p.life=l.life*(1+(rnd()*2-1)*l.lifeRandom);p.size=l.size*(1+(rnd()*2-1)*l.sizeRandom)*(l.inheritScale?Math.abs(anchorScale.y):1);p.phase=rnd()*Math.PI*2;live.push(p);
+      p.baseX=p.x;p.baseY=p.y;p.speed=speed;p.motion=authoredStyle?.motion;p.floor=l.space==='attached'?0:origin.y;p.life=l.life*(1+(rnd()*2-1)*l.lifeRandom)*(options.statusKind==='enhancedTothal'?(.3+.7*statusAmount):1);p.size=l.size*(1+(rnd()*2-1)*l.sizeRandom)*(l.inheritScale?Math.abs(anchorScale.y):1);p.baseStatusSize=p.size;p.phase=rnd()*Math.PI*2;live.push(p);
     }
     return {cap,update(dt,time,camera){
       if(disposed)return 0;
       if(time<lastPhase){emitted=false;debt=0;}lastPhase=time; // Cycling reuses existing particle pools.
       const previous=time-dt,elapsed=Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
-      const needOrigin=!!legacy||l.space==='attached'||l.type==='beam'||l.motion==='converge'||l.inheritVelocity||(!emitted&&l.enabled&&l.burst>0&&time>=l.start)||(emitting&&debt+elapsed*l.rate>=1);
+      const needOrigin=!!legacy||l.space==='attached'||l.type==='beam'||l.motion==='converge'||l.inheritVelocity||(!emitted&&l.enabled&&l.burst>0&&time>=l.start)||(emitting&&debt+elapsed*statusRate>=1);
       if(needOrigin){
       if(!positionFor(sourceAnchor,origin)){if(legacy)anchor.visible=false;else batch.finish(0);return 0;} // Missing semantic sockets never silently emit at an unrelated origin.
       localOffset.set(...l.offset);
@@ -359,9 +362,9 @@
       if(l.inheritVelocity){if(hadOrigin&&dt>0)anchorVelocity.copy(origin).sub(previousOrigin).multiplyScalar(1/dt);previousOrigin.copy(origin);hadOrigin=true;}
       }
       if(l.space==='targeted'||l.motion==='converge'||l.type==='beam'){if(!positionFor(l.space==='targeted'||l.type==='beam'?targetAnchor:sourceAnchor,target)){batch?.finish(0);return 0;}}
-      if(legacy){anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
+      if(legacy){anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;if(options.statusKind==='enhancedHronal'){anchor.scale.setScalar(l.size/Math.max(.01,Number(options.fireTemplate?.size)||.19)*(.25+.75*statusAmount));legacy.update(dt,emitting,{rate:(Number(options.fireTemplate?.rate)||12)*(.15+.65*statusAmount)});}else legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
       if(!emitted&&l.enabled&&time>=l.start){emitted=true;const count=Math.min(l.burst,pool.length);if(l.motion==='scattershot')scatterAngle=rnd()*Math.PI*2;for(let i=0;i<count;i++)spawn(i,count);}
-      if(emitting){debt+=elapsed*l.rate;const n=Math.floor(debt);debt-=n;for(let i=0;i<n&&pool.length;i++)spawn();}
+      if(emitting){debt+=elapsed*statusRate;const n=Math.floor(debt);debt-=n;for(let i=0;i<n&&pool.length;i++)spawn();}
       if(l.space==='attached'){anchor.position.copy(origin);if(l.inheritRotation)anchor.quaternion.copy(anchorQuaternion);}
       const drag=Math.exp(-l.drag*dt);
       for(let i=live.length-1;i>=0;i--){
@@ -378,7 +381,7 @@
         if(l.orientation==='velocity'){const dx=p.x-oldX,dy=p.y-oldY,dz=p.z-oldZ;if(dx*dx+dy*dy+dz*dz>1e-14){p.dx=dx;p.dy=dy;p.dz=dz;}}
       }
       batch.begin?.(camera);
-      for(let i=0;i<live.length;i++)batch.write(i,live[i],camera,target,origin);
+      for(let i=0;i<live.length;i++){const p=live[i];if(options.statusKind==='enhancedOhthic')p.size=p.baseStatusSize*(.25+.75*statusAmount);batch.write(i,p,camera,target,origin);}
       batch.finish(live.length);return live.length;
     },dispose(){if(disposed)return;disposed=true;batch?.dispose();legacy?.dispose();root.remove(anchor);live.length=0;pool.length=0;}};
   }

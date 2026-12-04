@@ -1653,6 +1653,7 @@
     const poisonAmount = round1(clamp(windedAmount * .22, .2, 4));
     addAffliction(entity, "windedStamina", windedAmount);
     addAffliction(entity, "poisonedHealth", poisonAmount);
+    window.StatusVfx?.trigger?.(entity,'infectedStamina'); // Both actual vomiting and infected exertion use the authored mouth burst.
     return { windedAmount, poisonAmount };
   }
 
