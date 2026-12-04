@@ -8,7 +8,9 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'held-ob
 const start = source.indexOf('function actorStandsInWater(');
 assert.ok(start > 0, 'actorStandsInWater exists');
 const end = source.indexOf('\n  }\n', start) + 4;
-const actorStandsInWater = new Function(source.slice(start, end) + '\nreturn actorStandsInWater;')();
+const footprintStart = source.indexOf('  function waterCoverFootprint(');
+const footprintEnd = source.indexOf('  function tintCoverNearActor(', footprintStart);
+const actorStandsInWater = new Function(source.slice(footprintStart, footprintEnd) + source.slice(start, end) + '\nreturn actorStandsInWater;')();
 
 const pond = { userData: { hobunjiWaterTileFootprint: { bounds: [4, 3, 14, 6], tiles: new Set(['9,5', '9,4', '10,5']) } } };
 assert.strictEqual(actorStandsInWater(pond, { col: 9, row: 6 }), false, 'on the bank just south of the pond: dry');
@@ -19,6 +21,12 @@ assert.strictEqual(actorStandsInWater(flood, { col: 3, row: 3 }), true, 'map-wid
 assert.strictEqual(actorStandsInWater(flood, { col: 12, row: 3 }), false, 'outside the flood rectangle');
 assert.strictEqual(actorStandsInWater({ userData: {} }, { col: 1, row: 1 }), true, 'footprint-less scenery water keeps the bounds test only');
 
+const slush = { matrixWorld: { elements: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] },
+  userData: { hobunjiWaterTileFootprint: { bounds: [-2,0,1,1], staticSlush: true,
+    slushTileHeights: new Float32Array([.073,NaN,.5]) } } };
+assert.strictEqual(actorStandsInWater(slush,{col:-2,row:0}),true);
+assert.strictEqual(actorStandsInWater(slush,{col:-1,row:0}),false);
+assert.strictEqual(actorStandsInWater(slush,{col:1,row:0}),false);
 const submergedStart = source.indexOf('  function waterPortraitSources(');
 const submergedEnd = source.indexOf('  function splitXrayGroupsForTint(', submergedStart);
 assert.ok(submergedStart >= 0 && submergedEnd > submergedStart);
