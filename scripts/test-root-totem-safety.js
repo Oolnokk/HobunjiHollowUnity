@@ -124,6 +124,14 @@ for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++) {
 }
 assert.deepStrictEqual(JSON.parse(JSON.stringify(shore.localeInstances[0].footprint)), {x:shoreTotem.x-1,y:shoreTotem.y-1,w:3,h:3});
 
+// A road with the checkpoint's own overlay id must still remain a road.
+const road = grassWorkspace();
+road.animalDens = [];
+road.maps[0].tiles['12,12'].type='path';
+assert.equal(window.RootTotemSafety.relocateRootTotems(road).moved,1);
+assert.equal(road.maps[0].tiles['12,12'].type,'path');
+assert.equal(road.maps[0].tiles['12,12'].generatedObjectId,undefined);
+
 // Plateau child tiles override the root export; neither cliff ring nor old rock may survive relocation.
 const plateau = grassWorkspace();
 plateau.animalDens = [];

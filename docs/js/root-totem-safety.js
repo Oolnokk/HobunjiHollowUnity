@@ -100,15 +100,19 @@
     return blockers;
   }
 
-  function tileIsWalkable(map, col, row, blockers, ownRootTotemId = null) {
-    const tile = tileAt(map, col, row); // Candidate terrain record used for collision/terrain rejection.
+  function isWalkableGroundRecord(tile, ownRootTotemId = null) {
     if (!tile) return false;
-    const ownRootOverlay = tile.generatedObjectType === 'rootTotem' && ownRootTotemId != null && tile.generatedObjectId === ownRootTotemId; // Lets an existing checkpoint evaluate its own exported rock overlay as the walkable grass beneath it.
-    const type = ownRootOverlay ? 'grass' : String(tile.type || '').toLowerCase(); // Root Totem overlays replace the exported type with rock, so their own tile is normalized back to grass for safety checks.
-    if (NON_WALKABLE_TILE_TYPES.has(type) || tile.water || tile.waterfall || tile.incline) return false;
+    const ownRootOverlay = tile.generatedObjectType === 'rootTotem' && ownRootTotemId != null && tile.generatedObjectId === ownRootTotemId; // Only the current checkpoint may ignore its own rock overlay.
+    const rawType = String(tile.type || '').toLowerCase(); // Exported roads/water can retain an object id without being rock.
+    const type = ownRootOverlay && rawType === 'rock' ? 'grass' : rawType;
+    if (NON_WALKABLE_TILE_TYPES.has(type) || tile.water || tile.waterfall || tile.incline || tile.borderEscarpment || tile.distantBoundaryLandscape || tile.navRamp) return false;
     if (!ownRootOverlay && (tile.generatedObjectId || tile.generatedObjectType)) return false;
-    if (!ownRootOverlay && type !== 'grass') return false; // Relocation only consumes ordinary grass so it never turns a path or special terrain tile into the Totem's rock overlay.
-    return !(blockers || []).some(rect => rectContains(rect, col, row));
+    return type === 'grass'; // Never consume a road or other special surface, even if its metadata names this checkpoint.
+  }
+
+  function tileIsWalkable(map, col, row, blockers, ownRootTotemId = null) {
+    return isWalkableGroundRecord(tileAt(map, col, row), ownRootTotemId)
+      && !(blockers || []).some(rect => rectContains(rect, col, row));
   }
 
   function plateauChildTile(map, children, col, row) {
@@ -124,13 +128,11 @@
       const x = col + dx, y = row + dy; // Final-world tiles, not the coarse generator grid.
       const tile = tileAt(map, x, y);
       const ownId = dx === 0 && dy === 0 ? ownRootTotemId : null;
-      if (!tileIsWalkable(map, x, y, blockers, ownId) || (tile.plateau || null) !== plateau
-          || tile.borderEscarpment || tile.distantBoundaryLandscape || tile.navRamp) return false;
+      if (!tileIsWalkable(map, x, y, blockers, ownId) || (tile.plateau || null) !== plateau) return false;
       // A plateau mask includes cliff rings; only actual painted child tiles can host the hill.
       if (plateau && children.has(plateau)) {
         const childTile = plateauChildTile(map, children, x, y);
-        if (!childTile || (childTile.type !== 'grass' && !(ownId != null && childTile.generatedObjectType === 'rootTotem' && childTile.generatedObjectId === ownId))
-            || (childTile.generatedObjectType && !(ownId != null && childTile.generatedObjectType === 'rootTotem' && childTile.generatedObjectId === ownId))) return false;
+        if (!isWalkableGroundRecord(childTile, ownId)) return false;
       }
     }
     // Two 3x3 hills overlap if their centers are within two tiles on both axes.
