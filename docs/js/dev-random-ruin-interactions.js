@@ -602,8 +602,7 @@
     const slotActions=SLOT_ACTIONS; // Nearby world interactions own the ordinary five physical arch slots just like NPC/furniture context actions; attacks/items return as soon as the interaction leaves range.
     const touchButtonIds=TOUCH_BUTTON_IDS;
     const sorted=rows.sort((a, b) => b.priority - a.priority || a.distance - b.distance || b.seenAt - a.seenAt);
-    const door = sorted.find(row=>row.navigationAction); // The aimed manual door or area exit owns Action 3.
-    const offered = door ? sorted.filter(row=>row===door || (!row.navigationAction && row.inputAction!=='action3')) : sorted;
+    const offered = window.GameplayInputRouter.selectNavigationRows(sorted, true).rows; // Geometry ranks the candidates; the router reserves Action 3 for navigation.
     const reserved=new Set(offered.filter(row=>!row.nativeInput&&SLOT_ACTIONS.includes(row.inputAction)).map(row=>row.inputAction)); // Explicitly assigned world controls reserve their physical slot before generic nearby rows are assigned.
     const availableSlots=slotActions.filter(action=>!reserved.has(action)); // Prevents two rows from both claiming Action 1 and fighting over the same arch button.
     let slotIndex=0;
@@ -661,7 +660,8 @@
       actionId:row.inputAction,
       chestInteraction:row.chestInteraction === true,
       label:row.label,
-      priority:(row.navigationAction?10000:1000)+(Number(row.priority)||0), // World interactions intentionally outrank ordinary gameplay for an explicitly claimed input while remaining below menus/selectors in game.js.
+      priorityClass:row.navigationAction?'ruinNavigation':'ruinControl',
+      priority:Number(row.priority)||0, // Local geometric/control ordering within the router's named category.
       showInArch:typeof row.onHoldStart==='function' && typeof row.onPress!=='function', // Hold-only rope adjustment needs the shared pointerdown/up arch, never the tap-only invokeAction fallback.
       hudIcon:row.touchIcon||'✋', // The routed touch arch retains the same pictogram as the floating world prompt.
       ...liveClaimHandlers(row),

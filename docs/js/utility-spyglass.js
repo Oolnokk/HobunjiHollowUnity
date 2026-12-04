@@ -5,7 +5,6 @@
 
   const CAMERA_MODE = 'shoulderSurf'; // Existing free-look camera used while the spyglass is equipped.
   const CLAIM_OWNER = 'utility-spyglass'; // Reserves both spyglass actions without triggering weapons or nearby interactions.
-  const CLAIM_PRIORITY = 1000; // Wins over ordinary world action interactions while equipped.
   const ACTION_DEBOUNCE_MS = 85; // Collapses overlapping Action 2 observers into one toggle per physical press.
   let cameraDeps = null; // Captured from Fishing.init and used only for the standard gameplay camera.
   let viewDeps = null; // Captured from ActionArcUI.init and used to restore Character View and detect held equipment.
@@ -310,13 +309,13 @@
     lastReason = 'equipped';
     window.WorldActionInputClaims.setClaims(CLAIM_OWNER, [{
       actionId: 'action1',
-      priority: CLAIM_PRIORITY,
+      priorityClass: 'equippedUtility',
       label: 'Look Closer (hold)',
       onPress: () => action1Press('claimed action 1'),
       onRelease: () => action1Release('claimed action 1 released'),
     }, {
       actionId: 'action2',
-      priority: CLAIM_PRIORITY,
+      priorityClass: 'equippedUtility',
       label: 'Raise / Lower Spyglass',
       onPress: () => action2Press('claimed action 2'),
       onRelease: () => {}, // Action 2 only toggles on press, never on physical release.

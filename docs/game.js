@@ -28292,7 +28292,7 @@
         if (key === areaNavigationClaimKey) return;
         areaNavigationClaimKey = key;
         if (!key) router.clearClaims('area-door-navigation');
-        else router.setClaims('area-door-navigation', [{ actionId: 'action3', label: button.label, priority: 100000,
+        else router.setClaims('area-door-navigation', [{ actionId: 'action3', label: button.label, priorityClass: 'areaNavigation',
           onPress: executeAreaNavigation }]); // Existing router owns the physical press through release.
       }
       function computeActionButtons(context = null) {
@@ -28305,12 +28305,8 @@
           const navigation = localDoor || ruinDoor;
           const safeTent = window.TribalGreatCamps?.isSafeRoom?.(currentArea); // Evaluate area policy once per action-bar build, not once per candidate outside a camp.
           const buttons = supplied.filter(button => !isAreaNavigationAction(button.action) && (!safeTent || !window.TribalGreatCamps.blocksCombatAction(currentArea, button.action)));
-          if (!window.AdventuringTools?.isHoldingTorch?.() && !window.AdventuringJug?.held?.()) {
-            const harvestIndex = buttons.findIndex(button => button.action === 'harvest' && button.allowed);
-            if (harvestIndex > 0) buttons.unshift(buttons.splice(harvestIndex, 1)[0]);
-          }
-          if (navigation) buttons.push(navigation); // The arch pins this row to physical Action 3.
-          return buttons;
+          return window.GameplayInputRouter.orderActionButtons(buttons, navigation,
+            !window.AdventuringTools?.isHoldingTorch?.() && !window.AdventuringJug?.held?.()); // Central policy orders candidates; geometry and safe-room eligibility stay with their providers.
         } finally {
           window.PerfProfiler?.record('computeActionButtons', performance.now() - _cabStart);
         }
@@ -29882,12 +29878,9 @@
       // index 0 is not necessarily btnAction1 anymore.
       function actionButtonForPhysicalSlot(slotIndex) {
         const buttons = computeActionButtons();
-        if (buttons.some(button => button.navigationAction)) return window.ActionPromptUI.createActionArchLayout(buttons, heldMode, sitInteraction).slots[slotIndex - 1] || null; // Never fall back to a positional door action.
-        const el = document.getElementById(slotIndex <= 3 ? 'btnAction' + slotIndex : 'btnItemAction' + (slotIndex - 3));
-        const action = el?.classList.contains('abt-hidden') ? null : el?.dataset.action;
-        if (window.AdventuringJug?.held?.() && slotIndex <= 3) return buttons[slotIndex - 1] || null;
-        if (window.AdventuringTools?.isHoldingTorch?.() && slotIndex <= 2) return buttons[slotIndex - 1] || null;
-        return el ? (action && buttons.find(b => b.action === action)) || null : buttons[slotIndex - 1] || null;
+        const el = document.getElementById(slotIndex <= 3 ? 'btnAction' + slotIndex : 'btnItemAction' + (slotIndex - 3)); // Current rendered slot, supplied as evidence rather than a second priority policy.
+        return window.GameplayInputRouter.resolveVisibleSlotButton(buttons, slotIndex, heldMode, sitInteraction, el,
+          window.AdventuringJug?.held?.(), window.AdventuringTools?.isHoldingTorch?.());
       }
       function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
@@ -30002,9 +29995,8 @@
       const potionAction3Press = { down: false, held: false, timer: null, lastScrollAt: 0 }; // Tool Action 3 selector mirrors the normal held tool/item mode shift.
       const toolSelectPress = { down: false, held: false, timer: null, lastScrollAt: 0, contextPickup: false }; // Also pairs a Shattercask pickup with the matching Tool Select release, without recalling equipment.
       function potionSelectorAvailable(actionId) {
-        return actionId === 'action3' && !window.WorldActionInputClaims?.hasClaim?.('action3')
-          && heldMode === 'tool' && (activeTool === 'weapon' || activeTool === 'ranged')
-          && computeActionButtons().some(button => button.action === 'potion_select' && button.allowed);
+        return actionId === 'action3' && heldMode === 'tool' && (activeTool === 'weapon' || activeTool === 'ranged')
+          && window.GameplayInputRouter.canStartSelector(actionId, () => computeActionButtons().some(button => button.action === 'potion_select' && button.allowed));
       }
       function cancelInputAction(actionId, source) {
         if (dispatchWorldInputClaim(actionId, 'cancel', source) || dispatchWorldInputClaim(actionId, 'cancel', 'farmwork:' + source)) return;
@@ -30206,8 +30198,8 @@
         // the second physical slot displays. World-context actions (including
         // the Bronzeworks Smithy) replace that slot and must remain usable
         // even while the ranged tool is equipped.
-        if ((actionId === 'action2' && !window.WorldActionInputClaims?.hasClaim?.('action2') && heldMode === 'tool' && activeTool === 'ranged'
-          && actionButtonForPhysicalSlot(2)?.action === 'ammo_select') || (actionId === 'action2' && rangedAmmoAction2Press.down)) {
+        if ((actionId === 'action2' && heldMode === 'tool' && activeTool === 'ranged'
+          && window.GameplayInputRouter.canStartSelector(actionId, () => actionButtonForPhysicalSlot(2)?.action === 'ammo_select')) || (actionId === 'action2' && rangedAmmoAction2Press.down)) {
           if (phase === 'release') {
             if (!rangedAmmoAction2Press.down) return;
             rangedAmmoAction2Press.down = false;
