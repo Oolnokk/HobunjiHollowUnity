@@ -6038,6 +6038,7 @@
           _nestHoldT = 0; // getting hit interrupts a den-nest egg/baby take
           player._nestTakeActive = false;
           window.CorpseHoldLoot?.interrupt(); // ...and a hold-to-loot body
+          window.ChestLockpicking?.interruptHit?.(); // A landed hit releases lockpicking without scoring the unfinished set as a miss.
         }
         window.Rootledoots?.noteDown?.(null, 0); // A new actual hit invalidates earlier down attribution; ResourceSystem records lethal Rootledoot overkill after mitigation.
         const healthBeforeImpact = environmentalImpact ? Math.max(0, Number(player.health) || 0) : 0; // Used before respawn can replace lethal zero Health with a restored value.
