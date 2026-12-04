@@ -11,6 +11,40 @@
   let awayPresence = null, returnPresence = null;
   function active() { return window.FestivalSystem?.festival?.()?.id === 'gorkunash' && !!window.FestivalSystem?.festivalHours?.(); }
   function hachutukaraActive() { const api=window.FestivalSystem; return api?.festival?.()?.id === 'hachutukara' && api.hachutukaraOpen?.() === true; }
+  const STORYTELLER = 'father_hunundi_hodu'; // The festival's opening speaker.
+  const STORY_RADIUS = 12; // Stage performance is audible from the existing dancefloor and nearby lawn.
+  let storyEvent = null, storyKey = '', storyWalker = null; // Presentation only; the civil-time program owns progress.
+  function resetStory() {
+    if (storyEvent) window.AmbientDialogue?.dismiss?.(storyEvent);
+    storyEvent = null; storyKey = ''; storyWalker = null;
+  }
+  function updateStory(now, { area, walkers, player, paused } = {}) {
+    const api = window.AmbientDialogue, festival = window.FestivalSystem; // Shared renderer and authoritative nightly program.
+    const phase = festival?.storyPhase?.();
+    if (!phase || area !== 'town' || !player || paused) { resetStory(); return; }
+    const walker = walkers?.find(w => w.rec?.id === STORYTELLER && w.area === 'town' && !w.rec.dead && !w.rec.deceased);
+    const target = festival.storyTarget(), pos = walker?.root?.position; // Render only from the actual speaker on the authored stage.
+    if (!target || !pos || walker.currentScheduleTarget?.activity !== target.activity
+        || Math.hypot(pos.x - target.c - .5, pos.z - target.r - .5) > 1
+        || !Number.isFinite(player.x) || !Number.isFinite(player.z)
+        || Math.hypot(pos.x - player.x, pos.z - player.z) > STORY_RADIUS
+        || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(STORYTELLER)) { resetStory(); return; }
+    const key = phase.day + ':' + phase.index; // Unique beat across all seven evenings and future years.
+    if (storyWalker !== walker || storyKey !== key) resetStory();
+    storyWalker = walker;
+    if (storyKey === key && api?.isActive?.(storyEvent)) return;
+    if (api?.hasSpeechFor?.(STORYTELLER)) return; // A paused/slow clock may outlive a bubble; re-present only the current beat.
+    const hour = Number(window.CalendarSystem.getHour()); // Keep text visible until the next civil-time beat, including normal speed changes.
+    const rate = window.CalendarSystem.getNaturalGameHoursPerSecond?.() || 1/42; // Positive natural clock rate; paused passage is handled by the ambient pause gate.
+    const remainingMs = Math.max(200, (phase.endHour - hour) / rate * 1000);
+    storyEvent = api?.show?.(walker.root, festival.STORY[phase.index], {
+      speakerId: STORYTELLER, profile: walker.profile, mode:'overhead',
+      vocabulary:false, instantText:true, preserveLineBreaks:true, durationMs:remainingMs + 200, tone:'story',
+      traceSource:'festival-system.js:Hachutukara nightly ballad'
+    }) || null;
+    if (storyEvent) storyKey = key;
+  }
+  function isStorytellingSpeaker(id) { return id === STORYTELLER && !!window.FestivalSystem?.storyStagePending?.(); }
   function isOliphanti(species) { return OLIPHANTI.has(String(species || '').trim().toLowerCase()); }
 
   const conversations = {
@@ -92,7 +126,7 @@
   function treeFor(rec, { world, defaultTree } = {}) {
     if (hachutukaraActive() && rec?.id && !rec.dead && !rec.deceased && window.FestivalSystem.residents().some(npc=>npc.id===rec.id) && (!defaultTree || String(defaultTree.id || '').endsWith('_fallback')) && window.RomanceSystem?.getSpouse?.()?.npcId !== rec.id) {
       const key='hachutukara:'+rec.id; // Cached ordinary conversation, never a new activity or forced cutscene.
-      if(!trees.has(key)) { const tree=compile(key,rec.id==='father_hunundi_hodu' ? window.FestivalSystem.STORY : ['Happy Hachutukara! Even the scariest mask looks silly when everyone laughs together.']); tree.label='Hachutukara'; trees.set(key,tree); }
+      if(!trees.has(key)) { const tree=compile(key,rec.id===STORYTELLER ? ['Happy Hachutukara! Come listen to the tale of young Tanjiki.'] : ['Happy Hachutukara! Even the scariest mask looks silly when everyone laughs together.']); tree.label='Hachutukara'; trees.set(key,tree); }
       return trees.get(key);
     }
     if (!active() || !rec?.id || rec.dead || rec.deceased || window.RomanceSystem?.getSpouse?.()?.npcId === rec.id) return null; // Married partners use their own purposeful festival lines; other residents retain authored lore.
@@ -136,13 +170,14 @@
   function init(injected) {
     deps = injected;
     trees.clear();
+    resetStory();
     entranceMap = null; hasBeenAbsent = false;
     window.NpcScheduling?.registerPresenceProvider?.('father_hunundi_hodu', hunundiPresence);
   }
   function diagnostics() {
     return { active: active(), hours: window.FestivalSystem?.gatheringHoursLabel?.() || '15:00–01:00', oliphanti: [...OLIPHANTI],
-      specialSpeakers: Object.keys(conversations), excludedGreetings: [...EXCLUDED], hunundi: hunundiPresence() };
+      specialSpeakers: Object.keys(conversations), excludedGreetings: [...EXCLUDED], hunundi: hunundiPresence(), story: { onStage:!!window.FestivalSystem?.storyTarget?.(), beat:(window.FestivalSystem?.storyPhase?.()?.index ?? -1)+1, total:window.FestivalSystem?.STORY?.length || 0, speaking:!!storyEvent } };
   }
   window.DialogueContent?.registerContextProvider?.('festival-dialogue', { treeFor, greetingFor });
-  window.FestivalDialogue = { init, active, isOliphanti, homeTarget, diagnostics };
+  window.FestivalDialogue = { init, active, isOliphanti, homeTarget, diagnostics, updateStory, resetStory, isStorytellingSpeaker };
 })();

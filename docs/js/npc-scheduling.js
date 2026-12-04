@@ -78,15 +78,17 @@
   // someone nearby already leading to join instead).
   function listInstrumentPerformers() {
     const out = [];
+    const recitalOwnsTown = window.FestivalSystem?.storyStagePending?.() === true; // One check for both discovery paths, including stale ordinary-town schedule leases.
+    const muted = walker => recitalOwnsTown && (walker?.area === 'town' || walker?.area === 'map_hobunji_town'); // Other maps retain their independent musicians.
     for (const def of INSTRUMENT_NPC_DEFS) {
       const walker = deps.npcWalkers.find(w => w.rec?.id === def.npcId);
-      if (walker && isNpcOnDutyAtStation(walker, def.stationLabel)) {
+      if (walker && !muted(walker) && isNpcOnDutyAtStation(walker, def.stationLabel)) {
         out.push({ npcId: def.npcId, name: walker.rec?.name || def.npcId, area: walker.area, songId: def.songId });
       }
     }
     for (const walker of deps.npcWalkers) {
       const target = walker.currentScheduleTarget; // Any authored music station can host a performer, including temporary layouts.
-      if (out.some(entry => entry.npcId === walker.rec?.id) || target?.toolKey !== 'kurraya' || !target.roles?.includes('music-performance') || !isNpcOnDutyAtStation(walker, target.label)) continue;
+      if (muted(walker) || out.some(entry => entry.npcId === walker.rec?.id) || target?.toolKey !== 'kurraya' || !target.roles?.includes('music-performance') || !isNpcOnDutyAtStation(walker, target.label)) continue;
       const songId = INSTRUMENT_NPC_DEFS.find(def => def.npcId === walker.rec?.id)?.songId || 'when-the-kininjis-bloom';
       out.push({ npcId: walker.rec.id, name: walker.rec.name || walker.rec.id, area: walker.area, songId });
     }

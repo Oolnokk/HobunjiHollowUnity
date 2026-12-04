@@ -187,8 +187,8 @@ const donor={rec:npcs[0],area:'town',root:{position:{x:30,z:30}}};
 suspended=true;assert.strictEqual(costume(original),original,'flood suspension removes costumes');assert.equal(api.greetHachutukara(donor),false,'suspended festival does not grant masks');suspended=false;
 assert.equal(api.actionButton(),null);assert.equal(api.activityProps().length,0);assert.equal(api.npcRewardAction(donor),null);
 assert.equal(api.perform('duel',{propId:'festival_hachutukara_18'}).ok,false);assert.equal(duelQuest,null);
-hour=16.99;assert.equal(api.greetHachutukara(donor),false);assert.strictEqual(costume(original),original);
-hour=17;assert.equal(api.greetHachutukara(donor),true);assert.equal(inventory.festivalSweet,3);assert.equal(buckets.festivalSweet[5],3);assert.equal(defs.festivalSweet.foodEffects.strength,20);
+hour=14.99;assert.equal(api.greetHachutukara(donor),false);assert.strictEqual(costume(original),original);
+hour=15;assert.equal(api.greetHachutukara(donor),true);assert.equal(inventory.festivalSweet,3);assert.equal(buckets.festivalSweet[5],3);assert.equal(defs.festivalSweet.foodEffects.strength,20);
 assert.equal(api.greetHachutukara(donor),false);assert.equal(api.receiveNpcReward(donor,'festival_npc_sweet').ok,false);
 const tradeDye = window.DyeSystem.getCatalog().find(dye=>{const tags=window.ItemTraits.colorTraitsForHsv(window.ItemTraits.resolveHsv({dyeId:dye.id,hex:dye.hex}));return tags.length && tags.every(tag=>npcs[0].gifts.liked.includes(tag));}); // An actually liked color.
 let tradeItem={uid:'trade-mask',cosmeticId:'festivalmask_gar-wolf',slot:'mask',label:'Gar Wolf Festival Mask',colorA:window.DyeSystem.toClothingColor(tradeDye),colorB:window.DyeSystem.toClothingColor(tradeDye),colorC:window.DyeSystem.toClothingColor(tradeDye),weaving:{layers:{base:{pattern:{patternLabel:'Festival weave'}}}}};

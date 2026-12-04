@@ -7,8 +7,8 @@ const vm = require('node:vm');
 
 async function main() {
   const original = fs.readFileSync('docs/js/ambient-dialogue.js', 'utf8'); // Test the shipped bubble and proximity code, not a parallel reimplementation.
-  const renderAnchor = '    const textPart = textPlane(message);';
-  assert.ok(original.includes(renderAnchor), 'Only the canvas renderer is replaceable in the unit test');
+  const renderAnchor = /^    const textPart = textPlane\(message(?:, [^\n;]+)?\);$/m; // Match the single presentation call, including optional rendering arguments.
+  assert.ok(renderAnchor.test(original), 'Only the canvas renderer is replaceable in the unit test');
   // The renderer needs browser canvas and WebGL; replacing those two draw sites retains the real greeting, age, and carry logic.
   const source = original.replace(renderAnchor,
     '    const textPart = { geometry: { parameters: { width: 1, height: 0.5 } }, plane: { scale: { setScalar() {} }, position: { x: 0 }, material: {} } };')
