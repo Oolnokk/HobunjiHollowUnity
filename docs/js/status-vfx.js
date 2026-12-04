@@ -7,7 +7,7 @@ function ensure(){
  if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',enabled:false});registered=true;}
  const next=actors.size>0;if(registered&&next!==enabled){enabled=next;global.RuntimeFrameScheduler.setEnabled(ID,next);}
 }
-function cleanup(state){for(const i of state.loops.values())i?.dispose();state.loops.clear();if(state.root)global.ActorSurfaceEffects?.clear(state.root);state.root=null;state.anatomy=null;state.surfaceKey='';state.surfaceRetryAt=0;}
+function cleanup(state){for(const i of state.loops.values())i?.dispose();state.loops.clear();if(state.root)global.ActorSurfaceEffects?.clear(state.root);state.root=null;state.anatomy=null;state.surfaceKey='';state.surfaceRetryAt=0;state.surfaceCheckAt=0;state.surfacePending=null;}
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet')return;let state=actors.get(entity);if(!state&&!(amount>0))return;
  if(!state){state={amounts:Object.create(null),loops:new Map(),root:null,anatomy:null,surfaceKey:'',missing:0,cooldowns:Object.create(null)};actors.set(entity,state);}
@@ -15,6 +15,7 @@ function changed(entity,id,amount){
  ensure();
 }
 function initialize(entity){const old=actors.get(entity);if(old){cleanup(old);actors.delete(entity);}for(const [id,amount] of Object.entries(entity?.afflictions||{}))if(amount>0)changed(entity,id,amount);if(entity?.exhaustion?.active)changed(entity,'exhausted',99);ensure();}
+function anatomyFor(entity,root){const ref=entity.avatarRef;return global.ParticleAnatomy.create(root,{legs:ref?.legs,handRoot:ref?.handRigAvatarRoot,portraitMeshes:[ref?.frontPortraitMesh,ref?.backPortraitMesh].filter(Boolean)});}
 function rootFor(entity){if(entity===global.Combat?.deps?.player)return global.PlayerBodyTransformComposer?.getPlayerMesh?.()||global.Combat?.deps?.getPlayerMesh?.()||global.Combat?.deps?.playerMesh;return entity.avatarRef?.group||entity.root||entity.mesh||null;}
 function inScene(root,scene){for(let p=root;p;p=p.parent)if(p===scene)return true;return false;}
 function request(id){if(recipes.has(id)||pending.has(id))return;pending.add(id);global.ParticleCompositor.load(id).then(def=>recipes.set(id,def)).catch(e=>{lastError=String(e.message||e);recipes.set(id,null);}).finally(()=>pending.delete(id));}
@@ -23,7 +24,7 @@ function trigger(entity,id){
  const key='status-'+id+'-burst',state=actors.get(entity),now=global.performance?.now?.()||Date.now();
  if(state&&(state.cooldowns[id]||-Infinity)+100>now)return;
  if(state)state.cooldowns[id]=now;
- global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:state?.root===root?state.anatomy:undefined});
+ global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:state?.root===root?state.anatomy:anatomyFor(entity,root)});
  }catch(e){lastError=String(e.message||e);}
 }
 function frame({deltaMs}){
@@ -36,22 +37,32 @@ function frame({deltaMs}){
    const ids=Object.keys(state.amounts).sort(); // Stable mask composition order for identical sets of conditions.
    if(!ids.length||entity.health<=0){cleanup(state);actors.delete(entity);continue;}
    const root=rootFor(entity);if(!root?.getWorldPosition||!inScene(root,scene)){
-     if(state.root)cleanup(state);state.missing+=delta;if(state.missing>5000)actors.delete(entity);continue;
+     if(state.root)cleanup(state);state.missing+=delta;if(state.missing>5000&&entity!==global.Combat?.deps?.player)actors.delete(entity);continue;
    }state.missing=0;
-   if(state.root!==root){cleanup(state);state.root=root;state.anatomy=global.ParticleAnatomy.create(root);}
+   if(state.root!==root){cleanup(state);state.root=root;state.anatomy=anatomyFor(entity,root);}
    const surfaces=[];
    for(const id of ids){
      const key='status-'+id;request(key);const def=recipes.get(key);if(!def)continue;
      for(const surface of def.surfaces||[])surfaces.push({...surface,statusId:id});
      const live=state.loops.get(id);if(live&&!live.disposed)continue;
      if(cycleSprites>=MAX_CYCLE_SPRITES||!def.layers.some(l=>l.enabled))continue;
+     const demand=global.ParticleCompositor.capacityFor(def); // Do not permanently start a partially allocated multi-anchor condition.
+     if(demand.sprites>Math.min(20,MAX_CYCLE_SPRITES-cycleSprites))continue;
      const i=global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:state.anatomy,loop:true,budget:12,spriteBudget:Math.min(20,MAX_CYCLE_SPRITES-cycleSprites),...(id==='windblownStamina'?{emissionDirection:()=>global.ResourceSystem?.getWindblownDirection?.(entity)}:{})});
      if(i){state.loops.set(id,i);cycleSprites+=i.spriteCapacity||0;}
    }
    for(const [id,i] of state.loops)if(!state.amounts[id]){i?.dispose();state.loops.delete(id);}
    const signature=surfaces.map(r=>r.statusId+':'+r.name).join('|');
-   if(signature!==state.surfaceKey&&(!state.surfaceRetryAt||Date.now()>=state.surfaceRetryAt)){state.surfaceKey=signature;global.ActorSurfaceEffects.apply(root,state.anatomy,surfaces,document.baseURI,state.amounts).catch(e=>{lastError=String(e.message||e);if(state.root===root){state.surfaceKey='';state.surfaceRetryAt=Date.now()+5000;}});}
-   else if(surfaces.length)global.ActorSurfaceEffects.setBuildup(root,state.amounts);
+   const now=Date.now(),painter=global.ActorSurfaceEffects;
+   // Only painted actors inspect their source revisions, at most twice per second.
+   let refresh=false;
+   if(surfaces.length&&!state.surfacePending&&now>=(state.surfaceCheckAt||0)){state.surfaceCheckAt=now+500;refresh=painter.needsRefresh(root,state.anatomy,surfaces);}
+   if((signature!==state.surfaceKey||refresh)&&(!state.surfaceRetryAt||now>=state.surfaceRetryAt)&&(!state.surfacePending||signature!==state.surfaceKey)){
+     state.surfaceKey=signature;
+     const task=painter.apply(root,state.anatomy,surfaces,document.baseURI,state.amounts);
+     state.surfacePending=task;
+     task.catch(e=>{lastError=String(e.message||e);if(state.surfacePending===task){state.surfaceKey='';state.surfaceRetryAt=Date.now()+5000;}}).finally(()=>{if(state.surfacePending===task)state.surfacePending=null;});
+   }else if(surfaces.length)painter.setBuildup(root,state.amounts);
   }catch(e){lastError=String(e.message||e);cleanup(state);actors.delete(entity);}
  }
  ensure();
