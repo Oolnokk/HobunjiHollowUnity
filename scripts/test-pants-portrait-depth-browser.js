@@ -406,6 +406,116 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         assert.deepEqual(actual, expected, mode + ' held world depth, frame ' + frame);
       }
     }
+    // Exercise the actual seasonal surface material in an isolated real r128 scene.
+    // The earlier synthetic slush fixture only verifies the held-depth policy.
+    const slushPage = await browser.newPage();
+    slushPage.on('pageerror', error => pageErrors.push(error.stack || String(error)));
+    slushPage.on('console', message => { if (message.type() === 'error') pageErrors.push(message.text()); });
+    await slushPage.setContent('<!doctype html><html><body></body></html>');
+    await slushPage.addScriptTag({ path: require.resolve('three/build/three.min.js') });
+    await slushPage.evaluate(() => {
+      const T = window.THREE, scene = new T.Scene(); // Real isolated world, no render hook mocks.
+      const grid = Array.from({length: 8}, () => Array.from({length: 64}, () => ({type:'grass'})));
+      let season = 'Coldmuck'; // Drives actual season transitions through the owner.
+      const originalLoad = T.TextureLoader.prototype.load; // Restore after the deterministic source is supplied.
+      const fixture = window.slushFixture = {scene, grid, setSeason(value) { season = value; }, originalLoad};
+      window.GridTileAccessors = {
+        getCurrentArea: () => 'map_slush_test', getActiveScene: () => scene, getActiveGrid: () => grid,
+        getActiveCols: () => 64, getActiveRows: () => 8,
+      };
+      window.CalendarSystem = { currentSeason: () => ({name: season}) };
+      window.RuntimeFrameScheduler = {register(id, callback) { fixture.tick = callback; }};
+      T.TextureLoader.prototype.load = function(url, callback) {
+        fixture.finishTexture = callback;
+        return new T.Texture();
+      }; // Stub only the network image, not WebGL or the material.
+    });
+    await slushPage.addScriptTag({ path: path.join(root, 'docs/js/environment-surface-micro-plateau.js') });
+    const slushPixels = await slushPage.evaluate(() => {
+      const T = window.THREE, fixture = window.slushFixture, api = window.EnvironmentSurfaceMicroPlateau;
+      const {scene, grid, tick} = fixture; // Exercise production geometry, including four independent chunks.
+      tick({timestamp: 100});
+      const cap = scene.children[0]; // The seasonal surface is the only scene child.
+      const material = cap.children[0].material;
+      if (cap.children.length !== 4 || !cap.children.every(mesh => mesh.material === material)) throw Error('Slush chunks must share the same material');
+      const renderer = new T.WebGLRenderer({alpha: true, antialias: false});
+      renderer.setClearColor(0, 0);
+      const target = new T.WebGLRenderTarget(256, 32);
+      const camera = new T.OrthographicCamera(-32, 32, 4, -4, 0.1, 30);
+      camera.up.set(0, 0, -1);
+      camera.position.set(32, 10, 4);
+      camera.lookAt(32, 0, 4);
+      const pixels = new Uint8Array(256 * 32 * 4); // GPU alpha readback, one pixel per quarter tile.
+      const draw = () => {
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(target, 0, 0, 256, 32, pixels);
+      };
+      const read = (x, z) => pixels[((31 - Math.floor(z * 4)) * 256 + Math.floor(x * 4)) * 4 + 3];
+      try {
+        draw();
+        const fallback = read(5.125, 3.125); // Before image load, fallback is still 50%.
+        const source = document.createElement('canvas');
+        source.width = source.height = 4;
+        const ctx = source.getContext('2d');
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 4, 4);
+        fixture.finishTexture(new T.CanvasTexture(source));
+        T.TextureLoader.prototype.load = fixture.originalLoad;
+        const mask = material.alphaMap; // Actual production data, no synthetic alpha fixture.
+        if (!mask || !mask.isDataTexture) throw Error('Missing production slush alpha texture');
+        const {data, width, height} = mask.image;
+        const wrap = (i, n) => ((i % n) + n) % n;
+        const alpha = (i, j) => data[(wrap(j, height) * width + wrap(i, width)) * 4 + 1];
+        const expected = (x, z) => {
+          const u = x / 48 * width - .5, v = z / 48 * height - .5; // GL linear sampling of repeating texel centers.
+          const i = Math.floor(u), j = Math.floor(v), a = u-i, b = v-j;
+          return (alpha(i,j)*(1-a)+alpha(i+1,j)*a)*(1-b)+(alpha(i,j+1)*(1-a)+alpha(i+1,j+1)*a)*b;
+        };
+        const compare = hole => {
+          draw();
+          let maxError = 0, lo = 255, hi = 0;
+          for (let z = .125; z < 8; z += .25) for (let x = .125; x < 64; x += .25) {
+            const actual = read(x,z);
+            const value = hole && Math.floor(x) === 16 && Math.floor(z) === 3 ? 0 : expected(x,z);
+            maxError = Math.max(maxError, Math.abs(actual-value));
+            if (value > 0) { lo = Math.min(lo, actual); hi = Math.max(hi, actual); }
+          }
+          return {maxError, lo, hi};
+        };
+        const initial = compare(false); // All pixels, including X=16/32/48 chunk boundaries and the texture repeat.
+        const repeatDelta = Math.abs(read(1.125, 3.125) - read(49.125, 3.125));
+        grid[3][16] = {type:'trench'};
+        const dug = api.notifyTileChanged('map_slush_test',16,3);
+        const afterDig = compare(true);
+        grid[3][16] = {type:'grass'};
+        const filled = api.notifyTileChanged('map_slush_test',16,3);
+        const afterFill = compare(false);
+        const editSnapshot = api.debugSnapshot();
+        fixture.setSeason('Longpour'); tick({timestamp: 200});
+        const inactive = scene.children.length === 0;
+        fixture.setSeason('Coldmuck'); tick({timestamp: 300});
+        const reused = scene.children[0].children[0].material.alphaMap === mask;
+        const reentered = compare(false);
+        return {fallback, initial, repeatDelta, dug, afterDig, filled, afterFill, inactive, reused, reentered,
+          uvRunsAfterEdits: editSnapshot.slushUvMapRuns, editChunks: editSnapshot.lastTileEditChunks};
+      } finally {
+        T.TextureLoader.prototype.load = fixture.originalLoad;
+        renderer.setRenderTarget(null);
+        target.dispose(); renderer.dispose();
+      }
+    });
+    assert.ok(Math.abs(slushPixels.fallback-128) <= 1, 'slush fallback alpha before texture arrival');
+    for (const phase of ['initial','afterDig','afterFill','reentered']) {
+      const result = slushPixels[phase]; // Compare actual GPU alpha against independent CPU bilinear reference.
+      assert.ok(result.maxError <= 3, phase + ' world-space mask mismatch: ' + JSON.stringify(result));
+      assert.ok(result.hi-result.lo > 90, phase + ' has visible broad opacity variation');
+    }
+    assert.ok(slushPixels.repeatDelta <= 1, '48-tile repeat is stable in real WebGL');
+    assert.ok(slushPixels.dug && slushPixels.filled && slushPixels.inactive && slushPixels.reused);
+    assert.equal(slushPixels.uvRunsAfterEdits, 1, 'digging/filling did not rerun whole-zone UV mapping');
+    assert.equal(slushPixels.editChunks, 2, 'boundary edit rebuilt only the two adjacent chunks');
+    console.log('Slush world mask WebGL, dig/fill, season reuse: PASS ' + JSON.stringify(slushPixels));
+    await slushPage.close();
     assert.equal(pageErrors.length, 0, 'browser render/shader errors: ' + pageErrors.join('\n'));
     console.log('Held world depth WebGL cold/warm, with/without stencil, water and actor defaults: PASS');
     console.log('Pants portrait depth WebGL front/back/other-actor: PASS ' + JSON.stringify(result));
