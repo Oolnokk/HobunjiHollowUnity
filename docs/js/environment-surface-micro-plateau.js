@@ -802,8 +802,12 @@
     if (!root || !state || area !== activeArea || area !== currentArea() || root.parent !== currentScene() || state.grid !== currentGrid() ||
         !Number.isInteger(col) || !Number.isInteger(row) || col < state.minCol || col >= state.cols || row < 0 || row >= state.rows) return false;
     const key = row*state.width+col-state.minCol;
-    const covered = tileCovered(state.grid[row]?.[col]); // Authoritative edited terrain, including persistent trenches.
-    if (covered === Boolean(state.cameraHeights[key])) return false; // Crop growth and watering do no cap work.
+    const tile = state.grid[row]?.[col]; // Authoritative edited terrain, including persistent trenches.
+    const covered = tileCovered(tile);
+    const oldCorners = state.surfaceCache[key]; // Previously emitted base elevation, independent of snow accumulation.
+    const heightChanged = covered && oldCorners && tile.type !== 'ramp' &&
+      oldCorners.some(y => y !== logicalSurfaceY(tile));
+    if (covered === Boolean(state.cameraHeights[key]) && !heightChanged) return false; // Crop growth and watering do no cap work.
     const dirty = new Set(); // Owning chunk and any cardinal neighbor chunk whose rooted edge changes.
     for (const [dc,dr] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]]) {
       const c = col+dc, r = row+dr;
@@ -813,6 +817,18 @@
     }
     const tiles = new Map(); // Snapshot old UVs before replacing neighboring chunks.
     for (const chunk of dirty) captureChunkUvs(state,chunk,tiles);
+    // A restored tile at a chunk corner may have only a diagonal UV donor.
+    // Read that donor when needed, but do not rebuild its unaffected geometry.
+    if (covered && !oldCorners && !state.removedTileUvs.has(key)) {
+      const donors = new Set(); // At most one additional diagonal chunk.
+      for (const [dc,dr] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
+        const c = col+dc, r = row+dr;
+        if (c < state.minCol || c >= state.cols || r < 0 || r >= state.rows) continue;
+        const chunk = state.chunks.get(chunkKey(state.minCol+Math.floor((c-state.minCol)/CHUNK_TILES)*CHUNK_TILES,Math.floor(r/CHUNK_TILES)*CHUNK_TILES));
+        if (chunk && !dirty.has(chunk)) donors.add(chunk);
+      }
+      for (const chunk of donors) captureChunkUvs(state,chunk,tiles);
+    }
     if (!covered && tiles.has(key)) state.removedTileUvs.set(key,tiles.get(key));
     else if (covered && state.removedTileUvs.has(key)) {
       tiles.set(key,state.removedTileUvs.get(key));
@@ -822,8 +838,30 @@
     for (const chunk of dirty) rebuildEditedChunk(state,chunk,tiles,activeMode);
     tileEditCount++;
     lastTileEditChunks = dirty.size;
-    lastReason = `terrain edit c${col},r${row}: ${covered ? 'restored' : 'cleared'} ${activeMode} cap in ${dirty.size} local chunk(s)`;
+    lastReason = `terrain edit c${col},r${row}: ${heightChanged ? 'repositioned' : covered ? 'restored' : 'cleared'} ${activeMode} cap in ${dirty.size} local chunk(s)`;
     return true;
+  }
+
+  // A full farm terrain rebuild can follow a saved-layout import that bypasses
+  // individual dirty-tile calls. Scan only at that explicit lifecycle event;
+  // the normal frame scheduler still does no additional work.
+  function notifyFarmGridRebuilt() {
+    const state = cameraSurfaceState;
+    if (!root || !state || activeArea !== 'farm' || currentArea() !== 'farm' ||
+        root.parent !== currentScene() || state.grid !== currentGrid() ||
+        state.farmBounds !== window.FarmExpansion?.bounds || activeMode !== resolveMode()) return false;
+    for (let row = 0; row < state.rows; row++) for (let col = state.minCol; col < state.cols; col++) {
+      const tile = state.grid[row]?.[col]; // Compare live farm data with the rendered cache.
+      const key = row*state.width+col-state.minCol;
+      const covered = tileCovered(tile);
+      const corners = state.surfaceCache[key];
+      if (covered !== Boolean(state.cameraHeights[key]) ||
+          (covered && corners && tile.type !== 'ramp' && corners.some(y => y !== logicalSurfaceY(tile)))) {
+        forceRebuild(); // A bulk layout change may span many chunks; coalesce into one build.
+        return true;
+      }
+    }
+    return false;
   }
 
   function applySnowDepthBuffer({ position, offsets, heights }, delta) {
@@ -1013,7 +1051,7 @@
     const mode = resolveMode();
     return {
       installed: true,
-      version: 11,
+      version: 12,
       active: Boolean(root),
       area: currentArea() || null,
       mode,
@@ -1050,7 +1088,7 @@
     };
   }
 
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone

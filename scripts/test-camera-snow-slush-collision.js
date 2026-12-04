@@ -273,3 +273,34 @@ verifyDugCover('map_western_slope','Longpour',0,15,'snow');
 verifyDugCover('map_northern_cliffs','Coldmuck',0,15,'slush');
 verifyDugCover('farm','Coldmuck',-16,-1,'slush');
 console.log('Live seasonal digging: local chunks, saved trenches, signed farm coordinates, fill and snow depth passed.');
+
+snowFraction=.8;
+
+verifyDugCover('farm','Longpour',-16,-1,'snow'); // Temporary Tothal snow on the farm uses the same coverage rule.
+
+area='farm'; season='Coldmuck'; scene=new Node(); minCol=-16; cols=17; rows=17;
+grid.length=rows;
+for(let row=0;row<rows;row++){
+  grid[row]=[];
+  for(let col=minCol;col<cols;col++)grid[row][col]={type:'trench',depth:1};
+}
+tick({timestamp:timestamp+=100});
+assert.equal(api.debugSnapshot().builtTiles,0,'an all-excavated area produces no cap meshes');
+assert.equal(scene.children[0].children.length,0);
+grid[15][-1]={type:'grass'};
+assert.equal(api.notifyTileChanged(area,-1,15),true,'fill recreates a completely empty chunk');
+assert.equal(api.debugSnapshot().lastTileEditChunks,3,'chunk corner rebuilds only cardinal neighbors');
+assert.ok(Math.abs(api.cameraSurfaceYAt(-.5,15.5)-.22/3)<1e-6);
+grid[15][-1]={type:'raised'};
+assert.equal(api.notifyTileChanged(area,-1,15),true,'covered terrain height change also refreshes cap');
+assert.ok(Math.abs(api.cameraSurfaceYAt(-.5,15.5)-(.5+.22/3))<1e-6);
+grid[15][-1]={type:'trench',depth:1};
+assert.equal(api.notifyTileChanged(area,-1,15),true);
+assert.equal(scene.children[0].children.length,0,'last cap mesh retires when its chunk is excavated');
+grid[0][-16]={type:'grass'};
+assert.equal(api.notifyFarmGridRebuilt(),true,'bulk farm layout restore detects coverage changes');
+assert.equal(api.hasCameraSurface(),false,'bulk rebuild removes stale cap immediately');
+tick({timestamp:timestamp+=100});
+assert.ok(Math.abs(api.cameraSurfaceYAt(-15.5,.5)-.22/3)<1e-6);
+assert.equal(api.notifyFarmGridRebuilt(),false,'unchanged bulk farm visuals do not remesh seasonal cover');
+console.log('Empty chunks, corner edits, raised soil, temporary farm snow and bulk layout restore passed.');

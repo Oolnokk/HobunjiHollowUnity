@@ -1177,6 +1177,7 @@
     builtBounds = bounds;
     _invalidateCropList();
     _rebuildFarmBillboards();
+    window.EnvironmentSurfaceMicroPlateau?.notifyFarmGridRebuilt?.(); // Saved-layout bulk rebuilds can bypass the dirty-tile path.
   }
 
   function refreshTileMesh(col, row) {
