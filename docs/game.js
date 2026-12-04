@@ -21752,6 +21752,7 @@
         if (window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return;
         if (window.PlayerDowned?.allowsAction?.(heldMode, activeTool) === false) return; // Only the ranged weapon works while downed (js/player-downed.js).
         if (sitInteraction) {
+          if (sitInteraction.phase !== 'active') return;
           if (activeAction === 'obj_stand') endSitInteraction();
           else if (activeAction === 'obj_eat_meal') window.FestivalSystem?.toggleSeatedMeal?.();
           else if (activeAction === 'calendar_wait') window.CalendarSystem?.openTimePassage?.('wait');
@@ -28323,6 +28324,7 @@
       function computeActionButtons(context = null) {
         const _cabStart = performance.now();
         try {
+          if (sitInteraction) return context?.worldOnly ? [] : seatedControlButtons(); // Seated controls own the arch before world or held-equipment providers.
           const supplied = computeActionButtonsImpl(context);
           const localDoor = areaNavigationButton(context); // Independent of NPC, held-tool and object early returns.
           const ruinDoor = !localDoor && areaNavigationAvailable() && currentArea === 'map_i_dev_random_ruin'
@@ -28391,6 +28393,21 @@
         return standing?.type === 'ruin_door' || standing?.type === 'ruin_hole' ? standing : null;
       }
 
+      function seatedControlButtons() {
+        const ready = sitInteraction?.phase === 'active';
+        return window.GameplayInputRouter.seatedControlButtons(sitInteraction, !!window.CalendarSystem?.openTimePassage,
+          ready ? window.TemplePrayerRestBlessings?.getPrayerAction?.() : null,
+          ready ? window.FestivalSystem?.seatedMealAction?.() : null);
+      }
+      function seatedButtonForAction(actionId) {
+        if (!sitInteraction || menuOpen || dialogueOpen || paused || farmEditMode || window.ControllerUI?.isActive?.()) return null;
+        return seatedControlButtons().find(button => button.inputAction === actionId) || null;
+      }
+      function executeSeatedControl(button) {
+        if (!button || button.allowed === false || sitInteraction?.phase !== 'active') return;
+        activeAction = button.action;
+        useActiveAction(); // Existing action implementation retains locks, meal and passage rules.
+      }
       function computeActionButtonsImpl(context = null) {
         const worldOnly = context?.worldOnly === true; // Dedicated world inputs can inspect a target while carrying equipment.
         if (!worldOnly && (window.AdventuringTools?.isHoldingTorch?.()||window.AdventuringJug?.held?.())) return adventuringToolActionButtons(); // Held torch owns both tool slots before contextual world overrides.
@@ -28401,17 +28418,7 @@
           { icon: '♫', label: 'Dancing', action: 'dance_active', style: 'primary', allowed: false },
           { icon: '↻', label: 'Spin', action: 'dance_spin', style: 'secondary', inputAction: 'action2', allowed: true },
         ];
-        // Sitting overrides every other action — Stand is the only way out,
-        // same tier as fishing/dialogue below.
-        if (sitInteraction) {
-          const seatedActions = [{ icon: '🧍', label: 'Stand', action: 'obj_stand', style: 'primary', allowed: sitInteraction.phase === 'active', promptRoot:playerMesh }]; // Shared seated actions drive touch, keyboard, controller and floating prompts.
-          seatedActions.push({ icon: '⏳', label: 'Wait', action: 'calendar_wait', inputAction: 'action2', style: 'secondary', allowed: sitInteraction.phase === 'active' && !!window.CalendarSystem?.openTimePassage });
-          const prayerAction = window.TemplePrayerRestBlessings?.getPrayerAction?.(); // The blessing owner supplies the same eligible prayer used by its menu.
-          if (prayerAction) seatedActions.push(prayerAction);
-          const mealAction = sitInteraction.phase === 'active' ? window.FestivalSystem?.seatedMealAction?.() : null; // Eating becomes a real seated Action button next to Stand/Wait, with the bowl's n/10 badge.
-          if (mealAction) seatedActions.push({ ...mealAction,worldInteraction:true,promptRoot:playerMesh }); // Shows a floating Eat prompt by the seated character as well as the n/10 portion badge on the action arch.
-          return seatedActions;
-        }
+        if (sitInteraction) return seatedControlButtons();
         // Fishing gets its own arc buttons instead of the harpoon's normal
         // "Fish" one (which would just call beginFishingCast() again and
         // silently restart the round) — the bottom-center #actionPrompt
@@ -28884,7 +28891,7 @@
         const selectedItemCount = selectedItemKey ? (inventory[selectedItemKey] || 0) : 0;
         const actionContext = { reticle, aimedObject: obj, objectActionIds: new Set() }; // Pass aimed object and provider responses through this one action-bar refresh.
         const heldUtility = window.AdventuringTools?.isHoldingTorch?.() || window.AdventuringJug?.held?.(); // Query world providers once for desktop/controller.
-        const showWorldAlongsideUtility = lastInputDevice !== 'touch' && !!heldUtility; // Desktop world prompts coexist with authored equipment slots.
+        const showWorldAlongsideUtility = !sitInteraction && lastInputDevice !== 'touch' && !!heldUtility; // Desktop world prompts coexist with authored equipment slots.
         if (showWorldAlongsideUtility) actionContext.worldOnly = true;
         const resolvedButtons = computeActionButtons(actionContext); // Exactly one provider pass for this refresh.
         const worldRows = showWorldAlongsideUtility ? resolvedButtons : null;
@@ -28897,7 +28904,7 @@
         // Every action supplied by an aimed world object is a world
         // interaction even if its id predates the obj_* naming convention.
         const objectActionIds = actionContext.objectActionIds; // Already captured during computeActionButtons; do not call getButtons a second time.
-        const isWorldInteraction = button => button?.worldInteraction
+        const isWorldInteraction = button => !sitInteraction && (button?.worldInteraction
           || worldInputForButton(button, archLayout.slots.indexOf(button))
           || button?.contextualHeldItem
           || objectActionIds.has(button?.action)
@@ -28910,12 +28917,12 @@
           || button?.action === 'bandit_tent_interact'
           || button?.action === 'corpse_hold_loot'
           || button?.action === 'climb_branch'
-          || button?.action?.startsWith('obj_');
+          || button?.action?.startsWith('obj_'));
         const archInteractionButton = btns.find(isWorldInteraction) || null;
         // Prompt-only rows that own no arch slot (an intact Shattercask's
         // Interact pickup — an arch button would replace the weapon slot that
         // melee-detonates it). Merged here so this stays the one prompt owner.
-        const promptOnlyButtons = archInteractionButton ? null : (window.Shattercasks?.promptButtons?.() || null);
+        const promptOnlyButtons = sitInteraction || archInteractionButton ? null : (window.Shattercasks?.promptButtons?.() || null);
         const supplementalWorldButtons = worldRows ? worldPromptButtons(worldRows) : [];
         const supplemental = supplementalWorldButtons.length ? supplementalWorldButtons : promptOnlyButtons;
         const promptButtons = supplemental ? btns.concat(supplemental) : btns;
@@ -28936,7 +28943,7 @@
         window.WorldPopupText?.syncInteractionPrompts?.({
           buttons: promptButtons,
           root: interactionRoot,
-          enabled: !menuOpen && !dialogueOpen && !paused,
+          enabled: !sitInteraction && !menuOpen && !dialogueOpen && !paused,
           scene: window.GridTileAccessors.getActiveScene(),
           promptInputs,
           showInputHints: true,
@@ -29060,6 +29067,11 @@
             const _stack = document.getElementById('actionStack');
 
             function _abtFire() {
+              if (sitInteraction) {
+                const button = seatedButtonForAction('action' + Number(el.id.replace('btnAction','')));
+                if (button?.action === el.dataset.action) executeSeatedControl(button);
+                return;
+              }
               if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) return; // A stale release must not become an attack.
               const act = el.dataset.action;
               if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, act)) return;
@@ -29143,6 +29155,7 @@
               // Hold-to-dig/fill must start on press (not release) so the charge
               // can run for its full duration while the button stays held.
               const act = el.dataset.action;
+              if (sitInteraction) { _pressedArchAction = act; return; } // Seated touches are release-only, never combat drags or world claims.
               if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
               const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
@@ -29220,7 +29233,7 @@
               if (ev.pointerId !== _ptId) return;
               ev.preventDefault();
               ev.stopPropagation();
-              if (_claimedInputAction) return;
+              if (_claimedInputAction || sitInteraction) return;
               const dx = ev.clientX - _downX, dy = ev.clientY - _downY;
               const dist = Math.hypot(dx, dy);
               const r = Math.min(dist, _sockR);
@@ -29934,6 +29947,7 @@
       // The visible stack is split into tool/item rows, so computeActionButtons()
       // index 0 is not necessarily btnAction1 anymore.
       function actionButtonForPhysicalSlot(slotIndex) {
+        if (sitInteraction) return seatedButtonForAction('action' + slotIndex); // Resolve live seated slot without stale DOM evidence.
         const buttons = computeActionButtons();
         if (slotIndex === 3 && buttons.some(button => button.navigationAction)) {
           return window.GameplayInputRouter.createActionArchLayout(buttons.filter(button => !button.navigationAction), heldMode, sitInteraction).slots[2]; // Dedicated Action 3 still runs its tool or item action beside a door.
@@ -29997,7 +30011,7 @@
       }
       function isWorldActionButton(button) {
         const action = button?.action;
-        return !!action && !button.navigationAction && !button.nativeInput && !button.contextualHeldItem
+        return !!action && !button.controlState && !button.navigationAction && !button.nativeInput && !button.contextualHeldItem
           && !toolActions[activeTool]?.includes(action)
           && (!action.startsWith('context_arch_') || window.GameplayInputRouter.isWorldInput(button.inputAction))
           && !/^(?:consume_|alchemy_flask_|jug_|plant_|place_|spawn_|shattercask_(?:drop|throw)|fish_|farmwork_|furniture_place_|wall_place_)/.test(action)
@@ -30036,6 +30050,7 @@
       window.GameplayInputRouter?.configure?.({ isInCombat: isPlayerInCombat });
 
       function prepareWorldInput(actionId) {
+        if (sitInteraction) return null; // Sitting relinquishes all world input offers, even overlapping bindings.
         if (actionId === 'enterTravel') {
           if (!areaNavigationAvailable() || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
           refreshNavigationClaims();
@@ -30169,12 +30184,19 @@
         }
       }
 
+      function physicalGameplayExecutor(actionId) {
+        const seat = sitInteraction; // Pin the control state to the original physical press.
+        if (seat && /^action[1-8]$/.test(actionId || '')) {
+          return window.GameplayInputRouter.createSeatedControlExecutor(seat, () => sitInteraction, seatedButtonForAction, executeSeatedControl);
+        }
+        return executePhysicalGameplayAction;
+      }
       function routeGameplayInput(actionId, phase, source, event = null) {
-        return window.GameplayInputRouter.routePhysical(actionId, phase, {source,event,exclusive:true}, executePhysicalGameplayAction);
+        return window.GameplayInputRouter.routePhysical(actionId, phase, {source,event,exclusive:true}, physicalGameplayExecutor(actionId));
       }
 
       function tapGameplayInput(actionId, source, event = null) {
-        return window.GameplayInputRouter.tapPhysical(actionId, {source,event,exclusive:true}, executePhysicalGameplayAction);
+        return window.GameplayInputRouter.tapPhysical(actionId, {source,event,exclusive:true}, physicalGameplayExecutor(actionId));
       }
 
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
