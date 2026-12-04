@@ -3516,8 +3516,37 @@ Audit follow-up: replace the initial per-tile Set/Map with one Float32 height ar
 
 Render-budget follow-up (3 Dec): the original #2427 revision passed all nine checks, while its audited revision failed only arena-empty native renders (13 > 11; all other budgets passed). The same parent main commit had 10–13 renders in its seven empty samples, and matching 89–94 draw ranges and 100434 triangles / 175 nodes; therefore the extra submissions were not unique to the slush branch. The fixture allowed natural Stormtide weather and calendar progression, making a weather-related wet replay a plausible but unconfirmed contributor. It now explicitly selects clear weather through WeatherFX before arena construction, restores an ordinary Stormtide date through CalendarSystem, asserts the dry condition on each sample, and records native pass/layer/target layouts. The permanent pond, normal rendering features and all ceilings stay intact. New browser CI is needed to confirm whether the fixture stabilization resolves the failure; do not claim a proven runtime cause from the aggregate logs alone.
 
+
+### 4 Dec 2026: slush is a protected cap, not a tint cover (13 → 10 native renders outdoors in Coldmuck)
+
+Question: is Coldmuck slush expensive because it is translucent, and would "snow with transparency" be cheaper? Measured in the Dev Testing Arena
+(`map_dev_arena` is an ordinary outdoor zone, so slush applies there), clear weather, player only, 640×360 software GL, median of 5
+`WorldRenderPipeline.captureFrame()` captures per scenario, identical in every sample and reproduced on a second slush run:
+
+| Scenario | native renders | draws | held-overlay total replay |
+| --- | --- | --- | --- |
+| dry Stormtide (reference) | 10 | 76 | ~0.9 ms |
+| slush as shipped (translucent, tint cover) | **13** | 83 | ~1.1 ms |
+| translucent material, classified as snow (not a tint cover) | **10** | 82 | ~0.8 ms |
+| opaque, classified as snow | **10** | 82 | ~0.7 ms |
+
+- The three extra renders were `PORTRAIT_WATER_MASK` plus two `WATER_REPLAY` passes: each a full scene render for the wet-tint/cover-depth
+  replay. Slush caps every walkable tile, so any actor standing anywhere outdoors in Coldmuck was "wet"; a pond only does this near water.
+- **Transparency itself added no native passes.** Translucent-as-snow and opaque-as-snow have the same pass layout as dry ground. The cost was the
+  classification (`isTintableCover(SLUSH)`), not the blend state.
+- Fix: `TINTABLE_COVERS` in `surface-occlusion-composer.js` is now `{water}`. Slush stays in `PROTECTED_COVERS` (still writes occluding depth in
+  the held overlay, so buried gear is trimmed like snow) and keeps its translucent material, texture and 20–85% alpha. Visual cost: no wet colour wash
+  over the few hundredths of a tile of foot/hand/pants/portrait that sit below the 0.073-unit cap.
+- Not measured: real-GPU or mobile fill-rate. Software-GL pass counts transfer to a real GPU, times do not (see the render-pass-budget test header),
+  and the arena has one actor, so the saving per frame grows with every extra wet actor and with scene size. Blend overdraw of the translucent cap
+  over the whole ground is unchanged and would need on-device timing (an alpha-tested or opaque cap would remove it, at a visual cost).
+- Left for a follow-up: `makeSlushTileFootprint`, `staticSlush`/`slushTileHeights` and their consumers in `held-object-render-order.js` are now
+  unused by the tint path (their tests still pass); removing them is a separate cleanup.
+
 ### 4 Dec 2026: ambient festival music and slow frames
 
 The NPC melody used the iframe's animation frame to trigger its notes. In an isolated execution of the Feast-era frame path, delaying a frame made attacks at 125 and 250 ms fire together at 275 ms and skipped the attack at 375 ms. Ambient playback now plans the existing melody and brush pattern once per song and queues attacks 180 ms ahead on Web Audio with a 25 ms timer. The iframe's animation frame only reports sounded notes for the pluck pose. The scheduler regression verifies that a 265 ms timer gap drops an unqueued attack and preserves the next scheduled grid position, with no late burst. The per-musician mobile diagnostics report scheduled attacks, missed attacks and the longest timer gap. No device frame-time comparison was made.
 
 Audit follow-up: the 300 BPM 6/8 intro can cross two footstep boundaries in 180 ms. Queue both, and start the song clock after arranging its notes so the opening beat keeps its full length. Headless Chromium recorded the first three footfalls approximately 100 ms apart. The third was submitted about 182 ms before it sounded.
+
+Loop audit: keep the original song grid across regeneration; schedule the next count-in footfalls and opening accompaniment within the existing lookahead, transfer their ownership at the boundary, and cancel all queued pad sources on visibility/context suspension. Timing counts remain cumulative for the musician's session. Added deterministic boundary/cancellation checks; live festival listening and updated CI remain necessary.

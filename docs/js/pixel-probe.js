@@ -1117,9 +1117,11 @@
     if(Array.isArray(ruinNetwork?.hiddenDiscoveries)){
       const broods=ruinNetwork.hiddenDiscoveries.filter(entry=>entry.babies>0);
       const nativeBroods=(window.RuinHiddenSecretsNative?.snapshot?.()?.rooms||[]).filter(entry=>entry?.babies>0);
-      const concise=entry=>({room:entry.roomId,y:entry.floorY,position:entry.nestPosition,babies:entry.babies,loaded:entry.nestLoaded,eggs:entry.eggsRemaining,palette:entry.nestPalette,guaranteed:entry.guaranteedBrood});
+      const concise=entry=>({room:entry.roomId,y:entry.floorY,position:entry.nestPosition,babies:entry.babies,loaded:entry.nestLoaded,eggs:entry.eggsRemaining,palette:entry.nestPalette,guaranteed:entry.guaranteedBrood,course:entry.broodReservation,blocks:entry.broodBlocks});
       lines.push('Skeeri broods: '+JSON.stringify({seed:window.DevRandomRuin?.getSeed?.(),count:broods.length+nativeBroods.length,wingBroods:broods.map(concise),nativeBroods:nativeBroods.map(concise),adultPalette:window.SkeeriRuins?.active?.palette||null}));
     }
+    const checkpointPlacement=window.DevRandomRuin?.getCheckpointState?.()?.checkpointPlacement; // On-demand fixture placement audit, not an extra gameplay loop.
+    if(checkpointPlacement?.length)lines.push('Ruin checkpoint placement: '+JSON.stringify(checkpointPlacement));
     for(const hit of hits){
       let owner=hit.object; // Resolve the clicked brazier, partition, or chest to its optional puzzle.
       while(owner&&!owner.userData?.ruinSecretSnapshot)owner=owner.parent;

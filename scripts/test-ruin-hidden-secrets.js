@@ -129,6 +129,14 @@ assert(nestControl.liveBirth,'the ordinary live-birth nest contract owns the tak
 assert.equal(forced.broodBlocks.length,2);
 assert.deepEqual(forced.broodBlocks.map(b=>b.height),[.82,1.64]);
 assert(forced.broodBlocks.every(b=>pushBlocks.has(b.block)));
+const [reservedCourse]=forced.group.userData.ruinPlacementReservations;
+assert(reservedCourse,'the live brood scene publishes its future push course');
+for(const b of forced.broodBlocks){
+  assert(b.homeX-.41>=reservedCourse.minX&&b.homeX+.41<=reservedCourse.maxX);
+  assert(b.homeZ-.41>=reservedCourse.minZ&&b.homeZ+.41<=reservedCourse.maxZ);
+}
+assert(reservedCourse.minY===room.y&&reservedCourse.maxY===room.y+2.2,'reservation is floor-specific and includes the plinth height');
+assert(reservedCourse.maxZ-reservedCourse.minZ>1.64,'reserve more than the two blocks’ current footprint');
 const resetControl=[...controls].find(c=>c.kind==='skeeriNestReset');
 assert(resetControl,'a real pedestal interaction provides recovery');
 player={x:forced.nest.x,z:forced.nest.z+.7};feetY=room.y;
@@ -184,6 +192,20 @@ assert(retry?.nest,'a blocked preferred corner must not eliminate a guaranteed b
 assert.notEqual(((retry.nest.x<retryRoom.x+retryRoom.w/2?0:1)|(retry.nest.z<retryRoom.z+retryRoom.d/2?0:2)),nominal);
 retry.dispose();
 delete global.DevRandomRuinTileOccupancy;
+// Reverse the construction order: a real unregistered furniture mesh occupies the preferred lane.
+const occupiedParent=new Group(),existing=new Group(),nativeScene=new Group();
+nativeScene.isScene=true;nativeScene.add(occupiedParent); // The actual native composer is a sibling of the checkpoint root.
+const nearX=(nominal&1)===0?retryRoom.x+1.5:retryRoom.x+retryRoom.w-1.5; // Reflected lane midpoint.
+const nearZ=retryRoom.z+retryRoom.d/2;
+existing.name='checkpoint-brazier';existing.isMesh=true;existing.matrixWorld={};
+existing.geometry={boundingBox:{clone:()=>({min:{x:nearX-.29,y:room.y,z:nearZ-.29},max:{x:nearX+.29,y:room.y+.6,z:nearZ+.29},applyMatrix4(){return this;}})}};
+nativeScene.add(existing);THREE.Box3=function(){};
+const relocated=api.ensureBrood([],[{room:retryRoom,parent:occupiedParent}],forcedOptions);
+assert(relocated?.nest,'another course must be found rather than obstructed');
+const actual=relocated.snapshot().broodReservation;
+assert(nearX+.29<=actual.minX||nearX-.29>=actual.maxX||nearZ+.29<=actual.minZ||nearZ-.29>=actual.maxZ,
+  'actual existing furniture geometry must not intersect the planned swept course');
+relocated.dispose();delete THREE.Box3;
 const priorSupport=global.DynamicSurfaces.sampleSupport;
 global.DynamicSurfaces.sampleSupport=()=>null;
 assert.equal(api.ensureBrood([],[{room:retryRoom,parent:new Group()}],forcedOptions),null,'a genuinely unsupported map must be rejected rather than mounting a floating brood');

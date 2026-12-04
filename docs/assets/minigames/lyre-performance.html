@@ -2900,7 +2900,7 @@
     const pending = playback.beatVoices; // Retain only future sources so visibility changes can cancel every queued stomp.
     const audioNow = state.audioContext.currentTime;
     while (pending.length && pending[0].startsAt <= audioNow) pending.shift();
-    const horizonAt = sampledAt + AMBIENT_AUDIO_LOOKAHEAD_MS;
+    const horizonAt = Math.min(sampledAt + AMBIENT_AUDIO_LOOKAHEAD_MS,state.game.startTime + state.game.pauseAccum + state.game.endAt - 0.25); // Do not queue beats belonging to the retired song.
     let from = pending.length ? Math.max(sampledAt,pending[pending.length - 1].atMs + 0.25) : sampledAt;
     while (from < horizonAt) {
       const beat = findUpcomingTransportBoundary(clock => clock.transportAbsoluteBeat,from,horizonAt);
@@ -2927,7 +2927,9 @@
     }
     if (!state.rootPadEnabled || HOSTED_FLUTE_PERFORMANCE || jamLeaderSync) return; // The NPC already plays the root accompaniment; avoid duplicate chord voices and their per-frame lookahead search.
     const sampledAt = nowMs();
-    const lookahead = state.ambientPlayback ? AMBIENT_AUDIO_LOOKAHEAD_MS : TRANSPORT_AUDIO_LOOKAHEAD_MS;
+    const lookahead = state.ambientPlayback
+      ? Math.max(0,Math.min(AMBIENT_AUDIO_LOOKAHEAD_MS,state.game.startTime + state.game.pauseAccum + state.game.endAt - sampledAt - 0.25))
+      : TRANSPORT_AUDIO_LOOKAHEAD_MS; // The next intro owns audio beyond the current song boundary.
     const padBoundary = findUpcomingTransportBoundary(rootPadAudioKey,sampledAt,sampledAt + lookahead);
     if (padBoundary && state.scheduledRootPadKey !== padBoundary.value) {
       if (syncRootPad(!state.rootPadSampleBuffer, padBoundary.atMs, padBoundary.clock)) {
@@ -7022,9 +7024,9 @@
     return (state.layoutPreset === 'trigger-toggle' || isFourGroupAutoLayout()) ? 'Sixteen-Note Etude' : 'Twenty-Note Etude';
   }
 
-  function clearSuccessfulPreviewTimers(reason = '') {
+  function clearSuccessfulPreviewTimers(reason = '', ambientCarry = null) {
     if (state.ambientPlayback) {
-      suspendAmbientPlayback(state.ambientPlayback);
+      suspendAmbientPlayback(state.ambientPlayback,!!ambientCarry);
       state.ambientPlayback = null;
     }
     state.demoGeneration += 1;
@@ -7097,7 +7099,8 @@
     }
   }
 
-  function startAmbientPlayback() {
+  function startAmbientPlayback(carry = null) {
+    if (carry) state.game.startTime = carry.startTime; // Precompute harmony against the carried grid, not arrangement preparation time.
     const attacks = []; // Ordered below by actual string attack time, including brush offsets across adjacent notes.
     const queueAttack = (time,midi,gain,automatic = false) => {
       attacks.push({time,midi,gain,automatic});
@@ -7110,28 +7113,52 @@
       }
     });
     attacks.sort((a,b) => a.time - b.time);
-    state.game.startTime = nowMs(); // Preparing the arrangement must not eat into the first bar.
+    state.game.startTime = carry?.startTime ?? nowMs(); // Fresh sessions keep the full opening beat; loops retain their original phase.
     state.ambientPlayback = {
-      attacks, nextAttack:0, timer:null, audioOffset:null, beatVoices:[], openingBeat:true,
-      animations:[], scheduled:0, missed:0, maxPollGapMs:0, lastPollAt:null,
+      attacks, nextAttack:0, timer:null, audioOffset:carry?.audioOffset ?? null,
+      beatVoices:carry?.beatVoices ?? [], openingBeat:!carry, nextLoop:null,
+      animations:[], scheduled:carry?.scheduled ?? 0, missed:carry?.missed ?? 0,
+      maxPollGapMs:carry?.maxPollGapMs ?? 0, lastPollAt:carry?.lastPollAt ?? null, loops:carry?.loops ?? 0,
     };
+    if (carry) {
+      state.scheduledMetronomeBeat = carry.lastBeat ?? null;
+      state.lastRootPadKey = state.scheduledRootPadKey = carry.padKey ?? null;
+    }
     pollAmbientPlayback();
   }
 
-  function suspendAmbientPlayback(playback) {
+  function cancelAmbientRootPad() {
+    // Crossfades can mark the old voice stopping before the new source starts. Cancel both, not just the live voice.
+    for (const voice of state.rootPadVoices) {
+      voice.stopping = true;
+      voice.active = false;
+      try { voice.gain.disconnect(); } catch {}
+      for (const source of voice.oscillators) {
+        try { source.stop(); } catch {}
+        try { source.disconnect(); } catch {}
+      }
+      try { voice.filter.disconnect(); } catch {}
+    }
+    state.rootPadVoices.length = 0;
+    state.rootPadRootMidi = null;
+  }
+
+  function suspendAmbientPlayback(playback, preservePad = false) {
     clearTimeout(playback.timer);
     playback.timer = null;
     playback.audioOffset = null;
     playback.lastPollAt = null;
     const audioNow = state.audioContext.currentTime;
-    for (const beat of playback.beatVoices) {
-      if (beat.startsAt > audioNow) beat.source.stop();
+    for (const beat of [...playback.beatVoices,...(playback.nextLoop?.beatVoices || [])]) {
+      if (beat.startsAt > audioNow) { try { beat.source.stop(); } catch {} }
     }
     playback.beatVoices.length = 0;
+    playback.nextLoop = null;
+    if (!preservePad) cancelAmbientRootPad();
     // Only future notes need immediate cancellation; existing voices can release normally.
     for (const voice of playback.animations) {
-      if (voice.startedAt > audioNow && !voice.released) {
-        voice.source.stop();
+      if (voice.startedAt > audioNow) {
+        try { voice.source.stop(); } catch {}
         voice.released = true;
         playback.nextAttack = Math.min(playback.nextAttack,voice.ambientAttackIndex); // Requeue only attacks that never reached the audio output.
         removeVoiceFromGroup(voice.voiceKey,voice);
@@ -7141,6 +7168,31 @@
     state.lastRootPadKey = null;
     state.scheduledMetronomeBeat = null;
     state.scheduledRootPadKey = null;
+  }
+
+  function queueAmbientLoopIntro(playback, songStart, now) {
+    const loopAt = songStart + state.game.endAt;
+    const horizon = now + AMBIENT_AUDIO_LOOKAHEAD_MS;
+    if (loopAt > horizon || !(state.game.countInMs > 0) || !(state.game.beatMs > 0)) return;
+    // The next composition changes melody/picking, not the count-in meter or opening harmony.
+    const next = playback.nextLoop ??= {beatVoices:[],lastBeat:null,padKey:null,nextOffset:0};
+    const audioNow = state.audioContext.currentTime;
+    while (next.nextOffset < state.game.countInMs && loopAt + next.nextOffset <= horizon) {
+      const offset = next.nextOffset;
+      next.nextOffset += state.game.beatMs;
+      const at = loopAt + offset;
+      if (playback.audioOffset + at / 1000 < audioNow) continue;
+      const clock = sharedTransportData(songStart + offset + 0.25); // Reuse the identical intro phase of this song.
+      const source = playMetronomeClick(currentHarmonyBeatData(clock),false,at);
+      if (source) {
+        next.beatVoices.push({source,startsAt:audioStartTimeFor(state.audioContext,at),atMs:at});
+        next.lastBeat = clock.transportAbsoluteBeat;
+      }
+    }
+    if (next.padKey === null && playback.audioOffset + loopAt / 1000 >= audioNow) {
+      const clock = sharedTransportData(songStart);
+      if (syncRootPad(!state.rootPadSampleBuffer,loopAt,clock)) next.padKey = rootPadAudioKey(clock);
+    }
   }
 
   function pollAmbientPlayback() {
@@ -7158,8 +7210,17 @@
     const elapsed = now - songStart;
     if (elapsed >= state.game.endAt) {
       const proceduralAmbient = !!state.game.proceduralAmbient;
+      const crossed = Math.max(1,Math.floor(elapsed / Math.max(1,state.game.endAt))); // Skip whole expired compositions after an unusually long stall.
+      const next = crossed === 1 ? playback.nextLoop : null;
+      const carry = {
+        startTime:songStart + crossed * state.game.endAt, audioOffset:playback.audioOffset,
+        beatVoices:next?.beatVoices ?? [], lastBeat:next?.lastBeat ?? null, padKey:next?.padKey ?? null,
+        scheduled:playback.scheduled, missed:playback.missed, maxPollGapMs:playback.maxPollGapMs,
+        lastPollAt:playback.lastPollAt, loops:playback.loops + crossed,
+      };
+      if (next) playback.nextLoop = null; // Transfer queued intro sources to the next transport without stopping them.
       if (proceduralAmbient) randomizeKurrayaSongMelody(state.scaleName);
-      startSong(state.selectedSong,{demoMode:randomNpcAutoPickPattern(),loopDemo:true,proceduralAmbient});
+      startSong(state.selectedSong,{demoMode:randomNpcAutoPickPattern(),loopDemo:true,proceduralAmbient,ambientCarry:carry});
       return;
     }
     const clock = sharedTransportData(now); // Recover the current root if a stall jumped over its scheduled boundary.
@@ -7191,9 +7252,11 @@
         playback.scheduled++;
         if (attack.automatic) state.auditoryPulseCount++;
       } catch (error) {
+        playback.missed++;
         log('Ambient attack could not be scheduled',error.message);
       }
     }
+    queueAmbientLoopIntro(playback,songStart,now);
   }
 
   function updateAmbientNoteAnimation() {
@@ -7240,7 +7303,7 @@
 
   function startSong(type = state.selectedSong, options = {}) {
     enforceGameMusicKey(); // Reapply the ordinary-game lock before every song, including NPC procedural loops and legacy saves.
-    clearSuccessfulPreviewTimers('new song start');
+    clearSuccessfulPreviewTimers('new song start',options.ambientCarry);
     state.postSongSilence = false; // A deliberate restart exits the completed-song silent state without changing the selected song.
 
     const demoMode = AUTO_PICK_PATTERN_LIBRARY[options.demoMode] ? options.demoMode : null;
@@ -7283,7 +7346,7 @@
     refs.transportStatus.innerHTML = `<strong>${demoMode ? 'Successful preview' : songTitle(type)}</strong> · ${songTitle(type)} · ${state.bpm} quarter-BPM · ${song.timeSignature[0]}/${song.timeSignature[1]} · ${introStatus}${song.beatGrouping.length>1 ? ` · accents ${song.beatGrouping.join('+')}` : ''}${demoMode ? ` · ${automaticPluckLabel(demoMode)} selected` : ''}${melody?.chords ? ' · silent song chords active' : ''}`;
     log(demoMode ? 'Successful preview started' : 'Song started', `${songTitle(type)}, ${state.bpm} quarter-BPM, ${song.timeSignature[0]}/${song.timeSignature[1]}, ±${state.hitWindow} ms${demoMode ? `, ${automaticPluckLabel(demoMode)}` : ''}`);
     if (state.ambientOnly) {
-      startAmbientPlayback();
+      startAmbientPlayback(options.ambientCarry);
       try { parent.postMessage({source:'hobunji-music-minigame',type:'ambient-transport-changed'},'*'); } catch (_) {} // Immediately sync the host on the first note cycle and every NPC composition restart.
     }
   }
@@ -8388,7 +8451,7 @@
     ambientPerformanceState() {
       const playback = state.ambientPlayback; // Pulse health is reported beside the existing per-musician key and pad diagnostics.
       const timing = playback ? {lookaheadMs:AMBIENT_AUDIO_LOOKAHEAD_MS, scheduled:playback.scheduled,
-        missed:playback.missed,maxPollGapMs:Math.round(playback.maxPollGapMs)} : null;
+        missed:playback.missed,maxPollGapMs:Math.round(playback.maxPollGapMs),loops:playback.loops} : null;
       return {npcOnly:!!state.ambientOnly,playing:!!state.game.active,timing,tonicMidi:state.tonicMidi,scaleName:state.scaleName,generated:!!state.game.proceduralAmbient,pattern:state.game.demoMode,inputCount:state.inputCount,rootPadEnabled:!!state.rootPadEnabled,rootPadKey:rootPadAudioKey(),rootPadPitch:state.rootPadRootMidi,rootPadVoices:state.rootPadVoices.filter(voice => !voice.stopping && voice.active !== false).length};
     },
     async startAmbientLead(songId, footstepSampleUrl) {

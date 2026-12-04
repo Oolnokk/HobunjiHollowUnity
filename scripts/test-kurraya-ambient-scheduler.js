@@ -20,10 +20,11 @@ let now = 0;
 let timerId = 0;
 let regenerated = 0;
 let loops = 0;
+let lastCarry = null; // Captures the exact loop boundary and transferred audio sources.
 const state = {
   game:{active:true,demoMode:'direct',startTime:0,pauseAccum:0,endAt:700,proceduralAmbient:true,
     events:[100,175,225,350,480].map((time,noteIndex) => ({time,noteIndex}))},
-  audioContext:audio,auditoryPulseCount:0,demoGeneration:1,
+  audioContext:audio,auditoryPulseCount:0,demoGeneration:1,rootPadVoices:[],
 };
 const sandbox = {
   state,document,FRETTED_PLUCK_MODES:{direct:{kind:'direct'},brush:{kind:'strum',division:4}},
@@ -52,6 +53,7 @@ const sandbox = {
     assert.equal(options.demoMode,'brush');
     assert.equal(options.proceduralAmbient,true);
     loops++;
+    lastCarry = options.ambientCarry;
   },
   demoAutomaticPattern:() => ({melodyMidi:60,fret:{}}),
   automaticPatternSteps:() => ({steps:[{type:'strum',direction:'up',velocity:1}]}),
@@ -107,6 +109,9 @@ assert.equal(scheduled.at(-1).startedAt,11.48);
 tickAt(1700);
 assert.equal(loops,1);
 assert.equal(regenerated,1,'Foroji should compose a new melody at the loop handoff');
+assert.equal(lastCarry.startTime,1700);
+assert.equal(lastCarry.missed,1,'misses remain visible after the song loops');
+assert.ok(lastCarry.maxPollGapMs >= 265,'worst scheduler gap survives regeneration');
 
 api.suspendAmbientPlayback(state.ambientPlayback);
 scheduled.length = 0;
@@ -144,4 +149,48 @@ scheduleBeats(state.ambientPlayback,230);
 assert.deepEqual(beats.map(beat => beat.number),[1,2,3,4],'resume the footstep grid at the next scheduled beat');
 api.suspendAmbientPlayback(state.ambientPlayback);
 assert.deepEqual(beats.map(beat => beat.cancelled),[false,false,true,true],'pause cancels all future footfalls, including the second beat');
+// Force a boundary to fall inside a timer gap, including two upcoming intro footfalls.
+advance(3000);
+state.game = {active:true,demoMode:'direct',quarterBeatMs:200,beatMs:100,countInMs:600,
+  startTime:3000,pauseAccum:0,endAt:1000,proceduralAmbient:true,events:[]};
+sandbox.sharedTransportData = time => ({transportAbsoluteBeat:Math.floor((time-state.game.startTime-state.game.pauseAccum)/100)});
+sandbox.rootPadAudioKey = clock => 'root:'+clock.transportAbsoluteBeat;
+const padRequests = []; // Captures the queued next-intro root.
+sandbox.syncRootPad = (_force,at,clock) => { padRequests.push({at,beat:clock.transportAbsoluteBeat}); return true; };
+sandbox.playMetronomeClick = (clock,_force,at) => {
+  const beat={number:clock.transportAbsoluteBeat,time:at,cancelled:false};
+  beats.push(beat);
+  return {stop() { beat.cancelled=true; }};
+};
+beats.length=0;
+api.startAmbientPlayback();
+tickAt(3925);
+const intro=beats.filter(beat=>Number.isFinite(beat.time));
+assert.deepEqual(intro.map(beat=>[beat.number,beat.time]),[[0,4000],[1,4100]]);
+assert.ok(padRequests.some(pad=>pad.at===4000 && pad.beat===0),'opening accompaniment is queued on the same boundary');
+tickAt(4050);
+assert.equal(lastCarry.startTime,4000,'a late callback must not move the next song grid');
+assert.equal(lastCarry.lastBeat,1);
+assert.equal(lastCarry.beatVoices.length,2);
+assert.equal(lastCarry.padKey,'root:0');
+assert.ok(intro.every(beat=>!beat.cancelled),'queued intro survives the handoff');
+api.suspendAmbientPlayback(state.ambientPlayback,true);
+
+// Pause must also cancel already-crossfading and future root sources.
+let padStopped=0, padDisconnected=0;
+state.rootPadVoices=[false,true].map(stopping=>({stopping,active:!stopping,
+  gain:{disconnect(){padDisconnected++;}},filter:{disconnect(){}},
+  oscillators:[{stop(){padStopped++;},disconnect(){}}]}));
+state.game={active:true,demoMode:'direct',quarterBeatMs:200,beatMs:100,countInMs:600,
+  startTime:5000,pauseAccum:0,endAt:1000,events:[]};
+advance(5000);
+api.startAmbientPlayback();
+tickAt(5925);
+const pendingIntro=beats.filter(beat=>beat.time===6000 || beat.time===6100);
+assert.equal(pendingIntro.length,2);
+api.suspendAmbientPlayback(state.ambientPlayback);
+assert.ok(pendingIntro.every(beat=>beat.cancelled),'pause cancels both next-loop footfalls');
+assert.equal(padStopped,2);
+assert.equal(padDisconnected,2);
+assert.equal(state.rootPadVoices.length,0);
 console.log('Ambient Kurraya queuing, stall recovery, animation, pause, loop and brush timing passed.');

@@ -73,7 +73,7 @@
     { id: 'terrain-height', owner: 'movement (player/NPC/enemy) + animal-subtle-elevation-bridge.js', covers: ALL,
       note: 'Humanoid Y is movement-owned (terrain, walkable supports). Creatures, companions, mounts, corpses and farm animals get the render-time lift; a shoulder pet inherits its owner.' },
     { id: 'water-tint', owner: 'held-object-render-order.js', covers: [...HUMANOIDS, ...ANIMALS],
-      note: 'Standard front/back animal and humanoid portrait planes receive physical water/slush tint; nearby hands, gear, feet and pants use the ordinary-depth wet replay independent of actor X-ray settings.' },
+      note: 'Standard front/back animal and humanoid portrait planes receive physical water tint (slush is a protected cap, never tinted); nearby hands, gear, feet and pants use the ordinary-depth wet replay independent of actor X-ray settings.' },
     { id: 'mist-depth-occluder', owner: 'cloud-forest-avatar-depth-occluder.js', covers: ALL,
       note: 'Cloud Forest mist / Western Slope blowing snow: any character whose portrait does not write depth gets a depth-only silhouette so mist layers sit behind it consistently.' },
     { id: 'shoulder-pet-perch', owner: 'shoulder-pet-attachment-runtime.js', covers: [KINDS.PLAYER],
