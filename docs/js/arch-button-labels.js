@@ -218,6 +218,7 @@
   }
 
   function bindingActionForButton(button) {
+    if (button?.dataset?.worldInput) return button.dataset.worldInput;
     if (!button?.id) return null;
     return FIXED_BINDING_ACTION_BY_BUTTON_ID[button.id]
       || ACTION_SLOT_BY_BUTTON_ID[button.id]
@@ -364,7 +365,7 @@
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['data-action', 'data-combat-slot', 'aria-label', 'class', 'title'],
+      attributeFilter: ['data-action', 'data-world-input', 'data-combat-slot', 'aria-label', 'class', 'title'],
     });
     startInputDeviceWatcher();
     queueRefresh();

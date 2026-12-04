@@ -37,7 +37,7 @@ assert(releaseStart >= 0, 'physical-input release branch must exist');
 const releaseBranch = braceBlockAt(game, releaseStart);
 
 const makeFixture = Function('buttons', 'allowed', 'chargeable', [
-  "let activeTool = 'shovel', activeAction = 'dig', actionHeldDown = false, heldChargeInputId = null;",
+  "let activeTool = 'shovel', activeAction = 'dig', actionHeldDown = false, heldChargeInputId = null, heldWorldInputSource = null;",
   "const selected = [];",
   "const heldMode = 'tool', flaskActionPresses = new Set(), visibleWeaponContextPresses = new Set(), heldItemActionPresses = new Set(), torchThrowActionPresses = new Set();", // The isolated fixture supplies all production release ownership sets.
   "const window = {}, campfireActionPresses = new Set(), furniturePlacementActionPresses = new Set(), ordinaryThrownPresses = new Set();",
@@ -45,11 +45,16 @@ const makeFixture = Function('buttons', 'allowed', 'chargeable', [
   "function dispatchWorldInputClaim() { return false; }",
   "function weaponActionSlot() { return null; }",
   "function actionButtonForPhysicalSlot(index) { return buttons[index] || null; }",
+  "const toolActions = {shovel:['dig','raise','fill','smooth']};",
+  "window.GameplayInputRouter = {worldInputForSlot: id => id === 'action1' ? 'interactA' : id === 'action2' ? 'interactB' : id, isWorldInput: id => ['interactA','interactB','enterTravel'].includes(id)};",
+  productionFunction('isWorldActionButton'),
+  productionFunction('worldInputForButton'),
   "function canUseAction(tool, action) { return tool === 'shovel' && allowed(action); }",
   digFill,
   "function wouldStartCharge(tool, action) { return chargeable(resolveDigFillAction(tool, action, {col: 2, row: 3})); }",
   "function useActiveAction() { activeAction = resolveDigFillAction(activeTool, activeAction, {col: 2, row: 3}); selected.push(activeAction); }",
   slotPress,
+  productionFunction('executeActionButton'),
   "function releaseAction(actionId, source = 'game-input') { const phase = 'release'; " + releaseBranch + " }",
   "return { press: runActionButtonAtSlot, release: releaseAction, state: () => ({ activeAction, actionHeldDown, heldChargeInputId, selected: selected.slice() }) };",
 ].join('\n'));
@@ -105,6 +110,10 @@ assert.equal(ordinary.state().actionHeldDown, false, 'non-charged Action 3 remai
 ordinary.press(2);
 assert.equal(ordinary.state().actionHeldDown, false, 'non-charged Action 2 remains an ordinary tap');
 assert.equal(ordinary.state().heldChargeInputId, null);
+
+const worldRow = makeFixture({1:{action:'obj_collect',worldInput:'interactA',allowed:true}}, () => true, () => false);
+worldRow.press(1);
+assert.deepEqual(worldRow.state().selected, [], 'a remapped world row cannot execute from a physical equipment slot');
 
 const disabled = makeFixture({
   3: { action: 'fill', allowed: false },

@@ -345,7 +345,7 @@
         const owner = control.promptRoot || control.object || (control.point ? null : nearestOwnerForKind(kind)); // Towers can explicitly anchor prompts to the cube/top segment players are looking at.
         const point = controlWorldPoint(control, owner);
         const manualDoor = isManualDoor(kind);
-        const navigationAction = manualDoor || kind === 'exit'; // Point-only ruin exits use Action 3 without inheriting a door slab's geometry checks.
+        const navigationAction = manualDoor || kind === 'exit'; // Point-only ruin exits use Enter / Travel without inheriting a door slab's geometry checks.
         if(navigationAction && typeof deps !== 'undefined' && deps?.canUseAreaNavigation?.() === false)continue;
         const focusTarget = control.focusTarget || owner; // Doorway aperture can be independent of animated leaf/decorative owner.
         const range = Math.min(manualDoor ? DOOR_INTERACTION_REACH : Infinity, Math.max(.1, Number(control.range) || LADDER_RANGE));
@@ -359,7 +359,7 @@
             : horizontalDistanceToOwner(owner, player, point);
         if (distance > range) continue;
         if (manualDoor && control.floorY==null && !onFloor(focusBox.min.y)) continue; // Legacy markers without an explicit floor cannot claim a stacked story.
-        if (!owner && point && Math.abs(player.y-point.y)>.9) continue; // Point-only exits must not activate from a stacked floor.
+        if (!owner && point && control.floorY==null && Math.abs(player.y-point.y)>.9) continue; // Legacy point controls use visual height only when no authoritative floor is supplied.
         const labelValue = typeof control.label === 'function' ? control.label() : control.label;
         const label = String(labelValue || 'Interact');
         const identity = `${kind}|${owner?.id || owner?.name || (point ? `${point.x},${point.y},${point.z}` : '')}|${label}`;
@@ -594,7 +594,7 @@
     const slotActions=SLOT_ACTIONS; // Nearby world interactions own the ordinary five physical arch slots just like NPC/furniture context actions; attacks/items return as soon as the interaction leaves range.
     const touchButtonIds=TOUCH_BUTTON_IDS;
     const sorted=rows.sort((a, b) => b.priority - a.priority || a.distance - b.distance || b.seenAt - a.seenAt);
-    const offered = window.GameplayInputRouter.selectNavigationRows(sorted, true).rows; // Geometry ranks the candidates; the router reserves Action 3 for navigation.
+    const offered = window.GameplayInputRouter.selectNavigationRows(sorted, true).rows; // Geometry ranks the candidates; the router reserves the third touch slot for navigation.
     const reserved=new Set(offered.filter(row=>!row.nativeInput&&SLOT_ACTIONS.includes(row.inputAction)).map(row=>row.inputAction)); // Explicitly assigned world controls reserve their physical slot before generic nearby rows are assigned.
     const availableSlots=slotActions.filter(action=>!reserved.has(action)); // Prevents two rows from both claiming Action 1 and fighting over the same arch button.
     let slotIndex=0;
@@ -647,9 +647,8 @@
   function syncInputClaims(rows) {
     const registry=window.WorldActionInputClaims;
     if(!registry)return;
-    const torchHeld=window.AdventuringTools?.isHoldingTorch?.()===true; // Keep claim ownership consistent with the visible torch arch.
-    const claims=rows.filter(row=>!row.nativeInput&&row.inputAction&&(!torchHeld||(row.inputAction!=='action1'&&row.inputAction!=='action2'))).map(row=>({
-      actionId:row.inputAction,
+    const claims=rows.filter(row=>!row.nativeInput&&row.inputAction).map(row=>({
+      actionId:row.navigationAction ? 'enterTravel' : registry.worldInputForSlot(row.inputAction),
       chestInteraction:row.chestInteraction === true,
       label:row.label,
       priorityClass:row.navigationAction?'ruinNavigation':'ruinControl',
@@ -683,7 +682,8 @@
       chestInteraction:row.chestInteraction === true,
       worldInteraction:true,
       promptRoot:promptAnchor, // Game.js's own popup pass anchors to the same camera-level point.
-      inputAction:row.inputAction, // Normal refreshActionBar uses this exact semantic slot for popup glyph/color and physical arch placement.
+      inputAction:row.inputAction, // Keeps the touch slot fixed.
+      worldInput:row.navigationAction ? 'enterTravel' : window.GameplayInputRouter.worldInputForSlot(row.inputAction), // Keyboard and controller prompts use the logical world binding.
       fixedInput:!row.nativeInput && SLOT_ACTIONS.includes(row.inputAction), // The shared router must not repack a named ruin claim into a different physical slot.
       nativeInput:row.nativeInput===true, // Native Dodge rows stay in the floating list but are excluded from the five arch buttons.
       navigationAction:row.navigationAction===true,
@@ -695,7 +695,7 @@
     if(!popup?.syncInteractionPrompts)return;
     const torchHeld = window.AdventuringTools?.isHoldingTorch?.() === true;
     const device=currentDevice();
-    const buttons=actionButtonsFromRows(rows).filter(button => !torchHeld || (button.inputAction !== 'action1' && button.inputAction !== 'action2'));
+    const buttons=actionButtonsFromRows(rows).filter(button => device !== 'touch' || !torchHeld || (button.inputAction !== 'action1' && button.inputAction !== 'action2'));
     const root=promptAnchor.parent?promptAnchor:(rows[0]?.owner||lastAnchor||ruinRoot()||null);
     const promptInputs=window.ActionPromptUI.resolveWorldPromptInputs(buttons,null,device); // Shared remap, Jump priority, and arch-color hints for native rows.
     popup.syncInteractionPrompts({
@@ -770,7 +770,7 @@
     climbLedge,
     refresh:renderWorldList,
     refreshInputClaims() {
-      if (inRuin() || lastRows.length) refreshRows(false); // Refresh just before Action 3 arbitration without rebuilding the action bar.
+      if (inRuin() || lastRows.length) refreshRows(false); // Refresh just before world-input arbitration without rebuilding the action bar.
     },
     getActionButtons() {
       // Called from game.js's action bar every frame; rows only need the 12.5 Hz refresh below.
@@ -811,6 +811,8 @@
     snapshot() {
       return {
         active:inRuin(),
+        navigationAvailable:inRuin() && deps?.canUseAreaNavigation?.() !== false, // Diagnostic: distinguish a transition/modal gate from a missing ray target.
+        navigationGate:deps?.areaNavigationDebug?.() || null,
         nativeProviderMode:true,
         normalActionBarProvider:true,
         customPromptBridgeInstalled:false,

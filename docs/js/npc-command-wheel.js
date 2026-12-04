@@ -1,6 +1,6 @@
 // Hold-Action-1 NPC command wheel.
 //
-// Facing an NPC, Action 1 is "Talk". A tap still talks exactly as before; a
+// Facing an NPC, Interact A is "Talk". A tap still talks exactly as before; a
 // hold opens a radial wheel of commands for that NPC (Ask on a Date, and on
 // a date: Follow / Wait / Dismiss / Propose — options come from
 // RomanceSystem.commandOptionsFor). The physical press is owned through
@@ -72,7 +72,7 @@
     if (!registry) return;
     if (!walker) { registry.clearClaims(OWNER_ID); return; }
     const claim = actionId => ({ actionId, label: `Talk / Commands: ${walker.rec?.name || 'NPC'}`, priorityClass: 'npcCommand', onPress: detail => onPress(detail), onRelease: detail => onRelease(detail) });
-    registry.setClaims(OWNER_ID, [claim('action1'), claim('interact')]);
+    registry.setClaims(OWNER_ID, [claim('interactA')]);
   }
 
   function onPress() {
@@ -284,6 +284,7 @@
       selected: wheelState?.selected ?? -1,
       ...debug,
     }),
+    refreshInputClaims: syncClaims, // Input edges recheck the currently aimed NPC.
     _test: { syncClaims, onPress, onRelease, HOLD_MS },
   };
   window.NpcCommandWheel = api;

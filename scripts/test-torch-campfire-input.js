@@ -12,7 +12,7 @@ const layerCode = read('docs/js/ruin-layer-challenges.js'); // Native layered fi
 const checkpointCode = read('docs/js/ruin-checkpoint-travel.js'); // Shaft and jump-platform source braziers.
 const findBlocksCode = read('docs/js/dev-ruin-find-blocks.js'); // Four-block room used to retain the obsolete ammo-arming brazier.
 
-assert.match(game, /activeTool === 'adventuring'[\s\S]{0,190}button\.dataset\.action !== toolActions\.adventuring\[slot - 1\]/,
+assert.match(game, /!toolActions\[activeTool\]\?\.includes\(action\)/,
   'equipped torch actions must not be marked as contextual attack blockers');
 assert.match(game, /if \(activeTool === 'adventuring'\) return adventuringToolActionButtons\(\)/,
   'campfire must leave both held torch actions reserved');

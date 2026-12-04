@@ -523,6 +523,27 @@
     restores.length = 0;
   }
 
+  // ── Main-pass matrix reuse ───────────────────────────────────────────
+  // three.js re-walks every scene matrix on each render() while scene.autoUpdate is on. The
+  // pipeline's outline passes (shell / screen mask / target / seam ID) redraw the same scene from
+  // the same camera right after the main pass, so they draw with the matrices it just computed,
+  // as the PNG-depth pass already does (png-plane-outline-occluder.js). outline-render-performance.js
+  // has a sequence-based version of this, but it only opens on a MASK_ALL 'base' render, which the
+  // pipeline's WORLD-layer main pass never is, so before this the screen mask paid a second full
+  // walk every frame (town, headless: 2 walks/frame -> 1, final frame pixel-identical).
+  // A/B: WorldRenderPipeline.setReuseMainPassMatrices(false); counters in snapshot().mainPassMatrixReuse.
+  let reuseMainPassMatrices = true;
+  let mainPassMatricesFresh = null; // The scene whose matrices this frame's main pass walked; null until it completes.
+  const matrixReuseStats = { reused: 0, skippedStale: 0 };
+  function withMainPassMatrices(scene, draw) {
+    if (!reuseMainPassMatrices || !scene || scene.autoUpdate !== true) return draw();
+    if (mainPassMatricesFresh !== scene) { matrixReuseStats.skippedStale++; return draw(); } // Main pass failed or drew another scene.
+    scene.autoUpdate = false;
+    matrixReuseStats.reused++;
+    try { return draw(); }
+    finally { scene.autoUpdate = true; }
+  }
+
   // ── Diagnostics ──────────────────────────────────────────────────────
   const stats = { frames: 0, lastFrame: null };
   let currentPass = 'idle';
@@ -585,6 +606,7 @@
     // Native render CPU/pass measures individual hook-observed submissions;
     // this bucket includes the complete world render pipeline per frame.
     const renderPassPerf = PerfProfiler?.begin('render passes');
+    mainPassMatricesFresh = null; // Each frame's outline passes may only reuse that frame's own main-pass walk.
     const activeScene = deps.getActiveScene();
     const area = deps.getCurrentArea();
     window.ProbePerformanceCapture?.markArea?.(area);
@@ -671,7 +693,7 @@
     const scene = deps.farmScene;
     scene.overrideMaterial = targetAllowed ? targetOutlineGreenMat : targetOutlineRedMat;
     camera.layers.set(TARGET_LAYER);
-    renderer.render(scene, camera);
+    withMainPassMatrices(scene, () => renderer.render(scene, camera)); // Reuses only when the farm is the scene the main pass walked.
     camera.layers.enableAll();
     scene.overrideMaterial = null;
   }
@@ -709,7 +731,7 @@
       renderer.clear(true, true, true);
       scene.overrideMaterial = shellMaskMaterial;
       camera.layers.set(SHELL_LAYER);
-      renderer.render(scene, camera);
+      withMainPassMatrices(scene, () => renderer.render(scene, camera));
     } finally {
       window.MinionCombat?.finishRuinFrontOcclusion?.(); // Recover an interrupted owner-mask draw before switching targets.
       scene.overrideMaterial = oldMaterial;
@@ -821,7 +843,7 @@
     pass('main');
     const rpMainPerf = PerfProfiler?.begin('render: main scene');
     renderer.setRenderTarget(_mainRT);
-    try { renderer.render(activeScene, camera); }
+    try { renderer.render(activeScene, camera); mainPassMatricesFresh = activeScene; } // Later outline passes may draw with these matrices.
     finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); PerfProfiler?.end(rpMainPerf); }
 
     // Preserve the colour/depth result while PNG silhouettes add only the
@@ -846,7 +868,7 @@
       activeScene.overrideMaterial = shellOutlineMat;
       camera.layers.set(SHELL_LAYER);
       const endShellPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << SHELL_LAYER); // Roots with no shell-tagged descendant.
-      try { renderer.render(activeScene, camera); }
+      try { withMainPassMatrices(activeScene, () => renderer.render(activeScene, camera)); }
       finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); endShellPrune?.(); camera.layers.enableAll(); activeScene.overrideMaterial = null; PerfProfiler?.end(rpShellPerf); }
     } else if (generatedOutlineMode === 'screen') {
       pass('screenOutlineMask');
@@ -896,7 +918,7 @@
       renderer.clear(true, true, false);
       camera.layers.set(SEAM_ID_LAYER);
       activeScene.overrideMaterial = _furnitureIdMat;
-      renderer.render(activeScene, camera);
+      withMainPassMatrices(activeScene, () => renderer.render(activeScene, camera));
       activeScene.overrideMaterial = null;
       camera.layers.enableAll();
       PerfProfiler?.end(rpSeamPerf);
@@ -933,7 +955,7 @@
       window.PngPlaneOutlineOccluder.prune(); // Outlines off skips the pass that otherwise compacts this registry every frame.
       pass('main');
       renderer.setRenderTarget(null);
-      try { renderer.render(activeScene, camera); }
+      try { renderer.render(activeScene, camera); mainPassMatricesFresh = activeScene; }
       finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); }
       pass('actorProbes');
       const actorProbePerf = PerfProfiler?.begin('render: actor occlusion probes');
@@ -1068,6 +1090,8 @@
     frameCount: () => stats.frames, // Allocation-free world-frame counter (RenderQualityGovernor tells rendered frames from throttled ones).
     captureFrame,
     lastCapture: () => capture,
+    setReuseMainPassMatrices(on) { reuseMainPassMatrices = on !== false; return reuseMainPassMatrices; }, // A/B for outline-pass matrix reuse.
+    getReuseMainPassMatrices: () => reuseMainPassMatrices,
     snapshot: () => ({
       initialized: !!deps,
       generatedOutlineMode, // Mobile diagnostics and A/B mode verification.
@@ -1077,6 +1101,7 @@
       lastFrame: stats.lastFrame ? { ...stats.lastFrame } : null,
       scopes: scopes.map(scope => ({ id: scope.id, owner: scope.owner, order: scope.order, enabled: scope.enabled, errors: scope.errors, lastError: scope.lastError })),
       renderHooks: window.RenderHooks?.list?.() || null,
+      mainPassMatrixReuse: { enabled: reuseMainPassMatrices, ...matrixReuseStats },
     }),
   };
 

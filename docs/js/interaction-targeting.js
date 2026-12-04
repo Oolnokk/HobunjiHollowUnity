@@ -48,7 +48,11 @@
     if (cacheable) { worldMatrix.set(world); projectionMatrix.set(projection); }
     return cachedRay;
   }
-  function configureGeometry(backend) { geometry = backend || null; }
+  function configureGeometry(backend) {
+    const previous = geometry; // Scoped browser fixtures restore the production backend.
+    geometry = backend || null;
+    return previous;
+  }
   function geometryReady() { return !!geometry; }
   function getRay() { return geometry?.getRay?.() || null; }
   function sightClear(hit, owner) {

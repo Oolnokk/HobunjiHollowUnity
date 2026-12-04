@@ -65,19 +65,27 @@
     lastHit = { lungeMomentumBonusPxS, damageMultiplier: multipliers.health, footingMultiplier: multipliers.footing,
       afflictionMultiplier: multipliers.affliction, heavy: !!options.heavy, ranged: !!options.ranged,
       proneTarget: !!target?.prone, lowHealth: multipliers.lowHealth }; // Testable in the in-game trinket diagnostics.
+    // Ordinary damageCreature returns undefined even on success; read the resource changes instead.
+    const beforeHealth=Number(target?.health),beforeFooting=Number(target?.footing);
+    const resources=window.ResourceSystem;
+    const beforeReserve=Number(resources?.getAffliction?.(target,'resoluteFooting'))||0;
+    const afflictionKeys=multipliers.affliction!==1?Object.keys({...options.afflictionBonuses,...options.fixedAfflictionBuildup}):[];
+    const beforeAfflictions=afflictionKeys.map(id=>Number(resources?.getAffliction?.(target,id))||0);
+    const wasProne=!!target?.prone;
     const result=next(target, Number(amount) * multipliers.health, fromX, fromY, adjustedKnockback, adjusted);
-    // Only emit for a confirmed positive damage result, not a blocked or missed attack.
-    const actual=typeof result==='number'?result:Number(result?.actualDamage??result?.damageDealt??0);
-    if(actual>0){
+    const healthLost=Number.isFinite(beforeHealth)&&Number(target?.health)<beforeHealth;
+    const footingLost=(Number.isFinite(beforeFooting)&&Number(target?.footing)<beforeFooting) || (Number(resources?.getAffliction?.(target,'resoluteFooting'))||0)<beforeReserve;
+    const afflicted=afflictionKeys.some((id,i)=>(Number(resources?.getAffliction?.(target,id))||0)>beforeAfflictions[i]);
+    if(result!==false&&(healthLost||footingLost||afflicted)){
       const stat=key=>window.TrinketSystem?.statMultiplier?.(player,key)??1;
       const root=target?.avatarRef?.group||target?.root||target?.mesh;
       const api=window.ParticleCompositor;
       const optionsFx={scene:combat?.deps?.getActiveScene?.(),getCamera:()=>combat?.deps?.getActiveCamera?.()};
       // Aggregate each channel, so stacking copies cannot spam an effect.
       if(lungeMomentumBonusPxS>0)api?.playAtAnchor?.('trinket-rebound',root,optionsFx);
-      else if(multipliers.footing!==1&&(stat('outgoingFootingDamage')!==1||(options.heavy&&stat('heavyFootingDamage')!==1)))api?.playAtAnchor?.('trinket-footing',root,optionsFx);
-      if(multipliers.health!==1&&(stat('outgoingHealthDamage')!==1||(multipliers.lowHealth&&stat('lowHealthDamage')!==1)||(lastHit.proneTarget&&stat('proneTargetDamage')!==1)||(options.ranged&&stat('rangedDamage')!==1)))api?.playAtAnchor?.('trinket-damage',root,optionsFx);
-      if(multipliers.affliction!==1&&stat('outgoingAffliction')!==1&&Object.values(options.fixedAfflictionBuildup||options.afflictionBonuses||{}).some(x=>Number(x)>0))api?.playAtAnchor?.('trinket-affliction',root,optionsFx);
+      else if(footingLost&&multipliers.footing!==1&&(stat('outgoingFootingDamage')!==1||(options.heavy&&stat('heavyFootingDamage')!==1)))api?.playAtAnchor?.('trinket-footing',root,optionsFx);
+      if(healthLost&&multipliers.health!==1&&(stat('outgoingHealthDamage')!==1||(multipliers.lowHealth&&stat('lowHealthDamage')!==1)||(wasProne&&stat('proneTargetDamage')!==1)||(options.ranged&&stat('rangedDamage')!==1)))api?.playAtAnchor?.('trinket-damage',root,optionsFx);
+      if(afflicted&&multipliers.affliction!==1&&stat('outgoingAffliction')!==1)api?.playAtAnchor?.('trinket-affliction',root,optionsFx);
     }
     return result;
   }
@@ -93,7 +101,7 @@
     const ordinary = maxStamina * restoreFraction; // Used only when the wearer is not Exhausted.
     const black = 100 * restoreFraction; // While Exhausted, repay black debt instead; ordinary Stamina must remain zero.
     const result = window.ResourceSystem?.restoreStamina?.(player, ordinary, { exhaustionAmount: black });
-    if((typeof result==='number'&&result>0)||(result&&Object.values(result).some(value=>typeof value==='number'&&value>0))){
+    if(Number(result?.stamina)>0||Number(result?.blackStamina)>0||result?.exhaustionCleared===true){
       const root=window.PlayerBodyTransformComposer?.getPlayerMesh?.()||combat?.deps?.playerMesh||player.avatarRef?.group;
       window.ParticleCompositor?.playAtAnchor?.('trinket-kill',root,{scene:combat?.deps?.getActiveScene?.(),getCamera:()=>combat?.deps?.getActiveCamera?.()});
     }

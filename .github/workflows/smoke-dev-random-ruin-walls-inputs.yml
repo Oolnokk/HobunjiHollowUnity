@@ -118,6 +118,17 @@ jobs:
               await page.evaluate(() => window.HobunjiTitleScreen?.start?.());
               await page.waitForFunction(() => !window.HobunjiTitleScreen?.isActive?.(), null, { timeout:15000, polling:100 });
 
+              // The injected profile bypasses interactive onboarding. Hide its unused overlay
+              // via a watched attribute so the real controller panel stack releases it.
+              await page.evaluate(() => {
+                const overlay = document.getElementById('ob-overlay');
+                if (overlay) {
+                  overlay.hidden = true;
+                  overlay.style.setProperty('display', 'none', 'important');
+                }
+              });
+              await page.waitForFunction(() => window.ControllerUI?.activePanel?.()?.id !== 'ob-overlay', null, { timeout:15000 });
+
               // Capture the exact camera used when the gameplay renderer draws
               // the generated ruin. The production runtime deliberately keeps
               // this camera private; this page-local wrapper is only a CI probe.
@@ -172,22 +183,38 @@ jobs:
               // Spawn proximity alone no longer guarantees a prompt. Explicitly
               // select the point-only exit to exercise the popup wiring; the
               // separate real-ray regression covers camera selection.
+              stage('wait for entrance navigation to become available');
+              // Poll from Node: software WebGL may delay in-page timers for many seconds.
+              const navigationDeadline = Date.now() + 90000;
+              let navigationState;
+              do {
+                navigationState = await page.evaluate(() => window.DevRandomRuinInteractions.snapshot());
+                if (navigationState.navigationAvailable) break;
+                await sleep(250);
+              } while (Date.now() < navigationDeadline);
+              assert.ok(navigationState?.navigationAvailable, 'entrance navigation never settled: '+JSON.stringify(navigationState?.navigationGate || navigationState));
               stage('probe aimed exit');
               const aimedExit = await page.evaluate(() => {
-                const ranged = window.RangedWeapons;
-                const original = ranged.focusCandidates;
-                const originalSight = ranged.interactionSightClear; // This fixture tests popup wiring, not physical visibility.
-                try {
-                  ranged.interactionSightClear = hit => !!hit?.candidate; // The real occlusion path has separate behavioral regressions.
-                ranged.focusCandidates = candidates => {
+                const targeting = window.InteractionTargeting;
+                const candidateKeys = []; // Preserve real provider evidence for a failed probe.
+                const original = targeting.configureGeometry({
+                  sightClear: hit => !!hit?.candidate,
+                  focusBoxes: (candidates, _maxDistance, accept) => {
+                    candidateKeys.push(...candidates.map(entry=>typeof entry.data==='string'?entry.data:entry.id));
                     const candidate = candidates.find(entry => typeof entry.data === 'string' && entry.data.includes('|exit|'));
-                    return candidate ? {candidate, point:candidate.box.getCenter(new THREE.Vector3()), distanceWorld:1} : null;
-                  };
+                    if (!candidate) return null;
+                    const hit = {candidate, point:candidate.box.getCenter(new THREE.Vector3()), distanceWorld:1,
+                      rayOrigin:new THREE.Vector3(), rayDirection:new THREE.Vector3(0,0,1)};
+                    return !accept || accept(hit) ? hit : null;
+                  },
+                }); // Override the shared geometry authority, not its already-captured legacy functions.
+                try {
                   window.DevRandomRuinInteractions.refresh();
-                  return {interactions:window.DevRandomRuinInteractions.snapshot(),popup:window.WorldPopupText.debugSnapshot()};
+                  return {interactions:window.DevRandomRuinInteractions.snapshot(),popup:window.WorldPopupText.debugSnapshot(),candidateKeys,
+                    exitControls:window.DevRandomRuin.getInteractionControls().filter(control=>control.kind==='exit').map(control=>({point:control.point,floorY:control.floorY,range:control.range})),
+                    supportY:window.DevRandomRuin.getPlayerGroundSupportY?.()};
                 } finally {
-                  ranged.focusCandidates = original;
-                ranged.interactionSightClear = originalSight;
+                  targeting.configureGeometry(original);
                   window.DevRandomRuinInteractions.refresh();
                 }
               });
@@ -284,7 +311,7 @@ jobs:
               });
 
               stage('validate wall, framebuffer and interaction assertions');
-              console.log(JSON.stringify({ state, framebuffer }, null, 2));
+              console.log(JSON.stringify({ state, framebuffer, aimedExit }, null, 2));
               assert.equal(state.area, 'map_i_dev_random_ruin');
               assert.equal(state.gameStarted, true, 'smoke must exercise the running gameplay renderer');
               assert.equal(state.wallSource.enabled, true, 'structural wall switch must be permanently enabled');

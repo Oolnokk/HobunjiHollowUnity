@@ -1326,7 +1326,10 @@
       resetActionEdges();
       actionEdgeState[UI_ACTIONS.open] = openDown; // Prevents the same held configured open press from immediately closing the menu on its next active frame.
       if (openDown && !menuOpenEdge) {
-        document.getElementById('menuBtn')?.click();
+        const binding = configuredControllerBinding(UI_ACTIONS.open, currentBindings); // A live shared world binding can claim this press while the menu is closed.
+        if (window.ControllerInput?.owner !== 'gameplay' || !window.InputBindings?.routeControllerWorldPress?.(binding)) {
+          document.getElementById('menuBtn')?.click();
+        }
       }
       menuOpenEdge = openDown;
       return;

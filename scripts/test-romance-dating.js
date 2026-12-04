@@ -657,38 +657,38 @@ W.RomanceFamily.restore(W.RomanceFamily.serialize());
 assert.equal(W.RomanceFamily.snapshot().children.find(c => c.id === lateNamed.id)?.ageDays, 35,
   'the original birth day survives save and reload');
 
-// ── Hold-Action-1 wheel claim ───────────────────────────────────────────
+// ── Hold-Interact-A wheel claim ───────────────────────────────────────────
 W.NpcCommandWheel.init({ getNearbyNpcWalker: () => nearby, isCombatActive: () => combatOn, isDialogueOpen: () => false, isMenuOpen: () => false, isFarmEditMode: () => false, openNpcDialogue: walker => opened.push({ walker, node: null, tap: true }) });
 W.NpcCommandWheel._test.syncClaims();
-assert.equal(W.WorldActionInputClaims.claimFor('action1')?.ownerId, 'npc-command-wheel', 'facing a romanceable NPC claims Action 1');
+assert.equal(W.WorldActionInputClaims.claimFor('interactA')?.ownerId, 'npc-command-wheel', 'facing a romanceable NPC claims Interact A');
 const before = opened.length;
-W.WorldActionInputClaims.dispatch('action1', 'press');
-W.WorldActionInputClaims.dispatch('action1', 'release');
+W.WorldActionInputClaims.dispatch('interactA', 'press');
+W.WorldActionInputClaims.dispatch('interactA', 'release');
 assert.equal(opened.length, before + 1, 'a tap still opens ordinary Talk');
 assert.ok(opened.at(-1).tap);
 timeouts.length = 0;
-W.WorldActionInputClaims.dispatch('action1', 'press');
+W.WorldActionInputClaims.dispatch('interactA', 'press');
 const holdTimer = timeouts.find(t => t.ms === W.NpcCommandWheel._test.HOLD_MS);
 assert.ok(holdTimer, 'a press arms the hold timer');
 holdTimer.fn();
 assert.equal(W.NpcCommandWheel.isOpen(), true, 'holding opens the command wheel');
-W.WorldActionInputClaims.dispatch('action1', 'release');
+W.WorldActionInputClaims.dispatch('interactA', 'release');
 assert.equal(W.NpcCommandWheel.snapshot().latched, true, 'releasing with nothing selected leaves the wheel open to tap a slice');
 W.NpcCommandWheel.select(0);
 W.NpcCommandWheel.commit();
 assert.equal(W.NpcCommandWheel.isOpen(), false);
 nearby = plain;
 W.NpcCommandWheel._test.syncClaims();
-assert.equal(W.WorldActionInputClaims.claimFor('action1')?.ownerId, 'npc-command-wheel', 'friendly nonromance NPCs now offer ordinary Follow commands');
+assert.equal(W.WorldActionInputClaims.claimFor('interactA')?.ownerId, 'npc-command-wheel', 'friendly nonromance NPCs now offer ordinary Follow commands');
 assert(W.NpcCommandWheel.optionsFor(plain).some(option=>option.id==='follow'));
 nearby=null;W.NpcCommandWheel._test.syncClaims();
-assert.equal(W.WorldActionInputClaims.claimFor('action1'),null,'looking away releases the Talk input claim');
+assert.equal(W.WorldActionInputClaims.claimFor('interactA'),null,'looking away releases the Talk input claim');
 nearby = plain;
 W.NpcCommandWheel._test.syncClaims();
-assert.equal(W.WorldActionInputClaims.claimFor('action1')?.ownerId, 'npc-command-wheel');
+assert.equal(W.WorldActionInputClaims.claimFor('interactA')?.ownerId, 'npc-command-wheel');
 combatOn = true;
 W.NpcCommandWheel._test.syncClaims();
-assert.equal(W.WorldActionInputClaims.claimFor('action1'), null, 'combat cancels claims for all NPC social commands');
+assert.equal(W.WorldActionInputClaims.claimFor('interactA'), null, 'combat cancels claims for all NPC social commands');
 assert.equal(W.NpcCommandWheel.open(plain), false, 'Follow/Wait and other commands cannot open in combat');
 combatOn = false;
 nearby = null;

@@ -60,6 +60,7 @@
     actionId = window.GameplayInputRouter.canonicalActionId(actionId);
     const binding = currentBindings().controller?.[actionId]; // Physical key currently assigned to this semantic action.
     if (!binding) return false;
+    if (window.GameplayInputRouter.isWorldInput(actionId)) return true; // Shared bindings defer to the world action only while it is available.
     const owner = window.InputBindings?.resolveActionForButton?.('controller', binding); // Applies dungeon Jump priority and other contextual remaps.
     return owner === actionId || (!requireOwnership && !owner);
   }
@@ -74,7 +75,8 @@
     const match = /^context_arch_(action[1-5])$/.exec(action);
     if (!match) return null;
     const router = window.GameplayInputRouter || window.WorldActionInputClaims;
-    return router?.claimFor?.(match[1])?.showInArch ? { actionId:match[1], router } : null;
+    const actionId = button.dataset.worldInput || match[1]; // A touch arch slot advertises the same world claim as keyboard/controller.
+    return router?.claimFor?.(actionId)?.showInArch ? { actionId, router } : null;
   }
   function installClaimedArchPointerRouting() {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function' || document.__claimedArchPointerRoutingInstalled) return;
@@ -106,14 +108,18 @@
     return actionPromptGlyph(actionId, null, device);
   } // Shared renderer for game.js prompts and the direct native-ruin popup.
 
-  function resolveWorldPromptInputs(buttons, archLayout = null, device = getLastInputDevice()) {
-    return buttons.map(button => {
+  function resolveWorldPromptInputs(buttons, archLayout = null, device = getLastInputDevice(), worldInputForButton = null) {
+    const inputs = buttons.map(button => {
       const physicalSlot = archLayout?.slots?.indexOf(button) ?? -1; // Prompt-only casks and native Dodge rows have no tool arch slot.
       const archAction = physicalSlot >= 0 ? ARCH_ACTIONS[physicalSlot] : null; // Physical input, not the arbitrary order of actions supplied.
       const useArch = button.inputAction === 'interact' && physicalSlot >= 0 && requiresInteractFallback(device); // Interact is unavailable on touch or Jump-owned controllers.
       const archAvailable = device !== 'controller' || controllerActionAvailable(archAction); // Don't suggest an unbound/stolen controller arch key.
-      const actionId = button.navigationAction && device === 'controller' && !controllerActionAvailable('action3') ? '' : ((useArch ? (archAvailable ? archAction : '') :
-        button.inputAction || (button.action === 'climb_branch' ? 'jump' : archAction)) || '');
+      const worldInput = device === 'touch' ? null : button.worldInput || worldInputForButton?.(button, physicalSlot);
+      const unassigned = device !== 'touch' && Object.hasOwn(button, 'worldInput') && !button.worldInput
+        && physicalSlot < 2; // Overflow rows cannot advertise a legacy A/B physical key.
+      const actionId = button.navigationAction ? (device === 'touch' ? 'action3' : 'enterTravel')
+        : unassigned ? '' : worldInput || ((useArch ? (archAvailable ? archAction : '') :
+          button.inputAction || (button.action === 'climb_branch' ? 'jump' : archAction)) || '');
       const touchOverride = button.touchInputLabel || (physicalSlot >= 0 ? TOUCH_ACTION_LABELS[archAction] : null); // Name the real touch arch button, including item slots.
       return {
         actionId,
@@ -121,6 +127,18 @@
         color: actionId ? actionPromptColor(actionId) : '#B8C5C0',
       };
     });
+    if (device === 'touch') return inputs;
+    const bindingDevice = device === 'controller' ? 'controller' : 'desktop'; // Mouse and keyboard share the desktop map.
+    const bindings = currentBindings()[bindingDevice]; // Read the same physical bindings used to dispatch the press.
+    const router = window.GameplayInputRouter;
+    const available = actionId => inputs.some((candidate, index) => candidate.actionId === actionId && buttons[index].allowed !== false); // Only a live row can reserve the input hint.
+    for (const input of inputs) {
+      if (!input.label) continue;
+      const binding = bindings?.[router.canonicalActionId(input.actionId)]; // Includes legacy arch aliases and the live remap.
+      const winner = router.resolveWorldBindingAction(binding, bindings, available); // Applies the same travel-first order as the physical press.
+      if (winner && winner !== input.actionId) input.label = '';
+    }
+    return inputs;
   }
 
   let actionPromptEls = null;

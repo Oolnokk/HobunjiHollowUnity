@@ -35,7 +35,7 @@ assert.equal(heldTarget.c,1,'the dance hold is anchored to the pre-start logical
 assert.equal(heldTarget.socialDance,undefined,'ordinary NPC dance overlay cannot pile onto paired choreography');
 assert(!claims.has('dance-invitation'),'preparation cancel claims release on success');
 api.cancelDance();assert.notStrictEqual(window.NpcScheduling.provider(rec),heldTarget,'partner scheduler regains control after cancellation');standing=false;
-assert(api.askFestivalDance(walker).ok);const cancel=claims.get('dance-invitation').find(claim=>claim.actionId==='action2');
+assert(api.askFestivalDance(walker).ok);const cancel=claims.get('dance-invitation').find(claim=>claim.actionId==='interactB');
 cancel.onPress();const cancelledStarts=starts;standing=true;tick();assert.equal(api.pendingDance,null);assert.equal(starts,cancelledStarts,'cancel cannot start a late dance');
 rigReady=false;failure={code:'camera-busy'};assert(api.askFestivalDance(walker).ok);
 for(let n=0;n<45;n++)tick();
