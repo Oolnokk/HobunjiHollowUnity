@@ -136,19 +136,46 @@ async function bake(map,rules,base){
 async function acquire(map,r,base){let entries=cache.get(map);if(!entries){entries=new Map();cache.set(map,entries);}const key=JSON.stringify(r)+'|'+map.version+'|'+base;let e=entries.get(key);if(!e){e={refs:0,promise:bake(map,r,base)};entries.set(key,e);e.promise.then(()=>baked++,()=>{if(entries.get(key)===e)entries.delete(key);});}e.refs++;let texture;try{texture=await e.promise;}catch(err){e.refs--;throw err;}let released=false;return {texture,release(){if(released)return;released=true;if(--e.refs===0){bakedBytes-=texture.image.width*texture.image.height*4;texture.dispose();if(entries.get(key)===e)entries.delete(key);baked--;}}};}
 function progress(amount){return amount>0?1:0;}
 function amountFor(amount,id){return typeof amount==='object'?Number(amount?.[id])||0:amount;}
-function setBuildup(root,amount){const s=bindings.get(root);if(!s)return;s.amount=amount;for(const e of s.meshes.values()){const map=e.statusIds.some(id=>progress(amountFor(amount,id)))?e.handle.texture:e.original.map;if(e.material.map!==map)e.material.map=map;}}
-function clear(root){const s=bindings.get(root);if(!s)return;s.cancelled=true;for(const [mesh,e] of s.meshes){if(mesh.material===e.material)mesh.material=e.original;e.material.dispose();e.handle.release();}bindings.delete(root);}
+function setBuildup(root,amount){
+  const s=bindings.get(root);if(!s)return;s.amount=amount;
+  for(const e of s.meshes.values()){
+    const active=e.statusIds.some(id=>progress(amountFor(amount,id)));
+    for(const slot of e.slots){const map=active?slot.handle.texture:slot.original.map;if(slot.material.map!==map)slot.material.map=map;}
+  }
+}
+function releaseSlots(slots){for(const slot of slots){slot.material?.dispose();slot.handle.release();}}
+function clear(root){
+  const s=bindings.get(root);if(!s)return;s.cancelled=true;
+  for(const [mesh,e] of s.meshes){if(mesh.material===e.material)mesh.material=e.original;releaseSlots(e.slots);}
+  bindings.delete(root);
+}
 async function apply(root,anatomy,raw,base,amount=99){
   if(!root||!anatomy)return;clear(root);const s={cancelled:false,amount,meshes:new Map()};bindings.set(root,s);
-  const desired=new Map();for(const r of (raw||[]).map(normalize))if(r.enabled)for(const region of r.regions)anatomy.surfaceNode?.(region)?.traverse?.(mesh=>{if(mesh.isMesh&&!Array.isArray(mesh.material)&&mesh.material?.map?.image)(desired.get(mesh)||desired.set(mesh,[]).get(mesh)).push(r);});
+  const desired=new Map(); // One list of static masks per mesh, including front/back skinned material slots.
+  for(const r of (raw||[]).map(normalize))if(r.enabled)for(const region of r.regions)anatomy.surfaceNode?.(region)?.traverse?.(mesh=>{
+    if(!mesh.isMesh||![].concat(mesh.material||[]).some(m=>m?.map?.image))return;
+    const rules=desired.get(mesh)||[];if(!rules.includes(r))rules.push(r);desired.set(mesh,rules);
+  });
   await Promise.all([...desired].map(async ([mesh,rules])=>{
-    const original=mesh.material;let handle,material;try{handle=await acquire(original.map,rules,base||document.baseURI);if(s.cancelled||mesh.material!==original){handle.release();return;}
-      material=original.clone();material.onBeforeCompile=original.onBeforeCompile;
-      material.customProgramCacheKey=original.customProgramCacheKey;
-      const statusIds=rules.map(r=>r.statusId); // All active masks share the same baked texture.
-      material.map=statusIds.some(id=>progress(amountFor(s.amount,id)))?handle.texture:original.map;
-      material.needsUpdate=true;mesh.material=material;s.meshes.set(mesh,{original,material,handle,statusIds});
-    }catch(e){material?.dispose();handle?.release();lastError=String(e.message||e);throw e;}
+    const original=mesh.material,originals=Array.isArray(original)?original:[original],replacements=originals.slice(),slots=[];
+    const statusIds=rules.map(r=>r.statusId); // A shared combined texture per original front/back image.
+    try{
+      for(let i=0;i<originals.length;i++){
+        const source=originals[i];if(!source?.map?.image)continue;
+        const handle=await acquire(source.map,rules,base||document.baseURI);
+        const slot={original:source,handle,material:null};slots.push(slot);
+        if(s.cancelled||mesh.material!==original){releaseSlots(slots);return;}
+        const material=source.clone();slot.material=material;replacements[i]=material;
+        material.onBeforeCompile=source.onBeforeCompile;material.customProgramCacheKey=source.customProgramCacheKey;
+        material.map=statusIds.some(id=>progress(amountFor(s.amount,id)))?handle.texture:source.map;
+        material.needsUpdate=true;
+      }
+      if(!slots.length)return;
+      if(s.cancelled||mesh.material!==original){releaseSlots(slots);return;}
+      // Replace the complete array atomically; preserve non-textured slots and material indices.
+      const material=Array.isArray(original)?replacements:replacements[0];
+      mesh.material=material;s.meshes.set(mesh,{original,material,slots,statusIds});
+    }catch(e){releaseSlots(slots);lastError=String(e.message||e);throw e;}
   }));
 }
 global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,bakeStatic,paintRuinPixels,progress,apply,clear,setBuildup,debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth})});
