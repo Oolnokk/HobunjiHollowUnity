@@ -101,7 +101,7 @@ Depth-mask participation is a construction-time choice: the shared ice/stone gro
 | Wilderness streaming chunks | `js/wilderness-chunks.js` | `WildernessChunks` |
 | Interior/building lighting | `js/farmhouse-flat-lighting.js`, `js/furniture-light-registry.js` | |
 | Pixel ratio / mobile budget | `js/mobile-render-budget.js` | `MobileRenderBudget` |
-| Static-scenery roots hidden for the PNG-depth and outline passes only (cached layer unions, fail open) | `js/aux-pass-root-prune.js` | `AuxPassRootPrune` |
+| Static-scenery roots hidden for the PNG-depth and outline passes, and for the held-gear-only / water-only replay draws in `held-object-render-order.js` (cached layer unions, fail open, never nested) | `js/aux-pass-root-prune.js` | `AuxPassRootPrune` |
 | Frame-time reaction: lowers animal X-ray replays, then the player's X-ray under sustained load; restores with backoff; never overrides depth outlines (Settings → Render optimizations → Adaptive render quality) | `js/render-quality-governor.js` | `RenderQualityGovernor` |
 | Per-frame `dt` cap (default 40 ms; per-device lever `GameFeel.setMaxFrameDtMs`) | `js/game-feel.js` | `GameFeel` |
 | Shadow map refresh cadence | `js/shadow-map-refresh-throttle.js` | |
