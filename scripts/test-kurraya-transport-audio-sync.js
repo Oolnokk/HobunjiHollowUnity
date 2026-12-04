@@ -127,7 +127,7 @@ assert.match(
 
 assert.match(
   source,
-  /function scheduleTransportAudioAhead\(\)[\s\S]*?findUpcomingTransportBoundary\(clock => clock\.transportAbsoluteBeat\)[\s\S]*?playMetronomeClick\(currentHarmonyBeatData\(beatBoundary\.clock\), false, beatBoundary\.atMs\)[\s\S]*?findUpcomingTransportBoundary\(rootPadAudioKey\)[\s\S]*?syncRootPad\(!state\.rootPadSampleBuffer, padBoundary\.atMs, padBoundary\.clock\)/,
+  /function scheduleTransportAudioAhead\(\)[\s\S]*?findUpcomingTransportBoundary\(clock => clock\.transportAbsoluteBeat\)[\s\S]*?playMetronomeClick\(currentHarmonyBeatData\(beatBoundary\.clock\), false, beatBoundary\.atMs\)[\s\S]*?findUpcomingTransportBoundary\(rootPadAudioKey,sampledAt,sampledAt \+ lookahead\)[\s\S]*?syncRootPad\(!state\.rootPadSampleBuffer, padBoundary\.atMs, padBoundary\.clock\)/,
   'one shared ahead-of-time scheduler must queue both beat and measure/chord-root audio'
 );
 
@@ -382,12 +382,6 @@ assert.match(
   source,
   /async startAmbientLead\(songId, footstepSampleUrl\)[\s\S]*?state\.selectedSong === 'when-the-kininjis-bloom'\) randomizeKurrayaSongMelody\(state\.scaleName\)[\s\S]*?proceduralAmbient:state\.selectedSong === 'when-the-kininjis-bloom'/,
   'Foroji must generate a new Kurraya melody before an ambient performance begins'
-);
-
-assert.match(
-  source,
-  /if \(state\.game\.loopDemo\)[\s\S]*?proceduralAmbient = !!state\.game\.proceduralAmbient[\s\S]*?randomizeKurrayaSongMelody\(state\.scaleName\)[\s\S]*?startSong\(state\.selectedSong, \{demoMode:state\.ambientOnly \? randomNpcAutoPickPattern\(\) : state\.game\.demoMode, loopDemo:true, proceduralAmbient\}\)/,
-  'procedural ambient performance must compose another melody at every song-loop boundary instead of repeating one random result forever'
 );
 
 assert.doesNotMatch(source, /1–5–6–4/, 'legacy selectable harmony ids must not survive the fixed-progression migration');

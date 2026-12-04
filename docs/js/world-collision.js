@@ -230,10 +230,16 @@
   }
   // Read only on demand or during the existing opt-in performance capture.
   function performanceCounters(){return {...stats};}
-  function debugReportLines(area){
+  function debugReportLines(area,staticWindow){
     const snapshot=debugSnapshot(area),counts=snapshot.stats; // Copy only when requested.
     const average=counts.staticQueries?(counts.staticCandidates/counts.staticQueries).toFixed(2):'n/a';
     const lines=[`World collision: queries=${counts.queries} staticQueries=${counts.staticQueries} staticCandidates=${counts.staticCandidates} candidates/staticQuery=${average} declared=${snapshot.records.length} providers=${snapshot.nativeProviders.join(',')||'none'}`];
+    if(staticWindow){
+      const timing=staticWindow.staticQueryTiming; // This timing is sampled only during the armed Pixel Probe capture.
+      const timingText=timing?.calls?`${timing.totalMs} ms total / ${timing.maxMs} ms worst`:'no timed queries'; // Distinguishes unsampled from a measured zero.
+      lines.push(`Static collision capture: ${staticWindow.staticQueries} queries, ${staticWindow.staticCandidates} visits, `
+        +`${staticWindow.candidatesPerStaticQuery??'n/a'} visits/query, peak ${staticWindow.maxStaticCandidatesPerSchedulerFrame??'n/a'} visits/frame, ${timingText}`);
+    }
     for(const record of snapshot.records.slice(0,24))lines.push(`  collision ${record.id}: ${record.role} ${JSON.stringify(record.bounds)}`);
     if(snapshot.records.length>24)lines.push(`  ... ${snapshot.records.length-24} more collision declarations`);
     lines.push(snapshot.latestChange);

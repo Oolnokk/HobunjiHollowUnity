@@ -62,10 +62,13 @@
   let lastSnowDepthUpdateMs = 0; // Mobile diagnostic for the last depth update.
   let textureState = 'not-requested';
   let snowTexture = null;
-  let slushTexture = null; // Shared baked RGBA material map for all Coldmuck chunks.
+  let slushTexture = null; // Shared baked opaque color map for all Coldmuck chunks.
+  let slushAlphaMask = null; // Shared linear-data opacity texture, sampled in absolute grid coordinates.
   let slushTextureState = 'not-requested'; // Pixel Probe: lazy bake success/failure.
   let surfaceSourceImage = null; // Retained only until the slush variant is baked.
-  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Wet mud through ice-rich snow; applied in the texture, not the shader.
+  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Wet mud through ice-rich snow.
+  const SLUSH_MASK_TILES = 48; // Repeat period in world-grid tiles; broad patches span several tiles.
+  const SLUSH_MASK_SIZE = 128; // Small power-of-two texture, baked once on first Coldmuck use.
   const materials = {}; // mode -> THREE.Material, built lazily and reused.
   const snowMaterialConsumers = new Set(); // Background-only snow material clones waiting for the shared snow texture to finish loading.
   let builtTiles = 0;
@@ -191,7 +194,7 @@
   }
 
   // Derive dirty, granular snow from the same canvas source as Western snow.
-  // All color and coverage variation is baked once, with no runtime noise shader.
+  // Keep the original grain in RGB only; coverage comes from a separate world-grid mask.
   function bakeSlushCanvas(image) {
     const width = image?.naturalWidth || image?.width;
     const height = image?.naturalHeight || image?.height;
@@ -216,21 +219,74 @@
     for (let i = 0; i < data.length; i += 4) {
       const coverage = data[i + 3] / 255; // Transparent source areas become watery rather than holes.
       const grain = Math.max(0, Math.min(1, 0.5 + (luminance(i) - center) / range));
-      const ice = coverage * grain; // Dark wet patches reveal the Deadgrass below; light ones retain ice.
+      const ice = coverage * grain; // Keep the authored color grain independent of macro opacity.
       data[i] = Math.round(88 + 120 * ice);
       data[i + 1] = Math.round(82 + 124 * ice);
       data[i + 2] = Math.round(72 + 133 * ice);
-      data[i + 3] = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
+      data[i + 3] = 255; // Do not multiply the independent macro mask by fine-grained alpha.
     }
     context.putImageData(pixels, 0, 0);
     return canvas;
   }
 
+  // Periodic smooth value noise, evaluated ONLY during the lazy texture bake.
+  // Wrap lattice indices so bilinear filtering across the repeat seam stays continuous.
+  function slushMaskNoise(u, v, cells, seed) {
+    const x = u * cells, y = v * cells; // Lattice coordinates for this octave.
+    const ix = Math.floor(x), iy = Math.floor(y); // Lower lattice corner.
+    const smooth = t => t * t * (3 - 2 * t);
+    const tx = smooth(x - ix), ty = smooth(y - iy); // Smooth interpolation weights.
+    const hash = (a, b) => {
+      const key = Math.imul((a % cells + cells) % cells + seed, 374761393)
+        ^ Math.imul((b % cells + cells) % cells + seed, 668265263); // Wrapped deterministic lattice seed.
+      const mixed = Math.imul(key ^ (key >>> 13), 1274126177); // Stable unsigned noise.
+      return ((mixed ^ (mixed >>> 16)) >>> 0) / 4294967295;
+    };
+    const top = hash(ix, iy) * (1 - tx) + hash(ix + 1, iy) * tx;
+    const bottom = hash(ix, iy + 1) * (1 - tx) + hash(ix + 1, iy + 1) * tx;
+    return top * (1 - ty) + bottom * ty;
+  }
+
+  function bakeSlushAlphaMask(THREE) {
+    const size = SLUSH_MASK_SIZE; // RGBA data texture keeps WebGL1/2 channel handling consistent.
+    const pixels = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size, v = (y + 0.5) / size; // Texel centers for seamless repeat.
+      const noise = 0.75 * slushMaskNoise(u, v, 4, 17) + 0.25 * slushMaskNoise(u, v, 8, 31);
+      const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft patches; fixed seed yields about 50% mean opacity.
+      const value = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
+      const i = (y * size + x) * 4; // Three.js reads the green channel of alphaMap.
+      pixels[i] = pixels[i + 1] = pixels[i + 2] = value;
+      pixels[i + 3] = 255;
+    }
+    const texture = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+    return texture;
+  }
+
+  function compileSlushMask(shader) {
+    // Three r128 uses one UV transform for map and alphaMap. Keep connected
+    // color UVs intact and sample alpha independently from absolute X/Z.
+    // Chunk vertices are already world-grid coordinates (identity parent).
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSlushMaskUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSlushMaskUv = position.xz / ' + SLUSH_MASK_TILES.toFixed(1) + ';');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSlushMaskUv;')
+      .replace('#include <alphamap_fragment>', '#ifdef USE_ALPHAMAP\n diffuseColor.a *= texture2D(alphaMap, vSlushMaskUv).g;\n#endif');
+  }
+
   function applySlushTexture(target) {
-    if (!target || !slushTexture) return;
+    if (!target || !slushTexture || !slushAlphaMask) return;
     target.map = slushTexture;
+    target.alphaMap = slushAlphaMask;
+    target.onBeforeCompile = compileSlushMask;
+    target.customProgramCacheKey = () => 'slush-world-mask-v1'; // Do not share the ordinary MeshBasicMaterial program.
     target.color.setHex(0xffffff); // Baked RGB is already tinted; don't multiply the fallback color.
-    target.opacity = 1; // Texture alpha alone controls 20–85% physical blending.
+    target.opacity = 1; // The separate alpha mask alone controls physical blending.
     target.needsUpdate = true;
   }
 
@@ -240,14 +296,18 @@
     try {
       const canvas = bakeSlushCanvas(surfaceSourceImage);
       if (!canvas) throw new Error('missing source image dimensions');
+      slushAlphaMask = bakeSlushAlphaMask(window.THREE);
       slushTexture = new window.THREE.CanvasTexture(canvas);
       slushTexture.wrapS = slushTexture.wrapT = window.THREE.RepeatWrapping;
       slushTexture.minFilter = slushTexture.magFilter = window.THREE.LinearFilter;
       slushTexture.generateMipmaps = false;
       slushTexture.needsUpdate = true;
-      slushTextureState = 'baked-rgba';
+      slushTextureState = 'baked-world-mask';
       applySlushTexture(materials.slush);
     } catch (error) {
+      slushAlphaMask?.dispose?.();
+      slushTexture?.dispose?.();
+      slushAlphaMask = slushTexture = null;
       slushTextureState = `bake-failed:${String(error?.message || error)}`; // Keep the 50% muddy fallback.
     } finally {
       surfaceSourceImage = null;
@@ -307,7 +367,7 @@
     if (preset.textured) ensureTexture();
     materials[mode] = new THREE.MeshBasicMaterial({
       color: preset.color,
-      map: mode === 'snow' ? snowTexture : null, // Slush binds its own baked RGBA variant below.
+      map: mode === 'snow' ? snowTexture : null, // Slush binds its own color and opacity textures below.
       side: THREE.DoubleSide,
       transparent: preset.transparent,
       opacity: preset.opacity,
@@ -1051,7 +1111,7 @@
     const mode = resolveMode();
     return {
       installed: true,
-      version: 12,
+      version: 13,
       active: Boolean(root),
       area: currentArea() || null,
       mode,
@@ -1059,13 +1119,14 @@
       groundProjectionLift: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
       shiftSnowFraction: window.TothalBlizzard?.snowCoverageFor?.(currentArea()) || 0,
       cameraCollision: hasCameraSurface(),
-      latestChange: 'Farm and wilderness trenches clear snow/slush down to dirt; live edits rebuild only local cap chunks without another whole-zone UV solve.',
+      latestChange: 'Coldmuck slush opacity now uses a separate world-grid mask across many tiles, independent of color grain and chunk UVs.',
       tileEditCount,
       lastTileEditChunks,
       edgeWidth: EDGE_WIDTH,
       opacity: MODE_PRESETS[mode]?.opacity ?? null, // Nominal fallback/readout; actual textured coverage is below.
       materialOpacity: materials[mode]?.opacity ?? null,
-      slushOpacityRange: mode === 'slush' ? (slushTexture ? SLUSH_ALPHA_RANGE : [0.50, 0.50]) : null,
+      slushOpacityRange: mode === 'slush' ? (slushAlphaMask ? SLUSH_ALPHA_RANGE : [0.50, 0.50]) : null,
+      slushMaskTiles: mode === 'slush' && slushAlphaMask ? SLUSH_MASK_TILES : null,
       slushTextureState,
       slushUvMapRuns,
       slushIndexedChunks: activeMode === 'slush' ? (root?.children?.length || 0) : 0, // Mobile QA: one footprint per emitted chunk.

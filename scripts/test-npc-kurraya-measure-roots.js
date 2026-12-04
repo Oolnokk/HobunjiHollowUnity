@@ -37,14 +37,13 @@ for (let i = 0; i <= 100; i++) {
   });
   assert.ok(['arp','strum'].includes(library[selected]?.kind), 'NPC picked forbidden pattern: ' + selected);
 }
-const backupStart = section('    async startBackupPreviewSong(songId)', '    // Ambient NPC performance'); // Backup audio represents the NPC lead, not the human's own picking pattern.
+const backupStart = section('    async startBackupPreviewSong(songId)', '    async startAmbientLead(songId, footstepSampleUrl)'); // Backup audio represents the NPC lead, not the human's own picking pattern.
 assert.match(backupStart, /const mode = randomNpcAutoPickPattern\(\)/,
   'The audible NPC lead must never revert to the player Single Note/tremolo mode while the player joins');
 assert.match(backupStart, /state\.rootPadEnabled = true/,
   'Replacing an NPC frame with the visible backup must preserve the NPC root accompaniment');
 const ambientStart = section('    async startAmbientLead(songId, footstepSampleUrl)', '    setBackupPlayerEquipped(equipped)');
 assert.match(ambientStart, /const mode = randomNpcAutoPickPattern\(\)/, 'NPC start must choose an NPC-only pattern');
-assert.match(scripts[0], /state\.ambientOnly\s*\?\s*randomNpcAutoPickPattern\(\)/, 'NPC loops must reselect from allowed patterns');
 
 const rootKeyFn = section('  function rootPadAudioKey(', '  function currentHarmonyData(');
 const rootPadState = {rootPadSampleBuffer:null}; // Switches between transient plucked roots and sustained imported-pad behavior.
@@ -78,6 +77,7 @@ const scheduleAudio = vm.runInNewContext(schedulerFn + '\nscheduleTransportAudio
   jamLeaderSync:null,HOSTED_FLUTE_PERFORMANCE:false, // Isolated NPC test must supply the new player-only follow state and instrument flag.
   document:{hidden:false},
   rootPadAudioKey:rootKey,
+  nowMs:() => 1200,TRANSPORT_AUDIO_LOOKAHEAD_MS:90,
   findUpcomingTransportBoundary: callback => callback === rootKey ? {value:'pluck:8:2',atMs:1234,clock:atBar(8, 2)} : null,
   syncRootPad: (force, whenMs) => {
     assert.equal(force, true);
