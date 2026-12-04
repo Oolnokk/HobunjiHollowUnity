@@ -5,7 +5,7 @@
   "seed": 279085357,
   "layers": [
     {
-      "name": "Floating buoyant wisps lifting the feet",
+      "name": "Long light wisps lift away from feet",
       "type": "magic",
       "magicId": "spirit-wisp",
       "anchor": "leftFoot",
@@ -13,40 +13,40 @@
         "leftFoot",
         "rightFoot"
       ],
-      "distribution": "sphere",
-      "radius": 0.065,
+      "distribution": "point",
+      "radius": 0,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 4,
-      "rate": 5,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.2,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": -0.65,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#b8eaff",
-      "colorB": "#b8eaff",
-      "blend": "additive",
-      "glow": 0.45,
-      "opacity": 0.78,
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 1.25,
+      "life": 0.85,
+      "lifeRandom": 0.1,
+      "size": 0.11,
+      "sizeRandom": 0.15,
+      "speed": 0.32,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.6,
+      "spin": 0,
+      "colorA": "#e5faff",
+      "colorB": "#a8d5e9",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.65,
       "opacityCurve": [
-        0,
+        0.2,
         1,
         0.85,
-        0.5,
+        0.55,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.6,
         1,
         1,
         0.75,
-        0
+        0.3
       ],
       "glowCurve": [
         0.25,
@@ -55,13 +55,26 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
-      ]
+      ],
+      "motion": "authored",
+      "orientation": "fixed",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
