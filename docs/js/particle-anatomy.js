@@ -11,7 +11,8 @@
     const temp=new T.Vector3(),nodeCache=new Map(); // Resolve stable rig nodes once; only rebind when the hand rig generation changes.
     let cachedHands=null;
     let legRoot=options.legs?.group||global.ProceduralLegAnimation?.handleForGroup?.(root)?.group;
-    if(!legRoot)root.traverse?.(node=>{if(!legRoot&&node.name?.endsWith('_procedural_feet'))legRoot=node;});
+    function findLegRoot(){if(legRoot?.parent)return legRoot;legRoot=options.legs?.group||global.ProceduralLegAnimation?.handleForGroup?.(root)?.group||null;if(!legRoot)root.traverse?.(node=>{if(!legRoot&&node.name?.endsWith('_procedural_feet'))legRoot=node;});return legRoot;}
+    findLegRoot();
     const hands=()=>options.hands||options.handRoot?.userData?.proceduralHandRig||avatar.userData?.proceduralHandRig;
     const b=rig?.headBoundsPx,center=rig?.headCentroidPx||rig?.pivotPx;
     // Torso landmarks follow opaque pixels below the head, rather than canvas padding.
@@ -42,12 +43,12 @@
       }
     }
     function nodeFor(id){
-      if(id==='ground')return legRoot?.parent||root;
+      if(id==='ground')return findLegRoot()?.parent||root;
       const match=/^(left|right)(Hand|Hip|Knee|Foot)$/.exec(id);
       if(match){const [,side,part]=match;
         if(part==='Hand'){const current=hands();if(cachedHands!==current){nodeCache.delete('leftHand');nodeCache.delete('rightHand');cachedHands=current;}}
         const cached=nodeCache.get(id);if(cached?.parent)return cached;
-        const found=part==='Hand'?cachedHands?.group?.getObjectByName?.(side+'_hand_socket'):legRoot?.getObjectByName?.(side+'_'+({Hip:'hip',Knee:'calf',Foot:'foot'}[part]));
+        const found=part==='Hand'?cachedHands?.group?.getObjectByName?.(side+'_hand_socket'):findLegRoot()?.getObjectByName?.(side+'_'+({Hip:'hip',Knee:'calf',Foot:'foot'}[part]));
         if(found)nodeCache.set(id,found);return found;
       }
       if(id==='weaponGrip'||id==='weaponTip')return options.weaponAnchor?.(id)||null;
@@ -89,8 +90,8 @@
     }
     function available(){return IDS.filter(id=>id==='surface'?!!canvas:!!resolve(id,temp));}
     function surfaceNode(id){
-      if(id==='portrait')return avatar;
-      if(/Hand$/.test(id)){const side=id.startsWith('left')?'left':'right';return nodeFor(id)?.getObjectByName?.(side+'_hand_visual')||null;}
+      if(id==='portrait')return options.portraitMeshes?.length?{traverse:fn=>{for(const mesh of options.portraitMeshes)if(mesh?.parent)fn(mesh);}}:rig?.skinnedPlane||null; // Do not paint equipment, pants, or unrelated descendants of a hostile root.
+      if(/Hand$/.test(id)){const side=id.startsWith('left')?'left':'right';return hands()?.group?.getObjectByName?.(side+'_hand_visual')||null;}
       if(/Foot$/.test(id))return nodeFor(id);
       return null;
     }
