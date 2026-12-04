@@ -205,7 +205,7 @@ const nativeRows=[{kind:'transitdoor',navigationAction:true,manualDoor:true,inpu
 let liveNativeRows=nativeRows, lastPopup=null, torchHeld=true, available=true;
 const nativeWindow={addEventListener(){}, AdventuringTools:{isHoldingTorch:()=>torchHeld},
   WorldPopupText:{syncInteractionPrompts(value){lastPopup=value;}},
-  InputBindings:{getCurrentBindings:()=>({desktop:{action3:'KeyF'}}),buttonLabel:code=>code==='KeyF'?'F':code}};
+  InputBindings:{getCurrentBindings:()=>({desktop:{action3:'KeyF',interactA:'KeyE'}}),buttonLabel:code=>code.replace(/^Key/,'')}};
 const nc=vm.createContext({window:nativeWindow,document:{getElementById:()=>({}),addEventListener(){}},console,inRuin:()=>true,currentRows:()=>liveNativeRows,refreshRows:()=>liveNativeRows,
   performance:{now:()=>100},lastRowsAt:100,lastRows:nativeRows,
   deps:{canUseAreaNavigation:()=>available},INPUT_CLAIM_OWNER:'dev-random-ruin',
@@ -233,7 +233,10 @@ liveNativeRows=[];assert.equal(nativePress(),true);assert.equal(opens,beforeNati
 liveNativeRows=nativeRows;available=false;nativePress();assert.equal(opens,beforeNative+1,'modal or character lock rejects stale native claim');
 available=true;
 vm.runInContext('syncWorldPopup(lastRows)',nc);
-assert.equal(lastPopup.promptInputs.length,1);assert.equal(lastPopup.promptInputs[0].actionId,'action3');
+assert.equal(lastPopup.promptInputs.length,2,'physical world prompt remains visible beside the held torch');
+assert.equal(lastPopup.promptInputs[1].actionId,'interactA');
+assert.equal(lastPopup.promptInputs[1].label,'E');
+assert.equal(lastPopup.promptInputs[0].actionId,'action3');
 assert.equal(lastPopup.promptInputs[0].label,'F');
 torchHeld=false;vm.runInContext('syncWorldPopup(lastRows);syncInputClaims(lastRows)',nc);
 assert.equal(lastPopup.promptInputs[0].actionId,'action3','stowing torch does not change door binding');
