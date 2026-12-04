@@ -5,49 +5,49 @@
   "seed": 3703184385,
   "layers": [
     {
-      "name": "Dark encroaching haze near the chest and limbs",
+      "name": "Cold sweat raining from head and shoulders",
       "type": "magic",
       "magicId": "petroleum-drop",
-      "anchor": "chest",
+      "anchor": "head",
       "anchors": [
-        "chest",
-        "leftHand",
-        "rightHand"
+        "head",
+        "leftShoulder",
+        "rightShoulder"
       ],
       "distribution": "sphere",
-      "radius": 0.065,
+      "radius": 0.05,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 2,
-      "rate": 3,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.17,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": 0.3,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#524969",
-      "colorB": "#524969",
+      "duration": 3.6,
+      "burst": 0,
+      "rate": 4,
+      "life": 0.42,
+      "lifeRandom": 0.1,
+      "size": 0.085,
+      "sizeRandom": 0.22,
+      "speed": 0,
+      "spread": 0,
+      "gravity": 3.2,
+      "drag": 0.12,
+      "spin": 0,
+      "colorA": "#c3e8f4",
+      "colorB": "#9fc9df",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.78,
+      "opacity": 0.92,
       "opacityCurve": [
-        0,
+        0.7,
         1,
-        0.85,
-        0.5,
+        1,
+        0.8,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.85,
         1,
         1,
-        0.75,
-        0
+        1,
+        0.75
       ],
       "glowCurve": [
         0.25,
@@ -56,13 +56,26 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
+        0.015,
+        0.04
+      ],
+      "rotation": [
         0,
-        0.025
-      ]
+        0,
+        0
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "orientationOffset": 180,
+      "stretch": 1.15,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
