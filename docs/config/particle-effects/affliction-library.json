@@ -7,7 +7,7 @@
       "category": "affliction",
       "recipe": "status-shamblingFooting",
       "path": "afflictions/shamblingFooting.json",
-      "metaphor": "Dragging, ashen feet"
+      "metaphor": "Rare ashen dust near dragging feet"
     },
     {
       "id": "woundedStamina",
@@ -15,7 +15,7 @@
       "category": "affliction",
       "recipe": "status-woundedStamina",
       "path": "afflictions/woundedStamina.json",
-      "metaphor": "Pain pulses radiating from the chest",
+      "metaphor": "Strained wound cuts; Occasional sharp exertion-pain rays",
       "instantPath": "afflictions/woundedStamina-burst.json",
       "instantRecipe": "status-woundedStamina-burst"
     },
@@ -25,7 +25,7 @@
       "category": "affliction",
       "recipe": "status-bleedingHealth",
       "path": "afflictions/bleedingHealth.json",
-      "metaphor": "Crimson droplets draining from the body"
+      "metaphor": "Fresh blood runs; Heavy blood drips from torso"
     },
     {
       "id": "congealedHealth",
@@ -33,7 +33,7 @@
       "category": "affliction",
       "recipe": "status-congealedHealth",
       "path": "afflictions/congealedHealth.json",
-      "metaphor": "Dark coagulated masses around the torso"
+      "metaphor": "Adhered dark clots"
     },
     {
       "id": "rentHealth",
@@ -41,7 +41,7 @@
       "category": "affliction",
       "recipe": "status-rentHealth",
       "path": "afflictions/rentHealth.json",
-      "metaphor": "A torn, fading outline of life"
+      "metaphor": "Rended soul fissures; Rare fragments of rended life"
     },
     {
       "id": "infectedStamina",
@@ -49,7 +49,7 @@
       "category": "affliction",
       "recipe": "status-infectedStamina",
       "path": "afflictions/infectedStamina.json",
-      "metaphor": "Nauseous green wisps rising from the abdomen",
+      "metaphor": "Localized unhealthy discoloration; Rare sickly abdominal vapor",
       "instantPath": "afflictions/infectedStamina-burst.json",
       "instantRecipe": "status-infectedStamina-burst"
     },
@@ -59,7 +59,7 @@
       "category": "affliction",
       "recipe": "status-windedStamina",
       "path": "afflictions/windedStamina.json",
-      "metaphor": "Short breath clouds around the mouth"
+      "metaphor": "Short puffs of breath only from mouth"
     },
     {
       "id": "frostbittenStamina",
@@ -67,7 +67,7 @@
       "category": "affliction",
       "recipe": "status-frostbittenStamina",
       "path": "afflictions/frostbittenStamina.json",
-      "metaphor": "Cold crystals on extremities",
+      "metaphor": "Planar frost sheen; Tiny ice glints on frost-coated extremities",
       "instantPath": "afflictions/frostbittenStamina-burst.json",
       "instantRecipe": "status-frostbittenStamina-burst"
     },
@@ -77,7 +77,7 @@
       "category": "affliction",
       "recipe": "status-entrancedHealth",
       "path": "afflictions/entrancedHealth.json",
-      "metaphor": "Mesmerizing rings around the eyes"
+      "metaphor": "Mesmerizing pulse directly across the eyes"
     },
     {
       "id": "bruisedHealth",
@@ -85,7 +85,7 @@
       "category": "affliction",
       "recipe": "status-bruisedHealth",
       "path": "afflictions/bruisedHealth.json",
-      "metaphor": "Purple inflammation spreading from tender areas"
+      "metaphor": "Feathered purple bruises"
     },
     {
       "id": "shatteredStamina",
@@ -93,7 +93,7 @@
       "category": "affliction",
       "recipe": "status-shatteredStamina",
       "path": "afflictions/shatteredStamina.json",
-      "metaphor": "Splinters of phantom pain around joints",
+      "metaphor": "Pulsing joint-pain rays",
       "instantPath": "afflictions/shatteredStamina-burst.json",
       "instantRecipe": "status-shatteredStamina-burst"
     },
@@ -103,7 +103,7 @@
       "category": "affliction",
       "recipe": "status-poisonedHealth",
       "path": "afflictions/poisonedHealth.json",
-      "metaphor": "Toxic bubbles and a green abdominal haze"
+      "metaphor": "Sickly green cast; Few rising toxic bubbles"
     },
     {
       "id": "burningHealth",
@@ -111,7 +111,7 @@
       "category": "affliction",
       "recipe": "status-burningHealth",
       "path": "afflictions/burningHealth.json",
-      "metaphor": "Radiant heat and ascending sparks"
+      "metaphor": "Planar charcoal; Small upward fire embers"
     },
     {
       "id": "kindlingHealth",
@@ -119,7 +119,7 @@
       "category": "affliction",
       "recipe": "status-kindlingHealth",
       "path": "afflictions/kindlingHealth.json",
-      "metaphor": "Smoldering embers beneath the skin"
+      "metaphor": "Localized smoldering scorch patches; Rare dull smoldering ember"
     },
     {
       "id": "furiousStamina",
@@ -127,7 +127,7 @@
       "category": "enhanced",
       "recipe": "status-furiousStamina",
       "path": "afflictions/furiousStamina.json",
-      "metaphor": "Hot red action sparks around hands"
+      "metaphor": "Short hot sparks at hands, ready for charged attacks"
     },
     {
       "id": "unshackledStamina",
@@ -135,7 +135,7 @@
       "category": "enhanced",
       "recipe": "status-unshackledStamina",
       "path": "afflictions/unshackledStamina.json",
-      "metaphor": "Loosened bands lifting away from wrists"
+      "metaphor": "Pale flowing curls lift off wrists"
     },
     {
       "id": "weightlessStamina",
@@ -143,7 +143,7 @@
       "category": "enhanced",
       "recipe": "status-weightlessStamina",
       "path": "afflictions/weightlessStamina.json",
-      "metaphor": "Floating buoyant wisps lifting the feet"
+      "metaphor": "Long light wisps lift away from feet"
     },
     {
       "id": "moralizedStamina",
@@ -151,7 +151,7 @@
       "category": "enhanced",
       "recipe": "status-moralizedStamina",
       "path": "afflictions/moralizedStamina.json",
-      "metaphor": "Steady pale wind curls rising through the chest"
+      "metaphor": "A steady upward breath of pale wind"
     },
     {
       "id": "resoluteFooting",
@@ -159,7 +159,7 @@
       "category": "enhanced",
       "recipe": "status-resoluteFooting",
       "path": "afflictions/resoluteFooting.json",
-      "metaphor": "Stable gold rings around the planted feet"
+      "metaphor": "Stable paired gold stance rings"
     },
     {
       "id": "resoluteHealth",
@@ -167,7 +167,7 @@
       "category": "enhanced",
       "recipe": "status-resoluteHealth",
       "path": "afflictions/resoluteHealth.json",
-      "metaphor": "Warm protective motes around the heart"
+      "metaphor": "Compact steady gold protective ring"
     },
     {
       "id": "mirroredHealth",
@@ -175,7 +175,7 @@
       "category": "enhanced",
       "recipe": "status-mirroredHealth",
       "path": "afflictions/mirroredHealth.json",
-      "metaphor": "Reflective shards hovering around the body"
+      "metaphor": "Cool reflective sheen; Rare silver flashes on the skin"
     },
     {
       "id": "windblownStamina",
@@ -183,7 +183,7 @@
       "category": "affliction",
       "recipe": "status-windblownStamina",
       "path": "afflictions/windblownStamina.json",
-      "metaphor": "Crosswind bands buffet the shoulders"
+      "metaphor": "Crosswind curls travel along actual imposed wind"
     },
     {
       "id": "leadboundStamina",
@@ -191,7 +191,7 @@
       "category": "affliction",
       "recipe": "status-leadboundStamina",
       "path": "afflictions/leadboundStamina.json",
-      "metaphor": "Dense iron-colored weights dragging ankles down"
+      "metaphor": "Dull leaden extremities; Low dark ankle bands, no airborne rocks"
     },
     {
       "id": "soulweightedHealth",
@@ -199,7 +199,7 @@
       "category": "affliction",
       "recipe": "status-soulweightedHealth",
       "path": "afflictions/soulweightedHealth.json",
-      "metaphor": "Dark descending soul threads from the chest"
+      "metaphor": "Kanthic debt stains; Slow heavy soul threads hang downward"
     },
     {
       "id": "veilmarkedHealth",
@@ -207,7 +207,7 @@
       "category": "affliction",
       "recipe": "status-veilmarkedHealth",
       "path": "afflictions/veilmarkedHealth.json",
-      "metaphor": "A luminous broken veil exposes the torso"
+      "metaphor": "Exposed spirit cross-mark; Rare sharp pale veil glint"
     },
     {
       "id": "currentStamina",
@@ -215,7 +215,7 @@
       "category": "enhanced",
       "recipe": "status-currentStamina",
       "path": "afflictions/currentStamina.json",
-      "metaphor": "Swift blue currents around the ankles"
+      "metaphor": "Fast blue curls around the feet, ready to dodge"
     },
     {
       "id": "temperedFooting",
@@ -223,7 +223,7 @@
       "category": "enhanced",
       "recipe": "status-temperedFooting",
       "path": "afflictions/temperedFooting.json",
-      "metaphor": "Heat-forged amber fragments around knees"
+      "metaphor": "Tempered amber sheen on striking extremities; Rare warm forge sparks at planted feet"
     },
     {
       "id": "pactHealth",
@@ -231,7 +231,7 @@
       "category": "enhanced",
       "recipe": "status-pactHealth",
       "path": "afflictions/pactHealth.json",
-      "metaphor": "Linked dark-purple protective threads"
+      "metaphor": "Dark protective pact threads; A small steady Kanthic pact seal"
     },
     {
       "id": "guardianHealth",
@@ -239,7 +239,7 @@
       "category": "enhanced",
       "recipe": "status-guardianHealth",
       "path": "afflictions/guardianHealth.json",
-      "metaphor": "Gentle white protective wisps surrounding the body"
+      "metaphor": "Occasional tiny white protective motes on the body"
     },
     {
       "id": "dementedStamina",
@@ -247,7 +247,7 @@
       "category": "affliction",
       "recipe": "status-dementedStamina",
       "path": "afflictions/dementedStamina.json",
-      "metaphor": "Distorted violet orbits around the head"
+      "metaphor": "Unstable violet afterimages spiral around the head"
     },
     {
       "id": "panickedStamina",
@@ -255,7 +255,7 @@
       "category": "affliction",
       "recipe": "status-panickedStamina",
       "path": "afflictions/panickedStamina.json",
-      "metaphor": "Erratic orange warning pulses at heart and head"
+      "metaphor": "Sudden orange fear rays by head"
     },
     {
       "id": "hypedStamina",
@@ -263,7 +263,7 @@
       "category": "enhanced",
       "recipe": "status-hypedStamina",
       "path": "afflictions/hypedStamina.json",
-      "metaphor": "Quick bright sparks at both hands"
+      "metaphor": "First bright attack-ready flash; Rapid second flash"
     },
     {
       "id": "exposed",
@@ -271,7 +271,7 @@
       "category": "debuff",
       "recipe": "status-exposed",
       "path": "afflictions/exposed.json",
-      "metaphor": "Red exposed-target pulses on torso"
+      "metaphor": "Single vulnerable-target ring on abdomen"
     },
     {
       "id": "sapped",
@@ -279,7 +279,7 @@
       "category": "debuff",
       "recipe": "status-sapped",
       "path": "afflictions/sapped.json",
-      "metaphor": "Energy leaking as downward gray wisps"
+      "metaphor": "Rare gray wisps sag downward from body"
     },
     {
       "id": "unsteady",
@@ -287,7 +287,7 @@
       "category": "debuff",
       "recipe": "status-unsteady",
       "path": "afflictions/unsteady.json",
-      "metaphor": "Broken rings at wavering feet"
+      "metaphor": "Brief broken foot-level balance marks"
     },
     {
       "id": "reeling",
@@ -295,7 +295,7 @@
       "category": "debuff",
       "recipe": "status-reeling",
       "path": "afflictions/reeling.json",
-      "metaphor": "Displaced, circling afterimages around the shoulders"
+      "metaphor": "Faint sideways shoulder afterimages"
     },
     {
       "id": "heavy",
@@ -303,7 +303,7 @@
       "category": "debuff",
       "recipe": "status-heavy",
       "path": "afflictions/heavy.json",
-      "metaphor": "Dark weight falling on shoulders and feet"
+      "metaphor": "Heavy dull shoulder shading; Occasional dark downward shoulder marks"
     },
     {
       "id": "sluggish",
@@ -311,7 +311,7 @@
       "category": "debuff",
       "recipe": "status-sluggish",
       "path": "afflictions/sluggish.json",
-      "metaphor": "Clinging gel around moving wrists"
+      "metaphor": "Sticky muted wrist coating; Slow short clinging threads below wrists"
     },
     {
       "id": "brittle",
@@ -319,7 +319,7 @@
       "category": "debuff",
       "recipe": "status-brittle",
       "path": "afflictions/brittle.json",
-      "metaphor": "Fracture-like white shards at vulnerable knees"
+      "metaphor": "Fine chalk fissures on feet; Rare little chalk fracture sparks"
     },
     {
       "id": "taxed",
@@ -327,7 +327,7 @@
       "category": "debuff",
       "recipe": "status-taxed",
       "path": "afflictions/taxed.json",
-      "metaphor": "Effortful red-orange chest pulses"
+      "metaphor": "Occasional muted orange effort pulse"
     },
     {
       "id": "enfeebled",
@@ -335,7 +335,7 @@
       "category": "debuff",
       "recipe": "status-enfeebled",
       "path": "afflictions/enfeebled.json",
-      "metaphor": "Pale energy slipping from the hands"
+      "metaphor": "Pale drained hand coloration"
     },
     {
       "id": "inhibited",
@@ -343,7 +343,7 @@
       "category": "debuff",
       "recipe": "status-inhibited",
       "path": "afflictions/inhibited.json",
-      "metaphor": "Faint constricting bands suppress healing"
+      "metaphor": "Dark interrupted healing bands"
     },
     {
       "id": "disoriented",
@@ -351,7 +351,7 @@
       "category": "debuff",
       "recipe": "status-disoriented",
       "path": "afflictions/disoriented.json",
-      "metaphor": "Slow asymmetric dizziness orbit"
+      "metaphor": "Slow pale dizziness loops around the head"
     },
     {
       "id": "trembling",
@@ -359,7 +359,7 @@
       "category": "debuff",
       "recipe": "status-trembling",
       "path": "afflictions/trembling.json",
-      "metaphor": "Fine sharp tremor marks at wrists and knees"
+      "metaphor": "Tiny nervous pulse marks at joints"
     },
     {
       "id": "startled",
@@ -367,7 +367,7 @@
       "category": "debuff",
       "recipe": "status-startled",
       "path": "afflictions/startled.json",
-      "metaphor": "Brief radiating amber alarm signals"
+      "metaphor": "Infrequent short pale alarm marks above head"
     },
     {
       "id": "potionTolerance",
@@ -375,7 +375,7 @@
       "category": "debuff",
       "recipe": "status-potionTolerance",
       "path": "afflictions/potionTolerance.json",
-      "metaphor": "Muted alchemical bubbles around the stomach"
+      "metaphor": "Occasional dull alchemical bubbles from stomach"
     },
     {
       "id": "knockdown",
@@ -383,7 +383,7 @@
       "category": "debuff",
       "recipe": "status-knockdown",
       "path": "afflictions/knockdown.json",
-      "metaphor": "Disrupted ground-contact burst"
+      "metaphor": "Prone body animation conveys knockdown; no persistent dust"
     },
     {
       "id": "exhausted",
@@ -391,7 +391,7 @@
       "category": "resource-state",
       "recipe": "status-exhausted",
       "path": "afflictions/exhausted.json",
-      "metaphor": "Heavy gray breath and draining energy"
+      "metaphor": "Exhaustion already represented by Black Stamina sweat"
     },
     {
       "id": "blackStamina",
@@ -399,7 +399,7 @@
       "category": "resource-state",
       "recipe": "status-blackStamina",
       "path": "afflictions/blackStamina.json",
-      "metaphor": "Cold sweat raining downward from the head and shoulders"
+      "metaphor": "Cold sweat raining from head and shoulders"
     },
     {
       "id": "drunkenFooting",
@@ -407,7 +407,7 @@
       "category": "affliction",
       "recipe": "status-drunkenFooting",
       "path": "afflictions/drunkenFooting.json",
-      "metaphor": "Swaying amber rings and unstable ground contact"
+      "metaphor": "Occasional wobbling foot-level ring"
     },
     {
       "id": "drunkenHealth",
@@ -415,7 +415,7 @@
       "category": "affliction",
       "recipe": "status-drunkenHealth",
       "path": "afflictions/drunkenHealth.json",
-      "metaphor": "Warm flushed cheeks and dull circulating haze"
+      "metaphor": "Warm facial flush"
     },
     {
       "id": "corrodedHealth",
@@ -423,7 +423,7 @@
       "category": "affliction",
       "recipe": "status-corrodedHealth",
       "path": "afflictions/corrodedHealth.json",
-      "metaphor": "Acidic erosion and fragments escaping the skin"
+      "metaphor": "Pitted acid corrosion; Tiny eroded flakes fall away"
     },
     {
       "id": "woundedHealth",
@@ -431,7 +431,7 @@
       "category": "affliction",
       "recipe": "status-woundedHealth",
       "path": "afflictions/woundedHealth.json",
-      "metaphor": "Localized red pain pulses in the torso",
+      "metaphor": "Deep cuts",
       "instantPath": "afflictions/woundedHealth-burst.json",
       "instantRecipe": "status-woundedHealth-burst"
     },
@@ -441,7 +441,7 @@
       "category": "affliction",
       "recipe": "status-scentMarkedHealth",
       "path": "afflictions/scentMarkedHealth.json",
-      "metaphor": "Distinctive rising scent wisps around the body"
+      "metaphor": "Sparse long curling scent trails"
     }
   ]
 }
