@@ -21,9 +21,9 @@ class Geometry {
   setIndex(value) { this.index = value; }
   computeBoundingBox() {
     const p = this.attributes.position; // Geometry extents needed by the production UV fallback.
-    this.boundingBox = { min: {x:Infinity,z:Infinity}, max:{x:-Infinity,z:-Infinity} };
-    for (let i = 0; i < p.count; i++) for (const axis of ['x','z']) {
-      const value = axis === 'x' ? p.getX(i) : p.getZ(i); // Reads the current vertex axis.
+    this.boundingBox = { min: {x:Infinity,y:Infinity,z:Infinity}, max:{x:-Infinity,y:-Infinity,z:-Infinity} };
+    for (let i = 0; i < p.count; i++) for (const axis of ['x','y','z']) {
+      const value = axis === 'x' ? p.getX(i) : axis === 'y' ? p.getY(i) : p.getZ(i); // Reads the current vertex axis.
       this.boundingBox.min[axis] = Math.min(this.boundingBox.min[axis], value);
       this.boundingBox.max[axis] = Math.max(this.boundingBox.max[axis], value);
     }
@@ -300,6 +300,10 @@ function verifyDugCover(testArea, testSeason, startCol, digCol, mode) {
     assert.ok(Math.abs(high.thickness-depth*2)<1e-6);
     assert.equal(high.buildCount,before.buildCount);
     assert.equal(high.slushUvMapRuns,before.slushUvMapRuns);
+    for (const mesh of scene.children[0].children) {
+      const p=mesh.geometry.getAttribute('position');
+      for (let i=0;i<p.count;i++) assert.ok(p.getY(i)<=mesh.geometry.boundingBox.max.y+1e-6,'dynamic slush remains inside conservative culling bounds');
+    }
     assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-high.thickness)<1e-6);
     assert.ok(Math.abs(api.projectionLiftAt(digCol+.5,1.5)-high.thickness)<1e-6);
     grid[1][digCol]={type:'trench',depth:1};

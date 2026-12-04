@@ -336,6 +336,8 @@
   let thunderPreload = null;
   function init(injectedDeps) {
     deps = injectedDeps;
+    sleetForecastDay = null; // Reinitialize cached weather when a preview/world supplies new dependencies.
+    sleetDebugAnchor = null;
     _bindRendererContextRecovery();
     ensurePresentationSurface({ reason: 'weather-init' });
     // Warm the real thunder recording once so a strike does not have to begin
@@ -815,7 +817,11 @@
   const SLEET_MELT_HOURS = 5; // Clear daylight hours needed to melt a full extra cap.
   const SLEET_ACCUMULATION_HOURS = 6; // Full-strength sleet hours needed to double baseline depth.
   let sleetForecastDay = null; // Cache the deterministic forecast once per raw day, not per frame.
-  let sleetToday = false, sleetYesterday = false; // Previous evening survives the night.
+  let sleetWindowsSource = null; // Identity of the authoritative saved rain schedule.
+  let sleetWindows = STORM_WINDOWS; // Cached current sleet spans; empty on ordinary rain days.
+  const NO_SLEET_WINDOWS = Object.freeze([]); // Reuse the dry forecast without per-frame allocations.
+  let sleetMorningAmount = 0; // Previous natural evening survives the night.
+  let cachedPreviousSleetWindows = NO_SLEET_WINDOWS; // Preserve the observed schedule across the next raw-day boundary.
   let sleetDebugAnchor = null; // Debug-only override starts from the actual depth at the selected clock time.
   const clampSleet = value => Math.max(0, Math.min(1, value));
 
@@ -824,30 +830,43 @@
   }
 
   function refreshSleetForecast(day) {
-    if (sleetForecastDay === day) return;
-    sleetForecastDay = day;
+    const source = deps?.calendar?.nextRainWindows; // Save/load already preserves this schedule.
+    if (sleetForecastDay === day && sleetWindowsSource === source) return;
     const clock = window.CalendarSystem;
     const storm = raw => {
-      const season = clock.seasonForDay?.(raw);
-      return raw >= 1 && season?.name === 'Coldmuck' && isStormDay(raw, season);
+      const season = clock?.seasonForDay?.(raw);
+      return raw >= 1 && season?.name === 'Coldmuck' && typeof deps?.seededRandom === 'function' && isStormDay(raw, season);
     };
-    sleetToday = storm(day);
-    sleetYesterday = storm(day - 1);
+    // The live schedule takes precedence over re-rolling a saved day's weather.
+    // Preview fixtures may lack it; use the same deterministic fallback as the previous day.
+    const windows = Array.isArray(source) ? source : storm(day) ? STORM_WINDOWS : NO_SLEET_WINDOWS;
+    sleetWindows = windows.some(span => Number(span?.strength) >= 3)
+      ? windows.filter(span => Number.isFinite(span?.start) && Number.isFinite(span?.end) &&
+          span.start >= 6 && span.end <= 30 && span.end > span.start && Number(span.strength) > 0)
+        .sort((a,b) => a.start-b.start) : NO_SLEET_WINDOWS;
+    // Previous natural storms can be reconstructed on load; no new save timer.
+    // When we observed the immediately previous schedule, use that actual schedule instead.
+    const previousWindows = sleetForecastDay === day - 1 && clock?.seasonForDay?.(day - 1)?.name === 'Coldmuck'
+      ? cachedPreviousSleetWindows : storm(day - 1) ? STORM_WINDOWS : NO_SLEET_WINDOWS;
+    if (sleetForecastDay !== day) sleetMorningAmount = naturalSleetAt(5.999, previousWindows, 0);
+    cachedPreviousSleetWindows = sleetWindows;
+    sleetForecastDay = day;
+    sleetWindowsSource = source;
   }
 
   function daylightHours(start, end) {
     return Math.max(0, Math.min(18, end) - Math.max(6, start)); // Civil daylight, excluding dusk/night.
   }
 
-  function naturalSleetAt(hour, storm, initial) {
+  function naturalSleetAt(hour, windows, initial) {
     const end = hour < 6 ? hour + 24 : hour;
     let value = initial, cursor = 6; // Integrate only forecast boundaries; no hourly or frame loop.
-    for (const span of storm ? STORM_WINDOWS : []) {
+    for (const span of windows) {
       if (end <= cursor) break;
       value = clampSleet(value - daylightHours(cursor, Math.min(end, span.start)) / SLEET_MELT_HOURS);
       if (end <= span.start) return value;
-      value = clampSleet(value + (Math.min(end, span.end) - span.start) * span.strength / (3 * SLEET_ACCUMULATION_HOURS));
-      cursor = span.end;
+      value = clampSleet(value + Math.max(0, Math.min(end, span.end) - Math.max(cursor, span.start)) * span.strength / (3 * SLEET_ACCUMULATION_HOURS));
+      cursor = Math.max(cursor, span.end);
     }
     return clampSleet(value - daylightHours(cursor, end) / SLEET_MELT_HOURS);
   }
@@ -856,8 +875,7 @@
     refreshSleetForecast(day);
     // The five daylight hours before the 11:00 storm clear any previous maximum;
     // therefore yesterday's final depth does not depend on any older forecast.
-    const initial = sleetYesterday ? naturalSleetAt(5.999, true, 0) : 0;
-    return naturalSleetAt(hour, sleetToday, initial);
+    return naturalSleetAt(hour, sleetWindows, sleetMorningAmount);
   }
 
   function absoluteSleetHour(day, hour) {
@@ -871,13 +889,16 @@
 
   function getSlushAccumulation() {
     const day = Number(deps?.calendar?.day), clock = window.CalendarSystem;
-    if (!Number.isInteger(day) || day < 1 || clock?.currentSeason?.()?.name !== 'Coldmuck') return 0;
+    if (!Number.isInteger(day) || day < 1 || clock?.currentSeason?.()?.name !== 'Coldmuck') {
+      sleetDebugAnchor = null; // Forced weather cannot carry an old winter's accumulated cap into a new one.
+      return 0;
+    }
     const hour = Number(clock.getHour());
     if (!Number.isFinite(hour)) return 0;
     const natural = naturalSlushFraction(day, hour);
     if (!debugWeatherOverride) return natural;
     const absolute = absoluteSleetHour(day, hour);
-    if (!sleetDebugAnchor || absolute < sleetDebugAnchor.absolute) sleetDebugAnchor = {absolute, amount:natural};
+    if (!sleetDebugAnchor || absolute < sleetDebugAnchor.absolute || absolute - sleetDebugAnchor.absolute >= 56 * 24) sleetDebugAnchor = {absolute, amount:natural};
     const anchor = sleetDebugAnchor;
     return clampSleet(debugWeatherOverride === 'storm'
       ? anchor.amount + (absolute - anchor.absolute) / SLEET_ACCUMULATION_HOURS
@@ -888,7 +909,7 @@
     const calendar = deps?.calendar;
     if (!calendar?.isRaining || window.CalendarSystem?.currentSeason?.()?.name !== 'Coldmuck') return 0;
     refreshSleetForecast(calendar.day);
-    return (debugWeatherOverride ? debugWeatherOverride === 'storm' : sleetToday)
+    return (debugWeatherOverride ? debugWeatherOverride === 'storm' : sleetWindows.length > 0)
       ? Math.max(0, Number(calendar.rainStrength) || 0) : 0;
   }
 
@@ -947,6 +968,10 @@
       const amount = getSlushAccumulation(), day = Number(deps?.calendar?.day), hour = Number(window.CalendarSystem?.getHour?.());
       sleetDebugAnchor = next && window.CalendarSystem?.currentSeason?.()?.name === 'Coldmuck' && Number.isFinite(day) && Number.isFinite(hour)
         ? {absolute:absoluteSleetHour(day,hour), amount} : null;
+    }
+    if (!next && debugWeatherOverride && Array.isArray(deps?.calendar?.nextRainWindows)) {
+      const windows = deps.calendar.nextRainWindows; // Restore the forecast label as well as precipitation strength.
+      deps.calendar.weather = windows.some(span => Number(span?.strength) >= 3) ? 'storm' : windows.length ? 'rain' : 'clear';
     }
     debugWeatherOverride = next;
     debugWeatherOwner = debugWeatherOverride ? String(owner || 'arena') : null;
