@@ -122,10 +122,14 @@
     const target = Number.isFinite(Number(count)) && Number(count) > 0 ? Math.floor(Number(count)) : lo + Math.floor(rng() * (hi - lo + 1));
     if (!target) return null;
     const [ex, ez] = Array.isArray(exit) ? exit : [Infinity, Infinity];
-    const pool = (Array.isArray(safeFloor) && safeFloor.length ? safeFloor : floor).filter(([c, r]) => {
+    const roomy = (Array.isArray(safeFloor) && safeFloor.length ? safeFloor : floor).filter(([c, r]) => {
       const t = clearance.get(key(c, r));
-      return t && t[1] - t[0] >= MIN_HEADROOM && !reserved.has(key(c, r)) && Math.hypot(c - ex, r - ez) >= EXIT_CLEAR_TILES;
+      return t && t[1] - t[0] >= MIN_HEADROOM && !reserved.has(key(c, r));
     });
+    // Small caves may have no roomy tile EXIT_CLEAR_TILES away: keep the far part of the cave instead.
+    const farthest = roomy.reduce((m, [c, r]) => Math.max(m, Math.hypot(c - ex, r - ez)), 0);
+    const exitClear = Math.min(EXIT_CLEAR_TILES, farthest * .6);
+    const pool = roomy.filter(([c, r]) => Math.hypot(c - ex, r - ez) >= exitClear);
     const hover = (c, r) => { const t = clearance.get(key(c, r)); return +Math.min(t[0] + HOVER_ABOVE_GROUND, t[1] - ROOF_MARGIN - BODY.height * 2 - .05).toFixed(3); };
     const centre = (c, r) => ({ x: c + .5, z: r + .5, y: hover(c, r) });
     const lineClear = (a, b) => adapter.flightClear(a.x, a.y + BODY.height, a.z, b.x, b.y + BODY.height, b.z);

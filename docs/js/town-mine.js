@@ -345,6 +345,9 @@
     const skeeriFlock = encounter.skeeri > 0 ? window.MineSkeeriFlock?.plan?.({ floorNumber, floor: generated.floor, safeFloor: safePlacementFloor,
       reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, rng: seededRng(`${visitSeed}_skeeri`), seed: visitSeed,
       count: encounter.skeeri, tradition: encounter.tradition || 'natural', genotypes: encounter.tradition ? 3 : 1, nest: !encounter.tradition }) || null : null;
+    if (encounter.skeeri > 0 && !skeeriFlock?.birds?.length) { // No roost fits this cave: those Skeeri become humanoids.
+      encounter.kinds.push(...Array.from({ length: encounter.skeeri }, () => encounter.tradition ? 'mao-ao-skeleton' : 'ghoul'));
+    }
     if (skeeriFlock?.nest) excluded.add(`${skeeriFlock.nest.col},${skeeriFlock.nest.row}`); // Keep rocks and enemies off the nest.
     const ordinaryRockCount = Math.min(safePlacementFloor.length, Math.max(8, Math.min(24, Math.round(generated.floor.length / 7)))); // Used to make searching for a weak patch a real mining process without sealing the cave.
     const ordinaryTiles = pickSeparatedTiles(rng, safePlacementFloor, excluded, ordinaryRockCount);
