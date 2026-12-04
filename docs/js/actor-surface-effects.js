@@ -65,13 +65,25 @@ const num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Nu
 const png=v=>typeof v==='string'&&v.length<1500000&&(/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(v)||(/^assets\/[\w./ -]+\.png$/i.test(v)&&!v.includes('..')))?v:'';
 const color=(v,d)=>/^#[0-9a-f]{6}$/i.test(v||'')?v:d;
 function normalize(r={}){
-  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','reveal'].includes(r.mode)?r.mode:'reveal',regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:r.shape==='blotches'?'blotches':'strips',coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
+  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','reveal'].includes(r.mode)?r.mode:'reveal',regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
 }
 function maskDefaults(eligible,w,h,r){
   const b=new Uint8Array(w*h);let left=w,right=0,top=h,bottom=0;
   for(let p=0;p<b.length;p++)if(eligible[p]){const x=p%w,y=Math.floor(p/w);left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
   if(right<=left||bottom<=top)return b;const span=Math.min(right-left,bottom-top);
   if(r.mode!=='reveal'){b.set(eligible);return b;}
+  if(r.shape==='patches'){
+    // Feathered discoloration in opaque portrait bounds; one bounded bake, never an animated mask.
+    const patches=r.patches.length?r.patches:[{x:.45,y:.65,rx:.17,ry:.12}];
+    for(const p of patches){
+      const cx=left+(right-left)*p.x,cy=top+(bottom-top)*p.y,rx=Math.max(1,(right-left)*p.rx),ry=Math.max(1,(bottom-top)*p.ry);
+      for(let y=Math.max(top,Math.floor(cy-ry));y<=Math.min(bottom,Math.ceil(cy+ry));y++)for(let x=Math.max(left,Math.floor(cx-rx));x<=Math.min(right,Math.ceil(cx+rx));x++){
+        const i=y*w+x;if(!eligible[i])continue;
+        const q=((x-cx)/rx)**2+((y-cy)/ry)**2;
+        if(q<1){const t=1-q;b[i]=Math.max(b[i],Math.round(255*t*t*(3-2*t)));}
+      }
+    }return b;
+  }
   if(r.shape==='blotches'){b.set(global.ToolMetalRecolor.buildOxidationMask(eligible,w,h,r.coverage,{seed:r.seed,blotchCount:6,separateBlotches:true,looseBlotches:true}));return b;}
   const strips=r.strips.length?r.strips:[{x:.32,y:.48,length:.24,width:.012,angle:-35},{x:.54,y:.63,length:.23,width:.012,angle:-42},{x:.69,y:.78,length:.16,width:.01,angle:-28}];
   for(const [j,s] of strips.entries()){
@@ -96,7 +108,7 @@ function bakeStatic(source,w,h,raw,maskInput=null,overlay=null){
     const i=p*4;
     if(!eligible[p]||ink[p]||(!mask[p]&&!outline?.[p])){for(let c=0;c<3;c++)painted[i+c]=source[i+c];continue;}
     if(outline?.[p]){for(let c=0;c<3;c++)painted[i+c]=edge[c];continue;}
-    if(r.mode==='reveal'){const alpha=r.opacity*(overlay?overlay[i+3]/255:1);for(let c=0;c<3;c++)painted[i+c]=source[i+c]*(1-alpha)+(overlay?overlay[i+c]:fill[c])*r.brightness*alpha;}
+    if(r.mode==='reveal'){const alpha=r.opacity*(r.shape==='patches'&&!maskInput?mask[p]/255:1)*(overlay?overlay[i+3]/255:1);for(let c=0;c<3;c++)painted[i+c]=source[i+c]*(1-alpha)+(overlay?overlay[i+c]:fill[c])*r.brightness*alpha;}
   }
   return painted;
 }
