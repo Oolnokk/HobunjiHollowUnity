@@ -1209,6 +1209,7 @@
   }
 
   function isDenPackAlive(denKey) {
+    if (window.HarlyaoNightMarch?.hasShelteredNativePack?.(denKey)) return true;
     for (const c of deps.hostileObjects) if (c.denKey === denKey && c.health > 0) return true;
     return false;
   }
