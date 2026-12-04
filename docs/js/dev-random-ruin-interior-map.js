@@ -1897,6 +1897,11 @@
       movePlayerObjectsTo(entering.scene);
       repairRuinFloorShell(entering); // Seal only known walkable V50 floor cells; intentionally missing puzzle/shaft cells stay open.
       const s=DS.sampleSupport(entering.spawn.x,entering.spawn.z,{minY:-4,maxY:5,pad:.02}); entering.supportId=s?.id||null;entering.supportY=s?.y||0;
+      const entranceExit=entering.controls?.find(control=>control.kind==='exit'); // Anchor the exit to the sampled entrance support, not an assumed zero floor.
+      if(entranceExit){
+        entranceExit.floorY=entering.supportY;
+        entranceExit.point={...entranceExit.point,y:entering.supportY};
+      }
       entering.lastAcceptedPx={x:deps.player.x,y:deps.player.y}; entering.lastSafePx={...entering.lastAcceptedPx};
       syncRuinPresentationHeight(entering.supportY);
       deps._snapCameraTarget?.(); deps.refreshActionBar?.(); deps.closeMenu?.();

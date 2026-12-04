@@ -555,6 +555,9 @@ const vm = require('node:vm');
   assert.match(folderRecovery.get('mapChange').reason, /town → map_i_temple/);
 
   const gameSource = fs.readFileSync(path.join(repoRoot, 'docs/game.js'), 'utf8'); // Run the real transition functions to verify the save wiring and loading boundary.
+  assert.match(gameSource, /const elapsedFrameDt = Math\.max\(0, \(now - lastTime\) \/ 1000\)/, 'transition clock uses uncapped real frame time');
+  assert.match(gameSource, /updateSceneTransition\(elapsedFrameDt\)/, 'slow rendering cannot strand a transition behind the simulation timestep cap');
+  assert.match(gameSource, /const rawFrameDt = Math\.min\(window\.GameFeel\?\.maxFrameDt\?\.\(\) \?\? 0\.04, elapsedFrameDt\)/, 'gameplay physics retains its capped timestep');
   const transitionSource = gameSource.slice(gameSource.indexOf('      function startSceneTransition(callback)'), gameSource.indexOf('      // ── Enter / exit the interior'));
   const travelCalls = []; // Captures completed transitions without needing the WebGL game.
   const transitionContext = vm.createContext({ window: { HobunjiSaveCheckpoints: { saveMapChange: entry => travelCalls.push(entry) } }, travelCalls });

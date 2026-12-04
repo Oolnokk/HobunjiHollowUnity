@@ -10,7 +10,9 @@ const refreshEnd = game.indexOf('\n      function ', refreshStart + 1);
 const refresh = game.slice(refreshStart, refreshEnd >= 0 ? refreshEnd : refreshStart + 12000);
 assert.match(refresh,/const actionContext = \{ reticle, aimedObject: obj, objectActionIds: new Set\(\) \}/,
   'one refresh context carries aimed object and resolved IDs');
-assert.match(refresh,/const btns = computeActionButtons\(actionContext\)/,
+const codeLines = refresh.split('\n').filter(line => !line.trimStart().startsWith('//')).map(line => line.split('//')[0]).join('\n');
+assert.equal((codeLines.match(/\bcomputeActionButtons\(/g)||[]).length,1,'one provider pass for every HUD mode (excluding comments)');
+assert.match(refresh,/const resolvedButtons = computeActionButtons\(actionContext\)/,
   'context is reused by the action-bar provider pass');
 assert.match(refresh,/const objectActionIds = actionContext\.objectActionIds/,
   'interaction identity derives from the first resolved provider response');

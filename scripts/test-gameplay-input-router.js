@@ -59,14 +59,14 @@ const sourceRows=[corpseRow,competingRow,navRow];
 assert.deepEqual(Array.from(router.selectNavigationRows(sourceRows,true).rows),[corpseRow,navRow]);
 assert.equal(sourceRows.length,3,'arbitration does not mutate provider candidates');
 let doorPresses=0, otherPresses=0;
-router.setClaims('nav-test',[{actionId:'action3',priorityClass:'ruinNavigation',onPress(){doorPresses++;}}]);
-router.setClaims('non-nav-test',[{actionId:'action3',priority:999999,showInArch:true,onPress(){otherPresses++;}}]);
-assert.equal(router.claimFor('action3').ownerId,'nav-test','navigation reservation outranks even a legacy numeric claim');
+router.setClaims('nav-test',[{actionId:'enterTravel',priorityClass:'ruinNavigation',onPress(){doorPresses++;}}]);
+router.setClaims('non-nav-test',[{actionId:'enterTravel',priority:999999,onPress(){otherPresses++;}}]);
+assert.equal(router.claimFor('enterTravel').ownerId,'nav-test','navigation reservation outranks even a legacy numeric claim');
 assert.equal(router.createActionArchLayout(sourceRows,'tool',false).slots[0],corpseRow);
 assert.equal(router.createActionArchLayout(sourceRows,'tool',false).slots[2],navRow);
 assert.equal(router.resolveVisibleSlotButton(sourceRows,3,'tool',false,null,false,false),navRow);
-assert.equal(router.canStartSelector('action3',()=>{throw Error('selector evaluated despite a claim');}),false);
-router.route('action3','press',{source:'nav'}); router.route('action3','release',{source:'nav'});
+assert.equal(router.canStartSelector('action3',()=>true),true,'a travel claim leaves Action 3 available');
+router.route('enterTravel','press',{source:'nav'}); router.route('enterTravel','release',{source:'nav'});
 assert.equal(doorPresses,1); assert.equal(otherPresses,0);
 router.clearClaims('nav-test'); router.clearClaims('non-nav-test');
 assert.equal(router.canStartSelector('action3',()=>true),true);
@@ -284,5 +284,114 @@ elapsedMs += 30;
 combatInput.pressEnd(2);
 assert.equal(attackCount, 2, 'normal Action 2 attacks resume after contextual ownership clears');
 
+{
+// Exercise the real gameplay press adapter with an overlapping keyboard/mouse/controller binding.
+const boundPress = game.slice(game.indexOf('      function routeBoundGameplayPress('), game.indexOf('      function publishControllerStatus('));
+vm.runInContext(fs.readFileSync('docs/js/input-bindings.js', 'utf8'), context);
+const remaps = { desktop: { interact: 'KeyE', interactA: 'KeyE', weaponSwitch: 'KeyR', interactB: 'KeyR', action1: 'Mouse0', enterTravel: 'Space', jump: 'Space' },
+  controller: { interact: 'Button0', interactA: 'Button2', interactB: 'Button3', action3: 'Button2', weaponSwitch: 'Button3', lockOn: 'Button11', enterTravel: 'Button0' } };
+window.InputBindings.init({
+  INPUT_DEFAULTS: { actions: ['enterTravel', 'interactA', 'interactB'].map(id => ({ id, context: 'world' })) },
+  getInputBindings: () => remaps,
+});
+const worldTargets = new Map(); // Supplies live candidate availability at the physical edge.
+const edges = []; // Records the original owner even if a later binding changes.
+context.prepareWorldInput = id => worldTargets.get(id) || null;
+context.routePreparedWorldInput = (id, _target, source) => router.routePhysical(id, 'press', {source}, (actionId, phase) => {
+  edges.push([actionId, phase]);
+});
+context.routeGameplayInput = (id, phase, source) => router.routePhysical(id, phase, {source}, (actionId, edge) => {
+  edges.push([actionId, edge]);
+});
+vm.runInContext(boundPress, context);
+const press = (device, input, source, worldOnly = false) => context.routeBoundGameplayPress(device, input, source, null, null, worldOnly);
+const release = source => router.routePhysical(null, 'release', {source});
+assert.equal(press('desktop', 'KeyE', 'keyboard:KeyE', true), false, 'ordinary E can open the tool arch');
+worldTargets.set('interactA', { action: 'corpse_hold_loot' });
+assert.equal(press('desktop', 'KeyE', 'keyboard:KeyE', true), true);
+worldTargets.clear();
+remaps.desktop.interactA = 'Mouse0';
+assert.equal(release('keyboard:KeyE'), true);
+assert.deepEqual(edges.splice(0), [['interactA', 'press'], ['interactA', 'release']], 'changing target and remapping a held E preserve its release owner');
+assert.equal(press('desktop', 'Mouse0', 'mouse:0'), true);
+release('mouse:0');
+worldTargets.set('interactA', { action: 'obj_collect_goat' });
+assert.equal(press('desktop', 'Mouse0', 'mouse:0'), true);
+release('mouse:0');
+assert.deepEqual(edges.splice(0).filter(([, edge]) => edge === 'press'), [['action1','press'], ['interactA','press']], 'LMB remains an equipment action unless explicitly shared with a live world interaction');
+worldTargets.set('interactB', { action: 'obj_talk_goat' });
+press('controller', 'Button3', 'controller:Button3');
+release('controller:Button3');
+worldTargets.delete('interactB');
+press('controller', 'Button3', 'controller:Button3');
+release('controller:Button3');
+press('controller', 'Button11', 'controller:Button11');
+release('controller:Button11');
+assert.deepEqual(edges.splice(0).filter(([, edge]) => edge === 'press'), [['interactB','press'], ['weaponSwitch','press'], ['lockOn','press']]);
+worldTargets.set('enterTravel', true);
+assert.equal(press('desktop', 'Space', 'keyboard:Space', true), true, 'Space enters a valid target before jumping');
+release('keyboard:Space');
+assert.equal(press('controller', 'Button0', 'controller:Button0', true), true, 'A enters a valid target before controller Interact/Jump');
+assert.equal(press('controller', 'Button0', 'controller:Button0'), true, 'another consumer cannot dispatch the same physical edge again');
+release('controller:Button0');
+press('controller', 'Button2', 'controller:Button2');
+release('controller:Button2');
+remaps.controller.enterTravel = 'Button2';
+press('controller', 'Button2', 'controller:Button2');
+worldTargets.delete('enterTravel');
+release('controller:Button2');
+assert.deepEqual(edges.splice(0), [['enterTravel','press'],['enterTravel','release'],['enterTravel','press'],['enterTravel','release'],
+  ['interactA','press'],['interactA','release'],['enterTravel','press'],['enterTravel','release']], 'travel has priority on a remap and keeps its release when the target disappears');
+press('desktop', 'Space', 'keyboard:Space');
+release('keyboard:Space');
+press('controller', 'Button0', 'controller:Button0');
+release('controller:Button0');
+press('controller', 'Button2', 'controller:Button2');
+release('controller:Button2');
+worldTargets.delete('interactA');
+press('controller', 'Button2', 'controller:Button2');
+release('controller:Button2');
+assert.deepEqual(edges.splice(0).filter(([, edge]) => edge === 'press'), [['jump','press'],['interact','press'],['interactA','press'],['action3','press']], 'an unavailable travel target restores each normal action');
+window.GridTileAccessors = {getCurrentArea:()=> 'map_i_dev_random_ruin'};
+remaps.controller.enterTravel = 'Button0';
+assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',null,()=>false),'jump','dungeon A still jumps with no usable exit');
+assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',null,id=>id==='enterTravel'),'enterTravel','travel wins over the dungeon Jump fallback');
+const travelShift = {bindings:{Button0:'enterTravel'}}; // Used to test a held shift that offers travel on the same key as dungeon Jump.
+assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',travelShift,()=>false),'jump','an unavailable shifted travel action restores Jump');
+assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',travelShift,id=>id==='enterTravel'),'enterTravel');
+delete window.GridTileAccessors;
+worldTargets.set('interactA', {action:'obj_collect'});
+const originalRoute = context.routePreparedWorldInput; // Simulate a rejected exclusive hold.
+context.routePreparedWorldInput = () => false;
+assert.equal(press('desktop','Mouse0','mouse:0'),true);
+assert.equal(router.ownsPhysicalWorldInput('mouse:0'),true,'a rejected duplicate still owns its physical edge');
+assert.equal(press('desktop','Mouse0','mouse:0'),true,'repeat cannot start equipment');
+assert.equal(release('mouse:0'),true);
+assert.equal(router.hasPhysical('mouse:0'),false);
+assert.deepEqual(edges,[],'inert ownership never dispatches equipment or a second interaction');
+context.routePreparedWorldInput = originalRoute;
+
+}
+
+{
+  const implicit = { action:'obj_talk', allowed:true };
+  const explicit = { action:'obj_collect', inputAction:'action2', allowed:true };
+  const tool = { action:'weapon_attack', allowed:true };
+  const isWorld = button => button.action.startsWith('obj_');
+  const normal = router.assignWorldInputs([tool, implicit, explicit], isWorld);
+  const worldOnly = router.assignWorldInputs([implicit, explicit], isWorld);
+  assert.equal(normal[1].worldInput, 'interactA');
+  assert.equal(normal[2].worldInput, 'interactB');
+  assert.deepEqual(normal.slice(1), worldOnly, 'equipment order cannot change a logical prompt binding');
+  assert.equal(implicit.worldInput, undefined, 'provider rows are not mutated');
+  const legacy = router.assignWorldInputs([{action:'obj_rubble',inputAction:'interact'}], isWorld);
+  assert.equal(legacy[0].worldInput,'interactA','ordinary world row no longer leaks to the legacy A input');
+  const equipment = [{action:'dig'}, {action:'raise'}, {action:'fill'}];
+  assert.equal(router.resolveEquipmentButton(2,equipment[0],equipment,isWorld),equipment[1],'world rows cannot shift Dig into Raise');
+  assert.equal(router.resolveEquipmentButton(3,{action:'obj_door',navigationAction:true},equipment,isWorld),equipment[2],'travel cannot replace Fill on independent Action 3');
+  assert.equal(router.resolveEquipmentButton(1,normal[1],equipment,isWorld),equipment[0],'independent equipment remains available');
+  const third = {action:'obj_extra',worldInput:null};
+  assert.equal(router.resolveEquipmentButton(3,third,equipment,isWorld),third,'additional world controls retain intentional third slot');
+}
 assert.ok(fs.readFileSync('docs/index.html', 'utf8').includes('world-action-input-claims.js?v='), 'the canonical input router must load in the game');
 console.log('gameplay input router: input priority, tap/hold, context changes, combat holds and Attack 1/2 suppression passed');

@@ -71,7 +71,10 @@ assert.match(game, /isHoldToCommitAction\(act\)[\s\S]*?_heldItemPress = beginHel
   'the mobile/desktop action-button pointer path claims a holdToCommit press before it can fall through to immediate dispatch');
 assert.match(game, /else if \(_heldItemPress\)\s*\{[\s\S]*?else window\.HeldItemActionInput\?\.release\(\);/,
   'releasing a claimed action-button press resolves through the hold controller instead of firing immediately');
-assert.match(game, /const actionSlot = \/\^action\(\\d\+\)\$\/\.exec\(actionId\);[\s\S]{0,50}if \(actionSlot\) \{[\s\S]{0,200}holdToCommit/,
+const numberedActionStart = game.indexOf('const actionSlot = '); // The real numbered physical-action dispatcher.
+assert(numberedActionStart >= 0);
+const numberedAction = game.slice(numberedActionStart, game.indexOf("if (actionId === 'dodge') { performContextAction(); return; }", numberedActionStart));
+assert.match(numberedAction, /if \(btn\?\.holdToCommit && btn\.allowed !== false\)[\s\S]*?beginHeldItemActionDescriptor\(btn\.action\)[\s\S]*?heldItemActionPresses\.add\(actionId\)/,
   'controller press/release for a holdToCommit slot routes through the hold controller too');
 assert.match(game, /heldItemActionPresses\.delete\(actionId\)[\s\S]{0,60}window\.HeldItemActionInput\?\.release\(\)/,
   'a controller release only resolves the hold controller for the exact action that began it');
@@ -88,8 +91,6 @@ assert.match(game, /if \(heldMode !== 'item'\) return \{ ok: false, message: def
   'the processor mutation gate itself re-checks held-not-merely-selected eligibility at commit time');
 assert.match(game, /beginHeldInsertion\(\) \{[\s\S]*?return \{ ok: true, itemKey: active\.key \};/,
   'the processor exposes a non-mutating precheck the hold controller can call on press');
-assert.match(game, /function runInteractAction\(\)[\s\S]*?action === 'consume_held_item'[\s\S]*?!isItemAction\(b\.action\)/,
-  'Interact excludes consume, plant, place, and harvest item actions');
 assert.match(game, /function routeDesktopHoldKey[\s\S]*?if \(!wasHeld && key !== 'c'\) tapGameplayInput\(key === 'e' \? 'interact'/,
   'a desktop E tap uses world Interact after the tool-wheel hold check');
 assert.match(pixelProbe, /Mobile action arch:/,

@@ -13,7 +13,7 @@ const style = read('docs/style.css'); // Used to verify the touch dodge button s
 assert(slotColors.includes("dodge: '#A78BFA'"), 'dodge has a distinct electric-violet input color');
 assert(slotColors.includes('inputColors: INPUT_COLORS'), 'semantic prompt colors are exposed by the action arch');
 assert(style.includes('var(--dodge-input-color, #A78BFA)'), 'the touch dodge arch uses the shared dodge color');
-assert(game.includes('window.ActionPromptUI.resolveWorldPromptInputs(promptButtons, archLayout)'), 'game routes prompts through the extracted input resolver');
+assert(game.includes('window.ActionPromptUI.resolveWorldPromptInputs(promptButtons, archLayout, lastInputDevice, worldInputForButton)'), 'game routes prompts through the extracted input resolver');
 assert(game.includes('window.ActionPromptUI.createActionArchLayout(btns, heldMode, sitInteraction)'), 'game uses the extracted physical arch layout');
 assert(game.includes("applyAbt('btnItemAction2', archLayout.slots[4]"), 'rendered item arch slots come from that same layout');
 assert(game.includes('promptInputs,'), 'world prompt synchronization receives structured input hints');
@@ -39,11 +39,11 @@ const between = (source,start,end) => { // Extracts production input paths for e
   assert(a>=0&&b>a,'Missing live prompt seam: '+start);
   return source.slice(a,b);
 };
-const live={controller:{interact:'Button0',toolSelect:'Button5',action1:'RightTrigger',action2:'LeftTrigger',action3:'Button2'},desktop:{interact:'KeyE'}}; // Simulated player remaps.
+const live={controller:{interact:'Button0',toolSelect:'Button5',action1:'RightTrigger',action2:'LeftTrigger',action3:'Button2',enterTravel:'Button0'},desktop:{interact:'KeyE',enterTravel:'Space'}}; // Simulated player remaps.
 let device='controller',faced=true,torch=true; // Changed by tests to cover touch, keyboard and owned controller presses.
 const win={InputBindings:{
   getCurrentBindings:()=>live,
-  buttonLabel:code=>({Button0:'A',Button5:'RB',Button2:'X',Button9:'Start',RightTrigger:'RT',LeftTrigger:'LT',KeyE:'E'})[code]||'',
+  buttonLabel:code=>({Button0:'A',Button5:'RB',Button2:'X',Button9:'Start',RightTrigger:'RT',LeftTrigger:'LT',KeyE:'E',Space:'Space'})[code]||'',
   resolveActionForButton:(dev,code)=>dev==='controller'?(code==='Button0'?'jump':Object.entries(live.controller).find(([,v])=>v===code)?.[0]||null):null,
 },ActionArchSlotColors:{inputColors:{interact:'#aaa',jump:'#bbb',toolSelect:'#ccc',action1:'#ddd'}}}; // Same controller A Jump priority as the game.
 const promptSource=read('docs/js/action-prompt-ui.js'); // Actual binding-label implementation.
@@ -68,10 +68,10 @@ assert.equal(win.ActionPromptUI.resolveWorldPromptInputs([first,item],win.Action
 assert.deepEqual(win.ActionPromptUI.createActionArchLayout([first,item],'item',false).slots.slice(0,2),[first,item],'item mode fills consecutive physical slots');
 assert.deepEqual(win.ActionPromptUI.createActionArchLayout([climb,first],'tool',false).slots.slice(0,2),[first,undefined],'climb-only actions never occupy the physical arch');
 assert.deepEqual(ids([rubble]),['action1'],'rubble now shows RT rather than Jump A');
-assert.deepEqual(ids([torchSwing,torchThrow,door]),['action1','action2','action3'],'torch door shows controller X');
-live.controller.action3=null;
-assert.deepEqual(ids([torchSwing,torchThrow,door]),['action1','action2',''],'unbound Action 3 is not advertised');
-live.controller.action3='Button2';live.controller.interact='Button9';
+assert.deepEqual(ids([torchSwing,torchThrow,door]),['action1','action2','enterTravel'],'torch door keeps its separate controller binding');
+live.controller.enterTravel=null;
+assert.equal(win.ActionPromptUI.resolveWorldPromptInputs([door],null,'controller')[0].label,'','unbound travel has no controller hint');
+live.controller.enterTravel='Button0';live.controller.interact='Button9';
 assert.deepEqual(ids([rubble]),['interact'],'working remapped Interact stays available');
 device='touch';live.controller.interact='Button0';
 assert.deepEqual(ids([rubble]),['action1'],'touch uses physical Action 1, not nonexistent Interact button');
@@ -113,18 +113,46 @@ assert.equal(win.ActionPromptUI.worldPromptLabel('interact','touch'),'','no stan
 assert.equal(win.ActionPromptUI.worldPromptLabel('interact','controller'),'','ruin controller A cannot be Interact while Jump owns it');
 let result=null; // Captures real bridge output without rendering a scene.
 const deps={window:{...win,AdventuringTools:{isHoldingTorch:()=>torch},WorldPopupText:{syncInteractionPrompts:o=>{result=o;}}},
-  actionButtonsFromRows:rows=>rows.map(r=>({action:r.action,inputAction:r.inputAction||'action1',navigationAction:r.navigationAction===true,worldInteraction:true})),
+  actionButtonsFromRows:rows=>rows.map(r=>({action:r.action,inputAction:r.inputAction||'action1',navigationAction:r.navigationAction===true,worldInput:win.GameplayInputRouter.worldInputForSlot(r.inputAction||'action1'),worldInteraction:true})),
   PROXIMITY_DOOR_KINDS:new Set(['transitdoor']),promptAnchor:{parent:true},lastAnchor:null,
   ruinRoot:()=>null,currentDevice:()=>device,inRuin:()=>true,activeScene:()=>null}; // Minimal scene-independent test inputs.
 const syncRuin=new Function(...Object.keys(deps),
   between(ruin,'  function syncWorldPopup(rows) {','  function refreshRows(')+'return syncWorldPopup;')(...Object.values(deps));
 const row={kind:'transitdoor',action:'dev_ruin_world_door_0',inputAction:'action3',navigationAction:true},other={kind:'mechanism',action:'dev_ruin_world_1'}; // Door and unrelated action controls.
 const nativeIds=rows=>{syncRuin(rows);return result.promptInputs.map(p=>p.actionId);}; // Real bridge hints.
-device='controller';assert.deepEqual(nativeIds([row]),['action3'],'native controller torch door shows X');
-assert.deepEqual(nativeIds([other,row]),['action3'],'unrelated ruin Action 1 prompt is suppressed while holding torch');
-device='touch';assert.deepEqual(nativeIds([row]),['action3'],'native touch torch door shows third action');
-device='keyboard';assert.deepEqual(nativeIds([row]),['action3'],'keyboard door uses Action 3 instead of Interact');
-torch=false;assert.deepEqual(nativeIds([row]),['action3'],'normal door also uses Action 3');
+device='controller';assert.deepEqual(nativeIds([row]),['enterTravel'],'native controller torch door uses travel');
+assert.deepEqual(nativeIds([other,row]),['interactA','enterTravel'],'world binding remains visible while holding a torch');
+device='touch';assert.deepEqual(nativeIds([other,row]),['action3'],'touch keeps the equipped torch slots');
+assert.deepEqual(nativeIds([row]),['action3'],'native touch torch door shows third action');
+device='keyboard';assert.deepEqual(nativeIds([row]),['enterTravel'],'keyboard door uses its own binding');
+torch=false;assert.deepEqual(nativeIds([row]),['enterTravel'],'normal door also uses travel');
+
+// Exercise the shipped palette and binding resolver for default keys, remaps, and overlapping prompts.
+new Function('window','document',slotColors)(win,{readyState:'loading',addEventListener(){}});
+new Function('window',read('docs/js/input-bindings.js'))(win);
+win.InputBindings.init({INPUT_DEFAULTS:{actions:['enterTravel','interactA','interactB'].map(id=>({id,context:'world'}))},getInputBindings:()=>live});
+Object.assign(live.desktop,{interactA:'KeyE',interactB:'KeyR',action3:'KeyF'});
+Object.assign(live.controller,{interactA:'Button2',interactB:'Button3'});
+const interactions = [{action:'inspect',label:'Inspect Lever',worldInput:'interactA'},
+  {action:'take',label:'Take Rope',worldInput:'interactB'}]; // Real logical prompt IDs, independent of the displayed key names.
+const promptHints = (rows,device) => win.ActionPromptUI.resolveWorldPromptInputs(rows,null,device).map(({label,color})=>[label,color]); // Physical input segment only.
+assert.deepEqual(promptHints(interactions,'desktop'),[['E','#66B7FF'],['R','#FFD23F']]);
+assert.deepEqual(promptHints(interactions,'controller'),[['X','#66B7FF'],['Y','#FFD23F']]);
+const overflow={action:'obj_extra',worldInput:null};
+assert.equal(win.ActionPromptUI.resolveWorldPromptInputs([overflow],{slots:[overflow]},'controller')[0].label,'','unassigned world row cannot advertise RT');
+assert.deepEqual(promptHints([...interactions,door],'controller'),[['X','#66B7FF'],['Y','#FFD23F'],['A','#B8C5C0']]);
+assert.deepEqual(promptHints([door],'desktop'),[['Space','#B8C5C0']]);
+live.desktop.jump='Space';
+assert.deepEqual(promptHints([climb,door],'desktop'),[['','#6EE7B7'],['Space','#B8C5C0']],'a door owns Space over Jump');
+assert.deepEqual(promptHints([climb],'desktop'),[['Space','#6EE7B7']],'Jump resumes as soon as travel is unavailable');
+live.controller.enterTravel='Button2';
+assert.deepEqual(promptHints([...interactions,door],'controller'),[['','#66B7FF'],['Y','#FFD23F'],['X','#B8C5C0']],'travel owns a remapped shared X');
+live.desktop.interactA='KeyR';
+live.desktop.interactB='KeyE';
+assert.deepEqual(promptHints(interactions,'desktop'),[['R','#66B7FF'],['E','#FFD23F']],'the color follows the semantic action after remapping');
+live.desktop.interactB='KeyR';
+assert.deepEqual(promptHints(interactions,'desktop'),[['R','#66B7FF'],['','#FFD23F']],'only the winning action shows a shared binding');
+assert.deepEqual(promptHints([{...interactions[0],allowed:false},interactions[1]],'desktop'),[['','#66B7FF'],['R','#FFD23F']],'a blocked action cannot conceal the usable binding');
 
 const html=read('docs/index.html'),bootstrap=read('docs/js/dev-random-ruin-bootstrap.js'); // Both script loaders must invalidate stale cached builds.
 const hasVersionTag=(source,file)=>{ // Token value is intentionally not pinned: the cache-bust checker verifies it changed with the module.

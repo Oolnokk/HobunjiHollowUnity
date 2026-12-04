@@ -5,6 +5,7 @@
   let deps = null;
   let group = null;
   let rainSourceTexture = null;
+  let sleetSourceTexture = null; // One lazily generated shared ice-pellet/streak texture.
   const blizzardSourceTextures = []; // One texture per depth family, created only when snow uses it.
   let attachedScene = null;
   const layers = [];
@@ -77,24 +78,24 @@
     };
   }
 
-  function createRainSourceTexture() {
+  function createRainSourceTexture(sleet = false) {
     const THREE = deps.THREE;
-    cameraForward = new THREE.Vector3(0, 0, -1);
+    if (!cameraForward) cameraForward = new THREE.Vector3(0, 0, -1);
     const canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
     const random = mulberry32(0x484f4255);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = '#d8efff';
+    ctx.strokeStyle = sleet ? '#f0f8ff' : '#d8efff';
     ctx.lineCap = 'round';
     for (let i = 0; i < 74; i++) {
       const x = random() * canvas.width;
       const y = random() * canvas.height;
-      const length = 9 + random() * 27;
+      const length = sleet ? 2 + random() * 8 : 9 + random() * 27; // Sleet reads as short bright ice pellets rather than long rain streaks.
       const correctedAngle = (RAW_SPRITE_LEAN_DEG + SPRITE_PRE_ROTATION_DEG) * Math.PI / 180;
       ctx.globalAlpha = 0.28 + random() * 0.58;
-      ctx.lineWidth = 0.65 + random() * 1.15;
+      ctx.lineWidth = sleet ? 1.15 + random() * 1.5 : 0.65 + random() * 1.15;
       ctx.beginPath();
       ctx.moveTo(x, y);
       ctx.lineTo(x + Math.sin(correctedAngle) * length, y + Math.cos(correctedAngle) * length);
@@ -216,7 +217,7 @@
       mesh,
       material,
       uvTransform,
-      offsetY: { rain: index * 0.317, blizzard: index * 0.317 },
+      offsetY: { rain: index * 0.317, blizzard: index * 0.317, sleet: index * 0.317 },
       configIndex,
       contentKind: 'rain',
       config,
@@ -242,9 +243,9 @@
     if (layer.contentKind === kind) return;
     const texture = kind === 'blizzard'
       ? (blizzardSourceTextures[layer.configIndex] ??= createBlizzardSourceTexture(layer.configIndex))
-      : rainSourceTexture; // Weather switches share the existing artwork by depth family.
+      : kind === 'sleet' ? (sleetSourceTexture ??= createRainSourceTexture(true)) : rainSourceTexture; // Reuse one texture per precipitation family.
     layer.material.map = texture;
-    layer.material.color.set(kind === 'blizzard' ? 0xffffff : 0xcce8ff);
+    layer.material.color.set(kind === 'rain' ? 0xcce8ff : 0xffffff);
     layer.material.needsUpdate = true;
     layer.contentKind = kind;
   }
@@ -486,7 +487,8 @@
     const area = deps.getCurrentArea?.() ?? null;
     const shiftBlizzard = window.TothalBlizzard?.stormIntensityFor?.(area) || 0; // Independent of rain: snow must not trigger town flooding or crop watering.
     const precipitating = deps.isOutdoorArea() && (deps.calendar.isRaining || shiftBlizzard > 0);
-    const contentKind = area === WESTERN_SLOPE_ID || shiftBlizzard > 0 ? 'blizzard' : 'rain';
+    const contentKind = area === WESTERN_SLOPE_ID || shiftBlizzard > 0 ? 'blizzard'
+      : window.WeatherFX?.getSleetStrength?.() > 0 ? 'sleet' : 'rain'; // Reuse the rain pool and storm intensity; Tothal snow keeps priority.
 
     if (activeScene !== attachedScene) {
       attachedScene?.remove(group);
@@ -568,7 +570,7 @@
       precipitationGroupCount,
       strength: Math.max(deps?.calendar?.rainStrength || 0, (window.TothalBlizzard?.stormIntensityFor?.(area) || 0) * 6),
       tothalStorm: window.TothalBlizzard?.stormIntensityFor?.(area) || 0,
-      precipitationRenderer: blizzardActive ? 'rain-logic+blizzard-content' : 'rain',
+      precipitationRenderer: blizzardActive ? 'rain-logic+blizzard-content' : group?.visible && activeContentKind === 'sleet' ? 'rain-logic+sleet-content' : 'rain',
       precipitationLayout: settings.mode === 'rows' ? 'player-centered-camera-yaw-rows' : 'camera-sheets',
       rowYawRadians: rowYaw,
       rowTravelCoordinate,
@@ -579,9 +581,9 @@
       rowAssignmentScratchSize: rowAssignments.length,
       rowReassignments,
       rowAssignmentPasses,
-      precipitationTextureCount: Number(!!rainSourceTexture) + blizzardSourceTextures.filter(Boolean).length,
+      precipitationTextureCount: Number(!!rainSourceTexture) + Number(!!sleetSourceTexture) + blizzardSourceTextures.filter(Boolean).length,
       blizzardPreset: { ...BLIZZARD_PRESET },
-      activeContent: blizzardActive ? 'blizzard' : 'rain',
+      activeContent: group?.visible ? activeContentKind : 'rain',
       blizzardAudioRouting: typeof window.Music?.weatherRegionForArea === 'function',
       blizzardAudioOwner: 'Music',
       blizzardAudioRainStrength: BLIZZARD_AUDIO_RAIN_STRENGTH,

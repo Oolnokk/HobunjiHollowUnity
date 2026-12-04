@@ -119,17 +119,17 @@ assert(interactions.includes('const slotActions=SLOT_ACTIONS'), 'nearby ruin int
 assert(!simplePuzzles.includes("label:'Grab Rope'") && !simplePuzzles.includes('function attachRope(') && !simplePuzzles.includes('function canGrabShaftRope('), 'rope riding is airborne-only and must not claim weapon Action 1');
 assert(interior.includes("kind:'transitDoor'") && interior.includes("claimAction1:true"), 'hallway doors must be able to replace weapon Action 1 while nearby');
 assert(game.includes("window.DevRandomRuinInteractions?.getActionButtons?.()"), 'normal building-interior action resolution must consume ruin context actions before held attacks/items');
-assert(game.includes('const promptInputs = window.ActionPromptUI.resolveWorldPromptInputs(promptButtons, archLayout)')
+assert(game.includes('const promptInputs = window.ActionPromptUI.resolveWorldPromptInputs(promptButtons, archLayout, lastInputDevice, worldInputForButton)')
   && game.includes('window.ActionPromptUI.createActionArchLayout(btns, heldMode, sitInteraction)')
-  && actionPromptUi.includes('function resolveWorldPromptInputs(buttons, archLayout = null, device = getLastInputDevice())')
+  && actionPromptUi.includes('function resolveWorldPromptInputs(buttons, archLayout = null, device = getLastInputDevice(), worldInputForButton = null)')
   && actionPromptUi.includes('const physicalSlot = archLayout?.slots?.indexOf(button)'),
   'normal WorldPopupText prompts must resolve semantic inputs through the extracted physical action-arch mapper (behavior covered by test-interaction-prompt-input-colors.js)');
 assert(interactions.includes('normalActionBarProvider:true') && interactions.includes('function syncWorldPopup(rows)') && interactions.includes('syncWorldPopup(rows)'), 'ruin interactions must keep the floating WorldPopupText list synchronized directly with proximity/claim updates while the normal action bar owns physical arch layout');
-assert(game.includes("window.GameplayInputRouter.canStartSelector(actionId, () => computeActionButtons()") && game.includes("window.GameplayInputRouter.canStartSelector(actionId, () => actionButtonForPhysicalSlot(2)") && inputClaims.includes("return !isClaimed(actionId) && available()"), 'potion/ammo selectors must yield their physical buttons through the canonical router');
+assert(game.includes("window.GameplayInputRouter.canStartSelector(actionId, () => {") && game.includes("const button = equipmentActionButtonForSlot(3)") && game.includes("window.GameplayInputRouter.canStartSelector(actionId, () => equipmentActionButtonForSlot(2)") && inputClaims.includes("return !isClaimed(actionId) && available()"), 'potion/ammo selectors must yield their physical buttons through the canonical router');
 assert(inputClaims.includes('hasClaim:isClaimed'), 'shared claim registry must expose the hasClaim semantic consumed by early potion/ammo selector arbitration');
-assert(game.includes("dispatchWorldInputClaim(actionId,'press',source)") && game.includes("routeGameplayInput(boundDesktopAction, 'press', 'keyboard:' + event.code, event)") && game.includes("routeGameplayInput(actionId, 'press', 'controller:' + button)"), 'keyboard/controller gameplay dispatch must consult world-input claims before weapon actions');
-assert(game.includes("routeGameplayInput(actionId, 'press', 'mouse:' + e.button, e)"), 'desktop mouse weapon input must consult the same contextual claim registry');
-assert(game.includes("dispatchWorldInputClaim(physicalInputAction,'press','touch-arch:' + ev.pointerId)"), 'touch action-arch input must consult the same contextual claim registry');
+assert(game.includes("dispatchWorldInputClaim(actionId,'press',source)") && game.includes("routeGameplayInput(boundDesktopAction, 'press', 'keyboard:' + event.code, event)") && game.includes("routeBoundGameplayPress('controller', button, 'controller:' + button"), 'keyboard/controller gameplay dispatch must consult world-input claims before weapon actions');
+assert(game.includes("routeBoundGameplayPress('desktop', 'Mouse' + e.button, 'mouse:' + e.button, e)"), 'desktop mouse weapon input must consult the same contextual claim registry');
+assert(game.includes("dispatchWorldInputClaim(claimInput,'press','touch-arch:' + ev.pointerId)"), 'touch action-arch input must consult the same contextual claim registry');
 
 assert(interior.includes('m.manualFallback=true') && interior.includes("'Raise Stone Platform'") && interior.includes("if(gated)continue;\n        m.manualFallback=true;"), 'only puzzle-free moving daises get a manual Raise/Lower control; puzzle-linked ones move only through their puzzle');
 assert(solvability.includes('manual lift fallback reachable'), 'pre-entry audit must understand the simple-mode lift fallback');

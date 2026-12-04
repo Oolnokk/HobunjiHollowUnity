@@ -11,7 +11,7 @@ This does not replace `InputBindings` (which supplies physical bindings and acti
 1. `InputBindings` maps keyboard, mouse, touch arch and controller events to
    semantic action IDs (`action1`, `action2`, `action3`, `interact`, etc.).
 2. Interaction providers declare actions via `setClaims(ownerId, claims)`.
-   The highest-priority advertised claim owns that semantic input; navigation reserves Action 3 over non-navigation claims. Existing tie behavior is preserved. Prefer a named `priorityClass` (`festivalPickup`, `npcCommand`, `mounted`, `equippedUtility`, `ruinControl`, `ruinNavigation`, `areaNavigation`) instead of choosing a global numeric priority. Numeric `priority` remains a local offset for a named category, or a legacy absolute value. `route(actionId, phase, detail, fallback)` offers
+   The highest-priority advertised claim owns that semantic input. Navigation providers claim `enterTravel`. Prefer a named `priorityClass` (`festivalPickup`, `npcCommand`, `mounted`, `equippedUtility`, `ruinControl`, `ruinNavigation`, `areaNavigation`) instead of choosing a global numeric priority. Numeric `priority` remains a local offset for a named category, or a legacy absolute value. `route(actionId, phase, detail, fallback)` offers
    the event to the current owner, and calls the optional fallback only when
    no active claim consumes the event.
 3. A claimed **press stays owned through release** even after its provider
@@ -24,35 +24,34 @@ This does not replace `InputBindings` (which supplies physical bindings and acti
    device cannot inherit an already-withdrawn claim. Repeats never fire
    `onPress` again. `cancel` releases the original owner with
    `{ canceled: true }`.
-4. The *currently rendered* action arch remains authoritative for contextual
-   replacements. `configure({ isContextOverride })` asks game.js whether
-   semantic Action 1/2 would perform something other than its normal combat
-   action. Gameplay executors remain in their existing modules.
-5. `isAttackBlocked()` becomes true if Action 1 **or** Action 2 has an
-   advertised claim, an active claimed press, or a visible contextual
-   replacement. It does not check Action 3 or other actions. All melee
-   tap/hold/queued callbacks, ranged firing and thrown windup/release use the
-   same guard. An attack interrupted midway must not turn into a tap after
-   the contextual target disappears.
-6. `canOfferWorldAction(button)` rejects world hold-to-loot actions in
-   combat **before** they take the action-arch slot, so the player retains
-   weapon attacks while aiming at an enemy near a nest, tent or skeleton.
-   Tap-only contextual actions remain eligible, and Action 3 does not
-   independently block attacks.
-7. `canContinueHold(kind, held)` is used for non-combat world holds (nests,
-   tents, skeletons/corpses, hives and companion revival). If combat starts
-   during a hold, it latches a rejection until that input is released.
-   `beginContextPress(physicalId, actionId, label)` /
-   `endContextPress(physicalId)` similarly remember an already-claimed
-   Action 1/2 tap or hold after the arch changes, through keyboard, mouse,
-   and touch release. Neither path forbids combat abilities or potion
-   selectors merely because those inputs can also be held.
+4. Interact A and Interact B are independently remappable. Their defaults are
+   E/R on desktop and X/Y on controller. A live world action wins over other
+   uses of the same physical binding. Enter / Travel defaults to Space on
+   desktop and A on controller. It takes priority over Interact A, Interact B,
+   and gameplay fallbacks when an eligible target is available. The touch
+   arch projects those actions onto its existing buttons.
+   Floating prompts color the displayed binding blue for Interact A and
+   yellow for Interact B. A shared binding is shown on the row that owns it.
+   The legacy controller Interact binding (A by default) offers explicitly
+   assigned interactions and otherwise falls back to Jump/Climb.
+   A world prompt alone does not cancel an independent equipment press.
+   World holds suppress attacks for the lifetime of the original press.
+5. Melee tap, hold and queued callbacks, ranged firing and thrown windup share
+   `isAttackBlocked()`. An interrupted attack stays canceled when its
+   contextual target disappears.
+6. `canOfferWorldAction(button)` filters out combat-ineligible holds before
+   selecting the binding. Tap interactions, including eligible chest actions,
+   can still be offered in combat.
+7. `canContinueHold(kind, held)` latches an interruption until release if combat
+   starts during a nest, tent, corpse, hive or companion revival hold.
+   `beginContextPress` and `endContextPress` preserve the original owner across
+   changes to the target, action arch and bindings.
 
 ## Provider example
 
 ```js
 window.GameplayInputRouter.setClaims('my-world-object', [{
-  actionId: 'action1',
+  actionId: 'interactA',
   label: 'Inspect glyph',
   priorityClass: 'ruinControl',
   onPress: () => inspectGlyph(),
@@ -65,7 +64,7 @@ window.GameplayInputRouter.clearClaims('my-world-object');
 **Contextual HUD rule.** New nearby-object gameplay actions must populate the
 existing five-button action arch rather than create an additional fixed-position
 HUD button. The shared router supports this using `showInArch:true` plus a
-`hudIcon` on a normal tool (Action 1/2/3) or item-action (4/5) claim:
+`hudIcon` on an Interact A/B, Action 3, or item-action claim:
 
 ```js
 window.GameplayInputRouter.setClaims('tree-example', [{
@@ -100,10 +99,11 @@ latching and the actual combat tap/hold input machine.
 ## Area transitions and manual doors
 
 Ordinary area entry/exit, farmhouse thresholds, authored interior doors and
-manual ruin doors exclusively use semantic Action 3. The game and ruin
-provider advertise their validated targets through the canonical router;
-the shared arch fixes navigation in physical slot 3. Generic Interact,
-Dodge, Action 1 and walking over a threshold cannot execute navigation.
+manual ruin doors use Enter / Travel. The game and ruin provider advertise
+their validated targets through the canonical router. Touch places that action
+in physical slot 3. Keyboard and controller keep a separate Action 3 for
+equipment. A and Space fall through to their configured actions when no travel
+target is available. Area changes require a validated Enter / Travel press.
 Scripted cutscenes, fast travel, respawns and NPC movement are unchanged.
 The router snapshot exposes the owner and input for mobile diagnostics.
 
@@ -131,7 +131,7 @@ The camera/cursor interaction ray and the ground-tile reticle probe are target-d
 
 ### Shared interaction targeting authority
 
-`window.InteractionTargeting` owns the immutable camera/cursor ray sample, box focus and filtered nearest-mesh selection. It reuses the ray only when the exact camera world matrix, inverse projection matrix and reticle coordinates agree, not merely because two input edges happen in the same frame. RangedWeapons supplies its existing box intersection, hostile geometry and sight/cover backend once during init; interaction queries do not use projectile launch convergence. Furniture and ruin providers already consume the neutral authority. Providers remain responsible for area, physical reach, floor/elevation, authored hit volumes and alpha masks; Action 3 navigation and independent Action 1/2 actions still compete only in the input router. No global scene traversal or extra frame callback is introduced.
+`window.InteractionTargeting` owns the immutable camera/cursor ray sample, box focus and filtered nearest-mesh selection. It reuses the ray only when the exact camera world matrix, inverse projection matrix and reticle coordinates agree, not merely because two input edges happen in the same frame. RangedWeapons supplies its existing box intersection, hostile geometry and sight/cover backend once during init; interaction queries do not use projectile launch convergence. Furniture and ruin providers already consume the neutral authority. Providers remain responsible for area, physical reach, floor/elevation, authored hit volumes and alpha masks. The input router arbitrates shared bindings. No global scene traversal or extra frame callback is introduced.
 
 Farm livestock, individual nest contents and bandit tent canvases now use the same mesh-hit ordering and normalized raycaster setup, retaining their distinct alpha and reach validation. The tent and livestock queries also reject intervening solid geometry using the existing setting-independent sight backend. Climbing uses the neutral box API, and Pixel Probe reports camera samples/reuses, box/mesh queries and sight queries. Ground-tile crops, rubble and existing intentionally tile-addressed world objects retain their own targeting contracts; this is not a conversion of every tile action into a mesh interaction.
 

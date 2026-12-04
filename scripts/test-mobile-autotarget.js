@@ -160,6 +160,8 @@ const stickScope={
   cycleAutoTarget:dir=>stickTransitions.push(dir),
 }; // Supplies only the production block's required context.
 vm.createContext(stickScope);
+vm.runInContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'),stickScope);
+stickScope.router=stickScope.window.GameplayInputRouter;
 function pollTargetStick(owner='camera') {
   stickScope.rightStickOwner=owner;
   vm.runInContext('(()=>{\n'+game.slice(stickStart,stickEnd)+'\n})()',stickScope);
@@ -186,6 +188,18 @@ pollTargetStick();
 assert(stickScope.down.has('RightStickRight'),'no target leaves original stick binding available');
 assert.equal(stickScope.controllerCameraX,0.85,'no target leaves camera controls intact');
 
+// A remapped world input must outrank target selection until neutral.
+stickScope.rx=0; pollTargetStick();
+stickTargetAvailable=true;
+stickScope.rx=.85; stickScope.down=new Set(['RightStickRight']);
+assert.equal(stickScope.router.routePhysical('interactA','press',{source:'controller:RightStickRight'},()=>true),true);
+pollTargetStick();
+assert.deepEqual(stickTransitions,[1,-1],'owned world press cannot cycle targets');
+assert.equal(stickScope.down.has('RightStickRight'),true,'world press retains its physical release');
+stickScope.router.routePhysical(null,'release',{source:'controller:RightStickRight'});
+pollTargetStick();
+assert.deepEqual(stickTransitions,[1,-1],'release cannot trigger a deferred target change');
+stickScope.rx=0; pollTargetStick();
 // The actual wheel handler must only cycle when no held selector/menu owns scrolling.
 const wheelStart=game.indexOf('      function handleGameWheel('); // Game wheel priority/target selection function.
 const wheelEnd=game.indexOf("      window.addEventListener('wheel'",wheelStart); // End before DOM listeners.

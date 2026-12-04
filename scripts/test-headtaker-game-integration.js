@@ -50,8 +50,22 @@ assert(contextStart >= 0 && contextEnd > contextStart,'real context action handl
 const contextAction = game.slice(contextStart, contextEnd); // Inspect priority in the shipped handler, not a preview-only shim.
 assert(contextAction.indexOf("attacker._attachment?.id === 'maskbound-headtaker'") >= 0,'active Headtaker grip is recognized as a dodge-only context');
 assert(!contextAction.includes('_pendingSpotTransition') && !contextAction.includes('performTravel('), 'Dodge cannot travel even during a Headtaker grip');
-const navigationGate = game.slice(game.indexOf('function areaNavigationAvailable()'),game.indexOf('function areaNavigationButton('));
-assert(navigationGate.includes("attacker._attachment?.id === 'maskbound-headtaker'"),'Action 3 cannot bypass the Headtaker grip');
+const navigationStart = game.indexOf('function areaNavigationBlockReason()');
+const navigationEnd = game.indexOf('function areaNavigationDebug()', navigationStart);
+assert(navigationStart >= 0 && navigationEnd > navigationStart, 'find the shipped travel eligibility gate');
+let attackers = [];
+const travelWindow = { Combat: { attach: { attachersOf: () => attackers } } };
+const travelAvailable = new Function('window', 'player', 'furniturePlacementModeArmed', `
+  const menuOpen = false, dialogueOpen = false, paused = false, farmEditMode = false;
+  const sceneTransDir = 0, sitInteraction = null;
+  ${game.slice(navigationStart, navigationEnd)}
+  return areaNavigationAvailable();
+`);
+assert.equal(travelAvailable(travelWindow, {}, () => false), true, 'travel is available normally');
+attackers = [{ _attachment: { id: 'maskbound-headtaker' } }];
+assert.equal(travelAvailable(travelWindow, {}, () => false), false, 'travel cannot bypass the Headtaker grip');
+attackers = [];
+assert.equal(travelAvailable(travelWindow, {}, () => false), true, 'travel is restored after release');
 assert(contextAction.indexOf("attacker._attachment?.id === 'maskbound-headtaker'") < contextAction.indexOf('ClimbSystem?.cliffDodge'), 'Headtaker escape outranks the cliff sidestep');
 assert(!contextAction.includes('startClimb'), 'Dodge no longer starts climbs; Jump/Climb owns them');
 

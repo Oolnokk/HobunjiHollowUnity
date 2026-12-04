@@ -32,6 +32,7 @@
   // snow, rather than a thin coat of white paint on flat pavement.
   const SURFACE_DEPTH = 0.22;
   const SLUSH_DEPTH = SURFACE_DEPTH / 3; // Preserve the shallower Coldmuck cap.
+  const SLUSH_MAX_DEPTH = SLUSH_DEPTH * 2; // Full sleet accumulation doubles the seasonal baseline.
   const SNOW_STEPS = 10; // Quantizes snow accumulation so height updates happen infrequently.
   const IDLE_POLL_INTERVAL_MS = 250; // Checks dormant surfaces at most four times per second.
   const EDGE_WIDTH = 0.22; // Horizontal run of a micro-plateau side; with 0.22 depth this is a clear ~45° incline.
@@ -150,7 +151,11 @@
   }
 
   function depthForMode(mode, area = currentArea()) {
-    if (mode !== 'snow') return mode === 'slush' ? SLUSH_DEPTH : 0;
+    if (mode === 'slush') {
+      const fraction = Math.max(0, Math.min(1, Number(window.WeatherFX?.getSlushAccumulation?.()) || 0));
+      return SLUSH_DEPTH + (SLUSH_MAX_DEPTH - SLUSH_DEPTH) * Math.round(fraction * SNOW_STEPS) / SNOW_STEPS;
+    }
+    if (mode !== 'snow') return 0;
     const snow = window.TothalBlizzard?.snowCoverageFor?.(area) || 0; // Shared clock-driven accumulation and morning melt.
     const step = Math.round(snow * SNOW_STEPS) / SNOW_STEPS; // Reuse the same low-frequency whole-zone mesh builder.
     return isWesternSlope(area) ? SURFACE_DEPTH * (1 + 0.5 * step) : SURFACE_DEPTH * Math.max(0.1, step);
@@ -635,6 +640,22 @@
       slushFull: covered === slushTileHeights.length, staticSlush: true };
   }
 
+  function refreshSlushFootprint(state, mesh, depth) {
+    const footprint = mesh.userData.hobunjiWaterTileFootprint;
+    if (!footprint) return;
+    const [left, top, right, bottom] = footprint.bounds;
+    const delta = depth - state.depth; // Same reference as mesh and camera; rooted vertices stay at original height.
+    for (let row = top; row < bottom; row++) for (let col = left; col < right; col++) {
+      const key = row * state.width + col - state.minCol;
+      const heights = state.cameraHeights[key];
+      if (!heights) continue;
+      const mask = state.cameraMasks[key];
+      let max = -Infinity;
+      for (let i = 0; i < heights.length; i++) max = Math.max(max, heights[i] + ((mask >> i) & 1) * delta);
+      footprint.slushTileHeights[(row - top) * (right - left) + col - left] = max;
+    }
+  }
+
   function makeChunkMeshFromRange(combinedPosition, combinedUv, chunk, mode, state, indices, lifted) {
     const THREE = window.THREE;
     const vStart = chunk.triStart * 3, vCount = chunk.triCount * 3;
@@ -662,7 +683,7 @@
     geometry.computeBoundingSphere();
     if (raisedPositions) {
       position.setUsage?.(THREE.DynamicDrawUsage);
-      const maxDepth = isWesternSlope(activeArea) ? SURFACE_DEPTH * 1.5 : SURFACE_DEPTH; // Conservative culling bounds across all depth steps.
+      const maxDepth = mode === 'slush' ? SLUSH_MAX_DEPTH : isWesternSlope(activeArea) ? SURFACE_DEPTH * 1.5 : SURFACE_DEPTH; // Conservative culling bounds across all depth steps.
       geometry.boundingBox.min.y -= state.depth;
       geometry.boundingBox.max.y += maxDepth - state.depth;
       if (geometry.boundingSphere) geometry.boundingSphere.radius += Math.max(state.depth, maxDepth - state.depth);
@@ -701,7 +722,7 @@
       grid, minCol, cols, width, rows, farmBounds, depth, depthScale: depth / SURFACE_DEPTH,
       surfaceCache: new Array(width * rows),
       cameraHeights: new Array(width * rows),
-      cameraMasks: mode === 'snow' ? new Uint32Array(width * rows) : null,
+      cameraMasks: new Uint32Array(width * rows), // Both seasonal caps can change height without remapping UVs.
       depthBuffers: [],
       chunks: new Map(), // Spatial lookup of live cap meshes and diagnostic counts.
       removedTileUvs: new Map(), // UV chart retained only for tiles dug during this surface's lifetime.
@@ -721,7 +742,7 @@
     chunkCount = 0;
     const THREE = window.THREE;
     const pos = [], idx = [];
-    const lifted = mode === 'snow' ? [] : null; // Raised vertices in source index order, before UV mapping expands triangles.
+    const lifted = []; // Raised vertices in source index order, before UV mapping expands triangles.
     const chunkRanges = [];
     for (let row = 0; row < rows; row += CHUNK_TILES) {
       for (let col = minCol; col < cols; col += CHUNK_TILES) {
@@ -831,7 +852,7 @@
     const old = chunk.counts;
     builtTiles -= old[0]; compactTiles -= old[1]; detailedTiles -= old[2]; triangleCount -= old[3]; exposedEdges -= old[4];
     const before = surfaceCounts();
-    const pos = [], idx = [], lifted = mode === 'snow' ? [] : null; // Local source geometry and snow vertex mask.
+    const pos = [], idx = [], lifted = []; // Local source geometry and dynamic seasonal vertex mask.
     appendChunkGeometry(state, chunk, pos, idx, lifted);
     chunk.counts = surfaceCounts().map((value,i) => value-before[i]);
     chunk.triStart = 0;
@@ -852,7 +873,10 @@
     }
     const THREE = window.THREE;
     chunk.mesh = makeChunkMeshFromRange(new THREE.Float32BufferAttribute(positions,3), new THREE.Float32BufferAttribute(uv,2), chunk, mode, state, idx, lifted);
-    if (lifted && activeDepth !== state.depth) applySnowDepthBuffer(state.depthBuffers[state.depthBuffers.length-1],activeDepth-state.depth);
+    if (activeDepth !== state.depth) {
+      applySnowDepthBuffer(state.depthBuffers[state.depthBuffers.length-1],activeDepth-state.depth);
+      if (mode === 'slush') refreshSlushFootprint(state,chunk.mesh,activeDepth);
+    }
   }
 
   // Called by both terrain-edit owners, never by the frame scheduler. A trench
@@ -933,7 +957,10 @@
   function updateSnowDepth(depth) {
     const started = now(); // Measures CPU cost for the mobile performance snapshot.
     const delta = depth - cameraSurfaceState.depth; // Relative to the original build, independent of earlier steps.
-    for (const buffer of cameraSurfaceState.depthBuffers) applySnowDepthBuffer(buffer, delta);
+    for (const buffer of cameraSurfaceState.depthBuffers) {
+      applySnowDepthBuffer(buffer, delta);
+      if (activeMode === 'slush') refreshSlushFootprint(cameraSurfaceState, buffer.mesh, depth);
+    }
     activeDepth = depth;
     snowDepthUpdates++;
     lastSnowDepthUpdateMs = now() - started;
@@ -984,10 +1011,8 @@
     const farmExpanded = !!root && cameraSurfaceState?.farmBounds !== farmBounds; // In-place population may not replace the grid or change its outer extent.
     if (scene !== activeScene || area !== activeArea || mode !== activeMode || gridChanged || farmExpanded) resetForScene(scene, area, mode);
     if (root) {
-      if (mode === 'snow') {
-        const depth = depthForMode(mode, area); // Snow depth changes independently of the terrain and UV topology.
-        if (depth !== activeDepth) updateSnowDepth(depth);
-      }
+      const depth = depthForMode(mode, area); // Seasonal cap depth changes independently of terrain and UV topology.
+      if (depth !== activeDepth) updateSnowDepth(depth);
       // Wilderness grass billboards can stream/build in after the surface's
       // own build already ran (zone decoration finishing later than
       // terrain), so a single hide-on-build call can miss them — cheaply
@@ -1111,15 +1136,17 @@
     const mode = resolveMode();
     return {
       installed: true,
-      version: 13,
+      version: 14,
       active: Boolean(root),
       area: currentArea() || null,
       mode,
       thickness: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
       groundProjectionLift: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
+      sleetStrength: window.WeatherFX?.getSleetStrength?.() || 0,
+      slushAccumulation: mode === 'slush' ? (window.WeatherFX?.getSlushAccumulation?.() || 0) : 0,
       shiftSnowFraction: window.TothalBlizzard?.snowCoverageFor?.(currentArea()) || 0,
       cameraCollision: hasCameraSurface(),
-      latestChange: 'Coldmuck slush opacity now uses a separate world-grid mask across many tiles, independent of color grain and chunk UVs.',
+      latestChange: 'Coldmuck sleet raises the slush cap; clear daylight melts it back to baseline. Depth steps reuse the existing UVs, rooted geometry and camera samples.',
       tileEditCount,
       lastTileEditChunks,
       edgeWidth: EDGE_WIDTH,
