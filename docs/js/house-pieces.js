@@ -37,15 +37,15 @@
     // Whole-NPC camera broad-phase: temporarily hides off-view visual rigs
     // across every color/depth/outline pass without pausing walker simulation.
     ['NpcViewFrustumCull', 'npc-view-frustum-cull.js?v=20261110npcReplayCull2'],
-    ['WildernessSimulationLOD', 'wilderness-simulation-lod.js?v=20261126hee77b56'],
+    ['WildernessSimulationLOD', 'wilderness-simulation-lod.js?v=20261204marchAudit3'],
     // Wildlife's own visibility/render-cost LOD (distance-hidden avatar/shadow/ring HUD), sibling to the bandit-sleep LOD just above.
     ['WildlifeVisualLod', 'wildlife-visual-lod.js?v=20261204marchShelter1'],
     // Adds the Harlyao-zone second darkness pass, then re-clears lantern/furniture-light masks. Terror later supplies the cached stack darkness/radius modifiers read by this adapter.
     ['HarlyaoNightMarchAtmosphere', 'harlyao-night-march-atmosphere.js?v=20261127lightContinuity'],
     // Reusable solid-color translucent/emissive character treatment plus one cheap WeatherFX lantern-style glow provider per formation/object group.
-    ['Ghostify', 'ghostify.js?v=20261204spectraldetail'],
+    ['Ghostify', 'ghostify.js?v=20261204marchAudit3'],
     // Commander-led Harlyao simulation: persistent offscreen positions, regrouping followers, and individual distance-based promotion to native humanoid travel.
-    ['HarlyaoNightMarch', 'harlyao-night-march-runtime.js?v=20261204marchShelter1'],
+    ['HarlyaoNightMarch', 'harlyao-night-march-runtime.js?v=20261204marchAudit3'],
     // Porakaneki temporary locales can clear ordinary procedural shrub/rock clutter and relax only their own placement margins when dense wilderness would otherwise prevent any camp from existing.
     ['PorakanekiCampPlacementPolicy', 'porakaneki-camp-placement-policy.js?v=20261122boulderFootprints1'],
     // Porakaneki camp network: distance/hysteresis LOD, shared den-to-den hunting parties, planner-owned destinations, shared hostile-loop locomotion/rendering, and seasonal chief migration.
