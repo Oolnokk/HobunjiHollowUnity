@@ -7,7 +7,8 @@
   const KEY='hobunji.particleCompositor.draft.v1',STEP=1/60; // Local draft and fixed preview simulation step.
   const assetBase='../../',history=[],future=[]; // Bounded undo/redo snapshots.
   let def,selected=0,solo=false,fireTemplate=null,preview=null,playing=true,visible=true,lastFrame=0,accumulator=0,raf=0,displayAt=0;
-  let renderer,scene,camera,controls,ground,grid,ambient,sun,source,target; // One isolated preview scene and its movable anchors.
+  let renderer,scene,camera,controls,ground,grid,ambient,sun,source,target;
+  let reference=null,referenceGeneration=0; // Optional authored preview asset, independent of the particle simulation. // One isolated preview scene and its movable anchors.
   const defaultDef=()=>A.normalize({version:1,id:'trinket-impact',name:'Trinket impact',seed:104,layers:[A.preset('ring'),A.preset('rock'),{...A.preset('spirit-wisp'),start:.08}]});
   const clone=v=>JSON.parse(JSON.stringify(v));
   function readDraft(){
@@ -34,7 +35,7 @@
   }
   function makeSection(parent,title,open=true){const d=el('details');d.open=open;d.append(el('summary',title));const f=el('div',undefined,'fields');d.append(f);parent.append(d);return f;}
   function property(f,label,key,kind='number',opts={}){
-    const l=def.layers[selected];return field(f,label,kind,l[key],opts,value=>change(d=>{d.layers[selected][key]=value;},key==='motion'));
+    const l=def.layers[selected];return field(f,label,kind,l[key],opts,value=>change(d=>{d.layers[selected][key]=value;},['motion','magicId'].includes(key)));
   }
   function numbers(f,spec){for(const [label,key,min,max,step] of spec)property(f,label,key,'number',{min,max,step});}
   function select(f,label,key,options){property(f,label,key,'select',{options});}
@@ -69,7 +70,10 @@
       select(appearance,'Blend','blend',['normal','additive']);
       if(l.type!=='geometry')select(appearance,'Plane alignment','facing',['camera','ground','free']);
       if(l.type==='geometry'||l.type==='png'||l.type==='magic'){
-        const img=el('img');img.id='textureThumb';img.className='wide';img.alt='Current PNG texture';img.hidden=!l.texture;if(l.texture)img.src=l.texture.startsWith('data:')?l.texture:assetBase+l.texture;
+        const img=el('img');img.id='textureThumb';img.className='wide';img.alt='Current particle silhouette';
+        const magical=l.type==='magic'&&A.magicPresets().find(p=>p.id===l.magicId);
+        const shape=!l.texture&&magical&&window.WeaponEnchantmentVFX?.particleShapeTexture?.(magical.style)?.image;
+        img.hidden=!l.texture&&!shape;if(l.texture)img.src=l.texture.startsWith('data:')?l.texture:assetBase+l.texture;else if(shape?.toDataURL)img.src=shape.toDataURL();
         appearance.append(img);
         field(appearance,'Repository PNG path','text',l.texture.startsWith('data:')?'':l.texture,{wide:true},v=>{change(d=>{d.layers[selected].texture=v;});});
         appearance.append(button('Import PNG',()=>$('pngFile').click()),button('Clear texture',()=>change(d=>{d.layers[selected].texture='';})));
@@ -144,7 +148,33 @@
     if(window.ResizeObserver)new ResizeObserver(resize).observe($('viewport'));else window.addEventListener('resize',resize);resize();updateEnvironment();
     if(window.IntersectionObserver)new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible){lastFrame=0;if(playing)queue();else render();}else{cancelAnimationFrame(raf);raf=0;}},{threshold:0}).observe($('viewport'));
   }
-  function render(){if(renderer&&visible){renderer.render(scene,camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
+  function render(){if(renderer&&visible){if(reference){reference.quaternion.copy(camera.quaternion);if($('reference').value==='weapon'&&$('scenario').value==='swing')reference.rotateZ(Math.sin((preview?.time||0)*4)*1.1);}renderer.render(scene,camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
+  function removeReference(){if(!reference)return;reference.parent?.remove(reference);reference.geometry.dispose();reference.material.map?.dispose();reference.material.dispose();reference=null;}
+  async function updateReference(){
+    const generation=++referenceGeneration,mode=$('reference').value;removeReference();render();
+    if(mode==='none')return;
+    let texture=null;
+    try{
+      if(mode==='weapon')texture=await new T.TextureLoader().loadAsync(assetBase+'assets/toolsprites/harlyao_longsword.png');
+      else{
+        const npcApi=window.NpcAvatarPreview;if(!npcApi)throw new Error('NPC portrait preview library unavailable.');
+        notice('Loading authored NPC portrait…');
+        await npcApi.ensurePortraitCosmetics({assetBase:assetBase+'assets/',configBase:assetBase+'config/'});
+        const response=await fetch(assetBase+'config/npcs/hobunji-starter-npc-database.json');
+        if(!response.ok)throw new Error('NPC database unavailable.');
+        const database=await response.json(),npc=database.npcs?.find(n=>n.id==='garanki_gabu')||database.npcs?.find(n=>n.appearance);
+        const profile=npcApi.buildProfileFromNpcExport(npc);if(!profile)throw new Error('NPC portrait profile unavailable.');
+        const canvas=document.createElement('canvas');canvas.width=canvas.height=200;
+        if(!await npcApi.renderProfileToCanvas(canvas,profile,{forceEyesOpen:true}))throw new Error('NPC portrait render failed.');
+        texture=window.HobunjiSpritePngSurface?.makeCanvasTexture?.(T,canvas,'particle-preview-npc')||new T.CanvasTexture(canvas);
+      }
+      if(generation!==referenceGeneration){texture.dispose();return;}
+      texture.encoding=T.sRGBEncoding;
+      const material=window.HobunjiSpritePngSurface?.makeMaterial?.(T,texture,'particle-preview-reference',{depthWrite:true})||new T.MeshBasicMaterial({map:texture,transparent:true,alphaTest:.1});
+      reference=new T.Mesh(new T.PlaneGeometry(mode==='weapon'?.95:1,mode==='weapon'?.95:1),material);
+      reference.position.set(0,mode==='portrait'?.3:0,0);reference.userData.noOutline=true;source.add(reference);notice(mode==='weapon'?'Authored weapon reference loaded.':'Authored NPC portrait loaded (not the full rig).');render();
+    }catch(e){texture?.dispose();if(generation===referenceGeneration)error(e);}
+  }
   function rebuildPreview(showSample=true){
     if(!renderer)return;
     preview?.dispose();preview=null;accumulator=0;lastFrame=0;updateAnchors(0);
@@ -221,9 +251,9 @@
     $('remove').onclick=()=>{const layers=def.layers.slice();layers.splice(selected,1);replace({...def,layers},selected);};
     $('up').onclick=()=>move(-1);$('down').onclick=()=>move(1);$('solo').onclick=()=>{solo=!solo;syncTransport();drawTimeline();rebuildPreview();};
     $('play').onclick=play;$('restart').onclick=()=>{playing=true;rebuildPreview(false);playing=!!preview;syncTransport();queue();};$('step').onclick=()=>scrub((preview?.time||0)+STEP);
-    $('scrub').oninput=()=>scrub(Number($('scrub').value));$('environment').onchange=updateEnvironment;$('scenario').onchange=rebuildPreview;
+    $('scrub').oninput=()=>scrub(Number($('scrub').value));$('environment').onchange=updateEnvironment;$('scenario').onchange=()=>rebuildPreview();$('reference').onchange=updateReference;
     window.addEventListener('error',e=>error(e.message||'Preview error'));window.addEventListener('unhandledrejection',e=>error(e.reason||'Preview promise failed'));
-    window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);preview?.dispose();renderer?.dispose();});
+    window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);preview?.dispose();referenceGeneration++;removeReference();renderer?.dispose();});
   }
   try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugSnapshot:()=>({playing,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:previewDef().id,error:$('error').textContent})});}catch(e){error(e);}
   window.AuthoredFurniture?.load?.('campfire')?.then(data=>{

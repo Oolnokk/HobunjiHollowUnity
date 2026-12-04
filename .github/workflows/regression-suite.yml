@@ -46,11 +46,19 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
           node scripts/check-cache-busts.js FETCH_HEAD
+      - name: Install targeted particle compositor browser dependencies
+        if: steps.select.outputs.particle_compositor == 'true'
+        run: |
+          npm install --no-save --package-lock=false playwright@1.55.1 three@0.128.0
+          npx playwright install --with-deps chromium
+      - name: Particle compositor actual magical sprite and geometry pixels
+        if: steps.select.outputs.particle_compositor == 'true'
+        run: node scripts/test-particle-compositor-browser.js
       - name: Regression tests
         # Slow tests only run on main / manual dispatch, not on every PR push.
         run: node scripts/run-tests.js ${{ github.event_name != 'pull_request' && '--all' || '' }}
       - name: Install browser
-        if: steps.select.outputs.needs_deps == 'true'
+        if: steps.select.outputs.needs_deps == 'true' && steps.select.outputs.particle_compositor != 'true'
         run: |
           npm install --no-save --package-lock=false playwright@1.55.1 three@0.128.0
       - name: Held weapon clearance and exact grip pivots against real Three.js r128
@@ -88,14 +96,11 @@ jobs:
         if: steps.select.outputs.fire == 'true'
         run: node scripts/verify-dungeon-fire-three.js
       - name: Install Chromium for browser regressions
-        if: steps.select.outputs.needs_browser == 'true'
+        if: steps.select.outputs.needs_browser == 'true' && steps.select.outputs.particle_compositor != 'true'
         run: npx playwright install --with-deps chromium
       - name: Pants GPU/CPU skinning and Nuhongan torso-to-cuff fit in real Three.js r128
         if: steps.select.outputs.needs_deps == 'true'
         run: node scripts/test-pants-gpu-skin-parity.js
-      - name: Particle compositor actual magical sprite and geometry pixels
-        if: steps.select.outputs.particle_compositor == 'true'
-        run: node scripts/test-particle-compositor-browser.js
       - name: Experimental depth outline pixel regression in real WebGL r128
         if: steps.select.outputs.depth_ink == 'true'
         run: node scripts/test-depth-outline-experiments-browser.js

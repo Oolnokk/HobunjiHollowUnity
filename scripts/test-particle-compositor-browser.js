@@ -2,8 +2,12 @@
 // Actual production enchantment shape library and WebGL r128 pixels; live counts alone cannot detect invisible particles.
 const assert=require('node:assert/strict');
 const path=require('node:path');
+const fs=require('node:fs'),http=require('node:http');
+const root=path.resolve(__dirname,'..');
+const server=http.createServer((req,res)=>{const file=path.resolve(root,decodeURIComponent((req.url||'/').split('?')[0]).replace(/^\/+/,''));if(!file.startsWith(root+path.sep)){res.writeHead(403);res.end();return;}fs.readFile(file,(err,bytes)=>{if(err){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.json':'application/json','.png':'image/png'})[path.extname(file)]||'application/octet-stream');res.end(bytes);});});
 const {chromium}=require('playwright');
 (async()=>{
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser=await chromium.launch({headless:true,args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   try{
     const page=await browser.newPage({viewport:{width:256,height:256}});
@@ -39,5 +43,16 @@ const {chromium}=require('playwright');
     for(const r of result.magic)assert.ok(r.live>0&&r.lit>5,r.id+' invisible: '+JSON.stringify(r));
     for(const id of ['ring','beam','geometry','ribbon'])assert.ok(result[id].live>0&&result[id].lit>5,id+' invisible: '+JSON.stringify(result[id]));
     console.log('Actual WebGL particle pixels:',JSON.stringify(result));
-  }finally{await browser.close();}
+    const editor=await browser.newPage({viewport:{width:430,height:880},hasTouch:true});
+    const editorErrors=[];editor.on('pageerror',e=>editorErrors.push(String(e)));
+    await editor.route('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',route=>route.fulfill({path:require.resolve('three/build/three.min.js'),contentType:'text/javascript'}));
+    await editor.route('https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js',route=>route.fulfill({path:require.resolve('three/examples/js/controls/OrbitControls.js'),contentType:'text/javascript'}));
+    await editor.goto('http://127.0.0.1:'+server.address().port+'/docs/tools/particle-compositor/index.html',{waitUntil:'domcontentloaded'});
+    await editor.waitForFunction(()=>window.ParticleCompositorEditor?.debugSnapshot().live>0,null,{timeout:30000});
+    await editor.selectOption('#presets','spirit-wisp');await editor.locator('#add').click();await editor.locator('#solo').click();
+    await editor.waitForFunction(()=>window.ParticleCompositorEditor?.debugSnapshot().live>0,null,{timeout:30000});
+    const snap=await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot());
+    assert.ok(snap.playing&&snap.magicPresets>=12&&!snap.error,JSON.stringify(snap));
+    assert.deepEqual(editorErrors,[]);assert.ok(await editor.locator('#textureThumb').isVisible());await editor.close();
+  }finally{await browser.close();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
