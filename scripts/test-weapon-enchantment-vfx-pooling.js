@@ -129,8 +129,8 @@ for (let frame = 0; frame < 120; frame++) {
   }
 }
 assert.equal(curlTextures.size, 4, 'four silhouette textures are cached and reused over multiple lifetimes');
-assert.equal(new Set([...curlTextures].map(texture => JSON.stringify(texture.image.paths))).size, 4, 'all four cached maps have distinct authored curves');
-assert.ok([...curlTextures].every(texture => texture.image.width === 64 && texture.image.height === 64 && texture.image.paths.filter(call => call[0] === 'bezierCurveTo').length >= 3), 'every map is a small multi-curve gust, not a straight streak');
+assert.equal(new Set([...curlTextures].map(texture => JSON.stringify(texture.hobunjiOutlineSource.image.paths))).size, 4, 'all four cached maps have distinct authored curves');
+assert.ok([...curlTextures].every(texture => texture.image.width === 76 && texture.image.height === 76 && texture.hobunjiOutlineSource.image.paths.filter(call => call[0] === 'bezierCurveTo').length >= 3), 'every map is a small multi-curve gust, not a straight streak');
 assert.ok(counts.materials - beforeCurlMaterials <= 24, 'curl variants retain the bounded sprite pool');
 const anotherCurlEmitter = makeEmitter(curlPlane); // A separate held/preview emitter must reuse the same global silhouette textures.
 updateEmitters(0.5, curlSnapshot, [anotherCurlEmitter]);
