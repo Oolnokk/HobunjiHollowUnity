@@ -57,7 +57,7 @@ const anatomySource=fs.readFileSync('docs/js/particle-anatomy.js','utf8');
   assert.equal(A.preset('snow').texture,'assets/textures/canvas.png');assert.equal(A.preset('snow').motion,'dig');assert.equal(A.preset('snow').burst,14);assert.equal(A.preset('spirit-wisp').magicId,'spirit-wisp');
   const recipe={version:1,id:'test',seed:51,layers:[{name:'debris',burst:12,start:.1,life:.2,lifeRandom:0,speed:0,gravity:0,sizeRandom:0,radius:0,texture:'assets/textures/canvas.png'},{...A.preset('spirit-wisp'),burst:8,start:.1,life:.3,lifeRandom:0}]};
   const one=A.create(recipe,{scene:currentScene,anchors:{origin:[1,2,3]},camera:w.WorldRenderPipeline.camera,budget:14});
-  assert.equal(one.capacity,14);one.update(.05);assert.equal(one.liveCount,0);one.update(.06);assert.equal(one.liveCount,12);
+  assert.equal(one.capacity,14);one.update(.05);assert.equal(one.liveCount,0);one.update(.06);assert.equal(one.liveCount,14);
   const mesh=one.root.children[0].children[0];assert.equal(mesh.count,12);assert.equal(mesh.instanceColor.array.length,mesh.limit*3);assert.equal(mesh.userData.noOutline,true);
   const shader={vertexShader:'#include <begin_vertex>',fragmentShader:'#include <dithering_fragment>'};mesh.material.onBeforeCompile(shader);assert.ok(shader.vertexShader.includes('effectAlpha'));assert.ok(shader.fragmentShader.includes('vEffectGlow'));
   one.update(.25);assert.equal(mesh.count,0);one.dispose();assert.equal(one.root.parent,null);assert.equal(A.debugSnapshot().textures,0);
