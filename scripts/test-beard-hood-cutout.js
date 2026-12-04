@@ -955,6 +955,25 @@ const facewrap=readCosmetic('docs/config/cosmetics/facewrap.json');
 assert(facewrap.tags.includes('hides-facial-hair')&&!facewrap.beardCutoutTopConeSpread,
   'facewrap keeps its deliberate hide-beard behavior');
 
+// Exercise the production tag and group-filtering logic with the authored mask definitions.
+const layeringSource=portrait.slice(portrait.indexOf('function getPortraitLayeringConfig()'),portrait.indexOf('function eyeAccessoryLayersAboveUnderHoodHat(')); // Shared tag helpers.
+const hiddenGroupSource=portrait.slice(portrait.indexOf('  const hiddenCosmeticGroups = new Set(['),portrait.indexOf('  const preBackLayers')); // Actual renderer decision.
+const beardHidden=new Function('window','hood','mask',layeringSource+
+  'const facialHair={},hairFront={},hairSide={},hairSideL={};'+
+  'const hoodHideFrontAndSideHair=false,hoodShowsFrontHair=false;\n'+hiddenGroupSource+
+  'return hiddenCosmeticGroups.has(facialHair);');
+const layeringWindow={SCRATCHBONES_CONFIG:{game:{portrait:{layering:{hoodHidesFacialHairTag:'hides-facial-hair'}}}}}; // Production tag configuration.
+for(const animal of ['gar-wolf','grehlr',"uumkao'ii",'voorg-ass']){
+  const mask=readCosmetic('docs/config/cosmetics/clothes/masks/festivalmask_'+animal+'.json'); // Actual wearable.
+  assert.equal(mask.slot,'mask');
+  assert.equal(beardHidden(layeringWindow,null,mask),false,animal+' mask preserves the beard beneath it');
+}
+const bindingMask=readCosmetic('docs/config/cosmetics/clothes/masks/hachutu_binding_mask_ii.json'); // Deliberate exception.
+assert.equal(beardHidden(layeringWindow,null,bindingMask),true,'binding mask explicitly hides facial hair');
+assert.equal(beardHidden(layeringWindow,facewrap,null),true,'facewrap retains its independent hide rule');
+assert.equal(beardHidden(layeringWindow,null,{slot:'mask'}),false,'untagged future masks preserve facial hair');
+assert.equal(beardHidden(layeringWindow,facewrap,{slot:'mask'}),true,'an ordinary mask does not disable the hood override');
+
 const original=fs.readFileSync('docs/index.html','utf8');
 const studio=fs.readFileSync('docs/tools/character-studio/index.html','utf8');
 const attack=fs.readFileSync('docs/tools/attack-animation-editor/index.html','utf8');
