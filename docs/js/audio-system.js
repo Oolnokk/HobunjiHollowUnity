@@ -401,9 +401,7 @@
     return cached || null;
   }
 
-  // How much of a ground footstep's own volume a simultaneous waterstep
-  // blends in at when the tile is fully flooded (tile.water === MAX_WATER)
-  // — scales linearly down to 0 at tile.water === 0. See playFootstepSfx.
+  // Preserve the authored rainwater loudness ceiling independently of the crossfade weight.
   const FOOTSTEP_WATER_BLEND_MAX = 0.8;
 
   // Distance an entity must travel between alternating footfalls, in world px
@@ -443,8 +441,8 @@
   // Other hard-packed/exposed ground — tilled or raised soil, dug trenches,
   // rock, shrub, ramps — remains gravelstep. Outside Western Slope, anything
   // that actually holds standing water (river/stream/waterfall/paddy) =
-  // waterstep unless an actual Coldmuck cap covers it; the pre-mixed slush
-  // recording replaces both ground and moisture layers.
+  // waterstep unless an actual Coldmuck cap covers it. Slush blends with
+  // the same ordinary substrate mapping, without adding a third splash.
   function footstepSurfaceKey(area, type, tile = null) {
     if (Object.hasOwn(FOOTSTEP_POST_FX, tile?.footstepSurfaceOverride)) return tile.footstepSurfaceOverride; // Authored walking material overrides the underlying terrain.
     if (isHardFootstepArea(area)) return 'hard';
@@ -453,6 +451,10 @@
     // Check the weather owner's actual covered tile, not merely the calendar month.
     // Only runs on contact, and respects dug trenches, uncovered water and excluded locales.
     if (window.EnvironmentSurfaceMicroPlateau?.surfaceModeForTile?.(area, tile || (type == null ? null : { type })) === 'slush') return 'slush';
+    return substrateFootstepSurfaceKey(type);
+  }
+
+  function substrateFootstepSurfaceKey(type) {
     const TileType = deps.TileType;
     switch (type) {
       case TileType.PADDY:
@@ -661,14 +663,11 @@
   // playHeavyLandingSfx — plays both layers through playFootstepSurface's
   // heavy (louder, pitched-down) mode instead of a plain stride.
   //
-  // Ground surfaces (grass/gravel/hard) layer in a second, simultaneous
-  // waterstep clip scaled by the tile's moisture (tile.water, 0..
-  // MAX_WATER) — a bone-dry tile blends none in, a fully flooded one
-  // blends it in at FOOTSTEP_WATER_BLEND_MAX (80%) of the footstep's own
-  // volume. Western Slope snow is the raised contact surface itself, so it
-  // deliberately suppresses that underlying moisture blend. Covered slush
-  // does the same because the recorded footfall already includes water.
-  // Actual uncovered water tiles resolve straight to 'water'.
+  // Ground and its wet covering crossfade in linear gain on each contact.
+  // Rain uses tile.water/MAX_WATER; slush uses the renderer's normalized cap
+  // depth (half at the seasonal baseline, full at peak sleet accumulation).
+  // Snow, open water, and authored furniture contacts retain their own sound.
+  // A slush recording already includes splash, so rain never adds a third voice.
   function playFootstepSfx(area, tile, volumeScale = 1, pan = 0, opts = {}) {
     const audioCfg = gameAudioConfig();
     if (audioCfg.enabled === false) return;
@@ -676,13 +675,27 @@
     if (footstepCfg.enabled === false) return;
     if (opts.source && opts.source !== deps.player && !opts.heavy && !nonPlayerFootstepVoiceAvailable(opts.source)) return; // Far crowd steps share a voice budget; lunge thuds are combat cues.
     const heavy = !!opts.heavy;
-    const surfaceKey = footstepSurfaceKey(area, tile?.type ?? null, tile);
-    const wetFraction = Object.hasOwn(FOOTSTEP_POST_FX, tile?.footstepSurfaceOverride) ? 0 : deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
+    const contactKey = footstepSurfaceKey(area, tile?.type ?? null, tile); // Resolved contact, including weather and authored floors.
+    const authored = Object.hasOwn(FOOTSTEP_POST_FX, tile?.footstepSurfaceOverride); // Furniture sounds ignore the terrain below them.
+    const wetFraction = authored ? 0 : deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
+    const slush = !authored && contactKey === 'slush'; // Slush takes precedence over tile rainwater.
+    const rain = !authored && !slush && contactKey !== 'water' && contactKey !== 'snow' && wetFraction > 0;
+    const substrateKey = slush ? substrateFootstepSurfaceKey(tile?.type ?? null) : contactKey; // Underlying ordinary contact for the dry layer.
+    const overlayKey = slush ? 'slush' : rain ? 'water' : null; // At most one wet covering.
+    const blend = slush ? deps.clamp(window.EnvironmentSurfaceMicroPlateau?.slushDepthFraction?.() ?? 0.5, 0, 1) : rain ? wetFraction : 0; // Fall back to the seasonal baseline if an older weather script is cached.
+    const substrateWeight = 1 - blend; // Fade the substrate out as the covering deepens.
+    const overlayWeight = blend * (rain ? FOOTSTEP_WATER_BLEND_MAX : 1); // Retain the established rainwater gain ceiling.
+    const surfaceKey = slush || (rain && blend >= 0.5) ? overlayKey : substrateKey; // Existing diagnostics describe the principal audible contact.
     lastFootstepSfxDebug = {
       area: String(area || ''),
       tileType: tile?.type ?? null,
       surfaceKey,
       wetFraction,
+      substrateKey,
+      substrateWeight,
+      overlayKey,
+      overlayWeight,
+      blend,
       heavy,
       url: null,
       normalizationReady: false,
@@ -701,18 +714,16 @@
     };
     if (surfaceKey !== lastFootstepDebugSurface) {
       lastFootstepDebugSurface = surfaceKey;
-      window.__farmLog?.(`[footstep] area=${String(area || '-')} surface=${surfaceKey} tile=${String(tile?.type ?? '-')} wet=${wetFraction.toFixed(2)}`, 'audio');
+      window.__farmLog?.(`[footstep] area=${String(area || '-')} surface=${surfaceKey} tile=${String(tile?.type ?? '-')} wet=${wetFraction.toFixed(2)} substrate=${substrateKey}:${substrateWeight.toFixed(2)} overlay=${overlayKey || '-'}:${overlayWeight.toFixed(2)}`, 'audio');
     }
     const baseVolume = Math.max(0, Math.min(1, Number(footstepCfg.volume) || 0.65));
     const volume = baseVolume * Math.max(0, Number(audioCfg.sfxVolume ?? 1))
       * Math.max(0, volumeScale) * Math.max(0, Number(FOOTSTEP_BASE.volume) || 0.26);
     const spatial = opts.source && opts.source !== deps.player ? combatAudioSpatial(opts.source, { earshotTiles: 9 }) : null; // NPC/hostile footfalls come from their real location.
-    playFootstepSurface(surfaceKey, footstepCfg, volume, spatial?.panX ?? pan, heavy, spatial);
-
-    // Slush recordings already contain their own splash: never add a second moisture clip.
-    if (surfaceKey !== 'water' && surfaceKey !== 'snow' && surfaceKey !== 'slush') {
-      playFootstepSurface('water', footstepCfg, volume * wetFraction * FOOTSTEP_WATER_BLEND_MAX, spatial?.panX ?? pan, heavy, spatial);
-    }
+    // Both layers use the same spatial route, heavy-landing behavior and existing pools.
+    // The playback helper skips inaudible/zero gains before selecting a recording.
+    playFootstepSurface(substrateKey, footstepCfg, volume * substrateWeight, spatial?.panX ?? pan, heavy, spatial);
+    if (overlayKey) playFootstepSurface(overlayKey, footstepCfg, volume * overlayWeight, spatial?.panX ?? pan, heavy, spatial);
   }
 
   // A flying wingbeat replaces a ground step: never add surface/moisture layers.
