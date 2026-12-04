@@ -2876,17 +2876,17 @@
     return {absoluteBeat:clock.transportAbsoluteBeat,beatInChord,beatsPerChord,inCountIn:false,source:'free-progression',meter,groupStarts:[0],isMeasureStart:measureBeat===0,isGroupStart:beatInChord===0};
   }
 
-  function findUpcomingTransportBoundary(valueForClock) {
-    const sampledAt = nowMs(); // Samples the wall clock once so beat/chord prediction cannot drift between repeated nowMs() calls.
+  function findUpcomingTransportBoundary(valueForClock, sampledAt = nowMs(),
+    horizonAt = sampledAt + TRANSPORT_AUDIO_LOOKAHEAD_MS) {
+    // A caller can reuse the same horizon while stepping through several fast metronome beats.
     const currentClock = sharedTransportData(sampledAt);
     const currentValue = valueForClock(currentClock);
-    const horizonAt = sampledAt + (state.ambientPlayback ? AMBIENT_AUDIO_LOOKAHEAD_MS : TRANSPORT_AUDIO_LOOKAHEAD_MS);
     const horizonClock = sharedTransportData(horizonAt);
     const horizonValue = valueForClock(horizonClock);
     if (Object.is(currentValue, horizonValue)) return null;
     let low = sampledAt;
     let high = horizonAt;
-    for (let iteration = 0; iteration < 10; iteration++) { // 90 ms / 2^10 < 0.09 ms: sub-millisecond precision with eight fewer clock evaluations per frame.
+    for (let iteration = 0; iteration < 10; iteration++) { // Sub-millisecond precision even at the longer NPC lookahead.
       const midpoint = (low + high) * 0.5;
       if (Object.is(valueForClock(sharedTransportData(midpoint)), currentValue)) low = midpoint;
       else high = midpoint;
@@ -2896,18 +2896,39 @@
     return { atMs, value:valueForClock(clock), clock };
   }
 
+  function scheduleAmbientMetronome(playback, sampledAt) {
+    const pending = playback.beatVoices; // Retain only future sources so visibility changes can cancel every queued stomp.
+    const audioNow = state.audioContext.currentTime;
+    while (pending.length && pending[0].startsAt <= audioNow) pending.shift();
+    const horizonAt = sampledAt + AMBIENT_AUDIO_LOOKAHEAD_MS;
+    let from = pending.length ? Math.max(sampledAt,pending[pending.length - 1].atMs + 0.25) : sampledAt;
+    while (from < horizonAt) {
+      const beat = findUpcomingTransportBoundary(clock => clock.transportAbsoluteBeat,from,horizonAt);
+      if (!beat) break;
+      if (state.scheduledMetronomeBeat !== beat.value) {
+        const startsAt = audioStartTimeFor(state.audioContext,beat.atMs);
+        const source = playMetronomeClick(currentHarmonyBeatData(beat.clock),false,beat.atMs);
+        if (source) pending.push({source,startsAt,atMs:beat.atMs});
+        state.scheduledMetronomeBeat = beat.value;
+      }
+      from = beat.atMs + 0.25; // Step into the new beat to look for any remaining boundaries.
+    }
+  }
+
   function scheduleTransportAudioAhead() {
     if (state.paused || document.hidden || !state.audioContext || state.audioContext.state !== 'running' || !state.master) return;
-    if (!jamLeaderSync || state.ambientOnly) { // The NPC is already sounding the shared beat; skip the player's entire click lookahead search.
+    if (state.ambientPlayback) scheduleAmbientMetronome(state.ambientPlayback,nowMs());
+    else if (!jamLeaderSync) { // The NPC is already sounding the shared beat for jam followers.
       const beatBoundary = findUpcomingTransportBoundary(clock => clock.transportAbsoluteBeat);
       if (beatBoundary && state.scheduledMetronomeBeat !== beatBoundary.value) {
-        const beatVoice = playMetronomeClick(currentHarmonyBeatData(beatBoundary.clock), false, beatBoundary.atMs);
-        if (state.ambientPlayback) state.ambientPlayback.beatVoice = beatVoice;
+        playMetronomeClick(currentHarmonyBeatData(beatBoundary.clock), false, beatBoundary.atMs);
         state.scheduledMetronomeBeat = beatBoundary.value;
       }
     }
     if (!state.rootPadEnabled || HOSTED_FLUTE_PERFORMANCE || jamLeaderSync) return; // The NPC already plays the root accompaniment; avoid duplicate chord voices and their per-frame lookahead search.
-    const padBoundary = findUpcomingTransportBoundary(rootPadAudioKey);
+    const sampledAt = nowMs();
+    const lookahead = state.ambientPlayback ? AMBIENT_AUDIO_LOOKAHEAD_MS : TRANSPORT_AUDIO_LOOKAHEAD_MS;
+    const padBoundary = findUpcomingTransportBoundary(rootPadAudioKey,sampledAt,sampledAt + lookahead);
     if (padBoundary && state.scheduledRootPadKey !== padBoundary.value) {
       if (syncRootPad(!state.rootPadSampleBuffer, padBoundary.atMs, padBoundary.clock)) {
         state.scheduledRootPadKey = padBoundary.value; // Only mark a root queued after an audible voice was actually started/retained.
@@ -7089,8 +7110,9 @@
       }
     });
     attacks.sort((a,b) => a.time - b.time);
+    state.game.startTime = nowMs(); // Preparing the arrangement must not eat into the first bar.
     state.ambientPlayback = {
-      attacks, nextAttack:0, timer:null, audioOffset:null, beatVoice:null, openingBeat:true,
+      attacks, nextAttack:0, timer:null, audioOffset:null, beatVoices:[], openingBeat:true,
       animations:[], scheduled:0, missed:0, maxPollGapMs:0, lastPollAt:null,
     };
     pollAmbientPlayback();
@@ -7101,9 +7123,12 @@
     playback.timer = null;
     playback.audioOffset = null;
     playback.lastPollAt = null;
-    playback.beatVoice?.stop();
-    playback.beatVoice = null;
-    const audioNow = state.audioContext.currentTime; // Only future notes need immediate cancellation; existing voices can release normally.
+    const audioNow = state.audioContext.currentTime;
+    for (const beat of playback.beatVoices) {
+      if (beat.startsAt > audioNow) beat.source.stop();
+    }
+    playback.beatVoices.length = 0;
+    // Only future notes need immediate cancellation; existing voices can release normally.
     for (const voice of playback.animations) {
       if (voice.startedAt > audioNow && !voice.released) {
         voice.source.stop();
@@ -7138,14 +7163,14 @@
       return;
     }
     const clock = sharedTransportData(now); // Recover the current root if a stall jumped over its scheduled boundary.
+    if (playback.openingBeat) {
+      playback.openingBeat = false;
+      playMetronomeClick(currentHarmonyBeatData(clock));
+    }
     const padKey = rootPadAudioKey(clock);
     if (state.lastRootPadKey !== padKey) {
       state.lastRootPadKey = padKey;
       if (state.scheduledRootPadKey !== padKey) syncRootPad(!state.rootPadSampleBuffer,null,clock);
-    }
-    if (playback.openingBeat) {
-      playback.openingBeat = false;
-      playback.beatVoice = playMetronomeClick(currentHarmonyBeatData(clock));
     }
     scheduleTransportAudioAhead();
     const horizon = elapsed + AMBIENT_AUDIO_LOOKAHEAD_MS;

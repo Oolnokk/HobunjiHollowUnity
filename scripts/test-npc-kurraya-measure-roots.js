@@ -77,6 +77,7 @@ const scheduleAudio = vm.runInNewContext(schedulerFn + '\nscheduleTransportAudio
   jamLeaderSync:null,HOSTED_FLUTE_PERFORMANCE:false, // Isolated NPC test must supply the new player-only follow state and instrument flag.
   document:{hidden:false},
   rootPadAudioKey:rootKey,
+  nowMs:() => 1200,TRANSPORT_AUDIO_LOOKAHEAD_MS:90,
   findUpcomingTransportBoundary: callback => callback === rootKey ? {value:'pluck:8:2',atMs:1234,clock:atBar(8, 2)} : null,
   syncRootPad: (force, whenMs) => {
     assert.equal(force, true);

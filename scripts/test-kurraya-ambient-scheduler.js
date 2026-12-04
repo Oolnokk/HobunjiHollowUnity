@@ -18,7 +18,6 @@ const audio = {state:'running',currentTime:10};
 const document = {hidden:false};
 let now = 0;
 let timerId = 0;
-let skippedBeats = 0;
 let regenerated = 0;
 let loops = 0;
 const state = {
@@ -37,7 +36,7 @@ const sandbox = {
   rootPadAudioKey:() => 'C',syncRootPad() {},
   scheduleTransportAudioAhead() {},
   currentHarmonyBeatData:clock => clock,
-  playMetronomeClick:() => ({stop() { skippedBeats++; }}),
+  playMetronomeClick() {},
   startReadySamplerVoice(midi,voiceKey,gain,when) {
     const voice = {midi,voiceKey,gain,when,startedAt:state.ambientPlayback.audioOffset + when / 1000,
       released:false, source:{stop() { voice.stopped = true; }}};
@@ -98,7 +97,6 @@ document.hidden = true;
 api.suspendAmbientPlayback(state.ambientPlayback);
 assert.equal(timers.size,0);
 assert.equal(scheduled.at(-1).stopped,true);
-assert.equal(skippedBeats,1);
 
 document.hidden = false;
 state.game.pauseAccum = 1000;
@@ -114,9 +112,36 @@ api.suspendAmbientPlayback(state.ambientPlayback);
 scheduled.length = 0;
 state.game = {active:true,demoMode:'brush',quarterBeatMs:400,beatMs:200,countInMs:0,startTime:1800,
   pauseAccum:0,endAt:240,events:[{time:50,noteIndex:0},{time:163,noteIndex:1}]};
-advance(1800);
+advance(1850); // Arrangement preparation took 50 ms before the song began.
 api.startAmbientPlayback();
-assert.deepEqual(attackTimes(),[1850,1900,1909,1918,1963]);
+assert.deepEqual(attackTimes(),[1900,1950,1959,1968,2013],'preparing the arrangement must leave the full opening beat');
 assert.deepEqual(scheduled.map(voice => voice.midi),[60,55,52,48,61]);
 assert.equal(state.auditoryPulseCount,3,'the brush is queued as separate starts at the authored string spacing');
+// At 300 quarter-BPM, the 6/8 intro footfalls are 100 ms apart.
+const beatStart = source.indexOf('  function findUpcomingTransportBoundary(');
+const beatEnd = source.indexOf('  function scheduleTransportAudioAhead(');
+const beats = []; // Records each actual footstep source handed off by the lookahead.
+sandbox.sharedTransportData = time => ({transportAbsoluteBeat:Math.floor(time / 100)});
+sandbox.currentHarmonyBeatData = clock => clock;
+sandbox.audioStartTimeFor = (_context,time) => 10 + time / 1000;
+sandbox.playMetronomeClick = (clock,_force,time) => {
+  const beat = {number:clock.transportAbsoluteBeat,time,cancelled:false};
+  beats.push(beat);
+  return {stop() { beat.cancelled = true; }};
+};
+vm.runInContext(source.slice(beatStart,beatEnd),sandbox);
+const scheduleBeats = vm.runInContext('scheduleAmbientMetronome',sandbox);
+api.suspendAmbientPlayback(state.ambientPlayback);
+advance(80);
+scheduleBeats(state.ambientPlayback,80);
+assert.deepEqual(beats.map(beat => beat.number),[1,2],'queue both footfalls before a 150 ms stall can cross them');
+for (const beat of beats) assert.ok(Math.abs(beat.time - beat.number * 100) < 0.2);
+advance(85);
+scheduleBeats(state.ambientPlayback,85);
+assert.equal(beats.length,2,'polling again before an attack must not queue a duplicate');
+advance(230);
+scheduleBeats(state.ambientPlayback,230);
+assert.deepEqual(beats.map(beat => beat.number),[1,2,3,4],'resume the footstep grid at the next scheduled beat');
+api.suspendAmbientPlayback(state.ambientPlayback);
+assert.deepEqual(beats.map(beat => beat.cancelled),[false,false,true,true],'pause cancels all future footfalls, including the second beat');
 console.log('Ambient Kurraya queuing, stall recovery, animation, pause, loop and brush timing passed.');

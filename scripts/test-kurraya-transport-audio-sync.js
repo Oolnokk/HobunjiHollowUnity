@@ -127,7 +127,7 @@ assert.match(
 
 assert.match(
   source,
-  /function scheduleTransportAudioAhead\(\)[\s\S]*?findUpcomingTransportBoundary\(clock => clock\.transportAbsoluteBeat\)[\s\S]*?playMetronomeClick\(currentHarmonyBeatData\(beatBoundary\.clock\), false, beatBoundary\.atMs\)[\s\S]*?findUpcomingTransportBoundary\(rootPadAudioKey\)[\s\S]*?syncRootPad\(!state\.rootPadSampleBuffer, padBoundary\.atMs, padBoundary\.clock\)/,
+  /function scheduleTransportAudioAhead\(\)[\s\S]*?findUpcomingTransportBoundary\(clock => clock\.transportAbsoluteBeat\)[\s\S]*?playMetronomeClick\(currentHarmonyBeatData\(beatBoundary\.clock\), false, beatBoundary\.atMs\)[\s\S]*?findUpcomingTransportBoundary\(rootPadAudioKey,sampledAt,sampledAt \+ lookahead\)[\s\S]*?syncRootPad\(!state\.rootPadSampleBuffer, padBoundary\.atMs, padBoundary\.clock\)/,
   'one shared ahead-of-time scheduler must queue both beat and measure/chord-root audio'
 );
 
