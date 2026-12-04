@@ -211,7 +211,8 @@ let jumpCount = 0;
 let quickDrinkActive = false; // Supplies the real Interact dispatcher's quick-potion ownership check.
 let claimCount = 0; // Confirms a blocked Interact does not even reach the world router.
 const dispatchContext = {
-  window: { HobunjiDrunkGameplayBridge: { isQuickPotionActive: () => quickDrinkActive } },
+  window: { GameplayInputRouter: windowStub.GameplayInputRouter, HobunjiDrunkGameplayBridge: { isQuickPotionActive: () => quickDrinkActive } },
+  worldInputForButton: () => null, heldMode: 'none', sitInteraction: null,
   dispatchWorldInputClaim: () => { claimCount++; return false; },
   toolActions: { weapon: ['attack'] },
   computeActionButtons: () => [{ allowed: true, action: 'obj_interact' }],

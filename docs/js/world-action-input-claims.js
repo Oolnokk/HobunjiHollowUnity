@@ -37,7 +37,7 @@
   function beginContextPress(pressId, actionId, label = actionId) {
     pressId = String(pressId || '').trim();
     actionId = canonicalActionId(actionId);
-    if (!pressId || (actionId !== 'action1' && actionId !== 'action2')) return false;
+    if (!pressId || (actionId !== 'action1' && actionId !== 'action2' && !isWorldInput(actionId))) return false;
     if (contextPresses.has(pressId)) return true; // Repeats never replace the owner of an already-held button.
     contextPresses.set(pressId, { actionId, label: String(label || actionId), chestInteraction: isChestAction(label) });
     revision++;
@@ -54,7 +54,7 @@
     // The first two contextual action slots suppress *all* attacks, including when
     // their original press outlives the visible prompt. Action 3/other claims do not.
     if (contextPresses.size) return true;
-    for (const id of ['action1','action2']) if (pressed.has(id)) return true;
+    for (const id of ['action1','action2','interactA','interactB']) if (pressed.has(id)) return true;
     return isClaimed('action1') || isClaimed('action2')
       || safeContextOverride('action1') || safeContextOverride('action2');
   }
@@ -262,7 +262,19 @@
       && area === 'map_i_dev_random_ruin'
       && (bindings?.jump === button || (!bindings?.jump && bindings?.interact === button));
   }
-  function resolveBindingAction(device, button, heldShift, bindings, actionContext, area, pickupAvailable) {
+  function worldInputForSlot(actionId) {
+    return actionId === 'action1' ? 'interactA' : actionId === 'action2' ? 'interactB' : actionId;
+  }
+  function isWorldInput(actionId) { return actionId === 'interactA' || actionId === 'interactB'; }
+
+  function resolveBindingAction(device, button, heldShift, bindings, actionContext, area, pickupAvailable, worldAvailable) {
+    if (button && worldAvailable) {
+      // Preserve Action 3 navigation on its shared default X. Other Action 3 uses are ordinary fallbacks.
+      if (bindings.action3 === button && (bindings.interactA === button || bindings.interactB === button)
+          && worldAvailable('action3')) return 'action3';
+      if (bindings.interactA === button && worldAvailable('interactA')) return 'interactA';
+      if (bindings.interactB === button && worldAvailable('interactB')) return 'interactB';
+    }
     if (heldShift?.bindings?.[button]) return heldShift.bindings[button];
     if (dungeonJumpOwnsButton(device, button, heldShift, bindings, area)) return 'jump';
     if (bindings.toolSelect === button && pickupAvailable?.()) return 'toolSelect';
@@ -283,12 +295,20 @@
     if (held !== torchArchReserved) { torchArchReserved = held; refreshArchRevision(); }
     return archRevision;
   }
+  function archClaimFor(actionId) {
+    const claim = claimFor(actionId);
+    const interaction = worldInputForSlot(actionId);
+    if (interaction === actionId || window.AdventuringTools?.isHoldingTorch?.()) return claim;
+    const worldClaim = claimFor(interaction); // World holds may use the same touch slot as a tool action.
+    return worldClaim?.showInArch ? worldClaim : claim;
+  }
+
   function activeArchClaimButtons() {
     const revision = getArchRevision();
     if (archClaimsCache.revision === revision) return archClaimsCache.buttons;
     const buttons = ARCH_INPUT_IDS.map(actionId => {
-      const claim = claimFor(actionId);
-      return claim?.showInArch ? {action:'context_arch_' + actionId,inputAction:actionId,
+      const claim = archClaimFor(actionId);
+      return claim?.showInArch ? {action:'context_arch_' + actionId,inputAction:claim.actionId,
         label:claim.label,icon:claim.hudIcon,style:'secondary',allowed:true,worldInteraction:true} : null;
     });
     archClaimsCache = {revision,buttons};
@@ -348,7 +368,7 @@
       label:String(raw?.label||actionId),
       hudIcon:String(raw?.hudIcon || '✋'), // Shared action arch renders this icon for opt-in contextual world actions.
       chestInteraction:raw?.chestInteraction === true, // Identifies chest claims in the shared interaction registry.
-      showInArch:raw?.showInArch === true && ARCH_INPUT_IDS.includes(actionId), // HUD claims must use real physical tool slots.
+      showInArch:raw?.showInArch === true && (ARCH_INPUT_IDS.includes(actionId) || isWorldInput(actionId)), // HUD claims must use real physical tool slots.
       priorityClass:Object.hasOwn(CLAIM_PRIORITY, raw?.priorityClass) ? raw.priorityClass : null, // Named input precedence shown in mobile diagnostics.
       priority:claimPriority(raw),
       order:index,
@@ -391,8 +411,8 @@
 
   function refreshArchRevision() {
     const next = ARCH_INPUT_IDS.map(actionId => {
-      const claim = claimFor(actionId);
-      return claim?.showInArch ? [actionId,claim.ownerId,claim.label,claim.hudIcon,claim.priority] : null;
+      const claim = archClaimFor(actionId);
+      return claim?.showInArch ? [claim.actionId,claim.ownerId,claim.label,claim.hudIcon,claim.priority] : null;
     }); // Only changes to the winning visible claims affect the rendered HUD; invisible claims do not churn its cache.
     const signature = JSON.stringify(next);
     if (signature === archSignature) return;
@@ -451,6 +471,8 @@
   const router=Object.freeze({
     configure,
     canonicalActionId,
+    worldInputForSlot,
+    isWorldInput,
     route,
     routePhysical,
     tapPhysical,

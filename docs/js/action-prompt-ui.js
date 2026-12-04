@@ -60,6 +60,7 @@
     actionId = window.GameplayInputRouter.canonicalActionId(actionId);
     const binding = currentBindings().controller?.[actionId]; // Physical key currently assigned to this semantic action.
     if (!binding) return false;
+    if (window.GameplayInputRouter.isWorldInput(actionId)) return true; // Shared bindings defer to the world action only while it is available.
     const owner = window.InputBindings?.resolveActionForButton?.('controller', binding); // Applies dungeon Jump priority and other contextual remaps.
     return owner === actionId || (!requireOwnership && !owner);
   }
@@ -74,7 +75,8 @@
     const match = /^context_arch_(action[1-5])$/.exec(action);
     if (!match) return null;
     const router = window.GameplayInputRouter || window.WorldActionInputClaims;
-    return router?.claimFor?.(match[1])?.showInArch ? { actionId:match[1], router } : null;
+    const actionId = button.dataset.worldInput || match[1]; // A touch arch slot advertises the same world claim as keyboard/controller.
+    return router?.claimFor?.(actionId)?.showInArch ? { actionId, router } : null;
   }
   function installClaimedArchPointerRouting() {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function' || document.__claimedArchPointerRoutingInstalled) return;
@@ -106,14 +108,15 @@
     return actionPromptGlyph(actionId, null, device);
   } // Shared renderer for game.js prompts and the direct native-ruin popup.
 
-  function resolveWorldPromptInputs(buttons, archLayout = null, device = getLastInputDevice()) {
+  function resolveWorldPromptInputs(buttons, archLayout = null, device = getLastInputDevice(), worldInputForButton = null) {
     return buttons.map(button => {
       const physicalSlot = archLayout?.slots?.indexOf(button) ?? -1; // Prompt-only casks and native Dodge rows have no tool arch slot.
       const archAction = physicalSlot >= 0 ? ARCH_ACTIONS[physicalSlot] : null; // Physical input, not the arbitrary order of actions supplied.
       const useArch = button.inputAction === 'interact' && physicalSlot >= 0 && requiresInteractFallback(device); // Interact is unavailable on touch or Jump-owned controllers.
       const archAvailable = device !== 'controller' || controllerActionAvailable(archAction); // Don't suggest an unbound/stolen controller arch key.
-      const actionId = button.navigationAction && device === 'controller' && !controllerActionAvailable('action3') ? '' : ((useArch ? (archAvailable ? archAction : '') :
-        button.inputAction || (button.action === 'climb_branch' ? 'jump' : archAction)) || '');
+      const worldInput = device === 'touch' ? null : button.worldInput || worldInputForButton?.(button, physicalSlot);
+      const actionId = worldInput || (button.navigationAction && device === 'controller' && !controllerActionAvailable('action3') ? '' : ((useArch ? (archAvailable ? archAction : '') :
+        button.inputAction || (button.action === 'climb_branch' ? 'jump' : archAction)) || ''));
       const touchOverride = button.touchInputLabel || (physicalSlot >= 0 ? TOUCH_ACTION_LABELS[archAction] : null); // Name the real touch arch button, including item slots.
       return {
         actionId,
@@ -202,7 +205,8 @@
   }
 
   function actionPromptColor(actionId) {
-    return window.ActionArchSlotColors?.inputColors?.[actionId] || '#B8C5C0';
+    const slot = actionId === 'interactA' ? 'action1' : actionId === 'interactB' ? 'action2' : actionId; // Match the corresponding touch button color.
+    return window.ActionArchSlotColors?.inputColors?.[slot] || '#B8C5C0';
   }
 
   function showActionPrompt({ actionId, touchIcon, verb, onPress, cancelText, onCancel, statusText, statusType, panicPercent }) {

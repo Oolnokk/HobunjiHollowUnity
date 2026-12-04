@@ -62,18 +62,18 @@ const noop = () => {}; // Shared no-op for unrelated browser and UI callbacks.
   assert.equal(wheel.startDance('gentle-twirl', 'overhead-punch'), true);
   assert.equal(wheel.getDebug().dancing.style, 'side-step', 'legacy spin presets resolve to their base dance');
   assert.equal(wheel.spinRotation(7000), 0, 'ordinary dance must never turn automatically');
-  assert.equal(window.WorldActionInputClaims.dispatch('action2', 'press'), true);
+  assert.equal(window.WorldActionInputClaims.dispatch('interactB', 'press'), true);
   assert.equal(wheel.spin(), false, 'overlapping turns do not restart the animation');
   timestamp += 60000 / 104;
   assert(Math.abs(wheel.spinRotation() - Math.PI) < 1e-8, 'halfway through the turn faces backward');
   assert.equal(wheel.getDebug().dancing.armStyle, 'overhead-punch');
   timestamp += 60000 / 104 + 1;
   assert.equal(wheel.spinRotation(), 0, 'completed spin returns to ordinary dance orientation');
-  assert.equal(window.WorldActionInputClaims.dispatch('action2', 'release'), true);
-  assert.equal(window.WorldActionInputClaims.dispatch('action2', 'press'), true, 'next press performs another spin');
-  window.WorldActionInputClaims.dispatch('action2', 'release');
+  assert.equal(window.WorldActionInputClaims.dispatch('interactB', 'release'), true);
+  assert.equal(window.WorldActionInputClaims.dispatch('interactB', 'press'), true, 'next press performs another spin');
+  window.WorldActionInputClaims.dispatch('interactB', 'release');
   wheel.stopDance();
-  assert.equal(window.WorldActionInputClaims.hasClaim('action2'), false, 'stopping releases secondary-action ownership');
+  assert.equal(window.WorldActionInputClaims.hasClaim('interactB'), false, 'stopping releases secondary-action ownership');
 }
 
 // The real social-wheel pointer selection must request Performance, not the host's default.

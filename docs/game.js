@@ -28296,7 +28296,7 @@
           onPress: executeAreaNavigation }]); // Existing router owns the physical press through release.
       }
       function refreshAction3Claims() {
-        window.DevRandomRuinInteractions?.refreshInputClaims(); // Recheck the live ruin target on the press, independent of the HUD refresh interval.
+        window.DevRandomRuinInteractions?.refreshInputClaims?.(); // Recheck the live ruin target on the press, independent of the HUD refresh interval.
         syncAreaNavigationClaim(areaNavigationButton());
       }
       function computeActionButtons(context = null) {
@@ -28340,8 +28340,10 @@
         return jugButtons || torchActions; // The shared navigation owner supplies Action 3 independently of equipment.
       }
 
-      function campfireActionButtons(nearbyActions) {
-        if (!nearbyActions?.length || heldMode !== 'tool') return null;
+      function campfireActionButtons(nearbyActions, worldOnly = false) {
+        if (!nearbyActions?.length) return null;
+        if (worldOnly) return nearbyActions;
+        if (heldMode !== 'tool') return null;
         const primaryAction = toolActions[activeTool]?.[0]; // Preserves the equipped tool's first action, including Swing Torch, at a nearby campfire.
         if (!primaryAction) return null;
         if (activeTool === 'adventuring') return adventuringToolActionButtons(); // Stow the torch before opening the campfire menu.
@@ -28367,7 +28369,8 @@
       }
 
       function computeActionButtonsImpl(context = null) {
-        if (window.AdventuringTools?.isHoldingTorch?.()||window.AdventuringJug?.held?.()) return adventuringToolActionButtons(); // Held torch owns both tool slots before contextual world overrides.
+        const worldOnly = context?.worldOnly === true; // Dedicated world inputs can inspect a target while carrying equipment.
+        if (!worldOnly && (window.AdventuringTools?.isHoldingTorch?.()||window.AdventuringJug?.held?.())) return adventuringToolActionButtons(); // Held torch owns both tool slots before contextual world overrides.
         const farmworkActions = window.FarmworkUI?.actionButtons?.();
         if (farmworkActions) return farmworkActions;
         if(window.FestivalWheelDanceRuntime?.isActive?.())return [window.FestivalSystem?.actionButton?.(),window.FestivalWheelDanceRuntime.cameraButton()].filter(Boolean); // Paired dance owns Stop and View before furniture/NPC targeting can replace them.
@@ -28413,7 +28416,7 @@
         // A carried Shattercask behaves as the active tool: its two authored
         // actions replace the normal Action 1/2 slots on every input device.
         const carriedShattercaskActions=window.Shattercasks?.actionButtons?.(); // Native arch and physical-slot resolver both consume these.
-        if(carriedShattercaskActions)return carriedShattercaskActions;
+        if(!worldOnly && carriedShattercaskActions)return carriedShattercaskActions;
 
         // Reticle furniture placement owns Action 1/2 while armed. These
         // explicit entries are essential on touch: keyboard/controller can
@@ -28457,7 +28460,7 @@
           const eligible = eligibleWorldButtons(rubbleButtons);
           if (eligible.length) return eligible;
         }
-        if (heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition && !window.TribalGreatCamps?.isSafeRoom?.(currentArea))
+        if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition && !window.TribalGreatCamps?.isSafeRoom?.(currentArea))
           return adventuringToolActionButtons(); // Fire-hazard furniture interactions cannot replace the torch's own swing/throw buttons.
         const directFurniture = !entranceCorpse && !farmEditMode && window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row);
         const directFurnitureButtons = directFurniture?.getButtons?.() || [];
@@ -28503,13 +28506,13 @@
           // against farm-placed objects at those same numeric coordinates.
           const iObj = getInteriorInteractableAt(reticle.col, reticle.row);
           if (iObj && !iObj.getButtons?.()?.some(button => isAreaNavigationAction(button.action))) btns.push({ icon: iObj.interactIcon || '🔔', label: iObj.interactLabel || 'Interact', action: 'obj_interact', style: 'primary', allowed: true });
-          if (heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons();
+          if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons();
           return btns;
         }
 
         // Building interior: spot transitions require explicit input
         if (_isBuildingArea(currentArea)) {
-          if (heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Torch fire takes priority over contextual ruin buttons, so swinging can ignite mechanisms.
+          if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Torch fire takes priority over contextual ruin buttons, so swinging can ignite mechanisms.
           // The building branch returns before the outdoor revival prompt. Use the same
           // downed-companion hold contract here, before other holds that share Action 1.
           const reviveReticle = context?.reticle || getReticleTile(); // Shares the current action-bar aim probe.
@@ -28591,7 +28594,7 @@
           const mineCampfireActions = window.TownMine?.floorFromMapId?.(currentArea)
             ? window.WildernessCampfire?.getNearbyActions?.()
             : null;
-          const mineCampfireButtons = campfireActionButtons(mineCampfireActions); // Mine and wilderness campfires share the same physical input layout.
+          const mineCampfireButtons = campfireActionButtons(mineCampfireActions, worldOnly); // Mine and wilderness campfires share the same physical input layout.
           if (mineCampfireButtons) return mineCampfireButtons;
           // Building interiors return early above and never reach the
           // farm/zone/town item-context block further down (it also relies
@@ -28622,7 +28625,7 @@
 
         const reticle = context?.reticle || getReticleTile();
 
-        if (heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Tent hold and resource prompts cannot suppress the torch swing.
+        if (!worldOnly && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Tent hold and resource prompts cannot suppress the torch swing.
         // A branch nest claims Action 1 only while its 3D volume is under
         // the centered reticle and its Nestmother is no longer guarding it.
         const zoneNest = _isZoneArea(currentArea) && window.GameplayInputRouter?.canOfferWorldAction?.('nest_take') !== false
@@ -28653,7 +28656,7 @@
         const campfireActions = window.WildernessCampfire?.supportsArea?.(currentArea)
           ? window.WildernessCampfire?.getNearbyActions?.()
           : null;
-        const campfireButtons = campfireActionButtons(campfireActions); // Save/Cook/Brew live in the held Action 2 menu.
+        const campfireButtons = campfireActionButtons(campfireActions, worldOnly); // Save/Cook/Brew live in the held Action 2 menu.
         if (campfireButtons) return campfireButtons;
 
         // Climbing is still triggered by a forward dodge (see
@@ -28737,6 +28740,18 @@
           });
         }
 
+        if (worldOnly) return btns;
+        const equipment = equippedActionButtons(reticle, tile);
+        if (heldMode === 'item') {
+          const firstPlacement = equipment.findIndex(button => /^(?:plant_|place_(?!campfire_kit$)|spawn_)/.test(button.action));
+          if (firstPlacement >= 0) return equipment.slice(0, firstPlacement).concat(btns, equipment.slice(firstPlacement));
+          return equipment.concat(btns);
+        }
+        return btns.concat(equipment);
+      }
+
+      function equippedActionButtons(reticle, tile) {
+        const btns = []; // Used by the action bar and by independent equipment presses beside a world target.
         // 1. Tool's own actions (suppressed in item mode)
         if (heldMode === 'tool') {
           const actions = toolActions[activeTool] || [];
@@ -28853,6 +28868,7 @@
         // interaction even if its id predates the obj_* naming convention.
         const objectActionIds = actionContext.objectActionIds; // Already captured during computeActionButtons; do not call getButtons a second time.
         const isWorldInteraction = button => button?.worldInteraction
+          || worldInputForButton(button, archLayout.slots.indexOf(button))
           || button?.contextualHeldItem
           || objectActionIds.has(button?.action)
           || button?.action === npcDialogueAction()
@@ -28870,8 +28886,15 @@
         // Interact pickup — an arch button would replace the weapon slot that
         // melee-detonates it). Merged here so this stays the one prompt owner.
         const promptOnlyButtons = archInteractionButton ? null : (window.Shattercasks?.promptButtons?.() || null);
-        const promptButtons = promptOnlyButtons ? btns.concat(promptOnlyButtons) : btns;
-        const interactionButton = archInteractionButton || promptOnlyButtons?.[0] || null;
+        const heldUtility = window.AdventuringTools?.isHoldingTorch?.() || window.AdventuringJug?.held?.(); // These tools retain their touch buttons.
+        const alongsideEquipment = lastInputDevice !== 'touch' && heldUtility && !archInteractionButton
+          ? computeActionButtons({ ...actionContext, worldOnly: true }) : null;
+        const supplementalWorldButtons = alongsideEquipment
+          ? worldPromptButtons(alongsideEquipment)
+          : [];
+        const supplemental = supplementalWorldButtons.length ? supplementalWorldButtons : promptOnlyButtons;
+        const promptButtons = supplemental ? btns.concat(supplemental) : btns;
+        const interactionButton = archInteractionButton || supplemental?.[0] || null;
         if (interactionButton) {
           _worldInteractionPromptAnchor.position.set(
             reticle.col + 0.5,
@@ -28884,7 +28907,7 @@
           || nearbyNpcWalker?.root
           || obj?.promptRoot || obj?.root || obj?.group || obj?.avatarRef?.group || obj?.mesh
           || (interactionButton ? _worldInteractionPromptAnchor : null);
-        const promptInputs = window.ActionPromptUI.resolveWorldPromptInputs(promptButtons, archLayout); // Exact five-slot layout and live remaps now live outside this monolith.
+        const promptInputs = window.ActionPromptUI.resolveWorldPromptInputs(promptButtons, archLayout, lastInputDevice, worldInputForButton); // Exact five-slot layout and live remaps now live outside this monolith.
         window.WorldPopupText?.syncInteractionPrompts?.({
           buttons: promptButtons,
           root: interactionRoot,
@@ -28970,7 +28993,10 @@
           el.classList.toggle('blocked', !b.allowed);
           const actionChanged = el.dataset.action !== b.action; // A new action may need to discard the previous action's icon decorations.
           if (actionChanged) el.dataset.action = b.action;
-          const keyBadge = isDesktop && originalIdx >= 0 && originalIdx < DESK_KEYS.length
+          const touchSlot = archLayout.slots.indexOf(b); // Used to project the logical interaction onto the current touch button.
+          const worldInput = worldInputForButton(b, touchSlot) || '';
+          if (el.dataset.worldInput !== worldInput) el.dataset.worldInput = worldInput;
+          const keyBadge = isDesktop && !worldInput && originalIdx >= 0 && originalIdx < DESK_KEYS.length
             ? `<span class="abt-key">[${DESK_KEYS[originalIdx]}]</span>` : '';
           const swigBadge = b.swigFraction
             ? `<span class="alcohol-swig-badge">${b.swigFraction}</span>` : '';
@@ -29095,15 +29121,15 @@
               if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
               const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
+              const claimInput = el.dataset.worldInput || physicalInputAction; // Touch keeps the displayed control while using the same semantic claim.
               if (physicalInputAction === 'action3' && !window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) refreshAction3Claims();
-              if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(physicalInputAction,'press','touch-arch:' + ev.pointerId)){
-                _claimedInputAction=physicalInputAction;
+              if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(claimInput,'press','touch-arch:' + ev.pointerId)){
+                _claimedInputAction=claimInput;
                 return;
               }
-              if ((physicalInputAction === 'action1' || physicalInputAction === 'action2')
-                  && window.GameplayInputRouter?.resolve?.(physicalInputAction)?.kind === 'context') {
+              if (window.GameplayInputRouter.isWorldInput(claimInput) || window.GameplayInputRouter.resolve(physicalInputAction)?.kind === 'context') {
                 _contextPressId = 'touch:' + ev.pointerId;
-                window.GameplayInputRouter.beginContextPress(_contextPressId, physicalInputAction, act);
+                window.GameplayInputRouter.beginContextPress(_contextPressId, claimInput, act);
               }
               // Continuous world interactions use the same press-time selected
               // action contract as Drenkirra nests, so their frame timers can
@@ -29788,7 +29814,7 @@
       })();
       window.InputBindings.init({ INPUT_DEFAULTS });
       const inputBindings = window.InputBindings.loadInputBindings();
-      window.InputBindings.init({ INPUT_DEFAULTS, getInputBindings: () => inputBindings });
+      window.InputBindings.init({ INPUT_DEFAULTS, getInputBindings: () => inputBindings, routeWorldPress: routeBoundGameplayPress });
       const gamepadState = { focused: document.hasFocus(), previous: new Set(), activeShift: null, hadPad: false, activePadIndex: null, uiOwned: false, primeButtonsOnResume: false, statusText: '' };
       const CONTROLLER_INPUT_OPTIONS = [
         'Button0', 'Button1', 'Button2', 'Button3', 'Button4', 'Button5',
@@ -29891,6 +29917,9 @@
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         const btn = actionButtonForPhysicalSlot(slotIndex);
         if (!btn || btn.allowed === false || btn.navigationAction || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) return; // Only the router executes navigation; safe rooms also refuse stale attack buttons.
+        executeActionButton(btn, inputActionId);
+      }
+      function executeActionButton(btn, inputActionId) {
         activeAction = btn.action;
         if (btn.action === 'torch_throw') {
           if (window.AdventuringTools?.beginThrow?.(inputActionId)) torchThrowActionPresses.add(inputActionId);
@@ -29902,7 +29931,7 @@
         }
         const startsCharge = wouldStartCharge(activeTool, activeAction); // Every physical action slot can own its displayed tool's held charge.
         if (startsCharge) heldChargeInputId = inputActionId;
-        actionHeldDown = slotIndex === 1 || startsCharge;
+        if (inputActionId === 'action1' || startsCharge) actionHeldDown = true;
         useActiveAction();
       }
       function runInteractAction() {
@@ -29920,7 +29949,9 @@
           || action === 'harvest'
           || action.startsWith('alchemy_flask_') || action.startsWith('jug_')
           || /^(?:plant_|place_|spawn_)/.test(action);
-        const btn = computeActionButtons().find(b => b.allowed !== false && !b.navigationAction
+        const candidates = computeActionButtons();
+        const slots = window.GameplayInputRouter.createActionArchLayout(candidates, heldMode, sitInteraction).slots;
+        const btn = candidates.find(b => b.allowed !== false && !b.navigationAction && !worldInputForButton(b, slots.indexOf(b))
           && b.action !== 'campfire_menu' // This interaction requires held Action 2, never the ordinary Interact tap.
           && !toolSet.has(b.action) && !isItemAction(b.action));
         if (!btn) { performJumpAction(); return; } // Pad A doubles as Jump/Climb when there is nothing to interact with.
@@ -29948,38 +29979,104 @@
         if (heldMode !== 'tool' || activeTool !== 'weapon' || !window.Combat?.input) return 0;
         return actionId === 'action1' ? 1 : 2;
       }
-      function visibleActionOverrideForWeaponSlot(actionId) {
-        const slot = weaponActionSlot(actionId);
-        if (!slot) return null;
-        const button = actionButtonForPhysicalSlot(slot); // Preserve the world-context action actually rendered in this physical weapon slot.
-        if (!button || button.allowed === false || button.action === toolActions.weapon[slot - 1]) return null;
-        return { slot, button };
+      function isWorldActionButton(button) {
+        const action = button?.action;
+        return !!action && !button.navigationAction && !button.nativeInput && !button.contextualHeldItem
+          && !toolActions[activeTool]?.includes(action)
+          && (!action.startsWith('context_arch_') || window.GameplayInputRouter.isWorldInput(button.inputAction))
+          && !/^(?:consume_|alchemy_flask_|jug_|plant_|place_|spawn_|shattercask_(?:drop|throw)|fish_|farmwork_|furniture_place_|wall_place_)/.test(action)
+          && action !== 'play_instrument' && action !== 'climb_branch';
       }
-      window.GameplayInputRouter?.configure?.({
-        isInCombat: isPlayerInCombat,
-        isContextOverride: actionId => {
-          if (actionId !== 'action1' && actionId !== 'action2') return false;
-          const slot = actionId === 'action1' ? 1 : 2; // Only the first two physical slots may suppress attacks through contextual replacement.
-          const button = document.getElementById('btnAction' + slot); // Already-rendered arch is authoritative; avoid recomputing world interactions every combat frame.
-          if (!button?.dataset?.action || button.classList.contains('abt-hidden') || isAreaNavigationAction(button.dataset.action) || window.GameplayInputRouter?.canOfferWorldAction?.(button.dataset.action) === false) return false; // Even an unavailable contextual action is not permission to attack.
-          if (heldMode === 'tool' && activeTool === 'weapon') return button.dataset.action !== toolActions.weapon[slot - 1];
-          if (heldMode === 'tool' && activeTool === 'ranged') return button.dataset.action !== (slot === 1 ? 'shoot' : 'ammo_select');
-          if (heldMode === 'tool' && activeTool === 'adventuring')
-            return button.dataset.action !== toolActions.adventuring[slot - 1] && !window.AdventuringTools?.isHoldingTorch?.(); // A stale contextual arch cannot block the held torch.
-          return true; // Any visible non-combat action in item/other modes supersedes a pending weapon attack.
-        },
-      });
+
+      function worldInputForButton(button, slot) {
+        if (!isWorldActionButton(button)) return null;
+        const input = button.worldInput || button.inputAction || (slot === 0 ? 'action1' : slot === 1 ? 'action2' : null);
+        const worldInput = window.GameplayInputRouter.worldInputForSlot(input);
+        return window.GameplayInputRouter.isWorldInput(worldInput) ? worldInput : null;
+      }
+
+      function worldPromptButtons(buttons) {
+        const slots = window.GameplayInputRouter.createActionArchLayout(buttons, heldMode, sitInteraction).slots;
+        return slots.flatMap((button, slot) => {
+          const worldInput = worldInputForButton(button, slot);
+          return worldInput ? [{ ...button, worldInput, worldInteraction: true }] : [];
+        });
+      }
+
+      function equipmentActionButtonForSlot(slot) {
+        const button = actionButtonForPhysicalSlot(slot); // Use existing tool/item behavior whenever the equipment row is already visible.
+        if (!isWorldActionButton(button) && button) return button;
+        const reticle = getReticleTile();
+        const tile = window.GridTileAccessors.getActiveTileAt(reticle.col, reticle.row);
+        return equippedActionButtons(reticle, tile || {})[slot - 1];
+      }
+
+      window.GameplayInputRouter?.configure?.({ isInCombat: isPlayerInCombat });
+
+      function prepareWorldInput(actionId) {
+        if (actionId === 'action3') {
+          refreshAction3Claims();
+          const claim = window.GameplayInputRouter.claimFor(actionId);
+          return claim?.priorityClass === 'areaNavigation' || claim?.priorityClass === 'ruinNavigation';
+        }
+        if (menuOpen || dialogueOpen || paused || farmEditMode || sceneTransDir !== 0
+            || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')
+            || window.Fishing?.state?.active || window.MusicMinigame?.state?.active || window.FarmworkUI?.isPlanning?.()
+            || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.() || window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly
+            || window._desktopSelectionArc?.isOpen?.() || furniturePlacementModeArmed() || window.DevMapFurniture?.isActive?.()
+            || window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.() || window.__mapEditorGizmoActive) return null;
+        window.DevRandomRuinInteractions?.refreshInputClaims?.();
+        nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null;
+        window.NpcCommandWheel?.refreshInputClaims?.();
+        if (window.GameplayInputRouter.isClaimed(actionId)) return true;
+        const buttons = computeActionButtons({ worldOnly: true });
+        const slots = window.GameplayInputRouter.createActionArchLayout(buttons, heldMode, sitInteraction).slots;
+        return slots.find((button, slot) => button && button.allowed !== false
+          && worldInputForButton(button, slot) === actionId && window.GameplayInputRouter.canOfferWorldAction(button)) || null;
+      }
+
+      let heldWorldInputSource = null; // Used by the original world-hold timer and its physical release.
+      function routePreparedWorldInput(actionId, target, source, event) {
+        const router = window.GameplayInputRouter;
+        const waitOnRelease = target?.action === 'calendar_wait'; // Keeps a right-click remap from opening Wait underneath the still-held pointer.
+        const hold = target?.requiresHold || target?.holdToCommit || target?.action === 'nest_take'
+          || target?.action === 'corpse_hold_loot' || target?.action === 'bandit_tent_interact'; // Holds keep their physical owner through release and cancellation.
+        return router.routePhysical(actionId, 'press', {source,event,exclusive:true}, (_action, phase) => {
+          if (target === true) return dispatchWorldInputClaim(actionId, phase, source);
+          if (waitOnRelease) {
+            if (phase === 'release' && prepareWorldInput(actionId)?.action === 'calendar_wait') executeActionButton(target, actionId);
+            return;
+          }
+          if (phase !== 'press') {
+            if (heldWorldInputSource === source) {
+              heldWorldInputSource = null;
+              actionHeldDown = !!heldChargeInputId;
+              router.endContextPress(source);
+            }
+            if (campfireActionPresses.delete(actionId)) window.WildernessCampfire?.endInteractionHold?.(actionId, phase === 'cancel');
+            if (heldItemActionPresses.delete(actionId)) {
+              if (phase === 'cancel') window.HeldItemActionInput?.abort?.();
+              else window.HeldItemActionInput?.release?.();
+            }
+            return;
+          }
+          if (hold) {
+            if (heldWorldInputSource || heldChargeInputId) return false;
+            heldWorldInputSource = source;
+            router.beginContextPress(source, actionId, target.action);
+            actionHeldDown = true;
+          }
+          if (target.holdToCommit && beginHeldItemActionDescriptor(target.action)) heldItemActionPresses.add(actionId);
+          else executeActionButton(target, actionId);
+        });
+      }
+
       function dispatchWorldInputClaim(actionId, phase = 'press', source = 'gameplay') {
         if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
         const consumed=window.GameplayInputRouter?.route?.(actionId,phase,{source}); // One shared input router arbitrates world claims for keyboard, mouse, touch and controller.
         if(consumed&&actionId==='action1')actionHeldDown=false;
         return consumed===true;
       }
-      const visibleWeaponContextPresses = new Set(); // Used to pair a context override's press/release without sending an unmatched release into Combat.input.
-      window.addEventListener('blur', () => {
-        for (const pressId of visibleWeaponContextPresses) window.GameplayInputRouter?.endContextPress?.(pressId);
-        visibleWeaponContextPresses.clear(); // A lost keyup must not swallow a later weapon release after focus returns.
-      });
       const ordinaryThrownPresses = new Set(); // Physical source which began a thrown charge; unrelated releases cannot fire it.
       const semanticWeaponPresses = new Map(); // Physical source -> original combat slot; release never consults the newly equipped tool.
       const flaskActionPresses = new Set(); // Pairs physical flask holds with exactly one release across keyboard, controller, and mouse.
@@ -30007,7 +30104,6 @@
         window.DevMapFurniture?.handleGameplayAction?.(actionId, 'release');
         window.WallOrnamentPlacement?.handleGameplayAction?.(actionId, 'release'); // Release placement's internal ownership without another commit.
         if (actionId === 'dodge') window.PlayerDowned?.setGiveUpHeld?.(false);
-        if (visibleWeaponContextPresses.delete(source + ':' + actionId)) window.GameplayInputRouter.endContextPress(source + ':' + actionId);
         const slot = semanticWeaponPresses.get(source); // Only the source which began the weapon press can abort its captured slot.
         if (slot) { semanticWeaponPresses.delete(source); window.Combat?.input?.abortPress?.(slot); }
         if (flaskActionPresses.delete(actionId)) window.AlchemyFlasks?.cancelAim?.();
@@ -30016,7 +30112,7 @@
         if (campfireActionPresses.delete(actionId)) window.WildernessCampfire?.endInteractionHold?.(actionId, true);
         furniturePlacementActionPresses.delete(actionId);
         if (heldChargeInputId === actionId) { heldChargeInputId = null; actionHeldDown = false; }
-        if (actionId === 'action1') {
+        if (actionId === 'action1' && !heldWorldInputSource) {
           actionHeldDown = false;
         }
         if (ordinaryThrownPresses.delete(source)) window.HobunjiRangedWeaponArchetypes?.cancelThrownCharge?.('input-canceled');
@@ -30038,7 +30134,7 @@
           const slot = phase === 'release' ? semanticWeaponPresses.get(detail.source) : null; // A held weapon owns release before any newly opened modal/selector.
           if (slot) {
             semanticWeaponPresses.delete(detail.source);
-            if (slot === 1 && !heldChargeInputId) actionHeldDown = false;
+            if (slot === 1 && !heldChargeInputId && !heldWorldInputSource) actionHeldDown = false;
             window.Combat?.input?.pressEnd(slot, detail.event);
             return;
           }
@@ -30068,8 +30164,7 @@
           if (campfireActionPresses.delete(actionId)) { window.WildernessCampfire?.endInteractionHold?.(actionId); return; }
           if (flaskActionPresses.delete(actionId)) { window.AlchemyFlasks?.confirmThrow(); return; }
           if (heldChargeInputId === actionId) { heldChargeInputId=null; actionHeldDown=false; }
-          else if (actionId==='action1' && !heldChargeInputId) actionHeldDown=false;
-          if (visibleWeaponContextPresses.delete(source+':'+actionId)) window.GameplayInputRouter.endContextPress(source+':'+actionId);
+          else if (actionId==='action1' && !heldChargeInputId && !heldWorldInputSource) actionHeldDown=false;
           if (heldItemActionPresses.delete(actionId)) { window.HeldItemActionInput?.release(); return; }
           if (torchThrowActionPresses.delete(actionId)) { window.AdventuringTools?.releaseThrow?.('input-action-release'); return; }
           if (furniturePlacementActionPresses.delete(actionId)) return;
@@ -30084,6 +30179,7 @@
               !(actionId==='action2' && rangedAmmoAction2Press.down)) return;
         }
         if (actionId === 'action3' && phase === 'press') refreshAction3Claims(); // Resolve live claims before potion/jug selection.
+        if (phase === 'press' && heldWorldInputSource && (actionId === 'action1' || actionId === 'action2')) return;
         if (phase === 'press' && window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'perceptionMode') {
           if (phase === 'press') window.PerceptionMode?.toggle(); // No cooldown; the cost is half movement speed while active.
@@ -30203,7 +30299,7 @@
         // the Bronzeworks Smithy) replace that slot and must remain usable
         // even while the ranged tool is equipped.
         if ((actionId === 'action2' && heldMode === 'tool' && activeTool === 'ranged'
-          && window.GameplayInputRouter.canStartSelector(actionId, () => actionButtonForPhysicalSlot(2)?.action === 'ammo_select')) || (actionId === 'action2' && rangedAmmoAction2Press.down)) {
+          && window.GameplayInputRouter.canStartSelector(actionId, () => equipmentActionButtonForSlot(2)?.action === 'ammo_select')) || (actionId === 'action2' && rangedAmmoAction2Press.down)) {
           if (phase === 'release') {
             if (!rangedAmmoAction2Press.down) return;
             rangedAmmoAction2Press.down = false;
@@ -30249,13 +30345,6 @@
         }
         if (heldMode === 'item' && actionId === 'action2' && window.AlchemyFlasks?.aiming) { window.AlchemyFlasks.cancelAim(); return; }
         if (actionId === 'interact') { runInteractAction(); return; }
-        const visibleOverride = visibleActionOverrideForWeaponSlot(actionId); // Used so Loot/Harvest/other displayed context actions outrank the weapon normally bound to this slot.
-        if (visibleOverride) {
-          visibleWeaponContextPresses.add(source + ':' + actionId);
-          window.GameplayInputRouter?.beginContextPress?.(source + ':' + actionId, actionId, visibleOverride.button.action); // Context owns the original press even after its prompt vanishes.
-          runActionButtonAtSlot(visibleOverride.slot, actionId);
-          return;
-        }
         const weaponSlot = weaponActionSlot(actionId);
         if (weaponSlot) {
           if ([...semanticWeaponPresses.values()].includes(weaponSlot)) return; // Another physical source already owns this default weapon slot.
@@ -30267,18 +30356,21 @@
         const actionSlot = /^action(\d+)$/.exec(actionId);
         if (actionSlot) {
           const slot = Number(actionSlot[1]);
-          const btn = actionButtonForPhysicalSlot(slot);
+          const btn = slot <= 2 ? equipmentActionButtonForSlot(slot) : actionButtonForPhysicalSlot(slot);
           if (btn?.holdToCommit && btn.allowed !== false) {
             if (actionId === 'action1') actionHeldDown = true;
             const started = beginHeldItemActionDescriptor(btn.action);
             if (started) heldItemActionPresses.add(actionId);
-            else runActionButtonAtSlot(slot); // Couldn't begin a hold (e.g. controller unavailable) — fall back to the immediate dispatcher.
+            else if (slot <= 2) executeActionButton(btn, actionId);
+            else runActionButtonAtSlot(slot); // A failed hold can still take the existing immediate path.
             return;
           }
           const thrownBridge=window.HobunjiRangedWeaponArchetypes;
           const isThrown=btn?.action==='shoot' && thrownBridge?.isThrown?.(window.RangedWeapons?.equippedRangedKey?.());
           if(isThrown && thrownBridge.ownsThrownInput?.())return; // Another device owns the charge.
-          runActionButtonAtSlot(slot);
+          if (slot <= 2) {
+            if (btn && btn.allowed !== false && !window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) executeActionButton(btn, actionId);
+          } else runActionButtonAtSlot(slot);
           if(isThrown && thrownBridge.ownsThrownInput?.())ordinaryThrownPresses.add(source);
           return;
         }
@@ -30312,6 +30404,17 @@
       }
       function getActionForButton(device, button, heldShift = null) {
         return window.InputBindings?.resolveActionForButton?.(device, button, heldShift) || null;
+      }
+      function routeBoundGameplayPress(device, button, source, event, heldShift = null, worldOnly = false) {
+        if (window.GameplayInputRouter.hasPhysical(source)) return true; // A controller selector may already have offered this edge.
+        let target; // The same candidate used for precedence owns the press.
+        const actionId = window.InputBindings.resolveActionForButton(device, button, heldShift, id => (target = prepareWorldInput(id)));
+        if (window.GameplayInputRouter.isWorldInput(actionId)) {
+          target ||= prepareWorldInput(actionId); // A mode-shift can directly name a world binding.
+          return !!target && routePreparedWorldInput(actionId, target, source, event);
+        }
+        if (worldOnly || !actionId) return false;
+        return routeGameplayInput(actionId, 'press', source, event);
       }
       function publishControllerStatus(pad, owner = 'gameplay', move = null, look = null) {
         const status = pad ? {
@@ -30520,11 +30623,8 @@
         }
         for (const button of down) {
           if (gamepadState.previous.has(button) || button === heldShift?.button) continue;
-          const actionId = getActionForButton('controller', button, heldShift);
-          if (actionId) {
-            lastInputDevice = 'controller';
-            routeGameplayInput(actionId, 'press', 'controller:' + button);
-          }
+          lastInputDevice = 'controller';
+          routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift);
         }
         for (const button of gamepadState.previous) {
           if (down.has(button)) continue;
@@ -30647,6 +30747,11 @@
         }
         // M (map) and the other menu-tab hotkeys, F1/? (controls cheat sheet)
         // and H (message log) now live in js/qol-hotkeys.js.
+        if (!event.repeat && !menuOpen && (event.code === inputBindings.desktop.interactA || event.code === inputBindings.desktop.interactB)
+            && routeBoundGameplayPress('desktop', event.code, 'keyboard:' + event.code, event, null, true)) {
+          event.preventDefault();
+          return;
+        }
         if (window.QolHotkeys?.handleKey(event)) return;
         if (menuOpen) return;
         if (key === 'z' && !getActionForButton('desktop', event.code)) {
@@ -30962,10 +31067,7 @@
         threeContainer.addEventListener('contextmenu', e => e.preventDefault());
         threeContainer.addEventListener('pointerdown', e => {
           if (window.PixelProbe?.armed || menuOpen || (farmEditMode && !furniturePlacementModeArmed()) || e.shiftKey || window.__mapEditorGizmoActive) return;
-          const actionId = getActionForButton('desktop', 'Mouse' + e.button); // Rebindable semantic action, captured once on press.
-          if (!actionId) return;
-          if (actionId === 'lockOn') e.preventDefault();
-          routeGameplayInput(actionId, 'press', 'mouse:' + e.button, e);
+          if (routeBoundGameplayPress('desktop', 'Mouse' + e.button, 'mouse:' + e.button, e)) e.preventDefault();
         });
       }
       function finishDesktopMouseAction(e) {

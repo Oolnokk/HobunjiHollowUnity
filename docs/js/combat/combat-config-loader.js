@@ -79,7 +79,7 @@
 
   const modules = [
     ['js/text-entry-keybind-guard.js?v=20260901a', () => !!window.HobunjiTextInputGuard],
-    ['js/controller-modern-flow-bridge.js?v=20261202inputMigration3', () => Number(window.ControllerModernFlowBridge?.version) >= 1],
+    ['js/controller-modern-flow-bridge.js?v=20261204hff94d78', () => Number(window.ControllerModernFlowBridge?.version) >= 1],
     ['js/player-body-transform-composer.js?v=20261202hf5a9d85', () => !!window.PlayerBodyTransformComposer],
     ['js/player-body-attachment-bridge.js?v=20261202h596ca21', () => !!window.PlayerBodyAttachmentBridge],
     ['js/front-hat-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiFrontHatHeadFacing],
@@ -119,7 +119,7 @@
     ['js/generic-hud-icons.js?v=20261024hac4892e', () => Number(window.HobunjiGenericHudIcons?.version) >= 1],
     ['js/hud-x-control-polish.js?v=20260915a', () => Number(window.HudXControlPolish?.version) >= 1],
     ['js/favor-popup-points-bridge.js?v=20261024h4181e78', () => Number(window.FavorPopupPointsBridge?.version) >= 2],
-    ['js/sleep-passage-action-bridge.js?v=20261203startupLifecycle2', () => Number(window.HobunjiSleepPassageActionBridge?.version) >= 5],
+    ['js/sleep-passage-action-bridge.js?v=20261204h7d47ee8', () => Number(window.HobunjiSleepPassageActionBridge?.version) >= 5],
     ['js/day-progress-review.js?v=20261130hc5b4c94', () => Number(window.DayProgressReview?.version) >= 1],
     ['js/day-progress-review-relationship-ui.js?v=20261016h4aa30ec', () => Number(window.DayProgressReviewRelationshipUi?.version) >= 1],
     ['js/menu-tab-icon-only.js?v=20261111worldProgress2', () => Number(window.HobunjiMenuTabIcons?.version) >= 1],

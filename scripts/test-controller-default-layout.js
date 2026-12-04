@@ -6,6 +6,8 @@ const vm = require('node:vm');
 
 const expectedController = {
   interact: 'Button0',
+  interactA: 'Button2',
+  interactB: 'Button3',
   dodge: 'Button1',
   action1: 'RightTrigger',
   action2: 'LeftTrigger',
@@ -16,10 +18,10 @@ const expectedController = {
   action7: null,
   action8: null,
   swapTarget: null,
-  lockOn: 'Button3', // Y: Zelda-style lock-on toggle.
+  lockOn: 'Button11', // Right stick click toggles lock-on.
   toggleMount: 'Button10',
   perceptionMode: 'Button14',
-  weaponSwitch: 'Button11',
+  weaponSwitch: 'Button3',
   utilityMenu: 'Button12',
   toolSelect: 'Button5',
   itemPrev: null,
@@ -133,3 +135,17 @@ assert.equal(migrated.musicNote1, 'Button11');
 assert.equal(migrated.musicModeToggle, null);
 context.localStorage.getItem = () => JSON.stringify({ controller: { musicModeToggle: 'Button10' } });
 assert.equal(api.loadInputBindings().controller.musicModeToggle, 'Button10');
+
+assert.equal(api.getDefaultBindings('desktop').interactA, 'KeyE');
+assert.equal(api.getDefaultBindings('desktop').interactB, 'KeyR');
+assert.equal(api.actionLabel('interactA'), 'Interact A');
+assert.equal(api.actionLabel('interactB'), 'Interact B');
+assert.equal(api.bindingConflict('controller', 'Button3', 'interactB'), '', 'Interact B can share weapon swap');
+assert.equal(api.bindingConflict('controller', 'Button2', 'interactB'), '', 'either world action can share the same binding');
+assert.equal(api.bindingConflict('controller', 'Button3', 'action4'), 'Already bound to Swap Melee / Ranged.', 'ordinary action conflicts still apply');
+context.localStorage.getItem = () => JSON.stringify({ controller: { lockOn: 'Button3', weaponSwitch: 'Button11' } });
+assert.equal(api.loadInputBindings().controller.lockOn, 'Button11');
+assert.equal(api.loadInputBindings().controller.weaponSwitch, 'Button3');
+context.localStorage.getItem = () => JSON.stringify({ controller: { lockOn: 'Button9', weaponSwitch: 'Button11', interactA: null } });
+assert.equal(api.loadInputBindings().controller.lockOn, 'Button9', 'custom targeting binding survives load');
+assert.equal(api.loadInputBindings().controller.interactA, null, 'explicit unbind survives load');

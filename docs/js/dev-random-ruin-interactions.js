@@ -647,9 +647,8 @@
   function syncInputClaims(rows) {
     const registry=window.WorldActionInputClaims;
     if(!registry)return;
-    const torchHeld=window.AdventuringTools?.isHoldingTorch?.()===true; // Keep claim ownership consistent with the visible torch arch.
-    const claims=rows.filter(row=>!row.nativeInput&&row.inputAction&&(!torchHeld||(row.inputAction!=='action1'&&row.inputAction!=='action2'))).map(row=>({
-      actionId:row.inputAction,
+    const claims=rows.filter(row=>!row.nativeInput&&row.inputAction).map(row=>({
+      actionId:registry.worldInputForSlot(row.inputAction),
       chestInteraction:row.chestInteraction === true,
       label:row.label,
       priorityClass:row.navigationAction?'ruinNavigation':'ruinControl',
@@ -683,7 +682,8 @@
       chestInteraction:row.chestInteraction === true,
       worldInteraction:true,
       promptRoot:promptAnchor, // Game.js's own popup pass anchors to the same camera-level point.
-      inputAction:row.inputAction, // Normal refreshActionBar uses this exact semantic slot for popup glyph/color and physical arch placement.
+      inputAction:row.inputAction, // Keeps the touch slot fixed.
+      worldInput:window.GameplayInputRouter.worldInputForSlot(row.inputAction), // Keyboard and controller prompts use the logical world binding.
       fixedInput:!row.nativeInput && SLOT_ACTIONS.includes(row.inputAction), // The shared router must not repack a named ruin claim into a different physical slot.
       nativeInput:row.nativeInput===true, // Native Dodge rows stay in the floating list but are excluded from the five arch buttons.
       navigationAction:row.navigationAction===true,
@@ -695,7 +695,7 @@
     if(!popup?.syncInteractionPrompts)return;
     const torchHeld = window.AdventuringTools?.isHoldingTorch?.() === true;
     const device=currentDevice();
-    const buttons=actionButtonsFromRows(rows).filter(button => !torchHeld || (button.inputAction !== 'action1' && button.inputAction !== 'action2'));
+    const buttons=actionButtonsFromRows(rows).filter(button => device !== 'touch' || !torchHeld || (button.inputAction !== 'action1' && button.inputAction !== 'action2'));
     const root=promptAnchor.parent?promptAnchor:(rows[0]?.owner||lastAnchor||ruinRoot()||null);
     const promptInputs=window.ActionPromptUI.resolveWorldPromptInputs(buttons,null,device); // Shared remap, Jump priority, and arch-color hints for native rows.
     popup.syncInteractionPrompts({

@@ -98,7 +98,7 @@ for(const [ha,hb,ax=1,ay=1,bx=1,by=1] of [[1,1],[.8,1.3],[1.3,.8],[.6,1.8],[1.8,
  for(let i=0;i<480;i++) {
   if(i===120){
    const orbitDistance=new Vector3().copy(api.diagnostics().cameraPosition).distanceTo(api.diagnostics().cameraTarget); // The initial camera reveals both actors.
-   inputClaims.get('paired-dance').find(c=>c.actionId==='action2').onPress();
+   inputClaims.get('paired-dance').find(c=>c.actionId==='interactB').onPress();
    assert(api.isActive(),'view input does not cancel the dance');assert.equal(api.diagnostics().cameraMode,'follow');assert.equal(api.diagnostics().shoulderOffsetH,.7);
    assert.equal(api.cameraButton().label,'Orbit view');assert.notStrictEqual(activeShot,shot,'new shot blends through the existing camera owner');
    const before=api.diagnostics();api.update(.05,true,'town');assert.equal(api.diagnostics().orbitAzimuthDeg,before.orbitAzimuthDeg,'paused orbit stays still');
@@ -240,7 +240,7 @@ assert.equal(api.diagnostics().lastStartFailure.scale.x,0,'invalid-scale diagnos
  assert(game.lastIndexOf("window.RuntimeFrameScheduler.checkpoint('pre-render');",choreographyOffset)<choreographyOffset,'paired dance must run AFTER ordinary pre-render subscribers');
  assert(game.indexOf('renderWorldPasses(now);',choreographyOffset)>choreographyOffset,'paired dance must run BEFORE the actual world render');
  const a=game.indexOf('      function computeActionButtonsImpl(context = null) {'),b=game.indexOf('\n      // Fallback anchor',a);
- const context=vm.createContext({window:{FestivalWheelDanceRuntime:{isActive:()=>true,cameraButton:()=>({action:'festival_dance_view',inputAction:'action2'})},FestivalSystem:{actionButton:()=>({action:'festival_stop_dance'})}}});
+ const context=vm.createContext({window:{FestivalWheelDanceRuntime:{isActive:()=>true,cameraButton:()=>({action:'festival_dance_view',inputAction:'interactB'})},FestivalSystem:{actionButton:()=>({action:'festival_stop_dance'})}}});
  vm.runInContext(game.slice(a,b),context);
  assert.deepEqual(Array.from(context.computeActionButtonsImpl(),b=>b.action),['festival_stop_dance','festival_dance_view']);
  let injected=null;
@@ -257,14 +257,14 @@ assert.equal(api.diagnostics().lastStartFailure.scale.x,0,'invalid-scale diagnos
  vm.runInNewContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'),{window,console});
  assert(api.start(cancelWalker,cancelA.root));
  const input=window.WorldActionInputClaims,oldPants=cancelA.legs.pants; // The production claim owner must pair each press/release.
- assert(input.dispatch('action2','press'));assert.equal(api.diagnostics().cameraMode,'follow');
- assert(input.dispatch('action2','press'));assert.equal(api.diagnostics().cameraMode,'follow','held input does not toggle repeatedly');
- input.dispatch('action2','release');input.dispatch('action2','press');assert.equal(api.diagnostics().cameraMode,'orbit');input.dispatch('action2','release');
+ assert(input.dispatch('interactB','press'));assert.equal(api.diagnostics().cameraMode,'follow');
+ assert(input.dispatch('interactB','press'));assert.equal(api.diagnostics().cameraMode,'follow','held input does not toggle repeatedly');
+ input.dispatch('interactB','release');input.dispatch('interactB','press');assert.equal(api.diagnostics().cameraMode,'orbit');input.dispatch('interactB','release');
  const replacement=actor(1,0).legs.pants; // A wardrobe refresh replaces the handle while the action still owns its depth cap.
  cancelA.legs.pants=replacement;api.update(.01,false,'town');
  assert.equal(oldPants.maskUniforms.uPantsDepthBias.value,.25,'replaced garment releases its cap');
  assert.equal(replacement.maskUniforms.uPantsDepthBias.value,0,'new garment gets physical depth');
- input.dispatch('action1','press');assert(!api.isActive());assert.equal(replacement.maskUniforms.uPantsDepthBias.value,.25);
- assert(input.dispatch('action1','release'),'stop consumes its matching release after clearing claims');
+ input.dispatch('interactA','press');assert(!api.isActive());assert.equal(replacement.maskUniforms.uPantsDepthBias.value,.25);
+ assert(input.dispatch('interactA','release'),'stop consumes its matching release after clearing claims');
  assert.equal(input.snapshot().pressed.length,0);assert.equal(input.snapshot().claims.length,0);
 }

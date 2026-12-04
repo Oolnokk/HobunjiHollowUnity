@@ -457,9 +457,9 @@
       deps.prepareDance(walker);
       pendingDance={walker,targetNpcId:id,event:eventKey(),remaining:20,settleS:0,followSession:{mode:'follow'},
         waitTarget:{area:walker.area,c:walker.root.position.x-.5,r:walker.root.position.z-.5,pose:'stand'}};
-      window.WorldActionInputClaims?.setClaims?.('dance-invitation',['dodge','action2'].map(actionId=>({actionId,label:'Cancel dance invitation',priority:600,onPress:cancelDance})));
+      window.WorldActionInputClaims?.setClaims?.('dance-invitation',['dodge','interactB'].map(actionId=>({actionId,label:'Cancel dance invitation',priority:600,onPress:cancelDance})));
       response?.(walker,{text:'I would be delighted. Let me get ready.',accepted:true,reason:'dance'});
-      return commit(`Getting ready to dance with ${walker.rec.name||id}. Dodge or Action 2 cancels.`);
+      return commit(`Getting ready to dance with ${walker.rec.name||id}. Dodge or Interact B cancels.`);
     }
     if(!beginPairedDance(walker))return fail(danceStartMessage());
     response?.(walker,{text:'I would be delighted to dance.',accepted:true,reason:'dance'});

@@ -237,6 +237,6 @@ assert.equal(lastPopup.promptInputs.length,1);assert.equal(lastPopup.promptInput
 assert.equal(lastPopup.promptInputs[0].label,'F');
 torchHeld=false;vm.runInContext('syncWorldPopup(lastRows);syncInputClaims(lastRows)',nc);
 assert.equal(lastPopup.promptInputs[0].actionId,'action3','stowing torch does not change door binding');
-assert.equal(nativeWindow.GameplayInputRouter.claimFor('action1')?.label,'Mechanism','stowing torch restores ordinary contextual Action 1');
+assert.equal(nativeWindow.GameplayInputRouter.claimFor('interactA')?.label,'Mechanism','stowing torch leaves the independent world binding available');
 assert.match(game,/window\.AdventuringTools\?\.stow\?\.\(\)/,'holster paths retain torch stow callback');
 console.log('torch recall and exclusive Action 3 door routing: PASS');

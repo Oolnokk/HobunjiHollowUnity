@@ -149,7 +149,7 @@
     state.debug.lastAction = `Dance: ${DANCE_STYLES[style].label} + ${ARM_STYLES[armStyle]}`;
     window.HobunjiActivityEvents?.emit('dance', { style, armStyle });
     toast(`${DANCE_STYLES[style].label} · ${ARM_STYLES[armStyle]} — Action 2 to spin; Dodge to stop`, true);
-    window.WorldActionInputClaims?.setClaims?.('social-dance-spin', [{ actionId: 'action2', label: 'Spin', priority: 80, onPress: spin }]);
+    window.WorldActionInputClaims?.setClaims?.('social-dance-spin', [{ actionId: 'interactB', label: 'Spin', priority: 80, onPress: spin }]);
     updateDebug();
     return true;
   }

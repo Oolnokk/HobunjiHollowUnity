@@ -377,7 +377,9 @@ window.SCRATCHBONES_CONFIG = {
         "inputAimDeadzone": 0.08
       },
       "actions": [
-        { "id": "interact", "label": "Interact", "desktop": "KeyE", "controller": "Button0" },
+        { "id": "interact", "label": "Interact / Tool Arch", "desktop": "KeyE", "controller": "Button0" },
+        { "id": "interactA", "label": "Interact A", "desktop": "KeyE", "controller": "Button2", "context": "world" },
+        { "id": "interactB", "label": "Interact B", "desktop": "KeyR", "controller": "Button3", "context": "world" },
         { "id": "dodge", "label": "Dodge", "desktop": "ShiftLeft", "controller": "Button1" },
         { "id": "jump", "label": "Jump / Climb", "desktop": "Space", "controller": null },
         { "id": "action1", "label": "Tool/Item Action 1", "desktop": "Mouse0", "controller": "RightTrigger" },
@@ -391,7 +393,7 @@ window.SCRATCHBONES_CONFIG = {
         { "id": "swapTarget", "label": "Swap Target", "desktop": "KeyC", "controller": "Button5" },
         { "id": "toggleMount", "label": "Call/Dismiss Mount", "desktop": "KeyV", "controller": "Button13" },
         { "id": "perceptionMode", "label": "Perception Mode", "desktop": "KeyB", "controller": "Button14" },
-        { "id": "weaponSwitch", "label": "Swap Melee / Ranged", "desktop": "KeyR", "controller": "Button11" },
+        { "id": "weaponSwitch", "label": "Swap Melee / Ranged", "desktop": "KeyR", "controller": "Button3" },
         { "id": "utilityMenu", "label": "Utility Menu", "desktop": "KeyC", "controller": null },
         { "id": "toolSelect", "label": "Tool Select", "desktop": "KeyT", "controller": "Button10" },
         { "id": "itemPrev", "label": "Previous Item", "desktop": "Comma", "controller": null },

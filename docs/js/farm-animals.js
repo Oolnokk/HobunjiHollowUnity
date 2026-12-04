@@ -911,8 +911,8 @@
     const buttons = [];
     let resourceReady = !!(rec?.resourceReady && resDef); // Includes any independently ready dairy product for the Talk action priority.
 
-    // Harvest is Action 1 while a good is ready. Talk follows as Action 2;
-    // as soon as the good is collected, Talk naturally slides into Action 1.
+    // A ready product is Interact A and Talk is Interact B.
+    // When the product is collected, Talk takes Interact A.
     if (resourceReady) {
       const itemLabel = deps.ITEM_DEFS[resDef.itemKey]?.label || resDef.itemKey;
       const verb = resDef.verb || deps.LIVESTOCK_RESOURCE_VERB[rec.kind] || 'Collect';
@@ -935,7 +935,7 @@
     if (heldRecipe?.useMode === 'livestock' && (deps.inventory[heldKey] || 0) > 0) {
       const canFertilize = heldRecipe.application !== 'reduceBreedingDays' || isActiveWorldBreedingParent(animal.livestockId); // Only active breeding parents expose Fertility; the 750 ms lookup cache avoids per-frame save parsing.
       if (canFertilize && deps.hasFarmPermission?.('livestock') !== false) {
-        buttons.push({ icon: heldRecipe.icon, label: `Administer ${heldRecipe.label}`, action: `obj_alchemy_${animal.id}`, style: 'secondary', allowed: true });
+        buttons.push({ icon: heldRecipe.icon, label: `Administer ${heldRecipe.label}`, action: `obj_alchemy_${animal.id}`, contextualHeldItem: true, style: 'secondary', allowed: true });
       }
     }
     return buttons;

@@ -37,7 +37,7 @@ assert(releaseStart >= 0, 'physical-input release branch must exist');
 const releaseBranch = braceBlockAt(game, releaseStart);
 
 const makeFixture = Function('buttons', 'allowed', 'chargeable', [
-  "let activeTool = 'shovel', activeAction = 'dig', actionHeldDown = false, heldChargeInputId = null;",
+  "let activeTool = 'shovel', activeAction = 'dig', actionHeldDown = false, heldChargeInputId = null, heldWorldInputSource = null;",
   "const selected = [];",
   "const heldMode = 'tool', flaskActionPresses = new Set(), visibleWeaponContextPresses = new Set(), heldItemActionPresses = new Set(), torchThrowActionPresses = new Set();", // The isolated fixture supplies all production release ownership sets.
   "const window = {}, campfireActionPresses = new Set(), furniturePlacementActionPresses = new Set(), ordinaryThrownPresses = new Set();",
@@ -50,6 +50,7 @@ const makeFixture = Function('buttons', 'allowed', 'chargeable', [
   "function wouldStartCharge(tool, action) { return chargeable(resolveDigFillAction(tool, action, {col: 2, row: 3})); }",
   "function useActiveAction() { activeAction = resolveDigFillAction(activeTool, activeAction, {col: 2, row: 3}); selected.push(activeAction); }",
   slotPress,
+  productionFunction('executeActionButton'),
   "function releaseAction(actionId, source = 'game-input') { const phase = 'release'; " + releaseBranch + " }",
   "return { press: runActionButtonAtSlot, release: releaseAction, state: () => ({ activeAction, actionHeldDown, heldChargeInputId, selected: selected.slice() }) };",
 ].join('\n'));

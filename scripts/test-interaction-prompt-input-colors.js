@@ -13,7 +13,7 @@ const style = read('docs/style.css'); // Used to verify the touch dodge button s
 assert(slotColors.includes("dodge: '#A78BFA'"), 'dodge has a distinct electric-violet input color');
 assert(slotColors.includes('inputColors: INPUT_COLORS'), 'semantic prompt colors are exposed by the action arch');
 assert(style.includes('var(--dodge-input-color, #A78BFA)'), 'the touch dodge arch uses the shared dodge color');
-assert(game.includes('window.ActionPromptUI.resolveWorldPromptInputs(promptButtons, archLayout)'), 'game routes prompts through the extracted input resolver');
+assert(game.includes('window.ActionPromptUI.resolveWorldPromptInputs(promptButtons, archLayout, lastInputDevice, worldInputForButton)'), 'game routes prompts through the extracted input resolver');
 assert(game.includes('window.ActionPromptUI.createActionArchLayout(btns, heldMode, sitInteraction)'), 'game uses the extracted physical arch layout');
 assert(game.includes("applyAbt('btnItemAction2', archLayout.slots[4]"), 'rendered item arch slots come from that same layout');
 assert(game.includes('promptInputs,'), 'world prompt synchronization receives structured input hints');
@@ -113,7 +113,7 @@ assert.equal(win.ActionPromptUI.worldPromptLabel('interact','touch'),'','no stan
 assert.equal(win.ActionPromptUI.worldPromptLabel('interact','controller'),'','ruin controller A cannot be Interact while Jump owns it');
 let result=null; // Captures real bridge output without rendering a scene.
 const deps={window:{...win,AdventuringTools:{isHoldingTorch:()=>torch},WorldPopupText:{syncInteractionPrompts:o=>{result=o;}}},
-  actionButtonsFromRows:rows=>rows.map(r=>({action:r.action,inputAction:r.inputAction||'action1',navigationAction:r.navigationAction===true,worldInteraction:true})),
+  actionButtonsFromRows:rows=>rows.map(r=>({action:r.action,inputAction:r.inputAction||'action1',navigationAction:r.navigationAction===true,worldInput:win.GameplayInputRouter.worldInputForSlot(r.inputAction||'action1'),worldInteraction:true})),
   PROXIMITY_DOOR_KINDS:new Set(['transitdoor']),promptAnchor:{parent:true},lastAnchor:null,
   ruinRoot:()=>null,currentDevice:()=>device,inRuin:()=>true,activeScene:()=>null}; // Minimal scene-independent test inputs.
 const syncRuin=new Function(...Object.keys(deps),
@@ -121,8 +121,9 @@ const syncRuin=new Function(...Object.keys(deps),
 const row={kind:'transitdoor',action:'dev_ruin_world_door_0',inputAction:'action3',navigationAction:true},other={kind:'mechanism',action:'dev_ruin_world_1'}; // Door and unrelated action controls.
 const nativeIds=rows=>{syncRuin(rows);return result.promptInputs.map(p=>p.actionId);}; // Real bridge hints.
 device='controller';assert.deepEqual(nativeIds([row]),['action3'],'native controller torch door shows X');
-assert.deepEqual(nativeIds([other,row]),['action3'],'unrelated ruin Action 1 prompt is suppressed while holding torch');
-device='touch';assert.deepEqual(nativeIds([row]),['action3'],'native touch torch door shows third action');
+assert.deepEqual(nativeIds([other,row]),['interactA','action3'],'world binding remains visible while holding a torch');
+device='touch';assert.deepEqual(nativeIds([other,row]),['action3'],'touch keeps the equipped torch slots');
+assert.deepEqual(nativeIds([row]),['action3'],'native touch torch door shows third action');
 device='keyboard';assert.deepEqual(nativeIds([row]),['action3'],'keyboard door uses Action 3 instead of Interact');
 torch=false;assert.deepEqual(nativeIds([row]),['action3'],'normal door also uses Action 3');
 

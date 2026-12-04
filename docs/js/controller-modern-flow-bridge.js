@@ -136,7 +136,7 @@
     for (const [buttonId, actionId] of ACTION_BUTTONS) {
       const button = document.getElementById(buttonId); // Live rendered action slot used to map Sleep back to its remappable controller action.
       if (!button || button.classList?.contains?.('abt-hidden') || button.classList?.contains?.('blocked')) continue;
-      if (button.dataset?.action !== 'obj_interact') continue;
+      if (button.dataset?.worldInput || button.dataset?.action !== 'obj_interact') continue; // Remappable world rows use the live gameplay target.
       const label = button.querySelector?.('.abt-label')?.textContent || button.textContent || ''; // Authored action label distinguishes bed Sleep from every other generic object interaction.
       if (/\bSleep\b/i.test(String(label))) return { button, actionId };
     }
@@ -173,7 +173,7 @@
     if (typeof document === 'undefined') return null;
     const button = document.getElementById('btnAction2'); // Action 2 is repurposed by CalendarSystem only while the player is seated in a usable chair.
     if (!button || button.classList.contains('abt-hidden') || button.classList.contains('blocked')) return null;
-    return button.dataset?.action === 'calendar_wait' ? button : null;
+    return !button.dataset?.worldInput && button.dataset?.action === 'calendar_wait' ? button : null;
   }
 
   function tryOpenSeatedWait(frame) {
@@ -223,7 +223,7 @@
       const button = document.getElementById(buttonId);
       if (!button || button.classList?.contains?.('abt-hidden') || button.classList?.contains?.('blocked')) continue;
       const renderedAction = String(button.dataset?.action || '');
-      if (!POINTER_ONLY_ACTIONS.has(renderedAction) || !controllerActionPressed(frame, actionId)) continue;
+      if (button.dataset?.worldInput || !POINTER_ONLY_ACTIONS.has(renderedAction) || !controllerActionPressed(frame, actionId)) continue;
       const pointerId = ++syntheticPointerId; // One id spans down/up so pointer-owned contextual modules see a normal single tap gesture.
       window.GameplayInputRouter.tapPhysical(actionId,{source:'controller-context:'+actionId},(_id,phase)=>button.dispatchEvent(pointerEvent(phase==='press'?'pointerdown':'pointerup',button,pointerId)));
       lastAction = `${renderedAction} opened through rendered Action ${actionId.slice(-1)}`;

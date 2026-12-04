@@ -284,5 +284,59 @@ elapsedMs += 30;
 combatInput.pressEnd(2);
 assert.equal(attackCount, 2, 'normal Action 2 attacks resume after contextual ownership clears');
 
+{
+// Exercise the real gameplay press adapter with an overlapping keyboard/mouse/controller binding.
+const boundPress = game.slice(game.indexOf('      function routeBoundGameplayPress('), game.indexOf('      function publishControllerStatus('));
+vm.runInContext(fs.readFileSync('docs/js/input-bindings.js', 'utf8'), context);
+const remaps = { desktop: { interact: 'KeyE', interactA: 'KeyE', weaponSwitch: 'KeyR', interactB: 'KeyR', action1: 'Mouse0' },
+  controller: { interactA: 'Button2', interactB: 'Button3', action3: 'Button2', weaponSwitch: 'Button3', lockOn: 'Button11' } };
+window.InputBindings.init({
+  INPUT_DEFAULTS: { actions: ['interactA', 'interactB'].map(id => ({ id, context: 'world' })) },
+  getInputBindings: () => remaps,
+});
+const worldTargets = new Map(); // Supplies live candidate availability at the physical edge.
+const edges = []; // Records the original owner even if a later binding changes.
+context.prepareWorldInput = id => worldTargets.get(id) || null;
+context.routePreparedWorldInput = (id, _target, source) => router.routePhysical(id, 'press', {source}, (actionId, phase) => {
+  edges.push([actionId, phase]);
+});
+context.routeGameplayInput = (id, phase, source) => router.routePhysical(id, phase, {source}, (actionId, edge) => {
+  edges.push([actionId, edge]);
+});
+vm.runInContext(boundPress, context);
+const press = (device, input, source, worldOnly = false) => context.routeBoundGameplayPress(device, input, source, null, null, worldOnly);
+const release = source => router.routePhysical(null, 'release', {source});
+assert.equal(press('desktop', 'KeyE', 'keyboard:KeyE', true), false, 'ordinary E can open the tool arch');
+worldTargets.set('interactA', { action: 'corpse_hold_loot' });
+assert.equal(press('desktop', 'KeyE', 'keyboard:KeyE', true), true);
+worldTargets.clear();
+remaps.desktop.interactA = 'Mouse0';
+assert.equal(release('keyboard:KeyE'), true);
+assert.deepEqual(edges.splice(0), [['interactA', 'press'], ['interactA', 'release']], 'changing target and remapping a held E preserve its release owner');
+assert.equal(press('desktop', 'Mouse0', 'mouse:0'), true);
+release('mouse:0');
+worldTargets.set('interactA', { action: 'obj_collect_goat' });
+assert.equal(press('desktop', 'Mouse0', 'mouse:0'), true);
+release('mouse:0');
+assert.deepEqual(edges.splice(0).filter(([, edge]) => edge === 'press'), [['action1','press'], ['interactA','press']], 'LMB remains an equipment action unless explicitly shared with a live world interaction');
+worldTargets.set('interactB', { action: 'obj_talk_goat' });
+press('controller', 'Button3', 'controller:Button3');
+release('controller:Button3');
+worldTargets.delete('interactB');
+press('controller', 'Button3', 'controller:Button3');
+release('controller:Button3');
+press('controller', 'Button11', 'controller:Button11');
+release('controller:Button11');
+assert.deepEqual(edges.splice(0).filter(([, edge]) => edge === 'press'), [['interactB','press'], ['weaponSwitch','press'], ['lockOn','press']]);
+worldTargets.set('action3', true);
+press('controller', 'Button2', 'controller:Button2');
+release('controller:Button2');
+worldTargets.delete('action3');
+press('controller', 'Button2', 'controller:Button2');
+release('controller:Button2');
+assert.deepEqual(edges.splice(0).filter(([, edge]) => edge === 'press'), [['action3','press'], ['interactA','press']], 'X preserves navigation and otherwise uses the live world interaction');
+
+}
+
 assert.ok(fs.readFileSync('docs/index.html', 'utf8').includes('world-action-input-claims.js?v='), 'the canonical input router must load in the game');
 console.log('gameplay input router: input priority, tap/hold, context changes, combat holds and Attack 1/2 suppression passed');

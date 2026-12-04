@@ -136,7 +136,7 @@ assert.equal(heldContextualDown.has('Button3'), false, 'held contextual binding 
 
 assert.match(gameSource, /if \(!gamepadState\.uiOwned\) releaseControllerGameplayInput\('released to menu'\)/, 'opening a menu releases held gameplay actions exactly once');
 assert.match(gameSource, /if \(gamepadState\.primeButtonsOnResume\)[\s\S]{0,500}gamepadState\.previous = new Set\(down\)/, 'the button used to close a menu is primed instead of ghost-firing in gameplay');
-assert.match(gameSource, /routeGameplayInput\(actionId, 'press', 'controller:' \+ button\)[\s\S]{0,700}routeGameplayInput\(null, 'release', 'controller:' \+ button\)/, 'controller releases remain paired with the action originally pressed across mode-shift changes');
+assert.match(gameSource, /routeBoundGameplayPress\('controller', button, 'controller:' \+ button[\s\S]{0,700}routeGameplayInput\(null, 'release', 'controller:' \+ button\)/, 'controller releases remain paired with the action originally pressed across mode-shift changes');
 assert.match(gameSource, /window\.HOBUNJI_CONTROLLER_STATUS = status/, 'controller state is exposed to in-game diagnostics');
 assert.doesNotMatch(gameSource, /meleeAutoTargetToggle|meleeTargetPrev|meleeTargetNext/, 'removed persistent melee targeting has no gameplay input path');
 assert.match(probeSource, /Controller: #\$\{controllerDebug\.index\}[\s\S]{0,260}owner=\$\{controllerDebug\.owner\}/, 'Pixel Probe includes controller identity and current input owner');
@@ -184,7 +184,7 @@ assert.match(bindingsSource, /function resetDeviceToDefaults\(device\)/, 'bindin
 assert.match(bindingsSource, /otherModeShifts[\s\S]{0,260}\(shift\.device \|\| 'desktop'\) !== device/, 'device reset preserves the opposite device mode shifts');
 assert.match(bindingsSource, /String\(button\)\.startsWith\('RightStick'\)[\s\S]{0,180}reserved for navigating this wheel or arch/, 'selector opener actions cannot consume the stick directions they automatically own');
 assert.match(bindingsSource, /targetContext === 'selection' && otherContext === 'gameplay'/, 'selector openers conflict with simultaneous gameplay actions instead of double-firing');
-assert.match(bindingsSource, /function resolveActionForButton\(device, button, heldShift = null\)/, 'generic gameplay action resolution is owned by InputBindings');
+assert.match(bindingsSource, /function resolveActionForButton\(device, button, heldShift = null, worldAvailable = null\)/, 'generic gameplay action resolution is owned by InputBindings');
 assert.match(bindingsSource, /function consumeControllerPress\(actionId, down, previous, active = true\)/, 'contextual controller edge/consumption is owned by InputBindings');
 
 assert.match(selectorSource, /toolSelect:[\s\S]{0,100}open: 'openTool'[\s\S]{0,100}step: 'scrollTool'/, 'Tool Select drives the existing shared tool arch');

@@ -135,8 +135,8 @@
       {id:'player',channels:['movement','tools','pose','facing','head','camera']},{id:window.NpcCharacterState?.participantId?.(walker.rec.id)||`npc:${walker.rec.id}`,channels:['movement','tools','actions','pose','facing','head']}]});
     updateCameraView();activateDanceCamera(); // Initialize the entire two-actor orbit shot before its camera is presented.
     window.WorldActionInputClaims?.setClaims?.('paired-dance',[
-      ...['dodge','action1'].map(actionId=>({actionId,label:'Stop dancing',priority:600,onPress:()=>stop('player-canceled')})),
-      {actionId:'action2',label:'Switch dance view',priority:600,onPress:toggleCameraView},
+      ...['dodge','interactA'].map(actionId=>({actionId,label:'Stop dancing',priority:600,onPress:()=>stop('player-canceled')})),
+      {actionId:'interactB',label:'Switch dance view',priority:600,onPress:toggleCameraView},
     ]); // One physical input route for keyboard, controller, mouse and the touch arch.
     lastStopReason='';
     deps?.refreshCamera?.();

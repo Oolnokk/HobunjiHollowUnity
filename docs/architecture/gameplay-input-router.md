@@ -24,35 +24,28 @@ This does not replace `InputBindings` (which supplies physical bindings and acti
    device cannot inherit an already-withdrawn claim. Repeats never fire
    `onPress` again. `cancel` releases the original owner with
    `{ canceled: true }`.
-4. The *currently rendered* action arch remains authoritative for contextual
-   replacements. `configure({ isContextOverride })` asks game.js whether
-   semantic Action 1/2 would perform something other than its normal combat
-   action. Gameplay executors remain in their existing modules.
-5. `isAttackBlocked()` becomes true if Action 1 **or** Action 2 has an
-   advertised claim, an active claimed press, or a visible contextual
-   replacement. It does not check Action 3 or other actions. All melee
-   tap/hold/queued callbacks, ranged firing and thrown windup/release use the
-   same guard. An attack interrupted midway must not turn into a tap after
-   the contextual target disappears.
-6. `canOfferWorldAction(button)` rejects world hold-to-loot actions in
-   combat **before** they take the action-arch slot, so the player retains
-   weapon attacks while aiming at an enemy near a nest, tent or skeleton.
-   Tap-only contextual actions remain eligible, and Action 3 does not
-   independently block attacks.
-7. `canContinueHold(kind, held)` is used for non-combat world holds (nests,
-   tents, skeletons/corpses, hives and companion revival). If combat starts
-   during a hold, it latches a rejection until that input is released.
-   `beginContextPress(physicalId, actionId, label)` /
-   `endContextPress(physicalId)` similarly remember an already-claimed
-   Action 1/2 tap or hold after the arch changes, through keyboard, mouse,
-   and touch release. Neither path forbids combat abilities or potion
-   selectors merely because those inputs can also be held.
+4. Interact A and Interact B are independently remappable. Their defaults are
+   E/R on desktop and X/Y on controller. A live world action wins over other
+   uses of the same physical binding. Area navigation retains Action 3 when it
+   shares X. The touch arch projects those actions onto its existing buttons.
+   A world prompt alone does not cancel an independent equipment press.
+   World holds suppress attacks for the lifetime of the original press.
+5. Melee tap, hold and queued callbacks, ranged firing and thrown windup share
+   `isAttackBlocked()`. An interrupted attack stays canceled when its
+   contextual target disappears.
+6. `canOfferWorldAction(button)` filters out combat-ineligible holds before
+   selecting the binding. Tap interactions, including eligible chest actions,
+   can still be offered in combat.
+7. `canContinueHold(kind, held)` latches an interruption until release if combat
+   starts during a nest, tent, corpse, hive or companion revival hold.
+   `beginContextPress` and `endContextPress` preserve the original owner across
+   changes to the target, action arch and bindings.
 
 ## Provider example
 
 ```js
 window.GameplayInputRouter.setClaims('my-world-object', [{
-  actionId: 'action1',
+  actionId: 'interactA',
   label: 'Inspect glyph',
   priorityClass: 'ruinControl',
   onPress: () => inspectGlyph(),
@@ -65,7 +58,7 @@ window.GameplayInputRouter.clearClaims('my-world-object');
 **Contextual HUD rule.** New nearby-object gameplay actions must populate the
 existing five-button action arch rather than create an additional fixed-position
 HUD button. The shared router supports this using `showInArch:true` plus a
-`hudIcon` on a normal tool (Action 1/2/3) or item-action (4/5) claim:
+`hudIcon` on an Interact A/B, Action 3, or item-action claim:
 
 ```js
 window.GameplayInputRouter.setClaims('tree-example', [{
