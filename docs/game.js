@@ -28449,13 +28449,7 @@
         const furnitureAim = getReticleTile(); // Directly aimed chairs and surface objects take priority over a merely nearby NPC.
         // Navigation is appended independently by computeActionButtons; it must not short-circuit aimed object/tool selection.
         const siteDoor = ruinEntranceAt(furnitureAim);
-        if (siteDoor) {
-          const corpse = getCorpseObjectForAction('obj_loot_corpse', furnitureAim.col, furnitureAim.row); // Allow reaching a corpse partly under a blocked entrance from its approach.
-          if (corpse) {
-            const eligible = buttonsForWorldObject(corpse, furnitureAim, context);
-            if (eligible.length) return eligible;
-          }
-        }
+        const entranceCorpse = siteDoor ? getCorpseObjectForAction('obj_loot_corpse', furnitureAim.col, furnitureAim.row) : null; // Use the existing nearby corpse reach only at an entrance approach, without suppressing ordinary tool rows.
         const rubbleButtons = !farmEditMode ? window.Shattercasks?.contextButtons?.(furnitureAim) : null; // Aimed Shattercask blast rubble; exact reticle tile (sticky while in reach), like corpse loot.
         if (rubbleButtons) {
           const eligible = eligibleWorldButtons(rubbleButtons);
@@ -28463,7 +28457,7 @@
         }
         if (heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition && !window.TribalGreatCamps?.isSafeRoom?.(currentArea))
           return adventuringToolActionButtons(); // Fire-hazard furniture interactions cannot replace the torch's own swing/throw buttons.
-        const directFurniture = !farmEditMode && window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row);
+        const directFurniture = !entranceCorpse && !farmEditMode && window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row);
         const directFurnitureButtons = directFurniture?.getButtons?.() || [];
         if (directFurnitureButtons.length) {
           const eligible = eligibleWorldButtons(directFurnitureButtons).filter(button => !isAreaNavigationAction(button.action));
@@ -28528,7 +28522,7 @@
           // still within reach, so the button does not blink as the aim
           // probe slides across a tile edge.
           const corpseReticle = getReticleTile();
-          let aimedCorpse = getCorpseObjectAt(corpseReticle.col, corpseReticle.row);
+          let aimedCorpse = entranceCorpse || getCorpseObjectAt(corpseReticle.col, corpseReticle.row);
           if (!aimedCorpse && _lastOfferedCorpseId) {
             const near = getCorpseObjectForAction('obj_loot_corpse', corpseReticle.col, corpseReticle.row);
             if (near?.id === _lastOfferedCorpseId) aimedCorpse = near;
@@ -28713,9 +28707,9 @@
         // no worldObjects of its own (see its "farm-scene-only" comment
         // above) — its furniture interactables (sittable benches, etc.)
         // live in _buildingInteractables instead, same as building interiors.
-        const obj = currentArea === 'town'
+        const obj = entranceCorpse || (currentArea === 'town'
           ? _buildingInteractables.get('town,' + reticle.col + ',' + reticle.row) || getWorldObjectAt(reticle.col, reticle.row)
-          : context?.aimedObject !== undefined ? context.aimedObject : getAimedFarmInteractionObject(reticle.col, reticle.row);
+          : context?.aimedObject !== undefined ? context.aimedObject : getAimedFarmInteractionObject(reticle.col, reticle.row));
         if (obj) buttonsForWorldObject(obj, reticle, context).forEach(b => btns.push(b));
 
         // 0b. Harvest, same priority tier as a world object (a ready crop
