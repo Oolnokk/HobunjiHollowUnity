@@ -529,6 +529,22 @@
     return texture;
   }
 
+  // Cached outline textures shared by weapon and compositor emitters.
+  const outlinedShapeCache=new WeakMap();
+  function outlinedParticleTexture(source,thickness=6){
+    const radius=Math.max(1,Math.min(8,Math.round(Number(thickness)||6)));
+    let variants=outlinedShapeCache.get(source);if(!variants){variants=new Map();outlinedShapeCache.set(source,variants);}
+    if(variants.has(radius))return variants.get(radius);
+    const image=source.image,w=image.width,h=image.height,canvas=document.createElement('canvas');
+    canvas.width=w+2*radius;canvas.height=h+2*radius;
+    const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+    for(let y=-radius;y<=radius;y++)for(let x=-radius;x<=radius;x++)if(x*x+y*y<=radius*radius)ctx.drawImage(image,radius+x,radius+y);
+    ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000000';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.globalCompositeOperation='source-over';ctx.drawImage(image,radius,radius);
+    const texture=new THREE.CanvasTexture(canvas);texture.encoding=source.encoding;texture.flipY=source.flipY;
+    texture.hobunjiOutlineScale=[canvas.width/w,canvas.height/h];texture.hobunjiOutlineSource=source;texture.needsUpdate=true;variants.set(radius,texture);return texture;
+  }
+
   function disposeParticle(particle) {
     particle?.sprite?.parent?.remove?.(particle.sprite);
     particle?.sprite?.material?.dispose?.();
@@ -597,10 +613,11 @@
     const alignment = ALIGNMENTS[state.alignment]; // Used for plane-wide opacity/thematic behavior.
     const effect = styleFor(state); // Used for motion, silhouette, blend, size, and lifetime.
     if (!alignment || !effect) return;
-    const texture = shapeTexture(effect, emitter.windVariant); // Used as the cached white-alpha silhouette for this spawn.
+    const source = shapeTexture(effect, emitter.windVariant); // Cached source glyph for this spawn.
+    const texture = source && outlinedParticleTexture(source);
     if (effect.shape === 'wind-curl') emitter.windVariant = (emitter.windVariant + 1) % WIND_CURL_VARIANTS; // Cycle at spawn time only, with no extra random calls.
     if (!texture) return;
-    const blending = effect.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending;
+    const blending = THREE.NormalBlending; // Black cannot appear with additive blending.
     const effectOpacity = Number.isFinite(effect.opacity) ? effect.opacity : alignment.opacity; // Fireflies override the Fey translucency with full additive brightness.
     const toneMapped = effect.toneMapped !== false; // Fireflies stay luminous where world tone mapping darkens normal sprite effects.
     let sprite = emitter.pool.pop() || null; // Reuses a retired mote (sprite + its own material) when one is parked.
@@ -631,7 +648,7 @@
     const { x: baseX, y: baseY, size } = origin;
     const particleSize = Math.max(0.008, Math.min(size.width, size.height) * effect.size * (0.76 + random() * 0.55)); // Used as a bounded local sprite size with slight natural variation.
     sprite.position.set(baseX, baseY, 0.004 + random() * 0.015);
-    sprite.scale.set(particleSize, particleSize, 1);
+    sprite.scale.set(particleSize*texture.hobunjiOutlineScale[0], particleSize*texture.hobunjiOutlineScale[1], 1);
     emitter.group.add(sprite);
 
     const angle = random() * Math.PI * 2; // Used by radial/swirling plane-local motion families.
@@ -714,7 +731,7 @@
       map: texture, transparent: true, depthTest: true, depthWrite: false, ...options,
     });
     const sprite = new THREE.Sprite(material);
-    sprite.userData.noOutline = true; // Authored alpha silhouette, never additional ink.
+    sprite.userData.noOutline = true; // Skip world outline passes; texture already has ink.
     return sprite;
   }
 
@@ -733,7 +750,8 @@
     const scalePulse = firefly ? (0.90 + 0.10 * Math.sin(particle.phase + particle.age * 18)) : 0.65 + 1.65 * lifePulse; // Used to bloom beyond the source pixel.
     const stretchX = crosswind ? 1.15 : (particle.motion === 'thread' || particle.motion === 'wisp' ? 0.66 : 1);
     const stretchY = particle.motion === 'thread' || particle.motion === 'wisp' ? 1.35 + 0.7 * t : 1;
-    sprite.scale.set(particle.baseSize * scalePulse * stretchX, particle.baseSize * scalePulse * stretchY, 1);
+    const padding=sprite.material.map?.hobunjiOutlineScale; // Preserve the unpadded core size.
+    sprite.scale.set(particle.baseSize * scalePulse * stretchX*(padding?.[0]||1), particle.baseSize * scalePulse * stretchY*(padding?.[1]||1), 1);
     sprite.material.rotation = crosswind
       ? (particle.vx < 0 ? Math.PI : 0) + wave * 0.28 // Gentle directional wobble rather than a spinning, flattened streak.
       : particle.phase + particle.spin * particle.age;
@@ -1183,6 +1201,7 @@
   window.WeaponEnchantmentVFX = Object.freeze({
     ALIGNMENTS,
     createParticleSprite,
+    outlinedParticleTexture,
     sampleParticleMotion,
     particleShapeTexture: shapeTexture, // Shared cached silhouette for independently authored compositor effects; borrowers never dispose it.
     METAL_DETECTION: Object.freeze({ sourceHex: SOURCE_HEX, hueToleranceDeg: SOURCE_HUE_TOL_DEG, saturationTolerance: SOURCE_SAT_TOL, alphaMin: SOURCE_ALPHA_MIN }),
