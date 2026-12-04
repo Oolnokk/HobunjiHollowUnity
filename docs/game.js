@@ -30116,9 +30116,9 @@
         if (document.hidden) { torchThrowActionPresses.clear(); window.AdventuringTools?.cancelThrow?.('page-hidden'); }
       });
       const furniturePlacementActionPresses = new Set(); // Owns controller/keyboard placement confirms through release so a last-item placement cannot leak a release into weapon input.
-      const rangedAmmoAction2Press = { down: false, held: false, timer: null, lastScrollAt: 0 }; // Shared keyboard/controller hold state for the ordinary ammo-selection arch.
-      const potionAction3Press = { down: false, held: false, timer: null, lastScrollAt: 0 }; // Tool Action 3 selector mirrors the normal held tool/item mode shift.
-      const toolSelectPress = { down: false, held: false, timer: null, lastScrollAt: 0, contextPickup: false }; // Also pairs a Shattercask pickup with the matching Tool Select release, without recalling equipment.
+      const rangedAmmoAction2Press = { down: false, held: false, timer: null, lastScrollAt: 0, selectionStick: 'right' }; // Shared keyboard/controller hold state for the ordinary ammo-selection arch.
+      const potionAction3Press = { down: false, held: false, timer: null, lastScrollAt: 0, selectionStick: 'right' }; // Tool Action 3 selector mirrors the normal held tool/item mode shift.
+      const toolSelectPress = { down: false, held: false, timer: null, lastScrollAt: 0, selectionStick: 'right', contextPickup: false }; // Also pairs a Shattercask pickup with the matching Tool Select release, without recalling equipment.
       function potionSelectorAvailable(actionId) {
         return actionId === 'action3' && heldMode === 'tool' && (activeTool === 'weapon' || activeTool === 'ranged')
           && window.GameplayInputRouter.canStartSelector(actionId, () => {
@@ -30278,6 +30278,7 @@
             return;
           }
           toolSelectPress.down = true; toolSelectPress.held = false;
+          toolSelectPress.selectionStick = window.ControllerSelectionUI?.stickForOpener?.(source) || 'right'; // Capture the physical opener for the entire fallback tool hold.
           toolSelectPress.timer = setTimeout(() => {
             if (!toolSelectPress.down) return;
             toolSelectPress.held = true;
@@ -30306,6 +30307,7 @@
           }
           if (potionAction3Press.down) return;
           potionAction3Press.down = true;
+          potionAction3Press.selectionStick = window.ControllerSelectionUI?.stickForOpener?.(source) || 'right'; // Use the physical press, not the current Action 3 binding.
           potionAction3Press.held = true; // Potion Select is exclusively a held selector; its root choices should be visible immediately.
           window._desktopSelectionArc?.beginHeldSelection?.('potions');
           window._desktopSelectionArc?.openPotions();
@@ -30337,6 +30339,7 @@
           }
           if (rangedAmmoAction2Press.down) return;
           rangedAmmoAction2Press.down = true;
+          rangedAmmoAction2Press.selectionStick = window.ControllerSelectionUI?.stickForOpener?.(source) || 'right'; // Pin the ammo navigation hand until release.
           rangedAmmoAction2Press.held = true; // Ammo Select likewise has no competing tap action while ranged is drawn.
           window._desktopSelectionArc?.beginHeldSelection?.('ammo');
           window._desktopSelectionArc?.openAmmo();
@@ -30578,11 +30581,13 @@
         }
         if (rangedAmmoAction2Press.held) {
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'ammo selection';
-          if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
+          const ammoStick = rangedAmmoAction2Press.selectionStick === 'left' ? move : look; // Only the opener-assigned hand navigates ammo.
+          if (ammoStick === move) { input.x = 0; input.y = 0; } // Do not move the character with the selection stick.
+          if (ammoStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
             if (now - rangedAmmoAction2Press.lastScrollAt >= 220) {
               rangedAmmoAction2Press.lastScrollAt = now;
-              window._desktopSelectionArc?.scrollAmmo((Math.abs(rx) >= Math.abs(ry) ? rx : ry) >= 0 ? 1 : -1);
+              window._desktopSelectionArc?.scrollAmmo((Math.abs(ammoStick.x) >= Math.abs(ammoStick.y) ? ammoStick.x : ammoStick.y) >= 0 ? 1 : -1);
             }
           }
         }
@@ -30591,9 +30596,7 @@
           if (!bandageTapWindowOpen) {
             input.x = 0; input.y = 0; // Once the tap-to-bandage window expires, Potion Select borrows movement for deliberate browsing.
             controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'potion selection';
-            const potionStick = move.rawMagnitude >= look.rawMagnitude
-              ? { x: ax, y: ay, rawMagnitude: move.rawMagnitude }
-              : { x: rx, y: ry, rawMagnitude: look.rawMagnitude }; // Used so left-stick access is added without removing the selector's existing right-stick path.
+            const potionStick = potionAction3Press.selectionStick === 'left' ? move : look; // Honor the opener's hand without letting the other stick browse potions.
             if (potionStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
               const now = performance.now();
               if (now - potionAction3Press.lastScrollAt >= 220) {
@@ -30605,11 +30608,13 @@
         }
         if (toolSelectPress.held) {
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'tool selection';
-          if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
+          const toolStick = toolSelectPress.selectionStick === 'left' ? move : look; // Fallback gameplay Tool Select follows the shared selector hand rule.
+          if (toolStick === move) { input.x = 0; input.y = 0; }
+          if (toolStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
             if (now - toolSelectPress.lastScrollAt >= 220) {
               toolSelectPress.lastScrollAt = now;
-              window._desktopSelectionArc?.scrollTool((Math.abs(rx) >= Math.abs(ry) ? rx : ry) >= 0 ? 1 : -1);
+              window._desktopSelectionArc?.scrollTool((Math.abs(toolStick.x) >= Math.abs(toolStick.y) ? toolStick.x : toolStick.y) >= 0 ? 1 : -1);
             }
           }
         }
