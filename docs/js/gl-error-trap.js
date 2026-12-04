@@ -98,6 +98,7 @@
     wrapDraw(gl, 'drawArrays', false);
     wrapDraw(gl, 'drawArraysInstanced', false);
     installed = true;
+    renderPanel(); // Always visible while on: the per-draw getError() stalls the GPU, so a forgotten persisted trap must never be silent.
     return true;
   }
 
@@ -109,7 +110,7 @@
       panel.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:100000;max-width:70vw;max-height:45vh;overflow:auto;white-space:pre-wrap;background:#1a0f14e6;color:#fff;padding:8px;font:11px/1.35 monospace;border:1px solid #ff6b6baa;pointer-events:auto';
       document.body.appendChild(panel);
     }
-    panel.textContent = format(); // Written only when a new distinct record arrives.
+    panel.textContent = format() + '\n(GL error trap slows rendering; turn off with GlErrorTrap.disable() and reload)'; // Written on install and when a new distinct record arrives.
   }
 
   function format() {
@@ -131,6 +132,7 @@
     enabled = false;
     try { localStorage.removeItem(STORAGE_KEY); } catch (_) { /* private mode */ }
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    panel?.remove(); panel = null;
   }
 
   window.GlErrorTrap = Object.freeze({ enable, disable, format, records: () => records.slice(), isEnabled: () => enabled });
