@@ -5,48 +5,45 @@
   "seed": 4122488535,
   "layers": [
     {
-      "name": "Smoldering embers beneath the skin",
+      "name": "Rare dull smoldering ember",
       "type": "magic",
       "magicId": "ember-fall",
-      "anchor": "chest",
-      "anchors": [
-        "chest",
-        "abdomen"
-      ],
-      "distribution": "sphere",
-      "radius": 0.065,
+      "anchor": "body",
+      "anchors": [],
+      "distribution": "surface",
+      "radius": 0,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 4,
-      "rate": 5,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.1,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": -0.15,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#d39845",
-      "colorB": "#d39845",
-      "blend": "additive",
-      "glow": 0.45,
-      "opacity": 0.78,
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 0.8,
+      "life": 0.65,
+      "lifeRandom": 0.1,
+      "size": 0.068,
+      "sizeRandom": 0.2,
+      "speed": 0.08,
+      "spread": 0.25,
+      "gravity": -0.18,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#bc632d",
+      "colorB": "#e5a246",
+      "blend": "normal",
+      "glow": 0.06,
+      "opacity": 0.75,
       "opacityCurve": [
-        0,
+        0.35,
         1,
         0.85,
         0.5,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.7,
         1,
         1,
-        0.75,
-        0
+        0.8,
+        0.35
       ],
       "glowCurve": [
         0.25,
@@ -55,13 +52,53 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Localized smoldering scorch patches",
+      "mode": "reveal",
+      "shape": "patches",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 0,
+      "color": "#73412b",
+      "opacity": 0.62,
+      "patches": [
+        {
+          "x": 0.36,
+          "y": 0.6,
+          "rx": 0.19,
+          "ry": 0.15
+        },
+        {
+          "x": 0.65,
+          "y": 0.76,
+          "rx": 0.17,
+          "ry": 0.13
+        }
       ]
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
