@@ -2831,8 +2831,18 @@
     return keys;
   }
 
-  function tintCoverNearActor(cover, scopes) {
+  function waterCoverFootprint(cover) {
     const footprint = cover.userData?.hobunjiWaterTileFootprint;
+    if (!footprint?.staticSlush) return footprint;
+    // The generated cap uses absolute grid X/Z. If a caller transforms it, the
+    // cached world-grid cells are invalid; use conservative world bounds instead.
+    const m = cover.matrixWorld?.elements;
+    return m && m[0] === 1 && m[2] === 0 && m[4] === 0 && m[6] === 0 &&
+      m[8] === 0 && m[10] === 1 && m[12] === 0 && m[14] === 0 ? footprint : null;
+  }
+
+  function tintCoverNearActor(cover, scopes, boundsCache = null) {
+    const footprint = waterCoverFootprint(cover);
     if (Array.isArray(footprint?.bounds)) {
       const [minCol, minRow, maxCol, maxRow] = footprint.bounds;
       for (const scope of scopes) {
@@ -2841,18 +2851,36 @@
             || scope.col - WATER_TINT_TILE_RADIUS > maxCol
             || scope.row + WATER_TINT_TILE_RADIUS + 1 < minRow
             || scope.row - WATER_TINT_TILE_RADIUS > maxRow) continue;
+        if (footprint.slushTileHeights) {
+          if (footprint.slushFull) return true;
+          // Include tiles touching the inclusive world bounds of the neighborhood,
+          // matching the old chunk AABB broad phase at shared edges.
+          const stride = maxCol - minCol;
+          for (let row = Math.max(minRow, scope.row - WATER_TINT_TILE_RADIUS - 1);
+              row < Math.min(maxRow, scope.row + WATER_TINT_TILE_RADIUS + 2); row++) {
+            for (let col = Math.max(minCol, scope.col - WATER_TINT_TILE_RADIUS - 1);
+                col < Math.min(maxCol, scope.col + WATER_TINT_TILE_RADIUS + 2); col++) {
+              if (!Number.isNaN(footprint.slushTileHeights[(row - minRow) * stride + col - minCol])) return true;
+            }
+          }
+          continue;
+        }
         if (!footprint.tiles) return true; // A genuine map-wide flood occupies this entire rectangle.
         for (const key of nearbyWaterTileKeys(scope)) if (footprint.tiles.has(key)) return true;
       }
       return false;
     }
-    // Scenery water and slush do not have per-tile footprints. Their world
-    // bounds can safely exclude distant surfaces; uncertain meshes stay eligible.
+    // Untagged scenery or transformed slush falls back to world bounds.
+    // Uncertain meshes stay eligible.
     const geometry = cover.geometry;
     if (!geometry?.boundingBox) geometry?.computeBoundingBox?.();
     if (!geometry?.boundingBox || !cover.matrixWorld) return true;
-    waterTintWorldBounds.copy(geometry.boundingBox).applyMatrix4(cover.matrixWorld);
-    const { min, max } = waterTintWorldBounds;
+    let worldBounds = boundsCache?.get(cover);
+    if (!worldBounds) {
+      worldBounds = (boundsCache ? new THREE.Box3() : waterTintWorldBounds).copy(geometry.boundingBox).applyMatrix4(cover.matrixWorld);
+      boundsCache?.set(cover, worldBounds);
+    }
+    const { min, max } = worldBounds;
     if (![min.x, min.z, max.x, max.z].every(Number.isFinite)) return true;
     for (const scope of scopes) {
       if (!Number.isFinite(scope.col) || !Number.isFinite(scope.row)) return true;
@@ -2872,37 +2900,44 @@
     lastWaterClipScopes = 0;
     lastWaterClipOverflow = 0;
     if (hasUnknownOwner || !covers.length) return states; // Unknown world positions must not erase legitimate submersion.
+    // Basic-material slush cannot consume the merged-water shader's clip uniforms.
+    // Collect capable materials first, avoiding the entire scope scan on slush-only frames.
+    const clipMaterials = new Set(); // Deduplicate shared shader materials across cover meshes.
+    for (const cover of covers) forEachMaterial(cover.material, material => {
+      const uniforms = material?.uniforms;
+      if (uniforms?.uHobunjiWaterReplayClipScopeCount && uniforms.uHobunjiWaterReplayClipRadius &&
+          uniforms.uHobunjiWaterReplayClipScopes?.value instanceof Float32Array &&
+          uniforms.uHobunjiWaterReplayClipScopes.value.length >= 24) clipMaterials.add(material);
+    });
+    if (!clipMaterials.size) return states;
     const tiles = new Map(); // One clip tile per distinct wet actor, not one per hand, foot, or weapon.
     for (const scope of scopes) {
       if (!Number.isFinite(scope?.col) || !Number.isFinite(scope?.row)) continue;
-      if (!covers.some(cover => tintCoverNearActor(cover, [scope]))) continue;
       const col = Math.floor(scope.col), row = Math.floor(scope.row); // The same owner tile used by ground-x-ray neighborhoods.
-      tiles.set(col + ',' + row, { col, row });
+      const key = col + ',' + row; // A confirmed wet tile needs no repeated cover scan.
+      if (tiles.has(key) || !covers.some(cover => tintCoverNearActor(cover, [scope]))) continue;
+      tiles.set(key, { col, row });
     }
     if (!tiles.size) return states;
     if (tiles.size > WATER_REPLAY_MAX_SCOPES) {
       lastWaterClipOverflow = tiles.size; // Preserve all wet actors rather than truncate and erase their water tint.
       return states;
     }
-    for (const cover of covers) {
-      forEachMaterial(cover.material, material => {
-        if (states.has(material)) return; // Merged rivers/floods often share one animated ShaderMaterial.
-        const uniforms = material?.uniforms;
-        const count = uniforms?.uHobunjiWaterReplayClipScopeCount;
-        const radius = uniforms?.uHobunjiWaterReplayClipRadius;
-        const packed = uniforms?.uHobunjiWaterReplayClipScopes;
-        if (!count || !radius || !(packed?.value instanceof Float32Array) || packed.value.length < 24) return;
-        states.set(material, { count: count.value, radius: radius.value, packed: packed.value.slice() });
-        packed.value.fill(0);
-        let i = 0;
-        for (const tile of tiles.values()) {
-          packed.value[i * 2] = tile.col;
-          packed.value[i * 2 + 1] = tile.row;
-          i++;
-        }
-        radius.value = WATER_TINT_TILE_RADIUS + 0.5;
-        count.value = tiles.size;
-      });
+    for (const material of clipMaterials) {
+      const uniforms = material.uniforms;
+      const count = uniforms.uHobunjiWaterReplayClipScopeCount;
+      const radius = uniforms.uHobunjiWaterReplayClipRadius;
+      const packed = uniforms.uHobunjiWaterReplayClipScopes;
+      states.set(material, { count: count.value, radius: radius.value, packed: packed.value.slice() });
+      packed.value.fill(0);
+      let i = 0;
+      for (const tile of tiles.values()) {
+        packed.value[i * 2] = tile.col;
+        packed.value[i * 2 + 1] = tile.row;
+        i++;
+      }
+      radius.value = WATER_TINT_TILE_RADIUS + 0.5;
+      count.value = tiles.size;
     }
     if (states.size) lastWaterClipScopes = tiles.size;
     return states;
@@ -3274,34 +3309,48 @@
   }
 
   const gearWaterBounds = new THREE.Box3(); // Reused for the actual haft, rope and head, including either hand's pose.
-  function meshOverlapsWaterVolume(mesh, cover, unknown = true) {
+  function meshOverlapsWaterVolume(mesh, cover, unknown = true, boundsCache = null) {
     if (!mesh.matrixWorld?.elements) return unknown;
     const geometry = mesh.geometry;
     if (!geometry?.boundingBox) geometry?.computeBoundingBox?.();
     if (!geometry?.boundingBox) return unknown;
-    gearWaterBounds.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
-    const { min, max } = gearWaterBounds;
+    let meshBounds = boundsCache?.get(mesh);
+    if (!meshBounds) {
+      meshBounds = (boundsCache ? new THREE.Box3() : gearWaterBounds).copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+      boundsCache?.set(mesh, meshBounds);
+    }
+    const { min, max } = meshBounds;
     if (![min.x, min.y, min.z, max.x, max.z].every(Number.isFinite)) return unknown;
-    const footprint = cover.userData?.hobunjiWaterTileFootprint;
+    const footprint = waterCoverFootprint(cover);
     if (!cover.geometry?.boundingBox) cover.geometry?.computeBoundingBox?.();
     if (cover.geometry?.boundingBox && cover.matrixWorld?.elements) {
-      waterTintWorldBounds.copy(cover.geometry.boundingBox).applyMatrix4(cover.matrixWorld);
-      const water = waterTintWorldBounds; // Compare in world space so raised water and raised weapons are handled consistently.
+      let water = boundsCache?.get(cover); // Share the transformed cover box within this selection phase.
+      if (!water) {
+        water = (boundsCache ? new THREE.Box3() : waterTintWorldBounds).copy(cover.geometry.boundingBox).applyMatrix4(cover.matrixWorld);
+        boundsCache?.set(cover, water);
+      }
       if (min.y > water.max.y || min.x > water.max.x || max.x < water.min.x || min.z > water.max.z || max.z < water.min.z) return false;
     }
     if (!Array.isArray(footprint?.bounds)) return true;
     const [left, top, right, bottom] = footprint.bounds;
-    if (max.x < left || min.x >= right || max.z < top || min.z >= bottom) return false;
-    if (!footprint.tiles) return true; // The flood footprint is one solid rectangle.
+    const edgePadding = footprint.staticSlush ? 0.00001 : 0; // Rooted slush includes shared tile edges.
+    if (max.x + edgePadding < left || min.x - edgePadding >= right || max.z + edgePadding < top || min.z - edgePadding >= bottom) return false;
+    if (!footprint.tiles && !footprint.slushTileHeights) return true; // Flood rectangle without per-cell data.
     // Check the rendered height of the intersected water tiles. A tall waterfall
     // upstream must not make a weapon above the water here count as submerged.
     const matrix = cover.matrixWorld?.elements; // Merged tile metadata has world X/Z and mesh-local heights.
     const useTileHeight = matrix?.[1] === 0 && matrix[9] === 0 && matrix[5] > 0;
-    for (let row = Math.max(top, Math.floor(min.z)); row < Math.min(bottom, Math.floor(max.z) + 1); row++) {
-      for (let col = Math.max(left, Math.floor(min.x)); col < Math.min(right, Math.floor(max.x) + 1); col++) {
-        const key = col + ',' + row; // Shared occupancy and rendered-height lookup for this water tile.
-        if (!footprint.tiles.has(key)) continue;
-        const localTop = footprint.tileMaxY?.get(key) ?? footprint.baselineMaxY;
+    for (let row = Math.max(top, Math.floor(min.z - edgePadding)); row < Math.min(bottom, Math.floor(max.z + edgePadding) + 1); row++) {
+      for (let col = Math.max(left, Math.floor(min.x - edgePadding)); col < Math.min(right, Math.floor(max.x + edgePadding) + 1); col++) {
+        let localTop; // Either dense static slush or sparse merged-water metadata.
+        if (footprint.slushTileHeights) {
+          localTop = footprint.slushTileHeights[(row - top) * (right - left) + col - left];
+          if (Number.isNaN(localTop)) continue;
+        } else {
+          const key = col + ',' + row;
+          if (!footprint.tiles.has(key)) continue;
+          localTop = footprint.tileMaxY?.get(key) ?? footprint.baselineMaxY;
+        }
         if (!useTileHeight || !Number.isFinite(localTop) || min.y <= localTop * matrix[5] + matrix[13]) return true;
       }
     }
@@ -3314,17 +3363,21 @@
       && flags?.hobunjiProceduralHand !== true && flags?.hobunjiProceduralFoot !== true;
   }
 
-  function gearOverlapsWaterVolume(mesh, cover) {
-    return !isWaterBoundGear(mesh) || mesh.isSkinnedMesh || !!mesh.__hobunjiXrayBoundParity || meshOverlapsWaterVolume(mesh, cover); // Don't reject a potentially wet draw-time pose using rest bounds.
+  function gearOverlapsWaterVolume(mesh, cover, boundsCache = null) {
+    return !isWaterBoundGear(mesh) || mesh.isSkinnedMesh || !!mesh.__hobunjiXrayBoundParity || meshOverlapsWaterVolume(mesh, cover, true, boundsCache); // Don't reject a potentially wet draw-time pose using rest bounds.
   }
 
   // The old standing-tile gate remains available as an explicit diagnostic override.
   // Normal rendering uses the actual posed art and cover depth, just as held equipment does.
   function actorStandsInWater(cover, scope) {
-    const footprint = cover.userData?.hobunjiWaterTileFootprint;
+    const footprint = waterCoverFootprint(cover);
     if (!Array.isArray(footprint?.bounds)) return true;
     const [left, top, right, bottom] = footprint.bounds;
     if (scope.col < left || scope.col >= right || scope.row < top || scope.row >= bottom) return false;
+    if (footprint.slushTileHeights) {
+      if (!Number.isInteger(scope.col) || !Number.isInteger(scope.row)) return true; // Unknown scope stays conservative.
+      return !Number.isNaN(footprint.slushTileHeights[(scope.row - top) * (right - left) + scope.col - left]);
+    }
     return !footprint.tiles || footprint.tiles.has(scope.col + ',' + scope.row); // No tile set = map-wide flood rectangle.
   }
 
@@ -3350,15 +3403,19 @@
         || mesh.userData?.hobunjiPlaneFace === 'back' || nearPlayer(mesh)) : sources); // Animal companions can roam outside the one-tile gear ring; physical cover and frustum still gate their stamp.
     const dryPair = paired ? [] : null; // A dry foreground card still protects the wet silhouette beneath it.
     let pairWet = false; // Only expand the stamp if one of the paired cards can actually touch a cover.
+    const boundsCache = new WeakMap(); // Post-base portrait bounds, discarded before another native draw.
+    const nearbyByTile = new Map(); // Cards on one tile share the candidate cover list.
     for (const portrait of visible) {
       const world = portrait.matrixWorld?.elements;
       if (!world) continue;
       const scope = { col: Math.floor(world[12]), row: Math.floor(world[14]), root: portrait }; // Cache tile neighborhoods for each live card.
       const deformed = portrait.isSkinnedMesh || !!portrait.__hobunjiXrayBoundParity; // Rest-pose AABBs cannot reject an animated neck, body or pet.
       let wet = false;
-      for (const cover of covers) {
-        if (!tintCoverNearActor(cover, [scope]) || (tintRule === 'wet-tile' && !actorStandsInWater(cover, scope))
-            || (!deformed && !meshOverlapsWaterVolume(portrait, cover, true))) continue;
+      const tileKey = scope.col + ',' + scope.row;
+      if (!nearbyByTile.has(tileKey)) nearbyByTile.set(tileKey, covers.filter(cover => tintCoverNearActor(cover, [scope], boundsCache)));
+      for (const cover of nearbyByTile.get(tileKey)) {
+        if ((tintRule === 'wet-tile' && !actorStandsInWater(cover, scope))
+            || (!deformed && !meshOverlapsWaterVolume(portrait, cover, true, boundsCache))) continue;
         touchingCovers.add(cover);
         wet = true;
       }
@@ -3384,6 +3441,7 @@
     const nearPlayer = createLocalReplayFilter(scene); // Keep the local physical-water replay budget.
     const scopes = new Map(); // Resolve each eligible owner's tile and elevation only once.
     const wetCovers = new Map(); // Share nearby cover candidates across each holder's limbs and gear.
+    const boundsCache = new WeakMap(); // Pre-base bounds; discard before the native draw changes poses.
     let write = 0; // Compact the ordinary list in place; selected parts must not be suppressed from their own overlay.
     for (const mesh of others) {
       const data = mesh.userData;
@@ -3395,10 +3453,10 @@
       const scope = actorXrayScope(mesh, scene, scopes) || (Number.isFinite(world?.[12]) && Number.isFinite(world?.[14])
         ? { col: Math.floor(world[12]), row: Math.floor(world[14]), root: mesh } : null);
       if (!scope) { others[write++] = mesh; continue; }
-      if (!wetCovers.has(scope)) wetCovers.set(scope, covers.filter(cover => tintCoverNearActor(cover, [scope])));
+      if (!wetCovers.has(scope)) wetCovers.set(scope, covers.filter(cover => tintCoverNearActor(cover, [scope], boundsCache)));
       const wet = wetCovers.get(scope).some(cover => {
         if (data.hobunjiPantsGarment === true || data.hobunjiProceduralHand === true || mesh.isSkinnedMesh || mesh.__hobunjiXrayBoundParity) return true; // Draw-time poses may differ; let GPU depth decide.
-        return meshOverlapsWaterVolume(mesh, cover, true);
+        return meshOverlapsWaterVolume(mesh, cover, true, boundsCache);
       });
       if (wet) (lowerBody ? feet : held).push(mesh);
       else others[write++] = mesh;
@@ -3413,15 +3471,16 @@
     // Each partition draws once; this also handles shared sprite materials
     // without relying on per-object stencil flags in one material transaction.
     const coversByScope = new Map(); // Each holder shares its candidate cover list across hands, hafts, ropes and flail heads.
+    const boundsCache = new WeakMap(); // Post-base gear bounds; no reuse across pose updates.
     const wetMeshes = new Set(); // Used only to assign the existing depth groups to wet/dry stencil passes.
     for (const group of groups) {
       for (const mesh of group.meshes) {
         const scope = tintScopeByMesh.get(mesh);
         if (!coversByScope.has(scope)) {
-          coversByScope.set(scope, scope ? nearbyTintCovers.filter(cover => tintCoverNearActor(cover, [scope])) : nearbyTintCovers);
+          coversByScope.set(scope, scope ? nearbyTintCovers.filter(cover => tintCoverNearActor(cover, [scope], boundsCache)) : nearbyTintCovers);
         }
         const covers = coversByScope.get(scope);
-        if (covers.some(cover => gearOverlapsWaterVolume(mesh, cover))) wetMeshes.add(mesh);
+        if (covers.some(cover => gearOverlapsWaterVolume(mesh, cover, boundsCache))) wetMeshes.add(mesh);
         else if (covers.length && isWaterBoundGear(mesh)) lastDryGearWaterSkips++;
       }
     }

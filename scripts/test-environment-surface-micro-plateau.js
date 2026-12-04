@@ -49,3 +49,22 @@ assert.match(runtime, /retired/i, 'the old job-queue runtime must remain retired
 assert.doesNotMatch(runtime, /processTopWorkSlice|processShellWorkSlice|queueTerrainMesh/, 'the old triangle-scanning machinery must stay gone');
 
 console.log('Environment surface micro-plateau source checks passed.');
+
+ // Execute the actual footprint builder against signed coordinates, a dry hole and a high contour.
+const footprintStart = source.indexOf('  function makeSlushTileFootprint(');
+const footprintEnd = source.indexOf('  function makeChunkMeshFromRange(', footprintStart);
+const makeFootprint = new Function('CHUNK_TILES', source.slice(footprintStart, footprintEnd) + '\nreturn makeSlushTileFootprint;')(16);
+const footprint = makeFootprint({ minCol: -2, cols: 1, rows: 1, width: 3,
+  cameraHeights: [new Float32Array([0, .073, .05]), null, new Float32Array([1.2, 1.4, 1.3])] }, { col: -2, row: 0 });
+assert.deepStrictEqual(footprint.bounds, [-2, 0, 1, 1]);
+assert(footprint.slushTileHeights instanceof Float32Array);
+assert.strictEqual(footprint.slushTileHeights.byteLength, 12, 'four bytes per tile, without string keys');
+assert(Math.abs(footprint.slushTileHeights[0] - .073) < 1e-6);
+assert(Number.isNaN(footprint.slushTileHeights[1]));
+assert(Math.abs(footprint.slushTileHeights[2] - 1.4) < 1e-6);
+assert.strictEqual(footprint.slushFull, false);
+const fullFootprint = makeFootprint({ minCol: 0, cols: 1, rows: 1, width: 1, cameraHeights: [new Float32Array([NaN])] }, { col: 0, row: 0 });
+assert.strictEqual(fullFootprint.slushFull, true);
+assert.strictEqual(fullFootprint.slushTileHeights[0], Infinity, 'invalid wet height remains conservative');
+assert.match(source, /if \(mode === 'slush'\) mesh.userData.hobunjiWaterTileFootprint = makeSlushTileFootprint/);
+console.log('Static slush footprint checks passed.');

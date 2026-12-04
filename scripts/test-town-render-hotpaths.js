@@ -252,10 +252,10 @@ assert.ok(waterProximityStart >= 0 && waterProximityEnd > waterProximityStart,
   'extract the production per-actor water proximity guard');
 let lastWaterClipScopes = 0; // Tracks replay scope count when the production helper runs in this unit test.
 let lastWaterClipOverflow = 0; // Tracks the conservative crowded-scene fallback in this unit test.
-const { tintCoverNearActor, beginWaterReplayClip, endWaterReplayClip } = new Function(
+const { tintCoverNearActor, beginWaterReplayClip, endWaterReplayClip, waterCoverFootprint } = new Function(
   'THREE', 'forEachMaterial', 'lastWaterClipScopes', 'lastWaterClipOverflow',
   heldRender.slice(waterProximityStart, waterProximityEnd)
-  + '\nreturn { tintCoverNearActor, beginWaterReplayClip, endWaterReplayClip };'
+  + '\nreturn { tintCoverNearActor, beginWaterReplayClip, endWaterReplayClip, waterCoverFootprint };'
 )({ Box3: TestWaterWorldBounds }, (material, fn) => (Array.isArray(material) ? material : [material]).forEach(fn),
   lastWaterClipScopes, lastWaterClipOverflow);
 const actorRoot = {}; // Cached neighborhood keys are rebuilt when this holder crosses a tile.
@@ -354,9 +354,9 @@ class WaterTestBox {
     return this;
   }
 }
-const waterVolume = new Function('THREE', 'waterTintWorldBounds', 'isPortraitMaskedGear',
+const waterVolume = new Function('THREE', 'waterTintWorldBounds', 'isPortraitMaskedGear', 'waterCoverFootprint',
   heldRender.slice(gearBoundsStart, gearBoundsEnd) + '\nreturn { meshOverlapsWaterVolume, gearOverlapsWaterVolume };'
-)({ Box3: WaterTestBox }, new WaterTestBox(), mesh => mesh.isGear === true);
+)({ Box3: WaterTestBox }, new WaterTestBox(), mesh => mesh.isGear === true, waterCoverFootprint);
 const atWorld = (x, y, z) => ({ x, y, z, elements: [] });
 const bounds = (min, max) => ({ boundingBox: { min, max } });
 const bank = {
@@ -404,6 +404,43 @@ for (const options of [{}, {
       'the gap remains dry even when an inverted baseline is active');
   }
 }
+// Slush uses the exact occupied-tile height rather than the tallest tile in its chunk.
+const indexedSlush = {
+  userData: { hobunjiWaterTileFootprint: { bounds: [0, 0, 3, 1],
+    slushTileHeights: new Float32Array([.073,NaN,1.4]), slushFull: false, staticSlush: true } },
+  matrixWorld: { ...atWorld(0,0,0), elements: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] },
+  geometry: bounds({x:0,y:0,z:0},{x:3,y:1.4,z:1})
+};
+const slushPart = { ...flailHead, matrixWorld: atWorld(.5,.5,.5) };
+assert(!waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false), 'shallow slush must not inherit a high nearby contour');
+slushPart.matrixWorld = atWorld(1.5,.05,.5);
+assert(!waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false), 'uncovered tile remains dry');
+slushPart.matrixWorld = atWorld(.5,.05,.5);
+const phaseCache = new WeakMap();
+assert(waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false,phaseCache), 'low wet slush remains eligible');
+assert(phaseCache.has(slushPart) && phaseCache.has(indexedSlush), 'phase caches retain both transformed boxes');
+const cachedBox = phaseCache.get(slushPart);
+assert(waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false,phaseCache));
+assert.equal(phaseCache.get(slushPart),cachedBox,'same-phase overlap reuses transformed box');
+slushPart.matrixWorld = atWorld(2.5,.8,.5);
+assert(waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false,new WeakMap()), 'raised contour remains wet after pose change');
+slushPart.matrixWorld = atWorld(.5,.8,.5);
+assert(!waterVolume.meshOverlapsWaterVolume(slushPart,indexedSlush,false,new WeakMap()), 'new phase does not reuse stale pose');
+// Signed sparse slush retains exact inclusive neighborhood boundaries without string keys.
+const sparseSlush = {
+  ...indexedSlush, userData: { hobunjiWaterTileFootprint: {
+    bounds: [-16,0,0,1], slushTileHeights: new Float32Array(16).fill(NaN), slushFull: false, staticSlush: true } }
+};
+sparseSlush.userData.hobunjiWaterTileFootprint.slushTileHeights[0] = .073;
+assert(tintCoverNearActor(sparseSlush,[scope(-12,0)]), 'tile touching the neighborhood edge stays eligible');
+assert(!tintCoverNearActor(sparseSlush,[scope(-11,0)]), 'remote sparse hole rejects');
+const translatedSlush = { ...indexedSlush, matrixWorld: { ...atWorld(10,0,0),
+  elements: [1,0,0,0,0,1,0,0,0,0,1,0,10,0,0,1] } };
+assert.equal(waterCoverFootprint(translatedSlush),null,'translated slush must not use stale absolute tile metadata');
+assert(waterVolume.meshOverlapsWaterVolume({ ...slushPart, matrixWorld: atWorld(10.5,.05,.5) },translatedSlush,false),
+  'transformed slush falls back to physical world bounds');
+const slushOnlyClip = beginWaterReplayClip([{material:{}}], [{get col(){throw Error('slush-only scope scan');}}], false);
+assert.equal(slushOnlyClip.size,0,'basic-material slush skips shader scope work');
 const stencilStart = heldRender.indexOf('  function prepareSubmergedOverlayStencilMaterials(');
 const stencilEnd = heldRender.indexOf('  function prepareOverlayCoverTintMaterials(', stencilStart);
 const stampStencil = new Function('THREE', 'saveMaterialState', 'forEachMaterial',

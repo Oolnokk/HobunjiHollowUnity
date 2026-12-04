@@ -547,6 +547,28 @@
   // culling/draw-call partitioning, applied AFTER UV mapping so it never
   // affects texture continuity (the same order real terrain uses: split
   // into GPU-friendly spatial chunks only once the source UVs are final).
+  function makeSlushTileFootprint(state, chunk) {
+    // The cap's Float32 samples already include rooted edges, ramps and locale hills.
+    const right = Math.min(state.cols, chunk.col + CHUNK_TILES);
+    const bottom = Math.min(state.rows, chunk.row + CHUNK_TILES);
+    const width = right - chunk.col; // Compact row stride, including clipped edge chunks.
+    const slushTileHeights = new Float32Array(width * (bottom - chunk.row)); // NaN denotes a dry tile; Infinity is unknown wet height.
+    slushTileHeights.fill(NaN);
+    let covered = 0; // Full chunks can use a constant-time neighborhood test.
+    for (let row = chunk.row; row < bottom; row++) {
+      for (let col = chunk.col; col < right; col++) {
+        const heights = state.cameraHeights[row * state.width + col - state.minCol];
+        if (!heights) continue;
+        let top = -Infinity;
+        for (const height of heights) top = Math.max(top, height);
+        slushTileHeights[(row - chunk.row) * width + col - chunk.col] = Number.isFinite(top) ? top : Infinity;
+        covered++;
+      }
+    }
+    return { bounds: [chunk.col, chunk.row, right, bottom], slushTileHeights,
+      slushFull: covered === slushTileHeights.length, staticSlush: true };
+  }
+
   function makeChunkMeshFromRange(combinedPosition, combinedUv, chunk, mode, state, indices, lifted) {
     const THREE = window.THREE;
     const vStart = chunk.triStart * 3, vCount = chunk.triCount * 3;
@@ -588,6 +610,8 @@
     mesh.name = `environment_surface_micro_plateau_${mode}_${chunk.col}_${chunk.row}`;
     mesh.userData.environmentSurfaceRuntime = true;
     mesh.userData.environmentSurfaceMicroPlateau = true;
+    // Vertices use absolute world-grid coordinates; this static group stays at identity.
+    if (mode === 'slush') mesh.userData.hobunjiWaterTileFootprint = makeSlushTileFootprint(state, chunk);
     // Keep base-pass slush behind portraits; shared wet replay handles foreground fragments.
     mesh.renderOrder = mode === 'snow' ? 2.2 : 0;
     mesh.receiveShadow = false;
@@ -851,7 +875,7 @@
     const mode = resolveMode();
     return {
       installed: true,
-      version: 8,
+      version: 10,
       active: Boolean(root),
       area: currentArea() || null,
       mode,
@@ -859,13 +883,14 @@
       groundProjectionLift: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
       shiftSnowFraction: window.TothalBlizzard?.snowCoverageFor?.(currentArea()) || 0,
       cameraCollision: hasCameraSurface(),
-      latestChange: 'Locale contours and snow exclusion; Coldmuck slush uses dirty snow RGBA (20–85% coverage), shared connected UVs, one-third height and physical-depth replay.',
+      latestChange: 'Coldmuck slush uses a compact height/occupancy index and skips unnecessary shader-clip setup; geometry, materials and replay ordering unchanged.',
       edgeWidth: EDGE_WIDTH,
       opacity: MODE_PRESETS[mode]?.opacity ?? null, // Nominal fallback/readout; actual textured coverage is below.
       materialOpacity: materials[mode]?.opacity ?? null,
       slushOpacityRange: mode === 'slush' ? (slushTexture ? SLUSH_ALPHA_RANGE : [0.50, 0.50]) : null,
       slushTextureState,
       slushUvMapRuns,
+      slushIndexedChunks: activeMode === 'slush' ? (root?.children?.length || 0) : 0, // Mobile QA: one footprint per emitted chunk.
       builtTiles,
       compactTiles,
       detailedTiles,
