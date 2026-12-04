@@ -18,7 +18,7 @@
 
   // Root Totem config first; shared natural-surface config stays authoritative
   // for Shadewood PNG textures/shading.
-  ensureCompanionScript('HOBUNJI_ROOT_TOTEM_CONFIG', '../config/root-totem-config.js?v=20261202localeHillAudit4');
+  ensureCompanionScript('HOBUNJI_ROOT_TOTEM_CONFIG', '../config/root-totem-config.js?v=20261204rootTotemHill3');
   ensureCompanionScript('NaturalSurfaceMaterialConfig', '../config/natural-surface-materials.js');
   ensureCompanionScript('NaturalSurfaceMaterials', 'natural-surface-materials.js');
   ensureCompanionScript('LiveRootGrowth', 'live-root-growth.js?v=20261130wovenNests2');
