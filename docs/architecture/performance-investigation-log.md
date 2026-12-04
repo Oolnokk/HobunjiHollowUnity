@@ -3558,3 +3558,11 @@ Question: is Coldmuck slush expensive because it is translucent, and would "snow
   over the whole ground is unchanged and would need on-device timing (an alpha-tested or opaque cap would remove it, at a visual cost).
 - Left for a follow-up: `makeSlushTileFootprint`, `staticSlush`/`slushTileHeights` and their consumers in `held-object-render-order.js` are now
   unused by the tint path (their tests still pass); removing them is a separate cleanup.
+
+### 4 Dec 2026: ambient festival music and slow frames
+
+The NPC melody used the iframe's animation frame to trigger its notes. In an isolated execution of the Feast-era frame path, delaying a frame made attacks at 125 and 250 ms fire together at 275 ms and skipped the attack at 375 ms. Ambient playback now plans the existing melody and brush pattern once per song and queues attacks 180 ms ahead on Web Audio with a 25 ms timer. The iframe's animation frame only reports sounded notes for the pluck pose. The scheduler regression verifies that a 265 ms timer gap drops an unqueued attack and preserves the next scheduled grid position, with no late burst. The per-musician mobile diagnostics report scheduled attacks, missed attacks and the longest timer gap. No device frame-time comparison was made.
+
+Audit follow-up: the 300 BPM 6/8 intro can cross two footstep boundaries in 180 ms. Queue both, and start the song clock after arranging its notes so the opening beat keeps its full length. Headless Chromium recorded the first three footfalls approximately 100 ms apart. The third was submitted about 182 ms before it sounded.
+
+Loop audit: keep the original song grid across regeneration; schedule the next count-in footfalls and opening accompaniment within the existing lookahead, transfer their ownership at the boundary, and cancel all queued pad sources on visibility/context suspension. Timing counts remain cumulative for the musician's session. Added deterministic boundary/cancellation checks; live festival listening and updated CI remain necessary.
