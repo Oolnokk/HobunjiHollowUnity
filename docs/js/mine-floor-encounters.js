@@ -110,5 +110,26 @@
     return roster + mountFlock(context);
   }
 
+  // Capture only on an armed Pixel Probe tap; use the tapped area's existing owners.
+  function formatProbe({ area } = {}) {
+    const floor = global.TownMine?.floorFromMapId?.(area); // Reject non-mine areas before reading any live state.
+    if (!floor) return null;
+    const run = deps?.runStates?.get?.(area); // Existing descent counters; never recreate or advance a run.
+    const session = global.MineSkeeriFlock?.active?.(area); // Only this floor's flock can contribute nest data.
+    const liveFlock = session && !session.disposed ? global.SkeeriRuins?.debugSnapshot?.() : null;
+    const flock = liveFlock?.flock?.mapId === area ? liveFlock.flock : null;
+    const nest = flock ? session.mineNest?.nest : null;
+    const planar = global.MinePlanarEnvironment?.snapshot?.(area) || null;
+    return 'Town Mine: ' + JSON.stringify({
+      area, floor, tier: global.TownMine?.tierForFloor?.(floor) ?? null,
+      remainingEnemies: run?.remainingEnemies ?? null, remainingRocks: run?.remainingRocks ?? null,
+      descent: global.TownMineDescent?.debugStatus?.(area) || null,
+      planar, flock,
+      nest: nest ? { remaining: nest.remaining, loaded: nest.loaded, babies: nest.babies } : null,
+      genotypeCache: flock ? liveFlock.genotypeCache : null,
+    });
+  }
+
   global.MineFloorEncounters = Object.freeze({ init, spawn, ghoulOptions });
+  global.PixelProbeReports?.register('Town Mine', formatProbe, { atClick: true });
 })(typeof window !== 'undefined' ? window : globalThis);

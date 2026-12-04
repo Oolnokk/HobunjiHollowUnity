@@ -118,7 +118,9 @@ failure appears in the report without preventing the other sections.
 The projectile-cover, ruin-footprint, water-overlay, seasonal-surface and
 Harlyao march domains use this path. Add section contents at the domain owner.
 Pixel Probe owns the pointer listener, raycast, and copyable report, so these
-providers need no extra raycaster, report observer, or frame callback.
+providers need no extra raycaster, report observer, or frame callback. The sample
+also identifies the tapped area. Mine floor encounters register a tap-time report
+using existing descent, planar hazard, Skeeri flock, genotype cache and nest state.
 
 Character-rig diagnostics use the same tap ray to select the nearest visible
 owned surface. The rig formatter also handles carried children and can take a

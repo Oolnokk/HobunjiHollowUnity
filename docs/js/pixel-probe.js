@@ -868,7 +868,7 @@
     const rigOwner = rigDiagnostics?.selectOwnedHit(hits, deps)?.owner; // Select before probe-only renders or any asynchronous work.
     const finishDomainReports = window.PixelProbeReports?.begin({
       ray: _pixelProbeRaycaster.ray.clone(),
-      hits,
+      hits, area: currentArea, // Identify the tapped floor even if publication follows an area transition.
     }); // Sample collision on this exact click before any probe-only renders.
 
     // Screenshot of the exact moment of the click/tap, BEFORE any of the
