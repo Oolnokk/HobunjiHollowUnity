@@ -111,11 +111,13 @@
     const options = { color: visual.color, opacity: visual.opacity, emissiveIntensity: visual.emissiveIntensity }; // Ghostify input for body and weapon.
     window.Ghostify?.apply?.(c.avatarRef?.group, options);
     window.Ghostify?.apply?.(c._banditToolHolder, options);
+    window.Ghostify?.apply?.(c._banditRangedToolHolder, options);
     if (c.avatarRef?.dispose && !c._harlyaoGhostDisposalWrapped) {
       const dispose = c.avatarRef.dispose; // Restore source materials before the canonical avatar/tool disposal path runs.
       c.avatarRef.dispose = function disposeHarlyaoAvatar(...args) {
         window.Ghostify?.restore?.(c.avatarRef.group, { disposeTextures: true });
         window.Ghostify?.restore?.(c._banditToolHolder, { disposeTextures: true });
+        window.Ghostify?.restore?.(c._banditRangedToolHolder, { disposeTextures: true });
         return dispose.apply(this, args);
       };
       c._harlyaoGhostDisposalWrapped = true;
@@ -306,7 +308,7 @@
       if (active && saved.zone === zone) continue;
       if (actor.areaId === saved.parkedArea) {
         actor.areaId = saved.zone;
-        for (const [root, visible] of saved.roots) root.visible = visible;
+        if (!actor._wildlifeVisualsReleased) for (const [root, visible] of saved.roots) root.visible = visible; // An inactive-area LOD release may have retired the old rig.
       }
       parkedExterior.delete(actor);
     }
@@ -830,6 +832,10 @@
 
   window.HarlyaoNightMarch = Object.freeze({
     update, loadConfig, commanderTarget, visualComplexitySnapshot, suppressesExterior, syncExteriorPopulation, forEachPiercingRoot,
+    // Prevent an exterior scene from being evicted while a transfer retains its
+    // live grid/scene references; release this narrow pin as soon as shelter ends.
+    pinsShelterZone: zone => { for (const saved of parkedExterior.values()) if (saved.zone===zone) return true; return false; },
+    beforeDenDiscard: area => { for (const [actor,saved] of parkedExterior) if (saved.denTransfer && actor.areaId===area && actor.health>0 && deps.hostileObjects.has(actor)) returnFromDen(actor,saved); },
     hasShelteredNativePack: denKey => { for (const [actor,saved] of parkedExterior) if (actor.health>0 && saved.denTransfer?.denKey===denKey) return true; return false; }, // Cave rebuilds must not create duplicates while a real native pack is inside.
     provoke: () => provoke('debug'), debugSnapshot,
     formatDebug: () => {
