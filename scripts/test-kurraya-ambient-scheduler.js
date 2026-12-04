@@ -20,6 +20,7 @@ let now = 0;
 let timerId = 0;
 let regenerated = 0;
 let loops = 0;
+const notifications = []; // Transport changes must immediately resynchronize the host.
 let lastCarry = null; // Captures the exact loop boundary and transferred audio sources.
 const state = {
   game:{active:true,demoMode:'direct',startTime:0,pauseAccum:0,endAt:700,proceduralAmbient:true,
@@ -30,6 +31,7 @@ const sandbox = {
   state,document,FRETTED_PLUCK_MODES:{direct:{kind:'direct'},brush:{kind:'strum',division:4}},
   STRUM_NOTE_DELAY_MS:9,AMBIENT_AUDIO_LOOKAHEAD_MS:180,AMBIENT_AUDIO_POLL_MS:25,
   log:message => assert.fail(message),nowMs:() => now,
+  parent:{postMessage(message){notifications.push(message);}},
   setTimeout(fn,delay) { timers.set(++timerId,{fn,delay}); return timerId; },
   clearTimeout(id) { timers.delete(id); },
   noteMidi:index => 60 + index,
@@ -60,7 +62,7 @@ const sandbox = {
   melodyTopStrumMidis:() => [48,52,55],
 };
 const api = vm.runInNewContext(source.slice(start,end) +
-  '\n({startAmbientPlayback,suspendAmbientPlayback,pollAmbientPlayback,updateAmbientNoteAnimation})',sandbox);
+  '\n({startAmbientPlayback,suspendAmbientPlayback,pollAmbientPlayback,updateAmbientNoteAnimation,refreshAmbientPlayback,reanchorAmbientClock})',sandbox);
 
 function advance(ms) {
   now = ms;
@@ -193,4 +195,84 @@ assert.ok(pendingIntro.every(beat=>beat.cancelled),'pause cancels both next-loop
 assert.equal(padStopped,2);
 assert.equal(padDisconnected,2);
 assert.equal(state.rootPadVoices.length,0);
-console.log('Ambient Kurraya queuing, stall recovery, animation, pause, loop and brush timing passed.');
+// Reproduce an actual device interruption while the document stays visible.
+scheduled.length=0;
+advance(7000);
+state.game={active:true,demoMode:'direct',startTime:7000,pauseAccum:0,endAt:1000,
+  events:[{time:100,noteIndex:0},{time:200,noteIndex:1},{time:350,noteIndex:2}],proceduralAmbient:true};
+sandbox.sharedTransportData=time=>({transportAbsoluteBeat:Math.floor((time-state.game.startTime-state.game.pauseAccum)/100)});
+api.startAmbientPlayback();
+tickAt(7100);
+const staleTimer=timers.get(state.ambientPlayback.timer).fn; // Emulates a retired callback after a device state transition.
+audio.state='suspended';
+now=7150; // The suspension callback is late; audio froze at 7100.
+api.refreshAmbientPlayback();
+assert.ok(Math.abs(state.ambientPlayback.heldAt-7100)<0.001);
+assert.equal(timers.size,0,'no timer churn while device is interrupted');
+assert.equal(scheduled.at(-1).stopped,true,'future attacks cancelled before audio resumes');
+document.hidden=true;
+now=7400;
+api.refreshAmbientPlayback();
+document.hidden=false;
+now=7600;
+api.refreshAmbientPlayback();
+assert.equal(timers.size,0,'visibility restoration alone cannot resume a suspended context');
+assert.equal(state.game.pauseAccum,0,'overlapping holds are not counted twice');
+audio.state='running';
+now=7700;
+api.refreshAmbientPlayback();
+assert.ok(Math.abs(state.game.pauseAccum-600)<0.001);
+assert.equal(timers.size,1);
+assert.equal(notifications.at(-1).type,'ambient-transport-changed');
+assert.ok(Math.abs(scheduled.at(-1).startedAt-17.2)<0.001,'cancelled note resumes at its original audio-clock phase');
+staleTimer();
+api.refreshAmbientPlayback();
+assert.equal(timers.size,1,'stale timer and duplicate resume cannot create a second owner');
+
+// An interruption missed between two callbacks still preserves queued audio phase.
+const beforeShift=state.game.pauseAccum;
+const futureBeat={atMs:7900,startsAt:17.3,source:{stop(){}}};
+state.ambientPlayback.beatVoices.push(futureBeat);
+now=8000;
+audio.currentTime=17.2;
+api.reanchorAmbientClock(state.ambientPlayback,now,audio);
+assert.ok(Math.abs(state.game.pauseAccum-beforeShift-200)<0.001);
+assert.ok(Math.abs(futureBeat.atMs-8100)<0.001);
+assert.equal(state.ambientPlayback.clockResyncs,1);
+api.suspendAmbientPlayback(state.ambientPlayback);
+
+// A long stall that skips the end of a song counts remaining unheard attacks.
+advance(9000);
+state.game={active:true,demoMode:'direct',startTime:9000,pauseAccum:0,endAt:500,
+  proceduralAmbient:true,events:[{time:100,noteIndex:0},{time:250,noteIndex:1},{time:490,noteIndex:2}]};
+api.startAmbientPlayback();
+tickAt(9550);
+assert.equal(lastCarry.missed,2,'loop handoff counts both unqueued attacks in the retired song');
+assert.equal(lastCarry.startTime,9500);
+api.suspendAmbientPlayback(state.ambientPlayback);
+
+// Exercise the real scheduler ownership handoff, not merely the carry object.
+advance(10000);
+state.game={active:true,demoMode:'direct',quarterBeatMs:200,beatMs:100,countInMs:600,
+  startTime:10000,pauseAccum:0,endAt:1000,proceduralAmbient:true,events:[]};
+beats.length=0;
+sandbox.startSong=(_song,options)=>{
+  const carry=options.ambientCarry;
+  api.suspendAmbientPlayback(state.ambientPlayback,true);
+  state.game={...state.game,startTime:now,pauseAccum:0};
+  api.startAmbientPlayback(carry);
+};
+api.startAmbientPlayback();
+tickAt(10925);
+const handoff=beats.filter(beat=>beat.time===11000 || beat.time===11100);
+assert.equal(handoff.length,2);
+tickAt(11050);
+assert.equal(state.game.startTime,11000);
+assert.equal(state.ambientPlayback.loops,1);
+assert.equal(timers.size,1);
+assert.ok(handoff.every(beat=>!beat.cancelled));
+assert.equal(state.ambientPlayback.beatVoices.length,2);
+api.suspendAmbientPlayback(state.ambientPlayback);
+assert.equal(handoff[0].cancelled,false);
+assert.equal(handoff[1].cancelled,true,'future intro voice transferred to the new owner and cancelled on suspension');
+console.log('Ambient Kurraya queuing, stalls, animation, device interruptions, loop handoff and brush timing passed.');
