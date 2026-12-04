@@ -63,6 +63,8 @@ const baseline = {
     "js/puzzle-cave-plate-art.js",
     "js/ruin-melody-glyph-decal.js",
     "js/ruin-layer-challenges.js",
+    "js/ruin-placement-clearance.js",
+    "js/ruin-hidden-secrets.js",
     "js/ruin-layer-playable.js",
     "js/ruin-v50-native-mechanisms.js",
     "js/ruin-v50-native-floors.js",
@@ -70,6 +72,7 @@ const baseline = {
     "js/ruin-v50-vestibule.js",
     "js/ruin-wall-coffins.js",
     "js/ruin-multifloor-v50-style.js",
+    "js/ruin-water-basins.js",
     "js/ruin-checkpoint-travel.js"
   ],
   "dialogue": [
