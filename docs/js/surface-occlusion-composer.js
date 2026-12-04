@@ -30,7 +30,11 @@
     SURFACE.SNOW,
     SURFACE.BILLBOARD_GRASS,
   ]);
-  const TINTABLE_COVERS = new Set([SURFACE.WATER, SURFACE.SLUSH]);
+  // Only real water earns the stencil/replay tint passes (PORTRAIT_WATER_MASK + two WATER_REPLAY renders). Slush covers
+  // every walkable tile of a Coldmuck zone, so tinting it ran those passes almost everywhere the player stands (13 native
+  // renders vs 10 dry in the arena budget fixture); it is a protected translucent cap, like snow, instead. Its 0.07-unit
+  // depth is carried by the cap's own alpha and by the protected-cover depth write that trims buried feet and hands.
+  const TINTABLE_COVERS = new Set([SURFACE.WATER]);
   const consumers = new Set();
 
   function someMaterial(material, predicate) {

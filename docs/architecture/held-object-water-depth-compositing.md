@@ -7,6 +7,14 @@
 > depth supplement so billboards occlude them, with the owner-portrait mask and water tint applied in the same
 > pass. Passages below that mention those retired mechanisms are historical; the code is the authority.
 
+> **Slush is no longer a tint cover (4 Dec 2026).** `surface-occlusion-composer.js` now lists only `water` in
+> `TINTABLE_COVERS`; Coldmuck slush stays a *protected* translucent cap (like snow) that still writes occluding depth in
+> the held overlay but never joins `tintCoverRegistry`. It covers every walkable tile of the zone, so tinting it ran the
+> portrait water mask plus both `WATER_REPLAY` renders almost anywhere the player stood outdoors (arena fixture: 13
+> native renders vs 10 dry; with the change 10, identical to opaque snow). Wherever this document says "water/slush
+> tint", the tint, stencil bit 0 mask, `WATER_REPLAY_LAYER` blend and cover-depth restore apply to **water only**.
+> The slush tile-footprint metadata (`staticSlush`, `slushTileHeights`) is now unused by the tint path.
+
 > **Regression warning (farm flood, October 19, 2026):** Do not move the
 > **colorless opaque-grass/path depth restore** after the water/slush tint
 > pass. Doing so reintroduces irregular teal floodwater patches over raised
@@ -707,4 +715,6 @@ Hands, weapons and held tools (including flail heads/ropes and both dual copies)
 The water/slush color replay is restricted to stencil bit 0 (visible eligible actor/gear pixels). The subsequent colorless cover depth restore now uses the same read-only stencil test, rather than writing across the whole replay scissor or clipped wet tile ring. This keeps unrelated scene depth unchanged at the artificial replay boundary, preventing a screen-depth outline from tracing that boundary. The original surface alpha threshold, physical depth test, pass order, and scissor optimization remain in place. `scripts/test-town-render-hotpaths.js` checks the stencil state and a synthetic inside/outside replay boundary.
 
 ### Slush base ordering and physical depth
+*(Superseded for tinting on 4 Dec 2026, see the callout at the top: slush no longer tints; the ordering and 50% cap below
+still describe how the cap itself is drawn.)*
 Water and slush are actual 3D meshes, not screen rectangles. The scissor is only an optimization; stencil bit 0 limits the extra tint to eligible visible actor fragments and the GPU depth test rejects cover behind those fragments. Coldmuck slush now draws at the same early transparent order as local water, before actor portraits, rather than at 22.1. This avoids a late unmasked tint (especially on portraits with depth writes temporarily disabled) and avoids tinting submerged portraits twice. The existing shared stencil/depth replay and outline-box fix remain intact. Slush is 50% opaque with a cap height of one third of the 0.22-unit snow baseline; snow geometry is unchanged.

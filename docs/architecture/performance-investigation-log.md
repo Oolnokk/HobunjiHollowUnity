@@ -3515,3 +3515,30 @@ Slush publishes the existing wet-surface footprint format at chunk construction,
 Audit follow-up: replace the initial per-tile Set/Map with one Float32 height array (four bytes per indexed cell; NaN dry, Infinity unknown wet), retaining the existing sparse merged-water format. Fully covered slush chunks use the rectangle proximity fast path, partial chunks use bounded numeric lookup; touching edges stay conservative. Transformed caps fall back to world bounds instead of stale absolute tile metadata. Basic-material-only wet replay skips merged-water shader clipping setup entirely. Pixel Probe now prints the indexed chunk count. No render submissions, opacity or depth ordering are removed. All nine original CI checks passed; updated revision requires its own CI and live frame timing.
 
 Render-budget follow-up (3 Dec): the original #2427 revision passed all nine checks, while its audited revision failed only arena-empty native renders (13 > 11; all other budgets passed). The same parent main commit had 10–13 renders in its seven empty samples, and matching 89–94 draw ranges and 100434 triangles / 175 nodes; therefore the extra submissions were not unique to the slush branch. The fixture allowed natural Stormtide weather and calendar progression, making a weather-related wet replay a plausible but unconfirmed contributor. It now explicitly selects clear weather through WeatherFX before arena construction, restores an ordinary Stormtide date through CalendarSystem, asserts the dry condition on each sample, and records native pass/layer/target layouts. The permanent pond, normal rendering features and all ceilings stay intact. New browser CI is needed to confirm whether the fixture stabilization resolves the failure; do not claim a proven runtime cause from the aggregate logs alone.
+
+
+### 4 Dec 2026: slush is a protected cap, not a tint cover (13 → 10 native renders outdoors in Coldmuck)
+
+Question: is Coldmuck slush expensive because it is translucent, and would "snow with transparency" be cheaper? Measured in the Dev Testing Arena
+(`map_dev_arena` is an ordinary outdoor zone, so slush applies there), clear weather, player only, 640×360 software GL, median of 5
+`WorldRenderPipeline.captureFrame()` captures per scenario, identical in every sample and reproduced on a second slush run:
+
+| Scenario | native renders | draws | held-overlay total replay |
+| --- | --- | --- | --- |
+| dry Stormtide (reference) | 10 | 76 | ~0.9 ms |
+| slush as shipped (translucent, tint cover) | **13** | 83 | ~1.1 ms |
+| translucent material, classified as snow (not a tint cover) | **10** | 82 | ~0.8 ms |
+| opaque, classified as snow | **10** | 82 | ~0.7 ms |
+
+- The three extra renders were `PORTRAIT_WATER_MASK` plus two `WATER_REPLAY` passes: each a full scene render for the wet-tint/cover-depth
+  replay. Slush caps every walkable tile, so any actor standing anywhere outdoors in Coldmuck was "wet"; a pond only does this near water.
+- **Transparency itself added no native passes.** Translucent-as-snow and opaque-as-snow have the same pass layout as dry ground. The cost was the
+  classification (`isTintableCover(SLUSH)`), not the blend state.
+- Fix: `TINTABLE_COVERS` in `surface-occlusion-composer.js` is now `{water}`. Slush stays in `PROTECTED_COVERS` (still writes occluding depth in
+  the held overlay, so buried gear is trimmed like snow) and keeps its translucent material, texture and 20–85% alpha. Visual cost: no wet colour wash
+  over the few hundredths of a tile of foot/hand/pants/portrait that sit below the 0.073-unit cap.
+- Not measured: real-GPU or mobile fill-rate. Software-GL pass counts transfer to a real GPU, times do not (see the render-pass-budget test header),
+  and the arena has one actor, so the saving per frame grows with every extra wet actor and with scene size. Blend overdraw of the translucent cap
+  over the whole ground is unchanged and would need on-device timing (an alpha-tested or opaque cap would remove it, at a visual cost).
+- Left for a follow-up: `makeSlushTileFootprint`, `staticSlush`/`slushTileHeights` and their consumers in `held-object-render-order.js` are now
+  unused by the tint path (their tests still pass); removing them is a separate cleanup.

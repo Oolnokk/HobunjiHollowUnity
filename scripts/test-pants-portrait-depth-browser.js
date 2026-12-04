@@ -383,17 +383,27 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
     });
     for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults', 'water-all-off', 'slush-all-off', 'water-player-off']) {
       const green = [0, 255, 0], yellow = [255, 255, 0]; // Physical floor and scenery colors.
+      const wet = mode.startsWith('water'), slush = mode.startsWith('slush'); // Slush is a protected translucent cap, never a tint cover.
       const expected = { weapon: green, flail: green, hand: green, wall: yellow,
-        visibleWeapon: mode.startsWith('water') || mode.startsWith('slush') ? [128, 0, 128] : [255, 0, 0],
+        // Water tints the weapon beneath it. A replayed weapon under the slush cap is occluded by it (cover blended over the floor:
+        // 50% blue on green); with actor categories off the weapon stays in the base pass and the cap plainly alpha-blends over it.
+        visibleWeapon: wet ? [128, 0, 128] : mode === 'slush' ? [0, 128, 128] : slush ? [128, 0, 128] : [255, 0, 0],
         stencil: mode === 'no-stencil' ? 0 : 8,
         ...(mode === 'actor-defaults' && { npc: green, animal: green }),
-        ...((mode.startsWith('water') || mode.startsWith('slush')) && { waterDepthWrite: false, portraitAbove: [255, 0, 0], portraitBelow: [128, 0, 128],
+        ...(wet && { waterDepthWrite: false, portraitAbove: [255, 0, 0], portraitBelow: [128, 0, 128],
           portraitDepthWrite: false, pantsBelow: [128, 0, 128], footAbove: [255, 0, 0],
           handBelow: [128, 0, 128], footBelow: [128, 0, 128], animalBelow: [128, 0, 128], animalAbove: [255, 0, 0],
           petSplitBelow: [128, 0, 128], petSplitRestored: true, dryPetOverlap: [255, 255, 0], petPaired: true,
-          wetDepth: [true, false, true, false] }) };
+          wetDepth: [true, false, true, false] }),
+        // Slush runs no wet-tint replay (it cost three extra native renders wherever the player stood in Coldmuck): portraits, pants,
+        // pet cards and animals below the cap keep their own colour instead of the purple wash. The second synthetic cover's hand/foot
+        // samples and wetDepth depend on the fixture's coplanar draw order rather than on policy, so they are not pinned for slush.
+        ...(slush && { waterDepthWrite: false, portraitAbove: [255, 0, 0], portraitBelow: [255, 0, 0],
+          portraitDepthWrite: false, pantsBelow: [255, 0, 0], footAbove: [255, 0, 0], animalBelow: [255, 0, 0], animalAbove: [255, 0, 0],
+          petSplitBelow: [255, 0, 0], petSplitRestored: true, dryPetOverlap: [255, 255, 0], petPaired: true }) };
       for (const [frame, pixels] of heldPixels[mode].entries()) {
-        assert.deepEqual(pixels, expected, mode + ' held world depth, frame ' + frame);
+        const actual = slush ? Object.fromEntries(Object.keys(expected).map(key => [key, pixels[key]])) : pixels;
+        assert.deepEqual(actual, expected, mode + ' held world depth, frame ' + frame);
       }
     }
     assert.equal(pageErrors.length, 0, 'browser render/shader errors: ' + pageErrors.join('\n'));
