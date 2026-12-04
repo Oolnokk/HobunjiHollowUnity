@@ -94,6 +94,7 @@
     try {
       texture=textureFor(T,l,assetBase);geo=source.value.clone(); // Attributes belong to one emitter, not the shared source.
       const alphas=new T.InstancedBufferAttribute(new Float32Array(capacity),1),glows=new T.InstancedBufferAttribute(new Float32Array(capacity),1);
+      alphas.setUsage(T.DynamicDrawUsage);glows.setUsage(T.DynamicDrawUsage);
       geo.setAttribute('effectAlpha',alphas);geo.setAttribute('effectGlow',glows);
       const opt={map:texture.value,transparent:true,depthWrite:false,depthTest:true,color:0xffffff,opacity:1,side:T.DoubleSide,blending:l.blend==='additive'?T.AdditiveBlending:T.NormalBlending};
       mat=l.type==='geometry'?new T.MeshStandardMaterial({...opt,roughness:1,flatShading:true}):global.HobunjiSpritePngSurface?.makeMaterial?.(T,texture.value,'particle-compositor',{...opt,alphaTest:0,toneMapped:false})||new T.MeshBasicMaterial({...opt,toneMapped:false});
@@ -106,7 +107,9 @@
         shader.fragmentShader=shader.fragmentShader.replace('#include <dithering_fragment>','gl_FragColor.a *= vEffectAlpha; gl_FragColor.rgb += diffuseColor.rgb * vEffectGlow;\n#include <dithering_fragment>');
       };
       mat.customProgramCacheKey=()=> 'hobunji-effect-instance-v1';
-      mesh=new T.InstancedMesh(geo,mat,capacity);mesh.name='particle_compositor_'+l.type;mesh.userData.particleCompositor=true;mesh.frustumCulled=false;mesh.count=0;
+      mesh=new T.InstancedMesh(geo,mat,capacity);mesh.name='particle_compositor_'+l.type;mesh.userData.particleCompositor=true;mesh.userData.noOutline=true;mesh.userData.hobunjiNoOutline=true;
+      mesh.raycast=()=>{}; // Cosmetic instances never claim interactions or collisions.
+      mesh.frustumCulled=false;mesh.count=0;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);group.add(mesh);
       const dummy=new T.Object3D(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(),identity=new T.Quaternion();
       return {write(i,p,camera){
@@ -128,8 +131,8 @@
     for(let i=0;i<cap;i++)pool.push({});
     try{
       if(l.type==='furniture'||l.type==='fire'){
-        const f=l.type==='fire'?options.fireTemplate:l.furniture;
-        if(!f||!global.AuthoredFurniture?.createEmitterVisual)throw new Error('Furniture/campfire source unavailable.');
+        const f=l.type==='fire'?(options.fireTemplate||global.AuthoredFurniture?.peek?.('campfire')?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)):l.furniture;
+        if(!f||(l.type==='fire'&&f.type!=='fire')||!global.AuthoredFurniture?.createEmitterVisual)throw new Error('Furniture/campfire source unavailable.');
         const record=copy(f);delete record.attachedPartId;delete record.emissionOrigins;record.position={x:0,y:0,z:0};record.colorA=l.colorA;record.colorB=l.colorB;
         if(l.type==='fire')anchor.scale.setScalar(l.size/Math.max(.01,Number(record.size)||.19));
         anchor.rotation.set(...l.rotation.map(v=>v*Math.PI/180));legacy=global.AuthoredFurniture.createEmitterVisual(anchor,record,cap);
@@ -181,7 +184,7 @@
   function create(raw,options={}){
     const def=normalize(raw),T=global.THREE;
     if(!T||!options.scene?.add)throw new Error('Particle compositor needs THREE and a scene.');
-    const root=new T.Group();root.name='particle_composition_'+def.id;options.scene.add(root);
+    const root=new T.Group();root.name='particle_composition_'+def.id;root.userData.particleCompositor=true;options.scene.add(root);
     const layers=[];let remaining=int(options.budget,LIMITS.particles,0,LIMITS.particles),time=0,disposed=false,liveCount=0,capacity=0;
     try{
       for(const [index,l] of def.layers.entries()){
@@ -191,18 +194,58 @@
       }
     }catch(e){for(const l of layers)l.dispose();options.scene.remove(root);throw e;}
     const instance={root,capacity,get time(){return time;},get liveCount(){return liveCount;},get done(){return disposed||time>=def.duration;},get disposed(){return disposed;},
-      update(dt,camera=options.camera){if(disposed)return;dt=num(dt,0,0,.25);if(!dt)return;time+=dt;liveCount=0;for(const l of layers)liveCount+=l.update(dt,time,camera);},
+      update(dt,camera=options.getCamera?.()||options.camera){if(disposed)return;dt=num(dt,0,0,.25);if(!dt)return;time+=dt;liveCount=0;for(const l of layers)liveCount+=l.update(dt,time,camera);root.updateMatrixWorld(true);},
       dispose(){if(disposed)return;disposed=true;for(const l of layers)l.dispose();root.parent?.remove(root);liveCount=0;active.delete(instance);if(!active.size&&schedulerRegistered)global.RuntimeFrameScheduler?.setEnabled(ID,false);}};
     return instance;
   }
   let schedulerRegistered=false;
   function frame({deltaMs}){
+    const visibleScene=global.WorldRenderPipeline?.getActiveScene?.(); // One active-scene read, only while a compositor effect is live.
     for(const i of active){
-      if(i.done||!i.root.parent){i.dispose();continue;}
+      if(i.done||!i.root.parent||(visibleScene&&i.root.parent!==visibleScene)){i.dispose();continue;}
       try{i.update(Math.min(.05,deltaMs/1000));if(i.done)i.dispose();}catch(e){lastError=String(e.message||e);i.dispose();}
     }
   }
   function register(id,raw){const def=normalize(raw);definitions.set(id,def);return copy(def);}
+  const pendingLoads=new Map(); // One in-flight config read per effect ID, with retry after a failure.
+  function load(id) {
+    if(!/^[a-z0-9_-]{1,100}$/i.test(id||''))return Promise.reject(new Error('Invalid particle effect ID.'));
+    if(definitions.has(id))return Promise.resolve(copy(definitions.get(id)));
+    if(pendingLoads.has(id))return pendingLoads.get(id);
+    const promise=global.fetch('config/particle-effects/'+id+'.json',{cache:'no-cache'}).then(r=>{
+      if(!r.ok)throw new Error('Effect not found: '+id);
+      return r.json();
+    }).then(async raw=>{
+      const def=normalize(raw);
+      if(def.layers.some(l=>l.enabled&&l.type==='fire')){
+        const camp=await global.AuthoredFurniture?.load?.('campfire');
+        if(!camp?.particleEmitters?.some(e=>e.type==='fire'&&e.enabled!==false))throw new Error('Canonical campfire unavailable.');
+      }
+      return register(id,def);
+    }).finally(()=>pendingLoads.delete(id));
+    pendingLoads.set(id,promise);return promise;
+  }
+  function playAtAnchor(id,anchor,options={}) {
+    // Caller supplies the exact wearer/victim root, never a guessed global actor.
+    if(!anchor?.getWorldPosition)return null;
+    const scene=options.scene||global.WorldRenderPipeline?.getActiveScene?.();
+    if(!scene?.isScene)return null;
+    const position=new global.THREE.Vector3();anchor.getWorldPosition(position);scene.worldToLocal(position);
+    const opts={...options,scene,anchors:{origin:position,source:anchor,...options.anchors},
+      getCamera:options.getCamera||(()=>global.WorldRenderPipeline?.camera||global.Combat?.deps?.getActiveCamera?.())};
+    const belongs=()=>{for(let node=anchor;node;node=node.parent)if(node===scene)return true;return false;};
+    if(!belongs())return null;
+    if(definitions.has(id))return play(id,opts);
+    // First activation may wait for its recipe; never replay in a different area.
+    load(id).then(()=>{const current=global.WorldRenderPipeline?.getActiveScene?.();if((!current||current===scene)&&belongs())play(id,opts);}).catch(e=>{lastError=String(e.message||e);});
+    return null;
+  }
+  let probeRegistered=false; // On-demand mobile diagnostics, no separate polling.
+  function ensureProbe(){
+    if(probeRegistered||!global.PixelProbeReports?.register)return;
+    global.PixelProbeReports.register('particle-compositor',()=>{const d=debugSnapshot();return ['Particle compositor: '+d.effects+' effects, '+d.particles+' live / '+d.capacity+' reserved','Shared geometry sources '+d.geometrySources+', PNG textures '+d.textures+(d.lastError?' · '+d.lastError:'')];});
+    probeRegistered=true;
+  }
   function play(idOrDef,options={}){
     let instance=null;
     try{
@@ -214,10 +257,10 @@
       const budget=Math.min(LIMITS.particles,LIMITS.totalParticles-used);if(budget<=0)return null;
       instance=create(def,{...options,budget});
       if(!schedulerRegistered){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'ParticleCompositor',description:'Active authored effect compositions only',enabled:false});schedulerRegistered=true;}
-      active.add(instance);global.RuntimeFrameScheduler.setEnabled(ID,true);return instance;
+      active.add(instance);global.RuntimeFrameScheduler.setEnabled(ID,true);ensureProbe();return instance;
     }catch(e){instance?.dispose();lastError=String(e.message||e);return null;}
   }
   function clear(scene){for(const i of active)if(!scene||i.root.parent===scene)i.dispose();}
   function debugSnapshot(){let particles=0,capacity=0;for(const i of active){particles+=i.liveCount;capacity+=i.capacity;}return {effects:active.size,particles,capacity,geometrySources:geoCache.size,textures:texCache.size,lastError};}
-  global.ParticleCompositor=Object.freeze({LIMITS,normalize,normalizeLayer,sampleCurve,rng,preset,magicPresets,importedFurniture,create,register,play,clear,debugSnapshot});
+  global.ParticleCompositor=Object.freeze({LIMITS,normalize,normalizeLayer,sampleCurve,rng,preset,magicPresets,importedFurniture,create,register,load,play,playAtAnchor,clear,debugSnapshot});
 })(typeof window !== 'undefined' ? window : globalThis);

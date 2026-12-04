@@ -20,10 +20,18 @@
     const iframeMul = modifier('dodgeEfficacy') * modifier('dodgeIframe'); // Fractured Guard extends i-frames independently from travel.
     if (!player || (travelMul === 1 && iframeMul === 1)) return;
     const now = performance.now(); // Common base for the remaining dodge invulnerability.
+    const hadTravel = Number.isFinite(player.dodgeT) && player.dodgeT > 0; // Only present an effect if a nonzero dodge property was actually modified.
     if (Number.isFinite(player.dodgeT)) player.dodgeT = Math.max(0, player.dodgeT * travelMul);
     const remaining = Math.max(0, (Number(player.invulnUntil) || 0) - now);
     if (remaining > 0) player.invulnUntil = now + remaining * iframeMul;
     lastEvent = { kind: 'dodge', travelMultiplier: travelMul, iframeMultiplier: iframeMul };
+    const trinket = key => window.TrinketSystem?.statMultiplier?.(player,key) ?? 1;
+    const contributed = (hadTravel && travelMul !== 1 && trinket('dodgeEfficacy') * trinket('dodgeTravel') !== 1)
+      || (remaining > 0 && iframeMul !== 1 && trinket('dodgeEfficacy') * trinket('dodgeIframe') !== 1);
+    if (contributed) {
+      const root = window.PlayerBodyTransformComposer?.getPlayerMesh?.() || combat.deps?.playerMesh || player.avatarRef?.group;
+      window.ParticleCompositor?.playAtAnchor?.('trinket-dodge', root, {scene:combat.deps?.getActiveScene?.(),getCamera:()=>combat.deps?.getActiveCamera?.()});
+    }
   }
 
   function onNewUnwrappedKnockback(player) {
@@ -80,5 +88,6 @@
   window.SpecializedCombatTrinketHooks = Object.freeze({
     debugSnapshot: () => ({ lastDodge, lastKnockback, lastEvent, dodgeMultiplier: modifier('dodgeEfficacy'), dodgeTravelMultiplier: modifier('dodgeTravel'), dodgeIframeMultiplier: modifier('dodgeIframe'), knockbackMultiplier: modifier('knockbackDistance') }),
   });
+  window.ParticleCompositor?.load?.('trinket-dodge')?.catch(()=>{}); // Warm the small authored recipe; no renderer or frame work starts here.
   window.__specializedCombatTrinketDebug = () => window.SpecializedCombatTrinketHooks.debugSnapshot(); // Mobile diagnostics without DevTools.
 })();

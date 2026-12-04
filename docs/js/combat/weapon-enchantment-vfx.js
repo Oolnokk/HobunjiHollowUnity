@@ -1177,6 +1177,7 @@
 
   window.WeaponEnchantmentVFX = Object.freeze({
     ALIGNMENTS,
+    particleShapeTexture: shapeTexture, // Shared cached silhouette for independently authored compositor effects; borrowers never dispose it.
     METAL_DETECTION: Object.freeze({ sourceHex: SOURCE_HEX, hueToleranceDeg: SOURCE_HUE_TOL_DEG, saturationTolerance: SOURCE_SAT_TOL, alphaMin: SOURCE_ALPHA_MIN }),
     stateFor,
     setChoice,

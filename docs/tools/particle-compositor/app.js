@@ -158,12 +158,12 @@
     $('scrub').value=Math.min(max,t);$('time').textContent=t.toFixed(2)+' / '+max.toFixed(2)+' s';
     $('timeline').querySelectorAll('b').forEach(b=>b.style.left=Math.min(100,t/max*100)+'%');
     const d=A.debugSnapshot(),info=renderer?.info;
-    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+'\\nShared geometry sources: '+d.geometrySources+' · textures: '+d.textures+(d.lastError?'\\n'+d.lastError:'');
+    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+'\nShared geometry sources: '+d.geometrySources+' · textures: '+d.textures+(d.lastError?'\n'+d.lastError:'');
   }
   function advance(dt){if(!preview||preview.done)return;updateAnchors(preview.time+dt);preview.update(dt,camera);}
   function scrub(t){
     playing=false;cancelAnimationFrame(raf);raf=0;syncTransport();
-    if(!preview||t<preview.time-.001)rebuildPreview();
+    if(!preview||t<preview.time)rebuildPreview();
     if(!preview)return;
     // All nonlegacy emitters replay on fixed time steps with the authored seed.
     while(preview.time+STEP<t&&!preview.done)advance(STEP);
@@ -195,7 +195,7 @@
     replace({version:1,id:'imported-furniture',name:raw.name||'Imported furniture effect',seed:1,layers},0);notice('Furniture emitters imported; fire uses the canonical campfire.');
   }
   function exportJson(){
-    const blob=new Blob([JSON.stringify(A.normalize(def),null,2)+'\\n'],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=def.id+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Exported '+def.id+'.json');
+    const blob=new Blob([JSON.stringify(A.normalize(def),null,2)+'\n'],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=def.id+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Exported '+def.id+'.json');
   }
   function bind(){
     const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
@@ -206,20 +206,20 @@
     $('export').onclick=exportJson;$('import').onclick=()=>$('file').click();
     $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{if(f.size>20*1024*1024)throw new Error('JSON too large.');importJson(JSON.parse(await f.text()));error('');}catch(e){error(e);}};
     $('pngFile').onchange=()=>{const f=$('pngFile').files[0],index=selected,original=def;$('pngFile').value='';if(!f)return;
-      if(f.size>A.LIMITS.textureBytes*.72||!(/\\.png$/i.test(f.name)||f.type==='image/png')){error('Choose a PNG smaller than about 1 MB.');return;}
+      if(f.size>A.LIMITS.textureBytes*.72||!(/\.png$/i.test(f.name)||f.type==='image/png')){error('Choose a PNG smaller than about 1 MB.');return;}
       const r=new FileReader();r.onerror=()=>error('PNG read failed.');r.onload=()=>{if(original!==def||index!==selected)return;const data=String(r.result).replace(/^data:[^;]+;/,'data:image/png;');if(!A.normalizeLayer({texture:data}).texture){error('Invalid PNG data.');return;}change(d=>{d.layers[index].texture=data;});};r.readAsDataURL(f);};
     $('effectName').onchange=()=>change(d=>{d.name=$('effectName').value;});$('effectId').onchange=()=>change(d=>{d.id=$('effectId').value;});$('seed').onchange=()=>change(d=>{d.seed=Number($('seed').value);});
     $('randomSeed').onclick=()=>change(d=>{d.seed=Math.floor(Math.random()*4294967296);});
     $('add').onclick=addPreset;$('duplicate').onclick=()=>{if(def.layers.length<A.LIMITS.layers){const layers=def.layers.slice();layers.splice(selected+1,0,{...clone(layers[selected]),name:layers[selected].name+' copy'});replace({...def,layers},selected+1);}};
     $('remove').onclick=()=>{const layers=def.layers.slice();layers.splice(selected,1);replace({...def,layers},selected);};
     $('up').onclick=()=>move(-1);$('down').onclick=()=>move(1);$('solo').onclick=()=>{solo=!solo;syncTransport();drawTimeline();rebuildPreview();};
-    $('play').onclick=play;$('restart').onclick=()=>{rebuildPreview();playing=true;syncTransport();queue();};$('step').onclick=()=>scrub((preview?.time||0)+STEP);
+    $('play').onclick=play;$('restart').onclick=()=>{rebuildPreview();playing=!!preview;syncTransport();queue();};$('step').onclick=()=>scrub((preview?.time||0)+STEP);
     $('scrub').oninput=()=>scrub(Number($('scrub').value));$('environment').onchange=updateEnvironment;$('scenario').onchange=rebuildPreview;
     window.addEventListener('error',e=>error(e.message||'Preview error'));window.addEventListener('unhandledrejection',e=>error(e.reason||'Preview promise failed'));
     window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);preview?.dispose();renderer?.dispose();});
   }
   try{initScene();bind();refresh();}catch(e){error(e);}
-  window.AuthoredFurniture?.load('campfire').then(data=>{
+  window.AuthoredFurniture?.load?.('campfire')?.then(data=>{
     fireTemplate=data?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;
     if(!fireTemplate){notice('Campfire source unavailable; other emitters still work.');return;}
     if(def.layers.some(l=>l.type==='fire'))rebuildPreview();
