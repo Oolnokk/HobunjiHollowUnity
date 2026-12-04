@@ -84,11 +84,12 @@ const visual = api.stateFor('dagger_copper');
 const snapshot = { mask: { indices: [0, 1, 2, 3, 4, 5, 6, 7], width: 4, height: 2 }, visual, counts: { Ohthic: 1 } };
 for (let frame = 0; frame < 600; frame++) {
   updateEmitters(0.05, snapshot, [emitter]);
-  assert(emitter.particles.every(p => p.sprite.material.opacity >= 0 && p.sprite.material.opacity <= .8), 'live particles remain translucent throughout their lifetime and reuse');
+  assert(emitter.particles.every(p => p.sprite.material.opacity >= 0 && p.sprite.material.opacity <= 1), 'live particles fade within their authored opacity range throughout their lifetime and reuse');
 } // 30s of 20fps frames, many particle lifetimes.
 
 const spawned = counts.adds - 1; // First add is the emitter group onto the plane.
 assert.ok(spawned > 40, `emitter kept spawning over 30s of frames (spawned ${spawned})`);
+assert.ok(emitter.particles.some(p => p.maxOpacity > .6), 'magical motes retain their authored intensity, not the symptom opacity cap');
 assert.ok(counts.materials <= 12, `materials are pooled per slot, not per particle (created ${counts.materials} for ${spawned} spawns)`);
 assert.ok(counts.materials < spawned / 2, 'most spawns reuse a retired sprite');
 assert.strictEqual(counts.disposed, 0, 'retired particles are parked, not disposed, while the emitter lives');

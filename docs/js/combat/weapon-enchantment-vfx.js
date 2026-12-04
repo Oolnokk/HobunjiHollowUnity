@@ -618,7 +618,7 @@
     if (effect.shape === 'wind-curl') emitter.windVariant = (emitter.windVariant + 1) % WIND_CURL_VARIANTS; // Cycle at spawn time only, with no extra random calls.
     if (!texture) return;
     const blending = effect.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending;
-    const effectOpacity = (Number.isFinite(effect.opacity) ? effect.opacity : alignment.opacity) * .8; // Fireflies override the Fey translucency with full additive brightness.
+    const effectOpacity = Number.isFinite(effect.opacity) ? effect.opacity : alignment.opacity; // Restore full authored magical intensity without adding sprites.
     const toneMapped = effect.toneMapped !== false; // Fireflies stay luminous where world tone mapping darkens normal sprite effects.
     let sprite = emitter.pool.pop() || null; // Reuses a retired mote (sprite + its own material) when one is parked.
     if (sprite) {

@@ -31,10 +31,13 @@ assert.ok(sweat.gravity>0&&sweat.glow===0&&sweat.rate>0&&sweat.burst===0);
 assert.ok(sweat.anchors.length*(sweat.burst+Math.ceil(sweat.rate*sweat.life*(1+sweat.lifeRandom))+2)<=12);
 vm.runInNewContext(read('docs/js/actor-surface-effects.js'),{window});
 vm.runInNewContext(read('docs/js/particle-compositor.js'),{window});
+// Planar/enhanced visuals may be vivid; ordinary physical symptoms retain the quiet presentation.
+const vividMagic=new Set(["furiousStamina","unshackledStamina","weightlessStamina","moralizedStamina","resoluteFooting","resoluteHealth","mirroredHealth","currentStamina","temperedFooting","pactHealth","guardianHealth","hypedStamina","rentHealth","entrancedHealth","windblownStamina","leadboundStamina","soulweightedHealth","veilmarkedHealth","dementedStamina","frostbittenStamina","burningHealth","kindlingHealth"]);
+const darkMagic=new Set(["leadboundStamina","soulweightedHealth","rentHealth"]);
 for(const entry of manifest.entries){
   const recipe=window.ParticleCompositor.normalize(JSON.parse(read(base+entry.path)));
   const {particles,sprites}=window.ParticleCompositor.capacityFor(recipe);
-  for(const l of recipe.layers.filter(l=>l.enabled)){assert.equal(l.outline2D,false);assert.equal(l.glow,0);assert.ok(l.opacity<=.5);}
+  for(const l of recipe.layers.filter(l=>l.enabled)){assert.equal(l.outline2D,false);assert.equal(l.glow,0);if(vividMagic.has(entry.id)){assert.ok(l.opacity>=.85);assert.equal(l.blend,darkMagic.has(entry.id)?'normal':'additive');}else assert.ok(l.opacity<=.5);}
   assert.ok(particles<=12&&sprites<=20,entry.id+' cannot fit all its anchors/layers into the live status budget');
   if(entry.instantPath)assert.equal(JSON.parse(read(base+entry.instantPath)).effectMode,'instant');
 }
