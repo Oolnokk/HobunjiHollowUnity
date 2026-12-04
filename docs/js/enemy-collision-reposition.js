@@ -71,10 +71,38 @@
     return null;
   }
 
+  // Exceptional recovery for a ground combatant whose center is already on
+  // an impassable cliff face (old saves or external displacement). The caller
+  // invokes this only for confirmed invalid terrain, not normal blocked steps.
+  function recoverEmbedded(c, tileSize, grid) {
+    const now = performance.now(); // Bound retries even when no valid destination exists.
+    if (now < (c._embeddedRecoveryRetryAt || 0)) return false;
+    c._embeddedRecoveryRetryAt = now + 1000;
+    const col = Math.floor(c.x / tileSize), row = Math.floor(c.y / tileSize);
+    const origin = grid[row]?.[col]; // Prefer the lower/source tier over a jump to the plateau top.
+    let best = null, bestScore = Infinity; // Nearest legal center within three tiles, penalizing height changes.
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const tile = grid[row+dy]?.[col+dx];
+      if (!tile || tile.incline || tile.mapBoundary || tile._banditTentCollisionId) continue;
+      const x = (col+dx+0.5)*tileSize, y = (row+dy+0.5)*tileSize;
+      const score = Math.hypot(x-c.x,y-c.y)/tileSize + 4*Math.abs((tile.elevTier||0)-(origin?.elevTier||0));
+      if (score >= bestScore || !deps.creatureCanEnterTile(c.def,x,y,NaN,NaN,c)) continue;
+      best = {x,y}; bestScore = score;
+    }
+    if (!best) return false;
+    c.x = best.x; c.y = best.y; c.vx = 0; c.vy = 0;
+    c._cliffEntryPath = null; c._cliffEntryKey = null; c._travelPath = null;
+    c._wildlifeVisualLodJustWoke = true; // Snap the visible rig with its simulation coordinates, not through the cliff.
+    c._collisionRepositionDebug = {active:true,mode:'embedded-recovery',atMs:now};
+    window.__farmLog?.('[enemy-collision] Recovered '+(c.id||c.creatureKey||'enemy')+' from cliff tile '+col+','+row,'world');
+    return true;
+  }
+
   window.EnemyCollisionReposition = {
     init,
     MIN_MOVE_FRAC: ENEMY_COLLISION_REPOSITION_MIN_MOVE_FRAC,
     tryReposition: tryEnemyCollisionReposition,
     repositionSide: enemyCollisionRepositionSide,
+    recoverEmbedded,
   };
 })();
