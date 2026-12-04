@@ -193,12 +193,13 @@ assert.notEqual(((retry.nest.x<retryRoom.x+retryRoom.w/2?0:1)|(retry.nest.z<retr
 retry.dispose();
 delete global.DevRandomRuinTileOccupancy;
 // Reverse the construction order: a real unregistered furniture mesh occupies the preferred lane.
-const occupiedParent=new Group(),existing=new Group();
+const occupiedParent=new Group(),existing=new Group(),nativeScene=new Group();
+nativeScene.isScene=true;nativeScene.add(occupiedParent); // The actual native composer is a sibling of the checkpoint root.
 const nearX=(nominal&1)===0?retryRoom.x+1.5:retryRoom.x+retryRoom.w-1.5; // Reflected lane midpoint.
 const nearZ=retryRoom.z+retryRoom.d/2;
 existing.name='checkpoint-brazier';existing.isMesh=true;existing.matrixWorld={};
 existing.geometry={boundingBox:{clone:()=>({min:{x:nearX-.29,y:room.y,z:nearZ-.29},max:{x:nearX+.29,y:room.y+.6,z:nearZ+.29},applyMatrix4(){return this;}})}};
-occupiedParent.add(existing);THREE.Box3=function(){};
+nativeScene.add(existing);THREE.Box3=function(){};
 const relocated=api.ensureBrood([],[{room:retryRoom,parent:occupiedParent}],forcedOptions);
 assert(relocated?.nest,'another course must be found rather than obstructed');
 const actual=relocated.snapshot().broodReservation;
