@@ -11,18 +11,12 @@
   const PILLAR_RADIUS = 3.1; // Hronal trigger and eruption radius, measured in tiles.
   const BOSS_PILLAR_RISE_SECONDS = .72; // Summoned pillars vertically scale from ground over the same animation.
   const BOSS_PILLAR_MAX_ACTIVE = 3; // Keep independently telegraphed overlapping boss columns bounded.
-  // Minecraft-like ground friction (ice slipperiness .98 x normal drag .91 ≈ .892)
-  // at a 20 Hz reference step. Normal movement's collision/swept handling stays
-  // authoritative; no post-frame position override or accumulated hold timer.
-  const ICE_PHYSICS=Object.freeze({accelerationFactor:.28,turningFactor:.22,retention20Hz:.892});
-  const PLASM_DEPTH = 0.22; // Match Western Slope snow's visibly raised cap and .22-wide curved perimeter lip.
-  const PLASM_PULL_TILES_S = 0.72; // Player drift toward the nearest patch's interior.
-  const PLASM_COLOR = 0xffffff, PLASM_OPACITY = 1; // The authored oil PNG untinted: only the temporary kind is coloured, and only along its glowing outline.
-  const PLASM_WORLD_UV_TILES = 3.2; // World tiles one repeat of the plasm PNG covers on explicit-tile patches (about the scale of a ground puddle).
-  const PLASM_SINK_SECONDS = 2.8; // Time immersed in the pull before a full-body fatal sink.
+  const PS = window.PlanarSurfaces; // Shared ice/icicle builders and ice physics now live in js/planar-surfaces.js (also used by planar mine floors).
+  const ICE_PHYSICS = PS.ICE_PHYSICS;
+  const { PLASM_DEPTH, PLASM_PULL_TILES_S, PLASM_COLOR, PLASM_OPACITY, PLASM_WORLD_UV_TILES, PLASM_SINK_SECONDS } = PS; // Shared with Kanthium mine floors (js/planar-surfaces.js).
   const BOMB_PLASM_SINK_SECONDS = 1.4; // Only temporary timed bomb patches demand a quick escape; permanent plasm keeps its 2.8 s grace.
   const ROCK_SFX = 'assets/audio/sfx/sfx_break_rock.mp3'; // Existing rock-break sample used for the three warning pulses.
-  const OIL_TEXTURE = 'assets/textures/dark_oil.png.png'; // The authored plasm oil PNG: a rimmed puddle designed for the edge-preserving (nine-slice) mapping.
+  const OIL_TEXTURE = PS.OIL_TEXTURE; // The authored plasm oil PNG: a rimmed puddle designed for the edge-preserving (nine-slice) mapping.
   const LIGHT_CAP = 120; // Bound per-frame 2D light-mask work on large generated sites.
   const BOSS_ICICLE_TRACK_SPEED = 9; // Ceiling emitter pursuit speed in tiles/sec during Nanahi's kneeling attack.
   let world = null; // Active composer state, invalidated on reroll/exit.
@@ -162,38 +156,9 @@
       }
     }
   }
-  // Snow-style caps: adjacent tiles meet flush, but an exposed boundary drops
-  // through a smooth curved shoulder to the original floor. 16 shared
-  // neighbour-mask geometries avoid generating unique vertices for each tile.
-  // N=1 E=2 S=4 W=8; mask selection also works for growing plasm patches.
-  function surfaceMask(x,z,tiles) {
-    return (tiles.has(x+','+(z-1))?1:0) |
-      (tiles.has((x+1)+','+z)?2:0) |
-      (tiles.has(x+','+(z+1))?4:0) |
-      (tiles.has((x-1)+','+z)?8:0);
-  }
-  function curvedCapGeometry(mask,height) {
-    const g=new THREE.BufferGeometry();
-    const axis=[0,.17,.83,1],verts=[],uv=[],indices=[];
-    const smooth=t=>{t=between(t,0,1);return t*t*(3-2*t);};
-    for(let zi=0;zi<4;zi++)for(let xi=0;xi<4;xi++){
-      const u=axis[xi],v=axis[zi];
-      let factor=1;
-      if(!(mask&1))factor=Math.min(factor,smooth(v/.25));
-      if(!(mask&2))factor=Math.min(factor,smooth((1-u)/.25));
-      if(!(mask&4))factor=Math.min(factor,smooth((1-v)/.25));
-      if(!(mask&8))factor=Math.min(factor,smooth(u/.25));
-      verts.push(u-.5,height*factor,v-.5);
-      uv.push(u,v);
-    }
-    for(let z=0;z<3;z++)for(let x=0;x<3;x++){
-      const i=z*4+x;indices.push(i,i+4,i+1,i+1,i+4,i+5);
-    }
-    g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
-    g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-    g.setIndex(indices);
-    return g;
-  }
+  // Snow-style cap geometry and neighbour masks now live in js/planar-surfaces.js.
+  const surfaceMask = PS.surfaceMask;
+  const curvedCapGeometry = (mask,height) => PS.curvedCapGeometry(THREE,mask,height);
   function capGeometry(mask,height) {
     const key=(height>.05?'plasm':'ice')+mask;
     let geometry=world.surfaceGeometries.get(key);
@@ -239,45 +204,17 @@
       world.iceTiles.add(key);
     }
     if(!world.iceTiles.size)return;
-    world.iceMaterial=new THREE.MeshBasicMaterial({color:0x8bcdf5,transparent:true,opacity:.31,depthWrite:false,side:THREE.DoubleSide});
-    world.iceMesh=renderCurvedTiles(kit,world.iceTiles,world.iceMaterial,.025,'tothal_ice_sheen');
+    world.iceMaterial=PS.createIceMaterial(THREE);
+    world.iceMesh=renderCurvedTiles(kit,world.iceTiles,world.iceMaterial,PS.ICE_CAP_HEIGHT,'tothal_ice_sheen');
   }
-  function clusterGeometry(variant, single = false) {
-    // Ordinary room hazards keep their 5–8-needle batched clusters. Nanahi's
-    // emitter uses the same builder in single-needle mode for individual drops.
-    const vertices=[],spikes=single?1:5+variant%4; // One visible boss icicle per release, never a cluster.
-    let deepest=0;
-    for(let n=0;n<spikes;n++){
-      const jitter=seeded(variant*43+n*11,0x8172),angle=n*2.399963+variant*.47;
-      const radial=n===0?0:.11+seeded(variant*71+n,0x109b)*.23;
-      const cx=Math.cos(angle)*radial,cz=Math.sin(angle)*radial;
-      const radius=single ? .09+seeded(variant*19+n,0x222f)*.045 : .021+seeded(variant*19+n,0x222f)*.031;
-      const height=single ? 1.05+seeded(variant*37+n,0x8891)*.55 : .56+seeded(variant*37+n,0x8891)*.86; // Single falling spikes are legible at gameplay distance.
-      const top=-seeded(variant*27+n,0x331c)*.11;
-      deepest=Math.max(deepest,height-top);
-      for(let side=0;side<7;side++){
-        const a=side*Math.PI*2/7,b=(side+1)*Math.PI*2/7;
-        const pa=[cx+Math.cos(a)*radius,top,cz+Math.sin(a)*radius];
-        const pb=[cx+Math.cos(b)*radius,top,cz+Math.sin(b)*radius];
-        vertices.push(...pa,...pb,cx+jitter*.035,height*-1+top,cz+jitter*.03); // Outward-facing sides match the screen-depth mask.
-      }
-    }
-    const geo=new THREE.BufferGeometry();
-    geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-    geo.computeVertexNormals?.(); // Also supports the legacy generated shell mode.
-    return {geometry:geo,deepest};
-  }
-  function makeIcicleMesh(geometry) {
-    const mesh=new THREE.Mesh(geometry,world.icicleMaterial); // Hanging and boss-dropped ice use the same outline enrollment.
-    mesh.layers?.enable(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
-    mesh.userData.shellOutline=true;
-    return mesh;
-  }
+  // Icicle cluster geometry and outline enrollment now live in js/planar-surfaces.js.
+  const clusterGeometry = (variant, single = false) => PS.icicleClusterGeometry(THREE, variant, single, seeded);
+  const makeIcicleMesh = geometry => PS.makeIcicleMesh(THREE, geometry, world.icicleMaterial);
   function makeIcicles(kit) {
     const variants=Array.from({length:5},(_,i)=>clusterGeometry(i));
     world.icicleGeometries=variants.map(v=>v.geometry);
     world.bossIcicleVariants=Array.from({length:5},(_,i)=>clusterGeometry(i,true)); // Shared single-spike shapes and their exact impact depths.
-    world.icicleMaterial=new THREE.MeshBasicMaterial({color:0xa0d7ef,transparent:true,opacity:.82,side:THREE.DoubleSide});
+    world.icicleMaterial=PS.createIcicleMaterial(THREE);
     for(const room of world.rooms){
       const b=room.bounds;
       // Expand the spacing for exceptionally large rooms instead of
@@ -965,21 +902,7 @@
     source.dispose();
     return {corners,mapping};
   }
-  function plasmHeightFactor(x,z,patch) {
-    let nearest=.22; // Distance to the whole patch perimeter, shared by both sides of every tile seam.
-    for(let tz=Math.floor(z-.22);tz<=Math.floor(z+.22);tz++){
-      for(let tx=Math.floor(x-.22);tx<=Math.floor(x+.22);tx++){
-        if(!patch.has(tx+','+tz))continue;
-        const dx=Math.max(tx-x,0,x-tx-1),dz=Math.max(tz-z,0,z-tz-1); // Distance along an exposed unit edge, including its endpoints.
-        if(!patch.has(tx+','+(tz-1)))nearest=Math.min(nearest,Math.hypot(dx,z-tz));
-        if(!patch.has(tx+','+(tz+1)))nearest=Math.min(nearest,Math.hypot(dx,z-tz-1));
-        if(!patch.has((tx-1)+','+tz))nearest=Math.min(nearest,Math.hypot(x-tx,dz));
-        if(!patch.has((tx+1)+','+tz))nearest=Math.min(nearest,Math.hypot(x-tx-1,dz));
-      }
-    }
-    const t=nearest/.22; // Smooth curved shoulder without independently tapering the adjoining tiles.
-    return t*t*(3-2*t);
-  }
+  const plasmHeightFactor = PS.plasmHeightFactor; // Shared perimeter shoulder (js/planar-surfaces.js).
   function makePlasmSurface(kit,room,withSeam=false,worldUv=false) {
     const patch=room.plasm;
     if(!patch?.size)return null;

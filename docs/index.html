@@ -117,7 +117,7 @@
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
-  <script src="js/adventuring-jug-world.js?v=20261129h0bb11f9"></script>
+  <script src="js/adventuring-jug-world.js?v=20261202h9b54ac9"></script>
   <script src="js/adventuring-tools.js?v=20261202collisionAudit2"></script> <!-- Adventure tools; torch and later unlocks. -->
   <script src="js/tool-world-upright.js?v=20261114torchTipMinusY1"></script> <!-- Shared authored world-space neutral rotation. -->
   <!-- Farm editor + farm layout save/load persistence, extracted out of
@@ -126,6 +126,7 @@
        window.FarmEditor.init(...) very early (right after
        createInitialGrid(), before loading any saved farm layout) and
        window.FarmEditor.loadFarmLayout()/etc. immediately after. -->
+  <script src="js/planar-surfaces.js?v=20261202planar1"></script> <!-- Shared ice/icicle/lava builders for ruin lich traditions and planar mine bands. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="farm"></script> <!-- Ordered farm editor, plot and farmwork UI modules; their cache versions live in farm.js. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="world-surface"></script> <!-- Terrain geometry, grass/crop rendering and active-area accessors extracted from game.js -->
   <!-- Small self-registering lookup for furniture/lantern-mask point lights
@@ -167,7 +168,7 @@
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261117h93b0e83"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261126h097bdbf"></script>
+  <script src="js/pixel-work-yield.js?v=20261202h604ec94"></script>
   <script src="js/tool-metal-recolor.js?v=20261127ruinBlotchLift6"></script>
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
@@ -240,7 +241,7 @@
   <script src="js/voorg-ass-registration.js?v=20261122herdPanic1"></script> <!-- Shared Voorg-Ass creature/renderer/herd registration used by the three scripts below. -->
   <script src="js/flying-shoulder-rest.js?v=20261202shoulder1"></script> <!-- Shared Pingdort/Skeeri shoulder-pet perch curl; registrations below register into it. -->
   <script src="js/pingdort-registration.js?v=20261202ha4d57de"></script> <!-- Early hatchable egg and livestock config, before the game snapshots item kinds. -->
-  <script src="js/skeeri-livestock-registration.js?v=20261202h33d454d"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
+  <script src="js/skeeri-livestock-registration.js?v=20261204hea81650"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261123h75e7502"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261202rigCombatGrowth1"></script>
   <script src="js/animal-hides.js?v=20261119dairyWild1"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
@@ -337,7 +338,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261203step2Creator1"></script>
+  <script src="onboarding.js?v=20261204h4cc5af0"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -394,7 +395,7 @@
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
-  <script src="js/enemy-tier-progression.js?v=20261116tier8a"></script>
+  <script src="js/enemy-tier-progression.js?v=20261202hd9f1c5a"></script>
   <script src="js/bounty-board.js?v=20261129captainHideouts3"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
@@ -469,7 +470,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.CreatureDeath.init(...) during
        its own setup. -->
-  <script src="js/creature-death.js?v=20261130lethalKnockbackHandoff2"></script>
+  <script src="js/creature-death.js?v=20261203h035035f"></script>
   <!-- Old, un-looted bandit corpses swap their full humanoid rig for a flat marker
        (window.BanditCorpseRetirement); game.js calls init(...) and tick(...). -->
   <!-- Corpse-only, single-pass baking of final skinned pants; live pants are unchanged. -->
@@ -523,7 +524,7 @@
   <script src="js/boney-shinjimi-rewards.js?v=20261127formulaAudit4"></script> <!-- Existing museum/relic/trinket reward adapters. -->
   <script src="js/wilderness-encounter-runtime.js?v=20261201placement3"></script>
   <script src="js/boney-shinjimi-wilderness.js?v=20261124moonCatchup2"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
-  <script src="js/slagothim-traders.js?v=20261129bowlKasaSync1"></script>
+  <script src="js/slagothim-traders.js?v=20261202hd82358c"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
        seasons) and the Calendar tab UI (window.CalendarSystem) —
        self-contained aside from deps injected via init(), so load order
@@ -622,9 +623,9 @@
        window.PerpRotation.init(...) during its own setup. -->
   <script src="js/perp-rotation.js?v=20261129perchedAudit1"></script>
   <script src="js/animal-shoulder-spline.js?v=20261126hc84ce7c"></script> <!-- Required by the actual seven-point flying rig perch deformation. -->
-  <script src="js/flying-animal-rig.js?v=20261202rigFlight1"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
+  <script src="js/flying-animal-rig.js?v=20261203h906f493"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
   <script src="js/tzatzul-registration.js?v=20261130h671df59"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
-  <script src="js/skeeri-ruins.js?v=20261203h8be60da"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
+  <script src="js/skeeri-ruins.js?v=20261204h644cd10"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
   <script src="js/tzatzul-live-visuals.js?v=20261202rigFlight1"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
   <script src="js/tzatzul-flight-runtime.js?v=20261130sharedFlightAudit3"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
@@ -683,11 +684,13 @@
   <script src="js/modular-weapons.js?v=20261130flailRestAngle1"></script>
   <script src="js/bandit-captain-armaments.js?v=20261130delverCredit3"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261016proposals1"></script>
-  <script src="js/foundry-shop.js?v=20261130smithPreview2"></script>
-  <script src="js/metal-reinforcement.js?v=20261116bar50PowerRange075150"></script>
+  <script src="js/foundry-shop.js?v=20261202h2dacc22"></script>
+  <script src="js/metal-reinforcement.js?v=20261202h3d2fc96"></script>
+  <script src="js/metal-rarity.js?v=20261202rarity1"></script>
+  <script src="js/tool-reinforcement.js?v=20261202bridge1"></script>
   <script src="tools/modular-weapon-editor/full-assembly-preview.js?v=20261127destinationMount1"></script>
   <script src="js/smithy-item-preview.js?v=20261130smithPreview3"></script>
-  <script src="js/metal-craft-shop.js?v=20261130smithPreview3"></script>
+  <script src="js/metal-craft-shop.js?v=20261202hc0efe6a"></script>
   <!-- Ambient wildlife den spawning, per-den shared genotype rolls, and
        wildlife-vs-wildlife skirmish damage (window.WildlifeSpawn) — reads
        window.BanditCamps/window.CreatureGenetics/window.CreatureGeneticsRender
@@ -771,7 +774,8 @@
   <!-- Shared Cloud Forest mist cylinders: always in the forest, and wind-driven
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
-  <script src="js/cloud-forest-fog.js?v=20261203h2902e24"></script>
+  <script src="js/underground-environment.js?v=20261202planar1"></script>
+  <script src="js/cloud-forest-fog.js?v=20261204h4cd8b90"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -812,7 +816,7 @@
   <!-- Crafting tab (Inventory panel's Crafting sub-tab, window.CraftingPanel)
        — furniture blueprints plus discovered ore-to-bar recipes; pure DOM/state,
        must load before game.js, which injects inventory and metallurgy data. -->
-  <script src="js/crafting-panel.js?v=20261105commissionturnin1"></script>
+  <script src="js/crafting-panel.js?v=20261202h292921e"></script>
   <!-- Tool/weapon equipment-slot assignment and gear clothing (collection,
        equip/de-equip, redye panel — window.EquipmentPanel) — its
        buildEquipmentSlots() calls window.WhistleEquip.build() at render
@@ -821,7 +825,7 @@
        window.EquipmentPanel directly (including at top-level, in
        window.__climbDebug) and calls window.EquipmentPanel.init(...)
        during its own setup. -->
-  <script src="js/equipment-panel.js?v=20261203hachutukaraAudit2"></script>
+  <script src="js/equipment-panel.js?v=20261204hf47004b"></script>
   <!-- Per-map terrain tile texture overrides (window.TerrainTileMaterials:
        resolveTileMat/resolveCliffMat/loadTerrainTileTexture) — must load
        before game.js, which calls window.TerrainTileMaterials.init(...) near
@@ -859,15 +863,19 @@
        whose generateCavernFloor calls window.CavernSculptor.carveMazeCavern(...). -->
   <!-- Cave height tuning (window.HobunjiCaveShapeConfig), read by cavern-generator.js at carve time. -->
   <script src="config/cave-shape.js?v=20261013caveshape1"></script>
-  <script src="js/cavern-sculptor.js?v=20261130sealedRecess4"></script>
-  <script src="js/cavern-generator.js?v=20261202hb2727c2"></script>
+  <script src="js/cavern-sculptor.js?v=20261202height1"></script>
+  <script src="js/cavern-generator.js?v=20261202planar1"></script>
   <script src="js/tzatzul-nest-interior.js?v=20261108tzflightnest2"></script> <!-- Author four high-vault boss rooms using the existing cavern mesh and stone stalagmite generator. -->
   <script src="js/ore-rock-textures.js?v=20261128compositorMaterials1"></script> <!-- Shared metal-bodied ore and verdigris materials: mine, wilderness, caves. -->
   <script src="js/faceted-rocks.js?v=20261120h4dacd76"></script> <!-- Low-poly ore rocks: flat faces each wearing the stretched rock PNG (its drawn border is the outline). -->
   <script src="js/statue-ruin-debris.js?v=20261120statuedebris1"></script> <!-- Statue footprints hold super-ruined Debris-ifier V50 outdoor debris. -->
   <script src="js/cavern-ore-rocks.js?v=20261129caveRenewalAudit1"></script>
-  <script src="js/town-mine.js?v=20261026ghouls1"></script>
-  <script src="js/town-mine-descent.js?v=20261023mdesc2"></script>
+  <script src="js/mine-keystone-chamber.js?v=20261202chamber1"></script>
+  <script src="js/mine-planar-environment.js?v=20261204nest1"></script>
+  <script src="js/mine-skeeri-flock.js?v=20261204nest1"></script> <!-- Planebent mine Skeeri flock: roost/clearance planning and the cave flight adapter. -->
+  <script src="js/mine-floor-encounters.js?v=20261204nest1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
+  <script src="js/town-mine.js?v=20261204nest1"></script>
+  <script src="js/town-mine-descent.js?v=20261202hae3b62d"></script>
   <!-- A wilderness zone's in-bounds elevated plateau/mesa terrain
        (window.ZonePlateauMesa) — pure scene-graph generation, no other
        window.* system reads; must load before game.js, which calls
@@ -3036,7 +3044,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261202hachutuCombined1"></script>
   <script src="js/tribal-great-camps.js?v=20261202greatCamp2"></script>
-  <script src="game.js?v=20261203step2Disposal1"></script>
+  <script src="game.js?v=20261204h05458af"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

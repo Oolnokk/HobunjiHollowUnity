@@ -56,6 +56,53 @@
     return sprite;
   }
 
+  // ── Upgrade-ore rewards ───────────────────────────────────────────────────
+  // T = the deepest UNLOCKED mine tier (TownMine.unlockedMineTier). Ruin tier
+  // (cave I / hole II / lich III), not chest rarity, decides the band. Extra
+  // higher-tier ore is always in addition to a guaranteed current-tier batch.
+  const RUIN_TIER_INDEX = Object.freeze({ cave: 1, hole: 2, lich: 3 });
+  const ORE_REWARDS = Object.freeze({
+    ordinaryTier1Chance: 0.35,   // Tier I ordinary chest: chance of 2–3 T.
+    outerTier2NextChance: 0.20,  // Tier II outer vault chest: small extra chance of 2–3 T+1.
+    outerTier3AdvancedChance: 0.35, // Tier III outer vault chest: chance of the advanced sub-pool.
+    advancedTwoAheadChance: 0.25, // Advanced sub-pool: 75% 4–6 T+1, 25% 2–3 T+2.
+  });
+  function ruinTierIndex(chest) {
+    return RUIN_TIER_INDEX[chest.formulaTier] || (Number.isInteger(chest.formulaTier) ? Math.max(1, Math.min(3, chest.formulaTier)) : 1);
+  }
+  function oreKeyForMineTier(tier) {
+    const mats = (window.MetalReinforcement?.REFORGE_MATERIALS || []).filter(m => m.obtainable);
+    if (!mats.length) return null;
+    const capped = Math.max(1, Math.min(mats[mats.length - 1].mineTier, tier)); // Above Kanthium falls back to Kanthium; Adamaercium never enters the economy.
+    return 'ore_' + (mats.find(m => m.mineTier === capped) || mats[mats.length - 1]).key;
+  }
+  function rollUpgradeOre(chest, rnd = random) {
+    if (chest.culture === 'hachutu') return {};
+    const T = Math.max(1, Math.floor(Number(window.TownMine?.unlockedMineTier?.()) || 1));
+    const ruin = ruinTierIndex(chest);
+    const role = chest.rewardRole || 'ordinary';
+    const out = {};
+    const add = (tier, min, max) => {
+      const key = oreKeyForMineTier(tier);
+      if (!key) return;
+      out[key] = (out[key] || 0) + min + Math.floor(rnd() * (max - min + 1));
+    };
+    const advanced = () => (rnd() < ORE_REWARDS.advancedTwoAheadChance ? add(T + 2, 2, 3) : add(T + 1, 4, 6));
+    if (role === 'ordinary') {
+      if (ruin === 1) { if (rnd() < ORE_REWARDS.ordinaryTier1Chance) add(T, 2, 3); }
+      else if (ruin === 2) add(T, 4, 6);
+      else add(T + 1, 2, 3);
+    } else if (role === 'outer') {
+      add(T, 4, 6);
+      if (ruin === 2 && rnd() < ORE_REWARDS.outerTier2NextChance) add(T + 1, 2, 3);
+      if (ruin === 3 && rnd() < ORE_REWARDS.outerTier3AdvancedChance) advanced();
+    } else if (role === 'central') {
+      add(T, 4, 6);
+      if (ruin === 2) add(T + 1, 2, 3);
+      if (ruin === 3) advanced();
+    }
+    return out;
+  }
   function clampTier(tier) {
     return Math.max(1, Math.min(4, Math.round(Number(tier) || 1)));
   }
@@ -106,6 +153,7 @@
       tierName:look.name,
       poolId:'dungeonChest_tier' + tier,
       boss:options.boss === true, // Boss-vault weapon rewards draw the final formula pool.
+      rewardRole:options.rewardRole==='outer'||options.rewardRole==='central'?options.rewardRole:'ordinary', // Explicit final-vault position for upgrade-ore rewards (never inferred from mesh size).
       secret:options.secret===true, // Optional room caches use the low-tier lock but the same equipment split.
       secretRevealed:options.secret!==true||options.initialRevealed===true, // Glow is extremely faint until the hiding mechanism is discovered.
       culture:options.culture==='hachutu'?'hachutu':'harlyao', // Only the dev Hachutu temple requests this culture.
@@ -217,6 +265,11 @@
       const quantity = choice ? Math.max(1, Math.floor(Number(choice[1]) || 1)) : 1;
       earned[key] = (Number(earned[key]) || 0) + quantity;
     }
+    // Upgrade ore: rolled exactly once per chest, outside the lockpick bonus loop,
+    // so bonus drops can never repeat a guaranteed high-tier batch.
+    const upgradeOre = rollUpgradeOre(chest);
+    for (const [key, quantity] of Object.entries(upgradeOre)) gained[key] = (Number(gained[key]) || 0) + quantity;
+    chest.upgradeOre = upgradeOre;
     // Old/local pool overrides and config load failures still award a guaranteed artifact batch.
     if (!Object.keys(gained).some(key => window.ArtifactCollection?.ARTIFACTS?.[key] && gained[key] > 0)) {
       Object.assign(gained, window.ArtifactCollection?.rollArtifacts?.(chest.tier,chest.culture) || (chest.culture==='hachutu'?{hachutuMoneyBones:1}:{harlyaoCopperCoin:1}));
@@ -262,7 +315,9 @@
     open,
     // Controls for chests still unopened; the owning puzzle module merges
     // these into its own interaction list.
+    ORE_REWARDS,
+    rollUpgradeOre,
     controlsFor:list => (list || []).filter(chest => chest && !chest.opened).map(chest => chest.control),
-    snapshot:() => [...chests].map(chest => ({ id:chest.id, tier:chest.tier, culture:chest.culture, theme:chest.theme, poolId:chest.poolId, opened:chest.opened, secret:chest.secret, equipmentReward:chest.equipmentReward || null, formulaTier:chest.formulaTier || null, loot:chest.loot, bonusLoot:chest.bonusLoot, x:+chest.group.position.x.toFixed(3), y:+chest.group.position.y.toFixed(3), z:+chest.group.position.z.toFixed(3) })),
+    snapshot:() => [...chests].map(chest => ({ id:chest.id, tier:chest.tier, culture:chest.culture, theme:chest.theme, poolId:chest.poolId, opened:chest.opened, rewardRole:chest.rewardRole, upgradeOre:chest.upgradeOre||null, secret:chest.secret, equipmentReward:chest.equipmentReward || null, formulaTier:chest.formulaTier || null, loot:chest.loot, bonusLoot:chest.bonusLoot, x:+chest.group.position.x.toFixed(3), y:+chest.group.position.y.toFixed(3), z:+chest.group.position.z.toFixed(3) })),
   });
 })();

@@ -68,6 +68,8 @@
         flying: 'skeeri_planebent_flying.png',
         run1: 'skeeri_planebent_flying.png', run2: 'skeeri_planebent_flying.png',
       }, patterns: [],
+      // Bodies are eyeless; the authored eye is its own layer (in game it is dyed per genotype).
+      eyes: { open: 'skeeri_planebent_eye.png', blink: 'skeeri_planebent_eye.png' },
     },
     'skeeri-medium': { label: 'Skeeri', mirrorOf: 'skeeri-small', modelWidth: 1.15, spriteAspect: FLYING_ASPECT, defaultFrame: 'perched' },
     'skeeri-large': { label: 'Large Skeeri', mirrorOf: 'skeeri-small', modelWidth: 2.2, spriteAspect: FLYING_ASPECT, defaultFrame: 'perched' },

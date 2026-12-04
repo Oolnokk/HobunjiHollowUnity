@@ -76,6 +76,7 @@ function makeFixture(hasTarget=true,supportCount=4){
   };
   const Audio=class{play(){sounds++;return Promise.resolve();}};
   const document={getElementById:()=>null};
+  vm.runInNewContext(require('fs').readFileSync('docs/js/planar-surfaces.js','utf8'),{window}); // Shared ice/icicle builders.
   vm.runInNewContext(code,{window,Audio,document,console});
   const floorSet=new Set();for(let x=2;x<13;x++)for(let z=2;z<13;z++)floorSet.add(x+','+z);
   const context={root,seed:444,theme:'hronal',floorSet,ceilingY:3.5,meta:{floorSurfaceY:0,wallHeight:3.5,rooms:[{id:'A',col:0,row:0,w:11,h:11}]}};

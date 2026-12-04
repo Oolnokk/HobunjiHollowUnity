@@ -213,7 +213,9 @@ vm.runInContext(fs.readFileSync('docs/js/town-mine.js', 'utf8'), context);
   const ladderInventory = { gold: firstUpgrade.gold, stone: firstUpgrade.stone, woodLog: firstUpgrade.wood, bar_nativeCopper: firstUpgrade.metalBars }; // Exact costs exercise both the UI affordability check and resource subtraction.
   mine.init({ inventory: ladderInventory, woodItemKeys: ['woodLog'], metalBarItemKey: key => 'bar_' + key,
     metalLabel: key => key, refreshInventory() {}, save() {} });
-  mine.restore({ deepestFloor: 10, unlockedShortcutTiers: [], townValue: 0 });
+  mine.restore({ deepestFloor: 10, unlockedShortcutTiers: [], townValue: 0, unlockedMineTier: 1 });
+  assert.strictEqual((await mine.buildLadderTier(1)).ok, false, 'Reaching Floor 10 is not enough: tier 2 must be opened with its keystone first');
+  mine.restore({ deepestFloor: 10, unlockedShortcutTiers: [], townValue: 0, unlockedMineTier: 2 });
   const ladderOptions = await mine.ladderRows(); // Used to prove ladderRows applies the new config costs and Tier 7 alloy.
   assert.strictEqual(ladderOptions[0].metalBars, firstUpgrade.metalBars);
   assert.strictEqual(ladderOptions[0].affordable, true);

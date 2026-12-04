@@ -16,7 +16,7 @@ const windowObject = { // Browser globals used by the four production modules un
   Fishing: { timeOfDay: () => 'day' },
   TownMine: {
     getTownValue: () => townValue,
-    filterMetalKeysForTownValue: (keys, value) => keys.slice(0, Math.max(1, value + 1)),
+    unlockedMineTier: () => 1,
   },
   GameRandom: { random: () => randomValue },
   LocalDBOverrides: { loadDatabase: async id => id === 'lootPools' ? poolConfig : { shops: {} } },
@@ -28,7 +28,7 @@ const windowObject = { // Browser globals used by the four production modules un
 };
 const sandbox = vm.createContext({ window: windowObject, performance: { now: () => 0 }, console }); // Executes real browser IIFEs in isolation.
 const load = path => vm.runInContext(fs.readFileSync(path, 'utf8'), sandbox, { filename: path }); // Loads production source rather than duplicate test logic.
-for (const modulePath of ['condition-registry.js', 'wild-treasure.js', 'loot-rolling.js', 'dev-random-ruin-dungeon-chests.js']) load('docs/js/' + modulePath);
+for (const modulePath of ['metal-rarity.js', 'condition-registry.js', 'wild-treasure.js', 'loot-rolling.js', 'dev-random-ruin-dungeon-chests.js']) load('docs/js/' + modulePath);
 windowObject.WildTreasure.init({ VERDIGRIS_METAL_KEYS: metals, rnd: () => randomValue, metalBarItemKey: key => 'bar_' + key });
 windowObject.LootRolling.init({ calendar: { weather: 'clear' }, getCurrentArea: () => 'ruin', getPlayerData: () => null, applyLoadedShopStock() {} });
 windowObject.DevSpawner.init({
@@ -62,7 +62,7 @@ windowObject.DevSpawner.init({
         const count = bars.reduce((sum, [, qty]) => sum + qty, 0); // Total granted bars for this chest.
         assert(count >= 1 && count <= 3, 'each dungeon chest grants 1-3 metal bars');
         assert(loot.harlyaoCopperCoin >= 1, 'metal bars do not replace the guaranteed artifact');
-        assert(bars.every(([key]) => metals.slice(0, value + 1).includes(key.slice(4))), 'no materials exceed the Town Value ceiling');
+        assert(bars.every(([key]) => metals.includes(key.slice(4))), 'chest bars are structural metals (weighted by MetalRarity, never ceiling-gated)');
         if (tier === 2) assert(toasts.at(-1).startsWith('Bronze-bound Dungeon Chest:'), 'Tier 2 loot popup uses Bronze-bound');
         assert.equal(windowObject.DevRandomRuinDungeonChests.open(chest), false, 'opened chests cannot pay out again');
         checked++;
@@ -80,10 +80,13 @@ windowObject.DevSpawner.init({
   metalEntry.chance = 1;
   townValue = 3;
   randomValue = 0.65;
-  assert.deepEqual(Object.keys(windowObject.WildTreasure.rollTreasureMetalBarLoot()), ['bar_lowTinBronze']);
-  assert.deepEqual(Object.keys(windowObject.WildTreasure.rollTreasureMetalBarLoot(true)), ['bar_tinBronze'], 'bonus roll favors higher eligible metal');
+  const barIndex = loot => metals.indexOf(Object.keys(loot)[0].slice(4)); // Rarity index of the single rolled metal (fixed rnd => one key).
+  const ordinaryIndex = barIndex(windowObject.WildTreasure.rollTreasureMetalBarLoot());
+  assert(barIndex(windowObject.WildTreasure.rollTreasureMetalBarLoot(true)) >= ordinaryIndex, 'bonus roll favors rarer metals');
   townValue = 0;
-  assert.deepEqual(Object.keys(windowObject.WildTreasure.rollTreasureMetalBarLoot(true)), ['bar_nativeCopper'], 'bonus cannot bypass Town Value');
+  randomValue = 0.999;
+  assert.deepEqual(Object.keys(windowObject.WildTreasure.rollTreasureMetalBarLoot()), ['bar_' + metals.at(-1)], 'no Town Value ceiling: the rarest metal is reachable in a fresh world');
+  randomValue = 0.65;
   assert.equal(windowObject.DevRandomRuinDungeonChests.open({ tier: 1, poolId: 'dungeonChest_tier1', tierName: 'Weathered', id: 'bonus-test' }, { bonusDrops: 2 }), true);
   assert(Object.keys(bonusGrants.at(-1)).length > 0, 'earned items are identified separately');
   for (const [key, qty] of Object.entries(bonusGrants.at(-1))) assert(granted.at(-1)[key] >= qty);
@@ -94,5 +97,5 @@ windowObject.DevSpawner.init({
 
   assert.equal(granted.length, checked, 'only first-time openings grant inventory');
   assert.equal(toasts.length, checked, 'every successful chest opening reports its loot');
-  console.log('Dungeon metal bars: ' + checked + ' live rolls across four tiers, Town Value gating, authoring chance, and duplicate guard passed.');
+  console.log('Dungeon metal bars: ' + checked + ' live rolls across four tiers, rarity weighting, authoring chance, and duplicate guard passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

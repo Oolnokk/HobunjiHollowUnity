@@ -323,7 +323,7 @@
 
   function beginInternal(c, fromX, fromY) {
     if(c.isRuinSkeeri&&c.onBranch&&Number.isFinite(c.branchSurfaceY)){
-      const landing=window.DevRandomRuin?.flightLandingY?.(c.x/deps.TILE,c.y/deps.TILE,c.branchSurfaceY);
+      const landing=window.SkeeriRuins?.flightLandingY?.(c.x/deps.TILE,c.y/deps.TILE,c.branchSurfaceY); // Ruin deck/pit or mine flock floor: the corpse stays reachable.
       c.shaftSupportY=Number.isFinite(landing)?landing:c.branchSurfaceY; // Capture the deck or real pit height before releasing the synthetic perch.
     }
     window.PerchSupport?.release?.(c, 'died on perch'); // Bodies lose support immediately instead of freezing above the ground.

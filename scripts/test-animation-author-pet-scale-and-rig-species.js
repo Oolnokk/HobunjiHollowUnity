@@ -38,6 +38,7 @@ for (const kind of ['tzatzul', 'pingdort', 'skeeri-small', 'skeeri-medium', 'ske
 }
 assert.equal(registry['tzatzul-hatchling'].base.run1, registry['tzatzul-hatchling'].base.perched, 'hatchlings do not switch to adult flight art');
 assert.equal(registry['skeeri-small'].base.perched, registry['skeeri-large'].base.perched, 'skeeri sizes share authored sprite, not unrelated art');
+for (const kind of ['skeeri-small', 'skeeri-large']) assert.match(String(registry[kind].eyes?.open || ''), /skeeri_planebent_eye\.png$/, kind + ' previews draw the separate authored eye layer over the eyeless body');
 assert.equal(api.defaultFrame('puktuk'), null, 'ordinary walking creatures remain on idle');
 assert.equal(api.baseSpecies('gar-wolf-alpha'), 'gar-wolf', 'Alpha preview must inherit Gar-wolf coat defaults');
 assert.equal(api.baseSpecies('grehlr-den-mother'), 'grehlr', 'Den-Mothers should retain their parent coat family');

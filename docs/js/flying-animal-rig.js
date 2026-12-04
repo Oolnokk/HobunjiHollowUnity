@@ -237,10 +237,15 @@
     root.add(yaw);
     yaw.add(pitch);
 
+    const sharedTextures = images.sharedTextures || null; // Optional caller-owned (reference-counted) GPU textures keyed by image slot.
+    const sharedMaps = new Set(); // Maps this rig must never dispose: the caller releases them.
     function material(key, overrides) {
       const name = `flying-animal-${key}`; // Name visible in renderer diagnostics.
-      return png.makeMaterial(THREE, png.makeCanvasTexture(THREE, images[key], name), name, { side: THREE.DoubleSide, ...overrides });
+      const shared = sharedTextures?.[key] || null;
+      if (shared) sharedMaps.add(shared);
+      return png.makeMaterial(THREE, shared || png.makeCanvasTexture(THREE, images[key], name), name, { side: THREE.DoubleSide, ...overrides });
     }
+    const disposeMap = map => { if (map && !sharedMaps.has(map)) map.dispose(); }; // Shared genotype textures outlive one bird.
 
     function perchGrid() {
       const density = Number(window.PNGPlaneAvatar?.meshBudget?.portraitDensityPercent?.() ?? 40); // Shared production/developer density; flying silhouettes use the same per-axis percentage.
@@ -468,7 +473,7 @@
       root.parent?.remove(root);
       for (const mesh of [flying, perched, wings]) {
         mesh.geometry.dispose();
-        mesh.material.map.dispose();
+        disposeMap(mesh.material.map);
         mesh.material.dispose();
       }
       gripping.geometry.dispose(); // The perched mesh owns the shared material.
@@ -480,10 +485,11 @@
       }
       for (const overlay of [glowFlying, glowPerched, patternFlying, patternPerched, detailFlying, detailPerched]) {
         if (!overlay) continue;
-        overlay.material.map.dispose();
+        disposeMap(overlay.material.map);
         overlay.material.dispose(); // Body owns reused geometry; dispose every individual overlay texture/material exactly once.
       }
       wings.skeleton.dispose();
+      images.onDispose?.(); // Release the caller's shared texture reference exactly once.
     }
 
     return { root, update, dispose, pitch, yaw, setPerchSpline, refreshPerchedDensity, setPalette, perched,

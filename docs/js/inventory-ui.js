@@ -750,6 +750,11 @@
       if (quality.label) addStatChip(chips, `Quality ${quality.label}`, true);
       if (quality.effectMultiplier != null) addStatChip(chips, `Efficacy ×${formatMultiplier(quality.effectMultiplier)}`);
       if (quality.verdigrisPercent != null) addStatChip(chips, `Verdigris ${quality.verdigrisPercent}%`);
+      if (parsed.slot === 'weapon' && def?.metalKey) { // Structural metal's combat-only specialization (work efficacy is rank-based).
+        const material = window.MetalReinforcement?.describeMaterial?.(def.metalKey);
+        for (const text of material?.bonuses || []) addStatChip(chips, text);
+        for (const text of material?.penalties || []) addStatChip(chips, text);
+      }
 
       const damageType = itemKey && typeof combatDeps?.weaponDamageTypeForTool === 'function'
         ? combatDeps.weaponDamageTypeForTool(itemKey)
@@ -807,8 +812,8 @@
     const reinforcement = combatDeps?.toolReinforcementProgress?.(itemKey); // Display the actual saved reinforcement grade, not only the material tier.
     const rawQuality = def?.qualityLabel ?? def?.quality ?? def?.qualityTier ?? null;
     let label = '';
-    if (reinforcement?.label) label = reinforcement.label;
-    else if (metal?.label) label = metal.label + (metal.tier != null ? ` T${metal.tier}` : '');
+    if (reinforcement?.label) label = (metal?.label ? metal.label + ' · ' : '') + reinforcement.label;
+    else if (metal?.label) label = metal.label;
     else if (rawQuality != null) label = String(rawQuality);
     else if (effectiveMetalKey) label = titleCase(humanizeKey(effectiveMetalKey));
 

@@ -17,7 +17,10 @@ const nativeCopperTier = Number(nativeCopperTierMatch[1]); // Still used to veri
 const reinforcementSource = fs.readFileSync('docs/js/metal-reinforcement.js', 'utf8'); // The current grade-I power now comes from the shared smith policy.
 const startingPowerMatch = reinforcementSource.match(/const MIN_REINFORCEMENT_POWER = ([0-9.]+)/); // Pins actual new-character Copper-I power without guessing a material-only tier.
 assert(startingPowerMatch, 'the smith policy must expose its starting power');
-assert.match(gameSource, /return tier \? 0\.85 \+ tier \* 0\.05 : 1/, 'metal damage scaling changed; update this balance calibration intentionally if the material curve changes');
+const reinforcementWindow = {}; // Execute the live material profile rather than pinning its source text.
+require('node:vm').runInNewContext(reinforcementSource, { window: reinforcementWindow });
+const copperDirectDamage = reinforcementWindow.MetalReinforcement.materialProfile('nativeCopper').directDamage; // Starter gear is copper: its combat-only direct-damage penalty applies to every starter hit.
+assert.equal(copperDirectDamage, 0.9, 'copper direct-damage penalty changed; update this starter calibration intentionally');
 const nativeCopperMultiplier = Number(startingPowerMatch[1]); // New players receive an explicit grade-0 reinforcement, overriding old ungraded-save metal scaling.
 assert.equal(0.85 + nativeCopperTier * 0.05, 0.90, 'ungraded saved copper still preserves its legacy strength');
 
@@ -63,6 +66,7 @@ assert(Math.abs(bluntFootingPerRawDamage / sharpFootingPerRawDamage - 1.5625) < 
 assert(fullBreakerDamage * sharpType.health < tier0GruntHealth, 'Starter Sharp unmarked Breaker must not one-shot a tier-0 grunt');
 assert(fullBreakerDamage * deathMarks[0] * sharpType.health < tier0GruntHealth, 'Starter Sharp one-mark Breaker should not erase the grunt before follow-up tactics');
 assert(fullBreakerDamage * deathMarks[2] * sharpType.health >= tier0GruntHealth, 'Three earned Death Marks still create a decisive Sharp power hit against a grunt');
+assert(fullBreakerDamage * deathMarks[2] * sharpType.health * copperDirectDamage >= tier0GruntHealth, 'Even with copper\'s direct-damage penalty, three Death Marks stay decisive against a grunt');
 assert(fullBreakerDamage * deathMarks[2] * sharpType.health < tier0LieutenantHealth, 'Lieutenants survive even the strongest starter Sharp mark-consumption hit');
 const maxMarkedBluntHealth = fullBreakerDamage * deathMarks[2] * bluntType.health; // Ensures even a fully marked blunt breaker leaves ordinary foes alive for Footing/terrain tactics.
 assert(maxMarkedBluntHealth < tier0GruntHealth, 'Blunt three-mark Charged Breaker should not erase tier-0 grunts before knockback/Footing can matter');
