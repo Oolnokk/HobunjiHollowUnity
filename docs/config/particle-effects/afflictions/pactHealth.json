@@ -5,49 +5,45 @@
   "seed": 2520813039,
   "layers": [
     {
-      "name": "Linked dark-purple protective threads",
-      "type": "magic",
-      "magicId": "goo-thread",
-      "anchor": "chest",
-      "anchors": [
-        "chest",
-        "leftShoulder",
-        "rightShoulder"
-      ],
-      "distribution": "sphere",
-      "radius": 0.065,
-      "space": "released",
+      "name": "A small rotating Kanthic pact seal",
+      "type": "ring",
+      "magicId": "dead-light-orb",
+      "anchor": "abdomen",
+      "anchors": [],
+      "distribution": "point",
+      "radius": 0,
+      "space": "attached",
       "start": 0,
-      "duration": 2.4,
-      "burst": 2,
-      "rate": 3,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.16,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": 0.1,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#8d72d2",
-      "colorB": "#8d72d2",
+      "duration": 0.5,
+      "burst": 1,
+      "rate": 0,
+      "life": 1.7,
+      "lifeRandom": 0,
+      "size": 0.2,
+      "sizeRandom": 0.15,
+      "speed": 0,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#976ec9",
+      "colorB": "#61417e",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.78,
+      "opacity": 0.65,
       "opacityCurve": [
         0,
         1,
-        0.85,
-        0.5,
+        1,
+        0.8,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.9,
         1,
         1,
-        0.75,
-        0
+        1,
+        0.9
       ],
       "glowCurve": [
         0.25,
@@ -56,13 +52,56 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
+      ],
+      "motion": "linear",
+      "orientation": "fixed",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Dark protective pact threads",
+      "mode": "reveal",
+      "shape": "strips",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 1,
+      "color": "#8b68ad",
+      "ink": "#342340",
+      "opacity": 0.7,
+      "strips": [
+        {
+          "x": 0.39,
+          "y": 0.58,
+          "length": 0.24,
+          "width": 0.008,
+          "angle": -65
+        },
+        {
+          "x": 0.61,
+          "y": 0.58,
+          "length": 0.24,
+          "width": 0.008,
+          "angle": 65
+        }
       ]
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
