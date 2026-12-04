@@ -878,6 +878,10 @@
     if (!copyBanditExpressionCanvas(avatarRef.frontCanvas, source)) return false;
     const textureRoot = avatarRef.textureRoot || avatarRef.handRigAvatarRoot; // Original PNGPlaneAvatar root still owns the texture objects shared by the extracted visible hostile meshes.
     if (!window.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel?.(textureRoot, avatarRef.frontCanvas, { backCanvas: avatarRef.backCanvas })) return false;
+    if (entity.isHarlyaoArmyMember) { // Repaint shared ghost maps only when the underlying expression changes.
+      window.Ghostify?.refreshSourceTexture?.(textureRoot?.userData?.frontTexture);
+      window.Ghostify?.refreshSourceTexture?.(textureRoot?.userData?.backTexture);
+    }
     avatarRef.combatExpressionActive = next;
     entity._combatExpression = next ? 'frown' : 'rest'; // Mobile/debug-readable state proving the visible hostile portrait has switched.
     return true;
