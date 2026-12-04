@@ -65,6 +65,10 @@
     lastHit = { lungeMomentumBonusPxS, damageMultiplier: multipliers.health, footingMultiplier: multipliers.footing,
       afflictionMultiplier: multipliers.affliction, heavy: !!options.heavy, ranged: !!options.ranged,
       proneTarget: !!target?.prone, lowHealth: multipliers.lowHealth }; // Testable in the in-game trinket diagnostics.
+    const api = window.ParticleCompositor; // Feedback only runs for hits with a changed visual channel.
+    if (!api?.playAtAnchor || (lungeMomentumBonusPxS <= 0 && multipliers.health === 1 && multipliers.footing === 1 && multipliers.affliction === 1)) {
+      return next(target, Number(amount) * multipliers.health, fromX, fromY, adjustedKnockback, adjusted);
+    }
     // Ordinary damageCreature returns undefined even on success; read the resource changes instead.
     const beforeHealth=Number(target?.health),beforeFooting=Number(target?.footing);
     const resources=window.ResourceSystem;
@@ -79,12 +83,13 @@
     if(result!==false&&(healthLost||footingLost||afflicted)){
       const stat=key=>window.TrinketSystem?.statMultiplier?.(player,key)??1;
       const root=target?.avatarRef?.group||target?.root||target?.mesh;
-      const api=window.ParticleCompositor;
+      const rangedSnapshot=Number(options.rangedTrinketDamageMultiplier); // This retains the launch-time bonus after a gear swap.
+      const rangedTrinket=options.ranged===true && (Number.isFinite(rangedSnapshot)&&rangedSnapshot>0?rangedSnapshot:stat('rangedDamage'))!==1;
       const optionsFx={scene:combat?.deps?.getActiveScene?.(),getCamera:()=>combat?.deps?.getActiveCamera?.()};
       // Aggregate each channel, so stacking copies cannot spam an effect.
       if(lungeMomentumBonusPxS>0)api?.playAtAnchor?.('trinket-rebound',root,optionsFx);
       else if(footingLost&&multipliers.footing!==1&&(stat('outgoingFootingDamage')!==1||(options.heavy&&stat('heavyFootingDamage')!==1)))api?.playAtAnchor?.('trinket-footing',root,optionsFx);
-      if(healthLost&&multipliers.health!==1&&(stat('outgoingHealthDamage')!==1||(multipliers.lowHealth&&stat('lowHealthDamage')!==1)||(wasProne&&stat('proneTargetDamage')!==1)||(options.ranged&&stat('rangedDamage')!==1)))api?.playAtAnchor?.('trinket-damage',root,optionsFx);
+      if(healthLost&&multipliers.health!==1&&(stat('outgoingHealthDamage')!==1||(multipliers.lowHealth&&stat('lowHealthDamage')!==1)||(wasProne&&stat('proneTargetDamage')!==1)||rangedTrinket))api?.playAtAnchor?.('trinket-damage',root,optionsFx);
       if(afflicted&&multipliers.affliction!==1&&stat('outgoingAffliction')!==1)api?.playAtAnchor?.('trinket-affliction',root,optionsFx);
     }
     return result;

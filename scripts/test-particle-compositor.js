@@ -89,13 +89,19 @@ const anatomySource=fs.readFileSync('docs/js/particle-anatomy.js','utf8');
   const joint=new Group();joint.position.set(3,2,1);source.add(joint);joint.name='left_foot';const legs={group:{getObjectByName:n=>n==='left_foot'?joint:null}};const anatomy=w.ParticleAnatomy.create(source,{legs});assert.ok(anatomy.available().includes('leftFoot'));assert.equal(anatomy.resolve('leftFoot',new Vector()).x,5);assert.equal(anatomy.resolve('rightFoot',new Vector()),null);
   // Source-pixel anchor regression: padded portrait with a long neck and lower torso.
   const skin=new Group(),width=100,height=120,rgba=new Uint8ClampedArray(width*height*4);
+  let readbacks=0,legLookups=0; // Count work on the real anatomy resolver.
+  skin.traverse=()=>{legLookups++;};
   for(let y=10;y<=100;y++)for(let x=30;x<=70;x++)rgba[(y*width+x)*4+3]=255;
-  skin.userData={sourceCanvas:{width,height,getContext:()=>({getImageData:()=>({data:rgba})})},neckRig:{headBoundsPx:{left:30,right:70,top:10,bottom:42},headCentroidPx:{x:50,y:25}}};
+  skin.userData={sourceCanvas:{width,height,getContext:()=>({getImageData:()=>{readbacks++;return {data:rgba};}})},neckRig:{headBoundsPx:{left:30,right:70,top:10,bottom:42},headCentroidPx:{x:50,y:25}}};
   w.PNGPlaneAvatar={resolveSkinnedPixelWorldPosition:(_root,pixel,out)=>out.set(pixel.x,pixel.y,0)};
-  const torso=w.ParticleAnatomy.create(skin),chest=torso.resolve('chest',new Vector()),abdomen=torso.resolve('abdomen',new Vector()),head=torso.resolve('head',new Vector());
+  const torso=w.ParticleAnatomy.create(skin);
+  assert.ok(torso.resolve('mouth',new Vector()));
+  assert.equal(readbacks,0,'head anchors do not read the portrait canvas');
+  assert.equal(legLookups,0,'head anchors do not look for legs');
+  const chest=torso.resolve('chest',new Vector()),abdomen=torso.resolve('abdomen',new Vector()),head=torso.resolve('head',new Vector());
   assert.ok(chest.y>42+(98-42)*.6,'chest is in the lower torso, not the neck');
   assert.ok(chest.y<abdomen.y,'chest and abdomen remain distinct');
-  assert.equal(abdomen.y,42+(98-42)*.72,'existing abdomen stays in place');assert.equal(head.y,25);
+  assert.equal(abdomen.y,42+(98-42)*.72,'existing abdomen stays in place');assert.equal(head.y,25);torso.surface(()=>.5,new Vector());assert.equal(readbacks,1,'torso and surface sampling share one readback');
   const jointEffect=A.create({version:1,layers:[{anchors:['leftFoot','rightFoot'],burst:2,life:1,lifeRandom:0,speed:0,gravity:0,radius:0}]},{scene:currentScene,anatomy});jointEffect.update(.02);assert.equal(jointEffect.liveCount,2);jointEffect.dispose();
   const scatter=A.normalizeLayer({type:'magic',motion:'scattershot',rate:99,gravity:4,spin:9,radius:2,space:'targeted',inheritVelocity:true,outline2D:true});
   assert.equal(scatter.rate,0);assert.equal(scatter.gravity,0);assert.equal(scatter.spin,0);assert.equal(scatter.radius,0);assert.equal(scatter.space,'released');assert.equal(scatter.inheritVelocity,false);assert.ok(scatter.outline2D);
@@ -120,7 +126,8 @@ console.log('Particle compositor: validation, pooling, scheduler, imported fire,
 // A game hit can return undefined; feedback must depend on the actual Health loss.
 {
   const fired=[];const player={x:1,y:2,health:90,maxHealth:100};
-  const window={Combat:{deps:{player},init(){},update(){}},ResourceSystem:{statModifier:(entity,key)=>key==='outgoingHealthDamage'?1.4:1,getEffectiveMax:()=>100,getAffliction:()=>0},TrinketSystem:{statMultiplier:(entity,key)=>key==='outgoingHealthDamage'?1.4:1},ParticleCompositor:{playAtAnchor:id=>fired.push(id)}};
+  let damageModifier=1.4,afflictionReads=0; // Simulate swapping out the trinket after a projectile launches.
+  const window={Combat:{deps:{player},init(){},update(){}},ResourceSystem:{statModifier:(entity,key)=>key==='outgoingHealthDamage'?damageModifier:1,getEffectiveMax:()=>100,getAffliction:()=>{afflictionReads++;return 0;}},TrinketSystem:{statMultiplier:(entity,key)=>key==='outgoingHealthDamage'?damageModifier:1},ParticleCompositor:{playAtAnchor:id=>fired.push(id)}};
   vm.runInNewContext(fs.readFileSync('docs/js/combat/double-edged-combat-trinkets.js','utf8'),{window});
   const api=window.DoubleEdgedCombatTrinkets,target={health:100,footing:100,root:{}};
   api.modifyPlayerHit(target,10,1,2,0,{attacker:player},(victim,amount)=>{victim.health-=amount;});
@@ -129,4 +136,14 @@ console.log('Particle compositor: validation, pooling, scheduler, imported fire,
   assert.equal(fired.length,1);
   api.modifyPlayerHit(target,10,1,2,0,{attacker:player},()=>{});
   assert.equal(fired.length,1);
+  damageModifier=1;
+  api.modifyPlayerHit(target,10,1,2,0,{attacker:player,ranged:true,rangedTrinketDamageMultiplier:1.6},(victim,amount)=>{
+    assert.equal(amount,16);victim.health-=amount;
+  });
+  assert.equal(fired.at(-1),'trinket-damage');
+  assert.equal(fired.length,2,'launch-time trinket still contributes at impact');
+  const reads=afflictionReads;
+  api.modifyPlayerHit(target,10,1,2,0,{attacker:player},(victim,amount)=>{victim.health-=amount;});
+  assert.equal(fired.length,2);
+  assert.equal(afflictionReads,reads,'ordinary hits skip cosmetic resource snapshots');
 }

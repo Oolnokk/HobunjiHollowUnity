@@ -2,19 +2,19 @@
 (function installAnatomy(global){
   'use strict';
   const IDS=Object.freeze(['head','eyes','mouth','chest','abdomen','leftShoulder','rightShoulder','leftElbow','rightElbow','leftHand','rightHand','leftHip','rightHip','leftKnee','rightKnee','leftFoot','rightFoot','weaponGrip','weaponTip','body','ground','surface']); // Public semantic IDs; no authored world coordinates.
+  const TORSO_FRACTIONS=Object.freeze({chest:.64,abdomen:.72,body:.45}); // Portrait landmarks that require alpha sampling.
   function create(root,options={}){
     const T=global.THREE;
     if(!root||!T)throw Error('Anatomical anchors need a live actor root and THREE.');
     const avatar=options.avatar||global.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(root)||root;
     const canvas=avatar.userData?.sourceCanvas,rig=avatar.userData?.neckRig;
-    const points=new Map(),providers=new Map(),surfacePixels=[]; // Only scan the authored alpha once, at binding time.
+    const points=new Map(),providers=new Map(),surfacePixels=[]; // Share one alpha readback across torso and surface requests.
     const temp=new T.Vector3(),nodeCache=new Map(); // Resolve stable rig nodes once; only rebind when the hand rig generation changes.
     let cachedHands=null;
-    let legRoot=options.legs?.group||global.ProceduralLegAnimation?.handleForGroup?.(root)?.group;
+    let legRoot=options.legs?.group; // Look up procedural feet only for leg and ground anchors.
     let legLookupAfter=0; // Missing or retired rigs retry at most twice per second; animals do not trigger per-particle subtree searches.
     function underRoot(node){for(let n=node;n;n=n.parent)if(n===root)return true;return false;}
     function findLegRoot(){if(legRoot&&(options.legs?.group===legRoot||underRoot(legRoot)))return legRoot;const now=Date.now();if(now<legLookupAfter)return null;legLookupAfter=now+500;legRoot=global.ProceduralLegAnimation?.handleForGroup?.(root)?.group||null;if(!legRoot)root.traverse?.(node=>{if(!legRoot&&node.name?.endsWith('_procedural_feet'))legRoot=node;});return legRoot;}
-    findLegRoot();
     const hands=()=>options.hands||options.handRoot?.userData?.proceduralHandRig||avatar.userData?.proceduralHandRig;
     const b=rig?.headBoundsPx,center=rig?.headCentroidPx||rig?.pivotPx;
     // Torso landmarks follow opaque pixels below the head, rather than canvas padding.
@@ -25,24 +25,29 @@
         for(let y=2;y<canvas.height-2;y+=4)for(let x=2;x<canvas.width-2;x+=4)if(data[(y*canvas.width+x)*4+3]>96)surfacePixels.push({x,y});
       }catch(_){/* Unreadable texture: retain available rig joints. */}
     }
-    if(canvas&&center){
-      points.set('head',{x:center.x,y:center.y});
-      if(b&&[b.left,b.right,b.top,b.bottom].every(Number.isFinite)){
-        points.set('eyes',{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.44});
-        const mouth=global.HobunjiPortraitMouthPoints?.pixelFor?.(avatar.userData?.speciesId,avatar.userData?.gender,rig,canvas);
-        points.set('mouth',mouth||{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.78});
+    const hasHeadBounds=!!(canvas&&center&&b&&[b.left,b.right,b.top,b.bottom].every(Number.isFinite));
+    if(canvas&&center)points.set('head',{x:center.x,y:center.y});
+    if(hasHeadBounds){
+      points.set('eyes',{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.44});
+      const mouth=global.HobunjiPortraitMouthPoints?.pixelFor?.(avatar.userData?.speciesId,avatar.userData?.gender,rig,canvas);
+      points.set('mouth',mouth||{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.78});
+    }
+    let torsoResolved=false; // Hands, feet and head landmarks need no torso alpha scan.
+    function portraitPoint(id){
+      if(hasHeadBounds&&!torsoResolved&&Object.hasOwn(TORSO_FRACTIONS,id)){
+        torsoResolved=true;
         collectPixels();
         const torso=surfacePixels.filter(p=>p.y>b.bottom);
         if(torso.length){
           const bottom=torso[torso.length-1].y;
-          // The old upper-quarter target sat on the neck; use the lower torso, just above the existing abdomen.
-          for(const [id,fraction] of [['chest',.64],['abdomen',.72],['body',.45]]){
+          for(const [name,fraction] of Object.entries(TORSO_FRACTIONS)){
             const y=b.bottom+(bottom-b.bottom)*fraction,row=torso.filter(p=>Math.abs(p.y-y)<=5);
             const x=row.length?row.reduce((n,p)=>n+p.x,0)/row.length:center.x;
-            points.set(id,{x,y});
+            points.set(name,{x,y});
           }
         }
       }
+      return points.get(id);
     }
     function nodeFor(id){
       if(id==='ground')return findLegRoot()?.parent||root;
@@ -70,12 +75,12 @@
         if(fn&&hand.parent&&fn.call(hand,m[1],out)){hand.parent.localToWorld(out);return out;}
         return null;
       }
-      return pixelWorld(points.get(id),out);
+      return pixelWorld(portraitPoint(id),out);
     }
     function rotationFor(id,out){
       const node=nodeFor(id);
       if(node?.getWorldQuaternion)return node.getWorldQuaternion(out);
-      if(points.has(id)||/Shoulder|Elbow/.test(id)){const frame=rig?.headScaleJoint&&['head','eyes','mouth'].includes(id)?rig.headScaleJoint:avatar;return frame.getWorldQuaternion(out);}
+      if(portraitPoint(id)||/Shoulder|Elbow/.test(id)){const frame=rig?.headScaleJoint&&['head','eyes','mouth'].includes(id)?rig.headScaleJoint:avatar;return frame.getWorldQuaternion(out);}
       return null;
     }
     function scaleFor(id,out){const n=nodeFor(id)||avatar;return n?.getWorldScale?.(out)||out.set(1,1,1);}
