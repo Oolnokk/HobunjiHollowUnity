@@ -11,6 +11,16 @@ const base='docs/config/particle-effects/',manifest=JSON.parse(read(base+'afflic
 vm.runInNewContext(read('docs/js/particle-anatomy.js'),{window});
 assert.deepEqual(manifest.entries.map(e=>e.id).sort(),expected);
 for(const entry of manifest.entries){const recipe=JSON.parse(read(base+entry.path));assert.equal(recipe.id,entry.recipe);assert.ok(recipe.layers.length&&entry.metaphor);for(const layer of recipe.layers){assert.ok(window.ParticleAnatomy.IDS.includes(layer.anchor),entry.id+' invalid anchor '+layer.anchor);for(const id of layer.anchors||[])assert.ok(window.ParticleAnatomy.IDS.includes(id),entry.id+' invalid anchor '+id);}}
+// Preserve the human-authored Infected Stamina vomit burst exported from the editor.
+const vomit=JSON.parse(read(base+'afflictions/infectedStamina-burst.json'));
+assert.equal(vomit.effectMode,'instant');
+assert.equal(vomit.layers[0].anchor,'mouth');
+assert.equal(vomit.layers[0].distribution,'cone');
+assert.deepEqual(vomit.layers[0].rotation,[0,-90,-90]);
+assert.equal(vomit.layers[0].start,.2);
+assert.equal(vomit.layers[0].life,1);
+assert.equal(vomit.layers[0].gravity,4);
+assert.equal(vomit.layers[0].spin,0);
 // Black Stamina's sweat must reach all three sockets under the 12-particle status budget.
 const sweat=JSON.parse(read(base+'afflictions/blackStamina.json')).layers[0];
 assert.deepEqual(sweat.anchors,['head','leftShoulder','rightShoulder']);
