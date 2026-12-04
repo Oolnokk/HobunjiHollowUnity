@@ -436,7 +436,7 @@
   // that actually holds standing water (river/stream/waterfall/paddy) =
   // waterstep rather than a moisture blend.
   function footstepSurfaceKey(area, type, tile = null) {
-    if (tile?.footstepSurfaceOverride === 'hard') return 'hard'; // A wooden performance floor covers the underlying outdoor tile.
+    if (Object.hasOwn(FOOTSTEP_POST_FX, tile?.footstepSurfaceOverride)) return tile.footstepSurfaceOverride; // Authored walking material overrides the underlying terrain.
     if (isHardFootstepArea(area)) return 'hard';
     if (area === 'interior' || deps._isBuildingArea(area)) return 'hard';
     if (isWesternSlopeSnowFootstepTile(area, type)) return 'snow';
@@ -467,9 +467,8 @@
     if (!g) return null;
     const col = Math.floor(wx / deps.TILE), row = Math.floor(wy / deps.TILE);
     const tile = g[row]?.[col] ?? null; // Preserve terrain identity for non-audio callers.
-    if (tile && window.FurnitureTableSystem?.performanceFloorAt?.(area, wx / deps.TILE, wy / deps.TILE)) {
-      return { ...tile, footstepSurfaceOverride: 'hard' }; // Do not mutate the shared outdoor grid or its water simulation.
-    }
+    const surface = window.FurnitureTableSystem?.footstepSurfaceAt?.(area, wx / deps.TILE, wy / deps.TILE); // Shared furniture acoustic contact.
+    if (tile && surface) return { ...tile, footstepSurfaceOverride: surface }; // Preserve the actual grid and moisture.
     return tile;
   }
 
@@ -653,7 +652,7 @@
     if (opts.source && opts.source !== deps.player && !opts.heavy && !nonPlayerFootstepVoiceAvailable(opts.source)) return; // Far crowd steps share a voice budget; lunge thuds are combat cues.
     const heavy = !!opts.heavy;
     const surfaceKey = footstepSurfaceKey(area, tile?.type ?? null, tile);
-    const wetFraction = tile?.footstepSurfaceOverride === 'hard' ? 0 : deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
+    const wetFraction = tile?.footstepSurfaceOverride ? 0 : deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
     lastFootstepSfxDebug = {
       area: String(area || ''),
       tileType: tile?.type ?? null,

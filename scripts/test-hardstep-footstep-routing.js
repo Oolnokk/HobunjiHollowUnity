@@ -104,6 +104,15 @@ context.window.AudioSystem.init({
 });
 
 const audio = context.window.AudioSystem;
+const wetGrass = {type:TileType.GRASS,water:8}; // A raised furniture sound must not change its real terrain.
+context.window.FurnitureTableSystem = {footstepSurfaceAt:()=> 'gravel'};
+const deckTile = audio.footstepTileAt('map_hobunji_town',0,0,[[wetGrass]]);
+assert.equal(audio.footstepSurfaceKey('interior',deckTile.type,deckTile),'gravel');
+assert.equal(audio.footstepSampleUrls('map_hobunji_town',deckTile)[0],'gravel.mp3');
+assert.equal(wetGrass.footstepSurfaceOverride,undefined);
+context.window.FurnitureTableSystem = {footstepSurfaceAt:()=> 'hard'};
+assert.match(audio.footstepSampleUrls('map_hobunji_town',audio.footstepTileAt('map_hobunji_town',0,0,[[wetGrass]]))[0],/hardstep_1\.mp3$/);
+delete context.window.FurnitureTableSystem;
 assert.strictEqual(audio.footstepSurfaceKey('map_hobunji_town', TileType.PATH), 'hard', 'roads should use hardstep');
 assert.strictEqual(audio.footstepSurfaceKey('map_i_den_map_northern_cliffs_1', TileType.GRASS), 'hard', 'dens should use hardstep');
 assert.strictEqual(audio.footstepSurfaceKey('map_i_town_mine_f_005', TileType.GRASS), 'hard', 'mine floors should use hardstep');

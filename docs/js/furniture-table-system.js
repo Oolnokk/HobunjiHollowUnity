@@ -670,32 +670,50 @@
     return surfaceView;
   }
 
-  // Acoustic contact uses the actual authored floor parts, not a prop's nominal
-  // two-tile editor footprint. Only sampled on a footfall/metronome lookup.
-  function performanceFloorAt(area, x, z) {
-    if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
-    for (const entry of entries(area).values()) {
-      const key = entry.record.key; // The two authored performance surfaces.
-      if (key !== 'festivalStage' && key !== 'festivalDanceFloor') continue;
-      const root = entry.root;
-      if (!root?.parent || root.visible === false) continue;
-      for (const [id, mesh] of root.userData?.meshById || []) {
-        if (key === 'festivalStage' ? mesh.userData?.authoredPart?.walkableElevation !== true : id !== 'dance-surface') continue;
-        if (mesh.visible === false || !mesh.geometry) continue;
+  const FOOTSTEP_SURFACES = new Set(['hard','grass','gravel','snow','water']); // Only existing AudioSystem recording families are valid.
+  function partFootstepSurface(part) {
+    return FOOTSTEP_SURFACES.has(part?.footstepSurface) ? part.footstepSurface : 'hard';
+  }
+
+  // Sample authored walking parts on demand, not once per rendered frame.
+  // Placement roots and their live transforms remain the geometry authority.
+  function footstepSurfaceAt(area, x, z) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    let highest = -Infinity, surface = null; // Overlapping decks choose the uppermost authored contact.
+    function inspect(root) {
+      if (!root?.parent || root.visible === false) return;
+      for (const mesh of root.userData?.meshById?.values?.() || []) {
+        const part = mesh.userData?.authoredPart; // Exact exported per-piece walkability and sound metadata.
+        if (part?.walkableElevation !== true || mesh.visible === false || !mesh.geometry) continue;
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox?.();
-        const b = mesh.geometry.boundingBox; // Local geometry bounds are computed once by Three.
+        const b = mesh.geometry.boundingBox;
         if (!b) continue;
         mesh.updateWorldMatrix?.(true, false);
-        const m = mesh.matrixWorld?.elements; // Invert the projected local X/Z plane, respecting live yaw and scale.
+        const m = mesh.matrixWorld?.elements;
         if (!m) continue;
         const det = m[0]*m[10] - m[8]*m[2];
         if (Math.abs(det) < 1e-8) continue;
         const dx = x-m[12]-m[4]*b.max.y, dz = z-m[14]-m[6]*b.max.y;
         const lx = (dx*m[10]-dz*m[8])/det, lz = (dz*m[0]-dx*m[2])/det;
-        if (lx >= b.min.x && lx <= b.max.x && lz >= b.min.z && lz <= b.max.z) return true;
+        if (lx < b.min.x || lx > b.max.x || lz < b.min.z || lz > b.max.z) continue;
+        const y = m[13]+m[1]*lx+m[5]*b.max.y+m[9]*lz;
+        if (y > highest) { highest = y; surface = partFootstepSurface(part); }
       }
     }
-    return false;
+    for (const entry of entries(area).values()) {
+      const root = entry.root;
+      // Authored data is cached on the runtime root; skip furniture that has no walking parts.
+      if (root?.userData?.authoredFurnitureData?.parts && !root.userData.authoredFurnitureData.parts.some(part => part.walkableElevation === true)) continue;
+      inspect(root);
+    }
+    const support = window.HobunjiWalkableElevation?.supportAt?.(x,z,areaId(area)); // Also covers static authored bridges and legacy instance-only walkability.
+    if (support && (support.kind === 'furniture' || support.kind === 'placed-furniture')) {
+      inspect(support.owner);
+      const marked = support.owner?.userData?.authoredFurnitureData?.parts?.some(part => part.walkableElevation === true)
+        || [...(support.owner?.userData?.meshById?.values?.() || [])].some(mesh => mesh.userData?.authoredPart?.walkableElevation === true);
+      if (!marked && support.bounds.topY > highest) surface = 'hard'; // Legacy inn tables with placement-only walkability keep their default.
+    }
+    return surface;
   }
 
   function npcDistance(walker) {
@@ -713,5 +731,5 @@
       surfaceCamera:{...surfaceView,probe:{...surfaceProbe,refreshMs:SURFACE_PROBE_REFRESH_MS}}, collision:{...collisionStats},
       socialReach:deps?.npcReach?.()||6, socialIgnoresColliders:true, area: areaId(area), focused:focused?.kind || null, focusedNpc:focused?.walker?.rec?.id || null, focusedNpcDistance:focused?.walker ? npcDistance(focused.walker) : null, seatReservations:seatClaims.size, wardrobeLocks:{...wardrobeLockDebug}, placements: [...entries(area).values()].map(entry => ({ id: entry.id, tableId: entry.record.tableId || null, serviceId: entry.record.serviceId || null, wardrobeFor: window.NpcFurnitureWardrobes?.ownerForPlacement?.(area, entry.record)?.npcId || null })) };
   }
-  window.FurnitureTableSystem = { performanceFloorAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
+  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
 })();
