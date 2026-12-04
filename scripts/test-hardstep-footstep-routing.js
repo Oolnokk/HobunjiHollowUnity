@@ -167,6 +167,7 @@ for (const area of ['farm', 'town', 'map_hobunji_town', 'map_northern_cliffs']) 
     const tile = { type, water: 8 }; // Fully wet covered tiles must not play an extra water layer.
     assert.strictEqual(audio.footstepSurfaceKey(area, type, tile), 'slush');
     played.length = 0;
+    for (const voice of createdAudio) if (voice.url.includes('sfx_slushstep_')) voice.pause(); // Simulate the preceding sample ending between independent routing cases.
     audio.playFootstepSfx(area, tile);
     assert.deepStrictEqual(played, ['assets/audio/sfx/footsteps/sfx_slushstep_1.mp3']);
   }
@@ -174,6 +175,22 @@ for (const area of ['farm', 'town', 'map_hobunji_town', 'map_northern_cliffs']) 
 assert.strictEqual(createdAudio.length, createdAfterInit, 'slush uses its preloaded native voices');
 assert.strictEqual(audio.footstepSfxDebugSnapshot().surfaceKey, 'slush');
 assert.ok(logs.some(line => line.includes('surface=slush')));
+// Long slush samples should not lose their decays merely because RNG repeats a recording.
+const slushVoices = createdAudio.filter(voice => voice.url.includes('sfx_slushstep_')); // All twelve preloaded native voices.
+assert.strictEqual(slushVoices.length, 12);
+for (const voice of slushVoices) { voice.pause(); voice.currentTime = 0; }
+played.length = 0;
+for (let i = 0; i < slushVoices.length; i++) {
+  audio.playFootstepSfx('farm', { type: TileType.GRASS, water: 8 });
+  assert.strictEqual(slushVoices.filter(voice => !voice.paused).length, i + 1, 'free slush voices should be used before any audible tail is interrupted');
+}
+assert.strictEqual(new Set(played).size, 6, 'repeated RNG picks must still reach every donor recording during overlap');
+assert.strictEqual(createdAudio.length, createdAfterInit, 'overlap must not allocate additional native voices');
+for (const voice of slushVoices) voice.pause();
+played.length = 0;
+audio.playHeavyLandingSfx('farm', { type: TileType.GRASS, water: 8 });
+assert.deepStrictEqual(played, ['assets/audio/sfx/footsteps/sfx_slushstep_1.mp3'], 'heavy landings reuse the slush pool without a second splash');
+assert.strictEqual(audio.footstepSfxDebugSnapshot().heavy, true);
 for (const type of [TileType.RIVER, TileType.STREAM, TileType.WATERFALL]) assert.strictEqual(audio.footstepSurfaceKey('farm', type, { type }), 'water');
 assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.TRENCH, { type: TileType.TRENCH }), 'gravel');
 assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: TileType.GRASS, localeElevation: { excludeSnowSlush: true } }), 'grass');
