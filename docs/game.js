@@ -7781,6 +7781,14 @@
           // entirely this frame" escape hatch, gated on its own per-creature
           // marker so it never touches the Nestmother's branch-defend flow.
           if (c.onBranch && window.HobunjiCloudForestWildlife?.updateBranchDweller?.(c, entityDt)) continue;
+          // Only stranded ground humanoids trigger the bounded recovery search; valid plateau surfaces and scripted climbs are untouched.
+          if (c.isBandit && _isZoneArea(currentArea) && (c.state === 'chase' || c.state === 'searching') &&
+              !c.onBranch && !c._cliffClimb && !c._cliffRouteTravel && !c._climbLeap && !c._banditLunging &&
+              !c.prone && !c.dodging && !(c.knockbackT > 0) && !c._knockbackLedgeFall && !c._knockbackLedgeAir) {
+            const ground = c.areaGrid || window.GridTileAccessors.getActiveGrid(); // Use the actor's own terrain rather than the player's current tile.
+            const here = ground?.[Math.floor(c.y / TILE)]?.[Math.floor(c.x / TILE)];
+            if (here?.incline || here?.mapBoundary) window.EnemyCollisionReposition.recoverEmbedded(c, TILE, ground);
+          }
           let dxp = targetPlayer.x - c.x, dyp = targetPlayer.y - c.y; // Refreshed when scent chooses a different player in this same AI tick.
           let distToPlayer = Math.hypot(dxp, dyp);
           const distFromHome = Math.hypot(c.x - c.homeX, c.y - c.homeY);
