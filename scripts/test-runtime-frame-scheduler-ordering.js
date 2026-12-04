@@ -13,33 +13,7 @@
 // to re-run this file alone and trust a pass means the contract still holds.
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-
-const schedulerSource = fs.readFileSync('docs/js/runtime-frame-scheduler.js', 'utf8');
-
-function buildScheduler() {
-  const frames = new Map();
-  const cancelled = [];
-  const errors = [];
-  let nextFrameHandle = 0;
-  const context = {
-    window: {},
-    console: { error: (...args) => errors.push(args) },
-    performance: { now: () => 0 },
-    requestAnimationFrame(callback) { const id = ++nextFrameHandle; frames.set(id, callback); return id; },
-    cancelAnimationFrame(id) { cancelled.push(id); frames.delete(id); },
-  };
-  vm.runInNewContext(schedulerSource, context, { filename: 'runtime-frame-scheduler.js' });
-  const scheduler = context.window.RuntimeFrameScheduler;
-  function runFrame(timestamp) {
-    assert.equal(frames.size, 1, 'scheduler owns exactly one browser RAF at the moment a frame fires');
-    const [id, callback] = frames.entries().next().value;
-    frames.delete(id);
-    callback(timestamp);
-  }
-  return { scheduler, frames, cancelled, errors, runFrame };
-}
+const { buildScheduler } = require('./lib/runtime-frame-scheduler-fixture');
 
 // --- The exact documented order, driven by a fixture frame driver -------
 {

@@ -16,8 +16,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync('docs/js/combat/quick-attack-bonus-indicator.js', 'utf8');
 assert(!source.includes('requestAnimationFrame('), 'Quick Attack must no longer own a direct requestAnimationFrame( call site');
-assert(source.includes("window.RuntimeFrameScheduler.register(SCHEDULER_ID, scheduledFrame"), 'Quick Attack must register its combined readiness/reticle update with the shared scheduler');
-assert(source.includes("phase: 'pre-game'"), 'Quick Attack must be on the pre-game phase to keep running before gameLoop');
+// Registration ID, phase, owner and the complete cue update are exercised below.
 
 const offscreenX = new Set(); // Anchor x positions the stub frustum reports as outside the camera view.
 let proceduralStrokes = 0; // Counts fallback canvas stroke/upload requests across all readiness frames.

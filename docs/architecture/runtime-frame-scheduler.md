@@ -39,6 +39,10 @@ window.RuntimeFrameScheduler.setFrameDriver(frameContext => gameLoop(frameContex
 
 `setFrameDriver` accepts exactly one driver; calling it again with a *different* function throws, since having two gameplay RAF cadence owners is exactly the bug this contract exists to prevent. Calling it again with the same function (e.g. a dev reload of the same script) is a no-op.
 
+## Testing a browser-frame subscriber
+
+Use `scripts/lib/runtime-frame-scheduler-fixture.js` to load the actual scheduler and feature modules into a fresh VM with a deterministic native RAF queue. Assert observable registration IDs, phases, callback counts, lifecycle and teardown, not private callback names or exact register-call spelling. Keep independent startup-order and raw RAF ownership audits: those are architectural contracts, not implementation-name tests. Existing feature tests should own detailed gameplay behavior (for example, Quick Attack's animated fallback).
+
 ## Adding a browser-frame subscriber
 
 Keep the implementation in the feature module. The scheduler coordinates callbacks; it must never acquire feature-specific gameplay knowledge.
