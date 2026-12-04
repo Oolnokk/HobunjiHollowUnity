@@ -4,17 +4,17 @@
 'use strict';
 const ID='status-vfx',actors=new Map(),cooldowns=new WeakMap(); // Only actors with a supported nonzero visual channel have a persistent owner.
 const GROUPS=Object.freeze({
- sharp:['bleedingHealth','woundedStamina','woundedHealth','infectedStamina'],
+ sharp:['bleedingHealth','woundedStamina','woundedHealth','infectedStamina','rentHealth'],
  blunt:['bruisedHealth','windedStamina','congealedHealth','shatteredStamina'],
  tothal:['frostbittenStamina','windblownStamina'],
  hronal:['burningHealth','kindlingHealth','leadboundStamina'],
- kanthic:['soulweightedHealth'],
- ohthic:['veilmarkedHealth','rentHealth'],
+ kanthic:['soulweightedHealth','entrancedHealth'],
+ ohthic:['veilmarkedHealth'],
  enhancedHronal:['furiousStamina','temperedFooting'],
  enhancedTothal:['moralizedStamina','currentStamina'],
  enhancedKanthic:['mirroredHealth','pactHealth'],
  enhancedOhthic:['unshackledStamina','weightlessStamina','resoluteFooting','resoluteHealth','guardianHealth']
-}); // Wyrm-rent life is spectral; Shattered is a blunt injury even when a spear mastery applies it.
+}); // Wyrm water-cone Rent is sharp; Entranced is applied by Kanthic liches; Shattered is a blunt injury even when a spear mastery applies it.
 const channelsById=new Map(Object.entries(GROUPS).flatMap(([channel,ids])=>ids.map(id=>[id,channel])));
 const INSTANT=new Set(['woundedHealth','woundedStamina','infectedStamina','shatteredStamina','frostbittenStamina']);
 const EXTREMITIES=['leftHand','rightHand','leftFoot','rightFoot'],ALL_SKIN=['portrait',...EXTREMITIES];
@@ -24,7 +24,7 @@ const clamp=(n)=>Math.min(1,Math.max(0,Number(n)||0));
 const intensity=n=>clamp(n/100);
 const step=n=>n>0?Math.min(10,Math.ceil(n/10)):0; // At most ten texture revisions for one full buildup/recovery.
 const ghost=()=>global.Ghostify?.constants?.DEFAULT_COLOR||'#4fd9c6';
-let registered=false,enabled=false,elapsed=0,lastError='',fireTemplate=null,firePending=null;
+let probeRegistered=false,registered=false,enabled=false,elapsed=0,lastError='',fireTemplate=null,firePending=null;
 function derive(amounts){const totals={};for(const [channel,ids] of Object.entries(GROUPS))totals[channel]=ids.reduce((n,id)=>n+Math.max(0,Number(amounts?.[id])||0),0);return totals;}
 function seedFor(entity){let h=2166136261;for(const c of String(entity.id||entity.name||entity.creatureKey||'player'))h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;}
 function cuts(points,seed){let x=seed>>>0;const rnd=()=>{x=(Math.imul(x,1664525)+1013904223)>>>0;return x/4294967296;};return Array.from({length:Math.min(16,Math.ceil(points/7))},()=>({x:.12+rnd()*.76,y:.18+rnd()*.70,length:.10+rnd()*.25,width:.009+rnd()*.012,angle:rnd()*360-180}));}
@@ -35,7 +35,7 @@ function surfaceRules(t,seed){
  for(const family of ['sharp','ohthic'])if(t[family]>0)out.push({name:family,statusId:family,mode:'reveal',spectral:family==='ohthic',randomCuts:true,regions:['portrait'],seed:seed^(family==='ohthic'?0x997f:0x174b),color:family==='ohthic'?ghost():'#84212c',opacity:.95,outline:0,strips:cuts(t[family],seed^(family==='ohthic'?0x997f:0x174b))});
  return out;
 }
-function ensure(){if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',description:'Aggregate condition visual channels',enabled:false});registered=true;}const next=actors.size>0;if(registered&&next!==enabled){enabled=next;global.RuntimeFrameScheduler.setEnabled(ID,next);}}
+function ensure(){if(!probeRegistered&&global.PixelProbeReports?.register){probeRegistered=true;global.PixelProbeReports.register(ID,()=>{const d=global.StatusVfx.debugSnapshot();return ['Status channels: '+d.actors+' actors'+(d.lastError?' · '+d.lastError:''),...d.activeChannels.slice(0,8).map(a=>a.entity+': '+Object.entries(a.totals).filter(([,v])=>v>0).map(([k,v])=>k+' '+Math.round(v)).join(', '))];});}if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',description:'Aggregate condition visual channels',enabled:false});registered=true;}const next=actors.size>0;if(registered&&next!==enabled){enabled=next;global.RuntimeFrameScheduler.setEnabled(ID,next);}}
 function restorePosture(state){if(!state.posture)return true;return updatePosture(state,0,1);}
 function updatePosture(state,target,delta){
  const spine=global.HobunjiCharacterSpine,avatar=state.anatomy?.avatar,ref=state.entity.avatarRef;
@@ -84,7 +84,7 @@ function enhancedRecipe(channel,seed){
  if(channel==='enhancedHronal')Object.assign(layer,{type:'fire',size:.18,burst:7,rate:0,life:.6,space:'attached',colorA:fireTemplate?.colorA||'#ffd45a',colorB:fireTemplate?.colorB||'#ff3d12'});
  if(channel==='enhancedTothal')Object.assign(layer,{magicId:'sleet-needle',size:.11,stretch:1.7,speed:1.2,inheritVelocity:true});
  if(channel==='enhancedKanthic')Object.assign(layer,{magicId:'petroleum-drop',colorA:'#292331',colorB:'#08060b',blend:'normal',size:.095,rate:3,life:.7,gravity:3.6,speed:0,opacity:.9});
- if(channel==='enhancedOhthic')Object.assign(layer,{magicId:'spirit-wisp',colorA:ghost(),colorB:'#b0fff0',size:.34,space:'attached',speed:0,burst:1,rate:0,life:1,duration:0,orientation:'fixed',opacityCurve:[.85,1,.9,1,.85],sizeCurve:[.9,1,.95,1,.9]});
+ if(channel==='enhancedOhthic')Object.assign(layer,{magicId:'blizzard-orb',colorA:ghost(),colorB:'#b0fff0',size:.34,space:'attached',speed:0,burst:1,rate:0,life:1,duration:0,orientation:'fixed',opacityCurve:[.85,1,.9,1,.85],sizeCurve:[.9,1,.95,1,.9]});
  return global.ParticleCompositor.normalize({version:1,id:'channel-'+channel,effectMode:'cycle',seed,layers:[layer]});
 }
 function syncEnhanced(state,scene,budget){

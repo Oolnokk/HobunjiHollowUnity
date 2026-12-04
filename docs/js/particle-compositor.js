@@ -351,8 +351,8 @@
       if(disposed)return 0;
       statusAmount=options.statusIntensity?Math.max(0,Math.min(1,Number(options.statusIntensity())||0)):1;
       const statusRate=options.statusIntensity?l.rate*(.15+.85*statusAmount):l.rate;
-      if(time<lastPhase){emitted=false;debt=0;}lastPhase=time; // Cycling reuses existing particle pools.
-      const previous=time-dt,elapsed=Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
+      if(time<lastPhase&&!options.statusKind){emitted=false;debt=0;}lastPhase=time; // Enhanced channels run continuously; authored cycles still restart.
+      const previous=time-dt,elapsed=options.statusKind?dt:Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
       const needOrigin=!!legacy||l.space==='attached'||l.type==='beam'||l.motion==='converge'||l.inheritVelocity||(!emitted&&l.enabled&&l.burst>0&&time>=l.start)||(emitting&&debt+elapsed*statusRate>=1);
       if(needOrigin){
       if(!positionFor(sourceAnchor,origin)){if(legacy)anchor.visible=false;else batch.finish(0);return 0;} // Missing semantic sockets never silently emit at an unrelated origin.
@@ -369,7 +369,7 @@
       if(l.space==='attached'){anchor.position.copy(origin);if(l.inheritRotation)anchor.quaternion.copy(anchorQuaternion);}
       const drag=Math.exp(-l.drag*dt);
       for(let i=live.length-1;i>=0;i--){
-        const p=live[i];p.age+=dt;if(p.age>=p.life){pool.push(p);live[i]=live[live.length-1];live.pop();continue;}
+        const p=live[i];p.age+=dt;if(p.age>=p.life){if(options.statusKind==='enhancedOhthic')p.age%=p.life;else{pool.push(p);live[i]=live[live.length-1];live.pop();continue;}}
         if(l.motion==='pulse-rays')continue; // Only size/opacity change; never translate or fall.
         const t=p.age/p.life,k=sampleCurve(l.speedCurve,t),oldX=p.x,oldY=p.y,oldZ=p.z;
         p.vx*=drag;p.vy=p.vy*drag-l.gravity*dt;p.vz*=drag;

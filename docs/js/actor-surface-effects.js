@@ -86,11 +86,13 @@ function maskDefaults(eligible,w,h,r){
     }return b;
   }
   if(r.shape==='blotches'){b.set(global.ToolMetalRecolor.buildOxidationMask(eligible,w,h,r.coverage,{seed:r.seed,blotchCount:6,separateBlotches:true,looseBlotches:true}));return b;}
+  const candidates=[]; // Sample opaque pixels once, not once per cut that misses the silhouette.
+  if(r.randomCuts){let first=-1;for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++){const i=y*w+x;if(!eligible[i])continue;if(first<0)first=i;if(x%4===0&&y%4===0)candidates.push(i);}if(!candidates.length&&first>=0)candidates.push(first);}
   const strips=r.strips.length?r.strips:[{x:.32,y:.48,length:.24,width:.012,angle:-35},{x:.54,y:.63,length:.23,width:.012,angle:-42},{x:.69,y:.78,length:.16,width:.01,angle:-28}];
   for(const [j,s] of strips.entries()){
     let cx=left+(right-left)*s.x,cy=top+(bottom-top)*s.y;
-    if(r.randomCuts&&!eligible[Math.round(cy)*w+Math.round(cx)]){ // Clamp an off-silhouette candidate to the nearest eligible pixel, preserving seeded order.
-      let best=Infinity,bx=cx,by=cy;for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++){if(!eligible[y*w+x])continue;const d=(x-cx)**2+(y-cy)**2;if(d<best){best=d;bx=x;by=y;}}cx=bx;cy=by;
+    if(r.randomCuts&&!eligible[Math.round(cy)*w+Math.round(cx)]&&candidates.length){ // Seeded fallback lands on a real opaque texel, without repeated nearest-neighbor scans.
+      const i=candidates[Math.min(candidates.length-1,Math.floor(noise(j,17,r.seed)*candidates.length))];cx=i%w;cy=Math.floor(i/w);
     }
     const rad=s.angle*Math.PI/180,dx=Math.cos(rad),dy=Math.sin(rad),half=Math.max(2,span*s.length/2),width=Math.max(.65,span*s.width);
     for(let y=Math.max(0,Math.floor(cy-half-width*3));y<=Math.min(h-1,Math.ceil(cy+half+width*3));y++)for(let x=Math.max(0,Math.floor(cx-half-width*3));x<=Math.min(w-1,Math.ceil(cx+half+width*3));x++){
@@ -102,7 +104,7 @@ function maskDefaults(eligible,w,h,r){
 // Bake a single final skin image, retaining original ink and transparency.
 function bakeStatic(source,w,h,raw,maskInput=null,overlay=null){
   const r=normalize(raw),n=w*h,painted=new Uint8ClampedArray(source);
-  if(r.mode!=='reveal'){paintRuinPixels({ruinSkeletonTheme:r.mode==='frost'?'tothal':r.mode==='burn'?'hronal':'kanthic',ruinSkeletonSeed:r.seed,ruinSkeletonOpacity:r.opacity,ruinSkeletonCoverage:r.coverage,ruinSkeletonOutline:r.outline},painted,w,h,overlay);return painted;}
+  if(r.mode!=='reveal'){paintRuinPixels({ruinSkeletonTheme:r.mode==='frost'?'tothal':r.mode==='burn'?'hronal':'kanthic',ruinSkeletonSeed:r.seed,ruinSkeletonOpacity:r.opacity,ruinSkeletonCoverage:r.coverage,ruinSkeletonOutline:r.outline},painted,w,h,overlay,r.mode==='plasm'?maskInput:null);if(maskInput){if(maskInput.length!==n)throw Error('Mask must share skin pixel coordinates');for(let p=0;p<n;p++)if(!maskInput[p])for(let c=0;c<3;c++)painted[p*4+c]=source[p*4+c];}return painted;}
   const eligible=new Uint8Array(n),ink=ruinInkMask(source,w,h);
   for(let p=0;p<n;p++)eligible[p]=source[p*4+3]&&(!r.randomCuts||!ink[p])?1:0;
   const mask=new Uint8Array(maskInput||maskDefaults(eligible,w,h,r));
@@ -132,7 +134,8 @@ async function bake(map,rules,base){
   let result=original;
   for(const r of rules){
     const [B,overlay]=await Promise.all([image(r.maskB,base),image(r.overlay,base)]);
-    result=bakeStatic(result,w,h,r,mask(B),rgba(overlay));
+    let cutMask=mask(B);if(r.randomCuts&&!cutMask){const eligible=new Uint8Array(w*h),ink=ruinInkMask(original,w,h);for(let p=0;p<eligible.length;p++)eligible[p]=original[p*4+3]&&!ink[p]?1:0;cutMask=maskDefaults(eligible,w,h,r);}
+    result=bakeStatic(result,w,h,r,cutMask,rgba(overlay));
   }
   lastGrowth={frames:1,moving:0};
   if(bakedBytes+result.byteLength>MAX_BAKED_BYTES)throw Error('Actor surface texture budget reached');

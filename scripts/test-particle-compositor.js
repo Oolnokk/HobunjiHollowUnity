@@ -14,6 +14,11 @@ const anatomySource=fs.readFileSync('docs/js/particle-anatomy.js','utf8');
     copy(v){return this.set(v.x,v.y,v.z);}
     setScalar(v){return this.set(v,v,v);}
     applyQuaternion(){return this;}
+    sub(v){return this.set(this.x-v.x,this.y-v.y,this.z-v.z);}
+    multiplyScalar(k){return this.set(this.x*k,this.y*k,this.z*k);}
+    length(){return Math.hypot(this.x,this.y,this.z);}
+    addScaledVector(v,k){return this.set(this.x+v.x*k,this.y+v.y*k,this.z+v.z*k);}
+    add(v){return this.addScaledVector(v,1);}
   }
   class Quaternion {setFromEuler(){return this;}copy(){return this;}invert(){return this;}}
   class Euler extends Vector {}
@@ -71,6 +76,15 @@ const anatomySource=fs.readFileSync('docs/js/particle-anatomy.js','utf8');
   const fire={type:'fire',name:'canonical',size:.19,rate:38,lifetime:.72,colorA:'#ffd45a',colorB:'#ff3d12',attachedPartId:'ash'};
   const fx=A.create({version:1,layers:[{...A.preset('fire'),colorA:'#112233',colorB:'#445566'}]},{scene:currentScene,fireTemplate:fire});fx.update(.1);assert.equal(legacyCalls,1);assert.equal(legacyRecord.colorA,'#112233');assert.equal(fire.colorA,'#ffd45a');assert.equal(legacyRecord.attachedPartId,undefined);fx.dispose();assert.equal(legacyDisposed,1);
   assert.throws(()=>A.importedFurniture(fire));
+  {
+  let strength=.1; // Live status intensity changes should not rebuild the aura or interrupt it at the cycle boundary.
+  const aura=A.create({version:1,layers:[{type:'magic',magicId:'spirit-wisp',anchor:'source',space:'attached',burst:1,rate:0,life:1,lifeRandom:0,duration:0,size:.34,sizeRandom:0,gravity:0,speed:0,orientation:'fixed',sizeCurve:[1,1,1,1,1]}]},{scene:currentScene,anchors:{source},loop:true,statusKind:'enhancedOhthic',statusIntensity:()=>strength});
+  aura.update(.07);assert.equal(aura.liveCount,1);const auraSprite=aura.root.children[0].children[0],small=auraSprite.scale.x;strength=1;
+  for(let i=0;i<50;i++){aura.update(.07);assert.equal(aura.liveCount,1);}assert.ok(auraSprite.scale.x>small*2);aura.dispose();
+  const trailRecipe={version:1,layers:[{type:'magic',magicId:'spirit-wisp',anchor:'source',space:'released',burst:1,rate:0,life:1,lifeRandom:0,size:.1,speed:1,gravity:0,spread:0,inheritVelocity:true}]};
+  strength=.1;const weak=A.create(trailRecipe,{scene:currentScene,anchors:{source},loop:true,statusKind:'enhancedTothal',statusIntensity:()=>strength});weak.update(.1);const weakY=weak.root.children[0].children[0].position.y;for(let i=0;i<4;i++)weak.update(.1);assert.equal(weak.liveCount,0);weak.dispose();
+  strength=1;const strong=A.create(trailRecipe,{scene:currentScene,anchors:{source},loop:true,statusKind:'enhancedTothal',statusIntensity:()=>strength});strong.update(.1);assert.ok(strong.root.children[0].children[0].position.y>weakY);for(let i=0;i<4;i++)strong.update(.1);assert.equal(strong.liveCount,1);strong.dispose();
+  }
   const before=currentScene.children.length;assert.throws(()=>A.create({version:1,layers:[A.preset('fire')]},{scene:currentScene}));assert.equal(currentScene.children.length,before);
   const joint=new Group();joint.position.set(3,2,1);source.add(joint);joint.name='left_foot';const legs={group:{getObjectByName:n=>n==='left_foot'?joint:null}};const anatomy=w.ParticleAnatomy.create(source,{legs});assert.ok(anatomy.available().includes('leftFoot'));assert.equal(anatomy.resolve('leftFoot',new Vector()).x,5);assert.equal(anatomy.resolve('rightFoot',new Vector()),null);
   // Source-pixel anchor regression: padded portrait with a long neck and lower torso.
