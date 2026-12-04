@@ -34,10 +34,9 @@ assert.ok(probe.includes('orientation.premultiply(parent.quaternion)'), 'leg hea
 assert.ok(probe.includes('legsWorld='), 'copied trace includes the world-space leg direction');
 assert.ok(probe.includes('feetWorld='), 'copied trace distinguishes root yaw from individual feet');
 assert.ok(probe.includes('travel='), 'copied trace compares direction with actual movement');
-assert.ok(probe.includes("finish('composed-render')"), 'render-scoped dump identifies the composed pose separately from the fallback');
-// Exercise the live temporal sampler without exposing a new game API.
+// Check the local pet selected by the explicit rig dump without exposing a new game API.
 const window = {};
-vm.runInNewContext(probe.replace(/\}\)\(\);\s*$/, 'window.sampleShoulder = _pixelProbeShoulderPetTransformDebug; })();'), {
+vm.runInNewContext(probe.replace(/\}\)\(\);\s*$/, 'window.sampleShoulder = _pixelProbeLocalShoulderPet; })();'), {
   window,
   THREE: { Raycaster: class {} },
   performance: { now: () => 17 }, // Deterministic sample timestamp without a browser clock.
@@ -55,7 +54,7 @@ const others = [
 ];
 const companionObjects = new Set([...others, pet]);
 window.PixelProbe.init({ player, companionObjects, getCurrentArea: () => 'farm' });
-assert.equal(window.sampleShoulder().pngRot, 0.8, 'temporal diagnostics use the living, local shoulder pet');
+assert.equal(window.sampleShoulder(), pet, 'the explicit dump selects the living, local shoulder pet');
 companionObjects.delete(pet);
-assert.equal(window.sampleShoulder(), null, 'only a rendered, living local shoulder pet enters the trace');
+assert.equal(window.sampleShoulder(), null, 'only a rendered, living local shoulder pet enters the dump');
 console.log('Player-facing Pixel Probe diagnostic wiring checks passed.');

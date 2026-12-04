@@ -62,42 +62,6 @@
     return null;
   }
 
-  function _pixelProbeShoulderPetTransformDebug() {
-    const pet = _pixelProbeLocalShoulderPet(); // Read the currently attached pet on each sampled frame.
-    if (!pet?.avatarRef?.group) return null;
-    const group = pet.avatarRef.group;
-    group.updateMatrixWorld?.(true);
-    const groupQuat = group.getWorldQuaternion?.(new THREE.Quaternion());
-    const groupEuler = group.getWorldRotation?.(new THREE.Euler(0, 0, 0, 'YXZ'));
-    const planes = {};
-    for (const [label, plane] of [['front', pet.avatarRef.frontPlane], ['back', pet.avatarRef.backPlane]]) {
-      if (!plane) continue;
-      plane.updateMatrixWorld?.(true);
-      const elements = plane.matrixWorld.elements;
-      const worldQuat = plane.getWorldQuaternion?.(new THREE.Quaternion());
-      const up = new THREE.Vector3(elements[4], elements[5], elements[6]).normalize();
-      const normal = new THREE.Vector3(elements[8], elements[9], elements[10]).normalize();
-      planes[label] = {
-        localEuler: [plane.rotation.x, plane.rotation.y, plane.rotation.z],
-        localQuat: [plane.quaternion.x, plane.quaternion.y, plane.quaternion.z, plane.quaternion.w],
-        worldQuat: worldQuat ? [worldQuat.x, worldQuat.y, worldQuat.z, worldQuat.w] : null,
-        worldYaw: Math.atan2(normal.x, normal.z),
-        upY: up.y,
-        normal: [normal.x, normal.y, normal.z],
-        renderDebug: plane.userData?.hobunjiShoulderPetRenderDebug || null,
-      };
-    }
-    return {
-      time: performance.now(),
-      movementSpeed: Math.hypot(pet.vx || 0, pet.vy || 0),
-      groupYaw: groupEuler?.y ?? group.rotation.y,
-      groupWorldQuaternion: groupQuat ? [groupQuat.x, groupQuat.y, groupQuat.z, groupQuat.w] : null,
-      pngRot: pet.pngRot,
-      groupRot: pet.groupRot,
-      planes,
-    };
-  }
-
   // Probe-only snapshot: compare the live leg frame against logical facing and
   // travel, without a per-frame gameplay hook or mirrored-scale decomposition.
   function _pixelProbeLegFacingDebug() {
@@ -257,87 +221,8 @@
     return { unique, mins, maxs, samples: colors.length };
   }
 
-  // Walks up from a raycast hit to find which avatar (if any) owns it —
-  // the player, an NPC walker, or a companion/mount/livestock creature —
-  // and reports that owner's own current body colors alongside whatever
-  // material the probe hit. Lets a tap on a procedural foot (or any
-  // other body-color-tinted part) directly answer "does this material's
-  // resolved color actually match this character's chosen body color"
-  // without a separate headless pixel-sampling pass.
   function _pixelProbeOwnerInfo(object) {
-    let node = object;
-    while (node) {
-      if (node === deps.playerMesh) {
-        const appearance = deps.getPlayerData()?.appearance || {};
-        return { kind: 'player', label: 'player', speciesId: appearance.speciesId, gender: appearance.gender, bodyColors: appearance.bodyColors, root: deps.playerMesh };
-      }
-      for (const w of deps.npcWalkers) {
-        if (node === w.root) {
-          const appearance = w.rec?.appearance || {};
-          return { kind: 'npc', label: w.rec?.name || w.rec?.id || 'npc', speciesId: appearance.speciesId, gender: appearance.gender, bodyColors: w.profile?.bodyColors || appearance.bodyColors, walker: w, perpState: w.perpState, root: w.root };
-        }
-      }
-      for (const c of new Set([...(deps.companionObjects || []), ...(deps.hostileObjects || []), ...(deps.animalObjects || [])])) {
-        if (node === c.avatarRef?.group) {
-          const sizeClass = c.genotype?.sizeClass || c.def?.defaultSizeClass || 'medium'; // Makes size mutations visible in copied mobile probe reports.
-          const scaleLabel = `${Math.round((c.visualScaleX || 1) * 100)}%×${Math.round((c.visualScaleY || 1) * 100)}%`; // Confirms the authored class scale reached this live mesh.
-          const renderedScaleLabel = `${Math.round((c.avatarRef.group.scale.z || 1) * 100)}%w×${Math.round((c.avatarRef.group.scale.y || 1) * 100)}%h`; // Reports the rotated billboard's actual visible width/height axes.
-          return { kind: 'creature', label: `${c.creatureKey || 'creature'}${c.stableRole ? ` (${c.stableRole})` : ''} · ${sizeClass} configured ${scaleLabel} · rendered ${renderedScaleLabel}`, speciesId: c.creatureKey, gender: null, bodyColors: c.genotype?.base ? { A: c.genotype.base.color ? { hex: c.genotype.base.color } : null } : null, perpState: c.perpState, root: c.avatarRef.group };
-        }
-      }
-      node = node.parent;
-    }
-    return null;
-  }
-
-  // Node-by-node local position/rotation for every part of the hit character's
-  // rig (avatar body, head/neck bone, hand sockets, and — for the player only,
-  // since that's the one live tool-tracking case — the tool holder, which the
-  // combat/weapon system parents as a SIBLING of playerMesh rather than a
-  // child of it). Shares window.HobunjiTransformDump with the Attack Animation
-  // Editor's own "Dump preview transforms" button so the two reports are
-  // directly diffable field-for-field.
-  function _pixelProbeTransformDumpLines(hits) {
-    const dumpApi = window.HobunjiTransformDump;
-    if (!dumpApi) return Promise.resolve(null);
-    const owner = hits.map(h => _pixelProbeOwnerInfo(h.object)).find(o => o?.root);
-    if (!owner) return Promise.resolve(null);
-
-    function buildLines(captureMode = 'between-renders') {
-      const lines = ['', `=== Local transform dump: ${owner.kind} "${owner.label}" (compare against the same dump taken in the Attack Animation Editor) ===`];
-      lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(owner.root), { title: `${owner.kind} rig` }));
-      if (owner.kind === 'player') lines.push(`Leg orientation (${captureMode}): ${_pixelProbeLegFacingLine(_pixelProbeLegFacingDebug())}`); // Compare rendered pose with the normal gameplay trace.
-      if (owner.kind === 'player' && deps.toolHolder) {
-        lines.push('');
-        lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(deps.toolHolder), { title: 'player tool holder (parented as a sibling of playerMesh, not a child)' }));
-      }
-      return lines;
-    }
-
-    const composer = window.PlayerBodyTransformComposer;
-    if (owner.kind !== 'player' || !composer?.captureNextRenderTransforms) return Promise.resolve(buildLines());
-
-    // PlayerBodyTransformComposer applies body-tilt channels (e.g. the idle
-    // weapon-drawn bodyYaw) as a TEMPORARY delta to playerMesh/toolHolder only
-    // during the actual WebGLRenderer.render() call, then undoes it immediately
-    // after. Dumping between frames (the plain buildLines() path above) would
-    // read playerMesh/toolHolder back in their resting, untilted state while
-    // the hand sockets — synced during that same render, against the
-    // momentarily-tilted toolHolder — are left in their tilted state, an
-    // internally inconsistent snapshot that looks like a bogus editor/game
-    // desync. Wait for one real frame and dump from inside it instead, so
-    // every part of the report reflects the exact same as-rendered state.
-    return new Promise(resolve => {
-      let settled = false;
-      const finish = (captureMode = 'between-renders') => {
-        if (settled) return;
-        settled = true;
-        resolve(buildLines(captureMode));
-      };
-      const scheduled = composer.captureNextRenderTransforms(() => finish('composed-render'));
-      if (!scheduled) { finish(); return; }
-      setTimeout(finish, 500); // Fallback if the game loop is paused/stalled — a resting-state report beats none.
-    });
+    return window.HobunjiCharacterRigPixelProbe?.ownerInfo(object, deps);
   }
 
   function _runtimeVirtualRigTransform(label, transform, parent, source) {
@@ -420,49 +305,15 @@
       gender: appearance.gender || '-',
       coordinateSpace: 'player-root local + live world',
     });
-    if (facingSamples.length) {
-      const petSamples = facingSamples.map(sample => sample.shoulderPetTransform).filter(Boolean);
-      if (petSamples.length > 1) {
-        const angleDelta = (a, b) => {
-          let d = a - b;
-          while (d > Math.PI) d -= Math.PI * 2;
-          while (d < -Math.PI) d += Math.PI * 2;
-          return d;
-        };
-        const summarizePlane = label => {
-          const entries = petSamples.map(sample => sample.planes?.[label]).filter(Boolean);
-          let maxYawStep = 0, maxQuatStep = 0, minUpY = 1, downFrames = 0;
-          for (let i = 0; i < entries.length; i++) {
-            minUpY = Math.min(minUpY, Number(entries[i].upY));
-            if (entries[i].upY < 0) downFrames++;
-            if (i) {
-              maxYawStep = Math.max(maxYawStep, Math.abs(angleDelta(entries[i].worldYaw, entries[i - 1].worldYaw)) * 180 / Math.PI);
-              const qa = entries[i].worldQuat, qb = entries[i - 1].worldQuat;
-              if (qa && qb) {
-                const dot = Math.min(1, Math.abs(qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3]));
-                maxQuatStep = Math.max(maxQuatStep, 2 * Math.acos(dot) * 180 / Math.PI);
-              }
-            }
-          }
-          return { label, count: entries.length, maxYawStep, maxQuatStep, minUpY, downFrames };
-        };
-        const front = summarizePlane('front'), back = summarizePlane('back');
-        lines.push('');
-        lines.push('=== Shoulder-pet motion transform trace ===');
-        const pausedCount = facingSamples.filter(sample => sample.paused).length;
-        lines.push('Samples=' + petSamples.length + ' movementSpeed=' + Math.max(...petSamples.map(sample => sample.movementSpeed || 0)).toFixed(3) + ' paused=' + pausedCount + '/' + facingSamples.length + ' maxGroupYawStep=' + Math.max(...petSamples.slice(1).map((sample, i) => Math.abs(angleDelta(sample.groupYaw, petSamples[i].groupYaw)) * 180 / Math.PI), 0).toFixed(2) + '°');
-        for (const info of [front, back]) lines.push('Plane ' + info.label + ': maxWorldYawStep=' + info.maxYawStep.toFixed(2) + '° maxQuaternionStep=' + info.maxQuatStep.toFixed(2) + '° minWorldUpY=' + info.minUpY.toFixed(4) + ' downFrames=' + info.downFrames + '/' + info.count);
-        if (front.downFrames || back.downFrames || front.maxQuatStep > 90 || back.maxQuatStep > 90) lines.push('>>> TRANSFORM FLIP DETECTED — a plane pointed downward or made a >90° world-orientation jump during the sampled motion window.');
-      }
-    }
-
+    const shoulderLines = _pixelProbeLocalShoulderPet() ? _pixelProbeShoulderPetLines() : [];
     const resultEl = document.getElementById('debugProbeResult');
-    if (resultEl) resultEl.textContent = report;
+    const fullReport = [report, ...shoulderLines].join('\n'); // Detailed pet diagnostics belong to the explicit rig dump.
+    if (resultEl) resultEl.textContent = fullReport;
     const screenshotEl = document.getElementById('debugProbeScreenshot');
     if (screenshotEl) screenshotEl.style.display = 'none';
     _setDebugView('probe');
     deps.showToast?.('Runtime rig transforms dumped — Copy exports this report.', true);
-    return report;
+    return fullReport;
   }
 
   // bodyColors slots are almost never stored as absolute color — they're
@@ -591,17 +442,10 @@
     return null;
   }
 
-  function _pixelProbeShoulderPetLines(hits) {
-    const isDescendant = _pixelProbeIsDescendant; // Use the same ancestry check for both creature roles.
-    const liveActivePet = _pixelProbeLocalShoulderPet(); // Match the temporal trace's owner and area selection.
+  function _pixelProbeShoulderPetLines() {
+    const liveActivePet = _pixelProbeLocalShoulderPet(); // Inspect the local player's currently attached pet.
     const _petLayeringPet = deps.getPetLayeringPet();
     const _petLayeringActive = deps.getPetLayeringActive();
-    const hitObjects = hits.map(h => h.object);
-    const hitPlayer = hitObjects.some(o => isDescendant(o, deps.playerMesh));
-    const hitTrackedPet = hitObjects.some(o => isDescendant(o, _petLayeringPet?.avatarRef?.group));
-    const hitLivePet = hitObjects.some(o => isDescendant(o, liveActivePet?.avatarRef?.group));
-    if (!hitPlayer && !hitTrackedPet && !hitLivePet) return null;
-
     const lines = ['', '=== Shoulder-pet diagnostics ==='];
     const compositor = window.HeldObjectRenderOrder?.snapshot?.() || {};
     const petPolicy = compositor.shoulderPetCompositor || {};
@@ -1020,6 +864,12 @@
     _pixelProbeRaycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
     const activeScene = deps.getActiveScene();
     const hits = _pixelProbeRaycaster.intersectObjects(activeScene.children, true);
+    const rigDiagnostics = window.HobunjiCharacterRigPixelProbe; // One owner for hit ownership and transform text.
+    const rigOwner = rigDiagnostics?.selectOwnedHit(hits, deps)?.owner; // Select before probe-only renders or any asynchronous work.
+    const finishDomainReports = window.PixelProbeReports?.begin({
+      ray: _pixelProbeRaycaster.ray.clone(),
+      hits, area: currentArea, // Identify the tapped floor even if publication follows an area transition.
+    }); // Sample collision on this exact click before any probe-only renders.
 
     // Screenshot of the exact moment of the click/tap, BEFORE any of the
     // isolation checks below mutate visibility — lets a probe that finds
@@ -1818,16 +1668,21 @@
         +' status='+melodyCamera.reason);
     }
 
-    const shoulderPetLines = _pixelProbeShoulderPetLines(hits);
-    if (shoulderPetLines) lines.push(...shoulderPetLines);
     const companionYawLines = _pixelProbeCompanionYawLines(hits); // Tap a ground Nelk to inspect its actual paper-fold state on mobile.
     if (companionYawLines) lines.push(...companionYawLines);
 
     const npcSchedulingLines = _pixelProbeNpcSchedulingLines(hits);
     if (npcSchedulingLines) lines.push(...npcSchedulingLines);
 
-    const transformDumpLines = await _pixelProbeTransformDumpLines(hits);
-    if (transformDumpLines) lines.push(...transformDumpLines);
+    try {
+      const rigLines = await rigDiagnostics?.captureTransformLines(rigOwner, {
+        toolHolder: deps.toolHolder,
+        readLegLine: () => _pixelProbeLegFacingLine(_pixelProbeLegFacingDebug()),
+      });
+      if (rigLines) lines.push(...rigLines);
+    } catch (error) {
+      lines.push('Character rig diagnostics unavailable: ' + String(error?.message || error));
+    }
 
     if (blendCheck) {
       lines.push('');
@@ -1879,7 +1734,6 @@
           facing: _pixelProbeCurrentFacingDebug(),
           drunk: window.HobunjiDrunkWalk?.getDebug?.() || null,
           composer: window.PlayerBodyTransformComposer?.getDebug?.() || null,
-          shoulderPetTransform: _pixelProbeShoulderPetTransformDebug(),
         });
       }
     } catch (e) { /* best-effort — the rest of the report still stands without it */ }
@@ -1949,6 +1803,7 @@
     } catch (error) {
       lines.push('Ruin occupancy diagnostics unavailable: ' + String(error?.message || error));
     }
+    if (finishDomainReports) lines.push(...finishDomainReports());
     const resultEl = document.getElementById('debugProbeResult');
     if (resultEl) resultEl.textContent = lines.join('\n');
     const screenshotEl = document.getElementById('debugProbeScreenshot');

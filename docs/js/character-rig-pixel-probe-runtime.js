@@ -1,29 +1,6 @@
-// Runtime Pixel Probe correction for character-rig diagnostics.
-//
-// Pixel Probe deliberately raycasts every object along the click ray, including
-// hidden AxesHelpers. Its original transform-dump selector took the first owned
-// hit, so an invisible player hand helper could win even when the visible object
-// the user clicked was an NPC several hits later. This bridge independently
-// resolves the same click and replaces only the transform-dump section with the
-// nearest actually-rendered owned character. It also prints the authored/runtime
-// head tuple and the live head-scale bone so mobile copied reports can prove that
-// separate head scaling really landed.
+// Character ownership and copyable rig diagnostics for the shared Pixel Probe ray.
 (() => {
   'use strict';
-
-  const PATCH_SENTINEL = '__hobunjiProbedOwnerTransformPatch';
-  const CANVAS_SENTINEL = '__hobunjiProbedOwnerTransformCapture';
-  const REPORT_FILTER_SENTINEL = '__hobunjiShoulderPetProbeNoiseFilter';
-  const REPORT_MARKER = '=== Local transform dump:';
-  const SHOULDER_PET_SECTION_PREFIX = '=== Shoulder-pet';
-  const NEXT_SECTION_MARKERS = [
-    '\n=== Blend check',
-    '\n=== Temporal flicker check',
-    '\n=== Procedural hand diagnostics',
-    '\n=== Shoulder-pet diagnostics',
-    '\n=== NPC scheduling diagnostics',
-    '\n=== Agenda / Activity Planner',
-  ];
 
   function effectivelyVisible(object) {
     let node = object; // Walked below so a visible child under a hidden helper parent cannot masquerade as rendered.
@@ -46,7 +23,7 @@
         const appearance = deps.getPlayerData?.()?.appearance || {};
         return {
           kind: 'player', label: 'player', root: deps.playerMesh,
-          speciesId: appearance.speciesId, gender: appearance.gender,
+          speciesId: appearance.speciesId, gender: appearance.gender, bodyColors: appearance.bodyColors,
         };
       }
       for (const walker of deps?.npcWalkers || []) {
@@ -55,14 +32,24 @@
         return {
           kind: 'npc', label: walker.rec?.name || walker.rec?.id || 'npc', root: walker.root,
           speciesId: appearance.speciesId, gender: appearance.gender, walker,
+          bodyColors: walker.profile?.bodyColors || appearance.bodyColors, perpState: walker.perpState,
         };
       }
-      for (const creature of deps?.visualCompanionObjects || deps?.companionObjects || []) {
-        if (node !== creature?.avatarRef?.group) continue;
-        return {
-          kind: 'creature', label: creature.creatureKey || 'creature', root: creature.avatarRef.group,
-          speciesId: creature.creatureKey, gender: null, creature,
-        };
+      for (const actors of [deps?.visualCompanionObjects || deps?.companionObjects, deps?.hostileObjects, deps?.animalObjects]) {
+        for (const creature of actors || []) {
+          if (node !== creature?.avatarRef?.group) continue;
+          const sizeClass = creature.genotype?.sizeClass || creature.def?.defaultSizeClass || 'medium'; // Authored size class for the hit mesh's label.
+          const scaleLabel = `${Math.round((creature.visualScaleX || 1) * 100)}%×${Math.round((creature.visualScaleY || 1) * 100)}%`; // The configured effective scale.
+          const rendered = node.scale || {}; // Billboard width is on its root's rotated Z axis.
+          const renderedScaleLabel = `${Math.round((rendered.z || 1) * 100)}%w×${Math.round((rendered.y || 1) * 100)}%h`;
+          return {
+            kind: 'creature',
+            label: `${creature.creatureKey || 'creature'}${creature.stableRole ? ` (${creature.stableRole})` : ''} · ${sizeClass} configured ${scaleLabel} · rendered ${renderedScaleLabel}`,
+            speciesId: creature.creatureKey, gender: null, root: node, creature,
+            bodyColors: creature.genotype?.base ? { A: creature.genotype.base.color ? { hex: creature.genotype.base.color } : null } : null,
+            perpState: creature.perpState,
+          };
+        }
       }
       node = node.parent;
     }
@@ -70,14 +57,19 @@
   }
 
   function selectOwnedHit(hits, deps) {
-    const owned = (hits || []).map(hit => ({ hit, owner: ownerInfo(hit?.object, deps) })).filter(entry => entry.owner?.root); // Used below to preserve ray order while preferring real rendered surfaces.
-    const renderedSurface = owned.find(({ hit }) => {
-      const object = hit?.object;
-      return effectivelyVisible(object) && !!(object?.isMesh || object?.isSkinnedMesh || object?.isSprite);
-    });
-    if (renderedSurface) return renderedSurface;
-    const visibleOwned = owned.find(({ hit }) => effectivelyVisible(hit?.object));
-    return visibleOwned || owned[0] || null;
+    let firstOwned = null; // Fallback for a ray containing only hidden rig helpers.
+    let firstVisible = null; // Fallback for visible owned helpers with no rendered owned surface.
+    for (const hit of hits || []) {
+      const object = hit?.object; // The exact mesh or helper hit by the main probe ray.
+      const owner = ownerInfo(object, deps); // Shared with per-hit color and NPC scheduling diagnostics.
+      if (!owner?.root) continue;
+      const entry = { hit, owner }; // Preserve the ray's nearest-first ordering inside each priority.
+      firstOwned ??= entry;
+      if (!effectivelyVisible(object)) continue;
+      if (object.isMesh || object.isSkinnedMesh || object.isSprite) return entry;
+      firstVisible ??= entry;
+    }
+    return firstVisible || firstOwned;
   }
 
   function traverseFind(root, predicate) {
@@ -148,148 +140,48 @@
     return lines;
   }
 
-  function buildOwnerTransformSection(owner) {
-    const dumpApi = window.HobunjiTransformDump;
+  // The player and tool holder receive a temporary composed pose during drawing.
+  // Capture them together before the composer restores their persistent transforms.
+  async function captureTransformLines(owner, { toolHolder, readLegLine } = {}) {
+    const dumpApi = window.HobunjiTransformDump; // Same serializer consumed by the Attack Animation Editor.
     if (!owner?.root || !dumpApi?.dumpSubtree || !dumpApi?.formatReport) return null;
-    const lines = [`=== Local transform dump: ${owner.kind} "${owner.label}" (selected from the nearest visible owned ray hit) ===`];
-    lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(owner.root), { title: `${owner.kind} rig` }));
-    if (owner.kind === 'carried family child') {
-      const data = owner.root.userData; // The carry proxy has baked art and an independently animated limb subtree.
-      lines.push(`Family rig: stage=${owner.walker?._childPhase || owner.walker?.rec?.childGrowthStage || '-'} carryArt=${data.familyBabyArtMode || '-'} height=${fmt(data.familyBabyHeight)}`);
-    } else {
-      lines.push(...headDiagnosticLines(owner));
-    }
-    return lines.join('\n');
-  }
 
-  function stripShoulderPetSections(report) {
-    const lines = String(report || '').split('\n'); // Rebuilt below so shoulder-pet-only debug blocks never reach copied Pixel Probe reports.
-    const filtered = [];
-    let skipping = false;
-    for (const line of lines) {
-      if (line.startsWith(SHOULDER_PET_SECTION_PREFIX)) {
-        skipping = true;
-        continue;
+    function buildLines(mode = 'between-renders') {
+      const lines = ['', `=== Local transform dump: ${owner.kind} "${owner.label}" (selected from the nearest visible owned ray hit) ===`];
+      lines.push(dumpApi.formatReport(dumpApi.dumpSubtree(owner.root), { title: `${owner.kind} rig` }));
+      if (owner.kind === 'carried family child') {
+        const data = owner.root.userData; // Carried children have their own root and independently animated limbs.
+        lines.push(`Family rig: stage=${owner.walker?._childPhase || owner.walker?.rec?.childGrowthStage || '-'} carryArt=${data.familyBabyArtMode || '-'} height=${fmt(data.familyBabyHeight)}`);
+      } else {
+        lines.push(...headDiagnosticLines(owner));
       }
-      if (skipping && line.startsWith('=== ')) skipping = false;
-      if (!skipping) filtered.push(line);
+      if (owner.kind === 'player' && readLegLine) lines.push(`Leg orientation (${mode}): ${readLegLine()}`);
+      if (owner.kind === 'player' && toolHolder) {
+        lines.push('', dumpApi.formatReport(dumpApi.dumpSubtree(toolHolder), { title: 'player tool holder (parented as a sibling of playerMesh, not a child)' }));
+      }
+      return lines;
     }
-    return filtered.join('\n').replace(/\n{3,}/g, '\n\n');
-  }
 
-  function replaceTransformSection(report, owner) {
-    const replacement = buildOwnerTransformSection(owner);
-    if (!replacement) return stripShoulderPetSections(report);
-    const text = String(report || '');
-    const start = text.indexOf(REPORT_MARKER);
-    if (start < 0) return stripShoulderPetSections(`${text}${text.endsWith('\n') || !text ? '' : '\n\n'}${replacement}`);
-    let end = text.length; // Shortened below to the first known top-level Pixel Probe section after the transform dump.
-    for (const marker of NEXT_SECTION_MARKERS) {
-      const index = text.indexOf(marker, start + REPORT_MARKER.length);
-      if (index >= 0 && index < end) end = index;
-    }
-    const before = text.slice(0, start);
-    const after = text.slice(end);
-    return stripShoulderPetSections(`${before}${replacement}${after.startsWith('\n') || !after ? '' : '\n'}${after}`);
-  }
+    const composer = window.PlayerBodyTransformComposer; // Supplies the one-shot composed-frame capture when gameplay is running.
+    if (owner.kind !== 'player' || !composer?.captureNextRenderTransforms) return buildLines();
 
-  function installReportNoiseFilter() {
-    const resultEl = document.getElementById('debugProbeResult');
-    if (!resultEl || resultEl[REPORT_FILTER_SENTINEL] || typeof MutationObserver !== 'function') return false;
-    resultEl[REPORT_FILTER_SENTINEL] = true;
-    const applyFilter = () => {
-      const current = resultEl.textContent || '';
-      const filtered = stripShoulderPetSections(current);
-      if (filtered !== current) resultEl.textContent = filtered;
-    };
-    const observer = new MutationObserver(applyFilter); // Covers every probe result, including world/crop clicks that have no character owner.
-    observer.observe(resultEl, { childList: true, characterData: true, subtree: true });
-    applyFilter();
-    return true;
-  }
-
-  function installCapture(api, deps) {
-    const canvas = deps?.renderer?.domElement;
-    const camera = deps?.camera;
-    if (!canvas?.addEventListener || !camera || canvas[CANVAS_SENTINEL]) return;
-    canvas[CANVAS_SENTINEL] = true;
-    const raycaster = new THREE.Raycaster(); // Dedicated probe-only raycaster; it never mutates the gameplay interaction raycaster.
-
-    canvas.addEventListener('pointerdown', event => {
-      if (!api.armed) return;
-      const scene = deps.getActiveScene?.();
-      const rect = canvas.getBoundingClientRect?.();
-      if (!scene || !rect?.width || !rect?.height) return;
-      const ndc = {
-        x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        y: -((event.clientY - rect.top) / rect.height) * 2 + 1,
-      }; // Same screen-to-NDC conversion used by Pixel Probe's own click handler.
-      raycaster.setFromCamera(ndc, camera);
-      const selected = selectOwnedHit(raycaster.intersectObjects(scene.children || [], true), deps); // Captures the owner before Pixel Probe's once-only handler stops propagation.
-      if (!selected?.owner) return;
-
-      const resultEl = document.getElementById('debugProbeResult');
-      if (!resultEl || typeof MutationObserver !== 'function') return;
-      let patched = false; // Prevents our own textContent write from recursively triggering another replacement.
-      const applyCorrection = () => {
-        if (patched) return true;
-        const current = resultEl.textContent || '';
-        if (!current.includes(REPORT_MARKER)) return false;
-        patched = true;
-        observer.disconnect();
-        resultEl.textContent = replaceTransformSection(current, selected.owner);
-        return true;
-      };
-      const observer = new MutationObserver(() => applyCorrection()); // Waits for Pixel Probe's async screenshot/isolation work to finish and publish the complete report.
-      observer.observe(resultEl, { childList: true, characterData: true, subtree: true });
-      setTimeout(() => { if (!applyCorrection()) observer.disconnect(); }, 2500);
-    }, { capture: true });
-  }
-
-  function patchPixelProbe(api) {
-    if (!api || api[PATCH_SENTINEL] || typeof api.init !== 'function') return api;
-    const originalInit = api.init; // May already include config.js's town-height wrapper; preserve the complete existing chain.
-    api.init = function characterRigPixelProbeInit(injectedDeps) {
-      const result = originalInit.call(this, injectedDeps);
-      installReportNoiseFilter();
-      installCapture(api, injectedDeps);
-      return result;
-    };
-    api[PATCH_SENTINEL] = true;
-    return api;
-  }
-
-  function installNowOrInterceptAssignment() {
-    if (window.PixelProbe) {
-      patchPixelProbe(window.PixelProbe);
-      return;
-    }
-    const prior = Object.getOwnPropertyDescriptor(window, 'PixelProbe'); // config.js may already own a setter here; chain it instead of replacing and losing its town-height hook.
-    if (prior && prior.configurable === false) return;
-    let assigned = prior && !prior.get && !prior.set ? prior.value : undefined; // Fallback storage only when no prior accessor owns the value.
-    Object.defineProperty(window, 'PixelProbe', {
-      configurable: true,
-      enumerable: prior?.enumerable ?? true,
-      get() {
-        return prior?.get ? prior.get.call(window) : assigned;
-      },
-      set(value) {
-        if (prior?.set) prior.set.call(window, value);
-        else assigned = value;
-        const installed = prior?.get ? prior.get.call(window) : assigned;
-        patchPixelProbe(installed);
-      },
+    return new Promise((resolve, reject) => {
+      let timer; // A stalled or paused scene falls back to a between-renders dump.
+      let settled = false; // A callback arriving after the fallback cannot format a second time.
+      function finish(mode) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { resolve(buildLines(mode)); }
+        catch (error) { reject(error); }
+      }
+      const scheduled = composer.captureNextRenderTransforms(() => finish('composed-render'));
+      if (!scheduled) finish();
+      else if (!settled) timer = setTimeout(finish, 500);
     });
   }
 
   window.HobunjiCharacterRigPixelProbe = Object.freeze({
-    effectivelyVisible,
-    ownerInfo,
-    selectOwnedHit,
-    headDiagnosticLines,
-    stripShoulderPetSections,
-    replaceTransformSection,
-  }); // Small public diagnostic surface used by the regression test and mobile console checks.
-
-  installNowOrInterceptAssignment();
+    ownerInfo, selectOwnedHit, headDiagnosticLines, captureTransformLines,
+  });
 })();
