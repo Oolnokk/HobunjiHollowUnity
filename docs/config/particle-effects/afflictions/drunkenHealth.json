@@ -68,38 +68,12 @@
       ],
       "orientationOffset": 0,
       "stretch": 1,
-      "outline2D": true,
+      "outline2D": false,
       "outlineThickness": 6,
-      "occludesActor": true,
+      "occludesActor": false,
       "enabled": false
     }
   ],
-  "surfaces": [
-    {
-      "name": "Warm facial flush",
-      "mode": "reveal",
-      "shape": "patches",
-      "regions": [
-        "portrait"
-      ],
-      "outline": 0,
-      "color": "#bc594d",
-      "opacity": 0.34,
-      "patches": [
-        {
-          "x": 0.32,
-          "y": 0.24,
-          "rx": 0.17,
-          "ry": 0.12
-        },
-        {
-          "x": 0.68,
-          "y": 0.24,
-          "rx": 0.17,
-          "ry": 0.12
-        }
-      ]
-    }
-  ],
+  "surfaces": [],
   "effectMode": "cycle"
 }

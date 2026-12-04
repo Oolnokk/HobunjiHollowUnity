@@ -71,8 +71,10 @@
       "outline2D": false,
       "outlineThickness": 6,
       "occludesActor": false,
-      "facing": "ground"
+      "facing": "ground",
+      "enabled": false
     }
   ],
-  "effectMode": "cycle"
+  "effectMode": "cycle",
+  "surfaces": []
 }

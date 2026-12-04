@@ -68,11 +68,12 @@
       ],
       "orientationOffset": 0,
       "stretch": 1,
-      "outline2D": true,
+      "outline2D": false,
       "outlineThickness": 6,
-      "occludesActor": true,
+      "occludesActor": false,
       "enabled": false
     }
   ],
-  "effectMode": "cycle"
+  "effectMode": "cycle",
+  "surfaces": []
 }

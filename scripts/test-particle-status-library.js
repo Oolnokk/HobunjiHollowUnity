@@ -37,13 +37,17 @@ const darkMagic=new Set(["leadboundStamina","soulweightedHealth","rentHealth"]);
 for(const entry of manifest.entries){
   const recipe=window.ParticleCompositor.normalize(JSON.parse(read(base+entry.path)));
   const {particles,sprites}=window.ParticleCompositor.capacityFor(recipe);
-  for(const l of recipe.layers.filter(l=>l.enabled)){assert.equal(l.outline2D,false);assert.equal(l.glow,0);if(vividMagic.has(entry.id)){assert.ok(l.opacity>=.85);assert.equal(l.blend,darkMagic.has(entry.id)?'normal':'additive');}else assert.ok(l.opacity<=.5);}
+  for(const l of recipe.layers.filter(l=>l.enabled)){assert.equal(l.outline2D,false);assert.equal(l.glow,0);if(vividMagic.has(entry.id)){assert.ok(l.opacity>=.85);assert.equal(l.blend,darkMagic.has(entry.id)?'normal':'additive');}else assert.ok(l.opacity>=.38&&l.opacity<=.68);}
   assert.ok(particles<=12&&sprites<=20,entry.id+' cannot fit all its anchors/layers into the live status budget');
   if(entry.instantPath)assert.equal(JSON.parse(read(base+entry.instantPath)).effectMode,'instant');
 }
-for(const id of ['bruisedHealth','congealedHealth','woundedHealth','drunkenHealth','enfeebled','inhibited']){
+for(const id of ['bruisedHealth','congealedHealth','woundedHealth','enfeebled','inhibited']){
   const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
   assert.ok(recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must be paint-only');
+}
+for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','knockdown','exhausted']){
+  const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
+  assert.ok(!recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must have neither particles nor paint');
 }
 console.log(expected.length+' authored status recipes cover all core and extension resource definitions');
 
@@ -63,6 +67,9 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   };
   vm.runInNewContext(read('docs/js/status-vfx.js'),{window:live,document:{baseURI:'https://example.invalid/'},Date:{now:()=>time}});
   const advance=async(ms=125)=>{time+=ms;tick({deltaMs:ms});for(let i=0;i<6;i++)await Promise.resolve();};
+  for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown'])live.StatusVfx.changed({health:100},id,99);
+  assert.equal(enabled,false,'animation-only conditions never schedule the VFX owner');
+  assert.equal(live.StatusVfx.debugSnapshot().actors,0);
   live.StatusVfx.initialize(player);assert.ok(enabled);await advance();await advance();
   assert.equal(plays,1,'only Black Stamina reserves sprites; bruises and Exhausted are paint-only or intentionally silent');
   assert.equal(applies,1);assert.equal(lastOptions.requireComplete,true);

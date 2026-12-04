@@ -24,7 +24,7 @@
       "rate": 0,
       "life": 0.65,
       "lifeRandom": 0,
-      "size": 0.078,
+      "size": 0.084,
       "sizeRandom": 0,
       "speed": 0,
       "spread": 1,
@@ -35,7 +35,7 @@
       "colorB": "#efbd87",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.5,
+      "opacity": 0.63,
       "opacityCurve": [
         0,
         1,

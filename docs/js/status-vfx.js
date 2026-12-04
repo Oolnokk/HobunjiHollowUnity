@@ -2,6 +2,7 @@
 (function(global){
 'use strict';
 const ID='status-vfx',actors=new Map(),recipes=new Map(),pending=new Set(),MAX_CYCLE_SPRITES=56; // Reserve headroom for immediate combat effects.
+const SILENT_STATUS_IDS=new Set(['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown','exhausted']); // Animation-only states do not create visual owners or load recipes.
 let registered=false,enabled=false,elapsed=0,lastError='';
 function ensure(){
  if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',enabled:false});registered=true;}
@@ -9,7 +10,7 @@ function ensure(){
 }
 function cleanup(state){for(const i of state.loops.values())i?.dispose();state.loops.clear();if(state.root)global.ActorSurfaceEffects?.clear(state.root);state.root=null;state.anatomy=null;state.surfaceKey='';state.surfaceRetryAt=0;state.surfaceCheckAt=0;state.surfacePending=null;}
 function changed(entity,id,amount){
- if(!entity||entity.stableRole==='shoulderPet')return;let state=actors.get(entity);if(!state&&!(amount>0))return;
+ if(!entity||entity.stableRole==='shoulderPet'||(SILENT_STATUS_IDS.has(id)&&id!=='exhausted'))return;let state=actors.get(entity);if(!state&&!(amount>0))return;
  if(!state){state={amounts:Object.create(null),loops:new Map(),root:null,anatomy:null,surfaceKey:'',missing:0,cooldowns:Object.create(null)};actors.set(entity,state);}
  if(amount>0)state.amounts[id]=amount;else{delete state.amounts[id];state.loops.get(id)?.dispose();state.loops.delete(id);}
  ensure();
@@ -20,6 +21,7 @@ function rootFor(entity){if(entity===global.Combat?.deps?.player)return global.P
 function inScene(root,scene){for(let p=root;p;p=p.parent)if(p===scene)return true;return false;}
 function request(id){if(recipes.has(id)||pending.has(id))return;pending.add(id);global.ParticleCompositor.load(id).then(def=>recipes.set(id,def)).catch(e=>{lastError=String(e.message||e);recipes.set(id,null);}).finally(()=>pending.delete(id));}
 function trigger(entity,id){
+ if(SILENT_STATUS_IDS.has(id))return;
  try{const scene=global.WorldRenderPipeline?.getActiveScene?.(),root=rootFor(entity);if(!scene||!root?.getWorldPosition||!inScene(root,scene))return;
  const key='status-'+id+'-burst',state=actors.get(entity),now=global.performance?.now?.()||Date.now();
  if(state&&(state.cooldowns[id]||-Infinity)+100>now)return;
@@ -33,8 +35,8 @@ function frame({deltaMs}){
  let cycleSprites=0;for(const state of actors.values())for(const i of state.loops.values())if(i&&!i.disposed)cycleSprites+=i.spriteCapacity||0;
  for(const [entity,state] of actors){
   try{
-   if(entity.exhaustion?.active){state.amounts.exhausted=99;state.amounts.blackStamina=Math.max(1,100-entity.exhaustion.blackStamina);}else{delete state.amounts.exhausted;delete state.amounts.blackStamina;}
-   const ids=Object.keys(state.amounts).sort(); // Stable mask composition order for identical sets of conditions.
+   if(entity.exhaustion?.active){state.amounts.blackStamina=Math.max(1,100-entity.exhaustion.blackStamina);}else{delete state.amounts.exhausted;delete state.amounts.blackStamina;}
+   const ids=Object.keys(state.amounts).filter(id=>!SILENT_STATUS_IDS.has(id)).sort(); // Stable mask composition order for identical sets of conditions.
    if(!ids.length||entity.health<=0){cleanup(state);actors.delete(entity);continue;}
    const root=rootFor(entity);if(!root?.getWorldPosition||!inScene(root,scene)){
      if(state.root)cleanup(state);state.missing+=delta;if(state.missing>5000&&entity!==global.Combat?.deps?.player)actors.delete(entity);continue;

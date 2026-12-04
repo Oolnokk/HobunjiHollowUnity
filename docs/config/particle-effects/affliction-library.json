@@ -7,7 +7,7 @@
       "category": "affliction",
       "recipe": "status-shamblingFooting",
       "path": "afflictions/shamblingFooting.json",
-      "metaphor": "Rare ashen dust near dragging feet"
+      "metaphor": "No additional VFX; existing movement and character animation communicate the condition."
     },
     {
       "id": "woundedStamina",
@@ -407,7 +407,7 @@
       "category": "affliction",
       "recipe": "status-drunkenFooting",
       "path": "afflictions/drunkenFooting.json",
-      "metaphor": "Occasional wobbling foot-level ring"
+      "metaphor": "No additional VFX; existing movement and character animation communicate the condition."
     },
     {
       "id": "drunkenHealth",
@@ -415,7 +415,7 @@
       "category": "affliction",
       "recipe": "status-drunkenHealth",
       "path": "afflictions/drunkenHealth.json",
-      "metaphor": "Warm facial flush"
+      "metaphor": "No additional VFX; existing movement and character animation communicate the condition."
     },
     {
       "id": "corrodedHealth",

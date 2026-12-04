@@ -19,7 +19,7 @@
       "rate": 2.75,
       "life": 0.58,
       "lifeRandom": 0.15,
-      "size": 0.067,
+      "size": 0.072,
       "sizeRandom": 0.2,
       "speed": 0,
       "spread": 0.25,
@@ -30,7 +30,7 @@
       "colorB": "#7d1927",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.5,
+      "opacity": 0.63,
       "opacityCurve": [
         0.4,
         1,
@@ -84,7 +84,7 @@
       "outline": 0,
       "color": "#a52735",
       "ink": "#340d17",
-      "opacity": 0.62,
+      "opacity": 0.71,
       "strips": [
         {
           "x": 0.36,

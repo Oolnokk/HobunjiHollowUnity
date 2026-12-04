@@ -73,8 +73,10 @@
       "stretch": 1,
       "outline2D": false,
       "outlineThickness": 6,
-      "occludesActor": false
+      "occludesActor": false,
+      "enabled": false
     }
   ],
-  "effectMode": "cycle"
+  "effectMode": "cycle",
+  "surfaces": []
 }
