@@ -130,7 +130,7 @@
   const heldRegistry = new SceneRegistry();
   const groundRegistry = new SceneRegistry();
   const topFaceGroundRegistry = new SceneRegistry(); // Used for meshes whose upward faces are ground but whose walls/ceiling still occlude (carved cavern shells).
-  const tintCoverRegistry = new SceneRegistry(); // Translucent water to blend over submerged feet, hands and held gear (never snow or slush: those are protected caps).
+  const tintCoverRegistry = new SceneRegistry(); // Translucent water/slush to blend over submerged feet, hands and held gear (never opaque snow).
   const protectedCoverRegistry = new SceneRegistry(); // Snow/slush, water and billboard grass must write temporary depth in the held overlay.
   const waterOccludedRegistry = new SceneRegistry(); // Procedural foot meshes, drawn in the selective x-ray overlay with real water/snow/grass depth.
   const pngDepthRegistry = new SceneRegistry(); // Used by the colorless replay to repair only cutout depth materials instead of traversing every visible object.
@@ -373,7 +373,7 @@
     const groundKind = kind === 'path' ? 'road'
       : kind === 'base-ground' ? 'terrain'
         : kind === 'walkable-floor' ? 'interior-floor' : null;
-    const tintableCover = kind === 'water'; // Slush is a protected cap, not a tint cover (see surface-occlusion-composer.js).
+    const tintableCover = kind === 'water' || kind === 'slush';
     return {
       surface: kind,
       groundXrayKind: groundKind,
@@ -399,7 +399,7 @@
     if (kind === undefined) kind = surfaceComposer?.classifyCover ? surfaceComposer.classifyCover(object) : surfaceKindForObject(object);
     return surfaceComposer?.isTintableCover
       ? surfaceComposer.isTintableCover(kind)
-      : kind === 'water';
+      : kind === 'water' || kind === 'slush';
   }
 
   function isProtectedCover(object, kind = undefined) {
@@ -4078,7 +4078,7 @@
     resetBaseReplayDiagnostics();
     const replayOthers = []; // Non-participant hands/feet/held items: drawn in the base pass, hidden from the replays.
     const held = collectVisible(heldRegistry, scene, replayOthers);
-    const tintCovers = collectVisible(tintCoverRegistry, scene); // Water foreground alpha applies to gear, hands and feet; not snow or slush caps.
+    const tintCovers = collectVisible(tintCoverRegistry, scene); // Water/slush foreground alpha applies to gear, hands and feet; not opaque snow.
     const feet = collectVisible(waterOccludedRegistry, scene, replayOthers); // Dry feet and pants stay in the ordinary base pass.
     const canTintPortraits = !!(tintCovers.length && lastBaseStencilBits >= 1
       && (waterPortraitRegistry.all.size || previouslyPresentedPet?.avatarRef));

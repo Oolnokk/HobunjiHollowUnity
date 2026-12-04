@@ -204,6 +204,49 @@ assert.equal(paintCount,++paints,'one final paint even without glyphs');
 assert.equal(anchor().y,1.8,'render rollback cannot overwrite the displayed anchor');
 bound=false;api.endKanthicGlyphFrame();worldFrameOpen=false;
 }
+// Outdoor ghost replay borrows the same quad, but has no room clipping or range fade.
+area='map_northern_cliffs';fade=0;
+const outdoor=new Scene(),ghost=new Mesh({}, {userData:{hobunjiGhostified:true},depthTest:false,opacity:.56,visible:true});
+ghost.traverse=visit=>visit(ghost);ghost.updateWorldMatrix=()=>{};outdoor.add(ghost);
+const ordinary=new Mesh({}, {depthTest:true});outdoor.add(ordinary);
+let marching=true,submitGhost=true;
+win.HarlyaoNightMarch={suppressesExterior:id=>marching&&id===area,forEachPiercingRoot:(s,visit)=>{if(s===outdoor&&submitGhost)visit(ghost);}};
+const originalDraw=renderer.render;
+let spectralDraws=0;
+renderer.render=function(s,c){
+  if(s.name==='harlyao_spectral_depth'){
+    spectralDraws++;
+    assert.equal(s.children.length,1,'only the spectral mesh is replayed');
+    const proxy=s.children[0];
+    assert.equal(proxy.kanthicPierceKind,null,'no distance-dependent rune attenuation');
+    assert.equal(proxy.material.opacity,.56,'distance never changes ghost opacity');
+    assert.equal(proxy.material.depthTest,true,'terrain must still occlude the ghost');
+    assert.equal(proxy.material.clippingPlanes,undefined,'no room clipping outdoors');
+  }
+  originalDraw.call(this,s,c);
+};
+for(const direct of [false,true]){
+  assert(api.prepareKanthicGlyphFrame(outdoor,2200,camera));
+  assert.equal(ghost.visible,false,'no duplicate base-pass ghost color');
+  assert.equal(ordinary.visible,true,'ordinary world depth remains present');
+  assert(api.hasKanthicLightingPass());
+  assert(api.renderKanthicGlyphFrame(renderer,camera,outdoor,direct));
+  assert.equal(ghost.material.depthTest,false,'borrowed depth state restored');
+  assert.equal(canvas.style.visibility,'hidden');
+  api.endKanthicGlyphFrame();assert.equal(ghost.visible,true);
+}
+assert.equal(spectralDraws,2,'both direct and outlined paths replay');
+renderer.render=function(s,c){if(s.name==='harlyao_spectral_depth')throw Error('injected spectral replay failure');originalDraw.call(this,s,c);};
+assert(api.prepareKanthicGlyphFrame(outdoor,2210,camera));
+assert.equal(api.renderKanthicGlyphFrame(renderer,camera,outdoor),false);
+api.endKanthicGlyphFrame();assert.equal(ghost.visible,true);assert.equal(ghost.material.depthTest,false);
+assert.equal(camera.layers.mask,0xffffffff);assert.equal(renderer.autoClear,true);
+renderer.render=originalDraw;
+submitGhost=false;assert(api.prepareKanthicGlyphFrame(outdoor,2220,camera));
+assert.equal(api.hasKanthicLightingPass(),false);assert.equal(canvas.style.visibility,'');
+api.endKanthicGlyphFrame();
+marching=false;assert.equal(api.prepareKanthicGlyphFrame(outdoor,2230,camera),false);
+assert.equal(ghost.visible,true);assert.equal(canvas.style.visibility,'');
 const rooms=require('../docs/js/ruin-room-system.js');
 let player={x:2,z:2},py=0;
 const session=rooms.mount({layout:{shaft:{x:10,z:10,w:10,d:10},rooms:[

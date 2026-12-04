@@ -112,6 +112,18 @@ assert.equal(audio.footstepSampleUrls('map_hobunji_town',deckTile)[0],'gravel.mp
 assert.equal(wetGrass.footstepSurfaceOverride,undefined);
 context.window.FurnitureTableSystem = {footstepSurfaceAt:()=> 'hard'};
 assert.match(audio.footstepSampleUrls('map_hobunji_town',audio.footstepTileAt('map_hobunji_town',0,0,[[wetGrass]]))[0],/hardstep_1\.mp3$/);
+let sampledFeetY;
+context.window.FurnitureTableSystem = {footstepSurfaceAt:(area,x,z,y)=>{sampledFeetY=y;return 'snow';}};
+const snowDeck = audio.footstepTileAt('map_hobunji_town',0,0,[[wetGrass]],2.5);
+assert.equal(sampledFeetY,2.5,'actor height is forwarded');
+played.length=0;
+audio.playFootstepSfx('map_hobunji_town',snowDeck);
+assert.equal(played.length,1,'authored snow contact ignores wet terrain below');
+assert.match(played[0],/sfx_snowstep_1\.mp3$/);
+assert.equal(audio.instrumentMusicGain({areaId:'map_hobunji_town',x:0,y:0}),1);
+assert.ok(audio.instrumentMusicGain({areaId:'map_hobunji_town',x:32*12,y:0})>0);
+assert.equal(audio.instrumentMusicGain({areaId:'map_hobunji_town',x:32*24,y:0}),0);
+assert.equal(audio.instrumentMusicGain({areaId:'other',x:0,y:0}),0);
 delete context.window.FurnitureTableSystem;
 assert.strictEqual(audio.footstepSurfaceKey('map_hobunji_town', TileType.PATH), 'hard', 'roads should use hardstep');
 assert.strictEqual(audio.footstepSurfaceKey('map_i_den_map_northern_cliffs_1', TileType.GRASS), 'hard', 'dens should use hardstep');

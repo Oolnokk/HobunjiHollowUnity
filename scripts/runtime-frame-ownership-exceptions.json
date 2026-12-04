@@ -285,7 +285,7 @@
     "function": "yieldFrame",
     "reason": "A reusable 'wait for next paint' helper awaited between entity-build batches while materializing the bandit army; each invocation is a single RAF deferral, not a self-perpetuating loop.",
     "migrationStage": "not-planned",
-    "line": 337
+    "line": 503
   },
   {
     "file": "docs/js/input-default-reset-ui.js",

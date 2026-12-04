@@ -408,8 +408,9 @@
     if (playerSession?.instrumentMode !== 'performance') return false; // Never synchronize the puzzle instrument.
     const playerBridge = bridgeOf(frameEl); // Player keeps this separate voice regardless of the NPC's instrument sample.
     const area = playerSession.area;
-    const musician = performers.find(person => person.area === area && person.npcId === playerSession.npcId)
-      || performers.find(person => person.area === area); // Retain the existing leader while on duty; choose a new one only when necessary.
+    const audible = person => person.area === area && (deps?.getNpcMusicGain?.(person.npcId) ?? 1) > .002; // Never synchronize to an inaudible distant performer.
+    const musician = performers.find(person => audible(person) && person.npcId === playerSession.npcId)
+      || performers.find(audible); // Retain the existing leader while on duty; choose a new one only when necessary.
     if (!musician) {
       if (playerSession.mode === 'jam') {
         playerBridge?.stopJamFollow?.(); // Recovers the player's original scale, tonic and solo clock when the NPC leaves.
@@ -497,7 +498,7 @@
     if (playerSession.instrumentMode === 'performance') bridgeOf(frameEl)?.stopJamFollow?.(); // Switching back to Puzzle releases the NPC clock without persisting pitch changes.
     const area = playerSession.area;
     if (next === 'performance') {
-      const performer = deps.listInstrumentPerformers?.()?.find(person => person.area === area); // An NPC's separate audio source may have been suspended by the puzzle.
+      const performer = deps.listInstrumentPerformers?.()?.find(person => person.area === area && (deps?.getNpcMusicGain?.(person.npcId) ?? 1) > .002); // An NPC's separate audio source may have been suspended by the puzzle.
       if (performer) {
         if (!ambientFrames.has(performer.npcId)) startAmbientForNpc(performer.npcId, performer.songId); // Resume independently immediately instead of duplicating their song in the player's iframe.
         Object.assign(playerSession,{mode:'jam',npcId:performer.npcId,songId:performer.songId,songSnapshot:null});

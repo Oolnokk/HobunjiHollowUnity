@@ -30,6 +30,7 @@
     if (!entries) areas.set(area, entries = new Map());
     const id = String(record.id || `${record.key || record.itemKey}:${record.col},${record.row}`); // Stable authored id; inventory placements retain a coordinate fallback.
     for (const [key, entry] of entries) if (entry.root === root || (record.id && key === id)) {
+      window.HobunjiWalkableElevation?.unregister?.(`placed-furniture:${area}:${key}`); // Replacing a placement must remove its old support immediately.
       window.FurniturePuzzleRuntime?.unregisterNode?.(area, key, entry.root);
       window.RopeFurniture?.unregister?.(area, key);
       entries.delete(key); // Overlapping rugs own distinct ids; a coincident tile cannot evict another rug or table entry.
@@ -73,6 +74,7 @@
   function unregisterPlacement(area, idOrRoot) {
     const list = entries(area); // Removing one overlapping rug must not evict any unrelated instance on the same tile.
     for (const [id, entry] of list) if (id === idOrRoot || entry.root === idOrRoot) {
+      window.HobunjiWalkableElevation?.unregister?.(`placed-furniture:${areaId(area)}:${id}`); // Prevent stale acoustic and physical supports.
       window.FurniturePuzzleRuntime?.unregisterNode?.(areaId(area), id, entry.root);
       window.RopeFurniture?.unregister?.(areaId(area), id);
       list.delete(id);
@@ -677,9 +679,11 @@
 
   // Sample authored walking parts on demand, not once per rendered frame.
   // Placement roots and their live transforms remain the geometry authority.
-  function footstepSurfaceAt(area, x, z) {
+  function footstepSurfaceAt(area, x, z, feetY) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
-    let highest = -Infinity, surface = null; // Overlapping decks choose the uppermost authored contact.
+    const contactTolerance = .35; // Accounts for the actor's smoothed step-up and small surface offsets.
+    const touching = y => Number.isFinite(y) && (!Number.isFinite(feetY) || Math.abs(y-feetY) <= contactTolerance);
+    let highest = -Infinity, surface = null; // Select the highest contacted authored deck, not an overhead platform.
     function inspect(root) {
       if (!root?.parent || root.visible === false) return;
       for (const mesh of root.userData?.meshById?.values?.() || []) {
@@ -697,7 +701,7 @@
         const lx = (dx*m[10]-dz*m[8])/det, lz = (dz*m[0]-dx*m[2])/det;
         if (lx < b.min.x || lx > b.max.x || lz < b.min.z || lz > b.max.z) continue;
         const y = m[13]+m[1]*lx+m[5]*b.max.y+m[9]*lz;
-        if (y > highest) { highest = y; surface = partFootstepSurface(part); }
+        if (touching(y) && y > highest) { highest = y; surface = partFootstepSurface(part); }
       }
     }
     for (const entry of entries(area).values()) {
@@ -706,12 +710,15 @@
       if (root?.userData?.authoredFurnitureData?.parts && !root.userData.authoredFurnitureData.parts.some(part => part.walkableElevation === true)) continue;
       inspect(root);
     }
-    const support = window.HobunjiWalkableElevation?.supportAt?.(x,z,areaId(area)); // Also covers static authored bridges and legacy instance-only walkability.
-    if (support && (support.kind === 'furniture' || support.kind === 'placed-furniture')) {
+    const elevation = window.HobunjiWalkableElevation; // Indexed supports include bridges and legacy placed furniture outside the relationship registry.
+    const maxTop = Number.isFinite(feetY) ? feetY + contactTolerance : Infinity;
+    for (const scope of new Set([area,areaId(area)])) {
+      const support = elevation?.supportAt?.(x,z,scope,maxTop);
+      if (!support || (support.kind !== 'furniture' && support.kind !== 'placed-furniture') || !support.owner?.parent) continue;
       inspect(support.owner);
-      const marked = support.owner?.userData?.authoredFurnitureData?.parts?.some(part => part.walkableElevation === true)
-        || [...(support.owner?.userData?.meshById?.values?.() || [])].some(mesh => mesh.userData?.authoredPart?.walkableElevation === true);
-      if (!marked && support.bounds.topY > highest) surface = 'hard'; // Legacy inn tables with placement-only walkability keep their default.
+      const marked = [...(support.owner.userData?.meshById?.values?.() || [])].some(mesh => mesh.userData?.authoredPart?.walkableElevation === true);
+      const y = support.bounds?.topY;
+      if (!marked && touching(y) && y > highest) { highest = y; surface = 'hard'; }
     }
     return surface;
   }

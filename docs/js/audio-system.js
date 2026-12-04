@@ -462,12 +462,15 @@
   // creatures walking around in areas the player isn't currently
   // viewing). Callers read both .type (surface) and .water (moisture
   // blend) off the result.
-  function footstepTileAt(area, wx, wy, grid) {
+  function footstepTileAt(area, wx, wy, grid, feetY) {
     const g = grid || deps.npcGridForArea(area);
     if (!g) return null;
     const col = Math.floor(wx / deps.TILE), row = Math.floor(wy / deps.TILE);
     const tile = g[row]?.[col] ?? null; // Preserve terrain identity for non-audio callers.
-    const surface = window.FurnitureTableSystem?.footstepSurfaceAt?.(area, wx / deps.TILE, wy / deps.TILE); // Shared furniture acoustic contact.
+    // Player callers share the live ground-relative body height; NPCs can supply their own root height.
+    if (!Number.isFinite(feetY) && area === deps.getCurrentArea?.() && wx === deps.player?.x && wy === deps.player?.y)
+      feetY = deps.player.physicalFeetY ?? audioActorWorldY(deps.player);
+    const surface = window.FurnitureTableSystem?.footstepSurfaceAt?.(area, wx / deps.TILE, wy / deps.TILE, feetY);
     if (tile && surface) return { ...tile, footstepSurfaceOverride: surface }; // Preserve the actual grid and moisture.
     return tile;
   }
@@ -652,7 +655,7 @@
     if (opts.source && opts.source !== deps.player && !opts.heavy && !nonPlayerFootstepVoiceAvailable(opts.source)) return; // Far crowd steps share a voice budget; lunge thuds are combat cues.
     const heavy = !!opts.heavy;
     const surfaceKey = footstepSurfaceKey(area, tile?.type ?? null, tile);
-    const wetFraction = tile?.footstepSurfaceOverride ? 0 : deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
+    const wetFraction = Object.hasOwn(FOOTSTEP_POST_FX, tile?.footstepSurfaceOverride) ? 0 : deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
     lastFootstepSfxDebug = {
       area: String(area || ''),
       tileType: tile?.type ?? null,

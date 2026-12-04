@@ -231,7 +231,7 @@
     return true;
   }
   function eligibleTarget(c,r) {
-    const rec=active;if(!rec?.mesh||!ownsScene(rec)||!['bait','reward'].includes(rec.phase))return false;
+    const rec=active;if(!rec?.mesh||!ownsScene(rec)||!['bait','reward'].includes(rec.phase)||window.HarlyaoNightMarch?.suppressesExterior?.(area()))return false;
     if(c!==rec.site.c||r!==rec.site.r||Math.hypot(deps.player.x/deps.TILE-c-.5,deps.player.y/deps.TILE-r-.5)>2.5)return false;
     return deps.player.health>0&&!window.PlayerDowned?.isDowned?.()&&deps.canActivate?.()!==false&&!deps.isInCombat?.(); // Combat scans only for a genuinely aimed and reachable root.
   }
@@ -287,6 +287,7 @@
   function tick(dt) {
     const zone=area();
     if(!deps)return;
+    if(window.HarlyaoNightMarch?.suppressesExterior?.(zone)){if(active)reset('spectral march');clock.reset();return;}
     if(lastZone!==zone){lastZone=zone;clock.reset();}
     if(!active&&!ZONES.has(zone)){clock.reset();return;}
     if(active&&!ownsScene(active))reset('left or rebuilt encounter scene');

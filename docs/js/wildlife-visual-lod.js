@@ -112,6 +112,7 @@
   window.WildlifeVisualLod = Object.freeze({
     init: injected => { deps = injected; },
     beginFrame: () => { promotionsRemaining = Math.max(1, Math.min(8, Number(config().promotionsPerFrame) || 1)); },
+    releaseForAreaTransfer: actor => { if (!actor?.streamVisuals || !deps?.releaseVisuals) return false; deps.releaseVisuals(actor); return !!actor._wildlifeVisualsReleased; }, // Transfer the logical animal, never its scene-owned rig.
     update, canHide, canHideWhileFighting, isStreamableCorpse, setWakeRadius, wakeRadius, releaseRadius, setCombatReleaseRadius, combatReleaseRadius, HIDE_TILES, SHOW_TILES,
     snapshot: () => ({ wakeRadiusTiles: wakeRadius(), releaseRadiusTiles: releaseRadius(), combatReleaseRadiusTiles: combatReleaseRadius(), promotions, retirements, promotionsPerFrame: Number(config().promotionsPerFrame) || 1 }),
   });

@@ -111,11 +111,13 @@
     const options = { color: visual.color, opacity: visual.opacity, emissiveIntensity: visual.emissiveIntensity }; // Ghostify input for body and weapon.
     window.Ghostify?.apply?.(c.avatarRef?.group, options);
     window.Ghostify?.apply?.(c._banditToolHolder, options);
+    window.Ghostify?.apply?.(c._banditRangedToolHolder, options);
     if (c.avatarRef?.dispose && !c._harlyaoGhostDisposalWrapped) {
       const dispose = c.avatarRef.dispose; // Restore source materials before the canonical avatar/tool disposal path runs.
       c.avatarRef.dispose = function disposeHarlyaoAvatar(...args) {
         window.Ghostify?.restore?.(c.avatarRef.group, { disposeTextures: true });
         window.Ghostify?.restore?.(c._banditToolHolder, { disposeTextures: true });
+        window.Ghostify?.restore?.(c._banditRangedToolHolder, { disposeTextures: true });
         return dispose.apply(this, args);
       };
       c._harlyaoGhostDisposalWrapped = true;
@@ -217,6 +219,122 @@
   function routeState(day = civilDay(), hour = gameHour(), config = cfg) {
     const route = routeForDay(day, config); // Daily rotation still owns which zone hosts the march.
     return { active: !!route && hour >= num(config?.activeHours?.start, 0) && hour < num(config?.activeHours?.end, 6), day, hour, route, zoneId: route?.zoneId || null };
+  }
+
+  // Cheap shared regional policy; independent of the army's proximity or rig count.
+  function suppressesExterior(zoneId) {
+    if (!cfg || !zoneId) return false;
+    const route = routeForDay(civilDay()); // Use the existing nightly route, not a second calendar.
+    if (route?.zoneId !== zoneId) return false;
+    const hour = gameHour(); // Midnight inclusive, dawn exclusive.
+    return hour >= num(cfg.activeHours?.start, 0) && hour < num(cfg.activeHours?.end, 6);
+  }
+
+  function shelterDen(actor, zone) {
+    if (!actor.streamVisuals || actor.def?.isFlyingSpecies || actor.isBandit || actor.banditCompanion || actor.hiveKey || actor.tzatzulRoostId || actor.isWildPingdort || actor.tzatzulCapturedBy) return null;
+    const dens = deps.zoneLayouts?.get?.(zone)?.dens || []; // Real, accessible den entrances only.
+    let nearest = null, best = Infinity;
+    for (const den of dens) {
+      if (den.collapsed || den.turnoverStage === 'collapsed') continue;
+      const key = zone + ':' + den.id;
+      if (key === actor.denKey) return key;
+      const x = (den.mouthAnchor?.x ?? den.x + (den.w || 1) / 2) * deps.TILE;
+      const y = (den.mouthAnchor?.y ?? den.y + (den.h || 1) / 2) * deps.TILE;
+      const distance = (actor.x - x) ** 2 + (actor.y - y) ** 2;
+      if (distance < best) { best = distance; nearest = key; }
+    }
+    return nearest;
+  }
+
+  const transferFields = ['x','y','homeX','homeY','scene','areaGrid','areaCols','areaRows','denKey','denEntranceX','denEntranceY','state','_denHidden','wanderTarget','wanderT','grazingPatchId']; // Preserve real ecology and scene ownership on return.
+  function returnFromDen(actor, saved) {
+    if (!saved.denTransfer) return;
+    window.WildlifeVisualLod?.releaseForAreaTransfer?.(actor);
+    Object.assign(actor, saved.denTransfer);
+    actor.areaId = saved.parkedArea;
+    actor.vx = actor.vy = 0;
+    saved.denTransfer = null;
+  }
+
+  let denPlacementRetryAt = 0, lastShelterDen = null; // Avoid rescanning a full cave five times per second when it has reached capacity.
+  function populateShelterDen(area) {
+    const denKey = window.WildlifeSpawn?.denKeyForCavern?.(area);
+    if (!denKey) return;
+    const info = window.WildlifeSpawn?.marchShelterScene?.(area); // Published real cavern, never a pending building or exterior fallback.
+    const scene = info?.scene, grid = info?.grid;
+    if (!scene || !grid?.length || scene !== deps.getActiveScene?.()) return;
+    const now = globalThis.performance?.now?.() ?? Date.now();
+    if (lastShelterDen === area && now < denPlacementRetryAt) return;
+    lastShelterDen = area; denPlacementRetryAt = now + 1500;
+    const pending = [];
+    for (const [actor, saved] of parkedExterior) {
+      if (saved.denKey === denKey && !saved.denTransfer && actor.areaId === saved.parkedArea && actor.health > 0) pending.push([actor, saved]);
+    }
+    if (!pending.length) return;
+    const occupied = [];
+    for (const actor of deps.hostileObjects) if (actor.areaId === area && actor.health > 0) occupied.push(actor);
+    const tiles = []; // Real walkable spaces, checked once on entry/new arrivals.
+    for (let row = 1; row < grid.length - 1; row++) for (let col = 1; col < (grid[row]?.length || 0) - 1; col++) {
+      const x = (col + .5) * deps.TILE, y = (row + .5) * deps.TILE;
+      if (Math.hypot(x - deps.player.x, y - deps.player.y) < deps.TILE * 2) continue;
+      tiles.push({ x, y });
+    }
+    // Start with spaces farther from the entrance/player, then fill toward it.
+    tiles.sort((a,b)=>(Math.hypot(b.x-deps.player.x,b.y-deps.player.y)-Math.hypot(a.x-deps.player.x,a.y-deps.player.y)));
+    for (const [actor, saved] of pending) {
+      const collisionActor = { areaGrid: grid, visualModelWidth: actor.visualModelWidth }; // The real actor still owns its exterior grid until placement succeeds.
+      const index = tiles.findIndex(p => deps.creatureCanEnterTile?.(actor.def, p.x, p.y, NaN, NaN, collisionActor) &&
+        !occupied.some(other => Math.hypot(other.x - p.x, other.y - p.y) < deps.TILE * Math.max(.85, ((actor.visualModelWidth || .5) + (other.visualModelWidth || .5)) * .5)));
+      if (index < 0) continue; // No collision-free room: retain that animal in abstract shelter.
+      if (!window.WildlifeVisualLod?.releaseForAreaTransfer?.(actor)) continue;
+      saved.roots.length = 0; // Old rig was disposed; LOD owns visibility for the replacement.
+      const p = tiles.splice(index,1)[0];
+      saved.denTransfer = Object.fromEntries(transferFields.map(key=>[key,actor[key]])); // Save the original fields only once per physical visit.
+      Object.assign(actor, { areaId:area, scene, areaGrid:grid, areaCols:deps.getActiveCols?.() || grid[0].length, areaRows:grid.length,
+        x:p.x,y:p.y,homeX:p.x,homeY:p.y,denKey:null,denEntranceX:null,denEntranceY:null,state:'idle',_denHidden:false,wanderTarget:null,wanderT:0,grazingPatchId:null });
+      occupied.push(actor); // The original actor, with the same genotype, health and loot identity, now occupies the den.
+    }
+  }
+
+  const parkedExterior = new Map(); // Living actors retain their identity, resources and original visibility until dawn.
+  function syncExteriorPopulation() {
+    if (!deps?.hostileObjects || !cfg) return;
+    const scheduled = routeState(); // Resolve the calendar once per planner tick.
+    const zone = scheduled.zoneId, active = scheduled.active;
+    for (const [actor, saved] of parkedExterior) {
+      if (!deps.hostileObjects.has(actor) || actor.health <= 0) { parkedExterior.delete(actor); continue; }
+      if (saved.denTransfer && (!active || saved.zone !== zone || actor.areaId !== deps.getCurrentArea?.())) returnFromDen(actor, saved);
+      if (actor._wildlifeVisualsReleased) saved.roots.length = 0; // Do not retain released rig graphs through the shelter map.
+      if (active && saved.zone === zone) continue;
+      if (actor.areaId === saved.parkedArea) {
+        actor.areaId = saved.zone;
+        if (!actor._wildlifeVisualsReleased) for (const [root, visible] of saved.roots) root.visible = visible; // An inactive-area LOD release may have retired the old rig.
+      }
+      parkedExterior.delete(actor);
+    }
+    if (!active) { lastShelterDen = null; return; }
+    if (!window.WildlifeSpawn?.denKeyForCavern?.(deps.getCurrentArea?.())) lastShelterDen = null;
+    for (const actor of deps.hostileObjects) {
+      if (actor.areaId !== zone || actor.health <= 0 || actor.isHarlyaoArmyMember || (actor.isCompanion && !actor.banditCompanion) || actor.isTribeHunter || actor.isPorakanekiHunter || actor.isOmgurkuHunter || parkedExterior.has(actor)) continue;
+      const roots = [...memberVisualRoots(actor), actor._ringHud].filter(Boolean).map(root => [root, root.visible]); // Preserve individual hidden weapon/LOD flags.
+      const parkedArea = '__harlyao_shelter__:' + zone; // Existing area guards omit these actors from simulation and targeting.
+      parkedExterior.set(actor, { zone, parkedArea, roots, denKey: shelterDen(actor, zone), denTransfer: null });
+      actor.areaId = parkedArea;
+      actor.vx = actor.vy = 0;
+      actor.targetCreature = null; actor.targetPlayer = false; actor._chunkCombatTarget = null;
+      for (const [root] of roots) root.visible = false;
+    }
+    populateShelterDen(deps.getCurrentArea?.());
+  }
+
+  function forEachPiercingRoot(scene, visit) {
+    if (!scene || !suppressesExterior(deps?.getCurrentArea?.())) return;
+    for (const c of state.members) {
+      if (c.health <= 0 || c.areaId !== state.zoneId) continue;
+      for (const root of [c.avatarRef?.group, c._banditToolHolder, c._banditRangedToolHolder]) {
+        if (root?.parent === scene && root.visible !== false) visit(root);
+      }
+    }
   }
 
   function routeEndpoints(s, dims) {
@@ -451,6 +569,7 @@
     state.updateTicks++;
     state.lastUpdateAt = num(globalThis.performance?.now?.(), Date.now());
     if (!deps || !cfg) return;
+    syncExteriorPopulation(); // Park newly arrived exterior actors before the native hostile tick.
     state.simulationSeconds += step;
     const s = routeState(); // Clock only decides presence and daily zone.
     if (!s.active) {
@@ -554,12 +673,16 @@
       n++;
     }
     if (!n) return null;
+    const distance = Math.hypot(x / n - deps.player.x / deps.TILE, z / n - deps.player.y / deps.TILE); // Nearby bodies pierce darkness without lighting the terrain.
+    const glow = clamp((distance - 8) / 6, 0, 1); // Fade the halo in between 8 and 14 tiles, never out at long range.
+    if (glow <= 0) return null;
     return {
       x: x / n,
       y: y / n,
       z: z / n,
+      keepVisibleAtDistance: true,
       radiusTiles: Number(cfg.visuals?.formationGlowRadiusTiles) || 4.2,
-      intensity: Number(cfg.visuals?.formationGlowIntensity) || 0.78,
+      intensity: (Number(cfg.visuals?.formationGlowIntensity) || 0.78) * glow,
       color: cfg.visuals?.color || '#4fd9c6',
     };
   }
@@ -701,13 +824,19 @@
       abstractPlannerSkips: state.abstractPlannerSkips, blockedPlacements: state.blockedPlacements,
       blockedBuildSkips: state.blockedBuildSkips,
       lastUpdateAt: state.lastUpdateAt, tickOwner: state.tickOwner, reason: state.reason,
-      latestChange: 'Off-zone planner sleeps between coarse steps; blocked spawns back off; detached same-zone rigs stay warm briefly.',
+      parkedExterior: parkedExterior.size,
+      latestChange: 'Spectral replay pierces darkness; distant-only formation halo; exterior actors shelter during the march.',
       agents: state.agents.map(agent => ({ id: agent.id, index: agent.index, x: agent.x, y: agent.y, dead: agent.dead, target: agent.target })),
     };
   }
 
   window.HarlyaoNightMarch = Object.freeze({
-    update, loadConfig, commanderTarget, visualComplexitySnapshot,
+    update, loadConfig, commanderTarget, visualComplexitySnapshot, suppressesExterior, syncExteriorPopulation, forEachPiercingRoot,
+    // Prevent an exterior scene from being evicted while a transfer retains its
+    // live grid/scene references; release this narrow pin as soon as shelter ends.
+    pinsShelterZone: zone => { for (const saved of parkedExterior.values()) if (saved.zone===zone) return true; return false; },
+    beforeDenDiscard: area => { for (const [actor,saved] of parkedExterior) if (saved.denTransfer && actor.areaId===area && actor.health>0 && deps.hostileObjects.has(actor)) returnFromDen(actor,saved); },
+    hasShelteredNativePack: denKey => { for (const [actor,saved] of parkedExterior) if (actor.health>0 && saved.denTransfer?.denKey===denKey) return true; return false; }, // Cave rebuilds must not create duplicates while a real native pack is inside.
     provoke: () => provoke('debug'), debugSnapshot,
     formatDebug: () => {
       const d = debugSnapshot(); // Copyable mobile report uses the existing Pixel Probe surface.
