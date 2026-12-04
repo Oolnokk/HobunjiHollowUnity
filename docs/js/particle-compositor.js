@@ -41,7 +41,7 @@
     if(raw.layers.length>LIMITS.layers)throw new Error('Maximum '+LIMITS.layers+' layers.');
     const layers=raw.layers.map(normalizeLayer);
     const duration=Math.max(.05,...layers.filter(l=>l.enabled).map(l=>l.start+l.duration+l.life*(1+l.lifeRandom)));
-    return {version:1,id:str(raw.id,'effect').replace(/[^a-z0-9_-]/gi,'_')||'effect',name:str(raw.name,'Untitled effect'),seed:int(raw.seed,1,0,4294967295),layers,surfaces:(Array.isArray(raw.surfaces)?raw.surfaces:[]).slice(0,8).map(s=>global.ActorSurfaceEffects?.normalize(s)||s),effectMode:raw.effectMode==='instant'?'instant':'cycle',duration};
+    return {version:1,id:str(raw.id,'effect').replace(/[^a-z0-9_-]/gi,'_')||'effect',name:str(raw.name,'Untitled effect'),seed:int(raw.seed,1,0,4294967295),layers,surfaces:(Array.isArray(raw.surfaces)?raw.surfaces:[]).slice(0,8).map(s=>global.ActorSurfaceEffects?.normalize(s)||s),effectMode:raw.effectMode==='cycle'||(raw.effectMode!=='instant'&&String(raw.id).startsWith('status-'))?'cycle':'instant',duration};
   }
   function sampleCurve(values,t) {
     const p=Math.min(4,Math.max(0,t*4)),i=Math.min(3,Math.floor(p));
@@ -223,7 +223,7 @@
     if(l.type==='ribbon')return makeRibbon(T,root,l,cap,options);
     const anchor=new T.Group();root.add(anchor); // Disposable transform, never edits actor/furniture-owned groups.
     const rnd=rng(seed),pool=[],live=[]; // Fixed pool; zero particle-object allocations during active playback.
-    let batch=null,legacy=null,emitted=false,debt=0,disposed=false;
+    let batch=null,legacy=null,emitted=false,debt=0,disposed=false,lastPhase=-1;
     const origin=new T.Vector3(),target=new T.Vector3(),previousOrigin=new T.Vector3(),anchorVelocity=new T.Vector3(),anchorQuaternion=new T.Quaternion(),anchorScale=new T.Vector3(1,1,1),localOffset=new T.Vector3(),surfacePoint=new T.Vector3(),motionOut={x:0,y:0},rotation=new T.Quaternion().setFromEuler(new T.Euler(...l.rotation.map(v=>v*Math.PI/180))),velocity=new T.Vector3();
     let hadOrigin=false; // Used only by released-particle velocity inheritance.
     const sourceAnchor=resolveAnchor(options,l.anchor),targetAnchor=resolveAnchor(options,l.targetAnchor);
@@ -267,6 +267,7 @@
     }
     return {cap,update(dt,time,camera){
       if(disposed)return 0;
+      if(time<lastPhase){emitted=false;debt=0;}lastPhase=time; // Cycling reuses existing particle pools.
       if(!positionFor(sourceAnchor,origin)){if(legacy)anchor.visible=false;else batch.finish(0);return 0;} // Missing semantic sockets never silently emit at an unrelated origin.
       localOffset.set(...l.offset);
       if(l.inheritScale&&sourceAnchor?.getWorldScale){sourceAnchor.getWorldScale(anchorScale);localOffset.multiply(anchorScale);}
@@ -311,8 +312,8 @@
         layers.push(makeLayer(T,root,l,(def.seed+Math.imul(index+1,2654435761))>>>0,cap,options));remaining-=cap;capacity+=cap;
       }
     }catch(e){for(const l of layers)l.dispose();options.scene.remove(root);throw e;}
-    const instance={root,id:def.id,capacity,spriteCapacity,get time(){return time;},get liveCount(){return liveCount;},get done(){return disposed||time>=def.duration;},get disposed(){return disposed;},
-      update(dt,camera=options.getCamera?.()||options.camera){if(disposed)return;dt=num(dt,0,0,.25);if(!dt)return;time+=dt;liveCount=0;for(const l of layers)liveCount+=l.update(dt,time,camera);root.updateMatrixWorld(true);},
+    const instance={root,id:def.id,capacity,spriteCapacity,get time(){return time;},get liveCount(){return liveCount;},get done(){return disposed||(!options.loop&&time>=def.duration);},get disposed(){return disposed;},
+      update(dt,camera=options.getCamera?.()||options.camera){if(disposed)return;dt=num(dt,0,0,.25);if(!dt)return;time+=dt;const phase=options.loop?time%def.duration:time;liveCount=0;for(const l of layers)liveCount+=l.update(dt,phase,camera);root.updateMatrixWorld(true);},
       dispose(){if(disposed)return;disposed=true;for(const l of layers)l.dispose();root.parent?.remove(root);liveCount=0;active.delete(instance);if(!active.size&&schedulerRegistered)global.RuntimeFrameScheduler?.setEnabled(ID,false);}};
     return instance;
   }
@@ -376,7 +377,7 @@
       if(active.size>=LIMITS.instances)return null;
       let used=0,sprites=0;for(const i of active){used+=i.capacity;sprites+=i.spriteCapacity;}
       const budget=Math.min(int(options.budget,LIMITS.particles,0,LIMITS.particles),LIMITS.totalParticles-used);if(budget<=0)return null;
-      instance=create(def,{...options,budget,spriteBudget:LIMITS.totalSprites-sprites});
+      instance=create(def,{...options,budget,spriteBudget:Math.min(int(options.spriteBudget,LIMITS.totalSprites,0,LIMITS.totalSprites),LIMITS.totalSprites-sprites)});
       if(!schedulerRegistered){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'ParticleCompositor',description:'Active authored effect compositions only',enabled:false});schedulerRegistered=true;}
       active.add(instance);global.RuntimeFrameScheduler.setEnabled(ID,true);ensureProbe();return instance;
     }catch(e){instance?.dispose();lastError=String(e.message||e);return null;}

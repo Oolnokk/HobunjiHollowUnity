@@ -15,7 +15,9 @@
       "category": "affliction",
       "recipe": "status-woundedStamina",
       "path": "afflictions/woundedStamina.json",
-      "metaphor": "Pain pulses radiating from the chest"
+      "metaphor": "Pain pulses radiating from the chest",
+      "instantPath": "afflictions/woundedStamina-burst.json",
+      "instantRecipe": "status-woundedStamina-burst"
     },
     {
       "id": "bleedingHealth",
@@ -47,7 +49,9 @@
       "category": "affliction",
       "recipe": "status-infectedStamina",
       "path": "afflictions/infectedStamina.json",
-      "metaphor": "Nauseous green wisps rising from the abdomen"
+      "metaphor": "Nauseous green wisps rising from the abdomen",
+      "instantPath": "afflictions/infectedStamina-burst.json",
+      "instantRecipe": "status-infectedStamina-burst"
     },
     {
       "id": "windedStamina",
@@ -63,7 +67,9 @@
       "category": "affliction",
       "recipe": "status-frostbittenStamina",
       "path": "afflictions/frostbittenStamina.json",
-      "metaphor": "Cold crystals on extremities"
+      "metaphor": "Cold crystals on extremities",
+      "instantPath": "afflictions/frostbittenStamina-burst.json",
+      "instantRecipe": "status-frostbittenStamina-burst"
     },
     {
       "id": "entrancedHealth",
@@ -87,7 +93,9 @@
       "category": "affliction",
       "recipe": "status-shatteredStamina",
       "path": "afflictions/shatteredStamina.json",
-      "metaphor": "Splinters of phantom pain around joints"
+      "metaphor": "Splinters of phantom pain around joints",
+      "instantPath": "afflictions/shatteredStamina-burst.json",
+      "instantRecipe": "status-shatteredStamina-burst"
     },
     {
       "id": "poisonedHealth",
@@ -423,7 +431,9 @@
       "category": "affliction",
       "recipe": "status-woundedHealth",
       "path": "afflictions/woundedHealth.json",
-      "metaphor": "Localized red pain pulses in the torso"
+      "metaphor": "Localized red pain pulses in the torso",
+      "instantPath": "afflictions/woundedHealth-burst.json",
+      "instantRecipe": "status-woundedHealth-burst"
     },
     {
       "id": "scentMarkedHealth",

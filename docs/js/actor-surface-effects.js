@@ -85,7 +85,7 @@ const num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Nu
 const png=v=>typeof v==='string'&&v.length<1500000&&(/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(v)||(/^assets\/[\w./ -]+\.png$/i.test(v)&&!v.includes('..')))?v:'';
 const color=(v,d)=>/^#[0-9a-f]{6}$/i.test(v||'')?v:d;
 function normalize(r={}){
-  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,mode:['frost','burn','reveal'].includes(r.mode)?r.mode:'reveal',regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskA:png(r.maskA),maskB:png(r.maskB),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:r.shape==='blotches'?'blotches':'strips',coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
+  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','reveal'].includes(r.mode)?r.mode:'reveal',regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskA:png(r.maskA),maskB:png(r.maskB),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:r.shape==='blotches'?'blotches':'strips',coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
 }
 function maskDefaults(eligible,w,h,r){
   const b=new Uint8Array(w*h),a=new Uint8Array(w*h);let left=w,right=0,top=h,bottom=0;
@@ -180,14 +180,15 @@ async function bake(map,r,base){
 }
 async function acquire(map,r,base){let entries=cache.get(map);if(!entries){entries=new Map();cache.set(map,entries);}const key=JSON.stringify(r)+'|'+map.version+'|'+base;let e=entries.get(key);if(!e){e={refs:0,promise:bake(map,r,base)};entries.set(key,e);e.promise.then(()=>baked++,()=>{if(entries.get(key)===e)entries.delete(key);});}e.refs++;let texture;try{texture=await e.promise;}catch(err){e.refs--;throw err;}let released=false;return {texture,release(){if(released)return;released=true;if(--e.refs===0){texture.dispose();if(entries.get(key)===e)entries.delete(key);baked--;}}};}
 function progress(amount){return amount>0?(Math.min(99,Math.max(1,amount))-1)/98:-1;}
-function setBuildup(root,amount){const s=bindings.get(root);if(!s)return;s.amount=amount;for(const e of s.meshes.values())e.uniform.value=progress(amount);}
+function amountFor(amount,id){return typeof amount==='object'?Number(amount?.[id])||0:amount;}
+function setBuildup(root,amount){const s=bindings.get(root);if(!s)return;s.amount=amount;for(const e of s.meshes.values())e.uniform.value=progress(amountFor(amount,e.statusId));}
 function clear(root){const s=bindings.get(root);if(!s)return;s.cancelled=true;for(const [mesh,e] of s.meshes){if(mesh.material===e.material)mesh.material=e.original;e.material.dispose();e.handle.release();}bindings.delete(root);}
 async function apply(root,anatomy,raw,base,amount=99){
   if(!root||!anatomy)return;clear(root);const s={cancelled:false,amount,meshes:new Map()};bindings.set(root,s);
   const desired=new Map();for(const r of (raw||[]).map(normalize))if(r.enabled)for(const region of r.regions)anatomy.surfaceNode?.(region)?.traverse?.(mesh=>{if(mesh.isMesh&&!Array.isArray(mesh.material)&&mesh.material?.map?.image)desired.set(mesh,r);});
   await Promise.all([...desired].map(async ([mesh,r])=>{
     const original=mesh.material;let handle,material;try{handle=await acquire(original.map,r,base||document.baseURI);if(s.cancelled||mesh.material!==original){handle.release();return;}
-      const uniform={value:progress(s.amount)},oldCompile=original.onBeforeCompile,oldKey=original.customProgramCacheKey?.call(original)||'';material=original.clone();
+      const uniform={value:progress(amountFor(s.amount,r.statusId))},oldCompile=original.onBeforeCompile,oldKey=original.customProgramCacheKey?.call(original)||'';material=original.clone();
       material.onBeforeCompile=function(shader,renderer){
         oldCompile?.call(this,shader,renderer);
         const atlas=handle.texture.userData.inkAtlas;
@@ -212,7 +213,7 @@ vec3 inkC0=mix(diffuseColor.rgb,mapTexelToLinear(vec4(inkA.rgb,1.0)).rgb*inkTint
 vec3 inkC1=mix(diffuseColor.rgb,mapTexelToLinear(vec4(inkB.rgb,1.0)).rgb*inkTint,inkB.a);
 diffuseColor.rgb=mix(diffuseColor.rgb,mix(inkC0,inkC1,fract(inkFrame)),step(0.0,hobunjiInkProgress));
 #endif`);
-      };material.customProgramCacheKey=()=>oldKey+'|actor-ink-atlas-v2';material.needsUpdate=true;mesh.material=material;s.meshes.set(mesh,{original,material,handle,uniform});
+      };material.customProgramCacheKey=()=>oldKey+'|actor-ink-atlas-v2';material.needsUpdate=true;mesh.material=material;s.meshes.set(mesh,{original,material,handle,uniform,statusId:r.statusId});
     }catch(e){material?.dispose();handle?.release();lastError=String(e.message||e);throw e;}
   }));
 }
