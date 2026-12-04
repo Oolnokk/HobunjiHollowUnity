@@ -171,6 +171,13 @@ const indoorPerformer = {rec:{id:'test_indoor_musician'},area:'inn',state:'idle'
 walkers.push(staleForoji,staleKaboku,indoorPerformer);
 assert.deepEqual(Array.from(scheduling.listInstrumentPerformers(),p=>p.npcId),['test_indoor_musician'],'both town music discovery paths are muted, other maps unaffected');
 assert.equal(festival.musicPlaying(),false,'recital overrides stale music presentation');
+scheduling.replaceMapNpcStations(stageLayout.npcStations,'town');
+assert(!scheduling.resolveNpcScheduleTarget(staleKaboku.rec)?.toolKey,'fallback gathering does not assign an instrument during the recital');
+hour=19.5;
+const waitingBand = scheduling.resolveNpcScheduleTarget(staleKaboku.rec);
+assert.equal(waitingBand?.activity,'waiting for the Hachutukara recital to finish');
+assert(!waitingBand.toolKey && Math.hypot(waitingBand.c-storytellerTarget.c,waitingBand.r-storytellerTarget.r)>=1,'next musician waits at a separate uninstrumented slot');
+hour=15;
 const storyteller = {rec:hunundi,area:'town',currentScheduleTarget:storytellerTarget,root:{position:{x:storytellerTarget.c+.5,z:storytellerTarget.r+.5}}};
 const nearby = {x:storyteller.root.position.x+2,z:storyteller.root.position.z};
 const realAmbient = window.AmbientDialogue;
@@ -197,6 +204,7 @@ assert.equal(festival.storyStagePending(),false,'release the bandstand before cl
 assert.equal(festival.musicPlaying(),true,'music resumes after the final beat');
 assert(scheduling.listInstrumentPerformers().some(p=>p.npcId==='foroji_funji'),'ordinary town music registry is released');
 assert(scheduling.listInstrumentPerformers().some(p=>p.npcId==='kaboku_kunji'),'authored stage music registry is released');
+assert.equal(scheduling.resolveNpcScheduleTarget(staleKaboku.rec)?.toolKey,'kurraya','real scheduler assigns the instrument immediately at handoff');
 hour=22; tick(); assert.equal(bubble,null);
 assert.equal(festival.storyPhase(),null,'closing cancels presentation');
 civilDay++; hour=15; tick(); assert.equal(beats.at(-1),festival.STORY[0],'next night starts a new program');

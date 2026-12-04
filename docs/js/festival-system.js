@@ -1056,6 +1056,14 @@
       const target = storyTarget(); // The stage belongs to Hunundi until the nightly program hands it to the musicians.
       if (target) { release(); return target; }
     }
+    if (rec.id === 'kaboku_kunji' && storyStagePending() && Number(window.CalendarSystem?.getHour?.()) >= 19.5) {
+      // The next musician walks to his own slot on his ordinary 19:30 call, without an instrument until the recital ends.
+      const station = stationFor(rec.id), host = storyTarget(); // Keep Hunundi's speaking spot exclusive, including edited maps.
+      if (station && host && Math.hypot(station.col-host.c,station.row-host.r) >= 1) {
+        const waiting = {area:'town',c:station.col,r:station.row,pose:'stand',activity:'waiting for the Hachutukara recital to finish'};
+        release(); return faceFestivalBandToDancefloor(waiting);
+      }
+    }
     if ((sharedFeast() || festival()?.id === 'hachutukara') && stageDuty(rec)) {
       const station = layout()?.npcStations?.find(s=>s.festivalNpcId===rec.id && s.festivalLocaleKind==='bandstand');
       const target = station && window.NpcScheduling?.resolveNpcStationTarget?.(station.id);
@@ -1113,7 +1121,7 @@
       }
     }else{
       const choices=stations.filter(st=>st.festivalRole==='guest');
-      selected=stations.find(st=>st.festivalNpcId===rec.id&&!taken(st))||choices.find((st,i)=>i>=index%Math.max(1,choices.length)&&!taken(st))||choices.find(st=>!taken(st));
+      selected=stations.find(st=>st.festivalNpcId===rec.id&&!(storyStagePending()&&st.festivalRole==='musician')&&!taken(st))||choices.find((st,i)=>i>=index%Math.max(1,choices.length)&&!taken(st))||choices.find(st=>!taken(st)); // Even the no-shared-meals fallback must not assign a music station during the recital.
     }
     const target=selected&&window.NpcScheduling?.resolveNpcStationTarget?.(selected.id);
     if(target){
