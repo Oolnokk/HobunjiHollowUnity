@@ -105,6 +105,21 @@ When modifying a subscriber, read:
 No search through `game.js` should be required merely to discover who drives its browser-frame update.
 
 
+### Pixel Probe report providers
+
+Diagnostic domains register a text formatter through
+`PixelProbeReports.register(id, format)`. A formatter receives the probe's
+existing ray and mesh hits. It returns text or an array of text lines.
+Use `{ atClick: true }` when the formatter needs to sample the world before
+probe-only rendering or async screenshot work. Other providers format when
+the report is ready to publish. Each tap has its own snapshot, and a formatter
+failure appears in the report without preventing the other sections.
+
+The projectile-cover, ruin-footprint, water-overlay, seasonal-surface and
+Harlyao march domains use this path. Add section contents at the domain owner.
+Pixel Probe owns the pointer listener, raycast, and copyable report, so these
+providers need no extra raycaster, report observer, or frame callback.
+
 ### Bounded timing observers
 
 `registerTimingObserver(observer)` registers one optional diagnostics

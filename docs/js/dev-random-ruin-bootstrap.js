@@ -17,8 +17,8 @@
 (() => {
   'use strict';
   if (document.readyState !== 'loading') return;
-  document.write('<script src="js/projectile-cover-pixel-probe.js?v=20261015semanticprobe1"></scr' + 'ipt>'); // One-shot Pixel Probe adapter: ray-tests semantic projectile-cover volumes even when they have no mesh/material.
-  document.write('<script src="js/ruin-footprint-pixel-probe.js?v=20261015ruinfootprintprobe1"></scr' + 'ipt>'); // One-shot Pixel Probe adapter: ray-tests the exact oriented ruin footprints used by movement/projectile occupancy.
+  document.write('<script src="js/projectile-cover-pixel-probe.js?v=20261204hf253939"></scr' + 'ipt>'); // One-shot Pixel Probe adapter: ray-tests semantic projectile-cover volumes even when they have no mesh/material.
+  document.write('<script src="js/ruin-footprint-pixel-probe.js?v=20261204hec44bef"></scr' + 'ipt>'); // One-shot Pixel Probe adapter: ray-tests the exact oriented ruin footprints used by movement/projectile occupancy.
   if (!window.DynamicSurfaces) document.write('<script src="js/dynamic-surfaces.js?v=20261203h47adf6c"></scr' + 'ipt>');
   document.write('<script src="js/dev-random-ruin-config.js?v=20260929config1"></scr' + 'ipt>'); // docs/config/random-ruin/ruin-config.json loader, read by every ruin module below.
   if (!window.FurnitureDecalRuntime) document.write('<script src="js/furniture-decal-runtime.js?v=20261110tankanring1"></scr' + 'ipt>'); // Authored decals + state glow (usually already loaded by zone features).

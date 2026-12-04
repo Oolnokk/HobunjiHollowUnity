@@ -1020,6 +1020,10 @@
     _pixelProbeRaycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
     const activeScene = deps.getActiveScene();
     const hits = _pixelProbeRaycaster.intersectObjects(activeScene.children, true);
+    const finishDomainReports = window.PixelProbeReports?.begin({
+      ray: _pixelProbeRaycaster.ray.clone(),
+      hits,
+    }); // Sample collision on this exact click before any probe-only renders.
 
     // Screenshot of the exact moment of the click/tap, BEFORE any of the
     // isolation checks below mutate visibility — lets a probe that finds
@@ -1949,6 +1953,7 @@
     } catch (error) {
       lines.push('Ruin occupancy diagnostics unavailable: ' + String(error?.message || error));
     }
+    if (finishDomainReports) lines.push(...finishDomainReports());
     const resultEl = document.getElementById('debugProbeResult');
     if (resultEl) resultEl.textContent = lines.join('\n');
     const screenshotEl = document.getElementById('debugProbeScreenshot');

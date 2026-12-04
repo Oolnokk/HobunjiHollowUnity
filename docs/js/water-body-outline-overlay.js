@@ -1208,13 +1208,11 @@
     }
   }
 
-  const PIXEL_PROBE_RESULT_KEY = '__waterBodyOverlayProbeObserverV1';
   const PIXEL_PROBE_LINE_PREFIX = 'Water body overlay:';
 
-  function formatPixelProbeLine(reportText = '') {
+  function formatPixelProbeLine(hits = []) {
     const snapshot = Object.assign({}, state);
-    const text = String(reportText || '');
-    const waterHit = text.match(/^\d+\. "([^"]*(?:water|river|waterfall)[^"]*)"/mi)?.[1] || 'none';
+    const waterHit = hits.slice(0, 25).find(hit => /water|river/i.test(hit.object?.name || ''))?.object.name || 'none';
     let hitScope = 'unknown';
     if (/^town_.*(?:river|stream|waterway).*water/i.test(waterHit) && !/dynamic|apron/i.test(waterHit)) hitScope = 'town-river-overlay';
     else if (/^(?:town_|farm_|dynamic_)/i.test(waterHit)) hitScope = 'shared-material/default-off';
@@ -1222,67 +1220,6 @@
     else if (/river|water/i.test(waterHit) && waterHit !== 'none') hitScope = 'water-mesh';
     const recent = snapshot.recent?.[snapshot.recent.length - 1] || null;
     return `${PIXEL_PROBE_LINE_PREFIX} installed=1 sourceEdge=${Math.round(SOURCE_EDGE_FRACTION * 100)}% domains=${snapshot.mappedDomains} components=${snapshot.mappedComponents} curtains=${recent?.curtains ?? '-'} mappedMeshes=${snapshot.mappedWaterMeshes} mappedVertices=${snapshot.mappedVertices} waterfallSheets=${snapshot.waterfallSheetsTagged} materialPatches=${snapshot.materialPatches} failures=${snapshot.failures} hit=${waterHit} hitScope=${hitScope} recentMap=${recent?.mapId || '-'} unfoldConflicts=${recent?.unfoldConflicts ?? '-'}`;
-  }
-
-  function appendOrReplacePixelProbeLine(reportText) {
-    const text = String(reportText || '');
-    const lines = text.split('\n');
-    const line = formatPixelProbeLine(text);
-    const index = lines.findIndex(entry => entry.startsWith(PIXEL_PROBE_LINE_PREFIX));
-    if (index >= 0) lines[index] = line;
-    else lines.push(line);
-    return lines.join('\n');
-  }
-
-  function installPixelProbeObserver() {
-    const result = document.getElementById('debugProbeResult');
-    if (!result || result[PIXEL_PROBE_RESULT_KEY] || typeof MutationObserver !== 'function') return false;
-    let writing = false;
-    const observer = new MutationObserver(() => {
-      if (writing) return;
-      const current = result.textContent || '';
-      if (!current || !/Pixel Probe report/i.test(current)) return;
-      const next = appendOrReplacePixelProbeLine(current);
-      if (next === current) return;
-      writing = true;
-      result.textContent = next;
-      writing = false;
-    });
-    observer.observe(result, { childList: true, characterData: true, subtree: true });
-    result[PIXEL_PROBE_RESULT_KEY] = observer;
-    return true;
-  }
-
-  function patchPixelProbeForDiagnostics(api) {
-    if (!api || api.__waterBodyOverlayProbePatched || typeof api.init !== 'function') return false;
-    const originalInit = api.init;
-    api.init = function waterBodyOverlayPixelProbeInit(...args) {
-      const value = originalInit.apply(this, args);
-      installPixelProbeObserver();
-      return value;
-    };
-    api.__waterBodyOverlayProbePatched = true;
-    return true;
-  }
-
-  function installPixelProbeHook() {
-    if (patchPixelProbeForDiagnostics(window.PixelProbe)) return;
-    const descriptor = Object.getOwnPropertyDescriptor(window, 'PixelProbe');
-    if (descriptor && descriptor.configurable === false) return;
-    const oldGet = descriptor?.get;
-    const oldSet = descriptor?.set;
-    let value = descriptor && 'value' in descriptor ? descriptor.value : undefined;
-    Object.defineProperty(window, 'PixelProbe', {
-      configurable: true,
-      enumerable: descriptor?.enumerable !== false,
-      get() { return oldGet ? oldGet.call(window) : value; },
-      set(next) {
-        if (oldSet) oldSet.call(window, next);
-        else value = next;
-        const prepared = oldGet ? oldGet.call(window) : next;
-        patchPixelProbeForDiagnostics(prepared);
-      },
-    });
   }
 
   window.WaterBodyOutlineOverlay = {
@@ -1303,13 +1240,11 @@
     patchWaterfallMaterial,
     applyDomainToWaterfallMesh,
     formatPixelProbeLine,
-    appendOrReplacePixelProbeLine,
-    installPixelProbeObserver,
     snapshot() { return Object.assign({}, state, { recent: state.recent.slice() }); },
   };
 
   chainGlobal('MergedWaterRenderer', patchMergedWaterRenderer);
   chainGlobal('ZoneTerrainFeatures', patchZoneTerrainFeatures);
-  installPixelProbeHook();
+  window.PixelProbeReports?.register('Water body overlay', ({ hits }) => formatPixelProbeLine(hits));
   debugLog('installed: wilderness water and every grid-locked waterfall curtain are unfolded as one contiguous protected-band surface.');
 })();
