@@ -8,7 +8,8 @@
     const avatar=options.avatar||global.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(root)||root;
     const canvas=avatar.userData?.sourceCanvas,rig=avatar.userData?.neckRig;
     const points=new Map(),providers=new Map(),surfacePixels=[]; // Only scan the authored alpha once, at binding time.
-    const temp=new T.Vector3(),other=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3();
+    const temp=new T.Vector3(),nodeCache=new Map(); // Resolve stable rig nodes once; only rebind when the hand rig generation changes.
+    let cachedHands=null;
     let legRoot=options.legs?.group||global.ProceduralLegAnimation?.handleForGroup?.(root)?.group;
     if(!legRoot)root.traverse?.(node=>{if(!legRoot&&node.name?.endsWith('_procedural_feet'))legRoot=node;});
     const hands=()=>options.hands||options.handRoot?.userData?.proceduralHandRig||avatar.userData?.proceduralHandRig;
@@ -27,11 +28,13 @@
       }
     }
     function nodeFor(id){
-      if(id==='ground')return root;
+      if(id==='ground')return legRoot?.parent||root;
       const match=/^(left|right)(Hand|Hip|Knee|Foot)$/.exec(id);
       if(match){const [,side,part]=match;
-        if(part==='Hand')return hands()?.group?.getObjectByName?.(side+'_hand_socket');
-        return legRoot?.getObjectByName?.(side+'_'+({Hip:'hip',Knee:'calf',Foot:'foot'}[part]));
+        if(part==='Hand'){const current=hands();if(cachedHands!==current){nodeCache.delete('leftHand');nodeCache.delete('rightHand');cachedHands=current;}}
+        const cached=nodeCache.get(id);if(cached?.parent)return cached;
+        const found=part==='Hand'?cachedHands?.group?.getObjectByName?.(side+'_hand_socket'):legRoot?.getObjectByName?.(side+'_'+({Hip:'hip',Knee:'calf',Foot:'foot'}[part]));
+        if(found)nodeCache.set(id,found);return found;
       }
       if(id==='weaponGrip'||id==='weaponTip')return options.weaponAnchor?.(id)||null;
       return null;

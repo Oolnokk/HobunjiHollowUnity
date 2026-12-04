@@ -24,7 +24,7 @@
       shape:choice(r.shape,['tetrahedron','box','octahedron'],'tetrahedron'),magicId:str(r.magicId,'spirit-wisp'),
       texture:normalTexture(r.texture),colorA:color(r.colorA),colorB:color(r.colorB,color(r.colorA)),
       glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
-      facing:choice(r.facing,['camera','ground','free'],'camera'),space:choice(r.space,['released','attached','targeted'],'released'),
+      facing:choice(r.facing,['camera','ground','free'],'camera'),space:type==='beam'||r.distribution==='surface'?'released':choice(r.space,['released','attached','targeted'],'released'),
       anchor:choice(r.anchor,anchorIds,'origin'),anchors:Array.isArray(r.anchors)?[...new Set(r.anchors.filter(id=>anchorIds.includes(id)))].slice(0,6):[],targetAnchor:choice(r.targetAnchor,anchorIds,'target'),inheritRotation:r.inheritRotation===true,inheritScale:r.inheritScale===true,inheritVelocity:r.inheritVelocity===true,offset:vec(r.offset),rotation:vec(r.rotation),
       distribution:choice(r.distribution,['point','ring','ring-edge','sphere','box','cone','surface'],'point'),radius:num(r.radius,.12,0,5),
       speed:num(r.speed,1,0,20),horizontalMin:num(r.horizontalMin,.3,0,20),horizontalMax:num(r.horizontalMax,1.3,0,20),verticalMin:num(r.verticalMin,.6,-20,20),verticalMax:num(r.verticalMax,2.2,-20,20),spread:num(r.spread,.8,0,3.14),gravity:num(r.gravity,3.8,-20,20),
@@ -173,7 +173,8 @@
       },finish(n){mesh.count=n;mesh.visible=n>0;if(n){mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;alphas.needsUpdate=true;glows.needsUpdate=true;}},dispose(){group.remove(mesh);geo.dispose();mat.dispose();source.release();texture.release();}};
     }catch(e){if(mesh)group.remove(mesh);geo?.dispose();mat?.dispose();source.release();texture?.release();throw e;}
   }
-  function resolveAnchor(options,id){return options.anchors?.[id]||options.anatomy?.provider?.(id)||(anchorIds.slice(0,3).includes(id)?options.anchors?.origin:null);}
+  const defaultOrigin=[0,0,0]; // Backward-compatible origin for legacy effects without explicit anchors.
+  function resolveAnchor(options,id){return options.anchors?.[id]||options.anatomy?.provider?.(id)||(['origin','source','target'].includes(id)?options.anchors?.origin||defaultOrigin:null);}
   function makeRibbon(T,root,l,capacity,options) {
     const samples=Array.from({length:capacity},()=>({x:0,y:0,z:0,time:0})); // Fixed history of sampled source positions.
     const positions=new T.BufferAttribute(new Float32Array((capacity-1)*18),3),colors=new T.BufferAttribute(new Float32Array((capacity-1)*18),3);
@@ -257,7 +258,7 @@
       const theta=rnd()*l.spread,speed=l.speed*(.65+rnd()*.7);
       if(l.motion==='dig'){const horizontal=l.horizontalMin+(l.horizontalMax-l.horizontalMin)*rnd(),vertical=l.verticalMin+(l.verticalMax-l.verticalMin)*rnd();velocity.set(Math.cos(angle)*horizontal,vertical,Math.sin(angle)*horizontal).applyQuaternion(rotation);}
       else velocity.set(Math.cos(angle)*Math.sin(theta)*speed,Math.cos(theta)*speed,Math.sin(angle)*Math.sin(theta)*speed).applyQuaternion(rotation);
-      if(l.inheritRotation)velocity.applyQuaternion(anchorQuaternion);
+      if(l.inheritRotation&&l.space!=='attached')velocity.applyQuaternion(anchorQuaternion);
       if(l.inheritVelocity&&l.space!=='attached')velocity.add(anchorVelocity);
       if(l.distribution==='surface'){x=surfacePoint.x-origin.x;y=surfacePoint.y-origin.y;z=surfacePoint.z-origin.z;}
       p.x=x;p.y=y;p.z=z;p.vx=velocity.x;p.vy=velocity.y;p.vz=velocity.z;p.age=0;
@@ -272,12 +273,12 @@
       if(l.inheritRotation&&sourceAnchor?.getWorldQuaternion){sourceAnchor.getWorldQuaternion(anchorQuaternion);localOffset.applyQuaternion(anchorQuaternion);}
       origin.x+=localOffset.x;origin.y+=localOffset.y;origin.z+=localOffset.z;
       if(l.inheritVelocity){if(hadOrigin&&dt>0)anchorVelocity.copy(origin).sub(previousOrigin).multiplyScalar(1/dt);previousOrigin.copy(origin);hadOrigin=true;}
+      if(l.space==='targeted'||l.motion==='converge'||l.type==='beam'){if(!positionFor(l.space==='targeted'||l.type==='beam'?targetAnchor:sourceAnchor,target)){batch?.finish(0);return 0;}}
       const previous=time-dt,elapsed=Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
       if(legacy){anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
       if(!emitted&&l.enabled&&time>=l.start){emitted=true;for(let i=0;i<l.burst&&pool.length;i++)spawn();}
       if(emitting){debt+=elapsed*l.rate;const n=Math.floor(debt);debt-=n;for(let i=0;i<n&&pool.length;i++)spawn();}
-      if(l.space==='attached')anchor.position.copy(origin);
-      if(l.space==='targeted'||l.motion==='converge'||l.type==='beam'){if(!positionFor(l.space==='targeted'||l.type==='beam'?targetAnchor:sourceAnchor,target)){batch.finish(0);return 0;}}
+      if(l.space==='attached'){anchor.position.copy(origin);if(l.inheritRotation)anchor.quaternion.copy(anchorQuaternion);}
       const drag=Math.exp(-l.drag*dt);
       for(let i=live.length-1;i>=0;i--){
         const p=live[i];p.age+=dt;if(p.age>=p.life){pool.push(p);live[i]=live[live.length-1];live.pop();continue;}
@@ -329,7 +330,7 @@
     if(!/^[a-z0-9_-]{1,100}$/i.test(id||''))return Promise.reject(new Error('Invalid particle effect ID.'));
     if(definitions.has(id))return Promise.resolve(copy(definitions.get(id)));
     if(pendingLoads.has(id))return pendingLoads.get(id);
-    const promise=Promise.resolve().then(()=>global.fetch('config/particle-effects/'+id+'.json',{cache:'no-cache'})).then(r=>{
+    const promise=Promise.resolve().then(()=>global.fetch('config/particle-effects/'+(id.startsWith('status-')?'afflictions/'+id.slice(7):id)+'.json',{cache:'no-cache'})).then(r=>{
       if(!r.ok)throw new Error('Effect not found: '+id);
       return r.json();
     }).then(async raw=>{
@@ -349,13 +350,14 @@
     const scene=options.scene||global.WorldRenderPipeline?.getActiveScene?.();
     if(!scene?.isScene)return null;
     const position=new global.THREE.Vector3();anchor.getWorldPosition(position);scene.worldToLocal(position);
-    const opts={...options,scene,anatomy:options.anatomy||global.ParticleAnatomy?.create?.(anchor,{avatar:options.avatar,legs:options.legs,handRoot:options.handRoot,weaponAnchor:options.weaponAnchor}),anchors:{origin:position,source:anchor,...options.anchors},
+    const opts={...options,scene,anchors:{origin:position,source:anchor,...options.anchors},
       getCamera:options.getCamera||(()=>global.WorldRenderPipeline?.camera||global.Combat?.deps?.getActiveCamera?.())};
     const belongs=()=>{for(let node=anchor;node;node=node.parent)if(node===scene)return true;return false;};
     if(!belongs())return null;
-    if(definitions.has(id))return play(id,opts);
+    function prepared(){const def=definitions.get(id);if(!opts.anatomy&&def?.layers.some(l=>l.distribution==='surface'||[l.anchor,l.targetAnchor,...l.anchors].some(k=>global.ParticleAnatomy?.IDS.includes(k))))opts.anatomy=global.ParticleAnatomy?.create?.(anchor,{avatar:options.avatar,legs:options.legs,handRoot:options.handRoot,weaponAnchor:options.weaponAnchor});return opts;}
+    if(definitions.has(id))return play(id,prepared());
     // First activation may wait for its recipe; never replay in a different area.
-    load(id).then(()=>{const current=global.WorldRenderPipeline?.getActiveScene?.();if((!current||current===scene)&&belongs())play(id,opts);}).catch(e=>{lastError=String(e.message||e);});
+    load(id).then(()=>{const current=global.WorldRenderPipeline?.getActiveScene?.();if((!current||current===scene)&&belongs())play(id,prepared());}).catch(e=>{lastError=String(e.message||e);});
     return null;
     }catch(e){lastError=String(e.message||e);return null;} // Cosmetic failures cannot interrupt gameplay.
   }
