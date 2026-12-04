@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const read = path => fs.readFileSync(path, 'utf8');
 const window = {};
+vm.runInNewContext(read('docs/js/creature-run-timing.js'), { window, Math, Number }, { filename: 'creature-run-timing.js' });
 vm.runInNewContext(read('docs/js/mount-system.js'), { window, console, Math, Number }, { filename: 'mount-system.js' });
 const gait = window.CreatureGait; // Exercise the real shared runtime, not a second implementation of the ratio.
 assert.equal(gait.RUN1_CYCLE_RATIO, 0.7);
@@ -51,4 +52,16 @@ assert.match(game, /CreatureGait\?\.frameSpan\(c\.runFrame, runFrameCount\)/, 'v
 assert.match(game, /CreatureGait\?\.frameSpan\(this\.animalRunFrame, runFrameCount\)/, 'named animal NPCs share the ratio');
 assert.match(read('docs/js/farm-animals.js'), /CreatureGait\?\.frameSpan\(/, 'farm livestock share the ratio');
 assert.match(read('docs/js/livestock-nursery.js'), /CreatureGait\?\.frameIndex\(/, 'nursery babies share the ratio');
+const hybrid = read('docs/js/omgurku-species-runtime.js');
+const hybridStart = hybrid.indexOf('  function lowerRunFrame(now) {');
+const hybridEnd = hybrid.indexOf('  function renderMovingLowerBodies', hybridStart);
+assert.ok(hybridStart >= 0 && hybridEnd > hybridStart);
+const hybridContext = { window, FRAMES: ['idle', 'run1', 'run2'], Math };
+vm.runInNewContext(hybrid.slice(hybridStart, hybridEnd), hybridContext);
+assert.equal(hybridContext.lowerRunFrame(0), 'run1');
+assert.equal(hybridContext.lowerRunFrame(200), 'run1');
+assert.equal(hybridContext.lowerRunFrame(700 / 3), 'run2', 'hybrid contact begins at 70% of its existing 3 Hz cycle');
+assert.equal(hybridContext.lowerRunFrame(300), 'run2');
+assert.equal(hybridContext.lowerRunFrame(1000 / 3), 'run1');
+assert.match(hybrid, /seatedMode \? 'run2' : moved \? lowerRunFrame/, 'seating retains its authored crouch');
 console.log('Shared creature run timing checks passed.');

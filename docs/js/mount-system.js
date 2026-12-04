@@ -12,15 +12,10 @@
   let deps = null;
   const DEFAULT_ANIMAL_GAIT_CYCLES_PER_SECOND = 6; // Baseline for every runtime animal species with a run sprite unless that species authors an override.
 
-  const RUN1_CYCLE_RATIO = 0.7; // Universal extended-pose share of a two-frame animal gait; run2 occupies the remainder.
-  function gaitFrameSpan(frame, frameCount) {
-    return frameCount === 2 ? (frame === 0 ? 2 * RUN1_CYCLE_RATIO : 2 * (1 - RUN1_CYCLE_RATIO)) : 1;
-  }
-
-  function gaitFrameIndex(progress, frameCount) {
-    const phase = progress % frameCount; // Progress is in legacy equal-frame units, so the cycle length never changes.
-    return frameCount === 2 ? (phase + 1e-9 < gaitFrameSpan(0, 2) ? 0 : 1) : Math.floor(phase);
-  }
+  const timing = window.CreatureRunTiming; // Pure shared policy, loaded by both gameplay and the hybrid rig bootstrap.
+  const RUN1_CYCLE_RATIO = timing?.RUN1_CYCLE_RATIO ?? 0.5; // Legacy equal timing only for isolated consumers without the bootstrap.
+  const gaitFrameSpan = timing?.frameSpan || (() => 1);
+  const gaitFrameIndex = timing?.frameIndex || ((progress, count) => Math.floor(progress % count));
 
   function init(injectedDeps) {
     deps = injectedDeps;

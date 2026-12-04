@@ -67,6 +67,7 @@ function makeHarness({ genotype }) {
     },
   };
   const context = { window, THREE, console, performance: { now: () => 1000 }, queueMicrotask, Promise, Math, Number, Map, Set };
+  vm.runInNewContext(fs.readFileSync('docs/js/creature-run-timing.js', 'utf8'), context, { filename: 'creature-run-timing.js' });
   vm.runInNewContext(fs.readFileSync('docs/js/mount-system.js', 'utf8'), context, { filename: 'mount-system.js' }); // Exercise the real shared run-frame ratio in the livestock harness.
   vm.runInNewContext(source, context, { filename: 'farm-animals.js' });
 
@@ -102,6 +103,8 @@ const mapOf = animal => animal.avatarRef.group.children[0].material.map;
     const dt = 1 / 30;
     for (let i = 0; i < 4; i++) { animal.update(dt); await flush(); }
     assert.equal(animal._frameAppliedKey, 'idle', 'a standing animal shows idle');
+    const groundY = animal.groundLift ?? animal.halfHeight; // Flat harness terrain has zero height.
+    assert.ok(Math.abs(animal.wy - groundY) < 1e-9, 'standing livestock has no artificial vertical bob');
     assert.ok(!composeCalls.some(f => f.startsWith('run')), 'no run frame is composed while standing');
 
     const seen = new Set();
@@ -111,6 +114,7 @@ const mapOf = animal => animal.avatarRef.group.children[0].material.map;
       await flush();
       seen.add(animal._frameAppliedKey);
     }
+    assert.ok(Math.abs(animal.wy - groundY) < 1e-9, 'moving livestock stays grounded on flat terrain');
     assert.ok(seen.has('run1') && seen.has('run2'), `walking cycles both run frames (saw ${[...seen]})`);
     assert.ok(composeCalls.includes('run1') && composeCalls.includes('run2'), 'run frames come from the genotype compositor');
 

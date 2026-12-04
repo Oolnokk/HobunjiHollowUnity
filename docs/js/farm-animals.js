@@ -1140,7 +1140,6 @@
         const sp = Math.min(1, dt * 4);
         if (!this._facingPlayer) _farmAnimalMoveTowardTarget(this, dt); // Holds still mid-hop too while turned toward the player.
         this.wy += (ty - this.wy) * sp;
-        this.wy += Math.sin(performance.now() / 420 + this.targetCol * 1.3) * 0.006;
         this.avatarRef.group.position.set(this.wx, this.wy, this.wz);
         window.CreatureGenetics.applyCreatureBillboardScale(this.avatarRef.group, sizeScale, window.CreatureGenetics.creatureBreathScaleY(this.avatarRef, performance.now()));
         _tickFarmAnimalFrame(this, dt); // Idle/run frame + blink; js header 'Locomotion frames'.
@@ -1252,7 +1251,6 @@
         const sp = Math.min(1, dt * 4);
         if (!this._facingPlayer) _farmAnimalMoveTowardTarget(this, dt); // Holds still mid-hop too while turned toward the player.
         this.wy += (ty - this.wy) * sp;
-        this.wy += Math.sin(performance.now() / 420 + this.targetCol * 1.3) * 0.006;
         this.avatarRef.group.position.set(this.wx, this.wy, this.wz);
         window.CreatureGenetics.applyCreatureBillboardScale(this.avatarRef.group, sizeScale, window.CreatureGenetics.creatureBreathScaleY(this.avatarRef, performance.now()));
         _tickFarmAnimalFrame(this, dt); // Idle/run frame + blink; js header 'Locomotion frames'.
