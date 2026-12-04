@@ -96,7 +96,8 @@
         }
         if(fits&&laneClear){
           const volume=broodVolume(corner,start); // Includes the stone homes, swept lane, pusher space and plinth.
-          placementClear??=placement?.reservations?.(options.placementRoot||parent,THREE,[],{bounds:room}); // Native extras may live in a sibling of the previously mounted checkpoint group.
+          const placementRoot=options.placementRoot||(parent.parent?.isScene?parent.parent:parent); // Native composer groups are direct scene children; layered wings use their story root.
+          placementClear??=placement?.reservations?.(placementRoot,THREE,[],{bounds:room}); // Include fixtures outside the native composer group.
           if(placementClear?.box(volume)===false)continue; // Existing furniture must not obstruct the future course, even if it has no movement collider yet.
           broodCorner=corner;broodBlockStart=start;broodReservation=volume;break;
         }
