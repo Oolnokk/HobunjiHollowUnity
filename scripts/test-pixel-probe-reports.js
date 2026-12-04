@@ -8,6 +8,11 @@ const { expandClassicScriptGroups, scriptUrls } = require('./classic-script-grou
 const scripts = scriptUrls(expandClassicScriptGroups()).map(url => url.split('?')[0]); // The normal game startup order.
 const owner = scripts.indexOf('js/pixel-probe-reports.js'); // Early enough for providers that load via feature bootstraps.
 assert.equal(scripts.filter(url => url === 'js/pixel-probe-reports.js').length, 1);
+const rigOwner = scripts.indexOf('js/character-rig-pixel-probe-runtime.js'); // Rig diagnostics load with the debug tools.
+assert(rigOwner > scripts.indexOf('js/transform-dump-utils.js'));
+assert(rigOwner < scripts.indexOf('js/pixel-probe.js'));
+assert.equal(scripts.filter(url => url === 'js/character-rig-pixel-probe-runtime.js').length, 1);
+
 for (const dependent of ['js/house-pieces.js', 'js/environment-surface-pixel-probe.js', 'js/pixel-probe.js', 'js/dev-random-ruin-bootstrap.js']) {
   assert(scripts.indexOf(dependent) > owner, dependent + ' must load after the report owner');
 }

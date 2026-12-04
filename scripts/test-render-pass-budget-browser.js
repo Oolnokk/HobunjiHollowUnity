@@ -6,7 +6,8 @@
 // hundred draws ("anything that adds a render adds a full traversal"). Counts from software GL transfer to a real GPU
 // (times do not), so the budget is enforced on counts taken from WorldRenderPipeline.captureFrame()/lastCapture().
 //
-// Scenarios use the Dev Testing Arena (an empty flat zone) so the numbers do not depend on authored town content:
+// Scenarios use the Dev Testing Arena (an empty flat zone) with explicit clear weather and an ordinary Stormtide date,
+// so the dry baseline does not depend on authored town content or the natural weather clock:
 //   empty arena, then +6 and +12 bandit grunts. A grunt's marginal cost is asserted separately because that is the
 //   multiplier the log keeps finding (draws/triangles/nodes per armed humanoid).
 //
@@ -101,6 +102,19 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
 
     // Software GL is slow enough for any load-driven quality governor to engage and change the very counts under test.
     await page.evaluate(() => window.RenderQualityGovernor?.setEnabled?.(false));
+    // The original ceiling was measured in a dry arena. Natural Stormtide rain can change the wet-surface
+    // workload during long software-GL runs. Pin the weather through its real owner before arena construction;
+    // the permanent test pond, all render features and every budget ceiling remain untouched.
+    const baseline = await page.evaluate(() => {
+      const clock = window.CalendarSystem;
+      const weather = window.WeatherFX;
+      const restored = clock.restoreClock({ day: 7, time01: 0.25, source: 'render-budget-fixture' });
+      weather.setDebugWeather('clear', 'render-budget-fixture');
+      return { applied: restored.applied, season: clock.currentSeason().name,
+        weather: weather.getDebugWeather(), owner: weather.getDebugWeatherOwner(), raining: weather.isRaining() };
+    });
+    assert.deepEqual(baseline, { applied: true, season: 'Stormtide', weather: 'clear', owner: 'render-budget-fixture', raining: false },
+      'render budget must start on a known ordinary clear-weather date');
     await page.evaluate(async () => { await window.DevSpawner.teleportToDevArena(); });
     await page.waitForFunction(() => String(window.GridTileAccessors.getCurrentArea()).includes('dev_arena'), null, { timeout: 120000 });
     await page.waitForTimeout(8000);
@@ -120,18 +134,37 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
       return page.evaluate(() => {
         const capture = window.WorldRenderPipeline.lastCapture();
         const passes = capture.passes;
+        const weather = window.WeatherFX;
+        const surface = window.EnvironmentSurfaceMicroPlateau.debugSnapshot();
         return { renders: passes.length, draws: passes.reduce((a, p) => a + (p.draws || 0), 0), triangles: passes.reduce((a, p) => a + (p.triangles || 0), 0),
-          nodes: (capture.mainMatrixCensus || {}).nodes ?? null };
+          nodes: (capture.mainMatrixCensus || {}).nodes ?? null,
+          weather: { forced: weather.getDebugWeather(), owner: weather.getDebugWeatherOwner(), raining: weather.isRaining(),
+            season: window.CalendarSystem.currentSeason().name, surface: surface.mode },
+          // Record the native submission signature so a repeat budget failure names the responsible pass/layer,
+          // rather than merely reporting a larger aggregate render count.
+          passTrace: passes.map(p => ({ pass: p.pass, layers: p.layers, target: p.target, draws: p.draws })) };
       });
     }
     const median = values => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.floor(sorted.length / 2)]; };
     async function capture(label) {
       const samples = [];
-      for (let i = 0; i < SAMPLES; i++) samples.push(await captureOnce());
+      for (let i = 0; i < SAMPLES; i++) {
+        const sample = await captureOnce();
+        assert.deepEqual(sample.weather, { forced: 'clear', owner: 'render-budget-fixture', raining: false, season: 'Stormtide', surface: 'none' },
+          'dry render-budget fixture changed weather or accumulated snow/slush during ' + label);
+        samples.push(sample);
+      }
       const result = {};
       for (const metric of ['renders', 'draws', 'triangles', 'nodes']) result[metric] = median(samples.map(s => s[metric]));
       const spread = metric => `${Math.min(...samples.map(s => s[metric]))}-${Math.max(...samples.map(s => s[metric]))}`;
       console.log(label.padEnd(16), JSON.stringify(result), 'range draws', spread('draws'), 'renders', spread('renders'));
+      const traces = new Map(); // Group identical pass layouts; retain one full trace per distinct layout for CI diagnostics.
+      for (const sample of samples) {
+        const signature = JSON.stringify(sample.passTrace.map(({ pass, layers, target }) => [pass, layers, target]));
+        if (!traces.has(signature)) traces.set(signature, { frames: 0, passes: sample.passTrace });
+        traces.get(signature).frames++;
+      }
+      console.log('  capture conditions:', JSON.stringify(samples[0].weather), 'native pass layouts:', JSON.stringify([...traces.values()]));
       return result;
     }
     // The spawner is clicked through its UI; count the grunts that actually exist so per-grunt costs divide by the real number

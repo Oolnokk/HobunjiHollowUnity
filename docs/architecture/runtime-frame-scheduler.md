@@ -120,6 +120,12 @@ Harlyao march domains use this path. Add section contents at the domain owner.
 Pixel Probe owns the pointer listener, raycast, and copyable report, so these
 providers need no extra raycaster, report observer, or frame callback.
 
+Character-rig diagnostics use the same tap ray to select the nearest visible
+owned surface. The rig formatter also handles carried children and can take a
+player dump inside the body composer's render scope, including the separate tool
+holder. Pixel Probe adds the resulting section before publishing. Detailed
+shoulder-pet checks are available under the explicit runtime rig dump button.
+
 ### Bounded timing observers
 
 `registerTimingObserver(observer)` registers one optional diagnostics

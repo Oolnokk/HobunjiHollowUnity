@@ -21,10 +21,11 @@ assert.match(before,/triangles0/,'normal Cloud Forest allocates no snow triangle
 assert.match(before,/idleSkipped1190/,'mobile debug exposes skipped frames');
 snapshot={...snapshot,active:true,mode:'snow',compactTiles:9,detailedTiles:16,
   triangleCount:306,snowMeshCount:1,builtTiles:25,snowDepthUpdates:2,
-  lastSnowDepthUpdateMs:.14,textureState:'raw-canvas-png'};
+  slushIndexedChunks:3,lastSnowDepthUpdateMs:.14,textureState:'raw-canvas-png'};
 const during=win.EnvironmentSurfacePixelProbe.formatLine();
 assert.match(during,/micro=snow/);
 assert.match(during,/compact9\/detailed16\/triangles306\/snowMeshes1/);
+assert.match(during,/slushIndexed3/);
 assert.match(during,/depthUpdates2\/lastDepthUpdate0\.14ms/);
 assert.equal(finish().join('\n'),
   during,'report remains copyable as ordinary Pixel Probe text');

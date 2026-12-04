@@ -76,14 +76,13 @@ const window = {
     formatReport(dump, options) { return `=== ${options.title} ===\n${dump.root.name}`; },
   },
 };
+let fallback; // Capture the scheduled fallback without sleeping in this regression test.
 const context = vm.createContext({
   window,
-  document: { getElementById() { return null; } },
-  THREE: { Raycaster: class Raycaster {} },
-  MutationObserver: class MutationObserver {},
-  setTimeout() { return 1; },
-  console,
+  setTimeout(callback, delay) { assert.equal(delay, 500); fallback = callback; return 1; },
+  clearTimeout(id) { if (id === 1) fallback = null; },
 });
+const oldInit = window.PixelProbe.init; // The other game systems own any existing init behavior.
 vm.runInContext(source, context, { filename: 'character-rig-pixel-probe-runtime.js' });
 
 const api = window.HobunjiCharacterRigPixelProbe;
@@ -103,59 +102,52 @@ const diagnostic = Array.from(api.headDiagnosticLines(selected.owner));
 assert(diagnostic.some(line => line.includes('applied=YES') && line.includes('head=1.0200')), 'runtime authored head tuple must be reported');
 assert(diagnostic.some(line => line.includes('expectedLocal=(0.9067,0.9067,1.0000)') && line.endsWith('MATCH')), 'live head-only bone must be compared against the independent compensation expected for Gorobi');
 
-const oldReport = [
-  'Pixel Probe report',
-  '',
-  '=== Local transform dump: player "player" (compare against the same dump taken in the Attack Animation Editor) ===',
-  '=== player rig ===',
-  'player_root',
-  '',
-  '=== player tool holder (parented as a sibling of playerMesh, not a child) ===',
-  'tool holder',
-  '',
-  '=== Blend check (isolates the player + each active creature avatar independently, live, on this device) ===',
-  'blend data',
-].join('\n');
-const corrected = api.replaceTransformSection(oldReport, selected.owner);
-assert(corrected.includes('=== Local transform dump: npc "Gorobi Ginju" (selected from the nearest visible owned ray hit) ==='));
-assert(corrected.includes('gorobi_root'));
-assert(corrected.includes('Separate head-scale check: expectedLocal=(0.9067,0.9067,1.0000)'));
-assert(!corrected.includes('player_root'), 'wrong player transform subtree must be removed, not merely followed by another dump');
-assert(corrected.includes('=== Blend check'), 'later Pixel Probe sections must survive transform-section replacement');
+assert.equal(window.PixelProbe.init, oldInit, 'the formatter never wraps Pixel Probe initialization');
 
-const childProxy = node('family_baby_child1');
-Object.assign(childProxy.userData, { familyBabyId: 'child1', hobunjiFamilyBabyPhysicalCarry: true, familyBabyArtMode: 'posed-rig', familyBabyHeight: 0.3 });
-const childFoot = node('family_baby_left_foot', { isMesh: true });
-childProxy.add(childFoot);
-playerRoot.add(childProxy);
-deps.npcWalkers.push({ rec: { id: 'child1', name: 'Little One' }, _childPhase: 'toddler' });
-const carried = api.selectOwnedHit([{ object: childFoot, distance: 1 }], deps);
-assert.strictEqual(carried?.owner?.root, childProxy, 'clicking a carried limb reports the child rig instead of its carrier');
-assert(api.replaceTransformSection(oldReport, carried.owner).includes('Family rig: stage=toddler carryArt=posed-rig height=0.3000'));
+(async () => {
+  const npcLines = (await api.captureTransformLines(selected.owner)).join('\n'); // The same section the tap handler appends before publishing.
+  assert.match(npcLines, /Local transform dump: npc "Gorobi Ginju"/);
+  assert.match(npcLines, /gorobi_root/);
+  assert.match(npcLines, /Separate head-scale check: expectedLocal=\(0.9067,0.9067,1.0000\)/);
+  assert.doesNotMatch(npcLines, /player_root/);
 
-const noisyReport = [
-  'Pixel Probe report',
-  'Crop sprite: heftroot',
-  '',
-  '=== Shoulder-pet diagnostics ===',
-  'Live active shoulder pet this frame: drenkirra',
-  '>>> MISMATCH — intentional pet orientation that should not distract crop debugging.',
-  '',
-  '=== Crop billboard diagnostics ===',
-  'rootY=0.10 surfaceY=0.00',
-  '',
-  '=== Shoulder-pet motion transform trace ===',
-  'f00 pet orientation detail',
-  '',
-  '=== NPC scheduling diagnostics ===',
-  'npc data',
-].join('\n');
-const filteredReport = api.stripShoulderPetSections(noisyReport);
-assert(!filteredReport.includes('=== Shoulder-pet diagnostics ==='), 'shoulder-pet diagnostic section must be removed from copied probe reports');
-assert(!filteredReport.includes('=== Shoulder-pet motion transform trace ==='), 'shoulder-pet transform trace must be removed from copied probe reports');
-assert(!filteredReport.includes('intentional pet orientation'), 'shoulder-pet mismatch prose must not survive the filter');
-assert(filteredReport.includes('=== Crop billboard diagnostics ==='), 'crop diagnostics must survive shoulder-pet filtering');
-assert(filteredReport.includes('=== NPC scheduling diagnostics ==='), 'later unrelated probe sections must survive shoulder-pet filtering');
-assert.match(source, /installReportNoiseFilter\(\);[\s\S]{0,120}installCapture\(api, injectedDeps\)/, 'the filter installs for every probe, not only character-owned clicks');
+  const childProxy = node('family_baby_child1');
+  Object.assign(childProxy.userData, { familyBabyId: 'child1', hobunjiFamilyBabyPhysicalCarry: true, familyBabyArtMode: 'posed-rig', familyBabyHeight: 0.3 });
+  const childFoot = node('family_baby_left_foot', { isMesh: true });
+  childProxy.add(childFoot);
+  playerRoot.add(childProxy);
+  deps.npcWalkers.push({ rec: { id: 'child1', name: 'Little One' }, _childPhase: 'toddler' });
+  const carried = api.selectOwnedHit([{ object: childFoot, distance: 1 }], deps);
+  assert.strictEqual(carried?.owner?.root, childProxy, 'clicking a carried limb reports the child rig');
+  assert.match((await api.captureTransformLines(carried.owner)).join('\n'), /Family rig: stage=toddler carryArt=posed-rig height=0.3000/);
 
-console.log('character rig Pixel Probe runtime tests passed');
+  const creatureRoot = node('enemy_root');
+  const creatureMesh = node('enemy_mesh', { isMesh: true });
+  creatureRoot.add(creatureMesh);
+  deps.hostileObjects = [{ creatureKey: 'grehlr', avatarRef: { group: creatureRoot } }];
+  assert.equal(api.ownerInfo(creatureMesh, deps)?.speciesId, 'grehlr', 'hit labels and transform selection share hostile ownership');
+  assert.equal(api.selectOwnedHit([{ object: creatureMesh }], deps)?.owner?.root, creatureRoot);
+  assert.equal(await api.captureTransformLines(api.selectOwnedHit([{ object: node('crop_mesh', { isMesh: true }) }], deps)?.owner), null);
+
+  const toolHolder = node('tool_holder');
+  let composed; // The production composer invokes the callback while the temporary body transforms are still installed.
+  window.PlayerBodyTransformComposer = { captureNextRenderTransforms(callback) { composed = callback; return true; } };
+  const playerOwner = api.ownerInfo(playerRoot, deps);
+  const pending = api.captureTransformLines(playerOwner, { toolHolder, readLegLine: () => 'pose snapshot' });
+  assert.equal(typeof fallback, 'function');
+  composed();
+  const playerLines = (await pending).join('\n');
+  assert.match(playerLines, /Leg orientation \(composed-render\): pose snapshot/);
+  assert.match(playerLines, /tool_holder/);
+  assert.equal(fallback, null, 'capturing the composed frame retires the fallback timer');
+
+  const paused = api.captureTransformLines(playerOwner, { readLegLine: () => 'still pose' });
+  fallback();
+  composed(); // A late frame must be harmless after the fallback publishes.
+  assert.match((await paused).join('\n'), /Leg orientation \(between-renders\)/);
+
+  const failed = api.captureTransformLines(playerOwner, { readLegLine: () => { throw Error('fixture dump error'); } });
+  composed();
+  await assert.rejects(failed, /fixture dump error/);
+  console.log('character rig Pixel Probe runtime tests passed');
+})().catch(error => { console.error(error); process.exitCode = 1; });

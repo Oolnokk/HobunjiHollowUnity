@@ -3,6 +3,7 @@
   // Rig inspection utilities followed by mobile-friendly Pixel Probe diagnostics.
   const scriptUrls = [
     "js/transform-dump-utils.js?v=20261017h3ce7f8d",
+    "js/character-rig-pixel-probe-runtime.js?v=script-fc57abb32b522c59",
     "js/rig-transform-dump.js?v=20261029rigdump1",
     "js/scene-load-summary.js?v=20261126sceneLoad2", // On-demand hostile/companion counts for comparable probe reports.
     "js/probe-performance-capture.js?v=20261202consolidation3", // Bounded, opt-in timing window, before Pixel Probe.
