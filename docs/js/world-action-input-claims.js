@@ -354,14 +354,47 @@
 
   // Seated controls are a physical state, not world claims. The optional
   // third control is contextual to the seat; prayer takes precedence at a temple.
+  function overflowButton(kind, choices, controlState=null) {
+    const world=kind==='world';
+    return {action:'overflow_'+kind,label:'More…',icon:'⋯',style:'secondary',
+      allowed:choices.some(b=>b.allowed!==false),overflowChoices:choices,
+      inputAction:world?'interactB':'action3',worldInput:world?'interactB':null,
+      worldInteraction:world,controlState,fixedInput:!world,promptRoot:choices[0]?.promptRoot||null};
+  }
+  function projectWorldOverflow(buttons,isWorldAction) {
+    const candidates=buttons.filter(b=>isWorldAction(b)&&
+      (!b.worldInput||['interactA','interactB'].includes(b.worldInput))&&
+      (!b.inputAction||['interact','action1','action2','interactA','interactB'].includes(b.inputAction)));
+    if(candidates.length<=2)return buttons;
+    const first=candidates.find(b=>b.worldInput==='interactA'&&b.allowed!==false)||candidates.find(b=>b.allowed!==false)||candidates[0];
+    const remaining=candidates.filter(b=>b!==first);
+    let inserted=false; // Keep equipment and dedicated travel/native rows in their original order.
+    return buttons.flatMap(b=>{
+      if(!candidates.includes(b))return [b];
+      if(inserted)return [];
+      inserted=true;return [{...first,worldInput:'interactA'},overflowButton('world',remaining)];
+    });
+  }
+  function projectControlOverflow(buttons,state) {
+    const controls=buttons.filter(b=>b.controlState===state);
+    if(controls.length<=3)return buttons;
+    const more=overflowButton('control',controls.slice(2),state);
+    return buttons.flatMap(b=>b===controls[2]?[more]:controls.indexOf(b)>2?[]:[b]);
+  }
+  function stickForOverflowOpener(source) {
+    return /^(?:controller:)?Button(?:[0-3]|9)$/.test(source||'')?'left':'right';
+  }
+  function overflowNeedsHold(b) {
+    return !!(b.requiresHold||b.holdToCommit||['nest_take','corpse_hold_loot','bandit_tent_interact','campfire_menu'].includes(b.action));
+  }
   function seatedControlButtons(seat, waitAvailable, prayer, meal) {
     if (!seat) return [];
     const ready = seat.phase === 'active'; // Prevent actions during sit/stand animation.
-    const extra = ready ? prayer || meal : null; // One optional physical Action 3.
+    const extras = ready ? [prayer,meal].filter(Boolean) : []; // One optional physical Action 3.
     return [
       {icon:'🧍',label:'Stand',action:'obj_stand',style:'primary',allowed:ready},
       {icon:'⏳',label:'Wait',action:'calendar_wait',style:'secondary',allowed:ready && !!waitAvailable},
-      ...(extra ? [extra] : []),
+      ...extras,
     ].map((button,index) => ({...button, inputAction:'action'+(index+1), fixedInput:true,
       controlState:'seated',worldInput:null,worldInteraction:false,promptRoot:null}));
   }
@@ -545,6 +578,7 @@
 
   const router=Object.freeze({
     configure,
+    projectWorldOverflow, projectControlOverflow, stickForOverflowOpener, overflowNeedsHold,
     seatedControlsOwned: true, // Legacy DOM interception bridges defer to canonical physical routing.
     seatedControlButtons,
     createSeatedControlExecutor,
