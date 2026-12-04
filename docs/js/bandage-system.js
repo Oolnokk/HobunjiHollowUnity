@@ -88,10 +88,17 @@
     return start + (max - start) * curveProgress(elapsedMs);
   }
 
+  function isCleansableAffliction(resourceSystem, player, id) {
+    // The shared table also stores beneficial resource reserves; never spend cleanse credit on them.
+    return !BANDAGE_AFFLICTION_EXCLUSIONS.has(id) &&
+      !resourceSystem?.AFFLICTIONS?.[id]?.enhanced &&
+      (Number(resourceSystem?.getAffliction?.(player, id)) || 0) > 0;
+  }
+
   function hasCleansableAfflictions(player) {
     const resourceSystem = global.ResourceSystem;
     return Object.keys(resourceSystem?.AFFLICTIONS || {}).some(id =>
-      !BANDAGE_AFFLICTION_EXCLUSIONS.has(id) && (Number(resourceSystem?.getAffliction?.(player, id)) || 0) > 0
+      isCleansableAffliction(resourceSystem, player, id)
     );
   }
 
@@ -106,7 +113,7 @@
     const resourceSystem = global.ResourceSystem;
     const definitions = resourceSystem?.AFFLICTIONS || {};
     const ids = Object.keys(definitions)
-      .filter(id => !BANDAGE_AFFLICTION_EXCLUSIONS.has(id) && (Number(resourceSystem?.getAffliction?.(player, id)) || 0) > 0)
+      .filter(id => isCleansableAffliction(resourceSystem, player, id))
       .sort((a, b) => (Number(definitions[b]?.priority) || 0) - (Number(definitions[a]?.priority) || 0));
     let remaining = spendable;
     let removed = 0;
@@ -516,6 +523,7 @@
           ratio: AFFLICTION_CLEANSE_RATIO,
           cleanseOnly: state.cleanseOnly,
           excluded: Array.from(BANDAGE_AFFLICTION_EXCLUSIONS),
+          excludesEnhanced: true,
           events: state.afflictionCleanseEvents,
           totalRemoved: state.afflictionCleansed,
           remainder: state.cleanseRemainder,
