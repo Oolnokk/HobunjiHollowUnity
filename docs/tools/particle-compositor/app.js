@@ -41,7 +41,7 @@
   }
   function numbers(f,spec){for(const [label,key,min,max,step] of spec)property(f,label,key,'number',{min,max,step});}
   function select(f,label,key,options){property(f,label,key,'select',{options});}
-  function vector(f,label,key){const l=def.layers[selected];for(let i=0;i<3;i++)field(f,label+' '+['X','Y','Z'][i],'number',l[key][i],{min:-30,max:30,step:.05},v=>change(d=>{d.layers[selected][key][i]=v;},false));}
+  function vector(f,label,key){const l=def.layers[selected];for(let i=0;i<3;i++)field(f,label+' '+['X','Y','Z'][i],'number',l[key][i],{min:key==='rotation'?-180:-30,max:key==='rotation'?180:30,step:.05},v=>change(d=>{d.layers[selected][key][i]=v;},false));}
   function curveEditor(parent,label,key,max){
     const values=def.layers[selected][key],group=el('div',undefined,'wide');group.append(el('h3',label));const fields=el('div',undefined,'curves');group.append(fields);
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 200 50');svg.classList.add('curve-preview');
