@@ -23,7 +23,7 @@
       size:num(r.size,.12,.005,5),sizeRandom:num(r.sizeRandom,.35,0,.95),
       shape:choice(r.shape,['tetrahedron','box','octahedron'],'tetrahedron'),magicId:str(r.magicId,'spirit-wisp'),
       texture:normalTexture(r.texture),colorA:color(r.colorA),colorB:color(r.colorB,color(r.colorA)),
-      glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
+      occludesActor:r.occludesActor===true,glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
       facing:choice(r.facing,['camera','ground','free'],'camera'),space:type==='beam'||r.distribution==='surface'?'released':choice(r.space,['released','attached','targeted'],'released'),
       anchor:choice(r.anchor,anchorIds,'origin'),anchors:Array.isArray(r.anchors)?[...new Set(r.anchors.filter(id=>anchorIds.includes(id)))].slice(0,6):[],targetAnchor:choice(r.targetAnchor,anchorIds,'target'),inheritRotation:r.inheritRotation===true,inheritScale:r.inheritScale===true,inheritVelocity:r.inheritVelocity===true,offset:vec(r.offset),rotation:vec(r.rotation),
       distribution:choice(r.distribution,['point','ring','ring-edge','sphere','box','cone','surface'],'point'),radius:num(r.radius,.12,0,5),
@@ -41,7 +41,7 @@
     if(raw.layers.length>LIMITS.layers)throw new Error('Maximum '+LIMITS.layers+' layers.');
     const layers=raw.layers.map(normalizeLayer);
     const duration=Math.max(.05,...layers.filter(l=>l.enabled).map(l=>l.start+l.duration+l.life*(1+l.lifeRandom)));
-    return {version:1,id:str(raw.id,'effect').replace(/[^a-z0-9_-]/gi,'_')||'effect',name:str(raw.name,'Untitled effect'),seed:int(raw.seed,1,0,4294967295),layers,duration};
+    return {version:1,id:str(raw.id,'effect').replace(/[^a-z0-9_-]/gi,'_')||'effect',name:str(raw.name,'Untitled effect'),seed:int(raw.seed,1,0,4294967295),layers,surfaces:(Array.isArray(raw.surfaces)?raw.surfaces:[]).slice(0,8).map(s=>global.ActorSurfaceEffects?.normalize(s)||s),effectMode:raw.effectMode==='instant'?'instant':'cycle',duration};
   }
   function sampleCurve(values,t) {
     const p=Math.min(4,Math.max(0,t*4)),i=Math.min(3,Math.floor(p));
@@ -107,10 +107,10 @@
     const blend=l.blend==='additive'?T.AdditiveBlending:T.NormalBlending;
     const base={color:l.colorA,opacity:0,blending:blend,toneMapped:false,transparent:true,depthWrite:false,depthTest:true};
     function make(glow=false) {
-      const opts={...base,blending:glow?T.AdditiveBlending:blend};
+      const solid=!glow&&l.occludesActor&&l.blend==='normal';const opts={...base,blending:glow?T.AdditiveBlending:blend,depthWrite:solid,alphaTest:solid?.22:0};
       const object=isSprite?(global.WeaponEnchantmentVFX?.createParticleSprite?.(texture.value,opts)||new T.Sprite(new T.SpriteMaterial({...opts,map:texture.value}))):
-        new T.Mesh(geom.value,global.HobunjiSpritePngSurface?.makeMaterial?.(T,texture.value,'particle-compositor-plane',{...opts,side:T.DoubleSide,alphaTest:0})||new T.MeshBasicMaterial({...opts,map:texture.value,side:T.DoubleSide}));
-      object.visible=false;object.name='particle_compositor_'+l.type;object.userData.noOutline=true;object.userData.hobunjiNoOutline=true;object.userData.particleCompositor=true;object.raycast=()=>{};
+        new T.Mesh(geom.value,global.HobunjiSpritePngSurface?.makeMaterial?.(T,texture.value,'particle-compositor-plane',{...opts,side:T.DoubleSide})||new T.MeshBasicMaterial({...opts,map:texture.value,side:T.DoubleSide}));
+      object.visible=false;object.renderOrder=l.occludesActor?(glow?4:3):0;object.name='particle_compositor_'+l.type;object.userData.noOutline=true;object.userData.hobunjiNoOutline=true;object.userData.particleCompositor=true;object.raycast=()=>{};
       group.add(object);return object;
     }
     try {for(let i=0;i<capacity;i++){visuals.push(make());if(l.glow>0)halos.push(make(true));}}
@@ -146,7 +146,7 @@
       const alphas=new T.InstancedBufferAttribute(new Float32Array(capacity),1),glows=new T.InstancedBufferAttribute(new Float32Array(capacity),1);
       alphas.setUsage(T.DynamicDrawUsage);glows.setUsage(T.DynamicDrawUsage);
       geo.setAttribute('effectAlpha',alphas);geo.setAttribute('effectGlow',glows);
-      const opt={map:texture.value,transparent:true,depthWrite:false,depthTest:true,color:0xffffff,opacity:1,side:T.DoubleSide,blending:l.blend==='additive'?T.AdditiveBlending:T.NormalBlending};
+      const opt={map:texture.value,transparent:true,depthWrite:l.occludesActor&&l.blend==='normal',depthTest:true,color:0xffffff,opacity:1,side:T.DoubleSide,blending:l.blend==='additive'?T.AdditiveBlending:T.NormalBlending};
       mat=l.type==='geometry'?new T.MeshStandardMaterial({...opt,roughness:1,flatShading:true}):global.HobunjiSpritePngSurface?.makeMaterial?.(T,texture.value,'particle-compositor',{...opt,alphaTest:0,toneMapped:false})||new T.MeshBasicMaterial({...opt,toneMapped:false});
       const original=mat.onBeforeCompile; // Preserve canonical PNG material behavior.
       mat.onBeforeCompile=function(shader,renderer){
@@ -154,9 +154,9 @@
         shader.vertexShader='attribute float effectAlpha; attribute float effectGlow; varying float vEffectAlpha; varying float vEffectGlow;\n'+shader.vertexShader;
         shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvEffectAlpha=effectAlpha; vEffectGlow=effectGlow;');
         shader.fragmentShader='varying float vEffectAlpha; varying float vEffectGlow;\n'+shader.fragmentShader;
-        shader.fragmentShader=shader.fragmentShader.replace('#include <dithering_fragment>','gl_FragColor.a *= vEffectAlpha; gl_FragColor.rgb += diffuseColor.rgb * vEffectGlow;\n#include <dithering_fragment>');
+        shader.fragmentShader=shader.fragmentShader.replace('#include <dithering_fragment>','gl_FragColor.a *= vEffectAlpha; '+(l.occludesActor&&l.blend==='normal'?'if(gl_FragColor.a < 0.22) discard; ':'')+'gl_FragColor.rgb += diffuseColor.rgb * vEffectGlow;\n#include <dithering_fragment>');
       };
-      mat.customProgramCacheKey=()=> 'hobunji-effect-instance-v1';
+      mat.customProgramCacheKey=()=> 'hobunji-effect-instance-v1-'+Number(l.occludesActor&&l.blend==='normal');
       mesh=new T.InstancedMesh(geo,mat,capacity);mesh.name='particle_compositor_'+l.type;mesh.userData.particleCompositor=true;mesh.userData.noOutline=true;mesh.userData.hobunjiNoOutline=true;
       mesh.raycast=()=>{}; // Cosmetic instances never claim interactions or collisions.
       mesh.frustumCulled=false;mesh.count=0;mesh.visible=false;

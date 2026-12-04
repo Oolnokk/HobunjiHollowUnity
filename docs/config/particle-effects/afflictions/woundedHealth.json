@@ -61,7 +61,23 @@
         0,
         0,
         0.025
-      ]
+      ],
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle",
+  "surfaces": [
+    {
+      "name": "Outlined cut strips",
+      "mode": "reveal",
+      "shape": "strips",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 1,
+      "ink": "#21090d",
+      "color": "#a82b35",
+      "opacity": 0.95
     }
   ]
 }

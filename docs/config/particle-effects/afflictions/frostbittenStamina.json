@@ -63,6 +63,20 @@
         0,
         0,
         0.025
+      ],
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle",
+  "surfaces": [
+    {
+      "name": "Planar frost sheen",
+      "mode": "frost",
+      "regions": [
+        "leftHand",
+        "rightHand",
+        "leftFoot",
+        "rightFoot"
       ]
     }
   ]

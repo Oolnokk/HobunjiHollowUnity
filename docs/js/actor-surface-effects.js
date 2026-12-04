@@ -102,24 +102,68 @@ function maskDefaults(eligible,w,h,r){
     }
   }return {a,b};
 }
-function bakePixels(source,w,h,raw,aInput=null,bInput=null,overlay=null){
-  const r=normalize(raw),eligible=new Uint8Array(w*h),ink=ruinInkMask(source,w,h),data=new Uint8Array(source);
-  for(let p=0;p<eligible.length;p++)eligible[p]=source[p*4+3]?1:0;
-  const defaults=maskDefaults(eligible,w,h,r),a=aInput||defaults.a,b=new Uint8Array(bInput||defaults.b);
-  for(let p=0;p<b.length;p++)if(!eligible[p])b[p]=0;
-  const growth=ranks(a,b,w,h),rank=growth.rank;
-  if(r.mode!=='reveal')paintRuinPixels({ruinSkeletonTheme:r.mode==='frost'?'tothal':'hronal',ruinSkeletonSeed:r.seed},data,w,h);
-  const outline=r.mode==='reveal'&&r.outline?global.ToolMetalRecolor.buildOxidationOutlineMask(b,eligible,w,h,r.outline):null;
-  const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),fill=rgb(r.color),edge=rgb(r.ink);
-  for(let p=0;p<b.length;p++){
-    const i=p*4;let level=rank[p];
-    if(eligible[p]&&!ink[p]&&outline?.[p]){
-      let best=255;const x=p%w,y=Math.floor(p/w);
-      for(let yy=Math.max(0,y-r.outline-1);yy<=Math.min(h-1,y+r.outline+1);yy++)for(let xx=Math.max(0,x-r.outline-1);xx<=Math.min(w-1,x+r.outline+1);xx++){const v=rank[yy*w+xx];if(v)best=Math.min(best,v);}
-      if(best<255){level=best;for(let c=0;c<3;c++)data[i+c]=edge[c];}
-    }else if(level&&r.mode==='reveal'){const alpha=r.opacity*(overlay?overlay[i+3]/255:1);for(let c=0;c<3;c++)data[i+c]=source[i+c]*(1-alpha)+(overlay?overlay[i+c]:fill[c])*r.brightness*alpha;}
-    data[i+3]=eligible[p]&&!ink[p]?level:0;
-  }return {...growth,data};
+// Exact squared-Euclidean nearest-site transform, in two separable passes.
+// Destination sites are the initial overlapping pools, with one fallback per unseeded B island.
+function nearestSites(sites,w,h){
+  const n=w*h,dist=new Float64Array(n),owner=new Int32Array(n),out=new Int32Array(n);
+  owner.fill(-1);out.fill(-1);dist.fill(Infinity);
+  const max=Math.max(w,h),v=new Int32Array(max),z=new Float64Array(max+1);
+  function line(length,get,write){
+    let k=-1;
+    for(let q=0;q<length;q++){
+      const fq=get(q);if(!Number.isFinite(fq))continue;
+      let edge=-Infinity;
+      while(k>=0){const p=v[k];edge=((fq+q*q)-(get(p)+p*p))/(2*(q-p));if(edge>z[k])break;k--;}
+      k++;v[k]=q;z[k]=k===0?-Infinity:edge;z[k+1]=Infinity;
+    }
+    if(k<0)return;let j=0;
+    for(let q=0;q<length;q++){while(j<k&&z[j+1]<q)j++;const p=v[j];write(q,p,(q-p)*(q-p)+get(p));}
+  }
+  for(let y=0;y<h;y++){const row=y*w;line(w,x=>sites[row+x]?0:Infinity,(x,p,d)=>{dist[row+x]=d;owner[row+x]=row+p;});}
+  for(let x=0;x<w;x++)line(h,y=>dist[y*w+x],(y,p)=>{out[y*w+x]=owner[p*w+x];});
+  return out;
+}
+function planMorph(a,b,w,h){
+  const growth=ranks(a,b,w,h),sites=Uint8Array.from(growth.rank,r=>r===1?1:0),nearest=nearestSites(sites,w,h),travel=[];
+  for(let p=0;p<a.length;p++)if(a[p]&&!b[p]&&nearest[p]>=0)travel.push([p,nearest[p]]);
+  return {...growth,travel};
+}
+function maskAt(a,b,w,h,plan,t){
+  if(t<=0)return new Uint8Array(a);
+  if(t>=1)return new Uint8Array(b);
+  const mask=new Uint8Array(a.length),threshold=1+t*253;
+  for(let p=0;p<b.length;p++)if(plan.rank[p]&&plan.rank[p]<=threshold)mask[p]=1;
+  // Each A-only pixel moves continuously to its nearest seed. Overlap pools remain fixed.
+  for(const [from,to] of plan.travel){const x=Math.round((from%w)*(1-t)+(to%w)*t),y=Math.round(Math.floor(from/w)*(1-t)+Math.floor(to/w)*t);mask[y*w+x]=1;}
+  // No destination exists for an empty B: fade/remove the source pixels, rather than inventing a pool.
+  if(!plan.islands)for(let p=0;p<a.length;p++)if(a[p]&&noise(p%w,Math.floor(p/w),17)>=t)mask[p]=1;
+  return mask;
+}
+function bakeAtlas(source,w,h,raw,aInput=null,bInput=null,overlay=null){
+  const r=normalize(raw),n=w*h,eligible=new Uint8Array(n),ink=ruinInkMask(source,w,h),painted=new Uint8ClampedArray(source);
+  for(let p=0;p<n;p++)eligible[p]=source[p*4+3]?1:0;
+  const defaults=maskDefaults(eligible,w,h,r),a=new Uint8Array(aInput||defaults.a),b=new Uint8Array(bInput||defaults.b);
+  for(let p=0;p<n;p++)if(!eligible[p])a[p]=b[p]=0;
+  const plan=planMorph(a,b,w,h),rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),fill=rgb(r.color),edge=rgb(r.ink);
+  if(r.mode!=='reveal')paintRuinPixels({ruinSkeletonTheme:r.mode==='frost'?'tothal':'hronal',ruinSkeletonSeed:r.seed},painted,w,h);
+  else for(let p=0;p<n;p++){const i=p*4,alpha=r.opacity*(overlay?overlay[i+3]/255:1);for(let c=0;c<3;c++)painted[i+c]=source[i+c]*(1-alpha)+(overlay?overlay[i+c]:fill[c])*r.brightness*alpha;}
+  // Bounded immutable flipbook: 33 samples for normal 200px portraits, fewer for large textures.
+  // 4096px maximum dimension; typical 200px atlas is ~5.6 MB, no per-frame texture upload.
+  const frames=Math.min(33,Math.max(2,Math.floor(1500000/n)),Math.floor(4096/w)*Math.floor(4096/h));
+  const cols=Math.min(Math.ceil(Math.sqrt(frames*h/w)),Math.floor(4096/w),frames),rows=Math.ceil(frames/cols);
+  if(rows*h>4096||frames<2)throw Error('Surface texture too large for animated ink atlas');
+  const atlasW=cols*w,atlasH=rows*h,data=new Uint8Array(atlasW*atlasH*4);
+  for(let frame=0;frame<frames;frame++){
+    const mask=maskAt(a,b,w,h,plan,frame/(frames-1));for(let p=0;p<n;p++)if(!eligible[p])mask[p]=0;
+    const outline=r.mode==='reveal'&&r.outline?global.ToolMetalRecolor.buildOxidationOutlineMask(mask,eligible,w,h,r.outline):null;
+    const ox=frame%cols*w,oy=Math.floor(frame/cols)*h;
+    for(let p=0;p<n;p++){
+      if(!eligible[p]||ink[p]||(!mask[p]&&!outline?.[p]))continue;
+      const i=p*4,j=((oy+Math.floor(p/w))*atlasW+ox+p%w)*4;
+      for(let c=0;c<3;c++)data[j+c]=outline?.[p]?edge[c]:painted[i+c];data[j+3]=255;
+    }
+  }
+  return {data,width:atlasW,height:atlasH,cols,rows,frames,w,h,islands:plan.islands,unseeded:plan.unseeded,moving:plan.travel.length};
 }
 const decoded=new Map(),cache=new WeakMap(),bindings=new WeakMap();let baked=0,lastError='',lastGrowth=null;
 function image(path,base){if(!path)return Promise.resolve(null);const url=path.startsWith('data:')?path:new URL(path,base).href;if(decoded.has(url))return decoded.get(url);const promise=new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>i.width<=2048&&i.height<=2048?resolve(i):reject(Error('PNG exceeds 2048 × 2048'));i.onerror=()=>reject(Error('Unable to load surface PNG'));i.src=url;}).catch(e=>{decoded.delete(url);throw e;});if(decoded.size>=12)decoded.delete(decoded.keys().next().value);decoded.set(url,promise);return promise;}
@@ -129,8 +173,10 @@ async function bake(map,r,base){
   const [A,B,overlay]=await Promise.all([image(r.maskA,base),image(r.maskB,base),image(r.overlay,base)]);
   function rgba(img){if(!img)return null;ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;ctx.drawImage(img,0,0,w,h);return ctx.getImageData(0,0,w,h).data;}
   function mask(img){const pixels=rgba(img);if(!pixels)return null;const out=new Uint8Array(w*h);for(let p=0;p<out.length;p++){const i=p*4;out[p]=pixels[i+3]>16&&Math.max(pixels[i],pixels[i+1],pixels[i+2])<64?1:0;}return out;}
-  const result=bakePixels(original,w,h,r,mask(A),mask(B),rgba(overlay));lastGrowth={islands:result.islands,unseeded:result.unseeded,clipped:result.clipped};
-  const T=global.THREE,texture=new T.DataTexture(result.data,w,h,T.RGBAFormat,T.UnsignedByteType);texture.flipY=map.flipY;texture.minFilter=T.NearestFilter;texture.magFilter=T.NearestFilter;texture.generateMipmaps=false;texture.needsUpdate=true;return texture;
+  const result=bakeAtlas(original,w,h,r,mask(A),mask(B),rgba(overlay));lastGrowth={islands:result.islands,unseeded:result.unseeded,moving:result.moving,frames:result.frames};
+  const T=global.THREE,texture=new T.DataTexture(result.data,result.width,result.height,T.RGBAFormat,T.UnsignedByteType);
+  texture.flipY=false;texture.minFilter=T.NearestFilter;texture.magFilter=T.NearestFilter;texture.generateMipmaps=false;texture.needsUpdate=true;
+  texture.userData.inkAtlas={cols:result.cols,rows:result.rows,frames:result.frames,w,h,flip:map.flipY?1:0};return texture;
 }
 async function acquire(map,r,base){let entries=cache.get(map);if(!entries){entries=new Map();cache.set(map,entries);}const key=JSON.stringify(r)+'|'+map.version+'|'+base;let e=entries.get(key);if(!e){e={refs:0,promise:bake(map,r,base)};entries.set(key,e);e.promise.then(()=>baked++,()=>{if(entries.get(key)===e)entries.delete(key);});}e.refs++;let texture;try{texture=await e.promise;}catch(err){e.refs--;throw err;}let released=false;return {texture,release(){if(released)return;released=true;if(--e.refs===0){texture.dispose();if(entries.get(key)===e)entries.delete(key);baked--;}}};}
 function progress(amount){return amount>0?(Math.min(99,Math.max(1,amount))-1)/98:-1;}
@@ -143,13 +189,32 @@ async function apply(root,anatomy,raw,base,amount=99){
     const original=mesh.material;let handle,material;try{handle=await acquire(original.map,r,base||document.baseURI);if(s.cancelled||mesh.material!==original){handle.release();return;}
       const uniform={value:progress(s.amount)},oldCompile=original.onBeforeCompile,oldKey=original.customProgramCacheKey?.call(original)||'';material=original.clone();
       material.onBeforeCompile=function(shader,renderer){
-        oldCompile?.call(this,shader,renderer);shader.uniforms.hobunjiInkMap={value:handle.texture};shader.uniforms.hobunjiInkProgress=uniform;
-        shader.fragmentShader='uniform sampler2D hobunjiInkMap; uniform float hobunjiInkProgress;\n'+shader.fragmentShader;
+        oldCompile?.call(this,shader,renderer);
+        const atlas=handle.texture.userData.inkAtlas;
+        shader.uniforms.hobunjiInkMap={value:handle.texture};shader.uniforms.hobunjiInkProgress=uniform;
+        shader.uniforms.hobunjiInkGrid={value:new global.THREE.Vector4(atlas.cols,atlas.rows,atlas.frames,atlas.flip)};
+        shader.uniforms.hobunjiInkSize={value:new global.THREE.Vector2(atlas.w,atlas.h)};
+        shader.fragmentShader='uniform sampler2D hobunjiInkMap; uniform float hobunjiInkProgress; uniform vec4 hobunjiInkGrid; uniform vec2 hobunjiInkSize;\n'+shader.fragmentShader;
         const anchor='#include <map_fragment>';if(!shader.fragmentShader.includes(anchor)){lastError='Skin shader missing map_fragment';return;}
-        shader.fragmentShader=shader.fragmentShader.replace(anchor,'vec3 inkTint=diffuseColor.rgb;\n'+anchor+'\n#ifdef USE_MAP\nvec4 inkSample=texture2D(hobunjiInkMap,vUv);\nfloat inkRank=(inkSample.a*255.0-1.0)/253.0;\nfloat inkReveal=step(0.001,inkSample.a)*step(0.0,hobunjiInkProgress)*smoothstep(inkRank-0.02,inkRank+0.02,hobunjiInkProgress+0.02);\ndiffuseColor.rgb=mix(diffuseColor.rgb,mapTexelToLinear(vec4(inkSample.rgb,1.0)).rgb*inkTint,inkReveal);\n#endif');
-      };material.customProgramCacheKey=()=>oldKey+'|actor-ink-rank-v1';material.needsUpdate=true;mesh.material=material;s.meshes.set(mesh,{original,material,handle,uniform});
+        shader.fragmentShader=shader.fragmentShader.replace(anchor,`vec3 inkTint=diffuseColor.rgb;
+${anchor}
+#ifdef USE_MAP
+vec2 inkUV=clamp(vUv,0.0,1.0);
+if(hobunjiInkGrid.w>0.5)inkUV.y=1.0-inkUV.y;
+inkUV=(floor(clamp(inkUV*hobunjiInkSize,vec2(0.0),hobunjiInkSize-1.0))+.5)/hobunjiInkSize;
+float inkFrame=clamp(hobunjiInkProgress,0.0,1.0)*(hobunjiInkGrid.z-1.0);
+float inkF0=floor(inkFrame), inkF1=min(inkF0+1.0,hobunjiInkGrid.z-1.0);
+vec2 inkTile0=vec2(mod(inkF0,hobunjiInkGrid.x),floor(inkF0/hobunjiInkGrid.x));
+vec2 inkTile1=vec2(mod(inkF1,hobunjiInkGrid.x),floor(inkF1/hobunjiInkGrid.x));
+vec4 inkA=texture2D(hobunjiInkMap,(inkTile0+inkUV)/hobunjiInkGrid.xy);
+vec4 inkB=texture2D(hobunjiInkMap,(inkTile1+inkUV)/hobunjiInkGrid.xy);
+vec3 inkC0=mix(diffuseColor.rgb,mapTexelToLinear(vec4(inkA.rgb,1.0)).rgb*inkTint,inkA.a);
+vec3 inkC1=mix(diffuseColor.rgb,mapTexelToLinear(vec4(inkB.rgb,1.0)).rgb*inkTint,inkB.a);
+diffuseColor.rgb=mix(diffuseColor.rgb,mix(inkC0,inkC1,fract(inkFrame)),step(0.0,hobunjiInkProgress));
+#endif`);
+      };material.customProgramCacheKey=()=>oldKey+'|actor-ink-atlas-v2';material.needsUpdate=true;mesh.material=material;s.meshes.set(mesh,{original,material,handle,uniform});
     }catch(e){material?.dispose();handle?.release();lastError=String(e.message||e);throw e;}
   }));
 }
-global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,ranks,bakePixels,paintRuinPixels,progress,apply,clear,setBuildup,debugSnapshot:()=>({baked,lastError,lastGrowth})});
+global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,ranks,nearestSites,planMorph,maskAt,bakeAtlas,paintRuinPixels,progress,apply,clear,setBuildup,debugSnapshot:()=>({baked,lastError,lastGrowth})});
 })(typeof window!=='undefined'?window:globalThis);

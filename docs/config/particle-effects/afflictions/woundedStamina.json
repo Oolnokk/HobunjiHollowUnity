@@ -60,7 +60,8 @@
         0,
         0,
         0.025
-      ]
+      ],
+      "occludesActor": true
     },
     {
       "name": "Soft diagnostic pulse",
@@ -97,7 +98,23 @@
         0.65,
         0.3,
         0
-      ]
+      ],
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle",
+  "surfaces": [
+    {
+      "name": "Outlined cut strips",
+      "mode": "reveal",
+      "shape": "strips",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 1,
+      "ink": "#21090d",
+      "color": "#a82b35",
+      "opacity": 0.95
     }
   ]
 }

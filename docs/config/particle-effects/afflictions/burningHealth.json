@@ -58,6 +58,17 @@
         0,
         0,
         0.025
+      ],
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle",
+  "surfaces": [
+    {
+      "name": "Planar charcoal",
+      "mode": "burn",
+      "regions": [
+        "portrait"
       ]
     }
   ]
