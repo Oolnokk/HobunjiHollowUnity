@@ -7631,6 +7631,7 @@
       });
 
       function updateHostiles(dt) {
+        const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Exact native AI gate, including remote co-op ticks and async arrivals.
         const simPlayers = _areaScopeDepth > 0 ? window.ActorRegistry.playersInArea(currentArea) : players; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
         window.WildlifeFoodWeb?.tickParticles?.(dt); // Integrates scene-owned dig clods even when their owner is out of visual range.
         const foodWebCtx = { zoneId: currentArea, tile: TILE, canOccupyAt, moveCreatureToward }; // Shared across the actor batch to avoid per-animal allocation.
@@ -7655,6 +7656,7 @@
             if (!c._downed && !c._deathTransitionStarted) transitionCreatureToDeath(c, c.x, c.y);
             continue;
           }
+          if (marchSuppressesArea && !c.isHarlyaoArmyMember && !c.isCompanion) continue; // Only the spectral army may enter the outdoor hostile simulation during its march.
           currentHostilesFrame.push(c);
           if (c.def?.diet !== 'herbivore' || c.state !== 'at-station-grazing') continue;
           const patchPrey = grazingPreyByPatchFrame.get(c.grazingPatchId) || []; // Narrows predator scans to grazing herbivores at their linked patch.
@@ -9261,9 +9263,10 @@
         if (!hasActiveCompanionForPlayer) updateAvatarDepthPriority(false);
         let playerIdleThisFrame; // Resolve shared idle state only if a non-combat companion needs it.
         const siccedThisFrame = hasActiveCompanionForPlayer ? window.EnchantmentSystem?.getCurrentSiccedTarget?.(currentArea) : null; // One mark scan for all owned companions.
+        const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Player-owned pets/mounts are not wildlife; hostile beastmaster companions are.
         for (const c of visualCompanionObjects) {
           if (c.health <= 0) continue;
-          if (c.areaId !== currentArea) continue;
+          if (c.areaId !== currentArea || (marchSuppressesArea && c.banditCompanion)) continue;
           if (c.stableRole !== 'shoulderPet' && c.tzatzulCapturedBy) {
             window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, 0, false, true); // A carrier owns height and position, not follower flight.
             updateCreatureMesh(c, dt, c.facing);
@@ -14797,6 +14800,9 @@
           // array or doing an O(n) `.includes()` check every iteration.
           for (let i = npcWalkers.length - 1; i >= 0; i--) {
             const w = npcWalkers[i];
+            const marchHidesWalker = w.rec?.scheduleHooks?.__porakanekiCampRuntime && window.HarlyaoNightMarch?.suppressesExterior?.(w.area || w.rec.scheduleHooks.defaultMapId); // Tribal chiefs use the civilian walker, not the hunter runtime.
+            if (marchHidesWalker) { if (w._marchPriorVisible === undefined) w._marchPriorVisible = w.root.visible; w.root.visible = false; continue; }
+            if (w._marchPriorVisible !== undefined) { w.root.visible = w._marchPriorVisible; delete w._marchPriorVisible; }
             if (w.combatTutorialSuspended) { w.root.visible = false; continue; } // Oddclaw's combat rig temporarily owns his presence.
             if (window.FestivalWheelDanceRuntime?.isPartner?.(w)) continue; // Paired dance owns this avatar's visual transform and temporarily suspends only its walker AI.
             if (w._npcUpdateError?.retryAt > npcUpdateNowMs) continue;
