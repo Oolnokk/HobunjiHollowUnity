@@ -29055,6 +29055,7 @@
             let _selectorDownX = 0, _selectorDownY = 0, _selectorMoved = false; // Used to keep normal touch jitter from selecting an arch entry before a Potion Select tap can resolve as bandaging.
             let _flaskGesture = false, _flaskCanceled = false; // Used by mobile hold-drag-release flask aiming.
             let _claimedInputAction = null; // Physical arch input temporarily owned by a contextual world interaction; prevents the underlying weapon/tool action from firing on release.
+            let _seatedPressExecutor = null; // The same physical seated state executor captures touch press/release, including cancellation.
             let _pressedArchAction = null; // Captures the original touch button meaning so a re-render during a hold cannot turn its release into an attack.
             let _contextPressId = null; // Touch pointer owns its contextual Action 1/2 until release even if the prompt disappears.
             let _combatAimRelease = false; // True while this arch press is a ranged shot or weapon-slot press that must aim continuously and commit only on release.
@@ -29067,11 +29068,7 @@
             const _stack = document.getElementById('actionStack');
 
             function _abtFire() {
-              if (sitInteraction) {
-                const button = seatedButtonForAction('action' + Number(el.id.replace('btnAction','')));
-                if (button?.action === el.dataset.action) executeSeatedControl(button);
-                return;
-              }
+              if (sitInteraction) return; // Seated gestures are dispatched by their captured physical executor, never generic tool fire.
               if (window.GameplayInputRouter?.canOfferWorldAction?.(el.dataset.action) === false) return; // A stale release must not become an attack.
               const act = el.dataset.action;
               if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, act)) return;
@@ -29155,7 +29152,18 @@
               // Hold-to-dig/fill must start on press (not release) so the charge
               // can run for its full duration while the button stays held.
               const act = el.dataset.action;
-              if (sitInteraction) { _pressedArchAction = act; return; } // Seated touches are release-only, never combat drags or world claims.
+              if (sitInteraction) {
+                const slot = /^btnAction([1-3])$/.exec(el.id); // No item slot is available while seated.
+                if (slot) {
+                  const id = 'action' + slot[1];
+                  _seatedPressExecutor = physicalGameplayExecutor(id);
+                  const button = seatedButtonForAction(id);
+                  if (button?.action === act && button.allowed !== false) _seatedPressExecutor(id, 'press');
+                  else _seatedPressExecutor = () => true; // Stale/blocked DOM still consumes the gesture without a commit.
+                  _pressedArchAction = id;
+                }
+                return; // No weapon, drag, or world action beneath the seated slot.
+              }
               if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
               const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
@@ -29233,7 +29241,7 @@
               if (ev.pointerId !== _ptId) return;
               ev.preventDefault();
               ev.stopPropagation();
-              if (_claimedInputAction || sitInteraction) return;
+              if (_claimedInputAction || _seatedPressExecutor || sitInteraction) return;
               const dx = ev.clientX - _downX, dy = ev.clientY - _downY;
               const dist = Math.hypot(dx, dy);
               const r = Math.min(dist, _sockR);
@@ -29326,7 +29334,9 @@
               const pointerCanceled = ev.type === 'pointercancel' || ev.type === 'lostpointercapture'; // Cancellation tears down combat aim without committing a shot or melee release.
               const combatAimOwned = _combatAimRelease || _flaskGesture; // Preserve ownership through cleanup below even after the specific input path has fired.
               try {
-                if (_claimedInputAction) {
+                if (_seatedPressExecutor) {
+                  _seatedPressExecutor(_pressedArchAction, pointerCanceled ? 'cancel' : 'release');
+                } else if (_claimedInputAction) {
                   dispatchWorldInputClaim(_claimedInputAction,pointerCanceled?'cancel':'release','touch-arch:' + ev.pointerId);
                   _claimedInputAction=null;
                 } else if (_selectorKind) {
@@ -29367,6 +29377,7 @@
                 mobileArchDragPointerId = null;
                 mobileArchDragAngle = null;
                 _claimedInputAction = null;
+                _seatedPressExecutor = null;
                 _pressedArchAction = null;
                 if (_contextPressId) {
                   window.GameplayInputRouter?.endContextPress?.(_contextPressId);
