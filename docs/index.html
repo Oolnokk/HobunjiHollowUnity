@@ -71,7 +71,7 @@
        window.InputBindings.loadInputBindings() during its own setup. -->
   <script src="js/input-bindings.js?v=20261116dungeonJump2"></script>
   <!-- Canonical gameplay input router (legacy WorldActionInputClaims API): world claims, contextual attack suppression and interrupted hold ownership across all devices. -->
-  <script src="js/world-action-input-claims.js?v=20261202inputAudit5"></script>
+  <script src="js/world-action-input-claims.js?v=20261204hitLock1"></script>
   <script src="js/activity-events.js?v=20261129captainHideouts1"></script>
   <!-- Shared contextual prompt, controller binding hints, and physical action-arch layout extracted out of game.js;
        uses window.InputBindings.buttonLabel, so must load after it and
@@ -390,7 +390,7 @@
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
        must load after combat-bandit.js above, and before game.js, which
        calls window.BanditCamps.init(...) during its own setup. -->
-  <script src="js/bandit-camps.js?v=20261203consolidationPlacement2"></script>
+  <script src="js/bandit-camps.js?v=20261204hitLock1"></script>
   <!-- Bounty board (defeat a named bandit captain) —
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
@@ -728,7 +728,7 @@
   <!-- Pinned-enemy collision escape extracted out of game.js's
        moveCreatureToward (window.EnemyCollisionReposition); must load before
        game.js, which calls window.EnemyCollisionReposition.init(...). -->
-  <script src="js/enemy-collision-reposition.js?v=20261103h605175f"></script>
+  <script src="js/enemy-collision-reposition.js?v=20261204hitLock1"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
   <script src="js/dev-spawner.js?v=20261129omgurkuCoat1"></script>
@@ -3045,7 +3045,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261202hachutuCombined1"></script>
   <script src="js/tribal-great-camps.js?v=20261202greatCamp2"></script>
-  <script src="game.js?v=20261204h05458af"></script>
+  <script src="game.js?v=20261204hitLock1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
