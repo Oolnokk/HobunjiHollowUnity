@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "id": "status-corrodedHealth",
+  "name": "Corroded Health",
+  "seed": 1930250157,
+  "layers": [
+    {
+      "name": "Acidic erosion and fragments escaping the skin",
+      "type": "magic",
+      "magicId": "spirit-wisp",
+      "anchor": "body",
+      "anchors": [],
+      "distribution": "surface",
+      "radius": 0.09,
+      "space": "released",
+      "start": 0,
+      "duration": 2.4,
+      "burst": 4,
+      "rate": 4,
+      "life": 1.25,
+      "lifeRandom": 0.18,
+      "size": 0.07,
+      "sizeRandom": 0.25,
+      "speed": 0.24,
+      "spread": 1,
+      "gravity": 0.18,
+      "drag": 0.4,
+      "spin": 0.6,
+      "colorA": "#9ab848",
+      "colorB": "#dbe684",
+      "blend": "normal",
+      "glow": 0.08,
+      "opacity": 0.78,
+      "opacityCurve": [
+        0,
+        1,
+        0.85,
+        0.5,
+        0
+      ],
+      "sizeCurve": [
+        0.65,
+        1,
+        1,
+        0.75,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ]
+    }
+  ]
+}

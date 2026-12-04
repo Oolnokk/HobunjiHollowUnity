@@ -392,6 +392,46 @@
       "recipe": "status-blackStamina",
       "path": "afflictions/blackStamina.json",
       "metaphor": "Dark encroaching haze near the chest and limbs"
+    },
+    {
+      "id": "drunkenFooting",
+      "name": "Drunken Footing",
+      "category": "affliction",
+      "recipe": "status-drunkenFooting",
+      "path": "afflictions/drunkenFooting.json",
+      "metaphor": "Swaying amber rings and unstable ground contact"
+    },
+    {
+      "id": "drunkenHealth",
+      "name": "Drunken Health",
+      "category": "affliction",
+      "recipe": "status-drunkenHealth",
+      "path": "afflictions/drunkenHealth.json",
+      "metaphor": "Warm flushed cheeks and dull circulating haze"
+    },
+    {
+      "id": "corrodedHealth",
+      "name": "Corroded Health",
+      "category": "affliction",
+      "recipe": "status-corrodedHealth",
+      "path": "afflictions/corrodedHealth.json",
+      "metaphor": "Acidic erosion and fragments escaping the skin"
+    },
+    {
+      "id": "woundedHealth",
+      "name": "Wounded Health",
+      "category": "affliction",
+      "recipe": "status-woundedHealth",
+      "path": "afflictions/woundedHealth.json",
+      "metaphor": "Localized red pain pulses in the torso"
+    },
+    {
+      "id": "scentMarkedHealth",
+      "name": "Scent-marked Health",
+      "category": "affliction",
+      "recipe": "status-scentMarkedHealth",
+      "path": "afflictions/scentMarkedHealth.json",
+      "metaphor": "Distinctive rising scent wisps around the body"
     }
   ]
 }

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('docs/js/particle-compositor.js','utf8');
+const anatomySource=fs.readFileSync('docs/js/particle-anatomy.js','utf8');
 (function exercise(load,assert) {
   // Three-like lifecycle fixture: no browser or WebGL is required for the fast suite.
   // Real shader compilation and device rendering remain separate acceptance tests.
@@ -70,9 +71,11 @@ const source = fs.readFileSync('docs/js/particle-compositor.js','utf8');
   const fx=A.create({version:1,layers:[{...A.preset('fire'),colorA:'#112233',colorB:'#445566'}]},{scene:currentScene,fireTemplate:fire});fx.update(.1);assert.equal(legacyCalls,1);assert.equal(legacyRecord.colorA,'#112233');assert.equal(fire.colorA,'#ffd45a');assert.equal(legacyRecord.attachedPartId,undefined);fx.dispose();assert.equal(legacyDisposed,1);
   assert.throws(()=>A.importedFurniture(fire));
   const before=currentScene.children.length;assert.throws(()=>A.create({version:1,layers:[A.preset('fire')]},{scene:currentScene}));assert.equal(currentScene.children.length,before);
+  const joint=new Group();joint.position.set(3,2,1);source.add(joint);joint.name='left_foot';const legs={group:{getObjectByName:n=>n==='left_foot'?joint:null}};const anatomy=w.ParticleAnatomy.create(source,{legs});assert.ok(anatomy.available().includes('leftFoot'));assert.equal(anatomy.resolve('leftFoot',new Vector()).x,5);assert.equal(anatomy.resolve('rightFoot',new Vector()),null);
+  const jointEffect=A.create({version:1,layers:[{anchors:['leftFoot','rightFoot'],burst:2,life:1,lifeRandom:0,speed:0,gravity:0,radius:0}]},{scene:currentScene,anatomy});jointEffect.update(.02);assert.equal(jointEffect.liveCount,2);jointEffect.dispose();
   const handles=[];for(let i=0;i<30;i++){const h=A.play({version:1,layers:[{burst:256,rate:120,life:8}]},{scene:currentScene});if(h)handles.push(h);}
   assert.ok(A.debugSnapshot().capacity<=A.LIMITS.totalParticles);assert.ok(handles.length<=A.LIMITS.instances);A.clear(currentScene);assert.equal(A.debugSnapshot().effects,0);assert.equal(enabled,false);assert.ok(disposal>0);
-})(window => vm.runInNewContext(source,{window}),assert);
+})(window => {vm.runInNewContext(anatomySource,{window});vm.runInNewContext(source,{window});},assert);
 console.log('Particle compositor: validation, pooling, scheduler, imported fire, shared shapes and scene cleanup verified');
 
 // A game hit can return undefined; feedback must depend on the actual Health loss.

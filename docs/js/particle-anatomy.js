@@ -14,17 +14,30 @@
     if(!legRoot)root.traverse?.(node=>{if(!legRoot&&node.name?.endsWith('_procedural_feet'))legRoot=node;});
     const hands=()=>options.hands||options.handRoot?.userData?.proceduralHandRig||avatar.userData?.proceduralHandRig;
     const b=rig?.headBoundsPx,center=rig?.headCentroidPx||rig?.pivotPx;
-    const plane=rig?.planeBoundsPx; // Real visible head and torso bounds, not guessed world height.
+    // Torso landmarks follow opaque pixels below the head, rather than canvas padding.
+    let scanned=false;
+    function collectPixels(){
+      if(scanned||!canvas)return;scanned=true;
+      try{const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+        for(let y=2;y<canvas.height-2;y+=4)for(let x=2;x<canvas.width-2;x+=4)if(data[(y*canvas.width+x)*4+3]>96)surfacePixels.push({x,y});
+      }catch(_){/* Unreadable texture: retain available rig joints. */}
+    }
     if(canvas&&center){
       points.set('head',{x:center.x,y:center.y});
       if(b&&[b.left,b.right,b.top,b.bottom].every(Number.isFinite)){
         points.set('eyes',{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.44});
-        points.set('mouth',{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.78});
-        const bottom=Number(plane?.bottom);
-        const torsoEnd=Number.isFinite(bottom)&&bottom>b.bottom?bottom:canvas.height*.82;
-        points.set('chest',{x:center.x,y:b.bottom+(torsoEnd-b.bottom)*.28});
-        points.set('abdomen',{x:center.x,y:b.bottom+(torsoEnd-b.bottom)*.72});
-        points.set('body',{x:center.x,y:b.bottom+(torsoEnd-b.bottom)*.45});
+        const mouth=global.HobunjiPortraitMouthPoints?.pixelFor?.(avatar.userData?.speciesId,avatar.userData?.gender,rig,canvas);
+        points.set('mouth',mouth||{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.78});
+        collectPixels();
+        const torso=surfacePixels.filter(p=>p.y>b.bottom);
+        if(torso.length){
+          const bottom=torso[torso.length-1].y;
+          for(const [id,fraction] of [['chest',.28],['abdomen',.72],['body',.45]]){
+            const y=b.bottom+(bottom-b.bottom)*fraction,row=torso.filter(p=>Math.abs(p.y-y)<=5);
+            const x=row.length?row.reduce((n,p)=>n+p.x,0)/row.length:center.x;
+            points.set(id,{x,y});
+          }
+        }
       }
     }
     function nodeFor(id){
@@ -64,11 +77,7 @@
     function scaleFor(id,out){const n=nodeFor(id)||avatar;return n?.getWorldScale?.(out)||out.set(1,1,1);}
     function surface(random,out){
       if(!canvas)return null;
-      if(!surfacePixels.length){
-        try{const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
-          for(let y=2;y<canvas.height-2;y+=4)for(let x=2;x<canvas.width-2;x+=4)if(data[(y*canvas.width+x)*4+3]>96)surfacePixels.push({x,y});
-        }catch(_){return null;}
-      }
+      collectPixels();
       if(!surfacePixels.length)return null;
       return pixelWorld(surfacePixels[Math.min(surfacePixels.length-1,Math.floor(random()*surfacePixels.length))],out);
     }

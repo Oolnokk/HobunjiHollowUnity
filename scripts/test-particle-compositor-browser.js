@@ -15,6 +15,7 @@ const {chromium}=require('playwright');
     await page.setContent('<html><body></body></html>');
     await page.addScriptTag({path:require.resolve('three/build/three.min.js')});
     await page.addScriptTag({path:path.resolve('docs/js/combat/weapon-enchantment-vfx.js')});
+    await page.addScriptTag({path:path.resolve('docs/js/particle-anatomy.js')});
     await page.addScriptTag({path:path.resolve('docs/js/particle-compositor.js')});
     const result=await page.evaluate(()=>{
       const T=THREE,A=ParticleCompositor,size=192,scene=new T.Scene(),renderer=new T.WebGLRenderer({antialias:false});
@@ -54,6 +55,13 @@ const {chromium}=require('playwright');
     await editor.waitForFunction(()=>window.ParticleCompositorEditor?.debugSnapshot().live>0,null,{timeout:30000});
     const snap=await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot());
     assert.ok(snap.playing&&snap.magicPresets>=12&&!snap.error,JSON.stringify(snap));
-    assert.deepEqual(editorErrors,[]);assert.ok(await editor.locator('#textureThumb').isVisible());await editor.close();
+    assert.deepEqual(editorErrors,[]);assert.ok(await editor.locator('#textureThumb').isVisible());
+    await editor.waitForFunction(()=>window.ParticleCompositorEditor?.debugSnapshot().statusCount===54);
+    await editor.selectOption('#statusRecipe','frostbittenStamina');
+    await editor.locator('#viewport').scrollIntoViewIfNeeded();
+    await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor?.debugSnapshot();return s?.npc&&!s.npcLoading&&s.recipe==='status-frostbittenStamina'&&s.live>0;},null,{timeout:120000});
+    const anatomy=await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot());
+    for(const id of ['head','leftHand','rightHand','leftFoot','rightFoot','leftKnee','rightKnee','ground'])assert.ok(anatomy.anchors.includes(id),id+' missing: '+JSON.stringify(anatomy));
+    assert.equal(anatomy.error,'');assert.deepEqual(editorErrors,[]);await editor.close();
   }finally{await browser.close();server.close();}
 })().catch(e=>{server.close();console.error(e);process.exitCode=1;});
