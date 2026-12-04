@@ -519,7 +519,7 @@
     if (!_arcOpen) return;
     const slot = _arcSlots[_arcActive];
     const selectedSpyglass = _arcOpen === 'entries:utilities' && slot?.data?.id === 'spyglass'; // Used to restore cursorless camera look only after the utility backdrop is gone.
-    if (slot && slot.data?.id !== 'spyglass') window.Spyglass?.stow?.('other utility or equipment selected');
+    if (slot && slot.data?.id !== 'spyglass' && _arcOpen !== 'entries:action-overflow') window.Spyglass?.stow?.('other utility or equipment selected');
     if (_arcOpen === 'tool' && slot) {
       if(slot.data==='adventuringGateway'){_openAdventuringArc();return;}
       if(slot.data==='backBurden')window.Shattercasks?.takeFromBack?.();
