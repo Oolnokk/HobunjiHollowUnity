@@ -161,7 +161,7 @@
   function createNativeVisual(T,group,l,capacity,assetBase) {
     // Magic uses the exact native SpriteMaterial factory used on enchanted weapons.
     // Ground/free planes and beams use native MeshBasicMaterial: no custom GLSL or instance-alpha dependency.
-    const texture=textureFor(T,l,assetBase,l.outline2D),visuals=[],halos=[],isSprite=l.facing==='camera'&&!['ring','beam'].includes(l.type);
+    const texture=textureFor(T,l,assetBase,l.outline2D),visuals=[],halos=[],isSprite=l.facing==='camera'&&l.type!=='beam';
     const geom=isSprite?null:geometryFor(T,'png','plane'),a=new T.Color(l.colorA),b=new T.Color(l.colorB);
     const direction=new T.Vector3(),side=new T.Vector3(),normal=new T.Vector3(),basis=new T.Matrix4(),orientation=makeOrientation(T,group,l);
     const blend=l.outline2D||l.blend==='normal'?T.NormalBlending:T.AdditiveBlending; // Black requires normal blending; the separate glow remains additive.
@@ -189,7 +189,7 @@
       const padding=object.material.map?.hobunjiOutlineScale;
       object.scale.set(size*(padding?.[0]||1),size*l.stretch*(padding?.[1]||1),1);
       if(isSprite)object.material.rotation=orientation.angle(p);
-      else if(l.facing==='ground'||l.type==='ring')object.rotation.set(-Math.PI/2,0,orientation.angle(p,true));
+      else if(l.facing==='ground')object.rotation.set(-Math.PI/2,0,orientation.angle(p,true));
       else if(l.orientation==='velocity')orientation.free(object,p);
       else object.rotation.set(orientation.angle(p),p.phase*.5,p.phase*.3);
     }
@@ -377,6 +377,8 @@
       batch.finish(live.length);return live.length;
     },dispose(){if(disposed)return;disposed=true;batch?.dispose();legacy?.dispose();root.remove(anchor);live.length=0;pool.length=0;}};
   }
+  function layerCapacity(l){return Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+(l.motion==='pulse-rays'?0:2));}
+  function capacityFor(def){let particles=0,sprites=0;for(const l of def.layers){if(!l.enabled)continue;const count=l.anchors.length||1,cap=layerCapacity(l)*count;particles+=cap;if(!['geometry','furniture','fire','ribbon'].includes(l.type))sprites+=cap*(l.glow>0?2:1);}return {particles,sprites};}
   function create(raw,options={}){
     const def=normalize(raw),T=global.THREE;
     if(!T||!options.scene?.add)throw new Error('Particle compositor needs THREE and a scene.');
@@ -387,7 +389,7 @@
       for(const [index,l] of expanded.entries()){
         if(!l.enabled||remaining<=0)continue;
         const native=!['geometry','furniture','fire','ribbon'].includes(l.type),cost=l.glow>0?2:1;
-        const cap=Math.min(remaining,l.type==='ribbon'?64:remaining,native?Math.min(LIMITS.spritesPerLayer,Math.floor(spriteRemaining/cost)):remaining,Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+(l.motion==='pulse-rays'?0:2)));
+        const cap=Math.min(remaining,l.type==='ribbon'?64:remaining,native?Math.min(LIMITS.spritesPerLayer,Math.floor(spriteRemaining/cost)):remaining,layerCapacity(l));
         if(cap<=0||(l.type==='ribbon'&&cap<2))continue;
         if(native){spriteRemaining-=cap*cost;spriteCapacity+=cap*cost;}
         layers.push(makeLayer(T,root,l,(def.seed+Math.imul(index+1,2654435761))>>>0,cap,options));remaining-=cap;capacity+=cap;
@@ -458,7 +460,9 @@
       if(active.size>=LIMITS.instances)return null;
       let used=0,sprites=0;for(const i of active){used+=i.capacity;sprites+=i.spriteCapacity;}
       const budget=Math.min(int(options.budget,LIMITS.particles,0,LIMITS.particles),LIMITS.totalParticles-used);if(budget<=0)return null;
-      instance=create(def,{...options,budget,spriteBudget:Math.min(int(options.spriteBudget,LIMITS.totalSprites,0,LIMITS.totalSprites),LIMITS.totalSprites-sprites)});
+      const spriteBudget=Math.min(int(options.spriteBudget,LIMITS.totalSprites,0,LIMITS.totalSprites),LIMITS.totalSprites-sprites);
+      if(options.loop){const demand=capacityFor(def);if(demand.particles>budget||demand.sprites>spriteBudget)return null;}
+      instance=create(def,{...options,budget,spriteBudget});if(!instance.capacity){instance.dispose();return null;}
       if(!schedulerRegistered){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'ParticleCompositor',description:'Active authored effect compositions only',enabled:false});schedulerRegistered=true;}
       active.add(instance);global.RuntimeFrameScheduler.setEnabled(ID,true);ensureProbe();return instance;
     }catch(e){instance?.dispose();lastError=String(e.message||e);return null;}
@@ -466,5 +470,5 @@
   function count(id){let n=0;for(const i of active)if(i.id===id)n+=i.capacity;return n;}
   function clear(scene){for(const i of active)if(!scene||i.root.parent===scene)i.dispose();}
   function debugSnapshot(){let particles=0,capacity=0,sprites=0;for(const i of active){particles+=i.liveCount;capacity+=i.capacity;sprites+=i.spriteCapacity;}return {effects:active.size,particles,capacity,sprites,geometrySources:geoCache.size,textures:texCache.size,lastError};}
-  global.ParticleCompositor=Object.freeze({LIMITS,normalize,normalizeLayer,sampleCurve,rng,preset,magicPresets,importedFurniture,create,register,load,play,playAtAnchor,count,clear,debugSnapshot});
+  global.ParticleCompositor=Object.freeze({LIMITS,normalize,normalizeLayer,capacityFor,sampleCurve,rng,preset,magicPresets,importedFurniture,create,register,load,play,playAtAnchor,count,clear,debugSnapshot});
 })(typeof window !== 'undefined' ? window : globalThis);
