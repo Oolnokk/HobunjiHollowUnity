@@ -522,22 +522,14 @@
       if (horizontal > 1e-4 && dx*direction.x + dz*direction.z < -.08*horizontal) return false;
       // A focused enemy in front of the door owns the intended attack.
       if (!hostileChecked) {
-        hostileFocus = window.RangedWeapons?.focusedHostile?.(6);
+        hostileFocus = window.InteractionTargeting.focusedHostile(6);
         hostileChecked = true;
       }
       return !hostileFocus || hostileFocus.distanceWorld >= hit.distanceWorld;
     };
-    const select = list => {
-      let remaining = list;
-      while (remaining.length) {
-        const hit = window.RangedWeapons?.focusCandidates?.(remaining, 6) || null;
-        if (!hit) return null;
-        const sight=window.RangedWeapons?.interactionSightClear; // Resolve only aimed, in-range candidates; never scan geometry for every room object.
-        if (doorHitAllowed(hit) && (typeof sight!=='function'||sight(hit,hit.candidate.data)===true)) return hit;
-        remaining = remaining.filter(candidate => candidate !== hit.candidate);
-      }
-      return null;
-    };
+    const select = list => window.InteractionTargeting.focusCandidates(list, 6, {
+      accept: doorHitAllowed, sightOwner: candidate => candidate.data,
+    }); // One shared filtered ray query; target geometry and nested controls remain authored here.
     let focus = select(candidates);
     // Prefer an aimed nested control (such as a brazier on its pedestal).
     if (focus?.candidate?.box) {

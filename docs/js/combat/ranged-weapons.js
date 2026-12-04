@@ -170,6 +170,10 @@
 
   function init(injectedDeps) {
     deps = injectedDeps;
+    window.InteractionTargeting?.configureGeometry({
+      getRay: () => typeof deps?.getPlayerInteractionRay === 'function' ? deps.getPlayerInteractionRay() : deps?.getPlayerAimRay?.(),
+      focusBoxes: focusBoxCandidates, focusedHostile, sightClear: interactionSightClear,
+    }); // Register existing world collision and actor geometry, without making interaction target discovery a combat action.
     wouldHitCacheAt = -Infinity; wouldHitCacheKey = null; wouldHitCacheArea = null;
     ensureAmmoState();
     // Sticky and Disorient come from the existing ranged-ammo state; this
@@ -1484,9 +1488,17 @@
   }
 
   function interactionAimRay() {
-    return normalizedAimRay(deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.());
+    const raw = window.InteractionTargeting
+      ? window.InteractionTargeting.getRay()
+      : (deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.());
+    return normalizedAimRay(raw);
   }
   function focusCandidates(candidates, maxDistanceWorld = 24) {
+    return window.InteractionTargeting
+      ? window.InteractionTargeting.focusCandidates(candidates, maxDistanceWorld)
+      : focusBoxCandidates(candidates, maxDistanceWorld); // Standalone editor/test compatibility; one box-intersection implementation.
+  }
+  function focusBoxCandidates(candidates, maxDistanceWorld = 24, acceptHit = null) {
     const cameraRay = interactionAimRay();
     const distance = Math.max(0.01, Number(maxDistanceWorld) || 24);
     if (!cameraRay || !Array.isArray(candidates) || !candidates.length) return null;
@@ -1500,13 +1512,14 @@
       const interval = segmentHitboxInterval(cameraRay.origin, rayEnd, hitbox);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       const middle = (interval.enter + interval.exit) / 2;
-      nearest = {
+      const hit = {
         candidate, interval,
         rayOrigin: cameraRay.origin, // Used by world interaction occlusion to test the actual reticle segment.
         rayDirection: cameraRay.direction, // Reuse the actual interaction ray for player-relative reach/facing checks.
         distanceWorld: interval.enter * distance,
         point: cameraRay.origin.clone().lerp(rayEnd, middle),
       };
+      if (!acceptHit || acceptHit(hit)) nearest = hit;
     }
     return nearest;
   }

@@ -22,10 +22,11 @@ class Box3 {
 const THREE={Vector3,Box3};
 let ray=null; // Same centered interaction ray that the real slab selector consumes.
 const focusCandidates=new Function('interactionAimRay','AIM_EPSILON',
-  extract(ranged,'segmentHitboxInterval','actorDebugHitbox')+extract(ranged,'focusCandidates','focusedHostile')+'return focusCandidates;')(()=>ray,1e-8);
+  extract(ranged,'segmentHitboxInterval','actorDebugHitbox')+extract(ranged,'focusBoxCandidates','focusedHostile')+'return focusBoxCandidates;')(()=>ray,1e-8);
 const ambientLine=ruin.match(/const AMBIENT_KINDS = new Set\([^\n]+/)[0];
 let player=new Vector3(0,0,0), hostile=null;
 const window={RangedWeapons:{focusCandidates,focusedHostile:()=>hostile}};
+new Function('window',fs.readFileSync('docs/js/interaction-targeting.js','utf8'))(window);
 const focusRows=new Function('window','THREE','ownerBox','placePromptAnchor','playerWorldPosition',
   ambientLine+'\nlet focusDebug=null;\n'+extract(ruin,'focusRows','placePromptAnchor')+'return focusRows;')(
   window,THREE,owner=>owner.box,()=>{},()=>player);

@@ -14756,7 +14756,7 @@
         getWalkers: () => npcWalkers,
         getPlayerSeat: () => sitInteraction,
         getPlayerPosition: () => ({x:player.x/TILE,z:player.y/TILE}),
-        focusCandidates: (candidates,range) => window.RangedWeapons?.focusCandidates?.(candidates,range), // Existing camera-ray authority selects NPCs, chairs and serving objects together.
+        focusCandidates: (candidates,range) => window.InteractionTargeting.focusCandidates(candidates,range), // Neutral world target authority selects NPCs, chairs and serving objects together.
         actorHitbox: walker => window.RangedWeapons?.actorHitbox?.(walker),
         frameId: () => window.RuntimeFrameScheduler?.frameId?.(),
         npcReach: () => npcMovementConfig().socialInteractionRadiusTiles ?? 6,
@@ -22142,16 +22142,9 @@
       function currentPlayerInteractionRay() {
         if (menuOpen || farmEditMode || dialogueOpen || sitInteraction ||
             window.Fishing?.state?.active || window.MusicMinigame?.state?.active) return null;
-        camera.updateMatrixWorld?.();
-        // Desktop normal-camera interactions follow the actual cursor reticle;
-        // Mobile and shoulder interactions use the fixed screen-center reticle.
+        // Desktop normal-camera interactions follow the cursor; mobile and shoulder use the center.
         const ndc = !isDesktop || activeCameraMode === SHOULDER_SURF_MODE ? currentCombatReticleNDC() : _mouseNDC;
-        _shoulderSurfReticleRaycaster.setFromCamera(ndc, camera);
-        const ray = _shoulderSurfReticleRaycaster.ray;
-        return {
-          origin: { x: ray.origin.x, y: ray.origin.y, z: ray.origin.z },
-          direction: { x: ray.direction.x, y: ray.direction.y, z: ray.direction.z },
-        };
+        return window.InteractionTargeting.sampleCameraRay(camera, ndc, _shoulderSurfReticleRaycaster); // Shared immutable snapshot; never use the muzzle-convergence ray for interaction.
       }
 
       // World-space head origin used by every player-authored convergence ray.

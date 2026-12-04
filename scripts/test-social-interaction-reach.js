@@ -16,7 +16,7 @@ let giftWalker = null; // Test-only proximity-gated tribe hunter returned from F
 const ray={origin:new Vector(0,.5,-3),direction:new Vector(0,0,1)};
 const window={},context=vm.createContext({window,console,AIM_EPSILON:1e-8,interactionAimRay:()=>ray});
 // Execute the production camera-ray/slab selector; only its camera source and lightweight vector boundary are injected.
-vm.runInContext(functionSource('segmentHitboxInterval')+functionSource('focusCandidates')+'\nwindow.testFocus=focusCandidates;',context);
+vm.runInContext(functionSource('segmentHitboxInterval')+functionSource('focusBoxCandidates')+'\nwindow.testFocus=focusBoxCandidates;',context);
 vm.runInContext(fs.readFileSync('docs/js/furniture-table-system.js','utf8'),context);
 const tables=window.FurnitureTableSystem;
 const actor=(id,x,z,area='town')=>({rec:{id},area,root:{position:{x,y:0,z},visible:true}});
