@@ -147,7 +147,7 @@ assert(code.includes('updateShatterThrow(dt)') &&
   code.includes('pointThrowFromDrag('),
   'Shattercask throw and drop use only existing Action 1/2 slots');
 assert(gameCode.includes('window.Shattercasks?.actionButtons?.()') &&
-  gameCode.includes('if(!worldOnly && carriedShattercaskActions)return carriedShattercaskActions;') &&
+  gameCode.includes("if(!worldOnly && carriedShattercaskActions)return carriedShattercaskActions.map((button,index)=>({...button,controlState:'burden',inputAction:'action'+(index+1),worldInput:null,worldInteraction:false,fixedInput:true}));") &&
   !code.includes('refreshCarriedArch'),
   'normal action-bar computation renders the carry controls without extra mobile buttons');
 const flaskThrowCode=fs.readFileSync(path.join(root,'docs/js/alchemy-flasks.js'),'utf8');

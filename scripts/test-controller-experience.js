@@ -13,7 +13,7 @@ const settingsSource = fs.readFileSync('docs/js/input-settings-panel.js', 'utf8'
 const musicSource = fs.readFileSync('docs/js/music-minigame.js', 'utf8'); // Used to ensure music buttons resolve semantic actions instead of fixed Gamepad indices.
 const socialSource = fs.readFileSync('docs/js/social-action-wheel.js', 'utf8'); // Used to ensure non-ButtonN bindings work for the social wheel too.
 const bindingsSource = fs.readFileSync('docs/js/input-bindings.js', 'utf8'); // Used to pin selector-action migration, mount preservation, and per-device defaults behavior.
-const selectorSource = fs.readFileSync('docs/js/controller-selection-ui.js', 'utf8'); // Used to guard automatic both-stick controller ownership for wheels/arches.
+const selectorSource = fs.readFileSync('docs/js/controller-selection-ui.js', 'utf8'); // Used to guard opener-based arch navigation and existing social wheel ownership.
 const contextualPotionSource = fs.readFileSync('docs/js/mobile-potion-category-drag.js', 'utf8'); // Used to guard the quick-bandage grace window against pre-existing movement/look stick input.
 const resetUiSource = fs.readFileSync('docs/js/input-default-reset-ui.js', 'utf8'); // Used to guarantee separate keyboard/controller reset buttons stay attached to their own Settings sections.
 const actionLocksSource = fs.readFileSync('docs/js/character-action-locks.js', 'utf8'); // Used to verify controller helpers are parser-loaded before gameplay polling can consume the same inputs.
@@ -191,10 +191,111 @@ assert.match(selectorSource, /toolSelect:[\s\S]{0,100}open: 'openTool'[\s\S]{0,1
 assert.match(selectorSource, /itemSelect:[\s\S]{0,100}open: 'openItem'[\s\S]{0,100}step: 'scrollItem'/, 'Item Select drives the existing shared item arch');
 assert.match(selectorSource, /utilityMenu:[\s\S]{0,120}open: 'openUtilities'[\s\S]{0,100}step: 'scrollEntries'/, 'Utility Menu drives the existing shared utility arch');
 assert.match(selectorSource, /socialWheel:[\s\S]{0,80}kind: 'social'/, 'Social Actions is routed through the same automatic selector ownership layer');
-assert.match(selectorSource, /const leftX = axis\(pad, 0\)[\s\S]{0,180}const rightX = axis\(pad, 2\)/, 'both left and right sticks provide horizontal arch navigation');
+// Exercise the actual shared-frame selector, not just the opener classification.
+function testArchHand(action, code, expected) {
+  let now = 1000, subscriber, terminal, commits = 0;
+  const steps = []; // Collects only real arch navigation calls from the installed adapter.
+  const bindings = { [action]: code };
+  const controller = {
+    owner: 'gameplay', PRIORITY: { selection: 20 },
+    subscribe(name, callback) { subscriber = callback; return () => {}; },
+    setOwner(owner) { this.owner = owner; },
+  };
+  const w = {
+    addEventListener() {},
+    ControllerInput: controller,
+    InputBindings: { getCurrentBindings: () => ({ controller: bindings }) },
+    ControllerUI: { isActive: () => false },
+    GameplayInputRouter: { routePhysical(id, phase, detail, callback) {
+      if (phase === 'press') { terminal = callback; return callback(id, phase, detail); }
+      const finish = terminal; terminal = null; return finish(action, phase, detail);
+    } },
+    SharedSelectionArch: {
+      openTool() {}, openItem() {}, openUtilities() {},
+      scrollTool(direction) { steps.push(direction); },
+      scrollItem(direction) { steps.push(direction); },
+      scrollEntries(direction) { steps.push(direction); },
+      releaseSelection() { commits++; },
+    },
+  };
+  vm.runInNewContext(selectorSource, { window: w, performance: { now: () => now } });
+  const tick = (axes, held = true, fresh = false, elapsed = 10) => {
+    now += elapsed;
+    subscriber({ pad: { index: 0, axes }, now, pressed: new Set(fresh ? [code] : []), isDown: key => held && key === code });
+  };
+  tick([0,0,0,0], true, true);
+  tick([0,0,0,0], true, false, 400);
+  assert.equal(w.ControllerSelectionUI.getDebug().selectionStick, expected);
+  const left = expected === 'left';
+  tick(left ? [0,0,1,0] : [1,0,0,0]); // The other stick alone cannot step.
+  assert.deepEqual(steps, []);
+  tick(left ? [-0.8,0,1,0] : [1,0,-0.8,0]); // Even a stronger opposing throw is ignored.
+  assert.deepEqual(steps, [-1]);
+  bindings[action] = left ? 'Button4' : 'Button0'; // Rebinding cannot change a live hold.
+  tick(left ? [-0.8,0,1,0] : [1,0,-0.8,0], true, false, 340);
+  assert.deepEqual(steps, [-1,-1]);
+  tick([0,0,0,0]);
+  tick(left ? [1,0,-1,0] : [-1,0,1,0]);
+  assert.deepEqual(steps, [-1,-1,1]);
+  tick([0,0,0,0], false);
+  assert.equal(commits, 1);
+  assert.equal(w.ControllerSelectionUI.getDebug().selectionStick, null);
+}
+for (const action of ['toolSelect','itemSelect','utilityMenu']) {
+  for (const code of ['Button0','Button1','Button2','Button3','Button9']) testArchHand(action, code, 'left');
+  for (const code of ['Button4','Button5','Button6','Button7','Button8','Button10','Button11','Button12','Button13','Button14','Button15','LeftTrigger','RightTrigger']) testArchHand(action, code, 'right');
+}
+assert.match(gameSource, /potionAction3Press\.selectionStick = window\.ControllerSelectionUI\?\.stickForOpener\?\.\(source\)/, 'potion captures the actual physical opener');
+assert.match(gameSource, /rangedAmmoAction2Press\.selectionStick = window\.ControllerSelectionUI\?\.stickForOpener\?\.\(source\)/, 'ammo captures the actual physical opener');
+assert.match(gameSource, /toolSelectPress\.selectionStick = window\.ControllerSelectionUI\?\.stickForOpener\?\.\(source\)/, 'fallback tool hold captures the actual physical opener');
+assert.match(gameSource, /const ammoStick = rangedAmmoAction2Press\.selectionStick === 'left' \? move : look/, 'ammo navigation only uses the assigned hand');
+assert.match(gameSource, /const toolStick = toolSelectPress\.selectionStick === 'left' \? move : look/, 'fallback tool navigation only uses the assigned hand');
+
+// Execute the real gameplay polling section for contextual arches, including the
+// generic entries handler (which must not also browse the adventuring submenu).
+const contextualStart = gameSource.indexOf("        let rightStickOwner = 'camera';");
+const contextualEnd = gameSource.indexOf('        const heldControllerArch =', contextualStart);
+assert(contextualStart >= 0 && contextualEnd > contextualStart);
+const contextualSource = gameSource.slice(contextualStart, contextualEnd);
+function testContextualArch(kind, hand, move, look, grace = false, entries = true) {
+  const calls = [];
+  const makeHold = active => ({held:active, selectionStick:hand, lastScrollAt:0});
+  const stick = values => ({x:values[0], y:values[1], rawMagnitude:Math.hypot(...values)});
+  const scope = {
+    heldOverflowSelection:kind==='overflow'?{stick:hand,lastScrollAt:0}:null,
+    window: {_desktopSelectionArc:{
+      entryMenuOpen:()=>entries,
+      scrollEntries:dir=>calls.push(['entries',dir]),
+      scrollAmmo:dir=>calls.push(['ammo',dir]),
+      scrollTool:dir=>calls.push(['tool',dir]),
+    }, ContextualPotionSelector:{isTapBandageWindowOpen:()=>grace}},
+    rangedAmmoAction2Press:makeHold(kind==='ammo'),
+    potionAction3Press:makeHold(kind==='potion'),
+    toolSelectPress:makeHold(kind==='tool'),
+    move:stick(move), look:stick(look), rx:look[0], ry:look[1],
+    input:{x:move[0],y:move[1]}, controllerCameraX:look[0], controllerCameraY:look[1],
+    INPUT_DEFAULTS:{axisPressThreshold:.55}, performance:{now:()=>1000},
+    pollControllerInput:{},
+  };
+  vm.runInNewContext(contextualSource,scope);
+  return {calls, movement:[scope.input.x,scope.input.y], camera:[scope.controllerCameraX,scope.controllerCameraY]};
+}
+for (const kind of ['ammo','potion','tool','overflow']) {
+  const target = kind==='potion'||kind==='overflow'?'entries':kind;
+  assert.deepEqual(testContextualArch(kind,'left',[0,0],[1,0]).calls, [], kind+' ignores the unassigned right stick even in an entries submenu');
+  assert.deepEqual(testContextualArch(kind,'right',[1,0],[0,0]).calls, [], kind+' ignores the unassigned left stick');
+  assert.deepEqual(testContextualArch(kind,'left',[-.8,0],[1,0]).calls, [[target,-1]], kind+' left stick wins even against a stronger right stick');
+  assert.deepEqual(testContextualArch(kind,'right',[1,0],[-.8,0]).calls, [[target,-1]], kind+' right stick wins even against a stronger left stick');
+  assert.deepEqual(testContextualArch(kind,'left',[0,1],[0,-1]).calls, [[target,1]], kind+' preserves the dominant-axis convention');
+  assert.deepEqual(testContextualArch(kind,'left',[1,0],[0,0]).movement,[0,0],kind+' consumes left-stick movement');
+}
+const quickBandage = testContextualArch('potion','left',[1,0],[0,-1],true);
+assert.deepEqual(quickBandage,{calls:[],movement:[1,0],camera:[0,-1]},'quick-bandage grace preserves movement and camera');
+assert.deepEqual(testContextualArch('none','left',[0,0],[1,0]).calls,[['entries',1]],'a generic unheld entries arch still defaults to right stick');
+assert.match(gameSource, /heldControllerArch && button\.startsWith\('RightStick'\)/, 'new virtual stick actions cannot double-dispatch during a held contextual selector');
 assert.match(selectorSource, /const left = \{ x: axis\(pad, 0\), y: axis\(pad, 1\)[\s\S]{0,220}const right = \{ x: axis\(pad, 2\), y: axis\(pad, 3\)/, 'both left and right sticks provide full radial social-wheel navigation');
 assert.match(contextualPotionSource, /isTapBandageWindowOpen[\s\S]{0,220}rootOpenedAt[\s\S]{0,220}!rootNavigated[\s\S]{0,220}TAP_BANDAGE_MAX_MS/, 'Potion Select exposes the untouched quick-bandage window without duplicating its timing constant in gameplay code');
-assert.match(gameSource, /if \(potionAction3Press\.held\) \{[\s\S]{0,320}isTapBandageWindowOpen\?\.\(\) === true[\s\S]{0,260}if \(!bandageTapWindowOpen\) \{[\s\S]{0,260}input\.x = 0; input\.y = 0;[\s\S]{0,760}move\.rawMagnitude >= look\.rawMagnitude[\s\S]{0,900}scrollEntries/, 'quick Potion Select taps preserve existing controller movement/look, while deliberate holds still borrow both sticks for potion navigation');
+assert.match(gameSource, /if \(!heldOverflowSelection && potionAction3Press\.held\) \{[\s\S]{0,320}isTapBandageWindowOpen\?\.\(\) === true[\s\S]{0,260}if \(!bandageTapWindowOpen\) \{[\s\S]{0,260}input\.x = 0; input\.y = 0;[\s\S]{0,760}const potionStick = potionAction3Press\.selectionStick === 'left' \? move : look[\s\S]{0,900}scrollEntries/, 'quick Potion Select taps preserve existing controller movement/look, while deliberate holds use only the opener-selected stick');
 assert.match(selectorSource, /!isDown\(frame, state\.openerCode\)[\s\S]{0,120}endRoutedSelection\(true,'opener released'\)/, 'releasing a selector opener commits the current choice');
 assert.match(selectorSource, /arch\?\.releaseSelection\?\.\(\)/, 'arch commits reuse the existing release-selection path');
 assert.match(selectorSource, /SocialActionWheel\?\.close\?\.\(commit\)/, 'social-wheel commits reuse the existing wheel close/commit path');

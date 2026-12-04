@@ -254,6 +254,7 @@
       _arcBd.className = 'arc-backdrop';
       let pointerId = null; // One pointer owns general entry-arch navigation until commit/cancel.
       _arcBd.addEventListener('pointerdown', event => {
+        if (_arcOpen === 'entries:action-overflow') { event.preventDefault(); return; } // Only the original physical opener may commit this wheel.
         pointerId = event.pointerId;
         try { _arcBd.setPointerCapture(pointerId); } catch (error) { /* Pointer capture is an optional enhancement. */ }
         _arcMove(event.clientX, event.clientY);
@@ -519,7 +520,7 @@
     if (!_arcOpen) return;
     const slot = _arcSlots[_arcActive];
     const selectedSpyglass = _arcOpen === 'entries:utilities' && slot?.data?.id === 'spyglass'; // Used to restore cursorless camera look only after the utility backdrop is gone.
-    if (slot && slot.data?.id !== 'spyglass') window.Spyglass?.stow?.('other utility or equipment selected');
+    if (slot && slot.data?.id !== 'spyglass' && _arcOpen !== 'entries:action-overflow') window.Spyglass?.stow?.('other utility or equipment selected');
     if (_arcOpen === 'tool' && slot) {
       if(slot.data==='adventuringGateway'){_openAdventuringArc();return;}
       if(slot.data==='backBurden')window.Shattercasks?.takeFromBack?.();

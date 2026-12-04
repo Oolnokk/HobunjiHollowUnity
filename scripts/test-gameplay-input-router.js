@@ -296,6 +296,7 @@ window.InputBindings.init({
 });
 const worldTargets = new Map(); // Supplies live candidate availability at the physical edge.
 const edges = []; // Records the original owner even if a later binding changes.
+context.heldOverflowSelection = null;
 context.prepareWorldInput = id => worldTargets.get(id) || null;
 context.routePreparedWorldInput = (id, _target, source) => router.routePhysical(id, 'press', {source}, (actionId, phase) => {
   edges.push([actionId, phase]);
