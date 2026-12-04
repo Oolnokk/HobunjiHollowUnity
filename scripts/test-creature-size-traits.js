@@ -83,7 +83,12 @@ assert.equal(mutatedChild.sizeClass, 'medium', 'a successful endpoint mutation a
 
 const farmPanelSource = fs.readFileSync('docs/js/farm-panel.js', 'utf8');
 assert.doesNotMatch(farmPanelSource, /scaleText|% scale|% wide|% tall/, 'Farm and Stable cards keep authored scale percentages hidden');
-const pixelProbeSource = fs.readFileSync('docs/js/pixel-probe.js', 'utf8');
-assert.match(pixelProbeSource, /group\.scale\.z[\s\S]*%w×[\s\S]*group\.scale\.y[\s\S]*%h/, 'mobile pixel probe reports the live rotated billboard width and height axes');
+const probeWindow = {}; // Run the production hit metadata formatter without a game scene.
+vm.runInNewContext(fs.readFileSync('docs/js/character-rig-pixel-probe-runtime.js', 'utf8'), { window: probeWindow });
+const probeRoot = { scale: { x: 0.5, y: 1.25, z: 0.8 } }; // The rotated billboard's width is Z rather than X.
+const probeOwner = probeWindow.HobunjiCharacterRigPixelProbe.ownerInfo({ parent: probeRoot }, {
+  companionObjects: [{ creatureKey: 'uumkaoii', avatarRef: { group: probeRoot } }],
+});
+assert.match(probeOwner.label, /rendered 80%w×125%h/, 'mobile pixel probe reports the live rotated billboard width and height axes');
 
 console.log('creature size scaling and trait-summary tests passed');
