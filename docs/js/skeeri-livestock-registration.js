@@ -134,8 +134,10 @@
     if (validHex(palette.eyes)) genotype.skeeriEyes = palette.eyes;
     const next = remaining - 1;
     const key = nestKey(seed,roomId); // Keep the existing per-world seed/room identity for old collected nests.
+    const area=areaId||'map_i_dev_random_ruin';
     if(window.LivestockItemGenotypePersistence?.acquireNestItem?.(BABY_ITEM,genotype,bag,{
-      areaId:areaId||'map_i_dev_random_ruin',liveBirth:true,remaining:next,ruinBroodKey:key,
+      areaId:area,liveBirth:true,remaining:next,
+      ruinBroodKey:area==='map_i_dev_random_ruin'?key:null, // Town Mine floors regenerate per visit: bag + genes only, no saved world brood.
     })!==true){
       debug.lastError='Could not commit Skeeri Baby pickup.';
       return {ok:false,remaining,message:'Could not save this baby. It remains in the nest.'};
