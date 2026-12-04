@@ -175,8 +175,11 @@ function needsRefresh(root,anatomy,raw){
   return false;
 }
 async function apply(root,anatomy,raw,base,amount=99){
-  if(!root||!anatomy)return;clear(root);const s={cancelled:false,amount,meshes:new Map()};bindings.set(root,s);
-  const desired=collectDesired(anatomy,raw);
+  if(!root||!anatomy)return;
+  const previous=bindings.get(root),desired=collectDesired(anatomy,raw),s={cancelled:false,amount,meshes:new Map()};
+  // Transfer unchanged painted meshes rather than recreating their textures/materials on a wardrobe refresh.
+  if(previous){previous.cancelled=true;for(const [mesh,e] of previous.meshes){const rules=desired.get(mesh);if(rules&&JSON.stringify(rules)===e.ruleKey&&mesh.material===e.material&&e.slots.every(slot=>slot.original.map===slot.sourceMap&&slot.sourceMap.version===slot.version)){e.geometry?.removeEventListener?.('dispose',e.onDispose);e.onDispose=()=>{if(s.meshes.get(mesh)===e)releaseEntry(s,mesh,e);};e.geometry?.addEventListener?.('dispose',e.onDispose);s.meshes.set(mesh,e);previous.meshes.delete(mesh);desired.delete(mesh);}else releaseEntry(previous,mesh,e);}}
+  bindings.set(root,s);
   await Promise.all([...desired].map(async ([mesh,rules])=>{
     const original=mesh.material,originals=Array.isArray(original)?original:[original],replacements=originals.slice(),slots=[];
     const statusIds=rules.map(r=>r.statusId); // A shared combined texture per original front/back image.
@@ -201,10 +204,11 @@ async function apply(root,anatomy,raw,base,amount=99){
       for(const slot of slots)slot.material.map=active?slot.handle.texture:slot.original.map;
       // Replace the complete array atomically; preserve non-textured slots and material indices.
       const material=Array.isArray(original)?replacements:replacements[0];
-      mesh.material=material;s.meshes.set(mesh,{original,material,slots,statusIds,geometry,onDispose});committed=true;
+      mesh.material=material;s.meshes.set(mesh,{original,material,slots,statusIds,geometry,onDispose,ruleKey:JSON.stringify(rules)});committed=true;
     }catch(e){releaseSlots(slots);lastError=String(e.message||e);throw e;}
     finally{if(!committed)geometry?.removeEventListener?.('dispose',onDispose);}
   }));
+  if(!s.cancelled)setBuildup(root,s.amount);
 }
 global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,bakeStatic,paintRuinPixels,progress,apply,clear,setBuildup,needsRefresh,debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth})});
 })(typeof window!=='undefined'?window:globalThis);

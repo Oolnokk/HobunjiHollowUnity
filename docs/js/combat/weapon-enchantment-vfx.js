@@ -13,7 +13,7 @@
   const SOURCE_SAT_TOL = 0.22; // Verdigris-compatible saturation tolerance used by buildMetalMask().
   const SOURCE_ALPHA_MIN = 4; // Verdigris-compatible alpha floor used by buildMetalMask().
   const SCAN_INTERVAL_MS = 180; // Used by update() to avoid traversing held-weapon state every render frame.
-  const MAX_PARTICLES_PER_PLANE = 24; // Used by spawnParticle() to cap draw-call growth, including dual-wield copies.
+  const MAX_PARTICLES_PER_PLANE = 12; // Used by spawnParticle() to cap draw-call growth, including dual-wield copies.
   const FREE_DRIFT_FACTOR = 3.5; // Used by spawnParticle() to let emitted effects travel noticeably beyond the originating metal silhouette.
   const BILLBOARD_RADIUS_FACTOR = 0.75; // Used by updateEmitters() to conservatively include any rotated sprite corners in held-overlay scissoring.
   const LICH_VARIANTS = Object.freeze(['pure', 'muted', 'dusty', 'dark_muted']); // Used by lichDyeIds() to mirror combat-lich.js wardrobe possibilities.
@@ -614,11 +614,11 @@
     const effect = styleFor(state); // Used for motion, silhouette, blend, size, and lifetime.
     if (!alignment || !effect) return;
     const source = shapeTexture(effect, emitter.windVariant); // Cached source glyph for this spawn.
-    const texture = source && outlinedParticleTexture(source);
+    const texture = source; // Original translucent glyph; do not allocate an outlined variant for ordinary enchantments.
     if (effect.shape === 'wind-curl') emitter.windVariant = (emitter.windVariant + 1) % WIND_CURL_VARIANTS; // Cycle at spawn time only, with no extra random calls.
     if (!texture) return;
-    const blending = THREE.NormalBlending; // Black cannot appear with additive blending.
-    const effectOpacity = Number.isFinite(effect.opacity) ? effect.opacity : alignment.opacity; // Fireflies override the Fey translucency with full additive brightness.
+    const blending = effect.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending;
+    const effectOpacity = (Number.isFinite(effect.opacity) ? effect.opacity : alignment.opacity) * .8; // Fireflies override the Fey translucency with full additive brightness.
     const toneMapped = effect.toneMapped !== false; // Fireflies stay luminous where world tone mapping darkens normal sprite effects.
     let sprite = emitter.pool.pop() || null; // Reuses a retired mote (sprite + its own material) when one is parked.
     if (sprite) {
@@ -648,7 +648,7 @@
     const { x: baseX, y: baseY, size } = origin;
     const particleSize = Math.max(0.008, Math.min(size.width, size.height) * effect.size * (0.76 + random() * 0.55)); // Used as a bounded local sprite size with slight natural variation.
     sprite.position.set(baseX, baseY, 0.004 + random() * 0.015);
-    sprite.scale.set(particleSize*texture.hobunjiOutlineScale[0], particleSize*texture.hobunjiOutlineScale[1], 1);
+    sprite.scale.set(particleSize, particleSize, 1);
     emitter.group.add(sprite);
 
     const angle = random() * Math.PI * 2; // Used by radial/swirling plane-local motion families.
@@ -731,7 +731,7 @@
       map: texture, transparent: true, depthTest: true, depthWrite: false, ...options,
     });
     const sprite = new THREE.Sprite(material);
-    sprite.userData.noOutline = true; // Skip world outline passes; texture already has ink.
+    sprite.userData.noOutline = true; // Keep translucent motes out of the world outline mask.
     return sprite;
   }
 
@@ -746,7 +746,7 @@
     const lifePulse = firefly ? 0 : Math.sin(Math.PI * t); // Shared lifetime envelope for non-firefly opacity and scale.
     sprite.material.opacity = firefly
       ? particle.maxOpacity * (0.83 + 0.17 * Math.sin(particle.phase + particle.age * 22)) * Math.min(1, t * 16, (1 - t) * 16) // Luminous, gently blinking, with short birth/death fades.
-      : crosswind ? particle.maxOpacity * lifePulse : Math.max(0.6, particle.maxOpacity * lifePulse); // Only wind curls gain transparent endpoints; other effects retain their opacity floor.
+      : particle.maxOpacity * lifePulse; // Fade all motes naturally; no opaque floor.
     const scalePulse = firefly ? (0.90 + 0.10 * Math.sin(particle.phase + particle.age * 18)) : 0.65 + 1.65 * lifePulse; // Used to bloom beyond the source pixel.
     const stretchX = crosswind ? 1.15 : (particle.motion === 'thread' || particle.motion === 'wisp' ? 0.66 : 1);
     const stretchY = particle.motion === 'thread' || particle.motion === 'wisp' ? 1.35 + 0.7 * t : 1;
@@ -785,7 +785,7 @@
     const effect = styleFor(snapshot.visual); // Used to ensure a malformed state cannot emit.
     if (!effect) return;
     const totalEnchantments = Object.values(snapshot.counts || {}).reduce((sum, value) => sum + Math.max(0, Number(value) || 0), 0); // Used to make multiply-enchanted weapons a little denser without changing style.
-    const emissionPerSecond = Math.min(18, 7 + totalEnchantments * 2.5); // Used as the bounded spawn cadence per visible blade plane.
+    const emissionPerSecond = Math.min(9, 3.5 + totalEnchantments * 1.25); // Used as the bounded spawn cadence per visible blade plane.
     for (const emitter of emitters) {
       for (let index = emitter.particles.length - 1; index >= 0; index--) {
         const particle = emitter.particles[index]; // Used as the current pooled particle advanced this frame.

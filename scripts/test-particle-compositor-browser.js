@@ -19,7 +19,7 @@ const {chromium}=require('playwright');
     await page.addScriptTag({path:path.resolve('docs/js/particle-compositor.js')});
     const orientation=await page.evaluate(()=>{
       const T=THREE,A=ParticleCompositor,scene=new T.Scene(),camera=new T.OrthographicCamera(-2,2,2,-2,.01,20);camera.position.set(2,1,3);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
-      const l={...A.preset('scattershot'),burst:9,life:1,lifeRandom:0,glow:0,outlineThickness:1};
+      const l={...A.preset('scattershot'),burst:9,life:1,lifeRandom:0,glow:0,outline2D:true,outlineThickness:1};
       const fx=A.create({version:1,seed:37,layers:[l]},{scene,camera});fx.update(.02,camera);
       const sprites=fx.root.children[0].children.filter(o=>o.visible),projectedOrigin=new T.Vector3().project(camera);
       function check(){let worst=0;for(const sprite of sprites){const p=sprite.getWorldPosition(new T.Vector3()).project(camera).sub(projectedOrigin);if(p.x*p.x+p.y*p.y<1e-12)continue;const expected=Math.atan2(-p.x,p.y),actual=sprite.material.rotation;worst=Math.max(worst,Math.abs(Math.atan2(Math.sin(actual-expected),Math.cos(actual-expected))));}return worst;}
@@ -67,7 +67,7 @@ const {chromium}=require('playwright');
       const m=A.magicPresets().find(p=>p.id==='stone-spray')||A.magicPresets()[0];
       function draw(outline2D){const fx=A.create({version:1,layers:[{...A.preset(m.id),outline2D,blend:'additive',glow:0,burst:1,life:1,lifeRandom:0,size:1,sizeRandom:0,speed:0,gravity:0,spin:0,offset:[0,0,0],distribution:'point',motion:'linear',radius:0,opacity:1,opacityCurve:[1,1,1,1,1],sizeCurve:[1,1,1,1,1],colorA:'#ff3030',colorB:'#ff3030'}]},{scene,camera});fx.update(.02,camera);renderer.setRenderTarget(rt);renderer.render(scene,camera);renderer.readRenderTargetPixels(rt,0,0,192,192,pixels);let black=0,red=0;for(let i=0;i<pixels.length;i+=4){if(Math.max(pixels[i],pixels[i+1],pixels[i+2])<45)black++;if(pixels[i]>100&&pixels[i+1]<100&&pixels[i+2]<100)red++;}fx.dispose();return {black,red};}
       const off=draw(false),on=draw(true);rt.dispose();renderer.dispose();return {off,on};
-    });assert.ok(outlines.off.black>5&&outlines.off.red>5,JSON.stringify(outlines));assert.ok(outlines.on.black>5&&outlines.on.red>5,JSON.stringify(outlines));assert.deepEqual(errors,[]);
+    });assert.equal(outlines.off.black,0,JSON.stringify(outlines));assert.ok(outlines.on.black>5&&outlines.on.red>5,JSON.stringify(outlines));assert.deepEqual(errors,[]);
     await page.addScriptTag({path:path.resolve('docs/js/actor-surface-effects.js')});
     const ink=await page.evaluate(async()=>{
       const T=THREE,S=ActorSurfaceEffects,w=32,h=8;

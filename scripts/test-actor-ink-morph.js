@@ -54,6 +54,6 @@ assert.equal(soft[(5*11+5)*4+3],255);
   S.setBuildup(root,{a:0,b:0});assert.equal(mesh.material[0].map,front.map);assert.equal(mesh.material[1].map,back.map);
   S.setBuildup(root,{a:1,b:1});assert.notEqual(mesh.material[0].map,front.map);
   geometry.dispose();assert.equal(mesh.material,original,'rig disposal restores the real material before the owner releases it');assert.equal(listeners.size,0);
-  S.clear(root);assert.equal(mesh.material,original);assert.equal(freed,7);assert.equal(S.debugSnapshot().bakedBytes,0);
+  S.clear(root);assert.equal(mesh.material,original);assert.equal(freed,5);assert.equal(S.debugSnapshot().bakedBytes,0);
   console.log('Static soft masks, layered front/back paint, original ink/alpha and cleanup verified');
 })().catch(err=>{console.error(err);process.exitCode=1;});

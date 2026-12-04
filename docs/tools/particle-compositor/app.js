@@ -63,7 +63,7 @@
       if(!scatter)numbers(emission,[['Radius (tiles)','radius',0,5,.05]]);
     }
     const appearance=makeSection(host,'Appearance',true);const occlusion=el('label',undefined,'check wide'),oc=el('input');oc.type='checkbox';oc.checked=l.occludesActor;oc.onchange=()=>change(d=>{d.layers[selected].occludesActor=oc.checked;},false);occlusion.append(oc,document.createTextNode('Occluding particle core (normal blend)'));appearance.append(occlusion);
-    if(['magic','png','ring','trail','beam'].includes(l.type)){numbers(appearance,[['Outline thickness (texture px)','outlineThickness',1,8,1]]);appearance.append(el('small','All 2D particle cores have black ink; glow remains additive.','wide muted'));}
+    if(['magic','png','ring','trail','beam'].includes(l.type)){const label=el('label',undefined,'check wide'),input=el('input');input.type='checkbox';input.checked=l.outline2D;input.onchange=()=>change(d=>{d.layers[selected].outline2D=input.checked;},false);label.append(input,document.createTextNode('Optional black particle outline'));appearance.append(label);numbers(appearance,[['Outline thickness (texture px)','outlineThickness',1,8,1]]);}
     if(l.type==='geometry')select(appearance,'Geometry','shape',['tetrahedron','box','octahedron']);
     if(l.type==='magic'||l.type==='ring')select(appearance,'Authored magical form','magicId',A.magicPresets().map(p=>({value:p.id,label:p.label})));
     property(appearance,'Start color','colorA','color');property(appearance,'End color','colorB','color');

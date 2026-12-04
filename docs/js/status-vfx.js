@@ -1,7 +1,7 @@
 // Gameplay condition visuals: mutation-driven active actors, bounded persistent emitters, actual penalty event bursts.
 (function(global){
 'use strict';
-const ID='status-vfx',actors=new Map(),recipes=new Map(),pending=new Set(),MAX_CYCLE_SPRITES=112; // Reserve headroom for immediate combat effects.
+const ID='status-vfx',actors=new Map(),recipes=new Map(),pending=new Set(),MAX_CYCLE_SPRITES=56; // Reserve headroom for immediate combat effects.
 let registered=false,enabled=false,elapsed=0,lastError='';
 function ensure(){
  if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',enabled:false});registered=true;}
@@ -54,15 +54,15 @@ function frame({deltaMs}){
    for(const [id,i] of state.loops)if(!state.amounts[id]){i?.dispose();state.loops.delete(id);}
    const signature=surfaces.map(r=>r.statusId+':'+r.name).join('|');
    const now=Date.now(),painter=global.ActorSurfaceEffects;
-   // Only painted actors inspect their source revisions, at most twice per second.
+   // Only painted actors inspect their source revisions, at most once every two seconds.
    let refresh=false;
-   if(surfaces.length&&!state.surfacePending&&now>=(state.surfaceCheckAt||0)){state.surfaceCheckAt=now+500;refresh=painter.needsRefresh(root,state.anatomy,surfaces);}
+   if(surfaces.length&&!state.surfacePending&&now>=(state.surfaceCheckAt||0)){state.surfaceCheckAt=now+2000;refresh=painter.needsRefresh(root,state.anatomy,surfaces);}
    if((signature!==state.surfaceKey||refresh)&&(!surfaces.length||!state.surfaceRetryAt||now>=state.surfaceRetryAt)&&(!state.surfacePending||signature!==state.surfaceKey)){
      state.surfaceKey=signature;
      const task=painter.apply(root,state.anatomy,surfaces,document.baseURI,state.amounts);
      state.surfacePending=task;
      task.catch(e=>{lastError=String(e.message||e);if(state.surfacePending===task){state.surfaceKey='';state.surfaceRetryAt=Date.now()+5000;}}).finally(()=>{if(state.surfacePending===task)state.surfacePending=null;});
-   }else if(surfaces.length)painter.setBuildup(root,state.amounts);
+   }
   }catch(e){lastError=String(e.message||e);cleanup(state);actors.delete(entity);}
  }
  ensure();

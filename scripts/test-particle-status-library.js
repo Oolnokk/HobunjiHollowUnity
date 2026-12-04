@@ -21,6 +21,7 @@ assert.equal(vomit.layers[0].start,.2);
 assert.equal(vomit.layers[0].life,1);
 assert.equal(vomit.layers[0].gravity,4);
 assert.equal(vomit.layers[0].spin,0);
+assert.equal(vomit.layers[0].outline2D,false);
 // Black Stamina's sweat must reach all three sockets under the 12-particle status budget.
 const sweat=JSON.parse(read(base+'afflictions/blackStamina.json')).layers[0];
 assert.deepEqual(sweat.anchors,['head','leftShoulder','rightShoulder']);
@@ -33,6 +34,7 @@ vm.runInNewContext(read('docs/js/particle-compositor.js'),{window});
 for(const entry of manifest.entries){
   const recipe=window.ParticleCompositor.normalize(JSON.parse(read(base+entry.path)));
   const {particles,sprites}=window.ParticleCompositor.capacityFor(recipe);
+  for(const l of recipe.layers.filter(l=>l.enabled)){assert.equal(l.outline2D,false);assert.equal(l.glow,0);assert.ok(l.opacity<=.5);}
   assert.ok(particles<=12&&sprites<=20,entry.id+' cannot fit all its anchors/layers into the live status budget');
   if(entry.instantPath)assert.equal(JSON.parse(read(base+entry.instantPath)).effectMode,'instant');
 }
