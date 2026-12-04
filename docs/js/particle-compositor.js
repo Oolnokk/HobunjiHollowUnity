@@ -25,7 +25,7 @@
       texture:normalTexture(r.texture),colorA:color(r.colorA),colorB:color(r.colorB,color(r.colorA)),
       outline2D:['magic','png','ring','trail','beam'].includes(type),outlineThickness:int(r.outlineThickness,6,1,8),occludesActor:r.occludesActor===true,glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
       facing:choice(r.facing,['camera','ground','free'],'camera'),space:type==='beam'||r.distribution==='surface'?'released':choice(r.space,['released','attached','targeted'],'released'),
-      anchor:choice(r.anchor,anchorIds,'origin'),anchors:Array.isArray(r.anchors)?[...new Set(r.anchors.filter(id=>anchorIds.includes(id)))].slice(0,6):[],targetAnchor:choice(r.targetAnchor,anchorIds,'target'),inheritRotation:r.inheritRotation===true,inheritScale:r.inheritScale===true,inheritVelocity:r.inheritVelocity===true,offset:vec(r.offset),rotation:vec(r.rotation),
+      anchor:choice(r.anchor,anchorIds,'origin'),anchors:Array.isArray(r.anchors)?[...new Set(r.anchors.filter(id=>anchorIds.includes(id)))].slice(0,6):[],targetAnchor:choice(r.targetAnchor,anchorIds,'target'),inheritRotation:r.inheritRotation===true,inheritScale:r.inheritScale===true,inheritVelocity:r.inheritVelocity===true,offset:vec(r.offset),rotation:[0,1,2].map(i=>num(r.rotation?.[i],0,-180,180)),
       distribution:choice(r.distribution,['point','ring','ring-edge','sphere','box','cone','surface'],'point'),radius:num(r.radius,.12,0,5),
       speed:num(r.speed,1,0,20),horizontalMin:num(r.horizontalMin,.3,0,20),horizontalMax:num(r.horizontalMax,1.3,0,20),verticalMin:num(r.verticalMin,.6,-20,20),verticalMax:num(r.verticalMax,2.2,-20,20),spread:num(r.spread,.8,0,3.14),gravity:num(r.gravity,3.8,-20,20),
       drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),orientation:choice(r.orientation,['spin','fixed','velocity'],r.motion==='scattershot'||r.motion==='pulse-rays'?'velocity':'spin'),orientationOffset:num(r.orientationOffset,0,-180,180),motion:choice(r.motion,['linear','swirl','converge','authored','dig','scattershot','pulse-rays'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
@@ -330,7 +330,13 @@
         velocity.set(Math.cos(azimuth)*radial*speed,e*speed,Math.sin(azimuth)*radial*speed).applyQuaternion(rotation);
       }else if(l.motion==='dig'){const horizontal=l.horizontalMin+(l.horizontalMax-l.horizontalMin)*rnd(),vertical=l.verticalMin+(l.verticalMax-l.verticalMin)*rnd();velocity.set(Math.cos(angle)*horizontal,vertical,Math.sin(angle)*horizontal).applyQuaternion(rotation);}
       else velocity.set(Math.cos(angle)*Math.sin(theta)*speed,Math.cos(theta)*speed,Math.sin(angle)*Math.sin(theta)*speed).applyQuaternion(rotation);
-      if(l.inheritRotation&&l.space!=='attached')velocity.applyQuaternion(anchorQuaternion);
+      // An external directional effect may borrow its actual simulation heading at birth.
+      // Only linear, world-released particles accept this override; preview keeps authored rotation.
+      const wind=l.motion==='linear'&&l.space==='released'?options.emissionDirection?.():null;
+      if(wind&&Number.isFinite(wind.x)&&Number.isFinite(wind.y)&&Math.hypot(wind.x,wind.y)>1e-8){
+        const length=Math.hypot(wind.x,wind.y);
+        velocity.set(wind.x*speed/length,0,wind.y*speed/length);
+      }else if(l.inheritRotation&&l.space!=='attached')velocity.applyQuaternion(anchorQuaternion);
       if(l.inheritVelocity&&l.space!=='attached')velocity.add(anchorVelocity);
       if(l.distribution==='surface'){x=surfacePoint.x-origin.x;y=surfacePoint.y-origin.y;z=surfacePoint.z-origin.z;}
       p.x=x;p.y=y;p.z=z;p.dx=velocity.x;p.dy=velocity.y;p.dz=velocity.z;p.heading=0;p.vx=l.motion==='pulse-rays'?0:velocity.x;p.vy=l.motion==='pulse-rays'?0:velocity.y;p.vz=l.motion==='pulse-rays'?0:velocity.z;p.age=0;
