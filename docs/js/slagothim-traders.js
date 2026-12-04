@@ -891,13 +891,14 @@
     if (caravan._walkers || caravan._building) return;
     const area = caravanArea(caravan);
     const route = legRoute(caravan);
-    if (!area || !route || !deps?.makeNpcWalker) return;
+    if (!area || !route || !deps?.makeNpcWalker || window.HarlyaoNightMarch?.suppressesExterior?.(area)) return;
     caravan._building = true;
     const generation = caravan._generation = (caravan._generation || 0) + 1;
     const walkers = [];
     try {
       for (const member of caravan.members) {
         await rollMemberRoster(member);
+        if (caravan._generation !== generation || window.HarlyaoNightMarch?.suppressesExterior?.(area)) break; // Midnight can interrupt any awaited member build.
         const spot = memberTarget(caravan, member.index, route);
         const walker = await deps.makeNpcWalker(memberRecord(caravan, member), { area, c: Math.floor(spot.x), r: Math.floor(spot.z) });
         if (!walker) continue;
@@ -912,7 +913,7 @@
     } finally {
       caravan._building = false;
     }
-    const stillWanted = caravan._generation === generation && caravanArea(caravan) === area && state.caravans.includes(caravan) && area === currentArea();
+    const stillWanted = caravan._generation === generation && caravanArea(caravan) === area && state.caravans.includes(caravan) && area === currentArea() && !window.HarlyaoNightMarch?.suppressesExterior?.(area);
     for (const walker of walkers) deps.npcWalkers?.push(walker);
     if (!stillWanted) { walkers.forEach(walker => deps.despawnNpcWalker?.(walker)); return; }
     caravan._walkers = walkers;
@@ -994,7 +995,7 @@
 
   function syncPresence(caravan, dt, nowHours, playerTile) {
     const area = caravanArea(caravan);
-    if (window.HarlyaoNightMarch?.suppressesExterior?.(area)) { if (caravan._walkers) release(caravan); return; }
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(area)) { if (caravan._walkers || caravan._building) release(caravan); return; }
     const route = area ? legRoute(caravan) : null;
     let wanted = false;
     if (route && area === currentArea() && playerTile) {
