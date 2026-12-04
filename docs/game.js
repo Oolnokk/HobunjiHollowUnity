@@ -30565,7 +30565,7 @@
         controllerLookActive = false;
         if (move.magnitude > 0.001 || look.magnitude > 0.001) lastInputDevice = 'controller';
         let rightStickOwner = 'camera'; // Reported in Settings and used to keep contextual right-stick actions from rotating the camera too.
-        if (window._desktopSelectionArc?.entryMenuOpen?.() && !rangedAmmoAction2Press.held && !potionAction3Press.held) {
+        if (window._desktopSelectionArc?.entryMenuOpen?.() && !rangedAmmoAction2Press.held && !potionAction3Press.held && !toolSelectPress.held) {
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'selection';
           if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
@@ -30618,6 +30618,7 @@
             }
           }
         }
+        const heldControllerArch = rangedAmmoAction2Press.held || potionAction3Press.held || toolSelectPress.held; // Preserve the physical opener edge and prevent virtual stick buttons from dispatching a second selection action.
         const down = new Set();
         pad.buttons.forEach((button, index) => { if (button?.pressed) down.add(`Button${index}`); });
         if ((pad.buttons[6]?.value || 0) >= INPUT_DEFAULTS.axisPressThreshold) down.add('LeftTrigger');
@@ -30631,7 +30632,7 @@
         if (!gamepadState.primeButtonsOnResume) {
           for (const shift of inputBindings.modeShifts) {
             const button = shift.button;
-            if (shift.device !== 'controller' || !down.has(button) || gamepadState.previous.has(button)) continue;
+            if (shift.device !== 'controller' || !down.has(button) || gamepadState.previous.has(button) || (heldControllerArch && button.startsWith('RightStick'))) continue;
             if (router.resolveWorldBindingAction(button, inputBindings.controller, () => true))
               routeBoundGameplayPress('controller', button, 'controller:' + button, null, null, true);
           }
@@ -30640,7 +30641,7 @@
         if (!gamepadState.primeButtonsOnResume) {
           const fresh = window.ControllerInput?.frame?.()?.pressed; // Raw edges survive target-cycle suppression of gameplay's down set.
           for (const button of down) {
-            if (!button.startsWith('RightStick') || !fresh?.has(button)) continue;
+            if (heldControllerArch || !button.startsWith('RightStick') || !fresh?.has(button)) continue;
             if (router.resolveWorldBindingAction(button, inputBindings.controller, () => true, heldShift?.bindings?.[button]))
               routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift, true);
           }
@@ -30666,7 +30667,7 @@
         } else if (controllerTargetHorizontalLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
           controllerTargetHorizontalLatch = Math.sign(rx); // Menu close cannot turn a still-held stick into a target change.
         }
-        if (!worldStickOwned && (horizontalTargetIntent || (controllerTargetHorizontalLatch !== 0 && Math.abs(rx) >= 0.25))) {
+        if (!heldControllerArch && !worldStickOwned && (horizontalTargetIntent || (controllerTargetHorizontalLatch !== 0 && Math.abs(rx) >= 0.25))) {
           down.delete('RightStickLeft'); down.delete('RightStickRight'); // No remapped gameplay press on a target flick, including its return to center.
           down.delete('RightStickUp'); down.delete('RightStickDown'); // Stick-gesture ownership includes any diagonal virtual buttons.
         }
@@ -30681,7 +30682,7 @@
           return;
         }
         for (const button of down) {
-          if (gamepadState.previous.has(button) || button === heldShift?.button) continue;
+          if (gamepadState.previous.has(button) || button === heldShift?.button || (heldControllerArch && button.startsWith('RightStick'))) continue;
           lastInputDevice = 'controller';
           routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift);
         }
