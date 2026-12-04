@@ -267,7 +267,11 @@
   }
 
   function routeControllerWorldPress(button) {
-    return deps?.routeWorldPress?.('controller', button, 'controller:' + button, null, null, true) === true;
+    if (!button) return false;
+    const down = window.ControllerInput?.frame?.()?.down; // Early UI consumers use the gameplay mode shift.
+    const shift = getCurrentBindings()?.modeShifts?.find(entry => entry.device === 'controller' && down?.has(entry.button)
+      && !window.GameplayInputRouter?.hasPhysical?.('controller:' + entry.button));
+    return deps?.routeWorldPress?.('controller', button, 'controller:' + button, null, shift || null, true) === true;
   }
 
   function consumeControllerPress(actionId, down, previous, active = true) {

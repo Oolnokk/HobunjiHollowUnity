@@ -79,7 +79,7 @@
 
   const modules = [
     ['js/text-entry-keybind-guard.js?v=20260901a', () => !!window.HobunjiTextInputGuard],
-    ['js/controller-modern-flow-bridge.js?v=20261204hff94d78', () => Number(window.ControllerModernFlowBridge?.version) >= 1],
+    ['js/controller-modern-flow-bridge.js?v=20261204worldInputAudit2', () => Number(window.ControllerModernFlowBridge?.version) >= 1],
     ['js/player-body-transform-composer.js?v=20261202hf5a9d85', () => !!window.PlayerBodyTransformComposer],
     ['js/player-body-attachment-bridge.js?v=20261202h596ca21', () => !!window.PlayerBodyAttachmentBridge],
     ['js/front-hat-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiFrontHatHeadFacing],

@@ -29924,6 +29924,7 @@
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         const btn = actionButtonForPhysicalSlot(slotIndex);
         if (!btn || btn.allowed === false || btn.navigationAction || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) return; // Only the router executes navigation; safe rooms also refuse stale attack buttons.
+        if (worldInputForButton(btn, slotIndex - 1)) return; // Logical A/B rows must never fire from displaced equipment bindings.
         executeActionButton(btn, inputActionId);
       }
       function executeActionButton(btn, inputActionId) {
@@ -29946,7 +29947,7 @@
         // The dispatcher already offered explicit legacy claims. Only a row that
         // advertises this input can use the remaining press before Jump/Climb.
         const btn = computeActionButtons().find(b => b.inputAction === 'interact' && b.allowed !== false
-          && !worldInputForButton(b, -1) && !b.navigationAction && !b.nativeInput && window.GameplayInputRouter.canOfferWorldAction(b));
+          && !isWorldActionButton(b) && !b.navigationAction && !b.nativeInput && window.GameplayInputRouter.canOfferWorldAction(b));
         if (!btn) { performJumpAction(); return; } // Pad A doubles as Jump/Climb when there is nothing to interact with.
         activeAction = btn.action;
         useActiveAction();
@@ -29998,11 +29999,16 @@
       }
 
       function equipmentActionButtonForSlot(slot) {
-        const button = actionButtonForPhysicalSlot(slot); // Use existing tool/item behavior whenever the equipment row is already visible.
-        if (button && !button.navigationAction && !isWorldActionButton(button)) return button;
+        if (menuOpen || dialogueOpen || paused || farmEditMode || sitInteraction || window.ControllerUI?.isActive?.()
+            || window.FestivalWheelDanceRuntime?.isActive?.() || window.SocialActionWheel?.isDancing?.()
+            || window.Fishing?.state?.active || window.MusicMinigame?.state?.active) return null; // Modal actions must not resurrect hidden equipment.
+        const button = actionButtonForPhysicalSlot(slot);
+        const authoredToolSlots = heldMode === 'tool' ? toolActions[activeTool] : null; // Fast path for an unshifted equipment row.
+        if (button && !button.navigationAction && !isWorldActionButton(button)
+            && authoredToolSlots?.[slot - 1] === button.action) return button;
         const reticle = getReticleTile();
         const tile = window.GridTileAccessors.getActiveTileAt(reticle.col, reticle.row);
-        return equippedActionButtons(reticle, tile || {})[slot - 1];
+        return window.GameplayInputRouter.resolveEquipmentButton(slot, button, equippedActionButtons(reticle, tile || {}), isWorldActionButton);
       }
 
       window.GameplayInputRouter?.configure?.({ isInCombat: isPlayerInCombat });
@@ -30355,6 +30361,7 @@
         if (actionSlot) {
           const slot = Number(actionSlot[1]);
           const btn = slot <= 3 ? equipmentActionButtonForSlot(slot) : actionButtonForPhysicalSlot(slot);
+          if (worldInputForButton(btn, slot - 1)) return; // Item-arch overflow must not reintroduce a second physical binding.
           if (btn?.holdToCommit && btn.allowed !== false) {
             if (actionId === 'action1') actionHeldDown = true;
             const started = beginHeldItemActionDescriptor(btn.action);
@@ -30410,8 +30417,11 @@
         if (window.GameplayInputRouter.isWorldInput(actionId)) {
           target ||= prepareWorldInput(actionId); // A mode-shift can directly name a world binding.
           if (!target) return false;
-          routePreparedWorldInput(actionId, target, source, event);
-          return true; // A concurrent world hold may refuse the edge but must not leak it to equipment.
+          if (!routePreparedWorldInput(actionId, target, source, event)) {
+            // A rejected duplicate still owns an inert physical edge through release.
+            window.GameplayInputRouter.routePhysical(actionId, 'press', {source,event}, () => true);
+          }
+          return true;
         }
         if (worldOnly || !actionId) return false;
         return routeGameplayInput(actionId, 'press', source, event);
@@ -30590,23 +30600,32 @@
         if ((Number(pad.axes[2]) || 0) >= axisPress) down.add('RightStickRight');
         if ((Number(pad.axes[3]) || 0) <= -axisPress) down.add('RightStickUp');
         if ((Number(pad.axes[3]) || 0) >= axisPress) down.add('RightStickDown');
-        const router = window.GameplayInputRouter; // Offer remapped shift/stick edges before fallback gestures.
+        const router = window.GameplayInputRouter; // World actions can own the mode-shift opener itself.
         if (!gamepadState.primeButtonsOnResume) {
-          for (const button of down) {
-            if (gamepadState.previous.has(button)) continue;
-            if (!inputBindings.modeShifts.some(s => s.device === 'controller' && s.button === button) && !button.startsWith('RightStick')) continue;
+          for (const shift of inputBindings.modeShifts) {
+            const button = shift.button;
+            if (shift.device !== 'controller' || !down.has(button) || gamepadState.previous.has(button)) continue;
             if (router.resolveWorldBindingAction(button, inputBindings.controller, () => true))
               routeBoundGameplayPress('controller', button, 'controller:' + button, null, null, true);
           }
         }
         const heldShift = inputBindings.modeShifts.find(s => s.device === 'controller' && down.has(s.button) && !router.hasPhysical('controller:' + s.button));
+        if (!gamepadState.primeButtonsOnResume) {
+          const fresh = window.ControllerInput?.frame?.()?.pressed; // Raw edges survive target-cycle suppression of gameplay's down set.
+          for (const button of down) {
+            if (!button.startsWith('RightStick') || !fresh?.has(button)) continue;
+            if (router.resolveWorldBindingAction(button, inputBindings.controller, () => true, heldShift?.bindings?.[button]))
+              routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift, true);
+          }
+        }
         if (heldShift) { controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = heldShift.label || 'mode shift'; }
         const targetSelectorOpen = window._desktopSelectionArc?.isOpen?.() === true || window.SocialActionWheel?.isOpen?.() === true
           || window.FurniturePlacer?.isOpen?.() === true; // Existing menus keep ownership of the stick.
         let worldStickOwned = false; // A remapped stick interaction outranks target cycling without an extra per-frame collection.
         for (const button of down) {
-          if (button.startsWith('RightStick') && router.hasPhysical('controller:' + button)) { worldStickOwned = true; break; }
+          if (button.startsWith('RightStick') && router.ownsPhysicalWorldInput('controller:' + button)) { worldStickOwned = true; break; }
         }
+        if (worldStickOwned && Math.abs(rx) >= 0.25) controllerTargetHorizontalLatch = Math.sign(rx); // No deferred target swap on return to neutral.
         const horizontalTargetIntent = !worldStickOwned && rightStickOwner === 'camera' && mobileAutoTargetEnabled()
           && Math.abs(rx) >= 0.6 && Math.abs(rx) > Math.abs(ry) * 1.2
           && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request target cycling.

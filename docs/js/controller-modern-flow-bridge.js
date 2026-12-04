@@ -148,6 +148,7 @@
     if (window.ControllerUI?.isActive?.()) return false;
     const route = bedSleepAction(); // Used to claim only the controller action currently displaying the player's bed Sleep interaction.
     if (!route || !controllerActionPressed(frame, route.actionId)) return false;
+    if (window.InputBindings?.routeControllerWorldPress?.(configuredControllerBinding(route.actionId))) return true;
     const open = window.HobunjiSleepPassageActionBridge?.openSharedSleepPassage; // Parser-time bridge owns the same one-shot Well Rested token and legacy-input suppression used by keyboard/touch.
     if (typeof open !== 'function') {
       lastAction = 'bed Sleep unavailable: sleep passage bridge not ready';
@@ -180,6 +181,7 @@
     if (window.ControllerInput?.owner !== 'gameplay') return false;
     if (window.ControllerUI?.isActive?.()) return false;
     if (!controllerActionPressed(frame, SEATED_WAIT_ACTION_ID) || !seatedWaitButton()) return false;
+    if (window.InputBindings?.routeControllerWorldPress?.(configuredControllerBinding(SEATED_WAIT_ACTION_ID))) return true;
     const open = window.CalendarSystem?.openTimePassage; // CalendarSystem remains the single owner of wait duration, time passage, iris animation and resource/calendar effects.
     if (typeof open !== 'function') {
       lastAction = 'seated wait unavailable: CalendarSystem not ready';
@@ -224,6 +226,7 @@
       if (!button || button.classList?.contains?.('abt-hidden') || button.classList?.contains?.('blocked')) continue;
       const renderedAction = String(button.dataset?.action || '');
       if (button.dataset?.worldInput || !POINTER_ONLY_ACTIONS.has(renderedAction) || !controllerActionPressed(frame, actionId)) continue;
+      if (window.InputBindings?.routeControllerWorldPress?.(configuredControllerBinding(actionId))) return true;
       const pointerId = ++syntheticPointerId; // One id spans down/up so pointer-owned contextual modules see a normal single tap gesture.
       window.GameplayInputRouter.tapPhysical(actionId,{source:'controller-context:'+actionId},(_id,phase)=>button.dispatchEvent(pointerEvent(phase==='press'?'pointerdown':'pointerup',button,pointerId)));
       lastAction = `${renderedAction} opened through rendered Action ${actionId.slice(-1)}`;

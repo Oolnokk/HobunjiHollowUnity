@@ -138,6 +138,8 @@ const interactions = [{action:'inspect',label:'Inspect Lever',worldInput:'intera
 const promptHints = (rows,device) => win.ActionPromptUI.resolveWorldPromptInputs(rows,null,device).map(({label,color})=>[label,color]); // Physical input segment only.
 assert.deepEqual(promptHints(interactions,'desktop'),[['E','#66B7FF'],['R','#FFD23F']]);
 assert.deepEqual(promptHints(interactions,'controller'),[['X','#66B7FF'],['Y','#FFD23F']]);
+const overflow={action:'obj_extra',worldInput:null};
+assert.equal(win.ActionPromptUI.resolveWorldPromptInputs([overflow],{slots:[overflow]},'controller')[0].label,'','unassigned world row cannot advertise RT');
 assert.deepEqual(promptHints([...interactions,door],'controller'),[['X','#66B7FF'],['Y','#FFD23F'],['A','#B8C5C0']]);
 assert.deepEqual(promptHints([door],'desktop'),[['Space','#B8C5C0']]);
 live.desktop.jump='Space';

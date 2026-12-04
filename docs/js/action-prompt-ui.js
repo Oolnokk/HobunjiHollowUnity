@@ -115,8 +115,10 @@
       const useArch = button.inputAction === 'interact' && physicalSlot >= 0 && requiresInteractFallback(device); // Interact is unavailable on touch or Jump-owned controllers.
       const archAvailable = device !== 'controller' || controllerActionAvailable(archAction); // Don't suggest an unbound/stolen controller arch key.
       const worldInput = device === 'touch' ? null : button.worldInput || worldInputForButton?.(button, physicalSlot);
+      const unassigned = device !== 'touch' && Object.hasOwn(button, 'worldInput') && !button.worldInput
+        && physicalSlot < 2; // Overflow rows cannot advertise a legacy A/B physical key.
       const actionId = button.navigationAction ? (device === 'touch' ? 'action3' : 'enterTravel')
-        : worldInput || ((useArch ? (archAvailable ? archAction : '') :
+        : unassigned ? '' : worldInput || ((useArch ? (archAvailable ? archAction : '') :
           button.inputAction || (button.action === 'climb_branch' ? 'jump' : archAction)) || '');
       const touchOverride = button.touchInputLabel || (physicalSlot >= 0 ? TOUCH_ACTION_LABELS[archAction] : null); // Name the real touch arch button, including item slots.
       return {

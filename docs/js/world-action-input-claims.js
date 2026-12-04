@@ -215,6 +215,7 @@
   }
 
   function hasPhysicalSource(source) { return physicalPresses.has(String(source)); }
+  function ownsPhysicalWorldInput(source) { return isWorldInput(physicalPresses.get(String(source))?.actionId); }
 
   function cancelPhysical(prefix = '') {
     for (const source of [...physicalPresses.keys()]) {
@@ -269,6 +270,18 @@
   function isWorldInput(actionId) { return WORLD_INPUT_IDS.includes(actionId); }
 
   // Resolve logical world ownership before equipment or touch-arch placement.
+  // Equipment actions retain authored slots even when the touch arch is displaced.
+  function resolveEquipmentButton(slot, visible, equipped, isWorldAction) {
+    if (visible && !visible.navigationAction) {
+      if (isWorldAction(visible)) {
+        if (slot >= 3 && !isWorldInput(visible.worldInput || worldInputForSlot(visible.inputAction))) return visible;
+      } else if (visible.contextualHeldItem || !equipped.some(button => button.action === visible.action)) {
+        return visible; // Specialized held-item/utility actions retain their own provider.
+      }
+    }
+    return equipped[slot - 1] || null;
+  }
+
   function assignWorldInputs(buttons, isWorldAction) {
     const used = new Set(); // Explicit provider assignments reserve logical slots.
     for (const button of buttons) {
@@ -497,6 +510,7 @@
     canonicalActionId,
     worldInputForSlot,
     assignWorldInputs,
+    resolveEquipmentButton,
     isWorldInput,
     resolveWorldBindingAction,
     isNavigationClaim,
@@ -507,6 +521,7 @@
     bindPointerGesture,
     cancelPhysical,
     hasPhysical: hasPhysicalSource,
+    ownsPhysicalWorldInput,
     resolve,
     beginContextPress,
     endContextPress,

@@ -360,6 +360,16 @@ const travelShift = {bindings:{Button0:'enterTravel'}}; // Used to test a held s
 assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',travelShift,()=>false),'jump','an unavailable shifted travel action restores Jump');
 assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',travelShift,id=>id==='enterTravel'),'enterTravel');
 delete window.GridTileAccessors;
+worldTargets.set('interactA', {action:'obj_collect'});
+const originalRoute = context.routePreparedWorldInput; // Simulate a rejected exclusive hold.
+context.routePreparedWorldInput = () => false;
+assert.equal(press('desktop','Mouse0','mouse:0'),true);
+assert.equal(router.ownsPhysicalWorldInput('mouse:0'),true,'a rejected duplicate still owns its physical edge');
+assert.equal(press('desktop','Mouse0','mouse:0'),true,'repeat cannot start equipment');
+assert.equal(release('mouse:0'),true);
+assert.equal(router.hasPhysical('mouse:0'),false);
+assert.deepEqual(edges,[],'inert ownership never dispatches equipment or a second interaction');
+context.routePreparedWorldInput = originalRoute;
 
 }
 
@@ -376,6 +386,12 @@ delete window.GridTileAccessors;
   assert.equal(implicit.worldInput, undefined, 'provider rows are not mutated');
   const legacy = router.assignWorldInputs([{action:'obj_rubble',inputAction:'interact'}], isWorld);
   assert.equal(legacy[0].worldInput,'interactA','ordinary world row no longer leaks to the legacy A input');
+  const equipment = [{action:'dig'}, {action:'raise'}, {action:'fill'}];
+  assert.equal(router.resolveEquipmentButton(2,equipment[0],equipment,isWorld),equipment[1],'world rows cannot shift Dig into Raise');
+  assert.equal(router.resolveEquipmentButton(3,{action:'obj_door',navigationAction:true},equipment,isWorld),equipment[2],'travel cannot replace Fill on independent Action 3');
+  assert.equal(router.resolveEquipmentButton(1,normal[1],equipment,isWorld),equipment[0],'independent equipment remains available');
+  const third = {action:'obj_extra',worldInput:null};
+  assert.equal(router.resolveEquipmentButton(3,third,equipment,isWorld),third,'additional world controls retain intentional third slot');
 }
 assert.ok(fs.readFileSync('docs/index.html', 'utf8').includes('world-action-input-claims.js?v='), 'the canonical input router must load in the game');
 console.log('gameplay input router: input priority, tap/hold, context changes, combat holds and Attack 1/2 suppression passed');
