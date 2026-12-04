@@ -6,6 +6,7 @@
   else root.RuinCheckpointTravel=api;
 })(typeof self!=='undefined'?self:globalThis,function(root){
   'use strict';
+  const placement=typeof module==='object'&&module.exports?require('./ruin-placement-clearance.js'):root.RuinPlacementClearance; // Shared fixture clearance, independent of tradition.
   let liveOwner=null; // Lighting compositor reads only the currently mounted ruin's white checkpoint sources.
   const HOLD_MS=550; // Action 1 releases after this duration count as holds, not taps.
   const WHITE_BRIGHT='#ffffff',WHITE_LOW='#d9edff'; // The canonical authored campfire emitter requires six-digit hex strings, not numeric colors.
@@ -181,7 +182,7 @@
     }
     // Snapshot once, after all nest/puzzle geometry and shaft fixtures are mounted, for every tradition.
     // No scene traversal or placement rays are performed in tick().
-    const placementClear=waterApi?.reservations?.(rec.scene,THREE,ruin.controls);
+    const placementClear=placement?.reservations?.(rec.scene,THREE,ruin.controls);
     for(const floor of plan.floors)for(const wing of floor.wings||[])
       roomCheckpoint(wing.rooms?.[0],floor.y,'wing:'+wing.id,null,wing.side); // One automatic return point at the beginning of each composed wing.
     for(const record of ruin.nativeV50Runtime?.records||[]){
