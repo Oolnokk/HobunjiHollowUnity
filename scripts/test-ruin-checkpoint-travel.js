@@ -46,7 +46,7 @@ globalThis.DungeonFire={armNextProjectile:()=>{if(!rangedEquipped)return false;f
 function spawn(withNative=false,withTothal=false,withHachutu=false,course=null){
   const scene=new Node(),controls=[]; // The actual ruin interaction list is injected, not replaced.
   currentScene=scene;
-  if(course){const nest=new Node();nest.userData.ruinPlacementReservations=[course];scene.add(nest);}
+  if(course){const nest=new Node();nest.userData.ruinPlacementReservations=Array.isArray(course)?course:[course];scene.add(nest);}
   const ruin={controls,seed:77,theme:withTothal?'tothal':'hronal',hachutu:withHachutu,spawn:{x:2,z:3},shaftGrids:new Map([
     ['wing',{grid:{xToCol:n=>Math.floor(n),zToRow:n=>Math.floor(n),yToLevel:n=>n,inBounds:()=>true,canStand:()=>true},contains:()=>true}]
   ])};
@@ -151,6 +151,14 @@ try{
   const upstairs=spawn(false,false,false,{...course,minY:16,maxY:18.2});
   assert.equal(upstairs.owner.getState().checkpoints.find(c=>c.id==='wing:east').x,21.5,'upstairs course cannot displace a downstairs checkpoint');
   upstairs.owner.dispose();
+  // Even if both entrance and exit walls are occupied, a flat room can use the perpendicular wall.
+  const sideWall=spawn(false,false,false,[
+    {minX:20,maxX:22.7,minZ:10,maxZ:18,minY:0,maxY:1},
+    {minX:25.3,maxX:28,minZ:10,maxZ:18,minY:0,maxY:1}
+  ]);
+  const alternative=sideWall.owner.getState().checkpoints.find(c=>c.id==='wing:east');
+  assert(alternative&&alternative.x>23.12&&alternative.x<24.88,'fallback searches flat side walls before losing the checkpoint');
+  sideWall.owner.dispose();
   delete globalThis.RuinWaterBasins;
   // A held Action 1 uses the shared selection arch and cannot target an undiscovered floor.
   const multi=spawn();
