@@ -15,8 +15,8 @@
   // iris and highlight. Planebent eyes take the genotype's glowing eye dye; natural
   // (non-planebent) eyes keep their authored gray: they have no colored eyes.
   const EYES = Object.freeze({
-    planebent:'assets/creaturesprites/skeeri_planebent_eyes.png',
-    natural:'assets/creaturesprites/skeeri_eyes.png',
+    planebent:'assets/creaturesprites/skeeri_planebent_eye.png',
+    natural:'assets/creaturesprites/skeeri_eye.png',
   });
   const SPECIES = Object.freeze({
     small: {key:'skeeri-small',label:'Small Skeeri',size:'small',width:.65,health:18,damage:5,speed:7.5},
