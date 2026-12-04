@@ -366,13 +366,14 @@
       (!b.worldInput||['interactA','interactB'].includes(b.worldInput))&&
       (!b.inputAction||['interact','action1','action2','interactA','interactB'].includes(b.inputAction)));
     if(candidates.length<=2)return buttons;
-    const first=candidates.find(b=>b.worldInput==='interactA'&&b.allowed!==false)||candidates.find(b=>b.allowed!==false)||candidates[0];
-    const remaining=candidates.filter(b=>b!==first);
+    const eligible=b=>b.allowed!==false&&canOfferWorldAction(b); // Combat-ineligible holds cannot take the primary slot.
+    const first=candidates.find(b=>b.worldInput==='interactA'&&eligible(b))||candidates.find(eligible)||candidates[0];
+    const remaining=candidates.filter(b=>b!==first).map(b=>canOfferWorldAction(b)?b:{...b,allowed:false});
     let inserted=false; // Keep equipment and dedicated travel/native rows in their original order.
     return buttons.flatMap(b=>{
       if(!candidates.includes(b))return [b];
       if(inserted)return [];
-      inserted=true;return [{...first,worldInput:'interactA'},overflowButton('world',remaining)];
+      inserted=true;return [{...first,worldInput:'interactA',allowed:eligible(first)},overflowButton('world',remaining)];
     });
   }
   function projectControlOverflow(buttons,state) {
@@ -382,10 +383,10 @@
     return buttons.flatMap(b=>b===controls[2]?[more]:controls.indexOf(b)>2?[]:[b]);
   }
   function stickForOverflowOpener(source) {
-    return /^(?:controller:)?Button(?:[0-3]|9)$/.test(source||'')?'left':'right';
+    return window.ControllerSelectionUI?.stickForOpener?.(source) ?? (/^(?:controller:)?Button(?:[0-3]|9)$/.test(source||'')?'left':'right');
   }
   function overflowNeedsHold(b) {
-    return !!(b.requiresHold||b.holdToCommit||['nest_take','corpse_hold_loot','bandit_tent_interact','campfire_menu'].includes(b.action));
+    return !!(b.requiresHold||b.holdToCommit||Number(b.holdSeconds)>0||['nest_take','corpse_hold_loot','bandit_tent_interact','campfire_menu'].includes(b.action));
   }
   function seatedControlButtons(seat, waitAvailable, prayer, meal) {
     if (!seat) return [];
@@ -441,13 +442,18 @@
     if (ordinary.some(button => button.fixedInput === true)) {
       const pinned = new Set(); // Only fixed physical controls, never ordinary item-mode metadata.
       const fixedSlots = new Array(5);
-      if (navigation) fixedSlots[2] = navigation;
+      const controlOwnsAction3 = ordinary.some(button => button.controlState && button.fixedInput && canonicalActionId(button.inputAction)==='action3'); // Control-state overflow must retain Action 3.
+      if (navigation && !controlOwnsAction3) fixedSlots[2] = navigation;
       for (const button of ordinary) {
         if (button.fixedInput !== true) continue;
         const index = ARCH_INPUT_IDS.indexOf(canonicalActionId(button.inputAction));
         if (index < 0) continue;
         pinned.add(button);
         if (!fixedSlots[index]) fixedSlots[index] = button;
+      }
+      if (navigation && controlOwnsAction3) {
+        const travelSlot = [3,4].find(index=>!fixedSlots[index]); // Dedicated travel retains a touch slot without stealing Action 3.
+        if (travelSlot!==undefined) fixedSlots[travelSlot]=navigation;
       }
       const freeTools = toolBtns.filter(button=>!pinned.has(button));
       const freeItems = itemBtns.filter(button=>!pinned.has(button));

@@ -28401,6 +28401,13 @@
           ready ? window.TemplePrayerRestBlessings?.getPrayerAction?.() : null,
           ready ? window.FestivalSystem?.seatedMealAction?.() : null);
       }
+      // Resolve only on a physical edge, not during HUD refresh or movement polling.
+      function overflowButtonForTouch(action) {
+        const button = action === 'overflow_world' ? prepareWorldInput('interactB')
+          : sitInteraction ? seatedButtonForAction('action3')
+          : computeActionButtons().find(row => row.controlState && row.inputAction === 'action3');
+        return button?.action === action && button.allowed !== false ? button : null;
+      }
       function seatedButtonForAction(actionId) {
         if (!sitInteraction || menuOpen || dialogueOpen || paused || farmEditMode || window.ControllerUI?.isActive?.()) return null;
         return window.GameplayInputRouter.projectControlOverflow(seatedControlButtons(),'seated').find(button=>button.inputAction===actionId)||null;
@@ -29119,7 +29126,7 @@
             function _abtDown(ev) {
               ev.preventDefault();
               ev.stopPropagation();
-              if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden') || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, el.dataset.action)) return false;
+              if (heldOverflowSelection || _ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden') || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, el.dataset.action)) return false;
               _ptId = ev.pointerId;
               mobileArchDragPointerId = ev.pointerId;
               mobileArchDragAngle = null;
@@ -29156,11 +29163,10 @@
               const act=el.dataset.action;
               if(act==='overflow_world'||act==='overflow_control'){
                 const id=act==='overflow_world'?'interactB':'action3';
-                const button=computeActionButtons({worldOnly:act==='overflow_world'}).find(b=>b.action===act);
-                if(button?.overflowChoices){
-                  _seatedPressExecutor=overflowExecutor(button,'touch-arch:'+ev.pointerId);
-                  _pressedArchAction=id;_seatedPressExecutor(id,'press');
-                }
+                const button=overflowButtonForTouch(act);
+                _pressedArchAction=id; // Capture even a stale or blocked row so release cannot fall through to equipment.
+                _seatedPressExecutor=button?.overflowChoices?overflowExecutor(button,'touch-arch:'+ev.pointerId):()=>true;
+                if(_seatedPressExecutor(id,'press')===false)_seatedPressExecutor=()=>true;
                 return;
               }
               if (sitInteraction) {
@@ -29169,7 +29175,7 @@
                   const id = 'action' + slot[1];
                   _seatedPressExecutor = physicalGameplayExecutor(id,'touch-arch:'+ev.pointerId);
                   const button = seatedButtonForAction(id);
-                  if (button?.action === act && button.allowed !== false) _seatedPressExecutor(id, 'press');
+                  if (button?.action === act && button.allowed !== false) { if(_seatedPressExecutor(id, 'press')===false)_seatedPressExecutor=()=>true; }
                   else _seatedPressExecutor = () => true; // Stale/blocked DOM still consumes the gesture without a commit.
                   _pressedArchAction = id;
                 }
@@ -30159,9 +30165,9 @@
         if (document.hidden) { torchThrowActionPresses.clear(); window.AdventuringTools?.cancelThrow?.('page-hidden'); }
       });
       const furniturePlacementActionPresses = new Set(); // Owns controller/keyboard placement confirms through release so a last-item placement cannot leak a release into weapon input.
-      const rangedAmmoAction2Press = { down: false, held: false, timer: null, lastScrollAt: 0 }; // Shared keyboard/controller hold state for the ordinary ammo-selection arch.
-      const potionAction3Press = { down: false, held: false, timer: null, lastScrollAt: 0 }; // Tool Action 3 selector mirrors the normal held tool/item mode shift.
-      const toolSelectPress = { down: false, held: false, timer: null, lastScrollAt: 0, contextPickup: false }; // Also pairs a Shattercask pickup with the matching Tool Select release, without recalling equipment.
+      const rangedAmmoAction2Press = { down: false, held: false, timer: null, lastScrollAt: 0, selectionStick: 'right' }; // Shared keyboard/controller hold state for the ordinary ammo-selection arch.
+      const potionAction3Press = { down: false, held: false, timer: null, lastScrollAt: 0, selectionStick: 'right' }; // Tool Action 3 selector mirrors the normal held tool/item mode shift.
+      const toolSelectPress = { down: false, held: false, timer: null, lastScrollAt: 0, selectionStick: 'right', contextPickup: false }; // Also pairs a Shattercask pickup with the matching Tool Select release, without recalling equipment.
       function potionSelectorAvailable(actionId) {
         return actionId === 'action3' && heldMode === 'tool' && (activeTool === 'weapon' || activeTool === 'ranged')
           && window.GameplayInputRouter.canStartSelector(actionId, () => {
@@ -30226,14 +30232,14 @@
         if(menuOpen||dialogueOpen||paused||farmEditMode||window.ControllerUI?.isActive?.())return null;
         const wheel=snapshot.state?computeActionButtons().find(b=>b.action===snapshot.kind):prepareWorldInput('interactB'); // Recheck reach, combat, modal and priority rules before selecting.
         if(!wheel?.overflowChoices||!sameOverflowContext(snapshot,overflowContext(wheel)))return null;
-        return wheel.overflowChoices.find(b=>b.action===choice.action&&b.allowed!==false&&(!choice.promptRoot||choice.promptRoot===b.promptRoot))||null;
+        return wheel.overflowChoices.find(b=>b.action===choice.action&&b.allowed!==false&&(snapshot.state||window.GameplayInputRouter.canOfferWorldAction(b))&&(!choice.promptRoot||choice.promptRoot===b.promptRoot))||null;
       }
       function overflowExecutor(button,source) {
         let gesture=null,holdSource=null; // Captures the exact target and matched release.
         return (id,phase)=>{
           const arc=window._desktopSelectionArc,router=window.GameplayInputRouter;
           if(phase==='press'){
-            if(heldOverflowSelection||button.allowed===false||!arc?.openEntries)return false;
+            if(heldOverflowSelection||button.allowed===false||!arc?.openEntries||arc.isOpen?.())return false;
             const snapshot=overflowContext(button);
             if(armedOverflowHold&&button.action==='overflow_world'){
               const armed=armedOverflowHold;armedOverflowHold=null;
@@ -30288,6 +30294,7 @@
         }
       }
       function physicalGameplayExecutor(actionId, source) {
+        if(heldOverflowSelection)return ()=>true; // Other devices cannot execute an action beneath the held wheel.
         if(actionId==='action3'){
           const button=sitInteraction?seatedButtonForAction(actionId):computeActionButtons().find(b=>b.controlState&&b.inputAction===actionId);
           if(button?.overflowChoices)return overflowExecutor(button,source);
@@ -30299,7 +30306,7 @@
         return executePhysicalGameplayAction;
       }
       function routeGameplayInput(actionId, phase, source, event = null) {
-        return window.GameplayInputRouter.routePhysical(actionId, phase, {source,event,exclusive:true}, physicalGameplayExecutor(actionId,source));
+        return window.GameplayInputRouter.routePhysical(actionId, phase, {source,event,exclusive:true}, phase==='press'?physicalGameplayExecutor(actionId,source):undefined);
       }
 
       function tapGameplayInput(actionId, source, event = null) {
@@ -30408,6 +30415,7 @@
             return;
           }
           toolSelectPress.down = true; toolSelectPress.held = false;
+          toolSelectPress.selectionStick = window.ControllerSelectionUI?.stickForOpener?.(source) || 'right'; // Capture the physical opener for the entire fallback tool hold.
           toolSelectPress.timer = setTimeout(() => {
             if (!toolSelectPress.down) return;
             toolSelectPress.held = true;
@@ -30436,6 +30444,7 @@
           }
           if (potionAction3Press.down) return;
           potionAction3Press.down = true;
+          potionAction3Press.selectionStick = window.ControllerSelectionUI?.stickForOpener?.(source) || 'right'; // Use the physical press, not the current Action 3 binding.
           potionAction3Press.held = true; // Potion Select is exclusively a held selector; its root choices should be visible immediately.
           window._desktopSelectionArc?.beginHeldSelection?.('potions');
           window._desktopSelectionArc?.openPotions();
@@ -30467,6 +30476,7 @@
           }
           if (rangedAmmoAction2Press.down) return;
           rangedAmmoAction2Press.down = true;
+          rangedAmmoAction2Press.selectionStick = window.ControllerSelectionUI?.stickForOpener?.(source) || 'right'; // Pin the ammo navigation hand until release.
           rangedAmmoAction2Press.held = true; // Ammo Select likewise has no competing tap action while ranged is drawn.
           window._desktopSelectionArc?.beginHeldSelection?.('ammo');
           window._desktopSelectionArc?.openAmmo();
@@ -30695,14 +30705,14 @@
         let rightStickOwner = 'camera'; // Reported in Settings and used to keep contextual right-stick actions from rotating the camera too.
         if(heldOverflowSelection){
           const stick=heldOverflowSelection.stick==='left'?move:look; // Opener-assigned stick is the only navigation input.
-          input.x=0;input.y=0;controllerCameraX=0;controllerCameraY=0;rightStickOwner='action overflow';
+          input.x=0;input.y=0;controllerCameraX=0;controllerCameraY=0;rightStickOwner='action overflow ('+heldOverflowSelection.stick+')';
           const now=performance.now();
           if(stick.rawMagnitude>=INPUT_DEFAULTS.axisPressThreshold&&now-heldOverflowSelection.lastScrollAt>=220){
             heldOverflowSelection.lastScrollAt=now;
             window._desktopSelectionArc?.scrollEntries((Math.abs(stick.x)>=Math.abs(stick.y)?stick.x:stick.y)<0?-1:1);
           }
         }
-        if (!heldOverflowSelection && window._desktopSelectionArc?.entryMenuOpen?.() && !rangedAmmoAction2Press.held && !potionAction3Press.held) {
+        if (!heldOverflowSelection && window._desktopSelectionArc?.entryMenuOpen?.() && !rangedAmmoAction2Press.held && !potionAction3Press.held && !toolSelectPress.held) {
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'selection';
           if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
@@ -30713,16 +30723,18 @@
             }
           }
         }
-        if (window.AlchemyFlasks?.aiming) {
+        if (!heldOverflowSelection && window.AlchemyFlasks?.aiming) {
           rightStickOwner = 'flask aim'; // Right stick rotates the camera exactly as thrown weapons do; the ground ray owns landing aim.
         }
         if (!heldOverflowSelection && rangedAmmoAction2Press.held) {
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'ammo selection';
-          if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
+          const ammoStick = rangedAmmoAction2Press.selectionStick === 'left' ? move : look; // Only the opener-assigned hand navigates ammo.
+          if (ammoStick === move) { input.x = 0; input.y = 0; } // Do not move the character with the selection stick.
+          if (ammoStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
             if (now - rangedAmmoAction2Press.lastScrollAt >= 220) {
               rangedAmmoAction2Press.lastScrollAt = now;
-              window._desktopSelectionArc?.scrollAmmo((Math.abs(rx) >= Math.abs(ry) ? rx : ry) >= 0 ? 1 : -1);
+              window._desktopSelectionArc?.scrollAmmo((Math.abs(ammoStick.x) >= Math.abs(ammoStick.y) ? ammoStick.x : ammoStick.y) >= 0 ? 1 : -1);
             }
           }
         }
@@ -30731,9 +30743,7 @@
           if (!bandageTapWindowOpen) {
             input.x = 0; input.y = 0; // Once the tap-to-bandage window expires, Potion Select borrows movement for deliberate browsing.
             controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'potion selection';
-            const potionStick = move.rawMagnitude >= look.rawMagnitude
-              ? { x: ax, y: ay, rawMagnitude: move.rawMagnitude }
-              : { x: rx, y: ry, rawMagnitude: look.rawMagnitude }; // Used so left-stick access is added without removing the selector's existing right-stick path.
+            const potionStick = potionAction3Press.selectionStick === 'left' ? move : look; // Honor the opener's hand without letting the other stick browse potions.
             if (potionStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
               const now = performance.now();
               if (now - potionAction3Press.lastScrollAt >= 220) {
@@ -30745,14 +30755,17 @@
         }
         if (!heldOverflowSelection && toolSelectPress.held) {
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'tool selection';
-          if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
+          const toolStick = toolSelectPress.selectionStick === 'left' ? move : look; // Fallback gameplay Tool Select follows the shared selector hand rule.
+          if (toolStick === move) { input.x = 0; input.y = 0; }
+          if (toolStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
             if (now - toolSelectPress.lastScrollAt >= 220) {
               toolSelectPress.lastScrollAt = now;
-              window._desktopSelectionArc?.scrollTool((Math.abs(rx) >= Math.abs(ry) ? rx : ry) >= 0 ? 1 : -1);
+              window._desktopSelectionArc?.scrollTool((Math.abs(toolStick.x) >= Math.abs(toolStick.y) ? toolStick.x : toolStick.y) >= 0 ? 1 : -1);
             }
           }
         }
+        const heldControllerArch = !!heldOverflowSelection || rangedAmmoAction2Press.held || potionAction3Press.held || toolSelectPress.held; // Preserve the physical opener edge and prevent virtual stick buttons from dispatching a second selection action.
         const down = new Set();
         pad.buttons.forEach((button, index) => { if (button?.pressed) down.add(`Button${index}`); });
         if ((pad.buttons[6]?.value || 0) >= INPUT_DEFAULTS.axisPressThreshold) down.add('LeftTrigger');
@@ -30766,7 +30779,7 @@
         if (!gamepadState.primeButtonsOnResume) {
           for (const shift of inputBindings.modeShifts) {
             const button = shift.button;
-            if (shift.device !== 'controller' || !down.has(button) || gamepadState.previous.has(button)) continue;
+            if (shift.device !== 'controller' || !down.has(button) || gamepadState.previous.has(button) || (heldControllerArch && button.startsWith('RightStick'))) continue;
             if (router.resolveWorldBindingAction(button, inputBindings.controller, () => true))
               routeBoundGameplayPress('controller', button, 'controller:' + button, null, null, true);
           }
@@ -30775,7 +30788,7 @@
         if (!gamepadState.primeButtonsOnResume) {
           const fresh = window.ControllerInput?.frame?.()?.pressed; // Raw edges survive target-cycle suppression of gameplay's down set.
           for (const button of down) {
-            if (!button.startsWith('RightStick') || !fresh?.has(button)) continue;
+            if (heldControllerArch || !button.startsWith('RightStick') || !fresh?.has(button)) continue;
             if (router.resolveWorldBindingAction(button, inputBindings.controller, () => true, heldShift?.bindings?.[button]))
               routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift, true);
           }
@@ -30801,7 +30814,7 @@
         } else if (controllerTargetHorizontalLatch === 0 && (rightStickOwner !== 'camera' || targetSelectorOpen || menuOpen || farmEditMode)) {
           controllerTargetHorizontalLatch = Math.sign(rx); // Menu close cannot turn a still-held stick into a target change.
         }
-        if (!heldOverflowSelection && !worldStickOwned && (horizontalTargetIntent || (controllerTargetHorizontalLatch !== 0 && Math.abs(rx) >= 0.25))) {
+        if (!heldControllerArch && !worldStickOwned && (horizontalTargetIntent || (controllerTargetHorizontalLatch !== 0 && Math.abs(rx) >= 0.25))) {
           down.delete('RightStickLeft'); down.delete('RightStickRight'); // No remapped gameplay press on a target flick, including its return to center.
           down.delete('RightStickUp'); down.delete('RightStickDown'); // Stick-gesture ownership includes any diagonal virtual buttons.
         }
@@ -30816,7 +30829,7 @@
           return;
         }
         for (const button of down) {
-          if (gamepadState.previous.has(button) || button === heldShift?.button) continue;
+          if (gamepadState.previous.has(button) || button === heldShift?.button || (heldControllerArch && button.startsWith('RightStick'))) continue;
           lastInputDevice = 'controller';
           routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift);
         }

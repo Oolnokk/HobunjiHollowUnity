@@ -8931,7 +8931,7 @@
 
   // A life totem is still the same procedural checkpoint; its locale is the
   // authoritative footprint/terrain metadata, not a second stamped object.
-  // The authored furniture footprint is 1x1 final world tiles (lifeTotem.json).
+  // The furniture/marker remains 1x1; its terrain locale spans 3x3 final world tiles.
   function withLifeTotemLocales(workspace, zoneId, template) {
     const oldInstances = workspace.localeInstances || [];
     const previous = oldInstances.filter(l => l.category !== 'life_totem');
@@ -8944,7 +8944,7 @@
         localeId: `locale_life_totem_${zoneId}_${id}`, templateId: 'locale_life_totem', totemId: id,
         name: template?.name || oldTotems.get(id)?.name || 'Life Totem', category: 'life_totem',
         x: totem.x, y: totem.y, w: 1, h: 1,
-        footprint: { x: totem.x, y: totem.y, w: 1, h: 1 },
+        footprint: { x: totem.x - 1, y: totem.y - 1, w: 3, h: 3 },
         subtleElevation: clonePlain(authored || oldTotems.get(id)?.subtleElevation || fallback),
         alwaysVisible: false, shiftGeneratedSecret: true,
         connectors: [], npcAnchors: [], objects: [],

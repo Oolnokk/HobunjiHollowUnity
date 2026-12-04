@@ -254,6 +254,7 @@
       _arcBd.className = 'arc-backdrop';
       let pointerId = null; // One pointer owns general entry-arch navigation until commit/cancel.
       _arcBd.addEventListener('pointerdown', event => {
+        if (_arcOpen === 'entries:action-overflow') { event.preventDefault(); return; } // Only the original physical opener may commit this wheel.
         pointerId = event.pointerId;
         try { _arcBd.setPointerCapture(pointerId); } catch (error) { /* Pointer capture is an optional enhancement. */ }
         _arcMove(event.clientX, event.clientY);

@@ -4,7 +4,7 @@
   "name": "Life Totem",
   "category": "life_totem",
   "singleton": false,
-  "description": "Permanent wilderness respawn checkpoint. Procedural quadrant placement owns the tree; the locale describes its one-tile hill and snow/slush policy.",
+  "description": "Permanent wilderness respawn checkpoint. Procedural quadrant placement owns the tree; the locale describes its centered 3x3 final-world-tile hill and snow/slush policy.",
   "tags": [
     "checkpoint",
     "life_totem"

@@ -38,6 +38,17 @@ for(const code of ['Button0','Button1','Button2','Button3','Button9'])assert.equ
 for(const code of ['Button4','Button5','Button8','Button10','LeftTrigger','RightTrigger','RightStickLeft'])assert.equal(router.stickForOverflowOpener('controller:'+code),'right');
 assert.equal(router.overflowNeedsHold(row('corpse_hold_loot')),true);
 assert.equal(router.overflowNeedsHold(row('obj_trade')),false);
+assert.equal(router.overflowNeedsHold(row('obj_hold',{holdSeconds:1})),true);
+router.configure({isInCombat:()=>true});
+const combatRows=[row('talk',{world:true}),row('trade',{world:true}),row('corpse_hold_loot',{world:true,worldInteraction:true,requiresHold:true})];
+const combatWheel=router.projectWorldOverflow(combatRows,isWorld);
+assert.equal(combatWheel[1].overflowChoices.find(b=>b.action==='corpse_hold_loot').allowed,false,'combat-ineligible hold remains visible but cannot be committed');
+router.configure({isInCombat:()=>false});
+const burden=controls.map(b=>({...b,controlState:'burden'}));
+const burdenRows=router.projectControlOverflow([...burden,nav],'burden');
+const layout=router.createActionArchLayout(burdenRows,'tool',null);
+assert.equal(layout.slots[2].action,'overflow_control','independent travel must not steal control-state Action 3');
+assert.equal(layout.slots[3].action,'door','travel still has a touch slot');
 
 // Exercise the real physical overflow executor in isolation, not a copied implementation.
 const start=game.indexOf('      let heldOverflowSelection=null;');

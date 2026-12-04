@@ -49,6 +49,7 @@ function setup(action = 'cut', tool = 'weapon', claimed = false) {
   });
   const ctx = { // Dependencies read by the actual production arch setup.
     el, window: win, document: doc, activeTool: tool, heldMode: 'tool', activeAction: null,
+    sitInteraction:null,heldOverflowSelection:null,overflowButtonForTouch:()=>null,
     actionHeldDown: false, mobileArchDragPointerId: null, mobileArchDragAngle: null,
     mobileArchCombatAim: null, toolActions: { weapon: ['cut', 'slash'] }, toolSwingT: 0,
     facingAngle: 0, targetAimAngle: 0, lastMoveAngle: 0, player: { angle: 0 },
@@ -148,3 +149,10 @@ assert.equal(failedRelease.win.listenerCount(),failedRelease.permanentListeners,
 failedRelease.el.emit('pointerdown',event(42,130,130));
 assert.equal(failedRelease.ctx.mobileArchDragPointerId,42,'next touch can own the attack button');
 console.log('throwing mobile release recovery checks passed');
+
+const staleOverflow=setup('overflow_world','weapon');
+staleOverflow.el.emit('pointerdown',event(99,130,130));
+staleOverflow.el.dataset.action='cut'; // HUD refresh replaces the stale More row before release.
+staleOverflow.win.emit('pointerup',event(99,130,130));
+assert.deepEqual(staleOverflow.calls,[],'stale overflow release cannot fire newly rendered equipment');
+assert.equal(staleOverflow.ctx.mobileArchDragPointerId,null);

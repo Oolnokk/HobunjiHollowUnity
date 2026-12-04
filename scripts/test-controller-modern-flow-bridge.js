@@ -194,8 +194,15 @@ sleepVisible = false;
 
 owner = 'gameplay';
 subscriber({ focused: true, pad: {}, pressed: new Set(['LeftTrigger']) });
-assert.equal(waitOpened, 1, 'remapped Action 2 opens seated Wait');
-assert.equal(owner, 'menu', 'Wait claims controller ownership before gameplay can reuse Action 2');
+assert.equal(waitOpened, 0, 'compatibility bridge must defer to canonical seated input');
+assert.equal(owner, 'gameplay', 'bridge does not claim the remapped edge before gameplay');
+const seatedRouter=window.GameplayInputRouter, seat={phase:'active'};
+const getSeatButton=id=>seatedRouter.seatedControlButtons(seat,true,null,null).find(b=>b.inputAction===id);
+const seatExecutor=seatedRouter.createSeatedControlExecutor(seat,()=>seat,getSeatButton,button=>{assert.equal(button.action,'calendar_wait');window.CalendarSystem.openTimePassage('wait');});
+assert(seatedRouter.routePhysical('action2','press',{source:'controller:LeftTrigger',exclusive:true},seatExecutor));
+assert.equal(waitOpened,0,'physical press does not open Wait prematurely');
+assert(seatedRouter.routePhysical(null,'release',{source:'controller:LeftTrigger'}));
+assert.equal(waitOpened,1,'remapped physical release opens seated Wait exactly once');
 
 owner = 'gameplay';
 subscriber({ focused: true, pad: {}, pressed: new Set(['Button2']) });
