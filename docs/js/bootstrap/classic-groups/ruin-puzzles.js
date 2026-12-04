@@ -7,7 +7,7 @@
     "js/puzzle-cave-plate-art.js?v=20261110tankanring1",
     "js/ruin-melody-glyph-decal.js?v=20261114ruinCaveParity1",
     "js/ruin-layer-challenges.js?v=20261201h6daa818",
-    "js/ruin-placement-clearance.js?v=20261204fixtureClearanceAudit3",
+    "js/ruin-placement-clearance.js?v=20261204fixtureClearanceAudit4",
     "js/ruin-hidden-secrets.js?v=20261204fixtureClearanceAudit3",
     "js/ruin-room-system.js?v=20261128kanthicOrientation1",
     "js/ruin-layer-playable.js?v=20261202h2b6daec",
@@ -18,7 +18,7 @@
     "js/ruin-wall-coffins.js?v=20261129caveRenewalAudit1",
     "js/ruin-multifloor-v50-style.js?v=20261130spikeDepthAudit2",
     "js/ruin-water-basins.js?v=20261204fixtureClearance2",
-    "js/ruin-checkpoint-travel.js?v=20261204fixtureClearance2"
+    "js/ruin-checkpoint-travel.js?v=20261204fixtureClearanceAudit4"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // Parser-time writing preserves blocking evaluation and dependencies of the former inline registrations.
