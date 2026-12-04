@@ -118,6 +118,17 @@ jobs:
               await page.evaluate(() => window.HobunjiTitleScreen?.start?.());
               await page.waitForFunction(() => !window.HobunjiTitleScreen?.isActive?.(), null, { timeout:15000, polling:100 });
 
+              // The injected profile bypasses interactive onboarding. Hide its unused overlay
+              // via a watched attribute so the real controller panel stack releases it.
+              await page.evaluate(() => {
+                const overlay = document.getElementById('ob-overlay');
+                if (overlay) {
+                  overlay.hidden = true;
+                  overlay.style.setProperty('display', 'none', 'important');
+                }
+              });
+              await page.waitForFunction(() => window.ControllerUI?.activePanel?.()?.id !== 'ob-overlay', null, { timeout:15000 });
+
               // Capture the exact camera used when the gameplay renderer draws
               // the generated ruin. The production runtime deliberately keeps
               // this camera private; this page-local wrapper is only a CI probe.
