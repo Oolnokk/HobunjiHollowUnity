@@ -148,4 +148,9 @@ console.log('height-only cover/tent collision/friendly-fire/LOS/performance cont
   const priorProbes=probes;
   assert.equal(recovery.recoverEmbedded(actor,10,terrain),false);
   assert.equal(probes,priorProbes,'failed/repeated recovery searches are throttled');
+  const legal={x:25,y:35,def:{}};
+  assert.equal(recovery.recoverEmbedded(legal,10,terrain),false,'an ordinary standable tile must never teleport');
+  assert.equal(probes,priorProbes);
+  assert.equal(recovery.recoverEmbedded(null,10,terrain),false);
+  assert.equal(recovery.recoverEmbedded(actor,0,terrain),false);
 }
