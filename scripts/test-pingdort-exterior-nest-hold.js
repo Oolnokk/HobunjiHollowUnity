@@ -66,6 +66,7 @@ const window={LivestockItemGenotypePersistence:{acquireNestItem(itemKey, genotyp
   __farmLog(){},queued:0};
 const sandbox={window,document,THREE,performance:{now:()=>1000},
   console,Promise,Uint8ClampedArray};
+vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../docs/js/interaction-targeting.js'),'utf8'),sandbox);
 vm.runInNewContext(source,sandbox,{filename:'den-nest-system.js'});
 let holdSeconds=0,action='nest_take',pressed=true;
 const toasts=[];

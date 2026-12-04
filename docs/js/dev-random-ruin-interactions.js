@@ -522,22 +522,14 @@
       if (horizontal > 1e-4 && dx*direction.x + dz*direction.z < -.08*horizontal) return false;
       // A focused enemy in front of the door owns the intended attack.
       if (!hostileChecked) {
-        hostileFocus = window.RangedWeapons?.focusedHostile?.(6);
+        hostileFocus = window.InteractionTargeting.focusedHostile(6);
         hostileChecked = true;
       }
       return !hostileFocus || hostileFocus.distanceWorld >= hit.distanceWorld;
     };
-    const select = list => {
-      let remaining = list;
-      while (remaining.length) {
-        const hit = window.RangedWeapons?.focusCandidates?.(remaining, 6) || null;
-        if (!hit) return null;
-        const sight=window.RangedWeapons?.interactionSightClear; // Resolve only aimed, in-range candidates; never scan geometry for every room object.
-        if (doorHitAllowed(hit) && (typeof sight!=='function'||sight(hit,hit.candidate.data)===true)) return hit;
-        remaining = remaining.filter(candidate => candidate !== hit.candidate);
-      }
-      return null;
-    };
+    const select = list => window.InteractionTargeting.focusCandidates(list, 6, {
+      accept: doorHitAllowed, sightOwner: candidate => candidate.data,
+    }); // One shared filtered ray query; target geometry and nested controls remain authored here.
     let focus = select(candidates);
     // Prefer an aimed nested control (such as a brazier on its pedestal).
     if (focus?.candidate?.box) {
@@ -602,8 +594,7 @@
     const slotActions=SLOT_ACTIONS; // Nearby world interactions own the ordinary five physical arch slots just like NPC/furniture context actions; attacks/items return as soon as the interaction leaves range.
     const touchButtonIds=TOUCH_BUTTON_IDS;
     const sorted=rows.sort((a, b) => b.priority - a.priority || a.distance - b.distance || b.seenAt - a.seenAt);
-    const door = sorted.find(row=>row.navigationAction); // The aimed manual door or area exit owns Action 3.
-    const offered = door ? sorted.filter(row=>row===door || (!row.navigationAction && row.inputAction!=='action3')) : sorted;
+    const offered = window.GameplayInputRouter.selectNavigationRows(sorted, true).rows; // Geometry ranks the candidates; the router reserves Action 3 for navigation.
     const reserved=new Set(offered.filter(row=>!row.nativeInput&&SLOT_ACTIONS.includes(row.inputAction)).map(row=>row.inputAction)); // Explicitly assigned world controls reserve their physical slot before generic nearby rows are assigned.
     const availableSlots=slotActions.filter(action=>!reserved.has(action)); // Prevents two rows from both claiming Action 1 and fighting over the same arch button.
     let slotIndex=0;
@@ -661,7 +652,8 @@
       actionId:row.inputAction,
       chestInteraction:row.chestInteraction === true,
       label:row.label,
-      priority:(row.navigationAction?10000:1000)+(Number(row.priority)||0), // World interactions intentionally outrank ordinary gameplay for an explicitly claimed input while remaining below menus/selectors in game.js.
+      priorityClass:row.navigationAction?'ruinNavigation':'ruinControl',
+      priority:Number(row.priority)||0, // Local geometric/control ordering within the router's named category.
       showInArch:typeof row.onHoldStart==='function' && typeof row.onPress!=='function', // Hold-only rope adjustment needs the shared pointerdown/up arch, never the tap-only invokeAction fallback.
       hudIcon:row.touchIcon||'✋', // The routed touch arch retains the same pictogram as the floating world prompt.
       ...liveClaimHandlers(row),
@@ -692,6 +684,7 @@
       worldInteraction:true,
       promptRoot:promptAnchor, // Game.js's own popup pass anchors to the same camera-level point.
       inputAction:row.inputAction, // Normal refreshActionBar uses this exact semantic slot for popup glyph/color and physical arch placement.
+      fixedInput:!row.nativeInput && SLOT_ACTIONS.includes(row.inputAction), // The shared router must not repack a named ruin claim into a different physical slot.
       nativeInput:row.nativeInput===true, // Native Dodge rows stay in the floating list but are excluded from the five arch buttons.
       navigationAction:row.navigationAction===true,
     }));
@@ -776,6 +769,9 @@
     nearestLedge, // Diagnostics: the ledge a forward dodge would climb (pass { facingOnly:true } for the dodge rule).
     climbLedge,
     refresh:renderWorldList,
+    refreshInputClaims() {
+      if (inRuin() || lastRows.length) refreshRows(false); // Refresh just before Action 3 arbitration without rebuilding the action bar.
+    },
     getActionButtons() {
       // Called from game.js's action bar every frame; rows only need the 12.5 Hz refresh below.
       const rows = inRuin() && performance.now() - lastRowsAt < 80 ? lastRows : refreshRows(false);

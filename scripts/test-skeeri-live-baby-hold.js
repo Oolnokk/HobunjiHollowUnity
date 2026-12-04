@@ -25,6 +25,7 @@ const W={__hobunjiPlayerProfile:{worldId:'w',characterId:'c'},InventoryStacks:{M
 new Function('window','localStorage','document','MutationObserver','Node',persistence)(W,localStorage,document,class{observe(){}},{ELEMENT_NODE:1});
 new Function('window','localStorage',registration)(W,localStorage);
 W.SkeeriLivestockRegistration.register({CREATURE_DB:{},ITEM_DEFS:defs,inventoryItems:[]});
+new Function('window','THREE',fs.readFileSync(path.join(__dirname,'../docs/js/interaction-targeting.js'),'utf8'))(W,THREE);
 new Function('window','document','THREE',den)(W,document,THREE);
 W.DenNestSystem.init({inventory:bag,ITEM_DEFS:defs,player,TILE:55,_denNests:new Map(),
   getCurrentArea:()=>activeArea,getActiveScene:()=>({}),currentPlayerInteractionRay:()=>({origin:new Vec(),direction:new Vec(0,0,1)}),

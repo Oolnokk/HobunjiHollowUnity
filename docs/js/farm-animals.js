@@ -35,6 +35,7 @@
   let interactionRaycaster = null; // Lazy Three.js raycaster reused by the farm action-arch and press dispatch.
   const interactionRayHits = []; // Reused mesh-hit buffer for all visible animals within reach.
   let aimedAnimalFrame = NaN; // Last game frame for which the camera ray was tested.
+  let aimedAnimalRay = null, aimedPlayerX = NaN, aimedPlayerZ = NaN; // Revalidate if camera or player changes between HUD and press.
   let aimedAnimalCache = null; // Selection shared by action buttons, prompts, and the press handler in that frame.
   const livestockAlphaMasks = new WeakMap(); // Cached, reduced-resolution opacity data per decoded sprite image; shared across the entire herd.
   let livestockUvScratch = null; // Reused UV coordinate for checking the actual alpha at each Three.js mesh hit.
@@ -92,61 +93,48 @@
 
   function aimedAnimal() {
     if (!deps || deps.getCurrentArea?.() !== 'farm') {
-      window.DebugHitboxes?.clearInteractionFocus?.('livestock'); // Prevent a stale farm hit from lingering after leaving the farm.
-      return null;
-    }
-    const frame = Number(deps.getInteractionFrameTime?.()); // Reuses game.js's frame clock to avoid repeatedly raycasting for each action-bar query.
-    if (Number.isFinite(frame) && frame > 0 && frame === aimedAnimalFrame) return aimedAnimalCache;
-    aimedAnimalFrame = frame;
-    aimedAnimalCache = null;
-    const ray = deps.getPlayerInteractionRay?.(); // Authoritative cursor/center camera ray, identical to Show Interaction Raycast.
-    const ox = Number(ray?.origin?.x), oy = Number(ray?.origin?.y), oz = Number(ray?.origin?.z); // Camera-space origin, in Three.js world units.
-    const dx = Number(ray?.direction?.x), dy = Number(ray?.direction?.y), dz = Number(ray?.direction?.z); // Camera-space direction, normalized below.
-    const directionLength = Math.hypot(dx, dy, dz); // Guard against missing/zero vectors rather than guessing a ground tile.
-    if (![ox, oy, oz, dx, dy, dz, directionLength].every(Number.isFinite) || directionLength < 1e-8 || !THREE?.Raycaster) {
+      aimedAnimalFrame = NaN; aimedAnimalRay = null; aimedAnimalCache = null;
       window.DebugHitboxes?.clearInteractionFocus?.('livestock');
       return null;
     }
-    if (!interactionRaycaster) interactionRaycaster = new THREE.Raycaster();
-    interactionRaycaster.ray.origin.set(ox, oy, oz);
-    interactionRaycaster.ray.direction.set(dx / directionLength, dy / directionLength, dz / directionLength);
-    interactionRaycaster.near = 0;
-    interactionRaycaster.far = Infinity;
-    const playerX = Number(deps.player?.x) / Number(deps.TILE), playerZ = Number(deps.player?.y) / Number(deps.TILE); // Player location converted from gameplay pixels to Three.js tile units.
-    if (![playerX, playerZ].every(Number.isFinite)) return null;
-    let nearestDistance = Infinity; // Chooses the frontmost rendered animal when sprites overlap in the camera view.
-    let nearestPoint = null; // Exact mesh hit used by the existing in-game raycast diagnostic overlay.
-    for (const animal of deps.animalObjects || []) {
-      const avatar = animal?.avatarRef; // Uses the same live plane model that the game actually draws.
-      const root = avatar?.group; // World transform changes continuously even while the animal's reserved tile stays fixed.
-      if (!root?.visible || !root.parent || animal._barnHome || animal._vatWorkPose || animal._harvestFrozen) continue;
-      const scale = Math.max(Math.abs(Number(root.scale?.x) || 1), Math.abs(Number(root.scale?.y) || 1), Math.abs(Number(root.scale?.z) || 1)); // Coarse rejection includes authored large animals.
-      const visualExtent = Math.hypot(Number(animal.modelWidth) || 1, Number(animal.modelHeight) || 1) * scale * 0.5; // A full rectangle's half-diagonal (not merely half its longest side) bounds visible corners during rotation.
-      if (Math.hypot((Number(root.position?.x) || 0) - playerX, (Number(root.position?.z) || 0) - playerZ) > LIVESTOCK_INTERACTION_REACH + visualExtent) continue;
-      root.updateMatrixWorld?.(true); // Refresh after the animal's moving/rotating/squashing animation before evaluating its visible planes.
+    const targeting = window.InteractionTargeting; // The neutral world-ray authority owns normalization and hit ordering.
+    const frame = Number(deps.getInteractionFrameTime?.());
+    const ray = deps.getPlayerInteractionRay?.(); // Same immutable camera ray as other providers.
+    const playerX = Number(deps.player?.x) / Number(deps.TILE), playerZ = Number(deps.player?.y) / Number(deps.TILE);
+    if (Number.isFinite(frame) && frame > 0 && frame === aimedAnimalFrame
+        && targeting.sameRay(ray, aimedAnimalRay) && playerX === aimedPlayerX && playerZ === aimedPlayerZ
+        && (!aimedAnimalCache || (aimedAnimalCache.avatarRef?.group?.visible && aimedAnimalCache.avatarRef.group.parent
+          && !aimedAnimalCache._barnHome && !aimedAnimalCache._vatWorkPose && !aimedAnimalCache._harvestFrozen))) return aimedAnimalCache;
+    aimedAnimalFrame = frame;
+    aimedAnimalRay = ray; aimedPlayerX = playerX; aimedPlayerZ = playerZ;
+    aimedAnimalCache = null;
+    interactionRaycaster = targeting.raycasterFor(ray, Infinity, interactionRaycaster);
+    if (!interactionRaycaster || !Number.isFinite(playerX) || !Number.isFinite(playerZ)) {
+      window.DebugHitboxes?.clearInteractionFocus?.('livestock');
+      return null;
+    }
+    const focus = targeting.nearestMeshHit(deps.animalObjects, animal => {
+      const avatar = animal?.avatarRef;
+      const root = avatar?.group;
+      if (!root?.visible || !root.parent || animal._barnHome || animal._vatWorkPose || animal._harvestFrozen) return null;
+      const scale = Math.max(Math.abs(Number(root.scale?.x) || 1), Math.abs(Number(root.scale?.y) || 1), Math.abs(Number(root.scale?.z) || 1));
+      const visualExtent = Math.hypot(Number(animal.modelWidth) || 1, Number(animal.modelHeight) || 1) * scale * 0.5;
+      if (Math.hypot((Number(root.position?.x) || 0) - playerX, (Number(root.position?.z) || 0) - playerZ) > LIVESTOCK_INTERACTION_REACH + visualExtent) return null;
+      root.updateMatrixWorld?.(true); // Live rig transform, not the logical reservation tile.
       interactionRayHits.length = 0;
       if (avatar.frontPlane?.isMesh && avatar.frontPlane.visible) interactionRaycaster.intersectObject(avatar.frontPlane, false, interactionRayHits);
       if (avatar.backPlane?.isMesh && avatar.backPlane.visible) interactionRaycaster.intersectObject(avatar.backPlane, false, interactionRayHits);
-      for (const hit of interactionRayHits) {
-        if (!hit?.point || !Number.isFinite(hit.distance) || hit.distance >= nearestDistance) continue;
-        if (!_livestockHitOpaque(hit, avatar)) continue; // THREE.Raycaster tests triangles, not the PNG's visible alpha silhouette.
-        // Only the part of the sprite inside interaction reach may be selected;
-        // giant creatures cannot be activated from across the farm.
-        if (Math.hypot(hit.point.x - playerX, hit.point.z - playerZ) > LIVESTOCK_INTERACTION_REACH) continue;
-        nearestDistance = hit.distance;
-        aimedAnimalCache = animal;
-        nearestPoint = hit.point;
-      }
-    }
-    if (aimedAnimalCache && nearestPoint) {
+      return interactionRayHits; // Reused by the next candidate only after the shared picker has consumed it.
+    }, (hit, animal) => hit?.point && _livestockHitOpaque(hit, animal.avatarRef)
+      && Math.hypot(hit.point.x-playerX,hit.point.z-playerZ) <= LIVESTOCK_INTERACTION_REACH,
+    (hit,animal)=>targeting.meshSightClear(interactionRaycaster,hit,animal.avatarRef.group)); // Transparent margins and solid obstructions cannot claim input.
+    if (focus) {
+      aimedAnimalCache = focus.candidate;
       window.DebugHitboxes?.noteInteractionFocus?.({
         candidate: { type: 'livestock', id: aimedAnimalCache.livestockId },
-        point: nearestPoint,
-        distanceWorld: nearestDistance,
-      }); // Show Interaction Raycast marks the actual selected plane, usable on mobile without devtools.
-    } else {
-      window.DebugHitboxes?.clearInteractionFocus?.('livestock');
-    }
+        point: focus.point, distanceWorld: focus.distanceWorld,
+      });
+    } else window.DebugHitboxes?.clearInteractionFocus?.('livestock');
     return aimedAnimalCache;
   }
 

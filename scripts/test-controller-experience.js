@@ -66,6 +66,7 @@ const resetContext = {
   setInterval() { return 1; },
   CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
 }; // Runs InputBindings independently of the browser/game closure so reset isolation can be asserted directly.
+vm.runInNewContext(fs.readFileSync('docs/js/world-action-input-claims.js','utf8'), resetContext);
 vm.runInNewContext(bindingsSource, resetContext);
 const resetApi = resetContext.window.InputBindings; // Exercises the same public API used by the Settings reset buttons.
 const resetDefaults = {

@@ -209,6 +209,7 @@ const nativeWindow={addEventListener(){}, AdventuringTools:{isHoldingTorch:()=>t
 const nc=vm.createContext({window:nativeWindow,document:{getElementById:()=>({}),addEventListener(){}},console,inRuin:()=>true,currentRows:()=>liveNativeRows,refreshRows:()=>liveNativeRows,
   performance:{now:()=>100},lastRowsAt:100,lastRows:nativeRows,
   deps:{canUseAreaNavigation:()=>available},INPUT_CLAIM_OWNER:'dev-random-ruin',
+  SLOT_ACTIONS:nativeWindow.ActionPromptUI?.archActions || ['action1','action2','action3','itemAction1','itemAction2'], // Production fixed-slot provider dependency.
   promptAnchor:{parent:true},lastAnchor:null,ruinRoot:()=>null,currentDevice:()=> 'desktop',activeScene:()=>({})});
 vm.runInContext(read('docs/js/world-action-input-claims.js'),nc);
 vm.runInContext(read('docs/js/action-prompt-ui.js'),nc);

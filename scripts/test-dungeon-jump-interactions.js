@@ -14,6 +14,7 @@ const bindings = { // Live user bindings: controller A is dual-purpose unless th
 const bindingWindow = {
   GridTileAccessors: { getCurrentArea: () => area },
 };
+vm.runInNewContext(read('docs/js/world-action-input-claims.js'), { window: bindingWindow, console });
 vm.runInNewContext(read('docs/js/input-bindings.js'), { window: bindingWindow });
 bindingWindow.InputBindings.init({
   getInputBindings: () => bindings,

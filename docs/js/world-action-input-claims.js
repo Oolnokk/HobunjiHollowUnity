@@ -19,6 +19,11 @@
   const physicalPresses = new Map(); // Stable physical source -> press-time semantic action and executor, including unclaimed/default actions.
   let lastPhysical = null; // Last device edge, exposed without retaining DOM events.
 
+  function canonicalActionId(actionId) {
+    const id = String(actionId || '').trim(); // Item arch display aliases and actual physical bindings share the same owner.
+    return id === 'itemAction1' ? 'action4' : id === 'itemAction2' ? 'action5' : id;
+  }
+
   function configure(options = {}) {
     if (typeof options.isInCombat === 'function') combatResolver = options.isInCombat;
     if (typeof options.isContextOverride === 'function') contextResolver = options.isContextOverride;
@@ -31,7 +36,7 @@
 
   function beginContextPress(pressId, actionId, label = actionId) {
     pressId = String(pressId || '').trim();
-    actionId = String(actionId || '').trim();
+    actionId = canonicalActionId(actionId);
     if (!pressId || (actionId !== 'action1' && actionId !== 'action2')) return false;
     if (contextPresses.has(pressId)) return true; // Repeats never replace the owner of an already-held button.
     contextPresses.set(pressId, { actionId, label: String(label || actionId), chestInteraction: isChestAction(label) });
@@ -81,7 +86,7 @@
   }
 
   function resolve(actionId) {
-    actionId = String(actionId || '');
+    actionId = canonicalActionId(actionId);
     const active = pressed.get(actionId);
     if (active) return { actionId, ownerId: active.ownerId, kind: 'owned', label: active.label };
     const claim = claimFor(actionId);
@@ -94,7 +99,7 @@
   }
 
   function route(actionId, phase = 'press', detail = null, fallback = null) {
-    actionId = String(actionId || '');
+    actionId = canonicalActionId(actionId);
     if (!actionId) return false;
     const source = String(detail?.source || 'gameplay'); // Physical source from the keyboard, controller, mouse, or touch adapter.
     const key = JSON.stringify([source, actionId]); // Paired source/action identity prevents one device releasing another's claim.
@@ -156,7 +161,7 @@
     if (phase === 'press') {
       if (owned) return true;
       if (!actionId || typeof executor !== 'function') return false;
-      actionId=String(actionId);
+      actionId=canonicalActionId(actionId);
       if(detail.exclusive && exclusiveActionOwners.has(actionId))return false;
       const press = { source, actionId, executor }; // The same executor gets the release even when the binding changes.
       physicalPresses.set(source, press);
@@ -218,8 +223,124 @@
     }
   }
 
+  // Target providers supply already-tested geometry and reach. The router owns
+  // input precedence, not raycasting or the choice of which object is hittable.
+  const CLAIM_PRIORITY = Object.freeze({
+    festivalPickup:65, npcCommand:500, mounted:990, equippedUtility:1000,
+    ruinControl:1000, ruinNavigation:10000, areaNavigation:100000,
+  }); // Named precedence bands; legacy numeric priorities remain supported.
+  function claimPriority(raw) {
+    const category = raw?.priorityClass; // Semantic category declared by the provider.
+    const local = Number(raw?.priority) || 0; // Existing local control order, e.g. within a ruin.
+    return Object.hasOwn(CLAIM_PRIORITY, category) ? CLAIM_PRIORITY[category] + local : local;
+  }
+  function isNavigationClaim(claim) {
+    return claim.actionId === 'action3' && (claim.priorityClass === 'areaNavigation' || claim.priorityClass === 'ruinNavigation');
+  }
+  function outranks(claim, best) {
+    if (!best) return true;
+    const navigation = isNavigationClaim(claim), previousNavigation = isNavigationClaim(best); // Navigation reservation must agree with the arch.
+    if (navigation !== previousNavigation) return navigation;
+    return claim.priority > best.priority || (claim.priority === best.priority && claim.order < best.order);
+  }
+  function selectNavigationRows(rows, keepWinner = false) {
+    const navigation = rows.find(row => row.navigationAction); // Providers rank geometric candidates before this input-policy step.
+    return {navigation, rows: navigation ? rows.filter(row => (keepWinner && row === navigation)
+      || (!row.navigationAction && row.inputAction !== 'action3')) : rows};
+  }
+  function orderActionButtons(buttons, navigation, promoteHarvest = true) {
+    // Mutates only the caller's newly built candidate array, never a provider's cached rows.
+    if (promoteHarvest) {
+      const harvestIndex = buttons.findIndex(button => button.action === 'harvest' && button.allowed);
+      if (harvestIndex > 0) buttons.unshift(buttons.splice(harvestIndex, 1)[0]);
+    }
+    if (navigation) buttons.push(navigation);
+    return buttons;
+  }
+  function dungeonJumpOwnsButton(device, button, heldShift, bindings, area) {
+    return device === 'controller' && !!button && !heldShift?.bindings?.[button]
+      && area === 'map_i_dev_random_ruin'
+      && (bindings?.jump === button || (!bindings?.jump && bindings?.interact === button));
+  }
+  function resolveBindingAction(device, button, heldShift, bindings, actionContext, area, pickupAvailable) {
+    if (heldShift?.bindings?.[button]) return heldShift.bindings[button];
+    if (dungeonJumpOwnsButton(device, button, heldShift, bindings, area)) return 'jump';
+    if (bindings.toolSelect === button && pickupAvailable?.()) return 'toolSelect';
+    return Object.keys(bindings).find(actionId => bindings[actionId] === button && actionContext(actionId) === 'gameplay') || null;
+  }
+  function canStartSelector(actionId, available) {
+    return !isClaimed(actionId) && available(); // A selector cannot take a registered contextual action; lazily evaluate its eligibility.
+  }
+  function resolveVisibleSlotButton(buttons, slotIndex, heldMode, sitInteraction, element, jugHeld, torchHeld) {
+    if (buttons.some(button => button.navigationAction)) return createActionArchLayout(buttons, heldMode, sitInteraction).slots[slotIndex - 1] || null;
+    if ((jugHeld && slotIndex <= 3) || (torchHeld && slotIndex <= 2)) return buttons[slotIndex - 1] || null;
+    const action = element?.classList.contains('abt-hidden') ? null : element?.dataset.action; // Use the rendered contextual action only if it still exists.
+    return element ? (action && buttons.find(button => button.action === action)) || null : buttons[slotIndex - 1] || null;
+  }
+  let archClaimsCache = {revision:-1,buttons:null}; // Cached projected claims; renderers do not scan providers every frame.
+  function getArchRevision() {
+    const held = window.AdventuringTools?.isHoldingTorch?.() === true; // Only equip/stow changes can invalidate this reservation.
+    if (held !== torchArchReserved) { torchArchReserved = held; refreshArchRevision(); }
+    return archRevision;
+  }
+  function activeArchClaimButtons() {
+    const revision = getArchRevision();
+    if (archClaimsCache.revision === revision) return archClaimsCache.buttons;
+    const buttons = ARCH_INPUT_IDS.map(actionId => {
+      const claim = claimFor(actionId);
+      return claim?.showInArch ? {action:'context_arch_' + actionId,inputAction:actionId,
+        label:claim.label,icon:claim.hudIcon,style:'secondary',allowed:true,worldInteraction:true} : null;
+    });
+    archClaimsCache = {revision,buttons};
+    return buttons;
+  }
+
+  function createActionArchLayout(buttons, heldMode, sitInteraction) {
+    const nonClimbBtns = buttons.filter(b => b.action !== 'climb_branch' && b.nativeInput !== true); // Only these occupy the five physical action buttons.
+    const isItemButton = b => b.inputAction === 'itemAction1' || b.inputAction === 'itemAction2'
+      || b.action === 'consume_held_item' || b.action === 'consume_food_item' || b.action === 'play_instrument'
+      || b.action.startsWith('alchemy_flask_') || b.action.startsWith('plant_')
+      || b.action.startsWith('place_') || b.action.startsWith('spawn_'); // Item-owned actions use separate arch slots in tool mode.
+    const {navigation, rows: ordinary} = selectNavigationRows(nonClimbBtns); // Reserve Action 3 without consuming Action 1/2 or item slots.
+    const toolBtns = ordinary.filter(b => !isItemButton(b)); // Used by active-action selection and the physical tool arch.
+    const itemBtns = ordinary.filter(isItemButton); // Used by the physical item arch.
+    const slots = heldMode === 'item' && !sitInteraction
+      ? (navigation ? [ordinary[0], ordinary[1], navigation, ordinary[2], ordinary[3]] : [ordinary[0], ordinary[1], ordinary[2], ordinary[3], ordinary[4]])
+      : [toolBtns[0], toolBtns[1], toolBtns[2], itemBtns[0], itemBtns[1]]; // One layout supplies both the buttons and their floating hints.
+    if (navigation) slots[2] = navigation;
+    // Explicit provider-owned controls already have physical slots assigned.
+    // Keep those slots even when a lower-numbered control is absent or filtered.
+    if (ordinary.some(button => button.fixedInput === true)) {
+      const pinned = new Set(); // Only fixed physical controls, never ordinary item-mode metadata.
+      const fixedSlots = new Array(5);
+      if (navigation) fixedSlots[2] = navigation;
+      for (const button of ordinary) {
+        if (button.fixedInput !== true) continue;
+        const index = ARCH_INPUT_IDS.indexOf(canonicalActionId(button.inputAction));
+        if (index < 0) continue;
+        pinned.add(button);
+        if (!fixedSlots[index]) fixedSlots[index] = button;
+      }
+      const freeTools = toolBtns.filter(button=>!pinned.has(button));
+      const freeItems = itemBtns.filter(button=>!pinned.has(button));
+      let nextTool=0,nextItem=0,nextOrdinary=0;
+      const freeOrdinary = ordinary.filter(button=>!pinned.has(button));
+      for (let index=0;index<5;index++) {
+        if (!fixedSlots[index]) fixedSlots[index] = heldMode === 'item' && !sitInteraction ? freeOrdinary[nextOrdinary++]
+          : index < 3 ? freeTools[nextTool++] : freeItems[nextItem++];
+        slots[index] = fixedSlots[index];
+      }
+    }
+    const contextualButtons = activeArchClaimButtons(); // Cached by router revision so this adds no per-frame claim-owner scans.
+    for (let i = 0; i < contextualButtons.length; i++) {
+      if (contextualButtons[i] && !(navigation && i === 2)) slots[i] = contextualButtons[i]; // A lower-priority contextual arch overlay cannot hide the reserved door.
+      // The actual callback and priority remain owned by the canonical input router.
+    }
+    return { nonClimbBtns, toolBtns, itemBtns, slots };
+  }
+
   function normalize(ownerId, raw, index) {
-    const actionId=String(raw?.actionId||'').trim();
+    const actionId=canonicalActionId(raw?.actionId);
     if(!actionId)return null;
     return {
       ownerId,
@@ -228,7 +349,8 @@
       hudIcon:String(raw?.hudIcon || '✋'), // Shared action arch renders this icon for opt-in contextual world actions.
       chestInteraction:raw?.chestInteraction === true, // Identifies chest claims in the shared interaction registry.
       showInArch:raw?.showInArch === true && ARCH_INPUT_IDS.includes(actionId), // HUD claims must use real physical tool slots.
-      priority:Number(raw?.priority)||0,
+      priorityClass:Object.hasOwn(CLAIM_PRIORITY, raw?.priorityClass) ? raw.priorityClass : null, // Named input precedence shown in mobile diagnostics.
+      priority:claimPriority(raw),
       order:index,
       onPress:typeof raw?.onPress==='function'?raw.onPress:null,
       onRelease:typeof raw?.onRelease==='function'?raw.onRelease:null,
@@ -255,13 +377,13 @@
   }
 
   function claimFor(actionId) {
-    actionId=String(actionId||'');
+    actionId=canonicalActionId(actionId);
     if ((actionId === 'action1' || actionId === 'action2') && window.AdventuringTools?.isHoldingTorch?.()) return null; // Torch owns these slots without manufacturing a competing claim.
     let best=null;
     for(const claims of owners.values()){
       for(const claim of claims){
         if(claim.actionId!==actionId)continue;
-        if(!best||claim.priority>best.priority||(claim.priority===best.priority&&claim.order<best.order))best=claim;
+        if(outranks(claim,best))best=claim;
       }
     }
     return best;
@@ -283,7 +405,7 @@
   }
 
   function dispatch(actionId, phase = 'press', detail = null) {
-    actionId=String(actionId||'');
+    actionId=canonicalActionId(actionId);
     if(!actionId)return false;
     if(phase==='release'){
       const active=pressed.get(actionId);
@@ -310,7 +432,7 @@
 
   function snapshot() {
     const claims=[];
-    for(const [ownerId,list] of owners)for(const claim of list)claims.push({ownerId,actionId:claim.actionId,label:claim.label,priority:claim.priority,showInArch:claim.showInArch});
+    for(const [ownerId,list] of owners)for(const claim of list)claims.push({ownerId,actionId:claim.actionId,label:claim.label,priority:claim.priority,priorityClass:claim.priorityClass,showInArch:claim.showInArch});
     return {
       revision,
       claims,
@@ -328,6 +450,7 @@
 
   const router=Object.freeze({
     configure,
+    canonicalActionId,
     route,
     routePhysical,
     tapPhysical,
@@ -349,11 +472,14 @@
     hasClaim:isClaimed, // Backward-compatible semantic used by early selector arbitration in game.js; keeps potion/ammo/item selectors from pre-empting a visible world interaction.
     claimFor,
     getRevision: () => revision, // General input claim version for diagnostics.
-    getArchRevision: () => {
-      const held = window.AdventuringTools?.isHoldingTorch?.() === true; // Constant-time state read; scan claims only when reservation changes.
-      if (held !== torchArchReserved) { torchArchReserved = held; refreshArchRevision(); }
-      return archRevision;
-    }, // HUD-specific version is stable across unrelated input-claim changes.
+    getArchRevision,
+    createActionArchLayout,
+    selectNavigationRows,
+    orderActionButtons,
+    resolveBindingAction,
+    dungeonJumpOwnsButton,
+    canStartSelector,
+    resolveVisibleSlotButton,
     dispatch,
     snapshot,
   });

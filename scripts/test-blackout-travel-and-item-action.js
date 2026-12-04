@@ -11,7 +11,7 @@ function source(relativePath) {
 }
 
 const game = source('docs/game.js');
-const actionPromptUi = source('docs/js/action-prompt-ui.js'); // Item-button classification moved out of game.js.
+const actionPromptUi = source('docs/js/world-action-input-claims.js'); // Item-button classification is part of canonical input policy.
 const alcohol = source('docs/js/alcohol-gameplay-bridge.js');
 const inventoryMetadata = source('docs/js/inventory-action-metadata-bridge.js');
 const controls = source('docs/config/scratchbones-config.js');

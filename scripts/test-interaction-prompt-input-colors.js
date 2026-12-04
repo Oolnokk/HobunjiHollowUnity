@@ -47,6 +47,7 @@ const win={InputBindings:{
   resolveActionForButton:(dev,code)=>dev==='controller'?(code==='Button0'?'jump':Object.entries(live.controller).find(([,v])=>v===code)?.[0]||null):null,
 },ActionArchSlotColors:{inputColors:{interact:'#aaa',jump:'#bbb',toolSelect:'#ccc',action1:'#ddd'}}}; // Same controller A Jump priority as the game.
 const promptSource=read('docs/js/action-prompt-ui.js'); // Actual binding-label implementation.
+new Function('window',read('docs/js/world-action-input-claims.js'))(win);
 new Function('window','document',promptSource)(win,{getElementById:id=>id==='dialogueChoiceSelectionStyle'?{}:null}); // Ignore unrelated DOM CSS initialization.
 win.ActionPromptUI.init({getLastInputDevice:()=>device,inputBindings:live});
 assert.equal(win.ActionPromptUI.actionPromptGlyph('interact'),'','Jump-owned A is not shown for Interact');
@@ -103,6 +104,11 @@ const ruin=read('docs/js/dev-random-ruin-interactions.js'); // Separate V50 popu
 assert(!ruin.includes('function bindingLabel(') && !ruin.includes('TOUCH_PROMPT_LABELS'), 'native ruin no longer duplicates binding labels or touch input vocabulary');
 assert.equal(win.ActionPromptUI.worldPromptLabel('action3','touch'),'Action 3','native touch input names its physical third button');
 assert.equal(win.ActionPromptUI.worldPromptLabel('itemAction1','touch'),'Item Action 1','item half of touch arch is named accurately');
+live.controller.action4='Button9'; live.desktop.action4='KeyE'; live.controller.interact=null; live.desktop.interact=null;
+assert.equal(win.ActionPromptUI.worldPromptLabel('itemAction1','controller'),'Start','the display alias resolves the actual remapped fourth physical action');
+assert.equal(win.ActionPromptUI.worldPromptLabel('itemAction1','desktop'),'E');
+assert.equal(win.ActionPromptUI.worldPromptLabel('action4','touch'),'Item Action 1');
+delete live.controller.action4;delete live.desktop.action4;live.controller.interact='Button0';live.desktop.interact='KeyE';
 assert.equal(win.ActionPromptUI.worldPromptLabel('interact','touch'),'','no standalone touch Interact button is advertised');
 assert.equal(win.ActionPromptUI.worldPromptLabel('interact','controller'),'','ruin controller A cannot be Interact while Jump owns it');
 let result=null; // Captures real bridge output without rendering a scene.

@@ -24,7 +24,7 @@ for (const mode of ['tool','item','none']) {
   assert.equal(prompt.resolveWorldPromptInputs([door],{slots:mixed},'touch')[0].actionId,'action3');
 }
 let count=0;
-router.setClaims('area-door-navigation',[{actionId:'action3',label:'Open Door',onPress:()=>count++}]);
+router.setClaims('area-door-navigation',[{actionId:'action3',priorityClass:'areaNavigation',label:'Open Door',onPress:()=>count++}]);
 for(const source of ['keyboard:KeyF','controller:2','touch-arch:42','desktop-mouse:2']){
   for(const id of ['action1','action2','dodge','interact']) assert.equal(router.route(id,'press',{source}),false);
   assert.equal(router.route('action3','press',{source}),true);

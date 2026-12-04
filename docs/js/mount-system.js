@@ -205,8 +205,8 @@
     if (!claims?.setClaims || !claims?.clearClaims) return;
     mountActionsClaimed = active;
     if (active) claims.setClaims('mount-riding', [
-      { actionId: 'dodge', label: 'Accelerate mount', priority: 990, onPress: () => pressMountedAction('dodge') },
-      { actionId: 'jump', label: 'Jump mount', priority: 990, onPress: () => pressMountedAction('jump') },
+      { actionId: 'dodge', label: 'Accelerate mount', priorityClass: 'mounted', onPress: () => pressMountedAction('dodge') },
+      { actionId: 'jump', label: 'Jump mount', priorityClass: 'mounted', onPress: () => pressMountedAction('jump') },
     ]);
     else claims.clearClaims('mount-riding');
   }

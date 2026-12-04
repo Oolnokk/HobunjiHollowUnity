@@ -321,7 +321,7 @@
     advertisedPick = next;
     if (!target) router.clearClaims?.('five-blossoms-tree');
     else router.setClaims('five-blossoms-tree',[{
-      actionId:'action3',priority:65,label:'Pick '+target.name,hudIcon:'🌸',showInArch:true,
+      actionId:'action3',priorityClass:'festivalPickup',label:'Pick '+target.name,hudIcon:'🌸',showInArch:true,
       onPress:() => pickBlossom(target.id)
     }]); // One native arch slot on touch, keyboard and controller; no separate positioned DOM button.
   }

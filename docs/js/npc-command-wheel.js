@@ -71,7 +71,7 @@
     const registry = window.WorldActionInputClaims;
     if (!registry) return;
     if (!walker) { registry.clearClaims(OWNER_ID); return; }
-    const claim = actionId => ({ actionId, label: `Talk / Commands: ${walker.rec?.name || 'NPC'}`, priority: 500, onPress: detail => onPress(detail), onRelease: detail => onRelease(detail) });
+    const claim = actionId => ({ actionId, label: `Talk / Commands: ${walker.rec?.name || 'NPC'}`, priorityClass: 'npcCommand', onPress: detail => onPress(detail), onRelease: detail => onRelease(detail) });
     registry.setClaims(OWNER_ID, [claim('action1'), claim('interact')]);
   }
 

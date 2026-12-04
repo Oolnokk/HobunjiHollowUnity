@@ -31,7 +31,7 @@ class Vector3 {
   }
 }
 class Raycaster {
-  set(origin, direction) { this.origin = origin; this.direction = direction; }
+  set(origin, direction) { this.origin = origin; this.direction = direction; this.ray={origin,direction}; }
   intersectObject(surface, recursive) {
     assert.equal(recursive, true, 'raycast includes the authored tent child meshes');
     const hit = surface.intersect?.(this);
@@ -65,6 +65,7 @@ const document = {
 };
 const context = { THREE: { Vector3, Raycaster }, window: gameWindow, document, performance: { now: () => 0 } };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync('docs/js/interaction-targeting.js','utf8'), context);
 vm.runInContext(instrumented, context, { filename: 'bandit-camps.js' });
 const api = gameWindow.__tentAimTest;
 const zone = 'wilderness';
@@ -112,6 +113,9 @@ api.meshes.set(zone, new Map([
 ]));
 
 assert.strictEqual(api.aim(zone), tentB, 'the closest real tent canvas hit wins, not a large proxy or the fire effect');
+gameWindow.RangedWeapons.interactionSightClear=()=>false;
+assert.equal(api.aim(zone),null,'a solid obstruction before a real tent surface suppresses pickup');
+delete gameWindow.RangedWeapons.interactionSightClear;
 
 ray.direction = { x: 0, y: 0, z: 1 };
 assert.equal(api.aim(zone), null, 'mere proximity cannot target a tent when aim misses the surface');

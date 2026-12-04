@@ -14762,7 +14762,8 @@
         getWalkers: () => npcWalkers,
         getPlayerSeat: () => sitInteraction,
         getPlayerPosition: () => ({x:player.x/TILE,z:player.y/TILE}),
-        focusCandidates: (candidates,range) => window.RangedWeapons?.focusCandidates?.(candidates,range), // Existing camera-ray authority selects NPCs, chairs and serving objects together.
+        getInteractionRay: currentPlayerInteractionRay, // Same immutable ray used for both the furniture cache key and geometric query.
+        focusCandidates: (candidates,range) => window.InteractionTargeting.focusCandidates(candidates,range), // Neutral world target authority selects NPCs, chairs and serving objects together.
         actorHitbox: walker => window.RangedWeapons?.actorHitbox?.(walker),
         frameId: () => window.RuntimeFrameScheduler?.frameId?.(),
         npcReach: () => npcMovementConfig().socialInteractionRadiusTiles ?? 6,
@@ -22148,16 +22149,9 @@
       function currentPlayerInteractionRay() {
         if (menuOpen || farmEditMode || dialogueOpen || sitInteraction ||
             window.Fishing?.state?.active || window.MusicMinigame?.state?.active) return null;
-        camera.updateMatrixWorld?.();
-        // Desktop normal-camera interactions follow the actual cursor reticle;
-        // Mobile and shoulder interactions use the fixed screen-center reticle.
+        // Desktop normal-camera interactions follow the cursor; mobile and shoulder use the center.
         const ndc = !isDesktop || activeCameraMode === SHOULDER_SURF_MODE ? currentCombatReticleNDC() : _mouseNDC;
-        _shoulderSurfReticleRaycaster.setFromCamera(ndc, camera);
-        const ray = _shoulderSurfReticleRaycaster.ray;
-        return {
-          origin: { x: ray.origin.x, y: ray.origin.y, z: ray.origin.z },
-          direction: { x: ray.direction.x, y: ray.direction.y, z: ray.direction.z },
-        };
+        return window.InteractionTargeting.sampleCameraRay(camera, ndc, _shoulderSurfReticleRaycaster); // Shared immutable snapshot; never use the muzzle-convergence ray for interaction.
       }
 
       // World-space head origin used by every player-authored convergence ray.
@@ -28298,8 +28292,12 @@
         if (key === areaNavigationClaimKey) return;
         areaNavigationClaimKey = key;
         if (!key) router.clearClaims('area-door-navigation');
-        else router.setClaims('area-door-navigation', [{ actionId: 'action3', label: button.label, priority: 100000,
+        else router.setClaims('area-door-navigation', [{ actionId: 'action3', label: button.label, priorityClass: 'areaNavigation',
           onPress: executeAreaNavigation }]); // Existing router owns the physical press through release.
+      }
+      function refreshAction3Claims() {
+        window.DevRandomRuinInteractions?.refreshInputClaims(); // Recheck the live ruin target on the press, independent of the HUD refresh interval.
+        syncAreaNavigationClaim(areaNavigationButton());
       }
       function computeActionButtons(context = null) {
         const _cabStart = performance.now();
@@ -28311,12 +28309,8 @@
           const navigation = localDoor || ruinDoor;
           const safeTent = window.TribalGreatCamps?.isSafeRoom?.(currentArea); // Evaluate area policy once per action-bar build, not once per candidate outside a camp.
           const buttons = supplied.filter(button => !isAreaNavigationAction(button.action) && (!safeTent || !window.TribalGreatCamps.blocksCombatAction(currentArea, button.action)));
-          if (!window.AdventuringTools?.isHoldingTorch?.() && !window.AdventuringJug?.held?.()) {
-            const harvestIndex = buttons.findIndex(button => button.action === 'harvest' && button.allowed);
-            if (harvestIndex > 0) buttons.unshift(buttons.splice(harvestIndex, 1)[0]);
-          }
-          if (navigation) buttons.push(navigation); // The arch pins this row to physical Action 3.
-          return buttons;
+          return window.GameplayInputRouter.orderActionButtons(buttons, navigation,
+            !window.AdventuringTools?.isHoldingTorch?.() && !window.AdventuringJug?.held?.()); // Central policy orders candidates; geometry and safe-room eligibility stay with their providers.
         } finally {
           window.PerfProfiler?.record('computeActionButtons', performance.now() - _cabStart);
         }
@@ -29101,6 +29095,7 @@
               if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
               const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
+              if (physicalInputAction === 'action3' && !window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) refreshAction3Claims();
               if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(physicalInputAction,'press','touch-arch:' + ev.pointerId)){
                 _claimedInputAction=physicalInputAction;
                 return;
@@ -29888,12 +29883,9 @@
       // index 0 is not necessarily btnAction1 anymore.
       function actionButtonForPhysicalSlot(slotIndex) {
         const buttons = computeActionButtons();
-        if (buttons.some(button => button.navigationAction)) return window.ActionPromptUI.createActionArchLayout(buttons, heldMode, sitInteraction).slots[slotIndex - 1] || null; // Never fall back to a positional door action.
-        const el = document.getElementById(slotIndex <= 3 ? 'btnAction' + slotIndex : 'btnItemAction' + (slotIndex - 3));
-        const action = el?.classList.contains('abt-hidden') ? null : el?.dataset.action;
-        if (window.AdventuringJug?.held?.() && slotIndex <= 3) return buttons[slotIndex - 1] || null;
-        if (window.AdventuringTools?.isHoldingTorch?.() && slotIndex <= 2) return buttons[slotIndex - 1] || null;
-        return el ? (action && buttons.find(b => b.action === action)) || null : buttons[slotIndex - 1] || null;
+        const el = document.getElementById(slotIndex <= 3 ? 'btnAction' + slotIndex : 'btnItemAction' + (slotIndex - 3)); // Current rendered slot, supplied as evidence rather than a second priority policy.
+        return window.GameplayInputRouter.resolveVisibleSlotButton(buttons, slotIndex, heldMode, sitInteraction, el,
+          window.AdventuringJug?.held?.(), window.AdventuringTools?.isHoldingTorch?.());
       }
       function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
@@ -29979,7 +29971,6 @@
       });
       function dispatchWorldInputClaim(actionId, phase = 'press', source = 'gameplay') {
         if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
-        if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton());
         const consumed=window.GameplayInputRouter?.route?.(actionId,phase,{source}); // One shared input router arbitrates world claims for keyboard, mouse, touch and controller.
         if(consumed&&actionId==='action1')actionHeldDown=false;
         return consumed===true;
@@ -30008,9 +29999,8 @@
       const potionAction3Press = { down: false, held: false, timer: null, lastScrollAt: 0 }; // Tool Action 3 selector mirrors the normal held tool/item mode shift.
       const toolSelectPress = { down: false, held: false, timer: null, lastScrollAt: 0, contextPickup: false }; // Also pairs a Shattercask pickup with the matching Tool Select release, without recalling equipment.
       function potionSelectorAvailable(actionId) {
-        return actionId === 'action3' && !window.WorldActionInputClaims?.hasClaim?.('action3')
-          && heldMode === 'tool' && (activeTool === 'weapon' || activeTool === 'ranged')
-          && computeActionButtons().some(button => button.action === 'potion_select' && button.allowed);
+        return actionId === 'action3' && heldMode === 'tool' && (activeTool === 'weapon' || activeTool === 'ranged')
+          && window.GameplayInputRouter.canStartSelector(actionId, () => computeActionButtons().some(button => button.action === 'potion_select' && button.allowed));
       }
       function cancelInputAction(actionId, source) {
         if (dispatchWorldInputClaim(actionId, 'cancel', source) || dispatchWorldInputClaim(actionId, 'cancel', 'farmwork:' + source)) return;
@@ -30093,7 +30083,7 @@
               !(actionId==='action3' && potionAction3Press.down) &&
               !(actionId==='action2' && rangedAmmoAction2Press.down)) return;
         }
-        if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton()); // Reserve before potion/jug selection.
+        if (actionId === 'action3' && phase === 'press') refreshAction3Claims(); // Resolve live claims before potion/jug selection.
         if (phase === 'press' && window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'perceptionMode') {
           if (phase === 'press') window.PerceptionMode?.toggle(); // No cooldown; the cost is half movement speed while active.
@@ -30212,8 +30202,8 @@
         // the second physical slot displays. World-context actions (including
         // the Bronzeworks Smithy) replace that slot and must remain usable
         // even while the ranged tool is equipped.
-        if ((actionId === 'action2' && !window.WorldActionInputClaims?.hasClaim?.('action2') && heldMode === 'tool' && activeTool === 'ranged'
-          && actionButtonForPhysicalSlot(2)?.action === 'ammo_select') || (actionId === 'action2' && rangedAmmoAction2Press.down)) {
+        if ((actionId === 'action2' && heldMode === 'tool' && activeTool === 'ranged'
+          && window.GameplayInputRouter.canStartSelector(actionId, () => actionButtonForPhysicalSlot(2)?.action === 'ammo_select')) || (actionId === 'action2' && rangedAmmoAction2Press.down)) {
           if (phase === 'release') {
             if (!rangedAmmoAction2Press.down) return;
             rangedAmmoAction2Press.down = false;

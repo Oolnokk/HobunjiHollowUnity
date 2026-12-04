@@ -170,6 +170,10 @@
 
   function init(injectedDeps) {
     deps = injectedDeps;
+    window.InteractionTargeting?.configureGeometry({
+      getRay: () => typeof deps?.getPlayerInteractionRay === 'function' ? deps.getPlayerInteractionRay() : deps?.getPlayerAimRay?.(),
+      focusBoxes: focusBoxCandidates, focusedHostile, sightClear: interactionSightClear,
+    }); // Register existing world collision and actor geometry, without making interaction target discovery a combat action.
     wouldHitCacheAt = -Infinity; wouldHitCacheKey = null; wouldHitCacheArea = null;
     ensureAmmoState();
     // Sticky and Disorient come from the existing ranged-ammo state; this
@@ -1484,14 +1488,23 @@
   }
 
   function interactionAimRay() {
-    return normalizedAimRay(deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.());
+    const raw = window.InteractionTargeting?.geometryReady()
+      ? window.InteractionTargeting.getRay()
+      : (deps?.getPlayerInteractionRay?.() || deps?.getPlayerAimRay?.());
+    return normalizedAimRay(raw);
   }
   function focusCandidates(candidates, maxDistanceWorld = 24) {
+    return window.InteractionTargeting?.geometryReady()
+      ? window.InteractionTargeting.focusCandidates(candidates, maxDistanceWorld)
+      : focusBoxCandidates(candidates, maxDistanceWorld); // Standalone editor/test compatibility; one box-intersection implementation.
+  }
+  function focusBoxCandidates(candidates, maxDistanceWorld = 24, acceptHit = null) {
     const cameraRay = interactionAimRay();
     const distance = Math.max(0.01, Number(maxDistanceWorld) || 24);
     if (!cameraRay || !Array.isArray(candidates) || !candidates.length) return null;
     const rayEnd = cameraRay.origin.clone().addScaledVector(cameraRay.direction, distance);
     let nearest = null;
+    const filteredHits = acceptHit ? [] : null; // Only visibility-filtered queries need nearest-first sorting of actual intersections.
     for (const candidate of candidates) {
       const hitbox = candidate?.hitbox?.box ? candidate.hitbox
         : candidate?.box?.isBox3 ? { box: candidate.box }
@@ -1500,15 +1513,19 @@
       const interval = segmentHitboxInterval(cameraRay.origin, rayEnd, hitbox);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       const middle = (interval.enter + interval.exit) / 2;
-      nearest = {
+      const hit = {
         candidate, interval,
         rayOrigin: cameraRay.origin, // Used by world interaction occlusion to test the actual reticle segment.
         rayDirection: cameraRay.direction, // Reuse the actual interaction ray for player-relative reach/facing checks.
         distanceWorld: interval.enter * distance,
         point: cameraRay.origin.clone().lerp(rayEnd, middle),
       };
+      if (filteredHits) filteredHits.push(hit);
+      else nearest = hit;
     }
-    return nearest;
+    if (!filteredHits) return nearest;
+    filteredHits.sort((a,b) => a.interval.enter-b.interval.enter); // Stable sort preserves authored tie order.
+    return filteredHits.find(acceptHit) || null; // Expensive geometry sight only for nearest candidates until one is clear.
   }
 
   function focusedHostile(maxDistanceWorld = 24) {

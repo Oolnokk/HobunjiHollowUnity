@@ -4,16 +4,14 @@ The canonical device-neutral owner is `window.GameplayInputRouter`, implemented 
 `docs/js/world-action-input-claims.js`. The exported
 `window.WorldActionInputClaims` object is **the same object**, not another
 input registry. The old name is preserved for established world-action providers.
-This does not replace `InputBindings` (which converts physical keys/gamepad
-buttons into semantic action IDs) or each gameplay system's action executor.
+This does not replace `InputBindings` (which supplies physical bindings and action contexts) or each gameplay system's action executor. `resolveBindingAction` owns contextual remap precedence. `ActionPromptUI` delegates slot packing to the router; it does not decide winners.
 
 ## One press, one owner
 
 1. `InputBindings` maps keyboard, mouse, touch arch and controller events to
    semantic action IDs (`action1`, `action2`, `action3`, `interact`, etc.).
 2. Interaction providers declare actions via `setClaims(ownerId, claims)`.
-   The highest-priority advertised claim owns that semantic input; the first
-   declared claim wins ties. `route(actionId, phase, detail, fallback)` offers
+   The highest-priority advertised claim owns that semantic input; navigation reserves Action 3 over non-navigation claims. Existing tie behavior is preserved. Prefer a named `priorityClass` (`festivalPickup`, `npcCommand`, `mounted`, `equippedUtility`, `ruinControl`, `ruinNavigation`, `areaNavigation`) instead of choosing a global numeric priority. Numeric `priority` remains a local offset for a named category, or a legacy absolute value. `route(actionId, phase, detail, fallback)` offers
    the event to the current owner, and calls the optional fallback only when
    no active claim consumes the event.
 3. A claimed **press stays owned through release** even after its provider
@@ -56,7 +54,7 @@ buttons into semantic action IDs) or each gameplay system's action executor.
 window.GameplayInputRouter.setClaims('my-world-object', [{
   actionId: 'action1',
   label: 'Inspect glyph',
-  priority: 100,
+  priorityClass: 'ruinControl',
   onPress: () => inspectGlyph(),
   onRelease: ({ canceled } = {}) => { if (canceled) cancelGlyphInspection(); },
 }]);
@@ -72,7 +70,7 @@ HUD button. The shared router supports this using `showInArch:true` plus a
 ```js
 window.GameplayInputRouter.setClaims('tree-example', [{
   actionId: 'action3', label: 'Pick blossom', hudIcon: '🌸',
-  showInArch: true, priority: 65, onPress: () => pickBlossom()
+  showInArch: true, priorityClass: 'festivalPickup', onPress: () => pickBlossom()
 }]);
 // Clear on moving away, quest completion and world/character switch.
 window.GameplayInputRouter.clearClaims('tree-example');
@@ -126,3 +124,17 @@ Ordinary gameplay and native action-arch input opt into exclusive semantic owner
 ## Controller snapshot consumers and runtime masks
 
 After startup, `ControllerInput` is the single hardware polling owner. Settings binding capture reads `frame().pads` (all connected pads) on its existing bounded UI timer, never the browser API. A runtime gate registers `registerPadFilter(id, filter)`; the filter returns the unchanged pad array when inactive or projected controls using `projectPad(pad,{axes,buttons})` without mutating native input. Masks compose in registration order before button edges and movement/look are resolved. The disposer is identity-safe. The guest Testing Arena uses this path and reads `frame().rawPads` to drive its preview camera. World-action eligibility is not a hardware mask: `executeAreaNavigation` calls `DevZoneGate.allowTransition(transition)` before starting the scene fade, so any Action 3 binding follows the same destination rule without synthesizing releases or blocking unrelated combat and menu actions. Those snapshots are reused and must not be retained or mutated. The early title gate remains an explicit bootstrap exception: its title can receive a press before ControllerInput and the scheduler have loaded. Do not migrate it by merely deleting its startup poll. Pixel Probe exposes registered filter names, errors, and raw/filtered pad counts.
+
+## Interaction geometry versus input policy
+
+The camera/cursor interaction ray and the ground-tile reticle probe are target-discovery inputs, not precedence rules. Providers must validate reach, floor, occlusion, and target identity where applicable and revalidate on press. The router consumes their offered actions; it does not cast a new ray per claim or select the nearest mesh. Navigation row selection, harvest promotion, physical binding conflicts, selector claim conflicts, visible-slot resolution, and arch projection now live in the router. The remaining mode-specific dispatch and lazy candidate discovery in game.js still need migration; do not treat this pass as a complete raycast or modal-input rewrite.
+
+### Shared interaction targeting authority
+
+`window.InteractionTargeting` owns the immutable camera/cursor ray sample, box focus and filtered nearest-mesh selection. It reuses the ray only when the exact camera world matrix, inverse projection matrix and reticle coordinates agree, not merely because two input edges happen in the same frame. RangedWeapons supplies its existing box intersection, hostile geometry and sight/cover backend once during init; interaction queries do not use projectile launch convergence. Furniture and ruin providers already consume the neutral authority. Providers remain responsible for area, physical reach, floor/elevation, authored hit volumes and alpha masks; Action 3 navigation and independent Action 1/2 actions still compete only in the input router. No global scene traversal or extra frame callback is introduced.
+
+Farm livestock, individual nest contents and bandit tent canvases now use the same mesh-hit ordering and normalized raycaster setup, retaining their distinct alpha and reach validation. The tent and livestock queries also reject intervening solid geometry using the existing setting-independent sight backend. Climbing uses the neutral box API, and Pixel Probe reports camera samples/reuses, box/mesh queries and sight queries. Ground-tile crops, rubble and existing intentionally tile-addressed world objects retain their own targeting contracts; this is not a conversion of every tile action into a mesh interaction.
+
+Audit: the furniture focus cache also keys on the immutable live ray and player position, so an input edge inside a rendered frame does not use an earlier cursor target. Mesh visibility now runs nearest-first after cheap shape, alpha and reach tests. Legacy proximity/ground-tile providers remain explicit migration work.
+
+Physical arch audit: provider-owned fixed ruin controls keep their explicit slots instead of compacting into an earlier empty slot. Item Action 1/2 are presentation aliases for the existing action4/5 physical bindings and claim ownership; no new keybinding or duplicate input handler is introduced.

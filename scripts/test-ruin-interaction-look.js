@@ -22,10 +22,11 @@ class Box3 {
 const THREE={Vector3,Box3};
 let ray=null; // Same centered interaction ray that the real slab selector consumes.
 const focusCandidates=new Function('interactionAimRay','AIM_EPSILON',
-  extract(ranged,'segmentHitboxInterval','actorDebugHitbox')+extract(ranged,'focusCandidates','focusedHostile')+'return focusCandidates;')(()=>ray,1e-8);
+  extract(ranged,'segmentHitboxInterval','actorDebugHitbox')+extract(ranged,'focusBoxCandidates','focusedHostile')+'return focusBoxCandidates;')(()=>ray,1e-8);
 const ambientLine=ruin.match(/const AMBIENT_KINDS = new Set\([^\n]+/)[0];
 let player=new Vector3(0,0,0), hostile=null;
 const window={RangedWeapons:{focusCandidates,focusedHostile:()=>hostile}};
+new Function('window',fs.readFileSync('docs/js/interaction-targeting.js','utf8'))(window);
 const focusRows=new Function('window','THREE','ownerBox','placePromptAnchor','playerWorldPosition',
   ambientLine+'\nlet focusDebug=null;\n'+extract(ruin,'focusRows','placePromptAnchor')+'return focusRows;')(
   window,THREE,owner=>owner.box,()=>{},()=>player);
@@ -104,6 +105,44 @@ assert.equal(pressed,0,'moving ray off the door before dispatch cannot exit');
 ray={origin:new Vector3(0,1,0),direction:new Vector3(0,0,1)};
 handler.onPress();
 assert.equal(pressed,1,'valid Action 3 claim activates door once');
+// Reuse the real registration and dispatch path to press between HUD ticks.
+new Function('window',fs.readFileSync('docs/js/world-action-input-claims.js','utf8'))(window);
+const router = window.GameplayInputRouter;
+const pressRuntime = new Function('window','currentRows','performance', `
+  const INPUT_CLAIM_OWNER = 'dev-random-ruin';
+  let lastRows = [], lastRowsAt = -Infinity, lastRowsSignature = '', lastAnchor = null;
+  const promptAnchor = {};
+  const inRuin = () => true;
+  function prepareSemanticObjects() {}
+  function syncWorldPopup() {}
+  ${extract(ruin,'liveClaimHandlers','actionButtonsFromRows')}
+  ${extract(ruin,'refreshRows','renderWorldList')}
+  return {${ruin.slice(ruin.indexOf('    refreshInputClaims()'),ruin.indexOf('    getActionButtons()'))}};
+`)(window,()=>focusRows(providerRows(0)),{now:()=>100});
+window.DevRandomRuinInteractions = pressRuntime;
+const game = fs.readFileSync('docs/game.js','utf8');
+const refreshPress = new Function('window','syncAreaNavigationClaim','areaNavigationButton',
+  game.slice(game.indexOf('      function refreshAction3Claims('),game.indexOf('      function computeActionButtons('))+'return refreshAction3Claims;')(window,()=>{},()=>null);
+let ordinary = 0;
+router.setClaims('ordinary',[{actionId:'action3',onPress:()=>ordinary++}]);
+refreshPress();
+assert.equal(router.claimFor('action3').ownerId,'dev-random-ruin');
+ray={origin:new Vector3(1,1,0),direction:new Vector3(0,0,1)};
+for (const source of ['keyboard','controller','touch-arch']) {
+  refreshPress();
+  assert.equal(router.route('action3','press',{source}),true);
+  assert.equal(router.route('action3','release',{source}),true);
+}
+assert.equal(ordinary,3,'looking away immediately restores Action 3 to the current claim');
+assert.equal(pressed,1,'the old door no longer owns the press');
+ray={origin:new Vector3(0,1,0),direction:new Vector3(0,0,1)};
+refreshPress();
+assert.equal(router.route('action3','press',{source:'controller'}),true);
+assert.equal(pressed,2,'looking back restores the live door before the next HUD tick');
+ray={origin:new Vector3(1,1,0),direction:new Vector3(0,0,1)};
+refreshPress();
+assert.equal(router.route('action3','release',{source:'controller'}),true);
+assert.equal(ordinary,3,'release stays with the original press after the claim changes');
 const exitControl={kind:'exit',point:{x:0,y:0,z:1},label:'Leave the Ruin',range:1.7,onPress(){}};
 window.DevRandomRuin.getInteractionControls=()=>[exitControl];
 const exitRows=providerRows(0);
