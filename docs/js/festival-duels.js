@@ -1,11 +1,35 @@
 // Hachutukara friendly bouts: one arena, one transient encounter, ordinary NPC paths and the named humanoid combat adapter.
 (() => {
   'use strict';
-  const roster = Object.freeze(['oddclaw_unumanuk','takua_ao_hakaru','namui_u_hakaru','furunji_funji','sloomi','nashka_khibu']); // Spearhead remains a combat teacher, not a festival competitor.
+  const roster = Object.freeze(['oddclaw_unumanuk','takua_ao_hakaru','namui_u_hakaru','sloomi','nashka_khibu']); // Younger competitors and player-challenge eligibility.
+  const veterans = Object.freeze(['spearhead_unumanuk','furunji_funji']); // Veterans only fight each other in exhibitions.
   const rosterSet = new Set(roster); // Constant-time social eligibility.
-  const HIT_LIMIT = 3, APPROACH_MS = 45000, BOUT_MS = 90000, REST_MS = 18000;
-  let deps, match = null, nextAt = 0, lastResult = null, lastError = '', lastDay = null;
-  const appearances = new Map(); // Fair rotation within the current festival day.
+  const HIT_LIMIT = 3, APPROACH_MS = 45000, BOUT_MS = 90000, REST_MS = 18000, YOUTH_BOUTS_PER_EXHIBITION = 3;
+  let deps, match = null, nextAt = 0, lastResult = null, lastError = '';
+  let pairDeck = [], lastYouthPair = null, youthSinceExhibition = 0; // Session-only shuffled cycle and veteran cadence; survive midnight and brief travel.
+  const pairKey = ids => ids.slice().sort().join('|');
+  const random = () => Math.max(0, Math.min(.999999999, Number(deps?.random?.() ?? Math.random()) || 0)); // Shared seeded RNG when supplied.
+  function shuffledPairs(ids) {
+    const pairs = []; // Each unordered pairing appears once per full cycle.
+    for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++)pairs.push([ids[i],ids[j]]);
+    for(let i=pairs.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[pairs[i],pairs[j]]=[pairs[j],pairs[i]];}
+    return pairs;
+  }
+  function chooseYouthPair(byId) {
+    if(!pairDeck.length)pairDeck=shuffledPairs(roster);
+    const availablePairs=pairDeck.filter(ids=>ids.every(id=>byId.has(id))); // Unavailable residents keep their place in the cycle.
+    // Keep the arena lively if a missing NPC blocks all remaining pairings, without discarding those outstanding pairs.
+    const candidates=availablePairs.length?availablePairs:shuffledPairs(roster.filter(id=>byId.has(id)));
+    return candidates.find(ids=>pairKey(ids)!==lastYouthPair)||candidates[0]||null;
+  }
+  function noteStarted(m) {
+    if(m.playerBout)return; // Player challenges neither consume the autonomous cycle nor postpone the exhibition.
+    if(m.exhibition){youthSinceExhibition=0;return;}
+    const key=pairKey(m.walkers.map(w=>w.rec.id)), index=pairDeck.findIndex(ids=>pairKey(ids)===key);
+    if(index>=0)pairDeck.splice(index,1); // Failed approaches or failed rig loads never consume a matchup.
+    lastYouthPair=key;
+    youthSinceExhibition=Math.min(YOUTH_BOUTS_PER_EXHIBITION,youthSinceExhibition+1);
+  }
   const time = () => deps?.now?.() ?? window.SimClock?.now?.() ?? performance.now();
   const localPlayer = () => deps?.getPlayer?.();
   const label = w => w?.rec?.name || w?.rec?.displayName || w?.rec?.id || 'A duelist';
@@ -47,17 +71,17 @@
       && (!w.currentScheduleTarget?.overrideOwner || ['festivals','festival-duels'].includes(w.currentScheduleTarget.overrideOwner));
   }
   function fighterAvailable(w) {
-    return available(w) && rosterSet.has(w.rec.id) && deps?.canFight?.(w.rec)!==false;
+    return available(w) && (rosterSet.has(w.rec.id)||veterans.includes(w.rec.id)) && deps?.canFight?.(w.rec)!==false;
   }
-  function canChallenge(w) { return open() && !match && fighterAvailable(w); }
+  function canChallenge(w) { return open() && !match && rosterSet.has(w?.rec?.id) && fighterAvailable(w); }
   function reserve(m,w,target) {
     m.targets.set(w.rec.id,target);
     window.NpcSharedMeals?.interrupt?.(w.rec.id);
     window.NpcDrinkInteraction?.stopAutonomous?.(w);
     window.FurnitureTableSystem?.setSeatTarget?.(w.rec.id,null);
   }
-  function makeMatch(walkers,playerBout,a) {
-    const m = {arena:a,walkers,playerBout,player:playerBout?localPlayer():null,phase:'approach',startedAt:time(),
+  function makeMatch(walkers,playerBout,a,exhibition=false) {
+    const m = {arena:a,walkers,playerBout,exhibition,player:playerBout?localPlayer():null,phase:'approach',startedAt:time(),
       targets:new Map(),actors:[],hits:new Map(),original:null,winner:null,reason:null}; // One encounter owns all temporary state.
     if (playerBout && !m.player) return null;
     match=m;
@@ -107,7 +131,7 @@
     if(m.original)deps.restorePlayer?.(m.original);
     m.targets.clear();
     nextAt=time()+REST_MS;
-    lastResult={fighters:m.walkers.map(w=>w.rec.id),playerBout:m.playerBout,winner:m.winner===m.player&&m.playerBout?'player':m.winner?.npcId||null,reason,scores:[...m.hits.values()]};
+    lastResult={fighters:m.walkers.map(w=>w.rec.id),playerBout:m.playerBout,exhibition:m.exhibition,winner:m.winner===m.player&&m.playerBout?'player':m.winner?.npcId||null,reason,scores:[...m.hits.values()]};
     if(m.playerBout)deps.toast?.(m.winner===m.player?'You won the friendly duel!':m.winner?'Your opponent wins the friendly duel.':'Friendly duel ended.',m.winner===m.player);
     else if(m.winner)window.__farmLog?.('[festival duels] '+m.winner.npcId+' won','social');
   }
@@ -138,7 +162,7 @@
         actor.facing=Math.atan2(opponent.y-actor.y,opponent.x-actor.x);actor.state='chase';
         window.NpcCombatProfiles.activate(actor,true);
       }
-      for(const w of m.walkers)appearances.set(w.rec.id,(appearances.get(w.rec.id)||0)+1);
+      noteStarted(m);
       m.phase='fighting';m.startedAt=time();
       if(m.playerBout)deps.toast?.('Friendly duel — first to three landed hits!',true);
     } catch(error) {
@@ -193,18 +217,19 @@
       return;
     }
     if(!open()||deps.blocked?.()||now<nextAt)return;
-    const day=deps.day?.(); if(day!==lastDay){lastDay=day;appearances.clear();}
     const a=arena();if(!a){nextAt=now+REST_MS;return;}
-    const pool=(deps.getWalkers()||[]).filter(fighterAvailable);
-    if(pool.length<2){nextAt=now+4000;return;}
-    // Least-recently used fighters are preferred, with a random tiebreaker each bout.
-    const sorted=pool.map(w=>({w,score:(appearances.get(w.rec.id)||0)+(deps.random?.()??Math.random())*.5})).sort((u,v)=>u.score-v.score);
-    makeMatch([sorted[0].w,sorted[1].w],false,a);
+    const byId=new Map((deps.getWalkers()||[]).filter(fighterAvailable).map(w=>[w.rec.id,w])); // One roster scan per scheduling decision.
+    const exhibition=youthSinceExhibition>=YOUTH_BOUTS_PER_EXHIBITION && veterans.every(id=>byId.has(id));
+    const ids=exhibition?veterans:chooseYouthPair(byId);
+    if(!ids){nextAt=now+4000;return;}
+    const fighters=ids.map(id=>byId.get(id)); // Randomize which side each competitor starts on, including the veterans.
+    if(random()<.5)fighters.reverse();
+    makeMatch(fighters,false,a,exhibition);
   }
-  function init(injected) { if(match)cleanup(match,'world-reset');deps=injected;nextAt=time()+8000;lastDay=null;appearances.clear();lastError='';lastResult=null; }
+  function init(injected) { if(match)cleanup(match,'world-reset');deps=injected;nextAt=time()+8000;pairDeck=[];lastYouthPair=null;youthSinceExhibition=0;lastError='';lastResult=null; }
   function clear() { if(match)cleanup(match,'reset'); }
   window.FestivalDuels={init,clear,update,canChallenge,challenge,targetFor,canHit,recordHit,defeat,
     originalEquipment:()=>match?.original||null,removed:actor=>{if(actor?._festivalDuel)actor._festivalDuelRemoved=true;},
     playerCanTarget:actor=>!actor?._festivalDuel||canHit(localPlayer(),actor),
-    diagnostics:()=>({roster:[...roster],phase:match?.phase||'idle',fighters:match?.walkers.map(w=>w.rec.id)||[],playerBout:!!match?.playerBout,starts:match?{west:match.arena.west,east:match.arena.east}:null,scores:match?[...match.hits.values()]:[],spectators:match?[...match.targets.keys()].filter(id=>!match.walkers.some(w=>w.rec.id===id)):[],lastResult,lastError})};
+    diagnostics:()=>({roster:[...roster],veterans:[...veterans],exhibition:!!match?.exhibition,youthSinceExhibition,pairsRemaining:pairDeck.length,phase:match?.phase||'idle',fighters:match?.walkers.map(w=>w.rec.id)||[],playerBout:!!match?.playerBout,starts:match?{west:match.arena.west,east:match.arena.east}:null,scores:match?[...match.hits.values()]:[],spectators:match?[...match.targets.keys()].filter(id=>!match.walkers.some(w=>w.rec.id===id)):[],lastResult,lastError})};
 })();
