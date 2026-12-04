@@ -313,8 +313,8 @@
     if (!active) { lastShelterDen = null; return; }
     if (!window.WildlifeSpawn?.denKeyForCavern?.(deps.getCurrentArea?.())) lastShelterDen = null;
     for (const actor of deps.hostileObjects) {
-      if (actor.areaId !== zone || actor.health <= 0 || actor.isHarlyaoArmyMember || actor.isCompanion || actor.isTribeHunter || actor.isPorakanekiHunter || actor.isOmgurkuHunter || parkedExterior.has(actor)) continue;
-      const roots = memberVisualRoots(actor).map(root => [root, root.visible]); // Preserve individual hidden weapon/LOD flags.
+      if (actor.areaId !== zone || actor.health <= 0 || actor.isHarlyaoArmyMember || (actor.isCompanion && !actor.banditCompanion) || actor.isTribeHunter || actor.isPorakanekiHunter || actor.isOmgurkuHunter || parkedExterior.has(actor)) continue;
+      const roots = [...memberVisualRoots(actor), actor._ringHud].filter(Boolean).map(root => [root, root.visible]); // Preserve individual hidden weapon/LOD flags.
       const parkedArea = '__harlyao_shelter__:' + zone; // Existing area guards omit these actors from simulation and targeting.
       parkedExterior.set(actor, { zone, parkedArea, roots, denKey: shelterDen(actor, zone), denTransfer: null });
       actor.areaId = parkedArea;
