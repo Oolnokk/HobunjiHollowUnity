@@ -270,8 +270,6 @@
     }
     return {cap:capacity,update(dt,time,camera){
       if(disposed)return 0;
-      statusAmount=options.statusIntensity?Math.max(0,Math.min(1,Number(options.statusIntensity())||0)):1;
-      const statusRate=options.statusIntensity?l.rate*(.15+.85*statusAmount):l.rate;
       if(time<lastPhase){first=0;count=0;debt=0;}lastPhase=time;
       while(count&&time-at(0).time>=l.life){first=(first+1)%capacity;count--;}
       if(l.enabled&&time>=l.start&&time<=l.start+l.duration&&l.rate>0){debt+=dt*l.rate;if(!count||debt>=1){debt%=1;if(point())add(time);}}
@@ -306,6 +304,7 @@
         const record=copy(f);delete record.attachedPartId;delete record.emissionOrigins;record.position={x:0,y:0,z:0};record.colorA=l.colorA;record.colorB=l.colorB;
         if(l.type==='fire')anchor.scale.setScalar(l.size/Math.max(.01,Number(record.size)||.19));
         anchor.rotation.set(...l.rotation.map(v=>v*Math.PI/180));legacy=global.AuthoredFurniture.createEmitterVisual(anchor,record,cap);
+        if(options.statusKind==='enhancedHronal'&&legacy.points){legacy.points.renderOrder=3;legacy.points.userData.noOutline=true;legacy.points.userData.hobunjiNoOutline=true;}
         anchor.visible=false; // No stationary furniture glow flashes before its authored start.
       }else batch=createBatch(T,anchor,l,cap,options.assetBase||'');
     }catch(e){root.remove(anchor);throw e;}
@@ -350,6 +349,8 @@
     }
     return {cap,update(dt,time,camera){
       if(disposed)return 0;
+      statusAmount=options.statusIntensity?Math.max(0,Math.min(1,Number(options.statusIntensity())||0)):1;
+      const statusRate=options.statusIntensity?l.rate*(.15+.85*statusAmount):l.rate;
       if(time<lastPhase){emitted=false;debt=0;}lastPhase=time; // Cycling reuses existing particle pools.
       const previous=time-dt,elapsed=Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
       const needOrigin=!!legacy||l.space==='attached'||l.type==='beam'||l.motion==='converge'||l.inheritVelocity||(!emitted&&l.enabled&&l.burst>0&&time>=l.start)||(emitting&&debt+elapsed*statusRate>=1);

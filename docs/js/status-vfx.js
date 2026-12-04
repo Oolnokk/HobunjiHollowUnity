@@ -56,12 +56,12 @@ function updatePosture(state,target,delta){
  if(next===0&&target===0)state.posture=null;
  return true;
 }
-function cleanup(state){for(const i of state.loops.values())i.dispose();state.loops.clear();if(state.root){restorePosture(state);global.ActorSurfaceEffects?.clear(state.root);}state.posture=null;state.root=null;state.anatomy=null;state.surfaceKey='';state.surfacePending=null;state.surfaceRetryAt=0;state.surfaceCheckAt=0;}
+function cleanup(state){for(const i of state.loops.values())i.dispose();state.loops.clear();if(state.root){restorePosture(state);global.ActorSurfaceEffects?.clear(state.root);}state.posture=null;state.root=null;state.anatomy=null;state.surfaceKey='[]';state.surfacePending=null;state.surfaceRetryAt=0;state.surfaceCheckAt=0;}
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet'||!channelsById.has(id))return;
  let state=actors.get(entity);if(!state&&!(amount>0))return;
- if(!state){state={entity,seed:seedFor(entity),amounts:Object.create(null),totals:derive({}),loops:new Map(),root:null,anatomy:null,posture:null,surfaceKey:'',dirty:true};actors.set(entity,state);}
- const next=Math.max(0,Number(amount)||0);if(next===Number(state.amounts[id]||0))return;
+ if(!state){state={entity,seed:seedFor(entity),amounts:Object.fromEntries(Object.entries(entity.afflictions||{}).filter(([id,n])=>channelsById.has(id)&&Number(n)>0)),totals:derive({}),loops:new Map(),root:null,anatomy:null,posture:null,surfaceKey:'[]',rules:[],dirty:true};actors.set(entity,state);}
+ const next=Math.max(0,Number(amount)||0);if(next===Number(state.amounts[id]||0)){ensure();return;}
  if(next>0)state.amounts[id]=next;else delete state.amounts[id];
  state.dirty=true;ensure();
 }
@@ -100,7 +100,7 @@ function syncEnhanced(state,scene,budget){
 }
 function syncSurfaces(state){
  const painter=global.ActorSurfaceEffects;if(!painter)return;
- const rules=surfaceRules(state.totals,state.seed),signature=JSON.stringify(rules),now=Date.now();
+ const rules=state.rules,signature=state.ruleSignature,now=Date.now();
  let refresh=false;if(rules.length&&!state.surfacePending&&now>=(state.surfaceCheckAt||0)){state.surfaceCheckAt=now+2000;refresh=painter.needsRefresh(state.root,state.anatomy,rules);}
  if(state.surfacePending||now<(state.surfaceRetryAt||0)||signature===state.surfaceKey&&!refresh)return;
  state.surfaceKey=signature;
@@ -113,11 +113,12 @@ function frame({deltaMs}){
  const budget={particles:0,sprites:0};for(const s of actors.values())for(const i of s.loops.values())if(!i.disposed){budget.particles+=i.capacity||0;budget.sprites+=i.spriteCapacity||0;}
  for(const [entity,state] of actors){
   try{
-   if(state.dirty){state.totals=derive(state.amounts);state.dirty=false;}
+   if(state.dirty){state.totals=derive(state.amounts);state.rules=surfaceRules(state.totals,state.seed);state.ruleSignature=JSON.stringify(state.rules);state.dirty=false;}
    const active=Object.keys(state.amounts).length>0;
    if(entity.health<=0){cleanup(state);actors.delete(entity);continue;}
    const root=rootFor(entity);
-   if(!root?.getWorldPosition||!inScene(root,scene)||global.Combat?.shouldPresentCombatVfx?.(entity)===false){if(state.root)cleanup(state);if(!active)actors.delete(entity);continue;}
+   if(!root?.getWorldPosition||!inScene(root,scene)){if(state.root)cleanup(state);state.missing=(state.missing||0)+delta;if(!active||state.missing>5&&entity!==global.Combat?.deps?.player)actors.delete(entity);continue;}state.missing=0;
+   if(global.Combat?.shouldPresentCombatVfx?.(entity)===false){if(state.root)cleanup(state);continue;}
    if(!active&&!state.posture){cleanup(state);actors.delete(entity);continue;}
    if(state.root!==root){cleanup(state);state.root=root;state.anatomy=anatomyFor(entity,root);}
    updatePosture(state,intensity(state.totals.blunt),delta);

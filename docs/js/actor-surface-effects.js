@@ -65,7 +65,7 @@ const num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Nu
 const png=v=>typeof v==='string'&&v.length<1500000&&(/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(v)||(/^assets\/[\w./ -]+\.png$/i.test(v)&&!v.includes('..')))?v:'';
 const color=(v,d)=>/^#[0-9a-f]{6}$/i.test(v||'')?v:d;
 function normalize(r={}){
-  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
+  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,spectralOnly:r.spectralOnly===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
 }
 function maskDefaults(eligible,w,h,r){
   const b=new Uint8Array(w*h);let left=w,right=0,top=h,bottom=0;
@@ -103,6 +103,7 @@ function bakeStatic(source,w,h,raw,maskInput=null,overlay=null){
   for(let p=0;p<n;p++)if(!eligible[p])mask[p]=0;
   const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),fill=rgb(r.color),edge=rgb(r.ink);
   const outline=r.mode==='reveal'&&r.outline?global.ToolMetalRecolor.buildOxidationOutlineMask(mask,eligible,w,h,r.outline):null;
+  if(r.spectralOnly){const result=new Uint8ClampedArray(source.length);for(let p=0;p<n;p++){const i=p*4;if(!eligible[p]||ink[p]||!mask[p])continue;for(let c=0;c<3;c++)result[i+c]=fill[c];result[i+3]=source[i+3]*r.opacity;}return result;}
   if(r.mode==='plasm'){
     // Use the canonical oil painter, with seeded growing coverage and without adding black edge ink.
     if(!overlay)throw Error('Oil texture unavailable');
@@ -122,7 +123,7 @@ function bakeStatic(source,w,h,raw,maskInput=null,overlay=null){
   }
   return painted;
 }
-const decoded=new Map(),cache=new WeakMap(),bindings=new WeakMap();let baked=0,bakedBytes=0,lastError='',lastGrowth=null;const MAX_BAKED_BYTES=32*1024*1024; // Shared GPU memory ceiling for static authored skins.
+const decoded=new Map(),cache=new WeakMap(),bindings=new WeakMap(),spectralMeshes=new Map(); // Exact cut-only materials for the existing depth-tested darkness replay.let baked=0,bakedBytes=0,lastError='',lastGrowth=null;const MAX_BAKED_BYTES=32*1024*1024; // Shared GPU memory ceiling for static authored skins.
 function image(path,base){if(!path)return Promise.resolve(null);const url=path.startsWith('data:')?path:new URL(path,base).href;if(decoded.has(url))return decoded.get(url);const promise=new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>i.width<=2048&&i.height<=2048?resolve(i):reject(Error('PNG exceeds 2048 × 2048'));i.onerror=()=>reject(Error('Unable to load surface PNG'));i.src=url;}).catch(e=>{decoded.delete(url);throw e;});if(decoded.size>=12)decoded.delete(decoded.keys().next().value);decoded.set(url,promise);return promise;}
 async function bake(map,rules,base){
   const src=map.image,w=src?.naturalWidth||src?.width,h=src?.naturalHeight||src?.height;if(!w||!h||w>2048||h>2048)throw Error('Invalid skin texture');
@@ -153,11 +154,11 @@ function setBuildup(root,amount){
     for(const slot of e.slots){const map=active?slot.handle.texture:slot.original.map;if(slot.material.map!==map)slot.material.map=map;}
   }
 }
-function releaseSlots(slots){for(const slot of slots){slot.material?.dispose();slot.handle.release();}}
+function releaseSlots(slots){for(const slot of slots){slot.material?.dispose();slot.spectralMaterial?.dispose();slot.spectralHandle?.release();slot.handle.release();}}
 function releaseEntry(s,mesh,e){
   e.geometry?.removeEventListener?.('dispose',e.onDispose);
   if(mesh.material===e.material)mesh.material=e.original;
-  s.meshes.delete(mesh);releaseSlots(e.slots);
+  s.meshes.delete(mesh);spectralMeshes.delete(mesh);for(const m of e.spectralEmpty||[])m.dispose();releaseSlots(e.slots);
 }
 function clear(root){
   const s=bindings.get(root);if(!s)return;s.cancelled=true;
@@ -191,7 +192,7 @@ async function apply(root,anatomy,raw,base,amount=99){
   if(previous){previous.cancelled=true;for(const [mesh,e] of previous.meshes){const rules=desired.get(mesh);if(rules&&JSON.stringify(rules)===e.ruleKey&&mesh.material===e.material&&e.slots.every(slot=>slot.original.map===slot.sourceMap&&slot.sourceMap.version===slot.version)){e.geometry?.removeEventListener?.('dispose',e.onDispose);e.onDispose=()=>{if(s.meshes.get(mesh)===e)releaseEntry(s,mesh,e);};e.geometry?.addEventListener?.('dispose',e.onDispose);s.meshes.set(mesh,e);previous.meshes.delete(mesh);desired.delete(mesh);}else releaseEntry(previous,mesh,e);}}
   bindings.set(root,s);
   await Promise.all([...desired].map(async ([mesh,rules])=>{
-    const original=mesh.material,originals=Array.isArray(original)?original:[original],replacements=originals.slice(),slots=[];
+    const original=mesh.material,originals=Array.isArray(original)?original:[original],replacements=originals.slice(),slots=[],spectralRules=rules.filter(r=>r.spectral).map(r=>({...r,spectralOnly:true}));
     const statusIds=rules.map(r=>r.statusId); // A shared combined texture per original front/back image.
     const geometry=mesh.geometry;let retired=false,committed=false;
     const onDispose=()=>{retired=true;const entry=s.meshes.get(mesh);if(entry?.onDispose===onDispose)releaseEntry(s,mesh,entry);};
@@ -207,6 +208,9 @@ async function apply(root,anatomy,raw,base,amount=99){
         const material=source.clone();slot.material=material;replacements[i]=material;
         material.onBeforeCompile=source.onBeforeCompile;material.customProgramCacheKey=source.customProgramCacheKey;
         material.needsUpdate=true;
+        if(spectralRules.length&&global.THREE?.MeshBasicMaterial){const spectralHandle=await acquire(sourceMap,spectralRules,base||document.baseURI);slot.spectralHandle=spectralHandle;if(s.cancelled||retired||mesh.material!==original){releaseSlots(slots);return;}
+          slot.spectralMaterial=new global.THREE.MeshBasicMaterial({map:spectralHandle.texture,transparent:true,depthTest:true,depthWrite:false,alphaTest:.03,side:source.side,skinning:!!mesh.isSkinnedMesh,toneMapped:false,fog:false});slot.spectralMaterial.userData.hobunjiStatusSpectral=true;slot.spectralIndex=i;
+        }
       }
       if(!slots.length)return;
       if(s.cancelled||retired||mesh.material!==original){releaseSlots(slots);return;}
@@ -214,11 +218,13 @@ async function apply(root,anatomy,raw,base,amount=99){
       for(const slot of slots)slot.material.map=active?slot.handle.texture:slot.original.map;
       // Replace the complete array atomically; preserve non-textured slots and material indices.
       const material=Array.isArray(original)?replacements:replacements[0];
-      mesh.material=material;s.meshes.set(mesh,{original,material,slots,statusIds,geometry,onDispose,ruleKey:JSON.stringify(rules)});committed=true;
+      const spectralEmpty=[],spectralSlots=slots.filter(slot=>slot.spectralMaterial);
+      if(spectralSlots.length){const maps=originals.map((_,i)=>{const m=spectralSlots.find(slot=>slot.spectralIndex===i)?.spectralMaterial;if(m)return m;const empty=new global.THREE.MeshBasicMaterial({visible:false});spectralEmpty.push(empty);return empty;});spectralMeshes.set(mesh,Array.isArray(original)?maps:maps[0]);}
+      mesh.material=material;s.meshes.set(mesh,{original,material,slots,statusIds,geometry,onDispose,ruleKey:JSON.stringify(rules),spectralEmpty});committed=true;
     }catch(e){releaseSlots(slots);lastError=String(e.message||e);throw e;}
     finally{if(!committed)geometry?.removeEventListener?.('dispose',onDispose);}
   }));
   if(!s.cancelled)setBuildup(root,s.amount);
 }
-global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,bakeStatic,paintRuinPixels,progress,apply,clear,setBuildup,needsRefresh,debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth})});
+global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,bakeStatic,paintRuinPixels,progress,apply,clear,setBuildup,needsRefresh,hasSpectral:()=>spectralMeshes.size>0,forEachSpectralMesh:visit=>{for(const [mesh,material] of spectralMeshes)visit(mesh,material);},debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth,spectralMeshes:spectralMeshes.size})});
 })(typeof window!=='undefined'?window:globalThis);
