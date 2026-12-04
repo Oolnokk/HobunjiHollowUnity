@@ -27,7 +27,7 @@ for(const heldMode of ['tool','item','none']){
   }
 }
 assert.equal(router.seatedControlButtons(seat,true,null,meal)[2].swigFraction,'9/10');
-assert.equal(router.seatedControlButtons(seat,true,prayer,meal)[2].action,'temple_pray');
+assert.deepEqual(names(router.projectControlOverflow(router.seatedControlButtons(seat,true,prayer,meal),'seated')),['obj_stand','calendar_wait','overflow_control']);
 for(const phase of ['in','out']){
   const rows=router.seatedControlButtons({phase},true,prayer,meal);
   assert.deepEqual(names(rows),['obj_stand','calendar_wait']);
@@ -56,11 +56,11 @@ assert(press('action2','unavailable'));waitAvailable=false;end('unavailable');as
 assert(press('action1','standing'));seat.phase='out';end('standing');assert.equal(commits.length,0);
 seat.phase='active';waitAvailable=true;
 const game=read('docs/game.js');
-assert.match(game,/if \(sitInteraction\) return context\?\.worldOnly \? \[\] : seatedControlButtons\(\)/);
+assert.match(game,/if \(sitInteraction\) return context\?\.worldOnly \? \[\] : window\.GameplayInputRouter\.projectControlOverflow/);
 assert.match(game,/if \(sitInteraction\) return null; \/\/ Sitting relinquishes all world input offers/);
 assert.match(game,/enabled: !sitInteraction && !menuOpen && !dialogueOpen && !paused/);
-assert.match(game,/_seatedPressExecutor = physicalGameplayExecutor\(id\)/);
-assert.match(game,/physicalGameplayExecutor\(actionId\)/);
+assert.match(game,/_seatedPressExecutor = physicalGameplayExecutor\(id,/);
+assert.match(game,/physicalGameplayExecutor\(actionId,source\)/);
 assert.match(read('docs/js/calendar-system.js'),/if \(window\.GameplayInputRouter\?\.seatedControlsOwned\) return/);
 assert.match(read('docs/js/controller-modern-flow-bridge.js'),/if \(window\.GameplayInputRouter\?\.seatedControlsOwned\) return false/);
 assert.match(read('docs/js/temple-prayer-rest-blessings.js'),/if \(window\.GameplayInputRouter\?\.seatedControlsOwned\)/);
