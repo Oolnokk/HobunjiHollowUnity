@@ -65,7 +65,21 @@
     lastHit = { lungeMomentumBonusPxS, damageMultiplier: multipliers.health, footingMultiplier: multipliers.footing,
       afflictionMultiplier: multipliers.affliction, heavy: !!options.heavy, ranged: !!options.ranged,
       proneTarget: !!target?.prone, lowHealth: multipliers.lowHealth }; // Testable in the in-game trinket diagnostics.
-    return next(target, Number(amount) * multipliers.health, fromX, fromY, adjustedKnockback, adjusted);
+    const result=next(target, Number(amount) * multipliers.health, fromX, fromY, adjustedKnockback, adjusted);
+    // Only emit for a confirmed positive damage result, not a blocked or missed attack.
+    const actual=typeof result==='number'?result:Number(result?.actualDamage??result?.damageDealt??0);
+    if(actual>0){
+      const stat=key=>window.TrinketSystem?.statMultiplier?.(player,key)??1;
+      const root=target?.avatarRef?.group||target?.root||target?.mesh;
+      const api=window.ParticleCompositor;
+      const optionsFx={scene:combat?.deps?.getActiveScene?.(),getCamera:()=>combat?.deps?.getActiveCamera?.()};
+      // Aggregate each channel, so stacking copies cannot spam an effect.
+      if(lungeMomentumBonusPxS>0)api?.playAtAnchor?.('trinket-rebound',root,optionsFx);
+      else if(multipliers.footing!==1&&(stat('outgoingFootingDamage')!==1||(options.heavy&&stat('heavyFootingDamage')!==1)))api?.playAtAnchor?.('trinket-footing',root,optionsFx);
+      if(multipliers.health!==1&&(stat('outgoingHealthDamage')!==1||(multipliers.lowHealth&&stat('lowHealthDamage')!==1)||(lastHit.proneTarget&&stat('proneTargetDamage')!==1)||(options.ranged&&stat('rangedDamage')!==1)))api?.playAtAnchor?.('trinket-damage',root,optionsFx);
+      if(multipliers.affliction!==1&&stat('outgoingAffliction')!==1&&Object.values(options.fixedAfflictionBuildup||options.afflictionBonuses||{}).some(x=>Number(x)>0))api?.playAtAnchor?.('trinket-affliction',root,optionsFx);
+    }
+    return result;
   }
 
   function onActivity(event) {
@@ -79,6 +93,10 @@
     const ordinary = maxStamina * restoreFraction; // Used only when the wearer is not Exhausted.
     const black = 100 * restoreFraction; // While Exhausted, repay black debt instead; ordinary Stamina must remain zero.
     const result = window.ResourceSystem?.restoreStamina?.(player, ordinary, { exhaustionAmount: black });
+    if((typeof result==='number'&&result>0)||(result&&Object.values(result).some(value=>typeof value==='number'&&value>0))){
+      const root=window.PlayerBodyTransformComposer?.getPlayerMesh?.()||combat?.deps?.playerMesh||player.avatarRef?.group;
+      window.ParticleCompositor?.playAtAnchor?.('trinket-kill',root,{scene:combat?.deps?.getActiveScene?.(),getCamera:()=>combat?.deps?.getActiveCamera?.()});
+    }
     lastKill = { at: Date.now(), ordinaryRequested: ordinary, blackRequested: black,
       restored: result, enemy: event.creatureKey || event.label || 'enemy' };
   }
@@ -111,5 +129,6 @@
       incomingAffliction: modifier('incomingAffliction'), ordinaryStaminaRegen: modifier('ordinaryStaminaRegen'),
     } }),
   });
+  for(const id of ['trinket-rebound','trinket-footing','trinket-damage','trinket-affliction','trinket-kill'])window.ParticleCompositor?.load?.(id)?.catch(()=>{});
   window.__doubleEdgedTrinketsDebug = () => window.DoubleEdgedCombatTrinkets.debugSnapshot(); // Phone-friendly on-page diagnostics without developer console.
 })();

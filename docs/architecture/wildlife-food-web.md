@@ -39,3 +39,5 @@ Actual combat-equipped NPCs (bandits/Porakaneki) use the existing actor-vs-actor
 - `window.WildlifeFoodWeb.getDebug()` and `window.__farmLog` report hunting, defense, diving, chewing, and particle count for mobile-safe inspection.
 
 **Future extension:** Convert additional species' inherited foliage-patch predator logic to explicit `hunts` / food-resource declarations when their biological food relationships are authored. Do not replace them with invented diets.
+
+Wildlife digging visuals now play the shared ParticleCompositor's snow/dirt presets, retaining scene-local spawn height and the original randomized burst ranges. The old tickParticles entry is compatibility-only; compositor scheduling owns playback.

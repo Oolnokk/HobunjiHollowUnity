@@ -20,17 +20,17 @@
 <script src="../../js/authored-furniture-runtime.js?v=20261130caveMaterials1"></script>
 <script src="../../js/combat/weapon-enchantment-vfx.js?v=20261204particle4"></script>
 <script src="../../js/surface-stretch-uv-furniture.js?v=20261126hd96f961"></script>
-<script src="../../js/particle-compositor.js?v=20261204particle4"></script>
+<script src="../../js/particle-compositor.js?v=20261204particle5"></script>
 </head>
 <body>
 <header><div class="title"><h1>Particle &amp; Effect Compositor</h1><small>Hobunji Hollow · shared gameplay playback</small></div><div class="actions"><button id="new">New</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="import">Import JSON</button><button id="save">Save draft</button><button id="export">Export JSON</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
 <main class="workspace">
 <aside class="panel"><h2>Composition</h2><div class="fields"><label class="wide">Effect name<input id="effectName" type="text"></label><label class="wide">Effect ID<input id="effectId" type="text"></label><label>Seed<input id="seed" type="number" min="0" max="4294967295"></label><button id="randomSeed">Reroll seed</button></div>
 <div class="section"><h2>Layers</h2><div id="layers"></div><div class="actions"><button id="duplicate">Duplicate</button><button id="remove">Remove</button><button id="up">↑</button><button id="down">↓</button><button id="solo" aria-pressed="false">Solo</button></div></div>
-<div class="section"><h2>Preset library</h2><label>Choose an emitter<select id="presets"></select></label><button id="add">+ Add emitter</button><small>Rock/snow recipes use the existing dig fragment style. Magical shapes are drawn from the live enchantment library. Fire always uses the authored campfire.</small></div>
+<div class="section"><h2>Preset library</h2><label>Open shipped effect<select id="repoRecipe"><option value="">Choose an effect…</option><option value="trinket-dodge">dodge</option><option value="trinket-rebound">rebound</option><option value="trinket-footing">footing</option><option value="trinket-damage">damage</option><option value="trinket-affliction">affliction</option><option value="trinket-kill">kill</option><option value="trinket-resist">resist</option></select></label><label>Choose an emitter<select id="presets"></select></label><button id="add">+ Add emitter</button><small>Rock/snow recipes use the existing dig fragment style. Magical shapes are drawn from the live enchantment library. Fire always uses the authored campfire.</small></div>
 <div id="notice" role="status"></div><div id="error" class="error" role="alert"></div></aside>
 <section class="viewer"><div id="viewport"><div class="hint">Drag to orbit · pinch to zoom</div></div><div class="transport"><div class="actions"><button id="play">Play</button><button id="restart">Restart</button><button id="step">Step</button><label class="check"><input id="loop" type="checkbox" checked>Loop</label><label>Speed<select id="speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label><label>Scene<select id="environment"><option value="grass">Grass</option><option value="snow">Snow</option><option value="stone">Stone</option><option value="dark">Dark dungeon</option></select></label><label>Preview<select id="scenario"><option value="impact">Impact</option><option value="motion">Moving source</option><option value="transfer">Source → target</option></select></label></div><input id="scrub" type="range" min="0" max="2" step=".001" value="0" aria-label="Preview timeline"><div id="time" class="muted"></div><div id="diagnostics" class="diagnostics"></div></div><div class="timeline" id="timeline"></div></section>
 <aside class="panel" id="inspector"><h2>Emitter inspector</h2><div id="fields"></div><input id="pngFile" type="file" accept="image/png,.png" hidden></aside>
 </main>
-<script src="app.js?v=20261204particle4"></script>
+<script src="app.js?v=20261204particle5"></script>
 </body></html>

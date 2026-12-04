@@ -25,9 +25,9 @@
       glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
       facing:choice(r.facing,['camera','ground','free'],'camera'),space:choice(r.space,['released','attached','targeted'],'released'),
       anchor:choice(r.anchor,['origin','source','target'],'origin'),offset:vec(r.offset),rotation:vec(r.rotation),
-      distribution:choice(r.distribution,['point','ring','sphere','box','cone'],'point'),radius:num(r.radius,.12,0,5),
-      speed:num(r.speed,1,0,20),spread:num(r.spread,.8,0,3.14),gravity:num(r.gravity,3.8,-20,20),
-      drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),motion:choice(r.motion,['linear','swirl','converge','authored'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
+      distribution:choice(r.distribution,['point','ring','ring-edge','sphere','box','cone'],'point'),radius:num(r.radius,.12,0,5),
+      speed:num(r.speed,1,0,20),horizontalMin:num(r.horizontalMin,.3,0,20),horizontalMax:num(r.horizontalMax,1.3,0,20),verticalMin:num(r.verticalMin,.6,-20,20),verticalMax:num(r.verticalMax,2.2,-20,20),spread:num(r.spread,.8,0,3.14),gravity:num(r.gravity,3.8,-20,20),
+      drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),motion:choice(r.motion,['linear','swirl','converge','authored','dig'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
       stretch:num(r.stretch,1,.1,20),bounce:num(r.bounce,0,0,1),sizeCurve:curve(r.sizeCurve,[1,1,.8,.5,0]),opacityCurve:curve(r.opacityCurve,[1,1,.85,.45,0],1),glowCurve:curve(r.glowCurve,[1,1,.8,.4,0]),speedCurve:curve(r.speedCurve,[1,1,1,1,1]),furniture:null};
     if(type==='furniture'&&r.furniture&&typeof r.furniture==='object'&&r.furniture.type!=='fire') {
       const f=r.furniture; // Only supported furniture fields, no foreign part references.
@@ -51,9 +51,9 @@
     return Object.values(global.WeaponEnchantmentVFX?.ALIGNMENTS||{}).flatMap(a=>a.effects.map(e=>({id:e.id,label:e.label,style:e,alignment:a.id})));
   }
   function preset(key) {
-    const base={name:key,burst:18,size:.22,life:.7,speed:1.4,spread:1.1,gravity:3.8,radius:.15,distribution:'ring',spin:4,texture:'assets/textures/canvas.png'};
-    if(key==='snow')return normalizeLayer({...base,name:'Snow dig fragments',colorA:'#ffffff',colorB:'#c4d8e5'});
-    if(key==='rock')return normalizeLayer({...base,name:'Rock / dirt dig fragments',colorA:'#77695c',colorB:'#423d35'});
+    const base={name:key,burst:14,size:.264,sizeRandom:.5,life:.705,lifeRandom:.225/.705,gravity:3.8,radius:.15,distribution:'ring-edge',motion:'dig',spin:4,texture:'assets/textures/canvas.png',sizeCurve:[1,1,1,1,1],opacityCurve:[1,1,1,1,1]}; // Exact initial ranges of the former wildlife dig spray.
+    if(key==='snow')return normalizeLayer({...base,name:'Snow dig fragments',colorA:'#ffffff',colorB:'#ffffff'});
+    if(key==='rock')return normalizeLayer({...base,name:'Rock / dirt dig fragments',colorA:'#423d35',colorB:'#423d35'});
     if(key==='fire')return normalizeLayer({name:'Canonical campfire',type:'fire',duration:1,burst:0,rate:38,size:.19,life:.72,colorA:'#ffd45a',colorB:'#ff3d12',gravity:0});
     if(key==='ring')return normalizeLayer({name:'Impact ring',type:'ring',magicId:'dead-light-orb',burst:1,size:.4,life:.55,lifeRandom:0,sizeRandom:0,gravity:0,speed:0,spread:0,radius:0,glow:1,blend:'additive',facing:'ground',sizeCurve:[.1,1,2,3,4],colorA:'#c6e4ff',colorB:'#78baff'});
     if(key==='beam')return normalizeLayer({name:'Source → target beam',type:'beam',burst:1,size:.16,sizeRandom:0,life:1,lifeRandom:0,anchor:'source',gravity:0,speed:0,spin:0,blend:'additive',glow:.7,colorA:'#b7d7ff',colorB:'#816aff',sizeCurve:[.1,1,1,.8,0]});
@@ -197,13 +197,14 @@
     }
     function spawn(){
       if(!pool.length)return;
-      const p=pool.pop(),angle=rnd()*Math.PI*2,rad=l.radius*Math.sqrt(rnd()),elevation=rnd()*2-1;
+      const p=pool.pop(),angle=rnd()*Math.PI*2,rad=l.distribution==='ring-edge'?l.radius:l.radius*Math.sqrt(rnd()),elevation=rnd()*2-1;
       let x=0,y=0,z=0;
-      if(l.distribution==='ring'||l.distribution==='cone'){x=Math.cos(angle)*rad;z=Math.sin(angle)*rad;}
+      if(l.distribution==='ring'||l.distribution==='ring-edge'||l.distribution==='cone'){x=Math.cos(angle)*rad;z=Math.sin(angle)*rad;}
       else if(l.distribution==='sphere'){x=Math.cos(angle)*rad*Math.sqrt(1-elevation*elevation);z=Math.sin(angle)*rad*Math.sqrt(1-elevation*elevation);y=rad*elevation;}
       else if(l.distribution==='box'){x=(rnd()*2-1)*l.radius;y=(rnd()*2-1)*l.radius;z=(rnd()*2-1)*l.radius;}
       const theta=rnd()*l.spread,speed=l.speed*(.65+rnd()*.7);
-      velocity.set(Math.cos(angle)*Math.sin(theta)*speed,Math.cos(theta)*speed,Math.sin(angle)*Math.sin(theta)*speed).applyQuaternion(rotation);
+      if(l.motion==='dig'){const horizontal=l.horizontalMin+(l.horizontalMax-l.horizontalMin)*rnd(),vertical=l.verticalMin+(l.verticalMax-l.verticalMin)*rnd();velocity.set(Math.cos(angle)*horizontal,vertical,Math.sin(angle)*horizontal).applyQuaternion(rotation);}
+      else velocity.set(Math.cos(angle)*Math.sin(theta)*speed,Math.cos(theta)*speed,Math.sin(angle)*Math.sin(theta)*speed).applyQuaternion(rotation);
       p.x=x;p.y=y;p.z=z;p.vx=velocity.x;p.vy=velocity.y;p.vz=velocity.z;p.age=0;
       if(l.space!=='attached'){p.x+=origin.x;p.y+=origin.y;p.z+=origin.z;}
       p.baseX=p.x;p.baseY=p.y;p.speed=speed;p.motion=authoredStyle?.motion;p.floor=l.space==='attached'?0:origin.y;p.life=l.life*(1+(rnd()*2-1)*l.lifeRandom);p.size=l.size*(1+(rnd()*2-1)*l.sizeRandom);p.phase=rnd()*Math.PI*2;live.push(p);
@@ -248,7 +249,7 @@
         layers.push(makeLayer(T,root,l,(def.seed+Math.imul(index+1,2654435761))>>>0,cap,options));remaining-=cap;capacity+=cap;
       }
     }catch(e){for(const l of layers)l.dispose();options.scene.remove(root);throw e;}
-    const instance={root,capacity,spriteCapacity,get time(){return time;},get liveCount(){return liveCount;},get done(){return disposed||time>=def.duration;},get disposed(){return disposed;},
+    const instance={root,id:def.id,capacity,spriteCapacity,get time(){return time;},get liveCount(){return liveCount;},get done(){return disposed||time>=def.duration;},get disposed(){return disposed;},
       update(dt,camera=options.getCamera?.()||options.camera){if(disposed)return;dt=num(dt,0,0,.25);if(!dt)return;time+=dt;liveCount=0;for(const l of layers)liveCount+=l.update(dt,time,camera);root.updateMatrixWorld(true);},
       dispose(){if(disposed)return;disposed=true;for(const l of layers)l.dispose();root.parent?.remove(root);liveCount=0;active.delete(instance);if(!active.size&&schedulerRegistered)global.RuntimeFrameScheduler?.setEnabled(ID,false);}};
     return instance;
@@ -317,7 +318,8 @@
       active.add(instance);global.RuntimeFrameScheduler.setEnabled(ID,true);ensureProbe();return instance;
     }catch(e){instance?.dispose();lastError=String(e.message||e);return null;}
   }
+  function count(id){let n=0;for(const i of active)if(i.id===id)n+=i.capacity;return n;}
   function clear(scene){for(const i of active)if(!scene||i.root.parent===scene)i.dispose();}
   function debugSnapshot(){let particles=0,capacity=0,sprites=0;for(const i of active){particles+=i.liveCount;capacity+=i.capacity;sprites+=i.spriteCapacity;}return {effects:active.size,particles,capacity,sprites,geometrySources:geoCache.size,textures:texCache.size,lastError};}
-  global.ParticleCompositor=Object.freeze({LIMITS,normalize,normalizeLayer,sampleCurve,rng,preset,magicPresets,importedFurniture,create,register,load,play,playAtAnchor,clear,debugSnapshot});
+  global.ParticleCompositor=Object.freeze({LIMITS,normalize,normalizeLayer,sampleCurve,rng,preset,magicPresets,importedFurniture,create,register,load,play,playAtAnchor,count,clear,debugSnapshot});
 })(typeof window !== 'undefined' ? window : globalThis);

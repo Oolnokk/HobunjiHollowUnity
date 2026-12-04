@@ -93,6 +93,9 @@ jobs:
       - name: Pants GPU/CPU skinning and Nuhongan torso-to-cuff fit in real Three.js r128
         if: steps.select.outputs.needs_deps == 'true'
         run: node scripts/test-pants-gpu-skin-parity.js
+      - name: Particle compositor actual magical sprite and geometry pixels
+        if: steps.select.outputs.particle_compositor == 'true'
+        run: node scripts/test-particle-compositor-browser.js
       - name: Experimental depth outline pixel regression in real WebGL r128
         if: steps.select.outputs.depth_ink == 'true'
         run: node scripts/test-depth-outline-experiments-browser.js

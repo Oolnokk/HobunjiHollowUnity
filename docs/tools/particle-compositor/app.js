@@ -34,7 +34,7 @@
   }
   function makeSection(parent,title,open=true){const d=el('details');d.open=open;d.append(el('summary',title));const f=el('div',undefined,'fields');d.append(f);parent.append(d);return f;}
   function property(f,label,key,kind='number',opts={}){
-    const l=def.layers[selected];return field(f,label,kind,l[key],opts,value=>change(d=>{d.layers[selected][key]=value;},false));
+    const l=def.layers[selected];return field(f,label,kind,l[key],opts,value=>change(d=>{d.layers[selected][key]=value;},key==='motion'));
   }
   function numbers(f,spec){for(const [label,key,min,max,step] of spec)property(f,label,key,'number',{min,max,step});}
   function select(f,label,key,options){property(f,label,key,'select',{options});}
@@ -56,7 +56,7 @@
       const emission=makeSection(host,'Emission',true);
       if(l.type!=='furniture')numbers(emission,[['Burst','burst',0,256,1]]);
       numbers(emission,[['Rate / s','rate',0,120,1],['Lifetime (s)','life',.05,8,.05]]);
-      if(l.type!=='furniture'){numbers(emission,[['Lifetime variation','lifeRandom',0,.95,.05]]);select(emission,'Distribution','distribution',['point','ring','sphere','box','cone']);}
+      if(l.type!=='furniture'){numbers(emission,[['Lifetime variation','lifeRandom',0,.95,.05]]);select(emission,'Distribution','distribution',['point','ring','ring-edge','sphere','box','cone']);}
       numbers(emission,[['Radius (tiles)','radius',0,5,.05]]);
     }
     const appearance=makeSection(host,'Appearance',true);
@@ -81,7 +81,7 @@
     vector(anchor,'Offset','offset');vector(anchor,'Rotation °','rotation');
     if(l.type!=='fire'){
       const motion=makeSection(host,'Motion',false);numbers(motion,[['Speed','speed',0,20,.05],['Spread (rad)','spread',0,3.14,.05],['Gravity','gravity',-20,20,.1]]);
-      if(l.type!=='furniture'){numbers(motion,[['Drag','drag',0,12,.1],['Spin (rad/s)','spin',-30,30,.1],['Bounce','bounce',0,1,.05]]);select(motion,'Motion','motion',['linear','swirl','converge','authored']);numbers(motion,[['Motion strength','motionStrength',0,5,.05]]);}
+      if(l.type!=='furniture'){numbers(motion,[['Drag','drag',0,12,.1],['Spin (rad/s)','spin',-30,30,.1],['Bounce','bounce',0,1,.05]]);select(motion,'Motion','motion',['linear','swirl','converge','authored','dig']);numbers(motion,[['Motion strength','motionStrength',0,5,.05]]);if(l.motion==='dig')numbers(motion,[['Horizontal min','horizontalMin',0,20,.05],['Horizontal max','horizontalMax',0,20,.05],['Vertical min','verticalMin',-20,20,.05],['Vertical max','verticalMax',-20,20,.05]]);}
     }
     if(l.type!=='fire'&&l.type!=='furniture'){
       const curves=makeSection(host,'Lifetime curves',false);curveEditor(curves,'Size multiplier','sizeCurve',4);curveEditor(curves,'Opacity multiplier','opacityCurve',1);curveEditor(curves,'Glow multiplier','glowCurve',4);curveEditor(curves,'Speed multiplier','speedCurve',4);
@@ -199,6 +199,7 @@
     const blob=new Blob([JSON.stringify(A.normalize(def),null,2)+'\n'],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=def.id+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Exported '+def.id+'.json');
   }
   function bind(){
+    $('repoRecipe').onchange=async()=>{const id=$('repoRecipe').value;if(!id)return;try{const response=await fetch(assetBase+'config/particle-effects/'+id+'.json',{cache:'no-cache'});if(!response.ok)throw new Error('Recipe unavailable: '+id);importJson(await response.json());playing=true;rebuildPreview();}catch(e){error(e);}finally{$('repoRecipe').value='';}};
     const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
     for(const p of presetOptions){const o=el('option',p.label);o.value=p.value;$('presets').append(o);}
     $('new').onclick=()=>{if(confirm('Start a new composition? You can undo this.'))replace({version:1,id:'new-effect',name:'New effect',seed:1,layers:[]},0);};
