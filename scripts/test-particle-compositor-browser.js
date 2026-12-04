@@ -50,9 +50,10 @@ const {chromium}=require('playwright');
     await editor.goto('http://127.0.0.1:'+server.address().port+'/docs/tools/particle-compositor/index.html',{waitUntil:'domcontentloaded'});
     await editor.waitForFunction(()=>window.ParticleCompositorEditor?.debugSnapshot().live>0,null,{timeout:30000});
     await editor.selectOption('#presets','spirit-wisp');await editor.locator('#add').click();await editor.locator('#solo').click();
+    await editor.locator('#viewport').scrollIntoViewIfNeeded(); // Mobile editors suspend offscreen previews while inspecting controls.
     await editor.waitForFunction(()=>window.ParticleCompositorEditor?.debugSnapshot().live>0,null,{timeout:30000});
     const snap=await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot());
     assert.ok(snap.playing&&snap.magicPresets>=12&&!snap.error,JSON.stringify(snap));
     assert.deepEqual(editorErrors,[]);assert.ok(await editor.locator('#textureThumb').isVisible());await editor.close();
   }finally{await browser.close();server.close();}
-})().catch(e=>{console.error(e);process.exitCode=1;});
+})().catch(e=>{server.close();console.error(e);process.exitCode=1;});

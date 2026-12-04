@@ -74,3 +74,17 @@ const source = fs.readFileSync('docs/js/particle-compositor.js','utf8');
   assert.ok(A.debugSnapshot().capacity<=A.LIMITS.totalParticles);assert.ok(handles.length<=A.LIMITS.instances);A.clear(currentScene);assert.equal(A.debugSnapshot().effects,0);assert.equal(enabled,false);assert.ok(disposal>0);
 })(window => vm.runInNewContext(source,{window}),assert);
 console.log('Particle compositor: validation, pooling, scheduler, imported fire, shared shapes and scene cleanup verified');
+
+// A game hit can return undefined; feedback must depend on the actual Health loss.
+{
+  const fired=[];const player={x:1,y:2,health:90,maxHealth:100};
+  const window={Combat:{deps:{player},init(){},update(){}},ResourceSystem:{statModifier:(entity,key)=>key==='outgoingHealthDamage'?1.4:1,getEffectiveMax:()=>100,getAffliction:()=>0},TrinketSystem:{statMultiplier:(entity,key)=>key==='outgoingHealthDamage'?1.4:1},ParticleCompositor:{playAtAnchor:id=>fired.push(id)}};
+  vm.runInNewContext(fs.readFileSync('docs/js/combat/double-edged-combat-trinkets.js','utf8'),{window});
+  const api=window.DoubleEdgedCombatTrinkets,target={health:100,footing:100,root:{}};
+  api.modifyPlayerHit(target,10,1,2,0,{attacker:player},(victim,amount)=>{victim.health-=amount;});
+  assert.equal(fired.join(','),'trinket-damage');
+  api.modifyPlayerHit(target,10,1,2,0,{attacker:player},()=>false);
+  assert.equal(fired.length,1);
+  api.modifyPlayerHit(target,10,1,2,0,{attacker:player},()=>{});
+  assert.equal(fired.length,1);
+}
