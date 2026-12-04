@@ -37,7 +37,7 @@
   }
   function makeSection(parent,title,open=true){const d=el('details');d.open=open;d.append(el('summary',title));const f=el('div',undefined,'fields');d.append(f);parent.append(d);return f;}
   function property(f,label,key,kind='number',opts={}){
-    const l=def.layers[selected];return field(f,label,kind,l[key],opts,value=>change(d=>{const layer=d.layers[selected];if(key==='motion'&&value==='scattershot'&&layer.motion!=='scattershot'){Object.assign(layer,{speed:Math.max(2.5,layer.speed),life:.3,lifeRandom:.12,drag:5,speedCurve:[1,.65,.22,.05,0],opacityCurve:[1,1,.85,.35,0],sizeCurve:[1,1,.85,.6,0]});}layer[key]=value;},['motion','magicId','space','distribution'].includes(key)));
+    const l=def.layers[selected];return field(f,label,kind,l[key],opts,value=>change(d=>{const layer=d.layers[selected];if(key==='motion'&&value==='scattershot'&&layer.motion!=='scattershot'){Object.assign(layer,{orientation:'velocity',speed:Math.max(2.5,layer.speed),life:.3,lifeRandom:.12,drag:5,speedCurve:[1,.65,.22,.05,0],opacityCurve:[1,1,.85,.35,0],sizeCurve:[1,1,.85,.6,0]});}if(key==='motion'&&value==='pulse-rays'&&layer.motion!=='pulse-rays'){Object.assign(layer,{orientation:'velocity',radius:.14,life:.65,lifeRandom:0,stretch:2.1,sizeCurve:[.4,1,.65,1,0],opacityCurve:[0,1,.85,.65,0]});}layer[key]=value;},['motion','magicId','space','distribution','orientation'].includes(key)));
   }
   function numbers(f,spec){for(const [label,key,min,max,step] of spec)property(f,label,key,'number',{min,max,step});}
   function select(f,label,key,options){property(f,label,key,'select',{options});}
@@ -51,19 +51,19 @@
     draw();
   }
   function renderFields(){
-    const host=$('fields');host.replaceChildren();const l=def.layers[selected];if(!l){host.append(el('p','Add a preset to start.','muted'));return;}const scatter=l.motion==='scattershot';
+    const host=$('fields');host.replaceChildren();const l=def.layers[selected];if(!l){host.append(el('p','Add a preset to start.','muted'));return;}const rays=l.motion==='pulse-rays',scatter=l.motion==='scattershot',radial=scatter||rays;
     const basic=makeSection(host,'Emitter',true);property(basic,'Name','name','text',{wide:true}).addEventListener('change',renderLayers);
     basic.append(el('small',l.type==='fire'?'Canonical campfire · color and scale only':l.type==='furniture'?'Imported furniture renderer · uses original emitter behavior':l.type+' particles','wide muted'));
     numbers(basic,[['Start (s)','start',0,30,.05],['Emit duration (s)','duration',0,30,.05]]);
     if(l.type!=='fire'){
       const emission=makeSection(host,'Emission',true);
       if(l.type!=='furniture')numbers(emission,[['Burst','burst',0,256,1]]);
-      numbers(emission,[...(!scatter?[['Rate / s','rate',0,120,1]]:[]),['Lifetime (s)','life',.05,8,.05]]);
-      if(l.type!=='furniture'){numbers(emission,[['Lifetime variation','lifeRandom',0,.95,.05]]);if(!scatter)select(emission,'Distribution','distribution',['point','ring','ring-edge','sphere','box','cone','surface']);}
+      numbers(emission,[...(!radial?[['Rate / s','rate',0,120,1]]:[]),['Lifetime (s)','life',.05,8,.05]]);
+      if(l.type!=='furniture'){numbers(emission,[['Lifetime variation','lifeRandom',0,.95,.05]]);if(!radial)select(emission,'Distribution','distribution',['point','ring','ring-edge','sphere','box','cone','surface']);}
       if(!scatter)numbers(emission,[['Radius (tiles)','radius',0,5,.05]]);
     }
     const appearance=makeSection(host,'Appearance',true);const occlusion=el('label',undefined,'check wide'),oc=el('input');oc.type='checkbox';oc.checked=l.occludesActor;oc.onchange=()=>change(d=>{d.layers[selected].occludesActor=oc.checked;},false);occlusion.append(oc,document.createTextNode('Occluding particle core (normal blend)'));appearance.append(occlusion);
-    if(['magic','png','ring','trail','beam'].includes(l.type)){const row=el('label',undefined,'check wide'),ink=el('input');ink.type='checkbox';ink.id='particleOutline2D';ink.checked=l.outline2D;ink.onchange=()=>change(d=>{d.layers[selected].outline2D=ink.checked;});row.append(ink,document.createTextNode('2D black outline'));appearance.append(row);if(l.outline2D)appearance.append(el('small','Black sprite silhouette; the core uses normal blending and glow stays additive.','wide muted'));}
+    if(['magic','png','ring','trail','beam'].includes(l.type)){const row=el('label',undefined,'check wide'),ink=el('input');ink.type='checkbox';ink.id='particleOutline2D';ink.checked=l.outline2D;ink.onchange=()=>change(d=>{d.layers[selected].outline2D=ink.checked;});row.append(ink,document.createTextNode('2D black outline'));appearance.append(row);if(l.outline2D){numbers(appearance,[['Outline thickness (texture px)','outlineThickness',1,8,1]]);appearance.append(el('small','Black sprite silhouette; the core uses normal blending and glow stays additive.','wide muted'));}}
     if(l.type==='geometry')select(appearance,'Geometry','shape',['tetrahedron','box','octahedron']);
     if(l.type==='magic'||l.type==='ring')select(appearance,'Authored magical form','magicId',A.magicPresets().map(p=>({value:p.id,label:p.label})));
     property(appearance,'Start color','colorA','color');property(appearance,'End color','colorB','color');
@@ -72,6 +72,7 @@
       numbers(appearance,[['Size variation','sizeRandom',0,.95,.05],['Opacity','opacity',0,1,.05],['Glow','glow',0,3,.05],['Stretch','stretch',.1,20,.1]]);
       select(appearance,'Blend','blend',['normal','additive']);
       if(l.type!=='geometry')select(appearance,'Plane alignment','facing',['camera','ground','free']);
+      if(!['beam','ribbon'].includes(l.type)){select(appearance,'Orientation','orientation',[...(!radial?[{value:'spin',label:'Spin'}]:[]),{value:'fixed',label:'Fixed (no spin)'},{value:'velocity',label:'Face movement'}]);numbers(appearance,[['Direction offset (°)','orientationOffset',-180,180,1]]);if(l.orientation==='velocity')appearance.append(el('small','Texture top (+Y) points along motion; adjust offset for sideways artwork.','wide muted'));}
       if(l.type==='geometry'||l.type==='png'||l.type==='magic'){
         const img=el('img');img.id='textureThumb';img.className='wide';img.alt='Current particle silhouette';
         const magical=l.type==='magic'&&A.magicPresets().find(p=>p.id===l.magicId);
@@ -91,15 +92,15 @@
     for(const id of anatomyIds.filter(x=>x!=='surface')){const row=el('label',undefined,'check'),check=el('input');check.type='checkbox';check.checked=picked.has(id);check.disabled=!check.checked&&picked.size>=6;row.append(check,document.createTextNode(labelFor(id)));check.onchange=()=>change(d=>{const s=new Set(d.layers[selected].anchors.length?d.layers[selected].anchors:[d.layers[selected].anchor]);if(check.checked)s.add(id);else s.delete(id);d.layers[selected].anchors=[...s].slice(0,6);if(s.size)d.layers[selected].anchor=[...s][0];});multi.append(row);}
     const disclosure=el('details',undefined,'wide');disclosure.append(el('summary','Multiple anatomical anchors'),multi);anchor.append(disclosure);
     if(l.type==='beam'||l.space==='targeted')field(anchor,'Destination anchor','select',l.targetAnchor,{options:choices,wide:true},v=>change(d=>{d.layers[selected].targetAnchor=v;}));
-    for(const [key,label] of [['inheritRotation','Inherit anchor rotation'],['inheritScale','Inherit anchor scale'],['inheritVelocity','Inherit anchor velocity']]){if(scatter&&key==='inheritVelocity')continue;const row=el('label',undefined,'check wide'),input=el('input');input.type='checkbox';input.checked=l[key];input.onchange=()=>change(d=>{d.layers[selected][key]=input.checked;},false);row.append(input,document.createTextNode(label));anchor.append(row);}
-    if(!scatter&&l.type!=='fire'&&l.type!=='furniture')select(anchor,'Simulation space','space',['released','attached','targeted']);
+    for(const [key,label] of [['inheritRotation','Inherit anchor rotation'],['inheritScale','Inherit anchor scale'],['inheritVelocity','Inherit anchor velocity']]){if(radial&&key==='inheritVelocity')continue;const row=el('label',undefined,'check wide'),input=el('input');input.type='checkbox';input.checked=l[key];input.onchange=()=>change(d=>{d.layers[selected][key]=input.checked;},false);row.append(input,document.createTextNode(label));anchor.append(row);}
+    if(!radial&&l.type!=='fire'&&l.type!=='furniture')select(anchor,'Simulation space','space',['released','attached','targeted']);
     vector(anchor,'Offset','offset');vector(anchor,'Rotation °','rotation');
     if(l.type!=='fire'){
-      const motion=makeSection(host,'Motion',scatter);numbers(motion,[['Speed','speed',0,20,.05],...(!scatter?[['Spread (rad)','spread',0,3.14,.05],['Gravity','gravity',-20,20,.1]]:[])]);
-      if(l.type!=='furniture'){numbers(motion,[['Drag','drag',0,12,.1],...(!scatter?[['Spin (rad/s)','spin',-30,30,.1],['Bounce','bounce',0,1,.05]]:[])]);select(motion,'Motion','motion',['linear','swirl','converge','authored','dig',...(['magic','png','geometry','ring','trail'].includes(l.type)?['scattershot']:[])]);if(l.motion==='scattershot')motion.append(el('small','Scattershot: one radial impulse per cycle, fixed orientation, no gravity or continuous emission. Duration controls the pause between cycling bursts.','wide muted'));if(!scatter)numbers(motion,[['Motion strength','motionStrength',0,5,.05]]);if(l.motion==='dig')numbers(motion,[['Horizontal min','horizontalMin',0,20,.05],['Horizontal max','horizontalMax',0,20,.05],['Vertical min','verticalMin',-20,20,.05],['Vertical max','verticalMax',-20,20,.05]]);}
+      const motion=makeSection(host,'Motion',radial);if(!rays)numbers(motion,[['Speed','speed',0,20,.05],...(!radial?[['Spread (rad)','spread',0,3.14,.05],['Gravity','gravity',-20,20,.1]]:[])]);
+      if(l.type!=='furniture'){if(!rays)numbers(motion,[['Drag','drag',0,12,.1],...(!radial?[...(l.orientation==='spin'?[['Spin (rad/s)','spin',-30,30,.1]]:[]),['Bounce','bounce',0,1,.05]]:[])]);select(motion,'Motion','motion',['linear','swirl','converge','authored','dig',...(['magic','png','geometry','ring','trail'].includes(l.type)?['scattershot']:[]),...(['magic','png'].includes(l.type)?['pulse-rays']:[])]);if(scatter)motion.append(el('small','Scattershot: one radial impulse per cycle, no tumbling or falling. Duration controls the pause between bursts.','wide muted'));if(rays)motion.append(el('small','Pulse rays stay at a fixed radius on the live anchor. Size and opacity curves control the pulse.','wide muted'));if(!radial)numbers(motion,[['Motion strength','motionStrength',0,5,.05]]);if(l.motion==='dig')numbers(motion,[['Horizontal min','horizontalMin',0,20,.05],['Horizontal max','horizontalMax',0,20,.05],['Vertical min','verticalMin',-20,20,.05],['Vertical max','verticalMax',-20,20,.05]]);}
     }
     if(l.type!=='fire'&&l.type!=='furniture'){
-      const curves=makeSection(host,'Lifetime curves',false);curveEditor(curves,'Size multiplier','sizeCurve',4);curveEditor(curves,'Opacity multiplier','opacityCurve',1);curveEditor(curves,'Glow multiplier','glowCurve',4);curveEditor(curves,'Speed multiplier','speedCurve',4);
+      const curves=makeSection(host,'Lifetime curves',false);curveEditor(curves,'Size multiplier','sizeCurve',4);curveEditor(curves,'Opacity multiplier','opacityCurve',1);curveEditor(curves,'Glow multiplier','glowCurve',4);if(!rays)curveEditor(curves,'Speed multiplier','speedCurve',4);
     }
   }
   function renderLayers(){
@@ -298,7 +299,7 @@
     populateStatuses().catch(e=>error(e));
     $('npcPicker').onchange=()=>{if($('reference').value==='npc')updateReference();};$('showAnchors').onchange=()=>render();
     $('repoRecipe').onchange=async()=>{const id=$('repoRecipe').value;if(!id)return;try{const response=await fetch(assetBase+'config/particle-effects/'+id+'.json',{cache:'no-cache'});if(!response.ok)throw new Error('Recipe unavailable: '+id);importJson(await response.json());playing=true;rebuildPreview();}catch(e){error(e);}finally{$('repoRecipe').value='';}};
-    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'scattershot',label:'Scattershot · sharp pain'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'ribbon',label:'Continuous ribbon'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
+    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'scattershot',label:'Scattershot · sharp pain'},{value:'pulse-rays',label:'Pulsing pain rays'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'ribbon',label:'Continuous ribbon'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
     for(const p of presetOptions){const o=el('option',p.label);o.value=p.value;$('presets').append(o);}
     $('new').onclick=()=>{if(confirm('Start a new composition? You can undo this.'))replace({version:1,id:'new-effect',name:'New effect',seed:1,layers:[]},0);};
     $('undo').onclick=()=>undo();$('redo').onclick=()=>undo(true);

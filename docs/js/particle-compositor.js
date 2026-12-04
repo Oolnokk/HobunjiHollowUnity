@@ -23,12 +23,12 @@
       size:num(r.size,.12,.005,5),sizeRandom:num(r.sizeRandom,.35,0,.95),
       shape:choice(r.shape,['tetrahedron','box','octahedron'],'tetrahedron'),magicId:str(r.magicId,'spirit-wisp'),
       texture:normalTexture(r.texture),colorA:color(r.colorA),colorB:color(r.colorB,color(r.colorA)),
-      outline2D:r.outline2D===true&&['magic','png','ring','trail','beam'].includes(type),occludesActor:r.occludesActor===true,glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
+      outline2D:r.outline2D===true&&['magic','png','ring','trail','beam'].includes(type),outlineThickness:int(r.outlineThickness,2,1,8),occludesActor:r.occludesActor===true,glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
       facing:choice(r.facing,['camera','ground','free'],'camera'),space:type==='beam'||r.distribution==='surface'?'released':choice(r.space,['released','attached','targeted'],'released'),
       anchor:choice(r.anchor,anchorIds,'origin'),anchors:Array.isArray(r.anchors)?[...new Set(r.anchors.filter(id=>anchorIds.includes(id)))].slice(0,6):[],targetAnchor:choice(r.targetAnchor,anchorIds,'target'),inheritRotation:r.inheritRotation===true,inheritScale:r.inheritScale===true,inheritVelocity:r.inheritVelocity===true,offset:vec(r.offset),rotation:vec(r.rotation),
       distribution:choice(r.distribution,['point','ring','ring-edge','sphere','box','cone','surface'],'point'),radius:num(r.radius,.12,0,5),
       speed:num(r.speed,1,0,20),horizontalMin:num(r.horizontalMin,.3,0,20),horizontalMax:num(r.horizontalMax,1.3,0,20),verticalMin:num(r.verticalMin,.6,-20,20),verticalMax:num(r.verticalMax,2.2,-20,20),spread:num(r.spread,.8,0,3.14),gravity:num(r.gravity,3.8,-20,20),
-      drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),motion:choice(r.motion,['linear','swirl','converge','authored','dig','scattershot'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
+      drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),orientation:choice(r.orientation,['spin','fixed','velocity'],r.motion==='scattershot'||r.motion==='pulse-rays'?'velocity':'spin'),orientationOffset:num(r.orientationOffset,0,-180,180),motion:choice(r.motion,['linear','swirl','converge','authored','dig','scattershot','pulse-rays'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
       stretch:num(r.stretch,1,.1,20),bounce:num(r.bounce,0,0,1),sizeCurve:curve(r.sizeCurve,[1,1,.8,.5,0]),opacityCurve:curve(r.opacityCurve,[1,1,.85,.45,0],1),glowCurve:curve(r.glowCurve,[1,1,.8,.4,0]),speedCurve:curve(r.speedCurve,[1,1,1,1,1]),furniture:null};
     if(l.motion==='scattershot'){
       if(!['magic','png','geometry','ring','trail'].includes(type))l.motion='linear';
@@ -36,6 +36,12 @@
         l.distribution='point';l.radius=0;l.rate=0;l.space='released';l.inheritVelocity=false;l.spin=0;l.gravity=0;l.bounce=0;l.drag=num(r.drag,5,0,12);l.speedCurve=curve(r.speedCurve,[1,.65,.22,.05,0]);
       }
     }
+    if(l.motion==='pulse-rays'){
+      if(!['magic','png'].includes(type))l.motion='linear';
+      else {l.distribution='point';l.rate=0;l.space='attached';l.inheritVelocity=false;l.spin=0;l.gravity=0;l.bounce=0;l.speed=0;l.drag=0;}
+    }
+    if(['scattershot','pulse-rays'].includes(l.motion)&&l.orientation==='spin')l.orientation='velocity';
+    if(l.orientation!=='spin')l.spin=0;
     if(type==='furniture'&&r.furniture&&typeof r.furniture==='object'&&r.furniture.type!=='fire') {
       const f=r.furniture; // Only supported furniture fields, no foreign part references.
       l.furniture={id:str(f.id,'imported'),name:str(f.name,'Furniture emitter'),type:str(f.type,'sparkle'),enabled:true,position:{x:0,y:0,z:0},rotation:{x:0,y:0,z:0},size:l.size,rate:l.rate,lifetime:l.life,speed:l.speed,spread:l.spread,gravity:l.gravity,radius:l.radius,colorA:l.colorA,colorB:l.colorB};
@@ -62,6 +68,7 @@
     if(key==='snow')return normalizeLayer({...base,name:'Snow dig fragments',colorA:'#ffffff',colorB:'#ffffff'});
     if(key==='rock')return normalizeLayer({...base,name:'Rock / dirt dig fragments',colorA:'#423d35',colorB:'#423d35'});
     if(key==='fire')return normalizeLayer({name:'Canonical campfire',type:'fire',duration:1,burst:0,rate:38,size:.19,life:.72,colorA:'#ffd45a',colorB:'#ff3d12',gravity:0});
+    if(key==='pulse-rays')return normalizeLayer({name:'Pulsing pain rays',type:'magic',magicId:'sleet-needle',motion:'pulse-rays',orientation:'velocity',burst:6,duration:.5,life:.65,lifeRandom:0,size:.14,sizeRandom:0,stretch:2.1,radius:.14,outline2D:true,outlineThickness:2,occludesActor:true,colorA:'#ffe4bd',colorB:'#f5bc83',opacityCurve:[0,1,.85,.65,0],sizeCurve:[.4,1,.65,1,0]});
     if(key==='scattershot')return normalizeLayer({name:'Scattershot · sharp pain',type:'magic',magicId:'stone-spray',motion:'scattershot',burst:9,life:.3,lifeRandom:.12,size:.13,sizeRandom:.22,speed:2.8,drag:5,outline2D:true,occludesActor:true,colorA:'#ffe9d4',colorB:'#e9a489',opacityCurve:[1,1,.85,.35,0],sizeCurve:[1,1,.85,.6,0]});
     if(key==='ring')return normalizeLayer({name:'Impact ring',type:'ring',magicId:'dead-light-orb',burst:1,size:.4,life:.55,lifeRandom:0,sizeRandom:0,gravity:0,speed:0,spread:0,radius:0,glow:1,blend:'additive',facing:'ground',sizeCurve:[.1,1,2,3,4],colorA:'#c6e4ff',colorB:'#78baff'});
     if(key==='beam')return normalizeLayer({name:'Source → target beam',type:'beam',burst:1,size:.16,sizeRandom:0,life:1,lifeRandom:0,anchor:'source',gravity:0,speed:0,spin:0,blend:'additive',glow:.7,colorA:'#b7d7ff',colorB:'#816aff',sizeCurve:[.1,1,1,.8,0]});
@@ -94,10 +101,10 @@
     },g=>g.dispose());
   }
   // Raster silhouette outline: one cached PNG-like texture, no extra mesh, pass or per-particle shader.
-  function outlineCanvas(source) {
+  function outlineCanvas(source,radius) {
     const w=source.naturalWidth||source.width,h=source.naturalHeight||source.height;
     if(!w||!h||w>2048||h>2048)throw Error('2D particle outline requires a decoded PNG up to 2048 × 2048.');
-    const radius=Math.max(1,Math.min(8,Math.round(Math.min(w,h)/32))); // Two source texels for a standard 64px enchantment shape.
+    radius=int(radius,2,1,8); // Authored source texels, independent of world size.
     const canvas=global.document.createElement('canvas');canvas.width=w+radius*2;canvas.height=h+radius*2;
     const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
     // Dilate the alpha silhouette with integer offsets; paint the expanded alpha black.
@@ -106,25 +113,56 @@
     ctx.globalCompositeOperation='source-over';ctx.drawImage(source,radius,radius);
     return canvas;
   }
+  const outlineKeys=new WeakMap(); // Distinguish thicknesses without owning borrowed texture identities.
+  function outlineKey(tex,radius){let keys=outlineKeys.get(tex);if(!keys){keys=new Map();outlineKeys.set(tex,keys);}if(!keys.has(radius))keys.set(radius,{});return keys.get(radius);}
+  function paddedTexture(texture,source,radius){const canvas=outlineCanvas(source,radius);texture.hobunjiOutlineScale=[canvas.width/(canvas.width-2*radius),canvas.height/(canvas.height-2*radius)];return canvas;}
   function textureFor(T,l,assetBase,outlined=false) {
     if(l.texture){
       const url=l.texture.startsWith('data:')?l.texture:assetBase+l.texture;
-      return acquire(texCache,outlined?'outline:'+url:url,()=>{const t=new T.TextureLoader().load(url,outlined?loaded=>{try{loaded.image=outlineCanvas(loaded.image);loaded.needsUpdate=true;}catch(e){lastError=String(e.message||e);}}:undefined,undefined,()=>{lastError='Texture failed: '+(l.texture.startsWith('data:')?'embedded PNG':l.texture);});t.encoding=T.sRGBEncoding;return t;},t=>t.dispose());
+      return acquire(texCache,outlined?'outline:'+l.outlineThickness+':'+url:url,()=>{const t=new T.TextureLoader().load(url,outlined?loaded=>{try{loaded.image=paddedTexture(loaded,loaded.image,l.outlineThickness);loaded.needsUpdate=true;}catch(e){lastError=String(e.message||e);}}:undefined,undefined,()=>{lastError='Texture failed: '+(l.texture.startsWith('data:')?'embedded PNG':l.texture);});t.encoding=T.sRGBEncoding;return t;},t=>t.dispose());
     }
     if(['magic','ring','beam','trail','png'].includes(l.type)){
       const m=magicPresets().find(p=>p.id===l.magicId),shape=l.type==='beam'?{shape:'thread'}:l.type==='trail'?{shape:'firefly'}:l.type==='png'?{shape:'orb'}:m?.style||{shape:'ring'},tex=global.WeaponEnchantmentVFX?.particleShapeTexture?.(shape);
       if(!tex)throw new Error('Shared enchantment shape unavailable. Reload the editor; weapon-enchantment-vfx.js must load before the compositor.');
-      if(outlined)return acquire(texCache,tex,()=>{const ink=new T.CanvasTexture(outlineCanvas(tex.image));ink.encoding=tex.encoding;ink.flipY=tex.flipY;ink.needsUpdate=true;return ink;},ink=>ink.dispose());
+      if(outlined)return acquire(texCache,outlineKey(tex,l.outlineThickness),()=>{const ink=new T.CanvasTexture(outlineCanvas(tex.image,l.outlineThickness));ink.hobunjiOutlineScale=[ink.image.width/(ink.image.width-2*l.outlineThickness),ink.image.height/(ink.image.height-2*l.outlineThickness)];ink.encoding=tex.encoding;ink.flipY=tex.flipY;ink.needsUpdate=true;return ink;},ink=>ink.dispose());
       return {value:tex,release(){}}; // Borrowed texture, owned by the enchantment cache.
     }
     return {value:null,release(){}};
+  }
+  // Cache coordinate transforms once per emitter; no per-particle matrix lookup or allocation.
+  function makeOrientation(T,group,l){
+    const dir=new T.Vector3(),up=new T.Vector3(0,1,0),groupQ=new T.Quaternion(),cameraInv=new T.Quaternion();
+    const offset=l.orientationOffset*Math.PI/180;
+    function begin(camera){
+      if(l.orientation!=='velocity')return;
+      if(group.getWorldQuaternion)group.getWorldQuaternion(groupQ);
+      if(camera?.getWorldQuaternion)camera.getWorldQuaternion(cameraInv);
+      else if(camera?.quaternion)cameraInv.copy(camera.quaternion);
+      else cameraInv.set?.(0,0,0,1);
+      cameraInv.invert?.();
+    }
+    function angle(p,ground=false){
+      if(l.orientation!=='velocity')return p.phase+(l.orientation==='spin'?p.age*l.spin:0)+offset;
+      dir.set(p.dx,p.dy,p.dz);
+      if(!ground)dir.applyQuaternion(groupQ).applyQuaternion(cameraInv);
+      const x=dir.x,y=ground?-dir.z:dir.y;
+      if(x*x+y*y>1e-14)p.heading=Math.atan2(-x,y);
+      return p.heading+offset;
+    }
+    function free(object,p){
+      if(l.orientation==='velocity'){
+        dir.set(p.dx,p.dy,p.dz);
+        if(dir.lengthSq()>1e-14){object.quaternion.setFromUnitVectors(up,dir.normalize());if(offset)object.rotateZ(offset);}
+      }else {const a=angle(p);object.rotation.set(a,l.orientation==='spin'?p.age*l.spin*.7:0,p.phase*.5+(l.orientation==='spin'?p.age*l.spin*.3:0));}
+    }
+    return {begin,angle,free};
   }
   function createNativeVisual(T,group,l,capacity,assetBase) {
     // Magic uses the exact native SpriteMaterial factory used on enchanted weapons.
     // Ground/free planes and beams use native MeshBasicMaterial: no custom GLSL or instance-alpha dependency.
     const texture=textureFor(T,l,assetBase,l.outline2D),visuals=[],halos=[],isSprite=l.facing==='camera'&&!['ring','beam'].includes(l.type);
     const geom=isSprite?null:geometryFor(T,'png','plane'),a=new T.Color(l.colorA),b=new T.Color(l.colorB);
-    const direction=new T.Vector3(),side=new T.Vector3(),normal=new T.Vector3(),basis=new T.Matrix4();
+    const direction=new T.Vector3(),side=new T.Vector3(),normal=new T.Vector3(),basis=new T.Matrix4(),orientation=makeOrientation(T,group,l);
     const blend=l.outline2D||l.blend==='normal'?T.NormalBlending:T.AdditiveBlending; // Black requires normal blending; the separate glow remains additive.
     let haloTexture=null;
     const base={color:l.colorA,opacity:0,blending:blend,toneMapped:false,transparent:true,depthWrite:false,depthTest:true};
@@ -147,12 +185,14 @@
         side.normalize();normal.crossVectors(side,direction).normalize();basis.makeBasis(side,direction,normal);
         object.quaternion.setFromRotationMatrix(basis);object.position.copy(origin).add(target).multiplyScalar(.5);object.scale.set(size,length,1);return;
       }
-      object.scale.set(size,size*l.stretch,1);
-      if(isSprite)object.material.rotation=p.phase+p.age*l.spin;
-      else if(l.facing==='ground'||l.type==='ring')object.rotation.set(-Math.PI/2,0,p.phase+p.age*l.spin);
-      else object.rotation.set(p.phase+p.age*l.spin,p.phase*.5,p.phase*.3);
+      const padding=object.material.map?.hobunjiOutlineScale;
+      object.scale.set(size*(padding?.[0]||1),size*l.stretch*(padding?.[1]||1),1);
+      if(isSprite)object.material.rotation=orientation.angle(p);
+      else if(l.facing==='ground'||l.type==='ring')object.rotation.set(-Math.PI/2,0,orientation.angle(p,true));
+      else if(l.orientation==='velocity')orientation.free(object,p);
+      else object.rotation.set(orientation.angle(p),p.phase*.5,p.phase*.3);
     }
-    return {write(i,p,camera,target,origin) {
+    return {begin:orientation.begin,write(i,p,camera,target,origin) {
       const t=p.age/p.life,size=Math.max(.0001,p.size*sampleCurve(l.sizeCurve,t)),opacity=l.opacity*sampleCurve(l.opacityCurve,t),glow=l.glow*sampleCurve(l.glowCurve,t);
       const visual=visuals[i];pose(visual,p,size,camera,target,origin);visual.material.color.copy(a).lerp(b,t);visual.material.opacity=opacity;
       visual.visible=opacity>0;
@@ -183,11 +223,11 @@
       mesh.raycast=()=>{}; // Cosmetic instances never claim interactions or collisions.
       mesh.frustumCulled=false;mesh.count=0;mesh.visible=false;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);group.add(mesh);
-      const dummy=new T.Object3D(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(),identity=new T.Quaternion();
-      return {write(i,p,camera){
+      const dummy=new T.Object3D(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(),identity=new T.Quaternion(),orientation=makeOrientation(T,group,l);
+      return {begin:orientation.begin,write(i,p,camera){
         const age=p.age,t=age/p.life,scale=Math.max(.0001,p.size*sampleCurve(l.sizeCurve,t));
         dummy.position.set(p.x,p.y,p.z);
-        if(l.type==='geometry'||l.facing==='free')dummy.rotation.set(p.phase+age*l.spin,age*l.spin*.7,p.phase*.5+age*l.spin*.3);
+        if(l.type==='geometry'||l.facing==='free')orientation.free(dummy,p);
         else if(l.facing==='ground'||l.type==='ring')dummy.rotation.set(-Math.PI/2,0,p.phase+age*l.spin);
         else {dummy.quaternion.copy(camera?.quaternion||identity);dummy.rotateZ(age*l.spin);}
         dummy.scale.setScalar(scale);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);tint.copy(a).lerp(b,t);mesh.setColorAt(i,tint);
@@ -251,6 +291,7 @@
     let hadOrigin=false,scatterAngle=0; // Burst-wide seeded azimuth offset; individual scattershot directions are evenly distributed.
     const sourceAnchor=resolveAnchor(options,l.anchor),targetAnchor=resolveAnchor(options,l.targetAnchor);
     const authoredStyle=l.motion==='authored'?magicPresets().find(m=>m.id===l.magicId)?.style:null; // Resolve authored motion once, not per particle.
+    if(l.motion==='pulse-rays')scatterAngle=rnd()*Math.PI*2; // Stable ray layout across cycles.
     for(let i=0;i<cap;i++)pool.push({});
     try{
       if(l.type==='furniture'||l.type==='fire'){
@@ -279,7 +320,11 @@
       else if(l.distribution==='sphere'){x=Math.cos(angle)*rad*Math.sqrt(1-elevation*elevation);z=Math.sin(angle)*rad*Math.sqrt(1-elevation*elevation);y=rad*elevation;}
       else if(l.distribution==='box'){x=(rnd()*2-1)*l.radius;y=(rnd()*2-1)*l.radius;z=(rnd()*2-1)*l.radius;}
       const theta=rnd()*l.spread,speed=l.speed*(.65+rnd()*.7);
-      if(l.motion==='scattershot'){
+      if(l.motion==='pulse-rays'){
+        // Fixed radial points around a live socket; retain the outward direction even at zero speed.
+        const azimuth=scatterAngle+index*2*Math.PI/count;velocity.set(Math.cos(azimuth),Math.sin(azimuth),0).applyQuaternion(rotation);
+        x=velocity.x*l.radius;y=velocity.y*l.radius;z=velocity.z*l.radius;
+      }else if(l.motion==='scattershot'){
         const e=count>1?1-2*(index+.5)/count:elevation,azimuth=scatterAngle+index*Math.PI*(3-Math.sqrt(5)),radial=Math.sqrt(Math.max(0,1-e*e));
         velocity.set(Math.cos(azimuth)*radial*speed,e*speed,Math.sin(azimuth)*radial*speed).applyQuaternion(rotation);
       }else if(l.motion==='dig'){const horizontal=l.horizontalMin+(l.horizontalMax-l.horizontalMin)*rnd(),vertical=l.verticalMin+(l.verticalMax-l.verticalMin)*rnd();velocity.set(Math.cos(angle)*horizontal,vertical,Math.sin(angle)*horizontal).applyQuaternion(rotation);}
@@ -287,7 +332,7 @@
       if(l.inheritRotation&&l.space!=='attached')velocity.applyQuaternion(anchorQuaternion);
       if(l.inheritVelocity&&l.space!=='attached')velocity.add(anchorVelocity);
       if(l.distribution==='surface'){x=surfacePoint.x-origin.x;y=surfacePoint.y-origin.y;z=surfacePoint.z-origin.z;}
-      p.x=x;p.y=y;p.z=z;p.vx=velocity.x;p.vy=velocity.y;p.vz=velocity.z;p.age=0;
+      p.x=x;p.y=y;p.z=z;p.dx=velocity.x;p.dy=velocity.y;p.dz=velocity.z;p.heading=0;p.vx=l.motion==='pulse-rays'?0:velocity.x;p.vy=l.motion==='pulse-rays'?0:velocity.y;p.vz=l.motion==='pulse-rays'?0:velocity.z;p.age=0;
       if(l.space!=='attached'){p.x+=origin.x;p.y+=origin.y;p.z+=origin.z;}
       p.baseX=p.x;p.baseY=p.y;p.speed=speed;p.motion=authoredStyle?.motion;p.floor=l.space==='attached'?0:origin.y;p.life=l.life*(1+(rnd()*2-1)*l.lifeRandom);p.size=l.size*(1+(rnd()*2-1)*l.sizeRandom)*(l.inheritScale?Math.abs(anchorScale.y):1);p.phase=rnd()*Math.PI*2;live.push(p);
     }
@@ -309,7 +354,8 @@
       const drag=Math.exp(-l.drag*dt);
       for(let i=live.length-1;i>=0;i--){
         const p=live[i];p.age+=dt;if(p.age>=p.life){pool.push(p);live[i]=live[live.length-1];live.pop();continue;}
-        const t=p.age/p.life,k=sampleCurve(l.speedCurve,t);
+        if(l.motion==='pulse-rays')continue; // Only size/opacity change; never translate or fall.
+        const t=p.age/p.life,k=sampleCurve(l.speedCurve,t),oldX=p.x,oldY=p.y,oldZ=p.z;
         p.vx*=drag;p.vy=p.vy*drag-l.gravity*dt;p.vz*=drag;
         if(l.motion==='swirl'){p.vx+=Math.cos(p.phase+p.age*8)*l.motionStrength*dt;p.vz+=Math.sin(p.phase+p.age*8)*l.motionStrength*dt;}
         if(l.space==='targeted'||l.motion==='converge'){p.vx+=(target.x-(l.space==='attached'?origin.x:0)-p.x)*l.motionStrength*dt;p.vy+=(target.y-(l.space==='attached'?origin.y:0)-p.y)*l.motionStrength*dt;p.vz+=(target.z-(l.space==='attached'?origin.z:0)-p.z)*l.motionStrength*dt;}
@@ -317,7 +363,9 @@
           global.WeaponEnchantmentVFX.sampleParticleMotion(p,motionOut);p.x=motionOut.x;p.y=motionOut.y;p.z+=p.vz*dt*k;
         }else{p.x+=p.vx*dt*k;p.y+=p.vy*dt*k;p.z+=p.vz*dt*k;}
         if(l.bounce>0&&p.y<p.floor&&p.vy<0){p.y=p.floor;p.vy=-p.vy*l.bounce;}
+        if(l.orientation==='velocity'){const dx=p.x-oldX,dy=p.y-oldY,dz=p.z-oldZ;if(dx*dx+dy*dy+dz*dz>1e-14){p.dx=dx;p.dy=dy;p.dz=dz;}}
       }
+      batch.begin?.(camera);
       for(let i=0;i<live.length;i++)batch.write(i,live[i],camera,target,origin);
       batch.finish(live.length);return live.length;
     },dispose(){if(disposed)return;disposed=true;batch?.dispose();legacy?.dispose();root.remove(anchor);live.length=0;pool.length=0;}};
@@ -332,7 +380,7 @@
       for(const [index,l] of expanded.entries()){
         if(!l.enabled||remaining<=0)continue;
         const native=!['geometry','furniture','fire','ribbon'].includes(l.type),cost=l.glow>0?2:1;
-        const cap=Math.min(remaining,l.type==='ribbon'?64:remaining,native?Math.min(LIMITS.spritesPerLayer,Math.floor(spriteRemaining/cost)):remaining,Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+2));
+        const cap=Math.min(remaining,l.type==='ribbon'?64:remaining,native?Math.min(LIMITS.spritesPerLayer,Math.floor(spriteRemaining/cost)):remaining,Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+(l.motion==='pulse-rays'?0:2)));
         if(cap<=0||(l.type==='ribbon'&&cap<2))continue;
         if(native){spriteRemaining-=cap*cost;spriteCapacity+=cap*cost;}
         layers.push(makeLayer(T,root,l,(def.seed+Math.imul(index+1,2654435761))>>>0,cap,options));remaining-=cap;capacity+=cap;
