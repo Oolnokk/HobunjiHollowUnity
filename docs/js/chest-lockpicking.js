@@ -230,8 +230,8 @@
   }
 
   function makeRings() {
-    session.roundScore = { streak:session.streak, streakScore:session.streakScore, bestStreak:session.bestStreak, bestScore:session.bestScore }; // Roll back only uncompleted ring catches on an involuntary interruption.
     if (!session) return;
+    session.roundScore = { streak:session.streak, streakScore:session.streakScore, bestStreak:session.bestStreak, bestScore:session.bestScore }; // Roll back only uncompleted ring catches on an involuntary interruption.
     const { rings:count } = session.cfg;
     session.rings = Array.from({length:count}, (_,i) => ({
       angle:rand(0,360), target:rand(35,325), speed:session.cfg.speed*SPEED_FACTORS[i],
