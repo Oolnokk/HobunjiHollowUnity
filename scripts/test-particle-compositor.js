@@ -31,7 +31,7 @@ const anatomySource=fs.readFileSync('docs/js/particle-anatomy.js','utf8');
   class Geometry{constructor(){this.attributes={};}clone(){return new Geometry();}setAttribute(k,v){this.attributes[k]=v;}dispose(){disposal++;}}
   class Material{constructor(opts){Object.assign(this,opts);this.color=new Color(opts.color);this.onBeforeCompile=()=>{};}dispose(){disposal++;}}
   class Attribute{constructor(values){this.array=values;}setX(i,v){this.array[i]=v;}setUsage(){return this;}}
-  class Mesh extends Group{constructor(g,m,c){super();this.geometry=g;this.material=m;this.limit=c;this.instanceMatrix=new Attribute([]);this.matrices=[];}setMatrixAt(i,m){assert.ok(i<this.limit);this.matrices[i]={...m};}setColorAt(i,c){this.instanceColor=this.instanceColor||{};this.instanceColor[i]=c.value;}}
+  class Mesh extends Group{constructor(g,m,c){super();this.geometry=g;this.material=m;this.limit=c;this.instanceMatrix=new Attribute([]);this.matrices=[];}setMatrixAt(i,m){assert.ok(i<this.limit);this.matrices[i]={...m};}setColorAt(i,c){this.instanceColor=this.instanceColor||new Attribute(new Float32Array(this.count*3));assert.ok(i*3+2<this.instanceColor.array.length,'r128 lazy instanceColor must not allocate against zero visible count');this.instanceColor[i]=c.value;}}
   class NativeSprite extends Group{constructor(m){super();this.material=m;}}
   class NativeMesh extends Group{constructor(g,m){super();this.geometry=g;this.material=m;}}
   class Color{constructor(v){this.value=v;}copy(c){this.value=c.value;return this;}lerp(){return this;}}
@@ -58,7 +58,7 @@ const anatomySource=fs.readFileSync('docs/js/particle-anatomy.js','utf8');
   const recipe={version:1,id:'test',seed:51,layers:[{name:'debris',burst:12,start:.1,life:.2,lifeRandom:0,speed:0,gravity:0,sizeRandom:0,radius:0,texture:'assets/textures/canvas.png'},{...A.preset('spirit-wisp'),burst:8,start:.1,life:.3,lifeRandom:0}]};
   const one=A.create(recipe,{scene:currentScene,anchors:{origin:[1,2,3]},camera:w.WorldRenderPipeline.camera,budget:14});
   assert.equal(one.capacity,14);one.update(.05);assert.equal(one.liveCount,0);one.update(.06);assert.equal(one.liveCount,12);
-  const mesh=one.root.children[0].children[0];assert.equal(mesh.count,12);assert.equal(mesh.userData.noOutline,true);
+  const mesh=one.root.children[0].children[0];assert.equal(mesh.count,12);assert.equal(mesh.instanceColor.array.length,36);assert.equal(mesh.userData.noOutline,true);
   const shader={vertexShader:'#include <begin_vertex>',fragmentShader:'#include <dithering_fragment>'};mesh.material.onBeforeCompile(shader);assert.ok(shader.vertexShader.includes('effectAlpha'));assert.ok(shader.fragmentShader.includes('vEffectGlow'));
   one.update(.25);assert.equal(mesh.count,0);one.dispose();assert.equal(one.root.parent,null);assert.equal(A.debugSnapshot().textures,0);
   const small={version:1,id:'small',layers:[{burst:4,life:.15,lifeRandom:0,speed:0,gravity:0,radius:0,sizeRandom:0}]};
