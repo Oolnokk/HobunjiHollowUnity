@@ -430,7 +430,7 @@
     new URL('js/procedural-hand-outline-parity.js?v=20261127screenMaskParity1', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261204runTiming3', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261201h0432dca', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261201h86132ce', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261204anatomy1', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261127idleMainMerge1', docsBase).href,
   ];
   if (isAttackEditor) {

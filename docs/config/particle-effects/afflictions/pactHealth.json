@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "id": "status-pactHealth",
+  "name": "Pact Health",
+  "seed": 2520813039,
+  "layers": [
+    {
+      "name": "Linked dark-purple protective threads",
+      "type": "magic",
+      "magicId": "goo-thread",
+      "anchor": "chest",
+      "anchors": [
+        "chest",
+        "leftShoulder",
+        "rightShoulder"
+      ],
+      "distribution": "sphere",
+      "radius": 0.065,
+      "space": "released",
+      "start": 0,
+      "duration": 2.4,
+      "burst": 2,
+      "rate": 3,
+      "life": 0.9,
+      "lifeRandom": 0.18,
+      "size": 0.16,
+      "sizeRandom": 0.25,
+      "speed": 0.22,
+      "spread": 1,
+      "gravity": 0.1,
+      "drag": 0.4,
+      "spin": 0.6,
+      "colorA": "#8d72d2",
+      "colorB": "#8d72d2",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.78,
+      "opacityCurve": [
+        0,
+        1,
+        0.85,
+        0.5,
+        0
+      ],
+      "sizeCurve": [
+        0.65,
+        1,
+        1,
+        0.75,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": true,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ]
+    }
+  ]
+}

@@ -297,7 +297,8 @@
       return point.copy(spineScratch);
     }
 
-    rig.shoulderPositionLocal = (side,out) => { const point=shoulderInParent(side);return point ? out.copy(point) : null; }; // Paired poses capture the same authored/scanned shoulder the existing hand aim uses.
+    rig.shoulderPositionLocal = (side,out) => { const point=shoulderInParent(side);return point ? out.copy(point) : null; };
+    rig.elbowPositionLocal = (side,out) => { const shoulder=shoulderInParent(side);if(!shoulder)return null;const solved=resolveElbowInParent(side,shoulder,out);return solved?.elbow?out.copy(solved.elbow):null; }; // Share the actual hand solver's elbow with semantic effect anchors. // Paired poses capture the same authored/scanned shoulder the existing hand aim uses.
     rig.idlePositionLocal = (side, out) => { // Read-only neutral wrist for Koma/food; no temporary tool or hand-pose ownership.
       const shoulder = shoulderInParent(side);
       if (!shoulder || !out?.set) return null;

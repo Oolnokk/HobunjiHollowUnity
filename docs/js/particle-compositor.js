@@ -5,6 +5,7 @@
   const LIMITS=Object.freeze({layers:12,particles:512,instances:24,totalParticles:2048,spritesPerLayer:64,totalSprites:192,duration:30,rate:120,textureBytes:1500000}); // Bounds for authored and live effects.
   const ID='particle-effect-compositor'; // Scheduler identity, active only during playback.
   const active=new Set(), definitions=new Map(); // World instances and normalized effect recipes.
+  const anchorIds=['origin','source','target',...(global.ParticleAnatomy?.IDS||[])]; // Shared schema accepts actual anatomical IDs as well as legacy anchors.
   const types=['geometry','magic','png','ring','beam','trail','ribbon','furniture','fire'];
   const num=(v,d,min,max)=>v!==null&&v!==''&&Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):d;
   const int=(v,d,min,max)=>Math.round(num(v,d,min,max));
@@ -24,8 +25,8 @@
       texture:normalTexture(r.texture),colorA:color(r.colorA),colorB:color(r.colorB,color(r.colorA)),
       glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
       facing:choice(r.facing,['camera','ground','free'],'camera'),space:choice(r.space,['released','attached','targeted'],'released'),
-      anchor:choice(r.anchor,['origin','source','target'],'origin'),offset:vec(r.offset),rotation:vec(r.rotation),
-      distribution:choice(r.distribution,['point','ring','ring-edge','sphere','box','cone'],'point'),radius:num(r.radius,.12,0,5),
+      anchor:choice(r.anchor,anchorIds,'origin'),anchors:Array.isArray(r.anchors)?[...new Set(r.anchors.filter(id=>anchorIds.includes(id)))].slice(0,6):[],targetAnchor:choice(r.targetAnchor,anchorIds,'target'),inheritRotation:r.inheritRotation===true,inheritScale:r.inheritScale===true,inheritVelocity:r.inheritVelocity===true,offset:vec(r.offset),rotation:vec(r.rotation),
+      distribution:choice(r.distribution,['point','ring','ring-edge','sphere','box','cone','surface'],'point'),radius:num(r.radius,.12,0,5),
       speed:num(r.speed,1,0,20),horizontalMin:num(r.horizontalMin,.3,0,20),horizontalMax:num(r.horizontalMax,1.3,0,20),verticalMin:num(r.verticalMin,.6,-20,20),verticalMax:num(r.verticalMax,2.2,-20,20),spread:num(r.spread,.8,0,3.14),gravity:num(r.gravity,3.8,-20,20),
       drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),motion:choice(r.motion,['linear','swirl','converge','authored','dig'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
       stretch:num(r.stretch,1,.1,20),bounce:num(r.bounce,0,0,1),sizeCurve:curve(r.sizeCurve,[1,1,.8,.5,0]),opacityCurve:curve(r.opacityCurve,[1,1,.85,.45,0],1),glowCurve:curve(r.glowCurve,[1,1,.8,.4,0]),speedCurve:curve(r.speedCurve,[1,1,1,1,1]),furniture:null};
@@ -172,6 +173,7 @@
       },finish(n){mesh.count=n;mesh.visible=n>0;if(n){mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;alphas.needsUpdate=true;glows.needsUpdate=true;}},dispose(){group.remove(mesh);geo.dispose();mat.dispose();source.release();texture.release();}};
     }catch(e){if(mesh)group.remove(mesh);geo?.dispose();mat?.dispose();source.release();texture?.release();throw e;}
   }
+  function resolveAnchor(options,id){return options.anchors?.[id]||options.anatomy?.provider?.(id)||(anchorIds.slice(0,3).includes(id)?options.anchors?.origin:null);}
   function makeRibbon(T,root,l,capacity,options) {
     const samples=Array.from({length:capacity},()=>({x:0,y:0,z:0,time:0})); // Fixed history of sampled source positions.
     const positions=new T.BufferAttribute(new Float32Array((capacity-1)*18),3),colors=new T.BufferAttribute(new Float32Array((capacity-1)*18),3);
@@ -182,12 +184,12 @@
     const origin=new T.Vector3(),normal=new T.Vector3(),direction=new T.Vector3(),side=new T.Vector3(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(); // Reused scratch state for the strip.
     let first=0,count=0,debt=0,disposed=false;
     function at(i){return samples[(first+i)%capacity];}
-    function point(){const value=options.anchors?.[l.anchor]||options.anchors?.origin;
-      if(value?.getWorldPosition){value.getWorldPosition(origin);root.worldToLocal(origin);}
+    function point(){const value=resolveAnchor(options,l.anchor);
+      if(value?.getWorldPosition){if(!value.getWorldPosition(origin))return false;root.worldToLocal(origin);}
       else if(Array.isArray(value))origin.set(...value);
       else if(value&&Number.isFinite(value.x))origin.copy(value);
       else origin.set(0,0,0);
-      origin.x+=l.offset[0];origin.y+=l.offset[1];origin.z+=l.offset[2];}
+      origin.x+=l.offset[0];origin.y+=l.offset[1];origin.z+=l.offset[2];return !!value;}
     function add(time){
       const last=count?at(count-1):null;
       if(last&&Math.hypot(last.x-origin.x,last.y-origin.y,last.z-origin.z)<.002)return;
@@ -203,7 +205,7 @@
     return {cap:capacity,update(dt,time,camera){
       if(disposed)return 0;
       while(count&&time-at(0).time>=l.life){first=(first+1)%capacity;count--;}
-      if(l.enabled&&time>=l.start&&time<=l.start+l.duration&&l.rate>0){debt+=dt*l.rate;if(!count||debt>=1){debt%=1;point();add(time);}}
+      if(l.enabled&&time>=l.start&&time<=l.start+l.duration&&l.rate>0){debt+=dt*l.rate;if(!count||debt>=1){debt%=1;if(point())add(time);}}
       normal.set(0,0,1);if(camera?.quaternion)normal.applyQuaternion(camera.quaternion);
       let used=0;
       for(let i=1;i<count;i++){
@@ -221,7 +223,9 @@
     const anchor=new T.Group();root.add(anchor); // Disposable transform, never edits actor/furniture-owned groups.
     const rnd=rng(seed),pool=[],live=[]; // Fixed pool; zero particle-object allocations during active playback.
     let batch=null,legacy=null,emitted=false,debt=0,disposed=false;
-    const origin=new T.Vector3(),target=new T.Vector3(),motionOut={x:0,y:0},rotation=new T.Quaternion().setFromEuler(new T.Euler(...l.rotation.map(v=>v*Math.PI/180))),velocity=new T.Vector3();
+    const origin=new T.Vector3(),target=new T.Vector3(),previousOrigin=new T.Vector3(),anchorVelocity=new T.Vector3(),anchorQuaternion=new T.Quaternion(),anchorScale=new T.Vector3(1,1,1),localOffset=new T.Vector3(),surfacePoint=new T.Vector3(),motionOut={x:0,y:0},rotation=new T.Quaternion().setFromEuler(new T.Euler(...l.rotation.map(v=>v*Math.PI/180))),velocity=new T.Vector3();
+    let hadOrigin=false; // Used only by released-particle velocity inheritance.
+    const sourceAnchor=resolveAnchor(options,l.anchor),targetAnchor=resolveAnchor(options,l.targetAnchor);
     const authoredStyle=l.motion==='authored'?magicPresets().find(m=>m.id===l.magicId)?.style:null; // Resolve authored motion once, not per particle.
     for(let i=0;i<cap;i++)pool.push({});
     try{
@@ -234,15 +238,17 @@
         anchor.visible=false; // No stationary furniture glow flashes before its authored start.
       }else batch=createBatch(T,anchor,l,cap,options.assetBase||'');
     }catch(e){root.remove(anchor);throw e;}
-    function positionFor(kind,out){
-      const value=options.anchors?.[kind]||options.anchors?.origin;
-      if(value?.getWorldPosition){value.getWorldPosition(out);root.worldToLocal(out);}
+    function positionFor(value,out){
+      if(value?.getWorldPosition){if(!value.getWorldPosition(out))return false;root.worldToLocal(out);}
       else if(Array.isArray(value))out.set(...value);
       else if(value&&Number.isFinite(value.x))out.copy(value);
-      else out.set(0,0,0);
+      else return false;
+      return true;
     }
     function spawn(){
       if(!pool.length)return;
+      if(l.distribution==='surface'&&!options.anatomy?.surface?.(rnd,surfacePoint))return;
+      if(l.distribution==='surface')root.worldToLocal(surfacePoint);
       const p=pool.pop(),angle=rnd()*Math.PI*2,rad=l.distribution==='ring-edge'?l.radius:l.radius*Math.sqrt(rnd()),elevation=rnd()*2-1;
       let x=0,y=0,z=0;
       if(l.distribution==='ring'||l.distribution==='ring-edge'||l.distribution==='cone'){x=Math.cos(angle)*rad;z=Math.sin(angle)*rad;}
@@ -251,19 +257,27 @@
       const theta=rnd()*l.spread,speed=l.speed*(.65+rnd()*.7);
       if(l.motion==='dig'){const horizontal=l.horizontalMin+(l.horizontalMax-l.horizontalMin)*rnd(),vertical=l.verticalMin+(l.verticalMax-l.verticalMin)*rnd();velocity.set(Math.cos(angle)*horizontal,vertical,Math.sin(angle)*horizontal).applyQuaternion(rotation);}
       else velocity.set(Math.cos(angle)*Math.sin(theta)*speed,Math.cos(theta)*speed,Math.sin(angle)*Math.sin(theta)*speed).applyQuaternion(rotation);
+      if(l.inheritRotation)velocity.applyQuaternion(anchorQuaternion);
+      if(l.inheritVelocity&&l.space!=='attached')velocity.add(anchorVelocity);
+      if(l.distribution==='surface'){x=surfacePoint.x-origin.x;y=surfacePoint.y-origin.y;z=surfacePoint.z-origin.z;}
       p.x=x;p.y=y;p.z=z;p.vx=velocity.x;p.vy=velocity.y;p.vz=velocity.z;p.age=0;
       if(l.space!=='attached'){p.x+=origin.x;p.y+=origin.y;p.z+=origin.z;}
-      p.baseX=p.x;p.baseY=p.y;p.speed=speed;p.motion=authoredStyle?.motion;p.floor=l.space==='attached'?0:origin.y;p.life=l.life*(1+(rnd()*2-1)*l.lifeRandom);p.size=l.size*(1+(rnd()*2-1)*l.sizeRandom);p.phase=rnd()*Math.PI*2;live.push(p);
+      p.baseX=p.x;p.baseY=p.y;p.speed=speed;p.motion=authoredStyle?.motion;p.floor=l.space==='attached'?0:origin.y;p.life=l.life*(1+(rnd()*2-1)*l.lifeRandom);p.size=l.size*(1+(rnd()*2-1)*l.sizeRandom)*(l.inheritScale?Math.abs(anchorScale.y):1);p.phase=rnd()*Math.PI*2;live.push(p);
     }
     return {cap,update(dt,time,camera){
       if(disposed)return 0;
-      positionFor(l.anchor,origin);origin.x+=l.offset[0];origin.y+=l.offset[1];origin.z+=l.offset[2];
+      if(!positionFor(sourceAnchor,origin)){if(legacy)anchor.visible=false;else batch.finish(0);return 0;} // Missing semantic sockets never silently emit at an unrelated origin.
+      localOffset.set(...l.offset);
+      if(l.inheritScale&&sourceAnchor?.getWorldScale){sourceAnchor.getWorldScale(anchorScale);localOffset.multiply(anchorScale);}
+      if(l.inheritRotation&&sourceAnchor?.getWorldQuaternion){sourceAnchor.getWorldQuaternion(anchorQuaternion);localOffset.applyQuaternion(anchorQuaternion);}
+      origin.x+=localOffset.x;origin.y+=localOffset.y;origin.z+=localOffset.z;
+      if(l.inheritVelocity){if(hadOrigin&&dt>0)anchorVelocity.copy(origin).sub(previousOrigin).multiplyScalar(1/dt);previousOrigin.copy(origin);hadOrigin=true;}
       const previous=time-dt,elapsed=Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
       if(legacy){anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
       if(!emitted&&l.enabled&&time>=l.start){emitted=true;for(let i=0;i<l.burst&&pool.length;i++)spawn();}
       if(emitting){debt+=elapsed*l.rate;const n=Math.floor(debt);debt-=n;for(let i=0;i<n&&pool.length;i++)spawn();}
       if(l.space==='attached')anchor.position.copy(origin);
-      if(l.space==='targeted'||l.motion==='converge'||l.type==='beam')positionFor(l.space==='targeted'||l.type==='beam'?'target':l.anchor,target);
+      if(l.space==='targeted'||l.motion==='converge'||l.type==='beam'){if(!positionFor(l.space==='targeted'||l.type==='beam'?targetAnchor:sourceAnchor,target)){batch.finish(0);return 0;}}
       const drag=Math.exp(-l.drag*dt);
       for(let i=live.length-1;i>=0;i--){
         const p=live[i];p.age+=dt;if(p.age>=p.life){pool.push(p);live[i]=live[live.length-1];live.pop();continue;}
@@ -286,7 +300,8 @@
     const root=new T.Group();root.name='particle_composition_'+def.id;root.userData.particleCompositor=true;options.scene.add(root);
     const layers=[];let remaining=int(options.budget,LIMITS.particles,0,LIMITS.particles),spriteRemaining=int(options.spriteBudget,LIMITS.totalSprites,0,LIMITS.totalSprites),time=0,disposed=false,liveCount=0,capacity=0,spriteCapacity=0;
     try{
-      for(const [index,l] of def.layers.entries()){
+      const expanded=def.layers.flatMap(l=>(l.anchors.length?l.anchors:[l.anchor]).map(anchor=>({...l,anchor}))); // Each selected joint owns an independent emitter under the same total budget.
+      for(const [index,l] of expanded.entries()){
         if(!l.enabled||remaining<=0)continue;
         const native=!['geometry','furniture','fire','ribbon'].includes(l.type),cost=l.glow>0?2:1;
         const cap=Math.min(remaining,l.type==='ribbon'?64:remaining,native?Math.min(LIMITS.spritesPerLayer,Math.floor(spriteRemaining/cost)):remaining,Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+2));
@@ -334,7 +349,7 @@
     const scene=options.scene||global.WorldRenderPipeline?.getActiveScene?.();
     if(!scene?.isScene)return null;
     const position=new global.THREE.Vector3();anchor.getWorldPosition(position);scene.worldToLocal(position);
-    const opts={...options,scene,anchors:{origin:position,source:anchor,...options.anchors},
+    const opts={...options,scene,anatomy:options.anatomy||global.ParticleAnatomy?.create?.(anchor,{avatar:options.avatar,legs:options.legs,handRoot:options.handRoot,weaponAnchor:options.weaponAnchor}),anchors:{origin:position,source:anchor,...options.anchors},
       getCamera:options.getCamera||(()=>global.WorldRenderPipeline?.camera||global.Combat?.deps?.getActiveCamera?.())};
     const belongs=()=>{for(let node=anchor;node;node=node.parent)if(node===scene)return true;return false;};
     if(!belongs())return null;

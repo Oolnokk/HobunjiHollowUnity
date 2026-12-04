@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "id": "status-guardianHealth",
+  "name": "Guardian Health",
+  "seed": 3866264990,
+  "layers": [
+    {
+      "name": "Gentle white protective wisps surrounding the body",
+      "type": "magic",
+      "magicId": "spirit-wisp",
+      "anchor": "body",
+      "anchors": [],
+      "distribution": "surface",
+      "radius": 0,
+      "space": "released",
+      "start": 0,
+      "duration": 2.4,
+      "burst": 8,
+      "rate": 10,
+      "life": 0.9,
+      "lifeRandom": 0.18,
+      "size": 0.17,
+      "sizeRandom": 0.25,
+      "speed": 0.22,
+      "spread": 1,
+      "gravity": -0.1,
+      "drag": 0.4,
+      "spin": 0.6,
+      "colorA": "#e8f7dd",
+      "colorB": "#e8f7dd",
+      "blend": "additive",
+      "glow": 0.45,
+      "opacity": 0.78,
+      "opacityCurve": [
+        0,
+        1,
+        0.85,
+        0.5,
+        0
+      ],
+      "sizeCurve": [
+        0.65,
+        1,
+        1,
+        0.75,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": true,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ]
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "id": "status-dementedStamina",
+  "name": "Demented Stamina",
+  "seed": 2020121120,
+  "layers": [
+    {
+      "name": "Distorted violet orbits around the head",
+      "type": "magic",
+      "magicId": "fey-mirage",
+      "anchor": "head",
+      "anchors": [
+        "head"
+      ],
+      "distribution": "sphere",
+      "radius": 0.065,
+      "space": "released",
+      "start": 0,
+      "duration": 2.4,
+      "burst": 8,
+      "rate": 10,
+      "life": 0.9,
+      "lifeRandom": 0.18,
+      "size": 0.22,
+      "sizeRandom": 0.25,
+      "speed": 0.22,
+      "spread": 1,
+      "gravity": 0,
+      "drag": 0.4,
+      "spin": 0.6,
+      "colorA": "#c493de",
+      "colorB": "#c493de",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.78,
+      "opacityCurve": [
+        0,
+        1,
+        0.85,
+        0.5,
+        0
+      ],
+      "sizeCurve": [
+        0.65,
+        1,
+        1,
+        0.75,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": true,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ]
+    }
+  ]
+}

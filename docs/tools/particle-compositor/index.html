@@ -22,7 +22,8 @@
 <script src="../../js/authored-furniture-runtime.js?v=20261130caveMaterials1"></script>
 <script src="../../js/combat/weapon-enchantment-vfx.js?v=20261204particle4"></script>
 <script src="../../js/surface-stretch-uv-furniture.js?v=20261126hd96f961"></script>
-<script src="../../js/particle-compositor.js?v=20261204particle8"></script>
+<script src="../../js/particle-anatomy.js?v=20261204anatomy1"></script>
+<script src="../../js/particle-compositor.js?v=20261204anatomy1"></script>
 </head>
 <body>
 <header><div class="title"><h1>Particle &amp; Effect Compositor</h1><small>Hobunji Hollow · shared gameplay playback</small></div><div class="actions"><button id="new">New</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="import">Import JSON</button><button id="save">Save draft</button><button id="export">Export JSON</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
@@ -34,5 +35,5 @@
 <section class="viewer"><div id="viewport"><div class="hint">Drag to orbit · pinch to zoom</div></div><div class="transport"><div class="actions"><button id="play">Play</button><button id="restart">Restart</button><button id="step">Step</button><label class="check"><input id="loop" type="checkbox" checked>Loop</label><label>Speed<select id="speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label><label>Scene<select id="environment"><option value="grass">Grass</option><option value="snow">Snow</option><option value="stone">Stone</option><option value="dark">Dark dungeon</option></select></label><label>Reference<select id="reference"><option value="none">None</option><option value="weapon">Authored weapon</option><option value="portrait">NPC portrait</option></select></label><label>Preview<select id="scenario"><option value="impact">Impact</option><option value="motion">Moving source</option><option value="swing">Sweeping weapon path</option><option value="transfer">Source → target</option></select></label></div><input id="scrub" type="range" min="0" max="2" step=".001" value="0" aria-label="Preview timeline"><div id="time" class="muted"></div><div id="diagnostics" class="diagnostics"></div></div><div class="timeline" id="timeline"></div></section>
 <aside class="panel" id="inspector"><h2>Emitter inspector</h2><div id="fields"></div><input id="pngFile" type="file" accept="image/png,.png" hidden></aside>
 </main>
-<script src="app.js?v=20261204particle8"></script>
+<script src="app.js?v=20261204anatomy1"></script>
 </body></html>
