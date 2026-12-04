@@ -3,10 +3,11 @@ const assert = require('node:assert/strict'); // Verifies shared generated textu
 const fs = require('node:fs'); // Production module source.
 const vm = require('node:vm'); // Browser-shaped test host.
 const textures = []; // Captures real allocation/disposal decisions without a GPU.
+let sourcePixels = [255, 255, 255, 255, 20, 20, 20, 128, 100, 50, 20, 0]; // Mutable portrait art simulates an expression change.
 let recoloredPixels; // Capture the actual output of the production canvas pass.
 class Color { constructor(r = 0.3, g = 0.8, b = 0.7) { this.setRGB(r, g, b); } setRGB(r, g, b) { Object.assign(this, { r, g, b }); return this; } copy(c) { return this.setRGB(c.r, c.g, c.b); } getHexString() { return '4fd9c6'; } }
 class CanvasTexture { constructor(image) { this.image = image; this.disposals = 0; textures.push(this); } dispose() { this.disposals++; } }
-const document = { createElement() { return { getContext() { return { drawImage() {}, getImageData() { return { data: new Uint8ClampedArray([255, 255, 255, 255, 20, 20, 20, 128, 100, 50, 20, 0]) }; }, putImageData(pixels) { recoloredPixels = [...pixels.data]; } }; } }; } }; // Origin-clean canvas with light, dark and transparent texels.
+const document = { createElement() { return { getContext() { return { drawImage() {}, getImageData() { return { data: new Uint8ClampedArray(sourcePixels) }; }, putImageData(pixels) { recoloredPixels = [...pixels.data]; } }; } }; } }; // Origin-clean canvas with light, dark and transparent texels.
 const window = { THREE: { Color, CanvasTexture, Vector3: class {} } }; // Only the material pipeline is exercised.
 vm.runInNewContext(fs.readFileSync('docs/js/ghostify.js', 'utf8'), { window, document, console });
 const image = { width: 3, height: 1 }; // Shared authored source image, as with species hand/foot textures.
@@ -23,6 +24,12 @@ assert(recoloredPixels[1] > recoloredPixels[5], 'dark source detail stays darker
 assert.deepEqual([recoloredPixels[3], recoloredPixels[7], recoloredPixels[11]], [255, 128, 0], 'source alpha is unchanged');
 assert.deepEqual(recoloredPixels.slice(8, 12), [100, 50, 20, 0], 'fully transparent texels are untouched');
 assert.equal(a.mesh.material.emissiveMap, a.mesh.material.map, 'glow retains the same painted detail');
+const oldMap = a.mesh.material.map; const oldHighlight = recoloredPixels[1];
+sourcePixels = [45,45,45,255,20,20,20,128,100,50,20,0];
+assert(window.Ghostify.refreshSourceTexture(a.original.map));
+assert(recoloredPixels[1] < oldHighlight, 'updated source expression updates spectral luminance');
+assert.equal(a.mesh.material.map,oldMap); assert.equal(b.mesh.material.map,oldMap); assert.equal(textures.length,1,'refresh does not allocate a new shared GPU texture');
+assert.equal(window.Ghostify.refreshSourceTexture({image:{}}),false,'ordinary texture updates do not allocate spectral maps');
 const dark = actor(0.05, false), light = actor(1, false); // Untextured procedural materials must also retain their relative brightness.
 window.Ghostify.apply(dark.root); window.Ghostify.apply(light.root, { emissiveIntensity: 0 });
 assert(dark.mesh.material.color.g < light.mesh.material.color.g);
