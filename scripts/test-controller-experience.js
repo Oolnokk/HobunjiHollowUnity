@@ -250,6 +250,48 @@ assert.match(gameSource, /rangedAmmoAction2Press\.selectionStick = window\.Contr
 assert.match(gameSource, /toolSelectPress\.selectionStick = window\.ControllerSelectionUI\?\.stickForOpener\?\.\(source\)/, 'fallback tool hold captures the actual physical opener');
 assert.match(gameSource, /const ammoStick = rangedAmmoAction2Press\.selectionStick === 'left' \? move : look/, 'ammo navigation only uses the assigned hand');
 assert.match(gameSource, /const toolStick = toolSelectPress\.selectionStick === 'left' \? move : look/, 'fallback tool navigation only uses the assigned hand');
+
+// Execute the real gameplay polling section for contextual arches, including the
+// generic entries handler (which must not also browse the adventuring submenu).
+const contextualStart = gameSource.indexOf("        let rightStickOwner = 'camera';");
+const contextualEnd = gameSource.indexOf('        const heldControllerArch =', contextualStart);
+assert(contextualStart >= 0 && contextualEnd > contextualStart);
+const contextualSource = gameSource.slice(contextualStart, contextualEnd);
+function testContextualArch(kind, hand, move, look, grace = false, entries = true) {
+  const calls = [];
+  const makeHold = active => ({held:active, selectionStick:hand, lastScrollAt:0});
+  const stick = values => ({x:values[0], y:values[1], rawMagnitude:Math.hypot(...values)});
+  const scope = {
+    window: {_desktopSelectionArc:{
+      entryMenuOpen:()=>entries,
+      scrollEntries:dir=>calls.push(['entries',dir]),
+      scrollAmmo:dir=>calls.push(['ammo',dir]),
+      scrollTool:dir=>calls.push(['tool',dir]),
+    }, ContextualPotionSelector:{isTapBandageWindowOpen:()=>grace}},
+    rangedAmmoAction2Press:makeHold(kind==='ammo'),
+    potionAction3Press:makeHold(kind==='potion'),
+    toolSelectPress:makeHold(kind==='tool'),
+    move:stick(move), look:stick(look), rx:look[0], ry:look[1],
+    input:{x:move[0],y:move[1]}, controllerCameraX:look[0], controllerCameraY:look[1],
+    INPUT_DEFAULTS:{axisPressThreshold:.55}, performance:{now:()=>1000},
+    pollControllerInput:{},
+  };
+  vm.runInNewContext(contextualSource,scope);
+  return {calls, movement:[scope.input.x,scope.input.y], camera:[scope.controllerCameraX,scope.controllerCameraY]};
+}
+for (const kind of ['ammo','potion','tool']) {
+  const target = kind==='potion'?'entries':kind;
+  assert.deepEqual(testContextualArch(kind,'left',[0,0],[1,0]).calls, [], kind+' ignores the unassigned right stick even in an entries submenu');
+  assert.deepEqual(testContextualArch(kind,'right',[1,0],[0,0]).calls, [], kind+' ignores the unassigned left stick');
+  assert.deepEqual(testContextualArch(kind,'left',[-.8,0],[1,0]).calls, [[target,-1]], kind+' left stick wins even against a stronger right stick');
+  assert.deepEqual(testContextualArch(kind,'right',[1,0],[-.8,0]).calls, [[target,-1]], kind+' right stick wins even against a stronger left stick');
+  assert.deepEqual(testContextualArch(kind,'left',[0,1],[0,-1]).calls, [[target,1]], kind+' preserves the dominant-axis convention');
+  assert.deepEqual(testContextualArch(kind,'left',[1,0],[0,0]).movement,[0,0],kind+' consumes left-stick movement');
+}
+const quickBandage = testContextualArch('potion','left',[1,0],[0,-1],true);
+assert.deepEqual(quickBandage,{calls:[],movement:[1,0],camera:[0,-1]},'quick-bandage grace preserves movement and camera');
+assert.deepEqual(testContextualArch('none','left',[0,0],[1,0]).calls,[['entries',1]],'a generic unheld entries arch still defaults to right stick');
+assert.match(gameSource, /heldControllerArch && button\.startsWith\('RightStick'\)/, 'new virtual stick actions cannot double-dispatch during a held contextual selector');
 assert.match(selectorSource, /const left = \{ x: axis\(pad, 0\), y: axis\(pad, 1\)[\s\S]{0,220}const right = \{ x: axis\(pad, 2\), y: axis\(pad, 3\)/, 'both left and right sticks provide full radial social-wheel navigation');
 assert.match(contextualPotionSource, /isTapBandageWindowOpen[\s\S]{0,220}rootOpenedAt[\s\S]{0,220}!rootNavigated[\s\S]{0,220}TAP_BANDAGE_MAX_MS/, 'Potion Select exposes the untouched quick-bandage window without duplicating its timing constant in gameplay code');
 assert.match(gameSource, /if \(potionAction3Press\.held\) \{[\s\S]{0,320}isTapBandageWindowOpen\?\.\(\) === true[\s\S]{0,260}if \(!bandageTapWindowOpen\) \{[\s\S]{0,260}input\.x = 0; input\.y = 0;[\s\S]{0,760}const potionStick = potionAction3Press\.selectionStick === 'left' \? move : look[\s\S]{0,900}scrollEntries/, 'quick Potion Select taps preserve existing controller movement/look, while deliberate holds use only the opener-selected stick');
