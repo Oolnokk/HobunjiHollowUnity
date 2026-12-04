@@ -339,6 +339,8 @@ function makeElement() {
   press('Button4');
   nextFrameTick();
   assert.equal(api.isActive(),true,'combat alone does not interrupt lockpicking');
+  const victim={health:100}; // A real predator readiness check must allow a hit, not just a synthetic interrupt callback.
+  assert.equal(window.AttackReadiness.canStrike({},victim,victim),true);
   assert.equal(api.interruptHit(),true);
   assert.equal(combatOutcome,'hit');
   assert.equal(api.isActive(),false);
