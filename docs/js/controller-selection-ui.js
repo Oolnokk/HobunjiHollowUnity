@@ -347,6 +347,7 @@
 
     // A modal owner (lockpicking, music, loading, etc.) has exclusive input.
     // Pending taps still belong to gameplay; held wheels own only their own selection mode.
+    if(window._desktopSelectionArc?.currentMode?.()==='entries:action-overflow')return;
     const expectedOwner = state.activeAction ? `selection:${state.kind}` : 'gameplay'; // Controller registry owner allowed to drive this selector.
     const actualOwner = window.ControllerInput?.owner ?? expectedOwner; // Read live ownership, not a frame-start snapshot.
     if (actualOwner !== expectedOwner) {
