@@ -480,7 +480,15 @@
 
   // Premeasure whole words once so syllable-by-syllable typewriter reveals
   // keep their original layout instead of causing a reflow on every tick.
-  function wrappedTextRanges(context, text, maxWidthPx = 950) {
+  function wrappedTextRanges(context, text, maxWidthPx = 950, preserveLineBreaks = false) {
+    if (preserveLineBreaks && text.includes('\n')) {
+      let offset = 0; // Map each verse line's local word-wrap spans back into the original complete couplet.
+      return text.split('\n').flatMap(line => {
+        const spans = wrappedTextRanges(context, line, maxWidthPx).map(span=>({start:span.start+offset,end:span.end+offset}));
+        offset += line.length+1;
+        return spans;
+      });
+    }
     const words = [...String(text).matchAll(/\S+/g)]; // Word offsets are retained for drawing each partial line.
     if (!words.length) return [{ start: 0, end: 0 }];
     const lines = []; // Original-text spans used by the canvas renderer during each reveal.
@@ -498,7 +506,7 @@
     return lines;
   }
 
-  function textPlane(text) {
+  function textPlane(text, preserveLineBreaks = false) {
     const THREE = state.deps.THREE;
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
@@ -506,7 +514,7 @@
     const singleLineHeight = 92; // Keeps existing text size unchanged for both short and wrapped dialogue.
     const lineAdvance = 76; // Adds space for additional lines without shrinking the font.
     context.font = `400 ${fontPx}px ${FONT}`;
-    const lines = wrappedTextRanges(context, text); // Fixed wrap positions for the entire typewriter event.
+    const lines = wrappedTextRanges(context, text, 950, preserveLineBreaks); // Fixed wrap positions for the entire typewriter event.
     const longest = Math.max(...lines.map(line => context.measureText(text.slice(line.start, line.end)).width)); // Canvas fits the longest wrapped line.
     canvas.width = Math.max(128, Math.ceil(longest + 30));
     canvas.height = singleLineHeight + (lines.length - 1) * lineAdvance;
@@ -768,7 +776,7 @@
         source: options.traceSource || 'config/dialogue/ambient-dialogue.json',
       });
     }
-    const textPart = textPlane(message);
+    const textPart = textPlane(message, options.preserveLineBreaks === true);
     textPart.text = message;
     textPart.plane.scale.setScalar(state.settings.textWorldHeight);
     const group = new THREE.Group();

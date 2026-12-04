@@ -39,7 +39,7 @@
     const remainingMs = Math.max(200, (phase.endHour - hour) / rate * 1000);
     storyEvent = api?.show?.(walker.root, festival.STORY[phase.index], {
       speakerId: STORYTELLER, profile: walker.profile, mode:'overhead',
-      vocabulary:false, instantText:true, durationMs:remainingMs + 200, tone:'story',
+      vocabulary:false, instantText:true, preserveLineBreaks:true, durationMs:remainingMs + 200, tone:'story',
       traceSource:'festival-system.js:Hachutukara nightly ballad'
     }) || null;
     if (storyEvent) storyKey = key;

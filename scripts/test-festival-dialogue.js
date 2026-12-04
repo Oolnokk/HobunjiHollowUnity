@@ -160,16 +160,22 @@ const stageSlot = stageLayout.npcStations.find(st=>st.festivalNpcId==='foroji_fu
 assert.equal(storytellerTarget.c,stageSlot.col);
 assert.equal(storytellerTarget.r,stageSlot.row);
 assert(!storytellerTarget.toolKey);
+assert.equal(scheduling.resolveNpcScheduleTarget(hunundi)?.activity,'telling the Hachutukara story','real schedule resolver grants Hunundi the stage during the advance call');
 assert.equal(festival.storyPhase(),null,'advance call does not begin the speech');
 hour=15;
 assert.equal(festival.storyPhase().index,0);
-window.NpcScheduling.listInstrumentPerformers = () => [{area:'town'}]; // Simulate stale instrument duty while the stage is reserved.
+// Exercise the real performer registry, including stale ordinary and authored festival duty.
+const staleForoji = {rec:npc('foroji_funji'),area:'town',state:'idle',currentScheduleTarget:{label:'Playing Music in the Square',c:10,r:10},root:{position:{x:10.5,z:10.5}}};
+const staleKaboku = {rec:npc('kaboku_kunji'),area:'town',state:'idle',currentScheduleTarget:{label:'Hachutukara bandstand music',c:12,r:10,toolKey:'kurraya',roles:['music-performance']},root:{position:{x:12.5,z:10.5}}};
+const indoorPerformer = {rec:{id:'test_indoor_musician'},area:'inn',state:'idle',currentScheduleTarget:{label:'Indoor concert',c:1,r:1,toolKey:'kurraya',roles:['music-performance']},root:{position:{x:1.5,z:1.5}}};
+walkers.push(staleForoji,staleKaboku,indoorPerformer);
+assert.deepEqual(Array.from(scheduling.listInstrumentPerformers(),p=>p.npcId),['test_indoor_musician'],'both town music discovery paths are muted, other maps unaffected');
 assert.equal(festival.musicPlaying(),false,'recital overrides stale music presentation');
 const storyteller = {rec:hunundi,area:'town',currentScheduleTarget:storytellerTarget,root:{position:{x:storytellerTarget.c+.5,z:storytellerTarget.r+.5}}};
 const nearby = {x:storyteller.root.position.x+2,z:storyteller.root.position.z};
 const realAmbient = window.AmbientDialogue;
 let bubble=null, beats=[];
-window.AmbientDialogue = {show(root,line,opts){assert.equal(root,storyteller.root);assert.equal(opts.vocabulary,false);assert.equal(opts.mode,'overhead');assert.equal(opts.instantText,true);assert(!opts.directedAtPlayer);beats.push(line);return bubble={};},
+window.AmbientDialogue = {show(root,line,opts){assert.equal(root,storyteller.root);assert.equal(opts.vocabulary,false);assert.equal(opts.mode,'overhead');assert.equal(opts.instantText,true);assert.equal(opts.preserveLineBreaks,true);assert(!opts.directedAtPlayer);beats.push(line);return bubble={};},
   isActive:event=>!!event && bubble===event,hasSpeechFor:()=>!!bubble,dismiss:event=>{if(bubble===event)bubble=null;}};
 const tick=(player=nearby,paused=false,area='town')=>window.FestivalDialogue.updateStory(0,{area,walkers:[storyteller],player,paused});
 tick(); assert.equal(beats[0],festival.STORY[0]);
@@ -189,9 +195,12 @@ assert.equal(seen.size,festival.STORY.length);
 hour=21; tick(); assert.equal(bubble,null); assert.equal(festival.storyTarget(),null);
 assert.equal(festival.storyStagePending(),false,'release the bandstand before closing');
 assert.equal(festival.musicPlaying(),true,'music resumes after the final beat');
+assert(scheduling.listInstrumentPerformers().some(p=>p.npcId==='foroji_funji'),'ordinary town music registry is released');
+assert(scheduling.listInstrumentPerformers().some(p=>p.npcId==='kaboku_kunji'),'authored stage music registry is released');
 hour=22; tick(); assert.equal(bubble,null);
 assert.equal(festival.storyPhase(),null,'closing cancels presentation');
 civilDay++; hour=15; tick(); assert.equal(beats.at(-1),festival.STORY[0],'next night starts a new program');
 hour=21; tick();
 window.AmbientDialogue=realAmbient;
+walkers.length=0;
 console.log('Hachutukara nightly ballad: authored stage, civil-time pacing, no proximity replay, nightly reset and handoff passed.');
