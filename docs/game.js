@@ -31942,8 +31942,7 @@
         if (!walker || !window.AudioSystem) return null;
         const wx = walker.root.position.x * TILE, wy = walker.root.position.z * TILE;
         const tile = window.AudioSystem.footstepTileAt(walker.area, wx, wy, npcGridForArea(walker.area));
-        const surfaceKey = window.AudioSystem.footstepSurfaceKey(walker.area, tile?.type ?? null);
-        const urls = window.AudioSystem.gameAudioConfig()?.footsteps?.surfaces?.[surfaceKey]?.urls;
+        const urls = window.AudioSystem.footstepSampleUrls(walker.area, tile);
         if (!urls?.length) return null;
         const url = urls[Math.floor(Math.random() * urls.length)];
         try { return new URL(url, document.baseURI).href; } catch { return url; }
@@ -31956,12 +31955,17 @@
         getCurrentArea: () => currentArea,
         listInstrumentPerformers,
         getNpcFootstepSampleUrl: npcFootstepSampleUrl,
+        getNpcMusicGain: npcId => {
+          const walker = findNpcWalker(npcId); // Reuse the live musician's position and elevation, not its scheduled destination.
+          const root = walker?.root;
+          if (!root) return 0;
+          return window.AudioSystem?.instrumentMusicGain?.({ x:root.position.x*TILE, y:root.position.z*TILE, areaId:walker.area, root }) ?? 0;
+        },
         // Recordings for the surface under the player, so Kurraya's beat uses real footsteps instead of the synth click.
         getPlayerFootstepSampleUrls: () => {
           if (!window.AudioSystem) return [];
           const tile = window.AudioSystem.footstepTileAt(currentArea, player.x, player.y, window.GridTileAccessors.getActiveGrid());
-          const surfaceKey = window.AudioSystem.footstepSurfaceKey(currentArea, tile?.type ?? null);
-          const urls = window.AudioSystem.gameAudioConfig()?.footsteps?.surfaces?.[surfaceKey]?.urls || [];
+          const urls = window.AudioSystem.footstepSampleUrls(currentArea, tile);
           return urls.map(url => { try { return new URL(url, document.baseURI).href; } catch { return url; } });
         },
         showToast,

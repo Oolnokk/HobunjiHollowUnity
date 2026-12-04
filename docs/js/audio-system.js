@@ -435,7 +435,8 @@
   // rock, shrub, ramps — remains gravelstep. Outside Western Slope, anything
   // that actually holds standing water (river/stream/waterfall/paddy) =
   // waterstep rather than a moisture blend.
-  function footstepSurfaceKey(area, type) {
+  function footstepSurfaceKey(area, type, tile = null) {
+    if (tile?.footstepSurfaceOverride === 'hard') return 'hard'; // A wooden performance floor covers the underlying outdoor tile.
     if (isHardFootstepArea(area)) return 'hard';
     if (area === 'interior' || deps._isBuildingArea(area)) return 'hard';
     if (isWesternSlopeSnowFootstepTile(area, type)) return 'snow';
@@ -465,7 +466,11 @@
     const g = grid || deps.npcGridForArea(area);
     if (!g) return null;
     const col = Math.floor(wx / deps.TILE), row = Math.floor(wy / deps.TILE);
-    return g[row]?.[col] ?? null;
+    const tile = g[row]?.[col] ?? null; // Preserve terrain identity for non-audio callers.
+    if (tile && window.FurnitureTableSystem?.performanceFloorAt?.(area, wx / deps.TILE, wy / deps.TILE)) {
+      return { ...tile, footstepSurfaceOverride: 'hard' }; // Do not mutate the shared outdoor grid or its water simulation.
+    }
+    return tile;
   }
 
   // Advances a per-entity footstep stride accumulator; returns true (and
@@ -535,6 +540,12 @@
   // lowpass was intentionally dropped from this path because reliable dry
   // playback matters more than an optional filter on devices where the
   // MediaElementSource destination has already proven unreliable.
+  function footstepSampleUrls(area, tile) {
+    const key = footstepSurfaceKey(area, tile?.type ?? null, tile); // Same surface and runtime fallback used by ordinary steps.
+    const cfg = { ...FOOTSTEP_POST_FX[key], ...(gameAudioConfig().footsteps?.surfaces?.[key] || {}) };
+    return cfg.urls || (cfg.url ? [cfg.url] : []);
+  }
+
   function playFootstepSurface(surfaceKey, footstepCfg, volume, pan, heavy = false, spatial = null) {
     // A non-finite volume (NaN/Infinity — e.g. from a caller's distance
     // falloff math going through a NaN position) throws a hard
@@ -641,8 +652,8 @@
     if (footstepCfg.enabled === false) return;
     if (opts.source && opts.source !== deps.player && !opts.heavy && !nonPlayerFootstepVoiceAvailable(opts.source)) return; // Far crowd steps share a voice budget; lunge thuds are combat cues.
     const heavy = !!opts.heavy;
-    const surfaceKey = footstepSurfaceKey(area, tile?.type ?? null);
-    const wetFraction = deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
+    const surfaceKey = footstepSurfaceKey(area, tile?.type ?? null, tile);
+    const wetFraction = tile?.footstepSurfaceOverride === 'hard' ? 0 : deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
     lastFootstepSfxDebug = {
       area: String(area || ''),
       tileType: tile?.type ?? null,
@@ -1943,6 +1954,12 @@
     const linear = Math.max(0, 1 - distance / rangePx); // Shared initial and moving-source falloff; large wingbeats skip the exponent.
     return power === 1 ? linear : Math.pow(linear, power);
   }
+  function instrumentMusicGain(source) {
+    if (!deps?.player || !Number.isFinite(source?.x) || !Number.isFinite(source?.y)) return 0;
+    if ((source.areaId || source.area) !== deps.getCurrentArea?.()) return 0;
+    const rangePx = deps.TILE * 24; // Live instruments carry farther than speech or a single footfall.
+    return distanceAttenuation(animalVoiceAcousticDistancePx(source), rangePx, 1.5);
+  }
   function combatAudioSpatial(c, opts = {}) {
     const spatial = creatureAudioSpatial(c, opts);
     const earshotTiles = Math.max(1, Number(opts.earshotTiles) || 12); // Voices can carry farther than short weapon impacts.
@@ -2359,6 +2376,8 @@
     },
     gameAudioConfig,
     footstepSurfaceKey,
+    footstepSampleUrls,
+    instrumentMusicGain,
     footstepTileAt,
     footstepAdvance,
     playFootstepSfx,
