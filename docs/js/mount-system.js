@@ -515,7 +515,7 @@
     const panRangePx = Math.max(deps.TILE, Number(audio.FOOTSTEP_PAN_RANGE_PX) || deps.TILE * 5);
     const pan = mountRideState === 'mounted' ? 0 : deps.clamp((m.x - deps.player.x) / panRangePx, -1, 1);
     const tile = audio.footstepTileAt(m.areaId, m.x, m.y, m.areaGrid);
-    const surfaceKey = audio.footstepSurfaceKey(m.areaId, tile?.type ?? null);
+    const surfaceKey = audio.footstepSurfaceKey(m.areaId, tile?.type ?? null, tile);
     const gaitDebug = audio.creatureGaitDebugSnapshot?.(m);
 
     for (let layer = 0; layer < MOUNT_FOOTSTEP_NATIVE_LAYERS; layer++) {
