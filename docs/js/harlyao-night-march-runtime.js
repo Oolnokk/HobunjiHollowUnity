@@ -228,6 +228,65 @@
     return hour >= num(cfg.activeHours?.start, 0) && hour < num(cfg.activeHours?.end, 6);
   }
 
+  function shelterDen(actor, zone) {
+    if (!actor.streamVisuals || actor.isBandit || actor.banditCompanion || actor.hiveKey || actor.tzatzulRoostId || actor.isWildPingdort || actor.tzatzulCapturedBy) return null;
+    const dens = deps.zoneLayouts?.get?.(zone)?.dens || []; // Real, accessible den entrances only.
+    let nearest = null, best = Infinity;
+    for (const den of dens) {
+      if (den.collapsed || den.turnoverStage === 'collapsed') continue;
+      const key = zone + ':' + den.id;
+      if (key === actor.denKey) return key;
+      const x = (den.mouthAnchor?.x ?? den.x + (den.w || 1) / 2) * deps.TILE;
+      const y = (den.mouthAnchor?.y ?? den.y + (den.h || 1) / 2) * deps.TILE;
+      const distance = (actor.x - x) ** 2 + (actor.y - y) ** 2;
+      if (distance < best) { best = distance; nearest = key; }
+    }
+    return nearest;
+  }
+
+  const transferFields = ['x','y','homeX','homeY','scene','areaGrid','areaCols','areaRows','denKey','denEntranceX','denEntranceY','state','_denHidden','wanderTarget','wanderT','grazingPatchId']; // Preserve real ecology and scene ownership on return.
+  function returnFromDen(actor, saved) {
+    if (!saved.denTransfer) return;
+    window.WildlifeVisualLod?.releaseForAreaTransfer?.(actor);
+    Object.assign(actor, saved.denTransfer);
+    actor.areaId = saved.parkedArea;
+    actor.vx = actor.vy = 0;
+    saved.denTransfer = null;
+  }
+
+  function populateShelterDen(area) {
+    const denKey = window.WildlifeSpawn?.denKeyForCavern?.(area);
+    if (!denKey) return;
+    const scene = deps.getActiveScene?.(), grid = deps.getActiveGrid?.(); // Use the loaded real cavern, not a generated parallel layout.
+    if (!scene || !grid?.length || scene === deps.zoneScenes?.get?.(state.zoneId)?.scene) return;
+    const pending = [];
+    for (const [actor, saved] of parkedExterior) {
+      if (saved.denKey === denKey && !saved.denTransfer && actor.areaId === saved.parkedArea && actor.health > 0) pending.push([actor, saved]);
+    }
+    if (!pending.length) return;
+    const occupied = [];
+    for (const actor of deps.hostileObjects) if (actor.areaId === area && actor.health > 0) occupied.push(actor);
+    const tiles = []; // Real walkable spaces, checked once on entry/new arrivals.
+    for (let row = 1; row < grid.length - 1; row++) for (let col = 1; col < (grid[row]?.length || 0) - 1; col++) {
+      const x = (col + .5) * deps.TILE, y = (row + .5) * deps.TILE;
+      if (Math.hypot(x - deps.player.x, y - deps.player.y) < deps.TILE * 2) continue;
+      tiles.push({ x, y });
+    }
+    // Start with spaces farther from the entrance/player, then fill toward it.
+    tiles.sort((a,b)=>(Math.hypot(b.x-deps.player.x,b.y-deps.player.y)-Math.hypot(a.x-deps.player.x,a.y-deps.player.y)));
+    for (const [actor, saved] of pending) {
+      const index = tiles.findIndex(p => deps.creatureCanEnterTile?.(actor.def, p.x, p.y, NaN, NaN, actor) &&
+        !occupied.some(other => Math.hypot(other.x - p.x, other.y - p.y) < deps.TILE * .85));
+      if (index < 0) continue; // No collision-free room: retain that animal in abstract shelter.
+      if (!window.WildlifeVisualLod?.releaseForAreaTransfer?.(actor)) continue;
+      const p = tiles.splice(index,1)[0];
+      saved.denTransfer = Object.fromEntries(transferFields.map(key=>[key,actor[key]])); // Save the original fields only once per physical visit.
+      Object.assign(actor, { areaId:area, scene, areaGrid:grid, areaCols:deps.getActiveCols?.() || grid[0].length, areaRows:grid.length,
+        x:p.x,y:p.y,homeX:p.x,homeY:p.y,denKey:null,denEntranceX:null,denEntranceY:null,state:'idle',_denHidden:false,wanderTarget:null,wanderT:0,grazingPatchId:null });
+      occupied.push(actor); // The original actor, with the same genotype, health and loot identity, now occupies the den.
+    }
+  }
+
   const parkedExterior = new Map(); // Living actors retain their identity, resources and original visibility until dawn.
   function syncExteriorPopulation() {
     if (!deps?.hostileObjects || !cfg) return;
@@ -236,6 +295,7 @@
     const active = suppressesExterior(zone);
     for (const [actor, saved] of parkedExterior) {
       if (!deps.hostileObjects.has(actor) || actor.health <= 0) { parkedExterior.delete(actor); continue; }
+      if (saved.denTransfer && (!active || saved.zone !== zone || actor.areaId !== deps.getCurrentArea?.())) returnFromDen(actor, saved);
       if (active && saved.zone === zone) continue;
       if (actor.areaId === saved.parkedArea) {
         actor.areaId = saved.zone;
@@ -248,12 +308,13 @@
       if (actor.areaId !== zone || actor.health <= 0 || actor.isHarlyaoArmyMember || actor.isCompanion || actor.isTribeHunter || actor.isPorakanekiHunter || actor.isOmgurkuHunter || parkedExterior.has(actor)) continue;
       const roots = memberVisualRoots(actor).map(root => [root, root.visible]); // Preserve individual hidden weapon/LOD flags.
       const parkedArea = '__harlyao_shelter__:' + zone; // Existing area guards omit these actors from simulation and targeting.
-      parkedExterior.set(actor, { zone, parkedArea, roots });
+      parkedExterior.set(actor, { zone, parkedArea, roots, denKey: shelterDen(actor, zone), denTransfer: null });
       actor.areaId = parkedArea;
       actor.vx = actor.vy = 0;
       actor.targetCreature = null; actor.targetPlayer = false; actor._chunkCombatTarget = null;
       for (const [root] of roots) root.visible = false;
     }
+    populateShelterDen(deps.getCurrentArea?.());
   }
 
   function forEachPiercingRoot(scene, visit) {
@@ -761,6 +822,7 @@
 
   window.HarlyaoNightMarch = Object.freeze({
     update, loadConfig, commanderTarget, visualComplexitySnapshot, suppressesExterior, syncExteriorPopulation, forEachPiercingRoot,
+    hasShelteredNativePack: denKey => [...parkedExterior].some(([actor,saved])=>actor.health>0 && saved.denTransfer?.denKey===denKey), // Cave rebuilds must not create duplicates while a real native pack is inside.
     provoke: () => provoke('debug'), debugSnapshot,
     formatDebug: () => {
       const d = debugSnapshot(); // Copyable mobile report uses the existing Pixel Probe surface.
