@@ -79,55 +79,38 @@ function functionSource(name) {
   assert(next >= 0, `missing boundary after ${name}`);
   return lyre.slice(start, start + 1 + next);
 }
-let clock = 100; // Controlled transport time for on-time and late-note behavior.
-let audioCalls = 0; // Ensures suppressing visuals does not silence the NPC.
-let continuations = 0; // Automatic picked-note scheduling must remain active.
 let frames = 0; // Confirms the existing loop keeps its one continuation.
+let transportScans = 0; // No clock or harmony scan belongs to the hidden audio frame.
+const noteAnimations = []; // Records the latest attack delivered to the NPC's rig.
 const ambient = vm.createContext({
-  state: { ambientOnly: true, paused: false, visualPreset: 'lyre-view', lastHarmonyStep: 0, lastMetronomeBeat: 0,
-    hitWindow: 170, demoGeneration: 1, previewCounter: 0,
-    game: { active: true, demoActive: true, events: [
-      { time: 100, state: 'pending', inputType: 'button', noteIndex: 0, modeOffset: 0, element: null },
-      { time: -1000, state: 'pending', inputType: 'strum', noteIndex: 0, element: null },
-    ], endAt: 1000, attempts: 0, hits: 0, combo: 0, score: 0 } },
+  state: { ambientOnly:true, paused:false, visualPreset:'lyre-view', lastHarmonyStep:0, lastMetronomeBeat:0,
+    audioContext:{state:'running',currentTime:10}, ambientPlayback:{animations:[
+      {startedAt:9.9,midi:60}, {startedAt:10,midi:64}, {startedAt:10.1,midi:67},
+    ]}, game:{active:true,events:[],endAt:1000} },
   refs: new Proxy({}, { get() { throw new Error('ambient frame touched the DOM'); } }),
   requestAnimationFrame() { frames++; },
-  scheduleTransportAudioAhead() {}, sharedTransportData: () => ({}), // Frame cost test supplies the newly reused shared clock once per render.
-  HOSTED_FLUTE_PERFORMANCE:false,jamLeaderSync:null, // No flute or NPC follower is active in this isolated ambient-NPC case.
+  scheduleTransportAudioAhead() { transportScans++; },
+  sharedTransportData: () => ({}),
+  HOSTED_FLUTE_PERFORMANCE:false,jamLeaderSync:null,
   currentHarmonyStep: () => 0,
-  rootPadAudioKey: () => 'pluck:0:0', // Stubs the new per-measure audio identity without introducing Web Audio in a frame-layout test.
-  randomNpcAutoPickPattern: () => 'arp-forward-8', // Keeps the NPC loop deterministic; pattern selection has its own regression coverage.
-  currentHarmonyBeatData: () => ({ absoluteBeat: 0 }), gameTime: () => clock,
-  noteMidi: () => 60, arpeggioMidi: () => 48,
-  playAuditoryOnlyMidi() { audioCalls++; },
-  scheduleSuccessfulPreviewContinuation() { continuations++; }, reportGameplayJudgment() {},
-  setTimeout() { throw new Error('ambient scoring scheduled an invisible element removal'); },
-}); // Any unexpected layout, DOM access, or visual timer fails this test.
-for (const name of ['restartCssAnimation', 'updateHarmonyVisual', 'updateArpeggioUI', 'flashTarget', 'scoreGameEvent', 'feedback', 'updateHUD', 'updateDebugState', 'updateGameFrame', 'pollGamepad']) {
+  currentHarmonyBeatData: () => ({ absoluteBeat:0 }),
+  gameTime: () => 100,
+  reportSoundedNote(_key,voice) { noteAnimations.push(voice.midi); },
+  setTimeout() { throw new Error('ambient frame scheduled a timer'); },
+}); // Any unexpected layout or timer fails this test.
+for (const name of ['updateAmbientNoteAnimation', 'updateGameFrame', 'pollGamepad']) {
   vm.runInContext(functionSource(name), ambient);
 }
 vm.runInContext('pollGamepad()', ambient);
-assert.equal(frames, 1, 'ambient input polling keeps its continuation without touching the hidden status labels');
-frames = 0;
-// Use the real preview event owner with a guarded visual target access, just as the production frame does.
-vm.runInContext(functionSource('performSuccessfulPreviewEvent'), ambient);
+assert.equal(frames,1,'ambient input polling continues without touching hidden controls');
 vm.runInContext('updateGameFrame()', ambient);
-assert.equal(audioCalls, 1, 'on-time ambient melody still sounds');
-assert.equal(continuations, 1, 'automatic melody continuation still schedules');
-assert.equal(ambient.state.game.events[0].state, 'hit');
-assert.equal(ambient.state.game.events[1].state, 'miss', 'late notes remain skipped instead of bursting');
-assert.equal(frames, 1);
-ambient.state.game.events = [{ time: 100, state: 'pending', inputType: 'strum', noteIndex: 0, element: null }];
+assert.deepEqual(noteAnimations,[64],'a slow frame animates only the last sounded note');
 vm.runInContext('updateGameFrame()', ambient);
-assert.equal(audioCalls, 2, 'ambient strums still sound without CSS animation');
-clock = 2000;
-ambient.state.game.loopDemo = true;
-ambient.state.selectedSong = 'test-song';
-let restarts = 0; // Loop boundary must restart the selected NPC song.
-ambient.startSong = (song, options) => { assert.equal(song, 'test-song'); assert.equal(options.loopDemo, true); restarts++; };
+assert.deepEqual(noteAnimations,[64],'a queued future note must not animate early');
+ambient.state.audioContext.currentTime = 10.1;
 vm.runInContext('updateGameFrame()', ambient);
-assert.equal(restarts, 1);
-assert.equal(frames, 3);
+assert.deepEqual(noteAnimations,[64,67],'the next pluck animates once the audio clock reaches it');
+assert.equal(transportScans,0,'the ambient frame does no audio scheduling');
 
 let layoutReads = 0; // Visible player performances retain their stage layout and cue updates.
 let cueUpdates = 0; // Confirms the ambient optimization is scoped to NPC-only playback.
@@ -140,5 +123,6 @@ ambient.updateDebugState = () => {};
 vm.runInContext('updateGameFrame()', ambient);
 assert.equal(layoutReads, 1);
 assert.equal(cueUpdates, 1);
-assert.equal(frames, 4);
-console.log('Gorkunash frame costs: wheel reuse, same-frame invalidation, and ambient audio without layout passed.');
+assert.equal(transportScans,1,'the visible rhythm UI keeps its audio lookahead');
+assert.equal(frames,5);
+console.log('Gorkunash frame costs: wheel reuse, same-frame invalidation, and NPC note animation without layout passed.');

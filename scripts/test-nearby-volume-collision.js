@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 const fs = require('fs');
-const assert = require('assert');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
 
 const read = path => fs.readFileSync(path, 'utf8');
 const volume = read('docs/js/nearby-volume-collision.js');
@@ -13,23 +14,64 @@ const foliage = read('docs/js/foliage-generator.js');
 const index = require('./classic-script-group-index.js').expandClassicScriptGroups();
 const probe = read('docs/js/pixel-probe.js');
 
-assert(volume.includes("algorithm: 'semantic-height'"), 'cover reports the semantic-height algorithm');
-assert(volume.includes('boundsFromParts'), 'furniture height comes from authored part metadata');
-assert(volume.includes('window.ProceduralFurniture?.CATALOG'), 'procedural furniture uses its authored recipe dimensions');
-assert(volume.includes('node.userData?.partById'), 'authored furniture uses its runtime part metadata');
-assert(volume.includes('semantic.heightTiles * Math.abs(transform.sy)'), 'post-placement world Y scale affects furniture cover height');
-assert(volume.includes('window.RangedWeapons?.actorHitbox?.(deps.player)'), 'player head height uses the shared portrait hitbox');
-assert(volume.includes('headY - ground'), 'cover threshold is the player head-to-ground distance');
-assert(volume.includes('SPATIAL_CELL_TILES'), 'semantic cover is spatially bucketed');
-assert(volume.includes('projectileCoverUsesTile'), 'native trees use their centered solid tile as cheap cover');
-assert(volume.includes('data.projectileCoverHalfXTiles') && volume.includes('data.projectileCoverHalfZTiles'), 'semantic cover supports explicit thin axis-aligned wall footprints');
-assert(volume.includes('projectileCoverBottomOffsetTiles'), 'semantic cover can describe a centered wall mesh whose physical bottom is below its origin');
-assert(volume.includes("if (!forSight && !combat)"), 'ordinary projectile cover stays disabled outside combat while the dedicated sight query bypasses that gate');
-assert(volume.includes('segmentSightHit: (start, end, radiusWorld = 0, ignoreOwner = null) => segmentHit(start, end, radiusWorld, true, ignoreOwner)'), 'NPC sight has a setting-independent semantic-cover entry point');
-assert(volume.includes('!options.projectiles'), 'projectile cover retains its kill switch');
-assert(volume.includes('textureAlpha: false'), 'legacy transparent-pixel precision is forcibly disabled');
-assert(volume.includes('kind: candidate.kind'), 'semantic hit results expose the cover kind to AI diagnostics');
-assert(volume.includes('key: candidate.key'), 'semantic hit results expose the cover key to AI diagnostics');
+const scene = { children: [] }; // Minimal scene metadata exercises cover with no renderer or mesh.
+const area = 'map_cover_test'; // Shared area for semantic and explicitly declared cover.
+const player = { x: 0, y: 0 }; // Shared ranged hitbox input.
+const part = { kind: 'box', transform: { y: 0.25, sx: 0.4, sy: 0.5, sz: 0.4 } }; // Local top is 0.5 before placement scale.
+const browser = {
+  ProceduralFurniture: { CATALOG: { bench: [part] } },
+  RangedWeapons: { actorHitbox(actor) {
+    assert.equal(actor, player);
+    return { box: { max: { y: 3.5 } } };
+  } },
+};
+const context = vm.createContext({ window: browser, performance, Map }); // Match browser Map identity for authored part metadata.
+for (const file of ['world-collision.js', 'nearby-volume-collision.js']) {
+  vm.runInContext(read('docs/js/' + file), context, { filename: file });
+}
+let combat = false; // Projectile cover activates in combat, while sight remains available outside it.
+const cover = browser.NearbyVolumeCollision; // Exercise the public query and diagnostic APIs.
+cover.init({ getActiveScene: () => scene, getCurrentArea: () => area, isCombatActive: () => combat, player, worldSurfaceY: () => 2 });
+function addProp(name, x, userData = {}) {
+  const node = { name, visible: true, parent: scene, position: { x, y: 2, z: 1 }, scale: { x: 1, y: 2, z: 1 }, userData }; // Elevated and scaled to exercise world bounds.
+  scene.children.push(node);
+  return node;
+}
+const authored = addProp('authored bench', 1, { authoredFurnitureKey: 'bench', partById: new Map([['seat', part]]) }); // Runtime furniture uses its live authored part metadata.
+const procedural = addProp('procedural_furniture_bench', 3); // Procedural furniture uses the catalog for the same dimensions.
+addProp('remote trunk', 101, { projectileCoverUsesTile: true }); // A remote candidate must stay out of short-query broad phase.
+const start = { x: 0, y: 2.85, z: 1 }; // Between the unscaled and scaled tops of the bench.
+const end = { x: 4, y: start.y, z: 1 }; // Crosses both benches and stops far short of the trunk.
+assert.equal(cover.segmentHit(start, end), null, 'no projectile cover outside combat');
+assert.equal(cover.segmentSightHit(start, end).object, authored, 'sight still finds scaled authored cover');
+combat = true;
+assert.equal(cover.segmentSightHit(start, end, 0, authored).object, procedural, 'ignoring one owner still hits the next prop');
+const report = cover.debugSnapshot(); // The mobile report reflects the live spatial query and ranged hitbox.
+assert.equal(report.algorithm, 'semantic-height');
+assert.equal(report.candidates, 3);
+assert.equal(report.lastSegmentCandidateCount, 2);
+assert.equal(report.lastBlock.object, 'bench');
+assert.equal(report.lastBlock.source, 'procedural-recipe');
+assert.equal(report.lastBlock.headClearanceWorld, 1.5);
+assert.equal(cover.segmentHit({ ...start, y: 3.2 }, { ...end, y: 3.2 }), null, 'shots over the scaled top are clear');
+assert.equal(cover.segmentHit({ x: 100, y: 20, z: 1 }, { x: 102, y: 20, z: 1 }).kind, 'tree', 'solid tree tile keeps its tall cover');
+
+const bounds = { minX: 0.9, maxX: 1.1, minY: 2, maxY: 2.5, minZ: 0.8, maxZ: 1.2 }; // Declared geometry is shorter than the old authored envelope.
+const registration = browser.WorldCollision.registerPhysicalProp({ area, id: 'managed-bench', owner: authored, bounds, managedCover: true }); // Claims the whole prop for the physical collider owner.
+assert.equal(cover.segmentHit(start, end).object, procedural, 'managed props never fall back to their larger scene envelope');
+const lowerStart = { ...start, y: 2.3 }, lowerEnd = { ...end, y: 2.3 }; // Passes through the registered height.
+assert.equal(cover.segmentHit(lowerStart, lowerEnd).key, 'managed-bench');
+assert(registration.dispose());
+assert.equal(cover.segmentHit(lowerStart, lowerEnd).object, procedural, 'disposal leaves the stale authored envelope suppressed');
+
+assert.equal(cover.setOptions({ textureAlpha: true }).textureAlpha, false, 'semantic cover does not enable legacy alpha sampling');
+for (const option of ['enabled', 'projectiles']) {
+  cover.setOptions({ [option]: false });
+  assert.equal(cover.segmentHit(start, end), null, `${option} disables projectile cover`);
+  assert.equal(cover.segmentSightHit(start, end).object, procedural, `${option} does not disable NPC sight`);
+  cover.setOptions({ [option]: true });
+}
+
 assert(!volume.includes('new deps.THREE.Raycaster'), 'cover creates no raycaster');
 assert(!volume.includes('intersectObjects'), 'cover performs no mesh ray intersection');
 assert(!volume.includes('textureAlphaAt'), 'cover performs no texture alpha sampling');
@@ -90,3 +132,25 @@ for (const [name, source] of [
   assert.doesNotThrow(() => new Function(source), name + ' parses');
 }
 console.log('height-only cover/tent collision/friendly-fire/LOS/performance contracts passed');
+
+{
+  const world = {};
+  let probes = 0; // Recovery only probes plausible terrain and accepts a legal destination.
+  vm.runInNewContext(read('docs/js/enemy-collision-reposition.js'), {window:world,performance:{now:()=>1000}});
+  const recovery=world.EnemyCollisionReposition;
+  const terrain=Array.from({length:7},()=>Array.from({length:7},()=>({incline:true,elevTier:0})));
+  terrain[3][2]={elevTier:0};terrain[3][4]={elevTier:1};
+  const actor={x:35,y:35,def:{},state:'chase'};
+  recovery.init({creatureCanEnterTile(def,x,y,fromX,fromY,c){probes++;assert.equal(c,actor);return x===25||x===45;}});
+  assert.equal(recovery.recoverEmbedded(actor,10,terrain),true);
+  assert.equal(actor.x,25,'recovery prefers a legal lower-tier landing rather than teleporting onto the plateau');
+  assert.equal(actor.y,35);
+  const priorProbes=probes;
+  assert.equal(recovery.recoverEmbedded(actor,10,terrain),false);
+  assert.equal(probes,priorProbes,'failed/repeated recovery searches are throttled');
+  const legal={x:25,y:35,def:{}};
+  assert.equal(recovery.recoverEmbedded(legal,10,terrain),false,'an ordinary standable tile must never teleport');
+  assert.equal(probes,priorProbes);
+  assert.equal(recovery.recoverEmbedded(null,10,terrain),false);
+  assert.equal(recovery.recoverEmbedded(actor,0,terrain),false);
+}

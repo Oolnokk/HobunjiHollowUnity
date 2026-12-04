@@ -335,8 +335,8 @@
   // Wild creatures swap between their idle and run sprites as they move
   // (game.js updateCreatureAnimFrame). Farm livestock use the same species
   // art, so they cycle the same frames while a station-wander / barn-homing
-  // hop is actually moving them, advancing one frame per RUN_FRAME_STRIDE_PX
-  // (30px of a 55px tile) of ground covered, like the wild path.
+  // hop is actually moving them, using RUN_FRAME_STRIDE_PX as the equal-frame distance unit
+  // (30px of a 55px tile), weighted by the shared run pose ratio.
   const FARM_ANIMAL_RUN_STRIDE_TILES = 30 / 55;
   const FARM_ANIMAL_IDLE_SETTLE_SEC = 0.12; // Holds the walk frame through a one-frame stall so hop-to-hop hand-offs don't flicker to idle.
   const FARM_ANIMAL_TELEPORT_TILES = 2; // A bigger single-frame jump (barn wake-up, re-spawn) is a reposition, not a walk.
@@ -399,9 +399,11 @@
     const sprites = _farmAnimalSprites(animal.animalKey);
     const frames = sprites?.run?.length || 0;
     if (!frames) return;
-    while (animal._locoDist >= FARM_ANIMAL_RUN_STRIDE_TILES) {
-      animal._locoDist -= FARM_ANIMAL_RUN_STRIDE_TILES;
+    let stride = FARM_ANIMAL_RUN_STRIDE_TILES * (window.CreatureGait?.frameSpan(animal._locoRunFrame || 0, frames) ?? 1); // Share the 70:30 poses while preserving the farm's full cycle distance.
+    while (animal._locoDist >= stride) {
+      animal._locoDist -= stride;
       animal._locoRunFrame = ((animal._locoRunFrame || 0) + 1) % frames;
+      stride = FARM_ANIMAL_RUN_STRIDE_TILES * (window.CreatureGait?.frameSpan(animal._locoRunFrame, frames) ?? 1);
     }
   }
 
@@ -1138,7 +1140,6 @@
         const sp = Math.min(1, dt * 4);
         if (!this._facingPlayer) _farmAnimalMoveTowardTarget(this, dt); // Holds still mid-hop too while turned toward the player.
         this.wy += (ty - this.wy) * sp;
-        this.wy += Math.sin(performance.now() / 420 + this.targetCol * 1.3) * 0.006;
         this.avatarRef.group.position.set(this.wx, this.wy, this.wz);
         window.CreatureGenetics.applyCreatureBillboardScale(this.avatarRef.group, sizeScale, window.CreatureGenetics.creatureBreathScaleY(this.avatarRef, performance.now()));
         _tickFarmAnimalFrame(this, dt); // Idle/run frame + blink; js header 'Locomotion frames'.
@@ -1250,7 +1251,6 @@
         const sp = Math.min(1, dt * 4);
         if (!this._facingPlayer) _farmAnimalMoveTowardTarget(this, dt); // Holds still mid-hop too while turned toward the player.
         this.wy += (ty - this.wy) * sp;
-        this.wy += Math.sin(performance.now() / 420 + this.targetCol * 1.3) * 0.006;
         this.avatarRef.group.position.set(this.wx, this.wy, this.wz);
         window.CreatureGenetics.applyCreatureBillboardScale(this.avatarRef.group, sizeScale, window.CreatureGenetics.creatureBreathScaleY(this.avatarRef, performance.now()));
         _tickFarmAnimalFrame(this, dt); // Idle/run frame + blink; js header 'Locomotion frames'.

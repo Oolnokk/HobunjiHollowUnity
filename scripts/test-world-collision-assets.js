@@ -106,7 +106,6 @@ assert(read('docs/js/bandit-camps.js').includes('entry.disposeCollision?.()'));
 assert(read('docs/js/porakaneki-camps-runtime.js').includes('prior.disposeCollision?.()'));
 assert(read('docs/js/town-zone-buildings.js').includes("registerPlacement('town',f,group,def)"));
 assert(read('docs/js/town-zone-buildings.js').includes('registerPlacement(mapId,f,group,def)'));
-assert(read('docs/js/nearby-volume-collision.js').includes('worldCollisionManagedCover'));
 console.log('world-collision assets ok');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

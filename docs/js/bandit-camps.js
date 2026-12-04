@@ -1788,17 +1788,17 @@
     const valid = () => deps.getCurrentArea() === zoneId && (_banditCampInstances.get(zoneId) || []).includes(rec)
       && obj.chestRevealed && !obj.chestOpened && !!mesh?.parent
       && Math.hypot(deps.player.x - (col+.5)*deps.TILE, deps.player.y - (row+.5)*deps.TILE) <= banditTentNearPx();
-    if (!valid() || window.GameplayInputRouter?.isInCombat?.()) return null;
+    if (!valid()) return null;
     const id = 'bandit-chest:' + zoneId + ':' + obj.id; // Stable lock progress for this camp instance.
     return {
       id, col, row, mesh, type: 'treasure_chest', label: 'Bandit Chest',
-      getButtons: () => window.GameplayInputRouter?.isInCombat?.() ? [] : [{ icon:'🗝️', label:'Pick Bandit Chest Lock', action:'obj_pick_bandit_chest', allowed:true, style:'primary', worldInteraction:true, promptRoot:mesh }],
+      getButtons: () => [{ icon:'🗝️', label:'Pick Bandit Chest Lock', action:'obj_pick_bandit_chest', allowed:true, style:'primary', worldInteraction:true, promptRoot:mesh }],
       onAction(action) {
-        if (action !== 'obj_pick_bandit_chest' || !valid() || window.GameplayInputRouter?.isInCombat?.()) return {ok:false,message:'Chest unavailable.'};
+        if (action !== 'obj_pick_bandit_chest' || !valid()) return {ok:false,message:'Chest unavailable.'};
         const started = window.ChestLockpicking?.open?.({
           id, title:'Bandit Chest', tier:1, valid,
           onSuccess(award) {
-            if (!valid() || window.GameplayInputRouter?.isInCombat?.()) return;
+            if (!valid()) return;
             const gained = deps.rollLootPool('banditChest', {zoneId});
             obj.chestOpened = true; // Consume before reward callbacks can reenter the chest.
             const parts = window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || [];

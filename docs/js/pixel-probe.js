@@ -1117,9 +1117,11 @@
     if(Array.isArray(ruinNetwork?.hiddenDiscoveries)){
       const broods=ruinNetwork.hiddenDiscoveries.filter(entry=>entry.babies>0);
       const nativeBroods=(window.RuinHiddenSecretsNative?.snapshot?.()?.rooms||[]).filter(entry=>entry?.babies>0);
-      const concise=entry=>({room:entry.roomId,y:entry.floorY,position:entry.nestPosition,babies:entry.babies,loaded:entry.nestLoaded,eggs:entry.eggsRemaining,palette:entry.nestPalette,guaranteed:entry.guaranteedBrood});
+      const concise=entry=>({room:entry.roomId,y:entry.floorY,position:entry.nestPosition,babies:entry.babies,loaded:entry.nestLoaded,eggs:entry.eggsRemaining,palette:entry.nestPalette,guaranteed:entry.guaranteedBrood,course:entry.broodReservation,blocks:entry.broodBlocks});
       lines.push('Skeeri broods: '+JSON.stringify({seed:window.DevRandomRuin?.getSeed?.(),count:broods.length+nativeBroods.length,wingBroods:broods.map(concise),nativeBroods:nativeBroods.map(concise),adultPalette:window.SkeeriRuins?.active?.palette||null}));
     }
+    const checkpointPlacement=window.DevRandomRuin?.getCheckpointState?.()?.checkpointPlacement; // On-demand fixture placement audit, not an extra gameplay loop.
+    if(checkpointPlacement?.length)lines.push('Ruin checkpoint placement: '+JSON.stringify(checkpointPlacement));
     for(const hit of hits){
       let owner=hit.object; // Resolve the clicked brazier, partition, or chest to its optional puzzle.
       while(owner&&!owner.userData?.ruinSecretSnapshot)owner=owner.parent;
@@ -1302,7 +1304,7 @@
       lines.push(`Animal voices: requested=${animalVoiceDebug.requested} rendered=${animalVoiceDebug.rendered} nods=${animalVoiceDebug.pulsed} nodding=${animalVoiceDebug.pulsing} maxNod=${animalVoiceDebug.maxHeadNodDeg}° startLag=${animalVoiceDebug.lastStartLatencyMs ?? 'none'}ms suppressed=${animalVoiceDebug.suppressed} active=${animalVoiceDebug.active} last=${last ? `${last.kind}/${last.reason || 'none'}/${last.species}` : 'none'}`);
     }
     // The collision owner formats its own mobile report; the probe is the shell.
-    lines.push(...(window.WorldCollision?.debugReportLines?.(window.GridTileAccessors?.getCurrentArea?.())||[]));
+    lines.push(...(window.WorldCollision?.debugReportLines?.(currentArea, performanceWindow?.worldCollision)||[]));
     const volumeDebug = window.NearbyVolumeCollision?.debugSnapshot?.(); // Makes local precise-cover state copyable on mobile without developer tools.
     if (volumeDebug) {
       const blocked = volumeDebug.lastBlock ? `${volumeDebug.lastBlock.kind}:${volumeDebug.lastBlock.object}@${volumeDebug.lastBlock.distanceWorld}u/${volumeDebug.lastBlock.ageMs}ms` : 'none';

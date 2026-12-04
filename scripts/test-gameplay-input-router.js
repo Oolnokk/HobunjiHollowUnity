@@ -158,21 +158,22 @@ assert.equal(router.canOfferWorldAction({ action: 'cut', holdToCommit: true }), 
 assert.equal(router.canOfferWorldAction({ action: 'obj_talk', worldInteraction: true }), true, 'ordinary tap contexts are still eligible');
 combatActive = false;
 
-// Chest ownership disappears at the actual combat transition, not the next UI refresh.
+// Chest ownership remains deliberate even in combat; ordinary hold restrictions remain.
 let chestPresses=0;
 router.setClaims('test-chest',[{actionId:'action1',chestInteraction:true,onPress(){chestPresses++;}}]);
 assert.equal(router.isAttackBlocked(),true);
 router.beginContextPress('chest:touch','action2','obj_pick_bandit_chest');
 combatActive=true;
 for(const id of ['obj_open_treasure_chest','obj_pick_cave_cache','obj_balcony_open','obj_pick_bandit_chest','obj_claim_puzzle_treasure'])
-  assert.equal(router.canOfferWorldAction(id),false,id+' cannot claim combat inputs');
-assert.equal(router.isAttackBlocked(),false,'stale chest context and claim do not block attacks');
-assert.equal(router.route('action1','press',{source:'test'}),false,'combat input falls through');
-assert.equal(chestPresses,0);
+  assert.equal(router.canOfferWorldAction(id),true,id+' remains available in combat');
+assert.equal(router.isAttackBlocked(),true,'an explicit chest interaction still owns its input');
+assert.equal(router.route('action1','press',{source:'test'}),true,'chest input remains routed');
+assert.equal(chestPresses,1);
+router.route('action1','release',{source:'test'});
 router.endContextPress('chest:touch');
 combatActive=false;
 assert.equal(router.route('action1','press',{source:'test'}),true);
-assert.equal(chestPresses,1);
+assert.equal(chestPresses,2);
 router.route('action1','release',{source:'test'});
 router.clearClaims('test-chest');
 

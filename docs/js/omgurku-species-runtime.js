@@ -38,6 +38,7 @@
   const LOCAL_PLACEMENT_KEY = 'hobunji.omgurku.hybridPlacement.v1';
   const placement = { ...DEFAULT_PLACEMENT }; // Applied to every live composite by applyPlacement().
   const live = new Set(); // Tracks currently attached Omgurku roots for one low-frequency shared gait update.
+  const movingLowerBodies = new Set(); // Only moving composites need the lightweight pre-render pose selection.
   const LOWER_TINT_KIND = 'omgurku-lower';
   let coatTextureCache = null; // Shared generated native animal-coat textures; refcounted through CreatureTextureCache.
   let mountCoatTextureCache = null; // Genotype-composited mount coats (base recolour, patterns, eyes), keyed like the wild-creature cache.
@@ -284,6 +285,7 @@
 
   function releaseRecord(record) {
     live.delete(record);
+    movingLowerBodies.delete(record);
     record.walker = null;
   }
 
@@ -436,6 +438,21 @@
     c.frame = frame;
   }
 
+  function lowerRunFrame(now) {
+    const progress = now * 0.006; // Keep the previous 3 Hz full-cycle cadence for hybrids and mounted NPCs.
+    return FRAMES[1 + (window.CreatureRunTiming?.frameIndex(progress, 2) ?? (Math.floor(progress) % 2))];
+  }
+
+  function renderMovingLowerBodies(frameContext) {
+    for (const record of movingLowerBodies) {
+      if (!record.root.parent || !record.root.visible || !record.root.userData.omgurkuComposite) {
+        movingLowerBodies.delete(record);
+        continue;
+      }
+      setFrame(record, lowerRunFrame(frameContext.timestamp));
+    }
+  }
+
   function gaitTick() {
     if (typeof document !== 'undefined' && document.hidden) return;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -443,9 +460,9 @@
       bindNpcFacing(record); // Reads the walker's raw facing only; no second AI.
       if (!record.coatInitialized) record.coatInitialized = prepareLowerCoat(record.THREE, record);
       const root = record.root;
-      if (!root.parent || !root.visible) continue;
+      if (!root.parent || !root.visible) { movingLowerBodies.delete(record); continue; }
       const c = root.userData.omgurkuComposite;
-      if (!c) { live.delete(record); continue; }
+      if (!c) { releaseRecord(record); continue; }
       // Position comes exclusively from the existing NPC walker path/schedule/AI.
       // Do not independently translate the animal, and do not run another AI tick.
       const position = root.getWorldPosition(c.positionScratch);
@@ -456,7 +473,9 @@
       else c.lastPosition.copy(position);
       const seatedMode = !c.mount ? window.TribalGreatCamps?.hybridSeat?.(record.walker) || null : null; // Existing walker identity selects the half-body pose.
       if (c.seatedMode !== seatedMode) { c.seatedMode = seatedMode; c.animalYaw = null; applyPlacement(record); } // Solve only when the state changes.
-      setFrame(record, seatedMode ? 'run2' : moved ? FRAMES[1 + (Math.floor(now * 0.006) % 2)] : FRAMES[0]); // Livestock uses the run2 crouch, but retain the headless hybrid's own tinted texture.
+      if (moved && !seatedMode) movingLowerBodies.add(record);
+      else movingLowerBodies.delete(record);
+      setFrame(record, seatedMode ? 'run2' : moved ? lowerRunFrame(now) : FRAMES[0]); // Seated hybrids retain the authored crouch; the movement phase is shared with animals.
     }
   }
 
@@ -665,7 +684,7 @@
 
   function debugSnapshot() {
     return {
-      ...status, liveCount: live.size, placement: { ...placement }, sprites: { ...SPRITES },
+      ...status, liveCount: live.size, run1CycleRatio: window.CreatureRunTiming?.RUN1_CYCLE_RATIO ?? null, placement: { ...placement }, sprites: { ...SPRITES },
       liveFrames: [...live].map(({ root }) => {
         const c = root.userData.omgurkuComposite;
         return {
@@ -734,5 +753,11 @@
   });
   install();
   installMobileDebug();
-  setInterval(gaitTick, 100); // One shared, bounded-frequency visual gait tick; no parallel NPC simulation.
+  // Keep expensive movement/facing discovery at 10 Hz. Sample the short
+  // kickoff pose at display cadence without extra world-position or coat work.
+  window.RuntimeFrameScheduler?.register('omgurku-lower-run-poses', renderMovingLowerBodies, {
+    phase: 'pre-render', owner: 'OmgurkuSpecies', when: () => movingLowerBodies.size > 0,
+    description: 'Moving hybrid lower-body run poses only',
+  });
+  setInterval(gaitTick, 100); // Existing bounded movement discovery, not a second simulation.
 })();

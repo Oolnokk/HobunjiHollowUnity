@@ -8,7 +8,7 @@
     "js/grass-billboard-render-chunks.js?v=20261201coldmuckGround2",
     "js/actor-render-occlusion.js?v=20261127boundedProbes1",
     "js/outline-composite-material.js?v=20261128depthInkAudit2",
-    "js/character-visuals.js?v=20261202h0bfc167", // Character enumeration + visual capability table; game.js registers the provider.
+    "js/character-visuals.js?v=20261204heeec3aa", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261129jarBeltParity1", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261129h3fd8698", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
     "js/world-render-pipeline.js?v=20261203h2000232", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.

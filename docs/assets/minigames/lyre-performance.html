@@ -1347,6 +1347,8 @@
   const FLUTE_NOTE_DURATION_S = 4.5; // Length of the loopable fallback *sample*; actual note releases are quantized to the transport.
   const AUTO_PICK_COMPAT_VOICES = 8; // Eight primed mobile media channels keep successive automatic plucks from stealing the same sample tail.
   const PULSE_LOOKAHEAD_MS = 90; // Fires automatic pluck-continuation timers this much early so the precise Web Audio start() call (not the jitter-prone JS timer) governs exactly when each pulse actually sounds.
+  const AMBIENT_AUDIO_LOOKAHEAD_MS = 180; // Festival notes survive a missed scheduler tick without queueing far past scene changes.
+  const AMBIENT_AUDIO_POLL_MS = 25; // One timer per active NPC transport, independent of the paint cadence.
   const TRANSPORT_AUDIO_LOOKAHEAD_MS = PULSE_LOOKAHEAD_MS; // Keeps the metronome/footstep and chord-root pad on the same ahead-of-time audio grid as automatic Kurraya notes.
   const HARMONY_REGISTER_OFFSET = -12; // Keeps left-stick arpeggios and right-stick chord strums one octave below direct notes.
   const PAD_ROOT_REGISTER_OFFSET = -24; // Places the accompaniment two octaves below the melody tonic, using the regular sampler's full pitch shift.
@@ -1603,6 +1605,8 @@
     inputCount:0, // Counts physical/touch note presses before any asynchronous audio work.
     auditoryPulseCount:0, // Counts automatic continuation attacks that are deliberately audio-only and never treated as gameplay input.
     lastInput:'none', // Shows the most recent note or shoulder event in Mobile Debug.
+    ambientLeadRequest:0, // Invalidates an NPC start still waiting on audio or a footstep sample.
+    ambientPlayback:null, // Owns the current NPC song's attack cursor, timer and pending note animations.
     demoTimers:new Set(), // Holds scheduled audio-only notes for the successful-playthrough preview so they can be cancelled cleanly.
     demoGeneration:0, // Invalidates older preview timers when a preview ends, restarts, pauses, or is interrupted.
     backupPlayerEquipped:true, // Blocks all human instrument input while the backup character has their Kurraya stowed.
@@ -1724,6 +1728,7 @@
           state.audioContext.addEventListener?.('statechange', () => {
             setAudioButton(state.audioContext.state === 'running' ? 'ready' : 'idle', `Audio context: ${state.audioContext.state}`);
             log('Audio state changed', state.audioContext.state);
+            if (state.ambientPlayback) refreshAmbientPlayback(); // The device can suspend even while the document stays visible.
           });
           createFallbackBuffer();
           if (!HOSTED_FLUTE_PERFORMANCE && state.pendingCachedSample) hydrateCachedSampleRecord(state.pendingCachedSample, 'startup cache');
@@ -1734,7 +1739,7 @@
         if (state.audioContext.state !== 'running') await state.audioContext.resume();
         if (state.audioContext.state !== 'running') throw new Error(`Audio remained ${state.audioContext.state}; tap Enable Audio again.`);
         setAudioButton('ready', `${state.audioContext.sampleRate} Hz audio context running.`);
-        if (state.rootPadEnabled) setTimeout(() => syncRootPad(true), 0); // Starts a saved pad setting after the first user-authorized audio wake.
+        if (state.rootPadEnabled && !state.ambientOnly) setTimeout(() => syncRootPad(true), 0); // Starts a saved pad setting after the first user-authorized audio wake.
         return state.audioContext;
       } catch (error) {
         setAudioButton('error', error.message);
@@ -2231,6 +2236,7 @@
 
   function gameClockElapsedMs(referenceNowMs = nowMs()) {
     if (!state.game.active) return 0;
+    if (state.ambientPlayback?.heldAt != null) referenceNowMs = state.ambientPlayback.heldAt; // Ambient audio and jam snapshots freeze through device interruptions.
     if (state.paused && state.game.pausedAt) return Math.max(0, state.game.pausedAt - state.game.startTime - state.game.pauseAccum);
     return Math.max(0, referenceNowMs - state.game.startTime - state.game.pauseAccum);
   }
@@ -2872,17 +2878,17 @@
     return {absoluteBeat:clock.transportAbsoluteBeat,beatInChord,beatsPerChord,inCountIn:false,source:'free-progression',meter,groupStarts:[0],isMeasureStart:measureBeat===0,isGroupStart:beatInChord===0};
   }
 
-  function findUpcomingTransportBoundary(valueForClock) {
-    const sampledAt = nowMs(); // Samples the wall clock once so beat/chord prediction cannot drift between repeated nowMs() calls.
+  function findUpcomingTransportBoundary(valueForClock, sampledAt = nowMs(),
+    horizonAt = sampledAt + TRANSPORT_AUDIO_LOOKAHEAD_MS) {
+    // A caller can reuse the same horizon while stepping through several fast metronome beats.
     const currentClock = sharedTransportData(sampledAt);
     const currentValue = valueForClock(currentClock);
-    const horizonAt = sampledAt + TRANSPORT_AUDIO_LOOKAHEAD_MS;
     const horizonClock = sharedTransportData(horizonAt);
     const horizonValue = valueForClock(horizonClock);
     if (Object.is(currentValue, horizonValue)) return null;
     let low = sampledAt;
     let high = horizonAt;
-    for (let iteration = 0; iteration < 10; iteration++) { // 90 ms / 2^10 < 0.09 ms: sub-millisecond precision with eight fewer clock evaluations per frame.
+    for (let iteration = 0; iteration < 10; iteration++) { // Sub-millisecond precision even at the longer NPC lookahead.
       const midpoint = (low + high) * 0.5;
       if (Object.is(valueForClock(sharedTransportData(midpoint)), currentValue)) low = midpoint;
       else high = midpoint;
@@ -2892,9 +2898,29 @@
     return { atMs, value:valueForClock(clock), clock };
   }
 
+  function scheduleAmbientMetronome(playback, sampledAt) {
+    const pending = playback.beatVoices; // Retain only future sources so visibility changes can cancel every queued stomp.
+    const audioNow = state.audioContext.currentTime;
+    while (pending.length && pending[0].startsAt <= audioNow) pending.shift();
+    const horizonAt = Math.min(sampledAt + AMBIENT_AUDIO_LOOKAHEAD_MS,state.game.startTime + state.game.pauseAccum + state.game.endAt - 0.25); // Do not queue beats belonging to the retired song.
+    let from = pending.length ? Math.max(sampledAt,pending[pending.length - 1].atMs + 0.25) : sampledAt;
+    while (from < horizonAt) {
+      const beat = findUpcomingTransportBoundary(clock => clock.transportAbsoluteBeat,from,horizonAt);
+      if (!beat) break;
+      if (state.scheduledMetronomeBeat !== beat.value) {
+        const startsAt = audioStartTimeFor(state.audioContext,beat.atMs);
+        const source = playMetronomeClick(currentHarmonyBeatData(beat.clock),false,beat.atMs);
+        if (source) pending.push({source,startsAt,atMs:beat.atMs});
+        state.scheduledMetronomeBeat = beat.value;
+      }
+      from = beat.atMs + 0.25; // Step into the new beat to look for any remaining boundaries.
+    }
+  }
+
   function scheduleTransportAudioAhead() {
     if (state.paused || document.hidden || !state.audioContext || state.audioContext.state !== 'running' || !state.master) return;
-    if (!jamLeaderSync || state.ambientOnly) { // The NPC is already sounding the shared beat; skip the player's entire click lookahead search.
+    if (state.ambientPlayback) scheduleAmbientMetronome(state.ambientPlayback,nowMs());
+    else if (!jamLeaderSync) { // The NPC is already sounding the shared beat for jam followers.
       const beatBoundary = findUpcomingTransportBoundary(clock => clock.transportAbsoluteBeat);
       if (beatBoundary && state.scheduledMetronomeBeat !== beatBoundary.value) {
         playMetronomeClick(currentHarmonyBeatData(beatBoundary.clock), false, beatBoundary.atMs);
@@ -2902,7 +2928,11 @@
       }
     }
     if (!state.rootPadEnabled || HOSTED_FLUTE_PERFORMANCE || jamLeaderSync) return; // The NPC already plays the root accompaniment; avoid duplicate chord voices and their per-frame lookahead search.
-    const padBoundary = findUpcomingTransportBoundary(rootPadAudioKey);
+    const sampledAt = nowMs();
+    const lookahead = state.ambientPlayback
+      ? Math.max(0,Math.min(AMBIENT_AUDIO_LOOKAHEAD_MS,state.game.startTime + state.game.pauseAccum + state.game.endAt - sampledAt - 0.25))
+      : TRANSPORT_AUDIO_LOOKAHEAD_MS; // The next intro owns audio beyond the current song boundary.
+    const padBoundary = findUpcomingTransportBoundary(rootPadAudioKey,sampledAt,sampledAt + lookahead);
     if (padBoundary && state.scheduledRootPadKey !== padBoundary.value) {
       if (syncRootPad(!state.rootPadSampleBuffer, padBoundary.atMs, padBoundary.clock)) {
         state.scheduledRootPadKey = padBoundary.value; // Only mark a root queued after an audible voice was actually started/retained.
@@ -2961,7 +2991,7 @@
       source.connect(gain).connect(state.master);
       source.start(startTime);
       source.onended = () => { try { source.disconnect(); gain.disconnect(); } catch {} };
-      return;
+      return source;
     }
     if (state.ambientMetronomeBuffer) {
       // Ambient NPC performance: the tile-footstep sample the musician is
@@ -2975,7 +3005,7 @@
       source.connect(gain).connect(state.master);
       source.start(startTime);
       source.onended = () => { try { source.disconnect(); gain.disconnect(); } catch {} };
-      return;
+      return source;
     }
     if (state.metronomeSampleBuffer) {
       const source = context.createBufferSource(); // One-shot stomp/click; every beat gets an independent source.
@@ -2985,7 +3015,7 @@
       source.connect(gain).connect(state.master);
       source.start(startTime);
       source.onended = () => { try { source.disconnect(); gain.disconnect(); } catch {} };
-      return;
+      return source;
     }
     const oscillator = context.createOscillator();
     const clickGain = context.createGain();
@@ -3001,6 +3031,7 @@
     oscillator.connect(clickGain).connect(state.master);
     oscillator.start(startTime);
     oscillator.stop(startTime + 0.055);
+    return oscillator;
   }
 
   function midiFrequency(midi) {
@@ -3575,6 +3606,8 @@
   // Chris Wilson's "A Tale of Two Clocks"). Falls back to "right now" when whenMs is absent/past.
   function audioStartTimeFor(context, whenMs) {
     if (!Number.isFinite(whenMs)) return context.currentTime;
+    const ambientOffset = state.ambientPlayback?.audioOffset; // The NPC's melody, stomp and pad use one clock mapping for the entire visible song.
+    if (Number.isFinite(ambientOffset)) return Math.max(context.currentTime, ambientOffset + whenMs / 1000);
     return context.currentTime + Math.max(0, (whenMs - nowMs()) / 1000);
   }
 
@@ -3785,7 +3818,21 @@
     return total;
   }
 
-  function registerVoice(voiceKey, voice) {
+  function reportSoundedNote(voiceKey, voice) {
+    try {
+      parent.postMessage({
+        source:'hobunji-music-minigame',
+        type:'sounded-note',
+        midi:Number(voice.midi),
+        voiceKey:String(voiceKey || ''),
+        automatic:/fretted-pluck|automatic|demo-auto/.test(String(voiceKey || '')),
+        performer:state.game.backupAccompaniment && /^demo-/.test(String(voiceKey || '')) ? 'lead' : (state.game.backupAccompaniment ? 'backup' : 'lead'),
+        soundedAt:performance.now(),
+      }, '*');
+    } catch (_) {}
+  }
+
+  function registerVoice(voiceKey, voice, reportSound = true) {
     if (!voice || voice.released) return; // A flute attack may be superseded while an earlier async caller is still awaiting audio; do not resurrect the silent old voice.
     if (!Number.isFinite(voice.sequence)) voice.sequence = ++state.voiceSequence;
     const group = state.voices.get(voiceKey) || [];
@@ -3793,17 +3840,7 @@
     state.voices.set(voiceKey, group);
     if (!voice.hostSoundReported) {
       voice.hostSoundReported = true;
-      try {
-        parent.postMessage({
-          source:'hobunji-music-minigame',
-          type:'sounded-note',
-          midi:Number(voice.midi),
-          voiceKey:String(voiceKey || ''),
-          automatic:/fretted-pluck|automatic|demo-auto/.test(String(voiceKey || '')),
-          performer:state.game.backupAccompaniment && /^demo-/.test(String(voiceKey || '')) ? 'lead' : (state.game.backupAccompaniment ? 'backup' : 'lead'),
-          soundedAt:performance.now(),
-        }, '*');
-      } catch (_) {}
+      if (reportSound) reportSoundedNote(voiceKey, voice);
     }
     const maxVoices = 64; // Safety cap prevents a long unattended session from exhausting a mobile browser.
     const overflow = activeVoiceCount() - maxVoices;
@@ -3843,6 +3880,10 @@
   async function startSamplerVoice(midi, voiceKey, gainAmount = 0.72, whenMs = null) {
     await ensureAudio();
     if (state.paused) return null;
+    return startReadySamplerVoice(midi, voiceKey, gainAmount, whenMs);
+  }
+
+  function startReadySamplerVoice(midi, voiceKey, gainAmount, whenMs) {
     const context = state.audioContext;
     const startAt = audioStartTimeFor(context, whenMs);
     const voice = createVoiceNodes(midi, gainAmount, startAt);
@@ -4831,7 +4872,7 @@
     // filtered, and the eventual real keyup lands on an already-cleared
     // source). document.hasFocus() stays true for the whole tab through
     // that handoff — only release when it's actually false.
-    window.addEventListener('blur', () => { if (!document.hasFocus()) releaseAllInputs(); });
+    window.addEventListener('blur', () => { if (!state.ambientOnly && !document.hasFocus()) releaseAllInputs(); });
   }
 
   function releaseAllInputs() {
@@ -6985,7 +7026,11 @@
     return (state.layoutPreset === 'trigger-toggle' || isFourGroupAutoLayout()) ? 'Sixteen-Note Etude' : 'Twenty-Note Etude';
   }
 
-  function clearSuccessfulPreviewTimers(reason = '') {
+  function clearSuccessfulPreviewTimers(reason = '', ambientCarry = null) {
+    if (state.ambientPlayback) {
+      suspendAmbientPlayback(state.ambientPlayback,!!ambientCarry);
+      state.ambientPlayback = null;
+    }
     state.demoGeneration += 1;
     for (const timer of state.demoTimers) clearTimeout(timer);
     state.demoTimers.clear();
@@ -7001,7 +7046,7 @@
     return {melodyMidi,fret,steps:pattern.steps,label:pattern.label}; // Keep the preview's chosen alternating-roll direction while letting later pulses follow new chords.
   }
 
-  function scheduleSuccessfulPreviewContinuation(event,eventIndex) {
+  function scheduleSuccessfulPreviewContinuation(event,eventIndex,queueAttack = null) {
     const mode = state.game.demoMode;
     const definition = FRETTED_PLUCK_MODES[mode];
     if (!definition || definition.kind === 'direct' || event.inputType === 'strum') return; // Single Note never acquires an automatic tail.
@@ -7012,37 +7057,276 @@
     // Use one song-wide pulse phase so the figure does not restart with each new preview melody.
     let gridStep = Math.max(1,Math.floor((performanceAt + 2) / interval) + 1);
     let nextPerformanceAt = interval * gridStep;
-    const nextEvent = state.game.events.slice(eventIndex + 1).find(candidate => candidate.state === 'pending');
+    const nextEvent = queueAttack ? state.game.events[eventIndex + 1] : state.game.events.slice(eventIndex + 1).find(candidate => candidate.state === 'pending');
     const stopAt = Math.min(state.game.endAt,nextEvent?.time ?? Infinity); // A phrase continues to the next melody (or song end), not just the next beat.
     const pattern = demoAutomaticPattern(event,mode);
     const generation = state.demoGeneration;
     while (state.game.countInMs + nextPerformanceAt < stopAt - 2) {
       const targetGameTime = state.game.countInMs + nextPerformanceAt;
       const pulseStep = gridStep; // Immutable song-wide subdivision index for this queued callback.
-      const timer = setTimeout(() => {
-        state.demoTimers.delete(timer);
-        if (!state.game.active || !state.game.demoActive || generation !== state.demoGeneration || state.paused) return;
-        const scheduledAt = nowMs() + targetGameTime - gameTime(); // Project this note's authored beat onto the audio clock, even if its timer callback was late.
+      const playPulse = scheduledAt => {
+        const play = (midi,voiceKey,gain,stringIndex = null) => {
+          const delay = stringIndex === null ? 0 : stringIndex * STRUM_NOTE_DELAY_MS;
+          if (queueAttack) queueAttack(targetGameTime + delay,midi,gain,true);
+          else if (stringIndex === null) void playAuditoryOnlyMidi(midi,voiceKey,gain,null,true,scheduledAt);
+          else setTimeout(() => {
+            if (!state.game.active || !state.game.demoActive || generation !== state.demoGeneration || state.paused) return;
+            void playAuditoryOnlyMidi(midi,voiceKey,gain,null,true,scheduledAt + delay);
+          },delay);
+        };
         const pulseClock = sharedTransportData(scheduledAt); // Match the harmony and meter at the scheduled attack, not whatever chord happens to sound on callback arrival.
         const voicedPattern = automaticPatternSteps(pattern.melodyMidi,pattern.fret,mode,pulseClock); // Revoice each subdivision from its scheduled harmony without resetting alternating direction.
         const step = voicedPattern.steps[pulseStep % voicedPattern.steps.length];
-        const voiceKey = `demo-auto:${generation}:${eventIndex}:${pulseStep}:${++state.previewCounter}`;
-        if (step?.type === 'note') void playAuditoryOnlyMidi(step.midi,voiceKey,0.76 * (step.velocity || 1),null,true,scheduledAt);
+        const voiceKey = queueAttack ? null : `demo-auto:${generation}:${eventIndex}:${pulseStep}:${++state.previewCounter}`;
+        if (step?.type === 'note') play(step.midi,voiceKey,0.76 * (step.velocity || 1));
         else if (step?.type === 'strum' || step?.type === 'boom') {
           const voicing = step.type === 'boom'
             ? melodyTopStrumMidis(pattern.melodyMidi,'boom',pulseClock)
             : melodyTopStrumMidis(pattern.melodyMidi,step.voicing || 'full',pulseClock);
           const ordered = step.direction === 'up' ? voicing.slice().reverse() : voicing;
-          ordered.forEach((midi,stringIndex) => setTimeout(() => {
-            if (!state.game.active || !state.game.demoActive || generation !== state.demoGeneration || state.paused) return; // Stopping a demo cancels delayed chord strings too.
-            void playAuditoryOnlyMidi(midi,`${voiceKey}:${stringIndex}`,0.4 * (step.velocity || 1),null,true,scheduledAt + stringIndex * STRUM_NOTE_DELAY_MS);
-          },stringIndex * STRUM_NOTE_DELAY_MS));
+          ordered.forEach((midi,stringIndex) => play(midi,`${voiceKey}:${stringIndex}`,0.4 * (step.velocity || 1),stringIndex));
         }
-      },Math.max(0,targetGameTime - gameTime()));
-      state.demoTimers.add(timer);
+      };
+      if (queueAttack) playPulse(state.game.startTime + targetGameTime);
+      else {
+        const timer = setTimeout(() => {
+          state.demoTimers.delete(timer);
+          if (!state.game.active || !state.game.demoActive || generation !== state.demoGeneration || state.paused) return;
+          playPulse(nowMs() + targetGameTime - gameTime()); // Voice late callbacks against the intended beat.
+        },Math.max(0,targetGameTime - gameTime()));
+        state.demoTimers.add(timer);
+      }
       gridStep += 1;
       nextPerformanceAt = interval * gridStep;
     }
+  }
+
+  function startAmbientPlayback(carry = null) {
+    if (carry) state.game.startTime = carry.startTime; // Precompute harmony against the carried grid, not arrangement preparation time.
+    const attacks = []; // Ordered below by actual string attack time, including brush offsets across adjacent notes.
+    const queueAttack = (time,midi,gain,automatic = false) => {
+      if (time < state.game.endAt) attacks.push({time,midi,gain,automatic}); // A trailing brush must not start inside the next song.
+    };
+    state.game.events.forEach((event,index) => {
+      if (event.inputType === 'strum') queueAttack(event.time,arpeggioMidi(event.noteIndex),0.82);
+      else {
+        queueAttack(event.time,noteMidi(event.noteIndex,event.modeOffset),0.86);
+        scheduleSuccessfulPreviewContinuation(event,index,queueAttack);
+      }
+    });
+    attacks.sort((a,b) => a.time - b.time);
+    state.game.startTime = carry?.startTime ?? nowMs(); // Fresh sessions keep the full opening beat; loops retain their original phase.
+    state.ambientPlayback = {
+      attacks, nextAttack:0, timer:null, audioOffset:carry?.audioOffset ?? null, heldAt:null,
+      beatVoices:carry?.beatVoices ?? [], openingBeat:!carry, nextLoop:null,
+      animations:[], scheduled:carry?.scheduled ?? 0, missed:carry?.missed ?? 0,
+      maxPollGapMs:carry?.maxPollGapMs ?? 0, lastPollAt:carry?.lastPollAt ?? null, loops:carry?.loops ?? 0,
+      clockResyncs:carry?.clockResyncs ?? 0, cancelled:carry?.cancelled ?? 0, // Session counters for Pixel Probe.
+    };
+    if (carry) {
+      state.scheduledMetronomeBeat = carry.lastBeat ?? null;
+      state.lastRootPadKey = state.scheduledRootPadKey = carry.padKey ?? null;
+    }
+    pollAmbientPlayback();
+  }
+
+  function cancelAmbientRootPad() {
+    // Crossfades can mark the old voice stopping before the new source starts. Cancel both, not just the live voice.
+    for (const voice of state.rootPadVoices) {
+      voice.stopping = true;
+      voice.active = false;
+      try { voice.gain.disconnect(); } catch {}
+      for (const source of voice.oscillators) {
+        try { source.stop(); } catch {}
+        try { source.disconnect(); } catch {}
+      }
+      try { voice.filter.disconnect(); } catch {}
+    }
+    state.rootPadVoices.length = 0;
+    state.rootPadRootMidi = null;
+  }
+
+  function suspendAmbientPlayback(playback, preservePad = false) {
+    clearTimeout(playback.timer);
+    playback.timer = null;
+    playback.audioOffset = null;
+    playback.lastPollAt = null;
+    const audioNow = state.audioContext.currentTime;
+    for (const beat of [...playback.beatVoices,...(playback.nextLoop?.beatVoices || [])]) {
+      if (beat.startsAt > audioNow) { try { beat.source.stop(); } catch {} }
+    }
+    playback.beatVoices.length = 0;
+    playback.nextLoop = null;
+    if (!preservePad) cancelAmbientRootPad();
+    // Only future notes need immediate cancellation; existing voices can release normally.
+    for (const voice of playback.animations) {
+      if (voice.startedAt > audioNow) {
+        try { voice.source.stop(); } catch {}
+        voice.released = true;
+        playback.cancelled++;
+        playback.nextAttack = Math.min(playback.nextAttack,voice.ambientAttackIndex); // Requeue only attacks that never reached the audio output.
+        removeVoiceFromGroup(voice.voiceKey,voice);
+      }
+    }
+    playback.animations.length = 0;
+    state.lastRootPadKey = null;
+    state.scheduledMetronomeBeat = null;
+    state.scheduledRootPadKey = null;
+  }
+
+  function holdAmbientPlayback(playback) {
+    if (playback.heldAt != null) return; // Visibility and audio-device events can overlap; account for the interruption once.
+    const now = nowMs();
+    const songStart = state.game.startTime + state.game.pauseAccum;
+    const audioWall = Number.isFinite(playback.audioOffset)
+      ? (state.audioContext.currentTime - playback.audioOffset) * 1000 : songStart;
+    playback.heldAt = Math.max(songStart,Math.min(now,audioWall)); // Resume from the last audible transport position, not the late event callback.
+    suspendAmbientPlayback(playback);
+  }
+
+  function notifyAmbientTransportChanged() {
+    try { parent.postMessage({source:'hobunji-music-minigame',type:'ambient-transport-changed'},'*'); } catch (_) {}
+  }
+
+  function refreshAmbientPlayback() {
+    const playback = state.ambientPlayback;
+    if (!playback || !state.game.active) return;
+    if (state.paused || document.hidden || state.audioContext.state !== 'running') {
+      holdAmbientPlayback(playback);
+      return;
+    }
+    const wasHeld = playback.heldAt != null;
+    if (wasHeld) {
+      state.game.pauseAccum += Math.max(0,nowMs() - playback.heldAt);
+      playback.heldAt = null;
+    }
+    if (playback.timer == null) pollAmbientPlayback(); // One timer only; no polling while the audio device is suspended.
+    if (wasHeld) notifyAmbientTransportChanged();
+  }
+
+  function reanchorAmbientClock(playback, now, context) {
+    const observedOffset = context.currentTime - now / 1000;
+    if (playback.audioOffset == null) {
+      playback.audioOffset = observedOffset;
+      return;
+    }
+    const shift = (playback.audioOffset - observedOffset) * 1000; // Wall/audio difference, not main-thread timer lateness.
+    if (Math.abs(shift) < 40) return; // Ignore render-quantum jitter; recover an interruption missed between statechange callbacks.
+    state.game.pauseAccum += shift;
+    playback.audioOffset = observedOffset;
+    for (const beat of playback.beatVoices) beat.atMs += shift;
+    for (const beat of playback.nextLoop?.beatVoices || []) beat.atMs += shift;
+    playback.clockResyncs++;
+  }
+
+  function queueAmbientLoopIntro(playback, songStart, now) {
+    const loopAt = songStart + state.game.endAt;
+    const horizon = now + AMBIENT_AUDIO_LOOKAHEAD_MS;
+    if (loopAt > horizon || !(state.game.countInMs > 0) || !(state.game.beatMs > 0)) return;
+    // The next composition changes melody/picking, not the count-in meter or opening harmony.
+    const next = playback.nextLoop ??= {beatVoices:[],lastBeat:null,padKey:null,nextOffset:0};
+    const audioNow = state.audioContext.currentTime;
+    while (next.nextOffset < state.game.countInMs && loopAt + next.nextOffset <= horizon) {
+      const offset = next.nextOffset;
+      next.nextOffset += state.game.beatMs;
+      const at = loopAt + offset;
+      if (playback.audioOffset + at / 1000 < audioNow) continue;
+      const clock = sharedTransportData(songStart + offset + 0.25); // Reuse the identical intro phase of this song.
+      const source = playMetronomeClick(currentHarmonyBeatData(clock),false,at);
+      if (source) {
+        next.beatVoices.push({source,startsAt:audioStartTimeFor(state.audioContext,at),atMs:at});
+        next.lastBeat = clock.transportAbsoluteBeat;
+      }
+    }
+    if (next.padKey === null && playback.audioOffset + loopAt / 1000 >= audioNow) {
+      const clock = sharedTransportData(songStart);
+      if (syncRootPad(!state.rootPadSampleBuffer,loopAt,clock)) next.padKey = rootPadAudioKey(clock);
+    }
+  }
+
+  function pollAmbientPlayback() {
+    const playback = state.ambientPlayback;
+    if (!playback || !state.game.active) return;
+    clearTimeout(playback.timer);
+    playback.timer = null;
+    const context = state.audioContext;
+    if (state.paused || document.hidden || context.state !== 'running') {
+      holdAmbientPlayback(playback);
+      return;
+    }
+    if (playback.heldAt != null) { refreshAmbientPlayback(); return; }
+    const timer = setTimeout(() => {
+      if (state.ambientPlayback === playback && playback.timer === timer) pollAmbientPlayback();
+    },AMBIENT_AUDIO_POLL_MS); // A callback from a retired transport cannot take ownership of its replacement.
+    playback.timer = timer;
+    const now = nowMs(); // Used by all voices in this poll and by the mobile timer-gap diagnostic.
+    if (playback.lastPollAt !== null) playback.maxPollGapMs = Math.max(playback.maxPollGapMs,now - playback.lastPollAt);
+    playback.lastPollAt = now;
+    reanchorAmbientClock(playback,now,context);
+    const songStart = state.game.startTime + state.game.pauseAccum;
+    const elapsed = now - songStart;
+    if (elapsed >= state.game.endAt) {
+      const proceduralAmbient = !!state.game.proceduralAmbient;
+      const crossed = Math.max(1,Math.floor(elapsed / Math.max(1,state.game.endAt))); // Skip whole expired compositions after an unusually long stall.
+      const next = crossed === 1 ? playback.nextLoop : null;
+      playback.missed += playback.attacks.length - playback.nextAttack; // Account for unscheduled attacks in the expired song even when the callback crosses its end.
+      const carry = {
+        startTime:songStart + crossed * state.game.endAt, audioOffset:playback.audioOffset,
+        beatVoices:next?.beatVoices ?? [], lastBeat:next?.lastBeat ?? null, padKey:next?.padKey ?? null,
+        scheduled:playback.scheduled, missed:playback.missed, maxPollGapMs:playback.maxPollGapMs,
+        lastPollAt:playback.lastPollAt, loops:playback.loops + crossed,
+        clockResyncs:playback.clockResyncs, cancelled:playback.cancelled,
+      };
+      if (next) playback.nextLoop = null; // Transfer queued intro sources to the next transport without stopping them.
+      if (proceduralAmbient) randomizeKurrayaSongMelody(state.scaleName);
+      startSong(state.selectedSong,{demoMode:randomNpcAutoPickPattern(),loopDemo:true,proceduralAmbient,ambientCarry:carry});
+      return;
+    }
+    const clock = sharedTransportData(now); // Recover the current root if a stall jumped over its scheduled boundary.
+    if (playback.openingBeat) {
+      playback.openingBeat = false;
+      playMetronomeClick(currentHarmonyBeatData(clock));
+    }
+    const padKey = rootPadAudioKey(clock);
+    if (state.lastRootPadKey !== padKey) {
+      if (state.scheduledRootPadKey === padKey || syncRootPad(!state.rootPadSampleBuffer,null,clock)) state.lastRootPadKey = padKey; // Retry failed accompaniment creation on the next poll.
+    }
+    scheduleTransportAudioAhead();
+    const horizon = elapsed + AMBIENT_AUDIO_LOOKAHEAD_MS;
+    while (playback.nextAttack < playback.attacks.length && playback.attacks[playback.nextAttack].time <= horizon) {
+      const index = playback.nextAttack++; // This attack can be queued once per transport position.
+      const attack = playback.attacks[index];
+      const whenMs = songStart + attack.time;
+      if (playback.audioOffset + whenMs / 1000 < context.currentTime) {
+        playback.missed++;
+        continue; // A stall longer than the lookahead can leave holes, but never a burst of overdue notes.
+      }
+      const voiceKey = `${attack.automatic ? 'demo-auto' : 'demo-melody'}:${state.demoGeneration}:${index}`;
+      try {
+        const voice = startReadySamplerVoice(attack.midi,voiceKey,attack.gain,whenMs);
+        voice.ambientAttackIndex = index; // Lets pause rewind this exact attack without repeating an adjacent note.
+        registerVoice(voiceKey,voice,false);
+        playback.animations.push(voice);
+        playback.scheduled++;
+        if (attack.automatic) state.auditoryPulseCount++;
+      } catch (error) {
+        playback.missed++;
+        log('Ambient attack could not be scheduled',error.message);
+      }
+    }
+    queueAmbientLoopIntro(playback,songStart,now);
+  }
+
+  function updateAmbientNoteAnimation() {
+    const playback = state.ambientPlayback;
+    if (!playback?.animations.length || state.audioContext.state !== 'running') return;
+    const audioNow = state.audioContext.currentTime;
+    let latest = null; // Only the most recent attack can be visible after a missed frame.
+    while (playback.animations.length && playback.animations[0].startedAt <= audioNow) {
+      const voice = playback.animations.shift();
+      if (!voice.released) latest = voice;
+    }
+    if (latest) reportSoundedNote(latest.voiceKey,latest);
   }
 
   function performSuccessfulPreviewEvent(event,eventIndex) {
@@ -7077,7 +7361,7 @@
 
   function startSong(type = state.selectedSong, options = {}) {
     enforceGameMusicKey(); // Reapply the ordinary-game lock before every song, including NPC procedural loops and legacy saves.
-    clearSuccessfulPreviewTimers('new song start');
+    clearSuccessfulPreviewTimers('new song start',options.ambientCarry);
     state.postSongSilence = false; // A deliberate restart exits the completed-song silent state without changing the selected song.
 
     const demoMode = AUTO_PICK_PATTERN_LIBRARY[options.demoMode] ? options.demoMode : null;
@@ -7120,7 +7404,8 @@
     refs.transportStatus.innerHTML = `<strong>${demoMode ? 'Successful preview' : songTitle(type)}</strong> · ${songTitle(type)} · ${state.bpm} quarter-BPM · ${song.timeSignature[0]}/${song.timeSignature[1]} · ${introStatus}${song.beatGrouping.length>1 ? ` · accents ${song.beatGrouping.join('+')}` : ''}${demoMode ? ` · ${automaticPluckLabel(demoMode)} selected` : ''}${melody?.chords ? ' · silent song chords active' : ''}`;
     log(demoMode ? 'Successful preview started' : 'Song started', `${songTitle(type)}, ${state.bpm} quarter-BPM, ${song.timeSignature[0]}/${song.timeSignature[1]}, ±${state.hitWindow} ms${demoMode ? `, ${automaticPluckLabel(demoMode)}` : ''}`);
     if (state.ambientOnly) {
-      try { parent.postMessage({source:'hobunji-music-minigame',type:'ambient-transport-changed'},'*'); } catch (_) {} // Immediately sync the host on the first note cycle and every NPC composition restart, without another timer.
+      startAmbientPlayback(options.ambientCarry);
+      notifyAmbientTransportChanged(); // Immediately sync the host on the first note cycle and every NPC composition restart.
     }
   }
 
@@ -7386,6 +7671,11 @@
   }
 
   function updateGameFrame() {
+    if (state.ambientOnly) {
+      updateAmbientNoteAnimation();
+      requestAnimationFrame(updateGameFrame);
+      return;
+    }
     if (state.postSongSilence) {
       updateDebugState();
       requestAnimationFrame(updateGameFrame);
@@ -7419,23 +7709,14 @@
     if (!state.ambientOnly) updateFreePlayCapoCue(); // Free-play chord guidance is only visible in the player's instrument UI.
     if (state.game.active && !state.paused) {
       const time = gameTime();
-      const stageHeight = state.ambientOnly ? 0 : refs.stage.clientHeight; // Audio-only NPC frames never force layout of the hidden rhythm stage.
+      const stageHeight = refs.stage.clientHeight;
       const hitY = state.visualPreset === 'lyre-view' ? stageHeight * 0.82 : stageHeight * 0.86;
-      if (!state.ambientOnly && state.visualPreset === 'timing-rings') $$('.timing-note.ready',refs.timingNoteField).forEach(target => target.classList.remove('ready'));
+      if (state.visualPreset === 'timing-rings') $$('.timing-note.ready',refs.timingNoteField).forEach(target => target.classList.remove('ready'));
       for (let eventIndex = 0; eventIndex < state.game.events.length; eventIndex++) {
         const event = state.game.events[eventIndex];
         const until = event.time - time;
-        // No upper bound here used to mean a frame stall (heavy scene, lots of NPCs/effects at once)
-        // left several already-late notes pending, and the very next tick fired every one of them back
-        // to back as an audible burst instead of the single note each was meant to be. Bounding the
-        // trigger to the same hitWindow used for miss detection below lets a badly-late note fall
-        // through to the ordinary miss path instead of sounding out of time.
+        // Standalone previews retain the hit window and skip a note if its frame arrives after that window.
         if (state.game.demoActive && event.state === 'pending' && !event.demoTriggered && time >= event.time - 8 && time - event.time <= state.hitWindow) performSuccessfulPreviewEvent(event,eventIndex);
-        if (state.ambientOnly) {
-          // Keep the same late-note cutoff and looping transport without creating, moving, or measuring invisible prompts.
-          if (event.state === 'pending' && time - event.time > state.hitWindow) { event.state = 'miss'; state.game.combo = 0; }
-          continue;
-        }
         const timingRingHorizonMs = Math.max(1,state.game.beatMs || (60000 / clamp(state.bpm,45,220))) * state.timingPromptBeats; // User-selected beat horizon for Timing Rings prompts.
         const cueLeadMs = state.visualPreset === 'timing-rings' && event.inputType !== 'strum' ? timingRingHorizonMs : state.game.travelMs + 250;
         if (event.state === 'pending' && until <= cueLeadMs && !event.element) createNoteElement(event);
@@ -7487,9 +7768,9 @@
         // instead of stopping or posting a result card, for as long as the
         // host keeps it selected.
         if (state.game.loopDemo) {
-          const proceduralAmbient = !!state.game.proceduralAmbient; // Ambient Foroji performances request a fresh composition each cycle; ordinary successful-preview loops can still repeat deterministically.
+          const proceduralAmbient = !!state.game.proceduralAmbient;
           if (proceduralAmbient && state.selectedSong === 'when-the-kininjis-bloom') randomizeKurrayaSongMelody(state.scaleName);
-          startSong(state.selectedSong, {demoMode:state.ambientOnly ? randomNpcAutoPickPattern() : state.game.demoMode, loopDemo:true, proceduralAmbient});
+          startSong(state.selectedSong, {demoMode:state.game.demoMode, loopDemo:true, proceduralAmbient});
           updateDebugState();
           requestAnimationFrame(updateGameFrame);
           return;
@@ -7661,6 +7942,11 @@
     });
     document.addEventListener('pointerdown', () => { ensureAudio().catch(() => {}); }, {capture:true, once:true});
     document.addEventListener('visibilitychange', () => {
+      if (state.ambientPlayback) {
+        refreshAmbientPlayback(); // Same hold/resume owner as audio statechange; never double-count hidden time.
+        if (document.hidden) releaseAllInputs();
+        return;
+      }
       if (document.hidden) {
         releaseAllInputs();
         stopRootPad(0.2);
@@ -8120,7 +8406,7 @@
     },
     // Compact, audio-free snapshot: the NPC keeps its own audio context and instrument sample.
     jamLeaderSnapshot() {
-      if (!state.ambientOnly || !state.game.active || state.paused) return null;
+      if (!state.ambientOnly || !state.game.active || state.paused || state.ambientPlayback?.heldAt != null) return null;
       const sampledAtMs = nowMs(); // NPC clock and epoch anchor are sampled together.
       const snapshot = {
         playing:true, songId:state.game.songType || state.selectedSong,
@@ -8222,32 +8508,45 @@
         beatMs:Number(state.game.beatMs) || (60000 / Math.max(1,Number(state.bpm) || 104)),
       };
     },
-    // Ambient NPC performance (no human input at all): a solo demo
-    // playthrough that keeps restarting itself — see loopDemo in
-    // startSong/the endAt handler below — for as long as an NPC is parked
-    // at their station. Host tears the whole iframe down to actually stop
-    // it (see js/music-minigame.js), same as every other close path.
+    // Each stationed NPC has one transport, retired by the host before its iframe is removed.
     ambientPerformanceState() {
-      return {npcOnly:!!state.ambientOnly,playing:!!state.game.active,tonicMidi:state.tonicMidi,scaleName:state.scaleName,generated:!!state.game.proceduralAmbient,pattern:state.game.demoMode,inputCount:state.inputCount,rootPadEnabled:!!state.rootPadEnabled,rootPadKey:rootPadAudioKey(),rootPadPitch:state.rootPadRootMidi,rootPadVoices:state.rootPadVoices.filter(voice => !voice.stopping && voice.active !== false).length};
+      const playback = state.ambientPlayback; // Pulse health is reported beside the existing per-musician key and pad diagnostics.
+      const timing = playback ? {lookaheadMs:AMBIENT_AUDIO_LOOKAHEAD_MS, scheduled:playback.scheduled,
+        missed:playback.missed,maxPollGapMs:Math.round(playback.maxPollGapMs),loops:playback.loops,
+        cancelled:playback.cancelled,clockResyncs:playback.clockResyncs,held:playback.heldAt != null,audioState:state.audioContext.state} : null;
+      return {npcOnly:!!state.ambientOnly,playing:!!state.game.active,timing,tonicMidi:state.tonicMidi,scaleName:state.scaleName,generated:!!state.game.proceduralAmbient,pattern:state.game.demoMode,inputCount:state.inputCount,rootPadEnabled:!!state.rootPadEnabled,rootPadKey:rootPadAudioKey(),rootPadPitch:state.rootPadRootMidi,rootPadVoices:state.rootPadVoices.filter(voice => !voice.stopping && voice.active !== false).length};
     },
     async startAmbientLead(songId, footstepSampleUrl) {
+      const request = ++state.ambientLeadRequest; // The active frame may be retired during either await below.
       state.ambientOnly = true; // Set before audio loading so held overworld controls cannot hijack an initializing NPC performance.
       releaseAllInputs();
       await ensureAudio();
+      if (request !== state.ambientLeadRequest) return {started:false};
       if (songId && getSongDefinition(songId)) state.selectedSong = songId;
       state.ambientMetronomeBuffer = null;
       if (footstepSampleUrl) {
         try {
           const response = await fetch(footstepSampleUrl);
           const arrayBuffer = await response.arrayBuffer();
-          state.ambientMetronomeBuffer = await state.audioContext.decodeAudioData(arrayBuffer);
+          if (request !== state.ambientLeadRequest) return {started:false};
+          const decoded = await state.audioContext.decodeAudioData(arrayBuffer); // Do not let a retired request overwrite the newer musician's sample.
+          if (request !== state.ambientLeadRequest) return {started:false};
+          state.ambientMetronomeBuffer = decoded;
         } catch (error) { log('Ambient footstep metronome sample failed to load', error?.message || error); }
       }
+      if (request !== state.ambientLeadRequest) return {started:false};
       const mode = randomNpcAutoPickPattern(); // NPCs never inherit a player's Single Note/tremolo preference.
       state.rootPadEnabled = true; // An ambient musician always plays the automatic bar-root accompaniment; does not persist over player settings.
       if (state.selectedSong === 'when-the-kininjis-bloom') randomizeKurrayaSongMelody(state.scaleName); // Foroji begins with a new composition instead of the authored practice melody.
       startSong(state.selectedSong,{demoMode:mode,loopDemo:true,proceduralAmbient:state.selectedSong === 'when-the-kininjis-bloom'});
       return { started:!!state.game.active, title:songTitle(state.selectedSong), proceduralAmbient:!!state.game.proceduralAmbient };
+    },
+    stopAmbientLead() {
+      state.ambientLeadRequest++;
+      clearSuccessfulPreviewTimers();
+      state.game.active = false;
+      const context = state.audioContext; // Closing this NPC's private context cancels the pad, stomp and ringing notes too.
+      if (context && context.state !== 'closed') void context.close().catch(() => {});
     },
     setBackupPlayerEquipped(equipped) {
       state.backupPlayerEquipped = !!equipped;

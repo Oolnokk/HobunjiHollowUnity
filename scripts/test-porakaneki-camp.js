@@ -215,10 +215,13 @@ function makeLayout() {
 }
 const zoneLayouts = new Map(ZONES.map(zoneId => [zoneId, makeLayout()]));
 
+const minimumRecoveryAttempts = []; // Records the production runtime's ordinary and minimum placement options for the constrained zone.
 function fakeStamp(view, localeDef, opts) {
   const instanceId = String(opts.instanceId || '');
-  const forceMinimumRecovery = instanceId.startsWith('porakaneki_small_map_northern_cliffs_') && !instanceId.endsWith('_minimum'); // Simulates a zone where every ordinary hunting-camp placement attempt fails.
-  if (forceMinimumRecovery) return null;
+  if (instanceId.startsWith('porakaneki_small_map_northern_cliffs_')) {
+    minimumRecoveryAttempts.push(opts);
+    if (minimumRecoveryAttempts.length === 1) return null; // Make the constrained zone reject the ordinary stamp.
+  }
   view.__stampSeq = (view.__stampSeq || 0) + 1;
   const seq = view.__stampSeq;
   const isChief = localeDef.id === 'locale_porakaneki_camp_chief';
@@ -438,7 +441,12 @@ function hunterDebug(api, zoneId, campId, index) {
     }
   }
   assert.equal(api.__test.MIN_HUNTING_CAMPS_PER_ZONE, 1, 'runtime exposes the hard hunting-camp floor used by generation and bandit conflict resolution');
+  assert.equal(minimumRecoveryAttempts.length, 2, 'constrained placement retries once with the protected minimum');
+  assert.equal(minimumRecoveryAttempts[0].minimumCampRequired, false, 'ordinary placement cannot shrink a camp');
+  assert.equal(minimumRecoveryAttempts[1].minimumCampRequired, true, 'runtime arms compact recovery for the required camp');
   assert.equal(debug.chiefZoneId, 'map_southern_cloud_forest');
+  assert.equal(debug.zones.map_eastern_mire.chiefActive, false);
+  assert(api.reservedCampChunks('map_eastern_mire').includes('0,0'), 'the future chief site at (4,4) reserves its chunk even off season');
   const tentCollision = tentCollisionProviders.get('porakaneki-camp-tents:map_southern_cloud_forest'); // Provider tracks current active tents rather than stale off-season reservations.
   assert(tentCollision, 'Porakaneki and Omgurku runtime registers physical tent blockers for wilderness');
   assert.equal(tentCollision.area, 'map_southern_cloud_forest');
@@ -792,11 +800,13 @@ function hunterDebug(api, zoneId, campId, index) {
   assert.deepEqual(JSON.parse(JSON.stringify(api.__test.streamChunkOfTile(16, 0))), { x: 1, y: 0 });
 
   const easternBefore = api.debugSnapshot().zones.map_eastern_mire.smallCampCount;
+  const easternChunks = api.reservedCampChunks('map_eastern_mire'); // Capture the complete exclusion before a bandit recovery request.
   assert.equal(easternBefore, 1);
   assert.equal(api.reduceHuntingCampsForBandit('map_eastern_mire'), null, 'bandit placement cannot sacrifice the only Porakaneki hunting camp');
   const easternAfter = api.debugSnapshot().zones.map_eastern_mire;
   assert.equal(easternAfter.smallCampCount, 1, 'the one-hunting-camp cap and protected floor remain intact');
   assert.equal(easternAfter.chiefReserved, true, 'future chief-camp reservation is never sacrificed for bandit placement');
+  assert.deepEqual(api.reservedCampChunks('map_eastern_mire'), easternChunks, 'bandit recovery preserves the occupied and reserved chunks');
 
   console.log('Porakaneki distributed seasonal camp regression checks passed.');
 })().catch(error => {

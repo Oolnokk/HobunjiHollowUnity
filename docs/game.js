@@ -5738,8 +5738,9 @@
       // a stale "No object here" result.
       let _lastOfferedCorpseId = null; // Building-interior Loot button stickiness (see computeActionButtonsImpl).
       function getCorpseObjectForAction(action, col, row) {
+        if (action !== 'obj_loot_corpse') return null; // Never let an overlapping corpse steal an unrelated object action.
         const exact = getCorpseObjectAt(col, row);
-        if (exact || action !== 'obj_loot_corpse') return exact;
+        if (exact) return exact;
         let best = null, bestDist = Infinity;
         for (const c of corpseObjects) {
           if (c.state !== 'corpse' || c.areaId !== currentArea || c.corpseLooted || !window.CreatureDeath.canInteractWithLootBag(c)) continue;
@@ -6038,6 +6039,7 @@
           _nestHoldT = 0; // getting hit interrupts a den-nest egg/baby take
           player._nestTakeActive = false;
           window.CorpseHoldLoot?.interrupt(); // ...and a hold-to-loot body
+          window.ChestLockpicking?.interruptHit?.(); // A landed hit releases lockpicking without scoring the unfinished set as a miss.
         }
         window.Rootledoots?.noteDown?.(null, 0); // A new actual hit invalidates earlier down attribution; ResourceSystem records lethal Rootledoot overkill after mitigation.
         const healthBeforeImpact = environmentalImpact ? Math.max(0, Number(player.health) || 0) : 0; // Used before respawn can replace lethal zero Health with a restored value.
@@ -6055,6 +6057,7 @@
           if (!player.prone) player._proneAirFallStartY = null; // Normal staggers never retain a stale aerial snapshot.
         }
         if (player.health <= 0) {
+          window.ChestLockpicking?.interruptHit?.(); // Even a lethal non-staggering tick must release the minigame before downing/respawn.
           if (!environmentalImpact && window.PlayerDowned?.tryDown?.('damage')) return; // Combat damage puts the player down (Second Wind) instead of killing them outright.
           respawnPlayer();
           if (environmentalImpact) return { applied: appliedImpactHealth, lethal: true };
@@ -7326,9 +7329,12 @@
           : Math.hypot(c.x - (c._animLastX ?? c.x), c.y - (c._animLastY ?? c.y));
         c._animLastX = c.x; c._animLastY = c.y;
         c.runFrameDistPx = (c.runFrameDistPx || 0) + movedPx;
-        while (c.runFrameDistPx >= RUN_FRAME_STRIDE_PX) {
-          c.runFrameDistPx -= RUN_FRAME_STRIDE_PX;
-          c.runFrame = (c.runFrame + 1) % c.def.sprites.run.length;
+        const runFrameCount = c.def.sprites.run.length; // Used by the visual-only fallback and the shared gait timing rule.
+        let runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(c.runFrame, runFrameCount) ?? 1); // Weighted distance for this pose; the total cycle remains unchanged.
+        while (c.runFrameDistPx >= runStridePx) {
+          c.runFrameDistPx -= runStridePx;
+          c.runFrame = (c.runFrame + 1) % runFrameCount;
+          runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(c.runFrame, runFrameCount) ?? 1);
         }
         const url = c.def.sprites.run[c.runFrame];
         const frameKey = 'run' + (c.runFrame + 1);
@@ -7780,6 +7786,14 @@
           // entirely this frame" escape hatch, gated on its own per-creature
           // marker so it never touches the Nestmother's branch-defend flow.
           if (c.onBranch && window.HobunjiCloudForestWildlife?.updateBranchDweller?.(c, entityDt)) continue;
+          // Only stranded ground humanoids trigger the bounded recovery search; valid plateau surfaces and scripted climbs are untouched.
+          if (c.isBandit && _isZoneArea(currentArea) && (c.state === 'chase' || c.state === 'searching' || c.state === 'patrol-chase') &&
+              !c.onBranch && !c._cliffClimb && !c._cliffRouteTravel && !c._climbLeap && !c._banditLunging &&
+              !c._banditAction && !c._rangedAction && !c._enemyDodge && !c.prone && !c.dodging && !(c.knockbackT > 0) && !c._knockbackLedgeFall && !c._knockbackLedgeAir) {
+            const ground = c.areaGrid || window.GridTileAccessors.getActiveGrid(); // Use the actor's own terrain rather than the player's current tile.
+            const here = ground?.[Math.floor(c.y / TILE)]?.[Math.floor(c.x / TILE)];
+            if (here?.incline || here?.mapBoundary) window.EnemyCollisionReposition?.recoverEmbedded?.(c, TILE, ground);
+          }
           let dxp = targetPlayer.x - c.x, dyp = targetPlayer.y - c.y; // Refreshed when scent chooses a different player in this same AI tick.
           let distToPlayer = Math.hypot(dxp, dyp);
           const distFromHome = Math.hypot(c.x - c.homeX, c.y - c.homeY);
@@ -14245,9 +14259,12 @@
               let frameKey = 'idle';
               if (movingAnimal && this.animalDef.sprites?.run?.length) {
                 this.animalRunFrameDistPx += moveDistTiles * TILE; // Same distance-driven cadence as updateCreatureAnimFrame, so schedule movement looks like ordinary wildlife movement.
-                while (this.animalRunFrameDistPx >= RUN_FRAME_STRIDE_PX) {
-                  this.animalRunFrameDistPx -= RUN_FRAME_STRIDE_PX;
-                  this.animalRunFrame = (this.animalRunFrame + 1) % this.animalDef.sprites.run.length;
+                const runFrameCount = this.animalDef.sprites.run.length; // Named animals share the ordinary animal pose ratio.
+                let runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(this.animalRunFrame, runFrameCount) ?? 1); // Preserve the original full stride distance.
+                while (this.animalRunFrameDistPx >= runStridePx) {
+                  this.animalRunFrameDistPx -= runStridePx;
+                  this.animalRunFrame = (this.animalRunFrame + 1) % runFrameCount;
+                  runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(this.animalRunFrame, runFrameCount) ?? 1);
                 }
                 frameKey = 'run' + (this.animalRunFrame + 1);
               }
@@ -21694,6 +21711,7 @@
       // object a press/strike is aimed at.
       function resolveObjActionTarget(action) {
         const _r = getReticleTile();
+        if (action === 'obj_loot_corpse') return getCorpseObjectForAction(action, _r.col, _r.row); // A corpse action never resolves to overlapping door/furniture.
         const furniture = window.FurnitureTableSystem?.objectAt(currentArea, _r.col, _r.row); // Same target used by the action bar, across every map kind.
         if (furniture) return furniture;
         // worldObjects is farm-scene-only (see its declaration) — interior
@@ -21714,7 +21732,6 @@
       function useActiveAction() {
         if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, activeAction)) return; // Reject stale direct dispatches as well as visible attack buttons.
         if (isAreaNavigationAction(activeAction)) return; // Legacy generic action callers cannot execute Action 3 navigation.
-        if (window.GameplayInputRouter?.isChestAction?.(activeAction) && isPlayerInCombat()) return; // Stale direct dispatch cannot open or claim a chest.
         // A stale bound button/press may arrive after combat began but before the next action-bar refresh.
         if (isPlayerInCombat() && (activeAction === npcDialogueAction() || activeAction === smithyAction() || activeAction === generalStoreAction() || activeAction === carpenterAction()
           || activeAction === 'npc_offer_alcohol_swig' || activeAction === 'npc_offer_gift' || activeAction === 'npc_open_wardrobe' || activeAction === 'npc_slagothim_trade'
@@ -28438,8 +28455,9 @@
         }
 
         const furnitureAim = getReticleTile(); // Directly aimed chairs and surface objects take priority over a merely nearby NPC.
-        const siteDoor = ruinEntranceAt(furnitureAim); // The entrance prompt is reachable from its approach, not only its blocked door tile.
-        if (siteDoor) return (siteDoor.getButtons?.() || []).map(button => ({ ...button, worldInteraction: true, promptRoot: siteDoor.promptRoot || siteDoor.mesh }));
+        // Navigation is appended independently by computeActionButtons; it must not short-circuit aimed object/tool selection.
+        const siteDoor = ruinEntranceAt(furnitureAim);
+        const entranceCorpse = siteDoor ? getCorpseObjectForAction('obj_loot_corpse', furnitureAim.col, furnitureAim.row) : null; // Use the existing nearby corpse reach only at an entrance approach, without suppressing ordinary tool rows.
         const rubbleButtons = !farmEditMode ? window.Shattercasks?.contextButtons?.(furnitureAim) : null; // Aimed Shattercask blast rubble; exact reticle tile (sticky while in reach), like corpse loot.
         if (rubbleButtons) {
           const eligible = eligibleWorldButtons(rubbleButtons);
@@ -28447,10 +28465,10 @@
         }
         if (heldMode === 'tool' && activeTool === 'adventuring' && !_pendingSpotTransition && !window.TribalGreatCamps?.isSafeRoom?.(currentArea))
           return adventuringToolActionButtons(); // Fire-hazard furniture interactions cannot replace the torch's own swing/throw buttons.
-        const directFurniture = !farmEditMode && window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row);
+        const directFurniture = !entranceCorpse && !farmEditMode && window.FurnitureTableSystem?.objectAt(currentArea, furnitureAim.col, furnitureAim.row);
         const directFurnitureButtons = directFurniture?.getButtons?.() || [];
         if (directFurnitureButtons.length) {
-          const eligible = eligibleWorldButtons(directFurnitureButtons);
+          const eligible = eligibleWorldButtons(directFurnitureButtons).filter(button => !isAreaNavigationAction(button.action));
           if (eligible.length) return eligible;
         }
         const festivalButton = !farmEditMode ? window.FestivalSystem?.actionButton?.() : null; // Shared Action 1/2 dispatch supports touch, keyboard, and controllers.
@@ -28484,37 +28502,19 @@
         // Interior: exit button near any door's exit threshold + interact button for interior world objects
         if (currentArea === 'interior') {
           const reticle  = getReticleTile();
-          const nearExit = _interiorExitTiles.has(reticle.col + ',' + reticle.row)
-            || [[0, -1], [0, 1], [-1, 0], [1, 0]].some(([dc, dr]) => _interiorExitTiles.has((reticle.col + dc) + ',' + (reticle.row + dr))); // A floorless door must also be usable from its adjacent inside floor tile.
-          const btns     = [];
-          if (nearExit) btns.push({ icon: '🚪', label: 'Exit House', action: 'obj_exit_house', style: 'primary', allowed: true });
+          const btns = []; // Exit is independently appended in Action 3.
           // getInteriorInteractableAt, not getWorldObjectAt — worldObjects is
           // the farm scene's own coordinate space (see its declaration), so
           // reticle coords while standing in the interior were being checked
           // against farm-placed objects at those same numeric coordinates.
           const iObj = getInteriorInteractableAt(reticle.col, reticle.row);
           if (iObj && !iObj.getButtons?.()?.some(button => isAreaNavigationAction(button.action))) btns.push({ icon: iObj.interactIcon || '🔔', label: iObj.interactLabel || 'Interact', action: 'obj_interact', style: 'primary', allowed: true });
-          if (!nearExit && heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons();
+          if (heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons();
           return btns;
-        }
-
-        // Town: spot transitions take priority (require explicit input); otherwise
-        // fall through below so tools/weapons remain usable in town.
-        if (currentArea === 'town' && _pendingSpotTransition) {
-          const t = _pendingSpotTransition;
-          const icon = t.target === 'building' ? '🚪' : '🏘';
-          const label = window.TownZoneBuildings.entranceLabel(t) || (t.target === 'building' ? 'Enter' : 'Leave Town'); // Use the Map Editor's placed-building name rather than a stale house-template label.
-          return [{ icon, label, action: 'use_spot', style: 'primary', allowed: true }];
         }
 
         // Building interior: spot transitions require explicit input
         if (_isBuildingArea(currentArea)) {
-          if (_pendingSpotTransition) {
-            const t = _pendingSpotTransition;
-            const icon = t.target === 'exit_building' ? '🚪' : '🪜';
-            const label = t.label || (t.target === 'exit_building' ? 'Exit' : 'Use');
-            return [{ icon, label, action: 'use_spot', style: 'primary', allowed: true }];
-          }
           if (heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Torch fire takes priority over contextual ruin buttons, so swinging can ignite mechanisms.
           // The building branch returns before the outdoor revival prompt. Use the same
           // downed-companion hold contract here, before other holds that share Action 1.
@@ -28530,7 +28530,7 @@
           // still within reach, so the button does not blink as the aim
           // probe slides across a tile edge.
           const corpseReticle = getReticleTile();
-          let aimedCorpse = getCorpseObjectAt(corpseReticle.col, corpseReticle.row);
+          let aimedCorpse = entranceCorpse || getCorpseObjectAt(corpseReticle.col, corpseReticle.row);
           if (!aimedCorpse && _lastOfferedCorpseId) {
             const near = getCorpseObjectForAction('obj_loot_corpse', corpseReticle.col, corpseReticle.row);
             if (near?.id === _lastOfferedCorpseId) aimedCorpse = near;
@@ -28544,7 +28544,12 @@
             ? window.DevRandomRuinInteractions?.getActionButtons?.()
             : null; // Generated test-ruin interactions are ordinary building-interior context actions; when present they replace attacks/items in the same physical arch slots, exactly like NPC/furniture interactions.
           if (devRuinActions?.length) {
-            const eligible = eligibleWorldButtons(devRuinActions);
+            if (devRuinActions.some(button => button.navigationAction || isAreaNavigationAction(button.action))) {
+              const doorCorpse = getCorpseObjectForAction('obj_loot_corpse', corpseReticle.col, corpseReticle.row); // The same nearby reach rule covers generated interior doors too.
+              const lootButtons = eligibleWorldButtons(doorCorpse?.getButtons(corpseReticle));
+              if (lootButtons.length) { _lastOfferedCorpseId = doorCorpse.id; return lootButtons; }
+            }
+            const eligible = eligibleWorldButtons(devRuinActions).filter(button => !button.navigationAction && !isAreaNavigationAction(button.action));
             if (eligible.length) return eligible;
           }
           const nest = window.GameplayInputRouter?.canOfferWorldAction?.('nest_take') === false ? null : window.DenNestSystem.currentAimedNest();
@@ -28555,7 +28560,7 @@
           const bReticle = getReticleTile();
           const bInteractable = _buildingInteractables.get(currentArea + ',' + bReticle.col + ',' + bReticle.row);
           if (bInteractable) {
-            const eligible = eligibleWorldButtons(bInteractable.getButtons());
+            const eligible = eligibleWorldButtons(bInteractable.getButtons()).filter(button => !isAreaNavigationAction(button.action));
             if (eligible.length) return eligible;
           }
           const caveReagent = window.CaveSiteSystem?.objectAt?.(currentArea, bReticle.col, bReticle.row); // Reuses the interior reticle so walking across Duskcaps never harvests them.
@@ -28622,18 +28627,6 @@
         }
 
         const reticle = context?.reticle || getReticleTile();
-
-        // Farm/zone: show spot transition button (house entrance, town exit, etc.)
-        if ((currentArea === 'farm' || _isZoneArea(currentArea)) && _pendingSpotTransition) {
-          const t = _pendingSpotTransition;
-          const icon = t.target === 'interior' ? '🏠' : t.target === 'town' ? '🏘' : '🚪';
-          const label = t.label || (t.target === 'interior' ? 'Enter House' : t.target === 'town' ? 'Leave Farm' : 'Travel');
-          const btnsSpot = [];
-          btnsSpot.push({ icon, label, action: 'use_spot', style: 'primary', allowed: true });
-          const obj2 = context?.aimedObject !== undefined ? context.aimedObject : getAimedFarmInteractionObject(reticle.col, reticle.row);
-          if (obj2) buttonsForWorldObject(obj2, reticle, context).forEach(b => btnsSpot.push(b));
-          return btnsSpot;
-        }
 
         if (heldMode === 'tool' && activeTool === 'adventuring') return adventuringToolActionButtons(); // Tent hold and resource prompts cannot suppress the torch swing.
         // A branch nest claims Action 1 only while its 3D volume is under
@@ -28727,9 +28720,9 @@
         // no worldObjects of its own (see its "farm-scene-only" comment
         // above) — its furniture interactables (sittable benches, etc.)
         // live in _buildingInteractables instead, same as building interiors.
-        const obj = currentArea === 'town'
+        const obj = entranceCorpse || (currentArea === 'town'
           ? _buildingInteractables.get('town,' + reticle.col + ',' + reticle.row) || getWorldObjectAt(reticle.col, reticle.row)
-          : context?.aimedObject !== undefined ? context.aimedObject : getAimedFarmInteractionObject(reticle.col, reticle.row);
+          : context?.aimedObject !== undefined ? context.aimedObject : getAimedFarmInteractionObject(reticle.col, reticle.row));
         if (obj) buttonsForWorldObject(obj, reticle, context).forEach(b => btns.push(b));
 
         // 0b. Harvest, same priority tier as a world object (a ready crop
@@ -29070,7 +29063,6 @@
             function _abtDown(ev) {
               ev.preventDefault();
               ev.stopPropagation();
-              if (window.GameplayInputRouter?.isChestAction?.(el.dataset.action) && isPlayerInCombat()) refreshActionBar(); // Resolve stale chest slots before capturing a touch press.
               if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden') || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, el.dataset.action)) return false;
               _ptId = ev.pointerId;
               mobileArchDragPointerId = ev.pointerId;
@@ -29977,7 +29969,7 @@
           if (actionId !== 'action1' && actionId !== 'action2') return false;
           const slot = actionId === 'action1' ? 1 : 2; // Only the first two physical slots may suppress attacks through contextual replacement.
           const button = document.getElementById('btnAction' + slot); // Already-rendered arch is authoritative; avoid recomputing world interactions every combat frame.
-          if (!button?.dataset?.action || button.classList.contains('abt-hidden') || window.GameplayInputRouter?.canOfferWorldAction?.(button.dataset.action) === false) return false; // Even an unavailable contextual action is not permission to attack.
+          if (!button?.dataset?.action || button.classList.contains('abt-hidden') || isAreaNavigationAction(button.dataset.action) || window.GameplayInputRouter?.canOfferWorldAction?.(button.dataset.action) === false) return false; // Even an unavailable contextual action is not permission to attack.
           if (heldMode === 'tool' && activeTool === 'weapon') return button.dataset.action !== toolActions.weapon[slot - 1];
           if (heldMode === 'tool' && activeTool === 'ranged') return button.dataset.action !== (slot === 1 ? 'shoot' : 'ammo_select');
           if (heldMode === 'tool' && activeTool === 'adventuring')

@@ -1,5 +1,21 @@
 # Performance investigation log
 
+## 4 Dec 2026: declared collision candidate deduplication measured
+
+Compared current `main` (`e8b1e398`) with a prototype that gives each multi-bucket box query a visit stamp and checks each record once. The prototype allocates no candidate collection. Both implementations returned the same result for every benchmark input. The fixture registers 400 one-tile props, warms both implementations, alternates execution order and reports nine samples of 100,000 queries per workload (Node 24 on AMD EPYC 9V74).
+
+| Workload | Candidate visits per 100,000 queries, baseline → prototype | Median time per query, baseline → prototype (two runs) |
+| --- | ---: | --- |
+| Boundary misses | 400,000 → 100,000 | 395 → 403 ns, 317 → 308 ns |
+| Mixed empty, single-bucket, and boundary queries | 68,750 → 50,000 | 177 → 176 ns, 115 → 130 ns |
+| Early boundary hits | 100,000 → 100,000 | 107 → 103 ns, 96 → 98 ns |
+
+The measured timing ranges overlapped. The visit stamp still traverses every intersected bucket and adds a branch and record write. The 75% reduction in the stress case did not produce a repeatable speedup, so the shipped traversal stays as measured on `main`. The startup interior in headless Chromium recorded 754 static box queries, zero candidate visits and 0.6 ms total timed over 57 complete frames. This sample covers an unindexed area and says nothing about dense camps, native providers, GPU frame time, or device FPS.
+
+The existing Pixel Probe performance window now exposes a readable static-collision line on mobile. The benchmark command in [World collision](world-collision.md#validation-and-follow-ups) supports future candidate implementations. Keep frame/device captures separate from synthetic latency comparisons.
+
+Follow-up: the benchmark now includes a source-checked reconstruction of the rejected visit-stamp prototype (`--visit-stamp`), not the original uncommitted experiment. The logged timings above are historical; rerun on a fixed revision to compare. Segment-query timings are separate from static box counters. Real native-provider and populated-device measurements remain pending.
+
 ## 30 Nov 2026: wilderness prop-batch discovery no longer lands on most frames at low fps
 
 Device Pixel Probe (GTX 1060, Cloud Forest fight, ~5 fps): `render scope: zone-prop-batches` 2.6 ms/frame with 40 full owner/group collects in 77 frames. `zone-prop-render-batches.js` re-ran full discovery whenever 300 ms (`STABLE_COLLECT_MS`) had passed: every ~18 frames at 60 fps, every ~2 frames at 5 fps. Discovery is a fixed cost, so the slowest machines paid it most often.
@@ -3515,3 +3531,44 @@ Slush publishes the existing wet-surface footprint format at chunk construction,
 Audit follow-up: replace the initial per-tile Set/Map with one Float32 height array (four bytes per indexed cell; NaN dry, Infinity unknown wet), retaining the existing sparse merged-water format. Fully covered slush chunks use the rectangle proximity fast path, partial chunks use bounded numeric lookup; touching edges stay conservative. Transformed caps fall back to world bounds instead of stale absolute tile metadata. Basic-material-only wet replay skips merged-water shader clipping setup entirely. Pixel Probe now prints the indexed chunk count. No render submissions, opacity or depth ordering are removed. All nine original CI checks passed; updated revision requires its own CI and live frame timing.
 
 Render-budget follow-up (3 Dec): the original #2427 revision passed all nine checks, while its audited revision failed only arena-empty native renders (13 > 11; all other budgets passed). The same parent main commit had 10–13 renders in its seven empty samples, and matching 89–94 draw ranges and 100434 triangles / 175 nodes; therefore the extra submissions were not unique to the slush branch. The fixture allowed natural Stormtide weather and calendar progression, making a weather-related wet replay a plausible but unconfirmed contributor. It now explicitly selects clear weather through WeatherFX before arena construction, restores an ordinary Stormtide date through CalendarSystem, asserts the dry condition on each sample, and records native pass/layer/target layouts. The permanent pond, normal rendering features and all ceilings stay intact. New browser CI is needed to confirm whether the fixture stabilization resolves the failure; do not claim a proven runtime cause from the aggregate logs alone.
+
+
+### 4 Dec 2026: slush is a protected cap, not a tint cover (13 → 10 native renders outdoors in Coldmuck)
+
+Question: is Coldmuck slush expensive because it is translucent, and would "snow with transparency" be cheaper? Measured in the Dev Testing Arena
+(`map_dev_arena` is an ordinary outdoor zone, so slush applies there), clear weather, player only, 640×360 software GL, median of 5
+`WorldRenderPipeline.captureFrame()` captures per scenario, identical in every sample and reproduced on a second slush run:
+
+| Scenario | native renders | draws | held-overlay total replay |
+| --- | --- | --- | --- |
+| dry Stormtide (reference) | 10 | 76 | ~0.9 ms |
+| slush as shipped (translucent, tint cover) | **13** | 83 | ~1.1 ms |
+| translucent material, classified as snow (not a tint cover) | **10** | 82 | ~0.8 ms |
+| opaque, classified as snow | **10** | 82 | ~0.7 ms |
+
+- The three extra renders were `PORTRAIT_WATER_MASK` plus two `WATER_REPLAY` passes: each a full scene render for the wet-tint/cover-depth
+  replay. Slush caps every walkable tile, so any actor standing anywhere outdoors in Coldmuck was "wet"; a pond only does this near water.
+- **Transparency itself added no native passes.** Translucent-as-snow and opaque-as-snow have the same pass layout as dry ground. The cost was the
+  classification (`isTintableCover(SLUSH)`), not the blend state.
+- Fix: `TINTABLE_COVERS` in `surface-occlusion-composer.js` is now `{water}`. Slush stays in `PROTECTED_COVERS` (still writes occluding depth in
+  the held overlay, so buried gear is trimmed like snow) and keeps its translucent material, texture and 20–85% alpha. Visual cost: no wet colour wash
+  over the few hundredths of a tile of foot/hand/pants/portrait that sit below the 0.073-unit cap.
+- Not measured: real-GPU or mobile fill-rate. Software-GL pass counts transfer to a real GPU, times do not (see the render-pass-budget test header),
+  and the arena has one actor, so the saving per frame grows with every extra wet actor and with scene size. Blend overdraw of the translucent cap
+  over the whole ground is unchanged and would need on-device timing (an alpha-tested or opaque cap would remove it, at a visual cost).
+- Left for a follow-up: `makeSlushTileFootprint`, `staticSlush`/`slushTileHeights` and their consumers in `held-object-render-order.js` are now
+  unused by the tint path (their tests still pass); removing them is a separate cleanup.
+
+### 4 Dec 2026: ambient festival music and slow frames
+
+The NPC melody used the iframe's animation frame to trigger its notes. In an isolated execution of the Feast-era frame path, delaying a frame made attacks at 125 and 250 ms fire together at 275 ms and skipped the attack at 375 ms. Ambient playback now plans the existing melody and brush pattern once per song and queues attacks 180 ms ahead on Web Audio with a 25 ms timer. The iframe's animation frame only reports sounded notes for the pluck pose. The scheduler regression verifies that a 265 ms timer gap drops an unqueued attack and preserves the next scheduled grid position, with no late burst. The per-musician mobile diagnostics report scheduled attacks, missed attacks and the longest timer gap. No device frame-time comparison was made.
+
+Audit follow-up: the 300 BPM 6/8 intro can cross two footstep boundaries in 180 ms. Queue both, and start the song clock after arranging its notes so the opening beat keeps its full length. Headless Chromium recorded the first three footfalls approximately 100 ms apart. The third was submitted about 182 ms before it sounded.
+
+Loop audit: keep the original song grid across regeneration; schedule the next count-in footfalls and opening accompaniment within the existing lookahead, transfer their ownership at the boundary, and cancel all queued pad sources on visibility/context suspension. Timing counts remain cumulative for the musician's session. Added deterministic boundary/cancellation checks; live festival listening and updated CI remain necessary.
+
+### 4 Dec 2026: post-merge ambient music audit
+
+Device interruption and visibility now share a single idempotent hold/resume lifecycle. The transport freezes at the last audio-clock position, cancels queued future notes/footsteps/pad voices, and stops its 25 ms timer until both the page and audio context are ready. Large wall/audio clock discrepancies missed between events reanchor the wall deadlines without moving already-queued audio. Expired song attacks count as missed even when a stall crosses the loop boundary; brushes cannot spill into the next composition. Pixel Probe includes cumulative cancellations, clock corrections, held status and device state. Host frame load/teardown is guarded against retirement races.
+
+Extended the actual scheduler fixture with overlapping holds, stale callback rejection, reanchoring, expired attacks and a real carry/ownership transfer (mocked audio nodes and song construction). Parsed both production scripts and ran the deterministic fixture in isolated V8; real browser playback, full CI and device performance remain unverified on this revision.

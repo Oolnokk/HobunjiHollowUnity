@@ -103,7 +103,7 @@
   // At the ordinary 1008-second world day, a 250-word/minute recital takes about 234 seconds.
   // The fixed civil-time program runs independently of player proximity, saves, or scene loads.
   const STORY_START = 15, STORY_STAGE_CALL = 14.5; // Opening ceremony and advance call to the bandstand.
-  const STORY_SECONDS_PER_HOUR = 42; // Normal calendar rate: 1008 real seconds / 24 civil hours.
+  const STORY_SECONDS_PER_HOUR = (window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS || 1008) / 24; // Read the normal calendar duration, never the variable dev speed.
   let storySeconds = 0; // Build the cumulative beat boundaries once, not in the NPC or rendering loop.
   const STORY_BEAT_ENDS = Object.freeze(STORY.map(line => storySeconds += Math.max(2.5, line.trim().split(/\s+/).length * 60 / 250 + .25)));
   const STORY_END = STORY_START + storySeconds / STORY_SECONDS_PER_HOUR; // Handoff to the band at approximately 20:35.
@@ -964,7 +964,7 @@
   function stationFor(id) { return layout()?.npcStations?.find(s=>s.festivalNpcId===id && s.festivalLocaleKind==='bandstand'); }
   function onStage(id) {
     const walker = (deps.getWalkers?.()||[]).find(w=>w.rec?.id===id), station = stationFor(id);
-    return !!walker && !!station && walker.area==='town' && Math.hypot(walker.root.position.x-station.col-.5,walker.root.position.z-station.row-.5)<=.5;
+    return !!walker?.root?.position && !!station && walker.area==='town' && Math.hypot(walker.root.position.x-station.col-.5,walker.root.position.z-station.row-.5)<=.5;
   }
   function scheduledDuty(rec) { // The shift the band plan assigns, before any watchdog verdict.
     if (!festivalHours() || storyStagePending()) return false;

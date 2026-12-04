@@ -1177,11 +1177,13 @@
     builtBounds = bounds;
     _invalidateCropList();
     _rebuildFarmBillboards();
+    window.EnvironmentSurfaceMicroPlateau?.notifyFarmGridRebuilt?.(); // Saved-layout bulk rebuilds can bypass the dirty-tile path.
   }
 
   function refreshTileMesh(col, row) {
     rebuildTile(col, row);
     _rebuildFarmBillboards();
+    window.EnvironmentSurfaceMicroPlateau?.notifyTileChanged?.('farm', col, row); // Dig/fill, NPC work and editor changes share the seasonal cover update.
   }
 
   // A crop's plant mesh with no farm-grid tile behind it (NPC-tended plots on town/zone maps, js/npc-farm-plots.js).

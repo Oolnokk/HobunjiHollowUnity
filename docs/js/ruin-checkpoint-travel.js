@@ -6,6 +6,7 @@
   else root.RuinCheckpointTravel=api;
 })(typeof self!=='undefined'?self:globalThis,function(root){
   'use strict';
+  const placement=typeof module==='object'&&module.exports?require('./ruin-placement-clearance.js'):root.RuinPlacementClearance; // Shared fixture clearance, independent of tradition.
   let liveOwner=null; // Lighting compositor reads only the currently mounted ruin's white checkpoint sources.
   const HOLD_MS=550; // Action 1 releases after this duration count as holds, not taps.
   const WHITE_BRIGHT='#ffffff',WHITE_LOW='#d9edff'; // The canonical authored campfire emitter requires six-digit hex strings, not numeric colors.
@@ -31,6 +32,7 @@
     const foot=new THREE.CylinderGeometry(.25,.36,.59,8); // Shared narrow pedestal, non-colliding.
     const waterApi=root.RuinWaterBasins,waterBasins=waterApi?.enabled(ruin)?waterApi.createOwner(THREE):null; // Static refill furniture follows this ruin's lifetime.
     const records=new Map(),controls=[],flames=[],lights=[],shaftBraziers=[]; // Session-owned destinations, input controls, particles, and light records.
+    const checkpointPlacement=[]; // Mobile diagnostics show relocated or refused room checkpoints, not per-frame checks.
     const unlockedShaftIds=new Set(); // Saved floor identities; only personally discovered shaft braziers may receive teleports.
     let disposed=false,activeId=null,shaftLit=false; // Existing floor-zero ignition and checkpoint save fields remain compatible.
     let activeTravelWheel=null,travelPointerCleanup=null; // One held shaft control and pointer-drag listener may own the existing selection arch.
@@ -121,9 +123,48 @@
         :[[room.x+1.5,nearZ],[room.x+room.w-1.5,nearZ],
           [room.x+1.5,farZ],[room.x+room.w-1.5,farZ]];
       // Favor the entrance bank: a west/north rope room must not put its white checkpoint across the abyss.
-      const at=positions.map(([x,z])=>point(x,z,typeof heightAt==='function'?heightAt(x,z):y))
-        .find(candidate=>Number.isFinite(candidate.y)&&floorCanStand(candidate.x,candidate.z,candidate.y));
-      return at?fixture(id,'small',at,.72):null; // Native V50 plateaus need their actual surface height, not the nominal story datum.
+      // Prefer other positions on the same entrance bank before moving across the chamber.
+      const alongX=entrySide==='E'||entrySide==='W';
+      const span=alongX?room.d:room.w;
+      const offset=alongX?room.z:room.x;
+      const extras=[]; // Search every one-tile step along each wall, beginning near its corners.
+      for(let d=2.5;d<=span*.5;d+=1)extras.push(d,span-d);
+      if(!entrySide)extras.push(span*.5); // Known entry/exit walls reserve their central doorway approach.
+      const wallOffsets=extras.filter(v=>v>=1.5&&v<=span-1.5&&(!entrySide||Math.abs(v-span*.5)>=1.5));
+      const flank=near=>wallOffsets.map(v=>alongX
+        ?[near?nearX:farX,offset+v]:[offset+v,near?nearZ:farZ]);
+      const candidates=[...positions.slice(0,2),...flank(true),...positions.slice(2),...flank(false)];
+      // Flat rooms can also use either side wall when all entry/exit corners are taken.
+      // Never invent a fallback in a rope room's void.
+      if(room.challenge!=='ropeChain'){
+        const depth=alongX?room.w:room.d;
+        for(let d=2.5;d<=depth*.5;d+=1)for(const v of [d,depth-d])
+          candidates.push(...(alongX?[[room.x+v,room.z+1.5],[room.x+v,room.z+room.d-1.5]]
+            :[[room.x+1.5,room.z+v],[room.x+room.w-1.5,room.z+v]]));
+      }
+      const supportAt=(x,z)=>typeof heightAt==='function'?heightAt(x,z):y; // Native V50 plateaus use their actual supported height.
+      const seen=new Set(); // Deduplicate middle/edge samples in small rooms.
+      let rejected=0,at=null;
+      for(const [x,z] of candidates){
+        const key=x+','+z;if(seen.has(key))continue;seen.add(key);
+        const candidate=point(x,z,supportAt(x,z));
+        const supported=Number.isFinite(candidate.y)&&[[0,0],[-.28,-.28],[-.28,.28],[.28,-.28],[.28,.28]].every(([dx,dz])=>{
+          const h=supportAt(x+dx,z+dz);
+          return Number.isFinite(h)&&Math.abs(h-candidate.y)<=.09&&floorCanStand(x+dx,z+dz,h);
+        });
+        // A whole-volume check also protects an unoccupied push lane and low puzzle controls.
+        if(!supported||placementClear?.(x,z,candidate.y,.42,.85)===false
+          ||root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.42,candidate.y+.35)===true
+          ||root.DynamicSurfaces?.blockerAt?.(x,z,{radius:.42,actorHeight:.85,y:candidate.y,worldY:candidate.y})){
+          rejected++;continue;
+        }
+        at=candidate;break;
+      }
+      checkpointPlacement.push({id,rejected,position:at,preferred:point(...positions[0],supportAt(...positions[0]))});
+      if(!at){root.__farmLog?.('[ruin-checkpoint] No clear supported location for '+id,'warn');return null;}
+      const record=fixture(id,'small',at,.72);
+      if(record)placementClear?.addBox?.({minX:at.x-.42,maxX:at.x+.42,minZ:at.z-.42,maxZ:at.z+.42,minY:at.y,maxY:at.y+.85});
+      return record;
     }
     const ignitionSources=[]; // Permanent short Tothal fire hazards (torch-lighting sources), not projectile-arming or teleport controls.
     const tothal=ruin.hachutu!==true&&String(ruin.theme||'').toLowerCase()==='tothal'; // Hachutu's exclusive temple never receives unrelated Harlyao fire mechanisms.
@@ -150,6 +191,9 @@
         }
       }
     }
+    // Snapshot once, after all nest/puzzle geometry and shaft fixtures are mounted, for every tradition.
+    // No scene traversal or placement rays are performed in tick().
+    const placementClear=placement?.reservations?.(rec.scene,THREE,ruin.controls);
     for(const floor of plan.floors)for(const wing of floor.wings||[])
       roomCheckpoint(wing.rooms?.[0],floor.y,'wing:'+wing.id,null,wing.side); // One automatic return point at the beginning of each composed wing.
     for(const record of ruin.nativeV50Runtime?.records||[]){
@@ -159,7 +203,7 @@
     }
     if(waterBasins){
       // Checkpoints and existing wing/native challenges are all mounted first.
-      const free=waterApi.reservations(rec.scene,THREE,ruin.controls);
+      const free=placementClear||waterApi.reservations(rec.scene,THREE,ruin.controls); // Reuse the same snapshot, extended with each new checkpoint.
       const clear=(x,z,y)=>free(x,z,y)&&!root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,.42,y+.35)
         &&![...records.values()].some(r=>Math.abs(r.at.y-y)<.8&&Math.hypot(r.at.x-x,r.at.z-z)<1.35);
       for(const floor of plan.floors)for(const wing of floor.wings||[]){
@@ -408,6 +452,7 @@
       getState:()=>({shaftLit,activeCheckpoint:activeId,
        shaftTravel:{wheelOpen:!!activeTravelWheel,unlocked:[...unlockedShaftIds],
          floors:shaftBraziers.map(r=>({id:r.id,floor:r.story+1,unlocked:unlockedShaftIds.has(r.id),x:r.at.x,z:r.at.z,y:r.at.y}))},
+       checkpointPlacement:checkpointPlacement.slice(), // Inspect the original preferred corner, chosen site, and rejected candidate count on mobile.
        waterBasins:waterBasins?.snapshot()||[],
        ignitionSources:ignitionSources.map(r=>({id:r.id,x:r.at.x,z:r.at.z,y:r.at.y})),
        shaftIgnitionAvailable:false,shaftTorchFireAvailable:ignitionSources.length>0,checkpoints:[...records.values()].filter(r=>r.kind!=='source').map(r=>({id:r.id,lit:r.lit,x:r.at.x,z:r.at.z,y:r.at.y}))})};

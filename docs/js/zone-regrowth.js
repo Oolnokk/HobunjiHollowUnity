@@ -59,6 +59,7 @@
   function refreshZoneGroundVisuals(mapId, col = null, row = null) {
     const zi = deps._zoneScenes.get(mapId);
     if (!zi) return;
+    window.EnvironmentSurfaceMicroPlateau?.notifyTileChanged?.(mapId, col, row); // The same edited grid drives wilderness dirt and seasonal cover.
     if (zi.chunkController && window.WildernessChunks) {
       // The global route apron is outside all streamed chunks, so rebuilding
       // resident chunks after a late terrain-material fetch never rebinds its

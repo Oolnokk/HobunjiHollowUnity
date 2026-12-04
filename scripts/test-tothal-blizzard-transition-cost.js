@@ -166,10 +166,11 @@ for(const settlement of ['farm','town']){
   const before=JSON.stringify(grid); // Verify presentation never mutates tile or crop state.
   tick({timestamp:time+=300});
   assert.equal(surface.debugSnapshot().mode,'snow',settlement);
-  assert.equal(surface.debugSnapshot().builtTiles,24,'water excluded from snow mesh');
+  assert.equal(surface.debugSnapshot().builtTiles,23,'water and excavated trenches excluded from snow mesh');
   close(surface.projectionLiftAt(1.5,1.5),.22);
   close(surface.cameraSurfaceYAt(2.5,1.5),.72);
-  close(surface.cameraSurfaceYAt(3.5,1.5),-.28);
+  assert.equal(surface.cameraSurfaceYAt(3.5,1.5),null,'no snow cap at the trench bottom');
+  assert.equal(surface.projectionLiftAt(3.5,1.5),0,'trench has no snow projection lift');
   assert.equal(surface.projectionLiftAt(2.5,2.5),0,'water stays uncovered');
   assert.equal(JSON.stringify(grid),before);
   day=29;hour=6;

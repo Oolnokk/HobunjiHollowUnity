@@ -4,7 +4,7 @@ All five festivals last seven civil days, starting and ending at midnight. Decor
 
 | Festival | Dates | Working activities |
 | --- | --- | --- |
-| Hachutukara | Firstrise 22–28 | Permanent animal-mask gift on ordinary Talk, evening resident costumes, three potent five-star sweets from each resident on Talk, Hunundi's nightly opening recitation on the bandstand, then live band, autonomous dancing and mingling |
+| Hachutukara | Firstrise 22–28 | Physical Pack mask gift on ordinary Talk, evening resident costumes, three potent five-star sweets from each resident on Talk, Hunundi's nightly opening recitation on the bandstand, then live band, autonomous dancing and mingling |
 | Gorkunash | Highheat 8–14 | Movable bandstand (Foroji/Kaboku alternating Kurraya sets), dance floor, outdoor dining and seven-pot ingredient-quality contest with one player contribution; 200 Festival Fun converts to one heart overnight |
 | Tzizkhanash | Firstfall 22–28 | Independent ancestor-shrine gatherings, frozen historical-NPC carving figures, candles and campfires that extinguish in rain, quality-based offering and choice of a 336-day blessing |
 | Feast of the Five Blossoms | Thirdfall 15–21 | Open dining lawn with seven permanent, noncompetitive buffet dishes; shared food buffs and per-tablemate Festival Fun; Gorkunash-style live band, social invitations and autonomous paired dancing; optional five-tree wilderness riddle quest |

@@ -198,6 +198,7 @@ previewTimers[2].callback();
 const chordCallbacks = previewTimers.slice(5);
 assert.equal(chordCallbacks.length,2,'the chord stroke should schedule two separate timed string attacks');
 assert.equal(chordCallbacks[0].delay,0);
+assert.equal(chordCallbacks[1].delay,9,"the second preview string must retain the brush spacing");
 chordCallbacks[0].callback();
 assert.equal(previewVoices[2][5],10750,'the first string of a delayed chord must retain its scheduled beat');
 previewState.game.demoActive=false;

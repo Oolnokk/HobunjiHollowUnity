@@ -163,16 +163,19 @@ assert(!storytellerTarget.toolKey);
 assert.equal(festival.storyPhase(),null,'advance call does not begin the speech');
 hour=15;
 assert.equal(festival.storyPhase().index,0);
-assert.equal(festival.musicPlaying(),false);
+window.NpcScheduling.listInstrumentPerformers = () => [{area:'town'}]; // Simulate stale instrument duty while the stage is reserved.
+assert.equal(festival.musicPlaying(),false,'recital overrides stale music presentation');
 const storyteller = {rec:hunundi,area:'town',currentScheduleTarget:storytellerTarget,root:{position:{x:storytellerTarget.c+.5,z:storytellerTarget.r+.5}}};
 const nearby = {x:storyteller.root.position.x+2,z:storyteller.root.position.z};
 const realAmbient = window.AmbientDialogue;
 let bubble=null, beats=[];
 window.AmbientDialogue = {show(root,line,opts){assert.equal(root,storyteller.root);assert.equal(opts.vocabulary,false);assert.equal(opts.mode,'overhead');assert.equal(opts.instantText,true);assert(!opts.directedAtPlayer);beats.push(line);return bubble={};},
-  hasSpeechFor:()=>!!bubble,dismiss:event=>{if(bubble===event)bubble=null;}};
+  isActive:event=>!!event && bubble===event,hasSpeechFor:()=>!!bubble,dismiss:event=>{if(bubble===event)bubble=null;}};
 const tick=(player=nearby,paused=false,area='town')=>window.FestivalDialogue.updateStory(0,{area,walkers:[storyteller],player,paused});
 tick(); assert.equal(beats[0],festival.STORY[0]);
 tick(); assert.equal(beats.length,1,'same beat is not repeated each scan');
+bubble=null; tick(); assert.equal(beats.at(-1),festival.STORY[0],'expired bubble at slower time rate re-presents current beat');
+beats.pop();
 hour=festival.storyPhase().endHour+.00001;
 tick({x:nearby.x+100,z:nearby.z}); assert.equal(bubble,null,'leave hearing range');
 tick(); assert.equal(beats[1],festival.STORY[1],'return joins the current beat, not the beginning');
@@ -185,7 +188,9 @@ for(hour=15;hour<22;hour+=.001) { const p=festival.storyPhase(); if(p) seen.add(
 assert.equal(seen.size,festival.STORY.length);
 hour=21; tick(); assert.equal(bubble,null); assert.equal(festival.storyTarget(),null);
 assert.equal(festival.storyStagePending(),false,'release the bandstand before closing');
+assert.equal(festival.musicPlaying(),true,'music resumes after the final beat');
 hour=22; tick(); assert.equal(bubble,null);
+assert.equal(festival.storyPhase(),null,'closing cancels presentation');
 civilDay++; hour=15; tick(); assert.equal(beats.at(-1),festival.STORY[0],'next night starts a new program');
 hour=21; tick();
 window.AmbientDialogue=realAmbient;

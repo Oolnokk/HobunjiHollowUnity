@@ -37,9 +37,9 @@
   const EDGE_WIDTH = 0.22; // Horizontal run of a micro-plateau side; with 0.22 depth this is a clear ~45° incline.
   const EDGE_HEIGHT_EPS = 0.025; // Shared-edge height tolerance used to decide whether two covered tiles are one walkable surface.
   const CHUNK_TILES = 16; // Output mesh partitioning only (frustum culling), applied after the whole zone is stretch-mapped as one connected surface below — never affects texture continuity.
-  const LAND_TYPES = new Set(['grass', 'path', 'tilled', 'trench', 'raised', 'paddy', 'rock', 'shrub', 'cliff', 'ramp', 'weeds']);
+  const LAND_TYPES = new Set(['grass', 'path', 'tilled', 'raised', 'paddy', 'rock', 'shrub', 'cliff', 'ramp', 'weeds']);
   const WATER_TYPES = new Set(['water', 'river', 'stream', 'waterfall']);
-  const LOGICAL_OFFSETS = Object.freeze({ trench: -0.5, raised: 0.5 });
+  const LOGICAL_OFFSETS = Object.freeze({ raised: 0.5 });
 
   const MODE_PRESETS = Object.freeze({
     snow: Object.freeze({ color: 0xffffff, opacity: 1, transparent: false, textured: true, depthWrite: true }),
@@ -62,10 +62,13 @@
   let lastSnowDepthUpdateMs = 0; // Mobile diagnostic for the last depth update.
   let textureState = 'not-requested';
   let snowTexture = null;
-  let slushTexture = null; // Shared baked RGBA material map for all Coldmuck chunks.
+  let slushTexture = null; // Shared baked opaque color map for all Coldmuck chunks.
+  let slushAlphaMask = null; // Shared linear-data opacity texture, sampled in absolute grid coordinates.
   let slushTextureState = 'not-requested'; // Pixel Probe: lazy bake success/failure.
   let surfaceSourceImage = null; // Retained only until the slush variant is baked.
-  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Wet mud through ice-rich snow; applied in the texture, not the shader.
+  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Wet mud through ice-rich snow.
+  const SLUSH_MASK_TILES = 48; // Repeat period in world-grid tiles; broad patches span several tiles.
+  const SLUSH_MASK_SIZE = 128; // Small power-of-two texture, baked once on first Coldmuck use.
   const materials = {}; // mode -> THREE.Material, built lazily and reused.
   const snowMaterialConsumers = new Set(); // Background-only snow material clones waiting for the shared snow texture to finish loading.
   let builtTiles = 0;
@@ -76,6 +79,8 @@
   let chunkCount = 0;
   let buildCount = 0;
   let lastBuildMs = 0;
+  let tileEditCount = 0; // Mobile QA: live coverage changes without a whole-zone UV solve.
+  let lastTileEditChunks = 0; // Number of chunks touched by the latest local edit.
   let grassHiddenScene = null;
   let lastGrassHideCheckAt = 0;
   let lastReason = 'waiting for an active outdoor scene';
@@ -189,7 +194,7 @@
   }
 
   // Derive dirty, granular snow from the same canvas source as Western snow.
-  // All color and coverage variation is baked once, with no runtime noise shader.
+  // Keep the original grain in RGB only; coverage comes from a separate world-grid mask.
   function bakeSlushCanvas(image) {
     const width = image?.naturalWidth || image?.width;
     const height = image?.naturalHeight || image?.height;
@@ -214,21 +219,74 @@
     for (let i = 0; i < data.length; i += 4) {
       const coverage = data[i + 3] / 255; // Transparent source areas become watery rather than holes.
       const grain = Math.max(0, Math.min(1, 0.5 + (luminance(i) - center) / range));
-      const ice = coverage * grain; // Dark wet patches reveal the Deadgrass below; light ones retain ice.
+      const ice = coverage * grain; // Keep the authored color grain independent of macro opacity.
       data[i] = Math.round(88 + 120 * ice);
       data[i + 1] = Math.round(82 + 124 * ice);
       data[i + 2] = Math.round(72 + 133 * ice);
-      data[i + 3] = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
+      data[i + 3] = 255; // Do not multiply the independent macro mask by fine-grained alpha.
     }
     context.putImageData(pixels, 0, 0);
     return canvas;
   }
 
+  // Periodic smooth value noise, evaluated ONLY during the lazy texture bake.
+  // Wrap lattice indices so bilinear filtering across the repeat seam stays continuous.
+  function slushMaskNoise(u, v, cells, seed) {
+    const x = u * cells, y = v * cells; // Lattice coordinates for this octave.
+    const ix = Math.floor(x), iy = Math.floor(y); // Lower lattice corner.
+    const smooth = t => t * t * (3 - 2 * t);
+    const tx = smooth(x - ix), ty = smooth(y - iy); // Smooth interpolation weights.
+    const hash = (a, b) => {
+      const key = Math.imul((a % cells + cells) % cells + seed, 374761393)
+        ^ Math.imul((b % cells + cells) % cells + seed, 668265263); // Wrapped deterministic lattice seed.
+      const mixed = Math.imul(key ^ (key >>> 13), 1274126177); // Stable unsigned noise.
+      return ((mixed ^ (mixed >>> 16)) >>> 0) / 4294967295;
+    };
+    const top = hash(ix, iy) * (1 - tx) + hash(ix + 1, iy) * tx;
+    const bottom = hash(ix, iy + 1) * (1 - tx) + hash(ix + 1, iy + 1) * tx;
+    return top * (1 - ty) + bottom * ty;
+  }
+
+  function bakeSlushAlphaMask(THREE) {
+    const size = SLUSH_MASK_SIZE; // RGBA data texture keeps WebGL1/2 channel handling consistent.
+    const pixels = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size, v = (y + 0.5) / size; // Texel centers for seamless repeat.
+      const noise = 0.75 * slushMaskNoise(u, v, 4, 17) + 0.25 * slushMaskNoise(u, v, 8, 31);
+      const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft patches; fixed seed yields about 50% mean opacity.
+      const value = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
+      const i = (y * size + x) * 4; // Three.js reads the green channel of alphaMap.
+      pixels[i] = pixels[i + 1] = pixels[i + 2] = value;
+      pixels[i + 3] = 255;
+    }
+    const texture = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+    return texture;
+  }
+
+  function compileSlushMask(shader) {
+    // Three r128 uses one UV transform for map and alphaMap. Keep connected
+    // color UVs intact and sample alpha independently from absolute X/Z.
+    // Chunk vertices are already world-grid coordinates (identity parent).
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSlushMaskUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSlushMaskUv = position.xz / ' + SLUSH_MASK_TILES.toFixed(1) + ';');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSlushMaskUv;')
+      .replace('#include <alphamap_fragment>', '#ifdef USE_ALPHAMAP\n diffuseColor.a *= texture2D(alphaMap, vSlushMaskUv).g;\n#endif');
+  }
+
   function applySlushTexture(target) {
-    if (!target || !slushTexture) return;
+    if (!target || !slushTexture || !slushAlphaMask) return;
     target.map = slushTexture;
+    target.alphaMap = slushAlphaMask;
+    target.onBeforeCompile = compileSlushMask;
+    target.customProgramCacheKey = () => 'slush-world-mask-v1'; // Do not share the ordinary MeshBasicMaterial program.
     target.color.setHex(0xffffff); // Baked RGB is already tinted; don't multiply the fallback color.
-    target.opacity = 1; // Texture alpha alone controls 20–85% physical blending.
+    target.opacity = 1; // The separate alpha mask alone controls physical blending.
     target.needsUpdate = true;
   }
 
@@ -238,14 +296,18 @@
     try {
       const canvas = bakeSlushCanvas(surfaceSourceImage);
       if (!canvas) throw new Error('missing source image dimensions');
+      slushAlphaMask = bakeSlushAlphaMask(window.THREE);
       slushTexture = new window.THREE.CanvasTexture(canvas);
       slushTexture.wrapS = slushTexture.wrapT = window.THREE.RepeatWrapping;
       slushTexture.minFilter = slushTexture.magFilter = window.THREE.LinearFilter;
       slushTexture.generateMipmaps = false;
       slushTexture.needsUpdate = true;
-      slushTextureState = 'baked-rgba';
+      slushTextureState = 'baked-world-mask';
       applySlushTexture(materials.slush);
     } catch (error) {
+      slushAlphaMask?.dispose?.();
+      slushTexture?.dispose?.();
+      slushAlphaMask = slushTexture = null;
       slushTextureState = `bake-failed:${String(error?.message || error)}`; // Keep the 50% muddy fallback.
     } finally {
       surfaceSourceImage = null;
@@ -305,7 +367,7 @@
     if (preset.textured) ensureTexture();
     materials[mode] = new THREE.MeshBasicMaterial({
       color: preset.color,
-      map: mode === 'snow' ? snowTexture : null, // Slush binds its own baked RGBA variant below.
+      map: mode === 'snow' ? snowTexture : null, // Slush binds its own color and opacity textures below.
       side: THREE.DoubleSide,
       transparent: preset.transparent,
       opacity: preset.opacity,
@@ -525,15 +587,19 @@
 
     for (let row = chunk.row; row < rowEnd; row++) {
       for (let col = chunk.col; col < colEnd; col++) {
+        const tileIndex = row * state.width + col - state.minCol; // Shared by camera heights and their depth mask.
         const baseCorners = tileSurfaceCorners(state, col, row);
-        if (!baseCorners) continue;
+        if (!baseCorners) {
+          state.cameraHeights[tileIndex] = null;
+          if (state.cameraMasks) state.cameraMasks[tileIndex] = 0;
+          continue;
+        }
         const exposed = { N:false, E:false, S:false, W:false }; // Marks only breaks in the authored walkable surface, never render-height gaps.
         for (const [side, dc, dr] of sides) {
           if (walkableEdgeContinuous(state, col, row, side, dc, dr, baseCorners)) continue;
           exposed[side] = true;
           exposedEdges++;
         }
-        const tileIndex = row * state.width + col - state.minCol; // Shared by camera heights and their depth mask.
         state.cameraHeights[tileIndex] = addMicroPlateauTile(pos, idx, col, row, baseCorners, exposed,
           state.depthScale, lifted, state.cameraMasks, tileIndex, state.grid[row][col].localeElevation);
         builtTiles++;
@@ -616,6 +682,7 @@
     mesh.renderOrder = mode === 'snow' ? 2.2 : 0;
     mesh.receiveShadow = false;
     root.add(mesh);
+    if (raisedPositions) state.depthBuffers[state.depthBuffers.length - 1].mesh = mesh; // Retire the buffer with its edited chunk.
     return mesh;
   }
 
@@ -636,6 +703,8 @@
       cameraHeights: new Array(width * rows),
       cameraMasks: mode === 'snow' ? new Uint32Array(width * rows) : null,
       depthBuffers: [],
+      chunks: new Map(), // Spatial lookup of live cap meshes and diagnostic counts.
+      removedTileUvs: new Map(), // UV chart retained only for tiles dug during this surface's lifetime.
     }; // Retains the snow buffers and original camera samples across depth changes.
     root = new window.THREE.Group();
     root.name = `hobunji_environment_surface_micro_plateau_${mode}`;
@@ -657,9 +726,13 @@
     for (let row = 0; row < rows; row += CHUNK_TILES) {
       for (let col = minCol; col < cols; col += CHUNK_TILES) {
         const triStart = idx.length / 3;
-        appendChunkGeometry(state, { col, row }, pos, idx, lifted);
-        const triCount = idx.length / 3 - triStart;
-        if (triCount > 0) chunkRanges.push({ col, row, triStart, triCount });
+        const before = surfaceCounts(); // Isolates this chunk's contribution for local replacement.
+        const chunk = { col, row, triStart, triCount: 0, mesh: null, counts: null };
+        appendChunkGeometry(state, chunk, pos, idx, lifted);
+        chunk.triCount = idx.length / 3 - triStart;
+        chunk.counts = surfaceCounts().map((value, i) => value - before[i]);
+        state.chunks.set(chunkKey(col, row), chunk);
+        if (chunk.triCount > 0) chunkRanges.push(chunk);
         chunkCount++;
       }
     }
@@ -675,7 +748,7 @@
       const combinedPosition = combined.getAttribute('position');
       const combinedUv = combined.getAttribute('uv');
       for (const chunk of chunkRanges) {
-        makeChunkMeshFromRange(combinedPosition, combinedUv, chunk, mode, state, idx, lifted);
+        chunk.mesh = makeChunkMeshFromRange(combinedPosition, combinedUv, chunk, mode, state, idx, lifted);
       }
     }
 
@@ -690,14 +763,177 @@
     lastReason = `built ${builtTiles} ${mode} tiles (${compactTiles} compact, ${detailedTiles} detailed, ${triangleCount} triangles) in ${chunkCount} chunk meshes; ${exposedEdges} rooted edges (${lastBuildMs.toFixed(1)}ms)`;
   }
 
+  function chunkKey(col, row) { return col + ',' + row; }
+
+  function surfaceCounts() { return [builtTiles, compactTiles, detailedTiles, triangleCount, exposedEdges]; }
+
+  // Read only edited chunks; retain the original connected UV chart.
+  function captureChunkUvs(state, chunk, tiles) {
+    const position = chunk.mesh?.geometry.getAttribute('position');
+    const uv = chunk.mesh?.geometry.getAttribute('uv');
+    if (!position || !uv) return;
+    for (let i = 0; i < position.count; i += 3) {
+      const col = Math.floor((position.getX(i) + position.getX(i+1) + position.getX(i+2)) / 3);
+      const row = Math.floor((position.getZ(i) + position.getZ(i+1) + position.getZ(i+2)) / 3);
+      const key = row * state.width + col - state.minCol; // Triangle owner, not a shared boundary vertex.
+      let triangles = tiles.get(key);
+      if (!triangles) tiles.set(key, triangles = []);
+      const triangle = []; // X/Z and U/V for each original vertex.
+      for (let j = i; j < i+3; j++) triangle.push(position.getX(j), position.getZ(j), uv.getX(j), uv.getY(j));
+      triangles.push(triangle);
+    }
+  }
+
+  function sampleTileUv(triangles, x, z) {
+    if (!triangles) return null;
+    for (const t of triangles) {
+      const dx1 = t[4]-t[0], dz1 = t[5]-t[1], dx2 = t[8]-t[0], dz2 = t[9]-t[1];
+      const det = dx1*dz2-dx2*dz1;
+      if (Math.abs(det) < 1e-9) continue;
+      const a = ((x-t[0])*dz2-(z-t[1])*dx2)/det;
+      const b = (dx1*(z-t[1])-dz1*(x-t[0]))/det;
+      if (a < -0.0001 || b < -0.0001 || a+b > 1.0001) continue;
+      return [t[2]+a*(t[6]-t[2])+b*(t[10]-t[2]), t[3]+a*(t[7]-t[3])+b*(t[11]-t[3])];
+    }
+    return null;
+  }
+
+  function editedTileUv(state, tiles, corners, col, row, x, z) {
+    const key = row*state.width+col-state.minCol;
+    const oldUv = sampleTileUv(tiles.get(key), x, z); // Interpolate the original chart when a flat tile acquires a rooted lip.
+    if (oldUv) return oldUv;
+    let quad = corners.get(key);
+    if (!quad) {
+      // A hole already present on entry had no UV triangles. Extend its surrounding chart on fill.
+      quad = [[0,0],[1,0],[0,1],[1,1]].map(([u,v]) => {
+        const cx = col+u, cz = row+v;
+        for (const nc of [cx-1,cx]) for (const nr of [cz-1,cz]) {
+          if (nc < state.minCol || nc >= state.cols || nr < 0 || nr >= state.rows || (nc === col && nr === row)) continue;
+          const sample = sampleTileUv(tiles.get(nr*state.width+nc-state.minCol),cx,cz);
+          if (sample) return sample;
+        }
+        return [(cx-state.minCol)/state.width,cz/state.rows]; // Isolated newly covered land has no neighboring chart.
+      });
+      corners.set(key,quad);
+    }
+    const u = x-col, v = z-row;
+    return [0,1].map(i => (quad[0][i]*(1-u)+quad[1][i]*u)*(1-v)+(quad[2][i]*(1-u)+quad[3][i]*u)*v);
+  }
+
+  function rebuildEditedChunk(state, chunk, tiles, mode) {
+    const oldMesh = chunk.mesh;
+    if (oldMesh) {
+      root.remove(oldMesh);
+      oldMesh.geometry.dispose();
+      const bufferIndex = state.depthBuffers.findIndex(entry => entry.mesh === oldMesh); // Snow-only upload buffer.
+      if (bufferIndex >= 0) state.depthBuffers.splice(bufferIndex, 1);
+    }
+    const old = chunk.counts;
+    builtTiles -= old[0]; compactTiles -= old[1]; detailedTiles -= old[2]; triangleCount -= old[3]; exposedEdges -= old[4];
+    const before = surfaceCounts();
+    const pos = [], idx = [], lifted = mode === 'snow' ? [] : null; // Local source geometry and snow vertex mask.
+    appendChunkGeometry(state, chunk, pos, idx, lifted);
+    chunk.counts = surfaceCounts().map((value,i) => value-before[i]);
+    chunk.triStart = 0;
+    chunk.triCount = idx.length/3;
+    chunk.mesh = null;
+    if (!idx.length) return;
+    const positions = new Float32Array(idx.length*3), uv = new Float32Array(idx.length*2);
+    const corners = new Map(); // Lazily computed UV corners of newly covered tiles.
+    for (let i = 0; i < idx.length; i += 3) {
+      const a = idx[i]*3, b = idx[i+1]*3, c = idx[i+2]*3;
+      const col = Math.floor((pos[a]+pos[b]+pos[c])/3), row = Math.floor((pos[a+2]+pos[b+2]+pos[c+2])/3);
+      for (let j = i; j < i+3; j++) {
+        const src = idx[j]*3;
+        positions[j*3] = pos[src]; positions[j*3+1] = pos[src+1]; positions[j*3+2] = pos[src+2];
+        const mapped = editedTileUv(state,tiles,corners,col,row,pos[src],pos[src+2]);
+        uv[j*2] = mapped[0]; uv[j*2+1] = mapped[1];
+      }
+    }
+    const THREE = window.THREE;
+    chunk.mesh = makeChunkMeshFromRange(new THREE.Float32BufferAttribute(positions,3), new THREE.Float32BufferAttribute(uv,2), chunk, mode, state, idx, lifted);
+    if (lifted && activeDepth !== state.depth) applySnowDepthBuffer(state.depthBuffers[state.depthBuffers.length-1],activeDepth-state.depth);
+  }
+
+  // Called by both terrain-edit owners, never by the frame scheduler. A trench
+  // has no seasonal cap at its bottom; its dirt terrain and real water stay visible.
+  function notifyTileChanged(area, col, row) {
+    const state = cameraSurfaceState;
+    if (!root || !state || area !== activeArea || area !== currentArea() || root.parent !== currentScene() || state.grid !== currentGrid() ||
+        !Number.isInteger(col) || !Number.isInteger(row) || col < state.minCol || col >= state.cols || row < 0 || row >= state.rows) return false;
+    const key = row*state.width+col-state.minCol;
+    const tile = state.grid[row]?.[col]; // Authoritative edited terrain, including persistent trenches.
+    const covered = tileCovered(tile);
+    const oldCorners = state.surfaceCache[key]; // Previously emitted base elevation, independent of snow accumulation.
+    const heightChanged = covered && oldCorners && tile.type !== 'ramp' &&
+      oldCorners.some(y => y !== logicalSurfaceY(tile));
+    if (covered === Boolean(state.cameraHeights[key]) && !heightChanged) return false; // Crop growth and watering do no cap work.
+    const dirty = new Set(); // Owning chunk and any cardinal neighbor chunk whose rooted edge changes.
+    for (const [dc,dr] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]]) {
+      const c = col+dc, r = row+dr;
+      if (c < state.minCol || c >= state.cols || r < 0 || r >= state.rows) continue;
+      const chunk = state.chunks.get(chunkKey(state.minCol+Math.floor((c-state.minCol)/CHUNK_TILES)*CHUNK_TILES,Math.floor(r/CHUNK_TILES)*CHUNK_TILES));
+      if (chunk) dirty.add(chunk);
+    }
+    const tiles = new Map(); // Snapshot old UVs before replacing neighboring chunks.
+    for (const chunk of dirty) captureChunkUvs(state,chunk,tiles);
+    // A restored tile at a chunk corner may have only a diagonal UV donor.
+    // Read that donor when needed, but do not rebuild its unaffected geometry.
+    if (covered && !oldCorners && !state.removedTileUvs.has(key)) {
+      const donors = new Set(); // At most one additional diagonal chunk.
+      for (const [dc,dr] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
+        const c = col+dc, r = row+dr;
+        if (c < state.minCol || c >= state.cols || r < 0 || r >= state.rows) continue;
+        const chunk = state.chunks.get(chunkKey(state.minCol+Math.floor((c-state.minCol)/CHUNK_TILES)*CHUNK_TILES,Math.floor(r/CHUNK_TILES)*CHUNK_TILES));
+        if (chunk && !dirty.has(chunk)) donors.add(chunk);
+      }
+      for (const chunk of donors) captureChunkUvs(state,chunk,tiles);
+    }
+    if (!covered && tiles.has(key)) state.removedTileUvs.set(key,tiles.get(key));
+    else if (covered && state.removedTileUvs.has(key)) {
+      tiles.set(key,state.removedTileUvs.get(key));
+      state.removedTileUvs.delete(key);
+    }
+    state.surfaceCache[key] = undefined;
+    for (const chunk of dirty) rebuildEditedChunk(state,chunk,tiles,activeMode);
+    tileEditCount++;
+    lastTileEditChunks = dirty.size;
+    lastReason = `terrain edit c${col},r${row}: ${heightChanged ? 'repositioned' : covered ? 'restored' : 'cleared'} ${activeMode} cap in ${dirty.size} local chunk(s)`;
+    return true;
+  }
+
+  // A full farm terrain rebuild can follow a saved-layout import that bypasses
+  // individual dirty-tile calls. Scan only at that explicit lifecycle event;
+  // the normal frame scheduler still does no additional work.
+  function notifyFarmGridRebuilt() {
+    const state = cameraSurfaceState;
+    if (!root || !state || activeArea !== 'farm' || currentArea() !== 'farm' ||
+        root.parent !== currentScene() || state.grid !== currentGrid() ||
+        state.farmBounds !== window.FarmExpansion?.bounds || activeMode !== resolveMode()) return false;
+    for (let row = 0; row < state.rows; row++) for (let col = state.minCol; col < state.cols; col++) {
+      const tile = state.grid[row]?.[col]; // Compare live farm data with the rendered cache.
+      const key = row*state.width+col-state.minCol;
+      const covered = tileCovered(tile);
+      const corners = state.surfaceCache[key];
+      if (covered !== Boolean(state.cameraHeights[key]) ||
+          (covered && corners && tile.type !== 'ramp' && corners.some(y => y !== logicalSurfaceY(tile)))) {
+        forceRebuild(); // A bulk layout change may span many chunks; coalesce into one build.
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function applySnowDepthBuffer({ position, offsets, heights }, delta) {
+    const positions = position.array;
+    for (let i = 0; i < offsets.length; i++) positions[offsets[i]] = heights[i] + delta;
+    position.needsUpdate = true;
+  }
+
   function updateSnowDepth(depth) {
     const started = now(); // Measures CPU cost for the mobile performance snapshot.
     const delta = depth - cameraSurfaceState.depth; // Relative to the original build, independent of earlier steps.
-    for (const { position, offsets, heights } of cameraSurfaceState.depthBuffers) {
-      const positions = position.array; // Existing position buffer. UVs stay intact.
-      for (let i = 0; i < offsets.length; i++) positions[offsets[i]] = heights[i] + delta;
-      position.needsUpdate = true;
-    }
+    for (const buffer of cameraSurfaceState.depthBuffers) applySnowDepthBuffer(buffer, delta);
     activeDepth = depth;
     snowDepthUpdates++;
     lastSnowDepthUpdateMs = now() - started;
@@ -875,7 +1111,7 @@
     const mode = resolveMode();
     return {
       installed: true,
-      version: 10,
+      version: 13,
       active: Boolean(root),
       area: currentArea() || null,
       mode,
@@ -883,11 +1119,14 @@
       groundProjectionLift: activeMode === mode && activeDepth ? activeDepth : depthForMode(mode),
       shiftSnowFraction: window.TothalBlizzard?.snowCoverageFor?.(currentArea()) || 0,
       cameraCollision: hasCameraSurface(),
-      latestChange: 'Coldmuck slush uses a compact height/occupancy index and skips unnecessary shader-clip setup; geometry, materials and replay ordering unchanged.',
+      latestChange: 'Coldmuck slush opacity now uses a separate world-grid mask across many tiles, independent of color grain and chunk UVs.',
+      tileEditCount,
+      lastTileEditChunks,
       edgeWidth: EDGE_WIDTH,
       opacity: MODE_PRESETS[mode]?.opacity ?? null, // Nominal fallback/readout; actual textured coverage is below.
       materialOpacity: materials[mode]?.opacity ?? null,
-      slushOpacityRange: mode === 'slush' ? (slushTexture ? SLUSH_ALPHA_RANGE : [0.50, 0.50]) : null,
+      slushOpacityRange: mode === 'slush' ? (slushAlphaMask ? SLUSH_ALPHA_RANGE : [0.50, 0.50]) : null,
+      slushMaskTiles: mode === 'slush' && slushAlphaMask ? SLUSH_MASK_TILES : null,
       slushTextureState,
       slushUvMapRuns,
       slushIndexedChunks: activeMode === 'slush' ? (root?.children?.length || 0) : 0, // Mobile QA: one footprint per emitted chunk.
@@ -910,7 +1149,7 @@
     };
   }
 
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone

@@ -48,8 +48,8 @@
   function isAttackBlocked() {
     // The first two contextual action slots suppress *all* attacks, including when
     // their original press outlives the visible prompt. Action 3/other claims do not.
-    for (const press of contextPresses.values()) if (!press.chestInteraction || !isInCombat()) return true;
-    for (const id of ['action1','action2']) if (pressed.has(id) && (!pressed.get(id).chestInteraction || !isInCombat())) return true;
+    if (contextPresses.size) return true;
+    for (const id of ['action1','action2']) if (pressed.has(id)) return true;
     return isClaimed('action1') || isClaimed('action2')
       || safeContextOverride('action1') || safeContextOverride('action2');
   }
@@ -69,7 +69,7 @@
     const actionId = typeof button === 'string' ? button : String(button?.action || '');
     const hold = WORLD_HOLD_ACTION_IDS.has(actionId) || (button && typeof button === 'object'
       && button.worldInteraction === true && (button.holdToCommit === true || button.requiresHold === true || Number(button.holdSeconds) > 0));
-    return !(hold || isChestAction(button)) || !isInCombat(); // Remove a combat-ineligible hold from Action 1/2, restoring normal attacks instead of trapping the player.
+    return isChestAction(button) || !hold || !isInCombat(); // Remove a combat-ineligible hold from Action 1/2, restoring normal attacks instead of trapping the player.
   }
 
   function canContinueHold(kind, held) {
@@ -83,11 +83,11 @@
   function resolve(actionId) {
     actionId = String(actionId || '');
     const active = pressed.get(actionId);
-    if (active && (!active.chestInteraction || !isInCombat())) return { actionId, ownerId: active.ownerId, kind: 'owned', label: active.label };
+    if (active) return { actionId, ownerId: active.ownerId, kind: 'owned', label: active.label };
     const claim = claimFor(actionId);
     if (claim) return { actionId, ownerId: claim.ownerId, kind: 'claim', label: claim.label };
     for (const [pressId, press] of contextPresses) {
-      if (press.actionId === actionId && (!press.chestInteraction || !isInCombat())) return { actionId, ownerId: pressId, kind: 'context-press', label: press.label };
+      if (press.actionId === actionId) return { actionId, ownerId: pressId, kind: 'context-press', label: press.label };
     }
     if (safeContextOverride(actionId)) return { actionId, ownerId: 'visible-context', kind: 'context', label: actionId };
     return { actionId, ownerId: 'gameplay', kind: 'default', label: actionId };
@@ -226,7 +226,7 @@
       actionId,
       label:String(raw?.label||actionId),
       hudIcon:String(raw?.hudIcon || '✋'), // Shared action arch renders this icon for opt-in contextual world actions.
-      chestInteraction:raw?.chestInteraction === true, // Gate cached ruin claims before dispatch.
+      chestInteraction:raw?.chestInteraction === true, // Identifies chest claims in the shared interaction registry.
       showInArch:raw?.showInArch === true && ARCH_INPUT_IDS.includes(actionId), // HUD claims must use real physical tool slots.
       priority:Number(raw?.priority)||0,
       order:index,
@@ -260,7 +260,7 @@
     let best=null;
     for(const claims of owners.values()){
       for(const claim of claims){
-        if(claim.actionId!==actionId || (claim.chestInteraction && isInCombat()))continue;
+        if(claim.actionId!==actionId)continue;
         if(!best||claim.priority>best.priority||(claim.priority===best.priority&&claim.order<best.order))best=claim;
       }
     }
