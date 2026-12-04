@@ -615,16 +615,7 @@
       material.rotation = 0;
       sprite.visible = true;
     } else {
-      const material = new THREE.SpriteMaterial({
-        map: texture,
-        color: dyeHex(state.dyeId),
-        transparent: true,
-        opacity: effectOpacity,
-        depthWrite: false,
-        blending,
-        toneMapped,
-      }); // Per-particle material is intentionally owned because opacity is animated independently.
-      sprite = new THREE.Sprite(material); // Used as a camera-legible mote whose position still follows the weapon's local plane transform.
+      sprite = createParticleSprite(texture, {color: dyeHex(state.dyeId), opacity: effectOpacity, blending, toneMapped}); // Shared native sprite factory; each mote owns its opacity.
     }
     sprite.name = `weapon_enchantment_${effect.id}`;
     sprite.renderOrder = Number(emitter.plane.renderOrder || 0) + 4;
@@ -668,11 +659,8 @@
     emitter.particles.push(particle);
   }
 
-  function updateParticle(particle, dt) {
-    particle.age += dt;
-    const t = clamp01(particle.age / particle.life); // Used by every motion family for fade/scale curves.
-    if (t >= 1) return false;
-    const sprite = particle.sprite; // Used as the live plane-local particle transform/material.
+  function sampleParticleMotion(particle, out) {
+    const t = clamp01(particle.age / particle.life); // Shared authored planar motion, independent of renderer and weapon masks.
     const wave = Math.sin(particle.phase + particle.age * 8); // Used by wind/wisp/thread motion to avoid straight-line synthetic drift.
     let x = particle.baseX;
     let y = particle.baseY;
@@ -717,8 +705,25 @@
       x += wave * particle.speed * 0.16;
       y += particle.speed * particle.age * 0.30;
     }
-    sprite.position.x = x;
-    sprite.position.y = y;
+    out.x = x; out.y = y;
+    return wave;
+  }
+
+  function createParticleSprite(texture, options = {}) {
+    const material = new THREE.SpriteMaterial({
+      map: texture, transparent: true, depthTest: true, depthWrite: false, ...options,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.userData.noOutline = true; // Authored alpha silhouette, never additional ink.
+    return sprite;
+  }
+
+  function updateParticle(particle, dt) {
+    particle.age += dt;
+    const t = clamp01(particle.age / particle.life);
+    if (t >= 1) return false;
+    const sprite = particle.sprite;
+    const wave = sampleParticleMotion(particle, sprite.position);
     const firefly = particle.motion === 'firefly'; // Very small points avoid ordinary particle bloom and keep a separate twinkle curve.
     const crosswind = particle.motion === 'crosswind'; // Used for a soft fade and an open, directionally oriented curl silhouette.
     const lifePulse = firefly ? 0 : Math.sin(Math.PI * t); // Shared lifetime envelope for non-firefly opacity and scale.
@@ -1177,6 +1182,8 @@
 
   window.WeaponEnchantmentVFX = Object.freeze({
     ALIGNMENTS,
+    createParticleSprite,
+    sampleParticleMotion,
     particleShapeTexture: shapeTexture, // Shared cached silhouette for independently authored compositor effects; borrowers never dispose it.
     METAL_DETECTION: Object.freeze({ sourceHex: SOURCE_HEX, hueToleranceDeg: SOURCE_HUE_TOL_DEG, saturationTolerance: SOURCE_SAT_TOL, alphaMin: SOURCE_ALPHA_MIN }),
     stateFor,

@@ -6,7 +6,7 @@
   if(!A||!T){error('Particle runtime or Three.js failed to load. Reload the page.');return;}
   const KEY='hobunji.particleCompositor.draft.v1',STEP=1/60; // Local draft and fixed preview simulation step.
   const assetBase='../../',history=[],future=[]; // Bounded undo/redo snapshots.
-  let def,selected=0,solo=false,fireTemplate=null,preview=null,playing=false,visible=true,lastFrame=0,accumulator=0,raf=0,displayAt=0;
+  let def,selected=0,solo=false,fireTemplate=null,preview=null,playing=true,visible=true,lastFrame=0,accumulator=0,raf=0,displayAt=0;
   let renderer,scene,camera,controls,ground,grid,ambient,sun,source,target; // One isolated preview scene and its movable anchors.
   const defaultDef=()=>A.normalize({version:1,id:'trinket-impact',name:'Trinket impact',seed:104,layers:[A.preset('ring'),A.preset('rock'),{...A.preset('spirit-wisp'),start:.08}]});
   const clone=v=>JSON.parse(JSON.stringify(v));
@@ -14,7 +14,7 @@
     try{const raw=localStorage.getItem(KEY);return raw?A.normalize(JSON.parse(raw)):defaultDef();}
     catch(e){notice('Saved draft could not be loaded. Using starter composition.');return defaultDef();}
   }
-  def=readDraft();
+  try{if(!A.magicPresets().length)throw new Error('Enchantment particle library failed to load. Reload the editor.');def=readDraft();}catch(e){error(e);return;}
   function el(tag,txt,cls){const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;}
   function button(txt,fn){const n=el('button',txt);n.type='button';n.onclick=fn;return n;}
   function record(){history.push(clone(def));if(history.length>20)history.shift();future.length=0;}
@@ -65,7 +65,7 @@
     property(appearance,'Start color','colorA','color');property(appearance,'End color','colorB','color');
     numbers(appearance,[['Size (tiles)','size',.005,5,.01]]);
     if(l.type!=='fire'&&l.type!=='furniture'){
-      numbers(appearance,[['Size variation','sizeRandom',0,.95,.05],['Opacity','opacity',0,1,.05],['Glow','glow',0,3,.05]]);
+      numbers(appearance,[['Size variation','sizeRandom',0,.95,.05],['Opacity','opacity',0,1,.05],['Glow','glow',0,3,.05],['Stretch','stretch',.1,20,.1]]);
       select(appearance,'Blend','blend',['normal','additive']);
       if(l.type!=='geometry')select(appearance,'Plane alignment','facing',['camera','ground','free']);
       if(l.type==='geometry'||l.type==='png'||l.type==='magic'){
@@ -81,7 +81,7 @@
     vector(anchor,'Offset','offset');vector(anchor,'Rotation °','rotation');
     if(l.type!=='fire'){
       const motion=makeSection(host,'Motion',false);numbers(motion,[['Speed','speed',0,20,.05],['Spread (rad)','spread',0,3.14,.05],['Gravity','gravity',-20,20,.1]]);
-      if(l.type!=='furniture'){numbers(motion,[['Drag','drag',0,12,.1],['Spin (rad/s)','spin',-30,30,.1],['Bounce','bounce',0,1,.05]]);select(motion,'Motion','motion',['linear','swirl','converge']);numbers(motion,[['Motion strength','motionStrength',0,5,.05]]);}
+      if(l.type!=='furniture'){numbers(motion,[['Drag','drag',0,12,.1],['Spin (rad/s)','spin',-30,30,.1],['Bounce','bounce',0,1,.05]]);select(motion,'Motion','motion',['linear','swirl','converge','authored']);numbers(motion,[['Motion strength','motionStrength',0,5,.05]]);}
     }
     if(l.type!=='fire'&&l.type!=='furniture'){
       const curves=makeSection(host,'Lifetime curves',false);curveEditor(curves,'Size multiplier','sizeCurve',4);curveEditor(curves,'Opacity multiplier','opacityCurve',1);curveEditor(curves,'Glow multiplier','glowCurve',4);curveEditor(curves,'Speed multiplier','speedCurve',4);
@@ -144,11 +144,11 @@
     if(window.ResizeObserver)new ResizeObserver(resize).observe($('viewport'));else window.addEventListener('resize',resize);resize();updateEnvironment();
     if(window.IntersectionObserver)new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible){lastFrame=0;if(playing)queue();else render();}else{cancelAnimationFrame(raf);raf=0;}},{threshold:0}).observe($('viewport'));
   }
-  function render(){if(renderer&&visible)renderer.render(scene,camera);}
-  function rebuildPreview(){
+  function render(){if(renderer&&visible){renderer.render(scene,camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
+  function rebuildPreview(showSample=true){
     if(!renderer)return;
     preview?.dispose();preview=null;accumulator=0;lastFrame=0;updateAnchors(0);
-    try{const recipe=previewDef();preview=A.create(recipe,{scene,camera,assetBase,fireTemplate,anchors:{origin:[0,.03,0],source,target}});error('');}
+    try{const recipe=previewDef();preview=A.create(recipe,{scene,camera,assetBase,fireTemplate,anchors:{origin:[0,.03,0],source,target}});error('');if(!playing&&showSample){const sample=Math.min(recipe.duration*.35,.45);while(preview.time+STEP<=sample&&!preview.done)advance(STEP);}}
     catch(e){error(e);playing=false;}
     syncTransport();updateReadout(true);render();if(playing)queue();
   }
@@ -158,13 +158,13 @@
     $('scrub').value=Math.min(max,t);$('time').textContent=t.toFixed(2)+' / '+max.toFixed(2)+' s';
     $('timeline').querySelectorAll('b').forEach(b=>b.style.left=Math.min(100,t/max*100)+'%');
     const d=A.debugSnapshot(),info=renderer?.info;
-    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+'\nShared geometry sources: '+d.geometrySources+' · textures: '+d.textures+(d.lastError?'\n'+d.lastError:'');
+    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+'\nShared geometry sources: ' +d.geometrySources+' · textures: '+d.textures+' · preview sprite budget: '+(preview?.spriteCapacity||0)+(d.lastError?'\n'+d.lastError:'');
   }
   function advance(dt){if(!preview||preview.done)return;updateAnchors(preview.time+dt);preview.update(dt,camera);}
   function scrub(t){
     t=Math.min(Number($('scrub').max),Math.max(0,Math.round(t/STEP)*STEP)); // Stable preview tick boundaries, even on repeated mobile scrubs.
     playing=false;cancelAnimationFrame(raf);raf=0;syncTransport();
-    if(!preview||t<preview.time)rebuildPreview();
+    if(!preview||t<preview.time)rebuildPreview(false);
     if(!preview)return;
     // All nonlegacy emitters replay on fixed time steps with the authored seed.
     while(preview.time+STEP<t&&!preview.done)advance(STEP);
@@ -184,7 +184,7 @@
   function play(){if(!preview)return;if(playing){playing=false;cancelAnimationFrame(raf);raf=0;}else{if(preview.done)rebuildPreview();playing=true;lastFrame=0;queue();}syncTransport();}
   function addPreset(){
     if(def.layers.length>=A.LIMITS.layers)return;
-    const l=A.preset($('presets').value);replace({...def,layers:[...def.layers,l]},def.layers.length);
+    const l=A.preset($('presets').value);if(l.type==='beam')$('scenario').value='transfer';if(l.type==='trail')$('scenario').value='motion';playing=true;replace({...def,layers:[...def.layers,l]},def.layers.length);
   }
   function move(direction){const next=selected+direction;if(next<0||next>=def.layers.length)return;const layers=def.layers.slice();[layers[next],layers[selected]]=[layers[selected],layers[next]];replace({...def,layers},next);}
   function importJson(raw){
@@ -199,7 +199,7 @@
     const blob=new Blob([JSON.stringify(A.normalize(def),null,2)+'\n'],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=def.id+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Exported '+def.id+'.json');
   }
   function bind(){
-    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
+    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
     for(const p of presetOptions){const o=el('option',p.label);o.value=p.value;$('presets').append(o);}
     $('new').onclick=()=>{if(confirm('Start a new composition? You can undo this.'))replace({version:1,id:'new-effect',name:'New effect',seed:1,layers:[]},0);};
     $('undo').onclick=()=>undo();$('redo').onclick=()=>undo(true);
@@ -219,7 +219,7 @@
     $('add').onclick=addPreset;$('duplicate').onclick=()=>{if(def.layers.length<A.LIMITS.layers){const layers=def.layers.slice();layers.splice(selected+1,0,{...clone(layers[selected]),name:layers[selected].name+' copy'});replace({...def,layers},selected+1);}};
     $('remove').onclick=()=>{const layers=def.layers.slice();layers.splice(selected,1);replace({...def,layers},selected);};
     $('up').onclick=()=>move(-1);$('down').onclick=()=>move(1);$('solo').onclick=()=>{solo=!solo;syncTransport();drawTimeline();rebuildPreview();};
-    $('play').onclick=play;$('restart').onclick=()=>{rebuildPreview();playing=!!preview;syncTransport();queue();};$('step').onclick=()=>scrub((preview?.time||0)+STEP);
+    $('play').onclick=play;$('restart').onclick=()=>{playing=true;rebuildPreview(false);playing=!!preview;syncTransport();queue();};$('step').onclick=()=>scrub((preview?.time||0)+STEP);
     $('scrub').oninput=()=>scrub(Number($('scrub').value));$('environment').onchange=updateEnvironment;$('scenario').onchange=rebuildPreview;
     window.addEventListener('error',e=>error(e.message||'Preview error'));window.addEventListener('unhandledrejection',e=>error(e.reason||'Preview promise failed'));
     window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);preview?.dispose();renderer?.dispose();});

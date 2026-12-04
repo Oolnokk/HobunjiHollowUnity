@@ -28,12 +28,14 @@ const source = fs.readFileSync('docs/js/particle-compositor.js','utf8');
   }
   class Scene extends Group{constructor(){super();this.isScene=true;}}
   class Geometry{constructor(){this.attributes={};}clone(){return new Geometry();}setAttribute(k,v){this.attributes[k]=v;}dispose(){disposal++;}}
-  class Material{constructor(opts){Object.assign(this,opts);this.onBeforeCompile=()=>{};}dispose(){disposal++;}}
+  class Material{constructor(opts){Object.assign(this,opts);this.color=new Color(opts.color);this.onBeforeCompile=()=>{};}dispose(){disposal++;}}
   class Attribute{constructor(values){this.array=values;}setX(i,v){this.array[i]=v;}setUsage(){return this;}}
   class Mesh extends Group{constructor(g,m,c){super();this.geometry=g;this.material=m;this.limit=c;this.instanceMatrix=new Attribute([]);this.matrices=[];}setMatrixAt(i,m){assert.ok(i<this.limit);this.matrices[i]={...m};}setColorAt(i,c){this.instanceColor=this.instanceColor||{};this.instanceColor[i]=c.value;}}
+  class NativeSprite extends Group{constructor(m){super();this.material=m;}}
+  class NativeMesh extends Group{constructor(g,m){super();this.geometry=g;this.material=m;}}
   class Color{constructor(v){this.value=v;}copy(c){this.value=c.value;return this;}lerp(){return this;}}
   const borrowed={dispose(){borrowedDisposed++;}}; // Enchantment cache, deliberately not owned by the composition.
-  const T={Group,Scene,Object3D:Group,Vector3:Vector,Quaternion,Euler,PlaneGeometry:Geometry,TetrahedronGeometry:Geometry,BoxGeometry:Geometry,OctahedronGeometry:Geometry,InstancedBufferAttribute:Attribute,MeshStandardMaterial:Material,MeshBasicMaterial:Material,InstancedMesh:Mesh,Color,TextureLoader:class{load(){return {dispose(){disposal++;}}}},DynamicDrawUsage:1,DoubleSide:2,NormalBlending:1,AdditiveBlending:2};
+  const T={Group,Scene,Object3D:Group,Sprite:NativeSprite,Mesh:NativeMesh,SpriteMaterial:Material,Matrix4:class{},Vector3:Vector,Quaternion,Euler,PlaneGeometry:Geometry,TetrahedronGeometry:Geometry,BoxGeometry:Geometry,OctahedronGeometry:Geometry,InstancedBufferAttribute:Attribute,MeshStandardMaterial:Material,MeshBasicMaterial:Material,InstancedMesh:Mesh,Color,TextureLoader:class{load(){return {dispose(){disposal++;}}}},DynamicDrawUsage:1,DoubleSide:2,NormalBlending:1,AdditiveBlending:2};
   const currentScene=new Scene(),secondScene=new Scene(),source=new Group(),victim=new Group();currentScene.add(source);currentScene.add(victim);source.position.set(2,1,3);victim.position.set(5,1,3);
   let displayedScene=currentScene,legacyCalls=0,legacyDisposed=0,legacyRecord;
   const w={THREE:T,WeaponEnchantmentVFX:{ALIGNMENTS:{Ohthic:{id:'Ohthic',effects:[{id:'spirit-wisp',label:'Spirit wisps',shape:'wisp',motion:'wisp',life:1,size:.07,speed:.05,blend:'additive'}]}},particleShapeTexture(){return borrowed;}},
@@ -63,7 +65,7 @@ const source = fs.readFileSync('docs/js/particle-compositor.js','utf8');
   assert.ok(probe().join(' ').includes('1 effects'));
   displayedScene=secondScene;frame({deltaMs:16});assert.equal(attached.disposed,true);assert.equal(enabled,false);assert.equal(A.debugSnapshot().effects,0);
   displayedScene=currentScene;
-  const effect=A.create({version:1,layers:[{...A.preset('spirit-wisp'),burst:2}]},{scene:currentScene,camera:w.WorldRenderPipeline.camera});effect.update(.02);effect.dispose();assert.equal(borrowedDisposed,0);
+  const effect=A.create({version:1,layers:[{...A.preset('spirit-wisp'),burst:2}]},{scene:currentScene,camera:w.WorldRenderPipeline.camera});effect.update(.02);const sprites=effect.root.children[0].children;assert.ok(sprites[0] instanceof NativeSprite);assert.ok(sprites[0].visible);assert.ok(sprites[0].material.opacity>0);assert.equal(sprites[0].material.map,borrowed);assert.ok(effect.spriteCapacity>0);effect.dispose();assert.equal(borrowedDisposed,0);
   const fire={type:'fire',name:'canonical',size:.19,rate:38,lifetime:.72,colorA:'#ffd45a',colorB:'#ff3d12',attachedPartId:'ash'};
   const fx=A.create({version:1,layers:[{...A.preset('fire'),colorA:'#112233',colorB:'#445566'}]},{scene:currentScene,fireTemplate:fire});fx.update(.1);assert.equal(legacyCalls,1);assert.equal(legacyRecord.colorA,'#112233');assert.equal(fire.colorA,'#ffd45a');assert.equal(legacyRecord.attachedPartId,undefined);fx.dispose();assert.equal(legacyDisposed,1);
   assert.throws(()=>A.importedFurniture(fire));

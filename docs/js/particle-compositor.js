@@ -2,10 +2,10 @@
 (function installParticleCompositor(global) {
   'use strict';
   if (global.ParticleCompositor) return;
-  const LIMITS=Object.freeze({layers:12,particles:512,instances:24,totalParticles:2048,duration:30,rate:120,textureBytes:1500000}); // Bounds for authored and live effects.
+  const LIMITS=Object.freeze({layers:12,particles:512,instances:24,totalParticles:2048,spritesPerLayer:64,totalSprites:192,duration:30,rate:120,textureBytes:1500000}); // Bounds for authored and live effects.
   const ID='particle-effect-compositor'; // Scheduler identity, active only during playback.
   const active=new Set(), definitions=new Map(); // World instances and normalized effect recipes.
-  const types=['geometry','magic','png','ring','furniture','fire'];
+  const types=['geometry','magic','png','ring','beam','trail','furniture','fire'];
   const num=(v,d,min,max)=>v!==null&&v!==''&&Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):d;
   const int=(v,d,min,max)=>Math.round(num(v,d,min,max));
   const str=(v,d='')=>typeof v==='string'?v.slice(0,100):d;
@@ -27,8 +27,8 @@
       anchor:choice(r.anchor,['origin','source','target'],'origin'),offset:vec(r.offset),rotation:vec(r.rotation),
       distribution:choice(r.distribution,['point','ring','sphere','box','cone'],'point'),radius:num(r.radius,.12,0,5),
       speed:num(r.speed,1,0,20),spread:num(r.spread,.8,0,3.14),gravity:num(r.gravity,3.8,-20,20),
-      drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),motion:choice(r.motion,['linear','swirl','converge'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
-      bounce:num(r.bounce,0,0,1),sizeCurve:curve(r.sizeCurve,[1,1,.8,.5,0]),opacityCurve:curve(r.opacityCurve,[1,1,.85,.45,0],1),glowCurve:curve(r.glowCurve,[1,1,.8,.4,0]),speedCurve:curve(r.speedCurve,[1,1,1,1,1]),furniture:null};
+      drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),motion:choice(r.motion,['linear','swirl','converge','authored'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
+      stretch:num(r.stretch,1,.1,20),bounce:num(r.bounce,0,0,1),sizeCurve:curve(r.sizeCurve,[1,1,.8,.5,0]),opacityCurve:curve(r.opacityCurve,[1,1,.85,.45,0],1),glowCurve:curve(r.glowCurve,[1,1,.8,.4,0]),speedCurve:curve(r.speedCurve,[1,1,1,1,1]),furniture:null};
     if(type==='furniture'&&r.furniture&&typeof r.furniture==='object'&&r.furniture.type!=='fire') {
       const f=r.furniture; // Only supported furniture fields, no foreign part references.
       l.furniture={id:str(f.id,'imported'),name:str(f.name,'Furniture emitter'),type:str(f.type,'sparkle'),enabled:true,position:{x:0,y:0,z:0},rotation:{x:0,y:0,z:0},size:l.size,rate:l.rate,lifetime:l.life,speed:l.speed,spread:l.spread,gravity:l.gravity,radius:l.radius,colorA:l.colorA,colorB:l.colorB};
@@ -56,10 +56,13 @@
     if(key==='rock')return normalizeLayer({...base,name:'Rock / dirt dig fragments',colorA:'#77695c',colorB:'#423d35'});
     if(key==='fire')return normalizeLayer({name:'Canonical campfire',type:'fire',duration:1,burst:0,rate:38,size:.19,life:.72,colorA:'#ffd45a',colorB:'#ff3d12',gravity:0});
     if(key==='ring')return normalizeLayer({name:'Impact ring',type:'ring',magicId:'dead-light-orb',burst:1,size:.4,life:.55,lifeRandom:0,sizeRandom:0,gravity:0,speed:0,spread:0,radius:0,glow:1,blend:'additive',facing:'ground',sizeCurve:[.1,1,2,3,4],colorA:'#c6e4ff',colorB:'#78baff'});
+    if(key==='beam')return normalizeLayer({name:'Source → target beam',type:'beam',burst:1,size:.16,sizeRandom:0,life:1,lifeRandom:0,anchor:'source',gravity:0,speed:0,spin:0,blend:'additive',glow:.7,colorA:'#b7d7ff',colorB:'#816aff',sizeCurve:[.1,1,1,.8,0]});
+    if(key==='trail')return normalizeLayer({name:'Moving magical trail',type:'trail',anchor:'source',burst:0,rate:32,duration:1.2,life:.6,lifeRandom:.1,size:.14,sizeRandom:.1,gravity:0,speed:.15,distribution:'point',blend:'additive',glow:.6,colorA:'#c4e8ff',colorB:'#83a7ff'});
     if(key==='png')return normalizeLayer({name:'Custom PNG',type:'png',burst:12,life:1.2,gravity:.3,speed:.6,distribution:'sphere'});
     const m=magicPresets().find(p=>p.id===key);
-    if(m)return normalizeLayer({name:m.label,type:'magic',magicId:m.id,burst:16,life:m.style.life,size:m.style.size*2,speed:m.style.speed*10,gravity:0,spread:1.2,motion:['swirl','crosswind','wisp','orbit'].includes(m.style.motion)?'swirl':'linear',glow:m.style.blend==='additive'?1:0,blend:m.style.blend,colorA:'#c6b3ff',colorB:'#85bbff'});
-    return normalizeLayer(base);
+    if(m)return normalizeLayer({name:m.label,type:'magic',magicId:m.id,burst:16,life:m.style.life,size:Math.max(.18,m.style.size*3),speed:m.style.speed*12,gravity:0,spread:1.4,distribution:'sphere',radius:.34,offset:[0,.65,0],motion:'authored',glow:m.style.blend==='additive'?.65:0,blend:m.style.blend,colorA:'#e7dbff',colorB:'#a6c7ff',opacityCurve:[.15,1,1,.65,0]});
+    if(key==='geometry')return normalizeLayer(base);
+    throw new Error('Unknown particle preset: '+key);
   }
   function importedFurniture(record) {
     if(!record||record.type==='fire')throw new Error('Fire must use the canonical campfire preset.');
@@ -86,14 +89,54 @@
       const url=l.texture.startsWith('data:')?l.texture:assetBase+l.texture;
       return acquire(texCache,url,()=>{const t=new T.TextureLoader().load(url,undefined,undefined,()=>{lastError='Texture failed: '+(l.texture.startsWith('data:')?'embedded PNG':l.texture);});t.encoding=T.sRGBEncoding;return t;},t=>t.dispose());
     }
-    if(l.type==='magic'||l.type==='ring'){
-      const m=magicPresets().find(p=>p.id===l.magicId),tex=global.WeaponEnchantmentVFX?.particleShapeTexture?.(m?.style||{shape:'ring'});
-      if(!tex)throw new Error('Shared enchantment shape unavailable.');
+    if(['magic','ring','beam','trail','png'].includes(l.type)){
+      const m=magicPresets().find(p=>p.id===l.magicId),shape=l.type==='beam'?{shape:'thread'}:l.type==='trail'?{shape:'firefly'}:l.type==='png'?{shape:'orb'}:m?.style||{shape:'ring'},tex=global.WeaponEnchantmentVFX?.particleShapeTexture?.(shape);
+      if(!tex)throw new Error('Shared enchantment shape unavailable. Reload the editor; weapon-enchantment-vfx.js must load before the compositor.');
       return {value:tex,release(){}}; // Borrowed texture, owned by the enchantment cache.
     }
     return {value:null,release(){}};
   }
+  function createNativeVisual(T,group,l,capacity,assetBase) {
+    // Magic uses the exact native SpriteMaterial factory used on enchanted weapons.
+    // Ground/free planes and beams use native MeshBasicMaterial: no custom GLSL or instance-alpha dependency.
+    const texture=textureFor(T,l,assetBase),visuals=[],halos=[],isSprite=l.facing==='camera'&&!['ring','beam'].includes(l.type);
+    const geom=isSprite?null:geometryFor(T,'png','plane'),a=new T.Color(l.colorA),b=new T.Color(l.colorB);
+    const direction=new T.Vector3(),side=new T.Vector3(),normal=new T.Vector3(),basis=new T.Matrix4();
+    const blend=l.blend==='additive'?T.AdditiveBlending:T.NormalBlending;
+    const base={color:l.colorA,opacity:0,blending:blend,toneMapped:false,transparent:true,depthWrite:false,depthTest:true};
+    function make(glow=false) {
+      const opts={...base,blending:glow?T.AdditiveBlending:blend};
+      const object=isSprite?(global.WeaponEnchantmentVFX?.createParticleSprite?.(texture.value,opts)||new T.Sprite(new T.SpriteMaterial({...opts,map:texture.value}))):
+        new T.Mesh(geom.value,global.HobunjiSpritePngSurface?.makeMaterial?.(T,texture.value,'particle-compositor-plane',{...opts,side:T.DoubleSide,alphaTest:0})||new T.MeshBasicMaterial({...opts,map:texture.value,side:T.DoubleSide}));
+      object.visible=false;object.name='particle_compositor_'+l.type;object.userData.noOutline=true;object.userData.hobunjiNoOutline=true;object.userData.particleCompositor=true;object.raycast=()=>{};
+      group.add(object);return object;
+    }
+    try {for(let i=0;i<capacity;i++){visuals.push(make());if(l.glow>0)halos.push(make(true));}}
+    catch(e){for(const o of visuals.concat(halos)){group.remove(o);o.material.dispose();}texture.release();geom?.release();throw e;}
+    function pose(object,p,size,camera,target,origin) {
+      object.position.set(p.x,p.y,p.z);
+      if(l.type==='beam'&&target&&origin){
+        direction.copy(target).sub(origin);const length=direction.length();
+        if(length<.0001){object.scale.setScalar(.0001);return;}
+        direction.multiplyScalar(1/length);normal.set(0,0,1);if(camera?.quaternion)normal.applyQuaternion(camera.quaternion);
+        side.crossVectors(direction,normal);if(side.lengthSq()<.00001)side.set(1,0,0).cross(direction);if(side.lengthSq()<.00001)side.set(0,0,1).cross(direction);
+        side.normalize();normal.crossVectors(side,direction).normalize();basis.makeBasis(side,direction,normal);
+        object.quaternion.setFromRotationMatrix(basis);object.position.copy(origin).add(target).multiplyScalar(.5);object.scale.set(size,length,1);return;
+      }
+      object.scale.set(size,size*l.stretch,1);
+      if(isSprite)object.material.rotation=p.phase+p.age*l.spin;
+      else if(l.facing==='ground'||l.type==='ring')object.rotation.set(-Math.PI/2,0,p.phase+p.age*l.spin);
+      else object.rotation.set(p.phase+p.age*l.spin,p.phase*.5,p.phase*.3);
+    }
+    return {write(i,p,camera,target,origin) {
+      const t=p.age/p.life,size=Math.max(.0001,p.size*sampleCurve(l.sizeCurve,t)),opacity=l.opacity*sampleCurve(l.opacityCurve,t),glow=l.glow*sampleCurve(l.glowCurve,t);
+      const visual=visuals[i];pose(visual,p,size,camera,target,origin);visual.material.color.copy(a).lerp(b,t);visual.material.opacity=opacity;
+      visual.visible=opacity>0;
+      if(halos[i]){const halo=halos[i];pose(halo,p,size*(1+.45*Math.min(glow,2)),camera,target,origin);halo.material.color.copy(visual.material.color);halo.material.opacity=Math.min(.85,opacity*glow*.5);halo.visible=halo.material.opacity>0;}
+    },finish(n){for(let i=n;i<capacity;i++){visuals[i].visible=false;if(halos[i])halos[i].visible=false;}},dispose(){for(const o of visuals.concat(halos)){group.remove(o);o.material.dispose();}texture.release();geom?.release();}};
+  }
   function createBatch(T,group,l,capacity,assetBase) {
+    if(l.type!=='geometry')return createNativeVisual(T,group,l,capacity,assetBase);
     const source=geometryFor(T,l.type,l.shape);
     let texture,geo,mat,mesh;
     try {
@@ -132,7 +175,8 @@
     const anchor=new T.Group();root.add(anchor); // Disposable transform, never edits actor/furniture-owned groups.
     const rnd=rng(seed),pool=[],live=[]; // Fixed pool; zero particle-object allocations during active playback.
     let batch=null,legacy=null,emitted=false,debt=0,disposed=false;
-    const origin=new T.Vector3(),target=new T.Vector3(),rotation=new T.Quaternion().setFromEuler(new T.Euler(...l.rotation.map(v=>v*Math.PI/180))),velocity=new T.Vector3();
+    const origin=new T.Vector3(),target=new T.Vector3(),motionOut={x:0,y:0},rotation=new T.Quaternion().setFromEuler(new T.Euler(...l.rotation.map(v=>v*Math.PI/180))),velocity=new T.Vector3();
+    const authoredStyle=l.motion==='authored'?magicPresets().find(m=>m.id===l.magicId)?.style:null; // Resolve authored motion once, not per particle.
     for(let i=0;i<cap;i++)pool.push({});
     try{
       if(l.type==='furniture'||l.type==='fire'){
@@ -162,7 +206,7 @@
       velocity.set(Math.cos(angle)*Math.sin(theta)*speed,Math.cos(theta)*speed,Math.sin(angle)*Math.sin(theta)*speed).applyQuaternion(rotation);
       p.x=x;p.y=y;p.z=z;p.vx=velocity.x;p.vy=velocity.y;p.vz=velocity.z;p.age=0;
       if(l.space!=='attached'){p.x+=origin.x;p.y+=origin.y;p.z+=origin.z;}
-      p.floor=l.space==='attached'?0:origin.y;p.life=l.life*(1+(rnd()*2-1)*l.lifeRandom);p.size=l.size*(1+(rnd()*2-1)*l.sizeRandom);p.phase=rnd()*Math.PI*2;live.push(p);
+      p.baseX=p.x;p.baseY=p.y;p.speed=speed;p.motion=authoredStyle?.motion;p.floor=l.space==='attached'?0:origin.y;p.life=l.life*(1+(rnd()*2-1)*l.lifeRandom);p.size=l.size*(1+(rnd()*2-1)*l.sizeRandom);p.phase=rnd()*Math.PI*2;live.push(p);
     }
     return {cap,update(dt,time,camera){
       if(disposed)return 0;
@@ -172,7 +216,7 @@
       if(!emitted&&l.enabled&&time>=l.start){emitted=true;for(let i=0;i<l.burst&&pool.length;i++)spawn();}
       if(emitting){debt+=elapsed*l.rate;const n=Math.floor(debt);debt-=n;for(let i=0;i<n&&pool.length;i++)spawn();}
       if(l.space==='attached')anchor.position.copy(origin);
-      if(l.space==='targeted'||l.motion==='converge')positionFor(l.space==='targeted'?'target':l.anchor,target);
+      if(l.space==='targeted'||l.motion==='converge'||l.type==='beam')positionFor(l.space==='targeted'||l.type==='beam'?'target':l.anchor,target);
       const drag=Math.exp(-l.drag*dt);
       for(let i=live.length-1;i>=0;i--){
         const p=live[i];p.age+=dt;if(p.age>=p.life){pool.push(p);live[i]=live[live.length-1];live.pop();continue;}
@@ -180,10 +224,12 @@
         p.vx*=drag;p.vy=p.vy*drag-l.gravity*dt;p.vz*=drag;
         if(l.motion==='swirl'){p.vx+=Math.cos(p.phase+p.age*8)*l.motionStrength*dt;p.vz+=Math.sin(p.phase+p.age*8)*l.motionStrength*dt;}
         if(l.space==='targeted'||l.motion==='converge'){p.vx+=(target.x-(l.space==='attached'?origin.x:0)-p.x)*l.motionStrength*dt;p.vy+=(target.y-(l.space==='attached'?origin.y:0)-p.y)*l.motionStrength*dt;p.vz+=(target.z-(l.space==='attached'?origin.z:0)-p.z)*l.motionStrength*dt;}
-        p.x+=p.vx*dt*k;p.y+=p.vy*dt*k;p.z+=p.vz*dt*k;
+        if(authoredStyle&&global.WeaponEnchantmentVFX?.sampleParticleMotion&&l.space!=='targeted'){
+          global.WeaponEnchantmentVFX.sampleParticleMotion(p,motionOut);p.x=motionOut.x;p.y=motionOut.y;p.z+=p.vz*dt*k;
+        }else{p.x+=p.vx*dt*k;p.y+=p.vy*dt*k;p.z+=p.vz*dt*k;}
         if(l.bounce>0&&p.y<p.floor&&p.vy<0){p.y=p.floor;p.vy=-p.vy*l.bounce;}
       }
-      for(let i=0;i<live.length;i++)batch.write(i,live[i],camera);
+      for(let i=0;i<live.length;i++)batch.write(i,live[i],camera,target,origin);
       batch.finish(live.length);return live.length;
     },dispose(){if(disposed)return;disposed=true;batch?.dispose();legacy?.dispose();root.remove(anchor);live.length=0;pool.length=0;}};
   }
@@ -191,15 +237,18 @@
     const def=normalize(raw),T=global.THREE;
     if(!T||!options.scene?.add)throw new Error('Particle compositor needs THREE and a scene.');
     const root=new T.Group();root.name='particle_composition_'+def.id;root.userData.particleCompositor=true;options.scene.add(root);
-    const layers=[];let remaining=int(options.budget,LIMITS.particles,0,LIMITS.particles),time=0,disposed=false,liveCount=0,capacity=0;
+    const layers=[];let remaining=int(options.budget,LIMITS.particles,0,LIMITS.particles),spriteRemaining=int(options.spriteBudget,LIMITS.totalSprites,0,LIMITS.totalSprites),time=0,disposed=false,liveCount=0,capacity=0,spriteCapacity=0;
     try{
       for(const [index,l] of def.layers.entries()){
         if(!l.enabled||remaining<=0)continue;
-        const cap=Math.min(remaining,Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+2));
+        const native=!['geometry','furniture','fire'].includes(l.type),cost=l.glow>0?2:1;
+        const cap=Math.min(remaining,native?Math.min(LIMITS.spritesPerLayer,Math.floor(spriteRemaining/cost)):remaining,Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+2));
+        if(cap<=0)continue;
+        if(native){spriteRemaining-=cap*cost;spriteCapacity+=cap*cost;}
         layers.push(makeLayer(T,root,l,(def.seed+Math.imul(index+1,2654435761))>>>0,cap,options));remaining-=cap;capacity+=cap;
       }
     }catch(e){for(const l of layers)l.dispose();options.scene.remove(root);throw e;}
-    const instance={root,capacity,get time(){return time;},get liveCount(){return liveCount;},get done(){return disposed||time>=def.duration;},get disposed(){return disposed;},
+    const instance={root,capacity,spriteCapacity,get time(){return time;},get liveCount(){return liveCount;},get done(){return disposed||time>=def.duration;},get disposed(){return disposed;},
       update(dt,camera=options.getCamera?.()||options.camera){if(disposed)return;dt=num(dt,0,0,.25);if(!dt)return;time+=dt;liveCount=0;for(const l of layers)liveCount+=l.update(dt,time,camera);root.updateMatrixWorld(true);},
       dispose(){if(disposed)return;disposed=true;for(const l of layers)l.dispose();root.parent?.remove(root);liveCount=0;active.delete(instance);if(!active.size&&schedulerRegistered)global.RuntimeFrameScheduler?.setEnabled(ID,false);}};
     return instance;
@@ -261,14 +310,14 @@
       if(!def)throw new Error('Unknown effect '+idOrDef);
       if(!global.RuntimeFrameScheduler?.register)throw new Error('Runtime scheduler unavailable.');
       if(active.size>=LIMITS.instances)return null;
-      let used=0;for(const i of active)used+=i.capacity;
+      let used=0,sprites=0;for(const i of active){used+=i.capacity;sprites+=i.spriteCapacity;}
       const budget=Math.min(LIMITS.particles,LIMITS.totalParticles-used);if(budget<=0)return null;
-      instance=create(def,{...options,budget});
+      instance=create(def,{...options,budget,spriteBudget:LIMITS.totalSprites-sprites});
       if(!schedulerRegistered){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'ParticleCompositor',description:'Active authored effect compositions only',enabled:false});schedulerRegistered=true;}
       active.add(instance);global.RuntimeFrameScheduler.setEnabled(ID,true);ensureProbe();return instance;
     }catch(e){instance?.dispose();lastError=String(e.message||e);return null;}
   }
   function clear(scene){for(const i of active)if(!scene||i.root.parent===scene)i.dispose();}
-  function debugSnapshot(){let particles=0,capacity=0;for(const i of active){particles+=i.liveCount;capacity+=i.capacity;}return {effects:active.size,particles,capacity,geometrySources:geoCache.size,textures:texCache.size,lastError};}
+  function debugSnapshot(){let particles=0,capacity=0,sprites=0;for(const i of active){particles+=i.liveCount;capacity+=i.capacity;sprites+=i.spriteCapacity;}return {effects:active.size,particles,capacity,sprites,geometrySources:geoCache.size,textures:texCache.size,lastError};}
   global.ParticleCompositor=Object.freeze({LIMITS,normalize,normalizeLayer,sampleCurve,rng,preset,magicPresets,importedFurniture,create,register,load,play,playAtAnchor,clear,debugSnapshot});
 })(typeof window !== 'undefined' ? window : globalThis);
