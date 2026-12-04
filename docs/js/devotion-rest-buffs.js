@@ -4,7 +4,7 @@
   if (Number(window.DevotionRestBuffs?.version) >= 6) return;
 
   const CHANGE_SUMMARY = 'Rested prevents hourly player yawns for 3h, Well Rested needs 8h of sleep, and yawning quarters native walking speed using the existing combat locomotion hook.'; // Used by mobile diagnostics to identify the latest integration layer.
-  const CORE_URL = 'js/temple-prayer-rest-blessings.js?v=20261130h49c473b'; // Used to load the single blessing/save/menu authority before installing integration-only fixes.
+  const CORE_URL = 'js/temple-prayer-rest-blessings.js?v=20261204seatControl1'; // Used to load the single blessing/save/menu authority before installing integration-only fixes.
   const state = { coreLoaded: false, sitAliasInstalled: false, promptHookInstalled: false, movementHookInstalled: false, potionHooksInstalled: false, lastPromptAnchor: null, lastPrayerSlot: null, lastError: null }; // Used by the in-game diagnostic snapshot.
   let readiness = null; // Shared bounded startup lease, retried by the real game initialization handoff.
   const promptOwners = new WeakSet(); // Prevent reinstalling through later wrappers that compose this owner.
@@ -78,7 +78,7 @@
     if (promptOwners.has(popup) || popup.syncInteractionPrompts.__templePrayerWrapped) { promptOwners.add(popup); state.promptHookInstalled = true; return true; }
     const original = popup.syncInteractionPrompts.bind(popup); // Used so Pray participates in the exact same floating targeted-object list as all other world interactions.
     const wrapped = function syncPrayerPrompt(options = {}) {
-      if (!prayerEligible()) { state.lastPrayerSlot = null; return original(options); }
+      if (window.GameplayInputRouter?.seatedControlsOwned || !prayerEligible()) { state.lastPrayerSlot = null; return original(options); }
       const buttons = Array.isArray(options.buttons) ? [...options.buttons] : [];
       const promptInputs = Array.isArray(options.promptInputs) ? [...options.promptInputs] : [];
       let prayerSlot = buttons.findIndex(button => button?.action === 'temple_pray'); // Keeps promptInputs indexed to the actual action-bar slot instead of appending a mismatched hint row.
