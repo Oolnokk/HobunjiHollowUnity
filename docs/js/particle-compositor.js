@@ -23,7 +23,7 @@
       size:num(r.size,.12,.005,5),sizeRandom:num(r.sizeRandom,.35,0,.95),
       shape:choice(r.shape,['tetrahedron','box','octahedron'],'tetrahedron'),magicId:str(r.magicId,'spirit-wisp'),
       texture:normalTexture(r.texture),colorA:color(r.colorA),colorB:color(r.colorB,color(r.colorA)),
-      outline2D:r.outline2D===true&&['magic','png','ring','trail','beam'].includes(type),outlineThickness:int(r.outlineThickness,2,1,8),occludesActor:r.occludesActor===true,glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
+      outline2D:['magic','png','ring','trail','beam'].includes(type),outlineThickness:int(r.outlineThickness,6,1,8),occludesActor:r.occludesActor===true,glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
       facing:choice(r.facing,['camera','ground','free'],'camera'),space:type==='beam'||r.distribution==='surface'?'released':choice(r.space,['released','attached','targeted'],'released'),
       anchor:choice(r.anchor,anchorIds,'origin'),anchors:Array.isArray(r.anchors)?[...new Set(r.anchors.filter(id=>anchorIds.includes(id)))].slice(0,6):[],targetAnchor:choice(r.targetAnchor,anchorIds,'target'),inheritRotation:r.inheritRotation===true,inheritScale:r.inheritScale===true,inheritVelocity:r.inheritVelocity===true,offset:vec(r.offset),rotation:vec(r.rotation),
       distribution:choice(r.distribution,['point','ring','ring-edge','sphere','box','cone','surface'],'point'),radius:num(r.radius,.12,0,5),
@@ -68,7 +68,7 @@
     if(key==='snow')return normalizeLayer({...base,name:'Snow dig fragments',colorA:'#ffffff',colorB:'#ffffff'});
     if(key==='rock')return normalizeLayer({...base,name:'Rock / dirt dig fragments',colorA:'#423d35',colorB:'#423d35'});
     if(key==='fire')return normalizeLayer({name:'Canonical campfire',type:'fire',duration:1,burst:0,rate:38,size:.19,life:.72,colorA:'#ffd45a',colorB:'#ff3d12',gravity:0});
-    if(key==='pulse-rays')return normalizeLayer({name:'Pulsing pain rays',type:'magic',magicId:'sleet-needle',motion:'pulse-rays',orientation:'velocity',burst:6,duration:.5,life:.65,lifeRandom:0,size:.14,sizeRandom:0,stretch:2.1,radius:.14,outline2D:true,outlineThickness:2,occludesActor:true,colorA:'#ffe4bd',colorB:'#f5bc83',opacityCurve:[0,1,.85,.65,0],sizeCurve:[.4,1,.65,1,0]});
+    if(key==='pulse-rays')return normalizeLayer({name:'Pulsing pain rays',type:'magic',magicId:'sleet-needle',motion:'pulse-rays',orientation:'velocity',burst:6,duration:.5,life:.65,lifeRandom:0,size:.14,sizeRandom:0,stretch:2.1,radius:.14,outline2D:true,outlineThickness:6,occludesActor:true,colorA:'#ffe4bd',colorB:'#f5bc83',opacityCurve:[0,1,.85,.65,0],sizeCurve:[.4,1,.65,1,0]});
     if(key==='scattershot')return normalizeLayer({name:'Scattershot · sharp pain',type:'magic',magicId:'stone-spray',motion:'scattershot',burst:9,life:.3,lifeRandom:.12,size:.13,sizeRandom:.22,speed:2.8,drag:5,outline2D:true,occludesActor:true,colorA:'#ffe9d4',colorB:'#e9a489',opacityCurve:[1,1,.85,.35,0],sizeCurve:[1,1,.85,.6,0]});
     if(key==='ring')return normalizeLayer({name:'Impact ring',type:'ring',magicId:'dead-light-orb',burst:1,size:.4,life:.55,lifeRandom:0,sizeRandom:0,gravity:0,speed:0,spread:0,radius:0,glow:1,blend:'additive',facing:'ground',sizeCurve:[.1,1,2,3,4],colorA:'#c6e4ff',colorB:'#78baff'});
     if(key==='beam')return normalizeLayer({name:'Source → target beam',type:'beam',burst:1,size:.16,sizeRandom:0,life:1,lifeRandom:0,anchor:'source',gravity:0,speed:0,spin:0,blend:'additive',glow:.7,colorA:'#b7d7ff',colorB:'#816aff',sizeCurve:[.1,1,1,.8,0]});
@@ -104,7 +104,7 @@
   function outlineCanvas(source,radius) {
     const w=source.naturalWidth||source.width,h=source.naturalHeight||source.height;
     if(!w||!h||w>2048||h>2048)throw Error('2D particle outline requires a decoded PNG up to 2048 × 2048.');
-    radius=int(radius,2,1,8); // Authored source texels, independent of world size.
+    radius=int(radius,6,1,8); // Authored source texels, independent of world size.
     const canvas=global.document.createElement('canvas');canvas.width=w+radius*2;canvas.height=h+radius*2;
     const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
     // Dilate the alpha silhouette with integer offsets; paint the expanded alpha black.
@@ -124,6 +124,7 @@
     if(['magic','ring','beam','trail','png'].includes(l.type)){
       const m=magicPresets().find(p=>p.id===l.magicId),shape=l.type==='beam'?{shape:'thread'}:l.type==='trail'?{shape:'firefly'}:l.type==='png'?{shape:'orb'}:m?.style||{shape:'ring'},tex=global.WeaponEnchantmentVFX?.particleShapeTexture?.(shape);
       if(!tex)throw new Error('Shared enchantment shape unavailable. Reload the editor; weapon-enchantment-vfx.js must load before the compositor.');
+      if(outlined&&global.WeaponEnchantmentVFX?.outlinedParticleTexture)return {value:global.WeaponEnchantmentVFX.outlinedParticleTexture(tex,l.outlineThickness),release(){}};
       if(outlined)return acquire(texCache,outlineKey(tex,l.outlineThickness),()=>{const ink=new T.CanvasTexture(outlineCanvas(tex.image,l.outlineThickness));ink.hobunjiOutlineScale=[ink.image.width/(ink.image.width-2*l.outlineThickness),ink.image.height/(ink.image.height-2*l.outlineThickness)];ink.encoding=tex.encoding;ink.flipY=tex.flipY;ink.needsUpdate=true;return ink;},ink=>ink.dispose());
       return {value:tex,release(){}}; // Borrowed texture, owned by the enchantment cache.
     }
@@ -183,7 +184,7 @@
         direction.multiplyScalar(1/length);normal.set(0,0,1);if(camera?.quaternion)normal.applyQuaternion(camera.quaternion);
         side.crossVectors(direction,normal);if(side.lengthSq()<.00001)side.set(1,0,0).cross(direction);if(side.lengthSq()<.00001)side.set(0,0,1).cross(direction);
         side.normalize();normal.crossVectors(side,direction).normalize();basis.makeBasis(side,direction,normal);
-        object.quaternion.setFromRotationMatrix(basis);object.position.copy(origin).add(target).multiplyScalar(.5);object.scale.set(size,length,1);return;
+        object.quaternion.setFromRotationMatrix(basis);object.position.copy(origin).add(target).multiplyScalar(.5);const padding=object.material.map?.hobunjiOutlineScale;object.scale.set(size*(padding?.[0]||1),length*(padding?.[1]||1),1);return;
       }
       const padding=object.material.map?.hobunjiOutlineScale;
       object.scale.set(size*(padding?.[0]||1),size*l.stretch*(padding?.[1]||1),1);
