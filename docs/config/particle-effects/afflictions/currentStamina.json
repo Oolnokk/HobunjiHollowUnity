@@ -5,7 +5,7 @@
   "seed": 666325255,
   "layers": [
     {
-      "name": "Swift blue currents around the ankles",
+      "name": "Fast blue curls around the feet, ready to dodge",
       "type": "magic",
       "magicId": "wind-streak",
       "anchor": "leftFoot",
@@ -14,39 +14,39 @@
         "rightFoot"
       ],
       "distribution": "sphere",
-      "radius": 0.065,
+      "radius": 0.045,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 4,
-      "rate": 5,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.18,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": -0.25,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#7cd7ff",
-      "colorB": "#7cd7ff",
-      "blend": "additive",
-      "glow": 0.45,
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 1.4,
+      "life": 0.42,
+      "lifeRandom": 0.1,
+      "size": 0.085,
+      "sizeRandom": 0.15,
+      "speed": 0.45,
+      "spread": 1.2,
+      "gravity": 0,
+      "drag": 0.6,
+      "spin": 0,
+      "colorA": "#7ad9ff",
+      "colorB": "#b9f0ff",
+      "blend": "normal",
+      "glow": 0,
       "opacity": 0.78,
       "opacityCurve": [
-        0,
+        0.2,
         1,
         0.85,
-        0.5,
+        0.55,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.6,
         1,
         1,
         0.75,
-        0
+        0.3
       ],
       "glowCurve": [
         0.25,
@@ -55,13 +55,26 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
-      ]
+      ],
+      "motion": "authored",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1.3,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
