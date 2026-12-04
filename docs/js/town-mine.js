@@ -265,6 +265,33 @@
     return picks;
   }
 
+  // A cramped cave can run out of separated, wall-clear tiles: ordinary rocks are picked first from the same pool, and
+  // on a cave with 8 or fewer wall-clear tiles they took all of it, so a floor planned with ghouls spawned none (the
+  // encounter count, BGM and floor-clear progress then disagreed with the plan). Fill the shortfall in steps, keeping
+  // the exit, nest, camp, chamber and hazard reservations: (1) wall-clear tiles without the spacing rule, (2) any
+  // walkable tile, (3) as a last resort the tile of a plain Stone rock (never an ore or reforge deposit), which is
+  // removed. Normal caves never reach this, so their rocks and spawns are unchanged.
+  function fillCrampedEnemyTiles(rng, picks, count, excluded, safeFloor, floor, oreRocks) {
+    if (picks.length >= count) return picks;
+    const taken = new Set(picks.map(([col, row]) => `${col},${row}`));
+    for (const pool of [safeFloor, floor]) {
+      const candidates = pool.filter(([col, row]) => !excluded.has(`${col},${row}`) && !taken.has(`${col},${row}`));
+      while (picks.length < count && candidates.length) {
+        const [tile] = candidates.splice(Math.floor(rng() * candidates.length), 1);
+        taken.add(`${tile[0]},${tile[1]}`);
+        picks.push(tile);
+      }
+    }
+    for (let index = oreRocks.length - 1; picks.length < count && index >= 0; index--) {
+      const rock = oreRocks[index];
+      if (rock.oreKind !== 'stone' || taken.has(`${rock.col},${rock.row}`)) continue;
+      oreRocks.splice(index, 1);
+      taken.add(`${rock.col},${rock.row}`);
+      picks.push([rock.col, rock.row]);
+    }
+    return picks;
+  }
+
   function placementSafeTiles(floorTiles) {
     const floorSet = new Set(floorTiles.map(([col, row]) => `${col},${row}`)); // Used to reject wall-edge tiles where organic cavern triangles can visually overlap a spawned rock.
     return floorTiles.filter(([col, row]) => {
@@ -362,6 +389,7 @@
     const enemyKinds = encounter.kinds; // Used to apply the requested quiet opening followed by increasingly large ghoul groups.
     const enemyExcluded = new Set([...excluded, ...ordinaryTiles.map(([col, row]) => `${col},${row}`)]); // Used to keep a creature from being obscured by a rock even when both choose from the same geometry-safe floor pool.
     const enemyTiles = pickSeparatedTiles(rng, safePlacementFloor, enemyExcluded, enemyKinds.length);
+    fillCrampedEnemyTiles(rng, enemyTiles, enemyKinds.length, enemyExcluded, safePlacementFloor, generated.floor, oreRocks);
     const mineEnemySpawns = enemyTiles.map(([col, row], index) => {
       const kind = enemyKinds[index]; // Spawn archetype is interpreted by BanditCombat's shared humanoid factory.
       const isWitch = kind === 'ghoul-wyrm-witch';
