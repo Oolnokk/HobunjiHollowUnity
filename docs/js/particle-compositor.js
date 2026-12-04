@@ -222,6 +222,8 @@
       mat.customProgramCacheKey=()=> 'hobunji-effect-instance-v1-'+Number(l.occludesActor&&l.blend==='normal');
       mesh=new T.InstancedMesh(geo,mat,capacity);mesh.name='particle_compositor_'+l.type;mesh.userData.particleCompositor=true;mesh.userData.noOutline=true;mesh.userData.hobunjiNoOutline=true;
       mesh.raycast=()=>{}; // Cosmetic instances never claim interactions or collisions.
+      // r128 lazily sizes instanceColor from mesh.count in setColorAt. Reserve the full pool before hiding it.
+      mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3);mesh.instanceColor.setUsage(T.DynamicDrawUsage);
       mesh.frustumCulled=false;mesh.count=0;mesh.visible=false;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);group.add(mesh);
       const dummy=new T.Object3D(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(),identity=new T.Quaternion(),orientation=makeOrientation(T,group,l);
