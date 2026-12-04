@@ -5,48 +5,45 @@
   "seed": 1058334762,
   "layers": [
     {
-      "name": "Nauseous green wisps rising from the abdomen",
+      "name": "Rare sickly abdominal vapor",
       "type": "magic",
-      "magicId": "goo-thread",
+      "magicId": "spirit-wisp",
       "anchor": "abdomen",
-      "anchors": [
-        "abdomen",
-        "mouth"
-      ],
+      "anchors": [],
       "distribution": "sphere",
-      "radius": 0.065,
+      "radius": 0.06,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 4,
-      "rate": 5,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.17,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": -0.25,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#a2b650",
-      "colorB": "#a2b650",
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 0.9,
+      "life": 0.85,
+      "lifeRandom": 0.15,
+      "size": 0.11,
+      "sizeRandom": 0.2,
+      "speed": 0.07,
+      "spread": 0.25,
+      "gravity": -0.22,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#a0b37b",
+      "colorB": "#748a51",
       "blend": "normal",
       "glow": 0,
-      "opacity": 0.78,
+      "opacity": 0.6,
       "opacityCurve": [
-        0,
+        0.4,
         1,
         0.85,
-        0.5,
+        0.6,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.7,
         1,
         1,
-        0.75,
-        0
+        0.8,
+        0.45
       ],
       "glowCurve": [
         0.25,
@@ -55,13 +52,53 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Localized unhealthy discoloration",
+      "mode": "reveal",
+      "shape": "patches",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 0,
+      "color": "#839b53",
+      "opacity": 0.44,
+      "patches": [
+        {
+          "x": 0.47,
+          "y": 0.72,
+          "rx": 0.24,
+          "ry": 0.17
+        },
+        {
+          "x": 0.63,
+          "y": 0.55,
+          "rx": 0.11,
+          "ry": 0.09
+        }
       ]
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
