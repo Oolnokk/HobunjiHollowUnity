@@ -171,3 +171,7 @@ Use `SceneReadyPoller.ensureInstalled(id, predicate, options)` for repeated expl
 Contextual potion selection and livestock genotype persistence use named leases too. ActionArcUI publishes its dependency-ready event after publishing the actual shared arch; game initialization retries the genotype installer before FarmAnimals.init. Removed the redundant Stable Compendium DOM rewrite: current copy is already authored directly in CompendiumUI.
 
 Counter Shield reads its authored `HeldActionAnimations.counterShield` directly when raising the guard, preserving the shipped authored duration and standalone fallback. No delayed installer or temporary mutation of `Combat.deps.triggerWeaponHoldVisual` remains. The hand domain provides `HobunjiHandPixelProbeDiagnostics.formatReportLines()` to Pixel Probe's capture boundary; it no longer creates a MutationObserver or startup timer. The report owner isolates provider failure and publishes once.
+
+### Pixel Probe tests
+
+`scripts/lib/pixel-probe-fixture.js`loads the entire diagnostic module in a minimal VM and centralizes temporary test-only closure hooks. Prefer real provider/public API tests when available. Retain full-tap wiring guards until equivalent end-to-end capture coverage exists; never expose fixture hooks in gameplay or extract function bodies using formatting-sensitive regular expressions.
