@@ -132,3 +132,25 @@ for (const [name, source] of [
   assert.doesNotThrow(() => new Function(source), name + ' parses');
 }
 console.log('height-only cover/tent collision/friendly-fire/LOS/performance contracts passed');
+
+{
+  const world = {};
+  let probes = 0; // Recovery only probes plausible terrain and accepts a legal destination.
+  vm.runInNewContext(read('docs/js/enemy-collision-reposition.js'), {window:world,performance:{now:()=>1000}});
+  const recovery=world.EnemyCollisionReposition;
+  const terrain=Array.from({length:7},()=>Array.from({length:7},()=>({incline:true,elevTier:0})));
+  terrain[3][2]={elevTier:0};terrain[3][4]={elevTier:1};
+  const actor={x:35,y:35,def:{},state:'chase'};
+  recovery.init({creatureCanEnterTile(def,x,y,fromX,fromY,c){probes++;assert.equal(c,actor);return x===25||x===45;}});
+  assert.equal(recovery.recoverEmbedded(actor,10,terrain),true);
+  assert.equal(actor.x,25,'recovery prefers a legal lower-tier landing rather than teleporting onto the plateau');
+  assert.equal(actor.y,35);
+  const priorProbes=probes;
+  assert.equal(recovery.recoverEmbedded(actor,10,terrain),false);
+  assert.equal(probes,priorProbes,'failed/repeated recovery searches are throttled');
+  const legal={x:25,y:35,def:{}};
+  assert.equal(recovery.recoverEmbedded(legal,10,terrain),false,'an ordinary standable tile must never teleport');
+  assert.equal(probes,priorProbes);
+  assert.equal(recovery.recoverEmbedded(null,10,terrain),false);
+  assert.equal(recovery.recoverEmbedded(actor,0,terrain),false);
+}

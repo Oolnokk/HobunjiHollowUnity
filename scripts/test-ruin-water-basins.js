@@ -33,6 +33,17 @@ assert(free(3,3,0),'supporting floor is not a reserved prop');
 assert(free(.5,.5,0),'ordinary wall thickness does not reject all corner centers');
 assert(free(6.5,6.5,0),'upstairs furniture does not reserve downstairs');
 assert(!free(6.5,6.5,4));
+// Empty swept lanes are intentional reservations, not just current mesh footprints.
+const lane={minX:10.43,maxX:13.07,minZ:11.675,maxZ:19.02,minY:0,maxY:2.2};
+const ownerNode={userData:{ruinPlacementReservations:[lane]}};
+const course=B.reservations({traverse(fn){fn(ownerNode);}},{Box3:function(){}});
+assert(!course(11.5,18.5,0),'a late fixture cannot spawn at the home end of the push lane');
+assert(!course(11.5,15.5,0),'even an empty part of the swept course must stay clear');
+assert(course(14,15.5,0),'unreserved neighboring space is available');
+assert(course(11.5,15.5,4),'identical X/Z on another floor is available');
+assert(!course.box({minX:13,maxX:14,minZ:15,maxZ:16,minY:0,maxY:1}),'volume edge overlaps are checked, not just centers');
+assert(course.addBox({minX:20,maxX:21,minZ:20,maxZ:21,minY:0,maxY:1}),'later fixtures can extend the same snapshot');
+assert(!course(20.5,20.5,0));
 // The live owner must tag rounded stone only; the flat rim/water cannot acquire solid-depth ink.
 class Node {
   constructor(){this.children=[];this.position={set(){}};this.rotation={};this.userData={};this.layers={mask:1,enable(bit){this.mask|=1<<bit;}};}

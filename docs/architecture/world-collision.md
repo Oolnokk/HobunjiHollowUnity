@@ -24,6 +24,14 @@ The map is a sampled occupancy diagnostic, not a complete scene-asset census or 
 
 ## Validation and follow-ups
 
-Run `node scripts/benchmark-world-collision.js <baseline-ref> [candidate-ref-or-file]` to compare the production box API across empty, single-bucket, early-hit, boundary-miss and mixed workloads. Each implementation is checked against the same queries and reports median and interquartile latency plus candidate visits. Timing is informational and runs outside CI.
+Run `node scripts/benchmark-world-collision.js <baseline-ref> [candidate-ref-or-file]` to compare the production box API across empty, single-bucket, early-hit, boundary-miss and mixed workloads. Each implementation is checked against the same queries and reports median and interquartile latency plus candidate visits. Timing is informational and runs outside CI. The segment hit/miss workloads report latency separately because segment traversal is not counted by static box counters.
+
+To reconstruct the rejected visit-stamp experiment against the historical baseline, run:
+
+`node scripts/benchmark-world-collision.js e8b1e39890062d24e3b3d8fe3ab59d0a9f4c9c80 --visit-stamp`
+
+The prototype is constructed in memory using exact source anchors and fails if those anchors change; it is not loaded by the game. The original uncommitted prototype is unavailable, so this reproduces its described algorithm, not its exact historical source.
+
+Remaining performance validation: compare matched pre-/post-consolidation revisions using the same save, camera, area, settings and capture duration. Collect repeated Pixel Probe captures in dense camps, wilderness combat, and native ruin collision scenes. Compare frame intervals, CPU subsystem timing, render counts and allocation/GC indicators where available; distinguish native-provider cost from the declared static-box capture. Do not infer native or GPU cost from synthetic query latency.
 
 `scripts/test-world-collision.js` covers area isolation, declared collision channels, height-aware flight and support, native provider delegation, cleanup identity and script wiring. Existing integrated ruin/browser checks exercise native geometry. The existing [asset census](world-collision-asset-census.md) covers indexed maps/locales and reviewed producers. An absent declaration does not by itself mean absent collision; review new asset families before assigning geometry. Do not convert name-based ruin exclusions blindly, since many already have a voxel or dynamic owner. Tzatzul-specific curved terrain profiles, dynamic gate state transitions, camera and trigger semantics retain their specialized solvers.
