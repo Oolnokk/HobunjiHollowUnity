@@ -32,7 +32,8 @@
         const torso=surfacePixels.filter(p=>p.y>b.bottom);
         if(torso.length){
           const bottom=torso[torso.length-1].y;
-          for(const [id,fraction] of [['chest',.28],['abdomen',.72],['body',.45]]){
+          // The old upper-quarter target sat on the neck; use the lower torso, just above the existing abdomen.
+          for(const [id,fraction] of [['chest',.64],['abdomen',.72],['body',.45]]){
             const y=b.bottom+(bottom-b.bottom)*fraction,row=torso.filter(p=>Math.abs(p.y-y)<=5);
             const x=row.length?row.reduce((n,p)=>n+p.x,0)/row.length:center.x;
             points.set(id,{x,y});
