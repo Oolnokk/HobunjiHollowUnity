@@ -166,7 +166,7 @@ const edgePlane = new THREE.Group(); // Used to test a thin blade that cannot co
 edgePlane.geometry = { parameters: { width: 0.2, height: 0.6 } };
 const edgeEmitter = makeEmitter(edgePlane); // Used to verify free motion and growing replay coverage on the same live sprite.
 const edgeSnapshot = { ...curlSnapshot, mask: { indices: [0], width: 2, height: 2 } }; // Forces the metal origin to the upper-left source pixel.
-updateEmitters(0.15, edgeSnapshot, [edgeEmitter]);
+updateEmitters(0.25, edgeSnapshot, [edgeEmitter]); // Allow the reduced emission cadence to produce its first mote.
 const freeParticle = edgeEmitter.particles[0]; // Used to drive a deterministic crosswind across the blade's left edge.
 assert.ok(freeParticle, 'the metal source pixel still emits a particle');
 assert.strictEqual(freeParticle.baseX, -0.05, 'the particle starts on the selected source-metal pixel');
