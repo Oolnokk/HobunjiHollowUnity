@@ -75,11 +75,13 @@
   // an impassable cliff face (old saves or external displacement). The caller
   // invokes this only for confirmed invalid terrain, not normal blocked steps.
   function recoverEmbedded(c, tileSize, grid) {
+    if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y) || !Number.isFinite(tileSize) || tileSize <= 0 || !grid || !deps?.creatureCanEnterTile) return false;
     const now = performance.now(); // Bound retries even when no valid destination exists.
     if (now < (c._embeddedRecoveryRetryAt || 0)) return false;
-    c._embeddedRecoveryRetryAt = now + 1000;
     const col = Math.floor(c.x / tileSize), row = Math.floor(c.y / tileSize);
     const origin = grid[row]?.[col]; // Prefer the lower/source tier over a jump to the plateau top.
+    if (!origin?.incline && !origin?.mapBoundary) return false; // A caller cannot accidentally teleport a legal ground actor.
+    c._embeddedRecoveryRetryAt = now + 1000;
     let best = null, bestScore = Infinity; // Nearest legal center within three tiles, penalizing height changes.
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
       const tile = grid[row+dy]?.[col+dx];
@@ -89,7 +91,10 @@
       if (score >= bestScore || !deps.creatureCanEnterTile(c.def,x,y,NaN,NaN,c)) continue;
       best = {x,y}; bestScore = score;
     }
-    if (!best) return false;
+    if (!best) {
+      c._collisionRepositionDebug = {active:true,mode:'embedded-no-landing',atMs:now}; // Mobile probe differentiates a failed search from no recovery attempt.
+      return false;
+    }
     c.x = best.x; c.y = best.y; c.vx = 0; c.vy = 0;
     c._cliffEntryPath = null; c._cliffEntryKey = null; c._travelPath = null;
     c._wildlifeVisualLodJustWoke = true; // Snap the visible rig with its simulation coordinates, not through the cliff.
