@@ -149,21 +149,38 @@ function clear(root){
   for(const [mesh,e] of s.meshes){if(mesh.material===e.material)mesh.material=e.original;releaseSlots(e.slots);}
   bindings.delete(root);
 }
-async function apply(root,anatomy,raw,base,amount=99){
-  if(!root||!anatomy)return;clear(root);const s={cancelled:false,amount,meshes:new Map()};bindings.set(root,s);
+function collectDesired(anatomy,raw){
   const desired=new Map(); // One list of static masks per mesh, including front/back skinned material slots.
   for(const r of (raw||[]).map(normalize))if(r.enabled)for(const region of r.regions)anatomy.surfaceNode?.(region)?.traverse?.(mesh=>{
     if(!mesh.isMesh||![].concat(mesh.material||[]).some(m=>m?.map?.image))return;
     const rules=desired.get(mesh)||[];if(!rules.includes(r))rules.push(r);desired.set(mesh,rules);
   });
+  return desired;
+}
+function needsRefresh(root,anatomy,raw){
+  const s=bindings.get(root);if(!s)return true;
+  const desired=collectDesired(anatomy,raw);
+  if(desired.size!==s.meshes.size)return true;
+  for(const mesh of desired.keys()){
+    const e=s.meshes.get(mesh);if(!e||mesh.material!==e.material)return true;
+    if(e.slots.some(slot=>slot.original.map!==slot.sourceMap||slot.sourceMap.version!==slot.version))return true;
+    const originals=Array.isArray(e.original)?e.original:[e.original];
+    if(originals.filter(m=>m?.map?.image).length!==e.slots.length)return true;
+  }
+  return false;
+}
+async function apply(root,anatomy,raw,base,amount=99){
+  if(!root||!anatomy)return;clear(root);const s={cancelled:false,amount,meshes:new Map()};bindings.set(root,s);
+  const desired=collectDesired(anatomy,raw);
   await Promise.all([...desired].map(async ([mesh,rules])=>{
     const original=mesh.material,originals=Array.isArray(original)?original:[original],replacements=originals.slice(),slots=[];
     const statusIds=rules.map(r=>r.statusId); // A shared combined texture per original front/back image.
     try{
       for(let i=0;i<originals.length;i++){
         const source=originals[i];if(!source?.map?.image)continue;
-        const handle=await acquire(source.map,rules,base||document.baseURI);
-        const slot={original:source,handle,material:null};slots.push(slot);
+        const sourceMap=source.map,version=sourceMap.version; // Detect later wardrobe/expression changes without rerasterizing unchanged frames.
+        const handle=await acquire(sourceMap,rules,base||document.baseURI);
+        const slot={original:source,sourceMap,version,handle,material:null};slots.push(slot);
         if(s.cancelled||mesh.material!==original){releaseSlots(slots);return;}
         const material=source.clone();slot.material=material;replacements[i]=material;
         material.onBeforeCompile=source.onBeforeCompile;material.customProgramCacheKey=source.customProgramCacheKey;
@@ -179,5 +196,5 @@ async function apply(root,anatomy,raw,base,amount=99){
     }catch(e){releaseSlots(slots);lastError=String(e.message||e);throw e;}
   }));
 }
-global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,bakeStatic,paintRuinPixels,progress,apply,clear,setBuildup,debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth})});
+global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,bakeStatic,paintRuinPixels,progress,apply,clear,setBuildup,needsRefresh,debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth})});
 })(typeof window!=='undefined'?window:globalThis);
