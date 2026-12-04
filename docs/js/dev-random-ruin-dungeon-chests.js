@@ -172,7 +172,7 @@
     }
     chest.control = {
       kind:'dungeonChest', object:group, promptRoot:group, range:1.6, priority:22, claimAction1:true, touchIcon:'🗝️',
-      available:() => !window.GameplayInputRouter?.isInCombat?.(), // Never offer a chest in combat.
+      available:() => !chest.opened, // Engagement does not prevent opening a chest.
       label:() => `Open ${look.name} Dungeon Chest`,
       onPress:() => pickLock(chest),
     };
@@ -181,7 +181,7 @@
   }
 
   function pickLock(chest) {
-    if (!chest || chest.opened || window.GameplayInputRouter?.isInCombat?.()) return false;
+    if (!chest || chest.opened) return false;
     const started = window.ChestLockpicking?.open?.({
       id: chest.id + ':ruin:' + String(chest.ruinSeed ?? 'local'), title: chest.tierName + ' Dungeon Chest', tier: chest.tier,
       valid: () => !chest.opened && inScene(chest.group), // Avoid granting loot after a generated chest is removed.
