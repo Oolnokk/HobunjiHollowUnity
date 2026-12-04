@@ -39,6 +39,10 @@ window.RuntimeFrameScheduler.setFrameDriver(frameContext => gameLoop(frameContex
 
 `setFrameDriver` accepts exactly one driver; calling it again with a *different* function throws, since having two gameplay RAF cadence owners is exactly the bug this contract exists to prevent. Calling it again with the same function (e.g. a dev reload of the same script) is a no-op.
 
+## Testing a browser-frame subscriber
+
+Use `scripts/lib/runtime-frame-scheduler-fixture.js` to load the actual scheduler and feature modules into a fresh VM with a deterministic native RAF queue. Assert observable registration IDs, phases, callback counts, lifecycle and teardown, not private callback names or exact register-call spelling. Keep independent startup-order and raw RAF ownership audits: those are architectural contracts, not implementation-name tests. Existing feature tests should own detailed gameplay behavior (for example, Quick Attack's animated fallback).
+
 ## Adding a browser-frame subscriber
 
 Keep the implementation in the feature module. The scheduler coordinates callbacks; it must never acquire feature-specific gameplay knowledge.
@@ -167,3 +171,7 @@ Use `SceneReadyPoller.ensureInstalled(id, predicate, options)` for repeated expl
 Contextual potion selection and livestock genotype persistence use named leases too. ActionArcUI publishes its dependency-ready event after publishing the actual shared arch; game initialization retries the genotype installer before FarmAnimals.init. Removed the redundant Stable Compendium DOM rewrite: current copy is already authored directly in CompendiumUI.
 
 Counter Shield reads its authored `HeldActionAnimations.counterShield` directly when raising the guard, preserving the shipped authored duration and standalone fallback. No delayed installer or temporary mutation of `Combat.deps.triggerWeaponHoldVisual` remains. The hand domain provides `HobunjiHandPixelProbeDiagnostics.formatReportLines()` to Pixel Probe's capture boundary; it no longer creates a MutationObserver or startup timer. The report owner isolates provider failure and publishes once.
+
+### Pixel Probe tests
+
+`scripts/lib/pixel-probe-fixture.js`loads the entire diagnostic module in a minimal VM and centralizes temporary test-only closure hooks. Prefer real provider/public API tests when available. Retain full-tap wiring guards until equivalent end-to-end capture coverage exists; never expose fixture hooks in gameplay or extract function bodies using formatting-sensitive regular expressions.

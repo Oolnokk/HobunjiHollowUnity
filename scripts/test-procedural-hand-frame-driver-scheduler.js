@@ -21,11 +21,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('docs/js/procedural-hand-frame-driver.js', 'utf8');
-assert(source.includes("global.RuntimeFrameScheduler.register('procedural-hand-attachment', attachmentSweep"), 'attachment/discovery must register with the scheduler when present');
-assert(source.includes("global.RuntimeFrameScheduler.register('procedural-hand-pose-sync', poseAndSyncUpdate"), 'the fallback gait/tool-sync update must register with the scheduler when present');
-assert(source.includes("phase: 'pre-render'"), 'the gait/tool-sync update must be on the pre-render phase');
-assert(source.includes('global.requestAnimationFrame(frame)'), 'the isolated-editor-context fallback loop must still exist for when the scheduler is absent');
-
+// The fixture below verifies the actual registrations, phases and isolated editor RAF.
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
   set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }

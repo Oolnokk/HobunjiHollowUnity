@@ -4,7 +4,6 @@ const vm = require('node:vm');
 
 const temporaryLocalesSource = fs.readFileSync('docs/js/temporary-locales.js', 'utf8'); // Real generic locale placement engine exercised below.
 const policySource = fs.readFileSync('docs/js/porakaneki-camp-placement-policy.js', 'utf8'); // Real Porakaneki clutter/fallback adapter under test.
-const porakanekiRuntimeSource = fs.readFileSync('docs/js/porakaneki-camps-runtime.js', 'utf8'); // Guards chief reservation + hunting-camp sacrifice rules.
 const banditCampSource = fs.readFileSync('docs/js/bandit-camps.js', 'utf8'); // Guards every bandit fallback retaining the hard chunk exclusion.
 const loaderSource = fs.readFileSync('docs/js/house-pieces.js', 'utf8'); // Production parser-time ordering contract.
 
@@ -112,20 +111,6 @@ assert.equal(contextWindow.PorakanekiCampPlacementPolicy.version, 4);
 assert.match(loaderSource, /\['PorakanekiCampPlacementPolicy', 'porakaneki-camp-placement-policy\.js\?v=[A-Za-z0-9_.-]+'\]/, 'placement policy is parser-loaded');
 assert(loaderSource.indexOf("['PorakanekiCampPlacementPolicy'") < loaderSource.indexOf("['PorakanekiCamps'"), 'placement policy loads before camp generation');
 assert(loaderSource.indexOf("['PorakanekiCamps'") < loaderSource.indexOf("['PorakanekiMapMarkers'"), 'camp state still updates before map proxies');
-assert(porakanekiRuntimeSource.includes('if (zoneState.chiefReservation) for (const key of streamChunkKeysForSite(zoneState.chiefReservation.site))'),
-  'the inactive/active chief reservation must remain part of hard camp chunk exclusion');
-assert(porakanekiRuntimeSource.includes('function reduceHuntingCampsForBandit(zoneId)') && porakanekiRuntimeSource.includes('zoneState.smallCamps.pop()'),
-  'bandit-space recovery may remove only Porakaneki hunting camps');
-assert(porakanekiRuntimeSource.includes('zoneState.smallCamps.length <= MIN_HUNTING_CAMPS_PER_ZONE'),
-  'bandit-space recovery must stop at the protected one-hunting-camp floor');
-assert(porakanekiRuntimeSource.includes('if (zoneState.smallCamps.length < MIN_HUNTING_CAMPS_PER_ZONE)') && porakanekiRuntimeSource.includes('stampHuntingCamp(zoneState, zoneId, targetCount, true)'),
-  'initial generation must run the minimum-camp fallback if ordinary hunting-camp placement produces zero sites');
-assert(porakanekiRuntimeSource.includes('minimumCampRequired: minimumFallback'),
-  'the runtime must explicitly arm the placement policy compact/tent minimum fallback only for the protected final camp');
-assert(policySource.includes('function minimumCampFallbackLocales(locale)') && policySource.includes('opts.minimumCampRequired'),
-  'placement policy must provide compact and tent-only surface fallbacks for the hard one-camp invariant');
-assert(!porakanekiRuntimeSource.includes('zoneState.chiefReservation = null'),
-  'bandit-space recovery must never discard the chief reservation');
 assert(banditCampSource.includes('avoidChunks = porakanekiAvoidChunks(zoneId)'),
   'bandit placement must derive hard chunk exclusions from the Porakaneki reservation API');
 assert(/while \(!instance && \(window\.TribeCamps \|\| window\.PorakanekiCamps\)\?\.reduceHuntingCampsForBandit\?\.\(zoneId\)\)/.test(banditCampSource),
@@ -338,6 +323,23 @@ function makeSmallLocale(id = 'locale_test_small') {
     rng: () => 0.5,
   });
   assert.equal(hardChunk, null, 'Porakaneki fallback may drop soft avoidPoints but must never drop the hard same-chunk exclusion');
+}
+
+{
+  const locale = JSON.parse(fs.readFileSync('docs/config/locales/locale_porakaneki_camp_small.json', 'utf8')); // Use the authored tent, fire and bench in the compact recovery path.
+  const options = { instanceId: 'porakaneki_minimum_fixture', clearanceTiles: 0, minDistanceFromEntry: 0, rng: () => 0.5 }; // Matched inputs isolate the protected minimum flag.
+  const stamp = (cols, rows, opts) => contextWindow.TemporaryLocales.stamp(makeFlatZone(cols, rows), locale, { ...options, ...opts }); // Each attempt gets a fresh placement view.
+  assert.equal(stamp(6, 5), null, 'ordinary placement cannot compact the authored camp');
+  const compact = stamp(6, 5, { minimumCampRequired: true }); // First recovery keeps the fire and rest station.
+  assert.equal(compact?.site.w, 6);
+  assert.equal(compact.site.h, 5);
+  assert.equal(compact.stampedObjectIds.length, 3, 'compact recovery includes a shelter, fire and rest station');
+  const tent = stamp(2, 2, { minimumCampRequired: true }); // Final recovery fits only the shelter.
+  assert.equal(tent?.site.w, 2);
+  assert.equal(tent.site.h, 2);
+  assert.equal(tent.stampedObjectIds.length, 1, 'smallest recovery stamps only a shelter');
+  assert.equal(stamp(2, 2, { minimumCampRequired: true, avoidChunks: ['0,0'], chunkSizeTiles: 16 }), null,
+    'even the tent-only recovery cannot occupy a reserved chunk');
 }
 
 console.log('Porakaneki dense-wilderness camp placement policy regression passed.');

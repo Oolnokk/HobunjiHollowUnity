@@ -2,7 +2,8 @@
 'use strict';
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const avatarSource=fs.readFileSync('docs/js/png-plane-avatar.js','utf8'); // Real animal head-rig registration and disposal, not a duplicate adapter.
+const vm = require('node:vm');
+const geometries = []; // Tracks allocations so the test can verify original rigid-card disposal.
 class Attribute{
   constructor(array,size){this.array=array;this.itemSize=size;this.count=array.length/size;}
   getX(i){return this.array[i*this.itemSize];}
@@ -11,6 +12,7 @@ class Attribute{
 class PlaneGeometry{
   constructor(width,height,nx=1,ny=1){
     this.parameters={width,height,widthSegments:nx,heightSegments:ny};this.userData={};
+    geometries.push(this);
     const uv=[];for(let row=0;row<=ny;row++)for(let col=0;col<=nx;col++)uv.push(col/nx,1-row/ny);
     this.attributes={uv:new Attribute(new Float32Array(uv),2)};
   }
@@ -48,35 +50,39 @@ class SkinnedMesh extends Mesh{constructor(geometry,material){super(geometry,mat
 class Bone extends Object3D{}
 class Skeleton{constructor(bones){this.bones=bones;}dispose(){this.disposed=true;}}
 class Material{constructor(options){Object.assign(this,options);}dispose(){this.disposed=true;}}
+class Texture {
+  // Only UV transforms and resource lifetime are needed by the production builder.
+  repeat = new Vector(1, 1);
+  offset = new Vector();
+  dispose() { this.disposed = true; }
+}
+class TextureLoader {
+  load() { return new Texture(); }
+}
 const THREE={Group:Object3D,Mesh,SkinnedMesh,Bone,Skeleton,PlaneGeometry,
-  Uint16BufferAttribute:Attribute,Float32BufferAttribute:Attribute,MeshBasicMaterial:Material,DoubleSide:2};
+  Uint16BufferAttribute:Attribute,Float32BufferAttribute:Attribute,MeshBasicMaterial:Material,Texture,TextureLoader,DoubleSide:2};
 const storage={getItem:()=>null,setItem(){}};
-const windowStub={localStorage:storage,dispatchEvent(){}};
-new Function('window',fs.readFileSync('docs/js/rig-transform-layers.js','utf8'))(windowStub);
-const start=avatarSource.indexOf('  // Mesh budgets:');
-const stop=avatarSource.indexOf('  function buildSkinnedPlaneGeometry(',start);
-assert(start>0 && stop>start);
-const meshBudget=new Function('window','WeakRef','FinalizationRegistry','Event','console',
-  avatarSource.slice(start,stop)+'return meshBudget;')(windowStub,
-  class {constructor(value){this.value=value;}deref(){return this.value;}},undefined,
-  class {constructor(type){this.type=type;}},console);
-let sourceDisposals=0; // The initial rigid cards are still owned by the original avatar builder's cleanup.
-const sourceGeometries=[];
-windowStub.PNGPlaneAvatar={meshBudget,buildAnimalPlaneAvatarModel(THREE_NS,url,opts){
-  const group=new THREE_NS.Group();
-  const front=new THREE_NS.Mesh(new THREE_NS.PlaneGeometry(opts.modelWidth,opts.modelHeight),new Material({map:'genotype-front'}));
-  const back=new THREE_NS.Mesh(front.geometry.clone(),new Material({map:'genotype-back'}));
-  front.name='front';back.name='back';sourceGeometries.push(front.geometry,back.geometry);group.add(front);group.add(back);
-  return {group,frontPlane:front,backPlane:back,dispose(){sourceDisposals++;front.geometry.dispose();back.geometry.dispose();}};
-}};
-const animalStart=avatarSource.indexOf('// Optional painted-weight head rig for side-view animal planes.');
-assert(animalStart>0);
-new Function('window','localStorage',avatarSource.slice(animalStart))(windowStub,storage);
+const releasedOwners = []; // Tracks disposal forwarded to the generated-texture cache.
+const windowStub = {
+  localStorage: storage,
+  CreatureTextureCache: { releaseOwner: owner => releasedOwners.push(owner) },
+};
+const context = vm.createContext({ window: windowStub, localStorage: storage, console }); // Load both shipped avatar builders and the compositor together.
+for (const filename of ['rig-transform-layers.js', 'png-plane-avatar.js']) {
+  vm.runInContext(fs.readFileSync('docs/js/' + filename, 'utf8'), context, { filename });
+}
+const avatarApi = windowStub.PNGPlaneAvatar; // Public owner of avatar construction, density and shared source textures.
+const meshBudget = avatarApi.meshBudget; // Drives live density changes for both cards.
 const headRig={enabled:true,pivot:{x:.35,y:.5},meshResolution:48,minDeg:-30,maxDeg:30,restDeg:0,
   weightMap:{width:128,height:75,data:Array.from({length:128*75},(_,i)=>
     i%128<40&&Math.floor(i/128)<40?255:0)}}; // This paint only controls pitch; the neck-forward region controls yaw.
-const animal=windowStub.PNGPlaneAvatar.buildAnimalPlaneAvatarModel(THREE,'animal.png',
+const animal=avatarApi.buildAnimalPlaneAvatarModel(THREE,'animal.png',
   {name:'gar-wolf',modelWidth:2.1,modelHeight:.95,headRig});
+const rigidCards = geometries.slice(0, 2); // Capture the two original cards before spawning a second owner.
+const herdMate = avatarApi.buildAnimalPlaneAvatarModel(THREE, 'animal.png'); // Shares source art without taking a head-rig slot.
+const sharedMap = herdMate.frontPlane.material.map; // The source texture must outlive either individual avatar.
+assert.equal(animal.frontPlane.material.map, sharedMap);
+assert.equal(avatarApi.animalSourceTextureSnapshot().avatars, 2);
 assert(animal.frontPlane.isSkinnedMesh&&animal.backPlane.isSkinnedMesh,'both faces upgraded to skinned live cards');
 assert.equal(animal.headRig.yawMode, 'paper-fold', 'yaw mode is visible to the mobile diagnostics');
 for (const face of [animal.frontPlane, animal.backPlane]) {
@@ -164,8 +170,14 @@ assert.equal(animal.frontPlane.material.map, 'new-grown-frame', 'turning wirefra
 
 animal.dispose();
 animal.dispose();
-assert.equal(sourceDisposals,1,'both modern and original dispose chains are idempotent');
+assert.deepEqual(releasedOwners, [animal], 'the original cleanup runs once even if the rig is disposed twice');
+assert(!sharedMap.disposed, 'the herd mate still owns the shared texture');
+assert.equal(avatarApi.animalSourceTextureSnapshot().avatars, 1);
 assert.equal(meshBudget.portraitDensityDebug().animalFaces,0,'both weak registrations removed');
 assert(animal.frontPlane.geometry.disposed&&animal.backPlane.geometry.disposed,'current weighted GPU buffers released');
-assert(sourceGeometries.every(geometry=>geometry.disposed),'original rigid-card source buffers also released');
+assert(rigidCards.every(geometry => geometry.disposed), 'original rigid-card source buffers are also released');
+assert([animal.frontPlane, animal.backPlane].every(face => face.skeleton.disposed), 'both head skeletons are released');
+herdMate.dispose();
+assert(sharedMap.disposed, 'the source texture is freed with its last owner');
+assert.equal(avatarApi.animalSourceTextureSnapshot().sourcePairs, 0);
 console.log('OK: full authored animal head-rig lifecycle across live density changes, skeleton/material preservation, and disposal');
