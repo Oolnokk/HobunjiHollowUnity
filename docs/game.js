@@ -5854,7 +5854,7 @@
       }
 
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
-        if (window.FestivalDuels?.canHit?.(dmgOpts?.attacker,c,dmgOpts)===false) return false; // Spectators cannot damage duelists; duelists cannot harm spectators.
+        if (window.FestivalDuels?.canHit?.(dmgOpts?.attacker,c,dmgOpts)===false) return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // Spectators cannot damage duelists; duelists cannot harm spectators.
         if (c?.stableRole === 'shoulderPet') return false; // Reject before hit effects, knockback, credit or resource transactions.
         if (c?._deathTransitionStarted || c?.state === 'dying' || c?.state === 'corpse') return false; // Late committed attacks cannot mutate a corpse.
         if(c?.ruinSkeletonTheme==='kanthic'&&dmgOpts?.tag==='kanthic-plasm')return false; // Native plasm immunity.
@@ -6018,7 +6018,7 @@
       }
 
       function damagePlayer(amount, fromX, fromY, knockbackPxS = PLAYER_KNOCKBACK_PX_S, dmgOpts) {
-        if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return; // NPC-only bouts cannot damage the player.
+        if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:undefined; // NPC-only bouts cannot damage the player.
         if (player._timeKnockedOut) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : undefined; // Passed out waiting for a revive (js/time-consensus.js): cannot be hurt or killed meanwhile.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Collision Health damage cannot be countered or treated as a second incoming attack.
         if (window.PlayerDowned?.isDowned?.()) { // A downed player takes no Health damage, knockback or stagger; each hit only shortens the bleed-out timer (js/player-downed.js).
@@ -6528,7 +6528,7 @@
       function isPlayerInCombat() {
         if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return false; // Diplomacy is always safe once the player crosses a great-camp flap.
         for (const c of hostileObjects) {
-          if (c.health > 0 && c.areaId === currentArea && !c._denHidden && !c.denDisplacedPrey && c._porakanekiPlannerControlled !== true && (c.state === 'chase' || c.state === 'searching') && !(c._chunkCombatTarget?.health > 0)) return true;
+          if (c.health > 0 && c.areaId === currentArea && !c._denHidden && !c.denDisplacedPrey && c._porakanekiPlannerControlled !== true && (c.state === 'chase' || c.state === 'searching') && !(c._chunkCombatTarget?.health > 0) && (!c._festivalDuel || (c.combatTutorialHostile && c._festivalDuelOpponent===player))) return true;
         }
         return false;
       }
@@ -7894,7 +7894,7 @@
           if (c.state === 'return' && distFromHome < TILE * 0.6) c.state = 'idle';
           // Scent-marked opponents take priority without bypassing wild animals' existing
           // aggro, leash, perception or attack-commitment rules.
-          window.AnimalScentTargeting?.prioritizeWild?.(
+          if(!festivalOpponent)window.AnimalScentTargeting?.prioritizeWild?.(
             c, simPlayers, companionObjects, currentArea, opponent => enemyCanSeeTarget(c, opponent, def.aggroRangePx), LEASH_REENTER_FRAC
           );
           if (!festivalOpponent && c.state === 'chase' && c.targetPlayer && c.targetPlayer !== targetPlayer) {
@@ -33191,7 +33191,7 @@
       });
       const npcMealScreenPoint = new THREE.Vector3(); // Reused only on the gathering tick to skip off-camera meal presentation.
       window.FestivalSystem?.init({
-        duel: {tile:TILE,now:()=>window.SimClock?.now?.()??performance.now(),random:rnd,getPlayer:()=>window.ActorRegistry?.getLocalPlayer?.()||player,canFight:record=>{try{return !!window.NpcCombatProfiles?.resolve(record,TOOL_ITEM_DEFS);}catch(error){window.__farmLog?.('[festival duels] '+String(error),'combat');return false;}},capturePlayer:captureFestivalDuelPlayer,preparePlayer:prepareFestivalDuelPlayer,restorePlayer:restoreFestivalDuelPlayer},
+        duel: {tile:TILE,now:()=>window.SimClock?.now?.()??performance.now(),random:rnd,getPlayer:()=>window.ActorRegistry?.getLocalPlayer?.()||player,paused:()=>paused||menuOpen||dialogueOpen||document.hidden,canStartPlayer:()=>!sitInteraction&&!player.prone&&!player.dodging&&!player.lunging&&!player.climbing&&!player.onBranch&&!player._timeKnockedOut&&!window.PlayerDowned?.isDowned?.()&&(!window.Mounts?.rideState||window.Mounts.rideState==='none'),canFight:record=>{try{return !!window.NpcCombatProfiles?.resolve(record,TOOL_ITEM_DEFS);}catch(error){window.__farmLog?.('[festival duels] '+String(error),'combat');return false;}},capturePlayer:captureFestivalDuelPlayer,preparePlayer:prepareFestivalDuelPlayer,restorePlayer:restoreFestivalDuelPlayer},
         refreshActions: refreshActionBar, // Invitation start/cancel refreshes only the action arch.
         prepareDance: walker => {
           if(sitInteraction)endSitInteraction();

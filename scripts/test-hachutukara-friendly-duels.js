@@ -5,12 +5,12 @@ const map=JSON.parse(fs.readFileSync('docs/config/maps/hobunji_hollow_town.map.j
 const ids=['oddclaw_unumanuk','takua_ao_hakaru','namui_u_hakaru','furunji_funji','sloomi','nashka_khibu','spearhead_unumanuk'];
 const walkers=ids.map(id=>({rec:{id,name:id},area:'town',root:{parent:{},position:{x:34.5,z:45.5}}}));
 const player={x:34.5*32,y:45.5*32,health:100,maxHealth:100};
-let now=0,area='town',active=true,restores=0,loan=false,blocked=false;
+let now=0,area='town',active=true,restores=0,loan=false,blocked=false,paused=false,canStartPlayer=true;
 const spawned=new Set();
 const win={NpcCombatProfiles:{async spawn(id,p){const actor={npcId:id,x:p.c*32,y:p.r*32,health:10000,maxHealth:10000,maxStamina:100,maxFooting:100};spawned.add(actor);return actor;},activate(a,on){a.combatTutorialHostile=on;return true;},release(a){spawned.delete(a);return true;}}};
 vm.runInNewContext(fs.readFileSync('docs/js/festival-duels.js','utf8'),{window:win,Math,performance:{now:()=>now}});
 const api=win.FestivalDuels;
-const cfg={tile:32,now:()=>now,random:()=>0,getArea:()=>area,open:()=>active,blocked:()=>blocked,getLayout:()=>map,getWalkers:()=>walkers,getPlayer:()=>player,getPlayerTile:()=>({c:player.x/32,r:player.y/32}),day:()=>1,canStandAt:()=>true,capturePlayer:()=>({equipmentSlots:{},health:player.health}),preparePlayer(){loan=true;},restorePlayer(original){loan=false;player.health=original.health;restores++;}};
+const cfg={tile:32,now:()=>now,random:()=>0,getArea:()=>area,open:()=>active,blocked:()=>blocked,paused:()=>paused,canStartPlayer:()=>canStartPlayer,getLayout:()=>map,getWalkers:()=>walkers,getPlayer:()=>player,getPlayerTile:()=>({c:player.x/32,r:player.y/32}),day:()=>1,canStandAt:()=>true,capturePlayer:()=>({equipmentSlots:{},health:player.health}),preparePlayer(){loan=true;},restorePlayer(original){loan=false;player.health=original.health;restores++;}};
 function follow(){for(const w of walkers){const t=api.targetFor(w.rec);if(t){w.root.position.x=t.c+.5;w.root.position.z=t.r+.5;}}}
 async function flush(){for(let i=0;i<6;i++)await Promise.resolve();}
 (async()=>{
@@ -25,9 +25,15 @@ for(let i=0;i<3;i++)assert(api.recordHit(a,b,5,{}));assert(!api.recordHit(b,a,5,
 assert(api.challenge(walkers[0]).ok);follow();api.update();await flush();
 assert.equal(api.diagnostics().phase,'fighting');assert(loan);assert(api.originalEquipment());[a]=spawned;
 assert(api.canHit(a,player));assert(api.canHit(player,a));assert(!api.canHit(a,{health:100}));
+assert(!api.canHit({health:100},player),'outsider cannot hit player in duel');
+assert(!api.canHit(player,{health:100}),'player cannot attack outsiders');
+assert(api.canHit(null,player,{environmentalImpact:true}),'rail collision is permitted');
+assert(api.canHit(null,a,{environmentalImpact:true}),'NPC rail collision is permitted');
+assert(!api.canHit(null,player),'anonymous outside attack rejected');
+paused=true;api.update();now+=120000;api.update();assert.equal(api.diagnostics().phase,'fighting');paused=false;api.update();assert.equal(api.diagnostics().phase,'fighting');
 assert(api.recordHit(player,a,5,{}));assert(api.defeat(player));api.update();assert.equal(restores,1);assert(!loan);assert.equal(spawned.size,0);
 assert(api.challenge(walkers[1]).ok);follow();api.update();await flush();area='farm';api.update();assert.equal(restores,2);assert.equal(spawned.size,0);
-area='town';active=false;assert(!api.canChallenge(walkers[0]));api.update();
+area='town';canStartPlayer=false;assert(!api.challenge(walkers[0]).ok,'incapacitated player cannot start a match');canStartPlayer=true;active=false;assert(!api.canChallenge(walkers[0]));api.update();
 // A full shuffled cycle contains ten distinct youth matchups, with a veteran exhibition after every three.
 active=true;area='town';now=0;
 let seed=194;const nextRandom=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);

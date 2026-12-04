@@ -1048,14 +1048,14 @@
   function npcTarget(rec) {
     const release=()=>{gatheringAssignments.delete(rec.id);window.FurnitureTableSystem?.setSeatTarget?.(rec.id,null);return null;};
     if(!deps||!festival()||deps.isFestivalSuspended?.()||!HOME_IDS.has(rec.homeId)||rec.deceased||rec.dead||rec.visitorPresence)return release();
-    const duelTarget=window.FestivalDuels?.targetFor?.(rec); // The arena owns its own temporary participants and spectators.
-    if(duelTarget){release();return duelTarget;}
     if (rec.id === 'father_hunundi_hodu' && blossomHostReady()) {
       const meeting = blossomHostTownTarget();
       if (meeting) { release(); return meeting; } // Hand-in takes priority over ordinary temple and banquet stations; existing ceremony override still wins during crowning.
     }
     if (pendingDance?.targetNpcId === rec.id) return window.NpcFollowing?.target?.(rec,pendingDance.followSession,1.5) || pendingDance.waitTarget;
     if (dance?.targetNpcId === rec.id) return dance.holdTarget; // Do not resume dining, mingling or a separate NPC dance under the live paired-pose lock.
+    const duelTarget=window.FestivalDuels?.targetFor?.(rec); // Keep a player-directed paired dance ahead of ambient arena attendance.
+    if(duelTarget){release();return duelTarget;}
     if (rec.id === 'father_hunundi_hodu') {
       const target = storyTarget(); // The stage belongs to Hunundi until the nightly program hands it to the musicians.
       if (target) { release(); return target; }

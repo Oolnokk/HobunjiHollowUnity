@@ -18,4 +18,6 @@ assert.equal(starts.length,2);assert.equal(starts[0].dz,starts[1].dz);
 assert(starts[0].dx<3&&starts[1].dx>3);
 for(let c=root.col;c<root.col+6;c++)for(let r=root.row;r<root.row+5;r++)assert(!map.tiles[c+','+r],'arena must not obstruct roads or authored terrain');
 assert(!map.layouts.filter(l=>l.id!=='festival_hachutukara').some(l=>l.decor.some(p=>p.key===arena.key)));
+const editor=read('docs/config/town-workspace-v1.json').maps.find(m=>m.id===map.id);
+assert.deepEqual(editor.layouts,map.layouts,'editor and runtime festival layouts must remain identical');
 console.log('Hachutukara arena dimensions, gate, rails, starting stations and placement passed');

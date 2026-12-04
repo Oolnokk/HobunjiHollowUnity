@@ -99,7 +99,7 @@
     return m;
   }
   function challenge(w) {
-    if(!canChallenge(w)||deps.blocked?.())return {ok:false,message:'The arena or that fighter is unavailable.'};
+    if(!canChallenge(w)||deps.blocked?.()||deps.canStartPlayer?.()===false)return {ok:false,message:'The arena or that fighter is unavailable.'};
     const a=arena(); if(!a)return {ok:false,message:'The sparring arena is missing.'};
     const p=deps.getPlayerTile();
     if(!p||Math.hypot(p.c-w.root.position.x,p.r-w.root.position.z)>6)return {ok:false,message:'Approach the fighter first.'};
@@ -127,8 +127,9 @@
   function cleanup(m,reason=m.reason || 'cancelled') {
     if(match!==m)return;
     match=null; // Invalidate async work before releasing owned actors.
-    for(const actor of m.actors)releaseActor(actor);
-    if(m.original)deps.restorePlayer?.(m.original);
+    // Each actor and the player have independent cleanup; one disposal error must not strand the other fighter or borrowed gear.
+    for(const actor of m.actors)try{releaseActor(actor);}catch(error){lastError=String(error?.message||error);window.__farmLog?.('[festival duels] cleanup: '+lastError,'combat');}
+    if(m.original)try{deps.restorePlayer?.(m.original);}catch(error){lastError=String(error?.message||error);window.__farmLog?.('[festival duels] restore: '+lastError,'combat');}
     m.targets.clear();
     nextAt=time()+REST_MS;
     lastResult={fighters:m.walkers.map(w=>w.rec.id),playerBout:m.playerBout,exhibition:m.exhibition,winner:m.winner===m.player&&m.playerBout?'player':m.winner?.npcId||null,reason,scores:[...m.hits.values()]};
@@ -148,7 +149,7 @@
         actor.attackCooldownT=1;actor.afflictions={};m.actors.push(actor);
       }
       if(m.playerBout) {
-        if(!playerReady(m.arena.west)||deps.blocked?.()) { cleanup(m,'player-left-start');return; }
+        if(!playerReady(m.arena.west)||deps.blocked?.()||deps.canStartPlayer?.()===false) { cleanup(m,'player-left-start');return; }
         m.original=deps.capturePlayer();
         deps.preparePlayer(m.actors[0]);
       }
@@ -160,7 +161,7 @@
         actor._chunkCombatTarget=opponent===m.player?null:opponent; // NPC-vs-NPC fights are not player aggro.
         actor.targetPlayer=opponent===m.player?opponent:null;
         actor.facing=Math.atan2(opponent.y-actor.y,opponent.x-actor.x);actor.state='chase';
-        window.NpcCombatProfiles.activate(actor,true);
+        if(window.NpcCombatProfiles.activate(actor,true)===false)throw Error('Combat actor no longer registered: '+actor.npcId);
       }
       noteStarted(m);
       m.phase='fighting';m.startedAt=time();
@@ -173,12 +174,12 @@
   // Shared damage/targeting authority: an arena actor only exchanges hits with its assigned opponent.
   function canHit(attacker,target,opts) {
     const m=match;
-    if(!target?._festivalDuel && !attacker?._festivalDuel) {
-      if(m?.playerBout && m.original && target===m.player && m.phase==='finishing')return false;
-      return true;
-    }
-    if(!m||m.phase!=='fighting')return false;
-    if(opts?.environmentalImpact===true)return !!target?._festivalDuel && m.actors.includes(target);
+    const playerInBout=!!(m?.playerBout&&m.original);
+    const duelRelated=!!(target?._festivalDuel||attacker?._festivalDuel||(playerInBout&&(attacker===m.player||target===m.player)));
+    if(!duelRelated)return true; // Ordinary combat has no arena-specific checks.
+    if(!m||m.phase!=='fighting'||!open())return false;
+    if(opts?.environmentalImpact===true&&!attacker)return m.hits.has(target); // Physical rail impacts are allowed but never count as a landed attack.
+    if(!m.hits.has(attacker)||!m.hits.has(target)||attacker===target)return false; // Protect spectators and the actual duel from third parties.
     if(target?._festivalDuel)return m.actors.includes(target)&&target._festivalDuelOpponent===attacker;
     return m.actors.includes(attacker)&&attacker._festivalDuelOpponent===target;
   }
@@ -193,8 +194,10 @@
   function defeat(target) {
     const m=match;
     if(!m||!m.hits.has(target))return false;
-    const winner=[...m.hits.keys()].find(a=>a!==target);
-    finish(m,winner,'health-depleted');
+    if(m.phase==='fighting'){
+      const winner=[...m.hits.keys()].find(a=>a!==target);
+      finish(m,winner,'health-depleted');
+    }
     target.health=Math.max(1,Number(target.maxHealth)||1); // Never enter downed/death/corpse paths while the bout is settling.
     return true;
   }
@@ -203,10 +206,16 @@
     if(m) {
       if(m.phase==='finishing'){cleanup(m);return;}
       const a=arena();
-      if(!open()||!a||a.key!==m.arena.key||m.walkers.some(w=>w.rec.dead||w.rec.deceased||w.area!=='town')){cleanup(m,'festival-or-area-changed');return;}
+      if(!open()||!a||a.key!==m.arena.key||m.walkers.some(w=>w.rec.dead||w.rec.deceased||w.area!=='town'||!w.root?.parent)){cleanup(m,'festival-or-area-changed');return;}
+      if(deps.paused?.()){
+        // SimClock is a synchronized wall-time clock. Pausing must not burn the approach or fight timer.
+        if(m.pausedAt==null)m.pausedAt=now;
+        return;
+      }
+      if(m.pausedAt!=null){m.startedAt+=Math.max(0,now-m.pausedAt);m.pausedAt=null;}
       if(m.phase==='approach') {
         if(now-m.startedAt>APPROACH_MS){cleanup(m,'approach-timeout');return;}
-        if(!deps.blocked?.() && m.walkers.every(w=>ready(w,m.targets.get(w.rec.id)))&&(!m.playerBout||playerReady(a.west)))void begin(m);
+        if(!deps.blocked?.() && m.walkers.every(w=>ready(w,m.targets.get(w.rec.id)))&&(!m.playerBout||(deps.canStartPlayer?.()!==false&&playerReady(a.west))))void begin(m);
       } else if(m.phase==='loading') {
         if(now-m.startedAt>APPROACH_MS)cleanup(m,'load-timeout');
       } else if(m.phase==='fighting') {
@@ -216,7 +225,7 @@
       }
       return;
     }
-    if(!open()||deps.blocked?.()||now<nextAt)return;
+    if(!open()||deps.paused?.()||deps.blocked?.()||now<nextAt)return;
     const a=arena();if(!a){nextAt=now+REST_MS;return;}
     const byId=new Map((deps.getWalkers()||[]).filter(fighterAvailable).map(w=>[w.rec.id,w])); // One roster scan per scheduling decision.
     const exhibition=youthSinceExhibition>=YOUTH_BOUTS_PER_EXHIBITION && veterans.every(id=>byId.has(id));
@@ -231,5 +240,7 @@
   window.FestivalDuels={init,clear,update,canChallenge,challenge,targetFor,canHit,recordHit,defeat,
     originalEquipment:()=>match?.original||null,removed:actor=>{if(actor?._festivalDuel)actor._festivalDuelRemoved=true;},
     playerCanTarget:actor=>!actor?._festivalDuel||canHit(localPlayer(),actor),
+    playerActive:()=>!!(match?.playerBout&&match.original),
+    cancel:()=>{if(match)cleanup(match,'cancelled');},
     diagnostics:()=>({roster:[...roster],veterans:[...veterans],exhibition:!!match?.exhibition,youthSinceExhibition,pairsRemaining:pairDeck.length,phase:match?.phase||'idle',fighters:match?.walkers.map(w=>w.rec.id)||[],playerBout:!!match?.playerBout,starts:match?{west:match.arena.west,east:match.arena.east}:null,scores:match?[...match.hits.values()]:[],spectators:match?[...match.targets.keys()].filter(id=>!match.walkers.some(w=>w.rec.id===id)):[],lastResult,lastError})};
 })();
