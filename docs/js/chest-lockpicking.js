@@ -230,6 +230,7 @@
   }
 
   function makeRings() {
+    session.roundScore = { streak:session.streak, streakScore:session.streakScore, bestStreak:session.bestStreak, bestScore:session.bestScore }; // Roll back only uncompleted ring catches on an involuntary interruption.
     if (!session) return;
     const { rings:count } = session.cfg;
     session.rings = Array.from({length:count}, (_,i) => ({
@@ -417,11 +418,12 @@
     if(!finished)return false;
     if (!scopeMatches(finished.scope)) outcome = 'invalid';
     if (outcome === 'success' && (finished.stage < finished.cfg.stages || !validSession(finished))) outcome = 'invalid'; // Never pay an incomplete or stale lock.
+    if (outcome === 'hit' && finished.phase === 'playing' && finished.roundScore) Object.assign(finished, finished.roundScore); // The interrupted set restarts without a miss or a free partial score.
     if (outcome === 'cancelled' && finished.phase === 'playing' && finished.rings.some(ring => ring.frozen)) {
       recordFailure(finished, 'Abandoned an in-progress set'); // Cancelling a nearly slipped set cannot preserve a flawless streak.
     }
     if (outcome === 'success') saveProgress(finished, 'lock opened');
-    else if (outcome === 'cancelled' && deferredProgress.has(finished.scope ? progressKey(finished.scope, finished.id) : '')) {
+    else if ((outcome === 'cancelled' || outcome === 'hit') && deferredProgress.has(finished.scope ? progressKey(finished.scope, finished.id) : '')) {
       saveProgress(finished, 'retry queued progress'); // Recover a previously unavailable queue without another scored attempt.
     }
     // The reward consumer owns the normal loot save; never wait for disk inside the minigame.
