@@ -220,7 +220,8 @@ for(let i=0;i<hillPos.count;i+=3){
 console.log('Camera snow/slush collision: exact rendered triangles, short-character aim, seated/scripted views, and lifecycle passed.');
 
 /* Live trench edits: actual cap triangles, camera and footprint, including signed farm coordinates and chunk boundaries. */
-let snowFraction = 0;
+let snowFraction = 0, slushFraction = 0; // Drive both kinds of seasonal cap through the same depth buffers.
+window.WeatherFX = { getSlushAccumulation: () => slushFraction };
 window.TothalBlizzard = { snowCoverageFor: () => snowFraction };
 let minCol = 0, cols = 49, rows = 3;
 window.GridTileAccessors.getActiveMinCol = () => minCol;
@@ -293,6 +294,26 @@ function verifyDugCover(testArea, testSeason, startCol, digCol, mode) {
     snowFraction=.9; tick({timestamp:timestamp+=100});
     assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-api.debugSnapshot().thickness)<1e-6,'later accumulation still updates replaced buffers');
     snowFraction=0;
+  } else {
+    slushFraction=1; tick({timestamp:timestamp+=100});
+    const high=api.debugSnapshot(); // Peak slush must be twice the dry seasonal cap, without new topology.
+    assert.ok(Math.abs(high.thickness-depth*2)<1e-6);
+    assert.equal(high.buildCount,before.buildCount);
+    assert.equal(high.slushUvMapRuns,before.slushUvMapRuns);
+    assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-high.thickness)<1e-6);
+    assert.ok(Math.abs(api.projectionLiftAt(digCol+.5,1.5)-high.thickness)<1e-6);
+    grid[1][digCol]={type:'trench',depth:1};
+    assert.equal(api.notifyTileChanged(area,digCol,1),true);
+    grid[1][digCol]={type:'grass'};
+    assert.equal(api.notifyTileChanged(area,digCol,1),true);
+    for (const amount of [.5,0]) {
+      slushFraction=amount; tick({timestamp:timestamp+=100});
+      const actual=depth*(1+amount);
+      assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-actual)<1e-6);
+      const f=scene.children[0].children.map(mesh=>mesh.userData.hobunjiWaterTileFootprint).find(f=>digCol>=f.bounds[0]&&digCol<f.bounds[2]);
+      assert.ok(Math.abs(f.slushTileHeights[(f.bounds[2]-f.bounds[0])+digCol-f.bounds[0]]-actual)<1e-6,'tint footprint follows melt and edited chunks');
+    }
+    assert.equal(api.debugSnapshot().slushUvMapRuns,before.slushUvMapRuns);
   }
 }
 verifyDugCover('map_western_slope','Longpour',0,15,'snow');

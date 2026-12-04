@@ -810,21 +810,101 @@
     }
   }
 
+  // Share the natural storm schedule between rain, sleet artwork and slush depth.
+  const STORM_WINDOWS = Object.freeze([Object.freeze({start:11,end:17,strength:3}), Object.freeze({start:19,end:21,strength:2})]);
+  const SLEET_MELT_HOURS = 5; // Clear daylight hours needed to melt a full extra cap.
+  const SLEET_ACCUMULATION_HOURS = 6; // Full-strength sleet hours needed to double baseline depth.
+  let sleetForecastDay = null; // Cache the deterministic forecast once per raw day, not per frame.
+  let sleetToday = false, sleetYesterday = false; // Previous evening survives the night.
+  let sleetDebugAnchor = null; // Debug-only override starts from the actual depth at the selected clock time.
+  const clampSleet = value => Math.max(0, Math.min(1, value));
+
+  function isStormDay(day, season) {
+    return deps.seededRandom(day * 373 + 11) < season.stormChance;
+  }
+
+  function refreshSleetForecast(day) {
+    if (sleetForecastDay === day) return;
+    sleetForecastDay = day;
+    const clock = window.CalendarSystem;
+    const storm = raw => {
+      const season = clock.seasonForDay?.(raw);
+      return raw >= 1 && season?.name === 'Coldmuck' && isStormDay(raw, season);
+    };
+    sleetToday = storm(day);
+    sleetYesterday = storm(day - 1);
+  }
+
+  function daylightHours(start, end) {
+    return Math.max(0, Math.min(18, end) - Math.max(6, start)); // Civil daylight, excluding dusk/night.
+  }
+
+  function naturalSleetAt(hour, storm, initial) {
+    const end = hour < 6 ? hour + 24 : hour;
+    let value = initial, cursor = 6; // Integrate only forecast boundaries; no hourly or frame loop.
+    for (const span of storm ? STORM_WINDOWS : []) {
+      if (end <= cursor) break;
+      value = clampSleet(value - daylightHours(cursor, Math.min(end, span.start)) / SLEET_MELT_HOURS);
+      if (end <= span.start) return value;
+      value = clampSleet(value + (Math.min(end, span.end) - span.start) * span.strength / (3 * SLEET_ACCUMULATION_HOURS));
+      cursor = span.end;
+    }
+    return clampSleet(value - daylightHours(cursor, end) / SLEET_MELT_HOURS);
+  }
+
+  function naturalSlushFraction(day, hour) {
+    refreshSleetForecast(day);
+    // The five daylight hours before the 11:00 storm clear any previous maximum;
+    // therefore yesterday's final depth does not depend on any older forecast.
+    const initial = sleetYesterday ? naturalSleetAt(5.999, true, 0) : 0;
+    return naturalSleetAt(hour, sleetToday, initial);
+  }
+
+  function absoluteSleetHour(day, hour) {
+    return day * 24 + ((hour - 6 + 24) % 24); // Same 06:00 raw-day rollover as CalendarSystem.
+  }
+
+  function cumulativeDaylight(absolute) {
+    const day = Math.floor(absolute / 24), within = absolute - day * 24;
+    return day * 12 + Math.min(12, within); // 06:00–18:00 in represented time.
+  }
+
+  function getSlushAccumulation() {
+    const day = Number(deps?.calendar?.day), clock = window.CalendarSystem;
+    if (!Number.isInteger(day) || day < 1 || clock?.currentSeason?.()?.name !== 'Coldmuck') return 0;
+    const hour = Number(clock.getHour());
+    if (!Number.isFinite(hour)) return 0;
+    const natural = naturalSlushFraction(day, hour);
+    if (!debugWeatherOverride) return natural;
+    const absolute = absoluteSleetHour(day, hour);
+    if (!sleetDebugAnchor || absolute < sleetDebugAnchor.absolute) sleetDebugAnchor = {absolute, amount:natural};
+    const anchor = sleetDebugAnchor;
+    return clampSleet(debugWeatherOverride === 'storm'
+      ? anchor.amount + (absolute - anchor.absolute) / SLEET_ACCUMULATION_HOURS
+      : anchor.amount - (cumulativeDaylight(absolute) - cumulativeDaylight(anchor.absolute)) / SLEET_MELT_HOURS);
+  }
+
+  function getSleetStrength() {
+    const calendar = deps?.calendar;
+    if (!calendar?.isRaining || window.CalendarSystem?.currentSeason?.()?.name !== 'Coldmuck') return 0;
+    refreshSleetForecast(calendar.day);
+    return (debugWeatherOverride ? debugWeatherOverride === 'storm' : sleetToday)
+      ? Math.max(0, Number(calendar.rainStrength) || 0) : 0;
+  }
+
   function chooseWeatherForDay() {
     const calendar = deps.calendar;
     const season = window.CalendarSystem.currentSeason();
     deps.applySeasonalGrassAppearance();
     const seed = deps.seededRandom(calendar.day * 991 + season.name.length * 37);
-    const stormRoll = deps.seededRandom(calendar.day * 373 + 11);
-    const hasStorm = stormRoll < season.stormChance;
+    const hasStorm = isStormDay(calendar.day, season);
     const droughtDays = calendar.day - calendar.lastRainDay;
     const hasRain = hasStorm || seed < season.rainChance || droughtDays >= deps.RAIN_PITY_DAYS;
     calendar.weather = hasStorm ? 'storm' : hasRain ? 'rain' : 'clear';
     calendar.nextRainWindows = [];
 
     if (hasStorm) {
-      calendar.nextRainWindows.push({ start: 11, end: 17, strength: 3 });
-      calendar.nextRainWindows.push({ start: 19, end: 21, strength: 2 });
+      calendar.nextRainWindows.push(...STORM_WINDOWS.map(span => ({...span})));
     } else if (hasRain) {
       // A fixed 5-hour window meant even a 'rain' day in the wettest season
       // (Longpour, 70% daily chance) only actually had it raining ~5/24 =
@@ -862,7 +942,13 @@
   // override that owner set.
   let debugWeatherOwner = null;
   function setDebugWeather(mode = null, owner = 'arena') {
-    debugWeatherOverride = ['clear', 'rain', 'storm'].includes(mode) ? mode : null;
+    const next = ['clear', 'rain', 'storm'].includes(mode) ? mode : null; // Existing weather buttons also test sleet in Coldmuck.
+    if (next !== debugWeatherOverride) {
+      const amount = getSlushAccumulation(), day = Number(deps?.calendar?.day), hour = Number(window.CalendarSystem?.getHour?.());
+      sleetDebugAnchor = next && window.CalendarSystem?.currentSeason?.()?.name === 'Coldmuck' && Number.isFinite(day) && Number.isFinite(hour)
+        ? {absolute:absoluteSleetHour(day,hour), amount} : null;
+    }
+    debugWeatherOverride = next;
     debugWeatherOwner = debugWeatherOverride ? String(owner || 'arena') : null;
     updateRainState();
   }
@@ -899,6 +985,7 @@
     getDebugWeather,
     getDebugWeatherOwner,
     isRaining: () => !!deps?.calendar?.isRaining, // Shared actual forecast/debug weather state for outdoor festival flame emitters.
+    getSlushAccumulation, getSleetStrength, // Shared clock-derived surface depth and pooled precipitation artwork.
     getPrecipitationStrength: () => deps?.calendar?.isRaining ? Math.max(0, Number(deps.calendar.rainStrength) || 0) : 0, // Shared active precipitation intensity for Western Slope windblown snow, zero when the weather is clear.
     ensurePresentationSurface,
     getProjection: () => deps, // Camera/worldToOverlay/rect provider for layers drawn above the lighting canvas (js/emissive-light-orbs.js).

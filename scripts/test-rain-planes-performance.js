@@ -278,3 +278,51 @@ for (const settlement of ['town', 'farm']) {
   calendar.isRaining = false; calendar.rainStrength = 0;
 }
 console.log('Real Tothal clock drives settlement snowfall and pooled renderer transitions.');
+
+/* Actual weather forecast and pooled sleet content: no second precipitation renderer. */
+let coldHour=6, coldSeason='Coldmuck'; // Controlled civil clock and seasonal boundary.
+const coldCalendar={day:10,lastRainDay:9,nextRainWindows:[],weather:'clear',isRaining:false,rainStrength:0};
+const coldWindow={THREE:{Vector2:class {},Vector3:class {}},CalendarSystem:{
+  getHour:()=>coldHour, currentSeason:()=>({name:coldSeason,stormChance:.1,rainChance:.12}),
+  seasonForDay:()=>({name:coldSeason,stormChance:.1,rainChance:.12})
+}};
+vm.runInNewContext(fs.readFileSync('docs/js/weather-fx.js','utf8'),{window:coldWindow});
+const weather=coldWindow.WeatherFX; // Use the real weather forecast, not a separate test approximation.
+weather.init({calendar:coldCalendar,seededRandom:seed=>seed===10*373+11?0:1,RAIN_PITY_DAYS:99,applySeasonalGrassAppearance(){}});
+weather.chooseWeatherForDay();
+function coldAt(hour){coldHour=hour;weather.updateRainState();return weather.getSlushAccumulation();}
+assert.equal(coldAt(10),0);
+assert.equal(coldAt(11),0);
+assert.equal(weather.getSleetStrength(),3);
+assert.ok(Math.abs(coldAt(14)-.5)<1e-9);
+assert.equal(coldAt(17),1);
+assert.equal(weather.getSleetStrength(),0);
+assert.ok(Math.abs(coldAt(18)-.8)<1e-9);
+assert.ok(Math.abs(coldAt(19)-.8)<1e-9);
+assert.equal(weather.getSleetStrength(),2);
+assert.equal(coldAt(21),1);
+assert.equal(coldAt(3),1,'night retains accumulated sleet');
+coldCalendar.day=11; coldHour=6; weather.chooseWeatherForDay();
+assert.equal(coldAt(6),1,'next morning inherits the actual deterministic previous storm');
+assert.ok(Math.abs(coldAt(8.5)-.5)<1e-9);
+assert.equal(coldAt(11),0);
+coldHour=12; weather.setDebugWeather('storm','test');
+assert.equal(weather.getSleetStrength(),3);
+assert.ok(Math.abs(coldAt(15)-.5)<1e-9);
+window.WeatherFX=weather; // Actual weather owner feeds the existing plane pool.
+calendar.day=11; shiftHour=12; area='farm'; outdoor=true; calendar.isRaining=true; calendar.rainStrength=3;
+rain.update(1/60);
+assert.equal(rain.getDebugState().activeContent,'sleet');
+const sleetMap=group.children[0].material.map; // One new texture, no new geometry or plane family.
+assert.notEqual(sleetMap,rainTexture);
+assert.ok(group.children.every(mesh=>mesh.material.map===sleetMap));
+assert.equal(rain.getDebugState().precipitationTextureCount,5);
+assert.equal(geometryCreations,1);
+weather.setDebugWeather('clear','test');
+assert.ok(Math.abs(coldAt(16)-.3)<1e-9);
+assert.equal(weather.getSleetStrength(),0);
+weather.clearDebugWeather('test');
+coldSeason='Longpour';
+assert.equal(weather.getSlushAccumulation(),0);
+assert.equal(weather.getSleetStrength(),0);
+console.log('Coldmuck sleet forecast, night retention, daylight melt, debug override and pooled artwork: PASS');
