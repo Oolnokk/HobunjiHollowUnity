@@ -29807,6 +29807,7 @@
         c: { down: false, held: false, timer: null, arc: 'utilities' },
       };
       function openDesktopHoldArc(key) {
+        if(heldOverflowSelection)return;
         const state = desktopHoldKeys[key];
         if (!state || !state.down) return;
         state.held = true;
@@ -29829,7 +29830,7 @@
         state.timer = setTimeout(() => openDesktopHoldArc(key), desktopTapWindowMs());
       }
       function routeDesktopHoldKey(key, event) {
-        if (event.repeat) return;
+        if (event.repeat || heldOverflowSelection) return;
         const source = 'keyboard:' + event.code; // Retain the original hold owner even if Settings changes its binding.
         const actionId = key === 'e' ? 'interact' : key === 'q' ? 'itemSelect' : 'utilityMenu';
         window.GameplayInputRouter.routePhysical(actionId, 'press', {source,event}, (_action, phase, detail) => {
@@ -30223,9 +30224,8 @@
       }
       function liveOverflowChoice(snapshot,choice) {
         if(menuOpen||dialogueOpen||paused||farmEditMode||window.ControllerUI?.isActive?.())return null;
-        const rows=snapshot.state?computeActionButtons():computeActionButtons({worldOnly:true});
-        const wheel=rows.find(b=>b.action===snapshot.kind);
-        if(!wheel||!sameOverflowContext(snapshot,overflowContext(wheel)))return null;
+        const wheel=snapshot.state?computeActionButtons().find(b=>b.action===snapshot.kind):prepareWorldInput('interactB'); // Recheck reach, combat, modal and priority rules before selecting.
+        if(!wheel?.overflowChoices||!sameOverflowContext(snapshot,overflowContext(wheel)))return null;
         return wheel.overflowChoices.find(b=>b.action===choice.action&&b.allowed!==false&&(!choice.promptRoot||choice.promptRoot===b.promptRoot))||null;
       }
       function overflowExecutor(button,source) {
@@ -30716,7 +30716,7 @@
         if (window.AlchemyFlasks?.aiming) {
           rightStickOwner = 'flask aim'; // Right stick rotates the camera exactly as thrown weapons do; the ground ray owns landing aim.
         }
-        if (rangedAmmoAction2Press.held) {
+        if (!heldOverflowSelection && rangedAmmoAction2Press.held) {
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'ammo selection';
           if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
@@ -30726,7 +30726,7 @@
             }
           }
         }
-        if (potionAction3Press.held) {
+        if (!heldOverflowSelection && potionAction3Press.held) {
           const bandageTapWindowOpen = window.ContextualPotionSelector?.isTapBandageWindowOpen?.() === true; // Used here so a pre-existing movement/look stick cannot turn a quick Potion Select tap into menu navigation.
           if (!bandageTapWindowOpen) {
             input.x = 0; input.y = 0; // Once the tap-to-bandage window expires, Potion Select borrows movement for deliberate browsing.
@@ -30743,7 +30743,7 @@
             }
           }
         }
-        if (toolSelectPress.held) {
+        if (!heldOverflowSelection && toolSelectPress.held) {
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'tool selection';
           if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
