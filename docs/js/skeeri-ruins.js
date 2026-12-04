@@ -12,7 +12,8 @@
     wings:'assets/creaturesprites/skeeri_wings.png',
   }); // The existing authoring sprites serve every size; actor scale supplies the differences.
   // Authored eye layers (same 800x494 canvas as the eyeless body poses): socket ink,
-  // iris and highlight. Planebent genotypes use the planebent eye; natural ones the plain eye.
+  // iris and highlight. Planebent eyes take the genotype's glowing eye dye; natural
+  // (non-planebent) eyes keep their authored gray: they have no colored eyes.
   const EYES = Object.freeze({
     planebent:'assets/creaturesprites/skeeri_planebent_eyes.png',
     natural:'assets/creaturesprites/skeeri_eyes.png',
@@ -242,6 +243,7 @@
     if(!ctx||!width||!height)return 0;
     if(!eyeLayers){loadEyeLayers().catch(()=>{});throw new Error('Skeeri eye layers still loading');} // Compositor retries rather than caching an eyeless card.
     ctx.drawImage(natural?eyeLayers.natural:eyeLayers.planebent,0,0,width,height); // Bodies are eyeless; the authored eye layer goes on last.
+    if(natural)return 1; // Natural Skeeri: authored gray eye, no dye and no halo.
     const frame=ctx.getImageData(0,0,width,height),px=frame.data,color=rgb(eyeHex);
     const core=Object.assign(document.createElement('canvas'),{width,height}),coreCtx=core.getContext('2d');
     const glow=coreCtx.createImageData(width,height);
@@ -256,7 +258,6 @@
     }
     if(!marked)return 0;
     ctx.putImageData(frame,0,0);
-    if(natural)return marked; // Natural Skeeri eyes are plain: no planebent halo.
     coreCtx.putImageData(glow,0,0);
     const halo=Object.assign(document.createElement('canvas'),{width,height}),haloCtx=halo.getContext('2d');
     haloCtx.filter='blur('+EYE_GLOW_BLUR_PX+'px)';haloCtx.globalAlpha=EYE_GLOW_ALPHA;haloCtx.drawImage(core,0,0);
@@ -317,7 +318,7 @@
   // Converts an authored eye layer into the internal marker form the bake and native
   // passes dye: socket ink stays ink, every iris/highlight shade L becomes the #7F00FF
   // marker at the same shade, and stray coat-green fringe is dropped (the body is beneath).
-  function eyeMarkerLayer(source) {
+  function eyeMarkerLayer(source,{marker=true}={}) {
     const width=source.naturalWidth||source.width,height=source.naturalHeight||source.height;
     const canvas=Object.assign(document.createElement('canvas'),{width,height}),ctx=canvas.getContext('2d',{willReadFrequently:true});
     ctx.drawImage(source,0,0,width,height);
@@ -327,8 +328,8 @@
       if(!px[i+3])continue;
       const r=px[i],g=px[i+1],b=px[i+2],L=Math.max(r,g,b);
       if(g>r&&g>b){px[i+3]=0;continue;}
-      if(L<=48)continue; // Socket ink.
-      px[i]=Math.round(127*L/255);px[i+1]=0;px[i+2]=L;iris++;
+      if(L<=48||!marker)continue; // Socket ink, or an undyed natural iris kept as authored.
+      px[i]=Math.round(127*L/255);px[i+1]=0;px[i+2]=L;px[i+3]=255;iris++; // Opaque inside the socket ring: no coat blend that would dodge the marker match.
     }
     ctx.putImageData(frame,0,0);
     canvas.irisPixels=iris;
@@ -336,7 +337,7 @@
   }
   let eyeLayers=null,eyePromise=null;
   function prepareEyeLayers(planebent,natural) {
-    eyeLayers={planebent:eyeMarkerLayer(planebent),natural:eyeMarkerLayer(natural)};
+    eyeLayers={planebent:eyeMarkerLayer(planebent),natural:eyeMarkerLayer(natural,{marker:false})}; // Natural iris stays gray: the bake treats it as an undyed accent.
     return eyeLayers;
   }
   function loadEyeLayers() {
@@ -380,7 +381,7 @@
       snapshot.eyeMarkerPixels=flight.marked+rest.marked;
       snapshot.furPatternPixels=flight.patternPixels+rest.patternPixels;
       snapshot.wingPatternPixels=wing.patternPixels;
-      if(!flight.marked||!rest.marked||!naturalFlight.marked)window.__farmLog?.('[skeeri] eye layer produced no iris pixels ('+EYE_MARKER+')','warn');
+      if(!flight.marked||!rest.marked)window.__farmLog?.('[skeeri] eye layer produced no iris pixels ('+EYE_MARKER+')','warn');
       return rigAssets={rig:window.FlyingAnimalRig.normalize({...raw,
         flying:'creaturesprites/skeeri_planebent_flying.png',perched:'creaturesprites/skeeri_planebent_perched.png'}),
         poses:{flying:retainedPose(flight),perched:retainedPose(rest),wings:retainedPose(wing)},

@@ -50,7 +50,7 @@
       base:{idle:SPRITES.perched,run1:SPRITES.flying,run2:SPRITES.flying},patterns:[],
       baseRecolorKeyHex:'#9dc09c',baseRecolorHueTolerance:24,
       baseRecolorMinSaturationRatio:.4,baseShadeReferenceHex:'#9dc09c', // Farm/Nursery tint the green coat, not eye markers.
-      signatureExtra:genotype => 'eyes:' + eyeHexForGenotype(genotype) + (genotype?.skeeriTradition === 'natural' ? ':natural' : ''), // Cache key for finishComposite's eye layer + dye.
+      signatureExtra:genotype => genotype?.skeeriTradition === 'natural' ? 'eyes:natural' : 'eyes:' + eyeHexForGenotype(genotype), // Natural eyes are undyed. // Cache key for finishComposite's eye layer + dye.
       finishComposite:(canvas,genotype) => {
         // Every native card (farm pen, Nursery, perched companion, shoulder pet,
         // portraits) gets the same dyed, glowing eye as the live flying rig.

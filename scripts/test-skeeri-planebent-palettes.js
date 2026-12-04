@@ -262,9 +262,9 @@ for(const key of ['flying','perched','wings']) {
       const pattern=g<191*.81,color=[128,64,32],factor=Math.min(1,g/191);
       for(let c=0;c<3;c++)assert.equal(baked[i+c],Math.round(color[c]*factor),key+' recolors every green source pixel with the body dye');
       if(pattern)dark++;else light++;
-    }else if(key!=='wings'&&b>r&&b>g){
-      // The independently inspected PNG has no blue-dominant pixels outside
-      // the painted eye. This catches even the G=11 antialias fringe.
+    }else if(key!=='wings'&&b>r&&b>g&&g<=12&&Math.abs(r-127*b/255)<=10){
+      // Eye pixels come only from the composited authored eye layer (marker form);
+      // the eyeless body art may hold near-neutral blue-gray ink, which stays undyed.
       for(let c=0;c<3;c++)assert.equal(baked[i+c],Math.round([224,64,32][c]*b/255),key+' recolors every source eye pixel');
       eye++;
     }else if(r===g&&g===b){
