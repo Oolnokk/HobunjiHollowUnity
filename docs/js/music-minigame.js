@@ -28,7 +28,7 @@
   // browser that already cached an older lyre-performance.html under this
   // exact URL would keep serving it indefinitely after an update, since
   // nothing about the request ever changes.
-  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261204ambientAudioClock3&overworld=1';
+  const MUSIC_MINIGAME_SRC = 'assets/minigames/lyre-performance.html?v=20261204ambientAudioClock4&overworld=1';
   const PUZZLE_MINIGAME_SRC = 'assets/minigames/kurraya-puzzle.html?v=20261110releaseGrid1'; // The default eight-note puzzle surface, independent of the performance engine.
   // The ONE songbook entry the ported app currently knows (see
   // lyre-performance.html's SONGBOOK) — surfaced to the compact song
@@ -1482,8 +1482,9 @@
     const frame = ambientFrames.get(npcId);
     if (!frame) return;
     ambientFrames.delete(npcId);
-    bridgeOf(frame)?.stopAmbientLead?.();
-    frame.remove();
+    try { bridgeOf(frame)?.stopAmbientLead?.(); }
+    catch (error) { window.__farmLog?.(`[music] NPC performance teardown failed: ${error.message}`, 'warn'); }
+    finally { frame.remove(); } // Never retain a retired iframe if audio teardown throws.
   }
 
   function startAmbientForNpc(npcId, songId) {
@@ -1492,18 +1493,19 @@
     frame.setAttribute('aria-hidden', 'true');
     frame.title = 'Ambient instrument performance';
     frame.allow = 'autoplay';
-    document.body.appendChild(frame);
-    ambientFrames.set(npcId, frame);
+    ambientFrames.set(npcId, frame); // Register the owner before the real document can load.
     // Gives the ambient metronome a beat matching the ground this NPC is
     // actually standing on (see game.js's npcFootstepSampleUrl) instead of
     // a generic click — null falls back to the iframe's own default.
     const footstepSampleUrl = deps.getNpcFootstepSampleUrl?.(npcId) || null;
     frame.addEventListener('load', () => {
+      if (ambientFrames.get(npcId) !== frame) return; // Ignore a load from a retired performer.
       bridgeOf(frame)?.startAmbientLead?.(songId, footstepSampleUrl)?.catch(error => {
         if (ambientFrames.get(npcId) === frame) window.__farmLog?.(`[music] NPC performance failed: ${error.message}`, 'info');
       });
     }, { once: true });
     frame.src = MUSIC_MINIGAME_SRC;
+    document.body.appendChild(frame); // Avoid an about:blank load consuming the one-shot handler.
   }
 
   let lastSharedTuningSignature = sharedPerformanceTuningSignature(); // The existing one-second ambient scheduler watches in-game tuning changes without extra timers.

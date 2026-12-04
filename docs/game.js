@@ -7329,9 +7329,12 @@
           : Math.hypot(c.x - (c._animLastX ?? c.x), c.y - (c._animLastY ?? c.y));
         c._animLastX = c.x; c._animLastY = c.y;
         c.runFrameDistPx = (c.runFrameDistPx || 0) + movedPx;
-        while (c.runFrameDistPx >= RUN_FRAME_STRIDE_PX) {
-          c.runFrameDistPx -= RUN_FRAME_STRIDE_PX;
-          c.runFrame = (c.runFrame + 1) % c.def.sprites.run.length;
+        const runFrameCount = c.def.sprites.run.length; // Used by the visual-only fallback and the shared gait timing rule.
+        let runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(c.runFrame, runFrameCount) ?? 1); // Weighted distance for this pose; the total cycle remains unchanged.
+        while (c.runFrameDistPx >= runStridePx) {
+          c.runFrameDistPx -= runStridePx;
+          c.runFrame = (c.runFrame + 1) % runFrameCount;
+          runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(c.runFrame, runFrameCount) ?? 1);
         }
         const url = c.def.sprites.run[c.runFrame];
         const frameKey = 'run' + (c.runFrame + 1);
@@ -14256,9 +14259,12 @@
               let frameKey = 'idle';
               if (movingAnimal && this.animalDef.sprites?.run?.length) {
                 this.animalRunFrameDistPx += moveDistTiles * TILE; // Same distance-driven cadence as updateCreatureAnimFrame, so schedule movement looks like ordinary wildlife movement.
-                while (this.animalRunFrameDistPx >= RUN_FRAME_STRIDE_PX) {
-                  this.animalRunFrameDistPx -= RUN_FRAME_STRIDE_PX;
-                  this.animalRunFrame = (this.animalRunFrame + 1) % this.animalDef.sprites.run.length;
+                const runFrameCount = this.animalDef.sprites.run.length; // Named animals share the ordinary animal pose ratio.
+                let runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(this.animalRunFrame, runFrameCount) ?? 1); // Preserve the original full stride distance.
+                while (this.animalRunFrameDistPx >= runStridePx) {
+                  this.animalRunFrameDistPx -= runStridePx;
+                  this.animalRunFrame = (this.animalRunFrame + 1) % runFrameCount;
+                  runStridePx = RUN_FRAME_STRIDE_PX * (window.CreatureGait?.frameSpan(this.animalRunFrame, runFrameCount) ?? 1);
                 }
                 frameKey = 'run' + (this.animalRunFrame + 1);
               }
@@ -28289,6 +28295,10 @@
         else router.setClaims('area-door-navigation', [{ actionId: 'action3', label: button.label, priorityClass: 'areaNavigation',
           onPress: executeAreaNavigation }]); // Existing router owns the physical press through release.
       }
+      function refreshAction3Claims() {
+        window.DevRandomRuinInteractions?.refreshInputClaims(); // Recheck the live ruin target on the press, independent of the HUD refresh interval.
+        syncAreaNavigationClaim(areaNavigationButton());
+      }
       function computeActionButtons(context = null) {
         const _cabStart = performance.now();
         try {
@@ -29085,6 +29095,7 @@
               if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
               const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
+              if (physicalInputAction === 'action3' && !window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) refreshAction3Claims();
               if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(physicalInputAction,'press','touch-arch:' + ev.pointerId)){
                 _claimedInputAction=physicalInputAction;
                 return;
@@ -29960,7 +29971,6 @@
       });
       function dispatchWorldInputClaim(actionId, phase = 'press', source = 'gameplay') {
         if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
-        if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton());
         const consumed=window.GameplayInputRouter?.route?.(actionId,phase,{source}); // One shared input router arbitrates world claims for keyboard, mouse, touch and controller.
         if(consumed&&actionId==='action1')actionHeldDown=false;
         return consumed===true;
@@ -30073,7 +30083,7 @@
               !(actionId==='action3' && potionAction3Press.down) &&
               !(actionId==='action2' && rangedAmmoAction2Press.down)) return;
         }
-        if (actionId === 'action3' && phase === 'press') syncAreaNavigationClaim(areaNavigationButton()); // Reserve before potion/jug selection.
+        if (actionId === 'action3' && phase === 'press') refreshAction3Claims(); // Resolve live claims before potion/jug selection.
         if (phase === 'press' && window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'perceptionMode') {
           if (phase === 'press') window.PerceptionMode?.toggle(); // No cooldown; the cost is half movement speed while active.

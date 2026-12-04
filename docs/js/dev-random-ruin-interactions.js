@@ -769,6 +769,9 @@
     nearestLedge, // Diagnostics: the ledge a forward dodge would climb (pass { facingOnly:true } for the dodge rule).
     climbLedge,
     refresh:renderWorldList,
+    refreshInputClaims() {
+      if (inRuin() || lastRows.length) refreshRows(false); // Refresh just before Action 3 arbitration without rebuilding the action bar.
+    },
     getActionButtons() {
       // Called from game.js's action bar every frame; rows only need the 12.5 Hz refresh below.
       const rows = inRuin() && performance.now() - lastRowsAt < 80 ? lastRows : refreshRows(false);
