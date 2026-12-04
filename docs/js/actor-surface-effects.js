@@ -144,9 +144,14 @@ function setBuildup(root,amount){
   }
 }
 function releaseSlots(slots){for(const slot of slots){slot.material?.dispose();slot.handle.release();}}
+function releaseEntry(s,mesh,e){
+  e.geometry?.removeEventListener?.('dispose',e.onDispose);
+  if(mesh.material===e.material)mesh.material=e.original;
+  s.meshes.delete(mesh);releaseSlots(e.slots);
+}
 function clear(root){
   const s=bindings.get(root);if(!s)return;s.cancelled=true;
-  for(const [mesh,e] of s.meshes){if(mesh.material===e.material)mesh.material=e.original;releaseSlots(e.slots);}
+  for(const [mesh,e] of s.meshes)releaseEntry(s,mesh,e);
   bindings.delete(root);
 }
 function collectDesired(anatomy,raw){
@@ -175,25 +180,30 @@ async function apply(root,anatomy,raw,base,amount=99){
   await Promise.all([...desired].map(async ([mesh,rules])=>{
     const original=mesh.material,originals=Array.isArray(original)?original:[original],replacements=originals.slice(),slots=[];
     const statusIds=rules.map(r=>r.statusId); // A shared combined texture per original front/back image.
+    const geometry=mesh.geometry;let retired=false,committed=false;
+    const onDispose=()=>{retired=true;const entry=s.meshes.get(mesh);if(entry?.onDispose===onDispose)releaseEntry(s,mesh,entry);};
+    // The rig's geometry-first disposal must see its original materials, not our shared paint clones.
+    geometry?.addEventListener?.('dispose',onDispose);
     try{
       for(let i=0;i<originals.length;i++){
         const source=originals[i];if(!source?.map?.image)continue;
         const sourceMap=source.map,version=sourceMap.version; // Detect later wardrobe/expression changes without rerasterizing unchanged frames.
         const handle=await acquire(sourceMap,rules,base||document.baseURI);
         const slot={original:source,sourceMap,version,handle,material:null};slots.push(slot);
-        if(s.cancelled||mesh.material!==original){releaseSlots(slots);return;}
+        if(s.cancelled||retired||mesh.material!==original){releaseSlots(slots);return;}
         const material=source.clone();slot.material=material;replacements[i]=material;
         material.onBeforeCompile=source.onBeforeCompile;material.customProgramCacheKey=source.customProgramCacheKey;
         material.needsUpdate=true;
       }
       if(!slots.length)return;
-      if(s.cancelled||mesh.material!==original){releaseSlots(slots);return;}
+      if(s.cancelled||retired||mesh.material!==original){releaseSlots(slots);return;}
       const active=statusIds.some(id=>progress(amountFor(s.amount,id))); // Use latest preview/status state after every asynchronous bake has resolved.
       for(const slot of slots)slot.material.map=active?slot.handle.texture:slot.original.map;
       // Replace the complete array atomically; preserve non-textured slots and material indices.
       const material=Array.isArray(original)?replacements:replacements[0];
-      mesh.material=material;s.meshes.set(mesh,{original,material,slots,statusIds});
+      mesh.material=material;s.meshes.set(mesh,{original,material,slots,statusIds,geometry,onDispose});committed=true;
     }catch(e){releaseSlots(slots);lastError=String(e.message||e);throw e;}
+    finally{if(!committed)geometry?.removeEventListener?.('dispose',onDispose);}
   }));
 }
 global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,bakeStatic,paintRuinPixels,progress,apply,clear,setBuildup,needsRefresh,debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth})});
