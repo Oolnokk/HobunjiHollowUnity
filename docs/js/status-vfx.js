@@ -57,7 +57,7 @@ function frame({deltaMs}){
    // Only painted actors inspect their source revisions, at most twice per second.
    let refresh=false;
    if(surfaces.length&&!state.surfacePending&&now>=(state.surfaceCheckAt||0)){state.surfaceCheckAt=now+500;refresh=painter.needsRefresh(root,state.anatomy,surfaces);}
-   if((signature!==state.surfaceKey||refresh)&&(!state.surfaceRetryAt||now>=state.surfaceRetryAt)&&(!state.surfacePending||signature!==state.surfaceKey)){
+   if((signature!==state.surfaceKey||refresh)&&(!surfaces.length||!state.surfaceRetryAt||now>=state.surfaceRetryAt)&&(!state.surfacePending||signature!==state.surfaceKey)){
      state.surfaceKey=signature;
      const task=painter.apply(root,state.anatomy,surfaces,document.baseURI,state.amounts);
      state.surfacePending=task;
