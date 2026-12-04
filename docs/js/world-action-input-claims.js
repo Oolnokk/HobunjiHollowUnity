@@ -352,8 +352,46 @@
     return buttons;
   }
 
+  // Seated controls are a physical state, not world claims. The optional
+  // third control is contextual to the seat; prayer takes precedence at a temple.
+  function seatedControlButtons(seat, waitAvailable, prayer, meal) {
+    if (!seat) return [];
+    const ready = seat.phase === 'active'; // Prevent actions during sit/stand animation.
+    const extra = ready ? prayer || meal : null; // One optional physical Action 3.
+    return [
+      {icon:'🧍',label:'Stand',action:'obj_stand',style:'primary',allowed:ready},
+      {icon:'⏳',label:'Wait',action:'calendar_wait',style:'secondary',allowed:ready && !!waitAvailable},
+      ...(extra ? [extra] : []),
+    ].map((button,index) => ({...button, inputAction:'action'+(index+1), fixedInput:true,
+      controlState:'seated',worldInput:null,worldInteraction:false,promptRoot:null}));
+  }
+
+  function createSeatedControlExecutor(seat, getSeat, getButton, execute) {
+    let selected = null; // Capture action and seat on press; never reinterpret a stale release.
+    return (actionId,phase) => {
+      if (phase === 'press') {
+        selected = getButton(actionId);
+        return true; // An empty slot still consumes the seated input.
+      }
+      if (phase === 'release' && selected?.allowed !== false && selected && getSeat() === seat && seat.phase === 'active') {
+        const current = getButton(actionId);
+        if (current?.action === selected.action && current.allowed !== false) execute(current);
+      }
+      selected = null;
+      return true;
+    };
+  }
+
   function createActionArchLayout(buttons, heldMode, sitInteraction) {
     const nonClimbBtns = buttons.filter(b => b.action !== 'climb_branch' && b.nativeInput !== true); // Only these occupy the five physical action buttons.
+    if (sitInteraction) {
+      const slots = new Array(5); // Seated ownership excludes item slots, navigation and opt-in world overlays.
+      for (const button of nonClimbBtns) {
+        const slot = ARCH_INPUT_IDS.indexOf(button.inputAction);
+        if (button.controlState === 'seated' && slot >= 0 && slot < 3) slots[slot] = button;
+      }
+      return {nonClimbBtns,toolBtns:nonClimbBtns,itemBtns:[],slots};
+    }
     const isItemButton = b => b.inputAction === 'itemAction1' || b.inputAction === 'itemAction2'
       || b.action === 'consume_held_item' || b.action === 'consume_food_item' || b.action === 'play_instrument'
       || b.action.startsWith('alchemy_flask_') || b.action.startsWith('plant_')
@@ -507,6 +545,9 @@
 
   const router=Object.freeze({
     configure,
+    seatedControlsOwned: true, // Legacy DOM interception bridges defer to canonical physical routing.
+    seatedControlButtons,
+    createSeatedControlExecutor,
     canonicalActionId,
     worldInputForSlot,
     assignWorldInputs,
