@@ -539,7 +539,9 @@ async function main() {
   const floating = file('docs/js/ambient-dialogue.js');
   const regularTalk = file('docs/js/dialogue-content.js');
   assert.ok(floating.includes('window.AmbientVocabulary?.rewrite?.(originalMessage, options.speakerId,'));
-  assert.ok(floating.indexOf('window.AmbientVocabulary?.rewrite?.') < floating.indexOf('const textPart = textPlane(message)'));
+  const rewriteOffset = floating.indexOf('window.AmbientVocabulary?.rewrite?.'); // Preserve the requirement that rewriting precedes canvas construction.
+  const renderOffset = floating.search(/const textPart = textPlane\(message(?:, [^\n;]+)?\);/);
+  assert.ok(rewriteOffset >= 0 && renderOffset > rewriteOffset, 'Vocabulary must be rewritten before rendering the final text');
   assert.ok(floating.includes('showSocialResponse'));
   assert.ok(floating.includes('vocabularyProtectedNames: targetName ? [targetName] : []'));
   assert.ok(floating.includes('options.vocabularyProtectedNames'));

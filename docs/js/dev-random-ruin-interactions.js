@@ -345,7 +345,7 @@
         const owner = control.promptRoot || control.object || (control.point ? null : nearestOwnerForKind(kind)); // Towers can explicitly anchor prompts to the cube/top segment players are looking at.
         const point = controlWorldPoint(control, owner);
         const manualDoor = isManualDoor(kind);
-        const navigationAction = manualDoor || kind === 'exit'; // Point-only ruin exits use Action 3 without inheriting a door slab's geometry checks.
+        const navigationAction = manualDoor || kind === 'exit'; // Point-only ruin exits use Enter / Travel without inheriting a door slab's geometry checks.
         if(navigationAction && typeof deps !== 'undefined' && deps?.canUseAreaNavigation?.() === false)continue;
         const focusTarget = control.focusTarget || owner; // Doorway aperture can be independent of animated leaf/decorative owner.
         const range = Math.min(manualDoor ? DOOR_INTERACTION_REACH : Infinity, Math.max(.1, Number(control.range) || LADDER_RANGE));
@@ -594,7 +594,7 @@
     const slotActions=SLOT_ACTIONS; // Nearby world interactions own the ordinary five physical arch slots just like NPC/furniture context actions; attacks/items return as soon as the interaction leaves range.
     const touchButtonIds=TOUCH_BUTTON_IDS;
     const sorted=rows.sort((a, b) => b.priority - a.priority || a.distance - b.distance || b.seenAt - a.seenAt);
-    const offered = window.GameplayInputRouter.selectNavigationRows(sorted, true).rows; // Geometry ranks the candidates; the router reserves Action 3 for navigation.
+    const offered = window.GameplayInputRouter.selectNavigationRows(sorted, true).rows; // Geometry ranks the candidates; the router reserves the third touch slot for navigation.
     const reserved=new Set(offered.filter(row=>!row.nativeInput&&SLOT_ACTIONS.includes(row.inputAction)).map(row=>row.inputAction)); // Explicitly assigned world controls reserve their physical slot before generic nearby rows are assigned.
     const availableSlots=slotActions.filter(action=>!reserved.has(action)); // Prevents two rows from both claiming Action 1 and fighting over the same arch button.
     let slotIndex=0;
@@ -648,7 +648,7 @@
     const registry=window.WorldActionInputClaims;
     if(!registry)return;
     const claims=rows.filter(row=>!row.nativeInput&&row.inputAction).map(row=>({
-      actionId:registry.worldInputForSlot(row.inputAction),
+      actionId:row.navigationAction ? 'enterTravel' : registry.worldInputForSlot(row.inputAction),
       chestInteraction:row.chestInteraction === true,
       label:row.label,
       priorityClass:row.navigationAction?'ruinNavigation':'ruinControl',
@@ -683,7 +683,7 @@
       worldInteraction:true,
       promptRoot:promptAnchor, // Game.js's own popup pass anchors to the same camera-level point.
       inputAction:row.inputAction, // Keeps the touch slot fixed.
-      worldInput:window.GameplayInputRouter.worldInputForSlot(row.inputAction), // Keyboard and controller prompts use the logical world binding.
+      worldInput:row.navigationAction ? 'enterTravel' : window.GameplayInputRouter.worldInputForSlot(row.inputAction), // Keyboard and controller prompts use the logical world binding.
       fixedInput:!row.nativeInput && SLOT_ACTIONS.includes(row.inputAction), // The shared router must not repack a named ruin claim into a different physical slot.
       nativeInput:row.nativeInput===true, // Native Dodge rows stay in the floating list but are excluded from the five arch buttons.
       navigationAction:row.navigationAction===true,
@@ -770,7 +770,7 @@
     climbLedge,
     refresh:renderWorldList,
     refreshInputClaims() {
-      if (inRuin() || lastRows.length) refreshRows(false); // Refresh just before Action 3 arbitration without rebuilding the action bar.
+      if (inRuin() || lastRows.length) refreshRows(false); // Refresh just before world-input arbitration without rebuilding the action bar.
     },
     getActionButtons() {
       // Called from game.js's action bar every frame; rows only need the 12.5 Hz refresh below.

@@ -15,8 +15,8 @@
     "js/festival-blossom-hunt.js?v=20261204inputPolicy1",
     "js/festival-blossom-start-cue.js?v=20261119swatchDecal3",
     "js/festival-blossom-ceremony.js?v=20261126h6301742",
-    "js/festival-system.js?v=20261204h778ffec",
-    "js/festival-dialogue.js?v=20261130ambientHachutukara2",
+    "js/festival-system.js?v=20261204h86764d3",
+    "js/festival-dialogue.js?v=20261204hachutukaraStageAudit5",
     "js/festival-ui.js?v=20261130ambientHachutukara2"
 ]; // Independently versioned modules loaded before game.js.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

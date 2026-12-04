@@ -58,7 +58,7 @@ inRuin = true;
 assert.equal(native.invokeAction('dev_ruin_world_fixed_action1_missing'), false, 'unadvertised actions are ignored');
 const navigation={...chest,action:'dev_ruin_world_door_0',navigationAction:true};
 context.lastRows=[navigation];fresh=[navigation];
-assert.equal(native.invokeAction(navigation.action),false,'generic touch dispatch cannot bypass the Action 3 door claim');
+assert.equal(native.invokeAction(navigation.action),false,'generic touch dispatch cannot bypass the travel claim');
 assert.equal(opened,1);
 // Verify the primary mobile pathway too. A chest's Action 1 claim is dispatched on
 // pointerdown, before the generic useActiveAction fallback this patch repairs.

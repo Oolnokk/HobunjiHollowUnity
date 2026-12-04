@@ -10887,7 +10887,7 @@
         return true;
       }
 
-      // Dodge owns evasion and existing traversal releases; doors and deliberate area transitions use Action 3.
+      // Dodge owns evasion and existing traversal releases; doors and deliberate area transitions use Enter / Travel.
       function dodgeInputIsForward() {
         const kb = getKeyboardVector();
         const ix = kb.active ? kb.x : input.x;
@@ -12592,7 +12592,7 @@
           (!x.requiresKeyItem || !!window.KeyItemSystem?.has?.(x.requiresKeyItem)) &&
           canUseRoofSpot(x, area) &&
           (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow))))
-          || (_isZoneArea(area) ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same Action 3 navigation authority.
+          || (_isZoneArea(area) ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same travel authority.
         if (t?.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
           _pendingSpotTransition = null;
           _transitionLatch = key; // One reminder per approach; stepping away rearms the exit.
@@ -21732,7 +21732,7 @@
       }
       function useActiveAction() {
         if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, activeAction)) return; // Reject stale direct dispatches as well as visible attack buttons.
-        if (isAreaNavigationAction(activeAction)) return; // Legacy generic action callers cannot execute Action 3 navigation.
+        if (isAreaNavigationAction(activeAction)) return; // Legacy generic action callers cannot execute navigation.
         // A stale bound button/press may arrive after combat began but before the next action-bar refresh.
         if (isPlayerInCombat() && (activeAction === npcDialogueAction() || activeAction === smithyAction() || activeAction === generalStoreAction() || activeAction === carpenterAction()
           || activeAction === 'npc_offer_alcohol_swig' || activeAction === 'npc_offer_gift' || activeAction === 'npc_open_wardrobe' || activeAction === 'npc_slagothim_trade'
@@ -21899,7 +21899,7 @@
           if (climb) window.ClimbSystem.startClimb(climb);
           return;
         }
-        // Manual doors are dispatched by the canonical Action 3 claim.
+        // Manual doors are dispatched by the canonical Enter / Travel claim.
         if (activeAction.startsWith('dev_ruin_world_')) {
           if (window.DevRandomRuinInteractions?.invokeAction?.(activeAction)) refreshActionBar();
           return; // Unknown or stale ruin actions must never fall through to a terrain swing.
@@ -27617,7 +27617,7 @@
             if (_isZoneArea(currentArea)) window.BanditCamps.updateTentInteraction(dt);
           }
 
-          // Farmhouse thresholds are advertised by the same Action 3 navigation owner.
+          // Farmhouse thresholds are advertised by the same Enter / Travel owner.
           // Transition spots (farm ↔ interior ↔ town ↔ building)
           if (!localPaused && sceneTransDir === 0) checkTransitionSpots(); // Never walk through a door because the player stands on it while a menu is open.
 
@@ -28223,6 +28223,7 @@
       }
       function areaNavigationAvailable() {
         return !menuOpen && !dialogueOpen && !paused && !farmEditMode && sceneTransDir === 0
+          && !window.ControllerUI?.isActive?.()
           && !sitInteraction && !player.prone && !player.climbing && !player.dodging
           && !window.Combat?.isStaggered?.(player)
           && !window.Combat?.attach?.attachersOf?.(player)?.some(attacker => attacker._attachment?.id === 'maskbound-headtaker')
@@ -28272,7 +28273,7 @@
         if (!button || button.allowed === false) return;
         if (button.action === 'use_spot') {
           const transition = button.transition; // Capture before the scene fade changes pending state.
-          if (window.DevZoneGate?.allowTransition?.(transition) === false) return; // One policy for keyboard, mouse, touch and controller Action 3.
+          if (window.DevZoneGate?.allowTransition?.(transition) === false) return; // All devices share the same Enter / Travel policy.
           startSceneTransition(() => performTravel(transition));
         } else if (button.action === 'obj_exit_house') {
           exitInterior();
@@ -28292,10 +28293,10 @@
         if (key === areaNavigationClaimKey) return;
         areaNavigationClaimKey = key;
         if (!key) router.clearClaims('area-door-navigation');
-        else router.setClaims('area-door-navigation', [{ actionId: 'action3', label: button.label, priorityClass: 'areaNavigation',
+        else router.setClaims('area-door-navigation', [{ actionId: 'enterTravel', label: button.label, priorityClass: 'areaNavigation',
           onPress: executeAreaNavigation }]); // Existing router owns the physical press through release.
       }
-      function refreshAction3Claims() {
+      function refreshNavigationClaims() {
         window.DevRandomRuinInteractions?.refreshInputClaims?.(); // Recheck the live ruin target on the press, independent of the HUD refresh interval.
         syncAreaNavigationClaim(areaNavigationButton());
       }
@@ -28337,7 +28338,7 @@
             allowed: canUseAction('adventuring', action, reticle.col, reticle.row),
           };
         }); // Keep Swing and Throw in the original two physical action slots.
-        return jugButtons || torchActions; // The shared navigation owner supplies Action 3 independently of equipment.
+        return jugButtons || torchActions; // The shared navigation owner supplies Enter / Travel independently of equipment.
       }
 
       function campfireActionButtons(nearbyActions, worldOnly = false) {
@@ -29121,8 +29122,9 @@
               if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
               const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
-              const claimInput = el.dataset.worldInput || physicalInputAction; // Touch keeps the displayed control while using the same semantic claim.
-              if (physicalInputAction === 'action3' && !window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) refreshAction3Claims();
+              const travelAvailable = physicalInputAction === 'action3' && prepareWorldInput('enterTravel'); // Touch keeps navigation on the third arch button.
+              if (!travelAvailable && el.dataset.worldInput === 'enterTravel') return;
+              const claimInput = travelAvailable ? 'enterTravel' : el.dataset.worldInput || physicalInputAction;
               if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(claimInput,'press','touch-arch:' + ev.pointerId)){
                 _claimedInputAction=claimInput;
                 return;
@@ -29909,6 +29911,9 @@
       // index 0 is not necessarily btnAction1 anymore.
       function actionButtonForPhysicalSlot(slotIndex) {
         const buttons = computeActionButtons();
+        if (slotIndex === 3 && buttons.some(button => button.navigationAction)) {
+          return window.GameplayInputRouter.createActionArchLayout(buttons.filter(button => !button.navigationAction), heldMode, sitInteraction).slots[2]; // Dedicated Action 3 still runs its tool or item action beside a door.
+        }
         const el = document.getElementById(slotIndex <= 3 ? 'btnAction' + slotIndex : 'btnItemAction' + (slotIndex - 3)); // Current rendered slot, supplied as evidence rather than a second priority policy.
         return window.GameplayInputRouter.resolveVisibleSlotButton(buttons, slotIndex, heldMode, sitInteraction, el,
           window.AdventuringJug?.held?.(), window.AdventuringTools?.isHoldingTorch?.());
@@ -29975,6 +29980,7 @@
       }
 
       function worldInputForButton(button, slot) {
+        if (button?.navigationAction) return 'enterTravel';
         if (!isWorldActionButton(button)) return null;
         const input = button.worldInput || button.inputAction || (slot === 0 ? 'action1' : slot === 1 ? 'action2' : null);
         const worldInput = window.GameplayInputRouter.worldInputForSlot(input);
@@ -29984,6 +29990,7 @@
       function worldPromptButtons(buttons) {
         const slots = window.GameplayInputRouter.createActionArchLayout(buttons, heldMode, sitInteraction).slots;
         return slots.flatMap((button, slot) => {
+          if (button?.navigationAction) return []; // The primary list already contains the travel row.
           const worldInput = worldInputForButton(button, slot);
           return worldInput ? [{ ...button, worldInput, worldInteraction: true }] : [];
         });
@@ -30000,10 +30007,11 @@
       window.GameplayInputRouter?.configure?.({ isInCombat: isPlayerInCombat });
 
       function prepareWorldInput(actionId) {
-        if (actionId === 'action3') {
-          refreshAction3Claims();
-          const claim = window.GameplayInputRouter.claimFor(actionId);
-          return claim?.priorityClass === 'areaNavigation' || claim?.priorityClass === 'ruinNavigation';
+        if (actionId === 'enterTravel') {
+          if (!areaNavigationAvailable() || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
+          refreshNavigationClaims();
+          const router = window.GameplayInputRouter;
+          return router.isNavigationClaim(router.claimFor(actionId));
         }
         if (menuOpen || dialogueOpen || paused || farmEditMode || sceneTransDir !== 0
             || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')
@@ -30164,7 +30172,6 @@
               !(actionId==='action3' && potionAction3Press.down) &&
               !(actionId==='action2' && rangedAmmoAction2Press.down)) return;
         }
-        if (actionId === 'action3' && phase === 'press') refreshAction3Claims(); // Resolve live claims before potion/jug selection.
         if (phase === 'press' && heldWorldInputSource && (actionId === 'action1' || actionId === 'action2')) return;
         if (phase === 'press' && window.HobunjiOnboarding?.creatorSessionInfo?.()?.cosmeticsOnly) return; // The grooming modal owns inputs before any held tool selector can open.
         if (actionId === 'perceptionMode') {
@@ -30399,7 +30406,7 @@
           target ||= prepareWorldInput(actionId); // A mode-shift can directly name a world binding.
           return !!target && routePreparedWorldInput(actionId, target, source, event);
         }
-        if (!actionId || (worldOnly && !(actionId === 'action3' && target))) return false; // A live door also wins the keyboard/controller selector preflight.
+        if (worldOnly || !actionId) return false;
         return routeGameplayInput(actionId, 'press', source, event);
       }
       function publishControllerStatus(pad, owner = 'gameplay', move = null, look = null) {
@@ -30705,6 +30712,14 @@
           }
           return;
         }
+        const router = window.GameplayInputRouter; // Offers the physical key to the same world precedence as controller and mouse.
+        if (!menuOpen && router.resolveWorldBindingAction(event.code, inputBindings.desktop, () => true)) {
+          const source = 'keyboard:' + event.code; // Kept through repeat and release so the fallback cannot steal a held key.
+          if (router.hasPhysical(source) || (!event.repeat && routeBoundGameplayPress('desktop', event.code, source, event, null, true))) {
+            event.preventDefault();
+            return;
+          }
+        }
         if (key === 'escape') {
           event.preventDefault();
           // Normally unreachable — the overlay's iframe holds focus and
@@ -30733,11 +30748,6 @@
         }
         // M (map) and the other menu-tab hotkeys, F1/? (controls cheat sheet)
         // and H (message log) now live in js/qol-hotkeys.js.
-        if (!event.repeat && !menuOpen && (event.code === inputBindings.desktop.interactA || event.code === inputBindings.desktop.interactB)
-            && routeBoundGameplayPress('desktop', event.code, 'keyboard:' + event.code, event, null, true)) {
-          event.preventDefault();
-          return;
-        }
         if (window.QolHotkeys?.handleKey(event)) return;
         if (menuOpen) return;
         if (key === 'z' && !getActionForButton('desktop', event.code)) {

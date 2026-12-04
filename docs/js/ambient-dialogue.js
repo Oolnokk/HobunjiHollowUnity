@@ -480,7 +480,15 @@
 
   // Premeasure whole words once so syllable-by-syllable typewriter reveals
   // keep their original layout instead of causing a reflow on every tick.
-  function wrappedTextRanges(context, text, maxWidthPx = 950) {
+  function wrappedTextRanges(context, text, maxWidthPx = 950, preserveLineBreaks = false) {
+    if (preserveLineBreaks && text.includes('\n')) {
+      let offset = 0; // Map each verse line's local word-wrap spans back into the original complete couplet.
+      return text.split('\n').flatMap(line => {
+        const spans = wrappedTextRanges(context, line, maxWidthPx).map(span=>({start:span.start+offset,end:span.end+offset}));
+        offset += line.length+1;
+        return spans;
+      });
+    }
     const words = [...String(text).matchAll(/\S+/g)]; // Word offsets are retained for drawing each partial line.
     if (!words.length) return [{ start: 0, end: 0 }];
     const lines = []; // Original-text spans used by the canvas renderer during each reveal.
@@ -498,7 +506,7 @@
     return lines;
   }
 
-  function textPlane(text) {
+  function textPlane(text, preserveLineBreaks = false) {
     const THREE = state.deps.THREE;
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
@@ -506,7 +514,7 @@
     const singleLineHeight = 92; // Keeps existing text size unchanged for both short and wrapped dialogue.
     const lineAdvance = 76; // Adds space for additional lines without shrinking the font.
     context.font = `400 ${fontPx}px ${FONT}`;
-    const lines = wrappedTextRanges(context, text); // Fixed wrap positions for the entire typewriter event.
+    const lines = wrappedTextRanges(context, text, 950, preserveLineBreaks); // Fixed wrap positions for the entire typewriter event.
     const longest = Math.max(...lines.map(line => context.measureText(text.slice(line.start, line.end)).width)); // Canvas fits the longest wrapped line.
     canvas.width = Math.max(128, Math.ceil(longest + 30));
     canvas.height = singleLineHeight + (lines.length - 1) * lineAdvance;
@@ -768,7 +776,7 @@
         source: options.traceSource || 'config/dialogue/ambient-dialogue.json',
       });
     }
-    const textPart = textPlane(message);
+    const textPart = textPlane(message, options.preserveLineBreaks === true);
     textPart.text = message;
     textPart.plane.scale.setScalar(state.settings.textWorldHeight);
     const group = new THREE.Group();
@@ -787,7 +795,7 @@
     if (headPart) headPart.plane.position.x = -totalWidth / 2 + headWidth / 2;
     scene.add(group);
     const now = performance.now();
-    const speechSchedule = revealSchedule(message); // Shared syllable timeline reused by the text and the visible-duration calculation.
+    const speechSchedule = options.instantText === true ? [] : revealSchedule(message); // Stage recitals display each complete couplet immediately; normal ambient speech keeps its syllable cadence.
     const lastSyllableAtMs = speechSchedule.length ? speechSchedule[speechSchedule.length - 1].revealAtMs : 0; // Do not fade before the last syllable appears.
     const minimumReadableMs = Math.max(message.length * 42 + 1800, lastSyllableAtMs / 0.75 + 1000); // Long sentences get a readable hold after their final speech tick.
     const event = {
@@ -945,7 +953,7 @@
     if (window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(speakerId)) return false;
     // The active event remains in this list through its final opacity fade,
     // so this releases the NPC only after the prior greeting is fully gone.
-    if (hasActiveGreetingFor(speakerId)) return false;
+    if (hasActiveGreetingFor(speakerId) || window.FestivalDialogue?.isStorytellingSpeaker?.(speakerId)) return false;
     const targetId = target.id;
     const proximityKey = `${speakerId}>${targetId}`; // Used by the existing dwell timer; relationship policy is intentionally deferred until a greeting is otherwise ready to fire.
     const key = greetPairKey(day, speakerId, targetId);
@@ -1045,14 +1053,18 @@
   }
 
   function updateGreetings(now) {
-    if (state.deps?.isDialogueOpen?.() || state.deps?.isPaused?.()) return;
-    if (window.AuthoredCutsceneRuntime?.isActive?.()) return; // Story scenes (e.g. the wedding's seated guests) stay quiet; scripted crowd() cheers still show.
+    const paused = !!(state.deps?.isDialogueOpen?.() || state.deps?.isPaused?.() || window.AuthoredCutsceneRuntime?.isActive?.()); // Story speech shares the normal ambient pause policy.
+    if (paused) {
+      window.FestivalDialogue?.updateStory?.(now, { area:state.deps?.getCurrentArea?.(), walkers:state.deps?.getNpcWalkers?.(), player:state.deps?.getPlayerPosition?.(), paused:true });
+      return;
+    }
     const day = Number(state.deps?.getDay?.()) || 1;
     ensureGreetingLedger(day);
     const area = state.deps.getCurrentArea();
     const walkers = (state.deps.getNpcWalkers?.() || []).filter(walker => walker.area === area
       || (walker.rec?.isChild && window.FamilyBabyAmbientVoice?.anchorFor?.(walker.rec.id)?.mapId === area)); // Carried infants may be in a new zone while their hidden walker is still by the basket.
     const player = state.deps.getPlayerPosition?.();
+    window.FestivalDialogue?.updateStory?.(now, { area, walkers, player, paused:false }); // Reuse the 200ms ambient scan; no new frame loop.
     if (player) {
       for (const walker of walkers) {
         const questLine = state.deps.getPendingRequestGreeting?.(walker.rec?.id);
@@ -1157,6 +1169,7 @@
   }
 
   function clear() {
+    window.FestivalDialogue?.resetStory?.();
     state.active.splice(0).forEach(dispose);
     state.proximity.clear();
     state.lastBabySpeech = null; // Reset world-scoped baby-babble diagnostics alongside the active bubble list.
@@ -1172,6 +1185,13 @@
     init,
     update,
     show,
+    isActive: event => state.active.includes(event), // Scripted sequences wait for the actual fade, not a guessed duration.
+    hasSpeechFor: id => state.active.some(event => event.speakerId === id), // Prevent overlap with an incidental greeting.
+    dismiss(event) { // Only the owning sequence's bubble is removed; unrelated ambient speech survives.
+      const index = state.active.indexOf(event);
+      if (index < 0) return false;
+      state.active.splice(index, 1); dispose(event); return true;
+    },
     companionTreasure,
     crowd,
     cheer: (root, options) => crowd(root, 'cheer', options),

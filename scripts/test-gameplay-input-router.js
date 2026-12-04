@@ -59,14 +59,14 @@ const sourceRows=[corpseRow,competingRow,navRow];
 assert.deepEqual(Array.from(router.selectNavigationRows(sourceRows,true).rows),[corpseRow,navRow]);
 assert.equal(sourceRows.length,3,'arbitration does not mutate provider candidates');
 let doorPresses=0, otherPresses=0;
-router.setClaims('nav-test',[{actionId:'action3',priorityClass:'ruinNavigation',onPress(){doorPresses++;}}]);
-router.setClaims('non-nav-test',[{actionId:'action3',priority:999999,showInArch:true,onPress(){otherPresses++;}}]);
-assert.equal(router.claimFor('action3').ownerId,'nav-test','navigation reservation outranks even a legacy numeric claim');
+router.setClaims('nav-test',[{actionId:'enterTravel',priorityClass:'ruinNavigation',onPress(){doorPresses++;}}]);
+router.setClaims('non-nav-test',[{actionId:'enterTravel',priority:999999,onPress(){otherPresses++;}}]);
+assert.equal(router.claimFor('enterTravel').ownerId,'nav-test','navigation reservation outranks even a legacy numeric claim');
 assert.equal(router.createActionArchLayout(sourceRows,'tool',false).slots[0],corpseRow);
 assert.equal(router.createActionArchLayout(sourceRows,'tool',false).slots[2],navRow);
 assert.equal(router.resolveVisibleSlotButton(sourceRows,3,'tool',false,null,false,false),navRow);
-assert.equal(router.canStartSelector('action3',()=>{throw Error('selector evaluated despite a claim');}),false);
-router.route('action3','press',{source:'nav'}); router.route('action3','release',{source:'nav'});
+assert.equal(router.canStartSelector('action3',()=>true),true,'a travel claim leaves Action 3 available');
+router.route('enterTravel','press',{source:'nav'}); router.route('enterTravel','release',{source:'nav'});
 assert.equal(doorPresses,1); assert.equal(otherPresses,0);
 router.clearClaims('nav-test'); router.clearClaims('non-nav-test');
 assert.equal(router.canStartSelector('action3',()=>true),true);
@@ -288,10 +288,10 @@ assert.equal(attackCount, 2, 'normal Action 2 attacks resume after contextual ow
 // Exercise the real gameplay press adapter with an overlapping keyboard/mouse/controller binding.
 const boundPress = game.slice(game.indexOf('      function routeBoundGameplayPress('), game.indexOf('      function publishControllerStatus('));
 vm.runInContext(fs.readFileSync('docs/js/input-bindings.js', 'utf8'), context);
-const remaps = { desktop: { interact: 'KeyE', interactA: 'KeyE', weaponSwitch: 'KeyR', interactB: 'KeyR', action1: 'Mouse0' },
-  controller: { interactA: 'Button2', interactB: 'Button3', action3: 'Button2', weaponSwitch: 'Button3', lockOn: 'Button11' } };
+const remaps = { desktop: { interact: 'KeyE', interactA: 'KeyE', weaponSwitch: 'KeyR', interactB: 'KeyR', action1: 'Mouse0', enterTravel: 'Space', jump: 'Space' },
+  controller: { interact: 'Button0', interactA: 'Button2', interactB: 'Button3', action3: 'Button2', weaponSwitch: 'Button3', lockOn: 'Button11', enterTravel: 'Button0' } };
 window.InputBindings.init({
-  INPUT_DEFAULTS: { actions: ['interactA', 'interactB'].map(id => ({ id, context: 'world' })) },
+  INPUT_DEFAULTS: { actions: ['enterTravel', 'interactA', 'interactB'].map(id => ({ id, context: 'world' })) },
   getInputBindings: () => remaps,
 });
 const worldTargets = new Map(); // Supplies live candidate availability at the physical edge.
@@ -328,14 +328,38 @@ release('controller:Button3');
 press('controller', 'Button11', 'controller:Button11');
 release('controller:Button11');
 assert.deepEqual(edges.splice(0).filter(([, edge]) => edge === 'press'), [['interactB','press'], ['weaponSwitch','press'], ['lockOn','press']]);
-worldTargets.set('action3', true);
-assert.equal(press('controller', 'Button2', 'controller:Button2', true), true, 'the selector preflight consumes live navigation');
-assert.equal(press('controller', 'Button2', 'controller:Button2'), true, 'the gameplay poll cannot dispatch the same physical edge again');
-release('controller:Button2');
-worldTargets.delete('action3');
+worldTargets.set('enterTravel', true);
+assert.equal(press('desktop', 'Space', 'keyboard:Space', true), true, 'Space enters a valid target before jumping');
+release('keyboard:Space');
+assert.equal(press('controller', 'Button0', 'controller:Button0', true), true, 'A enters a valid target before controller Interact/Jump');
+assert.equal(press('controller', 'Button0', 'controller:Button0'), true, 'another consumer cannot dispatch the same physical edge again');
+release('controller:Button0');
 press('controller', 'Button2', 'controller:Button2');
 release('controller:Button2');
-assert.deepEqual(edges.splice(0).filter(([, edge]) => edge === 'press'), [['action3','press'], ['interactA','press']], 'X preserves navigation and otherwise uses the live world interaction');
+remaps.controller.enterTravel = 'Button2';
+press('controller', 'Button2', 'controller:Button2');
+worldTargets.delete('enterTravel');
+release('controller:Button2');
+assert.deepEqual(edges.splice(0), [['enterTravel','press'],['enterTravel','release'],['enterTravel','press'],['enterTravel','release'],
+  ['interactA','press'],['interactA','release'],['enterTravel','press'],['enterTravel','release']], 'travel has priority on a remap and keeps its release when the target disappears');
+press('desktop', 'Space', 'keyboard:Space');
+release('keyboard:Space');
+press('controller', 'Button0', 'controller:Button0');
+release('controller:Button0');
+press('controller', 'Button2', 'controller:Button2');
+release('controller:Button2');
+worldTargets.delete('interactA');
+press('controller', 'Button2', 'controller:Button2');
+release('controller:Button2');
+assert.deepEqual(edges.splice(0).filter(([, edge]) => edge === 'press'), [['jump','press'],['interact','press'],['interactA','press'],['action3','press']], 'an unavailable travel target restores each normal action');
+window.GridTileAccessors = {getCurrentArea:()=> 'map_i_dev_random_ruin'};
+remaps.controller.enterTravel = 'Button0';
+assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',null,()=>false),'jump','dungeon A still jumps with no usable exit');
+assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',null,id=>id==='enterTravel'),'enterTravel','travel wins over the dungeon Jump fallback');
+const travelShift = {bindings:{Button0:'enterTravel'}}; // Used to test a held shift that offers travel on the same key as dungeon Jump.
+assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',travelShift,()=>false),'jump','an unavailable shifted travel action restores Jump');
+assert.equal(window.InputBindings.resolveActionForButton('controller','Button0',travelShift,id=>id==='enterTravel'),'enterTravel');
+delete window.GridTileAccessors;
 
 }
 

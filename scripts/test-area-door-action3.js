@@ -24,12 +24,12 @@ for (const mode of ['tool','item','none']) {
   assert.equal(prompt.resolveWorldPromptInputs([door],{slots:mixed},'touch')[0].actionId,'action3');
 }
 let count=0;
-router.setClaims('area-door-navigation',[{actionId:'action3',priorityClass:'areaNavigation',label:'Open Door',onPress:()=>count++}]);
-for(const source of ['keyboard:KeyF','controller:2','touch-arch:42','desktop-mouse:2']){
-  for(const id of ['action1','action2','dodge','interact']) assert.equal(router.route(id,'press',{source}),false);
-  assert.equal(router.route('action3','press',{source}),true);
-  router.route('action3','press',{source});
-  router.route('action3','release',{source});
+router.setClaims('area-door-navigation',[{actionId:'enterTravel',priorityClass:'areaNavigation',label:'Open Door',onPress:()=>count++}]);
+for(const source of ['keyboard:Space','controller:Button0','touch-arch:42','mouse:2']){
+  for(const id of ['action1','action2','action3','dodge','jump','interact','interactA','interactB']) assert.equal(router.route(id,'press',{source}),false);
+  assert.equal(router.route('enterTravel','press',{source}),true);
+  router.route('enterTravel','press',{source});
+  router.route('enterTravel','release',{source});
 }
 assert.equal(count,4);
 assert.equal(router.isAttackBlocked(),false);
@@ -44,7 +44,7 @@ assert(ruin.includes("manualDoor || kind === 'exit'"));
 // Navigation must never discard the independently computed corpse or tool rows.
 const ordinarySource = game.slice(game.indexOf('function computeActionButtonsImpl('),game.indexOf('// Fallback anchor for interactibles'));
 assert(!ordinarySource.includes('if (siteDoor) return'), 'an aimed entrance must not short circuit ordinary actions');
-assert(!ordinarySource.includes("action: 'use_spot'"), 'ordinary button provider must leave spot transitions to Action 3');
+assert(!ordinarySource.includes("action: 'use_spot'"), 'ordinary button provider must leave spot transitions to Enter / Travel');
 assert(ordinarySource.includes("getCorpseObjectForAction('obj_loot_corpse', furnitureAim.col, furnitureAim.row)"), 'corpse overlapping an entrance can be offered from its approach');
 const targetSource = game.slice(game.indexOf('function resolveObjActionTarget('),game.indexOf('function interruptBandagingForAction('));
 const corpse={id:'corpse'}, furniture={id:'door'};
@@ -60,4 +60,4 @@ assert.equal(overlap[0],butcher);
 assert.equal(overlap[1],second);
 assert.equal(overlap[2],door);
 assert(!game.includes('isChestAction?.(activeAction) && isPlayerInCombat()'), 'direct chest dispatch must not reintroduce the combat gate');
-console.log('Area/door Action 3 input and layout checks passed.');
+console.log('Enter / Travel input and third touch-slot checks passed.');

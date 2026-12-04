@@ -8,6 +8,7 @@ const expectedController = {
   interact: 'Button0',
   interactA: 'Button2',
   interactB: 'Button3',
+  enterTravel: 'Button0',
   dodge: 'Button1',
   action1: 'RightTrigger',
   action2: 'LeftTrigger',
@@ -68,7 +69,12 @@ const context = {
 vm.runInNewContext(fs.readFileSync('docs/config/scratchbones-config.js', 'utf8'), context);
 vm.runInNewContext(fs.readFileSync('docs/js/input-bindings.js', 'utf8'), context);
 
-const inputDefaults = context.window.SCRATCHBONES_CONFIG.game.input; // Uses the real shipped input config rather than a synthetic fixture.
+const inputConfig = context.window.SCRATCHBONES_CONFIG.game.input; // Authored defaults are projected into live maps just as game.js does.
+const inputDefaults = {
+  ...inputConfig,
+  desktop: Object.fromEntries(inputConfig.actions.filter(action => action.desktop).map(action => [action.id, action.desktop])),
+  controller: Object.fromEntries(inputConfig.actions.filter(action => action.controller).map(action => [action.id, action.controller])),
+};
 const live = {
   desktop: { sentinelDesktop: 'KeyZ' },
   controller: { stale: 'Button9' },
@@ -138,6 +144,13 @@ assert.equal(api.loadInputBindings().controller.musicModeToggle, 'Button10');
 
 assert.equal(api.getDefaultBindings('desktop').interactA, 'KeyE');
 assert.equal(api.getDefaultBindings('desktop').interactB, 'KeyR');
+assert.equal(api.getDefaultBindings('desktop').enterTravel, 'Space');
+assert.equal(api.bindingConflict('controller', 'Button0', 'enterTravel'), '', 'travel can share controller Interact/Jump');
+assert.equal(api.bindingConflict('desktop', 'Space', 'enterTravel'), '', 'travel can share desktop Jump');
+assert.equal(api.loadInputBindings().desktop.enterTravel, 'Space', 'older desktop bindings gain the default travel key');
+assert.equal(api.loadInputBindings().controller.enterTravel, 'Button0', 'older controller bindings gain the default travel button');
+assert.equal(api.resetDeviceToDefaults('desktop'), true);
+assert.equal(live.desktop.enterTravel, 'Space');
 assert.equal(api.actionLabel('interactA'), 'Interact A');
 assert.equal(api.actionLabel('interactB'), 'Interact B');
 assert.equal(api.bindingConflict('controller', 'Button3', 'interactB'), '', 'Interact B can share weapon swap');
@@ -149,3 +162,6 @@ assert.equal(api.loadInputBindings().controller.weaponSwitch, 'Button3');
 context.localStorage.getItem = () => JSON.stringify({ controller: { lockOn: 'Button9', weaponSwitch: 'Button11', interactA: null } });
 assert.equal(api.loadInputBindings().controller.lockOn, 'Button9', 'custom targeting binding survives load');
 assert.equal(api.loadInputBindings().controller.interactA, null, 'explicit unbind survives load');
+context.localStorage.getItem = () => JSON.stringify({ desktop: {enterTravel: 'KeyF'}, controller: {enterTravel: null} });
+assert.equal(api.loadInputBindings().desktop.enterTravel, 'KeyF', 'a saved travel remap survives load');
+assert.equal(api.loadInputBindings().controller.enterTravel, null, 'travel can be explicitly unbound');

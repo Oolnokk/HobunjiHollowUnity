@@ -115,8 +115,9 @@
       const useArch = button.inputAction === 'interact' && physicalSlot >= 0 && requiresInteractFallback(device); // Interact is unavailable on touch or Jump-owned controllers.
       const archAvailable = device !== 'controller' || controllerActionAvailable(archAction); // Don't suggest an unbound/stolen controller arch key.
       const worldInput = device === 'touch' ? null : button.worldInput || worldInputForButton?.(button, physicalSlot);
-      const actionId = worldInput || (button.navigationAction && device === 'controller' && !controllerActionAvailable('action3') ? '' : ((useArch ? (archAvailable ? archAction : '') :
-        button.inputAction || (button.action === 'climb_branch' ? 'jump' : archAction)) || ''));
+      const actionId = button.navigationAction ? (device === 'touch' ? 'action3' : 'enterTravel')
+        : worldInput || ((useArch ? (archAvailable ? archAction : '') :
+          button.inputAction || (button.action === 'climb_branch' ? 'jump' : archAction)) || '');
       const touchOverride = button.touchInputLabel || (physicalSlot >= 0 ? TOUCH_ACTION_LABELS[archAction] : null); // Name the real touch arch button, including item slots.
       return {
         actionId,
@@ -128,15 +129,12 @@
     const bindingDevice = device === 'controller' ? 'controller' : 'desktop'; // Mouse and keyboard share the desktop map.
     const bindings = currentBindings()[bindingDevice]; // Read the same physical bindings used to dispatch the press.
     const router = window.GameplayInputRouter;
+    const available = actionId => inputs.some((candidate, index) => candidate.actionId === actionId && buttons[index].allowed !== false); // Only a live row can reserve the input hint.
     for (const input of inputs) {
-      if (!router.isWorldInput(input.actionId) || !input.label) continue;
-      const binding = bindings?.[input.actionId]; // Check precedence only when world inputs share a key.
-      const otherWorldInput = input.actionId === 'interactA' ? 'interactB' : 'interactA';
-      if (binding !== bindings?.action3 && binding !== bindings?.[otherWorldInput]) continue;
-      const winner = window.InputBindings.resolveActionForButton(bindingDevice, binding, null, actionId =>
-        inputs.some((candidate, index) => candidate.actionId === actionId && buttons[index].allowed !== false
-          && (actionId !== 'action3' || buttons[index].navigationAction)));
-      if (winner !== input.actionId) input.label = '';
+      if (!input.label) continue;
+      const binding = bindings?.[router.canonicalActionId(input.actionId)]; // Includes legacy arch aliases and the live remap.
+      const winner = router.resolveWorldBindingAction(binding, bindings, available); // Applies the same travel-first order as the physical press.
+      if (winner && winner !== input.actionId) input.label = '';
     }
     return inputs;
   }

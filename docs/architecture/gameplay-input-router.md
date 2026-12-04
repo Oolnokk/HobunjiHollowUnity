@@ -11,7 +11,7 @@ This does not replace `InputBindings` (which supplies physical bindings and acti
 1. `InputBindings` maps keyboard, mouse, touch arch and controller events to
    semantic action IDs (`action1`, `action2`, `action3`, `interact`, etc.).
 2. Interaction providers declare actions via `setClaims(ownerId, claims)`.
-   The highest-priority advertised claim owns that semantic input; navigation reserves Action 3 over non-navigation claims. Existing tie behavior is preserved. Prefer a named `priorityClass` (`festivalPickup`, `npcCommand`, `mounted`, `equippedUtility`, `ruinControl`, `ruinNavigation`, `areaNavigation`) instead of choosing a global numeric priority. Numeric `priority` remains a local offset for a named category, or a legacy absolute value. `route(actionId, phase, detail, fallback)` offers
+   The highest-priority advertised claim owns that semantic input. Navigation providers claim `enterTravel`. Prefer a named `priorityClass` (`festivalPickup`, `npcCommand`, `mounted`, `equippedUtility`, `ruinControl`, `ruinNavigation`, `areaNavigation`) instead of choosing a global numeric priority. Numeric `priority` remains a local offset for a named category, or a legacy absolute value. `route(actionId, phase, detail, fallback)` offers
    the event to the current owner, and calls the optional fallback only when
    no active claim consumes the event.
 3. A claimed **press stays owned through release** even after its provider
@@ -26,8 +26,10 @@ This does not replace `InputBindings` (which supplies physical bindings and acti
    `{ canceled: true }`.
 4. Interact A and Interact B are independently remappable. Their defaults are
    E/R on desktop and X/Y on controller. A live world action wins over other
-   uses of the same physical binding. Area navigation retains Action 3 when it
-   shares X. The touch arch projects those actions onto its existing buttons.
+   uses of the same physical binding. Enter / Travel defaults to Space on
+   desktop and A on controller. It takes priority over Interact A, Interact B,
+   and gameplay fallbacks when an eligible target is available. The touch
+   arch projects those actions onto its existing buttons.
    Floating prompts color the displayed binding blue for Interact A and
    yellow for Interact B. A shared binding is shown on the row that owns it.
    The legacy controller Interact binding (A by default) offers explicitly
@@ -97,10 +99,11 @@ latching and the actual combat tap/hold input machine.
 ## Area transitions and manual doors
 
 Ordinary area entry/exit, farmhouse thresholds, authored interior doors and
-manual ruin doors exclusively use semantic Action 3. The game and ruin
-provider advertise their validated targets through the canonical router;
-the shared arch fixes navigation in physical slot 3. Generic Interact,
-Dodge, Action 1 and walking over a threshold cannot execute navigation.
+manual ruin doors use Enter / Travel. The game and ruin provider advertise
+their validated targets through the canonical router. Touch places that action
+in physical slot 3. Keyboard and controller keep a separate Action 3 for
+equipment. A and Space fall through to their configured actions when no travel
+target is available. Area changes require a validated Enter / Travel press.
 Scripted cutscenes, fast travel, respawns and NPC movement are unchanged.
 The router snapshot exposes the owner and input for mobile diagnostics.
 
@@ -128,7 +131,7 @@ The camera/cursor interaction ray and the ground-tile reticle probe are target-d
 
 ### Shared interaction targeting authority
 
-`window.InteractionTargeting` owns the immutable camera/cursor ray sample, box focus and filtered nearest-mesh selection. It reuses the ray only when the exact camera world matrix, inverse projection matrix and reticle coordinates agree, not merely because two input edges happen in the same frame. RangedWeapons supplies its existing box intersection, hostile geometry and sight/cover backend once during init; interaction queries do not use projectile launch convergence. Furniture and ruin providers already consume the neutral authority. Providers remain responsible for area, physical reach, floor/elevation, authored hit volumes and alpha masks; Action 3 navigation and independent Action 1/2 actions still compete only in the input router. No global scene traversal or extra frame callback is introduced.
+`window.InteractionTargeting` owns the immutable camera/cursor ray sample, box focus and filtered nearest-mesh selection. It reuses the ray only when the exact camera world matrix, inverse projection matrix and reticle coordinates agree, not merely because two input edges happen in the same frame. RangedWeapons supplies its existing box intersection, hostile geometry and sight/cover backend once during init; interaction queries do not use projectile launch convergence. Furniture and ruin providers already consume the neutral authority. Providers remain responsible for area, physical reach, floor/elevation, authored hit volumes and alpha masks. The input router arbitrates shared bindings. No global scene traversal or extra frame callback is introduced.
 
 Farm livestock, individual nest contents and bandit tent canvases now use the same mesh-hit ordering and normalized raycaster setup, retaining their distinct alpha and reach validation. The tent and livestock queries also reject intervening solid geometry using the existing setting-independent sight backend. Climbing uses the neutral box API, and Pixel Probe reports camera samples/reuses, box/mesh queries and sight queries. Ground-tile crops, rubble and existing intentionally tile-addressed world objects retain their own targeting contracts; this is not a conversion of every tile action into a mesh interaction.
 

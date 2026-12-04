@@ -7,6 +7,7 @@
   let archRevision = 0; // Game's action-bar cache invalidates only when the winning visible contextual arch action changes.
   let archSignature = '[null,null,null,null,null]'; // Empty five-slot baseline; unrelated first claim must not invalidate HUD.
   const ARCH_INPUT_IDS = Object.freeze(['action1','action2','action3','action4','action5']); // Same five bound semantic inputs as the physical action arch.
+  const WORLD_INPUT_IDS = Object.freeze(['enterTravel','interactA','interactB']); // Shared precedence for physical presses and their prompt hints.
   let combatResolver = () => false; // Injected player combat state; used to prevent beginning or resuming world hold interactions in combat.
   let contextResolver = () => false; // Injected visible action-arch override check; used to arbitrate combat even before a button is pressed.
   const interruptedHolds = new Set(); // World hold action kinds invalidated by combat until their original physical input is released.
@@ -37,7 +38,7 @@
   function beginContextPress(pressId, actionId, label = actionId) {
     pressId = String(pressId || '').trim();
     actionId = canonicalActionId(actionId);
-    if (!pressId || (actionId !== 'action1' && actionId !== 'action2' && !isWorldInput(actionId))) return false;
+    if (!pressId || (actionId !== 'action1' && actionId !== 'action2' && actionId !== 'interactA' && actionId !== 'interactB')) return false;
     if (contextPresses.has(pressId)) return true; // Repeats never replace the owner of an already-held button.
     contextPresses.set(pressId, { actionId, label: String(label || actionId), chestInteraction: isChestAction(label) });
     revision++;
@@ -235,7 +236,7 @@
     return Object.hasOwn(CLAIM_PRIORITY, category) ? CLAIM_PRIORITY[category] + local : local;
   }
   function isNavigationClaim(claim) {
-    return claim.actionId === 'action3' && (claim.priorityClass === 'areaNavigation' || claim.priorityClass === 'ruinNavigation');
+    return claim?.actionId === 'enterTravel' && (claim.priorityClass === 'areaNavigation' || claim.priorityClass === 'ruinNavigation');
   }
   function outranks(claim, best) {
     if (!best) return true;
@@ -265,18 +266,22 @@
   function worldInputForSlot(actionId) {
     return actionId === 'action1' ? 'interactA' : actionId === 'action2' ? 'interactB' : actionId;
   }
-  function isWorldInput(actionId) { return actionId === 'interactA' || actionId === 'interactB'; }
+  function isWorldInput(actionId) { return WORLD_INPUT_IDS.includes(actionId); }
+
+  function resolveWorldBindingAction(button, bindings, available, shiftedAction) {
+    if (!button) return null;
+    for (const actionId of WORLD_INPUT_IDS) {
+      if ((bindings?.[actionId] === button || shiftedAction === actionId) && available(actionId)) return actionId;
+    }
+    return null;
+  }
 
   function resolveBindingAction(device, button, heldShift, bindings, actionContext, area, pickupAvailable, worldAvailable) {
-    if (button && worldAvailable) {
-      // Preserve Action 3 navigation on its shared default X. Other Action 3 uses are ordinary fallbacks.
-      if (bindings.action3 === button && (bindings.interactA === button || bindings.interactB === button)
-          && worldAvailable('action3')) return 'action3';
-      if (bindings.interactA === button && worldAvailable('interactA')) return 'interactA';
-      if (bindings.interactB === button && worldAvailable('interactB')) return 'interactB';
-    }
-    if (heldShift?.bindings?.[button]) return heldShift.bindings[button];
-    if (dungeonJumpOwnsButton(device, button, heldShift, bindings, area)) return 'jump';
+    const shiftedAction = heldShift?.bindings?.[button]; // The held mode may supply either a world input or an ordinary fallback.
+    const worldAction = worldAvailable && resolveWorldBindingAction(button, bindings, worldAvailable, shiftedAction);
+    if (worldAction) return worldAction;
+    if (shiftedAction && (!worldAvailable || !isWorldInput(shiftedAction))) return shiftedAction;
+    if (dungeonJumpOwnsButton(device, button, null, bindings, area)) return 'jump'; // Any eligible shifted action already won above.
     if (bindings.toolSelect === button && pickupAvailable?.()) return 'toolSelect';
     return Object.keys(bindings).find(actionId => bindings[actionId] === button && actionContext(actionId) === 'gameplay') || null;
   }
@@ -473,6 +478,8 @@
     canonicalActionId,
     worldInputForSlot,
     isWorldInput,
+    resolveWorldBindingAction,
+    isNavigationClaim,
     route,
     routePhysical,
     tapPhysical,

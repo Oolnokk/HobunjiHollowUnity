@@ -380,6 +380,7 @@ window.SCRATCHBONES_CONFIG = {
         { "id": "interact", "label": "Interact / Tool Arch", "desktop": "KeyE", "controller": "Button0" },
         { "id": "interactA", "label": "Interact A", "desktop": "KeyE", "controller": "Button2", "context": "world" },
         { "id": "interactB", "label": "Interact B", "desktop": "KeyR", "controller": "Button3", "context": "world" },
+        { "id": "enterTravel", "label": "Enter / Travel", "desktop": "Space", "controller": "Button0", "context": "world" },
         { "id": "dodge", "label": "Dodge", "desktop": "ShiftLeft", "controller": "Button1" },
         { "id": "jump", "label": "Jump / Climb", "desktop": "Space", "controller": null },
         { "id": "action1", "label": "Tool/Item Action 1", "desktop": "Mouse0", "controller": "RightTrigger" },
