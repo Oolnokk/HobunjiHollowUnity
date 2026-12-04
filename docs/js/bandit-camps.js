@@ -4,7 +4,7 @@
   // Bandit camps — temporary-locale zone adapter, props, lifecycle,
   // companion perception, tent interaction, and corpse loot.
   let deps = null;
-  const BANDIT_TENT_PIECE_URL = 'config/pieces/bandit-tent.json'; // Authored Researcher-style House Editor piece used by every bandit-camp tent.
+  const BANDIT_TENT_PIECE_URL = 'config/pieces/bandit-tent.json'; // Garanki's authored tent, resized to the existing bandit-camp footprint.
   let _banditTentPiece = null; // Cached authored tent piece consumed by buildBanditTentMesh().
   let _banditTentPiecePromise = null; // Shared in-flight fetch so repeated camp setup never duplicates the piece request.
 
@@ -853,24 +853,119 @@
     return candidates; // Never put an escapee on a solid tile just to satisfy the quota.
   }
 
-  function simpleHydraPoint(rec, exterior = false) {
-    if (exterior) {
-      const angle = deps.rnd() * Math.PI * 2;
-      const distance = deps.TILE * (1.0 + deps.rnd() * 2.6);
-      return {
-        x: rec.homeX + Math.cos(angle) * distance,
-        y: rec.homeY + Math.sin(angle) * distance,
-      };
-    }
-    const tents = rec.props.filter(o => o.type === 'tent' && !o.destroyed);
-    const tent = tents.length ? tents[Math.floor(deps.rnd() * tents.length)] : null;
-    if (!tent) return { x: rec.homeX, y: rec.homeY };
+  // A reinforcement walks down the tent's own outward centerline. The
+  // stamped footprint remains solid to everyone else, including this actor
+  // after it has crossed the threshold. No extra collision-provider scan.
+  function tentExitPlan(rec, tent) {
     const center = banditTentCenterPx(tent);
-    const angle = deps.rnd() * Math.PI * 2;
-    return {
-      x: center.x + Math.cos(angle) * deps.TILE * 0.45,
-      y: center.y + Math.sin(angle) * deps.TILE * 0.45,
-    };
+    const front = ((Math.round((Number(tent.rot) || 0) / 90) % 4) + 4) % 4;
+    const [dx, dy] = [[0, 1], [1, 0], [0, -1], [-1, 0]][front]; // Same +row convention as hunting camps.
+    const edge = (dx ? tent.w : tent.h) * deps.TILE / 2; // Distance from center to front footprint edge.
+    const halfDoor = (dx ? tent.h : tent.w) * deps.TILE * 0.38; // Garanki's doorway spans 80% of the resized canvas width.
+    const distance = edge + deps.TILE * 0.65; // Clear the entire ground collider before restoring normal AI.
+    return { tentId: tent.id, campId: rec.instance.id, zoneId: rec.zoneId,
+      startX: center.x, startY: center.y, dx, dy, edge, halfDoor,
+      exitX: center.x + dx * distance, exitY: center.y + dy * distance };
+  }
+
+  function allowsTentExitStep(actor, area, tentId, x, y, fromX, fromY, half = 0) {
+    const p = actor?._banditTentExit;
+    if (!actor?.isBandit || !p || p.tentId !== tentId || p.zoneId !== area || actor.areaId !== area ||
+        actor.banditCampInstanceId !== p.campId || ![x,y,fromX,fromY].every(Number.isFinite)) return false;
+    const progress = (fromX-p.startX)*p.dx + (fromY-p.startY)*p.dy;
+    const next = (x-p.startX)*p.dx + (y-p.startY)*p.dy;
+    const side = (x-p.startX)*p.dy - (y-p.startY)*p.dx;
+    const actualProgress = (actor.x-p.startX)*p.dx + (actor.y-p.startY)*p.dy;
+    // Pure predicate: speculative path probes cannot consume permission, walk
+    // backwards, cross another tent, or reopen the door from outside.
+    const bodyClear = p.edge + Math.max(0,half) * deps.TILE; // A center outside the tent may still have its back foot inside.
+    return Number.isFinite(actualProgress) && actualProgress >= -0.001 && actualProgress <= bodyClear &&
+      progress >= -0.001 && progress <= bodyClear && next >= Math.max(progress,actualProgress) - 0.001 &&
+      Math.abs(side) + half * deps.TILE <= p.halfDoor;
+  }
+
+  function advanceTentExit(actor, dt, moveToward) {
+    const p = actor._banditTentExit; // Only the staged camp reinforcement owns this short route.
+    if (!p) return { moving:false, aimAngle:actor.facing || 0 };
+    const aimAngle = Math.atan2(p.dy, p.dx);
+    if (actor.banditCampInstanceId !== p.campId || actor.areaId !== p.zoneId ||
+        !actor.isBandit || !Number.isFinite(actor.x) || !Number.isFinite(actor.y)) {
+      delete actor._banditTentExit;
+      return { moving:false, aimAngle };
+    }
+    const clear = () => (actor.x-p.startX)*p.dx + (actor.y-p.startY)*p.dy >= p.edge + deps.TILE*0.5;
+    if (clear()) {
+      delete actor._banditTentExit;
+      return { moving:false, aimAngle };
+    }
+    const moving = moveToward(actor,p.exitX,p.exitY,actor.def?.moveSpeed || deps.TILE,dt,{pursuit:false,tentExit:true});
+    if (clear()) {
+      delete actor._banditTentExit;
+      window.__farmLog?.('[bandits] ' + actor.id + ' cleared the one-way tent doorway.', 'wildlife');
+    }
+    return { moving, aimAngle };
+  }
+
+  // Test all corners of the destination against the existing camp placement
+  // view. A blocked entrance is not a reason to spend a reserve slot.
+  function validCampExteriorPoint(rec, x, y, baseHeight, ownTentId = null) {
+    const view = _banditZoneViews.get(rec.zoneId);
+    if (!view) return true; // Headless lifecycle fixtures have no stamped view.
+    const grid = deps.zoneScenes?.get(rec.zoneId)?.grid;
+    const half = deps.TILE * 0.45;
+    for (const [ox,oy] of [[0,0],[-half,-half],[half,-half],[-half,half],[half,half]]) {
+      const col = Math.floor((x+ox)/deps.TILE), row = Math.floor((y+oy)/deps.TILE);
+      const tile = view.tiles[row]?.[col], runtime = grid?.[row]?.[col]; // Separate authored occupancy from live terrain.
+      const ownTile = ownTentId != null && tile?.occupiedBy === ownTentId;
+      if (runtime?.incline || runtime?.mapBoundary || (runtime && deps.TileType &&
+          (runtime.type === deps.TileType.ROCK || runtime.type === deps.TileType.SHRUB))) return false;
+      if (!window.WildernessPlacementRules.tentEscapeTerrainAllowed(tile,
+          ownTile && runtime?._banditTentCollisionId === ownTentId ? null : runtime,
+          baseHeight,ownTile ? ownTentId : rec.instance.id)) return false;
+    }
+    return !window.WorldCollision?.blocksBox?.(rec.zoneId,x/deps.TILE,y/deps.TILE,0.45);
+  }
+
+  function validTentExitRoute(rec,tent,plan,baseHeight) {
+    // Check the whole straight route with a conservative body radius, not just
+    // the destination. This runs once per reinforcement, not every frame.
+    const length = plan.edge + deps.TILE*.65;
+    const steps = Math.ceil(length/(deps.TILE*.2));
+    for (let i=0;i<=steps;i++) {
+      const distance=length*i/steps;
+      if (!validCampExteriorPoint(rec,plan.startX+plan.dx*distance,plan.startY+plan.dy*distance,
+          baseHeight,tent.id)) return false;
+    }
+    return true;
+  }
+
+  function simpleHydraPoint(rec, exterior = false) {
+    const view = _banditZoneViews.get(rec.zoneId);
+    const tents = rec.props.filter(o => o.type === 'tent');
+    if (!exterior) {
+      const intact = tents.filter(t => !t.destroyed && !t.burning);
+      const plans = intact.map(t => ({ tent:t, plan:tentExitPlan(rec,t) })).filter(({tent,plan}) =>
+        validTentExitRoute(rec,tent,plan,view?.tiles[tent.y]?.[tent.x]?.height));
+      if (plans.length) {
+        const plan = plans[Math.floor(deps.rnd()*plans.length)].plan;
+        return { x:plan.startX, y:plan.startY, tentExit:plan };
+      }
+      if (intact.length) return null; // Retry instead of spawning inside a sealed tent.
+    }
+    const homeHeight = view?.tiles[Math.floor(rec.homeY/deps.TILE)]?.[Math.floor(rec.homeX/deps.TILE)]?.height;
+    if (exterior || view) {
+      for (let i=0;i<12;i++) {
+        const angle = deps.rnd() * Math.PI * 2;
+        const distance = deps.TILE * (1.0 + deps.rnd() * 2.6);
+        const x = rec.homeX + Math.cos(angle)*distance, y = rec.homeY + Math.sin(angle)*distance;
+        if (validCampExteriorPoint(rec,x,y,homeHeight)) return { x,y };
+      }
+      for (const tent of tents) {
+        const point = tentEscapePoint(rec,tent).find(p => validCampExteriorPoint(rec,p.x,p.y,homeHeight));
+        if (point) return point;
+      }
+    }
+    return validCampExteriorPoint(rec,rec.homeX,rec.homeY,homeHeight) ? { x:rec.homeX,y:rec.homeY } : null;
   }
 
   // Reinforcement ranks are drawn in proportion to what is left in the camp's reserve, so a
@@ -986,8 +1081,9 @@
     const creatureKey = String(variant?.companionCreatureKey || 'dabinggi-hound');
     const angle = deps.rnd() * Math.PI * 2;
     const distance = deps.TILE * 0.8;
-    const spawnX = beastmaster.x + Math.cos(angle) * distance;
-    const spawnY = beastmaster.y + Math.sin(angle) * distance;
+    const emergence = beastmaster._banditTentExit; // Companions are not bandits: spawn beside the exit, never inside the solid tent.
+    const spawnX = emergence?.exitX ?? beastmaster.x + Math.cos(angle) * distance;
+    const spawnY = emergence?.exitY ?? beastmaster.y + Math.sin(angle) * distance;
     const genotypeKind = window.CreatureGenetics?.SPECIES_ALIAS?.[creatureKey] || creatureKey; // Resolves coat aliases for the standard genetics roll.
     const genotype = window.CreatureGenetics?.makeDefaultGenotype?.(genotypeKind) || null; // The factory uses this to paint the hound's coat, patterns, and eyes.
     const hound = deps.makeCreatureEntity(creatureKey, spawnX, spawnY, {
@@ -1059,6 +1155,7 @@
     if (escape && !escape.points.length) escape.points = tentEscapePoint(rec, escape.tent);
     if (escape && !escape.points.length) return null; // Retry after the tent footprint opens rather than claiming an impossible position.
     const point = escape ? escape.points[escape.spawned % escape.points.length] : simpleHydraPoint(rec, exterior); // Distribute escapees outside the actual tent.
+    if (!point) return null; // No viable doorway or exterior ground; keep the reserve for retry.
     rec.reserveByRank[rank]--; // Claimed before the async avatar build: concurrent callers can never spawn past the camp's reserve.
     const claims = rec.pendingRankClaims ||= {}; // Death/save during an awaited avatar build must include this claimed slot.
     claims[rank] = (claims[rank] || 0) + 1;
@@ -1071,6 +1168,7 @@
           homeY: rec.homeY,
           banditCampInstanceId: rec.instance.id,
           banditCampZoneId: rec.zoneId, banditCampRank: rank, // Exact encounter identity for the death event.
+          ...(point.tentExit ? { _banditTentExit: point.tentExit } : {}), // Only ordinary inside-tent reinforcements get an exit permit.
           state: 'idle',
         },
         nameOverride, captainIdentity: rank === 'captain' ? rec : null,
@@ -1158,9 +1256,18 @@
     const prior = c?._tothalTentShelter; // Exact pre-storm draw visibility, position and area for this bandit.
     if (!prior) return;
     delete c._tothalTentShelter;
-    if (c.health <= 0 || c.tzatzulCapturedBy || c.areaId !== 'map_i_tothal_storm_tent_' + prior.zoneId) return; // Cleanup owns only its temporary interior, never another system's real relocation.
+    if (c.health <= 0 || c.tzatzulCapturedBy || c.areaId !== 'map_i_tothal_storm_tent_' + prior.zoneId) {
+      delete c._banditTentExit; // Never keep a permit when a different owner has relocated the actor.
+      return;
+    }
     c.areaId = prior.areaId;
-    c.x = camp?.homeX ?? prior.x; c.y = camp?.homeY ?? prior.y; // A regenerated/removed camp must not strand the actor in a fake interior.
+    const exit = c._banditTentExit; // Preserve the precise in-progress doorway location only for its still-live original tent.
+    const tent = exit && camp?.instance?.id === exit.campId && camp.props?.find(p=>p.id===exit.tentId && !p.destroyed && !p.burning);
+    if (tent) { c.x=prior.x; c.y=prior.y; }
+    else {
+      delete c._banditTentExit;
+      c.x = camp?.homeX ?? prior.x; c.y = camp?.homeY ?? prior.y;
+    }
     c.state = 'idle';
     const visibility = prior.visibility || {};
     const objects = [c.avatarRef?.group, c.groundShadow, c._banditToolHolder, c._banditRangedToolHolder];
@@ -2111,7 +2218,8 @@
 
   window.BanditCamps = {
     init, captureRetirements, memberSaveCommitted,
-    _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape, drainTentEscapes, finishBurnBanditTent, zoneViews: _banditZoneViews },
+    allowsTentExitStep, advanceTentExit, // Shared native creature movement, not a separate teleport or AI scheduler.
+    _simpleHydra: { campInstances: _banditCampInstances, update: updateSimpleHydra, spawnBandit: spawnSimpleHydraBandit, rankFor: simpleHydraRank, flaskerCountForGrunts, queueTentEscape, drainTentEscapes, finishBurnBanditTent, zoneViews: _banditZoneViews, tentExitPlan, simpleHydraPoint },
     tothalShelterSnapshot: () => ({ storm: window.TothalBlizzard?.currentState?.()?.storm || 0,
       shelteredZones: [...tothalShelteredCampZones],
       residentCount: [...deps.hostileObjects].filter(c => !!c._tothalTentShelter).length }), // Mobile-copyable garrison audit. // Test seam: executes the camp reinforcement lifecycle without a full zone.

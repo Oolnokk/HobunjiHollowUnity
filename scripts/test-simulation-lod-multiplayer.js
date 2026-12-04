@@ -36,6 +36,12 @@ assert.equal(sleeping(), false, 'a guest 2 tiles away wakes the camp even though
 guest.areaId = 'cave'; // guest walks into another zone: it no longer keeps this camp awake
 tick();
 assert.equal(sleeping(), true, 'a player in a different area does not hold the camp awake');
+bandit._banditTentExit = {tentId:'one-way'}; // An emerging reinforcement cannot be parked before clearing its door.
+tick();
+assert.equal(sleeping(), false, 'a pending exit wakes even a distant bandit');
+delete bandit._banditTentExit;
+tick();
+assert.equal(sleeping(), true, 'normal distant sleep resumes once the exit is complete');
 
 assert.equal(reg.distanceToNearestPlayer(0, 0), 0);
 assert.equal(reg.distanceToNearestPlayer(5, 0, { areaId: 'nowhere', strict: true }), Infinity);
