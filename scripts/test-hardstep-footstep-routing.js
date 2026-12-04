@@ -279,6 +279,20 @@ assert.notStrictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: T
 delete context.window.TothalBlizzard;
 season = 'Longpour';
 assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: TileType.GRASS }), 'grass');
+// Muting or invalid caller gain must not consume pooled voices or produce either layer.
+const footstepSettings = context.window.SCRATCHBONES_CONFIG.game.audio.footsteps; // Live mixer used by the production path.
+played.length = 0;
+footstepSettings.volume = 0;
+audio.playFootstepSfx('farm', { ...grassTile, water: 4 });
+assert.equal(played.length, 0, 'zero footstep mixer gain must mute both layers');
+footstepSettings.volume = 1;
+audio.playFootstepSfx('farm', { ...grassTile, water: 4 }, NaN);
+assert.equal(played.length, 0, 'invalid gain must not start either layer');
+audio.playFootstepSfx('farm', { ...grassTile, water: -4 });
+assert.deepStrictEqual(played, ['grass.mp3'], 'negative water clamps to dry');
+played.length = 0;
+audio.playFootstepSfx('farm', { ...grassTile, water: 100 });
+assert.deepStrictEqual(played, ['water.mp3'], 'excess water clamps to full wet');
 const strideState = {}; // Used to prove the player cadence accumulator still reaches a footfall after enough actual distance.
 assert.strictEqual(audio.footstepAdvance(strideState, 20, 50), false, 'partial stride should not fire early');
 assert.strictEqual(audio.footstepAdvance(strideState, 31, 50), true, 'crossing the stride distance should fire a footstep');
