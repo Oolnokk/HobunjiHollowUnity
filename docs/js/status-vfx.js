@@ -48,7 +48,7 @@ function frame({deltaMs}){
      if(cycleSprites>=MAX_CYCLE_SPRITES||!def.layers.some(l=>l.enabled))continue;
      const demand=global.ParticleCompositor.capacityFor(def); // Do not permanently start a partially allocated multi-anchor condition.
      if(demand.sprites>Math.min(20,MAX_CYCLE_SPRITES-cycleSprites))continue;
-     const i=global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:state.anatomy,loop:true,budget:12,spriteBudget:Math.min(20,MAX_CYCLE_SPRITES-cycleSprites),...(id==='windblownStamina'?{emissionDirection:()=>global.ResourceSystem?.getWindblownDirection?.(entity)}:{})});
+     const i=global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:state.anatomy,loop:true,requireComplete:true,budget:12,spriteBudget:Math.min(20,MAX_CYCLE_SPRITES-cycleSprites),...(id==='windblownStamina'?{emissionDirection:()=>global.ResourceSystem?.getWindblownDirection?.(entity)}:{})});
      if(i){state.loops.set(id,i);cycleSprites+=i.spriteCapacity||0;}
    }
    for(const [id,i] of state.loops)if(!state.amounts[id]){i?.dispose();state.loops.delete(id);}
