@@ -32,17 +32,19 @@
   const NEAR_FOOTSTEP_ALWAYS_TILES = 3;
   const FAR_FOOTSTEP_VOICE_WINDOW_MS = 250;
   const FAR_FOOTSTEP_VOICE_CAP = 6;
-  const farFootstepStarts = []; // Start times inside the current window, oldest first.
+  const farFootstepStarts = []; // One timestamp per requested audio layer inside the current window, oldest first.
+  const FOOTSTEP_MIN_PLAY_VOLUME = 0.002; // Shared audibility threshold for playback and far-crowd voice reservation.
   let farFootstepsDropped = 0;
-  function nonPlayerFootstepVoiceAvailable(source) {
+  function nonPlayerFootstepVoiceAvailable(source, voiceCount) {
     const player = deps?.player;
     const tile = deps?.TILE || 64;
     if (player && Number.isFinite(source?.x) && Number.isFinite(source?.y)
       && Math.hypot(source.x - player.x, source.y - player.y) <= NEAR_FOOTSTEP_ALWAYS_TILES * tile) return true;
     const now = performance.now();
     while (farFootstepStarts.length && now - farFootstepStarts[0] > FAR_FOOTSTEP_VOICE_WINDOW_MS) farFootstepStarts.shift();
-    if (farFootstepStarts.length >= FAR_FOOTSTEP_VOICE_CAP) { farFootstepsDropped++; return false; }
-    farFootstepStarts.push(now);
+    // Reserve the entire crossfade or drop the entire distant step; never distort its mix to fit one remaining slot.
+    if (farFootstepStarts.length + voiceCount > FAR_FOOTSTEP_VOICE_CAP) { farFootstepsDropped++; return false; }
+    for (let i = 0; i < voiceCount; i++) farFootstepStarts.push(now);
     return true;
   }
   let footstepPlayRequestCount = 0; // Shown in mobile diagnostics to prove cadence reached actual media playback.
@@ -568,7 +570,7 @@
     // falloff math going through a NaN position) throws a hard
     // Uncaught TypeError the instant it's assigned to <audio>.volume,
     // instead of just silently muting like an out-of-range number would.
-    if (!Number.isFinite(volume) || volume <= 0.002) return;
+    if (!Number.isFinite(volume) || volume <= FOOTSTEP_MIN_PLAY_VOLUME) return;
     const postFx = { ...FOOTSTEP_POST_FX[surfaceKey], ...(footstepCfg.surfaces?.[surfaceKey] || {}) };
     const urls = postFx.urls || (postFx.url ? [postFx.url] : null);
     const finalVolume = Math.min(1, volume * Math.max(0, Number(postFx.volumeMul) || 1));
@@ -673,8 +675,11 @@
     if (audioCfg.enabled === false) return;
     const footstepCfg = audioCfg.footsteps || {};
     if (footstepCfg.enabled === false) return;
-    if (opts.source && opts.source !== deps.player && !opts.heavy && !nonPlayerFootstepVoiceAvailable(opts.source)) return; // Far crowd steps share a voice budget; lunge thuds are combat cues.
     const heavy = !!opts.heavy;
+    const baseVolume = Math.max(0, Math.min(1, Number(footstepCfg.volume ?? 0.65))); // A zero mixer setting must remain silent.
+    const volume = baseVolume * Math.max(0, Number(audioCfg.sfxVolume ?? 1))
+      * Math.max(0, volumeScale) * Math.max(0, Number(FOOTSTEP_BASE.volume) || 0.26); // Shared base gain before applying either layer.
+    if (!Number.isFinite(volume) || volume <= FOOTSTEP_MIN_PLAY_VOLUME) return;
     const contactKey = footstepSurfaceKey(area, tile?.type ?? null, tile); // Resolved contact, including weather and authored floors.
     const authored = Object.hasOwn(FOOTSTEP_POST_FX, tile?.footstepSurfaceOverride); // Furniture sounds ignore the terrain below them.
     const wetFraction = authored ? 0 : deps.clamp((Number(tile?.water) || 0) / deps.MAX_WATER, 0, 1);
@@ -685,17 +690,26 @@
     const blend = slush ? deps.clamp(window.EnvironmentSurfaceMicroPlateau?.slushDepthFraction?.() ?? 0.5, 0, 1) : rain ? wetFraction : 0; // Fall back to the seasonal baseline if an older weather script is cached.
     const substrateWeight = 1 - blend; // Fade the substrate out as the covering deepens.
     const overlayWeight = blend * (rain ? FOOTSTEP_WATER_BLEND_MAX : 1); // Retain the established rainwater gain ceiling.
-    const surfaceKey = slush || (rain && blend >= 0.5) ? overlayKey : substrateKey; // Existing diagnostics describe the principal audible contact.
+    const substrateVolume = volume * substrateWeight; // Requested gain before the substrate recording's own calibration.
+    const overlayVolume = volume * overlayWeight; // Requested gain before the wet recording's own calibration.
+    const playSubstrate = substrateVolume > FOOTSTEP_MIN_PLAY_VOLUME; // Match the playback helper's cutoff.
+    const playOverlay = !!overlayKey && overlayVolume > FOOTSTEP_MIN_PLAY_VOLUME;
+    const voiceCount = Number(playSubstrate) + Number(playOverlay); // Reserve actual requested layers, not just footfall events.
+    if (!voiceCount) return;
+    if (opts.source && opts.source !== deps.player && !heavy && !nonPlayerFootstepVoiceAvailable(opts.source, voiceCount)) return;
+    const surfaceKey = playOverlay && (!playSubstrate || slush || overlayWeight >= substrateWeight) ? overlayKey : substrateKey; // Diagnostics follow a layer that actually plays.
     lastFootstepSfxDebug = {
       area: String(area || ''),
       tileType: tile?.type ?? null,
       surfaceKey,
+      contactKey,
       wetFraction,
       substrateKey,
       substrateWeight,
       overlayKey,
       overlayWeight,
       blend,
+      voiceCount,
       heavy,
       url: null,
       normalizationReady: false,
@@ -716,14 +730,11 @@
       lastFootstepDebugSurface = surfaceKey;
       window.__farmLog?.(`[footstep] area=${String(area || '-')} surface=${surfaceKey} tile=${String(tile?.type ?? '-')} wet=${wetFraction.toFixed(2)} substrate=${substrateKey}:${substrateWeight.toFixed(2)} overlay=${overlayKey || '-'}:${overlayWeight.toFixed(2)}`, 'audio');
     }
-    const baseVolume = Math.max(0, Math.min(1, Number(footstepCfg.volume) || 0.65));
-    const volume = baseVolume * Math.max(0, Number(audioCfg.sfxVolume ?? 1))
-      * Math.max(0, volumeScale) * Math.max(0, Number(FOOTSTEP_BASE.volume) || 0.26);
     const spatial = opts.source && opts.source !== deps.player ? combatAudioSpatial(opts.source, { earshotTiles: 9 }) : null; // NPC/hostile footfalls come from their real location.
     // Both layers use the same spatial route, heavy-landing behavior and existing pools.
     // The playback helper skips inaudible/zero gains before selecting a recording.
-    playFootstepSurface(substrateKey, footstepCfg, volume * substrateWeight, spatial?.panX ?? pan, heavy, spatial);
-    if (overlayKey) playFootstepSurface(overlayKey, footstepCfg, volume * overlayWeight, spatial?.panX ?? pan, heavy, spatial);
+    if (playSubstrate) playFootstepSurface(substrateKey, footstepCfg, substrateVolume, spatial?.panX ?? pan, heavy, spatial);
+    if (playOverlay) playFootstepSurface(overlayKey, footstepCfg, overlayVolume, spatial?.panX ?? pan, heavy, spatial);
   }
 
   // A flying wingbeat replaces a ground step: never add surface/moisture layers.
