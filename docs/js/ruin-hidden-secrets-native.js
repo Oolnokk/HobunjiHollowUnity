@@ -50,7 +50,7 @@
       if(validCorner===undefined){refused.push(String(room.id)+': optional puzzle has no grounded, reachable corner');continue;}
       const owner=secrets.create({room:roomSpec,seed,theme,skeeriPalette,ruinTier:context.tier,
         allowBrood:placements.filter(entry=>entry.babies>0).length<1, // Only one supplementary native-V50 brood per ruin.
-        THREE:kit.THREE,parent:kit.group(),placementRoot:context.scene,mapId:context.mapId||'map_i_dev_random_ruin', // Checkpoints and native geometry may be outside the composer group.
+        THREE:kit.THREE,parent:kit.group(),mapId:context.mapId||'map_i_dev_random_ruin',
         getPlayerPosition:()=>{const p=kit.playerWorld();return p&&{x:p.x,z:p.z};},
         getPlayerY:()=>{const physical=window.DevRandomRuin?.getPlayerGroundSupportY?.(); // Physical supported feet, not presentation/bob offsets.
           return Number.isFinite(physical)?physical:kit.playerWorld()?.y;},
