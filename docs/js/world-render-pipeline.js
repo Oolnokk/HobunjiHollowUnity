@@ -494,6 +494,10 @@
   // GPU-visible deep into the fog: far world geometry is hidden.
   registerRenderScope({ id: 'wilderness-distance-cull', owner: 'wilderness-distance-cull.js', order: 600,
     suspend: ctx => window.WildernessDistanceCull?.suspendForRender?.(ctx.scene, ctx.camera, ctx.playerTile, { isZone: ctx.isZone }) });
+  // Cloud Forest Coldmuck slush chunks beyond the draw distance (in the mist)
+  // are hidden from every world pass, replays and outlines included.
+  registerRenderScope({ id: 'slush-distance-limit', owner: 'slush-distance-limit.js', order: 650,
+    suspend: ctx => window.SlushDistanceLimit?.suspendForRender?.(ctx.scene, ctx.camera, ctx.playerTile, ctx.area) });
 
   function suspendScopes(ctx, restores, captureTimings = null) {
     for (const scope of scopes) {

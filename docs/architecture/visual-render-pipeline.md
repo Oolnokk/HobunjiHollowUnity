@@ -233,6 +233,7 @@ pass and returns a restore function; restores run in reverse order in `finally`.
 | 450 | `instanced-brick-lod` | instanced-brick-lod.js | WallBuilder default-brick (`Roughbrick1.glb`) meshes whose nearest brick is ≥ 14 tiles away swap to a 12-triangle octant hull of the brick (same bounds, flat-shaded, uv copied), restored after the frame |
 | 500 | `instanced-view-cull` | instanced-mesh-view-cull.js | off-camera instanced walls/grass hidden |
 | 600 | `wilderness-distance-cull` | wilderness-distance-cull.js | far static wilderness geometry hidden |
+| 650 | `slush-distance-limit` | slush-distance-limit.js | Cloud Forest slush chunks beyond the Settings distance (default 28 tiles from player and camera) hidden; snow and other zones untouched |
 
 Add a new draw-only cull or batch by registering a scope from its own module,
 not by editing `renderFrame`. Every render optimisation switch (these scopes'
