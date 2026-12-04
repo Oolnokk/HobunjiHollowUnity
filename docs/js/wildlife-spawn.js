@@ -2241,6 +2241,7 @@
     deliverFestivalAnimalReleases, // Explicitly callable from on-device wildlife debug/tests.
     get lastFestivalRelease() { return lastFestivalRelease && {...lastFestivalRelease}; },
     denKeyForCavern,
+    marchShelterScene: area => denKeyForCavern(area) ? deps?.buildingScenes?.get(area) : null, // Published, fully built den only.
     denGenotypeFamily,
     getOrMakeDenGenotype,
     getDenGenotypes: () => _denGenotypes,
