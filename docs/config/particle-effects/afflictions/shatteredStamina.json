@@ -78,7 +78,7 @@
       "orientation": "velocity",
       "orientationOffset": 0,
       "stretch": 2.2,
-      "outlineThickness": 2
+      "outlineThickness": 6
     }
   ],
   "effectMode": "cycle"
