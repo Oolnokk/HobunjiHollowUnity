@@ -15,7 +15,7 @@
     const bounds=options.bounds; // Optional room-local restriction; world X/Z and story Y are already in the generated room plan.
     function insert(b){
       if(bounds&&(b.maxX<bounds.x||b.minX>bounds.x+bounds.w||b.maxZ<bounds.z||b.minZ>bounds.z+bounds.d||b.maxY<bounds.y-.1||b.minY>bounds.y+3))return;
-      for(let z=Math.floor(b.minZ-.5);z<=Math.floor(b.maxZ+.5);z++)for(let x=Math.floor(b.minX-.5);x<=Math.floor(b.maxX+.5);x++){
+      for(let z=Math.floor(b.minZ);z<=Math.floor(b.maxZ);z++)for(let x=Math.floor(b.minX);x<=Math.floor(b.maxX);x++){
         const k=x+','+z;let list=cells.get(k);if(!list)cells.set(k,list=[]);list.push(b);
       }
     }
@@ -30,7 +30,7 @@
     scene?.traverse?.(mesh=>{
       for(const box of mesh.userData?.ruinPlacementReservations||[])addBox(box);
       if(!mesh.isMesh||!mesh.geometry||!THREE?.Box3)return;
-      if(mesh.userData?.nonInteractive===true||mesh.userData?.hobunjiGroundSurface===true||mesh.userData?.ruinLadderRuneGlow===true||mesh.userData?.furniturePattern)return; // Cosmetic layers do not occupy physical volume.
+      if(mesh.userData?.hobunjiGroundSurface===true||mesh.userData?.ruinLadderRuneGlow===true||mesh.userData?.furniturePattern)return; // Cosmetic layers do not occupy physical volume.
       let semantic=false;
       for(let o=mesh;o&&o!==scene;o=o.parent){
         if(/chest|coffin|sarcophag|brazier|pillar|statue|pedestal|plinth|secret|activator|pushblock|push_block|switch|pressure.?plate|chord.?plate|socket|ladder|door|lever|vessel|basin/i.test([o.name,o.userData?.key,o.userData?.furnitureKey,o.userData?.interiorRuinRole].filter(Boolean).join(' ')))semantic=true;
