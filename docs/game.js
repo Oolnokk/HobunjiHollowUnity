@@ -2517,8 +2517,8 @@
       // was actually equipped/held last session.
       function saveEquipmentSlots() {
         window.CharacterMetaSave.update(ch => {
-          ch.equipmentSlots = { ...(window.CombatTutorial?.originalEquipment?.()?.equipmentSlots || equipmentSlots) };
-          ch.activeTool = window.CombatTutorial?.originalEquipment?.()?.activeTool || activeTool;
+          ch.equipmentSlots = { ...(window.CombatTutorial?.originalEquipment?.()?.equipmentSlots || window.FestivalDuels?.originalEquipment?.()?.equipmentSlots || equipmentSlots) };
+          ch.activeTool = window.CombatTutorial?.originalEquipment?.()?.activeTool || window.FestivalDuels?.originalEquipment?.()?.activeTool || activeTool;
         });
       }
 
@@ -5626,6 +5626,7 @@
       }
 
       function despawnCreature(c) {
+        window.FestivalDuels?.removed?.(c); // Area cleanup invalidates the transient bout without reviving a disposed rig.
         window.NpcCombatProfiles?.detach(c);
         if (c?.trainingWalker) { c.trainingWalker.combatTutorialSuspended=false; c.trainingWalker.root.visible=c.trainingWalkerVisible; c.trainingWalker=null; } // Release civilian ownership even on zone cleanup.
         if (c?.maskboundTroop === 'headtaker') window.MaskboundHeadtaker?.cancel?.(c, 'despawn'); // Release the player's neck/input lock before removing this attacker and its visual rig.
@@ -5784,6 +5785,7 @@
 
       function transitionCreatureToDeath(c, fromX = c?.x, fromY = c?.y) {
         if (c?.stableRole === 'shoulderPet') return false; // A perched attachment cannot produce a corpse or loot.
+        if (window.FestivalDuels?.defeat?.(c)) return false;
         if (c?.combatTutorialTarget) { c.health = c.maxHealth; return false; } // Sparring partners never produce kills, corpses, or loot.
         if (!c || Number(c.health) > 0 || c._deathTransitionStarted) return false;
         if (window.CompanionDowned?.tryDown?.(c)) return false; // The player's animal companion is downed (js/companion-downed.js), never killed: no corpse, loot or removal.
@@ -5852,6 +5854,7 @@
       }
 
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
+        if (window.FestivalDuels?.canHit?.(dmgOpts?.attacker,c,dmgOpts)===false) return false; // Spectators cannot damage duelists; duelists cannot harm spectators.
         if (c?.stableRole === 'shoulderPet') return false; // Reject before hit effects, knockback, credit or resource transactions.
         if (c?._deathTransitionStarted || c?.state === 'dying' || c?.state === 'corpse') return false; // Late committed attacks cannot mutate a corpse.
         if(c?.ruinSkeletonTheme==='kanthic'&&dmgOpts?.tag==='kanthic-plasm')return false; // Native plasm immunity.
@@ -5923,6 +5926,7 @@
         const appliedImpactHealth = environmentalImpact ? appliedHealth : 0;
         c.hitFlashT = 0.25;
         if (c.combatTutorialTarget && !environmentalImpact) window.CombatTutorial?.hit?.(c, dmgOpts);
+        if(c._festivalDuel)window.FestivalDuels?.recordHit?.(dmgOpts?.attacker,c,amount,dmgOpts);
         if (c.health <= 0) {
           try { spawnCreatureHitSpark(c); } catch (error) { try { window.__farmLog?.('[creature-death] hit spark: ' + (error?.message || error), 'combat'); } catch (_) {} }
           const transitioned = transitionCreatureToDeath(c, fromX, fromY); // Shared with lethal resource ticks so every death reaches the corpse system once.
@@ -6014,6 +6018,7 @@
       }
 
       function damagePlayer(amount, fromX, fromY, knockbackPxS = PLAYER_KNOCKBACK_PX_S, dmgOpts) {
+        if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return; // NPC-only bouts cannot damage the player.
         if (player._timeKnockedOut) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : undefined; // Passed out waiting for a revive (js/time-consensus.js): cannot be hurt or killed meanwhile.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Collision Health damage cannot be countered or treated as a second incoming attack.
         if (window.PlayerDowned?.isDowned?.()) { // A downed player takes no Health damage, knockback or stagger; each hit only shortens the bleed-out timer (js/player-downed.js).
@@ -6057,7 +6062,9 @@
           applyHitStagger(player, true, player.angle, player.x, player.y, fromX, fromY, resourceDamage.footing);
           if (!player.prone) player._proneAirFallStartY = null; // Normal staggers never retain a stale aerial snapshot.
         }
+        window.FestivalDuels?.recordHit?.(dmgOpts?.attacker,player,amount,dmgOpts);
         if (player.health <= 0) {
+          if(window.FestivalDuels?.defeat?.(player))return;
           window.ChestLockpicking?.interruptHit?.(); // Even a lethal non-staggering tick must release the minigame before downing/respawn.
           if (!environmentalImpact && window.PlayerDowned?.tryDown?.('damage')) return; // Combat damage puts the player down (Second Wind) instead of killing them outright.
           respawnPlayer();
@@ -6325,6 +6332,7 @@
       function autoTargetCandidateValid(target, maxDist = autoTargetRange()) {
         return !!target && target.health > 0 && target.areaId === currentArea
           && !target._denHidden && !target._grehlrBurrowProtected && !target.isCompanion
+          && window.FestivalDuels?.playerCanTarget?.(target)!==false
           && Number.isFinite(target.x) && Number.isFinite(target.y)
           && Math.hypot(target.x - player.x, target.y - player.y) <= maxDist;
       }
@@ -7788,7 +7796,9 @@
           // A tribe-camp ecology fight (js/porakaneki-camps-runtime.js) assigns a
           // humanoid a live actor target and zeroes its player aggro; chase,
           // leash and sight below must follow that actor, not the player.
-          const chunkCombatTarget = c.isBandit && c._chunkCombatTarget?.health > 0 && c._chunkCombatTarget.areaId === c.areaId ? c._chunkCombatTarget : null;
+          const festivalOpponent = c._festivalDuel && c.combatTutorialHostile && c._festivalDuelOpponent?.health>0 ? c._festivalDuelOpponent : null; // One assigned opponent, not the nearest spectator.
+          if(festivalOpponent)c.state='chase';
+          const chunkCombatTarget = festivalOpponent || (c.isBandit && c._chunkCombatTarget?.health > 0 && c._chunkCombatTarget.areaId === c.areaId ? c._chunkCombatTarget : null);
           let targetPlayer = chunkCombatTarget || c.targetPlayer || nearestPlayer(c.x, c.y, { areaId: c.areaId }); // Scent priority can change this frame's active chase target before movement/attack.
           if (!c.isRuinSkeeri && window.ClimbSystem?.updateBranchDefender?.(c, entityDt, targetPlayer)) continue;
           // Attackers scale cliffs after a target that climbed away from them
@@ -7887,7 +7897,7 @@
           window.AnimalScentTargeting?.prioritizeWild?.(
             c, simPlayers, companionObjects, currentArea, opponent => enemyCanSeeTarget(c, opponent, def.aggroRangePx), LEASH_REENTER_FRAC
           );
-          if (c.state === 'chase' && c.targetPlayer && c.targetPlayer !== targetPlayer) {
+          if (!festivalOpponent && c.state === 'chase' && c.targetPlayer && c.targetPlayer !== targetPlayer) {
             targetPlayer = c.targetPlayer; // The chosen scent opponent must own movement, alignment and strikes immediately.
             dxp = targetPlayer.x - c.x; dyp = targetPlayer.y - c.y;
             distToPlayer = Math.hypot(dxp, dyp);
@@ -9834,7 +9844,7 @@
         if (cutscenePreviewActive) return;
 
         for (const role of ['companion', 'shoulderPet']) {
-          if (master === player && role === 'companion' && window.CombatTutorial?.originalEquipment()) {
+          if (master === player && role === 'companion' && (window.CombatTutorial?.originalEquipment() || window.FestivalDuels?.originalEquipment?.())) {
             for (const companion of companionObjects) { // Cancel pending hits before removing the player's combat companion.
               if (companion.master !== master || companion.stableRole !== role) continue;
               window.Combat?.animalAttacks?.cancel(companion);
@@ -32954,7 +32964,7 @@
             enemyClass: 'sparring-partner',
             defOverride: profile ? {label:record.name || npcId,weaponKey:profile.weaponKey,attackTag:profile.attackTag,rangedWeaponKey:null,maxHealth:10000,lootPool:null,leashRangePx:TILE*30} : { label: 'Oddclaw', weaponKey: 'fishingspear', attackTag: 'sharp', rangedWeaponKey: null, maxHealth: 10000, attackDamage: 2, attackCooldownS: 2,
               banditAbilityLoadout: { tap1: 'pokeCombo', tap2: null, hold1: null, hold2: null }, lootPool: null, leashRangePx: TILE * 30 },
-            extra: { combatTutorialTarget: true, combatTutorialHostile: false, npcId, name: profile ? (record.name || npcId) : 'Oddclaw', combatRoleLabel: 'Sparring Partner' },
+            extra: { combatTutorialTarget: true, combatTutorialHostile: false, ...(practice?.festivalDuel ? {_festivalDuel:true} : {}), npcId, name: profile ? (record.name || npcId) : 'Oddclaw', combatRoleLabel: 'Sparring Partner' },
           });
           if (!target) return null;
           // Resolve again after the async build in case the ordinary NPC finished spawning meanwhile.
@@ -32977,6 +32987,49 @@
           despawnCreature(target);
       }
       window.NpcCombatProfiles?.init({spawnTarget:spawnNamedSparringTarget,removeTarget:removeSparringTarget,getArea:()=>currentArea});
+      function captureSparringPlayer() {
+        return {
+          equipmentSlots: { ...equipmentSlots }, activeTool, heldMode,
+          position: { x: player.x, y: player.y, area: currentArea },
+          resources: structuredClone({ health: player.health, stamina: player.stamina, footing: player.footing, afflictions: player.afflictions, exhaustion: player.exhaustion, prone: player.prone, staggered: player.staggered }),
+        };
+      }
+      function restoreSparringPlayer(original, practice) {
+        if (practice && original.position?.area === currentArea) { player.x = original.position.x; player.y = original.position.y; }
+        Object.assign(equipmentSlots, original.equipmentSlots);
+        Object.assign(player, structuredClone(original.resources));
+        player.vx = 0; player.vy = 0;
+        player.knockbackT = 0; player.dodging = false;
+        rebuildToolMeshes();
+        setActiveTool(original.activeTool, { silent: true });
+        heldMode = original.heldMode;
+        refreshActionBar();
+      }
+      const festivalDuelResourceFields = ['_timedCombatDebuffs','_temporaryKnockdownProne','_deathMarkStacks','_deathMarkEmpowerMul','_deathMarkEmpowerUntil','lastAttackAttemptAt','lastAttackReceivedAt','lastStaminaSpendAt','dodgeCooldownT','proneT','_lethalDamageCause']; // Additional transient combat state restored after an unscripted bout.
+      function captureFestivalDuelPlayer() {
+        const original=captureSparringPlayer();
+        original.extra=Object.fromEntries(festivalDuelResourceFields.filter(key=>Object.hasOwn(player,key)).map(key=>[key,structuredClone(player[key])]));
+        return original;
+      }
+      function prepareFestivalDuelPlayer(target) {
+        window.Combat?.input?.abortAllPresses?.();window.Combat?.cancelAllStaged?.();window.RangedWeapons?.cancelPlayerAction?.();
+        if(sitInteraction)endSitInteraction();
+        window.SocialActionWheel?.stopDance?.('friendly-duel');
+        for(const key of festivalDuelResourceFields)delete player[key];
+        player.health=player.maxHealth;player.stamina=player.maxStamina;player.footing=player.maxFooting;player.afflictions={};player.exhaustion={active:false,blackStamina:100};
+        player.prone=false;player.staggered={active:false,endsAt:0};player.knockbackT=0;player.dodging=false;player.dodgeCooldownT=0;
+        if(!TOOL_ITEM_DEFS[equipmentSlots.weapon]?.slots?.includes('weapon'))equipmentSlots.weapon='hatchet'; // Loan only when the player lacks a melee weapon.
+        rebuildToolMeshes();setActiveTool('weapon',{silent:true});refreshActionBar();
+        setPlayerFacingInstant(Math.atan2(target.y-player.y,target.x-player.x),{clearLook:true,syncCamera:true});
+        syncCompanionFromWhistle(player);
+      }
+      function restoreFestivalDuelPlayer(original) {
+        window.Combat?.input?.abortAllPresses?.();window.Combat?.cancelAllStaged?.();window.RangedWeapons?.cancelPlayerAction?.();
+        for(const key of festivalDuelResourceFields)delete player[key];
+        Object.assign(player,original.extra);
+        restoreSparringPlayer(original,false);
+        syncCompanionFromWhistle(player);
+      }
       window.CombatTutorial?.init?.({
         getQuestProgress: () => window.QuestProgressStore.snapshot(),
         save: saveMemberWorldData,
@@ -32991,22 +33044,8 @@
         closeDialogue: closeNpcDialogue,
         dialogueOpen: () => dialogueOpen,
         toast: showToast,
-        capture: () => ({
-          equipmentSlots: { ...equipmentSlots }, activeTool, heldMode,
-          position: { x: player.x, y: player.y, area: currentArea },
-          resources: structuredClone({ health: player.health, stamina: player.stamina, footing: player.footing, afflictions: player.afflictions, exhaustion: player.exhaustion, prone: player.prone, staggered: player.staggered }),
-        }),
-        restore: (original, practice) => {
-          if (practice && original.position?.area === currentArea) { player.x = original.position.x; player.y = original.position.y; }
-          Object.assign(equipmentSlots, original.equipmentSlots);
-          Object.assign(player, structuredClone(original.resources));
-          player.vx = 0; player.vy = 0;
-          player.knockbackT = 0; player.dodging = false;
-          rebuildToolMeshes();
-          setActiveTool(original.activeTool, { silent: true });
-          heldMode = original.heldMode;
-          refreshActionBar();
-        },
+        capture: captureSparringPlayer,
+        restore: restoreSparringPlayer,
         enterArena: async practice => {
           if (practice) { if (practice.area !== currentArea) throw new Error('Return to the sparring ring first.'); return; }
           if (!_buildingScenes.get('map_i_watchhouse_arena')) await loadBuildingScene('map_i_watchhouse_arena');
@@ -33152,6 +33191,7 @@
       });
       const npcMealScreenPoint = new THREE.Vector3(); // Reused only on the gathering tick to skip off-camera meal presentation.
       window.FestivalSystem?.init({
+        duel: {tile:TILE,now:()=>window.SimClock?.now?.()??performance.now(),random:rnd,getPlayer:()=>window.ActorRegistry?.getLocalPlayer?.()||player,canFight:record=>{try{return !!window.NpcCombatProfiles?.resolve(record,TOOL_ITEM_DEFS);}catch(error){window.__farmLog?.('[festival duels] '+String(error),'combat');return false;}},capturePlayer:captureFestivalDuelPlayer,preparePlayer:prepareFestivalDuelPlayer,restorePlayer:restoreFestivalDuelPlayer},
         refreshActions: refreshActionBar, // Invitation start/cancel refreshes only the action arch.
         prepareDance: walker => {
           if(sitInteraction)endSitInteraction();
@@ -33966,7 +34006,7 @@
         player, PLAYER_STAMINA_REGEN, PLAYER_HEALTH_REGEN, showToast,
         isPlayerInWater: () => isWaterSurfaceAt(player.x, player.y, window.GridTileAccessors.getActiveGrid())
           && !playerReachableWalkableSupportAt(player.x / TILE, player.y / TILE, 0.05), // Water still wets someone below an overhead walkway, but not someone standing on the deck.
-        handlePlayerDeath: reason => { if (!window.PlayerDowned?.interceptDeath?.(reason)) respawnPlayer(reason); }, // Bleeding/burning/poison ticks put the player down instead of killing them.
+        handlePlayerDeath: reason => { if (!window.FestivalDuels?.defeat?.(player) && !window.PlayerDowned?.interceptDeath?.(reason)) respawnPlayer(reason); }, // Bleeding/burning/poison ticks put the player down instead of killing them.
       });
 
       window.ItemProcessing?.init({
