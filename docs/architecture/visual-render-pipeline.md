@@ -280,7 +280,7 @@ table (`CAPABILITIES` in `js/character-visuals.js`, keep it accurate):
 | portrait life (blink/breath) | player, NPC | enemies keep static portraits |
 | render-time body composition (`player-body-transform-composer.js`) | player (+ its pet) | NPC/enemy poses go straight through rig layers |
 | terrain height | every kind (movement-owned for humanoids; render lift for animals) | — |
-| water tint (slush is a protected cap, not tinted) | player, NPC, enemy, pet | — |
+| water/slush tint | player, NPC, enemy, pet | — |
 | mist depth silhouettes | every kind | — |
 | carried family baby (`family-baby-burdens.js`, `family-baby-limbs.js`, `Shattercasks.solveCarryMount`) | player, NPC (spouse) carriers — same pose, grips, elbows, back stow | — |
 | shoulder-pet perch | player | runtime is owner-generic; only the player owns a pet in gameplay |
