@@ -7,6 +7,7 @@ const vm = require('vm');
 
 const audioSource = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'audio-system.js'), 'utf8');
 const played = []; // Used below to prove hard and Western Slope snow routing select the authored recorded-footstep files.
+const playedGains = []; // Captures the actual native gain of each layer at playback time.
 const createdAudio = []; // Used below to prove repeated footsteps reuse startup-preloaded voices instead of constructing disposable Audio elements.
 const logs = []; // Used below to prove the mobile-readable surface-change diagnostic is emitted without a browser console.
 
@@ -27,7 +28,7 @@ class FakeAudio {
   load() {}
   play() {
     this.paused = false;
-    if (this.url || this.src) played.push(this.url || this.src);
+    if (this.url || this.src) { played.push(this.url || this.src); playedGains.push(this.volume); }
     return Promise.resolve();
   }
   pause() { this.paused = true; }
@@ -181,8 +182,28 @@ debug = audio.footstepSfxDebugSnapshot();
 assert.strictEqual(debug.surfaceKey, 'snow', 'debug snapshot should expose the resolved snow surface');
 assert.strictEqual(debug.url, played[0], 'debug snapshot should expose the selected snowstep file');
 assert.ok(logs.some(line => line.includes('surface=snow')), 'snow surface changes should be visible in the in-game debug log');
+assert.ok(debug.nativeVolume > 0, 'snow reference remains audible');
+const near = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1e-9, `${message}: ${actual} vs ${expected}`);
+const grassTile = { type: TileType.GRASS, water: 0 }; // Dry reference for both wet crossfades.
+audio.playFootstepSfx('farm', grassTile);
+const baseStepVolume = audio.footstepSfxDebugSnapshot().nativeVolume; // Actual unclamped dry gain, not the clipped 3x snow gain.
+assert.ok(baseStepVolume > 0 && baseStepVolume < 1);
+for (const [water, expected] of [[0, ['grass.mp3']], [4, ['grass.mp3','water.mp3']], [8, ['water.mp3']]]) {
+  played.length = playedGains.length = 0;
+  audio.playFootstepSfx('farm', { ...grassTile, water });
+  assert.deepStrictEqual(played, expected, 'rainwater crossfades the native substrate into waterstep');
+  const fraction = water / 8;
+  if (fraction < 1) near(playedGains[0], baseStepVolume * (1 - fraction), 'rain substrate gain');
+  if (fraction > 0) near(playedGains.at(-1), baseStepVolume * fraction * 0.8, 'rain overlay gain');
+}
+played.length = 0;
+audio.playFootstepSfx('farm', { type: TileType.RIVER, water: 8 });
+assert.deepStrictEqual(played, ['water.mp3'], 'open water remains a single unattenuated surface');
+near(playedGains.at(-1), baseStepVolume, 'open-water gain');
 
 season = 'Coldmuck';
+let accumulation = 0; // Drives the actual renderer-owned depth fraction during contact tests.
+context.window.WeatherFX = { getSlushAccumulation: () => accumulation };
 // In Coldmuck the same wet tile plays stage hardsteps at platform height,
 // but slush off the platform. Walking and the instrument metronome agree.
 context.window.FurnitureTableSystem = { footstepSurfaceAt: (area, _x, _z, feetY) => area === 'farm' && feetY === 2.5 ? 'hard' : null };
@@ -197,6 +218,7 @@ audio.playFootstepSfx('farm', coldDeck);
 assert.equal(played.length, 1, 'performance floor must not pick up slush or a splash underneath');
 assert.match(played[0], /hardstep_1\.mp3$/);
 delete context.window.FurnitureTableSystem;
+const substrates = { grass:'grass.mp3', path:'hardstep_1.mp3', paddy:'water.mp3', ramp:'gravel.mp3', raised:'gravel.mp3' }; // Ordinary contact for each covered tile.
 for (const area of ['farm', 'town', 'map_hobunji_town', 'map_northern_cliffs']) {
   for (const type of [TileType.GRASS, TileType.PATH, TileType.PADDY, TileType.RAMP, TileType.RAISED]) {
     const tile = { type, water: 8 }; // Fully wet covered tiles must not play an extra water layer.
@@ -204,11 +226,24 @@ for (const area of ['farm', 'town', 'map_hobunji_town', 'map_northern_cliffs']) 
     played.length = 0;
     for (const voice of createdAudio) if (voice.url.includes('sfx_slushstep_')) voice.pause(); // Simulate the preceding sample ending between independent routing cases.
     audio.playFootstepSfx(area, tile);
-    assert.deepStrictEqual(played, ['assets/audio/sfx/footsteps/sfx_slushstep_1.mp3']);
+    assert.strictEqual(played.length, 2, 'baseline slush plays only its substrate and slush, never a third rain layer');
+    assert.ok(played[0].endsWith(substrates[type]));
+    assert.strictEqual(played[1], 'assets/audio/sfx/footsteps/sfx_slushstep_1.mp3');
   }
 }
 assert.strictEqual(createdAudio.length, createdAfterInit, 'slush uses its preloaded native voices');
 assert.strictEqual(audio.footstepSfxDebugSnapshot().surfaceKey, 'slush');
+for (const [level, fraction] of [[0, 0.5], [0.5, 0.75], [1, 1], [0.5, 0.75], [0, 0.5]]) {
+  accumulation = level;
+  for (const voice of createdAudio) voice.pause();
+  played.length = playedGains.length = 0;
+  audio.playFootstepSfx('farm', { ...grassTile, water: 8 });
+  assert.deepStrictEqual(played, fraction < 1 ? ['grass.mp3','assets/audio/sfx/footsteps/sfx_slushstep_1.mp3'] : ['assets/audio/sfx/footsteps/sfx_slushstep_1.mp3']);
+  if (fraction < 1) near(playedGains[0], baseStepVolume * (1 - fraction), 'slush substrate gain');
+  near(playedGains.at(-1), baseStepVolume * fraction * 0.5, 'slush overlay gain preserves quieter mix');
+  near(audio.footstepSfxDebugSnapshot().blend, fraction, 'debug blend follows buildup and melt');
+}
+accumulation = 1; // Full slush isolates the existing overlap and heavy-landing contracts.
 assert.ok(logs.some(line => line.includes('surface=slush')));
 // Long slush samples should not lose their decays merely because RNG repeats a recording.
 const slushVoices = createdAudio.filter(voice => voice.url.includes('sfx_slushstep_')); // All twelve preloaded native voices.
@@ -226,6 +261,14 @@ played.length = 0;
 audio.playHeavyLandingSfx('farm', { type: TileType.GRASS, water: 8 });
 assert.deepStrictEqual(played, ['assets/audio/sfx/footsteps/sfx_slushstep_1.mp3'], 'heavy landings reuse the slush pool without a second splash');
 assert.strictEqual(audio.footstepSfxDebugSnapshot().heavy, true);
+near(audio.footstepSfxDebugSnapshot().nativeVolume, baseStepVolume * 0.5 * 2 * 1.15, 'slush landing preserves the heavy gain boost on the quieter base');
+accumulation = 0;
+for (const voice of createdAudio) voice.pause();
+played.length = playedGains.length = 0;
+audio.playHeavyLandingSfx('farm', { ...grassTile, water: 8 });
+assert.deepStrictEqual(played, ['grass.mp3','assets/audio/sfx/footsteps/sfx_slushstep_1.mp3']);
+near(playedGains[0], baseStepVolume * 0.5 * 2 * 1.15, 'heavy substrate gain');
+near(playedGains[1], baseStepVolume * 0.5 * 0.5 * 2 * 1.15, 'heavy slush overlay gain');
 for (const type of [TileType.RIVER, TileType.STREAM, TileType.WATERFALL]) assert.strictEqual(audio.footstepSurfaceKey('farm', type, { type }), 'water');
 assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.TRENCH, { type: TileType.TRENCH }), 'gravel');
 assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: TileType.GRASS, localeElevation: { excludeSnowSlush: true } }), 'grass');
@@ -236,6 +279,20 @@ assert.notStrictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: T
 delete context.window.TothalBlizzard;
 season = 'Longpour';
 assert.strictEqual(audio.footstepSurfaceKey('farm', TileType.GRASS, { type: TileType.GRASS }), 'grass');
+// Muting or invalid caller gain must not consume pooled voices or produce either layer.
+const footstepSettings = context.window.SCRATCHBONES_CONFIG.game.audio.footsteps; // Live mixer used by the production path.
+played.length = 0;
+footstepSettings.volume = 0;
+audio.playFootstepSfx('farm', { ...grassTile, water: 4 });
+assert.equal(played.length, 0, 'zero footstep mixer gain must mute both layers');
+footstepSettings.volume = 1;
+audio.playFootstepSfx('farm', { ...grassTile, water: 4 }, NaN);
+assert.equal(played.length, 0, 'invalid gain must not start either layer');
+audio.playFootstepSfx('farm', { ...grassTile, water: -4 });
+assert.deepStrictEqual(played, ['grass.mp3'], 'negative water clamps to dry');
+played.length = 0;
+audio.playFootstepSfx('farm', { ...grassTile, water: 100 });
+assert.deepStrictEqual(played, ['water.mp3'], 'excess water clamps to full wet');
 const strideState = {}; // Used to prove the player cadence accumulator still reaches a footfall after enough actual distance.
 assert.strictEqual(audio.footstepAdvance(strideState, 20, 50), false, 'partial stride should not fire early');
 assert.strictEqual(audio.footstepAdvance(strideState, 31, 50), true, 'crossing the stride distance should fire a footstep');

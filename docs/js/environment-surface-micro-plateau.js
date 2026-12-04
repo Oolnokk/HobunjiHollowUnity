@@ -160,6 +160,11 @@
     return isWesternSlope(area) ? SURFACE_DEPTH * (1 + 0.5 * step) : SURFACE_DEPTH * Math.max(0.1, step);
   }
 
+  // Contact audio uses the very same quantized depth as the rendered cap.
+  function slushDepthFraction() {
+    return depthForMode('slush') / SLUSH_MAX_DEPTH;
+  }
+
   function tileCovered(tile) {
     if (!tile || tile.localeElevation?.excludeSnowSlush) return false; // Sacred/excluded footprints stay bare, including camera and projection sampling.
     const type = String(tile.type || 'grass').toLowerCase();
@@ -1181,7 +1186,7 @@
     };
   }
 
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, surfaceModeForTile, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone
