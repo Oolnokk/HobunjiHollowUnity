@@ -11,45 +11,39 @@
   let awayPresence = null, returnPresence = null;
   function active() { return window.FestivalSystem?.festival?.()?.id === 'gorkunash' && !!window.FestivalSystem?.festivalHours?.(); }
   function hachutukaraActive() { const api=window.FestivalSystem; return api?.festival?.()?.id === 'hachutukara' && api.hachutukaraOpen?.() === true; }
-  const STORYTELLER = 'father_hunundi_hodu'; // The festival's existing temple host.
-  const STORY_RADIUS = 8, STORY_REPEAT_MS = 30000; // Local listening radius and breathing room between complete recitations.
-  let storyIndex = 0, storyEvent = null, storyNextAt = 0, storyWalker = null; // Transient playback only; never writes a quest, save, or action lock.
+  const STORYTELLER = 'father_hunundi_hodu'; // The festival's opening speaker.
+  const STORY_RADIUS = 12; // Stage performance is audible from the existing dancefloor and nearby lawn.
+  let storyEvent = null, storyKey = '', storyWalker = null; // Presentation only; the civil-time program owns progress.
   function resetStory() {
     if (storyEvent) window.AmbientDialogue?.dismiss?.(storyEvent);
-    storyIndex = 0; storyEvent = null; storyNextAt = 0; storyWalker = null;
+    storyEvent = null; storyKey = ''; storyWalker = null;
   }
   function updateStory(now, { area, walkers, player, paused } = {}) {
-    const api = window.AmbientDialogue; // Use the shared speech owner for cadence, rendering and disposal.
-    if (!hachutukaraActive() || area !== 'town' || !player) { resetStory(); return; }
+    const api = window.AmbientDialogue, festival = window.FestivalSystem; // Shared renderer and authoritative nightly program.
+    const phase = festival?.storyPhase?.();
+    if (!phase || area !== 'town' || !player || paused) { resetStory(); return; }
     const walker = walkers?.find(w => w.rec?.id === STORYTELLER && w.area === 'town' && !w.rec.dead && !w.rec.deceased);
-    const target = window.FestivalSystem?.storyTarget?.(), pos = walker?.root?.position; // Only speak once the real host reaches his authored station.
+    const target = festival.storyTarget(), pos = walker?.root?.position; // Render only from the actual speaker on the authored stage.
     if (!target || !pos || walker.currentScheduleTarget?.activity !== target.activity
         || Math.hypot(pos.x - target.c - .5, pos.z - target.r - .5) > 1
         || !Number.isFinite(player.x) || !Number.isFinite(player.z)
         || Math.hypot(pos.x - player.x, pos.z - player.z) > STORY_RADIUS
         || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(STORYTELLER)) { resetStory(); return; }
-    if (storyWalker && storyWalker !== walker) resetStory();
+    const key = phase.day + ':' + phase.index; // Unique beat across all seven evenings and future years.
+    if (storyWalker !== walker || storyKey !== key) resetStory();
     storyWalker = walker;
-    if (paused) {
-      if (storyEvent) api?.dismiss?.(storyEvent);
-      storyEvent = null; // Repeat the interrupted beat on resume, rather than skipping unheard lines.
-      return;
-    }
-    const lines = window.FestivalSystem.STORY; // Authored beats are not rebuilt at runtime.
-    if (storyEvent) {
-      if (api?.isActive?.(storyEvent)) return;
-      storyEvent = null; storyIndex++;
-      if (storyIndex >= lines.length) { storyIndex = 0; storyNextAt = now + STORY_REPEAT_MS; }
-      else storyNextAt = now + 250;
-    }
-    if (now < storyNextAt || api?.hasSpeechFor?.(STORYTELLER)) return;
-    storyEvent = api?.show?.(walker.root, lines[storyIndex], {
+    if (storyKey === key || api?.hasSpeechFor?.(STORYTELLER)) return;
+    const hour = Number(window.CalendarSystem.getHour()); // Keep text visible until the next civil-time beat, including normal speed changes.
+    const rate = window.CalendarSystem.getNaturalGameHoursPerSecond?.() || 1/42;
+    const remainingMs = Math.max(200, (phase.endHour - hour) / rate * 1000);
+    storyEvent = api?.show?.(walker.root, festival.STORY[phase.index], {
       speakerId: STORYTELLER, profile: walker.profile, mode:'overhead',
-      vocabulary:false, tone:'story', traceSource:'festival-system.js:Hachutukara ballad'
+      vocabulary:false, instantText:true, durationMs:remainingMs + 200, tone:'story',
+      traceSource:'festival-system.js:Hachutukara nightly ballad'
     }) || null;
-    if (!storyEvent) storyNextAt = now + 1000; // Disabled/unavailable ambient text should not spin at 5 Hz.
+    if (storyEvent) storyKey = key;
   }
-  function isStorytellingSpeaker(id) { return id === STORYTELLER && !!storyWalker; }
+  function isStorytellingSpeaker(id) { return id === STORYTELLER && !!window.FestivalSystem?.storyPhase?.(); }
   function isOliphanti(species) { return OLIPHANTI.has(String(species || '').trim().toLowerCase()); }
 
   const conversations = {
@@ -181,7 +175,7 @@
   }
   function diagnostics() {
     return { active: active(), hours: window.FestivalSystem?.gatheringHoursLabel?.() || '15:00–01:00', oliphanti: [...OLIPHANTI],
-      specialSpeakers: Object.keys(conversations), excludedGreetings: [...EXCLUDED], hunundi: hunundiPresence(), story: { listening:!!storyWalker, beat:storyIndex+1, total:window.FestivalSystem?.STORY?.length || 0, speaking:!!storyEvent } };
+      specialSpeakers: Object.keys(conversations), excludedGreetings: [...EXCLUDED], hunundi: hunundiPresence(), story: { onStage:!!window.FestivalSystem?.storyTarget?.(), beat:(window.FestivalSystem?.storyPhase?.()?.index ?? -1)+1, total:window.FestivalSystem?.STORY?.length || 0, speaking:!!storyEvent } };
   }
   window.DialogueContent?.registerContextProvider?.('festival-dialogue', { treeFor, greetingFor });
   window.FestivalDialogue = { init, active, isOliphanti, homeTarget, diagnostics, updateStory, resetStory, isStorytellingSpeaker };

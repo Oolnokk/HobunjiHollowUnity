@@ -146,30 +146,47 @@ assert.notEqual(scheduling.resolveNpcScheduleTarget(hunundi)?.overrideOwner,'fes
 window.FestivalBlossomHunt = null;
 console.log('Festival dialogue: authored branches, Oliphanti ancestry, nickname tokens, choices, greeting hooks, quest priority, exact hours, home, departure/return and Uung host integration passed.');
 
- // Hachutukara ambient story is a sequential, proximity-only recitation.
- civilDay = window.FestivalCalendar.ordinal(1,22); hour = 18;
- assert.equal(festival.festival()?.id,'hachutukara');
- assert(festival.STORY.length > 50);
- assert.match(festival.STORY.join(' '), /young Tanjiki/);
- assert.match(festival.STORY.at(-1), /White Bronze City/);
- assert(!festival.STORY.join(' ').includes('<number>'));
- const storytellerTarget = festival.storyTarget();
- assert.equal(storytellerTarget?.area,'town');
- const storyteller = {rec:hunundi,area:'town',currentScheduleTarget:storytellerTarget,root:{position:{x:storytellerTarget.c+.5,z:storytellerTarget.r+.5}}};
- const nearby = {x:storyteller.root.position.x+2,z:storyteller.root.position.z};
- const realAmbient = window.AmbientDialogue; // Mock only the presentation, not the sequencing owner.
- let bubble=null, beats=[];
- window.AmbientDialogue = {show(root,line,opts){assert.equal(root,storyteller.root);assert.equal(opts.vocabulary,false);assert.equal(opts.mode,'overhead');assert(!opts.directedAtPlayer);beats.push(line);return bubble={};},
-   isActive:event=>bubble===event,hasSpeechFor:()=>!!bubble,dismiss:event=>{if(bubble===event)bubble=null;}};
- const tick=(now,player=nearby,paused=false,area='town')=>window.FestivalDialogue.updateStory(now,{area,walkers:[storyteller],player,paused});
- tick(0); assert.equal(beats[0],festival.STORY[0]);
- tick(200); assert.equal(beats.length,1,'wait for actual bubble');
- tick(400,nearby,true); assert.equal(bubble,null,'pause dismisses only story bubble');
- tick(600); assert.equal(beats[1],festival.STORY[0],'resume interrupted beat');
- bubble=null; tick(1000); tick(1250); assert.equal(beats[2],festival.STORY[1]);
- tick(1500,{x:nearby.x+100,z:nearby.z}); assert.equal(bubble,null,'leave hearing radius');
- tick(1700); assert.equal(beats[3],festival.STORY[0],'return starts fresh');
- hour=22;tick(1900);assert.equal(bubble,null,'festival closing cleans up');
- assert.equal(window.FestivalDialogue.isStorytellingSpeaker(hunundi.id),false);
- window.AmbientDialogue=realAmbient;
- console.log('Hachutukara ballad: local sequential speech, interruption, restart, and closing cleanup passed.');
+// Hachutukara's nightly stage program runs even when the player isn't listening.
+civilDay = window.FestivalCalendar.ordinal(1,22); hour = 14.5;
+assert.equal(festival.festival()?.id,'hachutukara');
+assert(festival.STORY.length > 50);
+assert.match(festival.STORY.join(' '), /young Tanjiki/);
+assert.match(festival.STORY.at(-1), /White Bronze City/);
+const storytellerTarget = festival.storyTarget();
+assert.equal(storytellerTarget?.area,'town');
+assert.equal(storytellerTarget?.activity,'telling the Hachutukara story');
+const stageLayout = window.MapLayoutSystem.getEffectiveMapData(town);
+const stageSlot = stageLayout.npcStations.find(st=>st.festivalNpcId==='foroji_funji' && st.festivalLocaleKind==='bandstand');
+assert.equal(storytellerTarget.c,stageSlot.col);
+assert.equal(storytellerTarget.r,stageSlot.row);
+assert(!storytellerTarget.toolKey);
+assert.equal(festival.storyPhase(),null,'advance call does not begin the speech');
+hour=15;
+assert.equal(festival.storyPhase().index,0);
+assert.equal(festival.musicPlaying(),false);
+const storyteller = {rec:hunundi,area:'town',currentScheduleTarget:storytellerTarget,root:{position:{x:storytellerTarget.c+.5,z:storytellerTarget.r+.5}}};
+const nearby = {x:storyteller.root.position.x+2,z:storyteller.root.position.z};
+const realAmbient = window.AmbientDialogue;
+let bubble=null, beats=[];
+window.AmbientDialogue = {show(root,line,opts){assert.equal(root,storyteller.root);assert.equal(opts.vocabulary,false);assert.equal(opts.mode,'overhead');assert.equal(opts.instantText,true);assert(!opts.directedAtPlayer);beats.push(line);return bubble={};},
+  hasSpeechFor:()=>!!bubble,dismiss:event=>{if(bubble===event)bubble=null;}};
+const tick=(player=nearby,paused=false,area='town')=>window.FestivalDialogue.updateStory(0,{area,walkers:[storyteller],player,paused});
+tick(); assert.equal(beats[0],festival.STORY[0]);
+tick(); assert.equal(beats.length,1,'same beat is not repeated each scan');
+hour=festival.storyPhase().endHour+.00001;
+tick({x:nearby.x+100,z:nearby.z}); assert.equal(bubble,null,'leave hearing range');
+tick(); assert.equal(beats[1],festival.STORY[1],'return joins the current beat, not the beginning');
+tick(nearby,true); assert.equal(bubble,null);
+tick(); assert.equal(beats[2],festival.STORY[1],'resume the current civil-time beat');
+window.FestivalDialogue.resetStory(); // Scene reset/reload must not rewind the program.
+tick(); assert.equal(beats[3],festival.STORY[1]);
+let seen = new Set(); // All beats have one contiguous civil-time slot, with time remaining for music.
+for(hour=15;hour<22;hour+=.001) { const p=festival.storyPhase(); if(p) seen.add(p.index); }
+assert.equal(seen.size,festival.STORY.length);
+hour=21; tick(); assert.equal(bubble,null); assert.equal(festival.storyTarget(),null);
+assert.equal(festival.storyStagePending(),false,'release the bandstand before closing');
+hour=22; tick(); assert.equal(bubble,null);
+civilDay++; hour=15; tick(); assert.equal(beats.at(-1),festival.STORY[0],'next night starts a new program');
+hour=21; tick();
+window.AmbientDialogue=realAmbient;
+console.log('Hachutukara nightly ballad: authored stage, civil-time pacing, no proximity replay, nightly reset and handoff passed.');

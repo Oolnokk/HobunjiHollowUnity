@@ -787,7 +787,7 @@
     if (headPart) headPart.plane.position.x = -totalWidth / 2 + headWidth / 2;
     scene.add(group);
     const now = performance.now();
-    const speechSchedule = revealSchedule(message); // Shared syllable timeline reused by the text and the visible-duration calculation.
+    const speechSchedule = options.instantText === true ? [] : revealSchedule(message); // Stage recitals display each complete couplet immediately; normal ambient speech keeps its syllable cadence.
     const lastSyllableAtMs = speechSchedule.length ? speechSchedule[speechSchedule.length - 1].revealAtMs : 0; // Do not fade before the last syllable appears.
     const minimumReadableMs = Math.max(message.length * 42 + 1800, lastSyllableAtMs / 0.75 + 1000); // Long sentences get a readable hold after their final speech tick.
     const event = {

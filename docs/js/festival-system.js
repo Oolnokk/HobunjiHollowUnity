@@ -100,6 +100,13 @@
     "For his father truly was the final king,\nFor that prince would never take his throne.",
     "He would sit as Tankan Emperor,\nIn the White Bronze City we all know.",
   ]);
+  // At the ordinary 1008-second world day, a 250-word/minute recital takes about 234 seconds.
+  // The fixed civil-time program runs independently of player proximity, saves, or scene loads.
+  const STORY_START = 15, STORY_STAGE_CALL = 14.5; // Opening ceremony and advance call to the bandstand.
+  const STORY_SECONDS_PER_HOUR = 42; // Normal calendar rate: 1008 real seconds / 24 civil hours.
+  let storySeconds = 0; // Build the cumulative beat boundaries once, not in the NPC or rendering loop.
+  const STORY_BEAT_ENDS = Object.freeze(STORY.map(line => storySeconds += Math.max(2.5, line.trim().split(/\s+/).length * 60 / 250 + .25)));
+  const STORY_END = STORY_START + storySeconds / STORY_SECONDS_PER_HOUR; // Handoff to the band at approximately 20:35.
   const SHARED_FEAST_IDS = new Set(['gorkunash','five_blossoms']); // Both feasts share serving, social rewards and dance behavior.
   function sharedFeast() { return SHARED_FEAST_IDS.has(festival()?.id); }
   function socialGathering() { return sharedFeast() || festival()?.id === 'hachutukara'; } // Shared music/dance only; meals remain exclusive to the two feasts.
@@ -936,6 +943,7 @@
     window.FestivalUI?.close?.();
   }
   function musicPlaying() { // A musician is physically performing in town (or the player is playing there): the only time anyone dances.
+    if (storyStagePending()) return false; // No festival dancing or band performance during the opening recitation.
     if (window.MusicMinigame?.state?.active && deps?.getArea?.()==='town') return true;
     return (window.NpcScheduling?.listInstrumentPerformers?.()||[]).some(p=>p.area==='town');
   }
@@ -959,7 +967,7 @@
     return !!walker && !!station && walker.area==='town' && Math.hypot(walker.root.position.x-station.col-.5,walker.root.position.z-station.row-.5)<=.5;
   }
   function scheduledDuty(rec) { // The shift the band plan assigns, before any watchdog verdict.
-    if (!festivalHours()) return false;
+    if (!festivalHours() || storyStagePending()) return false;
     const hour = Number(window.CalendarSystem?.getHour?.())||0; // Incoming performers overlap their shift so the outgoing musician can wait for actual arrival.
     if (rec.id === 'kaboku_kunji') return hour>=19.5 || (hour<1) || (hour>=14 && (musicianAbsent('foroji_funji') || stageFailed('foroji_funji')));
     if (hour>=14 && hour<20) return true;
@@ -1014,14 +1022,26 @@
     }
     return null;
   }
+  function storyStagePending() {
+    if (festival()?.id !== 'hachutukara' || deps?.isFestivalSuspended?.()) return false;
+    const hour = Number(window.CalendarSystem?.getHour?.()); // Civil time, not time spent listening.
+    return hour >= STORY_STAGE_CALL && hour < STORY_END;
+  }
+  function storyPhase() {
+    if (!storyStagePending()) return null;
+    const hour = Number(window.CalendarSystem.getHour()), seconds = (hour - STORY_START) * STORY_SECONDS_PER_HOUR;
+    if (seconds < 0) return null; // Hunundi is walking to the stage before the opening.
+    const index = STORY_BEAT_ENDS.findIndex(end => seconds < end); // At most one scan per ambient update; never per NPC or frame.
+    return index < 0 ? null : { day:day(), index, endHour:STORY_START + STORY_BEAT_ENDS[index] / STORY_SECONDS_PER_HOUR };
+  }
   function storyTarget() {
-    // Reuse the authored temple-grounds station, without its normal wandering behavior.
-    if (festival()?.id !== 'hachutukara' || !hachutukaraOpen()) return null;
-    const station = layout()?.npcStations?.find(s => s.id === 'station_father_town');
+    if (!storyStagePending()) return null;
+    // Use the existing movable bandstand's performance position; do not inherit an instrument or its tool animation.
+    const station = stationFor('foroji_funji') || stationFor('kaboku_kunji');
     if (!station) return null;
-    const c = station.c ?? station.col, r = station.r ?? station.row; // Authored standing position, including map-editor changes.
+    const c = station.c ?? station.col, r = station.r ?? station.row; // Moves and rotates with the authored locale.
     if (!Number.isFinite(c) || !Number.isFinite(r)) return null;
-    return { area:'town', c, r, rotY:station.rotY || 0, pose:'stand', activity:'telling the Hachutukara story' };
+    return faceFestivalBandToDancefloor({ area:'town', c, r, rotY:station.rotY || 0, pose:'stand', activity:'telling the Hachutukara story' });
   }
   function npcTarget(rec) {
     const release=()=>{gatheringAssignments.delete(rec.id);window.FurnitureTableSystem?.setSeatTarget?.(rec.id,null);return null;};
@@ -1033,7 +1053,7 @@
     if (pendingDance?.targetNpcId === rec.id) return window.NpcFollowing?.target?.(rec,pendingDance.followSession,1.5) || pendingDance.waitTarget;
     if (dance?.targetNpcId === rec.id) return dance.holdTarget; // Do not resume dining, mingling or a separate NPC dance under the live paired-pose lock.
     if (rec.id === 'father_hunundi_hodu') {
-      const target = storyTarget(); // The storyteller stands at the temple instead of joining the dance assignment.
+      const target = storyTarget(); // The stage belongs to Hunundi until the nightly program hands it to the musicians.
       if (target) { release(); return target; }
     }
     if ((sharedFeast() || festival()?.id === 'hachutukara') && stageDuty(rec)) {
@@ -1133,7 +1153,7 @@
     dance=null;
   }
   function recoverMissingFestivalGuests(now) {
-    const hostWaiting = blossomHostReady(); // Rebuild just the host when all flowers are ready, even outside gathering hours.
+    const hostWaiting = blossomHostReady() || storyStagePending(); // Recover the host ahead of the nightly recital or blossom hand-in.
     if (!deps?.ensureNpcWalker || (!festivalHours() && !hostWaiting) || deps?.isFestivalSuspended?.()) return;
     if (now - lastMissingGuestCheckAt < 3000) return;
     lastMissingGuestCheckAt = now;
@@ -1277,7 +1297,7 @@
       blossomHost:festival()?.id === 'five_blossoms' ? {ready:blossomHostReady(),target:blossomHostReady()?blossomHostTownTarget():null,walkers:(deps?.getWalkers?.()||[]).filter(w=>w.rec?.id==='father_hunundi_hodu').map(w=>({area:w.area,x:w.root?.position?.x,z:w.root?.position?.z}))} : null, // Dev Companion: determine whether the real host is absent, indoors, or walking to the movable stage.
       fortune:state.blessing?{id:state.blessing.stat,bonus:fortuneBonus(state.blessing.stat),target:window.FestivalCalendar?.blessings?.[state.blessing.stat]?.target}:null,
       maskDyes:festival()?.id === 'hachutukara' && hachutukaraOpen() ? Object.fromEntries([...festivalMaskDyeDebug].filter(([, entry]) => entry.year === year())) : {},
-      latestChange:festival()?.id === 'hachutukara' ? 'Ambient mask celebration: Father Hunundi recites Tanjiki\'s ballad; personalized mask dyes, Pack gifts and two-heart mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
+      latestChange:festival()?.id === 'hachutukara' ? 'Ambient mask celebration: Father Hunundi opens the evening on the bandstand with Tanjiki\'s ballad before the live music; personalized mask dyes and physical mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
   }
   // The combat loader installs the alcohol bridge asynchronously, so registration is retried until it exists.
   let cupProviderRegistered = false;
@@ -1522,7 +1542,7 @@
     return {ok:true};
   });
   registerActivity('liquor', () => takeOrRefillCup()); // The festival keg: a free temporary cup, not a bottle for the bag.
-  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, storyTarget, greetHachutukara, refreshSavedCandy,
+  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, storyTarget, storyPhase, storyStagePending, greetHachutukara, refreshSavedCandy,
     socialOptionsFor, tradeMask, festivalHours, gatheringHoursLabel, shopsClosedFor, silencesTownMusic, musicPlaying, feastMenu, feastDishDetails, contestStandings, festivalBowl, festivalCup, heldVessel, vesselDef, takeOrRefillCup, takeFestivalBowl, fillFestivalBowl, eatFestivalBowl, currentFullness, addFestivalFun, askFestivalDance, festivalFoodStacks,
     discardFestivalBowl, potIndexAtAim, seatedMealAction, toggleSeatedMeal, isDiningSeat, settleTestRewards, get pendingDance() { return pendingDance; }, get dance() { return dance; }, getNpcs: () => deps?.getNpcs?.() || [] };
 })();
