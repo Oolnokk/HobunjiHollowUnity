@@ -336,6 +336,7 @@
     const promise = new Promise(resolve => {
       if (typeof Image === 'undefined') { resolve(null); return; }
       const img = new Image();
+      img.crossOrigin = 'anonymous'; // Matches portrait-utils: CDN-hosted art must not taint canvases later read by getImageData (torso width scan).
       img.onload = () => resolve(img);
       img.onerror = () => { fail('portrait sprite missing: ' + sprite); resolve(null); };
       img.src = url;

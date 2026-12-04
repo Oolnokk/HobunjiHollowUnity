@@ -1421,6 +1421,7 @@
         : `${actor.label}=Y${Number(actor.min.y).toFixed(2)}..${Number(actor.max.y).toFixed(2)}${actor.onBranch ? '/branch' : ''}${actor.climbing ? '/climbing' : ''}${aiSuffix(actor)}`).join(' ');
       lines.push(`3D hitboxes: ${actorState}`);
       try { const sceneLoadLine = window.SceneLoadSummary?.format?.(); if (sceneLoadLine) lines.push(sceneLoadLine); } catch (_) { /* Never block a probe report on an optional summary. */ }
+      try { const glTrap = window.GlErrorTrap?.format?.(); if (glTrap) lines.push(glTrap); } catch (_) { /* Optional GL error trap (?glErrorTrap=1). */ }
     }
     const interactionRay = hitboxDebug?.interactionRay;
     if (interactionRay) {

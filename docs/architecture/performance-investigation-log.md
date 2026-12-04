@@ -3593,3 +3593,16 @@ Extended the actual scheduler fixture with overlapping holds, stale callback rej
 ### 4 Dec 2026: restore slush character translucency
 
 The protected-cap-only experiment above caused visible regressions: wilderness feet disappeared and farm feet covered the translucent cap. Restore the shared tint policy and strict WebGL color/depth expectations for slush while retaining static coverage indexing and the world-space mask. The previous three-pass saving is intentionally not claimed for this correction; remeasure on the corrected branch before pursuing a cheaper equivalent compositor.
+
+### 4 Dec 2026 — Cloud Forest camp follow-ups (slush, held replays, folder autosave)
+
+- **Slush draw distance** (`js/slush-distance-limit.js`, render scope 650; Settings toggle + slider, default 28 tiles, Cloud Forest only).
+  Headless with Coldmuck forced: 160 of 169 chunks hidden, but GL draws (93/frame) and vertices (344k/frame) were identical
+  on vs off: far chunks were already frustum-culled, so the gain is only the per-pass object walk (within noise headless).
+- **Held-gear / water replay prune**: the HELD_OVERLAY and WATER_REPLAY draws reuse `AuxPassRootPrune.beginPass`
+  (Settings → "Skip static scenery in held-gear and water redraws"). ~110 static roots skipped per draw headless;
+  elevation overlay + submerged tint + cover depth ≈ 0.1–0.2 ms cheaper there (noise-level; the player's scene is larger).
+- **Folder autosave slicing** (`local-save-folder-core.js`): timer/change autosaves serialize and fingerprint each entity in
+  ~6 ms idle-callback slices (same FNV pair, same digests). A 4.9 MB entity measured 11–28 ms to stringify plus 9–18 ms to
+  hash in one task; the hash now splits into 256K-char slices. A single entity's `JSON.stringify` remains one block.
+

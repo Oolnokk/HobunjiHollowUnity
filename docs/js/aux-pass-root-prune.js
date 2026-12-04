@@ -12,7 +12,8 @@
 // descendant's layer mask - has no bit of the pass's mask, and (3) its direct child count is unchanged since that union was
 // taken. Unions are revalidated round-robin under a node budget per frame, so a layer added deep inside a static root is picked
 // up within a few frames; a root never seen before, or one whose child count changed, fails open and is drawn. Only the two
-// passes above use it: the main pass, held/x-ray replays (which need scenery depth) and mist are untouched.
+// passes above use it, plus the held-gear-only and water-only replay draws in js/held-object-render-order.js (their camera
+// masks cannot match scenery); the main pass, the held depth rebuilds (which need scenery depth) and mist are untouched.
 // A/B: Settings -> Render optimizations -> "Skip static scenery in depth and outline passes"; AuxPassRootPrune.snapshot().
 (function (root) {
   'use strict';
@@ -114,6 +115,7 @@
     restore,
     setEnabled(value) { enabled = value !== false; if (!enabled) restore(); return enabled; },
     isEnabled: () => enabled,
+    passActive: () => hidden.length > 0, // Callers that may run inside another pruned pass must not nest (beginPass restores first).
     snapshot: () => ({ enabled, ...stats, lastPassPrunedRoots: lastPrune.roots, nodeBudget: REVALIDATE_NODE_BUDGET }),
     // Exposed for tests.
     _isStaticSceneryRoot: isStaticSceneryRoot,
