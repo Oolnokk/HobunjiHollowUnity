@@ -85,7 +85,7 @@ const num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Nu
 const png=v=>typeof v==='string'&&v.length<1500000&&(/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(v)||(/^assets\/[\w./ -]+\.png$/i.test(v)&&!v.includes('..')))?v:'';
 const color=(v,d)=>/^#[0-9a-f]{6}$/i.test(v||'')?v:d;
 function normalize(r={}){
-  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','reveal'].includes(r.mode)?r.mode:'reveal',regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskA:png(r.maskA),maskB:png(r.maskB),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:r.shape==='blotches'?'blotches':'strips',coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
+  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','reveal'].includes(r.mode)?r.mode:'reveal',regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskA:png(r.maskA),maskB:png(r.maskB),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:r.shape==='blotches'?'blotches':'strips',coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
 }
 function maskDefaults(eligible,w,h,r){
   const b=new Uint8Array(w*h),a=new Uint8Array(w*h);let left=w,right=0,top=h,bottom=0;
@@ -147,6 +147,11 @@ function bakeAtlas(source,w,h,raw,aInput=null,bInput=null,overlay=null){
   const plan=planMorph(a,b,w,h),rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),fill=rgb(r.color),edge=rgb(r.ink);
   if(r.mode!=='reveal')paintRuinPixels({ruinSkeletonTheme:r.mode==='frost'?'tothal':'hronal',ruinSkeletonSeed:r.seed},painted,w,h);
   else for(let p=0;p<n;p++){const i=p*4,alpha=r.opacity*(overlay?overlay[i+3]/255:1);for(let c=0;c<3;c++)painted[i+c]=source[i+c]*(1-alpha)+(overlay?overlay[i+c]:fill[c])*r.brightness*alpha;}
+  // Non-migrating, unoutlined surfaces (including ordinary frost) need only one rank map.
+  if(!r.outline&&plan.travel.length===0&&plan.unseeded===0&&plan.islands>0){
+    for(let p=0;p<n;p++)painted[p*4+3]=eligible[p]&&!ink[p]?plan.rank[p]:0;
+    return {data:new Uint8Array(painted),width:w,height:h,cols:1,rows:1,frames:0,w,h,islands:plan.islands,unseeded:0,moving:0};
+  }
   // Bounded immutable flipbook: 33 samples for normal 200px portraits, fewer for large textures.
   // 4096px maximum dimension; typical 200px atlas is ~5.6 MB, no per-frame texture upload.
   const frames=Math.min(33,Math.max(2,Math.floor(1500000/n)),Math.floor(4096/w)*Math.floor(4096/h));
@@ -165,7 +170,7 @@ function bakeAtlas(source,w,h,raw,aInput=null,bInput=null,overlay=null){
   }
   return {data,width:atlasW,height:atlasH,cols,rows,frames,w,h,islands:plan.islands,unseeded:plan.unseeded,moving:plan.travel.length};
 }
-const decoded=new Map(),cache=new WeakMap(),bindings=new WeakMap();let baked=0,lastError='',lastGrowth=null;
+const decoded=new Map(),cache=new WeakMap(),bindings=new WeakMap();let baked=0,bakedBytes=0,lastError='',lastGrowth=null;const MAX_BAKED_BYTES=32*1024*1024; // Shared GPU memory ceiling for authored skin animations.
 function image(path,base){if(!path)return Promise.resolve(null);const url=path.startsWith('data:')?path:new URL(path,base).href;if(decoded.has(url))return decoded.get(url);const promise=new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>i.width<=2048&&i.height<=2048?resolve(i):reject(Error('PNG exceeds 2048 × 2048'));i.onerror=()=>reject(Error('Unable to load surface PNG'));i.src=url;}).catch(e=>{decoded.delete(url);throw e;});if(decoded.size>=12)decoded.delete(decoded.keys().next().value);decoded.set(url,promise);return promise;}
 async function bake(map,r,base){
   const src=map.image,w=src?.naturalWidth||src?.width,h=src?.naturalHeight||src?.height;if(!w||!h||w>2048||h>2048)throw Error('Invalid skin texture');
@@ -174,11 +179,12 @@ async function bake(map,r,base){
   function rgba(img){if(!img)return null;ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;ctx.drawImage(img,0,0,w,h);return ctx.getImageData(0,0,w,h).data;}
   function mask(img){const pixels=rgba(img);if(!pixels)return null;const out=new Uint8Array(w*h);for(let p=0;p<out.length;p++){const i=p*4;out[p]=pixels[i+3]>16&&Math.max(pixels[i],pixels[i+1],pixels[i+2])<64?1:0;}return out;}
   const result=bakeAtlas(original,w,h,r,mask(A),mask(B),rgba(overlay));lastGrowth={islands:result.islands,unseeded:result.unseeded,moving:result.moving,frames:result.frames};
-  const T=global.THREE,texture=new T.DataTexture(result.data,result.width,result.height,T.RGBAFormat,T.UnsignedByteType);
+  if(bakedBytes+result.data.byteLength>MAX_BAKED_BYTES)throw Error('Actor surface texture budget reached');
+  const T=global.THREE,texture=new T.DataTexture(result.data,result.width,result.height,T.RGBAFormat,T.UnsignedByteType);bakedBytes+=result.data.byteLength;
   texture.flipY=false;texture.minFilter=T.NearestFilter;texture.magFilter=T.NearestFilter;texture.generateMipmaps=false;texture.needsUpdate=true;
   texture.userData.inkAtlas={cols:result.cols,rows:result.rows,frames:result.frames,w,h,flip:map.flipY?1:0};return texture;
 }
-async function acquire(map,r,base){let entries=cache.get(map);if(!entries){entries=new Map();cache.set(map,entries);}const key=JSON.stringify(r)+'|'+map.version+'|'+base;let e=entries.get(key);if(!e){e={refs:0,promise:bake(map,r,base)};entries.set(key,e);e.promise.then(()=>baked++,()=>{if(entries.get(key)===e)entries.delete(key);});}e.refs++;let texture;try{texture=await e.promise;}catch(err){e.refs--;throw err;}let released=false;return {texture,release(){if(released)return;released=true;if(--e.refs===0){texture.dispose();if(entries.get(key)===e)entries.delete(key);baked--;}}};}
+async function acquire(map,r,base){let entries=cache.get(map);if(!entries){entries=new Map();cache.set(map,entries);}const key=JSON.stringify(r)+'|'+map.version+'|'+base;let e=entries.get(key);if(!e){e={refs:0,promise:bake(map,r,base)};entries.set(key,e);e.promise.then(()=>baked++,()=>{if(entries.get(key)===e)entries.delete(key);});}e.refs++;let texture;try{texture=await e.promise;}catch(err){e.refs--;throw err;}let released=false;return {texture,release(){if(released)return;released=true;if(--e.refs===0){bakedBytes-=texture.image.data.byteLength;texture.dispose();if(entries.get(key)===e)entries.delete(key);baked--;}}};}
 function progress(amount){return amount>0?(Math.min(99,Math.max(1,amount))-1)/98:-1;}
 function amountFor(amount,id){return typeof amount==='object'?Number(amount?.[id])||0:amount;}
 function setBuildup(root,amount){const s=bindings.get(root);if(!s)return;s.amount=amount;for(const e of s.meshes.values())e.uniform.value=progress(amountFor(amount,e.statusId));}
@@ -203,6 +209,12 @@ ${anchor}
 vec2 inkUV=clamp(vUv,0.0,1.0);
 if(hobunjiInkGrid.w>0.5)inkUV.y=1.0-inkUV.y;
 inkUV=(floor(clamp(inkUV*hobunjiInkSize,vec2(0.0),hobunjiInkSize-1.0))+.5)/hobunjiInkSize;
+if(hobunjiInkGrid.z<0.5){
+vec4 inkRankSample=texture2D(hobunjiInkMap,inkUV);
+float inkRank=(inkRankSample.a*255.0-1.0)/253.0;
+float inkReveal=step(0.001,inkRankSample.a)*step(0.0,hobunjiInkProgress)*smoothstep(inkRank-0.015,inkRank+0.015,hobunjiInkProgress+0.015);
+diffuseColor.rgb=mix(diffuseColor.rgb,mapTexelToLinear(vec4(inkRankSample.rgb,1.0)).rgb*inkTint,inkReveal);
+}else{
 float inkFrame=clamp(hobunjiInkProgress,0.0,1.0)*(hobunjiInkGrid.z-1.0);
 float inkF0=floor(inkFrame), inkF1=min(inkF0+1.0,hobunjiInkGrid.z-1.0);
 vec2 inkTile0=vec2(mod(inkF0,hobunjiInkGrid.x),floor(inkF0/hobunjiInkGrid.x));
@@ -212,10 +224,11 @@ vec4 inkB=texture2D(hobunjiInkMap,(inkTile1+inkUV)/hobunjiInkGrid.xy);
 vec3 inkC0=mix(diffuseColor.rgb,mapTexelToLinear(vec4(inkA.rgb,1.0)).rgb*inkTint,inkA.a);
 vec3 inkC1=mix(diffuseColor.rgb,mapTexelToLinear(vec4(inkB.rgb,1.0)).rgb*inkTint,inkB.a);
 diffuseColor.rgb=mix(diffuseColor.rgb,mix(inkC0,inkC1,fract(inkFrame)),step(0.0,hobunjiInkProgress));
+}
 #endif`);
       };material.customProgramCacheKey=()=>oldKey+'|actor-ink-atlas-v2';material.needsUpdate=true;mesh.material=material;s.meshes.set(mesh,{original,material,handle,uniform,statusId:r.statusId});
     }catch(e){material?.dispose();handle?.release();lastError=String(e.message||e);throw e;}
   }));
 }
-global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,ranks,nearestSites,planMorph,maskAt,bakeAtlas,paintRuinPixels,progress,apply,clear,setBuildup,debugSnapshot:()=>({baked,lastError,lastGrowth})});
+global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,ranks,nearestSites,planMorph,maskAt,bakeAtlas,paintRuinPixels,progress,apply,clear,setBuildup,debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth})});
 })(typeof window!=='undefined'?window:globalThis);

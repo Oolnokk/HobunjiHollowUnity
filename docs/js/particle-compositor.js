@@ -183,7 +183,7 @@
     const material=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,opacity:l.opacity,side:T.DoubleSide,depthTest:true,depthWrite:false,toneMapped:false,blending:l.blend==='additive'?T.AdditiveBlending:T.NormalBlending});
     const mesh=new T.Mesh(geometry,material);mesh.name='particle_compositor_ribbon';mesh.frustumCulled=false;mesh.visible=false;mesh.userData.noOutline=true;mesh.userData.hobunjiNoOutline=true;mesh.userData.particleCompositor=true;mesh.raycast=()=>{};root.add(mesh);
     const origin=new T.Vector3(),normal=new T.Vector3(),direction=new T.Vector3(),side=new T.Vector3(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(); // Reused scratch state for the strip.
-    let first=0,count=0,debt=0,disposed=false;
+    let first=0,count=0,debt=0,disposed=false,lastPhase=-1;
     function at(i){return samples[(first+i)%capacity];}
     function point(){const value=resolveAnchor(options,l.anchor);
       if(value?.getWorldPosition){if(!value.getWorldPosition(origin))return false;root.worldToLocal(origin);}
@@ -205,6 +205,7 @@
     }
     return {cap:capacity,update(dt,time,camera){
       if(disposed)return 0;
+      if(time<lastPhase){first=0;count=0;debt=0;}lastPhase=time;
       while(count&&time-at(0).time>=l.life){first=(first+1)%capacity;count--;}
       if(l.enabled&&time>=l.start&&time<=l.start+l.duration&&l.rate>0){debt+=dt*l.rate;if(!count||debt>=1){debt%=1;if(point())add(time);}}
       normal.set(0,0,1);if(camera?.quaternion)normal.applyQuaternion(camera.quaternion);

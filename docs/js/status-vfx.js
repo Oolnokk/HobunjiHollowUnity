@@ -2,12 +2,12 @@
 (function(global){
 'use strict';
 const ID='status-vfx',actors=new Map(),recipes=new Map(),pending=new Set(),MAX_CYCLE_SPRITES=112; // Reserve headroom for immediate combat effects.
-let registered=false,elapsed=0,lastError='',manifest=null;
+let registered=false,enabled=false,elapsed=0,lastError='';
 function ensure(){
  if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',enabled:false});registered=true;}
- if(registered)global.RuntimeFrameScheduler.setEnabled(ID,actors.size>0);
+ const next=actors.size>0;if(registered&&next!==enabled){enabled=next;global.RuntimeFrameScheduler.setEnabled(ID,next);}
 }
-function cleanup(state){for(const i of state.loops.values())i?.dispose();state.loops.clear();if(state.root)global.ActorSurfaceEffects?.clear(state.root);state.root=null;state.anatomy=null;state.surfaceKey='';}
+function cleanup(state){for(const i of state.loops.values())i?.dispose();state.loops.clear();if(state.root)global.ActorSurfaceEffects?.clear(state.root);state.root=null;state.anatomy=null;state.surfaceKey='';state.surfaceRetryAt=0;}
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet')return;let state=actors.get(entity);if(!state&&!(amount>0))return;
  if(!state){state={amounts:Object.create(null),loops:new Map(),root:null,anatomy:null,surfaceKey:'',missing:0,cooldowns:Object.create(null)};actors.set(entity,state);}
@@ -50,7 +50,7 @@ function frame({deltaMs}){
    }
    for(const [id,i] of state.loops)if(!state.amounts[id]){i?.dispose();state.loops.delete(id);}
    const signature=surfaces.map(r=>r.statusId+':'+r.name).join('|');
-   if(signature!==state.surfaceKey){state.surfaceKey=signature;global.ActorSurfaceEffects.apply(root,state.anatomy,surfaces,document.baseURI,state.amounts).catch(e=>{lastError=String(e.message||e);if(state.root===root)state.surfaceKey='';});}
+   if(signature!==state.surfaceKey&&(!state.surfaceRetryAt||Date.now()>=state.surfaceRetryAt)){state.surfaceKey=signature;global.ActorSurfaceEffects.apply(root,state.anatomy,surfaces,document.baseURI,state.amounts).catch(e=>{lastError=String(e.message||e);if(state.root===root){state.surfaceKey='';state.surfaceRetryAt=Date.now()+5000;}});}
    else if(surfaces.length)global.ActorSurfaceEffects.setBuildup(root,state.amounts);
   }catch(e){lastError=String(e.message||e);cleanup(state);actors.delete(entity);}
  }

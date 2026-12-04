@@ -44,6 +44,20 @@ const {chromium}=require('playwright');
     for(const r of result.magic)assert.ok(r.live>0&&r.lit>5,r.id+' invisible: '+JSON.stringify(r));
     for(const id of ['ring','beam','geometry','ribbon'])assert.ok(result[id].live>0&&result[id].lit>5,id+' invisible: '+JSON.stringify(result[id]));
     console.log('Actual WebGL particle pixels:',JSON.stringify(result));
+    await page.addScriptTag({path:path.resolve('docs/js/actor-surface-effects.js')});
+    const ink=await page.evaluate(async()=>{
+      const T=THREE,S=ActorSurfaceEffects,w=32,h=8;
+      function image(points,base=false){const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');if(base){x.fillStyle='#ffffff';x.fillRect(0,0,w,h);}else{x.fillStyle='#000000';for(const p of points)x.fillRect(p,3,1,2);}return c;}
+      const scene=new T.Scene(),root=new T.Group(),map=new T.CanvasTexture(image([],true)),material=new T.MeshBasicMaterial({map});
+      const mesh=new T.Mesh(new T.PlaneGeometry(2,2),material);root.add(mesh);scene.add(root);
+      const renderer=new T.WebGLRenderer({antialias:false});const target=new T.WebGLRenderTarget(w,h),camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);camera.position.z=2;
+      await S.apply(root,{surfaceNode:()=>root},[{maskA:image([2,18]).toDataURL(),maskB:image([18]).toDataURL(),outline:0,color:'#aa0000',opacity:1}], 'http://localhost/',1);
+      const bytes=new Uint8Array(w*h*4);
+      function frame(amount){S.setBuildup(root,amount);renderer.setRenderTarget(target);renderer.render(scene,camera);renderer.readRenderTargetPixels(target,0,0,w,h,bytes);const painted=[];for(let x=0;x<w;x++)for(let y=0;y<h;y++){const i=(y*w+x)*4;if(bytes[i]>30&&bytes[i+1]<100){painted.push(x);break;}}return painted;}
+      const first=frame(1),middle=frame(50),last=frame(99),off=frame(0),debug=S.debugSnapshot();
+      S.clear(root);map.dispose();material.dispose();mesh.geometry.dispose();target.dispose();renderer.dispose();return {first,middle,last,off,debug};
+    });
+    assert.deepEqual(ink.first,[2,18]);assert.ok(ink.middle.includes(10),JSON.stringify(ink));assert.ok(!ink.middle.includes(2));assert.deepEqual(ink.last,[18]);assert.deepEqual(ink.off,[]);assert.equal(ink.debug.lastError,'');assert.deepEqual(errors,[]);
     const editor=await browser.newPage({viewport:{width:430,height:880},hasTouch:true});
     const editorErrors=[];editor.on('pageerror',e=>editorErrors.push(String(e)));
     await editor.route('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',route=>route.fulfill({path:require.resolve('three/build/three.min.js'),contentType:'text/javascript'}));
