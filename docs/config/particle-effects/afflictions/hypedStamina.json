@@ -32,7 +32,7 @@
       "colorA": "#ffef9b",
       "colorB": "#f7d65e",
       "blend": "normal",
-      "glow": 0.12,
+      "glow": 0,
       "opacity": 0.95,
       "opacityCurve": [
         0.2,
@@ -103,7 +103,7 @@
       "colorA": "#f6f3c8",
       "colorB": "#f6df8b",
       "blend": "normal",
-      "glow": 0.12,
+      "glow": 0,
       "opacity": 0.95,
       "opacityCurve": [
         0.2,
