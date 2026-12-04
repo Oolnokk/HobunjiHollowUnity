@@ -156,6 +156,7 @@ const dodgeBtn = {
 };
 const touchContext = {
   window: context, document, dodgeBtn, console,
+  sitInteraction:null, // Real physical adapter also handles seated action-slot input.
   semanticActionSources: new Map(), semanticWeaponPresses: new Map(),
   runInputAction(actionId, phase) {
     assert.equal(actionId, 'dodge');

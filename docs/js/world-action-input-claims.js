@@ -248,7 +248,7 @@
   function selectNavigationRows(rows, keepWinner = false) {
     const navigation = rows.find(row => row.navigationAction); // Providers rank geometric candidates before this input-policy step.
     return {navigation, rows: navigation ? rows.filter(row => (keepWinner && row === navigation)
-      || (!row.navigationAction && row.inputAction !== 'action3')) : rows};
+      || (!row.navigationAction && (row.inputAction !== 'action3' || (row.controlState && row.fixedInput === true)))) : rows}; // A control state reserves its own physical Action 3; travel is independent.
   }
   function orderActionButtons(buttons, navigation, promoteHarvest = true) {
     // Mutates only the caller's newly built candidate array, never a provider's cached rows.
@@ -467,7 +467,7 @@
     }
     const contextualButtons = activeArchClaimButtons(); // Cached by router revision so this adds no per-frame claim-owner scans.
     for (let i = 0; i < contextualButtons.length; i++) {
-      if (contextualButtons[i] && !(navigation && i === 2)) slots[i] = contextualButtons[i]; // A lower-priority contextual arch overlay cannot hide the reserved door.
+      if (contextualButtons[i] && !(navigation && (i === 2 || slots[i]?.navigationAction))) slots[i] = contextualButtons[i]; // A lower-priority contextual arch overlay cannot hide the reserved door.
       // The actual callback and priority remain owned by the canonical input router.
     }
     return { nonClimbBtns, toolBtns, itemBtns, slots };

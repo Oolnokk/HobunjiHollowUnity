@@ -29184,9 +29184,17 @@
               if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
               const physicalInputAction=({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]||null;
-              const travelAvailable = physicalInputAction === 'action3' && prepareWorldInput('enterTravel'); // Touch keeps navigation on the third arch button.
-              if (!travelAvailable && el.dataset.worldInput === 'enterTravel') return;
-              const claimInput = travelAvailable ? 'enterTravel' : el.dataset.worldInput || physicalInputAction;
+              if (el.dataset.worldInput === 'enterTravel') {
+                // Travel may occupy an item slot while a control state owns Action 3.
+                // A stale or unavailable travel row must consume the whole gesture.
+                _seatedPressExecutor = () => true;
+                if (prepareWorldInput('enterTravel') && dispatchWorldInputClaim('enterTravel','press','touch-arch:' + ev.pointerId)) {
+                  _claimedInputAction = 'enterTravel';
+                  _seatedPressExecutor = null;
+                }
+                return;
+              }
+              const claimInput = el.dataset.worldInput || physicalInputAction;
               if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(claimInput,'press','touch-arch:' + ev.pointerId)){
                 _claimedInputAction=claimInput;
                 return;
@@ -29245,7 +29253,7 @@
             }
             el.addEventListener('pointerdown', ev => {
               if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return;
-              const actionId = ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Same five semantic IDs on every device.
+              const actionId = el.dataset.worldInput === 'enterTravel' ? 'enterTravel' : ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Travel owns its semantic input even in a relocated touch slot.
               const pointerId = ev.pointerId; // Used by cancellation when no native up event exists.
               window.GameplayInputRouter.routePhysical(actionId, 'press', {source:'touch-arch:' + pointerId,event:ev,exclusive:true}, (_action, phase, detail) => {
                 if (phase === 'press') return _abtDown(detail.event);
@@ -30294,13 +30302,15 @@
         }
       }
       function physicalGameplayExecutor(actionId, source) {
+        if(actionId==='dodge' && window.PlayerDowned?.isDowned?.()) return executePhysicalGameplayAction; // Downed surrender must retain its dedicated press/release owner.
         if(heldOverflowSelection)return ()=>true; // Other devices cannot execute an action beneath the held wheel.
+        if(!/^action[1-8]$/.test(actionId || ''))return executePhysicalGameplayAction; // Non-slot inputs do not need seated/provider lookup.
         if(actionId==='action3'){
           const button=sitInteraction?seatedButtonForAction(actionId):computeActionButtons().find(b=>b.controlState&&b.inputAction===actionId);
           if(button?.overflowChoices)return overflowExecutor(button,source);
         }
         const seat = sitInteraction; // Pin the control state to the original physical press.
-        if (seat && /^action[1-8]$/.test(actionId || '')) {
+        if (seat) {
           return window.GameplayInputRouter.createSeatedControlExecutor(seat, () => sitInteraction, seatedButtonForAction, executeSeatedControl);
         }
         return executePhysicalGameplayAction;
@@ -30314,13 +30324,13 @@
       }
 
       function runInputAction(actionId, phase = 'press', source = 'game-input', physicalEvent = null) {
-        if(phase==='press'&&heldOverflowSelection)return;
-        if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()
-            && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
         if (actionId === 'dodge' && window.PlayerDowned?.isDowned?.()) {
           window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
           return; // Never let a downed Dodge press reach travel, climb, placement, or an ordinary evade.
         }
+        if(phase==='press'&&heldOverflowSelection)return;
+        if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()
+            && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
         if (phase === 'release') {
           // The original held interaction wins over any newly opened modal, farm planner or equipment selection.
           if (dispatchWorldInputClaim(actionId,'release',source) || dispatchWorldInputClaim(actionId,'release','farmwork:'+source)) return;

@@ -49,6 +49,12 @@ const burdenRows=router.projectControlOverflow([...burden,nav],'burden');
 const layout=router.createActionArchLayout(burdenRows,'tool',null);
 assert.equal(layout.slots[2].action,'overflow_control','independent travel must not steal control-state Action 3');
 assert.equal(layout.slots[3].action,'door','travel still has a touch slot');
+assert.equal(router.createActionArchLayout(burdenRows,'item',null).slots[2].action,'overflow_control','item mode preserves fixed control Action 3 too');
+assert.equal(router.createActionArchLayout(burdenRows,'item',null).slots[3].action,'door');
+assert.equal(router.createActionArchLayout([row('ordinary',{inputAction:'action3'}),nav],'tool',null).slots[2].action,'door','ordinary navigation precedence is unchanged');
+router.setClaims('test-item-claim',[{actionId:'action4',showInArch:true,label:'Context',onPress(){}}]);
+assert.equal(router.createActionArchLayout(burdenRows,'tool',null).slots[3].action,'door','an unrelated contextual overlay cannot hide relocated travel');
+router.clearClaims('test-item-claim');
 
 // Exercise the real physical overflow executor in isolation, not a copied implementation.
 const start=game.indexOf('      let heldOverflowSelection=null;');
