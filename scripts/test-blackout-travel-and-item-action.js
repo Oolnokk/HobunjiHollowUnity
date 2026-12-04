@@ -88,8 +88,6 @@ assert.match(game, /if \(heldMode !== 'item'\) return \{ ok: false, message: def
   'the processor mutation gate itself re-checks held-not-merely-selected eligibility at commit time');
 assert.match(game, /beginHeldInsertion\(\) \{[\s\S]*?return \{ ok: true, itemKey: active\.key \};/,
   'the processor exposes a non-mutating precheck the hold controller can call on press');
-assert.match(game, /function runInteractAction\(\)[\s\S]*?action === 'consume_held_item'[\s\S]*?!isItemAction\(b\.action\)/,
-  'Interact excludes consume, plant, place, and harvest item actions');
 assert.match(game, /function routeDesktopHoldKey[\s\S]*?if \(!wasHeld && key !== 'c'\) tapGameplayInput\(key === 'e' \? 'interact'/,
   'a desktop E tap uses world Interact after the tool-wheel hold check');
 assert.match(pixelProbe, /Mobile action arch:/,

@@ -28887,7 +28887,7 @@
         // melee-detonates it). Merged here so this stays the one prompt owner.
         const promptOnlyButtons = archInteractionButton ? null : (window.Shattercasks?.promptButtons?.() || null);
         const heldUtility = window.AdventuringTools?.isHoldingTorch?.() || window.AdventuringJug?.held?.(); // These tools retain their touch buttons.
-        const alongsideEquipment = lastInputDevice !== 'touch' && heldUtility && !archInteractionButton
+        const alongsideEquipment = lastInputDevice !== 'touch' && heldUtility && (!archInteractionButton || archInteractionButton.navigationAction)
           ? computeActionButtons({ ...actionContext, worldOnly: true }) : null;
         const supplementalWorldButtons = alongsideEquipment
           ? worldPromptButtons(alongsideEquipment)
@@ -29936,24 +29936,10 @@
       }
       function runInteractAction() {
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
-        // Interact is reserved for world targets such as doors, NPCs, and
-        // furniture. Tool swings and every held-item action use action slots.
-        // Desktop E taps arrive here directly (not via runInputAction), so
-        // world claims (e.g. Shattercask pickup) must be offered first too.
-        if (dispatchWorldInputClaim('interact', 'press', 'interact-tap')) {
-          dispatchWorldInputClaim('interact', 'release', 'interact-tap');
-          return;
-        }
-        const toolSet = new Set(Object.values(toolActions).flat());
-        const isItemAction = action => action === 'consume_held_item' || action === 'consume_food_item' || action === 'play_instrument'
-          || action === 'harvest'
-          || action.startsWith('alchemy_flask_') || action.startsWith('jug_')
-          || /^(?:plant_|place_|spawn_)/.test(action);
-        const candidates = computeActionButtons();
-        const slots = window.GameplayInputRouter.createActionArchLayout(candidates, heldMode, sitInteraction).slots;
-        const btn = candidates.find(b => b.allowed !== false && !b.navigationAction && !worldInputForButton(b, slots.indexOf(b))
-          && b.action !== 'campfire_menu' // This interaction requires held Action 2, never the ordinary Interact tap.
-          && !toolSet.has(b.action) && !isItemAction(b.action));
+        // The dispatcher already offered explicit legacy claims. Only a row that
+        // advertises this input can use the remaining press before Jump/Climb.
+        const btn = computeActionButtons().find(b => b.inputAction === 'interact' && b.allowed !== false
+          && !b.navigationAction && !b.nativeInput && window.GameplayInputRouter.canOfferWorldAction(b));
         if (!btn) { performJumpAction(); return; } // Pad A doubles as Jump/Climb when there is nothing to interact with.
         activeAction = btn.action;
         useActiveAction();
@@ -30413,7 +30399,7 @@
           target ||= prepareWorldInput(actionId); // A mode-shift can directly name a world binding.
           return !!target && routePreparedWorldInput(actionId, target, source, event);
         }
-        if (worldOnly || !actionId) return false;
+        if (!actionId || (worldOnly && !(actionId === 'action3' && target))) return false; // A live door also wins the keyboard/controller selector preflight.
         return routeGameplayInput(actionId, 'press', source, event);
       }
       function publishControllerStatus(pad, owner = 'gameplay', move = null, look = null) {

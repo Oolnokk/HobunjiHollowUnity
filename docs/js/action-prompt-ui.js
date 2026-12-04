@@ -109,7 +109,7 @@
   } // Shared renderer for game.js prompts and the direct native-ruin popup.
 
   function resolveWorldPromptInputs(buttons, archLayout = null, device = getLastInputDevice(), worldInputForButton = null) {
-    return buttons.map(button => {
+    const inputs = buttons.map(button => {
       const physicalSlot = archLayout?.slots?.indexOf(button) ?? -1; // Prompt-only casks and native Dodge rows have no tool arch slot.
       const archAction = physicalSlot >= 0 ? ARCH_ACTIONS[physicalSlot] : null; // Physical input, not the arbitrary order of actions supplied.
       const useArch = button.inputAction === 'interact' && physicalSlot >= 0 && requiresInteractFallback(device); // Interact is unavailable on touch or Jump-owned controllers.
@@ -124,6 +124,21 @@
         color: actionId ? actionPromptColor(actionId) : '#B8C5C0',
       };
     });
+    if (device === 'touch') return inputs;
+    const bindingDevice = device === 'controller' ? 'controller' : 'desktop'; // Mouse and keyboard share the desktop map.
+    const bindings = currentBindings()[bindingDevice]; // Read the same physical bindings used to dispatch the press.
+    const router = window.GameplayInputRouter;
+    for (const input of inputs) {
+      if (!router.isWorldInput(input.actionId) || !input.label) continue;
+      const binding = bindings?.[input.actionId]; // Check precedence only when world inputs share a key.
+      const otherWorldInput = input.actionId === 'interactA' ? 'interactB' : 'interactA';
+      if (binding !== bindings?.action3 && binding !== bindings?.[otherWorldInput]) continue;
+      const winner = window.InputBindings.resolveActionForButton(bindingDevice, binding, null, actionId =>
+        inputs.some((candidate, index) => candidate.actionId === actionId && buttons[index].allowed !== false
+          && (actionId !== 'action3' || buttons[index].navigationAction)));
+      if (winner !== input.actionId) input.label = '';
+    }
+    return inputs;
   }
 
   let actionPromptEls = null;
@@ -205,8 +220,7 @@
   }
 
   function actionPromptColor(actionId) {
-    const slot = actionId === 'interactA' ? 'action1' : actionId === 'interactB' ? 'action2' : actionId; // Match the corresponding touch button color.
-    return window.ActionArchSlotColors?.inputColors?.[slot] || '#B8C5C0';
+    return window.ActionArchSlotColors?.inputColors?.[actionId] || '#B8C5C0';
   }
 
   function showActionPrompt({ actionId, touchIcon, verb, onPress, cancelText, onCancel, statusText, statusType, panicPercent }) {

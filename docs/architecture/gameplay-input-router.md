@@ -28,6 +28,10 @@ This does not replace `InputBindings` (which supplies physical bindings and acti
    E/R on desktop and X/Y on controller. A live world action wins over other
    uses of the same physical binding. Area navigation retains Action 3 when it
    shares X. The touch arch projects those actions onto its existing buttons.
+   Floating prompts color the displayed binding blue for Interact A and
+   yellow for Interact B. A shared binding is shown on the row that owns it.
+   The legacy controller Interact binding (A by default) offers explicitly
+   assigned interactions and otherwise falls back to Jump/Climb.
    A world prompt alone does not cancel an independent equipment press.
    World holds suppress attacks for the lifetime of the original press.
 5. Melee tap, hold and queued callbacks, ranged firing and thrown windup share

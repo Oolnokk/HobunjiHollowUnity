@@ -209,13 +209,11 @@ const interactEnd = gameSource.indexOf('function cycleActiveTool(', interactStar
 assert.ok(interactStart >= 0 && interactEnd > interactStart);
 let jumpCount = 0;
 let quickDrinkActive = false; // Supplies the real Interact dispatcher's quick-potion ownership check.
-let claimCount = 0; // Confirms a blocked Interact does not even reach the world router.
+let candidateReads = 0; // Confirms a blocked Interact does not even resolve a world target.
+let offeredActions = []; // Varies the displayed input while exercising the real dispatch.
 const dispatchContext = {
   window: { GameplayInputRouter: windowStub.GameplayInputRouter, HobunjiDrunkGameplayBridge: { isQuickPotionActive: () => quickDrinkActive } },
-  worldInputForButton: () => null, heldMode: 'none', sitInteraction: null,
-  dispatchWorldInputClaim: () => { claimCount++; return false; },
-  toolActions: { weapon: ['attack'] },
-  computeActionButtons: () => [{ allowed: true, action: 'obj_interact' }],
+  computeActionButtons: () => { candidateReads++; return offeredActions; },
   performJumpAction: () => { jumpCount++; },
   activeAction: null,
   useActiveAction() { bedCallback({ key: 'basicBed' }).onAction(dispatchContext.activeAction); },
@@ -227,12 +225,16 @@ quickDrinkActive = true;
 runInteract();
 assert.deepEqual(opened, [], 'active quick drink blocks generic bed Interact');
 assert.equal(jumpCount, 0, 'blocked Interact does not jump');
-assert.equal(claimCount, 0, 'blocked Interact cannot claim a world action');
+assert.equal(candidateReads, 0, 'blocked Interact does not resolve a world target');
 quickDrinkActive = false;
+offeredActions = ['action1','action2','action3','interactA','interactB',undefined].map(inputAction => ({allowed:true,action:'obj_interact',inputAction}));
 runInteract();
-assert.equal(claimCount, 1, 'normal Interact reaches world routing again');
-assert.deepEqual(opened, ['sleep'], 'controller A generic Interact reaches the same duration selector');
-assert.equal(jumpCount, 0);
+assert.deepEqual(opened, [], 'controller A cannot steal a prompt assigned to R2 or another input');
+assert.equal(jumpCount, 1, 'controller A remains a Jump/Climb fallback');
+offeredActions = [{allowed:true,action:'obj_interact',inputAction:'interact'}];
+runInteract();
+assert.deepEqual(opened, ['sleep'], 'an explicitly advertised legacy Interact can open the duration selector');
+assert.equal(jumpCount, 1);
 passageOpen = false;
 opened = [];
 contexts = [];

@@ -127,6 +127,25 @@ assert.deepEqual(nativeIds([row]),['action3'],'native touch torch door shows thi
 device='keyboard';assert.deepEqual(nativeIds([row]),['action3'],'keyboard door uses Action 3 instead of Interact');
 torch=false;assert.deepEqual(nativeIds([row]),['action3'],'normal door also uses Action 3');
 
+// Exercise the shipped palette and binding resolver for default keys, remaps, and overlapping prompts.
+new Function('window','document',slotColors)(win,{readyState:'loading',addEventListener(){}});
+new Function('window',read('docs/js/input-bindings.js'))(win);
+win.InputBindings.init({INPUT_DEFAULTS:{actions:['interactA','interactB'].map(id=>({id,context:'world'}))},getInputBindings:()=>live});
+Object.assign(live.desktop,{interactA:'KeyE',interactB:'KeyR',action3:'KeyF'});
+Object.assign(live.controller,{interactA:'Button2',interactB:'Button3'});
+const interactions = [{action:'inspect',label:'Inspect Lever',worldInput:'interactA'},
+  {action:'take',label:'Take Rope',worldInput:'interactB'}]; // Real logical prompt IDs, independent of the displayed key names.
+const promptHints = (rows,device) => win.ActionPromptUI.resolveWorldPromptInputs(rows,null,device).map(({label,color})=>[label,color]); // Physical input segment only.
+assert.deepEqual(promptHints(interactions,'desktop'),[['E','#66B7FF'],['R','#FFD23F']]);
+assert.deepEqual(promptHints(interactions,'controller'),[['X','#66B7FF'],['Y','#FFD23F']]);
+assert.deepEqual(promptHints([...interactions,door],'controller'),[['','#66B7FF'],['Y','#FFD23F'],['X','#B8C5C0']],'Action 3 owns shared X while a door is offered');
+live.desktop.interactA='KeyR';
+live.desktop.interactB='KeyE';
+assert.deepEqual(promptHints(interactions,'desktop'),[['R','#66B7FF'],['E','#FFD23F']],'the color follows the semantic action after remapping');
+live.desktop.interactB='KeyR';
+assert.deepEqual(promptHints(interactions,'desktop'),[['R','#66B7FF'],['','#FFD23F']],'only the winning action shows a shared binding');
+assert.deepEqual(promptHints([{...interactions[0],allowed:false},interactions[1]],'desktop'),[['','#66B7FF'],['R','#FFD23F']],'a blocked action cannot conceal the usable binding');
+
 const html=read('docs/index.html'),bootstrap=read('docs/js/dev-random-ruin-bootstrap.js'); // Both script loaders must invalidate stale cached builds.
 const hasVersionTag=(source,file)=>{ // Token value is intentionally not pinned: the cache-bust checker verifies it changed with the module.
   const tail=source.split(file+'?v=')[1];
