@@ -1195,7 +1195,7 @@
 
   function interceptedDesktopContext(key) {
     // Bed Sleep is owned by its action bridge and the live furniture callback; E must not bypass either.
-    if (key === 'q') return isSeatedReady() ? 'wait' : null;
+    if (key === 'q') return isSeatedReady() && !document.getElementById('btnAction2')?.dataset?.worldInput ? 'wait' : null;
     return null;
   }
 
@@ -1317,7 +1317,8 @@
     // original page beneath the pointer until release also prevents the
     // browser's contextmenu event from landing on the newly opened backdrop.
     window.addEventListener('pointerdown', event => {
-      if (event.button !== 2 || event.pointerType !== 'mouse' || !isSeatedReady() || _timePassageUi?.backdrop.classList.contains('open')) return;
+      if (event.button !== 2 || event.pointerType !== 'mouse' || !isSeatedReady() || _timePassageUi?.backdrop.classList.contains('open')
+          || document.getElementById('btnAction2')?.dataset?.worldInput) return; // The live world binding owns the modern Wait row.
       event.preventDefault();
       event.stopImmediatePropagation();
       _seatedWaitPointerId = event.pointerId;
@@ -1370,7 +1371,7 @@
     if (_syncingSeatedWait) return;
     const stand = document.getElementById('btnAction1'); // Existing seated Stand slot used as the private sitInteraction proxy.
     const wait = document.getElementById('btnAction2'); // Existing Action 2 slot repurposed only while the Stand proxy is present.
-    if (!stand || !wait) return;
+    if (!stand || !wait || (wait.dataset.worldInput && wait.dataset.action === 'calendar_wait')) return;
     _syncingSeatedWait = true;
     try {
       const seated = !stand.classList.contains('abt-hidden') && stand.dataset.action === 'obj_stand'; // Used to decide whether Wait should occupy Action 2.

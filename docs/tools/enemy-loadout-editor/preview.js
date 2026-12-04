@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const THREE = { ...ThreeModule };
 window.THREE = THREE;
 const files = [
-  'config/scratchbones-config.js?v=20261202bluntHealth75',
+  'config/scratchbones-config.js?v=20261204h97ee9ed',
   'config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1',
   'config/character-rig-scale-defaults.js?v=20261201bakedLimbs1',
   'js/character-rig-scale.js?v=20261202rigScale2',
@@ -43,7 +43,7 @@ const files = [
   'js/procedural-leg-animation.js?v=20261127rootRigAudit19',
   'js/procedural-feet-outline-parity.js?v=20261127screenMaskParity1',
   'js/png-plane-outline-occluder.js?v=20261126weaponDepthParity1',
-  'js/weather-fx.js?v=20261130h565451f',
+  'js/weather-fx.js?v=20261204sleetAudit2',
   'js/emissive-light-orbs.js?v=20261128kanthicAudit5',
   'js/sprite-recolor.js?v=20261204h9b4821f', // Garment tint (pants/clothing dye) needs SpriteRecolor.recolorImageData.
   'js/procedural-mask-patterns.js?v=20261029maskpat1', // Per-wearer procedural glyph patterns for masks.

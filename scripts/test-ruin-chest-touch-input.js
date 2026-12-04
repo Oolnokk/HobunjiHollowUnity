@@ -58,7 +58,7 @@ inRuin = true;
 assert.equal(native.invokeAction('dev_ruin_world_fixed_action1_missing'), false, 'unadvertised actions are ignored');
 const navigation={...chest,action:'dev_ruin_world_door_0',navigationAction:true};
 context.lastRows=[navigation];fresh=[navigation];
-assert.equal(native.invokeAction(navigation.action),false,'generic touch dispatch cannot bypass the Action 3 door claim');
+assert.equal(native.invokeAction(navigation.action),false,'generic touch dispatch cannot bypass the travel claim');
 assert.equal(opened,1);
 // Verify the primary mobile pathway too. A chest's Action 1 claim is dispatched on
 // pointerdown, before the generic useActiveAction fallback this patch repairs.
@@ -84,20 +84,20 @@ const syncSource = between(ruin, '  function liveClaimHandlers(row) {', '\n\n  /
 const syncClaims = vm.runInNewContext(syncSource + '\nsyncInputClaims', claimContext);
 syncClaims([claimRow]);
 const route = claimsWindow.GameplayInputRouter.route; // Real input router receives physical touch and keyboard events.
-assert.equal(route('action1', 'press', { source: 'touch-arch:7' }), true);
+assert.equal(route('interactA', 'press', { source: 'touch-arch:7' }), true);
 assert.equal(claimedChestOpens, 1, 'normal touch pointerdown already reaches chest.onPress via claims');
-assert.equal(route('action1', 'press', { source: 'touch-arch:7' }), true);
+assert.equal(route('interactA', 'press', { source: 'touch-arch:7' }), true);
 assert.equal(claimedChestOpens, 1, 'touch repeats cannot double-open a chest');
-assert.equal(route('action1', 'release', { source: 'touch-arch:7' }), true);
-assert.equal(route('action1', 'press', { source: 'controller:Button0' }), true);
+assert.equal(route('interactA', 'release', { source: 'touch-arch:7' }), true);
+assert.equal(route('interactA', 'press', { source: 'controller:Button0' }), true);
 assert.equal(claimedChestOpens, 2, 'controller uses same canonical claim');
-assert.equal(route('action1', 'release', { source: 'controller:Button0' }), true);
+assert.equal(route('interactA', 'release', { source: 'controller:Button0' }), true);
 liveRows = [];
-assert.equal(route('action1', 'press', { source: 'controller:look-away' }), true);
+assert.equal(route('interactA', 'press', { source: 'controller:look-away' }), true);
 assert.equal(claimedChestOpens, 2, 'a cached claim cannot open an off-reticle chest');
-route('action1', 'release', { source: 'controller:look-away' });
+route('interactA', 'release', { source: 'controller:look-away' });
 claimsWindow.WorldActionInputClaims.clearClaims('dev-random-ruin');
-assert.equal(route('action1', 'press', { source: 'touch-arch:8' }), false,
+assert.equal(route('interactA', 'press', { source: 'touch-arch:8' }), false,
   'lost claim falls back to generic action handling rather than activating a stale chest');
 
 // Held rope adjustment must use pointerdown/up through the same arch router:
@@ -108,24 +108,24 @@ const holdRow={kind:'ropebrake',label:'Hold to Stop / Adjust Rope',inputAction:'
   priority:99,nativeInput:false,touchIcon:'✋',
   onHoldStart(){holdStarts++;},onHoldEnd(detail){holdReleases.push(detail);} };
 liveRows = [holdRow]; syncClaims([holdRow]);
-const heldClaim=claimsWindow.WorldActionInputClaims.claimFor('action1');
+const heldClaim=claimsWindow.WorldActionInputClaims.claimFor('interactA');
 assert.equal(heldClaim?.showInArch,true,'hold-only adjust occupies a native press/release touch arch slot');
 assert.equal(heldClaim?.hudIcon,'✋','the held action retains its pictured hand icon');
-assert.equal(route('action1','press',{source:'touch-arch:held'}),true);
+assert.equal(route('interactA','press',{source:'touch-arch:held'}),true);
 assert.equal(holdStarts,1,'a touch pointerdown begins rope straightening immediately');
-assert.equal(route('action1','press',{source:'touch-arch:held'}),true);
+assert.equal(route('interactA','press',{source:'touch-arch:held'}),true);
 assert.equal(holdStarts,1,'touch repeat does not retrigger the adjustment');
 liveRows = []; // Looking away after a valid hold must not strand the rope.
-assert.equal(route('action1','release',{source:'touch-arch:held'}),true);
+assert.equal(route('interactA','release',{source:'touch-arch:held'}),true);
 liveRows = [holdRow];
 assert.equal(holdReleases.length,1,'pointerup ends the straightening hold');
-assert.equal(route('action1','press',{source:'controller:held'}),true);
+assert.equal(route('interactA','press',{source:'controller:held'}),true);
 assert.equal(holdStarts,2,'controller press uses the same held action');
-assert.equal(route('action1','cancel',{source:'controller:held'}),true);
+assert.equal(route('interactA','cancel',{source:'controller:held'}),true);
 assert.equal(holdReleases.length,2,'a canceled hold still clears the brake');
 assert.equal(holdReleases[1].canceled,true,'cancel is identified to the held-control release');
 syncClaims([claimRow]);
-assert.equal(claimsWindow.WorldActionInputClaims.claimFor('action1')?.showInArch,false,
+assert.equal(claimsWindow.WorldActionInputClaims.claimFor('interactA')?.showInArch,false,
   'ordinary tap-to-open chest controls are not replaced by a synthetic held arch');
 
 // Test the actual HUD pointer capture, not just the claim callback: the visual
@@ -140,7 +140,7 @@ claimsWindow.ActionPromptUI.init({});
 const originalButton={action:'dev_ruin_world_0',inputAction:'action1',label:'Hold to Stop / Adjust Rope'}; // The ruin provider advertises this row before the HUD overlays routed claims.
 const archSlots=claimsWindow.ActionPromptUI.createActionArchLayout([originalButton],'tool',false).slots;
 assert.equal(archSlots[0]?.action,'context_arch_action1','the physical touch slot is a hold-aware contextual arch button');
-const gesture={pointerId:17,target:{closest:()=>({dataset:{action:archSlots[0].action}})},
+const gesture={pointerId:17,target:{closest:()=>({dataset:{action:archSlots[0].action,worldInput:archSlots[0].inputAction}})},
   preventDefault(){},stopImmediatePropagation(){}}; // The DOM pointer-capture handler consumes the same physical touch gesture as gameplay.
 for(const onDown of pointerListeners.pointerdown||[])onDown(gesture);
 assert.equal(holdStarts,3,'touch pointerdown starts straightening through the rendered arch');

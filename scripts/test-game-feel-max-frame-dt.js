@@ -49,10 +49,13 @@ assert.equal(load({ hobunjiMaxFrameDtMs: '9999' }).feel.maxFrameDt(), 0.25);
 
 // game.js feeds the cap into the clamp (execute the expression it ships rather than matching source text).
 const gameSource = fs.readFileSync(path.join(__dirname, '../docs/game.js'), 'utf8');
-const line = gameSource.split('\n').find(l => l.includes('const rawFrameDt ='));
-assert.ok(line, 'gameLoop still derives rawFrameDt');
-const expression = line.slice(line.indexOf('=') + 1, line.indexOf(';')).trim();
-const clamp = (win, now, last) => vm.runInNewContext(expression, { window: win, Math, now, lastTime: last });
+const frameTiming = gameSource.match(/const elapsedFrameDt =[^;]+;[^\n]*\n\s*const rawFrameDt =[^;]+;/)?.[0];
+assert.ok(frameTiming, 'gameLoop derives both wall time and capped simulation time');
+const timing = (win, now, lastTime) => vm.runInNewContext(
+  frameTiming + '\n({ elapsedFrameDt, rawFrameDt });', { window: win, Math, now, lastTime });
+const clamp = (win, now, last) => timing(win, now, last).rawFrameDt;
+assert.equal(timing({}, 1000, 0).elapsedFrameDt, 1, 'scene transitions can use the uncapped wall time');
+assert.equal(timing({}, 20, 30).elapsedFrameDt, 0, 'backwards timestamps never rewind a transition');
 assert.equal(clamp({}, 1000, 0), 0.04, 'without GameFeel the old 40 ms clamp applies');
 assert.equal(clamp({ GameFeel: { maxFrameDt: () => 0.1 } }, 1000, 0), 0.1, 'a raised cap lets a 1 s frame advance 100 ms');
 assert.equal(clamp({ GameFeel: { maxFrameDt: () => 0.1 } }, 20, 0), 0.02, 'a normal 20 ms frame is untouched by the cap');

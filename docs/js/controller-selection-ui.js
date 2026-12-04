@@ -227,7 +227,7 @@
   function stepItemCategoryButtons(frame) {
     if (state.kind !== 'item' || sharedArch()?.currentMode?.() !== 'item') return false;
     const previousPressed = state.openerCode !== 'Button0' && frame.pressed?.has?.('Button0'); // A jumps to the preceding owned category while Item Select remains held.
-    const nextPressed = state.openerCode !== 'Button3' && frame.pressed?.has?.('Button3'); // Y jumps to the following owned category without toggling target lock-on.
+    const nextPressed = state.openerCode !== 'Button3' && frame.pressed?.has?.('Button3'); // Y jumps to the following owned category without swapping weapons.
     if (Boolean(previousPressed) === Boolean(nextPressed)) return false; // Ignore simultaneous A+Y and ordinary frames.
     const direction = previousPressed ? -1 : 1; // Shared with desktop clicks and the stacked touch arrows.
     const moved = sharedArch()?.jumpItemCategory?.(direction);
@@ -395,6 +395,7 @@
       state.preferredPadIndex = pad.index;
       const pressed = firstPressedSelector(frame); // Resolves semantic selector ownership from the player's current configured binding.
       if (pressed) {
+        if (frame.pressed?.has?.(pressed.code) && window.InputBindings?.routeControllerWorldPress?.(pressed.code)) return;
         // Both this selector and game.js inspect the same physical Tool Select
         // key; reserve a new Shattercask pickup for the gameplay dispatcher.
         if (pressed.actionId === 'toolSelect' && frame.pressed?.has?.(pressed.code)

@@ -21,9 +21,9 @@ class Geometry {
   setIndex(value) { this.index = value; }
   computeBoundingBox() {
     const p = this.attributes.position; // Geometry extents needed by the production UV fallback.
-    this.boundingBox = { min: {x:Infinity,z:Infinity}, max:{x:-Infinity,z:-Infinity} };
-    for (let i = 0; i < p.count; i++) for (const axis of ['x','z']) {
-      const value = axis === 'x' ? p.getX(i) : p.getZ(i); // Reads the current vertex axis.
+    this.boundingBox = { min: {x:Infinity,y:Infinity,z:Infinity}, max:{x:-Infinity,y:-Infinity,z:-Infinity} };
+    for (let i = 0; i < p.count; i++) for (const axis of ['x','y','z']) {
+      const value = axis === 'x' ? p.getX(i) : axis === 'y' ? p.getY(i) : p.getZ(i); // Reads the current vertex axis.
       this.boundingBox.min[axis] = Math.min(this.boundingBox.min[axis], value);
       this.boundingBox.max[axis] = Math.max(this.boundingBox.max[axis], value);
     }
@@ -220,7 +220,8 @@ for(let i=0;i<hillPos.count;i+=3){
 console.log('Camera snow/slush collision: exact rendered triangles, short-character aim, seated/scripted views, and lifecycle passed.');
 
 /* Live trench edits: actual cap triangles, camera and footprint, including signed farm coordinates and chunk boundaries. */
-let snowFraction = 0;
+let snowFraction = 0, slushFraction = 0; // Drive both kinds of seasonal cap through the same depth buffers.
+window.WeatherFX = { getSlushAccumulation: () => slushFraction };
 window.TothalBlizzard = { snowCoverageFor: () => snowFraction };
 let minCol = 0, cols = 49, rows = 3;
 window.GridTileAccessors.getActiveMinCol = () => minCol;
@@ -293,6 +294,30 @@ function verifyDugCover(testArea, testSeason, startCol, digCol, mode) {
     snowFraction=.9; tick({timestamp:timestamp+=100});
     assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-api.debugSnapshot().thickness)<1e-6,'later accumulation still updates replaced buffers');
     snowFraction=0;
+  } else {
+    slushFraction=1; tick({timestamp:timestamp+=100});
+    const high=api.debugSnapshot(); // Peak slush must be twice the dry seasonal cap, without new topology.
+    assert.ok(Math.abs(high.thickness-depth*2)<1e-6);
+    assert.equal(high.buildCount,before.buildCount);
+    assert.equal(high.slushUvMapRuns,before.slushUvMapRuns);
+    for (const mesh of scene.children[0].children) {
+      const p=mesh.geometry.getAttribute('position');
+      for (let i=0;i<p.count;i++) assert.ok(p.getY(i)<=mesh.geometry.boundingBox.max.y+1e-6,'dynamic slush remains inside conservative culling bounds');
+    }
+    assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-high.thickness)<1e-6);
+    assert.ok(Math.abs(api.projectionLiftAt(digCol+.5,1.5)-high.thickness)<1e-6);
+    grid[1][digCol]={type:'trench',depth:1};
+    assert.equal(api.notifyTileChanged(area,digCol,1),true);
+    grid[1][digCol]={type:'grass'};
+    assert.equal(api.notifyTileChanged(area,digCol,1),true);
+    for (const amount of [.5,0]) {
+      slushFraction=amount; tick({timestamp:timestamp+=100});
+      const actual=depth*(1+amount);
+      assert.ok(Math.abs(api.cameraSurfaceYAt(digCol+.5,1.5)-actual)<1e-6);
+      const f=scene.children[0].children.map(mesh=>mesh.userData.hobunjiWaterTileFootprint).find(f=>digCol>=f.bounds[0]&&digCol<f.bounds[2]);
+      assert.ok(Math.abs(f.slushTileHeights[(f.bounds[2]-f.bounds[0])+digCol-f.bounds[0]]-actual)<1e-6,'tint footprint follows melt and edited chunks');
+    }
+    assert.equal(api.debugSnapshot().slushUvMapRuns,before.slushUvMapRuns);
   }
 }
 verifyDugCover('map_western_slope','Longpour',0,15,'snow');

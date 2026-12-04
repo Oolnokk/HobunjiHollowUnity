@@ -148,7 +148,7 @@
   function onKeyDown(event) {
     if (event.repeat || textEntryOwnsInput(event) || passageIsOpen()) return;
     const button = sleepButton();
-    if (!button || displayedKeyCode(button) !== event.code) return;
+    if (!button || button.dataset?.worldInput || displayedKeyCode(button) !== event.code) return; // Dedicated world inputs resolve the live bed through gameplay.
     const source = 'sleep-key:' + event.code; // Original keyboard press owns its hold/release.
     const slot = ACTION_BUTTON_IDS.indexOf(button.id) + 1;
     if (window.GameplayInputRouter.routePhysical('action'+slot,'press',{source,event},(_id,phase,detail) => {
