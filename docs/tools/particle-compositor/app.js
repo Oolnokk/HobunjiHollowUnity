@@ -104,7 +104,7 @@
     const host=$('timeline'),duration=previewDef().duration;host.replaceChildren(el('h3','Effect timeline'));
     def.layers.forEach(l=>{
       const row=el('div',undefined,'track'),bar=el('div',undefined,'trackbar'),mark=el('i'),head=el('b');
-      row.append(el('span',l.name));bar.append(mark,head);mark.style.left=Math.min(100,l.start/duration*100)+'%';mark.style.width=Math.min(100-l.start/duration*100,(l.duration+l.life*(1+l.lifeRandom))/duration*100)+'%';mark.style.opacity=l.enabled?'1':'.25';row.append(bar);host.append(row);
+      row.append(el('span',l.name));bar.append(mark,head);mark.style.left=Math.min(100,l.start/duration*100)+'%';mark.style.width=Math.max(0,Math.min(100-l.start/duration*100,(l.duration+l.life*(1+l.lifeRandom))/duration*100))+'%';mark.style.opacity=l.enabled?'1':'.25';row.append(bar);host.append(row);
     });
   }
   function syncTransport(){
@@ -162,6 +162,7 @@
   }
   function advance(dt){if(!preview||preview.done)return;updateAnchors(preview.time+dt);preview.update(dt,camera);}
   function scrub(t){
+    t=Math.min(Number($('scrub').max),Math.max(0,Math.round(t/STEP)*STEP)); // Stable preview tick boundaries, even on repeated mobile scrubs.
     playing=false;cancelAnimationFrame(raf);raf=0;syncTransport();
     if(!preview||t<preview.time)rebuildPreview();
     if(!preview)return;
@@ -205,8 +206,13 @@
     $('save').onclick=()=>{try{localStorage.setItem(KEY,JSON.stringify(def));notice('Draft saved on this device.');}catch(e){error('Draft not saved: '+e.message);}};
     $('export').onclick=exportJson;$('import').onclick=()=>$('file').click();
     $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{if(f.size>20*1024*1024)throw new Error('JSON too large.');importJson(JSON.parse(await f.text()));error('');}catch(e){error(e);}};
-    $('pngFile').onchange=()=>{const f=$('pngFile').files[0],index=selected,original=def;$('pngFile').value='';if(!f)return;
+    $('pngFile').onchange=async()=>{const f=$('pngFile').files[0],index=selected,original=def;$('pngFile').value='';if(!f)return;
       if(f.size>A.LIMITS.textureBytes*.72||!(/\.png$/i.test(f.name)||f.type==='image/png')){error('Choose a PNG smaller than about 1 MB.');return;}
+      try{
+        const header=new DataView(await f.slice(0,24).arrayBuffer()); // Reject malformed or huge decoded textures before allocating GPU images.
+        if(header.byteLength!==24||header.getUint32(0)!==0x89504e47||header.getUint32(4)!==0x0d0a1a0a||header.getUint32(12)!==0x49484452||header.getUint32(16)<1||header.getUint32(20)<1||header.getUint32(16)>2048||header.getUint32(20)>2048)throw new Error('Choose a valid PNG up to 2048 × 2048.');
+      }catch(e){error(e);return;}
+      if(original!==def||index!==selected)return;
       const r=new FileReader();r.onerror=()=>error('PNG read failed.');r.onload=()=>{if(original!==def||index!==selected)return;const data=String(r.result).replace(/^data:[^;]+;/,'data:image/png;');if(!A.normalizeLayer({texture:data}).texture){error('Invalid PNG data.');return;}change(d=>{d.layers[index].texture=data;});};r.readAsDataURL(f);};
     $('effectName').onchange=()=>change(d=>{d.name=$('effectName').value;});$('effectId').onchange=()=>change(d=>{d.id=$('effectId').value;});$('seed').onchange=()=>change(d=>{d.seed=Number($('seed').value);});
     $('randomSeed').onclick=()=>change(d=>{d.seed=Math.floor(Math.random()*4294967296);});

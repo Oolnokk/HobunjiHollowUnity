@@ -74,7 +74,12 @@
     return {value:entry.value,release(){if(--entry.refs===0){cache.delete(key);dispose(entry.value);}}};
   }
   function geometryFor(T,type,shape) {
-    return acquire(geoCache,type==='geometry'?shape:'plane',()=>type!=='geometry'?new T.PlaneGeometry(1,1):shape==='box'?new T.BoxGeometry(1,1,1):shape==='octahedron'?new T.OctahedronGeometry(.5,0):new T.TetrahedronGeometry(.5,0),g=>g.dispose());
+    return acquire(geoCache,type==='geometry'?shape:'plane',()=>{
+      const source=type!=='geometry'?new T.PlaneGeometry(1,1):shape==='box'?new T.BoxGeometry(1,1,1):shape==='octahedron'?new T.OctahedronGeometry(.5,0):new T.TetrahedronGeometry(.5,0);
+      // Faceted debris uses the game's detected-surface stretch authority, once per shared geometry.
+      const mapped=type==='geometry'?(global.HobunjiSurfaceStretchUV?.mapGeometry?.(source,{edgeReferenceWorldSize:1,avoidCollapsedUvs:true})||source):source;
+      if(mapped!==source)source.dispose();return mapped;
+    },g=>g.dispose());
   }
   function textureFor(T,l,assetBase) {
     if(l.texture){
@@ -109,7 +114,7 @@
       mat.customProgramCacheKey=()=> 'hobunji-effect-instance-v1';
       mesh=new T.InstancedMesh(geo,mat,capacity);mesh.name='particle_compositor_'+l.type;mesh.userData.particleCompositor=true;mesh.userData.noOutline=true;mesh.userData.hobunjiNoOutline=true;
       mesh.raycast=()=>{}; // Cosmetic instances never claim interactions or collisions.
-      mesh.frustumCulled=false;mesh.count=0;
+      mesh.frustumCulled=false;mesh.count=0;mesh.visible=false;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);group.add(mesh);
       const dummy=new T.Object3D(),a=new T.Color(l.colorA),b=new T.Color(l.colorB),tint=new T.Color(),identity=new T.Quaternion();
       return {write(i,p,camera){
@@ -136,6 +141,7 @@
         const record=copy(f);delete record.attachedPartId;delete record.emissionOrigins;record.position={x:0,y:0,z:0};record.colorA=l.colorA;record.colorB=l.colorB;
         if(l.type==='fire')anchor.scale.setScalar(l.size/Math.max(.01,Number(record.size)||.19));
         anchor.rotation.set(...l.rotation.map(v=>v*Math.PI/180));legacy=global.AuthoredFurniture.createEmitterVisual(anchor,record,cap);
+        anchor.visible=false; // No stationary furniture glow flashes before its authored start.
       }else batch=createBatch(T,anchor,l,cap,options.assetBase||'');
     }catch(e){root.remove(anchor);throw e;}
     function positionFor(kind,out){
@@ -162,7 +168,7 @@
       if(disposed)return 0;
       positionFor(l.anchor,origin);origin.x+=l.offset[0];origin.y+=l.offset[1];origin.z+=l.offset[2];
       const previous=time-dt,elapsed=Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
-      if(legacy){anchor.position.copy(origin);legacy.update(dt,emitting);return legacy.points?.visible?cap:0;}
+      if(legacy){anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
       if(!emitted&&l.enabled&&time>=l.start){emitted=true;for(let i=0;i<l.burst&&pool.length;i++)spawn();}
       if(emitting){debt+=elapsed*l.rate;const n=Math.floor(debt);debt-=n;for(let i=0;i<n&&pool.length;i++)spawn();}
       if(l.space==='attached')anchor.position.copy(origin);
@@ -212,7 +218,7 @@
     if(!/^[a-z0-9_-]{1,100}$/i.test(id||''))return Promise.reject(new Error('Invalid particle effect ID.'));
     if(definitions.has(id))return Promise.resolve(copy(definitions.get(id)));
     if(pendingLoads.has(id))return pendingLoads.get(id);
-    const promise=global.fetch('config/particle-effects/'+id+'.json',{cache:'no-cache'}).then(r=>{
+    const promise=Promise.resolve().then(()=>global.fetch('config/particle-effects/'+id+'.json',{cache:'no-cache'})).then(r=>{
       if(!r.ok)throw new Error('Effect not found: '+id);
       return r.json();
     }).then(async raw=>{
@@ -227,7 +233,8 @@
   }
   function playAtAnchor(id,anchor,options={}) {
     // Caller supplies the exact wearer/victim root, never a guessed global actor.
-    if(!anchor?.getWorldPosition)return null;
+    try {
+    if(!anchor?.getWorldPosition||!global.THREE)return null;
     const scene=options.scene||global.WorldRenderPipeline?.getActiveScene?.();
     if(!scene?.isScene)return null;
     const position=new global.THREE.Vector3();anchor.getWorldPosition(position);scene.worldToLocal(position);
@@ -239,6 +246,7 @@
     // First activation may wait for its recipe; never replay in a different area.
     load(id).then(()=>{const current=global.WorldRenderPipeline?.getActiveScene?.();if((!current||current===scene)&&belongs())play(id,opts);}).catch(e=>{lastError=String(e.message||e);});
     return null;
+    }catch(e){lastError=String(e.message||e);return null;} // Cosmetic failures cannot interrupt gameplay.
   }
   let probeRegistered=false; // On-demand mobile diagnostics, no separate polling.
   function ensureProbe(){
