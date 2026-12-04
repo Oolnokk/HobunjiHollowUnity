@@ -1232,7 +1232,7 @@
 
   function finishDeferredHerdTurnovers(activeZone) {
     for (const [key, zoneId] of deferredHerdTurnover) {
-      if (zoneId === activeZone) continue; // Nearby wildlife survives midnight until the player actually leaves this map.
+      if (zoneId === activeZone || window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) continue; // A sheltered herd must not be deleted when the player enters its den.
       removeRoamingHerdSlot(key);
       deferredHerdTurnover.delete(key);
     }
@@ -1421,7 +1421,7 @@
 
     if (spawned > 0) {
       window.__farmLog?.(`[${speciesKey}] spawned roaming herd key=${herdKey} size=${spawned} mother=${motherIndex >= 0 ? 1 : 0} babies=${motherBabyCount} anchor=(${Math.round(anchor.x / deps.TILE)},${Math.round(anchor.y / deps.TILE)})`, 'wildlife');
-      if (isLocalListenerZone(zoneId) && speciesKey === VOORG_ASS_SPECIES) deps.showToast('A large Voorg-Ass herd is roaming the cliffs.', false);
+      if (isLocalListenerZone(zoneId) && speciesKey === VOORG_ASS_SPECIES && !window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) deps.showToast('A large Voorg-Ass herd is roaming the cliffs.', false);
     }
     return spawned;
   }
@@ -1467,11 +1467,11 @@
     return completed;
   }
 
-  function ensureCurrentZoneRoamingHerds() {
+  function ensureCurrentZoneRoamingHerds(shelterOnly = false) {
     const zoneId = deps.getCurrentArea(); // Used to keep exterior roaming populations tied to the active zone.
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     if (!zdef) return;
-    deliverFestivalAnimalReleases(zoneId); // Release rescued young into a native generated wilderness area only.
+    if (!shelterOnly) deliverFestivalAnimalReleases(zoneId); // No festival release event during the march.
     const normalSpecies = zdef.roamingHerdSpecies || []; // Moots and Voorg-Asses use the same daily rotating slots.
     const normalCount = normalSpecies.length ? Math.max(1, Math.floor(Number(zdef.roamingHerdCount) || 1)) : 0;
     const foragers = Array.isArray(zdef.roamingForagerSpecies) ? zdef.roamingForagerSpecies : []; // Separate authored slots so Nazgraku never crowds out Voorg-Ass.
@@ -1688,7 +1688,7 @@
       if (creature) { deps.hostileObjects.add(creature); spawned++; }
       else window.__farmLog?.(`[wildlife] ${denKey}: makeCreatureEntity("${speciesKey}") returned null (attempt ${i + 1}/${count}) — bad/missing CREATURE_DB entry?`, 'wildlife');
     }
-    if (spawned > 0 && isLocalListenerZone(zoneId)) {
+    if (spawned > 0 && isLocalListenerZone(zoneId) && !window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) {
       deps.showToast(`${deps.CREATURE_DB[speciesKey]?.label || speciesKey} pack moved into a den nearby.`, false);
     } else if (spawned === 0) {
       window.__farmLog?.(`[wildlife] ${denKey}: pack spawn for "${speciesKey}" placed 0/${count} creatures (fallback: den left empty).`, 'wildlife');
@@ -2087,6 +2087,7 @@
     }
   }
 
+  let lastMarchSeedArea = null, lastMarchSeedLayout = null; // Cold-load population seeding runs once per loaded march region, not per frame.
   function updateHostileSpawning(dt) {
     // Ambient wildlife spawning has no business intruding on an
     // authored cutscene once this scene finally lives on a real
@@ -2095,7 +2096,19 @@
     const currentArea = deps.getCurrentArea();
     if (currentArea !== lastTurnoverArea) { lastTurnoverArea = currentArea; finishDeferredHerdTurnovers(currentArea); processDueCaves(); }
     if (deps.getCutscenePreviewActive()) return;
-    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) return; // No outdoor wildlife, flight, hive or spawn ticks in the marching region.
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) {
+      // On a cold first visit only, establish the usual logical packs/herds; no rigs or exterior AI run.
+      // The march immediately parks them so entering a den can expose its real sheltering population.
+      if (lastMarchSeedArea !== currentArea || lastMarchSeedLayout !== deps.zoneLayouts.get(currentArea)) {
+        if (deps.buildZoneScene(currentArea)) {
+          lastMarchSeedArea = currentArea; lastMarchSeedLayout = deps.zoneLayouts.get(currentArea);
+          ensureCurrentZoneDenPacks(); ensureCurrentZoneRoamingHerds(true);
+          window.HarlyaoNightMarch.syncExteriorPopulation();
+        }
+      }
+      return;
+    }
+    lastMarchSeedArea = null; lastMarchSeedLayout = null;
     window.SkeeriRuins?.update?.(dt); // Advance ruin flight before its shared pose/audio tick so stops and starts use this frame's flight state.
     window.TzatzulLiveVisuals?.tick?.(dt, currentArea);
     window.PingdortFlocks?.update?.(dt); // Wild Pingdorts use the existing updateHostileSpawning step.
