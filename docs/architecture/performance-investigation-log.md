@@ -3566,3 +3566,9 @@ The NPC melody used the iframe's animation frame to trigger its notes. In an iso
 Audit follow-up: the 300 BPM 6/8 intro can cross two footstep boundaries in 180 ms. Queue both, and start the song clock after arranging its notes so the opening beat keeps its full length. Headless Chromium recorded the first three footfalls approximately 100 ms apart. The third was submitted about 182 ms before it sounded.
 
 Loop audit: keep the original song grid across regeneration; schedule the next count-in footfalls and opening accompaniment within the existing lookahead, transfer their ownership at the boundary, and cancel all queued pad sources on visibility/context suspension. Timing counts remain cumulative for the musician's session. Added deterministic boundary/cancellation checks; live festival listening and updated CI remain necessary.
+
+### 4 Dec 2026: post-merge ambient music audit
+
+Device interruption and visibility now share a single idempotent hold/resume lifecycle. The transport freezes at the last audio-clock position, cancels queued future notes/footsteps/pad voices, and stops its 25 ms timer until both the page and audio context are ready. Large wall/audio clock discrepancies missed between events reanchor the wall deadlines without moving already-queued audio. Expired song attacks count as missed even when a stall crosses the loop boundary; brushes cannot spill into the next composition. Pixel Probe includes cumulative cancellations, clock corrections, held status and device state. Host frame load/teardown is guarded against retirement races.
+
+Extended the actual scheduler fixture with overlapping holds, stale callback rejection, reanchoring, expired attacks and a real carry/ownership transfer (mocked audio nodes and song construction). Parsed both production scripts and ran the deterministic fixture in isolated V8; real browser playback, full CI and device performance remain unverified on this revision.
