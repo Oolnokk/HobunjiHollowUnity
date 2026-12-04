@@ -43,7 +43,7 @@ const {chromium}=require('playwright');
         for(let i=0;i<18;i++)fx.update(1/60,camera);
         renderer.setRenderTarget(rt);renderer.render(scene,camera);renderer.readRenderTargetPixels(rt,0,0,size,size,pixels);
         let lit=0;for(let i=0;i<pixels.length;i+=4)if(Math.max(pixels[i],pixels[i+1],pixels[i+2])>20)lit++;
-        const live=fx.liveCount;fx.dispose();return {lit,live};
+        const live=fx.liveCount;let geometryColors=null;fx.root.traverse(o=>{if(o.isInstancedMesh)geometryColors={count:o.count,buffer:o.instanceColor?.count||0,first:Array.from(o.instanceColor?.array.slice(0,3)||[])};});fx.dispose();return {lit,live,geometryColors};
       }
       const magic=A.magicPresets().map(m=>({id:m.id,...draw({...A.preset(m.id),colorA:'#e6bbff',colorB:'#e6bbff',size:.24})}));
       const ring=draw(A.preset('ring')),beam=draw(A.preset('beam')),geometry=draw({...A.preset('rock'),texture:'',colorA:'#ffffff',colorB:'#ffffff'});
@@ -58,6 +58,7 @@ const {chromium}=require('playwright');
     assert.deepEqual(errors,[]);assert.equal(result.glError,0);
     assert.ok(result.magic.length>=12);
     for(const r of result.magic)assert.ok(r.live>0&&r.lit>5,r.id+' invisible: '+JSON.stringify(r));
+    assert.ok(result.geometry.geometryColors?.buffer>=result.geometry.live&&result.geometry.geometryColors.first.every(v=>v>.9),JSON.stringify(result.geometry));
     for(const id of ['ring','beam','geometry','ribbon'])assert.ok(result[id].live>0&&result[id].lit>5,id+' invisible: '+JSON.stringify(result[id]));
     console.log('Actual WebGL particle pixels:',JSON.stringify(result));
     const outlines=await page.evaluate(()=>{
