@@ -13,4 +13,9 @@ assert.equal(S.normalize({maskA:'assets/a.png'}).maskB,'assets/a.png');
 // A second condition cannot erase an earlier mask or original ink/alpha.
 const second=S.bakeStatic(painted,4,1,{outline:0,color:'#3366aa',opacity:1},Uint8Array.from([0,1,0,1]));
 assert.deepEqual(Array.from(second),[170,0,0,255,0,0,0,255,255,255,255,0,51,102,170,255]);
+const patchSource=new Uint8Array(11*11*4).fill(255);
+const soft=S.bakeStatic(patchSource,11,11,{shape:'patches',outline:0,color:'#aa0000',opacity:1,patches:[{x:.5,y:.5,rx:.4,ry:.4}]});
+const channel=(x,y)=>soft[(y*11+x)*4+1];
+assert.equal(channel(5,5),0);assert.ok(channel(8,5)>0&&channel(8,5)<255);assert.equal(channel(10,5),255);
+assert.equal(soft[(5*11+5)*4+3],255);
 console.log('Static skin mask, original ink/alpha, legacy mask import and single texture verified');
