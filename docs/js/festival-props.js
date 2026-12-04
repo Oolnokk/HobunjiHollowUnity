@@ -13,7 +13,7 @@
     Object.freeze({ pattern:'blessed_blossom_rebirth', window:'Rebirth', color:'#ffbf00' }),
     Object.freeze({ pattern:'blessed_blossom_balance', window:'second Balance', color:'#ffb3b3' }),
   ]); // Five distinct real temple colors; the Balance motif appears with cyan and pale-pink accents.
-  const structureDressings = Object.freeze({festivalArch:'road-arch',festivalStage:'bandstand',festivalDanceFloor:'dancefloor'}); // Fresh editor placements have no explicit event dressing field.
+  const structureDressings = Object.freeze({festivalArch:'road-arch',festivalStage:'bandstand',festivalDanceFloor:'dancefloor',festivalDuelArena:'duel-arena'}); // Fresh editor placements have no explicit event dressing field.
   function refreshFeast() { window.FurnitureTableSystem?.refreshServices?.(); }
   function alignBlossomVaseToTable(root) {
     const placement = root?.userData?.festivalBlossomPlacement; // A host may start as a full-height fallback then acquire the real authored table.
@@ -31,10 +31,19 @@
       tabletopY, vaseBottomY: vaseBottomY + placement.group.position.y, tabletopGap: 0, alignment: 'runtime-tabletop'
     }); // In-game diagnostics for mobile players and regression testing.
   }
+  function syncTownAuthoredRails(root) {
+    const data=root?.userData, elevation=window.HobunjiWalkableElevation;
+    if(!data?.townAuthoredRailCollision||!root.parent||data.authoredFurnitureDisposed||!data.meshById?.size)return;
+    // Register the final authored narrow colliders and the deck from its explicitly walkable part, never its fence.
+    elevation?.registerFurnitureRails?.(root);
+    if(data.townFestivalDeckId && [...data.meshById.values()].some(mesh=>mesh.userData?.authoredPart?.walkableElevation===true)){
+      elevation?.registerObject?.(root,{id:data.townFestivalDeckId,kind:'festival-deck',area:'town',sourceKey:'festivalDuelArena'});
+    }
+  }
   function onAuthoredFurnitureReady(root) {
     if (!root || root.userData?.authoredFurnitureDisposed) return;
     alignBlossomVaseToTable(root); // Re-align after asynchronous temporary-table replacement.
-    if (root.userData?.townAuthoredRailCollision && root.parent) window.HobunjiWalkableElevation?.registerFurnitureRails?.(root); // The ordinary town placement already set the final transform.
+    syncTownAuthoredRails(root); // The ordinary town placement already set the final transform.
     const span = root.userData?.festivalArchSpan; // The arch still reparents its meshes after cold upgrade.
     if (!span) return;
     for (const mesh of root.userData.meshById?.values?.() || []) if (mesh.parent !== span) span.add(mesh);
@@ -133,6 +142,7 @@
     root.add(group);
   }
   function dispose(root) {
+    if (root?.userData?.townFestivalDeckId) window.HobunjiWalkableElevation?.unregister?.(root.userData.townFestivalDeckId); // Never leave a phantom deck after layout teardown.
     if (root?.userData) root.userData.festivalBlossomPlacement=null; // Prevent stale table upgrade callbacks from moving a removed vase.
     window.FestivalAncestorFigures?.dispose?.(root); // Cancel pending statue bakes and clean up owned NPC rigs.
     const materials = new Set(), textures = new Set(), geometries = new Set(); // Prevents duplicate disposal when structural roots also contain a dressing/sign group.

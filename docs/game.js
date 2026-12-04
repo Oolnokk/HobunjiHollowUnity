@@ -32957,9 +32957,11 @@
           const profile = profileId ? window.NpcCombatProfiles.resolve(record, TOOL_ITEM_DEFS) : null; // Validate before allocating a hostile rig.
           if (profileId && !profile) throw new Error('NPC combat is not enabled: '+npcId);
           const config = await window.BanditCombat.loadGangConfig(); // Reuses the shared humanoid renderer, hands, weapon poses and attack executor.
+          const rosterCopy=structuredClone(record); // Preserve the civilian record, including actual worn festival-mask dyes.
+          const encounterRoster=practice?.festivalDuel?(window.NpcWardrobe?.decorateAppearance?.(rosterCopy)||rosterCopy):rosterCopy;
           const target = await window.BanditCombat.makeEntity(config, 'grunt', 0, (practice?.c ?? 10.5) * TILE, (practice?.r ?? 11.5) * TILE, {
             zoneId: practice?.area || 'map_i_watchhouse_arena',
-            rosterOverride: structuredClone(record),
+            rosterOverride: encounterRoster,
             ...(profile ? {npcCombatProfile:profile, enemyLoadoutKind:'named-npc:'+npcId,preserveRoster:true,disableCombatClass:true} : {}),
             enemyClass: 'sparring-partner',
             defOverride: profile ? {label:record.name || npcId,weaponKey:profile.weaponKey,attackTag:profile.attackTag,rangedWeaponKey:null,maxHealth:10000,lootPool:null,leashRangePx:TILE*30} : { label: 'Oddclaw', weaponKey: 'fishingspear', attackTag: 'sharp', rangedWeaponKey: null, maxHealth: 10000, attackDamage: 2, attackCooldownS: 2,
