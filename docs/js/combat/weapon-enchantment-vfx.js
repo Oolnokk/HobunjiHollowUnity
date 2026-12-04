@@ -667,7 +667,7 @@
       baseSize: particleSize,
       effectId: effect.id,
       motion: effect.motion,
-      maxOpacity: Math.max(0.6, effectOpacity * (effect.opacity === 1 ? 1 : (0.85 + random() * 0.15))), // Fireflies retain full brightness; other particles retain their variation.
+      maxOpacity: effectOpacity * (effect.opacity === 1 ? 1 : (0.85 + random() * 0.15)), // Respect the authored translucency and lifetime fade.
     };
     if (particle.motion === 'crosswind') {
       sprite.material.rotation = (particle.vx < 0 ? Math.PI : 0) + Math.sin(particle.phase) * 0.28;
@@ -794,7 +794,7 @@
         retireParticle(emitter, particle);
         emitter.particles.splice(index, 1);
       }
-      emitter.accumulator += dt * emissionPerSecond;
+      emitter.accumulator = Math.min(1 + dt * emissionPerSecond, emitter.accumulator + dt * emissionPerSecond); // Bound deferred births when the pool is full.
       while (emitter.accumulator >= 1 && emitter.particles.length < MAX_PARTICLES_PER_PLANE) {
         emitter.accumulator -= 1;
         const originMask = snapshot.maskByPlane?.get(emitter.plane) || snapshot.mask; // Multi-sprite flails sample only visible metal pixels from each assembled head layer.

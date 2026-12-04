@@ -349,7 +349,7 @@
       if(disposed)return 0;
       if(time<lastPhase){emitted=false;debt=0;}lastPhase=time; // Cycling reuses existing particle pools.
       const previous=time-dt,elapsed=Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
-      const needOrigin=!!legacy||l.space==='attached'||l.type==='beam'||l.motion==='converge'||l.inheritVelocity||(!emitted&&l.enabled&&time>=l.start)||emitting;
+      const needOrigin=!!legacy||l.space==='attached'||l.type==='beam'||l.motion==='converge'||l.inheritVelocity||(!emitted&&l.enabled&&l.burst>0&&time>=l.start)||(emitting&&debt+elapsed*l.rate>=1);
       if(needOrigin){
       if(!positionFor(sourceAnchor,origin)){if(legacy)anchor.visible=false;else batch.finish(0);return 0;} // Missing semantic sockets never silently emit at an unrelated origin.
       localOffset.set(...l.offset);
