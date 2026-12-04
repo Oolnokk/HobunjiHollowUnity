@@ -109,4 +109,37 @@ assert.strictEqual(debug.totemsMoved, 1);
 assert.strictEqual(debug.temporaryCombatSitesProtected, 1);
 assert.strictEqual(debug.configuredClearanceTiles, 12);
 
+// No combat POIs: the expanded hill still needs safe terrain across all nine tiles.
+const shore = grassWorkspace();
+shore.animalDens = [];
+shore.maps[0].tiles['11,12'].type = 'river';
+shore.maps[0].tiles['12,11'].type = 'path';
+const shoreReport = window.RootTotemSafety.relocateRootTotems(shore);
+assert.equal(shoreReport.moved, 1);
+assert.equal(shoreReport.unresolved, 0);
+const shoreTotem = shore.rootTotems[0];
+for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++) {
+  const tile = shore.maps[0].tiles[`${shoreTotem.x+dx},${shoreTotem.y+dy}`];
+  assert.equal(tile.type, dx || dy ? 'grass' : 'rock');
+}
+assert.deepStrictEqual(JSON.parse(JSON.stringify(shore.localeInstances[0].footprint)), {x:shoreTotem.x-1,y:shoreTotem.y-1,w:3,h:3});
+
+// Plateau child tiles override the root export; neither cliff ring nor old rock may survive relocation.
+const plateau = grassWorkspace();
+plateau.animalDens = [];
+const parent = plateau.maps[0];
+const child = {id:'mesa',isSubmap:true,parentMapId:parent.id,plateauGroupId:'mesa-group',anchorC:8,anchorR:8,cols:12,rows:12,tiles:{}};
+for(let y=7;y<=20;y++) for(let x=7;x<=20;x++) parent.tiles[`${x},${y}`].plateau='mesa-group';
+for(let y=0;y<12;y++) for(let x=0;x<12;x++) child.tiles[`${x},${y}`]={type:'grass'};
+child.tiles['4,4']={type:'rock',generatedObjectType:'rootTotem',generatedObjectId:'unsafe'};
+delete child.tiles['3,4']; // Unpainted/cliff cell inside the original hill.
+plateau.maps.push(child);
+const plateauReport = window.RootTotemSafety.relocateRootTotems(plateau);
+assert.equal(plateauReport.moved,1);
+assert.equal(plateauReport.unresolved,0);
+const pt = plateau.rootTotems[0];
+assert.equal(child.tiles['4,4'].type,'grass');
+assert.equal(child.tiles[`${pt.x-8},${pt.y-8}`].generatedObjectId,pt.id);
+for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) assert(child.tiles[`${pt.x+dx-8},${pt.y+dy-8}`]);
+
 console.log('root-totem revive/safety regression checks: PASS');
