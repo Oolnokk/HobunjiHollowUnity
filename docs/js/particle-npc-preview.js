@@ -3,6 +3,7 @@
 (function(global){
   'use strict';
   const scripts=[
+  "js/GLTFLoader.js",
   "config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1",
   "config/character-rig-scale-defaults.js?v=20261201bakedLimbs1",
   "js/character-rig-scale.js?v=20261202rigScale2",
@@ -49,7 +50,7 @@
   "config/modular-weapons.js?v=20261127spikedSweep1",
   "js/modular-weapons.js?v=20261130flailRestAngle1",
   "js/rig-transform-layers.js?v=20261202rigGaze1",
-  "js/held-action-animations.js?v=20261204anatomy1"
+  "js/held-action-animations.js?v=20261204anatomy3"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}
@@ -94,7 +95,7 @@
       if(!avatar.userData.proceduralHandRig)throw new Error('Shared procedural hands did not attach to '+record.name);
       global.ProceduralHandFrameDriver.syncNow();root.updateMatrixWorld(true);
       const anatomy=global.ParticleAnatomy.create(root,{avatar,legs});
-      return {root,avatar,legs,anatomy,record,update(dt,speed=0){if(disposed)return;legs.update(dt,Math.abs(speed),false);global.ProceduralHandFrameDriver.syncNow();root.updateMatrixWorld(true);},dispose};
+      return {root,avatar,legs,anatomy,record,update(dt,speed=0){if(disposed)return;legs.update(dt,Math.abs(speed),false);root.updateMatrixWorld(true);},dispose};
     }catch(e){dispose();throw e;}
   }
   global.ParticleNpcPreview=Object.freeze({catalogue,build});
