@@ -91,6 +91,11 @@ assert.equal(report.worldCollision.candidatesPerStaticQuery,0);
 assert.equal(report.worldCollision.maxStaticCandidatesPerSchedulerFrame,0);
 assert.equal(report.worldCollision.staticQueryTiming.calls,7,'timing and count boundaries agree');
 assert.equal(report.worldCollision.staticQueryTiming.maxMs,0);
+const collisionLines = window.WorldCollision.debugReportLines('forest', report.worldCollision); // The normal mobile report renders the armed window with the same counters.
+assert(collisionLines.includes('Static collision capture: 7 queries, 0 visits, 0 visits/query, peak 0 visits/frame, 0 ms total / 0 ms worst'));
+assert(!window.WorldCollision.debugReportLines('forest').some(line => line.startsWith('Static collision capture:')),
+  'an unarmed report has no sample window');
+
 assert.equal(report.rafTimestampIntervals.meanMs,100);
 assert.equal(report.browser.longtask.count,1);
 assert.equal(report.browser.longtask.totalMs,60);

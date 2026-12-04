@@ -243,6 +243,7 @@ const TEST_URL = process.env.HOBUNJI_TEST_URL || 'http://127.0.0.1:8000/index.ht
   const probeText = await page.locator('#debugProbeResult').textContent(); // The mobile report should already include occupancy when published.
   assert.match(probeText, /Random Test Ruin tile occupancy diagnostics/, probeText);
   assert.match(probeText, /aggregateGameplayBlockers=1/, probeText);
+  assert.match(probeText, /^Static collision capture: \d+ queries, \d+ visits,/m, 'the armed collision window is published in the mobile report');
   assert.match(probeText, /Native puzzle render: doors=/, probeText);
 
   if (errors.length) throw new Error(`Page errors: ${errors.join(' | ')}`);
