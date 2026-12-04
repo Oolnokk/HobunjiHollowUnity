@@ -1537,6 +1537,57 @@
     syncKanthicCameraAtmosphere(scene,camera); // Called while frame-scoped presentation transforms are still applied.
     kanthicPresentedPortrait=kanthicPlayerLanternValid&&!kanthicLanternUsesCamera&&kanthicPlayerLantern.anchor==='portrait-plane';
   }
+  // The spectral army uses the same depth-preserving lighting quad as ruin
+  // engravings, but with no room clip or distance fade. Only live member roots
+  // are traversed; never scan the outdoor scene or the abstract roster.
+  let marchPiercingFrame=false;
+  const marchPiercingProxies=new WeakMap(); // Borrowed geometry/materials, not separately owned GPU assets.
+  const marchPiercingHidden=[]; // Restore base visibility even if an auxiliary render fails.
+  function prepareMarchPiercing(scene){
+    const march=window.HarlyaoNightMarch;
+    if(!lightingDeps||!scene?.traverse||!march?.suppressesExterior?.(lightingDeps.getCurrentArea?.()))return false;
+    if(Number(lightingDeps.getSceneTransAlpha?.())>0)return false;
+    const canvas=lightingDeps.lctx?.canvas;
+    if(!canvas?.style||!canvas.width||!canvas.height)return false;
+    if(!marchPiercingFrame&&kanthicIndexedScene!==scene){
+      resetKanthicGlyphCache();kanthicIndexedScene=scene;
+    }
+    const THREE=window.THREE;
+    if(!kanthicProxyScene){kanthicProxyScene=new THREE.Scene();kanthicProxyScene.userData.hobunjiOutlineSequenceNeutral=true;}
+    kanthicProxyScene.name='harlyao_spectral_depth';kanthicProxyScene.fog=null;
+    setKanthicClipBounds(null);
+    // Clear prior frame proxies; weak cache retains reusable objects only while the source survives.
+    for(let i=kanthicProxyScene.children.length-1;i>=0;i--)kanthicProxyScene.remove(kanthicProxyScene.children[i]);
+    ruinGlowStats.drawn=0;ruinGlowStats.flamesDrawn=0;
+    march.forEachPiercingRoot(scene,root=>{
+      root.updateWorldMatrix?.(true,true);
+      root.traverse(mesh=>{
+        if(!mesh.isMesh||!mesh.geometry||!mesh.material||!glyphAttachedAndVisible(mesh,scene))return;
+        const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+        if(!materials.some(m=>m?.userData?.hobunjiGhostified))return;
+        let proxy=marchPiercingProxies.get(mesh);
+        if(!proxy){
+          proxy=new THREE.Mesh(mesh.geometry,mesh.material);
+          proxy.matrixAutoUpdate=false;proxy.frustumCulled=true;proxy.layers.set(KANTHIC_GLYPH_LAYER);
+          proxy.onBeforeRender=(renderer,scene,camera,geometry,material,group)=>mesh.onBeforeRender?.call(mesh,renderer,scene,camera,geometry,material,group);
+          marchPiercingProxies.set(mesh,proxy);
+        }
+        proxy.geometry=mesh.geometry;proxy.material=mesh.material;proxy.renderOrder=mesh.renderOrder;
+        proxy.kanthicPierceKind=null; // Never apply the rune distance attenuation to a marcher.
+        proxy.matrix.copy(mesh.matrixWorld);proxy.matrixWorldNeedsUpdate=true;
+        kanthicProxyScene.add(proxy);marchPiercingHidden.push(mesh);ruinGlowStats.drawn++;
+      });
+    });
+    if(!ruinGlowStats.drawn)return false;
+    // Prepare the canvas before the base draw; the existing late paint then
+    // composites the same darkness/lantern/terror layers over the world.
+    try{prepareKanthicSurface();}
+    catch(error){ruinGlowStats.lastError=String(error?.message||error);marchPiercingHidden.length=0;return false;}
+    for(const mesh of marchPiercingHidden)mesh.visible=false;
+    marchPiercingFrame=true;kanthicFrame=true;kanthicDeferredLighting=true;kanthicLightingPrepared=true;
+    return true;
+  }
+
   function prepareKanthicGlyphFrame(scene,now,camera){
     kanthicLightingPrepared=false;kanthicDeferredLighting=false;kanthicPoseCaptured=false;
     if(isClearedKanthicSanctum(lightingDeps?.getCurrentArea?.())){
@@ -1544,11 +1595,14 @@
       syncUndergroundFog(null); // Same-frame victory even if fog.update ran earlier than the boss tick.
     }
     if(!isRuinGlyphArea()||!scene?.traverse){
+      if(prepareMarchPiercing(scene))return true;
+      marchPiercingHidden.length=0;
       kanthicCameraValid=false;kanthicCameraScene=null;kanthicRenderCamera=null;kanthicLanternUsesCamera=false;kanthicPlayerLanternValid=false;
       kanthicSelectedShot=null;kanthicAppliedShot=null;kanthicMaskProjected=false;kanthicPresentedPortrait=false;kanthicPreparedRect=null;
       if(kanthicIndexedScene||kanthicRecords.length||kanthicCanvas||kanthicRegion!==null)resetKanthicGlyphCache();
       return false;
     }
+    if(kanthicProxyScene)kanthicProxyScene.name='kanthic_room_glyph_depth';
     const tradition=activeRuinTradition(); // Rebuild borrowed proxy ownership if a dev host reuses the same scene for a different tradition.
     if(ruinGlyphTradition!==tradition){resetKanthicGlyphCache();ruinGlyphTradition=tradition;}
     const kanthic=tradition==='kanthic';
@@ -1655,6 +1709,8 @@
   }
   function endKanthicGlyphFrame(){
     if(!kanthicFrame)return;
+    for(const mesh of marchPiercingHidden)mesh.visible=true;
+    marchPiercingHidden.length=0;marchPiercingFrame=false;
     for(const record of kanthicRecords)if(record.hidden){record.mesh.visible=true;record.hidden=false;}
     restoreKanthicFlameParts();
     kanthicFrame=false;kanthicLightingPrepared=false;kanthicDeferredLighting=false;kanthicPoseCaptured=false;
@@ -1721,8 +1777,8 @@
       painted=true;
       camera.layers.set(KANTHIC_GLYPH_LAYER); // No base-world replay on auxiliary glyphs.
       renderer.localClippingEnabled=true;
-      updateKanthicPiercingFades(camera); // Use the actual render pose, after the deferred portrait/cinematic capture.
-      for(const proxy of kanthicProxyScene.children){
+      if(!marchPiercingFrame)updateKanthicPiercingFades(camera); // Use the actual render pose, after the deferred portrait/cinematic capture.
+      if(!marchPiercingFrame)for(const proxy of kanthicProxyScene.children){
         if(!proxy.visible)continue;
         const entry=proxy.kanthicFadeEntry=kanthicFadeVariant(proxy.material,proxy.kanthicPierceKind);
         if(entry){proxy.material=entry.material;kanthicFadeSwaps.push(proxy);}
@@ -1925,7 +1981,7 @@
     const lightningAlpha = lightingDeps.getLightningAlpha();
     const sceneTransAlpha = lightingDeps.getSceneTransAlpha();
     const currentArea = lightingDeps.getCurrentArea(); // Selects room darkness and detects transitions that must bypass the normal redraw throttle.
-    if(!isRuinGlyphArea())restoreKanthicCanvas(); // Exiting a ruin restores the ordinary DOM lighting owner even before the next world frame.
+    if(!isRuinGlyphArea()&&!marchPiercingFrame&&!window.HarlyaoNightMarch?.suppressesExterior?.(currentArea))restoreKanthicCanvas(); // Preserve the GPU darkness owner during a march; restore it on departure.
     const activeScene = lightingDeps.getActiveScene?.() || window.GridTileAccessors?.getActiveScene?.() || null; // The rendered scene is authoritative if the area-id update trails a transition.
     const farmhouseSceneActive = activeScene?.userData?.hobunjiPlayerFarmhouseInterior === true; // Keeps the farmhouse dark even during a temporarily stale outdoor area id.
     if(isRuinGlyphArea()&&!kanthicLateCanvasPaint)syncKanthicCameraAtmosphere(activeScene, kanthicFrame ? kanthicRenderCamera || lightingDeps.camera : lightingDeps.camera, kanthicPresentedPortrait); // Keep the exact rendered pose after the body compositor restores gameplay transforms.
