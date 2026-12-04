@@ -22,11 +22,7 @@ vm.runInNewContext(read('docs/js/actor-surface-effects.js'),{window});
 vm.runInNewContext(read('docs/js/particle-compositor.js'),{window});
 for(const entry of manifest.entries){
   const recipe=window.ParticleCompositor.normalize(JSON.parse(read(base+entry.path)));
-  let particles=0,sprites=0;
-  for(const l of recipe.layers.filter(l=>l.enabled)){
-    const count=l.anchors.length||1,cap=Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+(l.motion==='pulse-rays'?0:2));
-    particles+=count*cap;sprites+=count*cap*(l.glow>0?2:1);
-  }
+  const {particles,sprites}=window.ParticleCompositor.capacityFor(recipe);
   assert.ok(particles<=12&&sprites<=20,entry.id+' cannot fit all its anchors/layers into the live status budget');
   if(entry.instantPath)assert.equal(JSON.parse(read(base+entry.instantPath)).effectMode,'instant');
 }
