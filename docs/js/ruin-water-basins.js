@@ -49,10 +49,16 @@
         const k=x+','+z;let list=cells.get(k);if(!list)cells.set(k,list=[]);list.push(b);
       }
     }
-    if(!scene?.traverse||!THREE?.Box3)return ()=>true;
-    scene.updateMatrixWorld?.(true);
-    scene.traverse(mesh=>{
-      if(!mesh.isMesh||!mesh.geometry)return;
+    // Explicit swept volumes reserve future mechanism travel as well as current geometry.
+    function addBox(b){
+      if(!b||![b.minX,b.maxX,b.minY,b.maxY,b.minZ,b.maxZ].every(Number.isFinite)
+        ||b.minX>=b.maxX||b.minY>=b.maxY||b.minZ>=b.maxZ)return false;
+      insert({...b,semantic:true});return true;
+    }
+    scene?.updateMatrixWorld?.(true);
+    scene?.traverse?.(mesh=>{
+      for(const box of mesh.userData?.ruinPlacementReservations||[])addBox(box);
+      if(!mesh.isMesh||!mesh.geometry||!THREE?.Box3)return;
       let semantic=false;
       for(let o=mesh;o&&o!==scene;o=o.parent){
         if(/chest|coffin|sarcophag|brazier|pillar|statue|pedestal|plinth|secret|activator|pushblock|push_block|switch|pressure.?plate|chord.?plate|socket|ladder|door|lever|vessel|basin/i.test([o.name,o.userData?.key,o.userData?.furnitureKey,o.userData?.interiorRuinRole].filter(Boolean).join(' ')))semantic=true;
@@ -86,8 +92,20 @@
       const y=Number.isFinite(c.floorY)?c.floorY:p.y;
       insert({minX:p.x-.6,maxX:p.x+.6,minZ:p.z-.6,maxZ:p.z+.6,minY:y-.1,maxY:y+.8,semantic:true});
     }
-    return (x,z,y)=>!(cells.get(Math.floor(x)+','+Math.floor(z))||[]).some(b=>b.maxY>y+(b.semantic?-.015:.045)&&b.minY<y+.85&&
-      x+CLEARANCE>b.minX&&x-CLEARANCE<b.maxX&&z+CLEARANCE>b.minZ&&z-CLEARANCE<b.maxZ);
+    function clearBox(q){
+      // Test the entire volume, including props lying between point samples.
+      if(!q||![q.minX,q.maxX,q.minY,q.maxY,q.minZ,q.maxZ].every(Number.isFinite))return false;
+      for(let z=Math.floor(q.minZ);z<=Math.floor(q.maxZ);z++)for(let x=Math.floor(q.minX);x<=Math.floor(q.maxX);x++){
+        if((cells.get(x+','+z)||[]).some(b=>b.maxY>q.minY+(b.semantic?-.015:.045)&&b.minY<q.maxY&&
+          q.maxX>b.minX&&q.minX<b.maxX&&q.maxZ>b.minZ&&q.minZ<b.maxZ))return false;
+      }
+      return true;
+    }
+    const clear=(x,z,y,half=CLEARANCE,height=.85)=>clearBox({
+      minX:x-half,maxX:x+half,minZ:z-half,maxZ:z+half,minY:y,maxY:y+height
+    }); // Legacy basin callers and other fixtures share the same height-aware spatial index.
+    clear.box=clearBox;clear.addBox=addBox;
+    return clear;
   }
   // All four feet of the footprint must have the same static floor support.
   // The center alone cannot distinguish a ledge from a safe bowl position.
