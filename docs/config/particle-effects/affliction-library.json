@@ -399,7 +399,7 @@
       "category": "resource-state",
       "recipe": "status-blackStamina",
       "path": "afflictions/blackStamina.json",
-      "metaphor": "Dark encroaching haze near the chest and limbs"
+      "metaphor": "Cold sweat raining downward from the head and shoulders"
     },
     {
       "id": "drunkenFooting",
