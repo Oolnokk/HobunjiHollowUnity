@@ -45,6 +45,10 @@ const makeFixture = Function('buttons', 'allowed', 'chargeable', [
   "function dispatchWorldInputClaim() { return false; }",
   "function weaponActionSlot() { return null; }",
   "function actionButtonForPhysicalSlot(index) { return buttons[index] || null; }",
+  "const toolActions = {shovel:['dig','raise','fill','smooth']};",
+  "window.GameplayInputRouter = {worldInputForSlot: id => id === 'action1' ? 'interactA' : id === 'action2' ? 'interactB' : id, isWorldInput: id => ['interactA','interactB','enterTravel'].includes(id)};",
+  productionFunction('isWorldActionButton'),
+  productionFunction('worldInputForButton'),
   "function canUseAction(tool, action) { return tool === 'shovel' && allowed(action); }",
   digFill,
   "function wouldStartCharge(tool, action) { return chargeable(resolveDigFillAction(tool, action, {col: 2, row: 3})); }",
@@ -106,6 +110,10 @@ assert.equal(ordinary.state().actionHeldDown, false, 'non-charged Action 3 remai
 ordinary.press(2);
 assert.equal(ordinary.state().actionHeldDown, false, 'non-charged Action 2 remains an ordinary tap');
 assert.equal(ordinary.state().heldChargeInputId, null);
+
+const worldRow = makeFixture({1:{action:'obj_collect',worldInput:'interactA',allowed:true}}, () => true, () => false);
+worldRow.press(1);
+assert.deepEqual(worldRow.state().selected, [], 'a remapped world row cannot execute from a physical equipment slot');
 
 const disabled = makeFixture({
   3: { action: 'fill', allowed: false },

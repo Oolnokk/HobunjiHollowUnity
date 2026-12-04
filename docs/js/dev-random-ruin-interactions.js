@@ -812,6 +812,7 @@
       return {
         active:inRuin(),
         navigationAvailable:inRuin() && deps?.canUseAreaNavigation?.() !== false, // Diagnostic: distinguish a transition/modal gate from a missing ray target.
+        navigationGate:deps?.areaNavigationDebug?.() || null,
         nativeProviderMode:true,
         normalActionBarProvider:true,
         customPromptBridgeInstalled:false,

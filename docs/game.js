@@ -27474,7 +27474,8 @@
         // which calls it exactly once per browser frame and keeps calling it
         // even if a given frame throws.
         const gameLoopTotalPerf = window.PerfProfiler?.begin('gameLoop total');
-        const rawFrameDt = Math.min(window.GameFeel?.maxFrameDt?.() ?? 0.04, (now - lastTime) / 1000); // Cap is js/game-feel.js's per-device lever (default 40 ms; slow motion below 25 fps).
+        const elapsedFrameDt = Math.max(0, (now - lastTime) / 1000); // Real elapsed time is used only by the screen transition; simulation remains capped.
+        const rawFrameDt = Math.min(window.GameFeel?.maxFrameDt?.() ?? 0.04, elapsedFrameDt); // Cap is js/game-feel.js's per-device lever (default 40 ms; slow motion below 25 fps).
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
@@ -27496,7 +27497,7 @@
         const prePausePerf = window.PerfProfiler?.begin('perception+music'); // Runs even while paused, so kept separate from the gated gameplay buckets below.
         window.PerceptionMode?.update(now); // Syncs its info lists before WorldPopupText positions them.
 
-        updateSceneTransition(dt);
+        updateSceneTransition(elapsedFrameDt); // A screen fade must settle even during slow renders or hit-stop.
         window.CinematicCameraRuntime?.update?.(dt); // Authored dialogue shots fade/restore pets without a second RAF loop.
 
         if (window.Fishing?.state?.active) window.Fishing.update(dt);
@@ -28221,19 +28222,29 @@
         return action === 'use_spot' || action === 'obj_exit_house' || action === 'obj_door_toggle'
           || action === 'obj_ruin_site_door' || action === 'obj_ruin_hole' || String(action || '').startsWith('dev_ruin_world_door_');
       }
+      function areaNavigationBlockReason() {
+        if (menuOpen || dialogueOpen || paused || farmEditMode) return 'game-menu-or-pause';
+        if (sceneTransDir !== 0) return 'scene-transition';
+        if (window.ControllerUI?.isActive?.()) return 'controller-panel';
+        if (sitInteraction || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)) return 'player-pose';
+        if (window.Combat?.attach?.attachersOf?.(player)?.some(attacker => attacker._attachment?.id === 'maskbound-headtaker')) return 'headtaker';
+        if (window._desktopSelectionArc?.toolMenuOpen?.() || window._desktopSelectionArc?.entryMenuOpen?.()) return 'selector';
+        if (window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return 'player-action-lock';
+        if (window.Fishing?.state?.active || window.MusicMinigame?.state?.active) return 'minigame';
+        if (window.FarmworkUI?.isPlanning?.() || window.DevMapFurniture?.isActive?.()
+            || window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.() || furniturePlacementModeArmed()) return 'placement';
+        if (window.FestivalWheelDanceRuntime?.isActive?.() || window.SocialActionWheel?.isDancing?.()) return 'dance';
+        if (window.__mapEditorGizmoActive) return 'editor-gizmo';
+        return null;
+      }
       function areaNavigationAvailable() {
-        return !menuOpen && !dialogueOpen && !paused && !farmEditMode && sceneTransDir === 0
-          && !window.ControllerUI?.isActive?.()
-          && !sitInteraction && !player.prone && !player.climbing && !player.dodging
-          && !window.Combat?.isStaggered?.(player)
-          && !window.Combat?.attach?.attachersOf?.(player)?.some(attacker => attacker._attachment?.id === 'maskbound-headtaker')
-          && !window._desktopSelectionArc?.toolMenuOpen?.() && !window._desktopSelectionArc?.entryMenuOpen?.()
-          && !window.PlayerDowned?.isDowned?.() && !window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')
-          && !window.Fishing?.state?.active && !window.MusicMinigame?.state?.active
-          && !window.FarmworkUI?.isPlanning?.() && !window.DevMapFurniture?.isActive?.()
-          && !window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.() && !furniturePlacementModeArmed()
-          && !window.FestivalWheelDanceRuntime?.isActive?.() && !window.SocialActionWheel?.isDancing?.()
-          && !window.__mapEditorGizmoActive;
+        return areaNavigationBlockReason() === null;
+      }
+      function areaNavigationDebug() { // Diagnostic only, never allocated in the frame hot path.
+        return {reason:areaNavigationBlockReason(), area:currentArea, sceneTransDir, sceneTransAlpha,
+          panel:window.ControllerUI?.activePanel?.()?.id || null,
+          menuOpen, dialogueOpen, paused, farmEditMode,
+          locks:window.CharacterActionLocks?.getDebug?.() || []};
       }
       function areaNavigationButton(context = null) {
         if (!areaNavigationAvailable()) return null;
@@ -33094,6 +33105,7 @@
 
       window.DevSpawner?.init({
         canUseAreaNavigation: areaNavigationAvailable, // Native ruin doors use the same player/modal eligibility gate.
+        areaNavigationDebug, // Reports the exact blocker to the ruin/mobile diagnostic snapshot.
         corpseObjects, despawnCreature, // Random Test Ruin sanctum lich raises its fallen skeletons by replacing their corpses.
         getCurrentArea: () => currentArea,
         setCurrentArea: (v) => { currentArea = v; },

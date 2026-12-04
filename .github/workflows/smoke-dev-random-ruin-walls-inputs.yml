@@ -173,7 +173,15 @@ jobs:
               // select the point-only exit to exercise the popup wiring; the
               // separate real-ray regression covers camera selection.
               stage('wait for entrance navigation to become available');
-              await page.waitForFunction(() => window.DevRandomRuinInteractions.snapshot().navigationAvailable, null, {timeout:90000,polling:250});
+              // Poll from Node: software WebGL may delay in-page timers for many seconds.
+              const navigationDeadline = Date.now() + 90000;
+              let navigationState;
+              do {
+                navigationState = await page.evaluate(() => window.DevRandomRuinInteractions.snapshot());
+                if (navigationState.navigationAvailable) break;
+                await sleep(250);
+              } while (Date.now() < navigationDeadline);
+              assert.ok(navigationState?.navigationAvailable, 'entrance navigation never settled: '+JSON.stringify(navigationState?.navigationGate || navigationState));
               stage('probe aimed exit');
               const aimedExit = await page.evaluate(() => {
                 const targeting = window.InteractionTargeting;
