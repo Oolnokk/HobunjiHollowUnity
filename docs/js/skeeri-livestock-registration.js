@@ -19,7 +19,7 @@
   const debug = {registered:false, babiesCollected:0, clutchesExhausted:0, lastNest:null, lastError:null}; // Mobile-readable diagnostics.
   let deps = null; // WildlifeSpawn's existing inventory, save, and HUD dependency seam.
   const validHex = value => /^#[0-9a-f]{6}$/i.test(String(value || ''));
-  const validTheme = value => ['hronal', 'tothal', 'kanthic'].includes(value);
+  const validTheme = value => ['hronal', 'tothal', 'kanthic', 'natural'].includes(value); // 'natural' = non-planebent mine Skeeri (no glowing eyes).
 
   function configureLivestock() {
     const game = window.SCRATCHBONES_CONFIG?.game;
@@ -54,7 +54,7 @@
     if (items) {
       items[BABY_ITEM] = {...(items[BABY_ITEM] || {}),label:'Skeeri Baby',
         icon:'🐾',cat:'livestock',sellPrice:42,tags:['Livestock','Baby','Skeeri'],
-        desc:'A live planebent Skeeri baby. Raise it on the farm or in your personal Stable.'};
+        desc:'A live Skeeri baby. Raise it on the farm or in your personal Stable.'};
       items[FARM_EGG] = {...(items[FARM_EGG] || {}),label:'Legacy Skeeri Egg',
         icon:'🥚',cat:'ingredient',sellPrice:8,tags:['Egg','Legacy'],
         desc:'An obsolete inventory item retained for older saves. Skeeri no longer produce eggs.'};
@@ -110,7 +110,7 @@
     if (validHex(donor.skeeriEyes)) child.skeeriEyes = donor.skeeriEyes;
     return child;
   }
-  function collectNestBaby({seed,roomId,count,theme,palette:broodPalette,expectedRemaining} = {}) {
+  function collectNestBaby({seed,roomId,count,theme,palette:broodPalette,expectedRemaining,areaId} = {}) {
     const remaining = remainingBabies({seed,roomId,count});
     if(expectedRemaining!=null&&expectedRemaining!==remaining)return {ok:false,remaining,message:'This brood has changed; revisit the nest.'};
     if (!remaining) return {ok:false,remaining:0,message:'No Skeeri babies remain in this nest.'};
@@ -135,7 +135,7 @@
     const next = remaining - 1;
     const key = nestKey(seed,roomId); // Keep the existing per-world seed/room identity for old collected nests.
     if(window.LivestockItemGenotypePersistence?.acquireNestItem?.(BABY_ITEM,genotype,bag,{
-      areaId:'map_i_dev_random_ruin',liveBirth:true,remaining:next,ruinBroodKey:key,
+      areaId:areaId||'map_i_dev_random_ruin',liveBirth:true,remaining:next,ruinBroodKey:key,
     })!==true){
       debug.lastError='Could not commit Skeeri Baby pickup.';
       return {ok:false,remaining,message:'Could not save this baby. It remains in the nest.'};

@@ -17,6 +17,7 @@
   if (global.MineSkeeriFlock) return;
 
   const POPULATION = Object.freeze({ tothal: [9, 15], hronal: [12, 18], kanthic: [15, 21] }); // 61-70, 71-80, 81-90.
+  const NATURAL = 'natural'; // Non-planebent cave Skeeri (floors 11..60): one genotype per floor, a nest, no glowing eyes.
   const GENOTYPE_COUNT = 3; // Exactly three palettes per mine floor; the ruin keeps its single-genotype rule.
   const BIRDS_PER_REGION = 5; // Flocks spread across several cavern regions rather than one ball.
   const EXIT_CLEAR_TILES = 9; // No roost near the arrival tile: the player gets a moment before the first dive.
@@ -107,13 +108,19 @@
     return Object.freeze({ groundY, roofY, flightClear, clampFlightY, safeRecovery, landingY, bodyFits });
   }
 
-  function plan({ floorNumber, floor, safeFloor, reserved = new Set(), exit, mesh, rng = Math.random, seed = 0 }) {
+  // Options: count (exact flock size, else the planebent band range), tradition ('natural' for
+  // non-planebent floors), genotypes (3 planebent / 1 natural), nest (natural floors only).
+  function plan({ floorNumber, floor, safeFloor, reserved = new Set(), exit, mesh, rng = Math.random, seed = 0, count = null, tradition = null, genotypes = null, nest = false }) {
     const band = populationRange(floorNumber);
-    if (!band || !Array.isArray(floor) || !floor.length) return null;
+    const family = tradition || band?.tradition || null;
+    if (!family || !Array.isArray(floor) || !floor.length) return null;
+    const natural = family === NATURAL;
+    const genotypeCount = Math.max(1, Math.min(GENOTYPE_COUNT, Number(genotypes) || (natural ? 1 : GENOTYPE_COUNT)));
     const clearance = computeClearance(floor, mesh);
     const adapter = createAdapter(clearance);
-    const [lo, hi] = band.range;
-    const target = lo + Math.floor(rng() * (hi - lo + 1));
+    const [lo, hi] = band?.range || [count || 0, count || 0];
+    const target = Number.isFinite(Number(count)) && Number(count) > 0 ? Math.floor(Number(count)) : lo + Math.floor(rng() * (hi - lo + 1));
+    if (!target) return null;
     const [ex, ez] = Array.isArray(exit) ? exit : [Infinity, Infinity];
     const pool = (Array.isArray(safeFloor) && safeFloor.length ? safeFloor : floor).filter(([c, r]) => {
       const t = clearance.get(key(c, r));
@@ -124,7 +131,7 @@
     const lineClear = (a, b) => adapter.flightClear(a.x, a.y + BODY.height, a.z, b.x, b.y + BODY.height, b.z);
 
     // Regions: farthest-point sampling over the roomy pool, starting from a random roomy tile.
-    const regionCount = Math.max(2, Math.ceil(target / BIRDS_PER_REGION));
+    const regionCount = Math.max(target >= 4 ? 2 : 1, Math.ceil(target / BIRDS_PER_REGION));
     const candidates = shuffle(pool.slice(), rng);
     const regions = [];
     if (candidates.length) regions.push(candidates[0]);
@@ -160,13 +167,23 @@
       }
       if (!placed) break;
     }
-    // Exactly three genotypes, each present at least once when the flock has three birds.
-    const genotypeOrder = shuffle(birds.map((_, i) => i % GENOTYPE_COUNT), rng);
+    // Planebent: exactly three genotypes, each present at least once with three birds. Natural: one per floor.
+    const genotypeOrder = shuffle(birds.map((_, i) => i % genotypeCount), rng);
     birds.forEach((bird, i) => { bird.genotype = genotypeOrder[i]; bird.slot = i; });
     const genotypeSeed = `${seed}:${floorNumber}:${Math.floor(rng() * 0x7fffffff)}`;
+    // Natural floors keep one nest of the floor's genotype, on carved ground under the first region,
+    // like a den without its mother. Planebent floors never get a nest (planebent babies are ruin-only).
+    let nestSite = null;
+    if (nest && natural && regions.length) {
+      const [rc, rr] = regions[0];
+      const options = pool.filter(([c, r]) => Math.hypot(c - rc, r - rr) <= REGION_RADIUS_TILES + 2 && !used.has(key(c, r)))
+        .sort((a, b) => Math.hypot(a[0] - rc, a[1] - rr) - Math.hypot(b[0] - rc, b[1] - rr));
+      const [nc, nr] = options[0] || regions[0];
+      nestSite = { col: nc, row: nr, x: nc + .5, z: nr + .5, y: clearance.get(key(nc, nr))?.[0] || 0, babies: 1 + Math.floor(rng() * 3) };
+    }
     return {
-      tradition: band.tradition, floor: floorNumber, target, population: band.range.slice(),
-      genotypeSeed, genotypes: GENOTYPE_COUNT,
+      tradition: family, floor: floorNumber, target, population: [lo, hi],
+      genotypeSeed, genotypes: genotypeCount, nest: nestSite,
       regions: regions.map(([c, r], i) => ({ index: i, ...centre(c, r) })),
       birds, clearance,
       stats: { pool: pool.length, rejected, regions: regions.length, placed: birds.length },
@@ -182,14 +199,98 @@
     dispose(mapId);
     global.SkeeriRuins.prewarm?.()?.catch?.(() => {}); // Shared rig artwork starts loading on floor build; spawning waits for area activation.
     const adapter = createAdapter(flock.clearance);
-    const palettes = global.SkeeriRuins.flockPalettes(flock.tradition, flock.genotypeSeed, GENOTYPE_COUNT);
+    const palettes = global.SkeeriRuins.flockPalettes(flock.tradition, flock.genotypeSeed, flock.genotypes || GENOTYPE_COUNT);
+    const nestRuntime = flock.nest ? createNest({ mapId, scene, flock, palette: palettes[0], getPlayerY }) : null;
     const session = global.SkeeriRuins.mountFlock({
       mapId, scene, seed: hashSeed(flock.genotypeSeed), theme: flock.tradition, palettes,
-      tier: Math.max(0, Math.floor(((Number(mapData.mineFloor) || 61) - 61) / 10)),
-      birds: flock.birds, adapter, getPlayerY, onSpawned,
+      tier: Math.max(0, Math.floor(((Number(mapData.mineFloor) || 11) - 11) / 10)),
+      birds: flock.birds, adapter, getPlayerY, onSpawned, onTick: nestRuntime?.tick || null,
     });
-    if (session) live.set(mapId, session);
+    if (!session) { nestRuntime?.dispose(); return null; }
+    if (nestRuntime) { const base = session.dispose; session.dispose = () => { nestRuntime.dispose(); base.call(session); }; session.mineNest = nestRuntime; } // SkeeriRuins sessions own .nest.
+    live.set(mapId, session);
     return session;
+  }
+  // ── Natural floor nest: real Skeeri baby rigs on the shared nest furniture, collected
+  // through DenNestSystem's hold-to-take controller (registerExternalNest). ──
+  function createNest({ mapId, scene, flock, palette, getPlayerY }) {
+    const THREE = global.THREE, site = flock.nest;
+    if (!THREE || !scene || !site) return null;
+    const livestock = global.SkeeriLivestockRegistration;
+    const group = new THREE.Group();
+    group.name = 'mine-skeeri-nest-' + mapId;
+    scene.add(group);
+    const furniture = global.ProceduralFurniture?.buildFurnitureGroup?.('nest', 0x756044) || null;
+    const nestMesh = furniture || new THREE.Mesh(new THREE.CylinderGeometry(.55, .45, .16, 10), new THREE.MeshBasicMaterial({ color: 0x756044 }));
+    nestMesh.name = 'mine-skeeri-nest';
+    nestMesh.position.set(site.x, site.y + (furniture ? 0 : .08), site.z);
+    nestMesh.scale.setScalar(.67);
+    group.add(nestMesh);
+    const seed = hashSeed(flock.genotypeSeed + ':nest');
+    const pickup = { seed, roomId: mapId + ':' + site.col + ',' + site.row, count: site.babies, theme: NATURAL, palette, areaId: mapId };
+    const unit = () => Number(global.Combat?.deps?.TILE) || 55;
+    const available = () => {
+      if (global.GridTileAccessors?.getCurrentArea?.() && global.GridTileAccessors.getCurrentArea() !== mapId) return false;
+      const p = global.Combat?.deps?.player;
+      if (!p || p.climbing || p._freeJump?.phase === 'air') return false;
+      return Math.hypot(p.x / unit() - site.x, p.y / unit() - site.z) <= 1.7;
+    };
+    const record = { disposed: false, anim: [], elapsed: 0 };
+    const nest = {
+      x: site.x, z: site.z, worldX: site.x, worldZ: site.z, areaId: mapId, id: 'mine-skeeri-nest:' + mapId, palette,
+      babies: site.babies, loaded: 0, nest: nestMesh, mesh: nestMesh, records: [], remaining: livestock?.remainingBabies?.(pickup) ?? site.babies,
+      liveBirth: true, itemKey: livestock?.BABY_ITEM || 'fertileSkeeriEgg', speciesKey: 'skeeri', available,
+      acquire: next => available() && nest.remaining === next + 1 && livestock?.collectNestBaby?.({ ...pickup, expectedRemaining: next + 1 })?.ok === true,
+      onCollected: () => { global.SkeeriRuins?.alertFlock?.(mapId); }, // The floor's brood defends its young, like a den.
+      removeContent: baby => {
+        baby.disposed = true;
+        const i = record.anim.indexOf(baby); if (i >= 0) record.anim.splice(i, 1);
+        baby.rig?.dispose?.();
+        nest.loaded = nest.records.length;
+      },
+    };
+    const unregister = global.DenNestSystem?.registerExternalNest?.(nest) || null;
+    const camera = () => global.Combat?.deps?.getActiveCamera?.() || null;
+    const offsets = [[0, -.10], [-.22, .10], [.22, .10]];
+    for (let i = 0; i < nest.remaining; i++) {
+      const identity = mapId + ':nest-baby:' + i;
+      Promise.resolve(global.SkeeriRuins?.createRig?.({ skeeriPalette: palette })).then(rig => {
+        if (!rig?.root) return;
+        if (record.disposed) { rig.dispose?.(); return; }
+        rig.root.scale.setScalar(.27 + (hashSeed(identity) % 4) * .025);
+        rig.root.scale.y *= Number(global.BARN_INCUBATOR_CONFIG?.visuals?.sleepScaleY) || .5;
+        rig.root.position.set(site.x + offsets[i][0], site.y + .14, site.z + offsets[i][1]);
+        rig.root.rotation.y = (hashSeed(identity + ':yaw') % 5 - 2) * .2;
+        group.add(rig.root);
+        const plane = rig.perched, canvas = plane?.material?.map?.image;
+        if (plane && canvas) { plane.userData.nestContentAlphaCanvas = canvas; plane.userData.nestContentAlphaMirrorX = false; }
+        const baby = { id: identity, type: 'baby', kind: 'skeeri', buildStage: 'ready', rig, root: rig.root, hitPlanes: plane && canvas ? [plane] : [],
+          alphaReady: !!(plane && canvas), baseY: rig.root.position.y, baseYaw: rig.root.rotation.y, phase: (hashSeed(identity + ':phase') % 628) / 100 };
+        nest.records.push(baby); record.anim.push(baby); nest.loaded++;
+        const cam = camera(); if (cam?.getWorldPosition) rig.update?.(cam, 'hatchling', record.elapsed);
+      }).catch(error => global.__farmLog?.('[mine-skeeri] nest baby rig: ' + error.message, 'warn'));
+    }
+    return {
+      nest, site,
+      tick(dt) {
+        if (record.disposed || !record.anim.length) return;
+        record.elapsed += Math.min(.05, Math.max(0, Number(dt) || 0));
+        const cam = camera();
+        for (const baby of record.anim) {
+          baby.root.position.y = baby.baseY + .016 * Math.sin(record.elapsed * 2.4 + baby.phase);
+          baby.root.rotation.y = baby.baseYaw + .09 * Math.sin(record.elapsed * 1.1 + baby.phase);
+          if (cam?.getWorldPosition) baby.rig.update?.(cam, 'hatchling', record.elapsed);
+        }
+      },
+      dispose() {
+        if (record.disposed) return;
+        record.disposed = true;
+        unregister?.();
+        for (const baby of nest.records) baby.rig?.dispose?.();
+        group.parent?.remove(group);
+        if (!furniture) { nestMesh.geometry?.dispose?.(); nestMesh.material?.dispose?.(); }
+      },
+    };
   }
   function hashSeed(str) { let h = 2166136261; for (const ch of String(str)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0; return h; }
   function dispose(mapId) {
@@ -199,6 +300,6 @@
     session.dispose?.();
   }
 
-  global.MineSkeeriFlock = Object.freeze({ POPULATION, GENOTYPE_COUNT, BODY, populationRange, computeClearance, createAdapter, plan, build, dispose,
+  global.MineSkeeriFlock = Object.freeze({ POPULATION, GENOTYPE_COUNT, NATURAL, BODY, populationRange, computeClearance, createAdapter, plan, build, dispose,
     active: mapId => live.get(mapId) || null });
 })(typeof window !== 'undefined' ? window : globalThis);

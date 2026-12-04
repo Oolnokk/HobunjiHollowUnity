@@ -38,11 +38,14 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
     const flock = data.skeeriFlock;
     assert(flock, `floor ${floorNumber} has a flock`);
     assert.deepEqual([...flock.population], ranges[floorNumber], `floor ${floorNumber} population band`);
-    assert(flock.target >= ranges[floorNumber][0] && flock.target <= ranges[floorNumber][1], `target ${flock.target} within band`);
-    assert(flock.birds.length >= Math.min(flock.target, ranges[floorNumber][0]) - 2, `floor ${floorNumber} placed ${flock.birds.length}/${flock.target}`);
-    assert.equal(data.mineEnemySpawns.length, 0, 'planebent floors replace the ghoul roster with the flock');
-    assert(flock.regions.length >= 2, `flock spread over ${flock.regions.length} regions`);
-    assert(new Set(flock.birds.map(b => b.region)).size >= 2, 'birds occupy multiple regions');
+    const total = flock.target + data.mineEnemySpawns.length;
+    assert(total >= ranges[floorNumber][0] && total <= ranges[floorNumber][1], `floor ${floorNumber}: ${total} enemies in all, within the band`);
+    assert(flock.target >= 3 && data.mineEnemySpawns.length >= 2, 'both Skeeri and skeletons share the floor');
+    assert(flock.birds.length >= flock.target - 2, `floor ${floorNumber} placed ${flock.birds.length}/${flock.target}`);
+    assert(data.mineEnemySpawns.every(s => s.kind === 'mao-ao-skeleton' && s.theme === flock.tradition), 'planebent floors field tradition-themed Mao\'ao skeletons, never ghouls');
+    assert.equal(flock.nest, null, 'no planebent nests in the mines');
+    assert.equal(data.mineEncounterMix.humanoids, data.mineEnemySpawns.length);
+    if (flock.target >= 4) assert(new Set(flock.birds.map(b => b.region)).size >= 2, 'birds occupy multiple regions');
     const genotypes = [0, 1, 2].map(g => flock.birds.filter(b => b.genotype === g).length);
     assert(genotypes.every(n => n > 0), `three genotypes all present: ${genotypes}`);
     assert(flock.birds.every(b => [0, 1, 2].includes(b.genotype)), 'exactly three genotypes');
@@ -57,27 +60,50 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
       const home = flock.regions[bird.region];
       assert(adapter.flightClear(bird.x, bird.y + H, bird.z, home.x, home.y + H, home.z), 'clear line from roost to its region');
     }
-    // Solid rock: a straight segment between two floor tiles separated by rock must be refused.
-    let wallProbe = null;
+    // Solid rock: a straight segment from a floor tile into the rock beside it must be refused
+    // (prefer one that reaches another passage beyond the wall).
+    let wallProbe = null, fallbackProbe = null;
     for (const [c, r] of data.floor) {
-      if (floorKeys.has(`${c + 1},${r}`)) continue;
-      for (let gap = 2; gap <= 8 && !wallProbe; gap++) if (floorKeys.has(`${c + gap},${r}`)) wallProbe = [c, r, gap];
+      for (const [dc, dr] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        if (wallProbe || floorKeys.has(`${c + dc},${r + dr}`)) continue;
+        fallbackProbe ||= [c, r, dc * 2, dr * 2];
+        for (let gap = 2; gap <= 12 && !wallProbe; gap++) if (floorKeys.has(`${c + dc * gap},${r + dr * gap}`)) wallProbe = [c, r, dc * gap, dr * gap];
+      }
       if (wallProbe) break;
     }
-    assert(wallProbe, 'carve has a rock wall between two passages to probe');
-    const [wc, wr, gap] = wallProbe, wy = flock.clearance.get(`${wc},${wr}`)[0] + .8;
-    assert.equal(adapter.flightClear(wc + .5, wy, wr + .5, wc + gap + .5, wy, wr + .5), false, 'no flight through a passage wall');
+    wallProbe ||= fallbackProbe;
+    assert(wallProbe, 'carve has a rock wall to probe');
+    const [wc, wr, gx, gz] = wallProbe, wy = flock.clearance.get(`${wc},${wr}`)[0] + .8;
+    assert.equal(adapter.flightClear(wc + .5, wy, wr + .5, wc + gx + .5, wy, wr + gz + .5), false, 'no flight through a passage wall');
     // Roof: a vertical climb into the sculpted roof is refused; the clamp keeps orbit points under it.
     const b0 = flock.birds[0], [, roof0] = flock.clearance.get(`${b0.col},${b0.row}`);
     assert.equal(adapter.flightClear(b0.x, b0.y + H, b0.z, b0.x, roof0 + .5, b0.z), false, 'no flight into the roof');
     assert(adapter.clampFlightY(b0.x, b0.z, roof0 + 3) + 2 * H < roof0, 'orbit height clamp stays under the roof');
     // Recovery and landing.
     assert.equal(adapter.landingY(b0.x, b0.z), flock.clearance.get(`${b0.col},${b0.row}`)[0], 'corpse lands on the carved floor beneath');
-    const rescue = adapter.safeRecovery(wc + 1.5, wr + .5);
+    const rescue = adapter.safeRecovery(wc + Math.sign(gx) + .5, wr + Math.sign(gz) + .5);
     assert(rescue && floorKeys.has(`${Math.floor(rescue.x)},${Math.floor(rescue.z)}`), 'safe recovery leaves the rock for a carved tile');
-    assert(Number.isFinite(adapter.landingY(wc + 1.5, wr + .5)), 'a bird over rock still lands on the nearest floor');
+    assert(Number.isFinite(adapter.landingY(wc + Math.sign(gx) + .5, wr + Math.sign(gz) + .5)), 'a bird over rock still lands on the nearest floor');
   }
-  assert.equal((await mine.synthesizeFloorMapData(mine.mapIdForFloor(55))).skeeriFlock, null, 'no flock above the planar bands');
+  // ── Natural floors 11..60: one genotype, a nest of it, ghouls alongside ─
+  const mixes = new Set();
+  for (const floorNumber of [12, 25, 38, 55]) {
+    for (let visit = 0; visit < 3; visit++) {
+      const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floorNumber));
+      const flock = data.skeeriFlock;
+      assert(flock && flock.tradition === 'natural', `floor ${floorNumber} has natural Skeeri`);
+      assert.equal(flock.genotypes, 1); assert(flock.birds.every(b => b.genotype === 0), 'one genotype per natural floor');
+      assert(flock.birds.length >= 1, 'natural flock placed');
+      assert(data.mineEnemySpawns.length >= 1 && data.mineEnemySpawns.every(s => /^ghoul/.test(s.kind)), 'ghouls share natural floors');
+      const n = flock.nest;
+      assert(n && n.babies >= 1 && n.babies <= 3, 'one nest with 1-3 babies');
+      assert(data.floor.some(([c, r]) => c === n.col && r === n.row), 'nest on carved floor');
+      assert(!data.mineEnemySpawns.some(s => s.col === n.col && s.row === n.row), 'no enemy on the nest');
+      mixes.add(`${data.mineEnemySpawns.length}:${flock.target}`);
+    }
+  }
+  assert(mixes.size >= 4, `humanoid:Skeeri mixes vary (${[...mixes].join(' ')})`);
+  assert.equal((await mine.synthesizeFloorMapData(mine.mapIdForFloor(8))).skeeriFlock, null, 'no Skeeri above floor 11');
 
   // ── SkeeriRuins: genotype cache, mount, staggered dives ─────────────────
   const sctx = { console, Math, Date, performance, Promise };
@@ -92,6 +118,9 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   vm.createContext(sctx);
   vm.runInContext(read('docs/js/skeeri-ruins.js'), sctx, { filename: 'skeeri-ruins.js' });
   const SR = sctx.SkeeriRuins;
+  const natural = SR.flockPalettes('natural', 'seed-n', 1);
+  assert.equal(natural.length, 1); assert(SR.isNatural(natural[0]) && SR.genotypeKey(natural[0]).endsWith('|natural'), 'natural coat genotype');
+  assert.notEqual(SR.genotypeKey(natural[0]), SR.genotypeKey(SR.flockPalettes('natural', 'seed-m', 1)[0]), 'floors differ in natural genotype');
   const palettes = SR.flockPalettes('kanthic', 'seed-x', 3);
   assert.equal(new Set(palettes.map(SR.genotypeKey)).size, 3, 'three distinct genotype palettes per floor');
   assert.deepEqual(SR.flockPalettes('kanthic', 'seed-x', 3).map(SR.genotypeKey), palettes.map(SR.genotypeKey), 'palettes are deterministic per floor seed');
@@ -174,5 +203,44 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   session.dispose();
   assert.equal(hostile.size, 0, 'disposal removes the flock');
   assert.equal(SR.flock, null);
+  // ── Natural nest runtime: DenNestSystem hold-to-take, baby of the floor genotype, alert on theft ─
+  const nctx = { console, Math, Promise };
+  nctx.window = nctx;
+  class Obj { constructor() { this.children = []; this.position = { set: (x, y, z) => Object.assign(this.position, { x, y, z }) }; this.scale = { y: 1, setScalar: v => Object.assign(this.scale, { x: v, y: v, z: v }) }; this.rotation = { y: 0 }; this.userData = {}; this.parent = null; }
+    add(o) { o.parent = this; this.children.push(o); } remove(o) { this.children = this.children.filter(c => c !== o); o.parent = null; } }
+  nctx.THREE = { Group: Obj, Mesh: Obj, CylinderGeometry: class { dispose() {} }, MeshBasicMaterial: class { dispose() {} } };
+  const registered = [], collected = [], alerts = [], mounts = [];
+  let nestPlayer = { x: 0, y: 0 };
+  nctx.Combat = { deps: { TILE: 55, get player() { return nestPlayer; } } };
+  nctx.DenNestSystem = { registerExternalNest: n => { registered.push(n); return () => registered.splice(registered.indexOf(n), 1); } };
+  nctx.SkeeriLivestockRegistration = { BABY_ITEM: 'fertileSkeeriEgg', remainingBabies: p => p.count, collectNestBaby: o => { collected.push(o); return { ok: true }; } };
+  nctx.SkeeriRuins = {
+    prewarm: async () => {}, flockPalettes: (theme, seed, n) => Array.from({ length: n }, (_, i) => ({ theme, i })),
+    createRig: async () => ({ root: new Obj(), perched: { material: { map: { image: {} } }, userData: {} }, update() {}, dispose() { this.gone = true; } }),
+    mountFlock: o => { mounts.push(o); return { dispose() { this.gone = true; } }; },
+    alertFlock: id => alerts.push(id),
+  };
+  vm.createContext(nctx);
+  vm.runInContext(read('docs/js/mine-skeeri-flock.js'), nctx, { filename: 'mine-skeeri-flock.js' });
+  const nat = await mine.synthesizeFloorMapData(mine.mapIdForFloor(33));
+  const nestScene = new Obj();
+  const nestSession = nctx.MineSkeeriFlock.build({ mapId: 'map_i_town_mine_f_033', scene: nestScene, mapData: nat, getPlayerY: () => 0 });
+  assert(nestSession?.mineNest, 'natural floor mounts a nest with the flock');
+  assert.equal(mounts[0].theme, 'natural'); assert.equal(mounts[0].palettes.length, 1, 'one genotype');
+  assert.equal(registered.length, 1); const reg = registered[0];
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(reg.records.length, nat.skeeriFlock.nest.babies, 'one baby rig per planned baby');
+  assert(reg.records.every(b => b.alphaReady && b.hitPlanes.length === 1), 'babies are aimable for hold-to-take');
+  assert.equal(reg.available(), false, 'out of reach');
+  nestPlayer = { x: reg.x * 55, y: reg.z * 55 };
+  assert.equal(reg.available(), true, 'reachable beside the nest');
+  const clutch = reg.remaining;
+  assert.equal(reg.acquire(clutch - 1), true);
+  assert.deepEqual([collected[0].theme, collected[0].areaId, collected[0].palette], ['natural', 'map_i_town_mine_f_033', mounts[0].palettes[0]], 'baby carries the floor genotype');
+  reg.onCollected(reg);
+  assert.deepEqual(alerts, ['map_i_town_mine_f_033'], 'taking a baby alerts the floor brood');
+  nctx.MineSkeeriFlock.dispose('map_i_town_mine_f_033');
+  assert.equal(registered.length, 0, 'nest unregistered with the floor');
+  assert(reg.records.every(b => b.rig.gone), 'baby rigs disposed');
   console.log('mine Skeeri flock: ok');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -18,13 +18,14 @@ function load(windowExtras = {}) {
 
 (async () => {
   const TILE = 55;
-  const made = [], creatures = [], builds = [];
+  const made = [], creatures = [], builds = [], skeletons = [];
   const ctx = load({
     BanditCombat: {
       loadGangConfig: async () => ({ id: 'gang' }),
       makeEntity: async (config, rank, tier, x, y, options) => { made.push({ config, rank, tier, x, y, options }); return options.extra.isGhoulShadowknight && x < 0 ? null : { id: made.length }; },
     },
     MineSkeeriFlock: { build: options => { builds.push(options); return { id: 'flock' }; } },
+    MinionCombat: { makeEntity: async options => { skeletons.push(options); return { id: 'skeleton' }; } },
   });
   const hostile = new Set(), runStates = new Map();
   ctx.MineFloorEncounters.init({ TILE, hostileObjects: hostile, runStates, getPlayerFeetY: () => 0.4,
@@ -54,10 +55,13 @@ function load(windowExtras = {}) {
   assert.equal(builds.length, 0, 'no flock above the planar bands');
 
   // Planebent floor: no roster, flock counted at its planned size, failed spawns removed later.
-  const flockData = { mineFloor: 85, mineTier: 9, mineEnemySpawns: [], skeeriFlock: { birds: new Array(17).fill({}) } };
+  const flockData = { mineFloor: 85, mineTier: 9, mineEnemySpawns: [{ col: 2, row: 3, kind: 'mao-ao-skeleton', theme: 'kanthic' }], skeeriFlock: { birds: new Array(17).fill({}) } };
   runStates.set('map_i_town_mine_f_085', { remainingEnemies: 0 });
   const flockCount = await ctx.MineFloorEncounters.spawn({ mapId: 'map_i_town_mine_f_085', mapData: flockData, scene: {}, grid: {}, cols: 30, rows: 30 });
-  assert.equal(flockCount, 17, 'the planned flock counts toward descent');
+  assert.equal(flockCount, 18, 'the planned flock and the skeletons count toward descent');
+  assert.equal(skeletons.length, 1);
+  assert.deepEqual([skeletons[0].speciesId, skeletons[0].ruinTheme, skeletons[0].zoneId, skeletons[0].tier], ['mao-ao-skeleton', 'kanthic', 'map_i_town_mine_f_085', 9], 'planar Mao\'ao skeleton wears the floor tradition');
+  assert.equal(skeletons[0].extra.isMineSkeleton, true);
   assert.equal(builds.length, 1);
   assert.equal(builds[0].getPlayerY(), 0.4, 'flock reads the player feet height');
   runStates.get('map_i_town_mine_f_085').remainingEnemies = 17;
@@ -67,7 +71,7 @@ function load(windowExtras = {}) {
   // Without MineSkeeriFlock the flock contributes nothing (no unreachable descent count).
   const bare = load({ BanditCombat: { loadGangConfig: async () => ({}), makeEntity: async () => null } });
   bare.MineFloorEncounters.init({ TILE, hostileObjects: new Set(), runStates: new Map(), makeCreatureEntity: () => null });
-  assert.equal(await bare.MineFloorEncounters.spawn({ mapId: 'x', mapData: flockData }), 0);
+  assert.equal(await bare.MineFloorEncounters.spawn({ mapId: 'x', mapData: { ...flockData, mineEnemySpawns: [] } }), 0);
 
   // game.js keeps only the breadcrumb and the single call.
   const game = fs.readFileSync('docs/game.js', 'utf8');

@@ -277,20 +277,37 @@
     });
   }
 
-  function enemyPlan(floor, rng) {
-    if (floor <= 3) return rng() < 0.2 ? ['grehlr'] : [];
-    if (floor <= 10) return [];
-    if (window.UndergroundEnvironment?.mineTraditionForFloor?.(floor)) return []; // Planebent floors 61..90 have their own encounter: a Skeeri flock (js/mine-skeeri-flock.js).
+  // Per-floor encounter mix. Floors 11..60: Ghouls + natural (non-planebent) Skeeri; floors
+  // 61..90: tradition-themed Mao'ao skeletons + a planebent Skeeri flock. Both the total and
+  // the humanoid:Skeeri split are rolled per visit, so floors range from bird-heavy to undead-heavy.
+  function encounterPlan(floor, rng) {
+    if (floor <= 3) return { kinds: rng() < 0.2 ? ['grehlr'] : [], skeeri: 0, tradition: null };
+    if (floor <= 10) return { kinds: [], skeeri: 0, tradition: null };
     const tier = tierForFloor(floor); // Mine enemies advance in successive 10-floor bands, not by town upgrades.
-    const ghoulCount = Math.min(12, 2 + Math.floor((floor - 11) / 10)); // Grow pairs into trios and eventually large surrounding groups.
-    const kinds = Array.from({ length: ghoulCount }, () => 'ghoul'); // Base undead roster, then occasional promoted encounters.
+    const tradition = window.UndergroundEnvironment?.mineTraditionForFloor?.(floor) || null;
+    let total, minSkeeri, minHumanoids;
+    if (tradition) {
+      const [lo, hi] = window.MineSkeeriFlock?.POPULATION?.[tradition] || [9, 15];
+      total = lo + Math.floor(rng() * (hi - lo + 1)); // Planebent bands: 9-15, 12-18, 15-21 enemies in all.
+      minSkeeri = 3; minHumanoids = 2; // Three planebent genotypes need three birds.
+    } else {
+      const base = 3 + Math.floor((floor - 11) / 6); // 3 on floor 11, growing to 11 by floor 60.
+      total = Math.max(3, Math.round(base * (0.75 + rng() * 0.6)));
+      minSkeeri = 2; minHumanoids = 1;
+    }
+    const skeeriShare = 0.2 + rng() * 0.6; // Anywhere from mostly undead to mostly birds.
+    const skeeri = Math.max(minSkeeri, Math.min(total - minHumanoids, Math.round(total * skeeriShare)));
+    const humanoids = total - skeeri;
+    if (tradition) return { kinds: Array.from({ length: humanoids }, () => 'mao-ao-skeleton'), skeeri, tradition, skeeriShare };
+    const kinds = Array.from({ length: humanoids }, () => 'ghoul'); // Base undead roster, then occasional promoted encounters.
     if (tier >= 4 && rng() < 0.30) kinds[Math.floor(rng() * kinds.length)] = 'ghoul-shadowknight'; // Lieutenants begin one tier after spear ghouls.
     if (tier >= 5 && rng() < 0.28) {
       const ordinary = kinds.findIndex(kind => kind === 'ghoul');
       if (ordinary >= 0) kinds[ordinary] = 'ghoul-wyrm-witch'; // Wyrm-witches begin one tier after Shadowknights.
     }
-    return kinds;
+    return { kinds, skeeri, tradition: null, skeeriShare };
   }
+  const enemyPlan = (floor, rng) => encounterPlan(floor, rng).kinds; // Kept for older callers/tests.
 
   function hasReturnLadder(floor) {
     return floor === 1; // Shortcut destinations deliberately do not provide a return route; the utility menu remains the run escape.
@@ -323,9 +340,12 @@
     for (const tile of planarEnvironment?.lavaTiles || []) excluded.add(`${tile.col},${tile.row}`);
     for (const spike of planarEnvironment?.icicles || []) excluded.add(`${spike.col},${spike.row}`);
     for (const [col, row] of (planarEnvironment?.plasmPatches || []).flat()) excluded.add(`${col},${row}`);
-    // Planebent floors: the Skeeri flock's roosts and per-tile flight clearance are computed once here.
-    const skeeriFlock = window.MineSkeeriFlock?.plan?.({ floorNumber, floor: generated.floor, safeFloor: safePlacementFloor,
-      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, rng: seededRng(`${visitSeed}_skeeri`), seed: visitSeed }) || null;
+    const encounter = encounterPlan(floorNumber, rng); // Humanoid kinds + Skeeri count for this visit.
+    // Skeeri roosts, flight clearance and (natural floors) the brood nest are computed once here.
+    const skeeriFlock = encounter.skeeri > 0 ? window.MineSkeeriFlock?.plan?.({ floorNumber, floor: generated.floor, safeFloor: safePlacementFloor,
+      reserved: new Set(excluded), exit: [generated.exitCol, generated.exitRow], mesh: generated.mesh, rng: seededRng(`${visitSeed}_skeeri`), seed: visitSeed,
+      count: encounter.skeeri, tradition: encounter.tradition || 'natural', genotypes: encounter.tradition ? 3 : 1, nest: !encounter.tradition }) || null : null;
+    if (skeeriFlock?.nest) excluded.add(`${skeeriFlock.nest.col},${skeeriFlock.nest.row}`); // Keep rocks and enemies off the nest.
     const ordinaryRockCount = Math.min(safePlacementFloor.length, Math.max(8, Math.min(24, Math.round(generated.floor.length / 7)))); // Used to make searching for a weak patch a real mining process without sealing the cave.
     const ordinaryTiles = pickSeparatedTiles(rng, safePlacementFloor, excluded, ordinaryRockCount);
     const tierOreKeys = config.oreTierOreKeys?.[tier - 1] || ['copper']; // Used to provide elemental ores rather than impossible alloy-bearing rocks.
@@ -336,12 +356,13 @@
         : index % 3 === 0 ? structuralOreKey(rng, tierOreKeys, config) : null; // Used by drops and the masked rock-texture recolor; null denotes an ordinary Stone node.
       return { col, row, oreKind: oreKey || 'stone', oreKey, mineFloor: floorNumber };
     });
-    const enemyKinds = enemyPlan(floorNumber, rng); // Used to apply the requested quiet opening followed by increasingly large ghoul groups.
+    const enemyKinds = encounter.kinds; // Used to apply the requested quiet opening followed by increasingly large ghoul groups.
     const enemyExcluded = new Set([...excluded, ...ordinaryTiles.map(([col, row]) => `${col},${row}`)]); // Used to keep a creature from being obscured by a rock even when both choose from the same geometry-safe floor pool.
     const enemyTiles = pickSeparatedTiles(rng, safePlacementFloor, enemyExcluded, enemyKinds.length);
     const mineEnemySpawns = enemyTiles.map(([col, row], index) => {
       const kind = enemyKinds[index]; // Spawn archetype is interpreted by BanditCombat's shared humanoid factory.
       const isWitch = kind === 'ghoul-wyrm-witch';
+      if (kind === 'mao-ao-skeleton') return { col, row, kind, theme: encounter.tradition, rangedWeaponKey: null, witchType: null }; // Planar skeletons wear their band's tradition.
       const spearChance = Math.min(0.7, 0.35 + (tier - 3) * 0.045); // Fishing Spears appear starting on Floor 21, increasingly often thereafter.
       return { col, row, kind,
         rangedWeaponKey: !isWitch && tier >= 3 && rng() < spearChance ? 'fishingspear' : null,
@@ -367,7 +388,8 @@
       furniture: keystoneChamber ? keystoneChamber.furniture : [],
       mineKeystoneChamber: keystoneChamber ? keystoneChamber.info : null,
       planarEnvironment, // Tothium/Hronium/Kanthium environment data (null above floor 61); built by MinePlanarEnvironment.
-      skeeriFlock, // Planebent Skeeri flock plan (null above floor 61); mounted by MineSkeeriFlock.build.
+      skeeriFlock, // Skeeri flock plan (natural + nest on 11..60, planebent on 61..90); mounted by MineSkeeriFlock.build.
+      mineEncounterMix: { humanoids: enemyKinds.length, skeeri: skeeriFlock?.birds?.length || 0, skeeriShare: encounter.skeeriShare ?? null },
       exits,
       exitCol: generated.exitCol,
       exitRow: generated.exitRow,
@@ -673,6 +695,7 @@
   }
 
   window.TownMine = {
+    encounterPlan, // Per-floor humanoid/Skeeri mix (tests and diagnostics).
     init,
     loadConfig,
     floorFromMapId,

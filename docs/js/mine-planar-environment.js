@@ -233,7 +233,7 @@
     dispose(mapId);
     const group = new THREE.Group();
     group.name = 'mine_planar_' + data.tradition;
-    const env = { mapId, data, group, materials: [], geometries: new Map(), ownedGeometries: [], iceKeys: null, lavaKeys: null, icicles: [], lastBurnAt: -Infinity };
+    const env = { mapId, data, clearance: mapData?.skeeriFlock?.clearance || null, timedPlasm: [], group, materials: [], geometries: new Map(), ownedGeometries: [], iceKeys: null, lavaKeys: null, icicles: [], lastBurnAt: -Infinity };
     if (data.iceTiles?.length) {
       env.iceKeys = new Set(data.iceTiles.map(([c, r]) => key(c, r)));
       const iceY = new Map(data.iceTiles.map(([c, r, y]) => [key(c, r), Number(y) || 0]));
@@ -315,6 +315,43 @@
     }
     for (const patch of touched) rebuildPlasmMesh(env, patch);
     return cleared;
+  }
+  // Carved floor height (from the flock's precomputed clearance) for actor trails.
+  function groundYAt(mapId, x, z) {
+    const env = envs.get(mapId), k = key(Math.floor(x), Math.floor(z));
+    if (!env) return null;
+    if (env.plasmY?.has(k)) return env.plasmY.get(k);
+    const cell = env.clearance?.get?.(k);
+    return cell ? Number(cell[0]) || 0 : null;
+  }
+  // A Kanthic skeleton's footstep drip: one plasm tile that pulls like the floor's own
+  // puddles, then evaporates after ttl seconds. Refuses lava, existing plasm and the exit.
+  function addTimedPlasm(mapId, tx, tz, y, ttl = 5) {
+    const env = envs.get(mapId);
+    if (!env?.plasmGroup || ![tx, tz, y].every(Number.isFinite)) return null;
+    const k = key(tx, tz);
+    if (env.plasmOwner.has(k) || env.lavaKeys?.has(k) || (env.clearance && !env.clearance.has(k))) return null;
+    if (env.data.exit && env.data.exit.col === tx && env.data.exit.row === tz) return null;
+    const patch = { tiles: new Set([k]), mesh: null, life: ttl, timed: true };
+    env.plasm.push(patch); env.plasmOwner.set(k, patch); env.plasmY.set(k, y);
+    if (env.grid?.[tz]?.[tx]) env.grid[tz][tx].planarHazard = 'plasm';
+    rebuildPlasmMesh(env, patch);
+    env.timedPlasm.push(patch);
+    return patch;
+  }
+  function tickTimedPlasm(env, dt) {
+    for (let i = env.timedPlasm.length - 1; i >= 0; i--) {
+      const patch = env.timedPlasm[i];
+      patch.life -= dt;
+      if (patch.life > 0 && patch.tiles.size) continue;
+      for (const k of patch.tiles) {
+        env.plasmOwner.delete(k);
+        const [c, r] = fromKey(k);
+        if (env.grid?.[r]?.[c]?.planarHazard === 'plasm') delete env.grid[r][c].planarHazard;
+      }
+      patch.tiles.clear(); rebuildPlasmMesh(env, patch);
+      env.timedPlasm.splice(i, 1); env.plasm.splice(env.plasm.indexOf(patch), 1);
+    }
   }
   const clearPlasmTile = t => clearPlasmRadius(t?.area, Math.floor(t?.x) + .5, Math.floor(t?.z) + .5, .1);
 
@@ -405,6 +442,7 @@
     if (!env || !(dt > 0)) return;
     if (env.icicles.length) updateIcicles(env, dt);
     if (env.lavaKeys) updateLava(env, now);
+    if (env.timedPlasm.length) tickTimedPlasm(env, dt);
     if (env.plasm) updatePlasm(env, dt);
     if (env.lavaMaterial?.uniforms?.uTime) env.lavaMaterial.uniforms.uTime.value = now / 1000; // Same animated water shader as ruin lava.
   }
@@ -425,6 +463,6 @@
 
   global.MinePlanarEnvironment = Object.freeze({
     plan, hazardKeys, maxJumpableGapTiles, baseJumpReachTiles, reachableWithJumps, hazardKeepsFloorTraversable,
-    init, build, dispose, update, movementPhysicsAt, lightSources, isHazardTile, snapshot, presentationSink, clearPlasmRadius, clearPlasmTile,
+    init, build, dispose, update, movementPhysicsAt, lightSources, isHazardTile, snapshot, presentationSink, clearPlasmRadius, clearPlasmTile, groundYAt, addTimedPlasm,
   });
 })(window);

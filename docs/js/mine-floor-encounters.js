@@ -3,7 +3,8 @@
 //
 //  - mapData.mineEnemySpawns: Grehlr (floors 1..3) and the Ghoul roster
 //    (Ghoul, Shadowknight, Wyrm-witch) through BanditCombat's humanoid factory.
-//  - mapData.skeeriFlock (floors 61..90): the planebent Skeeri flock via
+//  - Floors 61..90: tradition-themed Mao'ao skeletons through MinionCombat.
+//  - mapData.skeeriFlock: natural Skeeri + nest (11..60) or the planebent flock (61..90) via
 //    MineSkeeriFlock.build + SkeeriRuins' shared flight engine. Birds spawn
 //    when the floor becomes the active area; failed spawns are removed from
 //    the floor's descent count through onSpawned.
@@ -64,6 +65,17 @@
     const gangConfig = await global.BanditCombat?.loadGangConfig?.(); // Used as the existing melee humanoid combat baseline for Ghoul instances.
     for (const spawn of spawns) {
       const x = (spawn.col + 0.5) * TILE, y = (spawn.row + 0.5) * TILE;
+      if (spawn.kind === 'mao-ao-skeleton') {
+        const skeleton = await global.MinionCombat?.makeEntity?.({
+          speciesId: 'mao-ao-skeleton', name: "Mao'ao Skeleton", tier: Math.max(1, mapData.mineTier), x, y,
+          zoneId: mapId, scene, grid, cols, rows, weaponMetalKey: 'nativeCopper',
+          ruinTheme: spawn.theme, // Same tradition paint, back stalagmites and trails as ruin Harlyao skeletons.
+          defOverride: { label: "Mao'ao Skeleton", aggroRangePx: TILE * 8, leashRangePx: TILE * 30 },
+          extra: { homeX: x, homeY: y, state: 'idle', isMineSkeleton: true, mineGroupId: `mine-skeletons-${mapData.mineFloor}` },
+        });
+        if (skeleton) { deps.hostileObjects.add(skeleton); spawned++; }
+        continue;
+      }
       if (spawn.kind === 'grehlr') {
         const creature = deps.makeCreatureEntity('grehlr', x, y, { scene, grid, cols, rows, areaId: mapId, state: 'idle' });
         if (creature) { deps.hostileObjects.add(creature); spawned++; }

@@ -200,6 +200,16 @@ async function floorData(floor) {
   MPE.update(.1, 31000);
   assert.equal(oilGrid[far[1]][far[0]].planarHazard, undefined, 'a nearby ground fire burns mine plasm away');
   delete ctx.PersistentGroundFire;
+  // Kanthic Mao'ao skeletons drip short-lived plasm that pulls like the floor's puddles, then evaporates.
+  const dry = oil.floor.find(([c, r]) => !oilGrid[r][c].planarHazard && Math.hypot(c - pc, r - pr) > 3);
+  assert(MPE.addTimedPlasm(oil.id, dry[0], dry[1], 0, 5), 'a drip lands on dry floor');
+  assert.equal(MPE.addTimedPlasm(oil.id, dry[0], dry[1], 0, 5), null, 'never stacks on plasm');
+  assert.equal(oilGrid[dry[1]][dry[0]].planarHazard, 'plasm');
+  assert(MPE.isHazardTile(oil.id, dry[0], dry[1]));
+  Object.assign(player, { x: pc + 20.5, y: pr + 20.5, health: 100 });
+  for (let i = 0; i < 6; i++) MPE.update(1, 40000 + i * 1000);
+  assert.equal(oilGrid[dry[1]][dry[0]].planarHazard, undefined, 'the drip evaporates');
+  assert(!MPE.isHazardTile(oil.id, dry[0], dry[1]));
   MPE.dispose(oil.id);
   assert(read('docs/js/adventuring-jug-world.js').includes('MinePlanarEnvironment?.clearPlasmTile?.(t)'), 'holy water cleanses Kanthium plasm');
   assert(game.includes("MinePlanarEnvironment?.presentationSink?.(currentArea)"), 'the player mesh shows the sink');
