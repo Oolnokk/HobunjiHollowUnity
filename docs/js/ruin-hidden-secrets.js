@@ -66,7 +66,16 @@
     }
     if(spec.kind&&chosenCorner<0)return null;
     if(chosenCorner>=0)spec.corner=chosenCorner;
-    let broodCorner=-1,broodBlockStart=0; // A brood needs a grounded push lane as well as its shelf.
+    // The full push course, not just its current block positions, must stay free for the lifetime of this room.
+    const broodVolume=(corner,start)=>{
+      const left=(corner&1)===0,top=(corner&2)===0;
+      const x=dx=>left?room.x+dx:room.x+room.w-dx;
+      const z=dz=>top?room.z+dz:room.z+room.d-dz;
+      return {minX:Math.min(x(.43),x(3.07)),maxX:Math.max(x(.43),x(3.07)),
+        minZ:Math.min(z(.675),z(start+1.02)),maxZ:Math.max(z(.675),z(start+1.02)),
+        minY:floor,maxY:floor+2.2};
+    };
+    let broodCorner=-1,broodBlockStart=0,broodReservation=null; // Retained on the scene owner for later fixtures, never a movement collider.
     if(spec.babies>0){
       for(let offset=0;offset<4;offset++){
         const corner=((spec.corner^3)+offset)%4;
@@ -83,13 +92,16 @@
             if(!supportedSite(corner,x,z)||DS?.blockerAt?.(px,pz,{radius:.08,actorHeight:2*BROOD_BLOCK_SIZE,y:floor,worldY:floor+.1})){laneClear=false;break;}
           }
         }
-        if(fits&&laneClear){broodCorner=corner;broodBlockStart=start;break;}
+        if(fits&&laneClear){
+          broodCorner=corner;broodBlockStart=start;broodReservation=broodVolume(corner,start);break;
+        }
       }
       if(broodCorner<0)spec.babies=0;
     }
     if(!spec.kind&&!spec.babies)return null;
     const group=new THREE.Group();
     group.name='ruin-hidden-discoveries-'+room.id;parent.add(group);
+    if(broodReservation)group.userData.ruinPlacementReservations=[broodReservation]; // Geometry-independent reservation also covers empty space needed for pushing.
     const left=(spec.corner&1)===0,top=(spec.corner&2)===0;
     const sx=left?1:-1,sz=top?1:-1;
     const edgeX=left?room.x:room.x+room.w,edgeZ=top?room.z:room.z+room.d;
