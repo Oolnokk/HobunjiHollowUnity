@@ -145,3 +145,31 @@ assert.notEqual(scheduling.resolveNpcScheduleTarget(hunundi)?.overrideOwner,'fes
   'the host override releases outside the Feast without trapping Hunundi in town');
 window.FestivalBlossomHunt = null;
 console.log('Festival dialogue: authored branches, Oliphanti ancestry, nickname tokens, choices, greeting hooks, quest priority, exact hours, home, departure/return and Uung host integration passed.');
+
+ // Hachutukara ambient story is a sequential, proximity-only recitation.
+ civilDay = window.FestivalCalendar.ordinal(1,22); hour = 18;
+ assert.equal(festival.festival()?.id,'hachutukara');
+ assert(festival.STORY.length > 50);
+ assert.match(festival.STORY.join(' '), /young Tanjiki/);
+ assert.match(festival.STORY.at(-1), /White Bronze City/);
+ assert(!festival.STORY.join(' ').includes('<number>'));
+ const storytellerTarget = festival.storyTarget();
+ assert.equal(storytellerTarget?.area,'town');
+ const storyteller = {rec:hunundi,area:'town',currentScheduleTarget:storytellerTarget,root:{position:{x:storytellerTarget.c+.5,z:storytellerTarget.r+.5}}};
+ const nearby = {x:storyteller.root.position.x+2,z:storyteller.root.position.z};
+ const realAmbient = window.AmbientDialogue; // Mock only the presentation, not the sequencing owner.
+ let bubble=null, beats=[];
+ window.AmbientDialogue = {show(root,line,opts){assert.equal(root,storyteller.root);assert.equal(opts.vocabulary,false);assert.equal(opts.mode,'overhead');assert(!opts.directedAtPlayer);beats.push(line);return bubble={};},
+   isActive:event=>bubble===event,hasSpeechFor:()=>!!bubble,dismiss:event=>{if(bubble===event)bubble=null;}};
+ const tick=(now,player=nearby,paused=false,area='town')=>window.FestivalDialogue.updateStory(now,{area,walkers:[storyteller],player,paused});
+ tick(0); assert.equal(beats[0],festival.STORY[0]);
+ tick(200); assert.equal(beats.length,1,'wait for actual bubble');
+ tick(400,nearby,true); assert.equal(bubble,null,'pause dismisses only story bubble');
+ tick(600); assert.equal(beats[1],festival.STORY[0],'resume interrupted beat');
+ bubble=null; tick(1000); tick(1250); assert.equal(beats[2],festival.STORY[1]);
+ tick(1500,{x:nearby.x+100,z:nearby.z}); assert.equal(bubble,null,'leave hearing radius');
+ tick(1700); assert.equal(beats[3],festival.STORY[0],'return starts fresh');
+ hour=22;tick(1900);assert.equal(bubble,null,'festival closing cleans up');
+ assert.equal(window.FestivalDialogue.isStorytellingSpeaker(hunundi.id),false);
+ window.AmbientDialogue=realAmbient;
+ console.log('Hachutukara ballad: local sequential speech, interruption, restart, and closing cleanup passed.');

@@ -945,7 +945,7 @@
     if (window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(speakerId)) return false;
     // The active event remains in this list through its final opacity fade,
     // so this releases the NPC only after the prior greeting is fully gone.
-    if (hasActiveGreetingFor(speakerId)) return false;
+    if (hasActiveGreetingFor(speakerId) || window.FestivalDialogue?.isStorytellingSpeaker?.(speakerId)) return false;
     const targetId = target.id;
     const proximityKey = `${speakerId}>${targetId}`; // Used by the existing dwell timer; relationship policy is intentionally deferred until a greeting is otherwise ready to fire.
     const key = greetPairKey(day, speakerId, targetId);
@@ -1045,14 +1045,18 @@
   }
 
   function updateGreetings(now) {
-    if (state.deps?.isDialogueOpen?.() || state.deps?.isPaused?.()) return;
-    if (window.AuthoredCutsceneRuntime?.isActive?.()) return; // Story scenes (e.g. the wedding's seated guests) stay quiet; scripted crowd() cheers still show.
+    const paused = !!(state.deps?.isDialogueOpen?.() || state.deps?.isPaused?.() || window.AuthoredCutsceneRuntime?.isActive?.()); // Story speech shares the normal ambient pause policy.
+    if (paused) {
+      window.FestivalDialogue?.updateStory?.(now, { area:state.deps?.getCurrentArea?.(), walkers:state.deps?.getNpcWalkers?.(), player:state.deps?.getPlayerPosition?.(), paused:true });
+      return;
+    }
     const day = Number(state.deps?.getDay?.()) || 1;
     ensureGreetingLedger(day);
     const area = state.deps.getCurrentArea();
     const walkers = (state.deps.getNpcWalkers?.() || []).filter(walker => walker.area === area
       || (walker.rec?.isChild && window.FamilyBabyAmbientVoice?.anchorFor?.(walker.rec.id)?.mapId === area)); // Carried infants may be in a new zone while their hidden walker is still by the basket.
     const player = state.deps.getPlayerPosition?.();
+    window.FestivalDialogue?.updateStory?.(now, { area, walkers, player, paused:false }); // Reuse the 200ms ambient scan; no new frame loop.
     if (player) {
       for (const walker of walkers) {
         const questLine = state.deps.getPendingRequestGreeting?.(walker.rec?.id);
@@ -1157,6 +1161,7 @@
   }
 
   function clear() {
+    window.FestivalDialogue?.resetStory?.();
     state.active.splice(0).forEach(dispose);
     state.proximity.clear();
     state.lastBabySpeech = null; // Reset world-scoped baby-babble diagnostics alongside the active bubble list.
@@ -1172,6 +1177,13 @@
     init,
     update,
     show,
+    isActive: event => state.active.includes(event), // Scripted sequences wait for the actual fade, not a guessed duration.
+    hasSpeechFor: id => state.active.some(event => event.speakerId === id), // Prevent overlap with an incidental greeting.
+    dismiss(event) { // Only the owning sequence's bubble is removed; unrelated ambient speech survives.
+      const index = state.active.indexOf(event);
+      if (index < 0) return false;
+      state.active.splice(index, 1); dispose(event); return true;
+    },
     companionTreasure,
     crowd,
     cheer: (root, options) => crowd(root, 'cheer', options),

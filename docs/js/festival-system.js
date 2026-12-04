@@ -31,12 +31,75 @@
   const MASKS = ['gar-wolf', 'grehlr', "uumkao'ii", 'voorg-ass']; // Existing festival cosmetics, granted as normal wearable clothing.
   const SWEET_COUNT = 3; // Annual per-resident candy grant through ordinary Talk.
   const SWEET_DEFINITION = Object.freeze({ label: 'Hachutukara Sweet', icon: '🍬', desc: 'A ridiculous little animal made of sweet paste. A rare, potent day-long blessing; save these for difficult days.', sellPrice: 8, foodQuality: 5, cookingDefaultStars: 5, cookingCategories: [], foodEffects: Object.freeze({ strength:20, fortitude:20, vigor:20, speed:10, perception:10 }) }); // Canonical candy effects, registered in the ordinary cooking inventory.
-  const STORY = [ // Placeholder prose preserves the user’s story without inventing another kingdom or protagonist.
-    'When the last Mao’ao kingdom stood against the Hachutu, people feared the dark magic of their masks.',
-    'One wise lad discovered that their magic had no effect on those who did not fear them.',
-    'So the people wore silly masks of their own. They mocked the Hachutu’s terrible masks with ridiculous animals and laughter.',
-    'They made a joke of what had frightened them, and defeated their enemy with ease. Tonight we laugh, share sweets, and practice meeting a challenge without fear.',
-  ];
+  const STORY = Object.freeze([ // Authored Hachutukara ballad; each entry is one readable ambient speech beat. The kingdom count is intentionally unspecified.
+    "'Twas about a thousand years ago,\nIn the shadows of the canopy a darkness rose.",
+    "Winged folk not bound to earth,\nLike those that we today still know.",
+    "Fanning crests upon their heads,\nAbove wooden masks of horrid beasts,",
+    "They flew in flocks towards Marratanji,\nThe seat of power in old Mao'uu.",
+    "From the soil beneath the city streets,\nBlack, tainted roots around it grew.",
+    "The armored soldiery they grasped,\nNo blades could swing if no arms moved.",
+    "Its final sovereign soon was slain,\nHis feathered foe upon his throne.",
+    "And their roots would spread like rampant mold,\nAnd choke our homeland's russet groves.",
+    "For the blessed roots of great Nao'uung,\nThat once held strong the city's walls,",
+    "By profane craft were tainted black,\nAnd made to answer evil's call.",
+    "In the Tankan people's northern lands,\nBeneath the trees from whence this very evil came,\nSome shards survived their feathered wrath.",
+    "Tanjirri's children held kingdoms,\nScattered pools of green within the black.",
+    "But year by year, each would fall,\nAll but one, I should be clear.",
+    "The Final Tankan Kingdom,\nIts true name lost to time,",
+    "Had a prince, one young Tanjiki,\nTaken in the black of night.",
+    "Unto its king and queen they brought\nA wicked threat:",
+    "The prince would die unless they should\nBequeath unto them sovereignty.",
+    "In a deep, dark prison the boy was held,\nConstricted by those tainted roots.",
+    "But foolish, young and brash was he,\nAnd minding not of pending death,",
+    "He looked upon the prison guard\nWho stood there watching him.",
+    "He saw what so few ever saw,\nTheir foe without his mask, alive.",
+    "Bare blue skin 'round blood-red eyes,\nSo hideous they were to his eyes.",
+    "And then a wicked thought did come.\nGazing at his foe, he laughed.",
+    "\"Now I get it,\" said the Tankan child,\n\"Why you always wear those masks.\"",
+    "\"Excuse me?\" asked his feathered guard,\nWith a reedy, squawky, silly voice.",
+    "The boy had never heard them speak till then,\nAnd could not help but giggle.",
+    "And the boy, he found that he couldn't stop,\nHis giggles soon became great laughs.",
+    "He began to fear his death was near,\nFor now he could hardly breathe.",
+    "But soon he ceased and caught his breath,\nAnd as he did, the roots released.",
+    "\"WHAT?\" the guard squawked, so alarmed,\nWhich brought the giggles back in strength.",
+    "The guard waved his wings and the roots caught hold,\nYet the prince slipped out so easily.",
+    "The boy ran right into the wall,\nWhose woven, blackened roots gave way.",
+    "He fell upon the gentle grass,\nTo find himself in light of day.",
+    "He ran and ran as fast as he could go,\nGiggling as he did so.",
+    "One hundred witches chased in tow,\nA thousand roots sprang from below.",
+    "They grasped at the boy to hold him still,\nBut none held strong against his will.",
+    "The little cub, so young and gay,\nSaw this chase as naught but play.",
+    "He laughed with joy that killed his fear,\nAnd all that blocked him withered away.",
+    "Soon the boy found the city gates,\nHis kinfolk brought him safely in.",
+    "They asked him how he escaped his fate,\nAnd how he bore so wide a grin.",
+    "He told them of the silly guard,\nHis silly face, his silly voice.",
+    "He did his best to mock the squawky yells\nOf all the guards who gave chase.",
+    "His kinfolk laughed and they too felt\nThe slipping of a heavy grasp.",
+    "The fear that all they knew would die\nSeemed not so great when once they'd laughed.",
+    "They had to accept it, this was the end,\nAnd yet their people still held fear.",
+    "The king, he blew the castle's horns\nTo summon all his people near.",
+    "From 'top the castle's balcony,\nTo ease the sorrow in their hearts,",
+    "The sweet young child told his tale\nTo all the tired, weeping masses.",
+    "The boy made sure to do the voice,\nSo his people could fully understand.",
+    "And a wave of laughter echoed back,\nA weight was lifted from the land.",
+    "Patiently, with calm acceptance,\nThe people readied for the end.",
+    "They'd fight and do their best to live,\nBut should they fall, so be it then.",
+    "And soon came the day when the birds arrived,\nGliding o'er the city walls.",
+    "They headed right to the castle gates,\nWhere the final kingdom stood to fall.",
+    "Mao'ao fighters charged from behind,\nBut with but a wave the roots arose.",
+    "Having so easily their foes constrained,\nOne of them let out a taunt.",
+    "\"Nice try,\" the mage did squawk,\nAnd thinking back, the men all laughed.",
+    "When last they fought, they had not perceived\nThe silliness in how they spoke.",
+    "And as they laughed, the roots gave way,\nAnd their risen swords could meet their prey.",
+    "Their foe, so faithful in their arts,\nBrought with them no bows nor blades.",
+    "Thus moments later, to all's surprise,\nTheir dreaded foe lay slain.",
+    "And among that bold, assured party\nThat glided down from high above,",
+    "Was the Hachutu king Ichai himself,\nWho'd come to take the Last King's throne.",
+    "And soon enough, in merely weeks,\nThe war that choked the world was won.",
+    "Every last Hachutu slain,\nAnd a second Tankan Age begun.",
+    "For his father truly was the final king,\nFor that prince would never take his throne.",
+    "He would sit as Tankan Emperor,\nIn the White Bronze City we all know.",
+  ]);
   const SHARED_FEAST_IDS = new Set(['gorkunash','five_blossoms']); // Both feasts share serving, social rewards and dance behavior.
   function sharedFeast() { return SHARED_FEAST_IDS.has(festival()?.id); }
   function socialGathering() { return sharedFeast() || festival()?.id === 'hachutukara'; } // Shared music/dance only; meals remain exclusive to the two feasts.
@@ -805,6 +868,7 @@
     heldBowl=null; seatedMeal=null; feastCache=null; remembrance=null; musicParticipation=null;
     window.NpcSharedMeals?.clear?.();
     window.FestivalLocaleActivities?.clear?.();
+    window.FestivalDialogue?.resetStory?.();
     if(saved?.festivalFun&&typeof saved.festivalFun==='object')for(const [id,points] of Object.entries(saved.festivalFun))if(/^[a-z0-9_-]+$/i.test(id)&&Number.isFinite(points))state.festivalFun[id]=Math.min(GORKUNASH_MAX_FUN,Math.max(0,points));
     if (saved?.festivalFunEarned && typeof saved.festivalFunEarned === 'object')
       for (const [key, points] of Object.entries(saved.festivalFunEarned)) if (/^\d+:(?:gorkunash|five_blossoms|hachutukara):[a-z0-9_-]+$/i.test(key) && Number.isFinite(points)) state.festivalFunEarned[key] = Math.min(GORKUNASH_MAX_FUN, Math.max(0, points));
@@ -950,6 +1014,15 @@
     }
     return null;
   }
+  function storyTarget() {
+    // Reuse the authored temple-grounds station, without its normal wandering behavior.
+    if (festival()?.id !== 'hachutukara' || !hachutukaraOpen()) return null;
+    const station = layout()?.npcStations?.find(s => s.id === 'station_father_town');
+    if (!station) return null;
+    const c = station.c ?? station.col, r = station.r ?? station.row; // Authored standing position, including map-editor changes.
+    if (!Number.isFinite(c) || !Number.isFinite(r)) return null;
+    return { area:'town', c, r, rotY:station.rotY || 0, pose:'stand', activity:'telling the Hachutukara story' };
+  }
   function npcTarget(rec) {
     const release=()=>{gatheringAssignments.delete(rec.id);window.FurnitureTableSystem?.setSeatTarget?.(rec.id,null);return null;};
     if(!deps||!festival()||deps.isFestivalSuspended?.()||!HOME_IDS.has(rec.homeId)||rec.deceased||rec.dead||rec.visitorPresence)return release();
@@ -959,6 +1032,10 @@
     }
     if (pendingDance?.targetNpcId === rec.id) return window.NpcFollowing?.target?.(rec,pendingDance.followSession,1.5) || pendingDance.waitTarget;
     if (dance?.targetNpcId === rec.id) return dance.holdTarget; // Do not resume dining, mingling or a separate NPC dance under the live paired-pose lock.
+    if (rec.id === 'father_hunundi_hodu') {
+      const target = storyTarget(); // The storyteller stands at the temple instead of joining the dance assignment.
+      if (target) { release(); return target; }
+    }
     if ((sharedFeast() || festival()?.id === 'hachutukara') && stageDuty(rec)) {
       const station = layout()?.npcStations?.find(s=>s.festivalNpcId===rec.id && s.festivalLocaleKind==='bandstand');
       const target = station && window.NpcScheduling?.resolveNpcStationTarget?.(station.id);
@@ -1200,7 +1277,7 @@
       blossomHost:festival()?.id === 'five_blossoms' ? {ready:blossomHostReady(),target:blossomHostReady()?blossomHostTownTarget():null,walkers:(deps?.getWalkers?.()||[]).filter(w=>w.rec?.id==='father_hunundi_hodu').map(w=>({area:w.area,x:w.root?.position?.x,z:w.root?.position?.z}))} : null, // Dev Companion: determine whether the real host is absent, indoors, or walking to the movable stage.
       fortune:state.blessing?{id:state.blessing.stat,bonus:fortuneBonus(state.blessing.stat),target:window.FestivalCalendar?.blessings?.[state.blessing.stat]?.target}:null,
       maskDyes:festival()?.id === 'hachutukara' && hachutukaraOpen() ? Object.fromEntries([...festivalMaskDyeDebug].filter(([, entry]) => entry.year === year())) : {},
-      latestChange:festival()?.id === 'hachutukara' ? 'Ambient mask celebration: personalized annual mask dyes, physical Pack mask gifts and two-heart color-preference mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
+      latestChange:festival()?.id === 'hachutukara' ? 'Ambient mask celebration: Father Hunundi recites Tanjiki\'s ballad; personalized mask dyes, Pack gifts and two-heart mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
   }
   // The combat loader installs the alcohol bridge asynchronously, so registration is retried until it exists.
   let cupProviderRegistered = false;
@@ -1445,7 +1522,7 @@
     return {ok:true};
   });
   registerActivity('liquor', () => takeOrRefillCup()); // The festival keg: a free temporary cup, not a bottle for the bag.
-  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, greetHachutukara, refreshSavedCandy,
+  window.FestivalSystem = { init, festival, year, claims, claimed, residents, favorHearts, qualityChoices, offeringPreview, pendingAnimalReleases, hasPendingAnimalReleases, acknowledgeAnimalRelease, registerActivity, perform, actionButton, npcRewardAction, receiveNpcReward, nearestActivity, activityProps, atProp, update, cancelDance, giftMultiplier, blessingMultiplier, fortuneBonus, fortuneMultiplier, serialize, restore, diagnostics, MASKS, STORY, SWEET_COUNT, SWEET_DEFINITION, hachutukaraOpen, storyTarget, greetHachutukara, refreshSavedCandy,
     socialOptionsFor, tradeMask, festivalHours, gatheringHoursLabel, shopsClosedFor, silencesTownMusic, musicPlaying, feastMenu, feastDishDetails, contestStandings, festivalBowl, festivalCup, heldVessel, vesselDef, takeOrRefillCup, takeFestivalBowl, fillFestivalBowl, eatFestivalBowl, currentFullness, addFestivalFun, askFestivalDance, festivalFoodStacks,
     discardFestivalBowl, potIndexAtAim, seatedMealAction, toggleSeatedMeal, isDiningSeat, settleTestRewards, get pendingDance() { return pendingDance; }, get dance() { return dance; }, getNpcs: () => deps?.getNpcs?.() || [] };
 })();
