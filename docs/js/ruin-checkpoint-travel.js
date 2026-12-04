@@ -127,10 +127,21 @@
       const alongX=entrySide==='E'||entrySide==='W';
       const span=alongX?room.d:room.w;
       const offset=alongX?room.z:room.x;
-      const extras=[2.5,span-2.5,span*.5].filter(v=>v>=1.5&&v<=span-1.5);
-      const flank=near=>extras.map(v=>alongX
+      const extras=[]; // Search every one-tile step along each wall, beginning near its corners.
+      for(let d=2.5;d<=span*.5;d+=1)extras.push(d,span-d);
+      if(!entrySide)extras.push(span*.5); // Known entry/exit walls reserve their central doorway approach.
+      const wallOffsets=extras.filter(v=>v>=1.5&&v<=span-1.5&&(!entrySide||Math.abs(v-span*.5)>=1.5));
+      const flank=near=>wallOffsets.map(v=>alongX
         ?[near?nearX:farX,offset+v]:[offset+v,near?nearZ:farZ]);
       const candidates=[...positions.slice(0,2),...flank(true),...positions.slice(2),...flank(false)];
+      // Flat rooms can also use either side wall when all entry/exit corners are taken.
+      // Never invent a fallback in a rope room's void.
+      if(room.challenge!=='ropeChain'){
+        const depth=alongX?room.w:room.d;
+        for(let d=2.5;d<=depth*.5;d+=1)for(const v of [d,depth-d])
+          candidates.push(...(alongX?[[room.x+v,room.z+1.5],[room.x+v,room.z+room.d-1.5]]
+            :[[room.x+1.5,room.z+v],[room.x+room.w-1.5,room.z+v]]));
+      }
       const supportAt=(x,z)=>typeof heightAt==='function'?heightAt(x,z):y; // Native V50 plateaus use their actual supported height.
       const seen=new Set(); // Deduplicate middle/edge samples in small rooms.
       let rejected=0,at=null;
