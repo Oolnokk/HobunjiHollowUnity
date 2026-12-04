@@ -1,0 +1,71 @@
+name: Export experimental slush footsteps
+on:
+  push:
+    branches: [audio/slush-step-export-20261204]
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Blend simultaneous snow and water impacts
+        run: |
+          python3 - <<'PY'
+          import array, math, pathlib, subprocess, sys
+          source = pathlib.Path('docs/assets/audio/sfx/footsteps')
+          output = pathlib.Path('slush-footsteps')
+          output.mkdir(exist_ok=True)
+          rate = 44100
+          def decode(path):
+              raw = subprocess.check_output(['ffmpeg','-v','error','-i',str(path),'-f','f32le','-ac','2','-ar',str(rate),'-'])
+              values = array.array('f')
+              values.frombytes(raw)
+              if sys.byteorder != 'little': values.byteswap()
+              if not values or not all(map(math.isfinite, values)): raise ValueError(path)
+              return values
+          def onset(x):
+              window = round(rate * .004) * 2
+              envelope = [math.sqrt(sum(v*v for v in x[k:k+window])/len(x[k:k+window])) for k in range(0,len(x),window)]
+              threshold = max(envelope)*.15
+              for i in range(len(envelope)-1):
+                  if envelope[i] >= threshold and envelope[i+1] >= threshold: return i*window//2
+              return envelope.index(max(envelope))*window//2
+          def prepare(x, weight):
+              start = max(0, onset(x) - round(rate*.012))
+              x = x[start*2:]
+              peak = max(map(abs,x))
+              if peak <= 0: raise ValueError('Silent input')
+              return x, weight/peak, onset(x)
+          pairs = [(1,1),(2,3),(3,5),(4,2),(5,4),(6,1)]
+          for n, (snow, water) in enumerate(pairs, 1):
+              s, sg, so = prepare(decode(source/f'sfx_snowstep_{snow}.mp3'), .58)
+              w, wg, wo = prepare(decode(source/f'sfx_waterstep_{water}.mp3'), .42)
+              # Align the first energetic transients; water follows by only 6 ms.
+              anchor = max(so, wo)
+              sd, wd = anchor-so, anchor-wo+round(rate*.006)
+              count = max(len(s)//2+sd, len(w)//2+wd)
+              mix = array.array('f',[0])*(count*2)
+              for clip, gain, delay in ((s,sg,sd),(w,wg,wd)):
+                  for i,v in enumerate(clip): mix[delay*2+i] += v*gain
+              peak = max(map(abs,mix))
+              gain = (10**(-1/20))/peak
+              # Short boundary fades only, retaining the natural splash tail.
+              fade_in, fade_out = round(rate*.002), round(rate*.012)
+              for i in range(count):
+                  edge = min(1, (i+1)/fade_in, (count-i)/fade_out)
+                  for ch in range(2): mix[2*i+ch] *= gain*edge
+              if sys.byteorder != 'little': mix.byteswap()
+              target = output/f'sfx_slushstep_{n}.mp3'
+              subprocess.run(['ffmpeg','-v','error','-y','-f','f32le','-ar',str(rate),'-ac','2','-i','-','-c:a','libmp3lame','-b:a','192k',str(target)], input=mix.tobytes(), check=True)
+              subprocess.run(['ffmpeg','-v','error','-i',str(target),'-f','null','-'],check=True)
+              print(f'{target}: snow {snow}, water {water}, {count/rate:.3f}s, peak aligned, decoded successfully')
+          assert len(list(output.glob('*.mp3'))) == 6
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hobunji-slush-footsteps
+          path: slush-footsteps/*.mp3
+          if-no-files-found: error
+          retention-days: 7
