@@ -329,22 +329,31 @@ function makeElement() {
   assert.equal(folderWrites,0);
   assert.equal(lock.acquired,lock.released);
 
-  // Combat must deny initial lock ownership and immediately tear down active locks.
+  // Engagement permits opening; only a landed hit interrupts without scoring a miss.
   let inCombat = true;
   window.GameplayInputRouter = {isInCombat: () => inCombat};
-  assert.equal(api.open({id:'combat-denied',onSuccess(){throw Error('combat loot');}}),false);
-  assert.equal(controller.owner,'gameplay');
-  inCombat=false;
-  let combatOutcome=null;
-  assert.equal(api.open({id:'combat-interrupt',tier:1,onSuccess(){throw Error('combat loot');},onCancel(reason){combatOutcome=reason;}}),true);
+  let combatOutcome=null, resumedAward=null;
+  assert.equal(api.open({id:'combat-interrupt',tier:1,onSuccess(){throw Error('premature loot');},onCancel(reason){combatOutcome=reason;}}),true);
+  press('Button4');press('Button5');advance();
+  const secured=api.snapshot();
   press('Button4');
-  inCombat=true;
   nextFrameTick();
-  assert.equal(combatOutcome,'combat');
+  assert.equal(api.isActive(),true,'combat alone does not interrupt lockpicking');
+  assert.equal(api.interruptHit(),true);
+  assert.equal(combatOutcome,'hit');
   assert.equal(api.isActive(),false);
-  assert.equal(controller.owner,'gameplay','combat releases controller ownership without waiting for a microtask');
+  assert.equal(controller.owner,'gameplay','hit releases controller ownership immediately');
   assert.equal(lock.acquired,lock.released);
   assert.equal(queuedFrames.size,0);
+  assert.equal(api.open({id:'combat-interrupt',tier:1,onSuccess:a=>{resumedAward=a;}}),true);
+  assert.equal(api.snapshot().stage,secured.stage);
+  assert.equal(api.snapshot().misses,secured.misses);
+  assert.equal(api.snapshot().streak,secured.streak,'partial set neither adds a ring nor breaks the previous streak');
+  assert.equal(api.snapshot().bestScore,secured.bestScore);
+  press('Button4');press('Button5');
+  assert.equal(resumedAward.misses,0);
+  assert.equal(resumedAward.bestStreak,4);
+  flushMicrotasks();
   inCombat=false;
 
   // Real selector and physical router share the lock's controller ownership.
