@@ -54,6 +54,7 @@ function markup(size) {
           window.__gear = { tools: {} }; // The click must write to this real gear inventory object.
           window.__inventory = { gold: 200, bar_copper: 12, pineLog: 12 }; // All material costs are affordable.
           window.__toasts = []; // Captures the actual success/failed-forge notification.
+          window.__forgedKey = itemKey; // The recipe the tap must forge and register at rank 1.
           const definition = { label: longName, dmgType: 'blunt', animStyle: 'sweep',
             slots: ['weapon'] }; // Long name stresses wrapping; full flail composition is covered by the separate preview regression.
           const cost = { gold: 40, bars: 5, wood: 5 }; // Stable test resource fixture.
@@ -77,7 +78,7 @@ function markup(size) {
             TOOL_ITEM_DEFS: { [itemKey]: definition }, UNLOCKED_TOOL_SHAPES: ['shaft', 'head'],
             VERDIGRIS_METAL_KEYS: ['copper'], METAL_DEFS: { copper: { tier: 1, label: 'Copper', hex: '#b87333' } },
             metalBarItemKey: metal => 'bar_' + metal, clampInventoryStack() {}, saveGearInventory() {},
-            setToolReinforcement(item, metal, grade) { if (grade !== 0 || metal !== 'copper') throw Error('New Foundry weapons must start at Copper I'); }, // Real smith-grade save adapter is otherwise outside the isolated browser fixture.
+            setToolReinforcement(item, rank) { if (rank !== 0 || item !== window.__forgedKey) throw Error('New Foundry weapons must start unreforged (rank 1)'); }, // Real (itemKey, rank) save adapter is otherwise outside the isolated browser fixture.
             buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData() {},
             showToast: (message, ok) => window.__toasts.push({ message, ok }),
             rerender() { // Production smith UI clears this exact list before refreshing, so selectors rebuild too.
