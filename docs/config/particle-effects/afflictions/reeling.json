@@ -5,7 +5,7 @@
   "seed": 647350871,
   "layers": [
     {
-      "name": "Displaced, circling afterimages around the shoulders",
+      "name": "Faint sideways shoulder afterimages",
       "type": "magic",
       "magicId": "fey-afterimage",
       "anchor": "leftShoulder",
@@ -14,39 +14,39 @@
         "rightShoulder"
       ],
       "distribution": "sphere",
-      "radius": 0.065,
-      "space": "released",
+      "radius": 0.03,
+      "space": "attached",
       "start": 0,
-      "duration": 2.4,
-      "burst": 4,
-      "rate": 5,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.2,
-      "sizeRandom": 0.25,
+      "duration": 1.65,
+      "burst": 1,
+      "rate": 0,
+      "life": 0.65,
+      "lifeRandom": 0.1,
+      "size": 0.1,
+      "sizeRandom": 0.15,
       "speed": 0.22,
-      "spread": 1,
-      "gravity": 0.1,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#dab9ab",
-      "colorB": "#dab9ab",
-      "blend": "additive",
-      "glow": 0.45,
-      "opacity": 0.78,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#b6a6c1",
+      "colorB": "#e0d4d9",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.56,
       "opacityCurve": [
-        0,
+        0.2,
         1,
         0.85,
-        0.5,
+        0.55,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.6,
         1,
         1,
         0.75,
-        0
+        0.3
       ],
       "glowCurve": [
         0.25,
@@ -55,13 +55,26 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
-      ]
+      ],
+      "motion": "authored",
+      "orientation": "fixed",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": true,
+      "outlineThickness": 6,
+      "occludesActor": true
     }
-  ]
+  ],
+  "effectMode": "cycle"
 }
