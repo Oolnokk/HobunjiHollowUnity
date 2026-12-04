@@ -37,7 +37,7 @@
   }
   function makeSection(parent,title,open=true){const d=el('details');d.open=open;d.append(el('summary',title));const f=el('div',undefined,'fields');d.append(f);parent.append(d);return f;}
   function property(f,label,key,kind='number',opts={}){
-    const l=def.layers[selected];return field(f,label,kind,l[key],opts,value=>change(d=>{d.layers[selected][key]=value;},['motion','magicId','space','distribution'].includes(key)));
+    const l=def.layers[selected];return field(f,label,kind,l[key],opts,value=>change(d=>{const layer=d.layers[selected];if(key==='motion'&&value==='scattershot'&&layer.motion!=='scattershot'){Object.assign(layer,{speed:Math.max(2.5,layer.speed),life:.3,lifeRandom:.12,drag:5,speedCurve:[1,.65,.22,.05,0],opacityCurve:[1,1,.85,.35,0],sizeCurve:[1,1,.85,.6,0]});}layer[key]=value;},['motion','magicId','space','distribution'].includes(key)));
   }
   function numbers(f,spec){for(const [label,key,min,max,step] of spec)property(f,label,key,'number',{min,max,step});}
   function select(f,label,key,options){property(f,label,key,'select',{options});}
@@ -63,6 +63,7 @@
       numbers(emission,[['Radius (tiles)','radius',0,5,.05]]);
     }
     const appearance=makeSection(host,'Appearance',true);const occlusion=el('label',undefined,'check wide'),oc=el('input');oc.type='checkbox';oc.checked=l.occludesActor;oc.onchange=()=>change(d=>{d.layers[selected].occludesActor=oc.checked;},false);occlusion.append(oc,document.createTextNode('Occluding particle core (normal blend)'));appearance.append(occlusion);
+    if(['magic','png','ring','trail','beam'].includes(l.type)){const row=el('label',undefined,'check wide'),ink=el('input');ink.type='checkbox';ink.id='particleOutline2D';ink.checked=l.outline2D;ink.onchange=()=>change(d=>{d.layers[selected].outline2D=ink.checked;});row.append(ink,document.createTextNode('2D black outline'));appearance.append(row);if(l.outline2D)appearance.append(el('small','Black sprite silhouette; the core uses normal blending and glow stays additive.','wide muted'));}
     if(l.type==='geometry')select(appearance,'Geometry','shape',['tetrahedron','box','octahedron']);
     if(l.type==='magic'||l.type==='ring')select(appearance,'Authored magical form','magicId',A.magicPresets().map(p=>({value:p.id,label:p.label})));
     property(appearance,'Start color','colorA','color');property(appearance,'End color','colorB','color');
@@ -95,7 +96,7 @@
     vector(anchor,'Offset','offset');vector(anchor,'Rotation °','rotation');
     if(l.type!=='fire'){
       const motion=makeSection(host,'Motion',false);numbers(motion,[['Speed','speed',0,20,.05],['Spread (rad)','spread',0,3.14,.05],['Gravity','gravity',-20,20,.1]]);
-      if(l.type!=='furniture'){numbers(motion,[['Drag','drag',0,12,.1],['Spin (rad/s)','spin',-30,30,.1],['Bounce','bounce',0,1,.05]]);select(motion,'Motion','motion',['linear','swirl','converge','authored','dig']);numbers(motion,[['Motion strength','motionStrength',0,5,.05]]);if(l.motion==='dig')numbers(motion,[['Horizontal min','horizontalMin',0,20,.05],['Horizontal max','horizontalMax',0,20,.05],['Vertical min','verticalMin',-20,20,.05],['Vertical max','verticalMax',-20,20,.05]]);}
+      if(l.type!=='furniture'){numbers(motion,[['Drag','drag',0,12,.1],['Spin (rad/s)','spin',-30,30,.1],['Bounce','bounce',0,1,.05]]);select(motion,'Motion','motion',['linear','swirl','converge','authored','dig',...(['magic','png','geometry','ring','trail'].includes(l.type)?['scattershot']:[])]);if(l.motion==='scattershot')motion.append(el('small','Scattershot: one radial impulse per cycle, fixed orientation, no gravity or continuous emission. Duration controls the pause between cycling bursts.','wide muted'));numbers(motion,[['Motion strength','motionStrength',0,5,.05]]);if(l.motion==='dig')numbers(motion,[['Horizontal min','horizontalMin',0,20,.05],['Horizontal max','horizontalMax',0,20,.05],['Vertical min','verticalMin',-20,20,.05],['Vertical max','verticalMax',-20,20,.05]]);}
     }
     if(l.type!=='fire'&&l.type!=='furniture'){
       const curves=makeSection(host,'Lifetime curves',false);curveEditor(curves,'Size multiplier','sizeCurve',4);curveEditor(curves,'Opacity multiplier','opacityCurve',1);curveEditor(curves,'Glow multiplier','glowCurve',4);curveEditor(curves,'Speed multiplier','speedCurve',4);
@@ -297,7 +298,7 @@
     populateStatuses().catch(e=>error(e));
     $('npcPicker').onchange=()=>{if($('reference').value==='npc')updateReference();};$('showAnchors').onchange=()=>render();
     $('repoRecipe').onchange=async()=>{const id=$('repoRecipe').value;if(!id)return;try{const response=await fetch(assetBase+'config/particle-effects/'+id+'.json',{cache:'no-cache'});if(!response.ok)throw new Error('Recipe unavailable: '+id);importJson(await response.json());playing=true;rebuildPreview();}catch(e){error(e);}finally{$('repoRecipe').value='';}};
-    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'ribbon',label:'Continuous ribbon'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
+    const presetOptions=[{value:'rock',label:'Dig · rock / dirt'},{value:'snow',label:'Dig · snow'},{value:'ring',label:'Impact ring'},{value:'scattershot',label:'Scattershot · sharp pain'},{value:'beam',label:'Beam between anchors'},{value:'trail',label:'Moving magical trail'},{value:'ribbon',label:'Continuous ribbon'},{value:'png',label:'Custom PNG'},{value:'fire',label:'Canonical campfire'},...A.magicPresets().map(p=>({value:p.id,label:p.alignment+' · '+p.label}))];
     for(const p of presetOptions){const o=el('option',p.label);o.value=p.value;$('presets').append(o);}
     $('new').onclick=()=>{if(confirm('Start a new composition? You can undo this.'))replace({version:1,id:'new-effect',name:'New effect',seed:1,layers:[]},0);};
     $('undo').onclick=()=>undo();$('redo').onclick=()=>undo(true);

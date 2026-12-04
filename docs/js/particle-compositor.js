@@ -23,13 +23,19 @@
       size:num(r.size,.12,.005,5),sizeRandom:num(r.sizeRandom,.35,0,.95),
       shape:choice(r.shape,['tetrahedron','box','octahedron'],'tetrahedron'),magicId:str(r.magicId,'spirit-wisp'),
       texture:normalTexture(r.texture),colorA:color(r.colorA),colorB:color(r.colorB,color(r.colorA)),
-      occludesActor:r.occludesActor===true,glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
+      outline2D:r.outline2D===true&&['magic','png','ring','trail','beam'].includes(type),occludesActor:r.occludesActor===true,glow:num(r.glow,0,0,3),opacity:num(r.opacity,1,0,1),blend:choice(r.blend,['normal','additive'],'normal'),
       facing:choice(r.facing,['camera','ground','free'],'camera'),space:type==='beam'||r.distribution==='surface'?'released':choice(r.space,['released','attached','targeted'],'released'),
       anchor:choice(r.anchor,anchorIds,'origin'),anchors:Array.isArray(r.anchors)?[...new Set(r.anchors.filter(id=>anchorIds.includes(id)))].slice(0,6):[],targetAnchor:choice(r.targetAnchor,anchorIds,'target'),inheritRotation:r.inheritRotation===true,inheritScale:r.inheritScale===true,inheritVelocity:r.inheritVelocity===true,offset:vec(r.offset),rotation:vec(r.rotation),
       distribution:choice(r.distribution,['point','ring','ring-edge','sphere','box','cone','surface'],'point'),radius:num(r.radius,.12,0,5),
       speed:num(r.speed,1,0,20),horizontalMin:num(r.horizontalMin,.3,0,20),horizontalMax:num(r.horizontalMax,1.3,0,20),verticalMin:num(r.verticalMin,.6,-20,20),verticalMax:num(r.verticalMax,2.2,-20,20),spread:num(r.spread,.8,0,3.14),gravity:num(r.gravity,3.8,-20,20),
-      drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),motion:choice(r.motion,['linear','swirl','converge','authored','dig'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
+      drag:num(r.drag,0,0,12),spin:num(r.spin,4,-30,30),motion:choice(r.motion,['linear','swirl','converge','authored','dig','scattershot'],'linear'),motionStrength:num(r.motionStrength,.4,0,5),
       stretch:num(r.stretch,1,.1,20),bounce:num(r.bounce,0,0,1),sizeCurve:curve(r.sizeCurve,[1,1,.8,.5,0]),opacityCurve:curve(r.opacityCurve,[1,1,.85,.45,0],1),glowCurve:curve(r.glowCurve,[1,1,.8,.4,0]),speedCurve:curve(r.speedCurve,[1,1,1,1,1]),furniture:null};
+    if(l.motion==='scattershot'){
+      if(!['magic','png','geometry','ring','trail'].includes(type))l.motion='linear';
+      else { // A single radial impulse; no gravity, tumbling, continuous births, or target steering.
+        l.distribution='point';l.radius=0;l.rate=0;l.space='released';l.inheritVelocity=false;l.spin=0;l.gravity=0;l.bounce=0;l.drag=num(r.drag,5,0,12);l.speedCurve=curve(r.speedCurve,[1,.65,.22,.05,0]);
+      }
+    }
     if(type==='furniture'&&r.furniture&&typeof r.furniture==='object'&&r.furniture.type!=='fire') {
       const f=r.furniture; // Only supported furniture fields, no foreign part references.
       l.furniture={id:str(f.id,'imported'),name:str(f.name,'Furniture emitter'),type:str(f.type,'sparkle'),enabled:true,position:{x:0,y:0,z:0},rotation:{x:0,y:0,z:0},size:l.size,rate:l.rate,lifetime:l.life,speed:l.speed,spread:l.spread,gravity:l.gravity,radius:l.radius,colorA:l.colorA,colorB:l.colorB};
@@ -56,6 +62,7 @@
     if(key==='snow')return normalizeLayer({...base,name:'Snow dig fragments',colorA:'#ffffff',colorB:'#ffffff'});
     if(key==='rock')return normalizeLayer({...base,name:'Rock / dirt dig fragments',colorA:'#423d35',colorB:'#423d35'});
     if(key==='fire')return normalizeLayer({name:'Canonical campfire',type:'fire',duration:1,burst:0,rate:38,size:.19,life:.72,colorA:'#ffd45a',colorB:'#ff3d12',gravity:0});
+    if(key==='scattershot')return normalizeLayer({name:'Scattershot · sharp pain',type:'magic',magicId:'stone-spray',motion:'scattershot',burst:9,life:.3,lifeRandom:.12,size:.13,sizeRandom:.22,speed:2.8,drag:5,outline2D:true,occludesActor:true,colorA:'#ffe9d4',colorB:'#e9a489',opacityCurve:[1,1,.85,.35,0],sizeCurve:[1,1,.85,.6,0]});
     if(key==='ring')return normalizeLayer({name:'Impact ring',type:'ring',magicId:'dead-light-orb',burst:1,size:.4,life:.55,lifeRandom:0,sizeRandom:0,gravity:0,speed:0,spread:0,radius:0,glow:1,blend:'additive',facing:'ground',sizeCurve:[.1,1,2,3,4],colorA:'#c6e4ff',colorB:'#78baff'});
     if(key==='beam')return normalizeLayer({name:'Source → target beam',type:'beam',burst:1,size:.16,sizeRandom:0,life:1,lifeRandom:0,anchor:'source',gravity:0,speed:0,spin:0,blend:'additive',glow:.7,colorA:'#b7d7ff',colorB:'#816aff',sizeCurve:[.1,1,1,.8,0]});
     if(key==='ribbon')return normalizeLayer({name:'Continuous ribbon',type:'ribbon',anchor:'source',burst:0,rate:48,duration:1.2,life:.45,lifeRandom:0,size:.16,sizeRandom:0,colorA:'#d7edff',colorB:'#688bff',blend:'additive',opacity:.85,glow:.35,sizeCurve:[1,1,.8,.4,0],opacityCurve:[1,1,.7,.3,0]});
@@ -86,14 +93,28 @@
       if(mapped!==source)source.dispose();return mapped;
     },g=>g.dispose());
   }
-  function textureFor(T,l,assetBase) {
+  // Raster silhouette outline: one cached PNG-like texture, no extra mesh, pass or per-particle shader.
+  function outlineCanvas(source) {
+    const w=source.naturalWidth||source.width,h=source.naturalHeight||source.height;
+    if(!w||!h||w>2048||h>2048)throw Error('2D particle outline requires a decoded PNG up to 2048 × 2048.');
+    const radius=Math.max(1,Math.min(8,Math.round(Math.min(w,h)/32))); // Two source texels for a standard 64px enchantment shape.
+    const canvas=global.document.createElement('canvas');canvas.width=w+radius*2;canvas.height=h+radius*2;
+    const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+    // Dilate the alpha silhouette with integer offsets; paint the expanded alpha black.
+    for(let y=-radius;y<=radius;y++)for(let x=-radius;x<=radius;x++)if(x*x+y*y<=radius*radius)ctx.drawImage(source,radius+x,radius+y);
+    ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000000';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.globalCompositeOperation='source-over';ctx.drawImage(source,radius,radius);
+    return canvas;
+  }
+  function textureFor(T,l,assetBase,outlined=false) {
     if(l.texture){
       const url=l.texture.startsWith('data:')?l.texture:assetBase+l.texture;
-      return acquire(texCache,url,()=>{const t=new T.TextureLoader().load(url,undefined,undefined,()=>{lastError='Texture failed: '+(l.texture.startsWith('data:')?'embedded PNG':l.texture);});t.encoding=T.sRGBEncoding;return t;},t=>t.dispose());
+      return acquire(texCache,outlined?'outline:'+url:url,()=>{const t=new T.TextureLoader().load(url,outlined?loaded=>{try{loaded.image=outlineCanvas(loaded.image);loaded.needsUpdate=true;}catch(e){lastError=String(e.message||e);}}:undefined,undefined,()=>{lastError='Texture failed: '+(l.texture.startsWith('data:')?'embedded PNG':l.texture);});t.encoding=T.sRGBEncoding;return t;},t=>t.dispose());
     }
     if(['magic','ring','beam','trail','png'].includes(l.type)){
       const m=magicPresets().find(p=>p.id===l.magicId),shape=l.type==='beam'?{shape:'thread'}:l.type==='trail'?{shape:'firefly'}:l.type==='png'?{shape:'orb'}:m?.style||{shape:'ring'},tex=global.WeaponEnchantmentVFX?.particleShapeTexture?.(shape);
       if(!tex)throw new Error('Shared enchantment shape unavailable. Reload the editor; weapon-enchantment-vfx.js must load before the compositor.');
+      if(outlined)return acquire(texCache,tex,()=>{const ink=new T.CanvasTexture(outlineCanvas(tex.image));ink.encoding=tex.encoding;ink.flipY=tex.flipY;ink.needsUpdate=true;return ink;},ink=>ink.dispose());
       return {value:tex,release(){}}; // Borrowed texture, owned by the enchantment cache.
     }
     return {value:null,release(){}};
@@ -101,20 +122,21 @@
   function createNativeVisual(T,group,l,capacity,assetBase) {
     // Magic uses the exact native SpriteMaterial factory used on enchanted weapons.
     // Ground/free planes and beams use native MeshBasicMaterial: no custom GLSL or instance-alpha dependency.
-    const texture=textureFor(T,l,assetBase),visuals=[],halos=[],isSprite=l.facing==='camera'&&!['ring','beam'].includes(l.type);
+    const texture=textureFor(T,l,assetBase,l.outline2D),visuals=[],halos=[],isSprite=l.facing==='camera'&&!['ring','beam'].includes(l.type);
     const geom=isSprite?null:geometryFor(T,'png','plane'),a=new T.Color(l.colorA),b=new T.Color(l.colorB);
     const direction=new T.Vector3(),side=new T.Vector3(),normal=new T.Vector3(),basis=new T.Matrix4();
-    const blend=l.blend==='additive'?T.AdditiveBlending:T.NormalBlending;
+    const blend=l.outline2D||l.blend==='normal'?T.NormalBlending:T.AdditiveBlending; // Black requires normal blending; the separate glow remains additive.
+    let haloTexture=null;
     const base={color:l.colorA,opacity:0,blending:blend,toneMapped:false,transparent:true,depthWrite:false,depthTest:true};
     function make(glow=false) {
-      const solid=!glow&&l.occludesActor&&l.blend==='normal';const opts={...base,blending:glow?T.AdditiveBlending:blend,depthWrite:solid,alphaTest:solid?.22:0};
-      const object=isSprite?(global.WeaponEnchantmentVFX?.createParticleSprite?.(texture.value,opts)||new T.Sprite(new T.SpriteMaterial({...opts,map:texture.value}))):
-        new T.Mesh(geom.value,global.HobunjiSpritePngSurface?.makeMaterial?.(T,texture.value,'particle-compositor-plane',{...opts,side:T.DoubleSide})||new T.MeshBasicMaterial({...opts,map:texture.value,side:T.DoubleSide}));
+      const solid=!glow&&l.occludesActor&&blend===T.NormalBlending;const map=glow&&haloTexture?haloTexture.value:texture.value;const opts={...base,blending:glow?T.AdditiveBlending:blend,depthWrite:solid,alphaTest:solid?.22:0};
+      const object=isSprite?(global.WeaponEnchantmentVFX?.createParticleSprite?.(map,opts)||new T.Sprite(new T.SpriteMaterial({...opts,map}))):
+        new T.Mesh(geom.value,global.HobunjiSpritePngSurface?.makeMaterial?.(T,map,'particle-compositor-plane',{...opts,side:T.DoubleSide})||new T.MeshBasicMaterial({...opts,map,side:T.DoubleSide}));
       object.visible=false;object.renderOrder=l.occludesActor?(glow?4:3):0;object.name='particle_compositor_'+l.type;object.userData.noOutline=true;object.userData.hobunjiNoOutline=true;object.userData.particleCompositor=true;object.raycast=()=>{};
       group.add(object);return object;
     }
-    try {for(let i=0;i<capacity;i++){visuals.push(make());if(l.glow>0)halos.push(make(true));}}
-    catch(e){for(const o of visuals.concat(halos)){group.remove(o);o.material.dispose();}texture.release();geom?.release();throw e;}
+    try {if(l.outline2D&&l.glow>0)haloTexture=textureFor(T,l,assetBase);for(let i=0;i<capacity;i++){visuals.push(make());if(l.glow>0)halos.push(make(true));}}
+    catch(e){for(const o of visuals.concat(halos)){group.remove(o);o.material.dispose();}texture.release();haloTexture?.release();geom?.release();throw e;}
     function pose(object,p,size,camera,target,origin) {
       object.position.set(p.x,p.y,p.z);
       if(l.type==='beam'&&target&&origin){
@@ -135,7 +157,7 @@
       const visual=visuals[i];pose(visual,p,size,camera,target,origin);visual.material.color.copy(a).lerp(b,t);visual.material.opacity=opacity;
       visual.visible=opacity>0;
       if(halos[i]){const halo=halos[i];pose(halo,p,size*(1+.45*Math.min(glow,2)),camera,target,origin);halo.material.color.copy(visual.material.color);halo.material.opacity=Math.min(.85,opacity*glow*.5);halo.visible=halo.material.opacity>0;}
-    },finish(n){for(let i=n;i<capacity;i++){visuals[i].visible=false;if(halos[i])halos[i].visible=false;}},dispose(){for(const o of visuals.concat(halos)){group.remove(o);o.material.dispose();}texture.release();geom?.release();}};
+    },finish(n){for(let i=n;i<capacity;i++){visuals[i].visible=false;if(halos[i])halos[i].visible=false;}},dispose(){for(const o of visuals.concat(halos)){group.remove(o);o.material.dispose();}texture.release();haloTexture?.release();geom?.release();}};
   }
   function createBatch(T,group,l,capacity,assetBase) {
     if(l.type!=='geometry')return createNativeVisual(T,group,l,capacity,assetBase);
@@ -226,7 +248,7 @@
     const rnd=rng(seed),pool=[],live=[]; // Fixed pool; zero particle-object allocations during active playback.
     let batch=null,legacy=null,emitted=false,debt=0,disposed=false,lastPhase=-1;
     const origin=new T.Vector3(),target=new T.Vector3(),previousOrigin=new T.Vector3(),anchorVelocity=new T.Vector3(),anchorQuaternion=new T.Quaternion(),anchorScale=new T.Vector3(1,1,1),localOffset=new T.Vector3(),surfacePoint=new T.Vector3(),motionOut={x:0,y:0},rotation=new T.Quaternion().setFromEuler(new T.Euler(...l.rotation.map(v=>v*Math.PI/180))),velocity=new T.Vector3();
-    let hadOrigin=false; // Used only by released-particle velocity inheritance.
+    let hadOrigin=false,scatterAngle=0; // Burst-wide seeded azimuth offset; individual scattershot directions are evenly distributed.
     const sourceAnchor=resolveAnchor(options,l.anchor),targetAnchor=resolveAnchor(options,l.targetAnchor);
     const authoredStyle=l.motion==='authored'?magicPresets().find(m=>m.id===l.magicId)?.style:null; // Resolve authored motion once, not per particle.
     for(let i=0;i<cap;i++)pool.push({});
@@ -247,7 +269,7 @@
       else return false;
       return true;
     }
-    function spawn(){
+    function spawn(index=0,count=1){
       if(!pool.length)return;
       if(l.distribution==='surface'&&!options.anatomy?.surface?.(rnd,surfacePoint))return;
       if(l.distribution==='surface')root.worldToLocal(surfacePoint);
@@ -257,7 +279,10 @@
       else if(l.distribution==='sphere'){x=Math.cos(angle)*rad*Math.sqrt(1-elevation*elevation);z=Math.sin(angle)*rad*Math.sqrt(1-elevation*elevation);y=rad*elevation;}
       else if(l.distribution==='box'){x=(rnd()*2-1)*l.radius;y=(rnd()*2-1)*l.radius;z=(rnd()*2-1)*l.radius;}
       const theta=rnd()*l.spread,speed=l.speed*(.65+rnd()*.7);
-      if(l.motion==='dig'){const horizontal=l.horizontalMin+(l.horizontalMax-l.horizontalMin)*rnd(),vertical=l.verticalMin+(l.verticalMax-l.verticalMin)*rnd();velocity.set(Math.cos(angle)*horizontal,vertical,Math.sin(angle)*horizontal).applyQuaternion(rotation);}
+      if(l.motion==='scattershot'){
+        const e=count>1?1-2*(index+.5)/count:elevation,azimuth=scatterAngle+index*Math.PI*(3-Math.sqrt(5)),radial=Math.sqrt(Math.max(0,1-e*e));
+        velocity.set(Math.cos(azimuth)*radial*speed,e*speed,Math.sin(azimuth)*radial*speed).applyQuaternion(rotation);
+      }else if(l.motion==='dig'){const horizontal=l.horizontalMin+(l.horizontalMax-l.horizontalMin)*rnd(),vertical=l.verticalMin+(l.verticalMax-l.verticalMin)*rnd();velocity.set(Math.cos(angle)*horizontal,vertical,Math.sin(angle)*horizontal).applyQuaternion(rotation);}
       else velocity.set(Math.cos(angle)*Math.sin(theta)*speed,Math.cos(theta)*speed,Math.sin(angle)*Math.sin(theta)*speed).applyQuaternion(rotation);
       if(l.inheritRotation&&l.space!=='attached')velocity.applyQuaternion(anchorQuaternion);
       if(l.inheritVelocity&&l.space!=='attached')velocity.add(anchorVelocity);
@@ -278,7 +303,7 @@
       if(l.space==='targeted'||l.motion==='converge'||l.type==='beam'){if(!positionFor(l.space==='targeted'||l.type==='beam'?targetAnchor:sourceAnchor,target)){batch?.finish(0);return 0;}}
       const previous=time-dt,elapsed=Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
       if(legacy){anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
-      if(!emitted&&l.enabled&&time>=l.start){emitted=true;for(let i=0;i<l.burst&&pool.length;i++)spawn();}
+      if(!emitted&&l.enabled&&time>=l.start){emitted=true;const count=Math.min(l.burst,pool.length);if(l.motion==='scattershot')scatterAngle=rnd()*Math.PI*2;for(let i=0;i<count;i++)spawn(i,count);}
       if(emitting){debt+=elapsed*l.rate;const n=Math.floor(debt);debt-=n;for(let i=0;i<n&&pool.length;i++)spawn();}
       if(l.space==='attached'){anchor.position.copy(origin);if(l.inheritRotation)anchor.quaternion.copy(anchorQuaternion);}
       const drag=Math.exp(-l.drag*dt);

@@ -6,7 +6,7 @@
   "seed": 917,
   "layers": [
     {
-      "name": "Punishment burst",
+      "name": "Sharp frost sting scatter",
       "type": "magic",
       "magicId": "sleet-needle",
       "anchor": "leftHand",
@@ -16,16 +16,16 @@
         "leftFoot",
         "rightFoot"
       ],
-      "burst": 3,
+      "burst": 5,
       "rate": 0,
       "duration": 0,
-      "life": 0.38,
-      "lifeRandom": 0.25,
-      "size": 0.09,
+      "life": 0.3,
+      "lifeRandom": 0.12,
+      "size": 0.105,
       "sizeRandom": 0.3,
-      "speed": 2.2,
+      "speed": 3.2,
       "spread": 0.33,
-      "gravity": 2,
+      "gravity": 0,
       "distribution": "point",
       "radius": 0,
       "rotation": [
@@ -42,17 +42,29 @@
       "opacity": 1,
       "glow": 0,
       "sizeCurve": [
-        0.8,
+        1,
         1,
         0.85,
-        0.5,
+        0.6,
         0
       ],
       "opacityCurve": [
         1,
         1,
+        0.85,
+        0.35,
+        0
+      ],
+      "motion": "scattershot",
+      "outline2D": true,
+      "spin": 0,
+      "drag": 5,
+      "bounce": 0,
+      "speedCurve": [
         1,
-        0.8,
+        0.65,
+        0.22,
+        0.05,
         0
       ]
     }

@@ -44,6 +44,13 @@ const {chromium}=require('playwright');
     for(const r of result.magic)assert.ok(r.live>0&&r.lit>5,r.id+' invisible: '+JSON.stringify(r));
     for(const id of ['ring','beam','geometry','ribbon'])assert.ok(result[id].live>0&&result[id].lit>5,id+' invisible: '+JSON.stringify(result[id]));
     console.log('Actual WebGL particle pixels:',JSON.stringify(result));
+    const outlines=await page.evaluate(()=>{
+      const T=THREE,A=ParticleCompositor,scene=new T.Scene(),renderer=new T.WebGLRenderer({antialias:false});scene.background=new T.Color(0xffffff);
+      const camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);camera.position.z=2;camera.updateMatrixWorld(true);const rt=new T.WebGLRenderTarget(192,192),pixels=new Uint8Array(192*192*4);
+      const m=A.magicPresets().find(p=>p.id==='stone-spray')||A.magicPresets()[0];
+      function draw(outline2D){const fx=A.create({version:1,layers:[{...A.preset(m.id),outline2D,blend:'additive',glow:0,burst:1,life:1,lifeRandom:0,size:1,sizeRandom:0,speed:0,gravity:0,spin:0,offset:[0,0,0],distribution:'point',motion:'linear',radius:0,opacity:1,opacityCurve:[1,1,1,1,1],sizeCurve:[1,1,1,1,1],colorA:'#ff3030',colorB:'#ff3030'}]},{scene,camera});fx.update(.02,camera);renderer.setRenderTarget(rt);renderer.render(scene,camera);renderer.readRenderTargetPixels(rt,0,0,192,192,pixels);let black=0,red=0;for(let i=0;i<pixels.length;i+=4){if(Math.max(pixels[i],pixels[i+1],pixels[i+2])<45)black++;if(pixels[i]>100&&pixels[i+1]<100&&pixels[i+2]<100)red++;}fx.dispose();return {black,red};}
+      const off=draw(false),on=draw(true);rt.dispose();renderer.dispose();return {off,on};
+    });assert.equal(outlines.off.black,0);assert.ok(outlines.on.black>5&&outlines.on.red>5,JSON.stringify(outlines));assert.deepEqual(errors,[]);
     await page.addScriptTag({path:path.resolve('docs/js/actor-surface-effects.js')});
     const ink=await page.evaluate(async()=>{
       const T=THREE,S=ActorSurfaceEffects,w=32,h=8;
