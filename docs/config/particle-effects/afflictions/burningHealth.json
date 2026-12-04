@@ -5,7 +5,7 @@
   "seed": 1401438078,
   "layers": [
     {
-      "name": "Radiant heat and ascending sparks",
+      "name": "Small upward fire embers",
       "type": "magic",
       "magicId": "ember-fall",
       "anchor": "body",
@@ -14,36 +14,36 @@
       "radius": 0,
       "space": "released",
       "start": 0,
-      "duration": 2.4,
-      "burst": 8,
-      "rate": 10,
-      "life": 0.9,
-      "lifeRandom": 0.18,
-      "size": 0.13,
-      "sizeRandom": 0.25,
-      "speed": 0.22,
-      "spread": 1,
-      "gravity": -0.3,
-      "drag": 0.4,
-      "spin": 0.6,
-      "colorA": "#ff733a",
-      "colorB": "#ff733a",
-      "blend": "additive",
-      "glow": 0.45,
-      "opacity": 0.78,
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 6,
+      "life": 0.72,
+      "lifeRandom": 0.1,
+      "size": 0.105,
+      "sizeRandom": 0.2,
+      "speed": 0.28,
+      "spread": 0.25,
+      "gravity": -0.65,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#ffad4e",
+      "colorB": "#f54c28",
+      "blend": "normal",
+      "glow": 0.2,
+      "opacity": 0.9,
       "opacityCurve": [
-        0,
+        0.35,
         1,
         0.85,
         0.5,
         0
       ],
       "sizeCurve": [
-        0.65,
+        0.7,
         1,
         1,
-        0.75,
-        0
+        0.8,
+        0.35
       ],
       "glowCurve": [
         0.25,
@@ -52,14 +52,25 @@
         0.4,
         0
       ],
-      "inheritRotation": true,
+      "inheritRotation": false,
       "inheritScale": true,
       "offset": [
         0,
         0,
         0.025
       ],
-      "occludesActor": true
+      "occludesActor": true,
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1.25,
+      "outline2D": true,
+      "outlineThickness": 6
     }
   ],
   "effectMode": "cycle",
