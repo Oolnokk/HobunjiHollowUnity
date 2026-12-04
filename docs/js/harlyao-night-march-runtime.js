@@ -229,7 +229,7 @@
   }
 
   function shelterDen(actor, zone) {
-    if (!actor.streamVisuals || actor.isBandit || actor.banditCompanion || actor.hiveKey || actor.tzatzulRoostId || actor.isWildPingdort || actor.tzatzulCapturedBy) return null;
+    if (!actor.streamVisuals || actor.def?.isFlyingSpecies || actor.isBandit || actor.banditCompanion || actor.hiveKey || actor.tzatzulRoostId || actor.isWildPingdort || actor.tzatzulCapturedBy) return null;
     const dens = deps.zoneLayouts?.get?.(zone)?.dens || []; // Real, accessible den entrances only.
     let nearest = null, best = Infinity;
     for (const den of dens) {
@@ -254,11 +254,16 @@
     saved.denTransfer = null;
   }
 
+  let denPlacementRetryAt = 0, lastShelterDen = null; // Avoid rescanning a full cave five times per second when it has reached capacity.
   function populateShelterDen(area) {
     const denKey = window.WildlifeSpawn?.denKeyForCavern?.(area);
     if (!denKey) return;
-    const scene = deps.getActiveScene?.(), grid = deps.getActiveGrid?.(); // Use the loaded real cavern, not a generated parallel layout.
-    if (!scene || !grid?.length || scene === deps.zoneScenes?.get?.(state.zoneId)?.scene) return;
+    const info = window.WildlifeSpawn?.marchShelterScene?.(area); // Published real cavern, never a pending building or exterior fallback.
+    const scene = info?.scene, grid = info?.grid;
+    if (!scene || !grid?.length || scene !== deps.getActiveScene?.()) return;
+    const now = globalThis.performance?.now?.() ?? Date.now();
+    if (lastShelterDen === area && now < denPlacementRetryAt) return;
+    lastShelterDen = area; denPlacementRetryAt = now + 1500;
     const pending = [];
     for (const [actor, saved] of parkedExterior) {
       if (saved.denKey === denKey && !saved.denTransfer && actor.areaId === saved.parkedArea && actor.health > 0) pending.push([actor, saved]);
@@ -275,10 +280,12 @@
     // Start with spaces farther from the entrance/player, then fill toward it.
     tiles.sort((a,b)=>(Math.hypot(b.x-deps.player.x,b.y-deps.player.y)-Math.hypot(a.x-deps.player.x,a.y-deps.player.y)));
     for (const [actor, saved] of pending) {
-      const index = tiles.findIndex(p => deps.creatureCanEnterTile?.(actor.def, p.x, p.y, NaN, NaN, actor) &&
+      const collisionActor = { areaGrid: grid, visualModelWidth: actor.visualModelWidth }; // The real actor still owns its exterior grid until placement succeeds.
+      const index = tiles.findIndex(p => deps.creatureCanEnterTile?.(actor.def, p.x, p.y, NaN, NaN, collisionActor) &&
         !occupied.some(other => Math.hypot(other.x - p.x, other.y - p.y) < deps.TILE * .85));
       if (index < 0) continue; // No collision-free room: retain that animal in abstract shelter.
       if (!window.WildlifeVisualLod?.releaseForAreaTransfer?.(actor)) continue;
+      saved.roots.length = 0; // Old rig was disposed; LOD owns visibility for the replacement.
       const p = tiles.splice(index,1)[0];
       saved.denTransfer = Object.fromEntries(transferFields.map(key=>[key,actor[key]])); // Save the original fields only once per physical visit.
       Object.assign(actor, { areaId:area, scene, areaGrid:grid, areaCols:deps.getActiveCols?.() || grid[0].length, areaRows:grid.length,
@@ -303,7 +310,8 @@
       }
       parkedExterior.delete(actor);
     }
-    if (!active) return;
+    if (!active) { lastShelterDen = null; return; }
+    if (!window.WildlifeSpawn?.denKeyForCavern?.(deps.getCurrentArea?.())) lastShelterDen = null;
     for (const actor of deps.hostileObjects) {
       if (actor.areaId !== zone || actor.health <= 0 || actor.isHarlyaoArmyMember || actor.isCompanion || actor.isTribeHunter || actor.isPorakanekiHunter || actor.isOmgurkuHunter || parkedExterior.has(actor)) continue;
       const roots = memberVisualRoots(actor).map(root => [root, root.visible]); // Preserve individual hidden weapon/LOD flags.
@@ -822,7 +830,7 @@
 
   window.HarlyaoNightMarch = Object.freeze({
     update, loadConfig, commanderTarget, visualComplexitySnapshot, suppressesExterior, syncExteriorPopulation, forEachPiercingRoot,
-    hasShelteredNativePack: denKey => [...parkedExterior].some(([actor,saved])=>actor.health>0 && saved.denTransfer?.denKey===denKey), // Cave rebuilds must not create duplicates while a real native pack is inside.
+    hasShelteredNativePack: denKey => { for (const [actor,saved] of parkedExterior) if (actor.health>0 && saved.denTransfer?.denKey===denKey) return true; return false; }, // Cave rebuilds must not create duplicates while a real native pack is inside.
     provoke: () => provoke('debug'), debugSnapshot,
     formatDebug: () => {
       const d = debugSnapshot(); // Copyable mobile report uses the existing Pixel Probe surface.
